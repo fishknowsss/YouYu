@@ -257,7 +257,7 @@ describe('app actions', () => {
     await saveSubscriptionSettings(
       {
         settingsStore: {
-          read: vi.fn(),
+          read: vi.fn(async () => makeSettings()),
           update
         },
         lifecycle: makeLifecycle({ start, stop }),
@@ -298,7 +298,7 @@ describe('app actions', () => {
 
     await saveSubscriptionSettings(
       {
-        settingsStore: { read: vi.fn(), update: updateLocal },
+        settingsStore: { read: vi.fn(async () => makeSettings()), update: updateLocal },
         lifecycle: makeLifecycle(),
         runtime: { start: vi.fn(async () => undefined), restart },
         remoteConfig: {
@@ -337,8 +337,62 @@ describe('app actions', () => {
       },
       undefined
     );
-    expect(updateLocal).toHaveBeenCalledWith({});
-    expect(order).toEqual(['remote-update', 'remote-apply', 'local-update', 'restart']);
+    expect(updateLocal).not.toHaveBeenCalled();
+    expect(order).toEqual(['remote-update', 'remote-apply', 'restart']);
+  });
+
+  it('changes the refresh schedule without restarting or rewriting unchanged settings', async () => {
+    let settings = makeSettings();
+    const update = vi.fn(async (next) => (settings = { ...settings, ...next }));
+    const lifecycle = makeLifecycle();
+    const deps = {
+      settingsStore: { read: async () => settings, update },
+      lifecycle,
+      createSnapshot: async () => makeSnapshot()
+    };
+    await saveSubscriptionSettings(deps, { subscriptionRefreshIntervalHours: 0 });
+    await saveSubscriptionSettings(deps, { subscriptionRefreshIntervalHours: 0 });
+    expect(update).toHaveBeenCalledExactlyOnceWith({ subscriptionRefreshIntervalHours: 0 });
+    expect(lifecycle.stop).not.toHaveBeenCalled();
+    expect(lifecycle.restart).not.toHaveBeenCalled();
+  });
+
+  it('restores the configured URL and starts the existing proxy when the new subscription fails', async () => {
+    let settings = makeSettings();
+    const current = settings.localSubscriptionUrl;
+    let status: 'running' | 'failed' = 'running';
+    const lifecycle = makeLifecycle({ getStatus: () => status });
+    const update = vi.fn(async (next) => {
+      settings = { ...settings, ...next, localSubscriptionUrl: next.subscriptionUrl ?? current };
+      return settings;
+    });
+    const restore = vi.fn(async () => {
+      expect(settings.localSubscriptionUrl).toBe(current);
+    });
+    await expect(
+      saveSubscriptionSettings(
+        {
+          settingsStore: { read: async () => settings, update },
+          lifecycle,
+          runtime: {
+            start: lifecycle.start,
+            restart: async () => {
+              status = 'failed';
+              throw new Error('new source unavailable');
+            }
+          },
+          subscription: {
+            usesManagedProvider: () => false,
+            prepareRefresh: async () => () => undefined,
+            restore
+          },
+          createSnapshot: async () => makeSnapshot()
+        },
+        'https://example.com/new'
+      )
+    ).rejects.toThrow('new source unavailable');
+    expect(update).toHaveBeenLastCalledWith({ subscriptionUrl: current });
+    expect(restore).toHaveBeenCalledOnce();
   });
 
   it('does not create a user override when only local settings changed', async () => {
@@ -347,7 +401,7 @@ describe('app actions', () => {
 
     await saveSubscriptionSettings(
       {
-        settingsStore: { read: vi.fn(), update: updateLocal },
+        settingsStore: { read: vi.fn(async () => makeSettings()), update: updateLocal },
         lifecycle: makeLifecycle({ getStatus: () => 'stopped' }),
         remoteConfig: {
           readSnapshot: async () => ({
@@ -386,7 +440,7 @@ describe('app actions', () => {
     await expect(
       saveSubscriptionSettings(
         {
-          settingsStore: { read: vi.fn(), update: updateLocal },
+          settingsStore: { read: vi.fn(async () => makeSettings()), update: updateLocal },
           lifecycle: makeLifecycle(),
           remoteConfig: {
             readSnapshot: async () => ({
@@ -423,7 +477,7 @@ describe('app actions', () => {
 
     await saveSubscriptionSettings(
       {
-        settingsStore: { read: vi.fn(), update: updateLocal },
+        settingsStore: { read: vi.fn(async () => makeSettings()), update: updateLocal },
         lifecycle: makeLifecycle({ getStatus: () => 'stopped' }),
         remoteConfig: {
           readSnapshot: vi.fn(),
@@ -445,7 +499,7 @@ describe('app actions', () => {
     await expect(
       saveSubscriptionSettings(
         {
-          settingsStore: { read: vi.fn(), update: updateLocal },
+          settingsStore: { read: vi.fn(async () => makeSettings()), update: updateLocal },
           lifecycle: makeLifecycle({ getStatus: () => 'stopped' }),
           remoteConfig: {
             readSnapshot: async () => ({
@@ -471,7 +525,7 @@ describe('app actions', () => {
     await expect(
       saveSubscriptionSettings(
         {
-          settingsStore: { read: vi.fn(), update: updateLocal },
+          settingsStore: { read: vi.fn(async () => makeSettings()), update: updateLocal },
           lifecycle: makeLifecycle({ getStatus: () => 'stopped' }),
           remoteConfig: {
             readSnapshot: async () => ({

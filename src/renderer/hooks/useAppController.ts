@@ -212,8 +212,12 @@ export function useAppController() {
 
   useEffect(() => {
     const dispose = window.youyu?.onSnapshotUpdated((next) => commitSnapshot(next));
-    return dispose;
-  }, [commitSnapshot]);
+    const disposePatch = window.youyu?.onSnapshotPatch?.(snapshotStore.patch);
+    return () => {
+      dispose?.();
+      disposePatch?.();
+    };
+  }, [commitSnapshot, snapshotStore]);
 
   useEffect(() => () => operationRunner.dispose(), [operationRunner]);
 

@@ -187,26 +187,12 @@
   padding: 0 14px;
 }
 
-.settings-diagnostics-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  white-space: nowrap;
-}
-
 .settings-diagnostics-label {
-  flex: none;
+  grid-column: 2;
   color: var(--muted);
   font-size: 14px;
   font-weight: var(--font-weight-bold);
-}
-
-.settings-diagnostics-count {
-  flex: none;
-  color: var(--accent-strong);
-  font-size: 16px;
-  font-weight: var(--font-weight-bold);
-  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .settings-action-status {

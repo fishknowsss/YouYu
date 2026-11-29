@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useDeferredValue, useMemo, useState } from 'react';
 import type { AppSnapshot } from '../../shared/ipc';
 import { NodeList } from '../components/NodeList';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
@@ -30,22 +30,46 @@ function NodeSelectView({
   onCancelTestAll,
   onRefresh
 }: NodeSelectProps) {
-  const emptyText = snapshot.subscriptionUrl
+  const [filter, setFilter] = useState('');
+  const query = useDeferredValue(filter.trim().toLocaleLowerCase());
+  const nodes = useMemo(
+    () => (query ? snapshot.nodes.filter((node) => node.name.toLocaleLowerCase().includes(query)) : snapshot.nodes),
+    [snapshot.nodes, query]
+  );
+  const subscriptionEmptyText = snapshot.subscriptionUrl
     ? snapshot.status === 'running'
       ? '先更新订阅'
       : '启动后显示节点'
     : '先保存订阅';
+  const emptyText = snapshot.nodeListUnavailable
+    ? '暂时无法读取节点'
+    : query && snapshot.nodes.length
+      ? '没有匹配的节点'
+      : subscriptionEmptyText;
 
   return (
     <div className="workspace fill-space">
       <WorkspaceHeader
         title="节点"
-        description={`当前出口：${snapshot.currentNode}`}
+        description={
+          snapshot.status === 'running' && snapshot.currentNode ? '当前出口：' + snapshot.currentNode : '未连接'
+        }
         actions={
           <>
+            <input
+              className="node-filter"
+              type="search"
+              aria-label="筛选节点"
+              placeholder="筛选节点"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            />
             <button
               className="wide-button"
-              disabled={busy && !testingAll}
+              disabled={
+                !testingAll &&
+                (busy || snapshot.nodeListUnavailable || (snapshot.status === 'running' && !snapshot.nodes.length))
+              }
               onClick={testingAll ? onCancelTestAll : onTestAll}
             >
               {testingAll ? '停止' : '全部测速'}
@@ -58,16 +82,18 @@ function NodeSelectView({
       />
       <section className="panel list-panel">
         <NodeList
-          nodes={snapshot.nodes}
-          selectionBusy={busy && !testingAll}
-          testingBusy={busy}
+          nodes={nodes}
+          selectionBusy={Boolean(snapshot.nodeListUnavailable) || (busy && !testingAll)}
+          testingBusy={Boolean(snapshot.nodeListUnavailable) || busy}
           switchingNode={switchingNode}
           emptyText={emptyText}
           onSelect={onSelect}
           onTestNode={onTestNode}
         />
       </section>
-      <p className="inline-message">{message || ' '}</p>
+      <p className="inline-message" role="status">
+        {message || (snapshot.nodeListUnavailable && nodes.length ? '节点列表暂未更新' : ' ')}
+      </p>
     </div>
   );
 }
@@ -83,7 +109,12 @@ function areNodeSelectPropsEqual(previous: NodeSelectProps, next: NodeSelectProp
     previous.onTestAll === next.onTestAll &&
     previous.onCancelTestAll === next.onCancelTestAll &&
     previous.onRefresh === next.onRefresh &&
-    getNodeSelectRenderKey(previous.snapshot) === getNodeSelectRenderKey(next.snapshot)
+    previous.snapshot.status === next.snapshot.status &&
+    previous.snapshot.currentNode === next.snapshot.currentNode &&
+    previous.snapshot.subscriptionUrl === next.snapshot.subscriptionUrl &&
+    previous.snapshot.nodeListUnavailable === next.snapshot.nodeListUnavailable &&
+    (previous.snapshot.nodes === next.snapshot.nodes ||
+      getNodeSelectRenderKey(previous.snapshot) === getNodeSelectRenderKey(next.snapshot))
   );
 }
 
@@ -92,6 +123,7 @@ export function getNodeSelectRenderKey(snapshot: AppSnapshot): string {
     snapshot.subscriptionUrl,
     snapshot.status,
     snapshot.currentNode,
+    snapshot.nodeListUnavailable,
     snapshot.nodes.map((node) => [node.name, node.delay ?? null, node.active ?? false, node.testState ?? ''])
   ]);
 }

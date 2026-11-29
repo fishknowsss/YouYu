@@ -20,6 +20,7 @@ function createMainWindowApi(renderer: IpcRendererBridge): YouYuApi {
   return {
     getSnapshot: () => renderer.invoke(ipcChannels.getSnapshot),
     onSnapshotUpdated: (listener) => subscribe(renderer, ipcChannels.snapshotUpdated, listener),
+    onSnapshotPatch: (listener) => subscribe(renderer, ipcChannels.snapshotPatch, listener),
     onPetStateUpdated: (listener) => subscribe(renderer, ipcChannels.petStateUpdated, listener),
     wavePet: () => renderer.invoke(ipcChannels.wavePet),
     startPetDrag: () => renderer.invoke(ipcChannels.startPetDrag),

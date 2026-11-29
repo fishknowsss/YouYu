@@ -873,7 +873,7 @@ describe('advanced home diagnostics', () => {
     expect(html).not.toContain('����');
   });
 
-  it('shows the retained log total when the snapshot only includes recent entries', () => {
+  it('shows recent diagnostic entries without displaying the retained log total', () => {
     const snapshot = createRegisteredRendererSnapshot();
     snapshot.diagnostics = { logs: ['recent entry'], logCount: 200 };
 
@@ -896,7 +896,8 @@ describe('advanced home diagnostics', () => {
       />
     );
 
-    expect(html).toContain('<span>200 条</span>');
+    expect(html).not.toContain('<span>200 条</span>');
+    expect(html).toContain('recent entry');
   });
 
   it.each(['已同步', '已保存', '已修复'])('does not render %s above the diagnostic log', (message) => {

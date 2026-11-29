@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import YAML from 'yaml';
 import type { MihomoMode, RemoteControlConfig, RuleProfile, StrategyKey } from '../../shared/ipc';
 import {
@@ -373,11 +374,19 @@ export type MihomoConfigInput = {
   strictRouteEnabled?: boolean;
   allowLan?: boolean;
   subscriptionConfigText?: string;
+  manageSubscriptionProviders?: boolean;
   remoteConfig?: RemoteControlConfig;
   mixedPort?: number;
   controllerPort?: number;
   dnsPort?: number;
 };
+
+function subscriptionProviderPath(subscriptionUrl: string, name: string, providerUrl: string): string {
+  const key = createHash('sha256')
+    .update(JSON.stringify([subscriptionUrl, name, providerUrl]))
+    .digest('hex');
+  return './providers/' + key + '.yaml';
+}
 
 export function buildMihomoConfig(input: MihomoConfigInput): string {
   if (input.subscriptionConfigText) {
@@ -402,8 +411,10 @@ export function buildMihomoConfig(input: MihomoConfigInput): string {
       airport: {
         type: 'http',
         url: input.subscriptionUrl,
-        path: './providers/airport.yaml',
-        interval: proxyProviderRefreshIntervalSeconds,
+        path: input.manageSubscriptionProviders
+          ? subscriptionProviderPath(input.subscriptionUrl, 'airport', input.subscriptionUrl)
+          : './providers/airport.yaml',
+        interval: input.manageSubscriptionProviders ? 0 : proxyProviderRefreshIntervalSeconds,
         'size-limit': proxyProviderSizeLimitBytes,
         'exclude-filter': noticeNodeExcludeFilter,
         'health-check': {
@@ -745,6 +756,14 @@ function buildSubscriptionConfig(input: MihomoConfigInput): string | null {
     sanitizeDnsConfig(merged);
     sanitizeHealthCheckUrls(merged);
     sanitizeProviderResourceBounds(merged);
+    if (input.manageSubscriptionProviders && isRecord(merged['proxy-providers'])) {
+      for (const [name, provider] of Object.entries(merged['proxy-providers'])) {
+        if (isRecord(provider) && String(provider.type).toLowerCase() === 'http' && typeof provider.url === 'string') {
+          provider.path = subscriptionProviderPath(input.subscriptionUrl, name, provider.url);
+          provider.interval = 0;
+        }
+      }
+    }
     sanitizeSubscriptionNoticeNodes(merged);
 
     const ruleProfile = input.ruleProfile ?? 'ruleset';

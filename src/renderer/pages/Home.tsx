@@ -285,7 +285,6 @@ function AdvancedHome(props: HomeProps) {
   const mostUsedNode = props.snapshot.traffic.nodeUsage.mostUsed;
   const longestUsedNode = props.snapshot.traffic.nodeUsage.longestUsed;
   const diagnosticsLogs = props.snapshot.diagnostics.logs;
-  const diagnosticLogCount = props.snapshot.diagnostics.logCount ?? diagnosticsLogs.length;
   const logLines = diagnosticsLogs.slice(-7).map(toVisibleDiagnosticText);
   const diagnosticsLogRef = useRef<HTMLDivElement>(null);
   const followingDiagnosticsTailRef = useRef(true);
@@ -418,7 +417,7 @@ function AdvancedHome(props: HomeProps) {
           </div>
         </DashboardPanel>
 
-        <DashboardPanel className="diagnostics-panel" title="诊断" meta={<span>{diagnosticLogCount} 条</span>}>
+        <DashboardPanel className="diagnostics-panel" title="诊断">
           <div className="diagnostics-body">
             {diagnosticMessage && (
               <div className="diagnostics-status" aria-live="polite">

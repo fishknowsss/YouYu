@@ -178,7 +178,7 @@ describe('createMihomoApiClient', () => {
     ]);
   });
 
-  it('includes provider-only nodes and reads their provider delay history', async () => {
+  it('lists only reachable nodes and preserves provider-only delay history', async () => {
     const fetcher = vi.fn(async (url: string | URL | Request) => {
       const path = String(url);
       if (path.endsWith('/providers/proxies')) {
@@ -209,26 +209,9 @@ describe('createMihomoApiClient', () => {
             Auto: {
               type: 'URLTest',
               now: 'node-a',
-              all: ['node-a']
+              all: ['node-a', 'node-b', 'remaining traffic 100 GB']
             },
             'node-a': { history: [{ delay: 120 }] }
-          }
-        });
-      }
-      if (path.endsWith('/providers/proxies')) {
-        return Response.json({
-          providers: {
-            default: {},
-            airport: {
-              proxies: [
-                { name: 'node-a', history: [{ delay: 120 }] },
-                { name: 'node-b', history: [{ delay: 88 }] },
-                { name: '剩余流量：100 GB', history: [{ delay: 1 }] }
-              ]
-            },
-            backup: {
-              proxies: [{ name: 'node-c', history: [{ delay: 96 }] }]
-            }
           }
         });
       }
@@ -238,8 +221,7 @@ describe('createMihomoApiClient', () => {
 
     await expect(api.listNodes()).resolves.toEqual([
       { name: 'node-a', delay: 120, active: true, testState: undefined },
-      { name: 'node-b', delay: 88, active: false, testState: undefined },
-      { name: 'node-c', delay: 96, active: false, testState: undefined }
+      { name: 'node-b', delay: 88, active: false, testState: undefined }
     ]);
   });
 
@@ -978,7 +960,7 @@ describe('createMihomoApiClient', () => {
             Main: {
               type: 'Selector',
               now: 'node-a',
-              all: ['node-a']
+              all: ['node-a', 'node-b', ...blockedProviderNodes]
             },
             'node-a': {}
           }

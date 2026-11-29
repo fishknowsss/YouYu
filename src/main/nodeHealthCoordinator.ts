@@ -23,7 +23,7 @@ type NodeHealthCoordinatorOptions<Context extends NodeHealthContext, Availabilit
   onRecovered?: (nodeName: string, signal: AbortSignal) => void | Promise<void>;
   onBackgroundError?: (error: unknown) => void | Promise<void>;
   onHealthChanged?: (health: CurrentNodeHealth) => void | Promise<void>;
-  readCachedAvailability?: (nodeName: string) => Promise<AvailabilityRecord | undefined>;
+  readCachedAvailability?: (nodeName: string, context: Readonly<Context>) => Promise<AvailabilityRecord | undefined>;
   probeAvailability?: (context: Readonly<Context>, signal: AbortSignal) => Promise<AvailabilityRecord>;
   saveAvailability?: (
     record: AvailabilityRecord,
@@ -259,7 +259,7 @@ export function createNodeHealthCoordinator<Context extends NodeHealthContext, A
       try {
         let cached: AvailabilityRecord | undefined;
         try {
-          cached = await options.readCachedAvailability?.(operationContext.nodeName);
+          cached = await options.readCachedAvailability?.(operationContext.nodeName, operationContext);
         } catch (error) {
           await options.onAvailabilityError?.(error);
         }
@@ -502,7 +502,7 @@ export function createNodeHealthCoordinator<Context extends NodeHealthContext, A
 
     let cached: AvailabilityRecord | undefined;
     try {
-      cached = await options.readCachedAvailability(nextContext.nodeName);
+      cached = await options.readCachedAvailability(nextContext.nodeName, nextContext);
     } catch (error) {
       await options.onAvailabilityError?.(error);
       return cloneHealth();

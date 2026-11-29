@@ -6,10 +6,18 @@ export type SystemProxyAdapter = {
   repairSystemNetwork?: (signal?: AbortSignal) => Promise<void>;
 };
 
+import type { AppSettings } from './storage/settings';
+
 export type MihomoRuntime = {
   start: (signal?: AbortSignal) => Promise<void>;
   stop: () => Promise<void>;
   isRunning?: () => boolean;
+  usesManagedSubscriptionProvider?: () => boolean;
+  prepareSubscriptionRefresh?: (
+    url: string,
+    signal?: AbortSignal,
+    nextSettings?: Partial<AppSettings>
+  ) => Promise<() => void>;
 };
 
 export type LifecycleStatus = 'stopped' | 'running' | 'failed';
@@ -134,6 +142,7 @@ export function createLifecycleController(deps: {
         try {
           await deps.proxy.restore();
           await deps.mihomo.stop();
+          setStatus('stopped');
         } catch (error) {
           setStatus('failed');
           throw error;

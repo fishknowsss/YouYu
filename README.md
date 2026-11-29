@@ -8,10 +8,11 @@
 
 YouYu 是一款面向 Windows x64 的 Mihomo 桌面客户端，提供代理启停、节点选择与健康检查、连通性测试、流量统计、系统网络修复、自动更新、桌宠交互和轻量云端管理。
 
-当前版本为 [`1.8.5`](https://github.com/fishknowsss/YouYu/releases/tag/v1.8.5)。[下载标准版](https://github.com/fishknowsss/YouYu/releases/download/v1.8.5/YouYu-1.8.5-x64.exe) · [下载无桌宠版](https://github.com/fishknowsss/YouYu/releases/download/v1.8.5/YouYu-1.8.5-x64-no.exe)。其他通道、更新文件和校验清单见 [最新稳定 Release](https://github.com/fishknowsss/YouYu/releases/latest)，版本演进见 [CHANGELOG](CHANGELOG.md)。
+当前版本为 [`1.8.6`](https://github.com/fishknowsss/YouYu/releases/tag/v1.8.6)。[下载标准版](https://github.com/fishknowsss/YouYu/releases/download/v1.8.6/YouYu-1.8.6-x64.exe) · [下载无桌宠版](https://github.com/fishknowsss/YouYu/releases/download/v1.8.6/YouYu-1.8.6-x64-no.exe)。其他通道、更新文件和校验清单见 [最新稳定 Release](https://github.com/fishknowsss/YouYu/releases/latest)，版本演进见 [CHANGELOG](CHANGELOG.md)。
 
 ## 近期改进
 
+- 1.8.6 修复更换订阅后仍显示旧节点的问题。节点支持按名称筛选，调整刷新间隔时代理继续运行。
 - 1.8.5 修复 Windows 管理员提升助手的 PowerShell 解析与子进程退出码问题，订阅启动失败时能返回真实错误。
 - 1.8.4 修复启动时窗口大小与页面缩放不一致造成的偏移和裁切，并补充真实 Electron 启动回归检查。
 - 小白模式连接按钮使用启动、连接、关闭、停止和失败五态图形反馈，并支持系统减少动态效果设置。
@@ -142,7 +143,7 @@ YouYu 是一款面向 Windows x64 的 Mihomo 桌面客户端，提供代理启�
 - 修复不会重置 Winsock、TCP/IP 或 DHCP，避免破坏 VPN、虚拟网卡与静态 IP 配置，也避免要求重启 Windows。
 - 覆盖安装强制关闭应用前会先清理 YouYu 设置的系统代理，避免 Mihomo 已退出而系统仍指向本地代理端口。
 - 修复针对代理残留、DNS 缓存和商店回环等常见问题，不替代网卡驱动、路由器或运营商故障排查。
-- 设置页显示当前会话可导出的诊断日志条数，并可导出最多 200 条经过脱敏的 UTF-8 文本；报告不包含完整订阅、凭据等敏感设置。
+- 设置页在出现异常时显示提示。诊断日志可导出为 UTF-8 文本，最多保留 200 条经过脱敏的记录。
 - 诊断日志保存对话框默认打开用户“下载”文件夹，可自行更改文件名或保存位置。
 - 设置页诊断行会按最近错误显示红色的常见问题类型与建议操作。系统代理、DNS、内核、网络连接或订阅问题会先执行对应的低风险预处理，再继续完整安全修复链；分类不会触发 Winsock、TCP/IP、DHCP 等高风险操作。
 

@@ -618,6 +618,11 @@
   align-self: center;
 }
 
+.node-filter {
+  width: 124px;
+  min-width: 0;
+}
+
 .list-panel {
   display: grid;
   min-height: 0;
@@ -635,6 +640,8 @@
 
 .node {
   min-height: 60px;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 60px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 52px;
   align-items: center;

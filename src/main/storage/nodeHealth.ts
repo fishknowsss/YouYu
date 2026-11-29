@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { readJsonFile, writeJsonFileAtomic } from './jsonFile';
 import type {
@@ -33,22 +34,26 @@ export class NodeHealthStore {
     this.filePath = join(baseDir, nodeHealthFileName);
   }
 
-  async getTodayAvailability(nodeName: string, now = new Date()): Promise<StoredNodeAvailability | undefined> {
+  async getTodayAvailability(
+    nodeName: string,
+    now = new Date(),
+    scope?: string
+  ): Promise<StoredNodeAvailability | undefined> {
     return this.enqueue(async () => {
       const file = await this.readCurrent();
-      const record = file.availabilityByNode[nodeName];
+      const record = file.availabilityByNode[availabilityKey(nodeName, scope)];
       return record?.date === formatLocalDate(now) ? record : undefined;
     });
   }
 
-  async saveAvailability(record: StoredNodeAvailability): Promise<void> {
+  async saveAvailability(record: StoredNodeAvailability, scope?: string): Promise<void> {
     await this.enqueue(async () => {
       const file = await this.readCurrent();
       await this.write({
         version: currentNodeHealthVersion,
         availabilityByNode: {
           ...file.availabilityByNode,
-          [record.nodeName]: record
+          [availabilityKey(record.nodeName, scope)]: record
         }
       });
     });
@@ -180,4 +185,12 @@ function formatLocalDate(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+function availabilityKey(nodeName: string, scope?: string): string {
+  return scope
+    ? createHash('sha256')
+        .update(JSON.stringify([scope, nodeName]))
+        .digest('hex')
+    : nodeName;
 }

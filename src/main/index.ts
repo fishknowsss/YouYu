@@ -90,6 +90,7 @@ import {
   type OperationRequest,
   type ProxyNode,
   type RemoteControlConfig,
+  type AppSnapshotPatch,
   type StrategyKey
 } from '../shared/ipc';
 import { isExpectedOperationCancellation } from '../shared/operationCancellation';
@@ -338,8 +339,13 @@ const updateCoordinator = createUpdateCoordinator({
   formatError,
   onLog: appendLog,
   onSnapshot: (next) => {
+    const previousStatus = updateSnapshot.status;
     updateSnapshot = next;
-    void broadcastSnapshot().catch((error) => console.error('broadcast snapshot failed', error));
+    if (next.status === 'downloading' && previousStatus === 'downloading') {
+      sendMainSnapshotPatch({ update: next });
+    } else {
+      void broadcastSnapshot().catch((error) => console.error('broadcast snapshot failed', error));
+    }
   },
   isInstallerLaunchPending: () => updateInstallerLaunchPending,
   onInstallerError: recoverFromUpdateInstallerLaunchFailure
@@ -395,16 +401,22 @@ const codexConnectionRecovery = createCodexConnectionRecoveryCoordinator({
     return stats.connections ?? [];
   }
 });
+let lastSampledRuntime: AppSnapshot['runtime'] | undefined;
 const trafficTracker = new TrafficTracker({
   store: trafficStore,
   intervalMs: 5000,
   isRunning: () => lifecycle.getStatus() === 'running',
   readRuntimeStats: async () => {
     const settings = await settingsStore.read();
-    const stats = await createRuntimeMihomoApi({ secret: settings.controllerSecret }).getRuntimeStats({
+    const { controllerPort } = runtimePorts;
+    const stats = await createMihomoApiClient({ secret: settings.controllerSecret, controllerPort }).getRuntimeStats({
       includeConnections: true
     });
-    void codexConnectionRecovery.observe(stats.connections ?? []).catch(() => undefined);
+    if (lifecycle.getStatus() === 'running' && runtimePorts.controllerPort === controllerPort) {
+      void codexConnectionRecovery.observe(stats.connections ?? []).catch(() => undefined);
+      const { activeConnections, uploadTotal, downloadTotal } = stats;
+      lastSampledRuntime = { activeConnections, uploadTotal, downloadTotal };
+    }
     return stats;
   },
   readCurrentNode: async () => {
@@ -590,17 +602,24 @@ function logUpdateNetworkRetry(context: 'check' | 'download', route: UpdateNetwo
 }
 
 function scheduleTrafficSnapshotBroadcast() {
-  if (trafficSnapshotBroadcastTimer) return;
+  if (trafficSnapshotBroadcastTimer || !mainWindow?.isVisible()) return;
   const elapsedMs = Date.now() - lastTrafficSnapshotBroadcastAt;
   const delayMs = Math.max(0, trafficSnapshotBroadcastIntervalMs - elapsedMs);
   trafficSnapshotBroadcastTimer = setTimeout(() => {
     trafficSnapshotBroadcastTimer = undefined;
+    if (!mainWindow?.isVisible()) return;
     if (trafficSnapshotBroadcastRunning) {
       scheduleTrafficSnapshotBroadcast();
       return;
     }
     trafficSnapshotBroadcastRunning = true;
-    void broadcastSnapshot()
+    const refresh = appSnapshotReader.needsNodeListRetry()
+      ? broadcastSnapshot()
+      : trafficStore.getSnapshot().then(({ stats }) => {
+          const runtime = lifecycle.getStatus() === 'running' ? lastSampledRuntime : undefined;
+          sendMainSnapshotPatch({ traffic: stats, ...(runtime ? { runtime } : {}) });
+        });
+    void refresh
       .then(() => {
         lastTrafficSnapshotBroadcastAt = Date.now();
       })
@@ -964,6 +983,7 @@ lifecycle = createLifecycleController({
       startNodeHealthMonitor();
     } else {
       codexConnectionRecovery.reset();
+      lastSampledRuntime = undefined;
       trafficTracker.stop();
       trafficReporter.stop();
       stopNodeHealthMonitor();
@@ -1032,6 +1052,19 @@ const userRuntimeActions = {
   restart: () => restartLifecycleForUser()
 };
 
+function subscriptionRuntimeActions(intentGeneration = runtimeIntent.capture()) {
+  const { usesManagedSubscriptionProvider, prepareSubscriptionRefresh } = mihomoRuntime;
+  if (!usesManagedSubscriptionProvider || !prepareSubscriptionRefresh) return undefined;
+  return {
+    usesManagedProvider: usesManagedSubscriptionProvider,
+    prepareRefresh: prepareSubscriptionRefresh,
+    async restore() {
+      if (intentGeneration === undefined || runtimeIntent.capture() !== intentGeneration) return;
+      await appRuntimeActions.start(undefined, intentGeneration);
+    }
+  };
+}
+
 type SubscriptionRefreshOutcome = {
   performed: boolean;
   lastErrorBeforeRefresh?: string;
@@ -1090,6 +1123,7 @@ const subscriptionCoordinator = createSubscriptionCoordinator<
           settingsStore,
           lifecycle,
           runtime: runtimeActionsForIntent(intentGeneration),
+          subscription: subscriptionRuntimeActions(intentGeneration),
           createMihomoApi: createRuntimeMihomoApi,
           createSnapshot
         },
@@ -1107,6 +1141,7 @@ const subscriptionCoordinator = createSubscriptionCoordinator<
         settingsStore,
         lifecycle,
         runtime: userRuntimeActions,
+        subscription: subscriptionRuntimeActions(),
         createMihomoApi: createRuntimeMihomoApi,
         createSnapshot
       },
@@ -1288,7 +1323,8 @@ const nodeHealthCoordinator = createNodeHealthCoordinator<RuntimeNodeHealthConte
     appendLog(`节点检查失败: ${formatError(error)}`);
     appRuntimeCoordinator.scheduleRecovery(nodeHealthRepairDelayMs);
   },
-  readCachedAvailability: (nodeName) => nodeHealthStore.getTodayAvailability(nodeName),
+  readCachedAvailability: (nodeName, context) =>
+    nodeHealthStore.getTodayAvailability(nodeName, undefined, context.settings.subscriptionUrl),
   async probeAvailability(_context, signal) {
     signal.throwIfAborted();
     const results = await testAllConnectivity(
@@ -1306,7 +1342,7 @@ const nodeHealthCoordinator = createNodeHealthCoordinator<RuntimeNodeHealthConte
   async saveAvailability(record, operation) {
     operation.signal.throwIfAborted();
     if (!operation.isCurrent()) return false;
-    await nodeHealthStore.saveAvailability(record);
+    await nodeHealthStore.saveAvailability(record, operation.context.settings.subscriptionUrl);
     operation.signal.throwIfAborted();
     return operation.isCurrent();
   },
@@ -1410,6 +1446,12 @@ const appWindowCoordinator = createAppWindowCoordinator({
     console.error(message, error);
   }
 });
+
+function sendMainSnapshotPatch(patch: AppSnapshotPatch): void {
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+    mainWindow.webContents.send(ipcChannels.snapshotPatch, patch);
+  }
+}
 
 function sendSnapshotToWindows(snapshot: AppSnapshot): void {
   appWindowCoordinator.send(snapshot);
@@ -2307,6 +2349,7 @@ function registerIpc() {
               settingsStore,
               lifecycle,
               runtime: userRuntimeActions,
+              subscription: subscriptionRuntimeActions(),
               remoteConfig: {
                 readSnapshot: () => remoteConfigClient.getActiveConfigSnapshot(),
                 update: async (input, updateSignal) =>
@@ -3233,6 +3276,9 @@ async function createWindow() {
     win.hide();
   });
 
+  win.on('show', () => {
+    void broadcastSnapshot().catch((error) => console.error('broadcast snapshot failed', error));
+  });
   win.on('focus', () => wakeRemoteConfig());
 
   win.on('closed', () => {

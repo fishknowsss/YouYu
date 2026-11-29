@@ -31,6 +31,13 @@ describe('renderer page render keys', () => {
     expect(
       getSettingsRenderKey({
         ...snapshot,
+        diagnostics: { ...snapshot.diagnostics, logs: ['例行日志'], logCount: 200 }
+      })
+    ).toBe(baseKey);
+
+    expect(
+      getSettingsRenderKey({
+        ...snapshot,
         traffic: { ...snapshot.traffic, totalUpload: snapshot.traffic.totalUpload + 1024 },
         runtime: { ...snapshot.runtime, uploadTotal: snapshot.runtime.uploadTotal + 1024 }
       })
