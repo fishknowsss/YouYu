@@ -215,12 +215,14 @@ function SettingsView({
           <div className="settings-row settings-diagnostics-row">
             <div className="settings-diagnostics-bar">
               <div className="settings-diagnostics-summary" role="status" aria-live="polite" aria-atomic="true">
-                {actionStatus && (
+                {actionStatus ? (
                   <span className={`settings-action-status${actionStatusIsError ? ' is-error' : ''}`}>
                     {actionStatus}
                   </span>
+                ) : (
+                  <span className="settings-diagnostics-title">诊断日志</span>
                 )}
-                <span className="settings-diagnostics-label">诊断日志</span>
+                <span className="diagnostic-error-count">错误 {snapshot.diagnostics.errorCount ?? 0} 条</span>
               </div>
               <button
                 className="secondary-button settings-footer-action settings-diagnostics-export settings-action-export"
@@ -283,7 +285,8 @@ export function getSettingsRenderKey(snapshot: AppSnapshot): string {
       subscriptionRefreshIntervalHours: snapshot.features.subscriptionRefreshIntervalHours
     },
     diagnostics: {
-      issueKind: snapshot.diagnostics.issueKind ?? ''
+      issueKind: snapshot.diagnostics.issueKind ?? '',
+      errorCount: snapshot.diagnostics.errorCount ?? 0
     },
     update: snapshot.update
   });

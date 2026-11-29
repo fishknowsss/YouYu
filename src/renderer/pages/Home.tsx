@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AppSnapshot, MihomoMode, StrategyKey } from '../../shared/ipc';
 import { updateInstallingMessage } from '../../shared/updateProgress';
 import type { UsageMode } from '../components/AppShell';
@@ -285,7 +285,7 @@ function AdvancedHome(props: HomeProps) {
   const mostUsedNode = props.snapshot.traffic.nodeUsage.mostUsed;
   const longestUsedNode = props.snapshot.traffic.nodeUsage.longestUsed;
   const diagnosticsLogs = props.snapshot.diagnostics.logs;
-  const logLines = diagnosticsLogs.slice(-7).map(toVisibleDiagnosticText);
+  const logLines = useMemo(() => diagnosticsLogs.slice(-7).map(toVisibleDiagnosticText), [diagnosticsLogs]);
   const diagnosticsLogRef = useRef<HTMLDivElement>(null);
   const followingDiagnosticsTailRef = useRef(true);
   const [followingDiagnosticsTail, setFollowingDiagnosticsTail] = useState(true);
@@ -417,7 +417,11 @@ function AdvancedHome(props: HomeProps) {
           </div>
         </DashboardPanel>
 
-        <DashboardPanel className="diagnostics-panel" title="诊断">
+        <DashboardPanel
+          className="diagnostics-panel"
+          title="诊断"
+          meta={<span className="diagnostic-error-count">错误 {props.snapshot.diagnostics.errorCount ?? 0} 条</span>}
+        >
           <div className="diagnostics-body">
             {diagnosticMessage && (
               <div className="diagnostics-status" aria-live="polite">
@@ -425,7 +429,11 @@ function AdvancedHome(props: HomeProps) {
                   {diagnosticMessage}
                 </p>
                 {isActionErrorMessage(diagnosticMessage) && (
-                  <button className="diagnostics-repair" disabled={props.busy} onClick={props.onRepair}>
+                  <button
+                    className="secondary-button diagnostics-repair"
+                    disabled={props.busy}
+                    onClick={props.onRepair}
+                  >
                     修复
                   </button>
                 )}

@@ -64,7 +64,7 @@ describe('settings diagnostic export', () => {
 
     expect(html).toContain('class="settings-diagnostics-bar"');
     expect(html).toContain('class="settings-diagnostics-summary" role="status" aria-live="polite" aria-atomic="true"');
-    expect(html).toContain('诊断日志');
+    expect(html).toContain('错误 0 条');
     expect(html).not.toContain('37 条');
     expect(html).toContain(
       'class="secondary-button settings-footer-action settings-diagnostics-export settings-action-export"'
@@ -90,7 +90,7 @@ describe('settings diagnostic export', () => {
     expect(barRule).toContain('grid-template-columns: minmax(0, 1fr) var(--settings-action-width)');
     expect(barRule).toContain('column-gap: 16px');
     expect(exportRule).toContain('grid-column: 2');
-    expect(footerActionRule).toContain('font-size: 18px');
+    expect(footerActionRule).toContain('font-size: var(--font-size-action)');
     expect(footerActionRule).toContain('font-weight: 700');
     expect(barRule).toContain('height: var(--settings-footer-row-height)');
     expect(updateRule).toContain('min-height: var(--settings-footer-row-height)');
@@ -123,8 +123,11 @@ describe('settings diagnostic export', () => {
   it.each([0, 200])('omits the session log count: %s', (logCount) => {
     const snapshot = createSnapshot(logCount);
     snapshot.diagnostics.issueKind = undefined;
+    snapshot.diagnostics.errorCount = 2;
 
-    expect(renderSettings('', snapshot)).not.toContain(`${logCount} 条`);
+    const html = renderSettings('', snapshot);
+    expect(html).toContain('错误 2 条');
+    expect(html).not.toContain(`${logCount} 条`);
   });
 
   it('caps a long diagnostic status without moving the diagnostic label or export action', async () => {

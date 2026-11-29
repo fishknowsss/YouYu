@@ -29,6 +29,7 @@ export type RuleSetTargetOptions = {
   microsoftTarget?: string;
   directTarget?: string;
   rejectTarget?: string;
+  proxyFallbackDomains?: readonly string[];
   customDirectRules?: string[];
   customProxyRules?: string[];
   enableAdvertisingBlock?: boolean;
@@ -46,6 +47,7 @@ const defaultApple = '苹果服务';
 const defaultMicrosoft = '微软服务';
 const defaultDirect = 'DIRECT';
 const defaultReject = 'REJECT';
+export const steamDownloadPolicy = 'Steam 下载';
 
 const ruleBase = 'https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash';
 const ruleProviderSizeLimitBytes = 32 * 1024 * 1024;
@@ -66,58 +68,71 @@ const ruleSets: Array<{ name: string; file: string; behavior: RuleProviderBehavi
   { name: 'Steam', file: 'Steam/Steam.yaml', behavior: 'classical' },
   { name: 'Apple', file: 'Apple/Apple_Classical.yaml', behavior: 'classical' },
   { name: 'Microsoft', file: 'Microsoft/Microsoft.yaml', behavior: 'classical' },
-  { name: 'China', file: 'China/China_Classical_No_Resolve.yaml', behavior: 'classical' },
-  { name: 'Proxy', file: 'Proxy/Proxy_Classical_No_Resolve.yaml', behavior: 'classical' }
+  { name: 'China', file: 'China/China_Classical_No_Resolve.yaml', behavior: 'classical' }
 ];
 
-const criticalProxyDomains = [
-  'openai.com',
-  'chatgpt.com',
-  'oaistatic.com',
-  'oaiusercontent.com',
-  'anthropic.com',
-  'claude.ai',
-  'gemini.google.com',
-  'aistudio.google.com',
-  'generativelanguage.googleapis.com',
-  'labs.google',
-  'flow.google.com',
-  'perplexity.ai',
-  'poe.com',
-  'pixverse.ai',
-  'github.com',
-  'githubassets.com',
-  'githubusercontent.com',
-  'githubcopilot.com',
-  'discord.com',
-  'discord.gg',
-  'discordapp.com',
-  'discordapp.net',
-  'discord.media',
-  'hcaptcha.com',
-  'hcaptchausercontent.com',
-  'js.hcaptcha.com',
-  'recaptcha.net',
-  'gstatic.com',
-  'challenges.cloudflare.com',
-  'turnstile.cloudflare.com'
-];
+const serviceDomains = {
+  ai: [
+    'openai.com',
+    'chatgpt.com',
+    'oaistatic.com',
+    'oaiusercontent.com',
+    'anthropic.com',
+    'claude.ai',
+    'gemini.google.com',
+    'aistudio.google.com',
+    'generativelanguage.googleapis.com',
+    'labs.google',
+    'flow.google.com',
+    'perplexity.ai',
+    'poe.com',
+    'pixverse.ai'
+  ],
+  dev: ['github.com', 'githubassets.com', 'githubusercontent.com', 'githubcopilot.com'],
+  discord: ['discord.com', 'discord.gg', 'discordapp.com', 'discordapp.net', 'discord.media'],
+  captcha: [
+    'hcaptcha.com',
+    'hcaptchausercontent.com',
+    'recaptcha.net',
+    'challenges.cloudflare.com',
+    'turnstile.cloudflare.com'
+  ],
+  media: ['youtube.com', 'youtu.be', 'googlevideo.com', 'ytimg.com', 'netflix.com', 'nflxvideo.net']
+};
 
-export function buildYouYuRuleProviders(downloadProxy = defaultProxy): Record<string, MihomoRuleProvider> {
+export const youYuServiceDnsDomains = Object.values(serviceDomains).flat();
+const criticalProxyDomains = new Set([
+  ...serviceDomains.ai,
+  ...serviceDomains.dev,
+  ...serviceDomains.discord,
+  ...serviceDomains.captcha,
+  'gstatic.com'
+]);
+
+export function buildYouYuRuleProviders(
+  downloadProxy = defaultProxy,
+  options: Pick<RuleSetTargetOptions, 'enableAdvertisingBlock' | 'enablePrivacyBlock'> = {}
+): Record<string, MihomoRuleProvider> {
   return Object.fromEntries(
-    ruleSets.map(({ name, file, behavior }) => [
-      name,
-      {
-        type: 'http',
-        behavior,
-        format: 'yaml',
-        interval: 86400,
-        'size-limit': ruleProviderSizeLimitBytes,
-        proxy: downloadProxy,
-        path: `./rulesets/${name}.yaml`,
-        url: `${ruleBase}/${file}`
-      } satisfies MihomoRuleProvider
-    ])
+    ruleSets
+      .filter(
+        ({ name }) =>
+          (name !== 'Advertising' || options.enableAdvertisingBlock) &&
+          (name !== 'Privacy' || options.enablePrivacyBlock)
+      )
+      .map(({ name, file, behavior }) => [
+        name,
+        {
+          type: 'http',
+          behavior,
+          format: 'yaml',
+          interval: 86400,
+          'size-limit': ruleProviderSizeLimitBytes,
+          proxy: downloadProxy,
+          path: `./rulesets/${name}.yaml`,
+          url: `${ruleBase}/${file}`
+        } satisfies MihomoRuleProvider
+      ])
   );
 }
 
@@ -136,6 +151,7 @@ export function buildYouYuPolicyGroups(options: string | YouYuPolicyGroupOptions
     { name: defaultDev, type: 'select', proxies: baseProxyRefs },
     { name: defaultCaptcha, type: 'select', proxies: baseProxyRefs },
     { name: defaultMedia, type: 'select', proxies: baseProxyRefs },
+    { name: steamDownloadPolicy, type: 'select', proxies: baseProxyRefs },
     { name: defaultApple, type: 'select', proxies: directFirstRefs },
     { name: defaultMicrosoft, type: 'select', proxies: directFirstRefs }
   ];
@@ -148,6 +164,7 @@ export function buildYouYuRuleSetRules(options: RuleSetTargetOptions = {}): stri
   const telegram = options.telegramTarget ?? defaultTelegram;
   const discord = options.discordTarget ?? defaultDiscord;
   const dev = options.devTarget ?? defaultDev;
+  const captcha = options.captchaTarget ?? defaultCaptcha;
   const apple = options.appleTarget ?? defaultApple;
   const microsoft = options.microsoftTarget ?? defaultMicrosoft;
   const direct = options.directTarget ?? defaultDirect;
@@ -158,7 +175,11 @@ export function buildYouYuRuleSetRules(options: RuleSetTargetOptions = {}): stri
   return dedupeRules([
     ...normalizeCustomRules(options.customDirectRules, direct),
     ...normalizeCustomRules(options.customProxyRules, proxy),
-    ...buildYouYuCriticalProxyRules(proxy),
+    ...serviceDomains.ai.map((domain) => 'DOMAIN-SUFFIX,' + domain + ',' + ai),
+    ...serviceDomains.dev.map((domain) => 'DOMAIN-SUFFIX,' + domain + ',' + dev),
+    ...serviceDomains.discord.map((domain) => 'DOMAIN-SUFFIX,' + domain + ',' + discord),
+    ...serviceDomains.captcha.map((domain) => 'DOMAIN-SUFFIX,' + domain + ',' + captcha),
+    ...serviceDomains.media.map((domain) => 'DOMAIN-SUFFIX,' + domain + ',' + media),
     ...(enableAdvertisingBlock ? [`RULE-SET,Advertising,${reject}`] : []),
     ...(enablePrivacyBlock ? [`RULE-SET,Privacy,${reject}`] : []),
     `RULE-SET,OpenAI,${ai}`,
@@ -174,19 +195,21 @@ export function buildYouYuRuleSetRules(options: RuleSetTargetOptions = {}): stri
     `RULE-SET,Google,${proxy}`,
     `RULE-SET,Apple,${apple}`,
     `RULE-SET,Microsoft,${microsoft}`,
+    ...(options.proxyFallbackDomains ?? [])
+      .filter((domain) => !youYuServiceDnsDomains.includes(domain))
+      .map((domain) => 'DOMAIN-SUFFIX,' + domain + ',' + proxy),
     `RULE-SET,China,${direct}`,
-    `RULE-SET,Proxy,${proxy}`,
     `MATCH,${proxy}`
   ]);
 }
 
 export function buildYouYuCriticalProxyRules(proxyTarget = defaultProxy): string[] {
-  return criticalProxyDomains.map((domain) => `DOMAIN-SUFFIX,${domain},${proxyTarget}`);
+  return [...criticalProxyDomains].map((domain) => `DOMAIN-SUFFIX,${domain},${proxyTarget}`);
 }
 
 export function isYouYuCriticalProxyDomain(domain: string): boolean {
   const normalized = domain.trim().toLowerCase();
-  return criticalProxyDomains.includes(normalized);
+  return criticalProxyDomains.has(normalized);
 }
 
 export function mergeProxyGroupsByName(existingGroups: unknown, groupsToAdd: unknown[]) {

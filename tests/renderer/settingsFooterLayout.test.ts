@@ -52,7 +52,7 @@ describe('settings footer layout', () => {
     const footerAction = getCssRule(source, '.settings-footer-action');
     const diagnosticsExport = getCssRule(source, '.settings-diagnostics-export');
 
-    expect(footerAction).toContain('font-size: 18px;');
+    expect(footerAction).toContain('font-size: var(--font-size-action);');
     expect(footerAction).toContain('font-weight: 700;');
     expect(diagnosticsExport).not.toContain('background: transparent;');
     expect(source).not.toContain('.settings-diagnostics-export:hover:not(:disabled)');

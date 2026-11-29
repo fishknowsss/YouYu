@@ -214,6 +214,7 @@ export type AppDiagnostics = {
   lastError?: string;
   logs: string[];
   logCount?: number;
+  errorCount?: number;
   logCapacity?: number;
   droppedLogCount?: number;
   issueKind?: DiagnosticIssueKind;

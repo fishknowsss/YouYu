@@ -82,16 +82,24 @@ describe('buildMihomoConfig', () => {
     expect(config.tun).toBeUndefined();
     expect(config.sniffer.enable).toBe(true);
     expect(config.rules[0]).toBe('PROCESS-NAME,ToDesk.exe,DIRECT');
+    expect(Object.keys(config['rule-providers'])).not.toEqual(expect.arrayContaining(['Advertising']));
+    expect(config['rule-providers']).not.toHaveProperty('Privacy');
+    expect(config['rule-providers']).not.toHaveProperty('Proxy');
+    expect(config.rules).not.toContain('RULE-SET,Proxy,节点选择');
     expect(config.rules).toEqual(
       expect.arrayContaining([
         `PROCESS-NAME,Steam.exe,${selector}`,
         `PROCESS-NAME,steamwebhelper.exe,${selector}`,
-        `DOMAIN-SUFFIX,openai.com,${selector}`,
-        `DOMAIN-SUFFIX,flow.google.com,${selector}`,
+        'DOMAIN-SUFFIX,openai.com,AI',
+        'DOMAIN-SUFFIX,github.com,开发平台',
+        'DOMAIN-SUFFIX,discord.com,Discord',
+        'DOMAIN-SUFFIX,challenges.cloudflare.com,验证码',
+        'DOMAIN-SUFFIX,googlevideo.com,国际媒体',
+        'DOMAIN-SUFFIX,flow.google.com,AI',
         `DOMAIN-SUFFIX,steampowered.com,${selector}`,
         `DOMAIN-SUFFIX,api.steampowered.com,${selector}`,
         `DOMAIN-SUFFIX,steamcommunity.com,${selector}`,
-        `DOMAIN-SUFFIX,steamcdn-a.akamaihd.net,${selector}`,
+        'DOMAIN-SUFFIX,steamcdn-a.akamaihd.net,Steam 下载',
         `DOMAIN-SUFFIX,steamcloud-ugc.storage.googleapis.com,${selector}`,
         'PROCESS-NAME,WinStore.App.exe,DIRECT',
         'PROCESS-NAME,StorePurchaseApp.exe,DIRECT',
@@ -112,7 +120,45 @@ describe('buildMihomoConfig', () => {
       ])
     );
     expect(config.rules.some((rule: string) => rule.startsWith('GEOIP,'))).toBe(false);
+    expect(config.rules.filter((rule: string) => rule.startsWith('DOMAIN-SUFFIX,openai.com,'))).toEqual([
+      'DOMAIN-SUFFIX,openai.com,AI'
+    ]);
+    expect(config.rules.indexOf('DOMAIN-SUFFIX,steamcontent.com,Steam 下载')).toBeLessThan(
+      config.rules.indexOf('PROCESS-NAME,Steam.exe,' + selector)
+    );
+    expect(config['proxy-groups'].find((group: { name: string }) => group.name === 'Steam 下载')?.proxies[0]).toBe(
+      selector
+    );
   });
+
+  it.each(['ruleset', 'subscription'] as const)(
+    'keeps private names and local networks direct in %s mode',
+    (ruleProfile) => {
+      const config = parse(
+        buildMihomoConfig({
+          subscriptionUrl: 'https://example.com/sub',
+          secret: 'fixture-controller-secret',
+          ruleProfile,
+          dnsEnhanced: true
+        })
+      );
+      expect(config.dns['fake-ip-filter']).toEqual(
+        expect.arrayContaining(['+.home.arpa', '+.local', '+.localhost', '+.lan'])
+      );
+      const localRules = [
+        'DOMAIN-SUFFIX,home.arpa,DIRECT',
+        'DOMAIN-SUFFIX,local,DIRECT',
+        'IP-CIDR,169.254.0.0/16,DIRECT,no-resolve',
+        'IP-CIDR6,fc00::/7,DIRECT,no-resolve',
+        'IP-CIDR6,fe80::/10,DIRECT,no-resolve'
+      ];
+      const finalMatch = config.rules.indexOf('MATCH,节点选择');
+      expect(finalMatch).toBeGreaterThan(0);
+      for (const rule of localRules) {
+        expect(config.rules.slice(0, finalMatch)).toContain(rule);
+      }
+    }
+  );
 
   it('keeps built-in safeguards while ignoring deprecated remote rule lists', () => {
     const yamlText = buildMihomoConfig({
@@ -169,6 +215,10 @@ describe('buildMihomoConfig', () => {
     expect(config.dns['cache-algorithm']).toBe('arc');
     expect(config.dns['prefer-h3']).toBe(false);
     expect(config.dns['nameserver-policy']['+.steampowered.com']).toEqual([
+      'https://1.1.1.1/dns-query#RULES',
+      'https://8.8.8.8/dns-query#RULES'
+    ]);
+    expect(config.dns['nameserver-policy']['+.github.com']).toEqual([
       'https://1.1.1.1/dns-query#RULES',
       'https://8.8.8.8/dns-query#RULES'
     ]);

@@ -17,11 +17,11 @@ type SnapshotMihomoApi = Pick<MihomoApiClient, 'listNodes' | 'listStrategies' | 
 
 type AppSnapshotDynamicState = {
   nodeSelectionNotice: AppSnapshot['nodeSelectionNotice'];
-  subscriptionRevision: number;
   update: AppUpdateSnapshot;
   lastError?: string;
   logs: string[];
   logCount: number;
+  errorCount: number;
   logCapacity: number;
   droppedLogCount: number;
 };
@@ -30,6 +30,7 @@ type AppSnapshotReaderDependencies = {
   readSettings: () => Promise<AppSettings>;
   getRuntimeStatus: () => AppStatus;
   getControllerPort: () => number;
+  getSubscriptionRevision: () => number;
   createMihomoApi: (options: { secret: string; controllerPort: number; shareProxyRead: true }) => SnapshotMihomoApi;
   readTrafficSnapshot: () => Promise<{
     identity?: AppSnapshot['trafficIdentity'];
@@ -62,7 +63,7 @@ export function createAppSnapshotReader(dependencies: AppSnapshotReaderDependenc
   return {
     needsNodeListRetry: () => nodeListUnavailable,
     async read(): Promise<AppSnapshot> {
-      const subscriptionRevision = dependencies.readDynamicState().subscriptionRevision;
+      const subscriptionRevision = dependencies.getSubscriptionRevision();
       const controllerPort = dependencies.getControllerPort();
       const settings = await dependencies.readSettings();
       const mihomoApi = dependencies.createMihomoApi({
@@ -92,12 +93,13 @@ export function createAppSnapshotReader(dependencies: AppSnapshotReaderDependenc
       ]);
       const nodeHealth = await dependencies.readNodeHealth(loadedCurrentNode, running, settings);
       const state = dependencies.readDynamicState();
+      const currentSubscriptionRevision = dependencies.getSubscriptionRevision();
       const status = dependencies.getRuntimeStatus();
       const sameRuntime =
         status === 'running' &&
         running &&
         controllerPort === dependencies.getControllerPort() &&
-        subscriptionRevision === state.subscriptionRevision;
+        subscriptionRevision === currentSubscriptionRevision;
       if (sameRuntime && loadedNodes) previousNodes = { key: nodeKey, nodes: loadedNodes };
       if (status !== 'running') previousNodes = undefined;
       nodeListUnavailable = status === 'running' && (!sameRuntime || !loadedNodes);
@@ -149,12 +151,13 @@ export function createAppSnapshotReader(dependencies: AppSnapshotReaderDependenc
         subscriptionUrl: settings.subscriptionUrl,
         bundledSubscription: settings.bundledSubscription,
         remoteSubscriptionUrl: settings.remoteSubscriptionUrl,
-        subscriptionRevision: state.subscriptionRevision,
+        subscriptionRevision: currentSubscriptionRevision,
         update: state.update,
         diagnostics: {
           lastError: state.lastError,
           logs: state.logs,
           logCount: state.logCount,
+          errorCount: state.errorCount,
           logCapacity: state.logCapacity,
           droppedLogCount: state.droppedLogCount,
           issueKind: dependencies.classifyDiagnosticIssue(state.lastError)

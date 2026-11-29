@@ -36,6 +36,12 @@ function NodeSelectView({
     () => (query ? snapshot.nodes.filter((node) => node.name.toLocaleLowerCase().includes(query)) : snapshot.nodes),
     [snapshot.nodes, query]
   );
+  const exitDescription =
+    snapshot.status !== 'running'
+      ? '未连接'
+      : snapshot.nodeListUnavailable || !snapshot.currentNode
+        ? '暂时无法读取出口'
+        : '当前出口：' + snapshot.currentNode;
   const subscriptionEmptyText = snapshot.subscriptionUrl
     ? snapshot.status === 'running'
       ? '先更新订阅'
@@ -51,9 +57,7 @@ function NodeSelectView({
     <div className="workspace fill-space">
       <WorkspaceHeader
         title="节点"
-        description={
-          snapshot.status === 'running' && snapshot.currentNode ? '当前出口：' + snapshot.currentNode : '未连接'
-        }
+        description={exitDescription}
         actions={
           <>
             <input

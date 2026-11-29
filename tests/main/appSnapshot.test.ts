@@ -70,9 +70,9 @@ function createReader(overrides: Record<string, unknown> = {}) {
       }
     })),
     readNodeHealth: vi.fn(async () => nodeHealth),
+    getSubscriptionRevision: vi.fn(() => 12),
     readDynamicState: vi.fn(() => ({
       nodeSelectionNotice: { id: 9, message: '已选择日本节点' },
-      subscriptionRevision: 12,
       update: {
         currentVersion: '1.7.13',
         buildChannel: 'standard' as const,
@@ -82,6 +82,7 @@ function createReader(overrides: Record<string, unknown> = {}) {
       lastError: 'sample error',
       logs: ['first', 'second'],
       logCount: 2,
+      errorCount: 1,
       logCapacity: 400,
       droppedLogCount: 1
     })),
@@ -131,6 +132,7 @@ describe('createAppSnapshotReader', () => {
         lastError: 'sample error',
         logs: ['first', 'second'],
         logCount: 2,
+        errorCount: 1,
         logCapacity: 400,
         droppedLogCount: 1,
         issueKind: 'network'
@@ -142,6 +144,7 @@ describe('createAppSnapshotReader', () => {
       shareProxyRead: true
     });
     expect(dependencies.readNodeHealth).toHaveBeenCalledWith('日本 01', true, settings);
+    expect(dependencies.readDynamicState).toHaveBeenCalledOnce();
   });
 
   it('keeps the latest valid list on a transient read failure and drops it across runtime changes', async () => {

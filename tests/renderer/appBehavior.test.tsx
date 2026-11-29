@@ -875,7 +875,7 @@ describe('advanced home diagnostics', () => {
 
   it('shows recent diagnostic entries without displaying the retained log total', () => {
     const snapshot = createRegisteredRendererSnapshot();
-    snapshot.diagnostics = { logs: ['recent entry'], logCount: 200 };
+    snapshot.diagnostics = { logs: ['recent entry'], logCount: 200, errorCount: 3 };
 
     const html = renderToStaticMarkup(
       <Home
@@ -896,7 +896,8 @@ describe('advanced home diagnostics', () => {
       />
     );
 
-    expect(html).not.toContain('<span>200 条</span>');
+    expect(html).toContain('错误 3 条');
+    expect(html).not.toContain('200 条');
     expect(html).toContain('recent entry');
   });
 
