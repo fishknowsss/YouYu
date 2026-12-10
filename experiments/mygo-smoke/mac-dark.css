@@ -90,14 +90,23 @@
   .youyu-mac .diagnostics-log span { color: var(--ink-soft); }
   .youyu-mac .route-test-row { border-bottom-color: var(--line); }
   .youyu-mac .nav-list > button:not(.active) {
-    background: rgb(255 255 255 / 3.5%);
-    border-color: rgb(255 255 255 / 6%);
+    background: transparent;
+    border-color: transparent;
     color: var(--ink-soft);
   }
   .youyu-mac .nav-list > button:not(.active):hover {
-    background: rgb(255 255 255 / 8%);
-    border-color: rgb(255 255 255 / 12%);
+    background: rgb(255 255 255 / 6.5%);
+    border-color: transparent;
     color: var(--ink);
+  }
+  .youyu-mac .nav-list > .mac-material {
+    background: #332c44;
+    border-color: rgb(255 255 255 / 11%);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 11%), 0 2px 6px rgb(0 0 0 / 28%);
+  }
+  .youyu-mac .version-chip {
+    border-color: color-mix(in srgb, var(--accent-strong) 24%, var(--line));
+    background: rgb(255 255 255 / 3%);
   }
   .youyu-mac .test-retry {
     background: var(--surface-raised);
@@ -128,12 +137,24 @@
     background: var(--surface-raised);
     border-color: var(--line-strong);
     color: var(--ink);
+    box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 10%), 0 1px 3px rgb(0 0 0 / 22%);
   }
   .youyu-mac .settings-panel .settings-action-sync:hover:not(:disabled),
   .youyu-mac .settings-panel .settings-action-export:hover:not(:disabled) {
     background: var(--interactive-hover-strong);
     border-color: var(--accent-strong);
     color: var(--ink);
+  }
+  .youyu-mac .settings-panel .settings-action-update.secondary-button {
+    background: #352949;
+    border-color: #6b5394;
+    color: #e2cbff;
+    box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 11%), 0 1px 3px rgb(0 0 0 / 26%);
+  }
+  .youyu-mac .settings-panel .settings-action-update.secondary-button:hover:not(:disabled) {
+    background: #43345c;
+    border-color: var(--accent-strong);
+    color: #fff;
   }
   .youyu-mac .settings-panel .settings-action-repair {
     background: #3d2433;

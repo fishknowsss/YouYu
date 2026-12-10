@@ -14,7 +14,6 @@ export default defineConfig({
   ...shared.renderer,
   define: { ...shared.renderer.define, __YOUYU_APP_VERSION__: JSON.stringify(product.version) },
   plugins: [
-    ...shared.renderer.plugins,
     {
       name: 'youyu-native-development-bridge',
       enforce: 'pre',
@@ -24,10 +23,12 @@ export default defineConfig({
       },
       transform(code, id) {
         if (id === resolve(root, 'src/renderer/pages/TestPage.tsx')) {
-          return code.replace(
-            /(\{\s*key:\s*'cloudflare'[^}]*\})\r?\n(\s*\];)/,
-            "$1,\n  { key: 'tco' as ConnectivityServiceKey, name: 't.co 短链', url: 'https://t.co', category: 'special' }\n$2"
-          );
+          return code
+            .replace(/\s*\{\s*key:\s*['"]pixverse['"][^}]*\},?\r?\n/, '\n')
+            .replace(
+              /(\{\s*key:\s*['"]cloudflare['"][^}]*\}),?\r?\n(\s*\];)/,
+              "$1,\n  { key: 'tco' as ConnectivityServiceKey, name: 't.co 短链', url: 'https://t.co', category: 'special' }\n$2"
+            );
         }
         if (id === resolve(root, 'src/renderer/components/NodeList.tsx')) {
           return (
@@ -123,7 +124,8 @@ export default defineConfig({
             .replace('</React.StrictMode>\n);', '</React.StrictMode>\n  );\n});');
         }
       }
-    }
+    },
+    ...shared.renderer.plugins
   ],
   css: {
     postcss: {

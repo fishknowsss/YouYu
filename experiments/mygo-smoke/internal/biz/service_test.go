@@ -236,3 +236,16 @@ func TestCrossNICAndNetworkEventParsing(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeISOMillisFixesNanosecondTimestamps(t *testing.T) {
+	now := time.Date(2026, 12, 10, 10, 35, 13, 123456789, time.UTC)
+	if got := formatISOMillis(now); got != "2026-12-10T10:35:13.123Z" {
+		t.Fatalf("formatISOMillis = %q, want millisecond ISO", got)
+	}
+	if got := normalizeISOMillis("2026-12-10T10:35:13.987654321Z", now); got != "2026-12-10T10:35:13.987Z" {
+		t.Fatalf("normalizeISOMillis(nano) = %q", got)
+	}
+	if got := normalizeISOMillis("invalid", now); got != "2026-12-10T10:35:13.123Z" {
+		t.Fatalf("normalizeISOMillis(invalid) = %q", got)
+	}
+}

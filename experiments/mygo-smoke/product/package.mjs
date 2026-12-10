@@ -152,7 +152,7 @@ try {
       const sizePx = px * scale;
       await sharp(iconSrc)
         .resize(sizePx, sizePx)
-        .png({ palette: true, compressionLevel: 9, effort: 10 })
+        .png({ compressionLevel: 9 })
         .toFile(join(iconset, 'icon_' + px + 'x' + px + (scale === 2 ? '@2x' : '') + '.png'));
     }
   command('iconutil', ['-c', 'icns', iconset, '-o', join(res, 'AppIcon.icns')]);

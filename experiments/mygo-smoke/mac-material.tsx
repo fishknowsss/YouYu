@@ -34,12 +34,12 @@ const darkPanelOptics: GlassOptics = {
   ...panelOptics, rim: .16, light: .12,
 };
 const selectionOptics: GlassOptics = {
-  bevel: .24, fresnel: .16, inner: .08, reflection: .12, caustic: 0,
-  rim: .20, rimWidth: .64, light: .16, shadow: 0,
+  bevel: .10, fresnel: .08, inner: .04, reflection: .06, caustic: 0,
+  rim: .14, rimWidth: .55, light: .10, shadow: 0,
   cursorLight: false, pointerLight: false,
 };
 const darkSelectionOptics: GlassOptics = {
-  ...selectionOptics, rim: .22, light: .16,
+  ...selectionOptics, rim: .16, light: .10,
 };
 const controlOptics: GlassOptics = {
   bevel: .22, fresnel: .14, inner: .07, reflection: .12, caustic: 0,

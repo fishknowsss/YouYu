@@ -74,6 +74,20 @@ return true;`, dark))
 				if err := settleMacPresentation(d); err != nil {
 					return err
 				}
+				if pair[0] == "测试" {
+					if _, err := nativeEval(d.main, `
+const body=document.querySelector('.route-test-body');
+const rows=Array.from(document.querySelectorAll('.route-test-row'));
+const names=rows.map(r=>r.querySelector('.test-service-name')?.textContent?.trim());
+if(names.includes('PixVerse')) throw new Error('PixVerse should be removed from Mac Test page');
+if(!names.includes('t.co 短链')) throw new Error('t.co 短链 missing; rows='+rows.length+' names='+names.join(','));
+const bodyRect=body.getBoundingClientRect();
+const lastRect=rows[rows.length-1].getBoundingClientRect();
+if(lastRect.bottom>bodyRect.bottom+1.5) throw new Error('Test row clipped: rows='+rows.length+' bodyH='+bodyRect.height.toFixed(1)+' rowH='+rows[0].getBoundingClientRect().height.toFixed(1)+' lastBottom='+lastRect.bottom.toFixed(1)+' bodyBottom='+bodyRect.bottom.toFixed(1));
+return true;`); err != nil {
+						return fmt.Errorf("test page layout: %w", err)
+					}
+				}
 				if err := screenshot(d.main, pair[1]); err != nil {
 					return err
 				}

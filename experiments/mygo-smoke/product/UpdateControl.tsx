@@ -33,7 +33,7 @@ export function MacUpdateControl({
         <strong>{status}</strong>
       </div>
       <button
-        className="secondary-button settings-footer-action"
+        className={`${installable ? 'wide-button' : 'secondary-button'} settings-footer-action settings-action-update`}
         disabled={busy || loading}
         onClick={installable ? onInstallUpdate : onCheckUpdate}
       >

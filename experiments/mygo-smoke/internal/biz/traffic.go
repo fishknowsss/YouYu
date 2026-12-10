@@ -27,6 +27,25 @@ import (
 
 var beijingZone = time.FixedZone("Asia/Shanghai", 8*3600)
 
+const isoMillisLayout = "2006-01-02T15:04:05.000Z"
+
+func formatISOMillis(t time.Time) string {
+	return t.UTC().Format(isoMillisLayout)
+}
+
+func normalizeISOMillis(raw string, fallback time.Time) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+			return formatISOMillis(parsed)
+		}
+		if parsed, err := time.Parse(time.RFC3339, trimmed); err == nil {
+			return formatISOMillis(parsed)
+		}
+	}
+	return formatISOMillis(fallback)
+}
+
 func BeijingDateKey(t time.Time) string {
 	return t.In(beijingZone).Format("2006-01-02")
 }
@@ -415,12 +434,18 @@ func (s *TrafficStore) GetOrCreatePendingReport(now time.Time) (*pendingTrafficR
 			ID:               newUUID(),
 			Upload:           f.PendingUpload,
 			Download:         f.PendingDownload,
-			ReportedAt:       now.UTC().Format(time.RFC3339Nano),
+			ReportedAt:       formatISOMillis(now),
 			LocalDate:        dayKey,
 			LocalDayUpload:   &lu,
 			LocalDayDownload: &ld,
 		}
 		_ = s.writeLocked(f)
+	} else {
+		normalized := normalizeISOMillis(f.PendingReport.ReportedAt, now)
+		if normalized != f.PendingReport.ReportedAt {
+			f.PendingReport.ReportedAt = normalized
+			_ = s.writeLocked(f)
+		}
 	}
 	repCopy := *f.PendingReport
 	idCopy := *f.Identity
@@ -447,7 +472,7 @@ func (s *TrafficStore) MarkReported(reportID string, upload, download int64, tot
 		f.PendingDownload = 0
 	}
 	f.PendingReport = nil
-	ts := now.UTC().Format(time.RFC3339Nano)
+	ts := formatISOMillis(now)
 	f.LastReportedAt = ts
 	if f.Identity != nil {
 		f.Identity.LastReportedAt = ts
