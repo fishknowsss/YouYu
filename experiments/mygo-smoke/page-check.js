@@ -123,9 +123,10 @@ globalThis.__youyuNativeCheck = async function (expected) {
       card.click();
       await settle();
       ensure(card.getAttribute('aria-pressed') === 'true', 'Pet selection did not update');
+      ensure(!card.querySelector('.pet-sprite-static'), 'Selected pet pose did not auto-play');
       ensure(
-        document.querySelector('.pet-preview-detail h2')?.textContent === card.getAttribute('aria-label'),
-        'Pet inspector did not follow selection'
+        card.querySelector('.mac-pet-name')?.textContent === card.getAttribute('aria-label'),
+        'Pet card label missing'
       );
     }
     layout.petStates = cards.length;

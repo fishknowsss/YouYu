@@ -799,7 +799,10 @@ func (d *Desktop) run() {
 				interval = 120 * time.Millisecond
 			}
 		}
-		if d.frame != nil || d.drag != nil || d.drop != nil {
+		if d.frame != nil {
+			// Match ProMotion 120Hz display refresh during active mode-switch spring.
+			interval = 8 * time.Millisecond
+		} else if d.drag != nil || d.drop != nil {
 			interval = 16 * time.Millisecond
 		}
 		if !d.mainHibernateAt.IsZero() {
@@ -901,8 +904,12 @@ func (d *Desktop) showMain() {
 		w := d.createMainWindowLocked()
 		if d.mode == "advanced" && d.advancedBounds.Width > 0 {
 			w.SetContentBounds(d.advancedBounds)
+			setMainMinimumContentSize(w, min(d.mainMetrics.MinWidth, d.advancedBounds.Width), min(d.mainMetrics.MinHeight, d.advancedBounds.Height))
 		} else if d.lastMainBounds.Width > 0 {
-			w.SetContentBounds(centeredFrame(d.lastMainBounds, 380, 420, mygo.Screen.DisplayMatching(d.lastMainBounds).WorkArea))
+			target := centeredFrame(d.lastMainBounds, 380, 420, mygo.Screen.DisplayMatching(d.lastMainBounds).WorkArea)
+			setMainMinimumContentSize(w, min(340, target.Width), min(360, target.Height))
+			w.SetContentBounds(target)
+			setMainMinimumContentSize(w, target.Width, target.Height)
 		}
 		d.mainShowPending = true
 		mainURL := "/?native=1&demo=readme"

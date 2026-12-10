@@ -75,10 +75,7 @@ html.youyu-mac {
 .youyu-mac .workspace.fill-space {
   grid-template-rows: auto minmax(0, 1fr) 22px;
 }
-.youyu-mac .advanced-workspace {
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 8px;
-}
+.youyu-mac .advanced-workspace:not(.test-workspace),
 .youyu-mac .settings-workspace,
 .youyu-mac .pet-preview-page {
   grid-template-rows: 0 minmax(0, 1fr);
@@ -117,6 +114,7 @@ html.youyu-mac {
   color: var(--ink-soft);
   line-height: 20px;
 }
+.youyu-mac .advanced-workspace:not(.test-workspace) .workspace-header,
 .youyu-mac .settings-workspace .workspace-header,
 .youyu-mac .pet-preview-page .workspace-header {
   height: 0;
@@ -125,28 +123,29 @@ html.youyu-mac {
   padding: 0;
   overflow: hidden;
 }
-.youyu-mac .advanced-workspace:not(.test-workspace) .workspace-header {
-  min-height: 29px;
-  justify-content: flex-end;
-}
-.youyu-mac .advanced-workspace:not(.test-workspace) .workspace-header-copy p {
-  display: none;
-}
 /* Single-screen zero-scroll Test page layout (14 standard + t.co = 15 rows). */
 .youyu-mac .test-workspace {
   --route-test-scrollbar-gutter: 0px;
-  grid-template-rows: 28px minmax(0, 1fr);
+  grid-template-rows: 30px minmax(0, 1fr);
   gap: 6px;
 }
 .youyu-mac .test-workspace .workspace-header {
-  height: 28px;
-  min-height: 28px;
+  height: 30px;
+  min-height: 30px;
+  align-items: center;
+}
+.youyu-mac .test-workspace .header-actions {
+  height: 30px;
+  min-height: 30px;
+  align-items: center;
 }
 .youyu-mac .test-workspace .workspace-header .wide-button {
   height: 28px;
-  min-width: 76px;
+  min-height: 28px;
+  min-width: 78px;
   padding: 0 12px;
   font-size: 12.5px;
+  line-height: 1;
 }
 .youyu-mac .test-panel {
   min-height: 0;
@@ -243,6 +242,7 @@ html.youyu-mac {
   padding: 0 var(--mac-chrome-inset) 0 calc(var(--mygo-titlebar-inset-left, 72px) + 14px);
   color: var(--ink);
   background: transparent;
+  contain: layout style;
   --app-region: drag;
   user-select: none;
 }
@@ -278,14 +278,16 @@ html.youyu-mac {
   border-radius: 999px;
   color: var(--ink-soft);
   background: var(--mac-btn-bg);
-  backdrop-filter: blur(12px) saturate(1.25);
   box-shadow: var(--mac-btn-shadow);
   font: 600 12px/18px var(--font-sans);
   cursor: pointer;
   transition: border-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
   --app-region: no-drag;
 }
-.youyu-mac .mac-mode-button:hover {
+.youyu-mac[data-youyu-resizing] .mac-mode-button {
+  transition: none !important;
+}
+.youyu-mac:not([data-youyu-transition]) .mac-mode-button:hover {
   border-color: var(--mac-btn-border-hover);
   color: var(--ink);
   box-shadow: var(--mac-btn-shadow-hover);
@@ -520,38 +522,196 @@ html.youyu-mac {
 .youyu-mac .node.switching {
   transform: none;
 }
+.youyu-mac .mac-pet-gallery-layout {
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+.youyu-mac .mac-pet-gallery-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+  align-content: stretch;
+  gap: 8px;
+  padding-right: 0;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.youyu-mac .mac-pet-card {
+  height: auto;
+  min-height: 0;
+  padding: 6px 6px 7px;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 3px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+.youyu-mac .mac-pet-card:hover:not(.active) {
+  box-shadow: var(--mac-card-hover-shadow);
+}
 .youyu-mac .pet-preview-card.active {
-  border-width: 1px;
-  box-shadow: inset 0 0 0 1px var(--accent-strong);
+  border: 1px solid var(--mac-active-node-border);
+  background: var(--mac-active-node-bg);
+  box-shadow: var(--mac-active-node-shadow);
+}
+.youyu-mac .mac-pet-stage {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.youyu-mac .mac-pet-stage :is(.pet-sprite-edgeLeft, .pet-sprite-edgeLeftBlink, .pet-sprite-edgeLeftSleep) {
+  transform: translateX(-4px);
+}
+.youyu-mac .mac-pet-stage :is(.pet-sprite-edgeRight, .pet-sprite-edgeRightBlink, .pet-sprite-edgeRightSleep) {
+  transform: translateX(4px) scaleX(-1);
+}
+.youyu-mac .mac-pet-card.active .mac-pet-stage :is(.pet-sprite-edgeLeft, .pet-sprite-edgeLeftBlink, .pet-sprite-edgeLeftSleep) {
+  transform: translateX(-4px) scale(1.04);
+}
+.youyu-mac .mac-pet-card.active .mac-pet-stage :is(.pet-sprite-edgeRight, .pet-sprite-edgeRightBlink, .pet-sprite-edgeRightSleep) {
+  transform: translateX(4px) scaleX(-1.04) scaleY(1.04);
+}
+.youyu-mac .mac-pet-meta {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+  text-align: center;
+}
+.youyu-mac .mac-pet-name {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 15px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.youyu-mac .mac-pet-card.active .mac-pet-name {
+  color: var(--accent-strong);
+}
+.youyu-mac .mac-pet-hint {
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.youyu-mac .mac-pet-card.active .mac-pet-hint {
+  color: var(--ink-soft);
 }
 .youyu-mac .pet-preview-stage .pet-sprite-static::before { content: none; }
 .youyu-mac .pet-preview-inspector :is(.pet-sprite-topSleep, .pet-sprite-bottomSleep)::before { text-shadow: none; }
 .youyu-mac .settings-panel {
-  --settings-row-height: 62px;
-  --settings-control-height: 42px;
-  --settings-footer-row-height: 48px;
-  --settings-row-gap: 14px;
+  --settings-row-height: 60px;
+  --settings-control-height: 40px;
+  --settings-footer-row-height: 46px;
+  --settings-row-gap: 12px;
   --settings-action-width: 110px;
-  padding: 22px 24px;
+  padding: 20px 24px;
 }
 .youyu-mac .settings-form-grid {
-  grid-template-columns: minmax(260px, 1fr) 188px var(--settings-action-width);
+  grid-template-columns: minmax(276px, 1fr) 172px var(--settings-action-width);
   grid-template-rows: repeat(6, auto);
   column-gap: 12px;
-  row-gap: 14px;
+  row-gap: 12px;
   align-content: space-between;
   height: 100%;
   max-height: none;
   margin-block: 0;
 }
-.youyu-mac .settings-form-grid > .settings-row:nth-child(4) {
-  margin-top: 6px;
-  padding-top: 18px;
+.youyu-mac .settings-form-grid > .settings-row:nth-child(5) {
+  margin-top: 4px;
+  padding-top: 14px;
   border-top: 1px solid var(--line);
 }
-.youyu-mac .settings-form-grid > .settings-row:nth-child(4) :is(.network-route-toggle, .network-status-item, .settings-control-button) {
-  height: 46px;
-  min-height: 46px;
+/* Horizontal segmented sliders in Settings (规则来源 / 后台刷新 / TUN 虚拟网卡). */
+.youyu-mac .mac-seg-control {
+  --seg-count: 2;
+  --seg-index: 0;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--seg-count), minmax(0, 1fr));
+  align-items: center;
+  height: var(--settings-control-height);
+  padding: 3px;
+  border-radius: var(--mac-control-radius);
+  border: 1px solid var(--mac-track-border);
+  background: var(--mac-track-bg);
+  box-shadow: var(--mac-track-shadow);
+  isolation: isolate;
+}
+.youyu-mac .mac-seg-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / var(--seg-count));
+  border-radius: calc(var(--mac-control-radius) - 3px);
+  border: 1px solid var(--mac-seg-neutral-border);
+  background: var(--mac-seg-neutral-bg);
+  box-shadow: var(--mac-btn-shadow);
+  transform: translateX(calc(var(--seg-index) * 100%));
+  transition: transform 210ms cubic-bezier(.22, 1, .36, 1), background 150ms ease, border-color 150ms ease;
+  pointer-events: none;
+  z-index: 0;
+}
+.youyu-mac .mac-seg-control.is-tone-purple .mac-seg-thumb {
+  background: var(--mac-seg-purple-bg);
+  border-color: var(--mac-seg-purple-border);
+  box-shadow: var(--mac-segment-shadow);
+}
+.youyu-mac .mac-seg-control.is-tone-indigo .mac-seg-thumb {
+  background: var(--mac-seg-indigo-bg);
+  border-color: var(--mac-seg-indigo-border);
+  box-shadow: var(--mac-segment-shadow);
+}
+.youyu-mac .mac-seg-control.is-tone-emerald .mac-seg-thumb {
+  background: var(--mac-seg-emerald-bg);
+  border-color: var(--mac-seg-emerald-border);
+  box-shadow: var(--mac-segment-shadow);
+}
+.youyu-mac .mac-seg-control.is-tone-locked .mac-seg-thumb {
+  background: var(--mac-seg-locked-bg);
+  border-color: var(--mac-seg-locked-border);
+  box-shadow: none;
+}
+.youyu-mac .mac-seg-option {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  min-width: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: calc(var(--mac-control-radius) - 3px);
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 13px !important;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 140ms ease;
+}
+.youyu-mac .mac-seg-option:hover:not(:disabled):not(.is-active) {
+  color: var(--ink);
+}
+.youyu-mac .mac-seg-control:is(.is-tone-purple, .is-tone-indigo, .is-tone-emerald) .mac-seg-option.is-active {
+  color: #fff;
+}
+.youyu-mac .mac-seg-control.is-tone-neutral .mac-seg-option.is-active {
+  color: var(--mac-seg-neutral-ink);
+}
+.youyu-mac .mac-seg-control.is-tone-locked .mac-seg-option {
+  cursor: default;
+  color: var(--muted);
+}
+.youyu-mac .mac-seg-control.is-tone-locked .mac-seg-option.is-active {
+  color: var(--mac-seg-locked-ink);
 }
 .youyu-mac .settings-panel .settings-subscription-field,
 .youyu-mac .settings-panel .settings-control-field {

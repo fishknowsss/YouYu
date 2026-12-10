@@ -159,13 +159,16 @@ navButtons[3].click();
 await frame();
 await frame();
 const pets = [...document.querySelectorAll('.pet-preview-card')];
-if (pets.length !== 24 || !fits('.pet-preview-grid') || !fits('.pet-preview-inspector') ||
-    new Set(pets.map(pet => box(pet)[0])).size !== 4)
-  findings.push('pet preview did not restore its four-column scrollable grid');
+if (pets.length !== 24 || !fits('.pet-preview-grid') || !noOverflow('.pet-preview-grid') ||
+    new Set(pets.map(pet => box(pet)[0])).size !== 6 ||
+    new Set(pets.map(pet => box(pet)[1])).size !== 4)
+  findings.push('pet preview did not render a 6x4 single-screen grid');
+if (pets[0].getAttribute('aria-pressed') !== 'true' || pets[0].querySelector('.pet-sprite-static'))
+  findings.push('first pet pose did not auto-play by default');
 pets.at(-1).click();
 await frame();
-if (document.querySelector('.pet-preview-detail h2')?.textContent !== pets.at(-1).getAttribute('aria-label'))
-  findings.push('last pet pose did not update the preview');
+if (pets.at(-1).getAttribute('aria-pressed') !== 'true' || pets.at(-1).querySelector('.pet-sprite-static'))
+  findings.push('last pet pose did not switch active animation');
 
 navButtons[4].click();
 await frame();

@@ -1,0 +1,24 @@
+/* macOS desktop pet top-edge alignment: mirror bottomSleep (+26px) so topSleep hugs the menu bar flush. */
+.youyu-mac-pet .pet-sprite-topSleep {
+  transform-origin: center center;
+  transform: translateY(-26px) rotate(180deg) scaleX(1.18) scaleY(0.94);
+  animation: mac-pet-top-prone-sleep 2400ms ease-in-out infinite;
+}
+
+@keyframes mac-pet-top-prone-sleep {
+  0%,
+  100% {
+    transform: translateY(-26px) rotate(180deg) scaleX(1.18) scaleY(0.94);
+  }
+
+  50% {
+    transform: translateY(-29px) rotate(180deg) scaleX(1.2) scaleY(0.91);
+  }
+}
+
+.youyu-mac-pet .pet-hit-target-topSleep {
+  width: 118px;
+  height: 96px;
+  top: 0;
+  transform: translateX(-50%);
+}

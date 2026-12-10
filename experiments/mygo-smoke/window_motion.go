@@ -13,7 +13,7 @@ import (
 type springAxis struct{ position, velocity float64 }
 
 func (s springAxis) step(target, dt float64) springAxis {
-	const omega = 23.0
+	const omega = 18.5
 	offset := s.position - target
 	coefficient := s.velocity + omega*offset
 	exp := math.Exp(-omega * dt)
@@ -100,7 +100,7 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 			width, height = d.advancedBounds.Width, d.advancedBounds.Height
 		}
 		target := centeredFrame(current, width, height, mygo.Screen.DisplayMatching(current).WorkArea)
-		d.main.SetMinimumSize(min(340, target.Width), min(360, target.Height))
+		setMainMinimumContentSize(d.main, min(340, target.Width), min(360, target.Height))
 		motion := newFrameMotion(current, target, now)
 		motion.mode = mode
 		if old != nil {
@@ -134,8 +134,15 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 	}
 }
 func (d *Desktop) finishMode(mode string, target mygo.Rectangle) {
-	if mode == "advanced" && d.main != nil {
-		d.main.SetMinimumSize(min(d.mainMetrics.MinWidth, target.Width), min(d.mainMetrics.MinHeight, target.Height))
+	if d.main == nil {
+		return
+	}
+	if mode == "advanced" {
+		setMainMinimumContentSize(d.main, min(d.mainMetrics.MinWidth, target.Width), min(d.mainMetrics.MinHeight, target.Height))
+	} else {
+		// Default compact size (380x420) is also the exact minimum size so
+		// interactive dragging never snaps larger and cannot shrink below default.
+		setMainMinimumContentSize(d.main, target.Width, target.Height)
 	}
 }
 func (d *Desktop) tickMainFrame(now time.Time) {

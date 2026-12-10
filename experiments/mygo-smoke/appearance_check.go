@@ -67,7 +67,7 @@ return true;`, dark))
 			return err
 		}
 		if !dark {
-			for _, pair := range [][2]string{{"节点", "mac-light-nodes"}, {"测试", "mac-light-test"}, {"设置", "mac-light-settings"}} {
+			for _, pair := range [][2]string{{"节点", "mac-light-nodes"}, {"测试", "mac-light-test"}, {"桌宠", "mac-light-pet"}, {"设置", "mac-light-settings"}} {
 				if _, err := nativeEval(d.main, fmt.Sprintf(`Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent==='%s').click();return true;`, pair[0])); err != nil {
 					return err
 				}
@@ -84,6 +84,9 @@ if(!names.includes('t.co 短链')) throw new Error('t.co 短链 missing; rows='+
 const bodyRect=body.getBoundingClientRect();
 const lastRect=rows[rows.length-1].getBoundingClientRect();
 if(lastRect.bottom>bodyRect.bottom+1.5) throw new Error('Test row clipped: rows='+rows.length+' bodyH='+bodyRect.height.toFixed(1)+' rowH='+rows[0].getBoundingClientRect().height.toFixed(1)+' lastBottom='+lastRect.bottom.toFixed(1)+' bodyBottom='+bodyRect.bottom.toFixed(1));
+const hdr=document.querySelector('.test-workspace .workspace-header').getBoundingClientRect();
+const btn=document.querySelector('.test-workspace .workspace-header .wide-button').getBoundingClientRect();
+if(btn.top<hdr.top-1 || btn.bottom>hdr.bottom+1) throw new Error('Test action button clipped: btn='+JSON.stringify([btn.top,btn.bottom])+' hdr='+JSON.stringify([hdr.top,hdr.bottom]));
 return true;`); err != nil {
 						return fmt.Errorf("test page layout: %w", err)
 					}
@@ -119,30 +122,27 @@ return true;`); err != nil {
 	}); err != nil {
 		return err
 	}
-	if _, err := nativeEval(d.main, `document.querySelector('.settings-select-trigger:not(:disabled)').click();return true;`); err != nil {
-		return err
-	}
-	if err := nativeUntil(func() bool {
-		v, err := nativeEval(d.main, `return !!document.querySelector('.settings-select-listbox');`)
-		return err == nil && v == true
-	}); err != nil {
+	if _, err := nativeEval(d.main, `
+const controls=Array.from(document.querySelectorAll('.settings-panel .mac-seg-control'));
+if(controls.length<3) throw new Error('Expected 3 segmented sliders in Mac Settings, got '+controls.length);
+const tunOn=document.querySelector('.mac-tun-control button:nth-of-type(2)');
+tunOn.click();
+await new Promise(requestAnimationFrame);
+if(tunOn.getAttribute('aria-checked')!=='true' || !document.querySelector('.mac-tun-control.is-tone-emerald')) throw new Error('TUN slider did not switch to emerald active tone');
+return true;`); err != nil {
 		return err
 	}
 	if err := settleMacPresentation(d); err != nil {
-		return err
-	}
-	if err := requireGlass(d, ".settings-select-listbox"); err != nil {
 		return err
 	}
 	if err := screenshot(d.main, "mac-dark-settings"); err != nil {
 		return err
 	}
 	if _, err := nativeEval(d.main, `
-const trigger=document.querySelector('.settings-select-trigger[aria-expanded="true"]');
-trigger.focus();
-trigger.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape',bubbles:true}));
+const tunOff=document.querySelector('.mac-tun-control button:nth-of-type(1)');
+tunOff.click();
 await new Promise(requestAnimationFrame);
-if(document.querySelector('.settings-select-listbox') || document.activeElement!==trigger) throw new Error('Settings Escape lost focus');
+if(tunOff.getAttribute('aria-checked')!=='true') throw new Error('TUN slider did not restore idle state');
 return true;`); err != nil {
 		return err
 	}
@@ -169,6 +169,10 @@ return true;`); err != nil {
 			}
 		} else if label == "测试" {
 			if err := screenshot(d.main, "mac-dark-test"); err != nil {
+				return err
+			}
+		} else if label == "桌宠" {
+			if err := screenshot(d.main, "mac-dark-pet"); err != nil {
 				return err
 			}
 		}

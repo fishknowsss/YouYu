@@ -28,7 +28,8 @@ export default defineConfig({
             .replace(
               /(\{\s*key:\s*['"]cloudflare['"][^}]*\}),?\r?\n(\s*\];)/,
               "$1,\n  { key: 'tco' as ConnectivityServiceKey, name: 't.co 短链', url: 'https://t.co', category: 'special' }\n$2"
-            );
+            )
+            .replace("'先启动代理'", "'开启代理后可测各站点连通状态'");
         }
         if (id === resolve(root, 'src/renderer/components/NodeList.tsx')) {
           return (
@@ -50,6 +51,21 @@ export default defineConfig({
         }
         if (id === resolve(root, 'src/renderer/pages/Settings.tsx')) {
           code = code
+            .replace(
+              "import { SettingsSelect } from '../components/SettingsSelect';",
+              "import { MacSettingsSegmented as SettingsSelect, MacTunSegmented } from '/experiments/mygo-smoke/product/MacSettingsControls.tsx';"
+            )
+            .replace(
+              /<label className="network-route-toggle settings-route-toggle">[\s\S]*?<\/label>/,
+              `<MacTunSegmented
+              checked={tunEnabled}
+              disabled={busy}
+              onChange={(next) => {
+                setSettingsDirty(true);
+                setTunEnabled(next);
+              }}
+            />`
+            )
             .replace('订阅 · {formatManagedConfigState(snapshot)}', '订阅（{formatManagedConfigState(snapshot)}）')
             .replaceAll('规则来源 · 只读', '规则来源（只读）')
             .replace('} · 只读', '}，只读');
@@ -99,7 +115,7 @@ export default defineConfig({
             .replace(`const PetPreviewPage = lazy(async () => {
   const module = await import('./pages/PetPreviewPage');
   return { default: module.PetPreviewPage };
-});`, "import { PetPreviewPage } from './pages/PetPreviewPage';")
+});`, "import { MacPetPreviewPage as PetPreviewPage } from '/experiments/mygo-smoke/product/MacPetPreviewPage.tsx';")
             .replace('      <AppShell', '      <MacTitlebar usageMode={controller.usageMode} onModeChange={controller.changeUsageMode} />\n      <AppShell')
             .replace('className="registration-dialog" aria-busy={busy} onKeyDown={trapFocus}>',
               'className="registration-dialog" data-youyu-floating="" aria-busy={busy} onKeyDown={trapFocus}><MacMaterial kind="floating" />');

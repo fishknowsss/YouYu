@@ -21,6 +21,10 @@ export async function installNativeBridge() {
   if (!native) throw new Error('MyGo runtime required for native desktop preview');
   const invoke = (op: string, input = {}) => native.call('Desktop.Invoke', op, input);
   const { role, state: initialState } = await invoke('role');
+  if (role === 'pet' && native.platform === 'darwin') {
+    document.documentElement.classList.add('youyu-mac-pet');
+    await import('./mac-pet.css');
+  }
   if (role === 'notice' && native.platform === 'darwin') {
     document.documentElement.classList.add('youyu-mac-notice');
     await import('./mac-dark.css');
