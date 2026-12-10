@@ -58,6 +58,9 @@ const stateHints: Record<DesktopPetState, string> = {
   rewardObserve: '端详星星'
 };
 
+const edgeLeftStates = new Set<DesktopPetState>(['edgeLeft', 'edgeLeftBlink', 'edgeLeftSleep']);
+const edgeRightStates = new Set<DesktopPetState>(['edgeRight', 'edgeRightBlink', 'edgeRightSleep']);
+
 export function MacPetPreviewPage() {
   const [selectedState, setSelectedState] = useState<DesktopPetState>(petStates[0] ?? 'idle');
 
@@ -69,17 +72,24 @@ export function MacPetPreviewPage() {
         <div className="pet-preview-grid mac-pet-gallery-grid" aria-label="桌宠状态">
           {petStates.map((state) => {
             const active = selectedState === state;
+            const edgeClass = edgeLeftStates.has(state)
+              ? ' is-edge-left'
+              : edgeRightStates.has(state)
+                ? ' is-edge-right'
+                : state === 'topSleep'
+                  ? ' is-edge-top'
+                  : '';
             return (
               <button
                 key={state}
                 type="button"
-                className={`pet-preview-card mac-pet-card${active ? ' active' : ''}`}
+                className={`pet-preview-card mac-pet-card${edgeClass}${active ? ' active' : ''}`}
                 aria-label={stateLabels[state]}
                 aria-pressed={active}
                 onClick={() => setSelectedState(state)}
               >
                 <span className="pet-preview-stage mac-pet-stage">
-                  <PetSprite state={state} scale={0.34} animated={active} />
+                  <PetSprite state={state} scale={0.33} animated={active} />
                 </span>
                 <span className="mac-pet-meta">
                   <strong className="mac-pet-name">{stateLabels[state]}</strong>

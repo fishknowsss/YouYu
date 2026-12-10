@@ -101,6 +101,11 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 		}
 		target := centeredFrame(current, width, height, mygo.Screen.DisplayMatching(current).WorkArea)
 		setMainMinimumContentSize(d.main, min(340, target.Width), min(360, target.Height))
+		if animated && !w.IsFullScreen() && !w.IsMaximized() {
+			setMainTrafficLightsAlpha(d.main, 0, true)
+		} else {
+			setMainTrafficLightsAlpha(d.main, 1, false)
+		}
 		motion := newFrameMotion(current, target, now)
 		motion.mode = mode
 		if old != nil {
@@ -144,6 +149,7 @@ func (d *Desktop) finishMode(mode string, target mygo.Rectangle) {
 		// interactive dragging never snaps larger and cannot shrink below default.
 		setMainMinimumContentSize(d.main, target.Width, target.Height)
 	}
+	setMainTrafficLightsAlpha(d.main, 1, true)
 }
 func (d *Desktop) tickMainFrame(now time.Time) {
 	if d.frame == nil {

@@ -12,8 +12,8 @@ let desktop: MacDesktop | undefined;
 let generation = 0;
 let revealTimer: ReturnType<typeof setTimeout> | undefined;
 let requestedMode: UsageMode | undefined;
-const modeRevealMs = 180;
-const modeFadeMs = 180;
+const modeRevealMs = 160;
+const modeFadeMs = 140;
 const modeListeners = new Set<() => void>();
 const subscribeMode = (listener: () => void) => {
   modeListeners.add(listener);
@@ -93,7 +93,7 @@ export function setDesktopUsageMode(mode: unknown, apply: () => void) {
   if (mode === 'easy') commit();
   void (async () => {
     try {
-      if (expanding && !reduced) {
+      if (!reduced) {
         await new Promise<void>((resolve) => setTimeout(resolve, modeFadeMs));
       }
       if (current !== generation) return;

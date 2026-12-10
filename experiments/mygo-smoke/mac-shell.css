@@ -243,8 +243,21 @@ html.youyu-mac {
   color: var(--ink);
   background: transparent;
   contain: layout style;
+  opacity: 1;
+  transition: opacity 160ms ease-out;
   --app-region: drag;
   user-select: none;
+}
+.youyu-mac[data-youyu-transition='out'] .mac-titlebar,
+.youyu-mac[data-youyu-resizing] .mac-titlebar,
+.youyu-mac[data-youyu-transition='handoff'] .mac-titlebar {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 130ms ease-out !important;
+}
+.youyu-mac[data-youyu-transition='in'] .mac-titlebar {
+  opacity: 1;
+  transition: opacity 160ms ease-out !important;
 }
 .youyu-mac[data-youyu-mode='advanced'] .mac-titlebar {
   justify-content: space-between;
@@ -522,29 +535,40 @@ html.youyu-mac {
 .youyu-mac .node.switching {
   transform: none;
 }
+.youyu-mac .mac-pet-gallery-page {
+  width: 100%;
+  min-width: 0;
+}
 .youyu-mac .mac-pet-gallery-layout {
+  width: 100%;
+  min-width: 0;
   grid-template-columns: minmax(0, 1fr);
   height: 100%;
   min-height: 0;
 }
 .youyu-mac .mac-pet-gallery-grid {
+  width: 100%;
+  min-width: 0;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   grid-template-rows: repeat(4, minmax(0, 1fr));
   align-content: stretch;
   gap: 8px;
-  padding-right: 0;
+  padding: 0;
   height: 100%;
   min-height: 0;
   overflow: hidden;
 }
 .youyu-mac .mac-pet-card {
+  width: 100%;
   height: auto;
+  min-width: 0;
   min-height: 0;
-  padding: 6px 6px 7px;
+  padding: 0 0 7px;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
-  gap: 3px;
+  gap: 2px;
   border-radius: 12px;
+  overflow: hidden;
   cursor: pointer;
   transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
@@ -559,24 +583,58 @@ html.youyu-mac {
 .youyu-mac .mac-pet-stage {
   width: 100%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
   display: grid;
   place-items: center;
   overflow: hidden;
 }
+/* Prevent tall poses (提起/拖拽) from clipping the top of the squid head inside 6x4 cards. */
+.youyu-mac .mac-pet-stage :is(.pet-sprite-liftHold, .pet-sprite-drag) {
+  transform: translateY(2px);
+}
+.youyu-mac .mac-pet-card.active .mac-pet-stage :is(.pet-sprite-liftHold, .pet-sprite-drag) {
+  transform: translateY(2px) scale(1.03);
+}
+.youyu-mac .mac-pet-stage :is(.pet-sprite-walkRight, .pet-sprite-walkLeft) {
+  transform: translateY(-2px);
+}
+.youyu-mac .mac-pet-card.active .mac-pet-stage :is(.pet-sprite-walkRight, .pet-sprite-walkLeft) {
+  transform: translateY(-2px) scale(1.03);
+}
+/* Anchor edge-peeking sprites flush against their card's actual wall instead of mid-air slicing. */
+.youyu-mac .mac-pet-card.is-edge-left .mac-pet-stage {
+  justify-items: start;
+}
+.youyu-mac .mac-pet-card.is-edge-right .mac-pet-stage {
+  justify-items: end;
+}
+.youyu-mac .mac-pet-card.is-edge-top .mac-pet-stage {
+  align-items: start;
+}
 .youyu-mac .mac-pet-stage :is(.pet-sprite-edgeLeft, .pet-sprite-edgeLeftBlink, .pet-sprite-edgeLeftSleep) {
-  transform: translateX(-4px);
+  transform: translateX(-2px);
 }
 .youyu-mac .mac-pet-stage :is(.pet-sprite-edgeRight, .pet-sprite-edgeRightBlink, .pet-sprite-edgeRightSleep) {
-  transform: translateX(4px) scaleX(-1);
+  transform: translateX(2px) scaleX(-1);
 }
 .youyu-mac .mac-pet-card.active .mac-pet-stage :is(.pet-sprite-edgeLeft, .pet-sprite-edgeLeftBlink, .pet-sprite-edgeLeftSleep) {
-  transform: translateX(-4px) scale(1.04);
+  transform: translateX(-2px) scale(1.03);
 }
 .youyu-mac .mac-pet-card.active .mac-pet-stage :is(.pet-sprite-edgeRight, .pet-sprite-edgeRightBlink, .pet-sprite-edgeRightSleep) {
-  transform: translateX(4px) scaleX(-1.04) scaleY(1.04);
+  transform: translateX(2px) scaleX(-1.03) scaleY(1.03);
+}
+.youyu-mac .mac-pet-stage .pet-sprite-topSleep {
+  transform-origin: center center;
+  transform: translateY(-10px) rotate(180deg) scale(0.94);
+}
+.youyu-mac .mac-pet-card.active .mac-pet-stage .pet-sprite-topSleep {
+  transform-origin: center center;
+  transform: translateY(-10px) rotate(180deg) scale(0.98);
 }
 .youyu-mac .mac-pet-meta {
   min-width: 0;
+  padding: 0 6px;
   display: grid;
   gap: 1px;
   text-align: center;
@@ -608,27 +666,26 @@ html.youyu-mac {
 .youyu-mac .pet-preview-stage .pet-sprite-static::before { content: none; }
 .youyu-mac .pet-preview-inspector :is(.pet-sprite-topSleep, .pet-sprite-bottomSleep)::before { text-shadow: none; }
 .youyu-mac .settings-panel {
-  --settings-row-height: 60px;
+  --settings-row-height: 62px;
   --settings-control-height: 40px;
-  --settings-footer-row-height: 46px;
+  --settings-footer-row-height: 40px;
   --settings-row-gap: 12px;
   --settings-action-width: 110px;
   padding: 20px 24px;
 }
 .youyu-mac .settings-form-grid {
   grid-template-columns: minmax(276px, 1fr) 172px var(--settings-action-width);
-  grid-template-rows: repeat(6, auto);
+  grid-template-rows: repeat(6, var(--settings-row-height));
   column-gap: 12px;
-  row-gap: 12px;
-  align-content: space-between;
+  row-gap: var(--settings-row-gap);
+  align-content: center;
   height: 100%;
   max-height: none;
   margin-block: 0;
 }
-.youyu-mac .settings-form-grid > .settings-row:nth-child(5) {
-  margin-top: 4px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
+.youyu-mac .settings-form-grid > .settings-row {
+  height: var(--settings-row-height);
+  align-items: end;
 }
 /* Horizontal segmented sliders in Settings (规则来源 / 后台刷新 / TUN 虚拟网卡). */
 .youyu-mac .mac-seg-control {
@@ -841,14 +898,16 @@ html.youyu-mac {
   color: var(--mac-danger-btn-color);
 }
 .youyu-mac .settings-panel .settings-diagnostics-bar {
-  height: auto;
-  min-height: 46px;
+  height: var(--settings-control-height);
+  min-height: var(--settings-control-height);
   column-gap: 12px;
   background: transparent;
   padding: 0;
+  align-items: center;
 }
 .youyu-mac .settings-panel .settings-diagnostics-summary {
-  height: 46px;
+  height: var(--settings-control-height);
+  min-height: var(--settings-control-height);
   padding: 0 14px;
   border: 1px solid var(--mac-track-border);
   border-radius: var(--mac-control-radius);
@@ -856,28 +915,50 @@ html.youyu-mac {
   box-shadow: var(--mac-track-shadow);
 }
 .youyu-mac .settings-panel .settings-diagnostics-export {
-  height: 46px;
+  height: var(--settings-control-height);
+  min-height: var(--settings-control-height);
 }
 .youyu-mac .settings-panel .update-row {
-  min-height: 50px;
+  height: var(--settings-control-height);
+  min-height: var(--settings-control-height);
   gap: 12px;
   padding: 0;
   background: transparent;
   align-items: center;
 }
 .youyu-mac .settings-panel .update-copy {
-  min-height: 50px;
-  padding: 6px 14px;
+  height: var(--settings-control-height);
+  min-height: var(--settings-control-height);
+  padding: 0 14px;
   border: 1px solid var(--mac-track-border);
   border-radius: var(--mac-control-radius);
   background: var(--mac-track-bg);
   box-shadow: var(--mac-track-shadow);
-  align-content: center;
-  gap: 1px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+}
+.youyu-mac .settings-panel .update-copy span {
+  flex: none;
+  color: var(--muted);
+  font-weight: 500;
+  line-height: 1;
+}
+.youyu-mac .settings-panel .update-copy strong {
+  min-width: 0;
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .youyu-mac .settings-panel .update-row > button,
 .youyu-mac .settings-panel .update-action-group .settings-footer-action {
-  height: 50px;
+  height: var(--settings-control-height);
+  min-height: var(--settings-control-height);
 }
 .youyu-mac .connection-card {
   position: relative;

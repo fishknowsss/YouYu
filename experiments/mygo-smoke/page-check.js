@@ -3,7 +3,22 @@ globalThis.__youyuNativeCheck = async function (expected) {
   const ensure = (condition, message) => {
     if (!condition) throw new Error(message);
   };
-  const settle = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const settle = () =>
+    new Promise((resolve) => {
+      if (document.visibilityState === 'hidden') {
+        setTimeout(resolve, 24);
+        return;
+      }
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(fallback);
+        resolve();
+      };
+      const fallback = setTimeout(finish, 80);
+      requestAnimationFrame(() => requestAnimationFrame(finish));
+    });
   const waitFor = (predicate) =>
     new Promise((resolve) => {
       if (predicate()) return resolve();

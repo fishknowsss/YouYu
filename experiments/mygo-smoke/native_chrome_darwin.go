@@ -3,6 +3,7 @@
 package main
 
 import (
+	"math"
 	"sync"
 
 	"github.com/ebitengine/purego"
@@ -13,12 +14,17 @@ import (
 type cgSize struct{ Width, Height float64 }
 
 var (
-	macObjcOnce       sync.Once
-	macMsgSetSize     func(obj objc.ID, sel objc.SEL, s cgSize)
-	selSetMinSize     objc.SEL
-	selSetContentMin  objc.SEL
-	selSetToolbarStyl objc.SEL
-	selSetLevel       objc.SEL
+	macObjcOnce         sync.Once
+	macMsgSetSize       func(obj objc.ID, sel objc.SEL, s cgSize)
+	macMsgGetSize       func(obj objc.ID, sel objc.SEL) cgSize
+	macMsgSetFloat      func(obj objc.ID, sel objc.SEL, v float64)
+	selSetMinSize       objc.SEL
+	selMinSize          objc.SEL
+	selSetToolbarStyl   objc.SEL
+	selSetLevel         objc.SEL
+	selStandardWinBtn   objc.SEL
+	selAnimator         objc.SEL
+	selSetAlphaValue    objc.SEL
 )
 
 func initMacObjc() {
@@ -32,10 +38,15 @@ func initMacObjc() {
 			return
 		}
 		purego.RegisterFunc(&macMsgSetSize, sym)
+		purego.RegisterFunc(&macMsgGetSize, sym)
+		purego.RegisterFunc(&macMsgSetFloat, sym)
 		selSetMinSize = objc.RegisterName("setMinSize:")
-		selSetContentMin = objc.RegisterName("setContentMinSize:")
+		selMinSize = objc.RegisterName("minSize")
 		selSetToolbarStyl = objc.RegisterName("setToolbarStyle:")
 		selSetLevel = objc.RegisterName("setLevel:")
+		selStandardWinBtn = objc.RegisterName("standardWindowButton:")
+		selAnimator = objc.RegisterName("animator")
+		selSetAlphaValue = objc.RegisterName("setAlphaValue:")
 	})
 }
 
@@ -53,9 +64,10 @@ func configureMainChrome(w *mygo.Window) {
 	})
 }
 
-// setMainMinimumContentSize aligns both NSWindow.contentMinSize and NSWindow.minSize
-// to the exact default content/frame dimensions so interactive dragging never snaps
-// the window larger on first touch and cannot shrink below the canonical default.
+// setMainMinimumContentSize sets NSWindow.minSize directly to the exact live frame
+// size for (width, height). Never call setContentMinSize: on a toolbar window, because
+// AppKit internally adds +34pt titlebar/toolbar height on top of contentMinSize and
+// overwrites minSize, causing the window to jump taller on first user resize drag.
 func setMainMinimumContentSize(w *mygo.Window, width, height int) {
 	if w == nil || width <= 0 || height <= 0 {
 		return
@@ -74,10 +86,70 @@ func applyMainMinSizeLocked(w *mygo.Window, contentW, contentH int) {
 	}
 	frame := w.Bounds()
 	content := w.ContentBounds()
-	deltaW := max(0, frame.Width-content.Width)
-	deltaH := max(0, frame.Height-content.Height)
-	macMsgSetSize(win, selSetMinSize, cgSize{Width: float64(contentW + deltaW), Height: float64(contentH + deltaH)})
-	macMsgSetSize(win, selSetContentMin, cgSize{Width: float64(contentW), Height: float64(contentH)})
+	targetW := float64(contentW + max(0, frame.Width-content.Width))
+	targetH := float64(contentH + max(0, frame.Height-content.Height))
+	macMsgSetSize(win, selSetMinSize, cgSize{Width: targetW, Height: targetH})
+	// On macOS with FullSizeContentView + Unified NSToolbar, -[NSWindow setMinSize:]
+	// internally adds toolbar height overhead (e.g. +34pt) to the stored minSize.
+	// Read back the effective minSize and compensate for any AppKit-added overhead
+	// so the effective minimum frame size matches targetW x targetH to the exact pixel.
+	if macMsgGetSize != nil {
+		actual := macMsgGetSize(win, selMinSize)
+		overW := actual.Width - targetW
+		overH := actual.Height - targetH
+		if overW > 0.5 || overH > 0.5 {
+			macMsgSetSize(win, selSetMinSize, cgSize{
+				Width:  max(1.0, targetW-max(0.0, overW)),
+				Height: max(1.0, targetH-max(0.0, overH)),
+			})
+		}
+	}
+}
+
+func readMainMinSize(w *mygo.Window) (int, int) {
+	if w == nil {
+		return 0, 0
+	}
+	initMacObjc()
+	var width, height int
+	mygo.RunOnMain(func() {
+		win := objc.ID(w.NativeHandle())
+		if win == 0 || macMsgGetSize == nil {
+			return
+		}
+		s := macMsgGetSize(win, selMinSize)
+		width = int(math.Round(s.Width))
+		height = int(math.Round(s.Height))
+	})
+	return width, height
+}
+
+// setMainTrafficLightsAlpha fades macOS standard window buttons (close/min/zoom)
+// in lockstep with the web titlebar during Easy <-> Professional mode transitions.
+func setMainTrafficLightsAlpha(w *mygo.Window, alpha float64, animated bool) {
+	if w == nil {
+		return
+	}
+	initMacObjc()
+	mygo.RunOnMain(func() {
+		win := objc.ID(w.NativeHandle())
+		if win == 0 || macMsgSetFloat == nil {
+			return
+		}
+		for i := int64(0); i < 3; i++ {
+			btn := win.Send(selStandardWinBtn, i)
+			if btn == 0 {
+				continue
+			}
+			target := btn
+			if animated {
+				if anim := btn.Send(selAnimator); anim != 0 {
+					target = anim
+				}
+			}
+			macMsgSetFloat(target, selSetAlphaValue, alpha)
+		}
+	})
 }
 
 // raiseNoticeAbovePet places the notice window slightly above standard floating

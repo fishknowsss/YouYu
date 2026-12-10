@@ -91,6 +91,47 @@ return true;`); err != nil {
 						return fmt.Errorf("test page layout: %w", err)
 					}
 				}
+				if pair[0] == "桌宠" {
+					if _, err := nativeEval(d.main, `
+const main=document.querySelector('.main-surface');
+const mainRect=main.getBoundingClientRect();
+const ms=getComputedStyle(main);
+const innerRight=mainRect.right-parseFloat(ms.paddingRight);
+const innerBottom=mainRect.bottom-parseFloat(ms.paddingBottom);
+const cards=Array.from(document.querySelectorAll('.pet-preview-card'));
+if(cards.length!==24) throw new Error('Expected 24 pet cards, got '+cards.length);
+for(const card of cards){
+  const r=card.getBoundingClientRect();
+  if(r.right>innerRight+1.5 || r.bottom>innerBottom+1.5) throw new Error('Pet card clipped outside main-surface: '+card.getAttribute('aria-label')+' r='+JSON.stringify([r.right,r.bottom])+' limit='+JSON.stringify([innerRight,innerBottom]));
+  if(!card.classList.contains('is-edge-left') && !card.classList.contains('is-edge-right') && !card.classList.contains('is-edge-top')){
+    const st=card.querySelector('.mac-pet-stage').getBoundingClientRect();
+    const sp=card.querySelector('.pet-sprite').getBoundingClientRect();
+    if(sp.top<st.top-12) throw new Error('Pet sprite clipped at top: '+card.getAttribute('aria-label'));
+  }
+}
+return true;`); err != nil {
+						return fmt.Errorf("pet page lint: %w", err)
+					}
+				}
+				if pair[0] == "设置" {
+					if _, err := nativeEval(d.main, `
+const btns=Array.from(document.querySelectorAll('.settings-panel .settings-row > button, .settings-panel .settings-diagnostics-export, .settings-panel .update-row > button, .settings-panel .update-action-group button'));
+if(btns.length!==5) throw new Error('Expected 5 aligned settings action buttons, got '+btns.length);
+const rects=btns.map(b=>b.getBoundingClientRect());
+for(const r of rects){
+  if(Math.abs(r.height-rects[0].height)>1.5) throw new Error('Settings button heights mismatch: '+rects.map(x=>x.height.toFixed(1)).join(','));
+}
+const gaps=[];
+for(let i=1;i<rects.length;i++) gaps.push(rects[i].top-rects[i-1].bottom);
+for(const g of gaps){
+  if(Math.abs(g-gaps[0])>2) throw new Error('Settings row spacing unequal: '+gaps.map(x=>x.toFixed(1)).join(','));
+}
+const uc=document.querySelector('.settings-panel .update-copy').getBoundingClientRect();
+if(Math.abs(uc.height-rects[0].height)>1.5) throw new Error('Update row height mismatch: '+uc.height.toFixed(1)+' vs '+rects[0].height.toFixed(1));
+return true;`); err != nil {
+						return fmt.Errorf("settings page lint: %w", err)
+					}
+				}
 				if err := screenshot(d.main, pair[1]); err != nil {
 					return err
 				}

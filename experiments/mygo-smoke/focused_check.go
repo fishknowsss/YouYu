@@ -29,6 +29,9 @@ func checkFocused() error {
 	if initial.Width != 380 || initial.Height != 420 {
 		return fmt.Errorf("compact window is %+v", initial)
 	}
+	if minW, minH := readMainMinSize(d.main); minW != initial.Width || minH != initial.Height {
+		return fmt.Errorf("compact minSize (%dx%d) != content (%dx%d), frame=%+v", minW, minH, initial.Width, initial.Height, d.main.Bounds())
+	}
 	value, err := nativeEval(d.main, `
 const region=element=>getComputedStyle(element).getPropertyValue('--app-region').trim();
 if(region(document.elementFromPoint(innerWidth/2,8))!=='drag') throw new Error('Top strip is not draggable');
@@ -149,6 +152,9 @@ return {button:buttonStyle?.opacity ?? 'none',mark:markStyle?.opacity ?? 'none',
 	advanced := d.main.ContentBounds()
 	if abs(advanced.Width-m.Width) > 3 || abs(advanced.Height-m.Height) > 3 {
 		return fmt.Errorf("professional window lost canonical dimensions: %+v", advanced)
+	}
+	if minW, minH := readMainMinSize(d.main); minW > advanced.Width || minH > advanced.Height || abs(minW-advanced.Width) > 2 || abs(minH-advanced.Height) > 2 {
+		return fmt.Errorf("professional minSize (%dx%d) exceeds or mismatches default size (%dx%d)", minW, minH, advanced.Width, advanced.Height)
 	}
 	if abs(initial.X*2+initial.Width-advanced.X*2-advanced.Width) > 2 || abs(initial.Y*2+initial.Height-advanced.Y*2-advanced.Height) > 2 {
 		return fmt.Errorf("window center moved during expansion")
