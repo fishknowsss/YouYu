@@ -19,13 +19,22 @@ try {
     [
       'build',
       '-ldflags',
-      '-X main.productVersion=' + version + ' -X main.recoveryFixture=1 -X github.com/egoist/mygo.production=1',
+      '-X main.productVersion=' +
+        version +
+        ' -X main.recoveryFixture=1 -X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=studio.youyu.recoveryfixture',
       '-o',
       executable,
       '.'
     ],
     { cwd: here, env }
   );
+  execFileSync('/usr/bin/plutil', [
+    '-replace',
+    'CFBundleIdentifier',
+    '-string',
+    'studio.youyu.recoveryfixture',
+    join(app, 'Contents/Info.plist')
+  ]);
   execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', app], { stdio: 'ignore' });
   const log = join(work, 'window.log');
   const output = createWriteStream(log);
@@ -43,6 +52,7 @@ try {
   for (;;) {
     const message = await readFile(log, 'utf8');
     if (message.includes('Recovery passed:')) {
+      await delay(500);
       console.log('签名应用通过首屏服务退出、使用中服务中断、按钮重开和账户恢复验收（纯 Go 进程内模式）。');
       break;
     }
@@ -50,5 +60,11 @@ try {
     await delay(100);
   }
 } finally {
+  try {
+    execFileSync('/usr/bin/pkill', ['-f', work], { stdio: 'ignore' });
+  } catch {
+    /* no remaining fixture process */
+  }
+  await delay(150);
   await rm(work, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 }).catch(() => {});
 }

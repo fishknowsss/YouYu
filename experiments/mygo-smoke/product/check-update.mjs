@@ -71,6 +71,7 @@ try {
     env: goEnv
   });
   const info = join(app, 'Contents/Info.plist');
+  execFileSync('/usr/bin/plutil', ['-replace', 'CFBundleIdentifier', '-string', 'studio.youyu.updatefixture', info]);
   for (const field of ['CFBundleVersion', 'CFBundleShortVersionString'])
     execFileSync('/usr/bin/plutil', ['-replace', field, '-string', '1.8.4', info]);
   execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', app], { stdio: 'ignore' });
@@ -98,5 +99,11 @@ try {
   console.log('本机签名更新通过：错误签名保留原应用，有效更新替换临时应用并重新启动。');
 } finally {
   server.close();
+  try {
+    execFileSync('/usr/bin/pkill', ['-f', dir], { stdio: 'ignore' });
+  } catch {
+    /* no remaining fixture process */
+  }
+  await delay(150);
   await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 }).catch(() => {});
 }
