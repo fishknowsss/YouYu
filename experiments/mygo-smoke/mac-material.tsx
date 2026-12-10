@@ -25,18 +25,38 @@ function subscribe(listener: () => void) {
 
 const getAppearance = () => paint?.matches ? 'solid' : dark?.matches ? 'dark' : 'light';
 
-const panelOptics: GlassOptics = { rim: .24, light: .18, shadow: 0, cursorLight: false };
-const darkPanelOptics: GlassOptics = { rim: .22, light: .14, shadow: 0, cursorLight: false };
-const selectionOptics: GlassOptics = { rim: .34, light: .26, shadow: 0, cursorLight: false };
-const darkSelectionOptics: GlassOptics = { rim: .30, light: .20, shadow: 0, cursorLight: false };
-const controlOptics: GlassOptics = { rim: .28, light: .22, shadow: 0, cursorLight: false };
-const darkControlOptics: GlassOptics = { rim: .26, light: .18, shadow: 0, cursorLight: false };
-const floating: GlassOptics = {
-  bendMode: 'edge', bendDepth: .24, refraction: .26, dispersion: 0,
-  light: .20, rim: .30, shadow: 0, cursorLight: false,
-  dark: { tint: .86 },
+const panelOptics: GlassOptics = {
+  bevel: .20, fresnel: .12, inner: .06, reflection: .10, caustic: 0,
+  rim: .14, rimWidth: .60, light: .12, shadow: 0,
+  cursorLight: false, pointerLight: false,
 };
-const darkFloating: GlassOptics = { ...floating, rim: .32, light: .18 };
+const darkPanelOptics: GlassOptics = {
+  ...panelOptics, rim: .16, light: .12,
+};
+const selectionOptics: GlassOptics = {
+  bevel: .24, fresnel: .16, inner: .08, reflection: .12, caustic: 0,
+  rim: .20, rimWidth: .64, light: .16, shadow: 0,
+  cursorLight: false, pointerLight: false,
+};
+const darkSelectionOptics: GlassOptics = {
+  ...selectionOptics, rim: .22, light: .16,
+};
+const controlOptics: GlassOptics = {
+  bevel: .22, fresnel: .14, inner: .07, reflection: .12, caustic: 0,
+  rim: .18, rimWidth: .62, light: .15, shadow: 0,
+  cursorLight: false, pointerLight: false,
+};
+const darkControlOptics: GlassOptics = {
+  ...controlOptics, rim: .20, light: .15,
+};
+const floating: GlassOptics = {
+  bendMode: 'edge', bendDepth: .18, refraction: .18, dispersion: 0,
+  bevel: .22, fresnel: .14, inner: .06, reflection: .12, caustic: 0,
+  light: .14, rim: .22, rimWidth: .64, shadow: 0,
+  cursorLight: false, pointerLight: false,
+  dark: { tint: .88 },
+};
+const darkFloating: GlassOptics = { ...floating, rim: .24, light: .14 };
 
 export function MacMaterial({ kind }: { kind: Material }) {
   const appearance = useSyncExternalStore(subscribe, getAppearance);
@@ -55,8 +75,8 @@ export function MacMaterial({ kind }: { kind: Material }) {
       {appearance !== 'solid' && (
         <Suspense fallback={null}>
           <GlassLayer material={clear ? 'clear' : 'tinted'}
-            swell={false} optics={optics}
-            tint={clear ? .86 : undefined} blur={clear ? 14 : undefined}
+            swell={false} pull={false} optics={optics}
+            tint={clear ? .88 : undefined} blur={clear ? 14 : undefined}
             except={clear ? '[data-youyu-floating]' : undefined} />
         </Suspense>
       )}

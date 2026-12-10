@@ -133,6 +133,8 @@ export type GlassOptics = {
   mirror?: number
   /** The rim light leans towards the cursor (default true). */
   cursorLight?: boolean
+  /** The glass takes a pointer press light under the cursor (default true). */
+  pointerLight?: boolean
   /** The drop shadow: × its strength, softness and offset (each default 1). */
   shadow?: number
   shadowSoftness?: number
@@ -684,6 +686,7 @@ export function GlassLayer({
       // What this glass is, for the light of a press (see GLOW in engine.ts): one that swells is a
       // button and takes the flash of a press; one that holds still (a card) is a surface.
       button: swell,
+      choices: tuneRef.current.optics?.pointerLight !== false,
       // A button is pulled after the pointer that holds it (PULL); glass that holds still (a card) is not.
       pull: pull && swell,
       grow: 1,
@@ -973,7 +976,7 @@ export function GlassLayer({
           surface,
           edgeClear: 0.2,
           cursorLight: o?.cursorLight ?? true,
-          pointerLight: true,
+          pointerLight: o?.pointerLight ?? true,
           // What the rim of clear glass mirrors: the page around it. Tinted glass mirrors nothing.
           reflection: !clear ? undefined : {
             height: sh,

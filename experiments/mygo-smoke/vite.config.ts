@@ -25,33 +25,17 @@ export default defineConfig({
       transform(code, id) {
         if (id === resolve(root, 'src/renderer/pages/TestPage.tsx')) {
           return code.replace(
-            "{ key: 'cloudflare', name: 'Cloudflare', url: 'https://www.cloudflare.com', category: 'global' }\n];",
-            "{ key: 'cloudflare', name: 'Cloudflare', url: 'https://www.cloudflare.com', category: 'global' },\n  { key: 'tco' as ConnectivityServiceKey, name: 't.co 短链', url: 'https://t.co', category: 'special' }\n];"
+            /(\{\s*key:\s*'cloudflare'[^}]*\})\r?\n(\s*\];)/,
+            "$1,\n  { key: 'tco' as ConnectivityServiceKey, name: 't.co 短链', url: 'https://t.co', category: 'special' }\n$2"
           );
         }
         if (id === resolve(root, 'src/renderer/components/NodeList.tsx')) {
           return (
             "import { MacNodeBandwidth } from '/experiments/mygo-smoke/product/MacNodeBandwidth.tsx';\n" +
             code.replace(
-              `<button
-              className="node-test"
-              disabled={testingBusy || switching}
-              aria-label={\`\${node.name} 测速\`}
-              onClick={() => onTestNode(node.name)}
-            >
-              测速
-            </button>`,
-              `<div className="mac-node-actions">
-              <button
-                className="node-test"
-                disabled={testingBusy || switching}
-                aria-label={\`\${node.name} 测速\`}
-                onClick={() => onTestNode(node.name)}
-              >
-                测速
-              </button>
-              <MacNodeBandwidth nodeName={node.name} disabled={testingBusy || switching} />
-            </div>`
+              /<button\s+className="node-test"[\s\S]*?<\/button>/,
+              (matched) =>
+                `<div className="mac-node-actions">\n              ${matched}\n              <MacNodeBandwidth nodeName={node.name} disabled={testingBusy || switching} />\n            </div>`
             )
           );
         }

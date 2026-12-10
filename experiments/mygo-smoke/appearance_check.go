@@ -66,6 +66,25 @@ return true;`, dark))
 		if err := screenshot(d.main, "mac-"+string(source)+"-home"); err != nil {
 			return err
 		}
+		if !dark {
+			for _, pair := range [][2]string{{"节点", "mac-light-nodes"}, {"测试", "mac-light-test"}, {"设置", "mac-light-settings"}} {
+				if _, err := nativeEval(d.main, fmt.Sprintf(`Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent==='%s').click();return true;`, pair[0])); err != nil {
+					return err
+				}
+				if err := settleMacPresentation(d); err != nil {
+					return err
+				}
+				if err := screenshot(d.main, pair[1]); err != nil {
+					return err
+				}
+			}
+			if _, err := nativeEval(d.main, `Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent==='首页').click();return true;`); err != nil {
+				return err
+			}
+			if err := settleMacPresentation(d); err != nil {
+				return err
+			}
+		}
 	}
 	// Verify a real selection and a floating control in the dark appearance.
 	if _, err := nativeEval(d.main, `document.querySelector('.mode-strip button:nth-of-type(2)').click();return true;`); err != nil {

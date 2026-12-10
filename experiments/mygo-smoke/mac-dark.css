@@ -85,9 +85,80 @@
   .youyu-mac .node:not(.active) .mac-node-bw.is-failed { color: var(--danger); }
   .youyu-mac .delay { background: var(--accent-tint); }
   .youyu-mac .route-test-row:hover { background: rgb(255 255 255 / 3%); }
+  .youyu-mac .route-test-row.active { background: rgb(143 88 215 / 16%); box-shadow: none; border-left: 0; }
+  .youyu-mac .route-test-row.active .test-service-name { color: var(--accent-strong); }
   .youyu-mac .diagnostics-log span { color: var(--ink-soft); }
   .youyu-mac .route-test-row { border-bottom-color: var(--line); }
-  .youyu-mac .test-retry:hover:not(:disabled) { background: var(--interactive-hover-strong); }
+  .youyu-mac .nav-list > button:not(.active) {
+    background: rgb(255 255 255 / 3.5%);
+    border-color: rgb(255 255 255 / 6%);
+    color: var(--ink-soft);
+  }
+  .youyu-mac .nav-list > button:not(.active):hover {
+    background: rgb(255 255 255 / 8%);
+    border-color: rgb(255 255 255 / 12%);
+    color: var(--ink);
+  }
+  .youyu-mac .test-retry {
+    background: var(--surface-raised);
+    border-color: var(--line-strong);
+    color: var(--accent-strong);
+  }
+  .youyu-mac .test-retry:hover:not(:disabled) {
+    background: var(--interactive-hover-strong);
+    border-color: var(--accent-strong);
+  }
+  .youyu-mac .status-badge {
+    background: var(--surface-raised);
+    border-color: var(--line);
+    color: var(--ink-soft);
+  }
+  .youyu-mac .status-badge.running {
+    background: #1f3b30;
+    border-color: #346250;
+    color: var(--success);
+  }
+  .youyu-mac .status-badge.failed {
+    background: var(--danger-soft);
+    border-color: #7c425c;
+    color: var(--danger);
+  }
+  .youyu-mac .settings-panel .settings-action-sync,
+  .youyu-mac .settings-panel .settings-action-export {
+    background: var(--surface-raised);
+    border-color: var(--line-strong);
+    color: var(--ink);
+  }
+  .youyu-mac .settings-panel .settings-action-sync:hover:not(:disabled),
+  .youyu-mac .settings-panel .settings-action-export:hover:not(:disabled) {
+    background: var(--interactive-hover-strong);
+    border-color: var(--accent-strong);
+    color: var(--ink);
+  }
+  .youyu-mac .settings-panel .settings-action-repair {
+    background: #3d2433;
+    border-color: #6b3c55;
+    color: var(--danger);
+  }
+  .youyu-mac .settings-panel .settings-action-repair:hover:not(:disabled) {
+    background: #4e2c40;
+    border-color: #884d6c;
+    color: #f6b6cd;
+  }
+  .youyu-mac .settings-panel .network-route-toggle {
+    background: var(--surface-raised);
+    border-color: var(--line-strong);
+  }
+  .youyu-mac .settings-panel .network-route-toggle:hover {
+    background: var(--interactive-hover);
+    border-color: var(--accent-strong);
+  }
+  .youyu-mac .settings-panel .field input:disabled,
+  .youyu-mac .settings-panel .settings-select-trigger:disabled {
+    background: #1f1c28;
+    border-color: var(--line);
+    color: var(--muted);
+  }
   .youyu-mac .pet-preview-card.active {
     border-color: var(--accent-strong);
     background: var(--accent-soft);
