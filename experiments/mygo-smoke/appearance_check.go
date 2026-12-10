@@ -98,11 +98,15 @@ const mainRect=main.getBoundingClientRect();
 const ms=getComputedStyle(main);
 const innerRight=mainRect.right-parseFloat(ms.paddingRight);
 const innerBottom=mainRect.bottom-parseFloat(ms.paddingBottom);
+const grid=document.querySelector('.mac-pet-gallery-grid');
+const gs=getComputedStyle(grid);
+if(gs.overflowX!=='visible' || gs.overflowY!=='visible') throw new Error('Pet gallery grid must use overflow:visible to avoid clipping card borders');
 const cards=Array.from(document.querySelectorAll('.pet-preview-card'));
 if(cards.length!==24) throw new Error('Expected 24 pet cards, got '+cards.length);
 for(const card of cards){
   const r=card.getBoundingClientRect();
-  if(r.right>innerRight+1.5 || r.bottom>innerBottom+1.5) throw new Error('Pet card clipped outside main-surface: '+card.getAttribute('aria-label')+' r='+JSON.stringify([r.right,r.bottom])+' limit='+JSON.stringify([innerRight,innerBottom]));
+  if(r.right>innerRight+0.5 || r.bottom>innerBottom+0.5) throw new Error('Pet card clipped outside main-surface: '+card.getAttribute('aria-label')+' r='+JSON.stringify([r.right,r.bottom])+' limit='+JSON.stringify([innerRight,innerBottom]));
+  if(mainRect.right-r.right<10) throw new Error('Pet card too close to window right edge: '+card.getAttribute('aria-label')+' margin='+(mainRect.right-r.right).toFixed(1));
   if(!card.classList.contains('is-edge-left') && !card.classList.contains('is-edge-right') && !card.classList.contains('is-edge-top')){
     const st=card.querySelector('.mac-pet-stage').getBoundingClientRect();
     const sp=card.querySelector('.pet-sprite').getBoundingClientRect();
@@ -126,8 +130,12 @@ for(let i=1;i<rects.length;i++) gaps.push(rects[i].top-rects[i-1].bottom);
 for(const g of gaps){
   if(Math.abs(g-gaps[0])>2) throw new Error('Settings row spacing unequal: '+gaps.map(x=>x.toFixed(1)).join(','));
 }
-const uc=document.querySelector('.settings-panel .update-copy').getBoundingClientRect();
+const ucEl=document.querySelector('.settings-panel .update-copy');
+const uc=ucEl.getBoundingClientRect();
 if(Math.abs(uc.height-rects[0].height)>1.5) throw new Error('Update row height mismatch: '+uc.height.toFixed(1)+' vs '+rects[0].height.toFixed(1));
+if(ucEl.textContent.includes('当前版本')) throw new Error('Update row should not repeat version number: '+ucEl.textContent);
+const tunOff=document.querySelector('.mac-tun-control .mac-seg-option:first-of-type');
+if(!tunOff || tunOff.textContent.trim()!=='关闭') throw new Error('TUN off label should be 关闭, got '+tunOff?.textContent);
 return true;`); err != nil {
 						return fmt.Errorf("settings page lint: %w", err)
 					}

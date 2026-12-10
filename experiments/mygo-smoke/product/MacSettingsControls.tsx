@@ -135,7 +135,7 @@ export function MacTunSegmented({ checked, disabled, onChange }: MacTunSegmented
           tabIndex={!checked ? 0 : -1}
           onClick={() => toggle(false)}
         >
-          待用
+          关闭
         </button>
         <button
           type="button"

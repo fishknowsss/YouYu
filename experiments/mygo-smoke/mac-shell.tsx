@@ -67,6 +67,11 @@ export async function installMacShell(resize: MacDesktop['resize']) {
   root.dataset.youyuMode = mode;
   await resize(mode, false);
   if (mode === 'advanced') fitProfessionalLayout(scale);
+  window.addEventListener('resize', () => {
+    if (root.dataset.youyuMode === 'advanced' && !('youyuResizing' in root.dataset)) {
+      fitProfessionalLayout(scale);
+    }
+  });
 }
 
 // Called only by the experimental build's existing page action. The original
@@ -137,6 +142,9 @@ export function MacTitlebar({
   useLayoutEffect(() => {
     if (!active) return;
     document.documentElement.dataset.youyuMode = usageMode;
+    if (usageMode === 'advanced' && desktop && !('youyuResizing' in document.documentElement.dataset)) {
+      fitProfessionalLayout(desktop.professionalScale);
+    }
   }, [active, usageMode]);
   if (!active) return null;
   return (

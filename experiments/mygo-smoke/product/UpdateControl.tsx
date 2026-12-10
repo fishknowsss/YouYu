@@ -22,10 +22,13 @@ export function MacUpdateControl({
         available: '可更新至 ' + update.availableVersion,
         checking: '正在检查',
         downloading: '正在下载 ' + Math.round(update.percent ?? 0) + '%',
-        installing: '正在重新打开'
+        installing: '正在重新打开',
+        failed: '检查失败',
+        'not-available': '已是最新版本',
+        idle: '已是最新版本'
       } as Record<string, string>
     )[update.status] ||
-    '当前版本 ' + update.currentVersion;
+    '已是最新版本';
   return (
     <div className="update-row" aria-busy={loading}>
       <div className="update-copy" role="status">
