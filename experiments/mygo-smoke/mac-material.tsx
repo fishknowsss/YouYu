@@ -26,37 +26,48 @@ function subscribe(listener: () => void) {
 const getAppearance = () => paint?.matches ? 'solid' : dark?.matches ? 'dark' : 'light';
 
 const panelOptics: GlassOptics = {
-  bevel: .20, fresnel: .12, inner: .06, reflection: .10, caustic: 0,
-  rim: .14, rimWidth: .60, light: .12, shadow: 0,
+  bevel: .10, fresnel: .07, inner: .03, reflection: .05, caustic: 0,
+  rim: .10, rimWidth: .50, light: .08, shadow: 0,
   cursorLight: false, pointerLight: false,
 };
 const darkPanelOptics: GlassOptics = {
-  ...panelOptics, rim: .16, light: .12,
+  bevel: .06, fresnel: .04, inner: .02, reflection: .03, caustic: 0,
+  rim: .06, rimWidth: .42, light: .04, shadow: 0,
+  cursorLight: false, pointerLight: false,
 };
 const selectionOptics: GlassOptics = {
-  bevel: .10, fresnel: .08, inner: .04, reflection: .06, caustic: 0,
-  rim: .14, rimWidth: .55, light: .10, shadow: 0,
+  bevel: .08, fresnel: .05, inner: .02, reflection: .04, caustic: 0,
+  rim: .09, rimWidth: .46, light: .07, shadow: 0,
   cursorLight: false, pointerLight: false,
 };
 const darkSelectionOptics: GlassOptics = {
-  ...selectionOptics, rim: .16, light: .10,
+  bevel: .05, fresnel: .03, inner: .015, reflection: .025, caustic: 0,
+  rim: .06, rimWidth: .40, light: .04, shadow: 0,
+  cursorLight: false, pointerLight: false,
 };
 const controlOptics: GlassOptics = {
-  bevel: .22, fresnel: .14, inner: .07, reflection: .12, caustic: 0,
-  rim: .18, rimWidth: .62, light: .15, shadow: 0,
+  bevel: .10, fresnel: .07, inner: .03, reflection: .05, caustic: 0,
+  rim: .10, rimWidth: .48, light: .08, shadow: 0,
   cursorLight: false, pointerLight: false,
 };
 const darkControlOptics: GlassOptics = {
-  ...controlOptics, rim: .20, light: .15,
+  bevel: .06, fresnel: .04, inner: .02, reflection: .03, caustic: 0,
+  rim: .06, rimWidth: .42, light: .04, shadow: 0,
+  cursorLight: false, pointerLight: false,
 };
 const floating: GlassOptics = {
-  bendMode: 'edge', bendDepth: .18, refraction: .18, dispersion: 0,
-  bevel: .22, fresnel: .14, inner: .06, reflection: .12, caustic: 0,
-  light: .14, rim: .22, rimWidth: .64, shadow: 0,
+  bendMode: 'edge', bendDepth: .14, refraction: .14, dispersion: 0,
+  bevel: .14, fresnel: .09, inner: .04, reflection: .07, caustic: 0,
+  light: .09, rim: .14, rimWidth: .52, shadow: 0,
   cursorLight: false, pointerLight: false,
-  dark: { tint: .88 },
+  dark: { tint: .90 },
 };
-const darkFloating: GlassOptics = { ...floating, rim: .24, light: .14 };
+const darkFloating: GlassOptics = {
+  ...floating,
+  bendDepth: .11, refraction: .11,
+  bevel: .09, fresnel: .06, inner: .025, reflection: .045,
+  rim: .09, rimWidth: .45, light: .05,
+};
 
 export function MacMaterial({ kind }: { kind: Material }) {
   const appearance = useSyncExternalStore(subscribe, getAppearance);

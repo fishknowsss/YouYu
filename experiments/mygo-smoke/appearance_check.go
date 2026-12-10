@@ -163,6 +163,15 @@ return true;`); err != nil {
 		if err := settleMacPresentation(d); err != nil {
 			return err
 		}
+		if label == "节点" {
+			if err := screenshot(d.main, "mac-dark-nodes"); err != nil {
+				return err
+			}
+		} else if label == "测试" {
+			if err := screenshot(d.main, "mac-dark-test"); err != nil {
+				return err
+			}
+		}
 		if _, err := nativeEval(d.main, `
 for(const element of document.querySelectorAll('.node,.route-test-table,.test-summary-item,.pet-preview-card,.pet-preview-large,.pet-preview-detail')) {
   const color=getComputedStyle(element).backgroundColor.match(/[\d.]+/g).map(Number);
@@ -186,7 +195,7 @@ func settleMacPresentation(d *Desktop) error {
 }
 
 func requireGlass(d *Desktop, selectors string) error {
-	return nativeUntil(func() bool {
+	err := nativeUntil(func() bool {
 		v, err := nativeEval(d.main, fmt.Sprintf(`
 const canDraw = !matchMedia('(prefers-contrast: more), (prefers-reduced-transparency: reduce), (forced-colors: active)').matches
   && (window.__youyuGlassTestGPU ??= !!document.createElement('canvas').getContext('webgl2'));
@@ -200,4 +209,10 @@ return %q.split(', ').every(selector => {
 });`, selectors))
 		return err == nil && v == true
 	})
+	if err != nil {
+		if diag, derr := nativeEval(d.main, fmt.Sprintf(`return JSON.stringify(%q.split(', ').map(s=>{const t=document.querySelector(s),l=t?.querySelector(':scope > .mac-material'),c=l?.querySelector('canvas');return {s,hasL:!!l,ready:l?.hasAttribute('data-glass-ready'),cw:c?.width,ch:c?.height,bg:l?getComputedStyle(l).backgroundColor:null};}));`, selectors)); derr == nil {
+			return fmt.Errorf("%w (%v)", err, diag)
+		}
+	}
+	return err
 }
