@@ -1,0 +1,44 @@
+import type { AppSnapshot } from '../../../src/shared/ipc';
+
+export function MacUpdateControl({
+  snapshot,
+  busy,
+  onCheckUpdate,
+  onInstallUpdate
+}: {
+  snapshot: AppSnapshot;
+  busy: boolean;
+  busyLabel?: string;
+  onCheckUpdate: () => void;
+  onInstallUpdate: () => void;
+}) {
+  const update = snapshot.update;
+  const installable = update.status === 'available';
+  const loading = ['checking', 'downloading', 'installing'].includes(update.status);
+  const status =
+    update.message ||
+    (
+      {
+        available: '可更新至 ' + update.availableVersion,
+        checking: '正在检查',
+        downloading: '正在下载 ' + Math.round(update.percent ?? 0) + '%',
+        installing: '正在重新打开'
+      } as Record<string, string>
+    )[update.status] ||
+    '当前版本 ' + update.currentVersion;
+  return (
+    <div className="update-row" aria-busy={loading}>
+      <div className="update-copy" role="status">
+        <span>软件更新</span>
+        <strong>{status}</strong>
+      </div>
+      <button
+        className="secondary-button settings-footer-action"
+        disabled={busy || loading}
+        onClick={installable ? onInstallUpdate : onCheckUpdate}
+      >
+        {installable ? '安装更新' : '检查更新'}
+      </button>
+    </div>
+  );
+}

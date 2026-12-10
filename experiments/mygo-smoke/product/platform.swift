@@ -1,0 +1,378 @@
+import Foundation
+import Security
+import SystemConfiguration
+
+enum PlatformError: Error { case message(String) }
+func require(_ success: Bool, _ description: String) throws {
+  if !success { throw PlatformError.message(description) }
+}
+
+func encryptionKey() throws -> Data {
+  let query: [String: Any] = [
+    kSecClass as String: kSecClassGenericPassword,
+    kSecAttrService as String: "studio.youyu.mac", kSecAttrAccount as String: "traffic-storage-v1",
+  ]
+  var result: CFTypeRef?
+  var read = query
+  read[kSecReturnData as String] = true
+  let status = SecItemCopyMatching(read as CFDictionary, &result)
+  if status == errSecSuccess, let data = result as? Data, data.count == 32 { return data }
+  try require(status == errSecItemNotFound, "无法读取登录钥匙串")
+  var bytes = [UInt8](repeating: 0, count: 32)
+  try require(SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess, "无法生成密钥")
+  var item = query
+  item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+  item[kSecValueData as String] = Data(bytes)
+  try require(SecItemAdd(item as CFDictionary, nil) == errSecSuccess, "无法保存到登录钥匙串")
+  return Data(bytes)
+}
+
+typealias ServiceSettings = [String: Any]
+typealias Journal = [String: [String: ServiceSettings]]
+func proxyFields(_ port: Int) -> ServiceSettings {
+  var values: ServiceSettings = ["ProxyAutoConfigEnable": 0, "ProxyAutoDiscoveryEnable": 0]
+  for kind in ["HTTP", "HTTPS", "SOCKS"] {
+    values[kind + "Enable"] = 1
+    values[kind + "Proxy"] = "127.0.0.1"
+    values[kind + "Port"] = port
+  }
+  return values
+}
+func matches(_ lhs: Any?, _ rhs: Any?) -> Bool {
+  guard let lhs else { return rhs == nil }
+  return (lhs as? NSObject)?.isEqual(rhs) == true
+}
+func restoreFields(
+  _ current: ServiceSettings, _ before: ServiceSettings, _ applied: ServiceSettings
+) -> ServiceSettings {
+  var restored = current
+  for keys in [
+    ["HTTPEnable", "HTTPProxy", "HTTPPort"], ["HTTPSEnable", "HTTPSProxy", "HTTPSPort"],
+    ["SOCKSEnable", "SOCKSProxy", "SOCKSPort"], ["ProxyAutoConfigEnable"],
+    ["ProxyAutoDiscoveryEnable"],
+  ] {
+    if keys.allSatisfy({ matches(current[$0], applied[$0]) }) {
+      for key in keys { restored[key] = before[key] }
+    }
+  }
+  return restored
+}
+func primaryServiceIDs() throws -> [String] {
+  guard let store = SCDynamicStoreCreate(nil, "YouYu" as CFString, nil, nil) else {
+    throw PlatformError.message("无法读取当前网络")
+  }
+  return ["IPv4", "IPv6"].compactMap {
+    (SCDynamicStoreCopyValue(store, "State:/Network/Global/\($0)" as CFString)
+      as? ServiceSettings)?["PrimaryService"] as? String
+  }
+}
+
+func checkProxyTarget() throws {
+  guard let prefs = SCPreferencesCreate(nil, "YouYu" as CFString, nil),
+    let set = SCNetworkSetCopyCurrent(prefs),
+    let services = SCNetworkSetCopyServices(set) as? [SCNetworkService]
+  else { throw PlatformError.message("无法读取网络服务") }
+  let primary = try primaryServiceIDs()
+  let available = services.contains { service in
+    guard let id = SCNetworkServiceGetServiceID(service) as String?,
+      primary.contains(id), SCNetworkServiceGetEnabled(service),
+      let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies)
+    else { return false }
+    return SCNetworkProtocolGetEnabled(proto)
+  }
+  try require(available, "当前网络没有可接管的代理服务。若正在使用其他 VPN，请先断开再连接 YouYu")
+}
+func changeProxy(_ port: Int?, journalURL: URL, fixture: (file: String, service: String)? = nil)
+  throws
+{
+  let fm = FileManager.default
+  if port == nil && !fm.fileExists(atPath: journalURL.path) { return }
+  if port != nil && fixture == nil { try checkProxyTarget() }
+  var auth: AuthorizationRef?
+  defer { if let auth { AuthorizationFree(auth, []) } }
+  let prefsID = fixture?.file as CFString?
+  var preferences: SCPreferences?
+  if fixture != nil || geteuid() == 0 {
+    preferences = SCPreferencesCreate(nil, "YouYu" as CFString, prefsID)
+  } else {
+    // Only a user-initiated connect or an outstanding ownership journal
+    // reaches this branch. No authorization dialog is shown on clean launch.
+    let status = "system.preferences.network".withCString { name -> OSStatus in
+      var right = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
+      return withUnsafeMutablePointer(to: &right) { item in
+        var rights = AuthorizationRights(count: 1, items: item)
+        return AuthorizationCreate(&rights, nil, [.extendRights, .interactionAllowed], &auth)
+      }
+    }
+    try require(status == errAuthorizationSuccess, "未获得修改网络设置的授权")
+    preferences = SCPreferencesCreateWithAuthorization(nil, "YouYu" as CFString, nil, auth)
+  }
+  guard let prefs = preferences,
+    SCPreferencesLock(prefs, true)
+  else { throw PlatformError.message("无法锁定网络设置") }
+  defer { SCPreferencesUnlock(prefs) }
+  SCPreferencesSynchronize(prefs)
+  guard let set = SCNetworkSetCopyCurrent(prefs),
+    let services = SCNetworkSetCopyServices(set) as? [SCNetworkService]
+  else {
+    throw PlatformError.message("找不到网络服务")
+  }
+  var journal: Journal = [:]
+  var changes: [(SCNetworkProtocol, ServiceSettings)] = []
+  if let port {
+    try require(!fm.fileExists(atPath: journalURL.path), "上次的代理设置仍待恢复")
+    let fields = proxyFields(port)
+    let primary = try fixture.map { [$0.service] } ?? primaryServiceIDs()
+    for service in services {
+      let id = SCNetworkServiceGetServiceID(service) as String? ?? ""
+      guard primary.contains(id), SCNetworkServiceGetEnabled(service),
+        let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies),
+        SCNetworkProtocolGetEnabled(proto)
+      else { continue }
+      let before = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings ?? [:]
+      journal[id] = ["before": before.filter { fields[$0.key] != nil }, "applied": fields]
+      changes.append((proto, before.merging(fields) { _, new in new }))
+    }
+    try require(!changes.isEmpty, "当前网络没有可设置的代理服务")
+    let bytes = try PropertyListSerialization.data(
+      fromPropertyList: journal, format: .binary, options: 0)
+    try bytes.write(to: journalURL, options: .atomic)
+  } else {
+    let bytes = try Data(contentsOf: journalURL)
+    guard
+      let saved = try PropertyListSerialization.propertyList(from: bytes, format: nil) as? Journal
+    else {
+      throw PlatformError.message("无法读取代理恢复记录")
+    }
+    for (id, entry) in saved {
+      guard let service = SCNetworkServiceCopy(prefs, id as CFString),
+        let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies)
+      else { continue }
+      let current = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings ?? [:]
+      guard let before = entry["before"], let applied = entry["applied"] else {
+        throw PlatformError.message("代理恢复记录不完整")
+      }
+      let restored = restoreFields(current, before, applied)
+      if !NSDictionary(dictionary: current).isEqual(to: restored) {
+        changes.append((proto, restored))
+      }
+    }
+  }
+  for (proto, config) in changes {
+    try require(SCNetworkProtocolSetConfiguration(proto, config as CFDictionary), "无法更新网络服务")
+  }
+  if !changes.isEmpty {
+    try require(SCPreferencesCommitChanges(prefs), "无法写入系统代理，请检查网络设置权限")
+    if fixture == nil { try require(SCPreferencesApplyChanges(prefs), "系统代理设置尚未生效") }
+    SCPreferencesSynchronize(prefs)
+    for (proto, expected) in changes {
+      let actual = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings ?? [:]
+      try require(NSDictionary(dictionary: expected).isEqual(to: actual), "系统代理回读不一致")
+    }
+  }
+  if port == nil { try fm.removeItem(at: journalURL) }
+}
+// Exercise the complete transaction against a disposable SystemConfiguration
+// preferences file. ApplyChanges is reserved for the real, user-initiated path.
+func verifyPreferenceTransaction() throws {
+  let fm = FileManager.default
+  let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try fm.createDirectory(
+    at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+  defer { try? fm.removeItem(at: directory) }
+  let path = directory.appendingPathComponent("network.plist").path
+  let journal = directory.appendingPathComponent("ownership.plist")
+  guard let p = SCPreferencesCreate(nil, "YouYu isolated check" as CFString, path as CFString),
+    let set = SCNetworkSetCreate(p),
+    let interfaces = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface],
+    let iface = interfaces.first(where: { SCNetworkInterfaceGetBSDName($0) != nil }),
+    let net = SCNetworkServiceCreate(p, iface),
+    let id = SCNetworkServiceGetServiceID(net) as String?
+  else { throw PlatformError.message("无法创建隔离网络服务") }
+  try require(
+    SCNetworkServiceEstablishDefaultConfiguration(net) && SCNetworkSetAddService(set, net)
+      && SCNetworkSetSetCurrent(set), "无法初始化隔离配置")
+  guard let proto = SCNetworkServiceCopyProtocol(net, kSCNetworkProtocolTypeProxies) else {
+    throw PlatformError.message("隔离配置缺少代理协议")
+  }
+  let original: ServiceSettings = [
+    "HTTPEnable": 1, "HTTPProxy": "existing.example", "HTTPPort": 3128,
+    "ExceptionsList": ["localhost"],
+  ]
+  try require(
+    SCNetworkProtocolSetConfiguration(proto, original as CFDictionary), "无法写入隔离代理 (\(SCError()))")
+  try require(SCPreferencesCommitChanges(p), "无法提交隔离代理 (\(SCError()))")
+  let isolated = (file: path, service: id)
+  try changeProxy(19283, journalURL: journal, fixture: isolated)
+  SCPreferencesSynchronize(p)
+  var changed = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings ?? [:]
+  try require(changed["HTTPPort"] as? Int == 19283, "未接管隔离代理")
+  changed["HTTPSProxy"] = "manually-changed.example"
+  try require(
+    SCNetworkProtocolSetConfiguration(proto, changed as CFDictionary)
+      && SCPreferencesCommitChanges(p), "无法模拟后续修改")
+  try changeProxy(nil, journalURL: journal, fixture: isolated)
+  SCPreferencesSynchronize(p)
+  let final = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings ?? [:]
+  try require(
+    final["HTTPProxy"] as? String == "existing.example" && final["HTTPPort"] as? Int == 3128
+      && final["HTTPSProxy"] as? String == "manually-changed.example" && final["SOCKSProxy"] == nil
+      && final["ExceptionsList"] as? [String] == ["localhost"]
+      && !fm.fileExists(atPath: journal.path), "隔离代理恢复失败")
+}
+func isTunnelOrLoopback(_ iface: String) -> Bool {
+  return iface.hasPrefix("utun") || iface.hasPrefix("lo") || iface.hasPrefix("tun")
+    || iface.hasPrefix("tap") || iface.hasPrefix("bridge")
+}
+
+func resolvePhysicalUplink(_ store: SCDynamicStore) -> String? {
+  for family in ["IPv4", "IPv6"] {
+    if let iface = (SCDynamicStoreCopyValue(store, "State:/Network/Global/\(family)" as CFString)
+      as? ServiceSettings)?["PrimaryInterface"] as? String,
+      !iface.isEmpty, !isTunnelOrLoopback(iface)
+    {
+      return iface
+    }
+  }
+  // When a utun interface owns the global default route, scan enabled physical
+  // services in macOS network-set priority order for the highest-priority active uplink.
+  guard let prefs = SCPreferencesCreate(nil, "YouYu" as CFString, nil),
+    let set = SCNetworkSetCopyCurrent(prefs),
+    let services = SCNetworkSetCopyServices(set) as? [SCNetworkService]
+  else { return nil }
+  let order = (SCNetworkSetGetServiceOrder(set) as? [String]) ?? []
+  let orderedServices: [SCNetworkService] = services.sorted { lhs, rhs in
+    let lID = SCNetworkServiceGetServiceID(lhs) as String? ?? ""
+    let rID = SCNetworkServiceGetServiceID(rhs) as String? ?? ""
+    let lIdx = order.firstIndex(of: lID) ?? Int.max
+    let rIdx = order.firstIndex(of: rID) ?? Int.max
+    return lIdx < rIdx
+  }
+  for service in orderedServices {
+    guard SCNetworkServiceGetEnabled(service),
+      let id = SCNetworkServiceGetServiceID(service) as String?
+    else { continue }
+    for family in ["IPv4", "IPv6"] {
+      if let state = SCDynamicStoreCopyValue(
+        store, "State:/Network/Service/\(id)/\(family)" as CFString) as? ServiceSettings,
+        let iface = state["InterfaceName"] as? String,
+        !iface.isEmpty, !isTunnelOrLoopback(iface)
+      {
+        return iface
+      }
+    }
+  }
+  return nil
+}
+
+// A network switch may replace IPv4 while keeping IPv6, or change the physical
+// uplink interface (e.g. Wi-Fi en0 <-> USB Ethernet en9) while utun is active.
+private var previousWatchPayload: String?
+func publishServices(_ store: SCDynamicStore) {
+  let ids = Set(
+    ["IPv4", "IPv6"].compactMap {
+      (SCDynamicStoreCopyValue(store, "State:/Network/Global/\($0)" as CFString) as? ServiceSettings)?[
+        "PrimaryService"] as? String
+    }
+  ).sorted()
+  let uplink = resolvePhysicalUplink(store) ?? ""
+  let payload: [String: Any] = ["services": ids, "uplink": uplink]
+  let data =
+    (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]))
+    ?? Data("{\"services\":[],\"uplink\":\"\"}".utf8)
+  let text = String(data: data, encoding: .utf8) ?? ""
+  if text != previousWatchPayload {
+    previousWatchPayload = text
+    FileHandle.standardOutput.write(data + Data([10]))
+  }
+}
+func watchServices() throws {
+  guard
+    let store = SCDynamicStoreCreate(
+      nil, "YouYu" as CFString, { store, _, _ in publishServices(store) }, nil),
+    SCDynamicStoreSetNotificationKeys(
+      store,
+      ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6"] as CFArray,
+      ["State:/Network/Service/[^/]+/IPv4", "State:/Network/Service/[^/]+/IPv6"] as CFArray),
+    let source = SCDynamicStoreCreateRunLoopSource(nil, store, 0)
+  else { throw PlatformError.message("无法监听网络切换") }
+  CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .defaultMode)
+  publishServices(store)
+  CFRunLoopRun()
+}
+
+// Verify cross-NIC journal handoff and physical-interface filtering logic without
+// requiring root or mutating host SystemConfiguration preferences.
+func verifyCrossNICTransaction() throws {
+  try require(
+    !isTunnelOrLoopback("en0") && !isTunnelOrLoopback("en9")
+      && isTunnelOrLoopback("utun30") && isTunnelOrLoopback("lo0")
+      && isTunnelOrLoopback("tun0") && isTunnelOrLoopback("bridge100"),
+    "物理网卡过滤规则校验失败")
+  // Simulate NIC A (Wi-Fi en0) enabled -> switched to NIC B (Ethernet en9) -> stopped.
+  let beforeA: ServiceSettings = ["HTTPProxy": "corp.local", "HTTPEnable": 1, "HTTPPort": 8080]
+  let appliedA = proxyFields(19101)
+  let currentA = beforeA.merging(appliedA) { _, new in new }
+  // Step 1: restore NIC A before switching to NIC B
+  let restoredA = restoreFields(currentA, beforeA, appliedA)
+  try require(
+    restoredA["HTTPProxy"] as? String == "corp.local" && restoredA["HTTPPort"] as? Int == 8080
+      && restoredA["SOCKSProxy"] == nil && restoredA["HTTPSProxy"] == nil,
+    "跨网卡切换后旧网卡恢复失败")
+  // Step 2: enable NIC B, then stop and restore NIC B
+  let beforeB: ServiceSettings = ["ExceptionsList": ["localhost"]]
+  let appliedB = proxyFields(19102)
+  let currentB = beforeB.merging(appliedB) { _, new in new }
+  try require(currentB["HTTPPort"] as? Int == 19102 && currentB["SOCKSPort"] as? Int == 19102, "新网卡未接管代理")
+  let restoredB = restoreFields(currentB, beforeB, appliedB)
+  try require(
+    restoredB["HTTPPort"] == nil && restoredB["SOCKSPort"] == nil
+      && restoredB["ExceptionsList"] as? [String] == ["localhost"],
+    "跨网卡停止后新网卡恢复失败")
+}
+do {
+  let args = Array(CommandLine.arguments.dropFirst())
+  switch args.first {
+  case "check-target": try checkProxyTarget()
+  case "uplink":
+    guard let store = SCDynamicStoreCreate(nil, "YouYu" as CFString, nil, nil) else {
+      throw PlatformError.message("无法读取网络接口")
+    }
+    guard let active = resolvePhysicalUplink(store) else {
+      throw PlatformError.message("没有可用网络接口")
+    }
+    print(active)
+  case "watch": try watchServices()
+  case "key": FileHandle.standardOutput.write(try encryptionKey())
+  case "enable" where args.count == 3:
+    guard let port = Int(args[2]), (1...65535).contains(port) else {
+      throw PlatformError.message("端口无效")
+    }
+    try changeProxy(port, journalURL: URL(fileURLWithPath: args[1]))
+  case "restore" where args.count == 2:
+    try changeProxy(nil, journalURL: URL(fileURLWithPath: args[1]))
+  case "verify-preferences": try verifyPreferenceTransaction()
+  case "verify-cross-nic": try verifyCrossNICTransaction()
+  case "verify-restore":
+    let applied = proxyFields(19374)
+    let before: ServiceSettings = ["HTTPProxy": "original", "HTTPEnable": 0, "HTTPPort": 3128]
+    var edited = applied
+    edited["HTTPSProxy"] = "user-choice"
+    edited["ExceptionsList"] = ["localhost"]
+    let result = restoreFields(edited, before, applied)
+    try require(
+      result["HTTPProxy"] as? String == "original"
+        && result["HTTPSProxy"] as? String == "user-choice" && result["SOCKSEnable"] == nil
+        && result["ExceptionsList"] != nil, "恢复检查失败")
+  default: throw PlatformError.message("未知操作")
+  }
+} catch {
+  let message: String
+  if case PlatformError.message(let detail) = error {
+    message = detail
+  } else {
+    message = error.localizedDescription
+  }
+  FileHandle.standardError.write(Data((message + "\n").utf8))
+  exit(1)
+}

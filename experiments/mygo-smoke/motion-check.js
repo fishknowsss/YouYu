@@ -1,0 +1,177 @@
+// A display-cadence probe for the isolated native window. It does not invoke
+// connection, subscription, settings, system proxy or TUN actions.
+const select = (selector, root = document) => {
+  const found = root.querySelector(selector);
+  if (!found) throw new Error('Missing motion target: ' + selector);
+  return found;
+};
+const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+const startedAt = performance.now();
+const rounded = value => Math.round(value * 10) / 10;
+const box = (el) => {
+  const rect = el.getBoundingClientRect();
+  return [rect.left, rect.top, rect.width, rect.height].map(rounded);
+};
+const same = (a, b) => a.every((value, index) => Math.abs(value - b[index]) <= .5);
+async function record(milliseconds, sample, trigger) {
+  const start = await frame();
+  const samples = [{ time: 0, ...sample() }];
+  trigger?.();
+  while (samples.at(-1).time < milliseconds) {
+    const time = await frame() - start;
+    samples.push({ time, ...sample() });
+  }
+  return samples;
+}
+function cadence(frames) {
+  const gaps = frames.slice(1).map((current, i) => current.time - frames[i].time).sort((a, b) => a - b);
+  return { frames: frames.length, median: rounded(gaps[Math.floor(gaps.length * .5)]),
+    p95: rounded(gaps[Math.floor(gaps.length * .95)]), max: rounded(gaps.at(-1)),
+    gapsOver34: gaps.filter(ms => ms > 34).length };
+}
+
+const findings = [];
+window.__youyuFrameProbeStep = 'baseline';
+const output = { baseline: cadence(await record(320, () => ({}))), modes: [], segments: [], navigation: [] };
+const mode = select('.mac-mode-button');
+const getFrameLayout = () => {
+  const chrome = mode.getBoundingClientRect();
+  const banner = document.querySelector('.user-notice-layer.main .user-notice-banner')?.getBoundingClientRect();
+  const main = select('.main-surface');
+  const professional = !!document.querySelector('.advanced-shell');
+  return {
+    mode: professional ? 'advanced' : 'easy',
+    view: [innerWidth, innerHeight],
+    chrome: [innerWidth - chrome.right, chrome.top, chrome.width, chrome.height].map(rounded),
+    banner: banner && [innerWidth - banner.right, banner.top, banner.width, banner.height].map(rounded),
+    main: box(main),
+    sidebar: professional ? box(select('.sidebar')) : undefined,
+    connection: professional ? box(select('.connection-card')) : undefined,
+    phase: document.documentElement.dataset.youyuTransition || '',
+    labels: [...mode.querySelectorAll('span')].map(label => Number(getComputedStyle(label).opacity)),
+    opacity: Number(getComputedStyle(main).opacity),
+    fish: professional ? undefined : Number(getComputedStyle(select('.easy-power-button')).opacity)
+  };
+};
+for (const next of ['easy', 'advanced', 'easy', 'advanced']) {
+  window.__youyuFrameProbeStep = 'window-' + next;
+  const samples = await record(1030, getFrameLayout, () => mode.click());
+  const first = samples[0], last = samples.at(-1);
+  const pro = samples.filter(current => current.mode === 'advanced' && current.mode !== first.mode);
+  const firstPro = pro[0];
+  const viewportChanges = samples.filter((value, index) => index && !same(value.view, samples[index - 1].view));
+  if (last.mode !== next || last.phase) findings.push('mode did not settle: ' + next);
+  if (samples.some(row => !same(row.chrome, first.chrome) || (row.banner && !same(row.banner, first.banner))))
+    findings.push('chrome moved relative to window: ' + next);
+  if (samples.some(row => row.opacity < .99)) findings.push('main surface faded: ' + next);
+  if (firstPro && pro.some(row => !same(row.main, firstPro.main) || !same(row.connection, firstPro.connection) ||
+    !same(row.sidebar, firstPro.sidebar))) findings.push('professional layout shifted after first frame');
+  const firstResize = viewportChanges[0];
+  if (firstResize && firstResize.fish != null && firstResize.fish > .18) findings.push('fish visible during resize: ' + next);
+  if (next === 'easy' && !(last.fish > .98)) findings.push('fish not restored after collapse');
+  const labelCrossfade = samples.some(row => row.labels.every(opacity => opacity > .05 && opacity < .95));
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !labelCrossfade)
+    findings.push('mode label did not crossfade: ' + next);
+  output.modes.push({ to: next, ...cadence(samples), viewportChanges: viewportChanges.length, labelCrossfade });
+}
+const banner = document.querySelector('.user-notice-layer.main .user-notice-confirm');
+if (banner) {
+  banner.click();
+  await frame();
+  await frame();
+}
+
+const strip = select('.mode-strip');
+const power = select('.connection-actions .power-button');
+const buttons = [...strip.querySelectorAll('button')];
+const across = () => {
+  const surface = select('.mac-material', strip);
+  const style = getComputedStyle(surface);
+  const left = box(surface)[0];
+  return {
+    x: left,
+    width: box(surface)[2],
+    strip: box(strip),
+    power: box(power),
+    text: power.textContent.trim(),
+    active: buttons.findIndex(b => b.getAttribute('aria-pressed') === 'true'),
+    ripple: getComputedStyle(buttons.find(b => b.classList.contains('active')), '::before').content,
+    on: style.visibility === 'visible' && Number(style.opacity) > .99,
+  };
+};
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+for (const index of [0, 1, 2, 0, 2, 1, 0]) {
+  if (across().active === index) continue;
+  window.__youyuFrameProbeStep = 'segment-' + index;
+  const rows = await record(380, across, () => buttons[index].click());
+  const first = rows[0], last = rows.at(-1);
+  const moves = new Set(rows.map(row => row.x)).size;
+  const low = Math.min(first.x, last.x), high = Math.max(first.x, last.x);
+  const target = buttons[index].getBoundingClientRect().left;
+  if (last.active !== index || Math.abs(last.x - target) > 2) findings.push('segment did not align: ' + index);
+  if (!reduce && moves < 5) findings.push('segment snapped without intermediate frames: ' + index);
+  if (rows.some(row => !same(row.strip, first.strip) || !same(row.power, first.power) || row.text !== first.text ||
+    Math.abs(row.width - first.width) > .5 || !row.on || row.ripple !== 'none' || row.x < low - .5 || row.x > high + .5))
+    findings.push('segment flashed, overshot, rescaled or shifted the power row: ' + index);
+  output.segments.push({ to: buttons[index].textContent.trim(), ...cadence(rows), positions: moves });
+}
+
+const nav = select('.nav-list');
+const navButtons = [...nav.querySelectorAll('button')];
+const readNavigation = () => {
+  const plate = select('.mac-material', nav);
+  const style = getComputedStyle(plate);
+  return {
+    active: navButtons.findIndex(button => button.getAttribute('aria-current') === 'page'),
+    y: box(plate)[1], rail: box(nav), workspace: box(select('.main-surface')),
+    chrome: box(mode), title: document.querySelector('.workspace-header h1')?.textContent,
+    visible: style.visibility === 'visible' && Number(style.opacity) > .99
+  };
+};
+for (const [index, title] of [[1, '节点'], [2, '测试'], [3, '桌宠预览'], [4, '设置'], [0, '控制台']]) {
+  window.__youyuFrameProbeStep = 'navigation-' + title;
+  const rows = await record(320, readNavigation, () => navButtons[index].click());
+  const first = rows[0], last = rows.at(-1);
+  const positions = new Set(rows.map(row => row.y)).size;
+  if (last.active !== index || last.title !== title || Math.abs(last.y - box(navButtons[index])[1]) > 2 ||
+      (!reduce && positions < 5) || rows.some(row => !row.title || !row.visible ||
+        !same(row.rail, first.rail) || !same(row.workspace, first.workspace) || !same(row.chrome, first.chrome)))
+    findings.push('sidebar selection did not settle or shifted the frame: ' + title);
+  output.navigation.push({ to: title, ...cadence(rows), positions });
+}
+
+const viewport = select('.main-surface').getBoundingClientRect();
+const fits = selector => {
+  const bounds = select(selector).getBoundingClientRect();
+  return bounds.top >= viewport.top - 1 && bounds.bottom <= viewport.bottom + 1 &&
+    bounds.left >= viewport.left - 1 && bounds.right <= viewport.right + 1;
+};
+const noOverflow = selector => {
+  const element = select(selector);
+  return element.scrollHeight <= element.clientHeight + 2 && element.scrollWidth <= element.clientWidth + 2;
+};
+if (!['.connection-card', '.mode-panel', '.runtime-panel', '.diagnostics-panel'].every(fits) ||
+    !['.advanced-board', '.runtime-panel .dashboard-panel-body'].every(noOverflow))
+  findings.push('home content exceeded the native viewport');
+
+window.__youyuFrameProbeStep = 'pet-and-settings';
+navButtons[3].click();
+await frame();
+await frame();
+const pets = [...document.querySelectorAll('.pet-preview-card')];
+if (pets.length !== 24 || !fits('.pet-preview-grid') || !fits('.pet-preview-inspector') ||
+    new Set(pets.map(pet => box(pet)[0])).size !== 4)
+  findings.push('pet preview did not restore its four-column scrollable grid');
+pets.at(-1).click();
+await frame();
+if (document.querySelector('.pet-preview-detail h2')?.textContent !== pets.at(-1).getAttribute('aria-label'))
+  findings.push('last pet pose did not update the preview');
+
+navButtons[4].click();
+await frame();
+await frame();
+if (!['.settings-subscription-row', '.settings-control-row', '.settings-diagnostics-row',
+      '.settings-update-track'].every(fits))
+  findings.push('settings exceeded the native viewport');
+
+return { ...output, findings, reducedMotion: reduce, durationMs: rounded(performance.now() - startedAt) };

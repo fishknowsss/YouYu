@@ -10,6 +10,10 @@
   "scripts": {
     "dev": "npm run build:fullscreen-probe && electron-vite dev",
     "dev:ui": "vite --host 127.0.0.1 --port 5173",
+    "mac": "node experiments/mygo-smoke/product/launch.mjs",
+    "dev:mac": "npm --prefix experiments/mygo-smoke run dev",
+    "test:mac": "npm --prefix experiments/mygo-smoke run check:focused",
+    "test:mac:all": "npm --prefix experiments/mygo-smoke run check",
     "build:fullscreen-probe": "node scripts/build-windows-fullscreen-probe.mjs",
     "assets": "node scripts/run-brand-assets.mjs",
     "cache:electron:win": "node scripts/cache-electron-win.mjs",
@@ -48,7 +52,13 @@
     "smoke": "tsx scripts/smoke-test.ts",
     "release:network:preflight": "node scripts/verify-remote-release.mjs --preflight",
     "release:verify:remote": "node scripts/verify-remote-release.mjs",
-    "release:publish": "node scripts/publish-github-release.mjs"
+    "release:publish": "node scripts/publish-github-release.mjs",
+    "dist:mac": "node experiments/mygo-smoke/product/package.mjs",
+    "dist:mac:release": "node experiments/mygo-smoke/product/release-mac.mjs",
+    "test:mac:product": "node experiments/mygo-smoke/product/check.mjs",
+    "test:mac:update": "node experiments/mygo-smoke/product/check-update.mjs",
+    "test:mac:recovery": "node experiments/mygo-smoke/product/check-recovery.mjs",
+    "test:mac:suite": "npm run test:mac:product && npm run test:mac:update && npm run test:mac:recovery"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261019.1",

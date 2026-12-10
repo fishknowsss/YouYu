@@ -10,6 +10,8 @@ YouYu 是一款面向 Windows x64 的 Mihomo 桌面客户端，提供代理启�
 
 当前版本为 [`1.8.4`](https://github.com/fishknowsss/YouYu/releases/tag/v1.8.4)。[下载标准版](https://github.com/fishknowsss/YouYu/releases/download/v1.8.4/YouYu-1.8.4-x64.exe) · [下载无桌宠版](https://github.com/fishknowsss/YouYu/releases/download/v1.8.4/YouYu-1.8.4-x64-no.exe)。其他通道、更新文件和校验清单见 [最新稳定 Release](https://github.com/fishknowsss/YouYu/releases/latest)，版本演进见 [CHANGELOG](CHANGELOG.md)。
 
+Apple Silicon Mac 的 MyGo 本机版为 1.8.21，首次构建使用 `npm run dist:mac`，日常启动使用 `npm run mac`。详见 [Mac 版本与验收记录](docs/mygo-migration.md)。
+
 ## 近期改进
 
 - 1.8.4 修复启动时窗口大小与页面缩放不一致造成的偏移和裁切，并补充真实 Electron 启动回归检查。

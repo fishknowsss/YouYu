@@ -1,0 +1,17 @@
+{
+  "name": "youyu-mygo-development",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node run.mjs dev",
+    "dev:core": "node run.mjs dev:core",
+    "core:prepare": "node prepare-core.mjs",
+    "core:check": "node run.mjs core:check",
+    "check:focused": "node run.mjs check:focused",
+    "check": "node run.mjs check",
+    "interact": "node run.mjs interact",
+    "audit": "node audit.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "go test ./..."
+  }
+}

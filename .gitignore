@@ -57,3 +57,5 @@ resources/generated/
 open-pet-preview.cmd
 scripts/open-pet-preview.mjs
 打开桌宠预览.cmd
+
+/mac-builds/

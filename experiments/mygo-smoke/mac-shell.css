@@ -1,0 +1,654 @@
+/* The Mac window is a shared frame around a stable reading surface. */
+html.youyu-mac, html.youyu-mac body {
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--mac-chrome);
+}
+html.youyu-mac {
+  --mac-layout-width: calc(100vw / var(--mac-professional-scale, 1));
+  --mac-rail-width: clamp(138px, calc(var(--mac-layout-width) * .16), 162px);
+  --mac-workspace-gutter: clamp(14px, calc(var(--mac-layout-width) * .02), 24px);
+  --mac-chrome-inset: 16px;
+}
+.youyu-mac .app-shell {
+  --sidebar-width: var(--mac-rail-width);
+  --sidebar-block-padding: 12px;
+  padding-top: var(--mac-titlebar-height);
+  background: radial-gradient(ellipse at 10% 0%, var(--mac-frame-light), transparent 64%), var(--mac-chrome);
+}
+
+.youyu-mac .app-shell.easy-shell {
+  background: var(--mac-compact-background);
+}
+
+.youyu-mac .app-shell.advanced-shell {
+  zoom: var(--mac-professional-scale, 1);
+  width: var(--mac-layout-width);
+  height: calc(100dvh / var(--mac-professional-scale, 1));
+  padding-top: calc(var(--mac-titlebar-height) / var(--mac-professional-scale, 1));
+}
+
+.youyu-mac .sidebar,
+.youyu-mac .main-surface {
+  height: calc(100dvh - var(--mac-titlebar-height));
+}
+.youyu-mac .advanced-shell :is(.sidebar, .main-surface) {
+  height: calc((100dvh - var(--mac-titlebar-height)) / var(--mac-professional-scale, 1));
+}
+.youyu-mac .sidebar {
+  grid-template-rows: minmax(0, 1fr) auto;
+  background: transparent;
+  border: 0;
+  padding: 10px 10px 12px;
+}
+.youyu-mac .sidebar .brand-lockup { display: none; }
+.youyu-mac .advanced-shell .main-surface {
+  background: var(--surface);
+  border: 1px solid var(--mac-frame-line);
+  border-right: 0;
+  border-bottom: 0;
+  border-top-left-radius: 16px;
+  padding: 16px var(--mac-workspace-gutter);
+}
+.youyu-mac .mac-titlebar {
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--mac-titlebar-height);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 0 var(--mac-chrome-inset) 0 calc(var(--mygo-titlebar-inset-left, 72px) + 14px);
+  color: var(--ink);
+  background: transparent;
+  --app-region: drag;
+  user-select: none;
+}
+.youyu-mac[data-youyu-mode='advanced'] .mac-titlebar {
+  justify-content: space-between;
+  padding-inline-start: max(
+    calc(var(--mygo-titlebar-inset-left, 72px) + 14px),
+    calc((var(--mac-rail-width) + var(--mac-workspace-gutter) + 1px) * var(--mac-professional-scale, 1))
+  );
+}
+.youyu-mac .mac-titlebar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -.012em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.youyu-mac .mac-titlebar-brand .brand-mark-sm { width: 23px; height: 23px; }
+.youyu-mac .mac-mode-button {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 76px;
+  height: 30px;
+  padding: 4px 0;
+  border: 1px solid var(--mac-frame-line);
+  border-radius: var(--mac-control-radius);
+  color: var(--ink-soft);
+  background: linear-gradient(180deg, var(--mac-mode-sheen), transparent 75%), var(--mac-glass);
+  box-shadow: var(--mac-glass-shadow);
+  font: 600 12px/18px var(--font-sans);
+  --app-region: no-drag;
+}
+.youyu-mac .mac-mode-button::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--interactive-hover);
+  opacity: 0;
+}
+.youyu-mac .mac-mode-button > span {
+  grid-area: 1 / 1;
+  opacity: 0;
+  pointer-events: none;
+}
+.youyu-mac .mac-mode-button[data-mode-target='advanced'] > :first-child,
+.youyu-mac .mac-mode-button[data-mode-target='easy'] > :last-child { opacity: 1; }
+.youyu-mac:not([data-youyu-transition]) .mac-mode-button:hover::before { opacity: .48; }
+.youyu-mac .mac-mode-button:active::before,
+.youyu-mac[data-youyu-transition] .mac-mode-button::before { opacity: .28; }
+
+.youyu-mac .user-notice-layer.main .user-notice-banner {
+  background: linear-gradient(180deg, var(--mac-mode-sheen), transparent), var(--mac-popover-glass);
+}
+.youyu-mac .user-notice-layer.main .user-notice-banner.warning {
+  background: linear-gradient(180deg, var(--mac-mode-sheen), transparent),
+    color-mix(in srgb, var(--mac-popover-glass) 90%, var(--warning));
+}
+.youyu-mac .user-notice-layer.main {
+  top: calc(var(--mac-titlebar-height) + 8px);
+  right: var(--mac-chrome-inset);
+  width: min(348px, calc(100vw - 2 * var(--mac-chrome-inset)));
+}
+
+.youyu-mac :is(.panel, .connection-card, .home-side-panel, .settings-panel,
+  .route-test-table, .pet-preview-large, .pet-preview-detail) {
+  border-radius: var(--mac-panel-radius);
+  border-color: var(--line);
+  background: var(--panel);
+}
+.youyu-mac :is(.test-summary-item, .pet-preview-card) {
+  border-radius: var(--mac-control-radius);
+  border-color: var(--line);
+  background: var(--panel);
+}
+.youyu-mac :is(.node, .settings-select-trigger, .quick-edit-button, .wide-button,
+  .power-button, .secondary-button, .settings-panel .field input, .network-route-toggle,
+  .network-status-item, .update-row) {
+  border-radius: var(--mac-control-radius);
+}
+.youyu-mac .node {
+  transition: box-shadow 140ms ease;
+}
+.youyu-mac .mac-node-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.youyu-mac .mac-node-bw {
+  min-width: 58px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--mac-control-radius);
+  background: var(--surface-raised, var(--panel));
+  color: var(--ink-soft);
+  font-size: var(--font-size-caption, 12px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.youyu-mac .node:not(.active) .mac-node-bw:hover:not(:disabled) {
+  background: var(--interactive-hover);
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.youyu-mac .mac-node-bw.is-fast,
+.youyu-mac .mac-node-bw.is-measured {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 38%, var(--line));
+}
+.youyu-mac .mac-node-bw.is-failed {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 38%, var(--line));
+}
+.youyu-mac .mac-node-bw.is-testing {
+  color: var(--accent-strong);
+}
+.youyu-mac .node.active .mac-node-bw {
+  color: #fff;
+  background: rgb(255 255 255 / 14%);
+  border-color: rgb(255 255 255 / 26%);
+}
+.youyu-mac .node.active .mac-node-bw:hover:not(:disabled) {
+  background: rgb(255 255 255 / 24%);
+}
+.youyu-mac .mac-node-bw:disabled {
+  opacity: .72;
+}
+.youyu-mac .node.switching {
+  transform: none;
+}
+.youyu-mac .pet-preview-card.active {
+  border-width: 1px;
+  box-shadow: inset 0 0 0 1px var(--accent-strong);
+}
+.youyu-mac .pet-preview-stage .pet-sprite-static::before { content: none; }
+.youyu-mac .pet-preview-inspector :is(.pet-sprite-topSleep, .pet-sprite-bottomSleep)::before { text-shadow: none; }
+.youyu-mac .settings-panel :is(.field > span, .network-status-item span,
+  .settings-diagnostics-label, .update-copy span, .update-copy em) {
+  font-size: var(--font-size-caption);
+}
+.youyu-mac .settings-panel :is(.settings-subscription-field input, button, .network-route-main strong,
+  .network-route-note, .network-status-item strong, .settings-action-status,
+  .settings-diagnostics-count, .update-copy strong) {
+  font-size: var(--font-size-body);
+}
+.youyu-mac .connection-card {
+  position: relative;
+  isolation: isolate;
+  --mac-material-fill: var(--mac-panel-glass);
+}
+.youyu-mac .easy-shell .main-surface {
+  background: transparent;
+  padding: 16px 24px 24px;
+}
+.youyu-mac .easy-workspace { width: 100%; }
+
+/* The compact artwork is a stable visual layer. Its size and transform never
+   change while the native window moves; visibility is the only handoff state. */
+.youyu-mac[data-youyu-transition='out'] .easy-shell .easy-power-button,
+.youyu-mac[data-youyu-transition='out'] .easy-shell .easy-connection-feedback,
+.youyu-mac[data-youyu-transition='out'] .easy-notice-stack {
+  opacity: 0;
+  transition: opacity var(--mac-mode-fade) var(--mac-settle) !important;
+  will-change: opacity;
+}
+
+.youyu-mac[data-youyu-transition='in'] .easy-shell .easy-power-button,
+.youyu-mac[data-youyu-transition='in'] .easy-shell .easy-connection-feedback,
+.youyu-mac[data-youyu-transition='in'] .easy-notice-stack {
+  opacity: 1;
+}
+
+.youyu-mac[data-youyu-transition] .easy-shell .easy-power-button {
+  transform: none !important;
+}
+
+.youyu-mac[data-youyu-transition] .easy-shell .easy-power-button .brand-mark-lg {
+  transform: none !important;
+  transition: opacity 150ms ease !important;
+}
+
+.youyu-mac[data-youyu-transition] .easy-shell .easy-connection-feedback {
+  transform: translateX(-50%) !important;
+  transition: opacity 140ms ease !important;
+}
+
+.youyu-mac .header-actions > .status-badge {
+  width: 75px;
+  height: 29px;
+  min-height: 29px;
+  border-radius: 999px;
+}
+.youyu-mac .original-mode-return {
+  display: none;
+}
+.youyu-mac .easy-workspace .launch-panel {
+  /* Balance the icon and its feedback against the entire window, including
+     the titlebar, without changing the clickable area. */
+  transform: translateY(calc(var(--mac-titlebar-height) * -0.5 - 8px));
+  transform-origin: center;
+  overflow: visible;
+}
+.youyu-mac .easy-power-button .brand-mark-lg {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 146px;
+  height: 146px;
+  translate: -50% -50%;
+  transform: none !important;
+  display: block;
+  object-fit: contain;
+  filter: none !important;
+  opacity: 1 !important;
+  transition: none !important;
+}
+.youyu-mac .easy-shell .easy-board {
+  overflow: visible;
+}
+.youyu-mac .easy-notice-stack {
+  width: min(348px, calc(100vw - 2 * var(--mac-chrome-inset)));
+  right: var(--mac-chrome-inset);
+  bottom: 16px;
+}
+.youyu-mac .easy-power-button {
+  /* Match the visible 122 × 134 artwork inside the 146px transparent bitmap. */
+  width: 124px;
+  height: 138px;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--mac-control-radius);
+  transform: none !important;
+}
+.youyu-mac .easy-power-button .startup-mark {
+  --fish-gray: 0;
+  --fish-light: 1;
+  --fish-opacity: 1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  filter: grayscale(var(--fish-gray)) brightness(var(--fish-light)) opacity(var(--fish-opacity));
+}
+.youyu-mac .easy-power-button[data-connection-phase='stopped'] .startup-mark {
+  --fish-gray: 1;
+  --fish-light: var(--mac-idle-fish-light);
+  --fish-opacity: .62;
+}
+.youyu-mac .easy-power-button[data-connection-phase='failed'] .startup-mark {
+  --fish-gray: .62;
+  --fish-opacity: .74;
+}
+.youyu-mac .easy-power-button[data-connection-phase='starting'] .startup-mark {
+  --fish-gray: .26;
+  --fish-light: 1.07;
+}
+.youyu-mac .easy-power-button[data-connection-phase='stopping'] .startup-mark {
+  --fish-gray: .52;
+  --fish-opacity: .88;
+}
+@media (hover: hover) and (pointer: fine) {
+  .youyu-mac:not([data-youyu-transition]) .easy-power-button:not(:disabled):hover .startup-mark {
+    --fish-light: 1.15;
+    --fish-opacity: 1;
+  }
+  .youyu-mac:not([data-youyu-transition]) .easy-power-button[data-connection-phase='stopped']:not(:disabled):hover .startup-mark {
+    --fish-gray: .16;
+    --fish-light: var(--mac-idle-fish-hover);
+    --fish-opacity: 1;
+  }
+}
+.youyu-mac:not([data-youyu-transition]) .easy-power-button:active:not(:disabled) .startup-mark {
+  opacity: .85;
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(.975);
+  }
+}
+.youyu-mac .easy-power-button .startup-mark {
+  transition: opacity 120ms ease-out, filter 120ms ease-out;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity 120ms ease-out, filter 120ms ease-out, transform 150ms var(--mac-settle);
+  }
+}
+
+.youyu-mac .easy-connection-feedback.is-stopped { color: var(--mac-idle-status); }
+.youyu-mac .easy-connection-feedback.is-stopped .easy-status-off {
+  opacity: 1;
+  animation: none;
+}
+
+/* A viewport resize already supplies the motion. Freeze child transitions and
+   looping effects while it is in flight so every card keeps its geometry and
+   cannot re-trigger hover, status, or page animations on each native frame. */
+.youyu-mac[data-youyu-transition] .easy-shell .main-surface *,
+.youyu-mac[data-youyu-transition] .easy-shell .main-surface *::before,
+.youyu-mac[data-youyu-transition] .easy-shell .main-surface *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* This layer is deliberately outside the frozen descendant rule above. The
+   bitmap never changes size or transform; only its visibility crosses the
+   native-frame handoff. */
+.youyu-mac[data-youyu-transition] .easy-shell .easy-power-button,
+.youyu-mac[data-youyu-transition] .easy-shell .easy-connection-feedback,
+.youyu-mac[data-youyu-transition] .easy-notice-stack {
+  transform: none !important;
+  transition: opacity var(--mac-mode-fade) var(--mac-settle) !important;
+  will-change: opacity;
+}
+
+.youyu-mac[data-youyu-transition] .easy-shell .easy-power-button .brand-mark-lg {
+  width: 146px !important;
+  height: 146px !important;
+  transform: none !important;
+  transition: none !important;
+}
+
+.youyu-mac[data-youyu-transition] .easy-shell .easy-connection-feedback {
+  transform: translateX(-50%) !important;
+}
+
+/* Layered controls and floating surfaces share the same focus and radius rules. */
+.youyu-mac:not([data-youyu-resizing]) .settings-select-trigger:hover:not(:disabled) > .mac-material {
+  filter: brightness(1.05);
+}
+.youyu-mac :is(.secondary-button, .quick-edit-button, .action-row button) {
+  background-color: var(--mac-glass);
+  box-shadow: var(--mac-glass-shadow);
+}
+.youyu-mac .settings-select-trigger {
+  position: relative;
+  isolation: isolate;
+  padding-inline-end: 32px;
+  background-color: var(--mac-glass);
+  box-shadow: none;
+}
+.youyu-mac .settings-select.is-open .settings-select-trigger {
+  border-color: var(--accent-strong);
+  box-shadow: none;
+}
+.youyu-mac :is(.wide-button, .power-button) {
+  position: relative;
+  isolation: isolate;
+  --mac-material-fill: var(--accent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 23%), 0 3px 7px rgb(45 24 72 / 12%);
+}
+.youyu-mac .power-button.running { --mac-material-fill: #9b3d60; }
+.youyu-mac .power-button:not([aria-disabled='true']):hover .mac-material { filter: brightness(1.08); }
+.youyu-mac .power-button[aria-disabled='true']:hover { background: var(--mac-material-fill); }
+.youyu-mac .power-button[aria-busy='true'] .power-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+.youyu-mac .connection-actions button[aria-disabled='true'],
+.youyu-mac .mode-strip button[aria-disabled='true'] {
+  cursor: default;
+}
+.youyu-mac :is(.field input, .quick-field input, .field select) { background: var(--mac-glass); }
+
+.youyu-mac .settings-select-listbox {
+  border-color: var(--line-strong);
+  border-radius: var(--mac-panel-radius);
+  background: var(--mac-popover-glass);
+  box-shadow: var(--mac-rim), 0 8px 24px rgb(41 23 64 / 16%);
+  transform-origin: top center;
+}
+.youyu-mac .settings-select-option {
+  border-radius: var(--mac-control-radius);
+  min-height: 34px;
+}
+.youyu-mac .settings-select-option.is-active { outline: 1px solid var(--line-strong); outline-offset: -1px; }
+.youyu-mac .settings-select-option[aria-selected='true'] {
+  background: var(--mac-selection-glass);
+  box-shadow: inset 0 0 0 1px var(--mac-selection-edge);
+}
+
+.youyu-mac :is(.nav-list, .mode-strip, .node-mode-toggle) {
+  --mac-selection: 0;
+  position: relative;
+  isolation: isolate;
+}
+.youyu-mac .nav-list {
+  --mac-nav-row: 40px;
+  --mac-nav-gap: 6px;
+  gap: var(--mac-nav-gap);
+}
+.youyu-mac .nav-list > button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: var(--mac-nav-row);
+  padding-inline: 11px;
+  border-radius: var(--mac-control-radius);
+  font-weight: 500;
+}
+.mac-nav-icon { display: none; }
+.youyu-mac .mac-nav-icon { display: block; flex: none; }
+
+.youyu-mac :is(.mode-strip, .node-mode-toggle) {
+  background: var(--accent-soft);
+  border-radius: var(--mac-control-radius);
+}
+.youyu-mac :is(.nav-list, .mode-strip, .node-mode-toggle) > .mac-material {
+  --mac-material-fill: var(--mac-selection-glass);
+  border: 1px solid var(--mac-frame-line);
+  box-shadow: var(--mac-glass-shadow);
+}
+.youyu-mac .nav-list > .mac-material {
+  inset: 0 0 auto;
+  height: var(--mac-nav-row);
+  border-radius: var(--mac-control-radius);
+  border-color: var(--mac-selection-edge);
+  transform: translateY(calc(var(--mac-selection) * (var(--mac-nav-row) + var(--mac-nav-gap))));
+}
+.youyu-mac :is(.mode-strip, .node-mode-toggle) > .mac-material {
+  --mac-material-fill: var(--mac-segment-glass);
+  border-color: transparent;
+  inset: 4px auto 4px 4px;
+  border-radius: var(--mac-inner-radius);
+  transform: translateX(calc(var(--mac-selection) * (100% + 4px)));
+}
+.youyu-mac .mode-strip > .mac-material { width: calc((100% - 16px) / 3); }
+.youyu-mac .node-mode-toggle > .mac-material { width: calc((100% - 12px) / 2); }
+.youyu-mac :is(.nav-list, .mode-strip, .node-mode-toggle):not(:has(> button.active)) > .mac-material { visibility: hidden; }
+.youyu-mac :is(.nav-list, .mode-strip, .node-mode-toggle):has(> button.active:nth-of-type(2)) { --mac-selection: 1; }
+.youyu-mac :is(.nav-list, .mode-strip):has(> button.active:nth-of-type(3)) { --mac-selection: 2; }
+.youyu-mac .nav-list:has(> button.active:nth-of-type(4)) { --mac-selection: 3; }
+.youyu-mac .nav-list:has(> button.active:nth-of-type(5)) { --mac-selection: 4; }
+.youyu-mac :is(.nav-list, .mode-strip, .node-mode-toggle) > button {
+  position: relative;
+  z-index: 1;
+}
+.youyu-mac :is(.nav-list, .mode-strip, .node-mode-toggle) > button.active,
+.youyu-mac :is(.nav-list, .mode-strip, .node-mode-toggle) > button.active:hover:not(:disabled) {
+  background: transparent;
+  color: var(--accent-strong);
+  box-shadow: none;
+}
+.youyu-mac :is(.mode-strip, .node-mode-toggle) > button { border-radius: var(--mac-inner-radius); }
+.youyu-mac :is(.mode-strip, .node-mode-toggle) > button.active,
+.youyu-mac :is(.mode-strip, .node-mode-toggle) > button.active:hover:not(:disabled) {
+  color: #fff;
+}
+.youyu-mac :is(.mode-strip, .node-mode-toggle) > button.active:focus-visible {
+  outline-color: #fff;
+}
+.youyu-mac .version-chip {
+  justify-self: center;
+  margin-block-end: max(0px, calc((var(--sidebar-width) - var(--sidebar-version-width)) / 2 - var(--sidebar-block-padding)));
+  background: transparent;
+  border-color: transparent;
+  font-weight: 500;
+}
+
+.youyu-mac .runtime-metric-grid {
+  grid-template-rows: repeat(4, minmax(41px, 1fr));
+  overflow: auto;
+  align-items: stretch;
+}
+.youyu-mac .runtime-metric:not(.runtime-metric-node) {
+  grid-template-rows: auto auto;
+  padding: 3px 10px;
+  gap: 0;
+}
+.youyu-mac .runtime-metric :is(strong, .label) { line-height: 18px; }
+.youyu-mac .runtime-metric strong { font-variant-numeric: tabular-nums; font-weight: 650; }
+.youyu-mac .diagnostics-log { font-weight: 450; }
+
+.youyu-mac .registration-gate {
+  inset: var(--mac-titlebar-height) 0 0;
+  padding: 12px 26px 20px;
+  overflow-y: auto;
+  align-items: safe center;
+  background: radial-gradient(ellipse at 65% 0%, var(--mac-frame-light), transparent 74%), var(--mac-chrome);
+}
+.youyu-mac .registration-dialog {
+  position: relative;
+  width: min(100%, 390px);
+  padding: 22px;
+  gap: 16px;
+  border-radius: var(--mac-panel-radius);
+  background: var(--mac-panel-glass);
+  border: 1px solid var(--mac-frame-line);
+  box-shadow: var(--mac-glass-shadow), 0 8px 25px rgb(45 24 72 / 9%);
+}
+.youyu-mac .registration-dialog h1 { font-size: 23px; font-weight: 650; letter-spacing: -.03em; }
+.youyu-mac .registration-dialog p { font-size: 12px; line-height: 18px; }
+.youyu-mac .registration-form { gap: 10px; }
+.youyu-mac .registration-form .field { gap: 4px; }
+.youyu-mac .registration-form :is(input, button) { border-radius: var(--mac-control-radius); min-height: 34px; }
+.youyu-mac .registration-status { min-height: 0; margin: 0; }
+.youyu-mac .registration-status:not(:has(.registration-spinner)):has(span:last-child:empty) { display: none; }
+
+.youyu-mac :is(.easy-update-notice, .easy-info-notice, .easy-error-notice) {
+  position: relative;
+  border-radius: var(--mac-panel-radius);
+  background: var(--mac-popover-glass);
+  box-shadow: var(--mac-glass-shadow);
+}
+.youyu-mac .easy-update-notice { animation: none; }
+:is(.youyu-mac, .youyu-mac-notice) :is(button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+.youyu-mac :is(.wide-button, .power-button, .node.active):focus-visible { outline-color: white; }
+
+@keyframes mac-popover-in {
+  from { transform: translateY(-3px) scale(.98); }
+  to { transform: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .youyu-mac .nav-list > .mac-material {
+    transition: transform 245ms var(--mac-settle);
+  }
+  .youyu-mac .mac-mode-button::before,
+  .youyu-mac .mac-mode-button > span { transition: opacity 155ms ease-out; }
+  .youyu-mac :is(.mode-strip, .node-mode-toggle) > .mac-material {
+    transition: transform 230ms var(--mac-settle);
+  }
+  .youyu-mac .settings-select:not(:has(.settings-select-trigger:focus-visible)) .settings-select-listbox {
+    animation: mac-popover-in 150ms var(--mac-settle);
+  }
+  .youyu-mac :is(.nav-list button,
+    .wide-button, .power-button, .secondary-button, .settings-select-trigger) {
+    transition: color var(--mac-respond) ease, border-color var(--mac-respond) ease, transform var(--mac-respond) var(--mac-settle);
+  }
+  .youyu-mac :is(.wide-button, .power-button, .settings-select-trigger):active:not(:disabled):not([aria-disabled='true']):not(:focus-visible) {
+    transform: scale(.975);
+    transition-duration: 95ms;
+  }
+}
+.youyu-mac :is(.nav-list, .mode-strip, .node-mode-toggle) > button:active,
+.youyu-mac .power-button[aria-disabled='true']:active {
+  transform: none;
+}
+.youyu-mac :is(.mode-strip, .node-mode-toggle) > button:not([aria-disabled='true']):not(.active):hover {
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+.youyu-mac :is(.mode-strip, .node-mode-toggle) > button:not([aria-disabled='true']):active {
+  background: color-mix(in srgb, var(--accent) 19%, transparent);
+}
+.youyu-mac :is(.mode-strip, .node-mode-toggle) > button.active:not([aria-disabled='true']):active {
+  background: rgb(0 0 0 / 12%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .youyu-mac[data-youyu-transition] :is(.main-surface, .sidebar, .easy-power-button, .easy-connection-feedback, .easy-notice-stack),
+  .youyu-mac .easy-connection-visual :is(.easy-status-loader, .easy-status-check, .easy-status-power, .easy-status-power path, .easy-status-failure) {
+    animation: none !important;
+    transition: none !important;
+  }
+  .youyu-mac .easy-connection-visual :is(.easy-status-check, .easy-status-failure) { stroke-dashoffset: 0; }
+  .youyu-mac .easy-connection-feedback.is-running .easy-status-check,
+  .youyu-mac .easy-connection-feedback.is-failed .easy-status-failure { opacity: 1; }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  html:is(.youyu-mac, .youyu-mac-notice) {
+    --mac-glass: var(--panel);
+    --mac-panel-glass: var(--panel);
+    --mac-popover-glass: var(--panel);
+  }
+  .youyu-mac .settings-select-listbox { backdrop-filter: none; }
+}
+@media (prefers-contrast: more) {
+  .youyu-mac :is(.nav-list, .mode-strip, .node-mode-toggle) > .mac-material { border-color: var(--ink-soft); }
+}
+@media (forced-colors: active) {
+  :is(.youyu-mac, .youyu-mac-notice) :is(button, input, select, textarea, [tabindex]):focus-visible,
+  .youyu-mac :is(.mode-strip, .node-mode-toggle) > button.active:focus-visible { outline-color: Highlight; }
+  .youyu-mac :is(.nav-list, .mode-strip, .node-mode-toggle) > button.active {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}

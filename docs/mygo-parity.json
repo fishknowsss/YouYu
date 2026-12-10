@@ -1,0 +1,386 @@
+{
+  "schemaVersion": 1,
+  "baselineCommit": "d2304b42d392e03b7ce4d418a50b57694f9446b9",
+  "baselineVersion": "1.8.4",
+  "scope": {
+    "platforms": ["macOS", "Windows"],
+    "channel": "standard",
+    "pet": true,
+    "bundledSubscription": false
+  },
+  "areas": [
+    {
+      "id": "lifecycle",
+      "title": "应用生命周期与退出",
+      "status": "pending",
+      "sources": [
+        "src/main/index.ts",
+        "src/main/lifecycle.ts",
+        "src/main/appActions.ts",
+        "src/main/appRuntimeActions.ts",
+        "src/main/appRuntimeCoordinator.ts",
+        "src/main/proxyStart.ts",
+        "src/main/runtimeIntent.ts",
+        "src/main/runtimeRecoveryPolicy.ts",
+        "src/main/appRelaunch.ts"
+      ],
+      "tests": [
+        "tests/main/lifecycle.test.ts",
+        "tests/main/proxyStart.test.ts",
+        "tests/main/runtimeIntent.test.ts",
+        "tests/main/runtimeRecoveryPolicy.test.ts",
+        "tests/main/identityRuntimeHandoff.test.ts"
+      ],
+      "methods": ["start", "stop"],
+      "requirements": [
+        "先启动内核再设代理；先恢复代理再停内核；失败回滚与停止意图阻止过期任务复活",
+        "关闭到托盘、单实例、重开参数、重启恢复及退出清理顺序"
+      ]
+    },
+    {
+      "id": "windows",
+      "title": "窗口与通知布局",
+      "status": "pending",
+      "sources": [
+        "src/main/mainWindow.ts",
+        "src/main/windowSizing.ts",
+        "src/main/appWindowCoordinator.ts",
+        "src/main/noticePlacement.ts"
+      ],
+      "tests": [
+        "tests/main/windowSizing.test.ts",
+        "tests/main/noticePlacement.test.ts",
+        "tests/main/appWindowCoordinator.test.ts"
+      ],
+      "methods": ["getSnapshot", "onSnapshotUpdated", "showMainWindow"],
+      "requirements": [
+        "按屏幕与工作区计算窗口尺寸和缩放，首次加载、重载与辅助窗口隔离",
+        "通知跟随桌宠所在屏幕，主屏回退、过期隐藏、不抢焦点"
+      ]
+    },
+    {
+      "id": "pet",
+      "title": "桌宠窗口与动作",
+      "status": "pending",
+      "sources": [
+        "src/main/petWindowPolicy.ts",
+        "src/main/petVisibilityController.ts",
+        "src/main/platform/windowsFullscreenProbe.ts"
+      ],
+      "tests": ["tests/main/petWindowPolicy.test.ts", "tests/main/petFullscreenPolicy.test.ts"],
+      "methods": ["onPetStateUpdated", "wavePet", "startPetDrag", "stopPetDrag", "setPetMousePassthrough"],
+      "requirements": [
+        "24 个状态、动作序列、鼠标穿透、拖拽、各边缘姿态、位置持久化、键盘和菜单",
+        "双击恢复主窗口、用户隐藏意图、同屏全屏抑制与恢复、跨屏坐标和 DPI"
+      ]
+    },
+    {
+      "id": "ipc",
+      "title": "窗口权限、参数与操作取消",
+      "status": "pending",
+      "sources": [
+        "src/main/trustedIpcMain.ts",
+        "src/main/ipcSchemas.ts",
+        "src/main/ipcOperations.ts",
+        "src/main/latestOperationCoordinator.ts"
+      ],
+      "tests": [
+        "tests/main/trustedIpcMain.test.ts",
+        "tests/main/ipcSchemas.test.ts",
+        "tests/main/ipcOperations.test.ts",
+        "tests/main/latestOperationCoordinator.test.ts",
+        "tests/main/preloadWindowRoles.test.ts",
+        "tests/main/windowRoleIpc.test.ts"
+      ],
+      "methods": ["cancelOperation"],
+      "requirements": [
+        "main / pet / notice 分配最小能力，验证主 frame 和可信来源",
+        "参数边界、requestId、取消、并发去重与过期结果丢弃；MyGo 仅绑定服务并不自动等同这些权限"
+      ]
+    },
+    {
+      "id": "snapshot",
+      "title": "快照、版本与错误",
+      "status": "pending",
+      "sources": ["src/main/appSnapshot.ts", "src/main/appVersion.ts", "src/main/errorDetails.ts"],
+      "tests": ["tests/main/appSnapshot.test.ts", "tests/main/errorDetails.test.ts"],
+      "methods": [],
+      "requirements": ["快照字段、状态和用户可见错误原文口径保持兼容；公开 standard 通道"]
+    },
+    {
+      "id": "settings",
+      "title": "配置持久化与默认订阅",
+      "status": "pending",
+      "sources": ["src/main/storage/settings.ts", "src/main/storage/jsonFile.ts", "src/main/defaultSubscription.ts"],
+      "tests": ["tests/main/settings.test.ts", "tests/main/jsonFile.test.ts", "tests/main/defaultSubscription.test.ts"],
+      "methods": ["saveSettings"],
+      "requirements": [
+        "原子写入、损坏恢复、字段迁移、规则与功能开关，0/6/12/24 小时刷新",
+        "公开订阅为空，真实订阅不入仓库；窗口位置不进入无关用户数据"
+      ]
+    },
+    {
+      "id": "core",
+      "title": "Mihomo 进程与运行时端口",
+      "status": "pending",
+      "sources": ["src/main/mihomo/process.ts", "src/main/runtimePorts.ts", "src/main/platform/windowsJobProcess.ts"],
+      "tests": ["tests/main/mihomoRuntime.test.ts", "tests/main/windowsJobProcess.test.ts"],
+      "methods": [],
+      "requirements": [
+        "独立进程、端口分配和占用回读、控制器鉴权与就绪检测、崩溃处理、子进程清理",
+        "固定版本、哈希、来源与 GPL 许可证；Mac 运行时另行核验"
+      ]
+    },
+    {
+      "id": "rules",
+      "title": "订阅解析与规则生成",
+      "status": "pending",
+      "sources": ["src/main/mihomo/config.ts", "src/main/mihomo/rulesets.ts"],
+      "tests": ["tests/main/config.test.ts"],
+      "methods": ["setMode", "selectStrategy"],
+      "requirements": [
+        "rule/global/direct；智能规则和订阅规则兼容；代理组、Provider、地区和过滤规则",
+        "保留关键域名分流、Microsoft Store 与 Steam 相关策略，响应大小上限"
+      ]
+    },
+    {
+      "id": "subscription",
+      "title": "订阅同步与远端订阅修订",
+      "status": "pending",
+      "sources": ["src/main/subscriptionCoordinator.ts", "src/main/remoteSubscription.ts"],
+      "tests": ["tests/main/subscriptionCoordinator.test.ts", "tests/main/remoteSubscription.test.ts"],
+      "methods": ["updateSubscription"],
+      "requirements": ["后台刷新、取消、修订变化、运行中重建与同步权限；失效旧订阅不得覆盖新用户"]
+    },
+    {
+      "id": "nodes",
+      "title": "节点选择与健康",
+      "status": "pending",
+      "sources": [
+        "src/main/nodeSelectionCoordinator.ts",
+        "src/main/nodeHealthCoordinator.ts",
+        "src/main/nodeSwitchCooldown.ts",
+        "src/main/storage/nodeHealth.ts",
+        "src/main/mihomo/nodeSelectionPolicy.ts"
+      ],
+      "tests": [
+        "tests/main/nodeSelectionCoordinator.test.ts",
+        "tests/main/nodeHealthCoordinator.test.ts",
+        "tests/main/nodeSwitchCooldown.test.ts",
+        "tests/main/nodeSelectionPolicy.test.ts"
+      ],
+      "methods": ["selectNode", "selectBestAutoNode", "testNode", "testAllNodes", "cancelNodeTests"],
+      "requirements": [
+        "测速中仍可选节点；自动优选地区与回退提示；缓存、周期健康、冷却和取消",
+        "切换后清理旧连接与 DNS 缓存；故障时保留有效结果"
+      ]
+    },
+    {
+      "id": "controller",
+      "title": "控制器请求与日志流",
+      "status": "pending",
+      "sources": ["src/main/mihomo/api.ts", "src/main/mihomo/controllerLogStream.ts"],
+      "tests": ["tests/main/mihomoApi.test.ts"],
+      "methods": ["closeConnections"],
+      "requirements": ["本地控制器鉴权、连接统计、关闭连接、流式日志与订阅释放"]
+    },
+    {
+      "id": "connectivity",
+      "title": "15 项连通性检查",
+      "status": "pending",
+      "sources": ["src/main/connectivity.ts"],
+      "tests": ["tests/main/connectivity.test.ts"],
+      "methods": ["testConnectivity", "testAllConnectivity"],
+      "requirements": [
+        "15 项目标、Steam 顺序探测与其余有界并发、取消、策略链、DoH 和出口归属",
+        "未启动时的限制、HTTP/受限状态口径与首页 13/9 成功阈值"
+      ]
+    },
+    {
+      "id": "proxy",
+      "title": "系统代理所有权与恢复",
+      "status": "pending",
+      "sources": ["src/main/platform/systemProxy.ts"],
+      "tests": ["tests/main/systemProxy.test.ts", "tests/main/restoreOwnedProxyScript.test.ts"],
+      "methods": [],
+      "requirements": [
+        "只恢复 YouYu 自己修改且仍归属自己的字段，不覆盖用户后改配置",
+        "启动时恢复残留、设置后回读校验；macOS 需按网络服务适配，沿用行为不照搬注册表"
+      ]
+    },
+    {
+      "id": "repair",
+      "title": "安全网络修复",
+      "status": "pending",
+      "sources": ["src/main/networkRepair.ts", "src/main/targetedNetworkRepair.ts"],
+      "tests": ["tests/main/networkRepair.test.ts", "tests/main/targetedNetworkRepair.test.ts"],
+      "methods": ["repair"],
+      "requirements": [
+        "先关闭并确认代理、再停内核、再清理缓存与系统状态；恢复有效运行意图",
+        "设置页不重启客户端、托盘修复后重开；不重置 Winsock/TCP-IP/DHCP",
+        "WinHTTP、DNS 和 Store 回环属于 Windows 专属，Mac 提供对应平台处理"
+      ]
+    },
+    {
+      "id": "privilege",
+      "title": "提权与当前用户边界",
+      "status": "pending",
+      "sources": [
+        "src/main/platform/elevatedProcess.ts",
+        "src/main/platform/windowsPowerShell.ts",
+        "src/main/platform/windowsUserIdentity.ts"
+      ],
+      "tests": [
+        "tests/main/elevatedProcess.test.ts",
+        "tests/main/windowsPowerShell.test.ts",
+        "tests/main/windowsUserIdentity.test.ts"
+      ],
+      "methods": [],
+      "requirements": [
+        "TUN 按需提权、取消、一次性认证、超时、目标进程与当前用户校验",
+        "Windows PowerShell 5.1 原生模块环境约束；Mac 使用平台特权机制"
+      ]
+    },
+    {
+      "id": "startup",
+      "title": "开机启动",
+      "status": "pending",
+      "sources": ["src/main/platform/startupTask.ts"],
+      "tests": ["tests/main/startupTask.test.ts"],
+      "methods": [],
+      "requirements": ["托盘开关、登录用户身份、任务清理、隐藏启动及旧安装路径修正"]
+    },
+    {
+      "id": "identity",
+      "title": "使用登记、切换身份与安全存储",
+      "status": "pending",
+      "sources": ["src/main/traffic/registration.ts", "src/main/platform/deviceKey.ts"],
+      "tests": ["tests/main/trafficRegistration.test.ts", "tests/main/deviceKey.test.ts"],
+      "methods": ["registerTrafficIdentity"],
+      "requirements": [
+        "稳定设备键、旧用户流量结清后切换；激活前失败保留旧用户，激活后保留新身份",
+        "保留 HKCU DeviceKey、旧 userData 与 safeStorage 密文迁移路径；不得用新 AppID 静默生成新设备"
+      ]
+    },
+    {
+      "id": "auth",
+      "title": "设备请求认证",
+      "status": "pending",
+      "sources": ["src/main/deviceAuth.ts"],
+      "tests": ["tests/main/trafficReporter.test.ts"],
+      "methods": [],
+      "requirements": ["精确沿用方法、路径和 query、时间戳、可选 requestId、正文 SHA256 与 HMAC-SHA256 规范"]
+    },
+    {
+      "id": "traffic",
+      "title": "流量统计、日志恢复与上报",
+      "status": "pending",
+      "sources": [
+        "src/main/traffic/store.ts",
+        "src/main/traffic/journal.ts",
+        "src/main/traffic/tracker.ts",
+        "src/main/traffic/reporter.ts"
+      ],
+      "tests": [
+        "tests/main/trafficStore.test.ts",
+        "tests/main/trafficTracker.test.ts",
+        "tests/main/trafficReporter.test.ts"
+      ],
+      "methods": [],
+      "requirements": [
+        "持久化幂等批次与失败补报，崩溃前增量恢复、确认后才结算",
+        "北京时间自然日、今日和累计独立基线、节点流量和使用时长、身份归属和乱序响应保护"
+      ]
+    },
+    {
+      "id": "remote",
+      "title": "远端配置与通知已读",
+      "status": "pending",
+      "sources": ["src/main/remoteConfig.ts", "src/main/remoteConfigAuthority.ts"],
+      "tests": ["tests/main/remoteConfig.test.ts", "tests/main/remoteConfigAuthority.test.ts"],
+      "methods": ["acknowledgeUserNotice", "wakeRemoteConfig", "syncRemoteConfig"],
+      "requirements": [
+        "全局与用户覆盖优先级、可编辑权限、身份绑定缓存与必需配置未就绪阻止启动",
+        "3 分钟轮询、聚焦/重开/联网唤醒与12秒合并、通知修订与到期、各设备已读"
+      ]
+    },
+    {
+      "id": "network",
+      "title": "受限网络访问与回退",
+      "status": "pending",
+      "sources": ["src/main/networkFallback.ts", "src/main/http/boundedBody.ts"],
+      "tests": ["tests/main/networkFallback.test.ts", "tests/main/boundedBody.test.ts"],
+      "methods": [],
+      "requirements": [
+        "直连和实际运行端口代理路由、CONNECT、可恢复失败分类、请求取消与响应大小上限",
+        "不得打印凭据或完整认证 URL，不写死代理端口"
+      ]
+    },
+    {
+      "id": "diagnostics",
+      "title": "诊断导出",
+      "status": "pending",
+      "sources": ["src/main/diagnostics.ts"],
+      "tests": ["tests/main/diagnostics.test.ts"],
+      "methods": ["exportDiagnostics"],
+      "requirements": ["最多200条脱敏 UTF-8 记录、计数、错误分类、默认下载目录与用户取消"]
+    },
+    {
+      "id": "updates",
+      "title": "更新检查、下载与旧包拦截",
+      "status": "pending",
+      "sources": ["src/main/updateCoordinator.ts", "src/main/updateNetwork.ts", "src/main/updateDownloadHealth.ts"],
+      "tests": [
+        "tests/main/updateCoordinator.test.ts",
+        "tests/main/updateNetwork.test.ts",
+        "tests/main/updateDownloadHealth.test.ts"
+      ],
+      "methods": ["checkForUpdates"],
+      "requirements": [
+        "通道隔离、代理/直连回退、差分/全量、进度与完整性校验",
+        "安装前复查最新版，过时已下载包改下新版；失败保留可重试状态"
+      ]
+    },
+    {
+      "id": "install",
+      "title": "更新安装交接与重开确认",
+      "status": "pending",
+      "sources": [
+        "src/main/updateInstallHandoff.ts",
+        "src/main/updateInstallerLauncher.ts",
+        "src/main/updateRelaunchAcknowledgement.ts"
+      ],
+      "tests": [
+        "tests/main/updateInstallHandoff.test.ts",
+        "tests/main/updateInstallerLauncher.test.ts",
+        "tests/main/updateRelaunchAcknowledgement.test.ts",
+        "tests/main/updateInstallSafety.test.ts"
+      ],
+      "methods": ["installUpdate"],
+      "requirements": [
+        "清理后约2秒交接、SID/会话/路径绑定一次性凭据、有效期与失败恢复",
+        "安装失败保留文件和按钮、重开确认与运行意图恢复；新更新格式和旧版过渡须单独设计"
+      ]
+    },
+    {
+      "id": "codex-recovery",
+      "title": "Codex 特定连接恢复",
+      "status": "pending",
+      "sources": ["src/main/codexConnectionRecovery.ts"],
+      "tests": ["tests/main/codexConnectionRecovery.test.ts"],
+      "methods": [],
+      "requirements": ["仅命中 codex.exe + OpenAI 域名 + 初始 TCP 无响应条件，有采样阈值和冷却；Mac 进程识别另验"]
+    }
+  ],
+  "windowApis": {
+    "DesktopNoticeApi": ["getSnapshot", "onSnapshotUpdated", "acknowledgeUserNotice"],
+    "DesktopPetApi": [
+      "onPetStateUpdated",
+      "wavePet",
+      "startPetDrag",
+      "stopPetDrag",
+      "setPetMousePassthrough",
+      "showMainWindow"
+    ]
+  }
+}

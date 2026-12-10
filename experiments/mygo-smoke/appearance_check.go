@@ -1,0 +1,170 @@
+package main
+
+import (
+	"fmt"
+
+	"github.com/egoist/mygo"
+)
+
+// App-local overrides exercise real WebKit media queries without changing the
+// user's macOS appearance. The focused check calls this only in its own app.
+func checkMacAppearance(d *Desktop) error {
+	original := mygo.Theme.Source()
+	defer mygo.Theme.SetSource(original)
+	for _, source := range []mygo.ThemeSource{mygo.ThemeLight, mygo.ThemeDark} {
+		mygo.Theme.SetSource(source)
+		dark := source == mygo.ThemeDark
+		if err := nativeUntil(func() bool {
+			v, err := nativeEval(d.main, `return matchMedia('(prefers-color-scheme: dark)').matches;`)
+			return err == nil && v == dark
+		}); err != nil {
+			return fmt.Errorf("appearance %s did not reach WebKit: %w", source, err)
+		}
+		_, err := nativeEval(d.main, fmt.Sprintf(`
+const dark=%t;
+const main=document.querySelector('.main-surface');
+const style=getComputedStyle(main);
+const rgb=value=>value.match(/[\d.]+/g).slice(0,3).map(Number);
+const luminance=value=>rgb(value).map(v=>{v/=255;return v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4;}).reduce((n,v,i)=>n+v*[0.2126,0.7152,0.0722][i],0);
+const bg=luminance(style.backgroundColor);
+const fg=luminance(getComputedStyle(document.querySelector('.connection-identity h2')).color);
+const contrast=(Math.max(bg,fg)+0.05)/(Math.min(bg,fg)+0.05);
+if(contrast<4.5)throw new Error('Heading contrast '+contrast);
+if(dark!==(bg<0.1))throw new Error('Wrong appearance surface '+style.backgroundColor);
+const bar=document.querySelector('.mac-titlebar').getBoundingClientRect();
+if(bar.height<50)throw new Error('Native toolbar safe area too small');
+const sidebar=document.querySelector('.sidebar');
+const brand=document.querySelector('.mac-titlebar-brand');
+if(!brand || brand.getBoundingClientRect().width<30 || sidebar.querySelector('.brand-lockup').getBoundingClientRect().height) throw new Error('Window brand must be in the titlebar');
+if(getComputedStyle(sidebar).backgroundColor!=='rgba(0, 0, 0, 0)' || getComputedStyle(brand.closest('header')).backgroundColor!=='rgba(0, 0, 0, 0)') throw new Error('Titlebar and sidebar must show the same window surface');
+if(Math.abs(main.getBoundingClientRect().top-bar.bottom)>1 || parseFloat(style.borderTopLeftRadius)<12) throw new Error('Workspace is not inset below the titlebar');
+if(Math.abs(brand.getBoundingClientRect().left-document.querySelector('.connection-card').getBoundingClientRect().left)>2) throw new Error('Window brand does not align with connection card');
+const version=sidebar.querySelector('.version-chip').getBoundingClientRect();
+const rail=sidebar.getBoundingClientRect();
+if(Math.abs((rail.left + rail.right) - (version.left + version.right))>2 || !(rail.bottom-version.bottom>=20 && rail.bottom-version.bottom<=40)) throw new Error('Version is not centered and inset at the bottom of the side rail');
+for (const element of document.querySelectorAll(':is(.mode-strip,.node-mode-toggle) > button.active')) {
+  const layer=element.parentElement.querySelector('.mac-material');
+  if(!layer) throw new Error('Missing selection surface');
+  const probe=document.createElement('span');
+  probe.style.color=getComputedStyle(layer).getPropertyValue('--mac-material-fill');
+  document.body.append(probe);
+  const base=luminance(getComputedStyle(probe).color);
+  probe.remove();
+  const label=luminance(getComputedStyle(element).color);
+  if((Math.max(base,label)+0.05)/(Math.min(base,label)+0.05)<4.5) throw new Error('Selected segment text contrast is too low');
+}
+return true;`, dark))
+		if err != nil {
+			return fmt.Errorf("appearance %s: %w", source, err)
+		}
+		if err := settleMacPresentation(d); err != nil {
+			return err
+		}
+		if err := requireGlass(d, ".nav-list, .mode-strip, .connection-card"); err != nil {
+			return fmt.Errorf("appearance %s: %w", source, err)
+		}
+		if err := screenshot(d.main, "mac-"+string(source)+"-home"); err != nil {
+			return err
+		}
+	}
+	// Verify a real selection and a floating control in the dark appearance.
+	if _, err := nativeEval(d.main, `document.querySelector('.mode-strip button:nth-of-type(2)').click();return true;`); err != nil {
+		return err
+	}
+	if err := nativeUntil(func() bool {
+		v, err := nativeEval(d.main, `const mode=document.querySelector('.mode-strip');return getComputedStyle(mode).getPropertyValue('--mac-selection').trim()==='1' && mode.querySelector('button:nth-of-type(2)').getAttribute('aria-pressed')==='true';`)
+		return err == nil && v == true
+	}); err != nil {
+		return fmt.Errorf("segmented selection failed: %w", err)
+	}
+	if _, err := nativeEval(d.main, `Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent==='设置').click();return true;`); err != nil {
+		return err
+	}
+	if err := nativeUntil(func() bool {
+		v, err := nativeEval(d.main, `return !!document.querySelector('.settings-panel');`)
+		return err == nil && v == true
+	}); err != nil {
+		return err
+	}
+	if _, err := nativeEval(d.main, `document.querySelector('.settings-select-trigger:not(:disabled)').click();return true;`); err != nil {
+		return err
+	}
+	if err := nativeUntil(func() bool {
+		v, err := nativeEval(d.main, `return !!document.querySelector('.settings-select-listbox');`)
+		return err == nil && v == true
+	}); err != nil {
+		return err
+	}
+	if err := settleMacPresentation(d); err != nil {
+		return err
+	}
+	if err := requireGlass(d, ".settings-select-listbox"); err != nil {
+		return err
+	}
+	if err := screenshot(d.main, "mac-dark-settings"); err != nil {
+		return err
+	}
+	if _, err := nativeEval(d.main, `
+const trigger=document.querySelector('.settings-select-trigger[aria-expanded="true"]');
+trigger.focus();
+trigger.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape',bubbles:true}));
+await new Promise(requestAnimationFrame);
+if(document.querySelector('.settings-select-listbox') || document.activeElement!==trigger) throw new Error('Settings Escape lost focus');
+return true;`); err != nil {
+		return err
+	}
+	for _, label := range []string{"节点", "测试", "桌宠"} {
+		title := label
+		if label == "桌宠" {
+			title = "桌宠预览"
+		}
+		if _, err := nativeEval(d.main, fmt.Sprintf(`Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent==='%s').click();return true;`, label)); err != nil {
+			return err
+		}
+		if err := nativeUntil(func() bool {
+			v, err := nativeEval(d.main, fmt.Sprintf(`return document.querySelector('.main-surface .workspace-header h1')?.textContent===%q;`, title))
+			return err == nil && v == true
+		}); err != nil {
+			return fmt.Errorf("dark page %s: %w", label, err)
+		}
+		if err := settleMacPresentation(d); err != nil {
+			return err
+		}
+		if _, err := nativeEval(d.main, `
+for(const element of document.querySelectorAll('.node,.route-test-table,.test-summary-item,.pet-preview-card,.pet-preview-large,.pet-preview-detail')) {
+  const color=getComputedStyle(element).backgroundColor.match(/[\d.]+/g).map(Number);
+  if(color[0]>180&&color[1]>180&&color[2]>180)throw new Error('Light surface left in dark page: '+element.className);
+}
+return true;`); err != nil {
+			return err
+		}
+	}
+	if _, err := nativeEval(d.main, `Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent==='首页').click();return true;`); err != nil {
+		return err
+	}
+	return nil
+}
+
+func settleMacPresentation(d *Desktop) error {
+	return nativeUntil(func() bool {
+		v, err := nativeEval(d.main, `return document.getAnimations().every(a=>a.effect.getTiming().iterations===Infinity || a.playState==='finished');`)
+		return err == nil && v == true
+	})
+}
+
+func requireGlass(d *Desktop, selectors string) error {
+	return nativeUntil(func() bool {
+		v, err := nativeEval(d.main, fmt.Sprintf(`
+const canDraw = !matchMedia('(prefers-contrast: more), (prefers-reduced-transparency: reduce), (forced-colors: active)').matches
+  && (window.__youyuGlassTestGPU ??= !!document.createElement('canvas').getContext('webgl2'));
+return %q.split(', ').every(selector => {
+  const target = document.querySelector(selector);
+  const layer = target?.querySelector(':scope > .mac-material');
+  if (!layer || layer.getAttribute('aria-hidden') !== 'true') return false;
+  if (!canDraw) return !layer.hasAttribute('data-glass-ready') && getComputedStyle(target).visibility === 'visible';
+  const canvas = layer.querySelector('canvas');
+  return layer.hasAttribute('data-glass-ready') && canvas?.width > 1 && canvas?.height > 1;
+});`, selectors))
+		return err == nil && v == true
+	})
+}

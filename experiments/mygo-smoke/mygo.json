@@ -1,0 +1,9 @@
+{
+  "name": "YouYu Smoke",
+  "identifier": "com.118studio.youyu.smoke",
+  "version": "0.0.0",
+  "icon": "assets/app-icon-mac.png",
+  "devUrl": "http://127.0.0.1:5173",
+  "devCommand": "node ../../node_modules/vite/bin/vite.js --config vite.config.ts",
+  "bindings": ".mygo/smoke.ts"
+}

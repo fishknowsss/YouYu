@@ -1,0 +1,12 @@
+{
+  "version": "1.19.28",
+  "project": "MetaCubeX/mihomo",
+  "tagCommit": "cbd11db1e13a75d8e680e0fe7742c95be4cba2be",
+  "asset": "mihomo-darwin-arm64-v1.19.28.gz",
+  "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.28/mihomo-darwin-arm64-v1.19.28.gz",
+  "size": 15963072,
+  "sha256": "40cdae2fab4b18df15f40eaa9dc3af70ab3d8be7f77164ae1e5f1af3a2a4fb44",
+  "digestSource": "https://api.github.com/repos/MetaCubeX/mihomo/releases/tags/v1.19.28",
+  "license": "../../resources/mihomo/win-x64/LICENSE-GPL-3.0.txt",
+  "sourceUrl": "https://codeload.github.com/MetaCubeX/mihomo/tar.gz/cbd11db1e13a75d8e680e0fe7742c95be4cba2be"
+}
