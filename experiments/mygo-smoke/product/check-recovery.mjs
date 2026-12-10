@@ -50,5 +50,5 @@ try {
     await delay(100);
   }
 } finally {
-  await rm(work, { recursive: true, force: true });
+  await rm(work, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 }).catch(() => {});
 }

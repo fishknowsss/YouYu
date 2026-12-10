@@ -164,10 +164,35 @@ func configureMacMenu() {
 	}
 	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
 		{Label: "有鱼", Submenu: []*mygo.MenuItem{
-			{Label: "关于有鱼", Role: mygo.RoleAbout}, mygo.Separator(), {Label: "服务", Role: mygo.RoleServices}, mygo.Separator(),
+			{Label: "关于有鱼", Role: mygo.RoleAbout}, mygo.Separator(),
+			{Label: "设置…", Accelerator: "Cmd+,", Click: func(*mygo.MenuItem, *mygo.Window) { desktop.openSettingsFromMenu() }}, mygo.Separator(),
+			{Label: "服务", Role: mygo.RoleServices}, mygo.Separator(),
 			{Label: "隐藏有鱼", Role: mygo.RoleHide}, {Label: "隐藏其他", Role: mygo.RoleHideOthers}, {Label: "全部显示", Role: mygo.RoleUnhide}, mygo.Separator(), {Label: "退出有鱼", Role: mygo.RoleQuit},
 		}},
 		{Label: "编辑", Submenu: []*mygo.MenuItem{{Label: "撤销", Role: mygo.RoleUndo}, {Label: "重做", Role: mygo.RoleRedo}, mygo.Separator(), {Label: "剪切", Role: mygo.RoleCut}, {Label: "复制", Role: mygo.RoleCopy}, {Label: "粘贴", Role: mygo.RolePaste}, {Label: "全选", Role: mygo.RoleSelectAll}}},
 		{Label: "窗口", Submenu: []*mygo.MenuItem{{Label: "最小化", Role: mygo.RoleMinimize}, {Label: "缩放", Role: mygo.RoleZoom}, {Label: "关闭窗口", Role: mygo.RoleClose}, mygo.Separator(), {Label: "前置所有窗口", Role: mygo.RoleFront}, {Role: mygo.RoleWindow}}},
 	}))
+}
+
+func (d *Desktop) openSettingsFromMenu() {
+	d.action(d.showMain)
+	go func() {
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			w := d.mainWindow()
+			if w != nil {
+				done, err := w.Page().Eval(`(() => {
+					const nav = Array.from(document.querySelectorAll('.nav-list button')).find(b => b.textContent?.trim() === '设置');
+					if (nav) { nav.click(); return true; }
+					const toggle = document.querySelector('.mac-mode-button[data-mode-target="advanced"]');
+					if (toggle) { toggle.click(); return false; }
+					return false;
+				})()`)
+				if err == nil && done == true {
+					return
+				}
+			}
+			time.Sleep(120 * time.Millisecond)
+		}
+	}()
 }

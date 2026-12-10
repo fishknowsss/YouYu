@@ -2,47 +2,46 @@
 @media (prefers-color-scheme: dark) {
   html:is(.youyu-mac, .youyu-mac-notice) {
     color-scheme: dark;
-    --mac-chrome: #282031;
-    --mac-frame-light: #33283f;
-    --mac-frame-line: #42354f;
-    --surface: #211b29;
-    --surface-raised: #2a2233;
-    --panel: #2e2537;
-    --line: #494052;
-    --line-strong: #695b79;
-    --ink: #f2edf8;
-    --ink-soft: #d6cce2;
-    --muted: #b7a9c6;
-    /* Keep the original purple for filled controls; lighten text accents. */
-    --accent-strong: #cca8ff;
-    --accent-soft: #3a2d4b;
-    --accent-tint: #352b42;
-    --interactive-hover: #3b3049;
-    --interactive-hover-strong: #493858;
-    --accent-secondary: #443252;
-    --accent-secondary-hover: #523f64;
-    --success: #91d6b9;
-    --warning: #e5c482;
-    --danger: #efa4bf;
-    --danger-soft: #482b3b;
-    --danger-soft-hover: #593248;
-    --mac-glass: #382e44;
-    --mac-mode-sheen: rgb(236 218 255 / 11%);
-    --mac-panel-glass: #32283e;
-    --mac-popover-glass: #352940;
-    --mac-popup-tint: #2d2339;
-    --mac-selection-glass: #524067;
-    --mac-selection-edge: #755d8c;
-    --mac-segment-glass: #7a4fb9;
-    --mac-compact-background: #1e1a25;
+    --mac-chrome: #1f1c26;
+    --mac-frame-light: #292433;
+    --mac-frame-line: #363042;
+    --surface: #191720;
+    --surface-raised: #221f2b;
+    --panel: #25222f;
+    --line: #3a3447;
+    --line-strong: #554d68;
+    --ink: #f3effa;
+    --ink-soft: #d5cde2;
+    --muted: #a99db9;
+    /* Keep the brand purple for primary actions; lift text accents for legibility. */
+    --accent-strong: #cba6ff;
+    --accent-soft: #332944;
+    --accent-tint: #2c2539;
+    --interactive-hover: #322a40;
+    --interactive-hover-strong: #413654;
+    --accent-secondary: #3c2f50;
+    --accent-secondary-hover: #4b3b64;
+    --success: #8fd6b8;
+    --warning: #e5c37e;
+    --danger: #efa2bd;
+    --danger-soft: #442838;
+    --danger-soft-hover: #563045;
+    --mac-glass: rgb(44 39 55 / 84%);
+    --mac-mode-sheen: transparent;
+    --mac-panel-glass: #282433;
+    --mac-popover-glass: rgb(36 32 45 / 90%);
+    --mac-popup-tint: #252130;
+    --mac-selection-glass: #3f3353;
+    --mac-selection-edge: #604f7c;
+    --mac-segment-glass: #7449b6;
+    --mac-compact-background: #1a1822;
     --mac-idle-fish-light: 1.16;
     --mac-idle-fish-hover: 1.24;
-    --mac-idle-status: #a39da9;
-    --mac-glass-edge: rgb(231 215 255 / 14%);
-    --mac-rim: inset 0 1px 0 var(--mac-glass-edge);
-    --mac-glass-shadow: inset 0 1px 0 var(--mac-glass-edge),
-      inset 0 -1px 0 rgb(0 0 0 / 20%), 0 2px 3px rgb(0 0 0 / 12%),
-      0 6px 16px rgb(0 0 0 / 14%);
+    --mac-idle-status: #9d96a8;
+    --mac-glass-edge: rgb(255 255 255 / 11%);
+    --mac-rim: inset 0 0.5px 0 var(--mac-glass-edge);
+    --mac-glass-shadow: var(--mac-rim), 0 1px 3px rgb(0 0 0 / 22%);
+    --mac-floating-shadow: var(--mac-rim), 0 12px 32px rgb(0 0 0 / 42%), 0 2px 6px rgb(0 0 0 / 20%);
   }
 
   .youyu-mac :is(.brand-text strong, .section-label, .update-activity-spinner,
@@ -64,9 +63,20 @@
   }
   .youyu-mac .node { background: var(--panel); }
   .youyu-mac .node:hover { background: var(--accent-tint); border-color: var(--line-strong); }
-  .youyu-mac .node.active { background: var(--accent); border-color: var(--accent); }
+  .youyu-mac .node.active {
+    color: var(--ink);
+    background: #332946;
+    border-color: #6c5592;
+    box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 10%), 0 4px 14px rgb(0 0 0 / 22%);
+  }
+  .youyu-mac .node.active .node-current-mark { color: #fff; background: var(--accent); border-color: transparent; }
+  .youyu-mac .node.active .delay { background: rgb(0 0 0 / 22%); color: var(--accent-strong); }
+  .youyu-mac .node.active .node-test { color: var(--accent-strong); background: rgb(255 255 255 / 9%); }
+  .youyu-mac .node.active .node-test:hover:not(:disabled) { background: rgb(255 255 255 / 15%); }
+  .youyu-mac .node.active .mac-node-bw { color: var(--ink-soft); background: rgb(255 255 255 / 6%); border-color: rgb(255 255 255 / 14%); }
+  .youyu-mac .node.active .mac-node-bw:hover:not(:disabled) { background: rgb(255 255 255 / 12%); color: var(--ink); }
   .youyu-mac .node.switching { background: var(--accent-soft); border-color: var(--line-strong); }
-  .youyu-mac .node.active.switching { background: #8959cc; }
+  .youyu-mac .node.active.switching { background: #3f3157; }
   .youyu-mac .node:not(.active) .node-test:hover:not(:disabled) { background: var(--interactive-hover-strong); }
   .youyu-mac .node:not(.active) .mac-node-bw { background: var(--surface-raised); border-color: var(--line); color: var(--ink-soft); }
   .youyu-mac .node:not(.active) .mac-node-bw:hover:not(:disabled) { background: var(--interactive-hover-strong); border-color: var(--line-strong); color: var(--ink); }
@@ -74,7 +84,7 @@
   .youyu-mac .node:not(.active) .mac-node-bw.is-measured { color: var(--success); }
   .youyu-mac .node:not(.active) .mac-node-bw.is-failed { color: var(--danger); }
   .youyu-mac .delay { background: var(--accent-tint); }
-  .youyu-mac .node.active .delay { background: rgb(0 0 0 / 18%); }
+  .youyu-mac .route-test-row:hover { background: rgb(255 255 255 / 3%); }
   .youyu-mac .diagnostics-log span { color: var(--ink-soft); }
   .youyu-mac .route-test-row { border-bottom-color: var(--line); }
   .youyu-mac .test-retry:hover:not(:disabled) { background: var(--interactive-hover-strong); }
@@ -99,8 +109,27 @@
   .youyu-mac .easy-error-notice { border-color: #825168; }
   .youyu-mac .easy-update-notice.is-ready { border-color: var(--line-strong); }
   .youyu-mac :is(.update-progress, .easy-update-progress) { background: var(--accent-soft); }
-  :is(.youyu-mac, .youyu-mac-notice) .user-notice-banner.warning :is(.user-notice-mark, .user-notice-confirm) {
-    background: #7b581f;
+  :is(.youyu-mac, .youyu-mac-notice) .user-notice-banner {
+    border-color: rgb(255 255 255 / 13%);
+    background: rgb(35 31 44 / 96%);
+    --mac-material-fill: rgb(35 31 44 / 96%);
+  }
+  :is(.youyu-mac, .youyu-mac-notice) .user-notice-banner.warning {
+    border-color: rgb(229 195 126 / 28%);
+    background: rgb(42 36 44 / 96%);
+    --mac-material-fill: rgb(42 36 44 / 96%);
+  }
+  :is(.youyu-mac, .youyu-mac-notice) .user-notice-mark {
+    color: var(--accent-strong);
+    background: rgb(203 166 255 / 14%);
+  }
+  :is(.youyu-mac, .youyu-mac-notice) .user-notice-banner.warning .user-notice-mark {
+    color: var(--warning);
+    background: rgb(229 195 126 / 16%);
+  }
+  :is(.youyu-mac, .youyu-mac-notice) .user-notice-banner.warning .user-notice-confirm {
+    color: #1f1708;
+    background: var(--warning);
   }
   .youyu-mac :is(.settings-action-repair, .settings-action-repair:hover:not(:disabled)) { color: var(--danger); }
   .youyu-mac :is(.quick-field input, .field input)::placeholder { color: var(--muted); }

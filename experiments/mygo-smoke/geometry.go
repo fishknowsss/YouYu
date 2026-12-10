@@ -100,3 +100,23 @@ func noticeBounds(p, a mygo.Rectangle) mygo.Rectangle {
 	b.Y = min(max(b.Y, a.Y+12), max(a.Y+12, a.Y+a.Height-12-b.Height))
 	return b
 }
+
+// macNoticeBounds pins desktop notices consistently to the bottom-right corner
+// of the primary screen work area on macOS, independent of desktop pet placement.
+func macNoticeBounds(a mygo.Rectangle) mygo.Rectangle {
+	const (
+		width  = 336
+		height = 188
+		margin = 16
+	)
+	x := a.X + a.Width - width - margin
+	y := a.Y + a.Height - height - margin
+	minX, minY := a.X+12, a.Y+12
+	if x < minX {
+		x = minX
+	}
+	if y < minY {
+		y = minY
+	}
+	return mygo.Rectangle{X: x, Y: y, Width: width, Height: height}
+}

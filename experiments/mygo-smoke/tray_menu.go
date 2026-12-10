@@ -16,11 +16,18 @@ type traySnapshotView struct {
 	Mode        string `json:"mode"`
 	Strategy    string `json:"strategy"`
 	CurrentNode string `json:"currentNode"`
-	Nodes       []struct {
+	Ports       struct {
+		MixedPort int `json:"mixedPort"`
+	} `json:"ports"`
+	Nodes []struct {
 		Name   string `json:"name"`
 		Delay  *int   `json:"delay,omitempty"`
 		Active bool   `json:"active,omitempty"`
 	} `json:"nodes"`
+}
+
+func formatProxyExportCommand(port int) string {
+	return fmt.Sprintf("export https_proxy=http://127.0.0.1:%d http_proxy=http://127.0.0.1:%d all_proxy=socks5://127.0.0.1:%d", port, port, port)
 }
 
 var trayState struct {
@@ -153,6 +160,15 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView, openAtLogin bool) []*
 		{Label: "停止代理", Disabled: !running, Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayOperation("stop") }},
 		{Label: "代理模式", Submenu: modeItems},
 		{Label: "切换节点", Submenu: nodeItems},
+		{
+			Label:    "复制终端代理命令",
+			Disabled: !running || v.Ports.MixedPort <= 0,
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				if v.Ports.MixedPort > 0 {
+					mygo.Clipboard.WriteText(formatProxyExportCommand(v.Ports.MixedPort))
+				}
+			},
+		},
 		mygo.Separator(),
 		{
 			Label:   "登录时启动",

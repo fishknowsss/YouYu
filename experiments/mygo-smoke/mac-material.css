@@ -1,36 +1,37 @@
 html:is(.youyu-mac, .youyu-mac-notice) {
   --mac-titlebar-height: max(52px, var(--mygo-titlebar-height, 52px));
-  --mac-chrome: #ede7f6;
-  --mac-frame-light: #f8f3fd;
-  --mac-frame-line: #dcd2e8;
-  --surface: #faf8fd;
-  --surface-raised: #f4eff9;
+  --mac-chrome: #f1eef7;
+  --mac-frame-light: #f8f6fc;
+  --mac-frame-line: #dfd9ea;
+  --surface: #fbfafd;
+  --surface-raised: #f5f2fa;
   --panel: #fff;
-  --line: #e2dae9;
-  --line-strong: #c7b9d6;
-  --ink: #2c2238;
-  --ink-soft: #52455f;
-  --muted: #6f607e;
+  --line: #e5e0ee;
+  --line-strong: #cdc5db;
+  --ink: #241c30;
+  --ink-soft: #4e445d;
+  --muted: #706680;
   --accent: #7346b6;
-  --accent-strong: #63359e;
-  --accent-soft: #eee5f8;
-  --accent-tint: #f4edf9;
-  --interactive-hover: #ece1f5;
-  --mac-rim: inset 0 1px 0 rgb(255 255 255 / 70%);
-  --mac-glass: #fdfaff;
-  --mac-mode-sheen: rgb(255 255 255 / 84%);
-  --mac-panel-glass: #fdfbff;
-  --mac-popover-glass: #f8f3fd;
-  --mac-popup-tint: #faf6ff;
-  --mac-selection-glass: #f9f1ff;
-  --mac-selection-edge: #d7c2ea;
-  --mac-segment-glass: var(--accent);
-  --mac-compact-background: #f7f5fa;
+  --accent-strong: #6135a0;
+  --accent-soft: #f0eaf9;
+  --accent-tint: #f6f2fb;
+  --interactive-hover: #ede6f7;
+  --mac-rim: inset 0 0.5px 0 rgb(255 255 255 / 72%);
+  --mac-glass: rgb(255 255 255 / 88%);
+  --mac-mode-sheen: transparent;
+  --mac-panel-glass: #fdfcff;
+  --mac-popover-glass: rgb(252 250 255 / 92%);
+  --mac-popup-tint: #fbf9fe;
+  --mac-selection-glass: #f6f1fc;
+  --mac-selection-edge: #d9cde9;
+  --mac-segment-glass: #6e42b0;
+  --mac-compact-background: #f6f4fa;
   --mac-idle-fish-light: 1.02;
-  --mac-idle-fish-hover: 1.13;
-  --mac-idle-status: #76717d;
-  --mac-glass-edge: rgb(255 255 255 / 78%);
-  --mac-glass-shadow: var(--mac-rim), 0 2px 4px rgb(43 25 65 / 6%);
+  --mac-idle-fish-hover: 1.12;
+  --mac-idle-status: #746e7d;
+  --mac-glass-edge: rgb(255 255 255 / 76%);
+  --mac-glass-shadow: var(--mac-rim), 0 1px 3px rgb(35 22 56 / 5%);
+  --mac-floating-shadow: var(--mac-rim), 0 10px 28px rgb(28 18 46 / 12%), 0 2px 6px rgb(28 18 46 / 5%);
   --mac-panel-radius: 16px;
   --mac-control-radius: 10px;
   --mac-inner-radius: 7px;
@@ -84,18 +85,67 @@ html:is(.youyu-mac, .youyu-mac-notice) {
   --mac-material-fill: transparent;
 }
 
+.youyu-mac-notice .user-notice-layer.desktop {
+  align-content: end;
+  padding: 6px;
+  box-sizing: border-box;
+}
 :is(.youyu-mac, .youyu-mac-notice) .user-notice-banner {
   position: relative;
-  border-radius: var(--mac-panel-radius);
-  background: var(--mac-popover-glass);
-  box-shadow: var(--mac-glass-shadow);
-  --mac-material-fill: var(--mac-popover-glass);
+  height: auto;
+  min-height: 98px;
+  max-height: 100%;
+  padding: 13px 14px 12px;
+  gap: 8px 10px;
+  border: 1px solid rgb(115 70 182 / 16%);
+  border-radius: 15px;
+  background: rgb(253 252 255 / 96%);
+  backdrop-filter: blur(28px) saturate(1.45);
+  box-shadow: var(--mac-floating-shadow);
+  --mac-material-fill: rgb(253 252 255 / 96%);
 }
 :is(.youyu-mac, .youyu-mac-notice) .user-notice-banner.warning {
-  --mac-material-fill: color-mix(in srgb, var(--mac-popover-glass) 90%, var(--warning));
+  border-color: rgb(184 126 30 / 26%);
+  background: rgb(255 252 246 / 96%);
+  --mac-material-fill: rgb(255 252 246 / 96%);
+}
+:is(.youyu-mac, .youyu-mac-notice) .user-notice-mark {
+  width: 26px;
+  height: 26px;
+  margin-top: 1px;
+  font-size: 13px;
+  color: var(--accent-strong);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+:is(.youyu-mac, .youyu-mac-notice) .user-notice-banner.warning .user-notice-mark {
+  color: #a66208;
+  background: rgb(214 146 28 / 16%);
+}
+:is(.youyu-mac, .youyu-mac-notice) .user-notice-banner.warning .user-notice-confirm {
+  color: #fff;
+  background: #ad6509;
+}
+:is(.youyu-mac, .youyu-mac-notice) .user-notice-banner.warning .user-notice-confirm:hover:not(:disabled) {
+  background: #985806;
+}
+:is(.youyu-mac, .youyu-mac-notice) .user-notice-copy strong {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  letter-spacing: -.01em;
+}
+:is(.youyu-mac, .youyu-mac-notice) .user-notice-copy p {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--ink-soft);
 }
 :is(.youyu-mac, .youyu-mac-notice) .user-notice-confirm {
-  border-radius: var(--mac-control-radius);
+  min-width: 72px;
+  height: 29px;
+  padding: 0 13px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
 }
 .youyu-mac-notice .user-notice-banner button:focus-visible {
   outline: 2px solid currentColor;

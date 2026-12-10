@@ -478,6 +478,7 @@ func (d *Desktop) createNoticeWindowLocked() *mygo.Window {
 		DisableResize: true, DisableMaximize: true, DisableFullScreen: true, Page: mygo.PageOptions{PreloadScript: errorProbe}})
 	d.setWindowRole(w, "notice")
 	d.attachWindowGuards(w, "notice")
+	raiseNoticeAbovePet(w)
 	d.noticeReady = false
 	w.Page().OnDOMReady(func() {
 		d.action(func() {
@@ -539,7 +540,6 @@ func (d *Desktop) hidePetLocked(persist bool) {
 	d.petVisible = false
 	d.drag = nil
 	d.resetDock()
-	d.hideNoticeLocked()
 	if d.pet != nil {
 		d.petBounds = d.pet.Bounds()
 		if d.canHibernateWindows() {
@@ -584,7 +584,7 @@ func (d *Desktop) hideNoticeLocked() {
 	if d.notice == nil {
 		return
 	}
-	if d.canHibernateWindows() && (d.noticeSnapshot.UserNotice == nil || !d.petVisible) {
+	if d.canHibernateWindows() && d.noticeSnapshot.UserNotice == nil {
 		old := d.notice
 		d.clearWindowRole(old, "notice")
 		d.noticeReady = false
@@ -937,7 +937,7 @@ func (d *Desktop) setState(state string) {
 	}
 }
 func (d *Desktop) publishNotice() {
-	if d.noticeSnapshot.UserNotice != nil && d.petVisible && d.notice == nil {
+	if d.noticeSnapshot.UserNotice != nil && d.notice == nil {
 		w := d.createNoticeWindowLocked()
 		if err := w.Page().LoadURL("/?native=1&view=notice"); err != nil {
 			log.Printf("加载通知窗口失败: %v", err)
@@ -952,12 +952,13 @@ func (d *Desktop) publishNotice() {
 	d.layoutNotice()
 }
 func (d *Desktop) layoutNotice() {
-	if d.noticeSnapshot.UserNotice == nil || !d.petVisible || !d.noticeReady || d.notice == nil {
+	if d.noticeSnapshot.UserNotice == nil || !d.noticeReady || d.notice == nil {
 		d.hideNoticeLocked()
 		return
 	}
-	b := d.currentPetBounds()
-	d.notice.SetBounds(noticeBounds(b, mygo.Screen.DisplayMatching(b).WorkArea))
+	area := mygo.Screen.PrimaryDisplay().WorkArea
+	d.notice.SetBounds(macNoticeBounds(area))
+	raiseNoticeAbovePet(d.notice)
 	if !d.notice.IsVisible() {
 		d.notice.ShowInactive()
 	}

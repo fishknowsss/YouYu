@@ -98,5 +98,5 @@ try {
   console.log('本机签名更新通过：错误签名保留原应用，有效更新替换临时应用并重新启动。');
 } finally {
   server.close();
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 }).catch(() => {});
 }

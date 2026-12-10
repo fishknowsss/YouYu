@@ -194,6 +194,7 @@ func TestBuildProductTrayItems(t *testing.T) {
 		Strategy:    "manual",
 		CurrentNode: "香港 01",
 	}
+	view.Ports.MixedPort = 7897
 	view.Nodes = append(view.Nodes, struct {
 		Name   string `json:"name"`
 		Delay  *int   `json:"delay,omitempty"`
@@ -226,5 +227,21 @@ func TestBuildProductTrayItems(t *testing.T) {
 	nodeMenu := items[6].Submenu
 	if len(nodeMenu) != 3 || nodeMenu[0].Checked || !nodeMenu[2].Checked || nodeMenu[2].Label != "香港 01  42ms" {
 		t.Fatalf("unexpected node submenu: %+v", nodeMenu)
+	}
+	if items[7].Label != "复制终端代理命令" || items[7].Disabled {
+		t.Fatalf("expected enabled proxy copy item: %+v", items[7])
+	}
+	wantCmd := "export https_proxy=http://127.0.0.1:7897 http_proxy=http://127.0.0.1:7897 all_proxy=socks5://127.0.0.1:7897"
+	if got := formatProxyExportCommand(7897); got != wantCmd {
+		t.Fatalf("formatProxyExportCommand = %q, want %q", got, wantCmd)
+	}
+}
+
+func TestMacNoticeBoundsBottomRight(t *testing.T) {
+	area := mygo.Rectangle{X: 0, Y: 25, Width: 1512, Height: 920}
+	got := macNoticeBounds(area)
+	want := mygo.Rectangle{X: 1512 - 336 - 16, Y: 25 + 920 - 188 - 16, Width: 336, Height: 188}
+	if got != want {
+		t.Fatalf("macNoticeBounds = %+v, want %+v", got, want)
 	}
 }

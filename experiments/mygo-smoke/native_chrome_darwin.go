@@ -18,3 +18,15 @@ func configureMainChrome(w *mygo.Window) {
 		w.SetContentBounds(bounds)
 	})
 }
+
+// raiseNoticeAbovePet places the notice window slightly above standard floating
+// windows (NSFloatingWindowLevel = 3) so bottom-right notices always stay legible
+// even when the desktop pet is parked in the same corner.
+func raiseNoticeAbovePet(w *mygo.Window) {
+	if w == nil {
+		return
+	}
+	mygo.RunOnMain(func() {
+		objc.ID(w.NativeHandle()).Send(objc.RegisterName("setLevel:"), int64(5))
+	})
+}

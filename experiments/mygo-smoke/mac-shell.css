@@ -14,7 +14,7 @@ html.youyu-mac {
   --sidebar-width: var(--mac-rail-width);
   --sidebar-block-padding: 12px;
   padding-top: var(--mac-titlebar-height);
-  background: radial-gradient(ellipse at 10% 0%, var(--mac-frame-light), transparent 64%), var(--mac-chrome);
+  background: var(--mac-chrome);
 }
 
 .youyu-mac .app-shell.easy-shell {
@@ -90,13 +90,14 @@ html.youyu-mac {
   display: grid;
   place-items: center;
   flex: none;
-  width: 76px;
-  height: 30px;
-  padding: 4px 0;
+  min-width: 78px;
+  height: 28px;
+  padding: 0 12px;
   border: 1px solid var(--mac-frame-line);
-  border-radius: var(--mac-control-radius);
+  border-radius: 999px;
   color: var(--ink-soft);
-  background: linear-gradient(180deg, var(--mac-mode-sheen), transparent 75%), var(--mac-glass);
+  background: var(--mac-glass);
+  backdrop-filter: blur(12px) saturate(1.25);
   box-shadow: var(--mac-glass-shadow);
   font: 600 12px/18px var(--font-sans);
   --app-region: no-drag;
@@ -121,17 +122,11 @@ html.youyu-mac {
 .youyu-mac .mac-mode-button:active::before,
 .youyu-mac[data-youyu-transition] .mac-mode-button::before { opacity: .28; }
 
-.youyu-mac .user-notice-layer.main .user-notice-banner {
-  background: linear-gradient(180deg, var(--mac-mode-sheen), transparent), var(--mac-popover-glass);
-}
-.youyu-mac .user-notice-layer.main .user-notice-banner.warning {
-  background: linear-gradient(180deg, var(--mac-mode-sheen), transparent),
-    color-mix(in srgb, var(--mac-popover-glass) 90%, var(--warning));
-}
 .youyu-mac .user-notice-layer.main {
   top: calc(var(--mac-titlebar-height) + 8px);
+  bottom: auto;
   right: var(--mac-chrome-inset);
-  width: min(348px, calc(100vw - 2 * var(--mac-chrome-inset)));
+  width: min(344px, calc(100vw - 2 * var(--mac-chrome-inset)));
 }
 
 .youyu-mac :is(.panel, .connection-card, .home-side-panel, .settings-panel,
@@ -151,7 +146,48 @@ html.youyu-mac {
   border-radius: var(--mac-control-radius);
 }
 .youyu-mac .node {
-  transition: box-shadow 140ms ease;
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+.youyu-mac .node:hover {
+  box-shadow: 0 2px 8px rgb(43 25 72 / 5%);
+}
+.youyu-mac .node.active {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent) 10%, #fff);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 70%), 0 2px 10px rgb(115 70 182 / 8%);
+}
+.youyu-mac .node.active .node-current-mark {
+  color: #fff;
+  background: var(--accent);
+  border-color: transparent;
+}
+.youyu-mac .node.active .delay {
+  background: color-mix(in srgb, var(--accent) 10%, #fff);
+  color: var(--accent-strong);
+}
+.youyu-mac .node.active .node-test {
+  color: var(--accent-strong);
+  background: color-mix(in srgb, var(--accent) 12%, #fff);
+}
+.youyu-mac .node.active .node-test:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 20%, #fff);
+}
+.youyu-mac .node.active .mac-node-bw {
+  color: var(--ink-soft);
+  background: rgb(255 255 255 / 72%);
+  border-color: color-mix(in srgb, var(--accent) 26%, var(--line));
+}
+.youyu-mac .node.active .mac-node-bw:hover:not(:disabled) {
+  background: #fff;
+  color: var(--ink);
+}
+.youyu-mac .delay,
+.youyu-mac .test-number {
+  font-variant-numeric: tabular-nums;
+}
+.youyu-mac .route-test-row:hover {
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
 }
 .youyu-mac .mac-node-actions {
   display: inline-flex;
@@ -192,14 +228,6 @@ html.youyu-mac {
 }
 .youyu-mac .mac-node-bw.is-testing {
   color: var(--accent-strong);
-}
-.youyu-mac .node.active .mac-node-bw {
-  color: #fff;
-  background: rgb(255 255 255 / 14%);
-  border-color: rgb(255 255 255 / 26%);
-}
-.youyu-mac .node.active .mac-node-bw:hover:not(:disabled) {
-  background: rgb(255 255 255 / 24%);
 }
 .youyu-mac .mac-node-bw:disabled {
   opacity: .72;
@@ -439,7 +467,8 @@ html.youyu-mac {
   border-color: var(--line-strong);
   border-radius: var(--mac-panel-radius);
   background: var(--mac-popover-glass);
-  box-shadow: var(--mac-rim), 0 8px 24px rgb(41 23 64 / 16%);
+  backdrop-filter: blur(20px) saturate(1.3);
+  box-shadow: var(--mac-floating-shadow);
   transform-origin: top center;
 }
 .youyu-mac .settings-select-option {
@@ -549,7 +578,7 @@ html.youyu-mac {
   padding: 12px 26px 20px;
   overflow-y: auto;
   align-items: safe center;
-  background: radial-gradient(ellipse at 65% 0%, var(--mac-frame-light), transparent 74%), var(--mac-chrome);
+  background: var(--mac-chrome);
 }
 .youyu-mac .registration-dialog {
   position: relative;
@@ -559,7 +588,7 @@ html.youyu-mac {
   border-radius: var(--mac-panel-radius);
   background: var(--mac-panel-glass);
   border: 1px solid var(--mac-frame-line);
-  box-shadow: var(--mac-glass-shadow), 0 8px 25px rgb(45 24 72 / 9%);
+  box-shadow: var(--mac-floating-shadow);
 }
 .youyu-mac .registration-dialog h1 { font-size: 23px; font-weight: 650; letter-spacing: -.03em; }
 .youyu-mac .registration-dialog p { font-size: 12px; line-height: 18px; }
