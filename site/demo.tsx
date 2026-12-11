@@ -2,9 +2,51 @@ import { createRoot } from 'react-dom/client';
 import { App } from '../src/renderer/App';
 import { RendererErrorBoundary } from '../src/renderer/components/RendererErrorBoundary';
 import { createDevYouYuApi } from '../src/renderer/devApi';
+import type { AppSnapshot } from '../src/shared/ipc';
 import '../src/renderer/styles.css';
+import '../native/mygo/mac-material.css';
+import '../native/mygo/mac-shell.css';
+import '../native/mygo/mac-dark.css';
+import './demo-mac.css';
 
-// Replace only the desktop boundary; use the shipped layout and action handling unchanged.
+declare const __YOUYU_APP_VERSION__: string;
+
+const params = new URLSearchParams(location.search);
+const initialTheme =
+  params.get('theme') === 'dark' || params.get('theme') === 'light'
+    ? params.get('theme')!
+    : window.matchMedia('(prefers-color-scheme: dark)').matches
+      ? 'dark'
+      : 'light';
+
+document.documentElement.classList.add('youyu-mac');
+document.documentElement.dataset.theme = initialTheme;
+document.documentElement.dataset.youyuMode = params.get('mode') === 'easy' ? 'easy' : 'advanced';
+
+// Clean macOS showcase snapshot: remove test warning notice and reflect macOS version cleanly.
+function sanitizeDemoSnapshot(snapshot: AppSnapshot): AppSnapshot {
+  return {
+    ...snapshot,
+    userNotice: undefined,
+    remoteConfigReady: true,
+    canEditManagedConfig: true,
+    update: {
+      ...snapshot.update,
+      currentVersion: __YOUYU_APP_VERSION__,
+      updateChannel: 'mac-arm64',
+      status: snapshot.update.status === 'idle' ? 'not-available' : snapshot.update.status,
+      message: snapshot.update.status === 'idle' ? '已是最新版本' : snapshot.update.message
+    }
+  };
+}
+
+const demoBandwidthByNode: Record<string, number> = {
+  '日本 01': 196.4,
+  '香港 01': 168.2,
+  '新加坡 01': 142.7,
+  '香港 02': 118.5
+};
+
 const api = createDevYouYuApi({ preset: 'readme' });
 const features: Record<string, string> = {
   getSnapshot: 'snapshot',
@@ -24,17 +66,55 @@ const features: Record<string, string> = {
   exportDiagnostics: 'diagnostics',
   checkForUpdates: 'update'
 };
+
 function report(key: string) {
   const mode = document.querySelector('.easy-shell') ? 'easy' : 'advanced';
   window.parent.postMessage({ source: 'youyu-demo', type: 'feature', key, mode }, location.origin);
 }
-window.youyu = new Proxy(api, {
+
+const enhancedApi = Object.assign({}, api, {
+  async testNodeBandwidth(nodeName: string) {
+    await new Promise((resolve) => setTimeout(resolve, 520));
+    const mbps = demoBandwidthByNode[nodeName] ?? 134.6;
+    report('speed');
+    return {
+      nodeName,
+      bytes: Math.round(mbps * 125000 * 4),
+      durationMs: 4000,
+      bytesPerSecond: mbps * 125000,
+      mbps
+    };
+  }
+});
+
+window.youyu = new Proxy(enhancedApi, {
   get(target, property, receiver) {
+    if (property === 'onSnapshotUpdated') {
+      return (listener: (snapshot: AppSnapshot) => void) =>
+        target.onSnapshotUpdated((snapshot) => listener(sanitizeDemoSnapshot(snapshot)));
+    }
     const method = Reflect.get(target, property, receiver);
+    if (typeof method !== 'function') return method;
     const feature = features[String(property)];
-    if (!feature) return method;
+    if (!feature) {
+      return (...args: unknown[]) => {
+        const result: unknown = Reflect.apply(method, target, args);
+        if (result instanceof Promise) {
+          return result.then((value: unknown) =>
+            value && typeof value === 'object' && 'subscriptionRevision' in value
+              ? sanitizeDemoSnapshot(value as AppSnapshot)
+              : value
+          );
+        }
+        return result;
+      };
+    }
     return async (...args: unknown[]) => {
-      const result: unknown = await Reflect.apply(method, target, args);
+      const raw: unknown = await Reflect.apply(method, target, args);
+      const result =
+        raw && typeof raw === 'object' && 'subscriptionRevision' in raw
+          ? sanitizeDemoSnapshot(raw as AppSnapshot)
+          : raw;
       report(property === 'setMode' ? String(args[0]) : feature);
       if (
         result &&
@@ -51,6 +131,7 @@ window.youyu = new Proxy(api, {
     };
   }
 });
+
 const root = createRoot(document.getElementById('root')!);
 let revision = 0;
 function render() {
@@ -71,16 +152,18 @@ const pages: Record<string, string> = {
   桌宠: 'petPreview',
   设置: 'settings'
 };
+
 const observer = new MutationObserver(() => {
   const shell = document.querySelector('.app-shell');
   if (!shell) return;
+  const isEasy = shell.classList.contains('easy-shell');
+  document.documentElement.dataset.youyuMode = isEasy ? 'easy' : 'advanced';
   if (!loaded) {
     loaded = true;
     report('ready');
   }
-  const key = shell.classList.contains('easy-shell')
-    ? 'easy'
-    : pages[document.querySelector('[aria-current="page"]')?.textContent ?? '首页'];
+  const activeText = document.querySelector('[aria-current="page"]')?.textContent?.trim() ?? '首页';
+  const key = isEasy ? 'easy' : (pages[activeText] ?? 'advanced');
   if (key !== previous) {
     previous = key;
     report(key);
@@ -92,8 +175,13 @@ observer.observe(document.getElementById('root')!, {
   attributes: true,
   attributeFilter: ['class', 'aria-current']
 });
+
 window.addEventListener('message', (event) => {
   if (event.source !== parent || event.origin !== location.origin || event.data?.source !== 'youyu-site') return;
+  if (event.data.type === 'theme' && (event.data.theme === 'light' || event.data.theme === 'dark')) {
+    document.documentElement.dataset.theme = event.data.theme;
+    return;
+  }
   const { mode, page = 'home' } = event.data;
   if (
     event.data.type !== 'scene' ||
@@ -101,6 +189,7 @@ window.addEventListener('message', (event) => {
     !['home', 'nodes', 'test', 'settings', 'petPreview'].includes(page)
   )
     return;
+  document.documentElement.dataset.youyuMode = mode;
   const url = new URL(location.href);
   url.searchParams.set('mode', mode);
   url.searchParams.set('page', page);

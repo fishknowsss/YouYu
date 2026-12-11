@@ -9,9 +9,9 @@ const getModeAsset = (name) => {
   const dark = getSiteTheme() === 'dark';
   if (name === 'easy') {
     return {
-      image: 'screenshots/mac/easy.webp',
-      alt: 'YouYu macOS 小白模式，中央按钮一键启停代理',
-      caption: '小白模式：紧凑液态玻璃窗口，一个按钮连接或停止代理。'
+      image: dark ? 'screenshots/mac/easy-dark.webp' : 'screenshots/mac/easy-light.webp',
+      alt: 'YouYu macOS 小白模式，380×420 紧凑液态玻璃窗口，一键启停代理',
+      caption: '小白模式：紧凑液态玻璃小窗，一个按钮连接或停止代理。'
     };
   }
   return {
@@ -97,7 +97,6 @@ async function showMode(name, animate, force = false) {
   outgoing.setAttribute('aria-hidden', 'true');
   image.src = mode.image;
   image.alt = mode.alt;
-  stage.classList.toggle('is-compact-preview', name === 'easy');
   caption.textContent = mode.caption;
   currentMode = name;
   switcher.dataset.instant = String(!animate || reducedMotion.matches);
@@ -109,10 +108,10 @@ async function showMode(name, animate, force = false) {
   stage.append(outgoing);
   const incomingAnimation = image.animate(
     [
-      { opacity: 0.35, transform: 'translateX(8px)' },
+      { opacity: 0.35, transform: 'scale(0.992)' },
       { opacity: 1, transform: 'none' }
     ],
-    { duration: 320, easing: 'cubic-bezier(.22,1,.36,1)' }
+    { duration: 280, easing: 'cubic-bezier(.22,1,.36,1)' }
   );
   const outgoingAnimation = outgoing.animate([{ opacity: 1 }, { opacity: 0 }], {
     duration: 180,
@@ -126,7 +125,7 @@ async function showMode(name, animate, force = false) {
 function syncThemeImages() {
   const dark = getSiteTheme() === 'dark';
   if (petBackdrop) petBackdrop.src = dark ? 'screenshots/mac/home-dark.webp' : 'screenshots/mac/home-light.webp';
-  if (currentMode === 'advanced') void showMode('advanced', false, true);
+  void showMode(currentMode, false, true);
 }
 document.addEventListener('youyu:theme-change', syncThemeImages);
 syncThemeImages();

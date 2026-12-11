@@ -1,15 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <title>YouYu：日常一键启停，专业全面掌控</title>
-  <rect width="1200" height="630" fill="#f7f4fb" />
-  <g font-family="Segoe UI, Microsoft YaHei, PingFang SC, sans-serif" fill="#21182e">
-    <image href="youyu-icon.png" x="66" y="62" width="66" height="66" />
-    <text x="144" y="108" font-size="36" font-weight="650">YouYu</text>
-    <text x="72" y="253" font-size="46" font-weight="650">日常一键启停</text>
-    <text x="72" y="321" font-size="46" font-weight="650" fill="#7441bd">专业全面掌控</text>
-    <text x="74" y="385" font-size="23" fill="#554864">Windows 上的 Mihomo 桌面客户端</text>
-    <text x="74" y="437" font-size="21" fill="#554864">节点 · 规则 · TUN · 测试与诊断</text>
-    <text x="74" y="556" font-size="19" fill="#554864">开源 · 小白与专业模式 · 可选桌宠</text>
+  <rect width="1200" height="630" fill="#f4f1f9" />
+  <g font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" fill="#1e1829">
+    <image href="youyu-icon.png" x="66" y="62" width="68" height="68" />
+    <text x="150" y="109" font-size="36" font-weight="650">YouYu</text>
+    <text x="70" y="248" font-size="46" font-weight="650">日常一键启停</text>
+    <text x="70" y="316" font-size="46" font-weight="650" fill="#6d3ec4">专业全面掌控</text>
+    <text x="72" y="384" font-size="22" fill="#5a4e6d">macOS Apple Silicon 原生 · Windows x64</text>
+    <text x="72" y="434" font-size="20" fill="#5a4e6d">节点排序 · 规则分流 · TUN · 测试与诊断</text>
+    <text x="72" y="556" font-size="18" fill="#5a4e6d">MIT 开源 · 离线内核开箱即用 · 液态玻璃界面</text>
   </g>
-  <rect x="604" y="110" width="548" height="410" rx="18" fill="#fdfcff" />
-  <image href="../screenshots/home-advanced.png" x="622" y="138" width="512" height="342" />
+  <rect x="596" y="108" width="556" height="398" rx="18" fill="#ffffff" stroke="#1e1829" stroke-opacity="0.1" />
+  <image href="../screenshots/mac/home-light.webp" x="610" y="122" width="528" height="352" />
 </svg>

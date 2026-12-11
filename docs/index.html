@@ -14,7 +14,7 @@
     <link rel="canonical" href="https://fishknowsss.github.io/YouYu/" />
     <link rel="icon" type="image/png" href="assets/youyu-icon.png" />
     <link rel="apple-touch-icon" href="assets/youyu-icon.png" />
-    <link rel="stylesheet" href="assets/site.css?v=672835b7e9" />
+    <link rel="stylesheet" href="assets/site.css?v=ce83d8a3e1" />
     <link rel="preload" as="image" href="screenshots/mac/home-light.webp" />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="zh_CN" />
@@ -49,8 +49,8 @@
         "author": { "@type": "Organization", "name": "118 Studio" }
       }
     </script>
-    <script src="assets/site.js?v=8563e9d2c3" defer></script>
-    <script type="module" src="assets/showcase.js?v=a22ed7b2ed"></script>
+    <script src="assets/site.js?v=26ac1066d2" defer></script>
+    <script type="module" src="assets/showcase.js?v=0f1443ab61"></script>
     <script src="assets/pages.js?v=747527b1f1" defer></script>
   </head>
   <body>
@@ -62,6 +62,13 @@
           <span>YouYu</span>
         </a>
         <div class="header-actions">
+          <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button>
+        </div>
+        <nav id="site-nav" aria-label="页面导航">
+          <a href="index.html#features">产品体验</a>
+          <a href="guide.html">使用指南</a>
+          <a class="nav-updates" href="changelog.html">更新记录</a>
+          <a class="nav-source" href="https://github.com/fishknowsss/YouYu">源码</a>
           <button
             class="theme-toggle"
             type="button"
@@ -72,13 +79,6 @@
           >
             深色
           </button>
-          <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button>
-        </div>
-        <nav id="site-nav" aria-label="页面导航">
-          <a href="index.html#features">产品体验</a>
-          <a href="guide.html">使用指南</a>
-          <a class="nav-updates" href="changelog.html">更新记录</a>
-          <a class="nav-source" href="https://github.com/fishknowsss/YouYu">源码</a>
           <a class="nav-download" href="download.html">下载</a>
         </nav>
       </header>
@@ -115,7 +115,7 @@
           </p>
           <p class="subscription-note">内置离线内核，开箱即用；公开安装包不内置订阅，请使用自己的订阅。</p>
         </div>
-        <figure class="hero-preview" data-pet-src="demo/assets/pet-B-4zlInQ.js">
+        <figure class="hero-preview" data-pet-src="demo/assets/pet-DcQP7E46.js">
           <div class="preview-toolbar" hidden>
             <div class="mode-switch" role="group" aria-label="切换界面预览" data-active-mode="advanced">
               <button type="button" data-mode="easy" aria-pressed="false">小白模式</button>
@@ -147,8 +147,8 @@
             <p data-reveal="rise">从日常启停，到节点、测试和设置，直接在网页里体验 YouYu 的真实交互。</p>
           </div>
           <div class="tour-scenes" role="group" aria-label="选择体验场景" hidden>
-            <button type="button" data-scene="easy" aria-pressed="true">日常连接</button>
-            <button type="button" data-scene="advanced" aria-pressed="false">专业控制</button>
+            <button type="button" data-scene="easy" aria-pressed="false">日常连接</button>
+            <button type="button" data-scene="advanced" aria-pressed="true">专业控制</button>
             <button type="button" data-scene="nodes" aria-pressed="false">选择节点</button>
             <button type="button" data-scene="test" aria-pressed="false">检查连接</button>
             <button type="button" data-scene="settings" aria-pressed="false">按需设置</button>
@@ -156,47 +156,40 @@
         </div>
         <div class="product-tour" data-reveal="picture">
           <div class="tour-window">
-            <div class="tour-windowbar">
-              <div class="tour-window-left">
-                <span class="mac-lights" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="tour-brand">
-                  <img src="assets/youyu-icon.png" width="20" height="20" alt="" />YouYu
-                  <span class="tour-label">交互体验</span>
-                </span>
-              </div>
-              <div>
-                <button
-                  class="text-action"
-                  id="demo-start"
-                  data-demo-src="demo/index.html?v=b62fe5ba68"
-                  type="button"
-                  hidden
-                >
-                  重试
-                </button>
-                <span class="tour-load-status" id="demo-status" role="status" hidden>正在加载</span>
-                <span class="tour-mobile-hint">左右滑动</span>
-              </div>
-            </div>
             <div class="tour-viewport">
               <div id="demo-stage" class="tour-stage">
                 <img
                   id="tour-image"
                   src="screenshots/mac/home-light.webp"
-                  width="1770"
-                  height="1180"
+                  width="1800"
+                  height="1200"
                   loading="lazy"
-                  alt="YouYu 界面预览"
+                  alt="YouYu macOS 专业模式交互预览"
                 />
               </div>
             </div>
-            <div class="tour-footnote">使用安全示例数据，不会修改系统网络。</div>
+            <div class="tour-footnote">
+              <span>使用安全示例数据，不会修改系统网络。</span>
+              <div class="tour-footnote-actions">
+                <button
+                  class="text-action"
+                  id="demo-start"
+                  data-demo-src="demo/index.html?v=6f4385019c"
+                  type="button"
+                  hidden
+                >
+                  重试
+                </button>
+                <span class="tour-load-status" id="demo-status" role="status" hidden>正在加载交互窗口</span>
+                <span class="tour-mobile-hint">左右滑动</span>
+              </div>
+            </div>
           </div>
           <aside class="tour-guide" aria-label="功能导览">
             <div class="tour-description" aria-live="polite" aria-atomic="true">
-              <h3 id="tour-title">日常，只需一个按钮</h3>
-              <p id="tour-description">打开后连接，用完后停止。小白模式把日常需要的操作留在首页。</p>
-              <p class="tour-prompt" id="tour-prompt">点击中央按钮，体验连接和停止。</p>
+              <h3 id="tour-title">需要调整时，看得更清楚</h3>
+              <p id="tour-description">当前节点、延迟、代理模式、运行数据与错误诊断，都在同一控制台。</p>
+              <p class="tour-prompt" id="tour-prompt">试试切换规则 / 全局 / 直连，或点击右上角回到小白模式。</p>
             </div>
           </aside>
         </div>
