@@ -1,19 +1,46 @@
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-const modes = {
-  easy: {
-    image: 'screenshots/home-easy.png',
-    alt: 'YouYu 小白模式，中央按钮启停代理',
-    caption: '小白模式：一个按钮，连接或停止代理。'
-  },
-  advanced: {
-    image: 'screenshots/home-advanced.png',
-    alt: 'YouYu 专业模式，显示当前节点、健康状态、流量和诊断',
-    caption: '专业模式：选择节点，查看流量和连接状态。'
+const getSiteTheme = () =>
+  document.documentElement.dataset.theme === 'dark' ||
+  (!document.documentElement.dataset.theme && window.matchMedia('(prefers-color-scheme: dark)').matches)
+    ? 'dark'
+    : 'light';
+
+const getModeAsset = (name) => {
+  const dark = getSiteTheme() === 'dark';
+  if (name === 'easy') {
+    return {
+      image: 'screenshots/mac/easy.webp',
+      alt: 'YouYu macOS 小白模式，中央按钮一键启停代理',
+      caption: '小白模式：紧凑液态玻璃窗口，一个按钮连接或停止代理。'
+    };
   }
+  return {
+    image: dark ? 'screenshots/mac/home-dark.webp' : 'screenshots/mac/home-light.webp',
+    alt: 'YouYu macOS 专业模式，显示当前节点、延迟、流量和诊断',
+    caption: '专业模式：macOS 原生液态玻璃界面，集中查看节点、流量与连接状态。'
+  };
 };
+
+// Highlight the matching platform CTA without hiding either platform.
+const platformHint = (
+  navigator.userAgentData?.platform ||
+  navigator.platform ||
+  navigator.userAgent ||
+  ''
+).toLowerCase();
+const isWindowsVisitor = platformHint.includes('win');
+const macCta = document.querySelector('[data-platform-cta="mac"]');
+const winCta = document.querySelector('[data-platform-cta="win"]');
+if (isWindowsVisitor && macCta && winCta) {
+  winCta.classList.remove('button-secondary');
+  macCta.classList.add('button-secondary');
+  winCta.parentElement.prepend(winCta);
+}
+
 const image = document.querySelector('#hero-image');
 const stage = document.querySelector('#hero-preview-stage');
 const caption = document.querySelector('#preview-caption');
+const petBackdrop = document.querySelector('#pet-backdrop-image');
 const controls = [...document.querySelectorAll('[data-mode]')];
 const switcher = document.querySelector('.mode-switch');
 const imageCache = new Map();
@@ -40,15 +67,15 @@ function settlePreview() {
   previewAnimations = [];
   stage.querySelectorAll('.preview-outgoing').forEach((element) => element.remove());
 }
-async function showMode(name, animate) {
+async function showMode(name, animate, force = false) {
   const request = ++modeRequest;
-  if (name === currentMode) {
+  const mode = getModeAsset(name);
+  if (name === currentMode && !force) {
     stage.removeAttribute('aria-busy');
-    caption.textContent = modes[name].caption;
+    caption.textContent = mode.caption;
     document.dispatchEvent(new CustomEvent('youyu:preview-mode', { detail: { mode: name } }));
     return;
   }
-  const mode = modes[name];
   stage.setAttribute('aria-busy', 'true');
   try {
     await loadImage(mode.image);
@@ -70,6 +97,7 @@ async function showMode(name, animate) {
   outgoing.setAttribute('aria-hidden', 'true');
   image.src = mode.image;
   image.alt = mode.alt;
+  stage.classList.toggle('is-compact-preview', name === 'easy');
   caption.textContent = mode.caption;
   currentMode = name;
   switcher.dataset.instant = String(!animate || reducedMotion.matches);
@@ -95,6 +123,14 @@ async function showMode(name, animate) {
   await Promise.allSettled(previewAnimations.map((animation) => animation.finished));
   outgoing.remove();
 }
+function syncThemeImages() {
+  const dark = getSiteTheme() === 'dark';
+  if (petBackdrop) petBackdrop.src = dark ? 'screenshots/mac/home-dark.webp' : 'screenshots/mac/home-light.webp';
+  if (currentMode === 'advanced') void showMode('advanced', false, true);
+}
+document.addEventListener('youyu:theme-change', syncThemeImages);
+syncThemeImages();
+
 document.querySelector('.preview-toolbar').hidden = false;
 for (const control of controls) {
   control.addEventListener('click', (event) => showMode(control.dataset.mode, event.detail > 0));
@@ -102,7 +138,7 @@ for (const control of controls) {
     control.addEventListener(
       type,
       () => {
-        loadImage(modes[control.dataset.mode].image).catch(() => {});
+        loadImage(getModeAsset(control.dataset.mode).image).catch(() => {});
       },
       { once: true }
     );

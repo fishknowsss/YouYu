@@ -18,12 +18,22 @@
     <section id="start">
       <h2>安装与开始</h2>
       <ol>
-        <li>在<a href="download.html">下载页</a>选择标准版或无桌宠版，运行安装程序并完成管理员授权。</li>
+        <li>
+          在<a href="download.html">下载页</a>选择适合系统的安装包：macOS（Apple Silicon）打开 DMG 后将 YouYu
+          拖入「应用程序」；Windows 运行安装程序完成授权。
+        </li>
         <li>首次打开后按提示完成使用登记。</li>
-        <li>进入专业模式的“设置”，填写并保存自己的订阅地址。公开安装包不内置订阅。</li>
-        <li>启动代理，等待连接状态更新。日常启停可以使用小白模式。</li>
+        <li>
+          进入专业模式的“设置”（macOS 可按 <code>Cmd + ,</code> 直达），填写并保存自己的订阅地址。公开安装包不内置订阅。
+        </li>
+        <li>
+          启动代理，等待连接状态更新。日常启停可以使用小白模式，macOS
+          也可以直接通过菜单栏切换节点、选最快节点或立即测速。
+        </li>
       </ol>
-      <p>安装程序会创建桌面和开始菜单快捷方式，YouYu 日常使用普通用户权限运行。</p>
+      <p>
+        两个平台均内置离线精简 Mihomo 内核，开箱即用；日常运行均使用普通用户权限，仅在启用 TUN 或系统修复时按需提权。
+      </p>
     </section>
     <section id="modes">
       <h2>小白模式与专业模式</h2>
@@ -36,26 +46,26 @@
       </p>
       <figure class="guide-image">
         <img
-          src="screenshots/home-advanced.png"
-          width="900"
-          height="600"
+          src="screenshots/mac/home-light.webp"
+          width="1770"
+          height="1180"
           loading="lazy"
-          alt="YouYu 专业模式控制台，左侧为页面导航"
+          alt="YouYu macOS 专业模式控制台，液态玻璃界面与左侧页面导航"
         />
-        <figcaption>专业模式：首页集中显示节点、代理状态、流量与诊断。</figcaption>
+        <figcaption>专业模式：集中显示当前节点、延迟、代理模式、运行数据与诊断状态。</figcaption>
       </figure>
       <a class="story-link" href="index.html#features">在网页里试试 <span aria-hidden="true">↗</span></a>
     </section>
     <section id="nodes">
       <h2>选择节点，检查连接</h2>
       <p>
-        在“节点”中可以单独测速、全部测速或切换节点。全部测速期间仍可选择节点，也可以停止本次测速。切换后，首页会同步当前节点和延迟。
+        在“节点”中可以按默认或延迟排序、单独测速、全部测速或切换节点，并自动标注当前最快可用节点。全部测速期间仍可选择节点，也可以随时停止。切换后，首页与菜单栏会实时同步。
       </p>
       <p>
-        “测试”中提供 Steam、AI 服务和常用站点等 15
-        项检查。先启动代理，再测试；展开一项结果，可查看耗时、出口信息和实际策略链。
+        “测试”中提供 Steam、AI 服务、短链与常用站点等 15
+        项检查。开启代理后测试，展开任意一项即可查看耗时、出口信息和实际策略链。
       </p>
-      <p>规则模式按目标分流，全局模式使用代理，直连模式直接访问。需要时可在专业模式首页切换。</p>
+      <p>规则模式按目标分流，全局模式使用代理，直连模式直接访问。需要时可在专业模式首页或菜单栏快速切换。</p>
     </section>
     <section id="network">
       <h2>设置与网络修复</h2>

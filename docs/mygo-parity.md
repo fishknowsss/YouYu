@@ -62,9 +62,9 @@
 
 ## 验证层级与推进条件
 
-- 清单层：`npm --prefix experiments/mygo-smoke run audit` 校验源码归属、路径、三个窗口接口；上游新增模块/API 会要求补充清单。
+- 清单层：`npm --prefix native/mygo run audit` 校验源码归属、路径、三个窗口接口；上游新增模块/API 会要求补充清单。
 - 原行为层：复用原测试验证生命周期、配置、权限、流量、身份等契约；这里通过的是现有 Windows/TypeScript 逻辑。
-- 原生界面与桥接层：`npm --prefix experiments/mygo-smoke run check` 在真实 Mac WKWebView 中检查最小窗口、缩放、重载、各页面、辅助页面及真实角色权限/窗口/通知生命周期，共 28 组；`run interact` 提供独立真实鼠标补验入口。
+- 原生界面与桥接层：`npm --prefix native/mygo run check` 在真实 Mac WKWebView 中检查最小窗口、缩放、重载、各页面、辅助页面及真实角色权限/窗口/通知生命周期，共 28 组；`run interact` 提供独立真实鼠标补验入口。
 - 业务层：下一阶段逐项接入 Go 服务，设置单独的行为对照验收；用真实代理、TUN 和更新结果验收对应能力。
 - 双平台交付层：Windows 实机与 macOS 实机各自验收，再完成安装、旧数据迁移及发布闭环。
 

@@ -19,7 +19,9 @@ export default tseslint.config(
       '.playwright-cli/**',
       'output/**',
       'resources/generated/**',
-      'src/renderer/assets/pet/**'
+      'src/renderer/assets/pet/**',
+      'native/mygo/**',
+      'mac-builds/**'
     ]
   },
   eslint.configs.recommended,

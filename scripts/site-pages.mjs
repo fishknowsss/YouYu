@@ -31,12 +31,15 @@ export async function renderSitePages(index, version) {
     );
   }
   const release = `${repository}/releases/download/v${version}`;
-  const download = `<section class="page-intro page-width centered-intro"><img class="intro-icon" src="assets/youyu-icon.png" width="64" height="64" alt=""/><h1>下载 YouYu</h1><p>选择喜欢的桌面体验，网络功能一样齐全。</p><div class="version-line">v${version} · Windows 10 / 11 x64 · MIT 开源</div></section>
+  const macVersion = JSON.parse(await readFile(new URL('native/mygo/product/version.json', root), 'utf8')).version;
+  const macRelease = `${repository}/releases/download/mac-v${macVersion}`;
+  const download = `<section class="page-intro page-width centered-intro"><img class="intro-icon" src="assets/youyu-icon.png" width="72" height="72" alt=""/><h1>下载 YouYu</h1><p>提供 macOS Apple Silicon 纯原生版与 Windows x64，网络功能同样齐全。</p><div class="version-line">macOS v${macVersion}（arm64）· Windows v${version}（x64）· MIT 开源</div></section>
     <section class="page-width download-page-options" aria-label="选择安装包">
-    <article class="download-option"><h2>标准版</h2><p>包含完整代理功能和可互动桌宠。<br class="wide-break" />想试试桌面小伙伴，选这一版。</p><ul><li>小白模式与专业模式</li><li>节点、测试、TUN 和网络修复</li><li>桌宠与应用内更新</li></ul><a class="button" href="${release}/YouYu-${version}-x64.exe">下载标准版</a></article>
-    <article class="download-option no-pet-option"><h2>无桌宠版</h2><p>相同的网络功能，不包含桌宠素材与窗口。<br class="wide-break" />适合喜欢清静桌面的用户。</p><ul><li>小白模式与专业模式</li><li>节点、测试、TUN 和网络修复</li><li>独立的应用内更新通道</li></ul><a class="button" href="${release}/YouYu-${version}-x64-no.exe">下载无桌宠版</a></article></section>
-    <section class="page-width download-support"><div><h2>安装前了解一下</h2><p>公开安装包不内置订阅，请准备自己的订阅地址。<br class="wide-break" />安装时需要管理员授权，日常运行使用普通用户权限。</p><p>当前安装包尚未配置生产代码签名。<br class="wide-break" />请从官方 GitHub Release 下载，确认来源后按 Windows 提示操作。</p></div><div class="resource-links"><a href="guide.html#start">首次安装与使用 <span aria-hidden="true">↗</span></a><a href="${repository}/releases/tag/v${version}">完整 Release 资产 <span aria-hidden="true">↗</span></a><a href="changelog.html">查看更新记录 <span aria-hidden="true">↗</span></a></div></section>
-    <section class="page-width subpage-note"><h2>已经装过 YouYu？</h2><p>可在软件设置中检查并安装更新。旧版更新遇到问题时，正常退出 YouYu，再运行同一通道的安装包覆盖安装。</p><a class="story-link" href="guide.html#update">查看更新说明 <span aria-hidden="true">↗</span></a></section>`;
+    <article class="download-option"><span class="option-tag">macOS 14+ · Apple Silicon</span><h2>macOS 原生版</h2><p>纯原生 MyGo 架构，内置精简离线 Mihomo 内核，DMG 约 16 MB，开箱即用。</p><ul><li>液态玻璃界面与浅/深色自适应</li><li>原生菜单栏控制、节点按延迟排序与桌宠</li><li>独立 Ed25519 签名自动更新通道</li></ul><a class="button" href="${macRelease}/YouYu-${macVersion}-arm64.dmg">下载 macOS 版（${macVersion}）</a></article>
+    <article class="download-option"><span class="option-tag">Windows 10 / 11 · x64</span><h2>Windows 标准版</h2><p>包含完整代理功能和可互动桌宠。<br class="wide-break" />Windows 首次使用推荐这一版。</p><ul><li>小白模式与专业模式</li><li>节点、测试、TUN 和网络修复</li><li>桌宠与应用内更新</li></ul><a class="button" href="${release}/YouYu-${version}-x64.exe">下载标准版</a></article>
+    <article class="download-option no-pet-option"><span class="option-tag">Windows 10 / 11 · x64</span><h2>Windows 无桌宠版</h2><p>相同的网络功能，不包含桌宠素材与窗口。<br class="wide-break" />适合喜欢清静桌面的用户。</p><ul><li>小白模式与专业模式</li><li>节点、测试、TUN 和网络修复</li><li>独立的应用内更新通道</li></ul><a class="button" href="${release}/YouYu-${version}-x64-no.exe">下载无桌宠版</a></article></section>
+    <section class="page-width download-support"><div><h2>安装前了解一下</h2><p>公开安装包内置离线内核但不内置订阅，请准备自己的订阅地址。<br class="wide-break" />macOS 打开 DMG 后拖入「应用程序」即可；Windows 安装需要管理员授权，日常使用普通用户权限。</p><p>当前公开安装包尚未配置商业代码签名或 Apple 公证。<br class="wide-break" />请从官方 GitHub Release 下载，核对校验清单后按系统提示放行。</p></div><div class="resource-links"><a href="guide.html#start">首次安装与使用 <span aria-hidden="true">↗</span></a><a href="${repository}/releases/tag/mac-v${macVersion}">macOS Release 资产 <span aria-hidden="true">↗</span></a><a href="${repository}/releases/tag/v${version}">Windows Release 资产 <span aria-hidden="true">↗</span></a><a href="changelog.html">查看更新记录 <span aria-hidden="true">↗</span></a></div></section>
+    <section class="page-width subpage-note"><h2>已经装过 YouYu？</h2><p>可在软件设置中检查并安装更新（macOS 支持 Ed25519 签名自动更新）。旧版更新遇到问题时，正常退出 YouYu，再运行对应通道的安装包覆盖安装。</p><a class="story-link" href="guide.html#update">查看更新说明 <span aria-hidden="true">↗</span></a></section>`;
 
   const changelog = await readFile(new URL('CHANGELOG.md', root), 'utf8');
   const releases = [
@@ -67,7 +70,7 @@ export async function renderSitePages(index, version) {
   return new Map([
     [
       'download.html',
-      page('download.html', '下载', '下载 YouYu Windows x64 标准版或无桌宠版，查看安装要求和更新说明。', download)
+      page('download.html', '下载', '下载 YouYu macOS Apple Silicon 原生版或 Windows x64 标准版 / 无桌宠版。', download)
     ],
     ['guide.html', page('guide.html', '使用指南', 'YouYu 安装、登记、订阅、双模式操作、网络修复与更新指南。', guide)],
     ['changelog.html', page('changelog.html', '更新记录', '查看 YouYu 每个版本的功能变化、改进和修复。', changes)]

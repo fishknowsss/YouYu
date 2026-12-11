@@ -1,16 +1,16 @@
-# YouYu：Windows Mihomo 桌面客户端
+# YouYu：macOS 与 Windows 跨平台 Mihomo 桌面客户端
 
 [![Release](https://img.shields.io/github/v/release/fishknowsss/YouYu?display_name=tag&label=release)](https://github.com/fishknowsss/YouYu/releases/latest)
 [![Validate](https://github.com/fishknowsss/YouYu/actions/workflows/validate.yml/badge.svg)](https://github.com/fishknowsss/YouYu/actions/workflows/validate.yml)
 [![Build Windows](https://github.com/fishknowsss/YouYu/actions/workflows/build-windows.yml/badge.svg)](https://github.com/fishknowsss/YouYu/actions/workflows/build-windows.yml)
-[![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078d4)](https://github.com/fishknowsss/YouYu/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-macOS%20arm64%20%7C%20Windows%20x64-6d3ec4)](https://fishknowsss.github.io/YouYu/download.html)
 [![Website](https://img.shields.io/badge/website-项目主页-7c4dca)](https://fishknowsss.github.io/YouYu/)
 
-YouYu 是一款面向 Windows x64 的 Mihomo 桌面客户端，提供代理启停、节点选择与健康检查、连通性测试、流量统计、系统网络修复、自动更新、桌宠交互和轻量云端管理。
+YouYu 是一款面向 macOS（Apple Silicon 纯原生 MyGo）与 Windows x64 的 Mihomo 桌面客户端，提供代理启停、节点选择与延迟排序、连通性测试、流量统计、系统网络修复、自动更新、桌宠交互和轻量云端管理。
 
-当前版本为 [`1.8.7`](https://github.com/fishknowsss/YouYu/releases/tag/v1.8.7)。[下载标准版](https://github.com/fishknowsss/YouYu/releases/download/v1.8.7/YouYu-1.8.7-x64.exe) · [下载无桌宠版](https://github.com/fishknowsss/YouYu/releases/download/v1.8.7/YouYu-1.8.7-x64-no.exe)。其他通道、更新文件和校验清单见 [最新稳定 Release](https://github.com/fishknowsss/YouYu/releases/latest)，版本演进见 [CHANGELOG](CHANGELOG.md)。
+当前版本为 [`1.8.7`](https://github.com/fishknowsss/YouYu/releases/tag/v1.8.7)。Windows：[下载标准版](https://github.com/fishknowsss/YouYu/releases/download/v1.8.7/YouYu-1.8.7-x64.exe) · [下载无桌宠版](https://github.com/fishknowsss/YouYu/releases/download/v1.8.7/YouYu-1.8.7-x64-no.exe)。其他通道、更新文件和校验清单见 [最新稳定 Release](https://github.com/fishknowsss/YouYu/releases/latest)，版本演进见 [CHANGELOG](CHANGELOG.md)。
 
-Apple Silicon Mac 纯原生 MyGo 版为 `1.8.21`（内置精简离线 Mihomo 内核，应用约 `41 MB` / DMG 约 `16 MB`，支持 Ed25519 签名更新），构建使用 `npm run dist:mac`，生成 DMG 与签名更新源使用 `npm run dist:mac:release`，日常启动使用 `npm run mac`。详见 [Mac 版本与验收记录](docs/mygo-migration.md)。
+macOS（Apple Silicon 纯原生 MyGo 版）当前为 [`mac-v1.8.21`](https://github.com/fishknowsss/YouYu/releases/tag/mac-v1.8.21)：[下载 DMG（约 16 MB）](https://github.com/fishknowsss/YouYu/releases/download/mac-v1.8.21/YouYu-1.8.21-arm64.dmg)，内置精简离线 Mihomo 内核（开箱即用，应用约 41 MB），使用独立 GitHub Pages 更新源（Ed25519 签名校验）不与 Windows 通道冲突。源码位于 `native/mygo/`，构建使用 `npm run dist:mac`，生成签名发布资产使用 `npm run dist:mac:release`，日常启动使用 `npm run mac`。详见 [Mac 版本与验收记录](docs/mygo-migration.md) 与 [Windows MyGo 演进计划](docs/windows-mygo-plan.md)。
 
 ## 近期改进
 

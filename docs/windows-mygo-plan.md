@@ -27,9 +27,9 @@ Mac 实测发现，另一款 VPN 可能持有系统默认路由，但不提供�
 
 ## 2026-12-10 跨平台 Go 核心就绪进展
 
-Mac 端已完全移除内置 Node.js 与 TypeScript 业务子进程，并将全部业务引擎沉淀为纯 Go 包 `experiments/mygo-smoke/internal/biz/`（涵盖设置持久化、流量计量与 HMAC 上报、云端配置同步、Mihomo 配置生成与控制器管理、原生 HTTP 连通性/带宽测速、深睡眠与网卡切换自愈）。
+Mac 端已完全移除内置 Node.js 与 TypeScript 业务子进程，并将全部业务引擎沉淀为纯 Go 包 `native/mygo/internal/biz/`（涵盖设置持久化、流量计量与 HMAC 上报、云端配置同步、Mihomo 配置生成与控制器管理、原生 HTTP 连通性/带宽测速、深睡眠与网卡切换自愈）。
 
 - **平台边界已抽离**：`internal/biz/platform.go` 定义了统一的 `PlatformAdapter` 接口（系统代理接管/恢复、凭据密钥存储、物理上行网卡发现、网络变更监听、子进程组隔离与停止），macOS 实现收口在 `platform_darwin.go`，非 macOS 骨架位于 `platform_other.go`。
-- **Windows 交叉编译已验证**：`GOOS=windows GOARCH=amd64 go -C experiments/mygo-smoke build ./internal/biz/...` 与 `go vet` 均零报错通过。后续启动 Windows MyGo 迁移时，无需继续携带 Node 子进程，只需实现 `platform_windows.go`（接入既有 DPAPI、注册表/WinHTTP、Job Object、计划任务与 UAC/TUN 提权适配）即可直接复用整套纯 Go 业务引擎与测试向量。
+- **Windows 交叉编译已验证**：`GOOS=windows GOARCH=amd64 go -C native/mygo build ./internal/biz/...` 与 `go vet` 均零报错通过。后续启动 Windows MyGo 迁移时，无需继续携带 Node 子进程，只需实现 `platform_windows.go`（接入既有 DPAPI、注册表/WinHTTP、Job Object、计划任务与 UAC/TUN 提权适配）即可直接复用整套纯 Go 业务引擎与测试向量。
 
 具体责任模块及对应测试见 [保真清单](mygo-parity.md)。安装、通道、网络预检、签名资产、归档及回退要求见 [发布规范](release-packaging.md)。

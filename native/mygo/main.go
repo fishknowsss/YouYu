@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/fishknowsss/YouYu/experiments/mygo-smoke/internal/biz"
-	"github.com/fishknowsss/YouYu/experiments/mygo-smoke/kernel"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
+	"github.com/fishknowsss/YouYu/native/mygo/kernel"
 )
 
 //go:embed page-check.js

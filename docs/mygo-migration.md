@@ -25,7 +25,7 @@
 
 - **Phase 1（单份内核与零 TOCTOU 提权校验）**：移除 `studio.youyu.mac.tunnel` 内的 `__DATA,__youyu_core` 41 MB 重复内核，瘦身至 92 KB；启动 TUN 前逐级以 `O_NOFOLLOW` 打开包内 `Contents/Resources/mihomo`，单趟流式写入 root 独占 `0700` 目录并比对编译期固定 SHA256、精确长度与同 Team ID Apple 代码签名，补齐 `SIGTERM` 清理与 `--check-core` 6 项篡改拒绝测试。
 - **Phase 2（菜单栏驻留按需休眠与内存上限）**：主窗口隐藏 20 秒宽限期后 `Destroy()` 释放 `WKWebView` 与 WebGL2 渲染进程（唤起重建实测平均 ~109 ms）；通知窗与隐藏状态的桌宠均按需创建/销毁；主进程及普通/特权 `mihomo` 统一注入 `GOMEMLIMIT=48MiB`、`GOGC=50`；补齐窗口角色表并发读写锁与光标远距轮询退避。
-- **Phase 3（彻底移除 113 MB Node.js 运行时）**：在 `experiments/mygo-smoke/internal/biz/` 用纯 Go 原生重写全部业务模块（设置、Mihomo 配置编译与零 Bootstrap IP 直连 DoH `223.5.5.5`/`1.12.12.12`、控制器 API、15 项原生 `net/http` 连通性测试 + `t.co` 短链体检 + 可选单线程带宽速测、HMAC 设备签名与北京时间流量统计、云端配置与 500 字纯文本通知校验、脱敏诊断导出），窗口尺寸计算也改为纯 Go；包内彻底移除 `node`（113 MB）、`business.mjs` 与 `metrics.mjs`。
+- **Phase 3（彻底移除 113 MB Node.js 运行时）**：在 `native/mygo/internal/biz/` 用纯 Go 原生重写全部业务模块（设置、Mihomo 配置编译与零 Bootstrap IP 直连 DoH `223.5.5.5`/`1.12.12.12`、控制器 API、15 项原生 `net/http` 连通性测试 + `t.co` 短链体检 + 可选单线程带宽速测、HMAC 设备签名与北京时间流量统计、云端配置与 500 字纯文本通知校验、脱敏诊断导出），窗口尺寸计算也改为纯 Go；包内彻底移除 `node`（113 MB）、`business.mjs` 与 `metrics.mjs`。
 - **Phase 4（精简离线包与稳定性闭环）**：基于官方固定 commit `cbd11db1e13a75d8e680e0fe7742c95be4cba2be` 可复现构建无 `with_gvisor` 精简版 Mihomo（26.89 MiB，TUN 使用 macOS 原生 `stack: system`，100% 保留 SS/SSR/VMess/VLESS/Reality/Trojan/Hysteria/Hysteria2/TUIC/AnyTLS/Snell/WireGuard），并用 `sharp` 压缩前端图片与图标；整包从 `212 MB` 降至 `40.91 MiB`（纯壳体 `14.02 MiB`）。`youyu-platform` 与 `internal/biz` 补齐 `utun` 穿透物理网卡探测、跨物理网卡热切换（`en0` ↔ `en9`）和 `OnSuspend`/`OnResume` 完整深睡眠闭环。
 - **验收边界**：依本机正在运行 Shadowrocket 的约束，本轮未触碰宿主机真实系统代理、Wi-Fi 或实机 TUN；全部打包、签名、篡改拒绝、跨网卡、深睡眠、Ed25519 更新、10 次休眠重建、Go 竞态及 28 项原生回归均在隔离环境下通过。
 
@@ -91,7 +91,7 @@
 
 Mac 1.8.8 已安装在 `/Applications/YouYu.app`，本机构建副本位于 `mac-builds/YouYu.app`。也可以双击 `mac-builds/YouYu.app` 或仓库根目录的“启动 YouYu Mac.command”。首次打开会要求填写姓名和口令。通过菜单栏退出会释放本应用的代理和内核。应用包已包含 Web 前端、业务运行时、平台助手及 Apple Silicon 版 Mihomo，运行时无需仓库、Vite、Go 或用户机器上的 Node。
 
-从源码构建使用 `npm run dist:mac`。打包程序核对固定内核，检查 Node 动态库依赖，签名后在独立账户目录中启动真实 WKWebView。全部通过再替换 `mac-builds/YouYu.app`。缺少内核缓存时先运行 `npm --prefix experiments/mygo-smoke run core:prepare`，该命令包含仓库的网络预检。日常入口 `npm run mac` 打开本机应用。开发界面样例保留在 `npm run dev:mac`。
+从源码构建使用 `npm run dist:mac`。打包程序核对固定内核，检查 Node 动态库依赖，签名后在独立账户目录中启动真实 WKWebView。全部通过再替换 `mac-builds/YouYu.app`。缺少内核缓存时先运行 `npm --prefix native/mygo run core:prepare`，该命令包含仓库的网络预检。日常入口 `npm run mac` 打开本机应用。开发界面样例保留在 `npm run dev:mac`。
 
 | 部分 | 当前实现及验收 |
 | --- | --- |
@@ -109,9 +109,9 @@ Mac 1.8.8 已安装在 `/Applications/YouYu.app`，本机构建副本位于 `mac
 
 1.8.7 将系统唤醒和界面轮询的健康检查放在同一队列。隔离验收验证了原网络重连保留监听端口、切换网络只重新接管一次、并发发现隧道中断只恢复一次，以及手动停止后唤醒仍保持停止。验收使用真实 Mihomo 和模拟的网络、唤醒及隧道事件。后续实机结果见上方的 1.8.8 记录。
 
-1.8.6 修复业务进程提前退出时的恢复入口。签名应用已分别验证首次读取前的正常退出、已登记后进程被终止，并从两个错误页实际点击重新打开。重开后原账户仍可读取。检查入口为 `node experiments/mygo-smoke/product/check-recovery.mjs`。
+1.8.6 修复业务进程提前退出时的恢复入口。签名应用已分别验证首次读取前的正常退出、已登记后进程被终止，并从两个错误页实际点击重新打开。重开后原账户仍可读取。检查入口为 `node native/mygo/product/check-recovery.mjs`。
 
-本机复验入口为 `npm run test:mac:product`（应用内业务进程与真内核）、`node experiments/mygo-smoke/product/check-update.mjs`（临时签名更新）、`npm run test:mac`（界面细节）及 `npm run test:mac:all`（28 组原生回归）。系统网络写入使用隔离替身验证业务成功和失败路径。管理员可另外运行应用内 `youyu-platform verify-preferences` 验证临时偏好文件的实际提交及恢复，该检查不应用到当前网络。
+本机复验入口为 `npm run test:mac:product`（应用内业务进程与真内核）、`node native/mygo/product/check-update.mjs`（临时签名更新）、`npm run test:mac`（界面细节）及 `npm run test:mac:all`（28 组原生回归）。系统网络写入使用隔离替身验证业务成功和失败路径。管理员可另外运行应用内 `youyu-platform verify-preferences` 验证临时偏好文件的实际提交及恢复，该检查不应用到当前网络。
 
 ## 2026 年 10 月的开发记录
 
@@ -144,7 +144,7 @@ cd /Users/fishknowsss/Documents/MMSS/YouYu
 ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --no-audit --no-fund
 
 # 功能、模块和接口清单检查
-npm --prefix experiments/mygo-smoke run audit
+npm --prefix native/mygo run audit
 
 # 一个命令拉起 Vite 与 MyGo 开发窗口
 npm run mac
@@ -171,12 +171,12 @@ npm run mac
 自动验收由以下命令依次检查清单、实验 TypeScript 类型、Go 行为测试，再自行启动并清理 Vite 和原生检查进程；应在结束开发预览后运行：
 
 ```sh
-npm --prefix experiments/mygo-smoke run check
+npm --prefix native/mygo run check
 ```
 
 检查器直接运行 Go 验证进程，原生失败会传递为非零退出码，不经过 `mygo dev` 的失败后继续监听行为。每页的等待和执行上限仍为 15 秒，整个检查进程另有总时限。启动、加载、断言或截图失败均会退出并留下错误，未添加失败重试。
 
-输出位于 `experiments/mygo-smoke/.cache/`：`result.json` 是当前结果，`small-easy.png`、`home.png`、`nodes.png`、`test.png`、`settings.png`、`petPreview.png`、`pet.png`、`notice.png`、`registration.png` 是原生页面截图；第二阶段另有 `native-pet.png`、`native-notice.png`。失败时另存 `failure.png`。缓存、编译产物与 `.mygo/` 绑定均被 Git 忽略。
+输出位于 `native/mygo/.cache/`：`result.json` 是当前结果，`small-easy.png`、`home.png`、`nodes.png`、`test.png`、`settings.png`、`petPreview.png`、`pet.png`、`notice.png`、`registration.png` 是原生页面截图；第二阶段另有 `native-pet.png`、`native-notice.png`。失败时另存 `failure.png`。缓存、编译产物与 `.mygo/` 绑定均被 Git 忽略。
 
 ## 本次验证记录
 
@@ -221,7 +221,7 @@ npm --prefix experiments/mygo-smoke run check
 需要排查新出现的鼠标问题时，可按需使用独立入口；它不再是当前推进的前置门禁：
 
 ```sh
-npm --prefix experiments/mygo-smoke run interact
+npm --prefix native/mygo run interact
 ```
 
 1. 用真实鼠标点击底层按钮左上角色块：桌宠透明区应穿透，底层计数增加。
@@ -239,13 +239,13 @@ npm --prefix experiments/mygo-smoke run interact
 
 ```sh
 # 仅首次准备 Mac arm64 内核；内部先执行项目网络预检，再核对官方资源大小和 SHA256
-npm --prefix experiments/mygo-smoke run core:prepare
+npm --prefix native/mygo run core:prepare
 
 # 独立真实内核验收，不打开 GUI、不修改系统代理、不接触真实订阅或云端
-npm --prefix experiments/mygo-smoke run core:check
+npm --prefix native/mygo run core:check
 
 # 可选：在原生开发窗口中启用独立 Core.Invoke 开发服务
-npm --prefix experiments/mygo-smoke run dev:core
+npm --prefix native/mygo run dev:core
 ```
 
 Mac 压缩资源为 `15963072` 字节，官方 Release API 摘要 `40cdae2fab4b18df15f40eaa9dc3af70ab3d8be7f77164ae1e5f1af3a2a4fb44`；解压二进制为 `43418754` 字节，SHA256 `55b7286331cb30a54b2564013b02b84a0c280e8b690bd1e5da4b9d4f4ca007ac`。版本、来源、许可证及源码地址记录在 `mihomo-darwin-arm64.json`，产物留在被忽略的 `.cache/runtime/`；正式分发时继续执行原有许可证、源码归档和打包规范。
@@ -275,7 +275,7 @@ Mac 小白模式默认 `380×420`，顶部提供“专业模式”；专业模�
 
 按最新反馈，顶栏不显示“有鱼”，侧栏保留品牌图形及原来的 YouYu／有鱼名称；模式入口暂留右上角。Mac 主窗口改用 `TitleBarHiddenInset` 的系统 `NSToolbar`，并通过 `native_chrome_darwin.go` 在 MyGo 主线程设置 `NSWindowToolbarStyleUnified`。红黄绿继续由 AppKit 原生绘制，保留系统按钮的尺寸、形状和间距，只通过 `TrafficLightPosition` 将整组留白调为左侧 24pt、上侧 19pt。网页顶栏读取对应的 `--mygo-titlebar-height` 和左侧安全区，随页面缩放同步，让红黄绿和右侧模式按钮处于同一条垂直中心线；全屏隐藏原生按钮时保留至少 52px 的操作区。切换原生工具栏样式后恢复原内容尺寸，避免 AppKit 的 frame/content 换算改变专业窗口大小。其他探针窗口、Windows 界面和业务逻辑沿用原实现。
 
-小白模式保持 `380×420` 的当前 SmokeDev 紧凑窗口尺寸；主图标固定为 `146px`，不再通过 transform 或页面 zoom 缩放，按实际顶栏高度上移，使组件相对于整个窗口居中，点击区域不变。Mac 小白图标使用原始透明 PNG，不继承 Win 端的滤镜、drop-shadow 或 hover transform；图标容器允许透明边缘自然绘制，避免默认状态光晕、直边裁切和 hover 后才恢复正常。状态反馈保持原生尺寸，仅在最终布局交接时淡出或淡入。通知位置和窗口尺寸不变。菜单栏使用重新绘制的单色鱿鱼轮廓与双眼：`assets/menubar-template.svg` 是可编辑源文件，`node experiments/mygo-smoke/render-menubar.mjs` 生成白色透明底 SVG 和 36／54px 模板 PNG。MyGo 嵌入 36px PNG、以 18pt 显示，`IconIsTemplate: true` 让 macOS 根据菜单栏背景自动着色。
+小白模式保持 `380×420` 的当前 SmokeDev 紧凑窗口尺寸；主图标固定为 `146px`，不再通过 transform 或页面 zoom 缩放，按实际顶栏高度上移，使组件相对于整个窗口居中，点击区域不变。Mac 小白图标使用原始透明 PNG，不继承 Win 端的滤镜、drop-shadow 或 hover transform；图标容器允许透明边缘自然绘制，避免默认状态光晕、直边裁切和 hover 后才恢复正常。状态反馈保持原生尺寸，仅在最终布局交接时淡出或淡入。通知位置和窗口尺寸不变。菜单栏使用重新绘制的单色鱿鱼轮廓与双眼：`assets/menubar-template.svg` 是可编辑源文件，`node native/mygo/render-menubar.mjs` 生成白色透明底 SVG 和 36／54px 模板 PNG。MyGo 嵌入 36px PNG、以 18pt 显示，`IconIsTemplate: true` 让 macOS 根据菜单栏背景自动着色。
 
 材质继续参考 [Solid Glass](https://github.com/deeplethe/solid-glass) 的边缘高光、接触阴影与厚度层次，并按 [Apple 材质指南](https://developer.apple.com/design/human-interface-guidelines/materials) 将半透明与静态背景模糊集中用于顶栏、模式按钮和下拉浮层，数据面板保持接近实色。原配色、布局和控件轮廓不变，WebView 内采用 CSS 材质实现。导航和分段选择共用可中途反向的滑动底板，按钮提供即时按压及释放回弹，页面与浮层使用短过渡；不添加持续光效或新的动画库。
 
@@ -307,7 +307,7 @@ dd3908cf20959d798c1e06ebe5b72213f0505ce01373b40ce3110975a6cd99c2
 ```sh
 GOBIN="$HOME/.local/bin" go install github.com/egoist/mygo/cmd/mygo@v0.6.3
 go version
-go -C experiments/mygo-smoke tool mygo doctor
+go -C native/mygo tool mygo doctor
 ```
 
 `mygo doctor` 的 Go、Bun 和 WKWebView 检查已通过。NSIS、Windows 签名工具及用于向其他 Mac 分发的 Developer ID 未配置，留在正式交付阶段。

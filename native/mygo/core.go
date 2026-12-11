@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
-	"github.com/fishknowsss/YouYu/experiments/mygo-smoke/kernel"
+	"github.com/fishknowsss/YouYu/native/mygo/kernel"
 )
 
 // Core is a separate development API. The regular React preview keeps its mock

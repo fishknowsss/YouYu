@@ -1,3 +1,49 @@
+const themeMedia = window.matchMedia('(prefers-color-scheme: dark)');
+const themeToggle = document.querySelector('[data-theme-toggle]');
+const themeMeta = document.querySelector('meta[name="theme-color"]');
+
+function readStoredTheme() {
+  try {
+    const saved = localStorage.getItem('youyu-site-theme');
+    return saved === 'light' || saved === 'dark' ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function getEffectiveTheme() {
+  return readStoredTheme() ?? (themeMedia.matches ? 'dark' : 'light');
+}
+
+function applySiteTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  if (themeMeta) themeMeta.setAttribute('content', theme === 'dark' ? '#15121d' : '#f4f1f9');
+  if (themeToggle) {
+    const isDark = theme === 'dark';
+    themeToggle.textContent = isDark ? '浅色' : '深色';
+    themeToggle.setAttribute('aria-pressed', String(isDark));
+    themeToggle.setAttribute('aria-label', isDark ? '切换到浅色外观' : '切换到深色外观');
+  }
+  document.dispatchEvent(new CustomEvent('youyu:theme-change', { detail: { theme } }));
+}
+
+applySiteTheme(getEffectiveTheme());
+if (themeToggle) {
+  themeToggle.hidden = false;
+  themeToggle.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    try {
+      localStorage.setItem('youyu-site-theme', next);
+    } catch {
+      // Ignore storage errors in restricted browsing modes.
+    }
+    applySiteTheme(next);
+  });
+}
+themeMedia.addEventListener('change', () => {
+  if (!readStoredTheme()) applySiteTheme(themeMedia.matches ? 'dark' : 'light');
+});
+
 const toggle = document.querySelector('.nav-toggle');
 const navigation = document.querySelector('#site-nav');
 if (toggle && navigation) {

@@ -41,6 +41,7 @@ if (packageDrift) {
     'test:mac:all',
     'dist:mac',
     'dist:mac:release',
+    'verify:mac:release',
     'test:mac:product',
     'test:mac:update',
     'test:mac:recovery',

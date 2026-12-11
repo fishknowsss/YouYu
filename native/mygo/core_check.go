@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/fishknowsss/YouYu/experiments/mygo-smoke/kernel"
+	"github.com/fishknowsss/YouYu/native/mygo/kernel"
 )
 
 const coreFixture = `proxies:

@@ -239,6 +239,7 @@ type NodeBandwidthResult struct {
 
 type AppDiagnostics struct {
 	LastError       string   `json:"lastError,omitempty"`
+	ErrorCount      int      `json:"errorCount"`
 	Logs            []string `json:"logs"`
 	LogCount        int      `json:"logCount"`
 	LogCapacity     int      `json:"logCapacity"`

@@ -6,7 +6,7 @@ import { loadRendererBuildDefinition } from '../../scripts/renderer-vite-config'
 
 const root = resolve(import.meta.dirname, '../..');
 const shared = loadRendererBuildDefinition(root);
-const materialImport = "import { MacMaterial } from '/experiments/mygo-smoke/mac-material.tsx';\n";
+const materialImport = "import { MacMaterial } from '/native/mygo/mac-material.tsx';\n";
 
 export default defineConfig({
   root,
@@ -33,42 +33,58 @@ export default defineConfig({
         }
         if (id === resolve(root, 'src/renderer/pages/NodeSelect.tsx')) {
           return (
-            "import { MacNodeSortToggle, sortMacNodes, useMacNodeSort } from '/experiments/mygo-smoke/product/MacNodeControls.tsx';\n" +
+            "import { MacNodeSortToggle, sortMacNodes, useMacNodeSort } from '/native/mygo/product/MacNodeControls.tsx';\n" +
             code
               .replace(
-                '  const emptyText = snapshot.subscriptionUrl',
-                '  const [nodeSort, setNodeSort] = useMacNodeSort();\n  const emptyText = snapshot.subscriptionUrl'
+                '  const [filter, setFilter] = useState(\'\');',
+                '  const [nodeSort, setNodeSort] = useMacNodeSort();\n  const [filter] = useState(\'\');'
+              )
+              .replace(
+                /\s*<input\s+className="node-filter"[\s\S]*?\/>/,
+                ''
               )
               .replace(
                 '        actions={\n          <>',
                 '        actions={\n          <>\n            <MacNodeSortToggle sort={nodeSort} onChange={setNodeSort} />'
               )
-              .replace('nodes={snapshot.nodes}', 'nodes={sortMacNodes(snapshot.nodes, nodeSort)}')
+              .replace('nodes={nodes}', 'nodes={sortMacNodes(nodes, nodeSort)}')
           );
         }
         if (id === resolve(root, 'src/renderer/components/NodeList.tsx')) {
           return (
-            "import { MacNodeBandwidth } from '/experiments/mygo-smoke/product/MacNodeBandwidth.tsx';\n" +
-            "import { findFastestNodeName } from '/experiments/mygo-smoke/product/MacNodeControls.tsx';\n" +
+            "import { MacNodeBandwidth } from '/native/mygo/product/MacNodeBandwidth.tsx';\n" +
+            "import { findFastestNodeName } from '/native/mygo/product/MacNodeControls.tsx';\n" +
             code
               .replace(
                 '  return (\n    <div className="node-list">',
                 '  const fastestNodeName = findFastestNodeName(nodes);\n  return (\n    <div className="node-list">'
               )
               .replace(
-                '{node.active && <span className="node-current-mark">当前</span>}',
-                '{node.active && <span className="node-current-mark">当前</span>}\n                {node.name === fastestNodeName && <span className="mac-node-fastest-mark">最快</span>}'
+                '          switching={switchingNode === node.name}',
+                '          fastest={node.name === fastestNodeName}\n          switching={switchingNode === node.name}'
+              )
+              .replace(
+                'type NodeRowProps = ProxyNode & {',
+                'type NodeRowProps = ProxyNode & {\n  fastest: boolean;'
+              )
+              .replace(
+                '  testState,\n  switching,',
+                '  testState,\n  fastest,\n  switching,'
+              )
+              .replace(
+                '{active && <span className="node-current-mark">当前</span>}',
+                '{active && <span className="node-current-mark">当前</span>}\n          {fastest && <span className="mac-node-fastest-mark">最快</span>}'
               )
               .replace(
                 /<button\s+className="node-test"[\s\S]*?<\/button>/,
                 (matched) =>
-                  `<div className="mac-node-actions">\n              ${matched}\n              <MacNodeBandwidth nodeName={node.name} disabled={testingBusy || switching} />\n            </div>`
+                  `<div className="mac-node-actions">\n        ${matched}\n        <MacNodeBandwidth nodeName={name} disabled={testingBusy || switching} />\n      </div>`
               )
           );
         }
         if (id === resolve(root, 'src/renderer/components/AppShell.tsx')) {
           return (
-            materialImport + "import {MacNavIcon} from '/experiments/mygo-smoke/product/NavIcon.tsx';\n" +
+            materialImport + "import {MacNavIcon} from '/native/mygo/product/NavIcon.tsx';\n" +
             code
               .replace('aria-label="页面">', 'aria-label="页面"><MacMaterial kind="selection" />')
               .replace('{item.label}', '<MacNavIcon page={item.key} />{item.label}')
@@ -78,7 +94,7 @@ export default defineConfig({
           code = code
             .replace(
               "import { SettingsSelect } from '../components/SettingsSelect';",
-              "import { MacSettingsSegmented as SettingsSelect, MacTunSegmented } from '/experiments/mygo-smoke/product/MacSettingsControls.tsx';"
+              "import { MacSettingsSegmented as SettingsSelect, MacTunSegmented } from '/native/mygo/product/MacSettingsControls.tsx';"
             )
             .replace(
               /<label className="network-route-toggle settings-route-toggle">[\s\S]*?<\/label>/,
@@ -96,14 +112,14 @@ export default defineConfig({
             .replace('} · 只读', '}，只读');
           if (process.env.NODE_ENV !== 'production') return code;
           return (
-            "import {MacUpdateControl} from '/experiments/mygo-smoke/product/UpdateControl.tsx';\n" +
+            "import {MacUpdateControl} from '/native/mygo/product/UpdateControl.tsx';\n" +
             code.replace('<UpdatePanel', '<MacUpdateControl')
           );
         }
         if (id === resolve(root, 'src/renderer/pages/Home.tsx')) {
           return materialImport + code
             .replace("import { PowerButton } from '../components/PowerButton';",
-              "import { MacPowerButton } from '/experiments/mygo-smoke/product/PowerButton';")
+              "import { MacPowerButton } from '/native/mygo/product/PowerButton';")
             .replace('<PowerButton\n', '<MacPowerButton\n              busyLabel={props.busyLabel}\n')
             .replace(/const connectionPhase: EasyConnectionPhase = [\s\S]*?;(?=\n  const boardClassName)/,
               "const connectionPhase: EasyConnectionPhase = starting ? 'starting' : stopping ? 'stopping' : failed ? 'failed' : running ? 'running' : 'stopped';")
@@ -136,17 +152,17 @@ export default defineConfig({
             .replace('<span className="user-notice-mark"', '{variant === \'desktop\' && <MacMaterial kind="panel" />}<span className="user-notice-mark"');
         }
         if (id === resolve(root, 'src/renderer/App.tsx')) {
-          return materialImport + "import { MacTitlebar } from '/experiments/mygo-smoke/mac-shell.tsx';\n" + code
+          return materialImport + "import { MacTitlebar } from '/native/mygo/mac-shell.tsx';\n" + code
             .replace(`const PetPreviewPage = lazy(async () => {
   const module = await import('./pages/PetPreviewPage');
   return { default: module.PetPreviewPage };
-});`, "import { MacPetPreviewPage as PetPreviewPage } from '/experiments/mygo-smoke/product/MacPetPreviewPage.tsx';")
+});`, "import { MacPetPreviewPage as PetPreviewPage } from '/native/mygo/product/MacPetPreviewPage.tsx';")
             .replace('      <AppShell', '      <MacTitlebar usageMode={controller.usageMode} onModeChange={controller.changeUsageMode} />\n      <AppShell')
             .replace('className="registration-dialog" aria-busy={busy} onKeyDown={trapFocus}>',
               'className="registration-dialog" data-youyu-floating="" aria-busy={busy} onKeyDown={trapFocus}><MacMaterial kind="floating" />');
         }
         if (id === resolve(root, 'src/renderer/appPageActions.ts')) {
-          return `import { setDesktopUsageMode } from '/experiments/mygo-smoke/mac-shell.tsx';\n${code}`.replace(
+          return `import { setDesktopUsageMode } from '/native/mygo/mac-shell.tsx';\n${code}`.replace(
             'dependencies.setUsageMode(next);',
             'setDesktopUsageMode(next, () => dependencies.setUsageMode(next));'
           );
@@ -154,10 +170,10 @@ export default defineConfig({
         if (id === resolve(root, 'src/renderer/main.tsx')) {
           if (process.env.NODE_ENV === 'production') {
             code =
-              "import {ServiceState} from '/experiments/mygo-smoke/product/ServiceState.tsx';\n" +
+              "import {ServiceState} from '/native/mygo/product/ServiceState.tsx';\n" +
               code.replace('return <App />;', 'return <ServiceState><App /></ServiceState>;');
           }
-          return "import { mountMacRenderer } from '/experiments/mygo-smoke/mac-bootstrap';\n" + code
+          return "import { mountMacRenderer } from '/native/mygo/mac-bootstrap';\n" + code
             .replace("import { createRoot } from 'react-dom/client';\n", '')
             .replace('installDevApiFallback();\n', '')
             .replace("createRoot(document.getElementById('root') as HTMLElement).render(",

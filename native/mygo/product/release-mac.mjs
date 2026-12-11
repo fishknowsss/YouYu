@@ -144,7 +144,11 @@ const feed = {
   signed: Boolean(signature),
   releasedAt: new Date().toISOString()
 };
-writeFileSync(feedPath, JSON.stringify(feed, null, 2) + '\n');
+const feedJson = JSON.stringify(feed, null, 2) + '\n';
+writeFileSync(feedPath, feedJson);
+const pagesMacDir = join(root, 'docs', 'mac');
+mkdirSync(pagesMacDir, { recursive: true });
+writeFileSync(join(pagesMacDir, 'latest-mac-arm64.json'), feedJson);
 
 const sumLines = [
   `${dmgDigest.toString('hex')}  ${dmgName}`,

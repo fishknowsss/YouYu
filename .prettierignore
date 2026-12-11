@@ -10,6 +10,9 @@ cloudflare/youyu-traffic/.wrangler
 .playwright-cli
 output
 src/renderer/assets/pet
+native/mygo
+mac-builds
+docs/mac
 package-lock.json
 *.md
 docs/demo/

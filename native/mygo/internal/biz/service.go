@@ -52,6 +52,7 @@ type Service struct {
 	resumeOnFailure bool
 	closing         atomic.Bool
 	lastError       string
+	errorCount      int
 	subRevision     int
 	lastWakeSync    time.Time
 	sleeping        bool
@@ -185,6 +186,7 @@ func (s *Service) recordError(err error) string {
 	msg := RedactDiagnosticText(err.Error())
 	s.stateMu.Lock()
 	s.lastError = msg
+	s.errorCount++
 	s.stateMu.Unlock()
 	s.logs.Append(msg)
 	return msg
@@ -593,6 +595,7 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 		status = "failed"
 	}
 	lastErr := s.lastError
+	errCount := s.errorCount
 	subRev := s.subRevision
 	s.stateMu.Unlock()
 
@@ -683,6 +686,7 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 		},
 		Diagnostics: AppDiagnostics{
 			LastError:       lastErr,
+			ErrorCount:      errCount,
 			Logs:            s.logs.GetLogs(DiagnosticSnapshotLogLimit),
 			LogCount:        s.logs.Size(),
 			LogCapacity:     s.logs.Capacity(),

@@ -1,4 +1,4 @@
-module github.com/fishknowsss/YouYu/experiments/mygo-smoke
+module github.com/fishknowsss/YouYu/native/mygo
 
 go 1.27.3
 

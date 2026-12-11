@@ -97,7 +97,7 @@
 
 **目标**：用 Go 原生实现当前 `business.mjs`（636 KB）的全部业务逻辑，彻底删除 `Contents/Resources/node`（113 MB）、`business.mjs` 及 Go↔Node 私有管道进程管理，使 **纯壳体体积直降到 `11 ~ 15 MB`**、**常驻内存再降 `80 ~ 120 MB`**。
 
-> **架构原则**：Windows Electron 仍保留既有 `src/main/*` 不动；Mac 纯原生 Go 业务包放在独立清晰目录（如 `experiments/mygo-smoke/internal/biz/` 或提升为 `native/mac-core/`），严格对齐 `docs/mygo-parity.json` 契约，不破坏 Windows 构建与测试。
+> **架构原则**：Windows Electron 仍保留既有 `src/main/*` 不动；Mac 纯原生 Go 业务包放在独立清晰目录（如 `native/mygo/internal/biz/` 或提升为 `native/mac-core/`），严格对齐 `docs/mygo-parity.json` 契约，不破坏 Windows 构建与测试。
 
 #### 分 4 个子步骤增量迁移（每步均以契约测试验收）
 

@@ -161,6 +161,7 @@ export async function installNativeBridge() {
     const wrapped = new Proxy(mock, {
       get(target, key: keyof typeof mock) {
         const method = target[key];
+        if (typeof method !== 'function') return method;
         return (...args: unknown[]) => {
           const result: unknown = Reflect.apply(method, target, args);
           if (!(result instanceof Promise)) return result;

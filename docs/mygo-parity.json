@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "baselineCommit": "d2304b42d392e03b7ce4d418a50b57694f9446b9",
-  "baselineVersion": "1.8.4",
+  "baselineCommit": "feabb25a1bed8a4bb1d4bf23eb60b2d8697b8bdb",
+  "baselineVersion": "1.8.7",
   "scope": {
     "platforms": ["macOS", "Windows"],
     "channel": "standard",
@@ -52,7 +52,7 @@
         "tests/main/noticePlacement.test.ts",
         "tests/main/appWindowCoordinator.test.ts"
       ],
-      "methods": ["getSnapshot", "onSnapshotUpdated", "showMainWindow"],
+      "methods": ["getSnapshot", "onSnapshotUpdated", "onSnapshotPatch", "showMainWindow"],
       "requirements": [
         "按屏幕与工作区计算窗口尺寸和缩放，首次加载、重载与辅助窗口隔离",
         "通知跟随桌宠所在屏幕，主屏回退、过期隐藏、不抢焦点"

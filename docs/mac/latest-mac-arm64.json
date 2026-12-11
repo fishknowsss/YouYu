@@ -1,0 +1,9 @@
+{
+  "version": "1.8.21",
+  "size": 16762853,
+  "sha256": "1dda8f89d20731a04c87068961f9efc977f9cd0d94a16f29b44e9078e31497a7",
+  "url": "https://github.com/fishknowsss/YouYu/releases/download/mac-v1.8.21/YouYu-1.8.21-arm64-update.tar.gz",
+  "signature": "yzdkH58A21vPUjxRqDxCgf9gjonxFh80mVtrQtCNprV/b/f5R8YUXQzmpVlhhLvYEH02hb4iErAjLNgvQ4peCQ==",
+  "signed": true,
+  "releasedAt": "2026-12-11T21:44:12.931Z"
+}

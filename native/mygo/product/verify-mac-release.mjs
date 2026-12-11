@@ -50,6 +50,12 @@ const pubKey = publicKeyFromRawBase64(channel.publicKey);
 const sigValid = verify(null, updateDigest, pubKey, Buffer.from(feed.signature, 'base64'));
 if (!sigValid) throw new Error('latest-mac-arm64.json 的 Ed25519 签名校验失败');
 
+const pagesFeedPath = join(root, 'docs', 'mac', 'latest-mac-arm64.json');
+if (!existsSync(pagesFeedPath)) throw new Error(`缺少 GitHub Pages 更新清单: ${pagesFeedPath}`);
+if (readFileSync(pagesFeedPath, 'utf8') !== readFileSync(feedPath, 'utf8')) {
+  throw new Error('docs/mac/latest-mac-arm64.json 与 mac-builds/latest-mac-arm64.json 内容不一致');
+}
+
 const sumMap = new Map(
   readFileSync(sumsPath, 'utf8')
     .trim()

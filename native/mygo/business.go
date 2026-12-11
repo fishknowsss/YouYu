@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/fishknowsss/YouYu/experiments/mygo-smoke/internal/biz"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
 // A non-empty version selects the signed bundle's frontend and in-process Go business service.
