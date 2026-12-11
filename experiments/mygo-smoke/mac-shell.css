@@ -537,6 +537,57 @@ html.youyu-mac {
 .youyu-mac .node.switching {
   transform: none;
 }
+.youyu-mac .mac-node-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--header-action-height, 36px);
+  padding: 3px;
+  border-radius: var(--mac-control-radius);
+  border: 1px solid var(--mac-track-border);
+  background: var(--mac-track-bg);
+  box-shadow: var(--mac-track-shadow);
+  flex: none;
+}
+.youyu-mac .mac-node-sort > button {
+  height: calc(var(--header-action-height, 36px) - 8px);
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease, border-color 130ms ease, box-shadow 130ms ease;
+}
+.youyu-mac .mac-node-sort > button:not(.active):hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.youyu-mac .mac-node-sort > button.active {
+  background: var(--mac-btn-bg);
+  border-color: var(--mac-btn-border);
+  color: var(--accent-strong);
+  box-shadow: var(--mac-btn-shadow);
+}
+.youyu-mac .mac-node-fastest-mark {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  margin-left: 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--success) 34%, transparent);
+  background: color-mix(in srgb, var(--success) 13%, transparent);
+  color: var(--success);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  flex: none;
+}
 .youyu-mac .mac-pet-gallery-page {
   width: 100%;
   min-width: 0;

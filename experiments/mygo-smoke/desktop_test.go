@@ -187,7 +187,8 @@ func TestWindowMetricsMatchesWindows(t *testing.T) {
 }
 
 func TestBuildProductTrayItems(t *testing.T) {
-	delay := 42
+	delaySlow := 120
+	delayFast := 42
 	view := traySnapshotView{
 		Status:      "running",
 		Mode:        "global",
@@ -195,41 +196,71 @@ func TestBuildProductTrayItems(t *testing.T) {
 		CurrentNode: "香港 01",
 	}
 	view.Ports.MixedPort = 7897
-	view.Nodes = append(view.Nodes, struct {
-		Name   string `json:"name"`
-		Delay  *int   `json:"delay,omitempty"`
-		Active bool   `json:"active,omitempty"`
-	}{Name: "香港 01", Delay: &delay, Active: true})
+	view.Traffic.TodayUpload = 3_670_016
+	view.Traffic.TodayDownload = 495_242_445
+	view.Nodes = []trayNodeView{
+		{Name: "日本 01", Delay: &delaySlow, Active: false},
+		{Name: "香港 01", Delay: &delayFast, Active: true},
+	}
 
-	if got := formatTrayStatusLine(view); got != "已连接 · 香港 01（全局）" {
+	if got := formatTrayStatusLine(view); got != "已连接 · 香港 01 · 42ms（全局）" {
 		t.Fatalf("unexpected status line: %q", got)
 	}
-	if got := formatTrayTooltip(view); got != "YouYu · 香港 01" {
+	if got := formatTrayDetailLine(view); got != "今日流量 ↑ 3.5MB · ↓ 472.3MB" {
+		t.Fatalf("unexpected detail line: %q", got)
+	}
+	if got := formatTrayTooltip(view); got != "YouYu · 香港 01 (42ms)" {
 		t.Fatalf("unexpected tooltip: %q", got)
 	}
+	if traySnapshotDigest(view, true) == traySnapshotDigest(view, false) {
+		t.Fatal("traySnapshotDigest must reflect openAtLogin state changes")
+	}
+
 	items := buildProductTrayItems(&Desktop{}, view, true)
-	if len(items) < 10 {
+	if len(items) < 12 {
 		t.Fatalf("expected full tray menu items, got %d", len(items))
 	}
-	if !items[0].Disabled || items[0].Label != "已连接 · 香港 01（全局）" {
+	if !items[0].Disabled || items[0].Label != "已连接 · 香港 01 · 42ms（全局）" {
 		t.Fatalf("unexpected header item: %+v", items[0])
 	}
-	if !items[3].Disabled || items[3].Label != "启动代理" {
-		t.Fatalf("start item should be disabled while running: %+v", items[3])
+	if !items[1].Disabled || items[1].Label != "今日流量 ↑ 3.5MB · ↓ 472.3MB" {
+		t.Fatalf("unexpected detail item: %+v", items[1])
 	}
-	if items[4].Disabled || items[4].Label != "停止代理" {
-		t.Fatalf("stop item should be enabled while running: %+v", items[4])
+	findItem := func(label string) *mygo.MenuItem {
+		for _, it := range items {
+			if it.Label == label {
+				return it
+			}
+		}
+		t.Fatalf("missing tray item %q", label)
+		return nil
 	}
-	modeMenu := items[5].Submenu
+	if !findItem("启动代理").Disabled {
+		t.Fatal("start item should be disabled while running")
+	}
+	if findItem("停止代理").Disabled {
+		t.Fatal("stop item should be enabled while running")
+	}
+	modeMenu := findItem("代理模式").Submenu
 	if len(modeMenu) != 3 || !modeMenu[1].Checked || modeMenu[1].Label != "全局模式" {
 		t.Fatalf("unexpected mode submenu: %+v", modeMenu)
 	}
-	nodeMenu := items[6].Submenu
-	if len(nodeMenu) != 3 || nodeMenu[0].Checked || !nodeMenu[2].Checked || nodeMenu[2].Label != "香港 01  42ms" {
-		t.Fatalf("unexpected node submenu: %+v", nodeMenu)
+	nodeMenu := findItem("切换节点").Submenu
+	// [自动选优, 选最快节点, 立即测速, Separator, 香港 01 42ms · 最快, 日本 01 120ms]
+	if len(nodeMenu) != 6 || nodeMenu[1].Label != "选最快节点" || nodeMenu[2].Label != "立即测速" {
+		t.Fatalf("unexpected node submenu header: %+v", nodeMenu)
 	}
-	if items[7].Label != "复制终端代理命令" || items[7].Disabled {
-		t.Fatalf("expected enabled proxy copy item: %+v", items[7])
+	if !nodeMenu[4].Checked || nodeMenu[4].Label != "香港 01  42ms · 最快" {
+		t.Fatalf("expected fastest active node first, got %+v", nodeMenu[4])
+	}
+	if nodeMenu[5].Label != "日本 01  120ms" {
+		t.Fatalf("expected slower node second, got %+v", nodeMenu[5])
+	}
+	if findItem("复制终端代理命令").Disabled {
+		t.Fatal("expected enabled proxy copy item")
+	}
+	if findItem("打开设置…") == nil || findItem("检查更新…") == nil {
+		t.Fatal("expected quick settings and update tray items")
 	}
 	wantCmd := "export https_proxy=http://127.0.0.1:7897 http_proxy=http://127.0.0.1:7897 all_proxy=socks5://127.0.0.1:7897"
 	if got := formatProxyExportCommand(7897); got != wantCmd {

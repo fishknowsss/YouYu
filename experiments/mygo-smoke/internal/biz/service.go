@@ -123,7 +123,7 @@ func NewService(opts Options) (*Service, error) {
 		opts.Endpoint,
 		opts.AppVersion,
 		s.proxyURL,
-		func(err error) { s.recordError(err) },
+		func(err error) { s.recordBackgroundLog("后台流量补偿上报", err) },
 		func() {
 			go func() {
 				s.opMu.Lock()
@@ -188,6 +188,21 @@ func (s *Service) recordError(err error) string {
 	s.stateMu.Unlock()
 	s.logs.Append(msg)
 	return msg
+}
+
+// recordBackgroundLog appends a concise redacted entry for silent background tasks
+// (wake config sync, pending traffic flush) without tripping s.lastError ("操作失败").
+func (s *Service) recordBackgroundLog(task string, err error) {
+	if err == nil {
+		return
+	}
+	s.logs.Append(formatBackgroundNetworkError(task, err))
+}
+
+func (s *Service) clearLastError() {
+	s.stateMu.Lock()
+	s.lastError = ""
+	s.stateMu.Unlock()
 }
 
 func (s *Service) isRunning() bool {
@@ -299,6 +314,7 @@ func (s *Service) startLocked(ctx context.Context) error {
 	}
 	s.stateMu.Lock()
 	s.status = "running"
+	s.lastError = ""
 	s.stateMu.Unlock()
 	s.startNetworkWatch()
 	s.tracker.Start()
@@ -819,6 +835,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		if err == nil {
 			s.stateMu.Lock()
 			s.recoveryNeeded = false
+			s.lastError = ""
 			s.stateMu.Unlock()
 			if wasRunning {
 				err = s.startLocked(opCtx)
@@ -851,9 +868,10 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		}
 		_, err = s.reporter.Register(ctx, in)
 		if err == nil {
+			s.clearLastError()
 			s.applyRemoteLocked()
 			if _, _, syncErr := s.remote.Sync(ctx, s.proxyURL()); syncErr != nil {
-				s.recordError(syncErr)
+				s.recordBackgroundLog("后台远程配置同步", syncErr)
 			} else {
 				s.applyRemoteLocked()
 			}
@@ -1082,7 +1100,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 			s.opMu.Lock()
 			changed, _, syncErr := s.remote.Sync(ctx, s.proxyURL())
 			if syncErr != nil {
-				s.recordError(syncErr)
+				s.recordBackgroundLog("后台远程配置同步", syncErr)
 			} else {
 				s.applyRemoteLocked()
 				if changed && s.isRunning() {
@@ -1108,6 +1126,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 			var changed bool
 			changed, _, err = s.remote.Sync(opCtx, s.proxyURL())
 			if err == nil {
+				s.clearLastError()
 				s.applyRemoteLocked()
 				if s.isRunning() {
 					if changed {

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { createHash, createPrivateKey, sign } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import {
   createReadStream,
   existsSync,
@@ -11,7 +11,7 @@ import {
   symlinkSync,
   writeFileSync
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,9 +37,23 @@ async function sha256File(filePath) {
 
 function loadEd25519PrivateKey() {
   const raw = process.env.YOUYU_MAC_UPDATE_PRIVATE_KEY?.trim();
-  if (!raw) return null;
-  const pem = raw.includes('BEGIN ') ? raw : readFileSync(raw, 'utf8');
-  return createPrivateKey(pem);
+  if (raw) {
+    const pem = raw.includes('BEGIN ') ? raw : readFileSync(raw, 'utf8');
+    return createPrivateKey(pem);
+  }
+  const defaultKeyPath = join(homedir(), '.config', 'youyu', 'mac-update-ed25519.pem');
+  if (existsSync(defaultKeyPath)) {
+    return createPrivateKey(readFileSync(defaultKeyPath, 'utf8'));
+  }
+  return null;
+}
+
+function publicKeyFromRawBase64(rawBase64) {
+  const raw = Buffer.from(rawBase64, 'base64');
+  if (raw.length !== 32) throw new Error('无效的 Ed25519 公钥长度');
+  // ASN.1 SPKI prefix for Ed25519 (OID 1.3.101.112)
+  const spkiPrefix = Buffer.from('302a300506032b6570032100', 'hex');
+  return createPublicKey({ key: Buffer.concat([spkiPrefix, raw]), format: 'der', type: 'spki' });
 }
 
 mkdirSync(dist, { recursive: true });
@@ -100,7 +114,22 @@ const dmgSize = statSync(dmgPath).size;
 const updateSize = statSync(updatePath).size;
 
 const privateKey = loadEd25519PrivateKey();
+const requireSignature = process.argv.includes('--require-signature');
+if (requireSignature && !privateKey) {
+  throw new Error('缺少 Ed25519 更新签名私钥（设置 YOUYU_MAC_UPDATE_PRIVATE_KEY 或放置于 ~/.config/youyu/mac-update-ed25519.pem）');
+}
 const signature = privateKey ? sign(null, updateDigest, privateKey).toString('base64') : '';
+const channelPath = join(here, 'product/update-channel.json');
+if (signature && existsSync(channelPath)) {
+  const channel = JSON.parse(readFileSync(channelPath, 'utf8'));
+  if (channel.publicKey) {
+    const pubKey = publicKeyFromRawBase64(channel.publicKey);
+    const ok = verify(null, updateDigest, pubKey, Buffer.from(signature, 'base64'));
+    if (!ok) {
+      throw new Error('Ed25519 私钥与 product/update-channel.json 中的公钥不匹配，已终止发布产物生成');
+    }
+  }
+}
 const baseUrl = (
   process.env.YOUYU_MAC_RELEASE_BASE_URL ||
   `https://github.com/fishknowsss/YouYu/releases/download/mac-v${version}`

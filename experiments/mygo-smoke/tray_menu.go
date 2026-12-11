@@ -4,12 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 )
+
+type trayNodeView struct {
+	Name   string `json:"name"`
+	Delay  *int   `json:"delay,omitempty"`
+	Active bool   `json:"active,omitempty"`
+}
 
 type traySnapshotView struct {
 	Status      string `json:"status"`
@@ -19,15 +26,36 @@ type traySnapshotView struct {
 	Ports       struct {
 		MixedPort int `json:"mixedPort"`
 	} `json:"ports"`
-	Nodes []struct {
-		Name   string `json:"name"`
-		Delay  *int   `json:"delay,omitempty"`
-		Active bool   `json:"active,omitempty"`
-	} `json:"nodes"`
+	Traffic struct {
+		TodayUpload   int64 `json:"todayUpload"`
+		TodayDownload int64 `json:"todayDownload"`
+	} `json:"traffic"`
+	Nodes []trayNodeView `json:"nodes"`
 }
 
 func formatProxyExportCommand(port int) string {
 	return fmt.Sprintf("export https_proxy=http://127.0.0.1:%d http_proxy=http://127.0.0.1:%d all_proxy=socks5://127.0.0.1:%d", port, port, port)
+}
+
+func formatTrayBytes(bytes int64) string {
+	if bytes < 0 {
+		bytes = 0
+	}
+	const (
+		kb = 1024
+		mb = 1024 * kb
+		gb = 1024 * mb
+	)
+	switch {
+	case bytes >= gb:
+		return fmt.Sprintf("%.1fGB", float64(bytes)/float64(gb))
+	case bytes >= mb:
+		return fmt.Sprintf("%.1fMB", float64(bytes)/float64(mb))
+	case bytes >= kb:
+		return fmt.Sprintf("%.0fKB", float64(bytes)/float64(kb))
+	default:
+		return fmt.Sprintf("%dB", bytes)
+	}
 }
 
 var trayState struct {
@@ -47,12 +75,24 @@ func modeDisplayLabel(mode string) string {
 	}
 }
 
+func currentNodeDelay(v traySnapshotView) int {
+	for _, n := range v.Nodes {
+		if (n.Active || n.Name == v.CurrentNode) && n.Delay != nil && *n.Delay > 0 {
+			return *n.Delay
+		}
+	}
+	return 0
+}
+
 func formatTrayStatusLine(v traySnapshotView) string {
 	switch v.Status {
 	case "running":
 		node := strings.TrimSpace(v.CurrentNode)
 		if node == "" || node == "未连接" {
 			return fmt.Sprintf("已连接（%s）", modeDisplayLabel(v.Mode))
+		}
+		if d := currentNodeDelay(v); d > 0 {
+			return fmt.Sprintf("已连接 · %s · %dms（%s）", node, d, modeDisplayLabel(v.Mode))
 		}
 		return fmt.Sprintf("已连接 · %s（%s）", node, modeDisplayLabel(v.Mode))
 	case "failed":
@@ -62,15 +102,83 @@ func formatTrayStatusLine(v traySnapshotView) string {
 	}
 }
 
+func formatTrayDetailLine(v traySnapshotView) string {
+	if v.Traffic.TodayUpload > 0 || v.Traffic.TodayDownload > 0 {
+		return fmt.Sprintf("今日流量 ↑ %s · ↓ %s", formatTrayBytes(v.Traffic.TodayUpload), formatTrayBytes(v.Traffic.TodayDownload))
+	}
+	if v.Status == "running" && v.Ports.MixedPort > 0 {
+		return fmt.Sprintf("本地端口 127.0.0.1:%d", v.Ports.MixedPort)
+	}
+	return ""
+}
+
 func formatTrayTooltip(v traySnapshotView) string {
 	if v.Status == "running" {
 		node := strings.TrimSpace(v.CurrentNode)
 		if node != "" && node != "未连接" {
+			if d := currentNodeDelay(v); d > 0 {
+				return fmt.Sprintf("YouYu · %s (%dms)", node, d)
+			}
 			return "YouYu · " + node
 		}
 		return "YouYu · 已连接"
 	}
 	return "YouYu · 未连接"
+}
+
+func isTrayStrategyNode(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	return trimmed == "自动选择" || trimmed == "DIRECT" || trimmed == "REJECT"
+}
+
+func sortedTrayNodes(nodes []trayNodeView) ([]trayNodeView, string) {
+	if len(nodes) == 0 {
+		return nil, ""
+	}
+	type indexed struct {
+		node  trayNodeView
+		index int
+	}
+	wrapped := make([]indexed, len(nodes))
+	validCount := 0
+	bestName := ""
+	bestDelay := int(^uint(0) >> 1)
+	for i, n := range nodes {
+		wrapped[i] = indexed{node: n, index: i}
+		if !isTrayStrategyNode(n.Name) && n.Delay != nil && *n.Delay > 0 {
+			validCount++
+			if *n.Delay < bestDelay {
+				bestDelay = *n.Delay
+				bestName = n.Name
+			}
+		}
+	}
+	sort.SliceStable(wrapped, func(i, j int) bool {
+		si := isTrayStrategyNode(wrapped[i].node.Name)
+		sj := isTrayStrategyNode(wrapped[j].node.Name)
+		if si != sj {
+			return si
+		}
+		di := wrapped[i].node.Delay
+		dj := wrapped[j].node.Delay
+		vi := di != nil && *di > 0
+		vj := dj != nil && *dj > 0
+		if vi != vj {
+			return vi
+		}
+		if vi && vj && *di != *dj {
+			return *di < *dj
+		}
+		return wrapped[i].index < wrapped[j].index
+	})
+	out := make([]trayNodeView, len(wrapped))
+	for i, w := range wrapped {
+		out[i] = w.node
+	}
+	if validCount < 2 {
+		bestName = ""
+	}
+	return out, bestName
 }
 
 func buildProductTrayItems(d *Desktop, v traySnapshotView, openAtLogin bool) []*mygo.MenuItem {
@@ -121,18 +229,36 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView, openAtLogin bool) []*
 				go d.runTrayCall("selectStrategy", `["auto"]`)
 			},
 		},
+		{
+			Label:    "选最快节点",
+			Disabled: !running || len(v.Nodes) == 0,
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				go d.runTrayCall("selectBestAutoNode", `[]`)
+			},
+		},
+		{
+			Label:    "立即测速",
+			Disabled: !running || len(v.Nodes) == 0,
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				go d.runTrayCall("testAllNodes", `[]`)
+			},
+		},
 	}
 	if len(v.Nodes) > 0 {
+		ordered, fastestName := sortedTrayNodes(v.Nodes)
 		nodeItems = append(nodeItems, mygo.Separator())
-		limit := len(v.Nodes)
+		limit := len(ordered)
 		if limit > 40 {
 			limit = 40
 		}
-		for _, node := range v.Nodes[:limit] {
+		for _, node := range ordered[:limit] {
 			n := node
 			label := n.Name
 			if n.Delay != nil && *n.Delay > 0 {
 				label = fmt.Sprintf("%s  %dms", n.Name, *n.Delay)
+				if fastestName != "" && n.Name == fastestName {
+					label += " · 最快"
+				}
 			}
 			encodedName, _ := json.Marshal([]string{n.Name})
 			nodeItems = append(nodeItems, &mygo.MenuItem{
@@ -154,13 +280,18 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView, openAtLogin bool) []*
 
 	items := []*mygo.MenuItem{
 		{Label: formatTrayStatusLine(v), Disabled: true},
+	}
+	if detail := formatTrayDetailLine(v); detail != "" {
+		items = append(items, &mygo.MenuItem{Label: detail, Disabled: true})
+	}
+	items = append(items,
 		mygo.Separator(),
-		{Label: "打开窗口", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.showMain) }},
-		{Label: "启动代理", Disabled: running, Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayOperation("start") }},
-		{Label: "停止代理", Disabled: !running, Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayOperation("stop") }},
-		{Label: "代理模式", Submenu: modeItems},
-		{Label: "切换节点", Submenu: nodeItems},
-		{
+		&mygo.MenuItem{Label: "打开窗口", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.showMain) }},
+		&mygo.MenuItem{Label: "启动代理", Disabled: running, Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayOperation("start") }},
+		&mygo.MenuItem{Label: "停止代理", Disabled: !running, Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayOperation("stop") }},
+		&mygo.MenuItem{Label: "代理模式", Submenu: modeItems},
+		&mygo.MenuItem{Label: "切换节点", Submenu: nodeItems},
+		&mygo.MenuItem{
 			Label:    "复制终端代理命令",
 			Disabled: !running || v.Ports.MixedPort <= 0,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
@@ -170,7 +301,7 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView, openAtLogin bool) []*
 			},
 		},
 		mygo.Separator(),
-		{
+		&mygo.MenuItem{
 			Label:   "登录时启动",
 			Type:    mygo.MenuItemCheckbox,
 			Checked: openAtLogin,
@@ -186,17 +317,41 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView, openAtLogin bool) []*
 							Buttons: []string{"好"},
 						})
 					}
+					d.scheduleTrayRefresh()
 				}()
 			},
 		},
+		&mygo.MenuItem{Label: "打开设置…", Click: func(*mygo.MenuItem, *mygo.Window) { d.openSettingsFromMenu() }},
+		&mygo.MenuItem{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCheckUpdate() }},
 		mygo.Separator(),
-		{Label: "显示桌宠", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(func() { d.showPetLocked(true) }) }},
-		{Label: "右下贴边", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.dockPetBottomRightLocked) }},
-		{Label: "隐藏桌宠", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(func() { d.hidePetLocked(true) }) }},
+		&mygo.MenuItem{Label: "显示桌宠", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(func() { d.showPetLocked(true) }) }},
+		&mygo.MenuItem{Label: "右下贴边", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.dockPetBottomRightLocked) }},
+		&mygo.MenuItem{Label: "隐藏桌宠", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(func() { d.hidePetLocked(true) }) }},
 		mygo.Separator(),
-		{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
-	}
+		&mygo.MenuItem{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+	)
 	return items
+}
+
+func (d *Desktop) runTrayCheckUpdate() {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_ = manageUpdate(ctx, false)
+	st := updateState()
+	if st.Status == "available" {
+		d.openSettingsFromMenu()
+		return
+	}
+	msg := st.Message
+	if msg == "" {
+		msg = "已是最新版本"
+	}
+	_, _ = mygo.Dialog.Message(mygo.MessageOptions{
+		Type:    mygo.MessageInfo,
+		Title:   "软件更新",
+		Message: msg,
+		Buttons: []string{"好"},
+	})
 }
 
 func (d *Desktop) dockPetBottomRightLocked() {
@@ -251,6 +406,14 @@ func (d *Desktop) trayRefreshWorker(gate <-chan struct{}) {
 	}
 }
 
+func traySnapshotDigest(v traySnapshotView, openAtLogin bool) string {
+	digestBytes, _ := json.Marshal(struct {
+		View        traySnapshotView `json:"v"`
+		OpenAtLogin bool             `json:"l"`
+	}{View: v, OpenAtLogin: openAtLogin})
+	return string(digestBytes)
+}
+
 func (d *Desktop) applyTraySnapshot() {
 	if d.stopping.Load() || d.tray == nil {
 		return
@@ -265,8 +428,8 @@ func (d *Desktop) applyTraySnapshot() {
 	if json.Unmarshal(raw, &view) != nil {
 		return
 	}
-	digestBytes, _ := json.Marshal(view)
-	digest := string(digestBytes)
+	openAtLogin := mygo.App.OpenAtLogin()
+	digest := traySnapshotDigest(view, openAtLogin)
 	trayState.mu.Lock()
 	same := digest == trayState.lastDigest
 	if !same {
@@ -276,7 +439,7 @@ func (d *Desktop) applyTraySnapshot() {
 	if same {
 		return
 	}
-	menu := mygo.NewMenu(buildProductTrayItems(d, view, mygo.App.OpenAtLogin()))
+	menu := mygo.NewMenu(buildProductTrayItems(d, view, openAtLogin))
 	tip := formatTrayTooltip(view)
 	d.action(func() {
 		if d.tray == nil || d.stopping.Load() {
@@ -308,8 +471,9 @@ func shouldRefreshTrayAfterRPC(method string) bool {
 	case "start", "stop", "restart", "repair", "saveSettings",
 		"selectNode", "selectBestAutoNode", "selectStrategy",
 		"testNode", "testAllNodes", "updateSubscription",
-		"syncRemoteConfig", "registerTraffic":
+		"syncRemoteConfig", "registerTrafficIdentity":
 		return true
+	default:
+		return false
 	}
-	return false
 }

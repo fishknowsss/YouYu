@@ -616,7 +616,38 @@ func summarizeNodeUsage(m map[string]trafficNodeUsage) TrafficNodeUsageStats {
 	return TrafficNodeUsageStats{MostUsed: most, LongestUsed: longest}
 }
 
-// requestWithFallback tries direct HTTPS first, falling back to local proxy if available.
+func isTransientConnectionReset(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "eof") ||
+		strings.Contains(lower, "connection reset") ||
+		strings.Contains(lower, "broken pipe")
+}
+
+func formatBackgroundNetworkError(task string, err error) string {
+	if err == nil {
+		return ""
+	}
+	lower := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded"):
+		return task + "超时（网络波动，将在下次自动重试）"
+	case isTransientConnectionReset(err):
+		return task + "连接中断（网络波动，将在下次自动重试）"
+	case strings.Contains(lower, "no such host") || strings.Contains(lower, "dns"):
+		return task + "域名解析失败（将在网络恢复后重试）"
+	default:
+		return task + "：" + RedactDiagnosticText(err.Error())
+	}
+}
+
+// requestWithFallback tries direct HTTPS first (with one clean retry on transient EOF/reset),
+// falling back to YouYu's local proxy when running or the host environment proxy when stopped.
 func requestJSONWithFallback(ctx context.Context, method, rawURL string, bodyText string, headers map[string]string, proxyURL string, maxBytes int64) (int, []byte, error) {
 	doOnce := func(client *http.Client) (int, []byte, error) {
 		var r io.Reader
@@ -646,6 +677,13 @@ func requestJSONWithFallback(ctx context.Context, method, rawURL string, bodyTex
 	}
 
 	status, data, err := doOnce(newDirectHTTPClient(15 * time.Second))
+	if err != nil && isTransientConnectionReset(err) && ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+		case <-time.After(250 * time.Millisecond):
+			status, data, err = doOnce(newDirectHTTPClient(15 * time.Second))
+		}
+	}
 	if err == nil && status < 500 {
 		return status, data, nil
 	}
@@ -655,6 +693,11 @@ func requestJSONWithFallback(ctx context.Context, method, rawURL string, bodyTex
 			if pDoErr == nil {
 				return pStatus, pData, nil
 			}
+		}
+	} else if hasEnvProxy() {
+		eStatus, eData, eErr := doOnce(newSystemEnvHTTPClient(15 * time.Second))
+		if eErr == nil && eStatus < 500 {
+			return eStatus, eData, nil
 		}
 	}
 	return status, data, err

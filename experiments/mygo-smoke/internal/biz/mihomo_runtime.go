@@ -141,8 +141,33 @@ func newDirectHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
-			Proxy:           nil,
-			TLSClientConfig: buildTLSConfig(),
+			Proxy:             nil,
+			DisableKeepAlives: true,
+			TLSClientConfig:   buildTLSConfig(),
+			DialContext: (&net.Dialer{
+				Timeout:   8 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+		},
+	}
+}
+
+func hasEnvProxy() bool {
+	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
+		if strings.TrimSpace(os.Getenv(k)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func newSystemEnvHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			Proxy:             http.ProxyFromEnvironment,
+			DisableKeepAlives: true,
+			TLSClientConfig:   buildTLSConfig(),
 			DialContext: (&net.Dialer{
 				Timeout:   8 * time.Second,
 				KeepAlive: 30 * time.Second,
@@ -159,8 +184,9 @@ func newProxiedHTTPClient(proxyURL string, timeout time.Duration) (*http.Client,
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
-			Proxy:           http.ProxyURL(u),
-			TLSClientConfig: buildTLSConfig(),
+			Proxy:             http.ProxyURL(u),
+			DisableKeepAlives: true,
+			TLSClientConfig:   buildTLSConfig(),
 			DialContext: (&net.Dialer{
 				Timeout:   8 * time.Second,
 				KeepAlive: 30 * time.Second,

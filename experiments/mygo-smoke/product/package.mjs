@@ -112,8 +112,11 @@ try {
     '-X',
     'github.com/egoist/mygo.production=1'
   ];
-  const feed = process.env.YOUYU_MAC_UPDATE_FEED,
-    key = process.env.YOUYU_MAC_UPDATE_PUBLIC_KEY;
+  const channelFile = join(here, 'product/update-channel.json');
+  const defaultChannel = existsSync(channelFile) ? JSON.parse(readFileSync(channelFile, 'utf8')) : {};
+  const disableDefaultUpdater = process.env.YOUYU_MAC_DISABLE_DEFAULT_UPDATER === '1';
+  const feed = process.env.YOUYU_MAC_UPDATE_FEED || (disableDefaultUpdater ? '' : defaultChannel.feedUrl || '');
+  const key = process.env.YOUYU_MAC_UPDATE_PUBLIC_KEY || (disableDefaultUpdater ? '' : defaultChannel.publicKey || '');
   if (feed || key) {
     if (!feed || !key || !/^https:\/\/[^\s'"]+$/.test(feed) || !/^[A-Za-z0-9+/]{43}=$/.test(key))
       throw new Error('Mac 更新源需要 HTTPS 地址和 Ed25519 公钥');

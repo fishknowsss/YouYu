@@ -1,9 +1,12 @@
 package biz
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -247,5 +250,86 @@ func TestNormalizeISOMillisFixesNanosecondTimestamps(t *testing.T) {
 	}
 	if got := normalizeISOMillis("invalid", now); got != "2026-12-10T10:35:13.123Z" {
 		t.Fatalf("normalizeISOMillis(invalid) = %q", got)
+	}
+}
+
+func TestSilentBackgroundErrorsDoNotTripLastErrorAndRetryEOF(t *testing.T) {
+	// 1. Verify requestJSONWithFallback transparently retries a transient first-attempt EOF.
+	var attempts int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		if attempts == 1 {
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					_ = conn.Close()
+					return
+				}
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	status, body, err := requestJSONWithFallback(context.Background(), http.MethodGet, srv.URL+"/ping", "", nil, "", 1024)
+	if err != nil || status != 200 || !strings.Contains(string(body), `"ok":true`) {
+		t.Fatalf("expected transient EOF retry to succeed, got status=%d body=%q err=%v attempts=%d", status, string(body), err, attempts)
+	}
+	if attempts != 2 {
+		t.Fatalf("expected 2 attempts on first-attempt EOF, got %d", attempts)
+	}
+
+	// 2. Verify silent wakeRemoteConfig failures log concisely without setting Diagnostics.LastError.
+	closedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	closedURL := closedSrv.URL
+	closedSrv.Close()
+
+	dir := t.TempDir()
+	resDir := t.TempDir()
+	svc, err := NewService(Options{
+		ResourcesDir: resDir,
+		DataDir:      dir,
+		AppVersion:   "1.8.21",
+		Endpoint:     closedURL,
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	defer svc.Close()
+	svc.clearLastError()
+
+	if _, err := svc.traffic.ActivateIdentity(TrafficIdentity{
+		UserID:             "u1",
+		DeviceID:           "d1",
+		Name:               "测试",
+		VerificationStatus: "verified",
+	}, ActivationTotals{}, time.Now()); err != nil {
+		t.Fatalf("ActivateIdentity: %v", err)
+	}
+
+	if _, err := svc.Dispatch(context.Background(), "wakeRemoteConfig", []byte("[]")); err != nil {
+		t.Fatalf("wakeRemoteConfig returned error: %v", err)
+	}
+	snap, err := svc.ReadSnapshot(context.Background())
+	if err != nil {
+		t.Fatalf("ReadSnapshot: %v", err)
+	}
+	if snap.Diagnostics.LastError != "" {
+		t.Fatalf("silent wakeRemoteConfig must not set LastError, got %q", snap.Diagnostics.LastError)
+	}
+	if len(snap.Diagnostics.Logs) == 0 || !strings.Contains(snap.Diagnostics.Logs[len(snap.Diagnostics.Logs)-1], "后台远程配置同步") {
+		t.Fatalf("expected friendly Chinese background log entry, got %v", snap.Diagnostics.Logs)
+	}
+
+	// 3. Explicit user-initiated syncRemoteConfig failure MUST still set LastError.
+	if _, err := svc.Dispatch(context.Background(), "syncRemoteConfig", []byte("[]")); err == nil {
+		t.Fatal("expected explicit syncRemoteConfig to return error on unreachable endpoint")
+	}
+	snap2, err := svc.ReadSnapshot(context.Background())
+	if err != nil {
+		t.Fatalf("ReadSnapshot after syncRemoteConfig: %v", err)
+	}
+	if snap2.Diagnostics.LastError == "" {
+		t.Fatal("expected explicit user syncRemoteConfig failure to set LastError")
 	}
 }

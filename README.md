@@ -10,7 +10,7 @@ YouYu 是一款面向 Windows x64 的 Mihomo 桌面客户端，提供代理启�
 
 当前版本为 [`1.8.4`](https://github.com/fishknowsss/YouYu/releases/tag/v1.8.4)。[下载标准版](https://github.com/fishknowsss/YouYu/releases/download/v1.8.4/YouYu-1.8.4-x64.exe) · [下载无桌宠版](https://github.com/fishknowsss/YouYu/releases/download/v1.8.4/YouYu-1.8.4-x64-no.exe)。其他通道、更新文件和校验清单见 [最新稳定 Release](https://github.com/fishknowsss/YouYu/releases/latest)，版本演进见 [CHANGELOG](CHANGELOG.md)。
 
-Apple Silicon Mac 的 MyGo 本机版为 1.8.21，首次构建使用 `npm run dist:mac`，日常启动使用 `npm run mac`。详见 [Mac 版本与验收记录](docs/mygo-migration.md)。
+Apple Silicon Mac 纯原生 MyGo 版为 `1.8.21`（内置精简离线 Mihomo 内核，应用约 `41 MB` / DMG 约 `16 MB`，支持 Ed25519 签名更新），构建使用 `npm run dist:mac`，生成 DMG 与签名更新源使用 `npm run dist:mac:release`，日常启动使用 `npm run mac`。详见 [Mac 版本与验收记录](docs/mygo-migration.md)。
 
 ## 近期改进
 
@@ -175,9 +175,10 @@ NSIS 安装程序按计算机安装到受管理员权限保护的位置，并创
 
 | 类型 | 文件名 | 桌宠 | 公开包内置订阅 | 更新元数据 |
 | --- | --- | --- | --- | --- |
-| 标准版 | `YouYu-<version>-x64.exe` | 有 | 否 | `latest.yml` |
-| 内部通道版 | `YouYu-<version>-x64-in.exe` | 有 | 否 | `latest-in.yml` |
-| 无桌宠版 | `YouYu-<version>-x64-no.exe` | 无 | 否 | `latest-no.yml` |
+| 标准版（Windows x64） | `YouYu-<version>-x64.exe` | 有 | 否 | `latest.yml` |
+| 内部通道版（Windows x64） | `YouYu-<version>-x64-in.exe` | 有 | 否 | `latest-in.yml` |
+| 无桌宠版（Windows x64） | `YouYu-<version>-x64-no.exe` | 无 | 否 | `latest-no.yml` |
+| Apple Silicon 版（macOS arm64） | `YouYu-<mac-version>-arm64.dmg` | 有 | 否 | `latest-mac-arm64.json`（Ed25519 签名） |
 
 公开 Release 中的三个通道都必须通过空内置订阅校验。`-in` 表示独立更新通道，不表示公开安装包携带私有订阅。
 

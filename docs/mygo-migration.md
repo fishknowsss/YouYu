@@ -1,5 +1,15 @@
 # YouYu MyGo 迁移
 
+## 2026 年 12 月 12 日的稳定性闭环、交互升级与 Ed25519 签名发布链
+
+在视觉打磨、图标定稿（实体厚框满铺液态玻璃 `E3-A`）与窗口缩放零误差校准基础上，补齐日常高频体验与发布安全闭环：
+
+- **后台静默同步零误报**：分离 `TrafficReporter` 补偿上报与 `wakeRemoteConfig` 唤醒拉取的静默日志通路（`recordBackgroundLog`），未启动代理时偶发直连 `EOF`/超时不再污染 `s.lastError` 触发首页红色「操作失败」；HTTP 客户端禁用陈旧 keep-alive 复用、增加瞬断 `EOF` 自动重连与系统环境代理回退，并在启动/修复/同步成功后自动清除历史错误态。
+- **菜单栏状态项与登录项闭环**：状态栏菜单实时展示当前节点延迟与今日上传/下载流量，节点子菜单按实测延迟升序排列并标注 `· 最快`，新增「选最快节点」「立即测速」「打开设置…」「检查更新…」快捷入口；将 `openAtLogin` 纳入菜单摘要并联动主窗唤醒刷新，确保与系统设置登录项状态一致。
+- **节点页按延迟排序与最快高亮**：通过 `vite.config.ts` 无侵入接入 `MacNodeControls.tsx`，在节点页顶栏提供「默认 / 按延迟」分段排序（持久化偏好）及绿色「最快」节点胶囊标记，并在 `appearance_check.go` 增加自动化排序断言。
+- **Ed25519 签名更新闭环**：私钥仅存宿主机仓库外 `~/.config/youyu/mac-update-ed25519.pem`（`chmod 600`），仓库内仅固化公钥与更新源 `product/update-channel.json`；`package.mjs` 默认注入公钥与更新源，`release-mac.mjs` 自动签名并当场用公钥反验，新增 `product/verify-mac-release.mjs` 独立核验 DMG、更新包、SHA256、Ed25519 签名与 `codesign`。
+- **文档与官网同步**：同步更新 `README.md`、`CHANGELOG.md` 与项目主页下载入口（保留 Windows `1.8.4` 发布链与仓库卫生校验全绿）。
+
 ## 2026 年 12 月 10 日的产品化、原生交互与跨平台架构推进
 
 在 Phase 1–4 基础上完成分发工程化、交互完善与双端架构演进，并已同步替换 `/Applications/YouYu.app`：

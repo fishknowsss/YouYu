@@ -931,6 +931,7 @@ func (d *Desktop) showMain() {
 		return
 	}
 	d.presentMainLocked()
+	d.scheduleTrayRefresh()
 }
 func (d *Desktop) setState(state string) {
 	d.state = state

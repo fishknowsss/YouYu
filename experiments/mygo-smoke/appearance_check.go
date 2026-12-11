@@ -74,6 +74,27 @@ return true;`, dark))
 				if err := settleMacPresentation(d); err != nil {
 					return err
 				}
+				if pair[0] == "节点" {
+					if _, err := nativeEval(d.main, `
+const sortBtns=Array.from(document.querySelectorAll('.mac-node-sort > button'));
+if(sortBtns.length!==2 || sortBtns[0].textContent.trim()!=='默认' || sortBtns[1].textContent.trim()!=='按延迟') throw new Error('Missing node sort toggle');
+const fastest=document.querySelector('.mac-node-fastest-mark');
+if(!fastest || fastest.textContent.trim()!=='最快') throw new Error('Missing fastest node highlight');
+const fastestRow=fastest.closest('.node')?.querySelector('.node-name')?.textContent || '';
+if(fastestRow.includes('自动选择')) throw new Error('Strategy group 自动选择 should not be marked fastest');
+sortBtns[1].click();
+await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+const realRows=Array.from(document.querySelectorAll('.node')).filter(el=>!(el.querySelector('.node-name')?.textContent||'').includes('自动选择'));
+const delays=realRows.map(el=>parseInt(el.querySelector('.delay')?.textContent||'',10)).filter(n=>Number.isFinite(n));
+for(let i=1;i<delays.length;i++){
+  if(delays[i]<delays[i-1]) throw new Error('Nodes not sorted ascending by delay: '+delays.join(','));
+}
+sortBtns[0].click();
+await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+return true;`); err != nil {
+						return fmt.Errorf("nodes page lint: %w", err)
+					}
+				}
 				if pair[0] == "测试" {
 					if _, err := nativeEval(d.main, `
 const body=document.querySelector('.route-test-body');

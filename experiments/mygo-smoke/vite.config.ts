@@ -31,14 +31,39 @@ export default defineConfig({
             )
             .replace("'先启动代理'", "'开启代理后可测各站点连通状态'");
         }
+        if (id === resolve(root, 'src/renderer/pages/NodeSelect.tsx')) {
+          return (
+            "import { MacNodeSortToggle, sortMacNodes, useMacNodeSort } from '/experiments/mygo-smoke/product/MacNodeControls.tsx';\n" +
+            code
+              .replace(
+                '  const emptyText = snapshot.subscriptionUrl',
+                '  const [nodeSort, setNodeSort] = useMacNodeSort();\n  const emptyText = snapshot.subscriptionUrl'
+              )
+              .replace(
+                '        actions={\n          <>',
+                '        actions={\n          <>\n            <MacNodeSortToggle sort={nodeSort} onChange={setNodeSort} />'
+              )
+              .replace('nodes={snapshot.nodes}', 'nodes={sortMacNodes(snapshot.nodes, nodeSort)}')
+          );
+        }
         if (id === resolve(root, 'src/renderer/components/NodeList.tsx')) {
           return (
             "import { MacNodeBandwidth } from '/experiments/mygo-smoke/product/MacNodeBandwidth.tsx';\n" +
-            code.replace(
-              /<button\s+className="node-test"[\s\S]*?<\/button>/,
-              (matched) =>
-                `<div className="mac-node-actions">\n              ${matched}\n              <MacNodeBandwidth nodeName={node.name} disabled={testingBusy || switching} />\n            </div>`
-            )
+            "import { findFastestNodeName } from '/experiments/mygo-smoke/product/MacNodeControls.tsx';\n" +
+            code
+              .replace(
+                '  return (\n    <div className="node-list">',
+                '  const fastestNodeName = findFastestNodeName(nodes);\n  return (\n    <div className="node-list">'
+              )
+              .replace(
+                '{node.active && <span className="node-current-mark">当前</span>}',
+                '{node.active && <span className="node-current-mark">当前</span>}\n                {node.name === fastestNodeName && <span className="mac-node-fastest-mark">最快</span>}'
+              )
+              .replace(
+                /<button\s+className="node-test"[\s\S]*?<\/button>/,
+                (matched) =>
+                  `<div className="mac-node-actions">\n              ${matched}\n              <MacNodeBandwidth nodeName={node.name} disabled={testingBusy || switching} />\n            </div>`
+              )
           );
         }
         if (id === resolve(root, 'src/renderer/components/AppShell.tsx')) {
