@@ -216,7 +216,8 @@ export function createDevYouYuApi(
     },
     diagnostics: {
       logs: [],
-      logCount: 0
+      logCount: 0,
+      errorCount: 0
     }
   };
   if (options.preset === 'readme') snapshot = createReadmePreviewSnapshot(snapshot);
@@ -746,7 +747,8 @@ function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
         '13:26:11 node health refreshed: 日本 01, 96 ms',
         '13:26:12 proxy mode: rule'
       ],
-      logCount: 3
+      logCount: 3,
+      errorCount: 0
     }
   };
 }

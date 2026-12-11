@@ -52,7 +52,8 @@
 .settings-select-trigger {
   height: var(--settings-control-height);
   padding: 0 42px 0 14px;
-  font-size: 18px;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
   font-weight: var(--font-weight-bold);
 }
 
@@ -90,7 +91,6 @@
 
 .settings-select.is-open .settings-select-trigger {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgb(143 88 215 / 14%);
 }
 
 .settings-select-value {
@@ -161,7 +161,8 @@
 .settings-save-button {
   width: 100%;
   height: var(--settings-control-height);
-  font-size: 18px;
+  font-size: var(--font-size-action);
+  line-height: var(--line-height-action);
 }
 
 .settings-diagnostics-bar {
@@ -187,26 +188,14 @@
   padding: 0 14px;
 }
 
-.settings-diagnostics-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  white-space: nowrap;
-}
-
-.settings-diagnostics-label {
-  flex: none;
-  color: var(--muted);
-  font-size: 14px;
+.settings-diagnostics-title {
+  color: var(--ink-soft);
+  font-size: var(--font-size-body-small);
   font-weight: var(--font-weight-bold);
 }
 
-.settings-diagnostics-count {
-  flex: none;
-  color: var(--accent-strong);
-  font-size: 16px;
-  font-weight: var(--font-weight-bold);
-  font-variant-numeric: tabular-nums;
+.settings-diagnostics-summary .diagnostic-error-count {
+  grid-column: 2;
 }
 
 .settings-action-status {
@@ -228,7 +217,8 @@
 .settings-footer-action {
   width: 100%;
   height: var(--settings-control-height);
-  font-size: 18px;
+  font-size: var(--font-size-action);
+  line-height: var(--line-height-action);
   font-weight: 700;
 }
 

@@ -214,6 +214,7 @@ export type AppDiagnostics = {
   lastError?: string;
   logs: string[];
   logCount?: number;
+  errorCount?: number;
   logCapacity?: number;
   droppedLogCount?: number;
   issueKind?: DiagnosticIssueKind;
@@ -293,6 +294,7 @@ export type AppSnapshot = {
   status: AppStatus;
   currentNode: string;
   nodes: ProxyNode[];
+  nodeListUnavailable?: boolean;
   nodeHealth: CurrentNodeHealth;
   strategies: StrategyGroup[];
   mode: MihomoMode;
@@ -313,10 +315,13 @@ export type AppSnapshot = {
   };
   subscriptionUrl: string;
   remoteSubscriptionUrl?: string;
+  bundledSubscription?: boolean;
   subscriptionRevision?: number;
   update: AppUpdateSnapshot;
   diagnostics: AppDiagnostics;
 };
+
+export type AppSnapshotPatch = Partial<Pick<AppSnapshot, 'traffic' | 'runtime' | 'update'>>;
 
 export type DesktopNoticeSnapshot = {
   userNotice?: UserNotice;
@@ -329,6 +334,7 @@ export function toDesktopNoticeSnapshot(snapshot: Pick<AppSnapshot, 'userNotice'
 export type YouYuApi = {
   getSnapshot: () => Promise<AppSnapshot>;
   onSnapshotUpdated: (listener: (snapshot: AppSnapshot) => void) => () => void;
+  onSnapshotPatch?: (listener: (patch: AppSnapshotPatch) => void) => () => void;
   onPetStateUpdated: (listener: (state: DesktopPetState) => void) => () => void;
   wavePet: () => Promise<void>;
   startPetDrag: () => Promise<void>;
@@ -380,6 +386,7 @@ export type RendererWindowApi = YouYuApi | DesktopNoticeApi | DesktopPetApi;
 export const ipcChannels = {
   getSnapshot: 'youyu:get-snapshot',
   snapshotUpdated: 'youyu:snapshot-updated',
+  snapshotPatch: 'youyu:snapshot-patch',
   getDesktopNoticeSnapshot: 'youyu:get-desktop-notice-snapshot',
   desktopNoticeUpdated: 'youyu:desktop-notice-updated',
   acknowledgeDesktopNotice: 'youyu:acknowledge-desktop-notice',

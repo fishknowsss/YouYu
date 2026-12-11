@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { ProxyNode } from '../../shared/ipc';
 
 type NodeListProps = {
@@ -25,38 +26,65 @@ export function NodeList({
 
   return (
     <div className="node-list">
-      {nodes.map((node) => {
-        const switching = switchingNode === node.name;
-        const className = ['node', node.active ? 'active' : '', switching ? 'switching' : ''].filter(Boolean).join(' ');
-
-        return (
-          <div key={node.name} className={className}>
-            <button
-              className="node-main"
-              disabled={selectionBusy || Boolean(switchingNode)}
-              aria-pressed={node.active}
-              onClick={() => onSelect(node.name)}
-            >
-              <span className="node-name">
-                {node.name}
-                {node.active && <span className="node-current-mark">当前</span>}
-              </span>
-              <span className={getDelayClass(node)}>{formatDelay(node, switching)}</span>
-            </button>
-            <button
-              className="node-test"
-              disabled={testingBusy || switching}
-              aria-label={`${node.name} 测速`}
-              onClick={() => onTestNode(node.name)}
-            >
-              测速
-            </button>
-          </div>
-        );
-      })}
+      {nodes.map((node) => (
+        <NodeRow
+          key={node.name}
+          name={node.name}
+          active={node.active}
+          delay={node.delay}
+          testState={node.testState}
+          switching={switchingNode === node.name}
+          selectionDisabled={selectionBusy || Boolean(switchingNode)}
+          testingBusy={testingBusy}
+          onSelect={onSelect}
+          onTestNode={onTestNode}
+        />
+      ))}
     </div>
   );
 }
+
+type NodeRowProps = ProxyNode & {
+  switching: boolean;
+  selectionDisabled: boolean;
+  testingBusy: boolean;
+  onSelect: NodeListProps['onSelect'];
+  onTestNode: NodeListProps['onTestNode'];
+};
+
+const NodeRow = memo(function NodeRow({
+  name,
+  active,
+  delay,
+  testState,
+  switching,
+  selectionDisabled,
+  testingBusy,
+  onSelect,
+  onTestNode
+}: NodeRowProps) {
+  const node = { name, active, delay, testState };
+  const className = ['node', active ? 'active' : '', switching ? 'switching' : ''].filter(Boolean).join(' ');
+  return (
+    <div className={className}>
+      <button className="node-main" disabled={selectionDisabled} aria-pressed={active} onClick={() => onSelect(name)}>
+        <span className="node-name">
+          {name}
+          {active && <span className="node-current-mark">当前</span>}
+        </span>
+        <span className={getDelayClass(node)}>{formatDelay(node, switching)}</span>
+      </button>
+      <button
+        className="node-test"
+        disabled={testingBusy || switching}
+        aria-label={name + ' 测速'}
+        onClick={() => onTestNode(name)}
+      >
+        测速
+      </button>
+    </div>
+  );
+});
 
 function formatDelay(node: ProxyNode, switching: boolean): string {
   if (switching) return '切换中';

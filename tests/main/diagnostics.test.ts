@@ -15,6 +15,25 @@ import {
 } from '../../src/main/diagnostics';
 
 describe('diagnostic log buffer', () => {
+  it('counts real errors for the current run even when normal logs replace their buffer entries', () => {
+    const logs = new DiagnosticLogBuffer({ capacity: 3 });
+    logs.append('rule update succeeded, error=0');
+    logs.append('[mihomo] level=warning msg="temporary connect failure"');
+    logs.append('[mihomo] level=info msg="sample level=error message"');
+    expect(logs.errorCount).toBe(0);
+
+    logs.append('application operation failed', undefined, true);
+    logs.append('application operation failed', undefined, true);
+    logs.append('[mihomo] time="2026-11-30T10:00:00Z" level=error msg="bind failed"');
+    logs.append('[mihomo] level=error msg="recovered from a prior session"', undefined, false);
+    expect(logs.errorCount).toBe(2);
+
+    for (const line of ['running normally', 'traffic saved', 'network restored']) logs.append(line);
+    expect(logs.size).toBe(3);
+    expect(logs.getExportLogs().join(' ')).not.toContain('bind failed');
+    expect(logs.errorCount).toBe(2);
+  });
+
   it('keeps only the newest logical entries and reports how many were dropped', () => {
     const logs = new DiagnosticLogBuffer({ capacity: 3 });
 

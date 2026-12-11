@@ -17,11 +17,11 @@ type SnapshotMihomoApi = Pick<MihomoApiClient, 'listNodes' | 'listStrategies' | 
 
 type AppSnapshotDynamicState = {
   nodeSelectionNotice: AppSnapshot['nodeSelectionNotice'];
-  subscriptionRevision: number;
   update: AppUpdateSnapshot;
   lastError?: string;
   logs: string[];
   logCount: number;
+  errorCount: number;
   logCapacity: number;
   droppedLogCount: number;
 };
@@ -30,7 +30,8 @@ type AppSnapshotReaderDependencies = {
   readSettings: () => Promise<AppSettings>;
   getRuntimeStatus: () => AppStatus;
   getControllerPort: () => number;
-  createMihomoApi: (options: { secret: string; controllerPort: number }) => SnapshotMihomoApi;
+  getSubscriptionRevision: () => number;
+  createMihomoApi: (options: { secret: string; controllerPort: number; shareProxyRead: true }) => SnapshotMihomoApi;
   readTrafficSnapshot: () => Promise<{
     identity?: AppSnapshot['trafficIdentity'];
     stats: PersistentTrafficStats;
@@ -56,17 +57,25 @@ export function createDefaultStrategies(active: string): StrategyGroup[] {
 }
 
 export function createAppSnapshotReader(dependencies: AppSnapshotReaderDependencies) {
+  let previousNodes: { key: string; nodes: AppSnapshot['nodes'] } | undefined;
+  let nodeListUnavailable = false;
+
   return {
+    needsNodeListRetry: () => nodeListUnavailable,
     async read(): Promise<AppSnapshot> {
+      const subscriptionRevision = dependencies.getSubscriptionRevision();
+      const controllerPort = dependencies.getControllerPort();
       const settings = await dependencies.readSettings();
       const mihomoApi = dependencies.createMihomoApi({
         secret: settings.controllerSecret,
-        controllerPort: dependencies.getControllerPort()
+        controllerPort,
+        shareProxyRead: true
       });
       const running = dependencies.getRuntimeStatus() === 'running';
-      const [nodes, strategies, runtime, currentNode] = running
+      const nodeKey = JSON.stringify([controllerPort, settings.subscriptionUrl, subscriptionRevision]);
+      const [loadedNodes, loadedStrategies, loadedRuntime, loadedCurrentNode] = running
         ? await Promise.all([
-            mihomoApi.listNodes().catch(() => []),
+            mihomoApi.listNodes().catch(() => undefined),
             mihomoApi.listStrategies().catch(() => createDefaultStrategies(settings.strategy)),
             mihomoApi.getRuntimeStats().catch(() => ({ activeConnections: 0, uploadTotal: 0, downloadTotal: 0 })),
             mihomoApi.getCurrentNode().catch(() => strategyTargets.auto)
@@ -77,20 +86,46 @@ export function createAppSnapshotReader(dependencies: AppSnapshotReaderDependenc
             { activeConnections: 0, uploadTotal: 0, downloadTotal: 0 },
             strategyTargets[settings.strategy === 'manual' ? 'auto' : settings.strategy]
           ];
-      const activeStrategy = strategies.find((strategy) => strategy.active)?.key ?? settings.strategy;
       const [trafficSnapshot, userNotice, remoteConfigSnapshot] = await Promise.all([
         dependencies.readTrafficSnapshot(),
         dependencies.readUserNotice(),
         dependencies.readRemoteConfigSnapshot()
       ]);
-      const nodeHealth = await dependencies.readNodeHealth(currentNode, running, settings);
+      const nodeHealth = await dependencies.readNodeHealth(loadedCurrentNode, running, settings);
       const state = dependencies.readDynamicState();
+      const currentSubscriptionRevision = dependencies.getSubscriptionRevision();
+      const status = dependencies.getRuntimeStatus();
+      const sameRuntime =
+        status === 'running' &&
+        running &&
+        controllerPort === dependencies.getControllerPort() &&
+        subscriptionRevision === currentSubscriptionRevision;
+      if (sameRuntime && loadedNodes) previousNodes = { key: nodeKey, nodes: loadedNodes };
+      if (status !== 'running') previousNodes = undefined;
+      nodeListUnavailable = status === 'running' && (!sameRuntime || !loadedNodes);
+      const nodes = sameRuntime ? (loadedNodes ?? (previousNodes?.key === nodeKey ? previousNodes.nodes : [])) : [];
+      const strategies = sameRuntime ? loadedStrategies : createDefaultStrategies(settings.strategy);
+      const runtime = sameRuntime ? loadedRuntime : { activeConnections: 0, uploadTotal: 0, downloadTotal: 0 };
+      const activeStrategy = strategies.find((strategy) => strategy.active)?.key ?? settings.strategy;
 
       return {
-        status: dependencies.getRuntimeStatus(),
-        currentNode,
+        status,
+        currentNode:
+          running && !sameRuntime
+            ? ''
+            : nodeListUnavailable
+              ? (nodes.find((node) => node.active)?.name ?? loadedCurrentNode)
+              : loadedCurrentNode,
         nodes,
-        nodeHealth,
+        nodeListUnavailable,
+        nodeHealth:
+          sameRuntime || !running
+            ? nodeHealth
+            : {
+                nodeName: '',
+                delayStatus: 'untested',
+                availability: { status: 'untested', totalCount: nodeHealth.availability.totalCount }
+              },
         strategies,
         mode: settings.mode,
         strategy: activeStrategy,
@@ -114,13 +149,15 @@ export function createAppSnapshotReader(dependencies: AppSnapshotReaderDependenc
         userNotice,
         nodeSelectionNotice: state.nodeSelectionNotice,
         subscriptionUrl: settings.subscriptionUrl,
+        bundledSubscription: settings.bundledSubscription,
         remoteSubscriptionUrl: settings.remoteSubscriptionUrl,
-        subscriptionRevision: state.subscriptionRevision,
+        subscriptionRevision: currentSubscriptionRevision,
         update: state.update,
         diagnostics: {
           lastError: state.lastError,
           logs: state.logs,
           logCount: state.logCount,
+          errorCount: state.errorCount,
           logCapacity: state.logCapacity,
           droppedLogCount: state.droppedLogCount,
           issueKind: dependencies.classifyDiagnosticIssue(state.lastError)

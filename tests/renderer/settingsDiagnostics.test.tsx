@@ -15,12 +15,13 @@ describe('settings diagnostic export', () => {
       registeredAt: '2026-08-11T00:00:00.000Z'
     };
     snapshot.configSource = 'global';
+    snapshot.remoteSubscriptionUrl = snapshot.subscriptionUrl;
     snapshot.remoteConfigReady = true;
     snapshot.canEditManagedConfig = false;
 
     const html = renderSettings('', snapshot);
 
-    expect(html).toContain('订阅 · 跟随全局 · 只读');
+    expect(html).toContain('订阅（跟随全局，只读）');
     expect(html).toContain('规则来源 · 只读');
     expect(html).toMatch(/<input[^>]*disabled=""[^>]*placeholder="https:\/\/\.\.\."/);
   });
@@ -35,9 +36,17 @@ describe('settings diagnostic export', () => {
     };
     snapshot.remoteConfigReady = false;
 
-    expect(renderSettings('', snapshot)).toContain('订阅 · 先同步');
+    expect(renderSettings('', snapshot)).toContain('订阅（先同步）');
   });
-  it('places the exportable log count to the left of a concise export button', () => {
+  it('shows an immutable bundled source even without a cloud identity', () => {
+    const snapshot = createSnapshot(0);
+    snapshot.bundledSubscription = true;
+    const html = renderSettings('', snapshot);
+    expect(html).toContain('订阅（内置，只读）');
+    expect(html).toMatch(/<input[^>]*disabled=""[^>]*placeholder="https:\/\/\.\.\."/);
+  });
+
+  it('places the diagnostic label to the left of a concise export button', () => {
     const html = renderToStaticMarkup(
       <Settings
         snapshot={createSnapshot(37)}
@@ -55,8 +64,8 @@ describe('settings diagnostic export', () => {
 
     expect(html).toContain('class="settings-diagnostics-bar"');
     expect(html).toContain('class="settings-diagnostics-summary" role="status" aria-live="polite" aria-atomic="true"');
-    expect(html).toContain('诊断日志');
-    expect(html).toContain('37 条');
+    expect(html).toContain('错误 0 条');
+    expect(html).not.toContain('37 条');
     expect(html).toContain(
       'class="secondary-button settings-footer-action settings-diagnostics-export settings-action-export"'
     );
@@ -81,7 +90,7 @@ describe('settings diagnostic export', () => {
     expect(barRule).toContain('grid-template-columns: minmax(0, 1fr) var(--settings-action-width)');
     expect(barRule).toContain('column-gap: 16px');
     expect(exportRule).toContain('grid-column: 2');
-    expect(footerActionRule).toContain('font-size: 18px');
+    expect(footerActionRule).toContain('font-size: var(--font-size-action)');
     expect(footerActionRule).toContain('font-weight: 700');
     expect(barRule).toContain('height: var(--settings-footer-row-height)');
     expect(updateRule).toContain('min-height: var(--settings-footer-row-height)');
@@ -111,21 +120,24 @@ describe('settings diagnostic export', () => {
     );
   });
 
-  it.each([0, 200])('keeps an exact exportable count at the supported boundary: %s', (logCount) => {
+  it.each([0, 200])('omits the session log count: %s', (logCount) => {
     const snapshot = createSnapshot(logCount);
     snapshot.diagnostics.issueKind = undefined;
+    snapshot.diagnostics.errorCount = 2;
 
-    expect(renderSettings('', snapshot)).toContain(`${logCount} 条`);
+    const html = renderSettings('', snapshot);
+    expect(html).toContain('错误 2 条');
+    expect(html).not.toContain(`${logCount} 条`);
   });
 
-  it('caps a long diagnostic status without moving the log count or export action', async () => {
+  it('caps a long diagnostic status without moving the diagnostic label or export action', async () => {
     const longMessage = `无法连接后台：${'网络路径仍不可用'.repeat(12)}`;
     const html = renderSettings(longMessage, createSnapshot(200));
     const styles = await readRendererStyles();
     const statusRule = getRule(styles, '.settings-action-status');
 
     expect(html).toContain(longMessage);
-    expect(html).toContain('200 条');
+    expect(html).not.toContain('200 条');
     expect(html).toContain('>导出</button>');
     expect(statusRule).toContain('-webkit-line-clamp: 2');
     expect(statusRule).toContain('overflow: hidden');
@@ -167,7 +179,7 @@ describe('settings diagnostic export', () => {
     snapshot.remoteSubscriptionUrl = configSource === 'local' ? undefined : snapshot.subscriptionUrl;
     const html = renderSettings('', snapshot);
 
-    expect(html).toContain(`订阅 · ${label}`);
+    expect(html).toContain(`订阅（${label}）`);
     expect(html).toContain(`value="${snapshot.subscriptionUrl}"`);
     expect(html).not.toMatch(new RegExp(`value="${snapshot.subscriptionUrl}"[^>]*disabled`));
   });

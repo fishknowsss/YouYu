@@ -70,9 +70,9 @@ function createReader(overrides: Record<string, unknown> = {}) {
       }
     })),
     readNodeHealth: vi.fn(async () => nodeHealth),
+    getSubscriptionRevision: vi.fn(() => 12),
     readDynamicState: vi.fn(() => ({
       nodeSelectionNotice: { id: 9, message: '已选择日本节点' },
-      subscriptionRevision: 12,
       update: {
         currentVersion: '1.7.13',
         buildChannel: 'standard' as const,
@@ -82,6 +82,7 @@ function createReader(overrides: Record<string, unknown> = {}) {
       lastError: 'sample error',
       logs: ['first', 'second'],
       logCount: 2,
+      errorCount: 1,
       logCapacity: 400,
       droppedLogCount: 1
     })),
@@ -131,6 +132,7 @@ describe('createAppSnapshotReader', () => {
         lastError: 'sample error',
         logs: ['first', 'second'],
         logCount: 2,
+        errorCount: 1,
         logCapacity: 400,
         droppedLogCount: 1,
         issueKind: 'network'
@@ -138,9 +140,34 @@ describe('createAppSnapshotReader', () => {
     } satisfies Partial<AppSnapshot>);
     expect(dependencies.createMihomoApi).toHaveBeenCalledWith({
       secret: 'controller-secret-1234',
-      controllerPort: 19090
+      controllerPort: 19090,
+      shareProxyRead: true
     });
     expect(dependencies.readNodeHealth).toHaveBeenCalledWith('日本 01', true, settings);
+    expect(dependencies.readDynamicState).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the latest valid list on a transient read failure and drops it across runtime changes', async () => {
+    const status = vi.fn<() => AppSnapshot['status']>().mockReturnValue('running');
+    const { reader, api, dependencies } = createReader({ getRuntimeStatus: status });
+    const good = await reader.read();
+    expect(good.nodes.length).toBeGreaterThan(0);
+    api.listNodes.mockRejectedValueOnce(new Error('controller briefly unavailable'));
+    await expect(reader.read()).resolves.toMatchObject({ nodes: good.nodes, nodeListUnavailable: true });
+    expect(reader.needsNodeListRetry()).toBe(true);
+    await expect(reader.read()).resolves.toMatchObject({ nodes: good.nodes, nodeListUnavailable: false });
+    expect(reader.needsNodeListRetry()).toBe(false);
+
+    api.listNodes.mockImplementationOnce(async () => {
+      status.mockReturnValue('stopped');
+      return [{ name: 'old-runtime', active: true }];
+    });
+    await expect(reader.read()).resolves.toMatchObject({
+      status: 'stopped',
+      nodes: [],
+      runtime: { activeConnections: 0, uploadTotal: 0, downloadTotal: 0 }
+    });
+    expect(dependencies.readSettings).toHaveBeenCalledTimes(4);
   });
 
   it('preserves stopped and per-source failure fallbacks without changing snapshot fields', async () => {
@@ -178,6 +205,7 @@ describe('createAppSnapshotReader', () => {
       status: 'running',
       currentNode: '自动选择',
       nodes: [],
+      nodeListUnavailable: true,
       strategies: fallbackStrategies,
       runtime: { activeConnections: 0, uploadTotal: 0, downloadTotal: 0 }
     });

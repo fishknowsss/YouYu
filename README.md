@@ -8,12 +8,15 @@
 
 YouYu 是一款面向 Windows x64 的 Mihomo 桌面客户端，提供代理启停、节点选择与健康检查、连通性测试、流量统计、系统网络修复、自动更新、桌宠交互和轻量云端管理。
 
-当前版本为 [`1.8.4`](https://github.com/fishknowsss/YouYu/releases/tag/v1.8.4)。[下载标准版](https://github.com/fishknowsss/YouYu/releases/download/v1.8.4/YouYu-1.8.4-x64.exe) · [下载无桌宠版](https://github.com/fishknowsss/YouYu/releases/download/v1.8.4/YouYu-1.8.4-x64-no.exe)。其他通道、更新文件和校验清单见 [最新稳定 Release](https://github.com/fishknowsss/YouYu/releases/latest)，版本演进见 [CHANGELOG](CHANGELOG.md)。
+当前版本为 [`1.8.7`](https://github.com/fishknowsss/YouYu/releases/tag/v1.8.7)。[下载标准版](https://github.com/fishknowsss/YouYu/releases/download/v1.8.7/YouYu-1.8.7-x64.exe) · [下载无桌宠版](https://github.com/fishknowsss/YouYu/releases/download/v1.8.7/YouYu-1.8.7-x64-no.exe)。其他通道、更新文件和校验清单见 [最新稳定 Release](https://github.com/fishknowsss/YouYu/releases/latest)，版本演进见 [CHANGELOG](CHANGELOG.md)。
 
 Apple Silicon Mac 纯原生 MyGo 版为 `1.8.21`（内置精简离线 Mihomo 内核，应用约 `41 MB` / DMG 约 `16 MB`，支持 Ed25519 签名更新），构建使用 `npm run dist:mac`，生成 DMG 与签名更新源使用 `npm run dist:mac:release`，日常启动使用 `npm run mac`。详见 [Mac 版本与验收记录](docs/mygo-migration.md)。
 
 ## 近期改进
 
+- 1.8.7 恢复诊断错误计数，统一部分常用控件样式，补齐局域网规则并减少规则集下载。
+- 1.8.6 修复更换订阅后仍显示旧节点的问题。节点支持按名称筛选，调整刷新间隔时代理继续运行。
+- 1.8.5 修复 Windows 管理员提升助手的 PowerShell 解析与子进程退出码问题，订阅启动失败时能返回真实错误。
 - 1.8.4 修复启动时窗口大小与页面缩放不一致造成的偏移和裁切，并补充真实 Electron 启动回归检查。
 - 小白模式连接按钮使用启动、连接、关闭、停止和失败五态图形反馈，并支持系统减少动态效果设置。
 - 网络修复、异常恢复和端口变化后保持系统代理与实际运行状态一致；崩溃前未结算流量可从本地日志恢复。
@@ -135,6 +138,7 @@ Apple Silicon Mac 纯原生 MyGo 版为 `1.8.21`（内置精简离线 Mihomo 内
 
 - 规则来源支持智能规则、兼容机场、本地规则和全局代理。
 - 后台订阅刷新支持关闭、6 小时、12 小时和 24 小时。
+- 两种规则模式都优先直连本地名称和私有网络。分流次序和服务分类参考 [Perfect-Rules](https://github.com/n0de-sudo/Perfect-Rules)。智能规则将常用 AI、开发平台、国际媒体及 Steam 下载送入各自的策略组，延续已有的默认代理出口。
 - 支持 TUN；启用后使用严格路由。
 - 显示系统代理、DNS 增强和流量识别状态。
 - 专业模式设置页“修复”会先关闭并回读确认 WinINet 代理，再停止 Mihomo，随后清理代理字符串、WinHTTP 代理、DNS 缓存和 Mihomo `cache.db`，并修复 Microsoft Store 回环豁免。
@@ -143,7 +147,7 @@ Apple Silicon Mac 纯原生 MyGo 版为 `1.8.21`（内置精简离线 Mihomo 内
 - 修复不会重置 Winsock、TCP/IP 或 DHCP，避免破坏 VPN、虚拟网卡与静态 IP 配置，也避免要求重启 Windows。
 - 覆盖安装强制关闭应用前会先清理 YouYu 设置的系统代理，避免 Mihomo 已退出而系统仍指向本地代理端口。
 - 修复针对代理残留、DNS 缓存和商店回环等常见问题，不替代网卡驱动、路由器或运营商故障排查。
-- 设置页显示当前会话可导出的诊断日志条数，并可导出最多 200 条经过脱敏的 UTF-8 文本；报告不包含完整订阅、凭据等敏感设置。
+- 首页和设置页累计显示本次运行中的错误条数。诊断日志可导出为 UTF-8 文本，最多保留 200 条经过脱敏的记录。
 - 诊断日志保存对话框默认打开用户“下载”文件夹，可自行更改文件名或保存位置。
 - 设置页诊断行会按最近错误显示红色的常见问题类型与建议操作。系统代理、DNS、内核、网络连接或订阅问题会先执行对应的低风险预处理，再继续完整安全修复链；分类不会触发 Winsock、TCP/IP、DHCP 等高风险操作。
 

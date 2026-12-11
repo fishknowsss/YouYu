@@ -50,7 +50,7 @@ export type MihomoApiClient = {
   closeConnection: (id: string) => Promise<void>;
   closeConnections: () => Promise<void>;
   flushDnsCache: () => Promise<void>;
-  updateProvider: (options?: { signal?: AbortSignal }) => Promise<void>;
+  updateProvider: (options?: { signal?: AbortSignal; allowNoProviders?: boolean }) => Promise<void>;
 };
 
 export type NodeDelayProbeReason =
@@ -129,11 +129,20 @@ type MihomoProvidersResponse = {
   providers?: Record<string, unknown>;
 };
 
+export function resetMihomoNodeCaches(): void {
+  nodeDelayCache.clear();
+  nodeProbeSuccessCache.clear();
+  nodeTestStateCache.clear();
+  nodeTestOwners.clear();
+  nodeProviderCache.clear();
+}
+
 export function createMihomoApiClient(options: {
   secret: string;
   controllerPort?: number;
   fetcher?: Fetcher;
   requestTimeoutMs?: number;
+  shareProxyRead?: boolean;
 }): MihomoApiClient {
   const fetcher = options.fetcher ?? fetch;
   const controllerUrl = `http://127.0.0.1:${options.controllerPort ?? 9090}`;
@@ -159,7 +168,14 @@ export function createMihomoApiClient(options: {
     return response;
   }
 
-  async function readProxies(): Promise<MihomoProxiesResponse> {
+  let snapshotProxies: Promise<MihomoProxiesResponse> | undefined;
+
+  function readProxies(): Promise<MihomoProxiesResponse> {
+    if (!options.shareProxyRead) return fetchProxies();
+    return (snapshotProxies ??= fetchProxies());
+  }
+
+  async function fetchProxies(): Promise<MihomoProxiesResponse> {
     const response = await request('/proxies', {
       headers: headers()
     });
@@ -324,27 +340,6 @@ export function createMihomoApiClient(options: {
     };
 
     names.forEach(visit);
-    return nodes;
-  }
-
-  function collectAllSelectableNodes(proxies: Record<string, MihomoProxyItem>, preferredNames: string[]): string[] {
-    const nodes: string[] = [];
-    const seen = new Set<string>();
-    const add = (name: string) => {
-      if (seen.has(name) || builtInProxyNames.has(name) || strategyTargetSet.has(name)) return;
-      if (isBlockedSelectableNodeName(name)) return;
-      const item = proxies[name];
-      if (item?.all?.length) return;
-      seen.add(name);
-      nodes.push(name);
-    };
-
-    collectSelectableNodes(proxies, preferredNames).forEach(add);
-    for (const item of Object.values(proxies)) {
-      if (item.all?.length) {
-        collectSelectableNodes(proxies, item.all).forEach(add);
-      }
-    }
     return nodes;
   }
 
@@ -817,12 +812,7 @@ export function createMihomoApiClient(options: {
       const providerItems = new Map(providerNodes.map((node) => [node.name, node.item]));
       nodeProviderCache.clear();
       providerNodes.forEach((node) => nodeProviderCache.set(node.name, node.provider));
-      const nodeNames = collectAllSelectableNodes(proxies, all);
-      for (const providerNode of providerNodes) {
-        if (!nodeNames.includes(providerNode.name)) {
-          nodeNames.push(providerNode.name);
-        }
-      }
+      const nodeNames = collectSelectableNodes(proxies, all);
 
       return nodeNames.map((name) => {
         const delay = cachedDelay(name, proxies[name] ?? providerItems.get(name));
@@ -1116,20 +1106,20 @@ export function createMihomoApiClient(options: {
           signal: options.signal
         });
         const data = (await response.json()) as MihomoProvidersResponse;
-        const names = Object.keys(data.providers ?? {}).filter((name) => name !== 'default');
+        const names = Object.entries(data.providers ?? {})
+          .filter(([name, provider]) => name !== 'default' && (!isRecord(provider) || provider.vehicleType !== 'File'))
+          .map(([name]) => name);
+        if (options.allowNoProviders && !names.length) return;
         if (names.length > 0) {
           providerNames = names;
         }
-      } catch (_error) {
+      } catch (error) {
         assertNotAborted(options.signal);
+        if (options.allowNoProviders) throw error;
         providerNames = [providerName];
       }
 
-      nodeDelayCache.clear();
-      nodeProbeSuccessCache.clear();
-      nodeTestStateCache.clear();
-      nodeTestOwners.clear();
-      nodeProviderCache.clear();
+      resetMihomoNodeCaches();
       await Promise.all(
         providerNames.map((name) =>
           request(`/providers/proxies/${encodeURIComponent(name)}`, {

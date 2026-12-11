@@ -10,6 +10,7 @@ import {
   writeFileSync
 } from 'node:fs';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import type { DiagnosticIssueKind } from '../shared/ipc';
 import { isExpectedOperationCancellation } from '../shared/operationCancellation';
 
@@ -71,6 +72,7 @@ export class DiagnosticLogBuffer {
   private readonly coalesceWindowMs: number;
   private readonly entries: DiagnosticLogEntry[] = [];
   private droppedEntries = 0;
+  private errorEntries = 0;
 
   constructor(options: DiagnosticLogBufferOptions = {}) {
     this.capacity = normalizePositiveInteger(options.capacity, diagnosticLogCapacity);
@@ -86,13 +88,18 @@ export class DiagnosticLogBuffer {
     return this.droppedEntries;
   }
 
-  append(input: string, at = new Date()): void {
+  get errorCount(): number {
+    return this.errorEntries;
+  }
+
+  append(input: string, at = new Date(), isError = isMihomoErrorLog(input)): void {
     const normalized = normalizeDiagnosticLog(input, this.maxMessageLength);
     if (!normalized) return;
+    const coalesceKey = isError ? 'error:' + normalized.coalesceKey : normalized.coalesceKey;
 
     for (let index = this.entries.length - 1; index >= 0; index -= 1) {
       const candidate = this.entries[index];
-      if (candidate.coalesceKey !== normalized.coalesceKey) continue;
+      if (candidate.coalesceKey !== coalesceKey) continue;
       const elapsed = at.getTime() - candidate.lastAt.getTime();
       if (elapsed >= 0 && elapsed <= this.coalesceWindowMs) {
         candidate.summaryMessage = normalized.summaryMessage;
@@ -108,8 +115,10 @@ export class DiagnosticLogBuffer {
       break;
     }
 
+    if (isError) this.errorEntries += 1;
     this.entries.push({
       ...normalized,
+      coalesceKey,
       firstAt: new Date(at.getTime()),
       lastAt: new Date(at.getTime()),
       occurrences: 1
@@ -269,6 +278,12 @@ export function redactDiagnosticText(input: string): string {
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[已隐藏标识]')
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '[已隐藏标识]')
     .replace(/(?<![A-Za-z0-9+/_=-])(?:[A-Fa-f0-9]{32,}|[A-Za-z0-9+/_=-]{40,})(?![A-Za-z0-9+/_=-])/g, '[已隐藏标识]');
+}
+
+function isMihomoErrorLog(input: string): boolean {
+  return /^\[mihomo\]\s+(?:time=(?:"[^"]*"|\S+)\s+)?level=(?:error|fatal|panic)\b/i.test(
+    stripVTControlCharacters(input).trim()
+  );
 }
 
 function normalizeDiagnosticLog(message: string, maxMessageLength: number): NormalizedDiagnosticLog | undefined {

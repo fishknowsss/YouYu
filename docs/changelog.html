@@ -13,7 +13,7 @@
 <link rel="canonical" href="https://fishknowsss.github.io/YouYu/changelog.html" />
 <link rel="icon" type="image/png" href="assets/youyu-icon.png" />
 <link rel="apple-touch-icon" href="assets/youyu-icon.png" />
-<link rel="stylesheet" href="assets/site.css?v=7a4113ec06" />
+<link rel="stylesheet" href="assets/site.css?v=ee8185ea3f" />
 <meta property="og:type" content="website" />
 <meta property="og:locale" content="zh_CN" />
 <meta property="og:site_name" content="YouYu" />
@@ -56,14 +56,77 @@
 <header class="page-intro">
 <h1>更新记录</h1>
 <p>记录 YouYu 的功能变化、改进和修复。</p>
-<div class="version-line">当前版本 v1.8.4 · 32 个已记录版本</div>
+<div class="version-line">当前版本 v1.8.7 · 35 个已记录版本</div>
 </header>
 <div class="release-timeline">
+<article class="release-entry" id="v1.8.7">
+<div class="release-meta">
+<time datetime="2026-11-30">2026-11-30</time>
+<a href="https://github.com/fishknowsss/YouYu/releases/tag/v1.8.7">v1.8.7</a>
+<span>当前版本</span>
+</div>
+<div class="release-body">
+<h2>版本 1.8.7</h2>
+<h3>修复</h3>
+<ul>
+<li>恢复首页和设置页的诊断计数。只累计本次运行中确认的错误，例行信息和警告仍可随诊断日志导出。</li>
+<li>节点暂时读取失败时显示实际状态，避免把运行中的代理显示为未连接。</li>
+<li>两种规则模式都优先直连局域网和本地名称，并为本地域名保留真实地址解析。</li>
+</ul>
+<h3>改进</h3>
+<ul>
+<li>统一节点筛选、设置控件和诊断操作的视觉样式。</li>
+<li>智能规则会将常用 AI、开发平台、Discord、验证码和国际媒体正确送往各自的策略组，Steam 下载与登录流量分开匹配。</li>
+<li>扩展关键服务的加密 DNS 匹配，省去未启用和重复的外部规则集。</li>
+<li>减少快照重复读取诊断日志的开销。</li>
+</ul>
+<a class="story-link" href="https://github.com/fishknowsss/YouYu/blob/main/CHANGELOG.md">完整更新日志 <span aria-hidden="true">↗</span>
+</a>
+</div>
+</article>
+<article class="release-entry" id="v1.8.6">
+<div class="release-meta">
+<time datetime="2026-11-30">2026-11-30</time>
+<a href="https://github.com/fishknowsss/YouYu/releases/tag/v1.8.6">v1.8.6</a>
+</div>
+<div class="release-body">
+<h2>版本 1.8.6</h2>
+<h3>修复</h3>
+<ul>
+<li>更换订阅时按地址隔离节点缓存，配置应用失败时恢复原订阅和可用连接。</li>
+<li>刷新混合订阅时同时更新主配置和节点来源，只列出当前出口可切换的节点。</li>
+<li>节点临时读取失败时保留同一运行实例的最近列表，并显示读取状态。</li>
+</ul>
+<h3>改进</h3>
+<ul>
+<li>设置页区分内置、云端和本机订阅。修改刷新间隔或保存未改动的设置时，代理继续运行。</li>
+<li>节点页支持按名称筛选。流量和下载进度更新减少重复读取和节点列表传输。</li>
+<li>首页和设置页取消诊断累计条数，保留异常提示与日志导出。</li>
+</ul>
+<a class="story-link" href="https://github.com/fishknowsss/YouYu/blob/main/CHANGELOG.md">完整更新日志 <span aria-hidden="true">↗</span>
+</a>
+</div>
+</article>
+<article class="release-entry" id="v1.8.5">
+<div class="release-meta">
+<time datetime="2026-10-31">2026-10-31</time>
+<a href="https://github.com/fishknowsss/YouYu/releases/tag/v1.8.5">v1.8.5</a>
+</div>
+<div class="release-body">
+<h2>版本 1.8.5</h2>
+<h3>修复</h3>
+<ul>
+<li>修复 Windows PowerShell 5.1 管理员提升助手把多条语句错误拼接为一行、启动立即退出并导致订阅启动失败的问题。</li>
+<li>修复 Windows Job Object 管理进程的句柄获取竞态；现在从创建进程开始保留原生句柄，准确读取 Mihomo 的真实退出码并完成回收。</li>
+</ul>
+<a class="story-link" href="https://github.com/fishknowsss/YouYu/blob/main/CHANGELOG.md">完整更新日志 <span aria-hidden="true">↗</span>
+</a>
+</div>
+</article>
 <article class="release-entry" id="v1.8.4">
 <div class="release-meta">
 <time datetime="2026-10-23">2026-10-23</time>
 <a href="https://github.com/fishknowsss/YouYu/releases/tag/v1.8.4">v1.8.4</a>
-<span>当前版本</span>
 </div>
 <div class="release-body">
 <h2>版本 1.8.4</h2>

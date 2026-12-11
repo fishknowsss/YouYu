@@ -15,6 +15,7 @@ export type AppSettings = FeatureSettings & {
   subscriptionUrl: string;
   localSubscriptionUrl: string;
   remoteSubscriptionUrl?: string;
+  bundledSubscription?: boolean;
   controllerSecret: string;
   mode: MihomoMode;
   strategy: StrategyKey;
@@ -74,7 +75,11 @@ export class SettingsStore {
   }
 
   private async write(settings: AppSettings): Promise<void> {
-    const { localSubscriptionUrl: _localSubscriptionUrl, ...persisted } = settings;
+    const {
+      localSubscriptionUrl: _localSubscriptionUrl,
+      bundledSubscription: _bundledSubscription,
+      ...persisted
+    } = settings;
     await writeJsonFileAtomic(this.filePath, { ...persisted, subscriptionUrl: settings.localSubscriptionUrl });
   }
 
@@ -124,6 +129,7 @@ export class SettingsStore {
       subscriptionUrl: remoteSubscriptionUrl || localSubscriptionUrl,
       localSubscriptionUrl,
       remoteSubscriptionUrl,
+      bundledSubscription: Boolean(this.defaultSubscriptionUrl),
       controllerSecret:
         typeof value.controllerSecret === 'string' && value.controllerSecret.length >= 16
           ? value.controllerSecret
@@ -181,6 +187,7 @@ export class SettingsStore {
       subscriptionUrl: this.defaultSubscriptionUrl,
       localSubscriptionUrl: this.defaultSubscriptionUrl,
       remoteSubscriptionUrl: undefined,
+      bundledSubscription: Boolean(this.defaultSubscriptionUrl),
       controllerSecret: this.createSecret(),
       mode: 'rule',
       strategy: 'auto',

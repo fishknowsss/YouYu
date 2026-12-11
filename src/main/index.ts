@@ -90,6 +90,7 @@ import {
   type OperationRequest,
   type ProxyNode,
   type RemoteControlConfig,
+  type AppSnapshotPatch,
   type StrategyKey
 } from '../shared/ipc';
 import { isExpectedOperationCancellation } from '../shared/operationCancellation';
@@ -236,7 +237,7 @@ let runtimePorts = {
 const nodeTestOperations = new LatestOperationCoordinator<AppSnapshot>();
 const nodeSelectionCoordinator = new NodeSelectionCoordinator();
 let subscriptionRevision = 0;
-const ipcOperations = new IpcOperationRegistry((error) => appendLog(`取消操作清理失败: ${formatError(error)}`));
+const ipcOperations = new IpcOperationRegistry((error) => appendLog(`取消操作清理失败: ${formatError(error)}`, true));
 const runtimeIntent = createRuntimeIntentController();
 let lastError: string | undefined;
 let preferredAutoNodeRefineController: AbortController | undefined;
@@ -336,10 +337,15 @@ const updateCoordinator = createUpdateCoordinator({
     return downloadedPaths;
   },
   formatError,
-  onLog: appendLog,
+  onLog: (message) => appendLog(message, true),
   onSnapshot: (next) => {
+    const previousStatus = updateSnapshot.status;
     updateSnapshot = next;
-    void broadcastSnapshot().catch((error) => console.error('broadcast snapshot failed', error));
+    if (next.status === 'downloading' && previousStatus === 'downloading') {
+      sendMainSnapshotPatch({ update: next });
+    } else {
+      void broadcastSnapshot().catch((error) => console.error('broadcast snapshot failed', error));
+    }
   },
   isInstallerLaunchPending: () => updateInstallerLaunchPending,
   onInstallerError: recoverFromUpdateInstallerLaunchFailure
@@ -377,7 +383,7 @@ const trafficReporter = new TrafficReporter({
   onIdentityInvalidated: handleTrafficIdentityInvalidated,
   onError: (error) => {
     if (!isRecoverableSyncError(error)) {
-      appendLog(`流量上报失败: ${formatError(error)}`);
+      appendLog(`流量上报失败: ${formatError(error)}`, true);
     }
   }
 });
@@ -395,16 +401,22 @@ const codexConnectionRecovery = createCodexConnectionRecoveryCoordinator({
     return stats.connections ?? [];
   }
 });
+let lastSampledRuntime: AppSnapshot['runtime'] | undefined;
 const trafficTracker = new TrafficTracker({
   store: trafficStore,
   intervalMs: 5000,
   isRunning: () => lifecycle.getStatus() === 'running',
   readRuntimeStats: async () => {
     const settings = await settingsStore.read();
-    const stats = await createRuntimeMihomoApi({ secret: settings.controllerSecret }).getRuntimeStats({
+    const { controllerPort } = runtimePorts;
+    const stats = await createMihomoApiClient({ secret: settings.controllerSecret, controllerPort }).getRuntimeStats({
       includeConnections: true
     });
-    void codexConnectionRecovery.observe(stats.connections ?? []).catch(() => undefined);
+    if (lifecycle.getStatus() === 'running' && runtimePorts.controllerPort === controllerPort) {
+      void codexConnectionRecovery.observe(stats.connections ?? []).catch(() => undefined);
+      const { activeConnections, uploadTotal, downloadTotal } = stats;
+      lastSampledRuntime = { activeConnections, uploadTotal, downloadTotal };
+    }
     return stats;
   },
   readCurrentNode: async () => {
@@ -412,7 +424,7 @@ const trafficTracker = new TrafficTracker({
     return createRuntimeMihomoApi({ secret: settings.controllerSecret }).getCurrentNode();
   },
   onSample: scheduleTrafficSnapshotBroadcast,
-  onError: (error) => appendLog(`流量统计失败: ${formatError(error)}`)
+  onError: (error) => appendLog(`流量统计失败: ${formatError(error)}`, true)
 });
 const mihomoBinaryPath = isDev
   ? join(process.cwd(), 'resources/mihomo/win-x64/mihomo.exe')
@@ -463,8 +475,8 @@ function readOptionalText(path: string): string {
   return readFileSync(path, 'utf8').trim();
 }
 
-function appendLog(message: string) {
-  appLogs.append(message);
+function appendLog(message: string, isError?: boolean) {
+  appLogs.append(message, undefined, isError);
   try {
     localDiagnosticSession?.append(message);
   } catch {
@@ -477,10 +489,10 @@ function initializeLocalDiagnostics(): void {
     const session = new LocalDiagnosticSession(join(app.getPath('userData'), 'diagnostics'));
     localDiagnosticSession = session;
     if (!session.recovery.unexpectedExit) return;
-    for (const entry of session.recovery.logs) appLogs.append(entry.message, entry.at);
+    for (const entry of session.recovery.logs) appLogs.append(entry.message, entry.at, false);
     appLogs.append('已恢复上次异常结束前的诊断记录');
   } catch (error) {
-    appLogs.append(`本地诊断初始化失败: ${formatError(error)}`);
+    appLogs.append(`本地诊断初始化失败: ${formatError(error)}`, undefined, true);
   }
 }
 
@@ -489,8 +501,9 @@ function formatError(error: unknown): string {
 }
 
 function recordError(context: string, error: unknown) {
+  if (isExpectedOperationCancellation(error)) return;
   lastError = redactDiagnosticText(`${context}: ${formatError(error)}`);
-  appendLog(lastError);
+  appendLog(lastError, true);
 }
 
 async function exportCurrentDiagnostics() {
@@ -590,17 +603,24 @@ function logUpdateNetworkRetry(context: 'check' | 'download', route: UpdateNetwo
 }
 
 function scheduleTrafficSnapshotBroadcast() {
-  if (trafficSnapshotBroadcastTimer) return;
+  if (trafficSnapshotBroadcastTimer || !mainWindow?.isVisible()) return;
   const elapsedMs = Date.now() - lastTrafficSnapshotBroadcastAt;
   const delayMs = Math.max(0, trafficSnapshotBroadcastIntervalMs - elapsedMs);
   trafficSnapshotBroadcastTimer = setTimeout(() => {
     trafficSnapshotBroadcastTimer = undefined;
+    if (!mainWindow?.isVisible()) return;
     if (trafficSnapshotBroadcastRunning) {
       scheduleTrafficSnapshotBroadcast();
       return;
     }
     trafficSnapshotBroadcastRunning = true;
-    void broadcastSnapshot()
+    const refresh = appSnapshotReader.needsNodeListRetry()
+      ? broadcastSnapshot()
+      : trafficStore.getSnapshot().then(({ stats }) => {
+          const runtime = lifecycle.getStatus() === 'running' ? lastSampledRuntime : undefined;
+          sendMainSnapshotPatch({ traffic: stats, ...(runtime ? { runtime } : {}) });
+        });
+    void refresh
       .then(() => {
         lastTrafficSnapshotBroadcastAt = Date.now();
       })
@@ -677,7 +697,7 @@ async function performRemoteConfigSync(options: RemoteConfigSyncExecutionOptions
     const expectedCancellation = isExpectedOperationCancellation(reportedError);
     const recoverable = expectedCancellation || isRecoverableSyncError(reportedError);
     if (!expectedCancellation && (!recoverable || (!options.quiet && options.throwOnError))) {
-      appendLog(`remote config sync failed: ${formatError(reportedError)}`);
+      appendLog(`remote config sync failed: ${formatError(reportedError)}`, true);
     }
     if (options.throwOnError) throw reportedError;
     return subscriptionChanged || clientStateChanged;
@@ -865,7 +885,7 @@ function reportRecoveredUpdateInstallFailure() {
   if (recoveredUpdateInstallFailureReported) return;
   recoveredUpdateInstallFailureReported = true;
   const message = '更新安装未完成，已重新打开当前版本，请重新检查并安装';
-  appendLog(message);
+  appendLog(message, true);
   setUpdateSnapshot({ status: 'failed', message });
   refreshTrayMenu();
   void broadcastSnapshot().catch((error) => recordError('更新失败状态通知失败', error));
@@ -900,7 +920,7 @@ function recoverFromUpdateInstallFailure(prefix: string, error: unknown) {
   isQuitting = false;
   lifecycle.resumeStarts();
   restartPetFullscreenProbe();
-  appendLog(message);
+  appendLog(message, true);
   setUpdateSnapshot({
     status: 'downloaded',
     message,
@@ -924,8 +944,8 @@ function isUpdateInstallerHandoffPending(): boolean {
 }
 
 async function prepareForUpdateInstall(): Promise<void> {
-  await trafficTracker.flush().catch((error) => appendLog(`流量统计失败: ${formatError(error)}`));
-  await trafficReporter.reportPending().catch((error) => appendLog(`流量上报失败: ${formatError(error)}`));
+  await trafficTracker.flush().catch((error) => appendLog(`流量统计失败: ${formatError(error)}`, true));
+  await trafficReporter.reportPending().catch((error) => appendLog(`流量上报失败: ${formatError(error)}`, true));
   trafficTracker.stop();
   trafficReporter.stop();
   if (lifecycle.getStatus() !== 'stopped') {
@@ -964,6 +984,7 @@ lifecycle = createLifecycleController({
       startNodeHealthMonitor();
     } else {
       codexConnectionRecovery.reset();
+      lastSampledRuntime = undefined;
       trafficTracker.stop();
       trafficReporter.stop();
       stopNodeHealthMonitor();
@@ -1032,6 +1053,19 @@ const userRuntimeActions = {
   restart: () => restartLifecycleForUser()
 };
 
+function subscriptionRuntimeActions(intentGeneration = runtimeIntent.capture()) {
+  const { usesManagedSubscriptionProvider, prepareSubscriptionRefresh } = mihomoRuntime;
+  if (!usesManagedSubscriptionProvider || !prepareSubscriptionRefresh) return undefined;
+  return {
+    usesManagedProvider: usesManagedSubscriptionProvider,
+    prepareRefresh: prepareSubscriptionRefresh,
+    async restore() {
+      if (intentGeneration === undefined || runtimeIntent.capture() !== intentGeneration) return;
+      await appRuntimeActions.start(undefined, intentGeneration);
+    }
+  };
+}
+
 type SubscriptionRefreshOutcome = {
   performed: boolean;
   lastErrorBeforeRefresh?: string;
@@ -1090,6 +1124,7 @@ const subscriptionCoordinator = createSubscriptionCoordinator<
           settingsStore,
           lifecycle,
           runtime: runtimeActionsForIntent(intentGeneration),
+          subscription: subscriptionRuntimeActions(intentGeneration),
           createMihomoApi: createRuntimeMihomoApi,
           createSnapshot
         },
@@ -1107,6 +1142,7 @@ const subscriptionCoordinator = createSubscriptionCoordinator<
         settingsStore,
         lifecycle,
         runtime: userRuntimeActions,
+        subscription: subscriptionRuntimeActions(),
         createMihomoApi: createRuntimeMihomoApi,
         createSnapshot
       },
@@ -1285,10 +1321,11 @@ const nodeHealthCoordinator = createNodeHealthCoordinator<RuntimeNodeHealthConte
   },
   async onBackgroundError(error) {
     if (isExpectedOperationCancellation(error)) return;
-    appendLog(`节点检查失败: ${formatError(error)}`);
+    appendLog(`节点检查失败: ${formatError(error)}`, true);
     appRuntimeCoordinator.scheduleRecovery(nodeHealthRepairDelayMs);
   },
-  readCachedAvailability: (nodeName) => nodeHealthStore.getTodayAvailability(nodeName),
+  readCachedAvailability: (nodeName, context) =>
+    nodeHealthStore.getTodayAvailability(nodeName, undefined, context.settings.subscriptionUrl),
   async probeAvailability(_context, signal) {
     signal.throwIfAborted();
     const results = await testAllConnectivity(
@@ -1306,12 +1343,12 @@ const nodeHealthCoordinator = createNodeHealthCoordinator<RuntimeNodeHealthConte
   async saveAvailability(record, operation) {
     operation.signal.throwIfAborted();
     if (!operation.isCurrent()) return false;
-    await nodeHealthStore.saveAvailability(record);
+    await nodeHealthStore.saveAvailability(record, operation.context.settings.subscriptionUrl);
     operation.signal.throwIfAborted();
     return operation.isCurrent();
   },
   toAvailabilitySnapshot: availabilitySnapshotFromRecord,
-  onAvailabilityError: (error) => appendLog(`节点可用度测试失败: ${formatError(error)}`),
+  onAvailabilityError: (error) => appendLog(`节点可用度测试失败: ${formatError(error)}`, true),
   onHealthChanged: () => {
     void broadcastSnapshot().catch((error) => console.error('broadcast snapshot failed', error));
   }
@@ -1369,6 +1406,7 @@ const appSnapshotReader = createAppSnapshotReader({
   readSettings: () => settingsStore.read(),
   getRuntimeStatus: () => lifecycle.getStatus(),
   getControllerPort: () => runtimePorts.controllerPort,
+  getSubscriptionRevision: () => subscriptionRevision,
   createMihomoApi: createMihomoApiClient,
   readTrafficSnapshot: () => trafficStore.getSnapshot(),
   readUserNotice: () => remoteConfigClient.getActiveNotice(),
@@ -1376,11 +1414,11 @@ const appSnapshotReader = createAppSnapshotReader({
   readNodeHealth: getCurrentNodeHealthSnapshot,
   readDynamicState: () => ({
     nodeSelectionNotice,
-    subscriptionRevision,
     update: updateSnapshot,
     lastError,
     logs: appLogs.getLogs(diagnosticSnapshotLogLimit),
     logCount: appLogs.size,
+    errorCount: appLogs.errorCount,
     logCapacity: appLogs.capacity,
     droppedLogCount: appLogs.droppedCount
   }),
@@ -1411,6 +1449,12 @@ const appWindowCoordinator = createAppWindowCoordinator({
   }
 });
 
+function sendMainSnapshotPatch(patch: AppSnapshotPatch): void {
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+    mainWindow.webContents.send(ipcChannels.snapshotPatch, patch);
+  }
+}
+
 function sendSnapshotToWindows(snapshot: AppSnapshot): void {
   appWindowCoordinator.send(snapshot);
 }
@@ -1440,7 +1484,7 @@ async function refreshTrafficTotalsFromServer(): Promise<void> {
     refreshTrayMenu();
   } catch (error) {
     if (!isRecoverableSyncError(error)) {
-      appendLog(`流量同步失败: ${formatError(error)}`);
+      appendLog(`流量同步失败: ${formatError(error)}`, true);
     }
   } finally {
     trafficTotalsRefreshRunning = false;
@@ -1796,9 +1840,9 @@ async function performStopProxy(signal?: AbortSignal): Promise<AppSnapshot> {
   signal?.throwIfAborted();
   abortPreferredAutoNodeRefine();
   runtimeIntent.cancel();
-  await trafficTracker.flush().catch((error) => appendLog(`流量统计失败: ${formatError(error)}`));
+  await trafficTracker.flush().catch((error) => appendLog(`流量统计失败: ${formatError(error)}`, true));
   signal?.throwIfAborted();
-  await trafficReporter.reportPending().catch((error) => appendLog(`流量上报失败: ${formatError(error)}`));
+  await trafficReporter.reportPending().catch((error) => appendLog(`流量上报失败: ${formatError(error)}`, true));
   signal?.throwIfAborted();
   trafficTracker.stop();
   await lifecycle.stop();
@@ -1851,8 +1895,10 @@ async function repairProxy(signal?: AbortSignal, options: NetworkRepairOptions =
             appendLog(`读取设置失败，继续网络修复: ${formatError(error)}`);
             return undefined;
           });
-          await trafficTracker.flush().catch((error) => appendLog(`流量统计失败: ${formatError(error)}`));
-          await trafficReporter.reportPending().catch((error) => appendLog(`流量上报失败: ${formatError(error)}`));
+          await trafficTracker.flush().catch((error) => appendLog(`流量统计失败: ${formatError(error)}`, true));
+          await trafficReporter
+            .reportPending()
+            .catch((error) => appendLog(`流量上报失败: ${formatError(error)}`, true));
           if (settings) {
             await createRuntimeMihomoApi({ secret: settings.controllerSecret })
               .closeConnections()
@@ -2288,11 +2334,25 @@ function registerIpc() {
   ipcMain.handle(ipcChannels.updateSubscription, async (event, request?: OperationRequest) => {
     return runCancelableOperation(event.sender.id, request, async (signal) =>
       withTrayRefresh(async () => {
-        throwIfAborted(signal);
-        await requireTrafficIdentity();
-        await subscriptionCoordinator.refresh('subscription', { source: 'manual', signal });
-        throwIfAborted(signal);
-        return createSnapshot();
+        const lastErrorBeforeRefresh = lastError;
+        try {
+          throwIfAborted(signal);
+          await requireTrafficIdentity();
+          await subscriptionCoordinator.refresh('subscription', { source: 'manual', signal });
+          throwIfAborted(signal);
+          if (
+            isDiagnosticIssueResolvedByOperation(
+              'subscription-refresh',
+              classifyDiagnosticIssue(lastErrorBeforeRefresh)
+            )
+          ) {
+            clearLastErrorIfUnchanged(lastErrorBeforeRefresh);
+          }
+          return createSnapshot();
+        } catch (error) {
+          recordError('更新订阅失败', error);
+          throw error;
+        }
       })
     );
   });
@@ -2307,6 +2367,7 @@ function registerIpc() {
               settingsStore,
               lifecycle,
               runtime: userRuntimeActions,
+              subscription: subscriptionRuntimeActions(),
               remoteConfig: {
                 readSnapshot: () => remoteConfigClient.getActiveConfigSnapshot(),
                 update: async (input, updateSignal) =>
@@ -3233,6 +3294,9 @@ async function createWindow() {
     win.hide();
   });
 
+  win.on('show', () => {
+    void broadcastSnapshot().catch((error) => console.error('broadcast snapshot failed', error));
+  });
   win.on('focus', () => wakeRemoteConfig());
 
   win.on('closed', () => {
@@ -3474,8 +3538,8 @@ async function cleanupBeforeExit(options: ExitCleanupOptions = {}): Promise<bool
     clearPetMoveTimer();
   }
   try {
-    await trafficTracker.flush().catch((error) => appendLog(`流量统计失败: ${formatError(error)}`));
-    await trafficReporter.reportPending().catch((error) => appendLog(`流量上报失败: ${formatError(error)}`));
+    await trafficTracker.flush().catch((error) => appendLog(`流量统计失败: ${formatError(error)}`, true));
+    await trafficReporter.reportPending().catch((error) => appendLog(`流量上报失败: ${formatError(error)}`, true));
     trafficTracker.stop();
     trafficReporter.stop();
     if (options.relaunchArgs) {
@@ -3569,7 +3633,7 @@ if (!gotSingleInstanceLock || shutdownForInstall) {
         appendLog(`应用内 DNS 配置失败，继续使用系统解析: ${formatError(error)}`);
       }
       await prepareUpdateNetworkSession(electronSession.fromPartition(directNetworkPartition, { cache: false })).catch(
-        (error) => appendLog(`后台直连会话初始化失败: ${formatError(error)}`)
+        (error) => appendLog(`后台直连会话初始化失败: ${formatError(error)}`, true)
       );
       await systemProxy.restore().catch((error) => recordError('恢复遗留系统代理失败', error));
       await allocateRuntimePorts();

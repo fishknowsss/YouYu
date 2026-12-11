@@ -57,7 +57,6 @@ function SettingsView({
   const syncing = busy && busyLabel === '同步中';
   const repairing = busy && busyLabel === '修复中';
   const exporting = busy && busyLabel === '导出中';
-  const diagnosticLogCount = snapshot.diagnostics.logCount ?? snapshot.diagnostics.logs.length;
   const diagnosticIssue = getDiagnosticIssueCopy(snapshot.diagnostics.issueKind);
   const actionMessageIsError = isActionErrorMessage(message);
   const actionStatus = actionMessageIsError ? message : diagnosticIssue || message;
@@ -68,6 +67,8 @@ function SettingsView({
   const snapshotTunEnabled = snapshot.features.tunEnabled;
   const snapshotRefreshIntervalHours = snapshot.features.subscriptionRefreshIntervalHours;
   const hasCloudIdentity = Boolean(snapshot.trafficIdentity);
+  const subscriptionIsBundled = Boolean(snapshot.bundledSubscription && !snapshot.remoteSubscriptionUrl);
+  const bundledSubscriptionLocked = subscriptionIsBundled && !hasCloudIdentity;
   const managedConfigLocked = hasCloudIdentity && (!snapshot.remoteConfigReady || !snapshot.canEditManagedConfig);
 
   useEffect(() => {
@@ -82,7 +83,8 @@ function SettingsView({
       }
       return;
     }
-    if (settingsDirty && pendingSettingsKey.current !== snapshotSettingsKey) {
+    const saved = message === '已保存' && pendingSettingsKey.current !== undefined;
+    if (settingsDirty && !saved && pendingSettingsKey.current !== snapshotSettingsKey) {
       return;
     }
 
@@ -94,6 +96,7 @@ function SettingsView({
     pendingSettingsKey.current = undefined;
   }, [
     managedConfigLocked,
+    message,
     settingsDirty,
     subscriptionRefreshIntervalHours,
     snapshotRefreshIntervalHours,
@@ -113,10 +116,10 @@ function SettingsView({
       strictRouteEnabled: true,
       subscriptionRefreshIntervalHours
     };
-    if (!managedConfigLocked) {
+    if (!managedConfigLocked && !bundledSubscriptionLocked && subscriptionUrl.trim() !== snapshotSubscriptionUrl) {
       nextSettings.subscriptionUrl = subscriptionUrl.trim();
-      nextSettings.ruleProfile = ruleProfile;
     }
+    if (!managedConfigLocked && ruleProfile !== snapshotRuleProfile) nextSettings.ruleProfile = ruleProfile;
     pendingSettingsKey.current = getInputSettingsKey({
       ...nextSettings,
       subscriptionUrl: subscriptionUrl.trim(),
@@ -132,10 +135,10 @@ function SettingsView({
         <div className="settings-form-grid">
           <div className="settings-row settings-subscription-row">
             <label className="field settings-subscription-field">
-              <span>订阅 · {formatManagedConfigState(snapshot)}</span>
+              <span>订阅（{formatManagedConfigState(snapshot, subscriptionIsBundled)}）</span>
               <input
                 value={subscriptionUrl}
-                disabled={busy || managedConfigLocked}
+                disabled={busy || managedConfigLocked || bundledSubscriptionLocked}
                 onChange={(event) => {
                   setSettingsDirty(true);
                   setSubscriptionUrl(event.target.value);
@@ -212,15 +215,14 @@ function SettingsView({
           <div className="settings-row settings-diagnostics-row">
             <div className="settings-diagnostics-bar">
               <div className="settings-diagnostics-summary" role="status" aria-live="polite" aria-atomic="true">
-                {actionStatus && (
+                {actionStatus ? (
                   <span className={`settings-action-status${actionStatusIsError ? ' is-error' : ''}`}>
                     {actionStatus}
                   </span>
+                ) : (
+                  <span className="settings-diagnostics-title">诊断日志</span>
                 )}
-                <span className="settings-diagnostics-meta">
-                  <span className="settings-diagnostics-label">诊断日志</span>
-                  <strong className="settings-diagnostics-count">{diagnosticLogCount} 条</strong>
-                </span>
+                <span className="diagnostic-error-count">错误 {snapshot.diagnostics.errorCount ?? 0} 条</span>
               </div>
               <button
                 className="secondary-button settings-footer-action settings-diagnostics-export settings-action-export"
@@ -266,6 +268,7 @@ export function getSettingsRenderKey(snapshot: AppSnapshot): string {
   return JSON.stringify({
     subscriptionUrl: snapshot.subscriptionUrl,
     remoteSubscriptionUrl: snapshot.remoteSubscriptionUrl ?? '',
+    bundledSubscription: snapshot.bundledSubscription,
     ruleProfile: snapshot.ruleProfile,
     configSource: snapshot.configSource ?? 'local',
     configUpdatedAt: snapshot.configUpdatedAt ?? '',
@@ -283,7 +286,7 @@ export function getSettingsRenderKey(snapshot: AppSnapshot): string {
     },
     diagnostics: {
       issueKind: snapshot.diagnostics.issueKind ?? '',
-      logCount: snapshot.diagnostics.logCount ?? snapshot.diagnostics.logs.length
+      errorCount: snapshot.diagnostics.errorCount ?? 0
     },
     update: snapshot.update
   });
@@ -299,12 +302,15 @@ function formatConfigSource(source: AppSnapshot['configSource']): string {
   return '仅本机';
 }
 
-function formatManagedConfigState(snapshot: AppSnapshot): string {
+function formatManagedConfigState(snapshot: AppSnapshot, bundled: boolean): string {
   if (snapshot.trafficIdentity && !snapshot.remoteConfigReady) return '先同步';
-  if (snapshot.trafficIdentity && !snapshot.canEditManagedConfig) {
-    return `${formatConfigSource(snapshot.configSource)} · 只读`;
+  const source = bundled
+    ? '内置'
+    : formatConfigSource(snapshot.remoteSubscriptionUrl ? snapshot.configSource : 'local');
+  if ((snapshot.trafficIdentity && !snapshot.canEditManagedConfig) || (bundled && !snapshot.trafficIdentity)) {
+    return source + '，只读';
   }
-  return formatConfigSource(snapshot.configSource);
+  return source;
 }
 
 function getDiagnosticIssueCopy(issueKind: AppSnapshot['diagnostics']['issueKind']): string {

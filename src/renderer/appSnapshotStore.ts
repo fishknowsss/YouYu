@@ -5,6 +5,7 @@ export type AppSnapshotStore<Snapshot> = {
   getSnapshot: () => Snapshot;
   getGeneration: () => number;
   commit: (next: Snapshot, expectedGeneration?: number) => boolean;
+  patch: (patch: Partial<Snapshot>) => void;
 };
 
 export function createAppSnapshotStore<Snapshot>(
@@ -34,6 +35,11 @@ export function createAppSnapshotStore<Snapshot>(
     isMounted: () => mounted,
     getSnapshot: () => snapshot,
     getGeneration: () => generation,
-    commit
+    commit,
+    patch(patch) {
+      if (!mounted) return;
+      snapshot = { ...snapshot, ...patch };
+      onCommit(snapshot);
+    }
   };
 }

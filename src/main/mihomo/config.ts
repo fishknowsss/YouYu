@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import YAML from 'yaml';
 import type { MihomoMode, RemoteControlConfig, RuleProfile, StrategyKey } from '../../shared/ipc';
 import {
@@ -7,7 +8,9 @@ import {
   buildYouYuRuleSetRules,
   isYouYuCriticalProxyDomain,
   mergeProxyGroupsByName,
-  pickExistingGroupRefs
+  pickExistingGroupRefs,
+  steamDownloadPolicy,
+  youYuServiceDnsDomains
 } from './rulesets';
 
 const selectorName = '节点选择';
@@ -179,6 +182,13 @@ const stableProxyDnsResolvers = ['https://1.1.1.1/dns-query#RULES', 'https://8.8
 // transient or unsuitable edge.  The proxy target remains the user's current
 // manual/automatic selection.
 const codexDnsDomains = ['openai.com', 'chatgpt.com', 'oaistatic.com', 'oaiusercontent.com'];
+const steamDownloadDomains = [
+  'steamcontent.com',
+  'steamcdn-a.akamaihd.net',
+  'steampipe.akamaized.net',
+  'steampipe-partner.akamaized.net',
+  'dl.steam.clngaa.com'
+];
 const gamingFakeIpFilterDomains = [
   '*.steampowered.com',
   '*.steamcommunity.com',
@@ -291,7 +301,9 @@ const chinaDirectDomains = [
   'sina.com.cn',
   'weibo.com'
 ];
-const chinaDirectCidrs = [
+const localDnsSuffixes = ['localhost', 'local', 'lan', 'home.arpa'];
+const localIpv6Cidrs = ['::1/128', 'fc00::/7', 'fe80::/10', 'ff02::/16'];
+const localIpv4Cidrs = [
   '10.0.0.0/8',
   '100.64.0.0/10',
   '172.16.0.0/12',
@@ -373,11 +385,19 @@ export type MihomoConfigInput = {
   strictRouteEnabled?: boolean;
   allowLan?: boolean;
   subscriptionConfigText?: string;
+  manageSubscriptionProviders?: boolean;
   remoteConfig?: RemoteControlConfig;
   mixedPort?: number;
   controllerPort?: number;
   dnsPort?: number;
 };
+
+function subscriptionProviderPath(subscriptionUrl: string, name: string, providerUrl: string): string {
+  const key = createHash('sha256')
+    .update(JSON.stringify([subscriptionUrl, name, providerUrl]))
+    .digest('hex');
+  return './providers/' + key + '.yaml';
+}
 
 export function buildMihomoConfig(input: MihomoConfigInput): string {
   if (input.subscriptionConfigText) {
@@ -402,8 +422,10 @@ export function buildMihomoConfig(input: MihomoConfigInput): string {
       airport: {
         type: 'http',
         url: input.subscriptionUrl,
-        path: './providers/airport.yaml',
-        interval: proxyProviderRefreshIntervalSeconds,
+        path: input.manageSubscriptionProviders
+          ? subscriptionProviderPath(input.subscriptionUrl, 'airport', input.subscriptionUrl)
+          : './providers/airport.yaml',
+        interval: input.manageSubscriptionProviders ? 0 : proxyProviderRefreshIntervalSeconds,
         'size-limit': proxyProviderSizeLimitBytes,
         'exclude-filter': noticeNodeExcludeFilter,
         'health-check': {
@@ -423,8 +445,8 @@ export function buildMihomoConfig(input: MihomoConfigInput): string {
     rules: useRuleSet
       ? dedupeRules([
           ...buildRulePrefix(),
-          ...buildPriorityProxyRules(selectorName),
-          ...buildYouYuRuleSetRules({ proxyTarget: selectorName })
+          ...buildPriorityProxyRules(selectorName, true),
+          ...buildYouYuRuleSetRules({ proxyTarget: selectorName, proxyFallbackDomains: aiFlowDomains })
         ])
       : buildManagedRules(selectorName)
   };
@@ -468,8 +490,8 @@ function buildInlineSubscriptionConfig(input: MihomoConfigInput): string | null 
       rules: useRuleSet
         ? dedupeRules([
             ...buildRulePrefix(),
-            ...buildPriorityProxyRules(selectorName),
-            ...buildYouYuRuleSetRules({ proxyTarget: selectorName })
+            ...buildPriorityProxyRules(selectorName, true),
+            ...buildYouYuRuleSetRules({ proxyTarget: selectorName, proxyFallbackDomains: aiFlowDomains })
           ])
         : buildManagedRules(selectorName)
     };
@@ -648,6 +670,10 @@ function buildRuntimeOptions(input: MihomoConfigInput) {
   };
 
   if (input.dnsEnhanced === true) {
+    const proxyDnsDomains =
+      input.ruleProfile === 'subscription'
+        ? [...steamAccelerationDomains, ...codexDnsDomains]
+        : [...steamAccelerationDomains, ...steamDownloadDomains, ...youYuServiceDnsDomains];
     options.dns = {
       enable: true,
       listen: `127.0.0.1:${input.dnsPort ?? 1053}`,
@@ -657,8 +683,7 @@ function buildRuntimeOptions(input: MihomoConfigInput) {
       'enhanced-mode': 'fake-ip',
       'fake-ip-range': '198.18.0.1/16',
       'fake-ip-filter': [
-        '*.lan',
-        '*.local',
+        ...localDnsSuffixes.map((domain) => '+.' + domain),
         'localhost.ptlogin2.qq.com',
         'dns.msftncsi.com',
         'www.msftconnecttest.com',
@@ -670,10 +695,7 @@ function buildRuntimeOptions(input: MihomoConfigInput) {
       'default-nameserver': ['223.5.5.5', '119.29.29.29'],
       nameserver: ['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query'],
       'nameserver-policy': Object.fromEntries(
-        [...new Set([...steamAccelerationDomains, ...codexDnsDomains])].map((domain) => [
-          `+.${domain}`,
-          [...stableProxyDnsResolvers]
-        ])
+        [...new Set(proxyDnsDomains)].map((domain) => [`+.${domain}`, [...stableProxyDnsResolvers]])
       ),
       'direct-nameserver': ['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query'],
       'proxy-server-nameserver': ['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query'],
@@ -745,6 +767,14 @@ function buildSubscriptionConfig(input: MihomoConfigInput): string | null {
     sanitizeDnsConfig(merged);
     sanitizeHealthCheckUrls(merged);
     sanitizeProviderResourceBounds(merged);
+    if (input.manageSubscriptionProviders && isRecord(merged['proxy-providers'])) {
+      for (const [name, provider] of Object.entries(merged['proxy-providers'])) {
+        if (isRecord(provider) && String(provider.type).toLowerCase() === 'http' && typeof provider.url === 'string') {
+          provider.path = subscriptionProviderPath(input.subscriptionUrl, name, provider.url);
+          provider.interval = 0;
+        }
+      }
+    }
     sanitizeSubscriptionNoticeNodes(merged);
 
     const ruleProfile = input.ruleProfile ?? 'ruleset';
@@ -767,8 +797,8 @@ function buildSubscriptionConfig(input: MihomoConfigInput): string | null {
       );
       merged.rules = dedupeRules([
         ...buildRulePrefix(),
-        ...buildPriorityProxyRules(proxyTarget),
-        ...buildYouYuRuleSetRules({ proxyTarget })
+        ...buildPriorityProxyRules(proxyTarget, true),
+        ...buildYouYuRuleSetRules({ proxyTarget, proxyFallbackDomains: aiFlowDomains })
       ]);
     } else {
       merged.rules = buildRulesForFullSubscription(merged.rules, proxyTarget);
@@ -1023,11 +1053,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function buildPriorityProxyRules(proxyTarget: string): string[] {
+function buildPriorityProxyRules(proxyTarget: string, smartRules = false): string[] {
+  const downloadRules = smartRules
+    ? steamDownloadDomains.map((domain) => 'DOMAIN-SUFFIX,' + domain + ',' + steamDownloadPolicy)
+    : [];
+  const steamDomains = smartRules
+    ? steamAccelerationDomains.filter((domain) => !steamDownloadDomains.includes(domain))
+    : steamAccelerationDomains;
   return [
-    ...steamProcessNames.map((name) => `PROCESS-NAME,${name},${proxyTarget}`),
-    ...buildYouYuCriticalProxyRules(proxyTarget),
-    ...[...aiFlowDomains, ...steamAccelerationDomains].map((domain) => `DOMAIN-SUFFIX,${domain},${proxyTarget}`)
+    ...downloadRules,
+    ...steamProcessNames.map((name) => 'PROCESS-NAME,' + name + ',' + proxyTarget),
+    ...steamDomains.map((domain) => 'DOMAIN-SUFFIX,' + domain + ',' + proxyTarget),
+    ...(smartRules
+      ? []
+      : [
+          ...buildYouYuCriticalProxyRules(proxyTarget),
+          ...aiFlowDomains.map((domain) => 'DOMAIN-SUFFIX,' + domain + ',' + proxyTarget)
+        ])
   ];
 }
 
@@ -1035,7 +1077,10 @@ function buildRulePrefix(): string[] {
   return dedupeStringRules([
     ...buildRemoteDesktopDirectRules(),
     ...buildDomesticAppDirectRules(),
-    ...buildMicrosoftStoreDirectRules()
+    ...buildMicrosoftStoreDirectRules(),
+    ...localDnsSuffixes.map((domain) => 'DOMAIN-SUFFIX,' + domain + ',DIRECT'),
+    ...localIpv4Cidrs.map((cidr) => 'IP-CIDR,' + cidr + ',DIRECT,no-resolve'),
+    ...localIpv6Cidrs.map((cidr) => 'IP-CIDR6,' + cidr + ',DIRECT,no-resolve')
   ]);
 }
 
@@ -1055,10 +1100,7 @@ function buildMicrosoftStoreDirectRules(): string[] {
 }
 
 function buildChinaDirectRules(): string[] {
-  return [
-    ...chinaDirectDomains.map((domain) => `DOMAIN-SUFFIX,${domain},DIRECT`),
-    ...chinaDirectCidrs.map((cidr) => `IP-CIDR,${cidr},DIRECT,no-resolve`)
-  ];
+  return chinaDirectDomains.map((domain) => 'DOMAIN-SUFFIX,' + domain + ',DIRECT');
 }
 
 function isPriorityProxyRule(normalizedRule: string): boolean {
