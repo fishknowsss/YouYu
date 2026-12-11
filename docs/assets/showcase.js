@@ -7,44 +7,50 @@ const image = document.querySelector('#tour-image');
 const title = document.querySelector('#tour-title');
 const description = document.querySelector('#tour-description');
 const prompt = document.querySelector('#tour-prompt');
+const getTheme = () =>
+  document.documentElement.dataset.theme === 'dark' ||
+  (!document.documentElement.dataset.theme && window.matchMedia('(prefers-color-scheme: dark)').matches)
+    ? 'dark'
+    : 'light';
+
 const scenes = {
   easy: [
     '日常，只需一个按钮',
-    '打开后连接，用完后停止。小白模式把日常需要的操作留在首页。',
-    '点击中央按钮，体验连接和停止。',
-    'home-easy.png',
+    '紧凑 380×420 小窗居中呈现，打开即连，用完即停。',
+    '点击中央小鱿鱼体验连接，或点右上角进入专业模式。',
+    'easy',
     'easy',
     'home'
   ],
   advanced: [
     '需要调整时，看得更清楚',
-    '当前节点、延迟、代理模式、流量和诊断，都在同一个控制台里。',
-    '试试手动选点，或切换规则、全局与直连。',
-    'home-advanced.png',
+    '当前节点、延迟、代理模式、运行数据与错误诊断，都在同一控制台。',
+    '试试切换规则 / 全局 / 直连，或点击右上角回到小白模式。',
+    'home',
     'advanced',
     'home'
   ],
   nodes: [
-    '先看延迟，再选节点',
-    '单独测速、全部测速、手动切换或自动选择，按当前网络情况决定。',
-    '选择一个节点，再返回首页查看变化。',
-    'nodes.png',
+    '按延迟排序，一眼选最快',
+    '支持默认 / 按延迟排序，自动标注最快可用节点，单项测速与带宽速测一应俱全。',
+    '试试切换“按延迟”或点“带宽”体验真实节点交互。',
+    'nodes',
     'advanced',
     'nodes'
   ],
   test: [
-    '哪里连不上，逐项看结果',
-    '常用服务集中测试，查看耗时、出口和实际策略链，排查更有依据。',
-    '点击测试，展开一项结果看看。',
-    'connectivity-test.png',
+    '15 项服务，单屏直出结果',
+    '涵盖 Steam、AI 服务与 t.co 短链，集中查看耗时、出口 IP 与实际策略链。',
+    '点击“测全部”或单项“重测”，查看底部详情栏。',
+    'test',
     'advanced',
     'test'
   ],
   settings: [
-    '让设置适合你的用法',
-    '订阅、规则、TUN 与局域网访问集中管理；网络修复、诊断和更新也在这里。',
-    '调整设置后保存，或试试网络修复。',
-    'settings.png',
+    '横向分段滑块，清晰顺手',
+    '订阅、规则来源、后台刷新与 TUN 虚拟网卡集中管理，导出诊断与签名更新也在本页。',
+    '试试滑动规则来源、刷新周期或 TUN 开关。',
+    'settings',
     'advanced',
     'settings'
   ]
@@ -52,23 +58,26 @@ const scenes = {
 const operations = {
   connect: ['连接已启动', '当前节点、流量和连接状态会随启动结果更新。'],
   stop: ['代理已停止', '日常用完即可停止；节点与模式选择会保留。'],
-  select: ['当前节点已切换', '首页会同步所选节点与延迟，运行数据也可以在那里查看。'],
-  speed: ['看看节点的延迟', '这里使用固定示例结果。安装版会通过实际网络测速。'],
+  select: ['当前节点已切换', '首页与菜单栏会实时同步所选节点与延迟。'],
+  speed: ['节点延迟与带宽测速', '这里使用固定示例结果；安装版会通过实际网络测速。'],
   auto: ['交给自动选择', '可以按策略自动选点，也可以随时回到手动选择。'],
-  rule: ['按访问目标分流', '规则模式根据规则决定代理或直连，适合日常使用。'],
-  global: ['统一使用代理', '全局模式让流量经过选定的代理节点。'],
+  rule: ['按访问目标分流', '规则模式根据智能或机场规则决定代理或直连，适合日常使用。'],
+  global: ['统一使用代理', '全局模式让全部流量经过选定的代理节点。'],
   direct: ['直接访问目标', '直连模式不经过代理节点。'],
   repair: ['清理网络设置', '安装版会停止代理并清理相关残留，帮助恢复网络。'],
   subscription: ['刷新订阅与节点', '安装版会根据订阅内容更新节点，演示使用示例节点。'],
   diagnostics: ['导出诊断，方便排查', '安装版会保存脱敏诊断文件；网页只演示操作反馈。'],
-  update: ['在软件内检查更新', '安装版支持检查和安装更新，网页只演示检查结果。'],
-  petPreview: ['看看它的每一种状态', '这里和软件共用 24 种状态的预览。向下到桌宠展示区，还可以请它出来。']
+  update: ['在软件内检查更新', 'macOS 使用 Ed25519 签名独立更新源，一键校验安装。'],
+  petPreview: ['24 种桌宠状态画廊', '选中任意卡片自动播放动态；向下滚动到桌宠区，还可以把小鱿鱼请出来玩。']
 };
-let current = 'easy';
+let current = 'advanced';
 let frame;
 let ready = false;
 let timeout;
 let running = true;
+function sceneImage(slug) {
+  return `screenshots/mac/${slug}-${getTheme()}.webp`;
+}
 function describe(headline, copy, next = '') {
   const changed = title.textContent !== headline;
   title.textContent = headline;
@@ -94,7 +103,7 @@ function markScene(key) {
     .querySelectorAll('[data-scene]')
     .forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.scene === key)));
   const scene = scenes[key];
-  image.src = `screenshots/${scene[3]}`;
+  image.src = sceneImage(scene[3]);
   image.alt = `YouYu ${document.querySelector(`[data-scene="${key}"]`).textContent}实际界面`;
   describe(...scene.slice(0, 3));
   if (ready) fitDemo();
@@ -121,6 +130,15 @@ document.querySelector('.tour-scenes').hidden = false;
 document.querySelector('.preview-link').addEventListener('click', () => {
   selectScene(document.querySelector('[data-mode][aria-pressed="true"]').dataset.mode);
 });
+function syncDemoTheme() {
+  const theme = getTheme();
+  if (!ready && scenes[current]) image.src = sceneImage(scenes[current][3]);
+  if (frame?.contentWindow) {
+    frame.contentWindow.postMessage({ source: 'youyu-site', type: 'theme', theme }, location.origin);
+  }
+}
+document.addEventListener('youyu:theme-change', syncDemoTheme);
+
 function resetDemo() {
   clearTimeout(timeout);
   frame?.remove();
@@ -140,12 +158,13 @@ function loadDemo() {
   stage.classList.add('is-loading');
   stage.setAttribute('aria-busy', 'true');
   frame = document.createElement('iframe');
-  frame.title = 'YouYu 软件交互演示';
+  frame.title = 'YouYu macOS 液态玻璃软件交互演示';
   frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
   frame.referrerPolicy = 'no-referrer';
   const url = new URL(start.dataset.demoSrc, location.href);
   url.searchParams.set('mode', scenes[current][4]);
   url.searchParams.set('page', scenes[current][5]);
+  url.searchParams.set('theme', getTheme());
   frame.src = url.href;
   frame.className = 'demo-frame';
   frame.hidden = true;
@@ -193,7 +212,7 @@ window.addEventListener('message', (event) => {
     stage.removeAttribute('aria-busy');
     start.hidden = true;
     status.hidden = true;
-    // A scene may have been selected while the bundle was loading.
+    syncDemoTheme();
     selectScene(current);
   } else if (Object.hasOwn(scenes, key)) markScene(key);
   else if (Object.hasOwn(operations, key)) describe(...operations[key]);

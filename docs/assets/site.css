@@ -78,6 +78,7 @@
 html {
   scroll-behavior: smooth;
   scroll-padding-top: 104px;
+  overflow-x: clip;
 }
 body {
   margin: 0;
@@ -87,6 +88,7 @@ body {
   background-repeat: no-repeat;
   font-size: 16px;
   line-height: 1.7;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
 }
 a {
@@ -280,22 +282,27 @@ nav .nav-download:hover {
 .option-tag {
   margin-bottom: 14px;
 }
+.hero-copy {
+  min-width: 0;
+}
 .hero-sublink {
   display: inline-flex;
   align-items: center;
-  min-height: 46px;
-  padding-inline: 6px;
+  min-height: 32px;
+  margin-top: 4px;
+  padding-inline: 2px;
   color: var(--accent);
   font-size: 14.5px;
   font-weight: 580;
   text-decoration: none;
+  flex-basis: 100%;
 }
 .hero-sublink:hover {
   text-decoration: underline;
 }
 .hero {
-  min-height: calc(100vh - var(--header-height));
-  min-height: calc(100svh - var(--header-height));
+  min-height: min(780px, calc(100vh - var(--header-height)));
+  min-height: min(780px, calc(100svh - var(--header-height)));
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
   align-items: center;
@@ -458,17 +465,6 @@ h1 span {
   border-radius: 12px;
   border: 1px solid var(--hairline);
   background: var(--bg);
-}
-.preview-stage.is-compact-preview {
-  display: grid;
-  place-items: center;
-  padding: 16px;
-}
-.preview-stage.is-compact-preview img {
-  width: auto;
-  height: 100%;
-  border-radius: 14px;
-  box-shadow: 0 10px 28px rgba(22, 14, 38, 0.16);
 }
 .preview-stage img {
   width: 100%;
@@ -649,9 +645,24 @@ h1 span {
   height: 600px;
 }
 .tour-footnote {
-  padding: 12px 16px;
-  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  font-size: 13.5px;
   color: var(--muted);
+  border-top: 1px solid var(--hairline);
+}
+.tour-footnote-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.tour-footnote .text-action {
+  min-height: 30px;
+  padding: 4px 12px;
+  font-size: 13px;
 }
 .tour-mobile-hint {
   display: none;
@@ -1142,6 +1153,7 @@ h1 span {
     flex-direction: row;
     justify-content: flex-start;
     flex-wrap: wrap;
+    max-width: 100%;
     gap: 4px;
   }
   .tour-scenes button {
@@ -1282,6 +1294,14 @@ h1 span {
   background: var(--field-hover);
   color: var(--accent-hover);
 }
+:root[data-theme='dark'] .no-pet-option .button {
+  color: #dfd0ff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .no-pet-option .button {
+    color: #dfd0ff;
+  }
+}
 .download-details {
   display: flex;
   justify-content: space-between;
@@ -1291,7 +1311,9 @@ h1 span {
   margin-top: 24px;
 }
 .download-details p {
-  max-width: 34em;
+  max-width: none;
+  font-size: 14.5px;
+  color: var(--muted);
 }
 .install-guide {
   margin-top: 32px;
@@ -1565,6 +1587,18 @@ h1 span {
   }
   .hero-actions {
     margin-top: 22px;
+    gap: 10px;
+  }
+  .hero-actions .button {
+    padding: 10px 16px;
+    font-size: 15px;
+  }
+  .tour-viewport {
+    max-width: 100%;
+  }
+  .tour-footnote {
+    flex-wrap: wrap;
+    gap: 6px 12px;
   }
   .hero-preview {
     padding: 10px;

@@ -1,0 +1,166 @@
+/* Web showcase presentation layer for the authentic macOS Liquid Glass demo. */
+html.youyu-mac {
+  --mygo-titlebar-height: 44px;
+  --mac-titlebar-height: 44px;
+  --mygo-titlebar-inset-left: 72px;
+  --mac-professional-scale: 1;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+html.youyu-mac body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+html.youyu-mac #root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Authentic macOS traffic lights inside the demo window titlebar. */
+.youyu-mac .mac-demo-titlebar {
+  position: absolute;
+  inset: 0 0 auto;
+}
+
+.youyu-mac .mac-demo-lights {
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.youyu-mac .mac-demo-lights i {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 0.5px solid rgb(0 0 0 / 16%);
+}
+
+.youyu-mac .mac-demo-lights i:nth-child(1) {
+  background: #ff5f57;
+}
+
+.youyu-mac .mac-demo-lights i:nth-child(2) {
+  background: #febc2e;
+}
+
+.youyu-mac .mac-demo-lights i:nth-child(3) {
+  background: #28c840;
+}
+
+.youyu-mac .mac-demo-title-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: block;
+  box-shadow: 0 1px 2px rgb(34 18 64 / 16%);
+}
+
+/* Keep the full 900x600 professional shell crisp inside the iframe root. */
+.youyu-mac .app-shell {
+  width: 100%;
+  height: 100%;
+}
+
+.youyu-mac .app-shell.advanced-shell {
+  width: 100%;
+  height: 100%;
+  zoom: 1;
+  padding-top: var(--mac-titlebar-height);
+}
+
+.youyu-mac .advanced-shell :is(.sidebar, .main-surface) {
+  height: 100%;
+}
+
+/* Restore native macOS active pill surfaces when WebGL MacMaterial is omitted in web demo. */
+.youyu-mac .nav-list button.active,
+.youyu-mac .nav-list button[aria-current='page'] {
+  background: var(--mac-nav-pill-bg) !important;
+  border: 1px solid var(--mac-nav-pill-border) !important;
+  box-shadow: var(--mac-nav-pill-shadow) !important;
+}
+
+.youyu-mac .node-mode-toggle button.active,
+.youyu-mac .mode-strip button.active {
+  background: var(--mac-primary-bg) !important;
+  color: #ffffff !important;
+  border: 1px solid var(--mac-primary-border) !important;
+  box-shadow: var(--mac-segment-shadow) !important;
+}
+
+html[data-theme='dark'].youyu-mac .node-mode-toggle button.active,
+html[data-theme='dark'].youyu-mac .mode-strip button.active {
+  background: linear-gradient(180deg, #8356ce 0%, #6f44b8 100%) !important;
+  color: #ffffff !important;
+  border-color: rgb(255 255 255 / 14%) !important;
+}
+
+/* True 380x420 floating macOS compact window for Easy Mode inside the 900x600 stage. */
+html.youyu-mac[data-youyu-mode='easy'] body {
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(640px 420px at 50% 42%, rgb(156 122 224 / 14%), transparent 70%),
+    linear-gradient(180deg, #f0ebf8 0%, #e7dff3 100%);
+}
+
+html.youyu-mac[data-theme='dark'][data-youyu-mode='easy'] body {
+  background:
+    radial-gradient(640px 420px at 50% 42%, rgb(138 96 226 / 18%), transparent 70%),
+    linear-gradient(180deg, #171321 0%, #110e19 100%);
+}
+
+html.youyu-mac[data-youyu-mode='easy'] #root {
+  width: 380px;
+  height: 420px;
+  border-radius: 18px;
+  border: 1px solid var(--mac-frame-line);
+  box-shadow:
+    inset 0 1px 0 var(--mac-glass-edge),
+    0 24px 56px rgb(30 16 58 / 16%),
+    0 4px 14px rgb(30 16 58 / 8%);
+}
+
+html.youyu-mac[data-theme='dark'][data-youyu-mode='easy'] #root {
+  border-color: rgb(255 255 255 / 12%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 8%),
+    0 28px 64px rgb(0 0 0 / 54%),
+    0 6px 18px rgb(0 0 0 / 34%);
+}
+
+html.youyu-mac[data-youyu-mode='easy'] .app-shell.easy-shell {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+html.youyu-mac[data-youyu-mode='easy'] .easy-shell .main-surface {
+  height: calc(100% - var(--mac-titlebar-height));
+}
+
+/* Smooth fade when switching between Easy and Professional modes in the web demo. */
+.youyu-mac .mac-mode-button > span {
+  transition: opacity 160ms ease;
+}
+
+.youyu-mac .mac-mode-button > span.is-visible {
+  opacity: 1;
+}
+
+.youyu-mac .original-mode-return {
+  display: none !important;
+}
