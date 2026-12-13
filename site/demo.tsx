@@ -23,7 +23,7 @@ document.documentElement.classList.add('youyu-mac');
 document.documentElement.dataset.theme = initialTheme;
 document.documentElement.dataset.youyuMode = params.get('mode') === 'easy' ? 'easy' : 'advanced';
 
-// Clean macOS showcase snapshot: remove test warning notice and reflect macOS version cleanly.
+// Clean macOS showcase snapshot: remove test warning notice and allow interactive rule slider.
 function sanitizeDemoSnapshot(snapshot: AppSnapshot): AppSnapshot {
   return {
     ...snapshot,
@@ -74,7 +74,7 @@ function report(key: string) {
 
 const enhancedApi = Object.assign({}, api, {
   async testNodeBandwidth(nodeName: string) {
-    await new Promise((resolve) => setTimeout(resolve, 520));
+    await new Promise((resolve) => setTimeout(resolve, 480));
     const mbps = demoBandwidthByNode[nodeName] ?? 134.6;
     report('speed');
     return {
@@ -133,18 +133,15 @@ window.youyu = new Proxy(enhancedApi, {
 });
 
 const root = createRoot(document.getElementById('root')!);
-let revision = 0;
-function render() {
-  root.render(
-    <RendererErrorBoundary>
-      <App key={revision++} />
-    </RendererErrorBoundary>
-  );
-}
-render();
+root.render(
+  <RendererErrorBoundary>
+    <App />
+  </RendererErrorBoundary>
+);
 
 let previous = '';
 let loaded = false;
+let themeSwitchTimer: number | undefined;
 const pages: Record<string, string> = {
   首页: 'advanced',
   节点: 'nodes',
@@ -157,7 +154,9 @@ const observer = new MutationObserver(() => {
   const shell = document.querySelector('.app-shell');
   if (!shell) return;
   const isEasy = shell.classList.contains('easy-shell');
-  document.documentElement.dataset.youyuMode = isEasy ? 'easy' : 'advanced';
+  if (!document.documentElement.dataset.demoTransition) {
+    document.documentElement.dataset.youyuMode = isEasy ? 'easy' : 'advanced';
+  }
   if (!loaded) {
     loaded = true;
     report('ready');
@@ -179,7 +178,14 @@ observer.observe(document.getElementById('root')!, {
 window.addEventListener('message', (event) => {
   if (event.source !== parent || event.origin !== location.origin || event.data?.source !== 'youyu-site') return;
   if (event.data.type === 'theme' && (event.data.theme === 'light' || event.data.theme === 'dark')) {
-    document.documentElement.dataset.theme = event.data.theme;
+    if (document.documentElement.dataset.theme !== event.data.theme) {
+      document.documentElement.classList.add('is-theme-switching');
+      document.documentElement.dataset.theme = event.data.theme;
+      window.clearTimeout(themeSwitchTimer);
+      themeSwitchTimer = window.setTimeout(() => {
+        document.documentElement.classList.remove('is-theme-switching');
+      }, 280);
+    }
     return;
   }
   const { mode, page = 'home' } = event.data;
@@ -189,11 +195,10 @@ window.addEventListener('message', (event) => {
     !['home', 'nodes', 'test', 'settings', 'petPreview'].includes(page)
   )
     return;
-  document.documentElement.dataset.youyuMode = mode;
   const url = new URL(location.href);
   url.searchParams.set('mode', mode);
   url.searchParams.set('page', page);
   history.replaceState(null, '', url);
-  previous = '';
-  render();
+  // Navigate live inside the mounted React App — zero remount, zero flash, state preserved!
+  window.__youyuDemoNavigate?.(mode, page);
 });

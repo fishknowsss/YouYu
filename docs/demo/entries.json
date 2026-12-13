@@ -35,7 +35,7 @@
     "name": "react"
   },
   "index.html": {
-    "file": "assets/demo-B1nGLyHd.js",
+    "file": "assets/demo-CVe5CXtd.js",
     "name": "demo",
     "src": "index.html",
     "isEntry": true,
@@ -45,7 +45,7 @@
       "_pet-sprite--79Mbtcy.js"
     ],
     "css": [
-      "assets/demo-BJfUxENY.css"
+      "assets/demo-DPtl2HCr.css"
     ],
     "assets": [
       "assets/youyu-icon-BcIhgbtb.png",
@@ -53,7 +53,7 @@
     ]
   },
   "pet.tsx": {
-    "file": "assets/pet-DcQP7E46.js",
+    "file": "assets/pet-CxAQXWnB.js",
     "name": "pet",
     "src": "pet.tsx",
     "isEntry": true,

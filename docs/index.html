@@ -14,7 +14,7 @@
     <link rel="canonical" href="https://fishknowsss.github.io/YouYu/" />
     <link rel="icon" type="image/png" href="assets/youyu-icon.png" />
     <link rel="apple-touch-icon" href="assets/youyu-icon.png" />
-    <link rel="stylesheet" href="assets/site.css?v=ce83d8a3e1" />
+    <link rel="stylesheet" href="assets/site.css?v=dd4ce4058a" />
     <link rel="preload" as="image" href="screenshots/mac/home-light.webp" />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="zh_CN" />
@@ -49,16 +49,16 @@
         "author": { "@type": "Organization", "name": "118 Studio" }
       }
     </script>
-    <script src="assets/site.js?v=26ac1066d2" defer></script>
-    <script type="module" src="assets/showcase.js?v=0f1443ab61"></script>
-    <script src="assets/pages.js?v=747527b1f1" defer></script>
+    <script src="assets/site.js?v=02cf30cde9" defer></script>
+    <script type="module" src="assets/showcase.js?v=b9974b5533"></script>
+    <script src="assets/pages.js?v=17979b0beb" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#top">跳到正文</a>
     <div class="header-shell">
       <header class="site-header page-width">
         <a class="brand" href="index.html" aria-label="YouYu 首页">
-          <img src="assets/youyu-icon.png" width="36" height="36" alt="" />
+          <img src="assets/youyu-icon.png" width="34" height="34" alt="" />
           <span>YouYu</span>
         </a>
         <div class="header-actions">
@@ -66,6 +66,7 @@
         </div>
         <nav id="site-nav" aria-label="页面导航">
           <a href="index.html#features">产品体验</a>
+          <a href="index.html#companion">桌宠</a>
           <a href="guide.html">使用指南</a>
           <a class="nav-updates" href="changelog.html">更新记录</a>
           <a class="nav-source" href="https://github.com/fishknowsss/YouYu">源码</a>
@@ -85,15 +86,16 @@
     </div>
 
     <main id="top">
-      <section class="hero page-width" aria-labelledby="hero-title">
+      <section class="hero screen-section page-width" aria-labelledby="hero-title">
         <div class="hero-copy">
           <div class="platform-pills" data-reveal="rise">
-            <span>macOS Apple Silicon 原生</span>
+            <span>macOS Apple Silicon 纯原生</span>
             <span>Windows 10 / 11 x64</span>
           </div>
           <h1 id="hero-title" data-reveal="title">日常一键连接<br /><span>需要时，细致调整</span></h1>
           <p class="hero-summary" data-reveal="rise">
-            轻巧克制的 Mihomo 桌面客户端。小白模式一键启停，专业模式掌控节点排序、规则分流、TUN、流量与连通性测试。
+            轻巧克制的 Mihomo 桌面客户端。内置离线内核开箱即用，macOS 纯原生 MyGo 架构自带后台 20
+            秒休眠省内存、跨网卡切网自愈与原生菜单栏控制。
           </p>
           <div class="hero-actions" data-reveal="rise">
             <a
@@ -111,11 +113,11 @@
             <a class="hero-sublink" href="download.html">全部版本与无桌宠版 ↗</a>
           </div>
           <p class="release-note" data-reveal="rise">
-            macOS v1.8.21（DMG 约 16 MB）· Windows v<span data-release-version>1.8.7</span> · MIT 开源
+            macOS v1.8.21（DMG 16.6 MB）· Windows v<span data-release-version>1.8.7</span> · MIT 开源
           </p>
-          <p class="subscription-note">内置离线内核，开箱即用；公开安装包不内置订阅，请使用自己的订阅。</p>
+          <p class="subscription-note">内置精简离线内核，无需二次下载；公开安装包不内置订阅，请保存自己的订阅。</p>
         </div>
-        <figure class="hero-preview" data-pet-src="demo/assets/pet-DcQP7E46.js">
+        <figure class="hero-preview" data-pet-src="demo/assets/pet-CxAQXWnB.js">
           <div class="preview-toolbar" hidden>
             <div class="mode-switch" role="group" aria-label="切换界面预览" data-active-mode="advanced">
               <button type="button" data-mode="easy" aria-pressed="false">小白模式</button>
@@ -127,8 +129,8 @@
             <img
               id="hero-image"
               src="screenshots/mac/home-light.webp"
-              width="1770"
-              height="1180"
+              width="1800"
+              height="1200"
               fetchpriority="high"
               alt="YouYu macOS 专业模式，液态玻璃界面显示当前节点、延迟、流量和诊断"
               data-reveal="picture"
@@ -140,11 +142,11 @@
         </figure>
       </section>
 
-      <section class="section page-width" id="features" aria-labelledby="features-title">
+      <section class="section screen-section page-width" id="features" aria-labelledby="features-title">
         <div class="tour-heading">
           <div class="section-heading">
             <h2 id="features-title" data-reveal="rise">先用起来，再按需要调整</h2>
-            <p data-reveal="rise">从日常启停，到节点、测试和设置，直接在网页里体验 YouYu 的真实交互。</p>
+            <p data-reveal="rise">无需下载即可在网页中操作真实 macOS 液态玻璃界面，所有切换一镜到底保留实时状态。</p>
           </div>
           <div class="tour-scenes" role="group" aria-label="选择体验场景" hidden>
             <button type="button" data-scene="easy" aria-pressed="false">日常连接</button>
@@ -174,7 +176,7 @@
                 <button
                   class="text-action"
                   id="demo-start"
-                  data-demo-src="demo/index.html?v=6f4385019c"
+                  data-demo-src="demo/index.html?v=e389478c81"
                   type="button"
                   hidden
                 >
@@ -188,21 +190,23 @@
           <aside class="tour-guide" aria-label="功能导览">
             <div class="tour-description" aria-live="polite" aria-atomic="true">
               <h3 id="tour-title">需要调整时，看得更清楚</h3>
-              <p id="tour-description">当前节点、延迟、代理模式、运行数据与错误诊断，都在同一控制台。</p>
-              <p class="tour-prompt" id="tour-prompt">试试切换规则 / 全局 / 直连，或点击右上角回到小白模式。</p>
+              <p id="tour-description">当前节点、延迟、代理模式、运行数据与错误诊断，全部汇聚在同一控制台。</p>
+              <p class="tour-prompt" id="tour-prompt">试试切换规则 / 全局 / 直连，或点击右上角顺滑切回小白模式。</p>
             </div>
           </aside>
         </div>
       </section>
 
-      <section class="section pet-section page-width" id="companion" aria-labelledby="pet-title">
+      <section class="section screen-section pet-section page-width" id="companion" aria-labelledby="pet-title">
         <figure class="pet-showcase">
           <figcaption data-reveal="rise">
             <h2 id="pet-title">桌面上，多一个小伙伴</h2>
-            <p>唤出后，单击挥手，双击跳跃。<br />拖动时跟随方向，贴边探头、顶栏倒睡或底栏休息。</p>
-            <p>它用 24 种动作回应连接状态。<br />喜欢清静桌面时，Windows 也提供无桌宠版，macOS 支持随时隐藏。</p>
+            <p>
+              唤出后遵循与软件一致的真实桌面物理：拖动到屏幕任意位置松手会原地停留，靠近左右边缘自动贴边探头、眨眼入睡，靠近顶栏倒挂小憩。
+            </p>
+            <p>它用 24 种状态实时回应连接变化。喜欢清静桌面时，macOS 支持随时隐藏，Windows 提供独立无桌宠版。</p>
             <button class="text-action" type="button" data-release-pet hidden>请它出来</button>
-            <p class="pet-instructions">双击或长按桌宠也可唤出，拖动移动，Esc 收回。</p>
+            <p class="pet-instructions">双击或长按小鱿鱼也可唤出，右键打开动作菜单，Esc 顺滑收回。</p>
             <p class="pet-status" role="status" hidden></p>
           </figcaption>
           <div
@@ -215,40 +219,49 @@
               <img
                 id="pet-backdrop-image"
                 src="screenshots/mac/home-light.webp"
-                width="1770"
-                height="1180"
+                width="1800"
+                height="1200"
                 loading="lazy"
                 alt=""
               />
             </div>
             <button class="pet-character" type="button" aria-label="YouYu 桌宠：单击挥手，双击或长按唤出" disabled>
               <span class="pet-sprite" aria-hidden="true"
-                ><img class="pet-poster" src="assets/youyu-icon.png" width="160" height="160" alt="" loading="lazy"
+                ><img class="pet-poster" src="assets/pet-idle.png" width="192" height="208" alt="" loading="lazy"
               /></span>
             </button>
             <div class="pet-controls" role="group" aria-label="预览桌宠动作" hidden>
               <button type="button" data-pet-action="wave">挥手</button>
-              <button type="button" data-pet-action="walk">走走</button>
-              <button type="button" data-pet-action="sleep" aria-pressed="false">睡觉</button>
+              <button type="button" data-pet-action="jump">跳起</button>
+              <button type="button" data-pet-action="walk">游动</button>
+              <button type="button" data-pet-action="happy">开心</button>
+              <button type="button" data-pet-action="sleep" aria-pressed="false">趴睡</button>
             </div>
           </div>
         </figure>
       </section>
 
-      <section class="section download-section page-width" id="download" aria-labelledby="download-title">
+      <section
+        class="section screen-section download-section page-width"
+        id="download"
+        aria-labelledby="download-title"
+      >
         <div class="section-heading">
           <h2 id="download-title" data-reveal="rise">从这里开始使用 YouYu</h2>
           <p data-reveal="rise">
-            支持 macOS Apple Silicon（v1.8.21 纯原生 MyGo）与 Windows 10 / 11 x64（v<span data-release-version
+            提供 macOS Apple Silicon（v1.8.21 纯原生 MyGo）与 Windows 10 / 11 x64（v<span data-release-version
               >1.8.7</span
-            >）。所有版本均支持小白与专业模式，公开安装包不内置订阅。
+            >）。内置离线内核开箱即用，公开安装包不内置订阅。
           </p>
         </div>
         <div class="download-fields">
           <article class="download-option" data-reveal="rise">
             <span class="option-tag">macOS 14+ · Apple Silicon</span>
             <h3>macOS 原生版</h3>
-            <p>纯原生 MyGo 架构与精简离线内核，DMG 约 16 MB，完整液态玻璃界面、原生菜单栏与 Ed25519 签名更新。</p>
+            <p>
+              纯原生 MyGo 架构与精简离线内核，DMG 约 16.6 MB。含液态玻璃界面、原生菜单栏测速选点、20 秒后台休眠与
+              Ed25519 签名更新。
+            </p>
             <a
               class="button"
               href="https://github.com/fishknowsss/YouYu/releases/download/mac-v1.8.21/YouYu-1.8.21-arm64.dmg"
@@ -259,7 +272,7 @@
             <span class="option-tag">Windows 10 / 11 · x64</span>
             <h3>Windows 标准版</h3>
             <p>
-              代理、节点、测试与修复功能齐全，附带可互动的桌面宠物。<br class="wide-break" />Windows
+              代理、节点、15 项连通性测试、TUN 与网络修复齐全，附带可互动桌宠。<br class="wide-break" />Windows
               首次使用推荐这一版。
             </p>
             <a class="button" href="https://github.com/fishknowsss/YouYu/releases/download/v1.8.7/YouYu-1.8.7-x64.exe"
@@ -269,7 +282,7 @@
           <article class="download-option no-pet-option" data-reveal="rise">
             <span class="option-tag">Windows 10 / 11 · x64</span>
             <h3>Windows 无桌宠版</h3>
-            <p>保留相同的网络功能，不包含桌宠素材与窗口，使用独立应用内更新通道。</p>
+            <p>保留完全一致的网络核心与修复能力，不包含桌宠素材与独立窗口，使用独立应用内更新通道。</p>
             <a
               class="button"
               href="https://github.com/fishknowsss/YouYu/releases/download/v1.8.7/YouYu-1.8.7-x64-no.exe"
@@ -303,21 +316,21 @@
         </div>
       </section>
 
-      <section class="section faq page-width" id="faq" aria-labelledby="faq-title">
+      <section class="section screen-section faq page-width" id="faq" aria-labelledby="faq-title">
         <h2 id="faq-title" data-reveal="rise">常见问题</h2>
         <dl>
           <div data-reveal="rise">
             <dt>macOS 版和 Windows 版有什么区别？</dt>
             <dd>
-              macOS Apple Silicon 版采用纯原生 MyGo 架构（Go + WKWebView + 原生菜单栏 + 精简离线 Mihomo 内核），安装包约
-              16 MB，窗口隐藏后自动释放内存；Windows 版当前基于 Electron 稳定运行，后续也会逐步迁往统一的纯 Go
-              业务引擎。
+              macOS Apple Silicon 版采用纯原生 MyGo 架构（Go + WKWebView + 原生菜单栏 + 单份精简离线 Mihomo 内核），DMG
+              约 16.6 MB，窗口隐藏 20 秒后自动休眠释放内存，并具备跨物理网卡热切换与深睡眠自动恢复能力；Windows
+              版当前基于 Electron 稳定维护，后续也将复用同一套纯 Go 引擎演进。
             </dd>
           </div>
           <div data-reveal="rise">
             <dt>小白模式和专业模式要分别下载吗？</dt>
             <dd>
-              不用。所有版本都包含这两种模式。小白模式保留中央启停按钮与五态反馈，专业模式提供节点延迟排序、规则分流、TUN、15
+              不用。所有版本都包含这两种模式。小白模式保留中央启停按钮与五态反馈，专业模式提供节点延迟排序、带宽速测、规则分流、TUN、15
               项连通性测试与诊断导出。
             </dd>
           </div>
@@ -338,8 +351,8 @@
           <div data-reveal="rise">
             <dt>安装时遇到系统安全提示怎么办？</dt>
             <dd>
-              当前公开安装包尚未配置商业代码签名或 Apple 公证。请务必从本页链接的官方 GitHub Release
-              下载，核对校验清单后按系统提示放行即可。
+              当前公开安装包尚未配置商业代码签名或 Apple 公证。请务必从本页链接的官方 GitHub Release 下载，核对 SHA256
+              校验清单后按系统提示放行即可。
             </dd>
           </div>
           <div data-reveal="rise">

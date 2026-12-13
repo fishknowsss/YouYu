@@ -137,7 +137,7 @@ function macDemoPlugin() {
             )
             .replace(
               '      <AppShell',
-              '      <DemoMacTitlebar usageMode={controller.usageMode} onModeChange={controller.changeUsageMode} />\n      <AppShell'
+              '      <DemoMacTitlebar usageMode={controller.usageMode} onModeChange={controller.changeUsageMode} onPageChange={controller.setPage} />\n      <AppShell'
             )
         );
       }

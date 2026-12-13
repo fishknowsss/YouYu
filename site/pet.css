@@ -1,7 +1,9 @@
 :host {
-  font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
-  color: #21182e;
-  --accent-strong: #7441bd;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', 'Microsoft YaHei', system-ui,
+    sans-serif;
+  color: #1e1829;
+  --accent-strong: #6d3ec4;
   --font-weight-bold: 700;
 }
 * {
@@ -14,6 +16,10 @@
   width: 184px;
   height: 194px;
   pointer-events: none;
+  transition: opacity 200ms ease;
+}
+.pet-browser-window.is-returning {
+  opacity: 0.72;
 }
 .pet-root {
   width: 184px;
@@ -24,39 +30,90 @@
 .pet-hit-target {
   pointer-events: auto;
   cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
 }
 .pet-hit-target:active {
   cursor: grabbing;
 }
+.pet-hit-target:focus {
+  outline: none;
+}
+.pet-hit-target:focus-visible {
+  outline: 2px solid rgb(109 62 196 / 58%);
+  outline-offset: 2px;
+  border-radius: 24px;
+}
 .pet-sprite {
-  will-change: auto;
+  will-change: transform;
 }
 .pet-menu {
   position: absolute;
-  bottom: 100%;
-  width: 152px;
-  padding: 6px;
-  border-radius: 10px;
-  background: #fdfcff;
-  box-shadow: 0 4px 24px #21182e24;
+  bottom: calc(100% + 4px);
+  width: 156px;
+  padding: 5px;
+  border-radius: 13px;
+  border: 1px solid rgb(34 24 52 / 11%);
+  background: rgb(255 255 255 / 92%);
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 90%),
+    0 12px 30px rgb(28 16 54 / 16%);
   pointer-events: auto;
+}
+.pet-menu.is-below {
+  bottom: auto;
+  top: calc(100% + 4px);
 }
 .pet-menu button {
   font: inherit;
+  font-size: 13.5px;
+  font-weight: 550;
+  text-align: left;
   width: 100%;
-  min-height: 44px;
-  padding: 8px 12px;
+  min-height: 36px;
+  padding: 6px 12px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
-  color: #572b99;
+  color: #241b35;
   cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
 }
 .pet-menu button:hover {
-  background: #eee7f7;
+  background: rgb(109 62 196 / 11%);
+  color: #5a2fb0;
+}
+.pet-menu button:last-child {
+  color: #9e2550;
+}
+.pet-menu button:last-child:hover {
+  background: rgb(180 40 87 / 10%);
 }
 .pet-menu button:focus-visible {
-  outline: 2px solid #7441bd;
+  outline: 2px solid #6d3ec4;
+  outline-offset: -2px;
+}
+.pet-browser-window[data-theme='dark'] .pet-menu {
+  border-color: rgb(255 255 255 / 12%);
+  background: rgb(35 30 47 / 92%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 8%),
+    0 14px 36px rgb(0 0 0 / 48%);
+}
+.pet-browser-window[data-theme='dark'] .pet-menu button {
+  color: #efeaf8;
+}
+.pet-browser-window[data-theme='dark'] .pet-menu button:hover {
+  background: rgb(156 116 242 / 18%);
+  color: #d6c0ff;
+}
+.pet-browser-window[data-theme='dark'] .pet-menu button:last-child {
+  color: #f2a2bf;
 }
 @media (prefers-reduced-motion: reduce) {
   .pet-sprite {
