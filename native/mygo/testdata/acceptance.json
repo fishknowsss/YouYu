@@ -171,7 +171,7 @@
     {
       "id": "repair",
       "title": "安全网络修复",
-      "sources": ["network_check.go"],
+      "sources": ["network_check.go", "internal/biz/repair.go"],
       "methods": ["repair"],
       "requirements": [
         "先关闭并确认代理、再停内核、再清理缓存与系统状态。恢复有效运行意图",

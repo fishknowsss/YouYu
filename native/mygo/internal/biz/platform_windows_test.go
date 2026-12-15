@@ -123,6 +123,9 @@ func TestWindowsProxyRestoresOnlyOwnedFields(t *testing.T) {
 	if err := p.EnableSystemProxy(ctx, path, 50432); err != nil {
 		t.Fatal(err)
 	}
+	if err := p.RefreshSystemProxy(ctx, 50432); err != nil {
+		t.Fatal(err)
+	}
 	if got, _, _ := k.GetStringValue("ProxyServer"); got != "127.0.0.1:50432" {
 		t.Fatal("incorrect destination")
 	}
@@ -143,6 +146,9 @@ func TestWindowsProxyRestoresOnlyOwnedFields(t *testing.T) {
 	}
 	if err := k.SetStringValue("ProxyServer", "user-selected"); err != nil {
 		t.Fatal(err)
+	}
+	if err := p.RefreshSystemProxy(ctx, 50433); err == nil {
+		t.Fatal("reported success after user switched proxy")
 	}
 	if err := p.RestoreSystemProxy(ctx, path); err != nil {
 		t.Fatal(err)

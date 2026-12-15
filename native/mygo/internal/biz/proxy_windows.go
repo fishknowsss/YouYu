@@ -155,6 +155,31 @@ func (p *windowsPlatformAdapter) EnableSystemProxy(ctx context.Context, path str
 	return nil
 }
 
+// Refresh WinINET only while the live endpoint still belongs to this session.
+// Never rewrite the override list, PAC or another application's settings.
+func (p *windowsPlatformAdapter) RefreshSystemProxy(ctx context.Context, port int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	key, err := registry.OpenKey(registry.CURRENT_USER, p.proxyKey, registry.QUERY_VALUE)
+	if err != nil {
+		return fmt.Errorf("无法读取系统代理: %w", err)
+	}
+	defer key.Close()
+	server, err := readProxyValue(key, "ProxyServer")
+	if err != nil {
+		return err
+	}
+	enable, err := readProxyValue(key, "ProxyEnable")
+	if err != nil {
+		return err
+	}
+	if server.Text != net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) || enable.Number != 1 {
+		return errors.New("系统代理已更改，请停止后重新连接")
+	}
+	return p.notify()
+}
+
 func (p *windowsPlatformAdapter) RestoreSystemProxy(ctx context.Context, path string) error {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {

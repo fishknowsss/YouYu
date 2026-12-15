@@ -105,7 +105,7 @@ func main() {
 	if verifyWindow {
 		defer verification.cleanup()
 	}
-	defer service.close()
+	defer service.close(false)
 	mygo.Bind(service)
 	mygo.Bind(desktop)
 	mygo.App.OnWindowAllClosed(func() {})

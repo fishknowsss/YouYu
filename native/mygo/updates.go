@@ -73,7 +73,7 @@ func desktopMounted(ok bool) {
 			engine := service.engine
 			service.mu.Unlock()
 			if engine != nil {
-				_ = engine.ResumeAfterUpdate(context.Background())
+				_ = engine.ResumeAfterRestart(context.Background())
 			}
 			startUpdateScheduler()
 		}()
@@ -211,7 +211,11 @@ func closeForExit() error {
 	updates.mu.Unlock()
 	updates.op.Lock()
 	defer updates.op.Unlock()
-	err := service.close()
+	// An already staged update owns the next launch.
+	if updates.pending != nil {
+		core.relaunch.Store(false)
+	}
+	err := service.close(core.relaunch.Load())
 	if updates.pending == nil {
 		return err
 	}

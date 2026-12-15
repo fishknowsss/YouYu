@@ -176,7 +176,7 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 				candidate.cached = true
 			}
 		}
-		if unchanged || (source == startupSubscription && candidate.cached) {
+		if unchanged || (previous == nil && candidate.cached && (source == startupSubscription || source == currentSubscription)) {
 			if input.ProviderFile != "" {
 				if err := writeFileAtomic(filepath.Join(work, input.ProviderFile), data); err != nil {
 					return nil, err

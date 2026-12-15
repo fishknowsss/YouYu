@@ -7,9 +7,10 @@ import (
 )
 
 type Core struct {
-	relaunch    atomic.Bool
-	quitPending atomic.Bool
-	quitReady   atomic.Bool
+	relaunch     atomic.Bool
+	quitPending  atomic.Bool
+	quitReady    atomic.Bool
+	repairDialog atomic.Bool
 }
 
 var core = &Core{}
@@ -24,6 +25,7 @@ func (c *Core) beforeQuit(e *mygo.QuitEvent) bool {
 	}
 	go func() {
 		if err := closeForExit(); err != nil {
+			c.relaunch.Store(false)
 			log.Printf("exit cleanup: %v", err)
 			desktop.action(desktop.showMain)
 			c.quitPending.Store(false)

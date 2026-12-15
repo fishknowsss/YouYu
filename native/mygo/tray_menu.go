@@ -311,9 +311,36 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 		&mygo.MenuItem{Label: "右下贴边", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.dockPetBottomRightLocked) }},
 		&mygo.MenuItem{Label: "隐藏桌宠", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(func() { d.hidePetLocked(true) }) }},
 		mygo.Separator(),
-		&mygo.MenuItem{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	)
+	if runtime.GOOS == "windows" {
+		items = append(items, &mygo.MenuItem{Label: "网络修复…", Click: func(*mygo.MenuItem, *mygo.Window) { go d.repairFromTray() }})
+	}
+	items = append(items, &mygo.MenuItem{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }})
 	return items
+}
+
+func (d *Desktop) repairFromTray() {
+	if !core.repairDialog.CompareAndSwap(false, true) {
+		return
+	}
+	defer core.repairDialog.Store(false)
+	answer, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Type:    mygo.MessageInfo,
+		Title:   "网络修复",
+		Message: "选择修复方式",
+		Detail:  "先尝试修复当前连接。重启会中断连接并重新打开 YouYu，系统隧道需要手动开启。",
+		Buttons: []string{"修复", "重启应用", "取消"}, DefaultButton: 0, CancelButton: 2,
+	})
+	if err != nil || core.quitPending.Load() {
+		return
+	}
+	switch answer.Button {
+	case 0:
+		d.runTrayOperation("repair")
+	case 1:
+		core.relaunch.Store(true)
+		mygo.App.Quit()
+	}
 }
 
 func (d *Desktop) runTrayCheckUpdate() {
