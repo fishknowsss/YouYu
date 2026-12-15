@@ -1,8 +1,6 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import type { TrafficRegistrationInput } from '../shared/ipc';
-import { isActionErrorMessage } from './actionMessages';
-import { AppShell } from './components/AppShell';
+import { lazy, Suspense, useEffect, type ComponentType } from 'react';
+import { AppShell, type PageKey, type UsageMode } from './components/AppShell';
+import { DesktopTitlebar } from './desktop/shell';
 import { UserNoticeBanner } from './components/UserNoticeBanner';
 import { useAppController } from './hooks/useAppController';
 import { Home } from './pages/Home';
@@ -12,22 +10,27 @@ import { TestPage } from './pages/TestPage';
 
 export { createOperationRequestTracker, getActionErrorMessage, startEasyProxy, withTimeout } from './appActions';
 
+const CloudPanel=lazy(async()=>({default:(await import('./desktop/CloudPanel')).CloudPanel}));
+
 const PetPreviewPage = lazy(async () => {
-  const module = await import('./pages/PetPreviewPage');
+  const module = await import('./desktop/PetPreviewPage');
   return { default: module.PetPreviewPage };
 });
 
-export function App() {
+type TitlebarProps={usageMode:UsageMode;onModeChange:(mode:UsageMode)=>void;onPageChange:(page:PageKey)=>void};
+export function App({Titlebar = DesktopTitlebar, demo=false}:{Titlebar?:ComponentType<TitlebarProps>;demo?:boolean}={}) {
   const controller = useAppController();
 
   useEffect(() => {
+    if (!controller.snapshot.cloudEnabled || !controller.snapshot.trafficIdentity) return;
     const wakeRemoteConfig = () => {
       const api = window.youyu;
       if (api) void api.wakeRemoteConfig().catch(() => undefined);
     };
     window.addEventListener('online', wakeRemoteConfig);
-    return () => window.removeEventListener('online', wakeRemoteConfig);
-  }, []);
+    window.addEventListener('focus',wakeRemoteConfig);
+    return () => {window.removeEventListener('online', wakeRemoteConfig);window.removeEventListener('focus',wakeRemoteConfig)};
+  }, [controller.snapshot.cloudEnabled,Boolean(controller.snapshot.trafficIdentity)]);
 
   if (controller.snapshotState === 'loading') {
     return <RendererSnapshotState title="正在读取状态" />;
@@ -51,28 +54,15 @@ export function App() {
     );
   }
 
-  if (controller.snapshotLoaded && (!controller.registered || controller.registrationSwitchOpen)) {
-    const switchingUser = controller.registered && controller.registrationSwitchOpen;
-    return (
-      <RegistrationGate
-        busy={controller.busy}
-        message={controller.message}
-        mode={switchingUser ? 'switch' : 'initial'}
-        initialName={switchingUser ? controller.snapshot.trafficIdentity?.name : undefined}
-        onCancel={switchingUser ? controller.closeRegistrationSwitch : undefined}
-        onRegister={controller.registerTrafficIdentity}
-      />
-    );
-  }
-
   return (
     <>
+      <Titlebar usageMode={controller.usageMode} onModeChange={controller.changeUsageMode} onPageChange={controller.setPage} />
       <AppShell
         page={controller.page}
         usageMode={controller.usageMode}
         onPageChange={controller.setPage}
         onAdvancedUnlock={controller.handleAdvancedUnlockClick}
-        onRegistrationRequest={controller.openRegistrationSwitch}
+        onRegistrationRequest={demo||controller.busy ? undefined : controller.openCloud}
       >
         {controller.page === 'home' && (
           <Home
@@ -127,13 +117,20 @@ export function App() {
             message={controller.settingsMessage}
             onRepair={controller.settingsRepair}
             onSave={controller.saveSettings}
-            onSyncRemoteConfig={controller.syncRemoteConfig}
             onCheckUpdate={controller.checkForUpdates}
             onInstallUpdate={controller.installSettingsUpdate}
             onExportDiagnostics={controller.exportDiagnostics}
           />
         )}
       </AppShell>
+      {controller.cloudOpen && (
+        <Suspense fallback={null}>
+          <CloudPanel snapshot={controller.snapshot} busy={controller.busy}
+            message={controller.busy ? controller.busyLabel : controller.cloudMessage}
+            onEnable={controller.setCloudEnabled} onSync={controller.syncRemoteConfig}
+            onRegister={controller.registerTrafficIdentity} onClose={controller.closeCloud} />
+        </Suspense>
+      )}
       <UserNoticeBanner
         notice={controller.snapshot.userNotice}
         onAcknowledge={controller.acknowledgeUserNotice}
@@ -155,136 +152,5 @@ function RendererSnapshotState({ title, actions }: { title: string; actions?: Re
       <h1>{title}</h1>
       {actions && <div className="renderer-snapshot-actions">{actions}</div>}
     </main>
-  );
-}
-
-export function RegistrationGate({
-  busy,
-  message,
-  mode = 'initial',
-  initialName = '',
-  onRegister,
-  onCancel
-}: {
-  busy: boolean;
-  message: string;
-  mode?: 'initial' | 'switch';
-  initialName?: string;
-  onRegister: (input: TrafficRegistrationInput) => void | Promise<void>;
-  onCancel?: () => void;
-}) {
-  const [name, setName] = useState(initialName);
-  const [passphrase, setPassphrase] = useState('');
-  const dialogRef = useRef<HTMLElement>(null);
-  const nameInputRef = useRef<HTMLInputElement>(null);
-  const canSubmit = Boolean(name.trim() && passphrase.trim());
-  const switchingUser = mode === 'switch';
-  const statusIsError = !busy && isActionErrorMessage(message);
-
-  useEffect(() => {
-    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-    nameInputRef.current?.focus();
-    return () => previouslyFocused?.focus();
-  }, []);
-
-  function submit() {
-    if (busy || !canSubmit) return;
-    void onRegister({ name: name.trim(), passphrase: passphrase.trim() });
-  }
-
-  function trapFocus(event: ReactKeyboardEvent<HTMLElement>) {
-    if (event.key !== 'Tab') return;
-    const focusable = getFocusableElements(dialogRef.current);
-    if (!focusable.length) return;
-
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    const active = document.activeElement;
-    if (event.shiftKey && (active === first || !dialogRef.current?.contains(active))) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && active === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
-
-  return (
-    <div
-      className="registration-gate"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="registration-title"
-      aria-describedby="registration-description registration-status"
-    >
-      <section ref={dialogRef} className="registration-dialog" aria-busy={busy} onKeyDown={trapFocus}>
-        <div>
-          <h1 id="registration-title">{switchingUser ? '重新登记' : '使用登记'}</h1>
-          <p id="registration-description">{switchingUser ? '输入姓名和口令以切换用户' : '填写姓名和口令后开始使用'}</p>
-        </div>
-        <form
-          className="registration-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            submit();
-          }}
-        >
-          <label className="field">
-            <span>姓名</span>
-            <input
-              ref={nameInputRef}
-              name="name"
-              autoComplete="name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              readOnly={busy}
-              aria-disabled={busy}
-              required
-            />
-          </label>
-          <label className="field">
-            <span>口令</span>
-            <input
-              name="registration-passphrase"
-              type="password"
-              autoComplete="off"
-              value={passphrase}
-              onChange={(event) => setPassphrase(event.target.value)}
-              readOnly={busy}
-              aria-disabled={busy}
-              required
-            />
-          </label>
-          <div className={`registration-actions${switchingUser ? ' has-cancel' : ''}`}>
-            {switchingUser && (
-              <button type="button" className="secondary-button" disabled={busy} onClick={onCancel}>
-                取消
-              </button>
-            )}
-            <button type="submit" className="wide-button" disabled={busy || !canSubmit}>
-              {switchingUser ? '切换' : '登记'}
-            </button>
-          </div>
-          <div
-            id="registration-status"
-            className={`registration-status${statusIsError ? ' is-error' : ''}`}
-            aria-live="polite"
-            aria-atomic="true"
-          >
-            {busy && <span className="registration-spinner" aria-hidden="true" />}
-            <span>{busy ? (switchingUser ? '切换中' : '登记中') : message}</span>
-          </div>
-        </form>
-      </section>
-    </div>
-  );
-}
-
-function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
-  if (!container) return [];
-  return Array.from(
-    container.querySelectorAll<HTMLElement>(
-      'input:not([disabled]), button:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-    )
   );
 }

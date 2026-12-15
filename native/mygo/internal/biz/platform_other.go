@@ -1,11 +1,10 @@
-//go:build !darwin
+//go:build !darwin && !windows
 
 package biz
 
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -16,22 +15,17 @@ type genericPlatformAdapter struct {
 	resourcesDir string
 }
 
-// NewDefaultPlatformAdapter provides the cross-platform skeleton for non-macOS
-// targets (e.g., future Windows MyGo integration backed by DPAPI/WinINET/Job Objects).
 func NewDefaultPlatformAdapter(resourcesDir string) PlatformAdapter {
 	return &genericPlatformAdapter{resourcesDir: resourcesDir}
 }
 
 func (p *genericPlatformAdapter) PlatformName() string {
-	if runtime.GOOS == "windows" {
-		return "win32"
-	}
 	return runtime.GOOS
 }
 
 func (p *genericPlatformAdapter) OSRelease() string { return runtime.GOOS + "/" + runtime.GOARCH }
 
-func (p *genericPlatformAdapter) ReadSecretKey() ([]byte, error) {
+func (p *genericPlatformAdapter) ReadSecretKey(string) ([]byte, error) {
 	return nil, errors.New("当前平台凭据存储尚未接入")
 }
 
@@ -47,8 +41,8 @@ func (p *genericPlatformAdapter) RestoreSystemProxy(context.Context, string) err
 	return nil
 }
 
-func (p *genericPlatformAdapter) StartNetworkWatch() (*exec.Cmd, io.ReadCloser, error) {
-	return nil, nil, errors.New("当前平台网络监听尚未接入")
+func (p *genericPlatformAdapter) WatchNetwork(context.Context, func(string)) error {
+	return errors.New("当前平台网络监听尚未接入")
 }
 
 func (p *genericPlatformAdapter) MihomoEnv() []string {
@@ -64,7 +58,9 @@ func (p *genericPlatformAdapter) MihomoEnv() []string {
 	return env
 }
 
-func (p *genericPlatformAdapter) PrepareChildProcess(*exec.Cmd) {}
+func (p *genericPlatformAdapter) StartChildProcess(cmd *exec.Cmd) (func(), error) {
+	return func() {}, cmd.Start()
+}
 
 func (p *genericPlatformAdapter) TerminateChildProcess(cmd *exec.Cmd, done <-chan struct{}) {
 	if cmd == nil || cmd.Process == nil {

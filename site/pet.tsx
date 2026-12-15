@@ -4,7 +4,7 @@ import { PetApp } from '../src/renderer/PetApp';
 import { createDevYouYuApi } from '../src/renderer/devApi';
 import type { DesktopPetState } from '../src/shared/ipc';
 import spriteStyles from '../src/renderer/styles/pet.css?inline';
-import macPetStyles from '../native/mygo/mac-pet.css?inline';
+import macPetStyles from '../src/renderer/desktop/pet.css?inline';
 import styles from './pet.css?inline';
 
 type Point = { x: number; y: number };
@@ -49,7 +49,7 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
   style.textContent = spriteStyles + macPetStyles + styles;
 
   const windowFrame = document.createElement('div');
-  windowFrame.className = 'pet-browser-window youyu-mac-pet';
+  windowFrame.className = 'pet-browser-window youyu-desktop-pet';
   windowFrame.dataset.theme = getSiteTheme();
 
   const container = document.createElement('div');

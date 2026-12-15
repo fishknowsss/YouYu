@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
 // The native acceptance window uses real stores and renderer actions in an
@@ -110,7 +111,7 @@ func verifyProductWindow() {
 		}()
 		return
 	}
-	fmt.Println("Packaged WKWebView: registration, real empty snapshot, authenticated compact and professional pages, role isolation, local update channel and keyboard focus passed")
+	fmt.Println("MyGo native checks passed: local startup, role isolation, mode switch, optional cloud, five pages, updates and keyboard focus")
 	mygo.App.Quit()
 }
 func checkProductMotion(reportPath string) error {
@@ -204,8 +205,9 @@ func checkProductWindow() error {
 	until := func(body string) error {
 		return nativeUntil(func() bool { v, e := nativeEval(w, body); return e == nil && v == true })
 	}
-	if err := until(`return document.querySelector('#registration-title')?.textContent==='使用登记' && !!window.youyu && document.documentElement.classList.contains('youyu-mac');`); err != nil {
-		return fmt.Errorf("registration did not load")
+	if err := until(`return !!document.querySelector('.easy-power-button') && !!window.youyu && document.documentElement.classList.contains('youyu-desktop');`); err != nil {
+		state, e := nativeEval(w, `return {ready:document.readyState,title:document.querySelector("h1")?.textContent,bridge:!!window.mygo,api:!!window.youyu,errors:window.__youyuSmokeErrors,width:innerWidth,height:innerHeight,origin:location.origin};`)
+		return fmt.Errorf("local home did not load: %v (%v)", state, e)
 	}
 	check := func(label, body string) error {
 		v, e := nativeEval(w, body)
@@ -214,7 +216,7 @@ func checkProductWindow() error {
 		}
 		return nil
 	}
-	if err := check("first launch", `const s=await window.youyu.getSnapshot();return s.status==='stopped'&&!s.trafficIdentity&&!s.subscriptionUrl&&s.nodes.length===0&&document.querySelector('button[type=submit]').getBoundingClientRect().bottom<=innerHeight && window.__youyuSmokeErrors.length===0;`); err != nil {
+	if err := check("first launch", `const s=await window.youyu.getSnapshot();return s.status==='stopped'&&!s.trafficIdentity&&!s.subscriptionUrl&&s.nodes.length===0&&!s.cloudEnabled&&!document.querySelector('.registration-form,.version-chip,.cloud-panel')&&document.querySelector('.easy-power-button').getBoundingClientRect().bottom<=innerHeight && window.__youyuSmokeErrors.length===0;`); err != nil {
 		return err
 	}
 	for _, other := range []*mygo.Window{desktop.pet, desktop.notice} {
@@ -222,18 +224,6 @@ func checkProductWindow() error {
 		if err != nil || v != true {
 			return fmt.Errorf("window permission: %v %v", v, err)
 		}
-	}
-	if err := check("submit form", `
-const change=(name,value)=>{const field=document.querySelector('input[name="'+name+'"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,value);field.dispatchEvent(new Event('input',{bubbles:true}));};
-change('name','本机验收'); change('registration-passphrase','local-test-only');
-await new Promise(r=>setTimeout(r,20));document.querySelector('button[type="submit"]').click();return true;`); err != nil {
-		return err
-	}
-	if err := until(`return !!document.querySelector('.easy-power-button');`); err != nil {
-		return fmt.Errorf("activation did not reach compact window")
-	}
-	if err := check("registered snapshot", `const s=await window.youyu.getSnapshot();return s.trafficIdentity.name==='本机验收'&&s.remoteConfigReady===true&&s.status==='stopped';`); err != nil {
-		return err
 	}
 	// Inactive presentation allows WebKit animation frames without taking focus.
 	w.ShowInactive()
@@ -243,6 +233,50 @@ await new Promise(r=>setTimeout(r,20));document.querySelector('button[type="subm
 	if err := until(`return !!document.querySelector('.advanced-shell')&&!document.documentElement.dataset.youyuTransition;`); err != nil {
 		state, _ := nativeEval(w, `return {mode:document.documentElement.dataset.youyuMode,transition:document.documentElement.dataset.youyuTransition,visibility:document.visibilityState,size:[innerWidth,innerHeight],advanced:!!document.querySelector('.advanced-shell'),errors:window.__youyuSmokeErrors};`)
 		return fmt.Errorf("professional layout did not settle: %v (native bounds %+v)", state, w.ContentBounds())
+	}
+	if err := check("private entry", `const b=document.querySelector(".version-chip");b.focus();for(let i=0;i<6;i++)b.click();if(document.querySelector("dialog"))return false;b.click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !!document.querySelector(".cloud-panel[open]");`); err != nil {
+		return fmt.Errorf("cloud panel did not open: %w", err)
+	}
+	if err := check("opt in", `const b=document.querySelector(".cloud-panel .wide-button"); if (b?.textContent!=="启用") return false; b.click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !!document.querySelector(".registration-form input");`); err != nil {
+		return err
+	}
+	if err := check("submit form", `
+const change=(name,value)=>{const field=document.querySelector('input[name="'+name+'"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,value);field.dispatchEvent(new Event('input',{bubbles:true}));};
+change('name','本机验收'); change('registration-passphrase','local-test-only');
+await new Promise(r=>setTimeout(r,20));document.querySelector('button[type="submit"]').click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !!document.querySelector('.cloud-account');`); err != nil {
+		return fmt.Errorf("activation did not show the cloud account")
+	}
+	if err := check("registered snapshot", `const s=await window.youyu.getSnapshot();return s.trafficIdentity.name==='本机验收'&&s.remoteConfigReady===true&&s.status==='stopped';`); err != nil {
+		return err
+	}
+	if err := check("sync in cloud panel", `const b=document.querySelector(".cloud-actions .wide-button");if (b?.textContent!=="同步")return false; b.click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return document.querySelector(".cloud-status")?.textContent==="已同步";`); err != nil {
+		return fmt.Errorf("manual sync failed: %w", err)
+	}
+	if recoveryFixture != "1" && updateFixture != "1" {
+		if err := check("disable", `document.querySelector(".cloud-actions button").click();return true`); err != nil {
+			return err
+		}
+		if err := until(`const s=await window.youyu.getSnapshot();return !s.cloudEnabled&&!s.trafficIdentity&&!s.userNotice&&!s.remoteSubscriptionUrl&&document.querySelector(".cloud-panel .wide-button")?.textContent==="启用"`); err != nil {
+			return fmt.Errorf("did not restore local profile: %w", err)
+		}
+	}
+	if err := check("close", `document.querySelector(".cloud-close").click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !document.querySelector(".cloud-panel")&&document.activeElement===document.querySelector(".version-chip");`); err != nil {
+		return fmt.Errorf("version focus not restored: %w", err)
 	}
 	for _, label := range []string{"节点", "测试", "桌宠", "设置"} {
 		title := label
@@ -261,8 +295,11 @@ await new Promise(r=>setTimeout(r,20));document.querySelector('button[type="subm
 			}
 		}
 	}
+	if err := check("local settings", `return !Array.from(document.querySelectorAll(".settings-panel button")).some(b=>b.textContent==="同步") && !!document.querySelector(".mac-tun-control");`); err != nil {
+		return err
+	}
 	if !mygo.Updater.Enabled() {
-		if err := check("local update channel", `const s=await window.youyu.checkForUpdates();return s.update.updateChannel==='mac-arm64'&&s.update.message==='此本机版本使用手动更新';`); err != nil {
+		if err := check("local update channel", fmt.Sprintf(`const s=await window.youyu.checkForUpdates();return s.update.updateChannel===%q&&s.update.message==='此本机版本使用手动更新';`, biz.UpdateChannel())); err != nil {
 			return err
 		}
 	}

@@ -1,4 +1,4 @@
-// Development probe only: product operations continue to use the unchanged mock API.
+// Both desktop targets use the same Go service and packaged React frontend.
 package main
 
 import (
@@ -100,7 +100,11 @@ func main() {
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 	}
 	if productVersion != "" {
-		mygo.App.SetName("YouYu")
+		if verifyWindow && !liveNetworkCheck {
+			mygo.App.SetName("YouYu Check")
+		} else {
+			mygo.App.SetName("YouYu")
+		}
 		if liveNetworkCheck && !mygo.App.RequestSingleInstanceLock() {
 			log.Fatal("请先退出运行中的 YouYu")
 		}
@@ -261,14 +265,14 @@ const errorProbe = `window.__youyuSmokeErrors=[];
 addEventListener('error', e => window.__youyuSmokeErrors.push(e.message));
 addEventListener('unhandledrejection', e => window.__youyuSmokeErrors.push(String(e.reason)));`
 
-func newWindow(m metrics, macMain bool) *mygo.Window {
+func newWindow(m metrics, mainWindow bool) *mygo.Window {
 	zoom := m.ZoomFactor
 	preload := errorProbe
 	if checking && os.Getenv("YOUYU_SMOKE_BAD_ZOOM") == "1" {
 		zoom = 1
 	}
 	background := "#f5f0fb"
-	if macMain && runtime.GOOS == "darwin" {
+	if mainWindow {
 		// Keep the native window and WebView underlay in the same appearance
 		// as the CSS surface while AppKit resizes or WebKit repaints.
 		background = "light-dark(#f5f0fb, #1e1a25)"
@@ -282,18 +286,18 @@ func newWindow(m metrics, macMain bool) *mygo.Window {
 		TitleBarStyle: mygo.TitleBarHidden, BackgroundColor: background,
 		Page: mygo.PageOptions{ZoomFactor: zoom, PreloadScript: preload},
 	}
-	if macMain && runtime.GOOS == "darwin" {
+	if mainWindow && runtime.GOOS == "darwin" {
 		// Keep AppKit's real toolbar and standard circular buttons. Request
 		// an inset for the group, without changing the native button sizes.
 		options.TitleBarStyle = mygo.TitleBarHiddenInset
 		options.TrafficLightPosition = &mygo.Point{X: 24, Y: 19}
 	}
 	w := mygo.NewWindow(options)
-	if macMain {
+	if mainWindow {
 		configureMainChrome(w)
 	}
 	w.OnReadyToShow(func() {
-		if runtime.GOOS == "darwin" && desktop.isMainWindow(w) {
+		if mainWindow {
 			return
 		}
 		if checking {
@@ -303,7 +307,7 @@ func newWindow(m metrics, macMain bool) *mygo.Window {
 		}
 	})
 	w.Page().OnDOMReady(func() {
-		if runtime.GOOS == "darwin" && desktop.isMainWindow(w) {
+		if mainWindow {
 			return
 		}
 		w.Page().SetZoomFactor(zoom)
@@ -422,7 +426,7 @@ func checkAll(results *[]map[string]any) error {
 	w := newWindow(m, false)
 	defer w.Close()
 	pages := []struct{ page, path string }{
-		{"registration", "/"}, {"home", "/?demo=readme&mode=advanced"},
+		{"easy", "/"}, {"home", "/?demo=readme&mode=advanced"},
 		{"nodes", "/?demo=readme&mode=advanced&page=nodes"},
 		{"test", "/?demo=readme&mode=advanced&page=test"},
 		{"settings", "/?demo=readme&mode=advanced&page=settings"},

@@ -1,4 +1,4 @@
-import type { PageKey } from '../../../src/renderer/components/AppShell';
+import type { PageKey } from '../components/AppShell';
 
 const paths: Record<PageKey, string> = {
   home: 'M3 9.5 10 3l7 6.5V17H12v-5H8v5H3Z',
@@ -8,8 +8,7 @@ const paths: Record<PageKey, string> = {
     'M6 16c-2 0-2.4-2.4-.8-3.9L8 9.8c1.3-1.2 2.7-1.2 4 0l2.8 2.3c1.6 1.5 1.2 3.9-.8 3.9-1.4 0-2.2-.8-4-.8s-2.6.8-4 .8ZM4 8v.5M8 4.5v1M12 4.5v1M16 8v.5',
   settings: 'M3 5h5m4 0h5M3 10h9m4 0h1M3 15h2m4 0h8M8 3v4m4 1v4m-7 1v4'
 };
-export function MacNavIcon({ page }: { page: PageKey }) {
-  if (!document.documentElement.classList.contains('youyu-mac')) return null;
+export function NavIcon({ page }: { page: PageKey }) {
   return (
     <svg
       className="mac-nav-icon"

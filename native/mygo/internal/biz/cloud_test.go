@@ -1,0 +1,180 @@
+package biz
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func cloudTestService(t *testing.T, dir, endpoint string) *Service {
+	t.Helper()
+	svc, err := NewService(Options{DataDir: dir, ResourcesDir: t.TempDir(), Endpoint: endpoint, AppVersion: "2.0.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := svc.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return svc
+}
+
+func callSnapshot(t *testing.T, svc *Service, method, args string) AppSnapshot {
+	t.Helper()
+	raw, err := svc.Dispatch(context.Background(), method, []byte(args))
+	if err != nil {
+		t.Fatalf("%s: %v", method, err)
+	}
+	var snap AppSnapshot
+	if err = json.Unmarshal(raw, &snap); err != nil {
+		t.Fatal(err)
+	}
+	return snap
+}
+
+func TestLocalFirstWithoutCloudRequests(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(403) }))
+	defer server.Close()
+	dir := t.TempDir()
+	// Even an existing account, a cached remote URL and pending bytes cannot grant consent.
+	if err := writeJSONAtomic(filepath.Join(dir, "settings.json"), map[string]any{
+		"settingsVersion": 6, "subscriptionUrl": "https://local.invalid/sub", "remoteSubscriptionUrl": "https://stale.invalid/sub",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cloudDir := filepath.Join(dir, "cloud")
+	if err := writeJSONAtomic(filepath.Join(cloudDir, "traffic.json"), map[string]any{
+		"version": 4, "deviceSeed": "stored-device", "identity": map[string]any{"userId": "u", "deviceId": "d", "name": "stored"}, "pendingUpload": 8192,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(filepath.Join(cloudDir, "traffic.json"))
+	svc := cloudTestService(t, dir, server.URL)
+	snap := callSnapshot(t, svc, "getSnapshot", "[]")
+	if snap.CloudEnabled || snap.TrafficIdentity != nil || snap.UserNotice != nil || snap.SubscriptionURL != "https://local.invalid/sub" || snap.RemoteSubscriptionURL != "" || snap.ConfigSource != "local" || snap.Traffic.PendingUpload != 0 {
+		t.Fatal("disabled cloud affected the local snapshot")
+	}
+	for _, tc := range []struct{ method, args string }{
+		{"registerTrafficIdentity", `[{"name":"x","passphrase":"test"}]`}, {"syncRemoteConfig", "[]"}, {"acknowledgeUserNotice", "[1]"},
+		{"setCloudEnabled", "[]"}, {"setCloudEnabled", "[null]"}, {"setCloudEnabled", `["true"]`}, {"setCloudEnabled", "[true, false]"},
+		{"saveSettings", `[{"remoteSubscriptionUrl":"https://stale.invalid/sub"}]`},
+	} {
+		if _, err := svc.Dispatch(context.Background(), tc.method, []byte(tc.args)); err == nil {
+			t.Errorf("unexpectedly allowed %s", tc.method)
+		}
+	}
+	if _, err := svc.Dispatch(context.Background(), "wakeRemoteConfig", []byte("[]")); err != nil {
+		t.Fatal(err)
+	}
+	callSnapshot(t, svc, "updateSubscription", "[]")
+	snap = callSnapshot(t, svc, "saveSettings", `[{"subscriptionUrl":"","ruleProfile":"subscription"}]`)
+	if snap.SubscriptionURL != "" || snap.RuleProfile != "subscription" {
+		t.Fatal("local editing failed")
+	}
+	if _, err := svc.Dispatch(context.Background(), "start", []byte("[]")); err == nil || !strings.Contains(err.Error(), "订阅") {
+		t.Fatalf("expected subscription prompt, got %v", err)
+	}
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(filepath.Join(cloudDir, "traffic.json"))
+	if string(before) != string(after) || calls.Load() != 0 {
+		t.Fatalf("dormant account touched, requests=%d", calls.Load())
+	}
+}
+
+func TestCloudConsentRoundTripAndLocalLedger(t *testing.T) {
+	var calls, reports atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		switch r.URL.Path {
+		case "/api/activate":
+			fmt.Fprintf(w, `{"userId":"u","deviceId":"d","name":"验收","traffic":{"date":"%s"}}`, BeijingDateKey(time.Now()))
+		case "/api/config":
+			fmt.Fprintf(w, `{"config":{"version":1,"enabled":true,"configSource":"user","subscriptionUrl":"https://cloud.invalid/managed","ruleProfile":"subscription"},"notice":{"revision":1,"tone":"info","message":"验收","expiresAt":"%s","updatedAt":"%s"}}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339))
+		case "/api/traffic/report":
+			var v struct{ UploadDelta, DownloadDelta int64 }
+			if err := json.NewDecoder(r.Body).Decode(&v); err != nil || v.UploadDelta != 7 || v.DownloadDelta != 9 {
+				t.Error("report includes traffic outside consent")
+			}
+			reports.Add(1)
+			fmt.Fprintf(w, `{"ok":true,"traffic":{"date":"%s","totalUpload":7,"totalDownload":9}}`, BeijingDateKey(time.Now()))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(400)
+		}
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	svc := cloudTestService(t, dir, server.URL)
+	callSnapshot(t, svc, "saveSettings", `[{"subscriptionUrl":"https://local.invalid/mine","ruleProfile":"ruleset"}]`)
+	svc.recordTraffic(100, 200, "local", 0, time.Now())
+	if _, err := os.Stat(filepath.Join(dir, "cloud")); !os.IsNotExist(err) {
+		t.Fatal("account storage created while off")
+	}
+	snap := callSnapshot(t, svc, "setCloudEnabled", "[true]")
+	if !snap.CloudEnabled || snap.TrafficIdentity != nil || calls.Load() != 0 {
+		t.Fatal("activation must require an explicit registration")
+	}
+	svc.recordTraffic(1, 2, "unregistered", 0, time.Now())
+	snap = callSnapshot(t, svc, "registerTrafficIdentity", `[{"name":"验收","passphrase":"test-only"}]`)
+	if snap.TrafficIdentity == nil || !snap.RemoteConfigReady || snap.SubscriptionURL != "https://cloud.invalid/managed" || snap.RuleProfile != "subscription" || snap.UserNotice == nil {
+		t.Fatal("identity or config not applied")
+	}
+	if _, err := svc.Dispatch(context.Background(), "saveSettings", []byte(`[{"subscriptionUrl":"https://forbidden.invalid"}]`)); err == nil {
+		t.Fatal("read-only config was replaced")
+	}
+	svc.recordTraffic(7, 9, "account", 0, time.Now())
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	svc = cloudTestService(t, dir, server.URL)
+	if !callSnapshot(t, svc, "getSnapshot", "[]").CloudEnabled {
+		t.Fatal("explicit choice not retained")
+	}
+	snap = callSnapshot(t, svc, "setCloudEnabled", "[false]")
+	if snap.CloudEnabled || snap.UserNotice != nil || snap.TrafficIdentity != nil || snap.RemoteSubscriptionURL != "" || snap.SubscriptionURL != "https://local.invalid/mine" || snap.RuleProfile != "ruleset" || snap.Traffic.PendingUpload != 0 {
+		t.Fatal("local state not restored")
+	}
+	n := calls.Load()
+	svc.recordTraffic(300, 400, "local-again", 0, time.Now())
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	svc = cloudTestService(t, dir, server.URL)
+	if _, err := svc.Dispatch(context.Background(), "wakeRemoteConfig", []byte("[]")); err != nil {
+		t.Fatal(err)
+	}
+	if callSnapshot(t, svc, "getSnapshot", "[]").CloudEnabled || calls.Load() != n {
+		t.Fatal("background request while disabled")
+	}
+	snap = callSnapshot(t, svc, "setCloudEnabled", "[true]")
+	if snap.TrafficIdentity == nil || snap.Traffic.PendingUpload != 7 || snap.Traffic.PendingDownload != 9 {
+		t.Fatal("account ledger not preserved")
+	}
+	callSnapshot(t, svc, "syncRemoteConfig", "[]")
+	if reports.Load() != 1 {
+		t.Fatal("pending data not synced exactly once")
+	}
+}
+
+func TestCloudInvalidConsentFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cloud.json"), []byte(`{"enabled":true`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	svc := cloudTestService(t, dir, "")
+	if callSnapshot(t, svc, "getSnapshot", "[]").CloudEnabled {
+		t.Fatal("corrupt preference treated as consent")
+	}
+}

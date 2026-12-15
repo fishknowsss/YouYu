@@ -2,7 +2,6 @@ package biz
 
 import (
 	"context"
-	"io"
 	"os/exec"
 )
 
@@ -12,12 +11,12 @@ import (
 type PlatformAdapter interface {
 	PlatformName() string
 	OSRelease() string
-	ReadSecretKey() ([]byte, error)
+	ReadSecretKey(storageDir string) ([]byte, error)
 	ResolvePhysicalUplink(ctx context.Context) (string, error)
 	EnableSystemProxy(ctx context.Context, recordPath string, mixedPort int) error
 	RestoreSystemProxy(ctx context.Context, recordPath string) error
-	StartNetworkWatch() (*exec.Cmd, io.ReadCloser, error)
+	WatchNetwork(ctx context.Context, emit func(string)) error
 	MihomoEnv() []string
-	PrepareChildProcess(cmd *exec.Cmd)
+	StartChildProcess(cmd *exec.Cmd) (release func(), err error)
 	TerminateChildProcess(cmd *exec.Cmd, done <-chan struct{})
 }

@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 )
 
-type macUpdateState struct {
+type desktopUpdateState struct {
 	CurrentVersion   string  `json:"currentVersion"`
 	BuildChannel     string  `json:"buildChannel"`
 	UpdateChannel    string  `json:"updateChannel"`
@@ -26,25 +27,29 @@ type macUpdateState struct {
 var updates struct {
 	op    sync.Mutex
 	mu    sync.Mutex
-	state macUpdateState
+	state desktopUpdateState
 }
 
-func updateState() macUpdateState {
+func updateState() desktopUpdateState {
 	updates.mu.Lock()
 	defer updates.mu.Unlock()
 	v := updates.state
 	if v.Status == "" {
 		v.Status = "idle"
 	}
-	v.CurrentVersion, v.BuildChannel, v.UpdateChannel = productVersion, "standard", "mac-arm64"
+	v.CurrentVersion, v.BuildChannel, v.UpdateChannel = productVersion, "standard", biz.UpdateChannel()
 	return v
 }
-func setUpdate(state macUpdateState) { updates.mu.Lock(); updates.state = state; updates.mu.Unlock() }
+func setUpdate(state desktopUpdateState) {
+	updates.mu.Lock()
+	updates.state = state
+	updates.mu.Unlock()
+}
 func manageUpdate(ctx context.Context, install bool) error {
 	updates.op.Lock()
 	defer updates.op.Unlock()
 	previous := updateState()
-	state := macUpdateState{Status: "checking", CheckedAt: time.Now().UTC().Format(time.RFC3339)}
+	state := desktopUpdateState{Status: "checking", CheckedAt: time.Now().UTC().Format(time.RFC3339)}
 	setUpdate(state)
 	if !mygo.Updater.Enabled() {
 		state.Status, state.Message = "not-available", "此本机版本使用手动更新"
@@ -55,7 +60,7 @@ func manageUpdate(ctx context.Context, install bool) error {
 	defer cancel()
 	next, err := mygo.Updater.Check(bounded)
 	if err != nil {
-		state.Status, state.Message = "failed", "无法连接 Mac 更新服务"
+		state.Status, state.Message = "failed", "无法连接更新服务"
 		setUpdate(state)
 		return nil
 	}

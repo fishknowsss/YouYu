@@ -1,9 +1,9 @@
+import { DesktopMaterial } from '../desktop/Material';
+import {NavIcon} from '../desktop/NavIcon';
 import { useRef, type ReactNode } from 'react';
 import { BrandMark } from './BrandMark';
 
 declare const __YOUYU_APP_VERSION__: string;
-declare const __YOUYU_BUILD_CHANNEL__: 'standard' | 'no' | 'in' | string;
-declare const __YOUYU_DISABLE_PET__: boolean;
 
 export type PageKey = 'home' | 'nodes' | 'test' | 'petPreview' | 'settings';
 export type UsageMode = 'easy' | 'advanced';
@@ -33,13 +33,15 @@ export function AppShell({
     { key: 'test', label: '测试' },
     { key: 'settings', label: '设置' }
   ];
-  if (!__YOUYU_DISABLE_PET__) {
-    navItems.splice(3, 0, { key: 'petPreview', label: '桌宠' });
-  }
-  const versionLabel = getVersionLabel(__YOUYU_APP_VERSION__, __YOUYU_BUILD_CHANNEL__);
+  navItems.splice(3, 0, { key: 'petPreview', label: '桌宠' });
+  const versionLabel = 'v'+__YOUYU_APP_VERSION__;
   const registrationUnlockClicks = useRef(0);
+  const lastClick = useRef(0);
 
   function handleRegistrationUnlockClick() {
+    const now = performance.now();
+    if (now - lastClick.current > 1200) registrationUnlockClicks.current=0;
+    lastClick.current=now;
     registrationUnlockClicks.current += 1;
     if (registrationUnlockClicks.current < 7) return;
 
@@ -62,7 +64,7 @@ export function AppShell({
               <strong>有鱼</strong>
             </div>
           </div>
-          <nav className="nav-list" aria-label="页面">
+          <nav className="nav-list" aria-label="页面"><DesktopMaterial kind="selection" />
             {navItems.map((item) => (
               <button
                 key={item.key}
@@ -70,7 +72,7 @@ export function AppShell({
                 aria-current={page === item.key ? 'page' : undefined}
                 onClick={() => onPageChange(item.key)}
               >
-                {item.label}
+                <NavIcon page={item.key} />{item.label}
               </button>
             ))}
           </nav>
@@ -78,6 +80,7 @@ export function AppShell({
             type="button"
             className="version-chip"
             aria-label={`当前版本 ${versionLabel}`}
+            onBlur={() => { registrationUnlockClicks.current=0; }}
             onClick={handleRegistrationUnlockClick}
           >
             <span>{versionLabel}</span>
@@ -96,10 +99,4 @@ export function AppShell({
       )}
     </div>
   );
-}
-
-function getVersionLabel(version: string, channel: string): string {
-  if (channel === 'in') return `v${version}-in`;
-  if (channel === 'no') return `v${version}-no`;
-  return `v${version}`;
 }

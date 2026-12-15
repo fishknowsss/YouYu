@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -99,8 +100,9 @@ var (
 		"subscribe", "official", "address", "expire", "reset",
 	}
 	noticeExcludeFilter = `(?i)(剩余流量|剩余|订阅|官网|官网地址|订阅地址|订阅链接|距离下次重置|重置剩余|套餐到期|失去支持|更新.*客户端|丛雨云|全部超时|congyu\.org|全球直连|节点选择|自动选择|全球拦截|traffic|remaining|subscription|subscribe|official|address|expire|reset)`
+	windowsIfaceRe      = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} _().#-]{0,126}$`)
 	validIfaceRe        = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,12}\d+$`)
-	tunnelIfaceRe       = regexp.MustCompile(`^(?:utun|lo|tun|tap)`)
+	tunnelIfaceRe       = regexp.MustCompile(`(?i)^(?:(?:utun|lo|tun|tap)\d*$|loopback|wintun|youyu|mihomo|wireguard)`)
 )
 
 func IsBlockedSelectableNodeName(name string) bool {
@@ -253,7 +255,11 @@ type MihomoConfigInput struct {
 
 func ValidatePhysicalInterface(iface string) (string, error) {
 	iface = strings.TrimSpace(iface)
-	if !validIfaceRe.MatchString(iface) || tunnelIfaceRe.MatchString(iface) {
+	valid := validIfaceRe.MatchString(iface)
+	if runtime.GOOS == "windows" {
+		valid = windowsIfaceRe.MatchString(iface)
+	}
+	if !valid || tunnelIfaceRe.MatchString(iface) {
 		return "", errors.New("请先连接可用的物理网络并断开其他系统隧道")
 	}
 	return iface, nil
@@ -355,21 +361,21 @@ func buildRuntimeOptions(in MihomoConfigInput) map[string]any {
 			nsPolicy["+."+d] = append([]string(nil), stableProxyDoH...)
 		}
 		opts["dns"] = map[string]any{
-			"enable":                         true,
-			"listen":                         fmt.Sprintf("127.0.0.1:%d", dnsPort),
-			"ipv6":                           false,
-			"cache-algorithm":                "arc",
-			"prefer-h3":                      false,
-			"enhanced-mode":                  "fake-ip",
-			"fake-ip-range":                  "198.18.0.1/16",
-			"fake-ip-filter":                 dedupeStrings(fakeIPFilter),
-			"default-nameserver":             append([]string(nil), defaultBootstrapDNS...),
-			"nameserver":                     append([]string(nil), ipDirectDoHResolvers...),
-			"nameserver-policy":              nsPolicy,
-			"direct-nameserver":              append([]string(nil), ipDirectDoHResolvers...),
-			"proxy-server-nameserver":        append([]string(nil), ipDirectDoHResolvers...),
+			"enable":                          true,
+			"listen":                          fmt.Sprintf("127.0.0.1:%d", dnsPort),
+			"ipv6":                            false,
+			"cache-algorithm":                 "arc",
+			"prefer-h3":                       false,
+			"enhanced-mode":                   "fake-ip",
+			"fake-ip-range":                   "198.18.0.1/16",
+			"fake-ip-filter":                  dedupeStrings(fakeIPFilter),
+			"default-nameserver":              append([]string(nil), defaultBootstrapDNS...),
+			"nameserver":                      append([]string(nil), ipDirectDoHResolvers...),
+			"nameserver-policy":               nsPolicy,
+			"direct-nameserver":               append([]string(nil), ipDirectDoHResolvers...),
+			"proxy-server-nameserver":         append([]string(nil), ipDirectDoHResolvers...),
 			"direct-nameserver-follow-policy": false,
-			"respect-rules":                  true,
+			"respect-rules":                   true,
 		}
 	}
 	if in.SnifferEnabled {

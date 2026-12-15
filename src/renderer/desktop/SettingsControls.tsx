@@ -5,7 +5,7 @@ export type SegmentedOption<T extends string | number> = {
   readonly label: string;
 };
 
-type MacSettingsSegmentedProps<T extends string | number> = {
+type SettingsSegmentedProps<T extends string | number> = {
   label: string;
   value: T;
   options: readonly SegmentedOption<T>[];
@@ -13,13 +13,13 @@ type MacSettingsSegmentedProps<T extends string | number> = {
   onChange: (value: T) => void;
 };
 
-export function MacSettingsSegmented<T extends string | number>({
+export function SettingsSegmented<T extends string | number>({
   label,
   value,
   options,
   disabled,
   onChange
-}: MacSettingsSegmentedProps<T>) {
+}: SettingsSegmentedProps<T>) {
   const labelId = useId();
   const activeIndex = Math.max(
     0,
@@ -89,13 +89,13 @@ export function MacSettingsSegmented<T extends string | number>({
   );
 }
 
-type MacTunSegmentedProps = {
+type TunSegmentedProps = {
   checked: boolean;
   disabled: boolean;
   onChange: (checked: boolean) => void;
 };
 
-export function MacTunSegmented({ checked, disabled, onChange }: MacTunSegmentedProps) {
+export function TunSegmented({ checked, disabled, onChange }: TunSegmentedProps) {
   const labelId = useId();
   const activeIndex = checked ? 1 : 0;
   const tone = disabled ? 'locked' : checked ? 'emerald' : 'neutral';

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, globSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import ts from 'typescript';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -74,7 +74,7 @@ for (const [name, methods] of Object.entries(manifest.windowApis)) {
 }
 const files = manifest.areas.flatMap((area) => area.sources);
 assert.equal(new Set(files).size, files.length, 'A main source has multiple owners');
-assert.deepEqual(files.toSorted(), globSync('src/main/**/*.ts', { cwd: root }).sort(), 'Classify new main modules');
+assert.deepEqual(files.toSorted(), globSync('src/main/**/*.ts', { cwd: root }).map((path) => path.split(sep).join('/')).sort(), 'Classify new main modules');
 for (const area of manifest.areas) {
   for (const path of [...area.sources, ...area.tests]) assert(existsSync(resolve(root, path)), `Missing ${path}`);
   assert(area.requirements.length > 0, `Missing behavior contract: ${area.id}`);

@@ -16,7 +16,6 @@ import {
 } from '../appActions';
 import { createOperationRunner } from '../appOperationRunner';
 import { createPageActions } from '../appPageActions';
-import { createRegistrationAction } from '../appRegistrationAction';
 import { createAppSnapshotStore } from '../appSnapshotStore';
 import { createUpdateActions } from '../appUpdateActions';
 import type { PageKey, UsageMode } from '../components/AppShell';
@@ -110,7 +109,9 @@ export function useAppController() {
   const [testingAllNodes, setTestingAllNodes] = useState(false);
   const [switchingNode, setSwitchingNode] = useState('');
   const [snapshotState, setSnapshotState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [registrationSwitchOpen, setRegistrationSwitchOpen] = useState(false);
+  const [cloudOpen,setCloudOpen]=useState(false);
+  const [cloudMessage,setCloudMessage]=useState('');
+  const registerPending=useRef(false);
   const snapshotStore = useMemo(
     () =>
       createAppSnapshotStore(emptySnapshot, (next) => {
@@ -124,7 +125,6 @@ export function useAppController() {
   const nodeSelectionGenerationRef = useRef(0);
   const nodeSelectionNoticeIdRef = useRef<number | undefined>(undefined);
   const switchingNodeRef = useRef('');
-  const registrationSwitchOpenRef = useRef(registrationSwitchOpen);
   const operationRunner = useMemo(
     () =>
       createOperationRunner<AppSnapshot, AppApi>({
@@ -137,12 +137,6 @@ export function useAppController() {
       }),
     [snapshotStore]
   );
-  const registered = Boolean(snapshot.trafficIdentity);
-
-  useEffect(() => {
-    registrationSwitchOpenRef.current = registrationSwitchOpen;
-  }, [registrationSwitchOpen]);
-
   const commitSnapshot = useCallback(
     (next: AppSnapshot, expectedGeneration?: number): boolean => snapshotStore.commit(next, expectedGeneration),
     [snapshotStore]
@@ -167,22 +161,23 @@ export function useAppController() {
         setPage,
         setUsageMode,
         setMessage,
-        setRegistrationSwitchOpen
+        setRegistrationSwitchOpen:setCloudOpen
       }),
     []
   );
-  const registrationAction = useMemo(() => createRegistrationAction<TrafficRegistrationInput>(), []);
-  const registerTrafficIdentity = useCallback(
-    (input: TrafficRegistrationInput) =>
-      registrationAction(input, {
-        switchingUser: Boolean(snapshotStore.getSnapshot().trafficIdentity) && registrationSwitchOpenRef.current,
-        isMounted: snapshotStore.isMounted,
-        run: (registrationInput, options) =>
-          runAction((api) => api.registerTrafficIdentity(registrationInput), '', options),
-        closeSwitch: () => setRegistrationSwitchOpen(false)
-      }),
-    [registrationAction, runAction, snapshotStore]
-  );
+  const registerTrafficIdentity = useCallback(async(input:TrafficRegistrationInput)=>{
+    if(registerPending.current)return false;
+    registerPending.current=true;
+    try {
+      return await runAction(api=>api.registerTrafficIdentity(input),'已登记',{
+        workingMessage:'登记中',timeoutLabel:'登记',messageSink:setCloudMessage
+      })
+    } finally {
+      registerPending.current=false
+    }
+  },[runAction]);
+  const setCloudEnabled=useCallback((enabled:boolean)=>
+    runAction(api=>api.setCloudEnabled(enabled),'',{workingMessage:enabled?'启用中':'停用中',messageSink:setCloudMessage}),[runAction]);
 
   const loadInitialSnapshot = useCallback(
     async (retry = false) => {
@@ -222,20 +217,21 @@ export function useAppController() {
   useEffect(() => () => operationRunner.dispose(), [operationRunner]);
 
   useEffect(() => scheduleTransientMessageClear(message, setMessage), [message]);
+  useEffect(() => scheduleTransientMessageClear(cloudMessage, setCloudMessage), [cloudMessage]);
   useEffect(() => scheduleTransientMessageClear(settingsMessage, setSettingsMessage), [settingsMessage]);
 
   useEffect(() => {
     const notice = snapshot.nodeSelectionNotice;
-    if (!notice || notice.id === nodeSelectionNoticeIdRef.current) return;
+    if (!notice?.message || notice.id === nodeSelectionNoticeIdRef.current) return;
     nodeSelectionNoticeIdRef.current = notice.id;
     setMessage(notice.message);
   }, [snapshot.nodeSelectionNotice]);
 
   useEffect(() => {
-    if (registrationSwitchOpen || !restoreRegistrationEntryFocusRef.current) return;
+    if (cloudOpen || !restoreRegistrationEntryFocusRef.current) return;
     restoreRegistrationEntryFocusRef.current = false;
     document.querySelector<HTMLButtonElement>('.version-chip')?.focus();
-  }, [registrationSwitchOpen]);
+  }, [cloudOpen]);
 
   useAdvancedModeShortcut(usageMode, pageActions.changeUsageMode);
 
@@ -427,9 +423,10 @@ export function useAppController() {
     }
   }, [operationRunner, snapshotStore]);
 
-  const openRegistrationSwitch = useCallback(
+  const openCloud = useCallback(
     () =>
       pageActions.openRegistrationSwitch(() => {
+        setCloudMessage('');
         restoreRegistrationEntryFocusRef.current = true;
       }),
     [pageActions]
@@ -512,7 +509,7 @@ export function useAppController() {
       void runAction((api, request) => api.syncRemoteConfig(request), '已同步', {
         workingMessage: '同步中',
         timeoutLabel: '同步',
-        messageSink: setSettingsMessage,
+        messageSink: setCloudMessage,
         cancellable: true
       }),
     [runAction]
@@ -540,12 +537,11 @@ export function useAppController() {
     snapshotLoaded: snapshotState === 'ready',
     snapshotState,
     retrySnapshot,
-    registered,
-    registrationSwitchOpen,
+    cloudOpen, cloudMessage, setCloudEnabled,
     changeUsageMode: pageActions.changeUsageMode,
     handleAdvancedUnlockClick: pageActions.handleAdvancedUnlockClick,
-    openRegistrationSwitch,
-    closeRegistrationSwitch: pageActions.closeRegistrationSwitch,
+    openCloud,
+    closeCloud: pageActions.closeRegistrationSwitch,
     registerTrafficIdentity,
     acknowledgeUserNotice,
     quickStart,

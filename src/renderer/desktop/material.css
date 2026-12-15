@@ -1,4 +1,4 @@
-html:is(.youyu-mac, .youyu-mac-notice) {
+html:is(.youyu-desktop, .youyu-desktop-notice) {
   --mac-titlebar-height: max(52px, var(--mygo-titlebar-height, 52px));
   --mac-chrome: #efebf6;
   --mac-frame-light: #f8f6fc;
@@ -102,7 +102,7 @@ html:is(.youyu-mac, .youyu-mac-notice) {
   color-scheme: light dark;
   accent-color: var(--accent);
 }
-:where(html.youyu-mac, html.youyu-mac-notice) .mac-material {
+:where(html.youyu-desktop, html.youyu-desktop-notice) .mac-material {
   position: absolute;
   inset: 0;
   z-index: -1;
@@ -111,7 +111,7 @@ html:is(.youyu-mac, .youyu-mac-notice) {
   background: var(--mac-material-fill, var(--mac-glass));
 }
 
-:where(html.youyu-mac, html.youyu-mac-notice) .mac-material[data-glass-ready]::before {
+:where(html.youyu-desktop, html.youyu-desktop-notice) .mac-material[data-glass-ready]::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -120,12 +120,12 @@ html:is(.youyu-mac, .youyu-mac-notice) {
   background: var(--mac-material-fill, var(--mac-glass));
 }
 
-.youyu-mac :is(.connection-card, .nav-list, .settings-select-trigger) > .mac-material[data-glass-ready] > canvas {
+.youyu-desktop :is(.connection-card, .nav-list, .settings-select-trigger) > .mac-material[data-glass-ready] > canvas {
   opacity: .30;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :where(html.youyu-mac, html.youyu-mac-notice) :where([data-youyu-floating]) .mac-material[data-glass-ready] > canvas {
+  :where(html.youyu-desktop, html.youyu-desktop-notice) :where([data-youyu-floating]) .mac-material[data-glass-ready] > canvas {
     animation: mac-glass-appear 120ms ease-out;
   }
 }
@@ -134,21 +134,21 @@ html:is(.youyu-mac, .youyu-mac-notice) {
   from { opacity: 0; }
 }
 
-:where(html.youyu-mac, html.youyu-mac-notice) [data-youyu-floating] {
+:where(html.youyu-desktop, html.youyu-desktop-notice) [data-youyu-floating] {
   isolation: isolate;
 }
 
-:where(html.youyu-mac, html.youyu-mac-notice) [data-youyu-floating] .mac-material {
+:where(html.youyu-desktop, html.youyu-desktop-notice) [data-youyu-floating] .mac-material {
   --glass-tint: var(--mac-popup-tint);
   --mac-material-fill: transparent;
 }
 
-.youyu-mac-notice .user-notice-layer.desktop {
+.youyu-desktop-notice .user-notice-layer.desktop {
   align-content: end;
   padding: 6px;
   box-sizing: border-box;
 }
-:is(.youyu-mac, .youyu-mac-notice) .user-notice-banner {
+:is(.youyu-desktop, .youyu-desktop-notice) .user-notice-banner {
   position: relative;
   height: auto;
   min-height: 98px;
@@ -162,12 +162,12 @@ html:is(.youyu-mac, .youyu-mac-notice) {
   box-shadow: var(--mac-floating-shadow);
   --mac-material-fill: rgb(253 252 255 / 96%);
 }
-:is(.youyu-mac, .youyu-mac-notice) .user-notice-banner.warning {
+:is(.youyu-desktop, .youyu-desktop-notice) .user-notice-banner.warning {
   border-color: rgb(184 126 30 / 26%);
   background: rgb(255 252 246 / 96%);
   --mac-material-fill: rgb(255 252 246 / 96%);
 }
-:is(.youyu-mac, .youyu-mac-notice) .user-notice-mark {
+:is(.youyu-desktop, .youyu-desktop-notice) .user-notice-mark {
   width: 26px;
   height: 26px;
   margin-top: 1px;
@@ -175,29 +175,29 @@ html:is(.youyu-mac, .youyu-mac-notice) {
   color: var(--accent-strong);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
-:is(.youyu-mac, .youyu-mac-notice) .user-notice-banner.warning .user-notice-mark {
+:is(.youyu-desktop, .youyu-desktop-notice) .user-notice-banner.warning .user-notice-mark {
   color: #a66208;
   background: rgb(214 146 28 / 16%);
 }
-:is(.youyu-mac, .youyu-mac-notice) .user-notice-banner.warning .user-notice-confirm {
+:is(.youyu-desktop, .youyu-desktop-notice) .user-notice-banner.warning .user-notice-confirm {
   color: #fff;
   background: #ad6509;
 }
-:is(.youyu-mac, .youyu-mac-notice) .user-notice-banner.warning .user-notice-confirm:hover:not(:disabled) {
+:is(.youyu-desktop, .youyu-desktop-notice) .user-notice-banner.warning .user-notice-confirm:hover:not(:disabled) {
   background: #985806;
 }
-:is(.youyu-mac, .youyu-mac-notice) .user-notice-copy strong {
+:is(.youyu-desktop, .youyu-desktop-notice) .user-notice-copy strong {
   font-size: 13px;
   font-weight: 600;
   line-height: 18px;
   letter-spacing: -.01em;
 }
-:is(.youyu-mac, .youyu-mac-notice) .user-notice-copy p {
+:is(.youyu-desktop, .youyu-desktop-notice) .user-notice-copy p {
   font-size: 12.5px;
   line-height: 18px;
   color: var(--ink-soft);
 }
-:is(.youyu-mac, .youyu-mac-notice) .user-notice-confirm {
+:is(.youyu-desktop, .youyu-desktop-notice) .user-notice-confirm {
   min-width: 72px;
   height: 29px;
   padding: 0 13px;
@@ -205,7 +205,7 @@ html:is(.youyu-mac, .youyu-mac-notice) {
   font-size: 12px;
   font-weight: 600;
 }
-.youyu-mac-notice .user-notice-banner button:focus-visible {
+.youyu-desktop-notice .user-notice-banner button:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: -2px;
 }

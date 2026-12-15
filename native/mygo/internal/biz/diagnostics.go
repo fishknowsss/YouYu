@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	DiagnosticLogCapacity       = 200
-	DiagnosticSnapshotLogLimit  = 80
-	DiagnosticLogMessageLimit   = 4096
-	DiagnosticCoalesceWindow    = 2 * time.Minute
+	DiagnosticLogCapacity      = 200
+	DiagnosticSnapshotLogLimit = 80
+	DiagnosticLogMessageLimit  = 4096
+	DiagnosticCoalesceWindow   = 2 * time.Minute
 )
 
 type diagnosticEntry struct {

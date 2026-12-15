@@ -31,7 +31,7 @@ export async function renderSitePages(index, version) {
     );
   }
   const release = `${repository}/releases/download/v${version}`;
-  const macVersion = JSON.parse(await readFile(new URL('native/mygo/product/version.json', root), 'utf8')).version;
+  const macVersion = JSON.parse(await readFile(new URL('site/published.json', root), 'utf8')).macos;
   const macRelease = `${repository}/releases/download/mac-v${macVersion}`;
   const download = `<section class="page-intro page-width centered-intro"><img class="intro-icon" src="assets/youyu-icon.png" width="72" height="72" alt=""/><h1>下载 YouYu</h1><p>提供 macOS Apple Silicon 纯原生版与 Windows x64，网络功能同样齐全。</p><div class="version-line">macOS v${macVersion}（arm64）· Windows v${version}（x64）· MIT 开源</div></section>
     <section class="page-width download-page-options" aria-label="选择安装包">

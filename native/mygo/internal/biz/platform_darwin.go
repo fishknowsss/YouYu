@@ -3,10 +3,10 @@
 package biz
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,7 +39,7 @@ func (p *darwinPlatformAdapter) OSRelease() string {
 	return strings.TrimSpace(string(out))
 }
 
-func (p *darwinPlatformAdapter) ReadSecretKey() ([]byte, error) {
+func (p *darwinPlatformAdapter) ReadSecretKey(string) ([]byte, error) {
 	if p.helperPath == "" {
 		return nil, errors.New("登录钥匙串不可用")
 	}
@@ -82,16 +82,23 @@ func (p *darwinPlatformAdapter) RestoreSystemProxy(ctx context.Context, recordPa
 	return p.runAction(ctx, "restore", recordPath)
 }
 
-func (p *darwinPlatformAdapter) StartNetworkWatch() (*exec.Cmd, io.ReadCloser, error) {
-	cmd := exec.Command(p.helperPath, "watch")
+func (p *darwinPlatformAdapter) WatchNetwork(ctx context.Context, emit func(string)) error {
+	cmd := exec.CommandContext(ctx, p.helperPath, "watch")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, nil, err
+		return err
 	}
-	return cmd, stdout, nil
+	sc := bufio.NewScanner(stdout)
+	for sc.Scan() {
+		emit(strings.TrimSpace(sc.Text()))
+	}
+	if sc.Err() != nil {
+		_ = cmd.Process.Kill()
+	}
+	return errors.Join(sc.Err(), cmd.Wait())
 }
 
 func (p *darwinPlatformAdapter) MihomoEnv() []string {
@@ -108,8 +115,9 @@ func (p *darwinPlatformAdapter) MihomoEnv() []string {
 	return env
 }
 
-func (p *darwinPlatformAdapter) PrepareChildProcess(cmd *exec.Cmd) {
+func (p *darwinPlatformAdapter) StartChildProcess(cmd *exec.Cmd) (func(), error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return func() {}, cmd.Start()
 }
 
 func (p *darwinPlatformAdapter) TerminateChildProcess(cmd *exec.Cmd, done <-chan struct{}) {

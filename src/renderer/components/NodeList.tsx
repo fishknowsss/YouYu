@@ -1,3 +1,5 @@
+import { NodeBandwidth } from '../desktop/NodeBandwidth';
+import { findFastestNodeName } from '../desktop/NodeControls';
 import { memo } from 'react';
 import type { ProxyNode } from '../../shared/ipc';
 
@@ -24,6 +26,7 @@ export function NodeList({
     return <div className="empty">{emptyText}</div>;
   }
 
+  const fastestNodeName = findFastestNodeName(nodes);
   return (
     <div className="node-list">
       {nodes.map((node) => (
@@ -33,6 +36,7 @@ export function NodeList({
           active={node.active}
           delay={node.delay}
           testState={node.testState}
+          fastest={node.name === fastestNodeName}
           switching={switchingNode === node.name}
           selectionDisabled={selectionBusy || Boolean(switchingNode)}
           testingBusy={testingBusy}
@@ -45,6 +49,7 @@ export function NodeList({
 }
 
 type NodeRowProps = ProxyNode & {
+  fastest: boolean;
   switching: boolean;
   selectionDisabled: boolean;
   testingBusy: boolean;
@@ -57,6 +62,7 @@ const NodeRow = memo(function NodeRow({
   active,
   delay,
   testState,
+  fastest,
   switching,
   selectionDisabled,
   testingBusy,
@@ -71,10 +77,12 @@ const NodeRow = memo(function NodeRow({
         <span className="node-name">
           {name}
           {active && <span className="node-current-mark">当前</span>}
+          {fastest && <span className="mac-node-fastest-mark">最快</span>}
         </span>
         <span className={getDelayClass(node)}>{formatDelay(node, switching)}</span>
       </button>
-      <button
+      <div className="mac-node-actions">
+        <button
         className="node-test"
         disabled={testingBusy || switching}
         aria-label={name + ' 测速'}
@@ -82,6 +90,8 @@ const NodeRow = memo(function NodeRow({
       >
         测速
       </button>
+        <NodeBandwidth nodeName={name} disabled={testingBusy || switching} />
+      </div>
     </div>
   );
 });

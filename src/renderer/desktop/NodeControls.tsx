@@ -1,11 +1,11 @@
 import { useCallback, useState } from 'react';
-import type { ProxyNode } from '../../../src/shared/ipc';
+import type { ProxyNode } from '../../shared/ipc';
 
-export type MacNodeSort = 'default' | 'delay';
+export type NodeSort = 'default' | 'delay';
 
 const STORAGE_KEY = 'youyu:mac:node-sort';
 
-function readInitialSort(): MacNodeSort {
+function readInitialSort(): NodeSort {
   try {
     return localStorage.getItem(STORAGE_KEY) === 'delay' ? 'delay' : 'default';
   } catch {
@@ -13,9 +13,9 @@ function readInitialSort(): MacNodeSort {
   }
 }
 
-export function useMacNodeSort(): [MacNodeSort, (next: MacNodeSort) => void] {
-  const [sort, setSortState] = useState<MacNodeSort>(readInitialSort);
-  const setSort = useCallback((next: MacNodeSort) => {
+export function useNodeSort(): [NodeSort, (next: NodeSort) => void] {
+  const [sort, setSortState] = useState<NodeSort>(readInitialSort);
+  const setSort = useCallback((next: NodeSort) => {
     setSortState(next);
     try {
       localStorage.setItem(STORAGE_KEY, next);
@@ -38,7 +38,7 @@ function delayRank(node: ProxyNode): number {
   return 1;
 }
 
-export function sortMacNodes(nodes: ProxyNode[], sort: MacNodeSort): ProxyNode[] {
+export function sortNodes(nodes: ProxyNode[], sort: NodeSort): ProxyNode[] {
   if (sort !== 'delay' || nodes.length < 2) return nodes;
   return nodes
     .map((node, index) => ({ node, index }))
@@ -72,12 +72,12 @@ export function findFastestNodeName(nodes: ProxyNode[]): string | undefined {
   return validCount >= 2 ? bestName : undefined;
 }
 
-export function MacNodeSortToggle({
+export function NodeSortToggle({
   sort,
   onChange
 }: {
-  sort: MacNodeSort;
-  onChange: (next: MacNodeSort) => void;
+  sort: NodeSort;
+  onChange: (next: NodeSort) => void;
 }) {
   return (
     <div className="mac-node-sort" role="group" aria-label="节点排序">

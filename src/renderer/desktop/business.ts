@@ -1,4 +1,4 @@
-import { ipcChannels, canWindowRoleInvokeIpc, type AppSnapshot, type YouYuApi } from '../../../src/shared/ipc';
+import { ipcChannels, canWindowRoleInvokeIpc, type AppSnapshot, type YouYuApi } from '../../shared/ipc';
 
 export function liveBusiness(
   call: (name: string, args: unknown[]) => Promise<string>,
@@ -75,5 +75,5 @@ export function liveBusiness(
         listeners.delete(listener);
       };
     }
-  }) as unknown as Omit<YouYuApi, keyof import('../../../src/shared/ipc').DesktopPetApi>;
+  }) as unknown as Omit<YouYuApi, keyof import('../../shared/ipc').DesktopPetApi>;
 }

@@ -471,7 +471,7 @@ func shouldRefreshTrayAfterRPC(method string) bool {
 	case "start", "stop", "restart", "repair", "saveSettings",
 		"selectNode", "selectBestAutoNode", "selectStrategy",
 		"testNode", "testAllNodes", "updateSubscription",
-		"syncRemoteConfig", "registerTrafficIdentity":
+		"setCloudEnabled", "syncRemoteConfig", "registerTrafficIdentity":
 		return true
 	default:
 		return false

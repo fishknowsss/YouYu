@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { installNativeBridge } from './bridge';
 
-export function mountMacRenderer(render: () => ReactNode) {
+export function mountDesktopRenderer(render: () => ReactNode) {
   const root = createRoot(document.getElementById('root') as HTMLElement);
   const show = (content: ReactNode) => flushSync(() => root.render(content));
   const params = new URLSearchParams(location.search);

@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import type { DesktopPetState } from '../../../src/shared/ipc';
-import { PetSprite } from '../../../src/renderer/components/PetSprite';
-import { WorkspaceHeader } from '../../../src/renderer/components/WorkspaceHeader';
-import { petStates } from '../../../src/renderer/pet/atlas';
+import type { DesktopPetState } from '../../shared/ipc';
+import { PetSprite } from '../components/PetSprite';
+import { WorkspaceHeader } from '../components/WorkspaceHeader';
+import { petStates } from '../pet/atlas';
 
 const stateLabels: Record<DesktopPetState, string> = {
   idle: '待机',
@@ -61,7 +61,7 @@ const stateHints: Record<DesktopPetState, string> = {
 const edgeLeftStates = new Set<DesktopPetState>(['edgeLeft', 'edgeLeftBlink', 'edgeLeftSleep']);
 const edgeRightStates = new Set<DesktopPetState>(['edgeRight', 'edgeRightBlink', 'edgeRightSleep']);
 
-export function MacPetPreviewPage() {
+export function PetPreviewPage() {
   const [selectedState, setSelectedState] = useState<DesktopPetState>(petStates[0] ?? 'idle');
 
   return (

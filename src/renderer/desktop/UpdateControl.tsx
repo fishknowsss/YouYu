@@ -1,6 +1,6 @@
-import type { AppSnapshot } from '../../../src/shared/ipc';
+import type { AppSnapshot } from '../../shared/ipc';
 
-export function MacUpdateControl({
+export function UpdateControl({
   snapshot,
   busy,
   onCheckUpdate,

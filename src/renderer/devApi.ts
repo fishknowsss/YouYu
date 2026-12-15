@@ -11,7 +11,6 @@ import type {
 import { updateInstallingMessage } from '../shared/updateProgress';
 
 declare const __YOUYU_APP_VERSION__: string;
-declare const __YOUYU_BUILD_CHANNEL__: 'standard' | 'in' | 'no' | string;
 
 const baseNodes: ProxyNode[] = [
   { name: '自动选择', delay: 92 },
@@ -94,10 +93,10 @@ const devConnectivity: Array<{
     region: '演示区域'
   },
   {
-    key: 'pixverse',
-    name: 'PixVerse',
-    url: 'https://app.pixverse.ai',
-    category: 'ai',
+    key: 'tco',
+    name: 't.co 短链',
+    url: 'https://t.co',
+    category: 'special',
     totalMs: 428,
     ip: '198.51.100.24',
     region: '演示区域'
@@ -210,8 +209,8 @@ export function createDevYouYuApi(
     subscriptionRevision: 0,
     update: {
       currentVersion: __YOUYU_APP_VERSION__,
-      buildChannel: getDevBuildChannel(),
-      updateChannel: getDevUpdateChannel(),
+      buildChannel: 'standard',
+      updateChannel: 'latest',
       status: 'idle'
     },
     diagnostics: {
@@ -305,11 +304,7 @@ export function createDevYouYuApi(
     }
   }
 
-  function requireTrafficIdentity() {
-    if (!snapshot.trafficIdentity) {
-      throw new Error('traffic identity required');
-    }
-  }
+
 
   return {
     async getSnapshot() {
@@ -352,7 +347,6 @@ export function createDevYouYuApi(
       return undefined;
     },
     async start() {
-      requireTrafficIdentity();
       requireSubscription();
       clearPetSequenceTimers();
       publishPet('happy');
@@ -396,7 +390,6 @@ export function createDevYouYuApi(
       });
     },
     async selectNode(name) {
-      requireTrafficIdentity();
       return publish({
         strategy: 'manual',
         currentNode: name,
@@ -406,7 +399,6 @@ export function createDevYouYuApi(
       });
     },
     async selectBestAutoNode() {
-      requireTrafficIdentity();
       const bestNode = snapshot.nodes
         .filter((node) => typeof node.delay === 'number')
         .sort((left, right) => (left.delay ?? Number.MAX_SAFE_INTEGER) - (right.delay ?? Number.MAX_SAFE_INTEGER))[0];
@@ -432,7 +424,6 @@ export function createDevYouYuApi(
       return publish({ mode });
     },
     async testNode(name) {
-      requireTrafficIdentity();
       return publish({
         nodes: snapshot.nodes.map((node) =>
           node.name === name ? { ...node, delay: Math.max(68, node.delay ?? 120) } : node
@@ -444,7 +435,6 @@ export function createDevYouYuApi(
       });
     },
     async testAllNodes() {
-      requireTrafficIdentity();
       return publish({
         nodes: withNodes(snapshot.currentNode).map((node, index) => ({
           ...node,
@@ -471,7 +461,6 @@ export function createDevYouYuApi(
       });
     },
     async updateSubscription() {
-      requireTrafficIdentity();
       requireSubscription();
       clearPetSequenceTimers();
       publishPet('happy');
@@ -506,6 +495,9 @@ export function createDevYouYuApi(
         },
         nodes: snapshot.status === 'running' ? withNodes() : snapshot.nodes
       });
+    },
+    async setCloudEnabled(enabled) {
+      return publish({cloudEnabled:enabled, trafficIdentity:enabled?snapshot.trafficIdentity:undefined, userNotice:enabled?snapshot.userNotice:undefined, remoteConfigReady:enabled});
     },
     async registerTrafficIdentity(input) {
       const name = input.name.trim();
@@ -542,7 +534,6 @@ export function createDevYouYuApi(
       return undefined;
     },
     async syncRemoteConfig() {
-      requireTrafficIdentity();
       return publish({
         remoteSubscriptionUrl: snapshot.remoteSubscriptionUrl,
         subscriptionUrl: snapshot.subscriptionUrl
@@ -572,18 +563,6 @@ export function createDevYouYuApi(
       return structuredClone(snapshot);
     }
   };
-}
-
-function getDevBuildChannel(): AppSnapshot['update']['buildChannel'] {
-  if (__YOUYU_BUILD_CHANNEL__ === 'in' || __YOUYU_BUILD_CHANNEL__ === 'no') return __YOUYU_BUILD_CHANNEL__;
-  return 'standard';
-}
-
-function getDevUpdateChannel(): string {
-  const channel = getDevBuildChannel();
-  if (channel === 'in') return 'latest-in';
-  if (channel === 'no') return 'latest-no';
-  return 'latest';
 }
 
 function createDevNodeHealth(nodeName: string, delay?: number): AppSnapshot['nodeHealth'] {

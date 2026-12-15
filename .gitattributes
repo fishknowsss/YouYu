@@ -1,5 +1,9 @@
 * text=auto
 
+*.go text eol=lf
+*.swift text eol=lf
+*.m text eol=lf
+*.h text eol=lf
 *.ts text eol=lf
 *.tsx text eol=lf
 *.js text eol=lf

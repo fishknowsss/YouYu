@@ -169,7 +169,7 @@ export type ConnectivityServiceKey =
   | 'claude'
   | 'gemini'
   | 'flow'
-  | 'pixverse'
+  | 'tco'
   | 'microsoftStore'
   | 'discord'
   | 'turnstile'
@@ -291,6 +291,7 @@ export type OperationRequest = {
 };
 
 export type AppSnapshot = {
+  cloudEnabled?: boolean;
   status: AppStatus;
   currentNode: string;
   nodes: ProxyNode[];
@@ -360,6 +361,7 @@ export type YouYuApi = {
     intent: SettingsSaveIntent,
     request?: OperationRequest
   ) => Promise<AppSnapshot>;
+  setCloudEnabled: (enabled: boolean) => Promise<AppSnapshot>;
   registerTrafficIdentity: (input: TrafficRegistrationInput) => Promise<AppSnapshot>;
   acknowledgeUserNotice: (revision: number) => Promise<AppSnapshot>;
   wakeRemoteConfig: () => Promise<void>;
@@ -411,6 +413,7 @@ export const ipcChannels = {
   closeConnections: 'youyu:close-connections',
   updateSubscription: 'youyu:update-subscription',
   saveSettings: 'youyu:save-settings',
+  setCloudEnabled: 'youyu:set-cloud-enabled',
   registerTrafficIdentity: 'youyu:register-traffic-identity',
   acknowledgeUserNotice: 'youyu:acknowledge-user-notice',
   wakeRemoteConfig: 'youyu:wake-remote-config',
@@ -445,6 +448,7 @@ const mainWindowInvokeChannels = new Set<string>([
   ipcChannels.closeConnections,
   ipcChannels.updateSubscription,
   ipcChannels.saveSettings,
+  ipcChannels.setCloudEnabled,
   ipcChannels.registerTrafficIdentity,
   ipcChannels.acknowledgeUserNotice,
   ipcChannels.wakeRemoteConfig,
