@@ -41,13 +41,6 @@ function sanitizeDemoSnapshot(snapshot: AppSnapshot): AppSnapshot {
   };
 }
 
-const demoBandwidthByNode: Record<string, number> = {
-  '日本 01': 196.4,
-  '香港 01': 168.2,
-  '新加坡 01': 142.7,
-  '香港 02': 118.5
-};
-
 const api = createDevYouYuApi({ preset: 'readme' });
 const features: Record<string, string> = {
   getSnapshot: 'snapshot',
@@ -59,6 +52,7 @@ const features: Record<string, string> = {
   selectStrategy: 'auto',
   setMode: 'mode',
   testNode: 'speed',
+  testNodeBandwidth: 'speed',
   testAllNodes: 'speed',
   testConnectivity: 'test',
   testAllConnectivity: 'test',
@@ -73,22 +67,7 @@ function report(key: string) {
   window.parent.postMessage({ source: 'youyu-demo', type: 'feature', key, mode }, location.origin);
 }
 
-const enhancedApi = Object.assign({}, api, {
-  async testNodeBandwidth(nodeName: string) {
-    await new Promise((resolve) => setTimeout(resolve, 480));
-    const mbps = demoBandwidthByNode[nodeName] ?? 134.6;
-    report('speed');
-    return {
-      nodeName,
-      bytes: Math.round(mbps * 125000 * 4),
-      durationMs: 4000,
-      bytesPerSecond: mbps * 125000,
-      mbps
-    };
-  }
-});
-
-window.youyu = new Proxy(enhancedApi, {
+window.youyu = new Proxy(api, {
   get(target, property, receiver) {
     if (property === 'onSnapshotUpdated') {
       return (listener: (snapshot: AppSnapshot) => void) =>

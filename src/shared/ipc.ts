@@ -1,5 +1,5 @@
 export type AppStatus = 'stopped' | 'running' | 'failed';
-export type AppBuildChannel = 'standard' | 'in' | 'no';
+export type AppBuildChannel = 'standard';
 export type MihomoMode = 'rule' | 'global' | 'direct';
 export type StrategyKey = 'manual' | 'auto' | 'fallback' | 'load-balance' | 'direct';
 export type RuleProfile = 'ruleset' | 'subscription';
@@ -273,7 +273,6 @@ export type FeatureSettings = {
 
 export type AppSettingsInput = Partial<FeatureSettings> & {
   subscriptionUrl?: string;
-  remoteSubscriptionUrl?: string | null;
   mode?: MihomoMode;
   strategy?: StrategyKey;
   ruleProfile?: RuleProfile;
@@ -323,7 +322,6 @@ export type AppSnapshot = {
   };
   subscriptionUrl: string;
   remoteSubscriptionUrl?: string;
-  bundledSubscription?: boolean;
   subscriptionRevision?: number;
   update: AppUpdateSnapshot;
   diagnostics: AppDiagnostics;
@@ -338,6 +336,15 @@ export type DesktopNoticeSnapshot = {
 export function toDesktopNoticeSnapshot(snapshot: Pick<AppSnapshot, 'userNotice'>): DesktopNoticeSnapshot {
   return { userNotice: snapshot.userNotice };
 }
+
+export type NodeBandwidthResult = {
+  nodeName: string;
+  bytes: number;
+  durationMs: number;
+  bytesPerSecond: number;
+  mbps: number;
+  error?: string;
+};
 
 export type YouYuApi = {
   getSnapshot: () => Promise<AppSnapshot>;
@@ -356,6 +363,7 @@ export type YouYuApi = {
   selectBestAutoNode: (request?: OperationRequest) => Promise<AppSnapshot>;
   selectStrategy: (strategy: StrategyKey) => Promise<AppSnapshot>;
   setMode: (mode: MihomoMode) => Promise<AppSnapshot>;
+  testNodeBandwidth: (nodeName: string, durationSec?: 3 | 4 | 5) => Promise<NodeBandwidthResult>;
   testNode: (name: string) => Promise<AppSnapshot>;
   testAllNodes: () => Promise<AppSnapshot>;
   cancelNodeTests: () => Promise<AppSnapshot>;
@@ -393,95 +401,36 @@ export type DesktopPetApi = Pick<
 
 export type RendererWindowApi = YouYuApi | DesktopNoticeApi | DesktopPetApi;
 
-export const ipcChannels = {
-  getSnapshot: 'youyu:get-snapshot',
-  snapshotUpdated: 'youyu:snapshot-updated',
-  snapshotPatch: 'youyu:snapshot-patch',
-  getDesktopNoticeSnapshot: 'youyu:get-desktop-notice-snapshot',
-  desktopNoticeUpdated: 'youyu:desktop-notice-updated',
-  acknowledgeDesktopNotice: 'youyu:acknowledge-desktop-notice',
-  petStateUpdated: 'youyu:pet-state-updated',
-  wavePet: 'youyu:wave-pet',
-  startPetDrag: 'youyu:start-pet-drag',
-  stopPetDrag: 'youyu:stop-pet-drag',
-  setPetMousePassthrough: 'youyu:set-pet-mouse-passthrough',
-  showMainWindow: 'youyu:show-main-window',
-  start: 'youyu:start',
-  stop: 'youyu:stop',
-  repair: 'youyu:repair',
-  selectNode: 'youyu:select-node',
-  selectBestAutoNode: 'youyu:select-best-auto-node',
-  selectStrategy: 'youyu:select-strategy',
-  setMode: 'youyu:set-mode',
-  testNode: 'youyu:test-node',
-  testAllNodes: 'youyu:test-all-nodes',
-  cancelNodeTests: 'youyu:cancel-node-tests',
-  testConnectivity: 'youyu:test-connectivity',
-  testAllConnectivity: 'youyu:test-all-connectivity',
-  closeConnections: 'youyu:close-connections',
-  updateSubscription: 'youyu:update-subscription',
-  saveSettings: 'youyu:save-settings',
-  setCloudEnabled: 'youyu:set-cloud-enabled',
-  saveCloudConfig: 'youyu:save-cloud-config',
-  registerTrafficIdentity: 'youyu:register-traffic-identity',
-  acknowledgeUserNotice: 'youyu:acknowledge-user-notice',
-  wakeRemoteConfig: 'youyu:wake-remote-config',
-  syncRemoteConfig: 'youyu:sync-remote-config',
-  exportDiagnostics: 'youyu:export-diagnostics',
-  cancelOperation: 'youyu:cancel-operation',
-  checkForUpdates: 'youyu:check-for-updates',
-  installUpdate: 'youyu:install-update'
-} as const;
+export type BusinessApi = Omit<YouYuApi, keyof DesktopPetApi | 'onSnapshotUpdated' | 'onSnapshotPatch'>;
 
-export type RendererWindowRole = 'main' | 'notice' | 'pet';
-
-const mainWindowInvokeChannels = new Set<string>([
-  ipcChannels.getSnapshot,
-  ipcChannels.wavePet,
-  ipcChannels.startPetDrag,
-  ipcChannels.stopPetDrag,
-  ipcChannels.setPetMousePassthrough,
-  ipcChannels.showMainWindow,
-  ipcChannels.start,
-  ipcChannels.stop,
-  ipcChannels.repair,
-  ipcChannels.selectNode,
-  ipcChannels.selectBestAutoNode,
-  ipcChannels.selectStrategy,
-  ipcChannels.setMode,
-  ipcChannels.testNode,
-  ipcChannels.testAllNodes,
-  ipcChannels.cancelNodeTests,
-  ipcChannels.testConnectivity,
-  ipcChannels.testAllConnectivity,
-  ipcChannels.closeConnections,
-  ipcChannels.updateSubscription,
-  ipcChannels.saveSettings,
-  ipcChannels.setCloudEnabled,
-  ipcChannels.saveCloudConfig,
-  ipcChannels.registerTrafficIdentity,
-  ipcChannels.acknowledgeUserNotice,
-  ipcChannels.wakeRemoteConfig,
-  ipcChannels.syncRemoteConfig,
-  ipcChannels.exportDiagnostics,
-  ipcChannels.cancelOperation,
-  ipcChannels.checkForUpdates,
-  ipcChannels.installUpdate
-]);
-const noticeWindowInvokeChannels = new Set<string>([
-  ipcChannels.getDesktopNoticeSnapshot,
-  ipcChannels.acknowledgeDesktopNotice
-]);
-const petWindowInvokeChannels = new Set<string>([
-  ipcChannels.wavePet,
-  ipcChannels.startPetDrag,
-  ipcChannels.stopPetDrag,
-  ipcChannels.setPetMousePassthrough,
-  ipcChannels.showMainWindow
-]);
-
-export function canWindowRoleInvokeIpc(role: RendererWindowRole, channel: string): boolean {
-  if (role === 'main') return mainWindowInvokeChannels.has(channel);
-  if (role === 'notice') return noticeWindowInvokeChannels.has(channel);
-  return petWindowInvokeChannels.has(channel);
-}
+// Every operation here is validated in the Go service before dispatch.
+// Events and auxiliary window actions use separate native capabilities.
+export const businessOperations = {
+  start: true,
+  stop: true,
+  getSnapshot: true,
+  cancelOperation: true,
+  saveSettings: true,
+  setMode: true,
+  selectStrategy: true,
+  updateSubscription: true,
+  selectNode: true,
+  selectBestAutoNode: true,
+  testNode: true,
+  testAllNodes: true,
+  cancelNodeTests: true,
+  testNodeBandwidth: true,
+  closeConnections: true,
+  testConnectivity: true,
+  testAllConnectivity: true,
+  repair: true,
+  registerTrafficIdentity: true,
+  setCloudEnabled: true,
+  acknowledgeUserNotice: true,
+  wakeRemoteConfig: true,
+  syncRemoteConfig: true,
+  saveCloudConfig: true,
+  exportDiagnostics: true,
+  checkForUpdates: true,
+  installUpdate: true
+} as const satisfies Record<keyof BusinessApi, true>;

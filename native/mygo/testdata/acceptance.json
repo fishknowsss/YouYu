@@ -1,0 +1,433 @@
+{
+  "schemaVersion": 2,
+  "reference": {
+    "windows": "v1.8.7",
+    "macOS": "mac-v1.8.21",
+    "mapping": "f29a91dd33e6651bbf4159dc906b887b2d5aaf9b:docs/mygo-parity.json"
+  },
+  "scope": {
+    "platforms": [
+      "windows/amd64",
+      "darwin/arm64"
+    ],
+    "pet": true,
+    "bundledSubscription": false
+  },
+  "areas": [
+    {
+      "id": "lifecycle",
+      "title": "应用生命周期与退出",
+      "sources": [
+        "main.go",
+        "quit.go",
+        "desktop.go"
+      ],
+      "methods": [
+        "start",
+        "stop"
+      ],
+      "requirements": [
+        "先启动内核再设代理。先恢复代理再停内核。失败回滚与停止意图阻止过期任务复活",
+        "关闭到托盘、单实例、重开参数、重启恢复及退出清理顺序"
+      ]
+    },
+    {
+      "id": "windows",
+      "title": "窗口与通知布局",
+      "sources": [
+        "geometry.go",
+        "appearance_check.go",
+        "motion_check.go",
+        "window_motion.go",
+        "native_chrome_darwin.go",
+        "native_chrome_other.go"
+      ],
+      "methods": [
+        "getSnapshot",
+        "onSnapshotUpdated",
+        "onSnapshotPatch",
+        "showMainWindow"
+      ],
+      "requirements": [
+        "按屏幕与工作区计算窗口尺寸和缩放，首次加载、重载与辅助窗口隔离",
+        "通知跟随桌宠所在屏幕，主屏回退、过期隐藏、不抢焦点"
+      ]
+    },
+    {
+      "id": "pet",
+      "title": "桌宠窗口与动作",
+      "sources": [
+        "interaction.go",
+        "interaction_check.go",
+        "fullscreen_windows.go",
+        "fullscreen_other.go",
+        "pet_idle.go",
+        "pet_visibility.go"
+      ],
+      "methods": [
+        "onPetStateUpdated",
+        "wavePet",
+        "startPetDrag",
+        "stopPetDrag",
+        "setPetMousePassthrough"
+      ],
+      "requirements": [
+        "24 个状态、动作序列、鼠标穿透、拖拽、各边缘姿态、位置持久化、键盘和菜单",
+        "双击恢复主窗口、用户隐藏意图、同屏全屏抑制与恢复、跨屏坐标和 DPI",
+        "用户关闭时释放窗口、渲染和轮询资源，重开恢复偏好"
+      ]
+    },
+    {
+      "id": "ipc",
+      "title": "窗口权限、参数与操作取消",
+      "sources": [
+        "business.go",
+        "verification.go",
+        "product_check.go",
+        "internal/biz/window_request.go",
+        "internal/biz/stdio_check.go"
+      ],
+      "methods": [
+        "cancelOperation"
+      ],
+      "requirements": [
+        "主窗口、桌宠、通知按真实窗口和页面验证最小权限",
+        "逐项限制参数、请求编号和操作范围，验证取消、并发去重与过期结果丢弃"
+      ]
+    },
+    {
+      "id": "snapshot",
+      "title": "快照、版本与错误",
+      "sources": [
+        "internal/biz/types.go",
+        "internal/biz/service.go"
+      ],
+      "methods": [],
+      "requirements": [
+        "同一产品版本和快照，错误脱敏，可重试。普通版、in 和 no 的档案迁移后功能一致"
+      ]
+    },
+    {
+      "id": "settings",
+      "title": "配置持久化与默认订阅",
+      "sources": [
+        "internal/biz/settings.go",
+        "internal/biz/migration.go"
+      ],
+      "methods": [
+        "saveSettings"
+      ],
+      "requirements": [
+        "本地订阅、规则、TUN 与刷新间隔 0/6/12/24 小时，原子写入、损坏保护和跨版本迁移",
+        "两个平台不内置订阅，云端覆盖与本机偏好分开，位置单独保存"
+      ]
+    },
+    {
+      "id": "core",
+      "title": "Mihomo 进程与运行时端口",
+      "sources": [
+        "internal/biz/mihomo_runtime.go",
+        "internal/biz/listeners_windows.go"
+      ],
+      "methods": [],
+      "requirements": [
+        "独立进程、端口分配和占用回读、控制器鉴权与就绪检测、崩溃处理、子进程清理",
+        "内置单份离线精简内核，固定版本、对应源码、哈希和许可证，双端实测"
+      ]
+    },
+    {
+      "id": "rules",
+      "title": "订阅解析与规则生成",
+      "sources": [
+        "internal/biz/mihomo_config.go"
+      ],
+      "methods": [
+        "setMode",
+        "selectStrategy"
+      ],
+      "requirements": [
+        "rule/global/direct。智能规则和订阅规则兼容。代理组、Provider、地区和过滤规则",
+        "保留关键域名分流、Microsoft Store 与 Steam 相关策略，响应大小上限"
+      ]
+    },
+    {
+      "id": "subscription",
+      "title": "订阅同步与远端订阅修订",
+      "sources": [
+        "internal/biz/subscription.go"
+      ],
+      "methods": [
+        "updateSubscription"
+      ],
+      "requirements": [
+        "后台刷新、取消、修订变化、运行中重建与同步权限。失效旧订阅不得覆盖新用户"
+      ]
+    },
+    {
+      "id": "nodes",
+      "title": "节点选择与健康",
+      "sources": [
+        "internal/biz/connectivity.go"
+      ],
+      "methods": [
+        "selectNode",
+        "selectBestAutoNode",
+        "testNode",
+        "testAllNodes",
+        "cancelNodeTests",
+        "testNodeBandwidth"
+      ],
+      "requirements": [
+        "测速中仍可选节点。自动优选地区与回退提示。缓存、周期健康、冷却和取消",
+        "切换后清理旧连接与 DNS 缓存。故障时保留有效结果"
+      ]
+    },
+    {
+      "id": "controller",
+      "title": "控制器请求与日志流",
+      "sources": [],
+      "methods": [
+        "closeConnections"
+      ],
+      "requirements": [
+        "本地控制器鉴权、连接统计、关闭连接、流式日志与订阅释放"
+      ],
+      "also": [
+        "internal/biz/mihomo_runtime.go"
+      ]
+    },
+    {
+      "id": "connectivity",
+      "title": "15 项连通性检查",
+      "sources": [],
+      "methods": [
+        "testConnectivity",
+        "testAllConnectivity"
+      ],
+      "requirements": [
+        "15 项目标、Steam 顺序探测与其余有界并发、取消、策略链、DoH 和出口归属",
+        "未启动时的限制、HTTP/受限状态口径与首页 13/9 成功阈值"
+      ],
+      "also": [
+        "internal/biz/connectivity.go"
+      ]
+    },
+    {
+      "id": "proxy",
+      "title": "系统代理所有权与恢复",
+      "sources": [
+        "internal/biz/platform.go",
+        "internal/biz/platform_windows.go",
+        "internal/biz/platform_darwin.go",
+        "internal/biz/platform_other.go",
+        "internal/biz/proxy_windows.go"
+      ],
+      "methods": [],
+      "requirements": [
+        "只恢复 YouYu 自己修改且仍归属自己的字段，不覆盖用户后改配置",
+        "启动时恢复残留、设置后回读校验。macOS 需按网络服务适配，沿用行为不照搬注册表"
+      ]
+    },
+    {
+      "id": "repair",
+      "title": "安全网络修复",
+      "sources": [
+        "network_check.go"
+      ],
+      "methods": [
+        "repair"
+      ],
+      "requirements": [
+        "先关闭并确认代理、再停内核、再清理缓存与系统状态。恢复有效运行意图",
+        "设置页不重启客户端、托盘修复后重开。不重置 Winsock/TCP-IP/DHCP",
+        "WinHTTP、DNS 和 Store 回环属于 Windows 专属，Mac 提供对应平台处理"
+      ],
+      "also": [
+        "internal/biz/service.go",
+        "internal/biz/proxy_windows.go",
+        "internal/biz/platform_darwin.go"
+      ]
+    },
+    {
+      "id": "privilege",
+      "title": "提权与当前用户边界",
+      "sources": [
+        "tunnel_darwin.go",
+        "tunnel_other.go",
+        "tunnel_windows.go",
+        "platform_other.go",
+        "internal/tunwin/peer_windows.go",
+        "internal/tunwin/pipe_windows.go",
+        "internal/tunwin/client_windows.go",
+        "internal/tunwin/relay_windows.go"
+      ],
+      "methods": [],
+      "requirements": [
+        "TUN 按需提权、取消、超时、申请者和目标进程身份验证、崩溃回收",
+        "主程序不提权，Windows 按会话验证，Mac 使用平台特权机制"
+      ],
+      "also": [
+        "product/tun/Client.m",
+        "product/tun/Service.m",
+        "tunnel_client_darwin.m"
+      ]
+    },
+    {
+      "id": "startup",
+      "title": "开机启动",
+      "sources": [
+        "tray_menu.go",
+        "startup_windows.go"
+      ],
+      "methods": [],
+      "requirements": [
+        "托盘开关、登录用户身份、任务清理、隐藏启动及旧安装路径修正"
+      ],
+      "also": [
+        "product/platform.swift"
+      ]
+    },
+    {
+      "id": "identity",
+      "title": "使用登记、切换身份与安全存储",
+      "sources": [
+        "device_windows.go",
+        "device_other.go",
+        "internal/biz/cloud.go"
+      ],
+      "methods": [
+        "registerTrafficIdentity",
+        "setCloudEnabled"
+      ],
+      "requirements": [
+        "无需登记即可使用本地功能。默认关闭。唯一管理入口为专业模式左下角版本号连续点击 7 次",
+        "登记、切换、设备管理及停用只在模块中，旧用户流量结清后再切换，失败须保留正确身份",
+        "保留旧安全存储、DeviceKey 和加密批次，迁移不自动启用云端或重新分配设备"
+      ]
+    },
+    {
+      "id": "auth",
+      "title": "设备请求认证",
+      "sources": [],
+      "methods": [],
+      "requirements": [
+        "精确沿用方法、路径和 query、时间戳、可选 requestId、正文 SHA256 与 HMAC-SHA256 规范"
+      ],
+      "also": [
+        "internal/biz/traffic.go"
+      ]
+    },
+    {
+      "id": "traffic",
+      "title": "流量统计、日志恢复与上报",
+      "sources": [
+        "internal/biz/traffic.go"
+      ],
+      "methods": [],
+      "requirements": [
+        "持久化幂等批次与失败补报，崩溃前增量恢复、确认后才结算",
+        "北京时间自然日、今日和累计独立基线、节点流量和使用时长、身份归属和乱序响应保护"
+      ]
+    },
+    {
+      "id": "remote",
+      "title": "远端配置与通知已读",
+      "sources": [
+        "internal/biz/remote_config.go"
+      ],
+      "methods": [
+        "acknowledgeUserNotice",
+        "wakeRemoteConfig",
+        "syncRemoteConfig",
+        "saveCloudConfig"
+      ],
+      "requirements": [
+        "云端配置、订阅同步、上报、通知仅在明确开启后工作。停用取消请求、定时器和远端覆盖",
+        "同步按钮仅在模块中。全局与用户覆盖优先级、可编辑权限、身份隔离、必需配置未就绪时保护其他用户",
+        "3 分钟轮询，聚焦、重开与联网唤醒合并，通知修订、到期、各设备已读"
+      ]
+    },
+    {
+      "id": "network",
+      "title": "受限网络访问与回退",
+      "sources": [
+        "internal/biz/network_windows.go"
+      ],
+      "methods": [],
+      "requirements": [
+        "直连和实际运行端口代理路由、CONNECT、可恢复失败分类、请求取消与响应大小上限",
+        "不得打印凭据或完整认证 URL，不写死代理端口"
+      ]
+    },
+    {
+      "id": "diagnostics",
+      "title": "诊断导出",
+      "sources": [
+        "internal/biz/diagnostics.go"
+      ],
+      "methods": [
+        "exportDiagnostics"
+      ],
+      "requirements": [
+        "最多200条脱敏 UTF-8 记录、计数、错误分类、默认下载目录与用户取消"
+      ]
+    },
+    {
+      "id": "updates",
+      "title": "更新检查、下载与旧包拦截",
+      "sources": [
+        "updates.go"
+      ],
+      "methods": [
+        "checkForUpdates"
+      ],
+      "requirements": [
+        "软件更新与云端独立。单版本，按 Windows x64 或 macOS arm64 校验来源、版本、签名及内容",
+        "按真实网络路由回退，进度和失败重试，安装前复查最新版，拦截过期包"
+      ]
+    },
+    {
+      "id": "install",
+      "title": "更新安装交接与重开确认",
+      "sources": [],
+      "methods": [
+        "installUpdate"
+      ],
+      "requirements": [
+        "安装或升级前确认文件和用户归属，停机顺序安全，交接超时自动恢复",
+        "失败保留旧版与数据，验证重开确认、运行意图恢复、1.x 迁移与安装回退"
+      ],
+      "also": [
+        "updates.go",
+        "quit.go"
+      ]
+    },
+    {
+      "id": "codex-recovery",
+      "title": "Codex 特定连接恢复",
+      "sources": [],
+      "methods": [],
+      "requirements": [
+        "仅命中 codex.exe + OpenAI 域名 + 初始 TCP 无响应条件，有采样阈值和冷却。Mac 进程识别另验"
+      ],
+      "also": [
+        "internal/biz/traffic.go"
+      ]
+    }
+  ],
+  "windowApis": {
+    "DesktopNoticeApi": [
+      "getSnapshot",
+      "onSnapshotUpdated",
+      "acknowledgeUserNotice"
+    ],
+    "DesktopPetApi": [
+      "onPetStateUpdated",
+      "wavePet",
+      "startPetDrag",
+      "stopPetDrag",
+      "setPetMousePassthrough",
+      "showMainWindow"
+    ]
+  }
+}

@@ -1,22 +1,9 @@
 import { useSyncExternalStore } from 'react';
 
-export type NodeBandwidthResult = {
-  nodeName: string;
-  bytes: number;
-  durationMs: number;
-  bytesPerSecond: number;
-  mbps: number;
-  error?: string;
-};
-
 type BandwidthEntry = {
   testing: boolean;
   mbps?: number;
   error?: string;
-};
-
-type BandwidthApi = {
-  testNodeBandwidth?: (nodeName: string, durationSec?: number) => Promise<NodeBandwidthResult>;
 };
 
 const entries = new Map<string, BandwidthEntry>();
@@ -53,7 +40,7 @@ export function NodeBandwidth({ nodeName, disabled }: { nodeName: string; disabl
   );
 
   async function runProbe() {
-    const api = window.youyu as (typeof window.youyu & BandwidthApi) | undefined;
+    const api = window.youyu;
     if (!api?.testNodeBandwidth || disabled || entry.testing) return;
     entries.set(nodeName, { testing: true });
     emit();

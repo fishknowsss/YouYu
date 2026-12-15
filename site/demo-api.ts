@@ -166,6 +166,13 @@ const devConnectivity: Array<{
   }
 ];
 
+const demoBandwidthByNode: Record<string, number> = {
+  '日本 01': 196.4,
+  '香港 01': 168.2,
+  '新加坡 01': 142.7,
+  '香港 02': 118.5
+};
+
 export function createDevYouYuApi(
   options: { preset?: 'readme'; updateStatus?: 'installing' | 'rerouting'; noticeTone?: 'info' | 'warning' } = {}
 ): YouYuApi {
@@ -304,8 +311,6 @@ export function createDevYouYuApi(
     }
   }
 
-
-
   return {
     async getSnapshot() {
       return structuredClone(snapshot);
@@ -423,6 +428,17 @@ export function createDevYouYuApi(
     async setMode(mode: MihomoMode) {
       return publish({ mode });
     },
+    async testNodeBandwidth(nodeName: string) {
+      await new Promise((resolve) => setTimeout(resolve, 480));
+      const mbps = demoBandwidthByNode[nodeName] ?? 134.6;
+      return {
+        nodeName,
+        bytes: Math.round(mbps * 125000 * 4),
+        durationMs: 4000,
+        bytesPerSecond: mbps * 125000,
+        mbps
+      };
+    },
     async testNode(name) {
       return publish({
         nodes: snapshot.nodes.map((node) =>
@@ -496,9 +512,16 @@ export function createDevYouYuApi(
         nodes: snapshot.status === 'running' ? withNodes() : snapshot.nodes
       });
     },
-    async saveCloudConfig() { throw new Error('演示环境不提供云服务'); },
+    async saveCloudConfig() {
+      throw new Error('演示环境不提供云服务');
+    },
     async setCloudEnabled(enabled) {
-      return publish({cloudEnabled:enabled, trafficIdentity:enabled?snapshot.trafficIdentity:undefined, userNotice:enabled?snapshot.userNotice:undefined, remoteConfigReady:enabled});
+      return publish({
+        cloudEnabled: enabled,
+        trafficIdentity: enabled ? snapshot.trafficIdentity : undefined,
+        userNotice: enabled ? snapshot.userNotice : undefined,
+        remoteConfigReady: enabled
+      });
     },
     async registerTrafficIdentity(input) {
       const name = input.name.trim();

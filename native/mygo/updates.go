@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
 type desktopUpdateState struct {
@@ -24,10 +24,14 @@ type desktopUpdateState struct {
 	Percent          float64 `json:"percent,omitempty"`
 }
 
+var updateChanged = make(chan struct{}, 1)
+var updateEvent = mygo.NewEvent[desktopUpdateState]("youyu:update")
+
 var updates struct {
-	op    sync.Mutex
-	mu    sync.Mutex
-	state desktopUpdateState
+	op           sync.Mutex
+	mu           sync.Mutex
+	lastProgress time.Time
+	state        desktopUpdateState
 }
 
 func updateState() desktopUpdateState {
@@ -42,8 +46,20 @@ func updateState() desktopUpdateState {
 }
 func setUpdate(state desktopUpdateState) {
 	updates.mu.Lock()
+	progress := state.Status == "downloading" && updates.state.Status == state.Status
 	updates.state = state
+	now := time.Now()
+	notify := !progress || now.Sub(updates.lastProgress) >= 100*time.Millisecond
+	if notify {
+		updates.lastProgress = now
+	}
 	updates.mu.Unlock()
+	if notify {
+		select {
+		case updateChanged <- struct{}{}:
+		default:
+		}
+	}
 }
 func manageUpdate(ctx context.Context, install bool) error {
 	updates.op.Lock()
