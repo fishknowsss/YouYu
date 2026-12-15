@@ -349,6 +349,42 @@ rules:
 	callSnapshot(t, s, "prepareSleep", "[]")
 	callSnapshot(t, s, "resumeNetwork", "[]")
 	verify()
+	if _, _, uplinkErr := defaultUplink(); uplinkErr == nil {
+		// Real configuration reload and data transfer, with an isolated
+		// rejection at the final native authorization boundary. No UAC.
+		var attempts int
+		denied := errors.New("test user declined")
+		s.opts.TunnelCall = func(ctx context.Context, op string, target TunnelTarget) error {
+			switch op {
+			case "authorize":
+				return nil
+			case "start":
+				attempts++
+				if target.ProcessID == 0 || target.MixedPort != ports.MixedPort || target.DNSPort != ports.DNSPort {
+					t.Fatal("wrong tunnel target")
+				}
+				return denied
+			default:
+				t.Fatalf("unexpected call %s", op)
+			}
+			return nil
+		}
+		enabled := true
+		requests := subscriptions.Load()
+		before := s.mihomo.tunnelTarget()
+		_, err = s.saveSettings(ctx, AppSettingsInput{TUNEnabled: &enabled}, "")
+		if !errors.Is(err, denied) || attempts != 1 {
+			t.Fatalf("expected rejected tunnel operation, got %v", err)
+		}
+		current, err := s.settings.Read()
+		if err != nil || current.TUNEnabled || s.mihomo.tunnelTarget() != before || subscriptions.Load() != requests {
+			t.Fatal("authorization failure changed current connection")
+		}
+		verify()
+		t.Log("TUN rejection retained connection, process, ports and preferences without another download")
+	} else {
+		t.Log("No physical default route, TUN rejection subcase unavailable")
+	}
 	variation.Store(1)
 	refreshed := callSnapshot(t, s, "updateSubscription", "[]")
 	if len(refreshed.Nodes) != 1 || refreshed.Nodes[0].Name != "本地三" || s.mihomo.Ports() != ports {
@@ -386,7 +422,7 @@ rules:
 	staged := before
 	staged.SubscriptionURL = target.URL + "/subscription?variant=other"
 	diskFailure := errors.New("settings storage unavailable")
-	if err = s.mihomo.Refresh(ctx, staged, nil, func() error { return diskFailure }); !errors.Is(err, diskFailure) {
+	if err = s.mihomo.reload(ctx, staged, nil, refreshSubscription, func() error { return diskFailure }); !errors.Is(err, diskFailure) {
 		t.Fatal("missed settings persistence failure", err)
 	}
 	if got, err := s.mihomo.GetCurrentNode(ctx); err != nil || got != "本地三" {

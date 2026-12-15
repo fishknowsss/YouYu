@@ -3,15 +3,18 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math"
 	"os"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
 type size struct {
@@ -55,6 +58,9 @@ var liveNetworkCheck bool
 
 func main() {
 	configureRuntimeMemory()
+	if runPlatformHelper(os.Args[1:]) {
+		return
+	}
 	if verification.parse != nil && verification.parse() {
 		return
 	}
@@ -73,7 +79,18 @@ func main() {
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 	}
 	if err := initProduct(); err != nil {
-		log.Fatal(err)
+		if verifyWindow {
+			log.Fatal(err)
+		}
+		message := startupMessage(err)
+		mygo.App.WhenReady(func() {
+			go func() {
+				_, _ = mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "YouYu", Message: message, Buttons: []string{"关闭"}})
+				mygo.App.Quit()
+			}()
+		})
+		_ = mygo.App.Run()
+		os.Exit(1)
 	}
 	if verifyWindow && recoveryFixture != "1" {
 		defer verification.cleanup()
@@ -109,6 +126,19 @@ func main() {
 		}
 		os.Exit(1)
 	}
+}
+
+func startupMessage(err error) string {
+	const generic = "无法打开本机数据，请检查文件权限和剩余空间后重试。"
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return generic
+	}
+	msg := biz.RedactDiagnosticText(err.Error())
+	if msg == "" || len([]rune(msg)) > 120 || strings.ContainsAny(msg, "\\/:\r\n") {
+		return generic
+	}
+	return msg
 }
 
 func fail(err error) {

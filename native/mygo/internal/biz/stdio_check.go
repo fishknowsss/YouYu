@@ -28,15 +28,23 @@ func ServeStdio(opts Options, in io.Reader, out io.Writer) error {
 	var nativeMu sync.Mutex
 	var nativeSeq uint64
 	nativePending := map[uint64]chan error{}
-	opts.TunnelCall = func(op string, port int) error {
+	opts.TunnelCall = func(ctx context.Context, op string, target TunnelTarget) error {
 		nativeMu.Lock()
 		nativeSeq++
 		id := nativeSeq
 		ch := make(chan error, 1)
 		nativePending[id] = ch
 		nativeMu.Unlock()
-		sendJSON(map[string]any{"native": op, "nativeID": id, "port": port})
-		return <-ch
+		sendJSON(map[string]any{"native": op, "nativeID": id, "port": target.MixedPort})
+		select {
+		case err := <-ch:
+			return err
+		case <-ctx.Done():
+			nativeMu.Lock()
+			delete(nativePending, id)
+			nativeMu.Unlock()
+			return ctx.Err()
+		}
 	}
 
 	svc, err := NewService(opts)

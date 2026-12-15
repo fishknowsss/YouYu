@@ -59,7 +59,7 @@ func (s *Business) start() error {
 		DataDir:      dataDir,
 		AppVersion:   productVersion,
 		Endpoint:     endpoint,
-		TunnelCall:   tunnelCall,
+		TunnelCall:   nativeTunnel,
 	})
 	if err != nil {
 		finishFixture()

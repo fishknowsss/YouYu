@@ -106,20 +106,32 @@ func IsNodeInPreferredRegion(name, region string) bool {
 }
 
 func AllocateDistinctRuntimePorts() (RuntimePorts, error) {
-	var listeners []net.Listener
+	var listeners []io.Closer
 	defer func() {
 		for _, l := range listeners {
 			_ = l.Close()
 		}
 	}()
 	ports := make([]int, 0, 3)
-	for i := 0; i < 3; i++ {
+	for attempts := 0; len(ports) < 3; attempts++ {
+		if attempts >= 32 {
+			return RuntimePorts{}, errors.New("本地端口被占用")
+		}
 		l, err := net.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {
 			return RuntimePorts{}, err
 		}
 		listeners = append(listeners, l)
-		ports = append(ports, l.Addr().(*net.TCPAddr).Port)
+		port := l.Addr().(*net.TCPAddr).Port
+		if len(ports) != 1 {
+			// Mixed and DNS listeners require the same number for TCP and UDP.
+			udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+			if err != nil {
+				continue
+			}
+			listeners = append(listeners, udp)
+		}
+		ports = append(ports, port)
 	}
 	return RuntimePorts{MixedPort: ports[0], ControllerPort: ports[1], DNSPort: ports[2]}, nil
 }
@@ -265,6 +277,14 @@ func (m *MihomoProcess) Ports() RuntimePorts {
 	return m.ports
 }
 
+func (m *MihomoProcess) tunnelTarget() TunnelTarget {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cmd == nil || m.cmd.Process == nil || m.stopping {
+		return TunnelTarget{}
+	}
+	return TunnelTarget{ProcessID: uint32(m.cmd.Process.Pid), MixedPort: m.ports.MixedPort, DNSPort: m.ports.DNSPort}
+}
 func (m *MihomoProcess) LoadedSubscriptionURL() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -314,7 +334,7 @@ func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteC
 	if err != nil {
 		return RuntimePorts{}, fmt.Errorf("分配本地端口失败: %w", err)
 	}
-	candidate, err := m.prepareConfiguration(ctx, settings, remoteCfg, ports, true)
+	candidate, err := m.prepareConfiguration(ctx, settings, remoteCfg, ports, startupSubscription)
 	if err != nil {
 		return RuntimePorts{}, err
 	}
@@ -399,7 +419,7 @@ func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteC
 		}
 	}()
 
-	if err := m.waitForController(ctx, ports.ControllerPort, settings.ControllerSecret, done); err != nil {
+	if err := m.waitForController(ctx, uint32(cmd.Process.Pid), ports, settings.ControllerSecret, done); err != nil {
 		_ = m.Stop()
 		return RuntimePorts{}, err
 	}
@@ -462,7 +482,11 @@ func (m *MihomoProcess) Stop() error {
 	return nil
 }
 
-func (m *MihomoProcess) waitForController(ctx context.Context, port int, secret string, done <-chan struct{}) error {
+func (m *MihomoProcess) waitForController(ctx context.Context, pid uint32, ports RuntimePorts, secret string, done <-chan struct{}) error {
+	port := ports.ControllerPort
+	owner, canVerify := m.platform.(interface {
+		ownsPorts(uint32, RuntimePorts) bool
+	})
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		select {
@@ -472,15 +496,19 @@ func (m *MihomoProcess) waitForController(ctx context.Context, port int, secret 
 			return errors.New("代理内核启动后提前退出")
 		default:
 		}
-		reqCtx, cancel := context.WithTimeout(ctx, time.Second)
-		req, _ := http.NewRequestWithContext(reqCtx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/version", port), nil)
-		req.Header.Set("Authorization", "Bearer "+secret)
-		resp, err := m.httpClient.Do(req)
-		cancel()
-		if err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-				return nil
+		// Never send a controller credential to a port won by another
+		// process between allocation and the real bind on Windows.
+		if !canVerify || owner.ownsPorts(pid, ports) {
+			reqCtx, cancel := context.WithTimeout(ctx, time.Second)
+			req, _ := http.NewRequestWithContext(reqCtx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/version", port), nil)
+			req.Header.Set("Authorization", "Bearer "+secret)
+			resp, err := m.httpClient.Do(req)
+			cancel()
+			if err == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+					return nil
+				}
 			}
 		}
 		select {
@@ -491,7 +519,7 @@ func (m *MihomoProcess) waitForController(ctx context.Context, port int, secret 
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
-	return fmt.Errorf("mihomo controller not ready on 127.0.0.1:%d", port)
+	return errors.New("内核启动超时，请检查本地端口是否被占用")
 }
 
 func (m *MihomoProcess) ctrlRequest(ctx context.Context, method, path string, body any, out any) error {

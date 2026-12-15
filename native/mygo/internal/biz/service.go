@@ -14,7 +14,14 @@ import (
 	"time"
 )
 
-type TunnelFunc func(op string, port int) error
+// TunnelTarget is produced by the managed, authenticated core, never by a
+// renderer or an imported profile.
+type TunnelTarget struct {
+	ProcessID uint32
+	MixedPort int
+	DNSPort   int
+}
+type TunnelFunc func(context.Context, string, TunnelTarget) error
 
 type Options struct {
 	DeviceKey    func() string
@@ -81,7 +88,7 @@ func NewService(opts Options) (*Service, error) {
 		return nil, err
 	}
 	if opts.TunnelCall == nil {
-		opts.TunnelCall = func(string, int) error { return errors.New("TUN 服务不可用") }
+		opts.TunnelCall = func(context.Context, string, TunnelTarget) error { return errors.New("TUN 服务不可用") }
 	}
 	platform := opts.Platform
 	if platform == nil {
@@ -268,7 +275,7 @@ func (s *Service) restoreNetwork(ctx context.Context) error {
 	s.stateMu.Unlock()
 	var tunnelErr error
 	if active {
-		tunnelErr = s.opts.TunnelCall("stop", 0)
+		tunnelErr = s.opts.TunnelCall(ctx, "stop", TunnelTarget{})
 		if tunnelErr == nil {
 			s.stateMu.Lock()
 			s.tunnelActive = false
@@ -279,10 +286,6 @@ func (s *Service) restoreNetwork(ctx context.Context) error {
 }
 
 func (s *Service) startLocked(ctx context.Context) error {
-	return s.startWithSettingsLocked(ctx, nil)
-}
-
-func (s *Service) startWithSettingsLocked(ctx context.Context, staged *AppSettings) error {
 	defer s.notifyDesktop()
 	s.opsMu.Lock()
 	ctx, abort := context.WithCancel(ctx)
@@ -325,15 +328,9 @@ func (s *Service) startWithSettingsLocked(ctx context.Context, staged *AppSettin
 	if s.isRunning() {
 		return nil
 	}
-	var settings AppSettings
-	if staged == nil {
-		current, err := s.settings.Read()
-		if err != nil {
-			return err
-		}
-		settings = current
-	} else {
-		settings = *staged
+	settings, err := s.settings.Read()
+	if err != nil {
+		return err
 	}
 	settings = withCloudConfig(settings, remoteSnap)
 	ports, err := s.mihomo.Start(ctx, settings, remoteSnap.Config)
@@ -343,16 +340,16 @@ func (s *Service) startWithSettingsLocked(ctx context.Context, staged *AppSettin
 	if err = ctx.Err(); err != nil {
 		return errors.Join(err, s.stopLocked(context.Background()))
 	}
-	if err := s.platform.EnableSystemProxy(ctx, s.proxyRec, ports.MixedPort); err != nil {
-		return errors.Join(err, s.stopLocked(context.Background()))
-	}
 	if settings.TUNEnabled {
-		if err := s.opts.TunnelCall("start", ports.MixedPort); err != nil {
+		if err := s.changeTunnel(ctx, true); err != nil {
 			return errors.Join(err, s.stopLocked(context.Background()))
 		}
-		s.stateMu.Lock()
-		s.tunnelActive = true
-		s.stateMu.Unlock()
+	}
+	if err = ctx.Err(); err != nil {
+		return errors.Join(err, s.stopLocked(context.Background()))
+	}
+	if err := s.platform.EnableSystemProxy(ctx, s.proxyRec, ports.MixedPort); err != nil {
+		return errors.Join(err, s.stopLocked(context.Background()))
 	}
 	s.stateMu.Lock()
 	s.status = "running"
@@ -361,6 +358,21 @@ func (s *Service) startWithSettingsLocked(ctx context.Context, staged *AppSettin
 	s.startNetworkWatch()
 	s.tracker.Start()
 	s.triggerScheduleReset()
+	return nil
+}
+
+// Only an explicit start or settings change may ask for authorization.
+func (s *Service) changeTunnel(ctx context.Context, enable bool) error {
+	op := "stop"
+	if enable {
+		op = "start"
+	}
+	if err := s.opts.TunnelCall(ctx, op, s.mihomo.tunnelTarget()); err != nil {
+		return err
+	}
+	s.stateMu.Lock()
+	s.tunnelActive = enable
+	s.stateMu.Unlock()
 	return nil
 }
 
@@ -441,16 +453,37 @@ func (s *Service) startNetworkWatch() {
 			if skip {
 				return
 			}
-			if err := s.restartLocked(context.Background()); err != nil {
-				s.recordError(err)
-				return
+			if s.rebindLocked(ctx) == nil {
+				applied = line
+				s.logs.Append("网络已切换，代理与路由已恢复")
 			}
-			s.logs.Append("网络已切换，代理与路由已恢复")
 		}
 		if err := s.platform.WatchNetwork(ctx, emit); err != nil && ctx.Err() == nil {
 			s.recordBackgroundLog("监听网络变化", err)
 		}
 	}()
+}
+
+// Keep the active listener, proxy ownership and any authorized relay across
+// a physical interface change. Do not prompt or redownload the subscription.
+func (s *Service) rebindLocked(ctx context.Context) error {
+	settings, err := s.settings.Read()
+	if err == nil && settings.TUNEnabled {
+		snap := s.cloud.Load().active()
+		target := withCloudConfig(settings, snap)
+		if target.SubscriptionURL != s.mihomo.LoadedSubscriptionURL() {
+			err = errors.New("订阅已变化，请先刷新")
+		} else {
+			err = s.mihomo.reload(ctx, target, snap.Config, currentSubscription, nil)
+		}
+	}
+	if err != nil {
+		s.recordError(err)
+		return err
+	}
+	_ = s.mihomo.FlushDNSCache(ctx)
+	_ = s.mihomo.CloseConnections(ctx)
+	return nil
 }
 
 func (s *Service) stopNetworkWatch() {
@@ -512,7 +545,7 @@ func (s *Service) refreshLoadedSubscriptionLocked(ctx context.Context) error {
 	defer cancel()
 	snap := c.active()
 	settings = withCloudConfig(settings, snap)
-	if err = s.mihomo.Refresh(ctx, settings, snap.Config, nil); err != nil {
+	if err = s.mihomo.reload(ctx, settings, snap.Config, refreshSubscription, nil); err != nil {
 		return err
 	}
 	s.bumpSubscriptionRevision()
@@ -533,6 +566,14 @@ func (s *Service) prepareSleep(ctx context.Context) {
 	}
 }
 
+// Re-check current ownership under the lifecycle lock. An old helper exiting
+// after reconnect must not stop a replacement relay.
+func (s *Service) OnTunnelExit() {
+	if !s.closing.Load() {
+		s.checkNetworkHealth(context.Background(), false)
+	}
+}
+
 func (s *Service) checkNetworkHealth(ctx context.Context, afterWake bool) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
@@ -542,7 +583,7 @@ func (s *Service) checkNetworkHealth(ctx context.Context, afterWake bool) {
 	wasSleeping := s.sleeping
 	s.sleeping = false
 	s.stateMu.Unlock()
-	if installing || !s.isRunning() {
+	if installing || s.closing.Load() || !s.isRunning() {
 		return
 	}
 	var err error
@@ -551,20 +592,26 @@ func (s *Service) checkNetworkHealth(ctx context.Context, afterWake bool) {
 		_, err = s.mihomo.GetRuntimeStats(ctx, false)
 	}
 	if err == nil && tunActive {
-		err = s.opts.TunnelCall("status", 0)
+		err = s.opts.TunnelCall(ctx, "status", s.mihomo.tunnelTarget())
 	}
 	if err == nil && tunActive && (afterWake || wasSleeping) {
 		if prevIface := s.mihomo.LoadedInterface(); prevIface != "" {
 			if curIface, uErr := s.mihomo.ReadPhysicalUplink(ctx); uErr != nil {
 				err = uErr
 			} else if curIface != prevIface {
-				err = fmt.Errorf("睡眠唤醒后物理网卡已切换: %s -> %s", prevIface, curIface)
+				err = s.rebindLocked(ctx)
 			}
 		}
 	}
 	if err != nil {
 		s.recordError(err)
 		_ = s.tracker.Flush(ctx)
+		if tunActive && s.platform.PlatformName() == "win32" {
+			if stopErr := s.stopLocked(context.Background()); stopErr != nil {
+				s.recordError(stopErr)
+			}
+			return
+		}
 		if rErr := s.restartLocked(ctx); rErr != nil {
 			s.recordError(rErr)
 		} else if wasSleeping {
@@ -1121,36 +1168,48 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 	wasRunning := s.isRunning()
 	commit := func() error { return s.settings.save(next) }
 	if tunChanged && updated.TUNEnabled {
-		if err = s.opts.TunnelCall("authorize", 0); err != nil {
+		if err = s.opts.TunnelCall(ctx, "authorize", TunnelTarget{}); err != nil {
 			return AppSnapshot{}, err
 		}
 	}
 	switch {
-	case wasRunning && (tunChanged || updated.SubscriptionURL == ""):
-		if err = s.stopLocked(ctx); err != nil {
-			return AppSnapshot{}, err
-		}
-		if updated.SubscriptionURL != "" {
-			err = s.startWithSettingsLocked(ctx, &next)
-		}
-		if err == nil {
+	case wasRunning && updated.SubscriptionURL == "":
+		if err = s.stopLocked(ctx); err == nil {
 			err = commit()
 		}
-		if err != nil {
-			// The old preferences remain authoritative if the privileged helper
-			// rejects the change or the settings file cannot be committed.
-			if s.isRunning() {
-				err = errors.Join(err, s.stopLocked(context.Background()))
-			}
-			if !s.isRunning() && ctx.Err() == nil && !s.closing.Load() {
-				err = errors.Join(err, s.startLocked(ctx))
-			}
+		if err != nil && !s.isRunning() && ctx.Err() == nil && !s.closing.Load() {
+			err = errors.Join(err, s.startLocked(ctx))
 		}
-	case wasRunning && (subChanged || ruleChanged):
+	case wasRunning && (subChanged || ruleChanged || tunChanged):
 		var cancel context.CancelFunc
 		ctx, cancel = c.bind(ctx)
 		defer cancel()
-		err = s.mihomo.Refresh(ctx, updated, snap.Config, commit)
+		source := currentSubscription
+		if subChanged {
+			source = refreshSubscription
+		}
+		if tunChanged && !updated.TUNEnabled {
+			if err = s.changeTunnel(ctx, false); err != nil {
+				return AppSnapshot{}, err
+			}
+		}
+		err = s.mihomo.reload(ctx, updated, snap.Config, source, func() error {
+			if tunChanged && updated.TUNEnabled {
+				if e := s.changeTunnel(ctx, true); e != nil {
+					return e
+				}
+				if e := commit(); e != nil {
+					return errors.Join(e, s.changeTunnel(context.Background(), false))
+				}
+				return nil
+			}
+			return commit()
+		})
+		if err != nil && tunChanged && !updated.TUNEnabled {
+			// Do not leave an unprotected running connection after a failed
+			// transition or silently ask the user for elevation again.
+			err = errors.Join(err, s.stopLocked(context.Background()))
+		}
 	case wasRunning:
 		modeChanged := prev.Mode != updated.Mode
 		selectionChanged := prev.Strategy != updated.Strategy || prev.SelectedNode != updated.SelectedNode
