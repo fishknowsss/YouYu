@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func (*privateNetwork) WatchNetwork(ctx context.Context, _ func(string)) error {
 	return nil
 }
 
-func realCore(t *testing.T, endpoint string) (*Service, *privateNetwork) {
+func realCore(t testing.TB, endpoint string) (*Service, *privateNetwork) {
 	t.Helper()
 	resources := os.Getenv("YOUYU_MIHOMO_DIR")
 	if resources == "" {
@@ -179,4 +180,47 @@ func TestLiveCloudTransitions(t *testing.T) {
 		t.Fatalf("unexpected fetch counts local=%d remote=%d config=%d", local.Load(), managed.Load(), config.Load())
 	}
 	t.Log("registration, metadata, rejected candidate, rule edit and offline return preserved the same process and listeners")
+}
+
+// Two nested selectors and 256 offline targets exercise the real controller
+// without any connectivity probes, external network traffic or OS takeover.
+func BenchmarkLiveController(b *testing.B) {
+	var subscription strings.Builder
+	subscription.WriteString("proxies:\n")
+	names := make([]string, 256)
+	for i := range names {
+		names[i] = fmt.Sprintf("local-%03d", i)
+		fmt.Fprintf(&subscription, "  - {name: %s, type: direct}\n", names[i])
+	}
+	fmt.Fprintf(&subscription, "proxy-groups:\n  - {name: 节点选择, type: select, proxies: [local]}\n  - {name: local, type: select, proxies: [%s]}\nrules: [\"MATCH,节点选择\"]\n", strings.Join(names, ","))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, subscription.String()) }))
+	b.Cleanup(server.Close)
+	s, _ := realCore(b, server.URL)
+	st := defaultSettings()
+	st.LocalSubscriptionURL = server.URL + "/sub"
+	st.RuleProfile = "subscription"
+	st.Strategy = "manual"
+	st.SelectedNode = names[42]
+	if err := s.settings.save(st); err != nil {
+		b.Fatal(err)
+	}
+	if _, err := s.Dispatch(b.Context(), "start", []byte("[]")); err != nil {
+		b.Fatal(err)
+	}
+	b.Run("CurrentNode", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if cur, err := s.mihomo.GetCurrentNode(b.Context()); err != nil || cur != names[42] {
+				b.Fatal(cur, err)
+			}
+		}
+	})
+	b.Run("ConnectedSnapshot", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if snap, err := s.ReadSnapshot(b.Context()); err != nil || len(snap.Nodes) != len(names) {
+				b.Fatal(len(snap.Nodes), err)
+			}
+		}
+	})
 }

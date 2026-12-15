@@ -83,6 +83,9 @@ type Desktop struct {
 	stopping             atomic.Bool
 	tray                 *mygo.Tray
 	menu                 *mygo.Menu
+	renderedTray         traySnapshotView
+	pendingTray          atomic.Pointer[traySnapshotView]
+	trayRefresh          chan struct{}
 	state                string
 	drag                 *dragStart
 	hit                  mygo.Rectangle
@@ -107,6 +110,7 @@ type Desktop struct {
 	frame                *frameMotion
 	mainReady            bool
 	mainShowPending      bool
+	settingsPending      bool
 	mainHibernateAt      time.Time
 	mainGen              uint64
 	hibernateArmed       atomic.Bool
@@ -278,6 +282,9 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 				}
 			}
 			if d.main == w {
+				if input.Value {
+					d.deliverSettings()
+				}
 				desktopMounted(input.Value)
 			}
 		case "wave":
@@ -409,7 +416,18 @@ func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 }
 
 func (d *Desktop) createMainWindowLocked() *mygo.Window {
-	w := newWindow(d.mainMetrics, true)
+	m := d.mainMetrics
+	w := newMainWindow(m)
+	if d.advancedBounds.Width == 0 {
+		d.advancedBounds = w.ContentBounds()
+		// Allow for native toolbar rounding without changing the canonical
+		// professional layout or overwriting a later user resize.
+		if abs(d.advancedBounds.Width-m.Width) > 2 || abs(d.advancedBounds.Height-m.Height) > 2 {
+			d.advancedBounds.Width = m.Width
+			d.advancedBounds.Height = m.Height
+		}
+		d.lastMainBounds = d.advancedBounds
+	}
 	d.setWindowRole(w, "main")
 	d.attachWindowGuards(w, "main")
 	d.mainReady = false
@@ -579,16 +597,11 @@ func initDesktop(d *Desktop, m metrics) error {
 	d.roles = make(map[*mygo.Window]string)
 	d.state, d.petVisible = "edgeRight", true
 	d.mainMetrics = m
-	d.createMainWindowLocked()
-	d.advancedBounds = d.main.ContentBounds()
-	// AppKit can report a one to three pixel content conversion difference
-	// after applying the unified titlebar. Keep the initial professional target
-	// tied to the canonical renderer metrics; later user resizes are preserved.
-	if abs(d.advancedBounds.Width-m.Width) > 2 || abs(d.advancedBounds.Height-m.Height) > 2 {
-		d.advancedBounds.Width = m.Width
-		d.advancedBounds.Height = m.Height
+	// A login item can own just the tray. Creating even a hidden primary
+	// window starts a full browser process tree.
+	if verifyWindow || acceptingInstallation || !mygo.App.WasOpenedAtLogin() {
+		d.createMainWindowLocked()
 	}
-	d.lastMainBounds = d.advancedBounds
 	configureMacMenu()
 	a := mygo.Screen.PrimaryDisplay().WorkArea
 	b := mygo.Rectangle{X: a.X + a.Width - 190, Y: a.Y + a.Height - 212, Width: 190, Height: 212}
@@ -619,7 +632,9 @@ func initDesktop(d *Desktop, m metrics) error {
 	if !d.lazyAuxiliaryAtStartup() {
 		d.createNoticeWindowLocked()
 	}
-	d.menu = mygo.NewMenu(buildProductTrayItems(d, traySnapshotView{Status: "stopped", Mode: "rule", Strategy: "auto"}, mygo.App.OpenAtLogin()))
+	d.trayRefresh = make(chan struct{}, 1)
+	d.renderedTray = traySnapshotView{Status: "stopped", Mode: "rule", Strategy: "auto", OpenAtLogin: mygo.App.OpenAtLogin()}
+	d.menu = mygo.NewMenu(buildProductTrayItems(d, d.renderedTray))
 	var err error
 	d.tray, err = mygo.NewTray(mygo.TrayOptions{ID: "youyu", Icon: trayIcon(), IconIsTemplate: runtime.GOOS == "darwin", ToolTip: "YouYu", Menu: d.menu})
 	if err != nil {
@@ -628,6 +643,7 @@ func initDesktop(d *Desktop, m metrics) error {
 	if runtime.GOOS == "windows" {
 		d.tray.OnClick(func() { d.action(d.showMain) })
 	}
+	go d.trayRefreshWorker()
 	d.scheduleTrayRefresh()
 	mygo.App.OnActivate(func(bool) {
 		if !verifyWindow {
@@ -658,17 +674,6 @@ func initDesktop(d *Desktop, m metrics) error {
 				_, _ = service.call(context.Background(), "resumeNetwork", json.RawMessage("[]"))
 			}()
 		})
-		go func() {
-			select {
-			case <-service.unavailable:
-				if !service.closing.Load() {
-					if main := d.mainWindow(); main != nil {
-						_ = serviceExited.Emit(main, "本机服务已退出")
-					}
-				}
-			case <-d.stop:
-			}
-		}()
 	}
 	go d.run()
 	return nil
@@ -680,6 +685,9 @@ func (d *Desktop) load() error {
 	service.mu.Unlock()
 	if engine != nil {
 		defer func() { d.setNativeNotice(engine.ActiveNotice()) }()
+	}
+	if d.main == nil && !verifyWindow {
+		startUpdateScheduler()
 	}
 	mainURL := "/?native=1"
 	if d.main != nil {
@@ -743,6 +751,9 @@ func (d *Desktop) waitForRenderer(w *mygo.Window, gen uint64) {
 						d.presentMainLocked()
 					} else if !mygo.App.WasOpenedAtLogin() {
 						d.main.ShowInactive()
+					}
+					if mounted == "ready" {
+						d.deliverSettings()
 					}
 					desktopMounted(mounted == "ready")
 				}
@@ -820,12 +831,13 @@ func (d *Desktop) run() {
 		case stats := <-samples:
 			if d.main != nil && d.mainReady && d.main.IsVisible() && !d.main.IsMinimized() {
 				_, usage := engine.Usage()
+				d.updateTrayUsage(usage.TodayUpload, usage.TodayDownload)
 				_ = UsageUpdated.Emit(d.main, usagePatch{Traffic: usage, Runtime: stats})
+			} else {
+				d.updateTrayUsage(engine.TodayUsage())
 			}
 		case <-changes:
-			trayState.mu.Lock()
-			trayState.pending = nil
-			trayState.mu.Unlock()
+			d.pendingTray.Store(nil)
 			if d.main != nil && d.mainReady {
 				_ = SnapshotChanged.Emit(d.main, true)
 			}
@@ -916,6 +928,11 @@ func (d *Desktop) presentMainLocked() {
 func (d *Desktop) showMain() {
 	d.mainHibernateAt = time.Time{}
 	if d.main == nil {
+		if d.mainGen == 0 {
+			if m, err := nativeMetrics(); err == nil {
+				d.mainMetrics = m
+			}
+		}
 		w := d.createMainWindowLocked()
 		if d.mode == "advanced" && d.advancedBounds.Width > 0 {
 			w.SetContentBounds(d.advancedBounds)

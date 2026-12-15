@@ -1,5 +1,4 @@
 import { mountDesktopRenderer } from './desktop/bootstrap';
-import { ServiceState } from './desktop/ServiceState';
 import React, { lazy, Suspense } from 'react';
 import { App } from './App';
 import { RendererErrorBoundary } from './components/RendererErrorBoundary';
@@ -35,11 +34,7 @@ export function RendererRoot() {
   }
 
   setWindowClass();
-  return (
-    <ServiceState>
-      <App />
-    </ServiceState>
-  );
+  return <App />;
 }
 
 function setWindowClass(className?: 'desktop-notice-window' | 'pet-window'): void {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type {
   AppSettingsInput,
@@ -246,6 +246,16 @@ export function useAppController() {
   }, [cloudOpen]);
 
   useAdvancedModeShortcut(usageMode, pageActions.changeUsageMode);
+
+  useLayoutEffect(() => {
+    const openSettings = () => {
+      if (cloudOpen) return;
+      if (usageMode === 'advanced') setPage('settings');
+      else pageActions.changeUsageMode('advanced', 'settings');
+    };
+    window.addEventListener('youyu:settings', openSettings);
+    return () => window.removeEventListener('youyu:settings', openSettings);
+  }, [cloudOpen, pageActions, usageMode]);
 
   const pendingSubscriptionFocus = useRef(false);
   const openSubscription = useCallback(() => {

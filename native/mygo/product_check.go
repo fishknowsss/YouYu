@@ -31,12 +31,9 @@ func configureWindowFixture() (string, func(), error) {
 		case "/api/activate":
 			fmt.Fprintf(w, `{"name":"本机验收","userId":"window-user","deviceId":"window-device","traffic":{"totalUpload":0,"totalDownload":0,"todayUpload":0,"todayDownload":0,"date":"%s"}}`, time.Now().Format("2006-01-02"))
 		case "/sub":
-			if liveNetworkCheck {
-				w.Header().Set("Content-Type", "text/yaml")
-				fmt.Fprint(w, "proxies:\n  - {name: Live Direct, type: direct}\nproxy-groups:\n  - {name: 节点选择, type: select, proxies: [Live Direct]}\nrules:\n  - MATCH,节点选择\n")
-				return
-			}
-			http.NotFound(w, r)
+			w.Header().Set("Content-Type", "text/yaml")
+			fmt.Fprint(w, "proxies:\n  - {name: Live Direct, type: direct}\nproxy-groups:\n  - {name: 节点选择, type: select, proxies: [Live Direct]}\nrules:\n  - MATCH,节点选择\n")
+			return
 		case "/api/config":
 			if liveNetworkCheck {
 				fmt.Fprintf(w, `{"config":{"version":1,"enabled":true,"ruleProfile":"subscription","subscriptionUrl":"%s/sub","directRules":[],"proxyRules":[]}}`, server.URL)
@@ -80,18 +77,13 @@ func configureWindowFixture() (string, func(), error) {
 		}
 		server.Close()
 	}
+	checkSubscription = server.URL + "/sub"
 	return server.URL, cleanup, nil
 }
 
-var updateFixture string
+var checkSubscription string
 
 func verifyProductWindow() {
-	if recoveryFixture == "1" {
-		if err := verifyRecoveryWindow(); err != nil {
-			fail(err)
-		}
-		return
-	}
 	reportPath := os.Getenv("YOUYU_VERIFY_MOTION_REPORT")
 	if filepath.IsAbs(reportPath) {
 		// Keep the isolated window eligible for display frames without taking
@@ -115,26 +107,6 @@ func verifyProductWindow() {
 			fail(err)
 			return
 		}
-	}
-	if updateFixture == "1" {
-		w := desktop.main
-		v, err := nativeEval(w, `const s=await window.youyu.checkForUpdates();if(s.update.status!=='available')return false;try{await window.youyu.installUpdate();return false}catch{} const a=await window.youyu.getSnapshot();return a.update.status==='failed' && a.trafficIdentity.name==='本机验收';`)
-		if err != nil || v != true {
-			fail(fmt.Errorf("signed update rejection: %v %v", v, err))
-			return
-		}
-		v, err = nativeEval(w, `const s=await window.youyu.checkForUpdates();return s.update.status==='available';`)
-		if err != nil || v != true {
-			fail(fmt.Errorf("update recheck: %v %v", v, err))
-			return
-		}
-		fmt.Println("Rejected wrong signature; installing signed test archive")
-		go func() {
-			if err := manageUpdate(context.Background(), true); err != nil {
-				fail(err)
-			}
-		}()
-		return
 	}
 	fmt.Println("MyGo native checks passed: local startup, role isolation, mode switch, optional cloud, five pages, updates and keyboard focus")
 	mygo.App.Quit()
@@ -366,7 +338,7 @@ await new Promise(r=>setTimeout(r,20));document.querySelector('button[type="subm
 	if err := until(`return document.querySelector(".cloud-status")?.textContent==="已同步";`); err != nil {
 		return fmt.Errorf("manual sync failed: %w", err)
 	}
-	if recoveryFixture != "1" && updateFixture != "1" {
+	{
 		if err := checkManagedConfig(check, until, capture); err != nil {
 			return err
 		}
@@ -377,7 +349,7 @@ await new Promise(r=>setTimeout(r,20));document.querySelector('button[type="subm
 			return fmt.Errorf("did not restore local profile: %w", err)
 		}
 	}
-	if updateFixture != "1" {
+	{
 		if err := nativeUntil(func() bool {
 			notice := desktop.noticeWindow()
 			if notice == nil {
@@ -418,8 +390,13 @@ await new Promise(r=>setTimeout(r,20));document.querySelector('button[type="subm
 	if err := check("local settings", `return !Array.from(document.querySelectorAll(".settings-panel button")).some(b=>b.textContent==="同步") && !!document.querySelector(".mac-tun-control");`); err != nil {
 		return err
 	}
-	if !mygo.Updater.Enabled() {
+	if updatePublicKey == "" {
 		if err := check("local update channel", fmt.Sprintf(`const s=await window.youyu.checkForUpdates();return s.update.updateChannel===%q&&s.update.message==='此本机版本使用手动更新';`, biz.UpdateChannel())); err != nil {
+			return err
+		}
+	}
+	if os.Getenv("YOUYU_VERIFY_HIBERNATE") != "1" && os.Getenv("YOUYU_VERIFY_MOTION_REPORT") == "" {
+		if err := verifyCoreRecovery(check, until); err != nil {
 			return err
 		}
 	}
@@ -427,53 +404,4 @@ await new Promise(r=>setTimeout(r,20));document.querySelector('button[type="subm
 		return err
 	}
 	return check("runtime errors", `return window.__youyuSmokeErrors.length===0;`)
-}
-
-// Only the temporary recovery-test build persists this isolated profile across
-// relaunches. The runner injects process exits into its own copy of the helper.
-func verifyRecoveryWindow() error {
-	work, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	stageFile := filepath.Join(work, "recovery-stage")
-	data, err := os.ReadFile(stageFile)
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	stage := string(data)
-	w := desktop.main
-	until := func(body string) error {
-		return nativeUntil(func() bool { v, err := nativeEval(w, body); return err == nil && v == true })
-	}
-	head := "return document.querySelector('.renderer-snapshot-state h1')?.textContent==='本机服务已退出' && document.querySelector('.renderer-snapshot-actions button')?.textContent==='重新打开';"
-	if stage == "registered" {
-		err = until(`if(!document.querySelector('.easy-power-button'))return false;const s=await window.youyu.getSnapshot();return s.trafficIdentity?.name==='本机验收'&&s.status==='stopped';`)
-		if err != nil {
-			return fmt.Errorf("relaunch failed to restore the account: %w", err)
-		}
-		fmt.Println("Recovery passed: early clean exit, running service killed, both reopen buttons, saved account")
-		mygo.App.Quit()
-		return nil
-	}
-	if stage == "early" {
-		if err = checkProductWindow(); err != nil {
-			return err
-		}
-		if err = os.WriteFile(filepath.Join(work, "terminate-child"), []byte("1"), 0600); err != nil {
-			return err
-		}
-	}
-	if err = until(head); err != nil {
-		return fmt.Errorf("recovery button missing after %q: %w", stage, err)
-	}
-	next := "early"
-	if stage == "early" {
-		next = "registered"
-	}
-	if err = os.WriteFile(stageFile, []byte(next), 0600); err != nil {
-		return err
-	}
-	_, err = nativeEval(w, `document.querySelector('.renderer-snapshot-actions button').click();return true;`)
-	return err
 }

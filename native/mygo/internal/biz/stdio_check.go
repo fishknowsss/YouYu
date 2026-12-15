@@ -100,3 +100,15 @@ func ServeStdio(opts Options, in io.Reader, out io.Writer) error {
 	wg.Wait()
 	return svc.Close()
 }
+
+// Kill only the child owned by the isolated native window. This method is
+// compiled exclusively for the acceptance executable, never exposed over IPC.
+func (s *Service) TerminateTestCore() error {
+	m := s.mihomo
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cmd == nil || m.cmd.Process == nil || m.stopping {
+		return errors.New("expected a running core")
+	}
+	return m.cmd.Process.Kill()
+}

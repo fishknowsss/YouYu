@@ -5,9 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -17,18 +16,11 @@ import (
 type trayNodeView = biz.ProxyNode
 
 type traySnapshotView struct {
-	Status      string `json:"status"`
-	Mode        string `json:"mode"`
-	Strategy    string `json:"strategy"`
-	CurrentNode string `json:"currentNode"`
-	Ports       struct {
-		MixedPort int `json:"mixedPort"`
-	} `json:"ports"`
-	Traffic struct {
-		TodayUpload   int64 `json:"todayUpload"`
-		TodayDownload int64 `json:"todayDownload"`
-	} `json:"traffic"`
-	Nodes []trayNodeView `json:"nodes"`
+	Status, Mode, Strategy, CurrentNode string
+	OpenAtLogin                         bool
+	Ports                               struct{ MixedPort int }
+	Traffic                             struct{ TodayUpload, TodayDownload int64 }
+	Nodes                               []trayNodeView
 }
 
 func formatProxyExportCommand(port int) string {
@@ -60,13 +52,6 @@ func formatTrayBytes(bytes int64) string {
 	default:
 		return fmt.Sprintf("%dB", bytes)
 	}
-}
-
-var trayState struct {
-	mu          sync.Mutex
-	lastDigest  string
-	pending     *traySnapshotView
-	refreshGate chan struct{}
 }
 
 func modeDisplayLabel(mode string) string {
@@ -140,16 +125,11 @@ func sortedTrayNodes(nodes []trayNodeView) ([]trayNodeView, string) {
 	if len(nodes) == 0 {
 		return nil, ""
 	}
-	type indexed struct {
-		node  trayNodeView
-		index int
-	}
-	wrapped := make([]indexed, len(nodes))
+	out := slices.Clone(nodes)
 	validCount := 0
 	bestName := ""
 	bestDelay := int(^uint(0) >> 1)
-	for i, n := range nodes {
-		wrapped[i] = indexed{node: n, index: i}
+	for _, n := range nodes {
 		if !isTrayStrategyNode(n.Name) && n.Delay != nil && *n.Delay > 0 {
 			validCount++
 			if *n.Delay < bestDelay {
@@ -158,35 +138,33 @@ func sortedTrayNodes(nodes []trayNodeView) ([]trayNodeView, string) {
 			}
 		}
 	}
-	sort.SliceStable(wrapped, func(i, j int) bool {
-		si := isTrayStrategyNode(wrapped[i].node.Name)
-		sj := isTrayStrategyNode(wrapped[j].node.Name)
-		if si != sj {
-			return si
+	slices.SortStableFunc(out, func(a, b trayNodeView) int {
+		sa, sb := isTrayStrategyNode(a.Name), isTrayStrategyNode(b.Name)
+		if sa != sb {
+			if sa {
+				return -1
+			}
+			return 1
 		}
-		di := wrapped[i].node.Delay
-		dj := wrapped[j].node.Delay
-		vi := di != nil && *di > 0
-		vj := dj != nil && *dj > 0
-		if vi != vj {
-			return vi
+		va, vb := a.Delay != nil && *a.Delay > 0, b.Delay != nil && *b.Delay > 0
+		if va != vb {
+			if va {
+				return -1
+			}
+			return 1
 		}
-		if vi && vj && *di != *dj {
-			return *di < *dj
+		if va {
+			return *a.Delay - *b.Delay
 		}
-		return wrapped[i].index < wrapped[j].index
+		return 0
 	})
-	out := make([]trayNodeView, len(wrapped))
-	for i, w := range wrapped {
-		out[i] = w.node
-	}
 	if validCount < 2 {
 		bestName = ""
 	}
 	return out, bestName
 }
 
-func buildProductTrayItems(d *Desktop, v traySnapshotView, openAtLogin bool) []*mygo.MenuItem {
+func buildProductTrayItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 	running := v.Status == "running"
 	mode := v.Mode
 	if mode != "global" && mode != "direct" {
@@ -265,13 +243,13 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView, openAtLogin bool) []*
 					label += "  最快"
 				}
 			}
-			encodedName, _ := json.Marshal([]string{n.Name})
 			nodeItems = append(nodeItems, &mygo.MenuItem{
 				Label:    label,
 				Type:     mygo.MenuItemRadio,
 				Checked:  strategy == "manual" && n.Active,
 				Disabled: !running,
 				Click: func(*mygo.MenuItem, *mygo.Window) {
+					encodedName, _ := json.Marshal([]string{n.Name})
 					go d.runTrayCall("selectNode", string(encodedName))
 				},
 			})
@@ -287,7 +265,7 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView, openAtLogin bool) []*
 		{Label: formatTrayStatusLine(v), Disabled: true},
 	}
 	if detail := formatTrayDetailLine(v); detail != "" {
-		items = append(items, &mygo.MenuItem{Label: detail, Disabled: true})
+		items = append(items, &mygo.MenuItem{ID: "usage", Label: detail, Disabled: true})
 	}
 	items = append(items,
 		mygo.Separator(),
@@ -309,7 +287,7 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView, openAtLogin bool) []*
 		&mygo.MenuItem{
 			Label:   "登录时启动",
 			Type:    mygo.MenuItemCheckbox,
-			Checked: openAtLogin,
+			Checked: v.OpenAtLogin,
 			Click: func(item *mygo.MenuItem, _ *mygo.Window) {
 				wanted := item.IsChecked()
 				go func() {
@@ -378,23 +356,14 @@ func (d *Desktop) dockPetBottomRightLocked() {
 }
 
 func (d *Desktop) scheduleTrayRefresh() {
-	if d.stopping.Load() || d.tray == nil {
-		return
-	}
-	trayState.mu.Lock()
-	if trayState.refreshGate == nil {
-		trayState.refreshGate = make(chan struct{}, 1)
-		go d.trayRefreshWorker(trayState.refreshGate)
-	}
-	gate := trayState.refreshGate
-	trayState.mu.Unlock()
 	select {
-	case gate <- struct{}{}:
+	case d.trayRefresh <- struct{}{}:
 	default:
 	}
 }
 
-func (d *Desktop) trayRefreshWorker(gate <-chan struct{}) {
+func (d *Desktop) trayRefreshWorker() {
+	gate := d.trayRefresh
 	for {
 		select {
 		case <-d.stop:
@@ -415,12 +384,14 @@ func (d *Desktop) trayRefreshWorker(gate <-chan struct{}) {
 	}
 }
 
-func traySnapshotDigest(v traySnapshotView, openAtLogin bool) string {
-	digestBytes, _ := json.Marshal(struct {
-		View        traySnapshotView `json:"v"`
-		OpenAtLogin bool             `json:"l"`
-	}{View: v, OpenAtLogin: openAtLogin})
-	return string(digestBytes)
+// Compare only the fields that change menu structure or labels. Test progress
+// and usage have their own updates and never invalidate node menu items.
+func (v traySnapshotView) sameMenu(other traySnapshotView) bool {
+	return v.Status == other.Status && v.Mode == other.Mode && v.Strategy == other.Strategy &&
+		v.CurrentNode == other.CurrentNode && v.OpenAtLogin == other.OpenAtLogin && v.Ports == other.Ports &&
+		slices.EqualFunc(v.Nodes, other.Nodes, func(a, b trayNodeView) bool {
+			return a.Name == b.Name && a.Active == b.Active && (a.Delay == b.Delay || a.Delay != nil && b.Delay != nil && *a.Delay == *b.Delay)
+		})
 }
 
 func trayView(snapshot biz.AppSnapshot) traySnapshotView {
@@ -431,12 +402,10 @@ func trayView(snapshot biz.AppSnapshot) traySnapshotView {
 }
 
 // Reuse only menu fields from an RPC already completed in this burst.
-func rememberTraySnapshot(snapshot biz.AppSnapshot) {
+func (d *Desktop) rememberTraySnapshot(snapshot biz.AppSnapshot) {
 	view := trayView(snapshot)
-	trayState.mu.Lock()
-	trayState.pending = &view
-	trayState.mu.Unlock()
-	desktop.scheduleTrayRefresh()
+	d.pendingTray.Store(&view)
+	d.scheduleTrayRefresh()
 }
 
 func (d *Desktop) applyTraySnapshot() {
@@ -449,10 +418,7 @@ func (d *Desktop) applyTraySnapshot() {
 	if engine == nil {
 		return
 	}
-	trayState.mu.Lock()
-	pending := trayState.pending
-	trayState.pending = nil
-	trayState.mu.Unlock()
+	pending := d.pendingTray.Swap(nil)
 	var view traySnapshotView
 	if pending != nil {
 		view = *pending
@@ -466,27 +432,49 @@ func (d *Desktop) applyTraySnapshot() {
 		view = trayView(snapshot)
 	}
 	view.Ports.MixedPort = engine.MixedPort()
-	openAtLogin := mygo.App.OpenAtLogin()
-	digest := traySnapshotDigest(view, openAtLogin)
-	trayState.mu.Lock()
-	same := digest == trayState.lastDigest
-	if !same {
-		trayState.lastDigest = digest
-	}
-	trayState.mu.Unlock()
-	if same {
+	view.OpenAtLogin = mygo.App.OpenAtLogin()
+	// Install in order on the desktop loop alongside the ten-second samples.
+	_, _ = d.perform(context.Background(), func() (DesktopReply, error) {
+		if !d.stopping.Load() {
+			if d.renderedTray.sameMenu(view) {
+				d.updateTrayUsage(view.Traffic.TodayUpload, view.Traffic.TodayDownload)
+			} else {
+				d.setTrayMenu(view)
+			}
+		}
+		return DesktopReply{}, nil
+	})
+}
+
+func (d *Desktop) setTrayMenu(view traySnapshotView) {
+	d.renderedTray = view
+	d.menu = mygo.NewMenu(buildProductTrayItems(d, view))
+	d.tray.SetMenu(d.menu)
+	d.tray.SetToolTip(formatTrayTooltip(view))
+}
+
+func (d *Desktop) updateTrayUsage(up, down int64) {
+	v := &d.renderedTray
+	if d.menu == nil || v.Traffic.TodayUpload == up && v.Traffic.TodayDownload == down {
 		return
 	}
-	menu := mygo.NewMenu(buildProductTrayItems(d, view, openAtLogin))
-	tip := formatTrayTooltip(view)
-	d.action(func() {
-		if d.tray == nil || d.stopping.Load() {
-			return
-		}
-		d.menu = menu
-		d.tray.SetMenu(menu)
-		d.tray.SetToolTip(tip)
-	})
+	before := formatTrayDetailLine(*v)
+	v.Traffic.TodayUpload, v.Traffic.TodayDownload = up, down
+	after := formatTrayDetailLine(*v)
+	if before == after {
+		return
+	}
+	item := d.menu.ItemByID("usage")
+	if item == nil || after == "" {
+		d.setTrayMenu(*v)
+		return
+	}
+	item.SetLabel(after)
+	// MyGo on Windows stores the closed tray's snapshot separately from
+	// visible native menu items. Reuse the existing items for its next popup.
+	if runtime.GOOS == "windows" {
+		d.tray.SetMenu(d.menu)
+	}
 }
 
 func (d *Desktop) runTrayCall(method, args string) {

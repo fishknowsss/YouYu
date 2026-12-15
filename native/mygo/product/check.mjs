@@ -73,7 +73,7 @@ async function start() {
       JSON.parse(await readFile(join(import.meta.dirname, '../../../package.json'), 'utf8')).version
     ],
     {
-      env: { ...process.env, SSL_CERT_FILE: join(dir, 'cert.pem'), NODE_EXTRA_CA_CERTS: join(dir, 'cert.pem') },
+      env: { ...process.env, SSL_CERT_FILE: join(dir, 'cert.pem') },
       stdio: ['pipe', 'pipe', 'inherit']
     }
   );
