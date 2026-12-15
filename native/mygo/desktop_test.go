@@ -173,13 +173,13 @@ func TestBuildProductTrayItems(t *testing.T) {
 		{Name: "香港 01", Delay: &delayFast, Active: true},
 	}
 
-	if got := formatTrayStatusLine(view); got != "已连接 · 香港 01 · 42ms（全局）" {
+	if got := formatTrayStatusLine(view); got != "已连接  香港 01  42ms（全局）" {
 		t.Fatalf("unexpected status line: %q", got)
 	}
-	if got := formatTrayDetailLine(view); got != "今日流量 ↑ 3.5MB · ↓ 472.3MB" {
+	if got := formatTrayDetailLine(view); got != "今日流量 ↑ 3.5MB  ↓ 472.3MB" {
 		t.Fatalf("unexpected detail line: %q", got)
 	}
-	if got := formatTrayTooltip(view); got != "YouYu · 香港 01 (42ms)" {
+	if got := formatTrayTooltip(view); got != "YouYu  香港 01 (42ms)" {
 		t.Fatalf("unexpected tooltip: %q", got)
 	}
 	if traySnapshotDigest(view, true) == traySnapshotDigest(view, false) {
@@ -190,10 +190,10 @@ func TestBuildProductTrayItems(t *testing.T) {
 	if len(items) < 12 {
 		t.Fatalf("expected full tray menu items, got %d", len(items))
 	}
-	if !items[0].Disabled || items[0].Label != "已连接 · 香港 01 · 42ms（全局）" {
+	if !items[0].Disabled || items[0].Label != "已连接  香港 01  42ms（全局）" {
 		t.Fatalf("unexpected header item: %+v", items[0])
 	}
-	if !items[1].Disabled || items[1].Label != "今日流量 ↑ 3.5MB · ↓ 472.3MB" {
+	if !items[1].Disabled || items[1].Label != "今日流量 ↑ 3.5MB  ↓ 472.3MB" {
 		t.Fatalf("unexpected detail item: %+v", items[1])
 	}
 	findItem := func(label string) *mygo.MenuItem {
@@ -216,11 +216,11 @@ func TestBuildProductTrayItems(t *testing.T) {
 		t.Fatalf("unexpected mode submenu: %+v", modeMenu)
 	}
 	nodeMenu := findItem("切换节点").Submenu
-	// [自动选优, 选最快节点, 立即测速, Separator, 香港 01 42ms · 最快, 日本 01 120ms]
+	// [自动选优, 选最快节点, 立即测速, Separator, 香港 01 42ms  最快, 日本 01 120ms]
 	if len(nodeMenu) != 6 || nodeMenu[1].Label != "选最快节点" || nodeMenu[2].Label != "立即测速" {
 		t.Fatalf("unexpected node submenu header: %+v", nodeMenu)
 	}
-	if !nodeMenu[4].Checked || nodeMenu[4].Label != "香港 01  42ms · 最快" {
+	if !nodeMenu[4].Checked || nodeMenu[4].Label != "香港 01  42ms  最快" {
 		t.Fatalf("expected fastest active node first, got %+v", nodeMenu[4])
 	}
 	if nodeMenu[5].Label != "日本 01  120ms" {

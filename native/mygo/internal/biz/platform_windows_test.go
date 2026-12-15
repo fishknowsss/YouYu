@@ -329,7 +329,7 @@ rules:
 	}
 	verify()
 	if err := s.mihomo.FlushDNSCache(ctx); err != nil {
-		t.Fatalf("Mihomo DNS cache: %v",err)
+		t.Fatalf("Mihomo DNS cache: %v", err)
 	}
 	resp, err := newDirectHTTPClient(3 * time.Second).Get(fmt.Sprintf("http://127.0.0.1:%d/proxies", ports.ControllerPort))
 	if err != nil {
@@ -394,9 +394,11 @@ rules:
 		t.Fatalf("reload did not update in place: %+v", refreshed.Nodes)
 	}
 	verify()
+	start = time.Now()
 	if _, err = s.Dispatch(ctx, "updateSubscription", []byte("[]")); err != nil {
 		t.Fatal("unchanged subscription", err)
 	}
+	t.Logf("unchanged refresh and snapshot %s", time.Since(start).Round(time.Microsecond))
 	// Saving a URL that fails validation must preserve both the working
 	// controller and the on-disk configuration, including other edits.
 	variation.Store(2)

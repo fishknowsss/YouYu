@@ -74,6 +74,35 @@ describe('desktop business API', () => {
     expect(call).toHaveBeenCalledTimes(3);
   });
 
+  it('has no idle polling and folds native changes into action replies', async () => {
+    let changed!: () => void;
+    const pending = deferred();
+    const call = vi.fn(async () => '{"traffic":{},"status":"running"}');
+    const api = liveBusiness(call, dispose, (notify) => {
+      changed = notify;
+      return vi.fn();
+    });
+    const remove = api.onSnapshotUpdated(vi.fn());
+    await api.getSnapshot();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(call).toHaveBeenCalledOnce();
+    changed();
+    changed();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(call).toHaveBeenCalledTimes(2);
+    call.mockReturnValueOnce(pending.promise);
+    const stopping = api.stop();
+    changed();
+    await vi.advanceTimersByTimeAsync(200);
+    pending.resolve('{"traffic":{},"status":"stopped"}');
+    await stopping;
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(call).toHaveBeenCalledTimes(3);
+    remove();
+    changed();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('pauses background refresh, coalesces wakeup, retries errors and stops when unsubscribed', async () => {
     visibility(true);
     const call = vi.fn(async () => '{"traffic":{}}').mockRejectedValueOnce(new Error('offline'));

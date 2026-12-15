@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -267,10 +268,22 @@ func ValidatePhysicalInterface(iface string) (string, error) {
 }
 
 func BuildMihomoConfig(in MihomoConfigInput) (string, error) {
+	var parsed map[string]any
+	if strings.TrimSpace(in.SubscriptionConfigText) != "" {
+		parsed = parseSubscription([]byte(in.SubscriptionConfigText))
+		if parsed == nil {
+			return "", errors.New("订阅内容无效")
+		}
+	}
+	data, err := renderConfig(in, parsed)
+	return string(data), err
+}
+
+func renderConfig(in MihomoConfigInput, parsed map[string]any) ([]byte, error) {
 	if in.TUNEnabled {
 		iface, err := ValidatePhysicalInterface(in.PhysicalInterface)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		in.PhysicalInterface = iface
 	}
@@ -282,10 +295,13 @@ func BuildMihomoConfig(in MihomoConfigInput) (string, error) {
 	}
 
 	var cfg map[string]any
-	if strings.TrimSpace(in.SubscriptionConfigText) != "" {
-		cfg = buildSubscriptionMap(in)
+	if parsed != nil {
+		cfg = buildSubscriptionMap(in, parsed)
 		if cfg == nil {
-			cfg = buildInlineSubscriptionMap(in)
+			cfg = buildInlineSubscriptionMap(in, parsed)
+			if cfg == nil {
+				return nil, errors.New("订阅中没有可用节点")
+			}
 		}
 	}
 	if cfg == nil {
@@ -304,11 +320,13 @@ func BuildMihomoConfig(in MihomoConfigInput) (string, error) {
 		delete(cfg, "tun")
 		cfg["interface-name"] = in.PhysicalInterface
 	}
-	out, err := yaml.Marshal(cfg)
+	// Mihomo reads YAML, including its JSON subset. Avoid rebuilding a YAML
+	// syntax tree for generated data. Preserve unusual non-string map keys.
+	data, err := json.Marshal(cfg)
 	if err != nil {
-		return "", err
+		return yaml.Marshal(cfg)
 	}
-	return string(out), nil
+	return data, nil
 }
 
 func buildRuntimeOptions(in MihomoConfigInput) map[string]any {
@@ -402,11 +420,7 @@ func buildRuntimeOptions(in MihomoConfigInput) map[string]any {
 	return opts
 }
 
-func buildSubscriptionMap(in MihomoConfigInput) map[string]any {
-	var parsed map[string]any
-	if err := yaml.Unmarshal([]byte(in.SubscriptionConfigText), &parsed); err != nil || parsed == nil {
-		return nil
-	}
+func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[string]any {
 	_, hasProxies := parsed["proxies"].([]any)
 	_, hasProviders := parsed["proxy-providers"].(map[string]any)
 	_, hasRules := parsed["rules"].([]any)
@@ -463,11 +477,7 @@ func buildSubscriptionMap(in MihomoConfigInput) map[string]any {
 	return merged
 }
 
-func buildInlineSubscriptionMap(in MihomoConfigInput) map[string]any {
-	var parsed map[string]any
-	if err := yaml.Unmarshal([]byte(in.SubscriptionConfigText), &parsed); err != nil || parsed == nil {
-		return nil
-	}
+func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[string]any {
 	rawProxies, ok := parsed["proxies"].([]any)
 	if !ok || len(rawProxies) == 0 {
 		return nil
@@ -1117,23 +1127,21 @@ func dedupeStrings(items []string) []string {
 	return out
 }
 
-func IsUsableSubscriptionYAML(text string) bool {
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
-		return false
+func IsUsableSubscriptionYAML(text string) bool { return parseSubscription([]byte(text)) != nil }
+
+func parseSubscription(text []byte) map[string]any {
+	trimmed := bytes.TrimSpace(text)
+	if len(trimmed) == 0 || trimmed[0] == '<' {
+		return nil
 	}
-	for _, r := range trimmed {
+	for _, r := range string(trimmed) {
 		if r == 0x7f || (r >= 0x80 && r <= 0x9f) || (r < 0x20 && r != '\t' && r != '\n' && r != '\r') {
-			return false
+			return nil
 		}
 	}
-	lower := strings.ToLower(trimmed)
-	if strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html") || strings.HasPrefix(lower, "<head") || strings.HasPrefix(lower, "<body") {
-		return false
-	}
 	var parsed map[string]any
-	if err := yaml.Unmarshal([]byte(trimmed), &parsed); err != nil || parsed == nil {
-		return false
+	if err := yaml.Unmarshal(trimmed, &parsed); err != nil || parsed == nil {
+		return nil
 	}
 	if proxies, ok := parsed["proxies"].([]any); ok {
 		for _, p := range proxies {
@@ -1141,7 +1149,7 @@ func IsUsableSubscriptionYAML(text string) bool {
 				name, _ := m["name"].(string)
 				typ, _ := m["type"].(string)
 				if strings.TrimSpace(name) != "" && strings.TrimSpace(typ) != "" && !IsBlockedSelectableNodeName(name) {
-					return true
+					return parsed
 				}
 			}
 		}
@@ -1159,8 +1167,8 @@ func IsUsableSubscriptionYAML(text string) bool {
 		_, hasRules := parsed["rules"].([]any)
 		_, hasGroups := parsed["proxy-groups"].([]any)
 		if hasProviderURL && (hasRules || hasGroups) {
-			return true
+			return parsed
 		}
 	}
-	return false
+	return nil
 }

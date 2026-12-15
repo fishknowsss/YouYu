@@ -234,6 +234,7 @@ type MihomoProcess struct {
 	secret          string
 	loadedSubURL    string
 	loadedInterface string
+	hasProviders    bool
 	httpClient      *http.Client
 
 	cacheMu        sync.Mutex
@@ -334,7 +335,7 @@ func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteC
 	if err != nil {
 		return RuntimePorts{}, fmt.Errorf("分配本地端口失败: %w", err)
 	}
-	candidate, err := m.prepareConfiguration(ctx, settings, remoteCfg, ports, startupSubscription)
+	candidate, err := m.prepareConfiguration(ctx, settings, remoteCfg, ports, startupSubscription, nil)
 	if err != nil {
 		return RuntimePorts{}, err
 	}
@@ -378,6 +379,7 @@ func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteC
 	m.secret = settings.ControllerSecret
 	m.loadedSubURL = settings.SubscriptionURL
 	m.loadedInterface = candidate.physicalInterface
+	m.hasProviders = candidate.hasProviders
 	m.mu.Unlock()
 
 	streamLogs := func(r io.Reader) {
@@ -488,6 +490,7 @@ func (m *MihomoProcess) waitForController(ctx context.Context, pid uint32, ports
 		ownsPorts(uint32, RuntimePorts) bool
 	})
 	deadline := time.Now().Add(15 * time.Second)
+	wait := 25 * time.Millisecond
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
@@ -516,7 +519,8 @@ func (m *MihomoProcess) waitForController(ctx context.Context, pid uint32, ports
 			return ctx.Err()
 		case <-done:
 			return errors.New("代理内核启动后提前退出")
-		case <-time.After(150 * time.Millisecond):
+		case <-time.After(wait):
+			wait = min(wait*2, 200*time.Millisecond)
 		}
 	}
 	return errors.New("内核启动超时，请检查本地端口是否被占用")
@@ -774,7 +778,13 @@ func (m *MihomoProcess) ListNodes(ctx context.Context) ([]ProxyNode, error) {
 }
 
 func (m *MihomoProcess) nodesFromProxies(ctx context.Context, proxies map[string]mihomoProxyItem) []ProxyNode {
-	provNodes := m.readProviderNodes(ctx)
+	m.mu.Lock()
+	hasProviders := m.hasProviders
+	m.mu.Unlock()
+	var provNodes []providerNodeEntry
+	if hasProviders {
+		provNodes = m.readProviderNodes(ctx)
+	}
 	provMap := map[string]mihomoProxyItem{}
 	m.cacheMu.Lock()
 	m.providerCache = map[string]string{}
@@ -883,6 +893,17 @@ func (m *MihomoProcess) GetCurrentNode(ctx context.Context) (string, error) {
 }
 
 func (m *MihomoProcess) GetRuntimeStats(ctx context.Context, includeConnections bool) (RuntimeStats, error) {
+	if !includeConnections {
+		var totals struct {
+			UploadTotal   int64      `json:"uploadTotal"`
+			DownloadTotal int64      `json:"downloadTotal"`
+			Connections   []struct{} `json:"connections"`
+		}
+		if err := m.ctrlRequest(ctx, http.MethodGet, "/connections", nil, &totals); err != nil {
+			return RuntimeStats{}, err
+		}
+		return RuntimeStats{UploadTotal: totals.UploadTotal, DownloadTotal: totals.DownloadTotal, ActiveConnections: len(totals.Connections)}, nil
+	}
 	var resp struct {
 		UploadTotal   int64                    `json:"uploadTotal"`
 		DownloadTotal int64                    `json:"downloadTotal"`
@@ -896,12 +917,9 @@ func (m *MihomoProcess) GetRuntimeStats(ctx context.Context, includeConnections 
 		UploadTotal:       resp.UploadTotal,
 		DownloadTotal:     resp.DownloadTotal,
 	}
-	if includeConnections {
-		if resp.Connections == nil {
-			stats.Connections = []RuntimeConnectionStats{}
-		} else {
-			stats.Connections = resp.Connections
-		}
+	stats.Connections = resp.Connections
+	if stats.Connections == nil {
+		stats.Connections = []RuntimeConnectionStats{}
 	}
 	return stats, nil
 }

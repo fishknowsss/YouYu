@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stageRuntime } from './runtime.mjs';
+import { recordProduct, stageRuntime, verifyProduct } from './runtime.mjs';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
 const root = resolve(here, '../..');
@@ -43,7 +43,7 @@ try {
     '--outDir',
     join(res, 'web')
   ]);
-  stageRuntime(res);
+  const runtime = stageRuntime(res);
   command('swiftc', [
     '-target',
     'arm64-apple-macos14.0',
@@ -65,7 +65,7 @@ try {
     throw new Error('纯原生 Mac 包不得包含 node 或 business.mjs');
   }
   const signedMihomo = readFileSync(join(res, 'mihomo'));
-  const signedMihomoHash = createHash('sha256').update(signedMihomo).digest('hex');
+  const signedMihomoHash = recordProduct(res, version, runtime);
   const signedMihomoSize = signedMihomo.length;
   const flags = [
     '-X',
@@ -207,6 +207,7 @@ try {
   const daemonSize = statSync(daemon).size;
   if (daemonSize >= 4 * 1024 * 1024) throw new Error('TUN 提权服务体积异常: ' + daemonSize);
   command(daemon, ['--check-core'], { stdio: 'pipe' });
+  if (!verify) verifyProduct(app, version);
   const backup = join(stage, 'previous.app');
   if (existsSync(target)) renameSync(target, backup);
   try {

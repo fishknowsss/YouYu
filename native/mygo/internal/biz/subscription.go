@@ -32,6 +32,7 @@ type configurationCandidate struct {
 	subscription      []byte
 	cachePath         string
 	physicalInterface string
+	hasProviders      bool
 	cached            bool
 }
 
@@ -114,7 +115,7 @@ func isProviderList(data []byte) bool {
 	return found
 }
 
-func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings, remote *RemoteControlConfig, ports RuntimePorts, source subscriptionSource) (*configurationCandidate, error) {
+func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings, remote *RemoteControlConfig, ports RuntimePorts, source subscriptionSource, previous []byte) (*configurationCandidate, error) {
 	address := strings.TrimSpace(st.SubscriptionURL)
 	if address == "" {
 		return nil, errors.New("请先配置订阅地址")
@@ -125,8 +126,10 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := m.verifyBinary(); err != nil {
-		return nil, err
+	if previous == nil {
+		if err := m.verifyBinary(); err != nil {
+			return nil, err
+		}
 	}
 	work := m.workDir()
 	if err := os.MkdirAll(work, 0700); err != nil {
@@ -150,18 +153,41 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 			DNSEnhanced: st.DNSEnhanced, SnifferEnabled: st.SnifferEnabled, TUNEnabled: st.TUNEnabled, AllowLan: st.AllowLan,
 			RemoteConfig: remote, Ports: ports, PhysicalInterface: iface,
 		}
-		if IsUsableSubscriptionYAML(string(data)) {
-			input.SubscriptionConfigText = string(data)
-		} else if isProviderList(data) {
+		parsed := parseSubscription(data)
+		if parsed == nil {
+			if !isProviderList(data) {
+				return nil, errors.New("订阅内容无效")
+			}
 			input.ProviderFile = providerFile(data)
-		} else {
-			return nil, errors.New("订阅内容无效")
 		}
-		config, err := BuildMihomoConfig(input)
+		config, err := renderConfig(input, parsed)
 		if err != nil {
 			return nil, err
 		}
-		candidate := &configurationCandidate{config: []byte(config), subscription: data, cachePath: cache, cached: cached, physicalInterface: iface}
+		providers, _ := parsed["proxy-providers"].(map[string]any)
+		candidate := &configurationCandidate{config: config, subscription: data, cachePath: cache, cached: cached, physicalInterface: iface, hasProviders: input.ProviderFile != "" || len(providers) > 0}
+		// No process launch on a no-op refresh. A previously accepted
+		// subscription can be started directly: proxy ownership is acquired
+		// only after the real core has accepted this configuration.
+		unchanged := bytes.Equal(previous, config)
+		if !cached && (unchanged || source == startupSubscription) {
+			if saved, e := regularFile(cache, maxSubscriptionBody); e == nil && bytes.Equal(saved, data) {
+				candidate.cached = true
+			}
+		}
+		if unchanged || (source == startupSubscription && candidate.cached) {
+			if input.ProviderFile != "" {
+				if err := writeFileAtomic(filepath.Join(work, input.ProviderFile), data); err != nil {
+					return nil, err
+				}
+			}
+			return candidate, nil
+		}
+		if previous != nil {
+			if err := m.verifyBinary(); err != nil {
+				return nil, err
+			}
+		}
 		if err = m.validateConfiguration(ctx, candidate, input.ProviderFile); err != nil {
 			return nil, err
 		}
@@ -274,7 +300,16 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 			return err
 		}
 	}
-	candidate, err := m.prepareConfiguration(ctx, st, remote, ports, source)
+	file := filepath.Join(m.workDir(), "config.yaml")
+	var previous []byte
+	var err error
+	if live {
+		previous, err = os.ReadFile(file)
+		if err != nil || len(previous) == 0 {
+			return errors.New("无法保留当前配置")
+		}
+	}
+	candidate, err := m.prepareConfiguration(ctx, st, remote, ports, source, previous)
 	if err != nil {
 		return err
 	}
@@ -287,14 +322,9 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 		}
 		return candidate.commitCache()
 	}
-	file := filepath.Join(m.workDir(), "config.yaml")
-	previous, err := os.ReadFile(file)
-	if err != nil {
-		return errors.New("无法保留当前配置")
-	}
 	if bytes.Equal(previous, candidate.config) {
 		// Refresh external provider lists even if the outer YAML is unchanged.
-		if source == refreshSubscription {
+		if source == refreshSubscription && candidate.hasProviders {
 			if err = m.UpdateProviders(ctx); err != nil {
 				return err
 			}
@@ -303,8 +333,13 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 			return err
 		}
 		if commit != nil {
-			return commit()
+			if err = commit(); err != nil {
+				return err
+			}
 		}
+		m.mu.Lock()
+		m.loadedSubURL = st.SubscriptionURL
+		m.mu.Unlock()
 		return nil
 	}
 	reload := func(ctx context.Context, data []byte) error {
@@ -329,6 +364,7 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 	m.mu.Lock()
 	m.loadedSubURL = st.SubscriptionURL
 	m.loadedInterface = candidate.physicalInterface
+	m.hasProviders = candidate.hasProviders
 	m.mu.Unlock()
 	m.restoreSelection(ctx, st)
 	return nil

@@ -1,6 +1,7 @@
 import { installDesktopShell } from './shell';
 import { setServiceUnavailable, installServiceRecovery } from './ServiceState';
 import type {
+  AppSnapshotPatch,
   AppUpdateSnapshot,
   DesktopNoticeApi,
   DesktopNoticeSnapshot,
@@ -135,7 +136,8 @@ export async function installNativeBridge() {
       setServiceUnavailable();
     const business = liveBusiness(
       (name, args) => native.call<string>('Business.Invoke', name, JSON.stringify(args)),
-      disposers
+      disposers,
+      (changed) => native.on<boolean>('youyu:changed', changed)
     );
     disposers.push(
       native.on<number>('youyu:acknowledged', () => {
@@ -143,8 +145,16 @@ export async function installNativeBridge() {
       })
     );
     api = Object.assign(business, pet, {
-      onSnapshotPatch: (listener: (patch: { update: AppUpdateSnapshot }) => void) =>
-        native.on<AppUpdateSnapshot>('youyu:update', (update) => listener({ update }))
+      onSnapshotPatch: (listener: (patch: AppSnapshotPatch) => void) => {
+        const clearUpdate = native.on<AppUpdateSnapshot>('youyu:update', (update) => listener({ update }));
+        const clearUsage = native.on<AppSnapshotPatch>('youyu:usage', (patch) => {
+          if (!document.hidden) listener(patch);
+        });
+        return () => {
+          clearUpdate();
+          clearUsage();
+        };
+      }
     });
   }
   // Auxiliary windows deliberately expose a narrower API than Window.youyu's

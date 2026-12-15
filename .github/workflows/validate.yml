@@ -56,6 +56,7 @@ jobs:
       - run: npm run test:race
       - run: npm test
       - run: npm run test:coverage
+      - run: npm run test:payload
       - run: npm run test:window
       - run: npm run test:hibernate
       - name: Windows entry point with a temporary profile

@@ -1,61 +1,87 @@
 import { businessOperations, type AppSnapshot, type BusinessApi } from '../../shared/ipc';
 
-export function liveBusiness(call: (name: string, args: unknown[]) => Promise<string>, dispose: Array<() => void>) {
+export function liveBusiness(
+  call: (name: string, args: unknown[]) => Promise<string>,
+  dispose: Array<() => void>,
+  subscribe?: (changed: () => void) => () => void
+) {
   const listeners = new Set<(value: AppSnapshot) => void>();
   let latest = 0;
   let active = true;
+  let timer: number | undefined;
+  let change = 0;
+  let inFlight = 0;
+  let dirty = false;
+
+  function clearRefresh() {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  }
+
+  // A completed action already includes the new state. Only request another
+  // snapshot for changes outside the main window or while reading an old one.
   async function invoke(name: string, args: unknown[]) {
     const token = ++latest;
-    const value = JSON.parse(await call(name, args));
-    if (value && typeof value === 'object' && 'traffic' in value && token === latest && active) {
-      listeners.forEach((listener) => listener(value));
+    const revision = change;
+    inFlight++;
+    try {
+      const value = JSON.parse(await call(name, args));
+      if (value && typeof value === 'object' && 'traffic' in value && token === latest && active) {
+        if (revision === change || name !== 'getSnapshot') {
+          dirty = false;
+          clearRefresh();
+        }
+        listeners.forEach((listener) => listener(value));
+      }
+      return value;
+    } finally {
+      inFlight--;
+      if (dirty && !inFlight) scheduleRefresh();
     }
-    return value;
   }
+
+  function scheduleRefresh(delay = 80) {
+    if (!active || document.hidden || !listeners.size || inFlight) return;
+    clearRefresh();
+    timer = window.setTimeout(async () => {
+      timer = undefined;
+      if (!active || document.hidden || !listeners.size || inFlight) return;
+      dirty = false;
+      try {
+        await invoke('getSnapshot', []);
+      } catch {
+        if (delay !== 4000) scheduleRefresh(4000);
+      }
+    }, delay);
+  }
+  function changed(delay?: number) {
+    change++;
+    dirty = true;
+    scheduleRefresh(delay);
+  }
+  const onVisibilityChange = () => {
+    if (document.hidden) clearRefresh();
+    else changed(150);
+  };
+  const unsubscribe = subscribe?.(() => changed());
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  dispose.push(() => {
+    active = false;
+    unsubscribe?.();
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    clearRefresh();
+    listeners.clear();
+  });
   const api = Object.fromEntries(
     Object.keys(businessOperations).map((name) => [name, (...args: unknown[]) => invoke(name, args)])
   ) as BusinessApi;
-  let timer: number | undefined;
-  function scheduleRefresh(delayMs: number) {
-    if (!active) return;
-    if (timer !== undefined) clearTimeout(timer);
-    timer = window.setTimeout(refresh, delayMs);
-  }
-  async function refresh() {
-    timer = undefined;
-    if (!active || document.hidden) return;
-    try {
-      if (listeners.size) await invoke('getSnapshot', []);
-    } catch {
-      /* The next foreground action can surface a service failure. */
-    } finally {
-      if (active && !document.hidden) scheduleRefresh(4000);
-    }
-  }
-  const onVisibilityChange = () => {
-    if (!active) return;
-    if (document.hidden) {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-    } else {
-      scheduleRefresh(150);
-    }
-  };
-  document.addEventListener('visibilitychange', onVisibilityChange);
-  if (!document.hidden) scheduleRefresh(4000);
-  dispose.push(() => {
-    active = false;
-    document.removeEventListener('visibilitychange', onVisibilityChange);
-    if (timer !== undefined) clearTimeout(timer);
-    listeners.clear();
-  });
   return Object.assign(api, {
     onSnapshotUpdated(listener: (value: AppSnapshot) => void) {
       listeners.add(listener);
+      if (dirty) scheduleRefresh();
       return () => {
         listeners.delete(listener);
+        if (!listeners.size) clearRefresh();
       };
     }
   });

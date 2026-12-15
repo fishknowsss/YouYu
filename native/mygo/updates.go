@@ -11,18 +11,7 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
-type desktopUpdateState struct {
-	CurrentVersion   string  `json:"currentVersion"`
-	BuildChannel     string  `json:"buildChannel"`
-	UpdateChannel    string  `json:"updateChannel"`
-	Status           string  `json:"status"`
-	Message          string  `json:"message,omitempty"`
-	AvailableVersion string  `json:"availableVersion,omitempty"`
-	CheckedAt        string  `json:"checkedAt,omitempty"`
-	Transferred      int64   `json:"transferredBytes,omitempty"`
-	Total            int64   `json:"totalBytes,omitempty"`
-	Percent          float64 `json:"percent,omitempty"`
-}
+type desktopUpdateState = biz.AppUpdateSnapshot
 
 var updateChanged = make(chan struct{}, 1)
 var updateEvent = mygo.NewEvent[desktopUpdateState]("youyu:update")
@@ -116,14 +105,4 @@ func manageUpdate(ctx context.Context, install bool) error {
 	core.relaunch.Store(true)
 	mygo.App.Quit()
 	return nil
-}
-func withUpdateState(raw json.RawMessage) json.RawMessage {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) == nil && fields["traffic"] != nil {
-		fields["update"], _ = json.Marshal(updateState())
-		if data, err := json.Marshal(fields); err == nil {
-			return data
-		}
-	}
-	return raw
 }
