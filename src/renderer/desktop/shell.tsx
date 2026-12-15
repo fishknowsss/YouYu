@@ -82,7 +82,6 @@ export function setDesktopUsageMode(mode: unknown, apply: () => void) {
   }
   const current = ++generation;
   const root = document.documentElement;
-  const expanding = root.dataset.youyuMode === 'easy' && mode === 'advanced';
   const { resize, professionalScale } = desktop;
   publishMode(mode);
   if (revealTimer) clearTimeout(revealTimer);

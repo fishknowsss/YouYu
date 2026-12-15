@@ -14,6 +14,9 @@ const forbiddenTrackedPathRules = [
   ],
   [/^resources\/generated\//i, 'generated package resource'],
   [/^resources\/default-subscription\.in\.txt$/i, 'private bundled subscription'],
+  [/(?:^|\/)default-subscription(?:\.[^/]+)?\.txt$/i, 'bundled subscription'],
+  [/(?:^|\/)(?:\.cache|mac-builds)\//i, 'local desktop output'],
+  [/\.(?:exe|dll|msi|dmg|pkg|sys|syso|pdb)$/i, 'binary build output'],
   [/(^|\/)\.env(?!\.example$)(?:\.|$)/i, 'local environment secrets'],
   [/(^|\/)\.dev\.vars(?:\.|$)/i, 'local Worker secrets'],
   [/(^|\/)\.(?:codex|agents|claude)\//i, 'local agent state'],
@@ -127,7 +130,6 @@ function run() {
       findings.push({ path: normalizedPath, reason: 'private key in repository text' });
     }
   }
-  const publicSubscription = readFileSync(resolve('resources/default-subscription.txt'), 'utf8');
   const workflowRoot = resolve('.github', 'workflows');
   const workflows = existsSync(workflowRoot)
     ? readdirSync(workflowRoot, { withFileTypes: true })
@@ -142,13 +144,6 @@ function run() {
     findings.push({
       path: `${finding.path}:${finding.line}`,
       reason: `GitHub Action must be pinned to a full commit SHA (${finding.action})`
-    });
-  }
-
-  if (publicSubscription.trim()) {
-    findings.push({
-      path: 'resources/default-subscription.txt',
-      reason: 'public bundled subscription must remain empty'
     });
   }
 

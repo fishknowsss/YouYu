@@ -204,6 +204,7 @@ func TestWindowsProductProcess(t *testing.T) {
 	if err = app.Start(); err != nil {
 		t.Fatal(err)
 	}
+	spawnDelay := time.Since(started)
 	pid := uint32(app.Process.Pid)
 	defer func() { _ = app.Process.Kill(); _ = app.Wait() }()
 	defer func() {
@@ -214,8 +215,16 @@ func TestWindowsProductProcess(t *testing.T) {
 		}
 	}()
 
+	profileAt := time.Duration(-1)
+	for time.Since(started) < 12*time.Second {
+		if _, err := os.Stat(filepath.Join(legacy, "v2", "migration.json")); err == nil {
+			profileAt = time.Since(started)
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	window := testWindow(t, pid, true)
-	t.Logf("cold isolated profile, first visible window=%dms frame=%dx%d", time.Since(started).Milliseconds(), window.width, window.height)
+	t.Logf("isolated profile, process created=%dms migrated=%dms first visible window=%dms frame=%dx%d", spawnDelay.Milliseconds(), profileAt.Milliseconds(), time.Since(started).Milliseconds(), window.width, window.height)
 	if window.width < 300 || window.height < 330 {
 		t.Fatalf("unexpected main frame size %+v", window)
 	}

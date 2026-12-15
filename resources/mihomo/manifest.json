@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "project": "MetaCubeX/mihomo",
+  "repositoryUrl": "https://github.com/MetaCubeX/mihomo",
+  "version": "1.19.28",
+  "tag": "v1.19.28",
+  "tagCommit": "cbd11db1e13a75d8e680e0fe7742c95be4cba2be",
+  "buildTags": [],
+  "sourceArchive": {
+    "upstreamUrl": "https://codeload.github.com/MetaCubeX/mihomo/tar.gz/cbd11db1e13a75d8e680e0fe7742c95be4cba2be",
+    "size": 1036754,
+    "sha256": "c5a42706220537f6067e74518a9befbbc451c12f5cae26c42f0f4debf92cef0a",
+    "releaseAssetNameTemplate": "YouYu-${appVersion}-Mihomo-v1.19.28-source.tar.gz"
+  },
+  "license": {
+    "spdx": "GPL-3.0-only",
+    "file": "LICENSE-GPL-3.0.txt",
+    "sourceNoticeFile": "SOURCE.md"
+  },
+  "targets": [
+    "windows/amd64",
+    "darwin/arm64"
+  ]
+}

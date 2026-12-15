@@ -12,7 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const goEnv = { ...process.env, PATH: `${join(homedir(), '.local/bin')}:${process.env.PATH || ''}` };
 
 const here = resolve(import.meta.dirname, '..'),
-  builds = resolve(here, '../../mac-builds');
+  builds = resolve(here, './.cache/mac');
 const dir = await mkdtemp(join(tmpdir(), 'youyu-signed-update-'));
 const app = join(dir, 'YouYu.app'),
   binary = join(app, 'Contents/MacOS/YouYu');

@@ -89,7 +89,7 @@ function NodeSelectView({
       />
       <section className="panel list-panel">
         <NodeList
-          nodes={sortNodes(nodes,nodeSort)}
+          nodes={sortNodes(nodes, nodeSort)}
           selectionBusy={Boolean(snapshot.nodeListUnavailable) || (busy && !testingAll)}
           testingBusy={Boolean(snapshot.nodeListUnavailable) || busy}
           switchingNode={switchingNode}

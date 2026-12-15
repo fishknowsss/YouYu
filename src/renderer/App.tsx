@@ -27,9 +27,10 @@ export function App({
   demo = false
 }: { Titlebar?: ComponentType<TitlebarProps>; demo?: boolean } = {}) {
   const controller = useAppController();
+  const cloudActive = Boolean(controller.snapshot.cloudEnabled && controller.snapshot.trafficIdentity);
 
   useEffect(() => {
-    if (!controller.snapshot.cloudEnabled || !controller.snapshot.trafficIdentity) return;
+    if (!cloudActive) return;
     const wakeRemoteConfig = () => {
       const api = window.youyu;
       if (api) void api.wakeRemoteConfig().catch(() => undefined);
@@ -40,7 +41,7 @@ export function App({
       window.removeEventListener('online', wakeRemoteConfig);
       window.removeEventListener('focus', wakeRemoteConfig);
     };
-  }, [controller.snapshot.cloudEnabled, Boolean(controller.snapshot.trafficIdentity)]);
+  }, [cloudActive]);
 
   if (controller.snapshotState === 'loading') {
     return <RendererSnapshotState title="正在读取状态" />;

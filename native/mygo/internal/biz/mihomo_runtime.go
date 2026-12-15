@@ -1055,7 +1055,7 @@ func (m *MihomoProcess) CloseConnections(ctx context.Context) error {
 }
 
 func (m *MihomoProcess) FlushDNSCache(ctx context.Context) error {
-	return m.ctrlRequest(ctx, http.MethodPost, "/cache/fakeip/flush", nil, nil)
+	return m.ctrlRequest(ctx, http.MethodPost, "/cache/dns/flush", nil, nil)
 }
 
 func (m *MihomoProcess) UpdateProviders(ctx context.Context) error {

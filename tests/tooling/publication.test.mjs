@@ -1,0 +1,57 @@
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { parse } from 'yaml';
+import { publishedDownloads, readmeDownloads, published } from '../../scripts/publication.mjs';
+
+describe('two public downloads', () => {
+  it('uses the historic Mac tag only for 1.x, and one tag after migration', () => {
+    const legacy = publishedDownloads({ windows: '1.8.7', macos: '1.8.21' });
+    expect(legacy.winFile).toMatch(/\/v1\.8\.7\/YouYu-1\.8\.7-x64\.exe$/);
+    expect(legacy.macFile).toMatch(/\/mac-v1\.8\.21\/YouYu-1\.8\.21-arm64\.dmg$/);
+    const next = publishedDownloads({ version: '2.1.0' });
+    expect(next.winPage).toBe(next.macPage);
+    expect(next.macFile).toMatch(/\/v2\.1\.0\/YouYu-2\.1\.0-arm64\.dmg$/);
+    expect(readmeDownloads(next)).not.toMatch(/mac-v|-no\.exe|-in\.exe/);
+    for (const invalid of [
+      { version: '1.0.0' },
+      { version: '2.0.0', macos: '2.1.0' },
+      { windows: '2.0.0', macos: '2.0.0' },
+      { version: '2.0.0/other' }
+    ])
+      expect(() => publishedDownloads(invalid)).toThrow();
+  });
+
+  it('does not distribute the development build or an alternative desktop channel', () => {
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+    expect(pkg.main).toBeUndefined();
+    expect(pkg.dependencies).toBeUndefined();
+    expect(Object.keys(pkg.devDependencies).filter((k) => k.includes('electron'))).toEqual([]);
+    expect(Object.keys(pkg.scripts).filter((k) => /:(team|in|no|no-pet|local)$/.test(k))).toEqual([]);
+    for (const file of ['docs/index.html', 'docs/download.html']) {
+      const html = readFileSync(file, 'utf8');
+      const files = [...html.matchAll(/href="([^"]+\/releases\/download\/[^"]+)"/g)].map((m) => m[1]);
+      expect([...new Set(files)].sort()).toEqual([published.macFile, published.winFile].sort());
+      expect(html).not.toContain('无桌宠版');
+    }
+  });
+  it('validates the shared application natively on Windows and Mac', () => {
+    const workflow = parse(readFileSync('.github/workflows/validate.yml', 'utf8'));
+    const job = workflow.jobs.desktop;
+    expect(job.strategy.matrix.os).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^windows-/), expect.stringMatching(/^macos-/)])
+    );
+    const commands = job.steps.map((s) => s.run).filter(Boolean);
+    for (const cmd of [
+      'npm ci',
+      'npm run build:core',
+      'npm test',
+      'npm run vet',
+      'npm run test:race',
+      'npm run test:window',
+      'npm run test:product',
+      'npm run test:mac:suite'
+    ])
+      expect(commands).toContain(cmd);
+    expect(commands.join('\n')).not.toMatch(/--no-file-parallelism|--retry|(?:^|\s)git push/);
+  });
+});

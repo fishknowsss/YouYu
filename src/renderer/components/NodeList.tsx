@@ -83,13 +83,13 @@ const NodeRow = memo(function NodeRow({
       </button>
       <div className="mac-node-actions">
         <button
-        className="node-test"
-        disabled={testingBusy || switching}
-        aria-label={name + ' 测速'}
-        onClick={() => onTestNode(name)}
-      >
-        测速
-      </button>
+          className="node-test"
+          disabled={testingBusy || switching}
+          aria-label={name + ' 测速'}
+          onClick={() => onTestNode(name)}
+        >
+          测速
+        </button>
         <NodeBandwidth nodeName={name} disabled={testingBusy || switching} />
       </div>
     </div>

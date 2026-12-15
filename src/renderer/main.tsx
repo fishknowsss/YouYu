@@ -1,12 +1,10 @@
 import { mountDesktopRenderer } from './desktop/bootstrap';
-import {ServiceState} from './desktop/ServiceState';
+import { ServiceState } from './desktop/ServiceState';
 import React, { lazy, Suspense } from 'react';
 import { App } from './App';
 import { RendererErrorBoundary } from './components/RendererErrorBoundary';
 import { DesktopNoticeApp } from './DesktopNoticeApp';
 import './styles.css';
-
-
 
 const LazyPetApp = lazy(async () => {
   const module = await import('./PetApp');
@@ -37,7 +35,11 @@ export function RendererRoot() {
   }
 
   setWindowClass();
-  return <ServiceState><App /></ServiceState>;
+  return (
+    <ServiceState>
+      <App />
+    </ServiceState>
+  );
 }
 
 function setWindowClass(className?: 'desktop-notice-window' | 'pet-window'): void {
@@ -49,10 +51,10 @@ function setWindowClass(className?: 'desktop-notice-window' | 'pet-window'): voi
 
 mountDesktopRenderer(() => {
   return (
-  <React.StrictMode>
-    <RendererErrorBoundary>
-      <RendererRoot />
-    </RendererErrorBoundary>
-  </React.StrictMode>
+    <React.StrictMode>
+      <RendererErrorBoundary>
+        <RendererRoot />
+      </RendererErrorBoundary>
+    </React.StrictMode>
   );
 });

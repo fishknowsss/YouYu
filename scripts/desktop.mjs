@@ -1,0 +1,92 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync } from 'node:fs';
+import { delimiter, join, resolve } from 'node:path';
+
+const root = resolve(import.meta.dirname, '..');
+const native = join(root, 'native/mygo');
+const product = join(native, 'product');
+const win = process.platform === 'win32' && process.arch === 'x64';
+const mac = process.platform === 'darwin' && process.arch === 'arm64';
+const action = process.argv[2];
+if (!win && !mac) throw new Error('需要 Windows x64 或 Apple Silicon Mac');
+const paths = win ? ['go', 'mingw64'] : ['go'];
+for (const name of paths) {
+  const binary = name === 'go' ? 'go' : 'gcc';
+  if (!spawnSync(binary, ['version'], { stdio: 'ignore', windowsHide: true }).error) continue;
+  const local = join(root, '.cache', name, 'bin');
+  if (existsSync(join(local, binary + (win ? '.exe' : '')))) process.env.PATH += delimiter + local;
+}
+const run = (program, args, options = {}) =>
+  execFileSync(program, args, { cwd: native, stdio: 'inherit', windowsHide: true, ...options });
+const script = (name, ...args) => run(process.execPath, [join(product, name + '.mjs'), ...args]);
+const app = join(native, '.cache/mac/YouYu.app');
+const macBin = join(app, 'Contents/MacOS/YouYu');
+const resources = win ? join(native, '.cache/windows/resources') : join(app, 'Contents/Resources');
+const build = () => (win ? script('windows', 'build') : script('package'));
+const go = (...args) => run('go', args);
+
+switch (action) {
+  case 'core':
+    script('build-mihomo-lean');
+    break;
+  case 'validate':
+    run(process.execPath, [join(root, 'scripts/validate-mihomo-runtime.mjs')]);
+    break;
+  case 'build':
+    build();
+    break;
+  case 'run':
+    if (win) script('windows', 'run');
+    else {
+      build();
+      run('/usr/bin/open', [app]);
+    }
+    break;
+  case 'check':
+  case 'hibernate':
+    if (win) script('windows', action);
+    else {
+      script('package', '--check');
+      run(join(native, '.cache/mac-check/YouYu.app/Contents/MacOS/YouYu'), ['-verify-window'], {
+        timeout: 90000,
+        env: {
+          ...process.env,
+          YOUYU_VERIFY_HIBERNATE: action === 'hibernate' ? '1' : '0',
+          YOUYU_MAIN_HIBERNATE_MS: '150'
+        }
+      });
+    }
+    break;
+  case 'vet':
+    go('vet', './...');
+    go('vet', '-tags', 'youyucheck', './...');
+    break;
+  case 'test':
+  case 'race':
+  case 'coverage':
+  case 'product': {
+    if (action === 'product' || action === 'race') build();
+    if (existsSync(join(resources, win ? 'mihomo.exe' : 'mihomo'))) process.env.YOUYU_MIHOMO_DIR = resources;
+    if (action === 'product') {
+      if (win) {
+        process.env.YOUYU_RUN_PRODUCT = '1';
+        go('test', '-count=1', '-v', '-run', '^TestWindowsProductProcess$', '.');
+      } else {
+        if (!existsSync(macBin)) throw new Error('未找到本机应用');
+        script('check');
+      }
+      break;
+    }
+    const opts = ['test', '-count=1'];
+    if (action === 'race') opts.push('-race');
+    if (action === 'coverage') {
+      mkdirSync(join(root, 'coverage'), { recursive: true });
+      opts.push('-coverprofile=' + join(root, 'coverage/desktop.out'));
+    }
+    go(...opts, './...');
+    if (action === 'test') go('test', '-tags', 'youyucheck', '-count=1', './...');
+    break;
+  }
+  default:
+    throw new Error('未知桌面命令');
+}

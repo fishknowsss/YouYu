@@ -1,7 +1,6 @@
 package biz
 
 import (
-	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -885,7 +884,6 @@ func (r *TrafficReporter) proxyURL() string {
 
 // TrafficTracker samples Mihomo traffic deltas and recovers stalled Codex connections.
 type TrafficTracker struct {
-	mu           sync.Mutex
 	flushMu      sync.Mutex
 	record       func(int64, int64, string, int64, time.Time)
 	mihomo       *MihomoProcess
@@ -894,11 +892,8 @@ type TrafficTracker struct {
 	lastUpload   int64
 	lastDownload int64
 	lastSampleAt time.Time
-	codexTracked map[string]struct {
-		startedAt time.Time
-		samples   int
-	}
-	lastCodexRecov time.Time
+	recovery     codexRecovery
+	recheck      *time.Timer
 }
 
 func NewTrafficTracker(record func(int64, int64, string, int64, time.Time), mihomo *MihomoProcess, onLog func(string)) *TrafficTracker {
@@ -906,24 +901,19 @@ func NewTrafficTracker(record func(int64, int64, string, int64, time.Time), miho
 		record: record,
 		mihomo: mihomo,
 		onLog:  onLog,
-		codexTracked: map[string]struct {
-			startedAt time.Time
-			samples   int
-		}{},
 	}
 }
 
 func (t *TrafficTracker) Start() {
-	t.mu.Lock()
+	t.flushMu.Lock()
+	defer t.flushMu.Unlock()
 	if t.stopCh != nil {
-		t.mu.Unlock()
 		return
 	}
 	stopCh := make(chan struct{})
 	t.stopCh = stopCh
 	t.lastUpload, t.lastDownload = 0, 0
 	t.lastSampleAt = time.Now()
-	t.mu.Unlock()
 	go func() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
@@ -932,7 +922,11 @@ func (t *TrafficTracker) Start() {
 			case <-stopCh:
 				return
 			case <-ticker.C:
-				_ = t.Flush(context.Background())
+				t.flushMu.Lock()
+				if t.stopCh == stopCh {
+					_ = t.sample(context.Background())
+				}
+				t.flushMu.Unlock()
 			}
 		}
 	}()
@@ -941,27 +935,26 @@ func (t *TrafficTracker) Start() {
 func (t *TrafficTracker) Stop() {
 	t.flushMu.Lock()
 	defer t.flushMu.Unlock()
-	t.mu.Lock()
 	if t.stopCh != nil {
 		close(t.stopCh)
 		t.stopCh = nil
 	}
 	t.lastUpload, t.lastDownload = 0, 0
 	t.lastSampleAt = time.Time{}
-	t.codexTracked = map[string]struct {
-		startedAt time.Time
-		samples   int
-	}{}
-	t.mu.Unlock()
+	t.recovery.tracked = nil
+	if t.recheck != nil {
+		t.recheck.Stop()
+		t.recheck = nil
+	}
 }
 
 func (t *TrafficTracker) Flush(ctx context.Context) error {
 	t.flushMu.Lock()
 	defer t.flushMu.Unlock()
-	t.mu.Lock()
-	active := t.stopCh != nil
-	t.mu.Unlock()
-	if !active {
+	return t.sample(ctx)
+}
+func (t *TrafficTracker) sample(ctx context.Context) error {
+	if t.stopCh == nil {
 		return nil
 	}
 	if !t.mihomo.IsRunning() {
@@ -973,7 +966,6 @@ func (t *TrafficTracker) Flush(ctx context.Context) error {
 	}
 	node, _ := t.mihomo.GetCurrentNode(ctx)
 	now := time.Now()
-	t.mu.Lock()
 	var upDelta, downDelta, durMs int64
 	if !t.lastSampleAt.IsZero() {
 		if stats.UploadTotal >= t.lastUpload {
@@ -991,7 +983,6 @@ func (t *TrafficTracker) Flush(ctx context.Context) error {
 	t.lastUpload = stats.UploadTotal
 	t.lastDownload = stats.DownloadTotal
 	t.lastSampleAt = now
-	t.mu.Unlock()
 
 	if upDelta > 0 || downDelta > 0 || (node != "" && durMs > 0) {
 		t.record(upDelta, downDelta, node, durMs, now)
@@ -999,63 +990,3 @@ func (t *TrafficTracker) Flush(ctx context.Context) error {
 	t.observeCodexConnections(ctx, stats.Connections, now)
 	return nil
 }
-
-func (t *TrafficTracker) observeCodexConnections(ctx context.Context, conns []RuntimeConnectionStats, now time.Time) {
-	t.mu.Lock()
-	live := map[string]bool{}
-	var stalledID string
-	for _, c := range conns {
-		if c.ID == "" || c.Metadata == nil {
-			continue
-		}
-		live[c.ID] = true
-		proc := strings.ToLower(filepath.Base(strings.TrimSpace(c.Metadata.Process)))
-		host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(c.Metadata.Host), "."))
-		isOpenAI := false
-		for _, d := range codexDNSDomains {
-			if host == d || strings.HasSuffix(host, "."+d) {
-				isOpenAI = true
-				break
-			}
-		}
-		if proc != "codex" || !strings.EqualFold(c.Metadata.Network, "tcp") || !isOpenAI || c.Download != 0 || c.Upload > 8*1024 {
-			delete(t.codexTracked, c.ID)
-			continue
-		}
-		entry, ok := t.codexTracked[c.ID]
-		if !ok {
-			started := now
-			if parsed, err := time.Parse(time.RFC3339Nano, c.Start); err == nil && !parsed.After(now) {
-				started = parsed
-			}
-			entry.startedAt = started
-		}
-		entry.samples++
-		t.codexTracked[c.ID] = entry
-		if stalledID == "" && entry.samples >= 2 && now.Sub(entry.startedAt) >= 8*time.Second && now.Sub(t.lastCodexRecov) >= 30*time.Second {
-			stalledID = c.ID
-		}
-	}
-	for id := range t.codexTracked {
-		if !live[id] {
-			delete(t.codexTracked, id)
-		}
-	}
-	if stalledID != "" {
-		t.lastCodexRecov = now
-		delete(t.codexTracked, stalledID)
-	}
-	t.mu.Unlock()
-
-	if stalledID != "" {
-		if err := t.mihomo.CloseConnection(ctx, stalledID); err == nil {
-			_ = t.mihomo.FlushDNSCache(ctx)
-			if t.onLog != nil {
-				t.onLog("已恢复无响应的 Codex 连接")
-			}
-		}
-	}
-}
-
-// Keep bytes package imported if needed in future.
-var _ = bytes.NewReader
