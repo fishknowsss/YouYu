@@ -7,7 +7,7 @@ func require(_ success: Bool, _ description: String) throws {
   if !success { throw PlatformError.message(description) }
 }
 
-func encryptionKey() throws -> Data {
+func encryptionKey(create: Bool) throws -> Data {
   let query: [String: Any] = [
     kSecClass as String: kSecClassGenericPassword,
     kSecAttrService as String: "studio.youyu.mac", kSecAttrAccount as String: "traffic-storage-v1",
@@ -17,7 +17,7 @@ func encryptionKey() throws -> Data {
   read[kSecReturnData as String] = true
   let status = SecItemCopyMatching(read as CFDictionary, &result)
   if status == errSecSuccess, let data = result as? Data, data.count == 32 { return data }
-  try require(status == errSecItemNotFound, "无法读取登录钥匙串")
+  try require(create && status == errSecItemNotFound, "无法读取登录钥匙串")
   var bytes = [UInt8](repeating: 0, count: 32)
   try require(SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess, "无法生成密钥")
   var item = query
@@ -371,7 +371,7 @@ do {
     }
     print(active)
   case "watch": try watchServices()
-  case "key": FileHandle.standardOutput.write(try encryptionKey())
+  case "key", "read-key": FileHandle.standardOutput.write(try encryptionKey(create: args.first == "key"))
   case "enable", "rebind":
     guard args.count == 3, let port = Int(args[2]), (1...65535).contains(port) else {
       throw PlatformError.message("端口无效")

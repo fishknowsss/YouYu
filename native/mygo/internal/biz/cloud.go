@@ -25,6 +25,7 @@ type cloudSession struct {
 	account   *TrafficStore
 	remote    *RemoteConfigClient
 	reporter  *TrafficReporter
+	started   bool      // protected by Service.opMu
 	lastWake  time.Time // protected by Service.opMu
 	switching bool      // protected by TrafficTracker.flushMu
 }
@@ -46,7 +47,7 @@ func (s *Service) loadCloudPreference() {
 			return
 		}
 		s.cloud.Store(session)
-		go s.runCloudTasks(session)
+		s.startCloudTasks(session)
 	}
 }
 
@@ -77,8 +78,8 @@ func (s *Service) newCloudSession() (*cloudSession, error) {
 		return nil, errors.New("云服务地址不可用")
 	}
 	dir := filepath.Join(s.opts.DataDir, "cloud")
-	store := NewTrafficStore(dir, s.platform)
-	if err := store.loadAccount(); err != nil {
+	store, err := openTrafficAccount(dir, s.platform)
+	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -88,6 +89,15 @@ func (s *Service) newCloudSession() (*cloudSession, error) {
 		reporter: &TrafficReporter{store: store, endpoint: strings.TrimRight(endpoint, "/"), appVersion: s.opts.AppVersion, getProxyURL: s.proxyURL, deviceKey: s.opts.DeviceKey},
 	}
 	return session, nil
+}
+
+// There is nothing to sync before a device is registered.
+func (s *Service) startCloudTasks(c *cloudSession) {
+	if c.started || c.ctx.Err() != nil || c.remote.currentIdentity() == nil {
+		return
+	}
+	c.started = true
+	go s.runCloudTasks(c)
 }
 
 // All network operations are serialized with settings, stop and identity changes.
@@ -133,94 +143,103 @@ func (s *Service) runCloudTasks(c *cloudSession) {
 	}
 }
 
+// Called under opMu on revocation and at normal local checkpoints. Retain
+// only a dirty ledger on failure, never a reporter, timer or network context.
+func (s *Service) saveOptOutLocked() error {
+	var failed error
+	if s.optOutPending {
+		if err := writeJSONAtomic(filepath.Join(s.opts.DataDir, "cloud.json"), cloudPreference{Version: 1}); err != nil {
+			failed = errors.New("本次已停用云服务，重启前请检查存储权限")
+		} else {
+			s.optOutPending = false
+		}
+	}
+	if account := s.unsavedAccount; account != nil {
+		if err := account.Flush(); err != nil {
+			failed = errors.Join(failed, errors.New("云服务已停用，用量记录暂未保存"))
+		} else {
+			s.unsavedAccount = nil
+		}
+	}
+	return failed
+}
+
 func (s *Service) setCloudEnabled(ctx context.Context, enabled bool) error {
 	if !enabled {
+		// Interrupt an in-flight network call before waiting for its operation lock.
 		if c := s.cloud.Load(); c != nil {
 			c.cancel()
 		}
 	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-	if s.closing.Load() {
+	if s.closing.Load() && enabled {
 		return errors.New("应用正在退出")
 	}
 	old := s.cloud.Load()
 	if (old != nil) == enabled {
-		return nil
+		return s.saveOptOutLocked()
 	}
+
+	before := old.active()
 	var next *cloudSession
-	var err error
+	var saveErr error
 	if enabled {
+		if err := s.saveOptOutLocked(); err != nil {
+			return err
+		}
+		var err error
 		next, err = s.newCloudSession()
 		if err != nil {
 			return err
 		}
-	}
-	success := false
-	defer func() {
-		if success {
-			return
+		save := func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := writeJSONAtomic(filepath.Join(s.opts.DataDir, "cloud.json"), cloudPreference{Version: 1, Enabled: true}); err != nil {
+				return errors.New("无法保存云服务偏好")
+			}
+			s.cloud.Store(next)
+			return nil
 		}
-		if next != nil {
+		if next.remote.currentIdentity() != nil {
+			err = s.tracker.cutover(ctx, save)
+		} else {
+			err = save()
+		}
+		if err != nil {
 			next.cancel()
+			return err
 		}
-		if old != nil {
-			// A failed persistence/cleanup must not leave a canceled session enabled.
-			resumed := *old
-			resumed.ctx, resumed.cancel = context.WithCancel(context.Background())
-			s.cloud.Store(&resumed)
-			go s.runCloudTasks(&resumed)
-		}
-	}()
-	before, after := old.active(), next.active()
-	if old != nil {
+		s.startCloudTasks(next)
+	} else {
 		old.cancel()
-	}
-	save := func() error {
-		if old != nil {
-			if err := old.account.Flush(); err != nil {
-				return errors.New("请先保存当前用户的流量记录")
+		// Opting out is unconditional, even on a controller or disk error.
+		s.tracker.flushMu.Lock()
+		if before.Binding != "" {
+			if err := s.tracker.sample(ctx); err != nil {
+				s.logs.Append("关闭云服务时无法读取最后一次流量，本机计数会在恢复后继续")
 			}
 		}
-		if err := writeJSONAtomic(filepath.Join(s.opts.DataDir, "cloud.json"), cloudPreference{Version: 1, Enabled: enabled}); err != nil {
-			return errors.New("无法保存云服务偏好")
-		}
-		s.cloud.Store(next)
-		return nil
-	}
-	if before.Binding != "" {
-		// A controller outage must never prevent opting out.
-		s.tracker.flushMu.Lock()
-		if sampleErr := s.tracker.sample(ctx); sampleErr != nil {
-			s.logs.Append("关闭云服务时无法读取最后一次流量，本机计数会在恢复后继续")
-		}
-		err = save()
+		s.cloud.Store(nil)
 		s.tracker.flushMu.Unlock()
-	} else if after.Binding != "" {
-		err = s.tracker.cutover(ctx, save)
-	} else {
-		err = save()
-	}
-	if err != nil {
-		return err
-	}
-	success = true
-	if next != nil {
-		go s.runCloudTasks(next)
+		s.optOutPending = true
+		s.unsavedAccount = old.account
+		saveErr = s.saveOptOutLocked()
 	}
 	s.clearLastError()
 	s.bumpSubscriptionRevision()
 	ctx, done := next.bind(ctx)
 	defer done()
 	// Never leave the previous account's rules live after consent changes.
-	// Existing TUN grants and proxy listeners stay in place on a successful switch.
-	if err = s.routeCloudLocked(ctx, before, after, false, nil); err != nil {
+	if err := s.routeCloudLocked(ctx, before, next.active(), false, nil); err != nil {
 		s.recordError(err)
 		if s.isRunning() {
-			return s.stopLocked(context.Background())
+			return errors.Join(saveErr, s.stopLocked(context.Background()))
 		}
 	}
-	return nil
+	return saveErr
 }
 
 func (c *cloudSession) active() ActiveRemoteConfigSnapshot {
@@ -299,6 +318,7 @@ func (s *Service) registerLocked(ctx context.Context, c *cloudSession, in Traffi
 	if _, err := c.reporter.Register(ctx, in); err != nil {
 		return err
 	}
+	s.startCloudTasks(c)
 	s.clearLastError()
 	s.bumpSubscriptionRevision()
 	change, err := c.remote.Sync(ctx, s.proxyURL())

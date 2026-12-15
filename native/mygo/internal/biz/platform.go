@@ -11,7 +11,7 @@ import (
 type PlatformAdapter interface {
 	PlatformName() string
 	OSRelease() string
-	ReadSecretKey(storageDir string) ([]byte, error)
+	ReadSecretKey(storageDir string, create bool) ([]byte, error)
 	ResolvePhysicalUplink(ctx context.Context) (string, error)
 	EnableSystemProxy(ctx context.Context, recordPath string, mixedPort int) error
 	RestoreSystemProxy(ctx context.Context, recordPath string) error

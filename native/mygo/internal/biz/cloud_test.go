@@ -16,7 +16,7 @@ import (
 
 func cloudTestService(t *testing.T, dir, endpoint string) *Service {
 	t.Helper()
-	svc, err := NewService(Options{DataDir: dir, ResourcesDir: t.TempDir(), Endpoint: endpoint, AppVersion: "2.0.0"})
+	svc, err := NewService(Options{Platform: testPlatform(), DataDir: dir, ResourcesDir: t.TempDir(), Endpoint: endpoint, AppVersion: "2.0.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestDisableCancelsRunningCloudRequests(t *testing.T) {
 			if method == "registerTrafficIdentity" {
 				input = `[{"name":"test","passphrase":"test"}]`
 			} else {
-				account := NewTrafficStore(filepath.Join(dir, "cloud"), nil)
+				account := testAccount(t, filepath.Join(dir, "cloud"))
 				if _, err := account.ActivateIdentity(TrafficIdentity{UserID: "u", DeviceID: "d", Name: "previous"}, ActivationTotals{}, time.Now()); err != nil {
 					t.Fatal(err)
 				}
@@ -310,5 +310,56 @@ func TestMigratedAccountCanSwitchWithNoUnreportedBytes(t *testing.T) {
 	snap := callSnapshot(t, s, "registerTrafficIdentity", "[{\"name\":\"next\",\"passphrase\":\"test\"}]")
 	if snap.TrafficIdentity == nil || snap.TrafficIdentity.UserID != "new" {
 		t.Fatal("stuck on old identity without pending usage")
+	}
+}
+
+func TestOptOutNeverResumesCloudOnDiskFailure(t *testing.T) {
+	dir := t.TempDir()
+	s := cloudTestService(t, dir, "https://disabled.invalid")
+	callSnapshot(t, s, "setCloudEnabled", "[true]")
+	c := s.cloud.Load()
+	if c.started {
+		t.Fatal("background work before registration")
+	}
+	account := c.account
+	now := time.Now()
+	if _, err := account.ActivateIdentity(TrafficIdentity{UserID: "u", DeviceID: "d", Name: "本人"}, ActivationTotals{}, now); err != nil {
+		t.Fatal(err)
+	}
+	s.startCloudTasks(c)
+	if !c.started {
+		t.Fatal("verified session never started")
+	}
+	original := account.filePath
+	account.filePath = dir
+	if err := account.AddTraffic(47, 31, "local", 1, now); err == nil {
+		t.Fatal("expected a local write failure")
+	}
+	// Both opt-out preference and final ledger write fail in this call.
+	s.opts.DataDir = original
+	_, err := s.Dispatch(t.Context(), "setCloudEnabled", []byte("[false]"))
+	s.opts.DataDir = dir
+	account.filePath = original
+	if err == nil || s.cloud.Load() != nil || c.ctx.Err() == nil || !s.optOutPending || s.unsavedAccount != account {
+		t.Fatal("opt-out did not isolate the failed writes")
+	}
+	if snap := callSnapshot(t, s, "getSnapshot", "[]"); snap.CloudEnabled || snap.TrafficIdentity != nil {
+		t.Fatal("enabled after failed persistence")
+	}
+	if _, err = s.Dispatch(t.Context(), "syncRemoteConfig", []byte("[]")); err == nil {
+		t.Fatal("sync after opt-out")
+	}
+	s.recordTraffic(3, 5, "offline", 1, now)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := cloudTestService(t, dir, "https://disabled.invalid")
+	if reopened.cloud.Load() != nil {
+		t.Fatal("shutdown did not save the preference")
+	}
+	callSnapshot(t, reopened, "setCloudEnabled", "[true]")
+	_, stats := reopened.Usage()
+	if stats.PendingUpload != 47 || stats.PendingDownload != 31 {
+		t.Fatal("pending local-only or lost usage", stats)
 	}
 }

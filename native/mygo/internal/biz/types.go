@@ -285,6 +285,7 @@ type AppSnapshot struct {
 	Runtime               RuntimeStats           `json:"runtime"`
 	Traffic               PersistentTrafficStats `json:"traffic"`
 	TrafficIdentity       *TrafficIdentity       `json:"trafficIdentity,omitempty"`
+	RegistrationDraft     *RegistrationDraft     `json:"registrationDraft,omitempty"`
 	UserNotice            *UserNotice            `json:"userNotice,omitempty"`
 	NodeSelectionNotice   *NodeSelectionNotice   `json:"nodeSelectionNotice,omitempty"`
 	SubscriptionURL       string                 `json:"subscriptionUrl"`
@@ -298,6 +299,11 @@ type OperationRequest struct {
 	RequestID string `json:"requestId"`
 }
 
+// The UI can resume an old registration, but never receives stored secrets.
+type RegistrationDraft struct {
+	Name       string `json:"name"`
+	DeviceName string `json:"deviceName,omitempty"`
+}
 type TrafficRegistrationInput struct {
 	DeviceName string `json:"deviceName,omitempty"`
 	Name       string `json:"name"`

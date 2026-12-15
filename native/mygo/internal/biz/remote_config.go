@@ -63,7 +63,7 @@ func (c *RemoteConfigClient) currentIdentity() *remoteConfigIdentity {
 	// Checking account ownership must not aggregate all per-node statistics.
 	c.store.mu.Lock()
 	defer c.store.mu.Unlock()
-	id := c.store.readLocked().Identity
+	id := c.store.cached.Identity
 	if id == nil || id.VerificationStatus == "pending" {
 		return nil
 	}
@@ -83,22 +83,29 @@ func (c *RemoteConfigClient) readCachedLocked() *remoteConfigCache {
 	if err := json.Unmarshal(data, &cache); err != nil || cache.SchemaVersion != 1 || cache.Identity.UserID == "" {
 		return nil
 	}
+	cache.Notice = normalizeUserNotice(cache.Notice)
 	c.cached = &cache
 	return c.cached
 }
 
 func (c *RemoteConfigClient) ActiveSnapshot() ActiveRemoteConfigSnapshot {
-	id := c.currentIdentity()
+	view, _ := c.forIdentity(c.currentIdentity())
+	return view
+}
+
+// Replies always use the identity returned by the same ledger read. Cache
+// entries are immutable once committed and cannot cross user boundaries.
+func (c *RemoteConfigClient) forIdentity(id *remoteConfigIdentity) (ActiveRemoteConfigSnapshot, *remoteConfigCache) {
 	if id == nil {
-		return ActiveRemoteConfigSnapshot{}
+		return ActiveRemoteConfigSnapshot{}, nil
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	cache := c.readCachedLocked()
+	c.mu.Unlock()
 	if cache == nil || cache.Identity != *id {
-		return ActiveRemoteConfigSnapshot{Binding: id.UserID + ":" + id.DeviceID}
+		return ActiveRemoteConfigSnapshot{Binding: id.UserID + ":" + id.DeviceID}, nil
 	}
-	return cache.snapshot()
+	return cache.snapshot(), cache
 }
 
 func (r *remoteConfigCache) snapshot() ActiveRemoteConfigSnapshot {
@@ -111,14 +118,14 @@ func (r *remoteConfigCache) snapshot() ActiveRemoteConfigSnapshot {
 }
 
 func (c *RemoteConfigClient) ActiveNotice(now time.Time) *UserNotice {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	id := c.currentIdentity()
-	cache := c.readCachedLocked()
-	if id == nil || cache == nil || cache.Identity != *id || cache.Notice == nil {
+	_, cache := c.forIdentity(c.currentIdentity())
+	return cache.notice(now)
+}
+func (cache *remoteConfigCache) notice(now time.Time) *UserNotice {
+	if cache == nil {
 		return nil
 	}
-	n := normalizeUserNotice(cache.Notice)
+	n := cache.Notice
 	if n == nil {
 		return nil
 	}

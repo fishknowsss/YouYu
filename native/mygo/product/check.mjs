@@ -181,7 +181,7 @@ here=$(/usr/bin/dirname "$0")
 case "$1" in
   watch) /usr/bin/printf '{"services":["wifi"],"uplink":"en0"}\\n'; exec /bin/cat "$here/network-events";;
   uplink) /bin/cat "$here/current-uplink";;
-  key) /usr/bin/printf "01234567890123456789012345678901";;
+  key|read-key) /usr/bin/printf "01234567890123456789012345678901";;
   rebind|enable)
     current=$(/bin/cat "$here/current-uplink")
     if [ "$1" = rebind ]; then

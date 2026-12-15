@@ -25,7 +25,7 @@ func (p *genericPlatformAdapter) PlatformName() string {
 
 func (p *genericPlatformAdapter) OSRelease() string { return runtime.GOOS + "/" + runtime.GOARCH }
 
-func (p *genericPlatformAdapter) ReadSecretKey(string) ([]byte, error) {
+func (p *genericPlatformAdapter) ReadSecretKey(string, bool) ([]byte, error) {
 	return nil, errors.New("当前平台凭据存储尚未接入")
 }
 

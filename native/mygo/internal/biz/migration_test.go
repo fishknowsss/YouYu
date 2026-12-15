@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -119,8 +120,9 @@ func TestProfileMigrationAndRollbackInputs(t *testing.T) {
 
 func TestMigrationProtectsPendingCredentialAndLocalOnlyData(t *testing.T) {
 	base := t.TempDir()
+	seed := newUUID()
 	saveFixture(t, base, "settings.json", map[string]any{"subscriptionUrl": "https://local.invalid/old", "ruleProfile": "smart"})
-	saveFixture(t, base, "traffic.json", map[string]any{"version": 4, "deviceSeed": newUUID(), "identity": map[string]any{"userId": "u", "deviceId": "d", "verificationStatus": "pending"}, "pendingRegistration": map[string]any{"name": "A", "encryptedPassphrase": "opaque-v1-credential", "passphrase": "plaintext-must-not-be-copied"}})
+	saveFixture(t, base, "traffic.json", map[string]any{"version": 4, "deviceSeed": seed, "pendingUpload": 42, "identity": map[string]any{"userId": "u", "deviceId": "d", "verificationStatus": "pending", "deviceName": "旧设备"}, "pendingRegistration": map[string]any{"name": "A", "encryptedPassphrase": "opaque-v1-credential", "passphrase": "plaintext-must-not-be-copied"}})
 	saveFixture(t, base, "pet-position.json", map[string]any{"X": 1, "Y": 2, "Hidden": true})
 	dir, err := PrepareProfile(context.Background(), base)
 	if err != nil {
@@ -136,6 +138,24 @@ func TestMigrationProtectsPendingCredentialAndLocalOnlyData(t *testing.T) {
 	settings, err := NewSettingsStore(dir).Read()
 	if err != nil || settings.RuleProfile != "subscription" {
 		t.Fatal("historical smart routing")
+	}
+	service := cloudTestService(t, dir, "https://disabled.invalid")
+	if callSnapshot(t, service, "getSnapshot", "[]").RegistrationDraft != nil {
+		t.Fatal("leaked a disabled registration")
+	}
+	raw, err := service.Dispatch(t.Context(), "setCloudEnabled", []byte("[true]"))
+	var snap AppSnapshot
+	if err != nil || json.Unmarshal(raw, &snap) != nil || snap.TrafficIdentity != nil || snap.RegistrationDraft == nil || snap.RegistrationDraft.Name != "A" || snap.RegistrationDraft.DeviceName != "旧设备" {
+		t.Fatal("registration was lost or activated", err)
+	}
+	if bytes.Contains(raw, []byte(seed)) || bytes.Contains(raw, []byte("opaque-v1-credential")) {
+		t.Fatal("credential sent to renderer")
+	}
+	if _, err = service.Dispatch(t.Context(), "registerTrafficIdentity", []byte(`[{"name":"other","passphrase":"fixture"}]`)); err == nil || !strings.Contains(err.Error(), "原姓名") {
+		t.Fatal("wrong user could claim pending bytes")
+	}
+	if callSnapshot(t, service, "setCloudEnabled", "[false]").RegistrationDraft != nil {
+		t.Fatal("registration retained on opt-out")
 	}
 }
 
@@ -174,10 +194,7 @@ func TestMigrationIsAtomicAndRejectsFutureSchema(t *testing.T) {
 
 func TestReportDiskFailureKeepsSameBatchUntilAcknowledged(t *testing.T) {
 	dir := t.TempDir()
-	store := NewTrafficStore(dir, nil)
-	if err := store.loadAccount(); err != nil {
-		t.Fatal(err)
-	}
+	store := testAccount(t, dir)
 	now := time.Now()
 	id := TrafficIdentity{UserID: "account", DeviceID: "device", Name: "A"}
 	if _, err := store.ActivateIdentity(id, ActivationTotals{}, now); err != nil {
@@ -216,10 +233,7 @@ func TestReportDiskFailureKeepsSameBatchUntilAcknowledged(t *testing.T) {
 	if store.cached.PendingReport == nil || store.cached.PendingUpload != 43 {
 		t.Fatal("failed acknowledgement consumed batch")
 	}
-	store = NewTrafficStore(dir, nil)
-	if err = store.loadAccount(); err != nil {
-		t.Fatal(err)
-	}
+	store = testAccount(t, dir)
 	recovered, _, _, err := store.GetOrCreatePendingReport(now)
 	if err != nil || recovered.ID != batch.ID {
 		t.Fatal("batch identifier changed")

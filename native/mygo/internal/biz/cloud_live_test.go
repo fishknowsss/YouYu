@@ -25,6 +25,21 @@ type privateNetwork struct {
 	rebound atomic.Int32
 }
 
+func (*privateNetwork) ReadSecretKey(string, bool) ([]byte, error) {
+	return make([]byte, 32), nil
+}
+func testPlatform() *privateNetwork {
+	return &privateNetwork{PlatformAdapter: NewDefaultPlatformAdapter("")}
+}
+func testAccount(t *testing.T, dir string) *TrafficStore {
+	t.Helper()
+	store, err := openTrafficAccount(dir, testPlatform())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
 func (p *privateNetwork) EnableSystemProxy(context.Context, string, int) error {
 	p.claims.Add(1)
 	return nil
