@@ -40,6 +40,7 @@ type ActiveRemoteConfigSnapshot struct {
 }
 
 type RemoteConfigClient struct {
+	transport  *http.Transport
 	mu         sync.Mutex
 	filePath   string
 	endpoint   string
@@ -50,8 +51,9 @@ type RemoteConfigClient struct {
 	updates    uint64 // mutations are serialized by Service.opMu
 }
 
-func NewRemoteConfigClient(baseDir, endpoint, appVersion string, store *TrafficStore) *RemoteConfigClient {
+func NewRemoteConfigClient(baseDir, endpoint, appVersion string, store *TrafficStore, transport *http.Transport) *RemoteConfigClient {
 	return &RemoteConfigClient{
+		transport:  transport,
 		filePath:   filepath.Join(baseDir, remoteConfigFileName),
 		endpoint:   strings.TrimRight(strings.TrimSpace(endpoint), "/"),
 		appVersion: appVersion,
@@ -159,7 +161,7 @@ func (c *RemoteConfigClient) Sync(ctx context.Context, proxyURL string) (*remote
 	u.RawQuery = q.Encode()
 
 	headers := CreateDeviceAuthHeaders(http.MethodGet, u.String(), "", seed, "", time.Now())
-	status, data, err := requestJSONWithFallback(ctx, http.MethodGet, u.String(), "", headers, proxyURL, 1<<20)
+	status, data, err := requestJSONWithFallback(ctx, c.transport, http.MethodGet, u.String(), "", headers, proxyURL, 1<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +213,7 @@ func (c *RemoteConfigClient) UpdateUserConfig(ctx context.Context, subURL *strin
 	headers := CreateDeviceAuthHeaders(http.MethodPost, urlStr, string(rawBody), seed, reqID, time.Now())
 	headers["content-type"] = "application/json"
 
-	status, data, err := requestJSONWithFallback(ctx, http.MethodPost, urlStr, string(rawBody), headers, proxyURL, 1<<20)
+	status, data, err := requestJSONWithFallback(ctx, c.transport, http.MethodPost, urlStr, string(rawBody), headers, proxyURL, 1<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +222,7 @@ func (c *RemoteConfigClient) UpdateUserConfig(ctx context.Context, subURL *strin
 		rawBody, _ = json.Marshal(bodyMap)
 		headers = CreateDeviceAuthHeaders(http.MethodPost, urlStr, string(rawBody), seed, "", time.Now())
 		headers["content-type"] = "application/json"
-		status, data, err = requestJSONWithFallback(ctx, http.MethodPost, urlStr, string(rawBody), headers, proxyURL, 1<<20)
+		status, data, err = requestJSONWithFallback(ctx, c.transport, http.MethodPost, urlStr, string(rawBody), headers, proxyURL, 1<<20)
 		if err != nil {
 			return nil, err
 		}
@@ -255,7 +257,7 @@ func (c *RemoteConfigClient) AcknowledgeNotice(ctx context.Context, revision int
 	urlStr := c.endpoint + "/api/notices/acknowledge"
 	headers := CreateDeviceAuthHeaders(http.MethodPost, urlStr, string(rawBody), seed, "", time.Now())
 	headers["content-type"] = "application/json"
-	status, _, err := requestJSONWithFallback(ctx, http.MethodPost, urlStr, string(rawBody), headers, proxyURL, 1<<20)
+	status, _, err := requestJSONWithFallback(ctx, c.transport, http.MethodPost, urlStr, string(rawBody), headers, proxyURL, 1<<20)
 	if err != nil {
 		return false, err
 	}

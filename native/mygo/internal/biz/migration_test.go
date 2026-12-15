@@ -212,7 +212,7 @@ func TestReportDiskFailureKeepsSameBatchUntilAcknowledged(t *testing.T) {
 		fmt.Fprint(w, `{"ok":true,"traffic":{"totalUpload":43,"totalDownload":50,"date":"2026-12-13"}}`)
 	}))
 	defer server.Close()
-	reporter := &TrafficReporter{store: store, endpoint: server.URL}
+	reporter := &TrafficReporter{transport: testCloudTransport(t), store: store, endpoint: server.URL}
 	path := store.filePath
 	store.filePath = dir // rename over directory always fails
 	if err := reporter.ReportPending(context.Background()); err == nil || sends.Load() != 0 {

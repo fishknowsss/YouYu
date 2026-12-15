@@ -83,10 +83,11 @@ func (s *Service) newCloudSession() (*cloudSession, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	transport := newCloudTransport()
 	session := &cloudSession{
-		account: store, ctx: ctx, cancel: cancel,
-		remote:   NewRemoteConfigClient(dir, endpoint, s.opts.AppVersion, store),
-		reporter: &TrafficReporter{store: store, endpoint: strings.TrimRight(endpoint, "/"), appVersion: s.opts.AppVersion, getProxyURL: s.proxyURL, deviceKey: s.opts.DeviceKey},
+		account: store, ctx: ctx, cancel: func() { cancel(); transport.CloseIdleConnections() },
+		remote:   NewRemoteConfigClient(dir, endpoint, s.opts.AppVersion, store, transport),
+		reporter: &TrafficReporter{transport: transport, store: store, endpoint: strings.TrimRight(endpoint, "/"), appVersion: s.opts.AppVersion, getProxyURL: s.proxyURL, deviceKey: s.opts.DeviceKey},
 	}
 	return session, nil
 }
@@ -309,6 +310,9 @@ func (s *Service) registerLocked(ctx context.Context, c *cloudSession, in Traffi
 	}()
 	if previous.Binding != "" {
 		if err := c.reporter.ReportPending(ctx); err != nil {
+			if errors.Is(err, errLegacyChanged) || errors.Is(err, errLegacyReserve) {
+				return err
+			}
 			return errors.New("当前用户用量尚未同步")
 		}
 		if c.account.hasPendingUsage() {

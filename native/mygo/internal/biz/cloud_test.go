@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -96,8 +97,9 @@ func TestLocalFirstWithoutCloudRequests(t *testing.T) {
 }
 
 func TestCloudConsentRoundTripAndLocalLedger(t *testing.T) {
-	var calls, reports atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var calls, reports, connections atomic.Int32
+	closed := make(chan struct{}, 8)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		switch r.URL.Path {
 		case "/api/activate":
@@ -116,7 +118,27 @@ func TestCloudConsentRoundTripAndLocalLedger(t *testing.T) {
 			w.WriteHeader(400)
 		}
 	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			connections.Add(1)
+		case http.StateClosed:
+			closed <- struct{}{}
+		}
+	}
+	server.StartTLS()
 	defer server.Close()
+	trustFixture := func(s *Service) {
+		s.cloud.Load().reporter.transport.TLSClientConfig.RootCAs = server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+	}
+	expectReleased := func() {
+		t.Helper()
+		select {
+		case <-closed:
+		case <-time.After(2 * time.Second):
+			t.Fatal("cloud connection still open")
+		}
+	}
 	dir := t.TempDir()
 	svc := cloudTestService(t, dir, server.URL)
 	callSnapshot(t, svc, "saveSettings", `[{"subscriptionUrl":"https://local.invalid/mine","ruleProfile":"ruleset"}]`)
@@ -128,6 +150,7 @@ func TestCloudConsentRoundTripAndLocalLedger(t *testing.T) {
 	if !snap.CloudEnabled || snap.TrafficIdentity != nil || calls.Load() != 0 {
 		t.Fatal("activation must require an explicit registration")
 	}
+	trustFixture(svc)
 	svc.recordTraffic(1, 2, "unregistered", 0, time.Now())
 	snap = callSnapshot(t, svc, "registerTrafficIdentity", `[{"name":"验收","passphrase":"test-only"}]`)
 	if snap.TrafficIdentity == nil || !snap.RemoteConfigReady || snap.SubscriptionURL != "https://cloud.invalid/managed" || snap.RuleProfile != "subscription" || snap.UserNotice == nil {
@@ -140,6 +163,7 @@ func TestCloudConsentRoundTripAndLocalLedger(t *testing.T) {
 	if err := svc.Close(); err != nil {
 		t.Fatal(err)
 	}
+	expectReleased()
 	svc = cloudTestService(t, dir, server.URL)
 	if !callSnapshot(t, svc, "getSnapshot", "[]").CloudEnabled {
 		t.Fatal("explicit choice not retained")
@@ -164,7 +188,14 @@ func TestCloudConsentRoundTripAndLocalLedger(t *testing.T) {
 	if snap.TrafficIdentity == nil || snap.Traffic.PendingUpload != 7 || snap.Traffic.PendingDownload != 9 {
 		t.Fatal("account ledger not preserved")
 	}
+	trustFixture(svc)
 	callSnapshot(t, svc, "syncRemoteConfig", "[]")
+	callSnapshot(t, svc, "setCloudEnabled", "[false]")
+	expectReleased()
+	t.Logf("%d HTTPS requests over %d loopback connections", calls.Load(), connections.Load())
+	if connections.Load() != 2 {
+		t.Fatal("session did not share its TLS connection")
+	}
 	if reports.Load() != 1 {
 		t.Fatal("pending data not synced exactly once")
 	}
@@ -362,4 +393,11 @@ func TestOptOutNeverResumesCloudOnDiskFailure(t *testing.T) {
 	if stats.PendingUpload != 47 || stats.PendingDownload != 31 {
 		t.Fatal("pending local-only or lost usage", stats)
 	}
+}
+
+func testCloudTransport(t *testing.T) *http.Transport {
+	t.Helper()
+	transport := newCloudTransport()
+	t.Cleanup(transport.CloseIdleConnections)
+	return transport
 }

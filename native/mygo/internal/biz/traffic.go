@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -139,6 +138,7 @@ type trafficFile struct {
 	ServerSyncedAt           string                      `json:"serverSyncedAt,omitempty"`
 	PendingUpload            int64                       `json:"pendingUpload"`
 	PendingDownload          int64                       `json:"pendingDownload"`
+	LegacyBatch              *legacyUsageBatch           `json:"legacyBatch,omitempty"`
 	PendingReport            *pendingTrafficReport       `json:"pendingReport,omitempty"`
 	AppliedJournalIDs        []string                    `json:"appliedJournalIds"`
 	Daily                    map[string]trafficDay       `json:"daily"`
@@ -468,20 +468,22 @@ func (s *TrafficStore) GetOrCreatePendingReport(now time.Time) (*pendingTrafficR
 		if f.PendingUpload == 0 && f.PendingDownload == 0 {
 			return nil, nil, "", nil
 		}
-		dayKey := BeijingDateKey(now)
-		day := f.Daily[dayKey]
-		lu, ld := day.Upload, day.Download
-		f.PendingReport = &pendingTrafficReport{
-			ID:               newUUID(),
-			Upload:           f.PendingUpload,
-			Download:         f.PendingDownload,
-			ReportedAt:       formatISOMillis(now),
-			LocalDate:        dayKey,
-			LocalDayUpload:   &lu,
-			LocalDayDownload: &ld,
+		if f.LegacyBatch != nil {
+			report, err := s.shareLegacyBatch(f, now)
+			if err != nil {
+				return nil, nil, "", err
+			}
+			f.PendingReport = report
+			f.LegacyBatch = nil
+		}
+		if f.PendingReport == nil && (f.PendingUpload > 0 || f.PendingDownload > 0) {
+			f.PendingReport = newPendingReport(f, now)
 		}
 		if err := s.writeLocked(f); err != nil {
 			return nil, nil, "", err
+		}
+		if f.PendingReport == nil {
+			return nil, nil, "", nil
 		}
 	} else {
 		normalized := normalizeISOMillis(f.PendingReport.ReportedAt, now)
@@ -652,98 +654,8 @@ func summarizeNodeUsage(m map[string]trafficNodeUsage) TrafficNodeUsageStats {
 	return TrafficNodeUsageStats{MostUsed: most, LongestUsed: longest}
 }
 
-func isTransientConnectionReset(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return true
-	}
-	lower := strings.ToLower(err.Error())
-	return strings.Contains(lower, "eof") ||
-		strings.Contains(lower, "connection reset") ||
-		strings.Contains(lower, "broken pipe")
-}
-
-func formatBackgroundNetworkError(task string, err error) string {
-	if err == nil {
-		return ""
-	}
-	lower := strings.ToLower(err.Error())
-	switch {
-	case strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded"):
-		return task + "超时（网络波动，将在下次自动重试）"
-	case isTransientConnectionReset(err):
-		return task + "连接中断（网络波动，将在下次自动重试）"
-	case strings.Contains(lower, "no such host") || strings.Contains(lower, "dns"):
-		return task + "域名解析失败（将在网络恢复后重试）"
-	default:
-		return task + "：" + RedactDiagnosticText(err.Error())
-	}
-}
-
-// requestWithFallback tries direct HTTPS first (with one clean retry on transient EOF/reset),
-// falling back to YouYu's local proxy when running or the host environment proxy when stopped.
-func requestJSONWithFallback(ctx context.Context, method, rawURL string, bodyText string, headers map[string]string, proxyURL string, maxBytes int64) (int, []byte, error) {
-	doOnce := func(client *http.Client) (int, []byte, error) {
-		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		var r io.Reader
-		if bodyText != "" {
-			r = strings.NewReader(bodyText)
-		}
-		req, err := http.NewRequestWithContext(ctx, method, rawURL, r)
-		if err != nil {
-			return 0, nil, err
-		}
-		for k, v := range headers {
-			req.Header.Set(k, v)
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return 0, nil, err
-		}
-		defer resp.Body.Close()
-		data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
-		if err != nil {
-			return resp.StatusCode, nil, err
-		}
-		if int64(len(data)) > maxBytes {
-			return resp.StatusCode, nil, errors.New("response body too large")
-		}
-		return resp.StatusCode, data, nil
-	}
-
-	status, data, err := doOnce(newDirectHTTPClient(15 * time.Second))
-	if err != nil && isTransientConnectionReset(err) && ctx.Err() == nil {
-		select {
-		case <-ctx.Done():
-		case <-time.After(250 * time.Millisecond):
-			status, data, err = doOnce(newDirectHTTPClient(15 * time.Second))
-		}
-	}
-	if err == nil && status < 500 {
-		return status, data, nil
-	}
-	if ctx.Err() != nil || isLoopbackURL(rawURL) {
-		return status, data, err
-	}
-	if proxyURL != "" {
-		if pClient, pErr := newProxiedHTTPClient(proxyURL, 15*time.Second); pErr == nil {
-			pStatus, pData, pDoErr := doOnce(pClient)
-			if pDoErr == nil {
-				return pStatus, pData, nil
-			}
-		}
-	} else if hasEnvProxy() {
-		eStatus, eData, eErr := doOnce(newSystemEnvHTTPClient(15 * time.Second))
-		if eErr == nil && eStatus < 500 {
-			return eStatus, eData, nil
-		}
-	}
-	return status, data, err
-}
-
 type TrafficReporter struct {
+	transport            *http.Transport
 	store                *TrafficStore
 	endpoint, appVersion string
 	getProxyURL          func() string
@@ -792,7 +704,7 @@ func (r *TrafficReporter) Register(ctx context.Context, in TrafficRegistrationIn
 		}
 	}
 	payload, _ := json.Marshal(activation)
-	status, data, err := requestJSONWithFallback(ctx, http.MethodPost, r.endpoint+"/api/activate", string(payload),
+	status, data, err := requestJSONWithFallback(ctx, r.transport, http.MethodPost, r.endpoint+"/api/activate", string(payload),
 		map[string]string{"content-type": "application/json"}, r.proxyURL(), 1<<20)
 	if err != nil {
 		return nil, err
@@ -824,12 +736,53 @@ func (r *TrafficReporter) Register(ctx context.Context, in TrafficRegistrationIn
 	}, *resp.Traffic, time.Now())
 }
 
+// Only drain batches present when the user clicked sync. A busy connection
+// cannot hold the operation lock indefinitely by adding more samples.
+func (s *TrafficStore) pendingReportCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := s.cached
+	if f == nil || f.Identity == nil || f.Identity.VerificationStatus == "pending" {
+		return 0
+	}
+	up, down, count := f.PendingUpload, f.PendingDownload, 0
+	if p := f.PendingReport; p != nil {
+		count++
+		up -= p.Upload
+		down -= p.Download
+	}
+	if p := f.LegacyBatch; p != nil {
+		count++
+		up -= p.Upload
+		down -= p.Download
+	}
+	if up > 0 || down > 0 {
+		count++
+	}
+	return count
+}
+
 func (r *TrafficReporter) ReportPending(ctx context.Context) error {
 	if r.endpoint == "" {
 		return nil
 	}
+	for range r.store.pendingReportCount() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := r.reportBatch(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *TrafficReporter) reportBatch(ctx context.Context) error {
 	rep, id, seed, err := r.store.GetOrCreatePendingReport(time.Now())
 	if err != nil {
+		if errors.Is(err, errLegacyChanged) || errors.Is(err, errLegacyReserve) {
+			return err
+		}
 		return errors.New("无法保存待报批次，未上报流量")
 	}
 	if rep == nil || id == nil || seed == "" {
@@ -848,7 +801,7 @@ func (r *TrafficReporter) ReportPending(ctx context.Context) error {
 	headers := CreateDeviceAuthHeaders(http.MethodPost, urlStr, string(bodyBytes), seed, "", time.Now())
 	headers["content-type"] = "application/json"
 
-	status, data, err := requestJSONWithFallback(ctx, http.MethodPost, urlStr, string(bodyBytes), headers, r.proxyURL(), 1<<20)
+	status, data, err := requestJSONWithFallback(ctx, r.transport, http.MethodPost, urlStr, string(bodyBytes), headers, r.proxyURL(), 1<<20)
 	if err != nil {
 		r.store.MarkReportFailed(rep.ID, err.Error())
 		return err
