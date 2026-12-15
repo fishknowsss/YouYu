@@ -202,6 +202,8 @@ type MihomoProcess struct {
 	httpClient      *http.Client
 
 	cacheMu        sync.Mutex
+	generation     uint64
+	catalog        *nodeCatalog
 	delayCache     map[string]int
 	probeSuccess   map[string]int
 	testStateCache map[string]string
@@ -375,6 +377,9 @@ func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteC
 			m.loadedSubURL = ""
 		}
 		m.mu.Unlock()
+		if same {
+			m.resetNodes()
+		}
 		m.httpClient.CloseIdleConnections()
 		close(done)
 		if same && !expected && m.onUnexpectedExit != nil {
@@ -547,6 +552,7 @@ var controllerBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 type mihomoProxyItem struct {
 	Type    string   `json:"type"`
 	Now     string   `json:"now"`
+	Fixed   string   `json:"fixed"`
 	All     []string `json:"all"`
 	History []struct {
 		Delay int `json:"delay"`
@@ -761,83 +767,6 @@ func latestDelayFromItem(item mihomoProxyItem) *int {
 	return nil
 }
 
-func (m *MihomoProcess) ListNodes(ctx context.Context) ([]ProxyNode, error) {
-	proxies, err := m.readProxies(ctx)
-	if err != nil {
-		return nil, err
-	}
-	nodes, _, _ := m.nodesFromProxies(ctx, proxies)
-	return nodes, nil
-}
-
-func (m *MihomoProcess) nodesFromProxies(ctx context.Context, proxies map[string]mihomoProxyItem) ([]ProxyNode, mihomoProxyItem, string) {
-	m.mu.Lock()
-	hasProviders := m.hasProviders
-	m.mu.Unlock()
-	var provNodes []providerNodeEntry
-	if hasProviders {
-		provNodes = m.readProviderNodes(ctx)
-	}
-	provMap := make(map[string]mihomoProxyItem, len(provNodes))
-	providerNames := make([]string, 0, len(provNodes))
-	for _, pn := range provNodes {
-		provMap[pn.name] = pn.item
-		providerNames = append(providerNames, pn.name)
-	}
-
-	selector, sel, _ := findSelector(proxies)
-	current := sel
-	if selector != SelectorName {
-		for _, name := range effectiveCurrentGroups {
-			if g := proxies[name]; len(g.All) > 0 {
-				current = g
-				break
-			}
-		}
-	}
-	currentNode := resolveCurrentNode(proxies, current)
-	// Visit shared subgroups and check each name once, preserving selector
-	// order, alphabetical order of other groups, then provider order.
-	var keys []string
-	for name, item := range proxies {
-		if name != selector && len(item.All) != 0 {
-			keys = append(keys, name)
-		}
-	}
-	slices.Sort(keys)
-	others := make([][]string, 0, len(keys)+1)
-	for _, name := range keys {
-		others = append(others, proxies[name].All)
-	}
-	others = append(others, providerNames)
-	names := collectSelectableNodes(proxies, sel.All, others...)
-	out := make([]ProxyNode, 0, len(names))
-	m.cacheMu.Lock()
-	clear(m.providerCache)
-	for _, pn := range provNodes {
-		m.providerCache[pn.name] = pn.provider
-	}
-	for _, name := range names {
-		var d *int
-		if cached, ok := m.delayCache[name]; ok {
-			v := cached
-			d = &v
-		} else if item, ok := proxies[name]; ok {
-			d = latestDelayFromItem(item)
-		} else if item, ok := provMap[name]; ok {
-			d = latestDelayFromItem(item)
-		}
-		out = append(out, ProxyNode{
-			Name:      name,
-			Delay:     d,
-			Active:    name == currentNode,
-			TestState: m.testStateCache[name],
-		})
-	}
-	m.cacheMu.Unlock()
-	return out, sel, currentNode
-}
-
 func strategiesFromProxies(proxies map[string]mihomoProxyItem, sel mihomoProxyItem) []StrategyGroup {
 	selected := sel.Now
 	if selected == "" {
@@ -913,139 +842,6 @@ func (m *MihomoProcess) GetRuntimeStats(ctx context.Context, includeConnections 
 	return stats, nil
 }
 
-type selectionStep struct {
-	group    string
-	name     string
-	required bool
-}
-
-func resolveSelectionStepsForGroup(proxies map[string]mihomoProxyItem, group, target string) []selectionStep {
-	top := proxies[group].All
-	for _, n := range top {
-		if n == target {
-			return []selectionStep{{group: group, name: target, required: true}}
-		}
-	}
-	var findPath func(names []string, visited map[string]bool) []string
-	findPath = func(names []string, visited map[string]bool) []string {
-		for _, n := range names {
-			item, ok := proxies[n]
-			if !ok || len(item.All) == 0 || builtInProxyNames[n] || visited[n] {
-				continue
-			}
-			for _, child := range item.All {
-				if child == target {
-					return []string{n}
-				}
-			}
-			visited[n] = true
-			if sub := findPath(item.All, visited); sub != nil {
-				delete(visited, n)
-				return append([]string{n}, sub...)
-			}
-			delete(visited, n)
-		}
-		return nil
-	}
-	path := findPath(top, map[string]bool{group: true})
-	if len(path) == 0 {
-		return nil
-	}
-	steps := []selectionStep{{group: path[len(path)-1], name: target, required: true}}
-	for i := len(path) - 2; i >= 0; i-- {
-		steps = append(steps, selectionStep{group: path[i], name: path[i+1], required: true})
-	}
-	steps = append(steps, selectionStep{group: group, name: path[0], required: true})
-	return steps
-}
-
-func (m *MihomoProcess) SelectNode(ctx context.Context, name string) error {
-	if IsBlockedSelectableNodeName(name) {
-		return errors.New("mihomo node missing")
-	}
-	proxies, err := m.readGroups(ctx)
-	if err != nil {
-		return err
-	}
-	selName, _, ok := findSelector(proxies)
-	if !ok {
-		return errors.New("mihomo selector missing")
-	}
-	primary := resolveSelectionStepsForGroup(proxies, selName, name)
-	if len(primary) == 0 {
-		return errors.New("mihomo node missing")
-	}
-	stepMap := map[string]selectionStep{}
-	var order []string
-	for _, s := range primary {
-		stepMap[s.group] = s
-		order = append(order, s.group)
-	}
-	for grp, item := range proxies {
-		if len(item.All) == 0 || builtInProxyNames[grp] {
-			continue
-		}
-		for _, s := range resolveSelectionStepsForGroup(proxies, grp, name) {
-			if existing, exists := stepMap[s.group]; exists && existing.required {
-				continue
-			}
-			req := s.group == SelectorName || s.group == "Final" || s.group == "GLOBAL" || s.group == "MESL"
-			s.required = req
-			if _, exists := stepMap[s.group]; !exists {
-				order = append(order, s.group)
-			}
-			stepMap[s.group] = s
-		}
-	}
-	for _, grp := range order {
-		s := stepMap[grp]
-		err := m.ctrlRequest(ctx, http.MethodPut, "/proxies/"+url.PathEscape(s.group), map[string]string{"name": s.name}, nil)
-		if err != nil && s.required {
-			return err
-		}
-	}
-	deadline := time.Now().Add(6 * time.Second)
-	var last string
-	for time.Now().Before(deadline) {
-		last, err = m.GetCurrentNode(ctx)
-		if err == nil && last == name {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(150 * time.Millisecond):
-		}
-	}
-	return fmt.Errorf("mihomo node selection not applied: expected %s, got %s", name, last)
-}
-
-func (m *MihomoProcess) SelectStrategy(ctx context.Context, strategy string) error {
-	target, ok := StrategyTargets[strategy]
-	if !ok {
-		return errors.New("无效的节点策略")
-	}
-	proxies, err := m.readGroups(ctx)
-	if err != nil {
-		return err
-	}
-	selName, _, ok := findSelector(proxies)
-	if !ok {
-		return errors.New("mihomo selector missing")
-	}
-	steps := resolveSelectionStepsForGroup(proxies, selName, target)
-	if len(steps) == 0 {
-		// Subscription might not define named strategy group; direct select best-effort.
-		return nil
-	}
-	for _, s := range steps {
-		if err := m.ctrlRequest(ctx, http.MethodPut, "/proxies/"+url.PathEscape(s.group), map[string]string{"name": s.name}, nil); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (m *MihomoProcess) SetMode(ctx context.Context, mode string) error {
 	if mode != "rule" && mode != "global" && mode != "direct" {
 		return errors.New("无效的代理模式")
@@ -1092,6 +888,7 @@ func (m *MihomoProcess) TestNodeDelay(ctx context.Context, name string, timeoutM
 		timeoutMs = delayTestTimeoutMs
 	}
 	m.cacheMu.Lock()
+	generation := m.generation
 	m.testStateCache[name] = "testing"
 	provider := m.providerCache[name]
 	m.cacheMu.Unlock()
@@ -1121,15 +918,15 @@ func (m *MihomoProcess) TestNodeDelay(ctx context.Context, name string, timeoutM
 		}(targetURL)
 	}
 	wg.Wait()
-	if ctx.Err() != nil {
-		m.cacheMu.Lock()
-		delete(m.testStateCache, name)
-		m.cacheMu.Unlock()
-		return nil, ctx.Err()
-	}
-
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
+	if m.generation != generation {
+		return nil, context.Canceled
+	}
+	if ctx.Err() != nil {
+		delete(m.testStateCache, name)
+		return nil, ctx.Err()
+	}
 	m.probeSuccess[name] = len(delays)
 	if len(delays) == 0 {
 		delete(m.delayCache, name)

@@ -745,6 +745,10 @@ func (s *Service) checkNetworkHealth(ctx context.Context, afterWake bool) {
 }
 
 func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
+	return s.readSnapshot(ctx, nil)
+}
+
+func (s *Service) readSnapshot(ctx context.Context, groups map[string]mihomoProxyItem) (AppSnapshot, error) {
 	settings, err := s.settings.Read()
 	if err != nil {
 		return AppSnapshot{}, err
@@ -768,12 +772,9 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 	)
 	nodeListUnavailable := false
 	if running {
-		proxies, proxyErr := s.mihomo.readProxies(ctx)
-		if proxyErr == nil {
-			var selector mihomoProxyItem
-			nodes, selector, currentNode = s.mihomo.nodesFromProxies(ctx, proxies)
-			strategies = strategiesFromProxies(proxies, selector)
-		} else {
+		var proxyErr error
+		nodes, strategies, currentNode, proxyErr = s.mihomo.nodeView(ctx, groups)
+		if proxyErr != nil {
 			nodes = []ProxyNode{}
 			nodeListUnavailable = true
 			strategies = DefaultStrategies(settings.Strategy)
@@ -1069,24 +1070,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		if err = json.Unmarshal(args[0], &name); err != nil {
 			return nil, errors.New("节点名称无效")
 		}
-		s.opMu.Lock()
-		err = s.startLocked(ctx)
-		if err == nil {
-			err = s.mihomo.SelectNode(ctx, name)
-		}
-		if err == nil {
-			strat := "manual"
-			_, err = s.settings.Update(AppSettingsInput{
-				SelectedNode: NullableString{Set: true, Valid: true, Value: name},
-				Strategy:     &strat,
-			})
-			_ = s.mihomo.CloseConnections(ctx)
-			_ = s.mihomo.FlushDNSCache(ctx)
-		}
-		s.opMu.Unlock()
-		if err == nil {
-			result, err = s.ReadSnapshot(ctx)
-		}
+		result, err = s.selectNode(ctx, name)
 
 	case "selectBestAutoNode":
 		opCtx, done := s.withOperation(ctx, parseReq(0))
@@ -1262,6 +1246,30 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		return nil, mErr
 	}
 	return encoded, nil
+}
+
+func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if err := s.startLocked(ctx); err != nil {
+		return AppSnapshot{}, err
+	}
+	groups, changed, err := s.mihomo.selectNode(ctx, name, func() error {
+		strat := "manual"
+		_, err := s.settings.Update(AppSettingsInput{
+			SelectedNode: NullableString{Set: true, Valid: true, Value: name},
+			Strategy:     &strat,
+		})
+		return err
+	})
+	if err != nil {
+		return AppSnapshot{}, err
+	}
+	if changed {
+		_ = s.mihomo.CloseConnections(ctx)
+		_ = s.mihomo.FlushDNSCache(ctx)
+	}
+	return s.readSnapshot(ctx, groups)
 }
 
 func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent string) (AppSnapshot, error) {

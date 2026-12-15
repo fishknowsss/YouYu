@@ -221,6 +221,8 @@ func BenchmarkLiveController(b *testing.B) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, subscription.String()) }))
 	b.Cleanup(server.Close)
 	s, _ := realCore(b, server.URL)
+	meter := &countController{RoundTripper: s.mihomo.httpClient.Transport}
+	s.mihomo.httpClient.Transport = meter
 	st := defaultSettings()
 	st.LocalSubscriptionURL = server.URL + "/sub"
 	st.RuleProfile = "subscription"
@@ -248,4 +250,44 @@ func BenchmarkLiveController(b *testing.B) {
 			}
 		}
 	})
+
+	for _, run := range []string{"SwitchNode", "SameNode"} {
+		b.Run(run, func(b *testing.B) {
+			pos := 0
+			requests := [2][]byte{[]byte(`["local-042"]`), []byte(`["local-043"]`)}
+			if _, err := s.Dispatch(b.Context(), "selectNode", requests[0]); err != nil {
+				b.Fatal(err)
+			}
+			meter.calls.Store(0)
+			meter.writes.Store(0)
+			b.ReportAllocs()
+			for b.Loop() {
+				if run == "SwitchNode" {
+					pos ^= 1
+				}
+				if _, err := s.Dispatch(b.Context(), "selectNode", requests[pos]); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(meter.calls.Load())/float64(b.N), "requests/op")
+			b.ReportMetric(float64(meter.writes.Load())/float64(b.N), "mutations/op")
+		})
+	}
+}
+
+type countController struct {
+	http.RoundTripper
+	calls, writes atomic.Int64
+}
+
+func (c *countController) RoundTrip(r *http.Request) (*http.Response, error) {
+	c.calls.Add(1)
+	if r.Method != http.MethodGet {
+		c.writes.Add(1)
+	}
+	return c.RoundTripper.RoundTrip(r)
+}
+
+func (c *countController) CloseIdleConnections() {
+	c.RoundTripper.(*http.Transport).CloseIdleConnections()
 }

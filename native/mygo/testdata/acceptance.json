@@ -119,7 +119,7 @@
     {
       "id": "nodes",
       "title": "节点选择与健康",
-      "sources": ["internal/biz/connectivity.go"],
+      "sources": ["internal/biz/connectivity.go", "internal/biz/node_view.go", "internal/biz/node_selection.go"],
       "methods": [
         "selectNode",
         "selectBestAutoNode",
