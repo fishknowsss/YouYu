@@ -7,33 +7,12 @@ const root = new URL('../', import.meta.url);
 import { published } from './publication.mjs';
 const { macos: macVersion } = published;
 
-function macDemoPlugin() {
-  return {
-    name: 'youyu-site-mac-demo',
-    enforce: 'pre',
-    transform(code, id) {
-      const normalized = id.replaceAll('\\', '/');
-      if (normalized.endsWith('/src/renderer/desktop/dark.css')) {
-        // Scope macOS dark tokens to explicit [data-theme="dark"] so the website toggle works live.
-        const body = code.replace(/^[\s\S]*?@media\s*\(prefers-color-scheme:\s*dark\)\s*\{/, '').replace(/\}\s*$/, '');
-        return body
-          .replace(
-            /(?:html)?:is\(\.youyu-desktop,\s*\.youyu-desktop-notice\)/g,
-            'html[data-theme="dark"]:is(.youyu-desktop, .youyu-desktop-notice)'
-          )
-          .replace(/(?<![a-zA-Z0-9_-])\.youyu-desktop\b/g, 'html[data-theme="dark"].youyu-desktop');
-      }
-      return null;
-    }
-  };
-}
-
 await build({
   configFile: false,
   root: fileURLToPath(new URL('site/', root)),
   base: './',
   publicDir: false,
-  plugins: [macDemoPlugin(), react()],
+  plugins: [react()],
   define: {
     __YOUYU_APP_VERSION__: JSON.stringify(macVersion)
   },

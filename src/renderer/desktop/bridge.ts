@@ -1,4 +1,6 @@
-import type { ComponentType } from 'react';
+import { createElement, type ComponentType } from 'react';
+import { followSystemTheme } from './appearance';
+import { setPetSuppressed } from '../pet/motion';
 import type {
   AppSnapshotPatch,
   AppUpdateSnapshot,
@@ -9,7 +11,12 @@ import type {
   RendererWindowApi
 } from '../../shared/ipc';
 
-type Reply = { role: 'main' | 'pet' | 'notice'; state: DesktopPetState; snapshot: DesktopNoticeSnapshot };
+type Reply = {
+  suppressed?: boolean;
+  role: 'main' | 'pet' | 'notice';
+  state: DesktopPetState;
+  snapshot: DesktopNoticeSnapshot;
+};
 type NativeRuntime = {
   call<T = Reply>(method: string, ...args: unknown[]): Promise<T>;
   platform: string;
@@ -20,7 +27,7 @@ export async function installNativeBridge(): Promise<ComponentType> {
   const native = (window as unknown as { mygo: NativeRuntime }).mygo;
   if (!native) throw new Error('无法连接本机服务');
   const invoke = (op: string, input = {}) => native.call('Desktop.Invoke', op, input);
-  const { role, state: initialState } = await invoke('role');
+  const { role, state: initialState, suppressed } = await invoke('role');
   document.documentElement.dataset.platform = native.platform === 'win32' ? 'windows' : native.platform;
   if (role !== 'main') {
     const name = role === 'pet' ? 'pet-window' : 'desktop-notice-window';
@@ -28,40 +35,7 @@ export async function installNativeBridge(): Promise<ComponentType> {
     document.body.classList.add(name);
   }
   const disposers: Array<() => void> = [];
-  const petListeners = new Set<(state: DesktopPetState) => void>();
-  let state = initialState;
-  if (role !== 'notice') {
-    disposers.push(
-      native.on<DesktopPetState>('youyu:pet', (next) => {
-        state = next;
-        petListeners.forEach((listener) => listener(next));
-      })
-    );
-  }
-  const pet: DesktopPetApi = {
-    onPetStateUpdated(listener) {
-      petListeners.add(listener);
-      listener(state);
-      return () => {
-        petListeners.delete(listener);
-      };
-    },
-    async wavePet() {
-      await invoke('wave');
-    },
-    async startPetDrag() {
-      await invoke('startDrag');
-    },
-    async stopPetDrag(moved = false) {
-      return (await invoke('stopDrag', { value: moved })).state;
-    },
-    async setPetMousePassthrough(value) {
-      await invoke('passthrough', { value });
-    },
-    async showMainWindow() {
-      await invoke('showMain');
-    }
-  };
+  if (role !== 'pet') disposers.push(followSystemTheme());
 
   let Window: ComponentType;
   let api: RendererWindowApi;
@@ -80,7 +54,42 @@ export async function installNativeBridge(): Promise<ComponentType> {
     };
     api = notice;
   } else if (role === 'pet') {
-    Window = (await import('../PetApp')).PetApp;
+    const petListeners = new Set<(state: DesktopPetState) => void>();
+    let state = initialState;
+    setPetSuppressed(!!suppressed);
+    disposers.push(
+      native.on<boolean>('youyu:pet-suppressed', setPetSuppressed),
+      native.on<DesktopPetState>('youyu:pet', (next) => {
+        state = next;
+        petListeners.forEach((listener) => listener(next));
+      })
+    );
+    const pet: DesktopPetApi = {
+      onPetStateUpdated(listener) {
+        petListeners.add(listener);
+        listener(state);
+        return () => {
+          petListeners.delete(listener);
+        };
+      },
+      async wavePet() {
+        await invoke('wave');
+      },
+      async startPetDrag() {
+        await invoke('startDrag');
+      },
+      async stopPetDrag(moved = false) {
+        return (await invoke('stopDrag', { value: moved })).state;
+      },
+      async setPetMousePassthrough(value) {
+        await invoke('passthrough', { value });
+      },
+      async showMainWindow() {
+        await invoke('showMain');
+      }
+    };
+    const { PetApp } = await import('../PetApp');
+    Window = () => createElement(PetApp, { api: pet });
     api = pet;
     // MyGo has no Electron-style forward:true. Native cursor polling must know
     // the current hit target even while this transparent window ignores input.
@@ -145,7 +154,7 @@ export async function installNativeBridge(): Promise<ComponentType> {
         void business.getSnapshot().catch(() => undefined);
       })
     );
-    api = Object.assign(business, pet, {
+    api = Object.assign(business, {
       onSnapshotPatch: (listener: (patch: AppSnapshotPatch) => void) => {
         const clearUpdate = native.on<AppUpdateSnapshot>('youyu:update', (update) => listener({ update }));
         const clearUsage = native.on<AppSnapshotPatch>('youyu:usage', (patch) => {

@@ -351,12 +351,6 @@ export type YouYuApi = {
   getSnapshot: () => Promise<AppSnapshot>;
   onSnapshotUpdated: (listener: (snapshot: AppSnapshot) => void) => () => void;
   onSnapshotPatch?: (listener: (patch: AppSnapshotPatch) => void) => () => void;
-  onPetStateUpdated: (listener: (state: DesktopPetState) => void) => () => void;
-  wavePet: () => Promise<void>;
-  startPetDrag: () => Promise<void>;
-  stopPetDrag: (moved?: boolean) => Promise<DesktopPetState | undefined>;
-  setPetMousePassthrough: (passthrough: boolean) => Promise<void>;
-  showMainWindow: () => Promise<void>;
   start: (request?: OperationRequest) => Promise<AppSnapshot>;
   stop: (request?: OperationRequest) => Promise<AppSnapshot>;
   repair: (request?: OperationRequest) => Promise<AppSnapshot>;
@@ -395,14 +389,18 @@ export type DesktopNoticeApi = {
   acknowledgeUserNotice: (revision: number) => Promise<DesktopNoticeSnapshot>;
 };
 
-export type DesktopPetApi = Pick<
-  YouYuApi,
-  'onPetStateUpdated' | 'wavePet' | 'startPetDrag' | 'stopPetDrag' | 'setPetMousePassthrough' | 'showMainWindow'
->;
+export type DesktopPetApi = {
+  onPetStateUpdated: (listener: (state: DesktopPetState) => void) => () => void;
+  wavePet: () => Promise<void>;
+  startPetDrag: () => Promise<void>;
+  stopPetDrag: (moved?: boolean) => Promise<DesktopPetState | undefined>;
+  setPetMousePassthrough: (passthrough: boolean) => Promise<void>;
+  showMainWindow: () => Promise<void>;
+};
 
 export type RendererWindowApi = YouYuApi | DesktopNoticeApi | DesktopPetApi;
 
-export type BusinessApi = Omit<YouYuApi, keyof DesktopPetApi | 'onSnapshotUpdated' | 'onSnapshotPatch'>;
+export type BusinessApi = Omit<YouYuApi, 'onSnapshotUpdated' | 'onSnapshotPatch'>;
 
 // Every operation here is validated in the Go service before dispatch.
 // Events and auxiliary window actions use separate native capabilities.

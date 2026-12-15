@@ -4,6 +4,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
+import { testPetApi } from './helpers/petApi';
 import { PetApp } from '../../src/renderer/PetApp';
 import { NodeSelect } from '../../src/renderer/pages/NodeSelect';
 import { PetPreviewPage } from '../../src/renderer/pages/PetPreviewPage';
@@ -135,30 +136,19 @@ describe('testing interactions', () => {
   });
 
   it('keeps the desktop pet focusable and activates its primary action from the keyboard', async () => {
-    const wavePet = vi.fn(async () => undefined);
-    Object.defineProperty(window, 'youyu', {
-      configurable: true,
-      value: {
-        onPetStateUpdated: vi.fn(() => vi.fn()),
-        setPetMousePassthrough: vi.fn(async () => undefined),
-        wavePet,
-        startPetDrag: vi.fn(async () => undefined),
-        stopPetDrag: vi.fn(async () => undefined),
-        showMainWindow: vi.fn(async () => undefined)
-      } as unknown as NonNullable<Window['youyu']>
-    });
+    const api = testPetApi();
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
 
-    await act(async () => root?.render(<PetApp />));
+    await act(async () => root?.render(<PetApp api={api} />));
 
     const pet = container.querySelector<HTMLButtonElement>('.pet-hit-target')!;
     pet.focus();
     expect(document.activeElement).toBe(pet);
     expect(pet.getAttribute('aria-keyshortcuts')).toBe('Enter Space');
     await act(async () => pet.click());
-    expect(wavePet).toHaveBeenCalledOnce();
+    expect(api.wavePet).toHaveBeenCalledOnce();
   });
 
   it('stops an all-site test, cancels in-flight probes, and does not start more work', async () => {

@@ -3,6 +3,7 @@ import type { DesktopPetState } from '../../shared/ipc';
 import { PetSprite } from '../components/PetSprite';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { petStates } from '../pet/atlas';
+import { usePetMotion } from '../pet/motion';
 
 const stateLabels: Record<DesktopPetState, string> = {
   idle: '待机',
@@ -62,6 +63,7 @@ const edgeLeftStates = new Set<DesktopPetState>(['edgeLeft', 'edgeLeftBlink', 'e
 const edgeRightStates = new Set<DesktopPetState>(['edgeRight', 'edgeRightBlink', 'edgeRightSleep']);
 
 export function PetPreviewPage() {
+  const motion = usePetMotion();
   const [selectedState, setSelectedState] = useState<DesktopPetState>(petStates[0] ?? 'idle');
 
   return (
@@ -89,7 +91,7 @@ export function PetPreviewPage() {
                 onClick={() => setSelectedState(state)}
               >
                 <span className="pet-preview-stage mac-pet-stage">
-                  <PetSprite state={state} scale={0.33} animated={active} />
+                  <PetSprite state={state} scale={0.33} animated={active && motion} />
                 </span>
                 <span className="mac-pet-meta">
                   <strong className="mac-pet-name">{stateLabels[state]}</strong>

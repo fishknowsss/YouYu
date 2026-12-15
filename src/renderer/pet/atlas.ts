@@ -68,7 +68,12 @@ const stateConfig: Record<DesktopPetState, StateConfig> = {
   rewardObserve: { atlas: 'extra', rowKey: 'rewardObserve', frameIndexes: [2, 3, 4, 3], fps: 5, loop: true }
 };
 
+const animations = new Map<DesktopPetState, PetAnimation>();
+
 export function getPetAnimation(state: DesktopPetState): PetAnimation {
+  const existing = animations.get(state);
+  if (existing) return existing;
+
   const config = stateConfig[state];
   const rows = manifest.atlases[config.atlas].rows as Record<string, ManifestRow>;
   const atlasRows = Math.max(...Object.values(rows).map((candidate) => candidate.row)) + 1;
@@ -83,7 +88,7 @@ export function getPetAnimation(state: DesktopPetState): PetAnimation {
     throw new Error(`Missing safe pet animation frames: ${config.atlas}.${config.rowKey}`);
   }
 
-  return {
+  const animation = {
     state,
     atlas: config.atlas,
     imageUrl: atlasUrls[config.atlas],
@@ -97,6 +102,8 @@ export function getPetAnimation(state: DesktopPetState): PetAnimation {
     atlasColumns,
     atlasRows
   };
+  animations.set(state, animation);
+  return animation;
 }
 
 export function getPetAnimationDurationMs(state: DesktopPetState): number {

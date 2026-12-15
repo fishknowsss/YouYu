@@ -2,7 +2,6 @@ import type {
   AppSnapshot,
   ConnectivityResult,
   ConnectivityServiceKey,
-  DesktopPetState,
   MihomoMode,
   ProxyNode,
   StrategyKey,
@@ -176,9 +175,6 @@ const demoBandwidthByNode: Record<string, number> = {
 export function createDevYouYuApi(
   options: { preset?: 'readme'; updateStatus?: 'installing' | 'rerouting'; noticeTone?: 'info' | 'warning' } = {}
 ): YouYuApi {
-  let petState: DesktopPetState = 'idle';
-  const petListeners = new Set<(state: DesktopPetState) => void>();
-  const petSequenceTimers = new Set<number>();
   let snapshot: AppSnapshot = {
     status: 'stopped',
     currentNode: '自动选择',
@@ -274,37 +270,6 @@ export function createDevYouYuApi(
     return structuredClone(snapshot);
   }
 
-  function publishPet(next: DesktopPetState) {
-    petState = next;
-    petListeners.forEach((listener) => listener(petState));
-  }
-
-  function clearPetSequenceTimers() {
-    petSequenceTimers.forEach((timer) => window.clearTimeout(timer));
-    petSequenceTimers.clear();
-  }
-
-  function getRuntimePetState(): DesktopPetState {
-    return snapshot.status === 'running' ? 'happy' : 'idle';
-  }
-
-  function publishPetLater(next: DesktopPetState | (() => DesktopPetState), delayMs: number) {
-    const timer = window.setTimeout(() => {
-      petSequenceTimers.delete(timer);
-      publishPet(typeof next === 'function' ? next() : next);
-    }, delayMs);
-    petSequenceTimers.add(timer);
-  }
-
-  function playDevDropSequence() {
-    clearPetSequenceTimers();
-    publishPet('fallRecover');
-    publishPetLater('bottomDizzy', 820);
-    publishPetLater('bottomAngry', 1450);
-    publishPetLater('idle', 2400);
-    publishPetLater(getRuntimePetState, 6600);
-  }
-
   function requireSubscription() {
     if (!snapshot.subscriptionUrl.trim()) {
       throw new Error('missing subscription url');
@@ -318,43 +283,8 @@ export function createDevYouYuApi(
     onSnapshotUpdated() {
       return () => undefined;
     },
-    onPetStateUpdated(listener) {
-      petListeners.add(listener);
-      listener(petState);
-      return () => {
-        petListeners.delete(listener);
-      };
-    },
-    async wavePet() {
-      clearPetSequenceTimers();
-      publishPet('wave');
-      return undefined;
-    },
-    async startPetDrag() {
-      clearPetSequenceTimers();
-      publishPet('drag');
-      return undefined;
-    },
-    async stopPetDrag(moved = false) {
-      if (moved) {
-        playDevDropSequence();
-        return 'fallRecover';
-      }
-      clearPetSequenceTimers();
-      const next = getRuntimePetState();
-      publishPet(next);
-      return next;
-    },
-    async setPetMousePassthrough() {
-      return undefined;
-    },
-    async showMainWindow() {
-      return undefined;
-    },
     async start() {
       requireSubscription();
-      clearPetSequenceTimers();
-      publishPet('happy');
       return publish({
         status: 'running',
         nodes: withNodes(),
@@ -367,8 +297,6 @@ export function createDevYouYuApi(
       });
     },
     async stop() {
-      clearPetSequenceTimers();
-      publishPet('idle');
       return publish({
         status: 'stopped',
         nodes: [],
@@ -381,8 +309,6 @@ export function createDevYouYuApi(
       });
     },
     async repair() {
-      clearPetSequenceTimers();
-      publishPet('focusWait');
       return publish({
         status: 'stopped',
         nodes: [],
@@ -478,8 +404,6 @@ export function createDevYouYuApi(
     },
     async updateSubscription() {
       requireSubscription();
-      clearPetSequenceTimers();
-      publishPet('happy');
       return publish({
         status: 'running',
         nodes: withNodes(),
