@@ -92,8 +92,8 @@ func TestCodexRecheckAndControllerDNS(t *testing.T) {
 		mu.Lock()
 		seen = append(seen, r.Method+" "+r.URL.Path)
 		mu.Unlock()
-		if r.URL.Path == "/connections" {
-			_ = json.NewEncoder(w).Encode(map[string]any{"connections": []RuntimeConnectionStats{c}})
+		if r.URL.RequestURI() == "/connections/summary?sample=1" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"waiting": []RuntimeConnectionStats{c}})
 			return
 		}
 		if r.URL.Path == "/cache/dns/flush" {
@@ -119,7 +119,7 @@ func TestCodexRecheckAndControllerDNS(t *testing.T) {
 	tracker.Stop()
 	mu.Lock()
 	defer mu.Unlock()
-	if !slices.Equal(seen, []string{"GET /connections", "DELETE /connections/session", "POST /cache/dns/flush"}) {
+	if !slices.Equal(seen, []string{"GET /connections/summary", "DELETE /connections/session", "POST /cache/dns/flush"}) {
 		t.Fatal(seen)
 	}
 	if tracker.recheck != nil || tracker.recovery.tracked != nil {

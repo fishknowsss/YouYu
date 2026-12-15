@@ -148,3 +148,9 @@
 - 首次真实握手阻塞测试复现客户端取消后 TLS 仍未断开。在内核中由任务持有和回收连接后，TestLiveBandwidthIsolation 用本机 HTTP CONNECT 接收目标，服务端确认取消后断开，下载失败和握手期间均未切换主线路。上游 Go 模块内的 TestYouYuBandwidth 在本地 TLS 完成 10 MB、上限、统计、307 和 503 检查。无公网测速。CDN 预检后本机 npm run build:core 得到 31901696 B，较未加测速增加 12288 B，含修正握手取消的改动。对应源码 c83641fcf2463da77a0c0258306b96799c02bdcd66dda4d8f7976953bc88c98f。
 - 节点页按订阅版本保留结果，点击仅通知对应行，筛选和切页仍保留，新订阅不接受旧回复。改用字段比较与稳定排序，避免反复构造索引对象和序列化全表。Windows Node 本地微测 256 行等值副本 5000 次，比较 31.22→0.88 微秒。类型检查、3 份前端测试共 14 项、节点及真实内核相关 Go 竞态测试通过。
 - npm run test:window 在隔离资料的 Windows MyGo + WebView2 真实主窗启动、断核、重连、菜单切页，再在 256 节点中切换到 Local 001，点击 Local 255 的带宽按钮得到预期拒绝，主线路仍为 Local 001。MutationObserver 单次观测从点击到列表 DOM 出现 3.6 ms、到新节点选中并解除禁用 30.5 ms。未计入最终屏幕绘制，用量数字也不代表公网带宽。Mac 需在 Apple Silicon 运行相同窗口用例。
+
+## 2026-12-16，缩小常驻采样和连通性查询
+
+- 基于 df54d45。原来每次读总量都要序列化所有连接。现在主窗只读三个计数，按需的用量采样同一次取当前分组和待响应的 TCP 候选。分组不明确时才回到成员解析。恢复策略和二次观察继续留在 Go 核心，窗口契约去掉连接明细。连通性检查在 HTTPS 隧道建立时按自己的回环源端口取实际规则和线路，去掉用主机名猜连接的逻辑，显示耗时扣除本地查询时间。
+- Windows 本机通过真实内核保留 128 条 HTTP 回环长连接。YOUYU_MIHOMO_DIR 指向临时预置内核，go -C native/mygo test -run ^TestLiveSessionStats$ -bench ^BenchmarkActiveSessions$ -benchtime=80x -count=1 ./internal/biz。总量平均 682→76 微秒，控制器响应体 89152→68 B。带节点信息的采样 1047→91 微秒，90161→144 B，进程侧分配 81992→8848 B、1033→88 次。连接均已收到响应，存在等待中候选时体积随候选数变化。
+- TestLiveSessionStats 比对完整控制器数据与摘要，四条连接和上下行一致。本地 TLS 测试返回实际命中的 127.0.0.0/8 直连规则，与当前显示的 Local 分组区分。含真实内核的 Go 业务包 -race 通过。npm run build:core 和 validate:mihomo 通过，Windows 精简内核 31907840 B，SHA256 98a7ade5a0e92b9cef2f3f6e141ad342a161d31237739f76b6078cb1b428e1b3，对应源码 d0a664bcdc3fcf09067b2dcf18e425fc20667a22f440ab897dbaf785169f1c1f。旧开发缓存须重建，正式安装包仍只放单份。

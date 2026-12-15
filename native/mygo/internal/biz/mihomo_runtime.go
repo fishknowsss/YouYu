@@ -814,36 +814,49 @@ func (m *MihomoProcess) GetCurrentNode(ctx context.Context) (string, error) {
 	return resolveCurrentNode(proxies, sel), nil
 }
 
-func (m *MihomoProcess) GetRuntimeStats(ctx context.Context, includeConnections bool) (RuntimeStats, error) {
-	if !includeConnections {
-		var totals struct {
-			UploadTotal   int64      `json:"uploadTotal"`
-			DownloadTotal int64      `json:"downloadTotal"`
-			Connections   []struct{} `json:"connections"`
+// Only the tracker needs the transient list of connections waiting for a
+// response. Keep it out of UI snapshots and never fetch the global socket list.
+type controllerStats struct {
+	RuntimeStats
+	Waiting  []RuntimeConnectionStats `json:"waiting"`
+	Selected map[string]string        `json:"selected"`
+}
+
+func (m *MihomoProcess) readStats(ctx context.Context, sample bool) (controllerStats, error) {
+	path := "/connections/summary"
+	if sample {
+		path += "?sample=1"
+	}
+	var result controllerStats
+	err := m.ctrlRequest(ctx, http.MethodGet, path, nil, &result)
+	return result, err
+}
+
+func (m *MihomoProcess) sampledNode(ctx context.Context, selected map[string]string) string {
+	name := SelectorName
+	if _, ok := selected[name]; !ok {
+		name = ""
+		for _, candidate := range effectiveCurrentGroups {
+			if _, ok := selected[candidate]; ok {
+				name = candidate
+				break
+			}
 		}
-		if err := m.ctrlRequest(ctx, http.MethodGet, "/connections", nil, &totals); err != nil {
-			return RuntimeStats{}, err
+	}
+	for depth := 0; name != "" && depth <= len(selected); depth++ {
+		next, group := selected[name]
+		if !group {
+			if name == "DIRECT" || (!builtInProxyNames[name] && !IsBlockedSelectableNodeName(name)) {
+				return name
+			}
+			break
 		}
-		return RuntimeStats{UploadTotal: totals.UploadTotal, DownloadTotal: totals.DownloadTotal, ActiveConnections: len(totals.Connections)}, nil
+		name = next
 	}
-	var resp struct {
-		UploadTotal   int64                    `json:"uploadTotal"`
-		DownloadTotal int64                    `json:"downloadTotal"`
-		Connections   []RuntimeConnectionStats `json:"connections"`
-	}
-	if err := m.ctrlRequest(ctx, http.MethodGet, "/connections", nil, &resp); err != nil {
-		return RuntimeStats{}, err
-	}
-	stats := RuntimeStats{
-		ActiveConnections: len(resp.Connections),
-		UploadTotal:       resp.UploadTotal,
-		DownloadTotal:     resp.DownloadTotal,
-	}
-	stats.Connections = resp.Connections
-	if stats.Connections == nil {
-		stats.Connections = []RuntimeConnectionStats{}
-	}
-	return stats, nil
+	// Load-balanced groups can have an empty Now. Use the normal selector
+	// resolver with complete membership when a sample alone is ambiguous.
+	current, _ := m.GetCurrentNode(ctx)
+	return current
 }
 
 func (m *MihomoProcess) SetMode(ctx context.Context, mode string) error {

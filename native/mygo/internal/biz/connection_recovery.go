@@ -111,9 +111,9 @@ func (t *TrafficTracker) observeCodexConnections(ctx context.Context, conns []Ru
 			t.recheck = nil
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			stats, err := t.mihomo.GetRuntimeStats(ctx, true)
+			stats, err := t.mihomo.readStats(ctx, true)
 			if err == nil {
-				t.observeCodexConnections(ctx, stats.Connections, time.Now())
+				t.observeCodexConnections(ctx, stats.Waiting, time.Now())
 			}
 		})
 		t.recheck = pending
