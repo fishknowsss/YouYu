@@ -1,0 +1,275 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+var user32Test = windows.NewLazySystemDLL("user32.dll")
+var windowRectTest = user32Test.NewProc("GetWindowRect")
+var postMessageTest = user32Test.NewProc("PostMessageW")
+var processMemoryTest = windows.NewLazySystemDLL("psapi.dll").NewProc("GetProcessMemoryInfo")
+
+type visibleWindow struct {
+	pid           uint32
+	hwnd          windows.HWND
+	width, height int32
+}
+
+var findTestWindow = windows.NewCallback(func(hwnd windows.HWND, p *visibleWindow) uintptr {
+	var pid uint32
+	_, err := windows.GetWindowThreadProcessId(hwnd, &pid)
+	if err != nil || pid != p.pid || !windows.IsWindowVisible(hwnd) {
+		return 1
+	}
+	var bounds struct{ left, top, right, bottom int32 }
+	if ok, _, _ := windowRectTest.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&bounds))); ok != 0 {
+		w, h := bounds.right-bounds.left, bounds.bottom-bounds.top
+		if w > p.width && h > p.height {
+			p.hwnd, p.width, p.height = hwnd, w, h
+		}
+	}
+	return 1
+})
+
+func testWindow(t *testing.T, pid uint32, visible bool) visibleWindow {
+	t.Helper()
+	w := visibleWindow{pid: pid}
+	for deadline := time.Now().Add(12 * time.Second); time.Now().Before(deadline); {
+		w = visibleWindow{pid: pid}
+		if err := windows.EnumWindows(findTestWindow, unsafe.Pointer(&w)); err != nil {
+			t.Fatal(err)
+		}
+		if (w.hwnd != 0) == visible {
+			return w
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("expected visible=%t, last bounds %d x %d", visible, w.width, w.height)
+	return w
+}
+
+type memoryCounters struct {
+	Size, PageFaultCount                                                                               uint32
+	PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage                   uintptr
+	QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage, PrivateUsage uintptr
+}
+type treeStats struct {
+	count, web        int
+	resident, private uint64
+	cpu               map[uint32]uint64
+}
+
+func measureTree(t *testing.T, root uint32) treeStats {
+	t.Helper()
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(snapshot)
+	var item windows.ProcessEntry32
+	item.Size = uint32(unsafe.Sizeof(item))
+	children := map[uint32][]uint32{}
+	names := map[uint32]string{}
+	for err = windows.Process32First(snapshot, &item); err == nil; err = windows.Process32Next(snapshot, &item) {
+		children[item.ParentProcessID] = append(children[item.ParentProcessID], item.ProcessID)
+		names[item.ProcessID] = strings.ToLower(windows.UTF16ToString(item.ExeFile[:]))
+	}
+	if !errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+		t.Fatal(err)
+	}
+	toVisit := []uint32{root}
+	stats := treeStats{cpu: map[uint32]uint64{}}
+	for len(toVisit) > 0 {
+		pid := toVisit[0]
+		toVisit = toVisit[1:]
+		if _, seen := stats.cpu[pid]; seen {
+			continue
+		}
+		toVisit = append(toVisit, children[pid]...)
+		h, err := windows.OpenProcess(windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ, false, pid)
+		if err != nil {
+			if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+				continue
+			}
+			t.Fatalf("cannot sample %s: %v", names[pid], err)
+		}
+		var creation, exit, kernel, user windows.Filetime
+		err = windows.GetProcessTimes(h, &creation, &exit, &kernel, &user)
+		var mem memoryCounters
+		mem.Size = uint32(unsafe.Sizeof(mem))
+		ok, _, memErr := processMemoryTest.Call(uintptr(h), uintptr(unsafe.Pointer(&mem)), uintptr(mem.Size))
+		windows.CloseHandle(h)
+		if err != nil || ok == 0 {
+			t.Fatalf("cannot sample %s %v %v", names[pid], err, memErr)
+		}
+		if names[pid] == "msedgewebview2.exe" {
+			stats.web++
+		}
+		if names[pid] == "node.exe" || names[pid] == "electron.exe" || names[pid] == "mihomo.exe" {
+			t.Fatalf("unexpected idle child: %s", names[pid])
+		}
+		stats.count++
+		stats.resident += uint64(mem.WorkingSetSize)
+		stats.private += uint64(mem.PrivateUsage)
+		stats.cpu[pid] = 100 * ((uint64(kernel.HighDateTime)+uint64(user.HighDateTime))<<32 + uint64(kernel.LowDateTime) + uint64(user.LowDateTime))
+	}
+	if stats.count < 1 {
+		t.Fatal("product exited")
+	}
+	return stats
+}
+
+func sampleIdle(t *testing.T, root uint32, phase string, interval time.Duration) treeStats {
+	start := time.Now()
+	first := measureTree(t, root)
+	time.Sleep(interval)
+	last := measureTree(t, root)
+	var cpu uint64
+	for pid, before := range first.cpu {
+		if after := last.cpu[pid]; after > before {
+			cpu += after - before
+		}
+	}
+	t.Logf("%s over %.2fs: processes=%d webview=%d summed_working_set=%.1fMiB private_commit=%.1fMiB cpu_one_logical_core=%.2f%% logical_cores=%d", phase, time.Since(start).Seconds(), last.count, last.web, float64(last.resident)/1048576, float64(last.private)/1048576, 100*float64(cpu)/float64(time.Since(start)), runtime.NumCPU())
+	return last
+}
+
+// Exercises the normal GUI executable without the verification tag. Only a
+// disposable APPDATA profile is used. This never requests a real proxy change.
+func TestWindowsProductProcess(t *testing.T) {
+	if os.Getenv("YOUYU_RUN_PRODUCT") != "1" {
+		t.Skip("run via the Windows product measurement command")
+	}
+	dist, err := filepath.Abs(".cache/windows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dist, "YouYu.exe")
+	base, err := os.MkdirTemp("", "yy-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		// WebView2 subprocesses release their profile files asynchronously.
+		for deadline := time.Now().Add(5 * time.Second); ; {
+			err := os.RemoveAll(base)
+			if err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Error("cannot release isolated WebView profile", err)
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
+	if len(base) > 70 {
+		t.Fatal("short temporary path required for an isolated instance")
+	}
+	for _, key := range []string{"APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "XDG_RUNTIME_DIR"} {
+		t.Setenv(key, base)
+	}
+	t.Setenv("WEBVIEW2_USER_DATA_FOLDER", filepath.Join(base, "webview"))
+	t.Setenv("YOUYU_MAIN_HIBERNATE_MS", "300")
+	t.Setenv("MYGO_GENERATE", "")
+	legacy := filepath.Join(base, "YouYu")
+	if err = os.Mkdir(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{
+		"settings.json":     `{"settingsVersion":6,"mode":"rule","subscriptionUrl":"","ruleProfile":"subscription"}`,
+		"pet-position.json": `{"Hidden":true,"X":100,"Y":100}`,
+	} {
+		if err = os.WriteFile(filepath.Join(legacy, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := exec.Command(exe)
+	app.Dir = dist
+	app.Stderr = os.Stderr
+	started := time.Now()
+	if err = app.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := uint32(app.Process.Pid)
+	defer func() { _ = app.Process.Kill(); _ = app.Wait() }()
+	defer func() {
+		if t.Failed() {
+			stats := measureTree(t, pid)
+			_, err := os.Stat(filepath.Join(legacy, "v2", "migration.json"))
+			t.Logf("at failure: processes=%d web=%d migrated=%v", stats.count, stats.web, err == nil)
+		}
+	}()
+
+	window := testWindow(t, pid, true)
+	t.Logf("cold isolated profile, first visible window=%dms frame=%dx%d", time.Since(started).Milliseconds(), window.width, window.height)
+	if window.width < 300 || window.height < 330 {
+		t.Fatalf("unexpected main frame size %+v", window)
+	}
+	for _, name := range []string{"migration.json", "settings.json", "pet-position.json"} {
+		if _, err = os.Stat(filepath.Join(legacy, "v2", name)); err != nil {
+			t.Fatalf("missing %s in isolated v2 data", name)
+		}
+	}
+	if _, err = os.Stat(filepath.Join(legacy, "v2", "cloud")); !os.IsNotExist(err) {
+		t.Fatal("account initialized without consent")
+	}
+	time.Sleep(1500 * time.Millisecond)
+	duration := 3 * time.Second
+	if value, err := strconv.Atoi(os.Getenv("YOUYU_SAMPLE_SECONDS")); err == nil && value >= 1 && value <= 3600 {
+		duration = time.Duration(value) * time.Second
+	}
+	visible := sampleIdle(t, pid, "visible", duration)
+	if visible.web == 0 {
+		t.Fatal("no real WebView2 child")
+	}
+	closeWindow := func(w visibleWindow) {
+		t.Helper()
+		if ok, _, err := postMessageTest.Call(uintptr(w.hwnd), 0x0010, 0, 0); ok == 0 {
+			t.Fatal(err)
+		}
+		testWindow(t, pid, false)
+		for start := time.Now(); ; {
+			if measureTree(t, pid).web == 0 {
+				t.Logf("last WebView released in %dms", time.Since(start).Milliseconds())
+				return
+			}
+			if time.Since(start) > 5*time.Second {
+				t.Fatal("WebView retained while hidden")
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	closeWindow(window)
+	hidden := sampleIdle(t, pid, "hidden", duration)
+	if hidden.web != 0 {
+		t.Error("WebView child processes retained after last window destroyed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	before := time.Now()
+	second := exec.CommandContext(ctx, exe)
+	second.Dir = dist
+	if err = second.Run(); err != nil {
+		t.Fatal(fmt.Errorf("activate running instance: %w", err))
+	}
+	restored := testWindow(t, pid, true)
+	t.Logf("second-instance activation=%dms frame=%dx%d", time.Since(before).Milliseconds(), restored.width, restored.height)
+	if restored.width != window.width || restored.height != window.height {
+		t.Fatal("window changed size on reopen")
+	}
+	closeWindow(restored)
+}

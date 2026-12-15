@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDevYouYuApi } from '../../src/renderer/devApi';
+import { createDevYouYuApi } from '../../site/demo-api';
 import { getNodeSelectRenderKey } from '../../src/renderer/pages/NodeSelect';
 import { getSettingsRenderKey } from '../../src/renderer/pages/Settings';
 

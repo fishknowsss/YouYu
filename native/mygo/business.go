@@ -17,11 +17,12 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
-// A non-empty version selects the signed bundle's frontend and in-process Go business service.
+// Set at link time from the repository version.
 var productVersion string
 var mihomoDigest string
 var resourceDir, dataDir string
 var verifyWindow bool
+var recoveryFixture string
 var service = &Business{}
 var serviceExited = mygo.NewEvent[string]("youyu:serviceExit")
 
@@ -40,14 +41,19 @@ func (s *Business) start() error {
 	endpoint := ""
 	finishFixture := func() {}
 	if verifyWindow {
-		ep, finish, err := configureWindowFixture()
+		ep, finish, err := verification.fixture()
 		if err != nil {
 			return err
 		}
 		endpoint = ep
 		finishFixture = finish
 	}
+	var deviceKey func() string
+	if !verifyWindow {
+		deviceKey = legacyDeviceKey
+	}
 	engine, err := biz.NewService(biz.Options{
+		DeviceKey:    deviceKey,
 		ResourcesDir: resourceDir,
 		MihomoSHA256: mihomoDigest,
 		DataDir:      dataDir,
@@ -255,16 +261,19 @@ func initProduct() error {
 			return err
 		}
 	}
+	if !verifyWindow {
+		dataDir, err = biz.PrepareProfile(context.Background(), filepath.Join(base, "YouYu"))
+		if err != nil {
+			return err
+		}
+	}
 	if err = os.MkdirAll(dataDir, 0700); err != nil {
 		return err
 	}
+	mygo.App.SetPath(mygo.PathUserData, dataDir)
+	mygo.App.SetPath(mygo.PathLogs, filepath.Join(dataDir, "logs"))
 	mygo.SetFrontend(os.DirFS(filepath.Join(resourceDir, "web")))
 	return service.start()
 }
 
-func positionFile(name string) string {
-	if productVersion != "" {
-		return filepath.Join(dataDir, name)
-	}
-	return filepath.Join(".cache", name)
-}
+func positionFile(name string) string { return filepath.Join(dataDir, name) }

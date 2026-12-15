@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { useEffect } from 'react';
 import { PetApp } from '../src/renderer/PetApp';
-import { createDevYouYuApi } from '../src/renderer/devApi';
+import { createDevYouYuApi } from './demo-api';
 import type { DesktopPetState } from '../src/shared/ipc';
 import spriteStyles from '../src/renderer/styles/pet.css?inline';
 import macPetStyles from '../src/renderer/desktop/pet.css?inline';

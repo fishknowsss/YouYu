@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -240,8 +242,9 @@ func NewMihomoProcess(binaryPath, userDataDir string, platform PlatformAdapter, 
 		logLine:          logLine,
 		onUnexpectedExit: onUnexpectedExit,
 		httpClient: &http.Client{
-			Timeout:   5 * time.Second,
-			Transport: &http.Transport{Proxy: nil},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			Timeout:       5 * time.Second,
+			Transport:     &http.Transport{Proxy: nil},
 		},
 		delayCache:     map[string]int{},
 		probeSuccess:   map[string]int{},
@@ -487,6 +490,9 @@ func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteC
 		same := m.cmd == cmd
 		if same {
 			m.cmd = nil
+			m.ports = RuntimePorts{}
+			m.secret = ""
+			m.loadedInterface = ""
 			m.loadedSubURL = ""
 		}
 		m.mu.Unlock()
@@ -530,6 +536,7 @@ func (m *MihomoProcess) Stop() error {
 	m.mu.Unlock()
 
 	m.platform.TerminateChildProcess(cmd, done)
+	m.httpClient.CloseIdleConnections()
 	select {
 	case <-done:
 	default:
@@ -668,7 +675,8 @@ func (m *MihomoProcess) readProviderNodes(ctx context.Context) []providerNodeEnt
 	}
 	seen := map[string]bool{}
 	var out []providerNodeEntry
-	for provName, prov := range resp.Providers {
+	for _, provName := range slices.Sorted(maps.Keys(resp.Providers)) {
+		prov := resp.Providers[provName]
 		if provName == "default" {
 			continue
 		}
@@ -824,6 +832,10 @@ func (m *MihomoProcess) ListNodes(ctx context.Context) ([]ProxyNode, error) {
 	if err != nil {
 		return nil, err
 	}
+	return m.nodesFromProxies(ctx, proxies), nil
+}
+
+func (m *MihomoProcess) nodesFromProxies(ctx context.Context, proxies map[string]mihomoProxyItem) []ProxyNode {
 	provNodes := m.readProviderNodes(ctx)
 	provMap := map[string]mihomoProxyItem{}
 	m.cacheMu.Lock()
@@ -853,7 +865,8 @@ func (m *MihomoProcess) ListNodes(ctx context.Context) ([]ProxyNode, error) {
 	for _, n := range collectSelectableNodes(proxies, sel.All) {
 		addName(n)
 	}
-	for _, item := range proxies {
+	for _, key := range slices.Sorted(maps.Keys(proxies)) {
+		item := proxies[key]
 		if len(item.All) > 0 {
 			for _, n := range collectSelectableNodes(proxies, item.All) {
 				addName(n)
@@ -884,14 +897,10 @@ func (m *MihomoProcess) ListNodes(ctx context.Context) ([]ProxyNode, error) {
 		})
 	}
 	m.cacheMu.Unlock()
-	return out, nil
+	return out
 }
 
-func (m *MihomoProcess) ListStrategies(ctx context.Context) ([]StrategyGroup, error) {
-	proxies, err := m.readProxies(ctx)
-	if err != nil {
-		return nil, err
-	}
+func strategiesFromProxies(proxies map[string]mihomoProxyItem) []StrategyGroup {
 	_, sel, _ := findSelector(proxies)
 	selected := sel.Now
 	if selected == "" {
@@ -910,7 +919,7 @@ func (m *MihomoProcess) ListStrategies(ctx context.Context) ([]StrategyGroup, er
 			Delay:  latestDelayFromItem(item),
 		})
 	}
-	return out, nil
+	return out
 }
 
 func DefaultStrategies(active string) []StrategyGroup {
@@ -1108,8 +1117,7 @@ func (m *MihomoProcess) CloseConnections(ctx context.Context) error {
 }
 
 func (m *MihomoProcess) FlushDNSCache(ctx context.Context) error {
-	_ = m.ctrlRequest(ctx, http.MethodPost, "/cache/fakeip/flush", nil, nil)
-	return nil
+	return m.ctrlRequest(ctx, http.MethodPost, "/cache/fakeip/flush", nil, nil)
 }
 
 func (m *MihomoProcess) UpdateProviders(ctx context.Context) error {

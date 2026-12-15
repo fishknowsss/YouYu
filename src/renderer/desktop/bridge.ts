@@ -1,8 +1,6 @@
 import { installDesktopShell } from './shell';
 import { setServiceUnavailable, installServiceRecovery } from './ServiceState';
-import { createDevYouYuApi } from '../devApi';
 import type {
-  AppSnapshot,
   DesktopNoticeApi,
   DesktopNoticeSnapshot,
   DesktopPetApi,
@@ -18,12 +16,11 @@ type NativeRuntime = {
 };
 
 export async function installNativeBridge() {
-  if (import.meta.env.DEV && new URLSearchParams(location.search).get('native') !== '1') return;
   const native = (window as unknown as { mygo: NativeRuntime }).mygo;
-  if (!native) throw new Error('MyGo runtime required for native desktop preview');
+  if (!native) throw new Error('无法连接本机服务');
   const invoke = (op: string, input = {}) => native.call('Desktop.Invoke', op, input);
   const { role, state: initialState } = await invoke('role');
- document.documentElement.dataset.platform = native.platform;
+  document.documentElement.dataset.platform = native.platform === 'win32' ? 'windows' : native.platform;
   if (role === 'pet') {
     document.documentElement.classList.add('youyu-desktop-pet');
     await import('./pet.css');
@@ -128,7 +125,7 @@ export async function installNativeBridge() {
       () => removeEventListener('resize', updateHitRegion),
       () => removeEventListener('contextmenu', contextMenu)
     );
-  } else if (import.meta.env.PROD) {
+  } else {
     const { liveBusiness } = await import('./business');
     installServiceRecovery(() => native.call('Business.Invoke', 'reopenService', '[]'));
     disposers.push(native.on<string>('youyu:serviceExit', setServiceUnavailable));
@@ -145,76 +142,9 @@ export async function installNativeBridge() {
       })
     );
     api = Object.assign(business, pet);
-  } else {
-    const params = new URLSearchParams(location.search);
-    const mock = createDevYouYuApi({
-      preset: 'readme',
-      noticeTone: params.get('notice') === 'warning' ? 'warning' : undefined
-    });
-    const listeners = new Set<(snapshot: AppSnapshot) => void>();
-    const publish = async (snapshot: AppSnapshot) => {
-      await invoke('publishNotice', { snapshot: { userNotice: snapshot.userNotice } });
-      listeners.forEach((listener) => listener(snapshot));
-      return snapshot;
-    };
-    // Wrap existing mock operations so all windows observe their resulting state.
-    // Real business methods are intentionally still owned by devApi.ts.
-    const wrapped = new Proxy(mock, {
-      get(target, key: keyof typeof mock) {
-        const method = target[key];
-        if (typeof method !== 'function') return method;
-        return (...args: unknown[]) => {
-          const result: unknown = Reflect.apply(method, target, args);
-          if (!(result instanceof Promise)) return result;
-          return result.then((value: unknown) => {
-            if (value && typeof value === 'object' && 'subscriptionRevision' in value)
-              return publish(value as AppSnapshot);
-            return value;
-          });
-        };
-      }
-    });
-    api = Object.assign({}, wrapped, pet, {
-      onSnapshotUpdated(listener: (snapshot: AppSnapshot) => void) {
-        listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
-      },
-      async acknowledgeUserNotice(revision: number) {
-        await invoke('acknowledge', { revision });
-        return publish(await mock.acknowledgeUserNotice(revision));
-      },
-      async testNodeBandwidth(nodeName: string) {
-        return { nodeName, bytes: 24_000_000, durationMs: 4000, bytesPerSecond: 6_000_000, mbps: 48.0 };
-      },
-      async testConnectivity(key: Parameters<typeof mock.testConnectivity>[0], request?: Parameters<typeof mock.testConnectivity>[1]) {
-        if ((key as string) === 'tco') {
-          return {
-            key,
-            name: 't.co 短链',
-            url: 'https://t.co',
-            category: 'special',
-            status: 'available',
-            statusText: '可用',
-            reachability: 'ok',
-            httpCode: 200,
-            finalUrl: 'https://t.co',
-            timings: { totalMs: 112 }
-          };
-        }
-        return mock.testConnectivity(key, request);
-      }
-    });
-    disposers.push(
-      native.on<number>('youyu:acknowledged', (revision) => {
-        void mock.acknowledgeUserNotice(revision).then(publish);
-      })
-    );
-    await publish(await mock.getSnapshot());
   }
   // Auxiliary windows deliberately expose a narrower API than Window.youyu's
-  // legacy main-window declaration. Native authorization remains authoritative.
+  // main-window declaration. Native authorization remains authoritative.
   Object.defineProperty(window, 'youyu', { value: Object.freeze(api), configurable: true });
   addEventListener('pagehide', () => disposers.forEach((dispose) => dispose()), { once: true });
 }

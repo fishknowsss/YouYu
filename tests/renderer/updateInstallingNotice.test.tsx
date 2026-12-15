@@ -3,7 +3,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createDevYouYuApi } from '../../src/renderer/devApi';
+import { createDevYouYuApi } from '../../site/demo-api';
 import { Home } from '../../src/renderer/pages/Home';
 import { Settings } from '../../src/renderer/pages/Settings';
 import type { AppSnapshot } from '../../src/shared/ipc';

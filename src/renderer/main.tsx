@@ -4,7 +4,6 @@ import React, { lazy, Suspense } from 'react';
 import { App } from './App';
 import { RendererErrorBoundary } from './components/RendererErrorBoundary';
 import { DesktopNoticeApp } from './DesktopNoticeApp';
-import { installDevApiFallback } from './devApi';
 import './styles.css';
 
 
@@ -49,7 +48,6 @@ function setWindowClass(className?: 'desktop-notice-window' | 'pet-window'): voi
 }
 
 mountDesktopRenderer(() => {
-  if (import.meta.env.DEV) installDevApiFallback();
   return (
   <React.StrictMode>
     <RendererErrorBoundary>

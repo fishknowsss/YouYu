@@ -62,20 +62,21 @@ function SettingsView({
   const snapshotRuleProfile = snapshot.ruleProfile;
   const snapshotTunEnabled = snapshot.features.tunEnabled;
   const snapshotRefreshIntervalHours = snapshot.features.subscriptionRefreshIntervalHours;
-  const hasCloudIdentity = Boolean(snapshot.trafficIdentity);
-  const managedConfigLocked = hasCloudIdentity && (!snapshot.remoteConfigReady || !snapshot.canEditManagedConfig);
+  const managedConfigLocked = Boolean(snapshot.remoteSubscriptionUrl);
+  const ruleLocked = Boolean(snapshot.cloudRuleProfile);
 
   useEffect(() => {
-    if (managedConfigLocked) {
-      setSubscriptionUrl(snapshotSubscriptionUrl);
-      setRuleProfile(snapshotRuleProfile);
+    if (managedConfigLocked || ruleLocked) {
+      if(managedConfigLocked) setSubscriptionUrl(snapshotSubscriptionUrl);
+      if(ruleLocked) setRuleProfile(snapshotRuleProfile);
       const hasLocalDraft =
-        tunEnabled !== snapshotTunEnabled || subscriptionRefreshIntervalHours !== snapshotRefreshIntervalHours;
+        tunEnabled !== snapshotTunEnabled || subscriptionRefreshIntervalHours !== snapshotRefreshIntervalHours ||
+        (!managedConfigLocked && subscriptionUrl!==snapshotSubscriptionUrl) || (!ruleLocked && ruleProfile!==snapshotRuleProfile);
       if (!hasLocalDraft) {
         setSettingsDirty(false);
         pendingSettingsKey.current = undefined;
       }
-      return;
+      if(hasLocalDraft && settingsDirty)return;
     }
     const saved = message === '已保存' && pendingSettingsKey.current !== undefined;
     if (settingsDirty && !saved && pendingSettingsKey.current !== snapshotSettingsKey) {
@@ -89,7 +90,7 @@ function SettingsView({
     setSettingsDirty(false);
     pendingSettingsKey.current = undefined;
   }, [
-    managedConfigLocked,
+    managedConfigLocked, ruleLocked, ruleProfile,subscriptionUrl,
     message,
     settingsDirty,
     subscriptionRefreshIntervalHours,
@@ -113,7 +114,7 @@ function SettingsView({
     if (!managedConfigLocked && subscriptionUrl.trim() !== snapshotSubscriptionUrl) {
       nextSettings.subscriptionUrl = subscriptionUrl.trim();
     }
-    if (!managedConfigLocked && ruleProfile !== snapshotRuleProfile) nextSettings.ruleProfile = ruleProfile;
+    if (!ruleLocked && ruleProfile !== snapshotRuleProfile) nextSettings.ruleProfile = ruleProfile;
     pendingSettingsKey.current = getInputSettingsKey({
       ...nextSettings,
       subscriptionUrl: subscriptionUrl.trim(),
@@ -131,6 +132,7 @@ function SettingsView({
             <label className="field settings-subscription-field">
               <span>订阅（{formatManagedConfigState(snapshot)}）</span>
               <input
+                autoComplete="off" spellCheck={false} type={managedConfigLocked ? "password" : "text"}
                 value={subscriptionUrl}
                 disabled={busy || managedConfigLocked}
                 onChange={(event) => {
@@ -144,10 +146,10 @@ function SettingsView({
 
           <div className="settings-row settings-control-row">
             <SettingsSelect<RuleProfile>
-              label={managedConfigLocked ? '规则来源（只读）' : '规则来源'}
+              label={ruleLocked ? '规则来源（只读）' : '规则来源'}
               value={ruleProfile}
               options={ruleProfileOptions}
-              disabled={busy || managedConfigLocked}
+              disabled={busy || ruleLocked}
               onChange={(nextRuleProfile) => {
                 setSettingsDirty(true);
                 setRuleProfile(nextRuleProfile);
@@ -282,9 +284,8 @@ function formatConfigSource(source: AppSnapshot['configSource']): string {
 }
 
 function formatManagedConfigState(snapshot: AppSnapshot): string {
- if(snapshot.trafficIdentity && !snapshot.remoteConfigReady) return '待同步';
- const source=formatConfigSource(snapshot.remoteSubscriptionUrl?snapshot.configSource:'local');
- return snapshot.trafficIdentity&&!snapshot.canEditManagedConfig?source+'，只读':source;
+  if (!snapshot.remoteSubscriptionUrl) return '仅本机';
+  return formatConfigSource(snapshot.configSource) + '，只读';
 }
 
 function getDiagnosticIssueCopy(issueKind: AppSnapshot['diagnostics']['issueKind']): string {

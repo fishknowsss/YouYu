@@ -66,7 +66,7 @@ func TestLocalFirstWithoutCloudRequests(t *testing.T) {
 	}
 	for _, tc := range []struct{ method, args string }{
 		{"registerTrafficIdentity", `[{"name":"x","passphrase":"test"}]`}, {"syncRemoteConfig", "[]"}, {"acknowledgeUserNotice", "[1]"},
-		{"setCloudEnabled", "[]"}, {"setCloudEnabled", "[null]"}, {"setCloudEnabled", `["true"]`}, {"setCloudEnabled", "[true, false]"},
+		{"saveCloudConfig", `[{"subscriptionUrl":"https://disabled.invalid"}]`}, {"setCloudEnabled", "[]"}, {"setCloudEnabled", "[null]"}, {"setCloudEnabled", `["true"]`}, {"setCloudEnabled", "[true, false]"},
 		{"saveSettings", `[{"remoteSubscriptionUrl":"https://stale.invalid/sub"}]`},
 	} {
 		if _, err := svc.Dispatch(context.Background(), tc.method, []byte(tc.args)); err == nil {
@@ -176,5 +176,75 @@ func TestCloudInvalidConsentFailsClosed(t *testing.T) {
 	svc := cloudTestService(t, dir, "")
 	if callSnapshot(t, svc, "getSnapshot", "[]").CloudEnabled {
 		t.Fatal("corrupt preference treated as consent")
+	}
+}
+
+func TestDisableCancelsRunningCloudRequests(t *testing.T) {
+	for _, method := range []string{"syncRemoteConfig", "saveCloudConfig", "registerTrafficIdentity"} {
+		t.Run(method, func(t *testing.T) {
+			started, canceled := make(chan struct{}), make(chan struct{})
+			forceClose := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&struct{}{})
+				close(started)
+				select {
+				case <-r.Context().Done():
+					close(canceled)
+				case <-forceClose:
+				}
+			}))
+			defer server.Close()
+			defer close(forceClose)
+			dir := t.TempDir()
+			input := "[]"
+			if method == "registerTrafficIdentity" {
+				input = `[{"name":"test","passphrase":"test"}]`
+			} else {
+				account := NewTrafficStore(filepath.Join(dir, "cloud"), nil)
+				if _, err := account.ActivateIdentity(TrafficIdentity{UserID: "u", DeviceID: "d", Name: "previous"}, ActivationTotals{}, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+				saveFixture(t, filepath.Join(dir, "cloud"), "remote-config.json", remoteConfigCache{SchemaVersion: 1, Identity: remoteConfigIdentity{"u", "d"}, Config: RemoteControlConfig{Version: 1, Enabled: true, CanEditManagedConfig: true}})
+				if method == "saveCloudConfig" {
+					input = `[{"ruleProfile":"subscription"}]`
+				}
+			}
+			s := cloudTestService(t, dir, server.URL)
+			callSnapshot(t, s, "setCloudEnabled", "[true]")
+			finished := make(chan error, 1)
+			go func() { _, err := s.Dispatch(context.Background(), method, []byte(input)); finished <- err }()
+			select {
+			case <-started:
+			case err := <-finished:
+				t.Fatalf("ended early: %v", err)
+			case <-time.After(2 * time.Second):
+				t.Fatal("operation did not start")
+			}
+			disabled := make(chan error, 1)
+			go func() {
+				_, err := s.Dispatch(context.Background(), "setCloudEnabled", []byte("[false]"))
+				disabled <- err
+			}()
+			select {
+			case err := <-disabled:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("did not interrupt operation")
+			}
+			select {
+			case <-canceled:
+			case <-time.After(2 * time.Second):
+				t.Fatal("inflight HTTP not canceled")
+			}
+			if err := <-finished; err == nil {
+				t.Fatal("canceled write succeeded")
+			}
+			snap := callSnapshot(t, s, "getSnapshot", "[]")
+			if snap.CloudEnabled || snap.TrafficIdentity != nil || snap.Diagnostics.LastError != "" {
+				t.Fatal("cloud state leaked to local profile")
+			}
+		})
 	}
 }

@@ -13,9 +13,12 @@ type PageActionDependencies<Page, UsageMode> = {
 export function createPageActions<Page, UsageMode>(dependencies: PageActionDependencies<Page, UsageMode>) {
   let advancedUnlockClicks = 0;
 
-  function changeUsageMode(next: UsageMode): void {
+  function changeUsageMode(next: UsageMode, destination?: Page): void {
     advancedUnlockClicks = 0;
-    setDesktopUsageMode(next, () => dependencies.setUsageMode(next));
+    setDesktopUsageMode(next, () => {
+      dependencies.setUsageMode(next);
+      if (destination !== undefined) dependencies.setPage(destination);
+    });
     if (next === dependencies.easyMode) dependencies.setPage(dependencies.homePage);
   }
 

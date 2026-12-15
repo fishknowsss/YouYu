@@ -1,3 +1,5 @@
+//go:build youyucheck
+
 package main
 
 import (
@@ -8,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -15,7 +18,6 @@ import (
 
 // An explicitly requested local acceptance session uses an ephemeral account
 // and the production service, system preferences and signed XPC client.
-var liveNetworkCheck bool
 
 func checkLiveNetwork() {
 	commandLines := make(chan string)
@@ -130,10 +132,15 @@ func checkLiveNetwork() {
 }
 func clearCheckProfile() {
 	if liveNetworkCheck {
-		if _, err := os.Stat(filepath.Join(dataDir, "proxy-ownership.plist")); !os.IsNotExist(err) {
-			fmt.Printf("LIVE retained recovery journal in %s\n", dataDir)
-			return
+		for _, name := range []string{"proxy-ownership.plist", "system-proxy-ownership.json"} {
+			if _, err := os.Stat(filepath.Join(dataDir, name)); !os.IsNotExist(err) {
+				fmt.Printf("LIVE retained recovery journal in %s\n", dataDir)
+				return
+			}
 		}
+	}
+	if !strings.HasPrefix(filepath.Base(dataDir), "youyu-window-") {
+		return
 	}
 	_ = os.RemoveAll(dataDir)
 }

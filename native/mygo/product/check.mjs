@@ -14,6 +14,8 @@ import { createInterface } from 'node:readline';
 const bundle = resolve(import.meta.dirname, '../../../mac-builds/YouYu.app/Contents/Resources');
 const dir = await mkdtemp(join(tmpdir(), 'youyu-product-check-'));
 const profile = join(dir, 'profile');
+const checkBinary=join(dir,'native-acceptance');
+execFileSync('go',['build','-tags','youyucheck','-o',checkBinary,'.'],{cwd:resolve(import.meta.dirname,'..'),stdio:'inherit'});
 const calls = new Map();
 let sequence = 0,
   child,
@@ -63,7 +65,7 @@ async function start() {
   assert(!existsSync(join(bundle, 'node')), '纯原生 Mac 包不应包含 node 运行时');
   assert(!existsSync(join(bundle, 'business.mjs')), '纯原生 Mac 包不应包含 business.mjs');
   child = spawn(
-    resolve(bundle, '../MacOS/YouYu'),
+    checkBinary,
     [
       '-business-stdio',
       dir,

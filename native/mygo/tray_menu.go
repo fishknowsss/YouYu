@@ -373,7 +373,7 @@ func (d *Desktop) dockPetBottomRightLocked() {
 }
 
 func (d *Desktop) scheduleTrayRefresh() {
-	if productVersion == "" || d.stopping.Load() || d.tray == nil {
+	if d.stopping.Load() || d.tray == nil {
 		return
 	}
 	trayState.mu.Lock()

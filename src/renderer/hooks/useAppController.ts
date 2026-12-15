@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type {
   AppSettingsInput,
+  CloudConfigInput,
   AppSnapshot,
   MihomoMode,
   StrategyKey,
@@ -235,6 +236,16 @@ export function useAppController() {
 
   useAdvancedModeShortcut(usageMode, pageActions.changeUsageMode);
 
+  const pendingSubscriptionFocus = useRef(false);
+  const openSubscription = useCallback(() => {
+    pendingSubscriptionFocus.current = true;
+    pageActions.changeUsageMode('advanced', 'settings');
+  }, [pageActions]);
+  useEffect(() => {
+    if (usageMode !== 'advanced' || page !== 'settings' || !pendingSubscriptionFocus.current) return;
+    pendingSubscriptionFocus.current = false;
+    document.querySelector<HTMLInputElement>('.settings-subscription-field input')?.focus();
+  }, [page, usageMode]);
   const quickStart = useCallback(
     async (subscriptionUrl: string) => {
       const api = window.youyu;
@@ -246,7 +257,7 @@ export function useAppController() {
       const currentSnapshot = snapshotStore.getSnapshot();
       const nextUrl = subscriptionUrl.trim() || currentSnapshot.subscriptionUrl.trim();
       if (!nextUrl) {
-        setMessage('先填写订阅地址');
+        openSubscription();
         return;
       }
 
@@ -269,7 +280,7 @@ export function useAppController() {
           api.saveSettings(
             {
               ...easyStartSettings,
-              ...(currentSnapshot.remoteSubscriptionUrl ? {} : { subscriptionUrl: nextUrl })
+              ...(nextUrl === currentSnapshot.subscriptionUrl ? {} : { subscriptionUrl: nextUrl })
             },
             'easy-start',
             saveRequest
@@ -311,7 +322,7 @@ export function useAppController() {
         }
       }
     },
-    [commitSnapshot, operationRunner, snapshotStore]
+    [commitSnapshot, openSubscription, operationRunner, snapshotStore]
   );
 
   const testAllNodes = useCallback(async () => {
@@ -433,13 +444,15 @@ export function useAppController() {
   );
 
   const start = useCallback(
-    () =>
+    () => {
+      if (!snapshotStore.getSnapshot().subscriptionUrl.trim()) return openSubscription();
       void runAction((api, request) => api.start(request), '已启动', {
         workingMessage: '启动中',
         timeoutLabel: '启动',
         cancellable: true
-      }),
-    [runAction]
+      });
+    },
+    [openSubscription, runAction, snapshotStore]
   );
   const stop = useCallback(
     () =>
@@ -504,6 +517,10 @@ export function useAppController() {
       }),
     [runAction]
   );
+  const saveCloudConfig = useCallback((settings: CloudConfigInput) =>
+    runAction((api, request) => api.saveCloudConfig(settings, request), '已保存', {
+      workingMessage: '保存中', timeoutLabel: '保存', messageSink: setCloudMessage, cancellable: true
+    }), [runAction]);
   const syncRemoteConfig = useCallback(
     () =>
       void runAction((api, request) => api.syncRemoteConfig(request), '已同步', {
@@ -537,7 +554,7 @@ export function useAppController() {
     snapshotLoaded: snapshotState === 'ready',
     snapshotState,
     retrySnapshot,
-    cloudOpen, cloudMessage, setCloudEnabled,
+    cloudOpen, cloudMessage, setCloudEnabled, saveCloudConfig,
     changeUsageMode: pageActions.changeUsageMode,
     handleAdvancedUnlockClick: pageActions.handleAdvancedUnlockClick,
     openCloud,

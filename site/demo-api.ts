@@ -7,8 +7,8 @@ import type {
   ProxyNode,
   StrategyKey,
   YouYuApi
-} from '../shared/ipc';
-import { updateInstallingMessage } from '../shared/updateProgress';
+} from '../src/shared/ipc';
+import { updateInstallingMessage } from '../src/shared/updateProgress';
 
 declare const __YOUYU_APP_VERSION__: string;
 
@@ -496,6 +496,7 @@ export function createDevYouYuApi(
         nodes: snapshot.status === 'running' ? withNodes() : snapshot.nodes
       });
     },
+    async saveCloudConfig() { throw new Error('演示环境不提供云服务'); },
     async setCloudEnabled(enabled) {
       return publish({cloudEnabled:enabled, trafficIdentity:enabled?snapshot.trafficIdentity:undefined, userNotice:enabled?snapshot.userNotice:undefined, remoteConfigReady:enabled});
     },
@@ -647,22 +648,6 @@ function strategyLabel(strategy: StrategyKey): string {
   if (strategy === 'load-balance') return '负载均衡';
   if (strategy === 'direct') return 'DIRECT';
   return '自动选择';
-}
-
-export function installDevApiFallback() {
-  if (import.meta.env.DEV && !window.youyu) {
-    const params = new URLSearchParams(window.location.search);
-    const preset = params.get('demo') === 'readme' ? 'readme' : undefined;
-    const updateStatus =
-      params.get('update') === 'installing'
-        ? 'installing'
-        : params.get('update') === 'rerouting'
-          ? 'rerouting'
-          : undefined;
-    const noticeTone =
-      params.get('notice') === 'warning' ? 'warning' : params.get('notice') === 'info' ? 'info' : undefined;
-    window.youyu = createDevYouYuApi({ preset, updateStatus, noticeTone });
-  }
 }
 
 function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {

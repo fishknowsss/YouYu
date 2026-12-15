@@ -1,3 +1,5 @@
+//go:build youyucheck
+
 package main
 
 import (

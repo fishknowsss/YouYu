@@ -284,6 +284,12 @@ func (c *RemoteConfigClient) commitResponse(raw []byte, id remoteConfigIdentity)
 	} else if err := json.Unmarshal(raw, &nextCfg); err != nil {
 		return false, nil, errors.New("remote config response invalid")
 	}
+	if nextCfg.Version < 1 {
+		return false, nil, errors.New("云端配置格式无效")
+	}
+	if err := validateSubscription(&nextCfg.SubscriptionURL); err != nil {
+		return false, nil, err
+	}
 	if nextCfg.DirectRules == nil {
 		nextCfg.DirectRules = []string{}
 	}
@@ -314,11 +320,11 @@ func (c *RemoteConfigClient) commitResponse(raw []byte, id remoteConfigIdentity)
 		Config:        nextCfg,
 		Notice:        notice,
 	}
-	c.cached = cache
-	c.loaded = true
 	if err := writeJSONAtomic(c.filePath, cache); err != nil {
 		return false, nil, err
 	}
+	c.cached = cache
+	c.loaded = true
 	if !nextCfg.Enabled {
 		return changed, nil, nil
 	}

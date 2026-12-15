@@ -281,7 +281,13 @@ export type AppSettingsInput = Partial<FeatureSettings> & {
   petWindow?: PetWindowPosition | null;
 };
 
+export type CloudConfigInput = {
+  subscriptionUrl?: string;
+  ruleProfile?: RuleProfile;
+};
+
 export type TrafficRegistrationInput = {
+  deviceName?: string;
   name: string;
   passphrase: string;
 };
@@ -292,6 +298,7 @@ export type OperationRequest = {
 
 export type AppSnapshot = {
   cloudEnabled?: boolean;
+  cloudRuleProfile?: RuleProfile;
   status: AppStatus;
   currentNode: string;
   nodes: ProxyNode[];
@@ -362,6 +369,7 @@ export type YouYuApi = {
     request?: OperationRequest
   ) => Promise<AppSnapshot>;
   setCloudEnabled: (enabled: boolean) => Promise<AppSnapshot>;
+  saveCloudConfig: (config: CloudConfigInput, request?: OperationRequest) => Promise<AppSnapshot>;
   registerTrafficIdentity: (input: TrafficRegistrationInput) => Promise<AppSnapshot>;
   acknowledgeUserNotice: (revision: number) => Promise<AppSnapshot>;
   wakeRemoteConfig: () => Promise<void>;
@@ -414,6 +422,7 @@ export const ipcChannels = {
   updateSubscription: 'youyu:update-subscription',
   saveSettings: 'youyu:save-settings',
   setCloudEnabled: 'youyu:set-cloud-enabled',
+  saveCloudConfig: 'youyu:save-cloud-config',
   registerTrafficIdentity: 'youyu:register-traffic-identity',
   acknowledgeUserNotice: 'youyu:acknowledge-user-notice',
   wakeRemoteConfig: 'youyu:wake-remote-config',
@@ -449,6 +458,7 @@ const mainWindowInvokeChannels = new Set<string>([
   ipcChannels.updateSubscription,
   ipcChannels.saveSettings,
   ipcChannels.setCloudEnabled,
+  ipcChannels.saveCloudConfig,
   ipcChannels.registerTrafficIdentity,
   ipcChannels.acknowledgeUserNotice,
   ipcChannels.wakeRemoteConfig,

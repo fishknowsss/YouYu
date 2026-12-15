@@ -1,13 +1,17 @@
+//go:build youyucheck
+
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -18,6 +22,8 @@ import (
 // ephemeral account. Only its TLS activation/config endpoint is substituted.
 func configureWindowFixture() (string, func(), error) {
 	var server *httptest.Server
+	var fixtureMu sync.Mutex
+	cfg := map[string]any{"version": 1, "enabled": true, "canEditManagedConfig": true, "directRules": []string{}, "proxyRules": []string{}}
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -35,7 +41,25 @@ func configureWindowFixture() (string, func(), error) {
 				fmt.Fprintf(w, `{"config":{"version":1,"enabled":true,"ruleProfile":"subscription","subscriptionUrl":"%s/sub","directRules":[],"proxyRules":[]}}`, server.URL)
 				return
 			}
-			fmt.Fprint(w, `{"config":{"version":1,"enabled":true,"directRules":[],"proxyRules":[]}}`)
+			fixtureMu.Lock()
+			defer fixtureMu.Unlock()
+			if r.Method == http.MethodPost {
+				var body struct {
+					SubscriptionURL string
+					RuleProfile     string
+				}
+				if json.NewDecoder(r.Body).Decode(&body) != nil {
+					http.Error(w, "bad request", 400)
+					return
+				}
+				if body.SubscriptionURL != "" {
+					cfg["subscriptionUrl"] = body.SubscriptionURL
+				}
+				if body.RuleProfile != "" {
+					cfg["ruleProfile"] = body.RuleProfile
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"config": cfg})
 		default:
 			http.NotFound(w, r)
 		}
@@ -58,7 +82,7 @@ func configureWindowFixture() (string, func(), error) {
 	return server.URL, cleanup, nil
 }
 
-var updateFixture, recoveryFixture string
+var updateFixture string
 
 func verifyProductWindow() {
 	if recoveryFixture == "1" {
@@ -227,6 +251,26 @@ func checkProductWindow() error {
 	}
 	// Inactive presentation allows WebKit animation frames without taking focus.
 	w.ShowInactive()
+	if os.Getenv("YOUYU_VERIFY_CAPTURE") == "1" {
+		info, err := nativeEval(w, `return {platform:window.mygo.platform,platformAttribute:document.documentElement.dataset.platform,right:getComputedStyle(document.documentElement).getPropertyValue("--mygo-titlebar-inset-right"),mode:document.querySelector(".mac-mode-button").getBoundingClientRect().x,width:innerWidth,height:innerHeight,dpr:devicePixelRatio};`)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Window metrics: %+v, content %+v, frame %+v\n", info, w.ContentBounds(), w.Bounds())
+	}
+	capture := func(name string) error {
+		if os.Getenv("YOUYU_VERIFY_CAPTURE") != "1" {
+			return nil
+		}
+		time.Sleep(400 * time.Millisecond)
+		return screenshot(w, "product-"+name)
+	}
+	if err := capture("easy"); err != nil {
+		return err
+	}
+	if err := checkFirstUse(w, check, until); err != nil {
+		return err
+	}
 	if err := check("mode button", `document.querySelector('.mac-mode-button').click();return true;`); err != nil {
 		return err
 	}
@@ -234,11 +278,17 @@ func checkProductWindow() error {
 		state, _ := nativeEval(w, `return {mode:document.documentElement.dataset.youyuMode,transition:document.documentElement.dataset.youyuTransition,visibility:document.visibilityState,size:[innerWidth,innerHeight],advanced:!!document.querySelector('.advanced-shell'),errors:window.__youyuSmokeErrors};`)
 		return fmt.Errorf("professional layout did not settle: %v (native bounds %+v)", state, w.ContentBounds())
 	}
+	if err := capture("home"); err != nil {
+		return err
+	}
 	if err := check("private entry", `const b=document.querySelector(".version-chip");b.focus();for(let i=0;i<6;i++)b.click();if(document.querySelector("dialog"))return false;b.click();return true;`); err != nil {
 		return err
 	}
 	if err := until(`return !!document.querySelector(".cloud-panel[open]");`); err != nil {
 		return fmt.Errorf("cloud panel did not open: %w", err)
+	}
+	if err := capture("cloud"); err != nil {
+		return err
 	}
 	if err := check("opt in", `const b=document.querySelector(".cloud-panel .wide-button"); if (b?.textContent!=="启用") return false; b.click();return true;`); err != nil {
 		return err
@@ -248,14 +298,17 @@ func checkProductWindow() error {
 	}
 	if err := check("submit form", `
 const change=(name,value)=>{const field=document.querySelector('input[name="'+name+'"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,value);field.dispatchEvent(new Event('input',{bubbles:true}));};
-change('name','本机验收'); change('registration-passphrase','local-test-only');
+change('name','本机验收');change('device-name','隔离测试机'); change('registration-passphrase','local-test-only');
 await new Promise(r=>setTimeout(r,20));document.querySelector('button[type="submit"]').click();return true;`); err != nil {
 		return err
 	}
 	if err := until(`return !!document.querySelector('.cloud-account');`); err != nil {
 		return fmt.Errorf("activation did not show the cloud account")
 	}
-	if err := check("registered snapshot", `const s=await window.youyu.getSnapshot();return s.trafficIdentity.name==='本机验收'&&s.remoteConfigReady===true&&s.status==='stopped';`); err != nil {
+	if err := check("registered snapshot", `const s=await window.youyu.getSnapshot();return s.trafficIdentity.name==='本机验收'&&s.trafficIdentity.deviceName==='隔离测试机'&&s.remoteConfigReady===true&&s.status==='stopped';`); err != nil {
+		return err
+	}
+	if err := capture("account"); err != nil {
 		return err
 	}
 	if err := check("sync in cloud panel", `const b=document.querySelector(".cloud-actions .wide-button");if (b?.textContent!=="同步")return false; b.click();return true;`); err != nil {
@@ -265,6 +318,9 @@ await new Promise(r=>setTimeout(r,20));document.querySelector('button[type="subm
 		return fmt.Errorf("manual sync failed: %w", err)
 	}
 	if recoveryFixture != "1" && updateFixture != "1" {
+		if err := checkManagedConfig(check, until, capture); err != nil {
+			return err
+		}
 		if err := check("disable", `document.querySelector(".cloud-actions button").click();return true`); err != nil {
 			return err
 		}
@@ -288,6 +344,9 @@ await new Promise(r=>setTimeout(r,20));document.querySelector('button[type="subm
 		}
 		if err := until(fmt.Sprintf(`return document.querySelector('.main-surface .workspace-header h1')?.textContent===%q;`, title)); err != nil {
 			return fmt.Errorf("failed to route to %s", label)
+		}
+		if err := capture(label); err != nil {
+			return err
 		}
 		if label == "测试" {
 			if err := check("tco service row", `return Array.from(document.querySelectorAll('.test-service-name')).some(el=>el.textContent.trim()==='t.co 短链');`); err != nil {

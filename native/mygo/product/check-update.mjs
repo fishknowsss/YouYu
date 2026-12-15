@@ -66,7 +66,7 @@ try {
     pkg + 'packageUpdateFeed=' + endpoint + '/feed',
     pkg + 'packageUpdateKey=' + raw
   ];
-  execFileSync('go', ['build', '-ldflags', params.map((p) => '-X ' + p).join(' '), '-o', binary, '.'], {
+  execFileSync('go', ['build','-tags','youyucheck', '-ldflags', params.map((p) => '-X ' + p).join(' '), '-o', binary, '.'], {
     cwd: here,
     env: goEnv
   });

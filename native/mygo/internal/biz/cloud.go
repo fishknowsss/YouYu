@@ -48,6 +48,19 @@ func (s *Service) loadCloudPreference() {
 	}
 }
 
+func validateSubscription(raw *string) error {
+	if raw == nil || strings.TrimSpace(*raw) == "" {
+		return nil
+	}
+	address := strings.TrimSpace(*raw)
+	u, err := url.Parse(address)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(address) > 8192 ||
+		(u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackURL(address))) {
+		return errors.New("请填写有效的 HTTPS 订阅地址")
+	}
+	return nil
+}
+
 func (s *Service) newCloudSession() (*cloudSession, error) {
 	endpoint := strings.TrimSpace(s.opts.Endpoint)
 	if endpoint == "" {
@@ -70,7 +83,7 @@ func (s *Service) newCloudSession() (*cloudSession, error) {
 	session := &cloudSession{
 		account: store, ctx: ctx, cancel: cancel,
 		remote:   NewRemoteConfigClient(dir, endpoint, s.opts.AppVersion, store),
-		reporter: &TrafficReporter{store: store, endpoint: strings.TrimRight(endpoint, "/"), appVersion: s.opts.AppVersion, getProxyURL: s.proxyURL},
+		reporter: &TrafficReporter{store: store, endpoint: strings.TrimRight(endpoint, "/"), appVersion: s.opts.AppVersion, getProxyURL: s.proxyURL, deviceKey: s.opts.DeviceKey},
 	}
 	return session, nil
 }
@@ -154,6 +167,11 @@ func (s *Service) setCloudEnabled(ctx context.Context, enabled bool) error {
 			return err
 		}
 	}
+	if old != nil {
+		if err = old.account.Flush(); err != nil {
+			return errors.New("请先保存当前用户的流量记录")
+		}
+	}
 	if err = writeJSONAtomic(filepath.Join(s.opts.DataDir, "cloud.json"), cloudPreference{Version: 1, Enabled: enabled}); err != nil {
 		if restart {
 			_ = s.startLocked(ctx)
@@ -213,9 +231,13 @@ func (s *Service) bumpSubscriptionRevision() {
 // The local ledger has no device seed, report IDs or pending bytes. Account
 // samples only ever contain deltas measured with a verified session active.
 func (s *Service) recordTraffic(up, down int64, node string, ms int64, now time.Time) {
-	s.traffic.AddTraffic(up, down, node, ms, now)
+	if err := s.traffic.AddTraffic(up, down, node, ms, now); err != nil {
+		s.recordError(errors.New("本机流量暂未保存"))
+	}
 	if c := s.cloud.Load(); c != nil {
-		c.account.AddTraffic(up, down, node, ms, now)
+		if err := c.account.AddTraffic(up, down, node, ms, now); err != nil {
+			s.recordError(errors.New("云端用量暂未保存"))
+		}
 	}
 }
 
@@ -283,6 +305,18 @@ func (s *Service) syncCloudLocked(ctx context.Context, c *cloudSession, manual b
 	return nil
 }
 
+func (c *cloudSession) bind(ctx context.Context) (context.Context, func()) {
+	if c == nil {
+		return ctx, func() {}
+	}
+	bound, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(c.ctx, cancel)
+	if c.ctx.Err() != nil {
+		cancel()
+	}
+	return bound, func() { stop(); cancel() }
+}
+
 func (s *Service) cloudAction(ctx context.Context, method string, args []json.RawMessage) error {
 	if method == "setCloudEnabled" {
 		if len(args) != 1 || (string(args[0]) != "true" && string(args[0]) != "false") {
@@ -299,11 +333,38 @@ func (s *Service) cloudAction(ctx context.Context, method string, args []json.Ra
 		}
 		return errors.New("云服务未启用")
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(c.ctx, cancel)
-	defer stop()
+	ctx, cancel := c.bind(ctx)
 	defer cancel()
 	switch method {
+	case "saveCloudConfig":
+		var in struct {
+			SubscriptionURL *string `json:"subscriptionUrl"`
+			RuleProfile     *string `json:"ruleProfile"`
+		}
+		if len(args) < 1 || json.Unmarshal(args[0], &in) != nil || in.SubscriptionURL == nil && in.RuleProfile == nil {
+			return errors.New("请先修改配置")
+		}
+		if err := validateSubscription(in.SubscriptionURL); err != nil {
+			return err
+		}
+		if in.RuleProfile != nil && *in.RuleProfile != "subscription" && *in.RuleProfile != "ruleset" {
+			return errors.New("请选择规则来源")
+		}
+		active := c.active()
+		if !active.Ready || !active.CanEditManagedConfig {
+			return errors.New("当前云端配置只读")
+		}
+		changed, _, err := c.remote.UpdateUserConfig(ctx, in.SubscriptionURL, in.RuleProfile, s.proxyURL())
+		if err != nil {
+			return err
+		}
+		if changed {
+			s.bumpSubscriptionRevision()
+			if s.isRunning() {
+				return s.restartLocked(ctx)
+			}
+		}
+		return nil
 	case "registerTrafficIdentity":
 		var in TrafficRegistrationInput
 		if len(args) != 1 || json.Unmarshal(args[0], &in) != nil {

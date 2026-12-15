@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { DemoMacTitlebar } from './demo-mac-titlebar';
 import { App } from '../src/renderer/App';
 import { RendererErrorBoundary } from '../src/renderer/components/RendererErrorBoundary';
-import { createDevYouYuApi } from '../src/renderer/devApi';
+import { createDevYouYuApi } from './demo-api';
 import type { AppSnapshot } from '../src/shared/ipc';
 import '../src/renderer/styles.css';
 import '../src/renderer/desktop/material.css';

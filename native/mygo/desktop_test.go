@@ -1,10 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"os/exec"
+	"os"
 	"testing"
 	"time"
 
@@ -111,77 +110,35 @@ func TestPetSnapAndClamp(t *testing.T) {
 	}
 }
 
-func TestNoticeGeometryMatchesWindows(t *testing.T) {
-	// The oracle calls the existing release function, not another copy of its math.
-	type rect struct {
-		X      int `json:"x"`
-		Y      int `json:"y"`
-		Width  int `json:"width"`
-		Height int `json:"height"`
-	}
-	type fixture struct {
-		Pet  rect `json:"pet"`
-		Area rect `json:"area"`
-	}
-	fixtures := []fixture{}
-	for _, a := range []rect{{0, 25, 1512, 920}, {-1920, -100, 1920, 1040}, {0, 0, 480, 320}} {
-		for _, x := range []int{a.X, a.X + a.Width/2 - 95, a.X + a.Width - 190} {
-			for _, y := range []int{a.Y, a.Y + a.Height/2 - 106, a.Y + a.Height - 212} {
-				fixtures = append(fixtures, fixture{rect{x, y, 190, 212}, a})
-			}
+// Inputs and expected results captured directly from v1.8.7 windowSizing.ts
+// and noticePlacement.ts before retirement. Includes negative monitor origins.
+func TestWindowsGeometryCompatibility(t *testing.T) {
+	var cases struct {
+		Notices  []struct{ Pet, Area, Expected mygo.Rectangle }
+		Displays []struct {
+			Size, WorkAreaSize size
+			Expected           metrics
 		}
 	}
-	data, _ := json.Marshal(fixtures)
-	cmd := exec.Command("node", "geometry-oracle.mjs")
-	cmd.Stdin = bytes.NewReader(data)
-	output, err := cmd.Output()
+	data, err := os.ReadFile("testdata/windows-v1.8.7.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var expected []rect
-	if err := json.Unmarshal(output, &expected); err != nil {
+	if err = json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
 	}
-	if len(expected) != len(fixtures) {
-		t.Fatal("incomplete geometry oracle")
+	if len(cases.Notices) != 27 || len(cases.Displays) != 12 {
+		t.Fatal("incomplete geometry data")
 	}
-	for i, f := range fixtures {
-		p, a := f.Pet, f.Area
-		b := noticeBounds(mygo.Rectangle{X: p.X, Y: p.Y, Width: p.Width, Height: p.Height}, mygo.Rectangle{X: a.X, Y: a.Y, Width: a.Width, Height: a.Height})
-		if b != (mygo.Rectangle{X: expected[i].X, Y: expected[i].Y, Width: 336, Height: 188}) {
-			t.Errorf("fixture %d: %+v != %+v", i, b, expected[i])
+	for _, f := range cases.Notices {
+		if got := noticeBounds(f.Pet, f.Area); got != f.Expected {
+			t.Errorf("notice %+v, want %+v", got, f.Expected)
 		}
 	}
-}
-
-func TestWindowMetricsMatchesWindows(t *testing.T) {
-	displays := []display{
-		{size{1024, 576}, size{1024, 552}},
-		{size{1536, 864}, size{1536, 824}},
-		{size{1920, 1080}, size{1920, 1040}},
-		{size{2048, 1152}, size{2048, 1112}},
-		{size{2560, 1440}, size{2560, 1400}},
-		{size{1920, 1080}, size{1200, 500}},
-		{size{3840, 2160}, size{3840, 2100}},
-	}
-	for _, d := range displays {
-		got, err := calculate(d)
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, _ := json.Marshal(d)
-		cmd := exec.Command("node", "metrics.mjs")
-		cmd.Stdin = bytes.NewReader(raw)
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		var want metrics
-		if err := json.Unmarshal(out, &want); err != nil {
-			t.Fatal(err)
-		}
-		if got != want {
-			t.Errorf("display %+v: got %+v, want %+v", d, got, want)
+	for _, f := range cases.Displays {
+		got, err := calculate(display{f.Size, f.WorkAreaSize})
+		if err != nil || got != f.Expected {
+			t.Errorf("display %+v got %+v, error %v", f, got, err)
 		}
 	}
 }
