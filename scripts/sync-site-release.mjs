@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { renderSitePages } from './site-pages.mjs';
 
 const root = new URL('../', import.meta.url);
-const { version } = JSON.parse(await readFile(new URL('package.json', root), 'utf8'));
+const { windows:version } = JSON.parse(await readFile(new URL('site/published.json', root), 'utf8'));
 const readmePath = new URL('README.md', root);
 const readme = await readFile(readmePath, 'utf8');
 if (!/^当前版本为 .+$/m.test(readme)) throw new Error('README current release paragraph is missing.');

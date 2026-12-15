@@ -38,14 +38,14 @@ const services: Array<{
   { key: 'claude', name: 'Claude', url: 'https://claude.ai', category: 'ai' },
   { key: 'gemini', name: 'Gemini', url: 'https://gemini.google.com', category: 'ai' },
   { key: 'flow', name: 'Flow', url: 'https://labs.google/fx/tools/flow', category: 'special' },
-  { key: 'pixverse', name: 'PixVerse', url: 'https://app.pixverse.ai', category: 'ai' },
   { key: 'microsoftStore', name: 'Microsoft 商店', url: 'https://apps.microsoft.com', category: 'special' },
   { key: 'discord', name: 'Discord', url: 'https://discord.com', category: 'special' },
   { key: 'turnstile', name: 'Cloudflare 验证', url: 'https://challenges.cloudflare.com', category: 'special' },
   { key: 'recaptcha', name: 'Google 验证', url: 'https://www.recaptcha.net', category: 'special' },
   { key: 'hcaptcha', name: 'hCaptcha', url: 'https://js.hcaptcha.com', category: 'special' },
   { key: 'google', name: 'Google', url: 'https://www.google.com', category: 'global' },
-  { key: 'cloudflare', name: 'Cloudflare', url: 'https://www.cloudflare.com', category: 'global' }
+  { key: 'cloudflare', name: 'Cloudflare', url: 'https://www.cloudflare.com', category: 'global' },
+  { key: 'tco', name: 't.co 短链', url: 'https://t.co', category: 'special' }
 ];
 
 const maxCacheEntries = 12;
@@ -229,7 +229,7 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
     <section className="workspace advanced-workspace test-workspace" aria-label="测试">
       <WorkspaceHeader
         title="测试"
-        description={proxyReady ? `当前节点：${snapshot.currentNode}` : '先启动代理'}
+        description={proxyReady ? `当前节点：${snapshot.currentNode}` : '开启代理后可测各站点连通状态'}
         actions={
           <button
             className="wide-button"

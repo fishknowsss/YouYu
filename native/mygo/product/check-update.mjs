@@ -17,7 +17,7 @@ const dir = await mkdtemp(join(tmpdir(), 'youyu-signed-update-'));
 const app = join(dir, 'YouYu.app'),
   binary = join(app, 'Contents/MacOS/YouYu');
 const archive = join(dir, 'update.tar.gz'),
-  version = JSON.parse(await readFile(join(here, 'product/version.json'))).version;
+  version = JSON.parse(await readFile(join(import.meta.dirname, '../../../package.json'))).version;
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 let signature,
   size,

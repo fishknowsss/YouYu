@@ -68,7 +68,7 @@ async function start() {
       '-business-stdio',
       dir,
       profile,
-      JSON.parse(await readFile(join(import.meta.dirname, 'version.json'), 'utf8')).version
+      JSON.parse(await readFile(join(import.meta.dirname, '../../../package.json'), 'utf8')).version
     ],
     {
       env: { ...process.env, SSL_CERT_FILE: join(dir, 'cert.pem'), NODE_EXTRA_CA_CERTS: join(dir, 'cert.pem') },
@@ -285,7 +285,9 @@ rules:
   await writeFile(join(dir, 'traffic-api-url.txt'), origin);
   await start();
   assert.equal((await call('getSnapshot')).status, 'stopped');
-  await assert.rejects(call('start'), /登记/);
+  await assert.rejects(call('start'), /订阅/);
+  await assert.rejects(call('registerTrafficIdentity', {name:'验收',passphrase:'disabled'}), /云服务未启用/);
+  await call('setCloudEnabled',true);
   const registered = await call('registerTrafficIdentity', { name: '本机验收', passphrase: 'local-test-only' });
   assert.equal(registered.trafficIdentity.name, '本机验收');
   assert.equal(registered.remoteConfigReady, true);

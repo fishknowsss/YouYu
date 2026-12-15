@@ -1,7 +1,7 @@
-import type { AppStatus } from '../../../src/shared/ipc';
-import { MacMaterial } from '../mac-material';
+import type { AppStatus } from '../../shared/ipc';
+import { DesktopMaterial } from './Material';
 
-export function MacPowerButton({ status, busy, busyLabel, onStart, onStop }: {
+export function PowerButton({ status, busy, busyLabel, onStart, onStop }: {
   status: AppStatus;
   busy: boolean;
   busyLabel: string;
@@ -21,7 +21,7 @@ export function MacPowerButton({ status, busy, busyLabel, onStart, onStop }: {
         if (!busy) (running ? onStop : onStart)();
       }}
     >
-      <MacMaterial kind="action" />
+      <DesktopMaterial kind="action" />
       <span className="power-dot" aria-hidden="true" />
       <span>{label}</span>
     </button>

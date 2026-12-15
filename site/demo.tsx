@@ -1,12 +1,13 @@
 import { createRoot } from 'react-dom/client';
+import { DemoMacTitlebar } from './demo-mac-titlebar';
 import { App } from '../src/renderer/App';
 import { RendererErrorBoundary } from '../src/renderer/components/RendererErrorBoundary';
 import { createDevYouYuApi } from '../src/renderer/devApi';
 import type { AppSnapshot } from '../src/shared/ipc';
 import '../src/renderer/styles.css';
-import '../native/mygo/mac-material.css';
-import '../native/mygo/mac-shell.css';
-import '../native/mygo/mac-dark.css';
+import '../src/renderer/desktop/material.css';
+import '../src/renderer/desktop/shell.css';
+import '../src/renderer/desktop/dark.css';
 import './demo-mac.css';
 
 declare const __YOUYU_APP_VERSION__: string;
@@ -19,7 +20,7 @@ const initialTheme =
       ? 'dark'
       : 'light';
 
-document.documentElement.classList.add('youyu-mac');
+document.documentElement.classList.add('youyu-desktop');
 document.documentElement.dataset.theme = initialTheme;
 document.documentElement.dataset.youyuMode = params.get('mode') === 'easy' ? 'easy' : 'advanced';
 
@@ -135,7 +136,7 @@ window.youyu = new Proxy(enhancedApi, {
 const root = createRoot(document.getElementById('root')!);
 root.render(
   <RendererErrorBoundary>
-    <App />
+    <App Titlebar={DemoMacTitlebar} demo />
   </RendererErrorBoundary>
 );
 

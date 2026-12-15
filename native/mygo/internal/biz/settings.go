@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	settingsFileName                 = "settings.json"
-	currentSettingsVersion           = 6
-	remoteRuleOwnershipMigrationVer  = 6
-	defaultSubscriptionRefreshHours  = 12
+	settingsFileName                = "settings.json"
+	currentSettingsVersion          = 6
+	remoteRuleOwnershipMigrationVer = 6
+	defaultSubscriptionRefreshHours = 12
 )
 
 func jsonUnmarshal(data []byte, v any) error { return json.Unmarshal(data, v) }
@@ -102,13 +102,7 @@ func (s *SettingsStore) Update(in AppSettingsInput) (AppSettings, error) {
 	if in.SubscriptionURL != nil {
 		cur.LocalSubscriptionURL = strings.TrimSpace(*in.SubscriptionURL)
 	}
-	if in.RemoteSubscriptionURL.Set {
-		if in.RemoteSubscriptionURL.Valid {
-			cur.RemoteSubscriptionURL = strings.TrimSpace(in.RemoteSubscriptionURL.Value)
-		} else {
-			cur.RemoteSubscriptionURL = ""
-		}
-	}
+
 	if in.Mode != nil {
 		cur.Mode = *in.Mode
 	}
@@ -254,10 +248,6 @@ func defaultSettings() AppSettings {
 func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 	localSub := strings.TrimSpace(v.LocalSubscriptionURL)
 	remoteSub := strings.TrimSpace(v.RemoteSubscriptionURL)
-	effectiveSub := remoteSub
-	if effectiveSub == "" {
-		effectiveSub = localSub
-	}
 	secret := v.ControllerSecret
 	if len(secret) < 16 {
 		secret = randomHex(16)
@@ -284,9 +274,9 @@ func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 	}
 	return AppSettings{
 		SettingsVersion:       currentSettingsVersion,
-		SubscriptionURL:       effectiveSub,
+		SubscriptionURL:       localSub,
 		LocalSubscriptionURL:  localSub,
-		RemoteSubscriptionURL: remoteSub,
+		RemoteSubscriptionURL: "",
 		ControllerSecret:      secret,
 		Mode:                  mode,
 		Strategy:              strategy,

@@ -1,5 +1,6 @@
 import { memo, useDeferredValue, useMemo, useState } from 'react';
 import type { AppSnapshot } from '../../shared/ipc';
+import { NodeSortToggle, sortNodes, useNodeSort } from '../desktop/NodeControls';
 import { NodeList } from '../components/NodeList';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 
@@ -30,6 +31,7 @@ function NodeSelectView({
   onCancelTestAll,
   onRefresh
 }: NodeSelectProps) {
+  const [nodeSort, setNodeSort] = useNodeSort();
   const [filter, setFilter] = useState('');
   const query = useDeferredValue(filter.trim().toLocaleLowerCase());
   const nodes = useMemo(
@@ -60,6 +62,7 @@ function NodeSelectView({
         description={exitDescription}
         actions={
           <>
+            <NodeSortToggle sort={nodeSort} onChange={setNodeSort} />
             <input
               className="node-filter"
               type="search"
@@ -86,7 +89,7 @@ function NodeSelectView({
       />
       <section className="panel list-panel">
         <NodeList
-          nodes={nodes}
+          nodes={sortNodes(nodes,nodeSort)}
           selectionBusy={Boolean(snapshot.nodeListUnavailable) || (busy && !testingAll)}
           testingBusy={Boolean(snapshot.nodeListUnavailable) || busy}
           switchingNode={switchingNode}

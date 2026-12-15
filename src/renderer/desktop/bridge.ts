@@ -1,4 +1,6 @@
-import { createDevYouYuApi } from '../../src/renderer/devApi';
+import { installDesktopShell } from './shell';
+import { setServiceUnavailable, installServiceRecovery } from './ServiceState';
+import { createDevYouYuApi } from '../devApi';
 import type {
   AppSnapshot,
   DesktopNoticeApi,
@@ -6,7 +8,7 @@ import type {
   DesktopPetApi,
   DesktopPetState,
   RendererWindowApi
-} from '../../src/shared/ipc';
+} from '../../shared/ipc';
 
 type Reply = { role: 'main' | 'pet' | 'notice'; state: DesktopPetState; snapshot: DesktopNoticeSnapshot };
 type NativeRuntime = {
@@ -16,24 +18,24 @@ type NativeRuntime = {
 };
 
 export async function installNativeBridge() {
-  if (new URLSearchParams(location.search).get('native') !== '1') return;
+  if (import.meta.env.DEV && new URLSearchParams(location.search).get('native') !== '1') return;
   const native = (window as unknown as { mygo: NativeRuntime }).mygo;
   if (!native) throw new Error('MyGo runtime required for native desktop preview');
   const invoke = (op: string, input = {}) => native.call('Desktop.Invoke', op, input);
   const { role, state: initialState } = await invoke('role');
-  if (role === 'pet' && native.platform === 'darwin') {
-    document.documentElement.classList.add('youyu-mac-pet');
-    await import('./mac-pet.css');
+ document.documentElement.dataset.platform = native.platform;
+  if (role === 'pet') {
+    document.documentElement.classList.add('youyu-desktop-pet');
+    await import('./pet.css');
   }
-  if (role === 'notice' && native.platform === 'darwin') {
-    document.documentElement.classList.add('youyu-mac-notice');
-    await import('./mac-dark.css');
+  if (role === 'notice') {
+    document.documentElement.classList.add('youyu-desktop-notice');
+    await import('./dark.css');
   }
-  if (role === 'main' && native.platform === 'darwin') {
-    const { installMacShell } = await import('./mac-shell');
-    await installMacShell((mode, animated) => native.call<boolean>('Desktop.ResizeMain', mode, animated));
+  if (role === 'main') {
+    await installDesktopShell((mode, animated) => native.call<boolean>('Desktop.ResizeMain', mode, animated));
     const observer = new MutationObserver(() => {
-      if (!document.querySelector('.app-shell,.registration-gate,.renderer-snapshot-state')) return;
+      if (!document.querySelector('.app-shell,.renderer-snapshot-actions,.renderer-snapshot-state[role="alert"]')) return;
       observer.disconnect();
       void invoke('mainReady');
     });
@@ -127,8 +129,7 @@ export async function installNativeBridge() {
       () => removeEventListener('contextmenu', contextMenu)
     );
   } else if (import.meta.env.PROD) {
-    const { liveBusiness } = await import('./product/bridge');
-    const { setServiceUnavailable, installServiceRecovery } = await import('./product/ServiceState');
+    const { liveBusiness } = await import('./business');
     installServiceRecovery(() => native.call('Business.Invoke', 'reopenService', '[]'));
     disposers.push(native.on<string>('youyu:serviceExit', setServiceUnavailable));
     if (JSON.parse(await native.call<string>('Business.Invoke', 'serviceAvailable', '[]')) === false)

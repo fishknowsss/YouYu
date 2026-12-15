@@ -27,7 +27,7 @@ export function useAdvancedModeShortcut(usageMode: UsageMode, onUsageModeChange:
     let sequenceIndex = 0;
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (isEditableShortcutTarget(event.target)) return;
+      if (document.querySelector('dialog[open]') || isEditableShortcutTarget(event.target)) return;
 
       const expectedKey = advancedSequence[sequenceIndex];
       if (event.code === expectedKey) {

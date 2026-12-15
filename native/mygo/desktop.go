@@ -414,6 +414,9 @@ func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 		base, _ := url.Parse(os.Getenv("MYGO_DEV_URL"))
 		if productVersion != "" {
 			base, _ = url.Parse("mygo://localhost")
+			if runtime.GOOS == "windows" && err == nil && u.Scheme == "http" && u.Host == "mygo.localhost" {
+				base, _ = url.Parse("http://mygo.localhost")
+			}
 		}
 		// Native prototype loads only its own origin; window.open is denied.
 		if err != nil || base == nil || u.Scheme != base.Scheme || u.Host != base.Host {
@@ -657,7 +660,7 @@ func initDesktop(d *Desktop, m metrics) error {
 		})
 	}
 	var err error
-	d.tray, err = mygo.NewTray(mygo.TrayOptions{ID: "youyu-smoke", Icon: trayIcon(), IconIsTemplate: true, ToolTip: "YouYu", Menu: d.menu})
+	d.tray, err = mygo.NewTray(mygo.TrayOptions{ID: "youyu-smoke", Icon: trayIcon(), IconIsTemplate: runtime.GOOS == "darwin", ToolTip: "YouYu", Menu: d.menu})
 	if err != nil {
 		return fmt.Errorf("create tray: %w", err)
 	}
@@ -754,7 +757,7 @@ func (d *Desktop) waitForRenderer(w *mygo.Window, gen uint64) {
 		}
 		// Give a hidden WKWebView a chance to finish the layout after its
 		// modules mount. This also covers a lost renderer-ready notification.
-		mounted, err := w.Page().EvalContext(ctx, `!!document.querySelector('.app-shell, .registration-gate, .renderer-snapshot-actions, .renderer-snapshot-state[role="alert"]')`)
+		mounted, err := w.Page().EvalContext(ctx, `!!document.querySelector('.app-shell, .renderer-snapshot-actions, .renderer-snapshot-state[role="alert"]')`)
 		if err != nil || mounted != true {
 			ready = false
 			continue

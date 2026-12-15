@@ -15,7 +15,7 @@ type BandwidthEntry = {
   error?: string;
 };
 
-type MacBandwidthApi = {
+type BandwidthApi = {
   testNodeBandwidth?: (nodeName: string, durationSec?: number) => Promise<NodeBandwidthResult>;
 };
 
@@ -45,11 +45,11 @@ function formatMbps(mbps: number): string {
   return '<0.1M';
 }
 
-export function MacNodeBandwidth({ nodeName, disabled }: { nodeName: string; disabled: boolean }) {
-  const entry = useSyncExternalStore(subscribe, () => getEntry(nodeName));
+export function NodeBandwidth({ nodeName, disabled }: { nodeName: string; disabled: boolean }) {
+  const entry = useSyncExternalStore(subscribe, () => getEntry(nodeName), () => emptyEntry);
 
   async function runProbe() {
-    const api = window.youyu as (typeof window.youyu & MacBandwidthApi) | undefined;
+    const api = window.youyu as (typeof window.youyu & BandwidthApi) | undefined;
     if (!api?.testNodeBandwidth || disabled || entry.testing) return;
     entries.set(nodeName, { testing: true });
     emit();

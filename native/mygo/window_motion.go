@@ -75,9 +75,6 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 	if mode != "easy" && mode != "advanced" {
 		return false, errors.New("invalid window mode")
 	}
-	if runtime.GOOS != "darwin" {
-		return true, nil
-	}
 	var done chan bool
 	_, err := d.perform(ctx, func() (DesktopReply, error) {
 		if d.main == nil || d.main != w {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 
 // A non-empty version selects the signed bundle's frontend and in-process Go business service.
 var productVersion string
+var mihomoDigest string
 var resourceDir, dataDir string
 var verifyWindow bool
 var service = &Business{}
@@ -25,6 +27,7 @@ var serviceExited = mygo.NewEvent[string]("youyu:serviceExit")
 
 type Business struct {
 	mu            sync.Mutex
+	closeMu       sync.Mutex
 	engine        *biz.Service
 	finishFixture func()
 	unavailable   chan struct{}
@@ -46,6 +49,7 @@ func (s *Business) start() error {
 	}
 	engine, err := biz.NewService(biz.Options{
 		ResourcesDir: resourceDir,
+		MihomoSHA256: mihomoDigest,
 		DataDir:      dataDir,
 		AppVersion:   productVersion,
 		Endpoint:     endpoint,
@@ -200,27 +204,27 @@ func (s *Business) Invoke(ctx context.Context, method, arguments string) (string
 }
 
 func (s *Business) close() error {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
 	if s.closing.Swap(true) {
 		return nil
 	}
 	s.mu.Lock()
 	engine := s.engine
-	finish := s.finishFixture
-	s.engine = nil
-	s.finishFixture = nil
-	if s.unavailable != nil {
-		select {
-		case <-s.unavailable:
-		default:
-			close(s.unavailable)
+	s.mu.Unlock()
+	if engine != nil {
+		if err := engine.Close(); err != nil {
+			s.closing.Store(false)
+			return err
 		}
 	}
+	s.markUnavailable()
+	s.mu.Lock()
+	finish := s.finishFixture
+	s.engine, s.finishFixture = nil, nil
 	s.mu.Unlock()
 	if finish != nil {
-		defer finish()
-	}
-	if engine != nil {
-		return engine.Close()
+		finish()
 	}
 	return nil
 }
@@ -231,11 +235,14 @@ func initProduct() error {
 		return err
 	}
 	resourceDir = filepath.Clean(filepath.Join(filepath.Dir(exe), "../Resources"))
+	if runtime.GOOS == "windows" {
+		resourceDir = filepath.Join(filepath.Dir(exe), "resources")
+	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return err
 	}
-	dataDir = filepath.Join(base, "YouYu")
+	dataDir = filepath.Join(base, "YouYu", "v2")
 	if verifyWindow && recoveryFixture == "1" {
 		work, err := os.Getwd()
 		if err != nil {

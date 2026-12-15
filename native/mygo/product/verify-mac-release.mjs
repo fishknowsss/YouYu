@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const here = fileURLToPath(new URL('../', import.meta.url));
 const root = resolve(here, '../..');
 const dist = join(root, 'mac-builds');
-const version = JSON.parse(readFileSync(join(here, 'product/version.json'), 'utf8')).version;
+const version = JSON.parse(readFileSync(join(import.meta.dirname, '../../../package.json'), 'utf8')).version;
 const channel = JSON.parse(readFileSync(join(here, 'product/update-channel.json'), 'utf8'));
 
 async function sha256File(filePath) {

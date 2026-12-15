@@ -207,25 +207,26 @@ func isLoopbackURL(raw string) bool {
 type MihomoProcess struct {
 	mu               sync.Mutex
 	binaryPath       string
+	expectedHash     string
 	userDataDir      string
 	platform         PlatformAdapter
 	logLine          func(string)
 	onUnexpectedExit func(string)
 
-	cmd              *exec.Cmd
-	done             chan struct{}
-	stopping         bool
-	ports            RuntimePorts
-	secret           string
-	loadedSubURL     string
-	loadedInterface  string
-	httpClient       *http.Client
+	cmd             *exec.Cmd
+	done            chan struct{}
+	stopping        bool
+	ports           RuntimePorts
+	secret          string
+	loadedSubURL    string
+	loadedInterface string
+	httpClient      *http.Client
 
-	cacheMu          sync.Mutex
-	delayCache       map[string]int
-	probeSuccess     map[string]int
-	testStateCache   map[string]string
-	providerCache    map[string]string
+	cacheMu        sync.Mutex
+	delayCache     map[string]int
+	probeSuccess   map[string]int
+	testStateCache map[string]string
+	providerCache  map[string]string
 }
 
 func NewMihomoProcess(binaryPath, userDataDir string, platform PlatformAdapter, logLine func(string), onUnexpectedExit func(string)) *MihomoProcess {
@@ -330,9 +331,32 @@ func (m *MihomoProcess) readPhysicalUplink(ctx context.Context) (string, error) 
 	return m.platform.ResolvePhysicalUplink(ctx)
 }
 
+func (m *MihomoProcess) verifyBinary() error {
+	if len(m.expectedHash) != 64 {
+		return errors.New("缺少内核校验信息")
+	}
+	info, err := os.Lstat(m.binaryPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("未找到内置代理内核")
+	}
+	f, err := os.Open(m.binaryPath)
+	if err != nil {
+		return errors.New("无法读取内置代理内核")
+	}
+	defer f.Close()
+	hash := sha256.New()
+	if _, err = io.Copy(hash, f); err != nil || hex.EncodeToString(hash.Sum(nil)) != m.expectedHash {
+		return errors.New("内核校验失败，请重新安装")
+	}
+	return nil
+}
+
 func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteCfg *RemoteControlConfig) (RuntimePorts, error) {
 	if strings.TrimSpace(settings.SubscriptionURL) == "" {
 		return RuntimePorts{}, errors.New("请先配置订阅地址")
+	}
+	if err := m.verifyBinary(); err != nil {
+		return RuntimePorts{}, err
 	}
 	ports, err := AllocateDistinctRuntimePorts()
 	if err != nil {
@@ -385,11 +409,17 @@ func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteC
 	valCtx, valCancel := context.WithTimeout(ctx, 15*time.Second)
 	valCmd := exec.CommandContext(valCtx, m.binaryPath, "-t", "-d", valDir, "-f", candidate)
 	valCmd.Env = m.mihomoEnv()
-	valOut, valErr := valCmd.CombinedOutput()
+	var valOut bytes.Buffer
+	valCmd.Stdout, valCmd.Stderr = &valOut, &valOut
+	cleanup, valErr := m.platform.StartChildProcess(valCmd)
+	if valErr == nil {
+		valErr = valCmd.Wait()
+		cleanup()
+	}
 	valCancel()
 	if valErr != nil {
-		if m.logLine != nil && len(valOut) > 0 {
-			m.logLine("[mihomo] 配置校验失败: " + strings.TrimSpace(string(valOut)))
+		if m.logLine != nil && valOut.Len() > 0 {
+			m.logLine("[mihomo] 配置校验失败: " + strings.TrimSpace(valOut.String()))
 		}
 		return RuntimePorts{}, errors.New("订阅配置校验失败")
 	}
@@ -411,10 +441,16 @@ func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteC
 	cmd := exec.Command(m.binaryPath, "-d", workDir, "-f", configPath)
 	cmd.Dir = workDir
 	cmd.Env = m.mihomoEnv()
-	m.platform.PrepareChildProcess(cmd)
-	stdout, _ := cmd.StdoutPipe()
-	stderr, _ := cmd.StderrPipe()
-	if err := cmd.Start(); err != nil {
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return RuntimePorts{}, err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return RuntimePorts{}, err
+	}
+	release, err := m.platform.StartChildProcess(cmd)
+	if err != nil {
 		return RuntimePorts{}, fmt.Errorf("启动代理内核失败: %w", err)
 	}
 	done := make(chan struct{})
@@ -445,6 +481,7 @@ func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteC
 
 	go func() {
 		waitErr := cmd.Wait()
+		release()
 		m.mu.Lock()
 		expected := m.stopping
 		same := m.cmd == cmd
@@ -493,6 +530,11 @@ func (m *MihomoProcess) Stop() error {
 	m.mu.Unlock()
 
 	m.platform.TerminateChildProcess(cmd, done)
+	select {
+	case <-done:
+	default:
+		return errors.New("代理内核尚未退出，请重试")
+	}
 	m.mu.Lock()
 	if m.cmd == cmd {
 		m.cmd = nil
@@ -580,8 +622,8 @@ func (m *MihomoProcess) ctrlRequest(ctx context.Context, method, path string, bo
 }
 
 type mihomoProxyItem struct {
-	Type    string `json:"type"`
-	Now     string `json:"now"`
+	Type    string   `json:"type"`
+	Now     string   `json:"now"`
 	All     []string `json:"all"`
 	History []struct {
 		Delay int `json:"delay"`

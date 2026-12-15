@@ -1,10 +1,11 @@
+import { DesktopMaterial } from '../desktop/Material';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AppSnapshot, MihomoMode, StrategyKey } from '../../shared/ipc';
 import { updateInstallingMessage } from '../../shared/updateProgress';
 import type { UsageMode } from '../components/AppShell';
 import { BrandMark } from '../components/BrandMark';
 import { DashboardPanel } from '../components/DashboardPanel';
-import { PowerButton } from '../components/PowerButton';
+import { PowerButton } from '../desktop/PowerButton';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { isActionErrorMessage, isActionNoticeMessage } from '../actionMessages';
 import { formatUpdateUserMessage, toUserFacingDiagnostic, toVisibleDiagnosticText } from '../../shared/userFacingCopy';
@@ -41,15 +42,7 @@ function EasyHome(props: HomeProps) {
   const starting = props.busyLabel === '启动中' && !running;
   const stopping = props.busyLabel === '停止中';
   const primaryLabel = props.busy ? props.busyLabel || '处理中' : running ? '停止使用' : '一键连接';
-  const connectionPhase: EasyConnectionPhase = failed
-    ? 'failed'
-    : running
-      ? stopping
-        ? 'stopping'
-        : 'running'
-      : starting
-        ? 'starting'
-        : 'stopped';
+  const connectionPhase: EasyConnectionPhase = starting ? 'starting' : stopping ? 'stopping' : failed ? 'failed' : running ? 'running' : 'stopped';
   const boardClassName = [
     'home-board',
     'easy-board',
@@ -83,7 +76,7 @@ function EasyHome(props: HomeProps) {
       <section className={boardClassName}>
         <div className="launch-panel">
           <button
-            className={powerButtonClassName}
+            className={powerButtonClassName} data-connection-phase={connectionPhase}
             disabled={props.busy}
             onClick={handlePrimaryAction}
             aria-label={primaryLabel}
@@ -96,12 +89,12 @@ function EasyHome(props: HomeProps) {
         </div>
         <div className="easy-notice-stack">
           {isActionNoticeMessage(props.message) && (
-            <aside className="easy-info-notice" role="status" aria-live="polite" aria-atomic="true">
+            <aside className="easy-info-notice" data-youyu-floating="" role="status" aria-live="polite" aria-atomic="true"><DesktopMaterial kind="floating" />
               <strong>{props.message}</strong>
             </aside>
           )}
           {isActionErrorMessage(props.message) && (
-            <aside className="easy-error-notice" role="alert" aria-atomic="true">
+            <aside className="easy-error-notice" data-youyu-floating="" role="alert" aria-atomic="true"><DesktopMaterial kind="floating" />
               <strong>{props.message}</strong>
               <button disabled={props.busy} onClick={props.onRepair}>
                 修复
@@ -246,8 +239,8 @@ function EasyUpdateNotice({
       role="status"
       aria-live="polite"
       aria-atomic="true"
-      aria-busy={active}
-    >
+      aria-busy={active} data-youyu-floating="">
+      <DesktopMaterial kind="floating" />
       <div className="easy-update-copy">
         <span>软件更新</span>
         <strong>{text}</strong>
@@ -328,7 +321,7 @@ function AdvancedHome(props: HomeProps) {
         description="代理状态与节点"
         actions={
           <>
-            <button className="secondary-button" onClick={() => props.onUsageModeChange('easy')}>
+            <button className="secondary-button original-mode-return" onClick={() => props.onUsageModeChange('easy')}>
               返回小白
             </button>
             <span
@@ -344,7 +337,7 @@ function AdvancedHome(props: HomeProps) {
       />
 
       <section className={`home-board advanced-board ${running ? 'is-running' : ''} ${failed ? 'is-failed' : ''}`}>
-        <div className="connection-card">
+        <div className="connection-card"><DesktopMaterial kind="panel" />
           <div className="connection-identity">
             <div>
               <span>当前节点</span>
@@ -353,25 +346,26 @@ function AdvancedHome(props: HomeProps) {
           </div>
           <div className="connection-actions">
             <NodeHealth snapshot={props.snapshot} />
-            <div className="node-mode-toggle" aria-label="节点方式">
+            <div className="node-mode-toggle" aria-label="节点方式"><DesktopMaterial kind="selection" />
               <button
                 className={props.snapshot.strategy === 'manual' ? 'active' : ''}
                 aria-pressed={props.snapshot.strategy === 'manual'}
-                disabled={props.busy}
-                onClick={props.onOpenNodes}
+                aria-disabled={props.busy || undefined}
+                onClick={() => { if (!props.busy) props.onOpenNodes(); }}
               >
                 手动
               </button>
               <button
                 className={props.snapshot.strategy !== 'manual' ? 'active' : ''}
                 aria-pressed={props.snapshot.strategy !== 'manual'}
-                disabled={props.busy}
-                onClick={() => props.onStrategyChange('auto')}
+                aria-disabled={props.busy || undefined}
+                onClick={() => { if (!props.busy) props.onStrategyChange('auto'); }}
               >
                 自动
               </button>
             </div>
             <PowerButton
+              busyLabel={props.busyLabel}
               status={props.snapshot.status}
               busy={props.busy}
               onStart={props.onStart}
@@ -381,14 +375,14 @@ function AdvancedHome(props: HomeProps) {
         </div>
 
         <section className="panel mode-panel">
-          <div className="mode-strip" aria-label="代理模式">
+          <div className="mode-strip" aria-label="代理模式"><DesktopMaterial kind="selection" />
             {modeOptions.map((mode) => (
               <button
                 key={mode.key}
                 className={props.snapshot.mode === mode.key ? 'active' : ''}
                 aria-pressed={props.snapshot.mode === mode.key}
-                disabled={props.busy}
-                onClick={() => props.onModeChange(mode.key)}
+                aria-disabled={props.busy || undefined}
+                onClick={() => { if (!props.busy && props.snapshot.mode !== mode.key) props.onModeChange(mode.key); }}
               >
                 {mode.label}
               </button>

@@ -1,14 +1,14 @@
 import { useLayoutEffect, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
-import { BrandMark } from '../../src/renderer/components/BrandMark';
-import type { UsageMode } from '../../src/renderer/components/AppShell';
+import { BrandMark } from '../components/BrandMark';
+import type { UsageMode } from '../components/AppShell';
 
-type MacDesktop = {
+type DesktopHost = {
   resize(mode: UsageMode, animated: boolean): Promise<boolean>;
   professionalScale: number;
 };
 
-let desktop: MacDesktop | undefined;
+let desktop: DesktopHost | undefined;
 let generation = 0;
 let revealTimer: ReturnType<typeof setTimeout> | undefined;
 let requestedMode: UsageMode | undefined;
@@ -55,14 +55,14 @@ const fitProfessionalLayout = (scale: number) => {
   document.documentElement.style.setProperty('--mac-professional-scale', String(fitted));
 };
 
-export async function installMacShell(resize: MacDesktop['resize']) {
+export async function installDesktopShell(resize: DesktopHost['resize']) {
   const scale = (window as Window & { __youyuProfessionalScale?: number }).__youyuProfessionalScale ?? 1;
   desktop = { resize, professionalScale: scale };
   const root = document.documentElement;
-  root.classList.add('youyu-mac');
+  root.classList.add('youyu-desktop');
   root.style.setProperty('--mac-professional-scale', String(scale));
-  await import('./mac-shell.css');
-  await import('./mac-dark.css');
+  await import('./shell.css');
+  await import('./dark.css');
   const mode = new URLSearchParams(location.search).get('mode') === 'advanced' ? 'advanced' : 'easy';
   root.dataset.youyuMode = mode;
   await resize(mode, false);
@@ -74,8 +74,6 @@ export async function installMacShell(resize: MacDesktop['resize']) {
   });
 }
 
-// Called only by the experimental build's existing page action. The original
-// controller still owns mode, page, shortcut and registration behavior.
 export function setDesktopUsageMode(mode: unknown, apply: () => void) {
   if (!desktop || (mode !== 'easy' && mode !== 'advanced')) {
     apply();
@@ -129,7 +127,7 @@ export function setDesktopUsageMode(mode: unknown, apply: () => void) {
   })();
 }
 
-export function MacTitlebar({
+export function DesktopTitlebar({
   usageMode,
   onModeChange
 }: {
@@ -137,7 +135,7 @@ export function MacTitlebar({
   onModeChange: (mode: UsageMode) => void;
 }) {
   const active = Boolean(desktop);
-  const pending = useSyncExternalStore(subscribeMode, getRequestedMode);
+  const pending = useSyncExternalStore(subscribeMode, getRequestedMode, getRequestedMode);
   const targetMode = pending ?? usageMode;
   useLayoutEffect(() => {
     if (!active) return;

@@ -298,7 +298,8 @@ func TestSilentBackgroundErrorsDoNotTripLastErrorAndRetryEOF(t *testing.T) {
 	defer svc.Close()
 	svc.clearLastError()
 
-	if _, err := svc.traffic.ActivateIdentity(TrafficIdentity{
+	callSnapshot(t, svc, "setCloudEnabled", "[true]")
+	if _, err := svc.cloud.Load().account.ActivateIdentity(TrafficIdentity{
 		UserID:             "u1",
 		DeviceID:           "d1",
 		Name:               "测试",

@@ -50,6 +50,10 @@ func checkLiveNetwork() {
 		}
 		mygo.App.Quit()
 	}()
+	if _, err := call("setCloudEnabled", true); err != nil {
+		fmt.Println("LIVE enable-failed")
+		return
+	}
 	_, err := call("registerTrafficIdentity", map[string]string{"name": "本机验收", "passphrase": "local-only"})
 	if err != nil {
 		fmt.Println("LIVE registration-failed")

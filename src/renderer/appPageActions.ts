@@ -1,3 +1,4 @@
+import { setDesktopUsageMode } from './desktop/shell';
 type PageActionDependencies<Page, UsageMode> = {
   homePage: Page;
   nodesPage: Page;
@@ -14,7 +15,7 @@ export function createPageActions<Page, UsageMode>(dependencies: PageActionDepen
 
   function changeUsageMode(next: UsageMode): void {
     advancedUnlockClicks = 0;
-    dependencies.setUsageMode(next);
+    setDesktopUsageMode(next, () => dependencies.setUsageMode(next));
     if (next === dependencies.easyMode) dependencies.setPage(dependencies.homePage);
   }
 

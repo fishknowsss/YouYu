@@ -1,14 +1,13 @@
+import { mountDesktopRenderer } from './desktop/bootstrap';
+import {ServiceState} from './desktop/ServiceState';
 import React, { lazy, Suspense } from 'react';
-import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { RendererErrorBoundary } from './components/RendererErrorBoundary';
 import { DesktopNoticeApp } from './DesktopNoticeApp';
 import { installDevApiFallback } from './devApi';
 import './styles.css';
 
-declare const __YOUYU_DISABLE_PET__: boolean;
 
-installDevApiFallback();
 
 const LazyPetApp = lazy(async () => {
   const module = await import('./PetApp');
@@ -23,7 +22,7 @@ export function RendererRoot() {
     return <DesktopNoticeApp />;
   }
 
-  if (!__YOUYU_DISABLE_PET__ && view === 'pet') {
+  if (view === 'pet') {
     setWindowClass('pet-window');
     return (
       <Suspense
@@ -39,7 +38,7 @@ export function RendererRoot() {
   }
 
   setWindowClass();
-  return <App />;
+  return <ServiceState><App /></ServiceState>;
 }
 
 function setWindowClass(className?: 'desktop-notice-window' | 'pet-window'): void {
@@ -49,10 +48,13 @@ function setWindowClass(className?: 'desktop-notice-window' | 'pet-window'): voi
   }
 }
 
-createRoot(document.getElementById('root') as HTMLElement).render(
+mountDesktopRenderer(() => {
+  if (import.meta.env.DEV) installDevApiFallback();
+  return (
   <React.StrictMode>
     <RendererErrorBoundary>
       <RendererRoot />
     </RendererErrorBoundary>
   </React.StrictMode>
-);
+  );
+});

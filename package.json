@@ -1,10 +1,10 @@
 {
   "name": "youyu",
-  "version": "1.8.7",
+  "version": "2.0.0",
   "private": true,
   "author": "118 Studio",
   "license": "MIT",
-  "description": "YouYu Windows proxy desktop app",
+  "description": "YouYu for Windows and macOS",
   "main": "out/main/index.js",
   "type": "module",
   "scripts": {

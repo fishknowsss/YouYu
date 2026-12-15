@@ -1,54 +1,25 @@
-# YouYu Agent Notes
+# YouYu 2.0 工程约定
 
-沟通交流部分默认中文输出，必要部分使用原始语言。
+## 产品和协作
 
-## UI Rules
+- 只维护 fishknowsss/YouYu 一个仓库和一条长期 main。开发前检查工作区、远端及分叉情况，优先只快进同步，保护未提交文件、私有资料和既有回退点。临时分支验证并合入后再安全清理。未经用户授权不得推送、发布、部署、改生产配置或操作真实用户数据。
+- Windows PC 主导共享架构、数据迁移和 Windows 原生实现。Mac 负责原生适配、视觉品质和 Apple Silicon 实机回归。按任务划分文件，避免同时改同一实现。换机器前核对实际提交和本地差异。未推送的进度不会自动出现在另一台机器上。
+- README.md 面向用户和开发者，AGENTS.md 维护长期目标与规则。LOG.md 是唯一的开发进度、关键决策、验证证据和双端交接记录，按日期写明环境、基线、复现命令、实测结果、遗留风险及下一步。保留必要工程清单、合规材料和版本记录，合并重复计划和过期说明。
+- 默认用自然中文沟通，先给结论，区分实测、推断和待验。持续推进到可用并验证，不为中间阶段反复打包或发版。
 
-- Do not render implementation notes in the UI.
-- Keep Chinese copy natural and concise.
-- Avoid tooltip-like filler text and tiny gray captions.
-- Prioritize whitespace and alignment over extra borders.
+## 架构与体验
 
-## Copywriting Rules
+- 最终产品统一为 MyGo + Go + React。两端共享一套源码、业务核心、界面、数据模型、权限契约和测试。平台差异收在原生适配层。彻底退役 Electron、产品内 Node.js、重复业务引擎、临时桥接和靠字符串改写组件的构建方式。Node.js 仅用于开发工具。两端各内置一份精简、离线可用、可核验来源和哈希的 Mihomo。
+- 以仓库 Mac 稳定版的 UI、布局、材质、动画和交互为对照。保持小白与专业模式、首页、节点、测试、桌宠和设置的结构。保留平台窗口控件、托盘或菜单栏、快捷键、系统外观、权限及网络能力，吸收 Windows 已验证的异常恢复、节点筛选和系统集成经验。动界面前先说明布局和组件树，完成后自查焦点、键盘、缩放、暗色、减少动画及文案。
+- 中文简练，按钮优先 2 至 4 字，空状态直接给下一步。界面不显示实现说明和营销话术，不堆标签、小号灰字、无用提示、光圈或边框。用留白、对齐和清楚的状态表达层次。桌宠可关闭，关闭时释放窗口、渲染和轮询资源，保留再次开启能力。
+- 本地功能无需登记。登记、身份和设备管理、云端配置与订阅同步、流量上报、通知及相关设置只属可选云服务。默认关闭，专业模式左下角版本号连续点击 7 次是唯一管理入口。同步按钮只在该模块内。关闭后停止后台任务与在途请求，不访问云端、不使用缓存云配置、不上报本机用量。旧身份不得自动启用云服务。软件更新独立工作。
+- 主窗、桌宠和通知按真实调用窗口及页面隔离权限。仅主窗可操作业务。保持本地控制器认证、端口隔离、敏感数据脱敏及最小权限。启停、配置、唤醒、账号和更新变更有序执行。先确认恢复仍属于本程序的代理，再停内核；保留用户手动修改。失败须可重试，不能声称已停止。不得擅自改机器代理、路由、登录项或执行提权测试。
+- 迁移先读旧数据并校验，独立目录原子导入，保留原件、备份、用户订阅、设备关联、已加密凭据、流量基线和待报批次。处理旧版各通道、损坏、取消、重复运行、升级失败及回退。不得因切换版本重复登记、漏计、重报，或把其他用户的云配置写入本机。
 
-- 面向中文用户，自然直接。
-- 不使用营销口吻，不使用翻译腔。
-- 按钮优先 2~4 个字。
-- 标签少而准，不堆术语。
-- 空状态只说用户下一步该做什么。
+## 验证和发布
 
-## Delivery Rules
-
-- Before coding, propose layout and component tree for UI work.
-- After coding, self-check against all forbidden UI/copy patterns.
-- Scripts launched through the canonical `WindowsPowerShell\\v1.0\\powershell.exe` path must remain compatible with Windows PowerShell 5.1 and its .NET Framework runtime. Do not use .NET Core-only APIs such as `System.IO.Path.IsPathFullyQualified`; run the real Windows PowerShell compatibility test when changing the update launcher.
-- When updater or installer PowerShell changes, run both the focused real Windows PowerShell 5.1 tests and the full local `npm test` suite with Vitest's default file parallelism. On Actions, keep default file parallelism for the general suite, then run the heavy updater process-boundary file as a separate no-retry phase with its original per-test timeouts. Any production Node, NSIS, or other intermediate process that starts canonical Windows PowerShell 5.1 must remove every case variant of inherited `PSModulePath` and `PSModuleAnalysisCachePath` before the first process starts, so 5.1 rebuilds its native module path and uses its native cache. Actions tests must start through `cmd`, explicitly discard inherited module paths, and may let repeated real-script fixtures reuse only an existing absolute, non-`NUL` analysis-cache file supplied by the runner; unit and spawn-contract tests plus a lightweight poisoned-parent real child must prove production removes both settings, while a cached poisoned-module-path test verifies 5.1 resolves inbox modules from `$PSHOME`. Do not hide cross-version module resolution failures with hard-coded module paths, disabling or custom-prewarming caches, retries, longer timeouts, or `--no-file-parallelism`; reduce duplicate fixture startup or isolate the process boundary, then confirm the exact pushed commit on a fresh Actions runner.
-- For app code or app resource changes that are being delivered locally, read `docs/release-packaging.md`, bump the patch version, and produce the documented Windows installers unless the user explicitly says not to package.
-- For release-delivered app changes, finish the full checklist in `docs/release-packaging.md`: validation, packaging, local archive maintenance, commit, explicit tag push, GitHub Release asset upload, and remote `latest*.yml` verification.
-- Every app release must update README current version and downloads, CHANGELOG, and the introduction website together. Run `npm run site:build` after the version and release notes change, then `npm run validate:repo`; wait for the deployed GitHub Pages site to show the same version and release notes. Run `npm run test:window` to verify real Electron startup layout before packaging.
-- After pushing a release commit to `main`, immediately inspect and wait for the exact commit's `Validate` workflow. Do not create or push the version tag until it is green. After pushing the exact tag, wait for that tag's `Build Windows` workflow before creating or uploading the GitHub Release. A local green run never substitutes for these clean-runner gates; on failure, stop the release, inspect `gh run view <run-id> --log-failed`, fix and push a new commit, then repeat both gates.
-- Pure documentation, project-rule, or archive housekeeping changes do not require a version bump or installer rebuild.
-
-## CDN and Release Network Rules
-
-- Before any GitHub Release upload, Electron/Mihomo cache download, or remote release verification, run `npm run release:network:preflight`. Keep the verified proxy environment for the whole operation; do not clear `HTTP_PROXY`, `HTTPS_PROXY`, or `ALL_PROXY`, and do not force a direct route unless an explicit bounded comparison has already proven it healthier.
-- Never hard-code `127.0.0.1:7890` as a release or agent default. Inspect the current environment, live listener, WinINET settings, and YouYu runtime port before diagnosing or changing proxy configuration; preserve unrelated existing settings.
-- Use `npm run release:verify:remote` as the authoritative remote closure check. It must verify the exact 11 public assets, all three `latest*.yml` files, remote sizes, the complete SHA256 manifest, and local/remote manifest byte equality through the preflight-approved route. Do not replace it with ad-hoc `Invoke-WebRequest`, `gh release download`, or unbounded direct downloads.
-- Release/network diagnostics must not print OAuth tokens, proxy credentials, full authenticated URLs, or process command lines that may contain secrets. Log only sanitized route labels, bounded error details, byte counts, speed, and verification results.
-
-## Packaging Rules
-
-- Use `npm run dist:win:team` for the local private dual-installer handoff; `npm run dist:win:local` is a compatibility alias for the same workflow. It builds only the bundled `-in` and `-no` installers and must not build the standard installer.
-- After both private installers pass normal validation and reverse payload extraction against `resources/default-subscription.in.txt`, the packaging script must atomically refresh the flat `team-builds/` handoff directory with only the current bundled `-in` and `-no` installer EXEs, then clean the private staging output from `release/`. Do not create version subfolders, retain older installers, copy the standard no-suffix installer, or copy `.blockmap` files into this manual-distribution folder.
-- `team-builds/` is gitignored, local-only, and must never be committed, uploaded to GitHub, placed in Actions artifacts, or used as the source of public update assets. Keep the legacy `local-subscription-builds/` ignore guard so old private artifacts cannot be accidentally tracked.
-- Never hand over the `-in` or `-no` installers produced by `npm run dist:win:release` as private local builds. Those same-named public update installers intentionally contain no bundled subscription.
-- Read [docs/release-packaging.md](docs/release-packaging.md) before changing packaging, release, subscription defaults, or versioning.
-- Public GitHub update builds must use `npm run dist:win:release` and produce standard, internal-channel, and no-pet-channel update assets plus `latest.yml`, `latest-in.yml`, and `latest-no.yml`.
-- Public builds must not contain a bundled subscription. `scripts/validate-windows-release.ts` enforces an empty bundled `default-subscription.txt` for standard public builds and for `--public-update` internal/no-pet channel builds.
-- Local internal builds must use `npm run dist:win:in` and produce `release/YouYu-<version>-x64-in.exe`.
-- Local no-desktop-pet builds must use `npm run dist:win:no` and produce `release/YouYu-<version>-x64-no.exe`.
-- The internal subscription source is `resources/default-subscription.in.txt`; it is local-only and gitignored. Never commit it.
-- `dist:win`, `dist:win:in`, and `dist:win:no` run `clean:release`, so each command deletes the previous `release/` output. The team workflow stages its two private EXEs before the next build and treats `team-builds/` as the only successful handoff location; use `release/` for public packaging or single-channel diagnostics, not private distribution.
-- `release-archive/` is the local backup for public update artifacts. Keep only the current build version and the previous two build versions there. New archives use `release-archive/<version>/` and preserve the original names of all 11 public assets, including `latest*.yml`, the Mihomo source archive, and `SHA256SUMS.txt`, so the manifest remains directly verifiable. Anchor retention to the version being packaged; if a higher semantic-version directory already exists, fail before writing or deleting and require manual review. Private bundled `-in` and `-no` handoff installers belong only in the flat `team-builds/` directory; `.blockmap` files remain with update artifacts because they are not needed for manual EXE distribution.
-- If `release-archive/` does not yet satisfy the current-plus-previous-two policy, it can be left empty or partially populated until the next eligible packaging run.
-- When publishing a release, push the exact version tag explicitly. Do not rely on `git push --follow-tags` unless all local tags have been audited.
+- 以完整、可交付的双平台产品验收。使用真实窗口和内核验证首启、重载、最小尺寸、DPI、多屏、模式切换、辅助窗、全屏、隐藏释放、重开和退出。验证网络转发、端口冲突、断网、睡眠唤醒、切网、崩溃、取消提权、代理恢复、数据安全、安装、签名更新与回退。记录包体、启动耗时、进程树内存、CPU 和长稳结果。编译、模拟和交叉构建只证明对应层级，不能替代实机回归。
+- 使用隔离目录、回环服务和无私人数据的夹具。按风险运行 Go 测试、竞态检测、静态检查、前端类型与交互、仓库及官网校验。保留有效旧测试的行为约束，禁止放宽超时、重试或关并行换绿灯。若涉及旧更新器或安装器的 PowerShell，兼容 Windows PowerShell 5.1 与 .NET Framework，首个启动进程前清除所有大小写形式的 PSModulePath 和 PSModuleAnalysisCachePath。按旧版发布规范执行真实 5.1、默认并行全套和独立进程边界测试。
+- 一个版本、一枚明确的 vX.Y.Z 标签、一个 Release。只分发 Windows x64 和 macOS Apple Silicon 两个全功能无内置订阅版本。淘汰 in、no、团队私有双包及独立平台版本。旧版本、标签、签名资产及私有文件按原样保护。禁止读取私有订阅作为构建输入或上传历史私有包。更新描述、校验、许可证和对应源码随版本核验。开发版本不能冒充已发布版本，未经授权不得切换下载链接和生产更新源。
+- 变更版本、内核、打包、发布或订阅默认值前读 docs/release-packaging.md。下载内核缓存、上传 Release 或核验远端前运行 npm run release:network:preflight，沿用已验证网络，不清代理变量、不写死端口。排障先核对环境、监听、WinINET 和运行时端口，日志仅保留脱敏结果。禁止输出令牌、带凭据地址或完整进程命令行。
+- 正式交付须另获授权。同步 README、更新说明与官网，运行 site:build、validate:repo 及两端原生验收。精确 main 提交的 Validate 成功后才显式推同一提交的版本标签，等该标签的双端构建及验签通过再发布。失败检查日志、修正并重新过门禁。仅使用已核验的同次构建产物，不能以本地重建替换或改写哈希。归档当前及前两版，发现更高版本先停下复核。以 release:verify:remote 和线上页面一致收尾。历史 1.x 的专属门禁只用于核验其原资产。

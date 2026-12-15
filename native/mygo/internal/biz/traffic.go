@@ -151,11 +151,12 @@ type trafficFile struct {
 }
 
 type TrafficStore struct {
-	mu       sync.Mutex
-	filePath string
-	platform PlatformAdapter
-	cached   *trafficFile
-	encKey   []byte
+	localOnly bool
+	mu        sync.Mutex
+	filePath  string
+	platform  PlatformAdapter
+	cached    *trafficFile
+	encKey    []byte
 }
 
 func NewTrafficStore(baseDir string, platform PlatformAdapter) *TrafficStore {
@@ -175,7 +176,7 @@ func (s *TrafficStore) ensureKeyLocked() ([]byte, error) {
 	if s.platform == nil {
 		return nil, errors.New("登录钥匙串不可用")
 	}
-	out, err := s.platform.ReadSecretKey()
+	out, err := s.platform.ReadSecretKey(filepath.Dir(s.filePath))
 	if err != nil || len(out) != 32 {
 		if err != nil {
 			return nil, err
@@ -213,33 +214,43 @@ func (s *TrafficStore) encryptPassphraseLocked(plain string) (string, error) {
 	return base64.StdEncoding.EncodeToString(combined), nil
 }
 
+func (s *TrafficStore) loadAccount() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := os.ReadFile(s.filePath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.New("无法读取云服务数据")
+	}
+	if err == nil {
+		var stored trafficFile
+		if json.Unmarshal(data, &stored) != nil || stored.Version != 4 || strings.TrimSpace(stored.DeviceSeed) == "" {
+			return errors.New("云服务数据异常，已保留原文件")
+		}
+		s.cached = normalizeLedger(&stored)
+		return nil
+	}
+	return s.writeLocked(normalizeLedger(&trafficFile{DeviceSeed: newUUID()}))
+}
+
 func (s *TrafficStore) readLocked() *trafficFile {
 	if s.cached != nil {
 		return s.cached
 	}
-	def := &trafficFile{
-		Version:           4,
-		DeviceSeed:        newUUID(),
-		AppliedJournalIDs: []string{},
-		Daily:             map[string]trafficDay{},
-		NodeUsage:         map[string]trafficNodeUsage{},
-		ReportStatus:      "idle",
-	}
-	data, err := os.ReadFile(s.filePath)
-	if err != nil {
-		s.cached = def
-		_ = writeJSONAtomic(s.filePath, def)
-		return s.cached
-	}
 	var f trafficFile
-	if err := json.Unmarshal(data, &f); err != nil {
-		s.cached = def
-		_ = writeJSONAtomic(s.filePath, def)
-		return s.cached
+	if data, err := os.ReadFile(s.filePath); err == nil && json.Unmarshal(data, &f) == nil && f.Version == 4 {
+		s.cached = normalizeLedger(&f)
+	} else {
+		if !s.localOnly {
+			f = trafficFile{DeviceSeed: newUUID()}
+		} else {
+			f = trafficFile{}
+		}
+		s.cached = normalizeLedger(&f)
 	}
-	if f.DeviceSeed == "" {
-		f.DeviceSeed = newUUID()
-	}
+	return s.cached
+}
+
+func normalizeLedger(f *trafficFile) *trafficFile {
 	if f.Daily == nil {
 		f.Daily = map[string]trafficDay{}
 	}
@@ -255,13 +266,15 @@ func (s *TrafficStore) readLocked() *trafficFile {
 	if f.ReportStatus == "" {
 		f.ReportStatus = "idle"
 	}
-	s.cached = &f
-	return s.cached
+	return f
 }
 
 func (s *TrafficStore) writeLocked(f *trafficFile) error {
+	if err := writeJSONAtomic(s.filePath, f); err != nil {
+		return err
+	}
 	s.cached = f
-	return writeJSONAtomic(s.filePath, f)
+	return nil
 }
 
 func (s *TrafficStore) Flush() error {
@@ -296,10 +309,15 @@ func (s *TrafficStore) AddTraffic(uploadDelta, downloadDelta int64, nodeName str
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f := s.readLocked()
+	if !s.localOnly && (f.Identity == nil || f.Identity.VerificationStatus == "pending") {
+		return
+	}
 	f.TotalUpload += uploadDelta
 	f.TotalDownload += downloadDelta
-	f.PendingUpload += uploadDelta
-	f.PendingDownload += downloadDelta
+	if !s.localOnly {
+		f.PendingUpload += uploadDelta
+		f.PendingDownload += downloadDelta
+	}
 	dayKey := BeijingDateKey(now)
 	day := f.Daily[dayKey]
 	day.Upload += uploadDelta
@@ -427,6 +445,9 @@ func (s *TrafficStore) GetOrCreatePendingReport(now time.Time) (*pendingTrafficR
 		return nil, nil, ""
 	}
 	if f.PendingReport == nil {
+		if f.PendingUpload == 0 && f.PendingDownload == 0 {
+			return nil, nil, ""
+		}
 		dayKey := BeijingDateKey(now)
 		day := f.Daily[dayKey]
 		lu, ld := day.Upload, day.Download
@@ -519,25 +540,6 @@ func (s *TrafficStore) MarkReportFailed(reportID, msg string) {
 		f.ReportError = msg
 		_ = s.writeLocked(f)
 	}
-}
-
-func (s *TrafficStore) ClearIdentityIfReport(reportID, msg string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	f := s.readLocked()
-	if f.PendingReport == nil || f.PendingReport.ID != reportID {
-		return false
-	}
-	f.Identity = nil
-	f.PendingRegistration = nil
-	f.PendingReport = nil
-	f.ServerTotalUpload, f.ServerTotalDownload = nil, nil
-	f.ServerTodayUpload, f.ServerTodayDownload = nil, nil
-	f.ServerUserID, f.ServerDeviceID, f.ServerSyncedAt = "", "", ""
-	f.ReportStatus = "failed"
-	f.ReportError = msg
-	_ = s.writeLocked(f)
-	return true
 }
 
 func (s *TrafficStore) Snapshot(now time.Time) (*TrafficIdentity, PersistentTrafficStats) {
@@ -650,6 +652,7 @@ func formatBackgroundNetworkError(task string, err error) string {
 // falling back to YouYu's local proxy when running or the host environment proxy when stopped.
 func requestJSONWithFallback(ctx context.Context, method, rawURL string, bodyText string, headers map[string]string, proxyURL string, maxBytes int64) (int, []byte, error) {
 	doOnce := func(client *http.Client) (int, []byte, error) {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		var r io.Reader
 		if bodyText != "" {
 			r = strings.NewReader(bodyText)
@@ -687,6 +690,9 @@ func requestJSONWithFallback(ctx context.Context, method, rawURL string, bodyTex
 	if err == nil && status < 500 {
 		return status, data, nil
 	}
+	if ctx.Err() != nil || isLoopbackURL(rawURL) {
+		return status, data, err
+	}
 	if proxyURL != "" {
 		if pClient, pErr := newProxiedHTTPClient(proxyURL, 15*time.Second); pErr == nil {
 			pStatus, pData, pDoErr := doOnce(pClient)
@@ -704,60 +710,9 @@ func requestJSONWithFallback(ctx context.Context, method, rawURL string, bodyTex
 }
 
 type TrafficReporter struct {
-	store               *TrafficStore
-	endpoint            string
-	appVersion          string
-	getProxyURL         func() string
-	onError             func(error)
-	onIdentityInvalid   func()
-	mu                  sync.Mutex
-	reporting           bool
-	stopCh              chan struct{}
-}
-
-func NewTrafficReporter(store *TrafficStore, endpoint, appVersion string, getProxyURL func() string, onError func(error), onIdentityInvalid func()) *TrafficReporter {
-	return &TrafficReporter{
-		store:             store,
-		endpoint:          strings.TrimRight(strings.TrimSpace(endpoint), "/"),
-		appVersion:        appVersion,
-		getProxyURL:       getProxyURL,
-		onError:           onError,
-		onIdentityInvalid: onIdentityInvalid,
-	}
-}
-
-func (r *TrafficReporter) Start() {
-	r.mu.Lock()
-	if r.stopCh != nil {
-		r.mu.Unlock()
-		return
-	}
-	stopCh := make(chan struct{})
-	r.stopCh = stopCh
-	r.mu.Unlock()
-	go func() {
-		ticker := time.NewTicker(10 * time.Minute)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-stopCh:
-				return
-			case <-ticker.C:
-				if err := r.ReportPending(context.Background()); err != nil && r.onError != nil {
-					r.onError(err)
-				}
-			}
-		}
-	}()
-}
-
-func (r *TrafficReporter) Stop() {
-	r.mu.Lock()
-	if r.stopCh != nil {
-		close(r.stopCh)
-		r.stopCh = nil
-	}
-	r.mu.Unlock()
+	store                *TrafficStore
+	endpoint, appVersion string
+	getProxyURL          func() string
 }
 
 func (r *TrafficReporter) Register(ctx context.Context, in TrafficRegistrationInput) (*TrafficIdentity, error) {
@@ -819,19 +774,6 @@ func (r *TrafficReporter) Register(ctx context.Context, in TrafficRegistrationIn
 }
 
 func (r *TrafficReporter) ReportPending(ctx context.Context) error {
-	r.mu.Lock()
-	if r.reporting {
-		r.mu.Unlock()
-		return nil
-	}
-	r.reporting = true
-	r.mu.Unlock()
-	defer func() {
-		r.mu.Lock()
-		r.reporting = false
-		r.mu.Unlock()
-	}()
-
 	if r.endpoint == "" {
 		return nil
 	}
@@ -863,13 +805,7 @@ func (r *TrafficReporter) ReportPending(ctx context.Context) error {
 		}
 		_ = json.Unmarshal(data, &errBody)
 		msg := fmt.Sprintf("traffic report failed: %d %s", status, errBody.Error)
-		if status == 403 && strings.EqualFold(strings.TrimSpace(errBody.Error), "unknown device") {
-			if r.store.ClearIdentityIfReport(rep.ID, msg) && r.onIdentityInvalid != nil {
-				r.onIdentityInvalid()
-			}
-		} else {
-			r.store.MarkReportFailed(rep.ID, msg)
-		}
+		r.store.MarkReportFailed(rep.ID, msg)
 		return errors.New(msg)
 	}
 	var resp struct {
@@ -893,21 +829,25 @@ func (r *TrafficReporter) proxyURL() string {
 
 // TrafficTracker samples Mihomo traffic deltas and recovers stalled Codex connections.
 type TrafficTracker struct {
-	mu              sync.Mutex
-	store           *TrafficStore
-	mihomo          *MihomoProcess
-	onLog           func(string)
-	stopCh          chan struct{}
-	lastUpload      int64
-	lastDownload    int64
-	lastSampleAt    time.Time
-	codexTracked    map[string]struct{ startedAt time.Time; samples int }
-	lastCodexRecov  time.Time
+	mu           sync.Mutex
+	flushMu      sync.Mutex
+	record       func(int64, int64, string, int64, time.Time)
+	mihomo       *MihomoProcess
+	onLog        func(string)
+	stopCh       chan struct{}
+	lastUpload   int64
+	lastDownload int64
+	lastSampleAt time.Time
+	codexTracked map[string]struct {
+		startedAt time.Time
+		samples   int
+	}
+	lastCodexRecov time.Time
 }
 
-func NewTrafficTracker(store *TrafficStore, mihomo *MihomoProcess, onLog func(string)) *TrafficTracker {
+func NewTrafficTracker(record func(int64, int64, string, int64, time.Time), mihomo *MihomoProcess, onLog func(string)) *TrafficTracker {
 	return &TrafficTracker{
-		store:  store,
+		record: record,
 		mihomo: mihomo,
 		onLog:  onLog,
 		codexTracked: map[string]struct {
@@ -926,7 +866,7 @@ func (t *TrafficTracker) Start() {
 	stopCh := make(chan struct{})
 	t.stopCh = stopCh
 	t.lastUpload, t.lastDownload = 0, 0
-	t.lastSampleAt = time.Time{}
+	t.lastSampleAt = time.Now()
 	t.mu.Unlock()
 	go func() {
 		ticker := time.NewTicker(10 * time.Second)
@@ -943,6 +883,8 @@ func (t *TrafficTracker) Start() {
 }
 
 func (t *TrafficTracker) Stop() {
+	t.flushMu.Lock()
+	defer t.flushMu.Unlock()
 	t.mu.Lock()
 	if t.stopCh != nil {
 		close(t.stopCh)
@@ -958,6 +900,14 @@ func (t *TrafficTracker) Stop() {
 }
 
 func (t *TrafficTracker) Flush(ctx context.Context) error {
+	t.flushMu.Lock()
+	defer t.flushMu.Unlock()
+	t.mu.Lock()
+	active := t.stopCh != nil
+	t.mu.Unlock()
+	if !active {
+		return nil
+	}
 	if !t.mihomo.IsRunning() {
 		return nil
 	}
@@ -988,7 +938,7 @@ func (t *TrafficTracker) Flush(ctx context.Context) error {
 	t.mu.Unlock()
 
 	if upDelta > 0 || downDelta > 0 || (node != "" && durMs > 0) {
-		t.store.AddTraffic(upDelta, downDelta, node, durMs, now)
+		t.record(upDelta, downDelta, node, durMs, now)
 	}
 	t.observeCodexConnections(ctx, stats.Connections, now)
 	return nil

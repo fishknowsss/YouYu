@@ -1,7 +1,7 @@
 /* macOS desktop pet top-edge alignment: exact sprite pixel symmetry with bottomSleep (+26px vs Dock).
    Because topSleep rotates 180deg around center center and scales Y by 0.94 (+4.87px inward shrink),
    -33px (-33px <-> -36px breathing) seats the upside-down belly flush against the bottom of the menu bar. */
-.youyu-mac-pet .pet-sprite-topSleep {
+.youyu-desktop-pet .pet-sprite-topSleep {
   transform-origin: center center;
   transform: translateY(-33px) rotate(180deg) scaleX(1.18) scaleY(0.94);
   animation: mac-pet-top-prone-sleep 2400ms ease-in-out infinite;
@@ -18,7 +18,7 @@
   }
 }
 
-.youyu-mac-pet .pet-hit-target-topSleep {
+.youyu-desktop-pet .pet-hit-target-topSleep {
   width: 118px;
   height: 92px;
   top: 0;

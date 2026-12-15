@@ -13,7 +13,7 @@ const executable = join(app, 'Contents/MacOS/YouYu');
 const env = { ...process.env, PATH: `${join(homedir(), '.local/bin')}:${process.env.PATH || ''}` };
 try {
   execFileSync('/usr/bin/ditto', [resolve(here, '../../mac-builds/YouYu.app'), app]);
-  const { version } = JSON.parse(await readFile(join(here, 'product/version.json'), 'utf8'));
+  const { version } = JSON.parse(await readFile(join(import.meta.dirname, '../../../package.json'), 'utf8'));
   execFileSync(
     'go',
     [

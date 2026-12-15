@@ -1,18 +1,18 @@
 import { lazy, Suspense, useSyncExternalStore } from 'react';
-import type { GlassOptics } from './components/liquid-glass/glass-layer';
-import './mac-material.css';
+import type { GlassOptics } from './liquid-glass/glass-layer';
+import './material.css';
 
 const GlassLayer = lazy(async () => {
-  const module = await import('./components/liquid-glass/glass-layer');
+  const module = await import('./liquid-glass/glass-layer');
   return { default: module.GlassLayer };
 });
 
 type Material = 'control' | 'selection' | 'action' | 'panel' | 'floating';
 
-const paint = typeof window === 'undefined'
+const paint = typeof matchMedia !== 'function'
   ? undefined
   : matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)');
-const dark = typeof window === 'undefined' ? undefined : matchMedia('(prefers-color-scheme: dark)');
+const dark = typeof matchMedia !== 'function' ? undefined : matchMedia('(prefers-color-scheme: dark)');
 
 function subscribe(listener: () => void) {
   paint?.addEventListener('change', listener);
@@ -69,9 +69,9 @@ const darkFloating: GlassOptics = {
   rim: .09, rimWidth: .45, light: .05,
 };
 
-export function MacMaterial({ kind }: { kind: Material }) {
-  const appearance = useSyncExternalStore(subscribe, getAppearance);
-  if (!document.documentElement.matches('.youyu-mac, .youyu-mac-notice')) return null;
+export function DesktopMaterial({ kind }: { kind: Material }) {
+  const appearance = useSyncExternalStore(subscribe, getAppearance, getAppearance);
+  if (typeof document === "undefined"||!document.documentElement.matches('.youyu-desktop, .youyu-desktop-notice')) return null;
   const clear = kind === 'floating';
   const isDark = appearance === 'dark';
   const optics = clear

@@ -247,9 +247,21 @@ func runGoHTTPProbe(ctx context.Context, probeURL string, mixedPort int, capture
 	started := time.Now()
 	var connectDone, tlsDone, firstByte time.Time
 	trace := &httptrace.ClientTrace{
-		ConnectDone:          func(_, _ string, _ error) { if connectDone.IsZero() { connectDone = time.Now() } },
-		TLSHandshakeDone:     func(_ tls.ConnectionState, _ error) { if tlsDone.IsZero() { tlsDone = time.Now() } },
-		GotFirstResponseByte: func() { if firstByte.IsZero() { firstByte = time.Now() } },
+		ConnectDone: func(_, _ string, _ error) {
+			if connectDone.IsZero() {
+				connectDone = time.Now()
+			}
+		},
+		TLSHandshakeDone: func(_ tls.ConnectionState, _ error) {
+			if tlsDone.IsZero() {
+				tlsDone = time.Now()
+			}
+		},
+		GotFirstResponseByte: func() {
+			if firstByte.IsZero() {
+				firstByte = time.Now()
+			}
+		},
 	}
 	reqCtx, cancel := context.WithTimeout(httptrace.WithClientTrace(ctx, trace), 20*time.Second)
 	defer cancel()

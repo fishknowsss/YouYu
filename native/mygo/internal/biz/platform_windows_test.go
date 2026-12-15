@@ -1,0 +1,355 @@
+package biz
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
+)
+
+func testWindowsPlatform(t *testing.T) (*windowsPlatformAdapter, registry.Key) {
+	t.Helper()
+	path := `Software\YouYuTest_` + newUUID()
+	k, exists, err := registry.CreateKey(registry.CURRENT_USER, path, registry.ALL_ACCESS)
+	if err != nil || exists {
+		t.Fatalf("create sandbox key: %t %v", exists, err)
+	}
+	t.Cleanup(func() {
+		k.Close()
+		if err := registry.DeleteKey(registry.CURRENT_USER, path); err != nil {
+			t.Error(err)
+		}
+	})
+	return &windowsPlatformAdapter{proxyKey: path, notify: func() error { return nil }}, k
+}
+
+func TestWindowsCredentialBoundToProfile(t *testing.T) {
+	p, _ := testWindowsPlatform(t)
+	dir := t.TempDir()
+	key, err := p.ReadSecretKey(dir)
+	if err != nil || len(key) != 32 {
+		t.Fatal(err)
+	}
+	again, err := p.ReadSecretKey(dir)
+	if err != nil || !bytes.Equal(key, again) {
+		t.Fatal("DPAPI roundtrip failed", err)
+	}
+	path := filepath.Join(dir, "device-key.json")
+	original, err := os.ReadFile(path)
+	if err != nil || bytes.Contains(original, key) {
+		t.Fatal("unprotected key", err)
+	}
+	if err = os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.ReadSecretKey(dir); err == nil {
+		t.Fatal("invalid key was replaced")
+	}
+	if data, _ := os.ReadFile(path); string(data) != "{" {
+		t.Fatal("original damaged")
+	}
+}
+
+func TestWindowsProxyRestoresOnlyOwnedFields(t *testing.T) {
+	p, k := testWindowsPlatform(t)
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "owner.json")
+	if err := p.RestoreSystemProxy(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.SetExpandStringValue("ProxyOverride", "%USERDOMAIN%"); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.SetStringValue("AutoConfigURL", "unchanged"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.EnableSystemProxy(ctx, path, 50432); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := k.GetStringValue("ProxyServer"); got != "127.0.0.1:50432" {
+		t.Fatal("incorrect destination")
+	}
+	if err := p.RestoreSystemProxy(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := k.GetStringValue("ProxyServer"); !errors.Is(err, registry.ErrNotExist) {
+		t.Fatal("server not removed")
+	}
+	if _, _, err := k.GetIntegerValue("ProxyEnable"); !errors.Is(err, registry.ErrNotExist) {
+		t.Fatal("enable not removed")
+	}
+	if val, kind, _ := k.GetStringValue("ProxyOverride"); kind != registry.EXPAND_SZ || val != "%USERDOMAIN%" {
+		t.Fatal("type lost")
+	}
+	if err := p.EnableSystemProxy(ctx, path, 50433); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.SetStringValue("ProxyServer", "user-selected"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.RestoreSystemProxy(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := k.GetStringValue("ProxyServer"); got != "user-selected" {
+		t.Fatal("manual proxy lost")
+	}
+	if got, _, _ := k.GetIntegerValue("ProxyEnable"); got != 1 {
+		t.Fatal("manual proxy disabled")
+	}
+	if got, _, _ := k.GetStringValue("AutoConfigURL"); got != "unchanged" {
+		t.Fatal("PAC modified")
+	}
+	if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.EnableSystemProxy(ctx, path, 50433); err == nil {
+		t.Fatal("clobbered broken recovery record")
+	}
+}
+
+func TestWindowsNetworkNotificationsAreReleased(t *testing.T) {
+	p, _ := testWindowsPlatform(t)
+	if name, _, err := defaultUplink(); err == nil {
+		if _, err = ValidatePhysicalInterface(name); err != nil {
+			t.Fatal(err)
+		}
+		t.Log("active uplink identified")
+	} else {
+		t.Log("no physical default route")
+	}
+	for _, name := range []string{"以太网 2", "Wi-Fi", "Ethernet 4"} {
+		if _, err := ValidatePhysicalInterface(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"YouYu", "tun0", "bad\nname", "C:\\root"} {
+		if _, err := ValidatePhysicalInterface(name); err == nil {
+			t.Fatal("unexpected interface accepted")
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	delivered := false
+	if err := p.WatchNetwork(ctx, func(_ string) { delivered = true; cancel() }); err != nil || !delivered {
+		t.Fatal("no network observation", err)
+	}
+	if lenListeners := countNetworkListeners(); lenListeners != 0 {
+		t.Fatal("leaked listeners", lenListeners)
+	}
+}
+
+func countNetworkListeners() int {
+	n := 0
+	networkListeners.Range(func(_, _ any) bool { n++; return true })
+	return n
+}
+
+func TestWindowsJobChild(t *testing.T) {
+	switch os.Getenv("YOUYU_JOB_FIXTURE") {
+	case "parent":
+		child := exec.Command(os.Args[0], "-test.run=^TestWindowsJobChild$")
+		child.Env = append(os.Environ(), "YOUYU_JOB_FIXTURE=child")
+		if _, err := NewDefaultPlatformAdapter("").StartChildProcess(child); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Println(child.Process.Pid)
+		_, _ = io.ReadAll(os.Stdin)
+		os.Exit(0) // deliberately bypass release to simulate parent loss
+	case "child":
+		time.Sleep(15 * time.Second)
+	}
+}
+
+func TestWindowsJobClosesWithParent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	parent := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWindowsJobChild$")
+	parent.Env = append(os.Environ(), "YOUYU_JOB_FIXTURE=parent")
+	stdout, err := parent.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdin, err := parent.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = parent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stdin.Close(); _ = parent.Process.Kill(); _ = parent.Wait() }()
+	buf := make([]byte, 128)
+	n, err := stdout.Read(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(buf[:n])))
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(child)
+	if status, _ := windows.WaitForSingleObject(child, 0); status != uint32(windows.WAIT_TIMEOUT) {
+		t.Fatal("child exited early")
+	}
+	if err = parent.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := windows.WaitForSingleObject(child, 3000); err != nil || status != windows.WAIT_OBJECT_0 {
+		t.Fatal("orphaned child", err)
+	}
+}
+
+func TestWindowsMihomoLoopback(t *testing.T) {
+	resources := os.Getenv("YOUYU_MIHOMO_DIR")
+	if resources == "" {
+		t.Skip("requires validated Windows core directory")
+	}
+	if !filepath.IsAbs(resources) {
+		t.Fatal("absolute core directory required")
+	}
+	binary, err := os.ReadFile(filepath.Join(resources, "mihomo.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(binary))
+	p, k := testWindowsPlatform(t)
+	dir := t.TempDir()
+	restoreFailure := atomic.Bool{}
+	p.notify = func() error {
+		if restoreFailure.Load() {
+			return errors.New("simulated notification failure")
+		}
+		return nil
+	}
+	s, err := NewService(Options{DataDir: dir, ResourcesDir: resources, MihomoSHA256: digest, AppVersion: "2.0.0", Platform: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		restoreFailure.Store(false)
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	var subscriptions atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/subscription" {
+			subscriptions.Add(1)
+			fmt.Fprint(w, `proxies:
+  - { name: "本地一", type: direct }
+  - { name: "本地二", type: direct }
+proxy-groups:
+  - { name: "节点选择", type: select, proxies: ["本地一", "本地二"] }
+rules:
+  - MATCH,节点选择
+`)
+			return
+		}
+		fmt.Fprint(w, "loopback-only")
+	}))
+	defer target.Close()
+	settings := defaultSettings()
+	settings.LocalSubscriptionURL = target.URL + "/subscription"
+	settings.RuleProfile = "subscription"
+	settings.Strategy = "manual"
+	settings.SelectedNode = "本地一"
+	if err = s.settings.writeLocked(settings); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	start := time.Now()
+	if _, err = s.Dispatch(ctx, "start", []byte("[]")); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("startup including validation and controller %s", time.Since(start).Round(time.Millisecond))
+	if subscriptions.Load() != 1 || !s.isRunning() {
+		t.Fatal("not running with local subscription")
+	}
+	ports := s.mihomo.Ports()
+	if got, _, _ := k.GetStringValue("ProxyServer"); got != fmt.Sprintf("127.0.0.1:%d", ports.MixedPort) {
+		t.Fatal("unmanaged proxy")
+	}
+	proxy, err := url.Parse(s.proxyURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}}
+	verify := func() {
+		resp, err := client.Get(target.URL + "/content")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || string(body) != "loopback-only" {
+			t.Fatalf("proxy transfer failed %d %v", resp.StatusCode, err)
+		}
+	}
+	verify()
+	resp, err := newDirectHTTPClient(3 * time.Second).Get(fmt.Sprintf("http://127.0.0.1:%d/proxies", ports.ControllerPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated controller response %d", resp.StatusCode)
+	}
+	snapshot := callSnapshot(t, s, "getSnapshot", "[]")
+	if len(snapshot.Nodes) != 2 {
+		t.Fatalf("visible nodes %v", snapshot.Nodes)
+	}
+	if err = s.mihomo.SelectNode(ctx, "本地二"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.mihomo.GetCurrentNode(ctx); err != nil || got != "本地二" {
+		t.Fatalf("selected %q %v", got, err)
+	}
+	callSnapshot(t, s, "prepareSleep", "[]")
+	callSnapshot(t, s, "resumeNetwork", "[]")
+	verify()
+	restoreFailure.Store(true)
+	if err = s.Close(); err == nil {
+		t.Fatal("ignored failed proxy restoration")
+	}
+	if !s.mihomo.IsRunning() || s.closing.Load() {
+		t.Fatal("controller stopped before restore acknowledgement")
+	}
+	if _, err = os.Stat(s.proxyRec); err != nil {
+		t.Fatal("lost journal")
+	}
+	verify()
+	restoreFailure.Store(false)
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if s.mihomo.IsRunning() {
+		t.Fatal("core left running")
+	}
+	if _, err = os.Stat(s.proxyRec); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("journal left after restore")
+	}
+	if resp, err := client.Get(target.URL + "/content"); err == nil {
+		resp.Body.Close()
+		t.Fatal("proxy still accepts connections")
+	}
+}

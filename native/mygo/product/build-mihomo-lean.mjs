@@ -3,6 +3,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
+const windows = process.platform === 'win32' && process.arch === 'x64';
+const mac = process.platform === 'darwin' && process.arch === 'arm64';
+if (!windows && !mac) throw new Error('仅支持 Windows x64 和 macOS Apple Silicon');
 const here = resolve(import.meta.dirname, '..');
 const root = resolve(here, '../..');
 const manifestPath = join(root, 'resources/mihomo/win-x64/manifest.json');
@@ -11,7 +14,7 @@ const srcInfo = winManifest.sourceArchive;
 
 const cacheDir = join(here, '.cache/mihomo-src');
 const tarballPath = join(cacheDir, `mihomo-v${winManifest.version}.tar.gz`);
-const outputBin = join(here, '.cache/runtime/mihomo-lean');
+const outputBin = join(here, windows ? '.cache/runtime/mihomo-lean.exe' : '.cache/runtime/mihomo-lean');
 const outputMeta = join(here, '.cache/runtime/mihomo-lean.json');
 
 const sha256File = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
@@ -19,11 +22,14 @@ const sha256File = (path) => createHash('sha256').update(readFileSync(path)).dig
 mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
 mkdirSync(join(here, '.cache/runtime'), { recursive: true, mode: 0o700 });
 
+// Covers the source archive as well as dependency downloads by the Go toolchain.
+execFileSync(process.execPath, [join(root, 'scripts/verify-remote-release.mjs'), '--preflight'], {
+  cwd: root, stdio: 'inherit', windowsHide: true
+});
 if (!existsSync(tarballPath) || statSync(tarballPath).size !== srcInfo.size || sha256File(tarballPath) !== srcInfo.sha256) {
-  execFileSync('npm', ['run', 'release:network:preflight'], { cwd: root, stdio: 'inherit' });
   const partial = tarballPath + '.partial';
   execFileSync(
-    'curl',
+    windows ? 'curl.exe' : 'curl',
     [
       '--fail',
       '--location',
@@ -53,7 +59,7 @@ rmSync(workSrc, { recursive: true, force: true });
 mkdirSync(workSrc, { recursive: true });
 execFileSync('tar', ['-xzf', tarballPath, '-C', workSrc, '--strip-components=1'], { stdio: 'inherit' });
 
-// 1. Prune ultra-exotic outbounds that desktop airport clients never use.
+// Share the same client protocol set on both desktops.
 // Keep 100% of mainstream protocols: ss, ssr, vmess, vless (+reality), trojan,
 // hysteria, hysteria2, tuic, anytls, snell, wireguard, socks5, http, direct, dns, reject, rematch.
 const prunedOutbounds = [
@@ -115,15 +121,15 @@ const buildTmp = outputBin + '.tmp';
 const ldflags = `-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v${winManifest.version}`;
 execFileSync(
   'go',
-  ['build', '-trimpath', '-ldflags', ldflags, '-o', buildTmp, '.'],
+  ['build', '-mod=readonly', '-buildvcs=false', '-trimpath', '-ldflags', ldflags, '-o', buildTmp, '.'],
   {
     cwd: workSrc,
     stdio: 'inherit',
     env: {
       ...process.env,
       CGO_ENABLED: '0',
-      GOOS: 'darwin',
-      GOARCH: 'arm64'
+      GOOS: windows ? 'windows' : 'darwin',
+      GOARCH: windows ? 'amd64' : 'arm64'
     }
   }
 );
@@ -138,14 +144,15 @@ const meta = {
   sourceArchiveUrl: srcInfo.upstreamUrl,
   sourceArchiveSha256: srcInfo.sha256,
   sourceArchiveSize: srcInfo.size,
-  buildProfile: 'mac-arm64-lean-no-gvisor',
+  buildProfile: windows ? 'windows-x64-lean-no-gvisor' : 'mac-arm64-lean-no-gvisor',
   buildTags: [],
   prunedOutbounds: prunedOutbounds.map(([k]) => k),
   prunedInbounds: prunedInbounds.map(([k]) => k),
   binarySize: size,
   binarySha256: sha256,
   versionOutput,
-  license: '../../resources/mihomo/win-x64/LICENSE-GPL-3.0.txt'
+  license: 'Mihomo-LICENSE.txt',
+  recipeSha256: sha256File(import.meta.filename)
 };
 writeFileSync(outputMeta, JSON.stringify(meta, null, 2) + '\n', { mode: 0o600 });
 rmSync(workSrc, { recursive: true, force: true });

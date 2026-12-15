@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -21,6 +20,7 @@ type TunnelFunc func(op string, port int) error
 
 type Options struct {
 	ResourcesDir string
+	MihomoSHA256 string
 	DataDir      string
 	AppVersion   string
 	Endpoint     string
@@ -36,11 +36,10 @@ type Service struct {
 
 	settings *SettingsStore
 	traffic  *TrafficStore
-	remote   *RemoteConfigClient
+	cloud    atomic.Pointer[cloudSession]
 	health   *NodeHealthStore
 	logs     *DiagnosticLogBuffer
 	mihomo   *MihomoProcess
-	reporter *TrafficReporter
 	tracker  *TrafficTracker
 
 	opMu            sync.Mutex // serializes lifecycle, settings, switch & wake mutations
@@ -54,7 +53,6 @@ type Service struct {
 	lastError       string
 	errorCount      int
 	subRevision     int
-	lastWakeSync    time.Time
 	sleeping        bool
 	sleepStartedAt  time.Time
 
@@ -63,26 +61,24 @@ type Service struct {
 	nodeTestMu sync.Mutex
 	nodeCancel context.CancelFunc
 
-	watchMu    sync.Mutex
-	watchCmd   *exec.Cmd
-	watchStop  chan struct{}
+	watchStop context.CancelFunc // protected by opMu
+	closeMu   sync.Mutex
 
 	schedStop  chan struct{}
-	schedMu    sync.Mutex
 	schedReset chan struct{}
+}
+
+func UpdateChannel() string {
+	if runtime.GOOS == "windows" {
+		return "windows-x64"
+	}
+	return "mac-arm64"
 }
 
 func NewService(opts Options) (*Service, error) {
 	if err := os.MkdirAll(opts.DataDir, 0700); err != nil {
 		return nil, err
 	}
-	endpoint := strings.TrimSpace(opts.Endpoint)
-	if endpoint == "" {
-		if raw, err := os.ReadFile(filepath.Join(opts.ResourcesDir, "traffic-api-url.txt")); err == nil {
-			endpoint = strings.TrimSpace(string(raw))
-		}
-	}
-	opts.Endpoint = endpoint
 	if opts.TunnelCall == nil {
 		opts.TunnelCall = func(string, int) error { return errors.New("TUN 服务不可用") }
 	}
@@ -96,7 +92,7 @@ func NewService(opts Options) (*Service, error) {
 		proxyRec:   filepath.Join(opts.DataDir, "proxy-ownership.plist"),
 		resumeFile: filepath.Join(opts.DataDir, "resume-update.json"),
 		settings:   NewSettingsStore(opts.DataDir),
-		traffic:    NewTrafficStore(opts.DataDir, platform),
+		traffic:    &TrafficStore{filePath: filepath.Join(opts.DataDir, "local-usage.json"), localOnly: true},
 		health:     NewNodeHealthStore(opts.DataDir),
 		logs:       NewDiagnosticLogBuffer(),
 		status:     "stopped",
@@ -104,37 +100,41 @@ func NewService(opts Options) (*Service, error) {
 		schedStop:  make(chan struct{}),
 		schedReset: make(chan struct{}, 1),
 	}
-	s.remote = NewRemoteConfigClient(opts.DataDir, opts.Endpoint, opts.AppVersion, s.traffic)
+	binary := "mihomo"
+	if runtime.GOOS == "windows" {
+		binary = "mihomo.exe"
+	}
+	if runtime.GOOS == "windows" {
+		s.proxyRec = filepath.Join(opts.DataDir, "system-proxy-ownership.json")
+	}
 	s.mihomo = NewMihomoProcess(
-		filepath.Join(opts.ResourcesDir, "mihomo"),
+		filepath.Join(opts.ResourcesDir, binary),
 		opts.DataDir,
 		platform,
 		func(line string) { s.logs.Append(line) },
 		func(reason string) {
-			s.recordError(errors.New("代理内核意外退出"))
 			go func() {
 				s.opMu.Lock()
 				defer s.opMu.Unlock()
-				_ = s.stopLocked(context.Background())
+				// A stale exit notification must not stop a replacement core.
+				if s.closing.Load() || s.mihomo.IsRunning() {
+					return
+				}
+				s.stateMu.Lock()
+				active := s.status == "running"
+				s.stateMu.Unlock()
+				if !active {
+					return
+				}
+				s.recordError(errors.New("代理内核意外退出"))
+				if err := s.stopLocked(context.Background()); err != nil {
+					s.recordError(err)
+				}
 			}()
 		},
 	)
-	s.reporter = NewTrafficReporter(
-		s.traffic,
-		opts.Endpoint,
-		opts.AppVersion,
-		s.proxyURL,
-		func(err error) { s.recordBackgroundLog("后台流量补偿上报", err) },
-		func() {
-			go func() {
-				s.opMu.Lock()
-				defer s.opMu.Unlock()
-				_ = s.stopLocked(context.Background())
-				s.applyRemoteLocked()
-			}()
-		},
-	)
-	s.tracker = NewTrafficTracker(s.traffic, s.mihomo, func(line string) { s.logs.Append(line) })
+	s.mihomo.expectedHash = opts.MihomoSHA256
+	s.tracker = NewTrafficTracker(s.recordTraffic, s.mihomo, func(line string) { s.logs.Append(line) })
 
 	if err := s.restoreNetwork(context.Background()); err != nil {
 		s.stateMu.Lock()
@@ -142,7 +142,7 @@ func NewService(opts Options) (*Service, error) {
 		s.stateMu.Unlock()
 		s.recordError(err)
 	}
-	s.reporter.Start()
+	s.loadCloudPreference()
 	go s.runSubscriptionScheduler()
 
 	// Resume proxy after an automated app upgrade if requested.
@@ -161,22 +161,28 @@ func NewService(opts Options) (*Service, error) {
 }
 
 func (s *Service) Close() error {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
 	if s.closing.Swap(true) {
 		return nil
 	}
-	close(s.schedStop)
 	s.cancelAllOps()
-	s.stopNetworkWatch()
-	s.reporter.Stop()
-	_ = s.tracker.Flush(context.Background())
-	s.tracker.Stop()
-
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-	err1 := s.stopLocked(context.Background())
-	err2 := s.restoreNetwork(context.Background())
-	err3 := s.traffic.Flush()
-	return errors.Join(err1, err2, err3)
+	err := s.stopLocked(context.Background())
+	if err == nil {
+		err = s.traffic.Flush()
+	}
+	if err != nil {
+		s.closing.Store(false)
+		s.recordError(err)
+		return err
+	}
+	close(s.schedStop)
+	if c := s.cloud.Load(); c != nil {
+		c.cancel()
+	}
+	return nil
 }
 
 func (s *Service) recordError(err error) string {
@@ -228,36 +234,16 @@ func (s *Service) restoreNetwork(ctx context.Context) error {
 	s.stateMu.Lock()
 	active := s.tunnelActive
 	s.stateMu.Unlock()
+	var tunnelErr error
 	if active {
-		err := s.opts.TunnelCall("stop", 0)
-		s.stateMu.Lock()
-		s.tunnelActive = false
-		s.stateMu.Unlock()
-		if err != nil {
-			_ = s.platform.RestoreSystemProxy(ctx, s.proxyRec)
-			return err
+		tunnelErr = s.opts.TunnelCall("stop", 0)
+		if tunnelErr == nil {
+			s.stateMu.Lock()
+			s.tunnelActive = false
+			s.stateMu.Unlock()
 		}
 	}
-	return s.platform.RestoreSystemProxy(ctx, s.proxyRec)
-}
-
-func (s *Service) applyRemoteLocked() {
-	snap := s.remote.ActiveSnapshot()
-	var nextRemote NullableString
-	nextRemote.Set = true
-	if snap.Config != nil && strings.TrimSpace(snap.Config.SubscriptionURL) != "" {
-		nextRemote.Valid = true
-		nextRemote.Value = strings.TrimSpace(snap.Config.SubscriptionURL)
-	}
-	_, _ = s.settings.Update(AppSettingsInput{RemoteSubscriptionURL: nextRemote})
-}
-
-func (s *Service) requireIdentity() error {
-	id, _ := s.traffic.Snapshot(time.Now())
-	if id == nil {
-		return errors.New("请先完成使用登记")
-	}
-	return nil
+	return errors.Join(tunnelErr, s.platform.RestoreSystemProxy(ctx, s.proxyRec))
 }
 
 func (s *Service) startLocked(ctx context.Context) error {
@@ -272,21 +258,20 @@ func (s *Service) startLocked(ctx context.Context) error {
 		return errors.New("应用正在更新")
 	}
 	if recNeeded {
-		if err := s.restoreNetwork(ctx); err != nil {
+		if err := s.stopLocked(ctx); err != nil {
 			return err
 		}
-		s.stateMu.Lock()
-		s.recoveryNeeded = false
-		s.stateMu.Unlock()
 	}
-	if err := s.requireIdentity(); err != nil {
-		return err
-	}
-	if !s.remote.ActiveSnapshot().Ready {
-		if _, _, err := s.remote.Sync(ctx, s.proxyURL()); err != nil {
+	c := s.cloud.Load()
+	remoteSnap := c.active()
+	if remoteSnap.Binding != "" && !remoteSnap.Ready {
+		if _, _, err := c.remote.Sync(ctx, s.proxyURL()); err != nil {
 			return err
 		}
-		s.applyRemoteLocked()
+		remoteSnap = c.active()
+		if !remoteSnap.Ready {
+			return errors.New("请先同步云端配置")
+		}
 	}
 	if s.isRunning() {
 		return nil
@@ -295,20 +280,17 @@ func (s *Service) startLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	remoteSnap := s.remote.ActiveSnapshot()
+	settings = withCloudConfig(settings, remoteSnap)
 	ports, err := s.mihomo.Start(ctx, settings, remoteSnap.Config)
 	if err != nil {
 		return err
 	}
 	if err := s.platform.EnableSystemProxy(ctx, s.proxyRec, ports.MixedPort); err != nil {
-		_ = s.mihomo.Stop()
-		return err
+		return errors.Join(err, s.stopLocked(context.Background()))
 	}
 	if settings.TUNEnabled {
 		if err := s.opts.TunnelCall("start", ports.MixedPort); err != nil {
-			_ = s.platform.RestoreSystemProxy(ctx, s.proxyRec)
-			_ = s.mihomo.Stop()
-			return err
+			return errors.Join(err, s.stopLocked(context.Background()))
 		}
 		s.stateMu.Lock()
 		s.tunnelActive = true
@@ -325,22 +307,29 @@ func (s *Service) startLocked(ctx context.Context) error {
 }
 
 func (s *Service) stopLocked(ctx context.Context) error {
+	if err := s.restoreNetwork(ctx); err != nil {
+		s.stateMu.Lock()
+		s.recoveryNeeded = true
+		s.stateMu.Unlock()
+		return err
+	}
 	s.stopNetworkWatch()
-	_ = s.tracker.Flush(ctx)
+	if s.mihomo.IsRunning() {
+		_ = s.tracker.Flush(ctx)
+	}
 	s.tracker.Stop()
-	err1 := s.restoreNetwork(ctx)
-	err2 := s.mihomo.Stop()
+	err := s.mihomo.Stop()
 	s.stateMu.Lock()
-	s.status = "stopped"
+	s.recoveryNeeded = err != nil
+	if err == nil {
+		s.status = "stopped"
+	}
 	s.stateMu.Unlock()
 	s.triggerScheduleReset()
-	return errors.Join(err1, err2)
+	return err
 }
 
 func (s *Service) restartLocked(ctx context.Context) error {
-	if err := s.requireIdentity(); err != nil {
-		return err
-	}
 	if err := s.stopLocked(ctx); err != nil {
 		return err
 	}
@@ -362,89 +351,49 @@ func isDisconnectedNetworkEvent(line string) bool {
 }
 
 func (s *Service) startNetworkWatch() {
-	s.watchMu.Lock()
-	if s.watchCmd != nil {
-		s.watchMu.Unlock()
+	if s.watchStop != nil {
 		return
 	}
-	cmd, stdout, err := s.platform.StartNetworkWatch()
-	if err != nil {
-		s.watchMu.Unlock()
-		s.recordError(err)
-		return
-	}
-	stopCh := make(chan struct{})
-	s.watchCmd = cmd
-	s.watchStop = stopCh
-	s.watchMu.Unlock()
-
+	ctx, cancel := context.WithCancel(context.Background())
+	s.watchStop = cancel
 	go func() {
-		defer func() {
-			_ = cmd.Wait()
-			s.watchMu.Lock()
-			if s.watchCmd == cmd {
-				s.watchCmd = nil
-				s.watchStop = nil
+		last := ""
+		emit := func(line string) {
+			if line == "" || line == last || ctx.Err() != nil {
+				return
 			}
-			s.watchMu.Unlock()
-		}()
-		var applied, observed string
-		hasObserved := false
-		sc := bufio.NewScanner(stdout)
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if line == "" {
-				continue
+			initial := last == ""
+			last = line
+			if initial || isDisconnectedNetworkEvent(line) {
+				return
 			}
-			if !hasObserved {
-				applied = line
-				observed = line
-				hasObserved = true
-				continue
+			s.opMu.Lock()
+			defer s.opMu.Unlock()
+			if ctx.Err() != nil || s.closing.Load() || !s.isRunning() {
+				return
 			}
-			if line == observed {
-				continue
+			s.stateMu.Lock()
+			skip := s.installing || s.sleeping || s.recoveryNeeded
+			s.stateMu.Unlock()
+			if skip {
+				return
 			}
-			observed = line
-			if isDisconnectedNetworkEvent(line) {
-				continue
+			if err := s.restartLocked(context.Background()); err != nil {
+				s.recordError(err)
+				return
 			}
-			target := line
-			go func() {
-				s.opMu.Lock()
-				defer s.opMu.Unlock()
-				s.watchMu.Lock()
-				stillActive := s.watchCmd == cmd
-				s.watchMu.Unlock()
-				s.stateMu.Lock()
-				installing := s.installing
-				s.stateMu.Unlock()
-				if !stillActive || !s.isRunning() || installing || target == applied {
-					return
-				}
-				_ = s.tracker.Flush(context.Background())
-				if err := s.restartLocked(context.Background()); err != nil {
-					s.recordError(err)
-					return
-				}
-				applied = target
-				s.logs.Append("检测到物理网络切换，已重新接管代理与路由")
-			}()
+			s.logs.Append("网络已切换，代理与路由已恢复")
+		}
+		if err := s.platform.WatchNetwork(ctx, emit); err != nil && ctx.Err() == nil {
+			s.recordBackgroundLog("监听网络变化", err)
 		}
 	}()
 }
 
 func (s *Service) stopNetworkWatch() {
-	s.watchMu.Lock()
-	cmd := s.watchCmd
-	s.watchCmd = nil
 	if s.watchStop != nil {
-		close(s.watchStop)
+		s.watchStop()
 		s.watchStop = nil
-	}
-	s.watchMu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
 	}
 }
 
@@ -456,55 +405,33 @@ func (s *Service) triggerScheduleReset() {
 }
 
 func (s *Service) runSubscriptionScheduler() {
-	remoteTicker := time.NewTicker(3 * time.Minute)
-	defer remoteTicker.Stop()
-	subTicker := time.NewTicker(12 * time.Hour)
-	defer subTicker.Stop()
-	currentHours := 12
+	var alarm *time.Timer
+	var due <-chan time.Time
 	for {
 		select {
 		case <-s.schedStop:
+			if alarm != nil {
+				alarm.Stop()
+			}
 			return
 		case <-s.schedReset:
-			if st, err := s.settings.Read(); err == nil && st.SubscriptionRefreshIntervalHours != currentHours {
-				currentHours = st.SubscriptionRefreshIntervalHours
-				if currentHours > 0 {
-					subTicker.Reset(time.Duration(currentHours) * time.Hour)
+		case <-due:
+			s.opMu.Lock()
+			if s.isRunning() && !s.closing.Load() {
+				if err := s.refreshLoadedSubscriptionLocked(context.Background()); err != nil {
+					s.recordError(err)
 				}
 			}
-		case <-remoteTicker.C:
-			if s.remote.ActiveSnapshot().Binding != "" {
-				go func() {
-					s.opMu.Lock()
-					defer s.opMu.Unlock()
-					changed, _, err := s.remote.Sync(context.Background(), s.proxyURL())
-					if err != nil {
-						s.recordError(err)
-						return
-					}
-					s.applyRemoteLocked()
-					if changed && s.isRunning() {
-						if err := s.restartLocked(context.Background()); err != nil {
-							s.recordError(err)
-						} else {
-							s.stateMu.Lock()
-							s.subRevision++
-							s.stateMu.Unlock()
-						}
-					}
-				}()
-			}
-		case <-subTicker.C:
-			if currentHours > 0 && s.isRunning() {
-				go func() {
-					s.opMu.Lock()
-					defer s.opMu.Unlock()
-					if s.isRunning() {
-						if err := s.refreshLoadedSubscriptionLocked(context.Background()); err != nil {
-							s.recordError(err)
-						}
-					}
-				}()
+			s.opMu.Unlock()
+		}
+		if alarm != nil {
+			alarm.Stop()
+		}
+		due = nil
+		if s.isRunning() {
+			if st, err := s.settings.Read(); err == nil && st.SubscriptionRefreshIntervalHours > 0 {
+				alarm = time.NewTimer(time.Duration(st.SubscriptionRefreshIntervalHours) * time.Hour)
+				due = alarm.C
 			}
 		}
 	}
@@ -515,6 +442,7 @@ func (s *Service) refreshLoadedSubscriptionLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	settings = withCloudConfig(settings, s.cloud.Load().active())
 	if s.isRunning() && settings.SubscriptionURL != s.mihomo.LoadedSubscriptionURL() {
 		if err := s.restartLocked(ctx); err != nil {
 			return err
@@ -642,16 +570,24 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 			break
 		}
 	}
-	id, trafficStats := s.traffic.Snapshot(time.Now())
-	notice := s.remote.ActiveNotice(time.Now())
-	remoteSnap := s.remote.ActiveSnapshot()
+	_, trafficStats := s.traffic.Snapshot(time.Now())
+	var id *TrafficIdentity
+	var notice *UserNotice
+	c := s.cloud.Load()
+	remoteSnap := c.active()
+	if c != nil {
+		if account, stats := c.account.Snapshot(time.Now()); account != nil && account.VerificationStatus != "pending" {
+			id = account
+			trafficStats = stats
+		}
+		notice = c.remote.ActiveNotice(time.Now())
+	}
+	settings = withCloudConfig(settings, remoteSnap)
 	ruleProfile := settings.RuleProfile
 	configSource := "local"
 	var configUpdatedAt string
 	if remoteSnap.Config != nil {
-		if remoteSnap.Config.RuleProfile == "ruleset" || remoteSnap.Config.RuleProfile == "subscription" {
-			ruleProfile = remoteSnap.Config.RuleProfile
-		}
+
 		if remoteSnap.Config.ConfigSource != "" {
 			configSource = remoteSnap.Config.ConfigSource
 		}
@@ -659,6 +595,7 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 	}
 	return AppSnapshot{
 		Status:                status,
+		CloudEnabled:          c != nil,
 		CurrentNode:           currentNode,
 		Nodes:                 nodes,
 		NodeHealth:            s.health.Snapshot(currentNode, running),
@@ -681,7 +618,7 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 		Update: AppUpdateSnapshot{
 			CurrentVersion: s.opts.AppVersion,
 			BuildChannel:   "standard",
-			UpdateChannel:  "mac-arm64",
+			UpdateChannel:  UpdateChannel(),
 			Status:         "idle",
 		},
 		Diagnostics: AppDiagnostics{
@@ -833,10 +770,9 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		defer done()
 		s.opMu.Lock()
 		wasRunning := s.isRunning()
-		_ = s.stopLocked(opCtx)
-		err = s.restoreNetwork(opCtx)
-		_ = os.Remove(filepath.Join(s.opts.DataDir, "mihomo", "cache.db"))
+		err = s.stopLocked(opCtx)
 		if err == nil {
+			_ = os.Remove(filepath.Join(s.opts.DataDir, "mihomo", "cache.db"))
 			s.stateMu.Lock()
 			s.recoveryNeeded = false
 			s.lastError = ""
@@ -850,37 +786,16 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 			result, err = s.ReadSnapshot(opCtx)
 		}
 
-	case "registerTrafficIdentity":
-		if len(args) < 1 {
-			return nil, errors.New("缺少登记参数")
+	case "setCloudEnabled", "registerTrafficIdentity", "acknowledgeUserNotice", "wakeRemoteConfig", "syncRemoteConfig":
+		if method == "syncRemoteConfig" {
+			opCtx, done := s.withOperation(ctx, parseReq(0))
+			defer done()
+			ctx = opCtx
 		}
-		var in TrafficRegistrationInput
-		if err = json.Unmarshal(args[0], &in); err != nil {
-			return nil, errors.New("登记参数无效")
+		err = s.cloudAction(ctx, method, args)
+		if method == "wakeRemoteConfig" {
+			return json.RawMessage("null"), err
 		}
-		s.opMu.Lock()
-		prevID, _ := s.traffic.Snapshot(time.Now())
-		if prevID != nil && prevID.VerificationStatus != "pending" {
-			_ = s.tracker.Flush(ctx)
-			_ = s.reporter.ReportPending(ctx)
-			_, st := s.traffic.Snapshot(time.Now())
-			if st.PendingUpload > 0 || st.PendingDownload > 0 || st.TotalSource != "server" {
-				s.opMu.Unlock()
-				return nil, errors.New("当前用户用量尚未同步")
-			}
-			_ = s.stopLocked(ctx)
-		}
-		_, err = s.reporter.Register(ctx, in)
-		if err == nil {
-			s.clearLastError()
-			s.applyRemoteLocked()
-			if _, _, syncErr := s.remote.Sync(ctx, s.proxyURL()); syncErr != nil {
-				s.recordBackgroundLog("后台远程配置同步", syncErr)
-			} else {
-				s.applyRemoteLocked()
-			}
-		}
-		s.opMu.Unlock()
 		if err == nil {
 			result, err = s.ReadSnapshot(ctx)
 		}
@@ -934,7 +849,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		s.opMu.Lock()
 		err = s.startLocked(opCtx)
 		if err == nil {
-			policy := ResolveNodeSelectionPolicy(s.remote.ActiveSnapshot().Config)
+			policy := ResolveNodeSelectionPolicy(s.cloud.Load().active().Config)
 			var selected string
 			selected, err = s.mihomo.SelectBestUsableNode(opCtx, policy)
 			if err == nil {
@@ -987,9 +902,6 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		}
 
 	case "testNode":
-		if err = s.requireIdentity(); err != nil {
-			return nil, err
-		}
 		var name string
 		if len(args) > 0 {
 			_ = json.Unmarshal(args[0], &name)
@@ -1002,9 +914,6 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		}
 
 	case "testAllNodes":
-		if err = s.requireIdentity(); err != nil {
-			return nil, err
-		}
 		s.nodeTestMu.Lock()
 		if s.nodeCancel != nil {
 			s.nodeCancel()
@@ -1030,9 +939,6 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		result, err = s.ReadSnapshot(ctx)
 
 	case "testNodeBandwidth":
-		if err = s.requireIdentity(); err != nil {
-			return nil, err
-		}
 		var name string
 		var duration int
 		if len(args) > 0 {
@@ -1074,78 +980,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
 		s.opMu.Lock()
-		err = s.requireIdentity()
-		if err == nil {
-			err = s.refreshLoadedSubscriptionLocked(opCtx)
-		}
-		s.opMu.Unlock()
-		if err == nil {
-			result, err = s.ReadSnapshot(opCtx)
-		}
-
-	case "acknowledgeUserNotice":
-		var rev int64
-		if len(args) > 0 {
-			_ = json.Unmarshal(args[0], &rev)
-		}
-		_, err = s.remote.AcknowledgeNotice(ctx, rev, s.proxyURL())
-		if err == nil {
-			result, err = s.ReadSnapshot(ctx)
-		}
-
-	case "wakeRemoteConfig":
-		s.stateMu.Lock()
-		tooSoon := time.Since(s.lastWakeSync) < 12*time.Second
-		if !tooSoon {
-			s.lastWakeSync = time.Now()
-		}
-		s.stateMu.Unlock()
-		if !tooSoon && s.requireIdentity() == nil {
-			s.opMu.Lock()
-			changed, _, syncErr := s.remote.Sync(ctx, s.proxyURL())
-			if syncErr != nil {
-				s.recordBackgroundLog("后台远程配置同步", syncErr)
-			} else {
-				s.applyRemoteLocked()
-				if changed && s.isRunning() {
-					if rErr := s.restartLocked(ctx); rErr != nil {
-						s.recordError(rErr)
-					} else {
-						s.stateMu.Lock()
-						s.subRevision++
-						s.stateMu.Unlock()
-					}
-				}
-			}
-			s.opMu.Unlock()
-		}
-		return json.RawMessage("null"), nil
-
-	case "syncRemoteConfig":
-		opCtx, done := s.withOperation(ctx, parseReq(0))
-		defer done()
-		s.opMu.Lock()
-		err = s.requireIdentity()
-		if err == nil {
-			var changed bool
-			changed, _, err = s.remote.Sync(opCtx, s.proxyURL())
-			if err == nil {
-				s.clearLastError()
-				s.applyRemoteLocked()
-				if s.isRunning() {
-					if changed {
-						err = s.restartLocked(opCtx)
-						if err == nil {
-							s.stateMu.Lock()
-							s.subRevision++
-							s.stateMu.Unlock()
-						}
-					} else {
-						err = s.refreshLoadedSubscriptionLocked(opCtx)
-					}
-				}
-			}
-		}
+		err = s.refreshLoadedSubscriptionLocked(opCtx)
 		s.opMu.Unlock()
 		if err == nil {
 			result, err = s.ReadSnapshot(opCtx)
@@ -1199,6 +1034,9 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
+	if in.RemoteSubscriptionURL.Set {
+		return AppSnapshot{}, errors.New("请在云服务中同步订阅")
+	}
 	if in.TUNEnabled != nil && *in.TUNEnabled {
 		if err := s.opts.TunnelCall("authorize", 0); err != nil {
 			return AppSnapshot{}, err
@@ -1210,20 +1048,24 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 	}
 	wasRunning := s.isRunning()
 
-	// If managed cloud config is editable and subscriptionUrl/ruleProfile changed, update cloud first.
-	remoteSnap := s.remote.ActiveSnapshot()
-	if remoteSnap.CanEditManagedConfig && (in.SubscriptionURL != nil || in.RuleProfile != nil) {
-		if _, _, err := s.remote.UpdateUserConfig(ctx, in.SubscriptionURL, in.RuleProfile, s.proxyURL()); err != nil {
+	c := s.cloud.Load()
+	remoteSnap := c.active()
+	prev = withCloudConfig(prev, remoteSnap)
+	if remoteSnap.Binding != "" && (in.SubscriptionURL != nil || in.RuleProfile != nil) {
+		if !remoteSnap.Ready || !remoteSnap.CanEditManagedConfig {
+			return AppSnapshot{}, errors.New("云端配置只读")
+		}
+		if _, _, err := c.remote.UpdateUserConfig(ctx, in.SubscriptionURL, in.RuleProfile, s.proxyURL()); err != nil {
 			return AppSnapshot{}, err
 		}
-		s.applyRemoteLocked()
+		in.SubscriptionURL, in.RuleProfile = nil, nil
 	}
-
 	updated, err := s.settings.Update(in)
 	if err != nil {
 		return AppSnapshot{}, err
 	}
 
+	updated = withCloudConfig(updated, c.active())
 	subChanged := prev.SubscriptionURL != updated.SubscriptionURL
 	tunChanged := prev.TUNEnabled != updated.TUNEnabled
 	ruleChanged := prev.RuleProfile != updated.RuleProfile
@@ -1275,13 +1117,16 @@ func (s *Service) prepareUpdate(ctx context.Context, targetVersion string) error
 		s.stateMu.Lock()
 		s.installing = false
 		s.stateMu.Unlock()
-		if wasRunning {
-			_ = s.startLocked(ctx)
-		}
 		return err
 	}
 	if wasRunning {
-		_ = writeJSONAtomic(s.resumeFile, map[string]string{"version": targetVersion})
+		if err := writeJSONAtomic(s.resumeFile, map[string]string{"version": targetVersion}); err != nil {
+			s.stateMu.Lock()
+			s.installing = false
+			s.resumeOnFailure = false
+			s.stateMu.Unlock()
+			return errors.Join(errors.New("无法保存更新前的连接状态"), s.startLocked(ctx))
+		}
 	}
 	return nil
 }

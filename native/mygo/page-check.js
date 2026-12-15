@@ -60,7 +60,7 @@ globalThis.__youyuNativeCheck = async function (expected) {
   ensure(!window.__youyuSmokeErrors?.length, `Page errors: ${window.__youyuSmokeErrors?.join('; ')}`);
   const layout = { width: innerWidth, height: innerHeight, bodyWidth: document.body.clientWidth };
   if (!['pet', 'notice'].includes(expected.page)) {
-    const compact = document.documentElement.classList.contains('youyu-mac') && expected.page === 'easy';
+    const compact = document.documentElement.classList.contains('youyu-desktop') && expected.page === 'easy';
     ensure(
       innerWidth >= (compact ? 339 : 899) && innerHeight >= (compact ? 359 : 599),
       `Clipped CSS viewport: ${innerWidth}x${innerHeight}`
@@ -74,7 +74,7 @@ globalThis.__youyuNativeCheck = async function (expected) {
     ensure(button.top >= 0 && button.bottom <= innerHeight, 'Connection button is clipped');
     layout.buttonCenter = button.x + button.width / 2;
   }
-  const macWorkspace = document.documentElement.classList.contains('youyu-mac');
+  const macWorkspace = document.documentElement.classList.contains('youyu-desktop');
   const headings = { home: '控制台', nodes: '节点', test: '测试', settings: '设置', petPreview: '桌宠预览' };
   const pageName = () => document.querySelector('h1')?.textContent;
   if (headings[expected.page]) {

@@ -264,6 +264,7 @@ type NodeSelectionNotice struct {
 }
 
 type AppSnapshot struct {
+	CloudEnabled          bool                   `json:"cloudEnabled"`
 	Status                string                 `json:"status"`
 	CurrentNode           string                 `json:"currentNode"`
 	Nodes                 []ProxyNode            `json:"nodes"`
