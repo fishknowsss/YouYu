@@ -183,7 +183,6 @@ func TestWindowsProductProcess(t *testing.T) {
 		t.Setenv(key, base)
 	}
 	t.Setenv("WEBVIEW2_USER_DATA_FOLDER", filepath.Join(base, "webview"))
-	t.Setenv("YOUYU_MAIN_HIBERNATE_MS", "300")
 	t.Setenv("MYGO_GENERATE", "")
 	legacy := filepath.Join(base, "YouYu")
 	if err = os.Mkdir(legacy, 0700); err != nil {

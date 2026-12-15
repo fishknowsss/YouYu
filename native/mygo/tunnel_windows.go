@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/tunwin"
 	"golang.org/x/sys/windows"
 )
@@ -28,6 +29,12 @@ func runPlatformHelper(args []string) bool {
 	}
 	if windows.GetCurrentProcessToken().IsElevated() {
 		showStartupError("请以普通用户身份打开 YouYu。开启 TUN 时，系统会单独请求授权。")
+		return true
+	}
+	if len(args) == 1 && args[0] == install.UninstallArgument && verification.parse == nil {
+		if err := install.Uninstall(); err != nil {
+			showStartupError(err.Error())
+		}
 		return true
 	}
 	return false

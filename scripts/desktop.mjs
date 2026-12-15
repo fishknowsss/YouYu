@@ -61,6 +61,11 @@ switch (action) {
     go('vet', './...');
     go('vet', '-tags', 'youyucheck', './...');
     break;
+  case 'install':
+    if (!win) throw new Error('此项使用 Windows 原生安装器');
+    process.env.YOUYU_TEST_APP_DIR = join(native, '.cache/windows');
+    go('test', '-count=1', '-v', '-run', '^TestWindowsInstallLifecycle$', './internal/install');
+    break;
   case 'payload': {
     process.env.YOUYU_TEST_APP_DIR = win ? join(native, '.cache/windows') : app;
     go('test', '-v', '-count=1', './internal/bundle');

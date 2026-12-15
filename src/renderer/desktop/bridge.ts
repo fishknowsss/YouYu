@@ -36,8 +36,9 @@ export async function installNativeBridge() {
     const observer = new MutationObserver(() => {
       if (!document.querySelector('.app-shell,.renderer-snapshot-actions,.renderer-snapshot-state[role="alert"]'))
         return;
-      observer.disconnect();
-      void invoke('mainReady');
+      const mounted = !!document.querySelector('.app-shell');
+      if (mounted) observer.disconnect();
+      void invoke('mainReady', { value: mounted });
     });
     observer.observe(document.documentElement, { childList: true, subtree: true });
   }

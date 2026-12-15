@@ -377,7 +377,10 @@
       "id": "updates",
       "title": "更新检查、下载与旧包拦截",
       "sources": [
-        "updates.go"
+        "updates.go",
+        "internal/update/update.go",
+        "update_windows.go",
+        "update_darwin.go"
       ],
       "methods": [
         "checkForUpdates"
@@ -393,7 +396,15 @@
       "sources": [
         "internal/bundle/bundle.go",
         "internal/bundle/archive.go",
-        "cmd/payload/main.go"
+        "cmd/payload/main.go",
+        "internal/install/install.go",
+        "internal/install/lock_windows.go",
+        "internal/install/lock_darwin.go",
+        "internal/install/process.go",
+        "internal/install/shortcut_windows.go",
+        "internal/install/location_windows.go",
+        "internal/install/setup_windows.go",
+        "internal/install/uninstall_windows.go"
       ],
       "methods": [
         "installUpdate"

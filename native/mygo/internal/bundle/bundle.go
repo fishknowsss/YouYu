@@ -50,6 +50,7 @@ func ValidVersion(v string) bool {
 	}
 	return true
 }
+func DesktopVersion(v string) bool { return ValidVersion(v) && !strings.HasPrefix(v, "1.") }
 func Newer(v, base string) bool {
 	if !ValidVersion(v) || !ValidVersion(base) {
 		return false
@@ -72,7 +73,7 @@ func Digest(s string) bool {
 	return err == nil
 }
 func (p Product) Valid() bool {
-	return p.Name == "YouYu" && p.Schema == 2 && ValidVersion(p.Version) && !strings.HasPrefix(p.Version, "1.") && (p.Target == Windows || p.Target == Mac) && Digest(p.Core) && Digest(p.Source)
+	return p.Name == "YouYu" && p.Schema == 2 && DesktopVersion(p.Version) && (p.Target == Windows || p.Target == Mac) && Digest(p.Core) && Digest(p.Source)
 }
 
 func ResourceDir(target string) string {

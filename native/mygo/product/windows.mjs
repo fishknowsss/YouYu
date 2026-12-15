@@ -1,3 +1,4 @@
+import { withResource } from './win-resource.mjs';
 import { execFileSync } from 'node:child_process';
 import { recordProduct, stageRuntime, verifyProduct } from './runtime.mjs';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -43,10 +44,12 @@ const flags = [
   'github.com/egoist/mygo.packageIdentifier=studio.youyu.proxy' + (verify ? '.check' : '')
 ];
 if (!verify) flags.push('-H=windowsgui');
-run(
-  'go',
-  ['build', ...(verify ? ['-tags', 'youyucheck'] : []), '-trimpath', '-ldflags', flags.join(' '), '-o', exe, '.'],
-  { env: { ...process.env, CGO_ENABLED: '0' } }
+withResource(version, () =>
+  run(
+    'go',
+    ['build', ...(verify ? ['-tags', 'youyucheck'] : []), '-trimpath', '-ldflags', flags.join(' '), '-o', exe, '.'],
+    { env: { ...process.env, CGO_ENABLED: '0' } }
+  )
 );
 if (!verify) verifyProduct(dist, version);
 if (verify)

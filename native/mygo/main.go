@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
 )
 
 type size struct {
@@ -34,6 +35,7 @@ type metrics struct {
 }
 
 var failed atomic.Bool
+var acceptingInstallation bool
 var desktop = &Desktop{}
 
 func configureRuntimeMemory() {
@@ -61,6 +63,10 @@ func main() {
 	if runPlatformHelper(os.Args[1:]) {
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == install.AcceptArgument && productVersion != "" && verification.parse == nil {
+		acceptingInstallation = true
+		os.Args = os.Args[:1]
+	}
 	if verification.parse != nil && verification.parse() {
 		return
 	}
@@ -79,6 +85,9 @@ func main() {
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 	}
 	if err := initProduct(); err != nil {
+		if acceptingInstallation {
+			os.Exit(1)
+		}
 		if verifyWindow {
 			log.Fatal(err)
 		}
