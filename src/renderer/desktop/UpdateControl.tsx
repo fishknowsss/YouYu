@@ -25,10 +25,10 @@ export function UpdateControl({
         installing: '正在重新打开',
         failed: '检查失败',
         'not-available': '已是最新版本',
-        idle: '已是最新版本'
+        idle: '当前版本 ' + update.currentVersion
       } as Record<string, string>
     )[update.status] ||
-    '已是最新版本';
+    '当前版本 ' + update.currentVersion;
   return (
     <div className="update-row" aria-busy={loading}>
       <div className="update-copy" role="status">

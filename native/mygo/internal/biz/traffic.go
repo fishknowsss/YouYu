@@ -214,16 +214,31 @@ func (s *TrafficStore) encryptPassphraseLocked(plain string) (string, error) {
 	return base64.StdEncoding.EncodeToString(combined), nil
 }
 
+func (s *TrafficStore) loadLocal() error {
+	data, err := regularFile(s.filePath, 32<<20)
+	if errors.Is(err, os.ErrNotExist) {
+		s.cached = normalizeLedger(&trafficFile{})
+		return nil
+	}
+	var f trafficFile
+	if err != nil || json.Unmarshal(data, &f) != nil || f.Version != 4 || validateLedger(&f) != nil ||
+		f.DeviceSeed != "" || f.Identity != nil || f.PendingReport != nil || f.PendingRegistration != nil || f.PendingUpload != 0 || f.PendingDownload != 0 {
+		return errors.New("本机流量文件异常，已保留原件")
+	}
+	s.cached = normalizeLedger(&f)
+	return nil
+}
+
 func (s *TrafficStore) loadAccount() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, err := os.ReadFile(s.filePath)
+	data, err := regularFile(s.filePath, 32<<20)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.New("无法读取云服务数据")
 	}
 	if err == nil {
 		var stored trafficFile
-		if json.Unmarshal(data, &stored) != nil || stored.Version != 4 || strings.TrimSpace(stored.DeviceSeed) == "" {
+		if json.Unmarshal(data, &stored) != nil || stored.Version != 4 || validateLedger(&stored) != nil || strings.TrimSpace(stored.DeviceSeed) == "" {
 			return errors.New("云服务数据异常，已保留原文件")
 		}
 		s.cached = normalizeLedger(&stored)
@@ -293,7 +308,7 @@ func (s *TrafficStore) GetDeviceSeed() string {
 	return f.DeviceSeed
 }
 
-func (s *TrafficStore) AddTraffic(uploadDelta, downloadDelta int64, nodeName string, durationMs int64, now time.Time) {
+func (s *TrafficStore) AddTraffic(uploadDelta, downloadDelta int64, nodeName string, durationMs int64, now time.Time) error {
 	if uploadDelta < 0 {
 		uploadDelta = 0
 	}
@@ -304,17 +319,23 @@ func (s *TrafficStore) AddTraffic(uploadDelta, downloadDelta int64, nodeName str
 		durationMs = 0
 	}
 	if uploadDelta == 0 && downloadDelta == 0 && (nodeName == "" || durationMs == 0) {
-		return
+		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f := s.readLocked()
 	if !s.localOnly && (f.Identity == nil || f.Identity.VerificationStatus == "pending") {
-		return
+		return nil
 	}
+	applyTraffic(f, !s.localOnly, uploadDelta, downloadDelta, nodeName, durationMs, now)
+	// Keep an unflushed sample in memory so a failed checkpoint can be retried.
+	return s.writeLocked(f)
+}
+
+func applyTraffic(f *trafficFile, pending bool, uploadDelta, downloadDelta int64, nodeName string, durationMs int64, now time.Time) {
 	f.TotalUpload += uploadDelta
 	f.TotalDownload += downloadDelta
-	if !s.localOnly {
+	if pending {
 		f.PendingUpload += uploadDelta
 		f.PendingDownload += downloadDelta
 	}
@@ -336,7 +357,6 @@ func (s *TrafficStore) AddTraffic(uploadDelta, downloadDelta int64, nodeName str
 	if f.PendingUpload > 0 || f.PendingDownload > 0 {
 		f.ReportStatus = "pending"
 	}
-	_ = s.writeLocked(f)
 }
 
 func pruneDaily(daily map[string]trafficDay, maxEntries int) {
@@ -361,13 +381,31 @@ type ActivationTotals struct {
 	Date          string `json:"date"`
 }
 
+// Metadata transactions use a detached copy. A failed atomic rename must not
+// commit an identity change, report ID or acknowledgement in memory.
+func (s *TrafficStore) editMetadataLocked() *trafficFile {
+	f := *s.readLocked()
+	if f.Identity != nil {
+		id := *f.Identity
+		f.Identity = &id
+	}
+	if f.PendingReport != nil {
+		report := *f.PendingReport
+		f.PendingReport = &report
+	}
+	return &f
+}
+
 func (s *TrafficStore) ActivateIdentity(id TrafficIdentity, totals ActivationTotals, now time.Time) (*TrafficIdentity, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.readLocked()
+	f := s.editMetadataLocked()
 	same := f.Identity != nil && f.Identity.UserID == id.UserID && f.Identity.DeviceID == id.DeviceID
 	replacing := f.Identity != nil && f.Identity.VerificationStatus != "pending" && !same
 	if replacing {
+		if f.PendingReport != nil || f.PendingUpload != 0 || f.PendingDownload != 0 {
+			return nil, errors.New("请先同步当前用户的用量")
+		}
 		f.TotalUpload, f.TotalDownload = 0, 0
 		f.PendingUpload, f.PendingDownload = 0, 0
 		f.Daily = map[string]trafficDay{}
@@ -427,26 +465,25 @@ func (s *TrafficStore) SyncProfileName(userID, deviceID, name string) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.readLocked()
+	f := s.editMetadataLocked()
 	if f.Identity == nil || f.Identity.VerificationStatus == "pending" ||
 		f.Identity.UserID != userID || f.Identity.DeviceID != deviceID || f.Identity.Name == name {
 		return false
 	}
 	f.Identity.Name = name
-	_ = s.writeLocked(f)
-	return true
+	return s.writeLocked(f) == nil
 }
 
-func (s *TrafficStore) GetOrCreatePendingReport(now time.Time) (*pendingTrafficReport, *TrafficIdentity, string) {
+func (s *TrafficStore) GetOrCreatePendingReport(now time.Time) (*pendingTrafficReport, *TrafficIdentity, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.readLocked()
+	f := s.editMetadataLocked()
 	if f.Identity == nil || f.Identity.VerificationStatus == "pending" {
-		return nil, nil, ""
+		return nil, nil, "", nil
 	}
 	if f.PendingReport == nil {
 		if f.PendingUpload == 0 && f.PendingDownload == 0 {
-			return nil, nil, ""
+			return nil, nil, "", nil
 		}
 		dayKey := BeijingDateKey(now)
 		day := f.Daily[dayKey]
@@ -460,25 +497,29 @@ func (s *TrafficStore) GetOrCreatePendingReport(now time.Time) (*pendingTrafficR
 			LocalDayUpload:   &lu,
 			LocalDayDownload: &ld,
 		}
-		_ = s.writeLocked(f)
+		if err := s.writeLocked(f); err != nil {
+			return nil, nil, "", err
+		}
 	} else {
 		normalized := normalizeISOMillis(f.PendingReport.ReportedAt, now)
 		if normalized != f.PendingReport.ReportedAt {
 			f.PendingReport.ReportedAt = normalized
-			_ = s.writeLocked(f)
+			if err := s.writeLocked(f); err != nil {
+				return nil, nil, "", err
+			}
 		}
 	}
 	repCopy := *f.PendingReport
 	idCopy := *f.Identity
-	return &repCopy, &idCopy, f.DeviceSeed
+	return &repCopy, &idCopy, f.DeviceSeed, nil
 }
 
-func (s *TrafficStore) MarkReported(reportID string, upload, download int64, totals *ActivationTotals, now time.Time) {
+func (s *TrafficStore) MarkReported(reportID string, upload, download int64, totals *ActivationTotals, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.readLocked()
-	if f.PendingReport == nil || f.PendingReport.ID != reportID {
-		return
+	f := s.editMetadataLocked()
+	if f.PendingReport == nil || f.PendingReport.ID != reportID || f.PendingReport.Upload != upload || f.PendingReport.Download != download {
+		return errors.New("待报批次已变更")
 	}
 	baseDate := f.PendingReport.LocalDate
 	baseLU := f.PendingReport.LocalDayUpload
@@ -528,7 +569,7 @@ func (s *TrafficStore) MarkReported(reportID string, upload, download int64, tot
 			}
 		}
 	}
-	_ = s.writeLocked(f)
+	return s.writeLocked(f)
 }
 
 func (s *TrafficStore) MarkReportFailed(reportID, msg string) {
@@ -537,7 +578,7 @@ func (s *TrafficStore) MarkReportFailed(reportID, msg string) {
 	f := s.readLocked()
 	if f.PendingReport != nil && f.PendingReport.ID == reportID {
 		f.ReportStatus = "failed"
-		f.ReportError = msg
+		f.ReportError = RedactDiagnosticText(msg)
 		_ = s.writeLocked(f)
 	}
 }
@@ -713,6 +754,7 @@ type TrafficReporter struct {
 	store                *TrafficStore
 	endpoint, appVersion string
 	getProxyURL          func() string
+	deviceKey            func() string
 }
 
 func (r *TrafficReporter) Register(ctx context.Context, in TrafficRegistrationInput) (*TrafficIdentity, error) {
@@ -728,19 +770,31 @@ func (r *TrafficReporter) Register(ctx context.Context, in TrafficRegistrationIn
 		return nil, errors.New("请填写登记口令")
 	}
 	seed := r.store.GetDeviceSeed()
-	host, _ := os.Hostname()
+	host := strings.TrimSpace(in.DeviceName)
+	if len([]rune(host)) > 120 || strings.ContainsAny(host, "\r\n\x00") {
+		return nil, errors.New("设备名称无效")
+	}
+	if host == "" {
+		host, _ = os.Hostname()
+	}
 	platformName := "darwin"
 	if r.store != nil && r.store.platform != nil {
 		platformName = r.store.platform.PlatformName()
 	}
-	payload, _ := json.Marshal(map[string]any{
+	activation := map[string]any{
 		"name":       name,
 		"passphrase": pass,
 		"deviceSeed": seed,
 		"deviceName": host,
 		"appVersion": r.appVersion,
 		"platform":   platformName,
-	})
+	}
+	if r.deviceKey != nil {
+		if key := r.deviceKey(); journalIDPattern.MatchString(key) {
+			activation["deviceKey"] = strings.ToLower(key)
+		}
+	}
+	payload, _ := json.Marshal(activation)
 	status, data, err := requestJSONWithFallback(ctx, http.MethodPost, r.endpoint+"/api/activate", string(payload),
 		map[string]string{"content-type": "application/json"}, r.proxyURL(), 1<<20)
 	if err != nil {
@@ -777,7 +831,10 @@ func (r *TrafficReporter) ReportPending(ctx context.Context) error {
 	if r.endpoint == "" {
 		return nil
 	}
-	rep, id, seed := r.store.GetOrCreatePendingReport(time.Now())
+	rep, id, seed, err := r.store.GetOrCreatePendingReport(time.Now())
+	if err != nil {
+		return errors.New("无法保存待报批次，未上报流量")
+	}
 	if rep == nil || id == nil || seed == "" {
 		return nil
 	}
@@ -816,8 +873,7 @@ func (r *TrafficReporter) ReportPending(ctx context.Context) error {
 		r.store.MarkReportFailed(rep.ID, "traffic report response invalid")
 		return errors.New("traffic report response invalid")
 	}
-	r.store.MarkReported(rep.ID, rep.Upload, rep.Download, resp.Traffic, time.Now())
-	return nil
+	return r.store.MarkReported(rep.ID, rep.Upload, rep.Download, resp.Traffic, time.Now())
 }
 
 func (r *TrafficReporter) proxyURL() string {

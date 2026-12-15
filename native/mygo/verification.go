@@ -1,0 +1,115 @@
+//go:build youyucheck
+
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
+)
+
+func init() {
+	var stdio, interaction bool
+	verification.parse = func() bool {
+		flag.BoolVar(&verifyWindow, "verify-window", false, "verify a disposable product profile")
+		flag.BoolVar(&liveNetworkCheck, "verify-live-network", false, "opt-in system proxy and TUN acceptance")
+		flag.BoolVar(&stdio, "business-stdio", false, "isolated native service verification")
+		flag.BoolVar(&interaction, "interaction", false, "interactive input fixture")
+		flag.Parse()
+		if stdio {
+			args := flag.Args()
+			if len(args) < 3 {
+				log.Fatal("missing isolated profile arguments")
+			}
+			binary, err := os.ReadFile(filepath.Join(args[0], "mihomo"))
+			if err != nil {
+				log.Fatal(err)
+			}
+			if err = biz.ServeStdio(biz.Options{ResourcesDir: args[0], DataDir: args[1], AppVersion: args[2], MihomoSHA256: fmt.Sprintf("%x", sha256.Sum256(binary))}, os.Stdin, os.Stdout); err != nil {
+				log.Fatal(err)
+			}
+			return true
+		}
+		verifyWindow = verifyWindow || liveNetworkCheck || interaction
+		if interaction {
+			mygo.Bind(interactionProbe)
+			verification.interaction = func(op string) error {
+				switch op {
+				case "wave":
+					interactionProbe.waves++
+				case "startDrag":
+					interactionProbe.drags++
+				case "stopDrag":
+					interactionProbe.drops++
+				}
+				return interactionProbe.record()
+			}
+		}
+		if verifyWindow {
+			verification.probe = errorProbe
+		}
+		return false
+	}
+	verification.run = func() {
+		switch {
+		case liveNetworkCheck:
+			checkLiveNetwork()
+		case interaction:
+			err := nativeUntil(func() bool {
+				reply, _ := desktop.perform(context.Background(), func() (DesktopReply, error) { return DesktopReply{State: fmt.Sprint(desktop.hit.Width)}, nil })
+				return reply.State != "0"
+			})
+			if err == nil {
+				err = startInteraction()
+			}
+			if err != nil {
+				fail(err)
+			}
+		default:
+			verifyProductWindow()
+		}
+	}
+	verification.cleanup = clearCheckProfile
+	verification.fixture = configureWindowFixture
+}
+
+const errorProbe = `window.__youyuSmokeErrors=[];
+addEventListener('error', e => window.__youyuSmokeErrors.push(e.message));
+addEventListener('unhandledrejection', e => window.__youyuSmokeErrors.push(String(e.reason)));`
+
+func screenshot(w *mygo.Window, name string) error {
+	png, err := w.CapturePage()
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(".cache", name+".png"), png, 0644)
+}
+func nativeEval(w *mygo.Window, body string) (any, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return w.Page().EvalContext(ctx, "(async()=>{\n"+body+"\n})()")
+}
+func nativeUntil(check func() bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if check() {
+			return nil
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}

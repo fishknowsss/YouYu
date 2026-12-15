@@ -1,12 +1,10 @@
 package biz
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,6 +17,7 @@ import (
 type TunnelFunc func(op string, port int) error
 
 type Options struct {
+	DeviceKey    func() string
 	ResourcesDir string
 	MihomoSHA256 string
 	DataDir      string
@@ -56,10 +55,11 @@ type Service struct {
 	sleeping        bool
 	sleepStartedAt  time.Time
 
-	opsMu      sync.Mutex
-	activeOps  map[string]context.CancelFunc
-	nodeTestMu sync.Mutex
-	nodeCancel context.CancelFunc
+	opsMu       sync.Mutex
+	startCancel context.CancelFunc
+	activeOps   map[string]*context.CancelFunc
+	nodeTestMu  sync.Mutex
+	nodeCancel  context.CancelFunc
 
 	watchStop context.CancelFunc // protected by opMu
 	closeMu   sync.Mutex
@@ -96,13 +96,16 @@ func NewService(opts Options) (*Service, error) {
 		health:     NewNodeHealthStore(opts.DataDir),
 		logs:       NewDiagnosticLogBuffer(),
 		status:     "stopped",
-		activeOps:  map[string]context.CancelFunc{},
+		activeOps:  map[string]*context.CancelFunc{},
 		schedStop:  make(chan struct{}),
 		schedReset: make(chan struct{}, 1),
 	}
 	binary := "mihomo"
 	if runtime.GOOS == "windows" {
 		binary = "mihomo.exe"
+	}
+	if err := s.traffic.loadLocal(); err != nil {
+		return nil, err
 	}
 	if runtime.GOOS == "windows" {
 		s.proxyRec = filepath.Join(opts.DataDir, "system-proxy-ownership.json")
@@ -172,6 +175,9 @@ func (s *Service) Close() error {
 	err := s.stopLocked(context.Background())
 	if err == nil {
 		err = s.traffic.Flush()
+		if c := s.cloud.Load(); c != nil {
+			err = errors.Join(err, c.account.Flush())
+		}
 	}
 	if err != nil {
 		s.closing.Store(false)
@@ -247,6 +253,16 @@ func (s *Service) restoreNetwork(ctx context.Context) error {
 }
 
 func (s *Service) startLocked(ctx context.Context) error {
+	s.opsMu.Lock()
+	ctx, abort := context.WithCancel(ctx)
+	s.startCancel = abort
+	s.opsMu.Unlock()
+	defer func() {
+		abort()
+		s.opsMu.Lock()
+		s.startCancel = nil
+		s.opsMu.Unlock()
+	}()
 	if s.closing.Load() {
 		return errors.New("应用正在退出")
 	}
@@ -263,6 +279,8 @@ func (s *Service) startLocked(ctx context.Context) error {
 		}
 	}
 	c := s.cloud.Load()
+	ctx, cancel := c.bind(ctx)
+	defer cancel()
 	remoteSnap := c.active()
 	if remoteSnap.Binding != "" && !remoteSnap.Ready {
 		if _, _, err := c.remote.Sync(ctx, s.proxyURL()); err != nil {
@@ -357,14 +375,18 @@ func (s *Service) startNetworkWatch() {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.watchStop = cancel
 	go func() {
-		last := ""
+		last, applied := "", ""
 		emit := func(line string) {
 			if line == "" || line == last || ctx.Err() != nil {
 				return
 			}
 			initial := last == ""
 			last = line
-			if initial || isDisconnectedNetworkEvent(line) {
+			if initial {
+				applied = line
+				return
+			}
+			if isDisconnectedNetworkEvent(line) || line == applied {
 				return
 			}
 			s.opMu.Lock()
@@ -534,23 +556,21 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 		rtStats     RuntimeStats
 		currentNode string
 	)
+	nodeListUnavailable := false
 	if running {
-		nodes, err = s.mihomo.ListNodes(ctx)
-		if err != nil {
+		proxies, proxyErr := s.mihomo.readProxies(ctx)
+		if proxyErr == nil {
+			nodes = s.mihomo.nodesFromProxies(ctx, proxies)
+			strategies = strategiesFromProxies(proxies)
+			sel, _ := findCurrentSelector(proxies)
+			currentNode = resolveCurrentNode(proxies, sel)
+		} else {
 			nodes = []ProxyNode{}
-		}
-		strategies, err = s.mihomo.ListStrategies(ctx)
-		if err != nil {
+			nodeListUnavailable = true
 			strategies = DefaultStrategies(settings.Strategy)
-		}
-		rtStats, err = s.mihomo.GetRuntimeStats(ctx, false)
-		if err != nil {
-			rtStats = RuntimeStats{}
-		}
-		currentNode, err = s.mihomo.GetCurrentNode(ctx)
-		if err != nil {
 			currentNode = StrategyTargets["auto"]
 		}
+		rtStats, _ = s.mihomo.GetRuntimeStats(ctx, false)
 	} else {
 		nodes = []ProxyNode{}
 		strategies = DefaultStrategies(settings.Strategy)
@@ -585,8 +605,9 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 	settings = withCloudConfig(settings, remoteSnap)
 	ruleProfile := settings.RuleProfile
 	configSource := "local"
-	var configUpdatedAt string
+	var configUpdatedAt, cloudRuleProfile string
 	if remoteSnap.Config != nil {
+		cloudRuleProfile = remoteSnap.Config.RuleProfile
 
 		if remoteSnap.Config.ConfigSource != "" {
 			configSource = remoteSnap.Config.ConfigSource
@@ -596,6 +617,8 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 	return AppSnapshot{
 		Status:                status,
 		CloudEnabled:          c != nil,
+		CloudRuleProfile:      cloudRuleProfile,
+		NodeListUnavailable:   nodeListUnavailable,
 		CurrentNode:           currentNode,
 		Nodes:                 nodes,
 		NodeHealth:            s.health.Snapshot(currentNode, running),
@@ -644,22 +667,27 @@ func (s *Service) withOperation(parent context.Context, req *OperationRequest) (
 	}
 	s.opsMu.Lock()
 	if prev, ok := s.activeOps[id]; ok {
-		prev()
+		(*prev)()
 	}
-	s.activeOps[id] = cancel
+	s.activeOps[id] = &cancel
 	s.opsMu.Unlock()
 	return ctx, func() {
 		cancel()
 		s.opsMu.Lock()
-		delete(s.activeOps, id)
+		if s.activeOps[id] == &cancel {
+			delete(s.activeOps, id)
+		}
 		s.opsMu.Unlock()
 	}
 }
 
 func (s *Service) cancelAllOps() {
 	s.opsMu.Lock()
+	if s.startCancel != nil {
+		s.startCancel()
+	}
 	for id, cancel := range s.activeOps {
-		cancel()
+		(*cancel)()
 		delete(s.activeOps, id)
 	}
 	s.opsMu.Unlock()
@@ -679,7 +707,7 @@ func (s *Service) CancelOperation(requestID string) bool {
 	}
 	s.opsMu.Unlock()
 	if ok {
-		cancel()
+		(*cancel)()
 	}
 	return ok
 }
@@ -756,6 +784,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		}
 
 	case "stop":
+		s.cancelAllOps()
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
 		s.opMu.Lock()
@@ -786,9 +815,13 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 			result, err = s.ReadSnapshot(opCtx)
 		}
 
-	case "setCloudEnabled", "registerTrafficIdentity", "acknowledgeUserNotice", "wakeRemoteConfig", "syncRemoteConfig":
-		if method == "syncRemoteConfig" {
-			opCtx, done := s.withOperation(ctx, parseReq(0))
+	case "setCloudEnabled", "saveCloudConfig", "registerTrafficIdentity", "acknowledgeUserNotice", "wakeRemoteConfig", "syncRemoteConfig":
+		if method == "syncRemoteConfig" || method == "saveCloudConfig" {
+			idx := 0
+			if method == "saveCloudConfig" {
+				idx = 1
+			}
+			opCtx, done := s.withOperation(ctx, parseReq(idx))
 			defer done()
 			ctx = opCtx
 		}
@@ -1020,7 +1053,9 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 	}
 
 	if err != nil {
-		s.recordError(err)
+		if !errors.Is(err, context.Canceled) {
+			s.recordError(err)
+		}
 		return nil, err
 	}
 	encoded, mErr := json.Marshal(result)
@@ -1051,14 +1086,11 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 	c := s.cloud.Load()
 	remoteSnap := c.active()
 	prev = withCloudConfig(prev, remoteSnap)
-	if remoteSnap.Binding != "" && (in.SubscriptionURL != nil || in.RuleProfile != nil) {
-		if !remoteSnap.Ready || !remoteSnap.CanEditManagedConfig {
-			return AppSnapshot{}, errors.New("云端配置只读")
-		}
-		if _, _, err := c.remote.UpdateUserConfig(ctx, in.SubscriptionURL, in.RuleProfile, s.proxyURL()); err != nil {
-			return AppSnapshot{}, err
-		}
-		in.SubscriptionURL, in.RuleProfile = nil, nil
+	if cfg := remoteSnap.Config; cfg != nil && ((cfg.SubscriptionURL != "" && in.SubscriptionURL != nil) || (cfg.RuleProfile != "" && in.RuleProfile != nil)) {
+		return AppSnapshot{}, errors.New("请在云服务中修改云端配置")
+	}
+	if err := validateSubscription(in.SubscriptionURL); err != nil {
+		return AppSnapshot{}, err
 	}
 	updated, err := s.settings.Update(in)
 	if err != nil {
@@ -1144,86 +1176,4 @@ func (s *Service) cancelUpdate(ctx context.Context) error {
 		return s.startLocked(ctx)
 	}
 	return nil
-}
-
-// ServeStdio exposes the Go native Service over stdin/stdout JSON-RPC lines,
-// enabling black-box end-to-end testing (product/check.mjs) with zero Node.js.
-func ServeStdio(opts Options, in io.Reader, out io.Writer) error {
-	var writeMu sync.Mutex
-	sendJSON := func(v any) {
-		data, err := json.Marshal(v)
-		if err != nil {
-			return
-		}
-		writeMu.Lock()
-		_, _ = out.Write(append(data, '\n'))
-		writeMu.Unlock()
-	}
-
-	var nativeMu sync.Mutex
-	var nativeSeq uint64
-	nativePending := map[uint64]chan error{}
-	opts.TunnelCall = func(op string, port int) error {
-		nativeMu.Lock()
-		nativeSeq++
-		id := nativeSeq
-		ch := make(chan error, 1)
-		nativePending[id] = ch
-		nativeMu.Unlock()
-		sendJSON(map[string]any{"native": op, "nativeID": id, "port": port})
-		return <-ch
-	}
-
-	svc, err := NewService(opts)
-	if err != nil {
-		return err
-	}
-
-	var wg sync.WaitGroup
-	sc := bufio.NewScanner(in)
-	sc.Buffer(make([]byte, 64*1024), 16<<20)
-	for sc.Scan() {
-		var msg struct {
-			ID       uint64          `json:"id"`
-			Method   string          `json:"method"`
-			Args     json.RawMessage `json:"args"`
-			NativeID uint64          `json:"nativeID"`
-			Error    string          `json:"error"`
-		}
-		if err := json.Unmarshal(sc.Bytes(), &msg); err != nil {
-			continue
-		}
-		if msg.NativeID != 0 {
-			nativeMu.Lock()
-			ch := nativePending[msg.NativeID]
-			delete(nativePending, msg.NativeID)
-			nativeMu.Unlock()
-			if ch != nil {
-				if msg.Error != "" {
-					ch <- errors.New(msg.Error)
-				} else {
-					ch <- nil
-				}
-			}
-			continue
-		}
-		wg.Add(1)
-		go func(id uint64, method string, args json.RawMessage) {
-			defer wg.Done()
-			val, err := svc.Dispatch(context.Background(), method, args)
-			if err != nil {
-				sendJSON(map[string]any{"id": id, "error": RedactDiagnosticText(err.Error())})
-				return
-			}
-			sendJSON(map[string]any{"id": id, "value": val})
-		}(msg.ID, msg.Method, msg.Args)
-	}
-	nativeMu.Lock()
-	for id, ch := range nativePending {
-		ch <- errors.New("应用正在退出")
-		delete(nativePending, id)
-	}
-	nativeMu.Unlock()
-	wg.Wait()
-	return svc.Close()
 }

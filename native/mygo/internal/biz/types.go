@@ -264,6 +264,8 @@ type NodeSelectionNotice struct {
 }
 
 type AppSnapshot struct {
+	NodeListUnavailable   bool                   `json:"nodeListUnavailable,omitempty"`
+	CloudRuleProfile      string                 `json:"cloudRuleProfile,omitempty"`
 	CloudEnabled          bool                   `json:"cloudEnabled"`
 	Status                string                 `json:"status"`
 	CurrentNode           string                 `json:"currentNode"`
@@ -295,6 +297,7 @@ type OperationRequest struct {
 }
 
 type TrafficRegistrationInput struct {
+	DeviceName string `json:"deviceName,omitempty"`
 	Name       string `json:"name"`
 	Passphrase string `json:"passphrase"`
 }

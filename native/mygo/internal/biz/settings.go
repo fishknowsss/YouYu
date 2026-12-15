@@ -95,6 +95,25 @@ func (s *SettingsStore) Read() (AppSettings, error) {
 func (s *SettingsStore) Update(in AppSettingsInput) (AppSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if in.Mode != nil && *in.Mode != "rule" && *in.Mode != "global" && *in.Mode != "direct" {
+		return AppSettings{}, errors.New("代理模式无效")
+	}
+	if in.Strategy != nil && *in.Strategy != "manual" && StrategyTargets[*in.Strategy] == "" {
+		return AppSettings{}, errors.New("节点策略无效")
+	}
+	if in.RuleProfile != nil && *in.RuleProfile != "ruleset" && *in.RuleProfile != "subscription" {
+		return AppSettings{}, errors.New("规则来源无效")
+	}
+	if err := validateSubscription(in.SubscriptionURL); err != nil {
+		return AppSettings{}, err
+	}
+	if in.SubscriptionRefreshIntervalHours != nil {
+		switch *in.SubscriptionRefreshIntervalHours {
+		case 0, 6, 12, 24:
+		default:
+			return AppSettings{}, errors.New("刷新间隔无效")
+		}
+	}
 	cur, err := s.readLocked()
 	if err != nil {
 		return AppSettings{}, err
@@ -147,26 +166,48 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 		}
 		return AppSettings{}, err
 	}
+	p, origVer, err := decodeSettings(data)
+	if err != nil {
+		return AppSettings{}, err
+	}
+	normalized := fromPersisted(p, origVer)
+	if origVer != normalized.SettingsVersion ||
+		strings.TrimSpace(p.SubscriptionURL) != normalized.LocalSubscriptionURL ||
+		strings.TrimSpace(p.RemoteSubscriptionURL) != normalized.RemoteSubscriptionURL ||
+		p.ControllerSecret != normalized.ControllerSecret ||
+		p.Strategy != normalized.Strategy ||
+		p.RuleProfile != normalized.RuleProfile ||
+		!p.SystemProxyEnabled || !p.DNSEnhanced || !p.SnifferEnabled || !p.StrictRouteEnabled {
+		if err := s.writeLocked(normalized); err != nil {
+			return AppSettings{}, err
+		}
+	}
+	return normalized, nil
+}
+
+func decodeSettings(data []byte) (persistedSettings, int, error) {
+	var p persistedSettings
 	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil || raw == nil {
-		def := defaultSettings()
-		_ = s.writeLocked(def)
-		return def, nil
+	bad := errors.New("设置文件异常，已保留原件")
+	if json.Unmarshal(data, &p) != nil || json.Unmarshal(data, &raw) != nil || raw == nil {
+		return p, 0, bad
 	}
 	_, hasVer := raw["settingsVersion"].(float64)
 	_, hasSub := raw["subscriptionUrl"].(string)
-	_, hasSec := raw["controllerSecret"].(string)
-	if !hasVer && !hasSub && !hasSec {
-		def := defaultSettings()
-		_ = s.writeLocked(def)
-		return def, nil
+	_, hasSecret := raw["controllerSecret"].(string)
+	if !hasVer && !hasSub && !hasSecret {
+		return p, 0, bad
 	}
-	var p persistedSettings
-	if err := json.Unmarshal(data, &p); err != nil {
-		def := defaultSettings()
-		_ = s.writeLocked(def)
-		return def, nil
+	if p.SettingsVersion > currentSettingsVersion || p.SettingsVersion < 0 {
+		return p, 0, errNewerProfile
 	}
+	if !hasVer {
+		return p, -1, nil
+	}
+	return p, p.SettingsVersion, nil
+}
+
+func fromPersisted(p persistedSettings, origVer int) AppSettings {
 	loaded := AppSettings{
 		SettingsVersion:       p.SettingsVersion,
 		SubscriptionURL:       p.SubscriptionURL,
@@ -188,21 +229,7 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 			SubscriptionRefreshIntervalHours: p.SubscriptionRefreshIntervalHours,
 		},
 	}
-	origVer := p.SettingsVersion
-	if !hasVer {
-		origVer = -1
-	}
-	normalized := normalizeSettings(loaded, origVer)
-	if origVer != normalized.SettingsVersion ||
-		strings.TrimSpace(p.SubscriptionURL) != normalized.LocalSubscriptionURL ||
-		strings.TrimSpace(p.RemoteSubscriptionURL) != normalized.RemoteSubscriptionURL ||
-		p.ControllerSecret != normalized.ControllerSecret ||
-		p.Strategy != normalized.Strategy ||
-		p.RuleProfile != normalized.RuleProfile ||
-		!p.SystemProxyEnabled || !p.DNSEnhanced || !p.SnifferEnabled || !p.StrictRouteEnabled {
-		_ = s.writeLocked(normalized)
-	}
-	return normalized, nil
+	return normalizeSettings(loaded, origVer)
 }
 
 func (s *SettingsStore) writeLocked(v AppSettings) error {

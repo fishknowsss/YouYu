@@ -17,7 +17,7 @@ try {
   execFileSync(
     'go',
     [
-      'build',
+      'build','-tags','youyucheck',
       '-ldflags',
       '-X main.productVersion=' +
         version +

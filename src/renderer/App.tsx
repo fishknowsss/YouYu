@@ -127,7 +127,7 @@ export function App({Titlebar = DesktopTitlebar, demo=false}:{Titlebar?:Componen
         <Suspense fallback={null}>
           <CloudPanel snapshot={controller.snapshot} busy={controller.busy}
             message={controller.busy ? controller.busyLabel : controller.cloudMessage}
-            onEnable={controller.setCloudEnabled} onSync={controller.syncRemoteConfig}
+            onEnable={controller.setCloudEnabled} onSave={controller.saveCloudConfig} onSync={controller.syncRemoteConfig}
             onRegister={controller.registerTrafficIdentity} onClose={controller.closeCloud} />
         </Suspense>
       )}

@@ -197,7 +197,7 @@ func (d *Desktop) clearWindowRole(w *mygo.Window, role string) {
 }
 
 func (d *Desktop) lazyAuxiliaryAtStartup() bool {
-	return productVersion != "" && !checking && !focusedChecking && !verifyWindow
+	return !verifyWindow
 }
 
 func (d *Desktop) canHibernateWindows() bool {
@@ -237,7 +237,7 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 	if w == nil || mygo.CallerPage(ctx) != w.Page() || !allowedDesktop(role, op) {
 		return DesktopReply{}, fmt.Errorf("desktop permission denied: %s for %s", op, role)
 	}
-	if productVersion != "" && op == "acknowledge" {
+	if op == "acknowledge" {
 		if input.Revision < 1 {
 			return DesktopReply{}, errors.New("通知版本无效")
 		}
@@ -272,17 +272,12 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 				if d.mainShowPending {
 					d.mainShowPending = false
 					d.presentMainLocked()
-				} else if focusedChecking || checking {
-					d.main.ShowInactive()
-				} else if !verifyWindow && (productVersion == "" || !mygo.App.WasOpenedAtLogin()) {
+				} else if !verifyWindow && !mygo.App.WasOpenedAtLogin() {
 					d.main.Show()
 				}
 			}
 		case "wave":
 			d.resetDock()
-			if interacting {
-				interactionProbe.waves++
-			}
 			d.setState("wave")
 			d.steps = []stateStep{{"edgeRight", time.Now().Add(1200 * time.Millisecond)}}
 			petBounds := d.currentPetBounds()
@@ -296,16 +291,10 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 				break
 			}
 			d.resetDock()
-			if interacting {
-				interactionProbe.drags++
-			}
 			d.steps = nil
 			d.drag = &dragStart{mygo.Screen.CursorScreenPoint(), d.pet.Bounds()}
 			d.setIgnoring(false)
 		case "stopDrag":
-			if interacting {
-				interactionProbe.drops++
-			}
 			d.drag = nil
 			if input.Value && d.pet != nil {
 				b, state := settlePet(d.pet.Bounds(), mygo.Screen.DisplayMatching(d.pet.Bounds()).WorkArea)
@@ -350,23 +339,10 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 			}
 			d.noticeSnapshot = NoticeSnapshot{n}
 			d.publishNotice()
-		case "acknowledge":
-			if input.Revision <= 0 {
-				return DesktopReply{}, errors.New("invalid notice revision")
-			}
-			if n := d.noticeSnapshot.UserNotice; n != nil && n.Revision == input.Revision {
-				d.noticeSnapshot = NoticeSnapshot{}
-				d.publishNotice()
-				if d.main != nil {
-					if err := NoticeAcknowledged.Emit(d.main, input.Revision); err != nil {
-						return DesktopReply{}, err
-					}
-				}
-			}
 		}
 		reply := DesktopReply{Role: role}
-		if interacting {
-			if err := interactionProbe.record(); err != nil {
+		if verification.interaction != nil {
+			if err := verification.interaction(op); err != nil {
 				return reply, err
 			}
 		}
@@ -411,15 +387,8 @@ func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 	w.Page().OnPageTitleUpdated(func(e *mygo.TitleEvent) { e.PreventDefault() })
 	w.Page().OnWillNavigate(func(e *mygo.NavigateEvent) {
 		u, err := url.Parse(e.URL)
-		base, _ := url.Parse(os.Getenv("MYGO_DEV_URL"))
-		if productVersion != "" {
-			base, _ = url.Parse("mygo://localhost")
-			if runtime.GOOS == "windows" && err == nil && u.Scheme == "http" && u.Host == "mygo.localhost" {
-				base, _ = url.Parse("http://mygo.localhost")
-			}
-		}
-		// Native prototype loads only its own origin; window.open is denied.
-		if err != nil || base == nil || u.Scheme != base.Scheme || u.Host != base.Host {
+		valid := err == nil && u.User == nil && (u.Scheme == "mygo" && u.Host == "localhost" || runtime.GOOS == "windows" && u.Scheme == "http" && u.Host == "mygo.localhost")
+		if !valid {
 			e.PreventDefault()
 		}
 	})
@@ -461,7 +430,7 @@ func (d *Desktop) createMainWindowLocked() *mygo.Window {
 func (d *Desktop) createPetWindowLocked() *mygo.Window {
 	w := mygo.NewWindow(mygo.WindowOptions{Title: "YouYu 桌宠", Width: 190, Height: 212, Hidden: true,
 		UseContentSize: true, Frameless: true, Transparent: true, AlwaysOnTop: true, SkipTaskbar: true, DisableShadow: true,
-		DisableResize: true, DisableMaximize: true, DisableFullScreen: true, Page: mygo.PageOptions{PreloadScript: errorProbe}})
+		DisableResize: true, DisableMaximize: true, DisableFullScreen: true, Page: mygo.PageOptions{PreloadScript: verification.probe}})
 	d.setWindowRole(w, "pet")
 	d.attachWindowGuards(w, "pet")
 	w.SetBounds(d.petBounds)
@@ -478,7 +447,7 @@ func (d *Desktop) createPetWindowLocked() *mygo.Window {
 func (d *Desktop) createNoticeWindowLocked() *mygo.Window {
 	w := mygo.NewWindow(mygo.WindowOptions{Title: "YouYu 通知", Width: 336, Height: 188, Hidden: true,
 		UseContentSize: true, Frameless: true, Transparent: true, AlwaysOnTop: true, SkipTaskbar: true, DisableShadow: true,
-		DisableResize: true, DisableMaximize: true, DisableFullScreen: true, Page: mygo.PageOptions{PreloadScript: errorProbe}})
+		DisableResize: true, DisableMaximize: true, DisableFullScreen: true, Page: mygo.PageOptions{PreloadScript: verification.probe}})
 	d.setWindowRole(w, "notice")
 	d.attachWindowGuards(w, "notice")
 	raiseNoticeAbovePet(w)
@@ -541,6 +510,10 @@ func (d *Desktop) hibernateMainLocked() {
 
 func (d *Desktop) hidePetLocked(persist bool) {
 	d.petVisible = false
+	d.steps = nil
+	d.hit = mygo.Rectangle{}
+	d.petNearCursor = false
+	d.lastCursorCheck = time.Time{}
 	d.drag = nil
 	d.resetDock()
 	if d.pet != nil {
@@ -615,12 +588,12 @@ func initDesktop(d *Desktop, m metrics) error {
 	configureMacMenu()
 	a := mygo.Screen.PrimaryDisplay().WorkArea
 	b := mygo.Rectangle{X: a.X + a.Width - 190, Y: a.Y + a.Height - 212, Width: 190, Height: 212}
-	if !checking && !interacting {
+	{
 		data, err := os.ReadFile(positionFile("pet-position.json"))
 		if err == nil {
 			var prefs petPrefs
 			if err := json.Unmarshal(data, &prefs); err != nil {
-				return fmt.Errorf("read development pet position: %w", err)
+				return fmt.Errorf("read pet position: %w", err)
 			}
 			b.X, b.Y = prefs.X, prefs.Y
 			b = clampPet(b, mygo.Screen.DisplayMatching(b).WorkArea)
@@ -642,33 +615,15 @@ func initDesktop(d *Desktop, m metrics) error {
 	if !d.lazyAuxiliaryAtStartup() {
 		d.createNoticeWindowLocked()
 	}
-	if productVersion != "" {
-		d.menu = mygo.NewMenu(buildProductTrayItems(d, traySnapshotView{Status: "stopped", Mode: "rule", Strategy: "auto"}, mygo.App.OpenAtLogin()))
-	} else {
-		d.menu = mygo.NewMenu([]*mygo.MenuItem{
-			{Label: "打开窗口", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.showMain) }},
-			{Label: "显示桌宠", Click: func(*mygo.MenuItem, *mygo.Window) {
-				d.action(func() { d.showPetLocked(true) })
-			}},
-			{Label: "右下贴边", Click: func(*mygo.MenuItem, *mygo.Window) {
-				d.action(d.dockPetBottomRightLocked)
-			}},
-			{Label: "隐藏桌宠", Click: func(*mygo.MenuItem, *mygo.Window) {
-				d.action(func() { d.hidePetLocked(true) })
-			}},
-			mygo.Separator(), {Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
-		})
-	}
+	d.menu = mygo.NewMenu(buildProductTrayItems(d, traySnapshotView{Status: "stopped", Mode: "rule", Strategy: "auto"}, mygo.App.OpenAtLogin()))
 	var err error
-	d.tray, err = mygo.NewTray(mygo.TrayOptions{ID: "youyu-smoke", Icon: trayIcon(), IconIsTemplate: runtime.GOOS == "darwin", ToolTip: "YouYu", Menu: d.menu})
+	d.tray, err = mygo.NewTray(mygo.TrayOptions{ID: "youyu", Icon: trayIcon(), IconIsTemplate: runtime.GOOS == "darwin", ToolTip: "YouYu", Menu: d.menu})
 	if err != nil {
 		return fmt.Errorf("create tray: %w", err)
 	}
-	if productVersion != "" {
-		d.scheduleTrayRefresh()
-	}
+	d.scheduleTrayRefresh()
 	mygo.App.OnActivate(func(bool) {
-		if !verifyWindow && !focusedChecking && !checking {
+		if !verifyWindow {
 			d.action(d.showMain)
 		}
 	})
@@ -678,7 +633,7 @@ func initDesktop(d *Desktop, m metrics) error {
 			d.shutdown()
 		}
 	})
-	if productVersion != "" {
+	{
 		mygo.Power.OnSuspend(func() {
 			go func() {
 				if d.stopping.Load() || service.closing.Load() {
@@ -713,15 +668,12 @@ func initDesktop(d *Desktop, m metrics) error {
 }
 
 func (d *Desktop) load() error {
-	mainURL := "/?native=1&demo=readme"
-	if productVersion != "" {
-		mainURL = "/?native=1"
-	}
+	mainURL := "/?native=1"
 	if d.main != nil {
 		if err := d.main.Page().LoadURL(mainURL); err != nil {
 			return err
 		}
-		if productVersion != "" && !verifyWindow {
+		if !verifyWindow {
 			go d.waitForRenderer(d.main, d.mainGen)
 		}
 	}
@@ -794,7 +746,8 @@ func (d *Desktop) run() {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
-		interval := time.Hour
+		const idle = time.Duration(1<<63 - 1)
+		interval := idle
 		if d.petVisible && d.pet != nil {
 			if d.petNearCursor {
 				interval = 48 * time.Millisecond
@@ -817,7 +770,13 @@ func (d *Desktop) run() {
 		if d.noticeSnapshot.UserNotice != nil {
 			interval = min(interval, time.Until(d.noticeExpiry))
 		}
-		timer.Reset(max(0, interval))
+		var alarm <-chan time.Time
+		if interval != idle {
+			timer.Reset(max(0, interval))
+			alarm = timer.C
+		} else {
+			timer.Stop()
+		}
 
 		select {
 		case <-d.stop:
@@ -832,7 +791,7 @@ func (d *Desktop) run() {
 			}
 			reply, err := req.fn()
 			req.result <- desktopResult{reply, err}
-		case now := <-timer.C:
+		case now := <-alarm:
 			if d.stopping.Load() {
 				return
 			}
@@ -894,7 +853,7 @@ func (d *Desktop) presentMainLocked() {
 	if d.main == nil {
 		return
 	}
-	if checking || focusedChecking || verifyWindow {
+	if verifyWindow {
 		d.main.ShowInactive()
 		return
 	}
@@ -915,10 +874,7 @@ func (d *Desktop) showMain() {
 			setMainMinimumContentSize(w, target.Width, target.Height)
 		}
 		d.mainShowPending = true
-		mainURL := "/?native=1&demo=readme"
-		if productVersion != "" {
-			mainURL = "/?native=1"
-		}
+		mainURL := "/?native=1"
 		if d.mode == "advanced" {
 			mainURL += "&mode=advanced"
 		}
@@ -975,7 +931,7 @@ func (d *Desktop) layoutNotice() {
 	}
 }
 func (d *Desktop) savePosition() error {
-	if checking || interacting {
+	if verification.interaction != nil {
 		return nil
 	}
 	b := d.currentPetBounds()
@@ -984,7 +940,7 @@ func (d *Desktop) savePosition() error {
 		return err
 	}
 	if err := os.WriteFile(positionFile("pet-position.tmp"), data, 0600); err != nil {
-		return fmt.Errorf("save development pet position: %w", err)
+		return fmt.Errorf("save pet position: %w", err)
 	}
 	return os.Rename(positionFile("pet-position.tmp"), positionFile("pet-position.json"))
 }

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, readFileSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const here = resolve(import.meta.dirname, '..');
@@ -29,10 +29,17 @@ export function verifiedRuntime() {
   return m;
 }
 
+// Go's module cache can be read-only. Preserve bytes without carrying
+// its read-only attribute into the next Windows development build.
+function copyRuntimeFile(source, target) {
+  if (win && existsSync(target)) chmodSync(target,0o644);
+  writeFileSync(target,readFileSync(source));
+}
+
 export function stageRuntime(resources) {
   const m = verifiedRuntime();
   const target = join(resources,win ? 'mihomo.exe' : 'mihomo');
-  copyFileSync(bin, target);
+  copyRuntimeFile(bin, target);
   if (!win) chmodSync(target, 0o755);
   if (sha256(target) !== m.binarySha256) throw new Error('内核复制校验失败');
   for (const [source, name] of [
@@ -42,11 +49,11 @@ export function stageRuntime(resources) {
     [join(root,'LICENSE'),'YouYu-LICENSE.txt'],
     [join(root,'THIRD-PARTY-NOTICES.txt'),'THIRD-PARTY-NOTICES.txt'],
     [join(root,'resources/traffic-api-url.txt'),'traffic-api-url.txt']
-  ]) copyFileSync(source,join(resources,name));
+  ]) copyRuntimeFile(source,join(resources,name));
   const go = (...args) => execFileSync('go', args, {cwd:here, windowsHide:true, encoding:'utf8'}).trim();
   for (const name of ['github.com/egoist/mygo','github.com/ebitengine/purego','golang.org/x/net','golang.org/x/sys','golang.org/x/text','gopkg.in/yaml.v3']) {
-    copyFileSync(join(go('list','-m','-f','{{.Dir}}',name),'LICENSE'),join(resources,name.split('/').at(-1)+'-LICENSE.txt'));
+    copyRuntimeFile(join(go('list','-m','-f','{{.Dir}}',name),'LICENSE'),join(resources,name.split('/').at(-1)+'-LICENSE.txt'));
   }
-  copyFileSync(join(go('env','GOROOT'),'LICENSE'),join(resources,'Go-LICENSE.txt'));
+  copyRuntimeFile(join(go('env','GOROOT'),'LICENSE'),join(resources,'Go-LICENSE.txt'));
   return m;
 }
