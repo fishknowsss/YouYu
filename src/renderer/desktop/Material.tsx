@@ -1,6 +1,7 @@
 import { lazy, Suspense, useSyncExternalStore } from 'react';
 import type { GlassOptics } from './liquid-glass/glass-layer';
 import './material.css';
+import { getAppearance, subscribeAppearance } from './appearance';
 
 const GlassLayer = lazy(async () => {
   const module = await import('./liquid-glass/glass-layer');
@@ -8,23 +9,6 @@ const GlassLayer = lazy(async () => {
 });
 
 type Material = 'control' | 'selection' | 'action' | 'panel' | 'floating';
-
-const paint =
-  typeof matchMedia !== 'function'
-    ? undefined
-    : matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)');
-const dark = typeof matchMedia !== 'function' ? undefined : matchMedia('(prefers-color-scheme: dark)');
-
-function subscribe(listener: () => void) {
-  paint?.addEventListener('change', listener);
-  dark?.addEventListener('change', listener);
-  return () => {
-    paint?.removeEventListener('change', listener);
-    dark?.removeEventListener('change', listener);
-  };
-}
-
-const getAppearance = () => (paint?.matches ? 'solid' : dark?.matches ? 'dark' : 'light');
 
 const panelOptics: GlassOptics = {
   bevel: 0.1,
@@ -136,7 +120,7 @@ const darkFloating: GlassOptics = {
 };
 
 export function DesktopMaterial({ kind }: { kind: Material }) {
-  const appearance = useSyncExternalStore(subscribe, getAppearance, getAppearance);
+  const appearance = useSyncExternalStore(subscribeAppearance, getAppearance, getAppearance);
   if (typeof document === 'undefined' || !document.documentElement.matches('.youyu-desktop, .youyu-desktop-notice'))
     return null;
   const clear = kind === 'floating';

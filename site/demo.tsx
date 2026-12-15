@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import { applyTheme } from '../src/renderer/desktop/appearance';
 import { DemoMacTitlebar } from './demo-mac-titlebar';
 import { App } from '../src/renderer/App';
 import { RendererErrorBoundary } from '../src/renderer/components/RendererErrorBoundary';
@@ -13,15 +14,15 @@ import './demo-mac.css';
 declare const __YOUYU_APP_VERSION__: string;
 
 const params = new URLSearchParams(location.search);
-const initialTheme =
-  params.get('theme') === 'dark' || params.get('theme') === 'light'
-    ? params.get('theme')!
+const requestedTheme = params.get('theme');
+document.documentElement.classList.add('youyu-desktop');
+applyTheme(
+  requestedTheme === 'dark' || requestedTheme === 'light'
+    ? requestedTheme
     : window.matchMedia('(prefers-color-scheme: dark)').matches
       ? 'dark'
-      : 'light';
-
-document.documentElement.classList.add('youyu-desktop');
-document.documentElement.dataset.theme = initialTheme;
+      : 'light'
+);
 document.documentElement.dataset.youyuMode = params.get('mode') === 'easy' ? 'easy' : 'advanced';
 
 // Clean macOS showcase snapshot: remove test warning notice and allow interactive rule slider.
@@ -160,7 +161,7 @@ window.addEventListener('message', (event) => {
   if (event.data.type === 'theme' && (event.data.theme === 'light' || event.data.theme === 'dark')) {
     if (document.documentElement.dataset.theme !== event.data.theme) {
       document.documentElement.classList.add('is-theme-switching');
-      document.documentElement.dataset.theme = event.data.theme;
+      applyTheme(event.data.theme);
       window.clearTimeout(themeSwitchTimer);
       themeSwitchTimer = window.setTimeout(() => {
         document.documentElement.classList.remove('is-theme-switching');

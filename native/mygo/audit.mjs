@@ -21,7 +21,11 @@ const apiMethods = (name) => {
 };
 const classified = manifest.areas.flatMap((area) => area.methods);
 assert.equal(new Set(classified).size, classified.length, 'An API method has multiple owners');
-assert.deepEqual(classified.toSorted(), apiMethods('YouYuApi'), 'Update the feature inventory for API changes');
+assert.deepEqual(
+  classified.toSorted(),
+  [...apiMethods('YouYuApi'), ...apiMethods('DesktopPetApi')].sort(),
+  'Update the feature inventory for API changes'
+);
 for (const [name, methods] of Object.entries(manifest.windowApis)) {
   assert.deepEqual(methods.toSorted(), apiMethods(name), `Update the ${name} inventory`);
 }

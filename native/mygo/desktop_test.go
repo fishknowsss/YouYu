@@ -25,8 +25,8 @@ func TestStartupMessage(t *testing.T) {
 
 func TestDesktopPermissions(t *testing.T) {
 	want := map[string][]string{
-		"main":    {"role", "wave", "startDrag", "stopDrag", "passthrough", "showMain", "petState", "notice", "acknowledge", "mainReady"},
-		"pet":     {"role", "wave", "startDrag", "stopDrag", "passthrough", "showMain", "petState", "hitRegion", "petMenu"},
+		"main":    {"role", "notice", "acknowledge", "mainReady"},
+		"pet":     {"role", "wave", "startDrag", "stopDrag", "passthrough", "showMain", "hitRegion", "petMenu"},
 		"notice":  {"role", "notice", "acknowledge"},
 		"unknown": {},
 	}

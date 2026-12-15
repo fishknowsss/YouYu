@@ -36,9 +36,10 @@ type DesktopInput struct {
 	Region   HitRegion `json:"region"`
 }
 type DesktopReply struct {
-	Role     string         `json:"role"`
-	State    string         `json:"state"`
-	Snapshot NoticeSnapshot `json:"snapshot"`
+	Suppressed bool           `json:"suppressed,omitempty"`
+	Role       string         `json:"role"`
+	State      string         `json:"state"`
+	Snapshot   NoticeSnapshot `json:"snapshot"`
 }
 
 type usagePatch struct {
@@ -48,6 +49,7 @@ type usagePatch struct {
 
 var SnapshotChanged = mygo.NewEvent[bool]("youyu:changed")
 var UsageUpdated = mygo.NewEvent[usagePatch]("youyu:usage")
+var PetSuppressed = mygo.NewEvent[bool]("youyu:pet-suppressed")
 var PetUpdated = mygo.NewEvent[string]("youyu:pet")
 var NoticeUpdated = mygo.NewEvent[NoticeSnapshot]("youyu:notice")
 var NoticeAcknowledged = mygo.NewEvent[int64]("youyu:acknowledged")
@@ -94,6 +96,7 @@ type Desktop struct {
 	petReady             bool
 	fullscreen           fullscreenGuard
 	petBounds            mygo.Rectangle
+	petBoundsChanged     atomic.Bool
 	petNearCursor        bool
 	noticeReady          bool
 	noticeSnapshot       NoticeSnapshot
@@ -224,9 +227,7 @@ func allowedDesktop(role, op string) bool {
 	switch op {
 	case "role":
 		return role == "main" || role == "pet" || role == "notice"
-	case "wave", "startDrag", "stopDrag", "passthrough", "showMain", "petState":
-		return role == "main" || role == "pet"
-	case "hitRegion", "petMenu":
+	case "wave", "startDrag", "stopDrag", "passthrough", "showMain", "hitRegion", "petMenu":
 		return role == "pet"
 	case "notice", "acknowledge":
 		return role == "main" || role == "notice"
@@ -308,7 +309,8 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 		case "stopDrag":
 			d.drag = nil
 			if input.Value && d.pet != nil {
-				b, state := settlePet(d.pet.Bounds(), mygo.Screen.DisplayMatching(d.pet.Bounds()).WorkArea)
+				before := d.pet.Bounds()
+				b, state := settlePet(before, mygo.Screen.DisplayMatching(before).WorkArea)
 				d.pet.SetBounds(b)
 				d.petBounds = b
 				d.setState(state)
@@ -343,10 +345,10 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 				return reply, err
 			}
 		}
-		if role != "notice" {
+		if role == "pet" {
 			reply.State = d.state
-		}
-		if role != "pet" {
+			reply.Suppressed = d.fullscreen.suppressed
+		} else {
 			reply.Snapshot = d.noticeSnapshot
 		}
 		return reply, nil
@@ -441,6 +443,12 @@ func (d *Desktop) createPetWindowLocked() *mygo.Window {
 		DisableResize: true, DisableMaximize: true, DisableFullScreen: true, Page: mygo.PageOptions{PreloadScript: verification.probe}})
 	d.setWindowRole(w, "pet")
 	d.attachWindowGuards(w, "pet")
+	// Screen / DPI changes and native moves invalidate bounds. Cursor samples
+	// should not have to cross the UI thread twice for a stationary pet.
+	invalidate := func() { d.petBoundsChanged.Store(true) }
+	w.OnMove(invalidate)
+	w.OnResize(invalidate)
+	invalidate()
 	w.SetBounds(d.petBounds)
 	d.petReady = false
 	w.OnReadyToShow(func() {
@@ -894,8 +902,11 @@ func (d *Desktop) tick(now time.Time) {
 		}
 		if now.Sub(d.lastCursorCheck) >= pollGap {
 			d.lastCursorCheck = now
-			p, b := mygo.Screen.CursorScreenPoint(), d.pet.Bounds()
-			d.petBounds = b
+			p := mygo.Screen.CursorScreenPoint()
+			if d.petBoundsChanged.Swap(false) {
+				d.petBounds = d.pet.Bounds()
+			}
+			b := d.petBounds
 			const nearMargin = 160
 			d.petNearCursor = p.X >= b.X-nearMargin && p.X <= b.X+b.Width+nearMargin && p.Y >= b.Y-nearMargin && p.Y <= b.Y+b.Height+nearMargin
 			r := d.hit
@@ -964,11 +975,8 @@ func (d *Desktop) showMain() {
 }
 func (d *Desktop) setState(state string) {
 	d.state = state
-	for _, w := range []*mygo.Window{d.main, d.pet} {
-		if w == nil {
-			continue
-		}
-		if err := PetUpdated.Emit(w, state); err != nil && !d.stopping.Load() {
+	if d.pet != nil {
+		if err := PetUpdated.Emit(d.pet, state); err != nil && !d.stopping.Load() {
 			log.Print(err)
 		}
 	}

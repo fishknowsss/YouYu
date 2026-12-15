@@ -163,11 +163,11 @@ if (pets.length !== 24 || !fits('.pet-preview-grid') || !noOverflow('.pet-previe
     new Set(pets.map(pet => box(pet)[0])).size !== 6 ||
     new Set(pets.map(pet => box(pet)[1])).size !== 4)
   findings.push('pet preview did not render a 6x4 single-screen grid');
-if (pets[0].getAttribute('aria-pressed') !== 'true' || pets[0].querySelector('.pet-sprite-static'))
+if (pets[0].getAttribute('aria-pressed') !== 'true' || !!pets[0].querySelector('.pet-sprite-static') !== (reduce || document.hidden))
   findings.push('first pet pose did not auto-play by default');
 pets.at(-1).click();
 await frame();
-if (pets.at(-1).getAttribute('aria-pressed') !== 'true' || pets.at(-1).querySelector('.pet-sprite-static'))
+if (pets.at(-1).getAttribute('aria-pressed') !== 'true' || !!pets.at(-1).querySelector('.pet-sprite-static') !== (reduce || document.hidden))
   findings.push('last pet pose did not switch active animation');
 
 navButtons[4].click();

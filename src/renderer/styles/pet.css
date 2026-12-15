@@ -18,13 +18,12 @@
   image-rendering: auto;
   transform-origin: center bottom;
   transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: background-position, transform;
   pointer-events: none;
 }
 
 .pet-sprite-static {
   animation: none !important;
-  will-change: auto;
+  transition: none;
 }
 
 .pet-sprite-static::before,
@@ -197,7 +196,6 @@
   text-shadow:
     0 1px 0 #fff,
     0 0 7px rgb(143 88 215 / 28%);
-  will-change: opacity, transform;
   animation: pet-side-sleep-z 2200ms ease-in-out infinite;
 }
 

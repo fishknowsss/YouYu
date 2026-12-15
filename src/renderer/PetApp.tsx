@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MouseEvent, PointerEvent } from 'react';
 import { PetSprite } from './components/PetSprite';
-import type { DesktopPetState } from '../shared/ipc';
+import type { DesktopPetApi, DesktopPetState } from '../shared/ipc';
 import './desktop/pet.css';
 import { getPetAnimationDurationMs } from './pet/atlas';
+import { petMotionAllowed, usePetMotion } from './pet/motion';
 
 type DragState = {
   x: number;
@@ -37,7 +38,8 @@ const dropRecoveryOptions: SequenceOptions = {
   restoreHoldMs: 3200
 };
 
-export function PetApp() {
+export function PetApp({ api }: { api: DesktopPetApi }) {
+  const motion = usePetMotion();
   const [state, setState] = useState<DesktopPetState>('idle');
   const baseState = useRef<DesktopPetState>('idle');
   const actionLocked = useRef(false);
@@ -48,16 +50,7 @@ export function PetApp() {
   const mousePassthrough = useRef<boolean | undefined>(undefined);
 
   useEffect(() => {
-    document.documentElement.classList.add('pet-window');
-    document.body.classList.add('pet-window');
-    return () => {
-      document.documentElement.classList.remove('pet-window');
-      document.body.classList.remove('pet-window');
-    };
-  }, []);
-
-  useEffect(() => {
-    const dispose = window.youyu?.onPetStateUpdated((next) => {
+    const dispose = api.onPetStateUpdated((next) => {
       const previous = baseState.current;
       baseState.current = next;
       if (!actionLocked.current && !drag.current) {
@@ -70,31 +63,39 @@ export function PetApp() {
       }
     });
 
-    scheduleAmbient(baseState.current);
-
     return () => {
-      dispose?.();
+      dispose();
       clearActionTimer();
       clearAmbientTimer();
       clearLiftTimer();
     };
     // Pet callbacks operate on refs so the main-process subscription must stay stable for the window lifetime.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [api]);
+
+  useEffect(() => {
+    if (motion) scheduleAmbient();
+    return clearAmbientTimer;
+    // Ambient callbacks read the current state from refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [motion]);
+
+  const setMousePassthrough = useCallback(
+    (passthrough: boolean) => {
+      if (mousePassthrough.current === passthrough) return;
+      mousePassthrough.current = passthrough;
+      void api.setPetMousePassthrough(passthrough);
+    },
+    [api]
+  );
 
   useEffect(() => {
     setMousePassthrough(true);
     return () => setMousePassthrough(true);
-  }, []);
+  }, [setMousePassthrough]);
 
   function setVisual(next: DesktopPetState) {
     setState((current) => (current === next ? current : next));
-  }
-
-  function setMousePassthrough(passthrough: boolean) {
-    if (mousePassthrough.current === passthrough) return;
-    mousePassthrough.current = passthrough;
-    void window.youyu?.setPetMousePassthrough(passthrough);
   }
 
   function clearActionTimer() {
@@ -179,7 +180,7 @@ export function PetApp() {
 
   function scheduleAmbient(base = baseState.current) {
     clearAmbientTimer();
-    if (actionLocked.current || drag.current) return;
+    if (actionLocked.current || drag.current || isDockHoldState(base) || !petMotionAllowed()) return;
 
     const steps = getAmbientSteps(base);
     let index = 0;
@@ -199,7 +200,7 @@ export function PetApp() {
 
   async function handleClick() {
     lockState('wave', 220);
-    await window.youyu?.wavePet();
+    await api.wavePet();
   }
 
   function handlePointerDown(event: PointerEvent<HTMLElement>) {
@@ -220,7 +221,7 @@ export function PetApp() {
       drag.current.visual = 'liftHold';
       setVisual('liftHold');
     }, liftHoldMs);
-    void window.youyu?.startPetDrag();
+    void api.startPetDrag();
   }
 
   function handlePointerMove(event: PointerEvent<HTMLElement>) {
@@ -297,7 +298,7 @@ export function PetApp() {
     drag.current = undefined;
 
     if (!moved) {
-      void window.youyu?.stopPetDrag(false);
+      void api.stopPetDrag(false);
       if (currentDrag?.visual === 'liftHold') {
         lockSequence(
           [
@@ -318,7 +319,7 @@ export function PetApp() {
       return;
     }
 
-    const settleState = await window.youyu?.stopPetDrag(true);
+    const settleState = await api.stopPetDrag(true);
     if (settleState && isDockHoldState(settleState)) {
       baseState.current = settleState;
       clearActionTimer();
@@ -350,7 +351,7 @@ export function PetApp() {
       aria-label="YouYu 桌宠"
     >
       <div className="pet-visual" aria-hidden="true">
-        <PetSprite state={state} />
+        <PetSprite state={state} animated={motion} />
       </div>
       <button
         className={`pet-hit-target pet-hit-target-${state}`}
@@ -376,7 +377,7 @@ export function PetApp() {
         }}
         onDoubleClick={() => {
           lockState('jump', 180);
-          void window.youyu?.showMainWindow();
+          void api.showMainWindow();
         }}
       />
     </main>
@@ -384,10 +385,6 @@ export function PetApp() {
 }
 
 function getAmbientSteps(baseState: DesktopPetState): AmbientStep[] {
-  if (isDockHoldState(baseState)) {
-    return [{ state: baseState, durationMs: 3600000 }];
-  }
-
   if (baseState === 'happy') {
     return [
       { state: 'happy', durationMs: 3600 },
