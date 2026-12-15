@@ -1,9 +1,10 @@
-import { businessOperations, type AppSnapshot, type BusinessApi } from '../../shared/ipc';
+import { businessOperations, type AppSnapshot, type BusinessApi, type ConnectivityProgress } from '../../shared/ipc';
 
 export function liveBusiness(
   call: (name: string, args: unknown[]) => Promise<string>,
   dispose: Array<() => void>,
-  subscribe?: (changed: () => void) => () => void
+  subscribe?: (changed: () => void) => () => void,
+  subscribeProbe?: (listener: (progress: ConnectivityProgress) => void) => () => void
 ) {
   const listeners = new Set<(value: AppSnapshot) => void>();
   let latest = 0;
@@ -75,6 +76,20 @@ export function liveBusiness(
   const api = Object.fromEntries(
     Object.keys(businessOperations).map((name) => [name, (...args: unknown[]) => invoke(name, args)])
   ) as BusinessApi;
+  // Keep the callback in this window. Only the operation ID crosses the bridge.
+  api.testAllConnectivity = async (request, onProgress) => {
+    const unsubscribeProgress =
+      request &&
+      onProgress &&
+      subscribeProbe?.((event) => {
+        if (active && event.requestId === request.requestId) onProgress(event.result);
+      });
+    try {
+      return await invoke('testAllConnectivity', request ? [request] : []);
+    } finally {
+      unsubscribeProgress?.();
+    }
+  };
   return Object.assign(api, {
     onSnapshotUpdated(listener: (value: AppSnapshot) => void) {
       listeners.add(listener);

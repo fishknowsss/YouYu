@@ -8,8 +8,21 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http/httptest"
 	"sync"
 )
+
+// The acceptance executable exercises the real core and TLS path without
+// contacting third-party diagnostics. Production has no endpoint override.
+func WindowProbeFixture(server *httptest.Server) func() {
+	old := connectivityServices
+	current := append([]connectivityServiceDef(nil), old...)
+	for i := range current {
+		current[i].ProbeURL = server.URL + "/probe/" + current[i].Key
+	}
+	connectivityServices = current
+	return func() { connectivityServices = old }
+}
 
 // ServeStdio exposes the Go native Service over stdin/stdout JSON-RPC lines,
 // enabling black-box end-to-end testing (product/check.mjs) with zero Node.js.

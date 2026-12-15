@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -21,13 +22,32 @@ import (
 )
 
 // The native acceptance window uses real stores and renderer actions in an
-// ephemeral account. Only its TLS activation/config endpoint is substituted.
+// ephemeral account. Its TLS endpoints and diagnostics are loopback-only.
 func configureWindowFixture() (string, func(), error) {
 	var server *httptest.Server
 	var fixtureMu sync.Mutex
+	gate := make(chan struct{})
+	releaseProbe = sync.OnceFunc(func() { close(gate) })
+	probeRequests.Store(0)
 	cfg := map[string]any{"version": 1, "enabled": true, "canEditManagedConfig": true, "directRules": []string{}, "proxyRules": []string{}}
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if strings.HasPrefix(r.URL.Path, "/probe/") {
+			probeRequests.Add(1)
+			switch r.URL.Path {
+			case "/probe/steamNetwork":
+				select {
+				case <-gate:
+				case <-r.Context().Done():
+					return
+				}
+			case "/probe/flow":
+				w.WriteHeader(451)
+				return
+			}
+			fmt.Fprint(w, "loc=JP\n")
+			return
+		}
 		switch r.URL.Path {
 		case "/api/activate":
 			fmt.Fprintf(w, `{"name":"本机验收","userId":"window-user","deviceId":"window-device","traffic":{"totalUpload":0,"totalDownload":0,"todayUpload":0,"todayDownload":0,"date":"%s"}}`, time.Now().Format("2006-01-02"))
@@ -84,7 +104,10 @@ func configureWindowFixture() (string, func(), error) {
 	}
 	prevCA, hadCA := os.LookupEnv("SSL_CERT_FILE")
 	_ = os.Setenv("SSL_CERT_FILE", path)
+	resetProbes := biz.WindowProbeFixture(server)
 	cleanup := func() {
+		releaseProbe()
+		resetProbes()
 		if hadCA {
 			_ = os.Setenv("SSL_CERT_FILE", prevCA)
 		} else {
@@ -97,6 +120,8 @@ func configureWindowFixture() (string, func(), error) {
 }
 
 var checkSubscription string
+var releaseProbe func()
+var probeRequests atomic.Int32
 
 func verifyProductWindow() {
 	reportPath := os.Getenv("YOUYU_VERIFY_MOTION_REPORT")

@@ -277,12 +277,16 @@ func (m *migrationRecord) importSubscription(base, stage, address string) error 
 
 func (m *migrationRecord) importSettings(base, stage string) error {
 	var settings AppSettings
+	var oldScope string
 	haveSettings, err := m.read(base, settingsFileName, func(data []byte) error {
 		p, v, err := decodeSettings(data)
 		if err != nil {
 			return err
 		}
 		settings = fromPersisted(p, v)
+		if remote := strings.TrimSpace(p.RemoteSubscriptionURL); remote == "" || remote == settings.LocalSubscriptionURL {
+			oldScope = settings.LocalSubscriptionURL
+		}
 		return nil
 	})
 	if err != nil {
@@ -336,6 +340,20 @@ func (m *migrationRecord) importSettings(base, stage string) error {
 		return nil
 	})
 	if haveHealth && err == nil {
+		// Mac 1.x used names, Windows 1.x scoped keys. Only associate an
+		// unscoped result if the original settings identify a single source.
+		if oldScope != "" {
+			for k, v := range health.AvailabilityByNode {
+				if k == "" || k != v.NodeName {
+					continue
+				}
+				key := availabilityKey(oldScope, k)
+				if _, exists := health.AvailabilityByNode[key]; !exists {
+					health.AvailabilityByNode[key] = v
+				}
+				delete(health.AvailabilityByNode, k)
+			}
+		}
 		return writeJSONAtomic(filepath.Join(stage, "node-health.json"), health)
 	}
 	return nil

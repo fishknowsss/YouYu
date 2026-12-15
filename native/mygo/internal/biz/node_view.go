@@ -22,10 +22,10 @@ func (m *MihomoProcess) resetNodes() {
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
 	m.generation++
-	if m.cancelDelays != nil {
-		m.cancelDelays()
-		m.cancelDelays = nil
-		m.delayContext = nil
+	if m.cancelProbes != nil {
+		m.cancelProbes()
+		m.cancelProbes = nil
+		m.probeContext = nil
 	}
 	if m.cancelDownload != nil {
 		m.cancelDownload()
@@ -34,8 +34,6 @@ func (m *MihomoProcess) resetNodes() {
 	m.catalog = nil
 	clear(m.pendingDelays)
 	clear(m.delayCache)
-	clear(m.testStateCache)
-	clear(m.probeSuccess)
 	clear(m.providerCache)
 }
 
@@ -88,17 +86,25 @@ func (m *MihomoProcess) nodeView(ctx context.Context, groups map[string]mihomoPr
 		return nil, nil, "", context.Canceled
 	}
 	for i, name := range catalog.names {
-		delay, ok := m.delayCache[name]
-		if !ok {
-			delay, ok = catalog.delays[name]
+		node := &nodes[i]
+		node.Name, node.Active = name, name == currentNode
+		var delay int
+		if measured, ok := m.delayCache[name]; ok {
+			delay = measured.ms
+			node.checkedAt = measured.checkedAt
+			node.TestState = "tested"
+			if delay == 0 {
+				node.TestState = "failed"
+			}
+		} else {
+			delay = catalog.delays[name]
 		}
-		nodes[i] = ProxyNode{Name: name, Active: name == currentNode, TestState: m.testStateCache[name]}
 		if active := m.pendingDelays[name]; active != nil && active.Err() == nil {
-			nodes[i].TestState = "testing"
+			node.TestState = "testing"
 		}
-		if ok && nodes[i].TestState != "failed" {
+		if delay > 0 {
 			v := delay
-			nodes[i].Delay = &v
+			node.Delay = &v
 		}
 	}
 	m.cacheMu.Unlock()

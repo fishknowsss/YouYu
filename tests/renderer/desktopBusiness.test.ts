@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { liveBusiness } from '../../src/renderer/desktop/business';
 import { businessOperations, toDesktopNoticeSnapshot } from '../../src/shared/ipc';
+import type { ConnectivityProgress } from '../../src/shared/ipc';
 import contract from '../../native/mygo/testdata/acceptance.json';
 
 function deferred() {
@@ -26,6 +27,37 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe('desktop business API', () => {
+  it('routes progress only to the active batch without serializing callbacks', async () => {
+    const pending = deferred();
+    const call = vi.fn(() => pending.promise);
+    const close = vi.fn();
+    let emit!: (event: ConnectivityProgress) => void;
+    const api = liveBusiness(call, dispose, undefined, (listener) => {
+      emit = listener;
+      return close;
+    });
+    const request = { requestId: 'op-12345678' };
+    const progress = vi.fn();
+    const result: ConnectivityProgress['result'] = {
+      key: 'steam',
+      name: 'Steam',
+      url: 'https://example.invalid',
+      status: 'available',
+      statusText: '可用',
+      reachability: 'ok',
+      timings: {}
+    };
+    const done = api.testAllConnectivity(request, progress);
+    expect(call).toHaveBeenCalledWith('testAllConnectivity', [request]);
+    emit({ requestId: 'op-00000000', result });
+    emit({ ...request, result });
+    expect(progress).toHaveBeenCalledTimes(1);
+    expect(progress).toHaveBeenCalledWith(result);
+    pending.resolve(JSON.stringify([result]));
+    await expect(done).resolves.toEqual([result]);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it('exposes classified main operations and keeps native and auxiliary controls separate', async () => {
     const call = vi.fn(async () => JSON.stringify({ mbps: 21 }));
     const api = liveBusiness(call, dispose);

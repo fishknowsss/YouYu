@@ -8,6 +8,7 @@ import type {
   YouYuApi
 } from '../src/shared/ipc';
 import { updateInstallingMessage } from '../src/shared/updateProgress';
+import { connectivityServices } from '../src/shared/connectivity';
 
 declare const __YOUYU_APP_VERSION__: string;
 
@@ -19,151 +20,24 @@ const baseNodes: ProxyNode[] = [
   { name: '新加坡 01', delay: 138 }
 ];
 
-const devConnectivity: Array<{
-  key: ConnectivityServiceKey;
-  name: string;
-  url: string;
-  category: ConnectivityResult['category'];
-  totalMs: number;
-  ip?: string;
-  region?: string;
-}> = [
-  {
-    key: 'steam',
-    name: 'Steam',
-    url: 'https://store.steampowered.com',
-    category: 'special',
-    totalMs: 142,
-    ip: '192.0.2.10',
-    region: '演示区域'
-  },
-  {
-    key: 'steamNetwork',
-    name: 'Steam 联机',
-    url: 'https://api.steampowered.com',
-    category: 'special',
-    totalMs: 166,
-    ip: '192.0.2.10',
-    region: '演示区域'
-  },
-  {
-    key: 'steamCloud',
-    name: 'Steam 云同步',
-    url: 'https://steamcloud-ugc.storage.googleapis.com',
-    category: 'special',
-    totalMs: 184,
-    ip: '192.0.2.10',
-    region: '演示区域'
-  },
-  {
-    key: 'chatgpt',
-    name: 'ChatGPT',
-    url: 'https://chatgpt.com',
-    category: 'ai',
-    totalMs: 286,
-    ip: '198.51.100.24',
-    region: '演示区域'
-  },
-  {
-    key: 'claude',
-    name: 'Claude',
-    url: 'https://claude.ai',
-    category: 'ai',
-    totalMs: 312,
-    ip: '198.51.100.24',
-    region: '演示区域'
-  },
-  {
-    key: 'gemini',
-    name: 'Gemini',
-    url: 'https://gemini.google.com',
-    category: 'ai',
-    totalMs: 248,
-    ip: '198.51.100.24',
-    region: '演示区域'
-  },
-  {
-    key: 'flow',
-    name: 'Flow',
-    url: 'https://labs.google/fx/tools/flow',
-    category: 'special',
-    totalMs: 338,
-    ip: '198.51.100.24',
-    region: '演示区域'
-  },
-  {
-    key: 'tco',
-    name: 't.co 短链',
-    url: 'https://t.co',
-    category: 'special',
-    totalMs: 428,
-    ip: '198.51.100.24',
-    region: '演示区域'
-  },
-  {
-    key: 'microsoftStore',
-    name: 'Microsoft 商店',
-    url: 'https://apps.microsoft.com',
-    category: 'special',
-    totalMs: 232,
-    ip: '203.0.113.18',
-    region: '演示区域'
-  },
-  {
-    key: 'discord',
-    name: 'Discord',
-    url: 'https://discord.com',
-    category: 'special',
-    totalMs: 266,
-    ip: '203.0.113.18',
-    region: '演示区域'
-  },
-  {
-    key: 'turnstile',
-    name: 'Cloudflare 验证',
-    url: 'https://challenges.cloudflare.com',
-    category: 'special',
-    totalMs: 188,
-    ip: '203.0.113.18',
-    region: '演示区域'
-  },
-  {
-    key: 'recaptcha',
-    name: 'Google 验证',
-    url: 'https://www.recaptcha.net',
-    category: 'special',
-    totalMs: 246,
-    ip: '192.0.2.42',
-    region: '演示区域'
-  },
-  {
-    key: 'hcaptcha',
-    name: 'hCaptcha',
-    url: 'https://js.hcaptcha.com',
-    category: 'special',
-    totalMs: 221,
-    ip: '192.0.2.42',
-    region: '演示区域'
-  },
-  {
-    key: 'google',
-    name: 'Google',
-    url: 'https://www.google.com',
-    category: 'global',
-    totalMs: 168,
-    ip: '192.0.2.42',
-    region: '演示区域'
-  },
-  {
-    key: 'cloudflare',
-    name: 'Cloudflare',
-    url: 'https://www.cloudflare.com',
-    category: 'global',
-    totalMs: 198,
-    ip: '203.0.113.18',
-    region: '演示区域'
-  }
-];
+const sampleTimings: Record<ConnectivityServiceKey, { totalMs: number; ip?: string; region?: string }> = {
+  steam: { totalMs: 142, ip: '192.0.2.10', region: '演示区域' },
+  steamNetwork: { totalMs: 166, ip: '192.0.2.10', region: '演示区域' },
+  steamCloud: { totalMs: 184, ip: '192.0.2.10', region: '演示区域' },
+  chatgpt: { totalMs: 286, ip: '198.51.100.24', region: '演示区域' },
+  claude: { totalMs: 312, ip: '198.51.100.24', region: '演示区域' },
+  gemini: { totalMs: 248, ip: '198.51.100.24', region: '演示区域' },
+  flow: { totalMs: 338, ip: '198.51.100.24', region: '演示区域' },
+  tco: { totalMs: 428, ip: '198.51.100.24', region: '演示区域' },
+  microsoftStore: { totalMs: 232, ip: '203.0.113.18', region: '演示区域' },
+  discord: { totalMs: 266, ip: '203.0.113.18', region: '演示区域' },
+  turnstile: { totalMs: 188, ip: '203.0.113.18', region: '演示区域' },
+  recaptcha: { totalMs: 246, ip: '192.0.2.42', region: '演示区域' },
+  hcaptcha: { totalMs: 221, ip: '192.0.2.42', region: '演示区域' },
+  google: { totalMs: 168, ip: '192.0.2.42', region: '演示区域' },
+  cloudflare: { totalMs: 198, ip: '203.0.113.18', region: '演示区域' }
+};
+const devConnectivity = connectivityServices.map((service) => ({ ...service, ...sampleTimings[service.key] }));
 
 const demoBandwidthByNode: Record<string, number> = {
   '日本 01': 196.4,

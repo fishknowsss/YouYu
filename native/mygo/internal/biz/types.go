@@ -74,6 +74,7 @@ func (n *NullableString) UnmarshalJSON(data []byte) error {
 }
 
 type ProxyNode struct {
+	checkedAt int64
 	Name      string `json:"name"`
 	Delay     *int   `json:"delay,omitempty"`
 	Active    bool   `json:"active,omitempty"`

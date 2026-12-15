@@ -3,6 +3,7 @@ import { followSystemTheme } from './appearance';
 import { setPetSuppressed } from '../pet/motion';
 import type {
   AppSnapshotPatch,
+  ConnectivityProgress,
   AppUpdateSnapshot,
   DesktopNoticeApi,
   DesktopNoticeSnapshot,
@@ -147,7 +148,8 @@ export async function installNativeBridge(): Promise<ComponentType> {
     const business = liveBusiness(
       (name, args) => native.call<string>('Business.Invoke', name, JSON.stringify(args)),
       disposers,
-      (changed) => native.on<boolean>('youyu:changed', changed)
+      (changed) => native.on<boolean>('youyu:changed', changed),
+      (listener) => native.on<ConnectivityProgress>('youyu:connectivity', listener)
     );
     disposers.push(
       native.on<number>('youyu:acknowledged', () => {

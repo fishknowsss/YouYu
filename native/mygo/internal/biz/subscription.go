@@ -387,8 +387,12 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 			return err
 		}
 		m.mu.Lock()
+		sourceChanged := m.loadedSubURL != st.SubscriptionURL
 		m.loadedSubURL = st.SubscriptionURL
 		m.mu.Unlock()
+		if sourceChanged {
+			m.resetNodes()
+		}
 		return nil
 	}
 	reload := func(ctx context.Context, data []byte) error {

@@ -75,6 +75,9 @@ func verifyCoreRecovery(check func(string, string) error, until func(string) err
 	if err := verifyNodeInteraction(check, until); err != nil {
 		return err
 	}
+	if err := verifyConnectivityInteraction(check, until); err != nil {
+		return err
+	}
 	if err := check("stop after recovery", `const s=await window.youyu.stop();return s.status==="stopped" && !!s.subscriptionUrl && !s.cloudEnabled;`); err != nil {
 		return err
 	}
@@ -127,6 +130,37 @@ return s.currentNode==="Local 001" && !s.cloudEnabled && document.querySelectorA
 		return err
 	}
 	fmt.Printf("Native node list: 256 nodes, selected Local 001, a rejected bandwidth test preserved the route. DOM timings: %v\n", metrics)
+	return nil
+}
+
+func verifyConnectivityInteraction(check func(string, string) error, until func(string) error) error {
+	defer releaseProbe()
+	if err := check("open tests", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="测试").click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return document.querySelectorAll(".route-test-body .route-test-row").length===15;`); err != nil {
+		return err
+	}
+	if err := check("run connectivity tests", `const b=document.querySelector(".test-workspace button.wide-button");if (!b||b.disabled||b.textContent!=="测全部") return false;b.click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`const status=document.querySelectorAll(".route-test-body .test-status");return status[0]?.textContent==="可用"&&status[1]?.textContent==="测试中";`); err != nil {
+		return fmt.Errorf("missing test progress event: %w", err)
+	}
+	releaseProbe()
+	if err := until(`const rows=Array.from(document.querySelectorAll(".route-test-body .test-status"),x=>x.textContent);return rows.filter(x=>x==="可用").length===14&&rows.filter(x=>x==="受限").length===1;`); err != nil {
+		return fmt.Errorf("connectivity batch: %w", err)
+	}
+	if err := check("return to live home", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="首页").click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !!document.querySelector('[aria-label="可用度 优秀"]');`); err != nil {
+		return fmt.Errorf("no availability on home: %w", err)
+	}
+	if n := probeRequests.Load(); n != 15 {
+		return fmt.Errorf("expected 15 loopback requests, got %d", n)
+	}
+	fmt.Println("Single batch: 15 local TLS probes, streamed rows, home availability updated")
 	return nil
 }
 

@@ -454,9 +454,9 @@ function NodeHealth({ snapshot }: { snapshot: AppSnapshot }) {
 
   if (health.delayStatus === 'untested' && health.availability.status === 'untested') {
     return (
-      <div className="connection-health connection-health-single" aria-label="节点状态 检测中">
-        <div className="node-health-metric node-health-summary is-testing">
-          <strong>检测中</strong>
+      <div className="connection-health connection-health-single" aria-label="节点状态 未测">
+        <div className="node-health-metric node-health-summary is-muted">
+          <strong>未测</strong>
         </div>
       </div>
     );
