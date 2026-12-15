@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { liveBusiness } from '../../src/renderer/desktop/business';
+import { businessOperations, toDesktopNoticeSnapshot } from '../../src/shared/ipc';
+import contract from '../../native/mygo/testdata/acceptance.json';
+
+function deferred() {
+  let resolve!: (value: string) => void;
+  const promise = new Promise<string>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+const dispose: Array<() => void> = [];
+function visibility(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+beforeEach(() => {
+  vi.useFakeTimers();
+  visibility(false);
+});
+afterEach(() => {
+  for (const close of dispose.splice(0)) close();
+  Reflect.deleteProperty(document, 'hidden');
+  vi.useRealTimers();
+});
+describe('desktop business API', () => {
+  it('exposes classified main operations and keeps native and auxiliary controls separate', async () => {
+    const call = vi.fn(async () => JSON.stringify({ mbps: 21 }));
+    const api = liveBusiness(call, dispose);
+    const desktopOnly = new Set([...contract.windowApis.DesktopPetApi, 'onSnapshotUpdated', 'onSnapshotPatch']);
+    const ops = contract.areas.flatMap((area) => area.methods).filter((name) => !desktopOnly.has(name));
+    expect(Object.keys(businessOperations).sort()).toEqual(ops.sort());
+    expect(Object.keys(api).sort()).toEqual([...ops, 'onSnapshotUpdated'].sort());
+    for (const method of [
+      'prepareUpdate',
+      'prepareSleep',
+      'resumeNetwork',
+      'startPetDrag',
+      'reopenService',
+      'publishNotice'
+    ])
+      expect(api).not.toHaveProperty(method);
+    await expect(api.testNodeBandwidth('日本 1', 4)).resolves.toEqual({ mbps: 21 });
+    expect(call).toHaveBeenCalledWith('testNodeBandwidth', ['日本 1', 4]);
+    const snapshot = { userNotice: undefined, subscriptionUrl: 'secret', traffic: {}, deviceKey: 'private' };
+    expect(Object.keys(toDesktopNoticeSnapshot(snapshot))).toEqual(['userNotice']);
+  });
+
+  it('delivers the newest snapshot, ignores stale replies and detaches on navigation', async () => {
+    const first = deferred();
+    const late = deferred();
+    const call = vi
+      .fn<() => Promise<string>>()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce('{"traffic":{},"status":"stopped"}')
+      .mockReturnValueOnce(late.promise);
+    const api = liveBusiness(call, dispose);
+    const receive = vi.fn();
+    api.onSnapshotUpdated(receive);
+    const pending = api.getSnapshot();
+    await api.stop();
+    first.resolve('{"traffic":{},"status":"running"}');
+    await pending;
+    expect(receive).toHaveBeenCalledOnce();
+    expect(receive).toHaveBeenCalledWith({ traffic: {}, status: 'stopped' });
+    const closing = api.getSnapshot();
+    dispose.pop()!();
+    late.resolve('{"traffic":{}}');
+    await closing;
+    expect(receive).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(call).toHaveBeenCalledTimes(3);
+  });
+
+  it('pauses background refresh, coalesces wakeup, retries errors and stops when unsubscribed', async () => {
+    visibility(true);
+    const call = vi.fn(async () => '{"traffic":{}}').mockRejectedValueOnce(new Error('offline'));
+    const api = liveBusiness(call, dispose);
+    const receive = vi.fn();
+    const remove = api.onSnapshotUpdated(receive);
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(call).not.toHaveBeenCalled();
+    visibility(false);
+    visibility(false);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(receive).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(receive).toHaveBeenCalledOnce();
+    visibility(true);
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(call).toHaveBeenCalledTimes(2);
+    visibility(false);
+    remove();
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+});

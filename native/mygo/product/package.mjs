@@ -2,11 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -15,7 +13,6 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import sharp from 'sharp';
 import { stageRuntime } from './runtime.mjs';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
@@ -23,7 +20,10 @@ const root = resolve(here, '../..');
 const version = JSON.parse(readFileSync(join(import.meta.dirname, '../../../package.json'))).version;
 if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('需要 Apple Silicon Mac');
 const command = (name, args, options = {}) => execFileSync(name, args, { cwd: here, stdio: 'inherit', ...options });
-const dist = join(root, 'mac-builds');
+const verify = process.argv.includes('--check');
+const release = process.argv.includes('--release');
+if (verify && release) throw new Error('验收程序不得用于分发');
+const dist = release ? join(root, 'mac-builds') : join(here, '.cache', verify ? 'mac-check' : 'mac');
 mkdirSync(dist, { recursive: true });
 const stage = mkdtempSync(join(dist, '.build-'));
 const app = join(stage, 'YouYu.app');
@@ -43,18 +43,6 @@ try {
     '--outDir',
     join(res, 'web')
   ]);
-  // Re-compress built web image assets in-place without touching src/.
-  const webAssetsDir = join(res, 'web/assets');
-  for (const name of readdirSync(webAssetsDir)) {
-    const file = join(webAssetsDir, name);
-    if (name.endsWith('.webp')) {
-      const optimized = await sharp(file).webp({ quality: 82, alphaQuality: 90, effort: 6 }).toBuffer();
-      if (optimized.length < statSync(file).size) writeFileSync(file, optimized);
-    } else if (name.endsWith('.png')) {
-      const optimized = await sharp(file).png({ palette: true, compressionLevel: 9, effort: 10 }).toBuffer();
-      if (optimized.length < statSync(file).size) writeFileSync(file, optimized);
-    }
-  }
   stageRuntime(res);
   command('swiftc', [
     '-target',
@@ -69,7 +57,7 @@ try {
     encoding: 'utf8'
   });
   const localIdentity = identities.match(/([A-F0-9]{40}) "Apple Development:/)?.[1];
-  const identity = process.env.YOUYU_MAC_SIGN_ID || localIdentity || '-';
+  const identity = verify ? '-' : process.env.YOUYU_MAC_SIGN_ID || localIdentity || '-';
   for (const item of [join(res, 'youyu-platform'), join(res, 'mihomo')]) {
     command('codesign', ['--force', '--sign', identity, '--timestamp=none', item]);
   }
@@ -80,7 +68,8 @@ try {
   const signedMihomoHash = createHash('sha256').update(signedMihomo).digest('hex');
   const signedMihomoSize = signedMihomo.length;
   const flags = [
-    '-X', 'main.mihomoDigest=' + signedMihomoHash,
+    '-X',
+    'main.mihomoDigest=' + signedMihomoHash,
     '-s',
     '-w',
     '-buildid=',
@@ -89,13 +78,13 @@ try {
     '-X',
     'github.com/egoist/mygo.packageVersion=' + version,
     '-X',
-    'github.com/egoist/mygo.packageIdentifier=studio.youyu.mac',
+    'github.com/egoist/mygo.packageIdentifier=studio.youyu.mac' + (verify ? '.check' : ''),
     '-X',
     'github.com/egoist/mygo.production=1'
   ];
   const channelFile = join(here, 'product/update-channel.json');
   const defaultChannel = existsSync(channelFile) ? JSON.parse(readFileSync(channelFile, 'utf8')) : {};
-  const disableDefaultUpdater = process.env.YOUYU_MAC_DISABLE_DEFAULT_UPDATER === '1';
+  const disableDefaultUpdater = !release;
   const feed = process.env.YOUYU_MAC_UPDATE_FEED || (disableDefaultUpdater ? '' : defaultChannel.feedUrl || '');
   const key = process.env.YOUYU_MAC_UPDATE_PUBLIC_KEY || (disableDefaultUpdater ? '' : defaultChannel.publicKey || '');
   if (feed || key) {
@@ -112,6 +101,7 @@ try {
     'go',
     [
       'build',
+      ...(verify ? ['-tags', 'youyucheck'] : []),
       '-trimpath',
       '-ldflags',
       flags.join(' ') + ' -extldflags=-mmacosx-version-min=14.0',
@@ -134,10 +124,18 @@ try {
   for (const px of [16, 32, 128, 256, 512])
     for (const scale of [1, 2]) {
       const sizePx = px * scale;
-      await sharp(iconSrc)
-        .resize(sizePx, sizePx)
-        .png({ compressionLevel: 9 })
-        .toFile(join(iconset, 'icon_' + px + 'x' + px + (scale === 2 ? '@2x' : '') + '.png'));
+      command(
+        '/usr/bin/sips',
+        [
+          '-z',
+          String(sizePx),
+          String(sizePx),
+          iconSrc,
+          '--out',
+          join(iconset, 'icon_' + px + 'x' + px + (scale === 2 ? '@2x' : '') + '.png')
+        ],
+        { stdio: 'ignore' }
+      );
     }
   command('iconutil', ['-c', 'icns', iconset, '-o', join(res, 'AppIcon.icns')]);
   const info = {
@@ -202,12 +200,13 @@ try {
   ]);
   command('codesign', ['--force', '--options', 'runtime', '--sign', identity, '--timestamp=none', app]);
   command('codesign', ['--verify', '--deep', '--strict', app]);
-  const finalMihomoHash = createHash('sha256').update(readFileSync(join(res, 'mihomo'))).digest('hex');
+  const finalMihomoHash = createHash('sha256')
+    .update(readFileSync(join(res, 'mihomo')))
+    .digest('hex');
   if (finalMihomoHash !== signedMihomoHash) throw new Error('最终签名改变了 Resources/mihomo 校验值');
   const daemonSize = statSync(daemon).size;
   if (daemonSize >= 4 * 1024 * 1024) throw new Error('TUN 提权服务体积异常: ' + daemonSize);
   command(daemon, ['--check-core'], { stdio: 'pipe' });
-  command(join(mac, 'YouYu'), ['-verify-window'], { cwd: stage, timeout: 90000 });
   const backup = join(stage, 'previous.app');
   if (existsSync(target)) renameSync(target, backup);
   try {

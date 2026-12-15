@@ -13,6 +13,8 @@
 *.yml text eol=lf
 *.yaml text eol=lf
 *.md text eol=lf
+*.txt text eol=lf
+.prettierignore text eol=lf
 *.css text eol=lf
 *.html text eol=lf
 *.sql text eol=lf

@@ -1,0 +1,13 @@
+# Mihomo 源码与构建
+
+Windows x64 和 macOS Apple Silicon 使用同一份 [MetaCubeX/mihomo v1.19.28 源码](https://github.com/MetaCubeX/mihomo/tree/cbd11db1e13a75d8e680e0fe7742c95be4cba2be)，作为独立程序运行。上游提交、压缩包长度与 SHA256 在 [manifest.json](manifest.json) 固定。许可证见 [GPL 3.0](LICENSE-GPL-3.0.txt)。
+
+YouYu 从该提交构建客户端专用版本。两端都关闭 gVisor 构建标签，使用系统网络栈。构建脚本修改出站与监听解析器，裁去未启用的协议和服务端监听实现。具体差异以 [构建脚本](../../native/mygo/product/build-mihomo-lean.mjs) 中的列表为准。应用目录下只有一份内核。开启 TUN 时，受限的中继进程使用同一个文件。
+
+## 核验与复现
+
+在仓库根目录安装开发依赖后运行 `npm run build:core` 和 `npm run validate:mihomo`。核验包含上游压缩包、实际裁剪后的对应源码包、构建脚本、许可证和当前平台内核。已安装的程序不需要在启动时下载内核。
+
+2.0 的公开 Release 须随附 `YouYu-<应用版本>-Mihomo-v1.19.28-source.tar.gz`。归档来自实际编译的目录，包含裁剪后的源码、上游 go.mod 和 go.sum、构建说明 YouYu-build.txt、构建脚本及锁定清单。解压后可按说明在 mihomo 目录中重建。用于分发的内核若经过系统代码签名，最终文件摘要须以分发清单为准。`Mihomo-source.json` 保留签名前的构建记录。
+
+旧 1.x Windows 原版二进制及其来源对照保留在 [v1.8.7](https://github.com/fishknowsss/YouYu/tree/v1.8.7/resources/mihomo/win-x64)。

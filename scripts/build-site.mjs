@@ -1,12 +1,11 @@
 import { build } from 'vite';
 import react from '@vitejs/plugin-react';
 import { readFile, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = new URL('../', import.meta.url);
-const rootPath = fileURLToPath(root);
-const {windows:version,macos:macVersion}=JSON.parse(await readFile(new URL('site/published.json',root),'utf8'));
+import { published } from './publication.mjs';
+const { macos: macVersion } = published;
 
 function macDemoPlugin() {
   return {
@@ -36,9 +35,7 @@ await build({
   publicDir: false,
   plugins: [macDemoPlugin(), react()],
   define: {
-    __YOUYU_APP_VERSION__: JSON.stringify(macVersion),
-    __YOUYU_BUILD_CHANNEL__: JSON.stringify('standard'),
-    __YOUYU_DISABLE_PET__: 'false'
+    __YOUYU_APP_VERSION__: JSON.stringify(macVersion)
   },
   build: {
     outDir: fileURLToPath(new URL('docs/demo/', root)),
@@ -59,12 +56,20 @@ await build({
     }
   }
 });
-await writeFile(new URL('docs/demo/version.json', root), JSON.stringify({ version }) + '\n');
+await writeFile(new URL('docs/demo/version.json', root), JSON.stringify({ version: macVersion }) + '\n');
 const notices = await Promise.all(
   ['react', 'react-dom', 'scheduler'].map(async (name) => {
     const license = await readFile(new URL(`node_modules/${name}/LICENSE`, root), 'utf8');
     return `${name}\n${license.trim()}\n`;
   })
 );
-await writeFile(new URL('docs/demo/THIRD_PARTY_NOTICES.txt', root), notices.join('\n'));
+await writeFile(
+  new URL('docs/demo/THIRD_PARTY_NOTICES.txt', root),
+  [
+    ...notices,
+    'Liquid Glass UI\n' +
+      (await readFile(new URL('src/renderer/desktop/liquid-glass/LICENSE', root), 'utf8')).trim() +
+      '\n'
+  ].join('\n')
+);
 await import('./sync-site-release.mjs');

@@ -328,6 +328,9 @@ rules:
 		}
 	}
 	verify()
+	if err := s.mihomo.FlushDNSCache(ctx); err != nil {
+		t.Fatalf("Mihomo DNS cache: %v",err)
+	}
 	resp, err := newDirectHTTPClient(3 * time.Second).Get(fmt.Sprintf("http://127.0.0.1:%d/proxies", ports.ControllerPort))
 	if err != nil {
 		t.Fatal(err)

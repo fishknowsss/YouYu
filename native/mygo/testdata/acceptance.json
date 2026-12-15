@@ -127,7 +127,8 @@
       "title": "Mihomo 进程与运行时端口",
       "sources": [
         "internal/biz/mihomo_runtime.go",
-        "internal/biz/listeners_windows.go"
+        "internal/biz/listeners_windows.go",
+        "cmd/mihomosource/main.go"
       ],
       "methods": [],
       "requirements": [
@@ -405,7 +406,9 @@
     {
       "id": "codex-recovery",
       "title": "Codex 特定连接恢复",
-      "sources": [],
+      "sources": [
+        "internal/biz/connection_recovery.go"
+      ],
       "methods": [],
       "requirements": [
         "仅命中 codex.exe + OpenAI 域名 + 初始 TCP 无响应条件，有采样阈值和冷却。Mac 进程识别另验"

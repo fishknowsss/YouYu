@@ -121,8 +121,8 @@ type RuntimeConnectionMetadata struct {
 type RuntimeConnectionStats struct {
 	ID       string                     `json:"id,omitempty"`
 	Start    string                     `json:"start,omitempty"`
-	Upload   int64                      `json:"upload,omitempty"`
-	Download int64                      `json:"download,omitempty"`
+	Upload   *int64                     `json:"upload,omitempty"`
+	Download *int64                     `json:"download,omitempty"`
 	Chains   []string                   `json:"chains,omitempty"`
 	Rule     string                     `json:"rule,omitempty"`
 	Payload  string                     `json:"rulePayload,omitempty"`

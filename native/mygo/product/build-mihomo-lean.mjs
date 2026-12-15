@@ -1,6 +1,16 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const windows = process.platform === 'win32' && process.arch === 'x64';
@@ -8,12 +18,12 @@ const mac = process.platform === 'darwin' && process.arch === 'arm64';
 if (!windows && !mac) throw new Error('仅支持 Windows x64 和 macOS Apple Silicon');
 const here = resolve(import.meta.dirname, '..');
 const root = resolve(here, '../..');
-const manifestPath = join(root, 'resources/mihomo/win-x64/manifest.json');
-const winManifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-const srcInfo = winManifest.sourceArchive;
+const manifestPath = join(root, 'resources/mihomo/manifest.json');
+const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+const srcInfo = manifest.sourceArchive;
 
 const cacheDir = join(here, '.cache/mihomo-src');
-const tarballPath = join(cacheDir, `mihomo-v${winManifest.version}.tar.gz`);
+const tarballPath = join(cacheDir, `mihomo-v${manifest.version}.tar.gz`);
 const outputBin = join(here, windows ? '.cache/runtime/mihomo-lean.exe' : '.cache/runtime/mihomo-lean');
 const outputMeta = join(here, '.cache/runtime/mihomo-lean.json');
 
@@ -24,15 +34,25 @@ mkdirSync(join(here, '.cache/runtime'), { recursive: true, mode: 0o700 });
 
 // Covers the source archive as well as dependency downloads by the Go toolchain.
 execFileSync(process.execPath, [join(root, 'scripts/verify-remote-release.mjs'), '--preflight'], {
-  cwd: root, stdio: 'inherit', windowsHide: true
+  cwd: root,
+  stdio: 'inherit',
+  windowsHide: true
 });
-if (!existsSync(tarballPath) || statSync(tarballPath).size !== srcInfo.size || sha256File(tarballPath) !== srcInfo.sha256) {
+if (
+  !existsSync(tarballPath) ||
+  statSync(tarballPath).size !== srcInfo.size ||
+  sha256File(tarballPath) !== srcInfo.sha256
+) {
   const partial = tarballPath + '.partial';
   execFileSync(
     windows ? 'curl.exe' : 'curl',
     [
       '--fail',
       '--location',
+      '--proto',
+      '=https',
+      '--proto-redir',
+      '=https',
       '--silent',
       '--show-error',
       '--connect-timeout',
@@ -54,106 +74,154 @@ if (!existsSync(tarballPath) || statSync(tarballPath).size !== srcInfo.size || s
   renameSync(partial, tarballPath);
 }
 
-const workSrc = join(cacheDir, 'lean-src');
-rmSync(workSrc, { recursive: true, force: true });
-mkdirSync(workSrc, { recursive: true });
-execFileSync('tar', ['-xzf', tarballPath, '-C', workSrc, '--strip-components=1'], { stdio: 'inherit' });
+const work = mkdtempSync(join(cacheDir, 'lean-'));
+const workSrc = join(work, 'source');
+mkdirSync(workSrc);
+try {
+  execFileSync('tar', ['-xzf', tarballPath, '-C', workSrc, '--strip-components=1'], { stdio: 'inherit' });
 
-// Share the same client protocol set on both desktops.
-// Keep 100% of mainstream protocols: ss, ssr, vmess, vless (+reality), trojan,
-// hysteria, hysteria2, tuic, anytls, snell, wireguard, socks5, http, direct, dns, reject, rematch.
-const prunedOutbounds = [
-  ['gost-relay', 'gost_relay.go'],
-  ['ssh', 'ssh.go'],
-  ['mieru', 'mieru.go'],
-  ['sudoku', 'sudoku.go'],
-  ['masque', 'masque.go'],
-  ['trusttunnel', 'trusttunnel.go'],
-  ['openvpn', 'openvpn.go']
-];
+  // Share the same client protocol set on both desktops.
+  // Retain the client protocols used by the shared importer: ss, ssr, vmess, vless (+reality), trojan,
+  // hysteria, hysteria2, tuic, anytls, snell, wireguard, socks5, http, direct, dns, reject, rematch.
+  const prunedOutbounds = [
+    ['gost-relay', 'gost_relay.go'],
+    ['ssh', 'ssh.go'],
+    ['mieru', 'mieru.go'],
+    ['sudoku', 'sudoku.go'],
+    ['masque', 'masque.go'],
+    ['trusttunnel', 'trusttunnel.go'],
+    ['openvpn', 'openvpn.go']
+  ];
 
-let parserGo = readFileSync(join(workSrc, 'adapter/parser.go'), 'utf8');
-for (const [caseName, file] of prunedOutbounds) {
-  const re = new RegExp(`\\tcase "${caseName}":[\\s\\S]*?(?=\\n\\tcase "|\\n\\tdefault:)`, 'g');
-  const next = parserGo.replace(re, `\tcase "${caseName}":\n\t\terr = fmt.Errorf("unsupport proxy type: %s", proxyType)`);
-  if (next === parserGo) throw new Error(`未匹配出站裁剪点: ${caseName}`);
-  parserGo = next;
-  rmSync(join(workSrc, 'adapter/outbound', file), { force: true });
-  rmSync(join(workSrc, 'adapter/outbound', file.replace('.go', '_test.go')), { force: true });
-}
-writeFileSync(join(workSrc, 'adapter/parser.go'), parserGo);
-
-// 2. Prune server-side inbound listeners (desktop client only uses mixed, http, socks, tun).
-const prunedInbounds = [
-  ['tproxy', 'tproxy.go'],
-  ['redir', 'redir.go'],
-  ['tunnel', 'tunnel.go'],
-  ['shadowsocks', 'shadowsocks.go'],
-  ['snell', 'snell.go'],
-  ['vmess', 'vmess.go'],
-  ['vless', 'vless.go'],
-  ['trojan', 'trojan.go'],
-  ['hysteria2', 'hysteria2.go'],
-  ['hysteria2-realm', 'hysteria2_realm.go'],
-  ['tuic', 'tuic.go'],
-  ['anytls', 'anytls.go'],
-  ['mieru', 'mieru.go'],
-  ['sudoku', 'sudoku.go'],
-  ['trusttunnel', 'trusttunnel.go']
-];
-
-let parseListenerGo = readFileSync(join(workSrc, 'listener/parse.go'), 'utf8');
-for (const [caseName, file] of prunedInbounds) {
-  const re = new RegExp(`\\tcase "${caseName}":[\\s\\S]*?(?=\\n\\tcase "|\\n\\tdefault:)`, 'g');
-  const next = parseListenerGo.replace(re, `\tcase "${caseName}":\n\t\terr = fmt.Errorf("unsupport proxy type: %s", proxyType)`);
-  if (next === parseListenerGo) throw new Error(`未匹配入站裁剪点: ${caseName}`);
-  parseListenerGo = next;
-  rmSync(join(workSrc, 'listener/inbound', file), { force: true });
-  rmSync(join(workSrc, 'listener/inbound', file.replace('.go', '_test.go')), { force: true });
-}
-writeFileSync(join(workSrc, 'listener/parse.go'), parseListenerGo);
-
-// Also remove legacy top-level server listener hooks in listener/listener.go if unused?
-// Keep listener/listener.go untouched if it only references mixed/http/socks/redir/tproxy/tun,
-// or let Go dead-code elimination strip unreachable packages automatically!
-
-const buildTmp = outputBin + '.tmp';
-const ldflags = `-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v${winManifest.version}`;
-execFileSync(
-  'go',
-  ['build', '-mod=readonly', '-buildvcs=false', '-trimpath', '-ldflags', ldflags, '-o', buildTmp, '.'],
-  {
-    cwd: workSrc,
-    stdio: 'inherit',
-    env: {
-      ...process.env,
-      CGO_ENABLED: '0',
-      GOOS: windows ? 'windows' : 'darwin',
-      GOARCH: windows ? 'amd64' : 'arm64'
-    }
+  let parserGo = readFileSync(join(workSrc, 'adapter/parser.go'), 'utf8');
+  for (const [caseName, file] of prunedOutbounds) {
+    const re = new RegExp(`\\tcase "${caseName}":[\\s\\S]*?(?=\\n\\tcase "|\\n\\tdefault:)`, 'g');
+    const next = parserGo.replace(
+      re,
+      `\tcase "${caseName}":\n\t\terr = fmt.Errorf("unsupport proxy type: %s", proxyType)`
+    );
+    if (next === parserGo) throw new Error(`未匹配出站裁剪点: ${caseName}`);
+    parserGo = next;
+    rmSync(join(workSrc, 'adapter/outbound', file), { force: true });
+    rmSync(join(workSrc, 'adapter/outbound', file.replace('.go', '_test.go')), { force: true });
   }
-);
-renameSync(buildTmp, outputBin);
-const size = statSync(outputBin).size;
-const sha256 = sha256File(outputBin);
-const versionOutput = execFileSync(outputBin, ['-v'], { encoding: 'utf8' }).trim();
-const meta = {
-  version: winManifest.version,
-  project: winManifest.project,
-  tagCommit: winManifest.tagCommit,
-  sourceArchiveUrl: srcInfo.upstreamUrl,
-  sourceArchiveSha256: srcInfo.sha256,
-  sourceArchiveSize: srcInfo.size,
-  buildProfile: windows ? 'windows-x64-lean-no-gvisor' : 'mac-arm64-lean-no-gvisor',
-  buildTags: [],
-  prunedOutbounds: prunedOutbounds.map(([k]) => k),
-  prunedInbounds: prunedInbounds.map(([k]) => k),
-  binarySize: size,
-  binarySha256: sha256,
-  versionOutput,
-  license: 'Mihomo-LICENSE.txt',
-  recipeSha256: sha256File(import.meta.filename)
-};
-writeFileSync(outputMeta, JSON.stringify(meta, null, 2) + '\n', { mode: 0o600 });
-rmSync(workSrc, { recursive: true, force: true });
-console.log(`Lean Mihomo ${winManifest.version} built: ${(size / 1048576).toFixed(2)} MiB (${size} B), sha256=${sha256}`);
+  writeFileSync(join(workSrc, 'adapter/parser.go'), parserGo);
+
+  // 2. Prune server-side inbound listeners (desktop client only uses mixed, http, socks, tun).
+  const prunedInbounds = [
+    ['tproxy', 'tproxy.go'],
+    ['redir', 'redir.go'],
+    ['tunnel', 'tunnel.go'],
+    ['shadowsocks', 'shadowsocks.go'],
+    ['snell', 'snell.go'],
+    ['vmess', 'vmess.go'],
+    ['vless', 'vless.go'],
+    ['trojan', 'trojan.go'],
+    ['hysteria2', 'hysteria2.go'],
+    ['hysteria2-realm', 'hysteria2_realm.go'],
+    ['tuic', 'tuic.go'],
+    ['anytls', 'anytls.go'],
+    ['mieru', 'mieru.go'],
+    ['sudoku', 'sudoku.go'],
+    ['trusttunnel', 'trusttunnel.go']
+  ];
+
+  let parseListenerGo = readFileSync(join(workSrc, 'listener/parse.go'), 'utf8');
+  for (const [caseName, file] of prunedInbounds) {
+    const re = new RegExp(`\\tcase "${caseName}":[\\s\\S]*?(?=\\n\\tcase "|\\n\\tdefault:)`, 'g');
+    const next = parseListenerGo.replace(
+      re,
+      `\tcase "${caseName}":\n\t\terr = fmt.Errorf("unsupport proxy type: %s", proxyType)`
+    );
+    if (next === parseListenerGo) throw new Error(`未匹配入站裁剪点: ${caseName}`);
+    parseListenerGo = next;
+    rmSync(join(workSrc, 'listener/inbound', file), { force: true });
+    rmSync(join(workSrc, 'listener/inbound', file.replace('.go', '_test.go')), { force: true });
+  }
+  writeFileSync(join(workSrc, 'listener/parse.go'), parseListenerGo);
+
+  // The release contains the source actually compiled, including the changes
+  // to both parsers, with reproducible archive ordering and timestamps.
+  const sourceBundle = join(here, '.cache/runtime/mihomo-source.tar.gz');
+  const archive = join(work, 'source.tar.gz');
+  const recipeHash = sha256File(import.meta.filename);
+  const notes = [
+    'Mihomo v' + manifest.version + ' for YouYu',
+    'Upstream ' + manifest.repositoryUrl + ' at ' + manifest.tagCommit,
+    'Original SHA256 ' + srcInfo.sha256,
+    'YouYu changes: adapter/parser.go and listener/parse.go disable the protocols listed below. Unused implementations are removed.',
+    'Outbound: ' + prunedOutbounds.map(([key]) => key).join(', '),
+    'Inbound: ' + prunedInbounds.map(([key]) => key).join(', '),
+    'Rebuild with CGO_ENABLED=0 and GOOS/GOARCH set to windows/amd64 or darwin/arm64.',
+    'go build -mod=readonly -buildvcs=false -trimpath -ldflags "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v' +
+      manifest.version +
+      '" .',
+    'The application repository contains the build recipe in native/mygo/product/build-mihomo-lean.mjs.',
+    'Recipe SHA256 ' + recipeHash,
+    ''
+  ];
+  writeFileSync(join(workSrc, 'YouYu-build.txt'), notes.join('\n'));
+  writeFileSync(join(workSrc, 'YouYu-build.mjs'), readFileSync(import.meta.filename));
+  writeFileSync(join(workSrc, 'YouYu-manifest.json'), readFileSync(manifestPath));
+  execFileSync('go', ['run', '-mod=readonly', './cmd/mihomosource', workSrc, archive], {
+    cwd: here,
+    windowsHide: true,
+    stdio: 'inherit'
+  });
+  const buildTmp = join(work, windows ? 'mihomo-lean.exe' : 'mihomo-lean');
+  const ldflags = `-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v${manifest.version}`;
+  execFileSync(
+    'go',
+    ['build', '-mod=readonly', '-buildvcs=false', '-trimpath', '-ldflags', ldflags, '-o', buildTmp, '.'],
+    {
+      cwd: workSrc,
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        CGO_ENABLED: '0',
+        GOOS: windows ? 'windows' : 'darwin',
+        GOARCH: windows ? 'amd64' : 'arm64'
+      }
+    }
+  );
+  const size = statSync(buildTmp).size;
+  const sha256 = sha256File(buildTmp);
+  const versionOutput = execFileSync(buildTmp, ['-v'], { encoding: 'utf8', windowsHide: true }).trim();
+  const target = windows ? 'windows amd64' : 'darwin arm64';
+  if (
+    !versionOutput.startsWith('Mihomo Meta v' + manifest.version + ' ' + target + ' ') ||
+    versionOutput.includes('with_gvisor')
+  )
+    throw new Error('构建出的内核与目标不符');
+  renameSync(buildTmp, outputBin);
+  renameSync(archive, sourceBundle);
+  const meta = {
+    version: manifest.version,
+    project: manifest.project,
+    tagCommit: manifest.tagCommit,
+    sourceArchiveUrl: srcInfo.upstreamUrl,
+    sourceArchiveSha256: srcInfo.sha256,
+    sourceArchiveSize: srcInfo.size,
+    buildProfile: windows ? 'windows-x64-lean-no-gvisor' : 'mac-arm64-lean-no-gvisor',
+    buildTags: [],
+    prunedOutbounds: prunedOutbounds.map(([k]) => k),
+    prunedInbounds: prunedInbounds.map(([k]) => k),
+    binarySize: size,
+    binarySha256: sha256,
+    versionOutput,
+    license: 'Mihomo-LICENSE.txt',
+    recipeSha256: recipeHash,
+    correspondingSourceSha256: sha256File(sourceBundle),
+    correspondingSourceSize: statSync(sourceBundle).size
+  };
+  writeFileSync(outputMeta, JSON.stringify(meta, null, 2) + '\n', { mode: 0o600 });
+  console.log(
+    `Lean Mihomo ${manifest.version} built: ${(size / 1048576).toFixed(2)} MiB (${size} B), sha256=${sha256}`
+  );
+} finally {
+  const source = realpathSync(work);
+  const cache = realpathSync(cacheDir);
+  if (resolve(source, '..') !== cache || resolve(cache, '../../..') !== realpathSync(root + '/native'))
+    throw new Error('内核临时目录越界');
+  rmSync(source, { recursive: true, force: true });
+}

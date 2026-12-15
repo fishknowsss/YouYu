@@ -29,13 +29,20 @@ const files = manifest.areas.flatMap((area) => area.sources);
 assert.equal(new Set(files).size, files.length, 'A main source has multiple owners');
 const native = resolve(root, 'native/mygo');
 const modules = globSync(['*.go', 'internal/**/*.go', 'cmd/**/*.go'], { cwd: native })
-  .filter(name=>!name.endsWith('_test.go')).map(path=>path.split(sep).join('/')).sort();
+  .filter((name) => !name.endsWith('_test.go'))
+  .map((path) => path.split(sep).join('/'))
+  .sort();
 assert.deepEqual(files.toSorted(), modules, 'Classify new Go modules in the desktop acceptance inventory');
-assert.equal(new Set(manifest.areas.map(a=>a.id)).size, manifest.areas.length);
-assert(manifest.areas.length>=25);
+assert.equal(new Set(manifest.areas.map((a) => a.id)).size, manifest.areas.length);
+assert(manifest.areas.length >= 25);
 for (const area of manifest.areas) {
   const paths = [...area.sources, ...(area.also ?? [])];
   assert(paths.length > 0 && area.requirements.length > 0, 'Missing behavior contract: ' + area.id);
   for (const path of paths) assert(existsSync(resolve(native, path)), 'Missing ' + path);
 }
-console.log('Desktop inventory: %d areas, %d Go files, %d API members. Native acceptance tracked separately in LOG.md.',manifest.areas.length, modules.length, classified.length);
+console.log(
+  'Desktop inventory: %d areas, %d Go files, %d API members. Native acceptance tracked separately in LOG.md.',
+  manifest.areas.length,
+  modules.length,
+  classified.length
+);

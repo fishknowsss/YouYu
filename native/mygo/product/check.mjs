@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
-const bundle = resolve(import.meta.dirname, '../../../mac-builds/YouYu.app/Contents/Resources');
+const bundle = resolve(import.meta.dirname, '../.cache/mac/YouYu.app/Contents/Resources');
 const dir = await mkdtemp(join(tmpdir(), 'youyu-product-check-'));
 const profile = join(dir, 'profile');
 const checkBinary=join(dir,'native-acceptance');
