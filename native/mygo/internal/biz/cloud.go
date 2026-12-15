@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -19,12 +20,13 @@ type cloudPreference struct {
 }
 
 type cloudSession struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	account  *TrafficStore
-	remote   *RemoteConfigClient
-	reporter *TrafficReporter
-	lastWake time.Time // protected by Service.opMu
+	ctx       context.Context
+	cancel    context.CancelFunc
+	account   *TrafficStore
+	remote    *RemoteConfigClient
+	reporter  *TrafficReporter
+	lastWake  time.Time // protected by Service.opMu
+	switching bool      // protected by TrafficTracker.flushMu
 }
 
 func (s *Service) loadCloudPreference() {
@@ -111,15 +113,21 @@ func (s *Service) runCloudTasks(c *cloudSession) {
 		}
 		if c.remote.currentIdentity() != nil {
 			ctx, cancel := s.withOperation(c.ctx, nil)
-			if report {
+			previous := c.remote.updates
+			reporting := report && c.account.hasPendingUsage()
+			if reporting {
 				if err := c.reporter.ReportPending(ctx); err != nil && ctx.Err() == nil {
 					s.recordBackgroundLog("后台流量补偿上报", err)
 				}
-			} else if err := s.syncCloudLocked(ctx, c, false); err != nil && ctx.Err() == nil {
-				s.recordBackgroundLog("后台远程配置同步", err)
+			} else if !report {
+				if err := s.syncCloudLocked(ctx, c, false); err != nil && ctx.Err() == nil {
+					s.recordBackgroundLog("后台远程配置同步", err)
+				}
 			}
 			cancel()
-			s.notifyDesktop()
+			if reporting || previous != c.remote.updates {
+				s.notifyDesktop()
+			}
 		}
 		s.opMu.Unlock()
 	}
@@ -164,39 +172,52 @@ func (s *Service) setCloudEnabled(ctx context.Context, enabled bool) error {
 			go s.runCloudTasks(&resumed)
 		}
 	}()
-	restart := s.isRunning() && (old.active().Binding != "" || next.active().Binding != "")
-	if restart {
-		if err = s.stopLocked(ctx); err != nil {
-			return err
-		}
-	}
+	before, after := old.active(), next.active()
 	if old != nil {
-		if err = old.account.Flush(); err != nil {
-			return errors.New("请先保存当前用户的流量记录")
-		}
+		old.cancel()
 	}
-	if err = writeJSONAtomic(filepath.Join(s.opts.DataDir, "cloud.json"), cloudPreference{Version: 1, Enabled: enabled}); err != nil {
-		if restart {
-			_ = s.startLocked(ctx)
+	save := func() error {
+		if old != nil {
+			if err := old.account.Flush(); err != nil {
+				return errors.New("请先保存当前用户的流量记录")
+			}
 		}
-		return errors.New("无法保存云服务偏好")
+		if err := writeJSONAtomic(filepath.Join(s.opts.DataDir, "cloud.json"), cloudPreference{Version: 1, Enabled: enabled}); err != nil {
+			return errors.New("无法保存云服务偏好")
+		}
+		s.cloud.Store(next)
+		return nil
 	}
-	s.cloud.Store(next)
+	if before.Binding != "" {
+		// A controller outage must never prevent opting out.
+		s.tracker.flushMu.Lock()
+		if sampleErr := s.tracker.sample(ctx); sampleErr != nil {
+			s.logs.Append("关闭云服务时无法读取最后一次流量，本机计数会在恢复后继续")
+		}
+		err = save()
+		s.tracker.flushMu.Unlock()
+	} else if after.Binding != "" {
+		err = s.tracker.cutover(ctx, save)
+	} else {
+		err = save()
+	}
+	if err != nil {
+		return err
+	}
 	success = true
 	if next != nil {
 		go s.runCloudTasks(next)
 	}
 	s.clearLastError()
 	s.bumpSubscriptionRevision()
-	if restart {
-		settings, err := s.settings.Read()
-		if err != nil {
-			return err
-		}
-		if withCloudConfig(settings, next.active()).SubscriptionURL != "" {
-			if err = s.startLocked(ctx); err != nil {
-				s.recordError(err)
-			}
+	ctx, done := next.bind(ctx)
+	defer done()
+	// Never leave the previous account's rules live after consent changes.
+	// Existing TUN grants and proxy listeners stay in place on a successful switch.
+	if err = s.routeCloudLocked(ctx, before, after, false, nil); err != nil {
+		s.recordError(err)
+		if s.isRunning() {
+			return s.stopLocked(context.Background())
 		}
 	}
 	return nil
@@ -237,7 +258,7 @@ func (s *Service) recordTraffic(up, down int64, node string, ms int64, now time.
 	if err := s.traffic.AddTraffic(up, down, node, ms, now); err != nil {
 		s.recordError(errors.New("本机流量暂未保存"))
 	}
-	if c := s.cloud.Load(); c != nil {
+	if c := s.cloud.Load(); c != nil && !c.switching && !s.tracker.skipAccount {
 		if err := c.account.AddTraffic(up, down, node, ms, now); err != nil {
 			s.recordError(errors.New("云端用量暂未保存"))
 		}
@@ -248,25 +269,30 @@ func (s *Service) registerLocked(ctx context.Context, c *cloudSession, in Traffi
 	if strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.Passphrase) == "" {
 		return errors.New("请填写姓名和口令")
 	}
-	wasRunning := s.isRunning()
-	if wasRunning {
-		if err := s.stopLocked(ctx); err != nil {
-			return err
-		}
-		defer func() {
-			if !s.closing.Load() && ctx.Err() == nil {
-				if err := s.startLocked(ctx); err != nil {
-					s.recordError(err)
-				}
-			}
-		}()
+	previous := c.active()
+	// Activation can rebind the same device to another account on the server.
+	// Drain the old account first. Until the binding is settled, any traffic
+	// belongs in the local ledger only, never in either user's pending batch.
+	if err := s.tracker.cutover(ctx, func() error { c.switching = true; return nil }); err != nil {
+		return err
 	}
-	if prev, _ := c.account.Snapshot(time.Now()); prev != nil && prev.VerificationStatus != "pending" {
+	defer func() {
+		end, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		s.tracker.flushMu.Lock()
+		defer s.tracker.flushMu.Unlock()
+		if err := s.tracker.sample(end); err != nil {
+			// Preserve the local delta on the next successful sample, even if
+			// the controller was temporarily unavailable at this boundary.
+			s.tracker.skipAccount = true
+		}
+		c.switching = false
+	}()
+	if previous.Binding != "" {
 		if err := c.reporter.ReportPending(ctx); err != nil {
 			return errors.New("当前用户用量尚未同步")
 		}
-		_, st := c.account.Snapshot(time.Now())
-		if st.PendingUpload > 0 || st.PendingDownload > 0 {
+		if c.account.hasPendingUsage() {
 			return errors.New("当前用户用量尚未同步")
 		}
 	}
@@ -275,8 +301,19 @@ func (s *Service) registerLocked(ctx context.Context, c *cloudSession, in Traffi
 	}
 	s.clearLastError()
 	s.bumpSubscriptionRevision()
-	if _, _, err := c.remote.Sync(ctx, s.proxyURL()); err != nil {
+	change, err := c.remote.Sync(ctx, s.proxyURL())
+	if err == nil {
+		err = s.acceptCloudLocked(ctx, c, previous, change, false)
+	}
+	if err != nil {
 		s.recordBackgroundLog("后台远程配置同步", err)
+		if current := c.active(); previous.Binding != current.Binding && previous.Config != nil && s.isRunning() {
+			// A switched account may never continue with the former user's routes.
+			if e := s.routeCloudLocked(ctx, previous, current, false, nil); e != nil {
+				s.recordError(e)
+				return s.stopLocked(context.Background())
+			}
+		}
 	}
 	return nil
 }
@@ -293,17 +330,75 @@ func (s *Service) syncCloudLocked(ctx context.Context, c *cloudSession, manual b
 			return err
 		}
 	}
-	changed, _, err := c.remote.Sync(ctx, s.proxyURL())
+	change, err := c.remote.Sync(ctx, s.proxyURL())
 	if err != nil {
 		return err
 	}
-	if changed {
-		s.bumpSubscriptionRevision()
-		if s.isRunning() {
-			return s.restartLocked(ctx)
+	return s.acceptCloudLocked(ctx, c, c.active(), change, manual)
+}
+
+func (s *Service) acceptCloudLocked(ctx context.Context, c *cloudSession, before ActiveRemoteConfigSnapshot, change *remoteConfigCache, manual bool) error {
+	if change == nil {
+		return errors.New("请先登记")
+	}
+	after := change.snapshot()
+	if err := s.routeCloudLocked(ctx, before, after, manual, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-	} else if manual && s.isRunning() {
-		return s.refreshLoadedSubscriptionLocked(ctx)
+		return c.remote.commit(change)
+	}); err != nil {
+		return err
+	}
+	if manual || !sameRoutes(before.Config, after.Config) {
+		s.bumpSubscriptionRevision()
+	}
+	return nil
+}
+
+func sameRoutes(a, b *RemoteControlConfig) bool {
+	if a == nil {
+		a = &RemoteControlConfig{}
+	}
+	if b == nil {
+		b = &RemoteControlConfig{}
+	}
+	return a.SubscriptionURL == b.SubscriptionURL && a.RuleProfile == b.RuleProfile &&
+		slices.Equal(a.DirectRules, b.DirectRules) && slices.Equal(a.ProxyRules, b.ProxyRules)
+}
+
+// Only rule changes and subscriptions affect the running configuration.
+// Notice text, account labels and permissions do not require a new core.
+func (s *Service) routeCloudLocked(ctx context.Context, before, after ActiveRemoteConfigSnapshot, manual bool, commit func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.isRunning() && (manual || !sameRoutes(before.Config, after.Config)) {
+		local, err := s.settings.Read()
+		if err != nil {
+			return err
+		}
+		target := withCloudConfig(local, after)
+		switch {
+		case target.SubscriptionURL == "":
+			if err = s.stopLocked(ctx); err != nil {
+				return err
+			}
+		default:
+			source := currentSubscription
+			if manual {
+				source = refreshSubscription
+			} else if target.SubscriptionURL != s.mihomo.LoadedSubscriptionURL() {
+				source = refreshSubscription
+				if target.RemoteSubscriptionURL == "" {
+					source = preferSavedSubscription
+				}
+			}
+			return s.mihomo.reload(ctx, target, after.Config, source, commit)
+		}
+	}
+	if commit != nil {
+		return commit()
 	}
 	return nil
 }
@@ -321,7 +416,9 @@ func (c *cloudSession) bind(ctx context.Context) (context.Context, func()) {
 }
 
 func (s *Service) cloudAction(ctx context.Context, method string, args []json.RawMessage) error {
-	defer s.notifyDesktop()
+	if method != "wakeRemoteConfig" {
+		defer s.notifyDesktop()
+	}
 	if method == "setCloudEnabled" {
 		if len(args) != 1 || (string(args[0]) != "true" && string(args[0]) != "false") {
 			return errors.New("云服务开关无效")
@@ -358,17 +455,11 @@ func (s *Service) cloudAction(ctx context.Context, method string, args []json.Ra
 		if !active.Ready || !active.CanEditManagedConfig {
 			return errors.New("当前云端配置只读")
 		}
-		changed, _, err := c.remote.UpdateUserConfig(ctx, in.SubscriptionURL, in.RuleProfile, s.proxyURL())
+		change, err := c.remote.UpdateUserConfig(ctx, in.SubscriptionURL, in.RuleProfile, s.proxyURL())
 		if err != nil {
 			return err
 		}
-		if changed {
-			s.bumpSubscriptionRevision()
-			if s.isRunning() {
-				return s.restartLocked(ctx)
-			}
-		}
-		return nil
+		return s.acceptCloudLocked(ctx, c, c.active(), change, false)
 	case "registerTrafficIdentity":
 		var in TrafficRegistrationInput
 		if len(args) != 1 || json.Unmarshal(args[0], &in) != nil {
@@ -385,8 +476,12 @@ func (s *Service) cloudAction(ctx context.Context, method string, args []json.Ra
 	case "wakeRemoteConfig":
 		if time.Since(c.lastWake) >= 12*time.Second && c.remote.currentIdentity() != nil {
 			c.lastWake = time.Now()
+			previous := c.remote.updates
 			if err := s.syncCloudLocked(ctx, c, false); err != nil && ctx.Err() == nil {
 				s.recordBackgroundLog("后台远程配置同步", err)
+			}
+			if previous != c.remote.updates {
+				s.notifyDesktop()
 			}
 		}
 		return nil

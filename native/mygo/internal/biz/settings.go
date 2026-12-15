@@ -21,7 +21,7 @@ const (
 func jsonUnmarshal(data []byte, v any) error { return json.Unmarshal(data, v) }
 
 func writeJSONAtomic(path string, value any) error {
-	data, err := json.MarshalIndent(value, "", "  ")
+	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
@@ -29,19 +29,24 @@ func writeJSONAtomic(path string, value any) error {
 }
 
 func writeFileAtomic(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".youyu-*.tmp")
+	if errors.Is(err, os.ErrNotExist) {
+		if err = os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
+		tmp, err = os.CreateTemp(dir, ".youyu-*.tmp")
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".youyu-*.tmp")
 	if err != nil {
 		return err
 	}
+	// CreateTemp already uses 0600. Remove only on failure, not after rename.
 	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
+	defer func() {
+		if tmpName != "" {
+			_ = os.Remove(tmpName)
+		}
+	}()
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return err
@@ -53,7 +58,11 @@ func writeFileAtomic(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	tmpName = ""
+	return nil
 }
 
 func randomHex(nBytes int) string {
@@ -65,6 +74,7 @@ func randomHex(nBytes int) string {
 type SettingsStore struct {
 	mu       sync.Mutex
 	filePath string
+	current  *AppSettings
 }
 
 func NewSettingsStore(baseDir string) *SettingsStore {
@@ -168,7 +178,19 @@ func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
 	return normalizeSettings(cur, currentSettingsVersion), nil
 }
 
+// One desktop instance owns a profile. Reads return a detached value and
+// a failed write never replaces the last committed settings.
+func cloneSettings(v AppSettings) AppSettings {
+	if v.PetWindow != nil {
+		pet := *v.PetWindow
+		v.PetWindow = &pet
+	}
+	return v
+}
 func (s *SettingsStore) readLocked() (AppSettings, error) {
+	if s.current != nil {
+		return cloneSettings(*s.current), nil
+	}
 	data, err := os.ReadFile(s.filePath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -195,6 +217,9 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 		if err := s.writeLocked(normalized); err != nil {
 			return AppSettings{}, err
 		}
+	} else {
+		stored := cloneSettings(normalized)
+		s.current = &stored
 	}
 	return normalized, nil
 }
@@ -247,6 +272,10 @@ func fromPersisted(p persistedSettings, origVer int) AppSettings {
 }
 
 func (s *SettingsStore) writeLocked(v AppSettings) error {
+	v.SubscriptionURL = v.LocalSubscriptionURL
+	if s.current != nil && *s.current == v {
+		return nil
+	}
 	p := persistedSettings{
 		SettingsVersion:                  v.SettingsVersion,
 		SubscriptionURL:                  v.LocalSubscriptionURL,
@@ -265,7 +294,12 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 		AllowLan:                         v.AllowLan,
 		SubscriptionRefreshIntervalHours: v.SubscriptionRefreshIntervalHours,
 	}
-	return writeJSONAtomic(s.filePath, p)
+	if err := writeJSONAtomic(s.filePath, p); err != nil {
+		return err
+	}
+	stored := cloneSettings(v)
+	s.current = &stored
+	return nil
 }
 
 func defaultSettings() AppSettings {
