@@ -52,6 +52,7 @@ var verification struct {
 	parse       func() bool
 	run         func()
 	cleanup     func()
+	platform    func(string) biz.PlatformAdapter
 	fixture     func() (string, func(), error)
 	interaction func(string) error
 	probe       string
@@ -101,7 +102,7 @@ func main() {
 		_ = mygo.App.Run()
 		os.Exit(1)
 	}
-	if verifyWindow && recoveryFixture != "1" {
+	if verifyWindow {
 		defer verification.cleanup()
 	}
 	defer service.close()
@@ -130,7 +131,7 @@ func main() {
 		log.Fatal(err)
 	}
 	if failed.Load() {
-		if verifyWindow && recoveryFixture != "1" {
+		if verifyWindow {
 			verification.cleanup()
 		}
 		os.Exit(1)
@@ -190,49 +191,21 @@ func nativeMetrics() (metrics, error) {
 	return calculate(display{size{d.Bounds.Width, d.Bounds.Height}, size{d.WorkArea.Width, d.WorkArea.Height}})
 }
 
-func newWindow(m metrics, mainWindow bool) *mygo.Window {
-	zoom := m.ZoomFactor
-	preload := verification.probe
-	background := "#f5f0fb"
-	if mainWindow {
-		// Keep the native window and WebView underlay in the same appearance
-		// as the CSS surface while AppKit resizes or WebKit repaints.
-		background = "light-dark(#f5f0fb, #1e1a25)"
-		preload += fmt.Sprintf("\nglobalThis.__youyuProfessionalScale = %g;", zoom)
-		zoom = 1
-	}
+func newMainWindow(m metrics) *mygo.Window {
+	// Only the professional layout uses display scaling. Keep the WebView
+	// at native zoom so switching modes never multiplies the two scales.
+	preload := verification.probe + fmt.Sprintf("\nglobalThis.__youyuProfessionalScale = %g;", m.ZoomFactor)
 	options := mygo.WindowOptions{
-		Title: "YouYu", Width: m.Width, Height: m.Height,
-		Hidden:   true,
+		Title: "YouYu", Width: m.Width, Height: m.Height, Hidden: true,
 		MinWidth: m.MinWidth, MinHeight: m.MinHeight, UseContentSize: true,
-		TitleBarStyle: mygo.TitleBarHidden, BackgroundColor: background,
-		Page: mygo.PageOptions{ZoomFactor: zoom, PreloadScript: preload},
+		TitleBarStyle: mygo.TitleBarHidden, BackgroundColor: "light-dark(#f5f0fb, #1e1a25)",
+		Page: mygo.PageOptions{ZoomFactor: 1, PreloadScript: preload},
 	}
-	if mainWindow && runtime.GOOS == "darwin" {
-		// Keep AppKit's real toolbar and standard circular buttons. Request
-		// an inset for the group, without changing the native button sizes.
+	if runtime.GOOS == "darwin" {
 		options.TitleBarStyle = mygo.TitleBarHiddenInset
 		options.TrafficLightPosition = &mygo.Point{X: 24, Y: 19}
 	}
 	w := mygo.NewWindow(options)
-	if mainWindow {
-		configureMainChrome(w)
-	}
-	w.OnReadyToShow(func() {
-		if mainWindow {
-			return
-		}
-		if verifyWindow {
-			w.ShowInactive()
-		} else {
-			w.Show()
-		}
-	})
-	w.Page().OnDOMReady(func() {
-		if mainWindow {
-			return
-		}
-		w.Page().SetZoomFactor(zoom)
-	})
+	configureMainChrome(w)
 	return w
 }

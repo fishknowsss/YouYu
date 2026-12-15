@@ -606,6 +606,9 @@ func (s *TrafficStore) MarkReportFailed(reportID, msg string) {
 }
 
 func (s *TrafficStore) Snapshot(now time.Time) (*TrafficIdentity, PersistentTrafficStats) {
+	return s.snapshot(now, true)
+}
+func (s *TrafficStore) snapshot(now time.Time, includeNodes bool) (*TrafficIdentity, PersistentTrafficStats) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f := s.readLocked()
@@ -646,6 +649,10 @@ func (s *TrafficStore) Snapshot(now time.Time) (*TrafficIdentity, PersistentTraf
 		cp := *f.Identity
 		idCopy = &cp
 	}
+	var nodes TrafficNodeUsageStats
+	if includeNodes {
+		nodes = summarizeNodeUsage(f.NodeUsage)
+	}
 	return idCopy, PersistentTrafficStats{
 		TotalUpload:     totalUp,
 		TotalDownload:   totalDown,
@@ -655,7 +662,7 @@ func (s *TrafficStore) Snapshot(now time.Time) (*TrafficIdentity, PersistentTraf
 		PendingDownload: f.PendingDownload,
 		TotalSource:     totalSource,
 		ServerSyncedAt:  syncedAt,
-		NodeUsage:       summarizeNodeUsage(f.NodeUsage),
+		NodeUsage:       nodes,
 		LastUpdatedAt:   f.LastUpdatedAt,
 		LastReportedAt:  f.LastReportedAt,
 		ReportStatus:    f.ReportStatus,

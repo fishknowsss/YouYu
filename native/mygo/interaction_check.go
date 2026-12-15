@@ -29,6 +29,56 @@ return b.left>=0 && b.right<=innerWidth-inset && (window.mygo.platform!=="win32"
 	return until(`return !document.documentElement.dataset.youyuTransition && !!document.querySelector(".easy-power-button") && !document.querySelector("dialog");`)
 }
 
+func verifyCoreRecovery(check func(string, string) error, until func(string) error) error {
+	if liveNetworkCheck {
+		return fmt.Errorf("requires isolated network settings")
+	}
+	if err := check("back to compact", `document.querySelector(".mac-mode-button").click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !document.documentElement.dataset.youyuTransition && !!document.querySelector(".easy-power-button")`); err != nil {
+		return err
+	}
+	if err := check("save local source", fmt.Sprintf(`const s=await window.youyu.saveSettings({subscriptionUrl:%q,ruleProfile:"subscription"},"advanced-save");return !!s.subscriptionUrl&&!s.cloudEnabled;`, checkSubscription)); err != nil {
+		return err
+	}
+	const start = `const b=document.querySelector(".easy-power-button"); if(b.disabled)return false;b.click();return true;`
+	const running = `return document.querySelector('.easy-power-button')?.dataset.connectionPhase==='running'`
+	if err := check("connect via local UI", start); err != nil {
+		return err
+	}
+	if err := until(running); err != nil {
+		return fmt.Errorf("local UI failed to connect: %w", err)
+	}
+	service.mu.Lock()
+	engine := service.engine
+	service.mu.Unlock()
+	if engine == nil {
+		return fmt.Errorf("local service closed before recovery check")
+	}
+	if err := engine.TerminateTestCore(); err != nil {
+		return err
+	}
+	if err := until(`return document.querySelector(".easy-power-button")?.dataset.connectionPhase==="stopped"`); err != nil {
+		return fmt.Errorf("unexpected core exit did not reach UI: %w", err)
+	}
+	if err := check("reconnect", start); err != nil {
+		return err
+	}
+	if err := until(running); err != nil {
+		return fmt.Errorf("reconnect failed: %w", err)
+	}
+	if err := check("stop after recovery", `const s=await window.youyu.stop();return s.status==="stopped" && !!s.subscriptionUrl && !s.cloudEnabled;`); err != nil {
+		return err
+	}
+	desktop.openSettingsFromMenu()
+	if err := until(`return !document.documentElement.dataset.youyuTransition && !!document.querySelector(".advanced-shell .settings-subscription-field input")`); err != nil {
+		return fmt.Errorf("native settings event: %w", err)
+	}
+	fmt.Println("Recovered the real core from the main window and opened settings through the native menu action")
+	return nil
+}
+
 func checkManagedConfig(check func(string, string) error, until func(string) error, capture func(string) error) error {
 	if err := check("device entry", `document.querySelector('[aria-label="管理本机设备"]').click();return true;`); err != nil {
 		return err

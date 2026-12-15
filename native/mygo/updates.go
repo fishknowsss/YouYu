@@ -20,7 +20,7 @@ type desktopUpdateState = biz.AppUpdateSnapshot
 var updatePublicKey string
 var updateChanged = make(chan struct{}, 1)
 var updateEvent = mygo.NewEvent[desktopUpdateState]("youyu:update")
-var firstDesktop sync.Once
+var firstDesktop, updateSchedule sync.Once
 
 var updates struct {
 	op      sync.Mutex
@@ -75,9 +75,17 @@ func desktopMounted(ok bool) {
 			if engine != nil {
 				_ = engine.ResumeAfterUpdate(context.Background())
 			}
-			if updatePublicKey == "" {
-				return
-			}
+			startUpdateScheduler()
+		}()
+	})
+}
+
+func startUpdateScheduler() {
+	if updatePublicKey == "" {
+		return
+	}
+	updateSchedule.Do(func() {
+		go func() {
 			timer := time.NewTimer(30 * time.Second)
 			defer timer.Stop()
 			for {

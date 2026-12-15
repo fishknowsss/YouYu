@@ -89,6 +89,7 @@ func init() {
 	}
 	verification.cleanup = clearCheckProfile
 	verification.fixture = configureWindowFixture
+	verification.platform = func(dir string) biz.PlatformAdapter { return isolatedDesktop{biz.NewDefaultPlatformAdapter(dir)} }
 }
 
 const errorProbe = `window.__youyuSmokeErrors=[];
@@ -137,4 +138,15 @@ func clearCheckProfile() {
 		return
 	}
 	_ = os.RemoveAll(dataDir)
+}
+
+// Window fixtures may exercise a real core, never the host network settings.
+// Explicit live-network acceptance uses the normal native adapter.
+type isolatedDesktop struct{ biz.PlatformAdapter }
+
+func (isolatedDesktop) EnableSystemProxy(context.Context, string, int) error { return nil }
+func (isolatedDesktop) RestoreSystemProxy(context.Context, string) error     { return nil }
+func (isolatedDesktop) WatchNetwork(ctx context.Context, _ func(string)) error {
+	<-ctx.Done()
+	return nil
 }

@@ -8,10 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
@@ -22,16 +20,13 @@ var productVersion string
 var mihomoDigest string
 var resourceDir, dataDir string
 var verifyWindow bool
-var recoveryFixture string
 var service = &Business{}
-var serviceExited = mygo.NewEvent[string]("youyu:serviceExit")
 
 type Business struct {
 	mu            sync.Mutex
 	closeMu       sync.Mutex
 	engine        *biz.Service
 	finishFixture func()
-	unavailable   chan struct{}
 	closing       atomic.Bool
 }
 
@@ -39,6 +34,7 @@ func (s *Business) start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	endpoint := ""
+	var platform biz.PlatformAdapter
 	finishFixture := func() {}
 	if verifyWindow {
 		ep, finish, err := verification.fixture()
@@ -46,6 +42,9 @@ func (s *Business) start() error {
 			return err
 		}
 		endpoint = ep
+		if !liveNetworkCheck {
+			platform = verification.platform(resourceDir)
+		}
 		finishFixture = finish
 	}
 	var deviceKey func() string
@@ -53,13 +52,14 @@ func (s *Business) start() error {
 		deviceKey = legacyDeviceKey
 	}
 	engine, err := biz.NewService(biz.Options{
+		Platform:     platform,
 		DeviceKey:    deviceKey,
 		ResourcesDir: resourceDir,
 		MihomoSHA256: mihomoDigest,
 		DataDir:      dataDir,
 		AppVersion:   productVersion,
 		Update:       updateState,
-		OnSnapshot:   rememberTraySnapshot,
+		OnSnapshot:   desktop.rememberTraySnapshot,
 		Endpoint:     endpoint,
 		TunnelCall:   nativeTunnel,
 	})
@@ -69,61 +69,7 @@ func (s *Business) start() error {
 	}
 	s.engine = engine
 	s.finishFixture = finishFixture
-	s.unavailable = make(chan struct{})
-	if recoveryFixture == "1" {
-		s.armRecoveryFixtureLocked()
-	}
 	return nil
-}
-
-func (s *Business) markUnavailable() {
-	s.mu.Lock()
-	if s.unavailable != nil {
-		select {
-		case <-s.unavailable:
-		default:
-			close(s.unavailable)
-		}
-	}
-	s.mu.Unlock()
-}
-
-func (s *Business) armRecoveryFixtureLocked() {
-	dir := strings.TrimSpace(os.Getenv("YOUYU_RECOVERY_CHECK"))
-	if dir == "" {
-		return
-	}
-	stagePath := filepath.Join(dir, "recovery-stage")
-	raw, err := os.ReadFile(stagePath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			close(s.unavailable)
-		}
-		return
-	}
-	if strings.TrimSpace(string(raw)) != "early" {
-		return
-	}
-	triggerPath := filepath.Join(dir, "terminate-child")
-	unavail := s.unavailable
-	go func() {
-		ticker := time.NewTicker(25 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-unavail:
-				return
-			case <-ticker.C:
-				if s.closing.Load() {
-					return
-				}
-				if _, statErr := os.Stat(triggerPath); statErr == nil {
-					s.markUnavailable()
-					return
-				}
-			}
-		}
-	}()
 }
 
 func (s *Business) call(ctx context.Context, method string, args json.RawMessage) (json.RawMessage, error) {
@@ -143,31 +89,6 @@ func (s *Business) Invoke(ctx context.Context, method, arguments string) (string
 	}
 	if err := biz.ValidateWindowRequest(method, arguments); err != nil {
 		return "", err
-	}
-	available := true
-	if s.unavailable != nil {
-		select {
-		case <-s.unavailable:
-			available = false
-		default:
-		}
-	}
-	if method == "serviceAvailable" {
-		if available {
-			return "true", nil
-		}
-		return "false", nil
-	}
-	if method == "reopenService" || (method == "repair" && !available) {
-		if available {
-			return "", errors.New("本机服务仍在运行")
-		}
-		if err := s.close(); err != nil {
-			return "", err
-		}
-		core.quitReady.Store(true)
-		mygo.App.Relaunch()
-		return "null", nil
 	}
 	if method == "checkForUpdates" || method == "installUpdate" {
 		if err := manageUpdate(ctx, method == "installUpdate"); err != nil {
@@ -217,7 +138,6 @@ func (s *Business) close() error {
 			return err
 		}
 	}
-	s.markUnavailable()
 	s.mu.Lock()
 	finish := s.finishFixture
 	s.engine, s.finishFixture = nil, nil
@@ -242,13 +162,7 @@ func initProduct() error {
 		return err
 	}
 	dataDir = filepath.Join(base, "YouYu", "v2")
-	if verifyWindow && recoveryFixture == "1" {
-		work, err := os.Getwd()
-		if err != nil {
-			return err
-		}
-		dataDir = filepath.Join(work, "recovery-profile")
-	} else if verifyWindow {
+	if verifyWindow {
 		dataDir, err = os.MkdirTemp("", "youyu-window-")
 		if err != nil {
 			return err

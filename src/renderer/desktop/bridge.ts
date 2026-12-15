@@ -1,5 +1,4 @@
 import { installDesktopShell } from './shell';
-import { setServiceUnavailable, installServiceRecovery } from './ServiceState';
 import type {
   AppSnapshotPatch,
   AppUpdateSnapshot,
@@ -131,10 +130,7 @@ export async function installNativeBridge() {
     );
   } else {
     const { liveBusiness } = await import('./business');
-    installServiceRecovery(() => native.call('Business.Invoke', 'reopenService', '[]'));
-    disposers.push(native.on<string>('youyu:serviceExit', setServiceUnavailable));
-    if (JSON.parse(await native.call<string>('Business.Invoke', 'serviceAvailable', '[]')) === false)
-      setServiceUnavailable();
+    disposers.push(native.on<boolean>('youyu:settings', () => window.dispatchEvent(new Event('youyu:settings'))));
     const business = liveBusiness(
       (name, args) => native.call<string>('Business.Invoke', name, JSON.stringify(args)),
       disposers,

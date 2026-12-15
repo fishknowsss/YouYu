@@ -137,34 +137,32 @@ func AllocateDistinctRuntimePorts() (RuntimePorts, error) {
 }
 
 func buildTLSConfig() *tls.Config {
-	pool, err := x509.SystemCertPool()
-	if err != nil || pool == nil {
-		pool = x509.NewCertPool()
-	}
-	for _, envName := range []string{"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"} {
-		if p := strings.TrimSpace(os.Getenv(envName)); p != "" {
-			if pemData, err := os.ReadFile(p); err == nil {
-				pool.AppendCertsFromPEM(pemData)
+	config := &tls.Config{MinVersion: tls.VersionTLS12}
+	// Let Go use the native trust store unless a private CA was requested.
+	if path := strings.TrimSpace(os.Getenv("SSL_CERT_FILE")); path != "" {
+		if pem, err := os.ReadFile(path); err == nil {
+			roots, err := x509.SystemCertPool()
+			if err == nil && roots != nil && roots.AppendCertsFromPEM(pem) {
+				config.RootCAs = roots
 			}
 		}
 	}
-	return &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}
+	return config
 }
 
-func newDirectHTTPClient(timeout time.Duration) *http.Client {
+func newHTTPClient(timeout time.Duration, proxy func(*http.Request) (*url.URL, error)) *http.Client {
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
-			Proxy:             nil,
+			Proxy:             proxy,
 			DisableKeepAlives: true,
 			TLSClientConfig:   buildTLSConfig(),
-			DialContext: (&net.Dialer{
-				Timeout:   8 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
+			DialContext:       (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
 		},
 	}
 }
+
+func newDirectHTTPClient(timeout time.Duration) *http.Client { return newHTTPClient(timeout, nil) }
 
 func hasEnvProxy() bool {
 	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
@@ -176,18 +174,7 @@ func hasEnvProxy() bool {
 }
 
 func newSystemEnvHTTPClient(timeout time.Duration) *http.Client {
-	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			Proxy:             http.ProxyFromEnvironment,
-			DisableKeepAlives: true,
-			TLSClientConfig:   buildTLSConfig(),
-			DialContext: (&net.Dialer{
-				Timeout:   8 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
-		},
-	}
+	return newHTTPClient(timeout, http.ProxyFromEnvironment)
 }
 
 func newProxiedHTTPClient(proxyURL string, timeout time.Duration) (*http.Client, error) {
@@ -195,18 +182,7 @@ func newProxiedHTTPClient(proxyURL string, timeout time.Duration) (*http.Client,
 	if err != nil {
 		return nil, err
 	}
-	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			Proxy:             http.ProxyURL(u),
-			DisableKeepAlives: true,
-			TLSClientConfig:   buildTLSConfig(),
-			DialContext: (&net.Dialer{
-				Timeout:   8 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
-		},
-	}, nil
+	return newHTTPClient(timeout, http.ProxyURL(u)), nil
 }
 
 func isLoopbackURL(raw string) bool {
@@ -257,7 +233,7 @@ func NewMihomoProcess(binaryPath, userDataDir string, platform PlatformAdapter, 
 		httpClient: &http.Client{
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			Timeout:       5 * time.Second,
-			Transport:     &http.Transport{Proxy: nil},
+			Transport:     &http.Transport{DisableCompression: true, IdleConnTimeout: 30 * time.Second, MaxIdleConns: 4, MaxIdleConnsPerHost: 4},
 		},
 		delayCache:     map[string]int{},
 		probeSuccess:   map[string]int{},
@@ -411,6 +387,7 @@ func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteC
 			m.loadedSubURL = ""
 		}
 		m.mu.Unlock()
+		m.httpClient.CloseIdleConnections()
 		close(done)
 		if same && !expected && m.onUnexpectedExit != nil {
 			reason := "mihomo exited"
@@ -468,7 +445,6 @@ func (m *MihomoProcess) Stop() error {
 	m.mu.Unlock()
 
 	m.platform.TerminateChildProcess(cmd, done)
-	m.httpClient.CloseIdleConnections()
 	select {
 	case <-done:
 	default:
@@ -506,12 +482,13 @@ func (m *MihomoProcess) waitForController(ctx context.Context, pid uint32, ports
 			req, _ := http.NewRequestWithContext(reqCtx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/version", port), nil)
 			req.Header.Set("Authorization", "Bearer "+secret)
 			resp, err := m.httpClient.Do(req)
-			cancel()
 			if err == nil {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 				_ = resp.Body.Close()
-				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-					return nil
-				}
+			}
+			cancel()
+			if err == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				return nil
 			}
 		}
 		select {
@@ -541,9 +518,7 @@ func (m *MihomoProcess) ctrlRequest(ctx context.Context, method, path string, bo
 		}
 		reader = bytes.NewReader(raw)
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, method, fmt.Sprintf("http://127.0.0.1:%d%s", port, path), reader)
+	req, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://127.0.0.1:%d%s", port, path), reader)
 	if err != nil {
 		return err
 	}
@@ -563,12 +538,23 @@ func (m *MihomoProcess) ctrlRequest(ctx context.Context, method, path string, bo
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return nil
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 8*1024*1024))
-	if err != nil {
-		return err
+	const limit = 8 << 20
+	data := controllerBuffers.Get().(*bytes.Buffer)
+	_, err = data.ReadFrom(io.LimitReader(resp.Body, limit+1))
+	if err == nil {
+		if data.Len() > limit {
+			return errors.New("内核响应过大")
+		}
+		err = json.Unmarshal(data.Bytes(), out)
 	}
-	return json.Unmarshal(data, out)
+	if data.Cap() <= 512<<10 {
+		data.Reset()
+		controllerBuffers.Put(data)
+	}
+	return err
 }
+
+var controllerBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 
 type mihomoProxyItem struct {
 	Type    string   `json:"type"`
@@ -590,6 +576,25 @@ func (m *MihomoProcess) readProxies(ctx context.Context) (map[string]mihomoProxy
 		resp.Proxies = map[string]mihomoProxyItem{}
 	}
 	return resp.Proxies, nil
+}
+
+// Selection only follows group membership and the active child. The offline
+// core's /group API omits the full per-node histories and connection options.
+func (m *MihomoProcess) readGroups(ctx context.Context) (map[string]mihomoProxyItem, error) {
+	var response struct {
+		Proxies []struct {
+			Name string
+			mihomoProxyItem
+		}
+	}
+	if err := m.ctrlRequest(ctx, http.MethodGet, "/group", nil, &response); err != nil {
+		return nil, err
+	}
+	groups := make(map[string]mihomoProxyItem, len(response.Proxies))
+	for _, group := range response.Proxies {
+		groups[group.Name] = group.mihomoProxyItem
+	}
+	return groups, nil
 }
 
 type providerNodeEntry struct {
@@ -641,12 +646,8 @@ func findSelector(proxies map[string]mihomoProxyItem) (string, mihomoProxyItem, 
 	if item, ok := proxies[SelectorName]; ok && len(item.All) > 0 {
 		return SelectorName, item, true
 	}
-	type cand struct {
-		name  string
-		item  mihomoProxyItem
-		score int
-	}
-	var cands []cand
+	var bestName string
+	var bestScore int
 	for name, item := range proxies {
 		if len(item.All) == 0 || builtInProxyNames[name] {
 			continue
@@ -671,13 +672,11 @@ func findSelector(proxies map[string]mihomoProxyItem) (string, mihomoProxyItem, 
 		if lt == "urltest" || lt == "url-test" || lt == "fallback" || lt == "load-balance" || lt == "loadbalance" {
 			score -= 2000
 		}
-		cands = append(cands, cand{name, item, score})
+		if bestName == "" || score > bestScore || score == bestScore && name < bestName {
+			bestName, bestScore = name, score
+		}
 	}
-	if len(cands) == 0 {
-		return "", mihomoProxyItem{}, false
-	}
-	sort.Slice(cands, func(i, j int) bool { return cands[i].score > cands[j].score })
-	return cands[0].name, cands[0].item, true
+	return bestName, proxies[bestName], bestName != ""
 }
 
 func findCurrentSelector(proxies map[string]mihomoProxyItem) (mihomoProxyItem, bool) {
@@ -693,9 +692,9 @@ func findCurrentSelector(proxies map[string]mihomoProxyItem) (mihomoProxyItem, b
 	return item, ok
 }
 
-func collectSelectableNodes(proxies map[string]mihomoProxyItem, names []string) []string {
-	var nodes []string
-	seen := map[string]bool{}
+func collectSelectableNodes(proxies map[string]mihomoProxyItem, names []string, others ...[]string) []string {
+	nodes := make([]string, 0, len(names))
+	seen := make(map[string]bool, len(names))
 	var visit func(string)
 	visit = func(name string) {
 		if seen[name] || builtInProxyNames[name] {
@@ -714,6 +713,11 @@ func collectSelectableNodes(proxies map[string]mihomoProxyItem, names []string) 
 	}
 	for _, n := range names {
 		visit(n)
+	}
+	for _, members := range others {
+		for _, name := range members {
+			visit(name)
+		}
 	}
 	return nodes
 }
@@ -774,10 +778,11 @@ func (m *MihomoProcess) ListNodes(ctx context.Context) ([]ProxyNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	return m.nodesFromProxies(ctx, proxies), nil
+	nodes, _, _ := m.nodesFromProxies(ctx, proxies)
+	return nodes, nil
 }
 
-func (m *MihomoProcess) nodesFromProxies(ctx context.Context, proxies map[string]mihomoProxyItem) []ProxyNode {
+func (m *MihomoProcess) nodesFromProxies(ctx context.Context, proxies map[string]mihomoProxyItem) ([]ProxyNode, mihomoProxyItem, string) {
 	m.mu.Lock()
 	hasProviders := m.hasProviders
 	m.mu.Unlock()
@@ -785,48 +790,45 @@ func (m *MihomoProcess) nodesFromProxies(ctx context.Context, proxies map[string
 	if hasProviders {
 		provNodes = m.readProviderNodes(ctx)
 	}
-	provMap := map[string]mihomoProxyItem{}
-	m.cacheMu.Lock()
-	m.providerCache = map[string]string{}
+	provMap := make(map[string]mihomoProxyItem, len(provNodes))
+	providerNames := make([]string, 0, len(provNodes))
 	for _, pn := range provNodes {
-		m.providerCache[pn.name] = pn.provider
 		provMap[pn.name] = pn.item
+		providerNames = append(providerNames, pn.name)
 	}
-	m.cacheMu.Unlock()
 
-	_, sel, _ := findSelector(proxies)
-	curSel, _ := findCurrentSelector(proxies)
-	currentNode := resolveCurrentNode(proxies, curSel)
-
-	seen := map[string]bool{}
-	var names []string
-	addName := func(n string) {
-		if seen[n] || builtInProxyNames[n] || strategyTargetSet[n] || IsBlockedSelectableNodeName(n) {
-			return
-		}
-		if item, ok := proxies[n]; ok && len(item.All) > 0 {
-			return
-		}
-		seen[n] = true
-		names = append(names, n)
-	}
-	for _, n := range collectSelectableNodes(proxies, sel.All) {
-		addName(n)
-	}
-	for _, key := range slices.Sorted(maps.Keys(proxies)) {
-		item := proxies[key]
-		if len(item.All) > 0 {
-			for _, n := range collectSelectableNodes(proxies, item.All) {
-				addName(n)
+	selector, sel, _ := findSelector(proxies)
+	current := sel
+	if selector != SelectorName {
+		for _, name := range effectiveCurrentGroups {
+			if g := proxies[name]; len(g.All) > 0 {
+				current = g
+				break
 			}
 		}
 	}
-	for _, pn := range provNodes {
-		addName(pn.name)
+	currentNode := resolveCurrentNode(proxies, current)
+	// Visit shared subgroups and check each name once, preserving selector
+	// order, alphabetical order of other groups, then provider order.
+	var keys []string
+	for name, item := range proxies {
+		if name != selector && len(item.All) != 0 {
+			keys = append(keys, name)
+		}
 	}
-
+	slices.Sort(keys)
+	others := make([][]string, 0, len(keys)+1)
+	for _, name := range keys {
+		others = append(others, proxies[name].All)
+	}
+	others = append(others, providerNames)
+	names := collectSelectableNodes(proxies, sel.All, others...)
 	out := make([]ProxyNode, 0, len(names))
 	m.cacheMu.Lock()
+	clear(m.providerCache)
+	for _, pn := range provNodes {
+		m.providerCache[pn.name] = pn.provider
+	}
 	for _, name := range names {
 		var d *int
 		if cached, ok := m.delayCache[name]; ok {
@@ -845,11 +847,10 @@ func (m *MihomoProcess) nodesFromProxies(ctx context.Context, proxies map[string
 		})
 	}
 	m.cacheMu.Unlock()
-	return out
+	return out, sel, currentNode
 }
 
-func strategiesFromProxies(proxies map[string]mihomoProxyItem) []StrategyGroup {
-	_, sel, _ := findSelector(proxies)
+func strategiesFromProxies(proxies map[string]mihomoProxyItem, sel mihomoProxyItem) []StrategyGroup {
 	selected := sel.Now
 	if selected == "" {
 		selected = StrategyTargets["auto"]
@@ -884,7 +885,7 @@ func DefaultStrategies(active string) []StrategyGroup {
 }
 
 func (m *MihomoProcess) GetCurrentNode(ctx context.Context) (string, error) {
-	proxies, err := m.readProxies(ctx)
+	proxies, err := m.readGroups(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -974,7 +975,7 @@ func (m *MihomoProcess) SelectNode(ctx context.Context, name string) error {
 	if IsBlockedSelectableNodeName(name) {
 		return errors.New("mihomo node missing")
 	}
-	proxies, err := m.readProxies(ctx)
+	proxies, err := m.readGroups(ctx)
 	if err != nil {
 		return err
 	}
@@ -1018,15 +1019,15 @@ func (m *MihomoProcess) SelectNode(ctx context.Context, name string) error {
 	deadline := time.Now().Add(6 * time.Second)
 	var last string
 	for time.Now().Before(deadline) {
-		p, err := m.readProxies(ctx)
-		if err == nil {
-			sel, _ := findCurrentSelector(p)
-			last = resolveCurrentNode(p, sel)
-			if last == name {
-				return nil
-			}
+		last, err = m.GetCurrentNode(ctx)
+		if err == nil && last == name {
+			return nil
 		}
-		time.Sleep(150 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
 	}
 	return fmt.Errorf("mihomo node selection not applied: expected %s, got %s", name, last)
 }
@@ -1036,7 +1037,7 @@ func (m *MihomoProcess) SelectStrategy(ctx context.Context, strategy string) err
 	if !ok {
 		return errors.New("无效的节点策略")
 	}
-	proxies, err := m.readProxies(ctx)
+	proxies, err := m.readGroups(ctx)
 	if err != nil {
 		return err
 	}

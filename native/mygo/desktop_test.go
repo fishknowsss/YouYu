@@ -186,11 +186,27 @@ func TestBuildProductTrayItems(t *testing.T) {
 	if got := formatTrayTooltip(view); got != "YouYu  香港 01 (42ms)" {
 		t.Fatalf("unexpected tooltip: %q", got)
 	}
-	if traySnapshotDigest(view, true) == traySnapshotDigest(view, false) {
-		t.Fatal("traySnapshotDigest must reflect openAtLogin state changes")
+	other := view
+	view.OpenAtLogin = true
+	if view.sameMenu(other) {
+		t.Fatal("login preference did not update tray")
 	}
-
-	items := buildProductTrayItems(&Desktop{}, view, true)
+	other = view
+	other.Traffic.TodayUpload++
+	if !view.sameMenu(other) {
+		t.Fatal("traffic rebuilt all menu items")
+	}
+	copyFast := delayFast
+	other.Nodes = append([]trayNodeView(nil), view.Nodes...)
+	other.Nodes[1].Delay = &copyFast
+	if !view.sameMenu(other) {
+		t.Fatal("identical delay invalidated the node menu")
+	}
+	copyFast++
+	if view.sameMenu(other) {
+		t.Fatal("new delay ignored")
+	}
+	items := buildProductTrayItems(&Desktop{}, view)
 	if len(items) < 12 {
 		t.Fatalf("expected full tray menu items, got %d", len(items))
 	}

@@ -90,8 +90,7 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 			d.advancedBounds = current
 		}
 		d.mode = mode
-		// This is the current SmokeDev compact content size. Keep it as the
-		// source of truth so the default small window matches the preview.
+		// Retain the Mac compact content size on both platforms.
 		width, height := 380, 420
 		if mode == "advanced" {
 			width, height = d.advancedBounds.Width, d.advancedBounds.Height
@@ -184,25 +183,20 @@ func configureMacMenu() {
 	}))
 }
 
+var settingsRequested = mygo.NewEvent[bool]("youyu:settings")
+
 func (d *Desktop) openSettingsFromMenu() {
-	d.action(d.showMain)
-	go func() {
-		deadline := time.Now().Add(4 * time.Second)
-		for time.Now().Before(deadline) {
-			w := d.mainWindow()
-			if w != nil {
-				done, err := w.Page().Eval(`(() => {
-					const nav = Array.from(document.querySelectorAll('.nav-list button')).find(b => b.textContent?.trim() === '设置');
-					if (nav) { nav.click(); return true; }
-					const toggle = document.querySelector('.mac-mode-button[data-mode-target="advanced"]');
-					if (toggle) { toggle.click(); return false; }
-					return false;
-				})()`)
-				if err == nil && done == true {
-					return
-				}
-			}
-			time.Sleep(120 * time.Millisecond)
+	d.action(func() {
+		d.settingsPending = true
+		d.showMain()
+		d.deliverSettings()
+	})
+}
+
+func (d *Desktop) deliverSettings() {
+	if d.main != nil && d.mainReady && d.settingsPending {
+		if settingsRequested.Emit(d.main, true) == nil {
+			d.settingsPending = false
 		}
-	}()
+	}
 }

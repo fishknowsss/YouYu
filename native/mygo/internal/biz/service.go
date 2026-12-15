@@ -232,14 +232,19 @@ func (s *Service) publishSample(stats RuntimeStats, node string) {
 	}
 }
 
-func (s *Service) Usage() (*TrafficIdentity, PersistentTrafficStats) {
+func (s *Service) Usage() (*TrafficIdentity, PersistentTrafficStats) { return s.usage(true) }
+func (s *Service) TodayUsage() (int64, int64) {
+	_, stats := s.usage(false)
+	return stats.TodayUpload, stats.TodayDownload
+}
+func (s *Service) usage(includeNodes bool) (*TrafficIdentity, PersistentTrafficStats) {
 	now := time.Now()
 	if c := s.cloud.Load(); c != nil {
-		if id, stats := c.account.Snapshot(now); id != nil && id.VerificationStatus != "pending" {
+		if id, stats := c.account.snapshot(now, includeNodes); id != nil && id.VerificationStatus != "pending" {
 			return id, stats
 		}
 	}
-	return s.traffic.Snapshot(now)
+	return s.traffic.snapshot(now, includeNodes)
 }
 
 func (s *Service) notifyDesktop() {
@@ -728,10 +733,9 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 	if running {
 		proxies, proxyErr := s.mihomo.readProxies(ctx)
 		if proxyErr == nil {
-			nodes = s.mihomo.nodesFromProxies(ctx, proxies)
-			strategies = strategiesFromProxies(proxies)
-			sel, _ := findCurrentSelector(proxies)
-			currentNode = resolveCurrentNode(proxies, sel)
+			var selector mihomoProxyItem
+			nodes, selector, currentNode = s.mihomo.nodesFromProxies(ctx, proxies)
+			strategies = strategiesFromProxies(proxies, selector)
 		} else {
 			nodes = []ProxyNode{}
 			nodeListUnavailable = true

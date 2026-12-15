@@ -39,7 +39,7 @@ func ValidateWindowRequest(method, arguments string) error {
 	}
 	name := func() bool { return len(a) == 1 && boundedText(a[0], 256, true) }
 	switch method {
-	case "serviceAvailable", "reopenService", "getSnapshot", "wakeRemoteConfig", "testAllNodes", "cancelNodeTests", "testAllConnectivity", "closeConnections", "exportDiagnostics", "checkForUpdates", "installUpdate":
+	case "getSnapshot", "wakeRemoteConfig", "testAllNodes", "cancelNodeTests", "testAllConnectivity", "closeConnections", "exportDiagnostics", "checkForUpdates", "installUpdate":
 		if len(a) == 0 {
 			return nil
 		}

@@ -150,6 +150,10 @@ func sampleIdle(t *testing.T, root uint32, phase string, interval time.Duration)
 // Exercises the normal GUI executable without the verification tag. Only a
 // disposable APPDATA profile is used. This never requests a real proxy change.
 func TestWindowsProductProcess(t *testing.T) {
+	t.Run("manual", func(t *testing.T) { testWindowsProductProcess(t, false) })
+	t.Run("login", func(t *testing.T) { testWindowsProductProcess(t, true) })
+}
+func testWindowsProductProcess(t *testing.T, login bool) {
 	if os.Getenv("YOUYU_RUN_PRODUCT") != "1" {
 		t.Skip("run via the Windows product measurement command")
 	}
@@ -197,6 +201,9 @@ func TestWindowsProductProcess(t *testing.T) {
 		}
 	}
 	app := exec.Command(exe)
+	if login {
+		app.Args = append(app.Args, "--mygo-opened-at-login")
+	}
 	app.Dir = dist
 	app.Stderr = os.Stderr
 	started := time.Now()
@@ -222,8 +229,28 @@ func TestWindowsProductProcess(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+	if login {
+		testWindow(t, pid, false)
+		idle := sampleIdle(t, pid, "login, pet disabled", 3*time.Second)
+		if idle.web != 0 || idle.count != 1 {
+			t.Errorf("login eagerly started %d child processes including %d WebView processes", idle.count-1, idle.web)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		started = time.Now()
+		first := exec.CommandContext(ctx, exe)
+		first.Dir = dist
+		if err = first.Run(); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("login process created %dms, migrated %dms", spawnDelay.Milliseconds(), profileAt.Milliseconds())
+	}
 	window := testWindow(t, pid, true)
-	t.Logf("isolated profile, process created=%dms migrated=%dms first visible window=%dms frame=%dx%d", spawnDelay.Milliseconds(), profileAt.Milliseconds(), time.Since(started).Milliseconds(), window.width, window.height)
+	if login {
+		t.Logf("first activation from tray-only launch=%dms frame=%dx%d", time.Since(started).Milliseconds(), window.width, window.height)
+	} else {
+		t.Logf("isolated profile, process created=%dms migrated=%dms first visible window=%dms frame=%dx%d", spawnDelay.Milliseconds(), profileAt.Milliseconds(), time.Since(started).Milliseconds(), window.width, window.height)
+	}
 	if window.width < 300 || window.height < 330 {
 		t.Fatalf("unexpected main frame size %+v", window)
 	}
@@ -235,14 +262,17 @@ func TestWindowsProductProcess(t *testing.T) {
 	if _, err = os.Stat(filepath.Join(legacy, "v2", "cloud")); !os.IsNotExist(err) {
 		t.Fatal("account initialized without consent")
 	}
-	time.Sleep(1500 * time.Millisecond)
 	duration := 3 * time.Second
-	if value, err := strconv.Atoi(os.Getenv("YOUYU_SAMPLE_SECONDS")); err == nil && value >= 1 && value <= 3600 {
-		duration = time.Duration(value) * time.Second
-	}
-	visible := sampleIdle(t, pid, "visible", duration)
-	if visible.web == 0 {
-		t.Fatal("no real WebView2 child")
+	if !login {
+		time.Sleep(1500 * time.Millisecond)
+
+		if value, err := strconv.Atoi(os.Getenv("YOUYU_SAMPLE_SECONDS")); err == nil && value >= 1 && value <= 3600 {
+			duration = time.Duration(value) * time.Second
+		}
+		visible := sampleIdle(t, pid, "visible", duration)
+		if visible.web == 0 {
+			t.Fatal("no real WebView2 child")
+		}
 	}
 	closeWindow := func(w visibleWindow) {
 		t.Helper()
@@ -262,6 +292,9 @@ func TestWindowsProductProcess(t *testing.T) {
 		}
 	}
 	closeWindow(window)
+	if login {
+		return
+	}
 	hidden := sampleIdle(t, pid, "hidden", duration)
 	if hidden.web != 0 {
 		t.Error("WebView child processes retained after last window destroyed")
