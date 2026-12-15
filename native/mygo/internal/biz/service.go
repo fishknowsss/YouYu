@@ -648,7 +648,7 @@ func (s *Service) runSubscriptionScheduler() {
 		due = nil
 		if s.isRunning() {
 			if st, err := s.settings.Read(); err == nil && st.SubscriptionRefreshIntervalHours > 0 {
-				alarm = time.NewTimer(time.Duration(st.SubscriptionRefreshIntervalHours) * time.Hour)
+				alarm = time.NewTimer(s.mihomo.untilRefresh(st.SubscriptionRefreshIntervalHours))
 				due = alarm.C
 			}
 		}

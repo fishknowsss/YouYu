@@ -26,8 +26,8 @@ const (
 	preferSavedSubscription
 )
 
-// Never pass an unvalidated response to a running core, or use a stale copy
-// to acknowledge a user-requested refresh. Rebinding uses local data only.
+// A running core parses a candidate before applying it. Only an accepted
+// response can advance the cache. Manual refresh never accepts a stale copy.
 type configurationCandidate struct {
 	config            []byte
 	subscription      []byte
@@ -35,6 +35,7 @@ type configurationCandidate struct {
 	physicalInterface string
 	hasProviders      bool
 	cached            bool
+	fetched           bool
 }
 
 func subscriptionRedirect(req *http.Request, via []*http.Request) error {
@@ -166,33 +167,35 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 			return nil, err
 		}
 		providers, _ := parsed["proxy-providers"].(map[string]any)
-		candidate := &configurationCandidate{config: config, subscription: data, cachePath: cache, cached: cached, physicalInterface: iface, hasProviders: input.ProviderFile != "" || len(providers) > 0}
-		// No process launch on a no-op refresh. A previously accepted
-		// subscription can be started directly: proxy ownership is acquired
-		// only after the real core has accepted this configuration.
+		candidate := &configurationCandidate{config: config, subscription: data, cachePath: cache, cached: cached, fetched: !cached, physicalInterface: iface, hasProviders: input.ProviderFile != "" || len(providers) > 0}
+		// The controller parses live replacements atomically. During startup
+		// the real core itself parses stdin before we claim the OS proxy.
+		// Only refresh while stopped needs a separate validation process.
 		unchanged := bytes.Equal(previous, config)
 		if !cached && (unchanged || source == startupSubscription) {
 			if saved, e := regularFile(cache, maxSubscriptionBody); e == nil && bytes.Equal(saved, data) {
 				candidate.cached = true
 			}
 		}
-		if unchanged || (previous == nil && candidate.cached && (source == startupSubscription || source == currentSubscription)) {
-			if input.ProviderFile != "" {
+		if previous != nil || source == startupSubscription || source == currentSubscription {
+			if input.ProviderFile != "" && !unchanged {
 				if err := writeFileAtomic(filepath.Join(work, input.ProviderFile), data); err != nil {
 					return nil, err
 				}
 			}
 			return candidate, nil
 		}
-		if previous != nil {
-			if err := m.verifyBinary(); err != nil {
-				return nil, err
-			}
-		}
 		if err = m.validateConfiguration(ctx, candidate, input.ProviderFile); err != nil {
 			return nil, err
 		}
 		return candidate, nil
+	}
+	if source == startupSubscription && m.subscriptionFresh(cache, st.SubscriptionRefreshIntervalHours) {
+		if saved, e := regularFile(cache, maxSubscriptionBody); e == nil {
+			if c, e := build(saved, true); e == nil {
+				return c, nil
+			}
+		}
 	}
 	if source == currentSubscription || source == preferSavedSubscription {
 		saved, readErr := regularFile(cache, maxSubscriptionBody)
@@ -250,10 +253,6 @@ func (m *MihomoProcess) validateConfiguration(ctx context.Context, c *configurat
 		return err
 	}
 	defer os.RemoveAll(dir)
-	file := filepath.Join(dir, "config.yaml")
-	if err = os.WriteFile(file, c.config, 0600); err != nil {
-		return err
-	}
 	if provider != "" {
 		if err = os.WriteFile(filepath.Join(dir, provider), c.subscription, 0600); err != nil {
 			return err
@@ -261,7 +260,8 @@ func (m *MihomoProcess) validateConfiguration(ctx context.Context, c *configurat
 	}
 	timeout, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(timeout, m.binaryPath, "-t", "-d", dir, "-f", file)
+	cmd := exec.CommandContext(timeout, m.binaryPath, "-t", "-d", dir, "-f", "-")
+	cmd.Stdin = bytes.NewReader(c.config)
 	cmd.Env = m.mihomoEnv()
 	// Validation output may contain raw credentials. Never expose it to logs.
 	cleanup, err := m.platform.StartChildProcess(cmd)
@@ -273,21 +273,71 @@ func (m *MihomoProcess) validateConfiguration(ctx context.Context, c *configurat
 		return timeout.Err()
 	}
 	if err != nil {
-		return errors.New("订阅配置校验失败")
-	}
-	if provider != "" {
-		if err = writeFileAtomic(filepath.Join(m.workDir(), provider), c.subscription); err != nil {
-			return err
-		}
+		return errRejectedConfig
 	}
 	return nil
 }
 
-func (c *configurationCandidate) commitCache() error {
-	if c.cached {
-		return nil
+// Remember successful fetches only for this process, keyed by the exact
+// source. Restarting the app or explicitly refreshing always checks the server.
+func (m *MihomoProcess) subscriptionAge(cache string) (time.Duration, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.lastFetchPath != cache || m.lastFetchedAt.IsZero() {
+		return 0, false
 	}
-	return writeFileAtomic(c.cachePath, c.subscription)
+	return time.Since(m.lastFetchedAt), true
+}
+
+func (m *MihomoProcess) subscriptionFresh(cache string, hours int) bool {
+	age, ok := m.subscriptionAge(cache)
+	return ok && (hours == 0 || age < time.Duration(hours)*time.Hour)
+}
+
+func (m *MihomoProcess) untilRefresh(hours int) time.Duration {
+	interval := time.Duration(hours) * time.Hour
+	if age, ok := m.subscriptionAge(filepath.Join(m.workDir(), subscriptionCacheName(m.LoadedSubscriptionURL()))); ok && age < interval {
+		return interval - age
+	}
+	return interval
+}
+
+// Persist the original subscription and settings as one logical change.
+// A rejected settings/cloud commit must not leave an uncommitted cache.
+func (m *MihomoProcess) acceptSubscription(c *configurationCandidate, commit func() error) error {
+	var before []byte
+	if !c.cached && commit != nil {
+		var err error
+		before, err = regularFile(c.cachePath, maxSubscriptionBody)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil && bytes.Equal(before, c.subscription) {
+			c.cached = true
+		}
+	}
+	if !c.cached {
+		if err := writeFileAtomic(c.cachePath, c.subscription); err != nil {
+			return err
+		}
+	}
+	if commit != nil {
+		if err := commit(); err != nil {
+			if c.cached {
+				return err
+			}
+			if before != nil {
+				return errors.Join(err, writeFileAtomic(c.cachePath, before))
+			}
+			return errors.Join(err, os.Remove(c.cachePath))
+		}
+	}
+	if c.fetched {
+		m.mu.Lock()
+		m.lastFetchPath, m.lastFetchedAt = c.cachePath, time.Now()
+		m.mu.Unlock()
+	}
+	return nil
 }
 
 // Reconfiguring while stopped validates and stages the exact bytes without acquiring
@@ -323,7 +373,7 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 		if commit != nil {
 			return errors.New("代理内核已退出")
 		}
-		return candidate.commitCache()
+		return m.acceptSubscription(candidate, nil)
 	}
 	if bytes.Equal(previous, candidate.config) {
 		// Refresh external provider lists even if the outer YAML is unchanged.
@@ -333,13 +383,8 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 				return err
 			}
 		}
-		if err = candidate.commitCache(); err != nil {
+		if err = m.acceptSubscription(candidate, commit); err != nil {
 			return err
-		}
-		if commit != nil {
-			if err = commit(); err != nil {
-				return err
-			}
 		}
 		m.mu.Lock()
 		m.loadedSubURL = st.SubscriptionURL
@@ -349,13 +394,17 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 	reload := func(ctx context.Context, data []byte) error {
 		return m.ctrlRequest(ctx, http.MethodPut, "/configs?force=true", map[string]string{"payload": string(data)}, nil)
 	}
-	if err = reload(ctx, candidate.config); err == nil {
+	// This pinned controller returns 400 on payload parse failure before
+	// ApplyConfig. Re-applying the previous payload here would unnecessarily
+	// disturb healthy connections. An ambiguous transport failure still rolls back.
+	err = reload(ctx, candidate.config)
+	if errors.Is(err, controllerStatus(http.StatusBadRequest)) {
+		return errRejectedConfig
+	}
+	if err == nil {
 		err = writeFileAtomic(file, candidate.config)
 		if err == nil {
-			err = candidate.commitCache()
-		}
-		if err == nil && commit != nil {
-			err = commit()
+			err = m.acceptSubscription(candidate, commit)
 		}
 	}
 	if err != nil {
