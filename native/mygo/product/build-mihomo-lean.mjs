@@ -140,8 +140,25 @@ try {
   }
   writeFileSync(join(workSrc, 'listener/parse.go'), parseListenerGo);
 
+  const controllerSha256 = {};
+  for (const name of manifest.controllerSources) {
+    const src = join(root, 'resources/mihomo', name);
+    controllerSha256[name] = sha256File(src);
+    writeFileSync(join(workSrc, name), readFileSync(src), { flag: 'wx' });
+  }
+  for (const [file, path] of [
+    ['proxies.go', '/delay'],
+    ['provider.go', '/healthcheck']
+  ]) {
+    const target = join(workSrc, 'hub/route', file);
+    const old = readFileSync(target, 'utf8');
+    const anchor = 'r.Get("' + path + '", getProxyDelay)';
+    if (old.split(anchor).length !== 2) throw new Error('Mihomo proxy route changed: ' + file);
+    writeFileSync(target, old.replace(anchor, anchor + '\n\t\tr.Post("/bandwidth", measureBandwidth)'));
+  }
+
   // The release contains the source actually compiled, including the changes
-  // to both parsers, with reproducible archive ordering and timestamps.
+  // to both parsers and the controller, with reproducible archive ordering and timestamps.
   const sourceBundle = join(here, '.cache/runtime/mihomo-source.tar.gz');
   const archive = join(work, 'source.tar.gz');
   const recipeHash = sha256File(import.meta.filename);
@@ -152,6 +169,8 @@ try {
     'YouYu changes: adapter/parser.go and listener/parse.go disable the protocols listed below. Unused implementations are removed.',
     'Outbound: ' + prunedOutbounds.map(([key]) => key).join(', '),
     'Inbound: ' + prunedInbounds.map(([key]) => key).join(', '),
+    'YouYu adds POST /bandwidth beside the proxy delay routes in hub/route/proxies.go and provider.go.',
+    'Source and local TLS tests are in hub/route/youyu_bandwidth*.go.',
     'Rebuild with CGO_ENABLED=0 and GOOS/GOARCH set to windows/amd64 or darwin/arm64.',
     'go build -mod=readonly -buildvcs=false -trimpath -ldflags "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v' +
       manifest.version +
@@ -167,6 +186,12 @@ try {
     cwd: here,
     windowsHide: true,
     stdio: 'inherit'
+  });
+  execFileSync('go', ['test', '-mod=readonly', '-trimpath', '-run', '^TestYouYuBandwidth$', './hub/route'], {
+    cwd: workSrc,
+    stdio: 'inherit',
+    windowsHide: true,
+    env: { ...process.env, CGO_ENABLED: '0' }
   });
   const buildTmp = join(work, windows ? 'mihomo-lean.exe' : 'mihomo-lean');
   const ldflags = `-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v${manifest.version}`;
@@ -211,6 +236,7 @@ try {
     versionOutput,
     license: 'Mihomo-LICENSE.txt',
     recipeSha256: recipeHash,
+    controllerSha256,
     correspondingSourceSha256: sha256File(sourceBundle),
     correspondingSourceSize: statSync(sourceBundle).size
   };

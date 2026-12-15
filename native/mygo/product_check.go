@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,7 +33,21 @@ func configureWindowFixture() (string, func(), error) {
 			fmt.Fprintf(w, `{"name":"本机验收","userId":"window-user","deviceId":"window-device","traffic":{"totalUpload":0,"totalDownload":0,"todayUpload":0,"todayDownload":0,"date":"%s"}}`, time.Now().Format("2006-01-02"))
 		case "/sub":
 			w.Header().Set("Content-Type", "text/yaml")
-			fmt.Fprint(w, "proxies:\n  - {name: Live Direct, type: direct}\nproxy-groups:\n  - {name: 节点选择, type: select, proxies: [Live Direct]}\nrules:\n  - MATCH,节点选择\n")
+			count := 256
+			if liveNetworkCheck {
+				count = 1
+			}
+			names := []string{"Live Direct"}
+			fmt.Fprintln(w, "proxies:\n  - {name: Live Direct, type: direct}")
+			for i := 1; i < count; i++ {
+				name, kind := fmt.Sprintf("Local %03d", i), "direct"
+				if i == count-1 {
+					kind = "reject"
+				}
+				names = append(names, name)
+				fmt.Fprintf(w, "  - {name: %s, type: %s}\n", name, kind)
+			}
+			fmt.Fprintf(w, "proxy-groups:\n  - {name: 节点选择, type: select, proxies: [%s]}\nrules:\n  - MATCH,节点选择\n", strings.Join(names, ", "))
 			return
 		case "/api/config":
 			if liveNetworkCheck {

@@ -25,6 +25,8 @@ assert.equal(info.versionOutput, run(core, ['-v']).toString().trim());
 assert.ok(!info.versionOutput.includes('with_gvisor'));
 assert.equal(createHash('sha256').update(member('YouYu-build.mjs')).digest('hex'), info.recipeSha256);
 assert.deepEqual(JSON.parse(member('YouYu-manifest.json')), manifest);
+for (const name of manifest.controllerSources)
+  assert.equal(createHash('sha256').update(member(name)).digest('hex'), info.controllerSha256[name]);
 assert.equal(
   member('LICENSE').toString().replaceAll('\r\n', '\n').trim(),
   readFileSync(join(root, 'resources/mihomo', manifest.license.file), 'utf8')

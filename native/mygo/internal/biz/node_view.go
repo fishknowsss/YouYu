@@ -19,6 +19,10 @@ func (m *MihomoProcess) resetNodes() {
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
 	m.generation++
+	if m.cancelDownload != nil {
+		m.cancelDownload()
+		m.cancelDownload = nil
+	}
 	m.catalog = nil
 	clear(m.delayCache)
 	clear(m.testStateCache)

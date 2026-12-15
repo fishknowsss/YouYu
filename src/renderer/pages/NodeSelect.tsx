@@ -34,10 +34,12 @@ function NodeSelectView({
   const [nodeSort, setNodeSort] = useNodeSort();
   const [filter, setFilter] = useState('');
   const query = useDeferredValue(filter.trim().toLocaleLowerCase());
-  const nodes = useMemo(
-    () => (query ? snapshot.nodes.filter((node) => node.name.toLocaleLowerCase().includes(query)) : snapshot.nodes),
-    [snapshot.nodes, query]
-  );
+  const nodes = useMemo(() => {
+    const visible = query
+      ? snapshot.nodes.filter((node) => node.name.toLocaleLowerCase().includes(query))
+      : snapshot.nodes;
+    return sortNodes(visible, nodeSort);
+  }, [snapshot.nodes, query, nodeSort]);
   const exitDescription =
     snapshot.status !== 'running'
       ? '未连接'
@@ -89,7 +91,7 @@ function NodeSelectView({
       />
       <section className="panel list-panel">
         <NodeList
-          nodes={sortNodes(nodes, nodeSort)}
+          nodes={nodes}
           selectionBusy={Boolean(snapshot.nodeListUnavailable) || (busy && !testingAll)}
           testingBusy={Boolean(snapshot.nodeListUnavailable) || busy}
           switchingNode={switchingNode}
@@ -116,21 +118,27 @@ function areNodeSelectPropsEqual(previous: NodeSelectProps, next: NodeSelectProp
     previous.onTestAll === next.onTestAll &&
     previous.onCancelTestAll === next.onCancelTestAll &&
     previous.onRefresh === next.onRefresh &&
-    previous.snapshot.status === next.snapshot.status &&
-    previous.snapshot.currentNode === next.snapshot.currentNode &&
-    previous.snapshot.subscriptionUrl === next.snapshot.subscriptionUrl &&
-    previous.snapshot.nodeListUnavailable === next.snapshot.nodeListUnavailable &&
-    (previous.snapshot.nodes === next.snapshot.nodes ||
-      getNodeSelectRenderKey(previous.snapshot) === getNodeSelectRenderKey(next.snapshot))
+    sameNodeView(previous.snapshot, next.snapshot)
   );
 }
 
-export function getNodeSelectRenderKey(snapshot: AppSnapshot): string {
-  return JSON.stringify([
-    snapshot.subscriptionUrl,
-    snapshot.status,
-    snapshot.currentNode,
-    snapshot.nodeListUnavailable,
-    snapshot.nodes.map((node) => [node.name, node.delay ?? null, node.active ?? false, node.testState ?? ''])
-  ]);
+export function sameNodeView(prev: AppSnapshot, next: AppSnapshot): boolean {
+  if (prev === next) return true;
+  if (
+    prev.status !== next.status ||
+    prev.currentNode !== next.currentNode ||
+    prev.subscriptionUrl !== next.subscriptionUrl ||
+    prev.subscriptionRevision !== next.subscriptionRevision ||
+    prev.nodeListUnavailable !== next.nodeListUnavailable ||
+    prev.nodes.length !== next.nodes.length
+  )
+    return false;
+  if (prev.nodes === next.nodes) return true;
+  for (let i = 0; i < prev.nodes.length; i++) {
+    const a = prev.nodes[i],
+      b = next.nodes[i];
+    if (a !== b && (a.name !== b.name || a.delay !== b.delay || a.active !== b.active || a.testState !== b.testState))
+      return false;
+  }
+  return true;
 }

@@ -48,6 +48,9 @@ export function verifiedRuntime() {
     m.sourceArchiveSha256 !== manifest.sourceArchive.sha256 ||
     m.buildProfile !== expected ||
     m.recipeSha256 !== sha256(recipe) ||
+    manifest.controllerSources.some(
+      (name) => m.controllerSha256?.[name] !== sha256(join(root, 'resources/mihomo', name))
+    ) ||
     m.correspondingSourceSize !== statSync(sourceBundle).size ||
     m.correspondingSourceSha256 !== sha256(sourceBundle) ||
     m.binarySize !== statSync(bin).size ||

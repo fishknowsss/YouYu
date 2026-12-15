@@ -34,7 +34,6 @@ const (
 	delayTestTimeoutMs      = 2000
 	delayTestConcurrency    = 6
 	bandwidthTestDefaultSec = 4
-	bandwidthMaxBytes       = 32 * 1024 * 1024
 )
 
 var (
@@ -203,6 +202,7 @@ type MihomoProcess struct {
 
 	cacheMu        sync.Mutex
 	generation     uint64
+	cancelDownload context.CancelFunc
 	catalog        *nodeCatalog
 	delayCache     map[string]int
 	probeSuccess   map[string]int
@@ -497,6 +497,10 @@ func (m *MihomoProcess) waitForController(ctx context.Context, pid uint32, ports
 }
 
 func (m *MihomoProcess) ctrlRequest(ctx context.Context, method, path string, body any, out any) error {
+	return m.controller(ctx, m.httpClient, method, path, body, out)
+}
+
+func (m *MihomoProcess) controller(ctx context.Context, client *http.Client, method, path string, body any, out any) error {
 	m.mu.Lock()
 	port, secret := m.ports.ControllerPort, m.secret
 	m.mu.Unlock()
@@ -519,7 +523,7 @@ func (m *MihomoProcess) ctrlRequest(ctx context.Context, method, path string, bo
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := m.httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -1047,67 +1051,53 @@ func (m *MihomoProcess) pickBest(nodes []ProxyNode) string {
 	return list[0].name
 }
 
-// TestNodeBandwidth runs an opt-in, time-bounded (3-5s) single-thread download
-// probe through the active proxy to distinguish genuinely fast nodes from
-// low-ping but heavily rate-limited nodes.
-func (m *MihomoProcess) TestNodeBandwidth(ctx context.Context, nodeName string, durationSec int) NodeBandwidthResult {
-	if durationSec < 3 || durationSec > 5 {
-		durationSec = bandwidthTestDefaultSec
+// The controller dials the requested outbound directly. Never change routing,
+// close connections or try to restore a user's selection after a probe.
+func (m *MihomoProcess) TestNodeBandwidth(ctx context.Context, name string, seconds int) NodeBandwidthResult {
+	result := NodeBandwidthResult{NodeName: name}
+	if !m.IsRunning() {
+		result.Error = "先启动代理"
+		return result
 	}
-	res := NodeBandwidthResult{NodeName: nodeName}
-	ports := m.Ports()
-	if !m.IsRunning() || ports.MixedPort <= 0 {
-		res.Error = "先启动代理"
-		return res
+	if seconds < 3 || seconds > 5 {
+		seconds = bandwidthTestDefaultSec
 	}
-	if nodeName != "" {
-		prevNode, _ := m.GetCurrentNode(ctx)
-		if prevNode != "" && prevNode != nodeName {
-			defer func() {
-				restoreCtx, restoreCancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer restoreCancel()
-				if cur, err := m.GetCurrentNode(restoreCtx); err == nil && cur == nodeName {
-					_ = m.SelectNode(restoreCtx, prevNode)
-				}
-			}()
-		}
-		if err := m.SelectNode(ctx, nodeName); err != nil {
-			res.Error = err.Error()
-			return res
-		}
+	m.cacheMu.Lock()
+	if m.cancelDownload != nil {
+		m.cacheMu.Unlock()
+		result.Error = "已有节点在测速"
+		return result
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, time.Duration(durationSec)*time.Second)
+	ctx, cancel := context.WithCancel(ctx)
+	m.cancelDownload = cancel
+	generation, provider := m.generation, m.providerCache[name]
+	m.cacheMu.Unlock()
 	defer cancel()
-	client, err := newProxiedHTTPClient(fmt.Sprintf("http://127.0.0.1:%d", ports.MixedPort), time.Duration(durationSec+2)*time.Second)
-	if err != nil {
-		res.Error = err.Error()
-		return res
+
+	path := "/proxies/" + url.PathEscape(name)
+	if provider != "" {
+		path = "/providers/proxies/" + url.PathEscape(provider) + "/" + url.PathEscape(name)
 	}
-	req, _ := http.NewRequestWithContext(probeCtx, http.MethodGet, "https://speed.cloudflare.com/__down?bytes=10000000", nil)
-	req.Header.Set("User-Agent", "Mozilla/5.0 YouYu Bandwidth Check")
-	started := time.Now()
-	resp, err := client.Do(req)
-	if err != nil {
-		res.Error = err.Error()
-		return res
+	// The default 5s controller timeout would cut short a full 5s download.
+	client := &http.Client{Transport: m.httpClient.Transport, CheckRedirect: m.httpClient.CheckRedirect, Timeout: time.Duration(seconds+1) * time.Second}
+	var sample struct{ Bytes, DurationMs int64 }
+	err := m.controller(ctx, client, http.MethodPost, fmt.Sprintf("%s/bandwidth?seconds=%d", path, seconds), nil, &sample)
+	m.cacheMu.Lock()
+	current := generation == m.generation
+	if current {
+		m.cancelDownload = nil
 	}
-	defer resp.Body.Close()
-	buf := make([]byte, 32*1024)
-	var total int64
-	for total < bandwidthMaxBytes {
-		n, rErr := resp.Body.Read(buf)
-		total += int64(n)
-		if rErr != nil {
-			break
-		}
+	m.cacheMu.Unlock()
+	switch {
+	case !current || ctx.Err() != nil:
+		result.Error = "测速已取消"
+	case err != nil || sample.Bytes <= 0 || sample.DurationMs <= 0:
+		result.Error = "无法测得下载速度"
+	default:
+		result.Bytes = sample.Bytes
+		result.DurationMs = sample.DurationMs
+		result.BytesPerSecond = float64(sample.Bytes) * 1000 / float64(sample.DurationMs)
+		result.Mbps = math.Round(result.BytesPerSecond*8/10000) / 100
 	}
-	elapsed := time.Since(started)
-	if elapsed < time.Millisecond {
-		elapsed = time.Millisecond
-	}
-	res.Bytes = total
-	res.DurationMs = elapsed.Milliseconds()
-	res.BytesPerSecond = float64(total) / elapsed.Seconds()
-	res.Mbps = math.Round((res.BytesPerSecond*8/1_000_000)*100) / 100
-	return res
+	return result
 }

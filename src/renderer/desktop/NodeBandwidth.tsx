@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 
 type BandwidthEntry = {
   testing: boolean;
@@ -6,60 +6,79 @@ type BandwidthEntry = {
   error?: string;
 };
 
-const entries = new Map<string, BandwidthEntry>();
-const listeners = new Set<() => void>();
 const emptyEntry: BandwidthEntry = { testing: false };
 
-function emit() {
-  listeners.forEach((fn) => fn());
-}
-
-function subscribe(fn: () => void) {
-  listeners.add(fn);
-  return () => {
-    listeners.delete(fn);
+function createResults(revision = 0, source = '') {
+  const entries = new Map<string, BandwidthEntry>();
+  // A node name identifies a single keyed row in the main window.
+  const listeners = new Map<string, () => void>();
+  return {
+    revision,
+    source,
+    get: (name: string) => entries.get(name) ?? emptyEntry,
+    set(name: string, value: BandwidthEntry) {
+      entries.set(name, value);
+      listeners.get(name)?.();
+    },
+    subscribe(name: string, notify: () => void) {
+      listeners.set(name, notify);
+      return () => {
+        if (listeners.get(name) === notify) listeners.delete(name);
+      };
+    }
   };
 }
 
-function getEntry(nodeName: string): BandwidthEntry {
-  return entries.get(nodeName) ?? emptyEntry;
+const BandwidthContext = createContext(createResults());
+
+export function BandwidthResults({
+  revision,
+  source,
+  children
+}: {
+  revision?: number;
+  source?: string;
+  children: ReactNode;
+}) {
+  // Survive navigation and filtering. Late replies stay with the old subscription.
+  const results = useMemo(() => createResults(revision, source), [revision, source]);
+  return <BandwidthContext.Provider value={results}>{children}</BandwidthContext.Provider>;
 }
 
 function formatMbps(mbps: number): string {
   if (mbps >= 100) return `${Math.round(mbps)}M`;
-  if (mbps >= 10) return `${mbps.toFixed(1)}M`;
   if (mbps >= 0.1) return `${mbps.toFixed(1)}M`;
   return '<0.1M';
 }
 
 export function NodeBandwidth({ nodeName, disabled }: { nodeName: string; disabled: boolean }) {
+  const results = useContext(BandwidthContext);
+  const subscribe = useCallback((notify: () => void) => results.subscribe(nodeName, notify), [results, nodeName]);
   const entry = useSyncExternalStore(
     subscribe,
-    () => getEntry(nodeName),
+    () => results.get(nodeName),
     () => emptyEntry
   );
 
   async function runProbe() {
     const api = window.youyu;
-    if (!api?.testNodeBandwidth || disabled || entry.testing) return;
-    entries.set(nodeName, { testing: true });
-    emit();
+    if (!api?.testNodeBandwidth || disabled || results.get(nodeName).testing) return;
+    results.set(nodeName, { testing: true });
     try {
       const res = await api.testNodeBandwidth(nodeName, 4);
       if (res?.error) {
-        entries.set(nodeName, { testing: false, error: res.error });
+        results.set(nodeName, { testing: false, error: res.error });
       } else if (typeof res?.mbps === 'number' && Number.isFinite(res.mbps) && res.mbps > 0) {
-        entries.set(nodeName, { testing: false, mbps: res.mbps });
+        results.set(nodeName, { testing: false, mbps: res.mbps });
       } else {
-        entries.set(nodeName, { testing: false, error: '无有效速率' });
+        results.set(nodeName, { testing: false, error: '无有效速率' });
       }
     } catch (error) {
-      entries.set(nodeName, {
+      results.set(nodeName, {
         testing: false,
         error: error instanceof Error ? error.message : '测速失败'
       });
     }
-    emit();
   }
 
   let label = '带宽';

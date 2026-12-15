@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
 import { testPetApi } from './helpers/petApi';
 import { PetApp } from '../../src/renderer/PetApp';
+import { BandwidthResults, NodeBandwidth } from '../../src/renderer/desktop/NodeBandwidth';
 import { NodeSelect } from '../../src/renderer/pages/NodeSelect';
 import { PetPreviewPage } from '../../src/renderer/pages/PetPreviewPage';
 import { resetConnectivityCacheForTests, TestPage } from '../../src/renderer/pages/TestPage';
@@ -24,6 +25,41 @@ afterEach(async () => {
 });
 
 describe('testing interactions', () => {
+  it('preserves bandwidth while filtering and discards late replies from a replaced subscription', async () => {
+    const probe = vi.fn().mockResolvedValueOnce({ mbps: 21 });
+    const pending = deferred<{ mbps: number }>();
+    probe.mockReturnValueOnce(pending.promise);
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { testNodeBandwidth: probe } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const show = (revision: number, visible = true) =>
+      act(async () =>
+        root?.render(
+          <BandwidthResults revision={revision}>
+            {visible && <NodeBandwidth nodeName="节点 A" disabled={false} />}
+            <NodeBandwidth nodeName="节点 B" disabled={false} />
+          </BandwidthResults>
+        )
+      );
+    const button = () => container.querySelector<HTMLButtonElement>('button')!;
+    await show(1);
+    await act(async () => button().click());
+    expect(button().textContent).toBe('21.0M');
+    await show(1, false);
+    expect(button().textContent).toBe('带宽');
+    await show(1);
+    expect(button().textContent).toBe('21.0M');
+    await act(async () => button().click());
+    expect(button().disabled).toBe(true);
+    await show(2);
+    expect(button().disabled).toBe(false);
+    await act(async () => pending.resolve({ mbps: 32 }));
+    expect(button().textContent).toBe('带宽');
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(probe).toHaveBeenCalledWith('节点 A', 4);
+  });
+
   it('exposes the connectivity grid with table, header, row-group, and cell semantics', async () => {
     const snapshot = await createRunningSnapshot();
     const container = document.createElement('div');

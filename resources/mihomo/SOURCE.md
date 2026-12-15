@@ -2,7 +2,7 @@
 
 Windows x64 和 macOS Apple Silicon 使用同一份 [MetaCubeX/mihomo v1.19.28 源码](https://github.com/MetaCubeX/mihomo/tree/cbd11db1e13a75d8e680e0fe7742c95be4cba2be)，作为独立程序运行。上游提交、压缩包长度与 SHA256 在 [manifest.json](manifest.json) 固定。许可证见 [GPL 3.0](LICENSE-GPL-3.0.txt)。
 
-YouYu 从该提交构建客户端专用版本。两端都关闭 gVisor 构建标签，使用系统网络栈。构建脚本修改出站与监听解析器，裁去未启用的协议和服务端监听实现。具体差异以 [构建脚本](../../native/mygo/product/build-mihomo-lean.mjs) 中的列表为准。应用目录下只有一份内核。开启 TUN 时，受限的中继进程使用同一个文件。
+YouYu 从该提交构建客户端专用版本。两端都关闭 gVisor 构建标签，使用系统网络栈。构建脚本修改出站与监听解析器，裁去未启用的协议和服务端监听实现。具体差异以 [构建脚本](../../native/mygo/product/build-mihomo-lean.mjs) 中的列表为准。同一份源码在原有认证控制器中增加按节点下载测速，实现在 [hub/route](hub/route/youyu_bandwidth.go)。单次只访问固定的 HTTPS 测速地址，按选择的出站连接，不调整分组，不另开端口。改动和本地 TLS 测试同属 GPL 3.0，随内核对应源码一起分发。应用目录下只有一份内核。开启 TUN 时，受限的中继进程使用同一个文件。
 
 ## 核验与复现
 
