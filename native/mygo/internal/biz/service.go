@@ -255,6 +255,17 @@ func (s *Service) ActiveNotice() *UserNotice {
 	return nil
 }
 
+func (s *Service) flushTraffic() error {
+	err := s.traffic.Flush()
+	if c := s.cloud.Load(); c != nil {
+		err = errors.Join(err, c.account.Flush())
+	}
+	if err != nil {
+		return errors.New("流量记录暂未保存")
+	}
+	return nil
+}
+
 func (s *Service) Close() error {
 	s.closeMu.Lock()
 	defer s.closeMu.Unlock()
@@ -266,10 +277,7 @@ func (s *Service) Close() error {
 	defer s.opMu.Unlock()
 	err := s.stopLocked(context.Background())
 	if err == nil {
-		err = s.traffic.Flush()
-		if c := s.cloud.Load(); c != nil {
-			err = errors.Join(err, c.account.Flush())
-		}
+		err = s.flushTraffic()
 	}
 	if err != nil {
 		s.closing.Store(false)
@@ -384,7 +392,7 @@ func (s *Service) startLocked(ctx context.Context) error {
 	defer cancel()
 	remoteSnap := c.active()
 	if remoteSnap.Binding != "" && !remoteSnap.Ready {
-		if _, _, err := c.remote.Sync(ctx, s.proxyURL()); err != nil {
+		if err := s.syncCloudLocked(ctx, c, false); err != nil {
 			return err
 		}
 		remoteSnap = c.active()
@@ -456,6 +464,9 @@ func (s *Service) stopLocked(ctx context.Context) error {
 		_ = s.tracker.Flush(ctx)
 	}
 	s.tracker.Stop()
+	if err := s.flushTraffic(); err != nil {
+		s.recordError(err)
+	}
 	err := s.mihomo.Stop()
 	s.stateMu.Lock()
 	s.recoveryNeeded = err != nil
@@ -629,8 +640,10 @@ func (s *Service) prepareSleep(ctx context.Context) {
 	s.sleepStartedAt = time.Now()
 	s.stateMu.Unlock()
 	if s.isRunning() {
-		_ = s.tracker.Flush(ctx)
-		_ = s.traffic.Flush()
+		if err := errors.Join(s.tracker.Flush(ctx), s.flushTraffic()); err != nil {
+			s.recordError(errors.New("休眠前无法保存流量记录"))
+			return
+		}
 		s.logs.Append("系统即将进入睡眠，已保存流量基线")
 	}
 }

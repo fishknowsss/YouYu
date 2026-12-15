@@ -23,6 +23,7 @@ const (
 	startupSubscription subscriptionSource = iota
 	refreshSubscription
 	currentSubscription
+	preferSavedSubscription
 )
 
 // Never pass an unvalidated response to a running core, or use a stale copy
@@ -193,12 +194,14 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 		}
 		return candidate, nil
 	}
-	if source == currentSubscription {
+	if source == currentSubscription || source == preferSavedSubscription {
 		saved, readErr := regularFile(cache, maxSubscriptionBody)
-		if readErr != nil {
+		if readErr == nil {
+			return build(saved, true)
+		}
+		if source == currentSubscription {
 			return nil, errors.New("无法读取当前订阅，请先刷新")
 		}
-		return build(saved, true)
 	}
 	data, err := downloadSubscription(ctx, address)
 	if err == nil {

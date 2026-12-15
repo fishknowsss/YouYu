@@ -150,12 +150,14 @@ type trafficFile struct {
 }
 
 type TrafficStore struct {
-	localOnly bool
-	mu        sync.Mutex
-	filePath  string
-	platform  PlatformAdapter
-	cached    *trafficFile
-	encKey    []byte
+	localOnly      bool
+	mu             sync.Mutex
+	filePath       string
+	platform       PlatformAdapter
+	cached         *trafficFile
+	dirty          bool
+	lastCheckpoint time.Time
+	encKey         []byte
 }
 
 func NewTrafficStore(baseDir string, platform PlatformAdapter) *TrafficStore {
@@ -285,19 +287,23 @@ func normalizeLedger(f *trafficFile) *trafficFile {
 
 func (s *TrafficStore) writeLocked(f *trafficFile) error {
 	if err := writeJSONAtomic(s.filePath, f); err != nil {
+		if f == s.cached {
+			s.dirty = true
+		}
 		return err
 	}
 	s.cached = f
+	s.dirty = false
 	return nil
 }
 
 func (s *TrafficStore) Flush() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cached == nil {
+	if !s.dirty || s.cached == nil {
 		return nil
 	}
-	return writeJSONAtomic(s.filePath, s.cached)
+	return s.writeLocked(s.cached)
 }
 
 func (s *TrafficStore) GetDeviceSeed() string {
@@ -327,8 +333,18 @@ func (s *TrafficStore) AddTraffic(uploadDelta, downloadDelta int64, nodeName str
 		return nil
 	}
 	applyTraffic(f, !s.localOnly, uploadDelta, downloadDelta, nodeName, durationMs, now)
-	// Keep an unflushed sample in memory so a failed checkpoint can be retried.
-	return s.writeLocked(f)
+	// Byte counters are durable on every sample. Coalesce idle duration
+	// only, and drain it at sleep, stop, account handoff and exit.
+	s.dirty = true
+	if elapsed := now.Sub(s.lastCheckpoint); uploadDelta == 0 && downloadDelta == 0 && elapsed >= 0 && elapsed < time.Minute {
+		return nil
+	}
+	if err := s.writeLocked(f); err != nil {
+		s.lastCheckpoint = time.Time{}
+		return err
+	}
+	s.lastCheckpoint = now
+	return nil
 }
 
 func applyTraffic(f *trafficFile, pending bool, uploadDelta, downloadDelta int64, nodeName string, durationMs int64, now time.Time) {
@@ -344,15 +360,15 @@ func applyTraffic(f *trafficFile, pending bool, uploadDelta, downloadDelta int64
 	day.Download += downloadDelta
 	f.Daily[dayKey] = day
 	pruneDaily(f.Daily, 400)
+	f.LastUpdatedAt = now.UTC().Format(time.RFC3339Nano)
 	if nodeName != "" {
 		nu := f.NodeUsage[nodeName]
 		nu.Upload += uploadDelta
 		nu.Download += downloadDelta
 		nu.DurationMs += durationMs
-		nu.LastUsedAt = now.UTC().Format(time.RFC3339Nano)
+		nu.LastUsedAt = f.LastUpdatedAt
 		f.NodeUsage[nodeName] = nu
 	}
-	f.LastUpdatedAt = now.UTC().Format(time.RFC3339Nano)
 	if f.PendingUpload > 0 || f.PendingDownload > 0 {
 		f.ReportStatus = "pending"
 	}
@@ -471,6 +487,13 @@ func (s *TrafficStore) SyncProfileName(userID, deviceID, name string) bool {
 	}
 	f.Identity.Name = name
 	return s.writeLocked(f) == nil
+}
+
+func (s *TrafficStore) hasPendingUsage() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := s.readLocked()
+	return f.PendingReport != nil || f.PendingUpload > 0 || f.PendingDownload > 0
 }
 
 func (s *TrafficStore) GetOrCreatePendingReport(now time.Time) (*pendingTrafficReport, *TrafficIdentity, string, error) {
@@ -893,6 +916,7 @@ type TrafficTracker struct {
 	lastUpload   int64
 	lastDownload int64
 	lastSampleAt time.Time
+	skipAccount  bool
 	recovery     codexRecovery
 	recheck      *time.Timer
 }
@@ -942,11 +966,23 @@ func (t *TrafficTracker) Stop() {
 	}
 	t.lastUpload, t.lastDownload = 0, 0
 	t.lastSampleAt = time.Time{}
+	t.skipAccount = false
 	t.recovery.tracked = nil
 	if t.recheck != nil {
 		t.recheck.Stop()
 		t.recheck = nil
 	}
+}
+
+// Account changes take a final sample under the same lock as periodic
+// accounting. No partial interval is charged to the next identity.
+func (t *TrafficTracker) cutover(ctx context.Context, commit func() error) error {
+	t.flushMu.Lock()
+	defer t.flushMu.Unlock()
+	if err := t.sample(ctx); err != nil {
+		return err
+	}
+	return commit()
 }
 
 func (t *TrafficTracker) Flush(ctx context.Context) error {
@@ -988,6 +1024,7 @@ func (t *TrafficTracker) sample(ctx context.Context) error {
 	if upDelta > 0 || downDelta > 0 || (node != "" && durMs > 0) {
 		t.record(upDelta, downDelta, node, durMs, now)
 	}
+	t.skipAccount = false
 	if t.onSample != nil {
 		t.onSample(stats, node)
 	}

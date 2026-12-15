@@ -1,0 +1,182 @@
+package biz
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// The OS child process manager and Mihomo are real. Never claim the user's
+// proxy or subscribe to physical interface changes in an integration test.
+type privateNetwork struct {
+	PlatformAdapter
+	claims atomic.Int32
+}
+
+func (p *privateNetwork) EnableSystemProxy(context.Context, string, int) error {
+	p.claims.Add(1)
+	return nil
+}
+func (*privateNetwork) RestoreSystemProxy(context.Context, string) error { return nil }
+func (*privateNetwork) WatchNetwork(ctx context.Context, _ func(string)) error {
+	<-ctx.Done()
+	return nil
+}
+
+func realCore(t *testing.T, endpoint string) (*Service, *privateNetwork) {
+	t.Helper()
+	resources := os.Getenv("YOUYU_MIHOMO_DIR")
+	if resources == "" {
+		t.Skip("requires the packaged offline core")
+	}
+	if !filepath.IsAbs(resources) {
+		t.Fatal("expected absolute resource path")
+	}
+	binary := "mihomo"
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	data, err := os.ReadFile(filepath.Join(resources, binary))
+	if err != nil {
+		t.Fatal(err)
+	}
+	platform := &privateNetwork{PlatformAdapter: NewDefaultPlatformAdapter(resources)}
+	s, err := NewService(Options{Platform: platform, DataDir: t.TempDir(), ResourcesDir: resources, MihomoSHA256: fmt.Sprintf("%x", sha256.Sum256(data)), AppVersion: "2.0.0", Endpoint: endpoint})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return s, platform
+}
+
+func TestLiveCloudTransitions(t *testing.T) {
+	var local, managed, invalid, config atomic.Int32
+	var rev atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/local", "/managed":
+			name := "本机"
+			if r.URL.Path == "/local" {
+				if local.Add(1) > 1 {
+					w.WriteHeader(503)
+					return
+				}
+			} else {
+				managed.Add(1)
+				name = "托管"
+			}
+			fmt.Fprintf(w, "proxies: [{name: %[1]s, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [%[1]s]}]\nrules: [\"MATCH,节点选择\"]\n", name)
+		case "/bad":
+			invalid.Add(1)
+			fmt.Fprint(w, "proxies: [{name: 失败, type: unsupported}]\n")
+		case "/api/activate":
+			fmt.Fprint(w, `{"userId":"u","deviceId":"d","name":"验收","traffic":{"date":"2026-12-16"}}`)
+		case "/api/config":
+			config.Add(1)
+			path := "/managed"
+			if rev.Load() == 2 {
+				path = "/bad"
+			}
+			cfg := RemoteControlConfig{Version: 1, Enabled: true, CanEditManagedConfig: true, RuleProfile: "subscription", UpdatedAt: fmt.Sprintf("v%d", rev.Load()), SubscriptionURL: "http://" + r.Host + path}
+			if rev.Load() == 3 {
+				cfg.DirectRules = []string{"DOMAIN,example.test"}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"config": cfg})
+		case "/api/traffic/report":
+			fmt.Fprint(w, `{"ok":true,"traffic":{"date":"2026-12-16"}}`)
+		default:
+			t.Error("unexpected path", r.URL.Path)
+			w.WriteHeader(400)
+		}
+	}))
+	t.Cleanup(server.Close)
+	s, network := realCore(t, server.URL)
+	store := defaultSettings()
+	store.LocalSubscriptionURL = server.URL + "/local"
+	store.RuleProfile = "subscription"
+	store.Strategy = "manual"
+	if err := s.settings.save(store); err != nil {
+		t.Fatal(err)
+	}
+	callSnapshot(t, s, "start", "[]")
+	before := s.mihomo.tunnelTarget()
+	if before.ProcessID == 0 {
+		t.Fatal("no running core")
+	}
+	check := func(name string) {
+		t.Helper()
+		snap := callSnapshot(t, s, "getSnapshot", "[]")
+		if s.mihomo.tunnelTarget() != before || network.claims.Load() != 1 || snap.Status != "running" || len(snap.Nodes) != 1 || snap.Nodes[0].Name != name {
+			t.Fatalf("unexpected core, port or node after transition to %s (%d claims, %d nodes)", name, network.claims.Load(), len(snap.Nodes))
+		}
+	}
+	check("本机")
+	callSnapshot(t, s, "setCloudEnabled", "[true]")
+	callSnapshot(t, s, "registerTrafficIdentity", `[{"name":"验收","passphrase":"only-test"}]`)
+	check("托管")
+	if managed.Load() != 1 {
+		t.Fatal("expected one managed download")
+	}
+	sync := func() error {
+		s.opMu.Lock()
+		defer s.opMu.Unlock()
+		return s.syncCloudLocked(t.Context(), s.cloud.Load(), false)
+	}
+	path := filepath.Join(s.opts.DataDir, "cloud", remoteConfigFileName)
+	rev.Store(1)
+	if err := sync(); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := sync(); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("unchanged cloud config %s", time.Since(start).Round(time.Microsecond))
+	current, err := os.Stat(path)
+	if err != nil || !os.SameFile(fi, current) || managed.Load() != 1 {
+		t.Fatal("unchanged response wrote the cache or redownloaded subscription")
+	}
+	rev.Store(2)
+	if err = sync(); err == nil || invalid.Load() != 1 {
+		t.Fatal("bad candidate was accepted")
+	}
+	current, err = os.Stat(path)
+	if err != nil || !os.SameFile(fi, current) || s.cloud.Load().active().Config.SubscriptionURL != server.URL+"/managed" {
+		t.Fatal("failed change replaced current profile")
+	}
+	check("托管")
+	rev.Store(3)
+	callSnapshot(t, s, "saveCloudConfig", `[{"ruleProfile":"subscription"}]`)
+	check("托管")
+	raw, readErr := os.ReadFile(filepath.Join(s.mihomo.workDir(), "config.yaml"))
+	if readErr != nil || !bytes.Contains(raw, []byte("DOMAIN,example.test,DIRECT")) {
+		t.Fatal("running rule edit not persisted")
+	}
+	if managed.Load() != 1 {
+		t.Fatal("rule edit refetched the subscription")
+	}
+	callSnapshot(t, s, "setCloudEnabled", "[false]")
+	check("本机")
+	if local.Load() != 1 || config.Load() != 5 || managed.Load() != 1 {
+		t.Fatalf("unexpected fetch counts local=%d remote=%d config=%d", local.Load(), managed.Load(), config.Load())
+	}
+	t.Log("registration, metadata, rejected candidate, rule edit and offline return preserved the same process and listeners")
+}

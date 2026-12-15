@@ -1,0 +1,117 @@
+package biz
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func BenchmarkLocalSnapshot(b *testing.B) {
+	svc, err := NewService(Options{DataDir: b.TempDir(), Platform: &privateNetwork{PlatformAdapter: NewDefaultPlatformAdapter("")}})
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer svc.Close()
+	ctx := b.Context()
+	if _, err = svc.ReadSnapshot(ctx); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err = svc.ReadSnapshot(ctx); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkIdleLedger(b *testing.B) {
+	store := NewTrafficStore(b.TempDir(), nil)
+	store.localOnly = true
+	now := time.Now()
+	if err := store.AddTraffic(1, 0, "test", 10000, now); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		now = now.Add(10 * time.Second)
+		if err := store.AddTraffic(0, 0, "test", 10000, now); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestIdleLedgerCoalescesOnlyDuration(t *testing.T) {
+	dir := t.TempDir()
+	store := &TrafficStore{localOnly: true, filePath: filepath.Join(dir, "local-usage.json")}
+	at := time.Now()
+	add := func(bytes int64) {
+		at = at.Add(10 * time.Second)
+		if err := store.AddTraffic(bytes, 0, "node", 10000, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	disk := func(up, ms int64) os.FileInfo {
+		t.Helper()
+		s := &TrafficStore{localOnly: true, filePath: store.filePath}
+		if err := s.loadLocal(); err != nil {
+			t.Fatal(err)
+		}
+		if f := s.cached; f.TotalUpload != up || f.NodeUsage["node"].DurationMs != ms {
+			t.Fatal("disk ledger", f.TotalUpload, f.NodeUsage)
+		}
+		info, err := os.Stat(store.filePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	add(5)
+	first := disk(5, 10000)
+	for range 5 {
+		add(0)
+	}
+	if !os.SameFile(first, disk(5, 10000)) {
+		t.Fatal("idle ledger was rewritten")
+	}
+	add(0)
+	disk(5, 70000)
+	add(0)
+	add(2)
+	disk(7, 90000)
+	add(0)
+	if err := store.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	last := disk(7, 100000)
+	if err := store.Flush(); err != nil || !os.SameFile(last, disk(7, 100000)) {
+		t.Fatal("clean checkpoint rewritten")
+	}
+}
+
+func TestSettingsCacheDetachedAndCommitOnly(t *testing.T) {
+	dir := t.TempDir()
+	store := NewSettingsStore(dir)
+	position := &PetWindowPosition{X: 20, Y: 31}
+	st, err := store.Update(AppSettingsInput{PetWindow: position, HasPetWindow: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.PetWindow.X = 0
+	st, err = store.Read()
+	if err != nil || st.PetWindow.X != 20 {
+		t.Fatal("shared settings pointer")
+	}
+	st.PetWindow.X = 15
+	st.Mode = "global"
+	original := store.filePath
+	store.filePath = dir
+	if err = store.save(st); err == nil {
+		t.Fatal("expected write failure")
+	}
+	store.filePath = original
+	st, err = store.Read()
+	if err != nil || st.Mode != "rule" || st.PetWindow.X != 20 {
+		t.Fatal("lost committed preferences")
+	}
+}

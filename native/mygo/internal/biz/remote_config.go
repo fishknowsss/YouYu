@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -33,7 +34,6 @@ type remoteConfigCache struct {
 
 type ActiveRemoteConfigSnapshot struct {
 	Binding              string
-	Revision             string
 	Ready                bool
 	CanEditManagedConfig bool
 	Config               *RemoteControlConfig
@@ -47,6 +47,7 @@ type RemoteConfigClient struct {
 	store      *TrafficStore
 	loaded     bool
 	cached     *remoteConfigCache
+	updates    uint64 // mutations are serialized by Service.opMu
 }
 
 func NewRemoteConfigClient(baseDir, endpoint, appVersion string, store *TrafficStore) *RemoteConfigClient {
@@ -59,7 +60,10 @@ func NewRemoteConfigClient(baseDir, endpoint, appVersion string, store *TrafficS
 }
 
 func (c *RemoteConfigClient) currentIdentity() *remoteConfigIdentity {
-	id, _ := c.store.Snapshot(time.Now())
+	// Checking account ownership must not aggregate all per-node statistics.
+	c.store.mu.Lock()
+	defer c.store.mu.Unlock()
+	id := c.store.readLocked().Identity
 	if id == nil || id.VerificationStatus == "pending" {
 		return nil
 	}
@@ -84,31 +88,26 @@ func (c *RemoteConfigClient) readCachedLocked() *remoteConfigCache {
 }
 
 func (c *RemoteConfigClient) ActiveSnapshot() ActiveRemoteConfigSnapshot {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	id := c.currentIdentity()
-	cache := c.readCachedLocked()
 	if id == nil {
 		return ActiveRemoteConfigSnapshot{}
 	}
-	binding := id.UserID + ":" + id.DeviceID
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cache := c.readCachedLocked()
 	if cache == nil || cache.Identity != *id {
-		return ActiveRemoteConfigSnapshot{Binding: binding, Revision: "null"}
+		return ActiveRemoteConfigSnapshot{Binding: id.UserID + ":" + id.DeviceID}
 	}
-	cfg := cache.Config
-	raw, _ := json.Marshal(cfg)
-	var activeCfg *RemoteControlConfig
-	if cfg.Enabled {
-		cp := cfg
-		activeCfg = &cp
+	return cache.snapshot()
+}
+
+func (r *remoteConfigCache) snapshot() ActiveRemoteConfigSnapshot {
+	snap := ActiveRemoteConfigSnapshot{Binding: r.Identity.UserID + ":" + r.Identity.DeviceID, Ready: true, CanEditManagedConfig: r.Config.CanEditManagedConfig}
+	if r.Config.Enabled {
+		cfg := r.Config
+		snap.Config = &cfg
 	}
-	return ActiveRemoteConfigSnapshot{
-		Binding:              binding,
-		Revision:             string(raw),
-		Ready:                true,
-		CanEditManagedConfig: cfg.CanEditManagedConfig,
-		Config:               activeCfg,
-	}
+	return snap
 }
 
 func (c *RemoteConfigClient) ActiveNotice(now time.Time) *UserNotice {
@@ -130,22 +129,21 @@ func (c *RemoteConfigClient) ActiveNotice(now time.Time) *UserNotice {
 	return n
 }
 
-func (c *RemoteConfigClient) Sync(ctx context.Context, proxyURL string) (changed bool, cfg *RemoteControlConfig, err error) {
+func (c *RemoteConfigClient) Sync(ctx context.Context, proxyURL string) (*remoteConfigCache, error) {
 	id := c.currentIdentity()
 	if id == nil {
-		return false, nil, nil
+		return nil, nil
 	}
 	if c.endpoint == "" {
-		snap := c.ActiveSnapshot()
-		return false, snap.Config, nil
+		return nil, errors.New("云服务地址不可用")
 	}
 	seed := c.store.GetDeviceSeed()
 	if seed == "" {
-		return false, nil, errors.New("remote config device secret missing")
+		return nil, errors.New("remote config device secret missing")
 	}
 	u, err := url.Parse(c.endpoint + "/api/config")
 	if err != nil {
-		return false, nil, err
+		return nil, err
 	}
 	q := u.Query()
 	q.Set("userId", id.UserID)
@@ -156,32 +154,32 @@ func (c *RemoteConfigClient) Sync(ctx context.Context, proxyURL string) (changed
 	headers := CreateDeviceAuthHeaders(http.MethodGet, u.String(), "", seed, "", time.Now())
 	status, data, err := requestJSONWithFallback(ctx, http.MethodGet, u.String(), "", headers, proxyURL, 1<<20)
 	if err != nil {
-		return false, nil, err
+		return nil, err
 	}
 	if status < 200 || status >= 300 {
-		return false, nil, fmt.Errorf("remote config failed: %d", status)
+		return nil, fmt.Errorf("remote config failed: %d", status)
 	}
-	return c.commitResponse(data, *id)
+	return c.parseResponse(data, *id)
 }
 
-func (c *RemoteConfigClient) UpdateUserConfig(ctx context.Context, subURL *string, ruleProfile *string, proxyURL string) (bool, *RemoteControlConfig, error) {
+func (c *RemoteConfigClient) UpdateUserConfig(ctx context.Context, subURL *string, ruleProfile *string, proxyURL string) (*remoteConfigCache, error) {
 	id := c.currentIdentity()
 	if id == nil {
-		return false, nil, errors.New("remote config identity missing")
+		return nil, errors.New("remote config identity missing")
 	}
 	snap := c.ActiveSnapshot()
 	if !snap.Ready {
-		return false, nil, errors.New("remote config sync required")
+		return nil, errors.New("remote config sync required")
 	}
 	if !snap.CanEditManagedConfig {
-		return false, nil, errors.New("managed config editing forbidden")
+		return nil, errors.New("managed config editing forbidden")
 	}
 	if c.endpoint == "" {
-		return false, nil, errors.New("remote config endpoint not configured")
+		return nil, errors.New("remote config endpoint not configured")
 	}
 	seed := c.store.GetDeviceSeed()
 	if seed == "" {
-		return false, nil, errors.New("remote config device secret missing")
+		return nil, errors.New("remote config device secret missing")
 	}
 
 	reqID := newUUID()
@@ -208,7 +206,7 @@ func (c *RemoteConfigClient) UpdateUserConfig(ctx context.Context, subURL *strin
 
 	status, data, err := requestJSONWithFallback(ctx, http.MethodPost, urlStr, string(rawBody), headers, proxyURL, 1<<20)
 	if err != nil {
-		return false, nil, err
+		return nil, err
 	}
 	if status == 400 && strings.Contains(strings.ToLower(string(data)), "requestid") {
 		delete(bodyMap, "requestId")
@@ -217,13 +215,13 @@ func (c *RemoteConfigClient) UpdateUserConfig(ctx context.Context, subURL *strin
 		headers["content-type"] = "application/json"
 		status, data, err = requestJSONWithFallback(ctx, http.MethodPost, urlStr, string(rawBody), headers, proxyURL, 1<<20)
 		if err != nil {
-			return false, nil, err
+			return nil, err
 		}
 	}
 	if status < 200 || status >= 300 {
-		return false, nil, fmt.Errorf("remote config update failed: %d", status)
+		return nil, fmt.Errorf("remote config update failed: %d", status)
 	}
-	return c.commitResponse(data, *id)
+	return c.parseResponse(data, *id)
 }
 
 func (c *RemoteConfigClient) AcknowledgeNotice(ctx context.Context, revision int64, proxyURL string) (bool, error) {
@@ -260,13 +258,18 @@ func (c *RemoteConfigClient) AcknowledgeNotice(ctx context.Context, revision int
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if cur := c.readCachedLocked(); cur != nil && cur.Identity == *id && cur.Notice != nil && cur.Notice.Revision == revision {
-		cur.Notice = nil
-		_ = writeJSONAtomic(c.filePath, cur)
+		next := *cur
+		next.Notice = nil
+		if err := writeJSONAtomic(c.filePath, &next); err != nil {
+			return false, errors.New("无法保存通知状态")
+		}
+		c.cached = &next
+		c.updates++
 	}
 	return true, nil
 }
 
-func (c *RemoteConfigClient) commitResponse(raw []byte, id remoteConfigIdentity) (bool, *RemoteControlConfig, error) {
+func (c *RemoteConfigClient) parseResponse(raw []byte, id remoteConfigIdentity) (*remoteConfigCache, error) {
 	var envelope struct {
 		Config  *RemoteControlConfig `json:"config"`
 		Notice  *UserNotice          `json:"notice"`
@@ -276,19 +279,19 @@ func (c *RemoteConfigClient) commitResponse(raw []byte, id remoteConfigIdentity)
 		} `json:"profile"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return false, nil, errors.New("remote config response invalid")
+		return nil, errors.New("remote config response invalid")
 	}
 	var nextCfg RemoteControlConfig
 	if envelope.Config != nil {
 		nextCfg = *envelope.Config
 	} else if err := json.Unmarshal(raw, &nextCfg); err != nil {
-		return false, nil, errors.New("remote config response invalid")
+		return nil, errors.New("remote config response invalid")
 	}
 	if nextCfg.Version < 1 {
-		return false, nil, errors.New("云端配置格式无效")
+		return nil, errors.New("云端配置格式无效")
 	}
 	if err := validateSubscription(&nextCfg.SubscriptionURL); err != nil {
-		return false, nil, err
+		return nil, err
 	}
 	if nextCfg.DirectRules == nil {
 		nextCfg.DirectRules = []string{}
@@ -300,36 +303,32 @@ func (c *RemoteConfigClient) commitResponse(raw []byte, id remoteConfigIdentity)
 		nextCfg.RuleProfile = "ruleset"
 	}
 	if envelope.Profile != nil && envelope.Profile.UserID == id.UserID {
-		c.store.SyncProfileName(id.UserID, id.DeviceID, envelope.Profile.Name)
+		if c.store.SyncProfileName(id.UserID, id.DeviceID, envelope.Profile.Name) {
+			c.updates++
+		}
 	}
-	notice := normalizeUserNotice(envelope.Notice)
+	return &remoteConfigCache{SchemaVersion: 1, Identity: id, Config: nextCfg, Notice: normalizeUserNotice(envelope.Notice)}, nil
+}
 
+// The service holds opMu. Publish the cache only after a changed routing
+// configuration has also been accepted by the running core.
+func (c *RemoteConfigClient) commit(next *remoteConfigCache) error {
+	id := c.currentIdentity()
+	if id == nil || next.Identity != *id {
+		return errors.New("云服务身份已变更")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	prev := c.readCachedLocked()
-	var prevJSON []byte
-	if prev != nil && prev.Identity == id {
-		prevJSON, _ = json.Marshal(prev.Config)
+	if reflect.DeepEqual(c.readCachedLocked(), next) {
+		return nil
 	}
-	nextJSON, _ := json.Marshal(nextCfg)
-	changed := string(prevJSON) != string(nextJSON)
-
-	cache := &remoteConfigCache{
-		SchemaVersion: 1,
-		Identity:      id,
-		Config:        nextCfg,
-		Notice:        notice,
+	if err := writeJSONAtomic(c.filePath, next); err != nil {
+		return errors.New("无法保存云端配置")
 	}
-	if err := writeJSONAtomic(c.filePath, cache); err != nil {
-		return false, nil, err
-	}
-	c.cached = cache
+	c.cached = next
+	c.updates++
 	c.loaded = true
-	if !nextCfg.Enabled {
-		return changed, nil, nil
-	}
-	cp := nextCfg
-	return changed, &cp, nil
+	return nil
 }
 
 // Strict plain-text notice validation: max 500 runes, info/warning tone only,
