@@ -19,6 +19,7 @@
   },
   "controllerSources": [
     "hub/route/youyu_connections.go",
+    "hub/route/youyu_catalog.go",
     "hub/route/youyu_bandwidth.go",
     "hub/route/youyu_bandwidth_test.go"
   ],

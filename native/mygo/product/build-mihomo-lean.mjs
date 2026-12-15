@@ -179,6 +179,31 @@ try {
     '\ttunnel.OnInnerLoading()',
     '\ttunnel.OnInnerLoading()\n\tif os.Getenv("YOUYU_MANAGED_STDIN") == "1" {\n\t\tfmt.Println("YouYu listeners ready")\n\t}'
   ]);
+  patchSource(
+    'hub/route/proxies.go',
+    [
+      'func getProxies(w http.ResponseWriter, r *http.Request) {',
+      'func getProxies(w http.ResponseWriter, r *http.Request) {\n\tif r.URL.Query().Get("view") == "youyu" {\n\t\tgetDesktopCatalog(w, r)\n\t\treturn\n\t}'
+    ],
+    [
+      'context.WithTimeout(context.Background(), time.Millisecond*time.Duration(timeout))',
+      'context.WithTimeout(r.Context(), time.Millisecond*time.Duration(timeout))'
+    ]
+  );
+  patchSource('hub/route/provider.go', [
+    'func getProviders(w http.ResponseWriter, r *http.Request) {',
+    'func getProviders(w http.ResponseWriter, r *http.Request) {\n\tif r.URL.Query().Get("view") == "youyu-http" {\n\t\tgetDesktopHTTPProviders(w, r)\n\t\treturn\n\t}'
+  ]);
+  // A canceled check must neither leave a TLS handshake running nor mark
+  // the outbound as dead. Actual deadline expiry remains a failed probe.
+  patchSource(
+    'adapter/adapter.go',
+    ['\t\talive := err == nil', '\t\tif ctx.Err() == context.Canceled {\n\t\t\treturn\n\t\t}\n\t\talive := err == nil'],
+    [
+      '\treq, err := http.NewRequest(http.MethodHead, url, nil)',
+      '\tstop := context.AfterFunc(ctx, func() { _ = instance.Close() })\n\tdefer stop()\n\treq, err := http.NewRequest(http.MethodHead, url, nil)'
+    ]
+  );
   const bandwidthRoute = 'r.Post("/bandwidth", measureBandwidth)';
   for (const [file, anchor, extra] of [
     ['proxies.go', 'r.Get("/delay", getProxyDelay)', '\t' + bandwidthRoute],
@@ -206,6 +231,8 @@ try {
     'Inbound: ' + prunedInbounds.map(([key]) => key).join(', '),
     'YouYu managed stdin: main.go returns 78 on parse errors and ignores SIGHUP to prevent replay of old data.',
     'hub/executor/executor.go emits a listener readiness hint. Configuration changes use the authenticated API.',
+    'YouYu adds compact group, node and HTTP provider views in hub/route/youyu_catalog.go.',
+    'URL tests follow request cancellation in hub/route/proxies.go and adapter/adapter.go.',
     'YouYu adds POST /bandwidth beside the proxy delay routes in hub/route/proxies.go and provider.go.',
     'YouYu adds summary and single-route reads in hub/route/connections.go and youyu_connections.go.',
     'Source and local TLS tests are in hub/route/youyu_bandwidth*.go.',
