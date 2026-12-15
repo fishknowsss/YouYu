@@ -107,15 +107,9 @@ type StrategyGroup struct {
 }
 
 type RuntimeConnectionMetadata struct {
-	Network         string `json:"network,omitempty"`
-	Type            string `json:"type,omitempty"`
-	Host            string `json:"host,omitempty"`
-	DestinationIP   string `json:"destinationIP,omitempty"`
-	Process         string `json:"process,omitempty"`
-	ProcessPath     string `json:"processPath,omitempty"`
-	SourceIP        string `json:"sourceIP,omitempty"`
-	SourcePort      string `json:"sourcePort,omitempty"`
-	DestinationPort string `json:"destinationPort,omitempty"`
+	Network string `json:"network"`
+	Host    string `json:"host"`
+	Process string `json:"process"`
 }
 
 type RuntimeConnectionStats struct {
@@ -123,17 +117,13 @@ type RuntimeConnectionStats struct {
 	Start    string                     `json:"start,omitempty"`
 	Upload   *int64                     `json:"upload,omitempty"`
 	Download *int64                     `json:"download,omitempty"`
-	Chains   []string                   `json:"chains,omitempty"`
-	Rule     string                     `json:"rule,omitempty"`
-	Payload  string                     `json:"rulePayload,omitempty"`
 	Metadata *RuntimeConnectionMetadata `json:"metadata,omitempty"`
 }
 
 type RuntimeStats struct {
-	ActiveConnections int                      `json:"activeConnections"`
-	UploadTotal       int64                    `json:"uploadTotal"`
-	DownloadTotal     int64                    `json:"downloadTotal"`
-	Connections       []RuntimeConnectionStats `json:"connections,omitempty"`
+	ActiveConnections int   `json:"activeConnections"`
+	UploadTotal       int64 `json:"uploadTotal"`
+	DownloadTotal     int64 `json:"downloadTotal"`
 }
 
 type TrafficIdentity struct {

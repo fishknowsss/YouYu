@@ -219,7 +219,6 @@ func (s *Service) Samples() <-chan RuntimeStats    { return s.samples }
 // The tracker already reads counters and the active selector. Reuse that
 // sample, dropping connection metadata before it can reach a window.
 func (s *Service) publishSample(stats RuntimeStats, node string) {
-	stats.Connections = nil
 	s.stateMu.Lock()
 	changed := node != "" && node != s.lastNode
 	if changed {
@@ -699,7 +698,7 @@ func (s *Service) checkNetworkHealth(ctx context.Context, afterWake bool) {
 		// Flushing the cache is itself a controller round trip. No need to
 		// download every live connection just to check that the core answers.
 		if err = s.mihomo.FlushDNSCache(ctx); err != nil {
-			_, err = s.mihomo.GetRuntimeStats(ctx, false)
+			_, err = s.mihomo.readStats(ctx, false)
 		}
 	}
 	if err == nil && tunActive {
@@ -780,7 +779,8 @@ func (s *Service) readSnapshot(ctx context.Context, groups map[string]mihomoProx
 			strategies = DefaultStrategies(settings.Strategy)
 			currentNode = StrategyTargets["auto"]
 		}
-		rtStats, _ = s.mihomo.GetRuntimeStats(ctx, false)
+		totals, _ := s.mihomo.readStats(ctx, false)
+		rtStats = totals.RuntimeStats
 	} else {
 		nodes = []ProxyNode{}
 		strategies = DefaultStrategies(settings.Strategy)

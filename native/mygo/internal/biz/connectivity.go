@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"os"
@@ -22,34 +23,33 @@ type connectivityServiceDef struct {
 	Name     string
 	URL      string
 	ProbeURL string
-	Host     string
 	Category string
 	Kind     string // "trace" | "http" | "flow"
 }
 
 var connectivityServices = []connectivityServiceDef{
-	{"steam", "Steam", "https://store.steampowered.com", "https://store.steampowered.com/robots.txt", "store.steampowered.com", "special", "http"},
-	{"steamNetwork", "Steam 联机", "https://api.steampowered.com", "https://api.steampowered.com/ISteamDirectory/GetCMList/v1/?cellid=0&format=json", "api.steampowered.com", "special", "http"},
-	{"steamCloud", "Steam 云同步", "https://steamcloud-ugc.storage.googleapis.com", "https://steamcloud-ugc.storage.googleapis.com", "steamcloud-ugc.storage.googleapis.com", "special", "http"},
-	{"chatgpt", "ChatGPT", "https://chatgpt.com", "https://chatgpt.com/cdn-cgi/trace", "chatgpt.com", "ai", "trace"},
-	{"claude", "Claude", "https://claude.ai", "https://claude.ai/cdn-cgi/trace", "claude.ai", "ai", "trace"},
-	{"gemini", "Gemini", "https://gemini.google.com", "https://gemini.google.com", "gemini.google.com", "ai", "http"},
-	{"flow", "Flow", "https://labs.google/fx/tools/flow", "https://labs.google/fx/tools/flow", "labs.google", "special", "flow"},
-	{"pixverse", "PixVerse", "https://app.pixverse.ai", "https://app.pixverse.ai", "app.pixverse.ai", "ai", "http"},
-	{"microsoftStore", "Microsoft 商店", "https://apps.microsoft.com", "https://apps.microsoft.com", "apps.microsoft.com", "special", "http"},
-	{"discord", "Discord", "https://discord.com", "https://discord.com/api/v10/gateway", "discord.com", "special", "http"},
-	{"turnstile", "Cloudflare 验证", "https://challenges.cloudflare.com", "https://challenges.cloudflare.com/turnstile/v0/api.js", "challenges.cloudflare.com", "special", "http"},
-	{"recaptcha", "Google 验证", "https://www.recaptcha.net", "https://www.recaptcha.net/recaptcha/api.js", "www.recaptcha.net", "special", "http"},
-	{"hcaptcha", "hCaptcha", "https://js.hcaptcha.com", "https://js.hcaptcha.com/1/api.js", "js.hcaptcha.com", "special", "http"},
-	{"google", "Google", "https://www.google.com", "https://www.google.com/generate_204", "www.google.com", "global", "http"},
-	{"cloudflare", "Cloudflare", "https://www.cloudflare.com", "https://www.cloudflare.com/cdn-cgi/trace", "www.cloudflare.com", "global", "trace"},
+	{"steam", "Steam", "https://store.steampowered.com", "https://store.steampowered.com/robots.txt", "special", "http"},
+	{"steamNetwork", "Steam 联机", "https://api.steampowered.com", "https://api.steampowered.com/ISteamDirectory/GetCMList/v1/?cellid=0&format=json", "special", "http"},
+	{"steamCloud", "Steam 云同步", "https://steamcloud-ugc.storage.googleapis.com", "https://steamcloud-ugc.storage.googleapis.com", "special", "http"},
+	{"chatgpt", "ChatGPT", "https://chatgpt.com", "https://chatgpt.com/cdn-cgi/trace", "ai", "trace"},
+	{"claude", "Claude", "https://claude.ai", "https://claude.ai/cdn-cgi/trace", "ai", "trace"},
+	{"gemini", "Gemini", "https://gemini.google.com", "https://gemini.google.com", "ai", "http"},
+	{"flow", "Flow", "https://labs.google/fx/tools/flow", "https://labs.google/fx/tools/flow", "special", "flow"},
+	{"pixverse", "PixVerse", "https://app.pixverse.ai", "https://app.pixverse.ai", "ai", "http"},
+	{"microsoftStore", "Microsoft 商店", "https://apps.microsoft.com", "https://apps.microsoft.com", "special", "http"},
+	{"discord", "Discord", "https://discord.com", "https://discord.com/api/v10/gateway", "special", "http"},
+	{"turnstile", "Cloudflare 验证", "https://challenges.cloudflare.com", "https://challenges.cloudflare.com/turnstile/v0/api.js", "special", "http"},
+	{"recaptcha", "Google 验证", "https://www.recaptcha.net", "https://www.recaptcha.net/recaptcha/api.js", "special", "http"},
+	{"hcaptcha", "hCaptcha", "https://js.hcaptcha.com", "https://js.hcaptcha.com/1/api.js", "special", "http"},
+	{"google", "Google", "https://www.google.com", "https://www.google.com/generate_204", "global", "http"},
+	{"cloudflare", "Cloudflare", "https://www.cloudflare.com", "https://www.cloudflare.com/cdn-cgi/trace", "global", "trace"},
 }
 
 // Optional extra diagnostic service (t.co short-link redirect check) for
 // detecting nodes/Carriers that block X/Twitter short links.
 var shortLinkService = connectivityServiceDef{
 	Key: "tco", Name: "t.co 短链", URL: "https://t.co", ProbeURL: "https://t.co",
-	Host: "t.co", Category: "special", Kind: "http",
+	Category: "special", Kind: "http",
 }
 
 var regionDisplayNames = map[string]string{
@@ -122,24 +122,18 @@ func TestConnectivityService(ctx context.Context, mihomo *MihomoProcess, key str
 			Status: "failed", StatusText: "未启动", Reachability: "unknown", Error: "先启动代理",
 		}, nil
 	}
-	ports := mihomo.Ports()
 	checkedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	attempts := 1
 	if svc.Key == "steam" || svc.Key == "steamNetwork" || svc.Key == "steamCloud" {
 		attempts = 2
 	}
-	var (
-		httpCode int
-		finalURL string
-		body     string
-		timings  ConnectivityTimings
-		probeErr error
-	)
+	var response probeResponse
+	var probeErr error
 	for i := 0; i < attempts; i++ {
 		if ctx.Err() != nil {
 			return ConnectivityResult{}, ctx.Err()
 		}
-		httpCode, finalURL, body, timings, probeErr = runGoHTTPProbe(ctx, svc.ProbeURL, ports.MixedPort, svc.Kind == "trace")
+		response, probeErr = mihomo.runHTTPProbe(ctx, svc.ProbeURL, svc.Kind == "trace")
 		if probeErr == nil {
 			break
 		}
@@ -160,30 +154,13 @@ func TestConnectivityService(ctx context.Context, mihomo *MihomoProcess, key str
 		}, nil
 	}
 
-	status, reachability, statusText := classifyHTTPProbe(svc.Key, httpCode, finalURL)
+	status, reachability, statusText := classifyHTTPProbe(svc.Key, response.code, response.finalURL)
 	var trace TraceData
 	var region string
 	if svc.Kind == "trace" {
-		trace = ParseTraceData(body)
+		trace = ParseTraceData(response.body)
 		region = formatRegionCode(trace.Loc)
 	}
-	var rule, rulePayload string
-	var chains []string
-	if stats, err := mihomo.GetRuntimeStats(ctx, true); err == nil {
-		for _, conn := range stats.Connections {
-			if conn.Metadata == nil {
-				continue
-			}
-			h := conn.Metadata.Host
-			if h != "" && (h == svc.Host || strings.HasSuffix(h, "."+svc.Host) || strings.HasSuffix(svc.Host, h)) {
-				rule = conn.Rule
-				rulePayload = conn.Payload
-				chains = conn.Chains
-				break
-			}
-		}
-	}
-	code := httpCode
 	return ConnectivityResult{
 		Key:          svc.Key,
 		Name:         svc.Name,
@@ -193,15 +170,15 @@ func TestConnectivityService(ctx context.Context, mihomo *MihomoProcess, key str
 		StatusText:   statusText,
 		Reachability: reachability,
 		CheckedAt:    checkedAt,
-		HTTPCode:     &code,
-		FinalURL:     finalURL,
+		HTTPCode:     &response.code,
+		FinalURL:     response.finalURL,
 		Region:       region,
 		IP:           trace.IP,
 		Colo:         trace.Colo,
-		Timings:      timings,
-		Rule:         rule,
-		RulePayload:  rulePayload,
-		Chains:       chains,
+		Timings:      response.timings,
+		Rule:         response.route.Rule,
+		RulePayload:  response.route.RulePayload,
+		Chains:       response.route.Chains,
 	}, nil
 }
 
@@ -239,14 +216,53 @@ func TestAllConnectivity(ctx context.Context, mihomo *MihomoProcess) ([]Connecti
 	return results, nil
 }
 
-func runGoHTTPProbe(ctx context.Context, probeURL string, mixedPort int, captureBody bool) (int, string, string, ConnectivityTimings, error) {
-	client, err := newProxiedHTTPClient(fmt.Sprintf("http://127.0.0.1:%d", mixedPort), 20*time.Second)
+type probeRoute struct {
+	Rule, RulePayload string
+	Chains            []string
+}
+
+type probeResponse struct {
+	code           int
+	body, finalURL string
+	timings        ConnectivityTimings
+	route          probeRoute
+}
+
+// Read the route before sending the first HTTPS request. Even a fast 204
+// can close the tunnel by the time we've returned from client.Do. The
+// controller round trip must not inflate the displayed network timings.
+func (m *MihomoProcess) probeRoute(ctx context.Context, port int) probeRoute {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	var info probeRoute
+	if err := m.ctrlRequest(ctx, http.MethodGet, fmt.Sprintf("/connections/route?port=%d", port), nil, &info); err != nil {
+		return probeRoute{}
+	}
+	return info
+}
+
+func (m *MihomoProcess) runHTTPProbe(ctx context.Context, probeURL string, captureBody bool) (probeResponse, error) {
+	client, err := newProxiedHTTPClient(fmt.Sprintf("http://127.0.0.1:%d", m.Ports().MixedPort), 20*time.Second)
 	if err != nil {
-		return 0, "", "", ConnectivityTimings{}, err
+		return probeResponse{}, err
 	}
 	started := time.Now()
 	var connectDone, tlsDone, firstByte time.Time
+	var lookup sync.Once
+	var route probeRoute
+	var lookupDuration time.Duration
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
 	trace := &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			lookup.Do(func() {
+				if addr, ok := info.Conn.LocalAddr().(*net.TCPAddr); ok {
+					start := time.Now()
+					route = m.probeRoute(ctx, addr.Port)
+					lookupDuration = time.Since(start)
+				}
+			})
+		},
 		ConnectDone: func(_, _ string, _ error) {
 			if connectDone.IsZero() {
 				connectDone = time.Now()
@@ -263,16 +279,15 @@ func runGoHTTPProbe(ctx context.Context, probeURL string, mixedPort int, capture
 			}
 		},
 	}
-	reqCtx, cancel := context.WithTimeout(httptrace.WithClientTrace(ctx, trace), 20*time.Second)
-	defer cancel()
+	reqCtx := httptrace.WithClientTrace(ctx, trace)
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, probeURL, nil)
 	if err != nil {
-		return 0, "", "", ConnectivityTimings{}, err
+		return probeResponse{}, err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 YouYu Connectivity Check")
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, "", "", ConnectivityTimings{}, err
+		return probeResponse{}, err
 	}
 	defer resp.Body.Close()
 
@@ -280,10 +295,10 @@ func runGoHTTPProbe(ctx context.Context, probeURL string, mixedPort int, capture
 	if captureBody {
 		data, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024+1))
 		if err != nil {
-			return 0, "", "", ConnectivityTimings{}, err
+			return probeResponse{}, err
 		}
 		if len(data) > 64*1024 {
-			return 0, "", "", ConnectivityTimings{}, errors.New("connectivity trace response too large")
+			return probeResponse{}, errors.New("connectivity trace response too large")
 		}
 		bodyStr = string(data)
 	} else {
@@ -294,7 +309,7 @@ func runGoHTTPProbe(ctx context.Context, probeURL string, mixedPort int, capture
 		if d <= 0 {
 			return nil
 		}
-		v := int(math.Round(float64(d.Milliseconds())))
+		v := int(d.Milliseconds())
 		if v <= 0 {
 			v = 1
 		}
@@ -308,14 +323,14 @@ func runGoHTTPProbe(ctx context.Context, probeURL string, mixedPort int, capture
 		timings.TLSMs = msPtr(tlsDone.Sub(started))
 	}
 	if !firstByte.IsZero() {
-		timings.FirstByteMs = msPtr(firstByte.Sub(started))
+		timings.FirstByteMs = msPtr(firstByte.Sub(started) - lookupDuration)
 	}
-	timings.TotalMs = msPtr(total)
+	timings.TotalMs = msPtr(total - lookupDuration)
 	finalURL := probeURL
 	if resp.Request != nil && resp.Request.URL != nil {
 		finalURL = resp.Request.URL.String()
 	}
-	return resp.StatusCode, finalURL, bodyStr, timings, nil
+	return probeResponse{code: resp.StatusCode, finalURL: finalURL, body: bodyStr, timings: timings, route: route}, nil
 }
 
 func classifyHTTPProbe(key string, code int, finalURL string) (status, reachability, statusText string) {

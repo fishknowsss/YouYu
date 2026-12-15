@@ -146,15 +146,23 @@ try {
     controllerSha256[name] = sha256File(src);
     writeFileSync(join(workSrc, name), readFileSync(src), { flag: 'wx' });
   }
-  for (const [file, path] of [
-    ['proxies.go', '/delay'],
-    ['provider.go', '/healthcheck']
+  const bandwidthRoute = 'r.Post("/bandwidth", measureBandwidth)';
+  for (const [file, anchor, extra] of [
+    ['proxies.go', 'r.Get("/delay", getProxyDelay)', '\t' + bandwidthRoute],
+    ['provider.go', 'r.Get("/healthcheck", getProxyDelay)', '\t' + bandwidthRoute],
+    [
+      'connections.go',
+      'r.Get("/", getConnections)',
+      'r.Get("/summary", getConnectionSummary)\n\tr.Get("/route", getProbeRoute)'
+    ]
   ]) {
     const target = join(workSrc, 'hub/route', file);
     const old = readFileSync(target, 'utf8');
-    const anchor = 'r.Get("' + path + '", getProxyDelay)';
-    if (old.split(anchor).length !== 2) throw new Error('Mihomo proxy route changed: ' + file);
-    writeFileSync(target, old.replace(anchor, anchor + '\n\t\tr.Post("/bandwidth", measureBandwidth)'));
+    if (old.split(anchor).length !== 2) throw new Error('Mihomo controller route changed: ' + file);
+    writeFileSync(
+      target,
+      old.replace(anchor, () => anchor + '\n\t' + extra)
+    );
   }
 
   // The release contains the source actually compiled, including the changes
@@ -170,6 +178,7 @@ try {
     'Outbound: ' + prunedOutbounds.map(([key]) => key).join(', '),
     'Inbound: ' + prunedInbounds.map(([key]) => key).join(', '),
     'YouYu adds POST /bandwidth beside the proxy delay routes in hub/route/proxies.go and provider.go.',
+    'YouYu adds summary and single-route reads in hub/route/connections.go and youyu_connections.go.',
     'Source and local TLS tests are in hub/route/youyu_bandwidth*.go.',
     'Rebuild with CGO_ENABLED=0 and GOOS/GOARCH set to windows/amd64 or darwin/arm64.',
     'go build -mod=readonly -buildvcs=false -trimpath -ldflags "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v' +

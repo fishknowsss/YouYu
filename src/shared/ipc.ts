@@ -88,30 +88,10 @@ export type StrategyGroup = {
   delay?: number;
 };
 
-export type RuntimeConnectionStats = {
-  id?: string;
-  start?: string;
-  upload?: number;
-  download?: number;
-  chains?: string[];
-  metadata?: {
-    network?: string;
-    type?: string;
-    host?: string;
-    destinationIP?: string;
-    process?: string;
-    processPath?: string;
-    sourceIP?: string;
-    sourcePort?: string;
-    destinationPort?: string;
-  };
-};
-
 export type RuntimeStats = {
   activeConnections: number;
   uploadTotal: number;
   downloadTotal: number;
-  connections?: RuntimeConnectionStats[];
 };
 
 export type TrafficIdentity = {

@@ -925,11 +925,11 @@ func (t *TrafficTracker) sample(ctx context.Context) error {
 	if !t.mihomo.IsRunning() {
 		return nil
 	}
-	stats, err := t.mihomo.GetRuntimeStats(ctx, true)
+	stats, err := t.mihomo.readStats(ctx, true)
 	if err != nil {
 		return err
 	}
-	node, _ := t.mihomo.GetCurrentNode(ctx)
+	node := t.mihomo.sampledNode(ctx, stats.Selected)
 	now := time.Now()
 	var upDelta, downDelta, durMs int64
 	if !t.lastSampleAt.IsZero() {
@@ -954,8 +954,8 @@ func (t *TrafficTracker) sample(ctx context.Context) error {
 	}
 	t.skipAccount = false
 	if t.onSample != nil {
-		t.onSample(stats, node)
+		t.onSample(stats.RuntimeStats, node)
 	}
-	t.observeCodexConnections(ctx, stats.Connections, now)
+	t.observeCodexConnections(ctx, stats.Waiting, now)
 	return nil
 }
