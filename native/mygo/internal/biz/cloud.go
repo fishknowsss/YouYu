@@ -110,13 +110,15 @@ func (s *Service) runCloudTasks(c *cloudSession) {
 			return
 		}
 		if c.remote.currentIdentity() != nil {
+			ctx, cancel := s.withOperation(c.ctx, nil)
 			if report {
-				if err := c.reporter.ReportPending(c.ctx); err != nil {
+				if err := c.reporter.ReportPending(ctx); err != nil && ctx.Err() == nil {
 					s.recordBackgroundLog("后台流量补偿上报", err)
 				}
-			} else if err := s.syncCloudLocked(c.ctx, c, false); err != nil && c.ctx.Err() == nil {
+			} else if err := s.syncCloudLocked(ctx, c, false); err != nil && ctx.Err() == nil {
 				s.recordBackgroundLog("后台远程配置同步", err)
 			}
+			cancel()
 		}
 		s.opMu.Unlock()
 	}
@@ -263,7 +265,7 @@ func (s *Service) registerLocked(ctx context.Context, c *cloudSession, in Traffi
 			return errors.New("当前用户用量尚未同步")
 		}
 		_, st := c.account.Snapshot(time.Now())
-		if st.PendingUpload > 0 || st.PendingDownload > 0 || st.TotalSource != "server" {
+		if st.PendingUpload > 0 || st.PendingDownload > 0 {
 			return errors.New("当前用户用量尚未同步")
 		}
 	}

@@ -251,9 +251,21 @@ func TestWindowsMihomoLoopback(t *testing.T) {
 		}
 	}()
 	var subscriptions atomic.Int32
+	var variation atomic.Int32
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/subscription" {
 			subscriptions.Add(1)
+			switch variation.Load() {
+			case 1:
+				fmt.Fprint(w, "proxies: [{ name: 本地三, type: direct }]\nproxy-groups: [{ name: 节点选择, type: select, proxies: [本地三] }]\nrules: [\"MATCH,节点选择\"]\n")
+				return
+			case 2:
+				fmt.Fprint(w, "proxies: [{ name: 失败, type: unsupported }]\n")
+				return
+			case 3:
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 			fmt.Fprint(w, `proxies:
   - { name: "本地一", type: direct }
   - { name: "本地二", type: direct }
@@ -277,12 +289,19 @@ rules:
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
+	initial := callSnapshot(t, s, "updateSubscription", "[]")
+	if subscriptions.Load() != 1 || s.isRunning() || initial.CloudEnabled {
+		t.Fatal("offline refresh changed local state")
+	}
+	if _, err = os.Stat(s.proxyRec); !os.IsNotExist(err) {
+		t.Fatal("refresh acquired proxy while stopped")
+	}
 	start := time.Now()
 	if _, err = s.Dispatch(ctx, "start", []byte("[]")); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("startup including validation and controller %s", time.Since(start).Round(time.Millisecond))
-	if subscriptions.Load() != 1 || !s.isRunning() {
+	if subscriptions.Load() != 2 || !s.isRunning() {
 		t.Fatal("not running with local subscription")
 	}
 	ports := s.mihomo.Ports()
@@ -326,6 +345,79 @@ rules:
 	}
 	callSnapshot(t, s, "prepareSleep", "[]")
 	callSnapshot(t, s, "resumeNetwork", "[]")
+	verify()
+	variation.Store(1)
+	refreshed := callSnapshot(t, s, "updateSubscription", "[]")
+	if len(refreshed.Nodes) != 1 || refreshed.Nodes[0].Name != "本地三" || s.mihomo.Ports() != ports {
+		t.Fatalf("reload did not update in place: %+v", refreshed.Nodes)
+	}
+	verify()
+	if _, err = s.Dispatch(ctx, "updateSubscription", []byte("[]")); err != nil {
+		t.Fatal("unchanged subscription", err)
+	}
+	// Saving a URL that fails validation must preserve both the working
+	// controller and the on-disk configuration, including other edits.
+	variation.Store(2)
+	before, err := s.settings.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalid := target.URL + "/subscription?variant=bad"
+	changedMode := "global"
+	if _, err = s.saveSettings(ctx, AppSettingsInput{SubscriptionURL: &invalid, Mode: &changedMode}, ""); err == nil {
+		t.Fatal("invalid subscription saved")
+	}
+	after, err := s.settings.Read()
+	if err != nil || after.Mode != before.Mode || after.SubscriptionURL != before.SubscriptionURL || s.mihomo.Ports() != ports {
+		t.Fatal("failed settings change perturbed active state")
+	}
+	verify()
+	if _, err = s.Dispatch(ctx, "updateSubscription", []byte("[]")); err == nil {
+		t.Fatal("invalid update accepted")
+	}
+	verify()
+	if got, err := s.mihomo.GetCurrentNode(ctx); err != nil || got != "本地三" {
+		t.Fatalf("lost selection: %q %v", got, err)
+	}
+	variation.Store(0)
+	staged := before
+	staged.SubscriptionURL = target.URL + "/subscription?variant=other"
+	diskFailure := errors.New("settings storage unavailable")
+	if err = s.mihomo.Refresh(ctx, staged, nil, func() error { return diskFailure }); !errors.Is(err, diskFailure) {
+		t.Fatal("missed settings persistence failure", err)
+	}
+	if got, err := s.mihomo.GetCurrentNode(ctx); err != nil || got != "本地三" {
+		t.Fatalf("failed rollback: %q %v", got, err)
+	}
+	verify()
+	// Kill only this test's own Job-contained core, then check that proxy
+	// ownership is reconciled before a cached restart.
+	s.mihomo.mu.Lock()
+	child := s.mihomo.cmd.Process
+	s.mihomo.mu.Unlock()
+	if err = child.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(4 * time.Second); ; {
+		if _, err = os.Stat(s.proxyRec); os.IsNotExist(err) && !s.mihomo.IsRunning() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("crash left proxy ownership behind")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	variation.Store(3)
+	resumed := callSnapshot(t, s, "start", "[]")
+	if len(resumed.Nodes) != 1 || resumed.Nodes[0].Name != "本地三" {
+		t.Fatal("last usable subscription not restored")
+	}
+	ports = s.mihomo.Ports()
+	proxy, err = url.Parse(s.proxyURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Transport = &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}
 	verify()
 	restoreFailure.Store(true)
 	if err = s.Close(); err == nil {

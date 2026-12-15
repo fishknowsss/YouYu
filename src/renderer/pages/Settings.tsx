@@ -1,4 +1,4 @@
-import {UpdateControl} from '../desktop/UpdateControl';
+import { UpdateControl } from '../desktop/UpdateControl';
 import { memo, useEffect, useRef, useState } from 'react';
 import type { AppSettingsInput, AppSnapshot, RuleProfile } from '../../shared/ipc';
 import { SettingsSegmented as SettingsSelect, TunSegmented } from '../desktop/SettingsControls';
@@ -67,16 +67,18 @@ function SettingsView({
 
   useEffect(() => {
     if (managedConfigLocked || ruleLocked) {
-      if(managedConfigLocked) setSubscriptionUrl(snapshotSubscriptionUrl);
-      if(ruleLocked) setRuleProfile(snapshotRuleProfile);
+      if (managedConfigLocked) setSubscriptionUrl(snapshotSubscriptionUrl);
+      if (ruleLocked) setRuleProfile(snapshotRuleProfile);
       const hasLocalDraft =
-        tunEnabled !== snapshotTunEnabled || subscriptionRefreshIntervalHours !== snapshotRefreshIntervalHours ||
-        (!managedConfigLocked && subscriptionUrl!==snapshotSubscriptionUrl) || (!ruleLocked && ruleProfile!==snapshotRuleProfile);
+        tunEnabled !== snapshotTunEnabled ||
+        subscriptionRefreshIntervalHours !== snapshotRefreshIntervalHours ||
+        (!managedConfigLocked && subscriptionUrl !== snapshotSubscriptionUrl) ||
+        (!ruleLocked && ruleProfile !== snapshotRuleProfile);
       if (!hasLocalDraft) {
         setSettingsDirty(false);
         pendingSettingsKey.current = undefined;
       }
-      if(hasLocalDraft && settingsDirty)return;
+      if (hasLocalDraft && settingsDirty) return;
     }
     const saved = message === '已保存' && pendingSettingsKey.current !== undefined;
     if (settingsDirty && !saved && pendingSettingsKey.current !== snapshotSettingsKey) {
@@ -90,7 +92,10 @@ function SettingsView({
     setSettingsDirty(false);
     pendingSettingsKey.current = undefined;
   }, [
-    managedConfigLocked, ruleLocked, ruleProfile,subscriptionUrl,
+    managedConfigLocked,
+    ruleLocked,
+    ruleProfile,
+    subscriptionUrl,
     message,
     settingsDirty,
     subscriptionRefreshIntervalHours,
@@ -132,7 +137,9 @@ function SettingsView({
             <label className="field settings-subscription-field">
               <span>订阅（{formatManagedConfigState(snapshot)}）</span>
               <input
-                autoComplete="off" spellCheck={false} type={managedConfigLocked ? "password" : "text"}
+                autoComplete="off"
+                spellCheck={false}
+                type={managedConfigLocked ? 'password' : 'text'}
                 value={subscriptionUrl}
                 disabled={busy || managedConfigLocked}
                 onChange={(event) => {
@@ -173,7 +180,6 @@ function SettingsView({
               }}
             />
             <NetworkStatus label="DNS 增强" value={formatEnabled(snapshot.features.dnsEnhanced)} />
-
           </div>
 
           <div className="settings-row settings-control-row">
@@ -251,6 +257,7 @@ export function getSettingsRenderKey(snapshot: AppSnapshot): string {
     subscriptionUrl: snapshot.subscriptionUrl,
     remoteSubscriptionUrl: snapshot.remoteSubscriptionUrl ?? '',
     ruleProfile: snapshot.ruleProfile,
+    cloudRuleProfile: snapshot.cloudRuleProfile,
     configSource: snapshot.configSource ?? 'local',
     configUpdatedAt: snapshot.configUpdatedAt ?? '',
     canEditManagedConfig: snapshot.canEditManagedConfig,

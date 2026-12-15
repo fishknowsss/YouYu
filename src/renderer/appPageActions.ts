@@ -7,7 +7,7 @@ type PageActionDependencies<Page, UsageMode> = {
   setPage: (page: Page) => void;
   setUsageMode: (mode: UsageMode) => void;
   setMessage: (message: string) => void;
-  setRegistrationSwitchOpen: (open: boolean) => void;
+  setCloudPanelOpen: (open: boolean) => void;
 };
 
 export function createPageActions<Page, UsageMode>(dependencies: PageActionDependencies<Page, UsageMode>) {
@@ -29,11 +29,11 @@ export function createPageActions<Page, UsageMode>(dependencies: PageActionDepen
       if (advancedUnlockClicks >= 7) changeUsageMode(dependencies.advancedMode);
     },
     openNodes: () => dependencies.setPage(dependencies.nodesPage),
-    openRegistrationSwitch(beforeOpen?: () => void) {
+    openCloudPanel(beforeOpen?: () => void) {
       dependencies.setMessage('');
       beforeOpen?.();
-      dependencies.setRegistrationSwitchOpen(true);
+      dependencies.setCloudPanelOpen(true);
     },
-    closeRegistrationSwitch: () => dependencies.setRegistrationSwitchOpen(false)
+    closeCloudPanel: () => dependencies.setCloudPanelOpen(false)
   };
 }

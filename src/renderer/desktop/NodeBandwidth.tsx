@@ -46,7 +46,11 @@ function formatMbps(mbps: number): string {
 }
 
 export function NodeBandwidth({ nodeName, disabled }: { nodeName: string; disabled: boolean }) {
-  const entry = useSyncExternalStore(subscribe, () => getEntry(nodeName), () => emptyEntry);
+  const entry = useSyncExternalStore(
+    subscribe,
+    () => getEntry(nodeName),
+    () => emptyEntry
+  );
 
   async function runProbe() {
     const api = window.youyu as (typeof window.youyu & BandwidthApi) | undefined;

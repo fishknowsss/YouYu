@@ -285,51 +285,6 @@ func (m *MihomoProcess) workDir() string {
 	return filepath.Join(m.userDataDir, "mihomo")
 }
 
-func (m *MihomoProcess) fetchSubscriptionText(ctx context.Context, subURL string) string {
-	subURL = strings.TrimSpace(subURL)
-	if subURL == "" {
-		return ""
-	}
-	u, err := url.Parse(subURL)
-	if err != nil {
-		return ""
-	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackURL(subURL)) {
-		return ""
-	}
-	cacheDir := m.workDir()
-	_ = os.MkdirAll(cacheDir, 0700)
-	sum := sha256.Sum256([]byte(subURL))
-	cachePath := filepath.Join(cacheDir, "subscription-cache-"+hex.EncodeToString(sum[:])+".yaml")
-
-	client := newDirectHTTPClient(15 * time.Second)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, subURL, nil)
-	if err == nil {
-		req.Header.Set("User-Agent", mihomoUserAgent)
-		resp, doErr := client.Do(req)
-		if doErr == nil {
-			defer resp.Body.Close()
-			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-				body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxSubscriptionBody+1))
-				if readErr == nil && len(body) <= maxSubscriptionBody {
-					text := string(body)
-					if IsUsableSubscriptionYAML(text) {
-						_ = os.WriteFile(cachePath, body, 0600)
-						return text
-					}
-				}
-			}
-		}
-	}
-	if cached, err := os.ReadFile(cachePath); err == nil {
-		text := string(cached)
-		if IsUsableSubscriptionYAML(text) {
-			return text
-		}
-	}
-	return ""
-}
-
 func (m *MihomoProcess) readPhysicalUplink(ctx context.Context) (string, error) {
 	return m.platform.ResolvePhysicalUplink(ctx)
 }
@@ -355,85 +310,20 @@ func (m *MihomoProcess) verifyBinary() error {
 }
 
 func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteCfg *RemoteControlConfig) (RuntimePorts, error) {
-	if strings.TrimSpace(settings.SubscriptionURL) == "" {
-		return RuntimePorts{}, errors.New("请先配置订阅地址")
-	}
-	if err := m.verifyBinary(); err != nil {
-		return RuntimePorts{}, err
-	}
 	ports, err := AllocateDistinctRuntimePorts()
 	if err != nil {
 		return RuntimePorts{}, fmt.Errorf("分配本地端口失败: %w", err)
 	}
-	var physIface string
-	if settings.TUNEnabled {
-		physIface, err = m.readPhysicalUplink(ctx)
-		if err != nil {
-			return RuntimePorts{}, err
-		}
-	}
-	subText := m.fetchSubscriptionText(ctx, settings.SubscriptionURL)
-	ruleProfile := settings.RuleProfile
-	if remoteCfg != nil && (remoteCfg.RuleProfile == "ruleset" || remoteCfg.RuleProfile == "subscription") {
-		ruleProfile = remoteCfg.RuleProfile
-	}
-	cfgYAML, err := BuildMihomoConfig(MihomoConfigInput{
-		SubscriptionURL:        settings.SubscriptionURL,
-		Secret:                 settings.ControllerSecret,
-		Mode:                   settings.Mode,
-		Strategy:               settings.Strategy,
-		RuleProfile:            ruleProfile,
-		DNSEnhanced:            settings.DNSEnhanced,
-		SnifferEnabled:         settings.SnifferEnabled,
-		TUNEnabled:             settings.TUNEnabled,
-		AllowLan:               settings.AllowLan,
-		SubscriptionConfigText: subText,
-		RemoteConfig:           remoteCfg,
-		Ports:                  ports,
-		PhysicalInterface:      physIface,
-	})
+	candidate, err := m.prepareConfiguration(ctx, settings, remoteCfg, ports, true)
 	if err != nil {
 		return RuntimePorts{}, err
 	}
-
+	if err = ctx.Err(); err != nil {
+		return RuntimePorts{}, err
+	}
 	workDir := m.workDir()
-	if err := os.MkdirAll(workDir, 0700); err != nil {
-		return RuntimePorts{}, err
-	}
-	valDir, err := os.MkdirTemp(workDir, ".validation-")
-	if err != nil {
-		return RuntimePorts{}, err
-	}
-	defer os.RemoveAll(valDir)
-	candidate := filepath.Join(valDir, "config.yaml")
-	if err := os.WriteFile(candidate, []byte(cfgYAML), 0600); err != nil {
-		return RuntimePorts{}, err
-	}
-	valCtx, valCancel := context.WithTimeout(ctx, 15*time.Second)
-	valCmd := exec.CommandContext(valCtx, m.binaryPath, "-t", "-d", valDir, "-f", candidate)
-	valCmd.Env = m.mihomoEnv()
-	var valOut bytes.Buffer
-	valCmd.Stdout, valCmd.Stderr = &valOut, &valOut
-	cleanup, valErr := m.platform.StartChildProcess(valCmd)
-	if valErr == nil {
-		valErr = valCmd.Wait()
-		cleanup()
-	}
-	valCancel()
-	if valErr != nil {
-		if m.logLine != nil && valOut.Len() > 0 {
-			m.logLine("[mihomo] 配置校验失败: " + strings.TrimSpace(valOut.String()))
-		}
-		return RuntimePorts{}, errors.New("订阅配置校验失败")
-	}
-
 	configPath := filepath.Join(workDir, "config.yaml")
-	tmpCfg := filepath.Join(workDir, ".config.tmp.yaml")
-	if err := os.WriteFile(tmpCfg, []byte(cfgYAML), 0600); err != nil {
-		return RuntimePorts{}, err
-	}
-	if err := os.Rename(tmpCfg, configPath); err != nil {
-		_ = os.Remove(tmpCfg)
+	if err = writeFileAtomic(configPath, candidate.config); err != nil {
 		return RuntimePorts{}, err
 	}
 
@@ -441,6 +331,9 @@ func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteC
 		return RuntimePorts{}, err
 	}
 
+	if err = ctx.Err(); err != nil {
+		return RuntimePorts{}, err
+	}
 	cmd := exec.Command(m.binaryPath, "-d", workDir, "-f", configPath)
 	cmd.Dir = workDir
 	cmd.Env = m.mihomoEnv()
@@ -464,7 +357,7 @@ func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteC
 	m.ports = ports
 	m.secret = settings.ControllerSecret
 	m.loadedSubURL = settings.SubscriptionURL
-	m.loadedInterface = physIface
+	m.loadedInterface = candidate.physicalInterface
 	m.mu.Unlock()
 
 	streamLogs := func(r io.Reader) {
@@ -511,13 +404,30 @@ func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteC
 		return RuntimePorts{}, err
 	}
 
-	// Apply saved strategy / selected node best-effort after startup.
-	if settings.Strategy == "manual" && settings.SelectedNode != "" {
-		_ = m.SelectNode(ctx, settings.SelectedNode)
-	} else if settings.Strategy != "" && settings.Strategy != "manual" {
-		_ = m.SelectStrategy(ctx, settings.Strategy)
+	if err = ctx.Err(); err != nil {
+		_ = m.Stop()
+		return RuntimePorts{}, err
 	}
+	if err = candidate.commitCache(); err != nil && m.logLine != nil {
+		m.logLine("无法保存已验证的订阅")
+	}
+	m.restoreSelection(ctx, settings)
 	return ports, nil
+}
+
+func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings) error {
+	if settings.Strategy == "manual" {
+		if settings.SelectedNode != "" {
+			return m.SelectNode(ctx, settings.SelectedNode)
+		}
+		return nil
+	}
+	return m.SelectStrategy(ctx, settings.Strategy)
+}
+func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettings) {
+	if err := m.applySelection(ctx, settings); err != nil && ctx.Err() == nil && m.logLine != nil {
+		m.logLine("原节点不可用，已使用订阅默认节点")
+	}
 }
 
 func (m *MihomoProcess) mihomoEnv() []string {

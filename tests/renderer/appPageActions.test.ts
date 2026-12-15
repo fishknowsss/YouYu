@@ -8,7 +8,7 @@ function createHarness() {
   const setPage = vi.fn<(page: Page) => void>();
   const setUsageMode = vi.fn<(mode: Mode) => void>();
   const setMessage = vi.fn<(message: string) => void>();
-  const setRegistrationSwitchOpen = vi.fn<(open: boolean) => void>();
+  const setCloudPanelOpen = vi.fn<(open: boolean) => void>();
   const actions = createPageActions<Page, Mode>({
     homePage: 'home',
     nodesPage: 'nodes',
@@ -17,9 +17,9 @@ function createHarness() {
     setPage,
     setUsageMode,
     setMessage,
-    setRegistrationSwitchOpen
+    setCloudPanelOpen
   });
-  return { actions, setPage, setUsageMode, setMessage, setRegistrationSwitchOpen };
+  return { actions, setPage, setUsageMode, setMessage, setCloudPanelOpen };
 }
 
 describe('createPageActions', () => {
@@ -50,15 +50,15 @@ describe('createPageActions', () => {
 
   it('preserves page navigation and registration switch side-effect ordering', () => {
     const events: string[] = [];
-    const { actions, setPage, setMessage, setRegistrationSwitchOpen } = createHarness();
+    const { actions, setPage, setMessage, setCloudPanelOpen } = createHarness();
 
     actions.openNodes();
-    actions.openRegistrationSwitch(() => events.push('focus'));
-    actions.closeRegistrationSwitch();
+    actions.openCloudPanel(() => events.push('focus'));
+    actions.closeCloudPanel();
 
     expect(setPage).toHaveBeenCalledWith('nodes');
     expect(setMessage).toHaveBeenCalledWith('');
-    expect(setRegistrationSwitchOpen.mock.calls).toEqual([[true], [false]]);
+    expect(setCloudPanelOpen.mock.calls).toEqual([[true], [false]]);
     expect(events).toEqual(['focus']);
   });
 });

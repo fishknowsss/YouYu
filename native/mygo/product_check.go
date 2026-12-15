@@ -287,13 +287,18 @@ func checkProductWindow() error {
 	if err := until(`return !!document.querySelector(".cloud-panel[open]");`); err != nil {
 		return fmt.Errorf("cloud panel did not open: %w", err)
 	}
+	if err := check("native modal containment", `const dialog=document.querySelector('.cloud-panel');document.querySelector('.version-chip').focus();
+        return dialog.matches(':modal')&&dialog.contains(document.activeElement)&&document.querySelector('.app-shell').inert&&
+            !dialog.querySelector('form')&&!Array.from(document.querySelectorAll('button')).some(b=>b.textContent==="同步");`); err != nil {
+		return err
+	}
 	if err := capture("cloud"); err != nil {
 		return err
 	}
 	if err := check("opt in", `const b=document.querySelector(".cloud-panel .wide-button"); if (b?.textContent!=="启用") return false; b.click();return true;`); err != nil {
 		return err
 	}
-	if err := until(`return !!document.querySelector(".registration-form input");`); err != nil {
+	if err := until(`return document.activeElement===document.querySelector('.registration-form input[name="name"]') && !!document.activeElement;`); err != nil {
 		return err
 	}
 	if err := check("submit form", `

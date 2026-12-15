@@ -27,17 +27,18 @@ const publishMode = (mode: UsageMode | undefined) => {
   modeListeners.forEach((listener) => listener());
 };
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const nextPaint = () => new Promise<void>((resolve) => {
-  const frame = requestAnimationFrame(() => {
-    clearTimeout(fallback);
-    resolve();
+const nextPaint = () =>
+  new Promise<void>((resolve) => {
+    const frame = requestAnimationFrame(() => {
+      clearTimeout(fallback);
+      resolve();
+    });
+    // AppKit can settle a window while its WebView is hidden or the screen is locked.
+    const fallback = setTimeout(() => {
+      cancelAnimationFrame(frame);
+      resolve();
+    }, 42);
   });
-  // AppKit can settle a window while its WebView is hidden or the screen is locked.
-  const fallback = setTimeout(() => {
-    cancelAnimationFrame(frame);
-    resolve();
-  }, 42);
-});
 async function waitForWindowLayout(token: number) {
   let width = innerWidth;
   let height = innerHeight;
