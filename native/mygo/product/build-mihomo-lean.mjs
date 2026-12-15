@@ -146,6 +146,39 @@ try {
     controllerSha256[name] = sha256File(src);
     writeFileSync(join(workSrc, name), readFileSync(src), { flag: 'wx' });
   }
+  // Only the desktop's managed stdin path opts into this handshake. Keep
+  // user config out of argv and release the original bytes after startup.
+  function patchSource(name, ...changes) {
+    const file = join(workSrc, name);
+    let code = readFileSync(file, 'utf8');
+    for (const [anchor, replacement] of changes) {
+      if (code.split(anchor).length !== 2) throw new Error('Mihomo source changed: ' + name);
+      code = code.replace(anchor, () => replacement);
+    }
+    writeFileSync(file, code);
+  }
+  const boot = '\n\tif err := hub.Parse(configBytes, options...); err != nil {';
+  patchSource(
+    'main.go',
+    [
+      boot,
+      '\n\tmanaged := configFile == "-" && os.Getenv("YOUYU_MANAGED_STDIN") == "1"\n' +
+        '\tif managed && len(configBytes) == 0 {\n\t\tos.Exit(78)\n\t}' +
+        boot +
+        '\n\t\tif managed {\n\t\t\tos.Exit(78)\n\t\t}'
+    ],
+    [
+      '\n\tif updater.GeoAutoUpdate() {',
+      '\n\tif managed {\n\t\tconfigBytes = nil\n\t}\n\n\tif updater.GeoAutoUpdate() {'
+    ],
+    ['\t\tcase <-hupSign:', '\t\tcase <-hupSign:\n\t\t\tif managed {\n\t\t\t\tcontinue\n\t\t\t}']
+  );
+  // A readiness hint only. The app still verifies port ownership and the
+  // authenticated controller, independently of optional provider downloads.
+  patchSource('hub/executor/executor.go', [
+    '\ttunnel.OnInnerLoading()',
+    '\ttunnel.OnInnerLoading()\n\tif os.Getenv("YOUYU_MANAGED_STDIN") == "1" {\n\t\tfmt.Println("YouYu listeners ready")\n\t}'
+  ]);
   const bandwidthRoute = 'r.Post("/bandwidth", measureBandwidth)';
   for (const [file, anchor, extra] of [
     ['proxies.go', 'r.Get("/delay", getProxyDelay)', '\t' + bandwidthRoute],
@@ -156,13 +189,7 @@ try {
       'r.Get("/summary", getConnectionSummary)\n\tr.Get("/route", getProbeRoute)'
     ]
   ]) {
-    const target = join(workSrc, 'hub/route', file);
-    const old = readFileSync(target, 'utf8');
-    if (old.split(anchor).length !== 2) throw new Error('Mihomo controller route changed: ' + file);
-    writeFileSync(
-      target,
-      old.replace(anchor, () => anchor + '\n\t' + extra)
-    );
+    patchSource('hub/route/' + file, [anchor, anchor + '\n\t' + extra]);
   }
 
   // The release contains the source actually compiled, including the changes
@@ -177,6 +204,8 @@ try {
     'YouYu changes: adapter/parser.go and listener/parse.go disable the protocols listed below. Unused implementations are removed.',
     'Outbound: ' + prunedOutbounds.map(([key]) => key).join(', '),
     'Inbound: ' + prunedInbounds.map(([key]) => key).join(', '),
+    'YouYu managed stdin: main.go returns 78 on parse errors and ignores SIGHUP to prevent replay of old data.',
+    'hub/executor/executor.go emits a listener readiness hint. Configuration changes use the authenticated API.',
     'YouYu adds POST /bandwidth beside the proxy delay routes in hub/route/proxies.go and provider.go.',
     'YouYu adds summary and single-route reads in hub/route/connections.go and youyu_connections.go.',
     'Source and local TLS tests are in hub/route/youyu_bandwidth*.go.',

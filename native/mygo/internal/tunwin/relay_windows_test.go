@@ -107,11 +107,11 @@ func TestWindowsCorePortOwnershipAndRelaySyntax(t *testing.T) {
 	pid := uint32(cmd.Process.Pid)
 	target := biz.TunnelTarget{ProcessID: pid, MixedPort: ports.MixedPort, DNSPort: ports.DNSPort}
 	for deadline := time.Now().Add(4 * time.Second); ; {
-		if biz.OwnsLoopbackListener(pid, ports.MixedPort, false) && biz.OwnsLoopbackListener(pid, ports.MixedPort, true) && biz.OwnsLoopbackListener(pid, ports.DNSPort, true) {
+		if biz.OwnsLoopbackListeners(pid, false, ports.MixedPort) && biz.OwnsLoopbackListeners(pid, true, ports.MixedPort) && biz.OwnsLoopbackListeners(pid, true, ports.DNSPort) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("missing core listeners tcp=%t udp=%t dns=%t", biz.OwnsLoopbackListener(pid, ports.MixedPort, false), biz.OwnsLoopbackListener(pid, ports.MixedPort, true), biz.OwnsLoopbackListener(pid, ports.DNSPort, true))
+			t.Fatalf("missing core listeners tcp=%t udp=%t dns=%t", biz.OwnsLoopbackListeners(pid, false, ports.MixedPort), biz.OwnsLoopbackListeners(pid, true, ports.MixedPort), biz.OwnsLoopbackListeners(pid, true, ports.DNSPort))
 		}
 		time.Sleep(40 * time.Millisecond)
 	}
@@ -121,7 +121,7 @@ func TestWindowsCorePortOwnershipAndRelaySyntax(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer windows.CloseHandle(peer)
-	if biz.OwnsLoopbackListener(parent, target.MixedPort, false) {
+	if biz.OwnsLoopbackListeners(parent, false, target.MixedPort) {
 		t.Fatal("attributed listener to wrong process")
 	}
 	bad := target

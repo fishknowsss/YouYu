@@ -348,8 +348,8 @@ rules:
 		t.Fatal(err)
 	}
 	t.Logf("startup including validation and controller %s", time.Since(start).Round(time.Millisecond))
-	if subscriptions.Load() != 2 || !s.isRunning() {
-		t.Fatal("not running with local subscription")
+	if subscriptions.Load() != 1 || !s.isRunning() {
+		t.Fatal("just refreshed subscription was downloaded twice or failed to start")
 	}
 	ports := s.mihomo.Ports()
 	if s.MixedPort() != ports.MixedPort || s.MixedPort() <= 0 {
@@ -477,6 +477,9 @@ rules:
 	if err = s.mihomo.reload(ctx, staged, nil, refreshSubscription, func() error { return diskFailure }); !errors.Is(err, diskFailure) {
 		t.Fatal("missed settings persistence failure", err)
 	}
+	if _, e := os.Stat(filepath.Join(s.mihomo.workDir(), subscriptionCacheName(staged.SubscriptionURL))); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("uncommitted settings left a subscription on disk")
+	}
 	if got, err := s.mihomo.GetCurrentNode(ctx); err != nil || got != "本地三" {
 		t.Fatalf("failed rollback: %q %v", got, err)
 	}
@@ -498,9 +501,14 @@ rules:
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	// Expire the in-session fetch so recovery exercises a real 503.
+	s.mihomo.mu.Lock()
+	s.mihomo.lastFetchedAt = time.Now().Add(-25 * time.Hour)
+	s.mihomo.mu.Unlock()
+	beforeFailure := subscriptions.Load()
 	variation.Store(3)
 	resumed := callSnapshot(t, s, "start", "[]")
-	if len(resumed.Nodes) != 1 || resumed.Nodes[0].Name != "本地三" {
+	if subscriptions.Load() != beforeFailure+1 || len(resumed.Nodes) != 1 || resumed.Nodes[0].Name != "本地三" {
 		t.Fatal("last usable subscription not restored")
 	}
 	ports = s.mihomo.Ports()

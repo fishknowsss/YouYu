@@ -53,8 +53,8 @@ func verifyTarget(parent uint32, target biz.TunnelTarget, exe string) (windows.H
 	if err != nil {
 		return 0, err
 	}
-	if !isChild(target.ProcessID, parent) || !biz.OwnsLoopbackListener(target.ProcessID, target.MixedPort, false) ||
-		!biz.OwnsLoopbackListener(target.ProcessID, target.MixedPort, true) || !biz.OwnsLoopbackListener(target.ProcessID, target.DNSPort, true) || !alive(child) {
+	if !isChild(target.ProcessID, parent) || !biz.OwnsLoopbackListeners(target.ProcessID, false, target.MixedPort) ||
+		!biz.OwnsLoopbackListeners(target.ProcessID, true, target.MixedPort, target.DNSPort) || !alive(child) {
 		windows.CloseHandle(child)
 		return 0, errPeer
 	}

@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -196,6 +197,8 @@ type MihomoProcess struct {
 	ports           RuntimePorts
 	secret          string
 	loadedSubURL    string
+	lastFetchPath   string
+	lastFetchedAt   time.Time
 	loadedInterface string
 	hasProviders    bool
 	httpClient      *http.Client
@@ -235,7 +238,7 @@ func NewMihomoProcess(binaryPath, userDataDir string, platform PlatformAdapter, 
 func (m *MihomoProcess) IsRunning() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.cmd != nil && !m.stopping
+	return m.cmd != nil && m.ports.ControllerPort > 0 && !m.stopping
 }
 
 func (m *MihomoProcess) Ports() RuntimePorts {
@@ -247,7 +250,7 @@ func (m *MihomoProcess) Ports() RuntimePorts {
 func (m *MihomoProcess) tunnelTarget() TunnelTarget {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.cmd == nil || m.cmd.Process == nil || m.stopping {
+	if m.cmd == nil || m.cmd.Process == nil || m.ports.MixedPort == 0 || m.stopping {
 		return TunnelTarget{}
 	}
 	return TunnelTarget{ProcessID: uint32(m.cmd.Process.Pid), MixedPort: m.ports.MixedPort, DNSPort: m.ports.DNSPort}
@@ -296,6 +299,9 @@ func (m *MihomoProcess) verifyBinary() error {
 	return nil
 }
 
+var errRejectedConfig = errors.New("订阅配置校验失败")
+var errEarlyExit = errors.New("代理内核启动后提前退出")
+
 func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteCfg *RemoteControlConfig, source subscriptionSource) (RuntimePorts, error) {
 	ports, err := AllocateDistinctRuntimePorts()
 	if err != nil {
@@ -305,25 +311,37 @@ func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteC
 	if err != nil {
 		return RuntimePorts{}, err
 	}
-	if err = ctx.Err(); err != nil {
+	if err = m.Stop(); err != nil {
+		return RuntimePorts{}, err
+	}
+	result, err := m.launch(ctx, settings, ports, candidate)
+	// Only a definite parse refusal is eligible for fallback. Do not retry
+	// a cancelled operation, an ownership conflict or a process failure.
+	if !errors.Is(err, errRejectedConfig) || source != startupSubscription || candidate.cached || ctx.Err() != nil {
+		return result, err
+	}
+	saved, e := m.prepareConfiguration(ctx, settings, remoteCfg, ports, currentSubscription, nil)
+	if e != nil {
+		if ctx.Err() != nil {
+			return RuntimePorts{}, ctx.Err()
+		}
+		return RuntimePorts{}, err
+	}
+	result, err = m.launch(ctx, settings, ports, saved)
+	if err == nil && m.logLine != nil {
+		m.logLine("订阅配置无效，已加载上次验证通过的订阅")
+	}
+	return result, err
+}
+
+func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports RuntimePorts, candidate *configurationCandidate) (RuntimePorts, error) {
+	if err := ctx.Err(); err != nil {
 		return RuntimePorts{}, err
 	}
 	workDir := m.workDir()
-	configPath := filepath.Join(workDir, "config.yaml")
-	if err = writeFileAtomic(configPath, candidate.config); err != nil {
-		return RuntimePorts{}, err
-	}
-
-	if err := m.Stop(); err != nil {
-		return RuntimePorts{}, err
-	}
-
-	if err = ctx.Err(); err != nil {
-		return RuntimePorts{}, err
-	}
-	cmd := exec.Command(m.binaryPath, "-d", workDir, "-f", configPath)
+	cmd := exec.Command(m.binaryPath, "-d", workDir, "-f", "-")
 	cmd.Dir = workDir
-	cmd.Env = m.mihomoEnv()
+	cmd.Env = append(m.mihomoEnv(), "YOUYU_MANAGED_STDIN=1")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return RuntimePorts{}, err
@@ -332,36 +350,58 @@ func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteC
 	if err != nil {
 		return RuntimePorts{}, err
 	}
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		return RuntimePorts{}, err
+	}
 	release, err := m.platform.StartChildProcess(cmd)
 	if err != nil {
+		_ = input.Close()
 		return RuntimePorts{}, fmt.Errorf("启动代理内核失败: %w", err)
 	}
+	sent := make(chan error, 1)
+	go func() {
+		_, err := input.Write(candidate.config)
+		sent <- err
+		_ = input.Close()
+	}()
+	ready := make(chan struct{}, 1)
+	var accepted atomic.Bool
 	done := make(chan struct{})
 	m.mu.Lock()
 	m.cmd = cmd
 	m.done = done
 	m.stopping = false
-	m.ports = ports
-	m.secret = settings.ControllerSecret
-	m.loadedSubURL = settings.SubscriptionURL
-	m.loadedInterface = candidate.physicalInterface
-	m.hasProviders = candidate.hasProviders
 	m.mu.Unlock()
 
-	streamLogs := func(r io.Reader) {
+	streamLogs := func(r io.Reader, output bool) {
 		if r == nil {
 			return
 		}
 		sc := bufio.NewScanner(r)
 		sc.Buffer(make([]byte, 8192), 256*1024)
 		for sc.Scan() {
+			if output && bytes.Equal(sc.Bytes(), []byte("YouYu listeners ready")) {
+				if !accepted.Load() {
+					select {
+					case ready <- struct{}{}:
+					default:
+					}
+				}
+				continue
+			}
+			// Startup diagnostics for a rejected configuration may contain
+			// untrusted values. Do not forward them to the UI or log.
+			if !accepted.Load() {
+				continue
+			}
 			if line := strings.TrimSpace(sc.Text()); line != "" && m.logLine != nil {
 				m.logLine("[mihomo] " + line)
 			}
 		}
 	}
-	go streamLogs(stdout)
-	go streamLogs(stderr)
+	go streamLogs(stdout, true)
+	go streamLogs(stderr, false)
 
 	go func() {
 		waitErr := cmd.Wait()
@@ -382,7 +422,7 @@ func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteC
 		}
 		m.httpClient.CloseIdleConnections()
 		close(done)
-		if same && !expected && m.onUnexpectedExit != nil {
+		if same && !expected && accepted.Load() && m.onUnexpectedExit != nil {
 			reason := "mihomo exited"
 			if waitErr != nil {
 				reason = waitErr.Error()
@@ -391,16 +431,43 @@ func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteC
 		}
 	}()
 
-	if err := m.waitForController(ctx, uint32(cmd.Process.Pid), ports, settings.ControllerSecret, done); err != nil {
-		_ = m.Stop()
-		return RuntimePorts{}, err
+	if err := m.waitForController(ctx, uint32(cmd.Process.Pid), ports, settings.ControllerSecret, done, ready); err != nil {
+		if errors.Is(err, errEarlyExit) && cmd.ProcessState.ExitCode() == 78 {
+			return RuntimePorts{}, errRejectedConfig
+		}
+		return RuntimePorts{}, errors.Join(err, m.Stop())
+	}
+	// Managed startup reads through EOF before emitting the readiness hint.
+	// Never accept a truncated but still parseable document.
+	if err := <-sent; err != nil {
+		return RuntimePorts{}, errors.Join(errors.New("无法完整写入代理配置"), m.Stop())
+	}
+	m.mu.Lock()
+	running := m.cmd == cmd && !m.stopping
+	// Other window requests must never learn or use the listener before
+	// the ownership and authentication checks above have succeeded.
+	if running {
+		m.ports = ports
+		m.secret = settings.ControllerSecret
+		m.loadedSubURL = settings.SubscriptionURL
+		m.loadedInterface = candidate.physicalInterface
+		m.hasProviders = candidate.hasProviders
+	}
+	accepted.Store(running)
+	m.mu.Unlock()
+	if !running {
+		return RuntimePorts{}, errEarlyExit
 	}
 
 	if err = ctx.Err(); err != nil {
 		_ = m.Stop()
 		return RuntimePorts{}, err
 	}
-	if err = candidate.commitCache(); err != nil && m.logLine != nil {
+	// Only admitted configurations become the rollback payload for hot reload.
+	if err = writeFileAtomic(filepath.Join(workDir, "config.yaml"), candidate.config); err != nil {
+		return RuntimePorts{}, errors.Join(err, m.Stop())
+	}
+	if err = m.acceptSubscription(candidate, nil); err != nil && m.logLine != nil {
 		m.logLine("无法保存已验证的订阅")
 	}
 	m.restoreSelection(ctx, settings)
@@ -435,6 +502,8 @@ func (m *MihomoProcess) Stop() error {
 		return nil
 	}
 	m.stopping = true
+	m.ports = RuntimePorts{}
+	m.secret = ""
 	m.mu.Unlock()
 
 	m.platform.TerminateChildProcess(cmd, done)
@@ -453,19 +522,32 @@ func (m *MihomoProcess) Stop() error {
 	return nil
 }
 
-func (m *MihomoProcess) waitForController(ctx context.Context, pid uint32, ports RuntimePorts, secret string, done <-chan struct{}) error {
+func (m *MihomoProcess) waitForController(ctx context.Context, pid uint32, ports RuntimePorts, secret string, done, ready <-chan struct{}) error {
 	port := ports.ControllerPort
 	owner, canVerify := m.platform.(interface {
 		ownsPorts(uint32, RuntimePorts) bool
 	})
 	deadline := time.Now().Add(15 * time.Second)
-	wait := 25 * time.Millisecond
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	// Avoid repeated process-wide listener scans during cold startup. This
+	// signal is only a hint, never a substitute for ownership and auth.
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+		return errEarlyExit
+	case <-ready:
+	case <-timer.C:
+		return errors.New("代理内核启动超时")
+	}
+	wait := 10 * time.Millisecond
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-done:
-			return errors.New("代理内核启动后提前退出")
+			return errEarlyExit
 		default:
 		}
 		// Never send a controller credential to a port won by another
@@ -488,7 +570,7 @@ func (m *MihomoProcess) waitForController(ctx context.Context, pid uint32, ports
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-done:
-			return errors.New("代理内核启动后提前退出")
+			return errEarlyExit
 		case <-time.After(wait):
 			wait = min(wait*2, 200*time.Millisecond)
 		}
@@ -529,7 +611,8 @@ func (m *MihomoProcess) controller(ctx context.Context, client *http.Client, met
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("mihomo api failed: %d", resp.StatusCode)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return controllerStatus(resp.StatusCode)
 	}
 	if out == nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -550,6 +633,10 @@ func (m *MihomoProcess) controller(ctx context.Context, client *http.Client, met
 	}
 	return err
 }
+
+type controllerStatus int
+
+func (s controllerStatus) Error() string { return fmt.Sprintf("mihomo api failed: %d", s) }
 
 var controllerBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 
