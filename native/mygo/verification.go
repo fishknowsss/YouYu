@@ -10,17 +10,23 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
+var checkNativeNetwork func()
+
 func init() {
 	var stdio, interaction bool
 	verification.parse = func() bool {
 		flag.BoolVar(&verifyWindow, "verify-window", false, "verify a disposable product profile")
-		flag.BoolVar(&liveNetworkCheck, "verify-live-network", false, "opt-in system proxy and TUN acceptance")
+		if checkNativeNetwork != nil {
+			flag.BoolVar(&liveNetworkCheck, "verify-live-network", false, "opt-in system proxy and TUN acceptance")
+		}
 		flag.BoolVar(&stdio, "business-stdio", false, "isolated native service verification")
 		flag.BoolVar(&interaction, "interaction", false, "interactive input fixture")
 		flag.Parse()
@@ -29,7 +35,11 @@ func init() {
 			if len(args) < 3 {
 				log.Fatal("missing isolated profile arguments")
 			}
-			binary, err := os.ReadFile(filepath.Join(args[0], "mihomo"))
+			name := "mihomo"
+			if runtime.GOOS == "windows" {
+				name += ".exe"
+			}
+			binary, err := os.ReadFile(filepath.Join(args[0], name))
 			if err != nil {
 				log.Fatal(err)
 			}
@@ -61,7 +71,7 @@ func init() {
 	verification.run = func() {
 		switch {
 		case liveNetworkCheck:
-			checkLiveNetwork()
+			checkNativeNetwork()
 		case interaction:
 			err := nativeUntil(func() bool {
 				reply, _ := desktop.perform(context.Background(), func() (DesktopReply, error) { return DesktopReply{State: fmt.Sprint(desktop.hit.Width)}, nil })
@@ -112,4 +122,19 @@ func nativeUntil(check func() bool) error {
 			return ctx.Err()
 		}
 	}
+}
+
+func clearCheckProfile() {
+	if liveNetworkCheck {
+		for _, name := range []string{"proxy-ownership.plist", "system-proxy-ownership.json"} {
+			if _, err := os.Stat(filepath.Join(dataDir, name)); !os.IsNotExist(err) {
+				fmt.Printf("LIVE retained recovery journal in %s\n", dataDir)
+				return
+			}
+		}
+	}
+	if !strings.HasPrefix(filepath.Base(dataDir), "youyu-window-") {
+		return
+	}
+	_ = os.RemoveAll(dataDir)
 }

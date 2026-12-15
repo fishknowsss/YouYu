@@ -17,8 +17,16 @@ import (
 	"time"
 )
 
+type subscriptionSource uint8
+
+const (
+	startupSubscription subscriptionSource = iota
+	refreshSubscription
+	currentSubscription
+)
+
 // Never pass an unvalidated response to a running core, or use a stale copy
-// to acknowledge a user-requested refresh. Only startup may use the cache.
+// to acknowledge a user-requested refresh. Rebinding uses local data only.
 type configurationCandidate struct {
 	config            []byte
 	subscription      []byte
@@ -106,7 +114,7 @@ func isProviderList(data []byte) bool {
 	return found
 }
 
-func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings, remote *RemoteControlConfig, ports RuntimePorts, allowCache bool) (*configurationCandidate, error) {
+func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings, remote *RemoteControlConfig, ports RuntimePorts, source subscriptionSource) (*configurationCandidate, error) {
 	address := strings.TrimSpace(st.SubscriptionURL)
 	if address == "" {
 		return nil, errors.New("请先配置订阅地址")
@@ -159,6 +167,13 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 		}
 		return candidate, nil
 	}
+	if source == currentSubscription {
+		saved, readErr := regularFile(cache, maxSubscriptionBody)
+		if readErr != nil {
+			return nil, errors.New("无法读取当前订阅，请先刷新")
+		}
+		return build(saved, true)
+	}
 	data, err := downloadSubscription(ctx, address)
 	if err == nil {
 		var candidate *configurationCandidate
@@ -170,7 +185,7 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if !allowCache {
+	if source != startupSubscription {
 		return nil, err
 	}
 	if saved, readErr := regularFile(cache, maxSubscriptionBody); readErr == nil && !bytes.Equal(saved, data) {
@@ -246,10 +261,10 @@ func (c *configurationCandidate) commitCache() error {
 	return writeFileAtomic(c.cachePath, c.subscription)
 }
 
-// Refresh while stopped validates and stages the exact bytes without acquiring
+// Reconfiguring while stopped validates and stages the exact bytes without acquiring
 // the system proxy. A running core consumes a validated payload in place so
 // the mixed port and OS proxy ownership survive an update.
-func (m *MihomoProcess) Refresh(ctx context.Context, st AppSettings, remote *RemoteControlConfig, commit func() error) error {
+func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *RemoteControlConfig, source subscriptionSource, commit func() error) error {
 	ports := m.Ports()
 	live := ports.ControllerPort != 0
 	if !live {
@@ -259,7 +274,7 @@ func (m *MihomoProcess) Refresh(ctx context.Context, st AppSettings, remote *Rem
 			return err
 		}
 	}
-	candidate, err := m.prepareConfiguration(ctx, st, remote, ports, false)
+	candidate, err := m.prepareConfiguration(ctx, st, remote, ports, source)
 	if err != nil {
 		return err
 	}
@@ -279,8 +294,10 @@ func (m *MihomoProcess) Refresh(ctx context.Context, st AppSettings, remote *Rem
 	}
 	if bytes.Equal(previous, candidate.config) {
 		// Refresh external provider lists even if the outer YAML is unchanged.
-		if err = m.UpdateProviders(ctx); err != nil {
-			return err
+		if source == refreshSubscription {
+			if err = m.UpdateProviders(ctx); err != nil {
+				return err
+			}
 		}
 		if err = candidate.commitCache(); err != nil {
 			return err

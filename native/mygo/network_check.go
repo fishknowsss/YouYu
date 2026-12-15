@@ -1,4 +1,4 @@
-//go:build youyucheck
+//go:build youyucheck && darwin
 
 package main
 
@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,6 +18,7 @@ import (
 // An explicitly requested local acceptance session uses an ephemeral account
 // and the production service, system preferences and signed XPC client.
 
+func init() { checkNativeNetwork = checkLiveNetwork }
 func checkLiveNetwork() {
 	commandLines := make(chan string)
 	go func() {
@@ -129,18 +129,4 @@ func checkLiveNetwork() {
 			}
 		}
 	}
-}
-func clearCheckProfile() {
-	if liveNetworkCheck {
-		for _, name := range []string{"proxy-ownership.plist", "system-proxy-ownership.json"} {
-			if _, err := os.Stat(filepath.Join(dataDir, name)); !os.IsNotExist(err) {
-				fmt.Printf("LIVE retained recovery journal in %s\n", dataDir)
-				return
-			}
-		}
-	}
-	if !strings.HasPrefix(filepath.Base(dataDir), "youyu-window-") {
-		return
-	}
-	_ = os.RemoveAll(dataDir)
 }

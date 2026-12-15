@@ -3,13 +3,25 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo"
 )
+
+func TestStartupMessage(t *testing.T) {
+	msg := "请先在旧版中关闭代理并退出，再启动新版"
+	if startupMessage(errors.New(msg)) != msg {
+		t.Fatal("lost migration guidance")
+	}
+	if got := startupMessage(&os.PathError{Op: "open", Path: "private-path", Err: os.ErrPermission}); strings.Contains(got, "private-path") || got == "" {
+		t.Fatal("unsafe disk failure detail")
+	}
+}
 
 func TestDesktopPermissions(t *testing.T) {
 	want := map[string][]string{

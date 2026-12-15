@@ -51,3 +51,9 @@
 - 基于 37df504。恢复 Windows 品牌托盘、左键唤回和实际端口的 PowerShell 复制命令。使用 Windows 窗口与 DWM 边界判断桌宠同屏前台全屏，排除系统桌面、普通最大化及覆盖层，连续两次解除才恢复。手动隐藏销毁窗口并移除计时、命中区域和拖拽状态。Windows 通知跟随桌宠所在显示器，Mac 保持主屏右下角。
 - 通知由 Go 根据当前已启用的身份推送，主窗休眠后依然可更新，移除了让渲染进程自行提交通知内容的权限。实际 WebView2 验证后台通知显示、停用清空、伪造通知被拒、4 次桌宠重建和释放、10 次主窗重开，平均 115 ms，最长 120 ms。命令 node native/mygo/product/windows.mjs hibernate。Go vet、带实核的 race 和 youyucheck 测试通过。全屏只完成几何、抖动、手动隐藏和桌面只读调用验证，多屏游戏、跨 DPI 与真实点击待测。
 - 继续移植 Windows TUN。精简内核中的 github.com/metacubex/sing-tun v0.4.21 在 amd64 编译时嵌入驱动。核对 [Windows 管道权限](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)、[服务端进程标识](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getnamedpipeserverprocessid) 和 [ShellExecuteEx 进程句柄](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-shellexecuteinfow)。当前不执行真实提权或系统路由接管。
+
+## 2026-12-16，Windows TUN 和启动恢复
+
+- 基于 78f9d3a。Windows 主进程要求普通用户。仅开启 TUN 时通过同一程序请求按会话授权。主进程与辅助进程双向验证本机管道、程序、进程、会话及用户。只接收固定长度的进程号和端口，验证监听归属，锁定精简内核并校验摘要。中继使用固定配置，复用同一份内核文件。断开、父进程退出和异常回收由管道与 Job 处理。启动失败现在显示原生提示，路径和凭据不进入用户提示。
+- 普通权限子进程实测握手、错误进程拒绝、取消与退出检测。真实内核验证 TUN 配置语法和监听归属，在授权边界模拟拒绝，原进程、端口、配置和 HTTP 转发保持可用，无额外订阅下载。未申请 UAC、未加载驱动或变更机器路由，尚须在隔离 Windows 实机实测允许、拒绝和断电恢复。带离线内核的 Go vet、race、test -tags youyucheck 通过。再次执行 windows.mjs hibernate，桌宠 4 轮、主窗 10 轮全部通过，重开平均 112 ms，最长 120 ms。
+- 后续改用共享契约和行为用例核对 25 个旧版功能领域，优先清退 Electron 产品路径、重复分发脚本和多通道配置。修复、登录项、更新和回退须单独核验。
