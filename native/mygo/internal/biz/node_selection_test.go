@@ -74,7 +74,7 @@ rules: ["MATCH,节点选择"]
 		t.Fatal("automatic strategy not released", err)
 	}
 	m.cacheMu.Lock()
-	m.delayCache["local-b"] = 42
+	m.delayCache["local-b"] = nodeDelay{ms: 42, successes: 1}
 	m.cacheMu.Unlock()
 	replaced.Store(true)
 	snap = callSnapshot(t, svc, "updateSubscription", "[]")

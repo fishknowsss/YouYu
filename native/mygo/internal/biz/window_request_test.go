@@ -17,6 +17,7 @@ func TestWindowRequestBoundary(t *testing.T) {
 		{"testNodeBandwidth", `["东京 1",4]`, []string{`["x",10]`, `["x",3.5]`, `["x","4"]`}},
 		{"saveSettings", `[{"tunEnabled":false,"petWindow":{"x":-34,"y":56},"subscriptionRefreshIntervalHours":12},"advanced-save",null]`, []string{`[{"remoteSubscriptionUrl":"x"},"advanced-save"]`, `[{"controllerSecret":"na"},"advanced-save"]`, `[{"TUNENABLED":true},"advanced-save"]`, `[{"allowLan":true},"easy-start"]`, `[{"tunEnabled":true,"tunEnabled":false},"advanced-save"]`, `[{"petWindow":{"x":null,"y":6}},"advanced-save"]`, `[{},"bad-intent"]`}},
 		{"saveCloudConfig", `[{"subscriptionUrl":"","ruleProfile":"subscription"}]`, []string{`[{"tunEnabled":true}]`, `[{}]`}},
+		{"testAllConnectivity", `[{"requestId":"op-12345678"}]`, []string{`[{"requestId":"x"}]`, `["https://example.invalid"]`}},
 		{"testConnectivity", `["pixverse"]`, []string{`["http://localhost"]`, `["invalid"]`}},
 		{"registerTrafficIdentity", `[{"name":"测试","passphrase":"demo","deviceName":"笔记本"}]`, []string{`[{"name":"X"}]`, `[{"name":"demo","passphrase":"x","deviceKey":"fake"}]`}},
 		{"setCloudEnabled", `[false]`, []string{`["false"]`, `[0]`, `[null]`}},

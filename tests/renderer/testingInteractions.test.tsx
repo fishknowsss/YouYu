@@ -190,9 +190,11 @@ describe('testing interactions', () => {
   it('stops an all-site test, cancels in-flight probes, and does not start more work', async () => {
     const snapshot = await createRunningSnapshot();
     const pending = new Map<string, (error: Error) => void>();
-    const testConnectivity = vi.fn(
-      (_key: ConnectivityServiceKey, request?: OperationRequest) =>
+    let publish: ((result: ConnectivityResult) => void) | undefined;
+    const testAllConnectivity = vi.fn(
+      (request?: OperationRequest, onProgress?: (result: ConnectivityResult) => void) =>
         new Promise<never>((_resolve, reject) => {
+          publish = onProgress;
           if (request) pending.set(request.requestId, reject);
         })
     );
@@ -202,7 +204,7 @@ describe('testing interactions', () => {
     });
     Object.defineProperty(window, 'youyu', {
       configurable: true,
-      value: { testConnectivity, cancelOperation } as unknown as NonNullable<Window['youyu']>
+      value: { testAllConnectivity, cancelOperation } as unknown as NonNullable<Window['youyu']>
     });
     const container = document.createElement('div');
     document.body.append(container);
@@ -215,8 +217,10 @@ describe('testing interactions', () => {
       await Promise.resolve();
     });
 
-    expect(testConnectivity).toHaveBeenCalledTimes(1);
-    expect(testConnectivity.mock.calls[0]?.[0]).toBe('steam');
+    expect(testAllConnectivity).toHaveBeenCalledTimes(1);
+    await act(async () => publish?.(createConnectivityResult('steam', 'Steam', 83)));
+    expect(findServiceRow(container, 'Steam')?.querySelector('.test-status')?.textContent).toBe('可用');
+    expect(container.querySelectorAll('.test-status.testing')).toHaveLength(14);
     const stopButton = findButton(container, '停止');
     expect(stopButton?.disabled).toBe(false);
 
@@ -227,7 +231,10 @@ describe('testing interactions', () => {
     });
 
     expect(cancelOperation).toHaveBeenCalledTimes(1);
-    expect(testConnectivity).toHaveBeenCalledTimes(1);
+    expect(testAllConnectivity).toHaveBeenCalledTimes(1);
+    expect(cancelOperation).toHaveBeenCalledWith(testAllConnectivity.mock.calls[0][0]?.requestId);
+    await act(async () => publish?.(createConnectivityResult('chatgpt', 'ChatGPT', 42)));
+    expect(findServiceRow(container, 'ChatGPT')?.querySelector('.test-status')?.textContent).toBe('未测');
     expect(container.querySelectorAll('.test-status.testing')).toHaveLength(0);
     expect(findButton(container, '测全部')?.disabled).toBe(false);
   });

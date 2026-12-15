@@ -24,16 +24,17 @@ type TunnelTarget struct {
 type TunnelFunc func(context.Context, string, TunnelTarget) error
 
 type Options struct {
-	DeviceKey    func() string
-	ResourcesDir string
-	MihomoSHA256 string
-	DataDir      string
-	AppVersion   string
-	Update       func() AppUpdateSnapshot
-	OnSnapshot   func(AppSnapshot)
-	Endpoint     string
-	TunnelCall   TunnelFunc
-	Platform     PlatformAdapter
+	DeviceKey      func() string
+	ResourcesDir   string
+	MihomoSHA256   string
+	DataDir        string
+	AppVersion     string
+	Update         func() AppUpdateSnapshot
+	OnSnapshot     func(AppSnapshot)
+	OnConnectivity func(context.Context, ConnectivityProgress)
+	Endpoint       string
+	TunnelCall     TunnelFunc
+	Platform       PlatformAdapter
 }
 
 type Service struct {
@@ -852,7 +853,7 @@ func (s *Service) readSnapshot(ctx context.Context, groups map[string]mihomoProx
 		NodeListUnavailable:   nodeListUnavailable,
 		CurrentNode:           currentNode,
 		Nodes:                 nodes,
-		NodeHealth:            s.health.Snapshot(currentNode, running),
+		NodeHealth:            s.health.Snapshot(s.mihomo.LoadedSubscriptionURL(), currentNode, running, nodes),
 		Strategies:            strategies,
 		Mode:                  settings.Mode,
 		Strategy:              activeStrategy,
@@ -1120,10 +1121,8 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		if len(args) > 0 {
 			_ = json.Unmarshal(args[0], &name)
 		}
-		var d *int
-		d, err = s.mihomo.TestNodeDelay(ctx, name, delayTestTimeoutMs)
+		_, err = s.mihomo.TestNodeDelay(ctx, name, delayTestTimeoutMs)
 		if err == nil {
-			s.health.RecordDelay(name, d)
 			result, err = s.ReadSnapshot(ctx)
 		}
 
@@ -1135,9 +1134,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		tCtx, cancel := context.WithCancel(ctx)
 		s.nodeCancel = cancel
 		s.nodeTestMu.Unlock()
-		err = s.mihomo.TestAllNodes(tCtx, nil, func(n ProxyNode) {
-			s.health.RecordDelay(n.Name, n.Delay)
-		})
+		err = s.mihomo.TestAllNodes(tCtx, nil)
 		cancel()
 		if err == nil || errors.Is(err, context.Canceled) {
 			result, err = s.ReadSnapshot(ctx)
@@ -1173,14 +1170,10 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		result, err = TestConnectivityService(opCtx, s.mihomo, key)
 
 	case "testAllConnectivity":
-		var all []ConnectivityResult
-		all, err = TestAllConnectivity(ctx, s.mihomo)
-		if err == nil {
-			if cur, cErr := s.mihomo.GetCurrentNode(ctx); cErr == nil && cur != "" {
-				s.health.SaveAvailability(cur, all)
-			}
-			result = all
-		}
+		req := parseReq(0)
+		opCtx, done := s.withOperation(ctx, req)
+		defer done()
+		result, err = s.connectivityBatch(opCtx, req)
 
 	case "closeConnections":
 		if s.isRunning() {

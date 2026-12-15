@@ -275,6 +275,8 @@ export type OperationRequest = {
   requestId: string;
 };
 
+export type ConnectivityProgress = OperationRequest & { result: ConnectivityResult };
+
 export type AppSnapshot = {
   cloudEnabled?: boolean;
   cloudRuleProfile?: RuleProfile;
@@ -343,7 +345,10 @@ export type YouYuApi = {
   testAllNodes: () => Promise<AppSnapshot>;
   cancelNodeTests: () => Promise<AppSnapshot>;
   testConnectivity: (key: ConnectivityServiceKey, request?: OperationRequest) => Promise<ConnectivityResult>;
-  testAllConnectivity: () => Promise<ConnectivityResult[]>;
+  testAllConnectivity: (
+    request?: OperationRequest,
+    onProgress?: (result: ConnectivityResult) => void
+  ) => Promise<ConnectivityResult[]>;
   closeConnections: () => Promise<AppSnapshot>;
   updateSubscription: (request?: OperationRequest) => Promise<AppSnapshot>;
   saveSettings: (

@@ -21,6 +21,7 @@ var mihomoDigest string
 var resourceDir, dataDir string
 var verifyWindow bool
 var service = &Business{}
+var ConnectivityUpdated = mygo.NewEvent[biz.ConnectivityProgress]("youyu:connectivity")
 
 type Business struct {
 	mu            sync.Mutex
@@ -60,8 +61,14 @@ func (s *Business) start() error {
 		AppVersion:   productVersion,
 		Update:       updateState,
 		OnSnapshot:   desktop.rememberTraySnapshot,
-		Endpoint:     endpoint,
-		TunnelCall:   nativeTunnel,
+		OnConnectivity: func(ctx context.Context, progress biz.ConnectivityProgress) {
+			w := mygo.CallerWindow(ctx)
+			if w != nil && desktop.isMainWindow(w) && mygo.CallerPage(ctx) == w.Page() && ctx.Err() == nil {
+				_ = ConnectivityUpdated.Emit(w, progress)
+			}
+		},
+		Endpoint:   endpoint,
+		TunnelCall: nativeTunnel,
 	})
 	if err != nil {
 		finishFixture()

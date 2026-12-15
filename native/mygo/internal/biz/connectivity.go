@@ -1,8 +1,12 @@
 package biz
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,30 +31,22 @@ type connectivityServiceDef struct {
 	Kind     string // "trace" | "http" | "flow"
 }
 
-var connectivityServices = []connectivityServiceDef{
-	{"steam", "Steam", "https://store.steampowered.com", "https://store.steampowered.com/robots.txt", "special", "http"},
-	{"steamNetwork", "Steam 联机", "https://api.steampowered.com", "https://api.steampowered.com/ISteamDirectory/GetCMList/v1/?cellid=0&format=json", "special", "http"},
-	{"steamCloud", "Steam 云同步", "https://steamcloud-ugc.storage.googleapis.com", "https://steamcloud-ugc.storage.googleapis.com", "special", "http"},
-	{"chatgpt", "ChatGPT", "https://chatgpt.com", "https://chatgpt.com/cdn-cgi/trace", "ai", "trace"},
-	{"claude", "Claude", "https://claude.ai", "https://claude.ai/cdn-cgi/trace", "ai", "trace"},
-	{"gemini", "Gemini", "https://gemini.google.com", "https://gemini.google.com", "ai", "http"},
-	{"flow", "Flow", "https://labs.google/fx/tools/flow", "https://labs.google/fx/tools/flow", "special", "flow"},
-	{"pixverse", "PixVerse", "https://app.pixverse.ai", "https://app.pixverse.ai", "ai", "http"},
-	{"microsoftStore", "Microsoft 商店", "https://apps.microsoft.com", "https://apps.microsoft.com", "special", "http"},
-	{"discord", "Discord", "https://discord.com", "https://discord.com/api/v10/gateway", "special", "http"},
-	{"turnstile", "Cloudflare 验证", "https://challenges.cloudflare.com", "https://challenges.cloudflare.com/turnstile/v0/api.js", "special", "http"},
-	{"recaptcha", "Google 验证", "https://www.recaptcha.net", "https://www.recaptcha.net/recaptcha/api.js", "special", "http"},
-	{"hcaptcha", "hCaptcha", "https://js.hcaptcha.com", "https://js.hcaptcha.com/1/api.js", "special", "http"},
-	{"google", "Google", "https://www.google.com", "https://www.google.com/generate_204", "global", "http"},
-	{"cloudflare", "Cloudflare", "https://www.cloudflare.com", "https://www.cloudflare.com/cdn-cgi/trace", "global", "trace"},
-}
+// The native probe queue, React page and website demo use the same order.
+//
+//go:embed connectivity.json
+var serviceCatalog []byte
 
-// Optional extra diagnostic service (t.co short-link redirect check) for
-// detecting nodes/Carriers that block X/Twitter short links.
-var shortLinkService = connectivityServiceDef{
-	Key: "tco", Name: "t.co 短链", URL: "https://t.co", ProbeURL: "https://t.co",
-	Category: "special", Kind: "http",
-}
+var connectivityServices = func() []connectivityServiceDef {
+	var services []connectivityServiceDef
+	if err := json.Unmarshal(serviceCatalog, &services); err != nil {
+		panic(err)
+	}
+	return services
+}()
+
+// Retain the standalone Windows diagnostic without adding a site to Mac's
+// 15-row dashboard or visiting it as part of a normal batch.
+var pixverseService = connectivityServiceDef{"pixverse", "PixVerse", "https://app.pixverse.ai", "https://app.pixverse.ai", "ai", "http"}
 
 var regionDisplayNames = map[string]string{
 	"JP": "日本", "HK": "中国香港", "TW": "中国台湾", "SG": "新加坡", "US": "美国", "KR": "韩国",
@@ -63,8 +59,8 @@ var regionDisplayNames = map[string]string{
 func ConnectivityServiceCount() int { return len(connectivityServices) }
 
 func findConnectivityService(key string) (connectivityServiceDef, bool) {
-	if key == shortLinkService.Key {
-		return shortLinkService, true
+	if key == pixverseService.Key {
+		return pixverseService, true
 	}
 	for _, s := range connectivityServices {
 		if s.Key == key {
@@ -116,15 +112,19 @@ func TestConnectivityService(ctx context.Context, mihomo *MihomoProcess, key str
 	if !ok {
 		return ConnectivityResult{}, fmt.Errorf("unknown connectivity service: %s", key)
 	}
-	if !mihomo.IsRunning() {
-		return ConnectivityResult{
-			Key: svc.Key, Name: svc.Name, URL: svc.URL, Category: svc.Category,
-			Status: "failed", StatusText: "未启动", Reachability: "unknown", Error: "先启动代理",
-		}, nil
+	ctx, _, done := mihomo.probeSession(ctx)
+	defer done()
+	probe, err := mihomo.newConnectivityProbe()
+	if err != nil {
+		return ConnectivityResult{}, err
 	}
+	return probe.test(ctx, svc)
+}
+
+func (p *connectivityProbe) test(ctx context.Context, svc connectivityServiceDef) (ConnectivityResult, error) {
 	checkedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	attempts := 1
-	if svc.Key == "steam" || svc.Key == "steamNetwork" || svc.Key == "steamCloud" {
+	if svc.steam() {
 		attempts = 2
 	}
 	var response probeResponse
@@ -133,7 +133,7 @@ func TestConnectivityService(ctx context.Context, mihomo *MihomoProcess, key str
 		if ctx.Err() != nil {
 			return ConnectivityResult{}, ctx.Err()
 		}
-		response, probeErr = mihomo.runHTTPProbe(ctx, svc.ProbeURL, svc.Kind == "trace")
+		response, probeErr = p.runHTTPProbe(ctx, svc.ProbeURL, svc.Kind == "trace")
 		if probeErr == nil {
 			break
 		}
@@ -182,38 +182,97 @@ func TestConnectivityService(ctx context.Context, mihomo *MihomoProcess, key str
 	}, nil
 }
 
-func TestAllConnectivity(ctx context.Context, mihomo *MihomoProcess) ([]ConnectivityResult, error) {
+type ConnectivityProgress struct {
+	RequestID string             `json:"requestId"`
+	Result    ConnectivityResult `json:"result"`
+}
+
+// Keep Steam's three diagnostics sequential, followed by at most three
+// concurrent sites. A canceled page stops dispatch and joins active probes.
+func (s *Service) connectivityBatch(parent context.Context, req *OperationRequest) ([]ConnectivityResult, error) {
+	m := s.mihomo
+	ctx, generation, done := m.probeSession(parent)
+	defer done()
+	probe, err := m.newConnectivityProbe()
+	if err != nil {
+		return nil, err
+	}
+	scope := m.LoadedSubscriptionURL()
+	started, _ := m.GetCurrentNode(ctx)
 	results := make([]ConnectivityResult, len(connectivityServices))
-	sem := make(chan struct{}, 3)
-	var wg sync.WaitGroup
-	var firstErr error
-	var errMu sync.Mutex
-	for i, svc := range connectivityServices {
+	run := func(i int) {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return
 		}
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(idx int, key string) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			r, err := TestConnectivityService(ctx, mihomo, key)
-			if err != nil {
-				errMu.Lock()
-				if firstErr == nil {
-					firstErr = err
-				}
-				errMu.Unlock()
-				return
+		r, err := probe.test(ctx, connectivityServices[i])
+		if err != nil || ctx.Err() != nil {
+			return
+		}
+		results[i] = r
+		if req != nil && s.opts.OnConnectivity != nil {
+			s.opts.OnConnectivity(ctx, ConnectivityProgress{RequestID: req.RequestID, Result: r})
+		}
+	}
+	first := 0
+	for first < len(connectivityServices) && connectivityServices[first].steam() {
+		run(first)
+		first++
+	}
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for range min(3, len(results)-first) {
+		wg.Go(func() {
+			for i := range jobs {
+				run(i)
 			}
-			results[idx] = r
-		}(i, svc.Key)
+		})
 	}
+	for i := first; i < len(results) && ctx.Err() == nil; i++ {
+		jobs <- i
+	}
+	close(jobs)
 	wg.Wait()
-	if firstErr != nil {
-		return nil, firstErr
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return results, nil
+	// Never persist the test under a node that became active mid-batch.
+	if started != "" && scope != "" {
+		node, err := m.GetCurrentNode(ctx)
+		if err == nil && node == started && scope == m.LoadedSubscriptionURL() {
+			m.cacheMu.Lock()
+			current := m.generation == generation
+			m.cacheMu.Unlock()
+			if current && ctx.Err() == nil {
+				if err := s.health.SaveAvailability(scope, node, results); err != nil {
+					s.logs.Append("无法保存本次节点测试结果")
+				} else {
+					s.notifyDesktop()
+				}
+			}
+		}
+	}
+	return results, ctx.Err()
+}
+
+type connectivityProbe struct {
+	core   *MihomoProcess
+	client *http.Client
+}
+
+func (m *MihomoProcess) newConnectivityProbe() (*connectivityProbe, error) {
+	port := m.Ports().MixedPort
+	if port <= 0 {
+		return nil, errors.New("请先启动代理")
+	}
+	client, err := newProxiedHTTPClient(fmt.Sprintf("http://127.0.0.1:%d", port), 20*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	return &connectivityProbe{core: m, client: client}, nil
+}
+
+func (s connectivityServiceDef) steam() bool {
+	return s.Key == "steam" || s.Key == "steamNetwork" || s.Key == "steamCloud"
 }
 
 type probeRoute struct {
@@ -241,11 +300,7 @@ func (m *MihomoProcess) probeRoute(ctx context.Context, port int) probeRoute {
 	return info
 }
 
-func (m *MihomoProcess) runHTTPProbe(ctx context.Context, probeURL string, captureBody bool) (probeResponse, error) {
-	client, err := newProxiedHTTPClient(fmt.Sprintf("http://127.0.0.1:%d", m.Ports().MixedPort), 20*time.Second)
-	if err != nil {
-		return probeResponse{}, err
-	}
+func (p *connectivityProbe) runHTTPProbe(ctx context.Context, probeURL string, captureBody bool) (probeResponse, error) {
 	started := time.Now()
 	var connectDone, tlsDone, firstByte time.Time
 	var lookup sync.Once
@@ -258,7 +313,7 @@ func (m *MihomoProcess) runHTTPProbe(ctx context.Context, probeURL string, captu
 			lookup.Do(func() {
 				if addr, ok := info.Conn.LocalAddr().(*net.TCPAddr); ok {
 					start := time.Now()
-					route = m.probeRoute(ctx, addr.Port)
+					route = p.core.probeRoute(ctx, addr.Port)
 					lookupDuration = time.Since(start)
 				}
 			})
@@ -285,7 +340,7 @@ func (m *MihomoProcess) runHTTPProbe(ctx context.Context, probeURL string, captu
 		return probeResponse{}, err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 YouYu Connectivity Check")
-	resp, err := client.Do(req)
+	resp, err := p.client.Do(req)
 	if err != nil {
 		return probeResponse{}, err
 	}
@@ -395,46 +450,30 @@ type nodeHealthFile struct {
 }
 
 type NodeHealthStore struct {
-	mu       sync.Mutex
-	filePath string
-	delays   map[string]struct {
-		delay     *int
-		status    string
-		checkedAt string
-	}
+	mu        sync.Mutex
+	filePath  string
+	file      *nodeHealthFile
+	loadError error
 }
 
 func NewNodeHealthStore(baseDir string) *NodeHealthStore {
-	return &NodeHealthStore{
-		filePath: filepath.Join(baseDir, "node-health.json"),
-		delays: map[string]struct {
-			delay     *int
-			status    string
-			checkedAt string
-		}{},
-	}
+	return &NodeHealthStore{filePath: filepath.Join(baseDir, "node-health.json")}
 }
 
-func (s *NodeHealthStore) RecordDelay(nodeName string, delay *int) {
-	if nodeName == "" {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st := "failed"
-	if delay != nil && *delay > 0 {
-		st = "measured"
-	}
-	s.delays[nodeName] = struct {
-		delay     *int
-		status    string
-		checkedAt string
-	}{delay: delay, status: st, checkedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+// Windows 1.8.7 used SHA256(JSON.stringify([subscriptionUrl,nodeName])).
+// In particular '&' in a signed address must not be HTML-escaped.
+func availabilityKey(scope, nodeName string) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode([2]string{scope, nodeName})
+	sum := sha256.Sum256(bytes.TrimSuffix(buf.Bytes(), []byte{'\n'}))
+	return hex.EncodeToString(sum[:])
 }
 
-func (s *NodeHealthStore) SaveAvailability(nodeName string, results []ConnectivityResult) {
-	if nodeName == "" || len(results) == 0 {
-		return
+func (s *NodeHealthStore) SaveAvailability(scope, nodeName string, results []ConnectivityResult) error {
+	if nodeName == "" || scope == "" || len(results) == 0 {
+		return nil
 	}
 	avail := 0
 	for _, r := range results {
@@ -451,66 +490,86 @@ func (s *NodeHealthStore) SaveAvailability(nodeName string, results []Connectivi
 		tone = "warning"
 	}
 	now := time.Now()
-	rec := StoredNodeAvailability{
-		NodeName:       nodeName,
-		Date:           now.Format("2006-01-02"),
-		CheckedAt:      now.UTC().Format(time.RFC3339Nano),
-		AvailableCount: avail,
-		TotalCount:     total,
-		Percent:        pct,
-		Tone:           tone,
-	}
+	rec := StoredNodeAvailability{NodeName: nodeName, Date: now.Format("2006-01-02"), CheckedAt: now.UTC().Format(time.RFC3339Nano), AvailableCount: avail, TotalCount: total, Percent: pct, Tone: tone}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A later explicit test can recover from a transient read failure.
+	if s.loadError != nil {
+		s.file = nil
+		s.loadError = nil
+	}
 	f := s.readLocked()
-	f.AvailabilityByNode[nodeName] = rec
-	_ = writeJSONAtomic(s.filePath, f)
+	if s.loadError != nil {
+		return s.loadError
+	}
+	key := availabilityKey(scope, nodeName)
+	old, exists := f.AvailabilityByNode[key]
+	f.AvailabilityByNode[key] = rec
+	if err := writeJSONAtomic(s.filePath, f); err != nil {
+		if exists {
+			f.AvailabilityByNode[key] = old
+		} else {
+			delete(f.AvailabilityByNode, key)
+		}
+		return err
+	}
+	return nil
 }
 
-func (s *NodeHealthStore) Snapshot(nodeName string, running bool) CurrentNodeHealth {
-	out := CurrentNodeHealth{
-		NodeName:    nodeName,
-		DelayStatus: "untested",
-		Availability: NodeAvailabilitySnapshot{
-			Status:     "untested",
-			TotalCount: ConnectivityServiceCount(),
-		},
-	}
-	if !running || nodeName == "" {
+func (s *NodeHealthStore) Snapshot(scope, nodeName string, running bool, nodes []ProxyNode) CurrentNodeHealth {
+	out := CurrentNodeHealth{NodeName: nodeName, DelayStatus: "untested", Availability: NodeAvailabilitySnapshot{Status: "untested", TotalCount: ConnectivityServiceCount()}}
+	if !running || nodeName == "" || scope == "" {
 		return out
+	}
+	// Share the exact result shown in the list, including the core's own
+	// measurement when no manual probe has run. No extra network request.
+	for i := range nodes {
+		n := &nodes[i]
+		if !n.Active || n.Name != nodeName {
+			continue
+		}
+		switch {
+		case n.TestState == "testing":
+			out.DelayStatus = "testing"
+		case n.TestState == "failed":
+			out.DelayStatus = "failed"
+		case n.Delay != nil:
+			out.DelayStatus = "measured"
+			out.Delay = n.Delay
+		}
+		if n.checkedAt != 0 {
+			out.DelayCheckedAt = time.Unix(0, n.checkedAt).UTC().Format(time.RFC3339Nano)
+		}
+		break
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if d, ok := s.delays[nodeName]; ok {
-		out.DelayStatus = d.status
-		out.Delay = d.delay
-		out.DelayCheckedAt = d.checkedAt
-	}
 	f := s.readLocked()
-	if rec, ok := f.AvailabilityByNode[nodeName]; ok && rec.Date == time.Now().Format("2006-01-02") {
-		avail := rec.AvailableCount
-		pct := rec.Percent
-		out.Availability = NodeAvailabilitySnapshot{
-			Status:         "measured",
-			TotalCount:     rec.TotalCount,
-			AvailableCount: &avail,
-			Percent:        &pct,
-			Tone:           rec.Tone,
-			CheckedAt:      rec.CheckedAt,
-		}
+	if len(f.AvailabilityByNode) == 0 {
+		return out
+	}
+	if rec, ok := f.AvailabilityByNode[availabilityKey(scope, nodeName)]; ok && rec.NodeName == nodeName && rec.Date == time.Now().Format("2006-01-02") {
+		out.Availability = NodeAvailabilitySnapshot{Status: "measured", TotalCount: rec.TotalCount, AvailableCount: &rec.AvailableCount, Percent: &rec.Percent, Tone: rec.Tone, CheckedAt: rec.CheckedAt}
 	}
 	return out
 }
 
-func (s *NodeHealthStore) readLocked() nodeHealthFile {
-	def := nodeHealthFile{Version: 2, AvailabilityByNode: map[string]StoredNodeAvailability{}}
+// The locked single-instance profile has a single writer. Opening the
+// health file on every snapshot is especially expensive on Windows.
+func (s *NodeHealthStore) readLocked() *nodeHealthFile {
+	if s.file != nil {
+		return s.file
+	}
+	s.file = &nodeHealthFile{Version: 2, AvailabilityByNode: map[string]StoredNodeAvailability{}}
 	data, err := os.ReadFile(s.filePath)
-	if err != nil {
-		return def
+	if errors.Is(err, os.ErrNotExist) {
+		return s.file
 	}
 	var f nodeHealthFile
-	if err := json.Unmarshal(data, &f); err != nil || f.Version != 2 || f.AvailabilityByNode == nil {
-		return def
+	if err != nil || json.Unmarshal(data, &f) != nil || f.Version != 2 || f.AvailabilityByNode == nil {
+		s.loadError = errors.New("无法读取已有节点记录")
+		return s.file
 	}
-	return f
+	s.file = &f
+	return s.file
 }

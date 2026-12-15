@@ -6,6 +6,7 @@ import type {
   ConnectivityServiceKey,
   ConnectivityStatus
 } from '../../shared/ipc';
+import { connectivityServices as services } from '../../shared/connectivity';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { createOperationRequest } from '../operationRequest';
 
@@ -19,34 +20,6 @@ type TestRow = ConnectivityResult & {
 
 type TestResults = Record<ConnectivityServiceKey, TestRow>;
 type ConnectivityApi = NonNullable<Window['youyu']>;
-
-const services: Array<{
-  key: ConnectivityServiceKey;
-  name: string;
-  url: string;
-  category: ConnectivityCategory;
-}> = [
-  { key: 'steam', name: 'Steam', url: 'https://store.steampowered.com', category: 'special' },
-  { key: 'steamNetwork', name: 'Steam 联机', url: 'https://api.steampowered.com', category: 'special' },
-  {
-    key: 'steamCloud',
-    name: 'Steam 云同步',
-    url: 'https://steamcloud-ugc.storage.googleapis.com',
-    category: 'special'
-  },
-  { key: 'chatgpt', name: 'ChatGPT', url: 'https://chatgpt.com', category: 'ai' },
-  { key: 'claude', name: 'Claude', url: 'https://claude.ai', category: 'ai' },
-  { key: 'gemini', name: 'Gemini', url: 'https://gemini.google.com', category: 'ai' },
-  { key: 'flow', name: 'Flow', url: 'https://labs.google/fx/tools/flow', category: 'special' },
-  { key: 'microsoftStore', name: 'Microsoft 商店', url: 'https://apps.microsoft.com', category: 'special' },
-  { key: 'discord', name: 'Discord', url: 'https://discord.com', category: 'special' },
-  { key: 'turnstile', name: 'Cloudflare 验证', url: 'https://challenges.cloudflare.com', category: 'special' },
-  { key: 'recaptcha', name: 'Google 验证', url: 'https://www.recaptcha.net', category: 'special' },
-  { key: 'hcaptcha', name: 'hCaptcha', url: 'https://js.hcaptcha.com', category: 'special' },
-  { key: 'google', name: 'Google', url: 'https://www.google.com', category: 'global' },
-  { key: 'cloudflare', name: 'Cloudflare', url: 'https://www.cloudflare.com', category: 'global' },
-  { key: 'tco', name: 't.co 短链', url: 'https://t.co', category: 'special' }
-];
 
 const maxCacheEntries = 12;
 const connectivityCache = new Map<string, { results: TestResults; activeKey: ConnectivityServiceKey }>();
@@ -120,15 +93,31 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
 
   async function testAll() {
     const api = window.youyu;
-    if (!api || !proxyReady || individualRunsRef.current.size > 0) return;
+    if (!api || !proxyReady || busyAll || stoppingAll || individualRunsRef.current.size > 0) return;
 
     const runGeneration = ++runGenerationRef.current;
     setBusyAll(true);
     commitResults((current) => markAllTesting(current, true), runGeneration);
     selectActiveKey('steam');
+    const request = createOperationRequest();
+    activeRequestIdsRef.current.add(request.requestId);
     try {
-      await testConnectivityQueue(api, runGeneration);
+      const results = await api.testAllConnectivity(request, (result) => {
+        commitResults((current) => ({ ...current, [result.key]: result }), runGeneration);
+      });
+      commitResults((current) => {
+        const next = { ...current };
+        for (const result of results) next[result.key] = result;
+        return next;
+      }, runGeneration);
+    } catch (error) {
+      commitResults((current) => {
+        const next = { ...current };
+        for (const { key } of services) if (next[key].testing) next[key] = createFailedResult(next[key], error);
+        return next;
+      }, runGeneration);
     } finally {
+      activeRequestIdsRef.current.delete(request.requestId);
       if (activeRef.current && runGenerationRef.current === runGeneration) setBusyAll(false);
       commitResults((current) => markAllTesting(current, false), runGeneration);
     }
@@ -179,50 +168,6 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
     } finally {
       activeRequestIdsRef.current.delete(request.requestId);
     }
-  }
-
-  async function testConnectivityQueue(api: ConnectivityApi, runGeneration: number) {
-    const steamServices = services.filter((service) => isSteamService(service.key));
-    for (const service of steamServices) {
-      if (!(await testQueuedService(api, service, runGeneration))) return;
-    }
-
-    const queue = services.filter((service) => !isSteamService(service.key));
-    const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
-      while (queue.length) {
-        if (!activeRef.current || runGenerationRef.current !== runGeneration) return;
-        const service = queue.shift();
-        if (!service) continue;
-        if (!(await testQueuedService(api, service, runGeneration))) return;
-      }
-    });
-
-    await Promise.all(workers);
-  }
-
-  async function testQueuedService(api: ConnectivityApi, service: (typeof services)[number], runGeneration: number) {
-    if (!activeRef.current || runGenerationRef.current !== runGeneration) return false;
-    try {
-      const result = await requestConnectivityTest(api, service.key);
-      if (!activeRef.current || runGenerationRef.current !== runGeneration) return false;
-      commitResults(
-        (current) => ({
-          ...current,
-          [service.key]: result
-        }),
-        runGeneration
-      );
-    } catch (error) {
-      if (!activeRef.current || runGenerationRef.current !== runGeneration) return false;
-      commitResults(
-        (current) => ({
-          ...current,
-          [service.key]: createFailedResult(current[service.key], error)
-        }),
-        runGeneration
-      );
-    }
-    return true;
   }
 
   return (
@@ -355,28 +300,38 @@ function SummaryItem({ label, value, tone }: { label: string; value: number | st
   );
 }
 
+// Traffic and update events keep the immutable nodes array. Sorting and
+// serializing a large roster is only necessary when the array itself changes.
+const rosterKeys = new WeakMap<AppSnapshot['nodes'], string>();
+
 export function getConnectivityCacheKey(snapshot: AppSnapshot): string {
-  return JSON.stringify({
-    subscription: snapshot.subscriptionUrl.trim(),
-    subscriptionRevision: snapshot.subscriptionRevision ?? 0,
-    remoteSubscription: snapshot.remoteSubscriptionUrl?.trim() ?? '',
-    identity: snapshot.trafficIdentity
-      ? [snapshot.trafficIdentity.userId, snapshot.trafficIdentity.deviceId, snapshot.trafficIdentity.registeredAt]
-      : [],
-    node: snapshot.currentNode || '未连接',
-    nodeSet: snapshot.nodes.map((node) => node.name).sort(),
-    mode: snapshot.mode,
-    strategy: snapshot.strategy,
-    ruleProfile: snapshot.ruleProfile,
-    routing: {
-      systemProxy: snapshot.features.systemProxyEnabled,
-      dns: snapshot.features.dnsEnhanced,
-      sniffer: snapshot.features.snifferEnabled,
-      tun: snapshot.features.tunEnabled,
-      strictRoute: snapshot.features.strictRouteEnabled,
-      allowLan: snapshot.features.allowLan
-    }
-  });
+  let roster = rosterKeys.get(snapshot.nodes);
+  if (roster === undefined) {
+    roster = JSON.stringify(snapshot.nodes.map((node) => node.name).sort());
+    rosterKeys.set(snapshot.nodes, roster);
+  }
+  return (
+    JSON.stringify({
+      subscription: snapshot.subscriptionUrl.trim(),
+      subscriptionRevision: snapshot.subscriptionRevision ?? 0,
+      remoteSubscription: snapshot.remoteSubscriptionUrl?.trim() ?? '',
+      identity: snapshot.trafficIdentity
+        ? [snapshot.trafficIdentity.userId, snapshot.trafficIdentity.deviceId, snapshot.trafficIdentity.registeredAt]
+        : [],
+      node: snapshot.currentNode || '未连接',
+      mode: snapshot.mode,
+      strategy: snapshot.strategy,
+      ruleProfile: snapshot.ruleProfile,
+      routing: {
+        systemProxy: snapshot.features.systemProxyEnabled,
+        dns: snapshot.features.dnsEnhanced,
+        sniffer: snapshot.features.snifferEnabled,
+        tun: snapshot.features.tunEnabled,
+        strictRoute: snapshot.features.strictRouteEnabled,
+        allowLan: snapshot.features.allowLan
+      }
+    }) + roster
+  );
 }
 
 function getCachedActiveKey(cacheKey: string): ConnectivityServiceKey {
@@ -469,10 +424,6 @@ function createFailedResult(row: TestRow, error: unknown): TestRow {
     testing: false,
     error: error instanceof Error ? error.message : String(error)
   };
-}
-
-function isSteamService(key: ConnectivityServiceKey): boolean {
-  return key === 'steam' || key === 'steamNetwork' || key === 'steamCloud';
 }
 
 function getSummary(rows: TestRow[]) {

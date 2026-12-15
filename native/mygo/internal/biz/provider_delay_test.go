@@ -107,7 +107,7 @@ func TestLiveProviderDelay(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- m.TestAllNodes(ctx, nodes, nil) }()
+	go func() { done <- m.TestAllNodes(ctx, nodes) }()
 	deadline := time.After(2 * time.Second)
 	for range delayTestConcurrency * len(delayTargets) {
 		select {
@@ -147,7 +147,7 @@ func TestLiveProviderDelay(t *testing.T) {
 	}
 	// Changing subscriptions also interrupts the queue. No outstanding or
 	// future delay request may run in the new subscription's controller.
-	go func() { done <- m.TestAllNodes(t.Context(), nodes, nil) }()
+	go func() { done <- m.TestAllNodes(t.Context(), nodes) }()
 	deadline = time.After(2 * time.Second)
 	for range delayTestConcurrency * len(delayTargets) {
 		select {
@@ -193,7 +193,7 @@ func BenchmarkLiveProvider(b *testing.B) {
 		b.ReportAllocs()
 		calls.calls.Store(0)
 		for b.Loop() {
-			if err := s.mihomo.TestAllNodes(b.Context(), nodes[:24], nil); err != nil {
+			if err := s.mihomo.TestAllNodes(b.Context(), nodes[:24]); err != nil {
 				b.Fatal(err)
 			}
 		}

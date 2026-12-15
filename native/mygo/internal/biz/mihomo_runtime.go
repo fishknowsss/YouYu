@@ -203,14 +203,12 @@ type MihomoProcess struct {
 
 	cacheMu        sync.Mutex
 	generation     uint64
-	delayContext   context.Context
-	cancelDelays   context.CancelFunc
+	probeContext   context.Context
+	cancelProbes   context.CancelFunc
 	cancelDownload context.CancelFunc
 	catalog        *nodeCatalog
-	delayCache     map[string]int
-	probeSuccess   map[string]int
+	delayCache     map[string]nodeDelay
 	pendingDelays  map[string]context.Context
-	testStateCache map[string]string
 	providerCache  map[string]string
 }
 
@@ -229,11 +227,9 @@ func NewMihomoProcess(binaryPath, userDataDir string, platform PlatformAdapter, 
 			Timeout:       5 * time.Second,
 			Transport:     &http.Transport{DisableCompression: true, IdleConnTimeout: 30 * time.Second, MaxIdleConns: delayTestConcurrency * len(delayTargets), MaxIdleConnsPerHost: delayTestConcurrency * len(delayTargets)},
 		},
-		delayCache:     map[string]int{},
-		probeSuccess:   map[string]int{},
-		pendingDelays:  map[string]context.Context{},
-		testStateCache: map[string]string{},
-		providerCache:  map[string]string{},
+		delayCache:    map[string]nodeDelay{},
+		pendingDelays: map[string]context.Context{},
+		providerCache: map[string]string{},
 	}
 }
 
@@ -922,14 +918,20 @@ func (m *MihomoProcess) UpdateProviders(ctx context.Context) error {
 	return nil
 }
 
+type nodeDelay struct {
+	ms        int
+	successes int
+	checkedAt int64
+}
+
 // A batch belongs to the current subscription. Resetting it cancels both
 // pending HTTP work and the queue, including requests that have not begun.
-func (m *MihomoProcess) delaySession(parent context.Context) (context.Context, uint64, func()) {
+func (m *MihomoProcess) probeSession(parent context.Context) (context.Context, uint64, func()) {
 	m.cacheMu.Lock()
-	if m.delayContext == nil {
-		m.delayContext, m.cancelDelays = context.WithCancel(context.Background())
+	if m.probeContext == nil {
+		m.probeContext, m.cancelProbes = context.WithCancel(context.Background())
 	}
-	scope, generation := m.delayContext, m.generation
+	scope, generation := m.probeContext, m.generation
 	m.cacheMu.Unlock()
 	ctx, cancel := context.WithCancel(parent)
 	stop := context.AfterFunc(scope, cancel)
@@ -937,7 +939,7 @@ func (m *MihomoProcess) delaySession(parent context.Context) (context.Context, u
 }
 
 func (m *MihomoProcess) TestNodeDelay(parent context.Context, name string, timeoutMs int) (*int, error) {
-	ctx, generation, done := m.delaySession(parent)
+	ctx, generation, done := m.probeSession(parent)
 	defer done()
 	return m.measureDelay(ctx, generation, name, timeoutMs)
 }
@@ -994,16 +996,15 @@ func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, nam
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	m.probeSuccess[name] = successes
+	measured := nodeDelay{successes: successes, checkedAt: time.Now().UnixNano()}
+	if successes != 0 {
+		measured.ms = (sum + successes/2) / successes
+	}
+	m.delayCache[name] = measured
 	if successes == 0 {
-		delete(m.delayCache, name)
-		m.testStateCache[name] = "failed"
 		return nil, nil
 	}
-	avg := (sum + successes/2) / successes
-	m.delayCache[name] = avg
-	m.testStateCache[name] = "tested"
-	return &avg, nil
+	return &measured.ms, nil
 }
 
 func proxyResource(name, provider string) string {
@@ -1013,8 +1014,8 @@ func proxyResource(name, provider string) string {
 	return "/proxies/" + url.PathEscape(name)
 }
 
-func (m *MihomoProcess) TestAllNodes(parent context.Context, nodes []ProxyNode, onTested func(ProxyNode)) error {
-	ctx, generation, done := m.delaySession(parent)
+func (m *MihomoProcess) TestAllNodes(parent context.Context, nodes []ProxyNode) error {
+	ctx, generation, done := m.probeSession(parent)
 	defer done()
 	if len(nodes) == 0 {
 		var err error
@@ -1032,19 +1033,7 @@ func (m *MihomoProcess) TestAllNodes(parent context.Context, nodes []ProxyNode, 
 				if i >= len(nodes) {
 					return
 				}
-				n := nodes[i]
-				delay, err := m.measureDelay(ctx, generation, n.Name, delayTestTimeoutMs)
-				if err != nil {
-					continue
-				}
-				if onTested != nil {
-					n.Delay = delay
-					n.TestState = "tested"
-					if delay == nil {
-						n.TestState = "failed"
-					}
-					onTested(n)
-				}
+				_, _ = m.measureDelay(ctx, generation, nodes[i].Name, delayTestTimeoutMs)
 			}
 		})
 	}
@@ -1077,7 +1066,7 @@ func (m *MihomoProcess) SelectBestUsableNode(ctx context.Context, policy NodeSel
 		preferred = nodes
 		remaining = nil
 	}
-	if err := m.TestAllNodes(ctx, preferred, nil); err != nil {
+	if err := m.TestAllNodes(ctx, preferred); err != nil {
 		return "", err
 	}
 	if best := m.pickBest(preferred); best != "" {
@@ -1086,7 +1075,7 @@ func (m *MihomoProcess) SelectBestUsableNode(ctx context.Context, policy NodeSel
 		}
 	}
 	if policy.RegionFallback == "global" && len(remaining) > 0 {
-		if err := m.TestAllNodes(ctx, remaining, nil); err != nil {
+		if err := m.TestAllNodes(ctx, remaining); err != nil {
 			return "", err
 		}
 		if best := m.pickBest(remaining); best != "" {
@@ -1104,11 +1093,12 @@ func (m *MihomoProcess) pickBest(nodes []ProxyNode) string {
 	var best string
 	var successes, delay int
 	for _, n := range nodes {
-		d := m.delayCache[n.Name]
+		measured := m.delayCache[n.Name]
+		d := measured.ms
 		if d <= 0 {
 			continue
 		}
-		count := m.probeSuccess[n.Name]
+		count := measured.successes
 		if best == "" || count > successes || count == successes && d < delay {
 			best, successes, delay = n.Name, count, d
 		}

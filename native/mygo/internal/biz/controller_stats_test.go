@@ -119,7 +119,11 @@ func TestLiveSessionStats(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("SSL_CERT_FILE", ca)
-	result, err := m.runHTTPProbe(ctx, server.URL, true)
+	probe, err := m.newConnectivityProbe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := probe.runHTTPProbe(ctx, server.URL, true)
 	if err != nil {
 		t.Fatal(err)
 	}
