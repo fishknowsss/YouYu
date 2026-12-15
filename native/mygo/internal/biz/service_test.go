@@ -271,7 +271,7 @@ func TestSilentBackgroundErrorsDoNotTripLastErrorAndRetryEOF(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	status, body, err := requestJSONWithFallback(context.Background(), http.MethodGet, srv.URL+"/ping", "", nil, "", 1024)
+	status, body, err := requestJSONWithFallback(context.Background(), testCloudTransport(t), http.MethodGet, srv.URL+"/ping", "", nil, "", 1024)
 	if err != nil || status != 200 || !strings.Contains(string(body), `"ok":true`) {
 		t.Fatalf("expected transient EOF retry to succeed, got status=%d body=%q err=%v attempts=%d", status, string(body), err, attempts)
 	}

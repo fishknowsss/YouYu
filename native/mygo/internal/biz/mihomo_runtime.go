@@ -150,32 +150,20 @@ func buildTLSConfig() *tls.Config {
 	return config
 }
 
-func newHTTPClient(timeout time.Duration, proxy func(*http.Request) (*url.URL, error)) *http.Client {
-	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			Proxy:             proxy,
-			DisableKeepAlives: true,
-			TLSClientConfig:   buildTLSConfig(),
-			DialContext:       (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
-		},
+func newHTTPTransport(proxy func(*http.Request) (*url.URL, error)) *http.Transport {
+	return &http.Transport{
+		Proxy:             proxy,
+		DisableKeepAlives: true,
+		TLSClientConfig:   buildTLSConfig(),
+		DialContext:       (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
 	}
+}
+
+func newHTTPClient(timeout time.Duration, proxy func(*http.Request) (*url.URL, error)) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: newHTTPTransport(proxy)}
 }
 
 func newDirectHTTPClient(timeout time.Duration) *http.Client { return newHTTPClient(timeout, nil) }
-
-func hasEnvProxy() bool {
-	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
-		if strings.TrimSpace(os.Getenv(k)) != "" {
-			return true
-		}
-	}
-	return false
-}
-
-func newSystemEnvHTTPClient(timeout time.Duration) *http.Client {
-	return newHTTPClient(timeout, http.ProxyFromEnvironment)
-}
 
 func newProxiedHTTPClient(proxyURL string, timeout time.Duration) (*http.Client, error) {
 	u, err := url.Parse(proxyURL)

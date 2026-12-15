@@ -95,6 +95,7 @@ export function CloudPanel({ snapshot, busy, message, onEnable, onRegister, onSa
       {!enabled ? (
         <>
           <p>启用后可恢复账号、同步订阅和配置、上报用量并接收通知。停用期间的用量仅保存在本机。</p>
+          <p>请先退出旧版。如有未同步用量，将备份旧账本并写入共用编号。</p>
           <div className="registration-actions has-cancel">
             <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>
               取消

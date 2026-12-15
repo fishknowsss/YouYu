@@ -131,24 +131,26 @@ func validateLedger(f *trafficFile) error {
 	return nil
 }
 
-func (m *migrationRecord) importUsage(base, stage string) error {
+func (m *migrationRecord) readLegacyUsage(base string) (*trafficFile, []byte, error) {
+	var original []byte
 	var ledger trafficFile
 	found, err := m.read(base, "traffic.json", func(data []byte) error {
 		var f trafficFile
 		if err := json.Unmarshal(data, &f); err != nil {
 			return err
 		}
-		if len(f.ProtectedDevice) > 0 {
+		if len(f.ProtectedDevice) > 0 || f.LegacyBatch != nil {
 			return errNewerProfile
 		}
 		if err := validateLedger(&f); err != nil {
 			return err
 		}
 		ledger = f
+		original = data
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	var journal trafficJournal
 	hasJournal, err := m.read(base, "traffic-journal.json", func(data []byte) error {
@@ -174,10 +176,10 @@ func (m *migrationRecord) importUsage(base, stage string) error {
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if !found && !hasJournal {
-		return nil
+		return nil, nil, nil
 	}
 	normalizeLedger(&ledger)
 	applied := map[string]bool{}
@@ -189,12 +191,22 @@ func (m *migrationRecord) importUsage(base, stage string) error {
 			continue
 		}
 		applyTraffic(&ledger, ledger.Identity != nil, entry.Upload, entry.Download, entry.NodeName, entry.Duration, entry.RecordedAt)
+		ledger.AppliedJournalIDs = append(ledger.AppliedJournalIDs, entry.ID)
 		m.JournalEntries++
 	}
-	ledger.AppliedJournalIDs = []string{}
 	if err := validateLedger(&ledger); err != nil {
+		return nil, nil, err
+	}
+	return &ledger, original, nil
+}
+
+func (m *migrationRecord) importUsage(base, stage string) error {
+	ledger, _, err := m.readLegacyUsage(base)
+	if err != nil || ledger == nil {
 		return err
 	}
+	ledger.AppliedJournalIDs = []string{}
+	ledger.LegacyBatch = legacyRemainder(ledger)
 	// Offline statistics retain only measured local usage. Credentials, cloud
 	// totals, pending reports and server messages never enter this ledger.
 	local := normalizeLedger(&trafficFile{
@@ -208,7 +220,7 @@ func (m *migrationRecord) importUsage(base, stage string) error {
 		return nil
 	}
 	cloudDir := filepath.Join(stage, "cloud")
-	if err := writeJSONAtomic(filepath.Join(cloudDir, "traffic.json"), ledger); err != nil {
+	if err = writeJSONAtomic(filepath.Join(cloudDir, "traffic.json"), ledger); err != nil {
 		return err
 	}
 	if ledger.Identity == nil {
