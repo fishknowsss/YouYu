@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -59,7 +60,7 @@ func configureWindowFixture() (string, func(), error) {
 					cfg["ruleProfile"] = body.RuleProfile
 				}
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"config": cfg})
+			_ = json.NewEncoder(w).Encode(map[string]any{"config": cfg, "notice": UserNotice{Revision: 1, Message: "本机测试", Tone: "info", UpdatedAt: time.Now().UTC().Format(time.RFC3339), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -182,6 +183,36 @@ func verifyHibernateCycles() error {
 	time.Sleep(800 * time.Millisecond)
 	fmt.Printf("HIBERNATED pid=%d\n", os.Getpid())
 
+	// Recreate the pet from its tray action. Every hide must revoke the
+	// previous window role and release timers, drag state and hit testing.
+	for i := 0; i < 4; i++ {
+		var window *mygo.Window
+		_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
+			desktop.showPetLocked(false)
+			window = desktop.pet
+			return DesktopReply{}, nil
+		})
+		if err != nil || window == nil {
+			return fmt.Errorf("pet %d not created", i)
+		}
+		if err = nativeUntil(func() bool {
+			v, e := nativeEval(window, `return !!document.querySelector(".pet-root .pet-sprite")&&typeof window.youyu.wavePet==="function"&&typeof window.youyu.start==="undefined"&&window.__youyuSmokeErrors.length===0;`)
+			return e == nil && v == true
+		}); err != nil {
+			return fmt.Errorf("pet %d page missing: %w", i, err)
+		}
+		_, err = desktop.perform(context.Background(), func() (DesktopReply, error) {
+			desktop.hidePetLocked(false)
+			if desktop.pet != nil || desktop.petVisible || desktop.petReady || desktop.drag != nil || desktop.drop != nil || len(desktop.steps) > 0 || !desktop.fullscreen.next.IsZero() || desktop.roleOf(window) != "" {
+				return DesktopReply{}, errors.New("hidden pet retained a native role, input or timer")
+			}
+			return DesktopReply{}, nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	fmt.Println("Pet native and renderer release passed: 4 cycles")
 	const cycles = 10
 	var maxReopen, totalReopen time.Duration
 	for i := 0; i < cycles; i++ {
@@ -313,6 +344,19 @@ await new Promise(r=>setTimeout(r,20));document.querySelector('button[type="subm
 	if err := check("registered snapshot", `const s=await window.youyu.getSnapshot();return s.trafficIdentity.name==='本机验收'&&s.trafficIdentity.deviceName==='隔离测试机'&&s.remoteConfigReady===true&&s.status==='stopped';`); err != nil {
 		return err
 	}
+	if err := nativeUntil(func() bool {
+		notice := desktop.noticeWindow()
+		if notice == nil {
+			return false
+		}
+		v, err := nativeEval(notice, `return document.querySelector(".desktop-notice-root")?.textContent.includes("本机测试")`)
+		return err == nil && v == true
+	}); err != nil {
+		return fmt.Errorf("native cloud notice missing: %w", err)
+	}
+	if err := check("reject renderer-authored notice", `try{await window.mygo.call("Desktop.Invoke","publishNotice",{});return false}catch{return true}`); err != nil {
+		return err
+	}
 	if err := capture("account"); err != nil {
 		return err
 	}
@@ -331,6 +375,18 @@ await new Promise(r=>setTimeout(r,20));document.querySelector('button[type="subm
 		}
 		if err := until(`const s=await window.youyu.getSnapshot();return !s.cloudEnabled&&!s.trafficIdentity&&!s.userNotice&&!s.remoteSubscriptionUrl&&document.querySelector(".cloud-panel .wide-button")?.textContent==="启用"`); err != nil {
 			return fmt.Errorf("did not restore local profile: %w", err)
+		}
+	}
+	if updateFixture != "1" {
+		if err := nativeUntil(func() bool {
+			notice := desktop.noticeWindow()
+			if notice == nil {
+				return true
+			}
+			v, err := nativeEval(notice, `return !document.querySelector(".desktop-notice-root")?.textContent.includes("本机测试")`)
+			return err == nil && v == true && !notice.IsVisible()
+		}); err != nil {
+			return fmt.Errorf("disabled notice persisted: %w", err)
 		}
 	}
 	if err := check("close", `document.querySelector(".cloud-close").click();return true;`); err != nil {

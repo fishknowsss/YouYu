@@ -305,6 +305,9 @@ rules:
 		t.Fatal("not running with local subscription")
 	}
 	ports := s.mihomo.Ports()
+	if s.MixedPort() != ports.MixedPort || s.MixedPort() <= 0 {
+		t.Fatal("missing tray port")
+	}
 	if got, _, _ := k.GetStringValue("ProxyServer"); got != fmt.Sprintf("127.0.0.1:%d", ports.MixedPort) {
 		t.Fatal("unmanaged proxy")
 	}

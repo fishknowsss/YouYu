@@ -45,3 +45,9 @@
 - Windows 真实精简内核测试扩展到停机刷新、运行中替换节点、无效订阅、模拟保存失败、杀死专属子进程、代理记录回收、回环服务 503 后使用最近缓存。期间用真实 HTTP 转发确认可用。带 YOUYU_MIHOMO_DIR 执行 go -C native/mygo vet ./... 与 go -C native/mygo test -race -count=1 ./... 均通过。未改系统代理。
 - 云弹窗切换时保留页面和草稿，禁用背景焦点，错误留在表单。两种模式统一软件更新动作及状态。node native/mygo/product/windows.mjs check 再次通过，含真实 WebView2 模态焦点、登记、停用及返回焦点。Vitest 默认并行 run tests/renderer tests/shared 通过 31 文件 220 测试。原生前端类型检查通过。全仓类型检查还有 3 条旧 Electron 主进程和 preload 不符合新契约，待退役，不补第二套接口。
 - 下一步补齐 Windows 原生托盘、全屏避让、通知、TUN、故障恢复及更新交接，按旧 25 个领域建双端回归清单。未完成正式安装、实际系统接管或 Apple Silicon 实机验收。
+
+## 2026-12-16，原生托盘、桌宠和通知
+
+- 基于 37df504。恢复 Windows 品牌托盘、左键唤回和实际端口的 PowerShell 复制命令。使用 Windows 窗口与 DWM 边界判断桌宠同屏前台全屏，排除系统桌面、普通最大化及覆盖层，连续两次解除才恢复。手动隐藏销毁窗口并移除计时、命中区域和拖拽状态。Windows 通知跟随桌宠所在显示器，Mac 保持主屏右下角。
+- 通知由 Go 根据当前已启用的身份推送，主窗休眠后依然可更新，移除了让渲染进程自行提交通知内容的权限。实际 WebView2 验证后台通知显示、停用清空、伪造通知被拒、4 次桌宠重建和释放、10 次主窗重开，平均 115 ms，最长 120 ms。命令 node native/mygo/product/windows.mjs hibernate。Go vet、带实核的 race 和 youyucheck 测试通过。全屏只完成几何、抖动、手动隐藏和桌面只读调用验证，多屏游戏、跨 DPI 与真实点击待测。
+- 继续移植 Windows TUN。精简内核中的 github.com/metacubex/sing-tun v0.4.21 在 amd64 编译时嵌入驱动。核对 [Windows 管道权限](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)、[服务端进程标识](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getnamedpipeserverprocessid) 和 [ShellExecuteEx 进程句柄](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-shellexecuteinfow)。当前不执行真实提权或系统路由接管。

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"math"
@@ -88,7 +89,7 @@ func main() {
 				err = initDesktop(desktop, m)
 			}
 			if err == nil {
-				err = desktop.load()
+				_, err = desktop.perform(context.Background(), func() (DesktopReply, error) { return DesktopReply{}, desktop.load() })
 			}
 			if err != nil {
 				fail(err)

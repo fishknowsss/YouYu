@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -34,6 +35,12 @@ type traySnapshotView struct {
 }
 
 func formatProxyExportCommand(port int) string {
+	if port < 1 || port > 65535 {
+		return ""
+	}
+	if runtime.GOOS == "windows" {
+		return fmt.Sprintf("$env:HTTPS_PROXY = $env:HTTP_PROXY = 'http://127.0.0.1:%d'\r\n$env:ALL_PROXY = 'socks5://127.0.0.1:%d'", port, port)
+	}
 	return fmt.Sprintf("export https_proxy=http://127.0.0.1:%d http_proxy=http://127.0.0.1:%d all_proxy=socks5://127.0.0.1:%d", port, port, port)
 }
 
@@ -428,6 +435,12 @@ func (d *Desktop) applyTraySnapshot() {
 	if json.Unmarshal(raw, &view) != nil {
 		return
 	}
+	service.mu.Lock()
+	engine := service.engine
+	service.mu.Unlock()
+	if engine != nil {
+		view.Ports.MixedPort = engine.MixedPort()
+	}
 	openAtLogin := mygo.App.OpenAtLogin()
 	digest := traySnapshotDigest(view, openAtLogin)
 	trayState.mu.Lock()
@@ -469,7 +482,7 @@ func (d *Desktop) runTrayCall(method, args string) {
 func shouldRefreshTrayAfterRPC(method string) bool {
 	switch method {
 	case "start", "stop", "restart", "repair", "saveSettings",
-		"selectNode", "selectBestAutoNode", "selectStrategy",
+		"selectNode", "selectBestAutoNode", "selectStrategy", "setMode", "saveCloudConfig",
 		"testNode", "testAllNodes", "updateSubscription",
 		"setCloudEnabled", "syncRemoteConfig", "registerTrafficIdentity":
 		return true

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 
@@ -12,7 +13,7 @@ import (
 
 func TestDesktopPermissions(t *testing.T) {
 	want := map[string][]string{
-		"main":    {"role", "wave", "startDrag", "stopDrag", "passthrough", "showMain", "petState", "notice", "acknowledge", "publishNotice", "mainReady"},
+		"main":    {"role", "wave", "startDrag", "stopDrag", "passthrough", "showMain", "petState", "notice", "acknowledge", "mainReady"},
 		"pet":     {"role", "wave", "startDrag", "stopDrag", "passthrough", "showMain", "petState", "hitRegion", "petMenu"},
 		"notice":  {"role", "notice", "acknowledge"},
 		"unknown": {},
@@ -220,6 +221,12 @@ func TestBuildProductTrayItems(t *testing.T) {
 		t.Fatal("expected quick settings and update tray items")
 	}
 	wantCmd := "export https_proxy=http://127.0.0.1:7897 http_proxy=http://127.0.0.1:7897 all_proxy=socks5://127.0.0.1:7897"
+	if runtime.GOOS == "windows" {
+		wantCmd = "$env:HTTPS_PROXY = $env:HTTP_PROXY = 'http://127.0.0.1:7897'\r\n$env:ALL_PROXY = 'socks5://127.0.0.1:7897'"
+	}
+	if formatProxyExportCommand(-1) != "" || formatProxyExportCommand(65536) != "" {
+		t.Fatal("exported invalid port")
+	}
 	if got := formatProxyExportCommand(7897); got != wantCmd {
 		t.Fatalf("formatProxyExportCommand = %q, want %q", got, wantCmd)
 	}

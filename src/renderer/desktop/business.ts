@@ -2,25 +2,16 @@ import { ipcChannels, canWindowRoleInvokeIpc, type AppSnapshot, type YouYuApi } 
 
 export function liveBusiness(
   call: (name: string, args: unknown[]) => Promise<string>,
-  notice: (snapshot: AppSnapshot) => Promise<unknown>,
   dispose: Array<() => void>
 ) {
   const listeners = new Set<(value: AppSnapshot) => void>();
   let latest = 0;
-  let previousNotice: string | undefined;
   let active = true;
   async function invoke(name: string, args: unknown[]) {
     const token = ++latest;
     const value = JSON.parse(await call(name, args));
     if (value && typeof value === 'object' && 'traffic' in value && token === latest && active) {
-      const signature = JSON.stringify(value.userNotice ?? null);
-      if (signature !== previousNotice) {
-        await notice(value);
-        previousNotice = signature;
-      }
-      if (token === latest) {
-        listeners.forEach((listener) => listener(value));
-      }
+      listeners.forEach((listener) => listener(value));
     }
     return value;
   }
