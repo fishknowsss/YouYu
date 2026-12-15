@@ -11,13 +11,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
-type trayNodeView struct {
-	Name   string `json:"name"`
-	Delay  *int   `json:"delay,omitempty"`
-	Active bool   `json:"active,omitempty"`
-}
+type trayNodeView = biz.ProxyNode
 
 type traySnapshotView struct {
 	Status      string `json:"status"`
@@ -68,6 +65,7 @@ func formatTrayBytes(bytes int64) string {
 var trayState struct {
 	mu          sync.Mutex
 	lastDigest  string
+	pending     *traySnapshotView
 	refreshGate chan struct{}
 }
 
@@ -99,9 +97,9 @@ func formatTrayStatusLine(v traySnapshotView) string {
 			return fmt.Sprintf("已连接（%s）", modeDisplayLabel(v.Mode))
 		}
 		if d := currentNodeDelay(v); d > 0 {
-			return fmt.Sprintf("已连接 · %s · %dms（%s）", node, d, modeDisplayLabel(v.Mode))
+			return fmt.Sprintf("已连接  %s  %dms（%s）", node, d, modeDisplayLabel(v.Mode))
 		}
-		return fmt.Sprintf("已连接 · %s（%s）", node, modeDisplayLabel(v.Mode))
+		return fmt.Sprintf("已连接  %s（%s）", node, modeDisplayLabel(v.Mode))
 	case "failed":
 		return "连接异常"
 	default:
@@ -111,7 +109,7 @@ func formatTrayStatusLine(v traySnapshotView) string {
 
 func formatTrayDetailLine(v traySnapshotView) string {
 	if v.Traffic.TodayUpload > 0 || v.Traffic.TodayDownload > 0 {
-		return fmt.Sprintf("今日流量 ↑ %s · ↓ %s", formatTrayBytes(v.Traffic.TodayUpload), formatTrayBytes(v.Traffic.TodayDownload))
+		return fmt.Sprintf("今日流量 ↑ %s  ↓ %s", formatTrayBytes(v.Traffic.TodayUpload), formatTrayBytes(v.Traffic.TodayDownload))
 	}
 	if v.Status == "running" && v.Ports.MixedPort > 0 {
 		return fmt.Sprintf("本地端口 127.0.0.1:%d", v.Ports.MixedPort)
@@ -124,13 +122,13 @@ func formatTrayTooltip(v traySnapshotView) string {
 		node := strings.TrimSpace(v.CurrentNode)
 		if node != "" && node != "未连接" {
 			if d := currentNodeDelay(v); d > 0 {
-				return fmt.Sprintf("YouYu · %s (%dms)", node, d)
+				return fmt.Sprintf("YouYu  %s (%dms)", node, d)
 			}
-			return "YouYu · " + node
+			return "YouYu  " + node
 		}
-		return "YouYu · 已连接"
+		return "YouYu  已连接"
 	}
-	return "YouYu · 未连接"
+	return "YouYu  未连接"
 }
 
 func isTrayStrategyNode(name string) bool {
@@ -264,7 +262,7 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView, openAtLogin bool) []*
 			if n.Delay != nil && *n.Delay > 0 {
 				label = fmt.Sprintf("%s  %dms", n.Name, *n.Delay)
 				if fastestName != "" && n.Name == fastestName {
-					label += " · 最快"
+					label += "  最快"
 				}
 			}
 			encodedName, _ := json.Marshal([]string{n.Name})
@@ -408,6 +406,10 @@ func (d *Desktop) trayRefreshWorker(gate <-chan struct{}) {
 				return
 			case <-time.After(120 * time.Millisecond):
 			}
+			select {
+			case <-gate:
+			default:
+			}
 			d.applyTraySnapshot()
 		}
 	}
@@ -421,26 +423,49 @@ func traySnapshotDigest(v traySnapshotView, openAtLogin bool) string {
 	return string(digestBytes)
 }
 
+func trayView(snapshot biz.AppSnapshot) traySnapshotView {
+	view := traySnapshotView{Status: snapshot.Status, Mode: snapshot.Mode, Strategy: snapshot.Strategy, CurrentNode: snapshot.CurrentNode, Nodes: snapshot.Nodes}
+	view.Traffic.TodayUpload = snapshot.Traffic.TodayUpload
+	view.Traffic.TodayDownload = snapshot.Traffic.TodayDownload
+	return view
+}
+
+// Reuse only menu fields from an RPC already completed in this burst.
+func rememberTraySnapshot(snapshot biz.AppSnapshot) {
+	view := trayView(snapshot)
+	trayState.mu.Lock()
+	trayState.pending = &view
+	trayState.mu.Unlock()
+	desktop.scheduleTrayRefresh()
+}
+
 func (d *Desktop) applyTraySnapshot() {
 	if d.stopping.Load() || d.tray == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	raw, err := service.call(ctx, "getSnapshot", json.RawMessage("[]"))
-	if err != nil {
-		return
-	}
-	var view traySnapshotView
-	if json.Unmarshal(raw, &view) != nil {
 		return
 	}
 	service.mu.Lock()
 	engine := service.engine
 	service.mu.Unlock()
-	if engine != nil {
-		view.Ports.MixedPort = engine.MixedPort()
+	if engine == nil {
+		return
 	}
+	trayState.mu.Lock()
+	pending := trayState.pending
+	trayState.pending = nil
+	trayState.mu.Unlock()
+	var view traySnapshotView
+	if pending != nil {
+		view = *pending
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		snapshot, err := engine.ReadSnapshot(ctx)
+		if err != nil {
+			return
+		}
+		view = trayView(snapshot)
+	}
+	view.Ports.MixedPort = engine.MixedPort()
 	openAtLogin := mygo.App.OpenAtLogin()
 	digest := traySnapshotDigest(view, openAtLogin)
 	trayState.mu.Lock()
@@ -466,6 +491,11 @@ func (d *Desktop) applyTraySnapshot() {
 
 func (d *Desktop) runTrayCall(method, args string) {
 	_, err := service.call(context.Background(), method, json.RawMessage(args))
+	d.action(func() {
+		if d.main != nil && d.mainReady {
+			_ = SnapshotChanged.Emit(d.main, true)
+		}
+	})
 	d.scheduleTrayRefresh()
 	if err != nil {
 		d.action(d.showMain)
@@ -476,17 +506,5 @@ func (d *Desktop) runTrayCall(method, args string) {
 			Message: err.Error(),
 			Buttons: []string{"好"},
 		})
-	}
-}
-
-func shouldRefreshTrayAfterRPC(method string) bool {
-	switch method {
-	case "start", "stop", "restart", "repair", "saveSettings",
-		"selectNode", "selectBestAutoNode", "selectStrategy", "setMode", "saveCloudConfig",
-		"testNode", "testAllNodes", "updateSubscription",
-		"setCloudEnabled", "syncRemoteConfig", "registerTrafficIdentity":
-		return true
-	default:
-		return false
 	}
 }

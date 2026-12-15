@@ -390,7 +390,11 @@
     {
       "id": "install",
       "title": "更新安装交接与重开确认",
-      "sources": [],
+      "sources": [
+        "internal/bundle/bundle.go",
+        "internal/bundle/archive.go",
+        "cmd/payload/main.go"
+      ],
       "methods": [
         "installUpdate"
       ],

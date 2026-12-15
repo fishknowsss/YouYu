@@ -77,3 +77,21 @@ export function stageRuntime(resources) {
   copyRuntimeFile(join(go('env', 'GOROOT'), 'LICENSE'), join(resources, 'Go-LICENSE.txt'));
   return m;
 }
+
+export function recordProduct(resources, version, runtime) {
+  const target = win ? 'windows-x64' : 'mac-arm64';
+  const coreSha256 = sha256(join(resources, win ? 'mihomo.exe' : 'mihomo'));
+  const sourceSha256 = runtime.correspondingSourceSha256;
+  writeFileSync(
+    join(resources, 'YouYu.json'),
+    JSON.stringify({ schema: 2, name: 'YouYu', version, target, coreSha256, sourceSha256 }, null, 2) + '\n'
+  );
+  return coreSha256;
+}
+
+export function verifyProduct(directory, version, archive) {
+  const target = win ? 'windows-x64' : 'mac-arm64';
+  const args = ['run', '-mod=readonly', './cmd/payload', '-dir', directory, '-target', target, '-version', version];
+  if (archive) args.push('-out', archive);
+  execFileSync('go', args, { cwd: here, stdio: 'inherit', windowsHide: true });
+}

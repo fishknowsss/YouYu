@@ -41,6 +41,13 @@ type DesktopReply struct {
 	Snapshot NoticeSnapshot `json:"snapshot"`
 }
 
+type usagePatch struct {
+	Traffic biz.PersistentTrafficStats `json:"traffic"`
+	Runtime biz.RuntimeStats           `json:"runtime"`
+}
+
+var SnapshotChanged = mygo.NewEvent[bool]("youyu:changed")
+var UsageUpdated = mygo.NewEvent[usagePatch]("youyu:usage")
 var PetUpdated = mygo.NewEvent[string]("youyu:pet")
 var NoticeUpdated = mygo.NewEvent[NoticeSnapshot]("youyu:notice")
 var NoticeAcknowledged = mygo.NewEvent[int64]("youyu:acknowledged")
@@ -490,10 +497,7 @@ func (d *Desktop) hibernateMainLocked() {
 	d.mainShowPending = false
 	d.mainGen++
 	old.Destroy()
-	go func() {
-		runtime.GC()
-		debug.FreeOSMemory()
-	}()
+	go debug.FreeOSMemory()
 }
 
 func (d *Desktop) hidePetLocked(persist bool) {
@@ -513,10 +517,7 @@ func (d *Desktop) hidePetLocked(persist bool) {
 			d.petReady = false
 			d.ignoring = false
 			old.Destroy()
-			go func() {
-				runtime.GC()
-				debug.FreeOSMemory()
-			}()
+			go debug.FreeOSMemory()
 		} else {
 			d.pet.Hide()
 		}
@@ -712,6 +713,13 @@ func (d *Desktop) waitForRenderer(w *mygo.Window, gen uint64) {
 		if d.mainWindow() != w {
 			return
 		}
+		var readyAlready bool
+		if _, err := d.perform(ctx, func() (DesktopReply, error) {
+			readyAlready = d.mainReady || d.mainGen != gen
+			return DesktopReply{}, nil
+		}); err != nil || readyAlready {
+			return
+		}
 		// Give a hidden WKWebView a chance to finish the layout after its
 		// modules mount. This also covers a lost renderer-ready notification.
 		mounted, err := w.Page().EvalContext(ctx, `!!document.querySelector('.app-shell, .renderer-snapshot-actions, .renderer-snapshot-state[role="alert"]')`)
@@ -752,8 +760,10 @@ func (d *Desktop) run() {
 	engine := service.engine
 	service.mu.Unlock()
 	var changes <-chan struct{}
+	var samples <-chan biz.RuntimeStats
 	if engine != nil {
 		changes = engine.DesktopChanges()
+		samples = engine.Samples()
 	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
@@ -799,7 +809,18 @@ func (d *Desktop) run() {
 			if d.main != nil && !d.stopping.Load() {
 				_ = updateEvent.Emit(d.main, updateState())
 			}
+		case stats := <-samples:
+			if d.main != nil && d.mainReady && d.main.IsVisible() && !d.main.IsMinimized() {
+				_, usage := engine.Usage()
+				_ = UsageUpdated.Emit(d.main, usagePatch{Traffic: usage, Runtime: stats})
+			}
 		case <-changes:
+			trayState.mu.Lock()
+			trayState.pending = nil
+			trayState.mu.Unlock()
+			if d.main != nil && d.mainReady {
+				_ = SnapshotChanged.Emit(d.main, true)
+			}
 			d.setNativeNotice(engine.ActiveNotice())
 			d.scheduleTrayRefresh()
 		case req := <-d.requests:

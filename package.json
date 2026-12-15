@@ -13,6 +13,7 @@
     "test": "vitest run && npm run test:go",
     "test:go": "node scripts/desktop.mjs test",
     "test:race": "node scripts/desktop.mjs race",
+    "test:payload": "node scripts/desktop.mjs payload",
     "test:window": "node scripts/desktop.mjs check",
     "test:hibernate": "node scripts/desktop.mjs hibernate",
     "test:product": "node scripts/desktop.mjs product",

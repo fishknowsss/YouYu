@@ -61,6 +61,11 @@ switch (action) {
     go('vet', './...');
     go('vet', '-tags', 'youyucheck', './...');
     break;
+  case 'payload': {
+    process.env.YOUYU_TEST_APP_DIR = win ? join(native, '.cache/windows') : app;
+    go('test', '-v', '-count=1', './internal/bundle');
+    break;
+  }
   case 'test':
   case 'race':
   case 'coverage':

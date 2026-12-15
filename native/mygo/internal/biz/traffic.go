@@ -886,6 +886,7 @@ func (r *TrafficReporter) proxyURL() string {
 type TrafficTracker struct {
 	flushMu      sync.Mutex
 	record       func(int64, int64, string, int64, time.Time)
+	onSample     func(RuntimeStats, string)
 	mihomo       *MihomoProcess
 	onLog        func(string)
 	stopCh       chan struct{}
@@ -986,6 +987,9 @@ func (t *TrafficTracker) sample(ctx context.Context) error {
 
 	if upDelta > 0 || downDelta > 0 || (node != "" && durMs > 0) {
 		t.record(upDelta, downDelta, node, durMs, now)
+	}
+	if t.onSample != nil {
+		t.onSample(stats, node)
 	}
 	t.observeCodexConnections(ctx, stats.Connections, now)
 	return nil

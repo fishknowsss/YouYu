@@ -248,14 +248,16 @@ type AppDiagnostics struct {
 }
 
 type AppUpdateSnapshot struct {
-	CurrentVersion   string   `json:"currentVersion"`
-	BuildChannel     string   `json:"buildChannel"`
-	UpdateChannel    string   `json:"updateChannel"`
-	Status           string   `json:"status"`
-	AvailableVersion string   `json:"availableVersion,omitempty"`
-	Percent          *float64 `json:"percent,omitempty"`
-	CheckedAt        string   `json:"checkedAt,omitempty"`
-	Message          string   `json:"message,omitempty"`
+	CurrentVersion   string  `json:"currentVersion"`
+	BuildChannel     string  `json:"buildChannel"`
+	UpdateChannel    string  `json:"updateChannel"`
+	Status           string  `json:"status"`
+	AvailableVersion string  `json:"availableVersion,omitempty"`
+	Percent          float64 `json:"percent,omitempty"`
+	Transferred      int64   `json:"transferredBytes,omitempty"`
+	Total            int64   `json:"totalBytes,omitempty"`
+	CheckedAt        string  `json:"checkedAt,omitempty"`
+	Message          string  `json:"message,omitempty"`
 }
 
 type NodeSelectionNotice struct {

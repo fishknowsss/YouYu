@@ -58,6 +58,8 @@ func (s *Business) start() error {
 		MihomoSHA256: mihomoDigest,
 		DataDir:      dataDir,
 		AppVersion:   productVersion,
+		Update:       updateState,
+		OnSnapshot:   rememberTraySnapshot,
 		Endpoint:     endpoint,
 		TunnelCall:   nativeTunnel,
 	})
@@ -177,9 +179,6 @@ func (s *Business) Invoke(ctx context.Context, method, arguments string) (string
 	if err != nil {
 		return "", err
 	}
-	if shouldRefreshTrayAfterRPC(method) {
-		desktop.scheduleTrayRefresh()
-	}
 	if method == "exportDiagnostics" {
 		var report struct {
 			Text  string
@@ -200,7 +199,7 @@ func (s *Business) Invoke(ctx context.Context, method, arguments string) (string
 		}
 		return fmt.Sprintf(`{"canceled":false,"exportedCount":%d}`, report.Count), nil
 	}
-	return string(withUpdateState(value)), nil
+	return string(value), nil
 }
 
 func (s *Business) close() error {

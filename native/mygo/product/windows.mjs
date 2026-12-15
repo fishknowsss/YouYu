@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { stageRuntime } from './runtime.mjs';
+import { recordProduct, stageRuntime, verifyProduct } from './runtime.mjs';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 
@@ -26,9 +26,10 @@ run(process.execPath, [
   join(res, 'web')
 ]);
 const runtime = stageRuntime(res);
+const digest = recordProduct(res, version, runtime);
 const flags = [
   '-X',
-  'main.mihomoDigest=' + runtime.binarySha256,
+  'main.mihomoDigest=' + digest,
   '-s',
   '-w',
   '-buildid=',
@@ -47,6 +48,7 @@ run(
   ['build', ...(verify ? ['-tags', 'youyucheck'] : []), '-trimpath', '-ldflags', flags.join(' '), '-o', exe, '.'],
   { env: { ...process.env, CGO_ENABLED: '0' } }
 );
+if (!verify) verifyProduct(dist, version);
 if (verify)
   run(exe, ['-verify-window'], {
     timeout: 90000,

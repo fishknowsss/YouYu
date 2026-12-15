@@ -29,6 +29,8 @@ type Options struct {
 	MihomoSHA256 string
 	DataDir      string
 	AppVersion   string
+	Update       func() AppUpdateSnapshot
+	OnSnapshot   func(AppSnapshot)
 	Endpoint     string
 	TunnelCall   TunnelFunc
 	Platform     PlatformAdapter
@@ -72,6 +74,8 @@ type Service struct {
 	closeMu   sync.Mutex
 
 	changes    chan struct{}
+	samples    chan RuntimeStats
+	lastNode   string // protected by stateMu
 	schedStop  chan struct{}
 	schedReset chan struct{}
 }
@@ -106,6 +110,7 @@ func NewService(opts Options) (*Service, error) {
 		status:     "stopped",
 		activeOps:  map[string]*context.CancelFunc{},
 		changes:    make(chan struct{}, 1),
+		samples:    make(chan RuntimeStats, 1),
 		schedStop:  make(chan struct{}),
 		schedReset: make(chan struct{}, 1),
 	}
@@ -147,6 +152,7 @@ func NewService(opts Options) (*Service, error) {
 	)
 	s.mihomo.expectedHash = opts.MihomoSHA256
 	s.tracker = NewTrafficTracker(s.recordTraffic, s.mihomo, func(line string) { s.logs.Append(line) })
+	s.tracker.onSample = s.publishSample
 
 	if err := s.restoreNetwork(context.Background()); err != nil {
 		s.stateMu.Lock()
@@ -175,6 +181,37 @@ func NewService(opts Options) (*Service, error) {
 // Collapse state changes while the desktop is busy. The native shell reads
 // the current account when consuming the event, never a stale renderer payload.
 func (s *Service) DesktopChanges() <-chan struct{} { return s.changes }
+func (s *Service) Samples() <-chan RuntimeStats    { return s.samples }
+
+// The tracker already reads counters and the active selector. Reuse that
+// sample, dropping connection metadata before it can reach a window.
+func (s *Service) publishSample(stats RuntimeStats, node string) {
+	stats.Connections = nil
+	s.stateMu.Lock()
+	changed := node != "" && node != s.lastNode
+	if changed {
+		s.lastNode = node
+	}
+	s.stateMu.Unlock()
+	if changed {
+		s.notifyDesktop()
+	}
+	select {
+	case s.samples <- stats:
+	default:
+	}
+}
+
+func (s *Service) Usage() (*TrafficIdentity, PersistentTrafficStats) {
+	now := time.Now()
+	if c := s.cloud.Load(); c != nil {
+		if id, stats := c.account.Snapshot(now); id != nil && id.VerificationStatus != "pending" {
+			return id, stats
+		}
+	}
+	return s.traffic.Snapshot(now)
+}
+
 func (s *Service) notifyDesktop() {
 	select {
 	case s.changes <- struct{}{}:
@@ -467,6 +504,7 @@ func (s *Service) startNetworkWatch() {
 // Keep the active listener, proxy ownership and any authorized relay across
 // a physical interface change. Do not prompt or redownload the subscription.
 func (s *Service) rebindLocked(ctx context.Context) error {
+	defer s.notifyDesktop()
 	settings, err := s.settings.Read()
 	if err == nil && settings.TUNEnabled {
 		snap := s.cloud.Load().active()
@@ -518,6 +556,7 @@ func (s *Service) runSubscriptionScheduler() {
 				if err := s.refreshLoadedSubscriptionLocked(ctx); err != nil && ctx.Err() == nil {
 					s.recordError(err)
 				}
+				s.notifyDesktop()
 				cancel()
 			}
 			s.opMu.Unlock()
@@ -676,17 +715,19 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 			break
 		}
 	}
-	_, trafficStats := s.traffic.Snapshot(time.Now())
-	var id *TrafficIdentity
+	s.stateMu.Lock()
+	s.lastNode = currentNode
+	s.stateMu.Unlock()
+	id, trafficStats := s.Usage()
 	var notice *UserNotice
 	c := s.cloud.Load()
 	remoteSnap := c.active()
 	if c != nil {
-		if account, stats := c.account.Snapshot(time.Now()); account != nil && account.VerificationStatus != "pending" {
-			id = account
-			trafficStats = stats
-		}
 		notice = c.remote.ActiveNotice(time.Now())
+	}
+	update := AppUpdateSnapshot{CurrentVersion: s.opts.AppVersion, BuildChannel: "standard", UpdateChannel: UpdateChannel(), Status: "idle"}
+	if s.opts.Update != nil {
+		update = s.opts.Update()
 	}
 	settings = withCloudConfig(settings, remoteSnap)
 	ruleProfile := settings.RuleProfile
@@ -724,12 +765,7 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 		SubscriptionURL:       settings.SubscriptionURL,
 		RemoteSubscriptionURL: settings.RemoteSubscriptionURL,
 		SubscriptionRevision:  subRev,
-		Update: AppUpdateSnapshot{
-			CurrentVersion: s.opts.AppVersion,
-			BuildChannel:   "standard",
-			UpdateChannel:  UpdateChannel(),
-			Status:         "idle",
-		},
+		Update:                update,
 		Diagnostics: AppDiagnostics{
 			LastError:       lastErr,
 			ErrorCount:      errCount,
@@ -838,6 +874,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 
 	case "resumeNetwork":
 		s.checkNetworkHealth(ctx, true)
+		s.notifyDesktop()
 		return json.RawMessage("null"), nil
 
 	case "prepareUpdate":
@@ -1129,6 +1166,9 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 			s.recordError(err)
 		}
 		return nil, err
+	}
+	if snapshot, ok := result.(AppSnapshot); ok && s.opts.OnSnapshot != nil {
+		s.opts.OnSnapshot(snapshot)
 	}
 	encoded, mErr := json.Marshal(result)
 	if mErr != nil {
