@@ -154,3 +154,9 @@
 - 基于 df54d45。原来每次读总量都要序列化所有连接。现在主窗只读三个计数，按需的用量采样同一次取当前分组和待响应的 TCP 候选。分组不明确时才回到成员解析。恢复策略和二次观察继续留在 Go 核心，窗口契约去掉连接明细。连通性检查在 HTTPS 隧道建立时按自己的回环源端口取实际规则和线路，去掉用主机名猜连接的逻辑，显示耗时扣除本地查询时间。
 - Windows 本机通过真实内核保留 128 条 HTTP 回环长连接。YOUYU_MIHOMO_DIR 指向临时预置内核，go -C native/mygo test -run ^TestLiveSessionStats$ -bench ^BenchmarkActiveSessions$ -benchtime=80x -count=1 ./internal/biz。总量平均 682→76 微秒，控制器响应体 89152→68 B。带节点信息的采样 1047→91 微秒，90161→144 B，进程侧分配 81992→8848 B、1033→88 次。连接均已收到响应，存在等待中候选时体积随候选数变化。
 - TestLiveSessionStats 比对完整控制器数据与摘要，四条连接和上下行一致。本地 TLS 测试返回实际命中的 127.0.0.0/8 直连规则，与当前显示的 Local 分组区分。含真实内核的 Go 业务包 -race 通过。npm run build:core 和 validate:mihomo 通过，Windows 精简内核 31907840 B，SHA256 98a7ade5a0e92b9cef2f3f6e141ad342a161d31237739f76b6078cb1b428e1b3，对应源码 d0a664bcdc3fcf09067b2dcf18e425fc20667a22f440ab897dbaf785169f1c1f。旧开发缓存须重建，正式安装包仍只放单份。
+
+## 2026-12-16，针对故障修复与手动重启
+
+- 基于 6c80010，对照 1.8.7 targetedNetworkRepair、networkRepair 和 Mac 的 repair。设置与首页沿用原按钮。DNS 修复刷新内核缓存，订阅问题只刷新当前来源，控制器不可用才在确认恢复系统代理后用本机配置替换内核。不再无条件停止、删 cache.db 或联网。停止未完成时先收尾，不重新启动。保留手动修改，修复不能静默提权。
+- Windows 托盘在退出上方补回“网络修复…”。系统对话框提供就地修复、重启应用和取消。重启沿用退出清理逻辑，普通活动连接在清理成功后才写一次性续接记录，再次启动从本机订阅恢复。权限隧道、代理已被他人修改或未完成的停止都不自动续接。安装更新有优先权。Mac 继续用既有菜单及原生网络重绑。此轮没有照搬旧版全机 WinHTTP 重置或自动扩大 Store 回环豁免，Windows 专属修复仍需划清适用范围及可回退条件。
+- TestLiveRepair 使用隔离资料与真实进程。回环 HTTP 流在 DNS 修复前后收到 before 和 after，PID 和端口一致，订阅只请求一次，本机单次 1.03 ms。验证取消后无下载、订阅原位更新、本机控制器拒绝请求后从离线副本换核、重新创建服务只续接一次、停止遇恢复失败后修复不反向接管。TestWindowsProxyRestoresOnlyOwnedFields 在临时 HKCU 键校验刷新、人工变更保护与还原，TestBuildProductTrayItems 验证菜单。未更改本机网络，未完整操控系统弹窗及进程级重开。

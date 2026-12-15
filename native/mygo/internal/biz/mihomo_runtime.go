@@ -296,12 +296,12 @@ func (m *MihomoProcess) verifyBinary() error {
 	return nil
 }
 
-func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteCfg *RemoteControlConfig) (RuntimePorts, error) {
+func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteCfg *RemoteControlConfig, source subscriptionSource) (RuntimePorts, error) {
 	ports, err := AllocateDistinctRuntimePorts()
 	if err != nil {
 		return RuntimePorts{}, fmt.Errorf("分配本地端口失败: %w", err)
 	}
-	candidate, err := m.prepareConfiguration(ctx, settings, remoteCfg, ports, startupSubscription, nil)
+	candidate, err := m.prepareConfiguration(ctx, settings, remoteCfg, ports, source, nil)
 	if err != nil {
 		return RuntimePorts{}, err
 	}

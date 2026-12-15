@@ -171,7 +171,7 @@ func NewService(opts Options) (*Service, error) {
 
 // An unsuccessful replacement must leave the resume record for the previous
 // build. Run only after the desktop has acknowledged a usable main window.
-func (s *Service) ResumeAfterUpdate(ctx context.Context) error {
+func (s *Service) ResumeAfterRestart(ctx context.Context) error {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	if s.closing.Load() {
@@ -187,6 +187,7 @@ func (s *Service) ResumeAfterUpdate(ctx context.Context) error {
 	var r struct {
 		Version  string `json:"version"`
 		Previous string `json:"previous"`
+		Repair   bool   `json:"repair"`
 	}
 	if json.Unmarshal(raw, &r) != nil || r.Version == "" || r.Version != s.opts.AppVersion && r.Previous != s.opts.AppVersion {
 		return nil
@@ -200,10 +201,14 @@ func (s *Service) ResumeAfterUpdate(ctx context.Context) error {
 	defer s.notifyDesktop()
 	st, err := s.settings.Read()
 	if err == nil && st.TUNEnabled {
-		err = errors.New("更新后请手动连接，以确认 TUN 权限")
+		err = errors.New("请手动连接，以确认 TUN 权限")
 	}
 	if err == nil {
-		err = s.startLocked(ctx)
+		if r.Repair {
+			err = s.startFromLocked(ctx, currentSubscription)
+		} else {
+			err = s.startLocked(ctx)
+		}
 	}
 	if err != nil {
 		s.recordError(err)
@@ -283,7 +288,9 @@ func (s *Service) flushTraffic() error {
 	return nil
 }
 
-func (s *Service) Close() error {
+func (s *Service) Close() error { return s.closeService(false) }
+
+func (s *Service) closeService(repair bool) error {
 	s.closeMu.Lock()
 	defer s.closeMu.Unlock()
 	if s.closing.Swap(true) {
@@ -292,9 +299,15 @@ func (s *Service) Close() error {
 	s.cancelAllOps()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	resume := repair && s.repairCanResume()
 	err := s.stopLocked(context.Background())
 	if err == nil {
 		err = s.flushTraffic()
+	}
+	if err == nil && resume {
+		if writeJSONAtomic(s.resumeFile, map[string]any{"version": s.opts.AppVersion, "repair": true}) != nil {
+			err = errors.New("无法保存连接状态，已停止代理")
+		}
 	}
 	if err != nil {
 		s.closing.Store(false)
@@ -378,6 +391,10 @@ func (s *Service) restoreNetwork(ctx context.Context) error {
 }
 
 func (s *Service) startLocked(ctx context.Context) error {
+	return s.startFromLocked(ctx, startupSubscription)
+}
+
+func (s *Service) startFromLocked(ctx context.Context, source subscriptionSource) error {
 	defer s.notifyDesktop()
 	s.opsMu.Lock()
 	ctx, abort := context.WithCancel(ctx)
@@ -425,7 +442,7 @@ func (s *Service) startLocked(ctx context.Context) error {
 		return err
 	}
 	settings = withCloudConfig(settings, remoteSnap)
-	ports, err := s.mihomo.Start(ctx, settings, remoteSnap.Config)
+	ports, err := s.mihomo.start(ctx, settings, remoteSnap.Config, source)
 	if err != nil {
 		return err
 	}
@@ -1010,23 +1027,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 	case "repair":
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
-		s.opMu.Lock()
-		wasRunning := s.isRunning()
-		err = s.stopLocked(opCtx)
-		if err == nil {
-			_ = os.Remove(filepath.Join(s.opts.DataDir, "mihomo", "cache.db"))
-			s.stateMu.Lock()
-			s.recoveryNeeded = false
-			s.lastError = ""
-			s.stateMu.Unlock()
-			if wasRunning {
-				err = s.startLocked(opCtx)
-			}
-		}
-		s.opMu.Unlock()
-		if err == nil {
-			result, err = s.ReadSnapshot(opCtx)
-		}
+		result, err = s.repair(opCtx)
 
 	case "setCloudEnabled", "saveCloudConfig", "registerTrafficIdentity", "acknowledgeUserNotice", "wakeRemoteConfig", "syncRemoteConfig":
 		if method != "setCloudEnabled" {

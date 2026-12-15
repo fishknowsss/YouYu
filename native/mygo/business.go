@@ -123,7 +123,7 @@ func (s *Business) Invoke(ctx context.Context, method, arguments string) (string
 	return string(value), nil
 }
 
-func (s *Business) close() error {
+func (s *Business) close(repair bool) error {
 	s.closeMu.Lock()
 	defer s.closeMu.Unlock()
 	if s.closing.Swap(true) {
@@ -133,7 +133,11 @@ func (s *Business) close() error {
 	engine := s.engine
 	s.mu.Unlock()
 	if engine != nil {
-		if err := engine.Close(); err != nil {
+		closeEngine := engine.Close
+		if repair {
+			closeEngine = engine.CloseForRepair
+		}
+		if err := closeEngine(); err != nil {
 			s.closing.Store(false)
 			return err
 		}

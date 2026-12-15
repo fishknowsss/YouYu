@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -248,6 +249,9 @@ func TestBuildProductTrayItems(t *testing.T) {
 	}
 	if findItem("复制终端代理命令").Disabled {
 		t.Fatal("expected enabled proxy copy item")
+	}
+	if slices.ContainsFunc(items, func(it *mygo.MenuItem) bool { return it.Label == "网络修复…" }) != (runtime.GOOS == "windows") {
+		t.Fatal("platform-specific network repair missing or misplaced")
 	}
 	if findItem("打开设置…") == nil || findItem("检查更新…") == nil {
 		t.Fatal("expected quick settings and update tray items")
