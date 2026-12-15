@@ -23,7 +23,7 @@ func (c *Core) beforeQuit(e *mygo.QuitEvent) bool {
 		return false
 	}
 	go func() {
-		if err := service.close(); err != nil {
+		if err := closeForExit(); err != nil {
 			log.Printf("exit cleanup: %v", err)
 			desktop.action(desktop.showMain)
 			c.quitPending.Store(false)

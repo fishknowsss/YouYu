@@ -57,6 +57,15 @@ jobs:
       - run: npm test
       - run: npm run test:coverage
       - run: npm run test:payload
+      - name: Windows installation, cleanup and rollback
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          set "PSModulePath="
+          set "PSModuleAnalysisCachePath="
+          set "YOUYU_PS_BOUNDARY=1"
+          go -C native/mygo test -count=1 -run "TestRetiringMappedImage|TestPowerShell51CleanupEnvironment" ./internal/install || exit /b 1
+          call npm run test:install
       - run: npm run test:window
       - run: npm run test:hibernate
       - name: Windows entry point with a temporary profile

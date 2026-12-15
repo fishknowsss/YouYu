@@ -73,16 +73,20 @@ func TestDesktopCancellationAndStop(t *testing.T) {
 
 func TestDesktopHibernateConfigAndRoleConcurrency(t *testing.T) {
 	d := &Desktop{}
-	if got := d.hibernateGrace(); got != 20*time.Second {
-		t.Fatalf("default hibernateGrace = %v, want 20s", got)
+	if got := d.hibernateGrace(); got != 1500*time.Millisecond {
+		t.Fatalf("default hibernateGrace = %v, want 1.5s", got)
 	}
 	t.Setenv("YOUYU_MAIN_HIBERNATE_MS", "250")
+	if d.hibernateGrace() != 1500*time.Millisecond {
+		t.Fatal("acceptance override affected product")
+	}
+	d.hibernateArmed.Store(true)
 	if got := d.hibernateGrace(); got != 250*time.Millisecond {
 		t.Fatalf("env hibernateGrace = %v, want 250ms", got)
 	}
 	t.Setenv("YOUYU_MAIN_HIBERNATE_MS", "10")
-	if got := d.hibernateGrace(); got != 20*time.Second {
-		t.Fatalf("clamped hibernateGrace = %v, want 20s", got)
+	if got := d.hibernateGrace(); got != 1500*time.Millisecond {
+		t.Fatalf("clamped hibernateGrace = %v, want 1.5s", got)
 	}
 	w1, w2 := new(mygo.Window), new(mygo.Window)
 	done := make(chan struct{})

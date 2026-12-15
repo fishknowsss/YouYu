@@ -9,18 +9,27 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/update"
 )
 
 type desktopUpdateState = biz.AppUpdateSnapshot
 
+// Set only in distribution builds. Development and acceptance builds do not
+// contact public update services.
+var updatePublicKey string
 var updateChanged = make(chan struct{}, 1)
 var updateEvent = mygo.NewEvent[desktopUpdateState]("youyu:update")
+var firstDesktop sync.Once
 
 var updates struct {
-	op           sync.Mutex
-	mu           sync.Mutex
-	lastProgress time.Time
-	state        desktopUpdateState
+	op      sync.Mutex
+	mu      sync.Mutex
+	state   desktopUpdateState
+	cancel  context.CancelFunc
+	offer   *update.Offer
+	pending *install.Pending
+	file    *update.File
 }
 
 func updateState() desktopUpdateState {
@@ -33,76 +42,184 @@ func updateState() desktopUpdateState {
 	v.CurrentVersion, v.BuildChannel, v.UpdateChannel = productVersion, "standard", biz.UpdateChannel()
 	return v
 }
+
 func setUpdate(state desktopUpdateState) {
 	updates.mu.Lock()
-	progress := state.Status == "downloading" && updates.state.Status == state.Status
 	updates.state = state
-	now := time.Now()
-	notify := !progress || now.Sub(updates.lastProgress) >= 100*time.Millisecond
-	if notify {
-		updates.lastProgress = now
-	}
 	updates.mu.Unlock()
-	if notify {
-		select {
-		case updateChanged <- struct{}{}:
-		default:
-		}
+	select {
+	case updateChanged <- struct{}{}:
+	default:
 	}
 }
-func manageUpdate(ctx context.Context, install bool) error {
-	updates.op.Lock()
+
+// A rendered error page is useful for recovery but cannot acknowledge a swap.
+func desktopMounted(ok bool) {
+	if verifyWindow {
+		return
+	}
+	if !ok && !acceptingInstallation {
+		return
+	}
+	firstDesktop.Do(func() {
+		go func() {
+			if acceptingInstallation {
+				if !ok || install.Confirm("ready "+productVersion) != nil {
+					mygo.App.Quit()
+					return
+				}
+				go finishInstallation()
+			}
+			service.mu.Lock()
+			engine := service.engine
+			service.mu.Unlock()
+			if engine != nil {
+				_ = engine.ResumeAfterUpdate(context.Background())
+			}
+			if updatePublicKey == "" {
+				return
+			}
+			timer := time.NewTimer(30 * time.Second)
+			defer timer.Stop()
+			for {
+				select {
+				case <-desktop.stop:
+					return
+				case now := <-timer.C:
+					st := updateState()
+					last, _ := time.Parse(time.RFC3339, st.CheckedAt)
+					if now.Sub(last) >= 24*time.Hour {
+						_ = checkOrInstall(context.Background(), false, true)
+					}
+					timer.Reset(24 * time.Hour)
+				}
+			}
+		}()
+	})
+}
+
+func manageUpdate(ctx context.Context, apply bool) error { return checkOrInstall(ctx, apply, false) }
+
+func checkOrInstall(ctx context.Context, apply, background bool) error {
+	if !updates.op.TryLock() {
+		return nil
+	}
 	defer updates.op.Unlock()
-	previous := updateState()
-	state := desktopUpdateState{Status: "checking", CheckedAt: time.Now().UTC().Format(time.RFC3339)}
-	setUpdate(state)
-	if !mygo.Updater.Enabled() {
-		state.Status, state.Message = "not-available", "此本机版本使用手动更新"
+	if core.quitPending.Load() || service.closing.Load() || updates.pending != nil {
+		return nil
+	}
+	if updatePublicKey == "" {
+		setUpdate(desktopUpdateState{Status: "not-available", Message: "此本机版本使用手动更新"})
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	updates.mu.Lock()
+	updates.cancel = cancel
+	updates.mu.Unlock()
+	defer func() { cancel(); updates.mu.Lock(); updates.cancel = nil; updates.mu.Unlock() }()
+	service.mu.Lock()
+	engine := service.engine
+	service.mu.Unlock()
+	if engine == nil {
+		return errors.New("本机服务已关闭")
+	}
+	client := update.New(updatePublicKey, biz.UpdateChannel(), engine.MixedPort())
+	defer client.Close()
+
+	state := updateState()
+	fail := func(msg string) error {
+		if !background {
+			state.Status = "failed"
+			state.Message = msg
+			setUpdate(state)
+		}
+		if apply {
+			return errors.New(msg)
+		}
+		return nil
+	}
+	if !apply || updates.offer == nil || state.Status != "available" {
+		state = desktopUpdateState{Status: "checking", CheckedAt: time.Now().UTC().Format(time.RFC3339)}
+		if !background {
+			setUpdate(state)
+		}
+		offer, err := client.Check(ctx, productVersion)
+		if err != nil {
+			return fail(err.Error())
+		}
+		updates.offer = offer
+		if offer == nil {
+			state.Status = "not-available"
+			state.Message = "已是最新版本"
+		} else {
+			state.Status = "available"
+			state.AvailableVersion = offer.Release().Version
+		}
 		setUpdate(state)
 		return nil
 	}
-	bounded, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	next, err := mygo.Updater.Check(bounded)
-	if err != nil {
-		state.Status, state.Message = "failed", "无法连接更新服务"
-		setUpdate(state)
-		return nil
-	}
-	if next == nil {
-		state.Status, state.Message = "not-available", "已是最新版本"
-		setUpdate(state)
-		return nil
-	}
-	state.Status, state.AvailableVersion = "available", next.Version
-	setUpdate(state)
-	if !install || previous.AvailableVersion != next.Version {
-		return nil
+
+	r := updates.offer.Release()
+	if !canApplyUpdate() {
+		return fail("请先安装 YouYu，再使用自动更新")
 	}
 	state.Status = "downloading"
+	state.Message = ""
+	state.Total = r.Size
 	setUpdate(state)
-	target, _ := json.Marshal([]string{next.Version})
-	if _, err = service.call(bounded, "prepareUpdate", target); err != nil {
-		state.Status, state.Message = "failed", "清理网络设置失败"
-		setUpdate(state)
-		return err
-	}
-	err = next.Install(bounded, func(n, total int64) {
-		state.Transferred, state.Total = n, total
-		if total > 0 {
-			state.Percent = float64(n) * 100 / float64(total)
-		}
+	file, err := client.Download(ctx, *updates.offer, func(n, total int64) {
+		state.Transferred = n
+		state.Percent = float64(n) * 100 / float64(total)
 		setUpdate(state)
 	})
 	if err != nil {
-		_, recoverErr := service.call(context.Background(), "cancelUpdate", json.RawMessage("[]"))
-		state.Status, state.Message = "failed", "更新校验或安装失败，当前版本已保留"
-		setUpdate(state)
-		return errors.Join(errors.New(state.Message), recoverErr)
+		return fail(err.Error())
 	}
+	// Decompress in the worker before stopping a working network connection.
+	worker, err := stageUpdate(ctx, file, r)
+	if err != nil {
+		_ = file.Remove()
+		return fail("无法准备更新，当前版本已保留")
+	}
+	target, _ := json.Marshal([]string{r.Version})
+	if _, err = service.call(ctx, "prepareUpdate", target); err != nil {
+		worker.Abort()
+		_ = file.Remove()
+		return fail("无法恢复原网络设置，请稍后重试")
+	}
+	updates.pending, updates.file = worker, file
 	state.Status = "installing"
 	setUpdate(state)
-	core.relaunch.Store(true)
 	mygo.App.Quit()
+	return nil
+}
+
+// Cancel a download on user-initiated quit. Only the worker owning an already
+// staged replacement may proceed after all service resources have closed.
+func closeForExit() error {
+	updates.mu.Lock()
+	if updates.cancel != nil {
+		updates.cancel()
+	}
+	updates.mu.Unlock()
+	updates.op.Lock()
+	defer updates.op.Unlock()
+	err := service.close()
+	if updates.pending == nil {
+		return err
+	}
+	worker, file := updates.pending, updates.file
+	updates.pending, updates.file = nil, nil
+	if err != nil {
+		worker.Abort()
+		_ = file.Remove()
+		_, resumeErr := service.call(context.Background(), "cancelUpdate", json.RawMessage("[]"))
+		setUpdate(desktopUpdateState{Status: "failed", Message: "未能完成更新，当前版本已保留"})
+		return errors.Join(err, resumeErr)
+	}
+	if worker.Commit() != nil {
+		_ = file.Remove()
+		core.relaunch.Store(true)
+	}
 	return nil
 }

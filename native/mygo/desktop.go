@@ -208,12 +208,12 @@ func (d *Desktop) canHibernateWindows() bool {
 }
 
 func (d *Desktop) hibernateGrace() time.Duration {
-	if raw := os.Getenv("YOUYU_MAIN_HIBERNATE_MS"); raw != "" {
+	if raw := os.Getenv("YOUYU_MAIN_HIBERNATE_MS"); d.hibernateArmed.Load() && raw != "" {
 		if ms, err := strconv.Atoi(raw); err == nil && ms >= 50 && ms <= 300000 {
 			return time.Duration(ms) * time.Millisecond
 		}
 	}
-	return 20 * time.Second
+	return 1500 * time.Millisecond
 }
 
 func allowedDesktop(role, op string) bool {
@@ -276,6 +276,9 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 				} else if !verifyWindow && !mygo.App.WasOpenedAtLogin() {
 					d.main.Show()
 				}
+			}
+			if d.main == w {
+				desktopMounted(input.Value)
 			}
 		case "wave":
 			d.resetDock()
@@ -484,7 +487,11 @@ func (d *Desktop) hideMainLocked() {
 
 func (d *Desktop) hibernateMainLocked() {
 	d.mainHibernateAt = time.Time{}
-	if d.main == nil || d.main.IsVisible() || d.frame != nil {
+	if d.main == nil || d.main.IsVisible() {
+		return
+	}
+	if d.frame != nil {
+		d.mainHibernateAt = time.Now().Add(100 * time.Millisecond)
 		return
 	}
 	if d.mode == "advanced" && !d.main.IsFullScreen() && !d.main.IsMaximized() {
@@ -722,8 +729,8 @@ func (d *Desktop) waitForRenderer(w *mygo.Window, gen uint64) {
 		}
 		// Give a hidden WKWebView a chance to finish the layout after its
 		// modules mount. This also covers a lost renderer-ready notification.
-		mounted, err := w.Page().EvalContext(ctx, `!!document.querySelector('.app-shell, .renderer-snapshot-actions, .renderer-snapshot-state[role="alert"]')`)
-		if err != nil || mounted != true {
+		mounted, err := w.Page().EvalContext(ctx, `document.querySelector('.app-shell') ? 'ready' : document.querySelector('.renderer-snapshot-actions,.renderer-snapshot-state[role="alert"]') ? 'error' : ''`)
+		if err != nil || mounted != "ready" && mounted != "error" {
 			ready = false
 			continue
 		}
@@ -737,6 +744,7 @@ func (d *Desktop) waitForRenderer(w *mygo.Window, gen uint64) {
 					} else if !mygo.App.WasOpenedAtLogin() {
 						d.main.ShowInactive()
 					}
+					desktopMounted(mounted == "ready")
 				}
 				return DesktopReply{}, nil
 			})

@@ -163,19 +163,49 @@ func NewService(opts Options) (*Service, error) {
 	s.loadCloudPreference()
 	go s.runSubscriptionScheduler()
 
-	// Resume proxy after an automated app upgrade if requested.
-	if raw, err := os.ReadFile(s.resumeFile); err == nil {
-		_ = os.Remove(s.resumeFile)
-		var resume struct {
-			Version string `json:"version"`
-		}
-		if json.Unmarshal(raw, &resume) == nil && resume.Version == opts.AppVersion {
-			s.opMu.Lock()
-			_ = s.startLocked(context.Background())
-			s.opMu.Unlock()
-		}
-	}
 	return s, nil
+}
+
+// An unsuccessful replacement must leave the resume record for the previous
+// build. Run only after the desktop has acknowledged a usable main window.
+func (s *Service) ResumeAfterUpdate(ctx context.Context) error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if s.closing.Load() {
+		return nil
+	}
+	raw, err := regularFile(s.resumeFile, 4096)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	var r struct {
+		Version  string `json:"version"`
+		Previous string `json:"previous"`
+	}
+	if json.Unmarshal(raw, &r) != nil || r.Version == "" || r.Version != s.opts.AppVersion && r.Previous != s.opts.AppVersion {
+		return nil
+	}
+	if err = os.Remove(s.resumeFile); err != nil {
+		return err
+	}
+	if s.isRunning() {
+		return nil
+	}
+	defer s.notifyDesktop()
+	st, err := s.settings.Read()
+	if err == nil && st.TUNEnabled {
+		err = errors.New("更新后请手动连接，以确认 TUN 权限")
+	}
+	if err == nil {
+		err = s.startLocked(ctx)
+	}
+	if err != nil {
+		s.recordError(err)
+	}
+	return err
 }
 
 // Collapse state changes while the desktop is busy. The native shell reads
@@ -1303,11 +1333,12 @@ func (s *Service) prepareUpdate(ctx context.Context, targetVersion string) error
 	if err := s.stopLocked(ctx); err != nil {
 		s.stateMu.Lock()
 		s.installing = false
+		s.resumeOnFailure = false
 		s.stateMu.Unlock()
 		return err
 	}
 	if wasRunning {
-		if err := writeJSONAtomic(s.resumeFile, map[string]string{"version": targetVersion}); err != nil {
+		if err := writeJSONAtomic(s.resumeFile, map[string]string{"version": targetVersion, "previous": s.opts.AppVersion}); err != nil {
 			s.stateMu.Lock()
 			s.installing = false
 			s.resumeOnFailure = false
