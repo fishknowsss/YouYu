@@ -10,15 +10,22 @@ import { TestPage } from './pages/TestPage';
 
 export { createOperationRequestTracker, getActionErrorMessage, startEasyProxy, withTimeout } from './appActions';
 
-const CloudPanel=lazy(async()=>({default:(await import('./desktop/CloudPanel')).CloudPanel}));
+const CloudPanel = lazy(async () => ({ default: (await import('./desktop/CloudPanel')).CloudPanel }));
 
 const PetPreviewPage = lazy(async () => {
   const module = await import('./desktop/PetPreviewPage');
   return { default: module.PetPreviewPage };
 });
 
-type TitlebarProps={usageMode:UsageMode;onModeChange:(mode:UsageMode)=>void;onPageChange:(page:PageKey)=>void};
-export function App({Titlebar = DesktopTitlebar, demo=false}:{Titlebar?:ComponentType<TitlebarProps>;demo?:boolean}={}) {
+type TitlebarProps = {
+  usageMode: UsageMode;
+  onModeChange: (mode: UsageMode) => void;
+  onPageChange: (page: PageKey) => void;
+};
+export function App({
+  Titlebar = DesktopTitlebar,
+  demo = false
+}: { Titlebar?: ComponentType<TitlebarProps>; demo?: boolean } = {}) {
   const controller = useAppController();
 
   useEffect(() => {
@@ -28,9 +35,12 @@ export function App({Titlebar = DesktopTitlebar, demo=false}:{Titlebar?:Componen
       if (api) void api.wakeRemoteConfig().catch(() => undefined);
     };
     window.addEventListener('online', wakeRemoteConfig);
-    window.addEventListener('focus',wakeRemoteConfig);
-    return () => {window.removeEventListener('online', wakeRemoteConfig);window.removeEventListener('focus',wakeRemoteConfig)};
-  }, [controller.snapshot.cloudEnabled,Boolean(controller.snapshot.trafficIdentity)]);
+    window.addEventListener('focus', wakeRemoteConfig);
+    return () => {
+      window.removeEventListener('online', wakeRemoteConfig);
+      window.removeEventListener('focus', wakeRemoteConfig);
+    };
+  }, [controller.snapshot.cloudEnabled, Boolean(controller.snapshot.trafficIdentity)]);
 
   if (controller.snapshotState === 'loading') {
     return <RendererSnapshotState title="正在读取状态" />;
@@ -56,13 +66,18 @@ export function App({Titlebar = DesktopTitlebar, demo=false}:{Titlebar?:Componen
 
   return (
     <>
-      <Titlebar usageMode={controller.usageMode} onModeChange={controller.changeUsageMode} onPageChange={controller.setPage} />
+      <Titlebar
+        usageMode={controller.usageMode}
+        onModeChange={controller.changeUsageMode}
+        onPageChange={controller.setPage}
+      />
       <AppShell
         page={controller.page}
         usageMode={controller.usageMode}
         onPageChange={controller.setPage}
         onAdvancedUnlock={controller.handleAdvancedUnlockClick}
-        onRegistrationRequest={demo||controller.busy ? undefined : controller.openCloud}
+        inert={controller.cloudOpen}
+        onCloudRequest={demo || controller.busy ? undefined : controller.openCloud}
       >
         {controller.page === 'home' && (
           <Home
@@ -125,10 +140,16 @@ export function App({Titlebar = DesktopTitlebar, demo=false}:{Titlebar?:Componen
       </AppShell>
       {controller.cloudOpen && (
         <Suspense fallback={null}>
-          <CloudPanel snapshot={controller.snapshot} busy={controller.busy}
+          <CloudPanel
+            snapshot={controller.snapshot}
+            busy={controller.busy}
             message={controller.busy ? controller.busyLabel : controller.cloudMessage}
-            onEnable={controller.setCloudEnabled} onSave={controller.saveCloudConfig} onSync={controller.syncRemoteConfig}
-            onRegister={controller.registerTrafficIdentity} onClose={controller.closeCloud} />
+            onEnable={controller.setCloudEnabled}
+            onSave={controller.saveCloudConfig}
+            onSync={controller.syncRemoteConfig}
+            onRegister={controller.registerTrafficIdentity}
+            onClose={controller.closeCloud}
+          />
         </Suspense>
       )}
       <UserNoticeBanner

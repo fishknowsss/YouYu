@@ -110,9 +110,9 @@ export function useAppController() {
   const [testingAllNodes, setTestingAllNodes] = useState(false);
   const [switchingNode, setSwitchingNode] = useState('');
   const [snapshotState, setSnapshotState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [cloudOpen,setCloudOpen]=useState(false);
-  const [cloudMessage,setCloudMessage]=useState('');
-  const registerPending=useRef(false);
+  const [cloudOpen, setCloudOpen] = useState(false);
+  const [cloudMessage, setCloudMessage] = useState('');
+  const registerPending = useRef(false);
   const snapshotStore = useMemo(
     () =>
       createAppSnapshotStore(emptySnapshot, (next) => {
@@ -121,7 +121,7 @@ export function useAppController() {
       }),
     []
   );
-  const restoreRegistrationEntryFocusRef = useRef(false);
+  const restoreCloudEntryFocusRef = useRef(false);
   const initialSnapshotPromiseRef = useRef<Promise<AppSnapshot> | undefined>(undefined);
   const nodeSelectionGenerationRef = useRef(0);
   const nodeSelectionNoticeIdRef = useRef<number | undefined>(undefined);
@@ -162,23 +162,34 @@ export function useAppController() {
         setPage,
         setUsageMode,
         setMessage,
-        setRegistrationSwitchOpen:setCloudOpen
+        setCloudPanelOpen: setCloudOpen
       }),
     []
   );
-  const registerTrafficIdentity = useCallback(async(input:TrafficRegistrationInput)=>{
-    if(registerPending.current)return false;
-    registerPending.current=true;
-    try {
-      return await runAction(api=>api.registerTrafficIdentity(input),'已登记',{
-        workingMessage:'登记中',timeoutLabel:'登记',messageSink:setCloudMessage
-      })
-    } finally {
-      registerPending.current=false
-    }
-  },[runAction]);
-  const setCloudEnabled=useCallback((enabled:boolean)=>
-    runAction(api=>api.setCloudEnabled(enabled),'',{workingMessage:enabled?'启用中':'停用中',messageSink:setCloudMessage}),[runAction]);
+  const registerTrafficIdentity = useCallback(
+    async (input: TrafficRegistrationInput) => {
+      if (registerPending.current) return false;
+      registerPending.current = true;
+      try {
+        return await runAction((api) => api.registerTrafficIdentity(input), '已登记', {
+          workingMessage: '登记中',
+          timeoutLabel: '登记',
+          messageSink: setCloudMessage
+        });
+      } finally {
+        registerPending.current = false;
+      }
+    },
+    [runAction]
+  );
+  const setCloudEnabled = useCallback(
+    (enabled: boolean) =>
+      runAction((api) => api.setCloudEnabled(enabled), '', {
+        workingMessage: enabled ? '启用中' : '停用中',
+        messageSink: setCloudMessage
+      }),
+    [runAction]
+  );
 
   const loadInitialSnapshot = useCallback(
     async (retry = false) => {
@@ -229,8 +240,8 @@ export function useAppController() {
   }, [snapshot.nodeSelectionNotice]);
 
   useEffect(() => {
-    if (cloudOpen || !restoreRegistrationEntryFocusRef.current) return;
-    restoreRegistrationEntryFocusRef.current = false;
+    if (cloudOpen || !restoreCloudEntryFocusRef.current) return;
+    restoreCloudEntryFocusRef.current = false;
     document.querySelector<HTMLButtonElement>('.version-chip')?.focus();
   }, [cloudOpen]);
 
@@ -436,24 +447,21 @@ export function useAppController() {
 
   const openCloud = useCallback(
     () =>
-      pageActions.openRegistrationSwitch(() => {
+      pageActions.openCloudPanel(() => {
         setCloudMessage('');
-        restoreRegistrationEntryFocusRef.current = true;
+        restoreCloudEntryFocusRef.current = true;
       }),
     [pageActions]
   );
 
-  const start = useCallback(
-    () => {
-      if (!snapshotStore.getSnapshot().subscriptionUrl.trim()) return openSubscription();
-      void runAction((api, request) => api.start(request), '已启动', {
-        workingMessage: '启动中',
-        timeoutLabel: '启动',
-        cancellable: true
-      });
-    },
-    [openSubscription, runAction, snapshotStore]
-  );
+  const start = useCallback(() => {
+    if (!snapshotStore.getSnapshot().subscriptionUrl.trim()) return openSubscription();
+    void runAction((api, request) => api.start(request), '已启动', {
+      workingMessage: '启动中',
+      timeoutLabel: '启动',
+      cancellable: true
+    });
+  }, [openSubscription, runAction, snapshotStore]);
   const stop = useCallback(
     () =>
       void runAction((api) => api.stop(), '已停止', {
@@ -517,10 +525,16 @@ export function useAppController() {
       }),
     [runAction]
   );
-  const saveCloudConfig = useCallback((settings: CloudConfigInput) =>
-    runAction((api, request) => api.saveCloudConfig(settings, request), '已保存', {
-      workingMessage: '保存中', timeoutLabel: '保存', messageSink: setCloudMessage, cancellable: true
-    }), [runAction]);
+  const saveCloudConfig = useCallback(
+    (settings: CloudConfigInput) =>
+      runAction((api, request) => api.saveCloudConfig(settings, request), '已保存', {
+        workingMessage: '保存中',
+        timeoutLabel: '保存',
+        messageSink: setCloudMessage,
+        cancellable: true
+      }),
+    [runAction]
+  );
   const syncRemoteConfig = useCallback(
     () =>
       void runAction((api, request) => api.syncRemoteConfig(request), '已同步', {
@@ -554,11 +568,14 @@ export function useAppController() {
     snapshotLoaded: snapshotState === 'ready',
     snapshotState,
     retrySnapshot,
-    cloudOpen, cloudMessage, setCloudEnabled, saveCloudConfig,
+    cloudOpen,
+    cloudMessage,
+    setCloudEnabled,
+    saveCloudConfig,
     changeUsageMode: pageActions.changeUsageMode,
     handleAdvancedUnlockClick: pageActions.handleAdvancedUnlockClick,
     openCloud,
-    closeCloud: pageActions.closeRegistrationSwitch,
+    closeCloud: pageActions.closeCloudPanel,
     registerTrafficIdentity,
     acknowledgeUserNotice,
     quickStart,

@@ -76,7 +76,9 @@ func TestLocalFirstWithoutCloudRequests(t *testing.T) {
 	if _, err := svc.Dispatch(context.Background(), "wakeRemoteConfig", []byte("[]")); err != nil {
 		t.Fatal(err)
 	}
-	callSnapshot(t, svc, "updateSubscription", "[]")
+	if _, err := svc.Dispatch(context.Background(), "updateSubscription", []byte("[]")); err == nil || !strings.Contains(err.Error(), "内核") {
+		t.Fatalf("expected a local binary check without cloud consent, got %v", err)
+	}
 	snap = callSnapshot(t, svc, "saveSettings", `[{"subscriptionUrl":"","ruleProfile":"subscription"}]`)
 	if snap.SubscriptionURL != "" || snap.RuleProfile != "subscription" {
 		t.Fatal("local editing failed")
@@ -246,5 +248,67 @@ func TestDisableCancelsRunningCloudRequests(t *testing.T) {
 				t.Fatal("cloud state leaked to local profile")
 			}
 		})
+	}
+}
+
+func TestExitCancelsRegistrationWithNoRequestID(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&struct{}{})
+		close(started)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+	s := cloudTestService(t, t.TempDir(), server.URL)
+	callSnapshot(t, s, "setCloudEnabled", "[true]")
+	finished := make(chan error, 1)
+	go func() {
+		_, err := s.Dispatch(context.Background(), "registerTrafficIdentity", []byte("[{\"name\":\"test\",\"passphrase\":\"test\"}]"))
+		finished <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("registration did not start")
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- s.Close() }()
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("exit blocked on cloud")
+	}
+	if err := <-finished; err == nil {
+		t.Fatal("accepted canceled registration")
+	}
+}
+
+func TestMigratedAccountCanSwitchWithNoUnreportedBytes(t *testing.T) {
+	dir := t.TempDir()
+	saveFixture(t, filepath.Join(dir, "cloud"), "traffic.json", map[string]any{"version": 4, "deviceSeed": "fixture", "identity": map[string]string{"userId": "old", "deviceId": "old-device", "name": "old", "verificationStatus": "verified"}})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/activate":
+			fmt.Fprint(w, "{\"userId\":\"new\",\"deviceId\":\"device\",\"name\":\"next\",\"traffic\":{\"date\":\"2026-12-16\"}}")
+		case "/api/config":
+			fmt.Fprint(w, "{\"config\":{\"version\":1,\"enabled\":true}}")
+		default:
+			t.Error("unexpected request", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	s := cloudTestService(t, dir, server.URL)
+	callSnapshot(t, s, "setCloudEnabled", "[true]")
+	snap := callSnapshot(t, s, "registerTrafficIdentity", "[{\"name\":\"next\",\"passphrase\":\"test\"}]")
+	if snap.TrafficIdentity == nil || snap.TrafficIdentity.UserID != "new" {
+		t.Fatal("stuck on old identity without pending usage")
 	}
 }

@@ -225,8 +225,38 @@ func (m *migrationRecord) importUsage(base, stage string) error {
 	})
 	// An untrusted or missing cache can be refetched after explicit opt-in.
 	if err == nil && ok && cache.Identity.UserID == ledger.Identity.UserID && cache.Identity.DeviceID == ledger.Identity.DeviceID {
+		if err := m.importSubscription(base, stage, cache.Config.SubscriptionURL); err != nil {
+			return err
+		}
 		return writeJSONAtomic(filepath.Join(cloudDir, remoteConfigFileName), cache)
 	}
+	return nil
+}
+
+// Copy only a bounded, recognizable cache for the URL explicitly owned by the
+// local settings or the verified account. The new core revalidates it at use.
+func (m *migrationRecord) importSubscription(base, stage, address string) error {
+	if address == "" || validateSubscription(&address) != nil {
+		return nil
+	}
+	dir := filepath.Join(base, "mihomo")
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil
+	}
+	name := subscriptionCacheName(address)
+	target := filepath.Join(stage, "mihomo", name)
+	if _, err := os.Lstat(target); err == nil {
+		return nil
+	}
+	data, err := regularFile(filepath.Join(dir, name), maxSubscriptionBody)
+	if err != nil || (!IsUsableSubscriptionYAML(string(data)) && !isProviderList(data)) {
+		return nil
+	}
+	if err = writeFileAtomic(target, data); err != nil {
+		return err
+	}
+	m.Source = append(m.Source, "mihomo/subscription-cache")
 	return nil
 }
 
@@ -246,6 +276,9 @@ func (m *migrationRecord) importSettings(base, stage string) error {
 	if haveSettings {
 		// Each application generation uses its own local controller credentials.
 		settings.ControllerSecret = randomHex(24)
+		if err := m.importSubscription(base, stage, settings.LocalSubscriptionURL); err != nil {
+			return err
+		}
 		if err := NewSettingsStore(stage).writeLocked(settings); err != nil {
 			return err
 		}

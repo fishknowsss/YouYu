@@ -57,13 +57,16 @@ describe('createDevYouYuApi', () => {
     await expect(api.updateSubscription()).rejects.toThrow('missing subscription url');
   });
 
-  it('requires registration before starting or updating nodes', async () => {
+  it('starts and refreshes a local subscription without registration', async () => {
     const api = createDevYouYuApi();
 
     await api.saveSettings({ subscriptionUrl: 'https://example.com/sub' }, 'advanced-save');
 
-    await expect(api.start()).rejects.toThrow('traffic identity required');
-    await expect(api.updateSubscription()).rejects.toThrow('traffic identity required');
+    await expect(api.start()).resolves.toMatchObject({ status: 'running' });
+    const next = await api.updateSubscription();
+    expect(next.trafficIdentity).toBeUndefined();
+    expect(next.cloudEnabled).toBeFalsy();
+    expect(next.subscriptionUrl).toBe('https://example.com/sub');
   });
 
   it('provides a safe and repeatable README screenshot preset', async () => {

@@ -95,29 +95,75 @@
     --mac-seg-locked-ink: var(--muted);
   }
 
-  .youyu-desktop :is(.brand-text strong, .section-label, .update-activity-spinner,
-    .test-status.testing, .test-retry, .easy-connection-feedback.is-starting, .easy-connection-feedback.is-running) { color: var(--accent-strong); }
-  .youyu-desktop .node:not(.active) .node-test { color: var(--accent-strong); }
+  .youyu-desktop
+    :is(
+      .brand-text strong,
+      .section-label,
+      .update-activity-spinner,
+      .test-status.testing,
+      .test-retry,
+      .easy-connection-feedback.is-starting,
+      .easy-connection-feedback.is-running
+    ) {
+    color: var(--accent-strong);
+  }
+  .youyu-desktop .node:not(.active) .node-test {
+    color: var(--accent-strong);
+  }
 
-  .youyu-desktop .easy-error-notice button { background: #9b3d60; }
+  .youyu-desktop .easy-error-notice button {
+    background: #9b3d60;
+  }
 
   /* Incumbent pages have a few literal white surfaces and status fills. */
-  .youyu-desktop :is(.test-summary-item, .route-test-table, .test-detail-strip,
-    .diagnostics-tail-button, .registration-dialog,
-    .pet-preview-card, .pet-preview-large, .pet-preview-detail) {
+  .youyu-desktop
+    :is(
+      .test-summary-item,
+      .route-test-table,
+      .test-detail-strip,
+      .diagnostics-tail-button,
+      .registration-dialog,
+      .pet-preview-card,
+      .pet-preview-large,
+      .pet-preview-detail
+    ) {
     background: var(--panel);
     border-color: var(--line);
   }
-  .youyu-desktop .node { background: var(--panel); }
-  .youyu-desktop .node:hover { background: var(--accent-tint); border-color: var(--line-strong); }
-  .youyu-desktop .node.switching { background: var(--accent-soft); border-color: var(--line-strong); }
-  .youyu-desktop .node.active.switching { background: #3f3157; }
-  .youyu-desktop .delay { background: var(--accent-tint); }
-  .youyu-desktop .route-test-row:hover { background: rgb(255 255 255 / 3%); }
-  .youyu-desktop .route-test-row.active { background: rgb(143 88 215 / 16%); box-shadow: none; border-left: 0; }
-  .youyu-desktop .route-test-row.active .test-service-name { color: var(--accent-strong); }
-  .youyu-desktop .diagnostics-log span { color: var(--ink-soft); }
-  .youyu-desktop .route-test-row { border-bottom-color: var(--line); }
+  .youyu-desktop .node {
+    background: var(--panel);
+  }
+  .youyu-desktop .node:hover {
+    background: var(--accent-tint);
+    border-color: var(--line-strong);
+  }
+  .youyu-desktop .node.switching {
+    background: var(--accent-soft);
+    border-color: var(--line-strong);
+  }
+  .youyu-desktop .node.active.switching {
+    background: #3f3157;
+  }
+  .youyu-desktop .delay {
+    background: var(--accent-tint);
+  }
+  .youyu-desktop .route-test-row:hover {
+    background: rgb(255 255 255 / 3%);
+  }
+  .youyu-desktop .route-test-row.active {
+    background: rgb(143 88 215 / 16%);
+    box-shadow: none;
+    border-left: 0;
+  }
+  .youyu-desktop .route-test-row.active .test-service-name {
+    color: var(--accent-strong);
+  }
+  .youyu-desktop .diagnostics-log span {
+    color: var(--ink-soft);
+  }
+  .youyu-desktop .route-test-row {
+    border-bottom-color: var(--line);
+  }
   .youyu-desktop .nav-list > button:not(.active) {
     background: transparent;
     border-color: transparent;
@@ -155,31 +201,61 @@
     --fish-light: 1.06;
     --fish-opacity: 1;
   }
-  .youyu-desktop:not([data-youyu-transition]) .easy-power-button[data-connection-phase='stopped']:not(:disabled):hover .startup-mark {
-    --fish-gray: .28;
+  .youyu-desktop:not([data-youyu-transition])
+    .easy-power-button[data-connection-phase='stopped']:not(:disabled):hover
+    .startup-mark {
+    --fish-gray: 0.28;
     --fish-light: var(--mac-idle-fish-hover);
-    --fish-opacity: .96;
+    --fish-opacity: 0.96;
   }
   .youyu-desktop:not([data-youyu-transition]) .mac-mode-button:hover::before {
-    opacity: .16;
+    opacity: 0.16;
   }
 
-  .youyu-desktop :is(.status-badge, .easy-update-state, .usage-switch) { background: var(--accent-soft); }
-  .youyu-desktop :is(.status-badge.running, .test-status.available) { background: #244638; }
-  .youyu-desktop :is(.status-badge.failed, .test-status.blocked, .test-status.failed) { background: var(--danger-soft); }
-  .youyu-desktop .test-category { color: #a7c4ff; border-color: #42577c; background: #2b3951; }
-  .youyu-desktop .test-category.domestic { color: var(--success); border-color: #3d6655; background: #293e35; }
-  .youyu-desktop .test-category.ai { color: var(--accent-strong); border-color: #64517c; background: var(--accent-soft); }
-  .youyu-desktop .test-category.special { color: #f0bf90; border-color: #78583d; background: #49372c; }
+  .youyu-desktop :is(.status-badge, .easy-update-state, .usage-switch) {
+    background: var(--accent-soft);
+  }
+  .youyu-desktop :is(.status-badge.running, .test-status.available) {
+    background: #244638;
+  }
+  .youyu-desktop :is(.status-badge.failed, .test-status.blocked, .test-status.failed) {
+    background: var(--danger-soft);
+  }
+  .youyu-desktop .test-category {
+    color: #a7c4ff;
+    border-color: #42577c;
+    background: #2b3951;
+  }
+  .youyu-desktop .test-category.domestic {
+    color: var(--success);
+    border-color: #3d6655;
+    background: #293e35;
+  }
+  .youyu-desktop .test-category.ai {
+    color: var(--accent-strong);
+    border-color: #64517c;
+    background: var(--accent-soft);
+  }
+  .youyu-desktop .test-category.special {
+    color: #f0bf90;
+    border-color: #78583d;
+    background: #49372c;
+  }
 
   .youyu-desktop :is(.easy-update-notice, .easy-info-notice, .easy-error-notice) {
     background: var(--mac-popover-glass);
     border-color: var(--line-strong);
     box-shadow: var(--mac-glass-shadow);
   }
-  .youyu-desktop .easy-error-notice { border-color: #825168; }
-  .youyu-desktop .easy-update-notice.is-ready { border-color: var(--line-strong); }
-  .youyu-desktop :is(.update-progress, .easy-update-progress) { background: var(--accent-soft); }
+  .youyu-desktop .easy-error-notice {
+    border-color: #825168;
+  }
+  .youyu-desktop .easy-update-notice.is-ready {
+    border-color: var(--line-strong);
+  }
+  .youyu-desktop :is(.update-progress, .easy-update-progress) {
+    background: var(--accent-soft);
+  }
   :is(.youyu-desktop, .youyu-desktop-notice) .user-notice-banner {
     border-color: rgb(255 255 255 / 13%);
     background: rgb(35 31 44 / 96%);
@@ -202,11 +278,21 @@
     color: #1f1708;
     background: var(--warning);
   }
-  .youyu-desktop :is(.settings-action-repair, .settings-action-repair:hover:not(:disabled)) { color: var(--danger); }
-  .youyu-desktop :is(.quick-field input, .field input)::placeholder { color: var(--muted); }
-  .youyu-desktop .busy-overlay { background: rgb(30 26 37 / 76%); }
-  .youyu-desktop .advanced-board.is-running .connection-card { border-color: #3d6655; }
-  .youyu-desktop .advanced-board.is-failed .connection-card { border-color: #825168; }
+  .youyu-desktop :is(.settings-action-repair, .settings-action-repair:hover:not(:disabled)) {
+    color: var(--danger);
+  }
+  .youyu-desktop :is(.quick-field input, .field input)::placeholder {
+    color: var(--muted);
+  }
+  .youyu-desktop .busy-overlay {
+    background: rgb(30 26 37 / 76%);
+  }
+  .youyu-desktop .advanced-board.is-running .connection-card {
+    border-color: #3d6655;
+  }
+  .youyu-desktop .advanced-board.is-failed .connection-card {
+    border-color: #825168;
+  }
 
   .youyu-desktop :is(.node-list, .pet-preview-grid, .diagnostics-log, .route-test-body) {
     scrollbar-color: #766186 transparent;
@@ -217,5 +303,4 @@
   .youyu-desktop :is(.node-list, .pet-preview-grid, .diagnostics-log, .route-test-body)::-webkit-scrollbar-thumb:hover {
     background-color: #9a7bad;
   }
-
 }

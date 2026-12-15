@@ -1,47 +1,49 @@
 import type { AppSnapshot } from '../../shared/ipc';
+import { updatePresentation } from './updatePresentation';
 
 export function UpdateControl({
   snapshot,
   busy,
+  busyLabel,
   onCheckUpdate,
   onInstallUpdate
 }: {
   snapshot: AppSnapshot;
   busy: boolean;
-  busyLabel?: string;
+  busyLabel: string;
   onCheckUpdate: () => void;
   onInstallUpdate: () => void;
 }) {
-  const update = snapshot.update;
-  const installable = update.status === 'available';
-  const loading = ['checking', 'downloading', 'installing'].includes(update.status);
-  const status =
-    update.message ||
-    (
-      {
-        available: '可更新至 ' + update.availableVersion,
-        checking: '正在检查',
-        downloading: '正在下载 ' + Math.round(update.percent ?? 0) + '%',
-        installing: '正在重新打开',
-        failed: '检查失败',
-        'not-available': '已是最新版本',
-        idle: '当前版本 ' + update.currentVersion
-      } as Record<string, string>
-    )[update.status] ||
-    '当前版本 ' + update.currentVersion;
+  const { active, ready, failed, downloading, verifying, text, progress, transfer, label } = updatePresentation(
+    snapshot.update,
+    busy,
+    busyLabel
+  );
   return (
-    <div className="update-row" aria-busy={loading}>
-      <div className="update-copy" role="status">
+    <div
+      className={`update-row${active ? ' is-busy has-update-activity' : ''}${downloading ? ' is-downloading' : ''}${failed ? ' is-failed' : ''}`}
+      aria-busy={active}
+    >
+      <div className="update-copy" role="status" aria-live="polite" aria-atomic="true">
         <span>软件更新</span>
-        <strong>{status}</strong>
+        <strong title={text}>{text}</strong>
+        {downloading && <em>{transfer}</em>}
       </div>
-      <button
-        className={`${installable ? 'wide-button' : 'secondary-button'} settings-footer-action settings-action-update`}
-        disabled={busy || loading}
-        onClick={installable ? onInstallUpdate : onCheckUpdate}
-      >
-        {installable ? '安装更新' : '检查更新'}
-      </button>
+      {downloading && (
+        <div className={verifying ? 'update-progress is-verifying' : 'update-progress'} aria-hidden="true">
+          <span style={{ width: progress + '%' }} />
+        </div>
+      )}
+      <div className="update-action-group">
+        {active && <span className="update-activity-spinner" aria-hidden="true" />}
+        <button
+          className={(ready ? 'wide-button' : 'secondary-button') + ' settings-footer-action settings-action-update'}
+          disabled={busy || active}
+          onClick={ready ? onInstallUpdate : onCheckUpdate}
+        >
+          {label}
+        </button>
+      </div>
     </div>
   );
 }

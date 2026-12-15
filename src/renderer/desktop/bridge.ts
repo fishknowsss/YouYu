@@ -32,7 +32,8 @@ export async function installNativeBridge() {
   if (role === 'main') {
     await installDesktopShell((mode, animated) => native.call<boolean>('Desktop.ResizeMain', mode, animated));
     const observer = new MutationObserver(() => {
-      if (!document.querySelector('.app-shell,.renderer-snapshot-actions,.renderer-snapshot-state[role="alert"]')) return;
+      if (!document.querySelector('.app-shell,.renderer-snapshot-actions,.renderer-snapshot-state[role="alert"]'))
+        return;
       observer.disconnect();
       void invoke('mainReady');
     });

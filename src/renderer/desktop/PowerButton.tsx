@@ -1,7 +1,13 @@
 import type { AppStatus } from '../../shared/ipc';
 import { DesktopMaterial } from './Material';
 
-export function PowerButton({ status, busy, busyLabel, onStart, onStop }: {
+export function PowerButton({
+  status,
+  busy,
+  busyLabel,
+  onStart,
+  onStop
+}: {
   status: AppStatus;
   busy: boolean;
   busyLabel: string;

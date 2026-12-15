@@ -248,6 +248,7 @@ type MihomoConfigInput struct {
 	TUNEnabled             bool
 	AllowLan               bool
 	SubscriptionConfigText string
+	ProviderFile           string
 	RemoteConfig           *RemoteControlConfig
 	Ports                  RuntimePorts
 	PhysicalInterface      string // required when TUNEnabled == true
@@ -289,6 +290,14 @@ func BuildMihomoConfig(in MihomoConfigInput) (string, error) {
 	}
 	if cfg == nil {
 		cfg = buildFallbackProviderMap(in)
+	}
+	if in.ProviderFile != "" {
+		providers := cfg["proxy-providers"].(map[string]any)
+		provider := providers["airport"].(map[string]any)
+		provider["type"] = "file"
+		provider["path"] = "./" + in.ProviderFile
+		delete(provider, "url")
+		delete(provider, "interval")
 	}
 	scopeProxyProviders(cfg, in.SubscriptionURL)
 	if in.TUNEnabled {

@@ -21,11 +21,15 @@ const (
 func jsonUnmarshal(data []byte, v any) error { return json.Unmarshal(data, v) }
 
 func writeJSONAtomic(path string, value any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, append(data, '\n'))
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".youyu-*.tmp")
@@ -38,7 +42,7 @@ func writeJSONAtomic(path string, value any) error {
 		_ = tmp.Close()
 		return err
 	}
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return err
 	}
@@ -95,6 +99,24 @@ func (s *SettingsStore) Read() (AppSettings, error) {
 func (s *SettingsStore) Update(in AppSettingsInput) (AppSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	cur, err := s.readLocked()
+	if err != nil {
+		return AppSettings{}, err
+	}
+	next, err := applySettings(cur, in)
+	if err != nil {
+		return AppSettings{}, err
+	}
+	return next, s.writeLocked(next)
+}
+
+func (s *SettingsStore) save(st AppSettings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writeLocked(st)
+}
+
+func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
 	if in.Mode != nil && *in.Mode != "rule" && *in.Mode != "global" && *in.Mode != "direct" {
 		return AppSettings{}, errors.New("代理模式无效")
 	}
@@ -113,10 +135,6 @@ func (s *SettingsStore) Update(in AppSettingsInput) (AppSettings, error) {
 		default:
 			return AppSettings{}, errors.New("刷新间隔无效")
 		}
-	}
-	cur, err := s.readLocked()
-	if err != nil {
-		return AppSettings{}, err
 	}
 	if in.SubscriptionURL != nil {
 		cur.LocalSubscriptionURL = strings.TrimSpace(*in.SubscriptionURL)
@@ -147,11 +165,7 @@ func (s *SettingsStore) Update(in AppSettingsInput) (AppSettings, error) {
 	if in.HasPetWindow {
 		cur.PetWindow = in.PetWindow
 	}
-	normalized := normalizeSettings(cur, currentSettingsVersion)
-	if err := s.writeLocked(normalized); err != nil {
-		return AppSettings{}, err
-	}
-	return normalized, nil
+	return normalizeSettings(cur, currentSettingsVersion), nil
 }
 
 func (s *SettingsStore) readLocked() (AppSettings, error) {

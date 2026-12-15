@@ -72,13 +72,7 @@ export function findFastestNodeName(nodes: ProxyNode[]): string | undefined {
   return validCount >= 2 ? bestName : undefined;
 }
 
-export function NodeSortToggle({
-  sort,
-  onChange
-}: {
-  sort: NodeSort;
-  onChange: (next: NodeSort) => void;
-}) {
+export function NodeSortToggle({ sort, onChange }: { sort: NodeSort; onChange: (next: NodeSort) => void }) {
   return (
     <div className="mac-node-sort" role="group" aria-label="节点排序">
       <button

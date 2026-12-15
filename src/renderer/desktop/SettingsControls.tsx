@@ -26,13 +26,7 @@ export function SettingsSegmented<T extends string | number>({
     options.findIndex((option) => option.value === value)
   );
   const isRefresh = options.length > 2;
-  const tone = disabled
-    ? 'locked'
-    : isRefresh
-      ? value === 0
-        ? 'neutral'
-        : 'indigo'
-      : 'purple';
+  const tone = disabled ? 'locked' : isRefresh ? (value === 0 ? 'neutral' : 'indigo') : 'purple';
 
   function moveBy(delta: number) {
     if (disabled || !options.length) return;

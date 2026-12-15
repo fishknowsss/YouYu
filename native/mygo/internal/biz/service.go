@@ -253,6 +253,10 @@ func (s *Service) restoreNetwork(ctx context.Context) error {
 }
 
 func (s *Service) startLocked(ctx context.Context) error {
+	return s.startWithSettingsLocked(ctx, nil)
+}
+
+func (s *Service) startWithSettingsLocked(ctx context.Context, staged *AppSettings) error {
 	s.opsMu.Lock()
 	ctx, abort := context.WithCancel(ctx)
 	s.startCancel = abort
@@ -294,14 +298,23 @@ func (s *Service) startLocked(ctx context.Context) error {
 	if s.isRunning() {
 		return nil
 	}
-	settings, err := s.settings.Read()
-	if err != nil {
-		return err
+	var settings AppSettings
+	if staged == nil {
+		current, err := s.settings.Read()
+		if err != nil {
+			return err
+		}
+		settings = current
+	} else {
+		settings = *staged
 	}
 	settings = withCloudConfig(settings, remoteSnap)
 	ports, err := s.mihomo.Start(ctx, settings, remoteSnap.Config)
 	if err != nil {
 		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return errors.Join(err, s.stopLocked(context.Background()))
 	}
 	if err := s.platform.EnableSystemProxy(ctx, s.proxyRec, ports.MixedPort); err != nil {
 		return errors.Join(err, s.stopLocked(context.Background()))
@@ -440,9 +453,11 @@ func (s *Service) runSubscriptionScheduler() {
 		case <-due:
 			s.opMu.Lock()
 			if s.isRunning() && !s.closing.Load() {
-				if err := s.refreshLoadedSubscriptionLocked(context.Background()); err != nil {
+				ctx, cancel := s.withOperation(context.Background(), nil)
+				if err := s.refreshLoadedSubscriptionLocked(ctx); err != nil && ctx.Err() == nil {
 					s.recordError(err)
 				}
+				cancel()
 			}
 			s.opMu.Unlock()
 		}
@@ -464,19 +479,15 @@ func (s *Service) refreshLoadedSubscriptionLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	settings = withCloudConfig(settings, s.cloud.Load().active())
-	if s.isRunning() && settings.SubscriptionURL != s.mihomo.LoadedSubscriptionURL() {
-		if err := s.restartLocked(ctx); err != nil {
-			return err
-		}
-	} else if s.isRunning() {
-		if err := s.mihomo.UpdateProviders(ctx); err != nil {
-			return err
-		}
+	c := s.cloud.Load()
+	ctx, cancel := c.bind(ctx)
+	defer cancel()
+	snap := c.active()
+	settings = withCloudConfig(settings, snap)
+	if err = s.mihomo.Refresh(ctx, settings, snap.Config, nil); err != nil {
+		return err
 	}
-	s.stateMu.Lock()
-	s.subRevision++
-	s.stateMu.Unlock()
+	s.bumpSubscriptionRevision()
 	return nil
 }
 
@@ -663,7 +674,9 @@ func (s *Service) withOperation(parent context.Context, req *OperationRequest) (
 		id = strings.TrimSpace(req.RequestID)
 	}
 	if id == "" {
-		return ctx, cancel
+		// Native calls and scheduled work have no renderer request id, but
+		// still participate in stop, quit and update cancellation.
+		id = newUUID()
 	}
 	s.opsMu.Lock()
 	if prev, ok := s.activeOps[id]; ok {
@@ -816,7 +829,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		}
 
 	case "setCloudEnabled", "saveCloudConfig", "registerTrafficIdentity", "acknowledgeUserNotice", "wakeRemoteConfig", "syncRemoteConfig":
-		if method == "syncRemoteConfig" || method == "saveCloudConfig" {
+		if method != "setCloudEnabled" {
 			idx := 0
 			if method == "saveCloudConfig" {
 				idx = 1
@@ -906,15 +919,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		if err = json.Unmarshal(args[0], &strat); err != nil {
 			return nil, errors.New("策略名称无效")
 		}
-		s.opMu.Lock()
-		_, err = s.settings.Update(AppSettingsInput{Strategy: &strat})
-		if err == nil && s.isRunning() && strat != "manual" {
-			err = s.mihomo.SelectStrategy(ctx, strat)
-		}
-		s.opMu.Unlock()
-		if err == nil {
-			result, err = s.ReadSnapshot(ctx)
-		}
+		result, err = s.saveSettings(ctx, AppSettingsInput{Strategy: &strat}, "")
 
 	case "setMode":
 		if len(args) < 1 {
@@ -924,15 +929,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		if err = json.Unmarshal(args[0], &mode); err != nil {
 			return nil, errors.New("模式参数无效")
 		}
-		s.opMu.Lock()
-		_, err = s.settings.Update(AppSettingsInput{Mode: &mode})
-		if err == nil && s.isRunning() {
-			err = s.mihomo.SetMode(ctx, mode)
-		}
-		s.opMu.Unlock()
-		if err == nil {
-			result, err = s.ReadSnapshot(ctx)
-		}
+		result, err = s.saveSettings(ctx, AppSettingsInput{Mode: &mode}, "")
 
 	case "testNode":
 		var name string
@@ -1072,62 +1069,93 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 	if in.RemoteSubscriptionURL.Set {
 		return AppSnapshot{}, errors.New("请在云服务中同步订阅")
 	}
-	if in.TUNEnabled != nil && *in.TUNEnabled {
-		if err := s.opts.TunnelCall("authorize", 0); err != nil {
-			return AppSnapshot{}, err
-		}
+	if s.closing.Load() {
+		return AppSnapshot{}, errors.New("应用正在退出")
 	}
-	prev, err := s.settings.Read()
+	before, err := s.settings.Read()
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-	wasRunning := s.isRunning()
-
 	c := s.cloud.Load()
-	remoteSnap := c.active()
-	prev = withCloudConfig(prev, remoteSnap)
-	if cfg := remoteSnap.Config; cfg != nil && ((cfg.SubscriptionURL != "" && in.SubscriptionURL != nil) || (cfg.RuleProfile != "" && in.RuleProfile != nil)) {
+	snap := c.active()
+	if cfg := snap.Config; cfg != nil && ((cfg.SubscriptionURL != "" && in.SubscriptionURL != nil) || (cfg.RuleProfile != "" && in.RuleProfile != nil)) {
 		return AppSnapshot{}, errors.New("请在云服务中修改云端配置")
 	}
-	if err := validateSubscription(in.SubscriptionURL); err != nil {
-		return AppSnapshot{}, err
-	}
-	updated, err := s.settings.Update(in)
+	next, err := applySettings(before, in)
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-
-	updated = withCloudConfig(updated, c.active())
+	prev := withCloudConfig(before, snap)
+	updated := withCloudConfig(next, snap)
 	subChanged := prev.SubscriptionURL != updated.SubscriptionURL
 	tunChanged := prev.TUNEnabled != updated.TUNEnabled
 	ruleChanged := prev.RuleProfile != updated.RuleProfile
-	needRestart := wasRunning && (subChanged || tunChanged || ruleChanged)
-
-	if needRestart {
-		if err := s.restartLocked(ctx); err != nil {
-			if tunChanged {
-				origTun := prev.TUNEnabled
-				_, _ = s.settings.Update(AppSettingsInput{TUNEnabled: &origTun})
-				if wasRunning && !s.isRunning() && ctx.Err() == nil {
-					_ = s.startLocked(ctx)
-				}
-			}
-			return AppSnapshot{}, err
-		}
-	} else if wasRunning && in.Mode != nil && *in.Mode != prev.Mode {
-		if err := s.mihomo.SetMode(ctx, updated.Mode); err != nil {
-			return AppSnapshot{}, err
-		}
-	} else if !wasRunning && intent == "easy-start" {
-		if err := s.startLocked(ctx); err != nil {
+	wasRunning := s.isRunning()
+	commit := func() error { return s.settings.save(next) }
+	if tunChanged && updated.TUNEnabled {
+		if err = s.opts.TunnelCall("authorize", 0); err != nil {
 			return AppSnapshot{}, err
 		}
 	}
-
+	switch {
+	case wasRunning && (tunChanged || updated.SubscriptionURL == ""):
+		if err = s.stopLocked(ctx); err != nil {
+			return AppSnapshot{}, err
+		}
+		if updated.SubscriptionURL != "" {
+			err = s.startWithSettingsLocked(ctx, &next)
+		}
+		if err == nil {
+			err = commit()
+		}
+		if err != nil {
+			// The old preferences remain authoritative if the privileged helper
+			// rejects the change or the settings file cannot be committed.
+			if s.isRunning() {
+				err = errors.Join(err, s.stopLocked(context.Background()))
+			}
+			if !s.isRunning() && ctx.Err() == nil && !s.closing.Load() {
+				err = errors.Join(err, s.startLocked(ctx))
+			}
+		}
+	case wasRunning && (subChanged || ruleChanged):
+		var cancel context.CancelFunc
+		ctx, cancel = c.bind(ctx)
+		defer cancel()
+		err = s.mihomo.Refresh(ctx, updated, snap.Config, commit)
+	case wasRunning:
+		modeChanged := prev.Mode != updated.Mode
+		selectionChanged := prev.Strategy != updated.Strategy || prev.SelectedNode != updated.SelectedNode
+		if modeChanged {
+			err = s.mihomo.SetMode(ctx, updated.Mode)
+		}
+		if err == nil && selectionChanged {
+			err = s.mihomo.applySelection(ctx, updated)
+		}
+		if err == nil {
+			err = commit()
+		}
+		if err != nil {
+			rollback, done := context.WithTimeout(context.Background(), 5*time.Second)
+			defer done()
+			if modeChanged {
+				err = errors.Join(err, s.mihomo.SetMode(rollback, prev.Mode))
+			}
+			if selectionChanged {
+				err = errors.Join(err, s.mihomo.applySelection(rollback, prev))
+			}
+		}
+	default:
+		// Retain a locally typed URL even if the initial connection is offline.
+		if err = commit(); err == nil && intent == "easy-start" {
+			err = s.startLocked(ctx)
+		}
+	}
+	if err != nil {
+		return AppSnapshot{}, err
+	}
 	if subChanged {
-		s.stateMu.Lock()
-		s.subRevision++
-		s.stateMu.Unlock()
+		s.bumpSubscriptionRevision()
 	}
 	s.triggerScheduleReset()
 	return s.ReadSnapshot(ctx)

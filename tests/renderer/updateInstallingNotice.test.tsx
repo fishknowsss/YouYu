@@ -19,6 +19,23 @@ afterEach(async () => {
 });
 
 describe('silent update installation notice', () => {
+  it.each([EasyInstallGapHarness, SettingsInstallGapHarness])(
+    'makes a native update offer actionable before download on %s',
+    async (Surface) => {
+      const container = document.createElement('div');
+      document.body.append(container);
+      root = createRoot(container);
+      const snapshot = await createDevYouYuApi().getSnapshot();
+      snapshot.update = { ...snapshot.update, status: 'available', availableVersion: '2.0.1' };
+      await act(async () => root?.render(<Surface snapshot={snapshot} />));
+      expect(container.textContent).toContain('可更新至 2.0.1');
+      const button = findButton(container, '安装');
+      expect(button?.disabled).toBe(false);
+      await act(async () => button?.click());
+      expect(container.textContent).toContain('正在确认最新版');
+    }
+  );
+
   it('shows the install freshness check before easy mode reports a real installation', async () => {
     const container = document.createElement('div');
     document.body.append(container);
@@ -84,7 +101,6 @@ describe('silent update installation notice', () => {
           message=""
           onRepair={() => undefined}
           onSave={() => undefined}
-          onSyncRemoteConfig={() => undefined}
           onExportDiagnostics={() => undefined}
           onCheckUpdate={() => undefined}
           onInstallUpdate={() => undefined}
@@ -127,7 +143,6 @@ describe('silent update installation notice', () => {
           message=""
           onRepair={() => undefined}
           onSave={() => undefined}
-          onSyncRemoteConfig={() => undefined}
           onExportDiagnostics={() => undefined}
           onCheckUpdate={() => undefined}
           onInstallUpdate={() => undefined}
@@ -178,7 +193,6 @@ describe('silent update installation notice', () => {
             message=""
             onRepair={() => undefined}
             onSave={() => undefined}
-            onSyncRemoteConfig={() => undefined}
             onExportDiagnostics={() => undefined}
             onCheckUpdate={() => undefined}
             onInstallUpdate={() => undefined}
@@ -208,7 +222,6 @@ describe('silent update installation notice', () => {
           message=""
           onRepair={() => undefined}
           onSave={() => undefined}
-          onSyncRemoteConfig={() => undefined}
           onExportDiagnostics={() => undefined}
           onCheckUpdate={() => undefined}
           onInstallUpdate={() => undefined}
@@ -284,7 +297,6 @@ describe('silent update installation notice', () => {
           message=""
           onRepair={() => undefined}
           onSave={() => undefined}
-          onSyncRemoteConfig={() => undefined}
           onExportDiagnostics={() => undefined}
           onCheckUpdate={() => {
             checks += 1;
@@ -331,7 +343,6 @@ describe('silent update installation notice', () => {
           message=""
           onRepair={() => undefined}
           onSave={() => undefined}
-          onSyncRemoteConfig={() => undefined}
           onExportDiagnostics={() => undefined}
           onCheckUpdate={() => undefined}
           onInstallUpdate={() => undefined}
@@ -365,7 +376,6 @@ describe('silent update installation notice', () => {
           message=""
           onRepair={() => undefined}
           onSave={() => undefined}
-          onSyncRemoteConfig={() => undefined}
           onExportDiagnostics={() => undefined}
           onCheckUpdate={() => undefined}
           onInstallUpdate={() => undefined}
@@ -424,7 +434,6 @@ function SettingsInstallGapHarness({ snapshot }: { snapshot: AppSnapshot }) {
       message=""
       onRepair={() => undefined}
       onSave={() => undefined}
-      onSyncRemoteConfig={() => undefined}
       onExportDiagnostics={() => undefined}
       onCheckUpdate={() => undefined}
       onInstallUpdate={() => setInstallRequested(true)}

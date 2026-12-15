@@ -9,18 +9,34 @@ import {
   App,
   createOperationRequestTracker,
   getActionErrorMessage,
-  RegistrationGate,
   startEasyProxy,
   withTimeout
 } from '../../src/renderer/App';
 import type { AppSnapshot } from '../../src/shared/ipc';
+import { CloudPanel } from '../../src/renderer/desktop/CloudPanel';
 import { AppShell } from '../../src/renderer/components/AppShell';
 import { type AppController, useAppController } from '../../src/renderer/hooks/useAppController';
 import { Home } from '../../src/renderer/pages/Home';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+// jsdom lacks modal dialog methods. Browser focus containment is exercised
+// in the native WebView check, with no polyfill in the product.
+if (!HTMLDialogElement.prototype.showModal) {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+}
 let root: Root | undefined;
+
+function findAction(container: HTMLElement, label: string) {
+  const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === label);
+  if (!button) throw new Error('Missing action ' + label);
+  return button;
+}
 
 afterEach(async () => {
   if (root) await act(async () => root?.unmount());
@@ -150,7 +166,7 @@ describe('renderer action behavior', () => {
       await Promise.resolve();
     });
 
-    let firstSubmission: Promise<void> | undefined;
+    let firstSubmission: Promise<boolean> | undefined;
     await act(async () => {
       firstSubmission = controller?.registerTrafficIdentity({ name: 'Alice', passphrase: 'secret' });
       await controller?.registerTrafficIdentity({ name: 'Alice', passphrase: 'secret' });
@@ -176,54 +192,8 @@ describe('renderer action behavior', () => {
   it('keeps the successful sync message out of the home diagnostics panel', async () => {
     vi.useFakeTimers();
     window.history.replaceState({}, '', '/?mode=advanced&page=settings');
-    const snapshot = {
-      status: 'running',
-      currentNode: '自动选择',
-      nodes: [],
-      nodeHealth: {
-        nodeName: '自动选择',
-        delayStatus: 'untested',
-        availability: { status: 'untested', totalCount: 0 }
-      },
-      strategies: [],
-      mode: 'rule',
-      strategy: 'auto',
-      ruleProfile: 'ruleset',
-      features: {
-        systemProxyEnabled: true,
-        dnsEnhanced: true,
-        snifferEnabled: true,
-        tunEnabled: false,
-        strictRouteEnabled: true,
-        allowLan: false,
-        subscriptionRefreshIntervalHours: 12
-      },
-      runtime: { activeConnections: 0, uploadTotal: 0, downloadTotal: 0 },
-      traffic: {
-        totalUpload: 0,
-        totalDownload: 0,
-        todayUpload: 0,
-        todayDownload: 0,
-        pendingUpload: 0,
-        pendingDownload: 0,
-        nodeUsage: {},
-        reportStatus: 'idle'
-      },
-      trafficIdentity: {
-        userId: 'user-1',
-        deviceId: 'device-1',
-        name: '测试用户',
-        registeredAt: '2026-07-15T00:00:00.000Z'
-      },
-      subscriptionUrl: 'https://example.com/subscription',
-      update: {
-        currentVersion: '1.5.11',
-        buildChannel: 'standard',
-        updateChannel: 'latest',
-        status: 'idle'
-      },
-      diagnostics: { logs: ['运行正常'] }
-    } as AppSnapshot;
+    const snapshot = createRegisteredRendererSnapshot();
+    snapshot.remoteConfigReady = true;
     const api = {
       getSnapshot: vi.fn(async () => snapshot),
       syncRemoteConfig: vi.fn(async () => snapshot),
@@ -237,10 +207,15 @@ describe('renderer action behavior', () => {
 
     await act(async () => root?.render(<App />));
     await act(async () => Promise.resolve());
+    expect(container.textContent).not.toContain('同步');
+    await act(async () => clickVersionEntry(container.querySelector<HTMLButtonElement>('.version-chip')));
     const syncButton = [...container.querySelectorAll('button')].find((button) => button.textContent === '同步');
     expect(syncButton).toBeTruthy();
     await act(async () => syncButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    expect(container.textContent).toContain('已同步');
+    expect(api.syncRemoteConfig).toHaveBeenCalledOnce();
+    expect(container.querySelector('.cloud-status')?.textContent).toBe('已同步');
+    await act(async () => container.querySelector<HTMLButtonElement>('.cloud-close')?.click());
+    expect(container.querySelector('.cloud-panel')).toBeNull();
 
     await act(async () => {
       const homeButton = [...container.querySelectorAll('.nav-list button')].find(
@@ -384,7 +359,7 @@ describe('renderer action behavior', () => {
     expect(container.querySelector('.easy-shell')).toBeNull();
   });
 
-  it('shows only the centered re-registration view after the advanced version entry is clicked seven times', async () => {
+  it('opens the only cloud dialog after seven version clicks and restores the same page and focus', async () => {
     window.history.replaceState({}, '', '/?mode=advanced&page=settings');
     const snapshot = createRegisteredRendererSnapshot();
     const api = {
@@ -406,22 +381,24 @@ describe('renderer action behavior', () => {
 
     await act(async () => clickVersionEntry(versionEntry));
 
-    expect(container.querySelector('.app-shell')).toBeNull();
-    expect(container.querySelector('.sidebar')).toBeNull();
-    expect(container.querySelector('.main-surface')).toBeNull();
-    expect(container.querySelector('.registration-gate')).toBeTruthy();
-    expect(container.textContent).toContain('重新登记');
-    expect(container.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe('测试用户');
-
-    const cancel = [...container.querySelectorAll('button')].find((button) => button.textContent === '取消');
-    await act(async () => cancel?.click());
+    const modal = container.querySelector<HTMLDialogElement>('.cloud-panel');
+    expect(modal?.open).toBe(true);
+    expect(modal?.getAttribute('aria-labelledby')).toBe('cloud-title');
+    expect(modal?.querySelector('h1')?.textContent).toBe('云服务');
+    expect(modal?.textContent).toContain('测试用户');
+    expect(modal?.querySelector('form')).toBeNull();
+    expect(container.querySelector('.settings-workspace')).toBeTruthy();
+    expect(container.querySelector('.app-shell')?.hasAttribute('inert')).toBe(true);
+    await act(async () => modal?.querySelector<HTMLButtonElement>('.cloud-close')?.click());
     const restoredVersionEntry = container.querySelector<HTMLButtonElement>('.version-chip');
     expect(container.querySelector('.app-shell')).toBeTruthy();
-    expect(container.querySelector('.registration-gate')).toBeNull();
+    expect(container.querySelector('.cloud-panel')).toBeNull();
+    expect(container.querySelector('.app-shell')?.hasAttribute('inert')).toBe(false);
+    expect(restoredVersionEntry).toBe(versionEntry);
     expect(document.activeElement).toBe(restoredVersionEntry);
   });
 
-  it('keeps the re-registration view open and marks a rejected switch as an error', async () => {
+  it('keeps the cloud user switch open and marks a rejected switch as an error', async () => {
     window.history.replaceState({}, '', '/?mode=advanced&page=settings');
     const snapshot = createRegisteredRendererSnapshot();
     const registerTrafficIdentity = vi.fn(async () => {
@@ -442,6 +419,11 @@ describe('renderer action behavior', () => {
     await act(async () => Promise.resolve());
     await act(async () => clickVersionEntry(container.querySelector<HTMLButtonElement>('.version-chip')));
 
+    await act(async () => findAction(container, '切换用户').click());
+    const username = container.querySelector<HTMLInputElement>('input[name="name"]')!;
+    expect(username.value).toBe('');
+    expect(document.activeElement).toBe(username);
+    await act(async () => setControlledInputValue(username, '其他用户'));
     const passphrase = container.querySelector<HTMLInputElement>('input[name="registration-passphrase"]')!;
     await act(async () => {
       setControlledInputValue(passphrase, 'wrong-passphrase');
@@ -458,12 +440,15 @@ describe('renderer action behavior', () => {
     });
 
     expect(registerTrafficIdentity).toHaveBeenCalledOnce();
-    expect(container.querySelector('.app-shell')).toBeNull();
-    expect(container.querySelector('.registration-gate')).toBeTruthy();
-    const status = container.querySelector('.registration-status');
+    expect(container.querySelector('.app-shell')?.hasAttribute('inert')).toBe(true);
+    expect(container.querySelector('.cloud-panel')).toBeTruthy();
+    const status = container.querySelector('.cloud-status');
     expect(status?.classList.contains('is-error')).toBe(true);
     expect(status?.textContent).toContain('口令不对');
-    expect(container.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe('测试用户');
+    expect(username.value).toBe('其他用户');
+    await act(async () => findAction(container, '取消').click());
+    expect(container.querySelector('.cloud-account')?.textContent).toContain('测试用户');
+    expect(container.querySelector('input[name="registration-passphrase"]')).toBeNull();
   });
 
   it('follows new diagnostics only while the reader remains at the bottom', async () => {
@@ -517,6 +502,7 @@ describe('renderer action behavior', () => {
 
 function createRegisteredRendererSnapshot(): AppSnapshot {
   return {
+    cloudEnabled: true,
     status: 'running',
     currentNode: '自动选择',
     nodes: [],
@@ -586,66 +572,58 @@ function clickVersionEntry(entry: HTMLButtonElement | null | undefined): void {
   for (let count = 0; count < 7; count += 1) entry?.click();
 }
 
-describe('RegistrationGate', () => {
-  it('renders a labelled modal form that requires both fields', () => {
-    const html = renderToStaticMarkup(<RegistrationGate busy={false} message="" onRegister={() => undefined} />);
-
-    expect(html).toContain('role="dialog"');
-    expect(html).toContain('aria-modal="true"');
-    expect(html).toContain('aria-labelledby="registration-title"');
-    expect(html).toContain('aria-describedby="registration-description registration-status"');
-    expect(html).toContain('填写姓名和口令后开始使用');
-    expect(html.match(/required=""/g)).toHaveLength(2);
-    expect(html).toContain('type="submit"');
+describe('optional cloud dialog', () => {
+  const props = () => ({
+    busy: false,
+    message: '',
+    snapshot: { ...createRegisteredRendererSnapshot(), trafficIdentity: undefined },
+    onRegister: vi.fn(async () => true),
+    onEnable: vi.fn(async () => true),
+    onSave: vi.fn(async () => true),
+    onSync: vi.fn(),
+    onClose: vi.fn()
   });
-
-  it('exposes the registration progress as an atomic live region', () => {
-    const html = renderToStaticMarkup(<RegistrationGate busy message="" onRegister={() => undefined} />);
-
-    expect(html).toContain('aria-busy="true"');
-    expect(html).toContain('aria-live="polite"');
-    expect(html).toContain('aria-atomic="true"');
-    expect(html).toContain('登记中');
-  });
-
-  it('renders a focused user-switch form with a cancel action and current name', () => {
+  it('exposes no account, sync action or form before opting in', () => {
+    const p = props();
     const html = renderToStaticMarkup(
-      <RegistrationGate
-        busy={false}
-        message=""
-        mode="switch"
-        initialName="已有用户"
-        onRegister={() => undefined}
-        onCancel={() => undefined}
-      />
+      <CloudPanel {...p} snapshot={{ ...createRegisteredRendererSnapshot(), cloudEnabled: false }} />
     );
-
-    expect(html).toContain('重新登记');
-    expect(html).toContain('输入姓名和口令以切换用户');
-    expect(html).toContain('value="已有用户"');
-    expect(html).toContain('>取消<');
-    expect(html).toContain('>切换<');
+    expect(html).toContain('>启用</button>');
+    expect(html).not.toContain('测试用户');
+    expect(html).not.toContain('>同步</button>');
+    expect(html).not.toContain('<form');
   });
-
-  it('focuses the first field and traps forward and reverse tab navigation', async () => {
+  it('provides a labelled form with name, optional device and password after opting in', async () => {
+    const p = props();
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    await act(async () => root?.render(<RegistrationGate busy={false} message="" onRegister={() => undefined} />));
-
-    const name = container.querySelector<HTMLInputElement>('input[name="name"]')!;
-    const passphrase = container.querySelector<HTMLInputElement>('input[name="registration-passphrase"]')!;
+    await act(async () => root?.render(<CloudPanel {...p} />));
+    const dialog = container.querySelector('dialog');
+    expect(dialog?.open).toBe(true);
+    expect(dialog?.querySelectorAll('input[required]')).toHaveLength(2);
+    expect(dialog?.querySelector('[type="password"]')?.getAttribute('autocomplete')).toBe('off');
+    const name = container.querySelector<HTMLInputElement>('[name="name"]')!;
     expect(document.activeElement).toBe(name);
-
-    passphrase.focus();
-    passphrase.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
-    expect(document.activeElement).toBe(name);
-
-    name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
-    expect(document.activeElement).toBe(passphrase);
+    await act(async () => setControlledInputValue(name, '测试'));
+    expect(findAction(container, '登记').disabled).toBe(true);
+    await act(async () =>
+      setControlledInputValue(container.querySelector<HTMLInputElement>('[type="password"]')!, 'test')
+    );
+    expect(findAction(container, '登记').disabled).toBe(false);
+    await act(async () => findAction(container, '登记').click());
+    expect(p.onRegister).toHaveBeenCalledWith({ name: '测试', passphrase: 'test', deviceName: undefined });
+    expect(name.value).toBe('');
+  });
+  it('keeps progress in an atomic live region and prevents duplicate actions', () => {
+    const p = props();
+    const html = renderToStaticMarkup(<CloudPanel {...p} busy message="登记中" />);
+    expect(html).toContain('aria-busy="true"');
+    expect(html).toContain('aria-live="polite" aria-atomic="true">登记中');
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>登记<\/button>/);
   });
 
-  it('keeps the background inert while registration is required', async () => {
+  it('keeps the background inert when the cloud dialog is modal', async () => {
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -679,19 +657,14 @@ describe('RegistrationGate', () => {
     expect(currentItems[0]?.textContent).toBe('设置');
   });
 
-  it('uses the advanced version chip as the hidden re-registration entry', async () => {
-    const onRegistrationRequest = vi.fn();
+  it('uses the advanced version chip as the sole cloud entry', async () => {
+    const onCloudRequest = vi.fn();
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
     await act(async () =>
       root?.render(
-        <AppShell
-          page="settings"
-          usageMode="advanced"
-          onPageChange={() => undefined}
-          onRegistrationRequest={onRegistrationRequest}
-        >
+        <AppShell page="settings" usageMode="advanced" onPageChange={() => undefined} onCloudRequest={onCloudRequest}>
           <main>设置内容</main>
         </AppShell>
       )
@@ -702,9 +675,9 @@ describe('RegistrationGate', () => {
     expect(entry?.getAttribute('aria-label')).toContain('当前版本 v');
     expect(entry?.getAttribute('aria-label')).not.toContain('重新登记');
     for (let count = 0; count < 6; count += 1) entry?.click();
-    expect(onRegistrationRequest).not.toHaveBeenCalled();
+    expect(onCloudRequest).not.toHaveBeenCalled();
     entry?.click();
-    expect(onRegistrationRequest).toHaveBeenCalledOnce();
+    expect(onCloudRequest).toHaveBeenCalledOnce();
   });
 });
 
@@ -762,7 +735,9 @@ describe('easy home connection feedback', () => {
 
     expect(html).toContain('easy-connection-feedback is-stopped');
     expect(html).toContain('未连接');
-    expect(html).toContain('class="easy-power-button idle stopping" disabled=""');
+    expect(html).toMatch(
+      /<button class="easy-power-button idle stopping"[^>]*data-connection-phase="stopped"[^>]*disabled=""/
+    );
   });
 
   it.each<

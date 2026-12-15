@@ -1,5 +1,5 @@
 import { DesktopMaterial } from '../desktop/Material';
-import {NavIcon} from '../desktop/NavIcon';
+import { NavIcon } from '../desktop/NavIcon';
 import { useRef, type ReactNode } from 'react';
 import { BrandMark } from './BrandMark';
 
@@ -15,7 +15,7 @@ type AppShellProps = {
   children: ReactNode;
   onPageChange: (page: PageKey) => void;
   onAdvancedUnlock?: () => void;
-  onRegistrationRequest?: () => void;
+  onCloudRequest?: () => void;
 };
 
 export function AppShell({
@@ -25,7 +25,7 @@ export function AppShell({
   children,
   onPageChange,
   onAdvancedUnlock,
-  onRegistrationRequest
+  onCloudRequest
 }: AppShellProps) {
   const navItems: Array<{ key: PageKey; label: string }> = [
     { key: 'home', label: '首页' },
@@ -34,19 +34,19 @@ export function AppShell({
     { key: 'settings', label: '设置' }
   ];
   navItems.splice(3, 0, { key: 'petPreview', label: '桌宠' });
-  const versionLabel = 'v'+__YOUYU_APP_VERSION__;
-  const registrationUnlockClicks = useRef(0);
+  const versionLabel = 'v' + __YOUYU_APP_VERSION__;
+  const cloudUnlockClicks = useRef(0);
   const lastClick = useRef(0);
 
-  function handleRegistrationUnlockClick() {
+  function handleCloudUnlockClick() {
     const now = performance.now();
-    if (now - lastClick.current > 1200) registrationUnlockClicks.current=0;
-    lastClick.current=now;
-    registrationUnlockClicks.current += 1;
-    if (registrationUnlockClicks.current < 7) return;
+    if (now - lastClick.current > 1200) cloudUnlockClicks.current = 0;
+    lastClick.current = now;
+    cloudUnlockClicks.current += 1;
+    if (cloudUnlockClicks.current < 7) return;
 
-    registrationUnlockClicks.current = 0;
-    onRegistrationRequest?.();
+    cloudUnlockClicks.current = 0;
+    onCloudRequest?.();
   }
 
   return (
@@ -64,7 +64,8 @@ export function AppShell({
               <strong>有鱼</strong>
             </div>
           </div>
-          <nav className="nav-list" aria-label="页面"><DesktopMaterial kind="selection" />
+          <nav className="nav-list" aria-label="页面">
+            <DesktopMaterial kind="selection" />
             {navItems.map((item) => (
               <button
                 key={item.key}
@@ -72,7 +73,8 @@ export function AppShell({
                 aria-current={page === item.key ? 'page' : undefined}
                 onClick={() => onPageChange(item.key)}
               >
-                <NavIcon page={item.key} />{item.label}
+                <NavIcon page={item.key} />
+                {item.label}
               </button>
             ))}
           </nav>
@@ -80,8 +82,10 @@ export function AppShell({
             type="button"
             className="version-chip"
             aria-label={`当前版本 ${versionLabel}`}
-            onBlur={() => { registrationUnlockClicks.current=0; }}
-            onClick={handleRegistrationUnlockClick}
+            onBlur={() => {
+              cloudUnlockClicks.current = 0;
+            }}
+            onClick={handleCloudUnlockClick}
           >
             <span>{versionLabel}</span>
           </button>
