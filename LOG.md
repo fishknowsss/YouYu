@@ -88,3 +88,10 @@
 - 首装测试最初直接终止程序导致 WebView2 临时文件被占用。自动审批拒绝清理 %TEMP%\yi-3419236092，理由为 blocked by policy，未改用其他方式清理。改为关闭实窗，等待实际浏览器退出，再结束该测试程序的消息循环。压测用强制 150 ms 在新资料目录立即关闭会让后台浏览器继续约 6 秒，窗口和渲染进程先退出。按 [WebView2 进程事件](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/process-related-events) 区分窗口销毁和浏览器退出。正式隐藏等待从 20 秒降至 1.5 秒，只有验收模式会读压测参数。补上动画进行中失去隐藏计时的问题。启动即关，仍在原 5 秒预算内，第一次关闭后 1773 / 1780 ms 确认 WebView2 进程退出。
 - npm run test:install 以实际 Windows 开发程序和临时目录、快捷方式、HKCU 临时键验证，包含单实例、已运行冲突、无法打开资料时还原同一文件、保护未知文件、保留旧资料，以及替换成可自测的卸载映像后清理程序文件。首次新未签名进程看到 6313 ms 就绪，随后相同文件 601 / 604 ms。未操作真实用户的卸载、登录项或代理。npm test 默认并行 39 文件 256 项及 Go 两组通过，npm run vet 通过。Darwin ARM64 下业务、安装、更新及清单包交叉构建通过，系统原生验收待 Mac。完整外层安装包、生产签名和自动升级链路未验收。
 - 接续需统一分发构建、签名描述、两端产物归档与远端核验，替换 1.x 专属 CI。保留 1.x 的只读资产核验。
+
+## 2026-12-16，共用发布链与构建开销
+
+- 基于 630e205。将独立 Mac 包、旧 Windows 通道和自动发布工作流换成按精确 main 提交及标签触发的 Build Desktop，加人工授权的 Publish GitHub Release。Windows 签内核、应用、安装器三个目标。Mac 使用 Developer ID 和时间戳，按 [Apple 公证流程](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)提交磁盘映像，再核对应用与磁盘票据。两个产品构建注入同一公钥。归档和远端核验使用同一清单，旧 Windows 11 文件、旧 Mac 更新描述及用户历史私有产物保留。更新流程见 docs/release-packaging.md。
+- 发布清单按流读取一次，复用结果生成 SHA256 和 Ed25519 描述，兼容旧 Mac 摘要签名。固定七个公开文件。归档只核对实际暂存的副本。两个平台在每次构建只启动一次 go list 获取许可证，内核分块读取，未签副本复用已核对的摘要。Windows 本机同一段 stageRuntime 加 recordProduct 开发构建，单次 332 ms、Node 峰值 142.4 MiB 变为 103 ms、51.6 MiB，只代表该步骤。
+- 一次 Windows 开发安装器样本 25,179,136 B，未签名，无更新公钥，版本资源 2.0.0。TestWindowsInstallLifecycle 确认含一份精确的 20,897,434 B 载荷，使用其中的字节运行隔离安装、真实界面、启动失败还原和卸载。新程序首次就绪 5763 ms，首次关闭后 1784 ms 浏览器退出。修正应答后安装父进程抢先退出导致的缓存残留风险。自动审批拒绝移除该未签名样本，原因仅为 blocked by policy，保留在忽略目录 .cache/setup-measure-3vTfhQ，不可分发。未在用户目录执行安装器。
+- 本机 actionlint v1.7.12、工具链 32 项、类型、脚本 lint、仓库及官网版本检查通过。七个文件用临时密钥和本机夹具测试，含错密钥、描述错位和混包。正式证书、密钥、公证、真实双机升级、旧版自动更新、远端构建与发布未验证。Mac 原生构建、签名后压缩和 TUN 要实机回归。未切换稳定链接，未改生产。

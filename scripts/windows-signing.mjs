@@ -1,9 +1,7 @@
-import { spawnSync } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
-import { join, resolve, win32 } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { join, win32 } from 'node:path';
 
-export const windowsTimestampServer = 'http://timestamp.digicert.com';
+export const windowsTimestampServer = 'https://timestamp.digicert.com';
 
 export function createWindowsPowerShellEnvironment(source = process.env) {
   const environment = { ...source };
@@ -23,6 +21,7 @@ export function assertWindowsSigningEnvironment(env) {
   }
 
   const signingMaterialNames = [
+    'YOUYU_WINDOWS_CERT_SHA1',
     'CSC_LINK',
     'WIN_CSC_LINK',
     'CSC_KEY_PASSWORD',
@@ -39,8 +38,10 @@ export function assertWindowsSigningEnvironment(env) {
   }
   if (!required) return { required: false, publisherName };
 
-  if (!normalizeOptionalString(env.CSC_LINK) && !normalizeOptionalString(env.WIN_CSC_LINK)) {
-    throw new Error('YOUYU_REQUIRE_CODE_SIGNING=1 requires CSC_LINK or WIN_CSC_LINK');
+  if (!/^[A-Fa-f0-9]{40}$/.test(env.YOUYU_WINDOWS_CERT_SHA1 || '')) {
+    throw new Error(
+      'YOUYU_REQUIRE_CODE_SIGNING=1 requires YOUYU_WINDOWS_CERT_SHA1 in the current user certificate store'
+    );
   }
   if (!publisherName) {
     throw new Error('YOUYU_REQUIRE_CODE_SIGNING=1 requires YOUYU_WINDOWS_PUBLISHER_NAME');
@@ -48,20 +49,35 @@ export function assertWindowsSigningEnvironment(env) {
   return { required: true, publisherName };
 }
 
-export function createWindowsSigningTargets(releaseDir, version, channel) {
-  const suffix = channel === 'in' ? '-in' : channel === 'no' ? '-no' : '';
+export function createWindowsSigningTargets(directory, installer) {
   return [
-    { role: 'installer', path: join(releaseDir, `YouYu-${version}-x64${suffix}.exe`) },
-    { role: 'application', path: join(releaseDir, 'win-unpacked', 'YouYu.exe') },
-    {
-      role: 'fullscreen-probe',
-      path: join(releaseDir, 'win-unpacked', 'resources', 'windows-fullscreen-probe.exe')
-    },
-    {
-      role: 'mihomo-core',
-      path: join(releaseDir, 'win-unpacked', 'resources', 'mihomo', 'win-x64', 'mihomo.exe')
-    }
+    { role: 'mihomo-core', path: join(directory, 'resources', 'mihomo.exe') },
+    { role: 'application', path: join(directory, 'YouYu.exe') },
+    { role: 'installer', path: installer }
   ];
+}
+
+export function windowsSigner(directory, installer) {
+  const { required, publisherName } = assertWindowsSigningEnvironment(process.env);
+  if (!required) throw new Error('Windows 分发包必须启用签名');
+  const targets = createWindowsSigningTargets(directory, installer);
+  const thumbprint = process.env.YOUYU_WINDOWS_CERT_SHA1.toUpperCase();
+  return {
+    sign(role) {
+      const { path } = targets.find((item) => item.role === role);
+      execFileSync(
+        'signtool.exe',
+        ['sign', '/fd', 'SHA256', '/sha1', thumbprint, '/tr', windowsTimestampServer, '/td', 'SHA256', path],
+        { windowsHide: true, stdio: 'inherit' }
+      );
+    },
+    verify() {
+      const records = inspectAuthenticodeTargets(targets);
+      const result = validateAuthenticodeRecords(records, { expectedPublisher: publisherName });
+      if (result.signerThumbprint !== thumbprint || result.targetCount !== targets.length)
+        throw new Error('签名证书或文件数不符');
+    }
+  };
 }
 
 export function inspectAuthenticodeTargets(targets) {
@@ -143,7 +159,7 @@ function matchesUpdaterPublisher(subject, expectedPublisher) {
   return expectedPublisher === subjectFields.get('CN');
 }
 
-// Keep this parser's comparison behavior aligned with electron-updater's RFC2253 parser:
+// Match the RFC2253 subject fields used by existing publisher configurations.
 // separators and escaping are normalized, while attribute names and values remain exact.
 function parseDistinguishedName(sequence) {
   let quoted = false;
@@ -217,30 +233,6 @@ function parseDistinguishedName(sequence) {
   return result;
 }
 
-export async function validateWindowsReleaseSignatures({ releaseDir, version, channel, expectedPublisher }) {
-  const targets = createWindowsSigningTargets(releaseDir, version, channel);
-  const records = inspectAuthenticodeTargets(targets);
-  const result = validateAuthenticodeRecords(records, { expectedPublisher });
-  const auditPath = join(releaseDir, 'windows-signing-audit.json');
-  await writeFile(auditPath, `${JSON.stringify({ schemaVersion: 1, ...result, targets: records }, null, 2)}\n`, 'utf8');
-  return { ...result, auditPath, records };
-}
-
 function normalizeOptionalString(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
-
-async function run() {
-  const root = process.cwd();
-  const packageJson = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-  const channel = process.argv.includes('--internal') ? 'in' : process.argv.includes('--no-pet') ? 'no' : 'standard';
-  const result = await validateWindowsReleaseSignatures({
-    releaseDir: join(root, 'release'),
-    version: packageJson.version,
-    channel,
-    expectedPublisher: process.env.YOUYU_WINDOWS_PUBLISHER_NAME
-  });
-  console.log(`validated Authenticode signatures: ${result.targetCount} targets`);
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await run();

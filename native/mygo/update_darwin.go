@@ -18,7 +18,7 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/update"
 )
 
-func finishInstallation() {}
+func confirmInstallation() error { return install.Confirm("ready " + productVersion) }
 func currentApp() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {

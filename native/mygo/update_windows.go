@@ -9,8 +9,8 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/update"
 )
 
-func canApplyUpdate() bool { return install.IsInstalled() }
-func finishInstallation()  { install.FinishWindows(productVersion) }
+func canApplyUpdate() bool       { return install.IsInstalled() }
+func confirmInstallation() error { return install.ConfirmWindows(productVersion) }
 
 func stageUpdate(ctx context.Context, file *update.File, r update.Release) (*install.Pending, error) {
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)

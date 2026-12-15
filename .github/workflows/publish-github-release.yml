@@ -1,69 +1,71 @@
 name: Publish GitHub Release
 
 on:
-  workflow_run:
-    workflows: ['Build Windows']
-    types: [completed]
   workflow_dispatch:
     inputs:
       tag:
-        description: Version tag such as v1.7.10
-        required: true
+        description: Validated desktop tag, for example v2.0.0
         type: string
+        required: true
       run_id:
-        description: Successful Build Windows run that already produced the 11 public assets
+        description: Successful Build Desktop run for this tag
+        type: string
+        required: true
+      notes:
+        description: User-facing release notes
         required: true
         type: string
-      notes:
-        description: Release notes
-        required: false
-        type: string
-        default: ''
 
 permissions:
-  contents: write
+  contents: read
   actions: read
 
 concurrency:
-  group: publish-github-release-${{ inputs.tag }}
+  group: release-desktop
   cancel-in-progress: false
 
 jobs:
   publish:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'workflow_run' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      startsWith(github.event.workflow_run.head_branch, 'v'))
+    if: github.ref == 'refs/heads/main' && github.repository == 'fishknowsss/YouYu'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    environment: desktop-release
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      actions: read
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      RELEASE_TAG: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || inputs.tag }}
-      RELEASE_RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || inputs.run_id }}
-      RELEASE_NOTES: ${{ inputs.notes }}
+      TAG: ${{ inputs.tag }}
+      BUILD: ${{ inputs.run_id }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-
-      - name: Setup Node
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
-          cache: npm
-
-      - name: Install
-        run: npm ci
-
-      - name: Publish public assets from Build Windows
+      - name: Select the exact signed artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          notes="${RELEASE_NOTES:-YouYu ${RELEASE_TAG}}"
-          node scripts/publish-github-release.mjs \
-            --tag "${RELEASE_TAG}" \
-            --from-run "${RELEASE_RUN_ID}" \
-            --dir release \
-            --publish \
-            --notes "${notes}"
-
-      - name: Verify published GitHub Release
-        run: npm run release:verify:remote -- --version "${RELEASE_TAG#v}"
+          set -eu
+          [[ "$BUILD" =~ ^[1-9][0-9]*$ ]]
+          test "v$(node -p "require('./package.json').version")" = "$TAG"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD" |
+            jq -er --arg sha "$GITHUB_SHA" --arg tag "$TAG" --arg repo "$GITHUB_REPOSITORY" '
+              select(.event=="push" and .conclusion=="success" and .status=="completed" and
+                .path==".github/workflows/build-desktop.yml" and .head_sha==$sha and
+                .head_branch==$tag and .head_repository.full_name==$repo) | .run_attempt')
+          gh run download "$BUILD" --name "desktop-$TAG-$GITHUB_SHA-$attempt" --dir release
+          npm run release:verify
+      - run: npm ci --ignore-scripts
+      - run: npm run release:network:preflight
+      - name: Publish only the verified release directory
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -eu
+          gh release create "$TAG" --verify-tag --draft --title "YouYu $TAG" --notes "$NOTES" release/*
+          gh release edit "$TAG" --draft=false --latest
+      - run: npm run release:verify:remote

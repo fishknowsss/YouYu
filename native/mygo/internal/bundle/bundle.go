@@ -191,6 +191,10 @@ func list(target string) *inventory {
 	return &inventory{needed: required(target), prefix: ResourceDir(target) + "/"}
 }
 func (v *inventory) accept(n string) error {
+	// stapler may add a notarization ticket outside _CodeSignature.
+	if v.prefix == "Contents/Resources/" && n == "Contents/CodeResources" {
+		return nil
+	}
 	if v.needed[n] {
 		delete(v.needed, n)
 		return nil

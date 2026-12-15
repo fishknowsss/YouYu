@@ -64,11 +64,10 @@ func desktopMounted(ok bool) {
 	firstDesktop.Do(func() {
 		go func() {
 			if acceptingInstallation {
-				if !ok || install.Confirm("ready "+productVersion) != nil {
+				if !ok || confirmInstallation() != nil {
 					mygo.App.Quit()
 					return
 				}
-				go finishInstallation()
 			}
 			service.mu.Lock()
 			engine := service.engine

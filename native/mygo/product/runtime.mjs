@@ -1,6 +1,16 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  closeSync,
+  copyFileSync,
+  openSync,
+  readSync,
+  existsSync,
+  readFileSync,
+  statSync,
+  writeFileSync
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const here = resolve(import.meta.dirname, '..');
@@ -11,7 +21,18 @@ const bin = join(here, '.cache/runtime', win ? 'mihomo-lean.exe' : 'mihomo-lean'
 const sourceBundle = join(here, '.cache/runtime/mihomo-source.tar.gz');
 const meta = join(here, '.cache/runtime/mihomo-lean.json');
 const manifest = JSON.parse(readFileSync(join(root, 'resources/mihomo/manifest.json'), 'utf8'));
-const sha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
+function sha256(path) {
+  const hash = createHash('sha256');
+  const chunk = Buffer.allocUnsafe(512 * 1024);
+  const fd = openSync(path, 'r');
+  try {
+    let n;
+    while ((n = readSync(fd, chunk, 0, chunk.length, null)) !== 0) hash.update(chunk.subarray(0, n));
+    return hash.digest('hex');
+  } finally {
+    closeSync(fd);
+  }
+}
 
 export function verifiedRuntime() {
   if (!(win && process.arch === 'x64') && !(process.platform === 'darwin' && process.arch === 'arm64'))
@@ -48,9 +69,8 @@ function copyRuntimeFile(source, target) {
 export function stageRuntime(resources) {
   const m = verifiedRuntime();
   const target = join(resources, win ? 'mihomo.exe' : 'mihomo');
-  copyRuntimeFile(bin, target);
+  copyFileSync(bin, target);
   if (!win) chmodSync(target, 0o755);
-  if (sha256(target) !== m.binarySha256) throw new Error('内核复制校验失败');
   for (const [source, name] of [
     [meta, 'Mihomo-source.json'],
     [join(root, 'resources/mihomo/LICENSE-GPL-3.0.txt'), 'Mihomo-LICENSE.txt'],
@@ -61,26 +81,27 @@ export function stageRuntime(resources) {
   ])
     copyRuntimeFile(source, join(resources, name));
   const go = (...args) => execFileSync('go', args, { cwd: here, windowsHide: true, encoding: 'utf8' }).trim();
-  for (const name of [
+  const modules = [
     'github.com/egoist/mygo',
     'github.com/ebitengine/purego',
     'golang.org/x/net',
     'golang.org/x/sys',
     'golang.org/x/text',
     'gopkg.in/yaml.v3'
-  ]) {
-    copyRuntimeFile(
-      join(go('list', '-m', '-f', '{{.Dir}}', name), 'LICENSE'),
-      join(resources, name.split('/').at(-1) + '-LICENSE.txt')
-    );
+  ];
+  const dirs = go('list', '-m', '-f', '{{.Path}}\t{{.Dir}}', ...modules).split(/\r?\n/);
+  for (const row of dirs) {
+    const [name, dir] = row.split('\t');
+    copyRuntimeFile(join(dir, 'LICENSE'), join(resources, name.split('/').at(-1) + '-LICENSE.txt'));
   }
   copyRuntimeFile(join(go('env', 'GOROOT'), 'LICENSE'), join(resources, 'Go-LICENSE.txt'));
   return m;
 }
 
-export function recordProduct(resources, version, runtime) {
+export function recordProduct(resources, version, runtime, signed = false) {
   const target = win ? 'windows-x64' : 'mac-arm64';
-  const coreSha256 = sha256(join(resources, win ? 'mihomo.exe' : 'mihomo'));
+  // Unsigned copies are byte-identical. The bundle packer checks the staged bytes.
+  const coreSha256 = !signed ? runtime.binarySha256 : sha256(join(resources, win ? 'mihomo.exe' : 'mihomo'));
   const sourceSha256 = runtime.correspondingSourceSha256;
   writeFileSync(
     join(resources, 'YouYu.json'),
