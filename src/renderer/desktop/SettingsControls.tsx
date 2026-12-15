@@ -1,5 +1,26 @@
 import { useId } from 'react';
 
+function navigateOptions(event: React.KeyboardEvent<HTMLDivElement>, index: number, choose: (next: number) => void) {
+  const group = event.currentTarget;
+  if (group.getAttribute('aria-disabled') === 'true') return;
+  const items = group.querySelectorAll<HTMLButtonElement>('button[role="radio"]');
+  if (!items.length) return;
+  const last = items.length - 1;
+  const keys: Record<string, number> = {
+    ArrowLeft: index ? index - 1 : last,
+    ArrowUp: index ? index - 1 : last,
+    ArrowRight: index === last ? 0 : index + 1,
+    ArrowDown: index === last ? 0 : index + 1,
+    Home: 0,
+    End: last
+  };
+  const next = keys[event.key];
+  if (typeof next !== 'number') return;
+  event.preventDefault();
+  items[next].focus();
+  if (next !== index) choose(next);
+}
+
 export type SegmentedOption<T extends string | number> = {
   readonly value: T;
   readonly label: string;
@@ -28,12 +49,6 @@ export function SettingsSegmented<T extends string | number>({
   const isRefresh = options.length > 2;
   const tone = disabled ? 'locked' : isRefresh ? (value === 0 ? 'neutral' : 'indigo') : 'purple';
 
-  function moveBy(delta: number) {
-    if (disabled || !options.length) return;
-    const next = options[(activeIndex + delta + options.length) % options.length];
-    if (next && next.value !== value) onChange(next.value);
-  }
-
   return (
     <div className="field settings-control-field mac-seg-field">
       <span id={labelId}>{label}</span>
@@ -48,15 +63,7 @@ export function SettingsSegmented<T extends string | number>({
             '--seg-index': activeIndex
           } as React.CSSProperties
         }
-        onKeyDown={(event) => {
-          if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
-            event.preventDefault();
-            moveBy(1);
-          } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
-            event.preventDefault();
-            moveBy(-1);
-          }
-        }}
+        onKeyDown={(event) => navigateOptions(event, activeIndex, (index) => onChange(options[index].value))}
       >
         <span className="mac-seg-thumb" aria-hidden="true" />
         {options.map((option) => {
@@ -112,12 +119,7 @@ export function TunSegmented({ checked, disabled, onChange }: TunSegmentedProps)
             '--seg-index': activeIndex
           } as React.CSSProperties
         }
-        onKeyDown={(event) => {
-          if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-            event.preventDefault();
-            toggle(!checked);
-          }
-        }}
+        onKeyDown={(event) => navigateOptions(event, activeIndex, (index) => toggle(index === 1))}
       >
         <span className="mac-seg-thumb" aria-hidden="true" />
         <button

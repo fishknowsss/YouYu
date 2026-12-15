@@ -139,8 +139,8 @@ func (s *Business) Invoke(ctx context.Context, method, arguments string) (string
 	if w == nil || !desktop.isMainWindow(w) || mygo.CallerPage(ctx) != w.Page() {
 		return "", errors.New("没有业务操作权限")
 	}
-	if len(arguments) > 1<<16 || !json.Valid([]byte(arguments)) {
-		return "", errors.New("请求参数无效")
+	if err := biz.ValidateWindowRequest(method, arguments); err != nil {
+		return "", err
 	}
 	available := true
 	if s.unavailable != nil {
@@ -167,13 +167,7 @@ func (s *Business) Invoke(ctx context.Context, method, arguments string) (string
 		mygo.App.Relaunch()
 		return "null", nil
 	}
-	if method == "prepareUpdate" || method == "cancelUpdate" || method == "resumeNetwork" || method == "prepareSleep" {
-		return "", errors.New("此操作不可用")
-	}
 	if method == "checkForUpdates" || method == "installUpdate" {
-		if arguments != "[]" {
-			return "", errors.New("请求参数无效")
-		}
 		if err := manageUpdate(ctx, method == "installUpdate"); err != nil {
 			return "", err
 		}

@@ -1,6 +1,7 @@
 import { installDesktopShell } from './shell';
 import { setServiceUnavailable, installServiceRecovery } from './ServiceState';
 import type {
+  AppUpdateSnapshot,
   DesktopNoticeApi,
   DesktopNoticeSnapshot,
   DesktopPetApi,
@@ -141,7 +142,10 @@ export async function installNativeBridge() {
         void business.getSnapshot().catch(() => undefined);
       })
     );
-    api = Object.assign(business, pet);
+    api = Object.assign(business, pet, {
+      onSnapshotPatch: (listener: (patch: { update: AppUpdateSnapshot }) => void) =>
+        native.on<AppUpdateSnapshot>('youyu:update', (update) => listener({ update }))
+    });
   }
   // Auxiliary windows deliberately expose a narrower API than Window.youyu's
   // main-window declaration. Native authorization remains authoritative.

@@ -13,7 +13,7 @@ export { createOperationRequestTracker, getActionErrorMessage, startEasyProxy, w
 const CloudPanel = lazy(async () => ({ default: (await import('./desktop/CloudPanel')).CloudPanel }));
 
 const PetPreviewPage = lazy(async () => {
-  const module = await import('./desktop/PetPreviewPage');
+  const module = await import('./pages/PetPreviewPage');
   return { default: module.PetPreviewPage };
 });
 

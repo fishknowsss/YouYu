@@ -795,6 +795,10 @@ func (d *Desktop) run() {
 		select {
 		case <-d.stop:
 			return
+		case <-updateChanged:
+			if d.main != nil && !d.stopping.Load() {
+				_ = updateEvent.Emit(d.main, updateState())
+			}
 		case <-changes:
 			d.setNativeNotice(engine.ActiveNotice())
 			d.scheduleTrayRefresh()

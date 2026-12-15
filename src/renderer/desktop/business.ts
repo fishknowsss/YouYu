@@ -1,9 +1,6 @@
-import { ipcChannels, canWindowRoleInvokeIpc, type AppSnapshot, type YouYuApi } from '../../shared/ipc';
+import { businessOperations, type AppSnapshot, type BusinessApi } from '../../shared/ipc';
 
-export function liveBusiness(
-  call: (name: string, args: unknown[]) => Promise<string>,
-  dispose: Array<() => void>
-) {
+export function liveBusiness(call: (name: string, args: unknown[]) => Promise<string>, dispose: Array<() => void>) {
   const listeners = new Set<(value: AppSnapshot) => void>();
   let latest = 0;
   let active = true;
@@ -16,10 +13,8 @@ export function liveBusiness(
     return value;
   }
   const api = Object.fromEntries(
-    Object.entries(ipcChannels)
-      .filter(([, channel]) => canWindowRoleInvokeIpc('main', channel))
-      .map(([name]) => [name, (...args: unknown[]) => invoke(name, args)])
-  );
+    Object.keys(businessOperations).map((name) => [name, (...args: unknown[]) => invoke(name, args)])
+  ) as BusinessApi;
   let timer: number | undefined;
   function scheduleRefresh(delayMs: number) {
     if (!active) return;
@@ -57,14 +52,11 @@ export function liveBusiness(
     listeners.clear();
   });
   return Object.assign(api, {
-    testNodeBandwidth(nodeName: string, durationSec = 4) {
-      return invoke('testNodeBandwidth', [nodeName, durationSec]);
-    },
     onSnapshotUpdated(listener: (value: AppSnapshot) => void) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
       };
     }
-  }) as unknown as Omit<YouYuApi, keyof import('../../shared/ipc').DesktopPetApi>;
+  });
 }

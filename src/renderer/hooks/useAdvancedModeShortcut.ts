@@ -53,6 +53,6 @@ export function isEditableShortcutTarget(target: EventTarget | null): boolean {
     target instanceof HTMLSelectElement ||
     target instanceof HTMLTextAreaElement ||
     (target instanceof HTMLElement &&
-      (target.isContentEditable || Boolean(target.closest('[role="combobox"], [role="listbox"]'))))
+      (target.isContentEditable || Boolean(target.closest('[role="combobox"], [role="listbox"], [role="radiogroup"]'))))
   );
 }
