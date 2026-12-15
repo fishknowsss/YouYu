@@ -21,11 +21,16 @@ import (
 // proxy or subscribe to physical interface changes in an integration test.
 type privateNetwork struct {
 	PlatformAdapter
-	claims atomic.Int32
+	claims  atomic.Int32
+	rebound atomic.Int32
 }
 
 func (p *privateNetwork) EnableSystemProxy(context.Context, string, int) error {
 	p.claims.Add(1)
+	return nil
+}
+func (p *privateNetwork) RebindSystemProxy(_ context.Context, _ string, port int) error {
+	p.rebound.Store(int32(port))
 	return nil
 }
 func (*privateNetwork) RestoreSystemProxy(context.Context, string) error { return nil }
@@ -176,6 +181,11 @@ func TestLiveCloudTransitions(t *testing.T) {
 	}
 	callSnapshot(t, s, "setCloudEnabled", "[false]")
 	check("本机")
+	s.prepareSleep(t.Context())
+	s.checkNetworkHealth(t.Context(), true)
+	if network.rebound.Load() != int32(before.MixedPort) || network.claims.Load() != 1 || s.mihomo.tunnelTarget() != before {
+		t.Fatal("wake lost the active listener or repeated system takeover")
+	}
 	if local.Load() != 1 || config.Load() != 5 || managed.Load() != 1 {
 		t.Fatalf("unexpected fetch counts local=%d remote=%d config=%d", local.Load(), managed.Load(), config.Load())
 	}

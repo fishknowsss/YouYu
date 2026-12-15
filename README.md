@@ -43,9 +43,9 @@ npm run build
 | `npm run test:race` | 重建本机开发产物，带真实内核执行竞态检测 |
 | `npm run test:payload` | 在本机开发构建后验证压缩和解压 |
 | `npm run test:install` | Windows 开发构建后在隔离目录验证安装、卸载和回退 |
-| `npm run test:window` | 验收程序的真实窗口、权限和交互 |
+| `npm run test:window` | 验收程序的真实窗口、权限、交互和内核意外退出恢复 |
 | `npm run test:hibernate` | 主窗休眠、唤回和桌宠释放 |
-| `npm run test:product` | Windows 正式入口与进程树采样，Mac 业务协议与内核回归 |
+| `npm run test:product` | Windows 正式入口与进程树采样，Mac 业务协议、内核、临时签名更新及回退 |
 | `npm run typecheck`、`npm run lint`、`npm run vet` | 类型、脚本和 Go 静态检查 |
 | `npm run test:worker`、`npm run typecheck:worker` | 可选云服务的本地测试 |
 | `npm run site:build`、`npm run validate:repo` | 生成官网与演示，核对已发布版本、接口清单及仓库 |

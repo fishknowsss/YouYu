@@ -62,8 +62,6 @@ export async function installDesktopShell(resize: DesktopHost['resize']) {
   const root = document.documentElement;
   root.classList.add('youyu-desktop');
   root.style.setProperty('--mac-professional-scale', String(scale));
-  await import('./shell.css');
-  await import('./dark.css');
   const mode = new URLSearchParams(location.search).get('mode') === 'advanced' ? 'advanced' : 'easy';
   root.dataset.youyuMode = mode;
   await resize(mode, false);
