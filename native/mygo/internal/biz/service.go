@@ -483,13 +483,6 @@ func (s *Service) stopLocked(ctx context.Context) error {
 	return err
 }
 
-func (s *Service) restartLocked(ctx context.Context) error {
-	if err := s.stopLocked(ctx); err != nil {
-		return err
-	}
-	return s.startLocked(ctx)
-}
-
 func isDisconnectedNetworkEvent(line string) bool {
 	if line == "[]" {
 		return true
@@ -534,6 +527,7 @@ func (s *Service) startNetworkWatch() {
 			skip := s.installing || s.sleeping || s.recoveryNeeded
 			s.stateMu.Unlock()
 			if skip {
+				applied = ""
 				return
 			}
 			if s.rebindLocked(ctx) == nil {
@@ -545,6 +539,15 @@ func (s *Service) startNetworkWatch() {
 			s.recordBackgroundLog("监听网络变化", err)
 		}
 	}()
+}
+
+func (s *Service) rebindProxy(ctx context.Context) error {
+	if p, ok := s.platform.(interface {
+		RebindSystemProxy(context.Context, string, int) error
+	}); ok {
+		return p.RebindSystemProxy(ctx, s.proxyRec, s.mihomo.Ports().MixedPort)
+	}
+	return nil
 }
 
 // Keep the active listener, proxy ownership and any authorized relay across
@@ -560,6 +563,9 @@ func (s *Service) rebindLocked(ctx context.Context) error {
 		} else {
 			err = s.mihomo.reload(ctx, target, snap.Config, currentSubscription, nil)
 		}
+	}
+	if err == nil {
+		err = s.rebindProxy(ctx)
 	}
 	if err != nil {
 		s.recordError(err)
@@ -667,43 +673,61 @@ func (s *Service) checkNetworkHealth(ctx context.Context, afterWake bool) {
 	s.stateMu.Lock()
 	installing := s.installing
 	tunActive := s.tunnelActive
-	wasSleeping := s.sleeping
-	s.sleeping = false
+	sleeping := s.sleeping
+	if afterWake {
+		s.sleeping = false
+	}
 	s.stateMu.Unlock()
-	if installing || s.closing.Load() || !s.isRunning() {
+	if installing || sleeping && !afterWake || s.closing.Load() || !s.isRunning() {
 		return
 	}
 	var err error
 	if afterWake {
-		_ = s.mihomo.FlushDNSCache(ctx)
-		_, err = s.mihomo.GetRuntimeStats(ctx, false)
+		// Flushing the cache is itself a controller round trip. No need to
+		// download every live connection just to check that the core answers.
+		if err = s.mihomo.FlushDNSCache(ctx); err != nil {
+			_, err = s.mihomo.GetRuntimeStats(ctx, false)
+		}
 	}
 	if err == nil && tunActive {
 		err = s.opts.TunnelCall(ctx, "status", s.mihomo.tunnelTarget())
-	}
-	if err == nil && tunActive && (afterWake || wasSleeping) {
-		if prevIface := s.mihomo.LoadedInterface(); prevIface != "" {
-			if curIface, uErr := s.mihomo.ReadPhysicalUplink(ctx); uErr != nil {
-				err = uErr
-			} else if curIface != prevIface {
-				err = s.rebindLocked(ctx)
+		if err != nil && s.platform.PlatformName() == "darwin" && ctx.Err() == nil {
+			// Restart only the previously authorized relay. "start" cannot
+			// register a new SMAppService or request user authorization.
+			err = s.changeTunnel(ctx, true)
+			if err == nil {
+				s.logs.Append("系统隧道已恢复")
 			}
 		}
 	}
 	if err != nil {
 		s.recordError(err)
-		_ = s.tracker.Flush(ctx)
-		if tunActive && s.platform.PlatformName() == "win32" {
+		// Do not silently replace ownership or request privileges on wake.
+		if ctx.Err() == nil {
 			if stopErr := s.stopLocked(context.Background()); stopErr != nil {
 				s.recordError(stopErr)
 			}
-			return
 		}
-		if rErr := s.restartLocked(ctx); rErr != nil {
-			s.recordError(rErr)
-		} else if wasSleeping {
-			s.logs.Append("深睡眠唤醒自愈完成")
+		return
+	}
+	if !afterWake {
+		return
+	}
+	if tunActive {
+		if prev := s.mihomo.LoadedInterface(); prev != "" {
+			current, e := s.mihomo.ReadPhysicalUplink(ctx)
+			if e != nil {
+				s.recordError(e)
+				return
+			}
+			if current != prev {
+				_ = s.rebindLocked(ctx)
+				return
+			}
 		}
+	}
+	if e := s.rebindProxy(ctx); e != nil {
+		s.recordError(e)
 	}
 }
 
@@ -938,7 +962,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 
 	case "getSnapshot":
 		s.stateMu.Lock()
-		checkTun := s.tunnelActive && !s.installing
+		checkTun := s.tunnelActive && !s.installing && s.platform.PlatformName() != "win32"
 		s.stateMu.Unlock()
 		if checkTun && s.isRunning() {
 			s.checkNetworkHealth(ctx, false)

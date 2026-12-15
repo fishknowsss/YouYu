@@ -1,4 +1,4 @@
-import { installDesktopShell } from './shell';
+import type { ComponentType } from 'react';
 import type {
   AppSnapshotPatch,
   AppUpdateSnapshot,
@@ -16,30 +16,16 @@ type NativeRuntime = {
   on<T>(name: string, listener: (value: T) => void): () => void;
 };
 
-export async function installNativeBridge() {
+export async function installNativeBridge(): Promise<ComponentType> {
   const native = (window as unknown as { mygo: NativeRuntime }).mygo;
   if (!native) throw new Error('无法连接本机服务');
   const invoke = (op: string, input = {}) => native.call('Desktop.Invoke', op, input);
   const { role, state: initialState } = await invoke('role');
   document.documentElement.dataset.platform = native.platform === 'win32' ? 'windows' : native.platform;
-  if (role === 'pet') {
-    document.documentElement.classList.add('youyu-desktop-pet');
-    await import('./pet.css');
-  }
-  if (role === 'notice') {
-    document.documentElement.classList.add('youyu-desktop-notice');
-    await import('./dark.css');
-  }
-  if (role === 'main') {
-    await installDesktopShell((mode, animated) => native.call<boolean>('Desktop.ResizeMain', mode, animated));
-    const observer = new MutationObserver(() => {
-      if (!document.querySelector('.app-shell,.renderer-snapshot-actions,.renderer-snapshot-state[role="alert"]'))
-        return;
-      const mounted = !!document.querySelector('.app-shell');
-      if (mounted) observer.disconnect();
-      void invoke('mainReady', { value: mounted });
-    });
-    observer.observe(document.documentElement, { childList: true, subtree: true });
+  if (role !== 'main') {
+    const name = role === 'pet' ? 'pet-window' : 'desktop-notice-window';
+    document.documentElement.classList.add(name, role === 'pet' ? 'youyu-desktop-pet' : 'youyu-desktop-notice');
+    document.body.classList.add(name);
   }
   const disposers: Array<() => void> = [];
   const petListeners = new Set<(state: DesktopPetState) => void>();
@@ -77,8 +63,10 @@ export async function installNativeBridge() {
     }
   };
 
+  let Window: ComponentType;
   let api: RendererWindowApi;
   if (role === 'notice') {
+    Window = (await import('../DesktopNoticeApp')).DesktopNoticeApp;
     const notice: DesktopNoticeApi = {
       async getSnapshot() {
         return (await invoke('notice')).snapshot;
@@ -92,6 +80,7 @@ export async function installNativeBridge() {
     };
     api = notice;
   } else if (role === 'pet') {
+    Window = (await import('../PetApp')).PetApp;
     api = pet;
     // MyGo has no Electron-style forward:true. Native cursor polling must know
     // the current hit target even while this transparent window ignores input.
@@ -129,7 +118,22 @@ export async function installNativeBridge() {
       () => removeEventListener('contextmenu', contextMenu)
     );
   } else {
-    const { liveBusiness } = await import('./business');
+    const { App, installDesktopShell, liveBusiness } = await import('./mainWindow');
+    Window = App;
+    await installDesktopShell((mode, animated) => native.call<boolean>('Desktop.ResizeMain', mode, animated));
+    const observer = new MutationObserver(() => {
+      const mounted = !!document.querySelector('.app-shell');
+      if (mounted) observer.disconnect();
+      else if (
+        !document.querySelector(
+          '.renderer-snapshot-actions,.renderer-snapshot-state[role="alert"],.renderer-error-state'
+        )
+      )
+        return;
+      void invoke('mainReady', { value: mounted });
+    });
+    observer.observe(document.getElementById('root')!, { childList: true, subtree: true });
+    disposers.push(() => observer.disconnect());
     disposers.push(native.on<boolean>('youyu:settings', () => window.dispatchEvent(new Event('youyu:settings'))));
     const business = liveBusiness(
       (name, args) => native.call<string>('Business.Invoke', name, JSON.stringify(args)),
@@ -158,4 +162,5 @@ export async function installNativeBridge() {
   // main-window declaration. Native authorization remains authoritative.
   Object.defineProperty(window, 'youyu', { value: Object.freeze(api), configurable: true });
   addEventListener('pagehide', () => disposers.forEach((dispose) => dispose()), { once: true });
+  return Window;
 }

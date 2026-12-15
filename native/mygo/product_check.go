@@ -395,7 +395,7 @@ await new Promise(r=>setTimeout(r,20));document.querySelector('button[type="subm
 			return err
 		}
 	}
-	if os.Getenv("YOUYU_VERIFY_HIBERNATE") != "1" && os.Getenv("YOUYU_VERIFY_MOTION_REPORT") == "" {
+	if os.Getenv("YOUYU_VERIFY_MOTION_REPORT") == "" {
 		if err := verifyCoreRecovery(check, until); err != nil {
 			return err
 		}

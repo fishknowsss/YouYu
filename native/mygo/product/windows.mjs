@@ -76,7 +76,7 @@ if (verify)
     timeout: 90000,
     env: {
       ...process.env,
-      YOUYU_VERIFY_HIBERNATE: command === 'hibernate' ? '1' : '0',
+      YOUYU_VERIFY_HIBERNATE: command === 'hibernate' || process.env.YOUYU_VERIFY_HIBERNATE === '1' ? '1' : '0',
       YOUYU_MAIN_HIBERNATE_MS: '150'
     }
   });

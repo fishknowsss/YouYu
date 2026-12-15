@@ -37,9 +37,7 @@
     "release:archive": "node scripts/archive-release.mjs",
     "release:network:preflight": "node scripts/verify-remote-release.mjs --preflight",
     "release:verify:remote": "node scripts/verify-remote-release.mjs",
-    "test:mac:product": "node native/mygo/product/check.mjs",
-    "test:mac:update": "node native/mygo/product/check-update.mjs",
-    "test:mac:suite": "npm run test:mac:product && npm run test:mac:update"
+    "test:mac:suite": "node scripts/desktop.mjs product"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261023.1",

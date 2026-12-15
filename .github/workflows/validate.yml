@@ -66,14 +66,20 @@ jobs:
           set "YOUYU_PS_BOUNDARY=1"
           go -C native/mygo test -count=1 -run "TestRetiringMappedImage|TestPowerShell51CleanupEnvironment" ./internal/install || exit /b 1
           call npm run test:install
-      - run: npm run test:window
-      - run: npm run test:hibernate
+      - name: Window, core recovery and hibernation on one build
+        run: npm run test:window
+        env:
+          YOUYU_VERIFY_HIBERNATE: '1'
       - name: Windows entry point with a temporary profile
         if: runner.os == 'Windows'
         run: npm run test:product
+        env:
+          YOUYU_USE_BUILT: '1'
       - name: Mac service, signed upgrade and recovery
         if: runner.os == 'macOS'
         run: npm run test:mac:suite
+        env:
+          YOUYU_USE_BUILT: '1'
       - name: Store only coverage reports
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:

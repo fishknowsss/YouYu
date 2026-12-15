@@ -1,9 +1,10 @@
-import type { ReactNode } from 'react';
+import type { ComponentType, ReactNode } from 'react';
+import { reportRendererError } from '../components/RendererErrorBoundary';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { installNativeBridge } from './bridge';
 
-export function mountDesktopRenderer(render: () => ReactNode) {
+export function mountDesktopRenderer(render: (Window: ComponentType) => ReactNode) {
   const root = createRoot(document.getElementById('root') as HTMLElement);
   const show = (content: ReactNode) => flushSync(() => root.render(content));
   const params = new URLSearchParams(location.search);
@@ -16,9 +17,9 @@ export function mountDesktopRenderer(render: () => ReactNode) {
     );
 
   void installNativeBridge()
-    .then(() => show(render()))
+    .then((Window) => show(render(Window)))
     .catch((error: unknown) => {
-      console.error('YouYu renderer initialization failed', error);
+      reportRendererError(error);
       if (!main) return;
       show(
         <main className="renderer-snapshot-state" role="alert">

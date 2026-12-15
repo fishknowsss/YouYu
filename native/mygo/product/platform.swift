@@ -82,11 +82,34 @@ func checkProxyTarget() throws {
   }
   try require(available, "当前网络没有可接管的代理服务。若正在使用其他 VPN，请先断开再连接 YouYu")
 }
-func changeProxy(_ port: Int?, journalURL: URL, fixture: (file: String, service: String)? = nil)
-  throws
-{
+func readJournal(_ url: URL) throws -> Journal {
+  let bytes = try Data(contentsOf: url)
+  guard let saved = try PropertyListSerialization.propertyList(from: bytes, format: nil) as? Journal,
+    !saved.isEmpty, saved.values.allSatisfy({ $0["before"] != nil && $0["applied"] != nil })
+  else { throw PlatformError.message("代理恢复记录不完整") }
+  return saved
+}
+func writeJournal(_ saved: Journal, to url: URL) throws {
+  let bytes = try PropertyListSerialization.data(fromPropertyList: saved, format: .binary, options: 0)
+  try bytes.write(to: url, options: .atomic)
+}
+
+func changeProxy(
+  _ port: Int?, journalURL: URL, fixture: (file: String, service: String)? = nil,
+  rebind: Bool = false
+) throws {
   let fm = FileManager.default
   if port == nil && !fm.fileExists(atPath: journalURL.path) { return }
+  let saved: Journal = (port == nil || rebind) ? try readJournal(journalURL) : [:]
+  if rebind, let port {
+    let expected = proxyFields(port)
+    try require(saved.values.allSatisfy {
+      NSDictionary(dictionary: $0["applied"] ?? [:]).isEqual(to: expected)
+    }, "代理端口已变化，请重新连接")
+    let primary = try fixture.map { [$0.service] } ?? primaryServiceIDs()
+    // Repeated wake and address changes must never rewrite user edits.
+    if primary.isEmpty || Set(primary) == Set(saved.keys) { return }
+  }
   if port != nil && fixture == nil { try checkProxyTarget() }
   var auth: AuthorizationRef?
   defer { if let auth { AuthorizationFree(auth, []) } }
@@ -101,10 +124,11 @@ func changeProxy(_ port: Int?, journalURL: URL, fixture: (file: String, service:
       var right = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
       return withUnsafeMutablePointer(to: &right) { item in
         var rights = AuthorizationRights(count: 1, items: item)
-        return AuthorizationCreate(&rights, nil, [.extendRights, .interactionAllowed], &auth)
+        let flags: AuthorizationFlags = rebind ? [.extendRights] : [.extendRights, .interactionAllowed]
+        return AuthorizationCreate(&rights, nil, flags, &auth)
       }
     }
-    try require(status == errAuthorizationSuccess, "未获得修改网络设置的授权")
+    try require(status == errAuthorizationSuccess, rebind ? "网络已切换，请重新连接" : "未获得修改网络设置的授权")
     preferences = SCPreferencesCreateWithAuthorization(nil, "YouYu" as CFString, nil, auth)
   }
   guard let prefs = preferences,
@@ -120,7 +144,7 @@ func changeProxy(_ port: Int?, journalURL: URL, fixture: (file: String, service:
   var journal: Journal = [:]
   var changes: [(SCNetworkProtocol, ServiceSettings)] = []
   if let port {
-    try require(!fm.fileExists(atPath: journalURL.path), "上次的代理设置仍待恢复")
+    try require(rebind || !fm.fileExists(atPath: journalURL.path), "上次的代理设置仍待恢复")
     let fields = proxyFields(port)
     let primary = try fixture.map { [$0.service] } ?? primaryServiceIDs()
     for service in services {
@@ -129,33 +153,28 @@ func changeProxy(_ port: Int?, journalURL: URL, fixture: (file: String, service:
         let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies),
         SCNetworkProtocolGetEnabled(proto)
       else { continue }
+      if let owned = saved[id] {
+        journal[id] = owned
+        continue
+      }
       let before = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings ?? [:]
       journal[id] = ["before": before.filter { fields[$0.key] != nil }, "applied": fields]
       changes.append((proto, before.merging(fields) { _, new in new }))
     }
-    try require(!changes.isEmpty, "当前网络没有可设置的代理服务")
-    let bytes = try PropertyListSerialization.data(
-      fromPropertyList: journal, format: .binary, options: 0)
-    try bytes.write(to: journalURL, options: .atomic)
-  } else {
-    let bytes = try Data(contentsOf: journalURL)
-    guard
-      let saved = try PropertyListSerialization.propertyList(from: bytes, format: nil) as? Journal
-    else {
-      throw PlatformError.message("无法读取代理恢复记录")
-    }
-    for (id, entry) in saved {
-      guard let service = SCNetworkServiceCopy(prefs, id as CFString),
-        let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies)
-      else { continue }
-      let current = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings ?? [:]
-      guard let before = entry["before"], let applied = entry["applied"] else {
-        throw PlatformError.message("代理恢复记录不完整")
-      }
-      let restored = restoreFields(current, before, applied)
-      if !NSDictionary(dictionary: current).isEqual(to: restored) {
-        changes.append((proto, restored))
-      }
+    try require(!journal.isEmpty, "当前网络没有可设置的代理服务")
+    // Both sides of the handoff remain recoverable until the single native
+    // commit has succeeded. A partial transaction can be restored on launch.
+    try writeJournal(saved.merging(journal) { old, _ in old }, to: journalURL)
+  }
+  for (id, entry) in saved where journal[id] == nil {
+    guard let service = SCNetworkServiceCopy(prefs, id as CFString),
+      let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies),
+      let before = entry["before"], let applied = entry["applied"]
+    else { continue }
+    let current = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings ?? [:]
+    let restored = restoreFields(current, before, applied)
+    if !NSDictionary(dictionary: current).isEqual(to: restored) {
+      changes.append((proto, restored))
     }
   }
   for (proto, config) in changes {
@@ -170,7 +189,11 @@ func changeProxy(_ port: Int?, journalURL: URL, fixture: (file: String, service:
       try require(NSDictionary(dictionary: expected).isEqual(to: actual), "系统代理回读不一致")
     }
   }
-  if port == nil { try fm.removeItem(at: journalURL) }
+  if port == nil {
+    try fm.removeItem(at: journalURL)
+  } else if saved.keys.contains(where: { journal[$0] == nil }) {
+    try writeJournal(journal, to: journalURL)
+  }
 }
 // Exercise the complete transaction against a disposable SystemConfiguration
 // preferences file. ApplyChanges is reserved for the real, user-initiated path.
@@ -211,6 +234,11 @@ func verifyPreferenceTransaction() throws {
   try require(
     SCNetworkProtocolSetConfiguration(proto, changed as CFDictionary)
       && SCPreferencesCommitChanges(p), "无法模拟后续修改")
+  try changeProxy(19283, journalURL: journal, fixture: isolated, rebind: true)
+  SCPreferencesSynchronize(p)
+  let stillEdited = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings ?? [:]
+  try require(stillEdited["HTTPSProxy"] as? String == "manually-changed.example",
+              "重复切网覆盖了手动修改")
   try changeProxy(nil, journalURL: journal, fixture: isolated)
   SCPreferencesSynchronize(p)
   let final = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings ?? [:]
@@ -344,11 +372,11 @@ do {
     print(active)
   case "watch": try watchServices()
   case "key": FileHandle.standardOutput.write(try encryptionKey())
-  case "enable" where args.count == 3:
-    guard let port = Int(args[2]), (1...65535).contains(port) else {
+  case "enable", "rebind":
+    guard args.count == 3, let port = Int(args[2]), (1...65535).contains(port) else {
       throw PlatformError.message("端口无效")
     }
-    try changeProxy(port, journalURL: URL(fileURLWithPath: args[1]))
+    try changeProxy(port, journalURL: URL(fileURLWithPath: args[1]), rebind: args.first == "rebind")
   case "restore" where args.count == 2:
     try changeProxy(nil, journalURL: URL(fileURLWithPath: args[1]))
   case "verify-preferences": try verifyPreferenceTransaction()

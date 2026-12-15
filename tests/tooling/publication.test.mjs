@@ -52,6 +52,7 @@ describe('two public downloads', () => {
       'npm run test:mac:suite'
     ])
       expect(commands).toContain(cmd);
+    expect(job.steps.find((s) => s.run === 'npm run test:window').env.YOUYU_VERIFY_HIBERNATE).toBe('1');
     expect(commands.join('\n')).not.toMatch(/--no-file-parallelism|--retry|(?:^|\s)git push/);
   });
 });

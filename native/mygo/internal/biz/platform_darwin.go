@@ -78,7 +78,16 @@ func (p *darwinPlatformAdapter) EnableSystemProxy(ctx context.Context, recordPat
 	return p.runAction(ctx, "enable", recordPath, fmt.Sprintf("%d", mixedPort))
 }
 
+// Network services on macOS have separate proxy preferences. Carry ownership
+// across a service change without releasing the listener or prompting again.
+func (p *darwinPlatformAdapter) RebindSystemProxy(ctx context.Context, recordPath string, mixedPort int) error {
+	return p.runAction(ctx, "rebind", recordPath, fmt.Sprint(mixedPort))
+}
+
 func (p *darwinPlatformAdapter) RestoreSystemProxy(ctx context.Context, recordPath string) error {
+	if _, err := os.Lstat(recordPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	return p.runAction(ctx, "restore", recordPath)
 }
 

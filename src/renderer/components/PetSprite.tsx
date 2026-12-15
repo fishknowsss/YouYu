@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { DesktopPetState } from '../../shared/ipc';
+import '../styles/pet.css';
 import { getPetAnimation } from '../pet/atlas';
 
 type PetSpriteProps = {

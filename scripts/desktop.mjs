@@ -8,6 +8,8 @@ const product = join(native, 'product');
 const win = process.platform === 'win32' && process.arch === 'x64';
 const mac = process.platform === 'darwin' && process.arch === 'arm64';
 const action = process.argv[2];
+const built = process.env.YOUYU_USE_BUILT === '1';
+const hibernate = action === 'hibernate' || process.env.YOUYU_VERIFY_HIBERNATE === '1';
 if (!win && !mac) throw new Error('需要 Windows x64 或 Apple Silicon Mac');
 const paths = win ? ['go', 'mingw64'] : ['go'];
 for (const name of paths) {
@@ -55,7 +57,7 @@ switch (action) {
         timeout: 90000,
         env: {
           ...process.env,
-          YOUYU_VERIFY_HIBERNATE: action === 'hibernate' ? '1' : '0',
+          YOUYU_VERIFY_HIBERNATE: hibernate ? '1' : '0',
           YOUYU_MAIN_HIBERNATE_MS: '150'
         }
       });
@@ -79,7 +81,7 @@ switch (action) {
   case 'race':
   case 'coverage':
   case 'product': {
-    if (action === 'product' || action === 'race') build();
+    if ((action === 'product' && !built) || action === 'race') build();
     if (existsSync(join(resources, win ? 'mihomo.exe' : 'mihomo'))) process.env.YOUYU_MIHOMO_DIR = resources;
     if (action === 'product') {
       if (win) {
@@ -87,7 +89,19 @@ switch (action) {
         go('test', '-count=1', '-v', '-run', '^TestWindowsProductProcess$', '.');
       } else {
         if (!existsSync(macBin)) throw new Error('未找到本机应用');
+        if (!built) script('package', '--check');
         script('check');
+        process.env.YOUYU_TEST_APP_DIR = app;
+        go(
+          'test',
+          '-count=1',
+          '-v',
+          '-ldflags',
+          '-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=studio.youyu.mac.updatecheck',
+          '-run',
+          '^TestMacInstallLifecycle$',
+          '.'
+        );
       }
       break;
     }

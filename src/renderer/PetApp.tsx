@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent, PointerEvent } from 'react';
 import { PetSprite } from './components/PetSprite';
 import type { DesktopPetState } from '../shared/ipc';
+import './desktop/pet.css';
 import { getPetAnimationDurationMs } from './pet/atlas';
 
 type DragState = {

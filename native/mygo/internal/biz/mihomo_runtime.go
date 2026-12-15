@@ -1079,7 +1079,7 @@ func (m *MihomoProcess) FlushDNSCache(ctx context.Context) error {
 
 func (m *MihomoProcess) UpdateProviders(ctx context.Context) error {
 	var resp struct {
-		Providers map[string]map[string]any `json:"providers"`
+		Providers map[string]struct{ VehicleType string } `json:"providers"`
 	}
 	if err := m.ctrlRequest(ctx, http.MethodGet, "/providers/proxies", nil, &resp); err != nil {
 		return err
@@ -1088,7 +1088,7 @@ func (m *MihomoProcess) UpdateProviders(ctx context.Context) error {
 		if name == "default" {
 			continue
 		}
-		vt, _ := p["vehicleType"].(string)
+		vt := p.VehicleType
 		if vt != "" && !strings.EqualFold(vt, "HTTP") {
 			continue
 		}
