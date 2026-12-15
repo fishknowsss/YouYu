@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { archiveWindowsRelease } from '../../scripts/archive-windows-release.mjs';
+import { archiveRelease } from '../../scripts/archive-release.mjs';
 import { createReleaseSha256Manifest } from '../../scripts/release-sha256-manifest.mjs';
 
 const temporaryDirectories: string[] = [];
@@ -11,7 +11,7 @@ afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
 
-describe('Windows release archive', () => {
+describe('Desktop release archive', () => {
   it('preserves all 11 public assets under original names and prunes only old version directories', async () => {
     const root = await makeTemporaryDirectory();
     const releaseDir = join(root, 'release');
@@ -23,7 +23,7 @@ describe('Windows release archive', () => {
     }
     await writeFile(join(archiveRoot, 'legacy-flat-file.txt'), 'preserved', 'utf8');
 
-    const result = await archiveWindowsRelease({ releaseDir, archiveRoot, version: '1.6.9' });
+    const result = await archiveRelease({ releaseDir, archiveRoot, version: '1.6.9' });
     const archivedNames = (await readdir(result.archiveDirectory)).sort();
 
     expect(result.assetCount).toBe(11);
@@ -47,8 +47,8 @@ describe('Windows release archive', () => {
       await writeFile(join(archiveRoot, version, 'marker.txt'), version, 'utf8');
     }
 
-    await expect(archiveWindowsRelease({ releaseDir, archiveRoot, version: '1.6.9' })).rejects.toThrow(
-      'Windows release archive contains version(s) newer than 1.6.9: 1.6.10'
+    await expect(archiveRelease({ releaseDir, archiveRoot, version: '1.6.9' })).rejects.toThrow(
+      'Desktop release archive contains version(s) newer than 1.6.9: 1.6.10'
     );
 
     await expect(readFile(join(archiveRoot, '1.6.8', 'marker.txt'), 'utf8')).resolves.toBe('1.6.8');

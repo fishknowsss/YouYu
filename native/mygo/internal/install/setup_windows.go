@@ -116,18 +116,24 @@ func (w windowsLocation) apply(archive io.Reader, version string, automatic bool
 	return plan.Apply(context.Background(), archive)
 }
 
-// Called only in a replacement that actually reached a usable main window.
-func FinishWindows(version string) {
-	parent, path, err := processHandle(uint32(os.Getppid()))
-	if err != nil {
-		return
+// Keep the handle across the acknowledgement. The installer can exit
+// immediately after committing, before a second lookup by PID would run.
+func ConfirmWindows(version string) error {
+	parent, path, lookupErr := processHandle(uint32(os.Getppid()))
+	err := Confirm("ready " + version)
+	if lookupErr != nil {
+		return err
 	}
-	defer windows.CloseHandle(parent)
-	if filepath.Base(path) != "YouYu-"+version+"-x64.exe" {
-		return
+	if err != nil || filepath.Base(path) != "YouYu-"+version+"-x64.exe" {
+		windows.CloseHandle(parent)
+		return err
 	}
-	status, err := windows.WaitForSingleObject(parent, 30000)
-	if err == nil && status == windows.WAIT_OBJECT_0 {
-		CleanDownload(path, version)
-	}
+	go func() {
+		defer windows.CloseHandle(parent)
+		status, err := windows.WaitForSingleObject(parent, 30000)
+		if err == nil && status == windows.WAIT_OBJECT_0 {
+			CleanDownload(path, version)
+		}
+	}()
+	return nil
 }

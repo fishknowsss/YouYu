@@ -1,5 +1,6 @@
-export function archiveWindowsRelease(options: {
+export function archiveRelease(options: {
   releaseDir: string;
+  publicKey?: string;
   archiveRoot: string;
   version: string;
   retainCount?: number;

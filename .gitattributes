@@ -5,6 +5,7 @@
 *.m text eol=lf
 *.h text eol=lf
 *.ts text eol=lf
+*.mts text eol=lf
 *.tsx text eol=lf
 *.js text eol=lf
 *.mjs text eol=lf

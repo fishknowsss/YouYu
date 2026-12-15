@@ -14,24 +14,13 @@ export function assertWindowsSigningEnvironment(env: NodeJS.ProcessEnv | Record<
   required: boolean;
   publisherName?: string;
 };
-export function createWindowsSigningTargets(
-  releaseDir: string,
-  version: string,
-  channel: 'standard' | 'in' | 'no'
-): WindowsSigningTarget[];
+export function createWindowsSigningTargets(directory: string, installer: string): WindowsSigningTarget[];
 export function inspectAuthenticodeTargets(targets: WindowsSigningTarget[]): AuthenticodeRecord[];
 export function validateAuthenticodeRecords(
   records: AuthenticodeRecord[],
   options: { expectedPublisher?: string }
 ): { signerThumbprint: string | undefined; targetCount: number };
-export function validateWindowsReleaseSignatures(options: {
-  releaseDir: string;
-  version: string;
-  channel: 'standard' | 'in' | 'no';
-  expectedPublisher?: string;
-}): Promise<{
-  signerThumbprint: string | undefined;
-  targetCount: number;
-  auditPath: string;
-  records: AuthenticodeRecord[];
-}>;
+export function windowsSigner(
+  directory: string,
+  installer: string
+): { sign(role: 'mihomo-core' | 'application' | 'installer'): void; verify(): void };

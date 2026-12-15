@@ -26,7 +26,7 @@ YouYu 是 Windows x64 与 macOS Apple Silicon 上的 Mihomo 桌面客户端。�
 
 ## 从源码运行
 
-需要 Node.js 24 和 npm、Go 1.27.3 或更高版本。Node.js 仅用于开发和构建。Windows 需要 WebView2，竞态检测还需要支持 Go 的 MinGW-w64。Apple Silicon Mac 需要 macOS 14 或更高版本及 Xcode 命令行工具。
+需要 Node.js 24 和 npm、Go 1.27.3 或更高版本。Node.js 仅用于开发和构建。Windows 需要 WebView2 和提供 windres、gcc 的 MinGW-w64。Apple Silicon Mac 需要 macOS 14 或更高版本及 Xcode 命令行工具。
 
 ```sh
 npm ci
@@ -41,6 +41,8 @@ npm run build
 | --- | --- |
 | `npm test` | React、共享接口、工具链及 Go 测试 |
 | `npm run test:race` | 重建本机开发产物，带真实内核执行竞态检测 |
+| `npm run test:payload` | 在本机开发构建后验证压缩和解压 |
+| `npm run test:install` | Windows 开发构建后在隔离目录验证安装、卸载和回退 |
 | `npm run test:window` | 验收程序的真实窗口、权限和交互 |
 | `npm run test:hibernate` | 主窗休眠、唤回和桌宠释放 |
 | `npm run test:product` | Windows 正式入口与进程树采样，Mac 业务协议与内核回归 |

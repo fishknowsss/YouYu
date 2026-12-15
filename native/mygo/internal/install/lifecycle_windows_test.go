@@ -62,7 +62,20 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	if err = bundle.Pack(source, bundle.Windows, meta.Version, &archive); err != nil {
 		t.Fatal(err)
 	}
-	reader := func() *bytes.Reader { return bytes.NewReader(archive.Bytes()) }
+	payload := archive.Bytes()
+	if setup := os.Getenv("YOUYU_TEST_SETUP"); setup != "" {
+		image, err := os.ReadFile(setup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := bytes.Index(image, payload)
+		if at < 0 || bytes.Contains(image[at+len(payload):], payload) {
+			t.Fatal("expected one exact embedded payload")
+		}
+		payload = image[at : at+len(payload)]
+		t.Logf("using %d embedded bytes of %d-byte installer", len(payload), len(image))
+	}
+	reader := func() *bytes.Reader { return bytes.NewReader(payload) }
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	plan := Plan{Target: bundle.Windows, Destination: w.dir, Version: meta.Version, Register: w.register, Prepared: w.idle}

@@ -32,6 +32,10 @@ switch (action) {
   case 'validate':
     run(process.execPath, [join(root, 'scripts/validate-mihomo-runtime.mjs')]);
     break;
+  case 'release':
+    if (win) script('windows', 'release');
+    else script('release-mac');
+    break;
   case 'build':
     build();
     break;

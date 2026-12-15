@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -13,6 +12,7 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { publicKey } from '../../../scripts/desktop-release.mjs';
 import { recordProduct, stageRuntime, verifyProduct } from './runtime.mjs';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
@@ -23,7 +23,7 @@ const command = (name, args, options = {}) => execFileSync(name, args, { cwd: he
 const verify = process.argv.includes('--check');
 const release = process.argv.includes('--release');
 if (verify && release) throw new Error('验收程序不得用于分发');
-const dist = release ? join(root, 'mac-builds') : join(here, '.cache', verify ? 'mac-check' : 'mac');
+const dist = release ? join(here, '.cache/mac-release') : join(here, '.cache', verify ? 'mac-check' : 'mac');
 mkdirSync(dist, { recursive: true });
 const stage = mkdtempSync(join(dist, '.build-'));
 const app = join(stage, 'YouYu.app');
@@ -53,20 +53,22 @@ try {
     join(res, 'youyu-platform')
   ]);
   // Use the same identity for the credential-store helper across local upgrades.
-  const identities = execFileSync('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'], {
-    encoding: 'utf8'
-  });
-  const localIdentity = identities.match(/([A-F0-9]{40}) "Apple Development:/)?.[1];
-  const identity = verify ? '-' : process.env.YOUYU_MAC_SIGN_ID || localIdentity || '-';
+  const available = verify
+    ? ''
+    : execFileSync('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'], { encoding: 'utf8' });
+  const development = available.match(/([A-F0-9]{40}) "Apple Development:/)?.[1];
+  const identity = verify ? '-' : process.env.YOUYU_MAC_SIGN_ID?.toUpperCase() || (release ? '' : development || '-');
+  if (release && (!/^[A-F0-9]{40}$/.test(identity) || !available.includes(identity + ' "Developer ID Application:')))
+    throw new Error('需要 Developer ID Application 身份的指纹');
+  const timestamp = release ? '--timestamp' : '--timestamp=none';
   for (const item of [join(res, 'youyu-platform'), join(res, 'mihomo')]) {
-    command('codesign', ['--force', '--sign', identity, '--timestamp=none', item]);
+    command('codesign', ['--force', '--options', 'runtime', '--sign', identity, timestamp, item]);
   }
   if (existsSync(join(res, 'node')) || existsSync(join(res, 'business.mjs'))) {
     throw new Error('纯原生 Mac 包不得包含 node 或 business.mjs');
   }
-  const signedMihomo = readFileSync(join(res, 'mihomo'));
-  const signedMihomoHash = recordProduct(res, version, runtime);
-  const signedMihomoSize = signedMihomo.length;
+  const signedMihomoHash = recordProduct(res, version, runtime, true);
+  const signedMihomoSize = statSync(join(res, 'mihomo')).size;
   const flags = [
     '-X',
     'main.mihomoDigest=' + signedMihomoHash,
@@ -82,21 +84,7 @@ try {
     '-X',
     'github.com/egoist/mygo.production=1'
   ];
-  const channelFile = join(here, 'product/update-channel.json');
-  const defaultChannel = existsSync(channelFile) ? JSON.parse(readFileSync(channelFile, 'utf8')) : {};
-  const disableDefaultUpdater = !release;
-  const feed = process.env.YOUYU_MAC_UPDATE_FEED || (disableDefaultUpdater ? '' : defaultChannel.feedUrl || '');
-  const key = process.env.YOUYU_MAC_UPDATE_PUBLIC_KEY || (disableDefaultUpdater ? '' : defaultChannel.publicKey || '');
-  if (feed || key) {
-    if (!feed || !key || !/^https:\/\/[^\s'"]+$/.test(feed) || !/^[A-Za-z0-9+/]{43}=$/.test(key))
-      throw new Error('Mac 更新源需要 HTTPS 地址和 Ed25519 公钥');
-    flags.push(
-      '-X',
-      'github.com/egoist/mygo.packageUpdateFeed=' + feed,
-      '-X',
-      'github.com/egoist/mygo.packageUpdateKey=' + key
-    );
-  }
+  if (release) flags.push('-X', 'main.updatePublicKey=' + publicKey);
   command(
     'go',
     [
@@ -195,19 +183,15 @@ try {
     label,
     '--sign',
     identity,
-    '--timestamp=none',
+    timestamp,
     daemon
   ]);
-  command('codesign', ['--force', '--options', 'runtime', '--sign', identity, '--timestamp=none', app]);
+  command('codesign', ['--force', '--options', 'runtime', '--sign', identity, timestamp, app]);
   command('codesign', ['--verify', '--deep', '--strict', app]);
-  const finalMihomoHash = createHash('sha256')
-    .update(readFileSync(join(res, 'mihomo')))
-    .digest('hex');
-  if (finalMihomoHash !== signedMihomoHash) throw new Error('最终签名改变了 Resources/mihomo 校验值');
   const daemonSize = statSync(daemon).size;
   if (daemonSize >= 4 * 1024 * 1024) throw new Error('TUN 提权服务体积异常: ' + daemonSize);
   command(daemon, ['--check-core'], { stdio: 'pipe' });
-  if (!verify) verifyProduct(app, version);
+  if (!verify && !release) verifyProduct(app, version);
   const backup = join(stage, 'previous.app');
   if (existsSync(target)) renameSync(target, backup);
   try {

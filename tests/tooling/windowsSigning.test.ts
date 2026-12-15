@@ -21,14 +21,16 @@ describe('Windows code-signing gate', () => {
   });
 
   it('requires an explicit certificate source and publisher when enforcement is enabled', () => {
-    expect(() => assertWindowsSigningEnvironment({ YOUYU_REQUIRE_CODE_SIGNING: '1' })).toThrow(/CSC_LINK/);
+    expect(() => assertWindowsSigningEnvironment({ YOUYU_REQUIRE_CODE_SIGNING: '1' })).toThrow(
+      /YOUYU_WINDOWS_CERT_SHA1/
+    );
     expect(() =>
-      assertWindowsSigningEnvironment({ YOUYU_REQUIRE_CODE_SIGNING: '1', CSC_LINK: 'certificate.pfx' })
+      assertWindowsSigningEnvironment({ YOUYU_REQUIRE_CODE_SIGNING: '1', YOUYU_WINDOWS_CERT_SHA1: 'A'.repeat(40) })
     ).toThrow(/YOUYU_WINDOWS_PUBLISHER_NAME/);
     expect(
       assertWindowsSigningEnvironment({
         YOUYU_REQUIRE_CODE_SIGNING: '1',
-        WIN_CSC_LINK: 'certificate.pfx',
+        YOUYU_WINDOWS_CERT_SHA1: 'A'.repeat(40),
         YOUYU_WINDOWS_PUBLISHER_NAME: '118 Studio'
       })
     ).toEqual({ required: true, publisherName: '118 Studio' });
@@ -37,6 +39,7 @@ describe('Windows code-signing gate', () => {
 
   it('fails closed when any signing material is present without explicit enforcement', () => {
     for (const [name, value] of [
+      ['YOUYU_WINDOWS_CERT_SHA1', 'A'.repeat(40)],
       ['CSC_LINK', 'certificate.pfx'],
       ['WIN_CSC_LINK', 'certificate.pfx'],
       ['CSC_KEY_PASSWORD', 'secret'],
@@ -56,20 +59,17 @@ describe('Windows code-signing gate', () => {
     });
   });
 
-  it('enumerates the installer, app, probe, and bundled core as explicit signing targets', () => {
-    expect(createWindowsSigningTargets('C:/release', '1.2.3', 'in').map((target) => target.role)).toEqual([
-      'installer',
-      'application',
-      'fullscreen-probe',
-      'mihomo-core'
+  it('signs only the offline core, native app and one installer, in that order', () => {
+    const targets = createWindowsSigningTargets('C:/stage', 'C:/out/YouYu-2.0.0-x64.exe');
+    expect(targets.map((t) => [t.role, t.path.replaceAll('\\', '/')])).toEqual([
+      ['mihomo-core', 'C:/stage/resources/mihomo.exe'],
+      ['application', 'C:/stage/YouYu.exe'],
+      ['installer', 'C:/out/YouYu-2.0.0-x64.exe']
     ]);
-    expect(createWindowsSigningTargets('C:/release', '1.2.3', 'in')[0].path.replaceAll('\\', '/')).toBe(
-      'C:/release/YouYu-1.2.3-x64-in.exe'
-    );
   });
 
   it('requires one valid signer and an RFC3161 timestamp on every target', () => {
-    const records = ['installer', 'application', 'fullscreen-probe', 'mihomo-core'].map((role, index) => ({
+    const records = ['installer', 'application', 'mihomo-core'].map((role, index) => ({
       role,
       path: `target-${index}.exe`,
       status: 'Valid',
@@ -80,7 +80,7 @@ describe('Windows code-signing gate', () => {
 
     expect(validateAuthenticodeRecords(records, { expectedPublisher: '118 Studio' })).toEqual({
       signerThumbprint: 'A'.repeat(40),
-      targetCount: 4
+      targetCount: 3
     });
     expect(() =>
       validateAuthenticodeRecords([{ ...records[0], status: 'NotSigned' }, ...records.slice(1)], {

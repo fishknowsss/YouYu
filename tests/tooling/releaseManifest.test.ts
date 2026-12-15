@@ -53,7 +53,7 @@ describe('public release SHA256 manifest', () => {
   it('uses lowercase SHA256 hex values rather than update metadata SHA512 values', async () => {
     const releaseDir = await mkdtemp(join(tmpdir(), 'youyu-release-manifest-'));
     temporaryDirectories.push(releaseDir);
-    const version = '4.5.6';
+    const version = '1.5.6';
     const names = [
       `YouYu-${version}-x64.exe`,
       `YouYu-${version}-x64.exe.blockmap`,
