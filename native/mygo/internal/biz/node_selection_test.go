@@ -1,0 +1,96 @@
+package biz
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+)
+
+func TestLiveNodeSelection(t *testing.T) {
+	var replaced atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/list" {
+			w.WriteHeader(204)
+			return
+		}
+		name := "local-a"
+		if replaced.Load() {
+			name = "local-c"
+		}
+		fmt.Fprintf(w, `proxies:
+  - {name: %s, type: direct}
+  - {name: local-b, type: direct}
+proxy-groups:
+  - {name: 节点选择, type: select, proxies: [local, 自动选择]}
+  - {name: local, type: select, proxies: [%s, local-b]}
+  - {name: 自动选择, type: url-test, url: "http://%s/health", proxies: [%s, local-b], interval: 1800, lazy: true}
+rules: ["MATCH,节点选择"]
+`, name, name, r.Host, name)
+	}))
+	t.Cleanup(server.Close)
+	svc, _ := realCore(t, server.URL)
+	m := svc.mihomo
+	meter := &countController{RoundTripper: m.httpClient.Transport}
+	m.httpClient.Transport = meter
+	st := defaultSettings()
+	st.LocalSubscriptionURL = server.URL + "/list"
+	st.RuleProfile = "subscription"
+	st.Strategy = "manual"
+	st.SelectedNode = "local-a"
+	if err := svc.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	callSnapshot(t, svc, "start", "[]")
+	snap := callSnapshot(t, svc, "selectNode", `["local-b"]`)
+	if snap.CurrentNode != "local-b" || len(snap.Nodes) != 2 {
+		t.Fatal("selection not reflected", snap.CurrentNode)
+	}
+	meter.writes.Store(0)
+	next := callSnapshot(t, svc, "selectNode", `["local-b"]`)
+	if next.CurrentNode != snap.CurrentNode || meter.writes.Load() != 0 {
+		t.Fatal("duplicate selection disturbed the live connection")
+	}
+	groups, err := m.readGroups(t.Context())
+	if err != nil || groups["自动选择"].Fixed != "" {
+		t.Fatal("manual selection pinned an automatic group", err)
+	}
+	failure := errors.New("settings not writable")
+	if _, _, err = m.selectNode(t.Context(), "local-a", func() error { return failure }); !errors.Is(err, failure) {
+		t.Fatal("commit unexpectedly succeeded")
+	}
+	current, err := m.GetCurrentNode(t.Context())
+	if err != nil || current != "local-b" {
+		t.Fatal("failed commit did not roll back", current, err)
+	}
+	if err = m.setGroup(t.Context(), "自动选择", "local-a"); err != nil {
+		t.Fatal(err)
+	}
+	callSnapshot(t, svc, "selectStrategy", `["auto"]`)
+	groups, err = m.readGroups(t.Context())
+	if err != nil || groups[SelectorName].Now != "自动选择" || groups["自动选择"].Fixed != "" {
+		t.Fatal("automatic strategy not released", err)
+	}
+	m.cacheMu.Lock()
+	m.delayCache["local-b"] = 42
+	m.cacheMu.Unlock()
+	replaced.Store(true)
+	snap = callSnapshot(t, svc, "updateSubscription", "[]")
+	foundNew := false
+	for _, n := range snap.Nodes {
+		if n.Name == "local-c" {
+			foundNew = true
+		}
+		if n.Name == "local-a" || n.Name == "local-b" && n.TestState == "tested" {
+			t.Fatal("obsolete catalog after reload")
+		}
+	}
+	m.cacheMu.Lock()
+	_, oldSample := m.delayCache["local-b"]
+	m.cacheMu.Unlock()
+	if !foundNew || oldSample {
+		t.Fatal("old samples or membership survived a subscription change")
+	}
+}

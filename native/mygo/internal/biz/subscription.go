@@ -328,6 +328,7 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 	if bytes.Equal(previous, candidate.config) {
 		// Refresh external provider lists even if the outer YAML is unchanged.
 		if source == refreshSubscription && candidate.hasProviders {
+			m.resetNodes()
 			if err = m.UpdateProviders(ctx); err != nil {
 				return err
 			}
@@ -369,6 +370,7 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 	m.loadedInterface = candidate.physicalInterface
 	m.hasProviders = candidate.hasProviders
 	m.mu.Unlock()
+	m.resetNodes()
 	m.restoreSelection(ctx, st)
 	return nil
 }
