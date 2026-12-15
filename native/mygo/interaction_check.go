@@ -68,14 +68,65 @@ func verifyCoreRecovery(check func(string, string) error, until func(string) err
 	if err := until(running); err != nil {
 		return fmt.Errorf("reconnect failed: %w", err)
 	}
-	if err := check("stop after recovery", `const s=await window.youyu.stop();return s.status==="stopped" && !!s.subscriptionUrl && !s.cloudEnabled;`); err != nil {
-		return err
-	}
 	desktop.openSettingsFromMenu()
 	if err := until(`return !document.documentElement.dataset.youyuTransition && !!document.querySelector(".advanced-shell .settings-subscription-field input")`); err != nil {
 		return fmt.Errorf("native settings event: %w", err)
 	}
+	if err := verifyNodeInteraction(check, until); err != nil {
+		return err
+	}
+	if err := check("stop after recovery", `const s=await window.youyu.stop();return s.status==="stopped" && !!s.subscriptionUrl && !s.cloudEnabled;`); err != nil {
+		return err
+	}
 	fmt.Println("Recovered the real core from the main window and opened settings through the native menu action")
+	return nil
+}
+
+// Run on the real renderer and packaged core. Only the last outbound rejects
+// connections, so a download error can be exercised without leaving loopback.
+func verifyNodeInteraction(check func(string, string) error, until func(string) error) error {
+	if err := check("open node list", `
+const b = Array.from(document.querySelectorAll('.nav-list button')).find(x => x.textContent.trim()==='节点');
+const obs=new MutationObserver(()=>{if(document.querySelector(".node-list .node")){obs.disconnect();performance.measure("nodesReady","nodes-open")}});
+obs.observe(document.querySelector(".main-surface"),{childList:true,subtree:true});
+performance.mark("nodes-open");
+b.click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return document.querySelectorAll('.node-list .node').length===256 && document.querySelector('.node.active .node-main')?.textContent.includes('Live Direct')`); err != nil {
+		return fmt.Errorf("live node catalogue: %w", err)
+	}
+	if err := check("route selection", `
+const b=document.querySelectorAll('.node-main')[1];
+if(b.disabled||!b.textContent.includes("Local 001")) return false;
+const obs=new MutationObserver(()=>{if(b.getAttribute("aria-pressed")==="true"&&!b.disabled){obs.disconnect();performance.measure("switched","nodes-switch")}});
+obs.observe(b,{attributes:true});
+performance.mark("nodes-switch");
+b.focus();b.click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`const b=document.querySelectorAll('.node-main')[1]; return b?.getAttribute("aria-pressed")==="true" && !b.disabled && !b.closest(".switching")`); err != nil {
+		return fmt.Errorf("UI did not settle on new route: %w", err)
+	}
+	if err := check("probe isolated reject node", `
+const b=document.querySelector('.mac-node-bw[aria-label="Local 255 带宽测试"]');
+if (!b || b.disabled) return false;
+b.scrollIntoView({block:"nearest"});b.focus();b.click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !!document.querySelector('.mac-node-bw.is-failed[aria-label="Local 255 带宽测试"]')`); err != nil {
+		return fmt.Errorf("reject node did not fail: %w", err)
+	}
+	if err := check("preserved active route", `
+const s=await window.youyu.getSnapshot();
+return s.currentNode==="Local 001" && !s.cloudEnabled && document.querySelectorAll(".node.active").length===1 && document.querySelectorAll(".node-main")[1].getAttribute("aria-pressed")==="true";`); err != nil {
+		return err
+	}
+	metrics, err := nativeEval(desktop.main, `return ["nodesReady","switched"].map(k=>k+"="+performance.getEntriesByName(k)[0].duration.toFixed(1)+"ms").join(" ")`)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Native node list: 256 nodes, selected Local 001, a rejected bandwidth test preserved the route. DOM timings: %v\n", metrics)
 	return nil
 }
 

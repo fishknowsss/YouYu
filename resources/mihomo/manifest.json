@@ -17,6 +17,10 @@
     "file": "LICENSE-GPL-3.0.txt",
     "sourceNoticeFile": "SOURCE.md"
   },
+  "controllerSources": [
+    "hub/route/youyu_bandwidth.go",
+    "hub/route/youyu_bandwidth_test.go"
+  ],
   "targets": [
     "windows/amd64",
     "darwin/arm64"

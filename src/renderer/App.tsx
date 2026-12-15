@@ -4,6 +4,7 @@ import { DesktopTitlebar } from './desktop/shell';
 import { UserNoticeBanner } from './components/UserNoticeBanner';
 import { useAppController } from './hooks/useAppController';
 import { Home } from './pages/Home';
+import { BandwidthResults } from './desktop/NodeBandwidth';
 import { NodeSelect } from './pages/NodeSelect';
 import { Settings } from './pages/Settings';
 import { TestPage } from './pages/TestPage';
@@ -99,20 +100,25 @@ export function App({
             onInstallUpdate={controller.installUpdate}
           />
         )}
-        {controller.page === 'nodes' && (
-          <NodeSelect
-            snapshot={controller.snapshot}
-            busy={controller.busy}
-            message={controller.message}
-            testingAll={controller.testingAllNodes}
-            switchingNode={controller.switchingNode}
-            onSelect={controller.selectNode}
-            onTestNode={controller.testNode}
-            onTestAll={controller.testAllNodes}
-            onCancelTestAll={controller.cancelNodeTests}
-            onRefresh={controller.updateSubscription}
-          />
-        )}
+        <BandwidthResults
+          revision={controller.snapshot.subscriptionRevision}
+          source={controller.snapshot.subscriptionUrl}
+        >
+          {controller.page === 'nodes' && (
+            <NodeSelect
+              snapshot={controller.snapshot}
+              busy={controller.busy}
+              message={controller.message}
+              testingAll={controller.testingAllNodes}
+              switchingNode={controller.switchingNode}
+              onSelect={controller.selectNode}
+              onTestNode={controller.testNode}
+              onTestAll={controller.testAllNodes}
+              onCancelTestAll={controller.cancelNodeTests}
+              onRefresh={controller.updateSubscription}
+            />
+          )}
+        </BandwidthResults>
         {controller.page === 'test' && <TestPage snapshot={controller.snapshot} />}
         {controller.page === 'petPreview' && (
           <Suspense

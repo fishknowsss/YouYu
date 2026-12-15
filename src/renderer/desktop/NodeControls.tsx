@@ -40,20 +40,13 @@ function delayRank(node: ProxyNode): number {
 
 export function sortNodes(nodes: ProxyNode[], sort: NodeSort): ProxyNode[] {
   if (sort !== 'delay' || nodes.length < 2) return nodes;
-  return nodes
-    .map((node, index) => ({ node, index }))
-    .sort((a, b) => {
-      const ra = delayRank(a.node);
-      const rb = delayRank(b.node);
-      if (ra !== rb) return ra - rb;
-      if (ra === 0) {
-        const da = a.node.delay ?? Number.POSITIVE_INFINITY;
-        const db = b.node.delay ?? Number.POSITIVE_INFINITY;
-        if (da !== db) return da - db;
-      }
-      return a.index - b.index;
-    })
-    .map((entry) => entry.node);
+  // Stable sort preserves subscription order on ties.
+  return nodes.slice().sort((a, b) => {
+    const rank = delayRank(a);
+    const diff = rank - delayRank(b);
+    if (diff || rank !== 0) return diff;
+    return (a.delay ?? 0) - (b.delay ?? 0);
+  });
 }
 
 export function findFastestNodeName(nodes: ProxyNode[]): string | undefined {
