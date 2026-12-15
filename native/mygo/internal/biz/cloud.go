@@ -119,6 +119,7 @@ func (s *Service) runCloudTasks(c *cloudSession) {
 				s.recordBackgroundLog("后台远程配置同步", err)
 			}
 			cancel()
+			s.notifyDesktop()
 		}
 		s.opMu.Unlock()
 	}
@@ -320,6 +321,7 @@ func (c *cloudSession) bind(ctx context.Context) (context.Context, func()) {
 }
 
 func (s *Service) cloudAction(ctx context.Context, method string, args []json.RawMessage) error {
+	defer s.notifyDesktop()
 	if method == "setCloudEnabled" {
 		if len(args) != 1 || (string(args[0]) != "true" && string(args[0]) != "false") {
 			return errors.New("云服务开关无效")

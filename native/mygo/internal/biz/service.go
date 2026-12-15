@@ -64,6 +64,7 @@ type Service struct {
 	watchStop context.CancelFunc // protected by opMu
 	closeMu   sync.Mutex
 
+	changes    chan struct{}
 	schedStop  chan struct{}
 	schedReset chan struct{}
 }
@@ -97,6 +98,7 @@ func NewService(opts Options) (*Service, error) {
 		logs:       NewDiagnosticLogBuffer(),
 		status:     "stopped",
 		activeOps:  map[string]*context.CancelFunc{},
+		changes:    make(chan struct{}, 1),
 		schedStop:  make(chan struct{}),
 		schedReset: make(chan struct{}, 1),
 	}
@@ -163,6 +165,22 @@ func NewService(opts Options) (*Service, error) {
 	return s, nil
 }
 
+// Collapse state changes while the desktop is busy. The native shell reads
+// the current account when consuming the event, never a stale renderer payload.
+func (s *Service) DesktopChanges() <-chan struct{} { return s.changes }
+func (s *Service) notifyDesktop() {
+	select {
+	case s.changes <- struct{}{}:
+	default:
+	}
+}
+func (s *Service) ActiveNotice() *UserNotice {
+	if c := s.cloud.Load(); c != nil && c.ctx.Err() == nil && !s.closing.Load() {
+		return c.remote.ActiveNotice(time.Now())
+	}
+	return nil
+}
+
 func (s *Service) Close() error {
 	s.closeMu.Lock()
 	defer s.closeMu.Unlock()
@@ -225,6 +243,14 @@ func (s *Service) isRunning() bool {
 	return s.status == "running" && s.mihomo.IsRunning()
 }
 
+// MixedPort is used by the native tray. The controller port and credentials
+// are deliberately absent from the renderer's snapshot.
+func (s *Service) MixedPort() int {
+	if !s.isRunning() {
+		return 0
+	}
+	return s.mihomo.Ports().MixedPort
+}
 func (s *Service) proxyURL() string {
 	if !s.isRunning() {
 		return ""
@@ -257,6 +283,7 @@ func (s *Service) startLocked(ctx context.Context) error {
 }
 
 func (s *Service) startWithSettingsLocked(ctx context.Context, staged *AppSettings) error {
+	defer s.notifyDesktop()
 	s.opsMu.Lock()
 	ctx, abort := context.WithCancel(ctx)
 	s.startCancel = abort
@@ -338,6 +365,7 @@ func (s *Service) startWithSettingsLocked(ctx context.Context, staged *AppSettin
 }
 
 func (s *Service) stopLocked(ctx context.Context) error {
+	defer s.notifyDesktop()
 	if err := s.restoreNetwork(ctx); err != nil {
 		s.stateMu.Lock()
 		s.recoveryNeeded = true

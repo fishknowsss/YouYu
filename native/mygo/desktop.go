@@ -17,15 +17,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
-type UserNotice struct {
-	Revision  int64  `json:"revision"`
-	Tone      string `json:"tone"`
-	Message   string `json:"message"`
-	ExpiresAt string `json:"expiresAt"`
-	UpdatedAt string `json:"updatedAt"`
-}
+type UserNotice = biz.UserNotice
 type NoticeSnapshot struct {
 	UserNotice *UserNotice `json:"userNotice,omitempty"`
 }
@@ -36,10 +31,9 @@ type HitRegion struct {
 	Height int `json:"height"`
 }
 type DesktopInput struct {
-	Value    bool           `json:"value"`
-	Revision int64          `json:"revision"`
-	Region   HitRegion      `json:"region"`
-	Snapshot NoticeSnapshot `json:"snapshot"`
+	Value    bool      `json:"value"`
+	Revision int64     `json:"revision"`
+	Region   HitRegion `json:"region"`
 }
 type DesktopReply struct {
 	Role     string         `json:"role"`
@@ -87,6 +81,8 @@ type Desktop struct {
 	hit                  mygo.Rectangle
 	ignoring             bool
 	petVisible           bool
+	petReady             bool
+	fullscreen           fullscreenGuard
 	petBounds            mygo.Rectangle
 	petNearCursor        bool
 	noticeReady          bool
@@ -223,8 +219,6 @@ func allowedDesktop(role, op string) bool {
 		return role == "pet"
 	case "notice", "acknowledge":
 		return role == "main" || role == "notice"
-	case "publishNotice":
-		return role == "main"
 	case "mainReady":
 		return role == "main"
 	}
@@ -325,20 +319,6 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 			if d.pet != nil {
 				go d.menu.Popup(d.pet)
 			}
-		case "publishNotice":
-			n := input.Snapshot.UserNotice
-			if n != nil {
-				expiry, err := time.Parse(time.RFC3339Nano, n.ExpiresAt)
-				if err != nil || n.Revision <= 0 || n.Message == "" || len(n.Message) > 4096 || (n.Tone != "info" && n.Tone != "warning") {
-					return DesktopReply{}, errors.New("invalid desktop notice")
-				}
-				d.noticeExpiry = expiry
-				if !expiry.After(time.Now()) {
-					n = nil
-				}
-			}
-			d.noticeSnapshot = NoticeSnapshot{n}
-			d.publishNotice()
 		}
 		reply := DesktopReply{Role: role}
 		if verification.interaction != nil {
@@ -434,10 +414,18 @@ func (d *Desktop) createPetWindowLocked() *mygo.Window {
 	d.setWindowRole(w, "pet")
 	d.attachWindowGuards(w, "pet")
 	w.SetBounds(d.petBounds)
+	d.petReady = false
 	w.OnReadyToShow(func() {
-		if !verifyWindow && d.petVisible && d.petWindow() == w {
-			w.ShowInactive()
-		}
+		d.action(func() {
+			if d.pet != w {
+				return
+			}
+			d.petReady = true
+			d.updateFullscreen(time.Now())
+			if !verifyWindow && d.petVisible && !d.fullscreen.suppressed {
+				w.ShowInactive()
+			}
+		})
 	})
 	d.ignoring = false
 	d.setIgnoring(true)
@@ -510,6 +498,7 @@ func (d *Desktop) hibernateMainLocked() {
 
 func (d *Desktop) hidePetLocked(persist bool) {
 	d.petVisible = false
+	d.fullscreen = fullscreenGuard{}
 	d.steps = nil
 	d.hit = mygo.Rectangle{}
 	d.petNearCursor = false
@@ -521,6 +510,7 @@ func (d *Desktop) hidePetLocked(persist bool) {
 		if d.canHibernateWindows() {
 			old := d.pet
 			d.clearWindowRole(old, "pet")
+			d.petReady = false
 			d.ignoring = false
 			old.Destroy()
 			go func() {
@@ -530,6 +520,9 @@ func (d *Desktop) hidePetLocked(persist bool) {
 		} else {
 			d.pet.Hide()
 		}
+	}
+	if d.notice != nil {
+		d.layoutNotice()
 	}
 	if persist {
 		if err := d.savePosition(); err != nil {
@@ -546,7 +539,10 @@ func (d *Desktop) showPetLocked(persist bool) {
 			log.Printf("加载桌宠失败: %v", err)
 		}
 	} else {
-		d.pet.ShowInactive()
+		d.updateFullscreen(time.Now())
+		if !d.fullscreen.suppressed {
+			d.pet.ShowInactive()
+		}
 	}
 	d.layoutNotice()
 	if persist {
@@ -621,6 +617,9 @@ func initDesktop(d *Desktop, m metrics) error {
 	if err != nil {
 		return fmt.Errorf("create tray: %w", err)
 	}
+	if runtime.GOOS == "windows" {
+		d.tray.OnClick(func() { d.action(d.showMain) })
+	}
 	d.scheduleTrayRefresh()
 	mygo.App.OnActivate(func(bool) {
 		if !verifyWindow {
@@ -668,6 +667,12 @@ func initDesktop(d *Desktop, m metrics) error {
 }
 
 func (d *Desktop) load() error {
+	service.mu.Lock()
+	engine := service.engine
+	service.mu.Unlock()
+	if engine != nil {
+		defer func() { d.setNativeNotice(engine.ActiveNotice()) }()
+	}
 	mainURL := "/?native=1"
 	if d.main != nil {
 		if err := d.main.Page().LoadURL(mainURL); err != nil {
@@ -743,13 +748,22 @@ func (d *Desktop) shutdown() {
 }
 func (d *Desktop) run() {
 	defer close(d.done)
+	service.mu.Lock()
+	engine := service.engine
+	service.mu.Unlock()
+	var changes <-chan struct{}
+	if engine != nil {
+		changes = engine.DesktopChanges()
+	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
 		const idle = time.Duration(1<<63 - 1)
 		interval := idle
 		if d.petVisible && d.pet != nil {
-			if d.petNearCursor {
+			if d.fullscreen.suppressed {
+				interval = fullscreenInterval
+			} else if d.petNearCursor {
 				interval = 48 * time.Millisecond
 			} else {
 				interval = 120 * time.Millisecond
@@ -781,6 +795,9 @@ func (d *Desktop) run() {
 		select {
 		case <-d.stop:
 			return
+		case <-changes:
+			d.setNativeNotice(engine.ActiveNotice())
+			d.scheduleTrayRefresh()
 		case req := <-d.requests:
 			if d.stopping.Load() {
 				return
@@ -801,7 +818,10 @@ func (d *Desktop) run() {
 }
 func (d *Desktop) tick(now time.Time) {
 	d.tickMainFrame(now)
-	d.tickDock(now)
+	d.updateFullscreen(now)
+	if !d.fullscreen.suppressed {
+		d.tickDock(now)
+	}
 	if !d.mainHibernateAt.IsZero() && !now.Before(d.mainHibernateAt) {
 		d.hibernateMainLocked()
 	}
@@ -822,7 +842,7 @@ func (d *Desktop) tick(now time.Time) {
 		d.pet.SetBounds(clamped)
 		d.petBounds = clamped
 		d.layoutNotice()
-	} else if d.petVisible && d.pet != nil {
+	} else if d.petVisible && d.pet != nil && !d.fullscreen.suppressed {
 		pollGap := 115 * time.Millisecond
 		if d.petNearCursor {
 			pollGap = 46 * time.Millisecond
@@ -903,6 +923,21 @@ func (d *Desktop) setState(state string) {
 		}
 	}
 }
+func (d *Desktop) setNativeNotice(n *UserNotice) {
+	if n != nil {
+		expiry, err := time.Parse(time.RFC3339Nano, n.ExpiresAt)
+		if err != nil || !expiry.After(time.Now()) || n.Revision <= 0 || n.Message == "" || len(n.Message) > 4096 || (n.Tone != "info" && n.Tone != "warning") {
+			n = nil
+		} else {
+			d.noticeExpiry = expiry
+		}
+	}
+	if current := d.noticeSnapshot.UserNotice; current == n || current != nil && n != nil && *current == *n {
+		return
+	}
+	d.noticeSnapshot = NoticeSnapshot{n}
+	d.publishNotice()
+}
 func (d *Desktop) publishNotice() {
 	if d.noticeSnapshot.UserNotice != nil && d.notice == nil {
 		w := d.createNoticeWindowLocked()
@@ -919,12 +954,17 @@ func (d *Desktop) publishNotice() {
 	d.layoutNotice()
 }
 func (d *Desktop) layoutNotice() {
-	if d.noticeSnapshot.UserNotice == nil || !d.noticeReady || d.notice == nil {
+	if d.noticeSnapshot.UserNotice == nil || !d.noticeReady || d.notice == nil || d.fullscreen.suppressed {
 		d.hideNoticeLocked()
 		return
 	}
 	area := mygo.Screen.PrimaryDisplay().WorkArea
-	d.notice.SetBounds(macNoticeBounds(area))
+	bounds := macNoticeBounds(area)
+	if runtime.GOOS == "windows" && d.petVisible && d.pet != nil {
+		pet := d.currentPetBounds()
+		bounds = noticeBounds(pet, mygo.Screen.DisplayMatching(pet).WorkArea)
+	}
+	d.notice.SetBounds(bounds)
 	raiseNoticeAbovePet(d.notice)
 	if !d.notice.IsVisible() {
 		d.notice.ShowInactive()
@@ -948,7 +988,15 @@ func (d *Desktop) savePosition() error {
 //go:embed assets/menubar-template-36.png
 var menuBarIcon []byte
 
-func trayIcon() []byte { return menuBarIcon }
+//go:embed assets/tray-windows.png
+var windowsTrayIcon []byte
+
+func trayIcon() []byte {
+	if runtime.GOOS == "windows" {
+		return windowsTrayIcon
+	}
+	return menuBarIcon
+}
 
 func (d *Desktop) runTrayOperation(method string) {
 	d.runTrayCall(method, "[]")

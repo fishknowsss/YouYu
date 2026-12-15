@@ -134,7 +134,6 @@ export async function installNativeBridge() {
       setServiceUnavailable();
     const business = liveBusiness(
       (name, args) => native.call<string>('Business.Invoke', name, JSON.stringify(args)),
-      (value) => invoke('publishNotice', { snapshot: { userNotice: value.userNotice } }),
       disposers
     );
     disposers.push(

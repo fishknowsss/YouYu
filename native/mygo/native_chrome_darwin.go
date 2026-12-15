@@ -14,17 +14,17 @@ import (
 type cgSize struct{ Width, Height float64 }
 
 var (
-	macObjcOnce         sync.Once
-	macMsgSetSize       func(obj objc.ID, sel objc.SEL, s cgSize)
-	macMsgGetSize       func(obj objc.ID, sel objc.SEL) cgSize
-	macMsgSetFloat      func(obj objc.ID, sel objc.SEL, v float64)
-	selSetMinSize       objc.SEL
-	selMinSize          objc.SEL
-	selSetToolbarStyl   objc.SEL
-	selSetLevel         objc.SEL
-	selStandardWinBtn   objc.SEL
-	selAnimator         objc.SEL
-	selSetAlphaValue    objc.SEL
+	macObjcOnce       sync.Once
+	macMsgSetSize     func(obj objc.ID, sel objc.SEL, s cgSize)
+	macMsgGetSize     func(obj objc.ID, sel objc.SEL) cgSize
+	macMsgSetFloat    func(obj objc.ID, sel objc.SEL, v float64)
+	selSetMinSize     objc.SEL
+	selMinSize        objc.SEL
+	selSetToolbarStyl objc.SEL
+	selSetLevel       objc.SEL
+	selStandardWinBtn objc.SEL
+	selAnimator       objc.SEL
+	selSetAlphaValue  objc.SEL
 )
 
 func initMacObjc() {
