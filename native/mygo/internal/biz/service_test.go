@@ -152,7 +152,7 @@ func TestDeviceAuthHeadersMatchProtocol(t *testing.T) {
 }
 
 func TestTrafficStoreBeijingDayRolloverAndServerBaseline(t *testing.T) {
-	store := NewTrafficStore(t.TempDir(), nil)
+	store := testAccount(t, t.TempDir())
 	// 2026-12-08 16:30 UTC == 2026-12-09 00:30 Asia/Shanghai
 	t1 := time.Date(2026, 12, 8, 16, 30, 0, 0, time.UTC)
 	if BeijingDateKey(t1) != "2026-12-09" {
@@ -287,10 +287,10 @@ func TestSilentBackgroundErrorsDoNotTripLastErrorAndRetryEOF(t *testing.T) {
 	dir := t.TempDir()
 	resDir := t.TempDir()
 	svc, err := NewService(Options{
-		ResourcesDir: resDir,
-		DataDir:      dir,
-		AppVersion:   "1.8.21",
-		Endpoint:     closedURL,
+		Platform: testPlatform(), ResourcesDir: resDir,
+		DataDir:    dir,
+		AppVersion: "1.8.21",
+		Endpoint:   closedURL,
 	})
 	if err != nil {
 		t.Fatalf("NewService: %v", err)

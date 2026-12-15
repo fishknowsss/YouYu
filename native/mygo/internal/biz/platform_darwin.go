@@ -39,11 +39,15 @@ func (p *darwinPlatformAdapter) OSRelease() string {
 	return strings.TrimSpace(string(out))
 }
 
-func (p *darwinPlatformAdapter) ReadSecretKey(string) ([]byte, error) {
+func (p *darwinPlatformAdapter) ReadSecretKey(_ string, create bool) ([]byte, error) {
 	if p.helperPath == "" {
 		return nil, errors.New("登录钥匙串不可用")
 	}
-	out, err := exec.Command(p.helperPath, "key").Output()
+	op := "read-key"
+	if create {
+		op = "key"
+	}
+	out, err := exec.Command(p.helperPath, op).Output()
 	if err != nil || len(out) != 32 {
 		return nil, errors.New("登录钥匙串密钥无效")
 	}

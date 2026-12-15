@@ -33,14 +33,14 @@ func (*windowsPlatformAdapter) OSRelease() string {
 
 // Only the signed-in Windows user can unwrap this profile's credential key.
 // Never replace a stored key on a read or decryption error.
-func (*windowsPlatformAdapter) ReadSecretKey(dir string) ([]byte, error) {
+func (*windowsPlatformAdapter) ReadSecretKey(dir string, create bool) ([]byte, error) {
 	path := filepath.Join(dir, "device-key.json")
 	type keyFile struct {
 		Version int    `json:"version"`
 		Wrapped []byte `json:"wrapped"`
 	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
+	data, err := regularFile(path, 8192)
+	if create && errors.Is(err, os.ErrNotExist) {
 		key := make([]byte, 32)
 		if _, err := rand.Read(key); err != nil {
 			return nil, err
@@ -55,7 +55,7 @@ func (*windowsPlatformAdapter) ReadSecretKey(dir string) ([]byte, error) {
 		return key, nil
 	}
 	var saved keyFile
-	if err != nil || len(data) > 8192 || json.Unmarshal(data, &saved) != nil || saved.Version != 1 || len(saved.Wrapped) == 0 {
+	if err != nil || json.Unmarshal(data, &saved) != nil || saved.Version != 1 || len(saved.Wrapped) == 0 {
 		return nil, errors.New("无法读取设备密钥，已保留原文件")
 	}
 	key, err := cryptData(saved.Wrapped, false)

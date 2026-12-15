@@ -144,6 +144,11 @@ func clearCheckProfile() {
 // Explicit live-network acceptance uses the normal native adapter.
 type isolatedDesktop struct{ biz.PlatformAdapter }
 
+// Never read or create a real login keychain item in an isolated window.
+func (isolatedDesktop) ReadSecretKey(string, bool) ([]byte, error) {
+	return make([]byte, 32), nil
+}
+
 func (isolatedDesktop) EnableSystemProxy(context.Context, string, int) error { return nil }
 func (isolatedDesktop) RestoreSystemProxy(context.Context, string) error     { return nil }
 func (isolatedDesktop) WatchNetwork(ctx context.Context, _ func(string)) error {

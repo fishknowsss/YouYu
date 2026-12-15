@@ -45,10 +45,13 @@ type Service struct {
 	settings *SettingsStore
 	traffic  *TrafficStore
 	cloud    atomic.Pointer[cloudSession]
-	health   *NodeHealthStore
-	logs     *DiagnosticLogBuffer
-	mihomo   *MihomoProcess
-	tracker  *TrafficTracker
+	// A failed local write must never resurrect a revoked cloud session.
+	optOutPending  bool          // guarded by opMu
+	unsavedAccount *TrafficStore // local retry only, guarded by opMu
+	health         *NodeHealthStore
+	logs           *DiagnosticLogBuffer
+	mihomo         *MihomoProcess
+	tracker        *TrafficTracker
 
 	opMu            sync.Mutex // serializes lifecycle, settings, switch & wake mutations
 	stateMu         sync.Mutex
@@ -232,19 +235,29 @@ func (s *Service) publishSample(stats RuntimeStats, node string) {
 	}
 }
 
-func (s *Service) Usage() (*TrafficIdentity, PersistentTrafficStats) { return s.usage(true) }
+func (s *Service) Usage() (*TrafficIdentity, PersistentTrafficStats) {
+	id, stats, _ := s.usage(s.cloud.Load(), true)
+	return id, stats
+}
 func (s *Service) TodayUsage() (int64, int64) {
-	_, stats := s.usage(false)
+	_, stats, _ := s.usage(s.cloud.Load(), false)
 	return stats.TodayUpload, stats.TodayDownload
 }
-func (s *Service) usage(includeNodes bool) (*TrafficIdentity, PersistentTrafficStats) {
+func (s *Service) usage(c *cloudSession, includeNodes bool) (*TrafficIdentity, PersistentTrafficStats, *RegistrationDraft) {
 	now := time.Now()
-	if c := s.cloud.Load(); c != nil {
-		if id, stats := c.account.snapshot(now, includeNodes); id != nil && id.VerificationStatus != "pending" {
-			return id, stats
+	var draft *RegistrationDraft
+	if c != nil {
+		if id, stats := c.account.snapshot(now, includeNodes); id != nil {
+			if id.VerificationStatus != "pending" {
+				return id, stats, nil
+			}
+			if includeNodes && id.Name != "" {
+				draft = &RegistrationDraft{Name: id.Name, DeviceName: id.DeviceName}
+			}
 		}
 	}
-	return s.traffic.snapshot(now, includeNodes)
+	_, local := s.traffic.snapshot(now, includeNodes)
+	return nil, local, draft
 }
 
 func (s *Service) notifyDesktop() {
@@ -261,7 +274,7 @@ func (s *Service) ActiveNotice() *UserNotice {
 }
 
 func (s *Service) flushTraffic() error {
-	err := s.traffic.Flush()
+	err := errors.Join(s.traffic.Flush(), s.saveOptOutLocked())
 	if c := s.cloud.Load(); c != nil {
 		err = errors.Join(err, c.account.Flush())
 	}
@@ -789,12 +802,14 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 	s.stateMu.Lock()
 	s.lastNode = currentNode
 	s.stateMu.Unlock()
-	id, trafficStats := s.Usage()
-	var notice *UserNotice
 	c := s.cloud.Load()
-	remoteSnap := c.active()
-	if c != nil {
-		notice = c.remote.ActiveNotice(time.Now())
+	id, trafficStats, draft := s.usage(c, true)
+	var notice *UserNotice
+	var remoteSnap ActiveRemoteConfigSnapshot
+	if id != nil {
+		var cache *remoteConfigCache
+		remoteSnap, cache = c.remote.forIdentity(&remoteConfigIdentity{UserID: id.UserID, DeviceID: id.DeviceID})
+		notice = cache.notice(time.Now())
 	}
 	update := AppUpdateSnapshot{CurrentVersion: s.opts.AppVersion, BuildChannel: "standard", UpdateChannel: UpdateChannel(), Status: "idle"}
 	if s.opts.Update != nil {
@@ -832,6 +847,7 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 		Runtime:               rtStats,
 		Traffic:               trafficStats,
 		TrafficIdentity:       id,
+		RegistrationDraft:     draft,
 		UserNotice:            notice,
 		SubscriptionURL:       settings.SubscriptionURL,
 		RemoteSubscriptionURL: settings.RemoteSubscriptionURL,

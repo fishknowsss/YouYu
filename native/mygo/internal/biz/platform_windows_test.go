@@ -39,14 +39,55 @@ func testWindowsPlatform(t *testing.T) (*windowsPlatformAdapter, registry.Key) {
 	return &windowsPlatformAdapter{proxyKey: path, notify: func() error { return nil }}, k
 }
 
+func TestWindowsDeviceSeedAtRest(t *testing.T) {
+	p, _ := testWindowsPlatform(t)
+	dir := t.TempDir()
+	seed := newUUID()
+	saveFixture(t, dir, "traffic.json", trafficFile{Version: 4, DeviceSeed: seed, Identity: &TrafficIdentity{Name: "A", UserID: "pending:" + seed, DeviceID: "pending:" + seed, VerificationStatus: "pending"}})
+	account, err := openTrafficAccount(dir, p)
+	if err != nil || account.GetDeviceSeed() != seed {
+		t.Fatal("legacy identity lost", err)
+	}
+	protected := readFixture(t, dir, "traffic.json")
+	if bytes.Contains(protected, []byte(seed)) || len(account.cached.ProtectedDevice) == 0 {
+		t.Fatal("unprotected identity")
+	}
+	reopened, err := openTrafficAccount(dir, p)
+	if err != nil || reopened.GetDeviceSeed() != seed {
+		t.Fatal("failed to reopen ledger", err)
+	}
+	if _, err = reopened.ActivateIdentity(TrafficIdentity{Name: "A", DeviceID: "d", UserID: "u"}, ActivationTotals{}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err = reopened.AddTraffic(23, 31, "example", 1000, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(reopened.cached.ProtectedDevice, account.cached.ProtectedDevice) {
+		t.Fatal("new encryption work on a sample")
+	}
+	before := readFixture(t, dir, "traffic.json")
+	if bytes.Contains(before, []byte(seed)) {
+		t.Fatal("sample persisted raw seed")
+	}
+	if err = os.Rename(filepath.Join(dir, "device-key.json"), filepath.Join(dir, "unavailable")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = openTrafficAccount(dir, p); err == nil {
+		t.Fatal("unexpected key recovery")
+	}
+	if _, err = os.Stat(filepath.Join(dir, "device-key.json")); !os.IsNotExist(err) || !bytes.Equal(before, readFixture(t, dir, "traffic.json")) {
+		t.Fatal("replaced an offline account or key")
+	}
+}
+
 func TestWindowsCredentialBoundToProfile(t *testing.T) {
 	p, _ := testWindowsPlatform(t)
 	dir := t.TempDir()
-	key, err := p.ReadSecretKey(dir)
+	key, err := p.ReadSecretKey(dir, true)
 	if err != nil || len(key) != 32 {
 		t.Fatal(err)
 	}
-	again, err := p.ReadSecretKey(dir)
+	again, err := p.ReadSecretKey(dir, false)
 	if err != nil || !bytes.Equal(key, again) {
 		t.Fatal("DPAPI roundtrip failed", err)
 	}
@@ -58,7 +99,7 @@ func TestWindowsCredentialBoundToProfile(t *testing.T) {
 	if err = os.WriteFile(path, []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = p.ReadSecretKey(dir); err == nil {
+	if _, err = p.ReadSecretKey(dir, false); err == nil {
 		t.Fatal("invalid key was replaced")
 	}
 	if data, _ := os.ReadFile(path); string(data) != "{" {

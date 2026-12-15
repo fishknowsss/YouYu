@@ -26,8 +26,10 @@ func BenchmarkLocalSnapshot(b *testing.B) {
 }
 
 func BenchmarkIdleLedger(b *testing.B) {
-	store := NewTrafficStore(b.TempDir(), nil)
-	store.localOnly = true
+	store := &TrafficStore{localOnly: true, filePath: filepath.Join(b.TempDir(), "local-usage.json")}
+	if err := store.loadLocal(); err != nil {
+		b.Fatal(err)
+	}
 	now := time.Now()
 	if err := store.AddTraffic(1, 0, "test", 10000, now); err != nil {
 		b.Fatal(err)
@@ -44,6 +46,9 @@ func BenchmarkIdleLedger(b *testing.B) {
 func TestIdleLedgerCoalescesOnlyDuration(t *testing.T) {
 	dir := t.TempDir()
 	store := &TrafficStore{localOnly: true, filePath: filepath.Join(dir, "local-usage.json")}
+	if err := store.loadLocal(); err != nil {
+		t.Fatal(err)
+	}
 	at := time.Now()
 	add := func(bytes int64) {
 		at = at.Add(10 * time.Second)

@@ -20,6 +20,7 @@ type Props = {
 export function CloudPanel({ snapshot, busy, message, onEnable, onRegister, onSave, onSync, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
+  const passwordField = useRef<HTMLInputElement>(null);
   const [switching, setSwitching] = useState(false);
   const [name, setName] = useState('');
   const [deviceName, setDeviceName] = useState('');
@@ -29,6 +30,7 @@ export function CloudPanel({ snapshot, busy, message, onEnable, onRegister, onSa
   const enabled = snapshot.cloudEnabled;
   const identity = enabled ? snapshot.trafficIdentity : undefined;
   const editing = enabled && (!identity || switching || deviceOpen);
+  const draft = enabled && !identity ? snapshot.registrationDraft : undefined;
   const pending = snapshot.traffic.pendingUpload + snapshot.traffic.pendingDownload;
   const status = !snapshot.remoteConfigReady ? '配置待同步' : pending ? '用量待同步' : '已同步';
 
@@ -38,8 +40,15 @@ export function CloudPanel({ snapshot, busy, message, onEnable, onRegister, onSa
     return () => element.close();
   }, []);
   useEffect(() => {
-    if (editing) nameField.current?.focus();
-  }, [editing]);
+    if (!editing) return;
+    if (draft?.name) {
+      setName(draft.name);
+      setDeviceName(draft.deviceName || '');
+      passwordField.current?.focus();
+    } else if (deviceOpen) {
+      dialog.current?.querySelector<HTMLInputElement>('input[name="device-name"]')?.focus();
+    } else nameField.current?.focus();
+  }, [editing, deviceOpen, draft?.name, draft?.deviceName]);
 
   function clearForm() {
     setSwitching(false);
@@ -134,6 +143,7 @@ export function CloudPanel({ snapshot, busy, message, onEnable, onRegister, onSa
           <label className="field">
             <span>口令</span>
             <input
+              ref={passwordField}
               name="registration-passphrase"
               type="password"
               autoComplete="off"

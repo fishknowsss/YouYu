@@ -398,6 +398,31 @@ describe('renderer action behavior', () => {
     expect(document.activeElement).toBe(restoredVersionEntry);
   });
 
+  it('offers a pending registration only after opt-in and prompts for the passphrase', async () => {
+    window.history.replaceState({}, '', '/?mode=advanced');
+    const snapshot = {
+      ...createRegisteredRendererSnapshot(),
+      cloudEnabled: true,
+      trafficIdentity: undefined,
+      registrationDraft: { name: '旧用户', deviceName: '旧设备' }
+    };
+    const registerTrafficIdentity = vi.fn();
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: { getSnapshot: async () => snapshot, onSnapshotUpdated: () => () => {}, registerTrafficIdentity }
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<App />));
+    await act(async () => clickVersionEntry(container.querySelector<HTMLButtonElement>('.version-chip')));
+    expect(container.querySelector<HTMLInputElement>('input[name=name]')?.value).toBe('旧用户');
+    expect(container.querySelector<HTMLInputElement>('input[name=device-name]')?.value).toBe('旧设备');
+    const password = container.querySelector<HTMLInputElement>('input[name=registration-passphrase]');
+    expect(password?.value).toBe('');
+    expect(document.activeElement).toBe(password);
+    expect(registerTrafficIdentity).not.toHaveBeenCalled();
+  });
   it('keeps the cloud user switch open and marks a rejected switch as an error', async () => {
     window.history.replaceState({}, '', '/?mode=advanced&page=settings');
     const snapshot = createRegisteredRendererSnapshot();

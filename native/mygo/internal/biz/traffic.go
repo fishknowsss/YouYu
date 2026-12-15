@@ -7,7 +7,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -122,7 +121,8 @@ type storedPendingRegistration struct {
 
 type trafficFile struct {
 	Version                  int                         `json:"version"`
-	DeviceSeed               string                      `json:"deviceSeed"`
+	DeviceSeed               string                      `json:"deviceSeed,omitempty"` // legacy import only
+	ProtectedDevice          []byte                      `json:"protectedDevice,omitempty"`
 	Identity                 *TrafficIdentity            `json:"identity,omitempty"`
 	PendingRegistration      *storedPendingRegistration  `json:"pendingRegistration,omitempty"`
 	TotalUpload              int64                       `json:"totalUpload"`
@@ -157,62 +157,64 @@ type TrafficStore struct {
 	cached         *trafficFile
 	dirty          bool
 	lastCheckpoint time.Time
-	encKey         []byte
+	seed           string // immutable while the account is open, never serialized
 }
 
-func NewTrafficStore(baseDir string, platform PlatformAdapter) *TrafficStore {
-	if platform == nil {
-		platform = NewDefaultPlatformAdapter("")
+// Decrypt only on explicit opt-in or when reopening a previously enabled
+// account. Traffic commits reuse the ciphertext. Missing keys on existing
+// accounts must never cause a replacement identity to be registered.
+func openTrafficAccount(dir string, platform PlatformAdapter) (*TrafficStore, error) {
+	s := &TrafficStore{filePath: filepath.Join(dir, "traffic.json"), platform: platform}
+	data, err := regularFile(s.filePath, 32<<20)
+	var f trafficFile
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		f.DeviceSeed = newUUID()
+	case err != nil:
+		return nil, errors.New("无法读取云服务数据")
+	case json.Unmarshal(data, &f) != nil || f.Version != 4 || validateLedger(&f) != nil ||
+		(strings.TrimSpace(f.DeviceSeed) != "") == (len(f.ProtectedDevice) > 0):
+		return nil, errors.New("云服务数据异常，已保留原文件")
 	}
-	return &TrafficStore{
-		filePath: filepath.Join(baseDir, "traffic.json"),
-		platform: platform,
-	}
-}
-
-func (s *TrafficStore) ensureKeyLocked() ([]byte, error) {
-	if len(s.encKey) == 32 {
-		return s.encKey, nil
-	}
-	if s.platform == nil {
-		return nil, errors.New("登录钥匙串不可用")
-	}
-	out, err := s.platform.ReadSecretKey(filepath.Dir(s.filePath))
-	if err != nil || len(out) != 32 {
-		if err != nil {
-			return nil, err
-		}
-		return nil, errors.New("登录钥匙串密钥无效")
-	}
-	s.encKey = out
-	return s.encKey, nil
-}
-
-func (s *TrafficStore) encryptPassphraseLocked(plain string) (string, error) {
-	key, err := s.ensureKeyLocked()
+	create := len(f.ProtectedDevice) == 0
+	key, err := platform.ReadSecretKey(dir, create)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
+	if len(key) != 32 {
+		return nil, errors.New("设备密钥无效")
+	}
+	defer clear(key)
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	gcm, err := cipher.NewGCM(block)
+	aead, err := cipher.NewGCMWithRandomNonce(block)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	iv := make([]byte, 12)
-	_, _ = rand.Read(iv)
-	// Match Node createCipheriv('aes-256-gcm') layout: iv(12) + authTag(16) + ciphertext
-	sealed := gcm.Seal(nil, iv, []byte(plain), nil)
-	tagStart := len(sealed) - gcm.Overhead()
-	body := sealed[:tagStart]
-	tag := sealed[tagStart:]
-	combined := make([]byte, 0, 12+len(tag)+len(body))
-	combined = append(combined, iv...)
-	combined = append(combined, tag...)
-	combined = append(combined, body...)
-	return base64.StdEncoding.EncodeToString(combined), nil
+	purpose := []byte("studio.youyu/device-seed/v2")
+	if !create {
+		plain, e := aead.Open(nil, nil, f.ProtectedDevice, purpose)
+		if e != nil || len(plain) == 0 {
+			return nil, errors.New("无法解锁设备身份，已保留原文件")
+		}
+		s.seed = string(plain)
+		clear(plain)
+		s.cached = normalizeLedger(&f)
+		return s, nil
+	}
+	s.seed = f.DeviceSeed
+	f.ProtectedDevice = aead.Seal(nil, nil, []byte(s.seed), purpose)
+	f.DeviceSeed = ""
+	if id := f.Identity; id != nil && id.VerificationStatus == "pending" {
+		// Windows v1 used the signing secret in its two pending placeholders.
+		id.UserID, id.DeviceID = "pending", "pending"
+	}
+	if err = s.writeLocked(normalizeLedger(&f)); err != nil {
+		return nil, errors.New("无法保存设备身份")
+	}
+	return s, nil
 }
 
 func (s *TrafficStore) loadLocal() error {
@@ -223,47 +225,11 @@ func (s *TrafficStore) loadLocal() error {
 	}
 	var f trafficFile
 	if err != nil || json.Unmarshal(data, &f) != nil || f.Version != 4 || validateLedger(&f) != nil ||
-		f.DeviceSeed != "" || f.Identity != nil || f.PendingReport != nil || f.PendingRegistration != nil || f.PendingUpload != 0 || f.PendingDownload != 0 {
+		f.DeviceSeed != "" || len(f.ProtectedDevice) != 0 || f.Identity != nil || f.PendingReport != nil || f.PendingRegistration != nil || f.PendingUpload != 0 || f.PendingDownload != 0 {
 		return errors.New("本机流量文件异常，已保留原件")
 	}
 	s.cached = normalizeLedger(&f)
 	return nil
-}
-
-func (s *TrafficStore) loadAccount() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	data, err := regularFile(s.filePath, 32<<20)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return errors.New("无法读取云服务数据")
-	}
-	if err == nil {
-		var stored trafficFile
-		if json.Unmarshal(data, &stored) != nil || stored.Version != 4 || validateLedger(&stored) != nil || strings.TrimSpace(stored.DeviceSeed) == "" {
-			return errors.New("云服务数据异常，已保留原文件")
-		}
-		s.cached = normalizeLedger(&stored)
-		return nil
-	}
-	return s.writeLocked(normalizeLedger(&trafficFile{DeviceSeed: newUUID()}))
-}
-
-func (s *TrafficStore) readLocked() *trafficFile {
-	if s.cached != nil {
-		return s.cached
-	}
-	var f trafficFile
-	if data, err := os.ReadFile(s.filePath); err == nil && json.Unmarshal(data, &f) == nil && f.Version == 4 {
-		s.cached = normalizeLedger(&f)
-	} else {
-		if !s.localOnly {
-			f = trafficFile{DeviceSeed: newUUID()}
-		} else {
-			f = trafficFile{}
-		}
-		s.cached = normalizeLedger(&f)
-	}
-	return s.cached
 }
 
 func normalizeLedger(f *trafficFile) *trafficFile {
@@ -306,12 +272,7 @@ func (s *TrafficStore) Flush() error {
 	return s.writeLocked(s.cached)
 }
 
-func (s *TrafficStore) GetDeviceSeed() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	f := s.readLocked()
-	return f.DeviceSeed
-}
+func (s *TrafficStore) GetDeviceSeed() string { return s.seed }
 
 func (s *TrafficStore) AddTraffic(uploadDelta, downloadDelta int64, nodeName string, durationMs int64, now time.Time) error {
 	if uploadDelta < 0 {
@@ -328,7 +289,7 @@ func (s *TrafficStore) AddTraffic(uploadDelta, downloadDelta int64, nodeName str
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.readLocked()
+	f := s.cached
 	if !s.localOnly && (f.Identity == nil || f.Identity.VerificationStatus == "pending") {
 		return nil
 	}
@@ -399,7 +360,7 @@ type ActivationTotals struct {
 // Metadata transactions use a detached copy. A failed atomic rename must not
 // commit an identity change, report ID or acknowledgement in memory.
 func (s *TrafficStore) editMetadataLocked() *trafficFile {
-	f := *s.readLocked()
+	f := *s.cached
 	if f.Identity != nil {
 		id := *f.Identity
 		f.Identity = &id
@@ -492,7 +453,7 @@ func (s *TrafficStore) SyncProfileName(userID, deviceID, name string) bool {
 func (s *TrafficStore) hasPendingUsage() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.readLocked()
+	f := s.cached
 	return f.PendingReport != nil || f.PendingUpload > 0 || f.PendingDownload > 0
 }
 
@@ -533,7 +494,7 @@ func (s *TrafficStore) GetOrCreatePendingReport(now time.Time) (*pendingTrafficR
 	}
 	repCopy := *f.PendingReport
 	idCopy := *f.Identity
-	return &repCopy, &idCopy, f.DeviceSeed, nil
+	return &repCopy, &idCopy, s.seed, nil
 }
 
 func (s *TrafficStore) MarkReported(reportID string, upload, download int64, totals *ActivationTotals, now time.Time) error {
@@ -597,7 +558,7 @@ func (s *TrafficStore) MarkReported(reportID string, upload, download int64, tot
 func (s *TrafficStore) MarkReportFailed(reportID, msg string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.readLocked()
+	f := s.cached
 	if f.PendingReport != nil && f.PendingReport.ID == reportID {
 		f.ReportStatus = "failed"
 		f.ReportError = RedactDiagnosticText(msg)
@@ -611,7 +572,7 @@ func (s *TrafficStore) Snapshot(now time.Time) (*TrafficIdentity, PersistentTraf
 func (s *TrafficStore) snapshot(now time.Time, includeNodes bool) (*TrafficIdentity, PersistentTrafficStats) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.readLocked()
+	f := s.cached
 	todayKey := BeijingDateKey(now)
 	today := f.Daily[todayKey]
 	hasServerTotals := f.ServerTotalUpload != nil && f.ServerTotalDownload != nil &&
@@ -647,6 +608,9 @@ func (s *TrafficStore) snapshot(now time.Time, includeNodes bool) (*TrafficIdent
 	var idCopy *TrafficIdentity
 	if f.Identity != nil {
 		cp := *f.Identity
+		if cp.VerificationStatus == "pending" && cp.Name == "" && f.PendingRegistration != nil {
+			cp.Name = f.PendingRegistration.Name
+		}
 		idCopy = &cp
 	}
 	var nodes TrafficNodeUsageStats
@@ -797,6 +761,10 @@ func (r *TrafficReporter) Register(ctx context.Context, in TrafficRegistrationIn
 	}
 	if pass == "" {
 		return nil, errors.New("请填写登记口令")
+	}
+	if previous, stats := r.store.snapshot(time.Now(), false); previous != nil && previous.VerificationStatus == "pending" && previous.Name != "" &&
+		!strings.EqualFold(strings.TrimSpace(previous.Name), name) && (stats.PendingUpload > 0 || stats.PendingDownload > 0) {
+		return nil, errors.New("请先使用原姓名完成登记并同步用量")
 	}
 	seed := r.store.GetDeviceSeed()
 	host := strings.TrimSpace(in.DeviceName)

@@ -315,6 +315,7 @@ export type AppSnapshot = {
   runtime: RuntimeStats;
   traffic: PersistentTrafficStats;
   trafficIdentity?: TrafficIdentity;
+  registrationDraft?: Pick<TrafficRegistrationInput, 'name' | 'deviceName'>;
   userNotice?: UserNotice;
   nodeSelectionNotice?: {
     id: number;

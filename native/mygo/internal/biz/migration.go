@@ -101,7 +101,7 @@ func validateLedger(f *trafficFile) error {
 		return bad
 	}
 	if f.Identity != nil {
-		if f.DeviceSeed == "" || f.Identity.UserID == "" || f.Identity.DeviceID == "" {
+		if (f.DeviceSeed == "" && len(f.ProtectedDevice) == 0) || f.Identity.UserID == "" || f.Identity.DeviceID == "" {
 			return bad
 		}
 		switch f.Identity.VerificationStatus {
@@ -137,6 +137,9 @@ func (m *migrationRecord) importUsage(base, stage string) error {
 		var f trafficFile
 		if err := json.Unmarshal(data, &f); err != nil {
 			return err
+		}
+		if len(f.ProtectedDevice) > 0 {
+			return errNewerProfile
 		}
 		if err := validateLedger(&f); err != nil {
 			return err
