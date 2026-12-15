@@ -2,7 +2,10 @@ package biz
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -19,11 +22,17 @@ func (m *MihomoProcess) resetNodes() {
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
 	m.generation++
+	if m.cancelDelays != nil {
+		m.cancelDelays()
+		m.cancelDelays = nil
+		m.delayContext = nil
+	}
 	if m.cancelDownload != nil {
 		m.cancelDownload()
 		m.cancelDownload = nil
 	}
 	m.catalog = nil
+	clear(m.pendingDelays)
 	clear(m.delayCache)
 	clear(m.testStateCache)
 	clear(m.probeSuccess)
@@ -43,9 +52,14 @@ func (m *MihomoProcess) nodeView(ctx context.Context, groups map[string]mihomoPr
 	m.cacheMu.Unlock()
 	refresh := catalog == nil || time.Since(catalog.measured) >= 10*time.Second
 	var err error
+	var live desktopCatalog
 	proxies := groups
 	if refresh {
-		proxies, err = m.readProxies(ctx)
+		err = m.ctrlRequest(ctx, http.MethodGet, "/proxies?view=youyu&maxDelay="+strconv.Itoa(delayTestTimeoutMs), nil, &live)
+		proxies = live.Groups
+		if err == nil && proxies == nil {
+			err = errors.New("无法读取节点清单")
+		}
 	} else if proxies == nil {
 		proxies, err = m.readGroups(ctx)
 	}
@@ -65,7 +79,7 @@ func (m *MihomoProcess) nodeView(ctx context.Context, groups map[string]mihomoPr
 	currentNode := resolveCurrentNode(proxies, current)
 
 	if refresh {
-		catalog = m.buildCatalog(ctx, proxies, selector, sel, generation)
+		catalog = m.buildCatalog(live, selector, sel, generation)
 	}
 	nodes := make([]ProxyNode, len(catalog.names))
 	m.cacheMu.Lock()
@@ -79,7 +93,10 @@ func (m *MihomoProcess) nodeView(ctx context.Context, groups map[string]mihomoPr
 			delay, ok = catalog.delays[name]
 		}
 		nodes[i] = ProxyNode{Name: name, Active: name == currentNode, TestState: m.testStateCache[name]}
-		if ok {
+		if active := m.pendingDelays[name]; active != nil && active.Err() == nil {
+			nodes[i].TestState = "testing"
+		}
+		if ok && nodes[i].TestState != "failed" {
 			v := delay
 			nodes[i].Delay = &v
 		}
@@ -88,53 +105,47 @@ func (m *MihomoProcess) nodeView(ctx context.Context, groups map[string]mihomoPr
 	return nodes, strategiesFromProxies(proxies, sel), currentNode, nil
 }
 
-func (m *MihomoProcess) buildCatalog(ctx context.Context, proxies map[string]mihomoProxyItem, selector string, sel mihomoProxyItem, generation uint64) *nodeCatalog {
+// Keep the controller response private to the native process. It contains no
+// provider URL, configuration or per-probe history for individual nodes.
+type desktopCatalog struct {
+	Groups    map[string]mihomoProxyItem
+	Delays    map[string]int
+	Providers []struct {
+		Name  string
+		Nodes []string
+	}
+}
+
+func (m *MihomoProcess) buildCatalog(live desktopCatalog, selector string, sel mihomoProxyItem, generation uint64) *nodeCatalog {
 	m.mu.Lock()
 	hasProviders := m.hasProviders
 	m.mu.Unlock()
-	var provNodes []providerNodeEntry
-	if hasProviders {
-		provNodes = m.readProviderNodes(ctx)
-	}
-	provMap := make(map[string]mihomoProxyItem, len(provNodes))
-	providerNames := make([]string, 0, len(provNodes))
-	for _, pn := range provNodes {
-		provMap[pn.name] = pn.item
-		providerNames = append(providerNames, pn.name)
-	}
-
 	// Preserve selector order, other groups alphabetically, then provider order.
-	var keys []string
-	for name, item := range proxies {
-		if name != selector && len(item.All) != 0 {
+	keys := make([]string, 0, len(live.Groups))
+	for name, item := range live.Groups {
+		if name != selector && len(item.All) > 0 {
 			keys = append(keys, name)
 		}
 	}
 	slices.Sort(keys)
-	others := make([][]string, 0, len(keys)+1)
+	others := make([][]string, 0, len(keys)+len(live.Providers))
 	for _, name := range keys {
-		others = append(others, proxies[name].All)
+		others = append(others, live.Groups[name].All)
 	}
-	others = append(others, providerNames)
-	names := collectSelectableNodes(proxies, sel.All, others...)
-
-	catalog := &nodeCatalog{names: names, measured: time.Now(), delays: map[string]int{}}
-	for _, name := range names {
-		item, ok := proxies[name]
-		if !ok {
-			item = provMap[name]
-		}
-		if d := latestDelayFromItem(item); d != nil {
-			catalog.delays[name] = *d
-		}
+	for _, provider := range live.Providers {
+		others = append(others, provider.Nodes)
 	}
+	names := collectSelectableNodes(live.Groups, sel.All, others...)
+	catalog := &nodeCatalog{names: names, measured: time.Now(), delays: live.Delays}
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
 	if generation == m.generation {
 		if hasProviders {
 			clear(m.providerCache)
-			for _, pn := range provNodes {
-				m.providerCache[pn.name] = pn.provider
+			for _, provider := range live.Providers {
+				for _, name := range provider.Nodes {
+					m.providerCache[name] = provider.Name
+				}
 			}
 		} else {
 			m.catalog = catalog

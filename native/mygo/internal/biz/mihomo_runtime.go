@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -21,8 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
-	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -205,10 +203,13 @@ type MihomoProcess struct {
 
 	cacheMu        sync.Mutex
 	generation     uint64
+	delayContext   context.Context
+	cancelDelays   context.CancelFunc
 	cancelDownload context.CancelFunc
 	catalog        *nodeCatalog
 	delayCache     map[string]int
 	probeSuccess   map[string]int
+	pendingDelays  map[string]context.Context
 	testStateCache map[string]string
 	providerCache  map[string]string
 }
@@ -226,10 +227,11 @@ func NewMihomoProcess(binaryPath, userDataDir string, platform PlatformAdapter, 
 		httpClient: &http.Client{
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			Timeout:       5 * time.Second,
-			Transport:     &http.Transport{DisableCompression: true, IdleConnTimeout: 30 * time.Second, MaxIdleConns: 4, MaxIdleConnsPerHost: 4},
+			Transport:     &http.Transport{DisableCompression: true, IdleConnTimeout: 30 * time.Second, MaxIdleConns: delayTestConcurrency * len(delayTargets), MaxIdleConnsPerHost: delayTestConcurrency * len(delayTargets)},
 		},
 		delayCache:     map[string]int{},
 		probeSuccess:   map[string]int{},
+		pendingDelays:  map[string]context.Context{},
 		testStateCache: map[string]string{},
 		providerCache:  map[string]string{},
 	}
@@ -650,19 +652,6 @@ type mihomoProxyItem struct {
 	} `json:"history"`
 }
 
-func (m *MihomoProcess) readProxies(ctx context.Context) (map[string]mihomoProxyItem, error) {
-	var resp struct {
-		Proxies map[string]mihomoProxyItem `json:"proxies"`
-	}
-	if err := m.ctrlRequest(ctx, http.MethodGet, "/proxies", nil, &resp); err != nil {
-		return nil, err
-	}
-	if resp.Proxies == nil {
-		resp.Proxies = map[string]mihomoProxyItem{}
-	}
-	return resp.Proxies, nil
-}
-
 // Selection only follows group membership and the active child. The offline
 // core's /group API omits the full per-node histories and connection options.
 func (m *MihomoProcess) readGroups(ctx context.Context) (map[string]mihomoProxyItem, error) {
@@ -680,51 +669,6 @@ func (m *MihomoProcess) readGroups(ctx context.Context) (map[string]mihomoProxyI
 		groups[group.Name] = group.mihomoProxyItem
 	}
 	return groups, nil
-}
-
-type providerNodeEntry struct {
-	provider string
-	name     string
-	item     mihomoProxyItem
-}
-
-func (m *MihomoProcess) readProviderNodes(ctx context.Context) []providerNodeEntry {
-	var resp struct {
-		Providers map[string]struct {
-			Proxies []struct {
-				Name    string   `json:"name"`
-				Type    string   `json:"type"`
-				Now     string   `json:"now"`
-				All     []string `json:"all"`
-				History []struct {
-					Delay int `json:"delay"`
-				} `json:"history"`
-			} `json:"proxies"`
-		} `json:"providers"`
-	}
-	if err := m.ctrlRequest(ctx, http.MethodGet, "/providers/proxies", nil, &resp); err != nil {
-		return nil
-	}
-	seen := map[string]bool{}
-	var out []providerNodeEntry
-	for _, provName := range slices.Sorted(maps.Keys(resp.Providers)) {
-		prov := resp.Providers[provName]
-		if provName == "default" {
-			continue
-		}
-		for _, p := range prov.Proxies {
-			if p.Name == "" || seen[p.Name] || builtInProxyNames[p.Name] || strategyTargetSet[p.Name] || IsBlockedSelectableNodeName(p.Name) {
-				continue
-			}
-			seen[p.Name] = true
-			out = append(out, providerNodeEntry{
-				provider: provName,
-				name:     p.Name,
-				item:     mihomoProxyItem{Type: p.Type, Now: p.Now, All: p.All, History: p.History},
-			})
-		}
-	}
-	return out
 }
 
 func findSelector(proxies map[string]mihomoProxyItem) (string, mihomoProxyItem, bool) {
@@ -966,20 +910,11 @@ func (m *MihomoProcess) FlushDNSCache(ctx context.Context) error {
 }
 
 func (m *MihomoProcess) UpdateProviders(ctx context.Context) error {
-	var resp struct {
-		Providers map[string]struct{ VehicleType string } `json:"providers"`
-	}
-	if err := m.ctrlRequest(ctx, http.MethodGet, "/providers/proxies", nil, &resp); err != nil {
+	var resp struct{ Names []string }
+	if err := m.ctrlRequest(ctx, http.MethodGet, "/providers/proxies?view=youyu-http", nil, &resp); err != nil {
 		return err
 	}
-	for name, p := range resp.Providers {
-		if name == "default" {
-			continue
-		}
-		vt := p.VehicleType
-		if vt != "" && !strings.EqualFold(vt, "HTTP") {
-			continue
-		}
+	for _, name := range resp.Names {
 		if err := m.ctrlRequest(ctx, http.MethodPut, "/providers/proxies/"+url.PathEscape(name), nil, nil); err != nil {
 			return err
 		}
@@ -987,67 +922,100 @@ func (m *MihomoProcess) UpdateProviders(ctx context.Context) error {
 	return nil
 }
 
-func (m *MihomoProcess) TestNodeDelay(ctx context.Context, name string, timeoutMs int) (*int, error) {
+// A batch belongs to the current subscription. Resetting it cancels both
+// pending HTTP work and the queue, including requests that have not begun.
+func (m *MihomoProcess) delaySession(parent context.Context) (context.Context, uint64, func()) {
+	m.cacheMu.Lock()
+	if m.delayContext == nil {
+		m.delayContext, m.cancelDelays = context.WithCancel(context.Background())
+	}
+	scope, generation := m.delayContext, m.generation
+	m.cacheMu.Unlock()
+	ctx, cancel := context.WithCancel(parent)
+	stop := context.AfterFunc(scope, cancel)
+	return ctx, generation, func() { stop(); cancel() }
+}
+
+func (m *MihomoProcess) TestNodeDelay(parent context.Context, name string, timeoutMs int) (*int, error) {
+	ctx, generation, done := m.delaySession(parent)
+	defer done()
+	return m.measureDelay(ctx, generation, name, timeoutMs)
+}
+
+func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, name string, timeoutMs int) (*int, error) {
 	if timeoutMs <= 0 {
 		timeoutMs = delayTestTimeoutMs
 	}
 	m.cacheMu.Lock()
-	generation := m.generation
-	m.testStateCache[name] = "testing"
+	if m.generation != generation || ctx.Err() != nil {
+		m.cacheMu.Unlock()
+		return nil, context.Canceled
+	}
+	m.pendingDelays[name] = ctx
 	provider := m.providerCache[name]
 	m.cacheMu.Unlock()
 
-	var delays []int
+	path := proxyResource(name, provider)
+	if provider != "" {
+		path += "/healthcheck"
+	} else {
+		path += "/delay"
+	}
+	path += "?timeout=" + strconv.Itoa(timeoutMs) + "&url="
+	results := make([]int, len(delayTargets))
 	var wg sync.WaitGroup
-	var mu sync.Mutex
-	for _, targetURL := range delayTargets {
-		wg.Add(1)
-		go func(u string) {
-			defer wg.Done()
-			var res struct {
-				Delay int `json:"delay"`
-			}
-			path := fmt.Sprintf("/proxies/%s/delay?timeout=%d&url=%s", url.PathEscape(name), timeoutMs, url.QueryEscape(u))
-			err := m.ctrlRequest(ctx, http.MethodGet, path, nil, &res)
-			if (err != nil || res.Delay <= 0 || res.Delay >= timeoutMs) && provider != "" {
-				pPath := fmt.Sprintf("/providers/proxies/%s/%s/healthcheck?timeout=%d&url=%s",
-					url.PathEscape(provider), url.PathEscape(name), timeoutMs, url.QueryEscape(u))
-				err = m.ctrlRequest(ctx, http.MethodGet, pPath, nil, &res)
-			}
-			if err == nil && res.Delay > 0 && res.Delay < timeoutMs {
-				mu.Lock()
-				delays = append(delays, res.Delay)
-				mu.Unlock()
-			}
-		}(targetURL)
+	probe := func(i int) {
+		var res struct{ Delay int }
+		if err := m.ctrlRequest(ctx, http.MethodGet, path+url.QueryEscape(delayTargets[i]), nil, &res); err == nil && res.Delay > 0 && res.Delay < timeoutMs {
+			results[i] = res.Delay
+		}
+	}
+	for i := range delayTargets {
+		if i == len(delayTargets)-1 {
+			probe(i)
+		} else {
+			wg.Go(func() { probe(i) })
+		}
 	}
 	wg.Wait()
+	sum, successes := 0, 0
+	for _, delay := range results {
+		if delay > 0 {
+			sum += delay
+			successes++
+		}
+	}
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
-	if m.generation != generation {
+	if m.generation != generation || m.pendingDelays[name] != ctx {
 		return nil, context.Canceled
 	}
-	if ctx.Err() != nil {
-		delete(m.testStateCache, name)
-		return nil, ctx.Err()
+	delete(m.pendingDelays, name)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	m.probeSuccess[name] = len(delays)
-	if len(delays) == 0 {
+	m.probeSuccess[name] = successes
+	if successes == 0 {
 		delete(m.delayCache, name)
 		m.testStateCache[name] = "failed"
 		return nil, nil
 	}
-	sum := 0
-	for _, d := range delays {
-		sum += d
-	}
-	avg := int(math.Round(float64(sum) / float64(len(delays))))
+	avg := (sum + successes/2) / successes
 	m.delayCache[name] = avg
 	m.testStateCache[name] = "tested"
 	return &avg, nil
 }
 
-func (m *MihomoProcess) TestAllNodes(ctx context.Context, nodes []ProxyNode, onTested func(ProxyNode)) error {
+func proxyResource(name, provider string) string {
+	if provider != "" {
+		return "/providers/proxies/" + url.PathEscape(provider) + "/" + url.PathEscape(name)
+	}
+	return "/proxies/" + url.PathEscape(name)
+}
+
+func (m *MihomoProcess) TestAllNodes(parent context.Context, nodes []ProxyNode, onTested func(ProxyNode)) error {
+	ctx, generation, done := m.delaySession(parent)
+	defer done()
 	if len(nodes) == 0 {
 		var err error
 		nodes, err = m.ListNodes(ctx)
@@ -1055,34 +1023,41 @@ func (m *MihomoProcess) TestAllNodes(ctx context.Context, nodes []ProxyNode, onT
 			return err
 		}
 	}
-	sem := make(chan struct{}, delayTestConcurrency)
+	var next atomic.Uint64
 	var wg sync.WaitGroup
-	for _, node := range nodes {
-		if ctx.Err() != nil {
-			break
-		}
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(n ProxyNode) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			delay, err := m.TestNodeDelay(ctx, n.Name, delayTestTimeoutMs)
-			if err != nil {
-				return
+	for range min(delayTestConcurrency, len(nodes)) {
+		wg.Go(func() {
+			for ctx.Err() == nil {
+				i := int(next.Add(1)) - 1
+				if i >= len(nodes) {
+					return
+				}
+				n := nodes[i]
+				delay, err := m.measureDelay(ctx, generation, n.Name, delayTestTimeoutMs)
+				if err != nil {
+					continue
+				}
+				if onTested != nil {
+					n.Delay = delay
+					n.TestState = "tested"
+					if delay == nil {
+						n.TestState = "failed"
+					}
+					onTested(n)
+				}
 			}
-			n.Delay = delay
-			if delay != nil {
-				n.TestState = "tested"
-			} else {
-				n.TestState = "failed"
-			}
-			if onTested != nil {
-				onTested(n)
-			}
-		}(node)
+		})
 	}
 	wg.Wait()
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.cacheMu.Lock()
+	defer m.cacheMu.Unlock()
+	if m.generation != generation {
+		return context.Canceled
+	}
+	return nil
 }
 
 func (m *MihomoProcess) SelectBestUsableNode(ctx context.Context, policy NodeSelectionPolicy) (string, error) {
@@ -1126,29 +1101,19 @@ func (m *MihomoProcess) SelectBestUsableNode(ctx context.Context, policy NodeSel
 func (m *MihomoProcess) pickBest(nodes []ProxyNode) string {
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
-	type ranked struct {
-		name    string
-		success int
-		delay   int
-	}
-	var list []ranked
+	var best string
+	var successes, delay int
 	for _, n := range nodes {
-		d, ok := m.delayCache[n.Name]
-		if !ok || d <= 0 {
+		d := m.delayCache[n.Name]
+		if d <= 0 {
 			continue
 		}
-		list = append(list, ranked{name: n.Name, success: m.probeSuccess[n.Name], delay: d})
-	}
-	if len(list) == 0 {
-		return ""
-	}
-	sort.Slice(list, func(i, j int) bool {
-		if list[i].success != list[j].success {
-			return list[i].success > list[j].success
+		count := m.probeSuccess[n.Name]
+		if best == "" || count > successes || count == successes && d < delay {
+			best, successes, delay = n.Name, count, d
 		}
-		return list[i].delay < list[j].delay
-	})
-	return list[0].name
+	}
+	return best
 }
 
 // The controller dials the requested outbound directly. Never change routing,
@@ -1174,10 +1139,7 @@ func (m *MihomoProcess) TestNodeBandwidth(ctx context.Context, name string, seco
 	m.cacheMu.Unlock()
 	defer cancel()
 
-	path := "/proxies/" + url.PathEscape(name)
-	if provider != "" {
-		path = "/providers/proxies/" + url.PathEscape(provider) + "/" + url.PathEscape(name)
-	}
+	path := proxyResource(name, provider)
 	// The default 5s controller timeout would cut short a full 5s download.
 	client := &http.Client{Transport: m.httpClient.Transport, CheckRedirect: m.httpClient.CheckRedirect, Timeout: time.Duration(seconds+1) * time.Second}
 	var sample struct{ Bytes, DurationMs int64 }
