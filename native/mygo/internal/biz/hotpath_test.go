@@ -26,6 +26,71 @@ func BenchmarkLocalSnapshot(b *testing.B) {
 	}
 }
 
+func BenchmarkUsageSummary(b *testing.B) {
+	at := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	store := &TrafficStore{localOnly: true, cached: normalizeLedger(&trafficFile{})}
+	for i := range 4096 {
+		applyTraffic(store.cached, false, int64(i+1), 0, fmt.Sprintf("local-%d", i), int64(4096-i), at)
+	}
+	_, stats := store.Snapshot(at)
+	if stats.NodeUsage.MostUsed.Name != "local-4095" || stats.NodeUsage.LongestUsed.Name != "local-0" {
+		b.Fatal("wrong ranking")
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		store.Snapshot(at)
+	}
+}
+
+func TestUsageRankings(t *testing.T) {
+	at := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	store := &TrafficStore{localOnly: true, cached: normalizeLedger(&trafficFile{}), filePath: filepath.Join(t.TempDir(), "usage.json")}
+	nodes := store.cached.NodeUsage
+	nodes["A"] = trafficNodeUsage{Upload: 100, DurationMs: 400}
+	nodes["B"] = trafficNodeUsage{Download: 100, DurationMs: 500, LastUsedAt: "2026-12-16T00:00:00+08:00"}
+	nodes["C"] = trafficNodeUsage{Upload: 50, Download: 50, DurationMs: 500, LastUsedAt: "2026-12-15T21:00:00Z"}
+	nodes["D"] = trafficNodeUsage{Download: 90, DurationMs: 500}
+	check := func(most, longest string) {
+		t.Helper()
+		_, stats := store.Snapshot(at)
+		a, b := stats.NodeUsage.MostUsed, stats.NodeUsage.LongestUsed
+		if a == nil || b == nil || a.Name != most || b.Name != longest {
+			t.Fatalf("wrong leaders %v %v, want %s %s", a, b, most, longest)
+		}
+		a.Name = "not shared"
+	}
+	check("C", "C")
+	if err := store.AddTraffic(1, 0, "A", 0, at); err != nil {
+		t.Fatal(err)
+	}
+	check("A", "C")
+	if err := store.AddTraffic(0, 0, "D", 200, at); err != nil {
+		t.Fatal(err)
+	}
+	check("A", "D")
+	if err := store.AddTraffic(5, 10, "D", 0, at); err != nil {
+		t.Fatal(err)
+	}
+	check("D", "D")
+	check("D", "D")
+
+	account := testAccount(t, t.TempDir())
+	for _, user := range []string{"first", "next"} {
+		if _, err := account.ActivateIdentity(TrafficIdentity{UserID: user, DeviceID: user}, ActivationTotals{Date: BeijingDateKey(at)}, at); err != nil {
+			t.Fatal(err)
+		}
+		if user == "first" {
+			if err := account.AddTraffic(0, 0, "private", 1000, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, snap := account.Snapshot(at)
+		if (snap.NodeUsage.LongestUsed != nil) != (user == "first") {
+			t.Fatal("usage summary crossed account boundary")
+		}
+	}
+}
+
 func BenchmarkIdleLedger(b *testing.B) {
 	store := &TrafficStore{localOnly: true, filePath: filepath.Join(b.TempDir(), "local-usage.json")}
 	if err := store.loadLocal(); err != nil {
