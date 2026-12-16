@@ -96,12 +96,17 @@ func TestLiveProviderDelay(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	m := s.mihomo
+	before := callSnapshot(t, s, "getSnapshot", "[]")
 	delay, err := m.TestNodeDelay(t.Context(), nodes[0].Name, delayTestTimeoutMs)
 	if err != nil || delay == nil || *delay <= 0 {
 		t.Fatalf("probe failed %v %v", delay, err)
 	}
 	if n := calls.calls.Load(); n != int64(len(delayTargets)) {
 		t.Errorf("one provider probe made %d controller requests", n)
+	}
+	after := callSnapshot(t, s, "getSnapshot", "[]")
+	if before.NodesRevision == 0 || after.NodesRevision == before.NodesRevision {
+		t.Fatal("completed measurement did not invalidate visible rows")
 	}
 	blocked.Store(true)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -115,6 +120,9 @@ func TestLiveProviderDelay(t *testing.T) {
 		case <-deadline:
 			t.Fatal("no local probe")
 		}
+	}
+	if pending := callSnapshot(t, s, "getSnapshot", "[]"); pending.NodesRevision != 0 {
+		t.Fatal("pending probes marked as reusable")
 	}
 	cancel()
 	select {

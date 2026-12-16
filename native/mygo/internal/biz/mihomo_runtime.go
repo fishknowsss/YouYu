@@ -211,6 +211,7 @@ type MihomoProcess struct {
 	cancelProbes   context.CancelFunc
 	cancelDownload context.CancelFunc
 	catalog        *nodeCatalog
+	nodeRevision   uint64
 	failover       routeRecovery
 	delayCache     map[string]nodeDelay
 	pendingDelays  map[string]context.Context
@@ -1196,6 +1197,7 @@ func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, nam
 		measured.ms = (sum + successes/2) / successes
 	}
 	m.delayCache[name] = measured
+	m.nodeRevision++
 	if successes == 0 {
 		return nil, nil
 	}

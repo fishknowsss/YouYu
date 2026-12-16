@@ -263,6 +263,7 @@ type AppSnapshot struct {
 	Status                string                 `json:"status"`
 	CurrentNode           string                 `json:"currentNode"`
 	Nodes                 []ProxyNode            `json:"nodes"`
+	NodesRevision         uint64                 `json:"nodesRevision,omitzero"`
 	NodeHealth            CurrentNodeHealth      `json:"nodeHealth"`
 	Strategies            []StrategyGroup        `json:"strategies"`
 	Mode                  string                 `json:"mode"`

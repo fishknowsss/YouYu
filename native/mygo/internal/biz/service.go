@@ -935,10 +935,11 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 
 	running := status == "running" && s.mihomo.IsRunning()
 	var (
-		nodes       []ProxyNode
-		strategies  []StrategyGroup
-		rtStats     RuntimeStats
-		currentNode string
+		nodes         []ProxyNode
+		nodesRevision uint64
+		strategies    []StrategyGroup
+		rtStats       RuntimeStats
+		currentNode   string
 	)
 	nodeListUnavailable := false
 	if running {
@@ -947,6 +948,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 			return AppSnapshot{}, proxyErr
 		}
 		nodes, strategies, currentNode = view.nodes, view.strategies, view.current
+		nodesRevision = view.revision
 		if proxyErr != nil {
 			nodes = []ProxyNode{}
 			nodeListUnavailable = true
@@ -1014,6 +1016,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		NodeListUnavailable:   nodeListUnavailable,
 		CurrentNode:           currentNode,
 		Nodes:                 nodes,
+		NodesRevision:         nodesRevision,
 		NodeHealth:            s.health.Snapshot(s.mihomo.LoadedSubscriptionURL(), currentNode, running, nodes),
 		Strategies:            strategies,
 		Mode:                  settings.Mode,
