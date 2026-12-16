@@ -90,7 +90,12 @@
     {
       "id": "settings",
       "title": "配置持久化与默认订阅",
-      "sources": ["internal/biz/settings.go", "internal/biz/migration.go", "internal/biz/legacy_usage.go"],
+      "sources": [
+        "internal/biz/settings.go",
+        "internal/biz/pet_settings.go",
+        "internal/biz/migration.go",
+        "internal/biz/legacy_usage.go"
+      ],
       "methods": ["saveSettings"],
       "requirements": [
         "本地订阅、规则、TUN 与刷新间隔 0/6/12/24 小时，原子写入、损坏保护和跨版本迁移",

@@ -21,6 +21,7 @@ type migrationRecord struct {
 	Version        int      `json:"version"`
 	Source         []string `json:"sourceFiles"`
 	Recovered      []string `json:"recoveredFromBackup,omitempty"`
+	Skipped        []string `json:"skippedFiles,omitempty"`
 	JournalEntries int      `json:"journalEntries,omitempty"`
 }
 
@@ -309,28 +310,21 @@ func (m *migrationRecord) importSettings(base, stage string) error {
 			return err
 		}
 	}
-	type position struct {
-		X, Y   int
-		Hidden bool `json:"Hidden,omitempty"`
-	}
-	var pet position
-	havePosition, err := m.read(base, "pet-position.json", func(data []byte) error {
-		var p position
-		if err := json.Unmarshal(data, &p); err != nil {
-			return err
-		}
-		pet = p
-		return nil
+	var pet *PetPreferences
+	havePosition, err := m.read(base, petFileName, func(data []byte) error {
+		var e error
+		pet, e = decodePet(data)
+		return e
 	})
 	if err != nil {
-		return err
+		// Optional appearance data cannot block settings and identity migration.
+		m.Skipped = append(m.Skipped, petFileName)
+		pet = &PetPreferences{Hidden: true}
+	} else if !havePosition && settings.PetWindow != nil {
+		pet = &PetPreferences{X: settings.PetWindow.X, Y: settings.PetWindow.Y}
 	}
-	if !havePosition && settings.PetWindow != nil {
-		pet = position{X: settings.PetWindow.X, Y: settings.PetWindow.Y}
-		havePosition = true
-	}
-	if havePosition {
-		if err := writeJSONAtomic(filepath.Join(stage, "pet-position.json"), pet); err != nil {
+	if pet != nil {
+		if err := writeJSONAtomic(filepath.Join(stage, petFileName), pet); err != nil {
 			return err
 		}
 	}
@@ -346,7 +340,9 @@ func (m *migrationRecord) importSettings(base, stage string) error {
 		health = h
 		return nil
 	})
-	if haveHealth && err == nil {
+	if err != nil {
+		m.Skipped = append(m.Skipped, "node-health.json")
+	} else if haveHealth {
 		// Mac 1.x used names, Windows 1.x scoped keys. Only associate an
 		// unscoped result if the original settings identify a single source.
 		if oldScope != "" {

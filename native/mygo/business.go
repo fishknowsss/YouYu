@@ -216,5 +216,3 @@ func initProduct() error {
 	mygo.SetFrontend(os.DirFS(filepath.Join(resourceDir, "web")))
 	return service.start()
 }
-
-func positionFile(name string) string { return filepath.Join(dataDir, name) }
