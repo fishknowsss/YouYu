@@ -1051,12 +1051,38 @@ func (m *MihomoProcess) UpdateProviders(ctx context.Context) error {
 	if err := m.ctrlRequest(ctx, http.MethodGet, "/providers/proxies?view=youyu-http", nil, &resp); err != nil {
 		return err
 	}
-	for _, name := range resp.Names {
-		if err := m.ctrlRequest(ctx, http.MethodPut, "/providers/proxies/"+url.PathEscape(name), nil, nil); err != nil {
-			return err
-		}
+	update := func(name string) error {
+		return m.ctrlRequest(ctx, http.MethodPut, "/providers/proxies/"+url.PathEscape(name), nil, nil)
 	}
-	return nil
+	if len(resp.Names) == 0 {
+		return nil
+	}
+	if len(resp.Names) == 1 {
+		return update(resp.Names[0])
+	}
+
+	// Each HTTP provider owns a distinct scoped cache. Limit downloads and
+	// parse buffers, and drain started PUTs on failure before releasing opMu.
+	queue, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	var next atomic.Uint64
+	var wg sync.WaitGroup
+	for range min(3, len(resp.Names)) {
+		wg.Go(func() {
+			for queue.Err() == nil {
+				i := int(next.Add(1)) - 1
+				if i >= len(resp.Names) {
+					return
+				}
+				if err := update(resp.Names[i]); err != nil {
+					stop(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return context.Cause(queue)
 }
 
 type nodeDelay struct {
