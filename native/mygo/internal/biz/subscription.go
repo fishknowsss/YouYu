@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -37,6 +38,26 @@ type configurationCandidate struct {
 	managed           bool
 	cached            bool
 	fetched           bool
+	checked           *checkedStage
+}
+
+// A receipt saves one "-t" child for identical manual refreshes while
+// disconnected. It never authorizes executing a binary or loading new bytes.
+// Keep digests, not a second in-memory copy of the user's subscription.
+type checkedStage struct {
+	binary            os.FileInfo
+	settings, content [sha256.Size]byte
+}
+
+func (m *MihomoProcess) lastCheckedStage(info os.FileInfo) *checkedStage {
+	m.mu.Lock()
+	rec := m.checkedStage
+	m.mu.Unlock()
+	if rec == nil || info == nil || rec.binary == nil || !info.Mode().IsRegular() ||
+		rec.binary.Size() != info.Size() || !rec.binary.ModTime().Equal(info.ModTime()) || !os.SameFile(rec.binary, info) {
+		return nil
+	}
+	return rec
 }
 
 func subscriptionRedirect(req *http.Request, via []*http.Request) error {
@@ -129,7 +150,14 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if previous == nil {
+	var receipt *checkedStage
+	var binary os.FileInfo
+	staging := ports.ControllerPort == 0
+	if staging {
+		binary, _ = os.Lstat(m.binaryPath)
+		receipt = m.lastCheckedStage(binary)
+	}
+	if previous == nil && receipt == nil {
 		if err := m.verifyBinary(); err != nil {
 			return nil, err
 		}
@@ -155,6 +183,30 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 			SubscriptionURL: address, Secret: st.ControllerSecret, Mode: st.Mode, Strategy: st.Strategy, RuleProfile: st.RuleProfile,
 			DNSEnhanced: st.DNSEnhanced, SnifferEnabled: st.SnifferEnabled, TUNEnabled: st.TUNEnabled, AllowLan: st.AllowLan,
 			RemoteConfig: remote, Ports: ports, PhysicalInterface: iface,
+		}
+		var checked *checkedStage
+		if staging {
+			// Ports are ephemeral and are allocated only if a new configuration
+			// will be parsed. Include the full routing input, even remote rules.
+			params, err := json.Marshal(input)
+			if err != nil {
+				return nil, err
+			}
+			checked = &checkedStage{binary: binary, settings: sha256.Sum256(params), content: sha256.Sum256(data)}
+			if receipt != nil {
+				if receipt.settings == checked.settings && receipt.content == checked.content {
+					saved, err := regularFile(cache, maxSubscriptionBody)
+					return &configurationCandidate{subscription: data, cachePath: cache, cached: err == nil && bytes.Equal(saved, data), fetched: true, checked: receipt}, nil
+				}
+				// Changed content or settings still need a trusted executable.
+				if err := m.verifyBinary(); err != nil {
+					return nil, err
+				}
+			}
+			input.Ports, err = AllocateDistinctRuntimePorts()
+			if err != nil {
+				return nil, err
+			}
 		}
 		parsed := parseSubscription(data)
 		if parsed == nil {
@@ -190,6 +242,7 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 		if err = m.validateConfiguration(ctx, candidate, input.ProviderFile); err != nil {
 			return nil, err
 		}
+		candidate.checked = checked
 		return candidate, nil
 	}
 	if source == startupSubscription && m.subscriptionFresh(cache, st.SubscriptionRefreshIntervalHours) {
@@ -337,6 +390,7 @@ func (m *MihomoProcess) acceptSubscription(c *configurationCandidate, commit fun
 	if c.fetched {
 		m.mu.Lock()
 		m.lastFetchPath, m.lastFetchedAt = c.cachePath, time.Now()
+		m.checkedStage = c.checked
 		m.mu.Unlock()
 	}
 	return nil
@@ -350,12 +404,8 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 	ports, liveMode := m.ports, m.liveMode
 	m.mu.Unlock()
 	live := ports.ControllerPort != 0
-	if !live {
-		var err error
-		ports, err = AllocateDistinctRuntimePorts()
-		if err != nil {
-			return err
-		}
+	if !live && (commit != nil || source != refreshSubscription) {
+		return errors.New("代理内核已退出")
 	}
 	file := filepath.Join(m.workDir(), "config.yaml")
 	var previous []byte
@@ -374,9 +424,6 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 		return err
 	}
 	if !live {
-		if commit != nil {
-			return errors.New("代理内核已退出")
-		}
 		return m.acceptSubscription(candidate, nil)
 	}
 	if bytes.Equal(previous, candidate.config) {
