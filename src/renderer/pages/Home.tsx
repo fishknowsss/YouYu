@@ -8,7 +8,7 @@ import { DashboardPanel } from '../components/DashboardPanel';
 import { PowerButton, powerAction } from '../desktop/PowerButton';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { isActionErrorMessage, isActionNoticeMessage } from '../actionMessages';
-import { toUserFacingDiagnostic, toVisibleDiagnosticText } from '../../shared/userFacingCopy';
+import { cloudConnectionHelp, toUserFacingDiagnostic, toVisibleDiagnosticText } from '../../shared/userFacingCopy';
 
 type HomeProps = {
   usageMode: UsageMode;
@@ -118,12 +118,20 @@ function EasyHome(props: HomeProps) {
             </aside>
           )}
           {isActionErrorMessage(props.message) && (
-            <aside className="easy-error-notice" data-youyu-floating="" role="alert" aria-atomic="true">
+            <aside
+              className="easy-error-notice"
+              data-cloud-choice={props.message === cloudConnectionHelp || undefined}
+              data-youyu-floating=""
+              role="alert"
+              aria-atomic="true"
+            >
               <DesktopMaterial kind="floating" />
               <strong>{props.message}</strong>
-              <button disabled={props.busy} onClick={props.onRepair}>
-                修复
-              </button>
+              {props.message !== cloudConnectionHelp && (
+                <button disabled={props.busy} onClick={props.onRepair}>
+                  修复
+                </button>
+              )}
             </aside>
           )}
           <EasyUpdateNotice
@@ -394,11 +402,15 @@ function AdvancedHome(props: HomeProps) {
         >
           <div className="diagnostics-body">
             {diagnosticMessage && (
-              <div className="diagnostics-status" aria-live="polite">
+              <div
+                className="diagnostics-status"
+                data-cloud-choice={diagnosticMessage === cloudConnectionHelp || undefined}
+                aria-live="polite"
+              >
                 <p className={isActionErrorMessage(diagnosticMessage) ? 'diagnostics-error' : ''}>
                   {diagnosticMessage}
                 </p>
-                {isActionErrorMessage(diagnosticMessage) && (
+                {isActionErrorMessage(diagnosticMessage) && diagnosticMessage !== cloudConnectionHelp && (
                   <button
                     className="secondary-button diagnostics-repair"
                     disabled={props.busy}

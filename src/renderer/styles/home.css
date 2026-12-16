@@ -185,6 +185,15 @@
   white-space: nowrap;
 }
 
+.easy-error-notice[data-cloud-choice] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.easy-error-notice[data-cloud-choice] strong,
+.diagnostics-status[data-cloud-choice] p {
+  white-space: normal;
+}
+
 .easy-error-notice button {
   min-height: 34px;
   border-radius: 8px;

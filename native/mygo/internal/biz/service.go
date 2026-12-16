@@ -70,6 +70,7 @@ type Service struct {
 
 	opsMu       sync.Mutex
 	startCancel context.CancelFunc
+	optInCancel context.CancelFunc // cancels only an unpublished session transition
 	activeOps   map[string]*context.CancelFunc
 	nodeTestMu  sync.Mutex
 	nodeCancel  *context.CancelFunc
@@ -447,11 +448,14 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 	remoteSnap := c.active()
 	if remoteSnap.Binding != "" && !remoteSnap.Ready {
 		if err := s.syncCloudLocked(ctx, c, cloudTransition); err != nil {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errors.Join(errCloudNeedsChoice, err)
 		}
 		remoteSnap = c.active()
 		if !remoteSnap.Ready {
-			return errors.New("请先同步云端配置")
+			return errCloudNeedsChoice
 		}
 	}
 	if s.isRunning() {
@@ -1148,6 +1152,9 @@ func (s *Service) cancelAllOps() {
 	s.opsMu.Lock()
 	if s.startCancel != nil {
 		s.startCancel()
+	}
+	if s.optInCancel != nil {
+		s.optInCancel()
 	}
 	for id, cancel := range s.activeOps {
 		(*cancel)()

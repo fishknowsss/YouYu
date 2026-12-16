@@ -3,6 +3,7 @@ package biz
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -10,6 +11,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,11 +23,12 @@ import (
 type deliveryFixture struct {
 	server                                       *httptest.Server
 	configs, managed, bad, original, replacement atomic.Int32
+	waiting                                      chan struct{}
 }
 
 func localDelivery(t *testing.T) (*Service, *deliveryFixture) {
 	t.Helper()
-	f := &deliveryFixture{}
+	f := &deliveryFixture{waiting: make(chan struct{}, 1)}
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/good", "/same":
@@ -34,12 +38,17 @@ func localDelivery(t *testing.T) (*Service, *deliveryFixture) {
 				f.replacement.Add(1)
 			}
 			fmt.Fprint(w, "proxies: [{name: first, type: direct}, {name: chosen, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [first, chosen]}]\nrules: [\"MATCH,节点选择\"]\n")
+		case "/waiting":
+			f.waiting <- struct{}{}
+			<-r.Context().Done()
 		case "/bad":
 			f.bad.Add(1)
 			fmt.Fprint(w, "proxies: [{name: private-invalid-node, type: invalid-transport}]\n")
 		case "/missing":
 			f.managed.Add(1)
 			w.WriteHeader(http.StatusServiceUnavailable)
+		case "/api/activate":
+			fmt.Fprint(w, `{"name":"fixture","userId":"u","deviceId":"d","traffic":{"date":"2026-12-16"}}`)
 		case "/api/config":
 			f.configs.Add(1)
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -160,4 +169,129 @@ func TestLiveRunningSourceRollbackAndSameBody(t *testing.T) {
 		t.Fatal("same content failed to switch source or restarted the core")
 	}
 	f.forward(t, s)
+}
+
+func (f *deliveryFixture) account(t *testing.T, s *Service, path string) {
+	t.Helper()
+	c, err := s.newCloudSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.cancel()
+	if _, err = c.account.ActivateIdentity(TrafficIdentity{UserID: "u", DeviceID: "d", Name: "fixture"}, ActivationTotals{}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if path != "" {
+		cache := remoteConfigCache{SchemaVersion: 1, Identity: remoteConfigIdentity{UserID: "u", DeviceID: "d"}, Config: RemoteControlConfig{Enabled: true, Version: 1, RuleProfile: "subscription", SubscriptionURL: f.server.URL + path}}
+		if err = c.remote.commit(&cache); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestLiveCloudEnableRollback(t *testing.T) {
+	for _, suffix := range []string{"/missing", "/bad"} {
+		t.Run(suffix[1:], func(t *testing.T) {
+			s, f := localDelivery(t)
+			f.account(t, s, suffix)
+			callSnapshot(t, s, "start", "[]")
+			prior := s.mihomo.tunnelTarget()
+			_, err := s.Dispatch(t.Context(), "setCloudEnabled", []byte("[true]"))
+			if err == nil || !strings.Contains(err.Error(), "云服务启用失败") {
+				t.Error("reported cloud opt-in success despite unusable subscription", err)
+			}
+			if s.mihomo.tunnelTarget() != prior {
+				t.Error("lost the working listener")
+			}
+			raw, e := os.ReadFile(filepath.Join(s.opts.DataDir, "cloud.json"))
+			var pref cloudPreference
+			if !os.IsNotExist(e) && (e != nil || json.Unmarshal(raw, &pref) != nil || pref.Enabled) {
+				t.Error("opt-in persisted before acceptance")
+			}
+			f.checkLocal(t, s)
+			s = reopenDelivery(t, s)
+			callSnapshot(t, s, "start", "[]")
+			f.checkLocal(t, s)
+			if f.managed.Load()+f.bad.Load() != 1 || f.configs.Load() != 0 {
+				t.Fatal("unexpected network access after failed opt-in")
+			}
+		})
+	}
+}
+
+func TestLiveCloudUnavailableLocalChoice(t *testing.T) {
+	s, f := localDelivery(t)
+	f.account(t, s, "")
+	callSnapshot(t, s, "setCloudEnabled", "[true]")
+	_, err := s.Dispatch(t.Context(), "start", []byte("[]"))
+	if err == nil || !strings.Contains(err.Error(), "停用云服务") {
+		t.Errorf("no actionable opt-out path: %v", err)
+	}
+	if s.isRunning() || s.cloud.Load() == nil || f.original.Load() != 0 || f.configs.Load() == 0 {
+		t.Fatal("local fallback without consent or config not attempted")
+	}
+	calls := f.configs.Load()
+	callSnapshot(t, s, "setCloudEnabled", "[false]")
+	callSnapshot(t, s, "start", "[]")
+	f.checkLocal(t, s)
+	if f.configs.Load() != calls {
+		t.Fatal("cloud request after opt-out")
+	}
+}
+
+func TestLiveMissingManagedPolicy(t *testing.T) {
+	t.Run("inactive account cannot replace a running connection without a policy", func(t *testing.T) {
+		s, f := localDelivery(t)
+		f.account(t, s, "")
+		callSnapshot(t, s, "start", "[]")
+		if _, err := s.Dispatch(t.Context(), "setCloudEnabled", []byte("[true]")); err == nil || !strings.Contains(err.Error(), "未启用云服务") {
+			t.Fatal("silent consent without policy", err)
+		}
+		f.checkLocal(t, s)
+	})
+	t.Run("registration does not inherit the previous connection", func(t *testing.T) {
+		s, f := localDelivery(t)
+		callSnapshot(t, s, "start", "[]")
+		callSnapshot(t, s, "setCloudEnabled", "[true]")
+		if _, err := s.Dispatch(t.Context(), "registerTrafficIdentity", []byte(`[{"name":"fixture","passphrase":"test-only"}]`)); err == nil || !strings.Contains(err.Error(), "停用云服务") {
+			t.Fatal("missing local choice", err)
+		}
+		snap := callSnapshot(t, s, "getSnapshot", "[]")
+		if snap.TrafficIdentity == nil || snap.Status == "running" || !snap.CloudEnabled || snap.RemoteConfigReady {
+			t.Fatal("unknown policy silently inherited local rules or erased the binding")
+		}
+		callSnapshot(t, s, "setCloudEnabled", "[false]")
+		callSnapshot(t, s, "start", "[]")
+		f.checkLocal(t, s)
+	})
+}
+
+func TestLiveOptInCancellation(t *testing.T) {
+	s, f := localDelivery(t)
+	f.account(t, s, "/waiting")
+	callSnapshot(t, s, "start", "[]")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	complete := make(chan error, 1)
+	go func() { _, err := s.Dispatch(ctx, "setCloudEnabled", []byte("[true]")); complete <- err }()
+	select {
+	case <-f.waiting:
+	case <-time.After(2 * time.Second):
+		t.Fatal("activation never requested subscription")
+	}
+	f.checkLocal(t, s)
+	off := make(chan error, 1)
+	go func() { _, err := s.Dispatch(t.Context(), "setCloudEnabled", []byte("[false]")); off <- err }()
+	select {
+	case err := <-complete:
+		if err == nil {
+			t.Fatal("revoked opt-in succeeded")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("opt-out did not interrupt the transfer")
+	}
+	if err := <-off; err != nil {
+		t.Fatal(err)
+	}
+	f.checkLocal(t, s)
 }

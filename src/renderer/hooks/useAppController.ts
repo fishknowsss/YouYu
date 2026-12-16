@@ -432,6 +432,14 @@ export function useAppController() {
       cancellable: true
     });
   }, [openSubscription, runAction, snapshotStore]);
+  const connectLocally = useCallback(async () => {
+    // The user explicitly opts out here. Never start from a stale snapshot
+    // if disabling the account or persisting the preference failed.
+    if (!(await setCloudEnabled(false)) || !snapshotStore.isMounted()) return;
+    pageActions.closeCloudPanel();
+    setPage('home');
+    start();
+  }, [pageActions, setCloudEnabled, snapshotStore, start]);
   const stop = useCallback(
     () =>
       void runAction((api) => api.stop(), '已停止', {
@@ -575,6 +583,7 @@ export function useAppController() {
     cloudOpen,
     cloudMessage,
     setCloudEnabled,
+    connectLocally,
     saveCloudConfig,
     changeUsageMode: pageActions.changeUsageMode,
     handleAdvancedUnlockClick: pageActions.handleAdvancedUnlockClick,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"time"
 )
+
+var errCloudNeedsChoice = errors.New("云端配置不可用，请重试同步或停用云服务后连接")
 
 // The only authority for opting in is a separate, explicitly written preference.
 // Neither a migrated identity nor a previously managed subscription implies consent.
@@ -160,6 +163,11 @@ func (s *Service) saveOptOutLocked() error {
 func (s *Service) setCloudEnabled(ctx context.Context, enabled bool) error {
 	if !enabled {
 		// Interrupt an in-flight network call before waiting for its operation lock.
+		s.opsMu.Lock()
+		if s.optInCancel != nil {
+			s.optInCancel()
+		}
+		s.opsMu.Unlock()
 		if c := s.cloud.Load(); c != nil {
 			c.cancel()
 		}
@@ -174,66 +182,106 @@ func (s *Service) setCloudEnabled(ctx context.Context, enabled bool) error {
 		return s.saveOptOutLocked()
 	}
 
-	before := old.active()
-	var next *cloudSession
-	var saveErr error
 	if enabled {
-		if err := s.saveOptOutLocked(); err != nil {
+		return s.enableCloudLocked(ctx)
+	}
+	before := old.active()
+	old.cancelTransferLocked()
+	old.cancel()
+	// Opting out is unconditional, even on a controller or disk error.
+	s.tracker.flushMu.Lock()
+	if before.Binding != "" {
+		if err := s.tracker.sample(ctx); err != nil {
+			s.logs.Append("关闭云服务时无法读取最后一次流量，本机计数会在恢复后继续")
+		}
+	}
+	s.cloud.Store(nil)
+	s.tracker.flushMu.Unlock()
+	s.optOutPending = true
+	s.unsavedAccount = old.account
+	saveErr := s.saveOptOutLocked()
+	s.clearLastError()
+	s.bumpSubscriptionRevision()
+	// Never keep managed routes after consent is revoked.
+	if err := s.routeCloudLocked(ctx, before, ActiveRemoteConfigSnapshot{}, cloudTransition, nil); err != nil {
+		if s.isRunning() {
+			err = errors.Join(err, s.stopLocked(context.Background()))
+		}
+		return errors.Join(saveErr, fmt.Errorf("云服务已停用，本机连接恢复失败。%w", err))
+	}
+	return saveErr
+}
+
+// Keep the proposed account private. Neither preference, snapshots, usage
+// reporting nor timers may observe it until the running core accepts its routes.
+func (s *Service) enableCloudLocked(ctx context.Context) error {
+	if err := s.saveOptOutLocked(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	s.opsMu.Lock()
+	s.optInCancel = cancel
+	s.opsMu.Unlock()
+	defer func() {
+		cancel()
+		s.opsMu.Lock()
+		s.optInCancel = nil
+		s.opsMu.Unlock()
+	}()
+	next, err := s.newCloudSession()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if s.cloud.Load() != next {
+			next.cancel()
+		}
+	}()
+	after := next.active()
+	var fresh *remoteConfigCache
+	if s.isRunning() && after.Binding != "" && !after.Ready {
+		// A previously registered device must not continue on unapproved
+		// local rules just because its matching cache is missing.
+		fresh, err = next.remote.Sync(ctx, s.proxyURL())
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil || fresh == nil {
+			return errors.New("云端配置不可用，未启用云服务")
+		}
+		after = fresh.snapshot()
+	}
+	save := func() error {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		var err error
-		next, err = s.newCloudSession()
-		if err != nil {
-			return err
-		}
-		save := func() error {
-			if err := ctx.Err(); err != nil {
+		if fresh != nil {
+			if err := next.remote.commit(fresh); err != nil {
 				return err
 			}
-			if err := writeJSONAtomic(filepath.Join(s.opts.DataDir, "cloud.json"), cloudPreference{Version: 1, Enabled: true}); err != nil {
-				return errors.New("无法保存云服务偏好")
-			}
-			s.cloud.Store(next)
-			return nil
 		}
-		if next.remote.currentIdentity() != nil {
-			err = s.tracker.cutover(ctx, save)
-		} else {
-			err = save()
+		if err := writeJSONAtomic(filepath.Join(s.opts.DataDir, "cloud.json"), cloudPreference{Version: 1, Enabled: true}); err != nil {
+			return errors.New("无法保存云服务偏好")
 		}
-		if err != nil {
-			next.cancel()
+		s.cloud.Store(next)
+		return nil
+	}
+	commit := func() error {
+		if after.Binding != "" {
+			return s.tracker.cutover(ctx, save)
+		}
+		return save()
+	}
+	if err = s.routeCloudLocked(ctx, ActiveRemoteConfigSnapshot{}, after, cloudTransition, commit); err != nil {
+		if errors.Is(err, context.Canceled) {
 			return err
 		}
-		s.startCloudTasks(next)
-	} else {
-		old.cancelTransferLocked()
-		old.cancel()
-		// Opting out is unconditional, even on a controller or disk error.
-		s.tracker.flushMu.Lock()
-		if before.Binding != "" {
-			if err := s.tracker.sample(ctx); err != nil {
-				s.logs.Append("关闭云服务时无法读取最后一次流量，本机计数会在恢复后继续")
-			}
-		}
-		s.cloud.Store(nil)
-		s.tracker.flushMu.Unlock()
-		s.optOutPending = true
-		s.unsavedAccount = old.account
-		saveErr = s.saveOptOutLocked()
+		return fmt.Errorf("云服务启用失败。%w", err)
 	}
 	s.clearLastError()
 	s.bumpSubscriptionRevision()
-	ctx, done := next.bind(ctx)
-	defer done()
-	// Never leave the previous account's rules live after consent changes.
-	if err := s.routeCloudLocked(ctx, before, next.active(), cloudTransition, nil); err != nil {
-		s.recordError(err)
-		if s.isRunning() {
-			return errors.Join(saveErr, s.stopLocked(context.Background()))
-		}
-	}
-	return saveErr
+	s.startCloudTasks(next)
+	return nil
 }
 
 func (c *cloudSession) active() ActiveRemoteConfigSnapshot {
@@ -325,7 +373,17 @@ func (s *Service) registerLocked(ctx context.Context, c *cloudSession, in Traffi
 	}
 	if err != nil {
 		s.recordBackgroundLog("后台远程配置同步", err)
-		if current := c.active(); previous.Binding != current.Binding && previous.Config != nil && s.isRunning() {
+		current := c.active()
+		if current.Binding != "" && !current.Ready {
+			// Registration has already succeeded remotely. Without this
+			// account's rules, neither the old route nor an implicit local
+			// fallback is authorized. Leave the choice to the user.
+			if s.isRunning() {
+				err = errors.Join(err, s.stopLocked(context.Background()))
+			}
+			return errors.Join(errCloudNeedsChoice, err)
+		}
+		if previous.Binding != current.Binding && previous.Config != nil && s.isRunning() {
 			// A switched account may never continue with the former user's routes.
 			if e := s.routeCloudLocked(ctx, previous, current, cloudTransition, nil); e != nil {
 				s.recordError(e)
@@ -614,6 +672,9 @@ func (s *Service) cloudAction(ctx context.Context, method string, args []json.Ra
 		return nil
 	case "syncRemoteConfig":
 		err := s.syncCloudLocked(ctx, c, cloudManual)
+		if err != nil && ctx.Err() == nil && c.remote.currentIdentity() != nil && !c.active().Ready {
+			return errors.Join(errCloudNeedsChoice, err)
+		}
 		if err == nil {
 			s.clearLastError()
 		}
