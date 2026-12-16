@@ -143,10 +143,19 @@ func (c *RemoteConfigClient) Sync(ctx context.Context, proxyURL string) (*remote
 	if id == nil {
 		return nil, nil
 	}
+	data, err := c.fetchConfig(ctx, proxyURL, *id, c.store.GetDeviceSeed())
+	if err != nil {
+		return nil, err
+	}
+	return c.parseResponse(data, *id)
+}
+
+// Fetch only. Applying profile names, notices or routes requires the service
+// operation lock and the same session that authorized this request.
+func (c *RemoteConfigClient) fetchConfig(ctx context.Context, proxyURL string, id remoteConfigIdentity, seed string) ([]byte, error) {
 	if c.endpoint == "" {
 		return nil, errors.New("云服务地址不可用")
 	}
-	seed := c.store.GetDeviceSeed()
 	if seed == "" {
 		return nil, errors.New("remote config device secret missing")
 	}
@@ -168,7 +177,7 @@ func (c *RemoteConfigClient) Sync(ctx context.Context, proxyURL string) (*remote
 	if status < 200 || status >= 300 {
 		return nil, fmt.Errorf("remote config failed: %d", status)
 	}
-	return c.parseResponse(data, *id)
+	return data, nil
 }
 
 func (c *RemoteConfigClient) UpdateUserConfig(ctx context.Context, subURL *string, ruleProfile *string, proxyURL string) (*remoteConfigCache, error) {

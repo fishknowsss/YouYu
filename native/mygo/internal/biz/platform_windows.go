@@ -29,8 +29,6 @@ func openCoreFile(name string) (*os.File, bool, error) {
 	return os.NewFile(uintptr(h), name), true, nil
 }
 
-var errLegacyBusy = errors.New("旧版数据正被占用，请退出旧版后重试")
-
 // The Windows 1.x single-instance lock is scoped to the user data directory.
 // Create only a transient file we own. Never truncate, delete or follow a
 // pre-existing lock. Holding a stale file read-only also excludes a new writer.

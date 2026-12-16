@@ -9,8 +9,13 @@ import (
 	"time"
 )
 
+var errLegacyBusy = errors.New("旧版数据正被占用，请退出旧版后重试")
 var errLegacyChanged = errors.New("旧版账本已变化，请先在旧版同步用量并退出")
 var errLegacyReserve = errors.New("无法保存旧版回退账本，待报用量已保留")
+
+func isLegacyUsageError(err error) bool {
+	return errors.Is(err, errLegacyBusy) || errors.Is(err, errLegacyChanged) || errors.Is(err, errLegacyReserve)
+}
 
 // An existing v1 report already carries the server's idempotency key. Only
 // bytes not covered by that report need a shared ID on first opt-in.

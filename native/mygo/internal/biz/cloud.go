@@ -20,14 +20,15 @@ type cloudPreference struct {
 }
 
 type cloudSession struct {
-	ctx       context.Context
-	cancel    context.CancelFunc
-	account   *TrafficStore
-	remote    *RemoteConfigClient
-	reporter  *TrafficReporter
-	started   bool      // protected by Service.opMu
-	lastWake  time.Time // protected by Service.opMu
-	switching bool      // protected by TrafficTracker.flushMu
+	ctx         context.Context
+	cancel      context.CancelFunc
+	account     *TrafficStore
+	remote      *RemoteConfigClient
+	reporter    *TrafficReporter
+	started     bool                // protected by Service.opMu
+	lastRefresh time.Time           // protected by Service.opMu
+	background  *context.CancelFunc // protected by Service.opMu
+	switching   bool                // protected by TrafficTracker.flushMu
 }
 
 func (s *Service) loadCloudPreference() {
@@ -101,7 +102,7 @@ func (s *Service) startCloudTasks(c *cloudSession) {
 	go s.runCloudTasks(c)
 }
 
-// All network operations are serialized with settings, stop and identity changes.
+// Serialize commits with local actions, but release the lock for background I/O.
 // A session owns its timers and cancels in-flight I/O on disable or exit.
 func (s *Service) runCloudTasks(c *cloudSession) {
 	config := time.NewTicker(3 * time.Minute)
@@ -122,23 +123,14 @@ func (s *Service) runCloudTasks(c *cloudSession) {
 			s.opMu.Unlock()
 			return
 		}
-		if c.remote.currentIdentity() != nil {
+		if !report || c.account.hasPendingUsage() {
 			ctx, cancel := s.withOperation(c.ctx, nil)
-			previous := c.remote.updates
-			reporting := report && c.account.hasPendingUsage()
-			if reporting {
-				if err := c.reporter.ReportPending(ctx); err != nil && ctx.Err() == nil {
-					s.recordBackgroundLog("后台流量补偿上报", err)
-				}
-			} else if !report {
-				if err := s.syncCloudLocked(ctx, c, false); err != nil && ctx.Err() == nil {
-					s.recordBackgroundLog("后台远程配置同步", err)
-				}
+			if report {
+				s.reportCloudLocked(ctx, c)
+			} else {
+				s.refreshCloudLocked(ctx, c)
 			}
 			cancel()
-			if reporting || previous != c.remote.updates {
-				s.notifyDesktop()
-			}
 		}
 		s.opMu.Unlock()
 	}
@@ -215,6 +207,7 @@ func (s *Service) setCloudEnabled(ctx context.Context, enabled bool) error {
 		}
 		s.startCloudTasks(next)
 	} else {
+		old.cancelBackgroundLocked()
 		old.cancel()
 		// Opting out is unconditional, even on a controller or disk error.
 		s.tracker.flushMu.Lock()
@@ -310,7 +303,7 @@ func (s *Service) registerLocked(ctx context.Context, c *cloudSession, in Traffi
 	}()
 	if previous.Binding != "" {
 		if err := c.reporter.ReportPending(ctx); err != nil {
-			if errors.Is(err, errLegacyChanged) || errors.Is(err, errLegacyReserve) {
+			if isLegacyUsageError(err) {
 				return err
 			}
 			return errors.New("当前用户用量尚未同步")
@@ -342,7 +335,87 @@ func (s *Service) registerLocked(ctx context.Context, c *cloudSession, in Traffi
 	return nil
 }
 
+func (c *cloudSession) cancelBackgroundLocked() {
+	if c.background != nil {
+		(*c.background)()
+		c.background = nil
+	}
+}
+
+// Only the timed reporter yields during delivery. Manual synchronization and
+// account changes supersede the background job before opening a new batch.
+func (s *Service) reportCloudLocked(parent context.Context, c *cloudSession) {
+	if parent.Err() != nil || c.remote.currentIdentity() == nil {
+		return
+	}
+	c.cancelBackgroundLocked()
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	c.background = &cancel
+	err := c.reporter.drainPending(ctx, func(ctx context.Context, report *pendingTrafficReport, id *TrafficIdentity, seed string) (*ActivationTotals, error) {
+		s.opMu.Unlock()
+		defer s.opMu.Lock()
+		return c.reporter.sendReport(ctx, report, id, seed)
+	})
+	if c.background != &cancel {
+		return
+	}
+	c.background = nil
+	if ctx.Err() != nil || s.closing.Load() {
+		return
+	}
+	if err != nil {
+		s.recordBackgroundLog("后台流量补偿上报", err)
+	}
+	s.notifyDesktop()
+}
+
+// Bind the request to a device before unlocking. Manual changes supersede
+// an older GET even if they keep the same account and device.
+func (s *Service) refreshCloudLocked(parent context.Context, c *cloudSession) {
+	if c.background != nil || time.Since(c.lastRefresh) < 12*time.Second || parent.Err() != nil {
+		return
+	}
+	id := c.remote.currentIdentity()
+	if id == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	c.background = &cancel
+	c.lastRefresh = time.Now()
+	proxy, seed := s.proxyURL(), c.account.GetDeviceSeed()
+	s.opMu.Unlock()
+	data, err := c.remote.fetchConfig(ctx, proxy, *id, seed)
+	s.opMu.Lock()
+	if c.background != &cancel {
+		return
+	}
+	c.background = nil
+	if ctx.Err() != nil || s.cloud.Load() != c || c.ctx.Err() != nil || s.closing.Load() {
+		return
+	}
+	if current := c.remote.currentIdentity(); current == nil || *current != *id {
+		return
+	}
+	previous := c.remote.updates
+	if err == nil {
+		var change *remoteConfigCache
+		change, err = c.remote.parseResponse(data, *id)
+		if err == nil {
+			err = s.acceptCloudLocked(ctx, c, c.active(), change, false)
+		}
+	}
+	if err != nil && ctx.Err() == nil {
+		s.recordBackgroundLog("后台远程配置同步", err)
+	}
+	if previous != c.remote.updates {
+		s.notifyDesktop()
+	}
+}
+
 func (s *Service) syncCloudLocked(ctx context.Context, c *cloudSession, manual bool) error {
+	c.cancelBackgroundLocked()
 	if c.remote.currentIdentity() == nil {
 		return errors.New("请先登记")
 	}
@@ -374,6 +447,7 @@ func (s *Service) acceptCloudLocked(ctx context.Context, c *cloudSession, before
 	}); err != nil {
 		return err
 	}
+	c.lastRefresh = time.Now()
 	if manual || !sameRoutes(before.Config, after.Config) {
 		s.bumpSubscriptionRevision()
 	}
@@ -460,6 +534,9 @@ func (s *Service) cloudAction(ctx context.Context, method string, args []json.Ra
 	}
 	ctx, cancel := c.bind(ctx)
 	defer cancel()
+	if method != "wakeRemoteConfig" && method != "syncRemoteConfig" {
+		c.cancelBackgroundLocked()
+	}
 	switch method {
 	case "saveCloudConfig":
 		var in struct {
@@ -498,16 +575,7 @@ func (s *Service) cloudAction(ctx context.Context, method string, args []json.Ra
 		_, err := c.remote.AcknowledgeNotice(ctx, rev, s.proxyURL())
 		return err
 	case "wakeRemoteConfig":
-		if time.Since(c.lastWake) >= 12*time.Second && c.remote.currentIdentity() != nil {
-			c.lastWake = time.Now()
-			previous := c.remote.updates
-			if err := s.syncCloudLocked(ctx, c, false); err != nil && ctx.Err() == nil {
-				s.recordBackgroundLog("后台远程配置同步", err)
-			}
-			if previous != c.remote.updates {
-				s.notifyDesktop()
-			}
-		}
+		s.refreshCloudLocked(ctx, c)
 		return nil
 	case "syncRemoteConfig":
 		err := s.syncCloudLocked(ctx, c, true)
