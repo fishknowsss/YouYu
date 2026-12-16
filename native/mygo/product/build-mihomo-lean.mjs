@@ -261,7 +261,7 @@ try {
     'YouYu adds POST /bandwidth and /region beside the proxy delay routes in hub/route/proxies.go and provider.go.',
     'YouYu adds summary and single-route reads in hub/route/connections.go and youyu_connections.go.',
     'tunnel/youyu_routes.go indexes groups on UpdateProxies. tunnel/statistic/manager.go exposes the active map count.',
-    'tunnel/tunnel.go records final TCP group failures using tunnel/youyu_health.go. No destination is retained.',
+    'tunnel/tunnel.go records final TCP group failures using tunnel/youyu_health.go. A fixed hint wakes the desktop on a burst. No destination is retained.',
     'Source and local TLS tests are in hub/route/youyu_bandwidth*.go.',
     'Rebuild with CGO_ENABLED=0 and GOOS/GOARCH set to windows/amd64 or darwin/arm64.',
     'go build -mod=readonly -buildvcs=false -trimpath -ldflags "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v' +

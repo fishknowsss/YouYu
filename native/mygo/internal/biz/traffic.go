@@ -974,12 +974,13 @@ func (t *TrafficTracker) Start() {
 			case <-stopCh:
 				return
 			case <-ticker.C:
-				t.flushMu.Lock()
-				if t.stopCh == stopCh {
-					_ = t.sample(context.Background())
-				}
-				t.flushMu.Unlock()
+			case <-t.mihomo.routeHint:
 			}
+			t.flushMu.Lock()
+			if t.stopCh == stopCh {
+				_ = t.sample(context.Background())
+			}
+			t.flushMu.Unlock()
 		}
 	}()
 }

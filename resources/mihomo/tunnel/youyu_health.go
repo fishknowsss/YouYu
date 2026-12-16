@@ -2,6 +2,7 @@
 package tunnel
 
 import (
+	"os"
 	"sync/atomic"
 	"time"
 
@@ -43,16 +44,25 @@ func observeDesktopDial(proxy C.Proxy, err error) {
 			next.at[2] = time.Now()
 		}
 		if desktopFailures.CompareAndSwap(old, next) {
+			// Signal only the leading edge of a burst. No destination, group,
+			// decision or configuration is sent over the process pipe.
+			if next != nil && next.recent(next.at[2]) && (old == nil || old.group != group || !old.recent(next.at[2])) && os.Getenv("YOUYU_MANAGED_STDIN") == "1" {
+				_, _ = os.Stdout.WriteString("YouYu route check\n")
+			}
 			return
 		}
 		old = desktopFailures.Load()
 	}
 }
 
+func (f *failedDials) recent(now time.Time) bool {
+	return !f.at[0].IsZero() && f.at[2].Sub(f.at[0]) <= 30*time.Second && now.Sub(f.at[2]) <= 15*time.Second
+}
+
 // RecentDialFailure is an advisory signal for the desktop, never permission
 // to replace a selected route. A later success clears the signal.
 func RecentDialFailure() (string, int64) {
-	if f := desktopFailures.Load(); f != nil && !f.at[0].IsZero() && f.at[2].Sub(f.at[0]) <= 30*time.Second && time.Since(f.at[2]) <= 15*time.Second {
+	if f := desktopFailures.Load(); f != nil && f.recent(time.Now()) {
 		return f.group, f.at[2].UnixMilli()
 	}
 	return "", 0

@@ -189,6 +189,7 @@ type MihomoProcess struct {
 	platform         PlatformAdapter
 	logLine          func(string)
 	onUnexpectedExit func(string)
+	routeHint        chan struct{}
 
 	cmd             *exec.Cmd
 	done            chan struct{}
@@ -228,6 +229,7 @@ func NewMihomoProcess(binaryPath, userDataDir string, platform PlatformAdapter, 
 		platform:         platform,
 		logLine:          logLine,
 		onUnexpectedExit: onUnexpectedExit,
+		routeHint:        make(chan struct{}, 1),
 		httpClient: &http.Client{
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			Timeout:       5 * time.Second,
@@ -440,6 +442,15 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 			// Startup diagnostics for a rejected configuration may contain
 			// untrusted values. Do not forward them to the UI or log.
 			if !accepted.Load() {
+				continue
+			}
+			if output && bytes.Equal(sc.Bytes(), []byte("YouYu route check")) {
+				// Only a wake-up. The tracker must still read a matching,
+				// authenticated failure from the active controller.
+				select {
+				case m.routeHint <- struct{}{}:
+				default:
+				}
 				continue
 			}
 			if line := bytes.TrimSpace(sc.Bytes()); len(line) != 0 && m.logLine != nil {
