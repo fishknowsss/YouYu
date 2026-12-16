@@ -21,8 +21,9 @@ import (
 // proxy or subscribe to physical interface changes in an integration test.
 type privateNetwork struct {
 	PlatformAdapter
-	claims  atomic.Int32
-	rebound atomic.Int32
+	claims     atomic.Int32
+	rebound    atomic.Int32
+	failRebind atomic.Bool
 }
 
 func (*privateNetwork) ReadSecretKey(string, bool) ([]byte, error) {
@@ -45,6 +46,9 @@ func (p *privateNetwork) EnableSystemProxy(context.Context, string, int) error {
 	return nil
 }
 func (p *privateNetwork) RebindSystemProxy(_ context.Context, _ string, port int) error {
+	if p.failRebind.Swap(false) {
+		return fmt.Errorf("系统代理暂不可用")
+	}
 	p.rebound.Store(int32(port))
 	return nil
 }

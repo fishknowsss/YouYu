@@ -600,21 +600,19 @@ func (s *Service) watchNetwork(ctx context.Context) {
 
 // Each native watcher delivers its coalesced events in order.
 func (s *Service) networkEvents(ctx context.Context) func(string) {
-	last, applied := "", ""
-	offline := false
+	applied, failure := "", ""
+	pending := false
 	return func(line string) {
-		if line == "" || line == last || ctx.Err() != nil {
+		if line == "" || ctx.Err() != nil || line == applied && !pending {
 			return
 		}
-		initial := last == ""
-		last = line
-		wasOffline := offline
-		offline = isDisconnectedNetworkEvent(line)
-		if initial {
+		if isDisconnectedNetworkEvent(line) {
+			pending = true
+			return
+		}
+		if applied == "" && !pending {
+			// The initial route belongs to the already running core.
 			applied = line
-			return
-		}
-		if offline || !wasOffline && line == applied {
 			return
 		}
 		s.opMu.Lock()
@@ -626,19 +624,39 @@ func (s *Service) networkEvents(ctx context.Context) func(string) {
 		skip := s.installing || s.sleeping || s.recoveryNeeded
 		s.stateMu.Unlock()
 		if skip {
-			applied = ""
+			pending = true
 			return
 		}
+		var err error
 		if line == applied {
-			// A real outage can end on exactly the same route. Refresh DNS
-			// and check an existing tunnel, without dropping healthy streams.
-			s.checkNetworkHealthLocked(ctx, true)
+			// Reconnecting to the same route must not drop healthy streams.
+			err = s.checkNetworkHealthLocked(ctx, true)
 			s.notifyDesktop()
+		} else {
+			err = s.rebindLocked(ctx)
+			if err == nil {
+				s.logs.Append("网络已切换，代理与路由已恢复")
+			} else {
+				// A partial switch may have changed the tunnel interface.
+				applied = ""
+			}
+		}
+		// Never spin on a failure. The next independent OS notification
+		// can retry, even if its signature is identical to the failed one.
+		pending = err != nil
+		if pending {
+			failure = RedactDiagnosticText(err.Error())
 			return
 		}
-		if s.rebindLocked(ctx) == nil {
-			applied = line
-			s.logs.Append("网络已切换，代理与路由已恢复")
+		applied = line
+		if failure != "" {
+			s.stateMu.Lock()
+			if s.lastError == failure {
+				s.lastError = ""
+			}
+			s.stateMu.Unlock()
+			failure = ""
+			s.notifyDesktop()
 		}
 	}
 }
@@ -861,7 +879,7 @@ func (s *Service) checkNetworkHealth(ctx context.Context, afterWake bool) {
 	s.checkNetworkHealthLocked(ctx, afterWake)
 }
 
-func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) {
+func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) error {
 	s.stateMu.Lock()
 	installing := s.installing
 	tunActive := s.tunnelActive
@@ -874,7 +892,7 @@ func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) 
 		s.triggerScheduleReset()
 	}
 	if installing || sleeping && !afterWake || s.closing.Load() || !s.isRunning() {
-		return
+		return nil
 	}
 	var err error
 	if afterWake {
@@ -905,27 +923,28 @@ func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) 
 				s.recordError(stopErr)
 			}
 		}
-		return
+		return err
 	}
 	if !afterWake {
-		return
+		return nil
 	}
 	if tunActive {
 		if prev := s.mihomo.LoadedInterface(); prev != "" {
 			current, e := s.mihomo.ReadPhysicalUplink(ctx)
 			if e != nil {
 				s.recordError(e)
-				return
+				return e
 			}
 			if current != prev {
-				_ = s.rebindLocked(ctx)
-				return
+				return s.rebindLocked(ctx)
 			}
 		}
 	}
 	if e := s.rebindProxy(ctx); e != nil {
 		s.recordError(e)
+		return e
 	}
+	return nil
 }
 
 func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
