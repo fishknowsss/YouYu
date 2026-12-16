@@ -356,7 +356,7 @@ func (d *Desktop) dockPetBottomRightLocked() {
 	if d.pet == nil {
 		return
 	}
-	a := mygo.Screen.DisplayMatching(d.pet.Bounds()).WorkArea
+	a := d.petDisplay.WorkArea
 	pos := mygo.Rectangle{X: a.X + a.Width - 190, Y: a.Y + a.Height - 212, Width: 190, Height: 212}
 	d.pet.SetPosition(pos.X, pos.Y)
 	d.petBounds = pos

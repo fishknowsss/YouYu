@@ -10,7 +10,9 @@ import (
 type dragStart struct {
 	cursor        mygo.Point
 	bounds        mygo.Rectangle
-	lastX         int
+	last          mygo.Point
+	screen        mygo.Display
+	screens       []mygo.Display
 	since         time.Time
 	moved, lifted bool
 }
@@ -32,7 +34,10 @@ func (d *Desktop) handlePetInput(event petInput) {
 	case "startDrag":
 		d.resetDock()
 		d.steps = nil
-		d.drag = &dragStart{cursor: event.cursor, bounds: w.bounds, lastX: event.cursor.X, since: now}
+		d.drag = &dragStart{
+			cursor: event.cursor, bounds: w.bounds, last: event.cursor, since: now,
+			screen: d.petDisplay, screens: mygo.Screen.Displays(),
+		}
 		w.nextAmbient = time.Time{}
 		w.focus = false
 		w.nextFrame = now
@@ -45,7 +50,7 @@ func (d *Desktop) handlePetInput(event petInput) {
 		drag := d.drag
 		d.drag = nil
 		if drag.moved {
-			b, state := settlePet(w.bounds, mygo.Screen.DisplayMatching(w.bounds).WorkArea)
+			b, state := settlePet(w.bounds, d.petDisplay.WorkArea)
 			w.SetBounds(b)
 			d.petBounds = b
 			if state == "fallRecover" {
@@ -93,8 +98,8 @@ func (d *Desktop) recordPet(op string) {
 	}
 }
 
-func petHome(b mygo.Rectangle) string {
-	_, state := settlePet(b, mygo.Screen.DisplayMatching(b).WorkArea)
+func petHome(b, work mygo.Rectangle) string {
+	_, state := settlePet(b, work)
 	if state == "fallRecover" {
 		return "idle"
 	}
@@ -106,7 +111,7 @@ func (d *Desktop) petAction(action string, extra time.Duration, now time.Time) {
 	w := d.pet
 	home := d.state
 	if home == "edgeRightBlink" || home == "edgeLeftBlink" || home == "wave" || home == "jump" || home == "fallRecover" || home == "bottomDizzy" || home == "bottomAngry" {
-		home = petHome(w.bounds)
+		home = petHome(w.bounds, d.petDisplay.WorkArea)
 	}
 	d.setState(action)
 	d.steps = []stateStep{{home, now.Add(w.art.Duration(action) + extra)}}
@@ -129,11 +134,13 @@ func (d *Desktop) cancelPetDrag() {
 	if d.drag == nil || d.pet == nil {
 		return
 	}
-	d.pet.SetBounds(d.drag.bounds)
-	d.petBounds = d.drag.bounds
+	start := d.drag.screen
+	if len(d.drag.screens) > 0 {
+		start = chooseDisplay(d.drag.screens, start.ID, start.Label, d.drag.bounds)
+	}
+	d.placePet(clampPet(d.drag.bounds, start.WorkArea), start, time.Now())
 	d.drag = nil
 	d.playPet(d.state, time.Now())
-	d.layoutNotice()
 }
 
 func (d *Desktop) movePet(now time.Time, p mygo.Point) {
@@ -141,10 +148,14 @@ func (d *Desktop) movePet(now time.Time, p mygo.Point) {
 	if drag == nil || w == nil {
 		return
 	}
+	if drag.moved && p == drag.last {
+		return
+	}
 	x, y := p.X-drag.cursor.X, p.Y-drag.cursor.Y
-	delta := p.X - drag.lastX
-	drag.lastX = p.X
-	if !drag.moved && abs(x) <= 7 && abs(y) <= 7 {
+	delta := p.X - drag.last.X
+	drag.last = p
+	from := pointerScale(drag.screen)
+	if !drag.moved && float64(max(abs(x), abs(y))) <= 7*from {
 		if !drag.lifted && now.Sub(drag.since) >= 180*time.Millisecond {
 			drag.lifted = true
 			d.playPet("liftHold", now)
@@ -152,7 +163,7 @@ func (d *Desktop) movePet(now time.Time, p mygo.Point) {
 		return
 	}
 	next := w.name
-	if abs(delta) > 6 || abs(x)*4 > abs(y)*5 {
+	if float64(abs(delta)) > 6*from || abs(x)*4 > abs(y)*5 {
 		if delta == 0 {
 			delta = x
 		}
@@ -168,21 +179,24 @@ func (d *Desktop) movePet(now time.Time, p mygo.Point) {
 	if next != w.name {
 		d.playPet(next, now)
 	}
-	b := drag.bounds
-	b.X += x
-	b.Y += y
-	if b == w.bounds {
-		return
-	}
-	display := mygo.Screen.DisplayNearestPoint(p)
-	b = clampPet(b, display.WorkArea)
+	display := pointerScreen(p, drag.screens, d.petDisplay)
+	b := draggedPet(drag.bounds, drag.cursor, p, from, pointerScale(display), display.WorkArea)
+	d.placePet(b, display, now)
+}
+
+func (d *Desktop) placePet(b mygo.Rectangle, display mygo.Display, now time.Time) {
+	w := d.pet
+	d.petDisplay = display
+	d.petBounds = b
 	if w.dpi != display.ScaleFactor {
 		w.dpi = display.ScaleFactor
 		w.nextFrame = now
-	}
-	if b != w.bounds {
+		w.bounds = b
+		mygo.RunOnMain(func() { w.surface.move(b, w.dpi) })
+	} else if w.bounds != b {
 		w.SetBounds(b)
-		d.petBounds = b
-		d.layoutNotice()
+	} else {
+		return
 	}
+	d.layoutNotice()
 }

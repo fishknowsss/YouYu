@@ -164,3 +164,7 @@ func raiseNoticeAbovePet(w *mygo.Window) {
 		objc.ID(w.NativeHandle()).Send(selSetLevel, int64(5))
 	})
 }
+
+func windowMonitor(*mygo.Window) int64                                 { return 0 }
+func positionBeforeRestore(*mygo.Window, mygo.Display, mygo.Rectangle) {}
+func positionWindow(w *mygo.Window, b mygo.Rectangle, _ float64)       { w.SetBounds(b) }

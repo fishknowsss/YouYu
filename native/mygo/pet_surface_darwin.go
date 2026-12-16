@@ -56,6 +56,18 @@ func (s *petSurface) move(b mygo.Rectangle, _ float64) {
 	C.YYPetMove(C.uintptr_t(s.handle), C.int(b.X), C.int(b.Y), C.int(b.Width), C.int(b.Height))
 }
 
+func (*petSurface) pointer() mygo.Point { return mygo.Screen.CursorScreenPoint() }
+func pointerScale(mygo.Display) float64 { return 1 }
+func pointerScreen(p mygo.Point, screens []mygo.Display, _ mygo.Display) mygo.Display {
+	for _, display := range screens {
+		b := display.Bounds
+		if p.X >= b.X && p.X < b.X+b.Width && p.Y >= b.Y && p.Y < b.Y+b.Height {
+			return display
+		}
+	}
+	return mygo.Screen.DisplayNearestPoint(p)
+}
+
 func (s *petSurface) present(frame *image.RGBA) error {
 	if C.YYPetPresent(C.uintptr_t(s.handle), unsafe.Pointer(&frame.Pix[0]), C.int(frame.Rect.Dx()), C.int(frame.Rect.Dy())) == 0 {
 		return errors.New("无法更新桌宠画面")

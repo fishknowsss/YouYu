@@ -43,7 +43,7 @@ func petEvent(op string) {
 	}
 	event := petInput{owner: w, op: op}
 	if op == "startDrag" || op == "stopDrag" {
-		event.cursor = mygo.Screen.CursorScreenPoint()
+		event.cursor = w.surface.pointer()
 	}
 	select {
 	case desktop.petEvents <- event:
@@ -60,7 +60,7 @@ func petEvent(op string) {
 func (d *Desktop) createPetWindowLocked() *petWindow {
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &petWindow{bounds: d.petBounds, cancel: cancel}
-	w.dpi = mygo.Screen.DisplayMatching(w.bounds).ScaleFactor
+	w.dpi = d.petDisplay.ScaleFactor
 	var err error
 	mygo.RunOnMain(func() {
 		if shownPet != nil {
@@ -158,18 +158,35 @@ func (d *Desktop) closePet() {
 
 func (d *Desktop) refreshPetDisplay() {
 	w := d.pet
+	screens := mygo.Screen.Displays()
+	if len(screens) == 0 {
+		return
+	}
+	b := d.currentPetBounds()
+	display := chooseDisplay(screens, d.petDisplay.ID, d.petDisplay.Label, b)
+	d.petDisplay = display
+	d.petBounds = clampPet(b, display.WorkArea)
 	if w == nil {
 		return
 	}
-	display := mygo.Screen.DisplayMatching(w.bounds)
-	w.dpi = display.ScaleFactor
-	w.bounds = clampPet(w.bounds, display.WorkArea)
-	d.petBounds = w.bounds
-	mygo.RunOnMain(func() {
-		w.surface.move(w.bounds, w.dpi)
-		w.reduced = w.surface.reducedMotion()
-	})
-	d.playPet(d.state, time.Now())
+	if d.drag != nil {
+		d.drag.screens = screens
+	}
+	before := w.reduced
+	scaleChanged := w.dpi != display.ScaleFactor
+	if scaleChanged || w.bounds != d.petBounds {
+		w.dpi = display.ScaleFactor
+		w.bounds = d.petBounds
+		mygo.RunOnMain(func() { w.surface.move(w.bounds, w.dpi) })
+	}
+	mygo.RunOnMain(func() { w.reduced = w.surface.reducedMotion() })
+	if before != w.reduced || scaleChanged {
+		if d.drag != nil {
+			w.nextFrame = time.Now()
+		} else {
+			d.playPet(d.state, time.Now())
+		}
+	}
 	d.layoutNotice()
 }
 
