@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"runtime"
 	"slices"
@@ -181,7 +180,7 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 			Type:    mygo.MenuItemRadio,
 			Checked: mode == "rule",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				go d.runTrayCall("saveSettings", `[{"mode":"rule"}]`)
+				go d.runTrayCall("saveSettings", map[string]string{"mode": "rule"})
 			},
 		},
 		{
@@ -189,7 +188,7 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 			Type:    mygo.MenuItemRadio,
 			Checked: mode == "global",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				go d.runTrayCall("saveSettings", `[{"mode":"global"}]`)
+				go d.runTrayCall("saveSettings", map[string]string{"mode": "global"})
 			},
 		},
 		{
@@ -197,7 +196,7 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 			Type:    mygo.MenuItemRadio,
 			Checked: mode == "direct",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				go d.runTrayCall("saveSettings", `[{"mode":"direct"}]`)
+				go d.runTrayCall("saveSettings", map[string]string{"mode": "direct"})
 			},
 		},
 	}
@@ -209,21 +208,21 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 			Checked:  strategy == "auto",
 			Disabled: !running,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				go d.runTrayCall("selectStrategy", `["auto"]`)
+				go d.runTrayCall("selectStrategy", "auto")
 			},
 		},
 		{
 			Label:    "选最快节点",
 			Disabled: !running || len(v.Nodes) == 0,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				go d.runTrayCall("selectBestAutoNode", `[]`)
+				go d.runTrayCall("selectBestAutoNode")
 			},
 		},
 		{
 			Label:    "立即测速",
 			Disabled: !running || len(v.Nodes) == 0,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				go d.runTrayCall("testAllNodes", `[]`)
+				go d.runTrayCall("testAllNodes")
 			},
 		},
 	}
@@ -249,8 +248,7 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 				Checked:  strategy == "manual" && n.Active,
 				Disabled: !running,
 				Click: func(*mygo.MenuItem, *mygo.Window) {
-					encodedName, _ := json.Marshal([]string{n.Name})
-					go d.runTrayCall("selectNode", string(encodedName))
+					go d.runTrayCall("selectNode", n.Name)
 				},
 			})
 		}
@@ -542,8 +540,8 @@ func (d *Desktop) updateTrayUsage(up, down int64) {
 	}
 }
 
-func (d *Desktop) runTrayCall(method, args string) {
-	_, err := service.call(context.Background(), method, json.RawMessage(args))
+func (d *Desktop) runTrayCall(method string, args ...any) {
+	_, err := service.call(context.Background(), method, args...)
 	d.action(func() {
 		if d.main != nil && d.mainReady {
 			_ = SnapshotChanged.Emit(d.main, true)

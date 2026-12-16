@@ -1,7 +1,13 @@
-import { businessOperations, type AppSnapshot, type BusinessApi, type ConnectivityProgress } from '../../shared/ipc';
+import {
+  businessOperations,
+  type AppSnapshot,
+  type BusinessApi,
+  type ConnectivityProgress,
+  type ConnectivityResult
+} from '../../shared/ipc';
 
 export function liveBusiness(
-  call: (name: string, args: unknown[]) => Promise<string>,
+  call: (name: string, args: unknown[]) => Promise<unknown>,
   dispose: Array<() => void>,
   subscribe?: (changed: () => void) => () => void,
   subscribeProbe?: (listener: (progress: ConnectivityProgress) => void) => () => void
@@ -21,12 +27,13 @@ export function liveBusiness(
 
   // A completed action already includes the new state. Only request another
   // snapshot for changes outside the main window or while reading an old one.
-  async function invoke(name: string, args: unknown[]) {
+  async function invoke(name: keyof BusinessApi, args: unknown[]) {
+    if (businessOperations[name] === 'result') return call(name, args);
     const token = ++latest;
     const revision = change;
     inFlight++;
     try {
-      const value = JSON.parse(await call(name, args));
+      const value = (await call(name, args)) as AppSnapshot;
       if (value && typeof value === 'object' && 'traffic' in value && token === latest && active) {
         if (revision === change || name !== 'getSnapshot') {
           dirty = false;
@@ -74,7 +81,10 @@ export function liveBusiness(
     listeners.clear();
   });
   const api = Object.fromEntries(
-    Object.keys(businessOperations).map((name) => [name, (...args: unknown[]) => invoke(name, args)])
+    (Object.keys(businessOperations) as (keyof BusinessApi)[]).map((name) => [
+      name,
+      (...args: unknown[]) => invoke(name, args)
+    ])
   ) as BusinessApi;
   // Keep the callback in this window. Only the operation ID crosses the bridge.
   api.testAllConnectivity = async (request, onProgress) => {
@@ -85,7 +95,7 @@ export function liveBusiness(
         if (active && event.requestId === request.requestId) onProgress(event.result);
       });
     try {
-      return await invoke('testAllConnectivity', request ? [request] : []);
+      return (await invoke('testAllConnectivity', request ? [request] : [])) as ConnectivityResult[];
     } finally {
       unsubscribeProgress?.();
     }

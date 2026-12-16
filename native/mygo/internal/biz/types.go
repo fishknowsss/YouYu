@@ -77,7 +77,7 @@ type ProxyNode struct {
 	checkedAt int64
 	Name      string `json:"name"`
 	Delay     *int   `json:"delay,omitempty"`
-	Active    bool   `json:"active,omitempty"`
+	Active    bool   `json:"active,omitzero"`
 	TestState string `json:"testState,omitempty"`
 }
 
@@ -178,7 +178,7 @@ type RemoteControlConfig struct {
 	Version               int      `json:"version"`
 	Enabled               bool     `json:"enabled"`
 	ConfigSource          string   `json:"configSource,omitempty"`
-	CanEditManagedConfig  bool     `json:"canEditManagedConfig,omitempty"`
+	CanEditManagedConfig  bool     `json:"canEditManagedConfig,omitzero"`
 	SubscriptionURL       string   `json:"subscriptionUrl,omitempty"`
 	RuleProfile           string   `json:"ruleProfile,omitempty"`
 	PreferredRegion       string   `json:"preferredRegion,omitempty"`
@@ -244,9 +244,9 @@ type AppUpdateSnapshot struct {
 	UpdateChannel    string  `json:"updateChannel"`
 	Status           string  `json:"status"`
 	AvailableVersion string  `json:"availableVersion,omitempty"`
-	Percent          float64 `json:"percent,omitempty"`
-	Transferred      int64   `json:"transferredBytes,omitempty"`
-	Total            int64   `json:"totalBytes,omitempty"`
+	Percent          float64 `json:"percent,omitzero"`
+	Transferred      int64   `json:"transferredBytes,omitzero"`
+	Total            int64   `json:"totalBytes,omitzero"`
 	CheckedAt        string  `json:"checkedAt,omitempty"`
 	Message          string  `json:"message,omitempty"`
 }
@@ -257,7 +257,7 @@ type NodeSelectionNotice struct {
 }
 
 type AppSnapshot struct {
-	NodeListUnavailable   bool                   `json:"nodeListUnavailable,omitempty"`
+	NodeListUnavailable   bool                   `json:"nodeListUnavailable,omitzero"`
 	CloudRuleProfile      string                 `json:"cloudRuleProfile,omitempty"`
 	CloudEnabled          bool                   `json:"cloudEnabled"`
 	Status                string                 `json:"status"`

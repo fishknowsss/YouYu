@@ -14,15 +14,26 @@ import (
 // preparation enter the service directly and must never be forwarded from JS.
 var operationID = regexp.MustCompile("^[a-zA-Z0-9-]{8,80}$")
 
-func ValidateWindowRequest(method, arguments string) error {
-	invalid := errors.New("请求参数无效")
-	if len(method) > 48 || len(arguments) > 64<<10 || !utf8.ValidString(arguments) || len(arguments) < 2 || arguments[0] != '[' {
-		return invalid
+var errWindowArgs = errors.New("请求参数无效")
+
+// ParseWindowRequest keeps the same bounded arguments for validation and execution.
+func ParseWindowRequest(method string, arguments json.RawMessage) ([]json.RawMessage, error) {
+	if len(method) > 48 || len(arguments) > 64<<10 || len(arguments) < 2 || arguments[0] != '[' || !utf8.Valid(arguments) {
+		return nil, errWindowArgs
 	}
 	var a []json.RawMessage
-	if json.Unmarshal([]byte(arguments), &a) != nil || len(a) > 3 {
-		return invalid
+	if len(arguments) != 2 || arguments[1] != ']' {
+		if json.Unmarshal(arguments, &a) != nil || len(a) > 3 {
+			return nil, errWindowArgs
+		}
 	}
+	if err := validateWindowArgs(method, a); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+func validateWindowArgs(method string, a []json.RawMessage) error {
 	op := func(i int) bool {
 		if len(a) == i {
 			return true
@@ -95,7 +106,7 @@ func ValidateWindowRequest(method, arguments string) error {
 			return nil
 		}
 	}
-	return invalid
+	return errWindowArgs
 }
 
 func stringArg(raw json.RawMessage) string {

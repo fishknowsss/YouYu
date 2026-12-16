@@ -24,17 +24,17 @@ func TestWindowRequestBoundary(t *testing.T) {
 		{"acknowledgeUserNotice", `[2]`, []string{`[-1]`, `[0]`, `[9007199254740992]`}},
 		{"getSnapshot", `[]`, []string{`[null]`, `null`, `{}`, `[` + strings.Repeat(" ", 64<<10) + `]`}},
 	} {
-		if err := ValidateWindowRequest(tc.method, tc.valid); err != nil {
+		if _, err := ParseWindowRequest(tc.method, []byte(tc.valid)); err != nil {
 			t.Errorf("%s rejected %s", tc.method, tc.valid)
 		}
 		for i, input := range tc.invalid {
-			if ValidateWindowRequest(tc.method, input) == nil {
+			if _, err := ParseWindowRequest(tc.method, []byte(input)); err == nil {
 				t.Errorf("%s accepted case %d", tc.method, i)
 			}
 		}
 	}
 	for _, m := range []string{"prepareSleep", "prepareUpdate", "cancelUpdate", "resumeNetwork", "publishNotice", "notAnAPI"} {
-		if ValidateWindowRequest(m, "[]") == nil {
+		if _, err := ParseWindowRequest(m, []byte("[]")); err == nil {
 			t.Errorf("renderer reached %s", m)
 		}
 	}

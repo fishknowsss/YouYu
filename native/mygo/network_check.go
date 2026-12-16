@@ -5,7 +5,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
 // An explicitly requested local acceptance session uses an ephemeral account
@@ -28,15 +28,8 @@ func checkLiveNetwork() {
 			commandLines <- scanner.Text()
 		}
 	}()
-	call := func(method string, args ...any) (json.RawMessage, error) {
-		if args == nil {
-			args = []any{}
-		}
-		input, err := json.Marshal(args)
-		if err != nil {
-			return nil, err
-		}
-		return service.call(context.Background(), method, input)
+	call := func(method string, args ...any) (any, error) {
+		return service.call(context.Background(), method, args...)
 	}
 	initialRegistration := tunnelRegistration()
 	requestedRegistration := false
@@ -74,7 +67,7 @@ func checkLiveNetwork() {
 			if !ok || line == "quit" {
 				return
 			}
-			var value json.RawMessage
+			var value any
 			switch line {
 			case "remove-test-registration":
 				// Explicit rollback of a previous acceptance session. The app holds
@@ -109,21 +102,12 @@ func checkLiveNetwork() {
 				continue
 			}
 			if value != nil {
-				var s struct {
-					Status   string
-					Features struct {
-						TUN bool `json:"tunEnabled"`
-					}
-					Runtime struct {
-						Upload   int64 `json:"uploadTotal"`
-						Download int64 `json:"downloadTotal"`
-					}
-				}
-				if json.Unmarshal(value, &s) != nil {
+				s, ok := value.(biz.AppSnapshot)
+				if !ok {
 					fmt.Printf("LIVE %s invalid response\n", line)
 					continue
 				}
-				fmt.Printf("LIVE %s %s tun=%t upload=%d download=%d\n", line, s.Status, s.Features.TUN, s.Runtime.Upload, s.Runtime.Download)
+				fmt.Printf("LIVE %s %s tun=%t upload=%d download=%d\n", line, s.Status, s.Features.TUNEnabled, s.Runtime.UploadTotal, s.Runtime.DownloadTotal)
 			} else {
 				fmt.Printf("LIVE %s ok\n", line)
 			}

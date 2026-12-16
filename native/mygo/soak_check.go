@@ -72,7 +72,7 @@ func checkConnectedIdle(duration time.Duration) error {
 		<-tick.C
 	}
 	client.CloseIdleConnections()
-	if _, err = service.call(context.Background(), "stop", []byte("[]")); err != nil {
+	if _, err = service.call(context.Background(), "stop"); err != nil {
 		return err
 	}
 	id, stats := engine.Usage()
