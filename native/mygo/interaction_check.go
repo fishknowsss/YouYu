@@ -103,7 +103,12 @@ performance.mark("nodes-open");
 b.click();return true;`); err != nil {
 		return err
 	}
-	if err := until(`return document.querySelectorAll('.node-list .node').length===256 && document.querySelector('.node.active .node-main')?.textContent.includes('Live Direct')`); err != nil {
+	count := fixtureNodeCount()
+	ready := `document.querySelectorAll('.node-list .node').length===256`
+	if count > 256 {
+		ready = `document.querySelectorAll('.node-list .node').length<64 && !!document.querySelector('.node[aria-posinset="4096"][aria-setsize="4096"]')`
+	}
+	if err := until(`return ` + ready + ` && document.querySelector('.node.active .node-main')?.textContent.includes('Live Direct')`); err != nil {
 		return fmt.Errorf("live node catalogue: %w", err)
 	}
 	if err := check("route selection", `
@@ -118,13 +123,29 @@ b.focus();b.click();return true;`); err != nil {
 	if err := until(`const b=document.querySelectorAll('.node-main')[1]; return b?.getAttribute("aria-pressed")==="true" && !b.disabled && !b.closest(".switching")`); err != nil {
 		return fmt.Errorf("UI did not settle on new route: %w", err)
 	}
-	if err := check("probe isolated reject node", `
-const b=document.querySelector('.mac-node-bw[aria-label="Local 255 带宽测试"]');
+	if count > 256 {
+		if err := check("scroll to middle", `
+const list=document.querySelector(".node-list"), button=list.querySelector(".node-main");
+button.focus({preventScroll:true});
+list.scrollTop=list.scrollHeight/2;
+return document.activeElement===button;`); err != nil {
+			return err
+		}
+		if err := until(`
+const list=document.querySelector(".node-list"), middle=list.querySelector('[aria-posinset="2049"] .node-main');
+if(!middle?.textContent.includes("Local 2048") || !document.activeElement?.textContent.includes("Live Direct")) return false;
+const rect=list.getBoundingClientRect(), row=middle.getBoundingClientRect();
+return row.top>=rect.top-2 && row.bottom<=rect.bottom && list.querySelectorAll(".node").length<64;`); err != nil {
+			return fmt.Errorf("middle row or focus lost: %w", err)
+		}
+	}
+	if err := check("probe isolated reject node", fmt.Sprintf(`
+const b=document.querySelector('.mac-node-bw[aria-label="Local %03d 带宽测试"]');
 if (!b || b.disabled) return false;
-b.scrollIntoView({block:"nearest"});b.focus();b.click();return true;`); err != nil {
+b.scrollIntoView({block:"nearest"});b.focus();b.click();return true;`, count-1)); err != nil {
 		return err
 	}
-	if err := until(`return !!document.querySelector('.mac-node-bw.is-failed[aria-label="Local 255 带宽测试"]')`); err != nil {
+	if err := until(fmt.Sprintf(`return !!document.querySelector('.mac-node-bw.is-failed[aria-label="Local %03d 带宽测试"]')`, count-1)); err != nil {
 		return fmt.Errorf("reject node did not fail: %w", err)
 	}
 	if err := check("preserved active route", `
@@ -132,11 +153,30 @@ const s=await window.youyu.getSnapshot();
 return s.currentNode==="Local 001" && !s.cloudEnabled && document.querySelectorAll(".node.active").length===1 && document.querySelectorAll(".node-main")[1].getAttribute("aria-pressed")==="true";`); err != nil {
 		return err
 	}
-	metrics, err := nativeEval(desktop.main, `return ["nodesReady","switched"].map(k=>k+"="+performance.getEntriesByName(k)[0].duration.toFixed(1)+"ms").join(" ")`)
+	if count > 256 {
+		filter := func(text string) error {
+			return check("filter large list", fmt.Sprintf(`const field=document.querySelector('.node-filter');
+Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,%q);
+field.dispatchEvent(new Event('input',{bubbles:true}));return true;`, text))
+		}
+		if err := filter("local 2048"); err != nil {
+			return err
+		}
+		if err := until(`return document.querySelectorAll(".node").length===1 && document.querySelector(".node-name")?.textContent.includes('Local 2048');`); err != nil {
+			return fmt.Errorf("filtered large list: %w", err)
+		}
+		if err := filter(""); err != nil {
+			return err
+		}
+		if err := until(`return !!document.querySelector('.node[aria-setsize="4096"]') && !!document.querySelector('.mac-node-bw.is-failed[aria-label="Local 4095 带宽测试"]');`); err != nil {
+			return fmt.Errorf("restored large list: %w", err)
+		}
+	}
+	metrics, err := nativeEval(desktop.main, `return "mounted="+document.querySelectorAll(".node").length+" "+["nodesReady","switched"].map(k=>k+"="+performance.getEntriesByName(k)[0].duration.toFixed(1)+"ms").join(" ")`)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Native node list: 256 nodes, selected Local 001, a rejected bandwidth test preserved the route. DOM timings: %v\n", metrics)
+	fmt.Printf("Native node list: %d nodes, selected Local 001, a rejected bandwidth test preserved the route. DOM timings: %v\n", count, metrics)
 	return nil
 }
 
@@ -180,7 +220,7 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 	if n := delayRequests.Load(); n == 0 || n > 12 {
 		return fmt.Errorf("unexpected delay probes for first viable batch: %d", n)
 	}
-	fmt.Printf("Automatic route: %d loopback probes for 256 nodes\n", delayRequests.Load())
+	fmt.Printf("Automatic route: %d loopback probes for %d nodes\n", delayRequests.Load(), fixtureNodeCount())
 	return nil
 }
 

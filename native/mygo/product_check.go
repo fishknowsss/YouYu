@@ -21,6 +21,16 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
+func fixtureNodeCount() int {
+	if liveNetworkCheck {
+		return 1
+	}
+	if os.Getenv("YOUYU_VERIFY_LARGE_NODES") == "1" {
+		return 4096
+	}
+	return 256
+}
+
 // The native acceptance window uses real stores and renderer actions in an
 // ephemeral account. Its TLS endpoints and diagnostics are loopback-only.
 func configureWindowFixture() (string, func(), error) {
@@ -53,10 +63,7 @@ func configureWindowFixture() (string, func(), error) {
 			fmt.Fprintf(w, `{"name":"本机验收","userId":"window-user","deviceId":"window-device","traffic":{"totalUpload":0,"totalDownload":0,"todayUpload":0,"todayDownload":0,"date":"%s"}}`, time.Now().Format("2006-01-02"))
 		case "/sub":
 			w.Header().Set("Content-Type", "text/yaml")
-			count := 256
-			if liveNetworkCheck {
-				count = 1
-			}
+			count := fixtureNodeCount()
 			names := []string{"Live Direct"}
 			fmt.Fprintln(w, "proxies:\n  - {name: Live Direct, type: direct}")
 			for i := 1; i < count; i++ {

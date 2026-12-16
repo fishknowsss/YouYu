@@ -313,3 +313,9 @@
 
 - 复现旧版已持有单实例锁仍能导入的情况。在首次迁移和明确启用云服务后接续旧待报量这两个边界，短暂占用同目录 lockfile。依据 [Chromium 的单实例实现](https://github.com/chromium/chromium/blob/main/chrome/browser/process_singleton_win.cc) 和 [Windows 文件共享规则](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)，只创建随句柄关闭而移除的自有临时锁。已有文件只读打开，保留未被占用的残留文件。冲突时提示先退出旧版，不写入账本，不动原有待报量。v2 档案已有时启动不进这条路径，不扫描进程。Mac 稳定版与 2.0 沿用相同 MyGo 应用名和实例锁，需在实机核对。
 - TestWindowsLegacyProfileAccess 及原回退、旧账本接续、冲突测试通过。另在隔离目录用 v1.8.7 锁文件对应的本地缓存 Electron 43.8.3 运行原 app.setName、app.setPath、app.requestSingleInstanceLock 三步，首次脚本未就绪退出。改用 .js 入口并从新测试子进程环境移除运行模式变量后，TestV1LockBoundary 在持锁期间拒绝导入，退出后成功。只运行旧版单实例代码，未启动旧产品，不读取用户档案。此本地试验未引入产品或仓库依赖。
+
+## 2026-12-16，大订阅的节点页
+
+- 保留节点页原有工具栏、布局、行样式和按钮。超过 320 行时按视口和缩放分段显示，前后保留额外行，始终保留首尾、当前节点和焦点附近的控件。监听仅在长列表挂载期间存在。按 [WAI-ARIA 列表位置](https://www.w3.org/TR/wai-aria-1.2/#aria-posinset) 和 [列表总数](https://www.w3.org/TR/wai-aria-1.2/#aria-setsize) 标注完整顺序。Mac 需实测快速滚动、VoiceOver 和键盘往返。
+- Windows 真实 WebView2 和精简内核，临时本地订阅 4096 项。基线以同样数量的本地覆盖测试测得。优化后设置 YOUYU_VERIFY_LARGE_NODES=1 运行 npm run test:window，清空筛选后挂载 24 行。点击到首批节点进入 DOM 38.1 → 5.0 ms，切换到选中按钮恢复可用 106.9 → 12.2 ms。实测选点、滚动到中间并保留焦点、最后节点测速失败且原选点不变、筛选再清空后保留带宽结果、重连和五页交互通过。记录的是本次交互样本，不代表所有机器的帧耗时。
+- 首轮长列表测出地区提示偶发被通用完成消息覆盖。将提示与选点完成合成一次状态更新，移除额外的 React effect。复测区域回退提示与 12 次本机探测通过，操作与交互 14 个测试通过，已重新生成官网本地演示。
