@@ -714,3 +714,11 @@ YOUYU_USE_BUILT=1 npm run test:mac:suite
 
 - [c07a02a 的 Validate](https://github.com/fishknowsss/YouYu/actions/runs/49848278072) Mac 全部通过。Windows 三组业务测试 21.752 / 17.711 / 17.539 秒通过，订阅切换维持原 1 秒要求。Windows 内核仍为 e36dae5a，两端对应源码同为 6cc4ac3c。降权子进程已启动，三个独立检查均在工具初始化时失败，Go 报无法打开匿名管道，未到应用握手。
 - 仅给本轮 CI 的受限子进程设置新建对象的默认访问列表，限当前用户和系统。保持移除管理员权限，原 runner 的权限、磁盘 ACL、真实应用及用户环境不变。Windows amd64 交叉构建和 vet 通过，待远端实测。
+
+## 2026-12-17，首轮双端通过与原生桌宠
+
+- [1d2fdb4936cce7c59a6caf853fc6b2549a4c6ca3 的 Validate](https://github.com/fishknowsss/YouYu/actions/runs/49850991029) 两端全部通过，含 Windows 降权后的安装回退、WebView2、普通程序和 Mac 的原生业务、升级回退。保留先前失败记录。go -C native/mygo test -tags legacyinterop -run '^TestV1Interop$' -v ./internal/biz 在 M5 Pro 调用原 v1.8.7 存储代码交叉读写，回退后合计 25 / 36，待报 0 / 0。
+- 对照 mac-v1.8.21 留存的明暗五页画面。标题栏、五页导航、工作区、桌宠动作和设置分组延续，保留节点筛选，默认本机模式不显示同步。YOUYU_VERIFY_MOTION_REPORT 分明暗两次核对分段按钮、导航和 8 次模式切换，切换帧间隔中位数 16 至 17 ms，单帧最大 24 ms，均无异常。
+- 用独立标识、临时签名与空 HOME 运行普通应用。从创建进程起到首次出现桌宠 1404 ms、小白主窗到 380×420 为 1603 ms。Cmd+, 到设置，Tab 焦点可见。Cmd+W 隐藏主窗，桌宠 Return 挥手、Esc 和 Cmd+W 关闭，第二次启动唤回原位置 885×590 用时 521 ms，Cmd+Q 返回 0，相关进程退出。主窗与宠物、仅宠物、仅菜单栏分别采样 12 / 15 / 10 秒，宿主 CPU 占单核 4.06% / 4.57% / 0.001%，物理占用 149.85 / 149.81 / 68.69 MiB，不含系统托管的 WebKit。
+- 键盘唤起的矩形焦点穿过触手，透明角也落在旧点击框内。共享播放器在气泡之前沿角色内缘着色，所有像素透明度保持不变，Mac 取当前画面的可见像素判断命中。TestFocusPreservesSprite 先失败后通过，1× / 1.5× / 2×、两端像素顺序、失焦复原、减少动态、竞态、vet 与 Windows 交叉构建通过。24 动作未聚焦合成图 SHA256 仍为 941bfceb8cb2c8a1fe8b943a813843dc3a5134a5707ca74124b2dcb06a9f3eca。
+- Apple Silicon 的 youyucheck 启用 YOUYU_VERIFY_PET_INPUT=1，运行 -interaction。实测两个 2× 屏幕的 AppKit 透明窗口、可见与透明点的忽略鼠标状态、跨屏拖动取消与放下、辅助功能触发挥手、主屏右下方通知 (1536,775) 336×188。输入使用窗口内测试坐标，未移动系统指针。仅验收版包含此入口。

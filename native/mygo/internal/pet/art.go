@@ -226,7 +226,7 @@ func trimFrame(src, reuse *image.RGBA) *image.RGBA {
 // Paint uses actual elapsed time, skipping obsolete frames after a busy
 // interval. The buffer uses the requested pixel order until the next call.
 // A zero delay means the surface stays still until a state, input or DPI change.
-func (a *Art) Paint(name string, elapsed time.Duration, dpi float64, reduced bool) (*image.RGBA, time.Duration) {
+func (a *Art) Paint(name string, elapsed time.Duration, dpi float64, reduced, focused bool) (*image.RGBA, time.Duration) {
 	s, ok := a.States[name]
 	if !ok {
 		name = "idle"
@@ -289,6 +289,9 @@ func (a *Art) Paint(name string, elapsed time.Duration, dpi float64, reduced boo
 		}
 		xdraw.ApproxBiLinear.Transform(a.canvas, m, img, img.Rect, draw.Src, nil)
 	}
+	if focused {
+		a.focus(dpi)
+	}
 	switch name {
 	case "edgeLeftSleep", "edgeRightSleep", "topSleep", "bottomSleep":
 		a.glyph.paint(a.canvas, name, m, dpi, elapsed, reduced)
@@ -296,7 +299,16 @@ func (a *Art) Paint(name string, elapsed time.Duration, dpi float64, reduced boo
 	return a.canvas, delay
 }
 
-// Never cache an overlaid focus ring or a moving glyph. Reuse at most four
+// Hit uses the pixel already presented by the native panel, in window points.
+func (a *Art) Hit(x, y int) bool {
+	if a.canvas == nil || x < 0 || x >= Width || y < 0 || y >= Height {
+		return false
+	}
+	r := a.canvas.Rect
+	return a.canvas.RGBAAt((2*x+1)*r.Dx()/(2*Width), (2*y+1)*r.Dy()/(2*Height)).A != 0
+}
+
+// Never cache a focused frame or a moving glyph. Reuse at most four
 // cropped frames, including across transitions between ambient animations.
 func (a *Art) paintLoop(src *image.RGBA, m f64.Aff3) {
 	for i := range a.loop {

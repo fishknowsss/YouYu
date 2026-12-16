@@ -1,6 +1,7 @@
 package pet
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"image/color"
@@ -63,7 +64,7 @@ func TestAtlasPlayback(t *testing.T) {
 		if a.Duration(name) <= 0 {
 			t.Fatal("missing animation", name)
 		}
-		frame, delay := a.Paint(name, 1050*time.Millisecond, 1, false)
+		frame, delay := a.Paint(name, 1050*time.Millisecond, 1, false, false)
 		if frame.Bounds() != image.Rect(0, 0, Width, Height) {
 			t.Fatal("unexpected size", name)
 		}
@@ -87,7 +88,7 @@ func TestAtlasPlayback(t *testing.T) {
 		}
 		point := image.Pt(i%6*Width, i/6*Height)
 		draw.Draw(sheet, frame.Bounds().Add(point), frame, image.Point{}, draw.Over)
-		hi, next := a.Paint(name, time.Second, 2, true)
+		hi, next := a.Paint(name, time.Second, 2, true, false)
 		if hi.Bounds().Dx() != 2*Width || next != 0 {
 			t.Fatal("reduced motion or scale", name, next)
 		}
@@ -113,14 +114,10 @@ func TestSurfaceOrderAndReuse(t *testing.T) {
 				// focus ring every other frame so a stale ring is visible.
 				clear(mac.loop[:])
 				at := time.Duration(i) * 250 * time.Millisecond
-				ref, next := mac.Paint(name, at, dpi, false)
-				winFrame, delay := win.Paint(name, at, dpi, false)
+				ref, next := mac.Paint(name, at, dpi, false, i%2 == 0)
+				winFrame, delay := win.Paint(name, at, dpi, false, i%2 == 0)
 				if next != delay || ref.Rect != winFrame.Rect {
 					t.Fatal("playback changed", name, dpi)
-				}
-				if i%2 == 0 {
-					mac.Focus(ref, HitBox(name), dpi)
-					win.Focus(winFrame, HitBox(name), dpi)
 				}
 				a, b := ref.Pix, winFrame.Pix
 				for j := 0; j < len(a); j += 4 {
@@ -128,6 +125,35 @@ func TestSurfaceOrderAndReuse(t *testing.T) {
 						t.Fatalf("color or alpha changed for %s at %v scale, frame %d pixel %d", name, dpi, i, j/4)
 					}
 				}
+			}
+		}
+	}
+}
+
+func TestFocusPreservesSprite(t *testing.T) {
+	a := testArt(t)
+	for _, dpi := range []float64{1, 1.5, 2} {
+		for _, name := range []string{"idle", "wave", "edgeRight", "topSleep", "bottomSleep"} {
+			frame, delay := a.Paint(name, time.Second, dpi, false, false)
+			plain := bytes.Clone(frame.Pix)
+			frame, _ = a.Paint(name, time.Second, dpi, false, true)
+			if a.Hit(-1, 0) || a.Hit(Width, 0) || a.Hit(0, Height) || a.Hit(12, 12) {
+				t.Fatal("transparent or out-of-bounds hit", name, dpi)
+			}
+			if name == "idle" && (!a.Hit(102, 120) || a.Hit(34, 37)) {
+				t.Fatal("incorrect visible and transparent pixels inside the old box", dpi)
+			}
+			if bytes.Equal(plain, frame.Pix) {
+				t.Fatal("missing keyboard focus", name, dpi)
+			}
+			for i := 3; i < len(plain); i += 4 {
+				if plain[i] != frame.Pix[i] {
+					t.Fatal("focus changed the sprite silhouette", name, dpi)
+				}
+			}
+			again, next := a.Paint(name, time.Second, dpi, false, false)
+			if delay != next || !bytes.Equal(plain, again.Pix) {
+				t.Fatal("focus persisted after blur", name, dpi)
 			}
 		}
 	}
@@ -141,11 +167,11 @@ func BenchmarkLayeredSprite(b *testing.B) {
 		for _, name := range []string{"idle", "bottomSleep", "edgeRightSleep"} {
 			b.Run(fmt.Sprintf("%s/%.0fx", name, dpi), func(b *testing.B) {
 				var elapsed time.Duration
-				frame, _ := a.Paint(name, 0, dpi, false)
+				frame, _ := a.Paint(name, 0, dpi, false, false)
 				dst := make([]byte, len(frame.Pix))
 				b.ReportAllocs()
 				for b.Loop() {
-					frame, delay := a.Paint(name, elapsed, dpi, false)
+					frame, delay := a.Paint(name, elapsed, dpi, false, false)
 					copy(dst, frame.Pix)
 					elapsed += delay
 				}
@@ -166,10 +192,10 @@ func BenchmarkNativeSprite(b *testing.B) {
 	for _, name := range []string{"idle", "bottomSleep", "edgeRightSleep"} {
 		b.Run(name, func(b *testing.B) {
 			var elapsed time.Duration
-			a.Paint(name, 0, 1, false)
+			a.Paint(name, 0, 1, false, false)
 			b.ReportAllocs()
 			for b.Loop() {
-				_, delay := a.Paint(name, elapsed, 1, false)
+				_, delay := a.Paint(name, elapsed, 1, false, false)
 				elapsed += delay
 			}
 		})

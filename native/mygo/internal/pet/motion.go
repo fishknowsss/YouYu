@@ -215,29 +215,42 @@ func (g *sleepGlyph) drawZ(dst *image.RGBA, x, y, size, opacity float64) {
 	draw.DrawMask(dst, r, &g.front, image.Point{}, mask, image.Point{}, draw.Over)
 }
 
-// Focus follows the rectangular keyboard target, with a contrasting inset
-// that stays visible on light or dark desktops.
-func (a *Art) Focus(dst *image.RGBA, hit image.Rectangle, dpi float64) {
-	ink := color.RGBA{98, 57, 181, 255}
+// Recolor only the opaque edge of the current pose. Keep its alpha channel
+// intact so focus can neither cover transparent space nor change hit testing.
+func (a *Art) focus(dpi float64) {
+	dst := a.canvas
+	ink := color.RGBA{84, 39, 168, 255}
 	if a.order == BGRA {
 		ink.R, ink.B = ink.B, ink.R
 	}
-	x, y := float64(hit.Min.X)*dpi, float64(hit.Min.Y)*dpi
-	w, h := float64(hit.Dx())*dpi, float64(hit.Dy())*dpi
-	radius := 18 * dpi
-	for j := int(y); j < int(y+h); j++ {
-		for i := int(x); i < int(x+w); i++ {
-			dx := math.Max(0, math.Abs(float64(i)+.5-x-w*.5)-w*.5+radius)
-			dy := math.Max(0, math.Abs(float64(j)+.5-y-h*.5)-h*.5+radius)
-			d2 := dx*dx + dy*dy
-			switch {
-			case d2 > radius*radius || d2 < 196*dpi*dpi:
+	rim, inset := int(math.Round(1.5*dpi)), int(math.Round(3.5*dpi))
+	// Sample the antialiased contour at two distances inside the sprite.
+	// The dark rim stays distinct on white, the inner accent on dark surfaces.
+	coverage := func(x, y, r, d int) uint8 {
+		return 255 - min(dst.RGBAAt(x-r, y).A, dst.RGBAAt(x+r, y).A,
+			dst.RGBAAt(x, y-r).A, dst.RGBAAt(x, y+r).A,
+			dst.RGBAAt(x-d, y-d).A, dst.RGBAAt(x+d, y+d).A,
+			dst.RGBAAt(x-d, y+d).A, dst.RGBAAt(x+d, y-d).A)
+	}
+	mix := func(v, tint, weight uint8) uint8 {
+		return uint8((uint32(v)*uint32(255-weight) + uint32(tint)*uint32(weight) + 127) / 255)
+	}
+	diagonal := func(r int) int { return int(math.Round(float64(r) / math.Sqrt2)) }
+	outerD, innerD := diagonal(rim), diagonal(inset)
+	for y := 0; y < dst.Rect.Dy(); y++ {
+		for x := 0; x < dst.Rect.Dx(); x++ {
+			i := dst.PixOffset(x, y)
+			if dst.Pix[i+3] != 255 {
 				continue
-			case d2 < 225*dpi*dpi:
-				dst.SetRGBA(i, j, color.RGBA{255, 255, 255, 255})
-			default:
-				dst.SetRGBA(i, j, ink)
 			}
+			accent := coverage(x, y, inset, innerD)
+			if accent == 0 {
+				continue
+			}
+			border := coverage(x, y, rim, outerD)
+			dst.Pix[i] = mix(mix(dst.Pix[i], 255, accent), ink.R, border)
+			dst.Pix[i+1] = mix(mix(dst.Pix[i+1], 255, accent), ink.G, border)
+			dst.Pix[i+2] = mix(mix(dst.Pix[i+2], 255, accent), ink.B, border)
 		}
 	}
 }
