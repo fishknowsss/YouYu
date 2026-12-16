@@ -154,7 +154,8 @@ try {
   await rm(join(dir, 'Tamper.app'), { recursive: true, force: true });
   execFileSync(join(bundle, 'youyu-platform'), ['verify-restore']);
   execFileSync(join(bundle, 'youyu-platform'), ['verify-preferences']);
-  execFileSync(join(bundle, 'youyu-platform'), ['verify-cross-nic']);
+  const ethernetEvents = execFileSync(join(bundle, 'youyu-platform'), ['verify-cross-nic'], { encoding: 'utf8' });
+  assert.equal(ethernetEvents, '{"services":["ethernet"],"uplink":"en9"}\n'.repeat(3));
   await mkdir(profile, { mode: 0o700 });
   const uplinkFile = join(dir, 'current-uplink');
   await writeFile(uplinkFile, 'en0\n');
@@ -188,6 +189,11 @@ case "$1" in
     if [ "$1" = rebind ]; then
       test "$(/bin/cat "$2")" = "$3"
       [ "$current" != "$(/bin/cat "$2.service")" ] || exit 0
+      if [ "$current" = en9 ] && [ ! -f "$here/interrupted" ]; then
+        : > "$here/interrupted"
+        echo '系统代理暂不可用' >&2
+        exit 1
+      fi
     fi
     /usr/bin/printf "%s" "$3" > "$2"
     echo "$current" > "$2.service"
@@ -337,8 +343,9 @@ rules:
   await call('resumeNetwork');
   assert.equal(Number(await readFile(ownershipFile, 'utf8')), proxyPort);
   await writeFile(uplinkFile, 'en9\n');
-  await networkEvents.write('{"services":["ethernet"],"uplink":"en9"}\n{"services":["ethernet"],"uplink":"en9"}\n');
+  await networkEvents.write(ethernetEvents);
   await waitForEnable(beforeSwitch);
+  assert(existsSync(join(dir, 'interrupted')), '首次接管未触发中断');
   await call('resumeNetwork');
   assert.equal(await enables(), beforeSwitch + 1);
   assert.equal(Number(await readFile(ownershipFile, 'utf8')), proxyPort);

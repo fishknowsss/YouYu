@@ -381,7 +381,6 @@ func resolvePhysicalUplink(_ store: SCDynamicStore) -> String? {
 
 // A network switch may replace IPv4 while keeping IPv6, or change the physical
 // uplink interface (e.g. Wi-Fi en0 <-> USB Ethernet en9) while utun is active.
-private var previousWatchPayload: String?
 func publishServices(_ store: SCDynamicStore) {
   let ids = Set(
     ["IPv4", "IPv6"].compactMap {
@@ -389,16 +388,16 @@ func publishServices(_ store: SCDynamicStore) {
         "PrimaryService"] as? String
     }
   ).sorted()
-  let uplink = resolvePhysicalUplink(store) ?? ""
+  writeNetworkEvent(ids, resolvePhysicalUplink(store) ?? "")
+}
+
+// Only the shared service knows if the last handoff committed. Forward each
+// OS notification so a later identical one can retry a failed handoff.
+func writeNetworkEvent(_ ids: [String], _ uplink: String) {
   let payload: [String: Any] = ["services": ids, "uplink": uplink]
-  let data =
-    (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]))
-    ?? Data("{\"services\":[],\"uplink\":\"\"}".utf8)
-  let text = String(data: data, encoding: .utf8) ?? ""
-  if text != previousWatchPayload {
-    previousWatchPayload = text
-    FileHandle.standardOutput.write(data + Data([10]))
-  }
+  guard var data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else { return }
+  data.append(10)
+  FileHandle.standardOutput.write(data)
 }
 func watchServices() throws {
   guard
@@ -466,7 +465,10 @@ do {
   case "restore" where args.count == 2:
     try changeProxy(nil, journalURL: URL(fileURLWithPath: args[1]))
   case "verify-preferences": try verifyPreferenceTransaction()
-  case "verify-cross-nic": try verifyCrossNICTransaction()
+  case "verify-cross-nic":
+    try verifyCrossNICTransaction()
+    // Failure, retry and a further notification after success in check.mjs.
+    for _ in 0..<3 { writeNetworkEvent(["ethernet"], "en9") }
   case "verify-restore":
     let applied = proxyFields(19374)
     let before: ServiceSettings = ["HTTPProxy": "original", "HTTPEnable": 0, "HTTPPort": 3128]
