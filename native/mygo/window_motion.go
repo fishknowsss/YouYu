@@ -102,7 +102,8 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 		}
 		d.mode = mode
 		width, height := d.mainModeSize(mode)
-		target := centeredFrame(current, width, height, mygo.Screen.DisplayMatching(current).WorkArea)
+		screen := chooseDisplay(mygo.Screen.Displays(), windowMonitor(w), "", current)
+		target := centeredFrame(current, width, height, screen.WorkArea)
 		setMainMinimumContentSize(d.main, min(340, target.Width), min(360, target.Height))
 		animate := animated && !expanded && target != current && w.IsVisible() && !w.IsMinimized()
 		if animate {

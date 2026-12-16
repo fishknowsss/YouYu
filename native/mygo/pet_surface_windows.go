@@ -6,6 +6,7 @@ import (
 	"math"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/egoist/mygo"
@@ -18,23 +19,24 @@ const surfaceOrder = pet.BGRA
 // A single per-pixel-alpha tool window. UpdateLayeredWindow uses
 // premultiplied BGRA. Do not mix it with SetLayeredWindowAttributes.
 var (
-	petGDI        = windows.NewLazySystemDLL("gdi32.dll")
-	petRegister   = desktopUser32.NewProc("RegisterClassExW")
-	petCreate     = desktopUser32.NewProc("CreateWindowExW")
-	petDefProc    = desktopUser32.NewProc("DefWindowProcW")
-	petUpdate     = desktopUser32.NewProc("UpdateLayeredWindow")
-	petMove       = desktopUser32.NewProc("SetWindowPos")
-	petShow       = desktopUser32.NewProc("ShowWindow")
-	petDestroy    = desktopUser32.NewProc("DestroyWindow")
-	petCapture    = desktopUser32.NewProc("SetCapture")
-	petRelease    = desktopUser32.NewProc("ReleaseCapture")
-	petPref       = desktopUser32.NewProc("SystemParametersInfoW")
-	petNewDC      = petGDI.NewProc("CreateCompatibleDC")
-	petBitmap     = petGDI.NewProc("CreateDIBSection")
-	petSelect     = petGDI.NewProc("SelectObject")
-	petFreeBitmap = petGDI.NewProc("DeleteObject")
-	petFreeDC     = petGDI.NewProc("DeleteDC")
-	petClass      = sync.OnceValues(registerPetClass)
+	petGDI         = windows.NewLazySystemDLL("gdi32.dll")
+	petRegister    = desktopUser32.NewProc("RegisterClassExW")
+	petCreate      = desktopUser32.NewProc("CreateWindowExW")
+	petDefProc     = desktopUser32.NewProc("DefWindowProcW")
+	petUpdate      = desktopUser32.NewProc("UpdateLayeredWindow")
+	petShow        = desktopUser32.NewProc("ShowWindow")
+	petDestroy     = desktopUser32.NewProc("DestroyWindow")
+	petScreenPoint = desktopUser32.NewProc("ClientToScreen")
+	petMonitor     = desktopUser32.NewProc("MonitorFromPoint")
+	petCapture     = desktopUser32.NewProc("SetCapture")
+	petRelease     = desktopUser32.NewProc("ReleaseCapture")
+	petPref        = desktopUser32.NewProc("SystemParametersInfoW")
+	petNewDC       = petGDI.NewProc("CreateCompatibleDC")
+	petBitmap      = petGDI.NewProc("CreateDIBSection")
+	petSelect      = petGDI.NewProc("SelectObject")
+	petFreeBitmap  = petGDI.NewProc("DeleteObject")
+	petFreeDC      = petGDI.NewProc("DeleteDC")
+	petClass       = sync.OnceValues(registerPetClass)
 )
 
 type petClassInfo struct {
@@ -71,6 +73,7 @@ type petSurface struct {
 	pixels       []byte
 	size         petPoint
 	pressed      bool
+	cursor       atomic.Uint64
 }
 
 func (s *petSurface) open(bounds mygo.Rectangle, dpi float64) error {
@@ -123,7 +126,7 @@ func (s *petSurface) show(visible bool) {
 	var mode uintptr
 	if visible {
 		mode = 4
-		petMove.Call(s.handle, ^uintptr(0), 0, 0, 0, 0, 0x13)
+		setWindowPos.Call(s.handle, ^uintptr(0), 0, 0, 0, 0, 0x13)
 	} // SW_SHOWNOACTIVATE
 	petShow.Call(s.handle, mode)
 }
@@ -135,7 +138,7 @@ func (s *petSurface) move(bounds mygo.Rectangle, dpi float64) {
 	x := int(math.Round(float64(bounds.X) * dpi))
 	y := int(math.Round(float64(bounds.Y) * dpi))
 	// Size comes from the bitmap, including when the monitor changes.
-	petMove.Call(s.handle, 0, uintptr(x), uintptr(y), 0, 0, 0x15)
+	setWindowPos.Call(s.handle, 0, uintptr(x), uintptr(y), 0, 0, 0x15)
 }
 
 func (s *petSurface) allocate(size petPoint) error {
@@ -174,13 +177,47 @@ func (s *petSurface) present(frame *image.RGBA) error {
 	return nil
 }
 
+// Capture carries signed client coordinates even outside the sprite.
+// Keep only the latest point. A burst of mouse input never queues frames
+// or synchronously calls the MyGo event loop from the drawing worker.
+func (s *petSurface) capturePoint(info uintptr) bool {
+	p := petPoint{int32(int16(info)), int32(int16(info >> 16))}
+	if ok, _, _ := petScreenPoint.Call(s.handle, uintptr(unsafe.Pointer(&p))); ok == 0 {
+		return false
+	}
+	s.cursor.Store(uint64(uint32(p.X)) | uint64(uint32(p.Y))<<32)
+	return true
+}
+func (s *petSurface) pointer() mygo.Point {
+	v := s.cursor.Load()
+	return mygo.Point{X: int(int32(v)), Y: int(int32(v >> 32))}
+}
+func pointerScale(display mygo.Display) float64 { return display.ScaleFactor }
+func pointerScreen(p mygo.Point, screens []mygo.Display, fallback mygo.Display) mygo.Display {
+	monitor, _, _ := petMonitor.Call(uintptr(uint32(p.X))|uintptr(uint32(p.Y))<<32, 2)
+	for _, display := range screens {
+		if display.ID == int64(monitor) {
+			return display
+		}
+	}
+	return fallback
+}
+
 func petWindowProc(hwnd uintptr, msg uint32, key, info uintptr) uintptr {
 	if w := shownPet; w != nil && w.surface.handle == hwnd {
 		s := &w.surface
 		switch msg {
 		case 0x14:
 			return 1 // WM_ERASEBKGND
+		case 0x200: // WM_MOUSEMOVE
+			if s.pressed && key&1 != 0 {
+				s.capturePoint(info)
+			}
+			return 0
 		case 0x201: // WM_LBUTTONDOWN
+			if !s.capturePoint(info) {
+				return 0
+			}
 			s.pressed = true
 			petCapture.Call(hwnd)
 			petEvent("startDrag")
@@ -188,6 +225,7 @@ func petWindowProc(hwnd uintptr, msg uint32, key, info uintptr) uintptr {
 		case 0x202:
 			if s.pressed {
 				s.pressed = false
+				s.capturePoint(info)
 				petRelease.Call()
 				petEvent("stopDrag")
 			}
@@ -215,6 +253,10 @@ func petWindowProc(hwnd uintptr, msg uint32, key, info uintptr) uintptr {
 					petEvent("focus")
 					petEvent("wave")
 				case 27:
+					if s.pressed {
+						s.pressed = false
+						petRelease.Call()
+					}
 					petEvent("cancel")
 					petEvent("blur")
 				default:

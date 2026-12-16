@@ -30,7 +30,7 @@
         "motion_check.go",
         "window_motion.go",
         "native_chrome_darwin.go",
-        "native_chrome_other.go",
+        "native_chrome_windows.go",
         "minimum_check_windows.go"
       ],
       "methods": ["getSnapshot", "onSnapshotUpdated", "onSnapshotPatch"],

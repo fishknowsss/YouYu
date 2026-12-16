@@ -110,10 +110,7 @@ func main() {
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.WhenReady(func() {
 		go func() {
-			m, err := nativeMetrics()
-			if err == nil {
-				err = initDesktop(desktop, m)
-			}
+			err := initDesktop(desktop)
 			if err == nil {
 				_, err = desktop.perform(context.Background(), func() (DesktopReply, error) { return DesktopReply{}, desktop.load() })
 			}
@@ -185,8 +182,7 @@ func calculate(d display) (metrics, error) {
 		ZoomFactor: zoomFactor,
 	}, nil
 }
-func nativeMetrics() (metrics, error) {
-	d := mygo.Screen.PrimaryDisplay()
+func nativeMetrics(d mygo.Display) (metrics, error) {
 	return calculate(display{size{d.Bounds.Width, d.Bounds.Height}, size{d.WorkArea.Width, d.WorkArea.Height}})
 }
 

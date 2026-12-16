@@ -364,3 +364,10 @@
 
 - 基于 82f2278，Windows 本地 npm run typecheck、lint、vet、validate:repo 和 npm test 通过。Vitest 默认并行 41 个文件 271 项，Go 普通和 youyucheck 两组通过。
 - 额外核对 Darwin 分支时发现 network_check.go 仍导入已不再使用的 strings，移除后两种构建的 Go 文件均通过编译。方法为 Windows 本地 go tool cgo 从 pet_surface_darwin.go 和 tunnel_darwin.go 的声明生成调用端，GOOS=darwin GOARCH=arm64 的依赖导出表及嵌入资源交给 go tool compile，含测试普通 25 个文件，youyucheck 33 个。C 类型按本机头文件生成，仅覆盖 Go 层，未编译链接 AppKit、Objective-C 或 Swift，不能替代 Mac 原生构建与实机测试。
+
+## 2026-12-16，拖动与跨屏定位
+
+- MyGo v0.6.3 的 Windows 屏幕和指针逻辑坐标按各自 DPI 换算，主屏 1 倍与右侧 2 倍屏的位置会重叠。现在按原生窗口所在显示器切换和恢复主窗，按指针所在显示器移动桌宠，通知按目标屏定位。启动共用一次屏幕列表，主窗尺寸、动效与页面不变。Windows 本机位置文件可增加显示器名，仍读取仅含坐标和隐藏状态的旧文件。Mac 坐标沿用系统点。
+- 参考 [WM_MOUSEMOVE](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-mousemove)、[ClientToScreen](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-clienttoscreen)、[MonitorFromPoint](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-monitorfrompoint) 和 [SetWindowPos](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowpos)。Windows 仅在捕获拖动时保存最新物理坐标，显示器列表在按下和屏幕变化时获取，移动帧不再跨线程反复枚举显示器。保留原按下位置并按目标屏缩放。取消拖动时还原原屏及其缩放。
+- YOUYU_VERIFY_PET_INPUT=1 的 -interaction 验收向自己的真实分层窗口发送按下、移动、释放，系统窗口坐标变化 +48、−36 像素，透明区、主体、回车和双击通过。未移动用户鼠标。本机只有一块显示器。TestPetMixedScale 覆盖重叠坐标、移除副屏、负坐标与 1、1.5、2 倍换算。混合 DPI 物理多屏仍待验。
+- npm run test:hibernate，真实专业模式重载保留 (510, 212) 及 900×600 内容，4 轮桌宠销毁重开正常，10 轮验收程序主窗重开平均 131 ms、最长 296 ms。含云同步取消、真实内核恢复。Darwin arm64 Go 层两组编译通过，原生与睡眠仍需实机。

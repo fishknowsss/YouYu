@@ -112,6 +112,28 @@ func TestDesktopHibernateConfigAndRoleConcurrency(t *testing.T) {
 	<-done
 }
 
+func TestPetMixedScale(t *testing.T) {
+	base := mygo.Rectangle{Width: 1920, Height: 1080}
+	two := mygo.Rectangle{X: 960, Width: 1280, Height: 720}
+	first := mygo.Display{ID: 1, Label: "first", Bounds: base, WorkArea: base, ScaleFactor: 1}
+	second := mygo.Display{ID: 2, Label: "second", Bounds: two, WorkArea: two, ScaleFactor: 2}
+	screens := []mygo.Display{first, second}
+	from := mygo.Rectangle{X: 1680, Y: 320, Width: 190, Height: 212}
+	// Physical x=2400 belongs to monitor 2. Its logical x=1200 is
+	// also inside monitor 1. Keep the same 90x100 grab offset.
+	to := draggedPet(from, mygo.Point{X: 1770, Y: 420}, mygo.Point{X: 2400, Y: 800}, 1, 2, two)
+	if to.X != 1110 || to.Y != 300 ||
+		chooseDisplay(screens, 2, "first", to) != second || chooseDisplay(screens, 0, "second", to) != second ||
+		chooseDisplay(screens[:1], 0, "second", to) != first {
+		t.Fatal("ambiguous monitor or drag anchor", to)
+	}
+	left := mygo.Rectangle{X: -1280, Y: -100, Width: 1280, Height: 720}
+	back := draggedPet(to, mygo.Point{X: 2400, Y: 800}, mygo.Point{X: -870, Y: 264}, 2, 1.5, left)
+	if back.X != -670 || back.Y != 76 {
+		t.Fatal("negative monitor coordinates", back)
+	}
+}
+
 func TestPetSnapAndClamp(t *testing.T) {
 	a := mygo.Rectangle{X: -1440, Y: 30, Width: 1440, Height: 870}
 	for _, tc := range []struct {

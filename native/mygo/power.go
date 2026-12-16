@@ -79,7 +79,7 @@ func (d *Desktop) setScreenLocked(locked bool) {
 		d.resetDock()
 		if w := d.pet; w != nil {
 			if len(d.steps) > 0 || d.state == "fallRecover" {
-				d.state = petHome(w.bounds)
+				d.state = petHome(w.bounds, d.petDisplay.WorkArea)
 			}
 			d.steps = nil
 			w.focus = false

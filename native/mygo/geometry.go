@@ -12,7 +12,41 @@ func clampPet(b, a mygo.Rectangle) mygo.Rectangle {
 	return b
 }
 
-// Match the Electron release's 44 DIP snap and 18 DIP dock thresholds.
+// MyGo reports each Windows monitor in that monitor's own DIP scale.
+// Two such rectangles may overlap. Prefer the live monitor ID, then the
+// saved device label. Use geometry for old preferences or a missing screen.
+func chooseDisplay(screens []mygo.Display, id int64, label string, b mygo.Rectangle) mygo.Display {
+	if id != 0 {
+		for _, s := range screens {
+			if s.ID == id {
+				return s
+			}
+		}
+	}
+	best, area := mygo.Display{}, -1
+	for _, s := range screens {
+		if label != "" && s.Label == label {
+			return s
+		}
+		r := s.Bounds
+		w := min(b.X+b.Width, r.X+r.Width) - max(b.X, r.X)
+		h := min(b.Y+b.Height, r.Y+r.Height) - max(b.Y, r.Y)
+		if n := max(w, 0) * max(h, 0); n > area {
+			best, area = s, n
+		}
+	}
+	return best
+}
+
+// Keep the point under the pointer fixed in logical units even where the
+// physical-to-logical conversion changes across a monitor boundary.
+func draggedPet(b mygo.Rectangle, start, end mygo.Point, from, to float64, work mygo.Rectangle) mygo.Rectangle {
+	b.X += int(math.Round(float64(end.X)/to)) - int(math.Round(float64(start.X)/from))
+	b.Y += int(math.Round(float64(end.Y)/to)) - int(math.Round(float64(start.Y)/from))
+	return clampPet(b, work)
+}
+
+// Match the Windows 1.x release's 44 DIP snap and 18 DIP dock thresholds.
 func settlePet(b, a mygo.Rectangle) (mygo.Rectangle, string) {
 	b = clampPet(b, a)
 	maxX, maxY := a.X+a.Width-b.Width, a.Y+a.Height-b.Height
@@ -49,8 +83,7 @@ func abs(v int) int {
 	return v
 }
 
-// Port of src/main/noticePlacement.ts. geometry_test.go compares the results
-// against the owning TypeScript implementation, including negative displays.
+// Keep the notice next to the pet inside the same work area.
 func noticeBounds(p, a mygo.Rectangle) mygo.Rectangle {
 	left, right := p.X-a.X, a.X+a.Width-p.X-p.Width
 	anchors := []string{"above", "left", "below"}

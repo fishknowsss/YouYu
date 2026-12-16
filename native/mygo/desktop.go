@@ -87,6 +87,7 @@ type Desktop struct {
 	petReady             bool
 	fullscreen           fullscreenGuard
 	petBounds            mygo.Rectangle
+	petDisplay           mygo.Display
 	petNearCursor        bool
 	noticeReady          bool
 	noticeSnapshot       NoticeSnapshot
@@ -99,6 +100,7 @@ type Desktop struct {
 	mainMetrics          metrics
 	advancedBounds       mygo.Rectangle
 	lastMainBounds       mygo.Rectangle
+	lastMonitor          int64
 	mode                 string
 	frame                *frameMotion
 	mainReady            bool
@@ -110,9 +112,10 @@ type Desktop struct {
 }
 
 type petPrefs struct {
-	X      int  `json:"X"`
-	Y      int  `json:"Y"`
-	Hidden bool `json:"Hidden,omitempty"`
+	X       int    `json:"X"`
+	Y       int    `json:"Y"`
+	Hidden  bool   `json:"Hidden,omitempty"`
+	Display string `json:"Display,omitempty"`
 }
 
 func (d *Desktop) roleOf(w *mygo.Window) string {
@@ -332,7 +335,8 @@ func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 	})
 }
 
-func (d *Desktop) createMainWindowLocked(area mygo.Rectangle) *mygo.Window {
+func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
+	area := screen.WorkArea
 	// Allocate the WebView at the intended size. The role reply tells React
 	// which layout to mount, including on reload after a mode change.
 	m := d.mainMetrics
@@ -352,6 +356,7 @@ func (d *Desktop) createMainWindowLocked(area mygo.Rectangle) *mygo.Window {
 	w := newMainWindow(m)
 	if last.Width > 0 {
 		target := centeredFrame(last, m.Width, m.Height, area)
+		positionBeforeRestore(w, screen, target)
 		if w.ContentBounds() != target {
 			w.SetContentBounds(target)
 		}
@@ -397,6 +402,7 @@ func (d *Desktop) rememberMainBounds() {
 		return
 	}
 	d.lastMainBounds = d.main.ContentBounds()
+	d.lastMonitor = windowMonitor(d.main)
 	if d.mode == "advanced" {
 		d.advancedBounds = d.lastMainBounds
 	}
@@ -444,7 +450,7 @@ func (d *Desktop) hidePetLocked(persist bool) {
 	d.resetDock()
 	if d.pet != nil {
 		d.petBounds = d.pet.Bounds()
-		d.state = petHome(d.petBounds)
+		d.state = petHome(d.petBounds, d.petDisplay.WorkArea)
 		d.closePet()
 		go debug.FreeOSMemory()
 	}
@@ -490,7 +496,22 @@ func (d *Desktop) hideNoticeLocked() {
 	d.notice.Hide()
 }
 
-func initDesktop(d *Desktop, m metrics) error {
+func initDesktop(d *Desktop) error {
+	screens := mygo.Screen.Displays()
+	if len(screens) == 0 {
+		return errors.New("当前没有可用的显示器")
+	}
+	primary := screens[0]
+	for _, s := range screens {
+		if s.Primary {
+			primary = s
+			break
+		}
+	}
+	m, err := nativeMetrics(primary)
+	if err != nil {
+		return err
+	}
 	d.requests, d.stop, d.done = make(chan desktopRequest), make(chan struct{}), make(chan struct{})
 	d.roles = make(map[*mygo.Window]string)
 	d.state, d.petVisible = "edgeRight", true
@@ -499,9 +520,10 @@ func initDesktop(d *Desktop, m metrics) error {
 	d.openedAtLogin = mygo.App.WasOpenedAtLogin() || backgroundRequest(os.Args[1:])
 	// A login item can own just the tray. Creating even a hidden primary
 	// window starts a full browser process tree.
-	a := mygo.Screen.PrimaryDisplay().WorkArea
+	d.petDisplay = primary
+	a := d.petDisplay.WorkArea
 	if verifyWindow || acceptingInstallation || !d.openedAtLogin {
-		d.createMainWindowLocked(a)
+		d.createMainWindowLocked(primary)
 	}
 	configureMacMenu()
 	b := mygo.Rectangle{X: a.X + a.Width - 190, Y: a.Y + a.Height - 212, Width: 190, Height: 212}
@@ -513,7 +535,8 @@ func initDesktop(d *Desktop, m metrics) error {
 				return fmt.Errorf("read pet position: %w", err)
 			}
 			b.X, b.Y = prefs.X, prefs.Y
-			b = clampPet(b, mygo.Screen.DisplayMatching(b).WorkArea)
+			d.petDisplay = chooseDisplay(screens, 0, prefs.Display, b)
+			b = clampPet(b, d.petDisplay.WorkArea)
 			if prefs.Hidden && d.lazyAuxiliaryAtStartup() {
 				d.petVisible = false
 			}
@@ -522,7 +545,7 @@ func initDesktop(d *Desktop, m metrics) error {
 		}
 	}
 	d.petBounds = b
-	d.state = petHome(b)
+	d.state = petHome(b, d.petDisplay.WorkArea)
 	if d.petVisible || !d.lazyAuxiliaryAtStartup() {
 		d.createPetWindowLocked()
 	}
@@ -532,7 +555,6 @@ func initDesktop(d *Desktop, m metrics) error {
 	d.trayRefresh = make(chan struct{}, 1)
 	d.renderedTray = traySnapshotView{Status: "stopped", Mode: "rule", Strategy: "auto", OpenAtLogin: mygo.App.OpenAtLogin()}
 	d.menu = mygo.NewMenu(buildProductTrayItems(d, d.renderedTray))
-	var err error
 	d.tray, err = mygo.NewTray(mygo.TrayOptions{ID: "youyu", Icon: trayIcon(), IconIsTemplate: runtime.GOOS == "darwin", ToolTip: "YouYu", Menu: d.menu})
 	if err != nil {
 		return fmt.Errorf("create tray: %w", err)
@@ -773,7 +795,7 @@ func (d *Desktop) tick(now time.Time) {
 		d.publishNotice()
 	}
 	if d.drag != nil && d.pet != nil {
-		d.movePet(now, mygo.Screen.CursorScreenPoint())
+		d.movePet(now, d.pet.surface.pointer())
 	}
 	if !d.drawPet(now) {
 		return
@@ -819,18 +841,18 @@ func (d *Desktop) presentMainLocked() {
 func (d *Desktop) showMain() {
 	d.mainHibernateAt = time.Time{}
 	if d.main == nil {
+		var screen mygo.Display
+		if d.lastMainBounds.Width > 0 {
+			screen = chooseDisplay(mygo.Screen.Displays(), d.lastMonitor, "", d.lastMainBounds)
+		} else {
+			screen = mygo.Screen.PrimaryDisplay()
+		}
 		if d.mainGen == 0 {
-			if m, err := nativeMetrics(); err == nil {
+			if m, err := nativeMetrics(screen); err == nil {
 				d.mainMetrics = m
 			}
 		}
-		var area mygo.Rectangle
-		if d.lastMainBounds.Width > 0 {
-			area = mygo.Screen.DisplayMatching(d.lastMainBounds).WorkArea
-		} else {
-			area = mygo.Screen.PrimaryDisplay().WorkArea
-		}
-		w := d.createMainWindowLocked(area)
+		w := d.createMainWindowLocked(screen)
 		d.mainShowPending = true
 		if err := w.Page().LoadURL("/?native=1"); err != nil {
 			log.Printf("重建主窗口失败: %v", err)
@@ -888,13 +910,12 @@ func (d *Desktop) layoutNotice() {
 		d.hideNoticeLocked()
 		return
 	}
-	area := mygo.Screen.PrimaryDisplay().WorkArea
-	bounds := macNoticeBounds(area)
 	if runtime.GOOS == "windows" && d.petVisible && d.pet != nil {
-		pet := d.currentPetBounds()
-		bounds = noticeBounds(pet, mygo.Screen.DisplayMatching(pet).WorkArea)
+		positionWindow(d.notice, noticeBounds(d.currentPetBounds(), d.petDisplay.WorkArea), d.petDisplay.ScaleFactor)
+	} else {
+		primary := mygo.Screen.PrimaryDisplay()
+		positionWindow(d.notice, macNoticeBounds(primary.WorkArea), primary.ScaleFactor)
 	}
-	d.notice.SetBounds(bounds)
 	raiseNoticeAbovePet(d.notice)
 	if !d.notice.IsVisible() {
 		d.notice.ShowInactive()
@@ -905,7 +926,11 @@ func (d *Desktop) savePosition() error {
 		return nil
 	}
 	b := d.currentPetBounds()
-	data, err := json.Marshal(petPrefs{X: b.X, Y: b.Y, Hidden: !d.petVisible})
+	prefs := petPrefs{X: b.X, Y: b.Y, Hidden: !d.petVisible}
+	if runtime.GOOS == "windows" {
+		prefs.Display = d.petDisplay.Label
+	}
+	data, err := json.Marshal(prefs)
 	if err != nil {
 		return err
 	}
