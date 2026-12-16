@@ -13,6 +13,8 @@ import type {
 } from '../../shared/ipc';
 
 type Reply = {
+  mode: 'advanced' | 'easy';
+  professionalScale: number;
   suppressed?: boolean;
   role: 'main' | 'pet' | 'notice';
   state: DesktopPetState;
@@ -28,7 +30,7 @@ export async function installNativeBridge(): Promise<ComponentType> {
   const native = (window as unknown as { mygo: NativeRuntime }).mygo;
   if (!native) throw new Error('无法连接本机服务');
   const invoke = (op: string, input = {}) => native.call('Desktop.Invoke', op, input);
-  const { role, state: initialState, suppressed } = await invoke('role');
+  const { role, mode, professionalScale, state: initialState, suppressed } = await invoke('role');
   document.documentElement.dataset.platform = native.platform === 'win32' ? 'windows' : native.platform;
   if (role !== 'main') {
     const name = role === 'pet' ? 'pet-window' : 'desktop-notice-window';
@@ -130,7 +132,9 @@ export async function installNativeBridge(): Promise<ComponentType> {
   } else {
     const { App, installDesktopShell, liveBusiness } = await import('./mainWindow');
     Window = App;
-    await installDesktopShell((mode, animated) => native.call<boolean>('Desktop.ResizeMain', mode, animated));
+    installDesktopShell(mode, professionalScale, (next, animated) =>
+      native.call<boolean>('Desktop.ResizeMain', next, animated)
+    );
     const observer = new MutationObserver(() => {
       const mounted = !!document.querySelector('.app-shell');
       if (mounted) observer.disconnect();

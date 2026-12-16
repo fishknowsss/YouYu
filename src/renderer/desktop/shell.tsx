@@ -56,15 +56,12 @@ const fitProfessionalLayout = (scale: number) => {
   document.documentElement.style.setProperty('--mac-professional-scale', String(fitted));
 };
 
-export async function installDesktopShell(resize: DesktopHost['resize']) {
-  const scale = (window as Window & { __youyuProfessionalScale?: number }).__youyuProfessionalScale ?? 1;
+export function installDesktopShell(mode: UsageMode, scale: number, resize: DesktopHost['resize']) {
   desktop = { resize, professionalScale: scale };
   const root = document.documentElement;
   root.classList.add('youyu-desktop');
   root.style.setProperty('--mac-professional-scale', String(scale));
-  const mode = new URLSearchParams(location.search).get('mode') === 'advanced' ? 'advanced' : 'easy';
   root.dataset.youyuMode = mode;
-  await resize(mode, false);
   if (mode === 'advanced') fitProfessionalLayout(scale);
   window.addEventListener('resize', () => {
     if (root.dataset.youyuMode === 'advanced' && !('youyuResizing' in root.dataset)) {

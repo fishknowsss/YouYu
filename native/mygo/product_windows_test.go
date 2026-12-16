@@ -213,6 +213,18 @@ func testWindowsProductProcess(t *testing.T, login bool) {
 	spawnDelay := time.Since(started)
 	pid := uint32(app.Process.Pid)
 	defer func() { _ = app.Process.Kill(); _ = app.Wait() }()
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var creation, exitTime, kernel, user windows.Filetime
+	err = windows.GetProcessTimes(h, &creation, &exitTime, &kernel, &user)
+	windows.CloseHandle(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := time.Unix(0, creation.Nanoseconds()).Sub(started)
+	t.Logf("OS creation stamp at %dms, Start returned after another %dms", created.Milliseconds(), (spawnDelay - created).Milliseconds())
 	defer func() {
 		if t.Failed() {
 			stats := measureTree(t, pid)
