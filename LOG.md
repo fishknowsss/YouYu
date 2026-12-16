@@ -734,3 +734,14 @@ YOUYU_USE_BUILT=1 npm run test:mac:suite
 
 - 旧实现按相同 3 秒观察期仍停在 885×590。现在只在扩展窗口内记录首次切换前的模式，待系统还原普通窗口后用共享布局逻辑应用最后的选择。回到原模式不改变用户尺寸。Mac 窗口菜单接入 MyGo 原生全屏命令。
 - 在两端 Validate 的 test:window 增加 YOUYU_VERIFY_EXPANDED=1。全屏切小白再退出，最大化切专业再还原，均需收到原生事件并核对内容、最小尺寸和原始位置。M5 Pro 与 YOUYU_VERIFY_DELIVERY=1、YOUYU_VERIFY_HIBERNATE=1 组合通过。主窗 10 次重开平均 100 ms，最慢 105 ms。定向竞态、Windows amd64 youyucheck 交叉构建及 vet、工作流测试和格式检查通过。Windows 事件与恢复待本次远端验证。
+
+## 2026-12-17，Mac 桌宠独立运行基线
+
+- 0ea2b22 普通程序。Cmd+, 从桌宠打开设置，Ctrl+Cmd+F 两轮进出全屏，Retina 截图实际 1770×1180 → 3776×2124 → 1770×1180。Cmd+Q 退出码 0。
+- 仅启动底栏睡眠桌宠，空临时档案放置旧版可见位置 (1612,767)，通过登录标记避免创建 WebKit，实际仅 190×212 透明面板。15 秒 CPU 占单核 5.344%，物理占用 136.66 MiB。2× 同姿态播放器基准约 306 微秒一帧。只对照一次 AppKit 图像显示路径。用同一姿态、帧率、输入和时长，若宿主 CPU 不能明显下降，或画面、交互和释放有回退，保留原实现并结束这项优化。
+- 同机同版本改用 CALayer 直接显示每帧 CGImage，保留动画节奏和角色。15 秒宿主 CPU 5.884%，RSS 131.16 MiB，物理占用 57.95 MiB。普通与聚焦画面正常。物理占用下降，宿主 CPU 未改善，无法推断整个系统的显存或功耗。保留原 NSImage 路径，不追加优化。
+
+## 2026-12-17，工具链审查与本机复验
+
+- 0ea2b22。npm audit 在本分支的开发依赖中列出 5 项。对照 [minimatch](https://github.com/advisories/GHSA-3924-r96c-gp9w)、[semver](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) 和 [ws](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) 公告，仅更新 minimatch 到 11.0.13、Miniflare 引用的 ws 到 8.23.3，锁文件保留 semver 两个主版本并分别补到 6.3.2 / 7.8.6。未升级 Wrangler，未动 Worker 源码或部署配置。npm ci 后 npm audit 为 0，锁文件无生产 npm 依赖。
+- M5 Pro。npm run test:race、vet、test:payload、YOUYU_USE_BUILT=1 npm run test:mac:suite 通过，含真实内核与 TestMacInstallLifecycle。未分发的应用归档 19,146,291 B。npm run lint、typecheck、test:worker（98 项）、typecheck:worker、build:worker（仅 dry-run）、YOUYU_TEST_COVERAGE=1 npm test 通过，前端 41 文件 276 项，关键行 92.4%，Go 业务语句 78.9%，普通与 youyucheck 均通过。临时源码快照加本次依赖清单运行原 format:check、site:build、site:check，README 与 docs 逐文件无差异。工作区 validate:repo、git diff --check 通过。
