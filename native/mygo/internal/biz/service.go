@@ -406,6 +406,13 @@ func (s *Service) startLocked(ctx context.Context) error {
 }
 
 func (s *Service) startFromLocked(ctx context.Context, source subscriptionSource) error {
+	return s.startCandidateLocked(ctx, source, nil)
+}
+
+// Easy start proposes a URL, mode and strategy together. Keep that draft out
+// of both the settings cache and the profile until the listener, tunnel and
+// system proxy have all accepted it.
+func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionSource, draft *AppSettings) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -461,9 +468,15 @@ func (s *Service) startFromLocked(ctx context.Context, source subscriptionSource
 	// Only an actual start invalidates the desktop. A node switch on an
 	// already running core returns its own updated snapshot.
 	defer s.notifyDesktop()
-	settings, err := s.settings.Read()
-	if err != nil {
-		return err
+	var settings AppSettings
+	if draft != nil {
+		settings = *draft
+	} else {
+		current, err := s.settings.Read()
+		if err != nil {
+			return err
+		}
+		settings = current
 	}
 	settings = withCloudConfig(settings, remoteSnap)
 	ports, err := s.mihomo.start(ctx, settings, remoteSnap.Config, source)
@@ -483,6 +496,9 @@ func (s *Service) startFromLocked(ctx context.Context, source subscriptionSource
 	}
 	if err = s.platform.EnableSystemProxy(ctx, s.proxyRec, ports.MixedPort); err == nil {
 		err = ctx.Err()
+	}
+	if err == nil && draft != nil {
+		err = s.settings.save(*draft)
 	}
 	if err != nil {
 		return errors.Join(err, s.stopLocked(context.Background()))
@@ -1608,11 +1624,11 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 				err = errors.Join(err, s.mihomo.applySelection(rollback, prev, nil))
 			}
 		}
+	case intent == "easy-start":
+		err = s.startCandidateLocked(ctx, startupSubscription, &next)
 	default:
-		// Retain a locally typed URL even if the initial connection is offline.
-		if err = commit(); err == nil && intent == "easy-start" {
-			err = s.startLocked(ctx)
-		}
+		// An explicit save must also work offline.
+		err = commit()
 	}
 	if err != nil {
 		return AppSnapshot{}, err

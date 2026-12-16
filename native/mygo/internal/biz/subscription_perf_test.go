@@ -132,6 +132,7 @@ func TestLiveEasyStart(t *testing.T) {
 	s, _ := realCore(t, sub.URL)
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile, st.SubscriptionRefreshIntervalHours = sub.URL+"/sub", "subscription", 0
+	st.Mode, st.Strategy, st.SelectedNode = "global", "manual", "local"
 	if err := s.settings.save(st); err != nil {
 		t.Fatal(err)
 	}
@@ -145,8 +146,16 @@ func TestLiveEasyStart(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || s.isRunning() || s.mihomo.IsRunning() || !platform.restored {
 		t.Fatal("cancellation during proxy acquisition left a live service", err)
 	}
+	stored, readErr := NewSettingsStore(s.opts.DataDir).Read()
+	if readErr != nil || stored.Mode != "global" || stored.Strategy != "manual" || stored.SelectedNode != "local" {
+		t.Fatal("canceled start persisted automatic selection", readErr)
+	}
 	s.platform = original
 	snap := callSnapshot(t, s, "saveSettings", args)
+	stored, readErr = NewSettingsStore(s.opts.DataDir).Read()
+	if readErr != nil || stored.Mode != "rule" || stored.Strategy != "auto" || stored.SelectedNode != "" {
+		t.Fatal("successful start did not commit settings", readErr)
+	}
 	if snap.Status != "running" || snap.CurrentNode != "local" || snap.Features.SubscriptionRefreshIntervalHours != 0 || gets.Load() != 1 {
 		t.Fatal("easy start did not supply final state", snap.Status, snap.CurrentNode, gets.Load())
 	}
