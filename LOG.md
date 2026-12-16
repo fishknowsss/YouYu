@@ -1,8 +1,19 @@
 # YouYu 2.0 开发与交接
 
-## 当前阶段，Windows 可交付性（2026-12-16）
+## Windows 阶段收尾，Mac 经 GitHub 接手（2026-12-16）
 
-以本地 codex/youyu-2-mygo 的 2f35e5e 为本阶段基线。保留既有成果和回退点。先处理下列四项与指定回归，再完成 Windows 验收和 Mac 交接。本轮性能工作仅限自动切换恢复耗时，按自然等待实测决定是否修改，不追加微优化。以下状态优先于后文历史记录。
+接续 [fishknowsss/YouYu 的 codex/youyu-2-mygo 分支](https://github.com/fishknowsss/YouYu/tree/codex/youyu-2-mygo)。Windows 已完成本轮隔离验收，停止新增开发和性能优化，等待 Mac 反馈。2.0 尚未通过双端正式交付验收。下方历史记录中的本地分支、未推送和离线包说明仅反映当时状态。
+
+| 交接对象 | 本轮状态 |
+| --- | --- |
+| Windows 收尾 | 两端共用 MyGo、Go 业务和 React 界面。Windows 原生实现、迁移、回退、四项修复和两项指定回归已在下述范围内验证。Windows 负责后续 Windows 实机验收和共享问题修复 |
+| Mac 接手 | 在同一分支完成 Apple Silicon 原生构建与适配，对照稳定版核对视觉和交互，优先复跑下表场景。实机结果、偏差和需要 Windows 协作的事项写回本文件 |
+| 接续提交 | 交接前的验收记录为 `f1c69044f0a70a17d752e1dc48fe592df76ad63c`。紧随其后的本次交接提交仅修改 AGENTS.md 与 LOG.md。以交接消息中核实的 40 位提交号核对 GitHub 分支，勿退回前一提交 |
+| 保留基线 | `main` 与 `origin/main` 均为 `f29a91dd33e6651bbf4159dc906b887b2d5aaf9b`。原标签 `v1.8.7` 指向 `feabb25a1bed8a4bb1d4bf23eb60b2d8697b8bdb`，`mac-v1.8.21` 指向 `2318556d326b0c1e575cba4b1c5c3bb50f80bf97`。保留原安装包及旧用户档案 |
+
+### Windows 已完成的修复和回归
+
+故障复现基线为 `2f35e5e`。以下均使用隔离档案和回环服务，涉及转发的路径使用真实 Mihomo。自动切换计时从同组第三次最终 TCP 失败到新 HTTP 请求读完正确响应，不含故障累积时间及公网延迟。
 
 | 验收项 | 状态 | 通过条件 |
 | --- | --- | --- |
@@ -13,9 +24,9 @@
 | 指定回归 | 两项真实内核和窗口均通过 | 运行中订阅失败回滚、同内容更换地址，使用隔离数据、回环服务、真实内核和 Windows 窗口 |
 | 自动切换恢复耗时 | 通过，9.710 秒降至 12 / 11 / 35 毫秒，达到 3 秒目标，已停止优化 | 从满足故障条件到新请求成功，真实内核和回环目标，不主动 Flush 或刷新。存在明显等待才改并对比，保留防误切、手选优先、健康长连接及低空闲开销 |
 | Windows 端到端 | 隔离验收通过，实体环境与正式签名部分待验 | 按 AGENTS.md 核对启动、窗口、连接恢复、数据、安装更新与回退、资源和长稳，区分真实系统与隔离适配 |
-| Mac 交接 | 已整理，Go 交叉编译通过，实机阻塞 | 共享改动、基线、命令、原生适配与视觉、权限和升级回退逐项列明，交叉编译不得算实机通过 |
+| Mac 实机 | 待 Mac 接手 | Windows 仅完成 Darwin arm64 内核和 Go 层交叉构建检查。Swift、Objective-C、原生链接、实际界面与权限待实机验证 |
 
-本阶段仅操作隔离夹具，不改真实数据、系统代理、路由、登录项或生产环境，不提权、不推送、不发版。未合入 main。关联检查以验证具体行为为限。
+本次授权仅允许将上述开发分支推送至 GitHub。保持 main、标签、稳定版下载和生产环境不变，不合并、不发布、不部署。未授权接管真实系统网络、操作用户档案、提权或签发正式版本。
 
 ### Windows 验收与剩余风险
 
@@ -31,27 +42,46 @@
 | 物理场景 | 待验 | 多屏混合 DPI、全屏切换与屏幕移除、整机睡眠唤醒、真实切网、断电与持续长时负载需专用设备或窗口。模拟事件和交叉编译不算通过 |
 | 受限操作 | 阻塞 | 需获准使用隔离 Windows 测试机才能接管真实 WinINET、登录项、UAC、TUN 和驱动，覆盖用户拒绝、断电恢复及与旧稳定版来回切换。签名、生产更新与远端工作流须另获授权 |
 
-### Mac 接续清单
+### Mac 从 GitHub 接续
 
-1. 本机 main 与本次只读 fetch 的 origin/main 均为 f29a91dd33e6651bbf4159dc906b887b2d5aaf9b。Windows v1.8.7 指向 feabb25，Mac mac-v1.8.21 指向 2318556。保留这些基线、旧用户档案及原安装包。当前开发分支没有推送。Mac 先确认本地状态，保护本机改动，核对同一基线后离线导入下方 Git bundle。已有同名分支时先取到 FETCH_HEAD，比对分叉，只在确定可快进时合并。不要重置工作区。
-2. Apple Silicon、macOS 14 或以上，Xcode 命令行工具、Node 24、Go 1.27.5。先核对安装依赖及精简内核来源，执行下方命令。开发程序会读取实际资料，请使用验收入口。在真实 Mac 核对 Swift、Objective-C、AppKit、WKWebView 和原生 helper。与 Windows 共享同一份 Go 业务、React 组件及测试，禁止复制一套平台前端。
-3. 对照 2318556 的小白和专业模式，逐页核对尺寸、布局、玻璃材质、明暗、缩放、动画及减少动态效果。验证版本号 7 次是唯一入口、外部没有同步、云订阅失败时不误报、本机连接必须明确停用。确认通知、菜单栏、快捷键、全屏和 Spaces、桌宠跨屏与关闭释放。
-4. 使用隔离档案复跑本阶段四项、两项订阅回归和自动切换自然计时。检查旧 Mac 订阅和钥匙串身份、待报批次以及本地增量在迁移、回退、重入后不丢不重。确认未授权时不创建真实凭据，不访问云端，保留更新能力。
-5. 仅在获准的专用环境核验登录项、系统代理多网络服务、真实权限拒绝与允许、TUN / XPC、切网、睡眠唤醒及异常恢复。测试临时签名的更新、拒绝和回退后，再独立验收 Developer ID、公证、Gatekeeper、安装与签名包升级。记录包体、启动、主窗及后台进程树、桌宠开关、CPU 和长稳。
-6. 同一份 LOG.md 续写提交、设备和系统、通过项、阻塞与复现。双端验证完成并获准后才合入唯一 main、安全清理临时分支。不要发布、更新线上链接或自行改生产配置。
-
-Windows 端离线包在本机 .cache/handoff/<提交缩写>/，仅含相对 f29a91d 的开发分支增量，附 .bundle.sha256 文件，未上传。在含上述基线的 Mac 仓库内运行。将 BUNDLE 设为收到的 .bundle 文件绝对路径，先核对 SHA256 和列出的提交，避免误导入其他分支。
+先在 Mac 的 YouYu 仓库确认 origin 指向 `fishknowsss/YouYu`，保护本机改动、未跟踪文件及私有资料。只取开发分支，不依赖 Windows 本机的 .cache、离线包或私有订阅。检查远端提交和最后一笔文档变更。
 
 ```sh
 git status --short --branch
-shasum -a 256 "$BUNDLE"
-git bundle verify "$BUNDLE"
-git bundle list-heads "$BUNDLE"
-git fetch --no-tags "$BUNDLE" refs/heads/codex/youyu-2-mygo
-git log --oneline --left-right HEAD...FETCH_HEAD
-# 工作区干净且无同名分支时
-git switch -c codex/youyu-2-mygo FETCH_HEAD
+branch=codex/youyu-2-mygo
+git fetch --no-tags --no-prune --no-recurse-submodules origin "refs/heads/$branch:refs/remotes/origin/$branch"
+git ls-remote --exit-code origin "refs/heads/$branch"
+git rev-parse "refs/remotes/origin/$branch"
+git show -1 --format='%H %P' --name-only "origin/$branch"
+git branch -vv --list "$branch"
+```
+
+确认输出的提交与交接消息一致，父提交为 `f1c6904`，工作区干净后继续。若远端已前进，先核对新增提交和最新交接记录。仅当本机没有同名分支时执行下列命令。
+
+```sh
+git switch --no-overwrite-ignore --track -c "$branch" "origin/$branch"
+git rev-parse HEAD
+git status --short --branch
+```
+
+已有同名分支时，先用 `git rev-list --left-right --count "$branch...origin/$branch"` 比较本地独有和远端独有提交。两数均为零可直接切到该分支。仅落后时只快进该开发分支。本地有独有提交或文件冲突时先保留差异并协调，不重置、不覆盖、不动 main。切换后再次核对 HEAD。
+
+### Mac 实机验收清单
+
+1. 使用 Apple Silicon、macOS 14 或以上、Xcode 命令行工具、Node 24 和 Go 1.27.5。核对依赖及精简内核来源，执行下方命令。`npm run dev` 会读取实际资料，请使用验收入口。在实机核对 Swift、Objective-C、AppKit、WKWebView 和原生辅助进程。与 Windows 共享同一份 Go 业务、React 组件及测试。
+2. 对照 `mac-v1.8.21` 的小白和专业模式，逐页核对尺寸、布局、玻璃材质、明暗、缩放、动画及减少动态效果。验证专业模式左下角连点版本号 7 次是唯一管理入口，外部没有同步按钮，云订阅失败时不误报，托管配置不可用时须明确停用云服务才转本机连接。确认通知、菜单栏、快捷键、全屏和 Spaces、桌宠跨屏与关闭释放。
+3. 使用隔离档案复跑本阶段四项修复、两项订阅回归和自动切换自然计时。检查旧 Mac 订阅和钥匙串身份、待报批次以及本地增量在迁移、回退、重入后不丢不重。确认未授权时不创建真实凭据，不访问云端，保留更新能力。
+4. 仅在获准的专用环境核验登录项、系统代理多网络服务、真实权限拒绝与允许、TUN / XPC、切网、睡眠唤醒及异常恢复。测试临时签名的更新、拒绝和回退后，再独立验收 Developer ID、公证、Gatekeeper、安装与签名包升级。记录包体、启动、主窗及后台进程树、桌宠开关、CPU 和长稳。
+5. 在本文件顶部更新当前状态，末尾记录提交、机型、系统版本、命令、实测结果、阻塞和复现步骤。共享问题附脱敏证据和影响范围，先与 Windows 确认分工。本次授权不延伸到后续推送、合并或线上操作。
+
+### Mac 隔离验收命令
+
+按顺序执行。首次构建精简内核会自行预检网络。竞态测试生成普通应用，真实窗口测试生成验收应用，最后的 Mac 套件复用两者。
+
+```sh
 npm ci
+go -C native/mygo mod download
+go -C native/mygo mod verify
 npm run build:core
 npm run validate:mihomo
 npm run test:race
@@ -622,4 +652,10 @@ YOUYU_USE_BUILT=1 npm run test:mac:suite
 
 - 北京时间 17:04 至 20:04，Windows x64，当前验收程序和内核 e36dae5a。使用 -soak=3h，在隔离档案的真实窗口启动本机代理，关闭云服务，隐藏并释放全部窗口。每 15 秒只向回环目标转发 8192 B，每 20 次换连接。721 / 721 次状态和长度正确，监听不变。停止时读取本机计量下载 6,005,209 B、上传 69,216 B，与早期同负载结果一致。主程序和内核均已退出，测试退出码 0。
 - 每 5 分钟记录主程序及其内核，共 36 次，首末跨度 10,505.03 秒。PID 和进程数稳定，WebView2 子进程始终为零。两进程工作集合计首末 62.39 / 66.88 MiB，均值 65.95 MiB，逐小时均值为 64.87、66.30、66.67 MiB。私有提交均值 114.34 MiB。累计 0.765625 秒 CPU，相当于单逻辑核约 0.00729%。主程序句柄固定 401，goroutine 在 15 至 18 之间。内核句柄从 188 分段升至 189、191 和 199，最后 6 次为 199。保留为后续长时观测项。上述仅覆盖这一负载，无法据此断言永不增长或公网、整机睡眠恢复正常。本机证据 .cache/delivery-3h-d5ce166/{out.log,stats.csv}。
-- 结束后再次只读同步，origin/main 保持 f29a91d。本轮四项、两项订阅回归和自然切换已收尾。c3d3c88 与本次交接的产品和测试代码相同。离线 Git 包以最后一次日志提交为准，在已具备基线的仓库用上方命令接续。未合并、推送、打包发布或更改生产环境。
+- 当时只读同步后 origin/main 保持 f29a91d。四项修复、两项订阅回归和自然切换已收尾。c3d3c88 与 f1c6904 的产品和测试代码相同。原离线 Git 包留在 Windows 本机备查。
+
+## 2026-12-16，Windows 阶段转交 GitHub 开发分支
+
+- 交接前工作区干净，origin 拉取和推送均指向 fishknowsss/YouYu。远端仅有 main，尚无同名开发分支。f1c6904 相对 origin/main 领先 89 个提交、落后 0 个，无合并提交。两个稳定版标签的对象和目标提交与 GitHub 一致。
+- git fsck、git diff --check、npm run validate:repo 通过。核对上述提交的 373 个新增或修改路径和 1,244 个新增文件版本，未发现新增真实凭据、私有订阅、用户档案、签名密钥、安装包或验收缓存。命中的示例来自测试及演示。报告只保留脱敏结果，原始日志在本机。
+- 本次仅调整 AGENTS.md 和 LOG.md。接续以文首 GitHub 分支为准，交接消息给出推送后核实的完整提交号。现有 Validate 仅由 main 推送、拉取请求或手动触发，开发分支推送不代表远端验收已通过。未安排合并、标签、发布或部署。Windows 至此停止开发和调优，等待 Mac 实机反馈。
