@@ -238,7 +238,8 @@ type desktopCatalog struct {
 }
 
 func (m *MihomoProcess) buildCatalog(live desktopCatalog, generation uint64) *nodeCatalog {
-	selector, sel, _ := findSelector(live.Groups)
+	members := groupMembers{groups: live.Groups}
+	selector, sel, _ := members.selector()
 	root := selector
 	if root != SelectorName {
 		for _, name := range effectiveCurrentGroups {
@@ -263,7 +264,7 @@ func (m *MihomoProcess) buildCatalog(live desktopCatalog, generation uint64) *no
 	for _, provider := range live.Providers {
 		others = append(others, provider.Nodes)
 	}
-	names := collectSelectableNodes(live.Groups, sel.All, others...)
+	names := members.collect(sel.All, others...)
 	catalog := &nodeCatalog{selector: selector, root: root, names: names, measured: time.Now(), delays: live.Delays}
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
