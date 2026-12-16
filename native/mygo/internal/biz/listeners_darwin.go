@@ -1,0 +1,61 @@
+//go:build darwin && cgo
+
+package biz
+
+/*
+#include <arpa/inet.h>
+#include <libproc.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+
+// Query only the child we launched, once at admission. Never inspect another
+// process's arguments or parse localized output from a system utility.
+static int yyOwnsRuntimePorts(int pid, int controller, int mixed, int dns) {
+    int size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
+    if (size <= 0 || size > 1024 * 1024) return 0;
+    size += 16 * sizeof(struct proc_fdinfo);
+    struct proc_fdinfo *fds = malloc(size);
+    if (!fds) return 0;
+    int n = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds, size);
+    int mask = 0;
+    for (int i = 0; i < n / (int)sizeof(*fds) && mask != 15; ++i) {
+        if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET) continue;
+        struct socket_fdinfo info;
+        if (proc_pidfdinfo(pid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &info, sizeof(info)) != sizeof(info)) continue;
+        struct socket_info *s = &info.psi;
+        if (s->soi_family != AF_INET) continue;
+        const struct in_sockinfo *in;
+        if (s->soi_kind == SOCKINFO_TCP && s->soi_proto.pri_tcp.tcpsi_state == TSI_S_LISTEN) {
+            in = &s->soi_proto.pri_tcp.tcpsi_ini;
+        } else if (s->soi_kind == SOCKINFO_IN && s->soi_protocol == IPPROTO_UDP) {
+            in = &s->soi_proto.pri_in;
+        } else {
+            continue;
+        }
+        if (ntohl(in->insi_laddr.ina_46.i46a_addr4.s_addr) != INADDR_LOOPBACK) continue;
+        int port = ntohs((uint16_t)in->insi_lport);
+        if (s->soi_kind == SOCKINFO_TCP) {
+            if (port == controller) mask |= 1;
+            if (port == mixed) mask |= 2;
+        } else {
+            if (port == mixed) mask |= 4;
+            if (port == dns) mask |= 8;
+        }
+    }
+    free(fds);
+    return mask == 15;
+}
+*/
+import "C"
+
+func ownsRuntimePorts(pid uint32, p RuntimePorts) bool {
+	if pid == 0 || pid > 1<<31-1 || p.ControllerPort == p.MixedPort || p.MixedPort == p.DNSPort || p.ControllerPort == p.DNSPort {
+		return false
+	}
+	for _, port := range [...]int{p.ControllerPort, p.MixedPort, p.DNSPort} {
+		if port < 1024 || port > 65535 {
+			return false
+		}
+	}
+	return C.yyOwnsRuntimePorts(C.int(pid), C.int(p.ControllerPort), C.int(p.MixedPort), C.int(p.DNSPort)) != 0
+}

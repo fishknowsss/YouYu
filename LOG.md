@@ -687,3 +687,10 @@ YOUYU_USE_BUILT=1 npm run test:mac:suite
 
 - [70d2ae4 的 Validate](https://github.com/fishknowsss/YouYu/actions/runs/49839138335) 与本机均通过 Mac 业务套件，随后在 bundle.Pack 拒绝 Go 测试二进制。go version -m 确认 go test 的模块名多了 .test。保持包体校验不变，只有旧版测试驱动扮演更新发起者和回退程序，新版用 go build 构建实际 GUI，使用独立标识、HOME、CFFIXED_USER_HOME 和临时签名。只按临时应用的标识及准确可执行路径退出。
 - M5 Pro 的 TestMacInstallLifecycle 6.02 秒通过，含错误签名拒绝、坏数据目录触发自动还原、原件不变、主窗就绪才提交、备份清理与 codesign 深度检查。与正式 Developer ID、公证或线上旧版升级分开。Windows 子进程创建失败，受限句柄没有继承用于启动自身子进程的 TOKEN_ASSIGN_PRIMARY。CI 启动器补齐该句柄访问权，仍断言已降权，未改变用户账户、UAC 或正式应用。交叉构建、vet 通过。
+
+## 2026-12-17，Mac 监听归属与进程回收基线
+
+- [d608b20 的 Validate](https://github.com/fishknowsss/YouYu/actions/runs/49841744580) Mac 全部通过。Windows 前两组 Go 通过，youyucheck 的 TestLiveRefreshLeavesControlsAvailable 更换地址超过原 1 秒，模式切换 285 ms，业务包 47.48 秒。此前同用例和这轮普通组均通过，尚不能归因为锁或 I/O，不改用例时限。Windows 安装和实窗仍须复验。
+- Mac 主程序原来没有实现可选的监听归属接口，隔离适配器也会丢失此检查。M5 Pro 真实内核 TestLiveMacPortCollision，把本机临时 HTTP 服务放到候选控制端口，原逻辑一秒内收到 9 次请求。改为每个平台在启动准入直接核对，Mac 仅查询本次子进程的 IPv4 回环 TCP 控制和混合监听、UDP 混合和 DNS 绑定。无原生能力时拒绝准入。没有周期性全机扫描。
+- 同用例修复后零请求，取消不留子进程、未发布端口，重连转发成功。另用 go test -overlay 去掉夹具提前取消，按产品原 15 秒时限实测 15.219 秒报冲突，仍零请求。Mac test:race、双标记 vet、validate:repo、真实窗口 256 节点及 10 次重开通过。Windows amd64 业务测试交叉构建与 vet 通过。TestLiveRouteRecovery -count=3 从第三次最终 TCP 失败到新请求读完为 23.703 / 33.106 / 22.316 ms。各 2 次健康请求，原流可读完。
+- 另用隔离的 -soak=1m，在释放所有窗口后确认唯一子进程的路径和父子关系，终止本次验收宿主。4 秒后内核仍在，已核验并结束该测试子进程。接下来须在无轮询、无新增常驻进程的前提下解决该残留，仍保留正常停止先恢复代理的顺序。

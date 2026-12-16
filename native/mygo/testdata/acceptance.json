@@ -107,6 +107,8 @@
       "title": "Mihomo 进程与运行时端口",
       "sources": [
         "internal/biz/mihomo_runtime.go",
+        "internal/biz/listeners_darwin.go",
+        "internal/biz/listeners_other.go",
         "internal/biz/listeners_windows.go",
         "cmd/mihomosource/main.go",
         "internal/biz/files_other.go"
