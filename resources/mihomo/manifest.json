@@ -18,6 +18,8 @@
     "sourceNoticeFile": "SOURCE.md"
   },
   "controllerSources": [
+    "config/youyu_policy.go",
+    "config/youyu_policy_test.go",
     "tunnel/youyu_health.go",
     "hub/route/youyu_connections.go",
     "hub/route/youyu_catalog.go",
