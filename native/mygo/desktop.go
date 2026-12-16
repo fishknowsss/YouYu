@@ -565,6 +565,16 @@ func initDesktop(d *Desktop) error {
 	return nil
 }
 
+// A fully hidden WKWebView suspends animation frames. Let it paint at
+// zero opacity without activation, then reveal the completed first frame.
+func (d *Desktop) loadMain() error {
+	if runtime.GOOS == "darwin" && d.mainShowPending {
+		d.main.SetOpacity(0)
+		d.main.ShowInactive()
+	}
+	return d.main.Page().LoadURL("/?native=1")
+}
+
 func (d *Desktop) load() error {
 	service.mu.Lock()
 	engine := service.engine
@@ -575,9 +585,8 @@ func (d *Desktop) load() error {
 	if d.main == nil && !verifyWindow {
 		startUpdateScheduler()
 	}
-	mainURL := "/?native=1"
 	if d.main != nil {
-		if err := d.main.Page().LoadURL(mainURL); err != nil {
+		if err := d.loadMain(); err != nil {
 			return err
 		}
 		if !verifyWindow {
@@ -778,9 +787,9 @@ func (d *Desktop) showMain() {
 				d.mainMetrics = m
 			}
 		}
-		w := d.createMainWindowLocked(screen)
+		d.createMainWindowLocked(screen)
 		d.mainShowPending = true
-		if err := w.Page().LoadURL("/?native=1"); err != nil {
+		if err := d.loadMain(); err != nil {
 			d.retireMain()
 			log.Print("重建主窗口失败")
 			return

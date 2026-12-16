@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -55,6 +56,9 @@ func (d *Desktop) rendererReady(mounted bool) {
 	d.cancelProbe()
 	if !d.mainReady {
 		d.mainReady = true
+		if runtime.GOOS == "darwin" {
+			d.main.SetOpacity(1)
+		}
 		if d.mainShowPending {
 			d.mainShowPending = false
 			if d.mainPassive {

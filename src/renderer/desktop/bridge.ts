@@ -68,7 +68,14 @@ export async function installNativeBridge(): Promise<ComponentType> {
       )
         return;
       failureReported = !mounted;
-      void invoke('mainReady', { value: mounted });
+      const present = () => void invoke('mainReady', { value: mounted });
+      if (!mounted || native.platform !== 'darwin') return present();
+      // DOM insertion precedes image decoding and WebKit compositing. Leave
+      // a paint between callbacks before revealing the transparent window.
+      const mark = document.querySelector<HTMLImageElement>('.app-shell .brand-mark');
+      const paint = () => requestAnimationFrame(() => requestAnimationFrame(present));
+      if (mark) void mark.decode().then(paint, paint);
+      else paint();
     });
     observer.observe(document.getElementById('root')!, { childList: true, subtree: true });
     disposers.push(() => observer.disconnect());

@@ -335,10 +335,10 @@ func verifyHibernateCycles() error {
 		}
 		if err := nativeUntil(func() bool {
 			w := desktop.mainWindow()
-			if w == nil || !w.IsVisible() {
+			if w == nil || !w.IsVisible() || w.Opacity() != 1 {
 				return false
 			}
-			v, evalErr := nativeEval(w, `return !!document.querySelector('.advanced-shell, .easy-power-button') && window.__youyuSmokeErrors.length===0;`)
+			v, evalErr := nativeEval(w, `return !!document.querySelector('.advanced-shell, .easy-power-button') && !document.querySelector('.mac-mode-button:focus-visible') && window.__youyuSmokeErrors.length===0;`)
 			return evalErr == nil && v == true
 		}); err != nil {
 			return fmt.Errorf("cycle %d reopen failed: %w", i+1, err)
@@ -492,6 +492,16 @@ func checkProductWindow() error {
 		w.SetAlwaysOnTop(true)
 	}
 	w.ShowInactive()
+	if runtime.GOOS == "darwin" && os.Getenv("YOUYU_VERIFY_EXPANDED") == "1" {
+		w.Show()
+		w.Focus()
+		if err := until(`return document.hasFocus();`); err != nil {
+			return fmt.Errorf("initial keyboard focus: %w", err)
+		}
+		if err := check("neutral initial focus", `return document.activeElement === document.body;`); err != nil {
+			return err
+		}
+	}
 	if os.Getenv("YOUYU_VERIFY_CAPTURE") == "1" {
 		info, err := nativeEval(w, `return {platform:window.mygo.platform,platformAttribute:document.documentElement.dataset.platform,right:getComputedStyle(document.documentElement).getPropertyValue("--mygo-titlebar-inset-right"),mode:document.querySelector(".mac-mode-button").getBoundingClientRect().x,width:innerWidth,height:innerHeight,dpr:devicePixelRatio};`)
 		if err != nil {
@@ -562,7 +572,7 @@ func checkProductWindow() error {
 		return fmt.Errorf("cloud panel did not open: %w", err)
 	}
 	if err := check("native modal containment", `const dialog=document.querySelector('.cloud-panel');document.querySelector('.version-chip').focus();
-        return dialog.matches(':modal')&&dialog.contains(document.activeElement)&&document.querySelector('.app-shell').inert&&
+        return dialog.matches(':modal')&&document.activeElement===dialog&&document.querySelector('.app-shell').inert&&
             !dialog.querySelector('form')&&!Array.from(document.querySelectorAll('button')).some(b=>b.textContent==="同步");`); err != nil {
 		return err
 	}
