@@ -78,4 +78,13 @@ describe('two public downloads', () => {
     });
     expect(commands.join('\n')).not.toMatch(/--no-file-parallelism|--retry|(?:^|\s)git push/);
   });
+
+  it('checks the embedded Windows payload through the same standard-user entry as Validate', () => {
+    const build = parse(readFileSync('.github/workflows/build-desktop.yml', 'utf8'));
+    const step = build.jobs.build.steps.find((s) => s.run?.includes('YOUYU_TEST_SETUP='));
+    expect(step.if).toBe("runner.os == 'Windows'");
+    expect(step.run).toContain('YouYu-%GITHUB_REF_NAME:~1%-x64.exe');
+    expect(step.run).toContain('call npm run test:install');
+    expect(step.run).not.toContain('TestWindowsInstallLifecycle');
+  });
 });
