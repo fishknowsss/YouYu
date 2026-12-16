@@ -261,3 +261,9 @@
 
 - 基于 60b52a9。显式刷新仍访问订阅源。只在当前进程中保留上次成功校验的设置及内容摘要和文件信息，不保留第二份订阅正文。当断开状态下的完整规则输入、来源及原文相同，且内核文件未变化，不再分配临时端口、重复解析、重写相同文件或起 -t 进程。该记录不得用于授权执行。真正启动内核和校验新候选时仍核验受信 SHA256。原件损坏可用相同的已验证响应恢复。
 - Windows i5-14600KF，真实开发内核和本地回环，BenchmarkLiveSubscription/StoppedUnchanged 12 次每次 93.78 → 0.61 ms，319417 → 36898 B，1 → 0 个子进程，前后各请求一次。TestLiveStoppedRefresh、TestLiveBootAdmission、TestFailedSubscriptionNeverReplacesCache、TestBinaryIntegrityBeforeGeneration、TestStopCancelsPendingStart 通过。设置变化、拒绝新内容、恢复缓存、替换内核和中止启动均覆盖。公网时间另计。
+
+## 2026-12-16，减少大订阅解析和下载
+
+- 共用本次进程最后一次接受的输入和内容摘要，已连接时还须匹配原配置文件，跳过重复 YAML 解析、生成和不必要的热重载。已知文件大小的本地读取一次分配并识别读写期间的变化。重连时缓存若与同一来源已知正文不同，重新请求，避免采用外部改写的有效 YAML。原生进程启动仍走原有完整性检查。
+- 同一地址、配置、端口及本地内容未变时，可使用 [HTTP If-None-Match](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.2) 条件请求。只在内存保留之前成功响应的单个强 ETag。跳转时不转发，no-store 不记标识，不跨来源共用，不将敏感值写入日志。304 仍按需更新外部 Provider。隔离服务器两次返回 304，实际节点列表下载共三次，新增节点立即可见，原选点、PID 和端口不变。缓存损坏和重连前被改写均取回原订阅。
+- Windows 256 个本地节点，BenchmarkLiveUnchangedList 40 轮每组，包含快照。原 2.74 ms 和 983149 B/次，返回相同正文约 1.11 ms、191520 B/次，304 约 1.05 ms、159609 B/次，正文 11880 → 0 B。仅是回环样本，时间不含公网延迟。受影响的 Go -race 测试通过，含本地 HTTP、真实内核、掉线与节点恢复、云开关、配置回退、迁移、Windows 临时代理键。

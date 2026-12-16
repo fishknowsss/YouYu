@@ -38,22 +38,28 @@ type configurationCandidate struct {
 	managed           bool
 	cached            bool
 	fetched           bool
-	checked           *checkedStage
+	checked           *acceptedConfig
 }
 
-// A receipt saves one "-t" child for identical manual refreshes while
-// disconnected. It never authorizes executing a binary or loading new bytes.
-// Keep digests, not a second in-memory copy of the user's subscription.
-type checkedStage struct {
-	binary            os.FileInfo
-	settings, content [sha256.Size]byte
+// Remember one accepted configuration, never a second subscription body.
+// A match can skip parsing or a stopped -t run. It never authorizes a
+// process launch. A live match also requires the same active config file.
+type acceptedConfig struct {
+	cachePath                   string
+	binary                      os.FileInfo // non-nil only for a staged refresh while disconnected
+	settings, content, rendered [sha256.Size]byte
+	hasProviders                bool
+	etag                        string // scoped to the exact source and never written to disk
 }
 
-func (m *MihomoProcess) lastCheckedStage(info os.FileInfo) *checkedStage {
+func (m *MihomoProcess) lastAcceptedConfig(info os.FileInfo, staging bool) *acceptedConfig {
 	m.mu.Lock()
-	rec := m.checkedStage
+	rec := m.acceptedConfig
 	m.mu.Unlock()
-	if rec == nil || info == nil || rec.binary == nil || !info.Mode().IsRegular() ||
+	if rec == nil || !staging {
+		return rec
+	}
+	if info == nil || rec.binary == nil || !info.Mode().IsRegular() ||
 		rec.binary.Size() != info.Size() || !rec.binary.ModTime().Equal(info.ModTime()) || !os.SameFile(rec.binary, info) {
 		return nil
 	}
@@ -72,10 +78,32 @@ func subscriptionRedirect(req *http.Request, via []*http.Request) error {
 		return errors.New("订阅重定向无效")
 	}
 	req.Header.Del("Referer")
+	req.Header.Del("If-None-Match")
 	return nil
 }
 
-func downloadSubscription(ctx context.Context, address string) ([]byte, error) {
+type subscriptionResponse struct {
+	body      []byte
+	etag      string
+	unchanged bool
+}
+
+func subscriptionTag(resp *http.Response, fallback string) string {
+	if resp.Request.Response != nil || strings.Contains(strings.ToLower(resp.Header.Get("Cache-Control")), "no-store") || resp.Header.Get("Vary") == "*" {
+		return ""
+	}
+	// Only a single strong tag can stand for a previously accepted body.
+	tag := resp.Header.Get("ETag")
+	if tag == "" {
+		return fallback
+	}
+	if len(tag) < 2 || len(tag) > 512 || tag[0] != '"' || tag[len(tag)-1] != '"' || strings.ContainsAny(tag[1:len(tag)-1], "\" \t\r\n") {
+		return ""
+	}
+	return tag
+}
+
+func downloadSubscription(ctx context.Context, address, tag string) (*subscriptionResponse, error) {
 	client := newDirectHTTPClient(15 * time.Second)
 	client.CheckRedirect = subscriptionRedirect
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
@@ -83,6 +111,9 @@ func downloadSubscription(ctx context.Context, address string) ([]byte, error) {
 		return nil, errors.New("订阅地址无效")
 	}
 	req.Header.Set("User-Agent", mihomoUserAgent)
+	if tag != "" {
+		req.Header.Set("If-None-Match", tag)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -91,7 +122,10 @@ func downloadSubscription(ctx context.Context, address string) ([]byte, error) {
 		return nil, errors.New("无法连接订阅服务")
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	if resp.StatusCode == http.StatusNotModified && tag != "" && resp.Request.Response == nil {
+		return &subscriptionResponse{unchanged: true, etag: subscriptionTag(resp, tag)}, nil
+	}
+	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("获取订阅失败（HTTP %d）", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSubscriptionBody+1))
@@ -101,7 +135,7 @@ func downloadSubscription(ctx context.Context, address string) ([]byte, error) {
 	if len(body) > maxSubscriptionBody {
 		return nil, errors.New("订阅内容过大")
 	}
-	return body, nil
+	return &subscriptionResponse{body: body, etag: subscriptionTag(resp, "")}, nil
 }
 
 // Mihomo also accepts native URL lists, optionally wrapped in base64. Retain
@@ -150,14 +184,13 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	var receipt *checkedStage
 	var binary os.FileInfo
 	staging := ports.ControllerPort == 0
 	if staging {
 		binary, _ = os.Lstat(m.binaryPath)
-		receipt = m.lastCheckedStage(binary)
 	}
-	if previous == nil && receipt == nil {
+	receipt := m.lastAcceptedConfig(binary, staging)
+	if previous == nil && (!staging || receipt == nil) {
 		if err := m.verifyBinary(); err != nil {
 			return nil, err
 		}
@@ -175,74 +208,51 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 		}
 	}
 	cache := filepath.Join(work, subscriptionCacheName(address))
+	base := MihomoConfigInput{
+		SubscriptionURL: address, Secret: st.ControllerSecret, Mode: st.Mode, Strategy: st.Strategy, RuleProfile: st.RuleProfile,
+		DNSEnhanced: st.DNSEnhanced, SnifferEnabled: st.SnifferEnabled, TUNEnabled: st.TUNEnabled, AllowLan: st.AllowLan,
+		RemoteConfig: remote, Ports: ports, PhysicalInterface: iface,
+	}
+	params, err := json.Marshal(base)
+	if err != nil {
+		return nil, err
+	}
+	fingerprint := sha256.Sum256(params)
+	matching := receipt != nil && receipt.cachePath == cache && receipt.settings == fingerprint &&
+		(staging || previous != nil && receipt.rendered == sha256.Sum256(previous))
+	var saved []byte // verified body held only during a conditional request
 	build := func(data []byte, cached bool) (*configurationCandidate, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		input := MihomoConfigInput{
-			SubscriptionURL: address, Secret: st.ControllerSecret, Mode: st.Mode, Strategy: st.Strategy, RuleProfile: st.RuleProfile,
-			DNSEnhanced: st.DNSEnhanced, SnifferEnabled: st.SnifferEnabled, TUNEnabled: st.TUNEnabled, AllowLan: st.AllowLan,
-			RemoteConfig: remote, Ports: ports, PhysicalInterface: iface,
-		}
-		var checked *checkedStage
-		if staging {
-			// Ports are ephemeral and are allocated only if a new configuration
-			// will be parsed. Include the full routing input, even remote rules.
-			params, err := json.Marshal(input)
-			if err != nil {
-				return nil, err
+		check := &acceptedConfig{cachePath: cache, binary: binary, settings: fingerprint, content: sha256.Sum256(data)}
+		if cached && receipt != nil && receipt.cachePath == cache {
+			if receipt.content != check.content {
+				return nil, errors.New("订阅缓存已变化，请重新刷新")
 			}
-			checked = &checkedStage{binary: binary, settings: sha256.Sum256(params), content: sha256.Sum256(data)}
-			if receipt != nil {
-				if receipt.settings == checked.settings && receipt.content == checked.content {
-					saved, err := regularFile(cache, maxSubscriptionBody)
-					return &configurationCandidate{subscription: data, cachePath: cache, cached: err == nil && bytes.Equal(saved, data), fetched: true, checked: receipt}, nil
-				}
-				// Changed content or settings still need a trusted executable.
-				if err := m.verifyBinary(); err != nil {
-					return nil, err
-				}
-			}
-			input.Ports, err = AllocateDistinctRuntimePorts()
-			if err != nil {
-				return nil, err
-			}
+			check.etag = receipt.etag
 		}
-		parsed := parseSubscription(data)
-		if parsed == nil {
-			if !isProviderList(data) {
-				return nil, errors.New("订阅内容无效")
-			}
-			input.ProviderFile = providerFile(data)
-		}
-		config, err := renderConfig(input, parsed)
-		if err != nil {
-			return nil, err
-		}
-		providers, _ := parsed["proxy-providers"].(map[string]any)
-		candidate := &configurationCandidate{config: config, subscription: data, cachePath: cache, cached: cached, fetched: !cached, physicalInterface: iface, hasProviders: input.ProviderFile != "" || len(providers) > 0}
-		candidate.managed = parsed["proxy-groups"] == nil && parsed["rules"] == nil
-		// The controller parses live replacements atomically. During startup
-		// the real core itself parses stdin before we claim the OS proxy.
-		// Only refresh while stopped needs a separate validation process.
-		unchanged := bytes.Equal(previous, config)
-		if !cached && (unchanged || source == startupSubscription) {
-			if saved, e := regularFile(cache, maxSubscriptionBody); e == nil && bytes.Equal(saved, data) {
+		candidate := &configurationCandidate{subscription: data, cachePath: cache, cached: cached, fetched: !cached, physicalInterface: iface, checked: check}
+		if matching && receipt.content == check.content {
+			*check = *receipt
+			candidate.config = previous
+			candidate.hasProviders = receipt.hasProviders
+			if saved != nil {
 				candidate.cached = true
-			}
-		}
-		if previous != nil || source == startupSubscription || source == currentSubscription {
-			if input.ProviderFile != "" && !unchanged {
-				if err := writeFileAtomic(filepath.Join(work, input.ProviderFile), data); err != nil {
-					return nil, err
-				}
+			} else if !cached {
+				saved, e := regularFile(cache, maxSubscriptionBody)
+				candidate.cached = e == nil && bytes.Equal(saved, data)
 			}
 			return candidate, nil
 		}
-		if err = m.validateConfiguration(ctx, candidate, input.ProviderFile); err != nil {
+		if staging && receipt != nil {
+			if err := m.verifyBinary(); err != nil {
+				return nil, err
+			}
+		}
+		if err := m.renderCandidate(ctx, base, candidate, previous, source); err != nil {
 			return nil, err
 		}
-		candidate.checked = checked
 		return candidate, nil
 	}
 	if source == startupSubscription && m.subscriptionFresh(cache, st.SubscriptionRefreshIntervalHours) {
@@ -261,11 +271,30 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 			return nil, errors.New("无法读取当前订阅，请先刷新")
 		}
 	}
-	data, err := downloadSubscription(ctx, address)
+	// A conditional GET is safe only while the exact previously accepted
+	// bytes are still available. A missing or altered cache needs a full GET.
+	var tag string
+	if source == refreshSubscription && matching && receipt.etag != "" {
+		if raw, e := regularFile(cache, maxSubscriptionBody); e == nil && sha256.Sum256(raw) == receipt.content {
+			saved, tag = raw, receipt.etag
+		}
+	}
+	response, err := downloadSubscription(ctx, address, tag)
+	var data []byte
 	if err == nil {
+		if response.unchanged {
+			check := *receipt
+			check.etag = response.etag
+			return &configurationCandidate{
+				config: previous, subscription: saved, cachePath: cache, physicalInterface: iface,
+				cached: true, fetched: true, checked: &check, hasProviders: receipt.hasProviders,
+			}, nil
+		}
+		data = response.body
 		var candidate *configurationCandidate
 		candidate, err = build(data, false)
 		if err == nil {
+			candidate.checked.etag = response.etag
 			return candidate, nil
 		}
 	}
@@ -294,9 +323,45 @@ func subscriptionCacheName(address string) string {
 	return "subscription-cache-" + hex.EncodeToString(sum[:]) + ".yaml"
 }
 
-func providerFile(data []byte) string {
-	sum := sha256.Sum256(data)
-	return "provider-" + hex.EncodeToString(sum[:]) + ".txt"
+// Render only when the accepted input changed. Running cores parse live
+// replacements. At startup the real core parses stdin before OS takeover.
+func (m *MihomoProcess) renderCandidate(ctx context.Context, input MihomoConfigInput, c *configurationCandidate, previous []byte, source subscriptionSource) error {
+	staging := input.Ports.ControllerPort == 0
+	if staging {
+		var err error
+		if input.Ports, err = AllocateDistinctRuntimePorts(); err != nil {
+			return err
+		}
+	}
+	parsed := parseSubscription(c.subscription)
+	if parsed == nil {
+		if !isProviderList(c.subscription) {
+			return errors.New("订阅内容无效")
+		}
+		input.ProviderFile = "provider-" + hex.EncodeToString(c.checked.content[:]) + ".txt"
+	}
+	config, err := renderConfig(input, parsed)
+	if err != nil {
+		return err
+	}
+	providers, _ := parsed["proxy-providers"].(map[string]any)
+	c.config = config
+	c.hasProviders = input.ProviderFile != "" || len(providers) > 0
+	c.managed = parsed["proxy-groups"] == nil && parsed["rules"] == nil
+	if staging {
+		return m.validateConfiguration(ctx, c, input.ProviderFile)
+	}
+	c.checked.rendered = sha256.Sum256(config)
+	c.checked.hasProviders = c.hasProviders
+	unchanged := bytes.Equal(previous, config)
+	if !c.cached && (unchanged || source == startupSubscription) {
+		saved, e := regularFile(c.cachePath, maxSubscriptionBody)
+		c.cached = e == nil && bytes.Equal(saved, c.subscription)
+	}
+	if input.ProviderFile != "" && !unchanged {
+		return writeFileAtomic(filepath.Join(m.workDir(), input.ProviderFile), c.subscription)
+	}
+	return nil
 }
 
 func (m *MihomoProcess) validateConfiguration(ctx context.Context, c *configurationCandidate, provider string) error {
@@ -387,12 +452,12 @@ func (m *MihomoProcess) acceptSubscription(c *configurationCandidate, commit fun
 			return errors.Join(err, os.Remove(c.cachePath))
 		}
 	}
+	m.mu.Lock()
+	m.acceptedConfig = c.checked
 	if c.fetched {
-		m.mu.Lock()
 		m.lastFetchPath, m.lastFetchedAt = c.cachePath, time.Now()
-		m.checkedStage = c.checked
-		m.mu.Unlock()
 	}
+	m.mu.Unlock()
 	return nil
 }
 
