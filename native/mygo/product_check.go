@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -403,7 +404,11 @@ func checkProductWindow() error {
 			return fmt.Errorf("window permission: %v %v", v, err)
 		}
 	}
-	// Inactive presentation allows WebKit animation frames without taking focus.
+	// A fully occluded WKWebView sets document.hidden and suspends updates.
+	// Keep this disposable UI visible even when it shrinks to compact mode.
+	if runtime.GOOS == "darwin" {
+		w.SetAlwaysOnTop(true)
+	}
 	w.ShowInactive()
 	if os.Getenv("YOUYU_VERIFY_CAPTURE") == "1" {
 		info, err := nativeEval(w, `return {platform:window.mygo.platform,platformAttribute:document.documentElement.dataset.platform,right:getComputedStyle(document.documentElement).getPropertyValue("--mygo-titlebar-inset-right"),mode:document.querySelector(".mac-mode-button").getBoundingClientRect().x,width:innerWidth,height:innerHeight,dpr:devicePixelRatio};`)

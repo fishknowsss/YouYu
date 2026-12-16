@@ -72,7 +72,8 @@ func verifyCoreRecovery(check func(string, string) error, until func(string) err
 		return err
 	}
 	if err := until(`return document.querySelector(".easy-power-button")?.dataset.connectionPhase==="stopped"`); err != nil {
-		return fmt.Errorf("unexpected core exit did not reach UI: %w", err)
+		state, _ := nativeEval(desktop.main, `return {visibility:document.visibilityState,phase:document.querySelector(".easy-power-button")?.dataset.connectionPhase,errors:window.__youyuSmokeErrors.length};`)
+		return fmt.Errorf("unexpected core exit did not reach UI: %w (%v, listener=%t)", err, state, engine.TestProxyURL() != "")
 	}
 	if err := check("reconnect", start); err != nil {
 		return err

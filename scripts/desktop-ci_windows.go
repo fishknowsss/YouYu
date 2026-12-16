@@ -1,0 +1,55 @@
+// Run only the disposable Windows GUI checks as a standard user. GitHub's
+// Windows VMs start jobs as administrators with UAC disabled. Never change
+// the account, machine policy, or the desktop app's elevation guard.
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+func run() error {
+	if os.Getenv("GITHUB_ACTIONS") != "true" || len(os.Args) != 2 {
+		return fmt.Errorf("requires an Actions desktop check")
+	}
+	switch os.Args[1] {
+	case "install", "check", "product", "hibernate":
+	default:
+		return fmt.Errorf("unknown desktop check")
+	}
+	cmd := exec.Command("node", "../../scripts/desktop.mjs", os.Args[1])
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Env = append(os.Environ(), "YOUYU_CI_STANDARD_USER=1")
+	if windows.GetCurrentProcessToken().IsElevated() {
+		var current, limited windows.Token
+		if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY, &current); err != nil {
+			return err
+		}
+		defer current.Close()
+		const disableMaxPrivilege, luaToken = 1, 4
+		restrict := windows.NewLazySystemDLL("advapi32.dll").NewProc("CreateRestrictedToken")
+		ok, _, err := restrict.Call(uintptr(current), disableMaxPrivilege|luaToken, 0, 0, 0, 0, 0, 0, uintptr(unsafe.Pointer(&limited)))
+		if ok == 0 {
+			return err
+		}
+		defer limited.Close()
+		if limited.IsElevated() {
+			return fmt.Errorf("Windows refused to drop administrator privileges")
+		}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(limited)}
+		fmt.Println("Running Windows desktop acceptance with reduced privileges")
+	}
+	return cmd.Run()
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "Windows desktop acceptance:", err)
+		os.Exit(1)
+	}
+}
