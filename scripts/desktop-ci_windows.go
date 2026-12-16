@@ -1,6 +1,7 @@
 // Run only the disposable Windows GUI checks as a standard user. GitHub's
 // Windows VMs start jobs as administrators with UAC disabled. Never change
-// the account, machine policy, or the desktop app's elevation guard.
+// the account or machine policy. Exercise the default desktop launch and
+// per-user installer even when the runner already has an elevated token.
 package main
 
 import (

@@ -91,6 +91,11 @@ jobs:
         run: npm run test:product
         env:
           YOUYU_USE_BUILT: '1'
+      - name: Windows manual launch with the runner's existing token
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.payload.outcome == 'success' }}
+        run: go -C native/mygo test -count=1 -v -run '^TestWindowsProductProcess$/^manual$' .
+        env:
+          YOUYU_RUN_PRODUCT: '1'
       - name: Mac service, signed upgrade and recovery
         if: runner.os == 'macOS'
         run: npm run test:mac:suite
