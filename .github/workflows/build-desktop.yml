@@ -62,6 +62,8 @@ jobs:
       - run: npm ci
       - run: go -C native/mygo mod download
       - run: npm run build:core
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Import Windows certificate in the disposable runner
         if: runner.os == 'Windows'
         shell: pwsh

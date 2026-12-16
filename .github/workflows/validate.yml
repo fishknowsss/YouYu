@@ -52,6 +52,8 @@ jobs:
       - run: npm run typecheck:worker
       - run: npm run build:worker
       - run: npm run build:core
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: npm run validate:mihomo
       - run: npm run test:race
       - name: Shared tests with coverage

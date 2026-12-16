@@ -1,5 +1,9 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-16，Mac 已接手
+
+Mac 主导 `codex/youyu-2-mygo`，Windows 等待实机回归清单。已核对 [草稿 PR #21](https://github.com/fishknowsss/YouYu/pull/21) 的目标 `main`、交接点 `e12ed393e42419eddd52789768757aa6d6195d50` 和下表回退点。获准推送本分支、更新 PR、运行双端 Validate 及短暂激活测试窗口。保留真实用户档案和机器设置。合并、正式签名、发布、部署及生产变更不在本轮范围内。分项实测见文末。
+
 ## Windows 阶段收尾，Mac 经 GitHub 接手（2026-12-16）
 
 接续 [fishknowsss/YouYu 的 codex/youyu-2-mygo 分支](https://github.com/fishknowsss/YouYu/tree/codex/youyu-2-mygo)。Windows 已完成本轮隔离验收，停止新增开发和性能优化，等待 Mac 反馈。2.0 尚未通过双端正式交付验收。下方历史记录中的本地分支、未推送和离线包说明仅反映当时状态。
@@ -49,7 +53,7 @@
 ```sh
 git status --short --branch
 branch=codex/youyu-2-mygo
-git fetch --no-tags --no-prune --no-recurse-submodules origin "refs/heads/$branch:refs/remotes/origin/$branch"
+git fetch --no-tags --no-prune --no-recurse-submodules origin "refs/heads/${branch}:refs/remotes/origin/${branch}"
 git ls-remote --exit-code origin "refs/heads/$branch"
 git rev-parse "refs/remotes/origin/$branch"
 git show -1 --format='%H %P' --name-only "origin/$branch"
@@ -659,3 +663,9 @@ YOUYU_USE_BUILT=1 npm run test:mac:suite
 - 交接前工作区干净，origin 拉取和推送均指向 fishknowsss/YouYu。远端仅有 main，尚无同名开发分支。f1c6904 相对 origin/main 领先 89 个提交、落后 0 个，无合并提交。两个稳定版标签的对象和目标提交与 GitHub 一致。
 - git fsck、git diff --check、npm run validate:repo 通过。核对上述提交的 373 个新增或修改路径和 1,244 个新增文件版本，未发现新增真实凭据、私有订阅、用户档案、签名密钥、安装包或验收缓存。命中的示例来自测试及演示。报告只保留脱敏结果，原始日志在本机。
 - 本次仅调整 AGENTS.md 和 LOG.md。接续以文首 GitHub 分支为准，交接消息给出推送后核实的完整提交号。现有 Validate 仅由 main 推送、拉取请求或手动触发，开发分支推送不代表远端验收已通过。未安排合并、标签、发布或部署。Windows 至此停止开发和调优，等待 Mac 实机反馈。
+
+## 2026-12-16，Mac 接续基线
+
+- Apple M5 Pro，macOS 27.2，Node 24.14.1，Swift 6.4。已读工程约定、全部日志和发布清单。工作区干净，origin 与交接一致，两端开发分支无分叉，较 main 领先 90 个提交。末笔只改 AGENTS.md 和 LOG.md。修正 zsh 把 `$branch:r` 当成变量修饰符的问题。git fsck、git diff --check、仓库卫生检查通过。复查相较 main 新增的 1246 个文件对象，凭据模式仅命中 invalid.example 的拒绝测试。
+- [首次 Validate](https://github.com/fishknowsss/YouYu/actions/runs/49833691807) 的 Mac 任务在内核预检获取发布元数据时 curl 连续返回 403，本机相同预检通过。先让 Actions 的 gh 使用当前仓库只读权限，保留原下载量、速度门槛和后续校验。完成条件为两端实际完成预检及内核校验。
+- 本机独立编译 platform.swift，verify-restore 和 verify-cross-nic 通过，verify-preferences 在提交临时偏好时失败。用全新和预建的临时 plist 单独重现，普通用户的 SCPreferencesLock 和 SCPreferencesCommitChanges 均返回 1003。须在不提权的情况下验证真实 SystemConfiguration 数据结构、落盘重读、切网、失败重试、保留手工更改和还原。实际系统授权和 ApplyChanges 另验。
