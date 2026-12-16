@@ -17,6 +17,7 @@ type nodeCatalog struct {
 	selector, root  string
 	measured        time.Time
 	names           []string
+	routes          map[string]mihomoProxyItem
 	delays          map[string]int
 }
 
@@ -295,7 +296,9 @@ func buildCatalog(live desktopCatalog) *nodeCatalog {
 	}
 	// Preserve selector order, other groups alphabetically, then provider order.
 	keys := make([]string, 0, len(live.Groups))
+	entries := 0
 	for name, item := range live.Groups {
+		entries += len(item.All)
 		if name != selector && len(item.All) > 0 {
 			keys = append(keys, name)
 		}
@@ -309,7 +312,17 @@ func buildCatalog(live desktopCatalog) *nodeCatalog {
 		others = append(others, provider.Nodes)
 	}
 	names := members.collect(sel.All, others...)
+	// Reuse the decoded links on ordinary static subscriptions. Bound the
+	// number retained even when each group lists every node independently.
+	var routes map[string]mihomoProxyItem
+	if live.ProviderVersion == 0 && selector != "" && entries <= 32<<10 && len(live.Groups) <= 1024 {
+		routes = make(map[string]mihomoProxyItem, len(live.Groups))
+		for name, item := range live.Groups {
+			routes[name] = mihomoProxyItem{Type: item.Type, All: item.All}
+		}
+	}
 	return &nodeCatalog{
+		routes:          routes,
 		providerVersion: live.ProviderVersion, selector: selector, root: root,
 		names: names, measured: time.Now(), delays: live.Delays,
 	}
