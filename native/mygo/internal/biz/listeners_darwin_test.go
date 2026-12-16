@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -58,5 +59,38 @@ func TestLiveMacPortCollision(t *testing.T) {
 			t.Fatal("accepted a port held by the fixture instead of the core")
 		}
 		*field = before
+	}
+}
+
+type macCoreLease struct {
+	PlatformAdapter
+	release func()
+}
+
+func (p *macCoreLease) StartChildProcess(cmd *exec.Cmd) (func(), error) {
+	release, err := p.PlatformAdapter.StartChildProcess(cmd)
+	p.release = release
+	return release, err
+}
+
+func TestLiveMacOwnerExit(t *testing.T) {
+	s, f := localDelivery(t)
+	m := s.mihomo
+	owner := &macCoreLease{PlatformAdapter: m.platform}
+	m.platform = owner
+	callSnapshot(t, s, "start", "[]")
+	f.forward(t, s)
+	m.mu.Lock()
+	done := m.done
+	m.mu.Unlock()
+	// The OS closes this writer even on an uncatchable desktop exit.
+	owner.release()
+	select {
+	case <-done:
+		if m.IsRunning() || m.Ports() != (RuntimePorts{}) {
+			t.Fatal("orphan listener published after owner exit")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("orphaned core did not exit")
 	}
 }

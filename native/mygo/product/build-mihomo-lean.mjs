@@ -257,6 +257,7 @@ try {
     'Outbound: ' + prunedOutbounds.map(([key]) => key).join(', '),
     'Inbound: ' + prunedInbounds.map(([key]) => key).join(', '),
     'YouYu managed stdin: main.go returns 78 on parse errors and ignores SIGHUP to prevent replay of old data.',
+    'On macOS youyu_parent_darwin.go terminates a managed core when its desktop lifetime pipe closes.',
     'config/youyu_policy.go decodes large managed JSON policies while preserving YAML parsing for runtime settings.',
     'hub/executor/executor.go emits a listener readiness hint. Configuration changes use the authenticated API.',
     'YouYu adds compact group, node and versioned HTTP provider views in hub/route/youyu_catalog.go.',

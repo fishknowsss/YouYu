@@ -18,6 +18,7 @@
     "sourceNoticeFile": "SOURCE.md"
   },
   "controllerSources": [
+    "youyu_parent_darwin.go",
     "config/youyu_policy.go",
     "config/youyu_policy_test.go",
     "tunnel/youyu_health.go",

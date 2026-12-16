@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -130,7 +131,22 @@ func (p *darwinPlatformAdapter) MihomoEnv() []string {
 
 func (p *darwinPlatformAdapter) StartChildProcess(cmd *exec.Cmd) (func(), error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	return func() {}, cmd.Start()
+	if !slices.Contains(cmd.Env, "YOUYU_MANAGED_STDIN=1") {
+		return func() {}, cmd.Start()
+	}
+	// The child inherits only the read end as fd 3. Keep the writer until
+	// Wait completes. An abrupt desktop exit also closes it in the kernel.
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	cmd.ExtraFiles = []*os.File{reader}
+	if err = cmd.Start(); err != nil {
+		writer.Close()
+		return nil, err
+	}
+	return func() { _ = writer.Close() }, nil
 }
 
 func (p *darwinPlatformAdapter) TerminateChildProcess(cmd *exec.Cmd, done <-chan struct{}) {
