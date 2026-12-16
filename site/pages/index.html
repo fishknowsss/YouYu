@@ -6,7 +6,7 @@
     <title>YouYu - macOS 与 Windows Mihomo 桌面客户端</title>
     <meta
       name="description"
-      content="YouYu 是一款面向 macOS（Apple Silicon 纯原生 MyGo）与 Windows x64 的 Mihomo 桌面客户端。日常一键启停，专业管理节点、测速、TUN 与网络修复。"
+      content="YouYu 是一款面向 macOS（Apple Silicon）与 Windows x64 的 Mihomo 桌面客户端。日常一键启停，专业管理节点、测速、TUN 与网络修复。"
     />
     <meta name="robots" content="index, follow, max-image-preview:large" />
     <meta name="color-scheme" content="light dark" />
@@ -22,7 +22,7 @@
     <meta property="og:title" content="YouYu - macOS 与 Windows Mihomo 桌面客户端" />
     <meta
       property="og:description"
-      content="一键启停代理，需要时看清节点、流量与连通性。支持 macOS Apple Silicon 纯原生版与 Windows x64。"
+      content="一键启停代理，需要时看清节点、流量与连通性。支持 macOS Apple Silicon与 Windows x64。"
     />
     <meta property="og:url" content="https://fishknowsss.github.io/YouYu/" />
     <meta property="og:image" content="https://fishknowsss.github.io/YouYu/assets/social-cover.png" />
@@ -89,7 +89,7 @@
       <section class="hero screen-section page-width" aria-labelledby="hero-title">
         <div class="hero-copy">
           <div class="platform-pills" data-reveal="rise">
-            <span>macOS Apple Silicon 纯原生</span>
+            <span>macOS Apple Silicon</span>
             <span>Windows 10 / 11 x64</span>
           </div>
           <h1 id="hero-title" data-reveal="title">日常一键连接<br /><span>需要时，细致调整</span></h1>
@@ -135,7 +135,7 @@
         <div class="tour-heading">
           <div class="section-heading">
             <h2 id="features-title" data-reveal="rise">先用起来，再按需要调整</h2>
-            <p data-reveal="rise">无需下载即可在网页中操作真实 macOS 液态玻璃界面，所有切换一镜到底保留实时状态。</p>
+            <p data-reveal="rise">在网页中试用 macOS 界面，切换页面时保留当前操作状态。</p>
           </div>
           <div class="tour-scenes" role="group" aria-label="选择体验场景" hidden>
             <button type="button" data-scene="easy" aria-pressed="false">日常连接</button>
@@ -227,15 +227,14 @@
         <div class="section-heading">
           <h2 id="download-title" data-reveal="rise">从这里开始使用 YouYu</h2>
           <p data-reveal="rise">
-            提供 macOS Apple Silicon（v{{macos}} 纯原生 MyGo）与 Windows 10 / 11 x64（v<span data-release-version
-              >{{windows}}</span
+            提供 macOS Apple Silicon（v{{macos}}）与 Windows 10 / 11 x64（v<span data-release-version>{{windows}}</span
             >）。内置离线内核开箱即用，公开安装包不内置订阅。
           </p>
         </div>
         <div class="download-fields">
           <article class="download-option" data-reveal="rise">
             <span class="option-tag">macOS 14+　Apple Silicon</span>
-            <h3>macOS 原生版</h3>
+            <h3>macOS 版</h3>
             <p>可在菜单栏测速、切换节点和隐藏桌宠。窗口隐藏后会自动释放界面占用的内存。</p>
             <a class="button" href="{{macFile}}">下载 macOS 版（{{macos}}）</a>
           </article>
@@ -248,7 +247,7 @@
         </div>
         <div class="download-details">
           <p>
-            <a href="{{macPage}}">macOS Release 与校验清单</a> / <a href="{{winPage}}">Windows Release 与校验清单</a> /
+            {{releaseLinks}} /
             <a href="guide.html">使用指南</a> / <a href="download.html">完整下载说明</a>
           </p>
         </div>
@@ -290,10 +289,7 @@
           </div>
           <div data-reveal="rise">
             <dt>停止代理后仍无法联网？</dt>
-            <dd>
-              先在设置中执行“修复”，清理系统代理与 DNS
-              缓存并恢复原网络状态。需要彻底重置状态时，可在托盘或菜单栏执行“网络修复”。
-            </dd>
+            <dd>在设置中点击“修复”。如果仍无法联网，请导出诊断，检查内容后再反馈问题。</dd>
           </div>
           <div data-reveal="rise">
             <dt>版本会自动更新吗？</dt>
@@ -301,10 +297,7 @@
           </div>
           <div data-reveal="rise">
             <dt>安装时遇到系统安全提示怎么办？</dt>
-            <dd>
-              当前公开安装包尚未配置商业代码签名或 Apple 公证。请务必从本页链接的官方 GitHub Release 下载，核对 SHA256
-              校验清单后按系统提示放行即可。
-            </dd>
+            <dd>请从官方 GitHub Release 下载，核对同一版本的 SHA256 清单。来源、文件摘要或签名异常时，请停止安装。</dd>
           </div>
           <div data-reveal="rise">
             <dt>如何贡献或报告问题？</dt>

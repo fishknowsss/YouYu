@@ -6,7 +6,7 @@
 <title>使用指南　YouYu</title>
 <meta
       name="description"
-      content="YouYu 安装、登记、订阅、双模式操作、网络修复与更新指南。"
+      content="YouYu 安装、订阅、双模式操作、网络修复与更新指南。"
     />
 <meta name="robots" content="index, follow, max-image-preview:large" />
 <meta name="color-scheme" content="light dark" />
@@ -21,7 +21,7 @@
 <meta property="og:title" content="使用指南　YouYu" />
 <meta
       property="og:description"
-      content="YouYu 安装、登记、订阅、双模式操作、网络修复与更新指南。"
+      content="YouYu 安装、订阅、双模式操作、网络修复与更新指南。"
     />
 <meta property="og:url" content="https://fishknowsss.github.io/YouYu/guide.html" />
 <meta property="og:image" content="https://fishknowsss.github.io/YouYu/assets/social-cover.png" />
@@ -99,20 +99,14 @@
           也可以直接通过菜单栏切换节点、选最快节点或立即测速。
         </li>
 </ol>
-<p>
-        两个平台均内置离线 Mihomo 内核。日常运行使用普通用户权限，仅在启用 TUN 或系统修复时按需提权。macOS 版在隐藏窗口
-        20 秒后自动休眠释放 WebView 内存，并支持跨 Wi-Fi / 有线网卡热切换与深睡眠唤醒自动恢复。
-      </p>
+<p>两个平台均内置离线 Mihomo 内核。macOS 版隐藏窗口 20 秒后会自动休眠，释放 WebView 内存，支持切换网络和从深度睡眠唤醒后恢复连接。</p>
 </section>
 <section id="modes">
 <h2>小白模式与专业模式</h2>
 <p>
-        两种模式包含在同一个安装包中。小白模式保留中央连接按钮和状态反馈；专业模式提供首页、节点、测试、桌宠和设置页面。
+        两种模式包含在同一个安装包中。小白模式保留中央连接按钮和状态反馈。专业模式提供首页、节点、测试、桌宠和设置页面。
       </p>
-<p>
-        从小白模式进入专业模式：连续点击窗口左下角 7 次；也可以依次按 ↑ ↑ ↓ ↓ ← → ← → B A
-        切换模式。专业模式首页的“返回小白”可直接返回。
-      </p>
+<p>从小白模式进入专业模式，连续点击窗口左下角 7 次，也可以依次按 ↑ ↑ ↓ ↓ ← → ← → B A 切换模式。专业模式首页的“返回小白”可直接返回。</p>
 <figure class="guide-image">
 <img
           src="screenshots/mac/home-light.webp"
@@ -143,11 +137,8 @@
         “设置”集中提供订阅、规则来源、TUN、局域网访问和订阅刷新周期。修改后保存设置。启用 TUN
         或执行修复时，会按需请求管理员授权。
       </p>
-<p>
-        停止代理后仍不能联网，先尝试设置页的“修复”。它会清理相关系统代理、WinHTTP、DNS
-        缓存等设置，并根据修复前的状态恢复运行。需要重建整个应用进程时，可使用托盘里的“网络修复”。
-      </p>
-<p>继续排查时，导出诊断并描述发生问题的操作。诊断会脱敏；提交前也请检查内容，避免公开自己的订阅和凭据。</p>
+<p>停止代理后仍不能联网，先尝试设置页的“修复”。需要重启应用时，可使用托盘里的“网络修复”。</p>
+<p>继续排查时，导出诊断并描述发生问题的操作。诊断会脱敏，提交前也请检查内容，避免公开自己的订阅和凭据。</p>
 </section>
 <section id="pet">
 <h2>和桌宠互动</h2>
@@ -164,6 +155,7 @@
 <section id="update">
 <h2>更新与帮助</h2>
 <p>在“设置”中检查更新，按提示下载和安装。如果应用内更新失败，先退出软件，再运行对应系统的安装包。</p>
+<p>手动安装前，请先停止代理并退出应用。</p>
 <div class="guide-next">
 <a href="changelog.html">
 <span>查看变化</span>

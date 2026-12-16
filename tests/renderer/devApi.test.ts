@@ -18,7 +18,6 @@ describe('createDevYouYuApi', () => {
       }
     });
 
-    await api.registerTrafficIdentity({ name: '测试', passphrase: 'pass' });
     await api.saveSettings({ subscriptionUrl: 'https://example.com/sub' }, 'advanced-save');
     const running = await api.start();
 
@@ -39,9 +38,9 @@ describe('createDevYouYuApi', () => {
   it('starts the preview flow when updating nodes from a saved subscription', async () => {
     const api = createDevYouYuApi();
 
-    await api.registerTrafficIdentity({ name: '测试', passphrase: 'pass' });
     await api.saveSettings({ subscriptionUrl: ' https://example.com/sub ' }, 'advanced-save');
-    const updated = await api.updateSubscription();
+    await expect(api.updateSubscription()).resolves.toMatchObject({ status: 'stopped', subscriptionRevision: 1 });
+    const updated = await api.updateSubscription(undefined, 'start');
 
     expect(updated.status).toBe('running');
     expect(updated.subscriptionUrl).toBe('https://example.com/sub');
@@ -50,8 +49,6 @@ describe('createDevYouYuApi', () => {
 
   it('requires a subscription before starting or updating nodes', async () => {
     const api = createDevYouYuApi();
-
-    await api.registerTrafficIdentity({ name: '测试', passphrase: 'pass' });
 
     await expect(api.start()).rejects.toThrow('missing subscription url');
     await expect(api.updateSubscription()).rejects.toThrow('missing subscription url');
@@ -78,8 +75,13 @@ describe('createDevYouYuApi', () => {
       status: 'running',
       currentNode: '日本 01',
       subscriptionUrl: 'https://example.com/sub/demo-profile',
-      trafficIdentity: { name: '演示用户' }
+      cloudEnabled: false,
+      traffic: { totalSource: 'local' }
     });
+    expect(snapshot.trafficIdentity).toBeUndefined();
+    await expect(api.registerTrafficIdentity({ name: '测试', passphrase: 'pass' })).rejects.toThrow(
+      '演示环境不提供云服务'
+    );
     expect(connectivity).toHaveLength(15);
     for (const result of connectivity) {
       expect(result.ip).toMatch(/^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/);

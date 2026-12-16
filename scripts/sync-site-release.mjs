@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { renderSitePages } from './site-pages.mjs';
+import { renderSitePages, renderReleaseText } from './site-pages.mjs';
 
 const root = new URL('../', import.meta.url);
 import { published, readmeDownloads } from './publication.mjs';
@@ -14,16 +14,7 @@ const updatedReadme = readme.replace(block, readmeDownloads(published));
 const indexPath = new URL('docs/index.html', root);
 const original = await readFile(indexPath, 'utf8');
 const template = await readFile(new URL('site/pages/index.html', root), 'utf8');
-const data = {
-  ...published,
-  registration: published.unified
-    ? '在设置中保存自己的订阅地址，无需登记。'
-    : '1.x 按提示登记后，在设置中保存订阅地址。'
-};
-let updated = template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
-  if (!Object.hasOwn(data, key)) throw new Error('Unknown website token ' + key);
-  return data[key];
-});
+let updated = renderReleaseText(template);
 for (const asset of ['site.css', 'site.js', 'showcase.js', 'pages.js']) {
   const content = (await readFile(new URL(`docs/assets/${asset}`, root), 'utf8')).replace(/\r\n/g, '\n');
   const digest = createHash('sha256').update(content).digest('hex').slice(0, 10);

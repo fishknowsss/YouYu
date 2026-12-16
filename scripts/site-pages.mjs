@@ -6,6 +6,51 @@ const escape = (value) =>
   value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const inline = (value) => escape(value).replace(/`([^`]+)`/g, '<code>$1</code>');
 
+function releaseLinks(release, detailed = false) {
+  const entries = release.unified
+    ? [['', release.winPage]]
+    : [
+        ['macOS ', release.macPage],
+        ['Windows ', release.winPage]
+      ];
+  const label = detailed ? '安装包与校验清单 <span aria-hidden="true">↗</span>' : 'Release 与校验清单';
+  return entries
+    .map(([platform, url]) => '<a href="' + url + '">' + platform + label + '</a>')
+    .join(detailed ? '' : ' / ');
+}
+
+// Keep the published guide and the download links on the same release.
+export function renderReleaseText(template, release = published) {
+  const copy = release.unified
+    ? {
+        registration: '在设置中保存自己的订阅地址，无需登记。',
+        start:
+          '首次打开无需登记。云服务默认关闭。如需使用，请在专业模式左下角连续点击版本号 7 次，在弹出的面板中启用并管理云服务。',
+        windowBehavior:
+          '主窗口隐藏片刻后会释放网页界面占用的资源，已启动的代理继续运行。关闭桌宠会同时释放桌宠窗口和动画资源。',
+        modeSwitch: '点击窗口顶部的“专业模式”或“小白模式”即可切换。也可以依次按 ↑ ↑ ↓ ↓ ← → ← → B A。',
+        repairGuide:
+          '遇到网络问题，在设置中点击“修复”。YouYu 会根据当前状态检查订阅、内核或代理，保留你手动更改的系统代理设置。若提示重新连接，请先停止代理再启动。',
+        updateGuide:
+          '软件更新独立于云服务。从 1.x 升级前，先停止代理，退出旧版并备份数据。保留旧版和原档案，避免同时运行两个版本。回退前也要先停止代理、退出新版。新版新增的数据不会自动写回旧版。'
+      }
+    : {
+        registration: '1.x 按提示登记后，在设置中保存订阅地址。',
+        start: '1.x 首次打开后按提示完成使用登记。',
+        windowBehavior:
+          'macOS 版隐藏窗口 20 秒后会自动休眠，释放 WebView 内存，支持切换网络和从深度睡眠唤醒后恢复连接。',
+        modeSwitch:
+          '从小白模式进入专业模式，连续点击窗口左下角 7 次，也可以依次按 ↑ ↑ ↓ ↓ ← → ← → B A 切换模式。专业模式首页的“返回小白”可直接返回。',
+        repairGuide: '停止代理后仍不能联网，先尝试设置页的“修复”。需要重启应用时，可使用托盘里的“网络修复”。',
+        updateGuide: '手动安装前，请先停止代理并退出应用。'
+      };
+  const data = { ...release, ...copy, releaseLinks: releaseLinks(release) };
+  return template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
+    if (!Object.hasOwn(data, key)) throw new Error('Unknown website token ' + key);
+    return data[key];
+  });
+}
+
 export async function renderSitePages(index) {
   const root = new URL('../', import.meta.url);
   const header = index.match(/<div class="header-shell">[\s\S]*?<\/header>\s*<\/div>/)[0];
@@ -31,12 +76,12 @@ export async function renderSitePages(index) {
         .replace(/>\s*</g, '>\n<') + '\n'
     );
   }
-  const { windows: version, macos: macVersion, macFile, winFile, winPage, macPage, unified } = published;
+  const { windows: version, macos: macVersion, macFile, winFile, unified } = published;
   const download = `<section class="page-intro page-width centered-intro"><img class="intro-icon" src="assets/youyu-icon.png" width="72" height="72" alt=""/><h1>下载 YouYu</h1><p>两个平台都包含离线内核和桌宠。请自备订阅。</p></section>
     <section class="page-width download-page-options" aria-label="选择安装包">
     <article class="download-option"><span class="option-tag">macOS 14+\u3000Apple Silicon</span><h2>macOS 版</h2><p>通过菜单栏控制代理和节点。</p><ul><li>小白模式与专业模式</li><li>节点测速、连通性测试与 TUN</li><li>桌宠与应用内更新</li></ul><a class="button" href="${macFile}">下载 macOS 版（${macVersion}）</a></article>
     <article class="download-option"><span class="option-tag">Windows 10 / 11\u3000x64</span><h2>Windows 版</h2><p>通过系统托盘管理代理和桌宠。</p><ul><li>小白模式与专业模式</li><li>节点测速、连通性测试与 TUN</li><li>桌宠与应用内更新</li></ul><a class="button" href="${winFile}">下载 Windows 版（${version}）</a></article></section>
-    <section class="page-width download-support"><div><h2>安装前</h2><p>Mac 打开 DMG，将 YouYu 拖入“应用程序”。Windows 运行安装包，按提示完成安装。</p><p>请从官方 GitHub Release 下载，并对照同一版本的 SHA256 清单核验文件。</p></div><div class="resource-links"><a href="guide.html#start">首次安装与使用 <span aria-hidden="true">↗</span></a><a href="${macPage}">macOS 安装包与校验清单 <span aria-hidden="true">↗</span></a><a href="${winPage}">Windows 安装包与校验清单 <span aria-hidden="true">↗</span></a><a href="changelog.html">查看更新记录 <span aria-hidden="true">↗</span></a></div></section>
+    <section class="page-width download-support"><div><h2>安装前</h2><p>Mac 打开 DMG，将 YouYu 拖入“应用程序”。Windows 运行安装包，按提示完成安装。</p><p>请从官方 GitHub Release 下载，并对照同一版本的 SHA256 清单核验文件。</p></div><div class="resource-links"><a href="guide.html#start">首次安装与使用 <span aria-hidden="true">↗</span></a>${releaseLinks(published, true)}<a href="changelog.html">查看更新记录 <span aria-hidden="true">↗</span></a></div></section>
     <section class="page-width subpage-note"><h2>已经装过 YouYu？</h2><p>可以在设置中检查更新。手动安装前，请先停止代理并退出应用。</p><a class="story-link" href="guide.html#update">查看更新说明 <span aria-hidden="true">↗</span></a></section>`;
 
   const changelog = await readFile(new URL('CHANGELOG.md', root), 'utf8');
@@ -65,18 +110,13 @@ export async function renderSitePages(index) {
     })
     .join('');
   const changes = `<div class="reading-width"><header class="page-intro"><h1>更新记录</h1><p>记录 YouYu 的功能变化、改进和修复。</p><div class="version-line">Windows v${version}\u3000macOS v${macVersion}</div></header><div class="release-timeline">${timeline}</div></div>`;
-  const guide = (await readFile(new URL('site/pages/guide.html', root), 'utf8')).replace(
-    '{{start}}',
-    unified
-      ? '首次打开无需登记。需要云服务时，在专业模式左下角连续点击版本号 7 次，再按需开启。'
-      : '1.x 首次打开后按提示完成使用登记。'
-  );
+  const guide = renderReleaseText(await readFile(new URL('site/pages/guide.html', root), 'utf8'));
   return new Map([
     [
       'download.html',
       page('download.html', '下载', '下载 YouYu 的 macOS Apple Silicon 版或 Windows x64 版。', download)
     ],
-    ['guide.html', page('guide.html', '使用指南', 'YouYu 安装、登记、订阅、双模式操作、网络修复与更新指南。', guide)],
+    ['guide.html', page('guide.html', '使用指南', 'YouYu 安装、订阅、双模式操作、网络修复与更新指南。', guide)],
     ['changelog.html', page('changelog.html', '更新记录', '查看 YouYu 每个版本的功能变化、改进和修复。', changes)]
   ]);
 }
