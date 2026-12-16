@@ -180,7 +180,10 @@ export function useAppController() {
         if (snapshotStore.isMounted()) setSnapshotState('error');
         return;
       }
-      if (retry) initialSnapshotPromiseRef.current = undefined;
+      if (retry) {
+        setSettingsMessage('');
+        initialSnapshotPromiseRef.current = undefined;
+      }
       if (snapshotStore.isMounted()) setSnapshotState('loading');
       const generation = snapshotStore.getGeneration();
       try {

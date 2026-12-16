@@ -56,15 +56,18 @@ export async function installNativeBridge(): Promise<ComponentType> {
     installDesktopShell(mode, professionalScale, (next, animated) =>
       native.call<boolean>('Desktop.ResizeMain', next, animated)
     );
+    let failureReported = false;
     const observer = new MutationObserver(() => {
       const mounted = !!document.querySelector('.app-shell');
       if (mounted) observer.disconnect();
       else if (
+        failureReported ||
         !document.querySelector(
           '.renderer-snapshot-actions,.renderer-snapshot-state[role="alert"],.renderer-error-state'
         )
       )
         return;
+      failureReported = !mounted;
       void invoke('mainReady', { value: mounted });
     });
     observer.observe(document.getElementById('root')!, { childList: true, subtree: true });

@@ -50,12 +50,18 @@ export function App({
     return (
       <RendererSnapshotState
         title="状态读取失败"
+        message={controller.busy ? controller.busyLabel : controller.settingsMessage}
         actions={
           <>
-            <button type="button" className="wide-button" onClick={controller.retrySnapshot}>
+            <button type="button" className="wide-button" disabled={controller.busy} onClick={controller.retrySnapshot}>
               重试
             </button>
-            <button type="button" className="secondary-button" onClick={() => void controller.exportDiagnostics()}>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={controller.busy}
+              onClick={() => void controller.exportDiagnostics()}
+            >
               导出诊断
             </button>
           </>
@@ -172,11 +178,20 @@ export function App({
   );
 }
 
-function RendererSnapshotState({ title, actions }: { title: string; actions?: React.ReactNode }) {
+function RendererSnapshotState({
+  title,
+  actions,
+  message
+}: {
+  title: string;
+  actions?: React.ReactNode;
+  message?: string;
+}) {
   return (
     <main className="renderer-snapshot-state" aria-live="polite">
       <h1>{title}</h1>
       {actions && <div className="renderer-snapshot-actions">{actions}</div>}
+      {actions && <p role="status">{message}</p>}
     </main>
   );
 }

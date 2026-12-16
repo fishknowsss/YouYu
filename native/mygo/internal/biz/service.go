@@ -916,20 +916,22 @@ func (s *Service) readSnapshot(ctx context.Context, groups map[string]mihomoProx
 	}
 }
 
+func (s *Service) snapshotStatus() (status, lastErr string, errorCount, revision int) {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	status = s.status
+	if s.recoveryNeeded {
+		status = "failed"
+	}
+	return status, s.lastError, s.errorCount, s.subRevision
+}
+
 func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[string]mihomoProxyItem) (AppSnapshot, error) {
 	settings, err := s.settings.Read()
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-	s.stateMu.Lock()
-	status := s.status
-	if s.recoveryNeeded {
-		status = "failed"
-	}
-	lastErr := s.lastError
-	errCount := s.errorCount
-	subRev := s.subRevision
-	s.stateMu.Unlock()
+	status, lastErr, errCount, subRev := s.snapshotStatus()
 
 	running := status == "running" && s.mihomo.IsRunning()
 	var (
@@ -1004,6 +1006,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		}
 		configUpdatedAt = remoteSnap.Config.UpdatedAt
 	}
+	logLines, logCount, dropped := s.logs.snapshot(DiagnosticSnapshotLogLimit, false)
 	return AppSnapshot{
 		Status:                status,
 		CloudEnabled:          c != nil,
@@ -1033,10 +1036,10 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		Diagnostics: AppDiagnostics{
 			LastError:       lastErr,
 			ErrorCount:      errCount,
-			Logs:            s.logs.GetLogs(DiagnosticSnapshotLogLimit),
-			LogCount:        s.logs.Size(),
+			Logs:            logLines,
+			LogCount:        logCount,
 			LogCapacity:     s.logs.Capacity(),
-			DroppedLogCount: s.logs.DroppedCount(),
+			DroppedLogCount: dropped,
 			IssueKind:       ClassifyDiagnosticIssue(lastErr),
 		},
 	}, nil
@@ -1334,26 +1337,30 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		result = s.CancelOperation(id)
 
 	case "exportDiagnostics":
-		snap, sErr := s.ReadSnapshot(ctx)
-		if sErr != nil {
-			return nil, sErr
+		// Export is also offered when the first snapshot could not load.
+		// Do not depend on the controller, cloud session or valid settings.
+		status, lastErr, _, _ := s.snapshotStatus()
+		var features *FeatureSettings
+		if settings, readErr := s.settings.Read(); readErr == nil {
+			features = &settings.FeatureSettings
 		}
+		logs, count, dropped := s.logs.snapshot(s.logs.Capacity(), true)
 		text := BuildDiagnosticReport(DiagnosticReportInput{
 			ExportedAt:      time.Now(),
 			AppVersion:      s.opts.AppVersion,
 			BuildChannel:    "standard",
-			Status:          snap.Status,
+			Status:          status,
 			Platform:        s.platform.PlatformName(),
 			Architecture:    runtime.GOARCH,
 			OSRelease:       s.platform.OSRelease(),
-			Features:        snap.Features,
+			Features:        features,
 			Ports:           s.mihomo.Ports(),
-			LastError:       snap.Diagnostics.LastError,
-			Logs:            s.logs.GetExportLogs(s.logs.Capacity()),
+			LastError:       lastErr,
+			Logs:            logs,
 			LogCapacity:     s.logs.Capacity(),
-			DroppedLogCount: s.logs.DroppedCount(),
+			DroppedLogCount: dropped,
 		})
-		result = DiagnosticExportPayload{Text: text, Count: s.logs.Size()}
+		result = DiagnosticExportPayload{Text: text, Count: count}
 
 	default:
 		return nil, errors.New("此操作不可用")

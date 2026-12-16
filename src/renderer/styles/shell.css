@@ -519,6 +519,12 @@ textarea:focus-visible {
   font-size: 22px;
 }
 
+.renderer-snapshot-state p {
+  min-height: 1.5em;
+  margin: 0;
+  color: var(--ink);
+}
+
 .renderer-snapshot-actions {
   display: flex;
   gap: 10px;
