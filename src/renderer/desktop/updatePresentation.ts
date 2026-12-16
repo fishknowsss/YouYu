@@ -33,7 +33,7 @@ export function updatePresentation(update: AppUpdateSnapshot, busy: boolean, bus
   const active = checking || confirming || downloading || installing;
   const ready = offered && !active;
   const progress = Number.isFinite(update.percent) ? Math.max(0, Math.min(100, Math.round(update.percent!))) : 0;
-  let text = '当前版本 ' + update.currentVersion;
+  let text = '尚未检查';
   let label = '检查更新';
   if (installing) {
     text = updateInstallingMessage;

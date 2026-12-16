@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo"
+	"os"
 )
 
 func checkFirstUse(w *mygo.Window, check func(string, string) error, until func(string) error) error {
@@ -77,6 +78,12 @@ func verifyCoreRecovery(check func(string, string) error, until func(string) err
 	}
 	if err := verifyConnectivityInteraction(check, until); err != nil {
 		return err
+	}
+	if os.Getenv("YOUYU_VERIFY_APPEARANCE") == "1" {
+		if err := checkDesktopAppearance(desktop); err != nil {
+			return err
+		}
+		fmt.Println("Native light and dark window appearance passed")
 	}
 	if err := check("stop after recovery", `const s=await window.youyu.stop();return s.status==="stopped" && !!s.subscriptionUrl && !s.cloudEnabled;`); err != nil {
 		return err
@@ -166,6 +173,9 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 	}
 	if err := until(`return !!document.querySelector('.node-mode-toggle button:last-child[aria-pressed="true"]:not([aria-disabled="true"])');`); err != nil {
 		return fmt.Errorf("automatic choice not reflected on home: %w", err)
+	}
+	if err := check("regional fallback is informative", `const d=document.querySelector('.diagnostics-status');return d?.textContent.includes('已切换到其他地区')&&!d.querySelector('.diagnostics-repair,.diagnostics-error');`); err != nil {
+		return err
 	}
 	if n := delayRequests.Load(); n == 0 || n > 12 {
 		return fmt.Errorf("unexpected delay probes for first viable batch: %d", n)
