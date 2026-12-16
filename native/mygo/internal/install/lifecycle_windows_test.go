@@ -179,7 +179,6 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	}
 	// Use this test process as the mapped image in the isolated tree. Only
 	// the final prompt and real auto-start key are outside this fixture.
-	t.Setenv("APPDATA", profile)
 	image, e := os.ReadFile(os.Args[0])
 	if e != nil {
 		t.Fatal(e)
@@ -187,6 +186,8 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	if e = os.WriteFile(w.exe(), image, 0700); e != nil {
 		t.Fatal(e)
 	}
+	checkWindowsUpdateRollback(t, ctx, w, image, payload, meta.Version)
+	t.Setenv("APPDATA", profile)
 	remove := exec.CommandContext(ctx, w.exe(), "-test.run=^TestRemoveFixture$")
 	remove.Dir = filepath.Dir(w.dir)
 	remove.Env = append(os.Environ(), "YOUYU_REMOVE_FIXTURE_KEY="+w.key)
