@@ -49,6 +49,11 @@ rules: ["MATCH,节点选择"]
 	}
 	callSnapshot(t, svc, "start", "[]")
 	snap := callSnapshot(t, svc, "selectNode", `["local-b"]`)
+	meter.calls.Store(0)
+	read := callSnapshot(t, svc, "getSnapshot", "[]")
+	if read.CurrentNode != "local-b" || len(read.Nodes) != 2 || !read.Nodes[1].Active || meter.calls.Load() != 1 {
+		t.Fatalf("live groups and totals: node=%s calls=%d", read.CurrentNode, meter.calls.Load())
+	}
 	if snap.CurrentNode != "local-b" || len(snap.Nodes) != 2 {
 		t.Fatal("selection not reflected", snap.CurrentNode)
 	}

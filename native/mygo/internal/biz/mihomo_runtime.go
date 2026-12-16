@@ -655,6 +655,7 @@ func (s controllerStatus) Error() string { return fmt.Sprintf("mihomo api failed
 var controllerBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 
 type mihomoProxyItem struct {
+	Delay   int      `json:"delay"`
 	Type    string   `json:"type"`
 	Now     string   `json:"now"`
 	Fixed   string   `json:"fixed"`
@@ -804,6 +805,9 @@ func resolveCurrentNode(proxies map[string]mihomoProxyItem, sel mihomoProxyItem)
 }
 
 func latestDelayFromItem(item mihomoProxyItem) int {
+	if item.Delay > 0 && item.Delay < delayTestTimeoutMs {
+		return item.Delay
+	}
 	for i := len(item.History) - 1; i >= 0; i-- {
 		d := item.History[i].Delay
 		if d > 0 && d < delayTestTimeoutMs {
@@ -848,6 +852,17 @@ func DefaultStrategies(active string) []StrategyGroup {
 }
 
 func (m *MihomoProcess) GetCurrentNode(ctx context.Context) (string, error) {
+	m.cacheMu.Lock()
+	catalog := m.catalog
+	m.cacheMu.Unlock()
+	if catalog != nil {
+		_, current, err := m.readGroupState(ctx, catalog.root, false)
+		return current, err
+	}
+	return m.fullCurrentNode(ctx)
+}
+
+func (m *MihomoProcess) fullCurrentNode(ctx context.Context) (string, error) {
 	proxies, err := m.readGroups(ctx)
 	if err != nil {
 		return "", err
@@ -887,9 +902,22 @@ func (m *MihomoProcess) sampledNode(ctx context.Context, selected map[string]str
 			}
 		}
 	}
-	for depth := 0; name != "" && depth <= len(selected); depth++ {
-		next, group := selected[name]
+	current := followSelection(name, len(selected), func(n string) (string, bool) { child, ok := selected[n]; return child, ok })
+	if current != "" {
+		return current
+	}
+	current, _ = m.fullCurrentNode(ctx)
+	return current
+}
+
+// Follow only names read together, never the last displayed selection.
+func followSelection(name string, depthLimit int, child func(string) (string, bool)) string {
+	for depth := 0; name != "" && depth <= depthLimit; depth++ {
+		next, group := child(name)
 		if !group {
+			if depth == 0 {
+				return ""
+			}
 			if name == "DIRECT" || (!builtInProxyNames[name] && !IsBlockedSelectableNodeName(name)) {
 				return name
 			}
@@ -897,10 +925,7 @@ func (m *MihomoProcess) sampledNode(ctx context.Context, selected map[string]str
 		}
 		name = next
 	}
-	// Load-balanced groups can have an empty Now. Use the normal selector
-	// resolver with complete membership when a sample alone is ambiguous.
-	current, _ := m.GetCurrentNode(ctx)
-	return current
+	return ""
 }
 
 func (m *MihomoProcess) SetMode(ctx context.Context, mode string) error {

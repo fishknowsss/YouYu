@@ -39,9 +39,12 @@ type connectionSummary struct {
 // The desktop needs only the count for its UI. Its periodic traffic sample
 // also observes established TCP streams still waiting for a first reply.
 func getConnectionSummary(w http.ResponseWriter, r *http.Request) {
+	render.JSON(w, r, readDesktopUsage(r.URL.Query().Get("sample") == "1"))
+}
+
+func readDesktopUsage(sample bool) connectionSummary {
 	manager := statistic.DefaultManager
 	var result connectionSummary
-	sample := r.URL.Query().Get("sample") == "1"
 	manager.Range(func(t statistic.Tracker) bool {
 		result.Active++
 		if !sample {
@@ -70,7 +73,7 @@ func getConnectionSummary(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	render.JSON(w, r, result)
+	return result
 }
 
 // Resolve just the route used by the desktop's own loopback HTTP probe. The
