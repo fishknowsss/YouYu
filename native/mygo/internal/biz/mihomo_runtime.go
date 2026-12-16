@@ -195,6 +195,7 @@ type MihomoProcess struct {
 	ports           RuntimePorts
 	secret          string
 	loadedSubURL    string
+	liveMode        string
 	lastFetchPath   string
 	lastFetchedAt   time.Time
 	loadedInterface string
@@ -449,6 +450,7 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 		m.ports = ports
 		m.secret = settings.ControllerSecret
 		m.loadedSubURL = settings.SubscriptionURL
+		m.liveMode = settings.Mode
 		m.loadedInterface = candidate.physicalInterface
 		m.hasProviders = candidate.hasProviders
 	}
@@ -462,6 +464,9 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 		_ = m.Stop()
 		return RuntimePorts{}, err
 	}
+	if err = m.restoreSelection(ctx, settings, candidate); err != nil {
+		return RuntimePorts{}, errors.Join(err, m.Stop())
+	}
 	// Only admitted configurations become the rollback payload for hot reload.
 	if err = writeFileAtomic(filepath.Join(workDir, "config.yaml"), candidate.config); err != nil {
 		return RuntimePorts{}, errors.Join(err, m.Stop())
@@ -469,7 +474,6 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 	if err = m.acceptSubscription(candidate, nil); err != nil && m.logLine != nil {
 		m.logLine("无法保存已验证的订阅")
 	}
-	m.restoreSelection(ctx, settings)
 	return ports, nil
 }
 
@@ -482,7 +486,11 @@ func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings
 	}
 	return m.SelectStrategy(ctx, settings.Strategy)
 }
-func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettings) {
+
+func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettings, candidate *configurationCandidate) error {
+	if candidate.managed && settings.Strategy == "auto" {
+		return nil // Already the default of the freshly created groups.
+	}
 	err := m.applySelection(ctx, settings)
 	if errors.Is(err, errNodeMissing) && ctx.Err() == nil {
 		// Preserve the saved preference in case the node reappears.
@@ -491,9 +499,7 @@ func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettin
 			m.logLine("原节点不可用，已使用订阅默认节点")
 		}
 	}
-	if err != nil && ctx.Err() == nil && m.logLine != nil {
-		m.logLine("无法恢复节点选择")
-	}
+	return err
 }
 
 func (m *MihomoProcess) mihomoEnv() []string {
@@ -901,7 +907,13 @@ func (m *MihomoProcess) SetMode(ctx context.Context, mode string) error {
 	if mode != "rule" && mode != "global" && mode != "direct" {
 		return errors.New("无效的代理模式")
 	}
-	return m.ctrlRequest(ctx, http.MethodPatch, "/configs", map[string]string{"mode": mode}, nil)
+	if err := m.ctrlRequest(ctx, http.MethodPatch, "/configs", map[string]string{"mode": mode}, nil); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.liveMode = mode
+	m.mu.Unlock()
+	return nil
 }
 
 func (m *MihomoProcess) CloseConnection(ctx context.Context, id string) error {

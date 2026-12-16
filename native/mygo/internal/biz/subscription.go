@@ -34,6 +34,7 @@ type configurationCandidate struct {
 	cachePath         string
 	physicalInterface string
 	hasProviders      bool
+	managed           bool
 	cached            bool
 	fetched           bool
 }
@@ -168,6 +169,7 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 		}
 		providers, _ := parsed["proxy-providers"].(map[string]any)
 		candidate := &configurationCandidate{config: config, subscription: data, cachePath: cache, cached: cached, fetched: !cached, physicalInterface: iface, hasProviders: input.ProviderFile != "" || len(providers) > 0}
+		candidate.managed = parsed["proxy-groups"] == nil && parsed["rules"] == nil
 		// The controller parses live replacements atomically. During startup
 		// the real core itself parses stdin before we claim the OS proxy.
 		// Only refresh while stopped needs a separate validation process.
@@ -344,7 +346,9 @@ func (m *MihomoProcess) acceptSubscription(c *configurationCandidate, commit fun
 // the system proxy. A running core consumes a validated payload in place so
 // the mixed port and OS proxy ownership survive an update.
 func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *RemoteControlConfig, source subscriptionSource, commit func() error) error {
-	ports := m.Ports()
+	m.mu.Lock()
+	ports, liveMode := m.ports, m.liveMode
+	m.mu.Unlock()
 	live := ports.ControllerPort != 0
 	if !live {
 		var err error
@@ -383,7 +387,19 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 				return err
 			}
 		}
+		// Mode may have changed through PATCH since config.yaml was saved.
+		modeChanged := liveMode != st.Mode
+		if modeChanged {
+			if err = m.SetMode(ctx, st.Mode); err != nil {
+				return err
+			}
+		}
 		if err = m.acceptSubscription(candidate, commit); err != nil {
+			if modeChanged {
+				revert, done := context.WithTimeout(context.Background(), 3*time.Second)
+				defer done()
+				err = errors.Join(err, m.SetMode(revert, liveMode))
+			}
 			return err
 		}
 		m.mu.Lock()
@@ -394,6 +410,12 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 			m.resetNodes()
 		}
 		return nil
+	}
+	// Only a different payload needs a rollback image. Selection and mode
+	// can both have changed in memory since the previous config was loaded.
+	priorGroups, err := m.readGroups(ctx)
+	if err != nil {
+		return err
 	}
 	reload := func(ctx context.Context, data []byte) error {
 		return m.ctrlRequest(ctx, http.MethodPut, "/configs?force=true", map[string]string{"payload": string(data)}, nil)
@@ -406,6 +428,9 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 		return errRejectedConfig
 	}
 	if err == nil {
+		err = m.restoreSelection(ctx, st, candidate)
+	}
+	if err == nil {
 		err = writeFileAtomic(file, candidate.config)
 		if err == nil {
 			err = m.acceptSubscription(candidate, commit)
@@ -416,14 +441,18 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 		// transport was canceled. Restore the former runtime and file.
 		revert, done := context.WithTimeout(context.Background(), 5*time.Second)
 		defer done()
-		return errors.Join(err, reload(revert, previous), writeFileAtomic(file, previous))
+		rollback := reload(revert, previous)
+		if rollback == nil {
+			rollback = errors.Join(m.restoreGroups(revert, priorGroups), m.SetMode(revert, liveMode))
+		}
+		return errors.Join(err, rollback, writeFileAtomic(file, previous))
 	}
 	m.mu.Lock()
 	m.loadedSubURL = st.SubscriptionURL
 	m.loadedInterface = candidate.physicalInterface
+	m.liveMode = st.Mode
 	m.hasProviders = candidate.hasProviders
 	m.mu.Unlock()
 	m.resetNodes()
-	m.restoreSelection(ctx, st)
 	return nil
 }

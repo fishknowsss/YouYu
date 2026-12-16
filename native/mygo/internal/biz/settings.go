@@ -273,8 +273,16 @@ func fromPersisted(p persistedSettings, origVer int) AppSettings {
 
 func (s *SettingsStore) writeLocked(v AppSettings) error {
 	v.SubscriptionURL = v.LocalSubscriptionURL
-	if s.current != nil && *s.current == v {
-		return nil
+	if s.current != nil {
+		old := *s.current
+		// Reads detach the legacy position. Equal coordinates can have
+		// different pointers and still describe an unchanged preference.
+		if old.PetWindow != nil && v.PetWindow != nil && *old.PetWindow == *v.PetWindow {
+			old.PetWindow = v.PetWindow
+		}
+		if old == v {
+			return nil
+		}
 	}
 	p := persistedSettings{
 		SettingsVersion:                  v.SettingsVersion,

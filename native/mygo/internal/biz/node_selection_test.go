@@ -52,16 +52,44 @@ rules: ["MATCH,节点选择"]
 	if snap.CurrentNode != "local-b" || len(snap.Nodes) != 2 {
 		t.Fatal("selection not reflected", snap.CurrentNode)
 	}
+	select {
+	case <-svc.DesktopChanges():
+	default:
+	}
 	meter.writes.Store(0)
 	next := callSnapshot(t, svc, "selectNode", `["local-b"]`)
 	if next.CurrentNode != snap.CurrentNode || meter.writes.Load() != 0 {
 		t.Fatal("duplicate selection disturbed the live connection")
+	}
+	select {
+	case <-svc.DesktopChanges():
+		t.Fatal("redundant desktop refresh while already running")
+	default:
 	}
 	groups, err := m.readGroups(t.Context())
 	if err != nil || groups["自动选择"].Fixed != "" {
 		t.Fatal("manual selection pinned an automatic group", err)
 	}
 	failure := errors.New("settings not writable")
+	// Mode is patched without rewriting the original YAML. The previous
+	// runtime therefore includes more than the original payload.
+	callSnapshot(t, svc, "setMode", `["global"]`)
+	replaced.Store(true)
+	candidate := st
+	candidate.SubscriptionURL = server.URL + "/list"
+	candidate.SelectedNode = "local-c"
+	if e := m.reload(t.Context(), candidate, nil, refreshSubscription, func() error { return failure }); !errors.Is(e, failure) {
+		t.Fatal("missing reload failure", e)
+	}
+	replaced.Store(false)
+	var config struct{ Mode string }
+	if err = m.ctrlRequest(t.Context(), http.MethodGet, "/configs", nil, &config); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := m.GetCurrentNode(t.Context())
+	if err != nil || restored != "local-b" || config.Mode != "global" {
+		t.Fatal("failed reload changed the route", restored, config.Mode, err)
+	}
 	if _, _, err = m.selectNode(t.Context(), "local-a", func() error { return failure }); !errors.Is(err, failure) {
 		t.Fatal("commit unexpectedly succeeded")
 	}
@@ -140,4 +168,12 @@ func TestLiveGlobalSelection(t *testing.T) {
 	if err != nil || saved.SelectedNode != "removed-node" || saved.Strategy != "manual" {
 		t.Fatal("lost manual preference", err)
 	}
+	plain.Store(false)
+	callSnapshot(t, s, "updateSubscription", "[]")
+	callSnapshot(t, s, "selectNode", "[\"local-a\"]")
+	callSnapshot(t, s, "stop", "[]")
+	check("start", "local-a", "local-a")
+	callSnapshot(t, s, "stop", "[]")
+	callSnapshot(t, s, "selectStrategy", "[\"auto\"]")
+	check("start", "出口", "local-b")
 }

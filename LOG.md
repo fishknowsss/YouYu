@@ -221,3 +221,9 @@
 - 测试初期本机请求被规则直连。改用全局模式并取消测试预置后，真实控制器返回 GLOBAL=DIRECT、节点选择=Stuck，复现没有“自动选择”分组时绕过当前出口。修复无命名策略、自定义选择组、仅含规则与节点、已保存节点下线时的路径。生成的配置用 GLOBAL 引用主选择组，省掉重复节点表和首连后补写。订阅自己的分组保留，缺失的历史手选项也保留。
 - Windows 单份内核 31923200 B，SHA256 30b4541259b0376d30e10c3da910bbbe58d1d6f710e54b0586d73c71076a7fc2。build:core、validate:mihomo 通过。实际回环代理连续返回 502，前两次不触发，第三次触发。手动模式无额外探测，自动模式完成切换，既有流收完尾部，新请求返回成功。单站失败且当前出口仍可用时留在原节点。隔离测试 TestLiveRouteRecovery、TestLiveGlobalSelection、TestRouteRecoveryPolicy 及相关节点和流量用例通过 -race。
 - npm run test:product 使用重新构建的原生程序与上述内核。全新测试档案从调用到 Windows 进程时间戳 193 ms，至 Start 返回再过 5166 ms，28 ms 后完成迁移，窗口首次可见累计 5763 ms。此处包含尚未定位的系统启动等待，不能只报 404 ms。隐藏后 WebView 子进程归零，3 秒内私有提交 60.4 MiB，单逻辑核 CPU 0.00%。第二实例激活 302 ms。同一文件随后模拟登录启动 35 ms，迁移累计 56 ms，关闭桌宠时无 WebView，托盘首次打开 362 ms。未改真实登录项。
+
+## 2026-12-16，取消重复选点落盘
+
+- 基于 089a75d。追踪到 Mihomo 的 SetSelected 每改一个组就同步等待一次数据库批次，Go 已独立保存用户意图。关闭内核 store-selected，保留 fake IP 缓存和应用设置的同步原子写入。生成分组默认自动时不再读组再确认。手选在内核重开后仍生效，改回自动后不再继承同名分组的旧缓存。重复手选不额外通知主窗和托盘重新取数。只有订阅来源或刷新间隔变化才重排定时刷新，保留启停及手动刷新调度。旧桌宠位置按坐标比较，避免同值设置重复写盘。
+- 原有保存失败回退只重载上一个配置文件。先切全局，再让订阅提交失败，实测节点还在 local-b，但模式从 global 变回 rule。现在只在替换运行中的配置前记下所选组，恢复失败或保存失败时按原载荷、运行时分组和模式一起回退。正常选点不写第二份档案。
+- Windows 回环真实内核，256 个节点，BenchmarkLiveController 各 180 次。切换 14.03 → 2.59 ms，控制器 6 次请求含 3 次变更，已连接快照 0.45 → 0.44 ms，重复选择 0.51 → 0.61 ms 且无变更。TestLiveNodeSelection、TestLiveGlobalSelection、TestSettingsCacheDetachedAndCommitOnly、TestWindowsMihomoLoopback 等通过。确认了写失败恢复 global 和 local-b、重启恢复手选、改回自动后恢复订阅默认出口、不同坐标仍会保存。
