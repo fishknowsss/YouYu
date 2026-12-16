@@ -1434,7 +1434,7 @@ func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, err
 	if err := s.startLocked(ctx); err != nil {
 		return AppSnapshot{}, err
 	}
-	groups, changed, err := s.mihomo.selectNode(ctx, name, func() error {
+	groups, changed, err := s.mihomo.selectNode(ctx, name, s.tracker.beforeNodeChange(name), func() error {
 		strat := "manual"
 		_, err := s.settings.Update(AppSettingsInput{
 			SelectedNode: NullableString{Set: true, Valid: true, Value: name},
@@ -1539,7 +1539,11 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 			err = s.mihomo.SetMode(ctx, updated.Mode)
 		}
 		if err == nil && selectionChanged {
-			err = s.mihomo.applySelection(ctx, updated)
+			target := StrategyTargets[updated.Strategy]
+			if updated.Strategy == "manual" {
+				target = updated.SelectedNode
+			}
+			err = s.mihomo.applySelection(ctx, updated, s.tracker.beforeNodeChange(target))
 		}
 		if err == nil {
 			err = commit()
@@ -1551,7 +1555,7 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 				err = errors.Join(err, s.mihomo.SetMode(rollback, prev.Mode))
 			}
 			if selectionChanged {
-				err = errors.Join(err, s.mihomo.applySelection(rollback, prev))
+				err = errors.Join(err, s.mihomo.applySelection(rollback, prev, nil))
 			}
 		}
 	default:

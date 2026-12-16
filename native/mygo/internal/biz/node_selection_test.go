@@ -154,7 +154,7 @@ rules: ["MATCH,节点选择"]
 	if err != nil || restored != "local-b" || config.Mode != "global" {
 		t.Fatal("failed reload changed the route", restored, config.Mode, err)
 	}
-	if _, _, err = m.selectNode(t.Context(), "local-a", func() error { return failure }); !errors.Is(err, failure) {
+	if _, _, err = m.selectNode(t.Context(), "local-a", nil, func() error { return failure }); !errors.Is(err, failure) {
 		t.Fatal("commit unexpectedly succeeded")
 	}
 	current, err := m.GetCurrentNode(t.Context())
@@ -227,7 +227,7 @@ rules: ["MATCH,节点选择"]
 		t.Fatal(err)
 	}
 	failure := errors.New("settings not writable")
-	if _, _, err := m.selectNode(t.Context(), "local-a", func() error { return failure }); !errors.Is(err, failure) {
+	if _, _, err := m.selectNode(t.Context(), "local-a", nil, func() error { return failure }); !errors.Is(err, failure) {
 		t.Fatal("uncommitted change", err)
 	}
 	groups, err := m.readGroups(t.Context())

@@ -64,8 +64,8 @@ func (item mihomoProxyItem) automatic() bool {
 
 // Always read live choices and pins for rollback. A static catalog already
 // knows which selector owns the route until the next config replacement.
-func (m *MihomoProcess) selectionGroups(ctx context.Context) (map[string]mihomoProxyItem, string, error) {
-	groups, err := m.readGroups(ctx)
+func (m *MihomoProcess) selectionGroups(ctx context.Context, sample selectionSample) (map[string]mihomoProxyItem, string, error) {
+	groups, err := m.selectedGroups(ctx, nil, sample)
 	if err != nil {
 		return nil, "", err
 	}
@@ -185,7 +185,7 @@ func (m *MihomoProcess) updateSelection(ctx context.Context, groups map[string]m
 	live = groups
 	if expected != "" {
 		if changed {
-			live, err = m.selectedGroups(ctx, groups)
+			live, err = m.selectedGroups(ctx, groups, nil)
 			if err != nil {
 				return nil, false, err
 			}
@@ -204,7 +204,7 @@ func (m *MihomoProcess) updateSelection(ctx context.Context, groups map[string]m
 	return live, changed, err
 }
 
-func (m *MihomoProcess) selectNode(ctx context.Context, name string, commit func() error) (map[string]mihomoProxyItem, bool, error) {
+func (m *MihomoProcess) selectNode(ctx context.Context, name string, sample selectionSample, commit func() error) (map[string]mihomoProxyItem, bool, error) {
 	if IsBlockedSelectableNodeName(name) {
 		return nil, false, errNodeMissing
 	}
@@ -220,14 +220,14 @@ func (m *MihomoProcess) selectNode(ctx context.Context, name string, commit func
 			return nil, false, err
 		}
 		if !slices.ContainsFunc(steps, func(step selectionStep) bool { return catalog.routes[step.group].automatic() }) {
-			groups, err := m.selectedGroups(ctx, catalog.routes)
+			groups, err := m.selectedGroups(ctx, catalog.routes, sample)
 			if err != nil {
 				return nil, false, err
 			}
 			return m.updateSelection(ctx, groups, steps, name, commit)
 		}
 	}
-	groups, root, err := m.selectionGroups(ctx)
+	groups, root, err := m.selectionGroups(ctx, sample)
 	if err != nil {
 		return nil, false, err
 	}
@@ -239,7 +239,7 @@ func (m *MihomoProcess) selectNode(ctx context.Context, name string, commit func
 }
 
 func (m *MihomoProcess) SelectNode(ctx context.Context, name string) error {
-	_, _, err := m.selectNode(ctx, name, nil)
+	_, _, err := m.selectNode(ctx, name, nil, nil)
 	return err
 }
 
@@ -267,12 +267,12 @@ func defaultSelection(groups map[string]mihomoProxyItem, root string) []selectio
 	return nil
 }
 
-func (m *MihomoProcess) SelectStrategy(ctx context.Context, strategy string) error {
+func (m *MihomoProcess) selectStrategy(ctx context.Context, strategy string, sample selectionSample) error {
 	target, ok := StrategyTargets[strategy]
 	if !ok {
 		return errors.New("无效的节点策略")
 	}
-	groups, root, err := m.selectionGroups(ctx)
+	groups, root, err := m.selectionGroups(ctx, sample)
 	if err != nil {
 		return err
 	}
@@ -510,7 +510,7 @@ func (s *Service) runAutomaticLocked(parent context.Context, failed string, avoi
 	if reachable != nil {
 		return AppSnapshot{}, nil
 	}
-	groups, changed, err := s.mihomo.applyAutomatic(ctx, name, failed, func() error {
+	groups, changed, err := s.mihomo.applyAutomatic(ctx, name, failed, s.tracker.beforeNodeChange(name), func() error {
 		if failed != "" {
 			return nil
 		}
@@ -545,8 +545,8 @@ func (s *Service) runAutomaticLocked(parent context.Context, failed string, avoi
 
 // Prefer the subscription's automatic group. For a selector-only subscription
 // the app chooses the leaf and still remembers automatic user intent.
-func (m *MihomoProcess) applyAutomatic(ctx context.Context, name, failed string, commit func() error) (map[string]mihomoProxyItem, bool, error) {
-	groups, root, err := m.selectionGroups(ctx)
+func (m *MihomoProcess) applyAutomatic(ctx context.Context, name, failed string, sample selectionSample, commit func() error) (map[string]mihomoProxyItem, bool, error) {
+	groups, root, err := m.selectionGroups(ctx, sample)
 	if err != nil {
 		return nil, false, err
 	}

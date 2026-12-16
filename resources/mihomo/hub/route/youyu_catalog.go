@@ -58,6 +58,13 @@ func getDesktopCatalog(w http.ResponseWriter, r *http.Request) {
 		result["runtime"] = readDesktopUsage(false)
 	}
 	routes := tunnel.ReadDesktopRoutes()
+	// A selection with pins needs the full groups and old traffic totals
+	// together, but not a second copy of the providers or node history.
+	if query.Get("groups") == "1" {
+		result["groups"] = routes.Groups
+		render.JSON(w, r, result)
+		return
+	}
 	sources := routes.Providers
 	var revision uint64
 	stateOnly := query.Get("state") == "1"

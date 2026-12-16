@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -227,5 +228,80 @@ func TestRouteRecoveryPolicy(t *testing.T) {
 	m.markFailed(m.generation-1, "obsolete")
 	if len(m.failover.avoidUntil) != 0 || !m.failover.nextCheck.IsZero() {
 		t.Fatal("carried stale failure into a new network")
+	}
+}
+
+func TestLiveNodeTrafficBoundary(t *testing.T) {
+	subscription, names := localSubscription(2)
+	payload := strings.Repeat("x", 32<<10)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sub":
+			_, _ = w.Write(subscription)
+		case "/first":
+			_, _ = io.WriteString(w, payload)
+		case "/second":
+			_, _ = io.WriteString(w, payload[:4096])
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	s, _ := realCore(t, server.URL)
+	st := defaultSettings()
+	st.Mode, st.RuleProfile = "global", "subscription"
+	st.Strategy, st.SelectedNode = "manual", names[0]
+	st.LocalSubscriptionURL = server.URL + "/sub"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	start := callSnapshot(t, s, "start", "[]")
+	if start.CurrentNode != names[0] {
+		t.Fatal("initial selection", start.CurrentNode)
+	}
+	proxy, _ := url.Parse(s.proxyURL())
+	client := http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}, Timeout: 5 * time.Second}
+	get := func(path string, bytes int64) {
+		t.Helper()
+		resp, err := client.Get(server.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if err != nil || n != bytes || resp.StatusCode != 200 {
+			t.Fatal(n, err, resp.StatusCode)
+		}
+	}
+	get("/first", int64(len(payload)))
+	switched := callSnapshot(t, s, "selectNode", `["local-001"]`)
+	// The pre-switch query can be overtaken by a periodic sample. Use
+	// actual controller readings on both sides of another transfer and
+	// deliver the earlier one after the new one has reached the ledger.
+	at := time.Now()
+	earlier, err := s.mihomo.readDesktopCatalog(t.Context(), "&groups=1", true)
+	if err != nil || earlier.Runtime == nil {
+		t.Fatal("missing usage", err)
+	}
+	get("/second", 4096)
+	if err = s.tracker.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.tracker.beforeNodeChange(names[0])(at, earlier.Groups, *earlier.Runtime)
+	stoppedCounters, err := s.mihomo.readStats(t.Context(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := callSnapshot(t, s, "stop", "[]")
+	s.traffic.mu.Lock()
+	first, second := s.traffic.cached.NodeUsage[names[0]], s.traffic.cached.NodeUsage[names[1]]
+	s.traffic.mu.Unlock()
+	total := stopped.Traffic
+	t.Logf("download counted before switch=%d node A=%d node B=%d total=%d", switched.Traffic.TotalDownload, first.Download, second.Download, total.TotalDownload)
+	if first.Download < int64(len(payload)) || second.Download < 4096 || switched.Traffic.TotalDownload != first.Download ||
+		first.Download+second.Download != total.TotalDownload || first.Upload+second.Upload != total.TotalUpload ||
+		total.TotalDownload != stoppedCounters.DownloadTotal || total.TotalUpload != stoppedCounters.UploadTotal ||
+		total.NodeUsage.MostUsed == nil || total.NodeUsage.MostUsed.Name != names[0] {
+		t.Fatal("usage moved to another node or counted twice")
 	}
 }

@@ -526,24 +526,25 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 	return ports, nil
 }
 
-func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings) error {
+func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings, sample selectionSample) error {
 	if settings.Strategy == "manual" {
 		if settings.SelectedNode == "" {
-			return m.SelectStrategy(ctx, "auto")
+			return m.selectStrategy(ctx, "auto", sample)
 		}
-		return m.SelectNode(ctx, settings.SelectedNode)
+		_, _, err := m.selectNode(ctx, settings.SelectedNode, sample, nil)
+		return err
 	}
-	return m.SelectStrategy(ctx, settings.Strategy)
+	return m.selectStrategy(ctx, settings.Strategy, sample)
 }
 
 func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettings, candidate *configurationCandidate) error {
 	if candidate.managed && settings.Strategy == "auto" {
 		return nil // Already the default of the freshly created groups.
 	}
-	err := m.applySelection(ctx, settings)
+	err := m.applySelection(ctx, settings, nil)
 	if errors.Is(err, errNodeMissing) && ctx.Err() == nil {
 		// Preserve the saved preference in case the node reappears.
-		err = m.SelectStrategy(ctx, "auto")
+		err = m.selectStrategy(ctx, "auto", nil)
 		if err == nil && m.logLine != nil {
 			m.logLine("原节点不可用，已使用订阅默认节点")
 		}
