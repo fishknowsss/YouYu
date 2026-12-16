@@ -22,6 +22,7 @@ var checkNativeNetwork func()
 
 func init() {
 	var stdio, interaction bool
+	var soak time.Duration
 	verification.parse = func() bool {
 		flag.BoolVar(&verifyWindow, "verify-window", false, "verify a disposable product profile")
 		if checkNativeNetwork != nil {
@@ -29,7 +30,14 @@ func init() {
 		}
 		flag.BoolVar(&stdio, "business-stdio", false, "isolated native service verification")
 		flag.BoolVar(&interaction, "interaction", false, "interactive input fixture")
+		flag.DurationVar(&soak, "soak", 0, "run a hidden desktop session forwarding loopback traffic")
 		flag.Parse()
+		if soak != 0 {
+			if soak < time.Minute || liveNetworkCheck || stdio || interaction {
+				log.Fatal("soak needs at least one minute and its own isolated process")
+			}
+			verifyWindow = true
+		}
 		if stdio {
 			args := flag.Args()
 			if len(args) < 3 {
@@ -70,6 +78,12 @@ func init() {
 	}
 	verification.run = func() {
 		switch {
+		case soak > 0:
+			if err := checkConnectedIdle(soak); err != nil {
+				fail(err)
+				return
+			}
+			mygo.App.Quit()
 		case liveNetworkCheck:
 			checkNativeNetwork()
 		case interaction:

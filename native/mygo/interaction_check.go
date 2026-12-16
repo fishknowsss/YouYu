@@ -161,6 +161,16 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 		return fmt.Errorf("expected 15 loopback requests, got %d", n)
 	}
 	fmt.Println("Single batch: 15 local TLS probes, streamed rows, home availability updated")
+	if err := check("automatic route", `const b=document.querySelector(".node-mode-toggle button:last-child");if(!b||b.getAttribute("aria-pressed")!=="false")return false;b.click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !!document.querySelector('.node-mode-toggle button:last-child[aria-pressed="true"]:not([aria-disabled="true"])');`); err != nil {
+		return fmt.Errorf("automatic choice not reflected on home: %w", err)
+	}
+	if n := delayRequests.Load(); n == 0 || n > 12 {
+		return fmt.Errorf("unexpected delay probes for first viable batch: %d", n)
+	}
+	fmt.Printf("Automatic route: %d loopback probes for 256 nodes\n", delayRequests.Load())
 	return nil
 }
 
