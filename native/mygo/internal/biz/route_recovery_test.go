@@ -100,6 +100,7 @@ rules: ["MATCH,节点选择"]
 	if initial := stats(); initial.Selected["GLOBAL"] != SelectorName {
 		t.Fatalf("global mode bypasses selected node: %+v", initial.Selected)
 	}
+	callSnapshot(t, s, "selectNode", `["Stuck"]`)
 	fail(2)
 	if v := stats(); v.FailedAt != 0 {
 		t.Fatal("counted core retries as separate connections")
@@ -109,7 +110,6 @@ rules: ["MATCH,节点选择"]
 	if !v.failedRoute("Stuck") || v.FailedAt == 0 || health.Load() != 0 {
 		t.Fatalf("missing failure on selected route %+v attempts=%d probes=%d", v, attempts.Load(), health.Load())
 	}
-	callSnapshot(t, s, "selectNode", `["Stuck"]`)
 	before := attempts.Load()
 	s.recoverFailedRoute("Stuck", v.FailedAt)
 	if attempts.Load() != before || health.Load() != 0 {
@@ -159,10 +159,14 @@ rules: ["MATCH,节点选择"]
 	}
 	fail(3)
 	failed := stats()
-	if err = s.tracker.Flush(t.Context()); err != nil {
-		t.Fatal(err)
+	// The read-only controller observation supplies the time of the third
+	// final failure. No desktop refresh, Flush, synthetic traffic or probe
+	// may trigger recovery during the measured interval.
+	if !failed.failedRoute("Stuck") || failed.FailedAt == 0 {
+		t.Fatal("no final failure timestamp")
 	}
-	for deadline := time.Now().Add(3 * time.Second); ; {
+	since := time.UnixMilli(failed.FailedAt)
+	for deadline := since.Add(3 * time.Second); ; {
 		m.cacheMu.Lock()
 		expiry := m.failover.avoidUntil["Stuck"]
 		m.cacheMu.Unlock()
@@ -174,15 +178,6 @@ rules: ["MATCH,节点选择"]
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	close(finish)
-	tail, err := io.ReadAll(stream.Body)
-	if err != nil || string(tail) != "after" {
-		t.Fatal("background switch interrupted an existing stream", err)
-	}
-	snap := callSnapshot(t, s, "getSnapshot", "[]")
-	if snap.CurrentNode != "Healthy" || snap.Strategy != "auto" || health.Load() == 0 {
-		t.Fatal("not on replacement", snap.CurrentNode, snap.Strategy, health.Load())
-	}
 	resp, err := client.Get(server.URL + "/data")
 	if err != nil {
 		t.Fatal(err)
@@ -191,6 +186,20 @@ rules: ["MATCH,节点选择"]
 	resp.Body.Close()
 	if err != nil || string(data) != "ok" {
 		t.Fatal("new streams not using replacement", err)
+	}
+	elapsed := time.Since(since)
+	t.Logf("third completed TCP failure to first new successful HTTP response: %s, health probes=%d", elapsed, health.Load())
+	if elapsed > 3*time.Second {
+		t.Errorf("delivery took %s", elapsed)
+	}
+	close(finish)
+	tail, err := io.ReadAll(stream.Body)
+	if err != nil || string(tail) != "after" {
+		t.Fatal("background switch interrupted an existing stream", err)
+	}
+	snap := callSnapshot(t, s, "getSnapshot", "[]")
+	if snap.CurrentNode != "Healthy" || snap.Strategy != "auto" || health.Load() == 0 {
+		t.Fatal("not on replacement", snap.CurrentNode, snap.Strategy, health.Load())
 	}
 	// A remote site can fail even while the active route is healthy.
 	beforeHealth := health.Load()
