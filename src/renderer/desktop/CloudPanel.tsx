@@ -49,6 +49,9 @@ export function CloudPanel({
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();
+    // Announce the dialog itself. Tab reaches Close, and editable forms
+    // move focus to their first field below.
+    element.focus({ preventScroll: true });
     return () => element.close();
   }, []);
   useEffect(() => {

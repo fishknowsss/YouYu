@@ -105,13 +105,29 @@ func initMacObjc() {
 	})
 }
 
+// Give WebKit the keyboard while the window is still hidden. Otherwise
+// AppKit walks the key view loop on activation and selects the first button.
+func setWebResponder(win objc.ID) {
+	sel := objc.RegisterName
+	views := win.Send(sel("contentView")).Send(sel("subviews"))
+	for i, n := uintptr(0), uintptr(views.Send(sel("count"))); i < n; i++ {
+		v := views.Send(sel("objectAtIndex:"), i)
+		if v.Send(sel("isKindOfClass:"), objc.GetClass("WKWebView")) != 0 {
+			win.Send(sel("makeFirstResponder:"), v)
+			return
+		}
+	}
+}
+
 func configureMainChrome(w *mygo.Window) {
 	initMacObjc()
 	mygo.RunOnMain(func() {
 		bounds := w.ContentBounds()
 		// NSWindowToolbarStyleUnified (macOS 11+). Keep AppKit's circular
 		// controls in one row, with its larger, inset toolbar margins.
-		objc.ID(w.NativeHandle()).Send(selSetToolbarStyl, int64(3))
+		win := objc.ID(w.NativeHandle())
+		win.Send(selSetToolbarStyl, int64(3))
+		setWebResponder(win)
 		// AppKit changes the frame/content conversion and can bump minSize when
 		// the toolbar style changes. Restore content bounds and lock minSize to match.
 		w.SetContentBounds(bounds)
@@ -216,7 +232,9 @@ func raiseNoticeAbovePet(w *mygo.Window) {
 	}
 	initMacObjc()
 	mygo.RunOnMain(func() {
-		objc.ID(w.NativeHandle()).Send(selSetLevel, int64(5))
+		win := objc.ID(w.NativeHandle())
+		setWebResponder(win)
+		win.Send(selSetLevel, int64(5))
 	})
 }
 
