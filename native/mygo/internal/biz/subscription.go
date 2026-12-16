@@ -384,7 +384,7 @@ func (m *MihomoProcess) validateConfiguration(ctx context.Context, c *configurat
 	cmd.Stdin = bytes.NewReader(c.config)
 	cmd.Env = m.mihomoEnv()
 	// Validation output may contain raw credentials. Never expose it to logs.
-	cleanup, err := m.platform.StartChildProcess(cmd)
+	cleanup, err := m.startCoreProcess(cmd)
 	if err == nil {
 		err = cmd.Wait()
 		cleanup()

@@ -184,6 +184,7 @@ type MihomoProcess struct {
 	mu               sync.Mutex
 	binaryPath       string
 	expectedHash     string
+	verifiedCore     *verifiedCore // owned by Service.opMu
 	userDataDir      string
 	platform         PlatformAdapter
 	logLine          func(string)
@@ -281,6 +282,21 @@ func (m *MihomoProcess) readPhysicalUplink(ctx context.Context) (string, error) 
 	return m.platform.ResolvePhysicalUplink(ctx)
 }
 
+// Keep one Windows handle after hashing. Only an OS-enforced deny-write
+// and deny-delete handle can authorize reuse. File metadata alone cannot.
+type verifiedCore struct {
+	file   *os.File
+	info   os.FileInfo
+	digest string
+}
+
+func (m *MihomoProcess) releaseCore() {
+	if m.verifiedCore != nil {
+		m.verifiedCore.file.Close()
+		m.verifiedCore = nil
+	}
+}
+
 func (m *MihomoProcess) verifyBinary() error {
 	if len(m.expectedHash) != 64 {
 		return errors.New("缺少内核校验信息")
@@ -289,18 +305,47 @@ func (m *MihomoProcess) verifyBinary() error {
 	if err != nil || !info.Mode().IsRegular() {
 		return errors.New("未找到内置代理内核")
 	}
-	f, err := os.Open(m.binaryPath)
+	if prior := m.verifiedCore; prior != nil {
+		if prior.digest == m.expectedHash && os.SameFile(prior.info, info) {
+			return nil
+		}
+		m.releaseCore()
+	}
+	f, pinned, err := openCoreFile(m.binaryPath)
 	if err != nil {
 		return errors.New("无法读取内置代理内核")
 	}
-	defer f.Close()
+	actual, err := f.Stat()
+	if err != nil || !actual.Mode().IsRegular() || !os.SameFile(info, actual) {
+		f.Close()
+		return errCoreIntegrity
+	}
 	hash := sha256.New()
 	if _, err = io.Copy(hash, f); err != nil || hex.EncodeToString(hash.Sum(nil)) != m.expectedHash {
-		return errors.New("内核校验失败，请重新安装")
+		f.Close()
+		return errCoreIntegrity
+	}
+	if pinned {
+		m.verifiedCore = &verifiedCore{file: f, info: actual, digest: m.expectedHash}
+	} else {
+		f.Close()
 	}
 	return nil
 }
 
+// A parent directory could have changed during a subscription download.
+// Match the execution path to the protected file directly before launch.
+func (m *MihomoProcess) startCoreProcess(cmd *exec.Cmd) (func(), error) {
+	if pinned := m.verifiedCore; pinned != nil {
+		if info, err := os.Lstat(cmd.Path); err != nil || !info.Mode().IsRegular() || !os.SameFile(info, pinned.info) {
+			m.releaseCore()
+			return nil, errCoreIntegrity
+		}
+	}
+	return m.platform.StartChildProcess(cmd)
+}
+
+var errCoreIntegrity = errors.New("内核校验失败，请重新安装")
 var errRejectedConfig = errors.New("订阅配置校验失败")
 var errEarlyExit = errors.New("代理内核启动后提前退出")
 
@@ -356,7 +401,7 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 	if err != nil {
 		return RuntimePorts{}, err
 	}
-	release, err := m.platform.StartChildProcess(cmd)
+	release, err := m.startCoreProcess(cmd)
 	if err != nil {
 		_ = input.Close()
 		return RuntimePorts{}, fmt.Errorf("启动代理内核失败: %w", err)

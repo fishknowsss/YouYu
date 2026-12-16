@@ -16,6 +16,19 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func openCoreFile(name string) (*os.File, bool, error) {
+	path, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return nil, false, err
+	}
+	h, err := windows.CreateFile(path, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, false, err
+	}
+	return os.NewFile(uintptr(h), name), true, nil
+}
+
 var errLegacyBusy = errors.New("旧版数据正被占用，请退出旧版后重试")
 
 // The Windows 1.x single-instance lock is scoped to the user data directory.

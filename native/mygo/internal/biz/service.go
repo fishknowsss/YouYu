@@ -322,6 +322,7 @@ func (s *Service) closeService(repair bool) error {
 		s.recordError(err)
 		return err
 	}
+	s.mihomo.releaseCore()
 	close(s.schedStop)
 	if c := s.cloud.Load(); c != nil {
 		c.cancel()
@@ -1471,6 +1472,7 @@ func (s *Service) prepareUpdate(ctx context.Context, targetVersion string) error
 			return errors.Join(errors.New("无法保存更新前的连接状态"), s.startLocked(ctx))
 		}
 	}
+	s.mihomo.releaseCore()
 	return nil
 }
 
