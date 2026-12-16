@@ -3,6 +3,7 @@ package biz
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -40,7 +41,7 @@ func TestLiveBootAdmission(t *testing.T) {
 	counter := &launchCounter{PlatformAdapter: s.mihomo.platform}
 	s.mihomo.platform = counter
 	st := defaultSettings()
-	st.LocalSubscriptionURL, st.RuleProfile = server.URL+"/first", "subscription"
+	st.LocalSubscriptionURL, st.RuleProfile, st.Mode, st.DNSEnhanced = server.URL+"/first", "subscription", "rule", true
 	if err := s.settings.save(st); err != nil {
 		t.Fatal(err)
 	}
@@ -50,11 +51,35 @@ func TestLiveBootAdmission(t *testing.T) {
 		t.Fatal("cold start used a separate validator")
 	}
 	callSnapshot(t, s, "stop", "[]")
+	callSnapshot(t, s, "setMode", `["direct"]`)
 	callSnapshot(t, s, "start", "[]")
+	config := filepath.Join(m.workDir(), "config.yaml")
+	active, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runtime struct {
+		Mode       string
+		Mixed      int    `json:"mixed-port"`
+		Controller string `json:"external-controller"`
+		DNS        struct{ Listen string }
+	}
+	ports := m.Ports()
+	if err := json.Unmarshal(active, &runtime); err != nil || runtime.Mode != "direct" ||
+		runtime.Mixed != ports.MixedPort || runtime.Controller != fmt.Sprintf("127.0.0.1:%d", ports.ControllerPort) ||
+		runtime.DNS.Listen != fmt.Sprintf("127.0.0.1:%d", ports.DNSPort) {
+		t.Fatal("reconnect did not apply new runtime options", err)
+	}
 	if counter.launches.Load() != 2 || requests.Load() != 1 {
 		t.Fatal("reconnect redownloaded a current subscription")
 	}
 	callSnapshot(t, s, "stop", "[]")
+	// Even a syntactically valid, same-size replacement must not be used
+	// if the next download fails. Rebuild from the accepted subscription.
+	modified := bytes.ReplaceAll(active, []byte(`"valid"`), []byte(`"other"`))
+	if bytes.Equal(modified, active) || os.WriteFile(config, modified, 0600) != nil {
+		t.Fatal("did not replace the policy")
+	}
 	m.mu.Lock()
 	m.lastFetchedAt = time.Now().Add(-25 * time.Hour)
 	m.mu.Unlock()
@@ -63,7 +88,6 @@ func TestLiveBootAdmission(t *testing.T) {
 		t.Fatalf("fallback did not restore accepted bytes: attempts %d, launches %d, claims %d", requests.Load(), counter.launches.Load(), p.claims.Load())
 	}
 	callSnapshot(t, s, "stop", "[]")
-	config := filepath.Join(m.workDir(), "config.yaml")
 	good, err := os.ReadFile(config)
 	if err != nil {
 		t.Fatal(err)
@@ -429,16 +453,63 @@ func BenchmarkLiveSubscription(b *testing.B) {
 	}
 }
 
-func BenchmarkLiveUnchangedList(b *testing.B) {
+func localSubscription(size int) ([]byte, []string) {
 	var data strings.Builder
 	data.WriteString("proxies:\n")
-	names := make([]string, 256)
+	names := make([]string, size)
 	for i := range names {
 		names[i] = fmt.Sprintf("local-%03d", i)
 		fmt.Fprintf(&data, "  - {name: %s, type: direct}\n", names[i])
 	}
 	fmt.Fprintf(&data, "proxy-groups:\n  - {name: 节点选择, type: select, proxies: [%s]}\nrules: [\"MATCH,节点选择\"]\n", strings.Join(names, ","))
-	body := []byte(data.String())
+	return []byte(data.String()), names
+}
+
+func BenchmarkLiveReconnectList(b *testing.B) {
+	body, names := localSubscription(4096)
+	var downloads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		downloads.Add(1)
+		_, _ = w.Write(body)
+	}))
+	b.Cleanup(server.Close)
+	s, _ := realCore(b, server.URL)
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile, st.Strategy, st.SelectedNode = server.URL, "subscription", "manual", names[2521]
+	if err := s.settings.save(st); err != nil {
+		b.Fatal(err)
+	}
+	start := func() {
+		result, err := s.Execute(b.Context(), "start", nil)
+		if err != nil {
+			b.Fatal(err)
+		}
+		snap := result.(AppSnapshot)
+		if len(snap.Nodes) != len(names) || snap.CurrentNode != st.SelectedNode || snap.Mode != st.Mode {
+			b.Fatal("incorrect state on reconnect")
+		}
+	}
+	stop := func() {
+		if _, err := s.Execute(b.Context(), "stop", nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+	start()
+	stop()
+	b.ReportAllocs()
+	for b.Loop() {
+		start()
+		b.StopTimer()
+		stop()
+		b.StartTimer()
+	}
+	if downloads.Load() != 1 {
+		b.Fatal("unexpected download")
+	}
+}
+
+func BenchmarkLiveUnchangedList(b *testing.B) {
+	body, names := localSubscription(256)
 	var conditional atomic.Bool
 	var transferred atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
