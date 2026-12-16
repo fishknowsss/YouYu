@@ -694,3 +694,8 @@ YOUYU_USE_BUILT=1 npm run test:mac:suite
 - Mac 主程序原来没有实现可选的监听归属接口，隔离适配器也会丢失此检查。M5 Pro 真实内核 TestLiveMacPortCollision，把本机临时 HTTP 服务放到候选控制端口，原逻辑一秒内收到 9 次请求。改为每个平台在启动准入直接核对，Mac 仅查询本次子进程的 IPv4 回环 TCP 控制和混合监听、UDP 混合和 DNS 绑定。无原生能力时拒绝准入。没有周期性全机扫描。
 - 同用例修复后零请求，取消不留子进程、未发布端口，重连转发成功。另用 go test -overlay 去掉夹具提前取消，按产品原 15 秒时限实测 15.219 秒报冲突，仍零请求。Mac test:race、双标记 vet、validate:repo、真实窗口 256 节点及 10 次重开通过。Windows amd64 业务测试交叉构建与 vet 通过。TestLiveRouteRecovery -count=3 从第三次最终 TCP 失败到新请求读完为 23.703 / 33.106 / 22.316 ms。各 2 次健康请求，原流可读完。
 - 另用隔离的 -soak=1m，在释放所有窗口后确认唯一子进程的路径和父子关系，终止本次验收宿主。4 秒后内核仍在，已核验并结束该测试子进程。接下来须在无轮询、无新增常驻进程的前提下解决该残留，仍保留正常停止先恢复代理的顺序。
+
+## 2026-12-17，Mac 宿主意外退出
+
+- 基于 ba277fd。仅受管的 Darwin 内核继承一个独立管道读端，进程存续期由桌面持有写端。父进程崩溃时管道关闭，内核沿用自己的 SIGTERM 收尾。未增加巡检、守护进程或额外监听。正常启停、只读校验和提权中继的顺序不变。系统代理在意外退出后仍依赖下次启动恢复，真实系统接管未执行。
+- npm run build:core 预检、validate:mihomo、test:race、TestLiveMacOwnerExit -race、YOUYU_USE_BUILT=1 npm run test:mac:suite 通过。Mihomo 1.19.28 Mac arm64 未签原件 28,410,002 B，SHA256 1656c3fda0a3ca12d2bb7f673e4c0d104f15a34a268dc0b65643379e61687e3c，双平台对应源码 6cc4ac3c19f5c68b5b2a5431c13c7b832b491521b4572260dce8007b72d270c0。重新按前述方式终止宿主，约 32 ms 后已无该子进程。普通启动、切网、重连、停止、临时签名更新与回退通过。
