@@ -12,6 +12,7 @@ type SettingsProps = {
   message: string;
   onRepair: () => void;
   onSave: (settings: AppSettingsInput) => void;
+  onCancelSave?: () => void;
   onExportDiagnostics: () => void;
   onCheckUpdate: () => void;
   onInstallUpdate: () => void;
@@ -38,6 +39,7 @@ function SettingsView({
   message,
   onRepair,
   onSave,
+  onCancelSave,
   onExportDiagnostics,
   onCheckUpdate,
   onInstallUpdate
@@ -163,8 +165,12 @@ function SettingsView({
               }}
             />
             <NetworkStatus label="系统代理" value={formatEnabled(snapshot.features.systemProxyEnabled)} />
-            <button className="wide-button settings-save-button settings-action-save" disabled={busy} onClick={save}>
-              {saving ? '保存中' : '保存'}
+            <button
+              className="wide-button settings-save-button settings-action-save"
+              disabled={busy && !onCancelSave}
+              onClick={onCancelSave ?? save}
+            >
+              {onCancelSave ? '取消保存' : saving ? '保存中' : '保存'}
             </button>
           </div>
 
@@ -245,6 +251,7 @@ function areSettingsPropsEqual(previous: SettingsProps, next: SettingsProps): bo
     previous.message === next.message &&
     previous.onRepair === next.onRepair &&
     previous.onSave === next.onSave &&
+    previous.onCancelSave === next.onCancelSave &&
     previous.onExportDiagnostics === next.onExportDiagnostics &&
     previous.onCheckUpdate === next.onCheckUpdate &&
     previous.onInstallUpdate === next.onInstallUpdate &&

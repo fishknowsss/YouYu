@@ -4,7 +4,10 @@ import { DesktopMaterial } from './Material';
 export function powerAction(status: AppStatus, busy: boolean, busyLabel: string) {
   if (!busy) return status === 'running' ? 'stop' : 'start';
   if (busyLabel === '启动中') return status === 'running' ? 'stop' : 'cancel';
-  if (status === 'running' && (busyLabel === '更新中' || busyLabel === '选择中' || busyLabel === '测速中'))
+  if (
+    status === 'running' &&
+    (busyLabel === '更新中' || busyLabel === '保存订阅中' || busyLabel === '选择中' || busyLabel === '测速中')
+  )
     return 'stop';
 }
 

@@ -470,21 +470,22 @@ export function useAppController() {
   );
 
   const testNode = useCallback((name: string) => void runAction((api) => api.testNode(name), '测速完成'), [runAction]);
-  const refreshing = useRef<OperationRequest | undefined>(undefined);
+  const subscriptionRequest = useRef<OperationRequest | undefined>(undefined);
+  const trackSubscription = useCallback((request: OperationRequest | undefined, work: Promise<AppSnapshot>) => {
+    subscriptionRequest.current = request;
+    return work.finally(() => {
+      if (subscriptionRequest.current === request) subscriptionRequest.current = undefined;
+    });
+  }, []);
   const updateSubscription = useCallback(() => {
     const current = snapshotStore.getSnapshot();
     if (!current.subscriptionUrl.trim()) return openSubscription();
     const connect = current.status !== 'running';
     void runAction(
-      async (api, request) => {
-        if (connect) return api.updateSubscription(request, 'start');
-        refreshing.current = request;
-        try {
-          return await api.updateSubscription(request);
-        } finally {
-          if (refreshing.current === request) refreshing.current = undefined;
-        }
-      },
+      (api, request) =>
+        connect
+          ? api.updateSubscription(request, 'start')
+          : trackSubscription(request, api.updateSubscription(request)),
       '已更新',
       {
         workingMessage: connect ? '启动中' : '更新中',
@@ -492,11 +493,11 @@ export function useAppController() {
         cancellable: true
       }
     );
-  }, [runAction, snapshotStore, openSubscription]);
-  const cancelRefresh = useCallback(() => {
-    if (window.youyu && refreshing.current) {
+  }, [runAction, snapshotStore, openSubscription, trackSubscription]);
+  const cancelSubscription = useCallback(() => {
+    if (window.youyu && subscriptionRequest.current) {
       setBusyLabel('取消中');
-      void operationRunner.cancelOperationOnce(window.youyu, refreshing.current);
+      void operationRunner.cancelOperationOnce(window.youyu, subscriptionRequest.current);
     }
   }, [operationRunner]);
   const settingsRepair = useCallback(
@@ -510,14 +511,23 @@ export function useAppController() {
     [runAction]
   );
   const saveSettings = useCallback(
-    (settings: AppSettingsInput) =>
-      void runAction((api, request) => api.saveSettings(settings, 'advanced-save', request), '已保存', {
-        workingMessage: '保存中',
-        timeoutLabel: '保存',
-        messageSink: setSettingsMessage,
-        cancellable: true
-      }),
-    [runAction]
+    (settings: AppSettingsInput) => {
+      const replace = !!settings.subscriptionUrl && snapshotStore.getSnapshot().status === 'running';
+      void runAction(
+        (api, request) => {
+          const save = api.saveSettings(settings, 'advanced-save', request);
+          return replace ? trackSubscription(request, save) : save;
+        },
+        '已保存',
+        {
+          workingMessage: replace ? '保存订阅中' : '保存中',
+          timeoutLabel: '保存',
+          messageSink: setSettingsMessage,
+          cancellable: true
+        }
+      );
+    },
+    [runAction, snapshotStore, trackSubscription]
   );
   const saveCloudConfig = useCallback(
     (settings: CloudConfigInput) =>
@@ -584,7 +594,8 @@ export function useAppController() {
     testAllNodes,
     cancelNodeTests,
     updateSubscription,
-    cancelRefresh: busyLabel === '启动中' ? stop : busyLabel === '更新中' ? cancelRefresh : undefined,
+    cancelRefresh: busyLabel === '启动中' ? stop : busyLabel === '更新中' ? cancelSubscription : undefined,
+    cancelSave: busyLabel === '保存订阅中' ? cancelSubscription : undefined,
     settingsRepair,
     saveSettings,
     syncRemoteConfig,

@@ -144,6 +144,7 @@ export function App({
             message={controller.settingsMessage}
             onRepair={controller.settingsRepair}
             onSave={controller.saveSettings}
+            onCancelSave={controller.cancelSave}
             onCheckUpdate={controller.checkForUpdates}
             onInstallUpdate={controller.installSettingsUpdate}
             onExportDiagnostics={controller.exportDiagnostics}

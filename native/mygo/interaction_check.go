@@ -78,6 +78,18 @@ func verifyCoreRecovery(check func(string, string) error, until func(string) err
 	if err := until(`return !document.documentElement.dataset.youyuTransition && !!document.querySelector(".advanced-shell .settings-subscription-field input")`); err != nil {
 		return fmt.Errorf("native settings event: %w", err)
 	}
+	const draft = `const input=document.querySelector(".settings-subscription-field input");const button=document.querySelector(".settings-action-save:enabled");`
+	if err := verifyCanceledSubscription(check, until, draft+`
+		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,input.value+"?replace=1");
+		input.dispatchEvent(new Event("input",{bubbles:true}));
+		await Promise.resolve();button.click();return true;`,
+		draft+`if(button?.textContent!=="取消保存")return false;button.click();return true;`,
+		draft+`if(button?.textContent!=="保存" || !input.value.endsWith("?replace=1"))return false;
+		const state=await window.youyu.getSnapshot();
+		return state.status==="running" && state.subscriptionUrl+"?replace=1"===input.value && document.querySelector(".settings-action-status")?.textContent==="已取消";`); err != nil {
+		return fmt.Errorf("cancel settings replacement: %w", err)
+	}
+	fmt.Println("Canceled subscription replacement and retained both the active session and the edited address")
 	if err := verifyNodeInteraction(check, until); err != nil {
 		return err
 	}
