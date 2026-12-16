@@ -3,7 +3,6 @@ package biz
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -371,18 +370,7 @@ func TestWindowsJobClosesWithParent(t *testing.T) {
 }
 
 func TestWindowsMihomoLoopback(t *testing.T) {
-	resources := os.Getenv("YOUYU_MIHOMO_DIR")
-	if resources == "" {
-		t.Skip("requires validated Windows core directory")
-	}
-	if !filepath.IsAbs(resources) {
-		t.Fatal("absolute core directory required")
-	}
-	binary, err := os.ReadFile(filepath.Join(resources, "mihomo.exe"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	digest := fmt.Sprintf("%x", sha256.Sum256(binary))
+	resources, digest := requireLiveCore(t)
 	p, k := testWindowsPlatform(t)
 	dir := t.TempDir()
 	restoreFailure := atomic.Bool{}

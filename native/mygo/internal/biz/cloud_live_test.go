@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -59,25 +60,61 @@ func (*privateNetwork) WatchNetwork(ctx context.Context, _ func(string)) error {
 	return nil
 }
 
-func realCore(t testing.TB, endpoint string) (*Service, *privateNetwork) {
-	t.Helper()
-	resources := os.Getenv("YOUYU_MIHOMO_DIR")
-	if resources == "" {
-		t.Skip("requires the packaged offline core")
+// Test binaries run against one immutable build. Use its recorded digest,
+// as the application does. Each new service still verifies the actual core
+// before use. A stand-alone fixture without a manifest is streamed once.
+var liveCoreDir = os.Getenv("YOUYU_MIHOMO_DIR")
+var liveCoreDigest = sync.OnceValues(func() (string, error) {
+	dir := liveCoreDir
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("expected absolute resource path")
 	}
-	if !filepath.IsAbs(resources) {
-		t.Fatal("expected absolute resource path")
+	data, err := os.ReadFile(filepath.Join(dir, "YouYu.json"))
+	if !os.IsNotExist(err) {
+		if err != nil {
+			return "", err
+		}
+		var manifest struct {
+			CoreSHA256 string `json:"coreSha256"`
+		}
+		if json.Unmarshal(data, &manifest) != nil || len(manifest.CoreSHA256) != sha256.Size*2 {
+			return "", fmt.Errorf("invalid test build metadata")
+		}
+		return manifest.CoreSHA256, nil
 	}
 	binary := "mihomo"
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
 	}
-	data, err := os.ReadFile(filepath.Join(resources, binary))
+	f, err := os.Open(filepath.Join(dir, binary))
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
+})
+
+func requireLiveCore(t testing.TB) (string, string) {
+	t.Helper()
+	if liveCoreDir == "" {
+		t.Skip("requires the packaged offline core")
+	}
+	digest, err := liveCoreDigest()
 	if err != nil {
 		t.Fatal(err)
 	}
+	return liveCoreDir, digest
+}
+
+func realCore(t testing.TB, endpoint string) (*Service, *privateNetwork) {
+	t.Helper()
+	resources, digest := requireLiveCore(t)
 	platform := &privateNetwork{PlatformAdapter: NewDefaultPlatformAdapter(resources)}
-	s, err := NewService(Options{Platform: platform, DataDir: t.TempDir(), ResourcesDir: resources, MihomoSHA256: fmt.Sprintf("%x", sha256.Sum256(data)), AppVersion: "2.0.0", Endpoint: endpoint})
+	s, err := NewService(Options{Platform: platform, DataDir: t.TempDir(), ResourcesDir: resources, MihomoSHA256: digest, AppVersion: "2.0.0", Endpoint: endpoint})
 	if err != nil {
 		t.Fatal(err)
 	}
