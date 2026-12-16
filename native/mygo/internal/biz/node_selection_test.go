@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -83,7 +84,18 @@ rules: ["MATCH,节点选择"]
 	candidate := st
 	candidate.SubscriptionURL = server.URL + "/list"
 	candidate.SelectedNode = "local-c"
-	if e := m.reload(t.Context(), candidate, nil, refreshSubscription, func() error { return failure }); !errors.Is(e, failure) {
+	reject := func() error {
+		// The new payload is live but its settings have not been committed.
+		// A canceled reader must not expose it or issue controller requests.
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		before := meter.calls.Load()
+		if pending, readErr := svc.ReadSnapshot(ctx); !errors.Is(readErr, context.DeadlineExceeded) || meter.calls.Load() != before {
+			t.Errorf("read during replacement returned %q, %d nodes, %d requests, %v", pending.CurrentNode, len(pending.Nodes), meter.calls.Load()-before, readErr)
+		}
+		return failure
+	}
+	if e := m.reload(t.Context(), candidate, nil, refreshSubscription, reject); !errors.Is(e, failure) {
 		t.Fatal("missing reload failure", e)
 	}
 	replaced.Store(false)

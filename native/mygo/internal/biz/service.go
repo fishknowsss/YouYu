@@ -808,6 +808,24 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 }
 
 func (s *Service) readSnapshot(ctx context.Context, groups map[string]mihomoProxyItem) (AppSnapshot, error) {
+	for {
+		read, err := s.mihomo.readableCatalog(ctx)
+		if err != nil {
+			return AppSnapshot{}, err
+		}
+		snap, err := s.snapshotFor(ctx, read, groups)
+		if err != errCatalogChanged {
+			return snap, err
+		}
+		if err = ctx.Err(); err != nil {
+			return AppSnapshot{}, err
+		}
+		// A different config won the race. Re-read its settings and groups.
+		groups = nil
+	}
+}
+
+func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[string]mihomoProxyItem) (AppSnapshot, error) {
 	settings, err := s.settings.Read()
 	if err != nil {
 		return AppSnapshot{}, err
@@ -831,7 +849,10 @@ func (s *Service) readSnapshot(ctx context.Context, groups map[string]mihomoProx
 	)
 	nodeListUnavailable := false
 	if running {
-		view, proxyErr := s.mihomo.nodeView(ctx, groups, true)
+		view, proxyErr := s.mihomo.nodeView(ctx, read, groups, true)
+		if proxyErr == errCatalogChanged {
+			return AppSnapshot{}, proxyErr
+		}
 		nodes, strategies, currentNode = view.nodes, view.strategies, view.current
 		if proxyErr != nil {
 			nodes = []ProxyNode{}
