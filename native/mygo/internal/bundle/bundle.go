@@ -132,53 +132,29 @@ func executable(target, name string) bool {
 	return name == EntryPoint(target) || name == coreName(target) || name == "Contents/Resources/youyu-platform" || name == "Contents/Library/LaunchServices/studio.youyu.mac.tunnel"
 }
 
-func Hash(file string) (string, error) {
-	f, err := os.Open(file)
+func openBundle(dir, target string) (*os.Root, error) {
+	if target != Windows && target != Mac {
+		return nil, errors.New("未知平台")
+	}
+	fi, err := os.Lstat(dir)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err = io.Copy(h, f); err != nil {
-		return "", err
+	if !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("应用目录无效")
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func verifyBinary(file, target, module string) error {
-	info, err := buildinfo.ReadFile(file)
-	if err != nil || info.Path != module {
-		return errors.New("应用或内核文件不匹配")
-	}
-	var osName, arch string
-	for _, s := range info.Settings {
-		switch s.Key {
-		case "GOOS":
-			osName = s.Value
-		case "GOARCH":
-			arch = s.Value
-		case "-tags":
-			if strings.Contains(s.Value, "youyucheck") || strings.Contains(s.Value, "with_gvisor") {
-				return errors.New("禁止分发验收程序或非精简内核")
-			}
-		}
-	}
-	if target == Windows && osName == "windows" && arch == "amd64" || target == Mac && osName == "darwin" && arch == "arm64" {
-		return nil
-	}
-	return errors.New("二进制架构不匹配")
-}
-
-// The full inspection is for the builder. An installer gets an already
-// authenticated archive and checks its layout during extraction.
-func Inspect(dir, target, version string) (Product, error) {
-	return inspect(dir, target, version, true)
+	return os.OpenRoot(dir)
 }
 
 // Inventory refuses to remove or replace a directory that contains user files.
 // Updating does not require the old app's core to be intact.
 func Inventory(dir, target string) (Product, error) {
-	return inspect(dir, target, "", false)
+	root, err := openBundle(dir, target)
+	if err != nil {
+		return Product{}, err
+	}
+	defer root.Close()
+	return scanLayout(root.FS(), target, "")
 }
 
 type inventory struct {
@@ -234,29 +210,12 @@ func (v *inventory) finish(files fs.FS, target, version string) (Product, error)
 	return product, nil
 }
 
-func inspect(dir, target, version string, full bool) (Product, error) {
+func scanLayout(files fs.FS, target, version string) (Product, error) {
 	var product Product
-	if target != Windows && target != Mac {
-		return product, errors.New("未知平台")
-	}
-	fi, err := os.Lstat(dir)
-	if err != nil {
-		return product, err
-	}
-	if !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
-		return product, errors.New("应用目录无效")
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return product, err
-	}
-	defer root.Close()
-	files := root.FS()
-	prefix := ResourceDir(target) + "/"
 	layout := list(target)
 	seen := make(map[string]bool)
 	var total int64
-	err = fs.WalkDir(files, ".", func(n string, e fs.DirEntry, err error) error {
+	err := fs.WalkDir(files, ".", func(n string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -269,10 +228,8 @@ func inspect(dir, target, version string, full bool) (Product, error) {
 		}
 		seen[key] = true
 		if e.IsDir() {
-			if n == prefix+"web/assets" {
-				return nil
-			}
-			for name := range required(target) {
+			// WalkDir visits a directory before any of its required children.
+			for name := range layout.needed {
 				if strings.HasPrefix(name, n+"/") {
 					return nil
 				}
@@ -292,10 +249,27 @@ func inspect(dir, target, version string, full bool) (Product, error) {
 	if err != nil {
 		return product, err
 	}
-	product, err = layout.finish(files, target, version)
-	if err != nil || !full {
+	return layout.finish(files, target, version)
+}
+
+// Inspect is for the builder only. Keep executable parsing out of the GUI
+// and the installer, which use Inventory and authenticated extraction.
+func Inspect(dir, target, version string) (Product, error) {
+	root, err := openBundle(dir, target)
+	if err != nil {
+		return Product{}, err
+	}
+	defer root.Close()
+	return inspectBuild(root, target, version)
+}
+
+func inspectBuild(root *os.Root, target, version string) (Product, error) {
+	files := root.FS()
+	product, err := scanLayout(files, target, version)
+	if err != nil {
 		return product, err
 	}
+	prefix := ResourceDir(target) + "/"
 	var meta struct {
 		CorrespondingSourceSha256, BuildProfile string
 		BuildTags                               []string
@@ -303,15 +277,43 @@ func inspect(dir, target, version string, full bool) (Product, error) {
 	if err = readRecord(files, prefix+"Mihomo-source.json", &meta); err != nil || meta.CorrespondingSourceSha256 != product.Source || meta.BuildProfile != target+"-lean-no-gvisor" || len(meta.BuildTags) > 0 {
 		return product, errors.New("内核来源不匹配")
 	}
-	core := filepath.Join(dir, coreName(target))
-	if hash, err := Hash(core); err != nil || hash != product.Core {
-		return product, errors.New("内核校验失败")
-	}
-	if err = verifyBinary(core, target, "github.com/metacubex/mihomo"); err != nil {
+	if err = verifyBinary(root, coreName(target), target, "github.com/metacubex/mihomo", product.Core); err != nil {
 		return product, err
 	}
-	if err = verifyBinary(filepath.Join(dir, EntryPoint(target)), target, "github.com/fishknowsss/YouYu/native/mygo"); err != nil {
-		return product, err
+	return product, verifyBinary(root, EntryPoint(target), target, "github.com/fishknowsss/YouYu/native/mygo", "")
+}
+
+func verifyBinary(root *os.Root, name, target, module, digest string) error {
+	f, err := root.Open(name)
+	if err != nil {
+		return err
 	}
-	return product, nil
+	defer f.Close()
+	if digest != "" {
+		h := sha256.New()
+		if _, err = io.Copy(h, f); err != nil || hex.EncodeToString(h.Sum(nil)) != digest {
+			return errors.New("内核校验失败")
+		}
+	}
+	info, err := buildinfo.Read(f)
+	if err != nil || info.Path != module {
+		return errors.New("应用或内核文件不匹配")
+	}
+	var osName, arch string
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "GOOS":
+			osName = s.Value
+		case "GOARCH":
+			arch = s.Value
+		case "-tags":
+			if strings.Contains(s.Value, "youyucheck") || strings.Contains(s.Value, "with_gvisor") {
+				return errors.New("禁止分发验收程序或非精简内核")
+			}
+		}
+	}
+	if target == Windows && osName == "windows" && arch == "amd64" || target == Mac && osName == "darwin" && arch == "arm64" {
+		return nil
+	}
+	return errors.New("二进制架构不匹配")
 }
