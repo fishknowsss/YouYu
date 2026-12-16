@@ -16,6 +16,31 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+var errLegacyBusy = errors.New("旧版数据正被占用，请退出旧版后重试")
+
+// The Windows 1.x single-instance lock is scoped to the user data directory.
+// Create only a transient file we own. Never truncate, delete or follow a
+// pre-existing lock. Holding a stale file read-only also excludes a new writer.
+func lockLegacyProfile(base string) (func(), error) {
+	path, err := windows.UTF16PtrFromString(filepath.Join(base, "lockfile"))
+	if err != nil {
+		return nil, err
+	}
+	h, err := windows.CreateFile(path, windows.GENERIC_WRITE, windows.FILE_SHARE_READ, nil,
+		windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_DELETE_ON_CLOSE, 0)
+	if errors.Is(err, windows.ERROR_FILE_EXISTS) || errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		h, err = windows.CreateFile(path, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil,
+			windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	}
+	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		return nil, errLegacyBusy
+	}
+	if err != nil {
+		return nil, errors.New("无法访问旧版数据，请检查文件权限")
+	}
+	return func() { windows.CloseHandle(h) }, nil
+}
+
 type windowsPlatformAdapter struct {
 	proxyKey string
 	notify   func() error

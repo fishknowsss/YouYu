@@ -611,3 +611,57 @@ rules:
 		t.Fatal("proxy still accepts connections")
 	}
 }
+
+func TestWindowsLegacyProfileAccess(t *testing.T) {
+	base := t.TempDir()
+	lock := filepath.Join(base, "lockfile")
+	legacy := trafficFile{Version: 4, DeviceSeed: newUUID(), Identity: &TrafficIdentity{UserID: "account", DeviceID: "device"}, TotalUpload: 20, TotalDownload: 10, PendingUpload: 7, PendingDownload: 3}
+	saveFixture(t, base, "traffic.json", legacy)
+	before := readFixture(t, base, "traffic.json")
+	hold := func(run func()) {
+		t.Helper()
+		name, err := windows.UTF16PtrFromString(lock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := windows.CreateFile(name, windows.GENERIC_WRITE, windows.FILE_SHARE_READ, nil,
+			windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_DELETE_ON_CLOSE, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer windows.CloseHandle(h)
+		run()
+	}
+	hold(func() {
+		if _, err := PrepareProfile(t.Context(), base); !errors.Is(err, errLegacyBusy) {
+			t.Fatal("expected a busy profile", err)
+		}
+		if _, err := os.Stat(filepath.Join(base, "v2")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("partially migrated a live profile")
+		}
+	})
+	store := migrateFixture(t, base)
+	hold(func() {
+		// An already isolated v2 starts without opening or waiting on v1.
+		if _, err := PrepareProfile(t.Context(), base); err != nil {
+			t.Fatal(err)
+		}
+		report, _, _, err := store.GetOrCreatePendingReport(time.Now())
+		if report != nil || !errors.Is(err, errLegacyBusy) {
+			t.Fatal("expected a busy ledger", err)
+		}
+		if !bytes.Equal(before, readFixture(t, base, "traffic.json")) {
+			t.Fatal("legacy data changed")
+		}
+	})
+	if err := os.WriteFile(lock, []byte("stale"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	report, _, _, err := store.GetOrCreatePendingReport(time.Now())
+	if err != nil || report == nil || report.Upload != 7 || report.Download != 3 {
+		t.Fatal("pending traffic lost after legacy exit", err)
+	}
+	if string(readFixture(t, base, "lockfile")) != "stale" {
+		t.Fatal("deleted or modified a pre-existing file")
+	}
+}
