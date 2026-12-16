@@ -43,6 +43,9 @@ execFileSync(process.execPath, [join(root, 'scripts/verify-remote-release.mjs'),
   stdio: 'inherit',
   windowsHide: true
 });
+// Only the release metadata query needs the runner's read-only credential.
+// Never pass it to the upstream source archive, its tests or the built core.
+if (process.env.GITHUB_ACTIONS === 'true') delete process.env.GH_TOKEN;
 if (
   !existsSync(tarballPath) ||
   statSync(tarballPath).size !== srcInfo.size ||
