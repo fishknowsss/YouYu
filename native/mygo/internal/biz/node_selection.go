@@ -208,6 +208,25 @@ func (m *MihomoProcess) selectNode(ctx context.Context, name string, commit func
 	if IsBlockedSelectableNodeName(name) {
 		return nil, false, errNodeMissing
 	}
+	// A manual path through selectors only needs their live choices. If
+	// it touches an automatic pin we need its full state for rollback.
+	m.cacheMu.Lock()
+	catalog := m.catalog
+	static := !m.hasProviders && m.replacing == nil
+	m.cacheMu.Unlock()
+	if static && catalog != nil && catalog.routes != nil {
+		steps, err := nodeSelectionSteps(catalog.routes, catalog.selector, name)
+		if err != nil {
+			return nil, false, err
+		}
+		if !slices.ContainsFunc(steps, func(step selectionStep) bool { return catalog.routes[step.group].automatic() }) {
+			groups, err := m.selectedGroups(ctx, catalog.routes)
+			if err != nil {
+				return nil, false, err
+			}
+			return m.updateSelection(ctx, groups, steps, name, commit)
+		}
+	}
 	groups, root, err := m.selectionGroups(ctx)
 	if err != nil {
 		return nil, false, err

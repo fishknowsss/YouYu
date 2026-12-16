@@ -179,6 +179,43 @@ rules: ["MATCH,节点选择"]
 	}
 }
 
+func TestLivePinnedSelectionRollback(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/list" {
+			w.WriteHeader(204)
+			return
+		}
+		fmt.Fprintf(w, `proxies:
+  - {name: local-a, type: direct}
+  - {name: local-b, type: direct}
+proxy-groups:
+  - {name: 节点选择, type: select, proxies: [自动选择]}
+  - {name: 自动选择, type: url-test, url: "http://%s/health", proxies: [local-a, local-b], interval: 1800, lazy: true}
+rules: ["MATCH,节点选择"]
+`, r.Host)
+	}))
+	t.Cleanup(server.Close)
+	s, _ := realCore(t, server.URL)
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile = server.URL+"/list", "subscription"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	callSnapshot(t, s, "start", "[]")
+	m := s.mihomo
+	if err := m.setGroup(t.Context(), "自动选择", "local-b"); err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("settings not writable")
+	if _, _, err := m.selectNode(t.Context(), "local-a", func() error { return failure }); !errors.Is(err, failure) {
+		t.Fatal("uncommitted change", err)
+	}
+	groups, err := m.readGroups(t.Context())
+	if err != nil || groups["自动选择"].Fixed != "local-b" || groups["自动选择"].Now != "local-b" {
+		t.Fatal("lost the last manual pin during rollback", err)
+	}
+}
+
 func TestLiveGlobalSelection(t *testing.T) {
 	var plain atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
