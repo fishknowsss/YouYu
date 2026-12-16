@@ -308,3 +308,8 @@
 
 - 真实 Windows 内核 TestLiveNodeSelection 在切换至 local-c 后故意拒绝写入。修复前，同期界面读取向控制器请求 1 次并提前显示 local-c，之后实际回退至 local-b。现在只在替换配置、保存和必要的回退期间挂起读取。取消的读取请求为 0，已发出的旧批次在换代时取消，回退保留原有延迟、原节点与 global 模式。下载和准备订阅不占用这个等待窗口。
 - 普通静态清单仍为 1 次读取，换配置时以新内核实际成员为准。Go -race 定向通过节点、动态 Provider、条件刷新、取消、自动选择和云服务切换。
+
+## 2026-12-16，Windows 旧版仍在运行时的迁移保护
+
+- 复现旧版已持有单实例锁仍能导入的情况。在首次迁移和明确启用云服务后接续旧待报量这两个边界，短暂占用同目录 lockfile。依据 [Chromium 的单实例实现](https://github.com/chromium/chromium/blob/main/chrome/browser/process_singleton_win.cc) 和 [Windows 文件共享规则](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)，只创建随句柄关闭而移除的自有临时锁。已有文件只读打开，保留未被占用的残留文件。冲突时提示先退出旧版，不写入账本，不动原有待报量。v2 档案已有时启动不进这条路径，不扫描进程。Mac 稳定版与 2.0 沿用相同 MyGo 应用名和实例锁，需在实机核对。
+- TestWindowsLegacyProfileAccess 及原回退、旧账本接续、冲突测试通过。另在隔离目录用 v1.8.7 锁文件对应的本地缓存 Electron 43.8.3 运行原 app.setName、app.setPath、app.requestSingleInstanceLock 三步，首次脚本未就绪退出。改用 .js 入口并从新测试子进程环境移除运行模式变量后，TestV1LockBoundary 在持锁期间拒绝导入，退出后成功。只运行旧版单实例代码，未启动旧产品，不读取用户档案。此本地试验未引入产品或仓库依赖。

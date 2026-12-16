@@ -72,3 +72,5 @@ func (p *genericPlatformAdapter) TerminateChildProcess(cmd *exec.Cmd, done <-cha
 	case <-time.After(3 * time.Second):
 	}
 }
+
+func lockLegacyProfile(string) (func(), error) { return func() {}, nil }

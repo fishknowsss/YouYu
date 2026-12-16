@@ -56,6 +56,11 @@ func (s *TrafficStore) shareLegacyBatch(f *trafficFile, now time.Time) (*pending
 		return nil, errLegacyChanged
 	}
 	base := filepath.Dir(filepath.Dir(dir))
+	unlock, err := lockLegacyProfile(base)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	path := filepath.Join(base, "traffic.json")
 	before, err := os.Lstat(path)
 	if err != nil || !before.Mode().IsRegular() {

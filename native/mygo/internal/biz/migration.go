@@ -389,6 +389,11 @@ func PrepareProfile(ctx context.Context, base string) (string, error) {
 			return "", errLegacyProxy
 		}
 	}
+	unlock, err := lockLegacyProfile(base)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	stage, err := os.MkdirTemp(base, ".v2-import-")
 	if err != nil {
 		return "", err
