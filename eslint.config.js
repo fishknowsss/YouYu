@@ -47,7 +47,7 @@ export default tseslint.config(
     }
   },
   {
-    files: ['src/renderer/**/*.{ts,tsx}'],
+    files: ['src/renderer/**/*.{ts,tsx}', 'site/**/*.tsx'],
     plugins: {
       'react-hooks': reactHooks
     },

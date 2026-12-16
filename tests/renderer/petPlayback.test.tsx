@@ -4,9 +4,8 @@ import { act, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PetSprite } from '../../src/renderer/components/PetSprite';
-import { setPetSuppressed } from '../../src/renderer/pet/motion';
 import { testPetApi } from './helpers/petApi';
-import { PetApp } from '../../src/renderer/PetApp';
+import { PetApp } from '../../site/PetApp';
 import { PetPreviewPage } from '../../src/renderer/pages/PetPreviewPage';
 import { getPetAnimation } from '../../src/renderer/pet/atlas';
 
@@ -22,7 +21,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
-  setPetSuppressed(false);
+  Reflect.deleteProperty(document, 'fullscreenElement');
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -59,7 +58,7 @@ it('plays the original non-contiguous frames without re-rendering React for each
 
 it.each([
   ['preview', PetPreviewPage],
-  ['desktop', PetApp]
+  ['website', PetApp]
 ] as const)(
   'stops animation and ambient timers for the hidden %s and resumes just the active sprite',
   (_, Component) => {
@@ -86,11 +85,16 @@ it.each([
   }
 );
 
-it('suspends the native pet during fullscreen even when the WebView reports visible', () => {
+it('pauses the website pet while a fullscreen element covers the document', () => {
   act(() => root.render(<PetApp api={testPetApi()} />));
-  act(() => setPetSuppressed(true));
+  const fullscreen = (element: Element | null) =>
+    act(() => {
+      Object.defineProperty(document, 'fullscreenElement', { value: element, configurable: true });
+      document.dispatchEvent(new Event('fullscreenchange'));
+    });
+  fullscreen(host);
   expect(vi.getTimerCount()).toBe(0);
   expect(host.querySelector('.pet-sprite-static')).toBeTruthy();
-  act(() => setPetSuppressed(false));
+  fullscreen(null);
   expect(vi.getTimerCount()).toBe(2);
 });

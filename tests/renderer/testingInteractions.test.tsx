@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
 import { testPetApi } from './helpers/petApi';
-import { PetApp } from '../../src/renderer/PetApp';
+import { PetApp } from '../../site/PetApp';
 import { BandwidthResults, NodeBandwidth } from '../../src/renderer/desktop/NodeBandwidth';
 import { NodeSelect } from '../../src/renderer/pages/NodeSelect';
 import { PetPreviewPage } from '../../src/renderer/pages/PetPreviewPage';
@@ -171,7 +171,7 @@ describe('testing interactions', () => {
     expect(container.querySelector('.header-actions')).toBeNull();
   });
 
-  it('keeps the desktop pet focusable and activates its primary action from the keyboard', async () => {
+  it('keeps the website pet focusable and activates its primary action from the keyboard', async () => {
     const api = testPetApi();
     const container = document.createElement('div');
     document.body.append(container);

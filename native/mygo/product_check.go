@@ -208,9 +208,9 @@ func verifyHibernateCycles() error {
 	fmt.Printf("HIBERNATED pid=%d\n", os.Getpid())
 
 	// Recreate the pet from its tray action. Every hide must revoke the
-	// previous window role and release timers, drag state and hit testing.
+	// native handle and release pixel buffers, timers, drag state and hit testing.
 	for i := 0; i < 4; i++ {
-		var window *mygo.Window
+		var window *petWindow
 		_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
 			desktop.showPetLocked(false)
 			window = desktop.pet
@@ -220,15 +220,19 @@ func verifyHibernateCycles() error {
 			return fmt.Errorf("pet %d not created", i)
 		}
 		if err = nativeUntil(func() bool {
-			v, e := nativeEval(window, `return !!document.querySelector(".pet-root .pet-sprite")&&typeof window.youyu.wavePet==="function"&&typeof window.youyu.start==="undefined"&&window.__youyuSmokeErrors.length===0;`)
-			return e == nil && v == true
+			var ready bool
+			_, e := desktop.perform(context.Background(), func() (DesktopReply, error) {
+				ready = desktop.pet == window && desktop.petReady && window.art != nil && window.NativeHandle() != 0 && desktop.hit.Width > 0
+				return DesktopReply{}, nil
+			})
+			return e == nil && ready
 		}); err != nil {
-			return fmt.Errorf("pet %d page missing: %w", i, err)
+			return fmt.Errorf("pet %d surface missing: %w", i, err)
 		}
 		_, err = desktop.perform(context.Background(), func() (DesktopReply, error) {
 			desktop.hidePetLocked(false)
-			if desktop.pet != nil || desktop.petVisible || desktop.petReady || desktop.drag != nil || desktop.drop != nil || len(desktop.steps) > 0 || !desktop.fullscreen.next.IsZero() || desktop.roleOf(window) != "" {
-				return DesktopReply{}, errors.New("hidden pet retained a native role, input or timer")
+			if desktop.pet != nil || desktop.petVisible || desktop.petReady || desktop.drag != nil || desktop.drop != nil || len(desktop.steps) > 0 || !desktop.fullscreen.next.IsZero() || window.NativeHandle() != 0 || window.art != nil || !window.nextFrame.IsZero() || !window.nextAmbient.IsZero() || desktop.hit.Width != 0 {
+				return DesktopReply{}, errors.New("hidden pet retained a native surface, image, input or timer")
 			}
 			return DesktopReply{}, nil
 		})
@@ -236,7 +240,7 @@ func verifyHibernateCycles() error {
 			return err
 		}
 	}
-	fmt.Println("Pet native and renderer release passed: 4 cycles")
+	fmt.Println("Pet native and sprite release passed: 4 cycles")
 	const cycles = 10
 	var maxReopen, totalReopen time.Duration
 	for i := 0; i < cycles; i++ {
@@ -310,7 +314,7 @@ func checkProductWindow() error {
 	if err := check("first launch", `const s=await window.youyu.getSnapshot();return s.status==='stopped'&&!s.trafficIdentity&&!s.subscriptionUrl&&s.nodes.length===0&&!s.cloudEnabled&&!document.querySelector('.registration-form,.version-chip,.cloud-panel')&&document.querySelector('.easy-power-button').getBoundingClientRect().bottom<=innerHeight && window.__youyuSmokeErrors.length===0;`); err != nil {
 		return err
 	}
-	for _, other := range []*mygo.Window{desktop.pet, desktop.notice} {
+	if other := desktop.notice; other != nil {
 		v, err := nativeEval(other, `try{await window.mygo.call('Business.Invoke','getSnapshot','[]');return false}catch{return true}`)
 		if err != nil || v != true {
 			return fmt.Errorf("window permission: %v %v", v, err)

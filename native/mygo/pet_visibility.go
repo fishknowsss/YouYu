@@ -1,7 +1,6 @@
 package main
 
 import (
-	"log"
 	"runtime"
 	"time"
 )
@@ -41,16 +40,15 @@ func (d *Desktop) updateFullscreen(now time.Time) {
 	if !d.fullscreen.sample(fullscreenOnPetDisplay(d.pet.NativeHandle())) {
 		return
 	}
-	// Native ShowWindow(SW_HIDE) need not change document.hidden in WebView2.
-	if err := PetSuppressed.Emit(d.pet, d.fullscreen.suppressed); err != nil && !d.stopping.Load() {
-		log.Printf("桌宠可见状态同步失败: %v", err)
-	}
 	if d.fullscreen.suppressed {
 		d.resetDock()
 		d.petNearCursor = false
 		d.pet.Hide()
-	} else if !verifyWindow {
-		d.pet.ShowInactive()
+	} else {
+		d.playPet(d.state, now)
+		if !verifyWindow {
+			d.pet.ShowInactive()
+		}
 	}
 	d.layoutNotice()
 }

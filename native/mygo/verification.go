@@ -19,6 +19,7 @@ import (
 )
 
 var checkNativeNetwork func()
+var checkPetInput func() error
 
 func init() {
 	var stdio, interaction bool
@@ -88,11 +89,21 @@ func init() {
 			checkNativeNetwork()
 		case interaction:
 			err := nativeUntil(func() bool {
-				reply, _ := desktop.perform(context.Background(), func() (DesktopReply, error) { return DesktopReply{State: fmt.Sprint(desktop.hit.Width)}, nil })
-				return reply.State != "0"
+				var ready bool
+				_, _ = desktop.perform(context.Background(), func() (DesktopReply, error) {
+					ready = desktop.petReady && desktop.hit.Width > 0
+					return DesktopReply{}, nil
+				})
+				return ready
 			})
 			if err == nil {
 				err = startInteraction()
+			}
+			if err == nil && checkPetInput != nil && os.Getenv("YOUYU_VERIFY_PET_INPUT") == "1" {
+				err = checkPetInput()
+				if err == nil {
+					mygo.App.Quit()
+				}
 			}
 			if err != nil {
 				fail(err)

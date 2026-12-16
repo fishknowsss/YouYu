@@ -27,7 +27,7 @@ func TestStartupMessage(t *testing.T) {
 func TestDesktopPermissions(t *testing.T) {
 	want := map[string][]string{
 		"main":    {"role", "notice", "acknowledge", "mainReady"},
-		"pet":     {"role", "wave", "startDrag", "stopDrag", "passthrough", "showMain", "hitRegion", "petMenu"},
+		"pet":     {}, // no web page or IPC on the native overlay
 		"notice":  {"role", "notice", "acknowledge"},
 		"unknown": {},
 	}
@@ -95,9 +95,9 @@ func TestDesktopHibernateConfigAndRoleConcurrency(t *testing.T) {
 		defer close(done)
 		for i := 0; i < 200; i++ {
 			d.setWindowRole(w1, "main")
-			d.setWindowRole(w2, "pet")
+			d.setWindowRole(w2, "notice")
 			d.clearWindowRole(w1, "main")
-			d.clearWindowRole(w2, "pet")
+			d.clearWindowRole(w2, "notice")
 		}
 	}()
 	for i := 0; i < 200; i++ {

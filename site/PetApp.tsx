@@ -1,10 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MouseEvent, PointerEvent } from 'react';
-import { PetSprite } from './components/PetSprite';
-import type { DesktopPetApi, DesktopPetState } from '../shared/ipc';
-import './desktop/pet.css';
-import { getPetAnimationDurationMs } from './pet/atlas';
-import { petMotionAllowed, usePetMotion } from './pet/motion';
+import { useEffect, useRef, useState } from 'react';
+import type { PointerEvent } from 'react';
+import { PetSprite } from '../src/renderer/components/PetSprite';
+import type { DesktopPetState } from '../src/shared/ipc';
+import { getAmbientSteps, isDockHoldState } from '../src/renderer/pet/model';
+import { getPetAnimationDurationMs } from '../src/renderer/pet/atlas';
+import { petMotionAllowed, usePetMotion } from '../src/renderer/pet/motion';
+
+export type PetControls = {
+  onPetStateUpdated: (listener: (state: DesktopPetState) => void) => () => void;
+  wavePet: () => Promise<void>;
+  startPetDrag: () => Promise<void>;
+  stopPetDrag: (moved?: boolean) => Promise<DesktopPetState | undefined>;
+};
 
 type DragState = {
   x: number;
@@ -12,11 +19,6 @@ type DragState = {
   lastX: number;
   moved: boolean;
   visual: DesktopPetState;
-};
-
-type AmbientStep = {
-  state: DesktopPetState;
-  durationMs: number;
 };
 
 type ActionStep = {
@@ -38,7 +40,7 @@ const dropRecoveryOptions: SequenceOptions = {
   restoreHoldMs: 3200
 };
 
-export function PetApp({ api }: { api: DesktopPetApi }) {
+export function PetApp({ api }: { api: PetControls }) {
   const motion = usePetMotion();
   const [state, setState] = useState<DesktopPetState>('idle');
   const baseState = useRef<DesktopPetState>('idle');
@@ -47,7 +49,6 @@ export function PetApp({ api }: { api: DesktopPetApi }) {
   const ambientTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const liftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const drag = useRef<DragState | undefined>(undefined);
-  const mousePassthrough = useRef<boolean | undefined>(undefined);
 
   useEffect(() => {
     const dispose = api.onPetStateUpdated((next) => {
@@ -69,7 +70,7 @@ export function PetApp({ api }: { api: DesktopPetApi }) {
       clearAmbientTimer();
       clearLiftTimer();
     };
-    // Pet callbacks operate on refs so the main-process subscription must stay stable for the window lifetime.
+    // Pet callbacks operate on refs so the page subscription must stay stable for the window lifetime.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api]);
 
@@ -79,20 +80,6 @@ export function PetApp({ api }: { api: DesktopPetApi }) {
     // Ambient callbacks read the current state from refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [motion]);
-
-  const setMousePassthrough = useCallback(
-    (passthrough: boolean) => {
-      if (mousePassthrough.current === passthrough) return;
-      mousePassthrough.current = passthrough;
-      void api.setPetMousePassthrough(passthrough);
-    },
-    [api]
-  );
-
-  useEffect(() => {
-    setMousePassthrough(true);
-    return () => setMousePassthrough(true);
-  }, [setMousePassthrough]);
 
   function setVisual(next: DesktopPetState) {
     setState((current) => (current === next ? current : next));
@@ -205,7 +192,6 @@ export function PetApp({ api }: { api: DesktopPetApi }) {
 
   function handlePointerDown(event: PointerEvent<HTMLElement>) {
     if (event.button !== 0) return;
-    setMousePassthrough(false);
     clearActionTimer();
     clearAmbientTimer();
     drag.current = {
@@ -268,30 +254,6 @@ export function PetApp({ api }: { api: DesktopPetApi }) {
     void stopDrag(Boolean(currentDrag?.moved));
   }
 
-  function handleRootPointerMove(event: PointerEvent<HTMLElement>) {
-    updateMousePassthroughFromTarget(event.target);
-  }
-
-  function handleRootMouseMove(event: MouseEvent<HTMLElement>) {
-    updateMousePassthroughFromTarget(event.target);
-  }
-
-  function updateMousePassthroughFromTarget(target: EventTarget | null) {
-    if (drag.current) {
-      setMousePassthrough(false);
-      return;
-    }
-
-    const insideHitTarget = target instanceof Element && Boolean(target.closest('.pet-hit-target'));
-    setMousePassthrough(!insideHitTarget);
-  }
-
-  function handleRootPointerLeave() {
-    if (!drag.current) {
-      setMousePassthrough(true);
-    }
-  }
-
   async function stopDrag(moved: boolean, playTapAction = true) {
     clearLiftTimer();
     const currentDrag = drag.current;
@@ -343,13 +305,7 @@ export function PetApp({ api }: { api: DesktopPetApi }) {
   }
 
   return (
-    <main
-      className={`pet-root pet-root-${state}`}
-      onPointerMove={handleRootPointerMove}
-      onMouseMove={handleRootMouseMove}
-      onPointerLeave={handleRootPointerLeave}
-      aria-label="YouYu 桌宠"
-    >
+    <main className={`pet-root pet-root-${state}`} aria-label="YouYu 桌宠">
       <div className="pet-visual" aria-hidden="true">
         <PetSprite state={state} animated={motion} />
       </div>
@@ -361,14 +317,6 @@ export function PetApp({ api }: { api: DesktopPetApi }) {
         onClick={(event) => {
           if (event.detail === 0) void handleClick();
         }}
-        onPointerEnter={() => setMousePassthrough(false)}
-        onPointerLeave={() => {
-          if (!drag.current) setMousePassthrough(true);
-        }}
-        onMouseEnter={() => setMousePassthrough(false)}
-        onMouseLeave={() => {
-          if (!drag.current) setMousePassthrough(true);
-        }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -377,61 +325,9 @@ export function PetApp({ api }: { api: DesktopPetApi }) {
         }}
         onDoubleClick={() => {
           lockState('jump', 180);
-          void api.showMainWindow();
         }}
       />
     </main>
-  );
-}
-
-function getAmbientSteps(baseState: DesktopPetState): AmbientStep[] {
-  if (baseState === 'happy') {
-    return [
-      { state: 'happy', durationMs: 3600 },
-      { state: 'rewardObserve', durationMs: 2400 },
-      { state: 'focusWait', durationMs: 2200 },
-      { state: 'idle', durationMs: 2600 },
-      { state: 'wave', durationMs: 1800 }
-    ];
-  }
-
-  if (baseState === 'comfortSad') {
-    return [
-      { state: 'comfortSad', durationMs: 3600 },
-      { state: 'focusWait', durationMs: 2200 },
-      { state: 'rewardObserve', durationMs: 2200 }
-    ];
-  }
-
-  if (baseState === 'focusWait') {
-    return [
-      { state: 'focusWait', durationMs: 3000 },
-      { state: 'rewardObserve', durationMs: 2400 },
-      { state: 'idle', durationMs: 2600 }
-    ];
-  }
-
-  return [
-    { state: 'idle', durationMs: 3600 },
-    { state: 'happy', durationMs: 2600 },
-    { state: 'rewardObserve', durationMs: 2400 },
-    { state: 'focusWait', durationMs: 2500 },
-    { state: 'wave', durationMs: 1800 }
-  ];
-}
-
-function isDockHoldState(state: DesktopPetState): boolean {
-  return (
-    state === 'edgeLeft' ||
-    state === 'edgeRight' ||
-    state === 'edgeLeftBlink' ||
-    state === 'edgeRightBlink' ||
-    state === 'edgeLeftSleep' ||
-    state === 'edgeRightSleep' ||
-    state === 'topSleep' ||
-    state === 'bottomSleep' ||
-    state === 'bottomDizzy' ||
-    state === 'bottomAngry'
   );
 }
 

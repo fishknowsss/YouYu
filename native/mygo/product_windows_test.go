@@ -339,8 +339,18 @@ func testWindowsProductProcess(t *testing.T, login, pet bool) {
 	if pet {
 		time.Sleep(2 * time.Second) // main hibernation grace
 		matchingWindow(t, pid, true, petOnly)
-		if sampleIdle(t, pid, "pet only", duration).web == 0 {
-			t.Fatal("pet renderer missing")
+		idle := sampleIdle(t, pid, "pet only", duration)
+		companion := matchingWindow(t, pid, true, petOnly)
+		if idle.web != 0 || idle.count != 1 || companion.width < 180 || companion.height < 204 {
+			t.Fatal("native pet missing or retained a browser", idle.count, idle.web, companion.width, companion.height)
+		}
+		if ok, _, err := postMessageTest.Call(uintptr(companion.hwnd), 0x0010, 0, 0); ok == 0 {
+			t.Fatal(err)
+		}
+		matchingWindow(t, pid, false, petOnly)
+		after := sampleIdle(t, pid, "pet closed", 2*time.Second)
+		if after.web != 0 || after.count != 1 {
+			t.Fatal("unexpected process after closing pet", after.count, after.web)
 		}
 		return
 	}

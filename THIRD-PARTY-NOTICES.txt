@@ -8,7 +8,7 @@ The distribution contains the associated license texts.
 - Go (Go-LICENSE.txt)
 - github.com/egoist/mygo (mygo-LICENSE.txt)
 - github.com/ebitengine/purego (purego-LICENSE.txt)
-- golang.org/x/net, x/sys and x/text (net-, sys- and text-LICENSE.txt)
+- golang.org/x/image, x/net, x/sys and x/text (image-, net-, sys- and text-LICENSE.txt)
 - gopkg.in/yaml.v3 (yaml.v3-LICENSE.txt)
 - Liquid Glass UI by Bilal Abdullah Gürşen (Liquid-Glass-UI-LICENSE.txt)
 
