@@ -166,23 +166,37 @@ func (m *MihomoProcess) readGroupState(ctx context.Context, catalog *nodeCatalog
 	return live, current, nil
 }
 
-// After a switch, selection and delay are live. Reuse only the topology
-// read at the start of this operation, never previous choices or pins.
-func (m *MihomoProcess) selectedGroups(ctx context.Context, previous map[string]mihomoProxyItem) (map[string]mihomoProxyItem, error) {
-	m.cacheMu.Lock()
-	dynamic := m.hasProviders || m.replacing != nil
-	m.cacheMu.Unlock()
-	if dynamic {
+type selectionSample func(time.Time, map[string]mihomoProxyItem, RuntimeStats)
+
+// Read membership and pins only when the previous topology cannot be
+// reused. The read before a switch can also carry the current byte counts.
+func (m *MihomoProcess) selectedGroups(ctx context.Context, previous map[string]mihomoProxyItem, sample selectionSample) (map[string]mihomoProxyItem, error) {
+	compact := previous != nil
+	if compact {
+		m.cacheMu.Lock()
+		compact = !m.hasProviders && m.replacing == nil
+		m.cacheMu.Unlock()
+	}
+	query := "&groups=1"
+	if compact {
+		query = "&state=1"
+	} else if sample == nil {
 		return m.readGroups(ctx)
 	}
-	live, err := m.readDesktopCatalog(ctx, "&state=1", false)
+	at := time.Now()
+	live, err := m.readDesktopCatalog(ctx, query, sample != nil)
 	if err != nil {
 		return nil, err
 	}
-	for name, state := range live.Groups {
-		config := previous[name]
-		state.Type, state.All = config.Type, config.All
-		live.Groups[name] = state
+	if compact {
+		for name, state := range live.Groups {
+			config := previous[name]
+			state.Type, state.All = config.Type, config.All
+			live.Groups[name] = state
+		}
+	}
+	if sample != nil && live.Runtime != nil {
+		sample(at, live.Groups, *live.Runtime)
 	}
 	return live.Groups, nil
 }

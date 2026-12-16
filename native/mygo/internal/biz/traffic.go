@@ -1023,6 +1023,33 @@ func (t *TrafficTracker) sample(ctx context.Context) error {
 	}
 	node := t.mihomo.sampledNode(ctx, stats.Selected)
 	now := time.Now()
+	t.addSample(stats.RuntimeStats, node, now)
+	if t.onSample != nil {
+		t.onSample(stats, node)
+	}
+	t.observeCodexConnections(ctx, stats.Waiting, now)
+	return nil
+}
+
+// A selection already has to read the old route. Settle its byte and time
+// counters before making the first change. A periodic sample that finished
+// during that read wins, as applying older totals would count a reset twice.
+func (t *TrafficTracker) beforeNodeChange(target string) selectionSample {
+	return func(at time.Time, groups map[string]mihomoProxyItem, stats RuntimeStats) {
+		sel, _ := findCurrentSelector(groups)
+		current := resolveCurrentNode(groups, sel)
+		if current == "" || current == target {
+			return
+		}
+		t.flushMu.Lock()
+		defer t.flushMu.Unlock()
+		if t.stopCh != nil && !at.Before(t.lastSampleAt) {
+			t.addSample(stats, current, at)
+		}
+	}
+}
+
+func (t *TrafficTracker) addSample(stats RuntimeStats, node string, now time.Time) {
 	var upDelta, downDelta, durMs int64
 	if !t.lastSampleAt.IsZero() {
 		if stats.UploadTotal >= t.lastUpload {
@@ -1045,9 +1072,4 @@ func (t *TrafficTracker) sample(ctx context.Context) error {
 		t.record(upDelta, downDelta, node, durMs, now)
 	}
 	t.skipAccount = false
-	if t.onSample != nil {
-		t.onSample(stats, node)
-	}
-	t.observeCodexConnections(ctx, stats.Waiting, now)
-	return nil
 }
