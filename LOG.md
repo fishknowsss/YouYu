@@ -745,3 +745,8 @@ YOUYU_USE_BUILT=1 npm run test:mac:suite
 
 - 0ea2b22。npm audit 在本分支的开发依赖中列出 5 项。对照 [minimatch](https://github.com/advisories/GHSA-3924-r96c-gp9w)、[semver](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) 和 [ws](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) 公告，仅更新 minimatch 到 11.0.13、Miniflare 引用的 ws 到 8.23.3，锁文件保留 semver 两个主版本并分别补到 6.3.2 / 7.8.6。未升级 Wrangler，未动 Worker 源码或部署配置。npm ci 后 npm audit 为 0，锁文件无生产 npm 依赖。
 - M5 Pro。npm run test:race、vet、test:payload、YOUYU_USE_BUILT=1 npm run test:mac:suite 通过，含真实内核与 TestMacInstallLifecycle。未分发的应用归档 19,146,291 B。npm run lint、typecheck、test:worker（98 项）、typecheck:worker、build:worker（仅 dry-run）、YOUYU_TEST_COVERAGE=1 npm test 通过，前端 41 文件 276 项，关键行 92.4%，Go 业务语句 78.9%，普通与 youyucheck 均通过。临时源码快照加本次依赖清单运行原 format:check、site:build、site:check，README 与 docs 逐文件无差异。工作区 validate:repo、git diff --check 通过。
+
+## 2026-12-17，Mac 原生切网通知审查
+
+- 4a44bff。Go 只对成功的线路去重，Swift 却按最后发出的线路先去重，不知道接管结果。以临时 Swift 数据源向原 publishServices 依次送入一次以太网、三次同一 Wi-Fi，管道只收到 2 行。第一次 Wi-Fi 接管若失败，后续相同通知到不了共享层。完成条件为失败后原生通知可触发重试，成功后相同通知不再接管，不引入轮询和新监听。
+- 去掉 Swift 的发送前去重。相同夹具复测为 4 行，3 次 Wi-Fi 通知均保留。把原生 verify-cross-nic 输出的三次相同线路送入 check.mjs 的隔离管道，在第一次实际重绑处注入失败。npm run build 与 YOUYU_USE_BUILT=1 npm run test:mac:suite 通过，原 5 秒内重新接管成功，仅新增一次有效接管，原监听保留。后续切回、隧道替身切网与睡眠恢复、签名回退通过。格式、脚本 lint、validate:repo 通过。
