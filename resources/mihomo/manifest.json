@@ -21,6 +21,7 @@
     "config/youyu_policy.go",
     "config/youyu_policy_test.go",
     "tunnel/youyu_health.go",
+    "tunnel/youyu_routes.go",
     "hub/route/youyu_connections.go",
     "hub/route/youyu_catalog.go",
     "hub/route/youyu_bandwidth.go",

@@ -110,6 +110,10 @@ func TestLiveSessionStats(t *testing.T) {
 		stats.UploadTotal != full.UploadTotal || stats.DownloadTotal != full.DownloadTotal || m.sampledNode(ctx, stats.Selected) != "Local" {
 		t.Fatalf("summary mismatch %+v vs %+v", stats, full.RuntimeStats)
 	}
+	totals, err := m.readStats(ctx, false)
+	if err != nil || totals.RuntimeStats != stats.RuntimeStats || totals.Selected != nil || totals.Waiting != nil {
+		t.Fatal("ordinary totals differ from sample", err)
+	}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, "loc=JP\n")
 	}))

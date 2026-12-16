@@ -219,8 +219,14 @@ try {
   patchSource(
     'tunnel/tunnel.go',
     [dialResult, dialResult.replace('\n\tif err', '\n\tobserveDesktopDial(proxy, err)\n\tif err')],
-    [updateProxies, updateProxies + '\n\tdesktopFailures.Store(nil)']
+    [updateProxies, updateProxies + '\n\tnextGroups := indexDesktopGroups(newProxies)\n\tdesktopFailures.Store(nil)'],
+    ['\tproxies = newProxies', '\tproxies = newProxies\n\tdesktopGroups = nextGroups']
   );
+  const rangeManager = 'func (m *Manager) Range(f func(c Tracker) bool) {';
+  patchSource('tunnel/statistic/manager.go', [
+    rangeManager,
+    'func (m *Manager) ActiveCount() int { return m.connections.Size() }\n\n' + rangeManager
+  ]);
   const outboundRoutes = 'r.Post("/bandwidth", measureBandwidth)\n\t\tr.Post("/region", measureRegion)';
   for (const [file, anchor, extra] of [
     ['proxies.go', 'r.Get("/delay", getProxyDelay)', '\t' + outboundRoutes],
@@ -254,6 +260,7 @@ try {
     'URL tests follow request cancellation in hub/route/proxies.go and adapter/adapter.go.',
     'YouYu adds POST /bandwidth and /region beside the proxy delay routes in hub/route/proxies.go and provider.go.',
     'YouYu adds summary and single-route reads in hub/route/connections.go and youyu_connections.go.',
+    'tunnel/youyu_routes.go indexes groups on UpdateProxies. tunnel/statistic/manager.go exposes the active map count.',
     'tunnel/tunnel.go records final TCP group failures using tunnel/youyu_health.go. No destination is retained.',
     'Source and local TLS tests are in hub/route/youyu_bandwidth*.go.',
     'Rebuild with CGO_ENABLED=0 and GOOS/GOARCH set to windows/amd64 or darwin/arm64.',
