@@ -94,8 +94,27 @@ func writeJournal(_ saved: Journal, to url: URL) throws {
   try bytes.write(to: url, options: .atomic)
 }
 
+// SystemConfiguration requires authorization even for a private prefsID.
+// Use its real sets, protocols and plist format in a fresh test directory.
+// No system preference or authorization session enters this fixture.
+struct IsolatedPreferences {
+  let file: URL
+  let service: String
+
+  func commit(_ prefs: SCPreferences) throws {
+    guard let keys = SCPreferencesCopyKeyList(prefs) as? [String], !keys.isEmpty else {
+      throw PlatformError.message("无法读取隔离网络设置")
+    }
+    var values: ServiceSettings = [:]
+    for key in keys { values[key] = SCPreferencesGetValue(prefs, key as CFString) }
+    let data = try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0)
+    try data.write(to: file, options: .atomic)
+    SCPreferencesSynchronize(prefs)
+  }
+}
+
 func changeProxy(
-  _ port: Int?, journalURL: URL, fixture: (file: String, service: String)? = nil,
+  _ port: Int?, journalURL: URL, fixture: IsolatedPreferences? = nil,
   rebind: Bool = false
 ) throws {
   let fm = FileManager.default
@@ -113,7 +132,7 @@ func changeProxy(
   if port != nil && fixture == nil { try checkProxyTarget() }
   var auth: AuthorizationRef?
   defer { if let auth { AuthorizationFree(auth, []) } }
-  let prefsID = fixture?.file as CFString?
+  let prefsID = fixture?.file.path as CFString?
   var preferences: SCPreferences?
   if fixture != nil || geteuid() == 0 {
     preferences = SCPreferencesCreate(nil, "YouYu" as CFString, prefsID)
@@ -131,10 +150,9 @@ func changeProxy(
     try require(status == errAuthorizationSuccess, rebind ? "网络已切换，请重新连接" : "未获得修改网络设置的授权")
     preferences = SCPreferencesCreateWithAuthorization(nil, "YouYu" as CFString, nil, auth)
   }
-  guard let prefs = preferences,
-    SCPreferencesLock(prefs, true)
-  else { throw PlatformError.message("无法锁定网络设置") }
-  defer { SCPreferencesUnlock(prefs) }
+  guard let prefs = preferences else { throw PlatformError.message("无法读取网络设置") }
+  if fixture == nil { try require(SCPreferencesLock(prefs, true), "无法锁定网络设置") }
+  defer { if fixture == nil { SCPreferencesUnlock(prefs) } }
   SCPreferencesSynchronize(prefs)
   guard let set = SCNetworkSetCopyCurrent(prefs),
     let services = SCNetworkSetCopyServices(set) as? [SCNetworkService]
@@ -181,8 +199,12 @@ func changeProxy(
     try require(SCNetworkProtocolSetConfiguration(proto, config as CFDictionary), "无法更新网络服务")
   }
   if !changes.isEmpty {
-    try require(SCPreferencesCommitChanges(prefs), "无法写入系统代理，请检查网络设置权限")
-    if fixture == nil { try require(SCPreferencesApplyChanges(prefs), "系统代理设置尚未生效") }
+    if let fixture {
+      try fixture.commit(prefs)
+    } else {
+      try require(SCPreferencesCommitChanges(prefs), "无法写入系统代理，请检查网络设置权限")
+      try require(SCPreferencesApplyChanges(prefs), "系统代理设置尚未生效")
+    }
     SCPreferencesSynchronize(prefs)
     for (proto, expected) in changes {
       let actual = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings ?? [:]
@@ -203,9 +225,9 @@ func verifyPreferenceTransaction() throws {
   try fm.createDirectory(
     at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
   defer { try? fm.removeItem(at: directory) }
-  let path = directory.appendingPathComponent("network.plist").path
+  let file = directory.appendingPathComponent("network.plist")
   let journal = directory.appendingPathComponent("ownership.plist")
-  guard let p = SCPreferencesCreate(nil, "YouYu isolated check" as CFString, path as CFString),
+  guard let p = SCPreferencesCreate(nil, "YouYu isolated check" as CFString, file.path as CFString),
     let set = SCNetworkSetCreate(p),
     let interfaces = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface],
     let iface = interfaces.first(where: { SCNetworkInterfaceGetBSDName($0) != nil }),
@@ -224,16 +246,24 @@ func verifyPreferenceTransaction() throws {
   ]
   try require(
     SCNetworkProtocolSetConfiguration(proto, original as CFDictionary), "无法写入隔离代理 (\(SCError()))")
-  try require(SCPreferencesCommitChanges(p), "无法提交隔离代理 (\(SCError()))")
-  let isolated = (file: path, service: id)
+  let isolated = IsolatedPreferences(file: file, service: id)
+  if geteuid() != 0 {
+    // Verify the actual permission boundary, without requesting elevation.
+    try require(!SCPreferencesLock(p, false) && SCError() == kSCStatusAccessError,
+                "隔离环境意外获得了系统偏好锁")
+    try require(!SCPreferencesCommitChanges(p) && SCError() == kSCStatusAccessError
+                && !fm.fileExists(atPath: file.path), "未授权提交没有被系统拒绝")
+  } else {
+    try require(SCPreferencesCommitChanges(p), "无法提交隔离代理")
+  }
+  try isolated.commit(p)
   try changeProxy(19283, journalURL: journal, fixture: isolated)
   SCPreferencesSynchronize(p)
   var changed = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings ?? [:]
   try require(changed["HTTPPort"] as? Int == 19283, "未接管隔离代理")
   changed["HTTPSProxy"] = "manually-changed.example"
-  try require(
-    SCNetworkProtocolSetConfiguration(proto, changed as CFDictionary)
-      && SCPreferencesCommitChanges(p), "无法模拟后续修改")
+  try require(SCNetworkProtocolSetConfiguration(proto, changed as CFDictionary), "无法模拟后续修改")
+  try isolated.commit(p)
   try changeProxy(19283, journalURL: journal, fixture: isolated, rebind: true)
   SCPreferencesSynchronize(p)
   let stillEdited = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings ?? [:]

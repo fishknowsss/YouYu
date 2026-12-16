@@ -674,3 +674,11 @@ YOUYU_USE_BUILT=1 npm run test:mac:suite
 
 - 0039cc7。项目单独使用 Go 1.27.5，npm ci、go -C native/mygo mod download 与 mod verify、typecheck、lint、vet、validate:repo 以及发布脚本 14 项通过。本机 format:check 还扫描到旧版忽略目录 .mygo/smoke.ts，原件未动。对 git archive HEAD 的完整快照使用同一依赖和原命令通过。内核预检、上游定向测试和 validate:mihomo 通过，Mac 1.19.28 为 28,409,954 B，SHA256 8a0bf4477f49a77f4883856086b1378d2e9f0b3b8df0e52b2bc4a881180e742d，与 Windows 交叉构建一致。配方只增加预检后移除 Actions 凭据，对应源码 SHA256 26d86f51cc5fc89d5e884f893dc1030b0eaf43898295e15661e2e49c19ffe6ca。
 - 首轮 Windows 的 TestWindowsShellRegistration 在第二次登记刚创建的快捷方式时失败。原先用 [IShellLinkW 的原始路径](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ishelllinkw-getpath) 直接比较，未处理环境变量和临时目录的短名称。改为取展开路径，必要时仅对已知本机安装目录求长名称，仍要求准确目录和文件名。增加含空格的长短目录、同名异处及错误文件名验证。Mac 交叉编译 Windows 安装包测试及 vet 通过，登记、回退与卸载待真实 Windows runner 复验。
+
+## 2026-12-16，Mac 隔离偏好和真实窗口，Windows runner 权限
+
+- [4c4a6c3 的 Validate](https://github.com/fishknowsss/YouYu/actions/runs/49836012422) 双端预检、精简内核校验、竞态和覆盖率通过。Windows 第二次登记已通过，独立 Windows PowerShell 5.1 边界通过，安装后等待启动确认 45 秒超时。Mac 已通过窗口组合，在临时偏好提交重现 1003。
+- [Windows 托管 runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) 以管理员运行。应用在就绪握手前拒绝管理员并显示对话框。仅 CI 验收子进程使用 [当前用户降权](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-createrestrictedtoken)，保留产品权限检查、原超时和所有步骤。降权工具通过 Windows amd64 交叉构建及 vet，待复跑。
+- 本机首次用临时源码快照核对格式，Vitest 误收集仓库缓存内的重复测试，已把本次快照整体移出项目再按原命令运行。YOUYU_TEST_COVERAGE=1 npm test 通过 41 个文件 276 项，前端关键行 92.4%，Go 业务语句 78.6%，两组 Go 套件和 test:race 通过。Mac 真实开发应用 test:payload 往返 19,141,651 B，非安装包。
+- 实窗首轮捕获截图时，结束隔离内核后窗口保持运行中。加诊断复现 document.hidden 为真，监听已关闭、页面无异常。只让验收版的主窗在交互期间保持可见，产品隐藏暂停策略不变。YOUYU_VERIFY_DELIVERY=1 损坏原件和 missing 缺失两种夹具分别还原 37 / 49 B。missing 另开 YOUYU_VERIFY_LARGE_NODES、YOUYU_VERIFY_CAPTURE、YOUYU_VERIFY_APPEARANCE 和 YOUYU_VERIFY_HIBERNATE。在 Retina 2×，380×420 与 885×590 的内容、整窗和实际最小尺寸一致。重载保留位置。4096 节点首屏挂载 24 行，滚动保留焦点、中途选点停止、15 个回环探测、暗亮五页、云权限、在途取消、断核重连、四项修复和两项回归均通过。桌宠 4 轮释放，主窗重开 10 次平均 103 ms、最慢 109 ms，等待设为验收用的 150 ms。
+- Swift 以系统原生 SCNetworkSet、Service 和 Protocol 创建隔离档案。无授权时明确断言原生锁及系统提交均被拒绝且未创建文件。在仅限验收的临时目录中原子保存同一份配置并由 SystemConfiguration 重读。生产仍走原授权、独占锁、提交、生效和回读。三个 verify 子命令在 M5 Pro 通过。

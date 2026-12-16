@@ -27,6 +27,16 @@ const resources = win ? join(native, '.cache/windows/resources') : join(app, 'Co
 const build = () => (win ? script('windows', 'build') : script('package'));
 const go = (...args) => run('go', args);
 
+if (
+  win &&
+  process.env.GITHUB_ACTIONS === 'true' &&
+  process.env.YOUYU_CI_STANDARD_USER !== '1' &&
+  ['install', 'check', 'product', 'hibernate'].includes(action)
+) {
+  go('run', '../../scripts/desktop-ci_windows.go', action);
+  process.exit(0);
+}
+
 switch (action) {
   case 'core':
     script('build-mihomo-lean');
