@@ -148,6 +148,3 @@ func (p *darwinPlatformAdapter) TerminateChildProcess(cmd *exec.Cmd, done <-chan
 		}
 	}
 }
-
-// The Mac 1.x and 2.x entry points already share the same MyGo instance lock.
-func lockLegacyProfile(string) (func(), error) { return func() {}, nil }

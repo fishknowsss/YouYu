@@ -100,7 +100,12 @@
     {
       "id": "core",
       "title": "Mihomo 进程与运行时端口",
-      "sources": ["internal/biz/mihomo_runtime.go", "internal/biz/listeners_windows.go", "cmd/mihomosource/main.go"],
+      "sources": [
+        "internal/biz/mihomo_runtime.go",
+        "internal/biz/listeners_windows.go",
+        "cmd/mihomosource/main.go",
+        "internal/biz/files_other.go"
+      ],
       "methods": [],
       "requirements": [
         "独立进程、端口分配和占用回读、控制器鉴权与就绪检测、崩溃处理、子进程清理",

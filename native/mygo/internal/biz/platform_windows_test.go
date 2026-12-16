@@ -612,6 +612,63 @@ rules:
 	}
 }
 
+func TestWindowsCoreHandleLifetime(t *testing.T) {
+	s, platform := subscriptionService(t, "https://example.invalid/")
+	m := s.mihomo
+	if err := m.verifyBinary(); err != nil {
+		t.Fatal(err)
+	}
+	first := m.verifiedCore
+	if err := m.verifyBinary(); err != nil || first == nil || m.verifiedCore != first {
+		t.Fatal("did not reuse protected core", err)
+	}
+	if f, err := os.OpenFile(m.binaryPath, os.O_WRONLY, 0600); err == nil {
+		f.Close()
+		t.Fatal("writable handle accepted while verified")
+	}
+	if err := os.Rename(m.binaryPath, m.binaryPath+".moved"); err == nil {
+		t.Fatal("rename accepted while verified")
+	}
+	other := filepath.Join(t.TempDir(), "other.exe")
+	if err := os.WriteFile(other, []byte("untrusted"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.startCoreProcess(exec.Command(other)); !errors.Is(err, errCoreIntegrity) || platform.launches.Load() != 0 {
+		t.Fatal("launched a different file", err)
+	}
+	if err := m.verifyBinary(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.prepareUpdate(t.Context(), "2.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(m.binaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(m.binaryPath, bytes.Repeat([]byte{'x'}, len(original)), 0600); err != nil {
+		t.Fatal("update blocked", err)
+	}
+	if err = s.cancelUpdate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.verifyBinary(); !errors.Is(err, errCoreIntegrity) {
+		t.Fatal("stale handle survived update", err)
+	}
+	if err = os.WriteFile(m.binaryPath, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.verifyBinary(); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(m.binaryPath, m.binaryPath+".moved"); err != nil {
+		t.Fatal("file remained locked after exit", err)
+	}
+}
+
 func TestWindowsLegacyProfileAccess(t *testing.T) {
 	base := t.TempDir()
 	lock := filepath.Join(base, "lockfile")
