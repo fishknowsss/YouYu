@@ -45,11 +45,13 @@ func getConnectionSummary(w http.ResponseWriter, r *http.Request) {
 func readDesktopUsage(sample bool) connectionSummary {
 	manager := statistic.DefaultManager
 	var result connectionSummary
+	if !sample {
+		result.Active = manager.ActiveCount()
+		result.Upload, result.Download = manager.Total()
+		return result
+	}
 	manager.Range(func(t statistic.Tracker) bool {
 		result.Active++
-		if !sample {
-			return true
-		}
 		info := t.Info()
 		if info.DownloadTotal.Load() != 0 {
 			return true
@@ -64,13 +66,12 @@ func readDesktopUsage(sample bool) connectionSummary {
 		return true
 	})
 	result.Upload, result.Download = manager.Total()
-	if sample {
-		result.FailedGroup, result.FailedAt = tunnel.RecentDialFailure()
-		result.Selected = make(map[string]string)
-		for name, proxy := range tunnel.Proxies() {
-			if group, ok := proxy.Adapter().(outboundgroup.ProxyGroup); ok {
-				result.Selected[name] = group.Now()
-			}
+	result.FailedGroup, result.FailedAt = tunnel.RecentDialFailure()
+	groups := tunnel.ReadDesktopRoutes().Groups
+	result.Selected = make(map[string]string, len(groups))
+	for name, proxy := range groups {
+		if group, ok := proxy.Adapter().(outboundgroup.ProxyGroup); ok {
+			result.Selected[name] = group.Now()
 		}
 	}
 	return result

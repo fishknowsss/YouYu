@@ -57,7 +57,8 @@ func getDesktopCatalog(w http.ResponseWriter, r *http.Request) {
 	if query.Get("runtime") == "1" {
 		result["runtime"] = readDesktopUsage(false)
 	}
-	sources := tunnel.Providers()
+	routes := tunnel.ReadDesktopRoutes()
+	sources := routes.Providers
 	var revision uint64
 	stateOnly := query.Get("state") == "1"
 	if !stateOnly {
@@ -72,7 +73,7 @@ func getDesktopCatalog(w http.ResponseWriter, r *http.Request) {
 	if stateOnly {
 		// Reuse membership only, never selection or automatic group state.
 		state := make(map[string]desktopGroupState)
-		for name, proxy := range tunnel.Proxies() {
+		for name, proxy := range routes.Groups {
 			if group, ok := proxy.Adapter().(outboundgroup.ProxyGroup); ok {
 				state[name] = desktopGroupState{Now: group.Now(), Delay: desktopDelay(proxy, uint16(limit))}
 			}
@@ -96,7 +97,7 @@ func getDesktopCatalog(w http.ResponseWriter, r *http.Request) {
 			delays[proxy.Name()] = d
 		}
 	}
-	proxies := tunnel.Proxies()
+	proxies := routes.Proxies
 	for name, proxy := range proxies {
 		if _, ok := proxy.Adapter().(outboundgroup.ProxyGroup); ok {
 			groups[name] = proxy
@@ -138,7 +139,7 @@ func getDesktopCatalog(w http.ResponseWriter, r *http.Request) {
 
 func getDesktopHTTPProviders(w http.ResponseWriter, r *http.Request) {
 	var names []string
-	for name, source := range tunnel.Providers() {
+	for name, source := range tunnel.ReadDesktopRoutes().Providers {
 		if name != "default" && source.VehicleType() == P.HTTP {
 			names = append(names, name)
 		}
