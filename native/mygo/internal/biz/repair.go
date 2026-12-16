@@ -31,9 +31,6 @@ func (s *Service) repair(ctx context.Context) (AppSnapshot, error) {
 		// Stage while stopped or update in place. The previous subscription
 		// and running session survive a rejected or cancelled response.
 		err = s.refreshLoadedSubscriptionLocked(ctx)
-		if err == nil {
-			s.triggerScheduleReset()
-		}
 	case !running:
 		err = s.restoreNetwork(ctx)
 		if err == nil && issue == "kernel" {

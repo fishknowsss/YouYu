@@ -73,10 +73,11 @@ type Service struct {
 	nodeTestMu  sync.Mutex
 	nodeCancel  context.CancelFunc
 
-	autoCancel        *context.CancelFunc // guarded by opMu
-	selectionNoticeID int
-	watchStop         context.CancelFunc // protected by opMu
-	closeMu           sync.Mutex
+	subscriptionCancel *context.CancelFunc // only while fetching outside opMu
+	autoCancel         *context.CancelFunc // guarded by opMu
+	selectionNoticeID  int
+	watchStop          context.CancelFunc // protected by opMu
+	closeMu            sync.Mutex
 
 	changes    chan struct{}
 	samples    chan RuntimeStats
@@ -651,11 +652,50 @@ func (s *Service) stopNetworkWatch() {
 	}
 }
 
+func (s *Service) cancelSubscriptionLocked() {
+	if cancel := s.subscriptionCancel; cancel != nil {
+		s.subscriptionCancel = nil
+		(*cancel)()
+	}
+}
+
 func (s *Service) triggerScheduleReset() {
+	s.cancelSubscriptionLocked()
 	select {
 	case s.schedReset <- struct{}{}:
 	default:
 	}
+}
+
+func (s *Service) canScheduleRefresh() bool {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	return s.status == "running" && !s.sleeping && !s.installing && !s.closing.Load() && s.mihomo.IsRunning()
+}
+
+func (s *Service) refreshScheduled() {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	// The previous timer could have fired while the user was changing
+	// the interval, disabling refresh or replacing the source.
+	select {
+	case <-s.schedReset:
+		return
+	default:
+	}
+	if s.subscriptionCancel != nil || !s.canScheduleRefresh() {
+		return
+	}
+	ctx, cancel := s.withOperation(context.Background(), nil)
+	defer cancel()
+	err := s.refreshLoadedSubscriptionLocked(ctx)
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return
+	}
+	if err != nil {
+		s.recordError(err)
+	}
+	s.notifyDesktop()
 }
 
 func (s *Service) runSubscriptionScheduler() {
@@ -670,28 +710,48 @@ func (s *Service) runSubscriptionScheduler() {
 			return
 		case <-s.schedReset:
 		case <-due:
-			s.opMu.Lock()
-			if s.isRunning() && !s.closing.Load() {
-				ctx, cancel := s.withOperation(context.Background(), nil)
-				if err := s.refreshLoadedSubscriptionLocked(ctx); err != nil && ctx.Err() == nil {
-					s.recordError(err)
-				}
-				s.notifyDesktop()
-				cancel()
-			}
-			s.opMu.Unlock()
+			s.refreshScheduled()
 		}
 		if alarm != nil {
 			alarm.Stop()
 		}
 		due = nil
-		if s.isRunning() {
+		if s.canScheduleRefresh() {
 			if st, err := s.settings.Read(); err == nil && st.SubscriptionRefreshIntervalHours > 0 {
-				alarm = time.NewTimer(s.mihomo.untilRefresh(st.SubscriptionRefreshIntervalHours))
+				delay := s.mihomo.untilRefresh(st.SubscriptionRefreshIntervalHours)
+				if alarm == nil {
+					alarm = time.NewTimer(delay)
+				} else {
+					alarm.Reset(delay)
+				}
 				due = alarm.C
 			}
 		}
 	}
+}
+
+// A running core already proved this source is valid. Only network I/O and
+// the conditional cache read can overlap foreground actions. Reloading and
+// publishing the result still belong to the lifecycle lock.
+func (s *Service) fetchCurrentLocked(parent context.Context, address string) (*subscriptionResponse, error) {
+	s.cancelSubscriptionLocked()
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	s.subscriptionCancel = &cancel
+	receipt := s.mihomo.lastAcceptedConfig(nil, false)
+	if receipt != nil && receipt.cachePath != filepath.Join(s.mihomo.workDir(), subscriptionCacheName(address)) {
+		receipt = nil
+	}
+	s.opMu.Unlock()
+	response, err := fetchSubscription(ctx, address, receipt)
+	s.opMu.Lock()
+	if s.subscriptionCancel == &cancel {
+		s.subscriptionCancel = nil
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return response, err
 }
 
 func (s *Service) refreshLoadedSubscriptionLocked(ctx context.Context) error {
@@ -704,7 +764,32 @@ func (s *Service) refreshLoadedSubscriptionLocked(ctx context.Context) error {
 	defer cancel()
 	snap := c.active()
 	settings = withCloudConfig(settings, snap)
-	if err = s.mihomo.reload(ctx, settings, snap.Config, refreshSubscription, nil); err != nil {
+	var response *subscriptionResponse
+	if s.isRunning() {
+		address := s.mihomo.LoadedSubscriptionURL()
+		if address == "" || settings.SubscriptionURL != address {
+			return errors.New("订阅已变化，请先刷新")
+		}
+		response, err = s.fetchCurrentLocked(ctx, address)
+		if err != nil {
+			return err
+		}
+		if !s.isRunning() || s.cloud.Load() != c || s.closing.Load() {
+			return context.Canceled
+		}
+		// The user can change mode, selection and other local preferences
+		// while the GET is running. Render only from the current settings.
+		settings, err = s.settings.Read()
+		if err != nil {
+			return err
+		}
+		snap = c.active()
+		settings = withCloudConfig(settings, snap)
+		if settings.SubscriptionURL != address {
+			return context.Canceled
+		}
+	}
+	if err = s.mihomo.reloadWithResponse(ctx, settings, snap.Config, refreshSubscription, nil, response); err != nil {
 		return err
 	}
 	s.bumpSubscriptionRevision()
@@ -717,6 +802,7 @@ func (s *Service) prepareSleep(ctx context.Context) {
 	s.stateMu.Lock()
 	s.sleeping = true
 	s.stateMu.Unlock()
+	s.triggerScheduleReset()
 	if s.isRunning() {
 		if err := errors.Join(s.tracker.Flush(ctx), s.flushTraffic()); err != nil {
 			s.recordError(errors.New("休眠前无法保存流量记录"))
@@ -749,6 +835,9 @@ func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) 
 		s.sleeping = false
 	}
 	s.stateMu.Unlock()
+	if afterWake && sleeping {
+		s.triggerScheduleReset()
+	}
 	if installing || sleeping && !afterWake || s.closing.Load() || !s.isRunning() {
 		return
 	}
@@ -1437,8 +1526,7 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 	}
 	if subChanged {
 		s.bumpSubscriptionRevision()
-	}
-	if subChanged || prev.SubscriptionRefreshIntervalHours != updated.SubscriptionRefreshIntervalHours {
+	} else if prev.SubscriptionRefreshIntervalHours != updated.SubscriptionRefreshIntervalHours {
 		s.triggerScheduleReset()
 	}
 	return s.ReadSnapshot(ctx)
