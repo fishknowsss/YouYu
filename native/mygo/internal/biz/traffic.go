@@ -795,7 +795,15 @@ func (s *TrafficStore) pendingReportCount() int {
 	return count
 }
 
+type reportDelivery func(context.Context, *pendingTrafficReport, *TrafficIdentity, string) (*ActivationTotals, error)
+
 func (r *TrafficReporter) ReportPending(ctx context.Context) error {
+	return r.drainPending(ctx, r.sendReport)
+}
+
+// The batch ID and amounts are durable before any request. A canceled send
+// may have reached the server, so leave the batch intact for an idempotent retry.
+func (r *TrafficReporter) drainPending(ctx context.Context, deliver reportDelivery) error {
 	if r.endpoint == "" {
 		return nil
 	}
@@ -803,24 +811,32 @@ func (r *TrafficReporter) ReportPending(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := r.reportBatch(ctx); err != nil {
+		rep, id, seed, err := r.store.GetOrCreatePendingReport(time.Now())
+		if err != nil {
+			if isLegacyUsageError(err) {
+				return err
+			}
+			return errors.New("无法保存待报批次，未上报流量")
+		}
+		if rep == nil || id == nil || seed == "" {
+			return nil
+		}
+		totals, err := deliver(ctx, rep, id, seed)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			r.store.MarkReportFailed(rep.ID, err.Error())
+			return err
+		}
+		if err := r.store.MarkReported(rep.ID, rep.Upload, rep.Download, totals, time.Now()); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (r *TrafficReporter) reportBatch(ctx context.Context) error {
-	rep, id, seed, err := r.store.GetOrCreatePendingReport(time.Now())
-	if err != nil {
-		if errors.Is(err, errLegacyChanged) || errors.Is(err, errLegacyReserve) {
-			return err
-		}
-		return errors.New("无法保存待报批次，未上报流量")
-	}
-	if rep == nil || id == nil || seed == "" {
-		return nil
-	}
+func (r *TrafficReporter) sendReport(ctx context.Context, rep *pendingTrafficReport, id *TrafficIdentity, seed string) (*ActivationTotals, error) {
 	bodyBytes, _ := json.Marshal(map[string]any{
 		"reportId":      rep.ID,
 		"userId":        id.UserID,
@@ -836,8 +852,7 @@ func (r *TrafficReporter) reportBatch(ctx context.Context) error {
 
 	status, data, err := requestJSONWithFallback(ctx, r.transport, http.MethodPost, urlStr, string(bodyBytes), headers, r.proxyURL(), 1<<20)
 	if err != nil {
-		r.store.MarkReportFailed(rep.ID, err.Error())
-		return err
+		return nil, err
 	}
 	if status < 200 || status >= 300 {
 		var errBody struct {
@@ -845,18 +860,16 @@ func (r *TrafficReporter) reportBatch(ctx context.Context) error {
 		}
 		_ = json.Unmarshal(data, &errBody)
 		msg := fmt.Sprintf("traffic report failed: %d %s", status, errBody.Error)
-		r.store.MarkReportFailed(rep.ID, msg)
-		return errors.New(msg)
+		return nil, errors.New(msg)
 	}
 	var resp struct {
 		OK      bool              `json:"ok"`
 		Traffic *ActivationTotals `json:"traffic"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil || !resp.OK || resp.Traffic == nil {
-		r.store.MarkReportFailed(rep.ID, "traffic report response invalid")
-		return errors.New("traffic report response invalid")
+		return nil, errors.New("traffic report response invalid")
 	}
-	return r.store.MarkReported(rep.ID, rep.Upload, rep.Download, resp.Traffic, time.Now())
+	return resp.Traffic, nil
 }
 
 func (r *TrafficReporter) proxyURL() string {

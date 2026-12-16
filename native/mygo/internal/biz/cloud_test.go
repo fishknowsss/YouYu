@@ -401,3 +401,144 @@ func testCloudTransport(t *testing.T) *http.Transport {
 	t.Cleanup(transport.CloseIdleConnections)
 	return transport
 }
+
+func TestCloudRefreshLeavesLocalActionsAvailable(t *testing.T) {
+	first, release, canceled := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var gets atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if gets.Add(1) == 1 {
+			close(first)
+			select {
+			case <-r.Context().Done():
+				close(canceled)
+			case <-release:
+			}
+			return
+		}
+		fmt.Fprint(w, `{"config":{"version":2,"enabled":true,"ruleProfile":"subscription"}}`)
+	}))
+	defer server.Close()
+	defer close(release)
+	s := cloudTestService(t, t.TempDir(), server.URL)
+	callSnapshot(t, s, "setCloudEnabled", "[true]")
+	if _, err := s.cloud.Load().account.ActivateIdentity(TrafficIdentity{UserID: "u", DeviceID: "d", Name: "local"}, ActivationTotals{}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, input string) <-chan error {
+		done := make(chan error, 1)
+		go func() { _, err := s.Dispatch(t.Context(), method, []byte(input)); done <- err }()
+		return done
+	}
+	wait := func(done <-chan error, action string) {
+		t.Helper()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(action, err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal(action, "blocked by background GET")
+		}
+	}
+	bg := send("wakeRemoteConfig", "[]")
+	select {
+	case <-first:
+	case <-time.After(time.Second):
+		t.Fatal("background GET not started")
+	}
+	start := time.Now()
+	wait(send("setMode", `["global"]`), "local mode change")
+	t.Log("local mode changed in", time.Since(start))
+	wait(send("wakeRemoteConfig", "[]"), "duplicate wake")
+	if gets.Load() != 1 {
+		t.Fatal("duplicate GET")
+	}
+	wait(send("syncRemoteConfig", "[]"), "manual sync")
+	wait(bg, "background cleanup")
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("old GET remained active")
+	}
+	snap := callSnapshot(t, s, "getSnapshot", "[]")
+	if gets.Load() != 2 || snap.Mode != "global" || !snap.RemoteConfigReady || snap.RuleProfile != "subscription" {
+		t.Fatal("lost local mode or current config")
+	}
+}
+
+func TestBackgroundReportInterruptedByOptOut(t *testing.T) {
+	sent := make(chan string, 2)
+	release, canceled := make(chan struct{}), make(chan struct{})
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/config" {
+			fmt.Fprint(w, `{"config":{"version":1}}`)
+			return
+		}
+		var body struct {
+			ReportID string `json:"reportId"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		sent <- body.ReportID
+		if requests.Add(1) == 1 {
+			select {
+			case <-r.Context().Done():
+				close(canceled)
+			case <-release:
+			}
+			return
+		}
+		fmt.Fprint(w, `{"ok":true,"traffic":{"totalUpload":17,"totalDownload":21}}`)
+	}))
+	defer server.Close()
+	defer close(release)
+	s := cloudTestService(t, t.TempDir(), server.URL)
+	callSnapshot(t, s, "setCloudEnabled", "[true]")
+	c := s.cloud.Load()
+	if _, err := c.account.ActivateIdentity(TrafficIdentity{UserID: "u", DeviceID: "d"}, ActivationTotals{}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s.recordTraffic(17, 21, "local", 100, time.Now())
+	done := make(chan struct{})
+	go func() {
+		s.opMu.Lock()
+		s.reportCloudLocked(c.ctx, c)
+		s.opMu.Unlock()
+		close(done)
+	}()
+	var id string
+	select {
+	case id = <-sent:
+	case <-time.After(time.Second):
+		t.Fatal("usage was not sent")
+	}
+	action := make(chan error, 1)
+	go func() { _, err := s.Dispatch(t.Context(), "setMode", []byte(`["direct"]`)); action <- err }()
+	select {
+	case err := <-action:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("mode blocked by report")
+	}
+	callSnapshot(t, s, "setCloudEnabled", "[false]")
+	for _, event := range []chan struct{}{done, canceled} {
+		select {
+		case <-event:
+		case <-time.After(time.Second):
+			t.Fatal("report did not stop on opt-out")
+		}
+	}
+	snap := callSnapshot(t, s, "setCloudEnabled", "[true]")
+	if snap.Traffic.PendingUpload != 17 || snap.Traffic.PendingDownload != 21 {
+		t.Fatal("lost interrupted batch")
+	}
+	snap = callSnapshot(t, s, "syncRemoteConfig", "[]")
+	if id == "" || requests.Load() != 2 || <-sent != id || snap.Traffic.PendingUpload != 0 || snap.Traffic.PendingDownload != 0 {
+		t.Fatal("interrupted report did not resume using its original ID")
+	}
+}

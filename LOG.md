@@ -329,3 +329,8 @@
 
 - 内核文件先比对内置 SHA256，再保留一个仅允许共享读取的 Windows 句柄。按 [CreateFileW 共享规则](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)，仅在无法写入、无法替换、仍为同一文件和同一摘要的前提下复用。订阅下载可能耗时，执行前核对路径仍指向已保护的文件。准备更新或成功关闭时释放，下一次重新校验。Mac 普通文件句柄没有相同保证，仍在执行前完整核验。
 - 真实内核 BenchmarkLiveSubscription/Reconnect，10 轮平均 92.25 → 77.24 ms，1 次启动、0 次下载。TestWindowsCoreHandleLifetime 实测受保护时阻止写入和改名、错误执行目标未启动、准备更新后文件可修改、同大小替换被拒绝、退出后可改名。包括校验失败时无请求、取消、中断、首次启动及停止时刷新共 6 项通过。
+
+## 2026-12-16，后台云请求和本机操作解耦
+
+- 已在临时回环服务阻塞云配置 GET 复现本地切换等待超过 1 秒。窗口激活和定时同步现在共享一个后台请求和 12 秒间隔，仅读取网络响应时释放操作锁，提交前核对会话和身份。用户主动同步、登记、确认通知、保存云配置或停用均可使旧请求失效。定时补报在写入待报批次后释放锁发送，拿到响应后再提交。未确认时沿用原批次号。旧档案占用提示可传达至同步操作。
+- TestCloudRefreshLeavesLocalActionsAvailable 同一情形下本地切换一次样本 1.54 ms，重复唤醒无新请求，手动同步中断旧请求。TestBackgroundReportInterruptedByOptOut 确认补报慢时本地可操作，关闭中断在途请求，重新启用使用原 ID 提交，待报量正确归零。云开关、旧账本和身份边界等 8 项定向 -race 通过。稍早的 df7cc3f 执行 npm run test:race 全部通过，Darwin arm64 业务包普通与验收标记交叉编译通过。未在两个真实账号之间切换。
