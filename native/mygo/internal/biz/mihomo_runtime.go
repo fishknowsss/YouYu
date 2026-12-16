@@ -687,7 +687,57 @@ func (m *MihomoProcess) readGroups(ctx context.Context) (map[string]mihomoProxyI
 	return groups, nil
 }
 
+// During a single controller read, groups can overlap or form cycles.
+// Each traversal gets a fresh mark. Only name eligibility is shared across
+// groups, so every candidate receives its own exact unique node count.
+type groupMembers struct {
+	groups map[string]mihomoProxyItem
+	seen   map[string]int // -1 for an excluded name, positive for a traversal
+	pass   int
+	nodes  []string
+}
+
+func (g *groupMembers) visit(names []string) {
+	for _, name := range names {
+		stamp := g.seen[name]
+		if stamp < 0 || stamp == g.pass {
+			continue
+		}
+		item := g.groups[name]
+		if stamp == 0 && (builtInProxyNames[name] || len(item.All) == 0 && (strategyTargetSet[name] || IsBlockedSelectableNodeName(name))) {
+			g.seen[name] = -1
+			continue
+		}
+		g.seen[name] = g.pass
+		if len(item.All) != 0 {
+			g.visit(item.All)
+		} else {
+			g.nodes = append(g.nodes, name)
+		}
+	}
+}
+
+func (g *groupMembers) collect(names []string, others ...[]string) []string {
+	if g.seen == nil {
+		g.seen = make(map[string]int, len(names))
+		g.nodes = make([]string, 0, len(names))
+	}
+	g.pass++
+	g.nodes = g.nodes[:0]
+	g.visit(names)
+	for _, group := range others {
+		g.visit(group)
+	}
+	return g.nodes
+}
+
 func findSelector(proxies map[string]mihomoProxyItem) (string, mihomoProxyItem, bool) {
+	members := groupMembers{groups: proxies}
+	return members.selector()
+}
+
+func (g *groupMembers) selector() (string, mihomoProxyItem, bool) {
+	proxies := g.groups
 	if item, ok := proxies[SelectorName]; ok && len(item.All) > 0 {
 		return SelectorName, item, true
 	}
@@ -697,7 +747,7 @@ func findSelector(proxies map[string]mihomoProxyItem) (string, mihomoProxyItem, 
 		if len(item.All) == 0 || builtInProxyNames[name] {
 			continue
 		}
-		nodes := collectSelectableNodes(proxies, item.All)
+		nodes := g.collect(item.All)
 		if len(nodes) == 0 {
 			continue
 		}
@@ -737,34 +787,23 @@ func findCurrentSelector(proxies map[string]mihomoProxyItem) (mihomoProxyItem, b
 	return item, ok
 }
 
-func collectSelectableNodes(proxies map[string]mihomoProxyItem, names []string, others ...[]string) []string {
-	nodes := make([]string, 0, len(names))
-	seen := make(map[string]bool, len(names))
-	var visit func(string)
-	visit = func(name string) {
+// A load-balancing group may not expose a single current child. In that
+// case stop at the first selectable leaf instead of materializing all of them.
+func firstSelectableNode(proxies map[string]mihomoProxyItem, names []string, seen map[string]bool) string {
+	for _, name := range names {
 		if seen[name] || builtInProxyNames[name] {
-			return
+			continue
 		}
-		seen[name] = true
-		if item, ok := proxies[name]; ok && len(item.All) > 0 {
-			for _, child := range item.All {
-				visit(child)
+		if item := proxies[name]; len(item.All) > 0 {
+			seen[name] = true
+			if n := firstSelectableNode(proxies, item.All, seen); n != "" {
+				return n
 			}
-			return
-		}
-		if !strategyTargetSet[name] && !IsBlockedSelectableNodeName(name) {
-			nodes = append(nodes, name)
+		} else if !strategyTargetSet[name] && !IsBlockedSelectableNodeName(name) {
+			return name
 		}
 	}
-	for _, n := range names {
-		visit(n)
-	}
-	for _, members := range others {
-		for _, name := range members {
-			visit(name)
-		}
-	}
-	return nodes
+	return ""
 }
 
 func resolveProxyNode(proxies map[string]mihomoProxyItem, name string, visited map[string]bool) string {
@@ -787,10 +826,7 @@ func resolveProxyNode(proxies map[string]mihomoProxyItem, name string, visited m
 			return r
 		}
 	}
-	if selectable := collectSelectableNodes(proxies, item.All); len(selectable) > 0 {
-		return selectable[0]
-	}
-	return ""
+	return firstSelectableNode(proxies, item.All, map[string]bool{})
 }
 
 func resolveCurrentNode(proxies map[string]mihomoProxyItem, sel mihomoProxyItem) string {
@@ -801,8 +837,8 @@ func resolveCurrentNode(proxies map[string]mihomoProxyItem, sel mihomoProxyItem)
 	if r := resolveProxyNode(proxies, cur, map[string]bool{}); r != "" {
 		return r
 	}
-	if selectable := collectSelectableNodes(proxies, sel.All); len(selectable) > 0 {
-		return selectable[0]
+	if name := firstSelectableNode(proxies, sel.All, map[string]bool{}); name != "" {
+		return name
 	}
 	return cur
 }

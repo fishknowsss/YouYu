@@ -6,10 +6,34 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestSharedGroupMembers(t *testing.T) {
+	groups := map[string]mihomoProxyItem{
+		"small": {Type: "Selector", All: []string{"a", "a", "DIRECT", "剩余流量：20G"}},
+		"large": {Type: "Selector", All: []string{"b", "small", "自动选择", "c"}},
+		"自动选择":  {Type: "URLTest", All: []string{"small", "d", "自动选择"}},
+		"other": {Type: "Selector", All: []string{"small", "d", "REJECT"}},
+	}
+	members := groupMembers{groups: groups}
+	root, selector, ok := members.selector()
+	if !ok || root != "large" {
+		t.Fatal("overlap affected ranking", root)
+	}
+	if got := members.collect(selector.All, groups["other"].All); !slices.Equal(got, []string{"b", "a", "d", "c"}) {
+		t.Fatal("membership, deduplication or order", got)
+	}
+	if got := members.collect(groups["small"].All); !slices.Equal(got, []string{"a"}) {
+		t.Fatal("previous group's members leaked", got)
+	}
+	if got := resolveCurrentNode(groups, mihomoProxyItem{Now: "自动选择"}); got != "a" {
+		t.Fatal("wrong first available node", got)
+	}
+}
 
 func TestLiveNodeSelection(t *testing.T) {
 	var replaced atomic.Bool

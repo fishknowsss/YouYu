@@ -210,14 +210,28 @@ func TestLiveCloudTransitions(t *testing.T) {
 // Two nested selectors and 256 offline targets exercise the real controller
 // without any connectivity probes, external network traffic or OS takeover.
 func BenchmarkLiveController(b *testing.B) {
+	benchmarkController(b, 256, SelectorName, 0)
+}
+
+// Raw subscriptions commonly refer to one selector from many rule groups.
+// Do not assume every subscription has a group literally named 节点选择.
+func BenchmarkLiveSharedGroups(b *testing.B) {
+	benchmarkController(b, 1024, "主代理", 18)
+}
+
+func benchmarkController(b *testing.B, count int, selector string, references int) {
 	var subscription strings.Builder
 	subscription.WriteString("proxies:\n")
-	names := make([]string, 256)
+	names := make([]string, count)
 	for i := range names {
 		names[i] = fmt.Sprintf("local-%03d", i)
 		fmt.Fprintf(&subscription, "  - {name: %s, type: direct}\n", names[i])
 	}
-	fmt.Fprintf(&subscription, "proxy-groups:\n  - {name: 节点选择, type: select, proxies: [local]}\n  - {name: local, type: select, proxies: [%s]}\nrules: [\"MATCH,节点选择\"]\n", strings.Join(names, ","))
+	fmt.Fprintf(&subscription, "proxy-groups:\n  - {name: %s, type: select, proxies: [local]}\n  - {name: local, type: select, proxies: [%s]}\n", selector, strings.Join(names, ","))
+	for i := 0; i < references; i++ {
+		fmt.Fprintf(&subscription, "  - {name: site-%d, type: select, proxies: [%s, DIRECT]}\n", i, selector)
+	}
+	fmt.Fprintf(&subscription, "rules: [\"MATCH,%s\"]\n", selector)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, subscription.String()) }))
 	b.Cleanup(server.Close)
 	s, _ := realCore(b, server.URL)

@@ -62,11 +62,27 @@ func (item mihomoProxyItem) automatic() bool {
 	return strings.EqualFold(item.Type, "URLTest") || strings.EqualFold(item.Type, "url-test") || strings.EqualFold(item.Type, "Fallback")
 }
 
-func nodeSelectionSteps(groups map[string]mihomoProxyItem, name string) ([]selectionStep, error) {
+// Always read live choices and pins for rollback. A static catalog already
+// knows which selector owns the route until the next config replacement.
+func (m *MihomoProcess) selectionGroups(ctx context.Context) (map[string]mihomoProxyItem, string, error) {
+	groups, err := m.readGroups(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	m.cacheMu.Lock()
+	catalog, replacing := m.catalog, m.replacing
+	m.cacheMu.Unlock()
+	if replacing == nil && catalog != nil && len(groups[catalog.selector].All) > 0 {
+		return groups, catalog.selector, nil
+	}
 	root, _, ok := findSelector(groups)
 	if !ok {
-		return nil, errors.New("mihomo selector missing")
+		return nil, "", errors.New("mihomo selector missing")
 	}
+	return groups, root, nil
+}
+
+func nodeSelectionSteps(groups map[string]mihomoProxyItem, root, name string) ([]selectionStep, error) {
 	steps := resolveSelectionStepsForGroup(groups, root, name)
 	if len(steps) == 0 {
 		return nil, errNodeMissing
@@ -192,11 +208,11 @@ func (m *MihomoProcess) selectNode(ctx context.Context, name string, commit func
 	if IsBlockedSelectableNodeName(name) {
 		return nil, false, errNodeMissing
 	}
-	groups, err := m.readGroups(ctx)
+	groups, root, err := m.selectionGroups(ctx)
 	if err != nil {
 		return nil, false, err
 	}
-	steps, err := nodeSelectionSteps(groups, name)
+	steps, err := nodeSelectionSteps(groups, root, name)
 	if err != nil {
 		return nil, false, err
 	}
@@ -237,13 +253,9 @@ func (m *MihomoProcess) SelectStrategy(ctx context.Context, strategy string) err
 	if !ok {
 		return errors.New("无效的节点策略")
 	}
-	groups, err := m.readGroups(ctx)
+	groups, root, err := m.selectionGroups(ctx)
 	if err != nil {
 		return err
-	}
-	root, _, ok := findSelector(groups)
-	if !ok {
-		return errors.New("mihomo selector missing")
 	}
 	steps := resolveSelectionStepsForGroup(groups, root, target)
 	// A subscription may not have YouYu's named strategy groups. Preserve
@@ -514,13 +526,9 @@ func (s *Service) runAutomaticLocked(parent context.Context, failed string, avoi
 // Prefer the subscription's automatic group. For a selector-only subscription
 // the app chooses the leaf and still remembers automatic user intent.
 func (m *MihomoProcess) applyAutomatic(ctx context.Context, name, failed string, commit func() error) (map[string]mihomoProxyItem, bool, error) {
-	groups, err := m.readGroups(ctx)
+	groups, root, err := m.selectionGroups(ctx)
 	if err != nil {
 		return nil, false, err
-	}
-	root, _, ok := findSelector(groups)
-	if !ok {
-		return nil, false, errors.New("mihomo selector missing")
 	}
 	if failed != "" {
 		current, _ := findCurrentSelector(groups)
@@ -537,7 +545,7 @@ func (m *MihomoProcess) applyAutomatic(ctx context.Context, name, failed string,
 			steps = append(steps, selectionStep{group: "GLOBAL", name: root, required: true})
 		}
 	} else {
-		steps, err = nodeSelectionSteps(groups, name)
+		steps, err = nodeSelectionSteps(groups, root, name)
 		if err != nil {
 			return nil, false, err
 		}
