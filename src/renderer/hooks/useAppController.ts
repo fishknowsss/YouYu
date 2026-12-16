@@ -484,7 +484,7 @@ export function useAppController() {
   );
   const syncRemoteConfig = useCallback(
     () =>
-      void runAction((api, request) => api.syncRemoteConfig(request), '已同步', {
+      runAction((api, request) => api.syncRemoteConfig(request), '已同步', {
         workingMessage: '同步中',
         timeoutLabel: '同步',
         messageSink: setCloudMessage,
