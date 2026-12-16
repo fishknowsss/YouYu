@@ -555,3 +555,8 @@
 
 - d5ce166。本地 npm test 设置 YOUYU_TEST_COVERAGE=1，Vitest 默认并行 41 文件 276 项、Go 普通与 youyucheck 两组通过，Go 业务语句覆盖 80.3%，前端关键路径行覆盖 92.4%。Worker 98 项、本地类型检查和 dry-run 通过。typecheck、lint、vet、actionlint、validate:repo 通过，清单 25 个领域、91 个 Go 文件、29 个 API 成员。format:check 首次发现官网指南的一行换行不合规范，按 Prettier 调整后复验和 site:build、validate:repo 均通过，下载仍指向稳定版。未部署。证据 .cache/delivery-coverage-97684c2.log 和 .cache/delivery-d5ce166-*.log、.cache/delivery-fix-d5ce166-*.log。
 - 使用同一份对应源码 5f7204bf 在 Windows 交叉构建 Darwin arm64、CGO_ENABLED=0 内核 28,409,954 B，SHA256 8a0bf4477f49a77f4883856086b1378d2e9f0b3b8df0e52b2bc4a881180e742d。Go 业务普通及 youyucheck 测试程序可交叉编译。沿用前文 cgo 声明检查，主程序 Go 层分别 26 / 34 文件编译通过。见 .cache/delivery-mac-d5ce166.log。未在 Mac 链接运行，未验证 Swift、AppKit 或权限弹窗。
+
+## 2026-12-16，自动更新的进程交接和回退
+
+- d1e81b0 上补入 Windows 专用进程边界用例，复用 test:install 已生成的开发程序压缩内容。测试进程充当隔离目录的旧程序及更新器入口，调用实际的 windowsLocation.apply 自动路径与匿名管道。收到预展开确认并提交后，旧进程仍持有映像，此时核对磁盘原件未变且尚未改名。原进程退出后才更换。真实新版 GUI 使用一个不能作为目录的 APPDATA，启动拒绝，更新进程还原原映像和临时 HKCU 注册项，重新启动旧进程并收到同版本的回执。没有改动生产程序或版本号。
+- npm run test:install 通过，合计 5.73 秒，见 .cache/delivery-transfer-d1e81b0.log。Windows 注册与 PowerShell 5.1 子进程环境、安装包 Go vet 和 TestSignedUpdateOverLocalTLS 双目标均通过。签名下载用临时 Ed25519 密钥、回环 TLS 和受控测试内容，与真实程序安装回退分段验证。不能视作从正式签名旧版在线升级成功。
