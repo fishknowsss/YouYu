@@ -2,7 +2,7 @@ import { windowsSigner } from '../../../scripts/windows-signing.mjs';
 import { desktopFiles, publicKey, sourceAsset } from '../../../scripts/desktop-release.mjs';
 import { buildSetup, withResource } from './win-resource.mjs';
 import { execFileSync } from 'node:child_process';
-import { recordProduct, stageRuntime, verifyProduct } from './runtime.mjs';
+import { buildDesktopWeb, recordProduct, stageRuntime, verifyProduct } from './runtime.mjs';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 
@@ -27,15 +27,7 @@ if (release) {
   mkdirSync(output);
 }
 mkdirSync(res, { recursive: true });
-run(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.json']);
-run(process.execPath, [
-  join(root, 'node_modules/vite/bin/vite.js'),
-  'build',
-  '--config',
-  'vite.config.ts',
-  '--outDir',
-  join(res, 'web')
-]);
+buildDesktopWeb(res, verify);
 const runtime = stageRuntime(res);
 signer?.sign('mihomo-core');
 const digest = recordProduct(res, version, runtime, release);

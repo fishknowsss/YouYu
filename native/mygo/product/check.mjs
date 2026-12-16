@@ -89,7 +89,8 @@ async function start() {
     }
     if (completion) {
       calls.delete(r.id);
-      r.error ? completion.reject(new Error(r.error)) : completion.resolve(r.value);
+      if (r.error) completion.reject(new Error(r.error));
+      else completion.resolve(r.value);
     }
   });
   child.once('exit', () => {

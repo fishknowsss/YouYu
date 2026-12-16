@@ -22,7 +22,6 @@ export default tseslint.config(
       'output/**',
       'resources/generated/**',
       'src/renderer/assets/pet/**',
-      'native/mygo/**',
       'mac-builds/**'
     ]
   },

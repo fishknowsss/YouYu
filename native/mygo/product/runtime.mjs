@@ -4,6 +4,7 @@ import {
   chmodSync,
   closeSync,
   copyFileSync,
+  cpSync,
   openSync,
   readSync,
   existsSync,
@@ -67,6 +68,26 @@ export function verifiedRuntime() {
 function copyRuntimeFile(source, target) {
   if (win && existsSync(target)) chmodSync(target, 0o644);
   writeFileSync(target, readFileSync(source));
+}
+
+// Both platforms and the acceptance shell use the same React output. The
+// clean Validate job can copy the build it just exercised under -race. All
+// distribution builds and standalone checks compile from source.
+export function buildDesktopWeb(resources, verify) {
+  const dest = join(resources, 'web');
+  if (verify && process.env.YOUYU_USE_BUILT === '1' && !existsSync(dest)) {
+    const built = join(here, '.cache', win ? 'windows/resources' : 'mac/YouYu.app/Contents/Resources', 'web');
+    cpSync(built, dest, { recursive: true, errorOnExist: true, force: false });
+    return;
+  }
+  const run = (tool, ...args) =>
+    execFileSync(process.execPath, [join(root, 'node_modules', tool), ...args], {
+      cwd: here,
+      stdio: 'inherit',
+      windowsHide: true
+    });
+  run('typescript/bin/tsc', '-p', 'tsconfig.json');
+  run('vite/bin/vite.js', 'build', '--config', 'vite.config.ts', '--outDir', dest);
 }
 
 export function stageRuntime(resources) {

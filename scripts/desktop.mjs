@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
 
@@ -14,7 +14,7 @@ if (!win && !mac) throw new Error('需要 Windows x64 或 Apple Silicon Mac');
 const paths = win ? ['go', 'mingw64'] : ['go'];
 for (const name of paths) {
   const binary = name === 'go' ? 'go' : 'gcc';
-  if (!spawnSync(binary, ['version'], { stdio: 'ignore', windowsHide: true }).error) continue;
+  // Keep system tools first. The OS can choose the project fallback without spawning probes.
   const local = join(root, '.cache', name, 'bin');
   if (existsSync(join(local, binary + (win ? '.exe' : '')))) process.env.PATH += delimiter + local;
 }
@@ -108,7 +108,7 @@ switch (action) {
     }
     const opts = ['test', '-count=1'];
     if (action === 'race') opts.push('-race');
-    if (action === 'coverage') {
+    if (action === 'coverage' || (action === 'test' && process.env.YOUYU_TEST_COVERAGE === '1')) {
       mkdirSync(join(root, 'coverage'), { recursive: true });
       opts.push('-coverprofile=' + join(root, 'coverage/desktop.out'));
     }

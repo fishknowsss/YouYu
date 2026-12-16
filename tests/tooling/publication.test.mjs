@@ -52,7 +52,13 @@ describe('two public downloads', () => {
       'npm run test:mac:suite'
     ])
       expect(commands).toContain(cmd);
-    expect(job.steps.find((s) => s.run === 'npm run test:window').env.YOUYU_VERIFY_HIBERNATE).toBe('1');
+    expect(job.steps.find((s) => s.run === 'npm test').env.YOUYU_TEST_COVERAGE).toBe('1');
+    expect(commands).not.toContain('npm run test:coverage');
+    expect(commands.indexOf('npm run test:race')).toBeLessThan(commands.indexOf('npm run test:window'));
+    expect(job.steps.find((s) => s.run === 'npm run test:window').env).toMatchObject({
+      YOUYU_VERIFY_HIBERNATE: '1',
+      YOUYU_USE_BUILT: '1'
+    });
     expect(commands.join('\n')).not.toMatch(/--no-file-parallelism|--retry|(?:^|\s)git push/);
   });
 });
