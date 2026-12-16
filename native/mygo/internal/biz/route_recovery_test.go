@@ -138,6 +138,11 @@ rules: ["MATCH,节点选择"]
 	if network.rebound.Load() != 0 {
 		t.Fatal("attempted a rebind while offline")
 	}
+	network.failRebind.Store(true)
+	networkEvent("ethernet")
+	if network.failRebind.Load() || network.rebound.Load() != 0 {
+		t.Fatal("did not encounter transient failure")
+	}
 	networkEvent("ethernet")
 	if network.rebound.Swap(0) != int32(m.Ports().MixedPort) || network.claims.Load() != 1 {
 		t.Fatal("missed recovery on the same network or reclaimed proxy settings")
@@ -195,6 +200,25 @@ rules: ["MATCH,节点选择"]
 	s.recoverFailedRoute("Healthy", time.Now().UnixMilli())
 	if health.Load() == beforeHealth || stats().Selected[SelectorName] != "Healthy" {
 		t.Fatal("a working route was not independently confirmed")
+	}
+	network.failRebind.Store(true)
+	networkEvent("wifi")
+	if network.failRebind.Load() || network.rebound.Load() != 0 {
+		t.Fatal("failed rebind was treated as complete")
+	}
+	networkEvent("wifi")
+	if network.rebound.Swap(0) != int32(m.Ports().MixedPort) {
+		t.Fatal("ignored switch after a transient rebind failure")
+	}
+	networkEvent("wifi")
+	if network.rebound.Load() != 0 || network.claims.Load() != 1 {
+		t.Fatal("repeated completed switch")
+	}
+	s.stateMu.Lock()
+	last := s.lastError
+	s.stateMu.Unlock()
+	if last == "系统代理暂不可用" {
+		t.Fatal("successful recovery retained transient error")
 	}
 	t.Logf("three failed TCP connections, %d requests on the good candidate, prior stream still open, new request delivered", beforeHealth)
 }
