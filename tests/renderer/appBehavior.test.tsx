@@ -192,6 +192,34 @@ describe('renderer action behavior', () => {
     expect(registerTrafficIdentity).toHaveBeenCalledTimes(2);
   });
 
+  it('connects locally only after an explicit, successful opt-out with no usable policy', async () => {
+    const state: AppSnapshot = { ...createRegisteredRendererSnapshot(), status: 'stopped', remoteConfigReady: false };
+    const local = { ...state, cloudEnabled: false, trafficIdentity: undefined };
+    const api = {
+      getSnapshot: vi.fn(async () => state),
+      onSnapshotUpdated: vi.fn(() => () => undefined),
+      setCloudEnabled: vi.fn(async () => local).mockRejectedValueOnce(new Error('无法保存云服务偏好')),
+      start: vi.fn(async () => ({ ...local, status: 'running' as const }))
+    };
+    window.history.replaceState({}, '', '/?mode=advanced&page=settings');
+    Object.defineProperty(window, 'youyu', { configurable: true, value: api });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<App />));
+    expect(container.textContent).not.toContain('本机连接');
+    await act(async () => clickVersionEntry(container.querySelector<HTMLButtonElement>('.version-chip')));
+    expect(container.querySelector('.cloud-local-choice')?.textContent).toContain('停用云服务');
+    expect(api.setCloudEnabled).not.toHaveBeenCalled();
+    await act(async () => findAction(container, '本机连接').click());
+    expect(api.start).not.toHaveBeenCalled();
+    expect(container.querySelector('.cloud-status')?.textContent).toContain('无法保存');
+    await act(async () => findAction(container, '本机连接').click());
+    expect(api.setCloudEnabled).toHaveBeenLastCalledWith(false);
+    expect(api.start).toHaveBeenCalledOnce();
+    expect(container.querySelector('.cloud-panel')).toBeNull();
+  });
+
   it('allows opt-out during a slow sync and retains the newer pending state', async () => {
     const snapshot = createRegisteredRendererSnapshot();
     const sync = deferred<AppSnapshot>();
@@ -640,6 +668,7 @@ describe('optional cloud dialog', () => {
     snapshot: { ...createRegisteredRendererSnapshot(), trafficIdentity: undefined },
     onRegister: vi.fn(async () => true),
     onEnable: vi.fn(async () => true),
+    onUseLocal: vi.fn(async () => undefined),
     onSave: vi.fn(async () => true),
     onSync: vi.fn(),
     onClose: vi.fn()

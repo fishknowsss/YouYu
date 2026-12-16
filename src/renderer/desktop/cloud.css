@@ -54,6 +54,18 @@ html .cloud-panel[open] {
   overflow-wrap: anywhere;
   font-weight: 600;
 }
+.cloud-panel .cloud-local-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 14px;
+}
+.cloud-local-choice button {
+  flex: none;
+  min-height: 36px;
+}
 .cloud-panel .cloud-actions {
   display: grid;
   grid-template-columns: 1fr 1.25fr 1fr;

@@ -11,13 +11,24 @@ type Props = {
   busy: boolean;
   message: string;
   onEnable: (enabled: boolean) => Promise<boolean>;
+  onUseLocal: () => Promise<void>;
   onRegister: (input: TrafficRegistrationInput) => Promise<boolean>;
   onSave: (input: CloudConfigInput) => Promise<boolean>;
   onSync: () => Promise<boolean>;
   onClose: () => void;
 };
 
-export function CloudPanel({ snapshot, busy, message, onEnable, onRegister, onSave, onSync, onClose }: Props) {
+export function CloudPanel({
+  snapshot,
+  busy,
+  message,
+  onEnable,
+  onUseLocal,
+  onRegister,
+  onSave,
+  onSync,
+  onClose
+}: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
   const passwordField = useRef<HTMLInputElement>(null);
@@ -223,6 +234,24 @@ export function CloudPanel({ snapshot, busy, message, onEnable, onRegister, onSa
               <dt>同步状态</dt>
               <dd>{status}</dd>
             </dl>
+            {!snapshot.remoteConfigReady && snapshot.status !== 'running' && (
+              <div className="cloud-local-choice">
+                <span id="local-choice-description">
+                  {snapshot.subscriptionUrl.trim() ? '使用本机订阅将停用云服务。' : '停用后请在设置中填写本机订阅。'}
+                </span>
+                {snapshot.subscriptionUrl.trim() && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={busy}
+                    aria-describedby="local-choice-description"
+                    onClick={() => void onUseLocal()}
+                  >
+                    本机连接
+                  </button>
+                )}
+              </div>
+            )}
             <div className="cloud-actions">
               <button
                 type="button"

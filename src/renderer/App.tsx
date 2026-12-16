@@ -158,6 +158,7 @@ export function App({
             busy={controller.busy}
             message={controller.busy ? controller.busyLabel : controller.cloudMessage}
             onEnable={controller.setCloudEnabled}
+            onUseLocal={controller.connectLocally}
             onSave={controller.saveCloudConfig}
             onSync={controller.syncRemoteConfig}
             onRegister={controller.registerTrafficIdentity}

@@ -28,9 +28,14 @@ export function getActionErrorMessage(error: unknown): string {
   return formatActionErrorMessage(message);
 }
 
+export const cloudConnectionHelp = '云端配置不可用。在专业模式左下角连点版本号 7 次，可停用云服务后连接。';
+
 export function formatActionErrorMessage(message: string): string {
   if (message.includes('operation timed out')) return '操作超时';
   if (isExpectedOperationCancellation(message)) return '已取消';
+  if (message.includes('云端配置不可用') && message.includes('停用云服务')) return cloudConnectionHelp;
+  if (message.includes('云服务启用失败'))
+    return message.includes('订阅') ? '云端订阅加载失败，未启用云服务' : '云服务启用失败，请重试';
   if (message.includes('missing subscription url')) return '先填写订阅地址';
   if (message.includes('无法确认节点出口地区')) return '无法确认节点出口地区';
   if (message.includes('no usable proxy node') || message.includes('no proxy nodes')) return '没有可用节点';
