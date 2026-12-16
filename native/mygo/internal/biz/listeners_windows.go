@@ -61,7 +61,7 @@ func OwnsLoopbackListeners(pid uint32, udp bool, ports ...int) bool {
 	return false
 }
 
-func (*windowsPlatformAdapter) ownsPorts(pid uint32, ports RuntimePorts) bool {
+func ownsRuntimePorts(pid uint32, ports RuntimePorts) bool {
 	return OwnsLoopbackListeners(pid, false, ports.ControllerPort, ports.MixedPort) &&
 		OwnsLoopbackListeners(pid, true, ports.MixedPort, ports.DNSPort)
 }

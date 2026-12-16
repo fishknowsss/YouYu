@@ -598,9 +598,6 @@ func (m *MihomoProcess) Stop() error {
 
 func (m *MihomoProcess) waitForController(ctx context.Context, pid uint32, ports RuntimePorts, secret string, done, ready <-chan struct{}) error {
 	port := ports.ControllerPort
-	owner, canVerify := m.platform.(interface {
-		ownsPorts(uint32, RuntimePorts) bool
-	})
 	deadline := time.Now().Add(15 * time.Second)
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
@@ -624,9 +621,9 @@ func (m *MihomoProcess) waitForController(ctx context.Context, pid uint32, ports
 			return errEarlyExit
 		default:
 		}
-		// Never send a controller credential to a port won by another
-		// process between allocation and the real bind on Windows.
-		if !canVerify || owner.ownsPorts(pid, ports) {
+		// Do not send the controller credential until the spawned core owns
+		// the loopback listeners. Platform wrappers cannot opt out of this.
+		if ownsRuntimePorts(pid, ports) {
 			reqCtx, cancel := context.WithTimeout(ctx, time.Second)
 			req, _ := http.NewRequestWithContext(reqCtx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/version", port), nil)
 			req.Header.Set("Authorization", "Bearer "+secret)
