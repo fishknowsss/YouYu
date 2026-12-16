@@ -24,7 +24,7 @@ func (d *Desktop) handlePetInput(event petInput) {
 		d.refreshPetDisplay()
 		return
 	}
-	if d.fullscreen.suppressed {
+	if d.screenLocked || d.fullscreen.suppressed {
 		return
 	}
 	now := time.Now()

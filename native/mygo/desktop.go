@@ -77,6 +77,7 @@ type Desktop struct {
 	renderedTray         traySnapshotView
 	pendingTray          atomic.Pointer[traySnapshotView]
 	trayRefresh          chan struct{}
+	screenLocked         bool
 	openedAtLogin        bool
 	changingLogin        atomic.Bool
 	state                string
@@ -471,7 +472,7 @@ func (d *Desktop) showPetLocked(persist bool) {
 		d.createPetWindowLocked()
 	} else if d.petReady {
 		d.updateFullscreen(time.Now())
-		if !d.fullscreen.suppressed {
+		if !d.screenLocked && !d.fullscreen.suppressed {
 			d.pet.ShowInactive()
 		}
 	}
@@ -568,25 +569,7 @@ func initDesktop(d *Desktop, m metrics) error {
 			d.shutdown()
 		}
 	})
-	{
-		mygo.Power.OnSuspend(func() {
-			go func() {
-				if d.stopping.Load() || service.closing.Load() {
-					return
-				}
-				_, _ = service.call(context.Background(), "prepareSleep", json.RawMessage("[]"))
-			}()
-		})
-		mygo.Power.OnResume(func() {
-			go func() {
-				if d.stopping.Load() || service.closing.Load() {
-					return
-				}
-				// Full sleep or DarkWake can leave utun/DNS stale even without a network service change.
-				_, _ = service.call(context.Background(), "resumeNetwork", json.RawMessage("[]"))
-			}()
-		})
-	}
+	d.watchPower()
 	mygo.Screen.OnDisplaysChanged(func() { d.action(d.refreshPetDisplay) })
 	go d.run()
 	return nil
@@ -698,7 +681,7 @@ func (d *Desktop) run() {
 	for {
 		const idle = time.Duration(1<<63 - 1)
 		interval := idle
-		if d.petVisible && d.petReady && d.pet != nil {
+		if !d.screenLocked && d.petVisible && d.petReady && d.pet != nil {
 			// Layered Windows surfaces route input by pixel alpha, even if
 			// the pointer crosses the entire sprite between two frames.
 			if runtime.GOOS == "windows" {
@@ -718,7 +701,7 @@ func (d *Desktop) run() {
 		} else if d.drag != nil || d.drop != nil {
 			interval = 16 * time.Millisecond
 		}
-		if d.pet != nil && !d.fullscreen.suppressed {
+		if !d.screenLocked && d.pet != nil && !d.fullscreen.suppressed {
 			interval = d.pet.nextPaint(interval)
 		}
 		if !d.mainHibernateAt.IsZero() {
@@ -748,7 +731,7 @@ func (d *Desktop) run() {
 				_ = updateEvent.Emit(d.main, updateState())
 			}
 		case stats := <-samples:
-			if d.main != nil && d.mainReady && d.main.IsVisible() && !d.main.IsMinimized() {
+			if !d.screenLocked && d.main != nil && d.mainReady && d.main.IsVisible() && !d.main.IsMinimized() {
 				_, usage := engine.Usage()
 				d.updateTrayUsage(usage.TodayUpload, usage.TodayDownload)
 				_ = UsageUpdated.Emit(d.main, usagePatch{Traffic: usage, Runtime: stats})
@@ -783,7 +766,7 @@ func (d *Desktop) run() {
 func (d *Desktop) tick(now time.Time) {
 	d.tickMainFrame(now)
 	d.updateFullscreen(now)
-	if !d.fullscreen.suppressed {
+	if !d.screenLocked && !d.fullscreen.suppressed {
 		d.tickDock(now)
 	}
 	if !d.mainHibernateAt.IsZero() && !now.Before(d.mainHibernateAt) {
@@ -891,6 +874,9 @@ func (d *Desktop) setNativeNotice(n *UserNotice) {
 	d.publishNotice()
 }
 func (d *Desktop) publishNotice() {
+	if d.screenLocked && d.noticeSnapshot.UserNotice != nil {
+		return
+	}
 	if d.noticeSnapshot.UserNotice != nil && d.notice == nil {
 		w := d.createNoticeWindowLocked()
 		if err := w.Page().LoadURL("/?native=1&view=notice"); err != nil {
@@ -906,7 +892,7 @@ func (d *Desktop) publishNotice() {
 	d.layoutNotice()
 }
 func (d *Desktop) layoutNotice() {
-	if d.noticeSnapshot.UserNotice == nil || !d.noticeReady || d.notice == nil || d.fullscreen.suppressed {
+	if d.screenLocked || d.noticeSnapshot.UserNotice == nil || !d.noticeReady || d.notice == nil || d.fullscreen.suppressed {
 		d.hideNoticeLocked()
 		return
 	}

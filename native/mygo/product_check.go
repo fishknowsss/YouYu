@@ -230,6 +230,16 @@ func verifyHibernateCycles() error {
 			return fmt.Errorf("pet %d surface missing: %w", i, err)
 		}
 		_, err = desktop.perform(context.Background(), func() (DesktopReply, error) {
+			if i == 0 {
+				desktop.setScreenLocked(true)
+				if !window.nextFrame.IsZero() || !window.nextAmbient.IsZero() || desktop.drawPet(time.Now()) {
+					return DesktopReply{}, errors.New("locked screen retained active playback")
+				}
+				desktop.setScreenLocked(false)
+				if desktop.pet != window || !desktop.petVisible || window.art == nil || desktop.screenLocked {
+					return DesktopReply{}, errors.New("unlock lost the active companion")
+				}
+			}
 			desktop.hidePetLocked(false)
 			if desktop.pet != nil || desktop.petVisible || desktop.petReady || desktop.drag != nil || desktop.drop != nil || len(desktop.steps) > 0 || !desktop.fullscreen.next.IsZero() || window.NativeHandle() != 0 || window.art != nil || !window.nextFrame.IsZero() || !window.nextAmbient.IsZero() || desktop.hit.Width != 0 {
 				return DesktopReply{}, errors.New("hidden pet retained a native surface, image, input or timer")
