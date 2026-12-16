@@ -173,6 +173,19 @@ func TestLiveProviderDelay(t *testing.T) {
 	}
 }
 
+func BenchmarkLiveProviderCatalog(b *testing.B) {
+	s, nodes, _, meter := liveProvider(b, 1024, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	b.ReportAllocs()
+	meter.bytes.Store(0)
+	for b.Loop() {
+		got, err := s.mihomo.ListNodes(b.Context())
+		if err != nil || len(got) != len(nodes) {
+			b.Fatal(err, len(got))
+		}
+	}
+	b.ReportMetric(float64(meter.bytes.Load())/float64(b.N), "controllerB/op")
+}
+
 func BenchmarkLiveProvider(b *testing.B) {
 	s, nodes, calls, meter := liveProvider(b, 128, func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(2 * time.Millisecond)

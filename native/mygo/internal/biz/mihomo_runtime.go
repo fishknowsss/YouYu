@@ -962,8 +962,8 @@ func (m *MihomoProcess) GetCurrentNode(ctx context.Context) (string, error) {
 		return "", err
 	}
 	var current string
-	if read.catalog != nil {
-		_, current, err = m.readGroupState(ctx, read.catalog.root, false)
+	if read.catalog != nil && read.catalog.providerVersion == 0 {
+		_, current, err = m.readGroupState(ctx, read.catalog, false)
 	} else {
 		current, err = m.fullCurrentNode(ctx)
 	}

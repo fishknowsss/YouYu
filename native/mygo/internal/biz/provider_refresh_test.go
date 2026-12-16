@@ -1,9 +1,11 @@
 package biz
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -41,6 +43,9 @@ func TestLiveRefreshExternalLists(t *testing.T) {
 	}))
 	t.Cleanup(endpoint.Close)
 	s, _ := realCore(t, endpoint.URL)
+	m := s.mihomo
+	meter := &responseMeter{RoundTripper: m.httpClient.Transport}
+	m.httpClient.Transport = meter
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile = endpoint.URL+"/sub", "subscription"
 	if err := s.settings.save(st); err != nil {
@@ -65,6 +70,53 @@ func TestLiveRefreshExternalLists(t *testing.T) {
 		if !strings.HasPrefix(n.Name, "新p") {
 			t.Fatalf("stale entry: %s", n.Name)
 		}
+	}
+	// Simulate a provider auto-update: change one source inside the core,
+	// with no outer refresh or generation change initiated by the app.
+	meter.bytes.Store(0)
+	if nodes, err := m.ListNodes(t.Context()); err != nil || len(nodes) != sources {
+		t.Fatal("unavailable provider list", err)
+	}
+	compact := meter.bytes.Swap(0)
+	refresh.Store(false)
+	if err := m.ctrlRequest(t.Context(), http.MethodPut, "/providers/proxies/"+url.PathEscape("线路3"), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	nodes, err := m.ListNodes(t.Context())
+	if err != nil || len(nodes) != sources {
+		t.Fatal(err, len(nodes))
+	}
+	seen := map[string]bool{}
+	for _, n := range nodes {
+		seen[n.Name] = true
+	}
+	if !seen["原p3"] || seen["新p3"] || !seen["新p2"] {
+		t.Fatal("stale provider", nodes)
+	}
+	if full := meter.bytes.Load(); full <= compact {
+		t.Fatalf("unchanged list unnecessarily included full membership: %d vs %d bytes", compact, full)
+	}
+	// Reload with a local policy change, then reject the settings commit.
+	// The old URL survives, but the controller has fresh provider counters.
+	st.SubscriptionURL = st.LocalSubscriptionURL
+	st.SnifferEnabled = !st.SnifferEnabled
+	refused := errors.New("settings not writable")
+	if err = m.reload(t.Context(), st, nil, currentSubscription, func() error { return refused }); !errors.Is(err, refused) {
+		t.Fatal(err)
+	}
+	for until := time.Now().Add(2 * time.Second); ; {
+		nodes, err = m.ListNodes(t.Context())
+		if err == nil && len(nodes) == sources {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatalf("after rollback: %v, %d nodes", err, len(nodes))
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	meter.bytes.Store(0)
+	if nodes, err = m.ListNodes(t.Context()); err != nil || len(nodes) != sources || meter.bytes.Load() >= 2*compact {
+		t.Fatal("stale catalog after provider counters reset", err, len(nodes), meter.bytes.Load())
 	}
 	if peak.Load() < 2 || peak.Load() > 3 {
 		t.Fatalf("expected bounded concurrent I/O, peak %d", peak.Load())
