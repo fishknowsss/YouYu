@@ -425,8 +425,7 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 		if r == nil {
 			return
 		}
-		sc := bufio.NewScanner(r)
-		sc.Buffer(make([]byte, 8192), 256*1024)
+		sc := coreLogScanner(r)
 		for sc.Scan() {
 			if output && bytes.Equal(sc.Bytes(), []byte("YouYu listeners ready")) {
 				if !accepted.Load() {
@@ -442,8 +441,8 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 			if !accepted.Load() {
 				continue
 			}
-			if line := strings.TrimSpace(sc.Text()); line != "" && m.logLine != nil {
-				m.logLine("[mihomo] " + line)
+			if line := bytes.TrimSpace(sc.Bytes()); len(line) != 0 && m.logLine != nil {
+				m.logLine("[mihomo] " + string(line))
 			}
 		}
 	}
@@ -638,6 +637,28 @@ func (m *MihomoProcess) waitForController(ctx context.Context, pid uint32, ports
 		}
 	}
 	return errors.New("内核启动超时，请检查本地端口是否被占用")
+}
+
+// One oversized diagnostic must not stop the reader and eventually block
+// the child on a full pipe. Discard every fragment up to the next newline.
+func coreLogScanner(r io.Reader) *bufio.Scanner {
+	const limit = 256 << 10
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 8192), limit)
+	dropping := false
+	sc.Split(func(data []byte, eof bool) (int, []byte, error) {
+		n, line, err := bufio.ScanLines(data, eof)
+		if n == 0 && len(data) >= limit {
+			dropping = true
+			return len(data), nil, nil
+		}
+		if dropping && n != 0 {
+			dropping = false
+			return n, nil, err
+		}
+		return n, line, err
+	})
+	return sc
 }
 
 func (m *MihomoProcess) ctrlRequest(ctx context.Context, method, path string, body any, out any) error {
