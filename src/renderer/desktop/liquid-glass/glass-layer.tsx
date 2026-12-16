@@ -743,6 +743,9 @@ export function GlassLayer({
       // What this glass is, for the light of a press (see GLOW in engine.ts): one that swells is a
       // button and takes the flash of a press; one that holds still (a card) is a surface.
       button: swell,
+      get cursorLight() {
+        return tuneRef.current.optics?.cursorLight !== false;
+      },
       choices: tuneRef.current.optics?.pointerLight !== false,
       // A button is pulled after the pointer that holds it (PULL); glass that holds still (a card) is not.
       pull: pull && swell,
