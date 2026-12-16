@@ -5,13 +5,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  App,
-  createOperationRequestTracker,
-  getActionErrorMessage,
-  startEasyProxy,
-  withTimeout
-} from '../../src/renderer/App';
+import { App } from '../../src/renderer/App';
+import { getActionErrorMessage, withTimeout } from '../../src/renderer/appActions';
 import type { AppSnapshot } from '../../src/shared/ipc';
 import { CloudPanel } from '../../src/renderer/desktop/CloudPanel';
 import { AppShell } from '../../src/renderer/components/AppShell';
@@ -84,56 +79,64 @@ describe('renderer action behavior', () => {
     expect(getActionErrorMessage(new Error('remote config update failed: 403'))).toBe('此账号未获配置修改权限');
   });
 
-  it('does not start the proxy when cancellation lands during the snapshot gap', async () => {
-    let resolveSnapshot: ((snapshot: AppSnapshot) => void) | undefined;
-    const snapshot = new Promise<AppSnapshot>((resolve) => {
-      resolveSnapshot = resolve;
+  async function runQuickStart(save: () => Promise<AppSnapshot>) {
+    const stopped = { ...createRegisteredRendererSnapshot(), status: 'stopped' as const };
+    stopped.features.tunEnabled = true;
+    stopped.features.subscriptionRefreshIntervalHours = 0;
+    const api = {
+      getSnapshot: vi.fn(async () => stopped),
+      onSnapshotUpdated: vi.fn(() => vi.fn()),
+      saveSettings: vi.fn(save),
+      repair: vi.fn(),
+      start: vi.fn(),
+      cancelOperation: vi.fn(async () => true),
+      cancelNodeTests: vi.fn(async () => stopped),
+      testAllNodes: vi.fn(),
+      selectBestAutoNode: vi.fn()
+    };
+    Object.defineProperty(window, 'youyu', { configurable: true, value: api });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<App />));
+    const button = container.querySelector<HTMLButtonElement>('.easy-power-button')!;
+    await act(async () => button.click());
+    return { api, button };
+  }
+
+  it('never starts a second operation if the window is closed during easy startup', async () => {
+    const pending = deferred<AppSnapshot>();
+    const { api } = await runQuickStart(() => pending.promise);
+    await act(async () => root?.unmount());
+    root = undefined;
+    expect(api.cancelOperation).toHaveBeenCalledOnce();
+    await act(async () => pending.resolve({ ...createRegisteredRendererSnapshot(), status: 'stopped' }));
+    expect(api.getSnapshot).toHaveBeenCalledOnce();
+    expect(api.start).not.toHaveBeenCalled();
+    expect(api.repair).not.toHaveBeenCalled();
+  });
+
+  it('uses the running result from easy-start without another snapshot, start or batch of tests', async () => {
+    const { api, button } = await runQuickStart(async () => createRegisteredRendererSnapshot());
+    expect(api.getSnapshot).toHaveBeenCalledOnce();
+    expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith(
+      { mode: 'rule', strategy: 'auto', selectedNode: null },
+      'easy-start',
+      expect.objectContaining({ requestId: expect.any(String) })
+    );
+    expect(api.start).not.toHaveBeenCalled();
+    expect(api.testAllNodes).not.toHaveBeenCalled();
+    expect(api.selectBestAutoNode).not.toHaveBeenCalled();
+    expect(button.dataset.connectionPhase).toBe('running');
+  });
+
+  it('does not run a full repair or another start when the operation is replaced', async () => {
+    const { api } = await runQuickStart(async () => {
+      throw new Error('operation replaced');
     });
-    const start = vi.fn();
-    const controller = new AbortController();
-    const api = {
-      getSnapshot: vi.fn(() => snapshot),
-      start
-    } as unknown as NonNullable<Window['youyu']>;
-    const running = startEasyProxy(api, createOperationRequestTracker(), controller.signal);
-
-    controller.abort(new Error('operation canceled'));
-    resolveSnapshot?.({ status: 'stopped' } as AppSnapshot);
-
-    await expect(running).rejects.toThrow('operation canceled');
-    expect(start).not.toHaveBeenCalled();
-  });
-
-  it('returns as soon as the kernel is running and does not wait for delay tests', async () => {
-    const running = { status: 'running', nodes: [{ name: '🇯🇵 Japan', active: true }] } as AppSnapshot;
-    const testAllNodes = vi.fn(() => new Promise<AppSnapshot>(() => undefined));
-    const selectBestAutoNode = vi.fn();
-    const api = {
-      getSnapshot: vi.fn(async () => ({ status: 'stopped' }) as AppSnapshot),
-      start: vi.fn(async () => running),
-      testAllNodes,
-      selectBestAutoNode,
-      updateSubscription: vi.fn()
-    } as unknown as NonNullable<Window['youyu']>;
-
-    await expect(startEasyProxy(api, createOperationRequestTracker())).resolves.toEqual(running);
-    expect(testAllNodes).not.toHaveBeenCalled();
-    expect(selectBestAutoNode).not.toHaveBeenCalled();
-  });
-
-  it('does not run a full repair when automatic startup work is internally replaced', async () => {
-    const snapshot = { status: 'stopped' } as AppSnapshot;
-    const repair = vi.fn(async () => snapshot);
-    const api = {
-      getSnapshot: vi.fn(async () => snapshot),
-      start: vi.fn(async () => {
-        throw new Error('operation replaced');
-      }),
-      repair
-    } as unknown as NonNullable<Window['youyu']>;
-
-    await expect(startEasyProxy(api, createOperationRequestTracker())).rejects.toThrow('operation replaced');
-    expect(repair).not.toHaveBeenCalled();
+    expect(api.saveSettings).toHaveBeenCalledOnce();
+    expect(api.repair).not.toHaveBeenCalled();
+    expect(api.start).not.toHaveBeenCalled();
   });
 
   it('keeps registration single-flight across rapid duplicate submissions', async () => {
@@ -314,8 +317,7 @@ describe('renderer action behavior', () => {
     };
     const api = {
       getSnapshot: vi.fn(async () => snapshot),
-      saveSettings: vi.fn(async () => snapshot),
-      start: vi.fn(async () => {
+      saveSettings: vi.fn(async () => {
         throw new Error('Command failed: reg.exe query ProxyServer');
       }),
       repair: vi.fn(async () => snapshot),

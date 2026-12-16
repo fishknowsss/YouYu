@@ -9,8 +9,6 @@ import { NodeSelect } from './pages/NodeSelect';
 import { Settings } from './pages/Settings';
 import { TestPage } from './pages/TestPage';
 
-export { createOperationRequestTracker, getActionErrorMessage, startEasyProxy, withTimeout } from './appActions';
-
 const CloudPanel = lazy(async () => ({ default: (await import('./desktop/CloudPanel')).CloudPanel }));
 
 const PetPreviewPage = lazy(async () => {

@@ -86,6 +86,48 @@ func TestLiveBootAdmission(t *testing.T) {
 	}
 }
 
+type canceledClaim struct {
+	PlatformAdapter
+	cancel   context.CancelFunc
+	restored bool
+}
+
+func (p *canceledClaim) EnableSystemProxy(context.Context, string, int) error { p.cancel(); return nil }
+func (p *canceledClaim) RestoreSystemProxy(context.Context, string) error {
+	p.restored = true
+	return nil
+}
+
+func TestLiveEasyStart(t *testing.T) {
+	var gets atomic.Int32
+	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gets.Add(1)
+		fmt.Fprint(w, "proxies: [{name: local, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [local]}]\nrules: [\"MATCH,节点选择\"]\n")
+	}))
+	t.Cleanup(sub.Close)
+	s, _ := realCore(t, sub.URL)
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile, st.SubscriptionRefreshIntervalHours = sub.URL+"/sub", "subscription", 0
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	args := `[{"mode":"rule","strategy":"auto","selectedNode":null},"easy-start",{"requestId":"easy-start-test"}]`
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	original := s.platform
+	platform := &canceledClaim{PlatformAdapter: original, cancel: cancel}
+	s.platform = platform
+	_, err := s.Dispatch(ctx, "saveSettings", []byte(args))
+	if !errors.Is(err, context.Canceled) || s.isRunning() || s.mihomo.IsRunning() || !platform.restored {
+		t.Fatal("cancellation during proxy acquisition left a live service", err)
+	}
+	s.platform = original
+	snap := callSnapshot(t, s, "saveSettings", args)
+	if snap.Status != "running" || snap.CurrentNode != "local" || snap.Features.SubscriptionRefreshIntervalHours != 0 || gets.Load() != 1 {
+		t.Fatal("easy start did not supply final state", snap.Status, snap.CurrentNode, gets.Load())
+	}
+}
+
 func BenchmarkLiveSubscription(b *testing.B) {
 	var downloads, revision atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

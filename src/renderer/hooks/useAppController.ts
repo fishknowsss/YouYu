@@ -8,13 +8,7 @@ import type {
   StrategyKey,
   TrafficRegistrationInput
 } from '../../shared/ipc';
-import {
-  ActionTimeoutError,
-  createOperationRequestTracker,
-  getActionErrorMessage,
-  startEasyProxy,
-  withTimeout
-} from '../appActions';
+import { ActionTimeoutError, getActionErrorMessage, withTimeout } from '../appActions';
 import { createOperationRunner } from '../appOperationRunner';
 import { createPageActions } from '../appPageActions';
 import { createAppSnapshotStore } from '../appSnapshotStore';
@@ -78,18 +72,6 @@ const emptySnapshot: AppSnapshot = {
   diagnostics: {
     logs: []
   }
-};
-
-const easyStartSettings: AppSettingsInput = {
-  mode: 'rule',
-  strategy: 'auto',
-  systemProxyEnabled: true,
-  dnsEnhanced: true,
-  snifferEnabled: true,
-  tunEnabled: false,
-  strictRouteEnabled: true,
-  allowLan: false,
-  subscriptionRefreshIntervalHours: 12
 };
 
 const actionTimeoutMs = 120000;
@@ -269,81 +251,37 @@ export function useAppController() {
   }, [page, usageMode]);
   const quickStart = useCallback(
     async (subscriptionUrl: string) => {
-      const api = window.youyu;
-      if (!api) {
-        setMessage('核心接口未加载');
-        return;
-      }
-
-      const currentSnapshot = snapshotStore.getSnapshot();
-      const nextUrl = subscriptionUrl.trim() || currentSnapshot.subscriptionUrl.trim();
-      if (!nextUrl) {
+      if (!snapshotStore.isMounted()) return;
+      const current = snapshotStore.getSnapshot().subscriptionUrl.trim();
+      const next = subscriptionUrl.trim() || current;
+      if (!next) {
         openSubscription();
         return;
       }
-
-      setBusy(true);
-      setBusyLabel('启动中');
-      setMessage('');
-      const taskController = new AbortController();
-      const quickStartController = new AbortController();
-      const forwardTaskAbort = () => quickStartController.abort(taskController.signal.reason);
-      taskController.signal.addEventListener('abort', forwardTaskAbort, { once: true });
-      operationRunner.trackTask(taskController);
-      operationRunner.trackNodeTests(api);
-      const requestTracker = createOperationRequestTracker((request, previous) => {
-        operationRunner.trackRequest(api, request, previous);
-      });
-      const snapshotGeneration = snapshotStore.getGeneration();
-      try {
-        const saveRequest = requestTracker.next();
-        await withTimeout(
+      // The Go easy-start transaction already starts the core and returns
+      // the live snapshot. Preserve the user's TUN and refresh preferences.
+      await runAction(
+        (api, request) =>
           api.saveSettings(
             {
-              ...easyStartSettings,
-              ...(nextUrl === currentSnapshot.subscriptionUrl ? {} : { subscriptionUrl: nextUrl })
+              mode: 'rule',
+              strategy: 'auto',
+              selectedNode: null,
+              ...(next === current ? {} : { subscriptionUrl: next })
             },
             'easy-start',
-            saveRequest
+            request
           ),
-          actionTimeoutMs,
-          '保存',
-          () => quickStartController.abort(new Error('operation canceled')),
-          taskController.signal
-        );
-        const next = await withTimeout(
-          startEasyProxy(api, requestTracker, quickStartController.signal),
-          actionTimeoutMs,
-          '启动',
-          () => quickStartController.abort(new Error('operation canceled')),
-          taskController.signal
-        );
-        if (!snapshotStore.isMounted()) return;
-        commitSnapshot(next, snapshotGeneration);
-        setMessage('已启动');
-      } catch (error) {
-        if (!snapshotStore.isMounted() || taskController.signal.aborted) return;
-        if (error instanceof ActionTimeoutError) {
-          await operationRunner.cancelOperationOnce(api, requestTracker.current);
-          await api.cancelNodeTests().catch(() => undefined);
+        '已启动',
+        {
+          workingMessage: '启动中',
+          timeoutLabel: '启动',
+          cancellable: true,
+          cancelNodeTestsOnDispose: true
         }
-        if (!snapshotStore.isMounted()) return;
-        const next = await api.getSnapshot().catch(() => snapshotStore.getSnapshot());
-        if (!snapshotStore.isMounted()) return;
-        commitSnapshot(next, snapshotGeneration);
-        setMessage(getActionErrorMessage(error));
-      } finally {
-        taskController.signal.removeEventListener('abort', forwardTaskAbort);
-        operationRunner.untrackTask(taskController);
-        operationRunner.untrackNodeTests(api);
-        operationRunner.untrackRequest(requestTracker.current);
-        if (snapshotStore.isMounted()) {
-          setBusy(false);
-          setBusyLabel('');
-        }
-      }
+      );
     },
-    [commitSnapshot, openSubscription, operationRunner, snapshotStore]
+    [runAction, openSubscription, snapshotStore]
   );
 
   const testAllNodes = useCallback(async () => {
