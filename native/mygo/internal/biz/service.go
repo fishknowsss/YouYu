@@ -137,6 +137,9 @@ func NewService(opts Options) (*Service, error) {
 		}
 		return nil, err
 	}
+	if s.traffic.localRestored {
+		s.logs.Append("已从备份恢复本机流量")
+	}
 	if recoveryErr != nil {
 		s.recoveryNeeded = true
 		s.recordError(recoveryErr)
