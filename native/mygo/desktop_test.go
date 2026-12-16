@@ -208,6 +208,28 @@ func TestTrayKeepsOnlyVisibleNodes(t *testing.T) {
 	}
 }
 
+func TestTrayReusesOnlyCurrentNodes(t *testing.T) {
+	snap := biz.AppSnapshot{Status: "running", NodesRevision: 7, CurrentNode: "a", Nodes: []biz.ProxyNode{{Name: "a", Active: true, Delay: 150}, {Name: "b", Delay: 2}}}
+	first := newTrayRefresh(snap).menuView()
+	snap.Mode = "direct"
+	snap.Traffic.TodayDownload = 123
+	next := newTrayRefresh(snap).resolveMenu(first)
+	if &next.Nodes[0] != &first.Nodes[0] || next.Mode != "direct" || next.Traffic.TodayDownload != 123 {
+		t.Fatal("unchanged rows or live fields not reused correctly")
+	}
+	snap.CurrentNode = "b"
+	snap.Nodes[0].Active, snap.Nodes[1].Active = false, true
+	switched := newTrayRefresh(snap).resolveMenu(next)
+	if switched.CurrentDelay != 2 || !switched.Nodes[0].Active || next.Nodes[0].Active {
+		t.Fatal("stale active node")
+	}
+	snap.NodesRevision++
+	snap.Nodes[1].Delay = 3
+	if newTrayRefresh(snap).resolveMenu(switched).CurrentDelay != 3 {
+		t.Fatal("stale delay")
+	}
+}
+
 func TestBuildProductTrayItems(t *testing.T) {
 	delaySlow := 120
 	delayFast := 42

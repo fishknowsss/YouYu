@@ -219,6 +219,10 @@ func BenchmarkLiveSharedGroups(b *testing.B) {
 	benchmarkController(b, 1024, "主代理", 18)
 }
 
+func BenchmarkLiveLargeCatalog(b *testing.B) {
+	benchmarkController(b, 4096, SelectorName, 0)
+}
+
 func benchmarkController(b *testing.B, count int, selector string, references int) {
 	var subscription strings.Builder
 	subscription.WriteString("proxies:\n")

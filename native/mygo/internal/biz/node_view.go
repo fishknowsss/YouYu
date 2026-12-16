@@ -9,16 +9,17 @@ import (
 	"time"
 )
 
-// Keep display order, group names and delay history, never a controller
-// response or a cached selection. Static membership changes only at reload.
-// External membership is reused only after the core confirms the version.
+// Membership and measurements belong to the catalog. Every snapshot
+// resolves its current selection from live groups, never from cached rows.
+// Only access rows and their render key under cacheMu after publication.
 type nodeCatalog struct {
 	providerVersion uint64
 	selector, root  string
 	measured        time.Time
-	names           []string
 	routes          map[string]mihomoProxyItem
-	delays          map[string]int
+	rows            []ProxyNode
+	rowsRevision    uint64
+	activeName      string
 }
 
 // Reading a config while its replacement is in the controller can combine a
@@ -98,6 +99,8 @@ func (m *MihomoProcess) cancelMeasurementsLocked() {
 	clear(m.pendingDelays)
 }
 
+// ListNodes returns an immutable view, shared with the desktop and tray.
+// Callers that reorder nodes must first build their own slice.
 func (m *MihomoProcess) ListNodes(ctx context.Context) ([]ProxyNode, error) {
 	read, err := m.readableCatalog(ctx)
 	if err != nil {
@@ -214,7 +217,6 @@ func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups m
 		view.current = resolveCurrentNode(groups, groups[catalog.root])
 	}
 	view.strategies = strategiesFromProxies(groups, groups[catalog.selector])
-	nodes := make([]ProxyNode, len(catalog.names))
 	m.cacheMu.Lock()
 	// A slow, older response must not replace membership published by a
 	// concurrent reader. Compare versions only inside the same generation.
@@ -243,30 +245,49 @@ func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups m
 	if len(m.pendingDelays) == 0 && m.catalog == catalog {
 		view.revision = m.nodeRevision
 	}
-	for i, name := range catalog.names {
-		node := &nodes[i]
-		node.Name, node.Active = name, name == view.current
-		var delay int
-		if measured, ok := m.delayCache[name]; ok {
-			delay = measured.ms
+	view.nodes = m.catalogRows(catalog, view.revision, view.current)
+	m.cacheMu.Unlock()
+	return view, nil
+}
+
+// Called under cacheMu. Published slices can still be in use by the
+// renderer, probes and tray. Reuse a stable view, copy before changes,
+// and never publish a transient "testing" row into the catalog.
+func (m *MihomoProcess) catalogRows(c *nodeCatalog, revision uint64, current string) []ProxyNode {
+	same := revision != 0 && revision == c.rowsRevision
+	if same && current == c.activeName {
+		return c.rows
+	}
+	rows := c.rows
+	if c.rowsRevision != 0 || revision == 0 {
+		rows = slices.Clone(rows)
+	}
+	for i := range rows {
+		node := &rows[i]
+		node.Active = node.Name == current
+		if same {
+			continue
+		}
+		// Manual measurements replace the core delay until the catalog
+		// is discarded. They are cleared along with membership on reload.
+		if measured, ok := m.delayCache[node.Name]; ok {
+			node.Delay = measured.ms
 			node.checkedAt = measured.checkedAt
 			node.TestState = "tested"
-			if delay == 0 {
+			if measured.ms == 0 {
 				node.TestState = "failed"
 			}
-		} else {
-			delay = catalog.delays[name]
 		}
-		if active := m.pendingDelays[name]; active != nil && active.Err() == nil {
-			node.TestState = "testing"
-		}
-		if delay > 0 {
-			node.Delay = delay
+		if revision == 0 {
+			if active := m.pendingDelays[node.Name]; active != nil && active.Err() == nil {
+				node.TestState = "testing"
+			}
 		}
 	}
-	m.cacheMu.Unlock()
-	view.nodes = nodes
-	return view, nil
+	if revision != 0 {
+		c.rows, c.rowsRevision, c.activeName = rows, revision, current
+	}
+	return rows
 }
 
 // Keep the controller response private to the native process. It contains no
@@ -312,6 +333,10 @@ func buildCatalog(live desktopCatalog) *nodeCatalog {
 		others = append(others, provider.Nodes)
 	}
 	names := members.collect(sel.All, others...)
+	rows := make([]ProxyNode, len(names))
+	for i, name := range names {
+		rows[i] = ProxyNode{Name: name, Delay: max(0, live.Delays[name])}
+	}
 	// Reuse the decoded links on ordinary static subscriptions. Bound the
 	// number retained even when each group lists every node independently.
 	var routes map[string]mihomoProxyItem
@@ -324,6 +349,6 @@ func buildCatalog(live desktopCatalog) *nodeCatalog {
 	return &nodeCatalog{
 		routes:          routes,
 		providerVersion: live.ProviderVersion, selector: selector, root: root,
-		names: names, measured: time.Now(), delays: live.Delays,
+		rows: rows, measured: time.Now(),
 	}
 }

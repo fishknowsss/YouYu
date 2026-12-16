@@ -35,6 +35,26 @@ func TestSharedGroupMembers(t *testing.T) {
 	}
 }
 
+func TestCatalogRowsStayImmutable(t *testing.T) {
+	m := &MihomoProcess{delayCache: map[string]nodeDelay{}, pendingDelays: map[string]context.Context{}}
+	c := &nodeCatalog{rows: []ProxyNode{{Name: "a", Delay: 42}, {Name: "b"}}}
+	first := m.catalogRows(c, 1, "a")
+	again := m.catalogRows(c, 1, "a")
+	second := m.catalogRows(c, 1, "b")
+	m.pendingDelays["a"] = t.Context()
+	testing := m.catalogRows(c, 0, "b")
+	delete(m.pendingDelays, "a")
+	canceled := m.catalogRows(c, 1, "b")
+	m.delayCache["a"] = nodeDelay{checkedAt: 1}
+	failed := m.catalogRows(c, 2, "b")
+	if &first[0] != &again[0] || !first[0].Active || second[0].Active || !second[1].Active || &second[0] != &canceled[0] {
+		t.Fatal("active row or stable list changed")
+	}
+	if testing[0].TestState != "testing" || canceled[0].TestState != "" || canceled[0].Delay != 42 || failed[0].TestState != "failed" || failed[0].Delay != 0 {
+		t.Fatal("transient progress leaked or new delay lost")
+	}
+}
+
 func TestLiveNodeSelection(t *testing.T) {
 	var replaced atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
