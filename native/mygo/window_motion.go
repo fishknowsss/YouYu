@@ -90,49 +90,27 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 		if d.main == nil || d.main != w {
 			return DesktopReply{}, errors.New("main window unavailable")
 		}
-		now := time.Now()
-		current := d.main.ContentBounds()
-		old := d.frame
-		expanded := w.IsFullScreen() || w.IsMaximized()
-		if old != nil {
-			old.done <- false
+		if d.frame != nil {
+			d.frame.done <- false
 		}
-		if old == nil && d.mode == "advanced" && mode == "easy" && !expanded {
-			d.advancedBounds = current
-		}
+		previous := d.mode
 		d.mode = mode
-		width, height := d.mainModeSize(mode)
-		screen := chooseDisplay(mygo.Screen.Displays(), windowMonitor(w), "", current)
-		target := centeredFrame(current, width, height, screen.WorkArea)
-		setMainMinimumContentSize(d.main, min(340, target.Width), min(360, target.Height))
-		animate := animated && !expanded && target != current && w.IsVisible() && !w.IsMinimized()
-		if animate {
-			setMainTrafficLightsAlpha(d.main, 0, true)
-		} else {
-			setMainTrafficLightsAlpha(d.main, 1, false)
-		}
-		motion := newFrameMotion(current, target, now)
-		motion.mode = mode
-		if old != nil {
-			for i := range motion.axes {
-				motion.axes[i].velocity = old.axes[i].velocity
-			}
-		}
-		done = motion.done
-		if !animate {
-			if !expanded && current != target {
-				w.SetContentBounds(target)
+		// The OS owns both the expanded frame and its saved normal bounds.
+		// Wait for the latter before sizing or changing minimum constraints.
+		if w.IsFullScreen() || w.IsMaximized() {
+			if d.modeBeforeExpand == "" {
+				d.modeBeforeExpand = previous
 			}
 			d.frame = nil
-			d.finishMode(mode, target)
-			done <- true
+			setMainTrafficLightsAlpha(w, 1, false)
 		} else {
-			d.frame = motion
+			d.modeBeforeExpand = ""
+			done = d.applyWindowMode(w, previous, animated)
 		}
 		return DesktopReply{}, nil
 	})
-	if err != nil {
-		return false, err
+	if err != nil || done == nil {
+		return err == nil, err
 	}
 	select {
 	case completed := <-done:
@@ -143,6 +121,49 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 		return false, errors.New("desktop stopped")
 	}
 }
+
+func (d *Desktop) restoreWindowMode(w *mygo.Window) {
+	if d.main != w || d.modeBeforeExpand == "" || w.IsFullScreen() || w.IsMaximized() || w.IsMinimized() {
+		return
+	}
+	previous := d.modeBeforeExpand
+	d.modeBeforeExpand = ""
+	if previous != d.mode {
+		d.applyWindowMode(w, previous, false)
+	}
+}
+
+func (d *Desktop) applyWindowMode(w *mygo.Window, previous string, animated bool) chan bool {
+	current := w.ContentBounds()
+	old := d.frame
+	if old == nil && previous == "advanced" && d.mode == "easy" {
+		d.advancedBounds = current
+	}
+	width, height := d.mainModeSize(d.mode)
+	screen := chooseDisplay(mygo.Screen.Displays(), windowMonitor(w), "", current)
+	target := centeredFrame(current, width, height, screen.WorkArea)
+	setMainMinimumContentSize(w, min(340, target.Width), min(360, target.Height))
+	if !animated || current == target || !w.IsVisible() || w.IsMinimized() {
+		setMainTrafficLightsAlpha(w, 1, false)
+		if current != target {
+			w.SetContentBounds(target)
+		}
+		d.frame = nil
+		d.finishMode(d.mode, target)
+		return nil
+	}
+	setMainTrafficLightsAlpha(w, 0, true)
+	motion := newFrameMotion(current, target, time.Now())
+	motion.mode = d.mode
+	if old != nil {
+		for i := range motion.axes {
+			motion.axes[i].velocity = old.axes[i].velocity
+		}
+	}
+	d.frame = motion
+	return motion.done
+}
+
 func (d *Desktop) finishMode(mode string, target mygo.Rectangle) {
 	if d.main == nil {
 		return
@@ -188,7 +209,7 @@ func configureMacMenu() {
 			{Label: "隐藏有鱼", Role: mygo.RoleHide}, {Label: "隐藏其他", Role: mygo.RoleHideOthers}, {Label: "全部显示", Role: mygo.RoleUnhide}, mygo.Separator(), {Label: "退出有鱼", Role: mygo.RoleQuit},
 		}},
 		{Label: "编辑", Submenu: []*mygo.MenuItem{{Label: "撤销", Role: mygo.RoleUndo}, {Label: "重做", Role: mygo.RoleRedo}, mygo.Separator(), {Label: "剪切", Role: mygo.RoleCut}, {Label: "复制", Role: mygo.RoleCopy}, {Label: "粘贴", Role: mygo.RolePaste}, {Label: "全选", Role: mygo.RoleSelectAll}}},
-		{Label: "窗口", Submenu: []*mygo.MenuItem{{Label: "最小化", Role: mygo.RoleMinimize}, {Label: "缩放", Role: mygo.RoleZoom}, {Label: "关闭窗口", Role: mygo.RoleClose}, mygo.Separator(), {Label: "前置所有窗口", Role: mygo.RoleFront}, {Role: mygo.RoleWindow}}},
+		{Label: "窗口", Submenu: []*mygo.MenuItem{{Label: "最小化", Role: mygo.RoleMinimize}, {Label: "缩放", Role: mygo.RoleZoom}, {Label: "切换全屏", Role: mygo.RoleToggleFullScreen}, {Label: "关闭窗口", Role: mygo.RoleClose}, mygo.Separator(), {Label: "前置所有窗口", Role: mygo.RoleFront}, {Role: mygo.RoleWindow}}},
 	}))
 }
 

@@ -379,6 +379,73 @@ func checkInitialSize(w *mygo.Window, mode string) error {
 	return nil
 }
 
+// Full screen can switch macOS Spaces. Only exercise it on an explicitly
+// selected test desktop. Wait for native transitions, not just style flags.
+func checkExpandedModes(w *mygo.Window, check func(string, string) error, until func(string) error) error {
+	if runtime.GOOS == "darwin" {
+		w.SetAlwaysOnTop(false)
+		defer w.SetAlwaysOnTop(true)
+		w.Show()
+		w.Focus()
+	}
+	original := w.ContentBounds()
+	for _, mode := range []string{"easy", "advanced"} {
+		var entered, left atomic.Bool
+		full := mode == "easy"
+		if full {
+			defer w.OnEnterFullScreen(func() { entered.Store(true) })()
+			defer w.OnLeaveFullScreen(func() { left.Store(true) })()
+			w.SetFullScreen(true)
+		} else {
+			defer w.OnMaximize(func() { entered.Store(true) })()
+			defer w.OnUnmaximize(func() { left.Store(true) })()
+			w.Maximize()
+		}
+		if err := nativeUntil(entered.Load); err != nil {
+			return fmt.Errorf("expand before %s: %w", mode, err)
+		}
+		expanded := w.ContentBounds()
+		if err := check("change expanded mode", `document.querySelector(".mac-mode-button").click();return true;`); err != nil {
+			return err
+		}
+		if err := until(fmt.Sprintf(`return !document.documentElement.dataset.youyuTransition && document.documentElement.dataset.youyuMode===%q;`, mode)); err != nil || w.ContentBounds() != expanded {
+			return fmt.Errorf("expanded %s changed size or did not settle: %v, %+v -> %+v", mode, err, expanded, w.ContentBounds())
+		}
+		if full {
+			w.SetFullScreen(false)
+		} else {
+			w.Unmaximize()
+		}
+		width, height := original.Width, original.Height
+		if mode == "easy" {
+			width, height = desktop.mainModeSize("easy")
+		}
+		if err := nativeUntil(func() bool {
+			if !left.Load() {
+				return false
+			}
+			var restored bool
+			_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
+				b := w.ContentBounds()
+				restored = desktop.modeBeforeExpand == "" && abs(b.Width-width) <= 1 && abs(b.Height-height) <= 1
+				return DesktopReply{}, nil
+			})
+			return err == nil && restored
+		}); err != nil {
+			return fmt.Errorf("restore %s: %+v: %w", mode, w.ContentBounds(), err)
+		}
+		if err := checkInitialSize(w, mode); err != nil {
+			return err
+		}
+	}
+	b := w.ContentBounds()
+	if abs(b.X-original.X) > 1 || abs(b.Y-original.Y) > 1 || abs(b.Width-original.Width) > 1 || abs(b.Height-original.Height) > 1 {
+		return fmt.Errorf("lost professional bounds: %+v -> %+v", original, b)
+	}
+	fmt.Println("Native mode changes survived full screen and maximization")
+	return nil
+}
+
 func checkProductWindow() error {
 	w := desktop.main
 	until := func(body string) error {
@@ -442,6 +509,11 @@ func checkProductWindow() error {
 	}
 	if err := checkInitialSize(w, "advanced"); err != nil {
 		return err
+	}
+	if os.Getenv("YOUYU_VERIFY_EXPANDED") == "1" {
+		if err := checkExpandedModes(w, check, until); err != nil {
+			return err
+		}
 	}
 	if os.Getenv("YOUYU_VERIFY_HIBERNATE") == "1" {
 		before := w.ContentBounds()

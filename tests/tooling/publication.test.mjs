@@ -73,6 +73,7 @@ describe('two public downloads', () => {
     expect(commands.indexOf('npm run test:race')).toBeLessThan(commands.indexOf('npm run test:window'));
     expect(job.steps.find((s) => s.run === 'npm run test:window').env).toMatchObject({
       YOUYU_VERIFY_HIBERNATE: '1',
+      YOUYU_VERIFY_EXPANDED: '1',
       YOUYU_USE_BUILT: '1'
     });
     expect(commands.join('\n')).not.toMatch(/--no-file-parallelism|--retry|(?:^|\s)git push/);

@@ -102,6 +102,7 @@ type Desktop struct {
 	lastMainBounds       mygo.Rectangle
 	lastMonitor          int64
 	mode                 string
+	modeBeforeExpand     string
 	frame                *frameMotion
 	mainReady            bool
 	mainShowPending      bool
@@ -352,6 +353,11 @@ func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
 	setMainMinimumContentSize(w, m.MinWidth, m.MinHeight)
 	d.setWindowRole(w, "main")
 	d.attachWindowGuards(w, "main")
+	d.modeBeforeExpand = ""
+	restore := func() { d.action(func() { d.restoreWindowMode(w) }) }
+	w.OnLeaveFullScreen(restore)
+	w.OnUnmaximize(restore)
+	w.OnRestore(restore)
 	d.mainReady = false
 	d.mainGen++
 	return w
