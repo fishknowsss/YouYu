@@ -1,7 +1,7 @@
 import type { AppUpdateFailureKind, AppUpdateStatus } from './ipc';
 import { isExpectedOperationCancellation } from './operationCancellation';
 
-const fallbackNoticePattern = /节点均不可用，已自动切换|节点出口验证暂不可用/;
+const fallbackNoticePattern = /节点均不可用，已自动切换|节点不可用，已切换到其他地区|节点出口验证暂不可用/;
 const chineseTextPattern = /[\u4e00-\u9fff]/;
 const technicalEnglishPattern =
   /(?:error|failed|exception|errno|econn|enotfound|etimedout|eai_|spawn|controller|mihomo|handshake|timeout|undefined|null)/i;
@@ -12,7 +12,7 @@ export function isActionNoticeMessage(message: string): boolean {
 
 export function isActionErrorMessage(message: string): boolean {
   if (!message || isActionNoticeMessage(message)) return false;
-  return /失败|超时|错误|不可用|未加载|未获|先|没有|不对|太频繁|请重新登记/.test(message);
+  return /失败|超时|错误|无法|不可用|未加载|未获|先|没有|不对|太频繁|请重新登记/.test(message);
 }
 
 export function getActionErrorMessage(error: unknown): string {
