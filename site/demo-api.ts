@@ -150,6 +150,15 @@ export function createDevYouYuApi(
     }
   }
 
+  function runningState(): Partial<AppSnapshot> {
+    return {
+      status: 'running',
+      nodes: withNodes(),
+      nodeHealth: createDevNodeHealth(snapshot.currentNode, 92),
+      runtime: { activeConnections: 4, uploadTotal: 728493, downloadTotal: 5829342 }
+    };
+  }
+
   return {
     async getSnapshot() {
       return structuredClone(snapshot);
@@ -159,16 +168,7 @@ export function createDevYouYuApi(
     },
     async start() {
       requireSubscription();
-      return publish({
-        status: 'running',
-        nodes: withNodes(),
-        nodeHealth: createDevNodeHealth(snapshot.currentNode, 92),
-        runtime: {
-          activeConnections: 4,
-          uploadTotal: 728493,
-          downloadTotal: 5829342
-        }
-      });
+      return publish(runningState());
     },
     async stop() {
       return publish({
@@ -289,7 +289,9 @@ export function createDevYouYuApi(
         }
       });
     },
-    async saveSettings(settings, _intent) {
+    async saveSettings(settings, intent) {
+      if (intent === 'easy-start' && !(settings.subscriptionUrl ?? snapshot.subscriptionUrl).trim())
+        throw new Error('missing subscription url');
       return publish({
         subscriptionUrl:
           typeof settings.subscriptionUrl === 'string' ? settings.subscriptionUrl.trim() : snapshot.subscriptionUrl,
@@ -307,7 +309,8 @@ export function createDevYouYuApi(
           subscriptionRefreshIntervalHours:
             settings.subscriptionRefreshIntervalHours ?? snapshot.features.subscriptionRefreshIntervalHours
         },
-        nodes: snapshot.status === 'running' ? withNodes() : snapshot.nodes
+        nodes: snapshot.status === 'running' ? withNodes() : snapshot.nodes,
+        ...(intent === 'easy-start' ? runningState() : {})
       });
     },
     async saveCloudConfig() {

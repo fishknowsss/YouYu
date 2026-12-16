@@ -458,7 +458,10 @@ func (s *Service) startFromLocked(ctx context.Context, source subscriptionSource
 	if err = ctx.Err(); err != nil {
 		return errors.Join(err, s.stopLocked(context.Background()))
 	}
-	if err := s.platform.EnableSystemProxy(ctx, s.proxyRec, ports.MixedPort); err != nil {
+	if err = s.platform.EnableSystemProxy(ctx, s.proxyRec, ports.MixedPort); err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
 		return errors.Join(err, s.stopLocked(context.Background()))
 	}
 	s.stateMu.Lock()
@@ -1291,6 +1294,12 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 	}
 	prev := withCloudConfig(before, snap)
 	updated := withCloudConfig(next, snap)
+	if err := ctx.Err(); err != nil {
+		return AppSnapshot{}, err
+	}
+	if intent == "easy-start" && updated.SubscriptionURL == "" {
+		return AppSnapshot{}, errors.New("请先配置订阅地址")
+	}
 	subChanged := prev.SubscriptionURL != updated.SubscriptionURL
 	tunChanged := prev.TUNEnabled != updated.TUNEnabled
 	ruleChanged := prev.RuleProfile != updated.RuleProfile
