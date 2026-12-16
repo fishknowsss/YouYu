@@ -192,6 +192,40 @@ describe('renderer action behavior', () => {
     expect(registerTrafficIdentity).toHaveBeenCalledTimes(2);
   });
 
+  it('allows opt-out during a slow sync and retains the newer pending state', async () => {
+    const snapshot = createRegisteredRendererSnapshot();
+    const sync = deferred<AppSnapshot>();
+    const disable = deferred<AppSnapshot>();
+    const api = {
+      getSnapshot: vi.fn(async () => snapshot),
+      syncRemoteConfig: vi.fn(() => sync.promise),
+      setCloudEnabled: vi.fn(() => disable.promise),
+      onSnapshotUpdated: vi.fn(() => () => undefined),
+      cancelOperation: vi.fn(async () => true)
+    };
+    window.history.replaceState({}, '', '/?mode=advanced&page=settings');
+    Object.defineProperty(window, 'youyu', { configurable: true, value: api });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<App />));
+    await act(async () => clickVersionEntry(container.querySelector<HTMLButtonElement>('.version-chip')));
+    await act(async () => findAction(container, '同步').click());
+    expect(findAction(container, '同步').disabled).toBe(true);
+    expect(findAction(container, '切换用户').disabled).toBe(true);
+    expect(findAction(container, '停用').disabled).toBe(false);
+    await act(async () => findAction(container, '停用').click());
+    expect(api.setCloudEnabled).toHaveBeenCalledWith(false);
+    expect(findAction(container, '停用').disabled).toBe(true);
+    await act(async () => sync.reject(new Error('取消同步')));
+    expect(container.querySelector('.cloud-status')?.textContent).toBe('停用中');
+    expect(findAction(container, '停用').disabled).toBe(true);
+    expect(api.getSnapshot).toHaveBeenCalledOnce();
+    await act(async () => disable.resolve({ ...snapshot, cloudEnabled: false }));
+    expect(findAction(container, '启用').disabled).toBe(false);
+    expect(container.querySelector('.cloud-status')?.textContent).toBe('');
+  });
+
   it('keeps the successful sync message out of the home diagnostics panel', async () => {
     vi.useFakeTimers();
     window.history.replaceState({}, '', '/?mode=advanced&page=settings');

@@ -81,6 +81,12 @@ func configureWindowFixture() (string, func(), error) {
 				fmt.Fprintf(w, `{"config":{"version":1,"enabled":true,"ruleProfile":"subscription","subscriptionUrl":"%s/sub","directRules":[],"proxyRules":[]}}`, server.URL)
 				return
 			}
+			if r.Method == http.MethodGet && pauseSync.Load() {
+				pendingSync.Add(1)
+				defer pendingSync.Add(-1)
+				<-r.Context().Done()
+				return
+			}
 			fixtureMu.Lock()
 			defer fixtureMu.Unlock()
 			if r.Method == http.MethodPost {
@@ -135,7 +141,8 @@ func configureWindowFixture() (string, func(), error) {
 
 var checkSubscription string
 var releaseProbe func()
-var probeRequests, delayRequests atomic.Int32
+var probeRequests, delayRequests, pendingSync atomic.Int32
+var pauseSync atomic.Bool
 
 func verifyProductWindow() {
 	reportPath := os.Getenv("YOUYU_VERIFY_MOTION_REPORT")
@@ -444,11 +451,24 @@ await new Promise(r=>setTimeout(r,20));document.querySelector('button[type="subm
 		if err := checkManagedConfig(check, until, capture); err != nil {
 			return err
 		}
-		if err := check("disable", `document.querySelector(".cloud-actions button").click();return true`); err != nil {
+		pauseSync.Store(true)
+		if err := check("slow sync", `const b=document.querySelector(".cloud-actions .wide-button:enabled");b.click();return true;`); err != nil {
+			return err
+		}
+		if err := nativeUntil(func() bool { return pendingSync.Load() > 0 }); err != nil {
+			return fmt.Errorf("sync did not reach loopback: %w", err)
+		}
+		if err := check("disable during sync", `const b=document.querySelector(".cloud-actions button");
+if (b.disabled || b.textContent!=="停用" || !document.querySelector(".cloud-actions .wide-button:disabled")) return false;
+b.click();return true;`); err != nil {
 			return err
 		}
 		if err := until(`const s=await window.youyu.getSnapshot();return !s.cloudEnabled&&!s.trafficIdentity&&!s.userNotice&&!s.remoteSubscriptionUrl&&document.querySelector(".cloud-panel .wide-button")?.textContent==="启用"`); err != nil {
 			return fmt.Errorf("did not restore local profile: %w", err)
+		}
+		pauseSync.Store(false)
+		if err := nativeUntil(func() bool { return pendingSync.Load() == 0 }); err != nil {
+			return fmt.Errorf("sync request remained open: %w", err)
 		}
 	}
 	{

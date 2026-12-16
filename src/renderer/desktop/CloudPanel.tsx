@@ -13,7 +13,7 @@ type Props = {
   onEnable: (enabled: boolean) => Promise<boolean>;
   onRegister: (input: TrafficRegistrationInput) => Promise<boolean>;
   onSave: (input: CloudConfigInput) => Promise<boolean>;
-  onSync: () => void;
+  onSync: () => Promise<boolean>;
   onClose: () => void;
 };
 
@@ -21,6 +21,7 @@ export function CloudPanel({ snapshot, busy, message, onEnable, onRegister, onSa
   const dialog = useRef<HTMLDialogElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
   const passwordField = useRef<HTMLInputElement>(null);
+  const [syncing, setSyncing] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [name, setName] = useState('');
   const [deviceName, setDeviceName] = useState('');
@@ -56,6 +57,15 @@ export function CloudPanel({ snapshot, busy, message, onEnable, onRegister, onSa
     setDeviceName('');
     setName('');
     setPassphrase('');
+  }
+
+  async function sync() {
+    setSyncing(true);
+    try {
+      await onSync();
+    } finally {
+      setSyncing(false);
+    }
   }
 
   async function register() {
@@ -214,13 +224,21 @@ export function CloudPanel({ snapshot, busy, message, onEnable, onRegister, onSa
               <dd>{status}</dd>
             </dl>
             <div className="cloud-actions">
-              <button type="button" className="secondary-button" disabled={busy} onClick={() => void onEnable(false)}>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={busy && !syncing}
+                onClick={() => {
+                  setSyncing(false);
+                  void onEnable(false);
+                }}
+              >
                 停用
               </button>
               <button type="button" className="secondary-button" disabled={busy} onClick={() => setSwitching(true)}>
                 切换用户
               </button>
-              <button type="button" className="wide-button" disabled={busy} onClick={onSync}>
+              <button type="button" className="wide-button" disabled={busy} onClick={() => void sync()}>
                 同步
               </button>
             </div>

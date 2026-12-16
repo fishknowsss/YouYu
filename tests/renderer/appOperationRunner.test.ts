@@ -82,6 +82,20 @@ describe('createOperationRunner', () => {
     expect(messages).toEqual(['', result.value]);
   });
 
+  it('discards a superseded result and keeps the current operation in charge', async () => {
+    const api: Api = { getSnapshot: vi.fn(), cancelOperation: vi.fn(), cancelNodeTests: vi.fn() };
+    const { runner, commits, busy, busyLabels, messages } = createHarness(api);
+    const older = runner.run(async () => ({ value: 'enabled' }), 'synced', { cancellable: true });
+    const newer = runner.run(async () => ({ value: 'disabled' }), 'disabled', { workingMessage: 'stopping' });
+    expect(await older).toBe(false);
+    expect(await newer).toBe(true);
+    expect(commits).toEqual([{ value: 'disabled' }]);
+    expect(busy).toEqual([true, true, false]);
+    expect(busyLabels).toEqual(['', 'stopping', '']);
+    expect(messages).toEqual(['', '', 'disabled']);
+    expect(runner.getTrackingCounts()).toEqual({ tasks: 0, requests: 0, canceledRequests: 0, nodeTests: 0 });
+  });
+
   it('recovers a snapshot and preserves error ownership when an action fails', async () => {
     const api: Api = {
       getSnapshot: vi.fn(async () => ({ value: 'recovered' })),

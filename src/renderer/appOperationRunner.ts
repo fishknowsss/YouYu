@@ -41,6 +41,8 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
   const canceledRequests = new Set<string>();
   const activeNodeTestApis = new Set<Api>();
   const activeTasks = new Set<AbortController>();
+  // A stop or opt-out may take over before the request it cancels settles.
+  let currentTask: AbortController | undefined;
   const makeRequest = dependencies.createRequest ?? createOperationRequest;
   const formatError = dependencies.formatError ?? getActionErrorMessage;
 
@@ -102,6 +104,8 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
 
     const request = cancellable ? makeRequest() : undefined;
     const taskController = new AbortController();
+    currentTask = taskController;
+    const isCurrent = () => currentTask === taskController && dependencies.snapshotStore.isMounted();
     trackTask(taskController);
     if (request) trackRequest(api, request);
     if (cancelNodeTestsOnDispose) trackNodeTests(api);
@@ -120,7 +124,7 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
         () => onTimeout?.(api),
         taskController.signal
       );
-      if (!dependencies.snapshotStore.isMounted()) return false;
+      if (!isCurrent()) return false;
       dependencies.snapshotStore.commit(next, snapshotGeneration);
       const message = typeof doneMessage === 'function' ? doneMessage(next) : doneMessage;
       if (messageSink) messageSink(message);
@@ -131,10 +135,10 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
       if (error instanceof ActionTimeoutError && request) {
         await cancelOperationOnce(api, request);
       }
-      if (!dependencies.snapshotStore.isMounted()) return false;
+      if (!isCurrent()) return false;
       if (recoverSnapshotOnError) {
         const next = await api.getSnapshot().catch(() => dependencies.snapshotStore.getSnapshot());
-        if (!dependencies.snapshotStore.isMounted()) return false;
+        if (!isCurrent()) return false;
         dependencies.snapshotStore.commit(next, snapshotGeneration);
       }
       const errorMessage = formatError(error);
@@ -145,7 +149,8 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
       untrackTask(taskController);
       untrackRequest(request);
       if (cancelNodeTestsOnDispose) untrackNodeTests(api);
-      if (dependencies.snapshotStore.isMounted()) {
+      if (isCurrent()) {
+        currentTask = undefined;
         dependencies.setBusy(false);
         dependencies.setBusyLabel('');
       }
@@ -153,6 +158,7 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
   }
 
   function dispose(): void {
+    currentTask = undefined;
     for (const controller of activeTasks) {
       controller.abort(new Error('operation canceled'));
     }
