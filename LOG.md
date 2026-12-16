@@ -371,3 +371,8 @@
 - 参考 [WM_MOUSEMOVE](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-mousemove)、[ClientToScreen](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-clienttoscreen)、[MonitorFromPoint](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-monitorfrompoint) 和 [SetWindowPos](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowpos)。Windows 仅在捕获拖动时保存最新物理坐标，显示器列表在按下和屏幕变化时获取，移动帧不再跨线程反复枚举显示器。保留原按下位置并按目标屏缩放。取消拖动时还原原屏及其缩放。
 - YOUYU_VERIFY_PET_INPUT=1 的 -interaction 验收向自己的真实分层窗口发送按下、移动、释放，系统窗口坐标变化 +48、−36 像素，透明区、主体、回车和双击通过。未移动用户鼠标。本机只有一块显示器。TestPetMixedScale 覆盖重叠坐标、移除副屏、负坐标与 1、1.5、2 倍换算。混合 DPI 物理多屏仍待验。
 - npm run test:hibernate，真实专业模式重载保留 (510, 212) 及 900×600 内容，4 轮桌宠销毁重开正常，10 轮验收程序主窗重开平均 131 ms、最长 296 ms。含云同步取消、真实内核恢复。Darwin arm64 Go 层两组编译通过，原生与睡眠仍需实机。
+
+## 2026-12-16，多源订阅刷新
+
+- 外层配置未变时，Mihomo 按源下载外部列表。每份 HTTP 列表已有独立缓存路径，手动刷新现在最多同时处理 3 份。单源仍直接请求，任一失败后停止给队列分发新任务，等待已发出的控制器调用结束，保留配置、启停和用户变更的顺序。控制器连接取消不保证内核已开始的外部下载也同步中止。
+- Windows 上 TestLiveRefreshExternalLists 以真实内核和 7 个本机列表验证完整刷新，每个服务端请求固定延时 50 ms。串行峰值 1、耗时 439.6 ms，有界并发首轮峰值 3、耗时 189.6 ms，7 个节点都已换新。队列简化后与刷新时操作、延迟测试、条件请求共 4 项通过 -race。该结果只说明本地受控延时下的等待变化。
