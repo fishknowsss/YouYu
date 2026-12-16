@@ -84,6 +84,7 @@ export function createDevYouYuApi(
     },
     subscriptionUrl: '',
     subscriptionRevision: 0,
+    cloudEnabled: false,
     update: {
       currentVersion: __YOUYU_APP_VERSION__,
       buildChannel: 'standard',
@@ -148,6 +149,10 @@ export function createDevYouYuApi(
     if (!snapshot.subscriptionUrl.trim()) {
       throw new Error('missing subscription url');
     }
+  }
+
+  function cloudUnavailable(): Promise<never> {
+    return Promise.reject(new Error('演示环境不提供云服务'));
   }
 
   function runningState(): Partial<AppSnapshot> {
@@ -276,17 +281,11 @@ export function createDevYouYuApi(
         }
       });
     },
-    async updateSubscription() {
+    async updateSubscription(_request, intent) {
       requireSubscription();
       return publish({
-        status: 'running',
-        nodes: withNodes(),
-        nodeHealth: createDevNodeHealth(snapshot.currentNode, 92),
-        runtime: {
-          activeConnections: 4,
-          uploadTotal: 728493,
-          downloadTotal: 5829342
-        }
+        ...(intent === 'start' && snapshot.status !== 'running' ? runningState() : {}),
+        subscriptionRevision: (snapshot.subscriptionRevision ?? 0) + 1
       });
     },
     async saveSettings(settings, intent) {
@@ -313,43 +312,9 @@ export function createDevYouYuApi(
         ...(intent === 'easy-start' ? runningState() : {})
       });
     },
-    async saveCloudConfig() {
-      throw new Error('演示环境不提供云服务');
-    },
-    async setCloudEnabled(enabled) {
-      return publish({
-        cloudEnabled: enabled,
-        trafficIdentity: enabled ? snapshot.trafficIdentity : undefined,
-        userNotice: enabled ? snapshot.userNotice : undefined,
-        remoteConfigReady: enabled
-      });
-    },
-    async registerTrafficIdentity(input) {
-      const name = input.name.trim();
-      if (!name) throw new Error('missing traffic user name');
-      if (!input.passphrase.trim()) throw new Error('missing traffic passphrase');
-      return publish({
-        trafficIdentity: {
-          userId: `dev-${name}`,
-          deviceId: 'dev-device',
-          name,
-          deviceName: 'Dev PC',
-          registeredAt: new Date().toISOString()
-        },
-        traffic: {
-          totalUpload: 0,
-          totalDownload: 0,
-          todayUpload: 0,
-          todayDownload: 0,
-          pendingUpload: 0,
-          pendingDownload: 0,
-          totalSource: 'server',
-          serverSyncedAt: new Date().toISOString(),
-          nodeUsage: {},
-          reportStatus: 'synced'
-        }
-      });
-    },
+    saveCloudConfig: cloudUnavailable,
+    setCloudEnabled: cloudUnavailable,
+    registerTrafficIdentity: cloudUnavailable,
     async acknowledgeUserNotice(revision) {
       if (!Number.isSafeInteger(revision) || revision <= 0) throw new Error('invalid user notice revision');
       if (snapshot.userNotice?.revision !== revision) return snapshot;
@@ -358,12 +323,7 @@ export function createDevYouYuApi(
     async wakeRemoteConfig() {
       return undefined;
     },
-    async syncRemoteConfig() {
-      return publish({
-        remoteSubscriptionUrl: snapshot.remoteSubscriptionUrl,
-        subscriptionUrl: snapshot.subscriptionUrl
-      });
-    },
+    syncRemoteConfig: cloudUnavailable,
     async exportDiagnostics() {
       return {
         canceled: false,
@@ -497,8 +457,7 @@ function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
       todayDownload: Math.round(8.6 * gib),
       pendingUpload: 0,
       pendingDownload: 0,
-      totalSource: 'server',
-      serverSyncedAt: checkedAt,
+      totalSource: 'local',
       nodeUsage: {
         mostUsed: {
           name: '日本 01',
@@ -516,16 +475,7 @@ function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
         }
       },
       lastUpdatedAt: checkedAt,
-      lastReportedAt: checkedAt,
-      reportStatus: 'synced'
-    },
-    trafficIdentity: {
-      userId: 'demo-user',
-      deviceId: 'demo-device',
-      name: '演示用户',
-      deviceName: '演示设备',
-      registeredAt: checkedAt,
-      verificationStatus: 'verified'
+      reportStatus: 'idle'
     },
     subscriptionUrl: 'https://example.com/sub/demo-profile',
     subscriptionRevision: 1,

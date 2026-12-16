@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { renderReleaseText } from '../../scripts/site-pages.mjs';
 import { parse } from 'yaml';
 import { publishedDownloads, readmeDownloads, published } from '../../scripts/publication.mjs';
 
@@ -19,6 +20,21 @@ describe('two public downloads', () => {
       { version: '2.0.0/other' }
     ])
       expect(() => publishedDownloads(invalid)).toThrow();
+  });
+
+  it('switches instructions and release links with the actual public version', () => {
+    const guide = readFileSync('site/pages/guide.html', 'utf8');
+    const legacy = renderReleaseText(guide, publishedDownloads({ windows: '1.8.7', macos: '1.8.21' }));
+    expect(legacy).toContain('完成使用登记');
+    const release = publishedDownloads({ version: '2.0.0' });
+    const next = renderReleaseText(guide, release);
+    expect(next).toContain('专业模式左下角连续点击版本号 7 次');
+    expect(next).toContain('窗口顶部');
+    expect(next).toContain('软件更新独立于云服务');
+    expect(next).not.toMatch(/完成使用登记|20 秒|点击窗口左下角|WinHTTP|\{\{/);
+    const index = renderReleaseText(readFileSync('site/pages/index.html', 'utf8'), release);
+    expect(index.split(release.winPage)).toHaveLength(2);
+    expect(index).not.toContain('{{');
   });
 
   it('does not distribute the development build or an alternative desktop channel', () => {

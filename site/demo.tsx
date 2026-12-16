@@ -30,7 +30,7 @@ function sanitizeDemoSnapshot(snapshot: AppSnapshot): AppSnapshot {
   return {
     ...snapshot,
     userNotice: undefined,
-    remoteConfigReady: true,
+    remoteConfigReady: false,
     canEditManagedConfig: true,
     update: {
       ...snapshot.update,
