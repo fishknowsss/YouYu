@@ -5,6 +5,7 @@ import type {
   CloudConfigInput,
   AppSnapshot,
   MihomoMode,
+  OperationRequest,
   StrategyKey,
   TrafficRegistrationInput
 } from '../../shared/ipc';
@@ -469,15 +470,35 @@ export function useAppController() {
   );
 
   const testNode = useCallback((name: string) => void runAction((api) => api.testNode(name), '测速完成'), [runAction]);
-  const updateSubscription = useCallback(
-    () =>
-      void runAction((api, request) => api.updateSubscription(request), '已更新', {
-        workingMessage: '更新中',
+  const refreshing = useRef<OperationRequest | undefined>(undefined);
+  const updateSubscription = useCallback(() => {
+    const current = snapshotStore.getSnapshot();
+    if (!current.subscriptionUrl.trim()) return openSubscription();
+    const connect = current.status !== 'running';
+    void runAction(
+      async (api, request) => {
+        if (connect) return api.updateSubscription(request, 'start');
+        refreshing.current = request;
+        try {
+          return await api.updateSubscription(request);
+        } finally {
+          if (refreshing.current === request) refreshing.current = undefined;
+        }
+      },
+      '已更新',
+      {
+        workingMessage: connect ? '启动中' : '更新中',
         timeoutLabel: '更新',
         cancellable: true
-      }),
-    [runAction]
-  );
+      }
+    );
+  }, [runAction, snapshotStore, openSubscription]);
+  const cancelRefresh = useCallback(() => {
+    if (window.youyu && refreshing.current) {
+      setBusyLabel('取消中');
+      void operationRunner.cancelOperationOnce(window.youyu, refreshing.current);
+    }
+  }, [operationRunner]);
   const settingsRepair = useCallback(
     () =>
       void runAction((api, request) => api.repair(request), '已修复', {
@@ -563,6 +584,7 @@ export function useAppController() {
     testAllNodes,
     cancelNodeTests,
     updateSubscription,
+    cancelRefresh: busyLabel === '启动中' ? stop : busyLabel === '更新中' ? cancelRefresh : undefined,
     settingsRepair,
     saveSettings,
     syncRemoteConfig,
@@ -579,6 +601,7 @@ const transientMessages = new Set([
   '已修复',
   '已切换',
   '已更新',
+  '已取消',
   '已保存',
   '已同步',
   '已导出',

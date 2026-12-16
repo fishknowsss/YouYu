@@ -45,6 +45,11 @@ func verifyCoreRecovery(check func(string, string) error, until func(string) err
 	}
 	const start = `const b=document.querySelector(".easy-power-button"); if(b.disabled)return false;b.click();return true;`
 	const running = `return document.querySelector('.easy-power-button')?.dataset.connectionPhase==='running'`
+	if err := verifyCanceledSubscription(check, until, start,
+		`const b=document.querySelector('.easy-power-button');if(b.disabled || b.dataset.connectionPhase!=="starting" || b.ariaLabel!=="取消连接")return false;b.click();return true;`,
+		`const b=document.querySelector('.easy-power-button');return b.dataset.connectionPhase==="stopped" && !b.disabled && b.ariaLabel==="一键连接";`); err != nil {
+		return fmt.Errorf("cancel start: %w", err)
+	}
 	if err := check("connect via local UI", start); err != nil {
 		return err
 	}
@@ -94,6 +99,52 @@ func verifyCoreRecovery(check func(string, string) error, until func(string) err
 		return err
 	}
 	fmt.Println("Recovered the real core from the main window and opened settings through the native menu action")
+	return verifySubscriptionControls(check, until)
+}
+
+func verifyCanceledSubscription(check func(string, string) error, until func(string) error, start, cancel, settled string) error {
+	pauseSubscription.Store(true)
+	defer pauseSubscription.Store(false)
+	if err := check("start slow subscription", start); err != nil {
+		return err
+	}
+	if err := nativeUntil(func() bool { return pendingSubscription.Load() > 0 }); err != nil {
+		return fmt.Errorf("GET did not reach loopback: %w", err)
+	}
+	if err := check("cancel subscription", cancel); err != nil {
+		return err
+	}
+	if err := nativeUntil(func() bool { return pendingSubscription.Load() == 0 }); err != nil {
+		return fmt.Errorf("GET left running: %w", err)
+	}
+	return until(settled)
+}
+
+func verifySubscriptionControls(check func(string, string) error, until func(string) error) error {
+	if err := check("return to nodes", `Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent.trim()==="节点").click();return true;`); err != nil {
+		return err
+	}
+	const button = `const b=document.querySelector('.workspace .secondary-button:enabled');`
+	const stopped = button + `return b?.textContent==="启动并更新";`
+	if err := until(stopped); err != nil {
+		return err
+	}
+	if err := check("start with fresh nodes", button+`b.click();return true;`); err != nil {
+		return err
+	}
+	const running = `b?.textContent==="更新订阅" && !!document.querySelector(".node.active")`
+	if err := until(button + "return " + running); err != nil {
+		return fmt.Errorf("fresh connection failed: %w", err)
+	}
+	if err := verifyCanceledSubscription(check, until, button+`b.click();return true;`,
+		button+`if(b?.textContent!=="取消更新")return false;b.click();return true;`,
+		button+"return "+running+` && document.querySelector('.workspace .inline-message')?.textContent==="已取消";`); err != nil {
+		return fmt.Errorf("cancel refresh: %w", err)
+	}
+	if err := check("stop fresh connection", `const s=await window.youyu.stop();return s.status==="stopped"`); err != nil {
+		return err
+	}
+	fmt.Println("Canceled slow start and refresh in the window, closed both HTTP requests and kept the active node on refresh cancellation")
 	return nil
 }
 

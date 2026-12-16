@@ -356,7 +356,7 @@ export type YouYuApi = {
     onProgress?: (result: ConnectivityResult) => void
   ) => Promise<ConnectivityResult[]>;
   closeConnections: () => Promise<AppSnapshot>;
-  updateSubscription: (request?: OperationRequest) => Promise<AppSnapshot>;
+  updateSubscription: (request?: OperationRequest, intent?: 'start') => Promise<AppSnapshot>;
   saveSettings: (
     settings: AppSettingsInput,
     intent: SettingsSaveIntent,

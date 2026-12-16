@@ -1,5 +1,5 @@
 const expectedCancellationPattern =
-  /app runtime .* (?:superseded|stopped)|app runtime coordinator disposed|proxy start canceled|operation (?:cancel(?:ed|led)|replaced)|node testing cancel(?:ed|led)|node health background check superseded by manual result|refresh superseded by manual refresh|\baborterror\b/i;
+  /^context canceled$|app runtime .* (?:superseded|stopped)|app runtime coordinator disposed|proxy start canceled|operation (?:cancel(?:ed|led)|replaced)|node testing cancel(?:ed|led)|node health background check superseded by manual result|refresh superseded by manual refresh|\baborterror\b/i;
 
 /**
  * Identifies an intentional ownership hand-off or AbortSignal cancellation.

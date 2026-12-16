@@ -15,6 +15,7 @@ type NodeSelectProps = {
   onTestAll: () => void;
   onCancelTestAll: () => void;
   onRefresh: () => void;
+  onCancelRefresh?: () => void;
 };
 
 export const NodeSelect = memo(NodeSelectView, areNodeSelectPropsEqual);
@@ -29,7 +30,8 @@ function NodeSelectView({
   onTestNode,
   onTestAll,
   onCancelTestAll,
-  onRefresh
+  onRefresh,
+  onCancelRefresh
 }: NodeSelectProps) {
   const [nodeSort, setNodeSort] = useNodeSort();
   const [filter, setFilter] = useState('');
@@ -83,8 +85,18 @@ function NodeSelectView({
             >
               {testingAll ? '停止' : '全部测速'}
             </button>
-            <button className="secondary-button" disabled={busy} onClick={onRefresh}>
-              {snapshot.status === 'running' ? '更新订阅' : '启动并更新'}
+            <button
+              className="secondary-button"
+              disabled={busy && !onCancelRefresh}
+              onClick={onCancelRefresh ?? onRefresh}
+            >
+              {onCancelRefresh
+                ? snapshot.status === 'running'
+                  ? '取消更新'
+                  : '取消连接'
+                : snapshot.status === 'running'
+                  ? '更新订阅'
+                  : '启动并更新'}
             </button>
           </>
         }
@@ -118,6 +130,7 @@ function areNodeSelectPropsEqual(previous: NodeSelectProps, next: NodeSelectProp
     previous.onTestAll === next.onTestAll &&
     previous.onCancelTestAll === next.onCancelTestAll &&
     previous.onRefresh === next.onRefresh &&
+    previous.onCancelRefresh === next.onCancelRefresh &&
     sameNodeView(previous.snapshot, next.snapshot)
   );
 }

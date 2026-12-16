@@ -1,6 +1,13 @@
 import type { AppStatus } from '../../shared/ipc';
 import { DesktopMaterial } from './Material';
 
+export function powerAction(status: AppStatus, busy: boolean, busyLabel: string) {
+  if (!busy) return status === 'running' ? 'stop' : 'start';
+  if (busyLabel === '启动中') return status === 'running' ? 'stop' : 'cancel';
+  if (status === 'running' && (busyLabel === '更新中' || busyLabel === '选择中' || busyLabel === '测速中'))
+    return 'stop';
+}
+
 export function PowerButton({
   status,
   busy,
@@ -16,15 +23,17 @@ export function PowerButton({
 }) {
   const running = status === 'running';
   const pending = busy && (busyLabel === '启动中' || busyLabel === '停止中');
-  const label = pending ? busyLabel : running ? '停止代理' : '启动代理';
+  const action = powerAction(status, busy, busyLabel);
+  const label =
+    action === 'cancel' ? '取消连接' : busy && busyLabel === '停止中' ? '停止中' : running ? '停止代理' : '启动代理';
 
   return (
     <button
       className={`power-button ${running ? 'running' : ''}`}
-      aria-disabled={busy || undefined}
+      aria-disabled={!action || undefined}
       aria-busy={pending || undefined}
       onClick={() => {
-        if (!busy) (running ? onStop : onStart)();
+        if (action) (action === 'start' ? onStart : onStop)();
       }}
     >
       <DesktopMaterial kind="action" />

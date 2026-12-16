@@ -120,6 +120,7 @@ export function App({
               onTestAll={controller.testAllNodes}
               onCancelTestAll={controller.cancelNodeTests}
               onRefresh={controller.updateSubscription}
+              onCancelRefresh={controller.cancelRefresh}
             />
           )}
         </BandwidthResults>

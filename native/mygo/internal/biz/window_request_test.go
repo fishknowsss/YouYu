@@ -11,6 +11,7 @@ func TestWindowRequestBoundary(t *testing.T) {
 		invalid       []string
 	}{
 		{"start", `[{"requestId":"op-12345678"}]`, []string{`[{"requestId":"short"}]`, `[{"requestId":"op-12345678","x":true}]`, `[{}]`, `["12345678"]`}},
+		{"updateSubscription", `[{"requestId":"op-12345678"},"start"]`, []string{`["start"]`, `[null,"resume"]`, `[{},"start"]`, `[null,"start",true]`}},
 		{"cancelOperation", `["abcdefgh"]`, []string{`["../op-12345"]`, `["` + strings.Repeat("a", 81) + `"]`}},
 		{"setMode", `["rule"]`, []string{`["manual"]`, `["direct",null]`}},
 		{"testNode", `["东京 1"]`, []string{`[" "]`, `["\u0000a"]`, `[{"name":"text"}]`}},

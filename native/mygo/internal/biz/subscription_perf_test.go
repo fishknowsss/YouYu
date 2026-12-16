@@ -152,6 +152,40 @@ func TestLiveEasyStart(t *testing.T) {
 	}
 }
 
+func TestLiveConnectAndRefresh(t *testing.T) {
+	var gets atomic.Int32
+	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := gets.Add(1)
+		if n == 3 {
+			http.Error(w, "unavailable", 503)
+			return
+		}
+		fmt.Fprintf(w, "proxies: [{name: local-%d, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [local-%d]}]\nrules: [\"MATCH,节点选择\"]\n", n, n)
+	}))
+	t.Cleanup(sub.Close)
+	s, p := realCore(t, sub.URL)
+	counter := &launchCounter{PlatformAdapter: s.mihomo.platform}
+	s.mihomo.platform = counter
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile = sub.URL, "subscription"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	callSnapshot(t, s, "start", "[]")
+	stopped := callSnapshot(t, s, "stop", "[]")
+	n := counter.launches.Load()
+	const args = `[{"requestId":"user-explicit"},"start"]`
+	connected := callSnapshot(t, s, "updateSubscription", args)
+	if connected.Status != "running" || connected.CurrentNode != "local-2" || gets.Load() != 2 || counter.launches.Load() != n+1 || connected.SubscriptionRevision <= stopped.SubscriptionRevision {
+		t.Fatal("explicit refresh failed to make one fresh connection", connected.CurrentNode, gets.Load(), counter.launches.Load()-n)
+	}
+	callSnapshot(t, s, "stop", "[]")
+	claims := p.claims.Load()
+	if _, err := s.Dispatch(t.Context(), "updateSubscription", []byte(args)); err == nil || s.isRunning() || gets.Load() != 3 || p.claims.Load() != claims {
+		t.Fatal("failed explicit refresh silently connected with stale data", err)
+	}
+}
+
 func TestLiveStoppedRefresh(t *testing.T) {
 	var gets atomic.Int32
 	var invalid atomic.Bool
