@@ -205,6 +205,77 @@ func TestLiveStoppedRefresh(t *testing.T) {
 	}
 }
 
+func TestLiveConditionalRefresh(t *testing.T) {
+	const tag = `"accepted"`
+	var bodies, conditional, providers atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/nodes":
+			n := providers.Add(1)
+			fmt.Fprintln(w, "proxies:\n  - {name: first, type: direct}")
+			if n > 1 {
+				fmt.Fprintln(w, "  - {name: second, type: direct}")
+			}
+		case "/sub":
+			if r.Header.Get("If-None-Match") == tag {
+				conditional.Add(1)
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			bodies.Add(1)
+			w.Header().Set("ETag", tag)
+			fmt.Fprintf(w, `proxy-providers:
+  remote:
+    type: http
+    url: http://%s/nodes
+    path: ./nodes.yaml
+proxy-groups:
+  - {name: 节点选择, type: select, use: [remote]}
+rules: ["MATCH,节点选择"]
+`, r.Host)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	s, _ := realCore(t, server.URL)
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile, st.Strategy, st.SelectedNode = server.URL+"/sub", "subscription", "manual", "first"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	snap := callSnapshot(t, s, "start", "[]")
+	if len(snap.Nodes) != 1 {
+		t.Fatal("missing provider", len(snap.Nodes))
+	}
+	original := s.mihomo.tunnelTarget()
+	for i := 0; i < 2; i++ {
+		snap = callSnapshot(t, s, "updateSubscription", "[]")
+		if len(snap.Nodes) != 2 || snap.CurrentNode != "first" {
+			t.Fatal("unchanged outer body hid a provider change", len(snap.Nodes), snap.CurrentNode)
+		}
+	}
+	if bodies.Load() != 1 || conditional.Load() != 2 || providers.Load() != 3 || s.mihomo.tunnelTarget() != original {
+		t.Fatalf("bodies=%d conditional=%d lists=%d", bodies.Load(), conditional.Load(), providers.Load())
+	}
+	path := filepath.Join(s.mihomo.workDir(), subscriptionCacheName(st.LocalSubscriptionURL))
+	if err := os.WriteFile(path, []byte("altered"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	snap = callSnapshot(t, s, "updateSubscription", "[]")
+	if len(snap.Nodes) != 2 || conditional.Load() != 2 || bodies.Load() != 2 || s.mihomo.tunnelTarget() != original {
+		t.Fatal("altered cache used for conditional request")
+	}
+	callSnapshot(t, s, "stop", "[]")
+	if err := os.WriteFile(path, []byte("proxies: [{name: changed, type: direct}]\nrules: [\"MATCH,changed\"]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	snap = callSnapshot(t, s, "start", "[]")
+	if bodies.Load() != 3 || snap.CurrentNode != "first" {
+		t.Fatal("reconnected using a modified local cache")
+	}
+}
+
 func BenchmarkLiveSubscription(b *testing.B) {
 	var downloads, revision atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -264,6 +335,52 @@ func BenchmarkLiveSubscription(b *testing.B) {
 			}
 			b.ReportMetric(float64(downloads.Load())/float64(b.N), "fetch/op")
 			b.ReportMetric(float64(counter.launches.Load())/float64(b.N), "exe/op")
+		})
+	}
+}
+
+func BenchmarkLiveUnchangedList(b *testing.B) {
+	var data strings.Builder
+	data.WriteString("proxies:\n")
+	names := make([]string, 256)
+	for i := range names {
+		names[i] = fmt.Sprintf("local-%03d", i)
+		fmt.Fprintf(&data, "  - {name: %s, type: direct}\n", names[i])
+	}
+	fmt.Fprintf(&data, "proxy-groups:\n  - {name: 节点选择, type: select, proxies: [%s]}\nrules: [\"MATCH,节点选择\"]\n", strings.Join(names, ","))
+	body := []byte(data.String())
+	var conditional atomic.Bool
+	var transferred atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("ETag", `"one"`)
+		if conditional.Load() && req.Header.Get("If-None-Match") == `"one"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		transferred.Add(int64(len(body)))
+		_, _ = w.Write(body)
+	}))
+	b.Cleanup(server.Close)
+	s, _ := realCore(b, server.URL)
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile, st.Strategy, st.SelectedNode = server.URL, "subscription", "manual", names[42]
+	if err := s.settings.save(st); err != nil {
+		b.Fatal(err)
+	}
+	if _, err := s.Dispatch(b.Context(), "start", []byte("[]")); err != nil {
+		b.Fatal(err)
+	}
+	for _, name := range []string{"Body", "NotModified"} {
+		b.Run(name, func(b *testing.B) {
+			conditional.Store(name == "NotModified")
+			transferred.Store(0)
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := s.Dispatch(b.Context(), "updateSubscription", []byte("[]")); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(transferred.Load())/float64(b.N), "body-B/op")
 		})
 	}
 }

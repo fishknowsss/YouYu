@@ -201,7 +201,8 @@ func TestSubscriptionRedirectDoesNotLeakSourceOrDowngrade(t *testing.T) {
 	}
 	req, _ := http.NewRequest("GET", "https://cdn.invalid/sub", nil)
 	req.Header.Set("Referer", source.URL.String())
-	if err := subscriptionRedirect(req, []*http.Request{source}); err != nil || req.Header.Get("Referer") != "" {
+	req.Header.Set("If-None-Match", "\"private\"")
+	if err := subscriptionRedirect(req, []*http.Request{source}); err != nil || req.Header.Get("Referer") != "" || req.Header.Get("If-None-Match") != "" {
 		t.Fatal("leaked source URL")
 	}
 }

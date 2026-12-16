@@ -54,11 +54,17 @@ func regularFile(path string, limit int64) ([]byte, error) {
 	if err != nil || !os.SameFile(info, actual) {
 		return nil, errors.New("文件读取期间发生变化")
 	}
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if int64(len(data)) > limit {
-		return nil, errors.New("文件超出限制")
+	// The bounded file size is already known. Reserve one extra byte so
+	// growth during a read cannot turn into a silently truncated import.
+	data := make([]byte, info.Size()+1)
+	n, err := io.ReadFull(f, data)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return nil, err
 	}
-	return data, err
+	if int64(n) != info.Size() {
+		return nil, errors.New("文件读取期间发生变化")
+	}
+	return data[:n:n], nil
 }
 
 // A backup is a recovery source only. Never replace a readable newer schema
