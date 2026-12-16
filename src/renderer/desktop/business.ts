@@ -2,6 +2,7 @@ import {
   businessOperations,
   type AppSnapshot,
   type BusinessApi,
+  type NodeTestProgress,
   type ConnectivityProgress,
   type ConnectivityResult
 } from '../../shared/ipc';
@@ -10,10 +11,12 @@ export function liveBusiness(
   call: (name: string, args: unknown[]) => Promise<unknown>,
   dispose: Array<() => void>,
   subscribe?: (changed: () => void) => () => void,
-  subscribeProbe?: (listener: (progress: ConnectivityProgress) => void) => () => void
+  subscribeProbe?: (listener: (progress: ConnectivityProgress) => void) => () => void,
+  subscribeNodeTests?: (listener: (progress: NodeTestProgress) => void) => () => void
 ) {
   const listeners = new Set<(value: AppSnapshot) => void>();
   let latest = 0;
+  let nodeRequest: string | undefined;
   let active = true;
   let timer: number | undefined;
   let change = 0;
@@ -29,6 +32,7 @@ export function liveBusiness(
   // snapshot for changes outside the main window or while reading an old one.
   async function invoke(name: keyof BusinessApi, args: unknown[]) {
     if (businessOperations[name] === 'result') return call(name, args);
+    if (name === 'cancelNodeTests') nodeRequest = undefined;
     const token = ++latest;
     const revision = change;
     inFlight++;
@@ -41,6 +45,9 @@ export function liveBusiness(
         }
         listeners.forEach((listener) => listener(value));
       }
+      // A user may switch nodes during a batch. If that newer snapshot
+      // won, refresh once after both actions settle, preserving its selection.
+      if (name === 'testAllNodes' && token !== latest && nodeRequest) dirty = true;
       return value;
     } finally {
       inFlight--;
@@ -87,6 +94,22 @@ export function liveBusiness(
     ])
   ) as BusinessApi;
   // Keep the callback in this window. Only the operation ID crosses the bridge.
+  api.testAllNodes = async (request, onProgress) => {
+    nodeRequest = request?.requestId;
+    const unsubscribeProgress =
+      request &&
+      onProgress &&
+      subscribeNodeTests?.((event) => {
+        if (active && !document.hidden && nodeRequest === request.requestId && event.requestId === nodeRequest)
+          onProgress(event.changes);
+      });
+    try {
+      return (await invoke('testAllNodes', request ? [request] : [])) as AppSnapshot;
+    } finally {
+      if (nodeRequest === request?.requestId) nodeRequest = undefined;
+      unsubscribeProgress?.();
+    }
+  };
   api.testAllConnectivity = async (request, onProgress) => {
     const unsubscribeProgress =
       request &&

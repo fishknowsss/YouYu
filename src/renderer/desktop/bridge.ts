@@ -3,6 +3,7 @@ import { followSystemTheme } from './appearance';
 import type {
   AppSnapshotPatch,
   ConnectivityProgress,
+  NodeTestProgress,
   AppUpdateSnapshot,
   DesktopNoticeApi,
   DesktopNoticeSnapshot,
@@ -73,7 +74,8 @@ export async function installNativeBridge(): Promise<ComponentType> {
       (name, args) => native.call<unknown>('Business.Invoke', name, args),
       disposers,
       (changed) => native.on<boolean>('youyu:changed', changed),
-      (listener) => native.on<ConnectivityProgress>('youyu:connectivity', listener)
+      (listener) => native.on<ConnectivityProgress>('youyu:connectivity', listener),
+      (listener) => native.on<NodeTestProgress>('youyu:node-tests', listener)
     );
     api = Object.assign(business, {
       onSnapshotPatch: (listener: (patch: AppSnapshotPatch) => void) => {

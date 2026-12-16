@@ -79,6 +79,11 @@ func verifyCoreRecovery(check func(string, string) error, until func(string) err
 	if err := verifyConnectivityInteraction(check, until); err != nil {
 		return err
 	}
+	if fixtureNodeCount() > 256 {
+		if err := verifyNodeProgress(check, until); err != nil {
+			return err
+		}
+	}
 	if os.Getenv("YOUYU_VERIFY_APPEARANCE") == "1" {
 		if err := checkDesktopAppearance(desktop); err != nil {
 			return err
@@ -262,4 +267,42 @@ const s=await window.youyu.getSnapshot();return s.remoteSubscriptionUrl==="https
 		return fmt.Errorf("cloud settings not applied: %w", err)
 	}
 	return nil
+}
+
+func verifyNodeProgress(check func(string, string) error, until func(string) error) error {
+	if err := check("open node tests", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="节点").click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !!document.querySelector(".node-list") && document.querySelector(".header-actions .wide-button:enabled")?.textContent==="全部测速";`); err != nil {
+		return err
+	}
+	start := delayRequests.Load()
+	// Six workers, two targets each. The core uses unified-delay and
+	// repeats each HTTP request to measure a reused connection.
+	holdDelaysAfter.Store(start + 6*2*2)
+	defer holdDelaysAfter.Store(0)
+	if err := check("test all nodes", `document.querySelector(".header-actions .wide-button").click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return document.querySelector(".header-actions .wide-button")?.textContent==="停止" &&
+Array.from(document.querySelectorAll(".node .delay")).some(d=>parseInt(d.textContent)>=40) &&
+!!document.querySelector(".node .delay-testing");`); err != nil {
+		state, _ := nativeEval(desktop.main, `return {hidden:document.hidden, button:document.querySelector(".header-actions .wide-button")?.textContent,delays:Array.from(document.querySelectorAll(".node .delay")).slice(0,16).map(x=>x.textContent),errors:window.__youyuSmokeErrors.length};`)
+		return fmt.Errorf("no intermediate latency and pending row after %d calls: %w %+v", delayRequests.Load()-start, err, state)
+	}
+	if err := check("select during batch", `const b=document.querySelector('[aria-posinset="3"] .node-main');if(b.disabled)return false;b.click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !document.querySelector(".node.switching") && document.querySelector(".node.active .node-name")?.textContent.includes("Local 002")`); err != nil {
+		return err
+	}
+	if err := check("cancel unfinished probes", `const b=document.querySelector(".header-actions .wide-button");if(b.textContent!=="停止")return false;b.click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return document.querySelector(".header-actions .wide-button:enabled")?.textContent==="全部测速" &&
+!document.querySelector(".node .delay-testing") && document.querySelector(".node.active .node-name")?.textContent.includes("Local 002") && document.querySelector(".inline-message")?.textContent==="已停止";`); err != nil {
+		return fmt.Errorf("cancel left stale selection or tests: %w", err)
+	}
+	fmt.Printf("Node progress: streamed partial results, switched to Local 002 during batch, stopped after %d local probes\n", delayRequests.Load()-start)
+	return check("return from node tests", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="首页").click();return true;`)
 }

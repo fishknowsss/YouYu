@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { liveBusiness } from '../../src/renderer/desktop/business';
 import { businessOperations, toDesktopNoticeSnapshot } from '../../src/shared/ipc';
-import type { ConnectivityProgress } from '../../src/shared/ipc';
+import type { ConnectivityProgress, NodeTestProgress } from '../../src/shared/ipc';
 import contract from '../../native/mygo/testdata/acceptance.json';
 
 function deferred() {
@@ -56,6 +56,56 @@ describe('desktop business API', () => {
     pending.resolve([result]);
     await expect(done).resolves.toEqual([result]);
     expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('merges probe progress locally and drops late rows on stop without an extra read', async () => {
+    const running = deferred();
+    const call = vi.fn().mockReturnValueOnce(running.promise).mockResolvedValueOnce({ traffic: {}, nodes: [] });
+    let emit!: (event: NodeTestProgress) => void;
+    const off = vi.fn();
+    const api = liveBusiness(call, dispose, undefined, undefined, (listener) => {
+      emit = listener;
+      return off;
+    });
+    const receive = vi.fn();
+    api.onSnapshotUpdated(receive);
+    const req = { requestId: 'nodes-1234' };
+    const progress = vi.fn();
+    const done = api.testAllNodes(req, progress);
+    const changes: NodeTestProgress['changes'] = [{ index: 0, name: 'A', testState: 'testing' }];
+    emit({ requestId: 'other-1234', changes });
+    emit({ ...req, changes });
+    expect(progress).toHaveBeenCalledExactlyOnceWith(changes);
+    expect(call).toHaveBeenCalledExactlyOnceWith('testAllNodes', [req]);
+    await api.cancelNodeTests();
+    emit({ ...req, changes });
+    running.resolve({ traffic: {}, nodes: [{ name: 'old' }] });
+    await done;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(progress).toHaveBeenCalledOnce();
+    expect(receive).toHaveBeenCalledExactlyOnceWith({ traffic: {}, nodes: [] });
+    expect(off).toHaveBeenCalledOnce();
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps manual selection when the node batch returns after a switch', async () => {
+    const running = deferred();
+    const call = vi
+      .fn()
+      .mockReturnValueOnce(running.promise)
+      .mockResolvedValueOnce({ traffic: {}, currentNode: 'B' })
+      .mockResolvedValueOnce({ traffic: {}, currentNode: 'B', nodes: [{ name: 'A', delay: 38 }] });
+    const api = liveBusiness(call, dispose);
+    const receive = vi.fn();
+    api.onSnapshotUpdated(receive);
+    const done = api.testAllNodes({ requestId: 'nodes-1234' });
+    await api.selectNode('B');
+    running.resolve({ traffic: {}, currentNode: 'A' });
+    await done;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(receive.mock.calls.map(([s]) => s.currentNode)).toEqual(['B', 'B']);
+    expect(receive.mock.lastCall?.[0].nodes[0].delay).toBe(38);
+    expect(call).toHaveBeenLastCalledWith('getSnapshot', []);
   });
 
   it('exposes classified main operations and keeps native and auxiliary controls separate', async () => {

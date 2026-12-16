@@ -20,6 +20,7 @@ var mihomoDigest string
 var resourceDir, dataDir string
 var verifyWindow bool
 var service = &Business{}
+var NodeTestsUpdated = mygo.NewEvent[biz.NodeTestProgress]("youyu:node-tests")
 var ConnectivityUpdated = mygo.NewEvent[biz.ConnectivityProgress]("youyu:connectivity")
 
 type Business struct {
@@ -60,6 +61,12 @@ func (s *Business) start() error {
 		AppVersion:   productVersion,
 		Update:       updateState,
 		OnSnapshot:   desktop.rememberTraySnapshot,
+		OnNodeTests: func(ctx context.Context, progress biz.NodeTestProgress) {
+			w := mygo.CallerWindow(ctx)
+			if w != nil && desktop.isMainWindow(w) && mygo.CallerPage(ctx) == w.Page() && ctx.Err() == nil {
+				_ = NodeTestsUpdated.Emit(w, progress)
+			}
+		},
 		OnConnectivity: func(ctx context.Context, progress biz.ConnectivityProgress) {
 			w := mygo.CallerWindow(ctx)
 			if w != nil && desktop.isMainWindow(w) && mygo.CallerPage(ctx) == w.Page() && ctx.Err() == nil {

@@ -11,6 +11,7 @@ import type {
 import { ActionTimeoutError, getActionErrorMessage, withTimeout } from '../appActions';
 import { createOperationRunner } from '../appOperationRunner';
 import { createPageActions } from '../appPageActions';
+import { createOperationRequest } from '../operationRequest';
 import { createAppSnapshotStore } from '../appSnapshotStore';
 import { createUpdateActions } from '../appUpdateActions';
 import type { PageKey, UsageMode } from '../components/AppShell';
@@ -283,13 +284,35 @@ export function useAppController() {
     if (!snapshotStore.isMounted()) return;
     setTestingAllNodes(true);
     try {
-      await runAction((api) => api.testAllNodes(), '测速完成', {
-        workingMessage: '测速中',
-        timeoutMs: nodeTestActionTimeoutMs,
-        timeoutLabel: '测速',
-        cancelNodeTestsOnDispose: true,
-        onTimeout: (api) => void api.cancelNodeTests().catch(() => undefined)
-      });
+      const { subscriptionUrl, subscriptionRevision } = snapshotStore.getSnapshot();
+      await runAction(
+        (api) =>
+          api.testAllNodes(createOperationRequest(), (changes) => {
+            const current = snapshotStore.getSnapshot();
+            if (
+              current.status !== 'running' ||
+              current.subscriptionUrl !== subscriptionUrl ||
+              current.subscriptionRevision !== subscriptionRevision
+            )
+              return;
+            let nodes: AppSnapshot['nodes'] | undefined;
+            for (const { index, name, delay, testState } of changes) {
+              const node = current.nodes[index];
+              if (node?.name !== name) continue;
+              nodes ??= current.nodes.slice();
+              nodes[index] = { ...node, testState, delay: testState === 'testing' ? node.delay : delay };
+            }
+            if (nodes) snapshotStore.patch({ nodes });
+          }),
+        '测速完成',
+        {
+          workingMessage: '测速中',
+          timeoutMs: nodeTestActionTimeoutMs,
+          timeoutLabel: '测速',
+          cancelNodeTestsOnDispose: true,
+          onTimeout: (api) => void api.cancelNodeTests().catch(() => undefined)
+        }
+      );
     } finally {
       if (snapshotStore.isMounted()) setTestingAllNodes(false);
     }
