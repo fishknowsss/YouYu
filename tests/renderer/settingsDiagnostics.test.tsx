@@ -6,6 +6,14 @@ import { Settings } from '../../src/renderer/pages/Settings';
 import { readRendererStyles } from './helpers/rendererStyles';
 
 describe('settings diagnostic export', () => {
+  it('keeps permission recovery in the running app', () => {
+    const snapshot = createSnapshot(0);
+    snapshot.diagnostics.issueKind = 'permission';
+    const html = renderSettings('', snapshot);
+    expect(html).toContain('权限不足，请重试');
+    expect(html).not.toMatch(/管理员|重启|重新打开/);
+  });
+
   it('renders cloud-managed fields as read-only when the account lacks permission', () => {
     const snapshot = createSnapshot(0);
     snapshot.trafficIdentity = {

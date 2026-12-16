@@ -96,6 +96,14 @@ jobs:
         run: go -C native/mygo test -count=1 -v -run '^TestWindowsProductProcess$/^manual$' .
         env:
           YOUYU_RUN_PRODUCT: '1'
+      - name: Windows per-user installation and rollback with the runner's existing token
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.payload.outcome == 'success' }}
+        shell: cmd
+        run: |
+          set "PSModulePath="
+          set "PSModuleAnalysisCachePath="
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows"
+          go -C native/mygo test -count=1 -v -run "^TestWindowsInstallLifecycle$" ./internal/install
       - name: Mac service, signed upgrade and recovery
         if: runner.os == 'macOS'
         run: npm run test:mac:suite

@@ -315,7 +315,7 @@ function getDiagnosticIssueCopy(issueKind: AppSnapshot['diagnostics']['issueKind
     case 'subscription':
       return '订阅异常，检查后保存';
     case 'permission':
-      return '权限异常，管理员重启';
+      return '权限不足，请重试';
     case 'backend':
       return '后台异常，稍后同步';
     case 'registration':

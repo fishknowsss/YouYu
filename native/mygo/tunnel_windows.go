@@ -7,7 +7,6 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/tunwin"
-	"golang.org/x/sys/windows"
 )
 
 var tunnelController = tunwin.Controller{OnUnexpectedExit: func() {
@@ -27,18 +26,8 @@ func runPlatformHelper(args []string) bool {
 		}
 		return true
 	}
-	// The desktop follows the caller's token (asInvoker). Only the per-user
-	// installation handoff and uninstaller require a standard token.
-	if len(args) != 1 || verification.parse != nil {
-		return false
-	}
-	switch args[0] {
-	case install.AcceptArgument:
-		return windows.GetCurrentProcessToken().IsElevated()
-	case install.UninstallArgument:
-		if windows.GetCurrentProcessToken().IsElevated() {
-			showStartupError("请以普通权限卸载 YouYu。")
-		} else if err := install.Uninstall(); err != nil {
+	if len(args) == 1 && args[0] == install.UninstallArgument && verification.parse == nil {
+		if err := install.Uninstall(); err != nil {
 			showStartupError(err.Error())
 		}
 		return true
