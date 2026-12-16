@@ -18,11 +18,13 @@ import (
 )
 
 var user32Test = windows.NewLazySystemDLL("user32.dll")
+var windowStyleTest = user32Test.NewProc("GetWindowLongW")
 var windowRectTest = user32Test.NewProc("GetWindowRect")
 var postMessageTest = user32Test.NewProc("PostMessageW")
 var processMemoryTest = windows.NewLazySystemDLL("psapi.dll").NewProc("GetProcessMemoryInfo")
 
 type visibleWindow struct {
+	topmost       *bool
 	pid           uint32
 	hwnd          windows.HWND
 	width, height int32
@@ -33,6 +35,12 @@ var findTestWindow = windows.NewCallback(func(hwnd windows.HWND, p *visibleWindo
 	_, err := windows.GetWindowThreadProcessId(hwnd, &pid)
 	if err != nil || pid != p.pid || !windows.IsWindowVisible(hwnd) {
 		return 1
+	}
+	if p.topmost != nil {
+		style, _, _ := windowStyleTest.Call(uintptr(hwnd), ^uintptr(19)) // GWL_EXSTYLE
+		if (style&0x8 != 0) != *p.topmost {                              // WS_EX_TOPMOST
+			return 1
+		}
 	}
 	var bounds struct{ left, top, right, bottom int32 }
 	if ok, _, _ := windowRectTest.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&bounds))); ok != 0 {
@@ -46,9 +54,14 @@ var findTestWindow = windows.NewCallback(func(hwnd windows.HWND, p *visibleWindo
 
 func testWindow(t *testing.T, pid uint32, visible bool) visibleWindow {
 	t.Helper()
-	w := visibleWindow{pid: pid}
+	return matchingWindow(t, pid, visible, nil)
+}
+
+func matchingWindow(t *testing.T, pid uint32, visible bool, topmost *bool) visibleWindow {
+	t.Helper()
+	var w visibleWindow
 	for deadline := time.Now().Add(12 * time.Second); time.Now().Before(deadline); {
-		w = visibleWindow{pid: pid}
+		w = visibleWindow{pid: pid, topmost: topmost}
 		if err := windows.EnumWindows(findTestWindow, unsafe.Pointer(&w)); err != nil {
 			t.Fatal(err)
 		}
@@ -150,10 +163,13 @@ func sampleIdle(t *testing.T, root uint32, phase string, interval time.Duration)
 // Exercises the normal GUI executable without the verification tag. Only a
 // disposable APPDATA profile is used. This never requests a real proxy change.
 func TestWindowsProductProcess(t *testing.T) {
-	t.Run("manual", func(t *testing.T) { testWindowsProductProcess(t, false) })
-	t.Run("login", func(t *testing.T) { testWindowsProductProcess(t, true) })
+	t.Run("manual", func(t *testing.T) { testWindowsProductProcess(t, false, false) })
+	t.Run("login", func(t *testing.T) { testWindowsProductProcess(t, true, false) })
+	if os.Getenv("YOUYU_SAMPLE_PET") == "1" {
+		t.Run("pet", func(t *testing.T) { testWindowsProductProcess(t, false, true) })
+	}
 }
-func testWindowsProductProcess(t *testing.T, login bool) {
+func testWindowsProductProcess(t *testing.T, login, pet bool) {
 	if os.Getenv("YOUYU_RUN_PRODUCT") != "1" {
 		t.Skip("run via the Windows product measurement command")
 	}
@@ -192,9 +208,10 @@ func testWindowsProductProcess(t *testing.T, login bool) {
 	if err = os.Mkdir(legacy, 0700); err != nil {
 		t.Fatal(err)
 	}
+	position := fmt.Sprintf("{\"Hidden\":%t,\"X\":100,\"Y\":100}", !pet)
 	for name, data := range map[string]string{
 		"settings.json":     `{"settingsVersion":6,"mode":"rule","subscriptionUrl":"","ruleProfile":"subscription"}`,
-		"pet-position.json": `{"Hidden":true,"X":100,"Y":100}`,
+		"pet-position.json": position,
 	} {
 		if err = os.WriteFile(filepath.Join(legacy, name), []byte(data), 0600); err != nil {
 			t.Fatal(err)
@@ -257,11 +274,19 @@ func testWindowsProductProcess(t *testing.T, login bool) {
 		}
 		t.Logf("login process created %dms, migrated %dms", spawnDelay.Milliseconds(), profileAt.Milliseconds())
 	}
-	window := testWindow(t, pid, true)
+	var mainOnly, petOnly *bool
+	if pet {
+		mainOnly, petOnly = new(false), new(true)
+	}
+	window := matchingWindow(t, pid, true, mainOnly)
 	if login {
 		t.Logf("first activation from tray-only launch=%dms frame=%dx%d", time.Since(started).Milliseconds(), window.width, window.height)
 	} else {
 		t.Logf("isolated profile, process created=%dms migrated=%dms first visible window=%dms frame=%dx%d", spawnDelay.Milliseconds(), profileAt.Milliseconds(), time.Since(started).Milliseconds(), window.width, window.height)
+	}
+	if pet {
+		companion := matchingWindow(t, pid, true, petOnly)
+		t.Logf("main and pet visible=%dms pet=%dx%d", time.Since(started).Milliseconds(), companion.width, companion.height)
 	}
 	if window.width < 300 || window.height < 330 {
 		t.Fatalf("unexpected main frame size %+v", window)
@@ -291,7 +316,11 @@ func testWindowsProductProcess(t *testing.T, login bool) {
 		if ok, _, err := postMessageTest.Call(uintptr(w.hwnd), 0x0010, 0, 0); ok == 0 {
 			t.Fatal(err)
 		}
-		testWindow(t, pid, false)
+		matchingWindow(t, pid, false, mainOnly)
+		if pet {
+			matchingWindow(t, pid, true, petOnly)
+			return
+		}
 		for start := time.Now(); ; {
 			if measureTree(t, pid).web == 0 {
 				t.Logf("last WebView released in %dms", time.Since(start).Milliseconds())
@@ -305,6 +334,14 @@ func testWindowsProductProcess(t *testing.T, login bool) {
 	}
 	closeWindow(window)
 	if login {
+		return
+	}
+	if pet {
+		time.Sleep(2 * time.Second) // main hibernation grace
+		matchingWindow(t, pid, true, petOnly)
+		if sampleIdle(t, pid, "pet only", duration).web == 0 {
+			t.Fatal("pet renderer missing")
+		}
 		return
 	}
 	hidden := sampleIdle(t, pid, "hidden", duration)

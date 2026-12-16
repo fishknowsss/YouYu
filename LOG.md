@@ -227,3 +227,8 @@
 - 基于 089a75d。追踪到 Mihomo 的 SetSelected 每改一个组就同步等待一次数据库批次，Go 已独立保存用户意图。关闭内核 store-selected，保留 fake IP 缓存和应用设置的同步原子写入。生成分组默认自动时不再读组再确认。手选在内核重开后仍生效，改回自动后不再继承同名分组的旧缓存。重复手选不额外通知主窗和托盘重新取数。只有订阅来源或刷新间隔变化才重排定时刷新，保留启停及手动刷新调度。旧桌宠位置按坐标比较，避免同值设置重复写盘。
 - 原有保存失败回退只重载上一个配置文件。先切全局，再让订阅提交失败，实测节点还在 local-b，但模式从 global 变回 rule。现在只在替换运行中的配置前记下所选组，恢复失败或保存失败时按原载荷、运行时分组和模式一起回退。正常选点不写第二份档案。
 - Windows 回环真实内核，256 个节点，BenchmarkLiveController 各 180 次。切换 14.03 → 2.59 ms，控制器 6 次请求含 3 次变更，已连接快照 0.45 → 0.44 ms，重复选择 0.51 → 0.61 ms 且无变更。TestLiveNodeSelection、TestLiveGlobalSelection、TestSettingsCacheDetachedAndCommitOnly、TestWindowsMihomoLoopback 等通过。确认了写失败恢复 global 和 local-b、重启恢复手选、改回自动后恢复订阅默认出口、不同坐标仍会保存。
+
+## 2026-12-16，桌宠资源基线和透明窗口
+
+- 对 089a75d 的已生成未签名 Windows 开发程序，设置 YOUYU_RUN_PRODUCT=1、YOUYU_SAMPLE_PET=1、YOUYU_SAMPLE_SECONDS=30 后执行 go -C native/mygo test -v -count=1 -run ^TestWindowsProductProcess$/^pet$ .。仅使用临时账号目录。相同可执行文件已启动过，主窗 471 ms，主窗与桌宠一起可见 472 ms。主窗和桌宠 8 个进程含 7 个 WebView2，提交 281.8 MiB、工作集求和 493.1 MiB、单逻辑核 1.61%。关主窗留桌宠为 7 个进程含 6 个 WebView2，264.6 MiB、405.9 MiB、0.99%。工作集有共享页，不当作独占内存。原有桌宠关闭的测量保留。
+- 隔离 -interaction 原型只对本程序窗口取色和用 WindowFromPoint 检查命中，不移动真实鼠标。原桌宠背后色块 #d7c2ed 及白角未变，透传与接收命中均成立。MyGo 原生 UI 的普通透明窗口在本机角落为黑色，托盘浮层保留透明但引入单独的绘图后端，关闭后进程仍有较高的私有提交。实验在忽略目录内，不以原型替换正式实现。
