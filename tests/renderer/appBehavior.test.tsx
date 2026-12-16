@@ -842,6 +842,11 @@ describe('easy home connection feedback', () => {
     );
     expect(html).not.toContain('aria-busy');
     expect(html).toContain(label);
+    if (_phase === 'starting') {
+      expect(html).toMatch(
+        /<button class="easy-power-button [^"]*" data-connection-phase="starting" aria-label="取消连接"/
+      );
+    }
     expect(html).toContain('class="easy-connection-announcement"');
     expect(html).not.toContain('easy-connection-label');
     expect(html).toContain('class="easy-power-button');

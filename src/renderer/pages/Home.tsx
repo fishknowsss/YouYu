@@ -5,7 +5,7 @@ import { formatBytes, updatePresentation } from '../desktop/updatePresentation';
 import type { UsageMode } from '../components/AppShell';
 import { BrandMark } from '../components/BrandMark';
 import { DashboardPanel } from '../components/DashboardPanel';
-import { PowerButton } from '../desktop/PowerButton';
+import { PowerButton, powerAction } from '../desktop/PowerButton';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { isActionErrorMessage, isActionNoticeMessage } from '../actionMessages';
 import { toUserFacingDiagnostic, toVisibleDiagnosticText } from '../../shared/userFacingCopy';
@@ -41,7 +41,15 @@ function EasyHome(props: HomeProps) {
   const failed = props.snapshot.status === 'failed';
   const starting = props.busyLabel === '启动中' && !running;
   const stopping = props.busyLabel === '停止中';
-  const primaryLabel = props.busy ? props.busyLabel || '处理中' : running ? '停止使用' : '一键连接';
+  const action = powerAction(props.snapshot.status, props.busy, props.busyLabel);
+  const primaryLabel =
+    action === 'cancel'
+      ? '取消连接'
+      : action === 'stop'
+        ? '停止使用'
+        : action === 'start'
+          ? '一键连接'
+          : props.busyLabel || '处理中';
   const connectionPhase: EasyConnectionPhase = starting
     ? 'starting'
     : stopping && running
@@ -71,7 +79,7 @@ function EasyHome(props: HomeProps) {
     .join(' ');
 
   function handlePrimaryAction() {
-    if (running) {
+    if (action === 'stop' || action === 'cancel') {
       props.onStop();
       return;
     }
@@ -86,7 +94,7 @@ function EasyHome(props: HomeProps) {
           <button
             className={powerButtonClassName}
             data-connection-phase={connectionPhase}
-            disabled={props.busy}
+            disabled={!action}
             onClick={handlePrimaryAction}
             aria-label={primaryLabel}
           >

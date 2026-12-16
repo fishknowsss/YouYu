@@ -406,6 +406,9 @@ func (s *Service) startLocked(ctx context.Context) error {
 }
 
 func (s *Service) startFromLocked(ctx context.Context, source subscriptionSource) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.opsMu.Lock()
 	ctx, abort := context.WithCancel(ctx)
 	s.startCancel = abort
@@ -490,7 +493,11 @@ func (s *Service) startFromLocked(ctx context.Context, source subscriptionSource
 	s.stateMu.Unlock()
 	s.startNetworkWatch()
 	s.tracker.Start()
-	s.triggerScheduleReset()
+	if source == refreshSubscription {
+		s.bumpSubscriptionRevision()
+	} else {
+		s.triggerScheduleReset()
+	}
 	return nil
 }
 
@@ -1241,7 +1248,9 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		if err = json.Unmarshal(args[0], &name); err != nil {
 			return nil, errors.New("节点名称无效")
 		}
-		result, err = s.selectNode(ctx, name)
+		opCtx, done := s.withOperation(ctx, nil)
+		defer done()
+		result, err = s.selectNode(opCtx, name)
 
 	case "selectBestAutoNode":
 		opCtx, done := s.withOperation(ctx, parseReq(0))
@@ -1326,7 +1335,17 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
 		s.opMu.Lock()
-		err = s.refreshLoadedSubscriptionLocked(opCtx)
+		// The nodes page explicitly offers to connect when stopped. Start
+		// from the fresh response once. A plain refresh never takes ownership
+		// of the system proxy, even if a concurrent stop wins.
+		switch {
+		case opCtx.Err() != nil:
+			err = opCtx.Err()
+		case len(args) == 2 && stringArg(args[1]) == "start" && !s.isRunning():
+			err = s.startFromLocked(opCtx, refreshSubscription)
+		default:
+			err = s.refreshLoadedSubscriptionLocked(opCtx)
+		}
 		s.opMu.Unlock()
 		if err == nil {
 			result, err = s.ReadSnapshot(opCtx)

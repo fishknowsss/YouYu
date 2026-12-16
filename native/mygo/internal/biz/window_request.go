@@ -54,7 +54,12 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 		if len(a) == 0 {
 			return nil
 		}
-	case "start", "stop", "repair", "selectBestAutoNode", "testAllNodes", "testAllConnectivity", "updateSubscription", "syncRemoteConfig":
+	case "updateSubscription":
+		if len(a) == 2 && stringArg(a[1]) == "start" {
+			a = a[:1]
+		}
+		fallthrough
+	case "start", "stop", "repair", "selectBestAutoNode", "testAllNodes", "testAllConnectivity", "syncRemoteConfig":
 		if op(0) {
 			return nil
 		}

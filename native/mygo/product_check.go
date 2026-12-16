@@ -62,6 +62,12 @@ func configureWindowFixture() (string, func(), error) {
 		case "/api/activate":
 			fmt.Fprintf(w, `{"name":"本机验收","userId":"window-user","deviceId":"window-device","traffic":{"totalUpload":0,"totalDownload":0,"todayUpload":0,"todayDownload":0,"date":"%s"}}`, time.Now().Format("2006-01-02"))
 		case "/sub":
+			if pauseSubscription.Load() {
+				pendingSubscription.Add(1)
+				defer pendingSubscription.Add(-1)
+				<-r.Context().Done()
+				return
+			}
 			w.Header().Set("Content-Type", "text/yaml")
 			count := fixtureNodeCount()
 			names := []string{"Live Direct"}
@@ -150,7 +156,8 @@ func configureWindowFixture() (string, func(), error) {
 var checkSubscription string
 var releaseProbe func()
 var probeRequests, delayRequests, pendingSync, holdDelaysAfter atomic.Int32
-var pauseSync atomic.Bool
+var pauseSync, pauseSubscription atomic.Bool
+var pendingSubscription atomic.Int32
 
 func verifyProductWindow() {
 	reportPath := os.Getenv("YOUYU_VERIFY_MOTION_REPORT")
