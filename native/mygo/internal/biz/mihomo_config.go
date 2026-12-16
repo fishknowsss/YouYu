@@ -340,7 +340,10 @@ func appendRuntimeOptions(policy []byte, in MihomoConfigInput) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(policy, runtimeJSON[1:]...), nil
+	// This newline is valid JSON whitespace. It lets the managed core
+	// decode the large policy without reinterpreting typed runtime options.
+	runtimeJSON[0] = '\n'
+	return append(policy, runtimeJSON...), nil
 }
 
 func buildRuntimeOptions(in MihomoConfigInput) map[string]any {

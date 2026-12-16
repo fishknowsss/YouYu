@@ -178,6 +178,10 @@ try {
     ],
     ['\t\tcase <-hupSign:', '\t\tcase <-hupSign:\n\t\t\tif managed {\n\t\t\t\tcontinue\n\t\t\t}']
   );
+  patchSource('config/config.go', [
+    'yaml.Unmarshal(buf, rawCfg)',
+    'yaml.Unmarshal(desktopRuntime(buf, rawCfg), rawCfg)'
+  ]);
   // A readiness hint only. The app still verifies port ownership and the
   // authenticated controller, independently of optional provider downloads.
   patchSource('hub/executor/executor.go', [
@@ -244,6 +248,7 @@ try {
     'Outbound: ' + prunedOutbounds.map(([key]) => key).join(', '),
     'Inbound: ' + prunedInbounds.map(([key]) => key).join(', '),
     'YouYu managed stdin: main.go returns 78 on parse errors and ignores SIGHUP to prevent replay of old data.',
+    'config/youyu_policy.go decodes large managed JSON policies while preserving YAML parsing for runtime settings.',
     'hub/executor/executor.go emits a listener readiness hint. Configuration changes use the authenticated API.',
     'YouYu adds compact group, node and versioned HTTP provider views in hub/route/youyu_catalog.go.',
     'URL tests follow request cancellation in hub/route/proxies.go and adapter/adapter.go.',
@@ -269,7 +274,15 @@ try {
   });
   execFileSync(
     'go',
-    ['test', '-mod=readonly', '-trimpath', '-run', '^TestYouYu(Bandwidth|ExitRegion)$', './hub/route'],
+    [
+      'test',
+      '-mod=readonly',
+      '-trimpath',
+      '-run',
+      '^TestYouYu(Bandwidth|ExitRegion|Policy)$',
+      './hub/route',
+      './config'
+    ],
     {
       cwd: workSrc,
       stdio: 'inherit',
