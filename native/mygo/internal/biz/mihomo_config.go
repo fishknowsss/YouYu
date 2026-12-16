@@ -574,6 +574,13 @@ func scopeProxyProviders(cfg map[string]any, subscriptionURL string) {
 	}
 }
 
+// Managed profiles always route GLOBAL through the same selector as the
+// rules. This also keeps the synthetic group from duplicating every node
+// and starting in DIRECT until a later controller request.
+func managedGlobal() map[string]any {
+	return map[string]any{"name": "GLOBAL", "type": "select", "proxies": []string{SelectorName}}
+}
+
 func buildProviderProxyGroups() []any {
 	return []any{
 		map[string]any{
@@ -611,6 +618,7 @@ func buildProviderProxyGroups() []any {
 			"interval":        nodeHealthCheckIntervalSec,
 			"lazy":            true,
 		},
+		managedGlobal(),
 	}
 }
 
@@ -634,6 +642,7 @@ func buildInlineProxyGroups(ordered []string) []any {
 			"url": secureHealthCheckURL, "expected-status": healthCheckExpectedStatus,
 			"interval": nodeHealthCheckIntervalSec, "strategy": "consistent-hashing", "lazy": true,
 		},
+		managedGlobal(),
 	}
 }
 

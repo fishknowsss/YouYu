@@ -106,3 +106,38 @@ rules: ["MATCH,节点选择"]
 		t.Fatal("old samples or membership survived a subscription change")
 	}
 }
+
+func TestLiveGlobalSelection(t *testing.T) {
+	var plain atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, "proxies:\n  - {name: local-a, type: direct}\n  - {name: local-b, type: direct}")
+		if plain.Load() {
+			fmt.Fprintln(w, "rules: [\"MATCH,local-a\"]")
+		} else {
+			fmt.Fprintln(w, "proxy-groups:\n  - {name: 出口, type: select, proxies: [local-b, local-a]}\nrules: [\"MATCH,出口\"]")
+		}
+	}))
+	t.Cleanup(server.Close)
+	s, _ := realCore(t, server.URL)
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile, st.Mode = server.URL+"/list", "subscription", "global"
+	st.Strategy, st.SelectedNode = "manual", "removed-node"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	check := func(action string, target, leaf string) {
+		t.Helper()
+		snap := callSnapshot(t, s, action, "[]")
+		stats, err := s.mihomo.readStats(t.Context(), true)
+		if err != nil || stats.Selected["GLOBAL"] != target || snap.CurrentNode != leaf {
+			t.Fatal(action, stats.Selected, snap.CurrentNode, err)
+		}
+	}
+	check("start", "出口", "local-b")
+	plain.Store(true)
+	check("updateSubscription", "local-a", "local-a")
+	saved, err := s.settings.Read()
+	if err != nil || saved.SelectedNode != "removed-node" || saved.Strategy != "manual" {
+		t.Fatal("lost manual preference", err)
+	}
+}

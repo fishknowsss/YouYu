@@ -27,11 +27,13 @@ type waitingConnection struct {
 }
 
 type connectionSummary struct {
-	Upload   int64               `json:"uploadTotal"`
-	Download int64               `json:"downloadTotal"`
-	Active   int                 `json:"activeConnections"`
-	Waiting  []waitingConnection `json:"waiting,omitempty"`
-	Selected map[string]string   `json:"selected,omitempty"`
+	FailedGroup string              `json:"failedGroup,omitempty"`
+	FailedAt    int64               `json:"failedAt,omitempty"`
+	Upload      int64               `json:"uploadTotal"`
+	Download    int64               `json:"downloadTotal"`
+	Active      int                 `json:"activeConnections"`
+	Waiting     []waitingConnection `json:"waiting,omitempty"`
+	Selected    map[string]string   `json:"selected,omitempty"`
 }
 
 // The desktop needs only the count for its UI. Its periodic traffic sample
@@ -60,6 +62,7 @@ func getConnectionSummary(w http.ResponseWriter, r *http.Request) {
 	})
 	result.Upload, result.Download = manager.Total()
 	if sample {
+		result.FailedGroup, result.FailedAt = tunnel.RecentDialFailure()
 		result.Selected = make(map[string]string)
 		for name, proxy := range tunnel.Proxies() {
 			if group, ok := proxy.Adapter().(outboundgroup.ProxyGroup); ok {

@@ -226,7 +226,7 @@ func (s *Service) Samples() <-chan RuntimeStats    { return s.samples }
 
 // The tracker already reads counters and the active selector. Reuse that
 // sample, dropping connection metadata before it can reach a window.
-func (s *Service) publishSample(stats RuntimeStats, node string) {
+func (s *Service) publishSample(stats controllerStats, node string) {
 	s.stateMu.Lock()
 	changed := node != "" && node != s.lastNode
 	if changed {
@@ -236,8 +236,11 @@ func (s *Service) publishSample(stats RuntimeStats, node string) {
 	if changed {
 		s.notifyDesktop()
 	}
+	if stats.FailedAt != 0 && stats.failedRoute(node) {
+		go s.recoverFailedRoute(node, stats.FailedAt)
+	}
 	select {
-	case s.samples <- stats:
+	case s.samples <- stats.RuntimeStats:
 	default:
 	}
 }
