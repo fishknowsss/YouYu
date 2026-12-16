@@ -7,11 +7,33 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+// An elevated runner can have an Administrators-only default ACL. After
+// dropping that group, even an anonymous pipe cannot open its own read end.
+// Limit new objects created by this test child to its user and LocalSystem.
+func privateTestObjects(limited windows.Token) error {
+	user, err := limited.GetTokenUser()
+	if err != nil {
+		return err
+	}
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;;GA;;;SY)(A;;GA;;;" + user.User.Sid.String() + ")")
+	if err != nil {
+		return err
+	}
+	acl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	err = windows.SetTokenInformation(limited, windows.TokenDefaultDacl, (*byte)(unsafe.Pointer(&acl)), uint32(unsafe.Sizeof(acl)))
+	runtime.KeepAlive(sd)
+	return err
+}
 
 func run() error {
 	if os.Getenv("GITHUB_ACTIONS") != "true" || len(os.Args) != 2 {
@@ -29,7 +51,7 @@ func run() error {
 		var current, limited windows.Token
 		// The restricted handle inherits these access rights. Starting our
 		// own reduced child also requires assigning it as the primary token.
-		const access = windows.TOKEN_DUPLICATE | windows.TOKEN_QUERY | windows.TOKEN_ASSIGN_PRIMARY
+		const access = windows.TOKEN_DUPLICATE | windows.TOKEN_QUERY | windows.TOKEN_ASSIGN_PRIMARY | windows.TOKEN_ADJUST_DEFAULT
 		if err := windows.OpenProcessToken(windows.CurrentProcess(), access, &current); err != nil {
 			return err
 		}
@@ -43,6 +65,9 @@ func run() error {
 		defer limited.Close()
 		if limited.IsElevated() {
 			return fmt.Errorf("Windows refused to drop administrator privileges")
+		}
+		if err := privateTestObjects(limited); err != nil {
+			return fmt.Errorf("configure restricted test object defaults: %w", err)
 		}
 		cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(limited)}
 		fmt.Println("Running Windows desktop acceptance with reduced privileges")

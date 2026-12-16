@@ -709,3 +709,8 @@ YOUYU_USE_BUILT=1 npm run test:mac:suite
 
 - c07a02a。把两个原生 SCNetworkService 放入同一份隔离的临时偏好。第一次切换在写下恢复记录后让偏好提交失败，重复同一路线，原实现报“重试没有完成跨网卡代理交接”。新服务在实际写入前就被视作已经接管。
 - 仅对切换中新加入的服务标记尚未提交，重复通知时按 HTTP、HTTPS、SOCKS 和自动配置分组，只接续仍匹配交接前原值的组。提交已写盘但生效失败的重试仍需 Apply，生效并核对后才撤去旧记录。旧格式可读。断点期间另改 HTTPS，实测 HTTP 和 SOCKS 接续成功，手改 HTTPS 和例外列表均保留，旧网卡恢复，停止后恢复新网卡。三个 Swift 子命令、npm run build 和 YOUYU_USE_BUILT=1 npm run test:mac:suite 通过，含实际内核与临时签名回退。真实系统设置、权限和外部切网未动。
+
+## 2026-12-17，Windows 托管验收进程
+
+- [c07a02a 的 Validate](https://github.com/fishknowsss/YouYu/actions/runs/49848278072) Mac 全部通过。Windows 三组业务测试 21.752 / 17.711 / 17.539 秒通过，订阅切换维持原 1 秒要求。Windows 内核仍为 e36dae5a，两端对应源码同为 6cc4ac3c。降权子进程已启动，三个独立检查均在工具初始化时失败，Go 报无法打开匿名管道，未到应用握手。
+- 仅给本轮 CI 的受限子进程设置新建对象的默认访问列表，限当前用户和系统。保持移除管理员权限，原 runner 的权限、磁盘 ACL、真实应用及用户环境不变。Windows amd64 交叉构建和 vet 通过，待远端实测。
