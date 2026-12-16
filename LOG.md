@@ -267,3 +267,9 @@
 - 共用本次进程最后一次接受的输入和内容摘要，已连接时还须匹配原配置文件，跳过重复 YAML 解析、生成和不必要的热重载。已知文件大小的本地读取一次分配并识别读写期间的变化。重连时缓存若与同一来源已知正文不同，重新请求，避免采用外部改写的有效 YAML。原生进程启动仍走原有完整性检查。
 - 同一地址、配置、端口及本地内容未变时，可使用 [HTTP If-None-Match](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.2) 条件请求。只在内存保留之前成功响应的单个强 ETag。跳转时不转发，no-store 不记标识，不跨来源共用，不将敏感值写入日志。304 仍按需更新外部 Provider。隔离服务器两次返回 304，实际节点列表下载共三次，新增节点立即可见，原选点、PID 和端口不变。缓存损坏和重连前被改写均取回原订阅。
 - Windows 256 个本地节点，BenchmarkLiveUnchangedList 40 轮每组，包含快照。原 2.74 ms 和 983149 B/次，返回相同正文约 1.11 ms、191520 B/次，304 约 1.05 ms、159609 B/次，正文 11880 → 0 B。仅是回环样本，时间不含公网延迟。受影响的 Go -race 测试通过，含本地 HTTP、真实内核、掉线与节点恢复、云开关、配置回退、迁移、Windows 临时代理键。
+
+## 2026-12-16，分离构建检查，精简常规程序
+
+- 基于 33c115b。安装、回退和卸载仍识别目录内的其他用户文件。将完整构建检查从旧目录清点的调用路径中移出，打包沿用同一目录句柄，内核内容和构建信息共用同一文件句柄，避免重复打开。Windows 普通程序不再链接 buildinfo.Read 等可执行文件解析逻辑。相同构建参数下 EXE 14,602,752 → 14,023,680 字节，减少 579,072 字节。Go bundle、install 和 npm run test:payload 通过，临时归档 20,978,330 字节，未生成安装包。
+- 测量工具增加 [Windows 独占工作集](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2)，老系统缺失时显示不可用。托盘启动未启用桌宠，1 个进程，独占工作集 9.7 MiB，工作集 26.1 MiB，私有提交 53.5 MiB。当前 Go 1.27.5 符号里另有 32 MiB 的 crypto/internal/fips140/drbg.memory 静态缓冲，提交数不宜直接当物理常驻量。没有修改加密模块、运行时或系统设置。
+- 新建临时档案，普通程序登录启动、第二实例唤窗后立即关闭。原 5 秒限制下仍曾失败。使用仅本地的 go test -overlay 在报错后继续观察，不改结果。开启 [WebView2 调试日志](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/webview-features-flags) 前后分别约 7432 和 7431 ms 才全部退出，主窗句柄 1586 至 1588 ms 已销毁。再次启动相同 EXE，创建 36 ms，唤窗 418 ms，仍出现 7449 ms 情况。日志在销毁时出现 profile_manager.cc，退出前最后为 component_updater_service.cc，相关性不足以判定原因。与新文件首次创建另等约 5.1 秒分开跟踪。不关闭浏览器更新或强杀进程，不放宽超时。

@@ -17,14 +17,14 @@ import (
 // Pack writes a single application, without user data, into an archive that
 // can also be read by the previous Mac updater.
 func Pack(dir, target, version string, w io.Writer) (err error) {
-	if _, err = Inspect(dir, target, version); err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(dir)
+	root, err := openBundle(dir, target)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
+	if _, err = inspectBuild(root, target, version); err != nil {
+		return err
+	}
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 	defer func() { err = errors.Join(err, tw.Close(), gz.Close()) }()

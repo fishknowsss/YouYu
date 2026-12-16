@@ -78,11 +78,14 @@ type memoryCounters struct {
 	Size, PageFaultCount                                                                               uint32
 	PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage                   uintptr
 	QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage, PrivateUsage uintptr
+	PrivateWorkingSetSize                                                                              uintptr
+	SharedCommitUsage                                                                                  uint64
 }
 type treeStats struct {
-	count, web        int
-	resident, private uint64
-	cpu               map[uint32]uint64
+	count, web                         int
+	resident, private, privateResident uint64
+	privateResidentAvailable           bool
+	cpu                                map[uint32]uint64
 }
 
 func measureTree(t *testing.T, root uint32) treeStats {
@@ -104,7 +107,7 @@ func measureTree(t *testing.T, root uint32) treeStats {
 		t.Fatal(err)
 	}
 	toVisit := []uint32{root}
-	stats := treeStats{cpu: map[uint32]uint64{}}
+	stats := treeStats{cpu: map[uint32]uint64{}, privateResidentAvailable: true}
 	for len(toVisit) > 0 {
 		pid := toVisit[0]
 		toVisit = toVisit[1:]
@@ -123,7 +126,14 @@ func measureTree(t *testing.T, root uint32) treeStats {
 		err = windows.GetProcessTimes(h, &creation, &exit, &kernel, &user)
 		var mem memoryCounters
 		mem.Size = uint32(unsafe.Sizeof(mem))
+		mem.PrivateWorkingSetSize = ^uintptr(0)
 		ok, _, memErr := processMemoryTest.Call(uintptr(h), uintptr(unsafe.Pointer(&mem)), uintptr(mem.Size))
+		// Windows builds predating PROCESS_MEMORY_COUNTERS_EX2 can
+		// reject the larger struct or only populate the EX fields.
+		if ok == 0 && errors.Is(memErr, windows.ERROR_INVALID_PARAMETER) {
+			mem.Size = uint32(unsafe.Offsetof(mem.PrivateWorkingSetSize))
+			ok, _, memErr = processMemoryTest.Call(uintptr(h), uintptr(unsafe.Pointer(&mem)), uintptr(mem.Size))
+		}
 		windows.CloseHandle(h)
 		if err != nil || ok == 0 {
 			t.Fatalf("cannot sample %s %v %v", names[pid], err, memErr)
@@ -137,6 +147,11 @@ func measureTree(t *testing.T, root uint32) treeStats {
 		stats.count++
 		stats.resident += uint64(mem.WorkingSetSize)
 		stats.private += uint64(mem.PrivateUsage)
+		if mem.PrivateWorkingSetSize == ^uintptr(0) || mem.Size < uint32(unsafe.Sizeof(mem)) {
+			stats.privateResidentAvailable = false
+		} else {
+			stats.privateResident += uint64(mem.PrivateWorkingSetSize)
+		}
 		stats.cpu[pid] = 100 * ((uint64(kernel.HighDateTime)+uint64(user.HighDateTime))<<32 + uint64(kernel.LowDateTime) + uint64(user.LowDateTime))
 	}
 	if stats.count < 1 {
@@ -156,7 +171,11 @@ func sampleIdle(t *testing.T, root uint32, phase string, interval time.Duration)
 			cpu += after - before
 		}
 	}
-	t.Logf("%s over %.2fs: processes=%d webview=%d summed_working_set=%.1fMiB private_commit=%.1fMiB cpu_one_logical_core=%.2f%% logical_cores=%d", phase, time.Since(start).Seconds(), last.count, last.web, float64(last.resident)/1048576, float64(last.private)/1048576, 100*float64(cpu)/float64(time.Since(start)), runtime.NumCPU())
+	privateResident := "n/a"
+	if last.privateResidentAvailable {
+		privateResident = fmt.Sprintf("%.1fMiB", float64(last.privateResident)/1048576)
+	}
+	t.Logf("%s over %.2fs: processes=%d webview=%d private_working_set=%s summed_working_set=%.1fMiB private_commit=%.1fMiB cpu_one_logical_core=%.2f%% logical_cores=%d", phase, time.Since(start).Seconds(), last.count, last.web, privateResident, float64(last.resident)/1048576, float64(last.private)/1048576, 100*float64(cpu)/float64(time.Since(start)), runtime.NumCPU())
 	return last
 }
 
