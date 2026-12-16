@@ -27,7 +27,10 @@ func run() error {
 	cmd.Env = append(os.Environ(), "YOUYU_CI_STANDARD_USER=1")
 	if windows.GetCurrentProcessToken().IsElevated() {
 		var current, limited windows.Token
-		if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY, &current); err != nil {
+		// The restricted handle inherits these access rights. Starting our
+		// own reduced child also requires assigning it as the primary token.
+		const access = windows.TOKEN_DUPLICATE | windows.TOKEN_QUERY | windows.TOKEN_ASSIGN_PRIMARY
+		if err := windows.OpenProcessToken(windows.CurrentProcess(), access, &current); err != nil {
 			return err
 		}
 		defer current.Close()
