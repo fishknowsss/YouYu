@@ -105,7 +105,7 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 			setMainTrafficLightsAlpha(w, 1, false)
 		} else {
 			d.modeBeforeExpand = ""
-			done = d.applyWindowMode(w, previous, animated)
+			done = d.applyWindowMode(w, previous, animated, mygo.Rectangle{})
 		}
 		return DesktopReply{}, nil
 	})
@@ -122,26 +122,29 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 	}
 }
 
-func (d *Desktop) restoreWindowMode(w *mygo.Window) {
+func (d *Desktop) restoreWindowMode(w *mygo.Window, normal mygo.Rectangle) {
 	if d.main != w || d.modeBeforeExpand == "" || w.IsFullScreen() || w.IsMaximized() || w.IsMinimized() {
 		return
 	}
 	previous := d.modeBeforeExpand
 	d.modeBeforeExpand = ""
 	if previous != d.mode {
-		d.applyWindowMode(w, previous, false)
+		d.applyWindowMode(w, previous, false, normal)
 	}
 }
 
-func (d *Desktop) applyWindowMode(w *mygo.Window, previous string, animated bool) chan bool {
+func (d *Desktop) applyWindowMode(w *mygo.Window, previous string, animated bool, normal mygo.Rectangle) chan bool {
 	current := w.ContentBounds()
+	if normal.Width == 0 {
+		normal = current
+	}
 	old := d.frame
 	if old == nil && previous == "advanced" && d.mode == "easy" {
-		d.advancedBounds = current
+		d.advancedBounds = normal
 	}
 	width, height := d.mainModeSize(d.mode)
 	screen := chooseDisplay(mygo.Screen.Displays(), windowMonitor(w), "", current)
-	target := centeredFrame(current, width, height, screen.WorkArea)
+	target := centeredFrame(normal, width, height, screen.WorkArea)
 	setMainMinimumContentSize(w, min(340, target.Width), min(360, target.Height))
 	if !animated || current == target || !w.IsVisible() || w.IsMinimized() {
 		setMainTrafficLightsAlpha(w, 1, false)

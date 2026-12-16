@@ -354,9 +354,10 @@ func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
 	d.setWindowRole(w, "main")
 	d.attachWindowGuards(w, "main")
 	d.modeBeforeExpand = ""
-	restore := func() { d.action(func() { d.restoreWindowMode(w) }) }
-	onMainWindowUnexpanded(w, restore)
-	w.OnRestore(restore)
+	onMainWindowUnexpanded(w, func(normal mygo.Rectangle) {
+		d.action(func() { d.restoreWindowMode(w, normal) })
+	})
+	w.OnRestore(func() { d.action(func() { d.restoreWindowMode(w, mygo.Rectangle{}) }) })
 	d.mainReady = false
 	d.mainGen++
 	return w

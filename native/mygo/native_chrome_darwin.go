@@ -17,7 +17,24 @@ type cgSize struct{ Width, Height float64 }
 // AppKit can write the saved frame again after reporting the end of zoom.
 // Coalesce the trailing resize notifications before applying a mode change.
 // All callback state lives on the UI thread, with no timer during normal use.
-func onMainWindowUnexpanded(w *mygo.Window, restore func()) {
+func onMainWindowUnexpanded(w *mygo.Window, restore func(mygo.Rectangle)) {
+	// When the two modes have different minimum sizes AppKit can clamp
+	// an older frame on the way out of a full-screen Space. Capture the
+	// user's actual normal frame before the transition instead.
+	var normal mygo.Rectangle
+	mygo.RunOnMain(func() {
+		sel := objc.RegisterName
+		center := objc.ID(objc.GetClass("NSNotificationCenter")).Send(sel("defaultCenter"))
+		name := objc.ID(objc.GetClass("NSString")).Send(sel("stringWithUTF8String:"), "NSWindowWillEnterFullScreenNotification")
+		capture := objc.NewBlock(func(objc.Block, objc.ID) {
+			if !w.IsMaximized() {
+				normal = w.ContentBounds()
+			}
+		})
+		defer capture.Release()
+		observer := center.Send(sel("addObserverForName:object:queue:usingBlock:"), name, w.NativeHandle(), uintptr(0), capture)
+		w.OnClosed(func() { center.Send(sel("removeObserver:"), observer) })
+	})
 	var pending *time.Timer
 	var stopWatching func()
 	var generation uint64
@@ -32,12 +49,16 @@ func onMainWindowUnexpanded(w *mygo.Window, restore func()) {
 				if current == generation {
 					stopWatching()
 					pending = nil
-					restore()
+					restore(normal)
+					normal = mygo.Rectangle{}
 				}
 			})
 		})
 	}
 	begin := func() {
+		if w.IsFullScreen() || w.IsMaximized() {
+			return
+		}
 		if pending == nil {
 			stopWatching = w.OnResize(settle)
 		}
