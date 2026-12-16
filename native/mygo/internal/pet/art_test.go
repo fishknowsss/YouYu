@@ -1,6 +1,7 @@
 package pet
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -35,12 +36,16 @@ func TestPoseLimits(t *testing.T) {
 }
 
 func testArt(t testing.TB) *Art {
+	return testOrder(t, RGBA)
+}
+
+func testOrder(t testing.TB, order PixelOrder) *Art {
 	t.Helper()
 	path := os.Getenv("YOUYU_ART_ROOT")
 	if path == "" {
 		t.Skip("requires a built desktop web directory")
 	}
-	a, err := Open(t.Context(), os.DirFS(path))
+	a, err := Open(t.Context(), os.DirFS(path), order)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +103,64 @@ func TestAtlasPlayback(t *testing.T) {
 		}
 	}
 }
+
+func TestSurfaceOrderAndReuse(t *testing.T) {
+	mac, win := testOrder(t, RGBA), testOrder(t, BGRA)
+	for _, dpi := range []float64{1, 1.5, 2, 1} {
+		for _, name := range []string{"idle", "happy", "focusWait", "edgeLeftSleep", "edgeRightSleep", "bottomSleep", "wave"} {
+			for i := 0; i < 6; i++ {
+				// Compare the reused buffer to a fresh transform. Draw the
+				// focus ring every other frame so a stale ring is visible.
+				clear(mac.loop[:])
+				at := time.Duration(i) * 250 * time.Millisecond
+				ref, next := mac.Paint(name, at, dpi, false)
+				winFrame, delay := win.Paint(name, at, dpi, false)
+				if next != delay || ref.Rect != winFrame.Rect {
+					t.Fatal("playback changed", name, dpi)
+				}
+				if i%2 == 0 {
+					mac.Focus(ref, HitBox(name), dpi)
+					win.Focus(winFrame, HitBox(name), dpi)
+				}
+				a, b := ref.Pix, winFrame.Pix
+				for j := 0; j < len(a); j += 4 {
+					if b[j] != a[j+2] || b[j+1] != a[j+1] || b[j+2] != a[j] || b[j+3] != a[j+3] {
+						t.Fatalf("color or alpha changed for %s at %v scale, frame %d pixel %d", name, dpi, i, j/4)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Include the final copy into the Windows BGRA bitmap, but not composition
+// by the OS. Native rendering itself is measured separately below.
+func BenchmarkLayeredSprite(b *testing.B) {
+	a := testOrder(b, BGRA)
+	for _, dpi := range []float64{1, 2} {
+		for _, name := range []string{"idle", "bottomSleep", "edgeRightSleep"} {
+			b.Run(fmt.Sprintf("%s/%.0fx", name, dpi), func(b *testing.B) {
+				var elapsed time.Duration
+				frame, _ := a.Paint(name, 0, dpi, false)
+				dst := make([]byte, len(frame.Pix))
+				b.ReportAllocs()
+				for b.Loop() {
+					frame, delay := a.Paint(name, elapsed, dpi, false)
+					copy(dst, frame.Pix)
+					elapsed += delay
+				}
+				n := 0
+				for _, c := range a.loop {
+					if c.scaled != nil {
+						n += cap(c.scaled.Pix)
+					}
+				}
+				b.ReportMetric(float64(n)/1024, "KiB-retained")
+			})
+		}
+	}
+}
+
 func BenchmarkNativeSprite(b *testing.B) {
 	a := testArt(b)
 	for _, name := range []string{"idle", "bottomSleep", "edgeRightSleep"} {

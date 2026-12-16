@@ -20,7 +20,10 @@ import (
 	"unsafe"
 
 	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/pet"
 )
+
+const surfaceOrder = pet.RGBA
 
 // The panel owns a copy of its last frame. AppKit never retains a Go pointer.
 type petSurface struct{ handle uintptr }

@@ -209,7 +209,7 @@ func (g *sleepGlyph) drawZ(dst *image.RGBA, x, y, size, opacity float64) {
 	}
 	z.Draw(mask, mask.Bounds(), image.Opaque, image.Point{})
 	g.shadow = color.NRGBA{255, 255, 255, a}
-	g.ink = color.NRGBA{111, 72, 168, a}
+	g.ink.A = a
 	g.front.C, g.back.C = &g.ink, &g.shadow
 	draw.DrawMask(dst, r.Add(image.Pt(0, max(1, int(size/16)))), &g.back, image.Point{}, mask, image.Point{}, draw.Over)
 	draw.DrawMask(dst, r, &g.front, image.Point{}, mask, image.Point{}, draw.Over)
@@ -217,7 +217,11 @@ func (g *sleepGlyph) drawZ(dst *image.RGBA, x, y, size, opacity float64) {
 
 // Focus follows the rectangular keyboard target, with a contrasting inset
 // that stays visible on light or dark desktops.
-func Focus(dst *image.RGBA, hit image.Rectangle, dpi float64) {
+func (a *Art) Focus(dst *image.RGBA, hit image.Rectangle, dpi float64) {
+	ink := color.RGBA{98, 57, 181, 255}
+	if a.order == BGRA {
+		ink.R, ink.B = ink.B, ink.R
+	}
 	x, y := float64(hit.Min.X)*dpi, float64(hit.Min.Y)*dpi
 	w, h := float64(hit.Dx())*dpi, float64(hit.Dy())*dpi
 	radius := 18 * dpi
@@ -232,7 +236,7 @@ func Focus(dst *image.RGBA, hit image.Rectangle, dpi float64) {
 			case d2 < 225*dpi*dpi:
 				dst.SetRGBA(i, j, color.RGBA{255, 255, 255, 255})
 			default:
-				dst.SetRGBA(i, j, color.RGBA{98, 57, 181, 255})
+				dst.SetRGBA(i, j, ink)
 			}
 		}
 	}

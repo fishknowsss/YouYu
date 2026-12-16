@@ -86,7 +86,7 @@ func (d *Desktop) createPetWindowLocked() *petWindow {
 	// WebP decoding never delays the main window or tray. A late result
 	// belongs only to this surface, not a subsequent re-open.
 	go func() {
-		art, loadErr := pet.Open(ctx, os.DirFS(filepath.Join(resourceDir, "web")))
+		art, loadErr := pet.Open(ctx, os.DirFS(filepath.Join(resourceDir, "web")), surfaceOrder)
 		if ctx.Err() != nil {
 			return
 		}
@@ -214,7 +214,7 @@ func (d *Desktop) drawPet(now time.Time) bool {
 	}
 	frame, delay := w.art.Paint(w.name, now.Sub(w.since), w.dpi, w.reduced)
 	if w.focus {
-		pet.Focus(frame, pet.HitBox(w.name), w.dpi)
+		w.art.Focus(frame, pet.HitBox(w.name), w.dpi)
 	}
 	var err error
 	mygo.RunOnMain(func() {
