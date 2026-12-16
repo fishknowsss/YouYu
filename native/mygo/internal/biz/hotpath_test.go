@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -119,4 +120,39 @@ func TestSettingsCacheDetachedAndCommitOnly(t *testing.T) {
 	if err != nil || st.Mode != "rule" || st.PetWindow.X != 20 {
 		t.Fatal("lost committed preferences")
 	}
+}
+
+func historicalTraffic(t testing.TB, s *TrafficStore, now time.Time) {
+	t.Helper()
+	for i := range 400 {
+		applyTraffic(s.cached, !s.localOnly, 512, 4096, fmt.Sprintf("节点 %03d", i%256), 10000, now.AddDate(0, 0, -i))
+	}
+	if err := s.writeLocked(s.cached); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func BenchmarkActiveLedger(b *testing.B) {
+	s := &TrafficStore{localOnly: true, filePath: filepath.Join(b.TempDir(), "local-usage.json")}
+	if err := s.loadLocal(); err != nil {
+		b.Fatal(err)
+	}
+	at := time.Date(2026, 12, 15, 1, 0, 0, 0, beijingZone)
+	historicalTraffic(b, s, at)
+	b.ReportAllocs()
+	for b.Loop() {
+		at = at.Add(10 * time.Second)
+		if err := s.AddTraffic(512, 8192, "节点 011", 10000, at); err != nil {
+			b.Fatal(err)
+		}
+	}
+	path := s.filePath
+	if s.sample != nil {
+		path = s.samplePath()
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportMetric(float64(info.Size()), "sample-B")
 }
