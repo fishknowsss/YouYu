@@ -32,6 +32,7 @@ type Options struct {
 	Update         func() AppUpdateSnapshot
 	OnSnapshot     func(AppSnapshot)
 	OnConnectivity func(context.Context, ConnectivityProgress)
+	OnNodeTests    func(context.Context, NodeTestProgress)
 	Endpoint       string
 	TunnelCall     TunnelFunc
 	Platform       PlatformAdapter
@@ -71,7 +72,7 @@ type Service struct {
 	startCancel context.CancelFunc
 	activeOps   map[string]*context.CancelFunc
 	nodeTestMu  sync.Mutex
-	nodeCancel  context.CancelFunc
+	nodeCancel  *context.CancelFunc
 
 	subscriptionCancel *context.CancelFunc // only while fetching outside opMu
 	autoCancel         *context.CancelFunc // guarded by opMu
@@ -1078,12 +1079,7 @@ func (s *Service) cancelAllOps() {
 		delete(s.activeOps, id)
 	}
 	s.opsMu.Unlock()
-	s.nodeTestMu.Lock()
-	if s.nodeCancel != nil {
-		s.nodeCancel()
-		s.nodeCancel = nil
-	}
-	s.nodeTestMu.Unlock()
+	s.cancelNodeTests()
 }
 
 func (s *Service) CancelOperation(requestID string) bool {
@@ -1277,26 +1273,13 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		}
 
 	case "testAllNodes":
-		s.nodeTestMu.Lock()
-		if s.nodeCancel != nil {
-			s.nodeCancel()
-		}
-		tCtx, cancel := context.WithCancel(ctx)
-		s.nodeCancel = cancel
-		s.nodeTestMu.Unlock()
-		err = s.mihomo.TestAllNodes(tCtx, nil)
-		cancel()
+		err = s.runNodeTests(ctx, parseReq(0))
 		if err == nil || errors.Is(err, context.Canceled) {
 			result, err = s.ReadSnapshot(ctx)
 		}
 
 	case "cancelNodeTests":
-		s.nodeTestMu.Lock()
-		if s.nodeCancel != nil {
-			s.nodeCancel()
-			s.nodeCancel = nil
-		}
-		s.nodeTestMu.Unlock()
+		s.cancelNodeTests()
 		result, err = s.ReadSnapshot(ctx)
 
 	case "testNodeBandwidth":

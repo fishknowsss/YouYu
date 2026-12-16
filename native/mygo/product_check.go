@@ -119,8 +119,16 @@ func configureWindowFixture() (string, func(), error) {
 	_ = os.Setenv("SSL_CERT_FILE", path)
 	delayRequests.Store(0)
 	delayServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		delayRequests.Add(1)
-		time.Sleep(2 * time.Millisecond)
+		n := delayRequests.Add(1)
+		if start := holdDelaysAfter.Load(); start != 0 {
+			if n > start {
+				<-r.Context().Done()
+				return
+			}
+			time.Sleep(45 * time.Millisecond)
+		} else {
+			time.Sleep(2 * time.Millisecond)
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	resetProbes := biz.WindowProbeFixture(server, delayServer.URL)
@@ -141,7 +149,7 @@ func configureWindowFixture() (string, func(), error) {
 
 var checkSubscription string
 var releaseProbe func()
-var probeRequests, delayRequests, pendingSync atomic.Int32
+var probeRequests, delayRequests, pendingSync, holdDelaysAfter atomic.Int32
 var pauseSync atomic.Bool
 
 func verifyProductWindow() {

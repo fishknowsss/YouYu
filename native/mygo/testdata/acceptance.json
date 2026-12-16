@@ -135,6 +135,7 @@
       "sources": [
         "internal/biz/connectivity.go",
         "internal/biz/node_view.go",
+        "internal/biz/node_progress.go",
         "internal/biz/node_selection.go",
         "internal/biz/route_recovery.go"
       ],

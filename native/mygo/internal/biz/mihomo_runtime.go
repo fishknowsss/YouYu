@@ -1188,41 +1188,6 @@ func proxyResource(name, provider string) string {
 	return "/proxies/" + url.PathEscape(name)
 }
 
-func (m *MihomoProcess) TestAllNodes(parent context.Context, nodes []ProxyNode) error {
-	ctx, generation, done := m.probeSession(parent)
-	defer done()
-	if len(nodes) == 0 {
-		var err error
-		nodes, err = m.ListNodes(ctx)
-		if err != nil {
-			return err
-		}
-	}
-	var next atomic.Uint64
-	var wg sync.WaitGroup
-	for range min(delayTestConcurrency, len(nodes)) {
-		wg.Go(func() {
-			for ctx.Err() == nil {
-				i := int(next.Add(1)) - 1
-				if i >= len(nodes) {
-					return
-				}
-				_, _ = m.measureDelay(ctx, generation, nodes[i].Name, delayTestTimeoutMs, delayTargets)
-			}
-		})
-	}
-	wg.Wait()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	m.cacheMu.Lock()
-	defer m.cacheMu.Unlock()
-	if m.generation != generation {
-		return context.Canceled
-	}
-	return nil
-}
-
 func (m *MihomoProcess) pickBest(nodes []ProxyNode) string {
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()

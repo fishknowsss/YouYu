@@ -275,6 +275,11 @@ export type OperationRequest = {
   requestId: string;
 };
 
+export type NodeTestChange = Pick<ProxyNode, 'name' | 'delay'> & {
+  index: number;
+  testState: NonNullable<ProxyNode['testState']>;
+};
+export type NodeTestProgress = OperationRequest & { changes: NodeTestChange[] };
 export type ConnectivityProgress = OperationRequest & { result: ConnectivityResult };
 
 export type AppSnapshot = {
@@ -342,7 +347,7 @@ export type YouYuApi = {
   setMode: (mode: MihomoMode) => Promise<AppSnapshot>;
   testNodeBandwidth: (nodeName: string, durationSec?: 3 | 4 | 5) => Promise<NodeBandwidthResult>;
   testNode: (name: string) => Promise<AppSnapshot>;
-  testAllNodes: () => Promise<AppSnapshot>;
+  testAllNodes: (request?: OperationRequest, onProgress?: (changes: NodeTestChange[]) => void) => Promise<AppSnapshot>;
   cancelNodeTests: () => Promise<AppSnapshot>;
   testConnectivity: (key: ConnectivityServiceKey, request?: OperationRequest) => Promise<ConnectivityResult>;
   testAllConnectivity: (
