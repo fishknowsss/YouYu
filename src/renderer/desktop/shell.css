@@ -1173,12 +1173,15 @@ html.youyu-desktop {
   transform-origin: center;
   overflow: visible;
 }
-.youyu-desktop .easy-power-button .brand-mark-lg {
+.youyu-desktop .easy-power-button .brand-mark-lg,
+.youyu-desktop .easy-power-button:focus-visible::after {
   position: absolute;
   inset: 50% auto auto 50%;
   width: 146px;
   height: 146px;
   translate: -50% -50%;
+}
+.youyu-desktop .easy-power-button .brand-mark-lg {
   transform: none !important;
   display: block;
   object-fit: contain;
@@ -1242,7 +1245,7 @@ html.youyu-desktop {
     --fish-opacity: 1;
   }
 }
-.youyu-desktop:not([data-youyu-transition]) .easy-power-button:active:not(:disabled) .startup-mark {
+.youyu-desktop:not([data-youyu-transition]) .easy-power-button:active:not(:disabled):not(:focus-visible) .startup-mark {
   opacity: 0.85;
   @media (prefers-reduced-motion: no-preference) {
     transform: scale(0.975);
@@ -1615,6 +1618,33 @@ html.youyu-desktop {
 }
 .youyu-desktop :is(.wide-button, .power-button, .node.active):focus-visible {
   outline-color: white;
+}
+/* Subtract the intersection of four shifted silhouettes from the original.
+   The keyboard stroke stays inside the artwork, including the tentacles. */
+@supports (mask-composite: subtract) {
+  .youyu-desktop .easy-power-button:focus-visible {
+    outline: none;
+  }
+  .youyu-desktop .easy-power-button:focus-visible::after {
+    --mark: url('../assets/youyu-icon.png');
+    content: '';
+    z-index: 3;
+    pointer-events: none;
+    background: var(--accent-strong);
+    mask:
+      var(--mark) center,
+      var(--mark) 3px 0,
+      var(--mark) -3px 0,
+      var(--mark) 0 3px,
+      var(--mark) 0 -3px;
+    mask-size: contain;
+    mask-repeat: no-repeat;
+    mask-composite: subtract, intersect, intersect, intersect, add;
+    @media (forced-colors: active) {
+      forced-color-adjust: none;
+      background: Highlight;
+    }
+  }
 }
 
 @keyframes mac-popover-in {
