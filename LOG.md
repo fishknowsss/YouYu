@@ -543,3 +543,10 @@
 - 97684c2 的自然计时用例，Windows 真实内核。同组连续失败首次达标，经内核已有标准输出发固定通知，不带地址或配置。原采样协程收到提示再从认证控制器读取当前选点和失败信息。无提示时仍每 10 秒采样，不增加计时器或常驻探测。切换仍须同组 30 秒内 3 次最终失败、最近 15 秒有效、自动模式、当前节点复核失败及候选可用。保留 30 秒冷却和临时避让，手动操作可取消。
 - 同一回环场景 3 次，第三次 TCP 最终失败至首个新的 HTTP 正确响应读完分别为 12.1455 / 10.8934 / 34.8666ms。用例每 10ms 在内存观察选点完成，记录值包含该观察间隔，不含累计 3 次失败的时间，不代表公网延迟。每次 2 次健康请求，原长连接读完，未自动改变手选，单个目标异常时复核健康线路后不切换。TestLiveAutomaticChoice 和 TestRouteRecoveryPolicy 随 npm run test:race 通过。已达标，回到交付。
 - npm run build:core、validate:mihomo 和 test:race 通过。Mihomo 1.19.28 Windows 31,937,024 B，SHA256 e36dae5ad46288ff18a8891354258135ccbbc742d8c0d883bb08d4ab5e09d56a，对应源码 5f7204bf0930e1670dc2d630dffb868727e3ffcc41aee026f7293268c094a8ae。证据 .cache/natural-e36dae5ad.log、.cache/core-route-97684c2.log 和 .cache/race-route-97684c2.log。
+
+## 2026-12-16，Windows 安装退出与普通程序
+
+- d5ce166。首次隔离安装中主窗口已经销毁，等待浏览器进程 5 秒超时，安装检查在发出退出指令前失败。该顺序把留驻托盘与正常退出混在一起。仅修正测试流程，先确认目标窗口、所属进程和线程，维持主窗口 2 秒销毁要求，再请求同一 UI 线程退出，在从关闭起算的原 5 秒总时限内同时等待 GUI 与 WebView2 两个进程，并核对宿主退出码。进程资源释放和窗口销毁是不同事件，参见 [Microsoft 的进程退出说明](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2environment5)。未更改产品的窗口释放逻辑，不能据此宣称以往留驻托盘偶发延迟的根因已消除。
+- cmd 清除继承的两个 PowerShell 模块环境变量后，真实 Windows PowerShell 5.1 进程边界两项、npm run test:install 通过。新进程挂载 633ms，关窗至两个进程退出 1662ms。隔离 HKCU 项与快捷方式写入、单实例、应用运行时阻止替换、启动失败后恢复原 EXE 文件身份及注册项、保护未知文件、卸载后保留原资料通过。测试使用开发程序压缩内容，未操作真实安装或制作新安装器。失败及复验证据 .cache/delivery-ps51-install-d5ce166.log、.cache/delivery-exit-d5ce166.log。
+- 独立的普通 GUI 留驻托盘测试没有改时限或退出顺序。YOUYU_USE_BUILT=1、YOUYU_SAMPLE_PET=1 npm run test:product 通过，手动、登录、隐藏和桌宠 4 路。普通首窗 574ms，二次启动唤窗 316ms，登录及隐藏唤窗各 362ms。4 次最后浏览器释放 1800 至 1812ms。可见窗口 7 个进程，独占工作集 97.8MiB，短样本单逻辑核 CPU 1.55%。隐藏 14.9MiB、登录 9.2MiB、仅桌宠 22.3MiB、关桌宠 15.8MiB，均一个进程无 WebView，短样本单核 CPU 显示 0.00%。上述均是本次样本，首次安装的未签名 GUI 首次实测 5952ms 仍列为待观察。见 .cache/delivery-product-d5ce166.log。
+- Windows GUI 14,132,736 B，开发目录 49,008,947 B，test:payload 实际无订阅单内核应用压缩档 21,045,234 B，非发布安装器。最终 e36dae5a 内核再次通过真实窗口组合验收，含四项修复及两项回归，主窗口 10 次重开均值 135ms、最大 271ms。证据 .cache/delivery-full-d5ce166.log。

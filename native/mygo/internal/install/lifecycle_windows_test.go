@@ -134,7 +134,7 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	if err = exitInstalledWindow(uint32(installedProcess.cmd.Process.Pid)); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("first close to WebView2 exit %d ms", time.Since(released).Milliseconds())
+	t.Logf("first close to GUI and WebView2 exit %d ms", time.Since(released).Milliseconds())
 	select {
 	case e := <-installedProcess.done:
 		installedProcess = nil
@@ -272,6 +272,11 @@ func exitInstalledWindow(pid uint32) error {
 			return err
 		}
 		defer windows.CloseHandle(h)
+		host, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
+		if err != nil {
+			return err
+		}
+		defer windows.CloseHandle(host)
 		target := closeTarget{pid: pid}
 		for until := time.Now().Add(2 * time.Second); target.window == 0 && time.Now().Before(until); {
 			if err = windows.EnumWindows(findTestWindow, unsafe.Pointer(&target)); err != nil {
@@ -284,15 +289,15 @@ func exitInstalledWindow(pid uint32) error {
 		if target.window == 0 {
 			return errors.New("window not visible after ready signal")
 		}
-		deadline := time.Now().Add(5 * time.Second)
-		post := windows.NewLazySystemDLL("user32.dll").NewProc("PostMessageW")
-		if ok, _, e := post.Call(uintptr(target.window), 0x10, 0, 0); ok == 0 {
-			return e
-		}
 		var activePID uint32
 		thread, err := windows.GetWindowThreadProcessId(target.window, &activePID)
 		if err != nil || thread == 0 || activePID != pid {
 			return errors.New("missing UI thread")
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		post := windows.NewLazySystemDLL("user32.dll").NewProc("PostMessageW")
+		if ok, _, e := post.Call(uintptr(target.window), 0x10, 0, 0); ok == 0 {
+			return e
 		}
 		// Ensure the installed application exits normally before another
 		// version replaces it. The tray-only hibernation test runs separately.
@@ -308,16 +313,17 @@ func exitInstalledWindow(pid uint32) error {
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
-		if status, err := windows.WaitForSingleObject(h, uint32(max(1, time.Until(deadline).Milliseconds()))); err != nil || status != windows.WAIT_OBJECT_0 {
-			if windows.IsWindowVisible(target.window) {
-				return errors.New("installed window still visible")
-			}
-			alive, _, _ := windows.NewLazySystemDLL("user32.dll").NewProc("IsWindow").Call(uintptr(target.window))
-			return fmt.Errorf("browser wait status=%d err=%v main window still exists=%t", status, err, alive != 0)
-		}
+		// WM_CLOSE only hides to tray. Request exit of the same UI thread
+		// before waiting on both processes, with one deadline from WM_CLOSE.
 		quit := windows.NewLazySystemDLL("user32.dll").NewProc("PostThreadMessageW")
 		if ok, _, e := quit.Call(uintptr(thread), 0x12, 0, 0); ok == 0 {
 			return e
+		}
+		remaining := uint32(max(0, time.Until(deadline).Milliseconds()))
+		if status, e := windows.WaitForMultipleObjects([]windows.Handle{host, h}, true, remaining); e != nil || status != windows.WAIT_OBJECT_0 {
+			appState, _ := windows.WaitForSingleObject(host, 0)
+			browserState, _ := windows.WaitForSingleObject(h, 0)
+			return fmt.Errorf("installed shutdown status=%d err=%v GUI=%d WebView2=%d", status, e, appState, browserState)
 		}
 		return nil
 	}
