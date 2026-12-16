@@ -177,7 +177,7 @@ func checkProductMotion(reportPath string) error {
 	if err := checkFramePresentation(w, reportPath); err != nil {
 		return err
 	}
-	fmt.Println("Packaged WKWebView frame checks passed")
+	fmt.Println("Native WebView frame checks passed")
 	return nil
 }
 
@@ -279,6 +279,18 @@ func verifyHibernateCycles() error {
 	return nil
 }
 
+func checkInitialSize(w *mygo.Window, mode string) error {
+	frame, content := w.Bounds(), w.ContentBounds()
+	width, height := readMainMinSize(w)
+	wantWidth, wantHeight := desktop.mainModeSize(mode)
+	area := mygo.Screen.DisplayMatching(content).WorkArea
+	if abs(width-frame.Width) > 1 || abs(height-frame.Height) > 1 || abs(content.Width-min(wantWidth, area.Width)) > 1 || abs(content.Height-min(wantHeight, area.Height)) > 1 {
+		return fmt.Errorf("%s: content %+v, frame %+v, minimum %dx%d", mode, content, frame, width, height)
+	}
+	fmt.Printf("%s content=%dx%d frame=%dx%d minimum=%dx%d\n", mode, content.Width, content.Height, frame.Width, frame.Height, width, height)
+	return nil
+}
+
 func checkProductWindow() error {
 	w := desktop.main
 	until := func(body string) error {
@@ -320,6 +332,9 @@ func checkProductWindow() error {
 		time.Sleep(400 * time.Millisecond)
 		return screenshot(w, "product-"+name)
 	}
+	if err := checkInitialSize(w, "easy"); err != nil {
+		return err
+	}
 	if err := capture("easy"); err != nil {
 		return err
 	}
@@ -332,6 +347,20 @@ func checkProductWindow() error {
 	if err := until(`return !!document.querySelector('.advanced-shell')&&!document.documentElement.dataset.youyuTransition;`); err != nil {
 		state, _ := nativeEval(w, `return {mode:document.documentElement.dataset.youyuMode,transition:document.documentElement.dataset.youyuTransition,visibility:document.visibilityState,size:[innerWidth,innerHeight],advanced:!!document.querySelector('.advanced-shell'),errors:window.__youyuSmokeErrors};`)
 		return fmt.Errorf("professional layout did not settle: %v (native bounds %+v)", state, w.ContentBounds())
+	}
+	if err := checkInitialSize(w, "advanced"); err != nil {
+		return err
+	}
+	if os.Getenv("YOUYU_VERIFY_HIBERNATE") == "1" {
+		before := w.ContentBounds()
+		if err := check("prepare reload", `window.__beforeReload=true;return true;`); err != nil {
+			return err
+		}
+		w.Page().Reload()
+		if err := until(`return !window.__beforeReload && !!document.querySelector(".advanced-shell .version-chip") && window.__youyuSmokeErrors.length===0;`); err != nil || w.ContentBounds() != before {
+			return fmt.Errorf("professional window changed on reload: %v, %+v -> %+v", err, before, w.ContentBounds())
+		}
+		fmt.Printf("Professional reload retained %+v\n", before)
 	}
 	if err := capture("home"); err != nil {
 		return err

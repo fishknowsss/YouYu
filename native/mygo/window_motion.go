@@ -65,6 +65,16 @@ func centeredFrame(current mygo.Rectangle, width, height int, area mygo.Rectangl
 	return clampPet(b, area)
 }
 
+func (d *Desktop) mainModeSize(mode string) (int, int) {
+	if mode == "easy" {
+		return 380, 420
+	}
+	if d.advancedBounds.Width > 0 && d.advancedBounds.Height > 0 {
+		return d.advancedBounds.Width, d.advancedBounds.Height
+	}
+	return d.mainMetrics.Width, d.mainMetrics.Height
+}
+
 // ResizeMain is main-only. The spring keeps velocity when a new mode interrupts
 // the current movement. A stale request returns false without committing UI.
 func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (bool, error) {
@@ -83,21 +93,19 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 		now := time.Now()
 		current := d.main.ContentBounds()
 		old := d.frame
+		expanded := w.IsFullScreen() || w.IsMaximized()
 		if old != nil {
 			old.done <- false
 		}
-		if old == nil && d.mode == "advanced" && mode == "easy" && !w.IsFullScreen() && !w.IsMaximized() {
+		if old == nil && d.mode == "advanced" && mode == "easy" && !expanded {
 			d.advancedBounds = current
 		}
 		d.mode = mode
-		// Retain the Mac compact content size on both platforms.
-		width, height := 380, 420
-		if mode == "advanced" {
-			width, height = d.advancedBounds.Width, d.advancedBounds.Height
-		}
+		width, height := d.mainModeSize(mode)
 		target := centeredFrame(current, width, height, mygo.Screen.DisplayMatching(current).WorkArea)
 		setMainMinimumContentSize(d.main, min(340, target.Width), min(360, target.Height))
-		if animated && !w.IsFullScreen() && !w.IsMaximized() {
+		animate := animated && !expanded && target != current && w.IsVisible() && !w.IsMinimized()
+		if animate {
 			setMainTrafficLightsAlpha(d.main, 0, true)
 		} else {
 			setMainTrafficLightsAlpha(d.main, 1, false)
@@ -110,8 +118,8 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 			}
 		}
 		done = motion.done
-		if !animated || w.IsFullScreen() || w.IsMaximized() {
-			if !w.IsFullScreen() && !w.IsMaximized() {
+		if !animate {
+			if !expanded && current != target {
 				w.SetContentBounds(target)
 			}
 			d.frame = nil

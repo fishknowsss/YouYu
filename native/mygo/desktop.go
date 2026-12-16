@@ -36,10 +36,12 @@ type DesktopInput struct {
 	Region   HitRegion `json:"region"`
 }
 type DesktopReply struct {
-	Suppressed bool           `json:"suppressed,omitempty"`
-	Role       string         `json:"role"`
-	State      string         `json:"state"`
-	Snapshot   NoticeSnapshot `json:"snapshot"`
+	Mode              string         `json:"mode,omitempty"`
+	ProfessionalScale float64        `json:"professionalScale,omitempty"`
+	Suppressed        bool           `json:"suppressed,omitempty"`
+	Role              string         `json:"role"`
+	State             string         `json:"state"`
+	Snapshot          NoticeSnapshot `json:"snapshot"`
 }
 
 type usagePatch struct {
@@ -348,6 +350,8 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 		if role == "pet" {
 			reply.State = d.state
 			reply.Suppressed = d.fullscreen.suppressed
+		} else if role == "main" {
+			reply.Mode, reply.ProfessionalScale = d.mode, d.mainMetrics.ZoomFactor
 		} else {
 			reply.Snapshot = d.noticeSnapshot
 		}
@@ -417,19 +421,31 @@ func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 	})
 }
 
-func (d *Desktop) createMainWindowLocked() *mygo.Window {
+func (d *Desktop) createMainWindowLocked(area mygo.Rectangle) *mygo.Window {
+	// Allocate the WebView at the intended size. The role reply tells React
+	// which layout to mount, including on reload after a mode change.
 	m := d.mainMetrics
-	w := newMainWindow(m)
-	if d.advancedBounds.Width == 0 {
-		d.advancedBounds = w.ContentBounds()
-		// Allow for native toolbar rounding without changing the canonical
-		// professional layout or overwriting a later user resize.
-		if abs(d.advancedBounds.Width-m.Width) > 2 || abs(d.advancedBounds.Height-m.Height) > 2 {
-			d.advancedBounds.Width = m.Width
-			d.advancedBounds.Height = m.Height
-		}
-		d.lastMainBounds = d.advancedBounds
+	last := d.lastMainBounds
+	if d.mode == "advanced" {
+		last = d.advancedBounds
+	} else {
+		d.mode = "easy"
 	}
+	width, height := d.mainModeSize(d.mode)
+	m.Width, m.Height = min(area.Width, width), min(area.Height, height)
+	if d.mode == "easy" {
+		m.MinWidth, m.MinHeight = m.Width, m.Height
+	} else {
+		m.MinWidth, m.MinHeight = min(m.Width, m.MinWidth), min(m.Height, m.MinHeight)
+	}
+	w := newMainWindow(m)
+	if last.Width > 0 {
+		target := centeredFrame(last, m.Width, m.Height, area)
+		if w.ContentBounds() != target {
+			w.SetContentBounds(target)
+		}
+	}
+	setMainMinimumContentSize(w, m.MinWidth, m.MinHeight)
 	d.setWindowRole(w, "main")
 	d.attachWindowGuards(w, "main")
 	d.mainReady = false
@@ -496,14 +512,21 @@ func (d *Desktop) currentPetBounds() mygo.Rectangle {
 	return d.petBounds
 }
 
+func (d *Desktop) rememberMainBounds() {
+	if d.frame != nil || d.main.IsMinimized() || d.main.IsFullScreen() || d.main.IsMaximized() {
+		return
+	}
+	d.lastMainBounds = d.main.ContentBounds()
+	if d.mode == "advanced" {
+		d.advancedBounds = d.lastMainBounds
+	}
+}
+
 func (d *Desktop) hideMainLocked() {
 	if d.main == nil {
 		return
 	}
-	if d.mode == "advanced" && !d.main.IsFullScreen() && !d.main.IsMaximized() {
-		d.advancedBounds = d.main.ContentBounds()
-	}
-	d.lastMainBounds = d.main.ContentBounds()
+	d.rememberMainBounds()
 	d.mainShowPending = false
 	d.main.Hide()
 	if d.canHibernateWindows() {
@@ -520,10 +543,7 @@ func (d *Desktop) hibernateMainLocked() {
 		d.mainHibernateAt = time.Now().Add(100 * time.Millisecond)
 		return
 	}
-	if d.mode == "advanced" && !d.main.IsFullScreen() && !d.main.IsMaximized() {
-		d.advancedBounds = d.main.ContentBounds()
-	}
-	d.lastMainBounds = d.main.ContentBounds()
+	d.rememberMainBounds()
 	old := d.main
 	d.clearWindowRole(old, "main")
 	d.mainReady = false
@@ -607,11 +627,11 @@ func initDesktop(d *Desktop, m metrics) error {
 	d.mainMetrics = m
 	// A login item can own just the tray. Creating even a hidden primary
 	// window starts a full browser process tree.
+	a := mygo.Screen.PrimaryDisplay().WorkArea
 	if verifyWindow || acceptingInstallation || !mygo.App.WasOpenedAtLogin() {
-		d.createMainWindowLocked()
+		d.createMainWindowLocked(a)
 	}
 	configureMacMenu()
-	a := mygo.Screen.PrimaryDisplay().WorkArea
 	b := mygo.Rectangle{X: a.X + a.Width - 190, Y: a.Y + a.Height - 212, Width: 190, Height: 212}
 	{
 		data, err := os.ReadFile(positionFile("pet-position.json"))
@@ -944,22 +964,15 @@ func (d *Desktop) showMain() {
 				d.mainMetrics = m
 			}
 		}
-		w := d.createMainWindowLocked()
-		if d.mode == "advanced" && d.advancedBounds.Width > 0 {
-			w.SetContentBounds(d.advancedBounds)
-			setMainMinimumContentSize(w, min(d.mainMetrics.MinWidth, d.advancedBounds.Width), min(d.mainMetrics.MinHeight, d.advancedBounds.Height))
-		} else if d.lastMainBounds.Width > 0 {
-			target := centeredFrame(d.lastMainBounds, 380, 420, mygo.Screen.DisplayMatching(d.lastMainBounds).WorkArea)
-			setMainMinimumContentSize(w, min(340, target.Width), min(360, target.Height))
-			w.SetContentBounds(target)
-			setMainMinimumContentSize(w, target.Width, target.Height)
+		var area mygo.Rectangle
+		if d.lastMainBounds.Width > 0 {
+			area = mygo.Screen.DisplayMatching(d.lastMainBounds).WorkArea
+		} else {
+			area = mygo.Screen.PrimaryDisplay().WorkArea
 		}
+		w := d.createMainWindowLocked(area)
 		d.mainShowPending = true
-		mainURL := "/?native=1"
-		if d.mode == "advanced" {
-			mainURL += "&mode=advanced"
-		}
-		if err := w.Page().LoadURL(mainURL); err != nil {
+		if err := w.Page().LoadURL("/?native=1"); err != nil {
 			log.Printf("重建主窗口失败: %v", err)
 			return
 		}

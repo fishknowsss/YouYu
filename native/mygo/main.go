@@ -4,7 +4,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"math"
 	"os"
@@ -194,12 +193,11 @@ func nativeMetrics() (metrics, error) {
 func newMainWindow(m metrics) *mygo.Window {
 	// Only the professional layout uses display scaling. Keep the WebView
 	// at native zoom so switching modes never multiplies the two scales.
-	preload := verification.probe + fmt.Sprintf("\nglobalThis.__youyuProfessionalScale = %g;", m.ZoomFactor)
 	options := mygo.WindowOptions{
 		Title: "YouYu", Width: m.Width, Height: m.Height, Hidden: true,
 		MinWidth: m.MinWidth, MinHeight: m.MinHeight, UseContentSize: true,
 		TitleBarStyle: mygo.TitleBarHidden, BackgroundColor: "light-dark(#f5f0fb, #1e1a25)",
-		Page: mygo.PageOptions{ZoomFactor: 1, PreloadScript: preload},
+		Page: mygo.PageOptions{ZoomFactor: 1, PreloadScript: verification.probe},
 	}
 	if runtime.GOOS == "darwin" {
 		options.TitleBarStyle = mygo.TitleBarHiddenInset

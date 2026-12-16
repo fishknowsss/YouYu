@@ -288,10 +288,6 @@ html.youyu-desktop {
 .youyu-desktop[data-platform='windows'] .mac-titlebar {
   padding-inline-end: calc(var(--mygo-titlebar-inset-right, 138px) + 12px);
 }
-.youyu-desktop[data-platform='windows'][data-youyu-mode='easy'] .mac-titlebar {
-  justify-content: flex-start;
-  padding-inline-start: var(--mac-chrome-inset);
-}
 .youyu-desktop .mac-titlebar-brand {
   display: inline-flex;
   align-items: center;

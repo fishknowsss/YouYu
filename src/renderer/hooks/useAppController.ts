@@ -574,7 +574,10 @@ function scheduleTransientMessageClear(
 }
 
 function readUsageMode(): UsageMode {
-  return new URLSearchParams(window.location.search).get('mode') === 'advanced' ? 'advanced' : 'easy';
+  return (document.documentElement.dataset.youyuMode ?? new URLSearchParams(window.location.search).get('mode')) ===
+    'advanced'
+    ? 'advanced'
+    : 'easy';
 }
 
 function readInitialPage(): PageKey {
