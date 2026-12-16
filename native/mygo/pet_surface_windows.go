@@ -9,8 +9,11 @@ import (
 	"unsafe"
 
 	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/pet"
 	"golang.org/x/sys/windows"
 )
+
+const surfaceOrder = pet.BGRA
 
 // A single per-pixel-alpha tool window. UpdateLayeredWindow uses
 // premultiplied BGRA. Do not mix it with SetLayeredWindowAttributes.
@@ -160,10 +163,7 @@ func (s *petSurface) present(frame *image.RGBA) error {
 			return err
 		}
 	}
-	dst, src := s.pixels, frame.Pix
-	for i := 0; i < len(dst); i += 4 {
-		dst[i], dst[i+1], dst[i+2], dst[i+3] = src[i+2], src[i+1], src[i], src[i+3]
-	}
+	copy(s.pixels, frame.Pix)
 	origin := petPoint{}
 	blend := uint32(0x01ff0000) // AC_SRC_OVER, 255, AC_SRC_ALPHA
 	ok, _, err := petUpdate.Call(s.handle, 0, 0, uintptr(unsafe.Pointer(&size)), s.dc, uintptr(unsafe.Pointer(&origin)), 0, uintptr(unsafe.Pointer(&blend)), 2)

@@ -42,20 +42,41 @@ type catalog struct {
 	Ambient map[string][]step
 }
 
+// Sprites use premultiplied alpha. Scaling and compositing treat the
+// three channels alike, so Windows can use its native order throughout.
+type PixelOrder uint8
+
+const (
+	RGBA PixelOrder = iota
+	BGRA
+)
+
+type scaledFrame struct {
+	source, scaled *image.RGBA
+	transform      f64.Aff3
+}
+
 type Art struct {
 	catalog
 	canvas *image.RGBA
 	glyph  sleepGlyph
+	order  PixelOrder
+	loop   [4]scaledFrame
+	slot   int
 }
 
 // Open runs on a worker only while a pet has been requested. The manifest
 // is generated alongside the React assets, after their names are hashed.
-func Open(ctx context.Context, web fs.FS) (*Art, error) {
+func Open(ctx context.Context, web fs.FS, order PixelOrder) (*Art, error) {
 	data, err := fs.ReadFile(web, "assets/pet.json")
 	if err != nil {
 		return nil, err
 	}
-	a := &Art{}
+	a := &Art{order: order}
+	a.glyph.ink.R, a.glyph.ink.G, a.glyph.ink.B = 111, 72, 168
+	if order == BGRA {
+		a.glyph.ink.R, a.glyph.ink.B = a.glyph.ink.B, a.glyph.ink.R
+	}
 	if err = json.Unmarshal(data, &a.catalog); err != nil {
 		return nil, err
 	}
@@ -156,9 +177,14 @@ func (a *Art) loadFrames(ctx context.Context, key string, sheet image.Image) err
 			img := cache[src]
 			if img == nil {
 				draw.Draw(scratch, frame, sheet, src.Min, draw.Src)
-				img = trimFrame(scratch)
+				img = trimFrame(scratch, nil)
 				if img == nil {
 					return errors.New("桌宠动作缺少画面")
+				}
+				if a.order == BGRA {
+					for i := 0; i < len(img.Pix); i += 4 {
+						img.Pix[i], img.Pix[i+2] = img.Pix[i+2], img.Pix[i]
+					}
 				}
 				cache[src] = img
 			}
@@ -170,7 +196,7 @@ func (a *Art) loadFrames(ctx context.Context, key string, sheet image.Image) err
 }
 
 // Preserve source coordinates and a one-pixel interpolation margin.
-func trimFrame(src *image.RGBA) *image.RGBA {
+func trimFrame(src, reuse *image.RGBA) *image.RGBA {
 	r := image.Rectangle{Min: src.Rect.Max}
 	for y := 0; y < src.Rect.Dy(); y++ {
 		row := src.Pix[y*src.Stride : (y+1)*src.Stride]
@@ -188,14 +214,18 @@ func trimFrame(src *image.RGBA) *image.RGBA {
 		return nil
 	}
 	r = r.Inset(-1).Intersect(src.Rect)
-	result := image.NewRGBA(r)
-	draw.Draw(result, r, src, r.Min, draw.Src)
-	return result
+	if n := 4 * r.Dx() * r.Dy(); reuse == nil || cap(reuse.Pix) < n {
+		reuse = image.NewRGBA(r)
+	} else {
+		reuse.Rect, reuse.Stride, reuse.Pix = r, 4*r.Dx(), reuse.Pix[:n]
+	}
+	draw.Draw(reuse, r, src, r.Min, draw.Src)
+	return reuse
 }
 
 // Paint uses actual elapsed time, skipping obsolete frames after a busy
-// interval. The returned buffer is owned until the next call. A zero delay
-// means the surface stays still until a state change, input or DPI change.
+// interval. The buffer uses the requested pixel order until the next call.
+// A zero delay means the surface stays still until a state, input or DPI change.
 func (a *Art) Paint(name string, elapsed time.Duration, dpi float64, reduced bool) (*image.RGBA, time.Duration) {
 	s, ok := a.States[name]
 	if !ok {
@@ -223,6 +253,7 @@ func (a *Art) Paint(name string, elapsed time.Duration, dpi float64, reduced boo
 	size := image.Rect(0, 0, int(math.Round(Width*dpi)), int(math.Round(Height*dpi)))
 	if a.canvas == nil || a.canvas.Bounds() != size {
 		a.canvas = image.NewRGBA(size)
+		clear(a.loop[:])
 	} else {
 		clear(a.canvas.Pix)
 	}
@@ -241,10 +272,43 @@ func (a *Art) Paint(name string, elapsed time.Duration, dpi float64, reduced boo
 	m := f64.Aff3{sx * cosine, -sy * sine, 0, sx * sine, sy * cosine, 0}
 	m[2] = (Width*.5+pose.x)*dpi - m[0]*middle - m[1]*origin
 	m[5] = (Height*.5+center+pose.y)*dpi - m[3]*middle - m[4]*origin
-	xdraw.ApproxBiLinear.Transform(a.canvas, m, img, img.Rect, draw.Src, nil)
+	// Only the glyphs move in side sleep. The short idle cycles also
+	// repeat the same few poses, without scaling or rotating mid-loop.
+	edge := name == "edgeLeftSleep" || name == "edgeRightSleep"
+	cycle := s.Loop && count > 1 && count <= len(a.loop) && next == 0 && dpi <= 2
+	if !reduced && (edge || cycle) {
+		if edge {
+			clear(a.loop[1:])
+			a.slot = 0
+		}
+		a.paintLoop(img, m)
+	} else {
+		if reduced || s.Docked {
+			clear(a.loop[:])
+			a.slot = 0
+		}
+		xdraw.ApproxBiLinear.Transform(a.canvas, m, img, img.Rect, draw.Src, nil)
+	}
 	switch name {
 	case "edgeLeftSleep", "edgeRightSleep", "topSleep", "bottomSleep":
 		a.glyph.paint(a.canvas, name, m, dpi, elapsed, reduced)
 	}
 	return a.canvas, delay
+}
+
+// Never cache an overlaid focus ring or a moving glyph. Reuse at most four
+// cropped frames, including across transitions between ambient animations.
+func (a *Art) paintLoop(src *image.RGBA, m f64.Aff3) {
+	for i := range a.loop {
+		c := &a.loop[i]
+		if c.source == src && c.transform == m && c.scaled != nil {
+			draw.Draw(a.canvas, c.scaled.Rect, c.scaled, c.scaled.Rect.Min, draw.Src)
+			return
+		}
+	}
+	xdraw.ApproxBiLinear.Transform(a.canvas, m, src, src.Rect, draw.Src, nil)
+	c := &a.loop[a.slot]
+	c.source, c.transform = src, m
+	c.scaled = trimFrame(a.canvas, c.scaled)
+	a.slot = (a.slot + 1) % len(a.loop)
 }
