@@ -22,6 +22,7 @@ func (m *MihomoProcess) resetNodes() {
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
 	m.generation++
+	m.failover = routeRecovery{since: time.Now().UnixMilli()}
 	if m.cancelProbes != nil {
 		m.cancelProbes()
 		m.cancelProbes = nil

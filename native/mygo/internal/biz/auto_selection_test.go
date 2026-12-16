@@ -28,7 +28,7 @@ func TestLiveAutomaticChoice(t *testing.T) {
 		w.WriteHeader(204)
 	})
 	m := s.mihomo
-	if name, _, err := m.chooseAutomatic(t.Context(), NodeSelectionPolicy{PreferredRegion: "jp", RegionFallback: "strict"}); err == nil || name != "" || !strings.Contains(err.Error(), "日本") || calls.calls.Load() != 0 {
+	if name, _, err := m.chooseAutomatic(t.Context(), NodeSelectionPolicy{PreferredRegion: "jp", RegionFallback: "strict"}, nil); err == nil || name != "" || !strings.Contains(err.Error(), "日本") || calls.calls.Load() != 0 {
 		t.Fatal("strict selection silently used another region", name, err)
 	}
 	callSnapshot(t, s, "selectNode", `["香港 023"]`)
@@ -49,7 +49,7 @@ func TestLiveAutomaticChoice(t *testing.T) {
 	m.delayCache[nodes[0].Name] = nodeDelay{region: "JP", ms: 1, successes: 2, checkedAt: now}
 	m.delayCache[nodes[1].Name] = nodeDelay{region: "HK", ms: 3, successes: 2, checkedAt: now}
 	m.cacheMu.Unlock()
-	name, _, err := m.chooseAutomatic(t.Context(), NodeSelectionPolicy{PreferredRegion: "hk", RegionFallback: "strict"})
+	name, _, err := m.chooseAutomatic(t.Context(), NodeSelectionPolicy{PreferredRegion: "hk", RegionFallback: "strict"}, nil)
 	if err != nil || name != nodes[1].Name || calls.calls.Load() != first {
 		t.Fatal(name, err)
 	}

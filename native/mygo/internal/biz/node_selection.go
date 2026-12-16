@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+var errNodeMissing = errors.New("mihomo node missing")
+
 type selectionStep struct {
 	group    string
 	name     string
@@ -67,7 +69,7 @@ func nodeSelectionSteps(groups map[string]mihomoProxyItem, name string) ([]selec
 	}
 	steps := resolveSelectionStepsForGroup(groups, root, name)
 	if len(steps) == 0 {
-		return nil, errors.New("mihomo node missing")
+		return nil, errNodeMissing
 	}
 	chosen := make(map[string]bool, len(steps))
 	for _, step := range steps {
@@ -169,7 +171,7 @@ func (m *MihomoProcess) updateSelection(ctx context.Context, groups map[string]m
 
 func (m *MihomoProcess) selectNode(ctx context.Context, name string, commit func() error) (map[string]mihomoProxyItem, bool, error) {
 	if IsBlockedSelectableNodeName(name) {
-		return nil, false, errors.New("mihomo node missing")
+		return nil, false, errNodeMissing
 	}
 	groups, err := m.readGroups(ctx)
 	if err != nil {
@@ -187,6 +189,30 @@ func (m *MihomoProcess) SelectNode(ctx context.Context, name string) error {
 	return err
 }
 
+// A raw subscription can have a custom selector, or just proxies and
+// rules. Its synthetic GLOBAL starts with DIRECT, REJECT, the inline nodes,
+// then the groups in file order. Prefer the subscription's working group.
+func defaultSelection(groups map[string]mihomoProxyItem, root string) []selectionStep {
+	item := groups[root]
+	if !builtInProxyNames[item.Now] {
+		return nil
+	}
+	if root == "GLOBAL" {
+		for _, name := range item.All {
+			group := groups[name]
+			if len(group.All) != 0 && name != root && group.Now != "" && !builtInProxyNames[group.Now] {
+				return []selectionStep{{group: root, name: name, required: true}}
+			}
+		}
+	}
+	for _, name := range item.All {
+		if !builtInProxyNames[name] && name != root && !IsBlockedSelectableNodeName(name) {
+			return []selectionStep{{group: root, name: name, required: true}}
+		}
+	}
+	return nil
+}
+
 func (m *MihomoProcess) SelectStrategy(ctx context.Context, strategy string) error {
 	target, ok := StrategyTargets[strategy]
 	if !ok {
@@ -201,11 +227,11 @@ func (m *MihomoProcess) SelectStrategy(ctx context.Context, strategy string) err
 		return errors.New("mihomo selector missing")
 	}
 	steps := resolveSelectionStepsForGroup(groups, root, target)
-	if len(steps) == 0 {
-		// Preserve subscriptions without YouYu's named strategy groups.
-		return nil
-	}
-	if group := groups[target]; group.automatic() && group.Fixed != "" {
+	// A subscription may not have YouYu's named strategy groups. Preserve
+	// its selection, but still attach GLOBAL to that selector.
+	if len(steps) == 0 && strategy != "direct" {
+		steps = defaultSelection(groups, root)
+	} else if group := groups[target]; group.automatic() && group.Fixed != "" {
 		steps = append([]selectionStep{{group: target, required: true}}, steps...)
 	}
 	if root != "GLOBAL" && slices.Contains(groups["GLOBAL"].All, root) {
@@ -219,13 +245,16 @@ func (m *MihomoProcess) SelectStrategy(ctx context.Context, strategy string) err
 // latency tests always bypass the freshness window.
 const autoDelayAge = time.Minute
 
-func (m *MihomoProcess) chooseAutomatic(ctx context.Context, policy NodeSelectionPolicy) (name, notice string, err error) {
+func (m *MihomoProcess) chooseAutomatic(ctx context.Context, policy NodeSelectionPolicy, avoid map[string]bool) (name, notice string, err error) {
 	nodes, err := m.ListNodes(ctx)
 	if err != nil {
 		return "", "", err
 	}
 	var preferred, others []ProxyNode
 	for _, node := range nodes {
+		if avoid[node.Name] {
+			continue
+		}
 		if IsNodeInPreferredRegion(node.Name, policy.PreferredRegion) {
 			preferred = append(preferred, node)
 		} else if policy.RegionFallback == "global" {
@@ -373,17 +402,23 @@ func (s *Service) cancelAutomaticLocked() {
 
 func (s *Service) selectAutomatic(parent context.Context) (AppSnapshot, error) {
 	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	s.cancelAutomaticLocked()
 	if err := parent.Err(); err != nil {
-		s.opMu.Unlock()
 		return AppSnapshot{}, err
 	}
 	if !s.isRunning() {
 		if err := s.startLocked(parent); err != nil {
-			s.opMu.Unlock()
 			return AppSnapshot{}, err
 		}
 	}
+	return s.runAutomaticLocked(parent, "", nil)
+}
+
+// The lifecycle lock is temporarily released for the network part only.
+// Both explicit and passive choices must still own the same operation,
+// subscription and policy when they reacquire it.
+func (s *Service) runAutomaticLocked(parent context.Context, failed string, avoid map[string]bool) (AppSnapshot, error) {
 	cloud := s.cloud.Load()
 	policy := ResolveNodeSelectionPolicy(cloud.active().Config)
 	bound, unbind := cloud.bind(parent)
@@ -395,9 +430,16 @@ func (s *Service) selectAutomatic(parent context.Context) (AppSnapshot, error) {
 	s.autoCancel = &cancel
 	s.opMu.Unlock()
 
-	name, notice, err := s.mihomo.chooseAutomatic(ctx, policy)
+	var name, notice string
+	var err error
+	var reachable *int
+	if failed != "" {
+		reachable, err = s.mihomo.TestNodeDelay(ctx, failed, delayTestTimeoutMs)
+	}
+	if reachable == nil && err == nil {
+		name, notice, err = s.mihomo.chooseAutomatic(ctx, policy, avoid)
+	}
 	s.opMu.Lock()
-	defer s.opMu.Unlock()
 	if s.autoCancel != &cancel {
 		return AppSnapshot{}, context.Canceled
 	}
@@ -414,7 +456,13 @@ func (s *Service) selectAutomatic(parent context.Context) (AppSnapshot, error) {
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-	groups, changed, err := s.mihomo.applyAutomatic(ctx, name, func() error {
+	if reachable != nil {
+		return AppSnapshot{}, nil
+	}
+	groups, changed, err := s.mihomo.applyAutomatic(ctx, name, failed, func() error {
+		if failed != "" {
+			return nil
+		}
 		strategy := "auto"
 		_, err := s.settings.Update(AppSettingsInput{Strategy: &strategy, SelectedNode: NullableString{Set: true}})
 		return err
@@ -423,8 +471,18 @@ func (s *Service) selectAutomatic(parent context.Context) (AppSnapshot, error) {
 		return AppSnapshot{}, err
 	}
 	if changed {
-		_ = s.mihomo.CloseConnections(ctx)
+		if failed == "" {
+			_ = s.mihomo.CloseConnections(ctx)
+		}
 		_ = s.mihomo.FlushDNSCache(ctx)
+	}
+	if failed != "" {
+		if changed {
+			s.mihomo.markFailed(generation, failed)
+			s.logs.Append("节点连接失败，已自动切换")
+			s.notifyDesktop()
+		}
+		return AppSnapshot{}, nil
 	}
 	result, err := s.readSnapshot(ctx, groups)
 	if err == nil && notice != "" {
@@ -436,7 +494,7 @@ func (s *Service) selectAutomatic(parent context.Context) (AppSnapshot, error) {
 
 // Prefer the subscription's automatic group. For a selector-only subscription
 // the app chooses the leaf and still remembers automatic user intent.
-func (m *MihomoProcess) applyAutomatic(ctx context.Context, name string, commit func() error) (map[string]mihomoProxyItem, bool, error) {
+func (m *MihomoProcess) applyAutomatic(ctx context.Context, name, failed string, commit func() error) (map[string]mihomoProxyItem, bool, error) {
 	groups, err := m.readGroups(ctx)
 	if err != nil {
 		return nil, false, err
@@ -444,6 +502,12 @@ func (m *MihomoProcess) applyAutomatic(ctx context.Context, name string, commit 
 	root, _, ok := findSelector(groups)
 	if !ok {
 		return nil, false, errors.New("mihomo selector missing")
+	}
+	if failed != "" {
+		current, _ := findCurrentSelector(groups)
+		if resolveCurrentNode(groups, current) != failed {
+			return nil, false, context.Canceled
+		}
 	}
 	auto := StrategyTargets["auto"]
 	via := resolveSelectionStepsForGroup(groups, root, auto)

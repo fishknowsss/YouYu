@@ -207,6 +207,7 @@ type MihomoProcess struct {
 	cancelProbes   context.CancelFunc
 	cancelDownload context.CancelFunc
 	catalog        *nodeCatalog
+	failover       routeRecovery
 	delayCache     map[string]nodeDelay
 	pendingDelays  map[string]context.Context
 	providerCache  map[string]string
@@ -474,16 +475,24 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 
 func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings) error {
 	if settings.Strategy == "manual" {
-		if settings.SelectedNode != "" {
-			return m.SelectNode(ctx, settings.SelectedNode)
+		if settings.SelectedNode == "" {
+			return m.SelectStrategy(ctx, "auto")
 		}
-		return nil
+		return m.SelectNode(ctx, settings.SelectedNode)
 	}
 	return m.SelectStrategy(ctx, settings.Strategy)
 }
 func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettings) {
-	if err := m.applySelection(ctx, settings); err != nil && ctx.Err() == nil && m.logLine != nil {
-		m.logLine("原节点不可用，已使用订阅默认节点")
+	err := m.applySelection(ctx, settings)
+	if errors.Is(err, errNodeMissing) && ctx.Err() == nil {
+		// Preserve the saved preference in case the node reappears.
+		err = m.SelectStrategy(ctx, "auto")
+		if err == nil && m.logLine != nil {
+			m.logLine("原节点不可用，已使用订阅默认节点")
+		}
+	}
+	if err != nil && ctx.Err() == nil && m.logLine != nil {
+		m.logLine("无法恢复节点选择")
 	}
 }
 
@@ -845,8 +854,10 @@ func (m *MihomoProcess) GetCurrentNode(ctx context.Context) (string, error) {
 // response. Keep it out of UI snapshots and never fetch the global socket list.
 type controllerStats struct {
 	RuntimeStats
-	Waiting  []RuntimeConnectionStats `json:"waiting"`
-	Selected map[string]string        `json:"selected"`
+	FailedGroup string                   `json:"failedGroup"`
+	FailedAt    int64                    `json:"failedAt"`
+	Waiting     []RuntimeConnectionStats `json:"waiting"`
+	Selected    map[string]string        `json:"selected"`
 }
 
 func (m *MihomoProcess) readStats(ctx context.Context, sample bool) (controllerStats, error) {
