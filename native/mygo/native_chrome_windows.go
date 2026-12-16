@@ -11,6 +11,11 @@ import (
 var setWindowPos = desktopUser32.NewProc("SetWindowPos")
 
 func configureMainChrome(_ *mygo.Window) {}
+func onMainWindowUnexpanded(w *mygo.Window, restore func()) {
+	w.OnLeaveFullScreen(restore)
+	w.OnUnmaximize(restore)
+}
+
 func setMainMinimumContentSize(w *mygo.Window, width, height int) {
 	if w != nil && width > 0 && height > 0 {
 		// MyGo passes this size directly to Win32's minimum tracking frame.

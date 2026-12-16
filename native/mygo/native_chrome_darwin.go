@@ -5,6 +5,7 @@ package main
 import (
 	"math"
 	"sync"
+	"time"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
@@ -12,6 +13,39 @@ import (
 )
 
 type cgSize struct{ Width, Height float64 }
+
+// AppKit can write the saved frame again after reporting the end of zoom.
+// Coalesce the trailing resize notifications before applying a mode change.
+// All callback state lives on the UI thread, with no timer during normal use.
+func onMainWindowUnexpanded(w *mygo.Window, restore func()) {
+	var pending *time.Timer
+	var stopWatching func()
+	var generation uint64
+	settle := func() {
+		if pending != nil {
+			pending.Stop()
+		}
+		generation++
+		current := generation
+		pending = time.AfterFunc(50*time.Millisecond, func() {
+			mygo.RunOnMain(func() {
+				if current == generation {
+					stopWatching()
+					pending = nil
+					restore()
+				}
+			})
+		})
+	}
+	begin := func() {
+		if pending == nil {
+			stopWatching = w.OnResize(settle)
+		}
+		settle()
+	}
+	w.OnUnmaximize(begin)
+	w.OnLeaveFullScreen(begin)
+}
 
 var (
 	macObjcOnce       sync.Once

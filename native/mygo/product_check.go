@@ -401,10 +401,17 @@ func checkExpandedModes(w *mygo.Window, check func(string, string) error, until 
 			defer w.OnUnmaximize(func() { left.Store(true) })()
 			w.Maximize()
 		}
-		if err := nativeUntil(entered.Load); err != nil {
-			return fmt.Errorf("expand before %s: %w", mode, err)
+		if err := nativeUntil(func() bool {
+			return entered.Load() && (full && w.IsFullScreen() || !full && w.IsMaximized())
+		}); err != nil {
+			return fmt.Errorf("expand before %s: %+v: %w", mode, w.ContentBounds(), err)
 		}
 		expanded := w.ContentBounds()
+		if runtime.GOOS == "darwin" {
+			if err := until(fmt.Sprintf("return innerWidth===%d && innerHeight===%d;", expanded.Width, expanded.Height)); err != nil {
+				return fmt.Errorf("expanded viewport did not match %+v: %w", expanded, err)
+			}
+		}
 		if err := check("change expanded mode", `document.querySelector(".mac-mode-button").click();return true;`); err != nil {
 			return err
 		}
@@ -432,7 +439,15 @@ func checkExpandedModes(w *mygo.Window, check func(string, string) error, until 
 			})
 			return err == nil && restored
 		}); err != nil {
-			return fmt.Errorf("restore %s: %+v: %w", mode, w.ContentBounds(), err)
+			var saved mygo.Rectangle
+			var pending string
+			_, _ = desktop.perform(context.Background(), func() (DesktopReply, error) {
+				saved, pending = desktop.advancedBounds, desktop.modeBeforeExpand
+				return DesktopReply{}, nil
+			})
+			minW, minH := readMainMinSize(w)
+			return fmt.Errorf("restore %s: original %+v expanded %+v now %+v min %dx%d saved %+v left=%t pending=%q: %w",
+				mode, original, expanded, w.ContentBounds(), minW, minH, saved, left.Load(), pending, err)
 		}
 		if err := checkInitialSize(w, mode); err != nil {
 			return err

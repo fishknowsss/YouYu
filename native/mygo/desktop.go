@@ -355,8 +355,7 @@ func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
 	d.attachWindowGuards(w, "main")
 	d.modeBeforeExpand = ""
 	restore := func() { d.action(func() { d.restoreWindowMode(w) }) }
-	w.OnLeaveFullScreen(restore)
-	w.OnUnmaximize(restore)
+	onMainWindowUnexpanded(w, restore)
 	w.OnRestore(restore)
 	d.mainReady = false
 	d.mainGen++
