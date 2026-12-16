@@ -142,7 +142,7 @@ func TestLiveProviderDelay(t *testing.T) {
 			t.Fatal("stale check", n)
 		}
 	}
-	if current[0].TestState != "tested" || current[0].Delay == nil || *current[0].Delay != *delay {
+	if current[0].TestState != "tested" || current[0].Delay <= 0 || current[0].Delay != *delay {
 		t.Fatal("cancel discarded last measured delay")
 	}
 	// Changing subscriptions also interrupts the queue. No outstanding or

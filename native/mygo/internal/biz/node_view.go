@@ -104,8 +104,7 @@ func (m *MihomoProcess) nodeView(ctx context.Context, groups map[string]mihomoPr
 			node.TestState = "testing"
 		}
 		if delay > 0 {
-			v := delay
-			node.Delay = &v
+			node.Delay = delay
 		}
 	}
 	m.cacheMu.Unlock()

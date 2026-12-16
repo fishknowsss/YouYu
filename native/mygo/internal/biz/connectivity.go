@@ -533,7 +533,7 @@ func (s *NodeHealthStore) Snapshot(scope, nodeName string, running bool, nodes [
 			out.DelayStatus = "testing"
 		case n.TestState == "failed":
 			out.DelayStatus = "failed"
-		case n.Delay != nil:
+		case n.Delay > 0:
 			out.DelayStatus = "measured"
 			out.Delay = n.Delay
 		}

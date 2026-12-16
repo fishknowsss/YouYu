@@ -803,15 +803,14 @@ func resolveCurrentNode(proxies map[string]mihomoProxyItem, sel mihomoProxyItem)
 	return cur
 }
 
-func latestDelayFromItem(item mihomoProxyItem) *int {
+func latestDelayFromItem(item mihomoProxyItem) int {
 	for i := len(item.History) - 1; i >= 0; i-- {
 		d := item.History[i].Delay
 		if d > 0 && d < delayTestTimeoutMs {
-			v := d
-			return &v
+			return d
 		}
 	}
-	return nil
+	return 0
 }
 
 func strategiesFromProxies(proxies map[string]mihomoProxyItem, sel mihomoProxyItem) []StrategyGroup {

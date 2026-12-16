@@ -76,7 +76,7 @@ func (n *NullableString) UnmarshalJSON(data []byte) error {
 type ProxyNode struct {
 	checkedAt int64
 	Name      string `json:"name"`
-	Delay     *int   `json:"delay,omitempty"`
+	Delay     int    `json:"delay,omitzero"`
 	Active    bool   `json:"active,omitzero"`
 	TestState string `json:"testState,omitempty"`
 }
@@ -93,7 +93,7 @@ type NodeAvailabilitySnapshot struct {
 type CurrentNodeHealth struct {
 	NodeName       string                   `json:"nodeName"`
 	DelayStatus    string                   `json:"delayStatus"`
-	Delay          *int                     `json:"delay,omitempty"`
+	Delay          int                      `json:"delay,omitzero"`
 	DelayCheckedAt string                   `json:"delayCheckedAt,omitempty"`
 	Availability   NodeAvailabilitySnapshot `json:"availability"`
 }
@@ -104,7 +104,7 @@ type StrategyGroup struct {
 	Target string `json:"target"`
 	Active bool   `json:"active"`
 	Now    string `json:"now,omitempty"`
-	Delay  *int   `json:"delay,omitempty"`
+	Delay  int    `json:"delay,omitzero"`
 }
 
 type RuntimeConnectionMetadata struct {

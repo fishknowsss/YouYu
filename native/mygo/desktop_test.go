@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"runtime"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
 func TestStartupMessage(t *testing.T) {
@@ -161,6 +163,29 @@ func TestWindowsGeometryCompatibility(t *testing.T) {
 	}
 }
 
+func TestTrayKeepsOnlyVisibleNodes(t *testing.T) {
+	snap := biz.AppSnapshot{Status: "running", CurrentNode: "已选"}
+	for i := range 64 {
+		snap.Nodes = append(snap.Nodes, biz.ProxyNode{Name: fmt.Sprintf("节点%d", i), Delay: 100})
+	}
+	snap.Nodes = append(snap.Nodes, biz.ProxyNode{Name: "已选", Active: true, Delay: 220}, biz.ProxyNode{Name: "快", Delay: 12}, biz.ProxyNode{Name: "DIRECT"})
+	menu := newTrayRefresh(snap).menuView()
+	if len(menu.Nodes) != 40 || cap(menu.Nodes) != 40 || menu.Nodes[0].Name != "DIRECT" || menu.Nodes[1].Name != "快" || menu.FastestName != "快" || menu.Nodes[39].Name != "节点37" {
+		t.Fatal("strategy, speed or subscription order changed")
+	}
+	if got := formatTrayTooltip(menu); got != "YouYu  已选 (220ms)" {
+		t.Fatal(got)
+	}
+	snap.Nodes[63].Delay++
+	if !menu.sameMenu(newTrayRefresh(snap).menuView()) {
+		t.Fatal("off-menu changes rebuilt the tray")
+	}
+	snap.Nodes[64].Delay++
+	if menu.sameMenu(newTrayRefresh(snap).menuView()) {
+		t.Fatal("off-menu active delay ignored")
+	}
+}
+
 func TestBuildProductTrayItems(t *testing.T) {
 	delaySlow := 120
 	delayFast := 42
@@ -173,10 +198,10 @@ func TestBuildProductTrayItems(t *testing.T) {
 	view.Ports.MixedPort = 7897
 	view.Traffic.TodayUpload = 3_670_016
 	view.Traffic.TodayDownload = 495_242_445
-	view.Nodes = []trayNodeView{
-		{Name: "日本 01", Delay: &delaySlow, Active: false},
-		{Name: "香港 01", Delay: &delayFast, Active: true},
-	}
+	view = (&trayRefresh{view: view, nodes: []biz.ProxyNode{
+		{Name: "日本 01", Delay: delaySlow},
+		{Name: "香港 01", Delay: delayFast, Active: true},
+	}}).menuView()
 
 	if got := formatTrayStatusLine(view); got != "已连接  香港 01  42ms（全局）" {
 		t.Fatalf("unexpected status line: %q", got)
@@ -197,13 +222,12 @@ func TestBuildProductTrayItems(t *testing.T) {
 	if !view.sameMenu(other) {
 		t.Fatal("traffic rebuilt all menu items")
 	}
-	copyFast := delayFast
 	other.Nodes = append([]trayNodeView(nil), view.Nodes...)
-	other.Nodes[1].Delay = &copyFast
+	other.Nodes[0].Delay = delayFast
 	if !view.sameMenu(other) {
 		t.Fatal("identical delay invalidated the node menu")
 	}
-	copyFast++
+	other.Nodes[0].Delay++
 	if view.sameMenu(other) {
 		t.Fatal("new delay ignored")
 	}

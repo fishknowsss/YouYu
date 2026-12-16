@@ -356,16 +356,16 @@ func (m *MihomoProcess) chooseFrom(ctx context.Context, nodes []ProxyNode) (stri
 	slices.SortStableFunc(nodes, func(a, b ProxyNode) int {
 		// Use health history to order the first group, never to claim
 		// that an unknown or stale outbound was just tested.
-		if a.Delay == nil && b.Delay == nil {
+		if a.Delay == b.Delay {
 			return 0
 		}
-		if a.Delay == nil {
+		if a.Delay == 0 {
 			return 1
 		}
-		if b.Delay == nil {
+		if b.Delay == 0 {
 			return -1
 		}
-		return *a.Delay - *b.Delay
+		return a.Delay - b.Delay
 	})
 	scoped, generation, release := m.probeSession(ctx)
 	defer release()
