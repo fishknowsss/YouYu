@@ -29,6 +29,7 @@ type trayNodeView struct {
 }
 
 type traySnapshotView struct {
+	revision                            uint64
 	Status, Mode, Strategy, CurrentNode string
 	CurrentDelay                        int
 	FastestName                         string
@@ -376,6 +377,7 @@ func (d *Desktop) scheduleTrayRefresh() {
 
 func (d *Desktop) trayRefreshWorker() {
 	gate := d.trayRefresh
+	var previous traySnapshotView
 	for {
 		select {
 		case <-d.stop:
@@ -391,7 +393,7 @@ func (d *Desktop) trayRefreshWorker() {
 			case <-gate:
 			default:
 			}
-			d.applyTraySnapshot()
+			d.applyTraySnapshot(&previous)
 		}
 	}
 }
@@ -405,7 +407,7 @@ func (v traySnapshotView) sameMenu(other traySnapshotView) bool {
 }
 
 func newTrayRefresh(snapshot biz.AppSnapshot) *trayRefresh {
-	view := traySnapshotView{Status: snapshot.Status, Mode: snapshot.Mode, Strategy: snapshot.Strategy, CurrentNode: snapshot.CurrentNode}
+	view := traySnapshotView{revision: snapshot.NodesRevision, Status: snapshot.Status, Mode: snapshot.Mode, Strategy: snapshot.Strategy, CurrentNode: snapshot.CurrentNode}
 	view.Traffic.TodayUpload = snapshot.Traffic.TodayUpload
 	view.Traffic.TodayDownload = snapshot.Traffic.TodayDownload
 	return &trayRefresh{view: view, nodes: snapshot.Nodes}
@@ -417,7 +419,18 @@ func (d *Desktop) rememberTraySnapshot(snapshot biz.AppSnapshot) {
 	d.scheduleTrayRefresh()
 }
 
-func (d *Desktop) applyTraySnapshot() {
+// This is private to the tray worker. Keep at most the visible menu, not
+// a second full list. Mode, usage and ports can change independently.
+func (r *trayRefresh) resolveMenu(previous traySnapshotView) traySnapshotView {
+	v := r.view
+	if v.revision == 0 || v.revision != previous.revision || v.CurrentNode != previous.CurrentNode {
+		return r.menuView()
+	}
+	v.Nodes, v.FastestName, v.CurrentDelay = previous.Nodes, previous.FastestName, previous.CurrentDelay
+	return v
+}
+
+func (d *Desktop) applyTraySnapshot(previous *traySnapshotView) {
 	if d.stopping.Load() || d.tray == nil {
 		return
 	}
@@ -437,7 +450,8 @@ func (d *Desktop) applyTraySnapshot() {
 		}
 		pending = newTrayRefresh(snapshot)
 	}
-	view := pending.menuView()
+	view := pending.resolveMenu(*previous)
+	*previous = view
 	view.Ports.MixedPort = engine.MixedPort()
 	// Install in order on the desktop loop alongside the ten-second samples.
 	_, _ = d.perform(context.Background(), func() (DesktopReply, error) {
