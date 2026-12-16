@@ -27,6 +27,40 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe('desktop business API', () => {
+  it('reuses only the list acknowledged by that request, even if a new list arrives first', async () => {
+    const late = deferred();
+    const rows = [{ name: 'A', active: true }, { name: 'B' }, { name: 'C' }];
+    const replacement = [{ name: 'D', active: true }];
+    const call = vi
+      .fn()
+      .mockResolvedValueOnce({ traffic: {}, currentNode: 'A', nodesRevision: 3, nodes: rows })
+      .mockResolvedValueOnce({ traffic: {}, currentNode: 'A', nodesRevision: 3, nodes: [] })
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce({ traffic: {}, currentNode: 'D', nodesRevision: 4, nodes: replacement })
+      .mockResolvedValueOnce({ traffic: {}, currentNode: 'D', nodesRevision: 4, nodes: [] })
+      .mockResolvedValueOnce({ traffic: {}, nodes: [] })
+      .mockResolvedValueOnce({ traffic: {}, nodes: [] });
+    const api = liveBusiness(call, dispose);
+    const receive = vi.fn();
+    api.onSnapshotUpdated(receive);
+    await api.getSnapshot();
+    expect((await api.getSnapshot()).nodes).toBe(rows);
+    const old = api.selectNode('B');
+    expect(call).toHaveBeenLastCalledWith('selectNode', ['B'], 3);
+    await api.updateSubscription();
+    late.resolve({ traffic: {}, currentNode: 'B', nodesRevision: 3, nodes: [] });
+    const result = await old;
+    expect(result.nodes.map((n) => !!n.active)).toEqual([false, true, false]);
+    expect(result.nodes[2]).toBe(rows[2]);
+    expect(rows[0].active).toBe(true);
+    expect(receive.mock.lastCall?.[0].nodes).toBe(replacement);
+    expect((await api.getSnapshot()).nodes).toBe(replacement);
+    expect(call).toHaveBeenLastCalledWith('getSnapshot', [], 4);
+    await api.stop();
+    await api.getSnapshot();
+    expect(call).toHaveBeenLastCalledWith('getSnapshot', []);
+  });
+
   it('routes progress only to the active batch without serializing callbacks', async () => {
     const pending = deferred();
     const call = vi.fn(() => pending.promise);

@@ -74,7 +74,7 @@ export async function installNativeBridge(): Promise<ComponentType> {
     disposers.push(() => observer.disconnect());
     disposers.push(native.on<boolean>('youyu:settings', () => window.dispatchEvent(new Event('youyu:settings'))));
     const business = liveBusiness(
-      (name, args) => native.call<unknown>('Business.Invoke', name, args),
+      (name, args, revision = 0) => native.call<unknown>('Business.Invoke', name, args, revision),
       disposers,
       (changed) => native.on<boolean>('youyu:changed', changed),
       (listener) => native.on<ConnectivityProgress>('youyu:connectivity', listener),

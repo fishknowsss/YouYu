@@ -288,6 +288,7 @@ export type AppSnapshot = {
   status: AppStatus;
   currentNode: string;
   nodes: ProxyNode[];
+  nodesRevision?: number;
   nodeListUnavailable?: boolean;
   nodeHealth: CurrentNodeHealth;
   strategies: StrategyGroup[];

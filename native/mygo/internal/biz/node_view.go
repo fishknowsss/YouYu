@@ -110,6 +110,7 @@ func (m *MihomoProcess) ListNodes(ctx context.Context) ([]ProxyNode, error) {
 }
 
 type nodeSnapshot struct {
+	revision   uint64
 	nodes      []ProxyNode
 	strategies []StrategyGroup
 	current    string
@@ -221,6 +222,7 @@ func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups m
 		return nodeSnapshot{}, errCatalogChanged
 	}
 	if refreshed != nil {
+		m.nodeRevision++
 		if m.hasProviders {
 			clear(m.providerCache)
 			for _, provider := range refreshed.Providers {
@@ -234,6 +236,11 @@ func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups m
 		} else {
 			m.catalog = nil
 		}
+	}
+	// The revision covers names, order, delays and test results. Selection
+	// is always live. Do not reuse a transient or superseded list.
+	if len(m.pendingDelays) == 0 && m.catalog == catalog {
+		view.revision = m.nodeRevision
 	}
 	for i, name := range catalog.names {
 		node := &nodes[i]

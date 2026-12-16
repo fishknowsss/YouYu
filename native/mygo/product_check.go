@@ -350,7 +350,7 @@ func checkProductWindow() error {
 		return err
 	}
 	if other := desktop.notice; other != nil {
-		v, err := nativeEval(other, `try{await window.mygo.call('Business.Invoke','getSnapshot',[]);return false}catch{return true}`)
+		v, err := nativeEval(other, `try{await window.mygo.call('Business.Invoke','getSnapshot',[],0);return false}catch{return true}`)
 		if err != nil || v != true {
 			return fmt.Errorf("window permission: %v %v", v, err)
 		}

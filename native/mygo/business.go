@@ -114,7 +114,7 @@ type diagnosticResult struct {
 	ExportedCount int  `json:"exportedCount"`
 }
 
-func (s *Business) Invoke(ctx context.Context, method string, arguments json.RawMessage) (any, error) {
+func (s *Business) Invoke(ctx context.Context, method string, arguments json.RawMessage, nodesRevision uint64) (any, error) {
 	w := mygo.CallerWindow(ctx)
 	if w == nil || !desktop.isMainWindow(w) || mygo.CallerPage(ctx) != w.Page() {
 		return nil, errors.New("没有业务操作权限")
@@ -132,6 +132,12 @@ func (s *Business) Invoke(ctx context.Context, method string, arguments json.Raw
 	value, err := s.execute(ctx, method, args)
 	if err != nil {
 		return nil, err
+	}
+	// A revision belongs to this app process. The caller captures its own
+	// list for this request so concurrent operations can finish out of order.
+	if snap, ok := value.(biz.AppSnapshot); ok && nodesRevision != 0 && snap.NodesRevision == nodesRevision {
+		snap.Nodes = nil
+		return snap, nil
 	}
 	if method == "exportDiagnostics" {
 		report, ok := value.(biz.DiagnosticExportPayload)

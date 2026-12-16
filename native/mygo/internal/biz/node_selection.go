@@ -355,6 +355,7 @@ func (m *MihomoProcess) exitRegion(ctx context.Context, name string) (string, er
 	}
 	sample.region = result.Region
 	m.delayCache[name] = sample
+	m.nodeRevision++
 	return sample.region, nil
 }
 

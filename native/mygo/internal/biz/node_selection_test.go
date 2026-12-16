@@ -72,12 +72,15 @@ rules: ["MATCH,节点选择"]
 	if err := svc.settings.save(st); err != nil {
 		t.Fatal(err)
 	}
-	callSnapshot(t, svc, "start", "[]")
+	started := callSnapshot(t, svc, "start", "[]")
 	snap := callSnapshot(t, svc, "selectNode", `["local-b"]`)
 	meter.calls.Store(0)
 	read := callSnapshot(t, svc, "getSnapshot", "[]")
 	if read.CurrentNode != "local-b" || len(read.Nodes) != 2 || !read.Nodes[1].Active || meter.calls.Load() != 1 {
 		t.Fatalf("live groups and totals: node=%s calls=%d", read.CurrentNode, meter.calls.Load())
+	}
+	if read.NodesRevision == 0 || read.NodesRevision != snap.NodesRevision || snap.NodesRevision != started.NodesRevision {
+		t.Fatal("manual selection invalidated a stable node list")
 	}
 	if snap.CurrentNode != "local-b" || len(snap.Nodes) != 2 {
 		t.Fatal("selection not reflected", snap.CurrentNode)
@@ -171,7 +174,7 @@ rules: ["MATCH,节点选择"]
 	m.cacheMu.Lock()
 	_, oldSample := m.delayCache["local-b"]
 	m.cacheMu.Unlock()
-	if !foundNew || oldSample {
+	if !foundNew || oldSample || snap.NodesRevision == auto.NodesRevision {
 		t.Fatal("old samples or membership survived a subscription change")
 	}
 }
