@@ -16,22 +16,51 @@ import (
 	"github.com/metacubex/mihomo/tunnel"
 )
 
+type desktopGroupState struct {
+	Now   string `json:"now,omitempty"`
+	Delay uint16 `json:"delay,omitempty"`
+}
+
+func desktopDelay(proxy C.Proxy, limit uint16) uint16 {
+	history := proxy.DelayHistory()
+	for i := len(history) - 1; i >= 0; i-- {
+		if d := history[i].Delay; d > 0 && d < limit {
+			return d
+		}
+	}
+	return 0
+}
+
 func getDesktopCatalog(w http.ResponseWriter, r *http.Request) {
-	limit, err := strconv.ParseUint(r.URL.Query().Get("maxDelay"), 10, 16)
+	query := r.URL.Query()
+	limit, err := strconv.ParseUint(query.Get("maxDelay"), 10, 16)
 	if err != nil || limit == 0 {
 		render.Status(r, http.StatusBadRequest)
 		render.JSON(w, r, ErrBadRequest)
 		return
 	}
+	result := render.M{}
+	if query.Get("runtime") == "1" {
+		result["runtime"] = readDesktopUsage(false)
+	}
+	if query.Get("state") == "1" {
+		// Static membership belongs to the loaded profile. Return the live
+		// selection, including changes made by automatic groups, on every read.
+		state := make(map[string]desktopGroupState)
+		for name, proxy := range tunnel.Proxies() {
+			if group, ok := proxy.Adapter().(outboundgroup.ProxyGroup); ok {
+				state[name] = desktopGroupState{Now: group.Now(), Delay: desktopDelay(proxy, uint16(limit))}
+			}
+		}
+		result["groups"] = state
+		render.JSON(w, r, result)
+		return
+	}
 	groups := make(map[string]C.Proxy)
 	delays := make(map[string]uint16)
 	recordDelay := func(proxy C.Proxy) {
-		history := proxy.DelayHistory()
-		for i := len(history) - 1; i >= 0; i-- {
-			if d := history[i].Delay; d > 0 && uint64(d) < limit {
-				delays[proxy.Name()] = d
-				return
-			}
+		if d := desktopDelay(proxy, uint16(limit)); d > 0 {
+			delays[proxy.Name()] = d
 		}
 	}
 	proxies := tunnel.Proxies()
@@ -71,7 +100,8 @@ func getDesktopCatalog(w http.ResponseWriter, r *http.Request) {
 			providers = append(providers, entry{name, names})
 		}
 	}
-	render.JSON(w, r, render.M{"groups": groups, "delays": delays, "providers": providers})
+	result["groups"], result["delays"], result["providers"] = groups, delays, providers
+	render.JSON(w, r, result)
 }
 
 func getDesktopHTTPProviders(w http.ResponseWriter, r *http.Request) {

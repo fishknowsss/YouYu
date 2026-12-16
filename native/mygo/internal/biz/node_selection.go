@@ -169,7 +169,7 @@ func (m *MihomoProcess) updateSelection(ctx context.Context, groups map[string]m
 	live = groups
 	if expected != "" {
 		if changed {
-			live, err = m.readGroups(ctx)
+			live, err = m.selectedGroups(ctx, groups)
 			if err != nil {
 				return nil, false, err
 			}

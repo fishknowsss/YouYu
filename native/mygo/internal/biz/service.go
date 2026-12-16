@@ -831,16 +831,20 @@ func (s *Service) readSnapshot(ctx context.Context, groups map[string]mihomoProx
 	)
 	nodeListUnavailable := false
 	if running {
-		var proxyErr error
-		nodes, strategies, currentNode, proxyErr = s.mihomo.nodeView(ctx, groups)
+		view, proxyErr := s.mihomo.nodeView(ctx, groups, true)
+		nodes, strategies, currentNode = view.nodes, view.strategies, view.current
 		if proxyErr != nil {
 			nodes = []ProxyNode{}
 			nodeListUnavailable = true
 			strategies = DefaultStrategies(settings.Strategy)
 			currentNode = StrategyTargets["auto"]
 		}
-		totals, _ := s.mihomo.readStats(ctx, false)
-		rtStats = totals.RuntimeStats
+		if view.usage != nil {
+			rtStats = *view.usage
+		} else {
+			totals, _ := s.mihomo.readStats(ctx, false)
+			rtStats = totals.RuntimeStats
+		}
 	} else {
 		nodes = []ProxyNode{}
 		strategies = DefaultStrategies(settings.Strategy)
