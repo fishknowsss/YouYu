@@ -153,16 +153,18 @@ type trafficFile struct {
 }
 
 type TrafficStore struct {
-	localOnly      bool
-	mu             sync.Mutex
-	filePath       string
-	platform       PlatformAdapter
-	cached         *trafficFile
-	dirty          bool
-	lastCheckpoint time.Time
-	sample         *journalEntry
-	mergeRequired  bool
-	seed           string // immutable while the account is open, never serialized
+	localOnly       bool
+	localRestored   bool
+	firstCheckpoint bool
+	mu              sync.Mutex
+	filePath        string
+	platform        PlatformAdapter
+	cached          *trafficFile
+	dirty           bool
+	lastCheckpoint  time.Time
+	sample          *journalEntry
+	mergeRequired   bool
+	seed            string // immutable while the account is open, never serialized
 }
 
 // Decrypt only on explicit opt-in or when reopening a previously enabled
@@ -225,21 +227,6 @@ func openTrafficAccount(dir string, platform PlatformAdapter) (*TrafficStore, er
 	return s, nil
 }
 
-func (s *TrafficStore) loadLocal() error {
-	data, err := s.readBase()
-	if errors.Is(err, os.ErrNotExist) {
-		s.cached = normalizeLedger(&trafficFile{})
-		return nil
-	}
-	var f trafficFile
-	if err != nil || json.Unmarshal(data, &f) != nil || f.Version != 4 || validateLedger(&f) != nil ||
-		f.DeviceSeed != "" || len(f.ProtectedDevice) != 0 || f.Identity != nil || f.PendingReport != nil || f.PendingRegistration != nil || f.PendingUpload != 0 || f.PendingDownload != 0 {
-		return errors.New("本机流量文件异常，已保留原件")
-	}
-	s.cached = normalizeLedger(&f)
-	return s.loadSample()
-}
-
 func normalizeLedger(f *trafficFile) *trafficFile {
 	if f.Daily == nil {
 		f.Daily = map[string]trafficDay{}
@@ -261,7 +248,7 @@ func normalizeLedger(f *trafficFile) *trafficFile {
 
 func (s *TrafficStore) writeLocked(f *trafficFile) error {
 	// A new base never refers to a delta that has already been applied.
-	// Small histories fit in about one page and need only one file.
+	// Small histories use checkpoints without a separate delta.
 	previous, merged := f.SampleID, f.MergedSampleID
 	if s.sample != nil {
 		f.MergedSampleID = s.sample.ID
@@ -270,14 +257,34 @@ func (s *TrafficStore) writeLocked(f *trafficFile) error {
 	if len(f.NodeUsage) >= 32 || len(f.Daily) >= 96 {
 		f.SampleID = newUUID()
 	}
-	if err := writeJSONAtomic(s.filePath, f); err != nil {
+	var committed bool
+	var err error
+	if s.localOnly {
+		committed, err = writeLocalCheckpoint(s.filePath, f)
+		if err == nil && s.firstCheckpoint {
+			err = s.markLocalUse()
+			s.firstCheckpoint = err != nil
+		}
+	} else {
+		err = writeJSONAtomic(s.filePath, f)
+		committed = err == nil
+	}
+	if !committed {
 		f.SampleID, f.MergedSampleID = previous, merged
 		if f == s.cached {
 			s.dirty = true
 		}
 		return err
 	}
-	if s.sample != nil {
+	if err != nil {
+		// The primary has advanced. Keep its consumed ID and the prior delta
+		// intact until we can retry the mirror with all in-memory totals.
+		s.cached = f
+		s.sample = nil
+		s.dirty, s.mergeRequired = true, true
+		return err
+	}
+	if s.sample != nil || (s.localOnly && s.mergeRequired && f.MergedSampleID != "") {
 		// An interruption here is harmless. The new base records the consumed ID.
 		_ = os.Remove(s.samplePath())
 		s.sample = nil

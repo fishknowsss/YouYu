@@ -26,11 +26,11 @@ func (s *TrafficStore) readBase() ([]byte, error) {
 
 func (s *TrafficStore) loadSample() error {
 	f := s.cached
-	if f.SampleID == "" {
+	if f.SampleID == "" && !s.localOnly {
 		return nil
 	}
 	bad := errors.New("流量增量异常，已保留原件")
-	if !journalIDPattern.MatchString(f.SampleID) {
+	if f.SampleID != "" && !journalIDPattern.MatchString(f.SampleID) {
 		return bad
 	}
 	data, err := regularFile(s.samplePath(), 16<<10)
@@ -49,6 +49,12 @@ func (s *TrafficStore) loadSample() error {
 		delta.Upload > math.MaxInt64-f.TotalUpload || delta.Download > math.MaxInt64-f.TotalDownload ||
 		(!s.localOnly && (f.Identity == nil || f.Identity.VerificationStatus == "pending" ||
 			delta.Upload > math.MaxInt64-f.PendingUpload || delta.Download > math.MaxInt64-f.PendingDownload)) {
+		return bad
+	}
+	day := f.Daily[BeijingDateKey(delta.RecordedAt)]
+	nu := f.NodeUsage[delta.NodeName]
+	if delta.Upload > math.MaxInt64-day.Upload || delta.Download > math.MaxInt64-day.Download ||
+		(delta.NodeName != "" && (delta.Duration > math.MaxInt64-nu.DurationMs || delta.Upload > math.MaxInt64-nu.Upload || delta.Download > math.MaxInt64-nu.Download)) {
 		return bad
 	}
 	applyTraffic(f, !s.localOnly, delta.Upload, delta.Download, delta.NodeName, delta.Duration, delta.RecordedAt)

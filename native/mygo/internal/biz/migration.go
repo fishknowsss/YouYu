@@ -221,7 +221,7 @@ func (m *migrationRecord) importUsage(base, stage string) error {
 		TotalUpload: ledger.TotalUpload, TotalDownload: ledger.TotalDownload,
 		Daily: ledger.Daily, NodeUsage: ledger.NodeUsage, LastUpdatedAt: ledger.LastUpdatedAt,
 	})
-	if err := writeJSONAtomic(filepath.Join(stage, "local-usage.json"), local); err != nil {
+	if _, err := writeLocalCheckpoint(filepath.Join(stage, "local-usage.json"), local); err != nil {
 		return err
 	}
 	if ledger.DeviceSeed == "" {
