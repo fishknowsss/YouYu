@@ -455,3 +455,9 @@
 - 在内核 UpdateProxies 切换配置时一次性建立分组索引。桌面状态读取从同一代取分组、节点和来源，离开内核配置锁后再查实时选择。普通流量摘要直接使用连接表已有的计数，十秒采样仍逐条识别等待中的连接。没有增加常驻进程、定时器或统计副本。
 - Windows，真实内核各 240 次。4096 个本地节点的 BenchmarkLiveLargeCatalog/ConnectedSnapshot 145.00 → 108.25 µs。128 条本地连接的 BenchmarkActiveSessions/Totals 67.05 → 61.79 µs，Sample 69.62 → 72.93 µs，采样未见加速。定向 -race 覆盖普通与采样的实时计数、视图共享、托盘、外部来源、节点操作和刷新。
 - npm run build:core、validate:mihomo 通过。Windows 31,935,488 B，内核 SHA256 b936207db4e31197ae111a18e22cb990e32b2f93d9ac310c8ba77292263c0a28，源码 SHA256 aea272c78c5fcd7b2c90e3c7943d1ae3d001e0eb6bf1a944573f0e7055d1c41e。
+
+## 2026-12-16，网络通知中断恢复与 Mac 编译
+
+- Windows 注册接口失败，或 Mac 的网络监听子进程意外退出时，保留上次路由签名重新订阅。连续失败的间隔为 1、4、16、60 秒，正常监听没有重试计时器。停止立即取消等待，稳定期间没有额外查询。TestWindowsListenerRecovery 使用真实系统接口，终止首次订阅后约 1.01 秒再次收到初始通知，正常取消后未留下监听。
+- Windows TestLiveRouteRecovery，真实精简内核、回环连接、输入离线与原线路恢复事件。三次连接失败后切换到正常节点，原有数据流读完，后续请求成功。未改本机代理、切换实际网卡或提权。
+- a5cd077 的对应源码包按内置 YouYu-build.txt 命令在 Windows 交叉编译 GOOS=darwin、GOARCH=arm64、CGO_ENABLED=0。内核 28,409,954 B，SHA256 f0a9d19b79404352e2479537a04364896537365c1176a88123648e8d38f5da28，仅供 Mac 原生构建对照。共享业务的普通及 youyucheck 测试程序均可交叉编译。主包采用 cgo 生成声明与 darwin/arm64 实际 Go 依赖编译 26 / 34 个文件，尚未链接 AppKit、执行 Swift 或在 Mac 启动。
