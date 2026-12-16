@@ -439,7 +439,7 @@ func (s *Service) startFromLocked(ctx context.Context, source subscriptionSource
 	defer cancel()
 	remoteSnap := c.active()
 	if remoteSnap.Binding != "" && !remoteSnap.Ready {
-		if err := s.syncCloudLocked(ctx, c, false); err != nil {
+		if err := s.syncCloudLocked(ctx, c, cloudTransition); err != nil {
 			return err
 		}
 		remoteSnap = c.active()
