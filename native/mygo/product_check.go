@@ -286,7 +286,7 @@ func verifyHibernateCycles() error {
 		}
 		if err := nativeUntil(func() bool {
 			w := desktop.mainWindow()
-			if w == nil {
+			if w == nil || !w.IsVisible() {
 				return false
 			}
 			v, evalErr := nativeEval(w, `return !!document.querySelector('.advanced-shell, .easy-power-button') && window.__youyuSmokeErrors.length===0;`)
@@ -300,6 +300,9 @@ func verifyHibernateCycles() error {
 			maxReopen = elapsed
 		}
 		_, err = desktop.perform(context.Background(), func() (DesktopReply, error) {
+			if desktop.mainProbe != nil || !desktop.mainReady {
+				return DesktopReply{}, errors.New("window did not release its readiness probe")
+			}
 			desktop.hideMainLocked()
 			return DesktopReply{}, nil
 		})
@@ -392,7 +395,7 @@ func checkProductWindow() error {
 		if err := check("prepare reload", `window.__beforeReload=true;return true;`); err != nil {
 			return err
 		}
-		w.Page().Reload()
+		desktop.action(func() { desktop.recoverWindow(w, false) })
 		if err := until(`return !window.__beforeReload && !!document.querySelector(".advanced-shell .version-chip") && window.__youyuSmokeErrors.length===0;`); err != nil || w.ContentBounds() != before {
 			return fmt.Errorf("professional window changed on reload: %v, %+v -> %+v", err, before, w.ContentBounds())
 		}

@@ -105,6 +105,11 @@ type Desktop struct {
 	frame                *frameMotion
 	mainReady            bool
 	mainShowPending      bool
+	mainPassive          bool
+	mainProbe            *time.Timer
+	mainLoadExpired      bool
+	lastMainRecovery     time.Time
+	lastNoticeRecovery   time.Time
 	settingsPending      bool
 	mainHibernateAt      time.Time
 	mainGen              uint64
@@ -242,23 +247,8 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 		})
 	}
 	return d.perform(ctx, func() (DesktopReply, error) {
-		switch op {
-		case "mainReady":
-			if d.main == w && !d.mainReady {
-				d.mainReady = true
-				if d.mainShowPending {
-					d.mainShowPending = false
-					d.presentMainLocked()
-				} else if !verifyWindow && !d.openedAtLogin {
-					d.main.Show()
-				}
-			}
-			if d.main == w {
-				if input.Value {
-					d.deliverSettings()
-				}
-				desktopMounted(input.Value)
-			}
+		if op == "mainReady" && d.main == w {
+			d.rendererReady(input.Value)
 		}
 		reply := DesktopReply{Role: role}
 		if role == "main" {
@@ -298,6 +288,11 @@ func (d *Desktop) action(fn func()) {
 }
 
 func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
+	w.Page().OnRenderProcessGone(func(reason string) {
+		if reason == "crashed" || reason == "terminated" || reason == "browser-exited" {
+			d.action(func() { d.recoverWindow(w, reason == "browser-exited") })
+		}
+	})
 	w.Page().OnPageTitleUpdated(func(e *mygo.TitleEvent) { e.PreventDefault() })
 	w.Page().OnWillNavigate(func(e *mygo.NavigateEvent) {
 		u, err := url.Parse(e.URL)
@@ -422,13 +417,7 @@ func (d *Desktop) hibernateMainLocked() {
 		d.mainHibernateAt = time.Now().Add(100 * time.Millisecond)
 		return
 	}
-	d.rememberMainBounds()
-	old := d.main
-	d.clearWindowRole(old, "main")
-	d.mainReady = false
-	d.mainShowPending = false
-	d.mainGen++
-	old.Destroy()
+	d.retireMain()
 	go debug.FreeOSMemory()
 }
 
@@ -476,10 +465,7 @@ func (d *Desktop) hideNoticeLocked() {
 		return
 	}
 	if d.canHibernateWindows() && d.noticeSnapshot.UserNotice == nil {
-		old := d.notice
-		d.clearWindowRole(old, "notice")
-		d.noticeReady = false
-		old.Destroy()
+		d.retireNotice()
 		return
 	}
 	d.notice.Hide()
@@ -513,6 +499,7 @@ func initDesktop(d *Desktop) error {
 	a := d.petDisplay.WorkArea
 	if verifyWindow || acceptingInstallation || !d.openedAtLogin {
 		d.createMainWindowLocked(primary)
+		d.mainShowPending = !verifyWindow && !d.openedAtLogin
 	}
 	configureMacMenu()
 	b := mygo.Rectangle{X: a.X + a.Width - 190, Y: a.Y + a.Height - 212, Width: 190, Height: 212}
@@ -588,7 +575,7 @@ func (d *Desktop) load() error {
 			return err
 		}
 		if !verifyWindow {
-			go d.waitForRenderer(d.main, d.mainGen)
+			d.watchRenderer(false)
 		}
 	}
 	if d.notice != nil {
@@ -599,59 +586,6 @@ func (d *Desktop) load() error {
 	return nil
 }
 
-func (d *Desktop) waitForRenderer(w *mygo.Window, gen uint64) {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	ticker := time.NewTicker(250 * time.Millisecond)
-	defer ticker.Stop()
-	ready := false
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-d.stop:
-			return
-		case <-ticker.C:
-		}
-		if d.mainWindow() != w {
-			return
-		}
-		var readyAlready bool
-		if _, err := d.perform(ctx, func() (DesktopReply, error) {
-			readyAlready = d.mainReady || d.mainGen != gen
-			return DesktopReply{}, nil
-		}); err != nil || readyAlready {
-			return
-		}
-		// Give a hidden WKWebView a chance to finish the layout after its
-		// modules mount. This also covers a lost renderer-ready notification.
-		mounted, err := w.Page().EvalContext(ctx, `document.querySelector('.app-shell') ? 'ready' : document.querySelector('.renderer-snapshot-actions,.renderer-snapshot-state[role="alert"]') ? 'error' : ''`)
-		if err != nil || mounted != "ready" && mounted != "error" {
-			ready = false
-			continue
-		}
-		if ready {
-			_, _ = d.perform(ctx, func() (DesktopReply, error) {
-				if d.main == w && d.mainGen == gen && !d.mainReady {
-					d.mainReady = true
-					if d.mainShowPending {
-						d.mainShowPending = false
-						d.presentMainLocked()
-					} else if !d.openedAtLogin {
-						d.main.ShowInactive()
-					}
-					if mounted == "ready" {
-						d.deliverSettings()
-					}
-					desktopMounted(mounted == "ready")
-				}
-				return DesktopReply{}, nil
-			})
-			return
-		}
-		ready = true
-	}
-}
 func (d *Desktop) shutdown() {
 	if d.stopping.Swap(true) {
 		return
@@ -822,7 +756,12 @@ func (d *Desktop) presentMainLocked() {
 	d.main.Focus()
 }
 func (d *Desktop) showMain() {
+	d.mainPassive = false
 	d.mainHibernateAt = time.Time{}
+	// An explicit request can retry a load that never reached the bridge.
+	if d.mainLoadExpired {
+		d.retireMain()
+	}
 	if d.main == nil {
 		var screen mygo.Display
 		if d.lastMainBounds.Width > 0 {
@@ -838,10 +777,11 @@ func (d *Desktop) showMain() {
 		w := d.createMainWindowLocked(screen)
 		d.mainShowPending = true
 		if err := w.Page().LoadURL("/?native=1"); err != nil {
-			log.Printf("重建主窗口失败: %v", err)
+			d.retireMain()
+			log.Print("重建主窗口失败")
 			return
 		}
-		go d.waitForRenderer(w, d.mainGen)
+		d.watchRenderer(false)
 		return
 	}
 	if !d.mainReady {
@@ -877,7 +817,8 @@ func (d *Desktop) publishNotice() {
 	if d.noticeSnapshot.UserNotice != nil && d.notice == nil {
 		w := d.createNoticeWindowLocked()
 		if err := w.Page().LoadURL("/?native=1&view=notice"); err != nil {
-			log.Printf("加载通知窗口失败: %v", err)
+			d.retireNotice()
+			log.Print("加载通知窗口失败")
 		}
 		return
 	}

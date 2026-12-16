@@ -1,0 +1,139 @@
+package main
+
+import (
+	"context"
+	"log"
+	"time"
+
+	"github.com/egoist/mygo"
+)
+
+func (d *Desktop) cancelProbe() {
+	d.mainLoadExpired = false
+	if d.mainProbe != nil {
+		d.mainProbe.Stop()
+		d.mainProbe = nil
+	}
+}
+
+// React normally signals readiness itself. Probe only a slow or lost
+// notification, off the desktop thread, never polling a healthy renderer.
+func (d *Desktop) watchRenderer(last bool) {
+	d.cancelProbe()
+	w, gen := d.main, d.mainGen
+	delay := 1500 * time.Millisecond
+	if last {
+		delay = 6 * time.Second
+	}
+	d.mainProbe = time.AfterFunc(delay, func() {
+		if d.stopping.Load() || d.mainWindow() != w {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		state, err := w.Page().EvalContext(ctx, `document.querySelector('.app-shell') ? 'ready' : document.querySelector('.renderer-snapshot-actions,.renderer-snapshot-state[role="alert"],.renderer-error-state') ? 'error' : ''`)
+		d.action(func() {
+			if d.main != w || d.mainGen != gen || d.mainReady {
+				return
+			}
+			d.mainProbe = nil
+			if err == nil && (state == "ready" || state == "error") {
+				d.rendererReady(state == "ready")
+			} else if !last {
+				d.watchRenderer(true)
+			} else {
+				// A slow page can still report readiness. Only an explicit
+				// activation should discard it and try again.
+				d.mainLoadExpired = true
+				log.Print("窗口尚未就绪，可从托盘重新打开")
+			}
+		})
+	})
+}
+
+func (d *Desktop) rendererReady(mounted bool) {
+	d.cancelProbe()
+	if !d.mainReady {
+		d.mainReady = true
+		if d.mainShowPending {
+			d.mainShowPending = false
+			if d.mainPassive {
+				d.main.ShowInactive()
+			} else {
+				d.presentMainLocked()
+			}
+		}
+	}
+	if mounted {
+		d.deliverSettings()
+	}
+	desktopMounted(mounted)
+}
+
+func (d *Desktop) retireMain() {
+	d.cancelProbe()
+	d.rememberMainBounds()
+	old := d.main
+	d.clearWindowRole(old, "main")
+	d.mainReady, d.mainShowPending, d.mainPassive = false, false, false
+	d.mainHibernateAt = time.Time{}
+	d.mainGen++
+	old.Destroy()
+}
+
+func (d *Desktop) retireNotice() {
+	old := d.notice
+	d.clearWindowRole(old, "notice")
+	d.noticeReady = false
+	old.Destroy()
+}
+
+// Keep the business service, tray and native pet alive. A lost browser
+// invalidates both WebViews. An individual lost renderer can reload in place.
+func (d *Desktop) recoverWindow(source *mygo.Window, browser bool) {
+	if d.stopping.Load() || source == nil || (source != d.main && source != d.notice) {
+		return
+	}
+	now := time.Now()
+	if d.notice != nil && (source == d.notice || browser) {
+		d.retireNotice()
+		if d.noticeSnapshot.UserNotice != nil && now.Before(d.noticeExpiry) && now.Sub(d.lastNoticeRecovery) > 10*time.Second {
+			d.lastNoticeRecovery = now
+			// Release both invalid controls before creating a replacement.
+			defer d.publishNotice()
+		}
+	}
+	w := d.main
+	if w == nil || source != w && !browser {
+		return
+	}
+	if f := d.frame; f != nil {
+		w.SetContentBounds(f.target)
+		d.finishMode(f.mode, f.target)
+		d.frame = nil
+		f.done <- false
+	}
+	pending := d.mainShowPending
+	if !pending && (!w.IsVisible() || browser && w.IsMinimized()) {
+		d.retireMain()
+		return
+	}
+	// A persistently failing document must not spin up a new WebView in a loop.
+	if now.Sub(d.lastMainRecovery) <= 10*time.Second {
+		d.retireMain()
+		log.Print("窗口连续退出，可从托盘重新打开")
+		return
+	}
+	d.lastMainRecovery = now
+	if browser || !d.mainReady {
+		passive := !pending && !w.IsFocused()
+		d.retireMain()
+		d.showMain()
+		d.mainPassive = passive
+		return
+	}
+	d.mainReady = false
+	d.mainGen++
+	w.Page().Reload()
+	d.watchRenderer(false)
+}
