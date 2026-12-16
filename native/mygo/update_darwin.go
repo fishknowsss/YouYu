@@ -31,9 +31,12 @@ func currentApp() (string, error) {
 	return parent, nil
 }
 
-func canApplyUpdate() bool {
+func checkUpdateInstall() error {
 	app, err := currentApp()
-	return err == nil && syscall.Access(filepath.Dir(app), 2) == nil
+	if err != nil || syscall.Access(filepath.Dir(app), 2) != nil {
+		return errInstallRequired
+	}
+	return nil
 }
 
 func stageUpdate(ctx context.Context, file *update.File, r update.Release) (*install.Pending, error) {

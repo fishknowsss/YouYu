@@ -27,12 +27,18 @@ func runPlatformHelper(args []string) bool {
 		}
 		return true
 	}
-	if windows.GetCurrentProcessToken().IsElevated() {
-		showStartupError("请以普通用户身份打开 YouYu。开启 TUN 时，系统会单独请求授权。")
-		return true
+	// The desktop follows the caller's token (asInvoker). Only the per-user
+	// installation handoff and uninstaller require a standard token.
+	if len(args) != 1 || verification.parse != nil {
+		return false
 	}
-	if len(args) == 1 && args[0] == install.UninstallArgument && verification.parse == nil {
-		if err := install.Uninstall(); err != nil {
+	switch args[0] {
+	case install.AcceptArgument:
+		return windows.GetCurrentProcessToken().IsElevated()
+	case install.UninstallArgument:
+		if windows.GetCurrentProcessToken().IsElevated() {
+			showStartupError("请以普通权限卸载 YouYu。")
+		} else if err := install.Uninstall(); err != nil {
 			showStartupError(err.Error())
 		}
 		return true

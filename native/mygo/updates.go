@@ -17,6 +17,7 @@ type desktopUpdateState = biz.AppUpdateSnapshot
 // Set only in distribution builds. Development and acceptance builds do not
 // contact public update services.
 var updatePublicKey string
+var errInstallRequired = errors.New("请先安装 YouYu，再使用自动更新")
 var updateChanged = make(chan struct{}, 1)
 var updateEvent = mygo.NewEvent[desktopUpdateState]("youyu:update")
 var firstDesktop, updateSchedule sync.Once
@@ -166,8 +167,8 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 	}
 
 	r := updates.offer.Release()
-	if !canApplyUpdate() {
-		return fail("请先安装 YouYu，再使用自动更新")
+	if err := checkUpdateInstall(); err != nil {
+		return fail(err.Error())
 	}
 	state.Status = "downloading"
 	state.Message = ""

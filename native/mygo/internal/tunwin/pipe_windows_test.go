@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -14,8 +13,20 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+var testPipeID string
+
+func TestMain(m *testing.M) {
+	// The same-token launch starts this test executable with the production
+	// helper arguments. Only run the pipe fixture in the child.
+	if len(os.Args) == 3 && os.Args[1] == Argument {
+		testPipeID = os.Args[2]
+		os.Args = []string{os.Args[0], "-test.run=^TestTunnelPipeBoundary$"}
+	}
+	os.Exit(m.Run())
+}
+
 func TestTunnelPipeBoundary(t *testing.T) {
-	if id := os.Getenv("YOUYU_TEST_PIPE"); id != "" {
+	if id := testPipeID; id != "" {
 		// No UAC, device, routing change or privileged command in this fixture.
 		pipe, err := openPipe(id)
 		if err != nil {
@@ -63,31 +74,19 @@ func TestTunnelPipeBoundary(t *testing.T) {
 	if unsafe.Sizeof(shellExecuteInfo{}) != 112 {
 		t.Fatal("incorrect x64 shell structure")
 	}
-	var helper *exec.Cmd
 	launch := func(ctx context.Context, id string) (windows.Handle, error) {
-		exe, err := os.Executable()
-		if err != nil {
-			return 0, err
-		}
-		helper = exec.Command(exe, "-test.run=^TestTunnelPipeBoundary$")
-		helper.Env = append(os.Environ(), "YOUYU_TEST_PIPE="+id)
-		helper.Stdout, helper.Stderr = os.Stdout, os.Stderr
-		if err = helper.Start(); err != nil {
-			return 0, err
-		}
-		return windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(helper.Process.Pid))
+		// Exercise the direct path without requesting or changing privileges.
+		return launchForToken(ctx, id, true)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	lost := make(chan struct{}, 1)
 	c := Controller{OnUnexpectedExit: func() { lost <- struct{}{} }}
-	defer func() {
-		if helper != nil && helper.Process != nil && helper.ProcessState == nil {
-			_ = helper.Process.Kill()
-			_ = helper.Wait()
-		}
-	}()
+	defer c.Call(ctx, "stop", biz.TunnelTarget{})
 	target := biz.TunnelTarget{ProcessID: uint32(os.Getpid()), MixedPort: 40019, DNSPort: 42019}
+	if err := c.Call(ctx, "authorize", target); err != nil || c.process != 0 || c.pipe != 0 {
+		t.Fatal("preflight must accept the current token without starting a session", err)
+	}
 	if err := c.start(ctx, target, launch); err != nil {
 		t.Fatal(err)
 	}
@@ -99,11 +98,18 @@ func TestTunnelPipeBoundary(t *testing.T) {
 	if err := c.Call(ctx, "status", another); err == nil {
 		t.Fatal("stale peer accepted")
 	}
+	var helper windows.Handle
+	self := windows.CurrentProcess()
+	if err := windows.DuplicateHandle(self, c.process, self, &helper, windows.PROCESS_QUERY_LIMITED_INFORMATION, false, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(helper)
 	if err := c.Call(ctx, "stop", biz.TunnelTarget{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := helper.Wait(); err != nil {
-		t.Fatal(err)
+	var code uint32
+	if err := windows.GetExitCodeProcess(helper, &code); err != nil || code != 0 {
+		t.Fatal("helper did not exit cleanly", code, err)
 	}
 	select {
 	case <-lost:
@@ -116,10 +122,9 @@ func TestTunnelPipeBoundary(t *testing.T) {
 	if err := c.start(ctx, target, launch); err != nil {
 		t.Fatal(err)
 	}
-	if err := helper.Process.Kill(); err != nil {
+	if err := windows.TerminateProcess(c.process, 1); err != nil {
 		t.Fatal(err)
 	}
-	_ = helper.Wait()
 	select {
 	case <-lost:
 	case <-time.After(2 * time.Second):
@@ -153,6 +158,9 @@ func TestTunnelRejectsOtherPipeClientAndCancellation(t *testing.T) {
 	}
 	if err = c.start(ctx, biz.TunnelTarget{}, launch); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("ignored cancellation")
+	}
+	if err = c.Call(ctx, "authorize", biz.TunnelTarget{}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("ignored canceled authorization", err)
 	}
 	if err = c.start(context.Background(), biz.TunnelTarget{}, launch); !errors.Is(err, errPeer) {
 		t.Fatal("invalid request accepted")

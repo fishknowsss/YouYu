@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"os"
@@ -179,6 +180,32 @@ func sampleIdle(t *testing.T, root uint32, phase string, interval time.Duration)
 	return last
 }
 
+func checkWindowsLaunchManifest(t *testing.T, exe string) {
+	t.Helper()
+	image, err := windows.LoadLibraryEx(exe, 0, windows.LOAD_LIBRARY_AS_DATAFILE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.FreeLibrary(image)
+	resource, err := windows.FindResource(image, windows.CREATEPROCESS_MANIFEST_RESOURCE_ID, windows.RT_MANIFEST)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := windows.LoadResourceData(image, resource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var app struct {
+		Execution struct {
+			Level    string `xml:"level,attr"`
+			UIAccess string `xml:"uiAccess,attr"`
+		} `xml:"trustInfo>security>requestedPrivileges>requestedExecutionLevel"`
+	}
+	if err := xml.Unmarshal(data, &app); err != nil || app.Execution.Level != "asInvoker" || app.Execution.UIAccess != "false" {
+		t.Fatalf("unexpected desktop execution level: %+v %v", app.Execution, err)
+	}
+}
+
 // Exercises the normal GUI executable without the verification tag. Only a
 // disposable APPDATA profile is used. This never requests a real proxy change.
 func TestWindowsProductProcess(t *testing.T) {
@@ -199,6 +226,9 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 		t.Fatal(err)
 	}
 	exe := filepath.Join(dist, "YouYu.exe")
+	if !login && !pet {
+		checkWindowsLaunchManifest(t, exe)
+	}
 	base, err := os.MkdirTemp("", "yy-")
 	if err != nil {
 		t.Fatal(err)
@@ -256,11 +286,22 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 		t.Fatal(err)
 	}
 	var creation, exitTime, kernel, user windows.Filetime
+	var token windows.Token
+	if err := windows.OpenProcessToken(h, windows.TOKEN_QUERY, &token); err != nil {
+		windows.CloseHandle(h)
+		t.Fatal(err)
+	}
+	elevated := token.IsElevated()
+	token.Close()
 	err = windows.GetProcessTimes(h, &creation, &exitTime, &kernel, &user)
 	windows.CloseHandle(h)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if elevated != windows.GetCurrentProcessToken().IsElevated() {
+		t.Fatal("desktop changed the caller's elevation level")
+	}
+	t.Logf("desktop inherited caller token, elevated=%t", elevated)
 	created := time.Unix(0, creation.Nanoseconds()).Sub(started)
 	t.Logf("OS creation stamp at %dms, Start returned after another %dms", created.Milliseconds(), (spawnDelay - created).Milliseconds())
 	defer func() {

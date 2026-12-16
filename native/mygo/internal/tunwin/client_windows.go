@@ -43,17 +43,13 @@ func (c *Controller) Call(ctx context.Context, op string, target biz.TunnelTarge
 		}
 		return nil
 	case "authorize":
-		// No persistent installation. UAC only appears when starting a real
-		// connection, after the ordinary local core is ready.
-		if windows.GetCurrentProcessToken().IsElevated() {
-			return errors.New("请以普通用户身份打开 YouYu")
-		}
+		// Defer any UAC request until the local core is ready.
 		return ctx.Err()
 	case "start":
 		if c.process != 0 {
 			return errors.New("上次 TUN 会话尚未退出")
 		}
-		return c.start(ctx, target, requestElevation)
+		return c.start(ctx, target, launchSession)
 	default:
 		return errors.New("不支持的 TUN 操作")
 	}
@@ -173,12 +169,13 @@ type shellExecuteInfo struct {
 
 var shellExecuteEx = windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW")
 
-func requestElevation(ctx context.Context, id string) (windows.Handle, error) {
+func launchSession(ctx context.Context, id string) (windows.Handle, error) {
+	return launchForToken(ctx, id, windows.GetCurrentProcessToken().IsElevated())
+}
+
+func launchForToken(ctx context.Context, id string, elevated bool) (windows.Handle, error) {
 	if _, err := pipePath(id); err != nil {
 		return 0, err
-	}
-	if windows.GetCurrentProcessToken().IsElevated() {
-		return 0, errDenied
 	}
 	if err := ctx.Err(); err != nil {
 		return 0, err
@@ -186,6 +183,20 @@ func requestElevation(ctx context.Context, id string) (windows.Handle, error) {
 	exe, err := os.Executable()
 	if err != nil || !filepath.IsAbs(exe) {
 		return 0, errPeer
+	}
+	file, _ := windows.UTF16PtrFromString(exe)
+	dir, _ := windows.UTF16PtrFromString(filepath.Dir(exe))
+	if elevated {
+		// Keep the same isolated helper and handshake, without another runas.
+		args, _ := windows.UTF16PtrFromString(windows.ComposeCommandLine([]string{exe, Argument, id}))
+		var si windows.StartupInfo
+		si.Cb = uint32(unsafe.Sizeof(si))
+		var pi windows.ProcessInformation
+		if err := windows.CreateProcess(file, args, nil, nil, false, windows.CREATE_NO_WINDOW, nil, dir, &si, &pi); err != nil {
+			return 0, errNotReady
+		}
+		windows.CloseHandle(pi.Thread)
+		return pi.Process, nil
 	}
 	type result struct {
 		handle windows.Handle
@@ -199,8 +210,6 @@ func requestElevation(ctx context.Context, id string) (windows.Handle, error) {
 			defer windows.CoUninitialize()
 		}
 		verb, _ := windows.UTF16PtrFromString("runas")
-		file, _ := windows.UTF16PtrFromString(exe)
-		dir, _ := windows.UTF16PtrFromString(filepath.Dir(exe))
 		params, _ := windows.UTF16PtrFromString(Argument + " " + id)
 		const keepHandle = 0x40
 		const synchronous = 0x100
