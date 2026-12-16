@@ -359,3 +359,8 @@
 
 - Windows 在工作线程解码时直接排列为预乘 BGRA，窗口线程每帧只需拷贝。Mac 继续预乘 RGBA。共享播放器为短循环最多复用四张裁剪图，按原图和变换匹配。靠边睡眠只留一张静止身体，呼吸姿态仍按实际时间绘制，睡眠字形和焦点独立。改变显示比例、减少动态效果、停靠和关闭时清理不再使用的资源。没有改变动作顺序、尺寸或帧率。
 - Windows，BenchmarkLayeredSprite 各 150 帧，含绘制和写入位图，不含系统合成。1 倍待机 273.1 → 11.8 μs，右缘睡眠 178.0 → 7.0 μs，底部睡眠 179.8 → 146.8 μs。2 倍依次 1089.6 → 35.5、719.5 → 25.9、713.1 → 583.9 μs。2 倍待机样本额外保留约 761 KiB，右缘睡眠约 259 KiB。测试对照两种像素排列、焦点逐帧切换和 1、1.5、2 倍显示。24 状态合成图 SHA256 仍是 941bfceb8cb2c8a1fe8b943a813843dc3a5134a5707ca74124b2dcb06a9f3eca。原生分层窗口透明角、主体命中、回车和双击均通过。未在 Mac 实机测绘制耗时。
+
+## 2026-12-16，双端接续与组合检查
+
+- 基于 82f2278，Windows 本地 npm run typecheck、lint、vet、validate:repo 和 npm test 通过。Vitest 默认并行 41 个文件 271 项，Go 普通和 youyucheck 两组通过。
+- 额外核对 Darwin 分支时发现 network_check.go 仍导入已不再使用的 strings，移除后两种构建的 Go 文件均通过编译。方法为 Windows 本地 go tool cgo 从 pet_surface_darwin.go 和 tunnel_darwin.go 的声明生成调用端，GOOS=darwin GOARCH=arm64 的依赖导出表及嵌入资源交给 go tool compile，含测试普通 25 个文件，youyucheck 33 个。C 类型按本机头文件生成，仅覆盖 Go 层，未编译链接 AppKit、Objective-C 或 Swift，不能替代 Mac 原生构建与实机测试。
