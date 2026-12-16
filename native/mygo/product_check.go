@@ -34,6 +34,22 @@ func fixtureNodeCount() int {
 // The native acceptance window uses real stores and renderer actions in an
 // ephemeral account. Its TLS endpoints and diagnostics are loopback-only.
 func configureWindowFixture() (string, func(), error) {
+	if verifyDelivery() {
+		// Business.start creates a fresh, isolated profile before calling us.
+		// Missing or truncated, the main file must recover before the first view.
+		for suffix, data := range map[string]string{
+			"":       "{damaged",
+			".bak":   `{"version":4,"totalUpload":30,"totalDownload":38,"sampleId":"91e45e80-8fe8-43a0-94c0-632031f0dfea"}`,
+			".delta": `{"id":"91e45e80-8fe8-43a0-94c0-632031f0dfea","upload":7,"download":11,"recordedAt":"2026-12-10T00:00:00Z"}`,
+		} {
+			if suffix == "" && os.Getenv("YOUYU_VERIFY_DELIVERY") == "missing" {
+				continue
+			}
+			if err := os.WriteFile(filepath.Join(dataDir, "local-usage.json"+suffix), []byte(data), 0600); err != nil {
+				return "", nil, err
+			}
+		}
+	}
 	var server *httptest.Server
 	var fixtureMu sync.Mutex
 	gate := make(chan struct{})
@@ -61,7 +77,14 @@ func configureWindowFixture() (string, func(), error) {
 		switch r.URL.Path {
 		case "/api/activate":
 			fmt.Fprintf(w, `{"name":"本机验收","userId":"window-user","deviceId":"window-device","traffic":{"totalUpload":0,"totalDownload":0,"todayUpload":0,"todayDownload":0,"date":"%s"}}`, time.Now().Format("2006-01-02"))
-		case "/sub":
+		case "/missing":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case "/bad":
+			fmt.Fprint(w, "proxies: [{name: bad, type: invalid-transport}]\n")
+		case "/sub", "/same":
+			if r.URL.Path == "/same" {
+				sameRequests.Add(1)
+			}
 			if pauseSubscription.Load() {
 				pendingSubscription.Add(1)
 				defer pendingSubscription.Add(-1)
@@ -83,6 +106,11 @@ func configureWindowFixture() (string, func(), error) {
 			fmt.Fprintf(w, "proxy-groups:\n  - {name: 节点选择, type: select, proxies: [%s]}\nrules:\n  - MATCH,节点选择\n", strings.Join(names, ", "))
 			return
 		case "/api/config":
+			if policyUnavailable.Load() {
+				failedPolicies.Add(1)
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 			if liveNetworkCheck {
 				fmt.Fprintf(w, `{"config":{"version":1,"enabled":true,"ruleProfile":"subscription","subscriptionUrl":"%s/sub","directRules":[],"proxyRules":[]}}`, server.URL)
 				return
@@ -125,6 +153,10 @@ func configureWindowFixture() (string, func(), error) {
 	_ = os.Setenv("SSL_CERT_FILE", path)
 	delayRequests.Store(0)
 	delayServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/delivery" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		n := delayRequests.Add(1)
 		if start := holdDelaysAfter.Load(); start != 0 {
 			if n > start {
@@ -150,10 +182,19 @@ func configureWindowFixture() (string, func(), error) {
 		server.Close()
 	}
 	checkSubscription = server.URL + "/sub"
+	checkDestination = delayServer.URL + "/delivery"
 	return server.URL, cleanup, nil
 }
 
-var checkSubscription string
+var checkSubscription, checkDestination string
+var policyUnavailable atomic.Bool
+var sameRequests, failedPolicies atomic.Int32
+
+func verifyDelivery() bool {
+	mode := os.Getenv("YOUYU_VERIFY_DELIVERY")
+	return verifyWindow && !liveNetworkCheck && (mode == "1" || mode == "missing") && strings.HasPrefix(filepath.Base(dataDir), "youyu-window-")
+}
+
 var releaseProbe func()
 var probeRequests, delayRequests, pendingSync, holdDelaysAfter atomic.Int32
 var pauseSync, pauseSubscription atomic.Bool
@@ -408,6 +449,17 @@ func checkProductWindow() error {
 		}
 		fmt.Printf("Professional reload retained %+v\n", before)
 	}
+	if verifyDelivery() {
+		if err := until(`const values=Array.from(document.querySelectorAll('.runtime-metric strong'),x=>x.textContent);return values[2]==='37B'&&values[3]==='49B';`); err != nil {
+			return fmt.Errorf("recovered local usage missing on dashboard: %w", err)
+		}
+		saved, _ := filepath.Glob(filepath.Join(dataDir, "local-usage.json.damaged-*"))
+		missing := os.Getenv("YOUYU_VERIFY_DELIVERY") == "missing"
+		if (!missing && len(saved) != 1) || (missing && len(saved) != 0) {
+			return errors.New("incorrect preservation of the original usage file")
+		}
+		fmt.Printf("Delivery: recovered local usage 37B / 49B including delta on dashboard, missing=%t archived_originals=%d\n", missing, len(saved))
+	}
 	if err := capture("home"); err != nil {
 		return err
 	}
@@ -537,6 +589,11 @@ b.click();return true;`); err != nil {
 	}
 	if os.Getenv("YOUYU_VERIFY_MOTION_REPORT") == "" {
 		if err := verifyCoreRecovery(check, until); err != nil {
+			return err
+		}
+	}
+	if verifyDelivery() {
+		if err := checkDeliveryWindow(check, until); err != nil {
 			return err
 		}
 	}

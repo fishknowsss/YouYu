@@ -127,3 +127,6 @@ func (s *Service) TerminateTestCore() error {
 	}
 	return m.cmd.Process.Kill()
 }
+
+// Exposed only to the native fixture, never to a renderer.
+func (s *Service) TestProxyURL() string { return s.proxyURL() }

@@ -4,8 +4,14 @@ package main
 
 import (
 	"fmt"
-	"github.com/egoist/mygo"
+	"net/http"
+	"net/url"
 	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
 )
 
 func checkFirstUse(w *mygo.Window, check func(string, string) error, until func(string) error) error {
@@ -368,4 +374,196 @@ Array.from(document.querySelectorAll(".node .delay")).some(d=>parseInt(d.textCon
 	}
 	fmt.Printf("Node progress: streamed partial results, switched to Local 002 during batch, stopped after %d local probes\n", delayRequests.Load()-start)
 	return check("return from node tests", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="首页").click();return true;`)
+}
+
+// Exercise the WebView bridge and the controls that actually present opt-in
+// errors and local consent. Both the proxy and the origin belong to this run.
+func checkDeliveryWindow(check func(string, string) error, until func(string) error) error {
+	root := strings.TrimSuffix(checkSubscription, "/sub")
+	service.mu.Lock()
+	engine := service.engine
+	service.mu.Unlock()
+	if engine == nil {
+		return fmt.Errorf("missing delivery service")
+	}
+	forward := func(previous string) error {
+		proxy := engine.TestProxyURL()
+		u, err := url.Parse(proxy)
+		if err != nil || u.Hostname() != "127.0.0.1" || u.Port() == "" || previous != "" && proxy != previous {
+			return fmt.Errorf("lost the local listener")
+		}
+		client := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u), DisableKeepAlives: true}}
+		r, err := client.Get(checkDestination)
+		if err != nil {
+			return fmt.Errorf("window forwarding: %w", err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusNoContent {
+			return fmt.Errorf("window forwarding status %d", r.StatusCode)
+		}
+		return nil
+	}
+
+	if err := check("baseline settings", `const s=await window.youyu.saveSettings({mode:"global",strategy:"manual",selectedNode:"Local 001"},"advanced-save");return s.status==="stopped"&&s.mode==="global"&&s.strategy==="manual"&&!s.cloudEnabled;`); err != nil {
+		return err
+	}
+	if err := check("compact delivery", `document.querySelector(".mac-mode-button").click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !document.documentElement.dataset.youyuTransition && !!document.querySelector(".easy-power-button")`); err != nil {
+		return err
+	}
+	for _, suffix := range []string{"/bad", "/missing"} {
+		if err := check("reject compact start "+suffix, fmt.Sprintf(`const api=window.youyu;
+			try{await api.saveSettings({subscriptionUrl:%q,mode:"rule",strategy:"auto",selectedNode:null},"easy-start");return false;}catch{}
+			const s=await api.getSnapshot();return s.status!=="running" && s.subscriptionUrl===%q && s.mode==="global" && s.strategy==="manual";`, root+suffix, checkSubscription)); err != nil {
+			return err
+		}
+	}
+	const running = `const s=await window.youyu.getSnapshot();return s.status==="running"&&!s.cloudEnabled&&s.currentNode==="Local 001"&&s.mode==="global"&&s.strategy==="manual";`
+	if err := check("restart original", `await window.youyu.start();`+running); err != nil {
+		return err
+	}
+	prior := engine.TestProxyURL()
+	if err := forward(prior); err != nil {
+		return err
+	}
+	if err := check("reject running subscription", fmt.Sprintf(`try{await window.youyu.saveSettings({subscriptionUrl:%q},"advanced-save");return false}catch{}`, root+"/bad")+running); err != nil {
+		return err
+	}
+	if err := forward(prior); err != nil {
+		return err
+	}
+	if err := check("change source with identical body", fmt.Sprintf(`const api=window.youyu;await api.saveSettings({subscriptionUrl:%q},"advanced-save");await api.updateSubscription();`, root+"/same")+running); err != nil {
+		return err
+	}
+	if sameRequests.Load() != 2 {
+		return fmt.Errorf("replacement source requests %d", sameRequests.Load())
+	}
+	if err := forward(prior); err != nil {
+		return err
+	}
+	fmt.Println("Delivery: both rejected compact starts retained manual selection. Live rollback and same-body switch forwarded via original listener")
+	if err := check("advanced delivery", `document.querySelector(".mac-mode-button").click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !document.documentElement.dataset.youyuTransition && !!document.querySelector(".version-chip");`); err != nil {
+		return err
+	}
+
+	open := func() error {
+		if err := check("cloud entry", `const b=document.querySelector(".version-chip");for(let i=0;i<7;i++)b.click();return true;`); err != nil {
+			return err
+		}
+		return until(`return !!document.querySelector(".cloud-panel[open]");`)
+	}
+	closePanel := func() error {
+		if err := check("close opt-in", `document.querySelector(".cloud-close:enabled").click();return true;`); err != nil {
+			return err
+		}
+		return until(`return !document.querySelector(".cloud-panel");`)
+	}
+	enable := func() error {
+		if err := open(); err != nil {
+			return err
+		}
+		return check("enable cloud", `const b=document.querySelector(".cloud-panel .wide-button:enabled");if(b?.textContent!=="启用")return false;b.click();return true;`)
+	}
+	for _, suffix := range []string{"/missing", "/bad"} {
+		if err := check("store policy "+suffix, fmt.Sprintf(`const api=window.youyu;
+			await api.stop();await api.setCloudEnabled(true);
+			const policy=await api.saveCloudConfig({subscriptionUrl:%q,ruleProfile:"subscription"});
+			if(!policy.remoteConfigReady||policy.remoteSubscriptionUrl!==%q)return false;
+			await api.setCloudEnabled(false);await api.start();`, root+suffix, root+suffix)+running); err != nil {
+			return err
+		}
+		prior = engine.TestProxyURL()
+		if err := enable(); err != nil {
+			return err
+		}
+		if err := until(`const panel=document.querySelector(".cloud-panel");
+			const msg=panel?.querySelector(".cloud-status")?.textContent||"";
+			return msg.includes("云服务")&&msg.includes("失败")&&!panel.textContent.includes("已同步")&&panel.querySelector(".wide-button:enabled")?.textContent==="启用";`); err != nil {
+			msg, _ := nativeEval(desktop.main, `return document.querySelector(".cloud-status")?.textContent;`)
+			return fmt.Errorf("opt-in failure %s hidden (%v): %w", suffix, msg, err)
+		}
+		if err := check("authorization after failed opt-in", running); err != nil {
+			return err
+		}
+		if err := forward(prior); err != nil {
+			return err
+		}
+		if err := closePanel(); err != nil {
+			return err
+		}
+	}
+	fmt.Println("Delivery: cached 503 and invalid subscriptions showed opt-in failure, no synced state or lost forwarding")
+
+	if err := check("stop local connection", `return (await window.youyu.stop()).status==="stopped";`); err != nil {
+		return err
+	}
+	// This directory is created by initProduct for -verify-window. Retain
+	// the detached cache and the actual account, just as after a cache loss.
+	cache := filepath.Join(dataDir, "cloud", "remote-config.json")
+	if err := os.Rename(cache, cache+".held"); err != nil {
+		return err
+	}
+	policyUnavailable.Store(true)
+	defer policyUnavailable.Store(false)
+	if err := enable(); err != nil {
+		return err
+	}
+	const choice = `const b=document.querySelector(".cloud-local-choice button:enabled");
+		return b?.textContent==="本机连接" && b.getBoundingClientRect().bottom<=innerHeight &&
+			document.querySelector(".cloud-local-choice")?.textContent.includes("停用云服务") &&
+			!document.querySelector(".cloud-panel").textContent.includes("已同步");`
+	if err := until(choice); err != nil {
+		return fmt.Errorf("no explicit local choice: %w", err)
+	}
+	if err := closePanel(); err != nil {
+		return err
+	}
+	if err := check("go to home", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="首页").click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return document.querySelector(".power-button")?.textContent==="启动代理";`); err != nil {
+		return err
+	}
+	if err := check("try managed connection", `document.querySelector(".power-button").click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`const el=document.querySelector("[data-cloud-choice]");return el?.textContent.includes("7 次")&&el.textContent.includes("停用云服务")&&!el.querySelector("button");`); err != nil {
+		msg, _ := nativeEval(desktop.main, `return document.querySelector(".diagnostics-status p")?.textContent;`)
+		return fmt.Errorf("missing instructions after policy failure (%v): %w", msg, err)
+	}
+	if err := check("no silent route", `const s=await window.youyu.getSnapshot();return s.status!=="running"&&s.cloudEnabled&&!!s.trafficIdentity&&!s.remoteConfigReady;`); err != nil {
+		return err
+	}
+	calls := failedPolicies.Load()
+	if calls == 0 || engine.TestProxyURL() != "" {
+		return fmt.Errorf("managed policy bypassed")
+	}
+	if err := open(); err != nil {
+		return err
+	}
+	if err := until(choice); err != nil {
+		return fmt.Errorf("no local choice after 503: %w", err)
+	}
+	if err := check("choose local connection", `document.querySelector(".cloud-local-choice button").click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !document.querySelector(".cloud-panel")&&!!document.querySelector(".power-button.running");`); err != nil {
+		return fmt.Errorf("local start not visible: %w", err)
+	}
+	if err := check("local choice preserved settings", running); err != nil {
+		return err
+	}
+	if err := forward(""); err != nil {
+		return err
+	}
+	if failedPolicies.Load() != calls {
+		return fmt.Errorf("cloud request after opt-out")
+	}
+	fmt.Println("Delivery: policy 503 blocked managed start. Visible instructions, seven clicks and explicit local choice restored forwarding")
+	return check("stop local connection", `return (await window.youyu.stop()).status==="stopped";`)
 }

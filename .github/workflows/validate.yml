@@ -72,6 +72,7 @@ jobs:
         run: npm run test:window
         env:
           YOUYU_VERIFY_HIBERNATE: '1'
+          YOUYU_VERIFY_DELIVERY: '1'
           YOUYU_USE_BUILT: '1'
       - name: Windows entry point with a temporary profile
         if: runner.os == 'Windows'
