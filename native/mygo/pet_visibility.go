@@ -33,7 +33,7 @@ func (g *fullscreenGuard) sample(fullscreen bool) bool {
 // Called exclusively on the desktop request loop. A hidden pet incurs no timer
 // and no native probing. macOS uses its own Spaces behavior.
 func (d *Desktop) updateFullscreen(now time.Time) {
-	if runtime.GOOS != "windows" || !d.petVisible || d.pet == nil || !d.petReady || d.drag != nil || now.Before(d.fullscreen.next) {
+	if runtime.GOOS != "windows" || d.screenLocked || !d.petVisible || d.pet == nil || !d.petReady || d.drag != nil || now.Before(d.fullscreen.next) {
 		return
 	}
 	d.fullscreen.next = now.Add(fullscreenInterval)

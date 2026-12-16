@@ -66,7 +66,6 @@ type Service struct {
 	errorCount      int
 	subRevision     int
 	sleeping        bool
-	sleepStartedAt  time.Time
 
 	opsMu       sync.Mutex
 	startCancel context.CancelFunc
@@ -545,41 +544,55 @@ func (s *Service) startNetworkWatch() {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.watchStop = cancel
 	go func() {
-		last, applied := "", ""
-		emit := func(line string) {
-			if line == "" || line == last || ctx.Err() != nil {
-				return
-			}
-			initial := last == ""
-			last = line
-			if initial {
-				applied = line
-				return
-			}
-			if isDisconnectedNetworkEvent(line) || line == applied {
-				return
-			}
-			s.opMu.Lock()
-			defer s.opMu.Unlock()
-			if ctx.Err() != nil || s.closing.Load() || !s.isRunning() {
-				return
-			}
-			s.stateMu.Lock()
-			skip := s.installing || s.sleeping || s.recoveryNeeded
-			s.stateMu.Unlock()
-			if skip {
-				applied = ""
-				return
-			}
-			if s.rebindLocked(ctx) == nil {
-				applied = line
-				s.logs.Append("网络已切换，代理与路由已恢复")
-			}
-		}
-		if err := s.platform.WatchNetwork(ctx, emit); err != nil && ctx.Err() == nil {
+		if err := s.platform.WatchNetwork(ctx, s.networkEvents(ctx)); err != nil && ctx.Err() == nil {
 			s.recordBackgroundLog("监听网络变化", err)
 		}
 	}()
+}
+
+// Each native watcher delivers its coalesced events in order.
+func (s *Service) networkEvents(ctx context.Context) func(string) {
+	last, applied := "", ""
+	offline := false
+	return func(line string) {
+		if line == "" || line == last || ctx.Err() != nil {
+			return
+		}
+		initial := last == ""
+		last = line
+		wasOffline := offline
+		offline = isDisconnectedNetworkEvent(line)
+		if initial {
+			applied = line
+			return
+		}
+		if offline || !wasOffline && line == applied {
+			return
+		}
+		s.opMu.Lock()
+		defer s.opMu.Unlock()
+		if ctx.Err() != nil || s.closing.Load() || !s.isRunning() {
+			return
+		}
+		s.stateMu.Lock()
+		skip := s.installing || s.sleeping || s.recoveryNeeded
+		s.stateMu.Unlock()
+		if skip {
+			applied = ""
+			return
+		}
+		if line == applied {
+			// A real outage can end on exactly the same route. Refresh DNS
+			// and check an existing tunnel, without dropping healthy streams.
+			s.checkNetworkHealthLocked(ctx, true)
+			s.notifyDesktop()
+			return
+		}
+		if s.rebindLocked(ctx) == nil {
+			applied = line
+			s.logs.Append("网络已切换，代理与路由已恢复")
+		}
+	}
 }
 
 func (s *Service) rebindProxy(ctx context.Context) error {
@@ -691,7 +704,6 @@ func (s *Service) prepareSleep(ctx context.Context) {
 	defer s.opMu.Unlock()
 	s.stateMu.Lock()
 	s.sleeping = true
-	s.sleepStartedAt = time.Now()
 	s.stateMu.Unlock()
 	if s.isRunning() {
 		if err := errors.Join(s.tracker.Flush(ctx), s.flushTraffic()); err != nil {
@@ -713,6 +725,10 @@ func (s *Service) OnTunnelExit() {
 func (s *Service) checkNetworkHealth(ctx context.Context, afterWake bool) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	s.checkNetworkHealthLocked(ctx, afterWake)
+}
+
+func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) {
 	s.stateMu.Lock()
 	installing := s.installing
 	tunActive := s.tunnelActive

@@ -51,7 +51,7 @@ rules: ["MATCH,节点选择"]
 	original := delayTargets
 	delayTargets = []string{server.URL + "/check?1", server.URL + "/check?2"}
 	t.Cleanup(func() { delayTargets = original })
-	s, _ := realCore(t, server.URL)
+	s, network := realCore(t, server.URL)
 	st := defaultSettings()
 	// Global mode exercises the selected outbound even for loopback destinations.
 	st.Mode = "global"
@@ -127,6 +127,23 @@ rules: ["MATCH,节点选择"]
 	buf := make([]byte, 6)
 	if _, err = io.ReadFull(stream.Body, buf); err != nil || string(buf) != "before" {
 		t.Fatal("stream did not open", err)
+	}
+	// Replay a disconnect on the same uplink around a real in-flight
+	// response. Repeated notifications must not cause another rebind.
+	networkEvent := s.networkEvents(t.Context())
+	networkEvent("ethernet")
+	networkEvent("[]")
+	networkEvent("[]")
+	if network.rebound.Load() != 0 {
+		t.Fatal("attempted a rebind while offline")
+	}
+	networkEvent("ethernet")
+	if network.rebound.Swap(0) != int32(m.Ports().MixedPort) || network.claims.Load() != 1 {
+		t.Fatal("missed recovery on the same network or reclaimed proxy settings")
+	}
+	networkEvent("ethernet")
+	if network.rebound.Load() != 0 {
+		t.Fatal("duplicate notification repeated network work")
 	}
 	if stats().FailedAt != 0 {
 		t.Fatal("working connection did not clear previous failure")

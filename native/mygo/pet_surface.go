@@ -175,7 +175,7 @@ func (d *Desktop) refreshPetDisplay() {
 
 func (d *Desktop) playPet(name string, now time.Time) {
 	w := d.pet
-	if w == nil || w.art == nil {
+	if d.screenLocked || w == nil || w.art == nil {
 		return
 	}
 	w.turn = 0
@@ -197,7 +197,7 @@ func (d *Desktop) paintPose(name string, now time.Time) {
 
 func (d *Desktop) drawPet(now time.Time) bool {
 	w := d.pet
-	if w == nil || w.art == nil || d.fullscreen.suppressed {
+	if d.screenLocked || w == nil || w.art == nil || d.fullscreen.suppressed {
 		return false
 	}
 	if !w.nextAmbient.IsZero() && !now.Before(w.nextAmbient) && d.drag == nil {

@@ -14,7 +14,7 @@
     {
       "id": "lifecycle",
       "title": "应用生命周期与退出",
-      "sources": ["main.go", "quit.go", "desktop.go"],
+      "sources": ["main.go", "quit.go", "desktop.go", "power.go"],
       "methods": ["start", "stop"],
       "requirements": [
         "先启动内核再设代理。先恢复代理再停内核。失败回滚与停止意图阻止过期任务复活",
