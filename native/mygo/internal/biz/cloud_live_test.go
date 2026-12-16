@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -91,7 +92,28 @@ func realCore(t testing.TB, endpoint string) (*Service, *privateNetwork) {
 func TestLiveCloudTransitions(t *testing.T) {
 	var local, managed, invalid, config atomic.Int32
 	var rev atomic.Int32
+	paused, resume := make(chan string), make(chan struct{})
+	var hold atomic.Bool
+	finished := make(chan struct{})
+	defer close(finished)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hold.Load() {
+			_, _ = io.Copy(io.Discard, r.Body)
+			select {
+			case <-finished:
+				return
+			case paused <- r.URL.Path:
+			case <-r.Context().Done():
+				return
+			}
+			select {
+			case <-resume:
+			case <-finished:
+				return
+			case <-r.Context().Done():
+				return
+			}
+		}
 		switch r.URL.Path {
 		case "/local", "/managed":
 			name := "本机"
@@ -159,7 +181,7 @@ func TestLiveCloudTransitions(t *testing.T) {
 	sync := func() error {
 		s.opMu.Lock()
 		defer s.opMu.Unlock()
-		return s.syncCloudLocked(t.Context(), s.cloud.Load(), false)
+		return s.syncCloudLocked(t.Context(), s.cloud.Load(), cloudScheduled)
 	}
 	path := filepath.Join(s.opts.DataDir, "cloud", remoteConfigFileName)
 	rev.Store(1)
@@ -198,6 +220,52 @@ func TestLiveCloudTransitions(t *testing.T) {
 	if managed.Load() != 1 {
 		t.Fatal("rule edit refetched the subscription")
 	}
+	// Pause each real HTTP step independently. None of these transfers
+	// should block a local mode change or publish unaccepted settings.
+	s.recordTraffic(17, 21, "托管", 100, time.Now())
+	hold.Store(true)
+	op, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { _, err := s.Dispatch(op, "syncRemoteConfig", []byte("[]")); result <- err }()
+	for i, path := range []string{"/api/traffic/report", "/api/config", "/managed"} {
+		select {
+		case got := <-paused:
+			if got != path {
+				t.Fatal("unexpected transfer", got, path)
+			}
+		case err := <-result:
+			t.Fatal("sync ended too early", err)
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing transfer", path)
+		}
+		localMode := []string{"global", "rule", "direct"}[i]
+		changed := make(chan error, 1)
+		start := time.Now()
+		go func() { _, err := s.Dispatch(op, "setMode", []byte(fmt.Sprintf(`[%q]`, localMode))); changed <- err }()
+		select {
+		case err := <-changed:
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Log("mode during "+path, time.Since(start))
+		case <-time.After(time.Second):
+			t.Fatal("mode change blocked by " + path)
+		}
+		select {
+		case resume <- struct{}{}:
+		case <-time.After(time.Second):
+			t.Fatal("transfer interrupted", path)
+		}
+	}
+	hold.Store(false)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	if snap := callSnapshot(t, s, "getSnapshot", "[]"); snap.Mode != "direct" || snap.Traffic.PendingUpload != 0 {
+		t.Fatal("mode or report lost during sync", snap.Mode, snap.Traffic.PendingUpload)
+	}
+	check("托管")
 	callSnapshot(t, s, "setCloudEnabled", "[false]")
 	check("本机")
 	s.prepareSleep(t.Context())
@@ -205,7 +273,7 @@ func TestLiveCloudTransitions(t *testing.T) {
 	if network.rebound.Load() != int32(before.MixedPort) || network.claims.Load() != 1 || s.mihomo.tunnelTarget() != before {
 		t.Fatal("wake lost the active listener or repeated system takeover")
 	}
-	if local.Load() != 1 || config.Load() != 5 || managed.Load() != 1 {
+	if local.Load() != 1 || config.Load() != 6 || managed.Load() != 2 {
 		t.Fatalf("unexpected fetch counts local=%d remote=%d config=%d", local.Load(), managed.Load(), config.Load())
 	}
 	t.Log("registration, metadata, rejected candidate, rule edit and offline return preserved the same process and listeners")
