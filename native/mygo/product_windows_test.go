@@ -163,13 +163,15 @@ func sampleIdle(t *testing.T, root uint32, phase string, interval time.Duration)
 // Exercises the normal GUI executable without the verification tag. Only a
 // disposable APPDATA profile is used. This never requests a real proxy change.
 func TestWindowsProductProcess(t *testing.T) {
-	t.Run("manual", func(t *testing.T) { testWindowsProductProcess(t, false, false) })
-	t.Run("login", func(t *testing.T) { testWindowsProductProcess(t, true, false) })
+	t.Run("manual", func(t *testing.T) { testWindowsProductProcess(t, "", false) })
+	t.Run("login", func(t *testing.T) { testWindowsProductProcess(t, "--mygo-opened-at-login", false) })
+	t.Run("hidden", func(t *testing.T) { testWindowsProductProcess(t, "--hidden", false) })
 	if os.Getenv("YOUYU_SAMPLE_PET") == "1" {
-		t.Run("pet", func(t *testing.T) { testWindowsProductProcess(t, false, true) })
+		t.Run("pet", func(t *testing.T) { testWindowsProductProcess(t, "", true) })
 	}
 }
-func testWindowsProductProcess(t *testing.T, login, pet bool) {
+func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
+	login := loginArg != ""
 	if os.Getenv("YOUYU_RUN_PRODUCT") != "1" {
 		t.Skip("run via the Windows product measurement command")
 	}
@@ -219,7 +221,7 @@ func testWindowsProductProcess(t *testing.T, login, pet bool) {
 	}
 	app := exec.Command(exe)
 	if login {
-		app.Args = append(app.Args, "--mygo-opened-at-login")
+		app.Args = append(app.Args, loginArg)
 	}
 	app.Dir = dist
 	app.Stderr = os.Stderr
@@ -321,13 +323,19 @@ func testWindowsProductProcess(t *testing.T, login, pet bool) {
 			matchingWindow(t, pid, true, petOnly)
 			return
 		}
+		destroyed := false
 		for start := time.Now(); ; {
-			if measureTree(t, pid).web == 0 {
+			if !destroyed && !windows.IsWindow(w.hwnd) {
+				destroyed = true
+				t.Logf("main native window destroyed in %dms", time.Since(start).Milliseconds())
+			}
+			tree := measureTree(t, pid)
+			if destroyed && tree.web == 0 {
 				t.Logf("last WebView released in %dms", time.Since(start).Milliseconds())
 				return
 			}
 			if time.Since(start) > 5*time.Second {
-				t.Fatal("WebView retained while hidden")
+				t.Fatalf("main window destroyed=%v, WebView processes remaining=%d private commit=%.1fMiB", destroyed, tree.web, float64(tree.private)/1048576)
 			}
 			time.Sleep(100 * time.Millisecond)
 		}

@@ -13,6 +13,9 @@ import (
 const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\YouYu.Desktop.2`
 const UninstallArgument = "--uninstall"
 
+// LoginValue is the application identifier passed to MyGo in windows.mjs.
+const LoginValue = "studio.youyu.proxy"
+
 type windowsLocation struct {
 	dir  string
 	link string

@@ -31,7 +31,7 @@ func Uninstall() error {
 		return err
 	}
 	const run = `Software\Microsoft\Windows\CurrentVersion\Run`
-	const id = "studio.youyu.proxy"
+	const id = LoginValue
 	k, e := registry.OpenKey(registry.CURRENT_USER, run, registry.QUERY_VALUE|registry.SET_VALUE)
 	if e == nil {
 		defer k.Close()
