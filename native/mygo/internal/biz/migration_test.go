@@ -118,6 +118,52 @@ func TestProfileMigrationAndRollbackInputs(t *testing.T) {
 	}
 }
 
+func TestPetPreferencesAreOptional(t *testing.T) {
+	base := t.TempDir()
+	saveFixture(t, base, "settings.json", map[string]any{"settingsVersion": 6, "subscriptionUrl": "https://local.invalid/nodes"})
+	saveFixture(t, base, petFileName, nil)
+	dir, err := PrepareProfile(t.Context(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file PetSettings
+	prefs, err := file.Load(dir)
+	if err != nil || prefs == nil || !prefs.Hidden || string(readFixture(t, base, petFileName)) != "null\n" ||
+		!bytes.Contains(readFixture(t, dir, "migration.json"), []byte(`"skippedFiles":["pet-position.json"]`)) ||
+		!bytes.Contains(readFixture(t, dir, "settings.json"), []byte("local.invalid/nodes")) {
+		t.Fatal("optional position blocked migration or was overwritten", err)
+	}
+	path := filepath.Join(dir, petFileName)
+	if err = os.WriteFile(path, []byte("{truncated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if prefs, err = file.Load(dir); err == nil || prefs != nil || string(readFixture(t, dir, petFileName)) != "{truncated" {
+		t.Fatal("did not preserve bad position")
+	}
+	next := PetPreferences{X: -100, Y: 98, Display: "screen"}
+	if err = file.Save(next); err != nil {
+		t.Fatal(err)
+	}
+	backups, _ := filepath.Glob(path + ".damaged-*")
+	if len(backups) != 1 || string(readFixture(t, dir, filepath.Base(backups[0]))) != "{truncated" {
+		t.Fatal("lost original")
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = file.Save(next); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatal("unchanged prefs rewritten")
+	}
+	if prefs, err = file.Load(dir); err != nil || prefs == nil || *prefs != next {
+		t.Fatal("failed to restore new position")
+	}
+}
+
 func TestMigrationProtectsPendingCredentialAndLocalOnlyData(t *testing.T) {
 	base := t.TempDir()
 	seed := newUUID()

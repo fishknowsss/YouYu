@@ -59,9 +59,7 @@ func (d *Desktop) handlePetInput(event petInput) {
 				d.setState(state)
 			}
 			d.layoutNotice()
-			if err := d.savePosition(); err != nil {
-				log.Printf("保存桌宠位置失败: %v", err)
-			}
+			d.savePosition()
 		} else if drag.lifted {
 			d.landPet(now, true)
 		} else {

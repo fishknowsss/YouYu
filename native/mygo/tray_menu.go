@@ -351,7 +351,7 @@ func (d *Desktop) runTrayCheckUpdate() {
 
 func (d *Desktop) dockPetBottomRightLocked() {
 	if d.pet == nil {
-		d.showPetLocked(true)
+		d.showPetLocked(false)
 	}
 	if d.pet == nil {
 		return
@@ -364,7 +364,7 @@ func (d *Desktop) dockPetBottomRightLocked() {
 	d.steps = nil
 	d.drag = nil
 	d.layoutNotice()
-	_ = d.savePosition()
+	d.savePosition()
 }
 
 func (d *Desktop) scheduleTrayRefresh() {

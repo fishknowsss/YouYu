@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -65,6 +64,7 @@ type Desktop struct {
 	rolesMu              sync.RWMutex
 	main, notice         *mygo.Window
 	pet                  *petWindow
+	petSettings          biz.PetSettings
 	petEvents            chan petInput
 	roles                map[*mygo.Window]string
 	requests             chan desktopRequest
@@ -109,13 +109,6 @@ type Desktop struct {
 	mainHibernateAt      time.Time
 	mainGen              uint64
 	hibernateArmed       atomic.Bool
-}
-
-type petPrefs struct {
-	X       int    `json:"X"`
-	Y       int    `json:"Y"`
-	Hidden  bool   `json:"Hidden,omitempty"`
-	Display string `json:"Display,omitempty"`
 }
 
 func (d *Desktop) roleOf(w *mygo.Window) string {
@@ -458,9 +451,7 @@ func (d *Desktop) hidePetLocked(persist bool) {
 		d.layoutNotice()
 	}
 	if persist {
-		if err := d.savePosition(); err != nil {
-			log.Printf("桌宠偏好保存失败: %v", err)
-		}
+		d.savePosition()
 	}
 }
 
@@ -476,9 +467,7 @@ func (d *Desktop) showPetLocked(persist bool) {
 	}
 	d.layoutNotice()
 	if persist {
-		if err := d.savePosition(); err != nil {
-			log.Printf("桌宠偏好保存失败: %v", err)
-		}
+		d.savePosition()
 	}
 }
 
@@ -527,21 +516,15 @@ func initDesktop(d *Desktop) error {
 	}
 	configureMacMenu()
 	b := mygo.Rectangle{X: a.X + a.Width - 190, Y: a.Y + a.Height - 212, Width: 190, Height: 212}
-	{
-		data, err := os.ReadFile(positionFile("pet-position.json"))
-		if err == nil {
-			var prefs petPrefs
-			if err := json.Unmarshal(data, &prefs); err != nil {
-				return fmt.Errorf("read pet position: %w", err)
-			}
-			b.X, b.Y = prefs.X, prefs.Y
-			d.petDisplay = chooseDisplay(screens, 0, prefs.Display, b)
-			b = clampPet(b, d.petDisplay.WorkArea)
-			if prefs.Hidden && d.lazyAuxiliaryAtStartup() {
-				d.petVisible = false
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
+	if prefs, readErr := d.petSettings.Load(dataDir); readErr != nil {
+		d.petVisible = false
+		log.Print("桌宠偏好读取失败，已保留原件并暂时关闭桌宠")
+	} else if prefs != nil {
+		b.X, b.Y = prefs.X, prefs.Y
+		d.petDisplay = chooseDisplay(screens, 0, prefs.Display, b)
+		b = clampPet(b, d.petDisplay.WorkArea)
+		if prefs.Hidden && d.lazyAuxiliaryAtStartup() {
+			d.petVisible = false
 		}
 	}
 	d.petBounds = b
@@ -921,23 +904,18 @@ func (d *Desktop) layoutNotice() {
 		d.notice.ShowInactive()
 	}
 }
-func (d *Desktop) savePosition() error {
+func (d *Desktop) savePosition() {
 	if verification.interaction != nil {
-		return nil
+		return
 	}
 	b := d.currentPetBounds()
-	prefs := petPrefs{X: b.X, Y: b.Y, Hidden: !d.petVisible}
+	prefs := biz.PetPreferences{X: b.X, Y: b.Y, Hidden: !d.petVisible}
 	if runtime.GOOS == "windows" {
 		prefs.Display = d.petDisplay.Label
 	}
-	data, err := json.Marshal(prefs)
-	if err != nil {
-		return err
+	if err := d.petSettings.Save(prefs); err != nil {
+		log.Print("桌宠偏好保存失败，" + biz.RedactDiagnosticText(err.Error()))
 	}
-	if err := os.WriteFile(positionFile("pet-position.tmp"), data, 0600); err != nil {
-		return fmt.Errorf("save pet position: %w", err)
-	}
-	return os.Rename(positionFile("pet-position.tmp"), positionFile("pet-position.json"))
 }
 
 //go:embed assets/menubar-template-36.png
