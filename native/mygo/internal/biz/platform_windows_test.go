@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -167,6 +168,72 @@ func TestWindowsProxyRestoresOnlyOwnedFields(t *testing.T) {
 	}
 	if err := p.EnableSystemProxy(ctx, path, 50433); err == nil {
 		t.Fatal("clobbered broken recovery record")
+	}
+}
+
+func TestWindowsProxyOnlyClaimsChangedFields(t *testing.T) {
+	p, k := testWindowsPlatform(t)
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "owner.json")
+	if err := k.SetDWordValue("ProxyEnable", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.SetStringValue("ProxyOverride", proxyTarget(50431)["ProxyOverride"].Text); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.EnableSystemProxy(ctx, path, 50431); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	var rec proxyJournal
+	if err != nil || json.Unmarshal(data, &rec) != nil || rec.Claimed != 1 {
+		t.Fatal("unchanged settings caused extra claims")
+	}
+	if err := p.RestoreSystemProxy(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := k.GetIntegerValue("ProxyEnable"); err != nil || got != 1 {
+		t.Fatal("changed previous enable flag")
+	}
+}
+
+// A missing parent leaves the Windows job closed and the ownership record
+// on disk. Even an unrelated profile error must not strand that endpoint.
+func TestWindowsRecoveryPrecedesLocalLedger(t *testing.T) {
+	p, k := testWindowsPlatform(t)
+	dir := t.TempDir()
+	owner := filepath.Join(dir, "system-proxy-ownership.json")
+	if err := k.SetStringValue("ProxyServer", "previous.invalid:4567"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.EnableSystemProxy(t.Context(), owner, 50432); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.SetStringValue("ProxyOverride", "user-defined"); err != nil {
+		t.Fatal(err)
+	}
+	ledger := filepath.Join(dir, "local-usage.json")
+	if err := os.WriteFile(ledger, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if service, err := NewService(Options{DataDir: dir, Platform: p}); err == nil {
+		_ = service.Close()
+		t.Fatal("a damaged ledger was accepted")
+	}
+	if got, _, _ := k.GetStringValue("ProxyServer"); got != "previous.invalid:4567" {
+		t.Fatal("left the dead endpoint active")
+	}
+	if _, _, err := k.GetIntegerValue("ProxyEnable"); !errors.Is(err, registry.ErrNotExist) {
+		t.Fatal("left the proxy enabled")
+	}
+	if got, _, _ := k.GetStringValue("ProxyOverride"); got != "user-defined" {
+		t.Fatal("lost a manual change")
+	}
+	if got, err := os.ReadFile(ledger); err != nil || string(got) != "{" {
+		t.Fatal("changed the damaged ledger")
+	}
+	if _, err := os.Stat(owner); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("stale ownership record")
 	}
 }
 

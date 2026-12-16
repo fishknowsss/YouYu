@@ -13,6 +13,7 @@ import (
 	"time"
 )
 
+var errLegacyProxy = errors.New("请先在旧版中关闭代理并退出，再启动新版")
 var errNewerProfile = errors.New("数据来自其他版本，请使用原版本打开")
 var journalIDPattern = regexp.MustCompile(`(?i)^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$`)
 
@@ -385,7 +386,7 @@ func PrepareProfile(ctx context.Context, base string) (string, error) {
 	}
 	for _, name := range []string{"system-proxy-ownership.json", "proxy-ownership.plist"} {
 		if _, err := os.Lstat(filepath.Join(base, name)); !errors.Is(err, os.ErrNotExist) {
-			return "", errors.New("请先在旧版中关闭代理并退出，再启动新版")
+			return "", errLegacyProxy
 		}
 	}
 	stage, err := os.MkdirTemp(base, ".v2-import-")
