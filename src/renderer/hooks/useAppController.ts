@@ -106,7 +106,6 @@ export function useAppController() {
   const restoreCloudEntryFocusRef = useRef(false);
   const initialSnapshotPromiseRef = useRef<Promise<AppSnapshot> | undefined>(undefined);
   const nodeSelectionGenerationRef = useRef(0);
-  const nodeSelectionNoticeIdRef = useRef<number | undefined>(undefined);
   const switchingNodeRef = useRef('');
   const operationRunner = useMemo(
     () =>
@@ -216,13 +215,6 @@ export function useAppController() {
   useEffect(() => scheduleTransientMessageClear(message, setMessage), [message]);
   useEffect(() => scheduleTransientMessageClear(cloudMessage, setCloudMessage), [cloudMessage]);
   useEffect(() => scheduleTransientMessageClear(settingsMessage, setSettingsMessage), [settingsMessage]);
-
-  useEffect(() => {
-    const notice = snapshot.nodeSelectionNotice;
-    if (!notice?.message || notice.id === nodeSelectionNoticeIdRef.current) return;
-    nodeSelectionNoticeIdRef.current = notice.id;
-    setMessage(notice.message);
-  }, [snapshot.nodeSelectionNotice]);
 
   useEffect(() => {
     if (cloudOpen || !restoreCloudEntryFocusRef.current) return;
@@ -437,11 +429,15 @@ export function useAppController() {
   const selectStrategy = useCallback(
     (strategy: StrategyKey) =>
       void (strategy === 'auto'
-        ? runAction((api, request) => api.selectBestAutoNode(request), '已切换', {
-            workingMessage: '选择中',
-            timeoutLabel: '切换',
-            cancellable: true
-          })
+        ? runAction(
+            (api, request) => api.selectBestAutoNode(request),
+            (next) => next.nodeSelectionNotice?.message || '已切换',
+            {
+              workingMessage: '选择中',
+              timeoutLabel: '切换',
+              cancellable: true
+            }
+          )
         : runAction((api) => api.selectStrategy(strategy), '已切换')),
     [runAction]
   );

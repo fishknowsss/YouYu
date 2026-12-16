@@ -16,13 +16,13 @@
     "src": "../src/renderer/assets/youyu-icon.png"
   },
   "../src/renderer/desktop/CloudPanel.tsx": {
-    "file": "assets/CloudPanel-CMyfiWqj.js",
+    "file": "assets/CloudPanel-Z7rN96u9.js",
     "name": "CloudPanel",
     "src": "../src/renderer/desktop/CloudPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-md25gS4K.js",
-      "_index-CggRQBMN.js"
+      "_index-B0HhpiuL.js"
     ],
     "css": [
       "assets/CloudPanel-BT9F7AHJ.css"
@@ -38,19 +38,19 @@
     ]
   },
   "../src/renderer/pages/PetPreviewPage.tsx": {
-    "file": "assets/PetPreviewPage-DV_79JVg.js",
+    "file": "assets/PetPreviewPage-CRZDXkRW.js",
     "name": "PetPreviewPage",
     "src": "../src/renderer/pages/PetPreviewPage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-md25gS4K.js",
       "_pet-sprite-BhCmRsFS.js",
-      "_index-CggRQBMN.js",
+      "_index-B0HhpiuL.js",
       "_motion-B2VsXHYC.js"
     ]
   },
-  "_index-CggRQBMN.js": {
-    "file": "assets/index-CggRQBMN.js",
+  "_index-B0HhpiuL.js": {
+    "file": "assets/index-B0HhpiuL.js",
     "name": "index",
     "imports": [
       "_react-md25gS4K.js"

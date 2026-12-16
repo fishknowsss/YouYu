@@ -67,6 +67,21 @@ describe('createOperationRunner', () => {
     expect(runner.getTrackingCounts()).toEqual({ tasks: 0, requests: 0, canceledRequests: 0, nodeTests: 0 });
   });
 
+  it('uses the same response for the selection notice when the bridge already delivered the snapshot', async () => {
+    const api: Api = { getSnapshot: vi.fn(), cancelOperation: vi.fn(), cancelNodeTests: vi.fn() };
+    const { runner, snapshotStore, commits, messages } = createHarness(api);
+    const result = { value: '已切换到其他地区' };
+    await runner.run(
+      async () => {
+        snapshotStore.commit(result);
+        return result;
+      },
+      (next) => next.value || '已切换'
+    );
+    expect(commits).toEqual([result]);
+    expect(messages).toEqual(['', result.value]);
+  });
+
   it('recovers a snapshot and preserves error ownership when an action fails', async () => {
     const api: Api = {
       getSnapshot: vi.fn(async () => ({ value: 'recovered' })),

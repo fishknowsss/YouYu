@@ -79,7 +79,7 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
 
   async function run(
     action: OperationAction<Api, Snapshot>,
-    doneMessage: string,
+    doneMessage: string | ((next: Snapshot) => string),
     options: OperationOptions<Api> = {}
   ): Promise<boolean> {
     const {
@@ -122,8 +122,9 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
       );
       if (!dependencies.snapshotStore.isMounted()) return false;
       dependencies.snapshotStore.commit(next, snapshotGeneration);
-      if (messageSink) messageSink(doneMessage);
-      else dependencies.setMessage(doneMessage);
+      const message = typeof doneMessage === 'function' ? doneMessage(next) : doneMessage;
+      if (messageSink) messageSink(message);
+      else dependencies.setMessage(message);
       return true;
     } catch (error) {
       if (!dependencies.snapshotStore.isMounted() || taskController.signal.aborted) return false;
