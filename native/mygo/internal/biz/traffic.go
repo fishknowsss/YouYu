@@ -120,6 +120,8 @@ type storedPendingRegistration struct {
 
 type trafficFile struct {
 	Version                  int                         `json:"version"`
+	SampleID                 string                      `json:"sampleId,omitempty"`
+	MergedSampleID           string                      `json:"mergedSampleId,omitempty"`
 	DeviceSeed               string                      `json:"deviceSeed,omitempty"` // legacy import only
 	ProtectedDevice          []byte                      `json:"protectedDevice,omitempty"`
 	Identity                 *TrafficIdentity            `json:"identity,omitempty"`
@@ -157,6 +159,8 @@ type TrafficStore struct {
 	cached         *trafficFile
 	dirty          bool
 	lastCheckpoint time.Time
+	sample         *journalEntry
+	mergeRequired  bool
 	seed           string // immutable while the account is open, never serialized
 }
 
@@ -165,7 +169,7 @@ type TrafficStore struct {
 // accounts must never cause a replacement identity to be registered.
 func openTrafficAccount(dir string, platform PlatformAdapter) (*TrafficStore, error) {
 	s := &TrafficStore{filePath: filepath.Join(dir, "traffic.json"), platform: platform}
-	data, err := regularFile(s.filePath, 32<<20)
+	data, err := s.readBase()
 	var f trafficFile
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -202,6 +206,9 @@ func openTrafficAccount(dir string, platform PlatformAdapter) (*TrafficStore, er
 		s.seed = string(plain)
 		clear(plain)
 		s.cached = normalizeLedger(&f)
+		if e := s.loadSample(); e != nil {
+			return nil, e
+		}
 		return s, nil
 	}
 	s.seed = f.DeviceSeed
@@ -218,7 +225,7 @@ func openTrafficAccount(dir string, platform PlatformAdapter) (*TrafficStore, er
 }
 
 func (s *TrafficStore) loadLocal() error {
-	data, err := regularFile(s.filePath, 32<<20)
+	data, err := s.readBase()
 	if errors.Is(err, os.ErrNotExist) {
 		s.cached = normalizeLedger(&trafficFile{})
 		return nil
@@ -229,7 +236,7 @@ func (s *TrafficStore) loadLocal() error {
 		return errors.New("本机流量文件异常，已保留原件")
 	}
 	s.cached = normalizeLedger(&f)
-	return nil
+	return s.loadSample()
 }
 
 func normalizeLedger(f *trafficFile) *trafficFile {
@@ -252,12 +259,29 @@ func normalizeLedger(f *trafficFile) *trafficFile {
 }
 
 func (s *TrafficStore) writeLocked(f *trafficFile) error {
+	// A new base never refers to a delta that has already been applied.
+	// Small histories fit in about one page and need only one file.
+	previous, merged := f.SampleID, f.MergedSampleID
+	if s.sample != nil {
+		f.MergedSampleID = s.sample.ID
+	}
+	f.SampleID = ""
+	if len(f.NodeUsage) >= 32 || len(f.Daily) >= 96 {
+		f.SampleID = newUUID()
+	}
 	if err := writeJSONAtomic(s.filePath, f); err != nil {
+		f.SampleID, f.MergedSampleID = previous, merged
 		if f == s.cached {
 			s.dirty = true
 		}
 		return err
 	}
+	if s.sample != nil {
+		// An interruption here is harmless. The new base records the consumed ID.
+		_ = os.Remove(s.samplePath())
+		s.sample = nil
+	}
+	s.mergeRequired = false
 	s.cached = f
 	s.dirty = false
 	return nil
@@ -294,13 +318,22 @@ func (s *TrafficStore) AddTraffic(uploadDelta, downloadDelta int64, nodeName str
 		return nil
 	}
 	applyTraffic(f, !s.localOnly, uploadDelta, downloadDelta, nodeName, durationMs, now)
+	if f.SampleID != "" && !s.mergeRequired {
+		s.accumulateSample(uploadDelta, downloadDelta, nodeName, durationMs, now)
+	}
 	// Byte counters are durable on every sample. Coalesce idle duration
 	// only, and drain it at sleep, stop, account handoff and exit.
 	s.dirty = true
 	if elapsed := now.Sub(s.lastCheckpoint); uploadDelta == 0 && downloadDelta == 0 && elapsed >= 0 && elapsed < time.Minute {
 		return nil
 	}
-	if err := s.writeLocked(f); err != nil {
+	var err error
+	if s.sample != nil && !s.mergeRequired {
+		err = writeJSONAtomic(s.samplePath(), s.sample)
+	} else {
+		err = s.writeLocked(f)
+	}
+	if err != nil {
 		s.lastCheckpoint = time.Time{}
 		return err
 	}

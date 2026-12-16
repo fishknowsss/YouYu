@@ -139,7 +139,7 @@ func (m *migrationRecord) readLegacyUsage(base string) (*trafficFile, []byte, er
 		if err := json.Unmarshal(data, &f); err != nil {
 			return err
 		}
-		if len(f.ProtectedDevice) > 0 || f.LegacyBatch != nil {
+		if len(f.ProtectedDevice) > 0 || f.LegacyBatch != nil || f.SampleID != "" || f.MergedSampleID != "" {
 			return errNewerProfile
 		}
 		if err := validateLedger(&f); err != nil {

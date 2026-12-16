@@ -230,7 +230,7 @@
     {
       "id": "traffic",
       "title": "流量统计、日志恢复与上报",
-      "sources": ["internal/biz/traffic.go", "soak_check.go"],
+      "sources": ["internal/biz/traffic.go", "soak_check.go", "internal/biz/traffic_sample.go"],
       "methods": [],
       "requirements": [
         "持久化幂等批次与失败补报，崩溃前增量恢复、确认后才结算",
