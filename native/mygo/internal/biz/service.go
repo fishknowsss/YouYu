@@ -564,11 +564,38 @@ func (s *Service) startNetworkWatch() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.watchStop = cancel
-	go func() {
-		if err := s.platform.WatchNetwork(ctx, s.networkEvents(ctx)); err != nil && ctx.Err() == nil {
+	go s.watchNetwork(ctx)
+}
+
+// A macOS watcher may exit cleanly on a closed pipe. Windows can fail to
+// register during interface changes. Keep the last observed route across
+// registrations so the next initial sample can detect a switch in the gap.
+func (s *Service) watchNetwork(ctx context.Context) {
+	emit := s.networkEvents(ctx)
+	delay := time.Second
+	for ctx.Err() == nil {
+		started := time.Now()
+		err := s.platform.WatchNetwork(ctx, emit)
+		if ctx.Err() != nil {
+			return
+		}
+		if time.Since(started) >= time.Minute {
+			delay = time.Second
+		}
+		if delay == time.Second {
+			if err == nil {
+				err = errors.New("监听进程已退出")
+			}
 			s.recordBackgroundLog("监听网络变化", err)
 		}
-	}()
+		// A healthy listener stays blocked in the OS with no retry timer.
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+			delay = min(delay*4, time.Minute)
+		}
+	}
 }
 
 // Each native watcher delivers its coalesced events in order.
