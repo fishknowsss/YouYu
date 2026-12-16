@@ -535,6 +535,8 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 	// This pinned controller returns 400 on payload parse failure before
 	// ApplyConfig. Re-applying the previous payload here would unnecessarily
 	// disturb healthy connections. An ambiguous transport failure still rolls back.
+	m.beginReplacement()
+	defer m.endReplacement()
 	err = reload(ctx, candidate.config)
 	if errors.Is(err, controllerStatus(http.StatusBadRequest)) {
 		return errRejectedConfig
@@ -563,8 +565,10 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 	m.loadedSubURL = st.SubscriptionURL
 	m.loadedInterface = candidate.physicalInterface
 	m.liveMode = st.Mode
-	m.hasProviders = candidate.hasProviders
 	m.mu.Unlock()
-	m.resetNodes()
+	m.cacheMu.Lock()
+	m.hasProviders = candidate.hasProviders
+	m.clearCatalogLocked()
+	m.cacheMu.Unlock()
 	return nil
 }

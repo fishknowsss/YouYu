@@ -200,11 +200,12 @@ type MihomoProcess struct {
 	lastFetchedAt   time.Time
 	acceptedConfig  *acceptedConfig
 	loadedInterface string
-	hasProviders    bool
 	httpClient      *http.Client
 
 	cacheMu        sync.Mutex
 	generation     uint64
+	replacing      chan struct{}
+	hasProviders   bool
 	probeContext   context.Context
 	cancelProbes   context.CancelFunc
 	cancelDownload context.CancelFunc
@@ -453,13 +454,15 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 		m.loadedSubURL = settings.SubscriptionURL
 		m.liveMode = settings.Mode
 		m.loadedInterface = candidate.physicalInterface
-		m.hasProviders = candidate.hasProviders
 	}
 	accepted.Store(running)
 	m.mu.Unlock()
 	if !running {
 		return RuntimePorts{}, errEarlyExit
 	}
+	m.cacheMu.Lock()
+	m.hasProviders = candidate.hasProviders
+	m.cacheMu.Unlock()
 
 	if err = ctx.Err(); err != nil {
 		_ = m.Stop()
@@ -852,14 +855,23 @@ func DefaultStrategies(active string) []StrategyGroup {
 }
 
 func (m *MihomoProcess) GetCurrentNode(ctx context.Context) (string, error) {
-	m.cacheMu.Lock()
-	catalog := m.catalog
-	m.cacheMu.Unlock()
-	if catalog != nil {
-		_, current, err := m.readGroupState(ctx, catalog.root, false)
-		return current, err
+	read, err := m.readableCatalog(ctx)
+	if err != nil {
+		return "", err
 	}
-	return m.fullCurrentNode(ctx)
+	var current string
+	if read.catalog != nil {
+		_, current, err = m.readGroupState(ctx, read.catalog.root, false)
+	} else {
+		current, err = m.fullCurrentNode(ctx)
+	}
+	m.cacheMu.Lock()
+	stale := read.generation != m.generation
+	m.cacheMu.Unlock()
+	if stale {
+		return "", context.Canceled
+	}
+	return current, err
 }
 
 func (m *MihomoProcess) fullCurrentNode(ctx context.Context) (string, error) {
@@ -977,6 +989,12 @@ type nodeDelay struct {
 // pending HTTP work and the queue, including requests that have not begun.
 func (m *MihomoProcess) probeSession(parent context.Context) (context.Context, uint64, func()) {
 	m.cacheMu.Lock()
+	if m.replacing != nil {
+		m.cacheMu.Unlock()
+		ctx, cancel := context.WithCancel(parent)
+		cancel()
+		return ctx, 0, cancel
+	}
 	if m.probeContext == nil {
 		m.probeContext, m.cancelProbes = context.WithCancel(context.Background())
 	}
@@ -1130,6 +1148,11 @@ func (m *MihomoProcess) TestNodeBandwidth(ctx context.Context, name string, seco
 		seconds = bandwidthTestDefaultSec
 	}
 	m.cacheMu.Lock()
+	if m.replacing != nil {
+		m.cacheMu.Unlock()
+		result.Error = "正在更新订阅"
+		return result
+	}
 	if m.cancelDownload != nil {
 		m.cacheMu.Unlock()
 		result.Error = "已有节点在测速"
