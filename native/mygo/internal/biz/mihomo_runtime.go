@@ -354,7 +354,7 @@ func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteC
 	if err != nil {
 		return RuntimePorts{}, fmt.Errorf("分配本地端口失败: %w", err)
 	}
-	candidate, err := m.prepareConfiguration(ctx, settings, remoteCfg, ports, source, nil)
+	candidate, err := m.prepareConfiguration(ctx, settings, remoteCfg, ports, source, nil, nil)
 	if err != nil {
 		return RuntimePorts{}, err
 	}
@@ -367,7 +367,7 @@ func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteC
 	if !errors.Is(err, errRejectedConfig) || source != startupSubscription || candidate.cached || ctx.Err() != nil {
 		return result, err
 	}
-	saved, e := m.prepareConfiguration(ctx, settings, remoteCfg, ports, currentSubscription, nil)
+	saved, e := m.prepareConfiguration(ctx, settings, remoteCfg, ports, currentSubscription, nil, nil)
 	if e != nil {
 		if ctx.Err() != nil {
 			return RuntimePorts{}, ctx.Err()

@@ -86,6 +86,7 @@ type subscriptionResponse struct {
 	body      []byte
 	etag      string
 	unchanged bool
+	verified  *acceptedConfig // conditional GET used this exact cache entry
 }
 
 func subscriptionTag(resp *http.Response, fallback string) string {
@@ -101,6 +102,28 @@ func subscriptionTag(resp *http.Response, fallback string) string {
 		return ""
 	}
 	return tag
+}
+
+// Only send a conditional request while the exact bytes we accepted are
+// still available. Retain them for this request only, including across a
+// concurrent mode change which requires rendering the same bytes again.
+func fetchSubscription(ctx context.Context, address string, receipt *acceptedConfig) (*subscriptionResponse, error) {
+	if receipt == nil || receipt.etag == "" {
+		return downloadSubscription(ctx, address, "")
+	}
+	saved, err := regularFile(receipt.cachePath, maxSubscriptionBody)
+	if err != nil || sha256.Sum256(saved) != receipt.content {
+		return downloadSubscription(ctx, address, "")
+	}
+	response, err := downloadSubscription(ctx, address, receipt.etag)
+	if err != nil {
+		return nil, err
+	}
+	response.verified = receipt
+	if response.unchanged {
+		response.body = saved
+	}
+	return response, nil
 }
 
 func downloadSubscription(ctx context.Context, address, tag string) (*subscriptionResponse, error) {
@@ -173,7 +196,7 @@ func isProviderList(data []byte) bool {
 	return found
 }
 
-func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings, remote *RemoteControlConfig, ports RuntimePorts, source subscriptionSource, previous []byte) (*configurationCandidate, error) {
+func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings, remote *RemoteControlConfig, ports RuntimePorts, source subscriptionSource, previous []byte, response *subscriptionResponse) (*configurationCandidate, error) {
 	address := strings.TrimSpace(st.SubscriptionURL)
 	if address == "" {
 		return nil, errors.New("请先配置订阅地址")
@@ -209,18 +232,25 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 	}
 	cache := filepath.Join(work, subscriptionCacheName(address))
 	base := MihomoConfigInput{
-		SubscriptionURL: address, Secret: st.ControllerSecret, Mode: st.Mode, Strategy: st.Strategy, RuleProfile: st.RuleProfile,
+		SubscriptionURL: address, Secret: st.ControllerSecret, Mode: st.Mode, RuleProfile: st.RuleProfile,
 		DNSEnhanced: st.DNSEnhanced, SnifferEnabled: st.SnifferEnabled, TUNEnabled: st.TUNEnabled, AllowLan: st.AllowLan,
 		RemoteConfig: remote, Ports: ports, PhysicalInterface: iface,
 	}
-	params, err := json.Marshal(base)
+	// Mode is controlled independently through PATCH. Selection and cloud
+	// metadata do not change the rule payload either. A fresh launch always
+	// renders from the current settings, even if this key matches.
+	key := base
+	key.Mode = ""
+	if remote != nil {
+		key.RemoteConfig = &RemoteControlConfig{DirectRules: remote.DirectRules, ProxyRules: remote.ProxyRules}
+	}
+	params, err := json.Marshal(key)
 	if err != nil {
 		return nil, err
 	}
 	fingerprint := sha256.Sum256(params)
 	matching := receipt != nil && receipt.cachePath == cache && receipt.settings == fingerprint &&
 		(staging || previous != nil && receipt.rendered == sha256.Sum256(previous))
-	var saved []byte // verified body held only during a conditional request
 	build := func(data []byte, cached bool) (*configurationCandidate, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -237,7 +267,7 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 			*check = *receipt
 			candidate.config = previous
 			candidate.hasProviders = receipt.hasProviders
-			if saved != nil {
+			if response != nil && response.verified == receipt {
 				candidate.cached = true
 			} else if !cached {
 				saved, e := regularFile(cache, maxSubscriptionBody)
@@ -271,29 +301,28 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 			return nil, errors.New("无法读取当前订阅，请先刷新")
 		}
 	}
-	// A conditional GET is safe only while the exact previously accepted
-	// bytes are still available. A missing or altered cache needs a full GET.
-	var tag string
-	if source == refreshSubscription && matching && receipt.etag != "" {
-		if raw, e := regularFile(cache, maxSubscriptionBody); e == nil && sha256.Sum256(raw) == receipt.content {
-			saved, tag = raw, receipt.etag
+	if response == nil {
+		var conditional *acceptedConfig
+		if source == refreshSubscription && matching {
+			conditional = receipt
 		}
+		response, err = fetchSubscription(ctx, address, conditional)
 	}
-	response, err := downloadSubscription(ctx, address, tag)
 	var data []byte
 	if err == nil {
-		if response.unchanged {
+		if response.unchanged && matching && response.verified == receipt {
 			check := *receipt
 			check.etag = response.etag
 			return &configurationCandidate{
-				config: previous, subscription: saved, cachePath: cache, physicalInterface: iface,
+				config: previous, subscription: response.body, cachePath: cache, physicalInterface: iface,
 				cached: true, fetched: true, checked: &check, hasProviders: receipt.hasProviders,
 			}, nil
 		}
 		data = response.body
 		var candidate *configurationCandidate
-		candidate, err = build(data, false)
+		candidate, err = build(data, response.unchanged)
 		if err == nil {
+			candidate.fetched = true
 			candidate.checked.etag = response.etag
 			return candidate, nil
 		}
@@ -465,6 +494,10 @@ func (m *MihomoProcess) acceptSubscription(c *configurationCandidate, commit fun
 // the system proxy. A running core consumes a validated payload in place so
 // the mixed port and OS proxy ownership survive an update.
 func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *RemoteControlConfig, source subscriptionSource, commit func() error) error {
+	return m.reloadWithResponse(ctx, st, remote, source, commit, nil)
+}
+
+func (m *MihomoProcess) reloadWithResponse(ctx context.Context, st AppSettings, remote *RemoteControlConfig, source subscriptionSource, commit func() error, response *subscriptionResponse) error {
 	m.mu.Lock()
 	ports, liveMode := m.ports, m.liveMode
 	m.mu.Unlock()
@@ -481,7 +514,7 @@ func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *Remo
 			return errors.New("无法保留当前配置")
 		}
 	}
-	candidate, err := m.prepareConfiguration(ctx, st, remote, ports, source, previous)
+	candidate, err := m.prepareConfiguration(ctx, st, remote, ports, source, previous, response)
 	if err != nil {
 		return err
 	}

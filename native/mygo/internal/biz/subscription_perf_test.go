@@ -205,6 +205,96 @@ func TestLiveStoppedRefresh(t *testing.T) {
 	}
 }
 
+func TestLiveRefreshLeavesControlsAvailable(t *testing.T) {
+	const tag = `"first"`
+	var requests atomic.Int32
+	started, release, canceled := make(chan struct{}, 2), make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch requests.Add(1) {
+		case 1:
+			w.Header().Set("ETag", tag)
+		case 2:
+			if r.Header.Get("If-None-Match") != tag {
+				t.Error("lost conditional refresh")
+			}
+			started <- struct{}{}
+			select {
+			case <-release:
+				w.WriteHeader(http.StatusNotModified)
+			case <-r.Context().Done():
+			}
+			return
+		case 3:
+			started <- struct{}{}
+			<-r.Context().Done()
+			close(canceled)
+			return
+		}
+		name := "local"
+		if r.URL.Path == "/new" {
+			name = "next"
+		}
+		fmt.Fprintf(w, "proxies: [{name: %s, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [%s]}]\nrules: [\"MATCH,节点选择\"]\n", name, name)
+	}))
+	t.Cleanup(server.Close)
+	s, _ := realCore(t, server.URL)
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile, st.Mode = server.URL+"/sub", "subscription", "rule"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	callSnapshot(t, s, "start", "[]")
+	send := func(method, input string) <-chan error {
+		done := make(chan error, 1)
+		go func() { _, err := s.Dispatch(t.Context(), method, []byte(input)); done <- err }()
+		return done
+	}
+	wait := func(action string, done <-chan error, want error) {
+		t.Helper()
+		select {
+		case err := <-done:
+			if !errors.Is(err, want) {
+				t.Fatal(action, err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal(action, "blocked behind subscription GET")
+		}
+	}
+	await := func(ch <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(time.Second):
+			t.Fatal("GET did not start or cancel")
+		}
+	}
+	fetch := send("updateSubscription", "[]")
+	await(started)
+	start := time.Now()
+	wait("mode change", send("setMode", `["direct"]`), nil)
+	t.Log("local mode changed in", time.Since(start))
+	probe, _, stop := s.mihomo.probeSession(t.Context())
+	defer stop()
+	close(release)
+	wait("refresh", fetch, nil)
+	if probe.Err() != nil {
+		t.Fatal("same subscription needlessly reset measurements after mode change")
+	}
+	snap := callSnapshot(t, s, "getSnapshot", "[]")
+	if snap.Mode != "direct" || snap.CurrentNode != "local" || requests.Load() != 2 {
+		t.Fatal("refresh reverted mode, selection or fetched twice", snap.Mode, snap.CurrentNode, requests.Load())
+	}
+
+	fetch = send("updateSubscription", "[]")
+	await(started)
+	wait("replace source", send("saveSettings", fmt.Sprintf(`[{"subscriptionUrl":%q},"advanced-save"]`, server.URL+"/new")), nil)
+	wait("obsolete refresh", fetch, context.Canceled)
+	await(canceled)
+	if snap = callSnapshot(t, s, "getSnapshot", "[]"); snap.CurrentNode != "next" || snap.Mode != "direct" || requests.Load() != 4 {
+		t.Fatal("stale refresh overwrote the new subscription", snap.CurrentNode, snap.Mode, requests.Load())
+	}
+}
+
 func TestLiveConditionalRefresh(t *testing.T) {
 	const tag = `"accepted"`
 	var bodies, conditional, providers atomic.Int32

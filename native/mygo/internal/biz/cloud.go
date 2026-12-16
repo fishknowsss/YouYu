@@ -260,6 +260,7 @@ func withCloudConfig(local AppSettings, snap ActiveRemoteConfigSnapshot) AppSett
 }
 
 func (s *Service) bumpSubscriptionRevision() {
+	s.triggerScheduleReset()
 	s.stateMu.Lock()
 	s.subRevision++
 	s.stateMu.Unlock()

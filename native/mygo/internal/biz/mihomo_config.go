@@ -242,7 +242,6 @@ type MihomoConfigInput struct {
 	SubscriptionURL        string
 	Secret                 string
 	Mode                   string
-	Strategy               string
 	RuleProfile            string
 	DNSEnhanced            bool
 	SnifferEnabled         bool
