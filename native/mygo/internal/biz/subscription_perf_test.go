@@ -265,6 +265,7 @@ func TestLiveStoppedRefresh(t *testing.T) {
 
 func TestLiveRefreshLeavesControlsAvailable(t *testing.T) {
 	const tag = `"first"`
+	saved, superseded := make(chan struct{}), make(chan struct{})
 	var requests atomic.Int32
 	started, release, canceled := make(chan struct{}, 2), make(chan struct{}), make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -286,6 +287,18 @@ func TestLiveRefreshLeavesControlsAvailable(t *testing.T) {
 			started <- struct{}{}
 			<-r.Context().Done()
 			close(canceled)
+			return
+		case 5:
+			started <- struct{}{}
+			select {
+			case <-saved:
+			case <-r.Context().Done():
+				return
+			}
+		case 6:
+			started <- struct{}{}
+			<-r.Context().Done()
+			close(superseded)
 			return
 		}
 		name := "local"
@@ -350,6 +363,31 @@ func TestLiveRefreshLeavesControlsAvailable(t *testing.T) {
 	await(canceled)
 	if snap = callSnapshot(t, s, "getSnapshot", "[]"); snap.CurrentNode != "next" || snap.Mode != "direct" || requests.Load() != 4 {
 		t.Fatal("stale refresh overwrote the new subscription", snap.CurrentNode, snap.Mode, requests.Load())
+	}
+
+	save := func(path string) <-chan error {
+		return send("saveSettings", fmt.Sprintf(`[{"subscriptionUrl":%q},"advanced-save"]`, server.URL+path))
+	}
+	change := save("/other")
+	await(started)
+	start = time.Now()
+	wait("mode during save", send("setMode", `["rule"]`), nil)
+	t.Log("mode changed while replacing subscription in", time.Since(start))
+	if snap = callSnapshot(t, s, "getSnapshot", "[]"); snap.CurrentNode != "next" || snap.SubscriptionURL != server.URL+"/new" {
+		t.Fatal("published unaccepted subscription")
+	}
+	close(saved)
+	wait("apply new source", change, nil)
+	if snap = callSnapshot(t, s, "getSnapshot", "[]"); snap.Mode != "rule" || snap.CurrentNode != "local" || requests.Load() != 5 {
+		t.Fatal("save lost a newer mode or repeated the download", snap.Mode, snap.CurrentNode, requests.Load())
+	}
+	change = save("/slow")
+	await(started)
+	wait("newer save", save("/new"), nil)
+	wait("obsolete save", change, context.Canceled)
+	await(superseded)
+	if snap = callSnapshot(t, s, "getSnapshot", "[]"); snap.SubscriptionURL != server.URL+"/new" || snap.CurrentNode != "next" || requests.Load() != 7 {
+		t.Fatal("stale save overwrote the new subscription")
 	}
 }
 

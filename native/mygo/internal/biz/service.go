@@ -765,10 +765,10 @@ func (s *Service) runSubscriptionScheduler() {
 	}
 }
 
-// A running core already proved this source is valid. Only network I/O and
-// the conditional cache read can overlap foreground actions. Reloading and
-// publishing the result still belong to the lifecycle lock.
-func (s *Service) fetchCurrentLocked(parent context.Context, address string) (*subscriptionResponse, error) {
+// Fetch either an active source or a validated replacement without blocking
+// local controls. Only the matching cache can supply a conditional request.
+// A new fetch, stop or lifecycle change cancels this one before it can commit.
+func (s *Service) fetchSubscriptionLocked(parent context.Context, address string) (*subscriptionResponse, error) {
 	s.cancelSubscriptionLocked()
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -805,7 +805,7 @@ func (s *Service) refreshLoadedSubscriptionLocked(ctx context.Context) error {
 		if address == "" || settings.SubscriptionURL != address {
 			return errors.New("订阅已变化，请先刷新")
 		}
-		response, err = s.fetchCurrentLocked(ctx, address)
+		response, err = s.fetchSubscriptionLocked(ctx, address)
 		if err != nil {
 			return err
 		}
@@ -1463,31 +1463,62 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 	if s.closing.Load() {
 		return AppSnapshot{}, errors.New("应用正在退出")
 	}
-	before, err := s.settings.Read()
-	if err != nil {
-		return AppSnapshot{}, err
-	}
 	c := s.cloud.Load()
-	snap := c.active()
-	if cfg := snap.Config; cfg != nil && ((cfg.SubscriptionURL != "" && in.SubscriptionURL != nil) || (cfg.RuleProfile != "" && in.RuleProfile != nil)) {
-		return AppSnapshot{}, errors.New("请在云服务中修改云端配置")
+	var snap ActiveRemoteConfigSnapshot
+	var prev, next, updated AppSettings
+	plan := func() error {
+		before, err := s.settings.Read()
+		if err != nil {
+			return err
+		}
+		snap = c.active()
+		if cfg := snap.Config; cfg != nil && ((cfg.SubscriptionURL != "" && in.SubscriptionURL != nil) || (cfg.RuleProfile != "" && in.RuleProfile != nil)) {
+			return errors.New("请在云服务中修改云端配置")
+		}
+		if next, err = applySettings(before, in); err != nil {
+			return err
+		}
+		prev, updated = withCloudConfig(before, snap), withCloudConfig(next, snap)
+		return ctx.Err()
 	}
-	next, err := applySettings(before, in)
-	if err != nil {
-		return AppSnapshot{}, err
-	}
-	prev := withCloudConfig(before, snap)
-	updated := withCloudConfig(next, snap)
-	if err := ctx.Err(); err != nil {
+	if err := plan(); err != nil {
 		return AppSnapshot{}, err
 	}
 	if intent == "easy-start" && updated.SubscriptionURL == "" {
 		return AppSnapshot{}, errors.New("请先配置订阅地址")
 	}
+	wasRunning := s.isRunning()
 	subChanged := prev.SubscriptionURL != updated.SubscriptionURL
+	var response *subscriptionResponse
+	var err error
+	if wasRunning && subChanged && updated.SubscriptionURL != "" {
+		first, address := prev.SubscriptionURL, updated.SubscriptionURL
+		fetchCtx, done := c.bind(ctx)
+		response, err = s.fetchSubscriptionLocked(fetchCtx, address)
+		done()
+		if err != nil {
+			return AppSnapshot{}, err
+		}
+		if !s.isRunning() || s.cloud.Load() != c || s.closing.Load() {
+			return AppSnapshot{}, context.Canceled
+		}
+		// Keep mode, selected node and other edits made from the tray during
+		// the GET. Only the original source can be replaced by this response.
+		if err = plan(); err != nil {
+			return AppSnapshot{}, err
+		}
+		if prev.SubscriptionURL != first || updated.SubscriptionURL != address {
+			return AppSnapshot{}, context.Canceled
+		}
+		s.cancelAutomaticLocked()
+	}
 	tunChanged := prev.TUNEnabled != updated.TUNEnabled
 	ruleChanged := prev.RuleProfile != updated.RuleProfile
-	wasRunning := s.isRunning()
+	if response == nil && (in.SubscriptionURL != nil || tunChanged || ruleChanged) {
+		// Reverting to the original source or changing network policy must
+		// also supersede a pending replacement, even without a new GET.
+		s.cancelSubscriptionLocked()
+	}
 	commit := func() error { return s.settings.save(next) }
 	if tunChanged && updated.TUNEnabled {
 		if err = s.opts.TunnelCall(ctx, "authorize", TunnelTarget{}); err != nil {
@@ -1515,7 +1546,7 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 				return AppSnapshot{}, err
 			}
 		}
-		err = s.mihomo.reload(ctx, updated, snap.Config, source, func() error {
+		err = s.mihomo.reloadWithResponse(ctx, updated, snap.Config, source, func() error {
 			if tunChanged && updated.TUNEnabled {
 				if e := s.changeTunnel(ctx, true); e != nil {
 					return e
@@ -1526,7 +1557,7 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 				return nil
 			}
 			return commit()
-		})
+		}, response)
 		if err != nil && tunChanged && !updated.TUNEnabled {
 			// Do not leave an unprotected running connection after a failed
 			// transition or silently ask the user for elevation again.
