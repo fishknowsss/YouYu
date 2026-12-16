@@ -239,7 +239,7 @@ try {
     'Inbound: ' + prunedInbounds.map(([key]) => key).join(', '),
     'YouYu managed stdin: main.go returns 78 on parse errors and ignores SIGHUP to prevent replay of old data.',
     'hub/executor/executor.go emits a listener readiness hint. Configuration changes use the authenticated API.',
-    'YouYu adds compact group, node and HTTP provider views in hub/route/youyu_catalog.go.',
+    'YouYu adds compact group, node and versioned HTTP provider views in hub/route/youyu_catalog.go.',
     'URL tests follow request cancellation in hub/route/proxies.go and adapter/adapter.go.',
     'YouYu adds POST /bandwidth and /region beside the proxy delay routes in hub/route/proxies.go and provider.go.',
     'YouYu adds summary and single-route reads in hub/route/connections.go and youyu_connections.go.',

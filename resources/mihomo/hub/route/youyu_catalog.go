@@ -31,6 +31,20 @@ func desktopDelay(proxy C.Proxy, limit uint16) uint16 {
 	return 0
 }
 
+// Within a loaded configuration the provider set is fixed and setProxies
+// only increments each source version. Summing in uint64 avoids traversing
+// all nodes or hashing the list. A config replacement invalidates the app's
+// entire catalog independently. Zero means no external providers.
+func desktopProviderVersion(sources map[string]P.ProxyProvider) uint64 {
+	var version uint64
+	for name, source := range sources {
+		if name != "default" && source.VehicleType() != P.Compatible {
+			version += 1 + uint64(source.Version())
+		}
+	}
+	return version
+}
+
 func getDesktopCatalog(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	limit, err := strconv.ParseUint(query.Get("maxDelay"), 10, 16)
@@ -43,18 +57,37 @@ func getDesktopCatalog(w http.ResponseWriter, r *http.Request) {
 	if query.Get("runtime") == "1" {
 		result["runtime"] = readDesktopUsage(false)
 	}
-	if query.Get("state") == "1" {
-		// Static membership belongs to the loaded profile. Return the live
-		// selection, including changes made by automatic groups, on every read.
+	sources := tunnel.Providers()
+	var revision uint64
+	stateOnly := query.Get("state") == "1"
+	if !stateOnly {
+		// Read before serializing membership. A concurrent update invalidates
+		// this stamp on the next request, never the other way round.
+		revision = desktopProviderVersion(sources)
+		if revision != 0 {
+			result["providerVersion"] = revision
+			stateOnly = query.Get("ifProviders") == strconv.FormatUint(revision, 10)
+		}
+	}
+	if stateOnly {
+		// Reuse membership only, never selection or automatic group state.
 		state := make(map[string]desktopGroupState)
 		for name, proxy := range tunnel.Proxies() {
 			if group, ok := proxy.Adapter().(outboundgroup.ProxyGroup); ok {
 				state[name] = desktopGroupState{Now: group.Now(), Delay: desktopDelay(proxy, uint16(limit))}
 			}
 		}
-		result["groups"] = state
-		render.JSON(w, r, result)
-		return
+		if revision != 0 {
+			if after := desktopProviderVersion(sources); after != revision {
+				result["providerVersion"] = after
+				state = nil
+			}
+		}
+		if state != nil {
+			result["groups"] = state
+			render.JSON(w, r, result)
+			return
+		}
 	}
 	groups := make(map[string]C.Proxy)
 	delays := make(map[string]uint16)
@@ -75,7 +108,6 @@ func getDesktopCatalog(w http.ResponseWriter, r *http.Request) {
 		Name  string   `json:"name"`
 		Nodes []string `json:"nodes"`
 	}
-	sources := tunnel.Providers()
 	providers := make([]entry, 0, len(sources))
 	seen := make(map[string]bool)
 	for _, name := range slices.Sorted(maps.Keys(sources)) {

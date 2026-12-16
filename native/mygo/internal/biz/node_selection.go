@@ -72,7 +72,7 @@ func (m *MihomoProcess) selectionGroups(ctx context.Context) (map[string]mihomoP
 	m.cacheMu.Lock()
 	catalog, replacing := m.catalog, m.replacing
 	m.cacheMu.Unlock()
-	if replacing == nil && catalog != nil && len(groups[catalog.selector].All) > 0 {
+	if replacing == nil && catalog != nil && catalog.providerVersion == 0 && len(groups[catalog.selector].All) > 0 {
 		return groups, catalog.selector, nil
 	}
 	root, _, ok := findSelector(groups)

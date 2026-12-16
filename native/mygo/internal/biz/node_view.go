@@ -11,12 +11,13 @@ import (
 
 // Keep display order, group names and delay history, never a controller
 // response or a cached selection. Static membership changes only at reload.
-// Provider-backed subscriptions resolve membership live on every read.
+// External membership is reused only after the core confirms the version.
 type nodeCatalog struct {
-	selector, root string
-	measured       time.Time
-	names          []string
-	delays         map[string]int
+	providerVersion uint64
+	selector, root  string
+	measured        time.Time
+	names           []string
+	delays          map[string]int
 }
 
 // Reading a config while its replacement is in the controller can combine a
@@ -53,6 +54,11 @@ func (m *MihomoProcess) beginReplacement() {
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
 	m.replacing = make(chan struct{})
+	// Reapplying the previous payload after a failed swap also creates
+	// new providers. Their counters restart even though the URL is the same.
+	if m.hasProviders {
+		m.catalog = nil
+	}
 	m.cancelMeasurementsLocked()
 }
 
@@ -110,11 +116,8 @@ type nodeSnapshot struct {
 	usage      *RuntimeStats
 }
 
-func (m *MihomoProcess) readDesktopCatalog(ctx context.Context, stateOnly, withUsage bool) (desktopCatalog, error) {
-	path := "/proxies?view=youyu&maxDelay=" + strconv.Itoa(delayTestTimeoutMs)
-	if stateOnly {
-		path += "&state=1"
-	}
+func (m *MihomoProcess) readDesktopCatalog(ctx context.Context, query string, withUsage bool) (desktopCatalog, error) {
+	path := "/proxies?view=youyu&maxDelay=" + strconv.Itoa(delayTestTimeoutMs) + query
 	if withUsage {
 		path += "&runtime=1"
 	}
@@ -126,15 +129,24 @@ func (m *MihomoProcess) readDesktopCatalog(ctx context.Context, stateOnly, withU
 	return live, err
 }
 
-// A static profile needs only the live chain of selected children. If a
+// Unchanged profiles need only the live chain of selected children. If a
 // group has no single active child (e.g. load balancing), resolve from
 // full membership just as for a traffic sample.
-func (m *MihomoProcess) readGroupState(ctx context.Context, root string, withUsage bool) (desktopCatalog, string, error) {
-	live, err := m.readDesktopCatalog(ctx, true, withUsage)
+func (m *MihomoProcess) readGroupState(ctx context.Context, catalog *nodeCatalog, withUsage bool) (desktopCatalog, string, error) {
+	query := "&state=1"
+	if catalog.providerVersion != 0 {
+		query = "&ifProviders=" + strconv.FormatUint(catalog.providerVersion, 10)
+	}
+	live, err := m.readDesktopCatalog(ctx, query, withUsage)
 	if err != nil {
 		return desktopCatalog{}, "", err
 	}
-	current := followSelection(root, len(live.Groups), func(name string) (string, bool) {
+	if live.ProviderVersion != catalog.providerVersion {
+		// An external update returns full membership in this same response.
+		// Its best root may differ from the one in the caller's catalog.
+		return live, "", nil
+	}
+	current := followSelection(catalog.root, len(live.Groups), func(name string) (string, bool) {
 		g, ok := live.Groups[name]
 		return g.Now, ok
 	})
@@ -158,7 +170,7 @@ func (m *MihomoProcess) selectedGroups(ctx context.Context, previous map[string]
 	if dynamic {
 		return m.readGroups(ctx)
 	}
-	live, err := m.readDesktopCatalog(ctx, true, false)
+	live, err := m.readDesktopCatalog(ctx, "&state=1", false)
 	if err != nil {
 		return nil, err
 	}
@@ -175,19 +187,26 @@ func (m *MihomoProcess) selectedGroups(ctx context.Context, previous map[string]
 func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups map[string]mihomoProxyItem, withUsage bool) (nodeSnapshot, error) {
 	generation, catalog := read.generation, read.catalog
 	var view nodeSnapshot
+	var refreshed *desktopCatalog
 	if catalog == nil || time.Since(catalog.measured) >= 10*time.Second {
-		live, err := m.readDesktopCatalog(ctx, false, withUsage)
+		live, err := m.readDesktopCatalog(ctx, "", withUsage)
 		if err != nil {
 			return view, err
 		}
 		groups, view.usage = live.Groups, live.Runtime
-		catalog = m.buildCatalog(live, generation)
-	} else if groups == nil {
-		live, current, err := m.readGroupState(ctx, catalog.root, withUsage)
+		refreshed = &live
+	} else if groups == nil || catalog.providerVersion != 0 {
+		live, current, err := m.readGroupState(ctx, catalog, withUsage)
 		if err != nil {
 			return view, err
 		}
 		groups, view.usage, view.current = live.Groups, live.Runtime, current
+		if live.ProviderVersion != catalog.providerVersion {
+			refreshed = &live
+		}
+	}
+	if refreshed != nil {
+		catalog = buildCatalog(*refreshed)
 	}
 	if view.current == "" {
 		view.current = resolveCurrentNode(groups, groups[catalog.root])
@@ -195,9 +214,26 @@ func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups m
 	view.strategies = strategiesFromProxies(groups, groups[catalog.selector])
 	nodes := make([]ProxyNode, len(catalog.names))
 	m.cacheMu.Lock()
-	if generation != m.generation {
+	// A slow, older response must not replace membership published by a
+	// concurrent reader. Compare versions only inside the same generation.
+	if generation != m.generation || (m.catalog != nil && m.catalog != read.catalog && m.catalog.providerVersion > catalog.providerVersion) {
 		m.cacheMu.Unlock()
 		return nodeSnapshot{}, errCatalogChanged
+	}
+	if refreshed != nil {
+		if m.hasProviders {
+			clear(m.providerCache)
+			for _, provider := range refreshed.Providers {
+				for _, name := range provider.Nodes {
+					m.providerCache[name] = provider.Name
+				}
+			}
+		}
+		if !m.hasProviders || catalog.providerVersion != 0 {
+			m.catalog = catalog
+		} else {
+			m.catalog = nil
+		}
 	}
 	for i, name := range catalog.names {
 		node := &nodes[i]
@@ -228,16 +264,17 @@ func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups m
 // Keep the controller response private to the native process. It contains no
 // provider URL, configuration or per-probe history for individual nodes.
 type desktopCatalog struct {
-	Runtime   *RuntimeStats
-	Groups    map[string]mihomoProxyItem
-	Delays    map[string]int
-	Providers []struct {
+	ProviderVersion uint64
+	Runtime         *RuntimeStats
+	Groups          map[string]mihomoProxyItem
+	Delays          map[string]int
+	Providers       []struct {
 		Name  string
 		Nodes []string
 	}
 }
 
-func (m *MihomoProcess) buildCatalog(live desktopCatalog, generation uint64) *nodeCatalog {
+func buildCatalog(live desktopCatalog) *nodeCatalog {
 	members := groupMembers{groups: live.Groups}
 	selector, sel, _ := members.selector()
 	root := selector
@@ -265,20 +302,8 @@ func (m *MihomoProcess) buildCatalog(live desktopCatalog, generation uint64) *no
 		others = append(others, provider.Nodes)
 	}
 	names := members.collect(sel.All, others...)
-	catalog := &nodeCatalog{selector: selector, root: root, names: names, measured: time.Now(), delays: live.Delays}
-	m.cacheMu.Lock()
-	defer m.cacheMu.Unlock()
-	if generation == m.generation {
-		if m.hasProviders {
-			clear(m.providerCache)
-			for _, provider := range live.Providers {
-				for _, name := range provider.Nodes {
-					m.providerCache[name] = provider.Name
-				}
-			}
-		} else {
-			m.catalog = catalog
-		}
+	return &nodeCatalog{
+		providerVersion: live.ProviderVersion, selector: selector, root: root,
+		names: names, measured: time.Now(), delays: live.Delays,
 	}
-	return catalog
 }
