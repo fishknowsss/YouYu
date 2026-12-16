@@ -74,7 +74,7 @@ type Desktop struct {
 	tray                 *mygo.Tray
 	menu                 *mygo.Menu
 	renderedTray         traySnapshotView
-	pendingTray          atomic.Pointer[traySnapshotView]
+	pendingTray          atomic.Pointer[trayRefresh]
 	trayRefresh          chan struct{}
 	screenLocked         bool
 	openedAtLogin        bool

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -12,10 +13,25 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
-type trayNodeView = biz.ProxyNode
+const trayNodeLimit = 40
+
+// Only the newest refresh can retain a full list during a burst. Compute the
+// visible menu after coalescing, off the native window loop.
+type trayRefresh struct {
+	view  traySnapshotView
+	nodes []biz.ProxyNode
+}
+
+type trayNodeView struct {
+	Name             string
+	Delay            int
+	Active, strategy bool
+}
 
 type traySnapshotView struct {
 	Status, Mode, Strategy, CurrentNode string
+	CurrentDelay                        int
+	FastestName                         string
 	OpenAtLogin                         bool
 	Ports                               struct{ MixedPort int }
 	Traffic                             struct{ TodayUpload, TodayDownload int64 }
@@ -64,15 +80,6 @@ func modeDisplayLabel(mode string) string {
 	}
 }
 
-func currentNodeDelay(v traySnapshotView) int {
-	for _, n := range v.Nodes {
-		if (n.Active || n.Name == v.CurrentNode) && n.Delay != nil && *n.Delay > 0 {
-			return *n.Delay
-		}
-	}
-	return 0
-}
-
 func formatTrayStatusLine(v traySnapshotView) string {
 	switch v.Status {
 	case "running":
@@ -80,7 +87,7 @@ func formatTrayStatusLine(v traySnapshotView) string {
 		if node == "" || node == "未连接" {
 			return fmt.Sprintf("已连接（%s）", modeDisplayLabel(v.Mode))
 		}
-		if d := currentNodeDelay(v); d > 0 {
+		if d := v.CurrentDelay; d > 0 {
 			return fmt.Sprintf("已连接  %s  %dms（%s）", node, d, modeDisplayLabel(v.Mode))
 		}
 		return fmt.Sprintf("已连接  %s（%s）", node, modeDisplayLabel(v.Mode))
@@ -105,7 +112,7 @@ func formatTrayTooltip(v traySnapshotView) string {
 	if v.Status == "running" {
 		node := strings.TrimSpace(v.CurrentNode)
 		if node != "" && node != "未连接" {
-			if d := currentNodeDelay(v); d > 0 {
+			if d := v.CurrentDelay; d > 0 {
 				return fmt.Sprintf("YouYu  %s (%dms)", node, d)
 			}
 			return "YouYu  " + node
@@ -120,47 +127,45 @@ func isTrayStrategyNode(name string) bool {
 	return trimmed == "自动选择" || trimmed == "DIRECT" || trimmed == "REJECT"
 }
 
-func sortedTrayNodes(nodes []trayNodeView) ([]trayNodeView, string) {
-	if len(nodes) == 0 {
-		return nil, ""
+func (n trayNodeView) before(other trayNodeView) bool {
+	if n.strategy != other.strategy {
+		return n.strategy
 	}
-	out := slices.Clone(nodes)
-	validCount := 0
-	bestName := ""
-	bestDelay := int(^uint(0) >> 1)
-	for _, n := range nodes {
-		if !isTrayStrategyNode(n.Name) && n.Delay != nil && *n.Delay > 0 {
-			validCount++
-			if *n.Delay < bestDelay {
-				bestDelay = *n.Delay
-				bestName = n.Name
+	return n.Delay > 0 && (other.Delay == 0 || n.Delay < other.Delay)
+}
+
+// Order only the visible prefix, inserting after equal delays so that ties
+// and untested nodes keep subscription order. The current node may be outside.
+func (r *trayRefresh) menuView() traySnapshotView {
+	v := r.view
+	v.Nodes = make([]trayNodeView, 0, min(len(r.nodes), trayNodeLimit))
+	best, count := 0, 0
+	for i := range r.nodes {
+		raw := &r.nodes[i]
+		if v.CurrentDelay == 0 && (raw.Active || raw.Name == v.CurrentNode) {
+			v.CurrentDelay = raw.Delay
+		}
+		n := trayNodeView{Name: raw.Name, Delay: raw.Delay, Active: raw.Active, strategy: isTrayStrategyNode(raw.Name)}
+		if !n.strategy && n.Delay > 0 {
+			count++
+			if best == 0 || n.Delay < best {
+				best = n.Delay
+				v.FastestName = n.Name
 			}
 		}
-	}
-	slices.SortStableFunc(out, func(a, b trayNodeView) int {
-		sa, sb := isTrayStrategyNode(a.Name), isTrayStrategyNode(b.Name)
-		if sa != sb {
-			if sa {
-				return -1
+		if len(v.Nodes) == trayNodeLimit {
+			if !n.before(v.Nodes[trayNodeLimit-1]) {
+				continue
 			}
-			return 1
+			v.Nodes = v.Nodes[:trayNodeLimit-1]
 		}
-		va, vb := a.Delay != nil && *a.Delay > 0, b.Delay != nil && *b.Delay > 0
-		if va != vb {
-			if va {
-				return -1
-			}
-			return 1
-		}
-		if va {
-			return *a.Delay - *b.Delay
-		}
-		return 0
-	})
-	if validCount < 2 {
-		bestName = ""
+		pos := sort.Search(len(v.Nodes), func(i int) bool { return n.before(v.Nodes[i]) })
+		v.Nodes = slices.Insert(v.Nodes, pos, n)
 	}
-	return out, bestName
+	if count < 2 {
+		v.FastestName = ""
+	}
+	return v
 }
 
 func buildProductTrayItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
@@ -227,18 +232,13 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 		},
 	}
 	if len(v.Nodes) > 0 {
-		ordered, fastestName := sortedTrayNodes(v.Nodes)
 		nodeItems = append(nodeItems, mygo.Separator())
-		limit := len(ordered)
-		if limit > 40 {
-			limit = 40
-		}
-		for _, node := range ordered[:limit] {
+		for _, node := range v.Nodes {
 			n := node
 			label := n.Name
-			if n.Delay != nil && *n.Delay > 0 {
-				label = fmt.Sprintf("%s  %dms", n.Name, *n.Delay)
-				if fastestName != "" && n.Name == fastestName {
+			if n.Delay > 0 {
+				label = fmt.Sprintf("%s  %dms", n.Name, n.Delay)
+				if v.FastestName != "" && n.Name == v.FastestName {
 					label += "  最快"
 				}
 			}
@@ -401,22 +401,19 @@ func (d *Desktop) trayRefreshWorker() {
 func (v traySnapshotView) sameMenu(other traySnapshotView) bool {
 	return v.Status == other.Status && v.Mode == other.Mode && v.Strategy == other.Strategy &&
 		v.CurrentNode == other.CurrentNode && v.OpenAtLogin == other.OpenAtLogin && v.Ports == other.Ports &&
-		slices.EqualFunc(v.Nodes, other.Nodes, func(a, b trayNodeView) bool {
-			return a.Name == b.Name && a.Active == b.Active && (a.Delay == b.Delay || a.Delay != nil && b.Delay != nil && *a.Delay == *b.Delay)
-		})
+		v.CurrentDelay == other.CurrentDelay && v.FastestName == other.FastestName && slices.Equal(v.Nodes, other.Nodes)
 }
 
-func trayView(snapshot biz.AppSnapshot) traySnapshotView {
-	view := traySnapshotView{Status: snapshot.Status, Mode: snapshot.Mode, Strategy: snapshot.Strategy, CurrentNode: snapshot.CurrentNode, Nodes: snapshot.Nodes}
+func newTrayRefresh(snapshot biz.AppSnapshot) *trayRefresh {
+	view := traySnapshotView{Status: snapshot.Status, Mode: snapshot.Mode, Strategy: snapshot.Strategy, CurrentNode: snapshot.CurrentNode}
 	view.Traffic.TodayUpload = snapshot.Traffic.TodayUpload
 	view.Traffic.TodayDownload = snapshot.Traffic.TodayDownload
-	return view
+	return &trayRefresh{view: view, nodes: snapshot.Nodes}
 }
 
 // Reuse only menu fields from an RPC already completed in this burst.
 func (d *Desktop) rememberTraySnapshot(snapshot biz.AppSnapshot) {
-	view := trayView(snapshot)
-	d.pendingTray.Store(&view)
+	d.pendingTray.Store(newTrayRefresh(snapshot))
 	d.scheduleTrayRefresh()
 }
 
@@ -431,18 +428,16 @@ func (d *Desktop) applyTraySnapshot() {
 		return
 	}
 	pending := d.pendingTray.Swap(nil)
-	var view traySnapshotView
-	if pending != nil {
-		view = *pending
-	} else {
+	if pending == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		snapshot, err := engine.ReadSnapshot(ctx)
 		if err != nil {
 			return
 		}
-		view = trayView(snapshot)
+		pending = newTrayRefresh(snapshot)
 	}
+	view := pending.menuView()
 	view.Ports.MixedPort = engine.MixedPort()
 	// Install in order on the desktop loop alongside the ten-second samples.
 	_, _ = d.perform(context.Background(), func() (DesktopReply, error) {

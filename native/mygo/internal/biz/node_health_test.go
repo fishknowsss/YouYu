@@ -35,11 +35,11 @@ func TestHealthScopeAndRollback(t *testing.T) {
 		}
 		s := NewNodeHealthStore(profile)
 		delay := 42
-		result := s.Snapshot(url, node, true, []ProxyNode{{Active: true, Name: node, Delay: &delay}})
-		if result.DelayStatus != "measured" || *result.Delay != 42 || result.Availability.Status != "measured" || *result.Availability.Percent != 93 {
+		result := s.Snapshot(url, node, true, []ProxyNode{{Active: true, Name: node, Delay: delay}})
+		if result.DelayStatus != "measured" || result.Delay != 42 || result.Availability.Status != "measured" || *result.Availability.Percent != 93 {
 			t.Fatal(result)
 		}
-		if other := s.Snapshot(url+"/new", node, true, nil); other.Availability.Status != "untested" || other.Delay != nil {
+		if other := s.Snapshot(url+"/new", node, true, nil); other.Availability.Status != "untested" || other.Delay != 0 {
 			t.Fatal(other)
 		}
 		path := s.filePath
