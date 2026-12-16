@@ -65,7 +65,10 @@
     "yaml": "2.8.3"
   },
   "overrides": {
-    "minimatch": "11.0.3",
-    "zod": "4.6.7"
+    "minimatch": "11.0.13",
+    "zod": "4.6.7",
+    "miniflare": {
+      "ws": "8.23.3"
+    }
   }
 }
