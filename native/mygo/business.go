@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -79,55 +78,72 @@ func (s *Business) start() error {
 	return nil
 }
 
-func (s *Business) call(ctx context.Context, method string, args json.RawMessage) (json.RawMessage, error) {
+// Native actions already have Go values. Only encode the individual
+// arguments needed by the shared business operation.
+func (s *Business) call(ctx context.Context, method string, inputs ...any) (any, error) {
+	args := make([]json.RawMessage, len(inputs))
+	for i, input := range inputs {
+		data, err := json.Marshal(input)
+		if err != nil {
+			return nil, err
+		}
+		args[i] = data
+	}
+	return s.execute(ctx, method, args)
+}
+
+func (s *Business) execute(ctx context.Context, method string, args []json.RawMessage) (any, error) {
 	s.mu.Lock()
 	engine := s.engine
 	s.mu.Unlock()
 	if engine == nil {
 		return nil, errors.New("业务服务已关闭")
 	}
-	return engine.Dispatch(ctx, method, args)
+	return engine.Execute(ctx, method, args)
 }
 
-func (s *Business) Invoke(ctx context.Context, method, arguments string) (string, error) {
+type diagnosticResult struct {
+	Canceled      bool `json:"canceled"`
+	ExportedCount int  `json:"exportedCount"`
+}
+
+func (s *Business) Invoke(ctx context.Context, method string, arguments json.RawMessage) (any, error) {
 	w := mygo.CallerWindow(ctx)
 	if w == nil || !desktop.isMainWindow(w) || mygo.CallerPage(ctx) != w.Page() {
-		return "", errors.New("没有业务操作权限")
+		return nil, errors.New("没有业务操作权限")
 	}
-	if err := biz.ValidateWindowRequest(method, arguments); err != nil {
-		return "", err
+	args, err := biz.ParseWindowRequest(method, arguments)
+	if err != nil {
+		return nil, err
 	}
 	if method == "checkForUpdates" || method == "installUpdate" {
 		if err := manageUpdate(ctx, method == "installUpdate"); err != nil {
-			return "", err
+			return nil, err
 		}
 		method = "getSnapshot"
 	}
-	value, err := s.call(ctx, method, json.RawMessage(arguments))
+	value, err := s.execute(ctx, method, args)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if method == "exportDiagnostics" {
-		var report struct {
-			Text  string
-			Count int
-		}
-		if err = json.Unmarshal(value, &report); err != nil {
-			return "", err
+		report, ok := value.(biz.DiagnosticExportPayload)
+		if !ok {
+			return nil, errors.New("无法生成诊断日志")
 		}
 		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: w, Title: "导出诊断日志", DefaultPath: "YouYu-诊断日志.txt"})
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if path == "" {
-			return `{"canceled":true,"exportedCount":0}`, nil
+			return diagnosticResult{Canceled: true}, nil
 		}
 		if err = os.WriteFile(path, []byte("\uFEFF"+report.Text), 0600); err != nil {
-			return "", err
+			return nil, err
 		}
-		return fmt.Sprintf(`{"canceled":false,"exportedCount":%d}`, report.Count), nil
+		return diagnosticResult{ExportedCount: report.Count}, nil
 	}
-	return string(value), nil
+	return value, nil
 }
 
 func (s *Business) close(repair bool) error {

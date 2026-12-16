@@ -6,8 +6,8 @@ import type { ConnectivityProgress } from '../../src/shared/ipc';
 import contract from '../../native/mygo/testdata/acceptance.json';
 
 function deferred() {
-  let resolve!: (value: string) => void;
-  const promise = new Promise<string>((done) => {
+  let resolve!: (value: unknown) => void;
+  const promise = new Promise<unknown>((done) => {
     resolve = done;
   });
   return { promise, resolve };
@@ -53,13 +53,13 @@ describe('desktop business API', () => {
     emit({ ...request, result });
     expect(progress).toHaveBeenCalledTimes(1);
     expect(progress).toHaveBeenCalledWith(result);
-    pending.resolve(JSON.stringify([result]));
+    pending.resolve([result]);
     await expect(done).resolves.toEqual([result]);
     expect(close).toHaveBeenCalledOnce();
   });
 
   it('exposes classified main operations and keeps native and auxiliary controls separate', async () => {
-    const call = vi.fn(async () => JSON.stringify({ mbps: 21 }));
+    const call = vi.fn(async () => ({ mbps: 21 }));
     const api = liveBusiness(call, dispose);
     const desktopOnly = new Set(['onSnapshotUpdated', 'onSnapshotPatch']);
     const ops = contract.areas.flatMap((area) => area.methods).filter((name) => !desktopOnly.has(name));
@@ -84,32 +84,68 @@ describe('desktop business API', () => {
     const first = deferred();
     const late = deferred();
     const call = vi
-      .fn<() => Promise<string>>()
+      .fn<() => Promise<unknown>>()
       .mockReturnValueOnce(first.promise)
-      .mockResolvedValueOnce('{"traffic":{},"status":"stopped"}')
+      .mockResolvedValueOnce({ traffic: {}, status: 'stopped' })
       .mockReturnValueOnce(late.promise);
     const api = liveBusiness(call, dispose);
     const receive = vi.fn();
     api.onSnapshotUpdated(receive);
     const pending = api.getSnapshot();
     await api.stop();
-    first.resolve('{"traffic":{},"status":"running"}');
+    first.resolve({ traffic: {}, status: 'running' });
     await pending;
     expect(receive).toHaveBeenCalledOnce();
     expect(receive).toHaveBeenCalledWith({ traffic: {}, status: 'stopped' });
     const closing = api.getSnapshot();
     dispose.pop()!();
-    late.resolve('{"traffic":{}}');
+    late.resolve({ traffic: {} });
     await closing;
     expect(receive).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(8000);
     expect(call).toHaveBeenCalledTimes(3);
   });
 
+  it('delivers a pending snapshot even if cancellation completes first', async () => {
+    const read = deferred();
+    const call = vi.fn((name: string) => (name === 'getSnapshot' ? read.promise : Promise.resolve(true)));
+    const api = liveBusiness(call, dispose);
+    const receive = vi.fn();
+    api.onSnapshotUpdated(receive);
+    const snapshot = api.getSnapshot();
+    expect(await api.cancelOperation('old')).toBe(true);
+    read.resolve({ traffic: {}, status: 'stopped' });
+    await snapshot;
+    expect(receive).toHaveBeenCalledWith({ traffic: {}, status: 'stopped' });
+  });
+
+  it('reflects native changes during a bandwidth test without rereading after it', async () => {
+    let notify!: () => void;
+    const download = deferred();
+    const call = vi.fn((name: string) =>
+      name === 'testNodeBandwidth' ? download.promise : Promise.resolve({ traffic: {}, status: 'stopped' })
+    );
+    const api = liveBusiness(call, dispose, (changed) => {
+      notify = changed;
+      return vi.fn();
+    });
+    const receive = vi.fn();
+    api.onSnapshotUpdated(receive);
+    const running = api.testNodeBandwidth('Local', 5);
+    notify();
+    notify();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(receive).toHaveBeenCalledWith({ traffic: {}, status: 'stopped' });
+    download.resolve({ mbps: 2 });
+    await running;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
   it('has no idle polling and folds native changes into action replies', async () => {
     let changed!: () => void;
     const pending = deferred();
-    const call = vi.fn(async () => '{"traffic":{},"status":"running"}');
+    const call = vi.fn(async (): Promise<unknown> => ({ traffic: {}, status: 'running' }));
     const api = liveBusiness(call, dispose, (notify) => {
       changed = notify;
       return vi.fn();
@@ -126,7 +162,7 @@ describe('desktop business API', () => {
     const stopping = api.stop();
     changed();
     await vi.advanceTimersByTimeAsync(200);
-    pending.resolve('{"traffic":{},"status":"stopped"}');
+    pending.resolve({ traffic: {}, status: 'stopped' });
     await stopping;
     await vi.advanceTimersByTimeAsync(60000);
     expect(call).toHaveBeenCalledTimes(3);
@@ -137,7 +173,7 @@ describe('desktop business API', () => {
 
   it('pauses background refresh, coalesces wakeup, retries errors and stops when unsubscribed', async () => {
     visibility(true);
-    const call = vi.fn(async () => '{"traffic":{}}').mockRejectedValueOnce(new Error('offline'));
+    const call = vi.fn(async (): Promise<unknown> => ({ traffic: {} })).mockRejectedValueOnce(new Error('offline'));
     const api = liveBusiness(call, dispose);
     const receive = vi.fn();
     const remove = api.onSnapshotUpdated(receive);

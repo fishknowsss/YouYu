@@ -378,34 +378,36 @@ export type RendererWindowApi = YouYuApi | DesktopNoticeApi;
 
 export type BusinessApi = Omit<YouYuApi, 'onSnapshotUpdated' | 'onSnapshotPatch'>;
 
-// Every operation here is validated in the Go service before dispatch.
-// Events and auxiliary window actions use separate native capabilities.
+// Only methods returning a snapshot can supersede a state read. Keep the
+// reply kind tied to the public API so new operations can't silently block it.
 export const businessOperations = {
-  start: true,
-  stop: true,
-  getSnapshot: true,
-  cancelOperation: true,
-  saveSettings: true,
-  setMode: true,
-  selectStrategy: true,
-  updateSubscription: true,
-  selectNode: true,
-  selectBestAutoNode: true,
-  testNode: true,
-  testAllNodes: true,
-  cancelNodeTests: true,
-  testNodeBandwidth: true,
-  closeConnections: true,
-  testConnectivity: true,
-  testAllConnectivity: true,
-  repair: true,
-  registerTrafficIdentity: true,
-  setCloudEnabled: true,
-  acknowledgeUserNotice: true,
-  wakeRemoteConfig: true,
-  syncRemoteConfig: true,
-  saveCloudConfig: true,
-  exportDiagnostics: true,
-  checkForUpdates: true,
-  installUpdate: true
-} as const satisfies Record<keyof BusinessApi, true>;
+  start: 'snapshot',
+  stop: 'snapshot',
+  getSnapshot: 'snapshot',
+  cancelOperation: 'result',
+  saveSettings: 'snapshot',
+  setMode: 'snapshot',
+  selectStrategy: 'snapshot',
+  updateSubscription: 'snapshot',
+  selectNode: 'snapshot',
+  selectBestAutoNode: 'snapshot',
+  testNode: 'snapshot',
+  testAllNodes: 'snapshot',
+  cancelNodeTests: 'snapshot',
+  testNodeBandwidth: 'result',
+  closeConnections: 'snapshot',
+  testConnectivity: 'result',
+  testAllConnectivity: 'result',
+  repair: 'snapshot',
+  registerTrafficIdentity: 'snapshot',
+  setCloudEnabled: 'snapshot',
+  acknowledgeUserNotice: 'snapshot',
+  wakeRemoteConfig: 'result',
+  syncRemoteConfig: 'snapshot',
+  saveCloudConfig: 'snapshot',
+  exportDiagnostics: 'result',
+  checkForUpdates: 'snapshot',
+  installUpdate: 'snapshot'
+} as const satisfies {
+  [K in keyof BusinessApi]: Awaited<ReturnType<BusinessApi[K]>> extends AppSnapshot ? 'snapshot' : 'result';
+};

@@ -984,16 +984,26 @@ func (s *Service) CancelOperation(requestID string) bool {
 	return ok
 }
 
-// Dispatch invokes any YouYuApi / internal product method using JSON args array.
+// Dispatch serializes responses for clients using the JSON protocol.
 func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawMessage) (json.RawMessage, error) {
-	if s.closing.Load() {
-		return nil, errors.New("应用正在退出")
-	}
 	var args []json.RawMessage
 	if len(rawArgs) > 0 && string(rawArgs) != "null" {
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
 			return nil, errors.New("请求参数无效")
 		}
+	}
+	value, err := s.Execute(ctx, method, args)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(value)
+}
+
+// Execute keeps native results in Go. Only a reply crossing the WebView
+// boundary needs encoding, never a tray action, power event or local export.
+func (s *Service) Execute(ctx context.Context, method string, args []json.RawMessage) (any, error) {
+	if s.closing.Load() {
+		return nil, errors.New("应用正在退出")
 	}
 	parseReq := func(idx int) *OperationRequest {
 		if idx >= len(args) || len(args[idx]) == 0 || string(args[idx]) == "null" {
@@ -1018,12 +1028,12 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 	switch method {
 	case "prepareSleep":
 		s.prepareSleep(ctx)
-		return json.RawMessage("null"), nil
+		return nil, nil
 
 	case "resumeNetwork":
 		s.checkNetworkHealth(ctx, true)
 		s.notifyDesktop()
-		return json.RawMessage("null"), nil
+		return nil, nil
 
 	case "prepareUpdate":
 		var ver string
@@ -1031,11 +1041,11 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 			_ = json.Unmarshal(args[0], &ver)
 		}
 		err = s.prepareUpdate(ctx, ver)
-		return json.RawMessage("null"), err
+		return nil, err
 
 	case "cancelUpdate":
 		err = s.cancelUpdate(ctx)
-		return json.RawMessage("null"), err
+		return nil, err
 
 	case "getSnapshot":
 		s.stateMu.Lock()
@@ -1084,7 +1094,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		}
 		err = s.cloudAction(ctx, method, args)
 		if method == "wakeRemoteConfig" {
-			return json.RawMessage("null"), err
+			return nil, err
 		}
 		if err == nil {
 			result, err = s.ReadSnapshot(ctx)
@@ -1260,11 +1270,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 	if snapshot, ok := result.(AppSnapshot); ok && s.opts.OnSnapshot != nil {
 		s.opts.OnSnapshot(snapshot)
 	}
-	encoded, mErr := json.Marshal(result)
-	if mErr != nil {
-		return nil, mErr
-	}
-	return encoded, nil
+	return result, nil
 }
 
 func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, error) {

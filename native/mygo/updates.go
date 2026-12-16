@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"sync"
 	"time"
@@ -188,8 +187,7 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 		_ = file.Remove()
 		return fail("无法准备更新，当前版本已保留")
 	}
-	target, _ := json.Marshal([]string{r.Version})
-	if _, err = service.call(ctx, "prepareUpdate", target); err != nil {
+	if _, err = service.call(ctx, "prepareUpdate", r.Version); err != nil {
 		worker.Abort()
 		_ = file.Remove()
 		return fail("无法恢复原网络设置，请稍后重试")
@@ -224,7 +222,7 @@ func closeForExit() error {
 	if err != nil {
 		worker.Abort()
 		_ = file.Remove()
-		_, resumeErr := service.call(context.Background(), "cancelUpdate", json.RawMessage("[]"))
+		_, resumeErr := service.call(context.Background(), "cancelUpdate")
 		setUpdate(desktopUpdateState{Status: "failed", Message: "未能完成更新，当前版本已保留"})
 		return errors.Join(err, resumeErr)
 	}

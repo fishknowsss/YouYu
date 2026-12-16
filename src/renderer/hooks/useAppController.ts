@@ -182,12 +182,15 @@ export function useAppController() {
       }
       if (retry) initialSnapshotPromiseRef.current = undefined;
       if (snapshotStore.isMounted()) setSnapshotState('loading');
+      const generation = snapshotStore.getGeneration();
       try {
         const next = await (initialSnapshotPromiseRef.current ??= api.getSnapshot());
-        commitSnapshot(next);
+        commitSnapshot(next, generation);
       } catch {
+        if (snapshotStore.isMounted() && snapshotStore.getGeneration() === generation) setSnapshotState('error');
+      } finally {
+        // Share the initial read during mount, then release the old node list and identity.
         initialSnapshotPromiseRef.current = undefined;
-        if (snapshotStore.isMounted()) setSnapshotState('error');
       }
     },
     [commitSnapshot, snapshotStore]

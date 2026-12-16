@@ -65,7 +65,7 @@ func (d *Desktop) onPowerEvent(event string) {
 			return DesktopReply{}, nil
 		})
 	case "prepareSleep", "resumeNetwork":
-		_, _ = service.call(ctx, event, []byte("[]"))
+		_, _ = service.call(ctx, event)
 	}
 }
 

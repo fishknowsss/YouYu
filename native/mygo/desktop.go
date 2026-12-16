@@ -43,7 +43,6 @@ type usagePatch struct {
 var SnapshotChanged = mygo.NewEvent[bool]("youyu:changed")
 var UsageUpdated = mygo.NewEvent[usagePatch]("youyu:usage")
 var NoticeUpdated = mygo.NewEvent[NoticeSnapshot]("youyu:notice")
-var NoticeAcknowledged = mygo.NewEvent[int64]("youyu:acknowledged")
 
 type desktopRequest struct {
 	ctx    context.Context
@@ -230,25 +229,18 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 		if input.Revision < 1 {
 			return DesktopReply{}, errors.New("通知版本无效")
 		}
-		args, err := json.Marshal([]int64{input.Revision})
+		value, err := service.call(ctx, "acknowledgeUserNotice", input.Revision)
 		if err != nil {
 			return DesktopReply{}, err
 		}
-		value, err := service.call(ctx, "acknowledgeUserNotice", args)
-		if err != nil {
-			return DesktopReply{}, err
-		}
-		var snapshot NoticeSnapshot
-		if err = json.Unmarshal(value, &snapshot); err != nil {
-			return DesktopReply{}, err
+		snapshot, ok := value.(biz.AppSnapshot)
+		if !ok {
+			return DesktopReply{}, errors.New("无法读取通知")
 		}
 		return d.perform(ctx, func() (DesktopReply, error) {
 			if current := d.noticeSnapshot.UserNotice; current != nil && current.Revision == input.Revision {
-				d.noticeSnapshot = snapshot
-				d.publishNotice()
-				if d.main != nil {
-					_ = NoticeAcknowledged.Emit(d.main, input.Revision)
-				}
+				// The cloud operation already notified the main window.
+				d.setNativeNotice(snapshot.UserNotice)
 			}
 			return DesktopReply{Role: role, Snapshot: d.noticeSnapshot}, nil
 		})
