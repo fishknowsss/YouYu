@@ -23,6 +23,8 @@ type proxyValue struct {
 	Number uint32 `json:"number,omitempty"`
 }
 
+const maxProxyJournal = 1 << 20
+
 type proxyJournal struct {
 	Version  int                   `json:"version"`
 	Port     int                   `json:"port"`
@@ -131,10 +133,16 @@ func (p *windowsPlatformAdapter) EnableSystemProxy(ctx context.Context, path str
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		// Unchanged values already restore to themselves. Do not force
+		// another durable write or rewrite their registry entries.
+		if rec.Previous[name] == target[name] {
+			continue
+		}
 		// Write ahead. A crash between this write and the registry write is
 		// harmless because restore compares the live value with our target.
 		rec.Claimed = i + 1
-		if err = writeJSONAtomic(path, rec); err != nil {
+		data, err := json.Marshal(rec)
+		if err != nil || len(data) > maxProxyJournal || writeFileAtomic(path, data) != nil {
 			return errors.New("无法保存系统代理恢复记录")
 		}
 		if current, err := readProxyValue(key, name); err != nil || current != rec.Previous[name] {
@@ -181,7 +189,7 @@ func (p *windowsPlatformAdapter) RefreshSystemProxy(ctx context.Context, port in
 }
 
 func (p *windowsPlatformAdapter) RestoreSystemProxy(ctx context.Context, path string) error {
-	data, err := os.ReadFile(path)
+	data, err := regularFile(path, maxProxyJournal)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

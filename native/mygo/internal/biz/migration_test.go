@@ -159,6 +159,36 @@ func TestMigrationProtectsPendingCredentialAndLocalOnlyData(t *testing.T) {
 	}
 }
 
+func TestRollbackWithActiveLegacyProxy(t *testing.T) {
+	base := t.TempDir()
+	dir, err := PrepareProfile(t.Context(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := testPlatform()
+	s, err := NewService(Options{DataDir: dir, Platform: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	path := filepath.Join(base, filepath.Base(s.proxyRec))
+	if err := os.WriteFile(path, []byte("older ownership"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.startLocked(t.Context()); !errors.Is(err, errLegacyProxy) {
+		t.Fatalf("did not block a legacy claim: %v", err)
+	}
+	if v, err := os.ReadFile(path); err != nil || string(v) != "older ownership" || p.claims.Load() != 0 {
+		t.Fatal("changed legacy proxy")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.startLocked(t.Context()); errors.Is(err, errLegacyProxy) {
+		t.Fatal("cached stale ownership")
+	}
+}
+
 func TestMigrationIsAtomicAndRejectsFutureSchema(t *testing.T) {
 	for _, name := range []string{"cancel", "newer", "busy", "malformed", "duplicate"} {
 		t.Run(name, func(t *testing.T) {

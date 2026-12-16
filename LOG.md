@@ -273,3 +273,9 @@
 - 基于 33c115b。安装、回退和卸载仍识别目录内的其他用户文件。将完整构建检查从旧目录清点的调用路径中移出，打包沿用同一目录句柄，内核内容和构建信息共用同一文件句柄，避免重复打开。Windows 普通程序不再链接 buildinfo.Read 等可执行文件解析逻辑。相同构建参数下 EXE 14,602,752 → 14,023,680 字节，减少 579,072 字节。Go bundle、install 和 npm run test:payload 通过，临时归档 20,978,330 字节，未生成安装包。
 - 测量工具增加 [Windows 独占工作集](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2)，老系统缺失时显示不可用。托盘启动未启用桌宠，1 个进程，独占工作集 9.7 MiB，工作集 26.1 MiB，私有提交 53.5 MiB。当前 Go 1.27.5 符号里另有 32 MiB 的 crypto/internal/fips140/drbg.memory 静态缓冲，提交数不宜直接当物理常驻量。没有修改加密模块、运行时或系统设置。
 - 新建临时档案，普通程序登录启动、第二实例唤窗后立即关闭。原 5 秒限制下仍曾失败。使用仅本地的 go test -overlay 在报错后继续观察，不改结果。开启 [WebView2 调试日志](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/webview-features-flags) 前后分别约 7432 和 7431 ms 才全部退出，主窗句柄 1586 至 1588 ms 已销毁。再次启动相同 EXE，创建 36 ms，唤窗 418 ms，仍出现 7449 ms 情况。日志在销毁时出现 profile_manager.cc，退出前最后为 component_updater_service.cc，相关性不足以判定原因。与新文件首次创建另等约 5.1 秒分开跟踪。不关闭浏览器更新或强杀进程，不放宽超时。
+
+## 2026-12-16，先恢复代理再读取本机流量
+
+- 修复 TestWindowsRecoveryPrecedesLocalLedger 原先报错 left the dead endpoint active。共享服务构造时先归还仍属旧进程的代理，再加载本机流量。账本异常保持原文件并明确报错。用户改动的绕过项保留。2.0 曾迁移后又回退到 1.x 的情况下，仅在启动一次新连接时确认旧版未接管同平台代理，防止两版相互覆盖，不在日常状态更新或选点时检查。
+- Windows 恢复文件只读有界普通文件，写入使用同一上限。已与目标一致的字段免注册表写入和对应的同步落盘。临时键中的开关、绕过列表本来一致时只需持久化首个地址字段。修改前记录和修改后通知确认保留。迁移、回退、原值恢复和手动修改测试通过。
+- 另在本地用 go test -overlay 一次性组合已有进程退出与恢复场景。临时 HKCU 键和临时档案，真实子进程启动 Windows 精简内核，回环转发 8192 字节后强制终止测试父进程。父进程与内核约 4.5 ms 退出。模拟本机账本损坏，再建服务约 1.9 ms 归还原代理并保留手动更改，随后拒绝损坏账本。该路径在应用下一次启动时恢复，未修改系统代理，未增加常驻看护进程。

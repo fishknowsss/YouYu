@@ -122,12 +122,21 @@ func NewService(opts Options) (*Service, error) {
 	binary := "mihomo"
 	if runtime.GOOS == "windows" {
 		binary = "mihomo.exe"
+		s.proxyRec = filepath.Join(opts.DataDir, "system-proxy-ownership.json")
 	}
+	// The previous process may have died with the OS still pointing at
+	// its listener. Restore that endpoint before any unrelated data can
+	// fail to load, including a large or damaged traffic ledger.
+	recoveryErr := s.restoreNetwork(context.Background())
 	if err := s.traffic.loadLocal(); err != nil {
+		if recoveryErr != nil {
+			return nil, fmt.Errorf("系统代理尚未恢复。%w", err)
+		}
 		return nil, err
 	}
-	if runtime.GOOS == "windows" {
-		s.proxyRec = filepath.Join(opts.DataDir, "system-proxy-ownership.json")
+	if recoveryErr != nil {
+		s.recoveryNeeded = true
+		s.recordError(recoveryErr)
 	}
 	s.mihomo = NewMihomoProcess(
 		filepath.Join(opts.ResourcesDir, binary),
@@ -159,12 +168,6 @@ func NewService(opts Options) (*Service, error) {
 	s.tracker = NewTrafficTracker(s.recordTraffic, s.mihomo, func(line string) { s.logs.Append(line) })
 	s.tracker.onSample = s.publishSample
 
-	if err := s.restoreNetwork(context.Background()); err != nil {
-		s.stateMu.Lock()
-		s.recoveryNeeded = true
-		s.stateMu.Unlock()
-		s.recordError(err)
-	}
 	s.loadCloudPreference()
 	go s.runSubscriptionScheduler()
 
@@ -440,6 +443,14 @@ func (s *Service) startFromLocked(ctx context.Context, source subscriptionSource
 	}
 	if s.isRunning() {
 		return nil
+	}
+	// A rollback can put v1 back in control after the one-time import.
+	// Check once per connection, never while browsing or changing nodes.
+	if filepath.Base(s.opts.DataDir) == "v2" {
+		old := filepath.Join(filepath.Dir(s.opts.DataDir), filepath.Base(s.proxyRec))
+		if _, err := os.Lstat(old); !errors.Is(err, os.ErrNotExist) {
+			return errLegacyProxy
+		}
 	}
 	// Only an actual start invalidates the desktop. A node switch on an
 	// already running core returns its own updated snapshot.
