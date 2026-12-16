@@ -329,6 +329,14 @@ func TestLiveRefreshLeavesControlsAvailable(t *testing.T) {
 		go func() { _, err := s.Dispatch(t.Context(), method, []byte(input)); done <- err }()
 		return done
 	}
+	channelClosed := func(ch <-chan struct{}) bool {
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
+	}
 	wait := func(action string, done <-chan error, want error) {
 		t.Helper()
 		select {
@@ -337,7 +345,8 @@ func TestLiveRefreshLeavesControlsAvailable(t *testing.T) {
 				t.Fatal(action, err)
 			}
 		case <-time.After(time.Second):
-			t.Fatal(action, "blocked behind subscription GET")
+			t.Fatalf("%s exceeded 1s (requests=%d, old GET canceled=%t, older save canceled=%t)",
+				action, requests.Load(), channelClosed(canceled), channelClosed(superseded))
 		}
 	}
 	await := func(ch <-chan struct{}) {

@@ -55,12 +55,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - run: npm run validate:mihomo
+      - name: Keep Windows test profiles on the runner's temporary volume
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          if not exist "%RUNNER_TEMP%\" exit /b 1
+          echo TMP=%RUNNER_TEMP%>>"%GITHUB_ENV%"
+          echo TEMP=%RUNNER_TEMP%>>"%GITHUB_ENV%"
       - run: npm run test:race
       - name: Shared tests with coverage
         run: npm test
         env:
           YOUYU_TEST_COVERAGE: '1'
       - run: npm run test:payload
+        id: payload
       - name: Windows installation, cleanup and rollback
         if: runner.os == 'Windows'
         shell: cmd
@@ -71,13 +79,14 @@ jobs:
           go -C native/mygo test -count=1 -run "TestRetiringMappedImage|TestPowerShell51CleanupEnvironment" ./internal/install || exit /b 1
           call npm run test:install
       - name: Window, core recovery and hibernation on one build
+        if: ${{ !cancelled() && steps.payload.outcome == 'success' }}
         run: npm run test:window
         env:
           YOUYU_VERIFY_HIBERNATE: '1'
           YOUYU_VERIFY_DELIVERY: '1'
           YOUYU_USE_BUILT: '1'
       - name: Windows entry point with a temporary profile
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.payload.outcome == 'success' }}
         run: npm run test:product
         env:
           YOUYU_USE_BUILT: '1'
