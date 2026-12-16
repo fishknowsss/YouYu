@@ -11,10 +11,12 @@ import (
 )
 
 func TestLiveAutomaticChoice(t *testing.T) {
-	var hold atomic.Bool
+	var hold, slowSecond atomic.Bool
+	var requests atomic.Int64
 	entered := make(chan struct{}, delayTestConcurrency*2)
 	s, nodes, calls, _ := liveProvider(t, 24, func(w http.ResponseWriter, r *http.Request) {
-		if hold.Load() {
+		requests.Add(1)
+		if hold.Load() || (slowSecond.Load() && r.URL.Path == "/two") {
 			select {
 			case entered <- struct{}{}:
 			default:
@@ -37,7 +39,7 @@ func TestLiveAutomaticChoice(t *testing.T) {
 	}
 	first := calls.calls.Load()
 	again := callSnapshot(t, s, "selectBestAutoNode", "[]")
-	if first != int64(delayTestConcurrency*len(delayTargets)) || calls.calls.Load() != first || again.CurrentNode != result.CurrentNode {
+	if first != int64(delayTestConcurrency) || requests.Load() != first*2 || calls.calls.Load() != first || again.CurrentNode != result.CurrentNode {
 		t.Fatal("auto reprobed healthy nodes or changed the selection", first, calls.calls.Load(), again.CurrentNode)
 	}
 	// A misleading name cannot override a strict exit requirement.
@@ -50,6 +52,17 @@ func TestLiveAutomaticChoice(t *testing.T) {
 	name, _, err := m.chooseAutomatic(t.Context(), NodeSelectionPolicy{PreferredRegion: "hk", RegionFallback: "strict"})
 	if err != nil || name != nodes[1].Name || calls.calls.Load() != first {
 		t.Fatal(name, err)
+	}
+	m.resetNodes()
+	slowSecond.Store(true)
+	started := time.Now()
+	fast := callSnapshot(t, s, "selectBestAutoNode", "[]")
+	if fast.CurrentNode == "" || time.Since(started) >= time.Second {
+		t.Fatal("automatic choice waited for stuck nodes")
+	}
+	slowSecond.Store(false)
+	for len(entered) > 0 {
+		<-entered
 	}
 	m.resetNodes()
 	hold.Store(true)
@@ -72,13 +85,16 @@ func TestLiveAutomaticChoice(t *testing.T) {
 }
 
 func BenchmarkLiveAuto(b *testing.B) {
+	var hits atomic.Int64
 	s, _, calls, _ := liveProvider(b, 128, func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
 		time.Sleep(2 * time.Millisecond)
 		w.WriteHeader(204)
 	})
 	for _, name := range []string{"new", "reuse"} {
 		b.Run(name, func(b *testing.B) {
 			calls.calls.Store(0)
+			hits.Store(0)
 			b.ReportAllocs()
 			for b.Loop() {
 				if name == "new" {
@@ -90,7 +106,8 @@ func BenchmarkLiveAuto(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
-			b.ReportMetric(float64(calls.calls.Load())/float64(b.N), "probes/op")
+			b.ReportMetric(float64(calls.calls.Load())/float64(b.N), "controller/op")
+			b.ReportMetric(float64(hits.Load())/float64(b.N), "requests/op")
 		})
 	}
 }

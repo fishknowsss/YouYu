@@ -319,15 +319,46 @@ func (m *MihomoProcess) chooseFrom(ctx context.Context, nodes []ProxyNode) (stri
 		}
 		return *a.Delay - *b.Delay
 	})
-	for batch := range slices.Chunk(nodes, delayTestConcurrency) {
-		if err := m.TestAllNodes(ctx, batch); err != nil {
-			return "", err
-		}
-		if best := m.pickBest(batch); best != "" {
-			return best, nil
+	scoped, generation, release := m.probeSession(ctx)
+	defer release()
+	for turn := range delayTargets {
+		for batch := range slices.Chunk(nodes, delayTestConcurrency) {
+			if err := scoped.Err(); err != nil {
+				return "", err
+			}
+			m.autoBatch(scoped, generation, batch, turn)
+			if err := scoped.Err(); err != nil {
+				return "", err
+			}
+			if best := m.pickBest(batch); best != "" {
+				return best, nil
+			}
 		}
 	}
 	return "", nil
+}
+
+// Spread the first pass across endpoints. A second pass is only needed
+// when no node could reach its first target. Once an outbound works,
+// compare peers that finish soon instead of waiting for the slowest.
+func (m *MihomoProcess) autoBatch(parent context.Context, generation uint64, batch []ProxyNode, turn int) {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	done := make(chan bool, len(batch))
+	for i, node := range batch {
+		index := (i + turn) % len(delayTargets)
+		go func() {
+			delay, _ := m.measureDelay(ctx, generation, node.Name, delayTestTimeoutMs, delayTargets[index:index+1])
+			done <- delay != nil
+		}()
+	}
+	var grace *time.Timer
+	for range batch {
+		if ok := <-done; ok && grace == nil {
+			grace = time.AfterFunc(80*time.Millisecond, cancel)
+			defer grace.Stop()
+		}
+	}
 }
 
 // Only the active automatic choice can commit. The lifecycle lock is

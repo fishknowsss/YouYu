@@ -104,10 +104,17 @@ func configureWindowFixture() (string, func(), error) {
 	}
 	prevCA, hadCA := os.LookupEnv("SSL_CERT_FILE")
 	_ = os.Setenv("SSL_CERT_FILE", path)
-	resetProbes := biz.WindowProbeFixture(server)
+	delayRequests.Store(0)
+	delayServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		delayRequests.Add(1)
+		time.Sleep(2 * time.Millisecond)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	resetProbes := biz.WindowProbeFixture(server, delayServer.URL)
 	cleanup := func() {
 		releaseProbe()
 		resetProbes()
+		delayServer.Close()
 		if hadCA {
 			_ = os.Setenv("SSL_CERT_FILE", prevCA)
 		} else {
@@ -121,7 +128,7 @@ func configureWindowFixture() (string, func(), error) {
 
 var checkSubscription string
 var releaseProbe func()
-var probeRequests atomic.Int32
+var probeRequests, delayRequests atomic.Int32
 
 func verifyProductWindow() {
 	reportPath := os.Getenv("YOUYU_VERIFY_MOTION_REPORT")
@@ -174,9 +181,7 @@ func checkProductMotion(reportPath string) error {
 	return nil
 }
 
-func verifyHibernateCycles() error {
-	// Arm hibernation after checkProductWindow verifies all 3 windows' role isolation,
-	// then hide all windows, wait for hibernation, and run 10 open/hibernate cycles.
+func hibernateCheckWindows() error {
 	desktop.hibernateArmed.Store(true)
 	_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
 		desktop.hidePetLocked(false)
@@ -191,6 +196,13 @@ func verifyHibernateCycles() error {
 		return desktop.mainWindow() == nil && desktop.petWindow() == nil && desktop.noticeWindow() == nil
 	}); err != nil {
 		return fmt.Errorf("windows did not hibernate: main=%v pet=%v notice=%v", desktop.mainWindow() != nil, desktop.petWindow() != nil, desktop.noticeWindow() != nil)
+	}
+	return nil
+}
+
+func verifyHibernateCycles() error {
+	if err := hibernateCheckWindows(); err != nil {
+		return err
 	}
 	time.Sleep(800 * time.Millisecond)
 	fmt.Printf("HIBERNATED pid=%d\n", os.Getpid())

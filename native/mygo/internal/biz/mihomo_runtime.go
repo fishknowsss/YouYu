@@ -942,10 +942,10 @@ func (m *MihomoProcess) probeSession(parent context.Context) (context.Context, u
 func (m *MihomoProcess) TestNodeDelay(parent context.Context, name string, timeoutMs int) (*int, error) {
 	ctx, generation, done := m.probeSession(parent)
 	defer done()
-	return m.measureDelay(ctx, generation, name, timeoutMs)
+	return m.measureDelay(ctx, generation, name, timeoutMs, delayTargets)
 }
 
-func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, name string, timeoutMs int) (*int, error) {
+func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, name string, timeoutMs int, targets []string) (*int, error) {
 	if timeoutMs <= 0 {
 		timeoutMs = delayTestTimeoutMs
 	}
@@ -965,16 +965,16 @@ func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, nam
 		path += "/delay"
 	}
 	path += "?timeout=" + strconv.Itoa(timeoutMs) + "&url="
-	results := make([]int, len(delayTargets))
+	results := make([]int, len(targets))
 	var wg sync.WaitGroup
 	probe := func(i int) {
 		var res struct{ Delay int }
-		if err := m.ctrlRequest(ctx, http.MethodGet, path+url.QueryEscape(delayTargets[i]), nil, &res); err == nil && res.Delay > 0 && res.Delay < timeoutMs {
+		if err := m.ctrlRequest(ctx, http.MethodGet, path+url.QueryEscape(targets[i]), nil, &res); err == nil && res.Delay > 0 && res.Delay < timeoutMs {
 			results[i] = res.Delay
 		}
 	}
-	for i := range delayTargets {
-		if i == len(delayTargets)-1 {
+	for i := range targets {
+		if i == len(targets)-1 {
 			probe(i)
 		} else {
 			wg.Go(func() { probe(i) })
@@ -1034,7 +1034,7 @@ func (m *MihomoProcess) TestAllNodes(parent context.Context, nodes []ProxyNode) 
 				if i >= len(nodes) {
 					return
 				}
-				_, _ = m.measureDelay(ctx, generation, nodes[i].Name, delayTestTimeoutMs)
+				_, _ = m.measureDelay(ctx, generation, nodes[i].Name, delayTestTimeoutMs, delayTargets)
 			}
 		})
 	}
