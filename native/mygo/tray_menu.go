@@ -285,24 +285,11 @@ func buildProductTrayItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 		},
 		mygo.Separator(),
 		&mygo.MenuItem{
+			ID:      "login",
 			Label:   "登录时启动",
 			Type:    mygo.MenuItemCheckbox,
 			Checked: v.OpenAtLogin,
-			Click: func(item *mygo.MenuItem, _ *mygo.Window) {
-				wanted := item.IsChecked()
-				go func() {
-					if err := mygo.App.SetOpenAtLogin(wanted); err != nil {
-						item.SetChecked(mygo.App.OpenAtLogin())
-						_, _ = mygo.Dialog.Message(mygo.MessageOptions{
-							Type:    mygo.MessageWarning,
-							Title:   "登录时启动",
-							Message: "请在系统设置的登录项中检查 YouYu",
-							Buttons: []string{"好"},
-						})
-					}
-					d.scheduleTrayRefresh()
-				}()
-			},
+			Click:   func(item *mygo.MenuItem, _ *mygo.Window) { d.changeLoginItem(item.IsChecked()) },
 		},
 		&mygo.MenuItem{Label: "打开设置…", Click: func(*mygo.MenuItem, *mygo.Window) { d.openSettingsFromMenu() }},
 		&mygo.MenuItem{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCheckUpdate() }},
@@ -459,10 +446,11 @@ func (d *Desktop) applyTraySnapshot() {
 		view = trayView(snapshot)
 	}
 	view.Ports.MixedPort = engine.MixedPort()
-	view.OpenAtLogin = mygo.App.OpenAtLogin()
 	// Install in order on the desktop loop alongside the ten-second samples.
 	_, _ = d.perform(context.Background(), func() (DesktopReply, error) {
 		if !d.stopping.Load() {
+			// Network activity never needs to query login items.
+			view.OpenAtLogin = d.renderedTray.OpenAtLogin
 			if d.renderedTray.sameMenu(view) {
 				d.updateTrayUsage(view.Traffic.TodayUpload, view.Traffic.TodayDownload)
 			} else {
@@ -471,6 +459,56 @@ func (d *Desktop) applyTraySnapshot() {
 		}
 		return DesktopReply{}, nil
 	})
+}
+
+func backgroundRequest(args []string) bool {
+	return runtime.GOOS == "windows" && (slices.Contains(args, "--hidden") || slices.Contains(args, "--startup"))
+}
+
+// Run only on activation or menu access, and once after an explicit change.
+func (d *Desktop) refreshLoginItem() {
+	if d.stopping.Load() || d.changingLogin.Load() || d.menu == nil {
+		return
+	}
+	enabled := mygo.App.OpenAtLogin()
+	item := d.menu.ItemByID("login")
+	if item == nil || (enabled == d.renderedTray.OpenAtLogin && enabled == item.IsChecked()) {
+		return
+	}
+	d.renderedTray.OpenAtLogin = enabled
+	item.SetChecked(enabled)
+	if runtime.GOOS == "windows" {
+		d.tray.SetMenu(d.menu)
+	}
+}
+
+func (d *Desktop) changeLoginItem(wanted bool) {
+	if !d.changingLogin.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		message := ""
+		if !verifyWindow {
+			message = loginConflict(wanted)
+			if message == "" && !d.stopping.Load() {
+				if err := mygo.App.SetOpenAtLogin(wanted); err != nil {
+					message = "请在系统设置的登录项中检查 YouYu"
+				}
+			}
+		}
+		d.action(func() {
+			d.changingLogin.Store(false)
+			d.refreshLoginItem()
+			if message != "" {
+				go func() {
+					_, _ = mygo.Dialog.Message(mygo.MessageOptions{
+						Type: mygo.MessageWarning, Title: "登录时启动",
+						Message: message, Buttons: []string{"好"},
+					})
+				}()
+			}
+		})
+	}()
 }
 
 func (d *Desktop) setTrayMenu(view traySnapshotView) {

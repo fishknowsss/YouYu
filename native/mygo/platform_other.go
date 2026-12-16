@@ -8,6 +8,8 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
 )
 
+func loginConflict(bool) string { return "" }
+
 func runPlatformHelper(args []string) bool {
 	if len(args) == 2 && args[0] == install.ApplyArgument {
 		_ = applyMacUpdate(args[1])

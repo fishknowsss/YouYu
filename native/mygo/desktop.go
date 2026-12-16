@@ -77,6 +77,8 @@ type Desktop struct {
 	renderedTray         traySnapshotView
 	pendingTray          atomic.Pointer[traySnapshotView]
 	trayRefresh          chan struct{}
+	openedAtLogin        bool
+	changingLogin        atomic.Bool
 	state                string
 	drag                 *dragStart
 	hit                  mygo.Rectangle
@@ -258,7 +260,7 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 				if d.mainShowPending {
 					d.mainShowPending = false
 					d.presentMainLocked()
-				} else if !verifyWindow && !mygo.App.WasOpenedAtLogin() {
+				} else if !verifyWindow && !d.openedAtLogin {
 					d.main.Show()
 				}
 			}
@@ -501,10 +503,11 @@ func initDesktop(d *Desktop, m metrics) error {
 	d.state, d.petVisible = "edgeRight", true
 	d.petEvents = make(chan petInput, 32)
 	d.mainMetrics = m
+	d.openedAtLogin = mygo.App.WasOpenedAtLogin() || backgroundRequest(os.Args[1:])
 	// A login item can own just the tray. Creating even a hidden primary
 	// window starts a full browser process tree.
 	a := mygo.Screen.PrimaryDisplay().WorkArea
-	if verifyWindow || acceptingInstallation || !mygo.App.WasOpenedAtLogin() {
+	if verifyWindow || acceptingInstallation || !d.openedAtLogin {
 		d.createMainWindowLocked(a)
 	}
 	configureMacMenu()
@@ -543,15 +546,23 @@ func initDesktop(d *Desktop, m metrics) error {
 	}
 	if runtime.GOOS == "windows" {
 		d.tray.OnClick(func() { d.action(d.showMain) })
+		d.tray.OnRightClick(func() { d.action(d.refreshLoginItem) })
 	}
 	go d.trayRefreshWorker()
 	d.scheduleTrayRefresh()
 	mygo.App.OnActivate(func(bool) {
 		if !verifyWindow {
+			d.action(func() {
+				d.showMain()
+				d.refreshLoginItem()
+			})
+		}
+	})
+	mygo.App.OnSecondInstance(func(args []string, _ string) {
+		if !backgroundRequest(args) {
 			d.action(d.showMain)
 		}
 	})
-	mygo.App.OnSecondInstance(func([]string, string) { d.action(d.showMain) })
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		if core.beforeQuit(e) {
 			d.shutdown()
@@ -646,7 +657,7 @@ func (d *Desktop) waitForRenderer(w *mygo.Window, gen uint64) {
 					if d.mainShowPending {
 						d.mainShowPending = false
 						d.presentMainLocked()
-					} else if !mygo.App.WasOpenedAtLogin() {
+					} else if !d.openedAtLogin {
 						d.main.ShowInactive()
 					}
 					if mounted == "ready" {
