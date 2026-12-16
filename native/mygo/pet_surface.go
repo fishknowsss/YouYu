@@ -1,0 +1,243 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/pet"
+)
+
+// The desktop worker owns the player and all timers. Only MyGo's UI thread
+// touches the native surface and forwards its low-frequency input events.
+type petWindow struct {
+	surface                       petSurface
+	bounds                        mygo.Rectangle
+	dpi                           float64
+	art                           *pet.Art
+	cancel                        context.CancelFunc
+	name                          string
+	since, nextFrame, nextAmbient time.Time
+	turn                          int
+	reduced, focus                bool
+}
+
+type petInput struct {
+	owner  *petWindow
+	op     string
+	cursor mygo.Point
+}
+
+// UI-thread only. A surface cannot call any business or renderer API.
+var shownPet *petWindow
+
+func petEvent(op string) {
+	w := shownPet
+	if w == nil || desktop.stopping.Load() {
+		return
+	}
+	event := petInput{owner: w, op: op}
+	if op == "startDrag" || op == "stopDrag" {
+		event.cursor = mygo.Screen.CursorScreenPoint()
+	}
+	select {
+	case desktop.petEvents <- event:
+	default:
+		// A native delegate must never block the UI on a synchronous repaint.
+		desktop.action(func() {
+			if desktop.pet == w {
+				desktop.cancelPetDrag()
+			}
+		})
+	}
+}
+
+func (d *Desktop) createPetWindowLocked() *petWindow {
+	ctx, cancel := context.WithCancel(context.Background())
+	w := &petWindow{bounds: d.petBounds, cancel: cancel}
+	w.dpi = mygo.Screen.DisplayMatching(w.bounds).ScaleFactor
+	var err error
+	mygo.RunOnMain(func() {
+		if shownPet != nil {
+			err = errors.New("桌宠已打开")
+			return
+		}
+		if err = w.surface.open(w.bounds, w.dpi); err == nil {
+			shownPet = w
+			w.reduced = w.surface.reducedMotion()
+		}
+	})
+	if err != nil {
+		cancel()
+		d.petVisible = false
+		log.Printf("打开桌宠失败: %v", err)
+		return nil
+	}
+	d.rolesMu.Lock()
+	d.pet = w
+	d.rolesMu.Unlock()
+	d.petReady = false
+	d.ignoring = runtime.GOOS == "darwin" // NSPanel starts click-through
+	// WebP decoding never delays the main window or tray. A late result
+	// belongs only to this surface, not a subsequent re-open.
+	go func() {
+		art, loadErr := pet.Open(ctx, os.DirFS(filepath.Join(resourceDir, "web")))
+		if ctx.Err() != nil {
+			return
+		}
+		_, _ = d.perform(ctx, func() (DesktopReply, error) {
+			if d.pet != w {
+				return DesktopReply{}, nil
+			}
+			if loadErr != nil {
+				log.Printf("加载桌宠失败: %v", loadErr)
+				d.hidePetLocked(false)
+				return DesktopReply{}, nil
+			}
+			w.art = art
+			d.petReady = true
+			now := time.Now()
+			d.playPet(d.state, now)
+			if d.drawPet(now) {
+				d.updateFullscreen(now)
+				if !verifyWindow && d.petVisible && !d.fullscreen.suppressed {
+					w.ShowInactive()
+				}
+			}
+			return DesktopReply{}, nil
+		})
+	}()
+	return w
+}
+
+func (w *petWindow) NativeHandle() uintptr  { return w.surface.handle }
+func (w *petWindow) Bounds() mygo.Rectangle { return w.bounds }
+func (w *petWindow) SetPosition(x, y int) {
+	b := w.bounds
+	b.X, b.Y = x, y
+	w.SetBounds(b)
+}
+func (w *petWindow) SetBounds(b mygo.Rectangle) {
+	if b == w.bounds {
+		return
+	}
+	w.bounds = b
+	mygo.RunOnMain(func() { w.surface.move(b, w.dpi) })
+}
+func (w *petWindow) ShowInactive() { mygo.RunOnMain(func() { w.surface.show(true) }) }
+func (w *petWindow) Hide()         { mygo.RunOnMain(func() { w.surface.show(false) }) }
+func (w *petWindow) SetIgnoreMouseEvents(ignore bool) {
+	mygo.RunOnMain(func() { w.surface.ignore(ignore) })
+}
+
+func (d *Desktop) closePet() {
+	w := d.pet
+	if w == nil {
+		return
+	}
+	w.cancel()
+	d.rolesMu.Lock()
+	d.pet = nil
+	d.rolesMu.Unlock()
+	mygo.RunOnMain(func() {
+		if shownPet == w {
+			shownPet = nil
+			w.surface.close()
+		}
+	})
+	w.art = nil
+	w.nextFrame, w.nextAmbient = time.Time{}, time.Time{}
+	d.petReady = false
+	d.ignoring = false
+}
+
+func (d *Desktop) refreshPetDisplay() {
+	w := d.pet
+	if w == nil {
+		return
+	}
+	display := mygo.Screen.DisplayMatching(w.bounds)
+	w.dpi = display.ScaleFactor
+	w.bounds = clampPet(w.bounds, display.WorkArea)
+	d.petBounds = w.bounds
+	mygo.RunOnMain(func() {
+		w.surface.move(w.bounds, w.dpi)
+		w.reduced = w.surface.reducedMotion()
+	})
+	d.playPet(d.state, time.Now())
+	d.layoutNotice()
+}
+
+func (d *Desktop) playPet(name string, now time.Time) {
+	w := d.pet
+	if w == nil || w.art == nil {
+		return
+	}
+	w.turn = 0
+	w.nextAmbient = time.Time{}
+	d.paintPose(name, now)
+	if !w.reduced && !w.art.Docked(name) && d.drag == nil {
+		if _, after := w.art.Ambient(name, 0); after > 0 {
+			w.nextAmbient = now.Add(after)
+		}
+	}
+}
+func (d *Desktop) paintPose(name string, now time.Time) {
+	w := d.pet
+	w.name, w.since = name, now
+	hit := pet.HitBox(name)
+	d.hit = mygo.Rectangle{X: hit.Min.X, Y: hit.Min.Y, Width: hit.Dx(), Height: hit.Dy()}
+	w.nextFrame = now
+}
+
+func (d *Desktop) drawPet(now time.Time) bool {
+	w := d.pet
+	if w == nil || w.art == nil || d.fullscreen.suppressed {
+		return false
+	}
+	if !w.nextAmbient.IsZero() && !now.Before(w.nextAmbient) && d.drag == nil {
+		name, _ := w.art.Ambient(d.state, w.turn)
+		w.turn++
+		_, after := w.art.Ambient(d.state, w.turn)
+		w.nextAmbient = now.Add(after)
+		if name != w.name {
+			d.paintPose(name, now)
+		}
+	}
+	if w.nextFrame.IsZero() || now.Before(w.nextFrame) {
+		return true
+	}
+	frame, delay := w.art.Paint(w.name, now.Sub(w.since), w.dpi, w.reduced)
+	if w.focus {
+		pet.Focus(frame, pet.HitBox(w.name), w.dpi)
+	}
+	var err error
+	mygo.RunOnMain(func() {
+		err = w.surface.present(frame)
+	})
+	if err != nil {
+		log.Printf("绘制桌宠失败: %v", err)
+		d.hidePetLocked(false)
+		return false
+	}
+	w.nextFrame = time.Time{}
+	if delay > 0 {
+		w.nextFrame = now.Add(delay)
+	}
+	return true
+}
+
+func (w *petWindow) nextPaint(interval time.Duration) time.Duration {
+	if !w.nextFrame.IsZero() {
+		interval = min(interval, time.Until(w.nextFrame))
+	}
+	if !w.nextAmbient.IsZero() {
+		interval = min(interval, time.Until(w.nextAmbient))
+	}
+	return interval
+}

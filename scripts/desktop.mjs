@@ -82,6 +82,7 @@ switch (action) {
   case 'coverage':
   case 'product': {
     if ((action === 'product' && !built) || action === 'race') build();
+    if (action === 'race') process.env.YOUYU_ART_ROOT = join(resources, 'web');
     if (existsSync(join(resources, win ? 'mihomo.exe' : 'mihomo'))) process.env.YOUYU_MIHOMO_DIR = resources;
     if (action === 'product') {
       if (win) {

@@ -33,7 +33,7 @@
         "native_chrome_other.go",
         "minimum_check_windows.go"
       ],
-      "methods": ["getSnapshot", "onSnapshotUpdated", "onSnapshotPatch", "showMainWindow"],
+      "methods": ["getSnapshot", "onSnapshotUpdated", "onSnapshotPatch"],
       "requirements": [
         "按屏幕与工作区计算窗口尺寸和缩放，首次加载、重载与辅助窗口隔离",
         "通知跟随桌宠所在屏幕，主屏回退、过期隐藏、不抢焦点"
@@ -48,9 +48,16 @@
         "fullscreen_windows.go",
         "fullscreen_other.go",
         "pet_idle.go",
-        "pet_visibility.go"
+        "pet_visibility.go",
+        "internal/pet/art.go",
+        "internal/pet/motion.go",
+        "pet_input.go",
+        "pet_surface.go",
+        "pet_surface_windows.go",
+        "pet_surface_darwin.go",
+        "interaction_windows.go"
       ],
-      "methods": ["onPetStateUpdated", "wavePet", "startPetDrag", "stopPetDrag", "setPetMousePassthrough"],
+      "methods": [],
       "requirements": [
         "24 个状态、动作序列、鼠标穿透、拖拽、各边缘姿态、位置持久化、键盘和菜单",
         "双击恢复主窗口、用户隐藏意图、同屏全屏抑制与恢复、跨屏坐标和 DPI",
@@ -314,14 +321,6 @@
     }
   ],
   "windowApis": {
-    "DesktopNoticeApi": ["getSnapshot", "onSnapshotUpdated", "acknowledgeUserNotice"],
-    "DesktopPetApi": [
-      "onPetStateUpdated",
-      "wavePet",
-      "startPetDrag",
-      "stopPetDrag",
-      "setPetMousePassthrough",
-      "showMainWindow"
-    ]
+    "DesktopNoticeApi": ["getSnapshot", "onSnapshotUpdated", "acknowledgeUserNotice"]
   }
 }

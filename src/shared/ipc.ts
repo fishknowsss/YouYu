@@ -374,16 +374,7 @@ export type DesktopNoticeApi = {
   acknowledgeUserNotice: (revision: number) => Promise<DesktopNoticeSnapshot>;
 };
 
-export type DesktopPetApi = {
-  onPetStateUpdated: (listener: (state: DesktopPetState) => void) => () => void;
-  wavePet: () => Promise<void>;
-  startPetDrag: () => Promise<void>;
-  stopPetDrag: (moved?: boolean) => Promise<DesktopPetState | undefined>;
-  setPetMousePassthrough: (passthrough: boolean) => Promise<void>;
-  showMainWindow: () => Promise<void>;
-};
-
-export type RendererWindowApi = YouYuApi | DesktopNoticeApi | DesktopPetApi;
+export type RendererWindowApi = YouYuApi | DesktopNoticeApi;
 
 export type BusinessApi = Omit<YouYuApi, 'onSnapshotUpdated' | 'onSnapshotPatch'>;
 

@@ -61,7 +61,7 @@ describe('desktop business API', () => {
   it('exposes classified main operations and keeps native and auxiliary controls separate', async () => {
     const call = vi.fn(async () => JSON.stringify({ mbps: 21 }));
     const api = liveBusiness(call, dispose);
-    const desktopOnly = new Set([...contract.windowApis.DesktopPetApi, 'onSnapshotUpdated', 'onSnapshotPatch']);
+    const desktopOnly = new Set(['onSnapshotUpdated', 'onSnapshotPatch']);
     const ops = contract.areas.flatMap((area) => area.methods).filter((name) => !desktopOnly.has(name));
     expect(Object.keys(businessOperations).sort()).toEqual(ops.sort());
     expect(Object.keys(api).sort()).toEqual([...ops, 'onSnapshotUpdated'].sort());

@@ -87,6 +87,7 @@ export function stageRuntime(resources) {
   const modules = [
     'github.com/egoist/mygo',
     'github.com/ebitengine/purego',
+    'golang.org/x/image',
     'golang.org/x/net',
     'golang.org/x/sys',
     'golang.org/x/text',

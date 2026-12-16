@@ -1,0 +1,250 @@
+// Package pet plays the same sprite sheets as the React gallery. It owns no
+// OS windows or timers. Closing a companion releases its entire working set.
+package pet
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"image"
+	"image/draw"
+	"io/fs"
+	"math"
+	"time"
+
+	xdraw "golang.org/x/image/draw"
+	"golang.org/x/image/math/f64"
+	"golang.org/x/image/webp"
+)
+
+const (
+	Width  = 190
+	Height = 212
+	scale  = .78
+)
+
+type animation struct {
+	Atlas                             string
+	Row, FrameWidth, FrameHeight, FPS int
+	FrameIndexes                      []int
+	Loop, Docked                      bool
+	frames                            []*image.RGBA
+}
+
+type step struct {
+	State      string
+	DurationMS int
+}
+
+type catalog struct {
+	Images  map[string]string
+	States  map[string]animation
+	Ambient map[string][]step
+}
+
+type Art struct {
+	catalog
+	canvas *image.RGBA
+	glyph  sleepGlyph
+}
+
+// Open runs on a worker only while a pet has been requested. The manifest
+// is generated alongside the React assets, after their names are hashed.
+func Open(ctx context.Context, web fs.FS) (*Art, error) {
+	data, err := fs.ReadFile(web, "assets/pet.json")
+	if err != nil {
+		return nil, err
+	}
+	a := &Art{}
+	if err = json.Unmarshal(data, &a.catalog); err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"main", "extra"} {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		f, err := web.Open(a.Images[key])
+		if err != nil {
+			return nil, err
+		}
+		img, err := webp.Decode(f)
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		if err = a.loadFrames(ctx, key, img); err != nil {
+			return nil, err
+		}
+	}
+	for _, s := range a.States {
+		if len(s.frames) == 0 {
+			return nil, errors.New("桌宠图集不可用")
+		}
+	}
+	if len(a.States["idle"].frames) == 0 {
+		return nil, errors.New("缺少桌宠待机动作")
+	}
+	return a, ctx.Err()
+}
+
+// HitBox is in window points. The top and bottom sleeping poses share the
+// existing Mac target size, against their respective work-area edges.
+func HitBox(name string) image.Rectangle {
+	switch name {
+	case "edgeLeft", "edgeLeftBlink", "edgeLeftSleep":
+		return image.Rect(0, 45, 78, 167)
+	case "edgeRight", "edgeRightBlink", "edgeRightSleep":
+		return image.Rect(112, 45, 190, 167)
+	case "topSleep":
+		return image.Rect(36, 0, 154, 92)
+	case "bottomSleep", "bottomAngry", "bottomDizzy":
+		return image.Rect(36, 120, 154, 212)
+	default:
+		return image.Rect(33, 36, 157, 176)
+	}
+}
+
+func (a *Art) Duration(name string) time.Duration {
+	s, ok := a.States[name]
+	if !ok {
+		return 0
+	}
+	return time.Duration((len(s.FrameIndexes)*1000+s.FPS-1)/s.FPS) * time.Millisecond
+}
+
+func (a *Art) Docked(name string) bool { return a.States[name].Docked }
+
+// Ambient returns the next idle pose and how long to wait before it starts.
+func (a *Art) Ambient(base string, turn int) (string, time.Duration) {
+	seq := a.catalog.Ambient[base]
+	if len(seq) == 0 {
+		seq = a.catalog.Ambient["idle"]
+	}
+	if len(seq) == 0 {
+		return base, 0
+	}
+	item := seq[turn%len(seq)]
+	return item.State, time.Duration(item.DurationMS) * time.Millisecond
+}
+
+// Keep only referenced frames, sharing repeats and mirrored poses. Release
+// each full atlas before decoding the next one. All conversion and clipping
+// happens off the UI thread, so changing pose never converts an entire row.
+func (a *Art) loadFrames(ctx context.Context, key string, sheet image.Image) error {
+	cache := make(map[image.Rectangle]*image.RGBA)
+	var scratch *image.RGBA
+	for name, s := range a.States {
+		if s.Atlas != key {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		w, h := s.FrameWidth, s.FrameHeight
+		if s.FPS < 1 || s.FPS > 60 || len(s.FrameIndexes) == 0 || w < 1 || w > sheet.Bounds().Dx() || h < 1 || s.Row < 0 || s.Row >= sheet.Bounds().Dy()/h {
+			return errors.New("桌宠动作配置不可用")
+		}
+		frame := image.Rect(0, 0, w, h)
+		if scratch == nil || scratch.Rect != frame {
+			scratch = image.NewRGBA(frame)
+		}
+		for _, col := range s.FrameIndexes {
+			if col < 0 || col >= sheet.Bounds().Dx()/w {
+				return errors.New("桌宠帧超出图集")
+			}
+			src := frame.Add(image.Pt(col*w, s.Row*h))
+			img := cache[src]
+			if img == nil {
+				draw.Draw(scratch, frame, sheet, src.Min, draw.Src)
+				img = trimFrame(scratch)
+				if img == nil {
+					return errors.New("桌宠动作缺少画面")
+				}
+				cache[src] = img
+			}
+			s.frames = append(s.frames, img)
+		}
+		a.States[name] = s
+	}
+	return nil
+}
+
+// Preserve source coordinates and a one-pixel interpolation margin.
+func trimFrame(src *image.RGBA) *image.RGBA {
+	r := image.Rectangle{Min: src.Rect.Max}
+	for y := 0; y < src.Rect.Dy(); y++ {
+		row := src.Pix[y*src.Stride : (y+1)*src.Stride]
+		for x := 0; x < src.Rect.Dx(); x++ {
+			if row[4*x+3] == 0 {
+				continue
+			}
+			r.Min.X = min(r.Min.X, x)
+			r.Min.Y = min(r.Min.Y, y)
+			r.Max.X = max(r.Max.X, x+1)
+			r.Max.Y = y + 1
+		}
+	}
+	if r.Empty() {
+		return nil
+	}
+	r = r.Inset(-1).Intersect(src.Rect)
+	result := image.NewRGBA(r)
+	draw.Draw(result, r, src, r.Min, draw.Src)
+	return result
+}
+
+// Paint uses actual elapsed time, skipping obsolete frames after a busy
+// interval. The returned buffer is owned until the next call. A zero delay
+// means the surface stays still until a state change, input or DPI change.
+func (a *Art) Paint(name string, elapsed time.Duration, dpi float64, reduced bool) (*image.RGBA, time.Duration) {
+	s, ok := a.States[name]
+	if !ok {
+		name = "idle"
+		s = a.States[name]
+	}
+	if reduced || elapsed < 0 {
+		elapsed = 0
+	}
+	count := len(s.FrameIndexes)
+	delay := time.Duration(0)
+	index := 0
+	if !reduced && count > 1 {
+		interval := time.Second / time.Duration(s.FPS)
+		index = int(elapsed / interval)
+		if s.Loop || index < count-1 {
+			delay = interval - elapsed%interval
+			index %= count
+		} else {
+			index = count - 1
+		}
+	}
+	img := s.frames[index]
+	dpi = min(max(dpi, 1), 6)
+	size := image.Rect(0, 0, int(math.Round(Width*dpi)), int(math.Round(Height*dpi)))
+	if a.canvas == nil || a.canvas.Bounds() != size {
+		a.canvas = image.NewRGBA(size)
+	} else {
+		clear(a.canvas.Pix)
+	}
+	pose, next := placement(name, elapsed, reduced)
+	if next > 0 && (delay == 0 || next < delay) {
+		delay = next
+	}
+	sx, sy := pose.sx*scale*dpi, pose.sy*scale*dpi
+	sine, cosine := math.Sincos(pose.angle * math.Pi / 180)
+	middle := float64(s.FrameWidth) / 2
+	origin := float64(s.FrameHeight)
+	if name == "topSleep" {
+		origin /= 2
+	}
+	center := (origin - float64(s.FrameHeight)*.5) * scale
+	m := f64.Aff3{sx * cosine, -sy * sine, 0, sx * sine, sy * cosine, 0}
+	m[2] = (Width*.5+pose.x)*dpi - m[0]*middle - m[1]*origin
+	m[5] = (Height*.5+center+pose.y)*dpi - m[3]*middle - m[4]*origin
+	xdraw.ApproxBiLinear.Transform(a.canvas, m, img, img.Rect, draw.Src, nil)
+	switch name {
+	case "edgeLeftSleep", "edgeRightSleep", "topSleep", "bottomSleep":
+		a.glyph.paint(a.canvas, name, m, dpi, elapsed, reduced)
+	}
+	return a.canvas, delay
+}
