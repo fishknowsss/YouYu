@@ -728,9 +728,7 @@ func (d *Desktop) tick(now time.Time) {
 			b := d.pet.Bounds()
 			const nearMargin = 160
 			d.petNearCursor = p.X >= b.X-nearMargin && p.X <= b.X+b.Width+nearMargin && p.Y >= b.Y-nearMargin && p.Y <= b.Y+b.Height+nearMargin
-			r := d.hit
-			inside := r.Width > 0 && p.X >= b.X+r.X && p.X < b.X+r.X+r.Width && p.Y >= b.Y+r.Y && p.Y < b.Y+r.Y+r.Height
-			d.setIgnoring(!inside)
+			d.setIgnoring(!d.pet.art.Hit(p.X-b.X, p.Y-b.Y))
 		}
 	}
 }

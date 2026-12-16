@@ -55,6 +55,7 @@
         "pet_surface.go",
         "pet_surface_windows.go",
         "pet_surface_darwin.go",
+        "interaction_darwin.go",
         "interaction_windows.go"
       ],
       "methods": [],

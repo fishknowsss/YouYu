@@ -229,10 +229,7 @@ func (d *Desktop) drawPet(now time.Time) bool {
 	if w.nextFrame.IsZero() || now.Before(w.nextFrame) {
 		return true
 	}
-	frame, delay := w.art.Paint(w.name, now.Sub(w.since), w.dpi, w.reduced)
-	if w.focus {
-		w.art.Focus(frame, pet.HitBox(w.name), w.dpi)
-	}
+	frame, delay := w.art.Paint(w.name, now.Sub(w.since), w.dpi, w.reduced, w.focus)
 	var err error
 	mygo.RunOnMain(func() {
 		err = w.surface.present(frame)
