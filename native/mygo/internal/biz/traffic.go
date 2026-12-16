@@ -145,6 +145,7 @@ type trafficFile struct {
 	AppliedJournalIDs        []string                    `json:"appliedJournalIds"`
 	Daily                    map[string]trafficDay       `json:"daily"`
 	NodeUsage                map[string]trafficNodeUsage `json:"nodeUsage"`
+	ranks                    *usageRanks                 // in memory, built only when the main window asks
 	LastUpdatedAt            string                      `json:"lastUpdatedAt,omitempty"`
 	LastReportedAt           string                      `json:"lastReportedAt,omitempty"`
 	ReportStatus             string                      `json:"reportStatus,omitempty"`
@@ -362,6 +363,9 @@ func applyTraffic(f *trafficFile, pending bool, uploadDelta, downloadDelta int64
 		nu.DurationMs += durationMs
 		nu.LastUsedAt = f.LastUpdatedAt
 		f.NodeUsage[nodeName] = nu
+		if f.ranks != nil {
+			f.rankNode(nodeName, nu)
+		}
 	}
 	if f.PendingUpload > 0 || f.PendingDownload > 0 {
 		f.ReportStatus = "pending"
@@ -419,6 +423,7 @@ func (s *TrafficStore) ActivateIdentity(id TrafficIdentity, totals ActivationTot
 		f.PendingUpload, f.PendingDownload = 0, 0
 		f.Daily = map[string]trafficDay{}
 		f.NodeUsage = map[string]trafficNodeUsage{}
+		f.ranks = nil
 		f.LastUpdatedAt, f.LastReportedAt = "", ""
 	}
 	host, _ := os.Hostname()
@@ -650,7 +655,7 @@ func (s *TrafficStore) snapshot(now time.Time, includeNodes bool) (*TrafficIdent
 	}
 	var nodes TrafficNodeUsageStats
 	if includeNodes {
-		nodes = summarizeNodeUsage(f.NodeUsage)
+		nodes = f.summarizeNodeUsage()
 	}
 	return idCopy, PersistentTrafficStats{
 		TotalUpload:     totalUp,
@@ -669,22 +674,63 @@ func (s *TrafficStore) snapshot(now time.Time, includeNodes bool) (*TrafficIdent
 	}
 }
 
-func summarizeNodeUsage(m map[string]trafficNodeUsage) TrafficNodeUsageStats {
-	var most, longest *TrafficNodeUsageSummary
-	for name, u := range m {
-		item := TrafficNodeUsageSummary{
-			Name: name, Upload: u.Upload, Download: u.Download, DurationMs: u.DurationMs, LastUsedAt: u.LastUsedAt,
+// Counters advance monotonically for one ledger, so after the first read only
+// the newly sampled node can overtake either leader. Never share the mutable
+// counters (or the caller's returned summaries) between accounts.
+type usageRanks struct{ most, longest string }
+
+func (f *trafficFile) rankNode(name string, usage trafficNodeUsage) {
+	if name == "" || name == "DIRECT" || usage.Upload == 0 && usage.Download == 0 && usage.DurationMs == 0 {
+		return
+	}
+	// Windows 1.x ranked ties by the other metric, then by last use.
+	wins := func(current string, durationFirst bool) bool {
+		if name == current || current == "" {
+			return true
 		}
-		if most == nil || (item.Upload+item.Download) > (most.Upload+most.Download) {
-			cp := item
-			most = &cp
+		other := f.NodeUsage[current]
+		if durationFirst && usage.DurationMs != other.DurationMs {
+			return usage.DurationMs > other.DurationMs
 		}
-		if longest == nil || item.DurationMs > longest.DurationMs {
-			cp := item
-			longest = &cp
+		a, b := uint64(usage.Upload)+uint64(usage.Download), uint64(other.Upload)+uint64(other.Download)
+		if a != b {
+			return a > b
+		}
+		if usage.DurationMs != other.DurationMs {
+			return usage.DurationMs > other.DurationMs
+		}
+		if usage.LastUsedAt != other.LastUsedAt {
+			at, _ := time.Parse(time.RFC3339Nano, usage.LastUsedAt)
+			prev, _ := time.Parse(time.RFC3339Nano, other.LastUsedAt)
+			if !at.Equal(prev) {
+				return at.After(prev)
+			}
+		}
+		return name < current
+	}
+	if wins(f.ranks.most, false) {
+		f.ranks.most = name
+	}
+	if wins(f.ranks.longest, true) {
+		f.ranks.longest = name
+	}
+}
+
+func (f *trafficFile) summarizeNodeUsage() TrafficNodeUsageStats {
+	if f.ranks == nil {
+		f.ranks = &usageRanks{}
+		for name, usage := range f.NodeUsage {
+			f.rankNode(name, usage)
 		}
 	}
-	return TrafficNodeUsageStats{MostUsed: most, LongestUsed: longest}
+	summary := func(name string) *TrafficNodeUsageSummary {
+		if name == "" {
+			return nil
+		}
+		u := f.NodeUsage[name]
+		return &TrafficNodeUsageSummary{Name: name, Upload: u.Upload, Download: u.Download, DurationMs: u.DurationMs, LastUsedAt: u.LastUsedAt}
+	}
+	return TrafficNodeUsageStats{MostUsed: summary(f.ranks.most), LongestUsed: summary(f.ranks.longest)}
 }
 
 type TrafficReporter struct {
