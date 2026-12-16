@@ -204,10 +204,10 @@ try {
       '\tstop := context.AfterFunc(ctx, func() { _ = instance.Close() })\n\tdefer stop()\n\treq, err := http.NewRequest(http.MethodHead, url, nil)'
     ]
   );
-  const bandwidthRoute = 'r.Post("/bandwidth", measureBandwidth)';
+  const outboundRoutes = 'r.Post("/bandwidth", measureBandwidth)\n\t\tr.Post("/region", measureRegion)';
   for (const [file, anchor, extra] of [
-    ['proxies.go', 'r.Get("/delay", getProxyDelay)', '\t' + bandwidthRoute],
-    ['provider.go', 'r.Get("/healthcheck", getProxyDelay)', '\t' + bandwidthRoute],
+    ['proxies.go', 'r.Get("/delay", getProxyDelay)', '\t' + outboundRoutes],
+    ['provider.go', 'r.Get("/healthcheck", getProxyDelay)', '\t' + outboundRoutes],
     [
       'connections.go',
       'r.Get("/", getConnections)',
@@ -233,7 +233,7 @@ try {
     'hub/executor/executor.go emits a listener readiness hint. Configuration changes use the authenticated API.',
     'YouYu adds compact group, node and HTTP provider views in hub/route/youyu_catalog.go.',
     'URL tests follow request cancellation in hub/route/proxies.go and adapter/adapter.go.',
-    'YouYu adds POST /bandwidth beside the proxy delay routes in hub/route/proxies.go and provider.go.',
+    'YouYu adds POST /bandwidth and /region beside the proxy delay routes in hub/route/proxies.go and provider.go.',
     'YouYu adds summary and single-route reads in hub/route/connections.go and youyu_connections.go.',
     'Source and local TLS tests are in hub/route/youyu_bandwidth*.go.',
     'Rebuild with CGO_ENABLED=0 and GOOS/GOARCH set to windows/amd64 or darwin/arm64.',
@@ -252,12 +252,16 @@ try {
     windowsHide: true,
     stdio: 'inherit'
   });
-  execFileSync('go', ['test', '-mod=readonly', '-trimpath', '-run', '^TestYouYuBandwidth$', './hub/route'], {
-    cwd: workSrc,
-    stdio: 'inherit',
-    windowsHide: true,
-    env: { ...process.env, CGO_ENABLED: '0' }
-  });
+  execFileSync(
+    'go',
+    ['test', '-mod=readonly', '-trimpath', '-run', '^TestYouYu(Bandwidth|ExitRegion)$', './hub/route'],
+    {
+      cwd: workSrc,
+      stdio: 'inherit',
+      windowsHide: true,
+      env: { ...process.env, CGO_ENABLED: '0' }
+    }
+  );
   const buildTmp = join(work, windows ? 'mihomo-lean.exe' : 'mihomo-lean');
   const ldflags = `-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v${manifest.version}`;
   execFileSync(

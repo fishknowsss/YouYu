@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestLiveNodeSelection(t *testing.T) {
@@ -31,6 +32,9 @@ rules: ["MATCH,节点选择"]
 `, name, name, r.Host, name)
 	}))
 	t.Cleanup(server.Close)
+	original := delayTargets
+	delayTargets = []string{server.URL + "/a", server.URL + "/b"}
+	t.Cleanup(func() { delayTargets = original })
 	svc, _ := realCore(t, server.URL)
 	m := svc.mihomo
 	meter := &countController{RoundTripper: m.httpClient.Transport}
@@ -72,6 +76,14 @@ rules: ["MATCH,节点选择"]
 	groups, err = m.readGroups(t.Context())
 	if err != nil || groups[SelectorName].Now != "自动选择" || groups["自动选择"].Fixed != "" {
 		t.Fatal("automatic strategy not released", err)
+	}
+	m.cacheMu.Lock()
+	m.delayCache["local-a"] = nodeDelay{ms: 12, successes: 2, checkedAt: time.Now().UnixNano()}
+	m.cacheMu.Unlock()
+	auto := callSnapshot(t, svc, "selectBestAutoNode", "[]")
+	groups, err = m.readGroups(t.Context())
+	if err != nil || auto.Strategy != "auto" || auto.CurrentNode != "local-a" || groups[SelectorName].Now != "自动选择" {
+		t.Fatal("automatic choice did not stay in the automatic group", err, auto.Strategy, auto.CurrentNode, groups[SelectorName].Now)
 	}
 	m.cacheMu.Lock()
 	m.delayCache["local-b"] = nodeDelay{ms: 42, successes: 1}

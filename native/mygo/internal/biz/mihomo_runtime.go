@@ -919,6 +919,7 @@ func (m *MihomoProcess) UpdateProviders(ctx context.Context) error {
 }
 
 type nodeDelay struct {
+	region    string
 	ms        int
 	successes int
 	checkedAt int64
@@ -1049,53 +1050,16 @@ func (m *MihomoProcess) TestAllNodes(parent context.Context, nodes []ProxyNode) 
 	return nil
 }
 
-func (m *MihomoProcess) SelectBestUsableNode(ctx context.Context, policy NodeSelectionPolicy) (string, error) {
-	nodes, err := m.ListNodes(ctx)
-	if err != nil {
-		return "", err
-	}
-	var preferred, remaining []ProxyNode
-	for _, n := range nodes {
-		if IsNodeInPreferredRegion(n.Name, policy.PreferredRegion) {
-			preferred = append(preferred, n)
-		} else {
-			remaining = append(remaining, n)
-		}
-	}
-	if len(preferred) == 0 {
-		preferred = nodes
-		remaining = nil
-	}
-	if err := m.TestAllNodes(ctx, preferred); err != nil {
-		return "", err
-	}
-	if best := m.pickBest(preferred); best != "" {
-		if err := m.SelectNode(ctx, best); err == nil {
-			return best, nil
-		}
-	}
-	if policy.RegionFallback == "global" && len(remaining) > 0 {
-		if err := m.TestAllNodes(ctx, remaining); err != nil {
-			return "", err
-		}
-		if best := m.pickBest(remaining); best != "" {
-			if err := m.SelectNode(ctx, best); err == nil {
-				return best, nil
-			}
-		}
-	}
-	return "", errors.New("暂时没有可用节点")
-}
-
 func (m *MihomoProcess) pickBest(nodes []ProxyNode) string {
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
 	var best string
 	var successes, delay int
+	cutoff := time.Now().Add(-autoDelayAge).UnixNano()
 	for _, n := range nodes {
 		measured := m.delayCache[n.Name]
 		d := measured.ms
-		if d <= 0 {
+		if d <= 0 || measured.checkedAt < cutoff {
 			continue
 		}
 		count := measured.successes

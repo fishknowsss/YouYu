@@ -74,8 +74,10 @@ type Service struct {
 	nodeTestMu  sync.Mutex
 	nodeCancel  context.CancelFunc
 
-	watchStop context.CancelFunc // protected by opMu
-	closeMu   sync.Mutex
+	autoCancel        *context.CancelFunc // guarded by opMu
+	selectionNoticeID int
+	watchStop         context.CancelFunc // protected by opMu
+	closeMu           sync.Mutex
 
 	changes    chan struct{}
 	samples    chan RuntimeStats
@@ -490,6 +492,7 @@ func (s *Service) changeTunnel(ctx context.Context, enable bool) error {
 }
 
 func (s *Service) stopLocked(ctx context.Context) error {
+	s.cancelAutomaticLocked()
 	defer s.notifyDesktop()
 	if err := s.restoreNetwork(ctx); err != nil {
 		s.stateMu.Lock()
@@ -586,6 +589,8 @@ func (s *Service) rebindProxy(ctx context.Context) error {
 // Keep the active listener, proxy ownership and any authorized relay across
 // a physical interface change. Do not prompt or redownload the subscription.
 func (s *Service) rebindLocked(ctx context.Context) error {
+	s.cancelAutomaticLocked()
+	s.mihomo.resetNodes()
 	defer s.notifyDesktop()
 	settings, err := s.settings.Read()
 	if err == nil && settings.TUNEnabled {
@@ -716,6 +721,8 @@ func (s *Service) checkNetworkHealth(ctx context.Context, afterWake bool) {
 	}
 	var err error
 	if afterWake {
+		s.cancelAutomaticLocked()
+		s.mihomo.resetNodes()
 		// Flushing the cache is itself a controller round trip. No need to
 		// download every live connection just to check that the core answers.
 		if err = s.mihomo.FlushDNSCache(ctx); err != nil {
@@ -1080,24 +1087,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 	case "selectBestAutoNode":
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
-		s.opMu.Lock()
-		err = s.startLocked(opCtx)
-		if err == nil {
-			policy := ResolveNodeSelectionPolicy(s.cloud.Load().active().Config)
-			var selected string
-			selected, err = s.mihomo.SelectBestUsableNode(opCtx, policy)
-			if err == nil {
-				strat := "manual"
-				_, err = s.settings.Update(AppSettingsInput{
-					SelectedNode: NullableString{Set: true, Valid: true, Value: selected},
-					Strategy:     &strat,
-				})
-			}
-		}
-		s.opMu.Unlock()
-		if err == nil {
-			result, err = s.ReadSnapshot(opCtx)
-		}
+		result, err = s.selectAutomatic(opCtx)
 
 	case "selectStrategy":
 		if len(args) < 1 {
@@ -1248,6 +1238,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	s.cancelAutomaticLocked()
 	if err := s.startLocked(ctx); err != nil {
 		return AppSnapshot{}, err
 	}
@@ -1272,6 +1263,7 @@ func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, err
 func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent string) (AppSnapshot, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	s.cancelAutomaticLocked()
 
 	if in.RemoteSubscriptionURL.Set {
 		return AppSnapshot{}, errors.New("请在云服务中同步订阅")
