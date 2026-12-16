@@ -11,9 +11,10 @@ import (
 var setWindowPos = desktopUser32.NewProc("SetWindowPos")
 
 func configureMainChrome(_ *mygo.Window) {}
-func onMainWindowUnexpanded(w *mygo.Window, restore func()) {
-	w.OnLeaveFullScreen(restore)
-	w.OnUnmaximize(restore)
+func onMainWindowUnexpanded(w *mygo.Window, restore func(mygo.Rectangle)) {
+	usePlacement := func() { restore(mygo.Rectangle{}) }
+	w.OnLeaveFullScreen(usePlacement)
+	w.OnUnmaximize(usePlacement)
 }
 
 func setMainMinimumContentSize(w *mygo.Window, width, height int) {
