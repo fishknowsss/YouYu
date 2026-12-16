@@ -110,6 +110,25 @@ func (m *MihomoProcess) setGroup(ctx context.Context, group, name string) error 
 	return m.ctrlRequest(ctx, http.MethodPut, path, map[string]string{"name": name}, nil)
 }
 
+// Called only when restoring the previous payload after a failed commit.
+// Selectors start on the first item, automatic groups start without a pin.
+func (m *MihomoProcess) restoreGroups(ctx context.Context, groups map[string]mihomoProxyItem) error {
+	var err error
+	for name, group := range groups {
+		var target string
+		switch {
+		case group.automatic():
+			target = group.Fixed
+		case strings.EqualFold(group.Type, "Selector") && len(group.All) > 0 && group.Now != group.All[0]:
+			target = group.Now
+		}
+		if target != "" {
+			err = errors.Join(err, m.setGroup(ctx, name, target))
+		}
+	}
+	return err
+}
+
 // The bundled core's PUT commits synchronously. Check the resulting route
 // once and reuse it for the UI response. Undo changed groups in reverse order
 // if a required step, verification or persistence fails.

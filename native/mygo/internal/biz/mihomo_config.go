@@ -361,7 +361,10 @@ func buildRuntimeOptions(in MihomoConfigInput) map[string]any {
 		"geodata-loader":      "memconservative",
 		"global-ua":           "Clash Verge/2.3.2",
 		"profile": map[string]any{
-			"store-selected": true,
+			// The application persists the user's choice. The core's second
+			// store blocks each selector change on a separate database batch
+			// and can carry a choice into an unrelated subscription.
+			"store-selected": false,
 			"store-fake-ip":  true,
 		},
 	}

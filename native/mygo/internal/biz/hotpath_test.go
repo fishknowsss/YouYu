@@ -108,10 +108,16 @@ func TestSettingsCacheDetachedAndCommitOnly(t *testing.T) {
 	if err != nil || st.PetWindow.X != 20 {
 		t.Fatal("shared settings pointer")
 	}
-	st.PetWindow.X = 15
-	st.Mode = "global"
 	original := store.filePath
 	store.filePath = dir
+	if err = store.save(st); err != nil {
+		t.Fatal("unchanged settings tried to write")
+	}
+	st.PetWindow.X = 15
+	if err = store.save(st); err == nil {
+		t.Fatal("ignored a new pet position")
+	}
+	st.Mode = "global"
 	if err = store.save(st); err == nil {
 		t.Fatal("expected write failure")
 	}

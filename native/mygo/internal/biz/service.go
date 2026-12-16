@@ -401,7 +401,6 @@ func (s *Service) startLocked(ctx context.Context) error {
 }
 
 func (s *Service) startFromLocked(ctx context.Context, source subscriptionSource) error {
-	defer s.notifyDesktop()
 	s.opsMu.Lock()
 	ctx, abort := context.WithCancel(ctx)
 	s.startCancel = abort
@@ -443,6 +442,9 @@ func (s *Service) startFromLocked(ctx context.Context, source subscriptionSource
 	if s.isRunning() {
 		return nil
 	}
+	// Only an actual start invalidates the desktop. A node switch on an
+	// already running core returns its own updated snapshot.
+	defer s.notifyDesktop()
 	settings, err := s.settings.Read()
 	if err != nil {
 		return err
@@ -1377,7 +1379,9 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 	if subChanged {
 		s.bumpSubscriptionRevision()
 	}
-	s.triggerScheduleReset()
+	if subChanged || prev.SubscriptionRefreshIntervalHours != updated.SubscriptionRefreshIntervalHours {
+		s.triggerScheduleReset()
+	}
 	return s.ReadSnapshot(ctx)
 }
 
