@@ -128,6 +128,83 @@ func TestLiveEasyStart(t *testing.T) {
 	}
 }
 
+func TestLiveStoppedRefresh(t *testing.T) {
+	var gets atomic.Int32
+	var invalid atomic.Bool
+	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gets.Add(1)
+		if invalid.Load() {
+			fmt.Fprint(w, "proxies: [{name: broken, type: unsupported}]\n")
+			return
+		}
+		fmt.Fprint(w, "proxies: [{name: accepted, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [accepted]}]\nrules: [\"MATCH,节点选择\"]\n")
+	}))
+	t.Cleanup(sub.Close)
+	s, p := realCore(t, sub.URL)
+	m := s.mihomo
+	counter := &launchCounter{PlatformAdapter: m.platform}
+	m.platform = counter
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile = sub.URL, "subscription"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	refresh := func() { t.Helper(); callSnapshot(t, s, "updateSubscription", "[]") }
+	refresh()
+	cache := filepath.Join(m.workDir(), subscriptionCacheName(sub.URL))
+	file, err := os.Stat(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh()
+	same, err := os.Stat(cache)
+	if err != nil || !os.SameFile(file, same) || counter.launches.Load() != 1 || gets.Load() != 2 {
+		t.Fatal("unchanged refresh skipped the server, replaced the file or relaunched a validator")
+	}
+	st.SnifferEnabled = !st.SnifferEnabled
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	refresh()
+	if counter.launches.Load() != 2 {
+		t.Fatal("changed settings must be validated")
+	}
+	invalid.Store(true)
+	if _, err := s.Dispatch(t.Context(), "updateSubscription", []byte("[]")); !errors.Is(err, errRejectedConfig) {
+		t.Fatal("invalid revision was accepted", err)
+	}
+	invalid.Store(false)
+	refresh()
+	if counter.launches.Load() != 3 || gets.Load() != 5 || p.claims.Load() != 0 || m.IsRunning() {
+		t.Fatal("rejected content displaced previous stage")
+	}
+	raw, err := os.ReadFile(cache)
+	if err != nil || !bytes.Contains(raw, []byte("accepted")) {
+		t.Fatal("lost valid subscription")
+	}
+	if err = os.WriteFile(cache, []byte("damaged"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	refresh()
+	saved, err := os.ReadFile(cache)
+	if err != nil || !bytes.Equal(raw, saved) {
+		t.Fatal("fresh accepted response did not repair cache")
+	}
+	// Reusing a staged response must never authorize a new process.
+	m.binaryPath = filepath.Join(t.TempDir(), "untrusted")
+	if err = os.WriteFile(m.binaryPath, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{"updateSubscription", "start"} {
+		if _, err = s.Dispatch(t.Context(), op, []byte("[]")); err == nil || !strings.Contains(err.Error(), "内核校验失败") {
+			t.Fatalf("%s: %v", op, err)
+		}
+	}
+	if counter.launches.Load() != 3 || gets.Load() != 6 || p.claims.Load() != 0 {
+		t.Fatal("launched or contacted source with modified executable")
+	}
+}
+
 func BenchmarkLiveSubscription(b *testing.B) {
 	var downloads, revision atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -153,9 +230,12 @@ func BenchmarkLiveSubscription(b *testing.B) {
 		}
 	}
 	save()
-	for _, name := range []string{"NewSource", "Reconnect", "Changed"} {
+	for _, name := range []string{"NewSource", "Reconnect", "Changed", "StoppedUnchanged"} {
 		b.Run(name, func(b *testing.B) {
-			if name != "NewSource" {
+			if name == "StoppedUnchanged" {
+				call(b.Context(), "stop")
+				call(b.Context(), "updateSubscription")
+			} else if name != "NewSource" {
 				call(b.Context(), "start")
 				if name == "Reconnect" {
 					call(b.Context(), "stop")
@@ -165,7 +245,9 @@ func BenchmarkLiveSubscription(b *testing.B) {
 			counter.launches.Store(0)
 			b.ReportAllocs()
 			for b.Loop() {
-				if name == "Changed" {
+				if name == "StoppedUnchanged" {
+					call(b.Context(), "updateSubscription")
+				} else if name == "Changed" {
 					revision.Add(1)
 					call(b.Context(), "updateSubscription")
 				} else {

@@ -256,3 +256,8 @@
 - Windows 开启减少透明度的默认环境里测得材质画布为零，静止或移动时没有额外帧。单独在验收进程的预加载里为 JS 模拟正常透明度，未更改系统设置。真实 WebView2 专业首页有 5 个材质层。测试每个显示帧合成一次指针移动，100 次后移出，观察 1.38 秒。原先移动与移出后仍调度 100 + 168 次帧回调，元素边界读取 500 + 840 次，实际 drawArrays 与 drawImage 均为零。
 - 复用可见性检查，只有可见材质使用鼠标光效时才调度跟随光线。保留光学参数、切换与按压。相同隔离测试仍有 5 个画布，帧回调、额外边界读取及绘制均为零。只说明该显示路径及事件样本。类型检查、受影响代码 lint 与官网构建通过。未更新线上页面。
 - 在 7c30043 的干净开发构建上另记了一次 Windows 冷登录，启动返回 5300 ms，唤出 347 ms，主窗销毁 1585 ms，所有浏览器进程退出 1802 ms。前两次 WebView2 退出超时仍保留，用户数据目录的释放与原生窗口销毁是不同阶段，参见 [Microsoft 的 BrowserProcessExited 说明](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2environment5)。
+
+## 2026-12-16，断开连接时重复刷新
+
+- 基于 60b52a9。显式刷新仍访问订阅源。只在当前进程中保留上次成功校验的设置及内容摘要和文件信息，不保留第二份订阅正文。当断开状态下的完整规则输入、来源及原文相同，且内核文件未变化，不再分配临时端口、重复解析、重写相同文件或起 -t 进程。该记录不得用于授权执行。真正启动内核和校验新候选时仍核验受信 SHA256。原件损坏可用相同的已验证响应恢复。
+- Windows i5-14600KF，真实开发内核和本地回环，BenchmarkLiveSubscription/StoppedUnchanged 12 次每次 93.78 → 0.61 ms，319417 → 36898 B，1 → 0 个子进程，前后各请求一次。TestLiveStoppedRefresh、TestLiveBootAdmission、TestFailedSubscriptionNeverReplacesCache、TestBinaryIntegrityBeforeGeneration、TestStopCancelsPendingStart 通过。设置变化、拒绝新内容、恢复缓存、替换内核和中止启动均覆盖。公网时间另计。

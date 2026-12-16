@@ -198,6 +198,7 @@ type MihomoProcess struct {
 	liveMode        string
 	lastFetchPath   string
 	lastFetchedAt   time.Time
+	checkedStage    *checkedStage
 	loadedInterface string
 	hasProviders    bool
 	httpClient      *http.Client
