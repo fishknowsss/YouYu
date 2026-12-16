@@ -48,7 +48,8 @@ type acceptedConfig struct {
 	cachePath                   string
 	binary                      os.FileInfo // non-nil only for a staged refresh while disconnected
 	settings, content, rendered [sha256.Size]byte
-	hasProviders                bool
+	hasProviders, managed       bool
+	policyEnd                   int    // byte count of the accepted JSON policy prefix
 	etag                        string // scoped to the exact source and never written to disk
 }
 
@@ -238,9 +239,9 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 	}
 	// Mode is controlled independently through PATCH. Selection and cloud
 	// metadata do not change the rule payload either. A fresh launch always
-	// renders from the current settings, even if this key matches.
+	// generates new runtime options including listener ports and mode.
 	key := base
-	key.Mode = ""
+	key.Mode, key.Ports = "", RuntimePorts{}
 	if remote != nil {
 		key.RemoteConfig = &RemoteControlConfig{DirectRules: remote.DirectRules, ProxyRules: remote.ProxyRules}
 	}
@@ -249,8 +250,8 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 		return nil, err
 	}
 	fingerprint := sha256.Sum256(params)
-	matching := receipt != nil && receipt.cachePath == cache && receipt.settings == fingerprint &&
-		(staging || previous != nil && receipt.rendered == sha256.Sum256(previous))
+	samePolicy := receipt != nil && receipt.cachePath == cache && receipt.settings == fingerprint
+	matching := samePolicy && (staging || previous != nil && receipt.rendered == sha256.Sum256(previous))
 	build := func(data []byte, cached bool) (*configurationCandidate, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -263,6 +264,20 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 			check.etag = receipt.etag
 		}
 		candidate := &configurationCandidate{subscription: data, cachePath: cache, cached: cached, fetched: !cached, physicalInterface: iface, checked: check}
+		if previous == nil && !staging && cached && samePolicy && receipt.policyEnd > 0 {
+			file, e := regularFile(filepath.Join(work, "config.yaml"), maxSubscriptionBody)
+			if e == nil && sha256.Sum256(file) == receipt.rendered {
+				config, err := appendRuntimeOptions(file[:receipt.policyEnd], base)
+				if err != nil {
+					return nil, err
+				}
+				*check = *receipt
+				check.rendered = sha256.Sum256(config)
+				candidate.config = config
+				candidate.hasProviders, candidate.managed = receipt.hasProviders, receipt.managed
+				return candidate, nil
+			}
+		}
 		if matching && receipt.content == check.content {
 			*check = *receipt
 			candidate.config = previous
@@ -369,7 +384,7 @@ func (m *MihomoProcess) renderCandidate(ctx context.Context, input MihomoConfigI
 		}
 		input.ProviderFile = "provider-" + hex.EncodeToString(c.checked.content[:]) + ".txt"
 	}
-	config, err := renderConfig(input, parsed)
+	config, policyEnd, err := renderConfig(input, parsed)
 	if err != nil {
 		return err
 	}
@@ -381,7 +396,10 @@ func (m *MihomoProcess) renderCandidate(ctx context.Context, input MihomoConfigI
 		return m.validateConfiguration(ctx, c, input.ProviderFile)
 	}
 	c.checked.rendered = sha256.Sum256(config)
-	c.checked.hasProviders = c.hasProviders
+	c.checked.hasProviders, c.checked.managed = c.hasProviders, c.managed
+	if input.ProviderFile == "" {
+		c.checked.policyEnd = policyEnd
+	}
 	unchanged := bytes.Equal(previous, config)
 	if !c.cached && (unchanged || source == startupSubscription) {
 		saved, e := regularFile(c.cachePath, maxSubscriptionBody)

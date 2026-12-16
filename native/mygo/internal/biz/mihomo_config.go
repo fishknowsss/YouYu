@@ -274,23 +274,20 @@ func BuildMihomoConfig(in MihomoConfigInput) (string, error) {
 			return "", errors.New("订阅内容无效")
 		}
 	}
-	data, err := renderConfig(in, parsed)
+	data, _, err := renderConfig(in, parsed)
 	return string(data), err
 }
 
-func renderConfig(in MihomoConfigInput, parsed map[string]any) ([]byte, error) {
+func renderConfig(in MihomoConfigInput, parsed map[string]any) ([]byte, int, error) {
 	if in.TUNEnabled {
 		iface, err := ValidatePhysicalInterface(in.PhysicalInterface)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		in.PhysicalInterface = iface
 	}
 	if in.RuleProfile != "ruleset" && in.RuleProfile != "subscription" {
 		in.RuleProfile = "ruleset"
-	}
-	if in.Mode != "rule" && in.Mode != "global" && in.Mode != "direct" {
-		in.Mode = "rule"
 	}
 
 	var cfg map[string]any
@@ -299,7 +296,7 @@ func renderConfig(in MihomoConfigInput, parsed map[string]any) ([]byte, error) {
 		if cfg == nil {
 			cfg = buildInlineSubscriptionMap(in, parsed)
 			if cfg == nil {
-				return nil, errors.New("订阅中没有可用节点")
+				return nil, 0, errors.New("订阅中没有可用节点")
 			}
 		}
 	}
@@ -319,16 +316,37 @@ func renderConfig(in MihomoConfigInput, parsed map[string]any) ([]byte, error) {
 		delete(cfg, "tun")
 		cfg["interface-name"] = in.PhysicalInterface
 	}
-	// Mihomo reads YAML, including its JSON subset. Avoid rebuilding a YAML
-	// syntax tree for generated data. Preserve unusual non-string map keys.
-	data, err := json.Marshal(cfg)
+	// Only whitelisted subscription fields are in cfg. Keep them together
+	// so another launch can attach fresh runtime options to the accepted
+	// policy without parsing or retaining the entire node list in memory.
+	policy, err := json.Marshal(cfg)
 	if err != nil {
-		return yaml.Marshal(cfg)
+		// Preserve unusual YAML keys that cannot be represented as JSON.
+		for k, v := range buildRuntimeOptions(in) {
+			cfg[k] = v
+		}
+		data, err := yaml.Marshal(cfg)
+		return data, 0, err
 	}
-	return data, nil
+	policy[len(policy)-1] = ','
+	data, err := appendRuntimeOptions(policy, in)
+	return data, len(policy), err
+}
+
+// Both objects are nonempty and have disjoint keys. Only use a prefix
+// produced above or read back from that exact accepted configuration.
+func appendRuntimeOptions(policy []byte, in MihomoConfigInput) ([]byte, error) {
+	runtimeJSON, err := json.Marshal(buildRuntimeOptions(in))
+	if err != nil {
+		return nil, err
+	}
+	return append(policy, runtimeJSON[1:]...), nil
 }
 
 func buildRuntimeOptions(in MihomoConfigInput) map[string]any {
+	if in.Mode != "rule" && in.Mode != "global" && in.Mode != "direct" {
+		in.Mode = "rule"
+	}
 	mixedPort := in.Ports.MixedPort
 	if mixedPort <= 0 {
 		mixedPort = 7890
@@ -442,9 +460,6 @@ func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[strin
 			merged[k] = rec
 		}
 	}
-	for k, v := range buildRuntimeOptions(in) {
-		merged[k] = v
-	}
 	sanitizeHealthChecks(merged)
 	sanitizeProviderBounds(merged)
 	sanitizeNoticeNodes(merged)
@@ -501,7 +516,7 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 		return nil
 	}
 	ordered := orderProxyNames(names)
-	cfg := buildRuntimeOptions(in)
+	cfg := map[string]any{}
 	cfg["proxies"] = validProxies
 	groups := buildInlineProxyGroups(ordered)
 	if in.RuleProfile == "ruleset" {
@@ -520,7 +535,7 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 }
 
 func buildFallbackProviderMap(in MihomoConfigInput) map[string]any {
-	cfg := buildRuntimeOptions(in)
+	cfg := map[string]any{}
 	cfg["proxy-providers"] = map[string]any{
 		"airport": map[string]any{
 			"type":           "http",
