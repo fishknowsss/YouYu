@@ -258,6 +258,8 @@ export type GlassView = {
    * hears the press and the keys itself: a view only says what it is.
    */
   button?: boolean;
+  /** False when this lens uses a fixed light, regardless of mouse position. */
+  readonly cursorLight?: boolean;
   /** With `button`: the element a press must land in, when it is not the glass's host. */
   pressArea?: Element;
   /**
@@ -1940,6 +1942,7 @@ function createEngine(): GlassEngine | null {
   };
 
   // Cursor light: shared, fades in on the first mouse move, out when the pointer leaves.
+  let cursorEnabled = false;
   const pointer = { x: 0, y: 0, active: false, moved: false, mix: 0 };
 
   // Pointer light (LIGHT). `beam` is the pointer that lights: where it is, what it is over
@@ -3082,6 +3085,9 @@ function createEngine(): GlassEngine | null {
     const due: { v: GlassView; refresh: boolean; repaint: boolean }[] = [];
     let regroup = meltsChanged;
     meltsChanged = false;
+    // Reuse this frame's visibility pass. Static optics should not schedule
+    // a layout read on every pointer move or a second-long fade on exit.
+    cursorEnabled = false;
     for (const v of views) {
       const stepped = v.step(dt, still);
       // After the view's own springs: its `grow` is this frame's.
@@ -3095,6 +3101,7 @@ function createEngine(): GlassEngine | null {
       const melts = melting && v.button === true;
       if (melts && v.visible !== shownButtons.has(v)) regroup = true;
       if (!v.visible) continue;
+      if (!still && v.cursorLight !== false) cursorEnabled = true;
       const again = v.repaint === true;
       if (moving || glowing || v.dirty || again || relight) {
         const refresh = v.dirty;
@@ -3104,6 +3111,10 @@ function createEngine(): GlassEngine | null {
         if (melts) due.push({ v, refresh, repaint: moving || refresh || again });
         else draw(v, refresh, moving || refresh || again);
       }
+    }
+    if (!cursorEnabled) {
+      pointer.active = false;
+      pointer.mix = 0;
     }
     if (melting && (due.length || regroup)) {
       const lensOf = new Map<GlassView, GlassLens | null>();
@@ -3153,7 +3164,7 @@ function createEngine(): GlassEngine | null {
   window.addEventListener(
     'pointermove',
     (e) => {
-      if (e.pointerType !== 'mouse') return;
+      if (!cursorEnabled || e.pointerType !== 'mouse') return;
       pointer.x = e.clientX;
       pointer.y = e.clientY;
       pointer.active = true;
@@ -3163,6 +3174,7 @@ function createEngine(): GlassEngine | null {
     { passive: true }
   );
   document.documentElement.addEventListener('pointerleave', () => {
+    if (!pointer.active) return;
     pointer.active = false;
     pointer.moved = true;
     wake();
@@ -3429,6 +3441,7 @@ function createEngine(): GlassEngine | null {
     },
     remove: (v) => {
       views.delete(v);
+      if (cursorEnabled && v.cursorLight !== false) wake();
       lights.delete(v);
       flashes.delete(v);
       // The glass that melted into it lets go.
