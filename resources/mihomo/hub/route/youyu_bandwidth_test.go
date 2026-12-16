@@ -22,10 +22,11 @@ import (
 type loopbackProbe struct {
 	C.Proxy
 	addr string
+	host string
 }
 
 func (p loopbackProbe) DialContext(ctx context.Context, md *C.Metadata) (C.Conn, error) {
-	if md.Host != "speed.cloudflare.com" || md.DstPort != 443 || md.NetWork != C.TCP {
+	if md.Host != p.host || md.DstPort != 443 || md.NetWork != C.TCP {
 		return nil, fmt.Errorf("wrong target")
 	}
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", p.addr)
@@ -60,7 +61,7 @@ func TestYouYuBandwidth(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
 			_, before := statistic.DefaultManager.Total()
-			result, err := downloadSample(ctx, loopbackProbe{addr: srv.Listener.Addr().String()}, cfg)
+			result, err := downloadSample(ctx, loopbackProbe{addr: srv.Listener.Addr().String(), host: "speed.cloudflare.com"}, cfg)
 			if code != 200 {
 				if err == nil || result.Bytes != 0 {
 					t.Fatal("accepted failed response")
@@ -75,5 +76,28 @@ func TestYouYuBandwidth(t *testing.T) {
 				t.Fatalf("invalid transfer or metering: %+v, counted %d", result, after-before)
 			}
 		})
+	}
+}
+func TestYouYuExitRegion(t *testing.T) {
+	for _, tc := range []struct{ body, expected string }{
+		{"ip=192.0.2.1\nloc=JP\n", "JP"},
+		{"ip=192.0.2.1\n", ""},
+		{"loc=JP-more\n", ""},
+		{"loc=00\n", ""},
+	} {
+		srv := httptest.NewTLSServer(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+			if r.Method != "GET" || r.Host != "www.cloudflare.com" || r.URL.RequestURI() != "/cdn-cgi/trace" {
+				t.Error("unexpected trace request")
+			}
+			fmt.Fprint(w, tc.body)
+		}))
+		roots := x509.NewCertPool()
+		roots.AddCert(srv.Certificate())
+		cfg := &tls.Config{RootCAs: roots, ServerName: srv.Certificate().DNSNames[0]}
+		code, err := exitRegion(t.Context(), loopbackProbe{addr: srv.Listener.Addr().String(), host: "www.cloudflare.com"}, cfg)
+		srv.Close()
+		if code != tc.expected || (err == nil) != (code != "") {
+			t.Fatalf("unexpected region %q, %v", code, err)
+		}
 	}
 }

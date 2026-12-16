@@ -14,9 +14,14 @@ import (
 // A CONNECT endpoint stops the test at the local TLS boundary. Nothing is
 // forwarded. The TLS and byte-count success path runs in the upstream module.
 func TestLiveBandwidthIsolation(t *testing.T) {
-	var attempts atomic.Int32
+	var attempts, regions atomic.Int32
 	started, closed := make(chan struct{}, 1), make(chan struct{}, 1)
 	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "CONNECT" && r.Host == "www.cloudflare.com:443" {
+			regions.Add(1)
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		if r.Method != "CONNECT" || r.Host != "speed.cloudflare.com:443" {
 			t.Error("unexpected target")
 			w.WriteHeader(400)
@@ -69,6 +74,10 @@ rules: ["MATCH,节点选择"]
 		if node, err := m.GetCurrentNode(ctx); err != nil || node != "local" {
 			t.Fatalf("selection changed: %s, %v", node, err)
 		}
+	}
+	expectLocal()
+	if _, err := m.exitRegion(ctx, "东京 A"); err == nil || regions.Load() != 1 {
+		t.Fatal("failed region probe accepted", err, regions.Load())
 	}
 	expectLocal()
 	res := m.TestNodeBandwidth(ctx, "东京 A", 3)

@@ -214,3 +214,219 @@ func (m *MihomoProcess) SelectStrategy(ctx context.Context, strategy string) err
 	_, _, err = m.updateSelection(ctx, groups, steps, "", nil)
 	return err
 }
+
+// Reuse a recent success and expand the search in small groups. Explicit
+// latency tests always bypass the freshness window.
+const autoDelayAge = time.Minute
+
+func (m *MihomoProcess) chooseAutomatic(ctx context.Context, policy NodeSelectionPolicy) (name, notice string, err error) {
+	nodes, err := m.ListNodes(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	var preferred, others []ProxyNode
+	for _, node := range nodes {
+		if IsNodeInPreferredRegion(node.Name, policy.PreferredRegion) {
+			preferred = append(preferred, node)
+		} else if policy.RegionFallback == "global" {
+			others = append(others, node)
+		}
+	}
+	required := strings.ToUpper(policy.PreferredRegion)
+	label := regionDisplayNames[required]
+	strict := policy.RegionFallback == "strict" && label != ""
+	for len(preferred) > 0 {
+		name, err = m.chooseFrom(ctx, preferred)
+		if err != nil {
+			return "", "", err
+		}
+		if name == "" {
+			break
+		}
+		if !strict {
+			return name, "", nil
+		}
+		region, e := m.exitRegion(ctx, name)
+		if e != nil {
+			return "", "", e
+		}
+		if region == required {
+			return name, "", nil
+		}
+		preferred = slices.DeleteFunc(preferred, func(n ProxyNode) bool { return n.Name == name })
+	}
+	if strict {
+		return "", "", errors.New("没有可用的" + label + "节点")
+	}
+	name, err = m.chooseFrom(ctx, others)
+	if err != nil {
+		return "", "", err
+	}
+	if name == "" {
+		return "", "", errors.New("没有可用节点")
+	}
+	if label != "" {
+		notice = label + "节点不可用，已切换到其他地区"
+	}
+	return name, notice, nil
+}
+
+// Only an explicitly strict policy needs an exit check. Use the nominated
+// outbound before changing any selector. A location belongs to one sample.
+func (m *MihomoProcess) exitRegion(ctx context.Context, name string) (string, error) {
+	m.cacheMu.Lock()
+	sample, provider, generation := m.delayCache[name], m.providerCache[name], m.generation
+	m.cacheMu.Unlock()
+	if sample.region != "" && sample.checkedAt >= time.Now().Add(-autoDelayAge).UnixNano() {
+		return sample.region, nil
+	}
+	var result struct{ Region string }
+	err := m.ctrlRequest(ctx, http.MethodPost, proxyResource(name, provider)+"/region", nil, &result)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err != nil || len(result.Region) != 2 {
+		return "", errors.New("无法确认节点出口地区")
+	}
+	m.cacheMu.Lock()
+	defer m.cacheMu.Unlock()
+	if m.generation != generation || m.delayCache[name].checkedAt != sample.checkedAt {
+		return "", context.Canceled
+	}
+	sample.region = result.Region
+	m.delayCache[name] = sample
+	return sample.region, nil
+}
+
+func (m *MihomoProcess) chooseFrom(ctx context.Context, nodes []ProxyNode) (string, error) {
+	if len(nodes) == 0 {
+		return "", nil
+	}
+	if best := m.pickBest(nodes); best != "" {
+		return best, nil
+	}
+	slices.SortStableFunc(nodes, func(a, b ProxyNode) int {
+		// Use health history to order the first group, never to claim
+		// that an unknown or stale outbound was just tested.
+		if a.Delay == nil && b.Delay == nil {
+			return 0
+		}
+		if a.Delay == nil {
+			return 1
+		}
+		if b.Delay == nil {
+			return -1
+		}
+		return *a.Delay - *b.Delay
+	})
+	for batch := range slices.Chunk(nodes, delayTestConcurrency) {
+		if err := m.TestAllNodes(ctx, batch); err != nil {
+			return "", err
+		}
+		if best := m.pickBest(batch); best != "" {
+			return best, nil
+		}
+	}
+	return "", nil
+}
+
+// Only the active automatic choice can commit. The lifecycle lock is
+// released for all network probes so stop, manual selection and configuration
+// replacement can cancel the old work immediately.
+func (s *Service) cancelAutomaticLocked() {
+	if s.autoCancel != nil {
+		(*s.autoCancel)()
+		s.autoCancel = nil
+	}
+}
+
+func (s *Service) selectAutomatic(parent context.Context) (AppSnapshot, error) {
+	s.opMu.Lock()
+	s.cancelAutomaticLocked()
+	if err := parent.Err(); err != nil {
+		s.opMu.Unlock()
+		return AppSnapshot{}, err
+	}
+	if !s.isRunning() {
+		if err := s.startLocked(parent); err != nil {
+			s.opMu.Unlock()
+			return AppSnapshot{}, err
+		}
+	}
+	cloud := s.cloud.Load()
+	policy := ResolveNodeSelectionPolicy(cloud.active().Config)
+	bound, unbind := cloud.bind(parent)
+	defer unbind()
+	scoped, generation, release := s.mihomo.probeSession(bound)
+	defer release()
+	ctx, cancel := context.WithCancel(scoped)
+	defer cancel()
+	s.autoCancel = &cancel
+	s.opMu.Unlock()
+
+	name, notice, err := s.mihomo.chooseAutomatic(ctx, policy)
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if s.autoCancel != &cancel {
+		return AppSnapshot{}, context.Canceled
+	}
+	s.autoCancel = nil
+	if ctx.Err() != nil {
+		return AppSnapshot{}, ctx.Err()
+	}
+	s.mihomo.cacheMu.Lock()
+	current := generation == s.mihomo.generation
+	s.mihomo.cacheMu.Unlock()
+	if !current || !s.isRunning() || s.closing.Load() || s.cloud.Load() != cloud || ResolveNodeSelectionPolicy(cloud.active().Config) != policy {
+		return AppSnapshot{}, context.Canceled
+	}
+	if err != nil {
+		return AppSnapshot{}, err
+	}
+	groups, changed, err := s.mihomo.applyAutomatic(ctx, name, func() error {
+		strategy := "auto"
+		_, err := s.settings.Update(AppSettingsInput{Strategy: &strategy, SelectedNode: NullableString{Set: true}})
+		return err
+	})
+	if err != nil {
+		return AppSnapshot{}, err
+	}
+	if changed {
+		_ = s.mihomo.CloseConnections(ctx)
+		_ = s.mihomo.FlushDNSCache(ctx)
+	}
+	result, err := s.readSnapshot(ctx, groups)
+	if err == nil && notice != "" {
+		s.selectionNoticeID++
+		result.NodeSelectionNotice = &NodeSelectionNotice{ID: s.selectionNoticeID, Message: notice}
+	}
+	return result, err
+}
+
+// Prefer the subscription's automatic group. For a selector-only subscription
+// the app chooses the leaf and still remembers automatic user intent.
+func (m *MihomoProcess) applyAutomatic(ctx context.Context, name string, commit func() error) (map[string]mihomoProxyItem, bool, error) {
+	groups, err := m.readGroups(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	root, _, ok := findSelector(groups)
+	if !ok {
+		return nil, false, errors.New("mihomo selector missing")
+	}
+	auto := StrategyTargets["auto"]
+	via := resolveSelectionStepsForGroup(groups, root, auto)
+	steps := resolveSelectionStepsForGroup(groups, auto, name)
+	if len(steps) > 0 && (root == auto || len(via) > 0) {
+		steps = append(steps, via...)
+		if root != "GLOBAL" && slices.Contains(groups["GLOBAL"].All, root) {
+			steps = append(steps, selectionStep{group: "GLOBAL", name: root, required: true})
+		}
+	} else {
+		steps, err = nodeSelectionSteps(groups, name)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	return m.updateSelection(ctx, groups, steps, name, commit)
+}

@@ -32,6 +32,7 @@ export function formatActionErrorMessage(message: string): string {
   if (message.includes('operation timed out')) return '操作超时';
   if (isExpectedOperationCancellation(message)) return '已取消';
   if (message.includes('missing subscription url')) return '先填写订阅地址';
+  if (message.includes('无法确认节点出口地区')) return '无法确认节点出口地区';
   if (message.includes('no usable proxy node') || message.includes('no proxy nodes')) return '没有可用节点';
   if (/没有可用的.+节点/.test(message) || message.includes('没有可用节点'))
     return message.includes('没有可用的') ? message : '没有可用节点';
