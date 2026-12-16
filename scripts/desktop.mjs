@@ -79,7 +79,12 @@ switch (action) {
     break;
   case 'install':
     if (!win) throw new Error('此项使用 Windows 原生安装器');
-    process.env.YOUYU_TEST_APP_DIR = join(native, '.cache/windows');
+    // Only Build Desktop supplies an installer. Compare its payload with
+    // the signed directory from this build, never the development tree.
+    process.env.YOUYU_TEST_APP_DIR = join(
+      native,
+      process.env.YOUYU_TEST_SETUP ? '.cache/windows-release' : '.cache/windows'
+    );
     go('test', '-count=1', '-v', '-run', '^TestWindowsInstallLifecycle$', './internal/install');
     break;
   case 'payload': {
