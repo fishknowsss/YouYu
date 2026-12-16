@@ -550,3 +550,8 @@
 - cmd 清除继承的两个 PowerShell 模块环境变量后，真实 Windows PowerShell 5.1 进程边界两项、npm run test:install 通过。新进程挂载 633ms，关窗至两个进程退出 1662ms。隔离 HKCU 项与快捷方式写入、单实例、应用运行时阻止替换、启动失败后恢复原 EXE 文件身份及注册项、保护未知文件、卸载后保留原资料通过。测试使用开发程序压缩内容，未操作真实安装或制作新安装器。失败及复验证据 .cache/delivery-ps51-install-d5ce166.log、.cache/delivery-exit-d5ce166.log。
 - 独立的普通 GUI 留驻托盘测试没有改时限或退出顺序。YOUYU_USE_BUILT=1、YOUYU_SAMPLE_PET=1 npm run test:product 通过，手动、登录、隐藏和桌宠 4 路。普通首窗 574ms，二次启动唤窗 316ms，登录及隐藏唤窗各 362ms。4 次最后浏览器释放 1800 至 1812ms。可见窗口 7 个进程，独占工作集 97.8MiB，短样本单逻辑核 CPU 1.55%。隐藏 14.9MiB、登录 9.2MiB、仅桌宠 22.3MiB、关桌宠 15.8MiB，均一个进程无 WebView，短样本单核 CPU 显示 0.00%。上述均是本次样本，首次安装的未签名 GUI 首次实测 5952ms 仍列为待观察。见 .cache/delivery-product-d5ce166.log。
 - Windows GUI 14,132,736 B，开发目录 49,008,947 B，test:payload 实际无订阅单内核应用压缩档 21,045,234 B，非发布安装器。最终 e36dae5a 内核再次通过真实窗口组合验收，含四项修复及两项回归，主窗口 10 次重开均值 135ms、最大 271ms。证据 .cache/delivery-full-d5ce166.log。
+
+## 2026-12-16，组合验收与构建兼容性
+
+- d5ce166。本地 npm test 设置 YOUYU_TEST_COVERAGE=1，Vitest 默认并行 41 文件 276 项、Go 普通与 youyucheck 两组通过，Go 业务语句覆盖 80.3%，前端关键路径行覆盖 92.4%。Worker 98 项、本地类型检查和 dry-run 通过。typecheck、lint、vet、actionlint、validate:repo 通过，清单 25 个领域、91 个 Go 文件、29 个 API 成员。format:check 首次发现官网指南的一行换行不合规范，按 Prettier 调整后复验和 site:build、validate:repo 均通过，下载仍指向稳定版。未部署。证据 .cache/delivery-coverage-97684c2.log 和 .cache/delivery-d5ce166-*.log、.cache/delivery-fix-d5ce166-*.log。
+- 使用同一份对应源码 5f7204bf 在 Windows 交叉构建 Darwin arm64、CGO_ENABLED=0 内核 28,409,954 B，SHA256 8a0bf4477f49a77f4883856086b1378d2e9f0b3b8df0e52b2bc4a881180e742d。Go 业务普通及 youyucheck 测试程序可交叉编译。沿用前文 cgo 声明检查，主程序 Go 层分别 26 / 34 文件编译通过。见 .cache/delivery-mac-d5ce166.log。未在 Mac 链接运行，未验证 Swift、AppKit 或权限弹窗。
