@@ -682,3 +682,8 @@ YOUYU_USE_BUILT=1 npm run test:mac:suite
 - 本机首次用临时源码快照核对格式，Vitest 误收集仓库缓存内的重复测试，已把本次快照整体移出项目再按原命令运行。YOUYU_TEST_COVERAGE=1 npm test 通过 41 个文件 276 项，前端关键行 92.4%，Go 业务语句 78.6%，两组 Go 套件和 test:race 通过。Mac 真实开发应用 test:payload 往返 19,141,651 B，非安装包。
 - 实窗首轮捕获截图时，结束隔离内核后窗口保持运行中。加诊断复现 document.hidden 为真，监听已关闭、页面无异常。只让验收版的主窗在交互期间保持可见，产品隐藏暂停策略不变。YOUYU_VERIFY_DELIVERY=1 损坏原件和 missing 缺失两种夹具分别还原 37 / 49 B。missing 另开 YOUYU_VERIFY_LARGE_NODES、YOUYU_VERIFY_CAPTURE、YOUYU_VERIFY_APPEARANCE 和 YOUYU_VERIFY_HIBERNATE。在 Retina 2×，380×420 与 885×590 的内容、整窗和实际最小尺寸一致。重载保留位置。4096 节点首屏挂载 24 行，滚动保留焦点、中途选点停止、15 个回环探测、暗亮五页、云权限、在途取消、断核重连、四项修复和两项回归均通过。桌宠 4 轮释放，主窗重开 10 次平均 103 ms、最慢 109 ms，等待设为验收用的 150 ms。
 - Swift 以系统原生 SCNetworkSet、Service 和 Protocol 创建隔离档案。无授权时明确断言原生锁及系统提交均被拒绝且未创建文件。在仅限验收的临时目录中原子保存同一份配置并由 SystemConfiguration 重读。生产仍走原授权、独占锁、提交、生效和回读。三个 verify 子命令在 M5 Pro 通过。
+
+## 2026-12-17，临时签名升级和 Windows 标准权限
+
+- [70d2ae4 的 Validate](https://github.com/fishknowsss/YouYu/actions/runs/49839138335) 与本机均通过 Mac 业务套件，随后在 bundle.Pack 拒绝 Go 测试二进制。go version -m 确认 go test 的模块名多了 .test。保持包体校验不变，只有旧版测试驱动扮演更新发起者和回退程序，新版用 go build 构建实际 GUI，使用独立标识、HOME、CFFIXED_USER_HOME 和临时签名。只按临时应用的标识及准确可执行路径退出。
+- M5 Pro 的 TestMacInstallLifecycle 6.02 秒通过，含错误签名拒绝、坏数据目录触发自动还原、原件不变、主窗就绪才提交、备份清理与 codesign 深度检查。与正式 Developer ID、公证或线上旧版升级分开。Windows 子进程创建失败，受限句柄没有继承用于启动自身子进程的 TOKEN_ASSIGN_PRIMARY。CI 启动器补齐该句柄访问权，仍断言已降权，未改变用户账户、UAC 或正式应用。交叉构建、vet 通过。
