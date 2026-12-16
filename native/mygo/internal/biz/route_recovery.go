@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// The tracker already samples the selected path every ten seconds. Only
+// A burst wakes the existing tracker between ten-second samples. Only
 // three final TCP failures on a group using our current leaf merit a probe.
 func (c controllerStats) failedRoute(node string) bool {
 	if node == "" || builtInProxyNames[node] || node == "DIRECT" || c.FailedGroup == "" {
