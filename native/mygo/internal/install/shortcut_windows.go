@@ -2,7 +2,9 @@ package install
 
 import (
 	"errors"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -10,6 +12,23 @@ import (
 )
 
 var createInstance = windows.NewLazySystemDLL("ole32.dll").NewProc("CoCreateInstance")
+
+// Shell links can expand an 8.3 parent (e.g. a short TEMP path). Only
+// canonicalize the known local installation directory, never a link's
+// untrusted destination. The executable can already be gone during rollback.
+func (w windowsLocation) ownsShortcut(target string) bool {
+	if strings.EqualFold(target, w.exe()) {
+		return true
+	}
+	dir, err := windows.UTF16PtrFromString(w.dir)
+	if err != nil {
+		return false
+	}
+	buf := make([]uint16, 32768)
+	n, err := windows.GetLongPathName(dir, &buf[0], uint32(len(buf)))
+	return err == nil && n > 0 && n < uint32(len(buf)) &&
+		strings.EqualFold(target, filepath.Join(windows.UTF16ToString(buf[:n]), "YouYu.exe"))
+}
 
 // IShellLinkW + IPersistFile. Use the shell's Unicode shortcut implementation,
 // without launching a script interpreter or asking for machine-wide access.
@@ -52,7 +71,9 @@ func shortcut(path, exe string) (string, error) {
 			return "", fail
 		}
 		buf := make([]uint16, 32768)
-		hr, _, _ = syscall.SyscallN(link.methods[3], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0, 4)
+		// GetPath with no flags returns the expanded target. SLGP_RAWPATH
+		// can preserve environment variables instead of a filesystem path.
+		hr, _, _ = syscall.SyscallN(link.methods[3], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0, 0)
 		if int32(hr) < 0 {
 			return "", fail
 		}

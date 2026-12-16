@@ -62,7 +62,7 @@ func (w windowsLocation) register(version string) error {
 			return errors.New("开始菜单中已有同名项目")
 		}
 		path, e := shortcut(w.link, "")
-		if e != nil || !strings.EqualFold(path, w.exe()) {
+		if e != nil || !w.ownsShortcut(path) {
 			return errors.New("请保留或重命名开始菜单中的同名快捷方式")
 		}
 		linked = true

@@ -669,3 +669,8 @@ YOUYU_USE_BUILT=1 npm run test:mac:suite
 - Apple M5 Pro，macOS 27.2，Node 24.14.1，Swift 6.4。已读工程约定、全部日志和发布清单。工作区干净，origin 与交接一致，两端开发分支无分叉，较 main 领先 90 个提交。末笔只改 AGENTS.md 和 LOG.md。修正 zsh 把 `$branch:r` 当成变量修饰符的问题。git fsck、git diff --check、仓库卫生检查通过。复查相较 main 新增的 1246 个文件对象，凭据模式仅命中 invalid.example 的拒绝测试。
 - [首次 Validate](https://github.com/fishknowsss/YouYu/actions/runs/49833691807) 的 Mac 任务在内核预检获取发布元数据时 curl 连续返回 403，本机相同预检通过。先让 Actions 的 gh 使用当前仓库只读权限，保留原下载量、速度门槛和后续校验。完成条件为两端实际完成预检及内核校验。
 - 本机独立编译 platform.swift，verify-restore 和 verify-cross-nic 通过，verify-preferences 在提交临时偏好时失败。用全新和预建的临时 plist 单独重现，普通用户的 SCPreferencesLock 和 SCPreferencesCommitChanges 均返回 1003。须在不提权的情况下验证真实 SystemConfiguration 数据结构、落盘重读、切网、失败重试、保留手工更改和还原。实际系统授权和 ApplyChanges 另验。
+
+## 2026-12-16，双端首轮排障
+
+- 0039cc7。项目单独使用 Go 1.27.5，npm ci、go -C native/mygo mod download 与 mod verify、typecheck、lint、vet、validate:repo 以及发布脚本 14 项通过。本机 format:check 还扫描到旧版忽略目录 .mygo/smoke.ts，原件未动。对 git archive HEAD 的完整快照使用同一依赖和原命令通过。内核预检、上游定向测试和 validate:mihomo 通过，Mac 1.19.28 为 28,409,954 B，SHA256 8a0bf4477f49a77f4883856086b1378d2e9f0b3b8df0e52b2bc4a881180e742d，与 Windows 交叉构建一致。配方只增加预检后移除 Actions 凭据，对应源码 SHA256 26d86f51cc5fc89d5e884f893dc1030b0eaf43898295e15661e2e49c19ffe6ca。
+- 首轮 Windows 的 TestWindowsShellRegistration 在第二次登记刚创建的快捷方式时失败。原先用 [IShellLinkW 的原始路径](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ishelllinkw-getpath) 直接比较，未处理环境变量和临时目录的短名称。改为取展开路径，必要时仅对已知本机安装目录求长名称，仍要求准确目录和文件名。增加含空格的长短目录、同名异处及错误文件名验证。Mac 交叉编译 Windows 安装包测试及 vet 通过，登记、回退与卸载待真实 Windows runner 复验。

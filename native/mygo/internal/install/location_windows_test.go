@@ -2,13 +2,15 @@ package install
 
 import (
 	"fmt"
-	"golang.org/x/sys/windows/registry"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 func tempLocation(t *testing.T) windowsLocation {
@@ -28,6 +30,11 @@ func TestWindowsShellRegistration(t *testing.T) {
 	}
 	if err := w.register("2.0.0"); err != nil {
 		t.Fatal(err)
+	}
+	target, err := shortcut(w.link, "")
+	if err != nil || !w.ownsShortcut(target) {
+		t.Fatalf("shell target mismatch (read=%v, absolute=%t, same filename=%t, variables=%t, short input=%t)", err,
+			filepath.IsAbs(target), strings.EqualFold(filepath.Base(target), "YouYu.exe"), strings.Contains(target, "%"), strings.Contains(w.dir, "~"))
 	}
 	if err := w.register("2.0.1"); err != nil {
 		t.Fatal(err)
@@ -56,6 +63,31 @@ func TestWindowsShellRegistration(t *testing.T) {
 	}
 	if w.register("2.0.0") == nil || w.register("") == nil {
 		t.Fatal("unrelated shortcut overwritten")
+	}
+}
+
+func TestWindowsShellShortParent(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "install folder with spaces")
+	w := windowsLocation{dir: filepath.Join(parent, "YouYu")}
+	if err := os.MkdirAll(w.dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path, err := windows.UTF16PtrFromString(w.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	long, short := make([]uint16, 32768), make([]uint16, 32768)
+	if _, err = windows.GetLongPathName(path, &long[0], uint32(len(long))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = windows.GetShortPathName(path, &short[0], uint32(len(short))); err != nil {
+		t.Fatal(err)
+	}
+	w.dir = windows.UTF16ToString(short)
+	dest := windows.UTF16ToString(long)
+	if !w.ownsShortcut(filepath.Join(dest, "YouYu.exe")) || w.ownsShortcut(filepath.Join(dest, "Other.exe")) ||
+		w.ownsShortcut(filepath.Join(parent, "Other", "YouYu.exe")) {
+		t.Fatal("only the exact installation target may be managed")
 	}
 }
 
