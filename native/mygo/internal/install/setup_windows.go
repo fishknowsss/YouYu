@@ -56,10 +56,7 @@ func (w windowsLocation) idle() error {
 // WindowsSetup is called by the per-user, embedded-payload installer. No
 // caller-provided destination or command can be passed to the helper.
 func WindowsSetup(data string, version string) int {
-	if windows.GetCurrentProcessToken().IsElevated() {
-		message("请用普通用户身份安装 YouYu。", windows.MB_OK|windows.MB_ICONWARNING)
-		return 1
-	}
+	// Both launch modes use the same per-user folders and HKCU registration.
 	w, err := location()
 	if err != nil {
 		return 1

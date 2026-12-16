@@ -18,7 +18,7 @@ import (
 const Argument = "--youyu-tun-session"
 
 var errNotReady = errors.New("TUN 未就绪，请检查系统权限")
-var errDenied = errors.New("未允许开启 TUN")
+var errDenied = errors.New("未获 TUN 授权，请重试")
 
 type launchHelper func(context.Context, string) (windows.Handle, error)
 

@@ -8,26 +8,17 @@ import (
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/tunwin"
-	"golang.org/x/sys/windows"
 )
 
 func TestWindowsDesktopEntry(t *testing.T) {
 	// Exercise the launcher's actual token without starting a GUI or requesting UAC.
-	for _, args := range [][]string{nil, {"--mygo-opened-at-login"}, {"--hidden"}} {
+	for _, args := range [][]string{nil, {"--mygo-opened-at-login"}, {"--hidden"}, {install.AcceptArgument}} {
 		if runPlatformHelper(args) {
 			t.Fatalf("desktop launch intercepted for %v", args)
 		}
 	}
 	if !runPlatformHelper([]string{tunwin.Argument}) {
 		t.Fatal("malformed tunnel invocation reached the desktop")
-	}
-	if verification.parse == nil && runPlatformHelper([]string{install.AcceptArgument}) != windows.GetCurrentProcessToken().IsElevated() {
-		t.Fatal("installation handoff must use a standard token")
-	}
-	if windows.GetCurrentProcessToken().IsElevated() {
-		if err := checkUpdateInstall(); err == nil || !strings.Contains(err.Error(), "普通权限") {
-			t.Fatal("missing per-user update guidance", err)
-		}
 	}
 }
 

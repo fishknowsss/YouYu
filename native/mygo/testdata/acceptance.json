@@ -223,7 +223,7 @@
       "methods": [],
       "requirements": [
         "TUN 按需提权、取消、超时、申请者和目标进程身份验证、崩溃回收",
-        "主程序不提权，Windows 按会话验证，Mac 使用平台特权机制"
+        "主程序不主动提权，Windows 普通和管理员启动均可使用、更新和卸载，TUN 按会话验证，Mac 使用平台特权机制"
       ],
       "also": ["product/tun/Client.m", "product/tun/Service.m", "tunnel_client_darwin.m"]
     },
