@@ -54,8 +54,10 @@ jobs:
       - run: npm run build:core
       - run: npm run validate:mihomo
       - run: npm run test:race
-      - run: npm test
-      - run: npm run test:coverage
+      - name: Shared tests with coverage
+        run: npm test
+        env:
+          YOUYU_TEST_COVERAGE: '1'
       - run: npm run test:payload
       - name: Windows installation, cleanup and rollback
         if: runner.os == 'Windows'
@@ -70,6 +72,7 @@ jobs:
         run: npm run test:window
         env:
           YOUYU_VERIFY_HIBERNATE: '1'
+          YOUYU_USE_BUILT: '1'
       - name: Windows entry point with a temporary profile
         if: runner.os == 'Windows'
         run: npm run test:product

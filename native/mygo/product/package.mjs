@@ -1,22 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync
-} from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { publicKey } from '../../../scripts/desktop-release.mjs';
-import { recordProduct, stageRuntime, verifyProduct } from './runtime.mjs';
+import { buildDesktopWeb, recordProduct, stageRuntime, verifyProduct } from './runtime.mjs';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
-const root = resolve(here, '../..');
 const version = JSON.parse(readFileSync(join(import.meta.dirname, '../../../package.json'))).version;
 if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('需要 Apple Silicon Mac');
 const command = (name, args, options = {}) => execFileSync(name, args, { cwd: here, stdio: 'inherit', ...options });
@@ -34,15 +23,7 @@ const target = join(dist, 'YouYu.app');
 try {
   mkdirSync(res, { recursive: true });
   mkdirSync(mac);
-  command(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.json']);
-  command(process.execPath, [
-    join(root, 'node_modules/vite/bin/vite.js'),
-    'build',
-    '--config',
-    'vite.config.ts',
-    '--outDir',
-    join(res, 'web')
-  ]);
+  buildDesktopWeb(res, verify);
   const runtime = stageRuntime(res);
   command('swiftc', [
     '-target',

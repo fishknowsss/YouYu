@@ -15,6 +15,7 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, 'cloudflare/youyu-traffic/test/**'],
     coverage: {
       provider: 'v8',
+      enabled: process.env.YOUYU_TEST_COVERAGE === '1',
       reportsDirectory: 'coverage/critical',
       reporter: ['text', 'json-summary', 'lcov'],
       include: [

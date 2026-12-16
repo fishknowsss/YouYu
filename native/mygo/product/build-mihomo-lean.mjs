@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
+  createReadStream,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -11,7 +12,7 @@ import {
   statSync,
   writeFileSync
 } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 
 const windows = process.platform === 'win32' && process.arch === 'x64';
 const mac = process.platform === 'darwin' && process.arch === 'arm64';
@@ -27,7 +28,11 @@ const tarballPath = join(cacheDir, `mihomo-v${manifest.version}.tar.gz`);
 const outputBin = join(here, windows ? '.cache/runtime/mihomo-lean.exe' : '.cache/runtime/mihomo-lean');
 const outputMeta = join(here, '.cache/runtime/mihomo-lean.json');
 
-const sha256File = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
+async function sha256File(path) {
+  const digest = createHash('sha256');
+  for await (const chunk of createReadStream(path, { highWaterMark: 512 * 1024 })) digest.update(chunk);
+  return digest.digest('hex');
+}
 
 mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
 mkdirSync(join(here, '.cache/runtime'), { recursive: true, mode: 0o700 });
@@ -41,7 +46,7 @@ execFileSync(process.execPath, [join(root, 'scripts/verify-remote-release.mjs'),
 if (
   !existsSync(tarballPath) ||
   statSync(tarballPath).size !== srcInfo.size ||
-  sha256File(tarballPath) !== srcInfo.sha256
+  (await sha256File(tarballPath)) !== srcInfo.sha256
 ) {
   const partial = tarballPath + '.partial';
   execFileSync(
@@ -67,7 +72,7 @@ if (
     ],
     { stdio: 'inherit' }
   );
-  if (statSync(partial).size !== srcInfo.size || sha256File(partial) !== srcInfo.sha256) {
+  if (statSync(partial).size !== srcInfo.size || (await sha256File(partial)) !== srcInfo.sha256) {
     rmSync(partial, { force: true });
     throw new Error('Mihomo 源码包大小或 SHA256 校验失败');
   }
@@ -142,9 +147,9 @@ try {
 
   const controllerSha256 = {};
   for (const name of manifest.controllerSources) {
-    const src = join(root, 'resources/mihomo', name);
-    controllerSha256[name] = sha256File(src);
-    writeFileSync(join(workSrc, name), readFileSync(src), { flag: 'wx' });
+    const contents = readFileSync(join(root, 'resources/mihomo', name));
+    controllerSha256[name] = createHash('sha256').update(contents).digest('hex');
+    writeFileSync(join(workSrc, name), contents, { flag: 'wx' });
   }
   // Only the desktop's managed stdin path opts into this handshake. Keep
   // user config out of argv and release the original bytes after startup.
@@ -229,7 +234,8 @@ try {
   // to both parsers and the controller, with reproducible archive ordering and timestamps.
   const sourceBundle = join(here, '.cache/runtime/mihomo-source.tar.gz');
   const archive = join(work, 'source.tar.gz');
-  const recipeHash = sha256File(import.meta.filename);
+  const recipe = readFileSync(import.meta.filename);
+  const recipeHash = createHash('sha256').update(recipe).digest('hex');
   const notes = [
     'Mihomo v' + manifest.version + ' for YouYu',
     'Upstream ' + manifest.repositoryUrl + ' at ' + manifest.tagCommit,
@@ -254,7 +260,7 @@ try {
     ''
   ];
   writeFileSync(join(workSrc, 'YouYu-build.txt'), notes.join('\n'));
-  writeFileSync(join(workSrc, 'YouYu-build.mjs'), readFileSync(import.meta.filename));
+  writeFileSync(join(workSrc, 'YouYu-build.mjs'), recipe);
   writeFileSync(join(workSrc, 'YouYu-manifest.json'), readFileSync(manifestPath));
   execFileSync('go', ['run', '-mod=readonly', './cmd/mihomosource', workSrc, archive], {
     cwd: here,
@@ -288,7 +294,7 @@ try {
     }
   );
   const size = statSync(buildTmp).size;
-  const sha256 = sha256File(buildTmp);
+  const sha256 = await sha256File(buildTmp);
   const versionOutput = execFileSync(buildTmp, ['-v'], { encoding: 'utf8', windowsHide: true }).trim();
   const target = windows ? 'windows amd64' : 'darwin arm64';
   if (
@@ -315,7 +321,7 @@ try {
     license: 'Mihomo-LICENSE.txt',
     recipeSha256: recipeHash,
     controllerSha256,
-    correspondingSourceSha256: sha256File(sourceBundle),
+    correspondingSourceSha256: await sha256File(sourceBundle),
     correspondingSourceSize: statSync(sourceBundle).size
   };
   writeFileSync(outputMeta, JSON.stringify(meta, null, 2) + '\n', { mode: 0o600 });
@@ -323,9 +329,19 @@ try {
     `Lean Mihomo ${manifest.version} built: ${(size / 1048576).toFixed(2)} MiB (${size} B), sha256=${sha256}`
   );
 } finally {
-  const source = realpathSync(work);
-  const cache = realpathSync(cacheDir);
-  if (resolve(source, '..') !== cache || resolve(cache, '../../..') !== realpathSync(root + '/native'))
-    throw new Error('内核临时目录越界');
-  rmSync(source, { recursive: true, force: true });
+  // Keep the original build error if cleanup also fails. Never follow a
+  // changed parent or a redirected work directory out of the checkout.
+  try {
+    const source = realpathSync(work);
+    const cache = join(realpathSync(root), 'native', 'mygo', '.cache', 'mihomo-src');
+    if (source === join(cache, basename(work))) {
+      rmSync(source, { recursive: true, force: true });
+    } else {
+      console.error('内核临时目录越界，已保留原件');
+      process.exitCode = 1;
+    }
+  } catch (error) {
+    console.error('未能清理内核临时目录', error.code || error.message);
+    process.exitCode = 1;
+  }
 }
