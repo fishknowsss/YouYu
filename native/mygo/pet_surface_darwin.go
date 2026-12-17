@@ -1,0 +1,83 @@
+//go:build darwin
+
+package main
+
+/*
+#cgo LDFLAGS: -framework AppKit -framework CoreGraphics
+#include <stdint.h>
+uintptr_t YYPetOpen(int x, int y, int width, int height);
+void YYPetClose(uintptr_t handle);
+void YYPetShow(uintptr_t handle, int visible);
+void YYPetMove(uintptr_t handle, int x, int y, int width, int height);
+void YYPetIgnore(uintptr_t handle, int ignore);
+int YYPetReduceMotion(void);
+int YYPetPresent(uintptr_t handle, const void *rgba, int width, int height);
+*/
+import "C"
+import (
+	"errors"
+	"image"
+	"unsafe"
+
+	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/pet"
+)
+
+const surfaceOrder = pet.RGBA
+
+// The panel owns a copy of its last frame. AppKit never retains a Go pointer.
+type petSurface struct{ handle uintptr }
+
+func (s *petSurface) open(b mygo.Rectangle, _ float64) error {
+	s.handle = uintptr(C.YYPetOpen(C.int(b.X), C.int(b.Y), C.int(b.Width), C.int(b.Height)))
+	if s.handle == 0 {
+		return errors.New("无法创建桌宠窗口")
+	}
+	return nil
+}
+
+func (s *petSurface) close() {
+	C.YYPetClose(C.uintptr_t(s.handle))
+	s.handle = 0
+}
+
+func (s *petSurface) reducedMotion() bool { return C.YYPetReduceMotion() != 0 }
+
+func panelFlag(v bool) C.int {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+func (s *petSurface) show(visible bool)  { C.YYPetShow(C.uintptr_t(s.handle), panelFlag(visible)) }
+func (s *petSurface) ignore(ignore bool) { C.YYPetIgnore(C.uintptr_t(s.handle), panelFlag(ignore)) }
+func (s *petSurface) move(b mygo.Rectangle, _ float64) {
+	C.YYPetMove(C.uintptr_t(s.handle), C.int(b.X), C.int(b.Y), C.int(b.Width), C.int(b.Height))
+}
+
+func (*petSurface) pointer() mygo.Point { return mygo.Screen.CursorScreenPoint() }
+func pointerScale(mygo.Display) float64 { return 1 }
+func pointerScreen(p mygo.Point, screens []mygo.Display, _ mygo.Display) mygo.Display {
+	for _, display := range screens {
+		b := display.Bounds
+		if p.X >= b.X && p.X < b.X+b.Width && p.Y >= b.Y && p.Y < b.Y+b.Height {
+			return display
+		}
+	}
+	return mygo.Screen.DisplayNearestPoint(p)
+}
+
+func (s *petSurface) present(frame *image.RGBA) error {
+	if C.YYPetPresent(C.uintptr_t(s.handle), unsafe.Pointer(&frame.Pix[0]), C.int(frame.Rect.Dx()), C.int(frame.Rect.Dy())) == 0 {
+		return errors.New("无法更新桌宠画面")
+	}
+	return nil
+}
+
+//export YYPetInput
+func YYPetInput(handle C.uintptr_t, op *C.char) {
+	if shownPet != nil && shownPet.surface.handle == uintptr(handle) {
+		petEvent(C.GoString(op))
+	}
+}

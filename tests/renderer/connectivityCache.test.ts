@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createDevYouYuApi } from '../../src/renderer/devApi';
+import { createDevYouYuApi } from '../../site/demo-api';
 import {
   getConnectivityTestServiceKeysForTests,
   getConnectivityCacheKey,

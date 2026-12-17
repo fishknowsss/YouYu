@@ -3,12 +3,12 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SettingsSelect } from '../../src/renderer/components/SettingsSelect';
+import { SettingsSegmented, TunSegmented } from '../../src/renderer/desktop/SettingsControls';
 import { isEditableShortcutTarget } from '../../src/renderer/hooks/useAdvancedModeShortcut';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-describe('SettingsSelect', () => {
+describe('SettingsSegmented', () => {
   let root: Root | undefined;
   let container: HTMLDivElement | undefined;
 
@@ -19,42 +19,53 @@ describe('SettingsSelect', () => {
     container = undefined;
   });
 
-  it('renders a custom listbox instead of a native select and commits a clicked option', async () => {
+  it('commits a clicked choice, exposing a single tab stop per group', async () => {
     const onChange = vi.fn();
     await renderSelect(onChange);
-
-    expect(container?.querySelector('select')).toBeNull();
-    const trigger = container?.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]');
-    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
-
-    await act(async () => trigger?.click());
-    expect(trigger?.getAttribute('aria-expanded')).toBe('true');
-    expect(container?.querySelector('[role="listbox"]')).toBeTruthy();
-    expect(container?.querySelectorAll('[role="option"]')).toHaveLength(3);
-
-    const option = [...(container?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])].find(
-      (item) => item.textContent === '24 小时'
-    );
-    await act(async () => option?.click());
-
+    const options = Array.from(container!.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    expect(options.map((item) => item.tabIndex)).toEqual([-1, 0, -1]);
+    expect(options[1].getAttribute('aria-checked')).toBe('true');
+    await act(async () => options[2].click());
     expect(onChange).toHaveBeenCalledWith(24);
-    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+    expect(isEditableShortcutTarget(options[1])).toBe(true);
   });
 
-  it('supports arrow navigation, Enter selection and Escape cancellation', async () => {
+  it('moves focus with selection, supports Home and End, and leaves unrelated keys alone', async () => {
     const onChange = vi.fn();
     await renderSelect(onChange);
-    const trigger = container?.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]');
+    const options = Array.from(container!.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    options[1].focus();
+    async function press(key: string) {
+      await act(async () => {
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      });
+    }
+    await press('ArrowDown');
+    expect(document.activeElement).toBe(options[2]);
+    expect(onChange).toHaveBeenCalledWith(24);
+    await press('Home');
+    expect(document.activeElement).toBe(options[0]);
+    await press('End');
+    expect(document.activeElement).toBe(options[2]);
+    await press('Escape');
+    expect(onChange).toHaveBeenCalledTimes(3);
+  });
 
-    await act(async () => trigger?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
-    expect(trigger?.getAttribute('aria-expanded')).toBe('true');
-    await act(async () => trigger?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
-    await act(async () => trigger?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
-    expect(onChange).toHaveBeenLastCalledWith(24);
-
-    await act(async () => trigger?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
-    await act(async () => trigger?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-    expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+  it('wraps TUN selection and blocks interaction while disabled', async () => {
+    const onChange = vi.fn();
+    await renderSelect(onChange);
+    for (const disabled of [true, false]) {
+      await act(async () => root!.render(<TunSegmented checked={false} disabled={disabled} onChange={onChange} />));
+      const choices = container!.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+      await act(async () => {
+        choices[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+      });
+      if (disabled) expect(onChange).not.toHaveBeenCalled();
+      else {
+        expect(onChange).toHaveBeenCalledWith(true);
+        expect(document.activeElement).toBe(choices[1]);
+      }
+    }
   });
 
   it('keeps combobox navigation out of the global usage-mode shortcut sequence', () => {
@@ -76,7 +87,8 @@ describe('SettingsSelect', () => {
     root = createRoot(container);
     await act(async () =>
       root?.render(
-        <SettingsSelect
+        <SettingsSegmented
+          disabled={false}
           label="后台刷新"
           value={12}
           options={[

@@ -1,13 +1,14 @@
+import { DesktopMaterial } from '../desktop/Material';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AppSnapshot, MihomoMode, StrategyKey } from '../../shared/ipc';
-import { updateInstallingMessage } from '../../shared/updateProgress';
+import { formatBytes, updatePresentation } from '../desktop/updatePresentation';
 import type { UsageMode } from '../components/AppShell';
 import { BrandMark } from '../components/BrandMark';
 import { DashboardPanel } from '../components/DashboardPanel';
-import { PowerButton } from '../components/PowerButton';
+import { PowerButton, powerAction } from '../desktop/PowerButton';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { isActionErrorMessage, isActionNoticeMessage } from '../actionMessages';
-import { formatUpdateUserMessage, toUserFacingDiagnostic, toVisibleDiagnosticText } from '../../shared/userFacingCopy';
+import { cloudConnectionHelp, toUserFacingDiagnostic, toVisibleDiagnosticText } from '../../shared/userFacingCopy';
 
 type HomeProps = {
   usageMode: UsageMode;
@@ -40,16 +41,24 @@ function EasyHome(props: HomeProps) {
   const failed = props.snapshot.status === 'failed';
   const starting = props.busyLabel === '启动中' && !running;
   const stopping = props.busyLabel === '停止中';
-  const primaryLabel = props.busy ? props.busyLabel || '处理中' : running ? '停止使用' : '一键连接';
-  const connectionPhase: EasyConnectionPhase = failed
-    ? 'failed'
-    : running
-      ? stopping
-        ? 'stopping'
-        : 'running'
-      : starting
-        ? 'starting'
-        : 'stopped';
+  const action = powerAction(props.snapshot.status, props.busy, props.busyLabel);
+  const primaryLabel =
+    action === 'cancel'
+      ? '取消连接'
+      : action === 'stop'
+        ? '停止使用'
+        : action === 'start'
+          ? '一键连接'
+          : props.busyLabel || '处理中';
+  const connectionPhase: EasyConnectionPhase = starting
+    ? 'starting'
+    : stopping && running
+      ? 'stopping'
+      : failed
+        ? 'failed'
+        : running
+          ? 'running'
+          : 'stopped';
   const boardClassName = [
     'home-board',
     'easy-board',
@@ -70,7 +79,7 @@ function EasyHome(props: HomeProps) {
     .join(' ');
 
   function handlePrimaryAction() {
-    if (running) {
+    if (action === 'stop' || action === 'cancel') {
       props.onStop();
       return;
     }
@@ -84,7 +93,8 @@ function EasyHome(props: HomeProps) {
         <div className="launch-panel">
           <button
             className={powerButtonClassName}
-            disabled={props.busy}
+            data-connection-phase={connectionPhase}
+            disabled={!action}
             onClick={handlePrimaryAction}
             aria-label={primaryLabel}
           >
@@ -96,16 +106,32 @@ function EasyHome(props: HomeProps) {
         </div>
         <div className="easy-notice-stack">
           {isActionNoticeMessage(props.message) && (
-            <aside className="easy-info-notice" role="status" aria-live="polite" aria-atomic="true">
+            <aside
+              className="easy-info-notice"
+              data-youyu-floating=""
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              <DesktopMaterial kind="floating" />
               <strong>{props.message}</strong>
             </aside>
           )}
           {isActionErrorMessage(props.message) && (
-            <aside className="easy-error-notice" role="alert" aria-atomic="true">
+            <aside
+              className="easy-error-notice"
+              data-cloud-choice={props.message === cloudConnectionHelp || undefined}
+              data-youyu-floating=""
+              role="alert"
+              aria-atomic="true"
+            >
+              <DesktopMaterial kind="floating" />
               <strong>{props.message}</strong>
-              <button disabled={props.busy} onClick={props.onRepair}>
-                修复
-              </button>
+              {props.message !== cloudConnectionHelp && (
+                <button disabled={props.busy} onClick={props.onRepair}>
+                  修复
+                </button>
+              )}
             </aside>
           )}
           <EasyUpdateNotice
@@ -167,78 +193,18 @@ function EasyUpdateNotice({
   onCheckUpdate?: () => void;
   onInstallUpdate: () => void;
 }) {
-  const update = snapshot.update;
-  const visible =
-    update.status === 'checking' ||
-    update.status === 'available' ||
-    update.status === 'downloading' ||
-    update.status === 'downloaded' ||
-    update.status === 'installing' ||
-    update.status === 'failed';
+  const { visible, active, ready, failed, installing, downloading, verifying, progress, label, text, transfer } =
+    updatePresentation(snapshot.update, busy, busyLabel);
   if (!visible) return null;
-
-  const installing = update.status === 'installing';
-  const confirming = busy && busyLabel === '确认新版中' && update.status === 'downloaded';
-  const downloaded = update.status === 'downloaded' && !installing && !confirming;
-  const downloading = update.status === 'downloading';
-  const checking = update.status === 'checking';
-  const failed = update.status === 'failed';
-  const active = checking || confirming || downloading || installing;
-  const version = update.downloadedVersion || update.availableVersion;
-  const verifying = update.downloadPhase === 'verifying';
-  const downloadingFullPackage = update.downloadPhase === 'full-download';
-  const text = installing
-    ? updateInstallingMessage
-    : confirming
-      ? '正在确认最新版'
-      : checking
-        ? '正在检查更新'
-        : downloaded
-          ? update.failureKind === 'refresh-check-failed'
-            ? '未能确认最新版，请重试'
-            : update.message
-              ? formatUpdateUserMessage(update) || '安装未开始，请重试'
-              : `已下载 ${version ?? '新版本'}`
-          : downloading
-            ? update.message
-              ? update.message
-              : verifying
-                ? '校验更新包'
-                : version
-                  ? `${downloadingFullPackage ? '下载完整包' : '下载更新'} ${version}`
-                  : downloadingFullPackage
-                    ? '下载完整包'
-                    : '下载更新'
-            : failed
-              ? formatUpdateUserMessage(update) || '安装未完成，请重新检查'
-              : version
-                ? `发现 ${version}`
-                : '发现更新';
-  const progress = getDisplayUpdateProgress(update);
   const noticeClass = installing
     ? 'is-installing'
-    : checking || confirming
-      ? 'is-checking'
-      : downloaded
-        ? 'is-ready'
-        : failed
-          ? 'is-failed'
-          : downloading
-            ? 'is-downloading'
-            : 'is-available';
-  const stateLabel = installing
-    ? '即将重启'
-    : confirming
-      ? '确认中'
-      : checking
-        ? '检查中'
-        : verifying
-          ? '校验中'
-          : downloadingFullPackage
-            ? '完整包'
-            : downloading
-              ? '下载中'
-              : '准备中';
+    : downloading
+      ? 'is-downloading'
+      : active
+        ? 'is-checking'
+        : ready
+          ? 'is-ready'
+          : 'is-failed';
 
   return (
     <aside
@@ -247,7 +213,9 @@ function EasyUpdateNotice({
       aria-live="polite"
       aria-atomic="true"
       aria-busy={active}
+      data-youyu-floating=""
     >
+      <DesktopMaterial kind="floating" />
       <div className="easy-update-copy">
         <span>软件更新</span>
         <strong>{text}</strong>
@@ -257,21 +225,21 @@ function EasyUpdateNotice({
           <div className={`easy-update-progress ${verifying ? 'is-verifying' : ''}`} aria-hidden="true">
             <span style={{ width: `${progress}%` }} />
           </div>
-          <span className="easy-update-transfer">{formatUpdateTransfer(update)}</span>
+          <span className="easy-update-transfer">{transfer}</span>
         </>
       )}
       <div className="easy-update-action">
         {active && <span className="update-activity-spinner" aria-hidden="true" />}
-        {failed ? (
+        {failed && !active ? (
           <button className="wide-button" disabled={busy || !onCheckUpdate} onClick={onCheckUpdate}>
             重新检查
           </button>
-        ) : downloaded ? (
+        ) : ready ? (
           <button className="wide-button" disabled={busy} onClick={onInstallUpdate}>
             安装
           </button>
         ) : (
-          <span className="easy-update-state">{stateLabel}</span>
+          <span className="easy-update-state">{installing ? '即将重启' : label}</span>
         )}
       </div>
     </aside>
@@ -328,7 +296,7 @@ function AdvancedHome(props: HomeProps) {
         description="代理状态与节点"
         actions={
           <>
-            <button className="secondary-button" onClick={() => props.onUsageModeChange('easy')}>
+            <button className="secondary-button original-mode-return" onClick={() => props.onUsageModeChange('easy')}>
               返回小白
             </button>
             <span
@@ -345,6 +313,7 @@ function AdvancedHome(props: HomeProps) {
 
       <section className={`home-board advanced-board ${running ? 'is-running' : ''} ${failed ? 'is-failed' : ''}`}>
         <div className="connection-card">
+          <DesktopMaterial kind="panel" />
           <div className="connection-identity">
             <div>
               <span>当前节点</span>
@@ -354,24 +323,30 @@ function AdvancedHome(props: HomeProps) {
           <div className="connection-actions">
             <NodeHealth snapshot={props.snapshot} />
             <div className="node-mode-toggle" aria-label="节点方式">
+              <DesktopMaterial kind="selection" />
               <button
                 className={props.snapshot.strategy === 'manual' ? 'active' : ''}
                 aria-pressed={props.snapshot.strategy === 'manual'}
-                disabled={props.busy}
-                onClick={props.onOpenNodes}
+                aria-disabled={props.busy || undefined}
+                onClick={() => {
+                  if (!props.busy) props.onOpenNodes();
+                }}
               >
                 手动
               </button>
               <button
                 className={props.snapshot.strategy !== 'manual' ? 'active' : ''}
                 aria-pressed={props.snapshot.strategy !== 'manual'}
-                disabled={props.busy}
-                onClick={() => props.onStrategyChange('auto')}
+                aria-disabled={props.busy || undefined}
+                onClick={() => {
+                  if (!props.busy) props.onStrategyChange('auto');
+                }}
               >
                 自动
               </button>
             </div>
             <PowerButton
+              busyLabel={props.busyLabel}
               status={props.snapshot.status}
               busy={props.busy}
               onStart={props.onStart}
@@ -382,13 +357,16 @@ function AdvancedHome(props: HomeProps) {
 
         <section className="panel mode-panel">
           <div className="mode-strip" aria-label="代理模式">
+            <DesktopMaterial kind="selection" />
             {modeOptions.map((mode) => (
               <button
                 key={mode.key}
                 className={props.snapshot.mode === mode.key ? 'active' : ''}
                 aria-pressed={props.snapshot.mode === mode.key}
-                disabled={props.busy}
-                onClick={() => props.onModeChange(mode.key)}
+                aria-disabled={props.busy || undefined}
+                onClick={() => {
+                  if (!props.busy && props.snapshot.mode !== mode.key) props.onModeChange(mode.key);
+                }}
               >
                 {mode.label}
               </button>
@@ -424,11 +402,15 @@ function AdvancedHome(props: HomeProps) {
         >
           <div className="diagnostics-body">
             {diagnosticMessage && (
-              <div className="diagnostics-status" aria-live="polite">
+              <div
+                className="diagnostics-status"
+                data-cloud-choice={diagnosticMessage === cloudConnectionHelp || undefined}
+                aria-live="polite"
+              >
                 <p className={isActionErrorMessage(diagnosticMessage) ? 'diagnostics-error' : ''}>
                   {diagnosticMessage}
                 </p>
-                {isActionErrorMessage(diagnosticMessage) && (
+                {isActionErrorMessage(diagnosticMessage) && diagnosticMessage !== cloudConnectionHelp && (
                   <button
                     className="secondary-button diagnostics-repair"
                     disabled={props.busy}
@@ -492,9 +474,9 @@ function NodeHealth({ snapshot }: { snapshot: AppSnapshot }) {
 
   if (health.delayStatus === 'untested' && health.availability.status === 'untested') {
     return (
-      <div className="connection-health connection-health-single" aria-label="节点状态 检测中">
-        <div className="node-health-metric node-health-summary is-testing">
-          <strong>检测中</strong>
+      <div className="connection-health connection-health-single" aria-label="节点状态 未测">
+        <div className="node-health-metric node-health-summary is-muted">
+          <strong>未测</strong>
         </div>
       </div>
     );
@@ -530,13 +512,6 @@ const modeOptions: Array<{ key: MihomoMode; label: string }> = [
   { key: 'direct', label: '直连' }
 ];
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes}B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
-  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)}GB`;
-}
-
 function formatDuration(durationMs: number): string {
   const totalMinutes = Math.max(0, Math.round(durationMs / 60000));
   const hours = Math.floor(totalMinutes / 60);
@@ -561,19 +536,6 @@ function formatAvailability(availability: AppSnapshot['nodeHealth']['availabilit
   if (availability.tone === 'warning') return '一般';
   if (availability.tone === 'success') return '优秀';
   return '未测';
-}
-
-function getDisplayUpdateProgress(update: AppSnapshot['update']): number {
-  if (typeof update.percent !== 'number') return 0;
-  return Math.max(0, Math.min(100, Math.round(update.percent)));
-}
-
-function formatUpdateTransfer(update: AppSnapshot['update']): string {
-  if (update.downloadPhase === 'verifying') return '下载完成，正在校验';
-  if (typeof update.transferredBytes !== 'number' || typeof update.totalBytes !== 'number' || update.totalBytes <= 0) {
-    return typeof update.percent === 'number' ? `${Math.round(update.percent)}%` : '准备下载';
-  }
-  return `${formatBytes(update.transferredBytes)} / ${formatBytes(update.totalBytes)}`;
 }
 
 function getDelayToneClass(delay: number | undefined, status: AppSnapshot['nodeHealth']['delayStatus']): string {

@@ -143,6 +143,17 @@ describe('App renderer lifecycle', () => {
     expect(container.querySelector('.registration-gate')).toBeNull();
     expect(container.textContent).not.toContain('已停止');
 
+    const save = container.querySelector<HTMLButtonElement>('.renderer-snapshot-actions .secondary-button')!;
+    const status = container.querySelector('[role=status]');
+    await act(async () => save.click());
+    expect(status?.textContent).toBe('');
+    exportDiagnostics.mockRejectedValueOnce(new Error('failed'));
+    await act(async () => save.click());
+    expect(status?.textContent).toBe('导出失败');
+    exportDiagnostics.mockResolvedValueOnce({ canceled: false });
+    await act(async () => save.click());
+    expect(status?.textContent).toBe('已导出');
+    expect(getSnapshot).toHaveBeenCalledOnce();
     const retry = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (button) => button.textContent === '重试'
     );

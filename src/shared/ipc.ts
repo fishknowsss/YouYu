@@ -1,5 +1,5 @@
 export type AppStatus = 'stopped' | 'running' | 'failed';
-export type AppBuildChannel = 'standard' | 'in' | 'no';
+export type AppBuildChannel = 'standard';
 export type MihomoMode = 'rule' | 'global' | 'direct';
 export type StrategyKey = 'manual' | 'auto' | 'fallback' | 'load-balance' | 'direct';
 export type RuleProfile = 'ruleset' | 'subscription';
@@ -88,30 +88,10 @@ export type StrategyGroup = {
   delay?: number;
 };
 
-export type RuntimeConnectionStats = {
-  id?: string;
-  start?: string;
-  upload?: number;
-  download?: number;
-  chains?: string[];
-  metadata?: {
-    network?: string;
-    type?: string;
-    host?: string;
-    destinationIP?: string;
-    process?: string;
-    processPath?: string;
-    sourceIP?: string;
-    sourcePort?: string;
-    destinationPort?: string;
-  };
-};
-
 export type RuntimeStats = {
   activeConnections: number;
   uploadTotal: number;
   downloadTotal: number;
-  connections?: RuntimeConnectionStats[];
 };
 
 export type TrafficIdentity = {
@@ -169,7 +149,7 @@ export type ConnectivityServiceKey =
   | 'claude'
   | 'gemini'
   | 'flow'
-  | 'pixverse'
+  | 'tco'
   | 'microsoftStore'
   | 'discord'
   | 'turnstile'
@@ -273,7 +253,6 @@ export type FeatureSettings = {
 
 export type AppSettingsInput = Partial<FeatureSettings> & {
   subscriptionUrl?: string;
-  remoteSubscriptionUrl?: string | null;
   mode?: MihomoMode;
   strategy?: StrategyKey;
   ruleProfile?: RuleProfile;
@@ -281,7 +260,13 @@ export type AppSettingsInput = Partial<FeatureSettings> & {
   petWindow?: PetWindowPosition | null;
 };
 
+export type CloudConfigInput = {
+  subscriptionUrl?: string;
+  ruleProfile?: RuleProfile;
+};
+
 export type TrafficRegistrationInput = {
+  deviceName?: string;
   name: string;
   passphrase: string;
 };
@@ -290,10 +275,20 @@ export type OperationRequest = {
   requestId: string;
 };
 
+export type NodeTestChange = Pick<ProxyNode, 'name' | 'delay'> & {
+  index: number;
+  testState: NonNullable<ProxyNode['testState']>;
+};
+export type NodeTestProgress = OperationRequest & { changes: NodeTestChange[] };
+export type ConnectivityProgress = OperationRequest & { result: ConnectivityResult };
+
 export type AppSnapshot = {
+  cloudEnabled?: boolean;
+  cloudRuleProfile?: RuleProfile;
   status: AppStatus;
   currentNode: string;
   nodes: ProxyNode[];
+  nodesRevision?: number;
   nodeListUnavailable?: boolean;
   nodeHealth: CurrentNodeHealth;
   strategies: StrategyGroup[];
@@ -308,6 +303,7 @@ export type AppSnapshot = {
   runtime: RuntimeStats;
   traffic: PersistentTrafficStats;
   trafficIdentity?: TrafficIdentity;
+  registrationDraft?: Pick<TrafficRegistrationInput, 'name' | 'deviceName'>;
   userNotice?: UserNotice;
   nodeSelectionNotice?: {
     id: number;
@@ -315,7 +311,6 @@ export type AppSnapshot = {
   };
   subscriptionUrl: string;
   remoteSubscriptionUrl?: string;
-  bundledSubscription?: boolean;
   subscriptionRevision?: number;
   update: AppUpdateSnapshot;
   diagnostics: AppDiagnostics;
@@ -331,16 +326,19 @@ export function toDesktopNoticeSnapshot(snapshot: Pick<AppSnapshot, 'userNotice'
   return { userNotice: snapshot.userNotice };
 }
 
+export type NodeBandwidthResult = {
+  nodeName: string;
+  bytes: number;
+  durationMs: number;
+  bytesPerSecond: number;
+  mbps: number;
+  error?: string;
+};
+
 export type YouYuApi = {
   getSnapshot: () => Promise<AppSnapshot>;
   onSnapshotUpdated: (listener: (snapshot: AppSnapshot) => void) => () => void;
   onSnapshotPatch?: (listener: (patch: AppSnapshotPatch) => void) => () => void;
-  onPetStateUpdated: (listener: (state: DesktopPetState) => void) => () => void;
-  wavePet: () => Promise<void>;
-  startPetDrag: () => Promise<void>;
-  stopPetDrag: (moved?: boolean) => Promise<DesktopPetState | undefined>;
-  setPetMousePassthrough: (passthrough: boolean) => Promise<void>;
-  showMainWindow: () => Promise<void>;
   start: (request?: OperationRequest) => Promise<AppSnapshot>;
   stop: (request?: OperationRequest) => Promise<AppSnapshot>;
   repair: (request?: OperationRequest) => Promise<AppSnapshot>;
@@ -348,18 +346,24 @@ export type YouYuApi = {
   selectBestAutoNode: (request?: OperationRequest) => Promise<AppSnapshot>;
   selectStrategy: (strategy: StrategyKey) => Promise<AppSnapshot>;
   setMode: (mode: MihomoMode) => Promise<AppSnapshot>;
+  testNodeBandwidth: (nodeName: string, durationSec?: 3 | 4 | 5) => Promise<NodeBandwidthResult>;
   testNode: (name: string) => Promise<AppSnapshot>;
-  testAllNodes: () => Promise<AppSnapshot>;
+  testAllNodes: (request?: OperationRequest, onProgress?: (changes: NodeTestChange[]) => void) => Promise<AppSnapshot>;
   cancelNodeTests: () => Promise<AppSnapshot>;
   testConnectivity: (key: ConnectivityServiceKey, request?: OperationRequest) => Promise<ConnectivityResult>;
-  testAllConnectivity: () => Promise<ConnectivityResult[]>;
+  testAllConnectivity: (
+    request?: OperationRequest,
+    onProgress?: (result: ConnectivityResult) => void
+  ) => Promise<ConnectivityResult[]>;
   closeConnections: () => Promise<AppSnapshot>;
-  updateSubscription: (request?: OperationRequest) => Promise<AppSnapshot>;
+  updateSubscription: (request?: OperationRequest, intent?: 'start') => Promise<AppSnapshot>;
   saveSettings: (
     settings: AppSettingsInput,
     intent: SettingsSaveIntent,
     request?: OperationRequest
   ) => Promise<AppSnapshot>;
+  setCloudEnabled: (enabled: boolean) => Promise<AppSnapshot>;
+  saveCloudConfig: (config: CloudConfigInput, request?: OperationRequest) => Promise<AppSnapshot>;
   registerTrafficIdentity: (input: TrafficRegistrationInput) => Promise<AppSnapshot>;
   acknowledgeUserNotice: (revision: number) => Promise<AppSnapshot>;
   wakeRemoteConfig: () => Promise<void>;
@@ -376,98 +380,40 @@ export type DesktopNoticeApi = {
   acknowledgeUserNotice: (revision: number) => Promise<DesktopNoticeSnapshot>;
 };
 
-export type DesktopPetApi = Pick<
-  YouYuApi,
-  'onPetStateUpdated' | 'wavePet' | 'startPetDrag' | 'stopPetDrag' | 'setPetMousePassthrough' | 'showMainWindow'
->;
+export type RendererWindowApi = YouYuApi | DesktopNoticeApi;
 
-export type RendererWindowApi = YouYuApi | DesktopNoticeApi | DesktopPetApi;
+export type BusinessApi = Omit<YouYuApi, 'onSnapshotUpdated' | 'onSnapshotPatch'>;
 
-export const ipcChannels = {
-  getSnapshot: 'youyu:get-snapshot',
-  snapshotUpdated: 'youyu:snapshot-updated',
-  snapshotPatch: 'youyu:snapshot-patch',
-  getDesktopNoticeSnapshot: 'youyu:get-desktop-notice-snapshot',
-  desktopNoticeUpdated: 'youyu:desktop-notice-updated',
-  acknowledgeDesktopNotice: 'youyu:acknowledge-desktop-notice',
-  petStateUpdated: 'youyu:pet-state-updated',
-  wavePet: 'youyu:wave-pet',
-  startPetDrag: 'youyu:start-pet-drag',
-  stopPetDrag: 'youyu:stop-pet-drag',
-  setPetMousePassthrough: 'youyu:set-pet-mouse-passthrough',
-  showMainWindow: 'youyu:show-main-window',
-  start: 'youyu:start',
-  stop: 'youyu:stop',
-  repair: 'youyu:repair',
-  selectNode: 'youyu:select-node',
-  selectBestAutoNode: 'youyu:select-best-auto-node',
-  selectStrategy: 'youyu:select-strategy',
-  setMode: 'youyu:set-mode',
-  testNode: 'youyu:test-node',
-  testAllNodes: 'youyu:test-all-nodes',
-  cancelNodeTests: 'youyu:cancel-node-tests',
-  testConnectivity: 'youyu:test-connectivity',
-  testAllConnectivity: 'youyu:test-all-connectivity',
-  closeConnections: 'youyu:close-connections',
-  updateSubscription: 'youyu:update-subscription',
-  saveSettings: 'youyu:save-settings',
-  registerTrafficIdentity: 'youyu:register-traffic-identity',
-  acknowledgeUserNotice: 'youyu:acknowledge-user-notice',
-  wakeRemoteConfig: 'youyu:wake-remote-config',
-  syncRemoteConfig: 'youyu:sync-remote-config',
-  exportDiagnostics: 'youyu:export-diagnostics',
-  cancelOperation: 'youyu:cancel-operation',
-  checkForUpdates: 'youyu:check-for-updates',
-  installUpdate: 'youyu:install-update'
-} as const;
-
-export type RendererWindowRole = 'main' | 'notice' | 'pet';
-
-const mainWindowInvokeChannels = new Set<string>([
-  ipcChannels.getSnapshot,
-  ipcChannels.wavePet,
-  ipcChannels.startPetDrag,
-  ipcChannels.stopPetDrag,
-  ipcChannels.setPetMousePassthrough,
-  ipcChannels.showMainWindow,
-  ipcChannels.start,
-  ipcChannels.stop,
-  ipcChannels.repair,
-  ipcChannels.selectNode,
-  ipcChannels.selectBestAutoNode,
-  ipcChannels.selectStrategy,
-  ipcChannels.setMode,
-  ipcChannels.testNode,
-  ipcChannels.testAllNodes,
-  ipcChannels.cancelNodeTests,
-  ipcChannels.testConnectivity,
-  ipcChannels.testAllConnectivity,
-  ipcChannels.closeConnections,
-  ipcChannels.updateSubscription,
-  ipcChannels.saveSettings,
-  ipcChannels.registerTrafficIdentity,
-  ipcChannels.acknowledgeUserNotice,
-  ipcChannels.wakeRemoteConfig,
-  ipcChannels.syncRemoteConfig,
-  ipcChannels.exportDiagnostics,
-  ipcChannels.cancelOperation,
-  ipcChannels.checkForUpdates,
-  ipcChannels.installUpdate
-]);
-const noticeWindowInvokeChannels = new Set<string>([
-  ipcChannels.getDesktopNoticeSnapshot,
-  ipcChannels.acknowledgeDesktopNotice
-]);
-const petWindowInvokeChannels = new Set<string>([
-  ipcChannels.wavePet,
-  ipcChannels.startPetDrag,
-  ipcChannels.stopPetDrag,
-  ipcChannels.setPetMousePassthrough,
-  ipcChannels.showMainWindow
-]);
-
-export function canWindowRoleInvokeIpc(role: RendererWindowRole, channel: string): boolean {
-  if (role === 'main') return mainWindowInvokeChannels.has(channel);
-  if (role === 'notice') return noticeWindowInvokeChannels.has(channel);
-  return petWindowInvokeChannels.has(channel);
-}
+// Only methods returning a snapshot can supersede a state read. Keep the
+// reply kind tied to the public API so new operations can't silently block it.
+export const businessOperations = {
+  start: 'snapshot',
+  stop: 'snapshot',
+  getSnapshot: 'snapshot',
+  cancelOperation: 'result',
+  saveSettings: 'snapshot',
+  setMode: 'snapshot',
+  selectStrategy: 'snapshot',
+  updateSubscription: 'snapshot',
+  selectNode: 'snapshot',
+  selectBestAutoNode: 'snapshot',
+  testNode: 'snapshot',
+  testAllNodes: 'snapshot',
+  cancelNodeTests: 'snapshot',
+  testNodeBandwidth: 'result',
+  closeConnections: 'snapshot',
+  testConnectivity: 'result',
+  testAllConnectivity: 'result',
+  repair: 'snapshot',
+  registerTrafficIdentity: 'snapshot',
+  setCloudEnabled: 'snapshot',
+  acknowledgeUserNotice: 'snapshot',
+  wakeRemoteConfig: 'result',
+  syncRemoteConfig: 'snapshot',
+  saveCloudConfig: 'snapshot',
+  exportDiagnostics: 'result',
+  checkForUpdates: 'snapshot',
+  installUpdate: 'snapshot'
+} as const satisfies {
+  [K in keyof BusinessApi]: Awaited<ReturnType<BusinessApi[K]>> extends AppSnapshot ? 'snapshot' : 'result';
+};

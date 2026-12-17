@@ -1,58 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync, globSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import ts from 'typescript';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const manifest = JSON.parse(readFileSync(resolve(root, 'docs/mygo-parity.json'), 'utf8'));
-const drift = execFileSync(
-  'git',
-  [
-    'diff',
-    '--name-only',
-    manifest.baselineCommit,
-    '--',
-    'src',
-    'build',
-    'AGENTS.md',
-    'docs/release-packaging.md',
-    'package.json',
-    'cloudflare/youyu-traffic/src'
-  ],
-  { cwd: root, encoding: 'utf8' }
-).trim();
-const driftPaths = drift ? drift.split('\n').filter(Boolean) : [];
-const packageDrift = driftPaths.includes('package.json');
-const nonPackageDrift = driftPaths.filter((path) => path !== 'package.json');
-assert.equal(
-  nonPackageDrift.length,
-  0,
-  `Review the updated Windows behavior and refresh the baseline inventory:\n${nonPackageDrift.join('\n')}`
-);
-if (packageDrift) {
-  const before = JSON.parse(execFileSync('git', ['show', `${manifest.baselineCommit}:package.json`], { cwd: root, encoding: 'utf8' }));
-  const after = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
-  const allowedMacScripts = [
-    'mac',
-    'dev:mac',
-    'test:mac',
-    'test:mac:all',
-    'dist:mac',
-    'dist:mac:release',
-    'verify:mac:release',
-    'test:mac:product',
-    'test:mac:update',
-    'test:mac:recovery',
-    'test:mac:suite'
-  ];
-  for (const name of allowedMacScripts) {
-    delete before.scripts?.[name];
-    delete after.scripts?.[name];
-  }
-  assert.deepEqual(after, before, 'Only the approved macOS experiment scripts may change package.json');
-}
+const manifest = JSON.parse(readFileSync(resolve(root, 'native/mygo/testdata/acceptance.json'), 'utf8'));
 const ipc = resolve(root, 'src/shared/ipc.ts');
 const program = ts.createProgram([ipc], { noEmit: true, skipLibCheck: true });
 const checker = program.getTypeChecker();
@@ -74,12 +27,22 @@ for (const [name, methods] of Object.entries(manifest.windowApis)) {
 }
 const files = manifest.areas.flatMap((area) => area.sources);
 assert.equal(new Set(files).size, files.length, 'A main source has multiple owners');
-assert.deepEqual(files.toSorted(), globSync('src/main/**/*.ts', { cwd: root }).sort(), 'Classify new main modules');
+const native = resolve(root, 'native/mygo');
+const modules = globSync(['*.go', 'internal/**/*.go', 'cmd/**/*.go'], { cwd: native })
+  .filter((name) => !name.endsWith('_test.go'))
+  .map((path) => path.split(sep).join('/'))
+  .sort();
+assert.deepEqual(files.toSorted(), modules, 'Classify new Go modules in the desktop acceptance inventory');
+assert.equal(new Set(manifest.areas.map((a) => a.id)).size, manifest.areas.length);
+assert(manifest.areas.length >= 25);
 for (const area of manifest.areas) {
-  for (const path of [...area.sources, ...area.tests]) assert(existsSync(resolve(root, path)), `Missing ${path}`);
-  assert(area.requirements.length > 0, `Missing behavior contract: ${area.id}`);
+  const paths = [...area.sources, ...(area.also ?? [])];
+  assert(paths.length > 0 && area.requirements.length > 0, 'Missing behavior contract: ' + area.id);
+  for (const path of paths) assert(existsSync(resolve(native, path)), 'Missing ' + path);
 }
 console.log(
-  `Parity inventory: ${manifest.areas.length} areas, ${files.length} main sources, ${classified.length} main API members; notice and pet APIs covered.`
+  'Desktop inventory: %d areas, %d Go files, %d API members. Native acceptance tracked separately in LOG.md.',
+  manifest.areas.length,
+  modules.length,
+  classified.length
 );
-console.log('Inventory coverage only; implementation and platform acceptance remain separately tracked.');

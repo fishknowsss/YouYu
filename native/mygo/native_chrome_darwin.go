@@ -5,6 +5,7 @@ package main
 import (
 	"math"
 	"sync"
+	"time"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
@@ -13,18 +14,72 @@ import (
 
 type cgSize struct{ Width, Height float64 }
 
+// AppKit can write the saved frame again after reporting the end of zoom.
+// Coalesce the trailing resize notifications before applying a mode change.
+// All callback state lives on the UI thread, with no timer during normal use.
+func onMainWindowUnexpanded(w *mygo.Window, restore func(mygo.Rectangle)) {
+	// When the two modes have different minimum sizes AppKit can clamp
+	// an older frame on the way out of a full-screen Space. Capture the
+	// user's actual normal frame before the transition instead.
+	var normal mygo.Rectangle
+	mygo.RunOnMain(func() {
+		sel := objc.RegisterName
+		center := objc.ID(objc.GetClass("NSNotificationCenter")).Send(sel("defaultCenter"))
+		name := objc.ID(objc.GetClass("NSString")).Send(sel("stringWithUTF8String:"), "NSWindowWillEnterFullScreenNotification")
+		capture := objc.NewBlock(func(objc.Block, objc.ID) {
+			if !w.IsMaximized() {
+				normal = w.ContentBounds()
+			}
+		})
+		defer capture.Release()
+		observer := center.Send(sel("addObserverForName:object:queue:usingBlock:"), name, w.NativeHandle(), uintptr(0), capture)
+		w.OnClosed(func() { center.Send(sel("removeObserver:"), observer) })
+	})
+	var pending *time.Timer
+	var stopWatching func()
+	var generation uint64
+	settle := func() {
+		if pending != nil {
+			pending.Stop()
+		}
+		generation++
+		current := generation
+		pending = time.AfterFunc(50*time.Millisecond, func() {
+			mygo.RunOnMain(func() {
+				if current == generation {
+					stopWatching()
+					pending = nil
+					restore(normal)
+					normal = mygo.Rectangle{}
+				}
+			})
+		})
+	}
+	begin := func() {
+		if w.IsFullScreen() || w.IsMaximized() {
+			return
+		}
+		if pending == nil {
+			stopWatching = w.OnResize(settle)
+		}
+		settle()
+	}
+	w.OnUnmaximize(begin)
+	w.OnLeaveFullScreen(begin)
+}
+
 var (
-	macObjcOnce         sync.Once
-	macMsgSetSize       func(obj objc.ID, sel objc.SEL, s cgSize)
-	macMsgGetSize       func(obj objc.ID, sel objc.SEL) cgSize
-	macMsgSetFloat      func(obj objc.ID, sel objc.SEL, v float64)
-	selSetMinSize       objc.SEL
-	selMinSize          objc.SEL
-	selSetToolbarStyl   objc.SEL
-	selSetLevel         objc.SEL
-	selStandardWinBtn   objc.SEL
-	selAnimator         objc.SEL
-	selSetAlphaValue    objc.SEL
+	macObjcOnce       sync.Once
+	macMsgSetSize     func(obj objc.ID, sel objc.SEL, s cgSize)
+	macMsgGetSize     func(obj objc.ID, sel objc.SEL) cgSize
+	macMsgSetFloat    func(obj objc.ID, sel objc.SEL, v float64)
+	selSetMinSize     objc.SEL
+	selMinSize        objc.SEL
+	selSetToolbarStyl objc.SEL
+	selSetLevel       objc.SEL
+	selStandardWinBtn objc.SEL
+	selAnimator       objc.SEL
+	selSetAlphaValue  objc.SEL
 )
 
 func initMacObjc() {
@@ -50,13 +105,29 @@ func initMacObjc() {
 	})
 }
 
+// Give WebKit the keyboard while the window is still hidden. Otherwise
+// AppKit walks the key view loop on activation and selects the first button.
+func setWebResponder(win objc.ID) {
+	sel := objc.RegisterName
+	views := win.Send(sel("contentView")).Send(sel("subviews"))
+	for i, n := uintptr(0), uintptr(views.Send(sel("count"))); i < n; i++ {
+		v := views.Send(sel("objectAtIndex:"), i)
+		if v.Send(sel("isKindOfClass:"), objc.GetClass("WKWebView")) != 0 {
+			win.Send(sel("makeFirstResponder:"), v)
+			return
+		}
+	}
+}
+
 func configureMainChrome(w *mygo.Window) {
 	initMacObjc()
 	mygo.RunOnMain(func() {
 		bounds := w.ContentBounds()
 		// NSWindowToolbarStyleUnified (macOS 11+). Keep AppKit's circular
 		// controls in one row, with its larger, inset toolbar margins.
-		objc.ID(w.NativeHandle()).Send(selSetToolbarStyl, int64(3))
+		win := objc.ID(w.NativeHandle())
+		win.Send(selSetToolbarStyl, int64(3))
+		setWebResponder(win)
 		// AppKit changes the frame/content conversion and can bump minSize when
 		// the toolbar style changes. Restore content bounds and lock minSize to match.
 		w.SetContentBounds(bounds)
@@ -161,6 +232,12 @@ func raiseNoticeAbovePet(w *mygo.Window) {
 	}
 	initMacObjc()
 	mygo.RunOnMain(func() {
-		objc.ID(w.NativeHandle()).Send(selSetLevel, int64(5))
+		win := objc.ID(w.NativeHandle())
+		setWebResponder(win)
+		win.Send(selSetLevel, int64(5))
 	})
 }
+
+func windowMonitor(*mygo.Window) int64                                 { return 0 }
+func positionBeforeRestore(*mygo.Window, mygo.Display, mygo.Rectangle) {}
+func positionWindow(w *mygo.Window, b mygo.Rectangle, _ float64)       { w.SetBounds(b) }

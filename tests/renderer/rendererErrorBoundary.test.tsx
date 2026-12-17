@@ -100,12 +100,18 @@ describe('RendererErrorBoundary', () => {
     expect(serialized).not.toContain('Fishknowsss');
   });
 
-  it('wraps every renderer role and lazy pet load without a top-level module await', () => {
+  it('wraps every dynamically loaded native window in the same error boundary', () => {
     const source = readFileSync('src/renderer/main.tsx', 'utf8');
 
     expect(source).toContain('<RendererErrorBoundary>');
     expect(source).toContain('<RendererRoot />');
-    expect(source).toContain('lazy(async () =>');
+    const bridge = readFileSync('src/renderer/desktop/bridge.ts', 'utf8');
+    for (const module of ['../DesktopNoticeApp', './mainWindow']) {
+      expect(bridge).toContain("await import('" + module + "')");
+      expect(source).not.toContain(module);
+    }
+    expect(bridge).not.toContain('PetApp');
+    expect(bridge).toContain("await invoke('role')");
     expect(source).not.toContain('const RootComponent = await');
   });
 });

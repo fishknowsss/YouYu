@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -17,39 +16,32 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
-type UserNotice struct {
-	Revision  int64  `json:"revision"`
-	Tone      string `json:"tone"`
-	Message   string `json:"message"`
-	ExpiresAt string `json:"expiresAt"`
-	UpdatedAt string `json:"updatedAt"`
-}
+type UserNotice = biz.UserNotice
 type NoticeSnapshot struct {
 	UserNotice *UserNotice `json:"userNotice,omitempty"`
 }
-type HitRegion struct {
-	X      int `json:"x"`
-	Y      int `json:"y"`
-	Width  int `json:"width"`
-	Height int `json:"height"`
-}
 type DesktopInput struct {
-	Value    bool           `json:"value"`
-	Revision int64          `json:"revision"`
-	Region   HitRegion      `json:"region"`
-	Snapshot NoticeSnapshot `json:"snapshot"`
+	Value    bool  `json:"value"`
+	Revision int64 `json:"revision"`
 }
 type DesktopReply struct {
-	Role     string         `json:"role"`
-	State    string         `json:"state"`
-	Snapshot NoticeSnapshot `json:"snapshot"`
+	Mode              string         `json:"mode,omitempty"`
+	ProfessionalScale float64        `json:"professionalScale,omitempty"`
+	Role              string         `json:"role"`
+	Snapshot          NoticeSnapshot `json:"snapshot"`
 }
 
-var PetUpdated = mygo.NewEvent[string]("youyu:pet")
+type usagePatch struct {
+	Traffic biz.PersistentTrafficStats `json:"traffic"`
+	Runtime biz.RuntimeStats           `json:"runtime"`
+}
+
+var SnapshotChanged = mygo.NewEvent[bool]("youyu:changed")
+var UsageUpdated = mygo.NewEvent[usagePatch]("youyu:usage")
 var NoticeUpdated = mygo.NewEvent[NoticeSnapshot]("youyu:notice")
-var NoticeAcknowledged = mygo.NewEvent[int64]("youyu:acknowledged")
 
 type desktopRequest struct {
 	ctx    context.Context
@@ -59,10 +51,6 @@ type desktopRequest struct {
 type desktopResult struct {
 	reply DesktopReply
 	err   error
-}
-type dragStart struct {
-	cursor mygo.Point
-	bounds mygo.Rectangle
 }
 type stateStep struct {
 	state string
@@ -74,7 +62,10 @@ type stateStep struct {
 // thread stays free to service those calls.
 type Desktop struct {
 	rolesMu              sync.RWMutex
-	main, pet, notice    *mygo.Window
+	main, notice         *mygo.Window
+	pet                  *petWindow
+	petSettings          biz.PetSettings
+	petEvents            chan petInput
 	roles                map[*mygo.Window]string
 	requests             chan desktopRequest
 	stop                 chan struct{}
@@ -82,12 +73,21 @@ type Desktop struct {
 	stopping             atomic.Bool
 	tray                 *mygo.Tray
 	menu                 *mygo.Menu
+	renderedTray         traySnapshotView
+	pendingTray          atomic.Pointer[trayRefresh]
+	trayRefresh          chan struct{}
+	screenLocked         bool
+	openedAtLogin        bool
+	changingLogin        atomic.Bool
 	state                string
 	drag                 *dragStart
 	hit                  mygo.Rectangle
 	ignoring             bool
 	petVisible           bool
+	petReady             bool
+	fullscreen           fullscreenGuard
 	petBounds            mygo.Rectangle
+	petDisplay           mygo.Display
 	petNearCursor        bool
 	noticeReady          bool
 	noticeSnapshot       NoticeSnapshot
@@ -100,19 +100,21 @@ type Desktop struct {
 	mainMetrics          metrics
 	advancedBounds       mygo.Rectangle
 	lastMainBounds       mygo.Rectangle
+	lastMonitor          int64
 	mode                 string
+	modeBeforeExpand     string
 	frame                *frameMotion
 	mainReady            bool
 	mainShowPending      bool
+	mainPassive          bool
+	mainProbe            *time.Timer
+	mainLoadExpired      bool
+	lastMainRecovery     time.Time
+	lastNoticeRecovery   time.Time
+	settingsPending      bool
 	mainHibernateAt      time.Time
 	mainGen              uint64
 	hibernateArmed       atomic.Bool
-}
-
-type petPrefs struct {
-	X      int  `json:"X"`
-	Y      int  `json:"Y"`
-	Hidden bool `json:"Hidden,omitempty"`
 }
 
 func (d *Desktop) roleOf(w *mygo.Window) string {
@@ -142,7 +144,7 @@ func (d *Desktop) mainWindow() *mygo.Window {
 	return w
 }
 
-func (d *Desktop) petWindow() *mygo.Window {
+func (d *Desktop) petWindow() *petWindow {
 	d.rolesMu.RLock()
 	w := d.pet
 	d.rolesMu.RUnlock()
@@ -165,8 +167,6 @@ func (d *Desktop) setWindowRole(w *mygo.Window, role string) {
 	switch role {
 	case "main":
 		d.main = w
-	case "pet":
-		d.pet = w
 	case "notice":
 		d.notice = w
 	}
@@ -184,10 +184,6 @@ func (d *Desktop) clearWindowRole(w *mygo.Window, role string) {
 		if d.main == w {
 			d.main = nil
 		}
-	case "pet":
-		if d.pet == w {
-			d.pet = nil
-		}
 	case "notice":
 		if d.notice == w {
 			d.notice = nil
@@ -197,7 +193,7 @@ func (d *Desktop) clearWindowRole(w *mygo.Window, role string) {
 }
 
 func (d *Desktop) lazyAuxiliaryAtStartup() bool {
-	return productVersion != "" && !checking && !focusedChecking && !verifyWindow
+	return !verifyWindow
 }
 
 func (d *Desktop) canHibernateWindows() bool {
@@ -205,26 +201,20 @@ func (d *Desktop) canHibernateWindows() bool {
 }
 
 func (d *Desktop) hibernateGrace() time.Duration {
-	if raw := os.Getenv("YOUYU_MAIN_HIBERNATE_MS"); raw != "" {
+	if raw := os.Getenv("YOUYU_MAIN_HIBERNATE_MS"); d.hibernateArmed.Load() && raw != "" {
 		if ms, err := strconv.Atoi(raw); err == nil && ms >= 50 && ms <= 300000 {
 			return time.Duration(ms) * time.Millisecond
 		}
 	}
-	return 20 * time.Second
+	return 1500 * time.Millisecond
 }
 
 func allowedDesktop(role, op string) bool {
 	switch op {
 	case "role":
-		return role == "main" || role == "pet" || role == "notice"
-	case "wave", "startDrag", "stopDrag", "passthrough", "showMain", "petState":
-		return role == "main" || role == "pet"
-	case "hitRegion", "petMenu":
-		return role == "pet"
+		return role == "main" || role == "notice"
 	case "notice", "acknowledge":
 		return role == "main" || role == "notice"
-	case "publishNotice":
-		return role == "main"
 	case "mainReady":
 		return role == "main"
 	}
@@ -237,143 +227,34 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 	if w == nil || mygo.CallerPage(ctx) != w.Page() || !allowedDesktop(role, op) {
 		return DesktopReply{}, fmt.Errorf("desktop permission denied: %s for %s", op, role)
 	}
-	if productVersion != "" && op == "acknowledge" {
+	if op == "acknowledge" {
 		if input.Revision < 1 {
 			return DesktopReply{}, errors.New("通知版本无效")
 		}
-		args, err := json.Marshal([]int64{input.Revision})
+		value, err := service.call(ctx, "acknowledgeUserNotice", input.Revision)
 		if err != nil {
 			return DesktopReply{}, err
 		}
-		value, err := service.call(ctx, "acknowledgeUserNotice", args)
-		if err != nil {
-			return DesktopReply{}, err
-		}
-		var snapshot NoticeSnapshot
-		if err = json.Unmarshal(value, &snapshot); err != nil {
-			return DesktopReply{}, err
+		snapshot, ok := value.(biz.AppSnapshot)
+		if !ok {
+			return DesktopReply{}, errors.New("无法读取通知")
 		}
 		return d.perform(ctx, func() (DesktopReply, error) {
 			if current := d.noticeSnapshot.UserNotice; current != nil && current.Revision == input.Revision {
-				d.noticeSnapshot = snapshot
-				d.publishNotice()
-				if d.main != nil {
-					_ = NoticeAcknowledged.Emit(d.main, input.Revision)
-				}
+				// The cloud operation already notified the main window.
+				d.setNativeNotice(snapshot.UserNotice)
 			}
 			return DesktopReply{Role: role, Snapshot: d.noticeSnapshot}, nil
 		})
 	}
 	return d.perform(ctx, func() (DesktopReply, error) {
-		switch op {
-		case "mainReady":
-			if d.main == w && !d.mainReady {
-				d.mainReady = true
-				if d.mainShowPending {
-					d.mainShowPending = false
-					d.presentMainLocked()
-				} else if focusedChecking || checking {
-					d.main.ShowInactive()
-				} else if !verifyWindow && (productVersion == "" || !mygo.App.WasOpenedAtLogin()) {
-					d.main.Show()
-				}
-			}
-		case "wave":
-			d.resetDock()
-			if interacting {
-				interactionProbe.waves++
-			}
-			d.setState("wave")
-			d.steps = []stateStep{{"edgeRight", time.Now().Add(1200 * time.Millisecond)}}
-			petBounds := d.currentPetBounds()
-			_, base := settlePet(petBounds, mygo.Screen.DisplayMatching(petBounds).WorkArea)
-			if base == "fallRecover" {
-				base = "idle"
-			}
-			d.steps[0].state = base
-		case "startDrag":
-			if d.pet == nil {
-				break
-			}
-			d.resetDock()
-			if interacting {
-				interactionProbe.drags++
-			}
-			d.steps = nil
-			d.drag = &dragStart{mygo.Screen.CursorScreenPoint(), d.pet.Bounds()}
-			d.setIgnoring(false)
-		case "stopDrag":
-			if interacting {
-				interactionProbe.drops++
-			}
-			d.drag = nil
-			if input.Value && d.pet != nil {
-				b, state := settlePet(d.pet.Bounds(), mygo.Screen.DisplayMatching(d.pet.Bounds()).WorkArea)
-				d.pet.SetBounds(b)
-				d.petBounds = b
-				d.setState(state)
-				d.layoutNotice()
-				if err := d.savePosition(); err != nil {
-					return DesktopReply{}, err
-				}
-				if state == "fallRecover" {
-					now := time.Now()
-					d.steps = []stateStep{{"bottomDizzy", now}, {"bottomAngry", now.Add(650 * time.Millisecond)}, {"idle", now.Add(1500 * time.Millisecond)}}
-				}
-			}
-		case "passthrough":
-			// Native polling also re-enables hit testing when the cursor re-enters.
-			d.setIgnoring(input.Value && d.drag == nil)
-		case "hitRegion":
-			r := input.Region
-			if r.X < 0 || r.Y < 0 || r.Width < 0 || r.Height < 0 || r.X+r.Width > 190 || r.Y+r.Height > 212 {
-				return DesktopReply{}, errors.New("invalid pet hit region")
-			}
-			d.hit = mygo.Rectangle{X: r.X, Y: r.Y, Width: r.Width, Height: r.Height}
-		case "showMain":
-			d.showMain()
-		case "petMenu":
-			if d.pet != nil {
-				go d.menu.Popup(d.pet)
-			}
-		case "publishNotice":
-			n := input.Snapshot.UserNotice
-			if n != nil {
-				expiry, err := time.Parse(time.RFC3339Nano, n.ExpiresAt)
-				if err != nil || n.Revision <= 0 || n.Message == "" || len(n.Message) > 4096 || (n.Tone != "info" && n.Tone != "warning") {
-					return DesktopReply{}, errors.New("invalid desktop notice")
-				}
-				d.noticeExpiry = expiry
-				if !expiry.After(time.Now()) {
-					n = nil
-				}
-			}
-			d.noticeSnapshot = NoticeSnapshot{n}
-			d.publishNotice()
-		case "acknowledge":
-			if input.Revision <= 0 {
-				return DesktopReply{}, errors.New("invalid notice revision")
-			}
-			if n := d.noticeSnapshot.UserNotice; n != nil && n.Revision == input.Revision {
-				d.noticeSnapshot = NoticeSnapshot{}
-				d.publishNotice()
-				if d.main != nil {
-					if err := NoticeAcknowledged.Emit(d.main, input.Revision); err != nil {
-						return DesktopReply{}, err
-					}
-				}
-			}
+		if op == "mainReady" && d.main == w {
+			d.rendererReady(input.Value)
 		}
 		reply := DesktopReply{Role: role}
-		if interacting {
-			if err := interactionProbe.record(); err != nil {
-				return reply, err
-			}
-		}
-		if role != "notice" {
-			reply.State = d.state
-		}
-		if role != "pet" {
+		if role == "main" {
+			reply.Mode, reply.ProfessionalScale = d.mode, d.mainMetrics.ZoomFactor
+		} else {
 			reply.Snapshot = d.noticeSnapshot
 		}
 		return reply, nil
@@ -408,15 +289,16 @@ func (d *Desktop) action(fn func()) {
 }
 
 func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
+	w.Page().OnRenderProcessGone(func(reason string) {
+		if reason == "crashed" || reason == "terminated" || reason == "browser-exited" {
+			d.action(func() { d.recoverWindow(w, reason == "browser-exited") })
+		}
+	})
 	w.Page().OnPageTitleUpdated(func(e *mygo.TitleEvent) { e.PreventDefault() })
 	w.Page().OnWillNavigate(func(e *mygo.NavigateEvent) {
 		u, err := url.Parse(e.URL)
-		base, _ := url.Parse(os.Getenv("MYGO_DEV_URL"))
-		if productVersion != "" {
-			base, _ = url.Parse("mygo://localhost")
-		}
-		// Native prototype loads only its own origin; window.open is denied.
-		if err != nil || base == nil || u.Scheme != base.Scheme || u.Host != base.Host {
+		valid := err == nil && u.User == nil && (u.Scheme == "mygo" && u.Host == "localhost" || runtime.GOOS == "windows" && u.Scheme == "http" && u.Host == "mygo.localhost")
+		if !valid {
 			e.PreventDefault()
 		}
 	})
@@ -430,10 +312,6 @@ func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 					if d.main == w {
 						d.hideMainLocked()
 					}
-				case "pet":
-					if d.pet == w {
-						d.hidePetLocked(true)
-					}
 				case "notice":
 					if d.notice == w {
 						d.hideNoticeLocked()
@@ -446,36 +324,49 @@ func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 	})
 }
 
-func (d *Desktop) createMainWindowLocked() *mygo.Window {
-	w := newWindow(d.mainMetrics, true)
+func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
+	area := screen.WorkArea
+	// Allocate the WebView at the intended size. The role reply tells React
+	// which layout to mount, including on reload after a mode change.
+	m := d.mainMetrics
+	last := d.lastMainBounds
+	if d.mode == "advanced" {
+		last = d.advancedBounds
+	} else {
+		d.mode = "easy"
+	}
+	width, height := d.mainModeSize(d.mode)
+	m.Width, m.Height = min(area.Width, width), min(area.Height, height)
+	if d.mode == "easy" {
+		m.MinWidth, m.MinHeight = m.Width, m.Height
+	} else {
+		m.MinWidth, m.MinHeight = min(m.Width, m.MinWidth), min(m.Height, m.MinHeight)
+	}
+	w := newMainWindow(m)
+	if last.Width > 0 {
+		target := centeredFrame(last, m.Width, m.Height, area)
+		positionBeforeRestore(w, screen, target)
+		if w.ContentBounds() != target {
+			w.SetContentBounds(target)
+		}
+	}
+	setMainMinimumContentSize(w, m.MinWidth, m.MinHeight)
 	d.setWindowRole(w, "main")
 	d.attachWindowGuards(w, "main")
+	d.modeBeforeExpand = ""
+	onMainWindowUnexpanded(w, func(normal mygo.Rectangle) {
+		d.action(func() { d.restoreWindowMode(w, normal) })
+	})
+	w.OnRestore(func() { d.action(func() { d.restoreWindowMode(w, mygo.Rectangle{}) }) })
 	d.mainReady = false
 	d.mainGen++
-	return w
-}
-
-func (d *Desktop) createPetWindowLocked() *mygo.Window {
-	w := mygo.NewWindow(mygo.WindowOptions{Title: "YouYu 桌宠", Width: 190, Height: 212, Hidden: true,
-		UseContentSize: true, Frameless: true, Transparent: true, AlwaysOnTop: true, SkipTaskbar: true, DisableShadow: true,
-		DisableResize: true, DisableMaximize: true, DisableFullScreen: true, Page: mygo.PageOptions{PreloadScript: errorProbe}})
-	d.setWindowRole(w, "pet")
-	d.attachWindowGuards(w, "pet")
-	w.SetBounds(d.petBounds)
-	w.OnReadyToShow(func() {
-		if !verifyWindow && d.petVisible && d.petWindow() == w {
-			w.ShowInactive()
-		}
-	})
-	d.ignoring = false
-	d.setIgnoring(true)
 	return w
 }
 
 func (d *Desktop) createNoticeWindowLocked() *mygo.Window {
 	w := mygo.NewWindow(mygo.WindowOptions{Title: "YouYu 通知", Width: 336, Height: 188, Hidden: true,
 		UseContentSize: true, Frameless: true, Transparent: true, AlwaysOnTop: true, SkipTaskbar: true, DisableShadow: true,
-		DisableResize: true, DisableMaximize: true, DisableFullScreen: true, Page: mygo.PageOptions{PreloadScript: errorProbe}})
+		DisableResize: true, DisableMaximize: true, DisableFullScreen: true, Page: mygo.PageOptions{PreloadScript: verification.probe}})
 	d.setWindowRole(w, "notice")
 	d.attachWindowGuards(w, "notice")
 	raiseNoticeAbovePet(w)
@@ -500,14 +391,22 @@ func (d *Desktop) currentPetBounds() mygo.Rectangle {
 	return d.petBounds
 }
 
+func (d *Desktop) rememberMainBounds() {
+	if d.frame != nil || d.main.IsMinimized() || d.main.IsFullScreen() || d.main.IsMaximized() {
+		return
+	}
+	d.lastMainBounds = d.main.ContentBounds()
+	d.lastMonitor = windowMonitor(d.main)
+	if d.mode == "advanced" {
+		d.advancedBounds = d.lastMainBounds
+	}
+}
+
 func (d *Desktop) hideMainLocked() {
 	if d.main == nil {
 		return
 	}
-	if d.mode == "advanced" && !d.main.IsFullScreen() && !d.main.IsMaximized() {
-		d.advancedBounds = d.main.ContentBounds()
-	}
-	d.lastMainBounds = d.main.ContentBounds()
+	d.rememberMainBounds()
 	d.mainShowPending = false
 	d.main.Hide()
 	if d.canHibernateWindows() {
@@ -517,66 +416,53 @@ func (d *Desktop) hideMainLocked() {
 
 func (d *Desktop) hibernateMainLocked() {
 	d.mainHibernateAt = time.Time{}
-	if d.main == nil || d.main.IsVisible() || d.frame != nil {
+	if d.main == nil || d.main.IsVisible() {
 		return
 	}
-	if d.mode == "advanced" && !d.main.IsFullScreen() && !d.main.IsMaximized() {
-		d.advancedBounds = d.main.ContentBounds()
+	if d.frame != nil {
+		d.mainHibernateAt = time.Now().Add(100 * time.Millisecond)
+		return
 	}
-	d.lastMainBounds = d.main.ContentBounds()
-	old := d.main
-	d.clearWindowRole(old, "main")
-	d.mainReady = false
-	d.mainShowPending = false
-	d.mainGen++
-	old.Destroy()
-	go func() {
-		runtime.GC()
-		debug.FreeOSMemory()
-	}()
+	d.retireMain()
+	go debug.FreeOSMemory()
 }
 
 func (d *Desktop) hidePetLocked(persist bool) {
 	d.petVisible = false
+	d.fullscreen = fullscreenGuard{}
+	d.steps = nil
+	d.hit = mygo.Rectangle{}
+	d.petNearCursor = false
+	d.lastCursorCheck = time.Time{}
 	d.drag = nil
 	d.resetDock()
 	if d.pet != nil {
 		d.petBounds = d.pet.Bounds()
-		if d.canHibernateWindows() {
-			old := d.pet
-			d.clearWindowRole(old, "pet")
-			d.ignoring = false
-			old.Destroy()
-			go func() {
-				runtime.GC()
-				debug.FreeOSMemory()
-			}()
-		} else {
-			d.pet.Hide()
-		}
+		d.state = petHome(d.petBounds, d.petDisplay.WorkArea)
+		d.closePet()
+		go debug.FreeOSMemory()
+	}
+	if d.notice != nil {
+		d.layoutNotice()
 	}
 	if persist {
-		if err := d.savePosition(); err != nil {
-			log.Printf("桌宠偏好保存失败: %v", err)
-		}
+		d.savePosition()
 	}
 }
 
 func (d *Desktop) showPetLocked(persist bool) {
 	d.petVisible = true
 	if d.pet == nil {
-		w := d.createPetWindowLocked()
-		if err := w.Page().LoadURL("/?native=1&view=pet"); err != nil {
-			log.Printf("加载桌宠失败: %v", err)
+		d.createPetWindowLocked()
+	} else if d.petReady {
+		d.updateFullscreen(time.Now())
+		if !d.screenLocked && !d.fullscreen.suppressed {
+			d.pet.ShowInactive()
 		}
-	} else {
-		d.pet.ShowInactive()
 	}
 	d.layoutNotice()
 	if persist {
-		if err := d.savePosition(); err != nil {
-			log.Printf("桌宠偏好保存失败: %v", err)
-		}
+		d.savePosition()
 	}
 }
 
@@ -585,146 +471,126 @@ func (d *Desktop) hideNoticeLocked() {
 		return
 	}
 	if d.canHibernateWindows() && d.noticeSnapshot.UserNotice == nil {
-		old := d.notice
-		d.clearWindowRole(old, "notice")
-		d.noticeReady = false
-		old.Destroy()
+		d.retireNotice()
 		return
 	}
 	d.notice.Hide()
 }
 
-func initDesktop(d *Desktop, m metrics) error {
+func initDesktop(d *Desktop) error {
+	screens := mygo.Screen.Displays()
+	if len(screens) == 0 {
+		return errors.New("当前没有可用的显示器")
+	}
+	primary := screens[0]
+	for _, s := range screens {
+		if s.Primary {
+			primary = s
+			break
+		}
+	}
+	m, err := nativeMetrics(primary)
+	if err != nil {
+		return err
+	}
 	d.requests, d.stop, d.done = make(chan desktopRequest), make(chan struct{}), make(chan struct{})
 	d.roles = make(map[*mygo.Window]string)
 	d.state, d.petVisible = "edgeRight", true
+	d.petEvents = make(chan petInput, 32)
 	d.mainMetrics = m
-	d.createMainWindowLocked()
-	d.advancedBounds = d.main.ContentBounds()
-	// AppKit can report a one to three pixel content conversion difference
-	// after applying the unified titlebar. Keep the initial professional target
-	// tied to the canonical renderer metrics; later user resizes are preserved.
-	if abs(d.advancedBounds.Width-m.Width) > 2 || abs(d.advancedBounds.Height-m.Height) > 2 {
-		d.advancedBounds.Width = m.Width
-		d.advancedBounds.Height = m.Height
+	d.openedAtLogin = mygo.App.WasOpenedAtLogin() || backgroundRequest(os.Args[1:])
+	// A login item can own just the tray. Creating even a hidden primary
+	// window starts a full browser process tree.
+	d.petDisplay = primary
+	a := d.petDisplay.WorkArea
+	if verifyWindow || acceptingInstallation || !d.openedAtLogin {
+		d.createMainWindowLocked(primary)
+		d.mainShowPending = !verifyWindow && !d.openedAtLogin
 	}
-	d.lastMainBounds = d.advancedBounds
 	configureMacMenu()
-	a := mygo.Screen.PrimaryDisplay().WorkArea
 	b := mygo.Rectangle{X: a.X + a.Width - 190, Y: a.Y + a.Height - 212, Width: 190, Height: 212}
-	if !checking && !interacting {
-		data, err := os.ReadFile(positionFile("pet-position.json"))
-		if err == nil {
-			var prefs petPrefs
-			if err := json.Unmarshal(data, &prefs); err != nil {
-				return fmt.Errorf("read development pet position: %w", err)
-			}
-			b.X, b.Y = prefs.X, prefs.Y
-			b = clampPet(b, mygo.Screen.DisplayMatching(b).WorkArea)
-			if prefs.Hidden && d.lazyAuxiliaryAtStartup() {
-				d.petVisible = false
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
+	if prefs, readErr := d.petSettings.Load(dataDir); readErr != nil {
+		d.petVisible = false
+		log.Print("桌宠偏好读取失败，已保留原件并暂时关闭桌宠")
+	} else if prefs != nil {
+		b.X, b.Y = prefs.X, prefs.Y
+		d.petDisplay = chooseDisplay(screens, 0, prefs.Display, b)
+		b = clampPet(b, d.petDisplay.WorkArea)
+		if prefs.Hidden && d.lazyAuxiliaryAtStartup() {
+			d.petVisible = false
 		}
 	}
 	d.petBounds = b
-	_, d.state = settlePet(b, mygo.Screen.DisplayMatching(b).WorkArea)
-	if d.state == "fallRecover" {
-		d.state = "idle"
-	}
+	d.state = petHome(b, d.petDisplay.WorkArea)
 	if d.petVisible || !d.lazyAuxiliaryAtStartup() {
 		d.createPetWindowLocked()
 	}
 	if !d.lazyAuxiliaryAtStartup() {
 		d.createNoticeWindowLocked()
 	}
-	if productVersion != "" {
-		d.menu = mygo.NewMenu(buildProductTrayItems(d, traySnapshotView{Status: "stopped", Mode: "rule", Strategy: "auto"}, mygo.App.OpenAtLogin()))
-	} else {
-		d.menu = mygo.NewMenu([]*mygo.MenuItem{
-			{Label: "打开窗口", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.showMain) }},
-			{Label: "显示桌宠", Click: func(*mygo.MenuItem, *mygo.Window) {
-				d.action(func() { d.showPetLocked(true) })
-			}},
-			{Label: "右下贴边", Click: func(*mygo.MenuItem, *mygo.Window) {
-				d.action(d.dockPetBottomRightLocked)
-			}},
-			{Label: "隐藏桌宠", Click: func(*mygo.MenuItem, *mygo.Window) {
-				d.action(func() { d.hidePetLocked(true) })
-			}},
-			mygo.Separator(), {Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
-		})
-	}
-	var err error
-	d.tray, err = mygo.NewTray(mygo.TrayOptions{ID: "youyu-smoke", Icon: trayIcon(), IconIsTemplate: true, ToolTip: "YouYu", Menu: d.menu})
+	d.trayRefresh = make(chan struct{}, 1)
+	d.renderedTray = traySnapshotView{Status: "stopped", Mode: "rule", Strategy: "auto", OpenAtLogin: mygo.App.OpenAtLogin()}
+	d.menu = mygo.NewMenu(buildProductTrayItems(d, d.renderedTray))
+	d.tray, err = mygo.NewTray(mygo.TrayOptions{ID: "youyu", Icon: trayIcon(), IconIsTemplate: runtime.GOOS == "darwin", ToolTip: "YouYu", Menu: d.menu})
 	if err != nil {
 		return fmt.Errorf("create tray: %w", err)
 	}
-	if productVersion != "" {
-		d.scheduleTrayRefresh()
+	if runtime.GOOS == "windows" {
+		d.tray.OnClick(func() { d.action(d.showMain) })
+		d.tray.OnRightClick(func() { d.action(d.refreshLoginItem) })
 	}
+	go d.trayRefreshWorker()
+	d.scheduleTrayRefresh()
 	mygo.App.OnActivate(func(bool) {
-		if !verifyWindow && !focusedChecking && !checking {
+		if !verifyWindow {
+			d.action(func() {
+				d.showMain()
+				d.refreshLoginItem()
+			})
+		}
+	})
+	mygo.App.OnSecondInstance(func(args []string, _ string) {
+		if !backgroundRequest(args) {
 			d.action(d.showMain)
 		}
 	})
-	mygo.App.OnSecondInstance(func([]string, string) { d.action(d.showMain) })
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		if core.beforeQuit(e) {
 			d.shutdown()
 		}
 	})
-	if productVersion != "" {
-		mygo.Power.OnSuspend(func() {
-			go func() {
-				if d.stopping.Load() || service.closing.Load() {
-					return
-				}
-				_, _ = service.call(context.Background(), "prepareSleep", json.RawMessage("[]"))
-			}()
-		})
-		mygo.Power.OnResume(func() {
-			go func() {
-				if d.stopping.Load() || service.closing.Load() {
-					return
-				}
-				// Full sleep or DarkWake can leave utun/DNS stale even without a network service change.
-				_, _ = service.call(context.Background(), "resumeNetwork", json.RawMessage("[]"))
-			}()
-		})
-		go func() {
-			select {
-			case <-service.unavailable:
-				if !service.closing.Load() {
-					if main := d.mainWindow(); main != nil {
-						_ = serviceExited.Emit(main, "本机服务已退出")
-					}
-				}
-			case <-d.stop:
-			}
-		}()
-	}
+	d.watchPower()
+	mygo.Screen.OnDisplaysChanged(func() { d.action(d.refreshPetDisplay) })
 	go d.run()
 	return nil
 }
 
+// A fully hidden WKWebView suspends animation frames. Let it paint at
+// zero opacity without activation, then reveal the completed first frame.
+func (d *Desktop) loadMain() error {
+	if runtime.GOOS == "darwin" && d.mainShowPending {
+		d.main.SetOpacity(0)
+		d.main.ShowInactive()
+	}
+	return d.main.Page().LoadURL("/?native=1")
+}
+
 func (d *Desktop) load() error {
-	mainURL := "/?native=1&demo=readme"
-	if productVersion != "" {
-		mainURL = "/?native=1"
+	service.mu.Lock()
+	engine := service.engine
+	service.mu.Unlock()
+	if engine != nil {
+		defer func() { d.setNativeNotice(engine.ActiveNotice()) }()
+	}
+	if d.main == nil && !verifyWindow {
+		startUpdateScheduler()
 	}
 	if d.main != nil {
-		if err := d.main.Page().LoadURL(mainURL); err != nil {
+		if err := d.loadMain(); err != nil {
 			return err
 		}
-		if productVersion != "" && !verifyWindow {
-			go d.waitForRenderer(d.main, d.mainGen)
-		}
-	}
-	if d.pet != nil {
-		if err := d.pet.Page().LoadURL("/?native=1&view=pet"); err != nil {
-			return err
+		if !verifyWindow {
+			d.watchRenderer(false)
 		}
 	}
 	if d.notice != nil {
@@ -735,48 +601,6 @@ func (d *Desktop) load() error {
 	return nil
 }
 
-func (d *Desktop) waitForRenderer(w *mygo.Window, gen uint64) {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	ticker := time.NewTicker(250 * time.Millisecond)
-	defer ticker.Stop()
-	ready := false
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-d.stop:
-			return
-		case <-ticker.C:
-		}
-		if d.mainWindow() != w {
-			return
-		}
-		// Give a hidden WKWebView a chance to finish the layout after its
-		// modules mount. This also covers a lost renderer-ready notification.
-		mounted, err := w.Page().EvalContext(ctx, `!!document.querySelector('.app-shell, .registration-gate, .renderer-snapshot-actions, .renderer-snapshot-state[role="alert"]')`)
-		if err != nil || mounted != true {
-			ready = false
-			continue
-		}
-		if ready {
-			_, _ = d.perform(ctx, func() (DesktopReply, error) {
-				if d.main == w && d.mainGen == gen && !d.mainReady {
-					d.mainReady = true
-					if d.mainShowPending {
-						d.mainShowPending = false
-						d.presentMainLocked()
-					} else if !mygo.App.WasOpenedAtLogin() {
-						d.main.ShowInactive()
-					}
-				}
-				return DesktopReply{}, nil
-			})
-			return
-		}
-		ready = true
-	}
-}
 func (d *Desktop) shutdown() {
 	if d.stopping.Swap(true) {
 		return
@@ -788,12 +612,30 @@ func (d *Desktop) shutdown() {
 }
 func (d *Desktop) run() {
 	defer close(d.done)
+	defer d.closePet()
+	service.mu.Lock()
+	engine := service.engine
+	service.mu.Unlock()
+	var changes <-chan struct{}
+	var samples <-chan biz.RuntimeStats
+	if engine != nil {
+		changes = engine.DesktopChanges()
+		samples = engine.Samples()
+	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
-		interval := time.Hour
-		if d.petVisible && d.pet != nil {
-			if d.petNearCursor {
+		const idle = time.Duration(1<<63 - 1)
+		interval := idle
+		if !d.screenLocked && d.petVisible && d.petReady && d.pet != nil {
+			// Layered Windows surfaces route input by pixel alpha, even if
+			// the pointer crosses the entire sprite between two frames.
+			if runtime.GOOS == "windows" {
+				interval = time.Until(d.fullscreen.next)
+				if d.drag != nil || d.fullscreen.next.IsZero() {
+					interval = fullscreenInterval
+				}
+			} else if d.petNearCursor {
 				interval = 48 * time.Millisecond
 			} else {
 				interval = 120 * time.Millisecond
@@ -805,6 +647,9 @@ func (d *Desktop) run() {
 		} else if d.drag != nil || d.drop != nil {
 			interval = 16 * time.Millisecond
 		}
+		if !d.screenLocked && d.pet != nil && !d.fullscreen.suppressed {
+			interval = d.pet.nextPaint(interval)
+		}
 		if !d.mainHibernateAt.IsZero() {
 			interval = min(interval, time.Until(d.mainHibernateAt))
 		}
@@ -814,11 +659,38 @@ func (d *Desktop) run() {
 		if d.noticeSnapshot.UserNotice != nil {
 			interval = min(interval, time.Until(d.noticeExpiry))
 		}
-		timer.Reset(max(0, interval))
+		var alarm <-chan time.Time
+		if interval != idle {
+			timer.Reset(max(0, interval))
+			alarm = timer.C
+		} else {
+			timer.Stop()
+		}
 
 		select {
 		case <-d.stop:
 			return
+		case event := <-d.petEvents:
+			d.handlePetInput(event)
+		case <-updateChanged:
+			if d.main != nil && !d.stopping.Load() {
+				_ = updateEvent.Emit(d.main, updateState())
+			}
+		case stats := <-samples:
+			if !d.screenLocked && d.main != nil && d.mainReady && d.main.IsVisible() && !d.main.IsMinimized() {
+				_, usage := engine.Usage()
+				d.updateTrayUsage(usage.TodayUpload, usage.TodayDownload)
+				_ = UsageUpdated.Emit(d.main, usagePatch{Traffic: usage, Runtime: stats})
+			} else {
+				d.updateTrayUsage(engine.TodayUsage())
+			}
+		case <-changes:
+			d.pendingTray.Store(nil)
+			if d.main != nil && d.mainReady {
+				_ = SnapshotChanged.Emit(d.main, true)
+			}
+			d.setNativeNotice(engine.ActiveNotice())
+			d.scheduleTrayRefresh()
 		case req := <-d.requests:
 			if d.stopping.Load() {
 				return
@@ -829,7 +701,7 @@ func (d *Desktop) run() {
 			}
 			reply, err := req.fn()
 			req.result <- desktopResult{reply, err}
-		case now := <-timer.C:
+		case now := <-alarm:
 			if d.stopping.Load() {
 				return
 			}
@@ -839,7 +711,10 @@ func (d *Desktop) run() {
 }
 func (d *Desktop) tick(now time.Time) {
 	d.tickMainFrame(now)
-	d.tickDock(now)
+	d.updateFullscreen(now)
+	if !d.screenLocked && !d.fullscreen.suppressed {
+		d.tickDock(now)
+	}
 	if !d.mainHibernateAt.IsZero() && !now.Before(d.mainHibernateAt) {
 		d.hibernateMainLocked()
 	}
@@ -852,28 +727,23 @@ func (d *Desktop) tick(now time.Time) {
 		d.publishNotice()
 	}
 	if d.drag != nil && d.pet != nil {
-		p := mygo.Screen.CursorScreenPoint()
-		b := d.drag.bounds
-		b.X += p.X - d.drag.cursor.X
-		b.Y += p.Y - d.drag.cursor.Y
-		clamped := clampPet(b, mygo.Screen.DisplayNearestPoint(p).WorkArea)
-		d.pet.SetBounds(clamped)
-		d.petBounds = clamped
-		d.layoutNotice()
-	} else if d.petVisible && d.pet != nil {
+		d.movePet(now, d.pet.surface.pointer())
+	}
+	if !d.drawPet(now) {
+		return
+	}
+	if runtime.GOOS == "darwin" && d.drag == nil && d.petVisible {
 		pollGap := 115 * time.Millisecond
 		if d.petNearCursor {
 			pollGap = 46 * time.Millisecond
 		}
 		if now.Sub(d.lastCursorCheck) >= pollGap {
 			d.lastCursorCheck = now
-			p, b := mygo.Screen.CursorScreenPoint(), d.pet.Bounds()
-			d.petBounds = b
+			p := mygo.Screen.CursorScreenPoint()
+			b := d.pet.Bounds()
 			const nearMargin = 160
 			d.petNearCursor = p.X >= b.X-nearMargin && p.X <= b.X+b.Width+nearMargin && p.Y >= b.Y-nearMargin && p.Y <= b.Y+b.Height+nearMargin
-			r := d.hit
-			inside := r.Width > 0 && p.X >= b.X+r.X && p.X < b.X+r.X+r.Width && p.Y >= b.Y+r.Y && p.Y < b.Y+r.Y+r.Height
-			d.setIgnoring(!inside)
+			d.setIgnoring(!d.pet.art.Hit(p.X-b.X, p.Y-b.Y))
 		}
 	}
 }
@@ -891,7 +761,7 @@ func (d *Desktop) presentMainLocked() {
 	if d.main == nil {
 		return
 	}
-	if checking || focusedChecking || verifyWindow {
+	if verifyWindow {
 		d.main.ShowInactive()
 		return
 	}
@@ -899,31 +769,32 @@ func (d *Desktop) presentMainLocked() {
 	d.main.Focus()
 }
 func (d *Desktop) showMain() {
+	d.mainPassive = false
 	d.mainHibernateAt = time.Time{}
+	// An explicit request can retry a load that never reached the bridge.
+	if d.mainLoadExpired {
+		d.retireMain()
+	}
 	if d.main == nil {
-		w := d.createMainWindowLocked()
-		if d.mode == "advanced" && d.advancedBounds.Width > 0 {
-			w.SetContentBounds(d.advancedBounds)
-			setMainMinimumContentSize(w, min(d.mainMetrics.MinWidth, d.advancedBounds.Width), min(d.mainMetrics.MinHeight, d.advancedBounds.Height))
-		} else if d.lastMainBounds.Width > 0 {
-			target := centeredFrame(d.lastMainBounds, 380, 420, mygo.Screen.DisplayMatching(d.lastMainBounds).WorkArea)
-			setMainMinimumContentSize(w, min(340, target.Width), min(360, target.Height))
-			w.SetContentBounds(target)
-			setMainMinimumContentSize(w, target.Width, target.Height)
+		var screen mygo.Display
+		if d.lastMainBounds.Width > 0 {
+			screen = chooseDisplay(mygo.Screen.Displays(), d.lastMonitor, "", d.lastMainBounds)
+		} else {
+			screen = mygo.Screen.PrimaryDisplay()
 		}
+		if d.mainGen == 0 {
+			if m, err := nativeMetrics(screen); err == nil {
+				d.mainMetrics = m
+			}
+		}
+		d.createMainWindowLocked(screen)
 		d.mainShowPending = true
-		mainURL := "/?native=1&demo=readme"
-		if productVersion != "" {
-			mainURL = "/?native=1"
-		}
-		if d.mode == "advanced" {
-			mainURL += "&mode=advanced"
-		}
-		if err := w.Page().LoadURL(mainURL); err != nil {
-			log.Printf("重建主窗口失败: %v", err)
+		if err := d.loadMain(); err != nil {
+			d.retireMain()
+			log.Print("重建主窗口失败")
 			return
 		}
-		go d.waitForRenderer(w, d.mainGen)
+		d.watchRenderer(false)
 		return
 	}
 	if !d.mainReady {
@@ -935,20 +806,32 @@ func (d *Desktop) showMain() {
 }
 func (d *Desktop) setState(state string) {
 	d.state = state
-	for _, w := range []*mygo.Window{d.main, d.pet} {
-		if w == nil {
-			continue
-		}
-		if err := PetUpdated.Emit(w, state); err != nil && !d.stopping.Load() {
-			log.Print(err)
+	d.playPet(state, time.Now())
+}
+func (d *Desktop) setNativeNotice(n *UserNotice) {
+	if n != nil {
+		expiry, err := time.Parse(time.RFC3339Nano, n.ExpiresAt)
+		if err != nil || !expiry.After(time.Now()) || n.Revision <= 0 || n.Message == "" || len(n.Message) > 4096 || (n.Tone != "info" && n.Tone != "warning") {
+			n = nil
+		} else {
+			d.noticeExpiry = expiry
 		}
 	}
+	if current := d.noticeSnapshot.UserNotice; current == n || current != nil && n != nil && *current == *n {
+		return
+	}
+	d.noticeSnapshot = NoticeSnapshot{n}
+	d.publishNotice()
 }
 func (d *Desktop) publishNotice() {
+	if d.screenLocked && d.noticeSnapshot.UserNotice != nil {
+		return
+	}
 	if d.noticeSnapshot.UserNotice != nil && d.notice == nil {
 		w := d.createNoticeWindowLocked()
 		if err := w.Page().LoadURL("/?native=1&view=notice"); err != nil {
-			log.Printf("加载通知窗口失败: %v", err)
+			d.retireNotice()
+			log.Print("加载通知窗口失败")
 		}
 		return
 	}
@@ -960,36 +843,47 @@ func (d *Desktop) publishNotice() {
 	d.layoutNotice()
 }
 func (d *Desktop) layoutNotice() {
-	if d.noticeSnapshot.UserNotice == nil || !d.noticeReady || d.notice == nil {
+	if d.screenLocked || d.noticeSnapshot.UserNotice == nil || !d.noticeReady || d.notice == nil || d.fullscreen.suppressed {
 		d.hideNoticeLocked()
 		return
 	}
-	area := mygo.Screen.PrimaryDisplay().WorkArea
-	d.notice.SetBounds(macNoticeBounds(area))
+	if runtime.GOOS == "windows" && d.petVisible && d.pet != nil {
+		positionWindow(d.notice, noticeBounds(d.currentPetBounds(), d.petDisplay.WorkArea), d.petDisplay.ScaleFactor)
+	} else {
+		primary := mygo.Screen.PrimaryDisplay()
+		positionWindow(d.notice, macNoticeBounds(primary.WorkArea), primary.ScaleFactor)
+	}
 	raiseNoticeAbovePet(d.notice)
 	if !d.notice.IsVisible() {
 		d.notice.ShowInactive()
 	}
 }
-func (d *Desktop) savePosition() error {
-	if checking || interacting {
-		return nil
+func (d *Desktop) savePosition() {
+	if verification.interaction != nil {
+		return
 	}
 	b := d.currentPetBounds()
-	data, err := json.Marshal(petPrefs{X: b.X, Y: b.Y, Hidden: !d.petVisible})
-	if err != nil {
-		return err
+	prefs := biz.PetPreferences{X: b.X, Y: b.Y, Hidden: !d.petVisible}
+	if runtime.GOOS == "windows" {
+		prefs.Display = d.petDisplay.Label
 	}
-	if err := os.WriteFile(positionFile("pet-position.tmp"), data, 0600); err != nil {
-		return fmt.Errorf("save development pet position: %w", err)
+	if err := d.petSettings.Save(prefs); err != nil {
+		log.Print("桌宠偏好保存失败，" + biz.RedactDiagnosticText(err.Error()))
 	}
-	return os.Rename(positionFile("pet-position.tmp"), positionFile("pet-position.json"))
 }
 
 //go:embed assets/menubar-template-36.png
 var menuBarIcon []byte
 
-func trayIcon() []byte { return menuBarIcon }
+//go:embed assets/tray-windows.png
+var windowsTrayIcon []byte
+
+func trayIcon() []byte {
+	if runtime.GOOS == "windows" {
+		return windowsTrayIcon
+	}
+	return menuBarIcon
+}
 
 func (d *Desktop) runTrayOperation(method string) {
 	d.runTrayCall(method, "[]")

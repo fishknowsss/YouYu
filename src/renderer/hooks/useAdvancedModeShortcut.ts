@@ -27,7 +27,7 @@ export function useAdvancedModeShortcut(usageMode: UsageMode, onUsageModeChange:
     let sequenceIndex = 0;
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (isEditableShortcutTarget(event.target)) return;
+      if (document.querySelector('dialog[open]') || isEditableShortcutTarget(event.target)) return;
 
       const expectedKey = advancedSequence[sequenceIndex];
       if (event.code === expectedKey) {
@@ -53,6 +53,6 @@ export function isEditableShortcutTarget(target: EventTarget | null): boolean {
     target instanceof HTMLSelectElement ||
     target instanceof HTMLTextAreaElement ||
     (target instanceof HTMLElement &&
-      (target.isContentEditable || Boolean(target.closest('[role="combobox"], [role="listbox"]'))))
+      (target.isContentEditable || Boolean(target.closest('[role="combobox"], [role="listbox"], [role="radiogroup"]'))))
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DesktopNoticeApi, DesktopNoticeSnapshot } from '../shared/ipc';
+import './styles/user-notice.css';
 import { UserNoticeBanner } from './components/UserNoticeBanner';
 
 export function DesktopNoticeApp() {

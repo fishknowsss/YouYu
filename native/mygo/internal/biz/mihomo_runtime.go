@@ -20,9 +20,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -32,7 +33,6 @@ const (
 	delayTestTimeoutMs      = 2000
 	delayTestConcurrency    = 6
 	bandwidthTestDefaultSec = 4
-	bandwidthMaxBytes       = 32 * 1024 * 1024
 )
 
 var (
@@ -104,95 +104,71 @@ func IsNodeInPreferredRegion(name, region string) bool {
 }
 
 func AllocateDistinctRuntimePorts() (RuntimePorts, error) {
-	var listeners []net.Listener
+	var listeners []io.Closer
 	defer func() {
 		for _, l := range listeners {
 			_ = l.Close()
 		}
 	}()
 	ports := make([]int, 0, 3)
-	for i := 0; i < 3; i++ {
+	for attempts := 0; len(ports) < 3; attempts++ {
+		if attempts >= 32 {
+			return RuntimePorts{}, errors.New("本地端口被占用")
+		}
 		l, err := net.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {
 			return RuntimePorts{}, err
 		}
 		listeners = append(listeners, l)
-		ports = append(ports, l.Addr().(*net.TCPAddr).Port)
+		port := l.Addr().(*net.TCPAddr).Port
+		if len(ports) != 1 {
+			// Mixed and DNS listeners require the same number for TCP and UDP.
+			udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+			if err != nil {
+				continue
+			}
+			listeners = append(listeners, udp)
+		}
+		ports = append(ports, port)
 	}
 	return RuntimePorts{MixedPort: ports[0], ControllerPort: ports[1], DNSPort: ports[2]}, nil
 }
 
 func buildTLSConfig() *tls.Config {
-	pool, err := x509.SystemCertPool()
-	if err != nil || pool == nil {
-		pool = x509.NewCertPool()
-	}
-	for _, envName := range []string{"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"} {
-		if p := strings.TrimSpace(os.Getenv(envName)); p != "" {
-			if pemData, err := os.ReadFile(p); err == nil {
-				pool.AppendCertsFromPEM(pemData)
+	config := &tls.Config{MinVersion: tls.VersionTLS12}
+	// Let Go use the native trust store unless a private CA was requested.
+	if path := strings.TrimSpace(os.Getenv("SSL_CERT_FILE")); path != "" {
+		if pem, err := os.ReadFile(path); err == nil {
+			roots, err := x509.SystemCertPool()
+			if err == nil && roots != nil && roots.AppendCertsFromPEM(pem) {
+				config.RootCAs = roots
 			}
 		}
 	}
-	return &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}
+	return config
 }
 
-func newDirectHTTPClient(timeout time.Duration) *http.Client {
-	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			Proxy:             nil,
-			DisableKeepAlives: true,
-			TLSClientConfig:   buildTLSConfig(),
-			DialContext: (&net.Dialer{
-				Timeout:   8 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
-		},
+func newHTTPTransport(proxy func(*http.Request) (*url.URL, error)) *http.Transport {
+	return &http.Transport{
+		Proxy:             proxy,
+		DisableKeepAlives: true,
+		TLSClientConfig:   buildTLSConfig(),
+		DialContext:       (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
 	}
 }
 
-func hasEnvProxy() bool {
-	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
-		if strings.TrimSpace(os.Getenv(k)) != "" {
-			return true
-		}
-	}
-	return false
+func newHTTPClient(timeout time.Duration, proxy func(*http.Request) (*url.URL, error)) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: newHTTPTransport(proxy)}
 }
 
-func newSystemEnvHTTPClient(timeout time.Duration) *http.Client {
-	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			Proxy:             http.ProxyFromEnvironment,
-			DisableKeepAlives: true,
-			TLSClientConfig:   buildTLSConfig(),
-			DialContext: (&net.Dialer{
-				Timeout:   8 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
-		},
-	}
-}
+func newDirectHTTPClient(timeout time.Duration) *http.Client { return newHTTPClient(timeout, nil) }
 
 func newProxiedHTTPClient(proxyURL string, timeout time.Duration) (*http.Client, error) {
 	u, err := url.Parse(proxyURL)
 	if err != nil {
 		return nil, err
 	}
-	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			Proxy:             http.ProxyURL(u),
-			DisableKeepAlives: true,
-			TLSClientConfig:   buildTLSConfig(),
-			DialContext: (&net.Dialer{
-				Timeout:   8 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
-		},
-	}, nil
+	return newHTTPClient(timeout, http.ProxyURL(u)), nil
 }
 
 func isLoopbackURL(raw string) bool {
@@ -207,25 +183,40 @@ func isLoopbackURL(raw string) bool {
 type MihomoProcess struct {
 	mu               sync.Mutex
 	binaryPath       string
+	expectedHash     string
+	verifiedCore     *verifiedCore // owned by Service.opMu
 	userDataDir      string
 	platform         PlatformAdapter
 	logLine          func(string)
 	onUnexpectedExit func(string)
+	routeHint        chan struct{}
 
-	cmd              *exec.Cmd
-	done             chan struct{}
-	stopping         bool
-	ports            RuntimePorts
-	secret           string
-	loadedSubURL     string
-	loadedInterface  string
-	httpClient       *http.Client
+	cmd             *exec.Cmd
+	done            chan struct{}
+	stopping        bool
+	ports           RuntimePorts
+	secret          string
+	loadedSubURL    string
+	liveMode        string
+	lastFetchPath   string
+	lastFetchedAt   time.Time
+	acceptedConfig  *acceptedConfig
+	loadedInterface string
+	httpClient      *http.Client
 
-	cacheMu          sync.Mutex
-	delayCache       map[string]int
-	probeSuccess     map[string]int
-	testStateCache   map[string]string
-	providerCache    map[string]string
+	cacheMu        sync.Mutex
+	generation     uint64
+	replacing      chan struct{}
+	hasProviders   bool
+	probeContext   context.Context
+	cancelProbes   context.CancelFunc
+	cancelDownload context.CancelFunc
+	catalog        *nodeCatalog
+	nodeRevision   uint64
+	failover       routeRecovery
+	delayCache     map[string]nodeDelay
+	pendingDelays  map[string]context.Context
+	providerCache  map[string]string
 }
 
 func NewMihomoProcess(binaryPath, userDataDir string, platform PlatformAdapter, logLine func(string), onUnexpectedExit func(string)) *MihomoProcess {
@@ -238,21 +229,22 @@ func NewMihomoProcess(binaryPath, userDataDir string, platform PlatformAdapter, 
 		platform:         platform,
 		logLine:          logLine,
 		onUnexpectedExit: onUnexpectedExit,
+		routeHint:        make(chan struct{}, 1),
 		httpClient: &http.Client{
-			Timeout:   5 * time.Second,
-			Transport: &http.Transport{Proxy: nil},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			Timeout:       5 * time.Second,
+			Transport:     &http.Transport{DisableCompression: true, IdleConnTimeout: 30 * time.Second, MaxIdleConns: delayTestConcurrency * len(delayTargets), MaxIdleConnsPerHost: delayTestConcurrency * len(delayTargets)},
 		},
-		delayCache:     map[string]int{},
-		probeSuccess:   map[string]int{},
-		testStateCache: map[string]string{},
-		providerCache:  map[string]string{},
+		delayCache:    map[string]nodeDelay{},
+		pendingDelays: map[string]context.Context{},
+		providerCache: map[string]string{},
 	}
 }
 
 func (m *MihomoProcess) IsRunning() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.cmd != nil && !m.stopping
+	return m.cmd != nil && m.ports.ControllerPort > 0 && !m.stopping
 }
 
 func (m *MihomoProcess) Ports() RuntimePorts {
@@ -261,6 +253,14 @@ func (m *MihomoProcess) Ports() RuntimePorts {
 	return m.ports
 }
 
+func (m *MihomoProcess) tunnelTarget() TunnelTarget {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cmd == nil || m.cmd.Process == nil || m.ports.MixedPort == 0 || m.stopping {
+		return TunnelTarget{}
+	}
+	return TunnelTarget{ProcessID: uint32(m.cmd.Process.Pid), MixedPort: m.ports.MixedPort, DNSPort: m.ports.DNSPort}
+}
 func (m *MihomoProcess) LoadedSubscriptionURL() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -281,180 +281,206 @@ func (m *MihomoProcess) workDir() string {
 	return filepath.Join(m.userDataDir, "mihomo")
 }
 
-func (m *MihomoProcess) fetchSubscriptionText(ctx context.Context, subURL string) string {
-	subURL = strings.TrimSpace(subURL)
-	if subURL == "" {
-		return ""
-	}
-	u, err := url.Parse(subURL)
-	if err != nil {
-		return ""
-	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackURL(subURL)) {
-		return ""
-	}
-	cacheDir := m.workDir()
-	_ = os.MkdirAll(cacheDir, 0700)
-	sum := sha256.Sum256([]byte(subURL))
-	cachePath := filepath.Join(cacheDir, "subscription-cache-"+hex.EncodeToString(sum[:])+".yaml")
-
-	client := newDirectHTTPClient(15 * time.Second)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, subURL, nil)
-	if err == nil {
-		req.Header.Set("User-Agent", mihomoUserAgent)
-		resp, doErr := client.Do(req)
-		if doErr == nil {
-			defer resp.Body.Close()
-			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-				body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxSubscriptionBody+1))
-				if readErr == nil && len(body) <= maxSubscriptionBody {
-					text := string(body)
-					if IsUsableSubscriptionYAML(text) {
-						_ = os.WriteFile(cachePath, body, 0600)
-						return text
-					}
-				}
-			}
-		}
-	}
-	if cached, err := os.ReadFile(cachePath); err == nil {
-		text := string(cached)
-		if IsUsableSubscriptionYAML(text) {
-			return text
-		}
-	}
-	return ""
-}
-
 func (m *MihomoProcess) readPhysicalUplink(ctx context.Context) (string, error) {
 	return m.platform.ResolvePhysicalUplink(ctx)
 }
 
-func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteCfg *RemoteControlConfig) (RuntimePorts, error) {
-	if strings.TrimSpace(settings.SubscriptionURL) == "" {
-		return RuntimePorts{}, errors.New("请先配置订阅地址")
+// Keep one Windows handle after hashing. Only an OS-enforced deny-write
+// and deny-delete handle can authorize reuse. File metadata alone cannot.
+type verifiedCore struct {
+	file   *os.File
+	info   os.FileInfo
+	digest string
+}
+
+func (m *MihomoProcess) releaseCore() {
+	if m.verifiedCore != nil {
+		m.verifiedCore.file.Close()
+		m.verifiedCore = nil
 	}
+}
+
+func (m *MihomoProcess) verifyBinary() error {
+	if len(m.expectedHash) != 64 {
+		return errors.New("缺少内核校验信息")
+	}
+	info, err := os.Lstat(m.binaryPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("未找到内置代理内核")
+	}
+	if prior := m.verifiedCore; prior != nil {
+		if prior.digest == m.expectedHash && os.SameFile(prior.info, info) {
+			return nil
+		}
+		m.releaseCore()
+	}
+	f, pinned, err := openCoreFile(m.binaryPath)
+	if err != nil {
+		return errors.New("无法读取内置代理内核")
+	}
+	actual, err := f.Stat()
+	if err != nil || !actual.Mode().IsRegular() || !os.SameFile(info, actual) {
+		f.Close()
+		return errCoreIntegrity
+	}
+	hash := sha256.New()
+	if _, err = io.Copy(hash, f); err != nil || hex.EncodeToString(hash.Sum(nil)) != m.expectedHash {
+		f.Close()
+		return errCoreIntegrity
+	}
+	if pinned {
+		m.verifiedCore = &verifiedCore{file: f, info: actual, digest: m.expectedHash}
+	} else {
+		f.Close()
+	}
+	return nil
+}
+
+// A parent directory could have changed during a subscription download.
+// Match the execution path to the protected file directly before launch.
+func (m *MihomoProcess) startCoreProcess(cmd *exec.Cmd) (func(), error) {
+	if pinned := m.verifiedCore; pinned != nil {
+		if info, err := os.Lstat(cmd.Path); err != nil || !info.Mode().IsRegular() || !os.SameFile(info, pinned.info) {
+			m.releaseCore()
+			return nil, errCoreIntegrity
+		}
+	}
+	return m.platform.StartChildProcess(cmd)
+}
+
+var errCoreIntegrity = errors.New("内核校验失败，请重新安装")
+var errRejectedConfig = errors.New("订阅配置校验失败")
+var errEarlyExit = errors.New("代理内核启动后提前退出")
+
+func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteCfg *RemoteControlConfig, source subscriptionSource) (RuntimePorts, error) {
 	ports, err := AllocateDistinctRuntimePorts()
 	if err != nil {
 		return RuntimePorts{}, fmt.Errorf("分配本地端口失败: %w", err)
 	}
-	var physIface string
-	if settings.TUNEnabled {
-		physIface, err = m.readPhysicalUplink(ctx)
-		if err != nil {
-			return RuntimePorts{}, err
-		}
-	}
-	subText := m.fetchSubscriptionText(ctx, settings.SubscriptionURL)
-	ruleProfile := settings.RuleProfile
-	if remoteCfg != nil && (remoteCfg.RuleProfile == "ruleset" || remoteCfg.RuleProfile == "subscription") {
-		ruleProfile = remoteCfg.RuleProfile
-	}
-	cfgYAML, err := BuildMihomoConfig(MihomoConfigInput{
-		SubscriptionURL:        settings.SubscriptionURL,
-		Secret:                 settings.ControllerSecret,
-		Mode:                   settings.Mode,
-		Strategy:               settings.Strategy,
-		RuleProfile:            ruleProfile,
-		DNSEnhanced:            settings.DNSEnhanced,
-		SnifferEnabled:         settings.SnifferEnabled,
-		TUNEnabled:             settings.TUNEnabled,
-		AllowLan:               settings.AllowLan,
-		SubscriptionConfigText: subText,
-		RemoteConfig:           remoteCfg,
-		Ports:                  ports,
-		PhysicalInterface:      physIface,
-	})
+	candidate, err := m.prepareConfiguration(ctx, settings, remoteCfg, ports, source, nil, nil)
 	if err != nil {
 		return RuntimePorts{}, err
 	}
+	if err = m.Stop(); err != nil {
+		return RuntimePorts{}, err
+	}
+	result, err := m.launch(ctx, settings, ports, candidate)
+	// Only a definite parse refusal is eligible for fallback. Do not retry
+	// a cancelled operation, an ownership conflict or a process failure.
+	if !errors.Is(err, errRejectedConfig) || source != startupSubscription || candidate.cached || ctx.Err() != nil {
+		return result, err
+	}
+	saved, e := m.prepareConfiguration(ctx, settings, remoteCfg, ports, currentSubscription, nil, nil)
+	if e != nil {
+		if ctx.Err() != nil {
+			return RuntimePorts{}, ctx.Err()
+		}
+		return RuntimePorts{}, err
+	}
+	result, err = m.launch(ctx, settings, ports, saved)
+	if err == nil && m.logLine != nil {
+		m.logLine("订阅配置无效，已加载上次验证通过的订阅")
+	}
+	return result, err
+}
 
+func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports RuntimePorts, candidate *configurationCandidate) (RuntimePorts, error) {
+	if err := ctx.Err(); err != nil {
+		return RuntimePorts{}, err
+	}
 	workDir := m.workDir()
-	if err := os.MkdirAll(workDir, 0700); err != nil {
-		return RuntimePorts{}, err
-	}
-	valDir, err := os.MkdirTemp(workDir, ".validation-")
+	cmd := exec.Command(m.binaryPath, "-d", workDir, "-f", "-")
+	cmd.Dir = workDir
+	cmd.Env = append(m.mihomoEnv(), "YOUYU_MANAGED_STDIN=1")
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return RuntimePorts{}, err
 	}
-	defer os.RemoveAll(valDir)
-	candidate := filepath.Join(valDir, "config.yaml")
-	if err := os.WriteFile(candidate, []byte(cfgYAML), 0600); err != nil {
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
 		return RuntimePorts{}, err
 	}
-	valCtx, valCancel := context.WithTimeout(ctx, 15*time.Second)
-	valCmd := exec.CommandContext(valCtx, m.binaryPath, "-t", "-d", valDir, "-f", candidate)
-	valCmd.Env = m.mihomoEnv()
-	valOut, valErr := valCmd.CombinedOutput()
-	valCancel()
-	if valErr != nil {
-		if m.logLine != nil && len(valOut) > 0 {
-			m.logLine("[mihomo] 配置校验失败: " + strings.TrimSpace(string(valOut)))
-		}
-		return RuntimePorts{}, errors.New("订阅配置校验失败")
-	}
-
-	configPath := filepath.Join(workDir, "config.yaml")
-	tmpCfg := filepath.Join(workDir, ".config.tmp.yaml")
-	if err := os.WriteFile(tmpCfg, []byte(cfgYAML), 0600); err != nil {
+	input, err := cmd.StdinPipe()
+	if err != nil {
 		return RuntimePorts{}, err
 	}
-	if err := os.Rename(tmpCfg, configPath); err != nil {
-		_ = os.Remove(tmpCfg)
-		return RuntimePorts{}, err
-	}
-
-	if err := m.Stop(); err != nil {
-		return RuntimePorts{}, err
-	}
-
-	cmd := exec.Command(m.binaryPath, "-d", workDir, "-f", configPath)
-	cmd.Dir = workDir
-	cmd.Env = m.mihomoEnv()
-	m.platform.PrepareChildProcess(cmd)
-	stdout, _ := cmd.StdoutPipe()
-	stderr, _ := cmd.StderrPipe()
-	if err := cmd.Start(); err != nil {
+	release, err := m.startCoreProcess(cmd)
+	if err != nil {
+		_ = input.Close()
 		return RuntimePorts{}, fmt.Errorf("启动代理内核失败: %w", err)
 	}
+	sent := make(chan error, 1)
+	go func() {
+		_, err := input.Write(candidate.config)
+		sent <- err
+		_ = input.Close()
+	}()
+	ready := make(chan struct{}, 1)
+	var accepted atomic.Bool
 	done := make(chan struct{})
 	m.mu.Lock()
 	m.cmd = cmd
 	m.done = done
 	m.stopping = false
-	m.ports = ports
-	m.secret = settings.ControllerSecret
-	m.loadedSubURL = settings.SubscriptionURL
-	m.loadedInterface = physIface
 	m.mu.Unlock()
 
-	streamLogs := func(r io.Reader) {
+	streamLogs := func(r io.Reader, output bool) {
 		if r == nil {
 			return
 		}
-		sc := bufio.NewScanner(r)
-		sc.Buffer(make([]byte, 8192), 256*1024)
+		sc := coreLogScanner(r)
 		for sc.Scan() {
-			if line := strings.TrimSpace(sc.Text()); line != "" && m.logLine != nil {
-				m.logLine("[mihomo] " + line)
+			if output && bytes.Equal(sc.Bytes(), []byte("YouYu listeners ready")) {
+				if !accepted.Load() {
+					select {
+					case ready <- struct{}{}:
+					default:
+					}
+				}
+				continue
+			}
+			// Startup diagnostics for a rejected configuration may contain
+			// untrusted values. Do not forward them to the UI or log.
+			if !accepted.Load() {
+				continue
+			}
+			if output && bytes.Equal(sc.Bytes(), []byte("YouYu route check")) {
+				// Only a wake-up. The tracker must still read a matching,
+				// authenticated failure from the active controller.
+				select {
+				case m.routeHint <- struct{}{}:
+				default:
+				}
+				continue
+			}
+			if line := bytes.TrimSpace(sc.Bytes()); len(line) != 0 && m.logLine != nil {
+				m.logLine("[mihomo] " + string(line))
 			}
 		}
 	}
-	go streamLogs(stdout)
-	go streamLogs(stderr)
+	go streamLogs(stdout, true)
+	go streamLogs(stderr, false)
 
 	go func() {
 		waitErr := cmd.Wait()
+		release()
 		m.mu.Lock()
 		expected := m.stopping
 		same := m.cmd == cmd
 		if same {
 			m.cmd = nil
+			m.ports = RuntimePorts{}
+			m.secret = ""
+			m.loadedInterface = ""
 			m.loadedSubURL = ""
 		}
 		m.mu.Unlock()
+		if same {
+			m.resetNodes()
+		}
+		m.httpClient.CloseIdleConnections()
 		close(done)
-		if same && !expected && m.onUnexpectedExit != nil {
+		if same && !expected && accepted.Load() && m.onUnexpectedExit != nil {
 			reason := "mihomo exited"
 			if waitErr != nil {
 				reason = waitErr.Error()
@@ -463,18 +489,78 @@ func (m *MihomoProcess) Start(ctx context.Context, settings AppSettings, remoteC
 		}
 	}()
 
-	if err := m.waitForController(ctx, ports.ControllerPort, settings.ControllerSecret, done); err != nil {
+	if err := m.waitForController(ctx, uint32(cmd.Process.Pid), ports, settings.ControllerSecret, done, ready); err != nil {
+		if errors.Is(err, errEarlyExit) && cmd.ProcessState.ExitCode() == 78 {
+			return RuntimePorts{}, errRejectedConfig
+		}
+		return RuntimePorts{}, errors.Join(err, m.Stop())
+	}
+	// Managed startup reads through EOF before emitting the readiness hint.
+	// Never accept a truncated but still parseable document.
+	if err := <-sent; err != nil {
+		return RuntimePorts{}, errors.Join(errors.New("无法完整写入代理配置"), m.Stop())
+	}
+	m.mu.Lock()
+	running := m.cmd == cmd && !m.stopping
+	// Other window requests must never learn or use the listener before
+	// the ownership and authentication checks above have succeeded.
+	if running {
+		m.ports = ports
+		m.secret = settings.ControllerSecret
+		m.loadedSubURL = settings.SubscriptionURL
+		m.liveMode = settings.Mode
+		m.loadedInterface = candidate.physicalInterface
+	}
+	accepted.Store(running)
+	m.mu.Unlock()
+	if !running {
+		return RuntimePorts{}, errEarlyExit
+	}
+	m.cacheMu.Lock()
+	m.hasProviders = candidate.hasProviders
+	m.cacheMu.Unlock()
+
+	if err = ctx.Err(); err != nil {
 		_ = m.Stop()
 		return RuntimePorts{}, err
 	}
-
-	// Apply saved strategy / selected node best-effort after startup.
-	if settings.Strategy == "manual" && settings.SelectedNode != "" {
-		_ = m.SelectNode(ctx, settings.SelectedNode)
-	} else if settings.Strategy != "" && settings.Strategy != "manual" {
-		_ = m.SelectStrategy(ctx, settings.Strategy)
+	if err = m.restoreSelection(ctx, settings, candidate); err != nil {
+		return RuntimePorts{}, errors.Join(err, m.Stop())
+	}
+	// Only admitted configurations become the rollback payload for hot reload.
+	if err = writeFileAtomic(filepath.Join(workDir, "config.yaml"), candidate.config); err != nil {
+		return RuntimePorts{}, errors.Join(err, m.Stop())
+	}
+	if err = m.acceptSubscription(candidate, nil); err != nil && m.logLine != nil {
+		m.logLine("无法保存已验证的订阅")
 	}
 	return ports, nil
+}
+
+func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings, sample selectionSample) error {
+	if settings.Strategy == "manual" {
+		if settings.SelectedNode == "" {
+			return m.selectStrategy(ctx, "auto", sample)
+		}
+		_, _, err := m.selectNode(ctx, settings.SelectedNode, sample, nil)
+		return err
+	}
+	return m.selectStrategy(ctx, settings.Strategy, sample)
+}
+
+func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettings, candidate *configurationCandidate) error {
+	if candidate.managed && settings.Strategy == "auto" {
+		return nil // Already the default of the freshly created groups.
+	}
+	err := m.applySelection(ctx, settings, nil)
+	if errors.Is(err, errNodeMissing) && ctx.Err() == nil {
+		// Preserve the saved preference in case the node reappears.
+		err = m.selectStrategy(ctx, "auto", nil)
+		if err == nil && m.logLine != nil {
+			m.logLine("原节点不可用，已使用订阅默认节点")
+		}
+	}
+	return err
 }
 
 func (m *MihomoProcess) mihomoEnv() []string {
@@ -490,9 +576,16 @@ func (m *MihomoProcess) Stop() error {
 		return nil
 	}
 	m.stopping = true
+	m.ports = RuntimePorts{}
+	m.secret = ""
 	m.mu.Unlock()
 
 	m.platform.TerminateChildProcess(cmd, done)
+	select {
+	case <-done:
+	default:
+		return errors.New("代理内核尚未退出，请重试")
+	}
 	m.mu.Lock()
 	if m.cmd == cmd {
 		m.cmd = nil
@@ -503,24 +596,44 @@ func (m *MihomoProcess) Stop() error {
 	return nil
 }
 
-func (m *MihomoProcess) waitForController(ctx context.Context, port int, secret string, done <-chan struct{}) error {
+func (m *MihomoProcess) waitForController(ctx context.Context, pid uint32, ports RuntimePorts, secret string, done, ready <-chan struct{}) error {
+	port := ports.ControllerPort
 	deadline := time.Now().Add(15 * time.Second)
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	// Avoid repeated process-wide listener scans during cold startup. This
+	// signal is only a hint, never a substitute for ownership and auth.
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+		return errEarlyExit
+	case <-ready:
+	case <-timer.C:
+		return errors.New("代理内核启动超时")
+	}
+	wait := 10 * time.Millisecond
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-done:
-			return errors.New("代理内核启动后提前退出")
+			return errEarlyExit
 		default:
 		}
-		reqCtx, cancel := context.WithTimeout(ctx, time.Second)
-		req, _ := http.NewRequestWithContext(reqCtx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/version", port), nil)
-		req.Header.Set("Authorization", "Bearer "+secret)
-		resp, err := m.httpClient.Do(req)
-		cancel()
-		if err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		// Do not send the controller credential until the spawned core owns
+		// the loopback listeners. Platform wrappers cannot opt out of this.
+		if ownsRuntimePorts(pid, ports) {
+			reqCtx, cancel := context.WithTimeout(ctx, time.Second)
+			req, _ := http.NewRequestWithContext(reqCtx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/version", port), nil)
+			req.Header.Set("Authorization", "Bearer "+secret)
+			resp, err := m.httpClient.Do(req)
+			if err == nil {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+				_ = resp.Body.Close()
+			}
+			cancel()
+			if err == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 				return nil
 			}
 		}
@@ -528,14 +641,41 @@ func (m *MihomoProcess) waitForController(ctx context.Context, port int, secret 
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-done:
-			return errors.New("代理内核启动后提前退出")
-		case <-time.After(150 * time.Millisecond):
+			return errEarlyExit
+		case <-time.After(wait):
+			wait = min(wait*2, 200*time.Millisecond)
 		}
 	}
-	return fmt.Errorf("mihomo controller not ready on 127.0.0.1:%d", port)
+	return errors.New("内核启动超时，请检查本地端口是否被占用")
+}
+
+// One oversized diagnostic must not stop the reader and eventually block
+// the child on a full pipe. Discard every fragment up to the next newline.
+func coreLogScanner(r io.Reader) *bufio.Scanner {
+	const limit = 256 << 10
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 8192), limit)
+	dropping := false
+	sc.Split(func(data []byte, eof bool) (int, []byte, error) {
+		n, line, err := bufio.ScanLines(data, eof)
+		if n == 0 && len(data) >= limit {
+			dropping = true
+			return len(data), nil, nil
+		}
+		if dropping && n != 0 {
+			dropping = false
+			return n, nil, err
+		}
+		return n, line, err
+	})
+	return sc
 }
 
 func (m *MihomoProcess) ctrlRequest(ctx context.Context, method, path string, body any, out any) error {
+	return m.controller(ctx, m.httpClient, method, path, body, out)
+}
+
+func (m *MihomoProcess) controller(ctx context.Context, client *http.Client, method, path string, body any, out any) error {
 	m.mu.Lock()
 	port, secret := m.ports.ControllerPort, m.secret
 	m.mu.Unlock()
@@ -550,9 +690,7 @@ func (m *MihomoProcess) ctrlRequest(ctx context.Context, method, path string, bo
 		}
 		reader = bytes.NewReader(raw)
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, method, fmt.Sprintf("http://127.0.0.1:%d%s", port, path), reader)
+	req, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://127.0.0.1:%d%s", port, path), reader)
 	if err != nil {
 		return err
 	}
@@ -560,106 +698,132 @@ func (m *MihomoProcess) ctrlRequest(ctx context.Context, method, path string, bo
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := m.httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("mihomo api failed: %d", resp.StatusCode)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return controllerStatus(resp.StatusCode)
 	}
 	if out == nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return nil
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 8*1024*1024))
-	if err != nil {
-		return err
+	const limit = 8 << 20
+	data := controllerBuffers.Get().(*bytes.Buffer)
+	_, err = data.ReadFrom(io.LimitReader(resp.Body, limit+1))
+	if err == nil {
+		if data.Len() > limit {
+			return errors.New("内核响应过大")
+		}
+		err = json.Unmarshal(data.Bytes(), out)
 	}
-	return json.Unmarshal(data, out)
+	if data.Cap() <= 512<<10 {
+		data.Reset()
+		controllerBuffers.Put(data)
+	}
+	return err
 }
 
+type controllerStatus int
+
+func (s controllerStatus) Error() string { return fmt.Sprintf("mihomo api failed: %d", s) }
+
+var controllerBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+
 type mihomoProxyItem struct {
-	Type    string `json:"type"`
-	Now     string `json:"now"`
+	Delay   int      `json:"delay"`
+	Type    string   `json:"type"`
+	Now     string   `json:"now"`
+	Fixed   string   `json:"fixed"`
 	All     []string `json:"all"`
 	History []struct {
 		Delay int `json:"delay"`
 	} `json:"history"`
 }
 
-func (m *MihomoProcess) readProxies(ctx context.Context) (map[string]mihomoProxyItem, error) {
-	var resp struct {
-		Proxies map[string]mihomoProxyItem `json:"proxies"`
+// Selection only follows group membership and the active child. The offline
+// core's /group API omits the full per-node histories and connection options.
+func (m *MihomoProcess) readGroups(ctx context.Context) (map[string]mihomoProxyItem, error) {
+	var response struct {
+		Proxies []struct {
+			Name string
+			mihomoProxyItem
+		}
 	}
-	if err := m.ctrlRequest(ctx, http.MethodGet, "/proxies", nil, &resp); err != nil {
+	if err := m.ctrlRequest(ctx, http.MethodGet, "/group", nil, &response); err != nil {
 		return nil, err
 	}
-	if resp.Proxies == nil {
-		resp.Proxies = map[string]mihomoProxyItem{}
+	groups := make(map[string]mihomoProxyItem, len(response.Proxies))
+	for _, group := range response.Proxies {
+		groups[group.Name] = group.mihomoProxyItem
 	}
-	return resp.Proxies, nil
+	return groups, nil
 }
 
-type providerNodeEntry struct {
-	provider string
-	name     string
-	item     mihomoProxyItem
+// During a single controller read, groups can overlap or form cycles.
+// Each traversal gets a fresh mark. Only name eligibility is shared across
+// groups, so every candidate receives its own exact unique node count.
+type groupMembers struct {
+	groups map[string]mihomoProxyItem
+	seen   map[string]int // -1 for an excluded name, positive for a traversal
+	pass   int
+	nodes  []string
 }
 
-func (m *MihomoProcess) readProviderNodes(ctx context.Context) []providerNodeEntry {
-	var resp struct {
-		Providers map[string]struct {
-			Proxies []struct {
-				Name    string   `json:"name"`
-				Type    string   `json:"type"`
-				Now     string   `json:"now"`
-				All     []string `json:"all"`
-				History []struct {
-					Delay int `json:"delay"`
-				} `json:"history"`
-			} `json:"proxies"`
-		} `json:"providers"`
-	}
-	if err := m.ctrlRequest(ctx, http.MethodGet, "/providers/proxies", nil, &resp); err != nil {
-		return nil
-	}
-	seen := map[string]bool{}
-	var out []providerNodeEntry
-	for provName, prov := range resp.Providers {
-		if provName == "default" {
+func (g *groupMembers) visit(names []string) {
+	for _, name := range names {
+		stamp := g.seen[name]
+		if stamp < 0 || stamp == g.pass {
 			continue
 		}
-		for _, p := range prov.Proxies {
-			if p.Name == "" || seen[p.Name] || builtInProxyNames[p.Name] || strategyTargetSet[p.Name] || IsBlockedSelectableNodeName(p.Name) {
-				continue
-			}
-			seen[p.Name] = true
-			out = append(out, providerNodeEntry{
-				provider: provName,
-				name:     p.Name,
-				item:     mihomoProxyItem{Type: p.Type, Now: p.Now, All: p.All, History: p.History},
-			})
+		item := g.groups[name]
+		if stamp == 0 && (builtInProxyNames[name] || len(item.All) == 0 && (strategyTargetSet[name] || IsBlockedSelectableNodeName(name))) {
+			g.seen[name] = -1
+			continue
+		}
+		g.seen[name] = g.pass
+		if len(item.All) != 0 {
+			g.visit(item.All)
+		} else {
+			g.nodes = append(g.nodes, name)
 		}
 	}
-	return out
+}
+
+func (g *groupMembers) collect(names []string, others ...[]string) []string {
+	if g.seen == nil {
+		g.seen = make(map[string]int, len(names))
+		g.nodes = make([]string, 0, len(names))
+	}
+	g.pass++
+	g.nodes = g.nodes[:0]
+	g.visit(names)
+	for _, group := range others {
+		g.visit(group)
+	}
+	return g.nodes
 }
 
 func findSelector(proxies map[string]mihomoProxyItem) (string, mihomoProxyItem, bool) {
+	members := groupMembers{groups: proxies}
+	return members.selector()
+}
+
+func (g *groupMembers) selector() (string, mihomoProxyItem, bool) {
+	proxies := g.groups
 	if item, ok := proxies[SelectorName]; ok && len(item.All) > 0 {
 		return SelectorName, item, true
 	}
-	type cand struct {
-		name  string
-		item  mihomoProxyItem
-		score int
-	}
-	var cands []cand
+	var bestName string
+	var bestScore int
 	for name, item := range proxies {
 		if len(item.All) == 0 || builtInProxyNames[name] {
 			continue
 		}
-		nodes := collectSelectableNodes(proxies, item.All)
+		nodes := g.collect(item.All)
 		if len(nodes) == 0 {
 			continue
 		}
@@ -679,13 +843,11 @@ func findSelector(proxies map[string]mihomoProxyItem) (string, mihomoProxyItem, 
 		if lt == "urltest" || lt == "url-test" || lt == "fallback" || lt == "load-balance" || lt == "loadbalance" {
 			score -= 2000
 		}
-		cands = append(cands, cand{name, item, score})
+		if bestName == "" || score > bestScore || score == bestScore && name < bestName {
+			bestName, bestScore = name, score
+		}
 	}
-	if len(cands) == 0 {
-		return "", mihomoProxyItem{}, false
-	}
-	sort.Slice(cands, func(i, j int) bool { return cands[i].score > cands[j].score })
-	return cands[0].name, cands[0].item, true
+	return bestName, proxies[bestName], bestName != ""
 }
 
 func findCurrentSelector(proxies map[string]mihomoProxyItem) (mihomoProxyItem, bool) {
@@ -701,29 +863,23 @@ func findCurrentSelector(proxies map[string]mihomoProxyItem) (mihomoProxyItem, b
 	return item, ok
 }
 
-func collectSelectableNodes(proxies map[string]mihomoProxyItem, names []string) []string {
-	var nodes []string
-	seen := map[string]bool{}
-	var visit func(string)
-	visit = func(name string) {
+// A load-balancing group may not expose a single current child. In that
+// case stop at the first selectable leaf instead of materializing all of them.
+func firstSelectableNode(proxies map[string]mihomoProxyItem, names []string, seen map[string]bool) string {
+	for _, name := range names {
 		if seen[name] || builtInProxyNames[name] {
-			return
+			continue
 		}
-		seen[name] = true
-		if item, ok := proxies[name]; ok && len(item.All) > 0 {
-			for _, child := range item.All {
-				visit(child)
+		if item := proxies[name]; len(item.All) > 0 {
+			seen[name] = true
+			if n := firstSelectableNode(proxies, item.All, seen); n != "" {
+				return n
 			}
-			return
-		}
-		if !strategyTargetSet[name] && !IsBlockedSelectableNodeName(name) {
-			nodes = append(nodes, name)
+		} else if !strategyTargetSet[name] && !IsBlockedSelectableNodeName(name) {
+			return name
 		}
 	}
-	for _, n := range names {
-		visit(n)
-	}
-	return nodes
+	return ""
 }
 
 func resolveProxyNode(proxies map[string]mihomoProxyItem, name string, visited map[string]bool) string {
@@ -746,10 +902,7 @@ func resolveProxyNode(proxies map[string]mihomoProxyItem, name string, visited m
 			return r
 		}
 	}
-	if selectable := collectSelectableNodes(proxies, item.All); len(selectable) > 0 {
-		return selectable[0]
-	}
-	return ""
+	return firstSelectableNode(proxies, item.All, map[string]bool{})
 }
 
 func resolveCurrentNode(proxies map[string]mihomoProxyItem, sel mihomoProxyItem) string {
@@ -760,97 +913,26 @@ func resolveCurrentNode(proxies map[string]mihomoProxyItem, sel mihomoProxyItem)
 	if r := resolveProxyNode(proxies, cur, map[string]bool{}); r != "" {
 		return r
 	}
-	if selectable := collectSelectableNodes(proxies, sel.All); len(selectable) > 0 {
-		return selectable[0]
+	if name := firstSelectableNode(proxies, sel.All, map[string]bool{}); name != "" {
+		return name
 	}
 	return cur
 }
 
-func latestDelayFromItem(item mihomoProxyItem) *int {
+func latestDelayFromItem(item mihomoProxyItem) int {
+	if item.Delay > 0 && item.Delay < delayTestTimeoutMs {
+		return item.Delay
+	}
 	for i := len(item.History) - 1; i >= 0; i-- {
 		d := item.History[i].Delay
 		if d > 0 && d < delayTestTimeoutMs {
-			v := d
-			return &v
+			return d
 		}
 	}
-	return nil
+	return 0
 }
 
-func (m *MihomoProcess) ListNodes(ctx context.Context) ([]ProxyNode, error) {
-	proxies, err := m.readProxies(ctx)
-	if err != nil {
-		return nil, err
-	}
-	provNodes := m.readProviderNodes(ctx)
-	provMap := map[string]mihomoProxyItem{}
-	m.cacheMu.Lock()
-	m.providerCache = map[string]string{}
-	for _, pn := range provNodes {
-		m.providerCache[pn.name] = pn.provider
-		provMap[pn.name] = pn.item
-	}
-	m.cacheMu.Unlock()
-
-	_, sel, _ := findSelector(proxies)
-	curSel, _ := findCurrentSelector(proxies)
-	currentNode := resolveCurrentNode(proxies, curSel)
-
-	seen := map[string]bool{}
-	var names []string
-	addName := func(n string) {
-		if seen[n] || builtInProxyNames[n] || strategyTargetSet[n] || IsBlockedSelectableNodeName(n) {
-			return
-		}
-		if item, ok := proxies[n]; ok && len(item.All) > 0 {
-			return
-		}
-		seen[n] = true
-		names = append(names, n)
-	}
-	for _, n := range collectSelectableNodes(proxies, sel.All) {
-		addName(n)
-	}
-	for _, item := range proxies {
-		if len(item.All) > 0 {
-			for _, n := range collectSelectableNodes(proxies, item.All) {
-				addName(n)
-			}
-		}
-	}
-	for _, pn := range provNodes {
-		addName(pn.name)
-	}
-
-	out := make([]ProxyNode, 0, len(names))
-	m.cacheMu.Lock()
-	for _, name := range names {
-		var d *int
-		if cached, ok := m.delayCache[name]; ok {
-			v := cached
-			d = &v
-		} else if item, ok := proxies[name]; ok {
-			d = latestDelayFromItem(item)
-		} else if item, ok := provMap[name]; ok {
-			d = latestDelayFromItem(item)
-		}
-		out = append(out, ProxyNode{
-			Name:      name,
-			Delay:     d,
-			Active:    name == currentNode,
-			TestState: m.testStateCache[name],
-		})
-	}
-	m.cacheMu.Unlock()
-	return out, nil
-}
-
-func (m *MihomoProcess) ListStrategies(ctx context.Context) ([]StrategyGroup, error) {
-	proxies, err := m.readProxies(ctx)
-	if err != nil {
-		return nil, err
-	}
-	_, sel, _ := findSelector(proxies)
+func strategiesFromProxies(proxies map[string]mihomoProxyItem, sel mihomoProxyItem) []StrategyGroup {
 	selected := sel.Now
 	if selected == "" {
 		selected = StrategyTargets["auto"]
@@ -868,7 +950,7 @@ func (m *MihomoProcess) ListStrategies(ctx context.Context) ([]StrategyGroup, er
 			Delay:  latestDelayFromItem(item),
 		})
 	}
-	return out, nil
+	return out
 }
 
 func DefaultStrategies(active string) []StrategyGroup {
@@ -885,7 +967,27 @@ func DefaultStrategies(active string) []StrategyGroup {
 }
 
 func (m *MihomoProcess) GetCurrentNode(ctx context.Context) (string, error) {
-	proxies, err := m.readProxies(ctx)
+	read, err := m.readableCatalog(ctx)
+	if err != nil {
+		return "", err
+	}
+	var current string
+	if read.catalog != nil && read.catalog.providerVersion == 0 {
+		_, current, err = m.readGroupState(ctx, read.catalog, false)
+	} else {
+		current, err = m.fullCurrentNode(ctx)
+	}
+	m.cacheMu.Lock()
+	stale := read.generation != m.generation
+	m.cacheMu.Unlock()
+	if stale {
+		return "", context.Canceled
+	}
+	return current, err
+}
+
+func (m *MihomoProcess) fullCurrentNode(ctx context.Context) (string, error) {
+	proxies, err := m.readGroups(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -893,168 +995,74 @@ func (m *MihomoProcess) GetCurrentNode(ctx context.Context) (string, error) {
 	return resolveCurrentNode(proxies, sel), nil
 }
 
-func (m *MihomoProcess) GetRuntimeStats(ctx context.Context, includeConnections bool) (RuntimeStats, error) {
-	var resp struct {
-		UploadTotal   int64                    `json:"uploadTotal"`
-		DownloadTotal int64                    `json:"downloadTotal"`
-		Connections   []RuntimeConnectionStats `json:"connections"`
-	}
-	if err := m.ctrlRequest(ctx, http.MethodGet, "/connections", nil, &resp); err != nil {
-		return RuntimeStats{}, err
-	}
-	stats := RuntimeStats{
-		ActiveConnections: len(resp.Connections),
-		UploadTotal:       resp.UploadTotal,
-		DownloadTotal:     resp.DownloadTotal,
-	}
-	if includeConnections {
-		if resp.Connections == nil {
-			stats.Connections = []RuntimeConnectionStats{}
-		} else {
-			stats.Connections = resp.Connections
-		}
-	}
-	return stats, nil
+// Only the tracker needs the transient list of connections waiting for a
+// response. Keep it out of UI snapshots and never fetch the global socket list.
+type controllerStats struct {
+	RuntimeStats
+	FailedGroup string                   `json:"failedGroup"`
+	FailedAt    int64                    `json:"failedAt"`
+	Waiting     []RuntimeConnectionStats `json:"waiting"`
+	Selected    map[string]string        `json:"selected"`
 }
 
-type selectionStep struct {
-	group    string
-	name     string
-	required bool
+func (m *MihomoProcess) readStats(ctx context.Context, sample bool) (controllerStats, error) {
+	path := "/connections/summary"
+	if sample {
+		path += "?sample=1"
+	}
+	var result controllerStats
+	err := m.ctrlRequest(ctx, http.MethodGet, path, nil, &result)
+	return result, err
 }
 
-func resolveSelectionStepsForGroup(proxies map[string]mihomoProxyItem, group, target string) []selectionStep {
-	top := proxies[group].All
-	for _, n := range top {
-		if n == target {
-			return []selectionStep{{group: group, name: target, required: true}}
+func (m *MihomoProcess) sampledNode(ctx context.Context, selected map[string]string) string {
+	name := SelectorName
+	if _, ok := selected[name]; !ok {
+		name = ""
+		for _, candidate := range effectiveCurrentGroups {
+			if _, ok := selected[candidate]; ok {
+				name = candidate
+				break
+			}
 		}
 	}
-	var findPath func(names []string, visited map[string]bool) []string
-	findPath = func(names []string, visited map[string]bool) []string {
-		for _, n := range names {
-			item, ok := proxies[n]
-			if !ok || len(item.All) == 0 || builtInProxyNames[n] || visited[n] {
-				continue
-			}
-			for _, child := range item.All {
-				if child == target {
-					return []string{n}
-				}
-			}
-			visited[n] = true
-			if sub := findPath(item.All, visited); sub != nil {
-				delete(visited, n)
-				return append([]string{n}, sub...)
-			}
-			delete(visited, n)
-		}
-		return nil
+	current := followSelection(name, len(selected), func(n string) (string, bool) { child, ok := selected[n]; return child, ok })
+	if current != "" {
+		return current
 	}
-	path := findPath(top, map[string]bool{group: true})
-	if len(path) == 0 {
-		return nil
-	}
-	steps := []selectionStep{{group: path[len(path)-1], name: target, required: true}}
-	for i := len(path) - 2; i >= 0; i-- {
-		steps = append(steps, selectionStep{group: path[i], name: path[i+1], required: true})
-	}
-	steps = append(steps, selectionStep{group: group, name: path[0], required: true})
-	return steps
+	current, _ = m.fullCurrentNode(ctx)
+	return current
 }
 
-func (m *MihomoProcess) SelectNode(ctx context.Context, name string) error {
-	if IsBlockedSelectableNodeName(name) {
-		return errors.New("mihomo node missing")
-	}
-	proxies, err := m.readProxies(ctx)
-	if err != nil {
-		return err
-	}
-	selName, _, ok := findSelector(proxies)
-	if !ok {
-		return errors.New("mihomo selector missing")
-	}
-	primary := resolveSelectionStepsForGroup(proxies, selName, name)
-	if len(primary) == 0 {
-		return errors.New("mihomo node missing")
-	}
-	stepMap := map[string]selectionStep{}
-	var order []string
-	for _, s := range primary {
-		stepMap[s.group] = s
-		order = append(order, s.group)
-	}
-	for grp, item := range proxies {
-		if len(item.All) == 0 || builtInProxyNames[grp] {
-			continue
-		}
-		for _, s := range resolveSelectionStepsForGroup(proxies, grp, name) {
-			if existing, exists := stepMap[s.group]; exists && existing.required {
-				continue
+// Follow only names read together, never the last displayed selection.
+func followSelection(name string, depthLimit int, child func(string) (string, bool)) string {
+	for depth := 0; name != "" && depth <= depthLimit; depth++ {
+		next, group := child(name)
+		if !group {
+			if depth == 0 {
+				return ""
 			}
-			req := s.group == SelectorName || s.group == "Final" || s.group == "GLOBAL" || s.group == "MESL"
-			s.required = req
-			if _, exists := stepMap[s.group]; !exists {
-				order = append(order, s.group)
+			if name == "DIRECT" || (!builtInProxyNames[name] && !IsBlockedSelectableNodeName(name)) {
+				return name
 			}
-			stepMap[s.group] = s
+			break
 		}
+		name = next
 	}
-	for _, grp := range order {
-		s := stepMap[grp]
-		err := m.ctrlRequest(ctx, http.MethodPut, "/proxies/"+url.PathEscape(s.group), map[string]string{"name": s.name}, nil)
-		if err != nil && s.required {
-			return err
-		}
-	}
-	deadline := time.Now().Add(6 * time.Second)
-	var last string
-	for time.Now().Before(deadline) {
-		p, err := m.readProxies(ctx)
-		if err == nil {
-			sel, _ := findCurrentSelector(p)
-			last = resolveCurrentNode(p, sel)
-			if last == name {
-				return nil
-			}
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
-	return fmt.Errorf("mihomo node selection not applied: expected %s, got %s", name, last)
-}
-
-func (m *MihomoProcess) SelectStrategy(ctx context.Context, strategy string) error {
-	target, ok := StrategyTargets[strategy]
-	if !ok {
-		return errors.New("无效的节点策略")
-	}
-	proxies, err := m.readProxies(ctx)
-	if err != nil {
-		return err
-	}
-	selName, _, ok := findSelector(proxies)
-	if !ok {
-		return errors.New("mihomo selector missing")
-	}
-	steps := resolveSelectionStepsForGroup(proxies, selName, target)
-	if len(steps) == 0 {
-		// Subscription might not define named strategy group; direct select best-effort.
-		return nil
-	}
-	for _, s := range steps {
-		if err := m.ctrlRequest(ctx, http.MethodPut, "/proxies/"+url.PathEscape(s.group), map[string]string{"name": s.name}, nil); err != nil {
-			return err
-		}
-	}
-	return nil
+	return ""
 }
 
 func (m *MihomoProcess) SetMode(ctx context.Context, mode string) error {
 	if mode != "rule" && mode != "global" && mode != "direct" {
 		return errors.New("无效的代理模式")
 	}
-	return m.ctrlRequest(ctx, http.MethodPatch, "/configs", map[string]string{"mode": mode}, nil)
+	if err := m.ctrlRequest(ctx, http.MethodPatch, "/configs", map[string]string{"mode": mode}, nil); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.liveMode = mode
+	m.mu.Unlock()
+	return nil
 }
 
 func (m *MihomoProcess) CloseConnection(ctx context.Context, id string) error {
@@ -1066,256 +1074,221 @@ func (m *MihomoProcess) CloseConnections(ctx context.Context) error {
 }
 
 func (m *MihomoProcess) FlushDNSCache(ctx context.Context) error {
-	_ = m.ctrlRequest(ctx, http.MethodPost, "/cache/fakeip/flush", nil, nil)
-	return nil
+	return m.ctrlRequest(ctx, http.MethodPost, "/cache/dns/flush", nil, nil)
 }
 
 func (m *MihomoProcess) UpdateProviders(ctx context.Context) error {
-	var resp struct {
-		Providers map[string]map[string]any `json:"providers"`
-	}
-	if err := m.ctrlRequest(ctx, http.MethodGet, "/providers/proxies", nil, &resp); err != nil {
+	var resp struct{ Names []string }
+	if err := m.ctrlRequest(ctx, http.MethodGet, "/providers/proxies?view=youyu-http", nil, &resp); err != nil {
 		return err
 	}
-	for name, p := range resp.Providers {
-		if name == "default" {
-			continue
-		}
-		vt, _ := p["vehicleType"].(string)
-		if vt != "" && !strings.EqualFold(vt, "HTTP") {
-			continue
-		}
-		if err := m.ctrlRequest(ctx, http.MethodPut, "/providers/proxies/"+url.PathEscape(name), nil, nil); err != nil {
-			return err
-		}
+	update := func(name string) error {
+		return m.ctrlRequest(ctx, http.MethodPut, "/providers/proxies/"+url.PathEscape(name), nil, nil)
 	}
-	return nil
+	if len(resp.Names) == 0 {
+		return nil
+	}
+	if len(resp.Names) == 1 {
+		return update(resp.Names[0])
+	}
+
+	// Each HTTP provider owns a distinct scoped cache. Limit downloads and
+	// parse buffers, and drain started PUTs on failure before releasing opMu.
+	queue, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	var next atomic.Uint64
+	var wg sync.WaitGroup
+	for range min(3, len(resp.Names)) {
+		wg.Go(func() {
+			for queue.Err() == nil {
+				i := int(next.Add(1)) - 1
+				if i >= len(resp.Names) {
+					return
+				}
+				if err := update(resp.Names[i]); err != nil {
+					stop(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return context.Cause(queue)
 }
 
-func (m *MihomoProcess) TestNodeDelay(ctx context.Context, name string, timeoutMs int) (*int, error) {
+type nodeDelay struct {
+	region    string
+	ms        int
+	successes int
+	checkedAt int64
+}
+
+// A batch belongs to the current subscription. Resetting it cancels both
+// pending HTTP work and the queue, including requests that have not begun.
+func (m *MihomoProcess) probeSession(parent context.Context) (context.Context, uint64, func()) {
+	m.cacheMu.Lock()
+	if m.replacing != nil {
+		m.cacheMu.Unlock()
+		ctx, cancel := context.WithCancel(parent)
+		cancel()
+		return ctx, 0, cancel
+	}
+	if m.probeContext == nil {
+		m.probeContext, m.cancelProbes = context.WithCancel(context.Background())
+	}
+	scope, generation := m.probeContext, m.generation
+	m.cacheMu.Unlock()
+	ctx, cancel := context.WithCancel(parent)
+	stop := context.AfterFunc(scope, cancel)
+	return ctx, generation, func() { stop(); cancel() }
+}
+
+func (m *MihomoProcess) TestNodeDelay(parent context.Context, name string, timeoutMs int) (*int, error) {
+	ctx, generation, done := m.probeSession(parent)
+	defer done()
+	return m.measureDelay(ctx, generation, name, timeoutMs, delayTargets)
+}
+
+func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, name string, timeoutMs int, targets []string) (*int, error) {
 	if timeoutMs <= 0 {
 		timeoutMs = delayTestTimeoutMs
 	}
 	m.cacheMu.Lock()
-	m.testStateCache[name] = "testing"
+	if m.generation != generation || ctx.Err() != nil {
+		m.cacheMu.Unlock()
+		return nil, context.Canceled
+	}
+	m.pendingDelays[name] = ctx
 	provider := m.providerCache[name]
 	m.cacheMu.Unlock()
 
-	var delays []int
+	path := proxyResource(name, provider)
+	if provider != "" {
+		path += "/healthcheck"
+	} else {
+		path += "/delay"
+	}
+	path += "?timeout=" + strconv.Itoa(timeoutMs) + "&url="
+	results := make([]int, len(targets))
 	var wg sync.WaitGroup
-	var mu sync.Mutex
-	for _, targetURL := range delayTargets {
-		wg.Add(1)
-		go func(u string) {
-			defer wg.Done()
-			var res struct {
-				Delay int `json:"delay"`
-			}
-			path := fmt.Sprintf("/proxies/%s/delay?timeout=%d&url=%s", url.PathEscape(name), timeoutMs, url.QueryEscape(u))
-			err := m.ctrlRequest(ctx, http.MethodGet, path, nil, &res)
-			if (err != nil || res.Delay <= 0 || res.Delay >= timeoutMs) && provider != "" {
-				pPath := fmt.Sprintf("/providers/proxies/%s/%s/healthcheck?timeout=%d&url=%s",
-					url.PathEscape(provider), url.PathEscape(name), timeoutMs, url.QueryEscape(u))
-				err = m.ctrlRequest(ctx, http.MethodGet, pPath, nil, &res)
-			}
-			if err == nil && res.Delay > 0 && res.Delay < timeoutMs {
-				mu.Lock()
-				delays = append(delays, res.Delay)
-				mu.Unlock()
-			}
-		}(targetURL)
+	probe := func(i int) {
+		var res struct{ Delay int }
+		if err := m.ctrlRequest(ctx, http.MethodGet, path+url.QueryEscape(targets[i]), nil, &res); err == nil && res.Delay > 0 && res.Delay < timeoutMs {
+			results[i] = res.Delay
+		}
+	}
+	for i := range targets {
+		if i == len(targets)-1 {
+			probe(i)
+		} else {
+			wg.Go(func() { probe(i) })
+		}
 	}
 	wg.Wait()
-	if ctx.Err() != nil {
-		m.cacheMu.Lock()
-		delete(m.testStateCache, name)
-		m.cacheMu.Unlock()
-		return nil, ctx.Err()
+	sum, successes := 0, 0
+	for _, delay := range results {
+		if delay > 0 {
+			sum += delay
+			successes++
+		}
 	}
-
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
-	m.probeSuccess[name] = len(delays)
-	if len(delays) == 0 {
-		delete(m.delayCache, name)
-		m.testStateCache[name] = "failed"
+	if m.generation != generation || m.pendingDelays[name] != ctx {
+		return nil, context.Canceled
+	}
+	delete(m.pendingDelays, name)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	measured := nodeDelay{successes: successes, checkedAt: time.Now().UnixNano()}
+	if successes != 0 {
+		measured.ms = (sum + successes/2) / successes
+	}
+	m.delayCache[name] = measured
+	m.nodeRevision++
+	if successes == 0 {
 		return nil, nil
 	}
-	sum := 0
-	for _, d := range delays {
-		sum += d
-	}
-	avg := int(math.Round(float64(sum) / float64(len(delays))))
-	m.delayCache[name] = avg
-	m.testStateCache[name] = "tested"
-	return &avg, nil
+	return &measured.ms, nil
 }
 
-func (m *MihomoProcess) TestAllNodes(ctx context.Context, nodes []ProxyNode, onTested func(ProxyNode)) error {
-	if len(nodes) == 0 {
-		var err error
-		nodes, err = m.ListNodes(ctx)
-		if err != nil {
-			return err
-		}
+func proxyResource(name, provider string) string {
+	if provider != "" {
+		return "/providers/proxies/" + url.PathEscape(provider) + "/" + url.PathEscape(name)
 	}
-	sem := make(chan struct{}, delayTestConcurrency)
-	var wg sync.WaitGroup
-	for _, node := range nodes {
-		if ctx.Err() != nil {
-			break
-		}
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(n ProxyNode) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			delay, err := m.TestNodeDelay(ctx, n.Name, delayTestTimeoutMs)
-			if err != nil {
-				return
-			}
-			n.Delay = delay
-			if delay != nil {
-				n.TestState = "tested"
-			} else {
-				n.TestState = "failed"
-			}
-			if onTested != nil {
-				onTested(n)
-			}
-		}(node)
-	}
-	wg.Wait()
-	return ctx.Err()
-}
-
-func (m *MihomoProcess) SelectBestUsableNode(ctx context.Context, policy NodeSelectionPolicy) (string, error) {
-	nodes, err := m.ListNodes(ctx)
-	if err != nil {
-		return "", err
-	}
-	var preferred, remaining []ProxyNode
-	for _, n := range nodes {
-		if IsNodeInPreferredRegion(n.Name, policy.PreferredRegion) {
-			preferred = append(preferred, n)
-		} else {
-			remaining = append(remaining, n)
-		}
-	}
-	if len(preferred) == 0 {
-		preferred = nodes
-		remaining = nil
-	}
-	if err := m.TestAllNodes(ctx, preferred, nil); err != nil {
-		return "", err
-	}
-	if best := m.pickBest(preferred); best != "" {
-		if err := m.SelectNode(ctx, best); err == nil {
-			return best, nil
-		}
-	}
-	if policy.RegionFallback == "global" && len(remaining) > 0 {
-		if err := m.TestAllNodes(ctx, remaining, nil); err != nil {
-			return "", err
-		}
-		if best := m.pickBest(remaining); best != "" {
-			if err := m.SelectNode(ctx, best); err == nil {
-				return best, nil
-			}
-		}
-	}
-	return "", errors.New("暂时没有可用节点")
+	return "/proxies/" + url.PathEscape(name)
 }
 
 func (m *MihomoProcess) pickBest(nodes []ProxyNode) string {
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
-	type ranked struct {
-		name    string
-		success int
-		delay   int
-	}
-	var list []ranked
+	var best string
+	var successes, delay int
+	cutoff := time.Now().Add(-autoDelayAge).UnixNano()
 	for _, n := range nodes {
-		d, ok := m.delayCache[n.Name]
-		if !ok || d <= 0 {
+		measured := m.delayCache[n.Name]
+		d := measured.ms
+		if d <= 0 || measured.checkedAt < cutoff {
 			continue
 		}
-		list = append(list, ranked{name: n.Name, success: m.probeSuccess[n.Name], delay: d})
-	}
-	if len(list) == 0 {
-		return ""
-	}
-	sort.Slice(list, func(i, j int) bool {
-		if list[i].success != list[j].success {
-			return list[i].success > list[j].success
+		count := measured.successes
+		if best == "" || count > successes || count == successes && d < delay {
+			best, successes, delay = n.Name, count, d
 		}
-		return list[i].delay < list[j].delay
-	})
-	return list[0].name
+	}
+	return best
 }
 
-// TestNodeBandwidth runs an opt-in, time-bounded (3-5s) single-thread download
-// probe through the active proxy to distinguish genuinely fast nodes from
-// low-ping but heavily rate-limited nodes.
-func (m *MihomoProcess) TestNodeBandwidth(ctx context.Context, nodeName string, durationSec int) NodeBandwidthResult {
-	if durationSec < 3 || durationSec > 5 {
-		durationSec = bandwidthTestDefaultSec
+// The controller dials the requested outbound directly. Never change routing,
+// close connections or try to restore a user's selection after a probe.
+func (m *MihomoProcess) TestNodeBandwidth(ctx context.Context, name string, seconds int) NodeBandwidthResult {
+	result := NodeBandwidthResult{NodeName: name}
+	if !m.IsRunning() {
+		result.Error = "先启动代理"
+		return result
 	}
-	res := NodeBandwidthResult{NodeName: nodeName}
-	ports := m.Ports()
-	if !m.IsRunning() || ports.MixedPort <= 0 {
-		res.Error = "先启动代理"
-		return res
+	if seconds < 3 || seconds > 5 {
+		seconds = bandwidthTestDefaultSec
 	}
-	if nodeName != "" {
-		prevNode, _ := m.GetCurrentNode(ctx)
-		if prevNode != "" && prevNode != nodeName {
-			defer func() {
-				restoreCtx, restoreCancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer restoreCancel()
-				if cur, err := m.GetCurrentNode(restoreCtx); err == nil && cur == nodeName {
-					_ = m.SelectNode(restoreCtx, prevNode)
-				}
-			}()
-		}
-		if err := m.SelectNode(ctx, nodeName); err != nil {
-			res.Error = err.Error()
-			return res
-		}
+	m.cacheMu.Lock()
+	if m.replacing != nil {
+		m.cacheMu.Unlock()
+		result.Error = "正在更新订阅"
+		return result
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, time.Duration(durationSec)*time.Second)
+	if m.cancelDownload != nil {
+		m.cacheMu.Unlock()
+		result.Error = "已有节点在测速"
+		return result
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	m.cancelDownload = cancel
+	generation, provider := m.generation, m.providerCache[name]
+	m.cacheMu.Unlock()
 	defer cancel()
-	client, err := newProxiedHTTPClient(fmt.Sprintf("http://127.0.0.1:%d", ports.MixedPort), time.Duration(durationSec+2)*time.Second)
-	if err != nil {
-		res.Error = err.Error()
-		return res
+
+	path := proxyResource(name, provider)
+	// The default 5s controller timeout would cut short a full 5s download.
+	client := &http.Client{Transport: m.httpClient.Transport, CheckRedirect: m.httpClient.CheckRedirect, Timeout: time.Duration(seconds+1) * time.Second}
+	var sample struct{ Bytes, DurationMs int64 }
+	err := m.controller(ctx, client, http.MethodPost, fmt.Sprintf("%s/bandwidth?seconds=%d", path, seconds), nil, &sample)
+	m.cacheMu.Lock()
+	current := generation == m.generation
+	if current {
+		m.cancelDownload = nil
 	}
-	req, _ := http.NewRequestWithContext(probeCtx, http.MethodGet, "https://speed.cloudflare.com/__down?bytes=10000000", nil)
-	req.Header.Set("User-Agent", "Mozilla/5.0 YouYu Bandwidth Check")
-	started := time.Now()
-	resp, err := client.Do(req)
-	if err != nil {
-		res.Error = err.Error()
-		return res
+	m.cacheMu.Unlock()
+	switch {
+	case !current || ctx.Err() != nil:
+		result.Error = "测速已取消"
+	case err != nil || sample.Bytes <= 0 || sample.DurationMs <= 0:
+		result.Error = "无法测得下载速度"
+	default:
+		result.Bytes = sample.Bytes
+		result.DurationMs = sample.DurationMs
+		result.BytesPerSecond = float64(sample.Bytes) * 1000 / float64(sample.DurationMs)
+		result.Mbps = math.Round(result.BytesPerSecond*8/10000) / 100
 	}
-	defer resp.Body.Close()
-	buf := make([]byte, 32*1024)
-	var total int64
-	for total < bandwidthMaxBytes {
-		n, rErr := resp.Body.Read(buf)
-		total += int64(n)
-		if rErr != nil {
-			break
-		}
-	}
-	elapsed := time.Since(started)
-	if elapsed < time.Millisecond {
-		elapsed = time.Millisecond
-	}
-	res.Bytes = total
-	res.DurationMs = elapsed.Milliseconds()
-	res.BytesPerSecond = float64(total) / elapsed.Seconds()
-	res.Mbps = math.Round((res.BytesPerSecond*8/1_000_000)*100) / 100
-	return res
+	return result
 }

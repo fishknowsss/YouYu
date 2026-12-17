@@ -1,0 +1,368 @@
+package biz
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strconv"
+	"time"
+)
+
+// Membership and measurements belong to the catalog. Every snapshot
+// resolves its current selection from live groups, never from cached rows.
+// Only access rows and their render key under cacheMu after publication.
+type nodeCatalog struct {
+	providerVersion uint64
+	selector, root  string
+	measured        time.Time
+	routes          map[string]mihomoProxyItem
+	rows            []ProxyNode
+	rowsRevision    uint64
+	activeName      string
+}
+
+// Reading a config while its replacement is in the controller can combine a
+// new selection with old membership or expose a payload that later rolls back.
+// Only the actual swap is exclusive. Preparing/downloading is still concurrent.
+type catalogRead struct {
+	generation uint64
+	catalog    *nodeCatalog
+}
+
+var errCatalogChanged = errors.New("节点列表已更新")
+
+func (m *MihomoProcess) readableCatalog(ctx context.Context) (catalogRead, error) {
+	for {
+		m.cacheMu.Lock()
+		wait := m.replacing
+		if wait == nil {
+			read := catalogRead{m.generation, m.catalog}
+			m.cacheMu.Unlock()
+			return read, nil
+		}
+		m.cacheMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return catalogRead{}, ctx.Err()
+		case <-wait:
+		}
+	}
+}
+
+// Service.opMu serializes writers. Cancel old probes before touching the
+// live route but retain the last committed measurements if the swap fails.
+func (m *MihomoProcess) beginReplacement() {
+	m.cacheMu.Lock()
+	defer m.cacheMu.Unlock()
+	m.replacing = make(chan struct{})
+	// Reapplying the previous payload after a failed swap also creates
+	// new providers. Their counters restart even though the URL is the same.
+	if m.hasProviders {
+		m.catalog = nil
+	}
+	m.cancelMeasurementsLocked()
+}
+
+func (m *MihomoProcess) endReplacement() {
+	m.cacheMu.Lock()
+	defer m.cacheMu.Unlock()
+	close(m.replacing)
+	m.replacing = nil
+}
+
+func (m *MihomoProcess) resetNodes() {
+	m.cacheMu.Lock()
+	defer m.cacheMu.Unlock()
+	m.cancelMeasurementsLocked()
+	m.clearCatalogLocked()
+}
+
+func (m *MihomoProcess) clearCatalogLocked() {
+	m.failover = routeRecovery{since: time.Now().UnixMilli()}
+	m.catalog = nil
+	clear(m.delayCache)
+	clear(m.providerCache)
+}
+
+func (m *MihomoProcess) cancelMeasurementsLocked() {
+	m.generation++
+	if m.cancelProbes != nil {
+		m.cancelProbes()
+		m.cancelProbes = nil
+		m.probeContext = nil
+	}
+	if m.cancelDownload != nil {
+		m.cancelDownload()
+		m.cancelDownload = nil
+	}
+	clear(m.pendingDelays)
+}
+
+// ListNodes returns an immutable view, shared with the desktop and tray.
+// Callers that reorder nodes must first build their own slice.
+func (m *MihomoProcess) ListNodes(ctx context.Context) ([]ProxyNode, error) {
+	read, err := m.readableCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	view, err := m.nodeView(ctx, read, nil, false)
+	if err == errCatalogChanged {
+		return nil, context.Canceled
+	}
+	return view.nodes, err
+}
+
+type nodeSnapshot struct {
+	revision   uint64
+	nodes      []ProxyNode
+	strategies []StrategyGroup
+	current    string
+	usage      *RuntimeStats
+}
+
+func (m *MihomoProcess) readDesktopCatalog(ctx context.Context, query string, withUsage bool) (desktopCatalog, error) {
+	path := "/proxies?view=youyu&maxDelay=" + strconv.Itoa(delayTestTimeoutMs) + query
+	if withUsage {
+		path += "&runtime=1"
+	}
+	var live desktopCatalog
+	err := m.ctrlRequest(ctx, http.MethodGet, path, nil, &live)
+	if err == nil && live.Groups == nil {
+		err = errors.New("无法读取节点清单")
+	}
+	return live, err
+}
+
+// Unchanged profiles need only the live chain of selected children. If a
+// group has no single active child (e.g. load balancing), resolve from
+// full membership just as for a traffic sample.
+func (m *MihomoProcess) readGroupState(ctx context.Context, catalog *nodeCatalog, withUsage bool) (desktopCatalog, string, error) {
+	query := "&state=1"
+	if catalog.providerVersion != 0 {
+		query = "&ifProviders=" + strconv.FormatUint(catalog.providerVersion, 10)
+	}
+	live, err := m.readDesktopCatalog(ctx, query, withUsage)
+	if err != nil {
+		return desktopCatalog{}, "", err
+	}
+	if live.ProviderVersion != catalog.providerVersion {
+		// An external update returns full membership in this same response.
+		// Its best root may differ from the one in the caller's catalog.
+		return live, "", nil
+	}
+	current := followSelection(catalog.root, len(live.Groups), func(name string) (string, bool) {
+		g, ok := live.Groups[name]
+		return g.Now, ok
+	})
+	if current == "" {
+		live.Groups, err = m.readGroups(ctx)
+		if err != nil {
+			return live, "", err
+		}
+		sel, _ := findCurrentSelector(live.Groups)
+		current = resolveCurrentNode(live.Groups, sel)
+	}
+	return live, current, nil
+}
+
+type selectionSample func(time.Time, map[string]mihomoProxyItem, RuntimeStats)
+
+// Read membership and pins only when the previous topology cannot be
+// reused. The read before a switch can also carry the current byte counts.
+func (m *MihomoProcess) selectedGroups(ctx context.Context, previous map[string]mihomoProxyItem, sample selectionSample) (map[string]mihomoProxyItem, error) {
+	compact := previous != nil
+	if compact {
+		m.cacheMu.Lock()
+		compact = !m.hasProviders && m.replacing == nil
+		m.cacheMu.Unlock()
+	}
+	query := "&groups=1"
+	if compact {
+		query = "&state=1"
+	} else if sample == nil {
+		return m.readGroups(ctx)
+	}
+	at := time.Now()
+	live, err := m.readDesktopCatalog(ctx, query, sample != nil)
+	if err != nil {
+		return nil, err
+	}
+	if compact {
+		for name, state := range live.Groups {
+			config := previous[name]
+			state.Type, state.All = config.Type, config.All
+			live.Groups[name] = state
+		}
+	}
+	if sample != nil && live.Runtime != nil {
+		sample(at, live.Groups, *live.Runtime)
+	}
+	return live.Groups, nil
+}
+
+// A successful manual selection already has fresh groups. All other
+// snapshots read live group choices and traffic totals in one request.
+func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups map[string]mihomoProxyItem, withUsage bool) (nodeSnapshot, error) {
+	generation, catalog := read.generation, read.catalog
+	var view nodeSnapshot
+	var refreshed *desktopCatalog
+	if catalog == nil || time.Since(catalog.measured) >= 10*time.Second {
+		live, err := m.readDesktopCatalog(ctx, "", withUsage)
+		if err != nil {
+			return view, err
+		}
+		groups, view.usage = live.Groups, live.Runtime
+		refreshed = &live
+	} else if groups == nil || catalog.providerVersion != 0 {
+		live, current, err := m.readGroupState(ctx, catalog, withUsage)
+		if err != nil {
+			return view, err
+		}
+		groups, view.usage, view.current = live.Groups, live.Runtime, current
+		if live.ProviderVersion != catalog.providerVersion {
+			refreshed = &live
+		}
+	}
+	if refreshed != nil {
+		catalog = buildCatalog(*refreshed)
+	}
+	if view.current == "" {
+		view.current = resolveCurrentNode(groups, groups[catalog.root])
+	}
+	view.strategies = strategiesFromProxies(groups, groups[catalog.selector])
+	m.cacheMu.Lock()
+	// A slow, older response must not replace membership published by a
+	// concurrent reader. Compare versions only inside the same generation.
+	if generation != m.generation || (m.catalog != nil && m.catalog != read.catalog && m.catalog.providerVersion > catalog.providerVersion) {
+		m.cacheMu.Unlock()
+		return nodeSnapshot{}, errCatalogChanged
+	}
+	if refreshed != nil {
+		m.nodeRevision++
+		if m.hasProviders {
+			clear(m.providerCache)
+			for _, provider := range refreshed.Providers {
+				for _, name := range provider.Nodes {
+					m.providerCache[name] = provider.Name
+				}
+			}
+		}
+		if !m.hasProviders || catalog.providerVersion != 0 {
+			m.catalog = catalog
+		} else {
+			m.catalog = nil
+		}
+	}
+	// The revision covers names, order, delays and test results. Selection
+	// is always live. Do not reuse a transient or superseded list.
+	if len(m.pendingDelays) == 0 && m.catalog == catalog {
+		view.revision = m.nodeRevision
+	}
+	view.nodes = m.catalogRows(catalog, view.revision, view.current)
+	m.cacheMu.Unlock()
+	return view, nil
+}
+
+// Called under cacheMu. Published slices can still be in use by the
+// renderer, probes and tray. Reuse a stable view, copy before changes,
+// and never publish a transient "testing" row into the catalog.
+func (m *MihomoProcess) catalogRows(c *nodeCatalog, revision uint64, current string) []ProxyNode {
+	same := revision != 0 && revision == c.rowsRevision
+	if same && current == c.activeName {
+		return c.rows
+	}
+	rows := c.rows
+	if c.rowsRevision != 0 || revision == 0 {
+		rows = slices.Clone(rows)
+	}
+	for i := range rows {
+		node := &rows[i]
+		node.Active = node.Name == current
+		if same {
+			continue
+		}
+		// Manual measurements replace the core delay until the catalog
+		// is discarded. They are cleared along with membership on reload.
+		if measured, ok := m.delayCache[node.Name]; ok {
+			node.Delay = measured.ms
+			node.checkedAt = measured.checkedAt
+			node.TestState = "tested"
+			if measured.ms == 0 {
+				node.TestState = "failed"
+			}
+		}
+		if revision == 0 {
+			if active := m.pendingDelays[node.Name]; active != nil && active.Err() == nil {
+				node.TestState = "testing"
+			}
+		}
+	}
+	if revision != 0 {
+		c.rows, c.rowsRevision, c.activeName = rows, revision, current
+	}
+	return rows
+}
+
+// Keep the controller response private to the native process. It contains no
+// provider URL, configuration or per-probe history for individual nodes.
+type desktopCatalog struct {
+	ProviderVersion uint64
+	Runtime         *RuntimeStats
+	Groups          map[string]mihomoProxyItem
+	Delays          map[string]int
+	Providers       []struct {
+		Name  string
+		Nodes []string
+	}
+}
+
+func buildCatalog(live desktopCatalog) *nodeCatalog {
+	members := groupMembers{groups: live.Groups}
+	selector, sel, _ := members.selector()
+	root := selector
+	if root != SelectorName {
+		for _, name := range effectiveCurrentGroups {
+			if len(live.Groups[name].All) > 0 {
+				root = name
+				break
+			}
+		}
+	}
+	// Preserve selector order, other groups alphabetically, then provider order.
+	keys := make([]string, 0, len(live.Groups))
+	entries := 0
+	for name, item := range live.Groups {
+		entries += len(item.All)
+		if name != selector && len(item.All) > 0 {
+			keys = append(keys, name)
+		}
+	}
+	slices.Sort(keys)
+	others := make([][]string, 0, len(keys)+len(live.Providers))
+	for _, name := range keys {
+		others = append(others, live.Groups[name].All)
+	}
+	for _, provider := range live.Providers {
+		others = append(others, provider.Nodes)
+	}
+	names := members.collect(sel.All, others...)
+	rows := make([]ProxyNode, len(names))
+	for i, name := range names {
+		rows[i] = ProxyNode{Name: name, Delay: max(0, live.Delays[name])}
+	}
+	// Reuse the decoded links on ordinary static subscriptions. Bound the
+	// number retained even when each group lists every node independently.
+	var routes map[string]mihomoProxyItem
+	if live.ProviderVersion == 0 && selector != "" && entries <= 32<<10 && len(live.Groups) <= 1024 {
+		routes = make(map[string]mihomoProxyItem, len(live.Groups))
+		for name, item := range live.Groups {
+			routes[name] = mihomoProxyItem{Type: item.Type, All: item.All}
+		}
+	}
+	return &nodeCatalog{
+		routes:          routes,
+		providerVersion: live.ProviderVersion, selector: selector, root: root,
+		rows: rows, measured: time.Now(),
+	}
+}

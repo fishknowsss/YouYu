@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import packageJson from '../package.json' with { type: 'json' };
-import { verifyReleaseSha256Manifest } from './release-sha256-manifest.mjs';
+import { fixedPublicAssets, legacyRelease, verifyReleaseSha256Manifest } from './release-sha256-manifest.mjs';
 
 const repository = 'fishknowsss/YouYu';
 const apiBaseUrl = `https://api.github.com/repos/${repository}/releases`;
@@ -16,17 +16,7 @@ const expectedChannelAssets = ['latest.yml', 'latest-in.yml', 'latest-no.yml'];
 
 export function getExpectedPublicAssetNames(version, sourceName) {
   assertVersion(version);
-  return [
-    `YouYu-${version}-x64.exe`,
-    `YouYu-${version}-x64.exe.blockmap`,
-    `YouYu-${version}-x64-in.exe`,
-    `YouYu-${version}-x64-in.exe.blockmap`,
-    `YouYu-${version}-x64-no.exe`,
-    `YouYu-${version}-x64-no.exe.blockmap`,
-    ...expectedChannelAssets,
-    sourceName,
-    'SHA256SUMS.txt'
-  ].sort();
+  return [...fixedPublicAssets(version), sourceName, 'SHA256SUMS.txt'].sort();
 }
 
 export function resolveReleaseSourceArchiveName(names, version) {
@@ -88,7 +78,7 @@ export function validateReleaseAssetNames(release, expectedNames, expectedTag) {
       const expectedPath = `/${repository}/releases/download/${expectedTag}/${asset.name}`;
       if (
         downloadUrl.protocol !== 'https:' ||
-        downloadUrl.hostname !== 'github.com' ||
+        downloadUrl.host !== 'github.com' ||
         downloadUrl.username ||
         downloadUrl.password ||
         downloadUrl.pathname !== expectedPath ||
@@ -216,6 +206,7 @@ export async function preflightReleaseCdn({ temporaryDirectory, environment = pr
 export async function verifyRemoteRelease({
   version = packageJson.version,
   root = process.cwd(),
+  archive = false,
   dependencies = {}
 } = {}) {
   assertVersion(version);
@@ -224,10 +215,11 @@ export async function verifyRemoteRelease({
     downloadGitHubApiFile: downloadApiFile = downloadGitHubApiFile,
     downloadLargeFile: downloadAsset = downloadLargeFile
   } = dependencies;
-  const releaseDir = join(root, 'release');
+  const releaseDir = archive ? join(root, 'release-archive', version) : join(root, 'release');
+  const { publicKey } = dependencies;
   const sourceName = resolveReleaseSourceArchiveName(await readdir(releaseDir), version);
   const expectedNames = getExpectedPublicAssetNames(version, sourceName);
-  await verifyReleaseSha256Manifest({ releaseDir, version });
+  await verifyReleaseSha256Manifest({ releaseDir, version, publicKey });
 
   const temporaryDirectory = await mkdtemp(join(tmpdir(), `youyu-remote-release-${version}-`));
   try {
@@ -248,27 +240,37 @@ export async function verifyRemoteRelease({
       const asset = assets.find((candidate) => candidate.name === name);
       const destination = join(remoteDirectory, name);
       console.log(`Downloading ${name}`);
-      await downloadAsset(asset.browser_download_url, destination);
+      if (!legacyRelease(version) && asset.size !== (await stat(join(releaseDir, name))).size)
+        throw new Error(name + ' size mismatch');
+      await downloadAsset(asset.browser_download_url, destination, asset.size);
       const downloaded = await stat(destination);
       if (downloaded.size !== asset.size) {
         throw new Error(`${name} size mismatch: expected ${asset.size}, received ${downloaded.size}`);
       }
     }
 
-    const result = await verifyReleaseSha256Manifest({ releaseDir: remoteDirectory, version });
-    if (result.assetCount !== 10) throw new Error(`Expected 10 SHA256 entries, found ${result.assetCount}`);
+    const result = await verifyReleaseSha256Manifest({ releaseDir: remoteDirectory, version, publicKey });
     const localManifest = await readFile(join(releaseDir, 'SHA256SUMS.txt'));
     const remoteManifest = await readFile(join(remoteDirectory, 'SHA256SUMS.txt'));
     if (!localManifest.equals(remoteManifest)) throw new Error('Remote SHA256SUMS.txt differs from the local manifest');
-    for (const name of expectedChannelAssets) {
-      const installerName = resolveChannelInstallerName(name, version);
-      const installerBytes = await readFile(join(remoteDirectory, installerName));
-      validateChannelMetadata(name, await readFile(join(remoteDirectory, name), 'utf8'), version, {
-        sha512: createHash('sha512').update(installerBytes).digest('base64'),
-        size: installerBytes.length
-      });
-    }
-    console.log(`Remote release v${version} verified: 11 assets, 10 SHA256 entries, 3 update channels`);
+    if (legacyRelease(version))
+      for (const name of expectedChannelAssets) {
+        const installerName = resolveChannelInstallerName(name, version);
+        const installerBytes = await readFile(join(remoteDirectory, installerName));
+        validateChannelMetadata(name, await readFile(join(remoteDirectory, name), 'utf8'), version, {
+          sha512: createHash('sha512').update(installerBytes).digest('base64'),
+          size: installerBytes.length
+        });
+      }
+    console.log(
+      'Remote release v' +
+        version +
+        ' verified: ' +
+        expectedNames.length +
+        ' assets, ' +
+        result.assetCount +
+        ' SHA256 entries'
+    );
     return { version, assetCount: expectedNames.length, manifestAssetCount: result.assetCount };
   } finally {
     await rm(temporaryDirectory, { recursive: true, force: true });
@@ -338,7 +340,7 @@ async function runGhApi(endpoint, environment = process.env) {
   });
 }
 
-async function downloadLargeFile(url, destination) {
+async function downloadLargeFile(url, destination, maximumBytes) {
   await runCurl([
     '--silent',
     '--show-error',
@@ -349,6 +351,8 @@ async function downloadLargeFile(url, destination) {
     '--retry-all-errors',
     '--connect-timeout',
     '15',
+    '--max-filesize',
+    String(maximumBytes),
     '--speed-limit',
     '32768',
     '--speed-time',
@@ -400,7 +404,7 @@ function resolveChannelInstallerName(name, version) {
 function orderAssetDownloads(names) {
   const priority = (name) => {
     if (name === 'SHA256SUMS.txt') return 0;
-    if (name.endsWith('.yml')) return 1;
+    if (name.endsWith('.yml') || name.endsWith('.json')) return 1;
     if (name.endsWith('.blockmap')) return 2;
     if (name.endsWith('.tar.gz')) return 3;
     return 4;
@@ -419,7 +423,7 @@ function resolveMinimumBytesPerSecond(value) {
 
 function sanitizeCurlError(value) {
   return value
-    .replace(/https?:\/\/[^\s/]+/gi, '[remote]')
+    .replace(/https?:\/\/[^\s]+/gi, '[remote]')
     .replace(/[\r\n]+/g, ' ')
     .trim()
     .slice(0, 300);
@@ -451,7 +455,7 @@ async function run() {
   }
   const versionIndex = process.argv.indexOf('--version');
   const version = versionIndex >= 0 ? process.argv[versionIndex + 1] : packageJson.version;
-  await verifyRemoteRelease({ version });
+  await verifyRemoteRelease({ version, archive: process.argv.includes('--archive') });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await run();

@@ -1,5 +1,6 @@
 import { memo, useDeferredValue, useMemo, useState } from 'react';
 import type { AppSnapshot } from '../../shared/ipc';
+import { NodeSortToggle, sortNodes, useNodeSort } from '../desktop/NodeControls';
 import { NodeList } from '../components/NodeList';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 
@@ -14,6 +15,7 @@ type NodeSelectProps = {
   onTestAll: () => void;
   onCancelTestAll: () => void;
   onRefresh: () => void;
+  onCancelRefresh?: () => void;
 };
 
 export const NodeSelect = memo(NodeSelectView, areNodeSelectPropsEqual);
@@ -28,14 +30,18 @@ function NodeSelectView({
   onTestNode,
   onTestAll,
   onCancelTestAll,
-  onRefresh
+  onRefresh,
+  onCancelRefresh
 }: NodeSelectProps) {
+  const [nodeSort, setNodeSort] = useNodeSort();
   const [filter, setFilter] = useState('');
   const query = useDeferredValue(filter.trim().toLocaleLowerCase());
-  const nodes = useMemo(
-    () => (query ? snapshot.nodes.filter((node) => node.name.toLocaleLowerCase().includes(query)) : snapshot.nodes),
-    [snapshot.nodes, query]
-  );
+  const nodes = useMemo(() => {
+    const visible = query
+      ? snapshot.nodes.filter((node) => node.name.toLocaleLowerCase().includes(query))
+      : snapshot.nodes;
+    return sortNodes(visible, nodeSort);
+  }, [snapshot.nodes, query, nodeSort]);
   const exitDescription =
     snapshot.status !== 'running'
       ? '未连接'
@@ -60,6 +66,7 @@ function NodeSelectView({
         description={exitDescription}
         actions={
           <>
+            <NodeSortToggle sort={nodeSort} onChange={setNodeSort} />
             <input
               className="node-filter"
               type="search"
@@ -78,8 +85,18 @@ function NodeSelectView({
             >
               {testingAll ? '停止' : '全部测速'}
             </button>
-            <button className="secondary-button" disabled={busy} onClick={onRefresh}>
-              {snapshot.status === 'running' ? '更新订阅' : '启动并更新'}
+            <button
+              className="secondary-button"
+              disabled={busy && !onCancelRefresh}
+              onClick={onCancelRefresh ?? onRefresh}
+            >
+              {onCancelRefresh
+                ? snapshot.status === 'running'
+                  ? '取消更新'
+                  : '取消连接'
+                : snapshot.status === 'running'
+                  ? '更新订阅'
+                  : '启动并更新'}
             </button>
           </>
         }
@@ -113,21 +130,28 @@ function areNodeSelectPropsEqual(previous: NodeSelectProps, next: NodeSelectProp
     previous.onTestAll === next.onTestAll &&
     previous.onCancelTestAll === next.onCancelTestAll &&
     previous.onRefresh === next.onRefresh &&
-    previous.snapshot.status === next.snapshot.status &&
-    previous.snapshot.currentNode === next.snapshot.currentNode &&
-    previous.snapshot.subscriptionUrl === next.snapshot.subscriptionUrl &&
-    previous.snapshot.nodeListUnavailable === next.snapshot.nodeListUnavailable &&
-    (previous.snapshot.nodes === next.snapshot.nodes ||
-      getNodeSelectRenderKey(previous.snapshot) === getNodeSelectRenderKey(next.snapshot))
+    previous.onCancelRefresh === next.onCancelRefresh &&
+    sameNodeView(previous.snapshot, next.snapshot)
   );
 }
 
-export function getNodeSelectRenderKey(snapshot: AppSnapshot): string {
-  return JSON.stringify([
-    snapshot.subscriptionUrl,
-    snapshot.status,
-    snapshot.currentNode,
-    snapshot.nodeListUnavailable,
-    snapshot.nodes.map((node) => [node.name, node.delay ?? null, node.active ?? false, node.testState ?? ''])
-  ]);
+export function sameNodeView(prev: AppSnapshot, next: AppSnapshot): boolean {
+  if (prev === next) return true;
+  if (
+    prev.status !== next.status ||
+    prev.currentNode !== next.currentNode ||
+    prev.subscriptionUrl !== next.subscriptionUrl ||
+    prev.subscriptionRevision !== next.subscriptionRevision ||
+    prev.nodeListUnavailable !== next.nodeListUnavailable ||
+    prev.nodes.length !== next.nodes.length
+  )
+    return false;
+  if (prev.nodes === next.nodes) return true;
+  for (let i = 0; i < prev.nodes.length; i++) {
+    const a = prev.nodes[i],
+      b = next.nodes[i];
+    if (a !== b && (a.name !== b.name || a.delay !== b.delay || a.active !== b.active || a.testState !== b.testState))
+      return false;
+  }
+  return true;
 }

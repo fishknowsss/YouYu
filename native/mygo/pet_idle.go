@@ -1,7 +1,6 @@
 package main
 
 import (
-	"log"
 	"math"
 	"time"
 
@@ -30,9 +29,7 @@ func (d *Desktop) tickDock(now time.Time) {
 			d.drop = nil
 			d.setState("bottomDizzy")
 			d.steps = []stateStep{{"bottomAngry", now.Add(650 * time.Millisecond)}, {"idle", now.Add(1500 * time.Millisecond)}, {"bottomSleep", now.Add(2600 * time.Millisecond)}}
-			if err := d.savePosition(); err != nil {
-				log.Printf("桌宠位置保存失败: %v", err)
-			}
+			d.savePosition()
 		}
 		return
 	}
@@ -59,7 +56,7 @@ func (d *Desktop) tickDock(now time.Time) {
 	elapsed := now.Sub(d.dockSince)
 	if (side == "topSleep" && elapsed >= 52*time.Second) || (side != "topSleep" && elapsed >= 65*time.Second) {
 		from := d.pet.Bounds()
-		a := mygo.Screen.DisplayMatching(from).WorkArea
+		a := d.petDisplay.WorkArea
 		to := from
 		inset := int(math.Round(float64(to.Width) * .45))
 		lo, hi := a.X+inset, a.X+a.Width-to.Width-inset

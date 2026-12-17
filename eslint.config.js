@@ -13,14 +13,15 @@ export default tseslint.config(
       '**/release/**',
       '**/release-archive/**',
       '**/.wrangler/**',
-      '.cache/**',
+      '**/.cache/**',
+      'team-builds/**',
+      'local-subscription-builds/**',
       'coverage/**',
       'docs/demo/**',
       '.playwright-cli/**',
       'output/**',
       'resources/generated/**',
       'src/renderer/assets/pet/**',
-      'native/mygo/**',
       'mac-builds/**'
     ]
   },
@@ -45,7 +46,7 @@ export default tseslint.config(
     }
   },
   {
-    files: ['src/renderer/**/*.{ts,tsx}'],
+    files: ['src/renderer/**/*.{ts,tsx}', 'site/**/*.tsx'],
     plugins: {
       'react-hooks': reactHooks
     },

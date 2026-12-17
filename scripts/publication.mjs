@@ -1,0 +1,55 @@
+import { readFileSync } from 'node:fs';
+
+const base = 'https://github.com/fishknowsss/YouYu/releases';
+export function publishedDownloads(snapshot) {
+  const unified = Object.hasOwn(snapshot, 'version');
+  if (Object.keys(snapshot).sort().join(',') !== (unified ? 'version' : 'macos,windows'))
+    throw new Error('稳定版信息不完整');
+  const windows = unified ? snapshot.version : snapshot.windows;
+  const macos = unified ? snapshot.version : snapshot.macos;
+  for (const version of [windows, macos]) {
+    if (
+      typeof version !== 'string' ||
+      !/^[1-9]\d*\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(version) ||
+      unified === version.startsWith('1.')
+    )
+      throw new Error('1.x 保留历史标签，2.0 起只可使用单一版本号');
+  }
+  const winTag = 'v' + windows,
+    macTag = (unified ? 'v' : 'mac-v') + macos;
+  return {
+    unified,
+    windows,
+    macos,
+    winPage: base + '/tag/' + winTag,
+    macPage: base + '/tag/' + macTag,
+    winFile: base + '/download/' + winTag + '/YouYu-' + windows + '-x64.exe',
+    macFile: base + '/download/' + macTag + '/YouYu-' + macos + '-arm64.dmg'
+  };
+}
+export const published = publishedDownloads(
+  JSON.parse(readFileSync(new URL('../site/published.json', import.meta.url), 'utf8'))
+);
+
+export function readmeDownloads(links) {
+  return [
+    '<!-- published -->',
+    '| 平台 | 安装包 | 校验 |',
+    '| --- | --- | --- |',
+    '| Windows 10 / 11 x64 | [YouYu ' +
+      links.windows +
+      '](' +
+      links.winFile +
+      ') | [发布记录](' +
+      links.winPage +
+      ') |',
+    '| macOS 14+ Apple Silicon | [YouYu ' +
+      links.macos +
+      '](' +
+      links.macFile +
+      ') | [发布记录](' +
+      links.macPage +
+      ') |',
+    '<!-- /published -->'
+  ].join('\n');
+}

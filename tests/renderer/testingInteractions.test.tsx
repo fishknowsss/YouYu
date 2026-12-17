@@ -3,8 +3,10 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createDevYouYuApi } from '../../src/renderer/devApi';
-import { PetApp } from '../../src/renderer/PetApp';
+import { createDevYouYuApi } from '../../site/demo-api';
+import { testPetApi } from './helpers/petApi';
+import { PetApp } from '../../site/PetApp';
+import { BandwidthResults, NodeBandwidth } from '../../src/renderer/desktop/NodeBandwidth';
 import { NodeSelect } from '../../src/renderer/pages/NodeSelect';
 import { PetPreviewPage } from '../../src/renderer/pages/PetPreviewPage';
 import { resetConnectivityCacheForTests, TestPage } from '../../src/renderer/pages/TestPage';
@@ -23,6 +25,41 @@ afterEach(async () => {
 });
 
 describe('testing interactions', () => {
+  it('preserves bandwidth while filtering and discards late replies from a replaced subscription', async () => {
+    const probe = vi.fn().mockResolvedValueOnce({ mbps: 21 });
+    const pending = deferred<{ mbps: number }>();
+    probe.mockReturnValueOnce(pending.promise);
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { testNodeBandwidth: probe } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const show = (revision: number, visible = true) =>
+      act(async () =>
+        root?.render(
+          <BandwidthResults revision={revision}>
+            {visible && <NodeBandwidth nodeName="节点 A" disabled={false} />}
+            <NodeBandwidth nodeName="节点 B" disabled={false} />
+          </BandwidthResults>
+        )
+      );
+    const button = () => container.querySelector<HTMLButtonElement>('button')!;
+    await show(1);
+    await act(async () => button().click());
+    expect(button().textContent).toBe('21.0M');
+    await show(1, false);
+    expect(button().textContent).toBe('带宽');
+    await show(1);
+    expect(button().textContent).toBe('21.0M');
+    await act(async () => button().click());
+    expect(button().disabled).toBe(true);
+    await show(2);
+    expect(button().disabled).toBe(false);
+    await act(async () => pending.resolve({ mbps: 32 }));
+    expect(button().textContent).toBe('带宽');
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(probe).toHaveBeenCalledWith('节点 A', 4);
+  });
+
   it('exposes the connectivity grid with table, header, row-group, and cell semantics', async () => {
     const snapshot = await createRunningSnapshot();
     const container = document.createElement('div');
@@ -134,39 +171,30 @@ describe('testing interactions', () => {
     expect(container.querySelector('.header-actions')).toBeNull();
   });
 
-  it('keeps the desktop pet focusable and activates its primary action from the keyboard', async () => {
-    const wavePet = vi.fn(async () => undefined);
-    Object.defineProperty(window, 'youyu', {
-      configurable: true,
-      value: {
-        onPetStateUpdated: vi.fn(() => vi.fn()),
-        setPetMousePassthrough: vi.fn(async () => undefined),
-        wavePet,
-        startPetDrag: vi.fn(async () => undefined),
-        stopPetDrag: vi.fn(async () => undefined),
-        showMainWindow: vi.fn(async () => undefined)
-      } as unknown as NonNullable<Window['youyu']>
-    });
+  it('keeps the website pet focusable and activates its primary action from the keyboard', async () => {
+    const api = testPetApi();
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
 
-    await act(async () => root?.render(<PetApp />));
+    await act(async () => root?.render(<PetApp api={api} />));
 
     const pet = container.querySelector<HTMLButtonElement>('.pet-hit-target')!;
     pet.focus();
     expect(document.activeElement).toBe(pet);
     expect(pet.getAttribute('aria-keyshortcuts')).toBe('Enter Space');
     await act(async () => pet.click());
-    expect(wavePet).toHaveBeenCalledOnce();
+    expect(api.wavePet).toHaveBeenCalledOnce();
   });
 
   it('stops an all-site test, cancels in-flight probes, and does not start more work', async () => {
     const snapshot = await createRunningSnapshot();
     const pending = new Map<string, (error: Error) => void>();
-    const testConnectivity = vi.fn(
-      (_key: ConnectivityServiceKey, request?: OperationRequest) =>
+    let publish: ((result: ConnectivityResult) => void) | undefined;
+    const testAllConnectivity = vi.fn(
+      (request?: OperationRequest, onProgress?: (result: ConnectivityResult) => void) =>
         new Promise<never>((_resolve, reject) => {
+          publish = onProgress;
           if (request) pending.set(request.requestId, reject);
         })
     );
@@ -176,7 +204,7 @@ describe('testing interactions', () => {
     });
     Object.defineProperty(window, 'youyu', {
       configurable: true,
-      value: { testConnectivity, cancelOperation } as unknown as NonNullable<Window['youyu']>
+      value: { testAllConnectivity, cancelOperation } as unknown as NonNullable<Window['youyu']>
     });
     const container = document.createElement('div');
     document.body.append(container);
@@ -189,8 +217,10 @@ describe('testing interactions', () => {
       await Promise.resolve();
     });
 
-    expect(testConnectivity).toHaveBeenCalledTimes(1);
-    expect(testConnectivity.mock.calls[0]?.[0]).toBe('steam');
+    expect(testAllConnectivity).toHaveBeenCalledTimes(1);
+    await act(async () => publish?.(createConnectivityResult('steam', 'Steam', 83)));
+    expect(findServiceRow(container, 'Steam')?.querySelector('.test-status')?.textContent).toBe('可用');
+    expect(container.querySelectorAll('.test-status.testing')).toHaveLength(14);
     const stopButton = findButton(container, '停止');
     expect(stopButton?.disabled).toBe(false);
 
@@ -201,7 +231,10 @@ describe('testing interactions', () => {
     });
 
     expect(cancelOperation).toHaveBeenCalledTimes(1);
-    expect(testConnectivity).toHaveBeenCalledTimes(1);
+    expect(testAllConnectivity).toHaveBeenCalledTimes(1);
+    expect(cancelOperation).toHaveBeenCalledWith(testAllConnectivity.mock.calls[0][0]?.requestId);
+    await act(async () => publish?.(createConnectivityResult('chatgpt', 'ChatGPT', 42)));
+    expect(findServiceRow(container, 'ChatGPT')?.querySelector('.test-status')?.textContent).toBe('未测');
     expect(container.querySelectorAll('.test-status.testing')).toHaveLength(0);
     expect(findButton(container, '测全部')?.disabled).toBe(false);
   });

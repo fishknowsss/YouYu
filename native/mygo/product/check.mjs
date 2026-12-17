@@ -11,9 +11,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
-const bundle = resolve(import.meta.dirname, '../../../mac-builds/YouYu.app/Contents/Resources');
+const { version } = JSON.parse(await readFile(join(import.meta.dirname, '../../../package.json'), 'utf8'));
+const nextVersion = version.replace(/\d+$/, (part) => String(Number(part) + 1));
+const bundle = resolve(import.meta.dirname, '../.cache/mac/YouYu.app/Contents/Resources');
 const dir = await mkdtemp(join(tmpdir(), 'youyu-product-check-'));
 const profile = join(dir, 'profile');
+const checkBinary = resolve(import.meta.dirname, '../.cache/mac-check/YouYu.app/Contents/MacOS/YouYu');
 const calls = new Map();
 let sequence = 0,
   child,
@@ -47,6 +50,7 @@ const local = httpServer((req, res) => {
 });
 let cloud, networkEvents;
 const ownershipFile = join(profile, 'proxy-ownership.plist');
+const readConfig = async () => JSON.parse(await readFile(join(profile, 'mihomo/config.yaml'), 'utf8'));
 const enableLog = join(profile, 'proxy-ownership.plist.events');
 async function enables() {
   return (await readFile(enableLog, 'utf8')).trim().split('\n').length;
@@ -62,19 +66,10 @@ async function waitForEnable(previous) {
 async function start() {
   assert(!existsSync(join(bundle, 'node')), '纯原生 Mac 包不应包含 node 运行时');
   assert(!existsSync(join(bundle, 'business.mjs')), '纯原生 Mac 包不应包含 business.mjs');
-  child = spawn(
-    resolve(bundle, '../MacOS/YouYu'),
-    [
-      '-business-stdio',
-      dir,
-      profile,
-      JSON.parse(await readFile(join(import.meta.dirname, 'version.json'), 'utf8')).version
-    ],
-    {
-      env: { ...process.env, SSL_CERT_FILE: join(dir, 'cert.pem'), NODE_EXTRA_CA_CERTS: join(dir, 'cert.pem') },
-      stdio: ['pipe', 'pipe', 'inherit']
-    }
-  );
+  child = spawn(checkBinary, ['-business-stdio', dir, profile, version], {
+    env: { ...process.env, SSL_CERT_FILE: join(dir, 'cert.pem') },
+    stdio: ['pipe', 'pipe', 'inherit']
+  });
   exited = once(child, 'exit');
   createInterface({ input: child.stdout }).on('line', (line) => {
     const r = JSON.parse(line),
@@ -94,7 +89,8 @@ async function start() {
     }
     if (completion) {
       calls.delete(r.id);
-      r.error ? completion.reject(new Error(r.error)) : completion.resolve(r.value);
+      if (r.error) completion.reject(new Error(r.error));
+      else completion.resolve(r.value);
     }
   });
   child.once('exit', () => {
@@ -126,10 +122,7 @@ try {
   // Phase 1: verify bundled single-core validation and reject all tamper vectors.
   assert.equal(execFileSync(helper, ['--check-core'], { encoding: 'utf8' }).trim(), 'ok');
   const expectCoreReject = (binPath, label) => {
-    assert.throws(
-      () => execFileSync(binPath, ['--check-core'], { stdio: 'pipe' }),
-      `篡改用例未被拒绝: ${label}`
-    );
+    assert.throws(() => execFileSync(binPath, ['--check-core'], { stdio: 'pipe' }), `篡改用例未被拒绝: ${label}`);
   };
   // 1) Standalone helper outside Contents/Library/LaunchServices
   const outsideHelper = join(dir, 'studio.youyu.mac.tunnel');
@@ -160,7 +153,9 @@ try {
   expectCoreReject(tamperHelper, 'same-size-sha256-tamper');
   await rm(join(dir, 'Tamper.app'), { recursive: true, force: true });
   execFileSync(join(bundle, 'youyu-platform'), ['verify-restore']);
-  execFileSync(join(bundle, 'youyu-platform'), ['verify-cross-nic']);
+  execFileSync(join(bundle, 'youyu-platform'), ['verify-preferences']);
+  const ethernetEvents = execFileSync(join(bundle, 'youyu-platform'), ['verify-cross-nic'], { encoding: 'utf8' });
+  assert.equal(ethernetEvents, '{"services":["ethernet"],"uplink":"en9"}\n'.repeat(3));
   await mkdir(profile, { mode: 0o700 });
   const uplinkFile = join(dir, 'current-uplink');
   await writeFile(uplinkFile, 'en0\n');
@@ -182,7 +177,31 @@ try {
   networkEvents = await open(fifo, constants.O_RDWR | constants.O_NONBLOCK);
   await writeFile(
     join(dir, 'youyu-platform'),
-    '#!/bin/sh\ncase "$1" in\nwatch) /usr/bin/printf \'{"services":["wifi"],"uplink":"en0"}\\n\'; exec /bin/cat "$(/usr/bin/dirname "$0")/network-events";;\nuplink) /bin/cat "$(/usr/bin/dirname "$0")/current-uplink";;\nkey) /usr/bin/printf "01234567890123456789012345678901";;\nenable) /usr/bin/printf "%s" "$3" > "$2"; echo "$3" >> "$2.events";;\nrestore) /bin/rm -f "$2";;\nesac\n',
+    `#!/bin/sh
+set -e
+here=$(/usr/bin/dirname "$0")
+case "$1" in
+  watch) /usr/bin/printf '{"services":["wifi"],"uplink":"en0"}\\n'; exec /bin/cat "$here/network-events";;
+  uplink) /bin/cat "$here/current-uplink";;
+  key|read-key) /usr/bin/printf "01234567890123456789012345678901";;
+  rebind|enable)
+    current=$(/bin/cat "$here/current-uplink")
+    if [ "$1" = rebind ]; then
+      test "$(/bin/cat "$2")" = "$3"
+      [ "$current" != "$(/bin/cat "$2.service")" ] || exit 0
+      if [ "$current" = en9 ] && [ ! -f "$here/interrupted" ]; then
+        : > "$here/interrupted"
+        echo '系统代理暂不可用' >&2
+        exit 1
+      fi
+    fi
+    /usr/bin/printf "%s" "$3" > "$2"
+    echo "$current" > "$2.service"
+    echo "$3" >> "$2.events";;
+  restore) /bin/rm -f "$2" "$2.service";;
+  *) exit 1;;
+esac
+`,
     { mode: 0o700 }
   );
   await writeFile(
@@ -271,8 +290,7 @@ rules:
             }
           })
         );
-      }
-      else if (req.url === '/api/traffic/report') res.end(JSON.stringify({ ok: true, traffic: totals }));
+      } else if (req.url === '/api/traffic/report') res.end(JSON.stringify({ ok: true, traffic: totals }));
       else {
         res.statusCode = 404;
         res.end();
@@ -285,7 +303,9 @@ rules:
   await writeFile(join(dir, 'traffic-api-url.txt'), origin);
   await start();
   assert.equal((await call('getSnapshot')).status, 'stopped');
-  await assert.rejects(call('start'), /登记/);
+  await assert.rejects(call('start'), /订阅/);
+  await assert.rejects(call('registerTrafficIdentity', { name: '验收', passphrase: 'disabled' }), /云服务未启用/);
+  await call('setCloudEnabled', true);
   const registered = await call('registerTrafficIdentity', { name: '本机验收', passphrase: 'local-test-only' });
   assert.equal(registered.trafficIdentity.name, '本机验收');
   assert.equal(registered.remoteConfigReady, true);
@@ -322,10 +342,16 @@ rules:
   await networkEvents.write('{"services":[],"uplink":""}\n{"services":["wifi"],"uplink":"en0"}\n');
   await call('resumeNetwork');
   assert.equal(Number(await readFile(ownershipFile, 'utf8')), proxyPort);
-  await networkEvents.write('{"services":["ethernet"],"uplink":"en9"}\n{"services":["ethernet"],"uplink":"en9"}\n');
+  await writeFile(uplinkFile, 'en9\n');
+  await networkEvents.write(ethernetEvents);
   await waitForEnable(beforeSwitch);
+  assert(existsSync(join(dir, 'interrupted')), '首次接管未触发中断');
   await call('resumeNetwork');
   assert.equal(await enables(), beforeSwitch + 1);
+  assert.equal(Number(await readFile(ownershipFile, 'utf8')), proxyPort);
+  await writeFile(uplinkFile, 'en0\n');
+  await networkEvents.write('{"services":["wifi"],"uplink":"en0"}\n');
+  await waitForEnable(beforeSwitch + 1);
   tunnelDenied = false;
   tunnelFailed = true;
   await assert.rejects(call('saveSettings', { tunEnabled: true }, 'advanced-save'), /系统隧道/);
@@ -336,9 +362,9 @@ rules:
   state = await call('saveSettings', { tunEnabled: true }, 'advanced-save');
   assert.equal(state.status, 'running');
   assert.equal(state.features.tunEnabled, true);
-  const routedConfig = await readFile(join(profile, 'mihomo/config.yaml'), 'utf8');
-  assert.match(routedConfig, /interface-name: en0/);
-  assert(!/tun:\s*\n\s*enable: true/.test(routedConfig));
+  const routedConfig = await readConfig();
+  assert.equal(routedConfig['interface-name'], 'en0');
+  assert.notEqual(routedConfig.tun?.enable, true);
   assert.equal((await call('getSnapshot')).status, 'running');
   assert(tunnelSteps.includes('start') && tunnelSteps.includes('status'));
 
@@ -347,8 +373,8 @@ rules:
   await writeFile(uplinkFile, 'en9\n');
   await networkEvents.write('{"services":["ethernet"],"uplink":"en9"}\n');
   await waitForEnable(beforeCrossNic);
-  const crossNicConfig = await readFile(join(profile, 'mihomo/config.yaml'), 'utf8');
-  assert.match(crossNicConfig, /interface-name: en9/);
+  assert.equal((await readConfig())['interface-name'], 'en9');
+  assert.equal(Number(await readFile(ownershipFile, 'utf8')), proxyPort);
   assert.equal(tunnelOwned, true);
   assert.equal(await enables(), beforeCrossNic + 1);
 
@@ -363,26 +389,31 @@ rules:
   await call('prepareSleep');
   await writeFile(uplinkFile, 'en0\n');
   await call('resumeNetwork');
-  const wakeHealedConfig = await readFile(join(profile, 'mihomo/config.yaml'), 'utf8');
-  assert.match(wakeHealedConfig, /interface-name: en0/);
+  assert.equal((await readConfig())['interface-name'], 'en0');
+  assert.equal(Number(await readFile(ownershipFile, 'utf8')), proxyPort);
   assert.equal(tunnelOwned, true);
   assert.equal(await enables(), beforeHealthyWake + 1);
 
   const beforeWake = await enables();
+  const starts = () => tunnelSteps.filter((op) => op === 'start').length;
+  const beforeRepair = starts();
   tunnelOwned = false;
   await call('resumeNetwork');
   assert.equal(tunnelOwned, true);
-  assert.equal(await enables(), beforeWake + 1);
+  assert.equal(await enables(), beforeWake);
+  assert.equal(starts(), beforeRepair + 1);
   tunnelOwned = false;
   const [polled] = await Promise.all([call('getSnapshot'), call('resumeNetwork')]);
   assert.equal(polled.status, 'running');
   assert.equal(tunnelOwned, true);
-  assert.equal(await enables(), beforeWake + 2);
+  assert.equal(await enables(), beforeWake);
+  assert.equal(starts(), beforeRepair + 2);
+  assert.equal(Number(await readFile(ownershipFile, 'utf8')), proxyPort);
 
   assert.equal((await call('saveSettings', { tunEnabled: false }, 'advanced-save')).features.tunEnabled, false);
   assert.equal(tunnelOwned, false);
   proxyPort = Number(await readFile(join(profile, 'proxy-ownership.plist'), 'utf8'));
-  await call('prepareUpdate', '1.8.6');
+  await call('prepareUpdate', nextVersion);
   assert.equal((await call('getSnapshot')).status, 'stopped');
   await call('cancelUpdate');
   assert.equal((await call('getSnapshot')).status, 'running');
@@ -407,18 +438,31 @@ rules:
   await writeFile(join(profile, 'mihomo/providers/airport.yaml'), 'proxies:\n- {name: Stale A, type: direct}\n');
   state = await call('start');
   const beforeSubscription = state.subscriptionRevision;
-  state = await call('saveSettings', { subscriptionUrl: origin + '/subscription-provider' }, 'advanced-save');
-  assert.deepEqual(state.nodes.map((node) => node.name), ['Loopback Fresh B']);
+  await assert.rejects(
+    call('saveSettings', { subscriptionUrl: origin + '/subscription-provider' }, 'advanced-save'),
+    /云服务/
+  );
+  state = await call('saveCloudConfig', { subscriptionUrl: origin + '/subscription-provider' });
+  assert.deepEqual(
+    state.nodes.map((node) => node.name),
+    ['Loopback Fresh B']
+  );
   assert(state.subscriptionRevision > beforeSubscription);
   providerNode = 'Loopback Sync C';
   const beforeSync = state.subscriptionRevision;
   state = await call('syncRemoteConfig');
-  assert.deepEqual(state.nodes.map((node) => node.name), ['Loopback Sync C']);
+  assert.deepEqual(
+    state.nodes.map((node) => node.name),
+    ['Loopback Sync C']
+  );
   assert(state.subscriptionRevision > beforeSync);
   providerNode = 'Loopback Refresh D';
   const beforeUpdate = state.subscriptionRevision;
   state = await call('updateSubscription');
-  assert.deepEqual(state.nodes.map((node) => node.name), ['Loopback Refresh D']);
+  assert.deepEqual(
+    state.nodes.map((node) => node.name),
+    ['Loopback Refresh D']
+  );
   assert(state.subscriptionRevision > beforeUpdate);
   await stop();
   console.log('订阅回归通过：旧缓存隔离，保存 B、Loopback Sync C、Loopback Refresh D。');

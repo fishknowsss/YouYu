@@ -1,20 +1,35 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"os/exec"
+	"errors"
+	"fmt"
+	"os"
+	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
+
+func TestStartupMessage(t *testing.T) {
+	msg := "请先在旧版中关闭代理并退出，再启动新版"
+	if startupMessage(errors.New(msg)) != msg {
+		t.Fatal("lost migration guidance")
+	}
+	if got := startupMessage(&os.PathError{Op: "open", Path: "private-path", Err: os.ErrPermission}); strings.Contains(got, "private-path") || got == "" {
+		t.Fatal("unsafe disk failure detail")
+	}
+}
 
 func TestDesktopPermissions(t *testing.T) {
 	want := map[string][]string{
-		"main":    {"role", "wave", "startDrag", "stopDrag", "passthrough", "showMain", "petState", "notice", "acknowledge", "publishNotice", "mainReady"},
-		"pet":     {"role", "wave", "startDrag", "stopDrag", "passthrough", "showMain", "petState", "hitRegion", "petMenu"},
+		"main":    {"role", "notice", "acknowledge", "mainReady"},
+		"pet":     {}, // no web page or IPC on the native overlay
 		"notice":  {"role", "notice", "acknowledge"},
 		"unknown": {},
 	}
@@ -61,16 +76,20 @@ func TestDesktopCancellationAndStop(t *testing.T) {
 
 func TestDesktopHibernateConfigAndRoleConcurrency(t *testing.T) {
 	d := &Desktop{}
-	if got := d.hibernateGrace(); got != 20*time.Second {
-		t.Fatalf("default hibernateGrace = %v, want 20s", got)
+	if got := d.hibernateGrace(); got != 1500*time.Millisecond {
+		t.Fatalf("default hibernateGrace = %v, want 1.5s", got)
 	}
 	t.Setenv("YOUYU_MAIN_HIBERNATE_MS", "250")
+	if d.hibernateGrace() != 1500*time.Millisecond {
+		t.Fatal("acceptance override affected product")
+	}
+	d.hibernateArmed.Store(true)
 	if got := d.hibernateGrace(); got != 250*time.Millisecond {
 		t.Fatalf("env hibernateGrace = %v, want 250ms", got)
 	}
 	t.Setenv("YOUYU_MAIN_HIBERNATE_MS", "10")
-	if got := d.hibernateGrace(); got != 20*time.Second {
-		t.Fatalf("clamped hibernateGrace = %v, want 20s", got)
+	if got := d.hibernateGrace(); got != 1500*time.Millisecond {
+		t.Fatalf("clamped hibernateGrace = %v, want 1.5s", got)
 	}
 	w1, w2 := new(mygo.Window), new(mygo.Window)
 	done := make(chan struct{})
@@ -78,9 +97,9 @@ func TestDesktopHibernateConfigAndRoleConcurrency(t *testing.T) {
 		defer close(done)
 		for i := 0; i < 200; i++ {
 			d.setWindowRole(w1, "main")
-			d.setWindowRole(w2, "pet")
+			d.setWindowRole(w2, "notice")
 			d.clearWindowRole(w1, "main")
-			d.clearWindowRole(w2, "pet")
+			d.clearWindowRole(w2, "notice")
 		}
 	}()
 	for i := 0; i < 200; i++ {
@@ -91,6 +110,28 @@ func TestDesktopHibernateConfigAndRoleConcurrency(t *testing.T) {
 		_ = d.noticeWindow()
 	}
 	<-done
+}
+
+func TestPetMixedScale(t *testing.T) {
+	base := mygo.Rectangle{Width: 1920, Height: 1080}
+	two := mygo.Rectangle{X: 960, Width: 1280, Height: 720}
+	first := mygo.Display{ID: 1, Label: "first", Bounds: base, WorkArea: base, ScaleFactor: 1}
+	second := mygo.Display{ID: 2, Label: "second", Bounds: two, WorkArea: two, ScaleFactor: 2}
+	screens := []mygo.Display{first, second}
+	from := mygo.Rectangle{X: 1680, Y: 320, Width: 190, Height: 212}
+	// Physical x=2400 belongs to monitor 2. Its logical x=1200 is
+	// also inside monitor 1. Keep the same 90x100 grab offset.
+	to := draggedPet(from, mygo.Point{X: 1770, Y: 420}, mygo.Point{X: 2400, Y: 800}, 1, 2, two)
+	if to.X != 1110 || to.Y != 300 ||
+		chooseDisplay(screens, 2, "first", to) != second || chooseDisplay(screens, 0, "second", to) != second ||
+		chooseDisplay(screens[:1], 0, "second", to) != first {
+		t.Fatal("ambiguous monitor or drag anchor", to)
+	}
+	left := mygo.Rectangle{X: -1280, Y: -100, Width: 1280, Height: 720}
+	back := draggedPet(to, mygo.Point{X: 2400, Y: 800}, mygo.Point{X: -870, Y: 264}, 2, 1.5, left)
+	if back.X != -670 || back.Y != 76 {
+		t.Fatal("negative monitor coordinates", back)
+	}
 }
 
 func TestPetSnapAndClamp(t *testing.T) {
@@ -111,78 +152,81 @@ func TestPetSnapAndClamp(t *testing.T) {
 	}
 }
 
-func TestNoticeGeometryMatchesWindows(t *testing.T) {
-	// The oracle calls the existing release function, not another copy of its math.
-	type rect struct {
-		X      int `json:"x"`
-		Y      int `json:"y"`
-		Width  int `json:"width"`
-		Height int `json:"height"`
-	}
-	type fixture struct {
-		Pet  rect `json:"pet"`
-		Area rect `json:"area"`
-	}
-	fixtures := []fixture{}
-	for _, a := range []rect{{0, 25, 1512, 920}, {-1920, -100, 1920, 1040}, {0, 0, 480, 320}} {
-		for _, x := range []int{a.X, a.X + a.Width/2 - 95, a.X + a.Width - 190} {
-			for _, y := range []int{a.Y, a.Y + a.Height/2 - 106, a.Y + a.Height - 212} {
-				fixtures = append(fixtures, fixture{rect{x, y, 190, 212}, a})
-			}
+// Inputs and expected results captured directly from v1.8.7 windowSizing.ts
+// and noticePlacement.ts before retirement. Includes negative monitor origins.
+func TestWindowsGeometryCompatibility(t *testing.T) {
+	var cases struct {
+		Notices  []struct{ Pet, Area, Expected mygo.Rectangle }
+		Displays []struct {
+			Size, WorkAreaSize size
+			Expected           metrics
 		}
 	}
-	data, _ := json.Marshal(fixtures)
-	cmd := exec.Command("node", "geometry-oracle.mjs")
-	cmd.Stdin = bytes.NewReader(data)
-	output, err := cmd.Output()
+	data, err := os.ReadFile("testdata/windows-v1.8.7.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var expected []rect
-	if err := json.Unmarshal(output, &expected); err != nil {
+	if err = json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
 	}
-	if len(expected) != len(fixtures) {
-		t.Fatal("incomplete geometry oracle")
+	if len(cases.Notices) != 27 || len(cases.Displays) != 12 {
+		t.Fatal("incomplete geometry data")
 	}
-	for i, f := range fixtures {
-		p, a := f.Pet, f.Area
-		b := noticeBounds(mygo.Rectangle{X: p.X, Y: p.Y, Width: p.Width, Height: p.Height}, mygo.Rectangle{X: a.X, Y: a.Y, Width: a.Width, Height: a.Height})
-		if b != (mygo.Rectangle{X: expected[i].X, Y: expected[i].Y, Width: 336, Height: 188}) {
-			t.Errorf("fixture %d: %+v != %+v", i, b, expected[i])
+	for _, f := range cases.Notices {
+		if got := noticeBounds(f.Pet, f.Area); got != f.Expected {
+			t.Errorf("notice %+v, want %+v", got, f.Expected)
+		}
+	}
+	for _, f := range cases.Displays {
+		got, err := calculate(display{f.Size, f.WorkAreaSize})
+		if err != nil || got != f.Expected {
+			t.Errorf("display %+v got %+v, error %v", f, got, err)
 		}
 	}
 }
 
-func TestWindowMetricsMatchesWindows(t *testing.T) {
-	displays := []display{
-		{size{1024, 576}, size{1024, 552}},
-		{size{1536, 864}, size{1536, 824}},
-		{size{1920, 1080}, size{1920, 1040}},
-		{size{2048, 1152}, size{2048, 1112}},
-		{size{2560, 1440}, size{2560, 1400}},
-		{size{1920, 1080}, size{1200, 500}},
-		{size{3840, 2160}, size{3840, 2100}},
+func TestTrayKeepsOnlyVisibleNodes(t *testing.T) {
+	snap := biz.AppSnapshot{Status: "running", CurrentNode: "已选"}
+	for i := range 64 {
+		snap.Nodes = append(snap.Nodes, biz.ProxyNode{Name: fmt.Sprintf("节点%d", i), Delay: 100})
 	}
-	for _, d := range displays {
-		got, err := calculate(d)
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, _ := json.Marshal(d)
-		cmd := exec.Command("node", "metrics.mjs")
-		cmd.Stdin = bytes.NewReader(raw)
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		var want metrics
-		if err := json.Unmarshal(out, &want); err != nil {
-			t.Fatal(err)
-		}
-		if got != want {
-			t.Errorf("display %+v: got %+v, want %+v", d, got, want)
-		}
+	snap.Nodes = append(snap.Nodes, biz.ProxyNode{Name: "已选", Active: true, Delay: 220}, biz.ProxyNode{Name: "快", Delay: 12}, biz.ProxyNode{Name: "DIRECT"})
+	menu := newTrayRefresh(snap).menuView()
+	if len(menu.Nodes) != 40 || cap(menu.Nodes) != 40 || menu.Nodes[0].Name != "DIRECT" || menu.Nodes[1].Name != "快" || menu.FastestName != "快" || menu.Nodes[39].Name != "节点37" {
+		t.Fatal("strategy, speed or subscription order changed")
+	}
+	if got := formatTrayTooltip(menu); got != "YouYu  已选 (220ms)" {
+		t.Fatal(got)
+	}
+	snap.Nodes[63].Delay++
+	if !menu.sameMenu(newTrayRefresh(snap).menuView()) {
+		t.Fatal("off-menu changes rebuilt the tray")
+	}
+	snap.Nodes[64].Delay++
+	if menu.sameMenu(newTrayRefresh(snap).menuView()) {
+		t.Fatal("off-menu active delay ignored")
+	}
+}
+
+func TestTrayReusesOnlyCurrentNodes(t *testing.T) {
+	snap := biz.AppSnapshot{Status: "running", NodesRevision: 7, CurrentNode: "a", Nodes: []biz.ProxyNode{{Name: "a", Active: true, Delay: 150}, {Name: "b", Delay: 2}}}
+	first := newTrayRefresh(snap).menuView()
+	snap.Mode = "direct"
+	snap.Traffic.TodayDownload = 123
+	next := newTrayRefresh(snap).resolveMenu(first)
+	if &next.Nodes[0] != &first.Nodes[0] || next.Mode != "direct" || next.Traffic.TodayDownload != 123 {
+		t.Fatal("unchanged rows or live fields not reused correctly")
+	}
+	snap.CurrentNode = "b"
+	snap.Nodes[0].Active, snap.Nodes[1].Active = false, true
+	switched := newTrayRefresh(snap).resolveMenu(next)
+	if switched.CurrentDelay != 2 || !switched.Nodes[0].Active || next.Nodes[0].Active {
+		t.Fatal("stale active node")
+	}
+	snap.NodesRevision++
+	snap.Nodes[1].Delay = 3
+	if newTrayRefresh(snap).resolveMenu(switched).CurrentDelay != 3 {
+		t.Fatal("stale delay")
 	}
 }
 
@@ -198,32 +242,47 @@ func TestBuildProductTrayItems(t *testing.T) {
 	view.Ports.MixedPort = 7897
 	view.Traffic.TodayUpload = 3_670_016
 	view.Traffic.TodayDownload = 495_242_445
-	view.Nodes = []trayNodeView{
-		{Name: "日本 01", Delay: &delaySlow, Active: false},
-		{Name: "香港 01", Delay: &delayFast, Active: true},
-	}
+	view = (&trayRefresh{view: view, nodes: []biz.ProxyNode{
+		{Name: "日本 01", Delay: delaySlow},
+		{Name: "香港 01", Delay: delayFast, Active: true},
+	}}).menuView()
 
-	if got := formatTrayStatusLine(view); got != "已连接 · 香港 01 · 42ms（全局）" {
+	if got := formatTrayStatusLine(view); got != "已连接  香港 01  42ms（全局）" {
 		t.Fatalf("unexpected status line: %q", got)
 	}
-	if got := formatTrayDetailLine(view); got != "今日流量 ↑ 3.5MB · ↓ 472.3MB" {
+	if got := formatTrayDetailLine(view); got != "今日流量 ↑ 3.5MB  ↓ 472.3MB" {
 		t.Fatalf("unexpected detail line: %q", got)
 	}
-	if got := formatTrayTooltip(view); got != "YouYu · 香港 01 (42ms)" {
+	if got := formatTrayTooltip(view); got != "YouYu  香港 01 (42ms)" {
 		t.Fatalf("unexpected tooltip: %q", got)
 	}
-	if traySnapshotDigest(view, true) == traySnapshotDigest(view, false) {
-		t.Fatal("traySnapshotDigest must reflect openAtLogin state changes")
+	other := view
+	view.OpenAtLogin = true
+	if view.sameMenu(other) {
+		t.Fatal("login preference did not update tray")
 	}
-
-	items := buildProductTrayItems(&Desktop{}, view, true)
+	other = view
+	other.Traffic.TodayUpload++
+	if !view.sameMenu(other) {
+		t.Fatal("traffic rebuilt all menu items")
+	}
+	other.Nodes = append([]trayNodeView(nil), view.Nodes...)
+	other.Nodes[0].Delay = delayFast
+	if !view.sameMenu(other) {
+		t.Fatal("identical delay invalidated the node menu")
+	}
+	other.Nodes[0].Delay++
+	if view.sameMenu(other) {
+		t.Fatal("new delay ignored")
+	}
+	items := buildProductTrayItems(&Desktop{}, view)
 	if len(items) < 12 {
 		t.Fatalf("expected full tray menu items, got %d", len(items))
 	}
-	if !items[0].Disabled || items[0].Label != "已连接 · 香港 01 · 42ms（全局）" {
+	if !items[0].Disabled || items[0].Label != "已连接  香港 01  42ms（全局）" {
 		t.Fatalf("unexpected header item: %+v", items[0])
 	}
-	if !items[1].Disabled || items[1].Label != "今日流量 ↑ 3.5MB · ↓ 472.3MB" {
+	if !items[1].Disabled || items[1].Label != "今日流量 ↑ 3.5MB  ↓ 472.3MB" {
 		t.Fatalf("unexpected detail item: %+v", items[1])
 	}
 	findItem := func(label string) *mygo.MenuItem {
@@ -246,11 +305,11 @@ func TestBuildProductTrayItems(t *testing.T) {
 		t.Fatalf("unexpected mode submenu: %+v", modeMenu)
 	}
 	nodeMenu := findItem("切换节点").Submenu
-	// [自动选优, 选最快节点, 立即测速, Separator, 香港 01 42ms · 最快, 日本 01 120ms]
+	// [自动选优, 选最快节点, 立即测速, Separator, 香港 01 42ms  最快, 日本 01 120ms]
 	if len(nodeMenu) != 6 || nodeMenu[1].Label != "选最快节点" || nodeMenu[2].Label != "立即测速" {
 		t.Fatalf("unexpected node submenu header: %+v", nodeMenu)
 	}
-	if !nodeMenu[4].Checked || nodeMenu[4].Label != "香港 01  42ms · 最快" {
+	if !nodeMenu[4].Checked || nodeMenu[4].Label != "香港 01  42ms  最快" {
 		t.Fatalf("expected fastest active node first, got %+v", nodeMenu[4])
 	}
 	if nodeMenu[5].Label != "日本 01  120ms" {
@@ -259,10 +318,19 @@ func TestBuildProductTrayItems(t *testing.T) {
 	if findItem("复制终端代理命令").Disabled {
 		t.Fatal("expected enabled proxy copy item")
 	}
+	if slices.ContainsFunc(items, func(it *mygo.MenuItem) bool { return it.Label == "网络修复…" }) != (runtime.GOOS == "windows") {
+		t.Fatal("platform-specific network repair missing or misplaced")
+	}
 	if findItem("打开设置…") == nil || findItem("检查更新…") == nil {
 		t.Fatal("expected quick settings and update tray items")
 	}
 	wantCmd := "export https_proxy=http://127.0.0.1:7897 http_proxy=http://127.0.0.1:7897 all_proxy=socks5://127.0.0.1:7897"
+	if runtime.GOOS == "windows" {
+		wantCmd = "$env:HTTPS_PROXY = $env:HTTP_PROXY = 'http://127.0.0.1:7897'\r\n$env:ALL_PROXY = 'socks5://127.0.0.1:7897'"
+	}
+	if formatProxyExportCommand(-1) != "" || formatProxyExportCommand(65536) != "" {
+		t.Fatal("exported invalid port")
+	}
 	if got := formatProxyExportCommand(7897); got != wantCmd {
 		t.Fatalf("formatProxyExportCommand = %q, want %q", got, wantCmd)
 	}

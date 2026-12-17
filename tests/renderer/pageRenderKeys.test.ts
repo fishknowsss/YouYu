@@ -1,27 +1,30 @@
+import type { AppSnapshot } from '../../src/shared/ipc';
 import { describe, expect, it } from 'vitest';
-import { createDevYouYuApi } from '../../src/renderer/devApi';
-import { getNodeSelectRenderKey } from '../../src/renderer/pages/NodeSelect';
+import { createDevYouYuApi } from '../../site/demo-api';
+import { sameNodeView } from '../../src/renderer/pages/NodeSelect';
 import { getSettingsRenderKey } from '../../src/renderer/pages/Settings';
 
 describe('renderer page render keys', () => {
   it('ignores traffic-only snapshots on the node page but tracks node-visible state', async () => {
     const snapshot = await createDevYouYuApi().getSnapshot();
-    const baseKey = getNodeSelectRenderKey(snapshot);
+    const same = (other: AppSnapshot) => sameNodeView(snapshot, other);
+    expect(same({ ...snapshot, nodes: snapshot.nodes.map((x) => ({ ...x })) })).toBe(true);
+    expect(same({ ...snapshot, subscriptionRevision: (snapshot.subscriptionRevision ?? 0) + 1 })).toBe(false);
 
     expect(
-      getNodeSelectRenderKey({
+      same({
         ...snapshot,
         traffic: { ...snapshot.traffic, totalDownload: snapshot.traffic.totalDownload + 1024 },
         runtime: { ...snapshot.runtime, activeConnections: snapshot.runtime.activeConnections + 1 }
       })
-    ).toBe(baseKey);
-    expect(getNodeSelectRenderKey({ ...snapshot, currentNode: '另一个节点' })).not.toBe(baseKey);
+    ).toBe(true);
+    expect(same({ ...snapshot, currentNode: '另一个节点' })).toBe(false);
     expect(
-      getNodeSelectRenderKey({
+      same({
         ...snapshot,
         nodes: [...snapshot.nodes, { name: '新增节点', delay: 80 }]
       })
-    ).not.toBe(baseKey);
+    ).toBe(false);
   });
 
   it('ignores traffic-only snapshots on settings but tracks settings, diagnostics and updates', async () => {

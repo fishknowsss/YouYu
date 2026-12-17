@@ -1,10 +1,9 @@
 import { createRoot } from 'react-dom/client';
 import { useEffect } from 'react';
-import { PetApp } from '../src/renderer/PetApp';
-import { createDevYouYuApi } from '../src/renderer/devApi';
+import { PetApp, type PetControls } from './PetApp';
 import type { DesktopPetState } from '../src/shared/ipc';
 import spriteStyles from '../src/renderer/styles/pet.css?inline';
-import macPetStyles from '../native/mygo/mac-pet.css?inline';
+import macPetStyles from './pet-pose.css?inline';
 import styles from './pet.css?inline';
 
 type Point = { x: number; y: number };
@@ -21,13 +20,13 @@ const SIDE_SLEEP_MS = 24000;
 const TOP_TIRED_DROP_MS = 52000;
 const SIDE_TIRED_DROP_MS = 65000;
 
-function FocusedPet({ container, autoFocus }: { container: HTMLElement; autoFocus: boolean }) {
+function FocusedPet({ container, autoFocus, api }: { container: HTMLElement; autoFocus: boolean; api: PetControls }) {
   useEffect(() => {
     if (autoFocus) {
       container.querySelector<HTMLButtonElement>('.pet-hit-target')?.focus({ preventScroll: true });
     }
   }, [container, autoFocus]);
-  return <PetApp />;
+  return <PetApp api={api} />;
 }
 
 function getHeaderBottom(): number {
@@ -49,7 +48,7 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
   style.textContent = spriteStyles + macPetStyles + styles;
 
   const windowFrame = document.createElement('div');
-  windowFrame.className = 'pet-browser-window youyu-mac-pet';
+  windowFrame.className = 'pet-browser-window youyu-desktop-pet';
   windowFrame.dataset.theme = getSiteTheme();
 
   const container = document.createElement('div');
@@ -57,7 +56,6 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
   shadow.append(style, windowFrame);
 
   const root = createRoot(container);
-  const previousApi = window.youyu;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
   let position: Point = { x: origin.x, y: origin.y };
@@ -328,9 +326,8 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
     onReturn();
   }
 
-  // PetApp owns its real gestures and animation sequences. This bridge mirrors native/mygo/desktop.go.
-  window.youyu = {
-    ...createDevYouYuApi({ preset: 'readme' }),
+  // PetApp owns its real gestures and animation sequences. The page supplies its own drag and docking behavior.
+  const api: PetControls = {
     onPetStateUpdated(listener) {
       petListener = listener;
       listener(baseState);
@@ -338,7 +335,6 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
         petListener = undefined;
       };
     },
-    async setPetMousePassthrough() {},
     async startPetDrag() {
       cancelMotion();
       resetDockLifecycle();
@@ -348,8 +344,7 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
     },
     async wavePet() {
       resetDockLifecycle();
-    },
-    async showMainWindow() {}
+    }
   };
 
   function down(event: PointerEvent) {
@@ -416,7 +411,7 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
     clearTimeout(holdTimer);
     held = undefined;
     closeMenu();
-    root.render(document.hidden ? null : <PetApp />);
+    root.render(document.hidden ? null : <PetApp api={api} />);
   }
 
   function blur() {
@@ -450,7 +445,7 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
   document.addEventListener('visibilitychange', visibility);
 
   applyTransform(position);
-  root.render(<FocusedPet container={container} autoFocus={keyboardLaunch} />);
+  root.render(<FocusedPet api={api} container={container} autoFocus={keyboardLaunch} />);
   // Friendly greeting hop out of the showcase stage.
   stepTimers.push(
     setTimeout(() => {
@@ -475,7 +470,6 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
     window.removeEventListener('blur', blur);
     document.removeEventListener('visibilitychange', visibility);
     root.unmount();
-    window.youyu = previousApi;
     host.remove();
   };
 

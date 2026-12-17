@@ -650,16 +650,26 @@
 }
 
 .node-list {
+  --node-height: 60px;
+  --node-gap: 8px;
   min-height: 0;
   display: grid;
   align-content: start;
-  gap: 8px;
+  gap: var(--node-gap);
   overflow: auto;
   padding-right: 2px;
 }
 
+.node-list.windowed {
+  overflow-anchor: none;
+}
+
+.node-list.windowed .node {
+  content-visibility: visible;
+}
+
 .node {
-  min-height: 60px;
+  min-height: var(--node-height);
   content-visibility: auto;
   contain-intrinsic-block-size: auto 60px;
   display: grid;

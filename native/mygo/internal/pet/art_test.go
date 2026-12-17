@@ -1,0 +1,203 @@
+package pet
+
+import (
+	"bytes"
+	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestPoseLimits(t *testing.T) {
+	for _, name := range []string{"idle", "wave", "walkRight", "fallRecover", "bottomAngry", "bottomDizzy", "jump", "edgeLeft", "edgeRight", "liftHold"} {
+		_, next := placement(name, 2*time.Second, false)
+		if next != 0 {
+			t.Errorf("settled %s still animating", name)
+		}
+	}
+	for _, name := range []string{"edgeRightSleep", "edgeLeftSleep", "bottomSleep", "topSleep"} {
+		if _, next := placement(name, 0, true); next != 0 {
+			t.Fatal("reduced motion", name)
+		}
+		if _, next := placement(name, 0, false); next <= 0 {
+			t.Fatal("sleep paused", name)
+		}
+	}
+	if x, y := HitBox("edgeLeft"), HitBox("edgeRight"); x.Dx() != y.Dx() || x.Max.X+y.Min.X != Width {
+		t.Fatal(x, y)
+	}
+	if a, b := HitBox("topSleep"), HitBox("bottomSleep"); a.Dy() != b.Dy() || a.Max.Y+b.Min.Y != Height {
+		t.Fatal(a, b)
+	}
+}
+
+func testArt(t testing.TB) *Art {
+	return testOrder(t, RGBA)
+}
+
+func testOrder(t testing.TB, order PixelOrder) *Art {
+	t.Helper()
+	path := os.Getenv("YOUYU_ART_ROOT")
+	if path == "" {
+		t.Skip("requires a built desktop web directory")
+	}
+	a, err := Open(t.Context(), os.DirFS(path), order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+func TestAtlasPlayback(t *testing.T) {
+	a := testArt(t)
+	states := []string{"idle", "happy", "focusWait", "wave", "walkLeft", "walkRight", "drag", "liftHold", "jump", "fallRecover", "bottomDizzy", "bottomAngry", "edgeLeft", "edgeRight", "edgeLeftBlink", "edgeRightBlink", "edgeLeftSleep", "edgeRightSleep", "topSleep", "bottomSleep", "rewardObserve", "comfortSad", "annoyed", "sleepWake"}
+	if len(states) != len(a.States) {
+		t.Fatal("unexpected state count", len(a.States))
+	}
+	sheet := image.NewRGBA(image.Rect(0, 0, Width*6, Height*4))
+	draw.Draw(sheet, sheet.Rect, image.NewUniform(color.RGBA{245, 240, 251, 255}), image.Point{}, draw.Src)
+	for i, name := range states {
+		if a.Duration(name) <= 0 {
+			t.Fatal("missing animation", name)
+		}
+		frame, delay := a.Paint(name, 1050*time.Millisecond, 1, false, false)
+		if frame.Bounds() != image.Rect(0, 0, Width, Height) {
+			t.Fatal("unexpected size", name)
+		}
+		var ink, outside int
+		hit := HitBox(name)
+		for y := 0; y < Height; y++ {
+			for x := 0; x < Width; x++ {
+				if frame.RGBAAt(x, y).A > 100 {
+					ink++
+					if !image.Pt(x, y).In(hit) {
+						outside++
+					}
+				}
+			}
+		}
+		if ink-outside < 500 || ink > Width*Height*2/3 {
+			t.Fatal("invisible or opaque", name, ink, outside)
+		}
+		if name == "edgeLeft" && delay != 0 {
+			t.Fatal("single frame still waking")
+		}
+		point := image.Pt(i%6*Width, i/6*Height)
+		draw.Draw(sheet, frame.Bounds().Add(point), frame, image.Point{}, draw.Over)
+		hi, next := a.Paint(name, time.Second, 2, true, false)
+		if hi.Bounds().Dx() != 2*Width || next != 0 {
+			t.Fatal("reduced motion or scale", name, next)
+		}
+	}
+	if path := os.Getenv("YOUYU_REVIEW_SPRITES"); path != "" {
+		f, err := os.Create(filepath.Join(path, "pet-overlay.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err = png.Encode(f, sheet); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSurfaceOrderAndReuse(t *testing.T) {
+	mac, win := testOrder(t, RGBA), testOrder(t, BGRA)
+	for _, dpi := range []float64{1, 1.5, 2, 1} {
+		for _, name := range []string{"idle", "happy", "focusWait", "edgeLeftSleep", "edgeRightSleep", "bottomSleep", "wave"} {
+			for i := 0; i < 6; i++ {
+				// Compare the reused buffer to a fresh transform. Draw the
+				// focus ring every other frame so a stale ring is visible.
+				clear(mac.loop[:])
+				at := time.Duration(i) * 250 * time.Millisecond
+				ref, next := mac.Paint(name, at, dpi, false, i%2 == 0)
+				winFrame, delay := win.Paint(name, at, dpi, false, i%2 == 0)
+				if next != delay || ref.Rect != winFrame.Rect {
+					t.Fatal("playback changed", name, dpi)
+				}
+				a, b := ref.Pix, winFrame.Pix
+				for j := 0; j < len(a); j += 4 {
+					if b[j] != a[j+2] || b[j+1] != a[j+1] || b[j+2] != a[j] || b[j+3] != a[j+3] {
+						t.Fatalf("color or alpha changed for %s at %v scale, frame %d pixel %d", name, dpi, i, j/4)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestFocusPreservesSprite(t *testing.T) {
+	a := testArt(t)
+	for _, dpi := range []float64{1, 1.5, 2} {
+		for _, name := range []string{"idle", "wave", "edgeRight", "topSleep", "bottomSleep"} {
+			frame, delay := a.Paint(name, time.Second, dpi, false, false)
+			plain := bytes.Clone(frame.Pix)
+			frame, _ = a.Paint(name, time.Second, dpi, false, true)
+			if a.Hit(-1, 0) || a.Hit(Width, 0) || a.Hit(0, Height) || a.Hit(12, 12) {
+				t.Fatal("transparent or out-of-bounds hit", name, dpi)
+			}
+			if name == "idle" && (!a.Hit(102, 120) || a.Hit(34, 37)) {
+				t.Fatal("incorrect visible and transparent pixels inside the old box", dpi)
+			}
+			if bytes.Equal(plain, frame.Pix) {
+				t.Fatal("missing keyboard focus", name, dpi)
+			}
+			for i := 3; i < len(plain); i += 4 {
+				if plain[i] != frame.Pix[i] {
+					t.Fatal("focus changed the sprite silhouette", name, dpi)
+				}
+			}
+			again, next := a.Paint(name, time.Second, dpi, false, false)
+			if delay != next || !bytes.Equal(plain, again.Pix) {
+				t.Fatal("focus persisted after blur", name, dpi)
+			}
+		}
+	}
+}
+
+// Include the final copy into the Windows BGRA bitmap, but not composition
+// by the OS. Native rendering itself is measured separately below.
+func BenchmarkLayeredSprite(b *testing.B) {
+	a := testOrder(b, BGRA)
+	for _, dpi := range []float64{1, 2} {
+		for _, name := range []string{"idle", "bottomSleep", "edgeRightSleep"} {
+			b.Run(fmt.Sprintf("%s/%.0fx", name, dpi), func(b *testing.B) {
+				var elapsed time.Duration
+				frame, _ := a.Paint(name, 0, dpi, false, false)
+				dst := make([]byte, len(frame.Pix))
+				b.ReportAllocs()
+				for b.Loop() {
+					frame, delay := a.Paint(name, elapsed, dpi, false, false)
+					copy(dst, frame.Pix)
+					elapsed += delay
+				}
+				n := 0
+				for _, c := range a.loop {
+					if c.scaled != nil {
+						n += cap(c.scaled.Pix)
+					}
+				}
+				b.ReportMetric(float64(n)/1024, "KiB-retained")
+			})
+		}
+	}
+}
+
+func BenchmarkNativeSprite(b *testing.B) {
+	a := testArt(b)
+	for _, name := range []string{"idle", "bottomSleep", "edgeRightSleep"} {
+		b.Run(name, func(b *testing.B) {
+			var elapsed time.Duration
+			a.Paint(name, 0, 1, false, false)
+			b.ReportAllocs()
+			for b.Loop() {
+				_, delay := a.Paint(name, elapsed, 1, false, false)
+				elapsed += delay
+			}
+		})
+	}
+}

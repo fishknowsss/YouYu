@@ -1,52 +1,50 @@
-import { useEffect, useState } from 'react';
+import { memo, useLayoutEffect, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import type { DesktopPetState } from '../../shared/ipc';
+import '../styles/pet.css';
 import { getPetAnimation } from '../pet/atlas';
 
 type PetSpriteProps = {
   state: DesktopPetState;
   scale?: number;
-  animated?: boolean;
+  animated: boolean;
   className?: string;
 };
 
-export function PetSprite({ state, scale = 0.78, animated = true, className = '' }: PetSpriteProps) {
+export const PetSprite = memo(function PetSprite({ state, scale = 0.78, animated, className = '' }: PetSpriteProps) {
   const animation = getPetAnimation(state);
-  const [frame, setFrame] = useState(0);
+  const sprite = useRef<HTMLSpanElement>(null);
   const showsSideSleepZs = state === 'edgeLeftSleep' || state === 'edgeRightSleep';
 
-  useEffect(() => {
-    let timer: number | undefined;
-    let currentFrame = 0;
-    setFrame(0);
+  const width = animation.frameWidth * scale;
 
-    if (!animated || animation.frames <= 1) return undefined;
-
+  // Only touch the sprite offset at its original 4–9 fps. React owns state changes.
+  useLayoutEffect(() => {
+    const node = sprite.current;
+    if (!node || !animated || animation.frames <= 1) return;
+    const { frameIndexes, frames, loop, fps } = animation;
+    const delay = 1000 / fps;
+    let frame = 0;
     const step = () => {
-      currentFrame += 1;
-      if (currentFrame >= animation.frames) {
-        if (!animation.loop) return;
-        currentFrame = 0;
-      }
-      setFrame(currentFrame);
-      timer = window.setTimeout(step, 1000 / animation.fps);
+      frame = (frame + 1) % frames;
+      node.style.backgroundPositionX = String(-frameIndexes[frame] * width) + 'px';
+      if (loop || frame < frames - 1) timer = window.setTimeout(step, delay);
     };
-
-    timer = window.setTimeout(step, 1000 / animation.fps);
-
+    let timer = window.setTimeout(step, delay);
     return () => {
-      if (timer) window.clearTimeout(timer);
+      window.clearTimeout(timer);
+      node.style.removeProperty('background-position-x');
     };
-  }, [state, animated, animation.frames, animation.fps, animation.loop]);
+  }, [animation, animated, width]);
 
-  const frameIndex = animation.frameIndexes[Math.min(frame, animation.frameIndexes.length - 1)] ?? 0;
+  const frameIndex = animation.frameIndexes[0];
   const style = {
     '--pet-scale': `${scale}`,
     '--pet-width': `${animation.frameWidth * scale}px`,
     '--pet-height': `${animation.frameHeight * scale}px`,
     '--pet-atlas-width': `${animation.frameWidth * animation.atlasColumns * scale}px`,
     '--pet-atlas-height': `${animation.frameHeight * animation.atlasRows * scale}px`,
-    '--pet-frame-x': `${frameIndex * animation.frameWidth * scale * -1}px`,
+    '--pet-frame-x': `${frameIndex * width * -1}px`,
     '--pet-row-y': `${animation.row * animation.frameHeight * scale * -1}px`,
     backgroundImage: `url(${animation.imageUrl})`
   } as CSSProperties & Record<string, string | number>;
@@ -56,7 +54,7 @@ export function PetSprite({ state, scale = 0.78, animated = true, className = ''
     .join(' ');
 
   return (
-    <span className={classNames} style={style} aria-hidden="true">
+    <span ref={sprite} className={classNames} style={style} aria-hidden="true">
       {showsSideSleepZs ? (
         <span className="pet-side-sleep-zs">
           <span className="pet-side-sleep-z">
@@ -72,4 +70,4 @@ export function PetSprite({ state, scale = 0.78, animated = true, className = ''
       ) : null}
     </span>
   );
-}
+});
