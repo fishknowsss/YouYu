@@ -24,6 +24,9 @@ const root = resolve(here, '../..');
 const manifestPath = join(root, 'resources/mihomo/manifest.json');
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
 const srcInfo = manifest.sourceArchive;
+if (manifest.buildTags?.length !== 1 || manifest.buildTags[0] !== 'with_gvisor')
+  throw new Error('客户端内核必须启用 with_gvisor');
+const tags = manifest.buildTags.join(',');
 
 const cacheDir = join(here, '.cache/mihomo-src');
 const tarballPath = join(cacheDir, `mihomo-v${manifest.version}.tar.gz`);
@@ -90,38 +93,9 @@ mkdirSync(workSrc);
 try {
   execFileSync('tar', ['-xzf', tarballPath, '-C', workSrc, '--strip-components=1'], { stdio: 'inherit' });
 
-  // Share the same client protocol set on both desktops.
-  // Retain the client protocols used by the shared importer: ss, ssr, vmess, vless (+reality), trojan,
-  // hysteria, hysteria2, tuic, anytls, snell, wireguard, socks5, http, direct, dns, reject, rematch.
-  const prunedOutbounds = [
-    ['gost-relay', 'gost_relay.go'],
-    ['ssh', 'ssh.go'],
-    ['mieru', 'mieru.go'],
-    ['sudoku', 'sudoku.go'],
-    ['masque', 'masque.go'],
-    ['trusttunnel', 'trusttunnel.go'],
-    ['openvpn', 'openvpn.go']
-  ];
-
-  let parserGo = readFileSync(join(workSrc, 'adapter/parser.go'), 'utf8');
-  for (const [caseName, file] of prunedOutbounds) {
-    const re = new RegExp(`\\tcase "${caseName}":[\\s\\S]*?(?=\\n\\tcase "|\\n\\tdefault:)`, 'g');
-    const next = parserGo.replace(
-      re,
-      `\tcase "${caseName}":\n\t\terr = fmt.Errorf("unsupport proxy type: %s", proxyType)`
-    );
-    if (next === parserGo) throw new Error(`未匹配出站裁剪点: ${caseName}`);
-    parserGo = next;
-    rmSync(join(workSrc, 'adapter/outbound', file), { force: true });
-    rmSync(join(workSrc, 'adapter/outbound', file.replace('.go', '_test.go')), { force: true });
-  }
-  writeFileSync(join(workSrc, 'adapter/parser.go'), parserGo);
-
-  // 2. Prune server-side inbound listeners (desktop client only uses mixed, http, socks, tun).
+  // Keep the upstream outbound parser and every client implementation intact.
+  // Only remove remote server listeners. Retain all local forwarding modes.
   const prunedInbounds = [
-    ['tproxy', 'tproxy.go'],
-    ['redir', 'redir.go'],
-    ['tunnel', 'tunnel.go'],
     ['shadowsocks', 'shadowsocks.go'],
     ['snell', 'snell.go'],
     ['vmess', 'vmess.go'],
@@ -187,6 +161,13 @@ try {
     'yaml.Unmarshal(buf, rawCfg)',
     'yaml.Unmarshal(desktopRuntime(buf, rawCfg), rawCfg)'
   ]);
+  // In this revision StackDevice.Start only queues EventUp. The send worker
+  // drops packets until Device.Up has actually started the configured peers.
+  patchSource(
+    'adapter/outbound/wireguard.go',
+    ['type wireguardGoDevice interface {', 'type wireguardGoDevice interface {\n\tUp() error'],
+    ['err = w.tunDevice.Start()', 'err = w.device.Up()']
+  );
   // A readiness hint only. The app still verifies port ownership and the
   // authenticated controller, independently of optional provider downloads.
   patchSource('hub/executor/executor.go', [
@@ -255,8 +236,7 @@ try {
     'Mihomo v' + manifest.version + ' for YouYu',
     'Upstream ' + manifest.repositoryUrl + ' at ' + manifest.tagCommit,
     'Original SHA256 ' + srcInfo.sha256,
-    'YouYu changes: adapter/parser.go and listener/parse.go disable the protocols listed below. Unused implementations are removed.',
-    'Outbound: ' + prunedOutbounds.map(([key]) => key).join(', '),
+    'YouYu retains all client outbounds and enables gVisor. Only the following server listeners are removed.',
     'Inbound: ' + prunedInbounds.map(([key]) => key).join(', '),
     'YouYu managed stdin: main.go returns 78 on parse errors and ignores SIGHUP to prevent replay of old data.',
     'On macOS youyu_parent_darwin.go terminates a managed core when its desktop lifetime pipe closes.',
@@ -269,8 +249,10 @@ try {
     'tunnel/youyu_routes.go indexes groups on UpdateProxies. tunnel/statistic/manager.go exposes the active map count.',
     'tunnel/tunnel.go records final TCP group failures using tunnel/youyu_health.go. A fixed hint wakes the desktop on a burst. No destination is retained.',
     'Source and local TLS tests are in hub/route/youyu_bandwidth*.go.',
+    'adapter/outbound/wireguard.go brings the userspace device up synchronously before accepting the first packet.',
+    'The client WireGuard round trip in config/youyu_wireguard_test.go uses only loopback sockets.',
     'Rebuild with CGO_ENABLED=0 and GOOS/GOARCH set to windows/amd64 or darwin/arm64.',
-    'go build -mod=readonly -buildvcs=false -trimpath -ldflags "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v' +
+    'go build -tags with_gvisor -mod=readonly -buildvcs=false -trimpath -ldflags "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v' +
       manifest.version +
       '" .',
     'The application repository contains the build recipe in native/mygo/product/build-mihomo-lean.mjs.',
@@ -289,10 +271,12 @@ try {
     'go',
     [
       'test',
+      '-tags',
+      tags,
       '-mod=readonly',
       '-trimpath',
       '-run',
-      '^TestYouYu(Bandwidth|ExitRegion|Policy|Release)$',
+      '^TestYouYu(Bandwidth|ExitRegion|Policy|Release|WireGuard)$',
       './hub/route',
       './config'
     ],
@@ -307,7 +291,7 @@ try {
   const ldflags = `-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v${manifest.version}`;
   execFileSync(
     'go',
-    ['build', '-mod=readonly', '-buildvcs=false', '-trimpath', '-ldflags', ldflags, '-o', buildTmp, '.'],
+    ['build', '-tags', tags, '-mod=readonly', '-buildvcs=false', '-trimpath', '-ldflags', ldflags, '-o', buildTmp, '.'],
     {
       cwd: workSrc,
       stdio: 'inherit',
@@ -325,7 +309,8 @@ try {
   const target = windows ? 'windows amd64' : 'darwin arm64';
   if (
     !versionOutput.startsWith('Mihomo Meta v' + manifest.version + ' ' + target + ' ') ||
-    versionOutput.includes('with_gvisor')
+    !versionOutput.includes('with_gvisor') ||
+    versionOutput.includes('no_tailscale')
   )
     throw new Error('构建出的内核与目标不符');
   try {
@@ -347,9 +332,9 @@ try {
     sourceArchiveUrl: srcInfo.upstreamUrl,
     sourceArchiveSha256: srcInfo.sha256,
     sourceArchiveSize: srcInfo.size,
-    buildProfile: windows ? 'windows-x64-lean-no-gvisor' : 'mac-arm64-lean-no-gvisor',
-    buildTags: [],
-    prunedOutbounds: prunedOutbounds.map(([k]) => k),
+    buildProfile: windows ? 'windows-x64-client-gvisor' : 'mac-arm64-client-gvisor',
+    buildTags: manifest.buildTags,
+    prunedOutbounds: [],
     prunedInbounds: prunedInbounds.map(([k]) => k),
     binarySize: size,
     binarySha256: sha256,

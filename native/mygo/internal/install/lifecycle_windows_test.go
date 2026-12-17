@@ -105,9 +105,11 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 		cmd := exec.Command(entry, AcceptArgument)
 		cmd.Dir = filepath.Dir(entry)
 		started = time.Now()
-		process, e := Start(ctx, cmd, "ready "+version)
+		launch, stop := context.WithTimeout(ctx, launchTimeout)
+		process, e := Start(launch, cmd, "ready "+version)
+		stop()
 		if e != nil {
-			return e
+			return fmt.Errorf("installed GUI handshake after %s: %w", time.Since(started), e)
 		}
 		mounted = time.Now()
 		// The fixture keeps the child for the shutdown check. A late handshake
@@ -155,8 +157,9 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	installAndExit := func() {
 		t.Helper()
 		quitPosted = false
+		begin := time.Now()
 		if err = plan.Apply(ctx, reader()); err != nil {
-			t.Fatal(err)
+			t.Fatalf("install after %s: %v", time.Since(begin), err)
 		}
 		if installed, e := w.ownsRegistration(); !installed || e != nil {
 			t.Fatal("no matching uninstall entry", e)

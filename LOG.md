@@ -1,5 +1,36 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-18，Mac 主窗首帧复验
+
+[PR #26 第三轮](https://github.com/fishknowsss/YouYu/actions/runs/50140104296) 对应 `24b0e540f4070464192abd30b2a373926808b6a1`。两端内核及混合订阅通过，Windows 两项作业通过，普通令牌首次安装启动 10264 ms，WebView2 退出 247 ms。Mac 重建第一窗 53 ms，文档内 516 ms 已有主界面，634 ms 进入动画帧，1612 ms 仍未显示，超出原生等待期限。页面可见，单靠置顶不能解决。
+
+`9bd65cc98dff9f6ee24cba63a69c1c3a00cbbe9e` 先解码可见的标题栏或电源图标，保留两次帧回调和主窗就绪校验，原生确认后再加载玻璃着色器。基础样式正常显示，组件树和最小尺寸不变。保留 3 秒等待和连续十轮重开，另在专业模式检查装饰画布确实挂载，遵循系统辅助设置。54 项相关测试、类型、lint、vet、官网、仓库和开发包安装回退均通过。锁屏下未再尝试前台互动，双端结果和精确主线提交以 [PR #26](https://github.com/fishknowsss/YouYu/pull/26) 的后续记录为准。仍缺正式签名和公证凭据，未发布。
+
+## 2026-12-18，WireGuard 首包时序
+
+[PR #26 第二轮](https://github.com/fishknowsss/YouYu/actions/runs/50138010507) 对应 `ca79dd77493b6fd3b8d5c9432a09d58453d8b4f6`。Windows 两个作业通过，PowerShell 5.1 检查用时 35.67 秒。普通令牌首装主窗 18678 ms 就绪，其中创建 WebView2 后等待 16473 ms，同包覆盖 517 ms。两次自然退出分别 240 / 243 ms。冷启动仍有超时风险，不能据一次通过把问题都归因于 PowerShell。
+
+Mac 在内核构建时首次 UDP 收发超时。本机将最后创建的节点作为首发方立即发送单个包，也能复现。该版本的用户态栈启动只向缓冲通道提交事件，WireGuard 发送线程会丢弃尚未启动的对端队列。`1b7202639d049f2d540b88aadd8cb0cb32e97479` 通过现有构建脚本在配置完成后同步调用本地用户态设备的 Up，启动出错直接返回。不等待公网对端，不操作系统 TUN。测试用最后创建的节点立即发包，保留单次发送和 5 秒限时。
+
+- Mac 从新生成的对应源码运行 `go test -tags with_gvisor -trimpath -count=120 -failfast -run '^TestYouYuWireGuard$' ./config` 全部通过，另加 `-race -count=5` 通过。内核 41,375,874 字节，SHA256 `1f5a8c98ab0f430d2d82bed37f7c623fb39c6c4a0c50dc92eab18dc6c8b62797`。对应源码 SHA256 `d53265f447336e7b722bdf7119508d6275c0ae60e62d05c126be21c3ad807214`。
+- 两种混合订阅用应用内核执行竞态检测通过，25 种出站、故意无效节点、归档往返、临时签名升级、只读 DMG 启动与失败回退通过。验收程序与开发包网页一致。本机仍锁屏，交互验收以本 PR 和合入后精确 main 的原生作业为准，双端完整证据由 Mac 记入 [PR #26](https://github.com/fishknowsss/YouYu/pull/26)。正式签名材料与真实系统测试边界见下节。
+
+## 2026-12-18，隔离 Windows 卸载进程与桌面验收
+
+[PR #26](https://github.com/fishknowsss/YouYu/pull/26) 的[首次验证](https://github.com/fishknowsss/YouYu/actions/runs/50133954523) 对应 `55a8c957b1caa42444e5403c11514becd24b252d`。两端内核及混合订阅通过，对应源码摘要与下节一致。Windows 内核 45,893,632 字节。Mac 十轮重开通过，创建后等首帧和页面检查，整轮平均 2673 ms、最慢 3067 ms，接近时限，保留风险。Mac 开发包安装和失败回退通过。
+
+Windows 普通令牌安装约半秒进入 GUI 启动，25 秒内未收到就绪消息，独立验收窗也超时。原令牌两次安装时 WebView2 分别 247 / 240 ms 自然退出。三次运行中紧邻首装的 Windows PowerShell 测试耗时 23 / 37 / 54 秒，不能据此直接认定根因。把同一组真实 5.1 与映射文件自删除测试移到独立 Windows 作业并行执行，保留普通和原令牌安装、覆盖、回退及实窗，全部作业仍须通过。工作流测试 6 项通过。以本 PR 及后续精确 main 的实际结果记录候选，不使用旧失败提交。
+
+## 2026-12-18，恢复客户端协议与双端交付复验
+
+由 Mac 统一主导，分支 `fix/mihomo-compatibility`，回退点为 [PR #25](https://github.com/fishknowsss/YouYu/pull/25) 合并提交 `c82d9256e765a541f3b7c6e38d4b3a2248094639`。[PR 双端通过](https://github.com/fishknowsss/YouYu/actions/runs/50128080852)，[合并后双端失败](https://github.com/fishknowsss/YouYu/actions/runs/50131454456)。不把该提交作为正式签名候选。后续须以新 PR 和合并后精确 main 的 Validate 双端均通过为准，完整 SHA 和运行链接记入该 PR。
+
+- `64eed2830ca6ffb9c62728572e174ad66ce713b2`。旧内核在 Mac 拒绝 HTTP 分别与 WireGuard、Tailscale、SSH 混合的配置。上游 v1.19.28 固定提交和压缩包摘要未变。按上游恢复 `with_gvisor`，保留全部 25 种出站类型，撤销对 7 个出站实现的删除。只裁剪 12 个服务端监听，保留本机转发、原有 TUN 默认栈、启动认证、测速、故障恢复与下载换路。修复原始及 Base64 链接列表中 Mieru 和 SOCKS5H 导致整份被拒的问题，补齐上游 Hysteria 2 Realm 别名。此处的 WireGuard 与 Tailscale 以 Mihomo 节点配置验证，不宣称支持任意分享链接。
+- M5 Pro、macOS 27.2、Go 1.27.5。执行 `npm run build:core` 和 `npm run validate:mihomo`，CDN 预检 1.42 MB/s。两端 Validate 和正式构建均校验上游出站解析器摘要、配置样例与解析分支一一对应，测试全部出站共存、HTTP 与 WireGuard 及 Tailscale 混合、无效节点仍须报错。两枚临时密钥、两个本机 UDP 回环端口完成用户态 WireGuard 双向通信，无系统隧道。Mac 未签内核从 28,410,098 增至 41,375,858 字节，SHA256 `76db1c5dce1d1a0e2c978c466c407e49ceee3f25e9d034156e71bed9f0155605`。对应源码归档 SHA256 `7a7b2d8d1cea204c5d3e541b907200bd46626f9c158913197a7d631095076164`。
+- `npm run build` 后用应用内核执行 `go -C native/mygo test -race -count=1 -v ./internal/biz` 86 项通过，另补跑链接列表、混合订阅和提供方相关竞态测试。HTTP、WireGuard、Tailscale、SSH 同组启动和热更新保留全部节点及手选，HTTP 回环传输成功。未连接真实 Tailscale 账号或外部协议服务。`test:payload`、`test:mac:suite` 通过，覆盖本机服务、挂载开发 DMG、原位替换、临时签名升级及失败回退。开发与验收网页一致。锁屏期间本机实窗未收到首帧，保留为未通过。未操作真实网络和档案。
+- `89f5c446f04af1bac5efaac1a13df8b48a8e1868`。主线检查 Mac 第二次重开窗口创建 55 ms，等待首帧超时。Windows 普通令牌安装第一轮超时，独立实窗停留在读取状态，随后原令牌两轮 WebView2 退出 240 / 253 ms。保留失败，补充验收程序文档、挂载和帧时间，不增加正式程序工作。安装启动按正式的 25 秒约束，仍须满足 45 秒总时长和 5 秒退出检查。Mac 本地 vet、Windows 验收交叉编译和 vet 通过。
+- 四个受保护环境已设定，更新密钥已核对并加密配置。缺 Windows 代码签名身份、Developer ID Application 和 Apple 公证凭据。未推版本标签、未正式签名公证、未发布、未切换官网和更新源。下方硬件和高风险事项仍未验，仅在集中授权时处理。
+
 ## 2026-12-18，云服务弹窗与后续交付
 
 [PR #25 上次双端检查](https://github.com/fishknowsss/YouYu/actions/runs/50125654814) 对应 `a934ee9f15eb6b4d7c514390d6de82c19e6e7f1e`。两端安装、覆盖替换和失败回退通过，Mac 重开十轮最慢 2466 ms。本次在同一 PR 补充界面修复和长期协作约定。通过并合入后仍需在 `fix/mihomo-compatibility` 恢复内核客户端协议，完成双端复验后再锁定 2.0 候选。本 PR 不单独打标签。

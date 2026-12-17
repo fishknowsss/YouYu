@@ -5,7 +5,7 @@
   "version": "1.19.28",
   "tag": "v1.19.28",
   "tagCommit": "cbd11db1e13a75d8e680e0fe7742c95be4cba2be",
-  "buildTags": [],
+  "buildTags": ["with_gvisor"],
   "sourceArchive": {
     "upstreamUrl": "https://codeload.github.com/MetaCubeX/mihomo/tar.gz/cbd11db1e13a75d8e680e0fe7742c95be4cba2be",
     "size": 1036754,
@@ -21,6 +21,7 @@
     "youyu_parent_darwin.go",
     "config/youyu_policy.go",
     "config/youyu_policy_test.go",
+    "config/youyu_wireguard_test.go",
     "tunnel/youyu_health.go",
     "tunnel/youyu_routes.go",
     "hub/route/youyu_connections.go",
