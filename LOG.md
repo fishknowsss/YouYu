@@ -1,5 +1,79 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-18，云服务弹窗与后续交付
+
+[PR #25 上次双端检查](https://github.com/fishknowsss/YouYu/actions/runs/50125654814) 对应 `a934ee9f15eb6b4d7c514390d6de82c19e6e7f1e`。两端安装、覆盖替换和失败回退通过，Mac 重开十轮最慢 2466 ms。本次在同一 PR 补充界面修复和长期协作约定。通过并合入后仍需在 `fix/mihomo-compatibility` 恢复内核客户端协议，完成双端复验后再锁定 2.0 候选。本 PR 不单独打标签。
+
+- Mac 实窗复现启用、登记、账号、设备与配置弹窗的玻璃画布多出右侧 8 px、下方 10 px。仅限制装饰层绘制范围。短窗口让字段与标签并排，长内容保留正常滚动。原生验收覆盖以上五种状态和切换用户。M5 Pro 以隔离显示参数检查 480×320 和 450×300，再用正常尺寸 885×590 复验。实际最小尺寸仍为 885×590，沿用 1.8.21 的按显示器计算规则。
+- 正常构建与验收网页一致。明暗外观、焦点、全屏、桌宠、五页、十次重开通过，平均 124 ms、最慢 133 ms。相关前端与工具测试 49 项通过。同步官网演示资源，下载地址保持原版。
+
+## 2026-12-18，双端分发文件自动验收
+
+沿用 [PR #25](https://github.com/fishknowsss/YouYu/pull/25) 和 `codex/windows-webview2-cold-exit`。本节与下列验收代码同一提交。主线回退点 `87b97de727d452baa1e5ac262087808de4756dd4`。由 Mac 跟踪 PR 和合并后的检查，结果及精确候选 SHA 记入 PR。后续以对应的 Build Desktop 运行和尝试号为准，Windows 无需重复接手。
+
+- [仅补文档的上一轮](https://github.com/fishknowsss/YouYu/actions/runs/50122865573) Windows 通过，Mac 全屏通过，第二次休眠重开超时。此前托管机十轮平均 2462 ms，旧日志无法区分阻塞阶段。原验收窗口保持置顶以免遮挡导致 WebKit 暂停绘制，重建时遗漏了该设置。现在仅为验收重建窗恢复这一条件，并记录创建、可见与页面检查耗时。仍需在原 3 秒等待内通过可见、透明度、页面、焦点与脚本错误检查，连续十轮，不重试。M5 Pro 本机重新验收平均 127 ms，最慢 134 ms。无法据此断言托管机原始超时的唯一原因。
+- Mac 的 `npm run test:mac:suite` 保留临时签名跨版本测试，另从只读挂载的 DMG 复制应用并真实启动，故意阻塞临时档案，核对失败后恢复原文件，再由同版本更新包完成替换并验证窗口、签名和主程序字节。开发包通过。Build Desktop 直接使用本次公证 DMG 与更新包，加验 Gatekeeper 与票据，禁止回落到开发包。
+- Windows 安装验收新增同包覆盖安装成功路径，以打开的文件句柄提前固定文件身份，再验证失败回退。保留 5 秒退出检查。普通令牌加验桌宠，签名构建也检查同一安装器内嵌内容、启动与重开、登录参数、托盘和运行器原有令牌。Mac 交叉编译与 vet、工具链 35 项、lint、格式及仓库检查通过。签名包实测不能由开发包结果替代。
+- 签名和发布环境按精确标签或 main 限制并要求所有者审批。正式签名、公证、跨版本真实迁移和线上下载仍未验。混合 DPI、拔屏和实际断电需对应硬件，窗口定位及异常恢复尚有残余风险。托管令牌无法证明真实 UAC 交互。实际代理、凭据、登录项、TUN、驱动或 XPC、物理休眠切网涉及系统状态，隔离替身只能验证软件路径。按发布前风险决策集中处理，不重复派发人工任务。未经最终确认不发布或切换下载地址。
+
+## 2026-12-18，Mac 统一接管 2.0 签名与发布准备
+
+[PR #25](https://github.com/fishknowsss/YouYu/pull/25) 从 `codex/windows-webview2-cold-exit` 的 `6799164001f51e60ceabfea88776de37eabe9d4e` 接手。[该提交的双端 Validate](https://github.com/fishknowsss/YouYu/actions/runs/50113146981) 首次通过。主线回退点为 `87b97de727d452baa1e5ac262087808de4756dd4`。本次仅补充未发布说明和交接记录。以本 PR 合并后通过双端 Validate 的精确 main 提交为候选，完整 SHA 和检查链接记在 PR。下方历史交接按当时状态保留，Windows 不再逐次接开发包。
+
+- 审查确认首次关窗尽早回写，保留从 WM_CLOSE 开始的 5 秒验收标准。主程序退出另留 10 秒自然收尾，超时保留占用记录。端口冲突换选号协议只在 Windows 生效。Windows 实机证据见下文，托管机首装两组 WebView2 分别在 296 / 236 ms 退出。
+- M5 Pro、macOS 27.2、Go 1.27.5。运行 `npm run validate:mihomo`、`npm run build`，开发与验收包网页文件一致。隔离档案 `-verify-window` 通过明暗五页、焦点、全屏及最大化切换、断核恢复和四轮桌宠释放。十轮主窗重开平均 120 ms，最慢 138 ms。以构建内核执行 `go -C native/mygo test -race -count=1 -v ./internal/biz`，85 项通过，含 GitHub 下载恢复回环。标准 CDN 预检通过。服务与临时签名安装回退、vet、工具链 34 项、官网与仓库检查通过。
+- 版本和锁文件均为 2.0.0。只在隔离副本切换版本、更新记录和 README，`site:build` 与 `site:check` 通过，两处网页及 README 只指向同一版本的 EXE、DMG。正式下载仍是 Windows 1.8.7 和 macOS 1.8.21。上线前使用实际发布日期，按[发布清单](docs/release-packaging.md)核对同次构建的七个文件。
+- 仍待正式签名、公证和真实包验收。获准并备齐材料后，双端固定同一标签、运行和尝试号，核对哈希后集中验证安装、1.x 迁移、更新和失败回退、冷启动与退出。Windows 加验混合 DPI、拔屏、桌宠与 WebView2，Mac 加验 Gatekeeper 和旧版兼容更新。真实凭据、代理、登录项、提权、TUN、驱动或 XPC、休眠切网及断电恢复均未在本候选验证，另获授权后安排。正式 Release、官网及旧 Mac 更新源切换等最终确认。
+
+## 2026-12-18，Windows 内核端口配对
+
+[PR #25](https://github.com/fishknowsss/YouYu/pull/25) 分支 `codex/windows-webview2-cold-exit`。本条与端口修复同一提交，用 `git log -1 --format=%H --diff-filter=A -- native/mygo/internal/biz/ports_windows_test.go` 定位。回退点 `0208eb3ce318d65e0001a5fe3a1780089f0f7ba1`。Windows 和 macOS 的 Validate 均通过后由 Mac 复核合并，再锁定合并后的 main 提交。
+
+- [上轮 Windows](https://github.com/fishknowsss/YouYu/actions/runs/50091952052/job/154440221592) 四项测试在分配端口时报错。此前连续让 TCP 选端口，同号 UDP 不可用时会耗尽 32 个候选。隔离回环实绑复现了 32 次冲突，此时让 UDP 选号仍能找到可用组合。运行器未记录具体占用者。
+- Windows 配对冲突后改由另一种协议选号。混合代理和 DNS 都要实际绑定同号 TCP 和 UDP，控制器单独绑定 TCP，三个端口互异。保留 32 个候选的总上限、内核监听归属校验、默认并行和全部时限。macOS 仍由 TCP 选号。
+- Windows 11 x64、Go 1.27.5、内置 Mihomo 1.19.28。新增 `TestWindowsRuntimePorts` 系列覆盖连续冲突、双向耗尽及中途失败释放。用临时 Go overlay 占用 TCP 所选端口的同号 UDP，原四项带 `youyucheck` 的测试均通过。另跑七项竞态测试、`YOUYU_TEST_COVERAGE=1 npm run test:go` 两套完整测试、`npm run vet` 和隔离实窗检查，均通过。未调整系统代理、TUN、驱动或日用连接。
+
+## 2026-12-17，Windows 全新档案首次关窗回托盘
+
+[PR #25](https://github.com/fishknowsss/YouYu/pull/25) 分支 `codex/windows-webview2-cold-exit`，已验代码 `be4cc576c3f7f47dac5153c7b48aa9cfacb0ab49`，上轮提交 `06881205a2cd09ee268eb4aef5c85801f7f32e20`。由 Mac 接续复核和合并，基线 `87b97de727d452baa1e5ac262087808de4756dd4`。
+
+- [上轮 Windows](https://github.com/fishknowsss/YouYu/actions/runs/50088123744/job/154426695689) 两组安装后退出均通过。另有新档案手动启动后关窗回托盘，窗口 1612 ms 销毁，5 秒仍有两个浏览器进程。本机按下节方法在手动启动的真实窗口关窗前阻塞首次偏好写入 4 秒，实际 1524 ms 才开始写，5 秒同样剩两个进程，5561 ms 自然结束。运行器的具体阻塞源没有留存。
+- 全新浏览器目录的首次关窗与安装后首次关窗一样立即开始释放，已有档案与重开的窗口仍保留 1.5 秒缓冲。测试结束也走正常退出，超时保留仍在写入的隔离档案。相同 4 秒阻塞下，写入在 58 ms 开始，4123 ms 释放，JSON 完整，重开后 1830 ms 释放。正常 `test:product` 手动、登录、隐藏启动首次释放 347 / 401 / 383 ms，`test:install` 首装退出 290 ms，更新保护和回退通过。另验 5.4 秒与 14 秒阻塞均在第 5 秒判失败，前者浏览器先退，后者在主程序结束后继续保护档案，写完后 637 ms 重开。相关竞态测试、`vet` 及 `validate:repo` 通过。
+- [同轮 macOS](https://github.com/fishknowsss/YouYu/actions/runs/50088123744/job/154426694944) 两档尺寸通过，切到小白模式前等待进入全屏超时。现有日志无法区分 `OnEnterFullScreen` 事件与 `IsFullScreen()` 状态，Mac 可在测试桌面按原 3 秒条件分开观测，Windows 未改全屏逻辑。
+
+## 2026-12-17，Windows 超时后保护 WebView2 档案
+
+[PR #25](https://github.com/fishknowsss/YouYu/pull/25) 分支 `codex/windows-webview2-cold-exit`，已验代码 `c9d6602ddc57181d17fcfba233bae7b7cf644997`，上轮回退点 `4e56577c1bf125a82d7e1f3c0d468bdaa5d84add`，基线 `87b97de727d452baa1e5ac262087808de4756dd4`。由 Mac 复核并合并，双端以合并后的同一 main 提交验收。
+
+- 上轮让验收时限也决定了主程序何时交出档案。隔离阻塞写入 5.4 秒时，主程序在 5013 ms 退出，浏览器在 5462 ms 退出。现在从 WM_CLOSE 起 5 秒仍判超时。正式退出时主程序另用最多 10 秒等待自己的浏览器，给更新器原有的 15 秒交接预留时间。
+- 建窗前在浏览器目录外记录主程序 PID 和创建时间。到期仍在写入或无法确认退出时保留记录，主程序结束。启动、安装、自动更新和卸载重新检查原进程和浏览器，仍占用则停止操作，释放后自动清除空记录。不终止浏览器、不删档案、不留轮询进程。若浏览器持续卡死，用户可保存工作后重启 Windows。
+- Windows 11 26100 x64，WebView2 159.0.4402.55，Go 1.27.5。用 `go test -overlay` 临时扩展安装夹具，在 WM_CLOSE 前仅对隔离档案的 `Default/Preferences` 获取一级机会锁，等待写入请求后延迟释放，产品程序保持原样。4 秒组 4067 ms 通过。5.4 秒组在 5 秒判失败，浏览器和主程序于 5461 / 5474 ms 自然退出。14 秒组同样判失败，主程序 10063 ms 退出，重开、覆盖预检和卸载被挡住，文件与登记保留。浏览器 14058 ms 自然退出，直接重开 646 ms，重新关窗 295 ms。三组回写文件均已更新且 JSON 有效。
+- `npm run test:install` 首次关窗浏览器 268 ms、主程序 281 ms，自动更新在档案占用时中止于替换前，释放后回退和重开通过。`test:product` 手动、登录、隐藏启动及 `test:window` 交付、展开、休眠十轮和桌宠四轮通过。已补超时、占用、进程号复用和异常记录回归，相关竞态测试、PowerShell 5.1 独立进程、`vet` 与 `validate:repo` 通过。
+
+## 2026-12-17，Windows 实窗档案隔离复核
+
+[PR #25](https://github.com/fishknowsss/YouYu/pull/25) 的 `codex/windows-webview2-cold-exit`，已验代码 `b74cb5b550c72899c61b5e2d28519422d0e36715`，回退点 `87b97de727d452baa1e5ac262087808de4756dd4`，由 Mac 收口。
+
+- [首轮 Windows](https://github.com/fishknowsss/YouYu/actions/runs/50029664356/job/154223843456) 两组首装 315 / 234 ms，均先退浏览器。实窗首页卡在原生桥接初始化，退出时浏览器仍在运行。[Mac](https://github.com/fishknowsss/YouYu/actions/runs/50029664356/job/154223844063) 第八次重开超时。保留原有首屏、重开和退出时限。
+- 实测 MyGo 直接加载运行时会写入 LOCALAPPDATA 下的 YouYu Check/WebView2，单设 WEBVIEW2_USER_DATA_FOLDER 的目标为空。Windows 实窗进程现在将两个位置统一指向本轮独立临时目录，确认成功退出后清理，浏览器超时会使验收失败。按 CI 打开交付、展开和休眠检查运行 `npm run test:window`，运行中确认缓存落在新目录，退出后残留目录为零，内核恢复及十轮重开通过。另用隔离写入阻塞 4 秒和 5.4 秒，分别按期通过和按期报错，两次在自然释放后核验偏好文件均已更新且 JSON 完整。
+
+## 2026-12-17，Windows 安装后 WebView2 先于主程序退出
+
+分支 `codex/windows-webview2-cold-exit`，已验代码 `06761c0a913457b254e0d5b9025a1f69eefc6cc9`，回退点 `87b97de727d452baa1e5ac262087808de4756dd4`。前一提交 `648f5deb3c47a750bd2908c909d7be240b7f2072` 解决关窗计时，以下单独验证浏览器晚退。Mac 通过本分支 PR 复核并合并，合并后以同一 main 的双端 Validate 为准。未改 macOS 退出策略。
+
+- 关窗销毁控制器时，浏览器仍会写入偏好和会话数据。旧主程序在 1527 ms 退出，WebView2 到 1679 ms 才退出。单实例锁已提前释放，安装器也可能把主程序退出当成可接手信号。
+- Windows 11 24H2、WebView2 159.0.4402.55、Go 1.27.5。对 `TestWindowsInstallLifecycle` 使用临时 Go overlay，仅在空白测试档案为 WebView2 的 `Default/Preferences` 建立空 JSON。关窗时取得文件机会锁，等浏览器请求写入后延迟 4 秒释放。旧程序在 1520 ms 退出，5 秒报 `GUI=0 WebView2=258`。它复现了[历史失败](https://github.com/fishknowsss/YouYu/actions/runs/50014477669/job/154172035087)的状态，原运行没有记录阻塞源。相同夹具修复后浏览器 4057 ms、主程序 4069 ms 退出。阻塞 5.4 秒仍在第 5 秒判失败。
+- 安装或升级后的首个主窗关闭即开始回写。正常启动及重开保留 1.5 秒缓冲。Windows 最终退出只检查一次本进程的浏览器，核对父子关系、映像和创建时间，按原截止时间等自然退出再交接。未终止浏览器或更改系统策略。安装验收核对两个进程的系统退出时间、正常退出码及 WM_CLOSE 起 5 秒总时限，任一不满足即失败。
+- `npm run build` 后运行 `npm run test:install` 对应的安装用例，独立档案首装挂载 5973 ms，浏览器 268 ms、主程序 281 ms，合计 283 ms。受限令牌合计 280 ms。安装后立即重开、故障回退、卸载保留档案、定向竞态检查、`npm run vet` 和 `npm run validate:repo` 通过。
+
+## 2026-12-17，Windows 首次关窗复查
+
+本地分支 `codex/windows-webview2-cold-exit`，基线和回退点为 [PR #24 合并提交](https://github.com/fishknowsss/YouYu/commit/87b97de727d452baa1e5ac262087808de4756dd4) `87b97de727d452baa1e5ac262087808de4756dd4`。Windows 11 24H2 26100.4061 x64、WebView2 159.0.4402.55、Go 1.27.5。以下本地改动由 Mac 统一收口。
+
+- [52d8644 的首装故障](https://github.com/fishknowsss/YouYu/actions/runs/50014477669/job/154172035087)在主程序退出后仍有浏览器锁档。旧虚拟 HTTP 入口配合仅限测试浏览器的回环代理阻塞可复现 `GUI=0 WebView2=258`，本地文件入口在连接和 TLS 握手阻塞下分别 1670、1678 ms 退出。临时延迟首屏加载 25 秒，挂载 30544 ms，启动按 25 秒上限判失败，退出 1673 ms。慢启动本身不足以解释该次超时。[合并后 Windows 任务](https://github.com/fishknowsss/YouYu/actions/runs/50024998028/job/154207806951)首装退出 1941 ms，沿用运行器权限为 1700 ms，均为基线结果。
+- 另查出 Windows 关闭事件排队和隐藏耗时曾叠加在 1500 ms 重开缓冲之前。用临时 Go overlay 在 `d.main.Hide()` 前延迟 3600 ms，运行 `YOUYU_RUN_PRODUCT=1` 下的 `go -C native/mygo test -count=1 -v -run '^TestWindowsProductProcess$/^login$' .`。旧测试从隐藏后计时，实耗 5452 ms 却报 1795 ms。改从发出 WM_CLOSE 计 5 秒后旧程序失败，剩 6 个 WebView2 进程。Windows 现从收到关闭事件计算缓冲，重复关闭不延长等待，同样夹具 3989 ms 自然释放。安装超时仍判失败，清理临时档案前先等待已跟踪的浏览器退出。
+- 移除夹具，`npm run build`、`test:payload`、`test:install` 通过。普通首装 5976 ms，关窗到窗口销毁、GUI 退出、浏览器退出为 1517、1521、1680 ms。受限令牌首装退出 1671 ms。覆盖冲突、回退和卸载保护通过。`YOUYU_SAMPLE_PET=1` 下 `test:product` 五次释放 1814～1861 ms。开启扩展、外观和休眠检查的 `test:window` 通过，含键盘、真实内核恢复、桌宠释放四轮、主窗及本地存储重建十轮。定向 Go 竞态检查、`npm run vet`、`npm run validate:repo` 通过。保留 5 秒门槛，后续以含补丁的 Windows 冷机检查核对主程序退出后浏览器的耗时。
+
 ## 2026-12-17，Mac 接管与 2.0 候选验收
 
 [PR #23](https://github.com/fishknowsss/YouYu/pull/23) 已合并，主线回退点为 `4e3bc20c4798979effba1f580a00c07a5ed12609`。[合并后的双端 Validate](https://github.com/fishknowsss/YouYu/actions/runs/50001353286) 通过。[Dependabot #103](https://github.com/fishknowsss/YouYu/security/dependabot/103) 随 Vite 7.3.8 自动转为 fixed，未手动忽略。

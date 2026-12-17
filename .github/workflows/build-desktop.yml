@@ -118,14 +118,41 @@ jobs:
           YOUYU_MAC_SIGN_ID: ${{ vars.YOUYU_MAC_SIGN_ID }}
           YOUYU_APPLE_NOTARY_PROFILE: youyu
         run: npm run dist:desktop
-      - name: Exercise the embedded Windows payload with a disposable profile
+      - name: Exercise the signed Windows installer, replacement, rollback and GUI
         if: runner.os == 'Windows'
         shell: cmd
         run: |
+          if not exist "%RUNNER_TEMP%\" exit /b 1
+          set "TMP=%RUNNER_TEMP%"
+          set "TEMP=%RUNNER_TEMP%"
           set "PSModulePath="
           set "PSModuleAnalysisCachePath="
           set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\out\desktop\windows-x64\YouYu-%GITHUB_REF_NAME:~1%-x64.exe"
-          call npm run test:install
+          if not exist "%YOUYU_TEST_SETUP%" exit /b 1
+          call npm run test:install || exit /b 1
+          set "YOUYU_USE_BUILT=1"
+          set "YOUYU_SAMPLE_PET=1"
+          call npm run test:product
+      - name: Verify the same signed Windows build with the runner's existing token
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          set "TMP=%RUNNER_TEMP%"
+          set "TEMP=%RUNNER_TEMP%"
+          set "PSModulePath="
+          set "PSModuleAnalysisCachePath="
+          set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\out\desktop\windows-x64\YouYu-%GITHUB_REF_NAME:~1%-x64.exe"
+          set "YOUYU_RUN_PRODUCT=1"
+          go -C native/mygo test -count=1 -v -run "^TestWindowsProductProcess$/^manual$" . || exit /b 1
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
+          go -C native/mygo test -count=1 -v -run "^TestWindowsInstallLifecycle$" ./internal/install
+      - name: Mount the notarized DMG and test the unchanged update archive
+        if: runner.os == 'macOS'
+        run: |
+          set -eu
+          export YOUYU_TEST_MAC_DIST="$GITHUB_WORKSPACE/out/desktop/mac-arm64"
+          export YOUYU_TEST_MAC_VERSION="${GITHUB_REF_NAME#v}"
+          go -C native/mygo test -count=1 -v -run '^TestMacDistribution$' .
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: source-${{ matrix.target }}-${{ github.run_attempt }}

@@ -115,7 +115,7 @@ switch (action) {
           '-ldflags',
           '-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=studio.youyu.mac.updatecheck',
           '-run',
-          '^TestMacInstallLifecycle$',
+          '^TestMac(InstallLifecycle|Distribution)$',
           '.'
         );
       }

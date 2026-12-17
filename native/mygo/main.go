@@ -81,6 +81,9 @@ func main() {
 	if (!verifyWindow || liveNetworkCheck) && !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
+	if err := prepareWebViewSession(); err != nil {
+		os.Exit(1)
+	}
 	if verifyWindow {
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 	}
