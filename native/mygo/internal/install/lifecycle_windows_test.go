@@ -30,13 +30,19 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	var browser windows.Handle
+	var keepProfile bool
 	t.Cleanup(func() {
+		if browser != 0 {
+			defer windows.CloseHandle(browser)
+		}
+		if keepProfile {
+			return
+		}
 		// A timed-out browser can still be writing its profile. Spend the
 		// existing cleanup budget waiting for it before removing any files.
 		// This cannot turn a failed shutdown into a pass.
 		until := time.Now().Add(5 * time.Second)
 		if browser != 0 {
-			defer windows.CloseHandle(browser)
 			wait := uint32(max(0, time.Until(until).Milliseconds()))
 			if status, e := windows.WaitForSingleObject(browser, wait); e != nil || status != windows.WAIT_OBJECT_0 {
 				t.Errorf("WebView2 still active during cleanup, kept isolated profile (status=%d err=%v)", status, e)
@@ -93,6 +99,7 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	defer cancel()
 	plan := Plan{Target: bundle.Windows, Destination: w.dir, Version: meta.Version, Register: w.register, Prepared: w.idle}
 	var installedProcess *Pending
+	var quitPosted bool
 	var started, mounted time.Time
 	plan.Activate = func(ctx context.Context, entry, version string) error {
 		cmd := exec.Command(entry, AcceptArgument)
@@ -129,8 +136,23 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	}
 	defer func() {
 		if installedProcess != nil {
-			_ = installedProcess.cmd.Process.Kill()
-			<-installedProcess.done
+			// Never interrupt an in-progress shutdown after a failed 5 s
+			// assertion. The fixture may still be saving its browser profile.
+			if !quitPosted {
+				target := closeTarget{pid: uint32(installedProcess.cmd.Process.Pid)}
+				_ = windows.EnumWindows(findTestWindow, unsafe.Pointer(&target))
+				var owner uint32
+				if thread, err := windows.GetWindowThreadProcessId(target.window, &owner); err == nil && owner == target.pid {
+					_, _, _ = windows.NewLazySystemDLL("user32.dll").NewProc("PostThreadMessageW").Call(uintptr(thread), 0x12, 0, 0)
+				}
+			}
+			select {
+			case <-installedProcess.done:
+				keepProfile = browser == 0 && checkWebViewIdle() != nil
+			case <-ctx.Done():
+				keepProfile = true
+				t.Error("installed GUI still active during cleanup")
+			}
 		}
 	}()
 	if installed, e := w.ownsRegistration(); !installed || e != nil {
@@ -150,7 +172,7 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	if err = w.apply(reader(), meta.Version, false, new(bool)); err == nil || err.Error() != "请先从托盘退出 YouYu" {
 		t.Fatal("concurrent setup", err)
 	}
-	if err = exitInstalledWindow(t, uint32(installedProcess.cmd.Process.Pid), started, mounted, &browser); err != nil {
+	if err = exitInstalledWindow(t, uint32(installedProcess.cmd.Process.Pid), started, mounted, &browser, &quitPosted); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -161,6 +183,9 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
+	}
+	if err := checkWebViewIdle(); err != nil {
+		t.Fatal("browser profile not released", err)
 	}
 	// Pin the old executable's file identity so a second extraction cannot
 	// masquerade as a successful rollback.
@@ -204,7 +229,15 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	if e = os.WriteFile(w.exe(), image, 0700); e != nil {
 		t.Fatal(e)
 	}
-	checkWindowsUpdateRollback(t, ctx, w, image, payload, meta.Version)
+	guard, err := BeginWebViewSession(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkWindowsUpdate(t, ctx, w, image, payload, meta.Version, true)
+	if err := guard.Finish(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	checkWindowsUpdate(t, ctx, w, image, payload, meta.Version, false)
 	t.Setenv("APPDATA", profile)
 	remove := exec.CommandContext(ctx, w.exe(), "-test.run=^TestRemoveFixture$")
 	remove.Dir = filepath.Dir(w.dir)
@@ -274,7 +307,7 @@ var findTestWindow = windows.NewCallback(func(hwnd windows.HWND, target *closeTa
 	return 1
 })
 
-func exitInstalledWindow(t *testing.T, pid uint32, started, mounted time.Time, browser *windows.Handle) error {
+func exitInstalledWindow(t *testing.T, pid uint32, started, mounted time.Time, browser *windows.Handle, quitPosted *bool) error {
 	t.Helper()
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -297,6 +330,24 @@ func exitInstalledWindow(t *testing.T, pid uint32, started, mounted time.Time, b
 			return err
 		}
 		defer windows.CloseHandle(host)
+		// Probe the same live browser with an expired deadline. Such a
+		// timeout must leave the reservation for subsequent attempts.
+		birth, err := processBirth(host)
+		if err != nil {
+			return err
+		}
+		dir, err := webViewOwners()
+		if err != nil {
+			return err
+		}
+		session := WebViewSession{pid: pid, born: birth}
+		session.marker = filepath.Join(dir, session.name())
+		if err := session.Finish(time.Now()); !errors.Is(err, ErrWebViewBusy) {
+			return fmt.Errorf("expected busy browser, got %v", err)
+		}
+		if _, err := os.Stat(session.marker); err != nil {
+			return fmt.Errorf("missing reservation after timeout: %w", err)
+		}
 		target := closeTarget{pid: pid}
 		for until := time.Now().Add(2 * time.Second); target.window == 0 && time.Now().Before(until); {
 			if err = windows.EnumWindows(findTestWindow, unsafe.Pointer(&target)); err != nil {
@@ -341,6 +392,7 @@ func exitInstalledWindow(t *testing.T, pid uint32, started, mounted time.Time, b
 		if ok, _, e := quit.Call(uintptr(thread), 0x12, 0, 0); ok == 0 {
 			return e
 		}
+		*quitPosted = true
 		remaining := uint32(max(0, time.Until(deadline).Milliseconds()))
 		status, e := windows.WaitForMultipleObjects([]windows.Handle{host, h}, true, remaining)
 		elapsed := time.Since(closed)

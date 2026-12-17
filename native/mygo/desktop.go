@@ -323,7 +323,7 @@ func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 	w.Page().SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
 	w.OnClose(func(e *mygo.CloseEvent) {
 		requested := time.Now()
-		if runtime.GOOS == "windows" && role == "main" {
+		if verifyWindow && runtime.GOOS == "windows" && role == "main" {
 			d.mainCloseAt.CompareAndSwap(nil, &requested)
 		}
 		if !d.stopping.Load() {
@@ -813,7 +813,7 @@ func (d *Desktop) presentMainLocked() {
 func (d *Desktop) showMain() {
 	d.mainPassive = false
 	d.mainHibernateAt = time.Time{}
-	if runtime.GOOS == "windows" {
+	if verifyWindow && runtime.GOOS == "windows" {
 		d.mainCloseAt.Store(nil)
 	}
 	// An explicit request can retry a load that never reached the bridge.

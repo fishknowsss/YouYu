@@ -50,7 +50,7 @@ func (w windowsLocation) idle() error {
 	if !errors.Is(err, windows.ERROR_NO_MORE_FILES) {
 		return err
 	}
-	return nil
+	return checkWebViewIdle()
 }
 
 // WindowsSetup is called by the per-user, embedded-payload installer. No
@@ -72,7 +72,9 @@ func WindowsSetup(data string, version string) int {
 	}
 	committed := false
 	if err = w.apply(strings.NewReader(data), version, automatic, &committed); err != nil {
-		if !automatic || committed {
+		if errors.Is(err, ErrWebViewBusy) {
+			message(ErrWebViewBusy.Error(), windows.MB_OK|windows.MB_ICONWARNING)
+		} else if !automatic || committed {
 			text := "未能完成安装。请退出 YouYu 并检查安装位置。"
 			if committed {
 				text = "新版启动失败，请检查原版本或备份。"
@@ -102,6 +104,9 @@ func (w windowsLocation) apply(archive io.Reader, version string, automatic bool
 			status, err := windows.WaitForSingleObject(parent, 15000)
 			if err != nil || status != windows.WAIT_OBJECT_0 {
 				return errors.New("原版本未退出")
+			}
+			if err := checkWebViewIdle(); err != nil {
+				return err
 			}
 			*committed = true
 			return nil

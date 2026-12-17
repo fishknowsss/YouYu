@@ -10,6 +10,8 @@ import (
 
 func loginConflict(bool) string { return "" }
 
+func prepareWebViewSession() error { return nil }
+
 func runPlatformHelper(args []string) bool {
 	if len(args) == 2 && args[0] == install.ApplyArgument {
 		_ = applyMacUpdate(args[1])
