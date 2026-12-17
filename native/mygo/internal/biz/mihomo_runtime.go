@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -105,7 +106,7 @@ func IsNodeInPreferredRegion(name, region string) bool {
 }
 
 func AllocateDistinctRuntimePorts() (RuntimePorts, error) {
-	return allocateRuntimePorts(listenRuntimePort)
+	return allocateRuntimePorts(runtime.GOOS == "windows", listenRuntimePort, listenRuntimePort)
 }
 
 func listenRuntimePort(network string, port int) (io.Closer, int, error) {
@@ -124,15 +125,25 @@ func listenRuntimePort(network string, port int) (io.Closer, int, error) {
 	return l, l.Addr().(*net.TCPAddr).Port, nil
 }
 
-func allocateRuntimePorts(listen func(string, int) (io.Closer, int, error)) (RuntimePorts, error) {
+type runtimePortBinder func(string, int) (io.Closer, int, error)
+
+func allocateRuntimePorts(alternate bool, choose, match runtimePortBinder) (RuntimePorts, error) {
 	var listeners []io.Closer
 	defer func() {
 		for _, l := range listeners {
 			_ = l.Close()
 		}
 	}()
+	reserve := func(bind runtimePortBinder, network string, hint int) (int, error) {
+		l, port, err := bind(network, hint)
+		if err == nil {
+			listeners = append(listeners, l)
+		}
+		return port, err
+	}
 	ports := make([]int, 0, 3)
 	primary, other := "tcp4", "udp4"
+	conflicts := 0
 	for attempts := 0; len(ports) < 3; attempts++ {
 		if attempts >= 32 {
 			return RuntimePorts{}, errors.New("本地端口被占用")
@@ -140,27 +151,31 @@ func allocateRuntimePorts(listen func(string, int) (io.Closer, int, error)) (Run
 		// Mixed and DNS need the same number on both transports. The
 		// controller always needs just TCP, regardless of the last conflict.
 		paired := len(ports) != 1
-		network := "tcp4"
+		network, hint := "tcp4", 0
 		if paired {
 			network = primary
+			// On Windows both automatic ranges can be busy on the opposite
+			// transport. Interleave two dynamic-range candidates after each
+			// pair of conflicts, within the same 32-candidate budget.
+			if alternate && conflicts%4 >= 2 {
+				hint = 49152 + rand.IntN(16384)
+			}
 		}
-		l, port, err := listen(network, 0)
-		if err != nil {
+		port, err := reserve(choose, network, hint)
+		if err != nil && hint == 0 {
 			return RuntimePorts{}, err
 		}
-		listeners = append(listeners, l)
-		if paired {
-			mate, _, err := listen(other, port)
-			if err != nil {
-				// Windows may keep proposing consecutive numbers unavailable
-				// on the other transport. Let that transport choose next.
-				if runtime.GOOS == "windows" {
-					primary, other = other, primary
-				}
-				continue
-			}
-			listeners = append(listeners, mate)
+		if err == nil && paired {
+			_, err = reserve(match, other, port)
 		}
+		if err != nil {
+			conflicts++
+			if alternate {
+				primary, other = other, primary
+			}
+			continue
+		}
+		conflicts = 0
 		ports = append(ports, port)
 	}
 	return RuntimePorts{MixedPort: ports[0], ControllerPort: ports[1], DNSPort: ports[2]}, nil
