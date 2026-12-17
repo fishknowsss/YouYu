@@ -1,8 +1,13 @@
 # YouYu 2.0 开发与交接
 
-## 2026-12-17，Windows 首次关窗后 WebView2 自然退出
+## 2026-12-17，Windows WebView2 退出修复及 Vite 安全更新交接
 
-交接分支 `codex/windows-webview2-natural-exit`，Windows 实测代码提交 `5e3f37ed2043fc42b85fef2399826a99221ae232`，基线及回退点为 `main` 的 `dc4876898208c0624a964d5591917c62d69f2d4d`。后续交接提交仅更新本记录。请 Mac 核对分支、复核共享构建与 macOS 窗口加载，确认 PR 双端 Validate 通过后合并。Windows 等待反馈，发布前继续完成余项。
+交接分支 `codex/windows-webview2-natural-exit`，最新实测代码提交 `324e5ad9b2b1ef3920eafeec67b779a9ab237a9c`，后续仅更新本记录。WebView2 修复提交 `5e3f37ed2043fc42b85fef2399826a99221ae232`，Vite 升级前回退点 `005b0c368fce287b264c169602b59c1c01ffb730`，分支基线为 `main` 的 `dc4876898208c0624a964d5591917c62d69f2d4d`。请 Mac 核对分支，执行 `npm ci`，复核共享构建与 macOS 窗口加载，确认 PR 双端 Validate 通过后合并并复查 Dependabot #103。Windows 等待反馈，发布前继续完成余项。
+
+- [Dependabot #103](https://github.com/fishknowsss/YouYu/security/dependabot/103) 涉及对外开放的 Vite 开发服务器。原有开发依赖 7.3.7 已升级至 [7.3.8](https://github.com/advisories/GHSA-p4f5-76q4-ffq7)，其余锁定版本不变。本机检查时无 Vite 开发服务及 5173 监听，项目仍只绑定回环地址。合并前 GitHub 默认分支仍使用旧版。
+- Windows 重新安装后核对 Vite CLI 和依赖树均为 7.3.8。`npm audit` 报告 0 个已知漏洞，类型检查、230 个渲染层测试、仓库校验通过。GitHub CDN 预检超时，本次使用上轮已核验的完整本地开发内核缓存，通过原有源码与哈希检查，未重新编译内核。`npm run build` 通过，7 个前端文件与上轮验收版 SHA-256 全部相同。`npm run test:install` 首次退出 1690 ms，回退和卸载保留档案通过。开启展开、外观和休眠检查的 `npm run test:window` 通过，含主窗重建 10 轮及桌宠释放 4 轮。
+
+### WebView2 修复与首次验收
 
 Windows 11 专业版 24H2 26100.4061 x64，WebView2 159.0.4402.55，Go 1.27.5，MyGo 0.6.3，Mihomo 1.19.28。普通权限，独立档案、真实窗口和内核，回环夹具。验收仍从 WM_CLOSE 发出起计 5 秒，包含隐藏、销毁和进程退出。
 
