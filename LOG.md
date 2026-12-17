@@ -4,10 +4,10 @@
 
 [PR #23](https://github.com/fishknowsss/YouYu/pull/23) 已合并，主线回退点为 `4e3bc20c4798979effba1f580a00c07a5ed12609`。[合并后的双端 Validate](https://github.com/fishknowsss/YouYu/actions/runs/50001353286) 通过。[Dependabot #103](https://github.com/fishknowsss/YouYu/security/dependabot/103) 随 Vite 7.3.8 自动转为 fixed，未手动忽略。
 
-从 `codex/github-release-recovery` 的 `9fe2f1e84301310ed2a1a3e31b1219565ebb18d8` 接手。Mac 实测产品代码为 `230b2134e1bba1b456eb6b2bd956308b0514aef4`，后续仅改验收程序和本记录。两端只验 [PR #24](https://github.com/fishknowsss/YouYu/pull/24) 合并生成、且 [main 双端 Validate](https://github.com/fishknowsss/YouYu/actions/workflows/validate.yml?query=branch%3Amain) 通过的同一提交。完整 SHA 和运行链接由 Mac 在 PR 说明及交接消息中确认，验收期间不滚动跟随 main。下方各阶段记录按当时状态保留。
+从 `codex/github-release-recovery` 的 `9fe2f1e84301310ed2a1a3e31b1219565ebb18d8` 接手。Mac 实窗代码为 `230b2134e1bba1b456eb6b2bd956308b0514aef4`，后续加强首帧及安装验收，沿用安装器原有 25 秒启动上限。两端只验 [PR #24](https://github.com/fishknowsss/YouYu/pull/24) 合并生成、且 [main 双端 Validate](https://github.com/fishknowsss/YouYu/actions/workflows/validate.yml?query=branch%3Amain) 通过的同一提交。完整 SHA 和运行链接由 Mac 在 PR 说明及交接消息中确认，验收期间不滚动跟随 main。下方各阶段记录按当时状态保留。
 
 - Mac 已验真实内核回环慢下载、备用失败回退、手选接管和原节点失效恢复，公网仅执行标准 CDN 预检。明暗五页、窗口切换、焦点、断核重连与临时签名升级回退通过，证据见文末。
-- Windows 收到候选后，先用同一提交的打包内核跑 `TestLiveReleaseRecovery`，再补混合 DPI、拔屏及跨屏桌宠。获准后补实际登录、手动 UAC 允许与取消、真实代理和凭据、TUN 及驱动、休眠切网和断电恢复。仅反馈实测与阻塞，代码由 Mac 统一收口。
+- Windows 收到候选后，先用同一提交的打包内核跑 `TestLiveReleaseRecovery`，用全新临时档案跑 `npm run test:install` 并回传首装分段耗时、自然退出与回退结果，再补混合 DPI、拔屏及跨屏桌宠。获准后补实际登录、手动 UAC 允许与取消、真实代理和凭据、TUN 及驱动、休眠切网和断电恢复。仅反馈实测与阻塞，代码由 Mac 统一收口。
 - Mac 真实钥匙串迁移、登录项、代理、TUN / XPC、睡眠唤醒与切网仍待授权。双端复核资源与长稳记录。真实签名、公证、Gatekeeper、正式包升级和回退均未验。
 - 发布阻塞。只读核对时仓库只有 GitHub Pages 环境，未见[发布规范](docs/release-packaging.md)要求的 `windows-x64`、`mac-arm64`、`desktop-update`、`desktop-release`，仓库级亦未见对应的签名机密及变量。先在受保护环境补齐签名、公证和更新凭据，验证权限与审批。正式构建、标签、统一 Release、更新源与官网切换另获授权，下载仍为 Windows 1.8.7 和 Mac 1.8.21。
 
@@ -885,3 +885,5 @@ YOUYU_USE_BUILT=1 npm run test:mac:suite
 - `230b213`。1× 屏幕 885×590 专业窗口，WebKit 在缩放网格里把侧栏算成 144 px，标题和连接卡片左缘分别 160.28 和 162.69 px。改用原生 Mac 网格自身宽度的 16%，保留宽度上下限与 2 px 验收标准。隔离 HOME，开发包与验收包页面一致。以 `YOUYU_VERIFY_EXPANDED=1 YOUYU_VERIFY_APPEARANCE=1 YOUYU_VERIFY_HIBERNATE=1 YOUYU_MAIN_HIBERNATE_MS=150 YOUYU_VERIFY_DELIVERY=missing` 运行 `-verify-window`。明暗五页、全屏最大化、重载、键盘焦点、订阅回退、丢失用量还原和真实内核恢复通过。桌宠释放 4 轮，主窗重开 10 轮平均 121 ms，最慢 126 ms。
 - `YOUYU_USE_BUILT=1 npm run test:mac:suite` 通过隔离服务和临时签名安装升级、失败回退。系统事件及网络写入由夹具模拟。`npm run vet`、`test:payload`、`typecheck`、定向 lint 与格式检查、`site:build` 和 `validate:repo` 通过，官网生成无差异。未改日用版、系统设置或生产配置。
 - [PR #24 首轮](https://github.com/fishknowsss/YouYu/actions/runs/50010989304) 的 Mac 通过，Windows 专业模式重载时 480×320 原窗失效，读到 0×0。验收程序在 DOM 出现后即可切走首屏，可能先于 WebView2 报告图标已绘制。未就绪时恢复逻辑会替换窗口。Mac 临时 Go overlay 模拟首帧回报延后 440 ms、首图已移除时不再回报，复现相同的原窗销毁和超时。仅在 `youyucheck` 中要求宿主先确认同一窗口就绪，再执行首次交互。未增加固定等待，重载仍限 3 秒，原窗及尺寸断言不变。相同夹具和移除 overlay 后的完整实窗均通过，后者损坏原档恢复 37 / 49 B，重开 10 轮平均 120 ms，最慢 127 ms。Windows 以本次修复后的双端检查为准。
+- [52d8644 的 Windows 任务](https://github.com/fishknowsss/YouYu/actions/runs/50014477669/job/154172035087) 已通过原窗重载和十轮重开。独立的普通权限首装用例挂载耗时 26312 ms，关窗 5 秒时 GUI 已退出，WebView2 未退，临时档案仍锁定。相同产品代码上一轮首装退出 1830 ms，本轮随后六次启停均在 1760～1768 ms 释放，托管进程原有权限的安装用例退出 1674 ms。现有日志无法定位这次异常耗时，保留为 Windows 发布前冷机复测项。
+- 首装测试原先共用 45 秒流程时限，可能漏报超过实际启动预算的握手。现在与 `Launch` 共用原有 25 秒上限，超限记为失败并继续取退出证据。仍以 WM_CLOSE 起 5 秒内 GUI 和 WebView2 都正常退出为准。在计时等待后从既有句柄读创建时间，分别记录启动至浏览器创建、创建至挂载和关窗至窗口销毁。未预热、强杀浏览器或调整重试。Go 1.27.5 的 Windows 安装用例交叉编译、两端安装包 vet 与本机隔离 `TestMacInstallLifecycle` 通过。

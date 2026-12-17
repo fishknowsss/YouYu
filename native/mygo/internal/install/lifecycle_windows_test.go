@@ -80,13 +80,20 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	defer cancel()
 	plan := Plan{Target: bundle.Windows, Destination: w.dir, Version: meta.Version, Register: w.register, Prepared: w.idle}
 	var installedProcess *Pending
+	var started, mounted time.Time
 	plan.Activate = func(ctx context.Context, entry, version string) error {
 		cmd := exec.Command(entry, AcceptArgument)
 		cmd.Dir = filepath.Dir(entry)
-		start := time.Now()
+		started = time.Now()
 		process, e := Start(ctx, cmd, "ready "+version)
 		if e != nil {
 			return e
+		}
+		mounted = time.Now()
+		// The fixture keeps the child for the shutdown check. A late handshake
+		// must still fail even if the overall lifecycle budget has time left.
+		if elapsed := mounted.Sub(started); elapsed > launchTimeout {
+			t.Errorf("installed GUI took %s to acknowledge startup, installer limit %s", elapsed, launchTimeout)
 		}
 		if _, err := os.Stat(filepath.Join(legacy, "v2", "pet-position.json")); err != nil {
 			process.Abort()
@@ -96,7 +103,7 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 			return e
 		}
 		installedProcess = process
-		t.Logf("unmodified Windows GUI reported a mounted main window in %d ms", time.Since(start).Milliseconds())
+		t.Logf("unmodified Windows GUI reported a mounted main window in %d ms", mounted.Sub(started).Milliseconds())
 		second := exec.CommandContext(ctx, entry)
 		second.Dir = cmd.Dir
 		if err := second.Run(); err != nil {
@@ -130,11 +137,9 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	if err = w.apply(reader(), meta.Version, false, new(bool)); err == nil || err.Error() != "请先从托盘退出 YouYu" {
 		t.Fatal("concurrent setup", err)
 	}
-	released := time.Now()
-	if err = exitInstalledWindow(uint32(installedProcess.cmd.Process.Pid)); err != nil {
+	if err = exitInstalledWindow(t, uint32(installedProcess.cmd.Process.Pid), started, mounted); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("first close to GUI and WebView2 exit %d ms", time.Since(released).Milliseconds())
 	select {
 	case e := <-installedProcess.done:
 		installedProcess = nil
@@ -256,7 +261,8 @@ var findTestWindow = windows.NewCallback(func(hwnd windows.HWND, target *closeTa
 	return 1
 })
 
-func exitInstalledWindow(pid uint32) error {
+func exitInstalledWindow(t *testing.T, pid uint32, started, mounted time.Time) error {
+	t.Helper()
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return err
@@ -295,7 +301,8 @@ func exitInstalledWindow(pid uint32) error {
 		if err != nil || thread == 0 || activePID != pid {
 			return errors.New("missing UI thread")
 		}
-		deadline := time.Now().Add(5 * time.Second)
+		closed := time.Now()
+		deadline := closed.Add(5 * time.Second)
 		post := windows.NewLazySystemDLL("user32.dll").NewProc("PostMessageW")
 		if ok, _, e := post.Call(uintptr(target.window), 0x10, 0, 0); ok == 0 {
 			return e
@@ -314,6 +321,7 @@ func exitInstalledWindow(pid uint32) error {
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
+		destroyed := time.Now()
 		// WM_CLOSE only hides to tray. Request exit of the same UI thread
 		// before waiting on both processes, with one deadline from WM_CLOSE.
 		quit := windows.NewLazySystemDLL("user32.dll").NewProc("PostThreadMessageW")
@@ -321,7 +329,17 @@ func exitInstalledWindow(pid uint32) error {
 			return e
 		}
 		remaining := uint32(max(0, time.Until(deadline).Milliseconds()))
-		if status, e := windows.WaitForMultipleObjects([]windows.Handle{host, h}, true, remaining); e != nil || status != windows.WAIT_OBJECT_0 {
+		status, e := windows.WaitForMultipleObjects([]windows.Handle{host, h}, true, remaining)
+		elapsed := time.Since(closed)
+		// Read the existing browser handle only after the timed wait. Do not
+		// poll the process tree or defer WM_CLOSE to collect diagnostics.
+		var creation, exit, kernel, user windows.Filetime
+		if windows.GetProcessTimes(h, &creation, &exit, &kernel, &user) == nil {
+			created := time.Unix(0, creation.Nanoseconds())
+			t.Logf("launch to WebView2 creation=%dms, creation to mount=%dms, close to window destruction=%dms",
+				created.Sub(started).Milliseconds(), mounted.Sub(created).Milliseconds(), destroyed.Sub(closed).Milliseconds())
+		}
+		if e != nil || status != windows.WAIT_OBJECT_0 {
 			appState, _ := windows.WaitForSingleObject(host, 0)
 			browserState, _ := windows.WaitForSingleObject(h, 0)
 			return fmt.Errorf("installed shutdown status=%d err=%v GUI=%d WebView2=%d", status, e, appState, browserState)
@@ -333,6 +351,7 @@ func exitInstalledWindow(pid uint32) error {
 		if code != 0 {
 			return fmt.Errorf("WebView2 exited abnormally with code %d", code)
 		}
+		t.Logf("first close to GUI and WebView2 exit %d ms", elapsed.Milliseconds())
 		return nil
 	}
 	return errors.New("missing installed WebView2 process")

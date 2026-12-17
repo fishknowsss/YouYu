@@ -13,6 +13,7 @@ import (
 const (
 	ApplyArgument  = "--apply-update"
 	AcceptArgument = "--finish-install"
+	launchTimeout  = 25 * time.Second
 )
 
 // Pending is one child process that is waiting for a commit. Closing the
@@ -106,7 +107,7 @@ func Confirm(message string) error {
 }
 
 func Launch(ctx context.Context, entry, version string) error {
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, launchTimeout)
 	defer cancel()
 	child, err := Start(ctx, exec.Command(entry, AcceptArgument), "ready "+version)
 	if err != nil {
