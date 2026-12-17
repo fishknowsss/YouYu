@@ -1,5 +1,13 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-17，Mac 收尾与合并验收
+
+Mac 恢复主导。[PR #21](https://github.com/fishknowsss/YouYu/pull/21) 的开发分支为 `codex/youyu-2-mygo`，目标为 `main`，采用合并前的 `f29a91dd33e6651bbf4159dc906b887b2d5aaf9b` 作为主线回退点。Windows 交接 `4dace1f3c5c2dc0d5a3e236cc26e280913c133a1` 已只快进同步，[该提交双端 Validate](https://github.com/fishknowsss/YouYu/actions/runs/49941094219) 首次通过。最终合并提交与对应的 [main 检查](https://github.com/fishknowsss/YouYu/actions/workflows/validate.yml?query=branch%3Amain) 以 PR 和 GitHub 记录为准。下文按历史阶段保留。开发分支保留，不打标签或发版。
+
+- 复核 `951922d`。Windows 按实际可见图标的绘制事件确认主窗就绪，隐藏侧栏图标不会提前触发。错误页、关闭取消、无 Element Timing 的回退和原生超时恢复仍有效。Mac 沿用图片解码和两次帧回调。未发现阻塞合并的问题。
+- M5 Pro、macOS 27.2、Go 1.27.3。运行 `vitest run tests/renderer/desktopFirstPaint.test.ts`，5 项通过。用本次 Vite 构建和原生 Go overlay、独立 HOME 仅采样测试窗口。浅色、深色各冷启一次、销毁重建三次，8/8 首个可见画面都有图标和模式按钮，无白闪或默认按钮框选，桌宠首帧透明。重建至首帧 115 至 138 ms。未操作日用程序或真实系统设置。
+- Windows 发布前仍未验，由 Windows 补齐混合 DPI 双屏、拔屏和跨屏桌宠，真实开始菜单、登录项、UAC 允许与取消、混合权限唤窗及更新，真实代理与凭据、TUN 及驱动、休眠切网与断电恢复、正式签名升级和回退。以上保留为发布前验收项，本次合并不以其为前提。涉及真实系统配置、提权、驱动和正式签名另获授权。
+
 ## 2026-12-17，Windows 首帧修复复验通过，交还 Mac
 
 `codex/youyu-2-mygo` 的修复提交为 `951922d006292c30108877e90cb4f622fadc2b39`，回退点为 `b8145a2293de1f840cd1d43ec924c973a4c19419`。本次交接提交仅更新 LOG.md。Mac 继续主导，按 [PR #21](https://github.com/fishknowsss/YouYu/pull/21) 最新头提交核对双平台 Validate、复核剩余验收并负责最终合并。Windows 停止改动。未合并、发布或部署。
