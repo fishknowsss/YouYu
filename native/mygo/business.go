@@ -219,6 +219,8 @@ func initProduct() error {
 	}
 	mygo.App.SetPath(mygo.PathUserData, dataDir)
 	mygo.App.SetPath(mygo.PathLogs, filepath.Join(dataDir, "logs"))
-	mygo.SetFrontend(os.DirFS(filepath.Join(resourceDir, "web")))
+	if runtime.GOOS != "windows" {
+		mygo.SetFrontend(os.DirFS(filepath.Join(resourceDir, "web")))
+	}
 	return service.start()
 }
