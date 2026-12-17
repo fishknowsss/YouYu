@@ -1,5 +1,13 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-18，Windows 连续端口冲突
+
+[PR #27 首轮](https://github.com/fishknowsss/YouYu/actions/runs/50148995830) 对应 `0935db65131561d78889aa08960d6252d318587e`。双端冷缓存构建和协议校验通过，Mac 重开 10 次平均 2271 ms、最慢 2501 ms，图标在主界面出现时或其后 1 ms 已加载。Windows PowerShell 通过，普通 Go 测试 TestWindowsRuntimePortsBlockedUDP 失败，TCP 与 UDP 各选 16 次仍未配成，未记录具体占用者。
+
+`b6058b95ee8829c26caa9f1462d7b842155368dc` 在 Windows 连续两个方向配对冲突后，交替使用分散的动态端口和系统选号，保留总共 32 个候选。混合代理、DNS 均须实绑同号 TCP 和 UDP，控制器仍由系统单独分配 TCP。释放全部预留后才移交，内核监听归属检查未变。Mac 选号路径不变。
+
+本机用真实回环套接字在每个系统候选的另一协议上制造冲突，改前耗尽 32 个候选，改后 `go test -race -count=100 -run '^TestRuntimePortsBothSequencesBlocked$' ./internal/biz` 通过。真实内核的 Mac 端口归属、两项混合订阅和下载恢复竞态检查、Windows 测试交叉编译及 vet 通过。后续原生结果与精确主线提交见 [PR #27](https://github.com/fishknowsss/YouYu/pull/27)。仍缺正式签名及公证身份，不发布。
+
 ## 2026-12-18，双端缓存与原生首帧
 
 [PR #26 双端通过](https://github.com/fishknowsss/YouYu/actions/runs/50142558028)，[合并后主线](https://github.com/fishknowsss/YouYu/actions/runs/50144619524) `f3060e368d5de205679af827c4b2cb72a4706b70` 未通过，不能作为签名候选。分支 `fix/desktop-startup` 以该提交为回退点。
