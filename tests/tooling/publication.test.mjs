@@ -50,6 +50,17 @@ describe('two public downloads', () => {
       expect(html).not.toContain('无桌宠版');
     }
   });
+  it.each([
+    ['validate', 'desktop'],
+    ['build-desktop', 'build']
+  ])('keys the %s Go cache on both desktop and pinned core inputs', (name, job) => {
+    const workflow = parse(readFileSync(`.github/workflows/${name}.yml`, 'utf8'));
+    const setup = workflow.jobs[job].steps.find((step) => step.uses?.startsWith('actions/setup-go@'));
+    expect(setup.with['cache-dependency-path'].trim().split(/\s+/)).toEqual(
+      expect.arrayContaining(['native/mygo/go.sum', 'resources/mihomo/manifest.json'])
+    );
+  });
+
   it('validates the shared application natively on Windows and Mac', () => {
     const workflow = parse(readFileSync('.github/workflows/validate.yml', 'utf8'));
     const job = workflow.jobs.desktop;
