@@ -336,22 +336,50 @@ func verifyHibernateCycles() error {
 		started := time.Now()
 		_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
 			desktop.showMain()
+			// The first test window is kept above the desktop to avoid
+			// WKWebView suspending paint. Hibernation destroys that window.
+			if runtime.GOOS == "darwin" && desktop.main != nil {
+				desktop.main.SetAlwaysOnTop(true)
+			}
 			return DesktopReply{}, nil
 		})
 		if err != nil {
 			return fmt.Errorf("cycle %d showMain: %w", i+1, err)
 		}
+		created := time.Since(started)
+		var phase string
+		var painted time.Duration
 		if err := nativeUntil(func() bool {
 			w := desktop.mainWindow()
-			if w == nil || !w.IsVisible() || w.Opacity() != 1 {
+			if w == nil {
+				phase = "no window"
 				return false
 			}
-			v, evalErr := nativeEval(w, `return !!document.querySelector('.advanced-shell, .easy-power-button') && !document.querySelector('.mac-mode-button:focus-visible') && window.__youyuSmokeErrors.length===0;`)
-			return evalErr == nil && v == true
+			if !w.IsVisible() {
+				phase = "not visible"
+				return false
+			}
+			if w.Opacity() != 1 {
+				phase = "waiting for first paint"
+				return false
+			}
+			if painted == 0 {
+				painted = time.Since(started)
+			}
+			v, evalErr := nativeEval(w, `
+				if (!document.querySelector('.advanced-shell, .easy-power-button')) return 'missing shell';
+				if (document.querySelector('.mac-mode-button:focus-visible')) return 'unexpected focus';
+				return window.__youyuSmokeErrors.length === 0 ? 'ready' : 'renderer error';`)
+			phase, _ = v.(string)
+			if evalErr != nil {
+				phase = "evaluation failed"
+			}
+			return phase == "ready"
 		}); err != nil {
-			return fmt.Errorf("cycle %d reopen failed: %w", i+1, err)
+			return fmt.Errorf("cycle %d reopen failed: %s, created %v, visible at full opacity %v: %w", i+1, phase, created, painted, err)
 		}
 		elapsed := time.Since(started)
+		fmt.Printf("Reopen %d: created=%dms visible=%dms checked=%dms\n", i+1, created.Milliseconds(), painted.Milliseconds(), elapsed.Milliseconds())
 		totalReopen += elapsed
 		if elapsed > maxReopen {
 			maxReopen = elapsed
@@ -423,7 +451,7 @@ func checkExpandedModes(w *mygo.Window, check func(string, string) error, until 
 		if err := nativeUntil(func() bool {
 			return entered.Load() && (full && w.IsFullScreen() || !full && w.IsMaximized())
 		}); err != nil {
-			return fmt.Errorf("expand before %s: %+v: %w", mode, w.ContentBounds(), err)
+			return fmt.Errorf("expand before %s: %+v event=%t full=%t maximized=%t: %w", mode, w.ContentBounds(), entered.Load(), w.IsFullScreen(), w.IsMaximized(), err)
 		}
 		expanded := w.ContentBounds()
 		if runtime.GOOS == "darwin" {

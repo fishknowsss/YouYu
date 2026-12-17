@@ -272,7 +272,13 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	if os.Getenv("YOUYU_RUN_PRODUCT") != "1" {
 		t.Skip("run via the Windows product measurement command")
 	}
-	dist, err := filepath.Abs(".cache/windows")
+	// Build Desktop has already compared this tree with the payload embedded
+	// in the signed installer. Never silently test a development copy there.
+	tree := ".cache/windows"
+	if os.Getenv("YOUYU_TEST_SETUP") != "" {
+		tree = ".cache/windows-release"
+	}
+	dist, err := filepath.Abs(tree)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -131,9 +131,6 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 		}
 		return nil
 	}
-	if err = plan.Apply(ctx, reader()); err != nil {
-		t.Fatal(err)
-	}
 	defer func() {
 		if installedProcess != nil {
 			// Never interrupt an in-progress shutdown after a failed 5 s
@@ -155,44 +152,78 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 			}
 		}
 	}()
-	if installed, e := w.ownsRegistration(); !installed || e != nil {
-		t.Fatal("no matching uninstall entry", e)
+	installAndExit := func() {
+		t.Helper()
+		quitPosted = false
+		if err = plan.Apply(ctx, reader()); err != nil {
+			t.Fatal(err)
+		}
+		if installed, e := w.ownsRegistration(); !installed || e != nil {
+			t.Fatal("no matching uninstall entry", e)
+		}
+		if _, e := os.Stat(filepath.Join(legacy, "v2", "migration.json")); e != nil {
+			t.Fatal("profile not imported")
+		}
+		if _, e := os.Stat(filepath.Join(legacy, "v2", "cloud")); !errors.Is(e, os.ErrNotExist) {
+			t.Fatal("unexpected cloud state")
+		}
+		if err = w.idle(); err == nil {
+			t.Fatal("uninstall allowed while app running")
+		}
+		// A user running setup while the previous version is still open must
+		// leave the running image intact and report the conflict.
+		if err = w.apply(reader(), meta.Version, false, new(bool)); err == nil || err.Error() != "请先从托盘退出 YouYu" {
+			t.Fatal("concurrent setup", err)
+		}
+		if err = exitInstalledWindow(t, uint32(installedProcess.cmd.Process.Pid), started, mounted, &browser, &quitPosted); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case e := <-installedProcess.done:
+			installedProcess = nil
+			if e != nil {
+				t.Fatal(e)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		if err := CheckWebViewIdle(); err != nil {
+			t.Fatal("browser profile not released", err)
+		}
+		if browser != 0 {
+			windows.CloseHandle(browser)
+			browser = 0
+		}
 	}
-	if _, e := os.Stat(filepath.Join(legacy, "v2", "migration.json")); e != nil {
-		t.Fatal("profile not imported")
-	}
-	if _, e := os.Stat(filepath.Join(legacy, "v2", "cloud")); !errors.Is(e, os.ErrNotExist) {
-		t.Fatal("unexpected cloud state")
-	}
-	if err = w.idle(); err == nil {
-		t.Fatal("uninstall allowed while app running")
-	}
-	// A user running setup while the previous version is still open must
-	// leave the running image intact and report the conflict.
-	if err = w.apply(reader(), meta.Version, false, new(bool)); err == nil || err.Error() != "请先从托盘退出 YouYu" {
-		t.Fatal("concurrent setup", err)
-	}
-	if err = exitInstalledWindow(t, uint32(installedProcess.cmd.Process.Pid), started, mounted, &browser, &quitPosted); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case e := <-installedProcess.done:
-		installedProcess = nil
+	// Path-based Stat on Windows can defer looking up the file ID until
+	// SameFile, which would compare the replacement with itself.
+	imageInfo := func() os.FileInfo {
+		t.Helper()
+		f, e := os.Open(w.exe())
 		if e != nil {
 			t.Fatal(e)
 		}
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
+		info, e := f.Stat()
+		if closeErr := f.Close(); e != nil || closeErr != nil {
+			t.Fatal(e, closeErr)
+		}
+		return info
 	}
-	if err := CheckWebViewIdle(); err != nil {
-		t.Fatal("browser profile not released", err)
+	installAndExit()
+	first := imageInfo()
+	// An in-place replacement must commit only after the GUI mounts. Both
+	// passes use the exact same payload, including on a signed release.
+	installAndExit()
+	if _, err = os.Stat(filepath.Join(filepath.Dir(w.dir), ".YouYu.previous")); !os.IsNotExist(err) {
+		t.Fatal("backup retained after successful replacement", err)
 	}
 	// Pin the old executable's file identity so a second extraction cannot
 	// masquerade as a successful rollback.
-	prior, err := os.Stat(w.exe())
-	if err != nil {
-		t.Fatal(err)
+	prior := imageInfo()
+	if os.SameFile(first, prior) {
+		t.Fatal("installation did not replace the original executable")
 	}
+	t.Log("in-place replacement committed and released its predecessor")
 	bad := filepath.Join(profile, "not-a-directory")
 	if err = os.WriteFile(bad, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
