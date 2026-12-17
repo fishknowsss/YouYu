@@ -336,22 +336,50 @@ func verifyHibernateCycles() error {
 		started := time.Now()
 		_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
 			desktop.showMain()
+			// The first test window is kept above the desktop to avoid
+			// WKWebView suspending paint. Hibernation destroys that window.
+			if runtime.GOOS == "darwin" && desktop.main != nil {
+				desktop.main.SetAlwaysOnTop(true)
+			}
 			return DesktopReply{}, nil
 		})
 		if err != nil {
 			return fmt.Errorf("cycle %d showMain: %w", i+1, err)
 		}
+		created := time.Since(started)
+		var phase string
+		var painted time.Duration
 		if err := nativeUntil(func() bool {
 			w := desktop.mainWindow()
-			if w == nil || !w.IsVisible() || w.Opacity() != 1 {
+			if w == nil {
+				phase = "no window"
 				return false
 			}
-			v, evalErr := nativeEval(w, `return !!document.querySelector('.advanced-shell, .easy-power-button') && !document.querySelector('.mac-mode-button:focus-visible') && window.__youyuSmokeErrors.length===0;`)
-			return evalErr == nil && v == true
+			if !w.IsVisible() {
+				phase = "not visible"
+				return false
+			}
+			if w.Opacity() != 1 {
+				phase = "waiting for first paint"
+				return false
+			}
+			if painted == 0 {
+				painted = time.Since(started)
+			}
+			v, evalErr := nativeEval(w, `
+				if (!document.querySelector('.advanced-shell, .easy-power-button')) return 'missing shell';
+				if (document.querySelector('.mac-mode-button:focus-visible')) return 'unexpected focus';
+				return window.__youyuSmokeErrors.length === 0 ? 'ready' : 'renderer error';`)
+			phase, _ = v.(string)
+			if evalErr != nil {
+				phase = "evaluation failed"
+			}
+			return phase == "ready"
 		}); err != nil {
-			return fmt.Errorf("cycle %d reopen failed: %w", i+1, err)
+			return fmt.Errorf("cycle %d reopen failed: %s, created %v, visible at full opacity %v: %w", i+1, phase, created, painted, err)
 		}
 		elapsed := time.Since(started)
+		fmt.Printf("Reopen %d: created=%dms visible=%dms checked=%dms\n", i+1, created.Milliseconds(), painted.Milliseconds(), elapsed.Milliseconds())
 		totalReopen += elapsed
 		if elapsed > maxReopen {
 			maxReopen = elapsed
@@ -423,7 +451,7 @@ func checkExpandedModes(w *mygo.Window, check func(string, string) error, until 
 		if err := nativeUntil(func() bool {
 			return entered.Load() && (full && w.IsFullScreen() || !full && w.IsMaximized())
 		}); err != nil {
-			return fmt.Errorf("expand before %s: %+v: %w", mode, w.ContentBounds(), err)
+			return fmt.Errorf("expand before %s: %+v event=%t full=%t maximized=%t: %w", mode, w.ContentBounds(), entered.Load(), w.IsFullScreen(), w.IsMaximized(), err)
 		}
 		expanded := w.ContentBounds()
 		if runtime.GOOS == "darwin" {
@@ -542,6 +570,25 @@ func checkProductWindow() error {
 		fmt.Printf("Window metrics: %+v, content %+v, frame %+v\n", info, w.ContentBounds(), w.Bounds())
 	}
 	capture := func(name string) error {
+		// Check actual WebKit/WebView2 layout even when no PNGs are requested.
+		// All six short fixture states fit the supported desktop viewport.
+		switch name {
+		case "cloud", "register", "account", "device", "switch", "config":
+			result, err := nativeEval(w, `
+				const panel = document.querySelector('.cloud-panel[open]');
+				if (!panel) return 'missing dialog';
+				const glass = panel.querySelector(':scope > .mac-material');
+				if (!glass || getComputedStyle(glass).overflow === 'visible') return 'unbounded glass';
+				const dx = panel.scrollWidth - panel.clientWidth;
+				const dy = panel.scrollHeight - panel.clientHeight;
+				const box = panel.getBoundingClientRect();
+				if (dx || dy || box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight)
+					return [innerWidth, innerHeight, dx, dy].join(',');
+				return 'ok';`)
+			if err != nil || result != "ok" {
+				return fmt.Errorf("%s dialog layout (width,height,overflow x,y): %v %v", name, result, err)
+			}
+		}
 		if os.Getenv("YOUYU_VERIFY_CAPTURE") != "1" {
 			return nil
 		}
@@ -615,6 +662,9 @@ func checkProductWindow() error {
 		return err
 	}
 	if err := until(`return document.activeElement===document.querySelector('.registration-form input[name="name"]') && !!document.activeElement;`); err != nil {
+		return err
+	}
+	if err := capture("register"); err != nil {
 		return err
 	}
 	if err := check("submit form", `

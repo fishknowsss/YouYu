@@ -15,6 +15,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
 	"golang.org/x/sys/windows"
 )
 
@@ -23,6 +24,51 @@ var windowStyleTest = user32Test.NewProc("GetWindowLongW")
 var windowRectTest = user32Test.NewProc("GetWindowRect")
 var postMessageTest = user32Test.NewProc("PostMessageW")
 var processMemoryTest = windows.NewLazySystemDLL("psapi.dll").NewProc("GetProcessMemoryInfo")
+
+func TestWindowsMainHibernateFromClose(t *testing.T) {
+	d := &Desktop{}
+	closeAt := time.Now().Add(-3600 * time.Millisecond)
+	d.scheduleMainHibernate(closeAt)
+	want := closeAt.Add(1500 * time.Millisecond)
+	if !d.mainHibernateAt.Equal(want) {
+		t.Fatal("slow native hide restarted the reopen grace")
+	}
+	d.scheduleMainHibernate(time.Now())
+	if !d.mainHibernateAt.Equal(want) {
+		t.Fatal("duplicate close deferred hibernation")
+	}
+}
+
+func TestWindowsPostInstallProfileRelease(t *testing.T) {
+	prior := acceptingInstallation
+	defer func() { acceptingInstallation = prior }()
+	acceptingInstallation = true
+	d := &Desktop{mainGen: 1}
+	at := time.Now()
+	d.scheduleMainHibernate(at)
+	if !d.mainHibernateAt.Equal(at) {
+		t.Fatal("first post-install close deferred the profile flush")
+	}
+	acceptingInstallation = false
+	d = &Desktop{mainGen: 1, freshWebViewProfile: true}
+	d.scheduleMainHibernate(at)
+	if !d.mainHibernateAt.Equal(at) {
+		t.Fatal("first manual close deferred the new profile flush")
+	}
+	// A reopened window and a cold launch with existing data retain the grace.
+	for _, tc := range []struct {
+		install bool
+		gen     uint64
+		fresh   bool
+	}{{true, 3, false}, {false, 1, false}, {false, 3, true}} {
+		acceptingInstallation = tc.install
+		d = &Desktop{mainGen: tc.gen, freshWebViewProfile: tc.fresh}
+		d.scheduleMainHibernate(at)
+		if !d.mainHibernateAt.Equal(at.Add(1500 * time.Millisecond)) {
+			t.Fatal("changed the normal reopen grace", tc)
+		}
+	}
+}
 
 type visibleWindow struct {
 	topmost       *bool
@@ -60,8 +106,13 @@ func testWindow(t *testing.T, pid uint32, visible bool) visibleWindow {
 
 func matchingWindow(t *testing.T, pid uint32, visible bool, topmost *bool) visibleWindow {
 	t.Helper()
+	return matchingWindowUntil(t, pid, visible, topmost, time.Now().Add(12*time.Second))
+}
+
+func matchingWindowUntil(t *testing.T, pid uint32, visible bool, topmost *bool, deadline time.Time) visibleWindow {
+	t.Helper()
 	var w visibleWindow
-	for deadline := time.Now().Add(12 * time.Second); time.Now().Before(deadline); {
+	for time.Now().Before(deadline) {
 		w = visibleWindow{pid: pid, topmost: topmost}
 		if err := windows.EnumWindows(findTestWindow, unsafe.Pointer(&w)); err != nil {
 			t.Fatal(err)
@@ -69,7 +120,7 @@ func matchingWindow(t *testing.T, pid uint32, visible bool, topmost *bool) visib
 		if (w.hwnd != 0) == visible {
 			return w
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(min(15*time.Millisecond, time.Until(deadline)))
 	}
 	t.Fatalf("expected visible=%t, last bounds %d x %d", visible, w.width, w.height)
 	return w
@@ -221,7 +272,13 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	if os.Getenv("YOUYU_RUN_PRODUCT") != "1" {
 		t.Skip("run via the Windows product measurement command")
 	}
-	dist, err := filepath.Abs(".cache/windows")
+	// Build Desktop has already compared this tree with the payload embedded
+	// in the signed installer. Never silently test a development copy there.
+	tree := ".cache/windows"
+	if os.Getenv("YOUYU_TEST_SETUP") != "" {
+		tree = ".cache/windows-release"
+	}
+	dist, err := filepath.Abs(tree)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +290,11 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var keepProfile bool
 	t.Cleanup(func() {
+		if keepProfile {
+			return
+		}
 		// WebView2 subprocesses release their profile files asynchronously.
 		for deadline := time.Now().Add(5 * time.Second); ; {
 			err := os.RemoveAll(base)
@@ -280,7 +341,33 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	}
 	spawnDelay := time.Since(started)
 	pid := uint32(app.Process.Pid)
-	defer func() { _ = app.Process.Kill(); _ = app.Wait() }()
+	var uiThread uint32
+	var uiHandle windows.Handle
+	defer func() {
+		// WM_CLOSE leaves the tray alive. Even when the 5 s check has
+		// failed, let OnQuit run before touching the disposable profile.
+		if uiHandle != 0 {
+			defer windows.CloseHandle(uiHandle)
+			if state, err := windows.WaitForSingleObject(uiHandle, 0); err == nil && state == uint32(windows.WAIT_TIMEOUT) {
+				_, _, _ = user32Test.NewProc("PostThreadMessageW").Call(uintptr(uiThread), 0x12, 0, 0)
+			}
+		}
+		done := make(chan error, 1)
+		go func() { done <- app.Wait() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error("GUI shutdown", err)
+			}
+			if err := install.CheckWebViewIdle(); err != nil {
+				keepProfile = true
+				t.Error("kept busy browser profile", err)
+			}
+		case <-time.After(webViewShutdownBudget + 2*time.Second):
+			keepProfile = true
+			t.Error("GUI still active, kept isolated profile")
+		}
+	}()
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
 		t.Fatal(err)
@@ -341,6 +428,16 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 		mainOnly, petOnly = new(false), new(true)
 	}
 	window := matchingWindow(t, pid, true, mainOnly)
+	var owner uint32
+	thread, err := windows.GetWindowThreadProcessId(window.hwnd, &owner)
+	if err != nil || thread == 0 || owner != pid {
+		t.Fatal("missing product UI thread")
+	}
+	uiThread = thread
+	uiHandle, err = windows.OpenThread(windows.SYNCHRONIZE, false, thread)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if login {
 		t.Logf("first activation from tray-only launch=%dms frame=%dx%d", time.Since(started).Milliseconds(), window.width, window.height)
 	} else {
@@ -375,29 +472,32 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	}
 	closeWindow := func(w visibleWindow) {
 		t.Helper()
+		// Include dispatch and hiding in the same budget as the installer.
+		start := time.Now()
+		deadline := start.Add(5 * time.Second)
 		if ok, _, err := postMessageTest.Call(uintptr(w.hwnd), 0x0010, 0, 0); ok == 0 {
 			t.Fatal(err)
 		}
-		matchingWindow(t, pid, false, mainOnly)
+		matchingWindowUntil(t, pid, false, mainOnly, deadline)
+		hiddenAt := time.Since(start)
 		if pet {
-			matchingWindow(t, pid, true, petOnly)
-			return
+			matchingWindowUntil(t, pid, true, petOnly, deadline)
 		}
 		destroyed := false
-		for start := time.Now(); ; {
+		for {
 			if !destroyed && !windows.IsWindow(w.hwnd) {
 				destroyed = true
 				t.Logf("main native window destroyed in %dms", time.Since(start).Milliseconds())
 			}
 			tree := measureTree(t, pid)
+			if time.Now().After(deadline) {
+				t.Fatalf("5s from WM_CLOSE exceeded: hidden after %dms, destroyed=%v, WebView processes remaining=%d private commit=%.1fMiB", hiddenAt.Milliseconds(), destroyed, tree.web, float64(tree.private)/1048576)
+			}
 			if destroyed && tree.web == 0 {
-				t.Logf("last WebView released in %dms", time.Since(start).Milliseconds())
+				t.Logf("last WebView released in %dms from WM_CLOSE (hidden after %dms)", time.Since(start).Milliseconds(), hiddenAt.Milliseconds())
 				return
 			}
-			if time.Since(start) > 5*time.Second {
-				t.Fatalf("main window destroyed=%v, WebView processes remaining=%d private commit=%.1fMiB", destroyed, tree.web, float64(tree.private)/1048576)
-			}
-			time.Sleep(100 * time.Millisecond)
+			time.Sleep(min(100*time.Millisecond, time.Until(deadline)))
 		}
 	}
 	closeWindow(window)

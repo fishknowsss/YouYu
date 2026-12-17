@@ -300,10 +300,28 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 }
 
 func checkManagedConfig(check func(string, string) error, until func(string) error, capture func(string) error) error {
+	if err := check("switch user", `Array.from(document.querySelectorAll(".cloud-actions button")).find(b=>b.textContent==="切换用户").click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return document.activeElement?.matches('.registration-form input[name="name"]:not([readonly])');`); err != nil {
+		return err
+	}
+	if err := capture("switch"); err != nil {
+		return err
+	}
+	if err := check("cancel switch", `document.querySelector(".registration-form .secondary-button").click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !!document.querySelector(".cloud-account");`); err != nil {
+		return err
+	}
 	if err := check("device entry", `document.querySelector('[aria-label="管理本机设备"]').click();return true;`); err != nil {
 		return err
 	}
 	if err := until(`return document.querySelector('[name="device-name"]')?.value==='隔离测试机' && document.querySelector('[name="name"]').readOnly;`); err != nil {
+		return err
+	}
+	if err := capture("device"); err != nil {
 		return err
 	}
 	if err := check("cancel device edit", `document.querySelector(".registration-form .secondary-button").click();return true;`); err != nil {

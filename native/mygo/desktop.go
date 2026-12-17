@@ -114,6 +114,8 @@ type Desktop struct {
 	lastNoticeRecovery   time.Time
 	settingsPending      bool
 	mainHibernateAt      time.Time
+	mainCloseAt          atomic.Pointer[time.Time]
+	freshWebViewProfile  bool
 	mainGen              uint64
 	hibernateArmed       atomic.Bool
 }
@@ -321,13 +323,17 @@ func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 	})
 	w.Page().SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
 	w.OnClose(func(e *mygo.CloseEvent) {
+		requested := time.Now()
+		if verifyWindow && runtime.GOOS == "windows" && role == "main" {
+			d.mainCloseAt.CompareAndSwap(nil, &requested)
+		}
 		if !d.stopping.Load() {
 			e.PreventDefault()
 			d.action(func() {
 				switch role {
 				case "main":
 					if d.main == w {
-						d.hideMainLocked()
+						d.hideMainAfterCloseLocked(requested)
 					}
 				case "notice":
 					if d.notice == w {
@@ -420,14 +426,34 @@ func (d *Desktop) rememberMainBounds() {
 }
 
 func (d *Desktop) hideMainLocked() {
+	d.hideMainAfterCloseLocked(time.Now())
+}
+
+func (d *Desktop) hideMainAfterCloseLocked(requested time.Time) {
 	if d.main == nil {
 		return
 	}
 	d.rememberMainBounds()
 	d.mainShowPending = false
 	d.main.Hide()
+	d.scheduleMainHibernate(requested)
+}
+
+func (d *Desktop) scheduleMainHibernate(requested time.Time) {
 	if d.canHibernateWindows() {
-		d.mainHibernateAt = time.Now().Add(d.hibernateGrace())
+		// On Windows, dispatching and hiding can already consume the
+		// reopen grace. A second close must not extend a pending one.
+		if runtime.GOOS != "windows" {
+			requested = time.Now()
+		} else if !d.mainHibernateAt.IsZero() {
+			return
+		} else if d.mainGen == 1 && (acceptingInstallation || d.freshWebViewProfile) {
+			// Creating a profile outside setup has the same first write.
+			// Existing profiles and later windows keep the reopen grace.
+			d.mainHibernateAt = requested
+			return
+		}
+		d.mainHibernateAt = requested.Add(d.hibernateGrace())
 	}
 }
 
@@ -788,6 +814,9 @@ func (d *Desktop) presentMainLocked() {
 func (d *Desktop) showMain() {
 	d.mainPassive = false
 	d.mainHibernateAt = time.Time{}
+	if verifyWindow && runtime.GOOS == "windows" {
+		d.mainCloseAt.Store(nil)
+	}
 	// An explicit request can retry a load that never reached the bridge.
 	if d.mainLoadExpired {
 		d.retireMain()

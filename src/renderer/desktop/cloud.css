@@ -11,6 +11,8 @@ html .cloud-panel[open] {
   isolation: isolate;
   width: min(390px, calc(100vw - 40px));
   max-height: calc(100dvh - 48px);
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   color: var(--ink);
   background: var(--mac-panel-glass, var(--panel));
   border: 1px solid var(--mac-frame-line, var(--line));
@@ -117,4 +119,26 @@ html .cloud-panel[open] {
 
 .cloud-panel .cloud-status.is-error {
   color: var(--danger);
+}
+
+@media (max-height: 440px) {
+  html .cloud-panel[open] {
+    inset-block-start: 32px;
+    padding: 12px 18px;
+    gap: 8px;
+  }
+  .cloud-panel[open] .registration-form {
+    gap: 8px;
+  }
+  .cloud-panel .registration-form .field {
+    grid-template-columns: 60px minmax(0, 1fr);
+    align-items: center;
+  }
+  .cloud-panel .registration-form input {
+    min-width: 0;
+    height: 34px;
+  }
+  .cloud-panel .registration-actions button {
+    height: 36px;
+  }
 }
