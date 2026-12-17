@@ -29,8 +29,21 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var browser windows.Handle
 	t.Cleanup(func() {
-		for until := time.Now().Add(5 * time.Second); ; {
+		// A timed-out browser can still be writing its profile. Spend the
+		// existing cleanup budget waiting for it before removing any files.
+		// This cannot turn a failed shutdown into a pass.
+		until := time.Now().Add(5 * time.Second)
+		if browser != 0 {
+			defer windows.CloseHandle(browser)
+			wait := uint32(max(0, time.Until(until).Milliseconds()))
+			if status, e := windows.WaitForSingleObject(browser, wait); e != nil || status != windows.WAIT_OBJECT_0 {
+				t.Errorf("WebView2 still active during cleanup, kept isolated profile (status=%d err=%v)", status, e)
+				return
+			}
+		}
+		for {
 			if err := os.RemoveAll(profile); err == nil {
 				return
 			}
@@ -137,7 +150,7 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	if err = w.apply(reader(), meta.Version, false, new(bool)); err == nil || err.Error() != "请先从托盘退出 YouYu" {
 		t.Fatal("concurrent setup", err)
 	}
-	if err = exitInstalledWindow(t, uint32(installedProcess.cmd.Process.Pid), started, mounted); err != nil {
+	if err = exitInstalledWindow(t, uint32(installedProcess.cmd.Process.Pid), started, mounted, &browser); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -261,7 +274,7 @@ var findTestWindow = windows.NewCallback(func(hwnd windows.HWND, target *closeTa
 	return 1
 })
 
-func exitInstalledWindow(t *testing.T, pid uint32, started, mounted time.Time) error {
+func exitInstalledWindow(t *testing.T, pid uint32, started, mounted time.Time, browser *windows.Handle) error {
 	t.Helper()
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -278,8 +291,8 @@ func exitInstalledWindow(t *testing.T, pid uint32, started, mounted time.Time) e
 		if err != nil {
 			return err
 		}
-		defer windows.CloseHandle(h)
-		host, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
+		*browser = h // owned by profile cleanup, even on timeout
+		host, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 		if err != nil {
 			return err
 		}
@@ -339,10 +352,13 @@ func exitInstalledWindow(t *testing.T, pid uint32, started, mounted time.Time) e
 			t.Logf("launch to WebView2 creation=%dms, creation to mount=%dms, close to window destruction=%dms",
 				created.Sub(started).Milliseconds(), mounted.Sub(created).Milliseconds(), destroyed.Sub(closed).Milliseconds())
 		}
-		if e != nil || status != windows.WAIT_OBJECT_0 {
+		if windows.GetProcessTimes(host, &creation, &exit, &kernel, &user) == nil && exit != (windows.Filetime{}) {
+			t.Logf("close to GUI exit=%dms", time.Unix(0, exit.Nanoseconds()).Sub(closed).Milliseconds())
+		}
+		if e != nil || status != windows.WAIT_OBJECT_0 || elapsed > 5*time.Second {
 			appState, _ := windows.WaitForSingleObject(host, 0)
 			browserState, _ := windows.WaitForSingleObject(h, 0)
-			return fmt.Errorf("installed shutdown status=%d err=%v GUI=%d WebView2=%d", status, e, appState, browserState)
+			return fmt.Errorf("installed shutdown status=%d err=%v GUI=%d WebView2=%d elapsed=%s", status, e, appState, browserState, elapsed)
 		}
 		var code uint32
 		if err := windows.GetExitCodeProcess(h, &code); err != nil {
