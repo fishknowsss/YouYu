@@ -188,7 +188,8 @@ func isProviderList(data []byte) bool {
 			return false
 		}
 		switch strings.ToLower(scheme) {
-		case "ss", "ssr", "vmess", "vless", "trojan", "hysteria", "hysteria2", "hy2", "tuic", "socks", "socks5", "wireguard", "anytls":
+		case "ss", "ssr", "vmess", "vless", "trojan", "hysteria", "hysteria2", "hy2", "hysteria2+realm", "hy2+realm",
+			"tuic", "socks", "socks5", "socks5h", "wireguard", "anytls", "mierus":
 			found = true
 		default:
 			return false

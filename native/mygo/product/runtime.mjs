@@ -42,12 +42,17 @@ export function verifiedRuntime() {
     execFileSync(process.execPath, [recipe], { cwd: root, stdio: 'inherit', windowsHide: true });
   }
   const m = JSON.parse(readFileSync(meta, 'utf8'));
-  const expected = win ? 'windows-x64-lean-no-gvisor' : 'mac-arm64-lean-no-gvisor';
+  const expected = win ? 'windows-x64-client-gvisor' : 'mac-arm64-client-gvisor';
   if (
     m.version !== manifest.version ||
     m.tagCommit !== manifest.tagCommit ||
     m.sourceArchiveSha256 !== manifest.sourceArchive.sha256 ||
     m.buildProfile !== expected ||
+    manifest.buildTags?.length !== 1 ||
+    manifest.buildTags[0] !== 'with_gvisor' ||
+    m.buildTags?.length !== 1 ||
+    m.buildTags[0] !== 'with_gvisor' ||
+    m.prunedOutbounds?.length !== 0 ||
     m.recipeSha256 !== sha256(recipe) ||
     manifest.controllerSources.some(
       (name) => m.controllerSha256?.[name] !== sha256(join(root, 'resources/mihomo', name))
