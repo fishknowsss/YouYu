@@ -272,9 +272,11 @@ func inspectBuild(root *os.Root, target, version string) (Product, error) {
 	prefix := ResourceDir(target) + "/"
 	var meta struct {
 		CorrespondingSourceSha256, BuildProfile string
-		BuildTags                               []string
+		BuildTags, PrunedOutbounds              []string
 	}
-	if err = readRecord(files, prefix+"Mihomo-source.json", &meta); err != nil || meta.CorrespondingSourceSha256 != product.Source || meta.BuildProfile != target+"-lean-no-gvisor" || len(meta.BuildTags) > 0 {
+	if err = readRecord(files, prefix+"Mihomo-source.json", &meta); err != nil || meta.CorrespondingSourceSha256 != product.Source ||
+		meta.BuildProfile != target+"-client-gvisor" || len(meta.BuildTags) != 1 || meta.BuildTags[0] != "with_gvisor" ||
+		meta.PrunedOutbounds == nil || len(meta.PrunedOutbounds) != 0 {
 		return product, errors.New("内核来源不匹配")
 	}
 	if err = verifyBinary(root, coreName(target), target, "github.com/metacubex/mihomo", product.Core); err != nil {
@@ -299,7 +301,7 @@ func verifyBinary(root *os.Root, name, target, module, digest string) error {
 	if err != nil || info.Path != module {
 		return errors.New("应用或内核文件不匹配")
 	}
-	var osName, arch string
+	var osName, arch, tags string
 	for _, s := range info.Settings {
 		switch s.Key {
 		case "GOOS":
@@ -307,10 +309,15 @@ func verifyBinary(root *os.Root, name, target, module, digest string) error {
 		case "GOARCH":
 			arch = s.Value
 		case "-tags":
-			if strings.Contains(s.Value, "youyucheck") || strings.Contains(s.Value, "with_gvisor") {
-				return errors.New("禁止分发验收程序或非精简内核")
-			}
+			tags = s.Value
 		}
+	}
+	if module == "github.com/metacubex/mihomo" {
+		if tags != "with_gvisor" {
+			return errors.New("内核构建标签不匹配")
+		}
+	} else if strings.Contains(tags, "youyucheck") || strings.Contains(tags, "with_gvisor") {
+		return errors.New("应用构建标签不匹配")
 	}
 	if target == Windows && osName == "windows" && arch == "amd64" || target == Mac && osName == "darwin" && arch == "arm64" {
 		return nil
