@@ -228,15 +228,23 @@ func TestMacInstallLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait("mounted", next)
+	quitTestApp(t, "studio.youyu.mac.updatecheck", entry)
+}
+
+func quitTestApp(t *testing.T, identifier, entry string) {
+	t.Helper()
 	// Address only this temporary app. Never quit by name or by bundle ID alone.
-	run("/usr/bin/swift", "-e", `
+	cmd := exec.CommandContext(t.Context(), "/usr/bin/swift", "-e", `
 import AppKit
 let target = URL(fileURLWithPath: CommandLine.arguments.last!).resolvingSymlinksInPath()
-let matches = NSRunningApplication.runningApplications(withBundleIdentifier:"studio.youyu.mac.updatecheck")
+let matches = NSRunningApplication.runningApplications(withBundleIdentifier:CommandLine.arguments.dropLast().last!)
     .filter { $0.executableURL?.resolvingSymlinksInPath() == target }
 guard matches.count == 1, let app = matches.first, app.terminate() else { exit(1) }
 let until = Date().addingTimeInterval(5)
 while !app.isTerminated && Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
 if !app.isTerminated { exit(2) }
-`, entry)
+`, identifier, entry)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("quit isolated app: %v %.300s", err, out)
+	}
 }

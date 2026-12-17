@@ -85,6 +85,23 @@ describe('two public downloads', () => {
     expect(step.if).toBe("runner.os == 'Windows'");
     expect(step.run).toContain('YouYu-%GITHUB_REF_NAME:~1%-x64.exe');
     expect(step.run).toContain('call npm run test:install');
+    expect(step.run).toContain('set "YOUYU_USE_BUILT=1"');
+    expect(step.run).toContain('call npm run test:product');
     expect(step.run).not.toContain('TestWindowsInstallLifecycle');
+    const inherited = build.jobs.build.steps.find((s) => s.run?.includes('TestWindowsInstallLifecycle'));
+    expect(inherited.if).toBe("runner.os == 'Windows'");
+    expect(inherited.run).toContain('YOUYU_TEST_SETUP=');
+    expect(inherited.run).toContain('windows-release');
+  });
+
+  it('gates the uploaded Mac files on the native distribution check for the tag', () => {
+    const build = parse(readFileSync('.github/workflows/build-desktop.yml', 'utf8'));
+    const steps = build.jobs.build.steps;
+    const check = steps.findIndex((s) => s.run?.includes('TestMacDistribution'));
+    expect(check).toBeGreaterThan(steps.findIndex((s) => s.run === 'npm run dist:desktop'));
+    expect(check).toBeLessThan(steps.findIndex((s) => s.uses?.startsWith('actions/upload-artifact@')));
+    expect(steps[check].if).toBe("runner.os == 'macOS'");
+    expect(steps[check].run).toContain('YOUYU_TEST_MAC_DIST="$GITHUB_WORKSPACE/out/desktop/mac-arm64"');
+    expect(steps[check].run).toContain('YOUYU_TEST_MAC_VERSION="${GITHUB_REF_NAME#v}"');
   });
 });
