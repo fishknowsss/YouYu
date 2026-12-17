@@ -1,5 +1,11 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-18，Mac 主窗首帧复验
+
+[PR #26 第三轮](https://github.com/fishknowsss/YouYu/actions/runs/50140104296) 对应 `24b0e540f4070464192abd30b2a373926808b6a1`。两端内核及混合订阅通过，Windows 两项作业通过，普通令牌首次安装启动 10264 ms，WebView2 退出 247 ms。Mac 重建第一窗 53 ms，文档内 516 ms 已有主界面，634 ms 进入动画帧，1612 ms 仍未显示，超出原生等待期限。页面可见，单靠置顶不能解决。
+
+`9bd65cc98dff9f6ee24cba63a69c1c3a00cbbe9e` 先解码可见的标题栏或电源图标，保留两次帧回调和主窗就绪校验，原生确认后再加载玻璃着色器。基础样式正常显示，组件树和最小尺寸不变。保留 3 秒等待和连续十轮重开，另在专业模式检查装饰画布确实挂载，遵循系统辅助设置。54 项相关测试、类型、lint、vet、官网、仓库和开发包安装回退均通过。锁屏下未再尝试前台互动，双端结果和精确主线提交以 [PR #26](https://github.com/fishknowsss/YouYu/pull/26) 的后续记录为准。仍缺正式签名和公证凭据，未发布。
+
 ## 2026-12-18，WireGuard 首包时序
 
 [PR #26 第二轮](https://github.com/fishknowsss/YouYu/actions/runs/50138010507) 对应 `ca79dd77493b6fd3b8d5c9432a09d58453d8b4f6`。Windows 两个作业通过，PowerShell 5.1 检查用时 35.67 秒。普通令牌首装主窗 18678 ms 就绪，其中创建 WebView2 后等待 16473 ms，同包覆盖 517 ms。两次自然退出分别 240 / 243 ms。冷启动仍有超时风险，不能据一次通过把问题都归因于 PowerShell。
