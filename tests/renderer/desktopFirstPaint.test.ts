@@ -57,7 +57,9 @@ it.each(['easy-power-button', 'mac-titlebar-brand'])('waits for WebView2 to pain
   expect(icon.getAttribute('elementtiming')).toBeTruthy();
   report(hidden);
   expect(call).not.toHaveBeenCalled();
+  expect(root.querySelector('[data-youyu-painted]')).toBeNull();
   report(icon);
+  expect(root.querySelector('.app-shell[data-youyu-painted="true"]')).not.toBeNull();
   expect(disconnect).toHaveBeenCalledOnce();
   icon.dispatchEvent(new Event('error'));
   expect(call).toHaveBeenCalledExactlyOnceWith('Desktop.Invoke', 'mainReady', { value: true });
@@ -81,7 +83,9 @@ it.each(['win32', 'darwin'])('waits for decoding and a paint on %s without Eleme
   await Promise.resolve();
   frames.shift()!(0);
   expect(call).not.toHaveBeenCalled();
+  expect(root.dataset.youyuPainted).toBeUndefined();
   frames.shift()!(16);
+  expect(root.dataset.youyuPainted).toBe('true');
   expect(call).toHaveBeenCalledExactlyOnceWith('Desktop.Invoke', 'mainReady', { value: true });
 });
 

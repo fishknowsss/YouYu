@@ -123,13 +123,22 @@ addEventListener('unhandledrejection', e => window.__youyuSmokeErrors.push(Strin
 // Record only elapsed times. Never include resource URLs or user data.
 (() => {
   const now = () => Math.round(performance.now());
-  const stages = {start:now(), dom:0, shell:0, frame:0};
+  const stages = {start:now(), dom:0, shell:0, image:0, frame:0, next:0, painted:0};
   addEventListener('DOMContentLoaded', () => { stages.dom=now(); }, {once:true});
   const mounted = new MutationObserver(() => {
-    if (!document.querySelector('.app-shell')) return;
+    const shell = document.querySelector('.app-shell');
+    if (!shell) return;
     mounted.disconnect();
     stages.shell=now();
-    requestAnimationFrame(() => { stages.frame=now(); });
+    const icon = document.querySelector('.easy-power-button .brand-mark, .mac-titlebar-brand .brand-mark');
+    if (icon?.complete) stages.image=now();
+    else icon?.addEventListener('load', () => { stages.image=now(); }, {once:true});
+    requestAnimationFrame(() => {
+      stages.frame=now();
+      requestAnimationFrame(() => { stages.next=now(); });
+    });
+    const painted = new MutationObserver(() => { stages.painted=now(); painted.disconnect(); });
+    painted.observe(shell,{attributes:true,attributeFilter:['data-youyu-painted']});
   });
   mounted.observe(document,{childList:true,subtree:true});
   window.__youyuStartup = () => JSON.stringify({...stages,now:now(),hidden:document.hidden});
