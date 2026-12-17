@@ -1,5 +1,14 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-18，Mac 统一接管 2.0 签名与发布准备
+
+[PR #25](https://github.com/fishknowsss/YouYu/pull/25) 从 `codex/windows-webview2-cold-exit` 的 `6799164001f51e60ceabfea88776de37eabe9d4e` 接手。[该提交的双端 Validate](https://github.com/fishknowsss/YouYu/actions/runs/50113146981) 首次通过。主线回退点为 `87b97de727d452baa1e5ac262087808de4756dd4`。本次仅补充未发布说明和交接记录。以本 PR 合并后通过双端 Validate 的精确 main 提交为候选，完整 SHA 和检查链接记在 PR。下方历史交接按当时状态保留，Windows 不再逐次接开发包。
+
+- 审查确认首次关窗尽早回写，保留从 WM_CLOSE 开始的 5 秒验收标准。主程序退出另留 10 秒自然收尾，超时保留占用记录。端口冲突换选号协议只在 Windows 生效。Windows 实机证据见下文，托管机首装两组 WebView2 分别在 296 / 236 ms 退出。
+- M5 Pro、macOS 27.2、Go 1.27.5。运行 `npm run validate:mihomo`、`npm run build`，开发与验收包网页文件一致。隔离档案 `-verify-window` 通过明暗五页、焦点、全屏及最大化切换、断核恢复和四轮桌宠释放。十轮主窗重开平均 120 ms，最慢 138 ms。以构建内核执行 `go -C native/mygo test -race -count=1 -v ./internal/biz`，85 项通过，含 GitHub 下载恢复回环。标准 CDN 预检通过。服务与临时签名安装回退、vet、工具链 34 项、官网与仓库检查通过。
+- 版本和锁文件均为 2.0.0。只在隔离副本切换版本、更新记录和 README，`site:build` 与 `site:check` 通过，两处网页及 README 只指向同一版本的 EXE、DMG。正式下载仍是 Windows 1.8.7 和 macOS 1.8.21。上线前使用实际发布日期，按[发布清单](docs/release-packaging.md)核对同次构建的七个文件。
+- 仍待正式签名、公证和真实包验收。获准并备齐材料后，双端固定同一标签、运行和尝试号，核对哈希后集中验证安装、1.x 迁移、更新和失败回退、冷启动与退出。Windows 加验混合 DPI、拔屏、桌宠与 WebView2，Mac 加验 Gatekeeper 和旧版兼容更新。真实凭据、代理、登录项、提权、TUN、驱动或 XPC、休眠切网及断电恢复均未在本候选验证，另获授权后安排。正式 Release、官网及旧 Mac 更新源切换等最终确认。
+
 ## 2026-12-18，Windows 内核端口配对
 
 [PR #25](https://github.com/fishknowsss/YouYu/pull/25) 分支 `codex/windows-webview2-cold-exit`。本条与端口修复同一提交，用 `git log -1 --format=%H --diff-filter=A -- native/mygo/internal/biz/ports_windows_test.go` 定位。回退点 `0208eb3ce318d65e0001a5fe3a1780089f0f7ba1`。Windows 和 macOS 的 Validate 均通过后由 Mac 复核合并，再锁定合并后的 main 提交。
