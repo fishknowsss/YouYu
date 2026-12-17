@@ -1,5 +1,21 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-17，GitHub 下载恢复与双端 2.0 发布清单
+
+Mac 接手 `codex/github-release-recovery`，实测代码 `1c8ca4f3003dbbeaf9985efb17c2f50fefaf1619`，后续仅更新本记录。基线及回退点为 [PR #23](https://github.com/fishknowsss/YouYu/pull/23) 的 `72ea7d37d3893db27b4dc6ce7a0d9c2cd3f674a3`，交接时 [该 PR 的 Validate](https://github.com/fishknowsss/YouYu/actions/runs/49994867815) 已通过，尚未合入。新分支包含其历史。Windows 交出共享代码，等 Mac 指定候选提交后只补实机验收。
+
+- 复现与目标。Windows 11 24H2 x64，Go 1.27.5，Mihomo 1.19.28。原 `npm run release:network:preflight` 经过日用 1.x 自动节点，约 34 秒只收到 0.6～0.8 MiB，连续三次未完成。该线路能连接，原有连续拨号失败判断无法识别。日用版改为手选后原预检连过三次，本轮未写入日用配置。保持 2 MiB、单次 35 秒、最低 64 KiB/s 和原重试次数。
+- 双端共用内置规则、规则模式和自动选点时，沿用已有流量采样。只对 `release-assets.githubusercontent.com` 的同一 TCP 连接连续有进度且持续低速时，按原分组与地区策略为后续连接选路。保留旧连接和主节点。下载专组连续三次拨号失败退回原线路，手动选点也恢复跟随，选择不落盘。不会接管下载器的重试，备用节点的实际带宽仍取决于网络。未运行新版或未经过它的流量不受益。
+- Windows 隔离实测。`npm run build:core` 遇到 Windows 占用刚执行的内核时，改用哈希相同的未执行副本原子替换，预检、内核测试、`validate:mihomo`、`build`、`test:window`、`vet` 及仓库校验通过。以构建后的 resources 为 `YOUYU_MIHOMO_DIR` 跑 `go -C native/mygo test -race -count=1 ./internal/biz`，95 项通过。`TestLiveReleaseRecovery` 用两个回环网关和真实内核，约 20 秒切换，原传输完整，GitHub 主站与 Copilot 沿用主节点，候选越组被拒，拨号失败回退与手选接管通过。
+- 真实 CDN 补验。临时夹具只给隔离测试版首条线路限速 24 KiB/s，两路均经本机原代理，TLS 透传。首轮预检通过，因先多一次连接，夹具的单次慢连接断言失败。原样复跑，2.71 秒发起限速连接，37.73 秒原脚本重试走备用，0.08 MB/s 完成，其他域名换路 0 次。常规构建预检 0.10 MB/s。临时联网夹具不入库，仓库回归只用回环。
+
+### 交付顺序
+
+1. Mac 先处理 #23 并复核 Dependabot #103。保护本地改动，核对新分支完整 SHA，按差异接入，避免重复引入 #23。运行 `npm ci`、`npm run build:core`、`npm run validate:mihomo` 和 `npm run build`，用打包内核复验下载恢复及 Mac 原生回归。新 PR 双端 Validate 通过后由 Mac 合并。分支推送不会触发该检查。
+2. Mac 指定同一份候选代码，双方在本记录补齐实测与阻塞。Windows 剩余混合 DPI、拔屏和跨屏桌宠、实际登录与手动 UAC 允许和取消、真实代理及凭据、TUN 与驱动、休眠切网和断电恢复。Mac 对照下方“Mac 实机验收清单”复核窗口、迁移、钥匙串、代理、TUN / XPC、登录与唤醒。双方核对安装回退、资源与长稳记录。真实系统操作单独获准，缺设备或授权保留待验。
+3. 按 [发布规范](docs/release-packaging.md) 核对两端版本、说明和站点，运行 `site:build` 与 `validate:repo`。发布前实机项完成，经授权且精确 main 提交 Validate 全绿，才对同一提交推 `v2.0.0`。Build Desktop 同一运行同一尝试产出双端签名包、更新描述、对应源码和校验清单。核验 Windows 签名、Mac 公证与 Gatekeeper、双端正式升级和回退，执行 `release:verify`、`release:archive`。任何阻塞未清不发布。
+4. 获准后由 Mac 手动执行 Publish GitHub Release，单一 Release 共七个文件。通过 `release:verify:remote` 后按授权同步 README、CHANGELOG 与官网，核对线上两端下载和更新路径，保留 1.x 回退档案。旧 Mac 更新源另行授权。以标签、提交、构建运行、Release 链接和双端验收结果记录结案。
+
 ## 2026-12-17，Windows WebView2 退出修复及 Vite 安全更新交接
 
 交接分支 `codex/windows-webview2-natural-exit`，最新实测代码提交 `324e5ad9b2b1ef3920eafeec67b779a9ab237a9c`，后续仅更新本记录。WebView2 修复提交 `5e3f37ed2043fc42b85fef2399826a99221ae232`，Vite 升级前回退点 `005b0c368fce287b264c169602b59c1c01ffb730`，分支基线为 `main` 的 `dc4876898208c0624a964d5591917c62d69f2d4d`。请 Mac 核对分支，执行 `npm ci`，复核共享构建与 macOS 窗口加载，确认 PR 双端 Validate 通过后合并并复查 Dependabot #103。Windows 等待反馈，发布前继续完成余项。
