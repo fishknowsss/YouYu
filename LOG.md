@@ -1,5 +1,14 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-17，Windows 超时后保护 WebView2 档案
+
+[PR #25](https://github.com/fishknowsss/YouYu/pull/25) 分支 `codex/windows-webview2-cold-exit`，已验代码 `c9d6602ddc57181d17fcfba233bae7b7cf644997`，上轮回退点 `4e56577c1bf125a82d7e1f3c0d468bdaa5d84add`，基线 `87b97de727d452baa1e5ac262087808de4756dd4`。由 Mac 复核并合并，双端以合并后的同一 main 提交验收。
+
+- 上轮让验收时限也决定了主程序何时交出档案。隔离阻塞写入 5.4 秒时，主程序在 5013 ms 退出，浏览器在 5462 ms 退出。现在从 WM_CLOSE 起 5 秒仍判超时。正式退出时主程序另用最多 10 秒等待自己的浏览器，给更新器原有的 15 秒交接预留时间。
+- 建窗前在浏览器目录外记录主程序 PID 和创建时间。到期仍在写入或无法确认退出时保留记录，主程序结束。启动、安装、自动更新和卸载重新检查原进程和浏览器，仍占用则停止操作，释放后自动清除空记录。不终止浏览器、不删档案、不留轮询进程。若浏览器持续卡死，用户可保存工作后重启 Windows。
+- Windows 11 26100 x64，WebView2 159.0.4402.55，Go 1.27.5。用 `go test -overlay` 临时扩展安装夹具，在 WM_CLOSE 前仅对隔离档案的 `Default/Preferences` 获取一级机会锁，等待写入请求后延迟释放，产品程序保持原样。4 秒组 4067 ms 通过。5.4 秒组在 5 秒判失败，浏览器和主程序于 5461 / 5474 ms 自然退出。14 秒组同样判失败，主程序 10063 ms 退出，重开、覆盖预检和卸载被挡住，文件与登记保留。浏览器 14058 ms 自然退出，直接重开 646 ms，重新关窗 295 ms。三组回写文件均已更新且 JSON 有效。
+- `npm run test:install` 首次关窗浏览器 268 ms、主程序 281 ms，自动更新在档案占用时中止于替换前，释放后回退和重开通过。`test:product` 手动、登录、隐藏启动及 `test:window` 交付、展开、休眠十轮和桌宠四轮通过。已补超时、占用、进程号复用和异常记录回归，相关竞态测试、PowerShell 5.1 独立进程、`vet` 与 `validate:repo` 通过。
+
 ## 2026-12-17，Windows 实窗档案隔离复核
 
 [PR #25](https://github.com/fishknowsss/YouYu/pull/25) 的 `codex/windows-webview2-cold-exit`，已验代码 `b74cb5b550c72899c61b5e2d28519422d0e36715`，回退点 `87b97de727d452baa1e5ac262087808de4756dd4`，由 Mac 收口。
