@@ -32,7 +32,7 @@ func (d *Desktop) watchRenderer(last bool) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		state, err := w.Page().EvalContext(ctx, `document.querySelector('.app-shell') ? 'ready' : document.querySelector('.renderer-snapshot-actions,.renderer-snapshot-state[role="alert"],.renderer-error-state') ? 'error' : ''`)
+		state, err := w.Page().EvalContext(ctx, `document.querySelector('.app-shell[data-youyu-painted="true"]') ? 'ready' : document.querySelector('.renderer-snapshot-actions,.renderer-snapshot-state[role="alert"],.renderer-error-state') ? 'error' : ''`)
 		d.action(func() {
 			if d.main != w || d.mainGen != gen || d.mainReady {
 				return

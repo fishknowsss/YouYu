@@ -13,19 +13,23 @@ import (
 // without depending on the machine's port ranges or changing any settings.
 func TestWindowsRuntimePortsBlockedUDP(t *testing.T) {
 	var conflicts, udpChoices, tcpChoices int
-	ports, err := allocateRuntimePorts(func(network string, port int) (io.Closer, int, error) {
-		if network == "tcp4" && port == 0 {
-			tcpChoices++
+	ports, err := allocateRuntimePorts(true, func(network string, port int) (io.Closer, int, error) {
+		l, n, err := listenRuntimePort(network, port)
+		if err != nil {
+			return nil, 0, err
 		}
+		if network == "tcp4" {
+			tcpChoices++
+		} else {
+			udpChoices++
+		}
+		return l, n, nil
+	}, func(network string, port int) (io.Closer, int, error) {
 		if network == "udp4" {
-			if port == 0 {
-				udpChoices++
-			} else {
-				conflicts++
-				// If the port was not already busy, reserve it for this bind only.
-				if blocker, _, e := listenRuntimePort(network, port); e == nil {
-					defer blocker.Close()
-				}
+			conflicts++
+			// If the port was not already busy, reserve it for this bind only.
+			if blocker, _, e := listenRuntimePort(network, port); e == nil {
+				defer blocker.Close()
 			}
 		}
 		return listenRuntimePort(network, port)
@@ -60,20 +64,19 @@ func TestWindowsRuntimePortsBlockedUDP(t *testing.T) {
 func TestWindowsRuntimePortsExhaustion(t *testing.T) {
 	var held []io.Closer
 	var tcp, udp int
-	ports, err := allocateRuntimePorts(func(network string, port int) (io.Closer, int, error) {
-		if port != 0 {
-			return nil, 0, windows.WSAEADDRINUSE
-		}
+	ports, err := allocateRuntimePorts(true, func(network string, hint int) (io.Closer, int, error) {
 		if network == "tcp4" {
 			tcp++
 		} else {
 			udp++
 		}
-		l, n, err := listenRuntimePort(network, 0)
+		l, n, err := listenRuntimePort(network, hint)
 		if err == nil {
 			held = append(held, l)
 		}
 		return l, n, err
+	}, func(string, int) (io.Closer, int, error) {
+		return nil, 0, windows.WSAEADDRINUSE
 	})
 	if err == nil || ports != (RuntimePorts{}) || tcp != 16 || udp != 16 {
 		t.Errorf("unexpected budget or partial ports: tcp=%d udp=%d ports=%v err=%v", tcp, udp, ports, err)
@@ -90,18 +93,24 @@ func TestWindowsRuntimePortsNoPartialHandoff(t *testing.T) {
 	// one complete pair. All earlier reservations must be released.
 	var held []io.Closer
 	paired := false
-	ports, err := allocateRuntimePorts(func(network string, port int) (io.Closer, int, error) {
+	bind := func(network string, port int) (io.Closer, int, error) {
+		l, n, err := listenRuntimePort(network, port)
+		if err == nil {
+			held = append(held, l)
+		}
+		return l, n, err
+	}
+	ports, err := allocateRuntimePorts(true, func(network string, port int) (io.Closer, int, error) {
 		if paired {
 			if network != "tcp4" || port != 0 {
 				t.Fatal("expected a TCP controller")
 			}
 			return nil, 0, windows.WSAENOBUFS
 		}
-		l, n, err := listenRuntimePort(network, port)
-		if err == nil {
-			held = append(held, l)
-			paired = port != 0
-		}
+		return bind(network, port)
+	}, func(network string, port int) (io.Closer, int, error) {
+		l, n, err := bind(network, port)
+		paired = err == nil
 		return l, n, err
 	})
 	if !errors.Is(err, windows.WSAENOBUFS) || ports != (RuntimePorts{}) {

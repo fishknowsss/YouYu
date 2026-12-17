@@ -1,5 +1,21 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-18，Windows 连续端口冲突
+
+[PR #27 首轮](https://github.com/fishknowsss/YouYu/actions/runs/50148995830) 对应 `0935db65131561d78889aa08960d6252d318587e`。双端冷缓存构建和协议校验通过，Mac 重开 10 次平均 2271 ms、最慢 2501 ms，图标在主界面出现时或其后 1 ms 已加载。Windows PowerShell 通过，普通 Go 测试 TestWindowsRuntimePortsBlockedUDP 失败，TCP 与 UDP 各选 16 次仍未配成，未记录具体占用者。
+
+`b6058b95ee8829c26caa9f1462d7b842155368dc` 在 Windows 连续两个方向配对冲突后，交替使用分散的动态端口和系统选号，保留总共 32 个候选。混合代理、DNS 均须实绑同号 TCP 和 UDP，控制器仍由系统单独分配 TCP。释放全部预留后才移交，内核监听归属检查未变。Mac 选号路径不变。
+
+本机用真实回环套接字在每个系统候选的另一协议上制造冲突，改前耗尽 32 个候选，改后 `go test -race -count=100 -run '^TestRuntimePortsBothSequencesBlocked$' ./internal/biz` 通过。真实内核的 Mac 端口归属、两项混合订阅和下载恢复竞态检查、Windows 测试交叉编译及 vet 通过。后续原生结果与精确主线提交见 [PR #27](https://github.com/fishknowsss/YouYu/pull/27)。仍缺正式签名及公证身份，不发布。
+
+## 2026-12-18，双端缓存与原生首帧
+
+[PR #26 双端通过](https://github.com/fishknowsss/YouYu/actions/runs/50142558028)，[合并后主线](https://github.com/fishknowsss/YouYu/actions/runs/50144619524) `f3060e368d5de205679af827c4b2cb72a4706b70` 未通过，不能作为签名候选。分支 `fix/desktop-startup` 以该提交为回退点。
+
+- Windows 已通过 GitHub CDN 预检并命中旧 Go 缓存，另从 Go 模块代理下载 Mieru v3.34.0 时 TLS 握手超时。`2dfc365` 让 Validate 和 Build Desktop 一并用内核清单与桌面 go.sum 生成缓存键。首次填充仍须联网，保留原有来源、哈希、预检与超时，未添加重试。
+- Mac 第三次重开等待首帧超时。主界面在文档计时 445 ms 挂载，499 ms 进入动画帧，1701 ms 仍未显示。`7c8786b4d3162bd71ca41773b08cb5144d22d84c` 在等待原生角色与数据期间预加载主窗图标，原生慢启动探测也要等同一帧确认，避免仅有 DOM 时提前显示。保留 WebView2 元素绘制、WebKit 解码和两帧、原生 3 秒和连续 10 次重开。仅验收包采集分段耗时。
+- M5 Pro 解锁后，隔离档案配合 `YOUYU_VERIFY_HIBERNATE=1 YOUYU_MAIN_HIBERNATE_MS=150 YOUYU_VERIFY_DELIVERY=1 YOUYU_VERIFY_EXPANDED=1 YOUYU_VERIFY_APPEARANCE=1` 运行 `-verify-window`。改前重开平均 128 ms、最慢 139 ms，改后平均 130 ms、最慢 136 ms，本机未见显著提速。专业最小 885×590、小白 380×420，全屏、最大化、重载、明暗、焦点、云服务、内核恢复与 4 次桌宠释放通过。随后只修正验收日志从标题栏查找图标的位置。开发与验收包网页一致，14 项相关测试、typecheck、lint、vet 和 test:payload 通过。双端作业与精确合并提交由 Mac 在本次 PR 补记，正式签名凭据、硬件和真实系统项目仍待验。未打标签、未发布。
+
 ## 2026-12-18，Mac 主窗首帧复验
 
 [PR #26 第三轮](https://github.com/fishknowsss/YouYu/actions/runs/50140104296) 对应 `24b0e540f4070464192abd30b2a373926808b6a1`。两端内核及混合订阅通过，Windows 两项作业通过，普通令牌首次安装启动 10264 ms，WebView2 退出 247 ms。Mac 重建第一窗 53 ms，文档内 516 ms 已有主界面，634 ms 进入动画帧，1612 ms 仍未显示，超出原生等待期限。页面可见，单靠置顶不能解决。

@@ -59,7 +59,8 @@ export async function installNativeBridge(): Promise<ComponentType> {
     );
     let failureReported = false;
     const observer = new MutationObserver(() => {
-      const mounted = !!document.querySelector('.app-shell');
+      const shell = document.querySelector<HTMLElement>('.app-shell');
+      const mounted = !!shell;
       if (mounted) observer.disconnect();
       else if (
         failureReported ||
@@ -70,6 +71,9 @@ export async function installNativeBridge(): Promise<ComponentType> {
         return;
       failureReported = !mounted;
       const present = () => {
+        // A late native probe can recover a lost message. DOM insertion by
+        // itself is not evidence that the first frame has been painted.
+        if (shell) shell.dataset.youyuPainted = 'true';
         const shown = invoke('mainReady', { value: mounted });
         if (showGlass && mounted) void shown.then(showGlass);
       };
