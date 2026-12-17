@@ -147,6 +147,9 @@ html:is(.youyu-desktop, .youyu-desktop-notice) {
 :where(html.youyu-desktop, html.youyu-desktop-notice) [data-youyu-floating] .mac-material {
   --glass-tint: var(--mac-popup-tint);
   --mac-material-fill: transparent;
+  /* The glass canvas samples beyond the surface. Keep its extra pixels
+     out of the parent's scrollable area without clipping real content. */
+  overflow: clip;
 }
 
 .youyu-desktop-notice .user-notice-layer.desktop {

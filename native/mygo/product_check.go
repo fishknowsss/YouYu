@@ -570,6 +570,25 @@ func checkProductWindow() error {
 		fmt.Printf("Window metrics: %+v, content %+v, frame %+v\n", info, w.ContentBounds(), w.Bounds())
 	}
 	capture := func(name string) error {
+		// Check actual WebKit/WebView2 layout even when no PNGs are requested.
+		// All six short fixture states fit the supported desktop viewport.
+		switch name {
+		case "cloud", "register", "account", "device", "switch", "config":
+			result, err := nativeEval(w, `
+				const panel = document.querySelector('.cloud-panel[open]');
+				if (!panel) return 'missing dialog';
+				const glass = panel.querySelector(':scope > .mac-material');
+				if (!glass || getComputedStyle(glass).overflow === 'visible') return 'unbounded glass';
+				const dx = panel.scrollWidth - panel.clientWidth;
+				const dy = panel.scrollHeight - panel.clientHeight;
+				const box = panel.getBoundingClientRect();
+				if (dx || dy || box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight)
+					return [innerWidth, innerHeight, dx, dy].join(',');
+				return 'ok';`)
+			if err != nil || result != "ok" {
+				return fmt.Errorf("%s dialog layout (width,height,overflow x,y): %v %v", name, result, err)
+			}
+		}
 		if os.Getenv("YOUYU_VERIFY_CAPTURE") != "1" {
 			return nil
 		}
@@ -643,6 +662,9 @@ func checkProductWindow() error {
 		return err
 	}
 	if err := until(`return document.activeElement===document.querySelector('.registration-form input[name="name"]') && !!document.activeElement;`); err != nil {
+		return err
+	}
+	if err := capture("register"); err != nil {
 		return err
 	}
 	if err := check("submit form", `
