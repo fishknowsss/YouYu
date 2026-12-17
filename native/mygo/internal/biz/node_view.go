@@ -191,7 +191,7 @@ func (m *MihomoProcess) selectedGroups(ctx context.Context, previous map[string]
 	if compact {
 		for name, state := range live.Groups {
 			config := previous[name]
-			state.Type, state.All = config.Type, config.All
+			state.Type, state.All, state.Hidden = config.Type, config.All, config.Hidden
 			live.Groups[name] = state
 		}
 	}
@@ -334,7 +334,7 @@ func buildCatalog(live desktopCatalog) *nodeCatalog {
 	entries := 0
 	for name, item := range live.Groups {
 		entries += len(item.All)
-		if name != selector && len(item.All) > 0 {
+		if name != selector && len(item.All) > 0 && !item.releaseSelector(name) {
 			keys = append(keys, name)
 		}
 	}
@@ -357,7 +357,7 @@ func buildCatalog(live desktopCatalog) *nodeCatalog {
 	if live.ProviderVersion == 0 && selector != "" && entries <= 32<<10 && len(live.Groups) <= 1024 {
 		routes = make(map[string]mihomoProxyItem, len(live.Groups))
 		for name, item := range live.Groups {
-			routes[name] = mihomoProxyItem{Type: item.Type, All: item.All}
+			routes[name] = mihomoProxyItem{Type: item.Type, All: item.All, Hidden: item.Hidden}
 		}
 	}
 	return &nodeCatalog{

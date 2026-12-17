@@ -244,8 +244,12 @@ func (s *Service) publishSample(stats controllerStats, node string) {
 	if changed {
 		s.notifyDesktop()
 	}
-	if stats.FailedAt != 0 && stats.failedRoute(node) {
+	if stats.FailedAt != 0 && stats.FailedGroup == releaseGroup {
+		go s.recoverReleaseDial(stats, node)
+	} else if stats.FailedAt != 0 && stats.failedRoute(node) {
 		go s.recoverFailedRoute(node, stats.FailedAt)
+	} else if x := stats.Release; x != nil && s.mihomo.slowRelease(*x, time.Now()) {
+		go s.recoverRelease(*x, 0)
 	}
 	select {
 	case s.samples <- stats.RuntimeStats:

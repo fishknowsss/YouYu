@@ -734,6 +734,7 @@ func (s controllerStatus) Error() string { return fmt.Sprintf("mihomo api failed
 var controllerBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 
 type mihomoProxyItem struct {
+	Hidden  bool     `json:"hidden"`
 	Delay   int      `json:"delay"`
 	Type    string   `json:"type"`
 	Now     string   `json:"now"`
@@ -742,6 +743,10 @@ type mihomoProxyItem struct {
 	History []struct {
 		Delay int `json:"delay"`
 	} `json:"history"`
+}
+
+func (item mihomoProxyItem) releaseSelector(name string) bool {
+	return name == releaseGroup && item.Hidden && item.Type == "Selector" && len(item.All) > 0
 }
 
 // Selection only follows group membership and the active child. The offline
@@ -780,7 +785,7 @@ func (g *groupMembers) visit(names []string) {
 			continue
 		}
 		item := g.groups[name]
-		if stamp == 0 && (builtInProxyNames[name] || len(item.All) == 0 && (strategyTargetSet[name] || IsBlockedSelectableNodeName(name))) {
+		if stamp == 0 && (builtInProxyNames[name] || item.releaseSelector(name) || len(item.All) == 0 && (strategyTargetSet[name] || IsBlockedSelectableNodeName(name))) {
 			g.seen[name] = -1
 			continue
 		}
@@ -820,7 +825,7 @@ func (g *groupMembers) selector() (string, mihomoProxyItem, bool) {
 	var bestName string
 	var bestScore int
 	for name, item := range proxies {
-		if len(item.All) == 0 || builtInProxyNames[name] {
+		if len(item.All) == 0 || builtInProxyNames[name] || item.releaseSelector(name) {
 			continue
 		}
 		nodes := g.collect(item.All)
@@ -867,7 +872,7 @@ func findCurrentSelector(proxies map[string]mihomoProxyItem) (mihomoProxyItem, b
 // case stop at the first selectable leaf instead of materializing all of them.
 func firstSelectableNode(proxies map[string]mihomoProxyItem, names []string, seen map[string]bool) string {
 	for _, name := range names {
-		if seen[name] || builtInProxyNames[name] {
+		if seen[name] || builtInProxyNames[name] || proxies[name].releaseSelector(name) {
 			continue
 		}
 		if item := proxies[name]; len(item.All) > 0 {
@@ -999,6 +1004,7 @@ func (m *MihomoProcess) fullCurrentNode(ctx context.Context) (string, error) {
 // response. Keep it out of UI snapshots and never fetch the global socket list.
 type controllerStats struct {
 	RuntimeStats
+	Release     *releaseTransfer         `json:"release"`
 	FailedGroup string                   `json:"failedGroup"`
 	FailedAt    int64                    `json:"failedAt"`
 	Waiting     []RuntimeConnectionStats `json:"waiting"`

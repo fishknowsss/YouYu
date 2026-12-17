@@ -1,5 +1,32 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-17，Mac 接管与 2.0 候选验收
+
+[PR #23](https://github.com/fishknowsss/YouYu/pull/23) 已合并，主线回退点为 `4e3bc20c4798979effba1f580a00c07a5ed12609`。[合并后的双端 Validate](https://github.com/fishknowsss/YouYu/actions/runs/50001353286) 通过。[Dependabot #103](https://github.com/fishknowsss/YouYu/security/dependabot/103) 随 Vite 7.3.8 自动转为 fixed，未手动忽略。
+
+从 `codex/github-release-recovery` 的 `9fe2f1e84301310ed2a1a3e31b1219565ebb18d8` 接手。Mac 实窗代码为 `230b2134e1bba1b456eb6b2bd956308b0514aef4`，后续加强首帧及安装验收，沿用安装器原有 25 秒启动上限。两端只验 [PR #24](https://github.com/fishknowsss/YouYu/pull/24) 合并生成、且 [main 双端 Validate](https://github.com/fishknowsss/YouYu/actions/workflows/validate.yml?query=branch%3Amain) 通过的同一提交。完整 SHA 和运行链接由 Mac 在 PR 说明及交接消息中确认，验收期间不滚动跟随 main。下方各阶段记录按当时状态保留。
+
+- Mac 已验真实内核回环慢下载、备用失败回退、手选接管和原节点失效恢复，公网仅执行标准 CDN 预检。明暗五页、窗口切换、焦点、断核重连与临时签名升级回退通过，证据见文末。
+- Windows 收到候选后，先用同一提交的打包内核跑 `TestLiveReleaseRecovery`，用全新临时档案跑 `npm run test:install` 并回传首装分段耗时、自然退出与回退结果，再补混合 DPI、拔屏及跨屏桌宠。获准后补实际登录、手动 UAC 允许与取消、真实代理和凭据、TUN 及驱动、休眠切网和断电恢复。仅反馈实测与阻塞，代码由 Mac 统一收口。
+- Mac 真实钥匙串迁移、登录项、代理、TUN / XPC、睡眠唤醒与切网仍待授权。双端复核资源与长稳记录。真实签名、公证、Gatekeeper、正式包升级和回退均未验。
+- 发布阻塞。只读核对时仓库只有 GitHub Pages 环境，未见[发布规范](docs/release-packaging.md)要求的 `windows-x64`、`mac-arm64`、`desktop-update`、`desktop-release`，仓库级亦未见对应的签名机密及变量。先在受保护环境补齐签名、公证和更新凭据，验证权限与审批。正式构建、标签、统一 Release、更新源与官网切换另获授权，下载仍为 Windows 1.8.7 和 Mac 1.8.21。
+
+## 2026-12-17，GitHub 下载恢复与双端 2.0 发布清单
+
+Mac 接手 `codex/github-release-recovery`，实测代码 `1c8ca4f3003dbbeaf9985efb17c2f50fefaf1619`，后续仅更新本记录。基线及回退点为 [PR #23](https://github.com/fishknowsss/YouYu/pull/23) 的 `72ea7d37d3893db27b4dc6ce7a0d9c2cd3f674a3`，交接时 [该 PR 的 Validate](https://github.com/fishknowsss/YouYu/actions/runs/49994867815) 已通过，尚未合入。新分支包含其历史。Windows 交出共享代码，等 Mac 指定候选提交后只补实机验收。
+
+- 复现与目标。Windows 11 24H2 x64，Go 1.27.5，Mihomo 1.19.28。原 `npm run release:network:preflight` 经过日用 1.x 自动节点，约 34 秒只收到 0.6～0.8 MiB，连续三次未完成。该线路能连接，原有连续拨号失败判断无法识别。日用版改为手选后原预检连过三次，本轮未写入日用配置。保持 2 MiB、单次 35 秒、最低 64 KiB/s 和原重试次数。
+- 双端共用内置规则、规则模式和自动选点时，沿用已有流量采样。只对 `release-assets.githubusercontent.com` 的同一 TCP 连接连续有进度且持续低速时，按原分组与地区策略为后续连接选路。保留旧连接和主节点。下载专组连续三次拨号失败退回原线路，手动选点也恢复跟随，选择不落盘。不会接管下载器的重试，备用节点的实际带宽仍取决于网络。未运行新版或未经过它的流量不受益。
+- Windows 隔离实测。`npm run build:core` 遇到 Windows 占用刚执行的内核时，改用哈希相同的未执行副本原子替换，预检、内核测试、`validate:mihomo`、`build`、`test:window`、`vet` 及仓库校验通过。以构建后的 resources 为 `YOUYU_MIHOMO_DIR` 跑 `go -C native/mygo test -race -count=1 ./internal/biz`，95 项通过。`TestLiveReleaseRecovery` 用两个回环网关和真实内核，约 20 秒切换，原传输完整，GitHub 主站与 Copilot 沿用主节点，候选越组被拒，拨号失败回退与手选接管通过。
+- 真实 CDN 补验。临时夹具只给隔离测试版首条线路限速 24 KiB/s，两路均经本机原代理，TLS 透传。首轮预检通过，因先多一次连接，夹具的单次慢连接断言失败。原样复跑，2.71 秒发起限速连接，37.73 秒原脚本重试走备用，0.08 MB/s 完成，其他域名换路 0 次。常规构建预检 0.10 MB/s。临时联网夹具不入库，仓库回归只用回环。
+
+### 交付顺序
+
+1. Mac 先处理 #23 并复核 Dependabot #103。保护本地改动，核对新分支完整 SHA，按差异接入，避免重复引入 #23。运行 `npm ci`、`npm run build:core`、`npm run validate:mihomo` 和 `npm run build`，用打包内核复验下载恢复及 Mac 原生回归。新 PR 双端 Validate 通过后由 Mac 合并。分支推送不会触发该检查。
+2. Mac 指定同一份候选代码，双方在本记录补齐实测与阻塞。Windows 剩余混合 DPI、拔屏和跨屏桌宠、实际登录与手动 UAC 允许和取消、真实代理及凭据、TUN 与驱动、休眠切网和断电恢复。Mac 对照下方“Mac 实机验收清单”复核窗口、迁移、钥匙串、代理、TUN / XPC、登录与唤醒。双方核对安装回退、资源与长稳记录。真实系统操作单独获准，缺设备或授权保留待验。
+3. 按 [发布规范](docs/release-packaging.md) 核对两端版本、说明和站点，运行 `site:build` 与 `validate:repo`。发布前实机项完成，经授权且精确 main 提交 Validate 全绿，才对同一提交推 `v2.0.0`。Build Desktop 同一运行同一尝试产出双端签名包、更新描述、对应源码和校验清单。核验 Windows 签名、Mac 公证与 Gatekeeper、双端正式升级和回退，执行 `release:verify`、`release:archive`。任何阻塞未清不发布。
+4. 获准后由 Mac 手动执行 Publish GitHub Release，单一 Release 共七个文件。通过 `release:verify:remote` 后按授权同步 README、CHANGELOG 与官网，核对线上两端下载和更新路径，保留 1.x 回退档案。旧 Mac 更新源另行授权。以标签、提交、构建运行、Release 链接和双端验收结果记录结案。
+
 ## 2026-12-17，Windows WebView2 退出修复及 Vite 安全更新交接
 
 交接分支 `codex/windows-webview2-natural-exit`，最新实测代码提交 `324e5ad9b2b1ef3920eafeec67b779a9ab237a9c`，后续仅更新本记录。WebView2 修复提交 `5e3f37ed2043fc42b85fef2399826a99221ae232`，Vite 升级前回退点 `005b0c368fce287b264c169602b59c1c01ffb730`，分支基线为 `main` 的 `dc4876898208c0624a964d5591917c62d69f2d4d`。请 Mac 核对分支，执行 `npm ci`，复核共享构建与 macOS 窗口加载，确认 PR 双端 Validate 通过后合并并复查 Dependabot #103。Windows 等待反馈，发布前继续完成余项。
@@ -849,3 +876,14 @@ YOUYU_USE_BUILT=1 npm run test:mac:suite
 - `YOUYU_VERIFY_EXPANDED=1 YOUYU_VERIFY_APPEARANCE=1 YOUYU_VERIFY_HIBERNATE=1 YOUYU_MAIN_HIBERNATE_MS=150 YOUYU_VERIFY_DELIVERY=missing` 运行 Mac 验收程序 `-verify-window`，首启、明暗五页、全屏切换、云服务、断核恢复、桌宠四轮和主窗十轮通过。主窗重开平均 128 ms，最慢 132 ms。前端相关测试、Go 竞态和 vet、跨编译、`TestFocusPreservesSprite`、站点生成和仓库检查通过。
 - 本机 `out/预览/YouYu 2.0 预览.app` 使用独立标识、临时档案与验收用回环服务，保留真实界面与内核，附带的节点仅供本地交互检查。测试构建通过本地 overlay 接入原有隔离适配器，禁用登录项和 TUN，不安装系统服务。退出后重置。此临时签名预览不进入仓库和分发包。
 - [bd49f6a 双端 Validate](https://github.com/fishknowsss/YouYu/actions/runs/49896620457) 首次通过。两端新增的初始焦点和重建检查按平台执行，弹窗焦点、键盘导航、全屏、回收和升级回退通过。Windows 普通与已有管理员权限主窗 416 / 533 ms 出现。macOS 15 托管机 10 次重开平均 2065 ms，最慢 2360 ms。最终图标内描边与本记录的检查见 PR。
+
+## 2026-12-17，Mac 下载恢复与候选复验记录
+
+- Apple M5 Pro、macOS 27.2、Node 24.14.1。#23 的 `72ea7d3` 在 Mac 上 `npm ci`、`npm audit`、类型检查、构建、应用归档和原生实窗通过。Vite 7.3.8，审计为 0，17 个 Mac 页面资源与上版逐字节相同。[PR 双端检查](https://github.com/fishknowsss/YouYu/actions/runs/49994867815) 普通权限与托管进程原有权限的安装用例中，WebView2 自然退出 1853 / 1726 ms，退出码均为 0，保留 5 秒上限。
+- `23e6747`。同一回环夹具只访问 GitHub 发布文件域名，初始节点连续三次连接失败。#23 能恢复，交接版 3 秒内未恢复。新增下载组把跟随主线的故障也当成临时覆盖失效。现按采样分组关系分流，临时备用退回默认，默认路径沿用主节点独立复测，回退前的故障不触发主节点复测。托管配置按实际生效的规则来源判断。
+- 新分支重新 `npm ci`，0 个已知漏洞。使用 `GOTOOLCHAIN=go1.27.5` 执行 `go -C native/mygo mod verify`、`npm run build:core`、`npm run validate:mihomo`、`npm run build`。构建时原预检 0.95 MB/s。Mihomo 1.19.28 的 Mac 签名前 SHA256 为 `ecd1e781d210876272f8ecf9efdd518985b5c48fc25115584208945517914b05`。设置 `YOUYU_MIHOMO_DIR` 为开发包 Contents/Resources，执行 `go -C native/mygo test -race -count=1 -v ./internal/biz`，85 个顶层测试通过，无跳过。真实内核约 20.1 秒后只为后续下载换路，原传输完整，GitHub 主站和 Copilot 未换路，候选越组被拒。备用失败、手选接管和主节点故障恢复均通过。未重复 Windows 的公网限速实验。
+- `230b213`。1× 屏幕 885×590 专业窗口，WebKit 在缩放网格里把侧栏算成 144 px，标题和连接卡片左缘分别 160.28 和 162.69 px。改用原生 Mac 网格自身宽度的 16%，保留宽度上下限与 2 px 验收标准。隔离 HOME，开发包与验收包页面一致。以 `YOUYU_VERIFY_EXPANDED=1 YOUYU_VERIFY_APPEARANCE=1 YOUYU_VERIFY_HIBERNATE=1 YOUYU_MAIN_HIBERNATE_MS=150 YOUYU_VERIFY_DELIVERY=missing` 运行 `-verify-window`。明暗五页、全屏最大化、重载、键盘焦点、订阅回退、丢失用量还原和真实内核恢复通过。桌宠释放 4 轮，主窗重开 10 轮平均 121 ms，最慢 126 ms。
+- `YOUYU_USE_BUILT=1 npm run test:mac:suite` 通过隔离服务和临时签名安装升级、失败回退。系统事件及网络写入由夹具模拟。`npm run vet`、`test:payload`、`typecheck`、定向 lint 与格式检查、`site:build` 和 `validate:repo` 通过，官网生成无差异。未改日用版、系统设置或生产配置。
+- [PR #24 首轮](https://github.com/fishknowsss/YouYu/actions/runs/50010989304) 的 Mac 通过，Windows 专业模式重载时 480×320 原窗失效，读到 0×0。验收程序在 DOM 出现后即可切走首屏，可能先于 WebView2 报告图标已绘制。未就绪时恢复逻辑会替换窗口。Mac 临时 Go overlay 模拟首帧回报延后 440 ms、首图已移除时不再回报，复现相同的原窗销毁和超时。仅在 `youyucheck` 中要求宿主先确认同一窗口就绪，再执行首次交互。未增加固定等待，重载仍限 3 秒，原窗及尺寸断言不变。相同夹具和移除 overlay 后的完整实窗均通过，后者损坏原档恢复 37 / 49 B，重开 10 轮平均 120 ms，最慢 127 ms。Windows 以本次修复后的双端检查为准。
+- [52d8644 的 Windows 任务](https://github.com/fishknowsss/YouYu/actions/runs/50014477669/job/154172035087) 已通过原窗重载和十轮重开。独立的普通权限首装用例挂载耗时 26312 ms，关窗 5 秒时 GUI 已退出，WebView2 未退，临时档案仍锁定。相同产品代码上一轮首装退出 1830 ms，本轮随后六次启停均在 1760～1768 ms 释放，托管进程原有权限的安装用例退出 1674 ms。现有日志无法定位这次异常耗时，保留为 Windows 发布前冷机复测项。
+- 首装测试原先共用 45 秒流程时限，可能漏报超过实际启动预算的握手。现在与 `Launch` 共用原有 25 秒上限，超限记为失败并继续取退出证据。仍以 WM_CLOSE 起 5 秒内 GUI 和 WebView2 都正常退出为准。在计时等待后从既有句柄读创建时间，分别记录启动至浏览器创建、创建至挂载和关窗至窗口销毁。未预热、强杀浏览器或调整重试。Go 1.27.5 的 Windows 安装用例交叉编译、两端安装包 vet 与本机隔离 `TestMacInstallLifecycle` 通过。
