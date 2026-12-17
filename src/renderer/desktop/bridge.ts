@@ -69,9 +69,34 @@ export async function installNativeBridge(): Promise<ComponentType> {
         return;
       failureReported = !mounted;
       const present = () => void invoke('mainReady', { value: mounted });
-      if (!mounted || native.platform !== 'darwin') return present();
-      // DOM insertion precedes image decoding and WebKit compositing. Leave
-      // a paint between callbacks before revealing the transparent window.
+      if (!mounted) return present();
+      // WebView2 can run animation callbacks before its first frame is
+      // presented. Observe the visible icon, not the hidden sidebar logo.
+      if (native.platform === 'win32' && globalThis.PerformanceObserver?.supportedEntryTypes.includes('element')) {
+        const icon = document.querySelector<HTMLImageElement>(
+          '.easy-power-button .brand-mark, .mac-titlebar-brand .brand-mark'
+        );
+        if (icon) {
+          const painted = new PerformanceObserver((list) => {
+            if (list.getEntries().some((entry) => 'element' in entry && entry.element === icon)) finish();
+          });
+          const dispose = () => {
+            painted.disconnect();
+            icon.removeEventListener('error', finish);
+          };
+          const finish = () => {
+            dispose();
+            present();
+          };
+          disposers.push(dispose);
+          icon.addEventListener('error', finish);
+          painted.observe({ type: 'element', buffered: true });
+          icon.setAttribute('elementtiming', 'youyu-main');
+          return;
+        }
+      }
+      // WebKit and runtimes without Element Timing need a paint between
+      // callbacks after the image has decoded.
       const mark = document.querySelector<HTMLImageElement>('.app-shell .brand-mark');
       const paint = () => requestAnimationFrame(() => requestAnimationFrame(present));
       if (mark) void mark.decode().then(paint, paint);
