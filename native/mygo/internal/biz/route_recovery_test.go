@@ -6,12 +6,267 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestReleaseSamples(t *testing.T) {
+	start := time.UnixMilli(100000)
+	for _, tc := range []struct {
+		name                 string
+		seconds, first, last int64
+		want                 bool
+	}{
+		{"sustained", 18, 128, 512, true},
+		{"initial", 11, 12, 32, false},
+		{"idle", 18, 128, 128, false},
+		{"tiny", 18, 12, 24, false},
+		{"caught up", 18, 128, 768, false},
+		{"fast overall", 18, 1024, 1152, false},
+		{"old", 36, 128, 512, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var r releaseRecovery
+			at := start.Add(time.Duration(tc.seconds) * time.Second)
+			x := releaseTransfer{Node: "A", Started: start.UnixMilli(), Bytes: tc.first << 10}
+			if r.observe(x, at.Add(-10*time.Second)) {
+				t.Fatal("first sample")
+			}
+			x.Bytes = tc.last << 10
+			if r.observe(x, at) != tc.want {
+				t.Fatal("wrong decision")
+			}
+		})
+	}
+	var r releaseRecovery
+	x := releaseTransfer{Node: "A", Started: start.UnixMilli(), Bytes: 64 << 10}
+	r.observe(x, start.Add(5*time.Second))
+	x.Node, x.Bytes = "B", 96<<10
+	if r.observe(x, start.Add(15*time.Second)) {
+		t.Fatal("compared different nodes")
+	}
+	x.Started++
+	x.Bytes += 32 << 10
+	if r.observe(x, start.Add(22*time.Second)) {
+		t.Fatal("compared different transfers")
+	}
+	r.nextCheck = start.Add(time.Minute)
+	x.Bytes += 32 << 10
+	if r.observe(x, start.Add(30*time.Second)) {
+		t.Fatal("ignored cooldown")
+	}
+}
+
+func TestReleaseRouteScope(t *testing.T) {
+	const rule = "DOMAIN,release-assets.githubusercontent.com," + releaseGroup
+	for _, tc := range []struct {
+		profile, subscription string
+		want                  bool
+	}{
+		{"ruleset", "", true},
+		{"ruleset", "proxies: [{name: A, type: direct}]", true},
+		{"subscription", "proxies: [{name: A, type: direct}]", false},
+		{"ruleset", "proxies: [{name: A, type: direct}]\nrules: [\"MATCH,A\"]", false},
+		{"ruleset", "proxies: [{name: A, type: direct}]\nproxy-groups: [{name: " + releaseGroup + ", type: select, proxies: [A]}]", false},
+	} {
+		cfg, err := BuildMihomoConfig(MihomoConfigInput{RuleProfile: tc.profile, SubscriptionConfigText: tc.subscription})
+		if err != nil || strings.Contains(cfg, rule) != tc.want {
+			t.Fatal(tc, err)
+		}
+	}
+}
+
+func TestLiveReleaseRecovery(t *testing.T) {
+	// Both CONNECT peers terminate locally. No DNS, TLS or public CDN access.
+	chunk := strings.Repeat("s", 16<<10)
+	finish := make(chan struct{})
+	var once sync.Once
+	var offline atomic.Bool
+	end := func() { once.Do(func() { close(finish) }) }
+	defer end()
+	gateway := func(name string) string {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if name == "Fast" && offline.Load() {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			if r.Method != "CONNECT" {
+				t.Errorf("unexpected method %s", r.Method)
+				return
+			}
+			conn, rw, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(35 * time.Second))
+			fmt.Fprint(conn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+			req, err := http.ReadRequest(rw.Reader)
+			if err != nil {
+				return
+			}
+			defer req.Body.Close()
+			switch req.URL.Path {
+			case "/check":
+				time.Sleep(4 * time.Millisecond)
+				fmt.Fprint(conn, "HTTP/1.1 204 No Content\r\n\r\n")
+			case "/stream":
+				fmt.Fprint(conn, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+				for {
+					if _, err := io.WriteString(conn, chunk); err != nil {
+						return
+					}
+					select {
+					case <-finish:
+						fmt.Fprint(conn, "complete")
+						return
+					case <-time.After(time.Second):
+					}
+				}
+			default:
+				fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s", len(name), name)
+			}
+		}))
+		t.Cleanup(server.Close)
+		u, _ := url.Parse(server.URL)
+		return u.Port()
+	}
+	slow, fast := gateway("Slow"), gateway("Fast")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `proxies:
+  - {name: Slow, type: http, server: 127.0.0.1, port: %s}
+  - {name: Fast, type: http, server: 127.0.0.1, port: %s}
+  - {name: Private, type: http, server: 127.0.0.1, port: %s}
+proxy-groups:
+  - {name: 节点选择, type: select, proxies: [Slow, Fast]}
+rules: ["MATCH,节点选择"]
+`, slow, fast, slow)
+	}))
+	t.Cleanup(server.Close)
+	original := delayTargets
+	delayTargets = []string{server.URL + "/check?1", server.URL + "/check?2"}
+	t.Cleanup(func() { delayTargets = original })
+	s, _ := realCore(t, server.URL)
+	m := s.mihomo
+	dir := filepath.Join(m.workDir(), "rulesets")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range ruleSetDefs {
+		if err := os.WriteFile(filepath.Join(dir, rule.Name+".yaml"), []byte("payload:\n  - DOMAIN,local.invalid\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := defaultSettings()
+	st.LocalSubscriptionURL = server.URL + "/sub"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	if snap := callSnapshot(t, s, "start", "[]"); snap.CurrentNode != "Slow" || snap.Strategy != "auto" {
+		t.Fatal("unexpected primary", snap.CurrentNode)
+	}
+	proxy, _ := url.Parse(s.proxyURL())
+	client := http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}, Timeout: 32 * time.Second}
+	const cdn = "http://release-assets.githubusercontent.com"
+	expect := func(host, node string) {
+		t.Helper()
+		resp, err := client.Get(host + "/which")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || string(body) != node {
+			t.Fatalf("%s got %q, expected %s: %v", host, body, node, err)
+		}
+	}
+	expect(cdn, "Slow")
+	avoid := map[string]bool{"Slow": true}
+	if err := m.limitReleaseCandidates(t.Context(), "Slow", avoid); err != nil || !avoid["Private"] || avoid["Fast"] {
+		t.Fatal("candidate outside the original group", avoid, err)
+	}
+	if err := m.switchRelease(t.Context(), "Slow", "Private"); err == nil {
+		t.Fatal("escaped original group")
+	}
+	begin := time.Now()
+	stream, err := client.Get(cdn + "/stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Body.Close()
+	if _, err = io.CopyN(io.Discard, stream.Body, int64(len(chunk))); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := m.readStats(t.Context(), true)
+	if err != nil || stats.Release == nil || stats.Release.Node != "Slow" {
+		t.Fatalf("missing download sample %+v, groups=%v, err=%v", stats.Release, stats.Selected, err)
+	}
+	if current, err := m.readStats(t.Context(), false); err != nil || current.Release != nil {
+		t.Fatal("exposed private sample", err)
+	}
+	waitForRoute := func(want string, deadline time.Time) {
+		t.Helper()
+		for {
+			groups, err := m.readGroups(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if groups[releaseGroup].Now == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("wanted %s, got %+v", want, groups[releaseGroup])
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	waitForRoute("Fast", begin.Add(28*time.Second))
+	t.Log("passive recovery after", time.Since(begin))
+	expect(cdn, "Fast")
+	expect("http://github.com", "Slow")
+	expect("http://api.githubcopilot.com", "Slow")
+	end()
+	tail, err := io.ReadAll(stream.Body)
+	if err != nil || !strings.HasSuffix(string(tail), "complete") {
+		t.Fatal("interrupted stream", err)
+	}
+	if snap := callSnapshot(t, s, "getSnapshot", "[]"); snap.CurrentNode != "Slow" || snap.Strategy != "auto" {
+		t.Fatal("primary changed")
+	}
+	offline.Store(true)
+	for range 3 {
+		if resp, err := client.Get(cdn + "/which"); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode < 400 {
+				t.Fatal("failed gateway succeeded")
+			}
+		}
+	}
+	waitForRoute(SelectorName, time.Now().Add(3*time.Second))
+	expect(cdn, "Slow")
+	offline.Store(false)
+	if err := m.switchRelease(t.Context(), "Slow", "Fast"); err != nil {
+		t.Fatal(err)
+	}
+	expect(cdn, "Fast")
+	callSnapshot(t, s, "selectNode", `["Slow"]`)
+	m.cacheMu.Lock()
+	m.failover.downloads = releaseRecovery{last: *stats.Release}
+	m.cacheMu.Unlock()
+	s.recoverRelease(*stats.Release, 0)
+	expect(cdn, "Slow")
+	m.cacheMu.Lock()
+	defer m.cacheMu.Unlock()
+	if !m.failover.downloads.nextCheck.IsZero() {
+		t.Fatal("manual choice triggered recovery")
+	}
+}
 
 func TestLiveRouteRecovery(t *testing.T) {
 	var attempts, health atomic.Int32

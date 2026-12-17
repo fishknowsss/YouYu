@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
+  constants,
+  copyFileSync,
   createReadStream,
   existsSync,
   mkdirSync,
@@ -290,7 +292,7 @@ try {
       '-mod=readonly',
       '-trimpath',
       '-run',
-      '^TestYouYu(Bandwidth|ExitRegion|Policy)$',
+      '^TestYouYu(Bandwidth|ExitRegion|Policy|Release)$',
       './hub/route',
       './config'
     ],
@@ -326,7 +328,17 @@ try {
     versionOutput.includes('with_gvisor')
   )
     throw new Error('构建出的内核与目标不符');
-  renameSync(buildTmp, outputBin);
+  try {
+    renameSync(buildTmp, outputBin);
+  } catch (error) {
+    // Windows can still hold the image just executed for -v. Keep the old
+    // cache intact until a byte-identical, unexecuted file can replace it.
+    if (!windows || error.code !== 'EBUSY') throw error;
+    const staged = join(work, 'verified.tmp');
+    copyFileSync(buildTmp, staged, constants.COPYFILE_EXCL);
+    if ((await sha256File(staged)) !== sha256) throw new Error('内核暂存文件校验失败', { cause: error });
+    renameSync(staged, outputBin);
+  }
   renameSync(archive, sourceBundle);
   const meta = {
     version: manifest.version,

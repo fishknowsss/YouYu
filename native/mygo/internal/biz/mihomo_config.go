@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -16,6 +17,7 @@ import (
 
 const (
 	SelectorName                    = "节点选择"
+	releaseGroup                    = "YouYu GitHub 下载"
 	secureHealthCheckURL            = "https://www.gstatic.com/generate_204"
 	insecureGoogleHealthCheckURL    = "http://www.gstatic.com/generate_204"
 	secureCloudflareHealthCheckURL  = "https://cp.cloudflare.com/generate_204"
@@ -302,6 +304,9 @@ func renderConfig(in MihomoConfigInput, parsed map[string]any) ([]byte, int, err
 	}
 	if cfg == nil {
 		cfg = buildFallbackProviderMap(in)
+	}
+	if in.RuleProfile == "ruleset" {
+		addReleaseRoute(cfg)
 	}
 	if in.ProviderFile != "" {
 		providers := cfg["proxy-providers"].(map[string]any)
@@ -695,6 +700,39 @@ func buildPolicyGroups(proxyTarget string, baseRefs []string) []any {
 		map[string]any{"name": "国际媒体", "type": "select", "proxies": base},
 		map[string]any{"name": "苹果服务", "type": "select", "proxies": directFirst},
 		map[string]any{"name": "微软服务", "type": "select", "proxies": directFirst},
+	}
+}
+
+// Follow the existing target by default. A slow release download may change
+// only this exact host, never Git, Copilot, other assets or a custom rule.
+func addReleaseRoute(cfg map[string]any) {
+	groups, _ := cfg["proxy-groups"].([]any)
+	proxies, _ := cfg["proxies"].([]any)
+	conflict := func(raw any) bool {
+		item, _ := raw.(map[string]any)
+		return item["name"] == releaseGroup
+	}
+	if slices.ContainsFunc(groups, conflict) || slices.ContainsFunc(proxies, conflict) {
+		return
+	}
+	rules, _ := cfg["rules"].([]string)
+	for i, rule := range rules {
+		target, ok := strings.CutPrefix(rule, "DOMAIN-SUFFIX,githubusercontent.com,")
+		if !ok || target == "" || builtInProxyNames[target] {
+			continue
+		}
+		if !slices.ContainsFunc(groups, func(raw any) bool {
+			item, _ := raw.(map[string]any)
+			return item["name"] == target
+		}) {
+			return // A rule pointing directly at one leaf must stay pinned.
+		}
+		cfg["proxy-groups"] = append(groups, map[string]any{
+			"name": releaseGroup, "type": "select", "hidden": true,
+			"proxies": []string{target}, "include-all": true,
+		})
+		cfg["rules"] = slices.Insert(rules, i, "DOMAIN,release-assets.githubusercontent.com,"+releaseGroup)
+		return
 	}
 }
 

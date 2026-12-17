@@ -27,6 +27,7 @@ type waitingConnection struct {
 }
 
 type connectionSummary struct {
+	Release     *releaseTransfer    `json:"release,omitempty"`
 	FailedGroup string              `json:"failedGroup,omitempty"`
 	FailedAt    int64               `json:"failedAt,omitempty"`
 	Upload      int64               `json:"uploadTotal"`
@@ -34,6 +35,24 @@ type connectionSummary struct {
 	Active      int                 `json:"activeConnections"`
 	Waiting     []waitingConnection `json:"waiting,omitempty"`
 	Selected    map[string]string   `json:"selected,omitempty"`
+}
+
+// Keep only the newest transfer on the managed release route. Never send
+// the destination, URL, process or connection identifier to the desktop.
+type releaseTransfer struct {
+	Node    string `json:"node"`
+	Started int64  `json:"started"`
+	Bytes   int64  `json:"bytes"`
+}
+
+func (s *connectionSummary) observeRelease(md *C.Metadata, chain C.Chain, start time.Time, downloaded int64) {
+	if len(chain) < 2 || chain[len(chain)-1] != "YouYu GitHub 下载" || md == nil ||
+		md.NetWork != C.TCP || md.Host != "release-assets.githubusercontent.com" {
+		return
+	}
+	if s.Release == nil || start.UnixMilli() > s.Release.Started {
+		s.Release = &releaseTransfer{Node: chain[0], Started: start.UnixMilli(), Bytes: downloaded}
+	}
 }
 
 // The desktop needs only the count for its UI. Its periodic traffic sample
@@ -53,7 +72,8 @@ func readDesktopUsage(sample bool) connectionSummary {
 	manager.Range(func(t statistic.Tracker) bool {
 		result.Active++
 		info := t.Info()
-		if info.DownloadTotal.Load() != 0 {
+		if downloaded := info.DownloadTotal.Load(); downloaded != 0 {
+			result.observeRelease(info.Metadata, info.Chain, info.Start, downloaded)
 			return true
 		}
 		md := info.Metadata
