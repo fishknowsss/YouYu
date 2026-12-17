@@ -14,6 +14,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The self-removal fixture starts Windows PowerShell 5.1 and exercises its
+  # module cache. Keep that machine state out of the clean WebView2 launch.
+  windows-cleanup:
+    runs-on: windows-latest
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Exercise self-removal and the Windows PowerShell 5.1 process boundary
+        shell: cmd
+        run: |
+          set "PSModulePath="
+          set "PSModuleAnalysisCachePath="
+          set "YOUYU_PS_BOUNDARY=1"
+          go -C native/mygo test -count=1 -v -run "TestRetiringMappedImage|TestPowerShell51CleanupEnvironment" ./internal/install
+
   desktop:
     strategy:
       fail-fast: false
@@ -75,8 +97,6 @@ jobs:
         run: |
           set "PSModulePath="
           set "PSModuleAnalysisCachePath="
-          set "YOUYU_PS_BOUNDARY=1"
-          go -C native/mygo test -count=1 -run "TestRetiringMappedImage|TestPowerShell51CleanupEnvironment" ./internal/install || exit /b 1
           call npm run test:install
       - name: Window, core recovery and hibernation on one build
         if: ${{ !cancelled() && steps.payload.outcome == 'success' }}

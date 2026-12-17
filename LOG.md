@@ -1,5 +1,11 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-18，隔离 Windows 卸载进程与桌面验收
+
+[PR #26](https://github.com/fishknowsss/YouYu/pull/26) 的[首次验证](https://github.com/fishknowsss/YouYu/actions/runs/50133954523) 对应 `55a8c957b1caa42444e5403c11514becd24b252d`。两端内核及混合订阅通过，对应源码摘要与下节一致。Windows 内核 45,893,632 字节。Mac 十轮重开通过，创建后等首帧和页面检查，整轮平均 2673 ms、最慢 3067 ms，接近时限，保留风险。Mac 开发包安装和失败回退通过。
+
+Windows 普通令牌安装约半秒进入 GUI 启动，25 秒内未收到就绪消息，独立验收窗也超时。原令牌两次安装时 WebView2 分别 247 / 240 ms 自然退出。三次运行中紧邻首装的 Windows PowerShell 测试耗时 23 / 37 / 54 秒，不能据此直接认定根因。把同一组真实 5.1 与映射文件自删除测试移到独立 Windows 作业并行执行，保留普通和原令牌安装、覆盖、回退及实窗，全部作业仍须通过。工作流测试 6 项通过。以本 PR 及后续精确 main 的实际结果记录候选，不使用旧失败提交。
+
 ## 2026-12-18，恢复客户端协议与双端交付复验
 
 由 Mac 统一主导，分支 `fix/mihomo-compatibility`，回退点为 [PR #25](https://github.com/fishknowsss/YouYu/pull/25) 合并提交 `c82d9256e765a541f3b7c6e38d4b3a2248094639`。[PR 双端通过](https://github.com/fishknowsss/YouYu/actions/runs/50128080852)，[合并后双端失败](https://github.com/fishknowsss/YouYu/actions/runs/50131454456)。不把该提交作为正式签名候选。后续须以新 PR 和合并后精确 main 的 Validate 双端均通过为准，完整 SHA 和运行链接记入该 PR。
