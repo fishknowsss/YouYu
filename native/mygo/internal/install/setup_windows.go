@@ -50,7 +50,7 @@ func (w windowsLocation) idle() error {
 	if !errors.Is(err, windows.ERROR_NO_MORE_FILES) {
 		return err
 	}
-	return checkWebViewIdle()
+	return CheckWebViewIdle()
 }
 
 // WindowsSetup is called by the per-user, embedded-payload installer. No
@@ -105,7 +105,7 @@ func (w windowsLocation) apply(archive io.Reader, version string, automatic bool
 			if err != nil || status != windows.WAIT_OBJECT_0 {
 				return errors.New("原版本未退出")
 			}
-			if err := checkWebViewIdle(); err != nil {
+			if err := CheckWebViewIdle(); err != nil {
 				return err
 			}
 			*committed = true

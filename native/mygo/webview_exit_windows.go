@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -26,6 +27,12 @@ func prepareWebViewSession() error {
 		return err
 	}
 	webViewSession = s
+	if !verifyWindow {
+		// MyGo creates this directory when it starts the first controller.
+		// Check before that happens, without reading browser preferences.
+		_, err := os.Stat(filepath.Join(os.Getenv("LOCALAPPDATA"), "YouYu", "WebView2"))
+		desktop.freshWebViewProfile = os.IsNotExist(err)
+	}
 	return nil
 }
 

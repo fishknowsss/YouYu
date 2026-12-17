@@ -115,6 +115,7 @@ type Desktop struct {
 	settingsPending      bool
 	mainHibernateAt      time.Time
 	mainCloseAt          atomic.Pointer[time.Time]
+	freshWebViewProfile  bool
 	mainGen              uint64
 	hibernateArmed       atomic.Bool
 }
@@ -446,9 +447,9 @@ func (d *Desktop) scheduleMainHibernate(requested time.Time) {
 			requested = time.Now()
 		} else if !d.mainHibernateAt.IsZero() {
 			return
-		} else if acceptingInstallation && d.mainGen == 1 {
-			// Let WebView2 persist a fresh profile as soon as the first
-			// post-install window closes. Later windows keep the reopen grace.
+		} else if d.mainGen == 1 && (acceptingInstallation || d.freshWebViewProfile) {
+			// Creating a profile outside setup has the same first write.
+			// Existing profiles and later windows keep the reopen grace.
 			d.mainHibernateAt = requested
 			return
 		}

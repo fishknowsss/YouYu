@@ -148,7 +148,7 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 			}
 			select {
 			case <-installedProcess.done:
-				keepProfile = browser == 0 && checkWebViewIdle() != nil
+				keepProfile = browser == 0 && CheckWebViewIdle() != nil
 			case <-ctx.Done():
 				keepProfile = true
 				t.Error("installed GUI still active during cleanup")
@@ -184,7 +184,7 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	if err := checkWebViewIdle(); err != nil {
+	if err := CheckWebViewIdle(); err != nil {
 		t.Fatal("browser profile not released", err)
 	}
 	// Pin the old executable's file identity so a second extraction cannot
