@@ -322,7 +322,8 @@
         "internal/install/shortcut_windows.go",
         "internal/install/location_windows.go",
         "internal/install/setup_windows.go",
-        "internal/install/uninstall_windows.go"
+        "internal/install/uninstall_windows.go",
+        "internal/install/webview_windows.go"
       ],
       "methods": ["installUpdate"],
       "requirements": [

@@ -66,6 +66,9 @@ func TestMain(m *testing.M) {
 		committed := false
 		e = w.apply(file, info.Version, true, &committed)
 		file.Close()
+		if !committed && errors.Is(e, ErrWebViewBusy) {
+			os.Exit(19)
+		}
 		if !committed || e == nil || e.Error() != "新版未完成启动" {
 			os.Exit(17)
 		}
@@ -75,7 +78,7 @@ func TestMain(m *testing.M) {
 	os.Exit(0)
 }
 
-func checkWindowsUpdateRollback(t *testing.T, ctx context.Context, w windowsLocation, image, payload []byte, version string) {
+func checkWindowsUpdate(t *testing.T, ctx context.Context, w windowsLocation, image, payload []byte, version string, busy bool) {
 	t.Helper()
 	root := filepath.Dir(w.dir)
 	for name, data := range map[string][]byte{"worker.test.exe": image, "update.archive": payload} {
@@ -140,10 +143,14 @@ func checkWindowsUpdateRollback(t *testing.T, ctx context.Context, w windowsLoca
 		t.Fatalf("update worker still running: %d %v", status, e)
 	}
 	var code uint32
-	if e = windows.GetExitCodeProcess(worker, &code); e != nil || code != 0 {
-		t.Fatalf("worker did not roll back: %d %v", code, e)
+	var expected uint32
+	if busy {
+		expected = 19
 	}
-	for {
+	if e = windows.GetExitCodeProcess(worker, &code); e != nil || code != expected {
+		t.Fatalf("worker exit: %d want %d, %v", code, expected, e)
+	}
+	for !busy {
 		if v, _ := os.ReadFile(filepath.Join(root, "restored")); string(v) == version {
 			break
 		}
@@ -160,10 +167,19 @@ func checkWindowsUpdateRollback(t *testing.T, ctx context.Context, w windowsLoca
 	if registered, e := w.ownsRegistration(); e != nil || !registered {
 		t.Fatal("unregistered after rollback", e)
 	}
-	for _, name := range []string{"worker.test.exe", "update.archive", "worker.pid", "restored"} {
+	files := []string{"worker.test.exe", "update.archive", "worker.pid"}
+	if busy {
+		if _, err := os.Stat(filepath.Join(root, "restored")); !os.IsNotExist(err) {
+			t.Fatal("automatic update reopened a busy profile")
+		}
+		t.Log("automatic update stopped before replacement while the browser profile was busy")
+	} else {
+		files = append(files, "restored")
+		t.Log("automatic handoff retained live owner, rejected unusable GUI, restored original file and relaunched previous owner")
+	}
+	for _, name := range files {
 		if err := os.Remove(filepath.Join(root, name)); err != nil {
 			t.Fatal(fmt.Errorf("retire transfer fixture: %w", err))
 		}
 	}
-	t.Log("automatic handoff retained live owner, rejected unusable GUI, restored original file and relaunched previous owner")
 }
