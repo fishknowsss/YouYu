@@ -68,7 +68,9 @@ func BeginWebViewSession(disposable bool) (*WebViewSession, error) {
 	return s, nil
 }
 
-func checkWebViewIdle() error {
+// CheckWebViewIdle verifies that a previous host and its browsers have
+// released this user's profile before handing it off or cleaning up a test.
+func CheckWebViewIdle() error {
 	dir, err := webViewOwners()
 	if err != nil {
 		return err

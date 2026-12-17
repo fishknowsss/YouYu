@@ -15,6 +15,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
 	"golang.org/x/sys/windows"
 )
 
@@ -48,13 +49,20 @@ func TestWindowsPostInstallProfileRelease(t *testing.T) {
 	if !d.mainHibernateAt.Equal(at) {
 		t.Fatal("first post-install close deferred the profile flush")
 	}
-	// A reopened window and an ordinary cold launch retain the warm window.
+	acceptingInstallation = false
+	d = &Desktop{mainGen: 1, freshWebViewProfile: true}
+	d.scheduleMainHibernate(at)
+	if !d.mainHibernateAt.Equal(at) {
+		t.Fatal("first manual close deferred the new profile flush")
+	}
+	// A reopened window and a cold launch with existing data retain the grace.
 	for _, tc := range []struct {
 		install bool
 		gen     uint64
-	}{{true, 3}, {false, 1}} {
+		fresh   bool
+	}{{true, 3, false}, {false, 1, false}, {false, 3, true}} {
 		acceptingInstallation = tc.install
-		d = &Desktop{mainGen: tc.gen}
+		d = &Desktop{mainGen: tc.gen, freshWebViewProfile: tc.fresh}
 		d.scheduleMainHibernate(at)
 		if !d.mainHibernateAt.Equal(at.Add(1500 * time.Millisecond)) {
 			t.Fatal("changed the normal reopen grace", tc)
@@ -276,7 +284,11 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var keepProfile bool
 	t.Cleanup(func() {
+		if keepProfile {
+			return
+		}
 		// WebView2 subprocesses release their profile files asynchronously.
 		for deadline := time.Now().Add(5 * time.Second); ; {
 			err := os.RemoveAll(base)
@@ -323,7 +335,33 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	}
 	spawnDelay := time.Since(started)
 	pid := uint32(app.Process.Pid)
-	defer func() { _ = app.Process.Kill(); _ = app.Wait() }()
+	var uiThread uint32
+	var uiHandle windows.Handle
+	defer func() {
+		// WM_CLOSE leaves the tray alive. Even when the 5 s check has
+		// failed, let OnQuit run before touching the disposable profile.
+		if uiHandle != 0 {
+			defer windows.CloseHandle(uiHandle)
+			if state, err := windows.WaitForSingleObject(uiHandle, 0); err == nil && state == uint32(windows.WAIT_TIMEOUT) {
+				_, _, _ = user32Test.NewProc("PostThreadMessageW").Call(uintptr(uiThread), 0x12, 0, 0)
+			}
+		}
+		done := make(chan error, 1)
+		go func() { done <- app.Wait() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error("GUI shutdown", err)
+			}
+			if err := install.CheckWebViewIdle(); err != nil {
+				keepProfile = true
+				t.Error("kept busy browser profile", err)
+			}
+		case <-time.After(webViewShutdownBudget + 2*time.Second):
+			keepProfile = true
+			t.Error("GUI still active, kept isolated profile")
+		}
+	}()
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
 		t.Fatal(err)
@@ -384,6 +422,16 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 		mainOnly, petOnly = new(false), new(true)
 	}
 	window := matchingWindow(t, pid, true, mainOnly)
+	var owner uint32
+	thread, err := windows.GetWindowThreadProcessId(window.hwnd, &owner)
+	if err != nil || thread == 0 || owner != pid {
+		t.Fatal("missing product UI thread")
+	}
+	uiThread = thread
+	uiHandle, err = windows.OpenThread(windows.SYNCHRONIZE, false, thread)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if login {
 		t.Logf("first activation from tray-only launch=%dms frame=%dx%d", time.Since(started).Milliseconds(), window.width, window.height)
 	} else {

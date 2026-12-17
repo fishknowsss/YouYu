@@ -17,7 +17,7 @@ func TestWebViewSessionGuardsProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, check := range []func() error{checkWebViewIdle, w.idle, w.remove} {
+	for _, check := range []func() error{CheckWebViewIdle, w.idle, w.remove} {
 		if err := check(); !errors.Is(err, ErrWebViewBusy) {
 			t.Fatalf("profile in use: %v", err)
 		}
@@ -67,7 +67,7 @@ func TestWebViewUnknownOwnerPreserved(t *testing.T) {
 	if _, err = BeginWebViewSession(false); err == nil {
 		t.Fatal("accepted an invalid owner")
 	}
-	if err = checkWebViewIdle(); err == nil {
+	if err = CheckWebViewIdle(); err == nil {
 		t.Fatal("update allowed with an unknown owner")
 	}
 	if got, e := os.ReadFile(unknown); e != nil || string(got) != "keep" {
