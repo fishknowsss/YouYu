@@ -511,6 +511,19 @@ func checkProductWindow() error {
 		w.SetAlwaysOnTop(true)
 	}
 	w.ShowInactive()
+	// DOM presence precedes first paint. Switching modes too early removes
+	// the icon WebView2 observes, so recovery would replace an unready window
+	// instead of reloading the same one. Require the actual host signal.
+	if err := nativeUntil(func() bool {
+		var ready bool
+		_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
+			ready = desktop.main == w && desktop.mainReady
+			return DesktopReply{}, nil
+		})
+		return err == nil && ready
+	}); err != nil {
+		return fmt.Errorf("initial window did not report first paint: %w", err)
+	}
 	if runtime.GOOS == "darwin" && os.Getenv("YOUYU_VERIFY_EXPANDED") == "1" {
 		w.Show()
 		w.Focus()
