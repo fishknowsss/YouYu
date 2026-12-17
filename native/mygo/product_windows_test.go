@@ -24,6 +24,20 @@ var windowRectTest = user32Test.NewProc("GetWindowRect")
 var postMessageTest = user32Test.NewProc("PostMessageW")
 var processMemoryTest = windows.NewLazySystemDLL("psapi.dll").NewProc("GetProcessMemoryInfo")
 
+func TestWindowsMainHibernateFromClose(t *testing.T) {
+	d := &Desktop{}
+	closeAt := time.Now().Add(-3600 * time.Millisecond)
+	d.scheduleMainHibernate(closeAt)
+	want := closeAt.Add(1500 * time.Millisecond)
+	if !d.mainHibernateAt.Equal(want) {
+		t.Fatal("slow native hide restarted the reopen grace")
+	}
+	d.scheduleMainHibernate(time.Now())
+	if !d.mainHibernateAt.Equal(want) {
+		t.Fatal("duplicate close deferred hibernation")
+	}
+}
+
 type visibleWindow struct {
 	topmost       *bool
 	pid           uint32
@@ -60,8 +74,13 @@ func testWindow(t *testing.T, pid uint32, visible bool) visibleWindow {
 
 func matchingWindow(t *testing.T, pid uint32, visible bool, topmost *bool) visibleWindow {
 	t.Helper()
+	return matchingWindowUntil(t, pid, visible, topmost, time.Now().Add(12*time.Second))
+}
+
+func matchingWindowUntil(t *testing.T, pid uint32, visible bool, topmost *bool, deadline time.Time) visibleWindow {
+	t.Helper()
 	var w visibleWindow
-	for deadline := time.Now().Add(12 * time.Second); time.Now().Before(deadline); {
+	for time.Now().Before(deadline) {
 		w = visibleWindow{pid: pid, topmost: topmost}
 		if err := windows.EnumWindows(findTestWindow, unsafe.Pointer(&w)); err != nil {
 			t.Fatal(err)
@@ -69,7 +88,7 @@ func matchingWindow(t *testing.T, pid uint32, visible bool, topmost *bool) visib
 		if (w.hwnd != 0) == visible {
 			return w
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(min(15*time.Millisecond, time.Until(deadline)))
 	}
 	t.Fatalf("expected visible=%t, last bounds %d x %d", visible, w.width, w.height)
 	return w
@@ -375,29 +394,32 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	}
 	closeWindow := func(w visibleWindow) {
 		t.Helper()
+		// Include dispatch and hiding in the same budget as the installer.
+		start := time.Now()
+		deadline := start.Add(5 * time.Second)
 		if ok, _, err := postMessageTest.Call(uintptr(w.hwnd), 0x0010, 0, 0); ok == 0 {
 			t.Fatal(err)
 		}
-		matchingWindow(t, pid, false, mainOnly)
+		matchingWindowUntil(t, pid, false, mainOnly, deadline)
+		hiddenAt := time.Since(start)
 		if pet {
-			matchingWindow(t, pid, true, petOnly)
-			return
+			matchingWindowUntil(t, pid, true, petOnly, deadline)
 		}
 		destroyed := false
-		for start := time.Now(); ; {
+		for {
 			if !destroyed && !windows.IsWindow(w.hwnd) {
 				destroyed = true
 				t.Logf("main native window destroyed in %dms", time.Since(start).Milliseconds())
 			}
 			tree := measureTree(t, pid)
+			if time.Now().After(deadline) {
+				t.Fatalf("5s from WM_CLOSE exceeded: hidden after %dms, destroyed=%v, WebView processes remaining=%d private commit=%.1fMiB", hiddenAt.Milliseconds(), destroyed, tree.web, float64(tree.private)/1048576)
+			}
 			if destroyed && tree.web == 0 {
-				t.Logf("last WebView released in %dms", time.Since(start).Milliseconds())
+				t.Logf("last WebView released in %dms from WM_CLOSE (hidden after %dms)", time.Since(start).Milliseconds(), hiddenAt.Milliseconds())
 				return
 			}
-			if time.Since(start) > 5*time.Second {
-				t.Fatalf("main window destroyed=%v, WebView processes remaining=%d private commit=%.1fMiB", destroyed, tree.web, float64(tree.private)/1048576)
-			}
-			time.Sleep(100 * time.Millisecond)
+			time.Sleep(min(100*time.Millisecond, time.Until(deadline)))
 		}
 	}
 	closeWindow(window)

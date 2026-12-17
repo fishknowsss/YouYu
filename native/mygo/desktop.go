@@ -323,11 +323,12 @@ func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 	w.OnClose(func(e *mygo.CloseEvent) {
 		if !d.stopping.Load() {
 			e.PreventDefault()
+			requested := time.Now()
 			d.action(func() {
 				switch role {
 				case "main":
 					if d.main == w {
-						d.hideMainLocked()
+						d.hideMainAfterCloseLocked(requested)
 					}
 				case "notice":
 					if d.notice == w {
@@ -420,14 +421,29 @@ func (d *Desktop) rememberMainBounds() {
 }
 
 func (d *Desktop) hideMainLocked() {
+	d.hideMainAfterCloseLocked(time.Now())
+}
+
+func (d *Desktop) hideMainAfterCloseLocked(requested time.Time) {
 	if d.main == nil {
 		return
 	}
 	d.rememberMainBounds()
 	d.mainShowPending = false
 	d.main.Hide()
+	d.scheduleMainHibernate(requested)
+}
+
+func (d *Desktop) scheduleMainHibernate(requested time.Time) {
 	if d.canHibernateWindows() {
-		d.mainHibernateAt = time.Now().Add(d.hibernateGrace())
+		// On Windows, dispatching and hiding can already consume the
+		// reopen grace. A second close must not extend a pending one.
+		if runtime.GOOS != "windows" {
+			requested = time.Now()
+		} else if !d.mainHibernateAt.IsZero() {
+			return
+		}
+		d.mainHibernateAt = requested.Add(d.hibernateGrace())
 	}
 }
 

@@ -1,5 +1,13 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-17，Windows 首次关窗复查
+
+本地分支 `codex/windows-webview2-cold-exit`，基线和回退点为 [PR #24 合并提交](https://github.com/fishknowsss/YouYu/commit/87b97de727d452baa1e5ac262087808de4756dd4) `87b97de727d452baa1e5ac262087808de4756dd4`。Windows 11 24H2 26100.4061 x64、WebView2 159.0.4402.55、Go 1.27.5。以下本地改动由 Mac 统一收口。
+
+- [52d8644 的首装故障](https://github.com/fishknowsss/YouYu/actions/runs/50014477669/job/154172035087)在主程序退出后仍有浏览器锁档。旧虚拟 HTTP 入口配合仅限测试浏览器的回环代理阻塞可复现 `GUI=0 WebView2=258`，本地文件入口在连接和 TLS 握手阻塞下分别 1670、1678 ms 退出。临时延迟首屏加载 25 秒，挂载 30544 ms，启动按 25 秒上限判失败，退出 1673 ms。慢启动本身不足以解释该次超时。[合并后 Windows 任务](https://github.com/fishknowsss/YouYu/actions/runs/50024998028/job/154207806951)首装退出 1941 ms，沿用运行器权限为 1700 ms，均为基线结果。
+- 另查出 Windows 关闭事件排队和隐藏耗时曾叠加在 1500 ms 重开缓冲之前。用临时 Go overlay 在 `d.main.Hide()` 前延迟 3600 ms，运行 `YOUYU_RUN_PRODUCT=1` 下的 `go -C native/mygo test -count=1 -v -run '^TestWindowsProductProcess$/^login$' .`。旧测试从隐藏后计时，实耗 5452 ms 却报 1795 ms。改从发出 WM_CLOSE 计 5 秒后旧程序失败，剩 6 个 WebView2 进程。Windows 现从收到关闭事件计算缓冲，重复关闭不延长等待，同样夹具 3989 ms 自然释放。安装超时仍判失败，清理临时档案前先等待已跟踪的浏览器退出。
+- 移除夹具，`npm run build`、`test:payload`、`test:install` 通过。普通首装 5976 ms，关窗到窗口销毁、GUI 退出、浏览器退出为 1517、1521、1680 ms。受限令牌首装退出 1671 ms。覆盖冲突、回退和卸载保护通过。`YOUYU_SAMPLE_PET=1` 下 `test:product` 五次释放 1814～1861 ms。开启扩展、外观和休眠检查的 `test:window` 通过，含键盘、真实内核恢复、桌宠释放四轮、主窗及本地存储重建十轮。定向 Go 竞态检查、`npm run vet`、`npm run validate:repo` 通过。保留 5 秒门槛，后续以含补丁的 Windows 冷机检查核对主程序退出后浏览器的耗时。
+
 ## 2026-12-17，Mac 接管与 2.0 候选验收
 
 [PR #23](https://github.com/fishknowsss/YouYu/pull/23) 已合并，主线回退点为 `4e3bc20c4798979effba1f580a00c07a5ed12609`。[合并后的双端 Validate](https://github.com/fishknowsss/YouYu/actions/runs/50001353286) 通过。[Dependabot #103](https://github.com/fishknowsss/YouYu/security/dependabot/103) 随 Vite 7.3.8 自动转为 fixed，未手动忽略。
