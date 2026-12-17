@@ -70,6 +70,24 @@ func (m *MihomoProcess) slowRelease(x releaseTransfer, now time.Time) bool {
 	return x.Started > max(m.failover.since, r.since) && r.observe(x, now)
 }
 
+// The default target is the original group. Only a temporary override
+// points directly to a leaf. Keep normal recovery for a dead primary.
+func (s *Service) recoverReleaseDial(stats controllerStats, node string) {
+	target := stats.Selected[releaseGroup]
+	if _, followsGroup := stats.Selected[target]; !followsGroup {
+		s.recoverRelease(releaseTransfer{Node: target}, stats.FailedAt)
+		return
+	}
+	// An override's last failure can still be visible after falling back.
+	m := s.mihomo
+	m.cacheMu.Lock()
+	since := m.failover.downloads.since
+	m.cacheMu.Unlock()
+	if stats.FailedAt > since && stats.failedRoute(node) {
+		s.recoverFailedRoute(node, stats.FailedAt)
+	}
+}
+
 func (s *Service) recoverRelease(x releaseTransfer, failedAt int64) {
 	if !s.opMu.TryLock() {
 		return
@@ -82,6 +100,7 @@ func (s *Service) recoverRelease(x releaseTransfer, failedAt int64) {
 	busy := s.installing || s.sleeping
 	s.stateMu.Unlock()
 	st, err := s.settings.Read()
+	st = withCloudConfig(st, s.cloud.Load().active())
 	if busy || err != nil || st.Mode != "rule" || st.Strategy != "auto" || st.RuleProfile != "ruleset" {
 		return
 	}
