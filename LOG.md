@@ -1,5 +1,12 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-17，Windows 实窗档案隔离复核
+
+[PR #25](https://github.com/fishknowsss/YouYu/pull/25) 的 `codex/windows-webview2-cold-exit`，已验代码 `b74cb5b550c72899c61b5e2d28519422d0e36715`，回退点 `87b97de727d452baa1e5ac262087808de4756dd4`，由 Mac 收口。
+
+- [首轮 Windows](https://github.com/fishknowsss/YouYu/actions/runs/50029664356/job/154223843456) 两组首装 315 / 234 ms，均先退浏览器。实窗首页卡在原生桥接初始化，退出时浏览器仍在运行。[Mac](https://github.com/fishknowsss/YouYu/actions/runs/50029664356/job/154223844063) 第八次重开超时。保留原有首屏、重开和退出时限。
+- 实测 MyGo 直接加载运行时会写入 LOCALAPPDATA 下的 YouYu Check/WebView2，单设 WEBVIEW2_USER_DATA_FOLDER 的目标为空。Windows 实窗进程现在将两个位置统一指向本轮独立临时目录，确认成功退出后清理，浏览器超时会使验收失败。按 CI 打开交付、展开和休眠检查运行 `npm run test:window`，运行中确认缓存落在新目录，退出后残留目录为零，内核恢复及十轮重开通过。另用隔离写入阻塞 4 秒和 5.4 秒，分别按期通过和按期报错，两次在自然释放后核验偏好文件均已更新且 JSON 完整。
+
 ## 2026-12-17，Windows 安装后 WebView2 先于主程序退出
 
 分支 `codex/windows-webview2-cold-exit`，已验代码 `06761c0a913457b254e0d5b9025a1f69eefc6cc9`，回退点 `87b97de727d452baa1e5ac262087808de4756dd4`。前一提交 `648f5deb3c47a750bd2908c909d7be240b7f2072` 解决关窗计时，以下单独验证浏览器晚退。Mac 通过本分支 PR 复核并合并，合并后以同一 main 的双端 Validate 为准。未改 macOS 退出策略。
