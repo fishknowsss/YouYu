@@ -369,14 +369,25 @@ func verifyHibernateCycles() error {
 			v, evalErr := nativeEval(w, `
 				if (!document.querySelector('.advanced-shell, .easy-power-button')) return 'missing shell';
 				if (document.querySelector('.mac-mode-button:focus-visible')) return 'unexpected focus';
-				return window.__youyuSmokeErrors.length === 0 ? 'ready' : 'renderer error';`)
+				return window.__youyuSmokeErrors.length === 0 ? 'ready '+window.__youyuStartup() : 'renderer error';`)
 			phase, _ = v.(string)
 			if evalErr != nil {
 				phase = "evaluation failed"
 			}
-			return phase == "ready"
+			timing, ok := strings.CutPrefix(phase, "ready ")
+			if ok {
+				fmt.Printf("Document %d (ms): %s\n", i+1, timing)
+			}
+			return ok
 		}); err != nil {
-			return fmt.Errorf("cycle %d reopen failed: %s, created %v, visible at full opacity %v: %w", i+1, phase, created, painted, err)
+			var timing string
+			if w := desktop.mainWindow(); w != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				state, _ := w.Page().EvalContext(ctx, "window.__youyuStartup?.()")
+				cancel()
+				timing, _ = state.(string)
+			}
+			return fmt.Errorf("cycle %d reopen failed: %s, created %v, visible at full opacity %v, document (ms) %s: %w", i+1, phase, created, painted, timing, err)
 		}
 		elapsed := time.Since(started)
 		fmt.Printf("Reopen %d: created=%dms visible=%dms checked=%dms\n", i+1, created.Milliseconds(), painted.Milliseconds(), elapsed.Milliseconds())
@@ -514,7 +525,7 @@ func checkProductWindow() error {
 		return nativeUntil(func() bool { v, e := nativeEval(w, body); return e == nil && v == true })
 	}
 	if err := until(`return !!document.querySelector('.easy-power-button') && !!window.youyu && document.documentElement.classList.contains('youyu-desktop');`); err != nil {
-		state, e := nativeEval(w, `return {ready:document.readyState,title:document.querySelector("h1")?.textContent,bridge:!!window.mygo,api:!!window.youyu,errors:window.__youyuSmokeErrors,width:innerWidth,height:innerHeight,origin:location.origin};`)
+		state, e := nativeEval(w, `return {ready:document.readyState,timing:window.__youyuStartup?.(),title:document.querySelector("h1")?.textContent,bridge:!!window.mygo,api:!!window.youyu,errors:window.__youyuSmokeErrors,width:innerWidth,height:innerHeight,origin:location.origin};`)
 		return fmt.Errorf("local home did not load: %v (%v)", state, e)
 	}
 	check := func(label, body string) error {
