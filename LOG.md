@@ -1,5 +1,15 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-18，恢复客户端协议与双端交付复验
+
+由 Mac 统一主导，分支 `fix/mihomo-compatibility`，回退点为 [PR #25](https://github.com/fishknowsss/YouYu/pull/25) 合并提交 `c82d9256e765a541f3b7c6e38d4b3a2248094639`。[PR 双端通过](https://github.com/fishknowsss/YouYu/actions/runs/50128080852)，[合并后双端失败](https://github.com/fishknowsss/YouYu/actions/runs/50131454456)。不把该提交作为正式签名候选。后续须以新 PR 和合并后精确 main 的 Validate 双端均通过为准，完整 SHA 和运行链接记入该 PR。
+
+- `64eed2830ca6ffb9c62728572e174ad66ce713b2`。旧内核在 Mac 拒绝 HTTP 分别与 WireGuard、Tailscale、SSH 混合的配置。上游 v1.19.28 固定提交和压缩包摘要未变。按上游恢复 `with_gvisor`，保留全部 25 种出站类型，撤销对 7 个出站实现的删除。只裁剪 12 个服务端监听，保留本机转发、原有 TUN 默认栈、启动认证、测速、故障恢复与下载换路。修复原始及 Base64 链接列表中 Mieru 和 SOCKS5H 导致整份被拒的问题，补齐上游 Hysteria 2 Realm 别名。此处的 WireGuard 与 Tailscale 以 Mihomo 节点配置验证，不宣称支持任意分享链接。
+- M5 Pro、macOS 27.2、Go 1.27.5。执行 `npm run build:core` 和 `npm run validate:mihomo`，CDN 预检 1.42 MB/s。两端 Validate 和正式构建均校验上游出站解析器摘要、配置样例与解析分支一一对应，测试全部出站共存、HTTP 与 WireGuard 及 Tailscale 混合、无效节点仍须报错。两枚临时密钥、两个本机 UDP 回环端口完成用户态 WireGuard 双向通信，无系统隧道。Mac 未签内核从 28,410,098 增至 41,375,858 字节，SHA256 `76db1c5dce1d1a0e2c978c466c407e49ceee3f25e9d034156e71bed9f0155605`。对应源码归档 SHA256 `7a7b2d8d1cea204c5d3e541b907200bd46626f9c158913197a7d631095076164`。
+- `npm run build` 后用应用内核执行 `go -C native/mygo test -race -count=1 -v ./internal/biz` 86 项通过，另补跑链接列表、混合订阅和提供方相关竞态测试。HTTP、WireGuard、Tailscale、SSH 同组启动和热更新保留全部节点及手选，HTTP 回环传输成功。未连接真实 Tailscale 账号或外部协议服务。`test:payload`、`test:mac:suite` 通过，覆盖本机服务、挂载开发 DMG、原位替换、临时签名升级及失败回退。开发与验收网页一致。锁屏期间本机实窗未收到首帧，保留为未通过。未操作真实网络和档案。
+- `89f5c446f04af1bac5efaac1a13df8b48a8e1868`。主线检查 Mac 第二次重开窗口创建 55 ms，等待首帧超时。Windows 普通令牌安装第一轮超时，独立实窗停留在读取状态，随后原令牌两轮 WebView2 退出 240 / 253 ms。保留失败，补充验收程序文档、挂载和帧时间，不增加正式程序工作。安装启动按正式的 25 秒约束，仍须满足 45 秒总时长和 5 秒退出检查。Mac 本地 vet、Windows 验收交叉编译和 vet 通过。
+- 四个受保护环境已设定，更新密钥已核对并加密配置。缺 Windows 代码签名身份、Developer ID Application 和 Apple 公证凭据。未推版本标签、未正式签名公证、未发布、未切换官网和更新源。下方硬件和高风险事项仍未验，仅在集中授权时处理。
+
 ## 2026-12-18，云服务弹窗与后续交付
 
 [PR #25 上次双端检查](https://github.com/fishknowsss/YouYu/actions/runs/50125654814) 对应 `a934ee9f15eb6b4d7c514390d6de82c19e6e7f1e`。两端安装、覆盖替换和失败回退通过，Mac 重开十轮最慢 2466 ms。本次在同一 PR 补充界面修复和长期协作约定。通过并合入后仍需在 `fix/mihomo-compatibility` 恢复内核客户端协议，完成双端复验后再锁定 2.0 候选。本 PR 不单独打标签。
