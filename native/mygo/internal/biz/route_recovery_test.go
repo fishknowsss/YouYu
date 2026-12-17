@@ -86,12 +86,12 @@ func TestLiveReleaseRecovery(t *testing.T) {
 	chunk := strings.Repeat("s", 16<<10)
 	finish := make(chan struct{})
 	var once sync.Once
-	var offline atomic.Bool
+	var primaryOffline, backupOffline atomic.Bool
 	end := func() { once.Do(func() { close(finish) }) }
 	defer end()
-	gateway := func(name string) string {
+	gateway := func(name string, offline *atomic.Bool) string {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if name == "Fast" && offline.Load() {
+			if offline.Load() {
 				w.WriteHeader(http.StatusBadGateway)
 				return
 			}
@@ -137,7 +137,7 @@ func TestLiveReleaseRecovery(t *testing.T) {
 		u, _ := url.Parse(server.URL)
 		return u.Port()
 	}
-	slow, fast := gateway("Slow"), gateway("Fast")
+	slow, fast := gateway("Slow", &primaryOffline), gateway("Fast", &backupOffline)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `proxies:
   - {name: Slow, type: http, server: 127.0.0.1, port: %s}
@@ -210,23 +210,23 @@ rules: ["MATCH,节点选择"]
 	if current, err := m.readStats(t.Context(), false); err != nil || current.Release != nil {
 		t.Fatal("exposed private sample", err)
 	}
-	waitForRoute := func(want string, deadline time.Time) {
+	waitForRoute := func(group, want string, deadline time.Time) {
 		t.Helper()
 		for {
 			groups, err := m.readGroups(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
-			if groups[releaseGroup].Now == want {
+			if groups[group].Now == want {
 				return
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("wanted %s, got %+v", want, groups[releaseGroup])
+				t.Fatalf("wanted %s on %s, got %+v", want, group, groups[group])
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	waitForRoute("Fast", begin.Add(28*time.Second))
+	waitForRoute(releaseGroup, "Fast", begin.Add(28*time.Second))
 	t.Log("passive recovery after", time.Since(begin))
 	expect(cdn, "Fast")
 	expect("http://github.com", "Slow")
@@ -239,18 +239,22 @@ rules: ["MATCH,节点选择"]
 	if snap := callSnapshot(t, s, "getSnapshot", "[]"); snap.CurrentNode != "Slow" || snap.Strategy != "auto" {
 		t.Fatal("primary changed")
 	}
-	offline.Store(true)
-	for range 3 {
-		if resp, err := client.Get(cdn + "/which"); err == nil {
-			resp.Body.Close()
-			if resp.StatusCode < 400 {
-				t.Fatal("failed gateway succeeded")
+	failDials := func(offline *atomic.Bool) {
+		t.Helper()
+		offline.Store(true)
+		for range 3 {
+			if resp, err := client.Get(cdn + "/which"); err == nil {
+				resp.Body.Close()
+				if resp.StatusCode < 400 {
+					t.Fatal("failed gateway succeeded")
+				}
 			}
 		}
 	}
-	waitForRoute(SelectorName, time.Now().Add(3*time.Second))
+	failDials(&backupOffline)
+	waitForRoute(releaseGroup, SelectorName, time.Now().Add(3*time.Second))
 	expect(cdn, "Slow")
-	offline.Store(false)
+	backupOffline.Store(false)
 	if err := m.switchRelease(t.Context(), "Slow", "Fast"); err != nil {
 		t.Fatal(err)
 	}
@@ -262,10 +266,20 @@ rules: ["MATCH,节点选择"]
 	s.recoverRelease(*stats.Release, 0)
 	expect(cdn, "Slow")
 	m.cacheMu.Lock()
-	defer m.cacheMu.Unlock()
-	if !m.failover.downloads.nextCheck.IsZero() {
+	manualProbe := !m.failover.downloads.nextCheck.IsZero()
+	m.cacheMu.Unlock()
+	if manualProbe {
 		t.Fatal("manual choice triggered recovery")
 	}
+
+	// Only the CDN is active. With no override, these failures must still
+	// trigger the original independent health check and primary recovery.
+	callSnapshot(t, s, "selectStrategy", `["auto"]`)
+	expect(cdn, "Slow")
+	failDials(&primaryOffline)
+	waitForRoute(SelectorName, "Fast", time.Now().Add(3*time.Second))
+	expect(cdn, "Fast")
+	expect("http://github.com", "Fast")
 }
 
 func TestLiveRouteRecovery(t *testing.T) {
