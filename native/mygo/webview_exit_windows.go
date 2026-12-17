@@ -24,6 +24,9 @@ func init() {
 		}
 		if err := waitForWebViewExit(start.Add(5 * time.Second)); err != nil {
 			log.Printf("WebView2 shutdown: %v", err)
+			if verifyWindow {
+				failed.Store(true)
+			}
 		}
 	})
 }

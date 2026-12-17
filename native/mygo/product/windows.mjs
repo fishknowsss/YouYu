@@ -3,7 +3,8 @@ import { desktopFiles, publicKey, sourceAsset } from '../../../scripts/desktop-r
 import { buildSetup, withResource } from './win-resource.mjs';
 import { execFileSync } from 'node:child_process';
 import { buildDesktopWeb, recordProduct, stageRuntime, verifyProduct } from './runtime.mjs';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 
 if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('需要 Windows x64');
@@ -63,13 +64,22 @@ if (release) {
   copyFileSync(join(native, '.cache/runtime/mihomo-source.tar.gz'), join(output, sourceAsset(version)));
   copyFileSync(join(res, 'YouYu.json'), join(output, 'YouYu.json'));
 } else if (!verify) verifyProduct(dist, version);
-if (verify)
+if (verify) {
+  // MyGo can load the runtime directly and derive its folder from LOCALAPPDATA.
+  // Keep both loader paths inside the same disposable profile on the test volume.
+  const profile = mkdtempSync(join(tmpdir(), 'youyu-web-'));
   run(exe, ['-verify-window'], {
     timeout: 90000,
     env: {
       ...process.env,
+      APPDATA: profile,
+      LOCALAPPDATA: profile,
+      WEBVIEW2_USER_DATA_FOLDER: join(profile, 'YouYu Check', 'WebView2'),
       YOUYU_VERIFY_HIBERNATE: command === 'hibernate' || process.env.YOUYU_VERIFY_HIBERNATE === '1' ? '1' : '0',
       YOUYU_MAIN_HIBERNATE_MS: '150'
     }
   });
+  // A failed shutdown can still own the profile. Only remove it on success.
+  rmSync(profile, { recursive: true });
+}
 if (command === 'run') run(exe, [], { windowsHide: false });

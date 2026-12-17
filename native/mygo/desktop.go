@@ -813,7 +813,9 @@ func (d *Desktop) presentMainLocked() {
 func (d *Desktop) showMain() {
 	d.mainPassive = false
 	d.mainHibernateAt = time.Time{}
-	d.mainCloseAt.Store(nil)
+	if runtime.GOOS == "windows" {
+		d.mainCloseAt.Store(nil)
+	}
 	// An explicit request can retry a load that never reached the bridge.
 	if d.mainLoadExpired {
 		d.retireMain()
