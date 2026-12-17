@@ -38,6 +38,30 @@ func TestWindowsMainHibernateFromClose(t *testing.T) {
 	}
 }
 
+func TestWindowsPostInstallProfileRelease(t *testing.T) {
+	prior := acceptingInstallation
+	defer func() { acceptingInstallation = prior }()
+	acceptingInstallation = true
+	d := &Desktop{mainGen: 1}
+	at := time.Now()
+	d.scheduleMainHibernate(at)
+	if !d.mainHibernateAt.Equal(at) {
+		t.Fatal("first post-install close deferred the profile flush")
+	}
+	// A reopened window and an ordinary cold launch retain the warm window.
+	for _, tc := range []struct {
+		install bool
+		gen     uint64
+	}{{true, 3}, {false, 1}} {
+		acceptingInstallation = tc.install
+		d = &Desktop{mainGen: tc.gen}
+		d.scheduleMainHibernate(at)
+		if !d.mainHibernateAt.Equal(at.Add(1500 * time.Millisecond)) {
+			t.Fatal("changed the normal reopen grace", tc)
+		}
+	}
+}
+
 type visibleWindow struct {
 	topmost       *bool
 	pid           uint32

@@ -346,14 +346,19 @@ func exitInstalledWindow(t *testing.T, pid uint32, started, mounted time.Time, b
 		elapsed := time.Since(closed)
 		// Read the existing browser handle only after the timed wait. Do not
 		// poll the process tree or defer WM_CLOSE to collect diagnostics.
-		var creation, exit, kernel, user windows.Filetime
-		if windows.GetProcessTimes(h, &creation, &exit, &kernel, &user) == nil {
+		var creation, browserExit, guiExit, kernel, user windows.Filetime
+		browserErr := windows.GetProcessTimes(h, &creation, &browserExit, &kernel, &user)
+		if browserErr == nil {
 			created := time.Unix(0, creation.Nanoseconds())
 			t.Logf("launch to WebView2 creation=%dms, creation to mount=%dms, close to window destruction=%dms",
 				created.Sub(started).Milliseconds(), mounted.Sub(created).Milliseconds(), destroyed.Sub(closed).Milliseconds())
 		}
-		if windows.GetProcessTimes(host, &creation, &exit, &kernel, &user) == nil && exit != (windows.Filetime{}) {
-			t.Logf("close to GUI exit=%dms", time.Unix(0, exit.Nanoseconds()).Sub(closed).Milliseconds())
+		hostErr := windows.GetProcessTimes(host, &creation, &guiExit, &kernel, &user)
+		if hostErr == nil && guiExit != (windows.Filetime{}) {
+			t.Logf("close to GUI exit=%dms", time.Unix(0, guiExit.Nanoseconds()).Sub(closed).Milliseconds())
+		}
+		if browserErr == nil && browserExit != (windows.Filetime{}) {
+			t.Logf("close to WebView2 exit=%dms", time.Unix(0, browserExit.Nanoseconds()).Sub(closed).Milliseconds())
 		}
 		if e != nil || status != windows.WAIT_OBJECT_0 || elapsed > 5*time.Second {
 			appState, _ := windows.WaitForSingleObject(host, 0)
@@ -366,6 +371,12 @@ func exitInstalledWindow(t *testing.T, pid uint32, started, mounted time.Time, b
 		}
 		if code != 0 {
 			return fmt.Errorf("WebView2 exited abnormally with code %d", code)
+		}
+		if browserErr != nil || hostErr != nil || browserExit == (windows.Filetime{}) || guiExit == (windows.Filetime{}) {
+			return fmt.Errorf("missing shutdown timestamps: GUI=%v WebView2=%v", hostErr, browserErr)
+		}
+		if tail := time.Duration(browserExit.Nanoseconds() - guiExit.Nanoseconds()); tail > 0 {
+			return fmt.Errorf("WebView2 outlived its installed host by %s", tail)
 		}
 		t.Logf("first close to GUI and WebView2 exit %d ms", elapsed.Milliseconds())
 		return nil
