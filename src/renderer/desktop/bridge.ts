@@ -51,7 +51,8 @@ export async function installNativeBridge(): Promise<ComponentType> {
     };
     api = notice;
   } else {
-    const { App, installDesktopShell, liveBusiness } = await import('./mainWindow');
+    const { App, installDesktopShell, liveBusiness, deferGlassUntilShown } = await import('./mainWindow');
+    const showGlass = native.platform === 'darwin' ? deferGlassUntilShown() : undefined;
     Window = App;
     installDesktopShell(mode, professionalScale, (next, animated) =>
       native.call<boolean>('Desktop.ResizeMain', next, animated)
@@ -68,14 +69,17 @@ export async function installNativeBridge(): Promise<ComponentType> {
       )
         return;
       failureReported = !mounted;
-      const present = () => void invoke('mainReady', { value: mounted });
+      const present = () => {
+        const shown = invoke('mainReady', { value: mounted });
+        if (showGlass && mounted) void shown.then(showGlass);
+      };
       if (!mounted) return present();
+      const icon = document.querySelector<HTMLImageElement>(
+        '.easy-power-button .brand-mark, .mac-titlebar-brand .brand-mark'
+      );
       // WebView2 can run animation callbacks before its first frame is
       // presented. Observe the visible icon, not the hidden sidebar logo.
       if (native.platform === 'win32' && globalThis.PerformanceObserver?.supportedEntryTypes.includes('element')) {
-        const icon = document.querySelector<HTMLImageElement>(
-          '.easy-power-button .brand-mark, .mac-titlebar-brand .brand-mark'
-        );
         if (icon) {
           const painted = new PerformanceObserver((list) => {
             if (list.getEntries().some((entry) => 'element' in entry && entry.element === icon)) finish();
@@ -97,7 +101,7 @@ export async function installNativeBridge(): Promise<ComponentType> {
       }
       // WebKit and runtimes without Element Timing need a paint between
       // callbacks after the image has decoded.
-      const mark = document.querySelector<HTMLImageElement>('.app-shell .brand-mark');
+      const mark = icon ?? document.querySelector<HTMLImageElement>('.app-shell .brand-mark');
       const paint = () => requestAnimationFrame(() => requestAnimationFrame(present));
       if (mark) void mark.decode().then(paint, paint);
       else paint();

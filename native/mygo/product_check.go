@@ -622,6 +622,12 @@ func checkProductWindow() error {
 		state, _ := nativeEval(w, `return {mode:document.documentElement.dataset.youyuMode,transition:document.documentElement.dataset.youyuTransition,visibility:document.visibilityState,size:[innerWidth,innerHeight],advanced:!!document.querySelector('.advanced-shell'),errors:window.__youyuSmokeErrors};`)
 		return fmt.Errorf("professional layout did not settle: %v (native bounds %+v)", state, w.ContentBounds())
 	}
+	if runtime.GOOS == "darwin" {
+		if err := until(`return matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)').matches
+			|| !!document.querySelector('.advanced-shell .mac-material canvas');`); err != nil {
+			return fmt.Errorf("glass layer did not mount after presentation: %w", err)
+		}
+	}
 	if err := checkInitialSize(w, "advanced"); err != nil {
 		return err
 	}
