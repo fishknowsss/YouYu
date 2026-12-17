@@ -1,5 +1,13 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-17，Windows 全新档案首次关窗回托盘
+
+[PR #25](https://github.com/fishknowsss/YouYu/pull/25) 分支 `codex/windows-webview2-cold-exit`，已验代码 `be4cc576c3f7f47dac5153c7b48aa9cfacb0ab49`，上轮提交 `06881205a2cd09ee268eb4aef5c85801f7f32e20`。由 Mac 接续复核和合并，基线 `87b97de727d452baa1e5ac262087808de4756dd4`。
+
+- [上轮 Windows](https://github.com/fishknowsss/YouYu/actions/runs/50088123744/job/154426695689) 两组安装后退出均通过。另有新档案手动启动后关窗回托盘，窗口 1612 ms 销毁，5 秒仍有两个浏览器进程。本机按下节方法在手动启动的真实窗口关窗前阻塞首次偏好写入 4 秒，实际 1524 ms 才开始写，5 秒同样剩两个进程，5561 ms 自然结束。运行器的具体阻塞源没有留存。
+- 全新浏览器目录的首次关窗与安装后首次关窗一样立即开始释放，已有档案与重开的窗口仍保留 1.5 秒缓冲。测试结束也走正常退出，超时保留仍在写入的隔离档案。相同 4 秒阻塞下，写入在 58 ms 开始，4123 ms 释放，JSON 完整，重开后 1830 ms 释放。正常 `test:product` 手动、登录、隐藏启动首次释放 347 / 401 / 383 ms，`test:install` 首装退出 290 ms，更新保护和回退通过。另验 5.4 秒与 14 秒阻塞均在第 5 秒判失败，前者浏览器先退，后者在主程序结束后继续保护档案，写完后 637 ms 重开。相关竞态测试、`vet` 及 `validate:repo` 通过。
+- [同轮 macOS](https://github.com/fishknowsss/YouYu/actions/runs/50088123744/job/154426694944) 两档尺寸通过，切到小白模式前等待进入全屏超时。现有日志无法区分 `OnEnterFullScreen` 事件与 `IsFullScreen()` 状态，Mac 可在测试桌面按原 3 秒条件分开观测，Windows 未改全屏逻辑。
+
 ## 2026-12-17，Windows 超时后保护 WebView2 档案
 
 [PR #25](https://github.com/fishknowsss/YouYu/pull/25) 分支 `codex/windows-webview2-cold-exit`，已验代码 `c9d6602ddc57181d17fcfba233bae7b7cf644997`，上轮回退点 `4e56577c1bf125a82d7e1f3c0d468bdaa5d84add`，基线 `87b97de727d452baa1e5ac262087808de4756dd4`。由 Mac 复核并合并，双端以合并后的同一 main 提交验收。
