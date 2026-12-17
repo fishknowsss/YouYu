@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -104,6 +105,26 @@ func IsNodeInPreferredRegion(name, region string) bool {
 }
 
 func AllocateDistinctRuntimePorts() (RuntimePorts, error) {
+	return allocateRuntimePorts(listenRuntimePort)
+}
+
+func listenRuntimePort(network string, port int) (io.Closer, int, error) {
+	ip := net.IPv4(127, 0, 0, 1)
+	if network == "udp4" {
+		conn, err := net.ListenUDP(network, &net.UDPAddr{IP: ip, Port: port})
+		if err != nil {
+			return nil, 0, err
+		}
+		return conn, conn.LocalAddr().(*net.UDPAddr).Port, nil
+	}
+	l, err := net.ListenTCP(network, &net.TCPAddr{IP: ip, Port: port})
+	if err != nil {
+		return nil, 0, err
+	}
+	return l, l.Addr().(*net.TCPAddr).Port, nil
+}
+
+func allocateRuntimePorts(listen func(string, int) (io.Closer, int, error)) (RuntimePorts, error) {
 	var listeners []io.Closer
 	defer func() {
 		for _, l := range listeners {
@@ -111,23 +132,34 @@ func AllocateDistinctRuntimePorts() (RuntimePorts, error) {
 		}
 	}()
 	ports := make([]int, 0, 3)
+	primary, other := "tcp4", "udp4"
 	for attempts := 0; len(ports) < 3; attempts++ {
 		if attempts >= 32 {
 			return RuntimePorts{}, errors.New("本地端口被占用")
 		}
-		l, err := net.Listen("tcp4", "127.0.0.1:0")
+		// Mixed and DNS need the same number on both transports. The
+		// controller always needs just TCP, regardless of the last conflict.
+		paired := len(ports) != 1
+		network := "tcp4"
+		if paired {
+			network = primary
+		}
+		l, port, err := listen(network, 0)
 		if err != nil {
 			return RuntimePorts{}, err
 		}
 		listeners = append(listeners, l)
-		port := l.Addr().(*net.TCPAddr).Port
-		if len(ports) != 1 {
-			// Mixed and DNS listeners require the same number for TCP and UDP.
-			udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+		if paired {
+			mate, _, err := listen(other, port)
 			if err != nil {
+				// Windows may keep proposing consecutive numbers unavailable
+				// on the other transport. Let that transport choose next.
+				if runtime.GOOS == "windows" {
+					primary, other = other, primary
+				}
 				continue
 			}
-			listeners = append(listeners, udp)
+			listeners = append(listeners, mate)
 		}
 		ports = append(ports, port)
 	}
