@@ -30,7 +30,7 @@ func resolveSelectionStepsForGroup(proxies map[string]mihomoProxyItem, group, ta
 	findPath = func(names []string, visited map[string]bool) []string {
 		for _, n := range names {
 			item, ok := proxies[n]
-			if !ok || len(item.All) == 0 || builtInProxyNames[n] || visited[n] {
+			if !ok || len(item.All) == 0 || builtInProxyNames[n] || item.releaseSelector(n) || visited[n] {
 				continue
 			}
 			for _, child := range item.All {
@@ -93,7 +93,7 @@ func nodeSelectionSteps(groups map[string]mihomoProxyItem, root, name string) ([
 	}
 	for _, group := range slices.Sorted(maps.Keys(groups)) {
 		item := groups[group]
-		if chosen[group] || len(item.All) == 0 || builtInProxyNames[group] || item.automatic() {
+		if chosen[group] || len(item.All) == 0 || builtInProxyNames[group] || item.releaseSelector(group) || item.automatic() {
 			continue
 		}
 		// GLOBAL can follow the primary selector instead of persisting the
@@ -149,6 +149,11 @@ func (m *MihomoProcess) restoreGroups(ctx context.Context, groups map[string]mih
 // once and reuse it for the UI response. Undo changed groups in reverse order
 // if a required step, verification or persistence fails.
 func (m *MihomoProcess) updateSelection(ctx context.Context, groups map[string]mihomoProxyItem, steps []selectionStep, expected string, commit func() error) (live map[string]mihomoProxyItem, changed bool, err error) {
+	// Explicit selections and a new primary route supersede a temporary
+	// download choice. Restore its default as part of the same rollback.
+	if g := groups[releaseGroup]; g.releaseSelector(releaseGroup) && g.Now != g.All[0] {
+		steps = append(steps, selectionStep{group: releaseGroup, name: g.All[0], required: true})
+	}
 	var undo []selectionStep
 	defer func() {
 		if err == nil || len(undo) == 0 {
@@ -254,13 +259,13 @@ func defaultSelection(groups map[string]mihomoProxyItem, root string) []selectio
 	if root == "GLOBAL" {
 		for _, name := range item.All {
 			group := groups[name]
-			if len(group.All) != 0 && name != root && group.Now != "" && !builtInProxyNames[group.Now] {
+			if len(group.All) != 0 && name != root && !group.releaseSelector(name) && group.Now != "" && !builtInProxyNames[group.Now] {
 				return []selectionStep{{group: root, name: name, required: true}}
 			}
 		}
 	}
 	for _, name := range item.All {
-		if !builtInProxyNames[name] && name != root && !IsBlockedSelectableNodeName(name) {
+		if !builtInProxyNames[name] && !groups[name].releaseSelector(name) && name != root && !IsBlockedSelectableNodeName(name) {
 			return []selectionStep{{group: root, name: name, required: true}}
 		}
 	}
@@ -463,13 +468,20 @@ func (s *Service) selectAutomatic(parent context.Context) (AppSnapshot, error) {
 			return AppSnapshot{}, err
 		}
 	}
-	return s.runAutomaticLocked(parent, "", nil)
+	return s.runAutomaticLocked(parent, automaticChoice{})
+}
+
+type automaticChoice struct {
+	failed   string
+	download string
+	avoid    map[string]bool
 }
 
 // The lifecycle lock is temporarily released for the network part only.
 // Both explicit and passive choices must still own the same operation,
 // subscription and policy when they reacquire it.
-func (s *Service) runAutomaticLocked(parent context.Context, failed string, avoid map[string]bool) (AppSnapshot, error) {
+func (s *Service) runAutomaticLocked(parent context.Context, choice automaticChoice) (AppSnapshot, error) {
+	failed := choice.failed
 	cloud := s.cloud.Load()
 	policy := ResolveNodeSelectionPolicy(cloud.active().Config)
 	bound, unbind := cloud.bind(parent)
@@ -487,8 +499,11 @@ func (s *Service) runAutomaticLocked(parent context.Context, failed string, avoi
 	if failed != "" {
 		reachable, err = s.mihomo.TestNodeDelay(ctx, failed, delayTestTimeoutMs)
 	}
+	if choice.download != "" {
+		err = s.mihomo.limitReleaseCandidates(ctx, choice.download, choice.avoid)
+	}
 	if reachable == nil && err == nil {
-		name, notice, err = s.mihomo.chooseAutomatic(ctx, policy, avoid)
+		name, notice, err = s.mihomo.chooseAutomatic(ctx, policy, choice.avoid)
 	}
 	s.opMu.Lock()
 	if s.autoCancel != &cancel {
@@ -508,6 +523,13 @@ func (s *Service) runAutomaticLocked(parent context.Context, failed string, avoi
 		return AppSnapshot{}, err
 	}
 	if reachable != nil {
+		return AppSnapshot{}, nil
+	}
+	if choice.download != "" {
+		if err := s.mihomo.switchRelease(ctx, choice.download, name); err != nil {
+			return AppSnapshot{}, err
+		}
+		s.logs.Append("GitHub 下载持续较慢，后续下载已换用其他节点")
 		return AppSnapshot{}, nil
 	}
 	groups, changed, err := s.mihomo.applyAutomatic(ctx, name, failed, s.tracker.beforeNodeChange(name), func() error {

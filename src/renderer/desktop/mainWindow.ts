@@ -9,4 +9,5 @@ export { App } from '../App';
 export { installDesktopShell } from './shell';
 export { liveBusiness } from './business';
 import './shell.css';
+import './webkit.css';
 import './dark.css';
