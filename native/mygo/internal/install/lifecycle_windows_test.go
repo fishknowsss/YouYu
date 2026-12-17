@@ -268,7 +268,7 @@ func exitInstalledWindow(pid uint32) error {
 		if item.ParentProcessID != pid || !strings.EqualFold(windows.UTF16ToString(item.ExeFile[:]), "msedgewebview2.exe") {
 			continue
 		}
-		h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, item.ProcessID)
+		h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, item.ProcessID)
 		if err != nil {
 			return err
 		}
@@ -325,6 +325,13 @@ func exitInstalledWindow(pid uint32) error {
 			appState, _ := windows.WaitForSingleObject(host, 0)
 			browserState, _ := windows.WaitForSingleObject(h, 0)
 			return fmt.Errorf("installed shutdown status=%d err=%v GUI=%d WebView2=%d", status, e, appState, browserState)
+		}
+		var code uint32
+		if err := windows.GetExitCodeProcess(h, &code); err != nil {
+			return err
+		}
+		if code != 0 {
+			return fmt.Errorf("WebView2 exited abnormally with code %d", code)
 		}
 		return nil
 	}

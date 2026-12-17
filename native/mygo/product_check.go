@@ -272,6 +272,15 @@ func hibernateCheckWindows() error {
 }
 
 func verifyHibernateCycles() error {
+	const cycles = 10
+	if runtime.GOOS == "windows" {
+		ok, err := nativeEval(desktop.mainWindow(), `
+			localStorage.setItem('youyu:check:hibernate','0');
+			return location.protocol === 'file:';`)
+		if err != nil || ok != true {
+			return fmt.Errorf("local WebView2 storage unavailable before hibernation: %v", err)
+		}
+	}
 	if err := hibernateCheckWindows(); err != nil {
 		return err
 	}
@@ -322,7 +331,6 @@ func verifyHibernateCycles() error {
 		}
 	}
 	fmt.Println("Pet native and sprite release passed: 4 cycles")
-	const cycles = 10
 	var maxReopen, totalReopen time.Duration
 	for i := 0; i < cycles; i++ {
 		started := time.Now()
@@ -347,6 +355,17 @@ func verifyHibernateCycles() error {
 		totalReopen += elapsed
 		if elapsed > maxReopen {
 			maxReopen = elapsed
+		}
+		if runtime.GOOS == "windows" {
+			// Check each last write in the next document, without a flush or delay.
+			probe := fmt.Sprintf(`const key='youyu:check:hibernate', cycle=%d;
+				if (localStorage.getItem(key) !== String(cycle)) return false;
+				if (cycle+1 === %d) localStorage.removeItem(key);
+				else localStorage.setItem(key,String(cycle+1));
+				return true;`, i, cycles)
+			if ok, err := nativeEval(desktop.mainWindow(), probe); err != nil || ok != true {
+				return fmt.Errorf("cycle %d lost WebView2 storage: %v", i+1, err)
+			}
 		}
 		_, err = desktop.perform(context.Background(), func() (DesktopReply, error) {
 			if desktop.mainProbe != nil || !desktop.mainReady {

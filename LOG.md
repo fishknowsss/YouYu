@@ -1,5 +1,22 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-17，Windows WebView2 退出修复及 Vite 安全更新交接
+
+交接分支 `codex/windows-webview2-natural-exit`，最新实测代码提交 `324e5ad9b2b1ef3920eafeec67b779a9ab237a9c`，后续仅更新本记录。WebView2 修复提交 `5e3f37ed2043fc42b85fef2399826a99221ae232`，Vite 升级前回退点 `005b0c368fce287b264c169602b59c1c01ffb730`，分支基线为 `main` 的 `dc4876898208c0624a964d5591917c62d69f2d4d`。请 Mac 核对分支，执行 `npm ci`，复核共享构建与 macOS 窗口加载，确认 PR 双端 Validate 通过后合并并复查 Dependabot #103。Windows 等待反馈，发布前继续完成余项。
+
+- [Dependabot #103](https://github.com/fishknowsss/YouYu/security/dependabot/103) 涉及对外开放的 Vite 开发服务器。原有开发依赖 7.3.7 已升级至 [7.3.8](https://github.com/advisories/GHSA-p4f5-76q4-ffq7)，其余锁定版本不变。本机检查时无 Vite 开发服务及 5173 监听，项目仍只绑定回环地址。合并前 GitHub 默认分支仍使用旧版。
+- Windows 重新安装后核对 Vite CLI 和依赖树均为 7.3.8。`npm audit` 报告 0 个已知漏洞，类型检查、230 个渲染层测试、仓库校验通过。GitHub CDN 预检超时，本次使用上轮已核验的完整本地开发内核缓存，通过原有源码与哈希检查，未重新编译内核。`npm run build` 通过，7 个前端文件与上轮验收版 SHA-256 全部相同。`npm run test:install` 首次退出 1690 ms，回退和卸载保留档案通过。开启展开、外观和休眠检查的 `npm run test:window` 通过，含主窗重建 10 轮及桌宠释放 4 轮。
+
+### WebView2 修复与首次验收
+
+Windows 11 专业版 24H2 26100.4061 x64，WebView2 159.0.4402.55，Go 1.27.5，MyGo 0.6.3，Mihomo 1.19.28。普通权限，独立档案、真实窗口和内核，回环夹具。验收仍从 WM_CLOSE 发出起计 5 秒，包含隐藏、销毁和进程退出。
+
+- 复现与定位。原安装测试首次关窗超时，`GUI=0 WebView2=258`。极简窗口首次使用 MyGo 虚拟网址约 8 秒退出，重用档案和直接打开本地文件约 1.76 秒。保持前端文件逐字节相同，旧宿主导航到 `http://mygo.localhost/` 时浏览器比 GUI 晚退 6399 ms，新宿主读本地文件只晚 139 ms，关窗起共 1673 ms。网络记录仅在前者观察到 SmartScreen 导航信誉请求。已定位应用侧触发条件，尚不能断言 WebView2 内部具体等待哪项工作。
+- Windows 主窗和通知直接加载包内 `resources/web/index.html`，只允许宿主打开入口及重载，拦截网页发起的跨页导航。Vite 在 Windows 构建相对路径、单个传统脚本和样式，使用锁文件中已有的 parse5 处理 HTML 标签。保留原 CSP、系统安全检查和 macOS 加载方式。已撤掉超时终止逻辑，不干预浏览器落盘。旧开发版虚拟网址的节点排序偏好留在原存储，新入口首次可能需重新选择。未迁移或删除旧浏览器数据。
+- `npm run build` 后，以基线原样编译的 `TestWindowsInstallLifecycle` 连跑 5 个新档案，首次关闭到 GUI、浏览器退出分别为 1695、1676、1707、1677、1684 ms，5 次浏览器退出码均为 0。首轮首次挂载 5912 ms，其中 5118 ms 发生在 WebView2 进程创建前，其余四轮挂载 845～909 ms。新增浏览器退出码检查后 `npm run test:install` 为 1679 ms，覆盖安装、失败回退、旧宿主重启和卸载保留档案通过。
+- `YOUYU_USE_BUILT=1 YOUYU_SAMPLE_PET=1 npm run test:product` 普通、重开、登录参数和隐藏启动回收分别为 1795、1790、1793、1791 ms，单独桌宠无浏览器进程。`YOUYU_VERIFY_EXPANDED=1 YOUYU_VERIFY_HIBERNATE=1 YOUYU_VERIFY_APPEARANCE=1 npm run test:window` 验证主窗销毁重建 10 轮均能读回上轮写入，桌宠释放 4 轮，重载、权限、模式切换、键盘和真实内核恢复通过。独立实窗补验中文、空格、井号与百分号路径、阻止跳转其他文件、两窗交替关闭、新进程读取上次写入、新旧来源存储隔离，均通过。离线依赖安装、两种 Go vet、桌面竞态测试、定向格式与 ESLint、`npm run validate:repo` 通过。
+- 本轮未操作日用版、系统代理、TUN、驱动或电源，未提权。此前已验独立开始菜单与登录项登记清除、跨权限唤窗及同版开发包交替覆盖回退。真实登录、手动 UAC 流程、混合 DPI 与拔屏、真实代理与凭据、TUN、休眠切网断电、正式签名升级与回退仍待验。
+
 ## 2026-12-17，Mac 收尾与合并验收
 
 Mac 恢复主导。[PR #21](https://github.com/fishknowsss/YouYu/pull/21) 的开发分支为 `codex/youyu-2-mygo`，目标为 `main`，采用合并前的 `f29a91dd33e6651bbf4159dc906b887b2d5aaf9b` 作为主线回退点。Windows 交接 `4dace1f3c5c2dc0d5a3e236cc26e280913c133a1` 已只快进同步，[该提交双端 Validate](https://github.com/fishknowsss/YouYu/actions/runs/49941094219) 首次通过。最终合并提交与对应的 [main 检查](https://github.com/fishknowsss/YouYu/actions/workflows/validate.yml?query=branch%3Amain) 以 PR 和 GitHub 记录为准。下文按历史阶段保留。开发分支保留，不打标签或发版。
