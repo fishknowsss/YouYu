@@ -119,7 +119,21 @@ func init() {
 
 const errorProbe = `window.__youyuSmokeErrors=[];
 addEventListener('error', e => window.__youyuSmokeErrors.push(e.message));
-addEventListener('unhandledrejection', e => window.__youyuSmokeErrors.push(String(e.reason)));`
+addEventListener('unhandledrejection', e => window.__youyuSmokeErrors.push(String(e.reason)));
+// Record only elapsed times. Never include resource URLs or user data.
+(() => {
+  const now = () => Math.round(performance.now());
+  const stages = {start:now(), dom:0, shell:0, frame:0};
+  addEventListener('DOMContentLoaded', () => { stages.dom=now(); }, {once:true});
+  const mounted = new MutationObserver(() => {
+    if (!document.querySelector('.app-shell')) return;
+    mounted.disconnect();
+    stages.shell=now();
+    requestAnimationFrame(() => { stages.frame=now(); });
+  });
+  mounted.observe(document,{childList:true,subtree:true});
+  window.__youyuStartup = () => JSON.stringify({...stages,now:now(),hidden:document.hidden});
+})();`
 
 func screenshot(w *mygo.Window, name string) error {
 	png, err := w.CapturePage()

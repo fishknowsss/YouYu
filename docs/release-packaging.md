@@ -1,11 +1,12 @@
 # YouYu 桌面版构建与交付
 
-2.0 起只有一个仓库、一条 main、一个 package.json 版本和一个 vX.Y.Z 标签。Windows x64 和 Apple Silicon 使用相同功能和默认值。每份应用自带一份精简离线 Mihomo，云服务默认关闭，安装包不含订阅。Windows 1.x 流程仅在[历史标签](https://github.com/fishknowsss/YouYu/blob/v1.8.7/docs/release-packaging.md)查阅。不要执行旧打包命令。
+2.0 起只有一个仓库、一条 main、一个 package.json 版本和一个 vX.Y.Z 标签。Windows x64 和 Apple Silicon 使用相同功能和默认值。每份应用自带一份启用 gVisor 并保留完整客户端出站的离线 Mihomo，云服务默认关闭，安装包不含订阅。Windows 1.x 流程仅在[历史标签](https://github.com/fishknowsss/YouYu/blob/v1.8.7/docs/release-packaging.md)查阅。不要执行旧打包命令。
 
 ## 日常开发
 
 - 先按 README 准备工具。Windows 图标与版本资源需要 MinGW-w64 windres。日常用 npm run build 和与改动有关的测试，开发包不向外部查询更新。不要为中间步骤打包、改稳定版号或重建旧资产。
 - 下载 Mihomo 源码或缓存、上传 Release、核验远端前运行 npm run release:network:preflight。build:core 与 release:verify:remote 会自行预检。保持通过的代理环境。遇到失败先核对环境、监听、WinINET 和当前运行端口，仅记录脱敏信息、字节数与速度。禁止写死本地端口，禁止打印令牌、含凭据地址或进程参数。
+- Validate 和 Build Desktop 均须执行 npm run build:core 与 npm run validate:mihomo。核验上游出站解析器、构建标签、仅服务端的裁剪范围、WireGuard 回环收发和混合配置。Validate 另用随应用打包的内核验证订阅加载、刷新与转发。
 - 只使用临时用户目录、临时注册项和本机回环服务做自动化。涉及接管代理、TUN、真实登录项、休眠或已安装应用的操作在获准的测试机进行。测试记录和未验项目统一写入 LOG.md。
 
 ## 正式构建
@@ -34,7 +35,7 @@
 | YouYu-X.Y.Z-arm64.dmg | Mac 拖入应用程序文件夹 |
 | YouYu-X.Y.Z-arm64-update.tar.gz | 同一份 Mac 应用供自动更新 |
 | latest-windows-x64.json、latest-mac-arm64.json | 签名绑定版本、目标、地址、大小和 SHA256 |
-| YouYu-X.Y.Z-Mihomo-vK-source.tar.gz | 相应的精简内核源码和构建脚本 |
+| YouYu-X.Y.Z-Mihomo-vK-source.tar.gz | 对应的内核源码、修改说明和构建脚本 |
 | SHA256SUMS.txt | 其余六个文件按名称排序的 SHA256 |
 
 1. 取得明确发布授权后，从未漂移的 main 手动启动 Publish GitHub Release，指定精确标签、成功的 Build Desktop 运行 ID 及发布说明。工作流核对标签提交和构建来源，只从已核验的附件创建草稿及发布。如遇已有草稿或同名资产，停止检查，禁止直接覆盖。

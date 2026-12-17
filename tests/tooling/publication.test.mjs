@@ -60,6 +60,7 @@ describe('two public downloads', () => {
     for (const cmd of [
       'npm ci',
       'npm run build:core',
+      'npm run validate:mihomo',
       'npm test',
       'npm run vet',
       'npm run test:race',
@@ -77,10 +78,20 @@ describe('two public downloads', () => {
       YOUYU_USE_BUILT: '1'
     });
     expect(commands.join('\n')).not.toMatch(/--no-file-parallelism|--retry|(?:^|\s)git push/);
+    const cleanup = workflow.jobs['windows-cleanup'];
+    expect(cleanup['runs-on']).toMatch(/^windows-/);
+    const boundary = cleanup.steps.find((step) => step.run?.includes('TestRetiringMappedImage'));
+    expect(boundary.shell).toBe('cmd');
+    expect(boundary.run).toContain('TestPowerShell51CleanupEnvironment');
+    expect(boundary.run).toContain('set "YOUYU_PS_BOUNDARY=1"');
+    expect(commands.join('\n')).toContain('call npm run test:install');
   });
 
   it('checks the embedded Windows payload through the same standard-user entry as Validate', () => {
     const build = parse(readFileSync('.github/workflows/build-desktop.yml', 'utf8'));
+    const commands = build.jobs.build.steps.map((s) => s.run);
+    expect(commands.indexOf('npm run validate:mihomo')).toBeGreaterThan(commands.indexOf('npm run build:core'));
+    expect(commands.indexOf('npm run validate:mihomo')).toBeLessThan(commands.indexOf('npm run dist:desktop'));
     const step = build.jobs.build.steps.find((s) => s.run?.includes('YOUYU_TEST_SETUP='));
     expect(step.if).toBe("runner.os == 'Windows'");
     expect(step.run).toContain('YouYu-%GITHUB_REF_NAME:~1%-x64.exe');

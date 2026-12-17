@@ -2,14 +2,17 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { installNativeBridge } from '../../src/renderer/desktop/bridge';
 
+const showGlass = vi.hoisted(() => vi.fn());
 vi.mock('../../src/renderer/desktop/appearance', () => ({ followSystemTheme: () => () => {} }));
 vi.mock('../../src/renderer/desktop/mainWindow', () => ({
   App: () => null,
+  deferGlassUntilShown: () => showGlass,
   installDesktopShell: () => {},
   liveBusiness: () => ({})
 }));
 
 afterEach(() => {
+  showGlass.mockClear();
   window.dispatchEvent(new Event('pagehide'));
   document.body.replaceChildren();
   delete document.documentElement.dataset.platform;
@@ -80,6 +83,32 @@ it.each(['win32', 'darwin'])('waits for decoding and a paint on %s without Eleme
   expect(call).not.toHaveBeenCalled();
   frames.shift()!(16);
   expect(call).toHaveBeenCalledExactlyOnceWith('Desktop.Invoke', 'mainReady', { value: true });
+});
+
+it('decodes the visible Mac icon and defers glass until the host has presented the window', async () => {
+  const { root, call } = await openWindow('darwin');
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+  let shown!: () => void;
+  call.mockReturnValueOnce(new Promise<void>((resolve) => (shown = resolve)));
+  root.innerHTML = `<div class="app-shell">
+    <aside hidden><img class="brand-mark"></aside>
+    <div class="mac-titlebar-brand"><img class="brand-mark"></div>
+  </div>`;
+  const [hidden, icon] = root.querySelectorAll('img');
+  hidden.decode = vi.fn().mockResolvedValue(undefined);
+  icon.decode = vi.fn().mockResolvedValue(undefined);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(icon.decode).toHaveBeenCalledOnce();
+  expect(hidden.decode).not.toHaveBeenCalled();
+  frames.shift()!(0);
+  frames.shift()!(16);
+  expect(call).toHaveBeenCalledExactlyOnceWith('Desktop.Invoke', 'mainReady', { value: true });
+  expect(showGlass).not.toHaveBeenCalled();
+  shown();
+  await Promise.resolve();
+  expect(showGlass).toHaveBeenCalledOnce();
 });
 
 it('shows the Windows error page without acknowledging a successful installation', async () => {
