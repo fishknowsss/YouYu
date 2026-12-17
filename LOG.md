@@ -1,5 +1,14 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-18，WireGuard 首包时序
+
+[PR #26 第二轮](https://github.com/fishknowsss/YouYu/actions/runs/50138010507) 对应 `ca79dd77493b6fd3b8d5c9432a09d58453d8b4f6`。Windows 两个作业通过，PowerShell 5.1 检查用时 35.67 秒。普通令牌首装主窗 18678 ms 就绪，其中创建 WebView2 后等待 16473 ms，同包覆盖 517 ms。两次自然退出分别 240 / 243 ms。冷启动仍有超时风险，不能据一次通过把问题都归因于 PowerShell。
+
+Mac 在内核构建时首次 UDP 收发超时。本机将最后创建的节点作为首发方立即发送单个包，也能复现。该版本的用户态栈启动只向缓冲通道提交事件，WireGuard 发送线程会丢弃尚未启动的对端队列。`1b7202639d049f2d540b88aadd8cb0cb32e97479` 通过现有构建脚本在配置完成后同步调用本地用户态设备的 Up，启动出错直接返回。不等待公网对端，不操作系统 TUN。测试用最后创建的节点立即发包，保留单次发送和 5 秒限时。
+
+- Mac 从新生成的对应源码运行 `go test -tags with_gvisor -trimpath -count=120 -failfast -run '^TestYouYuWireGuard$' ./config` 全部通过，另加 `-race -count=5` 通过。内核 41,375,874 字节，SHA256 `1f5a8c98ab0f430d2d82bed37f7c623fb39c6c4a0c50dc92eab18dc6c8b62797`。对应源码 SHA256 `d53265f447336e7b722bdf7119508d6275c0ae60e62d05c126be21c3ad807214`。
+- 两种混合订阅用应用内核执行竞态检测通过，25 种出站、故意无效节点、归档往返、临时签名升级、只读 DMG 启动与失败回退通过。验收程序与开发包网页一致。本机仍锁屏，交互验收以本 PR 和合入后精确 main 的原生作业为准，双端完整证据由 Mac 记入 [PR #26](https://github.com/fishknowsss/YouYu/pull/26)。正式签名材料与真实系统测试边界见下节。
+
 ## 2026-12-18，隔离 Windows 卸载进程与桌面验收
 
 [PR #26](https://github.com/fishknowsss/YouYu/pull/26) 的[首次验证](https://github.com/fishknowsss/YouYu/actions/runs/50133954523) 对应 `55a8c957b1caa42444e5403c11514becd24b252d`。两端内核及混合订阅通过，对应源码摘要与下节一致。Windows 内核 45,893,632 字节。Mac 十轮重开通过，创建后等首帧和页面检查，整轮平均 2673 ms、最慢 3067 ms，接近时限，保留风险。Mac 开发包安装和失败回退通过。
