@@ -1,28 +1,18 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import {
-  chmodSync,
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync
-} from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import sharp from 'sharp';
+import { publicKey } from '../../../scripts/desktop-release.mjs';
+import { buildDesktopWeb, recordProduct, stageRuntime, verifyProduct } from './runtime.mjs';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
-const root = resolve(here, '../..');
-const version = JSON.parse(readFileSync(join(here, 'product/version.json'))).version;
+const version = JSON.parse(readFileSync(join(import.meta.dirname, '../../../package.json'))).version;
 if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('需要 Apple Silicon Mac');
 const command = (name, args, options = {}) => execFileSync(name, args, { cwd: here, stdio: 'inherit', ...options });
-const dist = join(root, 'mac-builds');
+const verify = process.argv.includes('--check');
+const release = process.argv.includes('--release');
+if (verify && release) throw new Error('验收程序不得用于分发');
+const dist = release ? join(here, '.cache/mac-release') : join(here, '.cache', verify ? 'mac-check' : 'mac');
 mkdirSync(dist, { recursive: true });
 const stage = mkdtempSync(join(dist, '.build-'));
 const app = join(stage, 'YouYu.app');
@@ -33,64 +23,8 @@ const target = join(dist, 'YouYu.app');
 try {
   mkdirSync(res, { recursive: true });
   mkdirSync(mac);
-  command(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.json']);
-  command(process.execPath, [
-    join(root, 'node_modules/vite/bin/vite.js'),
-    'build',
-    '--config',
-    'vite.config.ts',
-    '--outDir',
-    join(res, 'web')
-  ]);
-  // Re-compress built web image assets in-place without touching src/.
-  const webAssetsDir = join(res, 'web/assets');
-  for (const name of readdirSync(webAssetsDir)) {
-    const file = join(webAssetsDir, name);
-    if (name.endsWith('.webp')) {
-      const optimized = await sharp(file).webp({ quality: 82, alphaQuality: 90, effort: 6 }).toBuffer();
-      if (optimized.length < statSync(file).size) writeFileSync(file, optimized);
-    } else if (name.endsWith('.png')) {
-      const optimized = await sharp(file).png({ palette: true, compressionLevel: 9, effort: 10 }).toBuffer();
-      if (optimized.length < statSync(file).size) writeFileSync(file, optimized);
-    }
-  }
-  const leanBinary = join(here, '.cache/runtime/mihomo-lean');
-  const leanMetaPath = join(here, '.cache/runtime/mihomo-lean.json');
-  if (!existsSync(leanBinary) || !existsSync(leanMetaPath)) {
-    command(process.execPath, [join(here, 'product/build-mihomo-lean.mjs')]);
-  }
-  const leanMeta = JSON.parse(readFileSync(leanMetaPath, 'utf8'));
-  const binary = leanBinary;
-  const hash = createHash('sha256').update(readFileSync(binary)).digest('hex');
-  if (hash !== leanMeta.binarySha256 || statSync(binary).size !== leanMeta.binarySize) {
-    throw new Error('精简 Mihomo 内核校验失败');
-  }
-  cpSync(binary, join(res, 'mihomo'));
-  chmodSync(join(res, 'mihomo'), 0o755);
-  for (const [source, name] of [
-    [join(root, 'resources/mihomo/win-x64/LICENSE-GPL-3.0.txt'), 'Mihomo-LICENSE.txt'],
-    [join(root, 'LICENSE'), 'YouYu-LICENSE.txt'],
-    [join(root, 'THIRD-PARTY-NOTICES.txt'), 'THIRD-PARTY-NOTICES.txt'],
-    [join(here, 'components/liquid-glass/LICENSE'), 'Liquid-Glass-UI-LICENSE.txt'],
-    [join(root, 'resources/traffic-api-url.txt'), 'traffic-api-url.txt'],
-    [leanMetaPath, 'Mihomo-source.json']
-  ])
-    cpSync(source, join(res, name));
-  const moduleDir = (name) =>
-    execFileSync('go', ['list', '-m', '-f', '{{.Dir}}', name], { cwd: here, encoding: 'utf8' }).trim();
-  for (const name of [
-    'github.com/egoist/mygo',
-    'github.com/ebitengine/purego',
-    'golang.org/x/net',
-    'golang.org/x/text',
-    'gopkg.in/yaml.v3'
-  ]) {
-    cpSync(join(moduleDir(name), 'LICENSE'), join(res, name.split('/').at(-1) + '-LICENSE.txt'));
-  }
-  cpSync(
-    join(execFileSync('go', ['env', 'GOROOT'], { encoding: 'utf8' }).trim(), 'LICENSE'),
-    join(res, 'Go-LICENSE.txt')
-  );
+  buildDesktopWeb(res, verify);
+  const runtime = stageRuntime(res);
   command('swiftc', [
     '-target',
     'arm64-apple-macos14.0',
@@ -99,7 +33,26 @@ try {
     '-o',
     join(res, 'youyu-platform')
   ]);
+  // Use the same identity for the credential-store helper across local upgrades.
+  const available = verify
+    ? ''
+    : execFileSync('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'], { encoding: 'utf8' });
+  const development = available.match(/([A-F0-9]{40}) "Apple Development:/)?.[1];
+  const identity = verify ? '-' : process.env.YOUYU_MAC_SIGN_ID?.toUpperCase() || (release ? '' : development || '-');
+  if (release && (!/^[A-F0-9]{40}$/.test(identity) || !available.includes(identity + ' "Developer ID Application:')))
+    throw new Error('需要 Developer ID Application 身份的指纹');
+  const timestamp = release ? '--timestamp' : '--timestamp=none';
+  for (const item of [join(res, 'youyu-platform'), join(res, 'mihomo')]) {
+    command('codesign', ['--force', '--options', 'runtime', '--sign', identity, timestamp, item]);
+  }
+  if (existsSync(join(res, 'node')) || existsSync(join(res, 'business.mjs'))) {
+    throw new Error('纯原生 Mac 包不得包含 node 或 business.mjs');
+  }
+  const signedMihomoHash = recordProduct(res, version, runtime, true);
+  const signedMihomoSize = statSync(join(res, 'mihomo')).size;
   const flags = [
+    '-X',
+    'main.mihomoDigest=' + signedMihomoHash,
     '-s',
     '-w',
     '-buildid=',
@@ -108,29 +61,16 @@ try {
     '-X',
     'github.com/egoist/mygo.packageVersion=' + version,
     '-X',
-    'github.com/egoist/mygo.packageIdentifier=studio.youyu.mac',
+    'github.com/egoist/mygo.packageIdentifier=studio.youyu.mac' + (verify ? '.check' : ''),
     '-X',
     'github.com/egoist/mygo.production=1'
   ];
-  const channelFile = join(here, 'product/update-channel.json');
-  const defaultChannel = existsSync(channelFile) ? JSON.parse(readFileSync(channelFile, 'utf8')) : {};
-  const disableDefaultUpdater = process.env.YOUYU_MAC_DISABLE_DEFAULT_UPDATER === '1';
-  const feed = process.env.YOUYU_MAC_UPDATE_FEED || (disableDefaultUpdater ? '' : defaultChannel.feedUrl || '');
-  const key = process.env.YOUYU_MAC_UPDATE_PUBLIC_KEY || (disableDefaultUpdater ? '' : defaultChannel.publicKey || '');
-  if (feed || key) {
-    if (!feed || !key || !/^https:\/\/[^\s'"]+$/.test(feed) || !/^[A-Za-z0-9+/]{43}=$/.test(key))
-      throw new Error('Mac 更新源需要 HTTPS 地址和 Ed25519 公钥');
-    flags.push(
-      '-X',
-      'github.com/egoist/mygo.packageUpdateFeed=' + feed,
-      '-X',
-      'github.com/egoist/mygo.packageUpdateKey=' + key
-    );
-  }
+  if (release) flags.push('-X', 'main.updatePublicKey=' + publicKey);
   command(
     'go',
     [
       'build',
+      ...(verify ? ['-tags', 'youyucheck'] : []),
       '-trimpath',
       '-ldflags',
       flags.join(' ') + ' -extldflags=-mmacosx-version-min=14.0',
@@ -153,10 +93,18 @@ try {
   for (const px of [16, 32, 128, 256, 512])
     for (const scale of [1, 2]) {
       const sizePx = px * scale;
-      await sharp(iconSrc)
-        .resize(sizePx, sizePx)
-        .png({ compressionLevel: 9 })
-        .toFile(join(iconset, 'icon_' + px + 'x' + px + (scale === 2 ? '@2x' : '') + '.png'));
+      command(
+        '/usr/bin/sips',
+        [
+          '-z',
+          String(sizePx),
+          String(sizePx),
+          iconSrc,
+          '--out',
+          join(iconset, 'icon_' + px + 'x' + px + (scale === 2 ? '@2x' : '') + '.png')
+        ],
+        { stdio: 'ignore' }
+      );
     }
   command('iconutil', ['-c', 'icns', iconset, '-o', join(res, 'AppIcon.icns')]);
   const info = {
@@ -173,21 +121,6 @@ try {
   };
   writeFileSync(join(contents, 'Info.plist'), JSON.stringify(info));
   command('plutil', ['-convert', 'xml1', join(contents, 'Info.plist')]);
-  // Use the same identity for the credential-store helper across local upgrades.
-  const identities = execFileSync('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'], {
-    encoding: 'utf8'
-  });
-  const localIdentity = identities.match(/([A-F0-9]{40}) "Apple Development:/)?.[1];
-  const identity = process.env.YOUYU_MAC_SIGN_ID || localIdentity || '-';
-  for (const item of [join(res, 'youyu-platform'), join(res, 'mihomo')]) {
-    command('codesign', ['--force', '--sign', identity, '--timestamp=none', item]);
-  }
-  if (existsSync(join(res, 'node')) || existsSync(join(res, 'business.mjs'))) {
-    throw new Error('纯原生 Mac 包不得包含 node 或 business.mjs');
-  }
-  const signedMihomo = readFileSync(join(res, 'mihomo'));
-  const signedMihomoHash = createHash('sha256').update(signedMihomo).digest('hex');
-  const signedMihomoSize = signedMihomo.length;
   const helpers = join(contents, 'Library', 'LaunchServices'),
     daemons = join(contents, 'Library', 'LaunchDaemons');
   mkdirSync(helpers, { recursive: true });
@@ -231,17 +164,15 @@ try {
     label,
     '--sign',
     identity,
-    '--timestamp=none',
+    timestamp,
     daemon
   ]);
-  command('codesign', ['--force', '--options', 'runtime', '--sign', identity, '--timestamp=none', app]);
+  command('codesign', ['--force', '--options', 'runtime', '--sign', identity, timestamp, app]);
   command('codesign', ['--verify', '--deep', '--strict', app]);
-  const finalMihomoHash = createHash('sha256').update(readFileSync(join(res, 'mihomo'))).digest('hex');
-  if (finalMihomoHash !== signedMihomoHash) throw new Error('最终签名改变了 Resources/mihomo 校验值');
   const daemonSize = statSync(daemon).size;
   if (daemonSize >= 4 * 1024 * 1024) throw new Error('TUN 提权服务体积异常: ' + daemonSize);
   command(daemon, ['--check-core'], { stdio: 'pipe' });
-  command(join(mac, 'YouYu'), ['-verify-window'], { cwd: stage, timeout: 90000 });
+  if (!verify && !release) verifyProduct(app, version);
   const backup = join(stage, 'previous.app');
   if (existsSync(target)) renameSync(target, backup);
   try {

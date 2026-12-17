@@ -12,33 +12,42 @@ import (
 )
 
 const (
-	settingsFileName                 = "settings.json"
-	currentSettingsVersion           = 6
-	remoteRuleOwnershipMigrationVer  = 6
-	defaultSubscriptionRefreshHours  = 12
+	settingsFileName                = "settings.json"
+	currentSettingsVersion          = 6
+	remoteRuleOwnershipMigrationVer = 6
+	defaultSubscriptionRefreshHours = 12
 )
 
 func jsonUnmarshal(data []byte, v any) error { return json.Unmarshal(data, v) }
 
 func writeJSONAtomic(path string, value any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(value, "", "  ")
+	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".youyu-*.tmp")
+	return writeFileAtomic(path, append(data, '\n'))
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".youyu-*.tmp")
+	if errors.Is(err, os.ErrNotExist) {
+		if err = os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
+		tmp, err = os.CreateTemp(dir, ".youyu-*.tmp")
+	}
 	if err != nil {
 		return err
 	}
+	// CreateTemp already uses 0600. Remove only on failure, not after rename.
 	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
+	defer func() {
+		if tmpName != "" {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return err
 	}
@@ -49,7 +58,11 @@ func writeJSONAtomic(path string, value any) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	tmpName = ""
+	return nil
 }
 
 func randomHex(nBytes int) string {
@@ -61,6 +74,7 @@ func randomHex(nBytes int) string {
 type SettingsStore struct {
 	mu       sync.Mutex
 	filePath string
+	current  *AppSettings
 }
 
 func NewSettingsStore(baseDir string) *SettingsStore {
@@ -99,16 +113,43 @@ func (s *SettingsStore) Update(in AppSettingsInput) (AppSettings, error) {
 	if err != nil {
 		return AppSettings{}, err
 	}
+	next, err := applySettings(cur, in)
+	if err != nil {
+		return AppSettings{}, err
+	}
+	return next, s.writeLocked(next)
+}
+
+func (s *SettingsStore) save(st AppSettings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writeLocked(st)
+}
+
+func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
+	if in.Mode != nil && *in.Mode != "rule" && *in.Mode != "global" && *in.Mode != "direct" {
+		return AppSettings{}, errors.New("代理模式无效")
+	}
+	if in.Strategy != nil && *in.Strategy != "manual" && StrategyTargets[*in.Strategy] == "" {
+		return AppSettings{}, errors.New("节点策略无效")
+	}
+	if in.RuleProfile != nil && *in.RuleProfile != "ruleset" && *in.RuleProfile != "subscription" {
+		return AppSettings{}, errors.New("规则来源无效")
+	}
+	if err := validateSubscription(in.SubscriptionURL); err != nil {
+		return AppSettings{}, err
+	}
+	if in.SubscriptionRefreshIntervalHours != nil {
+		switch *in.SubscriptionRefreshIntervalHours {
+		case 0, 6, 12, 24:
+		default:
+			return AppSettings{}, errors.New("刷新间隔无效")
+		}
+	}
 	if in.SubscriptionURL != nil {
 		cur.LocalSubscriptionURL = strings.TrimSpace(*in.SubscriptionURL)
 	}
-	if in.RemoteSubscriptionURL.Set {
-		if in.RemoteSubscriptionURL.Valid {
-			cur.RemoteSubscriptionURL = strings.TrimSpace(in.RemoteSubscriptionURL.Value)
-		} else {
-			cur.RemoteSubscriptionURL = ""
-		}
-	}
+
 	if in.Mode != nil {
 		cur.Mode = *in.Mode
 	}
@@ -134,14 +175,22 @@ func (s *SettingsStore) Update(in AppSettingsInput) (AppSettings, error) {
 	if in.HasPetWindow {
 		cur.PetWindow = in.PetWindow
 	}
-	normalized := normalizeSettings(cur, currentSettingsVersion)
-	if err := s.writeLocked(normalized); err != nil {
-		return AppSettings{}, err
-	}
-	return normalized, nil
+	return normalizeSettings(cur, currentSettingsVersion), nil
 }
 
+// One desktop instance owns a profile. Reads return a detached value and
+// a failed write never replaces the last committed settings.
+func cloneSettings(v AppSettings) AppSettings {
+	if v.PetWindow != nil {
+		pet := *v.PetWindow
+		v.PetWindow = &pet
+	}
+	return v
+}
 func (s *SettingsStore) readLocked() (AppSettings, error) {
+	if s.current != nil {
+		return cloneSettings(*s.current), nil
+	}
 	data, err := os.ReadFile(s.filePath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -153,26 +202,51 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 		}
 		return AppSettings{}, err
 	}
+	p, origVer, err := decodeSettings(data)
+	if err != nil {
+		return AppSettings{}, err
+	}
+	normalized := fromPersisted(p, origVer)
+	if origVer != normalized.SettingsVersion ||
+		strings.TrimSpace(p.SubscriptionURL) != normalized.LocalSubscriptionURL ||
+		strings.TrimSpace(p.RemoteSubscriptionURL) != normalized.RemoteSubscriptionURL ||
+		p.ControllerSecret != normalized.ControllerSecret ||
+		p.Strategy != normalized.Strategy ||
+		p.RuleProfile != normalized.RuleProfile ||
+		!p.SystemProxyEnabled || !p.DNSEnhanced || !p.SnifferEnabled || !p.StrictRouteEnabled {
+		if err := s.writeLocked(normalized); err != nil {
+			return AppSettings{}, err
+		}
+	} else {
+		stored := cloneSettings(normalized)
+		s.current = &stored
+	}
+	return normalized, nil
+}
+
+func decodeSettings(data []byte) (persistedSettings, int, error) {
+	var p persistedSettings
 	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil || raw == nil {
-		def := defaultSettings()
-		_ = s.writeLocked(def)
-		return def, nil
+	bad := errors.New("设置文件异常，已保留原件")
+	if json.Unmarshal(data, &p) != nil || json.Unmarshal(data, &raw) != nil || raw == nil {
+		return p, 0, bad
 	}
 	_, hasVer := raw["settingsVersion"].(float64)
 	_, hasSub := raw["subscriptionUrl"].(string)
-	_, hasSec := raw["controllerSecret"].(string)
-	if !hasVer && !hasSub && !hasSec {
-		def := defaultSettings()
-		_ = s.writeLocked(def)
-		return def, nil
+	_, hasSecret := raw["controllerSecret"].(string)
+	if !hasVer && !hasSub && !hasSecret {
+		return p, 0, bad
 	}
-	var p persistedSettings
-	if err := json.Unmarshal(data, &p); err != nil {
-		def := defaultSettings()
-		_ = s.writeLocked(def)
-		return def, nil
+	if p.SettingsVersion > currentSettingsVersion || p.SettingsVersion < 0 {
+		return p, 0, errNewerProfile
 	}
+	if !hasVer {
+		return p, -1, nil
+	}
+	return p, p.SettingsVersion, nil
+}
+
+func fromPersisted(p persistedSettings, origVer int) AppSettings {
 	loaded := AppSettings{
 		SettingsVersion:       p.SettingsVersion,
 		SubscriptionURL:       p.SubscriptionURL,
@@ -194,24 +268,22 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 			SubscriptionRefreshIntervalHours: p.SubscriptionRefreshIntervalHours,
 		},
 	}
-	origVer := p.SettingsVersion
-	if !hasVer {
-		origVer = -1
-	}
-	normalized := normalizeSettings(loaded, origVer)
-	if origVer != normalized.SettingsVersion ||
-		strings.TrimSpace(p.SubscriptionURL) != normalized.LocalSubscriptionURL ||
-		strings.TrimSpace(p.RemoteSubscriptionURL) != normalized.RemoteSubscriptionURL ||
-		p.ControllerSecret != normalized.ControllerSecret ||
-		p.Strategy != normalized.Strategy ||
-		p.RuleProfile != normalized.RuleProfile ||
-		!p.SystemProxyEnabled || !p.DNSEnhanced || !p.SnifferEnabled || !p.StrictRouteEnabled {
-		_ = s.writeLocked(normalized)
-	}
-	return normalized, nil
+	return normalizeSettings(loaded, origVer)
 }
 
 func (s *SettingsStore) writeLocked(v AppSettings) error {
+	v.SubscriptionURL = v.LocalSubscriptionURL
+	if s.current != nil {
+		old := *s.current
+		// Reads detach the legacy position. Equal coordinates can have
+		// different pointers and still describe an unchanged preference.
+		if old.PetWindow != nil && v.PetWindow != nil && *old.PetWindow == *v.PetWindow {
+			old.PetWindow = v.PetWindow
+		}
+		if old == v {
+			return nil
+		}
+	}
 	p := persistedSettings{
 		SettingsVersion:                  v.SettingsVersion,
 		SubscriptionURL:                  v.LocalSubscriptionURL,
@@ -230,7 +302,12 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 		AllowLan:                         v.AllowLan,
 		SubscriptionRefreshIntervalHours: v.SubscriptionRefreshIntervalHours,
 	}
-	return writeJSONAtomic(s.filePath, p)
+	if err := writeJSONAtomic(s.filePath, p); err != nil {
+		return err
+	}
+	stored := cloneSettings(v)
+	s.current = &stored
+	return nil
 }
 
 func defaultSettings() AppSettings {
@@ -254,10 +331,6 @@ func defaultSettings() AppSettings {
 func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 	localSub := strings.TrimSpace(v.LocalSubscriptionURL)
 	remoteSub := strings.TrimSpace(v.RemoteSubscriptionURL)
-	effectiveSub := remoteSub
-	if effectiveSub == "" {
-		effectiveSub = localSub
-	}
 	secret := v.ControllerSecret
 	if len(secret) < 16 {
 		secret = randomHex(16)
@@ -284,9 +357,9 @@ func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 	}
 	return AppSettings{
 		SettingsVersion:       currentSettingsVersion,
-		SubscriptionURL:       effectiveSub,
+		SubscriptionURL:       localSub,
 		LocalSubscriptionURL:  localSub,
-		RemoteSubscriptionURL: remoteSub,
+		RemoteSubscriptionURL: "",
 		ControllerSecret:      secret,
 		Mode:                  mode,
 		Strategy:              strategy,

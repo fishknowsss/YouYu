@@ -6,6 +6,14 @@ import { Settings } from '../../src/renderer/pages/Settings';
 import { readRendererStyles } from './helpers/rendererStyles';
 
 describe('settings diagnostic export', () => {
+  it('keeps permission recovery in the running app', () => {
+    const snapshot = createSnapshot(0);
+    snapshot.diagnostics.issueKind = 'permission';
+    const html = renderSettings('', snapshot);
+    expect(html).toContain('权限不足，请重试');
+    expect(html).not.toMatch(/管理员|重启|重新打开/);
+  });
+
   it('renders cloud-managed fields as read-only when the account lacks permission', () => {
     const snapshot = createSnapshot(0);
     snapshot.trafficIdentity = {
@@ -17,16 +25,17 @@ describe('settings diagnostic export', () => {
     snapshot.configSource = 'global';
     snapshot.remoteSubscriptionUrl = snapshot.subscriptionUrl;
     snapshot.remoteConfigReady = true;
+    snapshot.cloudRuleProfile = 'subscription';
     snapshot.canEditManagedConfig = false;
 
     const html = renderSettings('', snapshot);
 
     expect(html).toContain('订阅（跟随全局，只读）');
-    expect(html).toContain('规则来源 · 只读');
+    expect(html).toContain('规则来源（只读）');
     expect(html).toMatch(/<input[^>]*disabled=""[^>]*placeholder="https:\/\/\.\.\."/);
   });
 
-  it('asks a registered account to sync before editing when no current cloud cache exists', () => {
+  it('keeps the local subscription editable if a registered user has no cloud configuration', () => {
     const snapshot = createSnapshot(0);
     snapshot.trafficIdentity = {
       userId: 'user-1',
@@ -36,14 +45,17 @@ describe('settings diagnostic export', () => {
     };
     snapshot.remoteConfigReady = false;
 
-    expect(renderSettings('', snapshot)).toContain('订阅（先同步）');
-  });
-  it('shows an immutable bundled source even without a cloud identity', () => {
-    const snapshot = createSnapshot(0);
-    snapshot.bundledSubscription = true;
     const html = renderSettings('', snapshot);
-    expect(html).toContain('订阅（内置，只读）');
-    expect(html).toMatch(/<input[^>]*disabled=""[^>]*placeholder="https:\/\/\.\.\."/);
+    expect(html).toContain('订阅（仅本机）');
+    expect(html).not.toMatch(/<input[^>]*disabled/);
+    expect(html).not.toContain('同步');
+  });
+
+  it('has no embedded source or external sync button in either distribution', () => {
+    const html = renderSettings('', createSnapshot(0));
+    expect(html).not.toContain('内置');
+    expect(html).not.toContain('同步');
+    expect(html).toContain('订阅（仅本机）');
   });
 
   it('places the diagnostic label to the left of a concise export button', () => {
@@ -55,7 +67,6 @@ describe('settings diagnostic export', () => {
         message=""
         onRepair={vi.fn()}
         onSave={vi.fn()}
-        onSyncRemoteConfig={vi.fn()}
         onExportDiagnostics={vi.fn()}
         onCheckUpdate={vi.fn()}
         onInstallUpdate={vi.fn()}
@@ -70,10 +81,10 @@ describe('settings diagnostic export', () => {
       'class="secondary-button settings-footer-action settings-diagnostics-export settings-action-export"'
     );
     expect(html).toContain('>导出</button>');
-    expect(html).toContain('class="wide-button settings-action-check settings-footer-action"');
-    expect(html).toContain('>检查</button>');
+    expect(html).toContain('class="secondary-button settings-footer-action settings-action-update"');
+    expect(html).toContain('>检查更新</button>');
     expect(html).toContain('class="settings-action-status is-error"');
-    expect(html).toContain('DNS 异常 · 点击修复');
+    expect(html).toContain('DNS 异常，点击修复');
   });
 
   it('keeps all six settings rows on one grid and gives diagnostics a full-width action', async () => {
@@ -108,7 +119,6 @@ describe('settings diagnostic export', () => {
         message=""
         onRepair={vi.fn()}
         onSave={vi.fn()}
-        onSyncRemoteConfig={vi.fn()}
         onExportDiagnostics={vi.fn()}
         onCheckUpdate={vi.fn()}
         onInstallUpdate={vi.fn()}
@@ -148,14 +158,14 @@ describe('settings diagnostic export', () => {
 
     expect(html).toContain('class="settings-action-status is-error"');
     expect(html).toContain(message);
-    expect(html).not.toContain('DNS 异常 · 点击修复');
+    expect(html).not.toContain('DNS 异常，点击修复');
   });
 
   it('shows the diagnostic issue before a successful action status', () => {
     const html = renderSettings('已同步', createSnapshot(37));
 
     expect(html).toContain('class="settings-action-status is-error"');
-    expect(html).toContain('DNS 异常 · 点击修复');
+    expect(html).toContain('DNS 异常，点击修复');
     expect(html).not.toContain('已同步');
   });
 
@@ -173,15 +183,19 @@ describe('settings diagnostic export', () => {
     ['global', '跟随全局'],
     ['user', '单独配置'],
     ['local', '仅本机']
-  ] as const)('shows the effective config ownership without locking professional edits: %s', (configSource, label) => {
+  ] as const)('only permits changes to local fields outside the cloud module: %s', (configSource, label) => {
     const snapshot = createSnapshot(0);
     snapshot.configSource = configSource;
     snapshot.remoteSubscriptionUrl = configSource === 'local' ? undefined : snapshot.subscriptionUrl;
     const html = renderSettings('', snapshot);
 
-    expect(html).toContain(`订阅（${label}）`);
-    expect(html).toContain(`value="${snapshot.subscriptionUrl}"`);
-    expect(html).not.toMatch(new RegExp(`value="${snapshot.subscriptionUrl}"[^>]*disabled`));
+    const managed = configSource !== 'local';
+    expect(html).toContain('订阅（' + label + (managed ? '，只读' : '') + '）');
+    const input = html.match(/<input[^>]*>/)?.[0];
+    expect(input).toContain('value="' + snapshot.subscriptionUrl + '"');
+    expect(input?.includes('disabled=""')).toBe(managed);
+    expect(input?.includes('type="password"')).toBe(managed);
+    expect(html).not.toContain('同步');
   });
 
   it.each(['net::ERR_NAME_NOT_RESOLVED', 'fetch failed (ENOTFOUND)'])(
@@ -275,7 +289,6 @@ function renderSettings(message: string, snapshot: AppSnapshot): string {
       message={message}
       onRepair={vi.fn()}
       onSave={vi.fn()}
-      onSyncRemoteConfig={vi.fn()}
       onExportDiagnostics={vi.fn()}
       onCheckUpdate={vi.fn()}
       onInstallUpdate={vi.fn()}

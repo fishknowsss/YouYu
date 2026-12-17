@@ -1,3 +1,4 @@
+import { setDesktopUsageMode } from './desktop/shell';
 type PageActionDependencies<Page, UsageMode> = {
   homePage: Page;
   nodesPage: Page;
@@ -6,15 +7,18 @@ type PageActionDependencies<Page, UsageMode> = {
   setPage: (page: Page) => void;
   setUsageMode: (mode: UsageMode) => void;
   setMessage: (message: string) => void;
-  setRegistrationSwitchOpen: (open: boolean) => void;
+  setCloudPanelOpen: (open: boolean) => void;
 };
 
 export function createPageActions<Page, UsageMode>(dependencies: PageActionDependencies<Page, UsageMode>) {
   let advancedUnlockClicks = 0;
 
-  function changeUsageMode(next: UsageMode): void {
+  function changeUsageMode(next: UsageMode, destination?: Page): void {
     advancedUnlockClicks = 0;
-    dependencies.setUsageMode(next);
+    setDesktopUsageMode(next, () => {
+      dependencies.setUsageMode(next);
+      if (destination !== undefined) dependencies.setPage(destination);
+    });
     if (next === dependencies.easyMode) dependencies.setPage(dependencies.homePage);
   }
 
@@ -25,11 +29,11 @@ export function createPageActions<Page, UsageMode>(dependencies: PageActionDepen
       if (advancedUnlockClicks >= 7) changeUsageMode(dependencies.advancedMode);
     },
     openNodes: () => dependencies.setPage(dependencies.nodesPage),
-    openRegistrationSwitch(beforeOpen?: () => void) {
+    openCloudPanel(beforeOpen?: () => void) {
       dependencies.setMessage('');
       beforeOpen?.();
-      dependencies.setRegistrationSwitchOpen(true);
+      dependencies.setCloudPanelOpen(true);
     },
-    closeRegistrationSwitch: () => dependencies.setRegistrationSwitchOpen(false)
+    closeCloudPanel: () => dependencies.setCloudPanelOpen(false)
   };
 }

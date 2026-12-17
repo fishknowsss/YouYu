@@ -1,5 +1,5 @@
 /* Web showcase presentation layer for the authentic macOS Liquid Glass demo. */
-html.youyu-mac {
+html.youyu-desktop {
   --mygo-titlebar-height: 44px;
   --mac-titlebar-height: 44px;
   --mygo-titlebar-inset-left: 72px;
@@ -9,7 +9,7 @@ html.youyu-mac {
   overflow: hidden;
 }
 
-html.youyu-mac body {
+html.youyu-desktop body {
   margin: 0;
   width: 100%;
   height: 100%;
@@ -22,13 +22,13 @@ html.youyu-mac body {
   transition: background 260ms ease;
 }
 
-html.youyu-mac[data-theme='dark'] body {
+html.youyu-desktop[data-theme='dark'] body {
   background:
     radial-gradient(640px 420px at 50% 42%, rgb(138 96 226 / 18%), transparent 70%),
     linear-gradient(180deg, #171321 0%, #110e19 100%);
 }
 
-html.youyu-mac #root {
+html.youyu-desktop #root {
   position: relative;
   width: 100%;
   height: 100%;
@@ -45,12 +45,12 @@ html.youyu-mac #root {
 }
 
 /* Authentic macOS traffic lights inside the demo window titlebar. */
-.youyu-mac .mac-demo-titlebar {
+.youyu-desktop .mac-demo-titlebar {
   position: absolute;
   inset: 0 0 auto;
 }
 
-.youyu-mac .mac-demo-lights {
+.youyu-desktop .mac-demo-lights {
   position: absolute;
   left: 16px;
   top: 50%;
@@ -61,7 +61,7 @@ html.youyu-mac #root {
   pointer-events: none;
 }
 
-.youyu-mac .mac-demo-lights i {
+.youyu-desktop .mac-demo-lights i {
   display: block;
   width: 12px;
   height: 12px;
@@ -69,19 +69,19 @@ html.youyu-mac #root {
   border: 0.5px solid rgb(0 0 0 / 16%);
 }
 
-.youyu-mac .mac-demo-lights i:nth-child(1) {
+.youyu-desktop .mac-demo-lights i:nth-child(1) {
   background: #ff5f57;
 }
 
-.youyu-mac .mac-demo-lights i:nth-child(2) {
+.youyu-desktop .mac-demo-lights i:nth-child(2) {
   background: #febc2e;
 }
 
-.youyu-mac .mac-demo-lights i:nth-child(3) {
+.youyu-desktop .mac-demo-lights i:nth-child(3) {
   background: #28c840;
 }
 
-.youyu-mac .mac-demo-title-icon {
+.youyu-desktop .mac-demo-title-icon {
   width: 22px;
   height: 22px;
   border-radius: 5px;
@@ -90,31 +90,31 @@ html.youyu-mac #root {
 }
 
 /* Keep the full 900x600 professional shell crisp inside the iframe root. */
-.youyu-mac .app-shell {
+.youyu-desktop .app-shell {
   width: 100%;
   height: 100%;
 }
 
-.youyu-mac .app-shell.advanced-shell {
+.youyu-desktop .app-shell.advanced-shell {
   width: 100%;
   height: 100%;
   zoom: 1;
   padding-top: var(--mac-titlebar-height);
 }
 
-.youyu-mac .advanced-shell :is(.sidebar, .main-surface) {
+.youyu-desktop .advanced-shell :is(.sidebar, .main-surface) {
   height: 100%;
 }
 
 /* One-shot unified fade-out -> window morph -> fade-in choreography between Easy and Professional. */
-html.youyu-mac[data-demo-transition='out'] :is(.mac-titlebar, .sidebar, .main-surface),
-html.youyu-mac[data-demo-transition='morph'] :is(.mac-titlebar, .sidebar, .main-surface) {
+html.youyu-desktop[data-demo-transition='out'] :is(.mac-titlebar, .sidebar, .main-surface),
+html.youyu-desktop[data-demo-transition='morph'] :is(.mac-titlebar, .sidebar, .main-surface) {
   opacity: 0;
   pointer-events: none;
   transition: opacity 110ms ease-out !important;
 }
 
-html.youyu-mac[data-demo-transition='in'] :is(.mac-titlebar, .sidebar, .main-surface) {
+html.youyu-desktop[data-demo-transition='in'] :is(.mac-titlebar, .sidebar, .main-surface) {
   opacity: 1;
   transition: opacity 190ms ease-out !important;
 }
@@ -131,14 +131,14 @@ html.youyu-mac[data-demo-transition='in'] :is(.mac-titlebar, .sidebar, .main-sur
   }
 }
 
-.youyu-mac .advanced-shell .workspace {
+.youyu-desktop .advanced-shell .workspace {
   animation: mac-demo-page-in 190ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Smooth theme crossfade inside the live macOS demo iframe. */
-html.youyu-mac.is-theme-switching *,
-html.youyu-mac.is-theme-switching *::before,
-html.youyu-mac.is-theme-switching *::after {
+html.youyu-desktop.is-theme-switching *,
+html.youyu-desktop.is-theme-switching *::before,
+html.youyu-desktop.is-theme-switching *::after {
   transition:
     background-color 240ms ease,
     border-color 240ms ease,
@@ -146,8 +146,8 @@ html.youyu-mac.is-theme-switching *::after {
     box-shadow 240ms ease !important;
 }
 
-/* Restore native macOS active pill surfaces when WebGL MacMaterial is omitted in web demo. */
-.youyu-mac .nav-list button {
+/* Restore native macOS active pill surfaces when WebGL DesktopMaterial is omitted in web demo. */
+.youyu-desktop .nav-list button {
   transition:
     background-color 180ms ease,
     border-color 180ms ease,
@@ -155,30 +155,30 @@ html.youyu-mac.is-theme-switching *::after {
     box-shadow 180ms ease;
 }
 
-.youyu-mac .nav-list button.active,
-.youyu-mac .nav-list button[aria-current='page'] {
+.youyu-desktop .nav-list button.active,
+.youyu-desktop .nav-list button[aria-current='page'] {
   background: var(--mac-nav-pill-bg) !important;
   border: 1px solid var(--mac-nav-pill-border) !important;
   box-shadow: var(--mac-nav-pill-shadow) !important;
 }
 
-.youyu-mac .node-mode-toggle button.active,
-.youyu-mac .mode-strip button.active {
+.youyu-desktop .node-mode-toggle button.active,
+.youyu-desktop .mode-strip button.active {
   background: var(--mac-primary-bg) !important;
   color: #ffffff !important;
   border: 1px solid var(--mac-primary-border) !important;
   box-shadow: var(--mac-segment-shadow) !important;
 }
 
-html[data-theme='dark'].youyu-mac .node-mode-toggle button.active,
-html[data-theme='dark'].youyu-mac .mode-strip button.active {
+html[data-theme='dark'].youyu-desktop .node-mode-toggle button.active,
+html[data-theme='dark'].youyu-desktop .mode-strip button.active {
   background: linear-gradient(180deg, #8356ce 0%, #6f44b8 100%) !important;
   color: #ffffff !important;
   border-color: rgb(255 255 255 / 14%) !important;
 }
 
 /* True 380x420 floating macOS compact window for Easy Mode inside the 900x600 stage. */
-html.youyu-mac[data-youyu-mode='easy'] #root {
+html.youyu-desktop[data-youyu-mode='easy'] #root {
   width: 380px;
   height: 420px;
   border-radius: 18px;
@@ -189,7 +189,7 @@ html.youyu-mac[data-youyu-mode='easy'] #root {
     0 4px 14px rgb(30 16 58 / 8%);
 }
 
-html.youyu-mac[data-theme='dark'][data-youyu-mode='easy'] #root {
+html.youyu-desktop[data-theme='dark'][data-youyu-mode='easy'] #root {
   border-color: rgb(255 255 255 / 12%);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 8%),
@@ -197,32 +197,32 @@ html.youyu-mac[data-theme='dark'][data-youyu-mode='easy'] #root {
     0 6px 18px rgb(0 0 0 / 34%);
 }
 
-html.youyu-mac[data-youyu-mode='easy'] .app-shell.easy-shell {
+html.youyu-desktop[data-youyu-mode='easy'] .app-shell.easy-shell {
   width: 100%;
   height: 100%;
   min-height: 0;
 }
 
-html.youyu-mac[data-youyu-mode='easy'] .easy-shell .main-surface {
+html.youyu-desktop[data-youyu-mode='easy'] .easy-shell .main-surface {
   height: calc(100% - var(--mac-titlebar-height));
 }
 
 /* Smooth fade when switching between Easy and Professional modes in the web demo. */
-.youyu-mac .mac-mode-button > span {
+.youyu-desktop .mac-mode-button > span {
   transition: opacity 160ms ease;
 }
 
-.youyu-mac .mac-mode-button > span.is-visible {
+.youyu-desktop .mac-mode-button > span.is-visible {
   opacity: 1;
 }
 
-.youyu-mac .original-mode-return {
+.youyu-desktop .original-mode-return {
   display: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html.youyu-mac #root,
-  .youyu-mac .advanced-shell .workspace {
+  html.youyu-desktop #root,
+  .youyu-desktop .advanced-shell .workspace {
     transition: none !important;
     animation: none !important;
   }

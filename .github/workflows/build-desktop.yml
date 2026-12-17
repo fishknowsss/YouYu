@@ -1,0 +1,165 @@
+name: Build Desktop
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: build-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ready:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Match tag to the exact validated main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$GITHUB_REPOSITORY" = fishknowsss/YouYu
+          test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/validate.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA" |
+            jq -e --arg sha "$GITHUB_SHA" '.workflow_runs[0] | .head_sha==$sha and .status=="completed" and .conclusion=="success"'
+
+  build:
+    needs: ready
+    environment: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-x64
+          - os: macos-15
+            target: mac-arm64
+    env:
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: native/mygo/go.sum
+      - run: npm ci
+      - run: go -C native/mygo mod download
+      - run: npm run build:core
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Import Windows certificate in the disposable runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CERT: ${{ secrets.YOUYU_WINDOWS_PFX_BASE64 }}
+          PASSWORD: ${{ secrets.YOUYU_WINDOWS_PFX_PASSWORD }}
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'youyu-signing.pfx'
+          try {
+            [IO.File]::WriteAllBytes($path,[Convert]::FromBase64String($env:CERT))
+            $pw = ConvertTo-SecureString -String $env:PASSWORD -AsPlainText -Force
+            $cert = @(Import-PfxCertificate -FilePath $path -CertStoreLocation 'Cert:\CurrentUser\My' -Password $pw | Where-Object HasPrivateKey)
+            if ($cert.Count -ne 1) { throw 'Expected one code signing certificate' }
+            "YOUYU_WINDOWS_CERT_SHA1=$($cert[0].Thumbprint)" | Out-File $env:GITHUB_ENV -Append
+          } finally {
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+          }
+          $tool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$tool) { throw 'Missing Windows SDK' }
+          $tool.DirectoryName | Out-File $env:GITHUB_PATH -Append
+      - name: Import Developer ID and notary profile in the disposable runner
+        if: runner.os == 'macOS'
+        env:
+          CERT: ${{ secrets.YOUYU_MAC_P12_BASE64 }}
+          PASSWORD: ${{ secrets.YOUYU_MAC_P12_PASSWORD }}
+          API_KEY: ${{ secrets.YOUYU_NOTARY_P8_BASE64 }}
+          API_ID: ${{ secrets.YOUYU_NOTARY_ID }}
+          ISSUER: ${{ secrets.YOUYU_NOTARY_ISSUER }}
+        run: |
+          set -eu
+          umask 077
+          keychain="$RUNNER_TEMP/youyu.keychain-db"
+          p12="$RUNNER_TEMP/signing.p12"
+          p8="$RUNNER_TEMP/notary.p8"
+          trap 'rm -f "$p12" "$p8"' EXIT
+          printf %s "$CERT" | base64 -D > "$p12"
+          printf %s "$API_KEY" | base64 -D > "$p8"
+          pass="$(openssl rand -hex 24)"
+          security create-keychain -p "$pass" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          security import "$p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -d user -s "$keychain"
+          xcrun notarytool store-credentials youyu --key "$p8" --key-id "$API_ID" --issuer "$ISSUER" --keychain "$keychain"
+          echo "YOUYU_APPLE_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+      - name: Build signed distribution
+        env:
+          YOUYU_REQUIRE_CODE_SIGNING: '1'
+          YOUYU_WINDOWS_PUBLISHER_NAME: ${{ vars.YOUYU_WINDOWS_PUBLISHER_NAME }}
+          YOUYU_MAC_SIGN_ID: ${{ vars.YOUYU_MAC_SIGN_ID }}
+          YOUYU_APPLE_NOTARY_PROFILE: youyu
+        run: npm run dist:desktop
+      - name: Exercise the embedded Windows payload with a disposable profile
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          set "PSModulePath="
+          set "PSModuleAnalysisCachePath="
+          set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\out\desktop\windows-x64\YouYu-%GITHUB_REF_NAME:~1%-x64.exe"
+          call npm run test:install
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: source-${{ matrix.target }}-${{ github.run_attempt }}
+          path: out/desktop/${{ matrix.target }}/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  assemble:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: desktop-update
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+      - name: Fetch both platforms from this attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for target in windows-x64 mac-arm64; do
+            gh run download "$GITHUB_RUN_ID" --name "source-$target-$GITHUB_RUN_ATTEMPT" --dir "out/desktop/$target"
+          done
+      - name: Sign the two update feeds and seal the public manifest
+        env:
+          YOUYU_UPDATE_PRIVATE_KEY: ${{ secrets.YOUYU_UPDATE_PRIVATE_KEY }}
+        run: node scripts/release-sha256-manifest.mjs --seal
+      - run: npm run release:verify
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: desktop-${{ github.ref_name }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: release/
+          compression-level: 0
+          if-no-files-found: error

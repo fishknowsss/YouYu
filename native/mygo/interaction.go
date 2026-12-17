@@ -1,3 +1,5 @@
+//go:build youyucheck
+
 package main
 
 import (
@@ -39,7 +41,7 @@ func (p *Interaction) Click(ctx context.Context, phase string, x, y int) (int, e
 	return count, err
 }
 func (p *Interaction) record() error {
-	if p.window == nil {
+	if p.window == nil || desktop.pet == nil {
 		return nil
 	}
 	data, err := json.MarshalIndent(map[string]any{"underlayClicks": p.clicks, "waves": p.waves, "dragStarts": p.drags, "dragStops": p.drops, "petBounds": desktop.pet.Bounds(), "hitRegion": desktop.hit, "cursor": mygo.Screen.CursorScreenPoint(), "eventPointOnDown": p.eventPoint, "nativePointOnDown": p.nativePoint, "fixtureBounds": p.window.ContentBounds(), "state": desktop.state, "ignoring": desktop.ignoring}, "", "  ")
@@ -60,6 +62,8 @@ button{position:absolute;left:255px;top:144px;width:190px;height:212px;border:2p
 </style><h1>鼠标穿透验收</h1><p>左上角色块用于检查透明区，中央用于检查桌宠交互。</p>
 <button id="underlay"><span class="corner"></span>底层按钮</button><p class="count">已接收 <output id="count">0</output> 次点击</p>
 <script>const button=document.querySelector('button');button.onpointerdown=e=>void mygo.call('Interaction.Click','down',Math.round(e.screenX),Math.round(e.screenY));button.onclick=async e=>{document.querySelector('output').textContent=await mygo.call('Interaction.Click','click',Math.round(e.screenX),Math.round(e.screenY))};</script></html>`, "http://127.0.0.1:5173/")
+	p.window.ShowInactive()
+	p.window.SetAlwaysOnTop(true)
 	b := p.window.ContentBounds()
 	_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
 		desktop.steps = nil

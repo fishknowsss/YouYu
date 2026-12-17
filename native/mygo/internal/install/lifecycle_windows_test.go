@@ -1,0 +1,332 @@
+package install
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"golang.org/x/sys/windows"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
+)
+
+// Uses the unmodified GUI executable and an isolated shell link, registry key,
+// user profile, app tree and WebView2 directory. Never install to known folders.
+func TestWindowsInstallLifecycle(t *testing.T) {
+	source := os.Getenv("YOUYU_TEST_APP_DIR")
+	if source == "" {
+		t.Skip("run npm run test:install after a native build")
+	}
+	w := tempLocation(t)
+	profile, err := os.MkdirTemp("", "yi-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for until := time.Now().Add(5 * time.Second); ; {
+			if err := os.RemoveAll(profile); err == nil {
+				return
+			}
+			if time.Now().After(until) {
+				t.Error("WebView profile remained locked")
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
+	for _, key := range []string{"APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "XDG_RUNTIME_DIR"} {
+		t.Setenv(key, profile)
+	}
+	t.Setenv("WEBVIEW2_USER_DATA_FOLDER", filepath.Join(profile, "web"))
+	legacy := filepath.Join(profile, "YouYu")
+	if err = os.MkdirAll(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	prefs := filepath.Join(legacy, "pet-position.json")
+	original := []byte(`{"Hidden":true,"X":30,"Y":60}`)
+	if err = os.WriteFile(prefs, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := bundle.Inventory(source, bundle.Windows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	if err = bundle.Pack(source, bundle.Windows, meta.Version, &archive); err != nil {
+		t.Fatal(err)
+	}
+	payload := archive.Bytes()
+	if setup := os.Getenv("YOUYU_TEST_SETUP"); setup != "" {
+		image, err := os.ReadFile(setup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := bytes.Index(image, payload)
+		if at < 0 || bytes.Contains(image[at+len(payload):], payload) {
+			t.Fatal("expected one exact embedded payload")
+		}
+		payload = image[at : at+len(payload)]
+		t.Logf("using %d embedded bytes of %d-byte installer", len(payload), len(image))
+	}
+	reader := func() *bytes.Reader { return bytes.NewReader(payload) }
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	plan := Plan{Target: bundle.Windows, Destination: w.dir, Version: meta.Version, Register: w.register, Prepared: w.idle}
+	var installedProcess *Pending
+	plan.Activate = func(ctx context.Context, entry, version string) error {
+		cmd := exec.Command(entry, AcceptArgument)
+		cmd.Dir = filepath.Dir(entry)
+		start := time.Now()
+		process, e := Start(ctx, cmd, "ready "+version)
+		if e != nil {
+			return e
+		}
+		if _, err := os.Stat(filepath.Join(legacy, "v2", "pet-position.json")); err != nil {
+			process.Abort()
+			return err
+		}
+		if e = process.Commit(); e != nil {
+			return e
+		}
+		installedProcess = process
+		t.Logf("unmodified Windows GUI reported a mounted main window in %d ms", time.Since(start).Milliseconds())
+		second := exec.CommandContext(ctx, entry)
+		second.Dir = cmd.Dir
+		if err := second.Run(); err != nil {
+			return fmt.Errorf("installed single-instance activation: %w", err)
+		}
+		return nil
+	}
+	if err = plan.Apply(ctx, reader()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if installedProcess != nil {
+			_ = installedProcess.cmd.Process.Kill()
+			<-installedProcess.done
+		}
+	}()
+	if installed, e := w.ownsRegistration(); !installed || e != nil {
+		t.Fatal("no matching uninstall entry", e)
+	}
+	if _, e := os.Stat(filepath.Join(legacy, "v2", "migration.json")); e != nil {
+		t.Fatal("profile not imported")
+	}
+	if _, e := os.Stat(filepath.Join(legacy, "v2", "cloud")); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("unexpected cloud state")
+	}
+	if err = w.idle(); err == nil {
+		t.Fatal("uninstall allowed while app running")
+	}
+	// A user running setup while the previous version is still open must
+	// leave the running image intact and report the conflict.
+	if err = w.apply(reader(), meta.Version, false, new(bool)); err == nil || err.Error() != "请先从托盘退出 YouYu" {
+		t.Fatal("concurrent setup", err)
+	}
+	released := time.Now()
+	if err = exitInstalledWindow(uint32(installedProcess.cmd.Process.Pid)); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("first close to GUI and WebView2 exit %d ms", time.Since(released).Milliseconds())
+	select {
+	case e := <-installedProcess.done:
+		installedProcess = nil
+		if e != nil {
+			t.Fatal(e)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	// Pin the old executable's file identity so a second extraction cannot
+	// masquerade as a successful rollback.
+	prior, err := os.Stat(w.exe())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(profile, "not-a-directory")
+	if err = os.WriteFile(bad, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APPDATA", bad)
+	plan.Activate = Launch
+	if err = plan.Apply(ctx, reader()); err == nil || err.Error() != "新版未完成启动" {
+		t.Fatal("unusable profile acknowledged", err)
+	}
+	current, err := os.Stat(w.exe())
+	if err != nil || !os.SameFile(prior, current) {
+		t.Fatal("original image not restored", err)
+	}
+	if got, e := os.ReadFile(prefs); e != nil || !bytes.Equal(got, original) {
+		t.Fatal("legacy changes", e)
+	}
+	t.Log("failed GUI launch restored original Windows file identity and shell registration")
+	outside := filepath.Join(w.dir, "user.txt")
+	if err = os.WriteFile(outside, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Apply(ctx, reader()) == nil || w.remove() == nil {
+		t.Fatal("unexpected user files not protected")
+	}
+	if err = os.Remove(outside); err != nil {
+		t.Fatal(err)
+	}
+	// Use this test process as the mapped image in the isolated tree. Only
+	// the final prompt and real auto-start key are outside this fixture.
+	image, e := os.ReadFile(os.Args[0])
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(w.exe(), image, 0700); e != nil {
+		t.Fatal(e)
+	}
+	checkWindowsUpdateRollback(t, ctx, w, image, payload, meta.Version)
+	t.Setenv("APPDATA", profile)
+	remove := exec.CommandContext(ctx, w.exe(), "-test.run=^TestRemoveFixture$")
+	remove.Dir = filepath.Dir(w.dir)
+	remove.Env = append(os.Environ(), "YOUYU_REMOVE_FIXTURE_KEY="+w.key)
+	if out, e := remove.CombinedOutput(); e != nil {
+		t.Fatalf("uninstall: %s %v", out, e)
+	}
+	if _, e = os.Stat(w.dir); !os.IsNotExist(e) {
+		t.Error("application directory left behind", e)
+	}
+	if _, e = os.Stat(w.link); !os.IsNotExist(e) {
+		t.Error("shortcut left behind", e)
+	}
+	if ok, e := w.ownsRegistration(); e != nil || ok {
+		t.Error("uninstall record left behind", e)
+	}
+	if got, e := os.ReadFile(prefs); e != nil || !bytes.Equal(got, original) {
+		t.Fatal("uninstall touched profile", e)
+	}
+	until := time.Now().Add(5 * time.Second)
+	for {
+		files, e := os.ReadDir(filepath.Dir(w.dir))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if len(files) == 0 {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("uninstaller did not clean staging")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Log("uninstalled all registered app files and kept the profile")
+}
+
+func TestRemoveFixture(t *testing.T) {
+	key := os.Getenv("YOUYU_REMOVE_FIXTURE_KEY")
+	if key == "" {
+		t.Skip("only in isolated replacement process")
+	}
+	path, e := os.Executable()
+	if e != nil || !strings.HasPrefix(key, "Software\\YouYu-Install-Test-") || filepath.Base(path) != "YouYu.exe" || !strings.Contains(path, "TestWindowsInstallLifecycle") {
+		t.Fatal("unexpected fixture location")
+	}
+	w := windowsLocation{dir: filepath.Dir(path), link: filepath.Join(filepath.Dir(filepath.Dir(path)), "快捷方式.lnk"), key: key}
+	if err := w.remove(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Close only windows belonging to the installed application in this test.
+type closeTarget struct {
+	pid    uint32
+	window windows.HWND
+}
+
+var findTestWindow = windows.NewCallback(func(hwnd windows.HWND, target *closeTarget) uintptr {
+	var owner uint32
+	if _, err := windows.GetWindowThreadProcessId(hwnd, &owner); err == nil && owner == target.pid && windows.IsWindowVisible(hwnd) {
+		var r struct{ left, top, right, bottom int32 }
+		rect := windows.NewLazySystemDLL("user32.dll").NewProc("GetWindowRect")
+		if ok, _, _ := rect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&r))); ok != 0 && r.right-r.left >= 300 && r.bottom-r.top >= 330 {
+			target.window = hwnd
+		}
+	}
+	return 1
+})
+
+func exitInstalledWindow(pid uint32) error {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(snap)
+	var item windows.ProcessEntry32
+	item.Size = uint32(unsafe.Sizeof(item))
+	for err = windows.Process32First(snap, &item); err == nil; err = windows.Process32Next(snap, &item) {
+		if item.ParentProcessID != pid || !strings.EqualFold(windows.UTF16ToString(item.ExeFile[:]), "msedgewebview2.exe") {
+			continue
+		}
+		h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, item.ProcessID)
+		if err != nil {
+			return err
+		}
+		defer windows.CloseHandle(h)
+		host, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
+		if err != nil {
+			return err
+		}
+		defer windows.CloseHandle(host)
+		target := closeTarget{pid: pid}
+		for until := time.Now().Add(2 * time.Second); target.window == 0 && time.Now().Before(until); {
+			if err = windows.EnumWindows(findTestWindow, unsafe.Pointer(&target)); err != nil {
+				return err
+			}
+			if target.window == 0 {
+				time.Sleep(15 * time.Millisecond)
+			}
+		}
+		if target.window == 0 {
+			return errors.New("window not visible after ready signal")
+		}
+		var activePID uint32
+		thread, err := windows.GetWindowThreadProcessId(target.window, &activePID)
+		if err != nil || thread == 0 || activePID != pid {
+			return errors.New("missing UI thread")
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		post := windows.NewLazySystemDLL("user32.dll").NewProc("PostMessageW")
+		if ok, _, e := post.Call(uintptr(target.window), 0x10, 0, 0); ok == 0 {
+			return e
+		}
+		// Ensure the installed application exits normally before another
+		// version replaces it. The tray-only hibernation test runs separately.
+		until := time.Now().Add(2 * time.Second)
+		isWindow := windows.NewLazySystemDLL("user32.dll").NewProc("IsWindow")
+		for {
+			alive, _, _ := isWindow.Call(uintptr(target.window))
+			if alive == 0 {
+				break
+			}
+			if time.Now().After(until) {
+				return errors.New("main window did not release")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		// WM_CLOSE only hides to tray. Request exit of the same UI thread
+		// before waiting on both processes, with one deadline from WM_CLOSE.
+		quit := windows.NewLazySystemDLL("user32.dll").NewProc("PostThreadMessageW")
+		if ok, _, e := quit.Call(uintptr(thread), 0x12, 0, 0); ok == 0 {
+			return e
+		}
+		remaining := uint32(max(0, time.Until(deadline).Milliseconds()))
+		if status, e := windows.WaitForMultipleObjects([]windows.Handle{host, h}, true, remaining); e != nil || status != windows.WAIT_OBJECT_0 {
+			appState, _ := windows.WaitForSingleObject(host, 0)
+			browserState, _ := windows.WaitForSingleObject(h, 0)
+			return fmt.Errorf("installed shutdown status=%d err=%v GUI=%d WebView2=%d", status, e, appState, browserState)
+		}
+		return nil
+	}
+	return errors.New("missing installed WebView2 process")
+}

@@ -1,3 +1,5 @@
+//go:build youyucheck
+
 package main
 
 import (
@@ -6,9 +8,9 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// App-local overrides exercise real WebKit media queries without changing the
-// user's macOS appearance. The focused check calls this only in its own app.
-func checkMacAppearance(d *Desktop) error {
+// App-local overrides exercise real WebView media queries without changing the
+// user's system appearance. The focused check calls this only in its own app.
+func checkDesktopAppearance(d *Desktop) error {
 	original := mygo.Theme.Source()
 	defer mygo.Theme.SetSource(original)
 	for _, source := range []mygo.ThemeSource{mygo.ThemeLight, mygo.ThemeDark} {
@@ -18,7 +20,10 @@ func checkMacAppearance(d *Desktop) error {
 			v, err := nativeEval(d.main, `return matchMedia('(prefers-color-scheme: dark)').matches;`)
 			return err == nil && v == dark
 		}); err != nil {
-			return fmt.Errorf("appearance %s did not reach WebKit: %w", source, err)
+			return fmt.Errorf("appearance %s did not reach WebView: %w", source, err)
+		}
+		if err := settlePresentation(d); err != nil {
+			return err
 		}
 		_, err := nativeEval(d.main, fmt.Sprintf(`
 const dark=%t;
@@ -51,27 +56,24 @@ for (const element of document.querySelectorAll(':is(.mode-strip,.node-mode-togg
   const base=luminance(getComputedStyle(probe).color);
   probe.remove();
   const label=luminance(getComputedStyle(element).color);
-  if((Math.max(base,label)+0.05)/(Math.min(base,label)+0.05)<4.5) throw new Error('Selected segment text contrast is too low');
+  if((Math.max(base,label)+0.05)/(Math.min(base,label)+0.05)<4.5) throw new Error('Selected segment contrast '+element.textContent.trim()+' '+getComputedStyle(element).color+' over '+getComputedStyle(layer).getPropertyValue('--mac-material-fill'));
 }
 return true;`, dark))
 		if err != nil {
 			return fmt.Errorf("appearance %s: %w", source, err)
 		}
-		if err := settleMacPresentation(d); err != nil {
-			return err
-		}
 		if err := requireGlass(d, ".nav-list, .mode-strip, .connection-card"); err != nil {
 			return fmt.Errorf("appearance %s: %w", source, err)
 		}
-		if err := screenshot(d.main, "mac-"+string(source)+"-home"); err != nil {
+		if err := screenshot(d.main, "appearance-"+string(source)+"-home"); err != nil {
 			return err
 		}
 		if !dark {
-			for _, pair := range [][2]string{{"节点", "mac-light-nodes"}, {"测试", "mac-light-test"}, {"桌宠", "mac-light-pet"}, {"设置", "mac-light-settings"}} {
+			for _, pair := range [][2]string{{"节点", "appearance-light-nodes"}, {"测试", "appearance-light-test"}, {"桌宠", "appearance-light-pet"}, {"设置", "appearance-light-settings"}} {
 				if _, err := nativeEval(d.main, fmt.Sprintf(`Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent==='%s').click();return true;`, pair[0])); err != nil {
 					return err
 				}
-				if err := settleMacPresentation(d); err != nil {
+				if err := settlePresentation(d); err != nil {
 					return err
 				}
 				if pair[0] == "节点" {
@@ -100,7 +102,7 @@ return true;`); err != nil {
 const body=document.querySelector('.route-test-body');
 const rows=Array.from(document.querySelectorAll('.route-test-row'));
 const names=rows.map(r=>r.querySelector('.test-service-name')?.textContent?.trim());
-if(names.includes('PixVerse')) throw new Error('PixVerse should be removed from Mac Test page');
+if(names.includes('PixVerse')) throw new Error('PixVerse should be removed from Test page');
 if(!names.includes('t.co 短链')) throw new Error('t.co 短链 missing; rows='+rows.length+' names='+names.join(','));
 const bodyRect=body.getBoundingClientRect();
 const lastRect=rows[rows.length-1].getBoundingClientRect();
@@ -141,16 +143,19 @@ return true;`); err != nil {
 				if pair[0] == "设置" {
 					if _, err := nativeEval(d.main, `
 const btns=Array.from(document.querySelectorAll('.settings-panel .settings-row > button, .settings-panel .settings-diagnostics-export, .settings-panel .update-row > button, .settings-panel .update-action-group button'));
-if(btns.length!==5) throw new Error('Expected 5 aligned settings action buttons, got '+btns.length);
+if(btns.length!==4 || !['.settings-action-save','.settings-action-repair','.settings-action-export','.settings-action-update'].every((name,i)=>btns[i].matches(name)))throw new Error('Missing settings actions');
+if([...document.querySelectorAll('.settings-panel button')].some(b=>b.textContent.trim()==='同步'))throw new Error('Sync outside cloud module');
 const rects=btns.map(b=>b.getBoundingClientRect());
 for(const r of rects){
   if(Math.abs(r.height-rects[0].height)>1.5) throw new Error('Settings button heights mismatch: '+rects.map(x=>x.height.toFixed(1)).join(','));
 }
-const gaps=[];
-for(let i=1;i<rects.length;i++) gaps.push(rects[i].top-rects[i-1].bottom);
-for(const g of gaps){
-  if(Math.abs(g-gaps[0])>2) throw new Error('Settings row spacing unequal: '+gaps.map(x=>x.toFixed(1)).join(','));
-}
+// The refresh row no longer has a separate sync button. Compare that
+// control with the other rows while keeping all action buttons aligned.
+const refresh=document.querySelectorAll('.settings-row.settings-control-row .mac-seg-control')[1].getBoundingClientRect();
+const rows=[rects[0],refresh,...rects.slice(1)];
+const step=rows[1].top-rows[0].top;
+if(step<=rects[0].height || rows.some((r,i)=>Math.abs(r.top-rows[0].top-i*step)>2))throw new Error('Settings row spacing unequal');
+if(rects.some(r=>Math.abs(r.right-rects[0].right)>1))throw new Error('Settings buttons misaligned');
 const ucEl=document.querySelector('.settings-panel .update-copy');
 const uc=ucEl.getBoundingClientRect();
 if(Math.abs(uc.height-rects[0].height)>1.5) throw new Error('Update row height mismatch: '+uc.height.toFixed(1)+' vs '+rects[0].height.toFixed(1));
@@ -168,12 +173,12 @@ return true;`); err != nil {
 			if _, err := nativeEval(d.main, `Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent==='首页').click();return true;`); err != nil {
 				return err
 			}
-			if err := settleMacPresentation(d); err != nil {
+			if err := settlePresentation(d); err != nil {
 				return err
 			}
 		}
 	}
-	// Verify a real selection and a floating control in the dark appearance.
+	// Exercise selection in the local fixture. TUN is only an unsaved form edit.
 	if _, err := nativeEval(d.main, `document.querySelector('.mode-strip button:nth-of-type(2)').click();return true;`); err != nil {
 		return err
 	}
@@ -194,7 +199,7 @@ return true;`); err != nil {
 	}
 	if _, err := nativeEval(d.main, `
 const controls=Array.from(document.querySelectorAll('.settings-panel .mac-seg-control'));
-if(controls.length<3) throw new Error('Expected 3 segmented sliders in Mac Settings, got '+controls.length);
+if(controls.length<3) throw new Error('Expected 3 segmented sliders in Settings, got '+controls.length);
 const tunOn=document.querySelector('.mac-tun-control button:nth-of-type(2)');
 tunOn.click();
 await new Promise(requestAnimationFrame);
@@ -202,10 +207,10 @@ if(tunOn.getAttribute('aria-checked')!=='true' || !document.querySelector('.mac-
 return true;`); err != nil {
 		return err
 	}
-	if err := settleMacPresentation(d); err != nil {
+	if err := settlePresentation(d); err != nil {
 		return err
 	}
-	if err := screenshot(d.main, "mac-dark-settings"); err != nil {
+	if err := screenshot(d.main, "appearance-dark-settings"); err != nil {
 		return err
 	}
 	if _, err := nativeEval(d.main, `
@@ -230,19 +235,19 @@ return true;`); err != nil {
 		}); err != nil {
 			return fmt.Errorf("dark page %s: %w", label, err)
 		}
-		if err := settleMacPresentation(d); err != nil {
+		if err := settlePresentation(d); err != nil {
 			return err
 		}
 		if label == "节点" {
-			if err := screenshot(d.main, "mac-dark-nodes"); err != nil {
+			if err := screenshot(d.main, "appearance-dark-nodes"); err != nil {
 				return err
 			}
 		} else if label == "测试" {
-			if err := screenshot(d.main, "mac-dark-test"); err != nil {
+			if err := screenshot(d.main, "appearance-dark-test"); err != nil {
 				return err
 			}
 		} else if label == "桌宠" {
-			if err := screenshot(d.main, "mac-dark-pet"); err != nil {
+			if err := screenshot(d.main, "appearance-dark-pet"); err != nil {
 				return err
 			}
 		}
@@ -261,11 +266,14 @@ return true;`); err != nil {
 	return nil
 }
 
-func settleMacPresentation(d *Desktop) error {
-	return nativeUntil(func() bool {
-		v, err := nativeEval(d.main, `return document.getAnimations().every(a=>a.effect.getTiming().iterations===Infinity || a.playState==='finished');`)
-		return err == nil && v == true
-	})
+func settlePresentation(d *Desktop) error {
+	_, err := nativeEval(d.main, `
+await new Promise(requestAnimationFrame);
+const finite = document.getAnimations().filter(a=>a.effect.getTiming().iterations!==Infinity);
+await Promise.allSettled(finite.map(a=>a.finished));
+await new Promise(requestAnimationFrame);
+return true;`)
+	return err
 }
 
 func requireGlass(d *Desktop, selectors string) error {

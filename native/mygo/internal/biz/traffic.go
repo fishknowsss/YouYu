@@ -1,19 +1,16 @@
 package biz
 
 import (
-	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -123,7 +120,10 @@ type storedPendingRegistration struct {
 
 type trafficFile struct {
 	Version                  int                         `json:"version"`
-	DeviceSeed               string                      `json:"deviceSeed"`
+	SampleID                 string                      `json:"sampleId,omitempty"`
+	MergedSampleID           string                      `json:"mergedSampleId,omitempty"`
+	DeviceSeed               string                      `json:"deviceSeed,omitempty"` // legacy import only
+	ProtectedDevice          []byte                      `json:"protectedDevice,omitempty"`
 	Identity                 *TrafficIdentity            `json:"identity,omitempty"`
 	PendingRegistration      *storedPendingRegistration  `json:"pendingRegistration,omitempty"`
 	TotalUpload              int64                       `json:"totalUpload"`
@@ -140,10 +140,12 @@ type trafficFile struct {
 	ServerSyncedAt           string                      `json:"serverSyncedAt,omitempty"`
 	PendingUpload            int64                       `json:"pendingUpload"`
 	PendingDownload          int64                       `json:"pendingDownload"`
+	LegacyBatch              *legacyUsageBatch           `json:"legacyBatch,omitempty"`
 	PendingReport            *pendingTrafficReport       `json:"pendingReport,omitempty"`
 	AppliedJournalIDs        []string                    `json:"appliedJournalIds"`
 	Daily                    map[string]trafficDay       `json:"daily"`
 	NodeUsage                map[string]trafficNodeUsage `json:"nodeUsage"`
+	ranks                    *usageRanks                 // in memory, built only when the main window asks
 	LastUpdatedAt            string                      `json:"lastUpdatedAt,omitempty"`
 	LastReportedAt           string                      `json:"lastReportedAt,omitempty"`
 	ReportStatus             string                      `json:"reportStatus,omitempty"`
@@ -151,95 +153,81 @@ type trafficFile struct {
 }
 
 type TrafficStore struct {
-	mu       sync.Mutex
-	filePath string
-	platform PlatformAdapter
-	cached   *trafficFile
-	encKey   []byte
+	localOnly       bool
+	localRestored   bool
+	firstCheckpoint bool
+	mu              sync.Mutex
+	filePath        string
+	platform        PlatformAdapter
+	cached          *trafficFile
+	dirty           bool
+	lastCheckpoint  time.Time
+	sample          *journalEntry
+	mergeRequired   bool
+	seed            string // immutable while the account is open, never serialized
 }
 
-func NewTrafficStore(baseDir string, platform PlatformAdapter) *TrafficStore {
-	if platform == nil {
-		platform = NewDefaultPlatformAdapter("")
+// Decrypt only on explicit opt-in or when reopening a previously enabled
+// account. Traffic commits reuse the ciphertext. Missing keys on existing
+// accounts must never cause a replacement identity to be registered.
+func openTrafficAccount(dir string, platform PlatformAdapter) (*TrafficStore, error) {
+	s := &TrafficStore{filePath: filepath.Join(dir, "traffic.json"), platform: platform}
+	data, err := s.readBase()
+	var f trafficFile
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		f.DeviceSeed = newUUID()
+	case err != nil:
+		return nil, errors.New("无法读取云服务数据")
+	case json.Unmarshal(data, &f) != nil || f.Version != 4 || validateLedger(&f) != nil ||
+		(strings.TrimSpace(f.DeviceSeed) != "") == (len(f.ProtectedDevice) > 0):
+		return nil, errors.New("云服务数据异常，已保留原文件")
 	}
-	return &TrafficStore{
-		filePath: filepath.Join(baseDir, "traffic.json"),
-		platform: platform,
-	}
-}
-
-func (s *TrafficStore) ensureKeyLocked() ([]byte, error) {
-	if len(s.encKey) == 32 {
-		return s.encKey, nil
-	}
-	if s.platform == nil {
-		return nil, errors.New("登录钥匙串不可用")
-	}
-	out, err := s.platform.ReadSecretKey()
-	if err != nil || len(out) != 32 {
-		if err != nil {
-			return nil, err
-		}
-		return nil, errors.New("登录钥匙串密钥无效")
-	}
-	s.encKey = out
-	return s.encKey, nil
-}
-
-func (s *TrafficStore) encryptPassphraseLocked(plain string) (string, error) {
-	key, err := s.ensureKeyLocked()
+	create := len(f.ProtectedDevice) == 0
+	key, err := platform.ReadSecretKey(dir, create)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
+	if len(key) != 32 {
+		return nil, errors.New("设备密钥无效")
+	}
+	defer clear(key)
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	gcm, err := cipher.NewGCM(block)
+	aead, err := cipher.NewGCMWithRandomNonce(block)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	iv := make([]byte, 12)
-	_, _ = rand.Read(iv)
-	// Match Node createCipheriv('aes-256-gcm') layout: iv(12) + authTag(16) + ciphertext
-	sealed := gcm.Seal(nil, iv, []byte(plain), nil)
-	tagStart := len(sealed) - gcm.Overhead()
-	body := sealed[:tagStart]
-	tag := sealed[tagStart:]
-	combined := make([]byte, 0, 12+len(tag)+len(body))
-	combined = append(combined, iv...)
-	combined = append(combined, tag...)
-	combined = append(combined, body...)
-	return base64.StdEncoding.EncodeToString(combined), nil
+	purpose := []byte("studio.youyu/device-seed/v2")
+	if !create {
+		plain, e := aead.Open(nil, nil, f.ProtectedDevice, purpose)
+		if e != nil || len(plain) == 0 {
+			return nil, errors.New("无法解锁设备身份，已保留原文件")
+		}
+		s.seed = string(plain)
+		clear(plain)
+		s.cached = normalizeLedger(&f)
+		if e := s.loadSample(); e != nil {
+			return nil, e
+		}
+		return s, nil
+	}
+	s.seed = f.DeviceSeed
+	f.ProtectedDevice = aead.Seal(nil, nil, []byte(s.seed), purpose)
+	f.DeviceSeed = ""
+	if id := f.Identity; id != nil && id.VerificationStatus == "pending" {
+		// Windows v1 used the signing secret in its two pending placeholders.
+		id.UserID, id.DeviceID = "pending", "pending"
+	}
+	if err = s.writeLocked(normalizeLedger(&f)); err != nil {
+		return nil, errors.New("无法保存设备身份")
+	}
+	return s, nil
 }
 
-func (s *TrafficStore) readLocked() *trafficFile {
-	if s.cached != nil {
-		return s.cached
-	}
-	def := &trafficFile{
-		Version:           4,
-		DeviceSeed:        newUUID(),
-		AppliedJournalIDs: []string{},
-		Daily:             map[string]trafficDay{},
-		NodeUsage:         map[string]trafficNodeUsage{},
-		ReportStatus:      "idle",
-	}
-	data, err := os.ReadFile(s.filePath)
-	if err != nil {
-		s.cached = def
-		_ = writeJSONAtomic(s.filePath, def)
-		return s.cached
-	}
-	var f trafficFile
-	if err := json.Unmarshal(data, &f); err != nil {
-		s.cached = def
-		_ = writeJSONAtomic(s.filePath, def)
-		return s.cached
-	}
-	if f.DeviceSeed == "" {
-		f.DeviceSeed = newUUID()
-	}
+func normalizeLedger(f *trafficFile) *trafficFile {
 	if f.Daily == nil {
 		f.Daily = map[string]trafficDay{}
 	}
@@ -255,32 +243,70 @@ func (s *TrafficStore) readLocked() *trafficFile {
 	if f.ReportStatus == "" {
 		f.ReportStatus = "idle"
 	}
-	s.cached = &f
-	return s.cached
+	return f
 }
 
 func (s *TrafficStore) writeLocked(f *trafficFile) error {
+	// A new base never refers to a delta that has already been applied.
+	// Small histories use checkpoints without a separate delta.
+	previous, merged := f.SampleID, f.MergedSampleID
+	if s.sample != nil {
+		f.MergedSampleID = s.sample.ID
+	}
+	f.SampleID = ""
+	if len(f.NodeUsage) >= 32 || len(f.Daily) >= 96 {
+		f.SampleID = newUUID()
+	}
+	var committed bool
+	var err error
+	if s.localOnly {
+		committed, err = writeLocalCheckpoint(s.filePath, f)
+		if err == nil && s.firstCheckpoint {
+			err = s.markLocalUse()
+			s.firstCheckpoint = err != nil
+		}
+	} else {
+		err = writeJSONAtomic(s.filePath, f)
+		committed = err == nil
+	}
+	if !committed {
+		f.SampleID, f.MergedSampleID = previous, merged
+		if f == s.cached {
+			s.dirty = true
+		}
+		return err
+	}
+	if err != nil {
+		// The primary has advanced. Keep its consumed ID and the prior delta
+		// intact until we can retry the mirror with all in-memory totals.
+		s.cached = f
+		s.sample = nil
+		s.dirty, s.mergeRequired = true, true
+		return err
+	}
+	if s.sample != nil || (s.localOnly && s.mergeRequired && f.MergedSampleID != "") {
+		// An interruption here is harmless. The new base records the consumed ID.
+		_ = os.Remove(s.samplePath())
+		s.sample = nil
+	}
+	s.mergeRequired = false
 	s.cached = f
-	return writeJSONAtomic(s.filePath, f)
+	s.dirty = false
+	return nil
 }
 
 func (s *TrafficStore) Flush() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cached == nil {
+	if !s.dirty || s.cached == nil {
 		return nil
 	}
-	return writeJSONAtomic(s.filePath, s.cached)
+	return s.writeLocked(s.cached)
 }
 
-func (s *TrafficStore) GetDeviceSeed() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	f := s.readLocked()
-	return f.DeviceSeed
-}
+func (s *TrafficStore) GetDeviceSeed() string { return s.seed }
 
-func (s *TrafficStore) AddTraffic(uploadDelta, downloadDelta int64, nodeName string, durationMs int64, now time.Time) {
+func (s *TrafficStore) AddTraffic(uploadDelta, downloadDelta int64, nodeName string, durationMs int64, now time.Time) error {
 	if uploadDelta < 0 {
 		uploadDelta = 0
 	}
@@ -291,34 +317,66 @@ func (s *TrafficStore) AddTraffic(uploadDelta, downloadDelta int64, nodeName str
 		durationMs = 0
 	}
 	if uploadDelta == 0 && downloadDelta == 0 && (nodeName == "" || durationMs == 0) {
-		return
+		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.readLocked()
+	f := s.cached
+	if !s.localOnly && (f.Identity == nil || f.Identity.VerificationStatus == "pending") {
+		return nil
+	}
+	applyTraffic(f, !s.localOnly, uploadDelta, downloadDelta, nodeName, durationMs, now)
+	if f.SampleID != "" && !s.mergeRequired {
+		s.accumulateSample(uploadDelta, downloadDelta, nodeName, durationMs, now)
+	}
+	// Byte counters are durable on every sample. Coalesce idle duration
+	// only, and drain it at sleep, stop, account handoff and exit.
+	s.dirty = true
+	if elapsed := now.Sub(s.lastCheckpoint); uploadDelta == 0 && downloadDelta == 0 && elapsed >= 0 && elapsed < time.Minute {
+		return nil
+	}
+	var err error
+	if s.sample != nil && !s.mergeRequired {
+		err = writeJSONAtomic(s.samplePath(), s.sample)
+	} else {
+		err = s.writeLocked(f)
+	}
+	if err != nil {
+		s.lastCheckpoint = time.Time{}
+		return err
+	}
+	s.lastCheckpoint = now
+	return nil
+}
+
+func applyTraffic(f *trafficFile, pending bool, uploadDelta, downloadDelta int64, nodeName string, durationMs int64, now time.Time) {
 	f.TotalUpload += uploadDelta
 	f.TotalDownload += downloadDelta
-	f.PendingUpload += uploadDelta
-	f.PendingDownload += downloadDelta
+	if pending {
+		f.PendingUpload += uploadDelta
+		f.PendingDownload += downloadDelta
+	}
 	dayKey := BeijingDateKey(now)
 	day := f.Daily[dayKey]
 	day.Upload += uploadDelta
 	day.Download += downloadDelta
 	f.Daily[dayKey] = day
 	pruneDaily(f.Daily, 400)
+	f.LastUpdatedAt = now.UTC().Format(time.RFC3339Nano)
 	if nodeName != "" {
 		nu := f.NodeUsage[nodeName]
 		nu.Upload += uploadDelta
 		nu.Download += downloadDelta
 		nu.DurationMs += durationMs
-		nu.LastUsedAt = now.UTC().Format(time.RFC3339Nano)
+		nu.LastUsedAt = f.LastUpdatedAt
 		f.NodeUsage[nodeName] = nu
+		if f.ranks != nil {
+			f.rankNode(nodeName, nu)
+		}
 	}
-	f.LastUpdatedAt = now.UTC().Format(time.RFC3339Nano)
 	if f.PendingUpload > 0 || f.PendingDownload > 0 {
 		f.ReportStatus = "pending"
 	}
-	_ = s.writeLocked(f)
 }
 
 func pruneDaily(daily map[string]trafficDay, maxEntries int) {
@@ -343,17 +401,36 @@ type ActivationTotals struct {
 	Date          string `json:"date"`
 }
 
+// Metadata transactions use a detached copy. A failed atomic rename must not
+// commit an identity change, report ID or acknowledgement in memory.
+func (s *TrafficStore) editMetadataLocked() *trafficFile {
+	f := *s.cached
+	if f.Identity != nil {
+		id := *f.Identity
+		f.Identity = &id
+	}
+	if f.PendingReport != nil {
+		report := *f.PendingReport
+		f.PendingReport = &report
+	}
+	return &f
+}
+
 func (s *TrafficStore) ActivateIdentity(id TrafficIdentity, totals ActivationTotals, now time.Time) (*TrafficIdentity, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.readLocked()
+	f := s.editMetadataLocked()
 	same := f.Identity != nil && f.Identity.UserID == id.UserID && f.Identity.DeviceID == id.DeviceID
 	replacing := f.Identity != nil && f.Identity.VerificationStatus != "pending" && !same
 	if replacing {
+		if f.PendingReport != nil || f.PendingUpload != 0 || f.PendingDownload != 0 {
+			return nil, errors.New("请先同步当前用户的用量")
+		}
 		f.TotalUpload, f.TotalDownload = 0, 0
 		f.PendingUpload, f.PendingDownload = 0, 0
 		f.Daily = map[string]trafficDay{}
 		f.NodeUsage = map[string]trafficNodeUsage{}
+		f.ranks = nil
 		f.LastUpdatedAt, f.LastReportedAt = "", ""
 	}
 	host, _ := os.Hostname()
@@ -409,55 +486,70 @@ func (s *TrafficStore) SyncProfileName(userID, deviceID, name string) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.readLocked()
+	f := s.editMetadataLocked()
 	if f.Identity == nil || f.Identity.VerificationStatus == "pending" ||
 		f.Identity.UserID != userID || f.Identity.DeviceID != deviceID || f.Identity.Name == name {
 		return false
 	}
 	f.Identity.Name = name
-	_ = s.writeLocked(f)
-	return true
+	return s.writeLocked(f) == nil
 }
 
-func (s *TrafficStore) GetOrCreatePendingReport(now time.Time) (*pendingTrafficReport, *TrafficIdentity, string) {
+func (s *TrafficStore) hasPendingUsage() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.readLocked()
+	f := s.cached
+	return f.PendingReport != nil || f.PendingUpload > 0 || f.PendingDownload > 0
+}
+
+func (s *TrafficStore) GetOrCreatePendingReport(now time.Time) (*pendingTrafficReport, *TrafficIdentity, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := s.editMetadataLocked()
 	if f.Identity == nil || f.Identity.VerificationStatus == "pending" {
-		return nil, nil, ""
+		return nil, nil, "", nil
 	}
 	if f.PendingReport == nil {
-		dayKey := BeijingDateKey(now)
-		day := f.Daily[dayKey]
-		lu, ld := day.Upload, day.Download
-		f.PendingReport = &pendingTrafficReport{
-			ID:               newUUID(),
-			Upload:           f.PendingUpload,
-			Download:         f.PendingDownload,
-			ReportedAt:       formatISOMillis(now),
-			LocalDate:        dayKey,
-			LocalDayUpload:   &lu,
-			LocalDayDownload: &ld,
+		if f.PendingUpload == 0 && f.PendingDownload == 0 {
+			return nil, nil, "", nil
 		}
-		_ = s.writeLocked(f)
+		if f.LegacyBatch != nil {
+			report, err := s.shareLegacyBatch(f, now)
+			if err != nil {
+				return nil, nil, "", err
+			}
+			f.PendingReport = report
+			f.LegacyBatch = nil
+		}
+		if f.PendingReport == nil && (f.PendingUpload > 0 || f.PendingDownload > 0) {
+			f.PendingReport = newPendingReport(f, now)
+		}
+		if err := s.writeLocked(f); err != nil {
+			return nil, nil, "", err
+		}
+		if f.PendingReport == nil {
+			return nil, nil, "", nil
+		}
 	} else {
 		normalized := normalizeISOMillis(f.PendingReport.ReportedAt, now)
 		if normalized != f.PendingReport.ReportedAt {
 			f.PendingReport.ReportedAt = normalized
-			_ = s.writeLocked(f)
+			if err := s.writeLocked(f); err != nil {
+				return nil, nil, "", err
+			}
 		}
 	}
 	repCopy := *f.PendingReport
 	idCopy := *f.Identity
-	return &repCopy, &idCopy, f.DeviceSeed
+	return &repCopy, &idCopy, s.seed, nil
 }
 
-func (s *TrafficStore) MarkReported(reportID string, upload, download int64, totals *ActivationTotals, now time.Time) {
+func (s *TrafficStore) MarkReported(reportID string, upload, download int64, totals *ActivationTotals, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.readLocked()
-	if f.PendingReport == nil || f.PendingReport.ID != reportID {
-		return
+	f := s.editMetadataLocked()
+	if f.PendingReport == nil || f.PendingReport.ID != reportID || f.PendingReport.Upload != upload || f.PendingReport.Download != download {
+		return errors.New("待报批次已变更")
 	}
 	baseDate := f.PendingReport.LocalDate
 	baseLU := f.PendingReport.LocalDayUpload
@@ -507,43 +599,27 @@ func (s *TrafficStore) MarkReported(reportID string, upload, download int64, tot
 			}
 		}
 	}
-	_ = s.writeLocked(f)
+	return s.writeLocked(f)
 }
 
 func (s *TrafficStore) MarkReportFailed(reportID, msg string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.readLocked()
+	f := s.cached
 	if f.PendingReport != nil && f.PendingReport.ID == reportID {
 		f.ReportStatus = "failed"
-		f.ReportError = msg
+		f.ReportError = RedactDiagnosticText(msg)
 		_ = s.writeLocked(f)
 	}
 }
 
-func (s *TrafficStore) ClearIdentityIfReport(reportID, msg string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	f := s.readLocked()
-	if f.PendingReport == nil || f.PendingReport.ID != reportID {
-		return false
-	}
-	f.Identity = nil
-	f.PendingRegistration = nil
-	f.PendingReport = nil
-	f.ServerTotalUpload, f.ServerTotalDownload = nil, nil
-	f.ServerTodayUpload, f.ServerTodayDownload = nil, nil
-	f.ServerUserID, f.ServerDeviceID, f.ServerSyncedAt = "", "", ""
-	f.ReportStatus = "failed"
-	f.ReportError = msg
-	_ = s.writeLocked(f)
-	return true
-}
-
 func (s *TrafficStore) Snapshot(now time.Time) (*TrafficIdentity, PersistentTrafficStats) {
+	return s.snapshot(now, true)
+}
+func (s *TrafficStore) snapshot(now time.Time, includeNodes bool) (*TrafficIdentity, PersistentTrafficStats) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.readLocked()
+	f := s.cached
 	todayKey := BeijingDateKey(now)
 	today := f.Daily[todayKey]
 	hasServerTotals := f.ServerTotalUpload != nil && f.ServerTotalDownload != nil &&
@@ -579,7 +655,14 @@ func (s *TrafficStore) Snapshot(now time.Time) (*TrafficIdentity, PersistentTraf
 	var idCopy *TrafficIdentity
 	if f.Identity != nil {
 		cp := *f.Identity
+		if cp.VerificationStatus == "pending" && cp.Name == "" && f.PendingRegistration != nil {
+			cp.Name = f.PendingRegistration.Name
+		}
 		idCopy = &cp
+	}
+	var nodes TrafficNodeUsageStats
+	if includeNodes {
+		nodes = f.summarizeNodeUsage()
 	}
 	return idCopy, PersistentTrafficStats{
 		TotalUpload:     totalUp,
@@ -590,7 +673,7 @@ func (s *TrafficStore) Snapshot(now time.Time) (*TrafficIdentity, PersistentTraf
 		PendingDownload: f.PendingDownload,
 		TotalSource:     totalSource,
 		ServerSyncedAt:  syncedAt,
-		NodeUsage:       summarizeNodeUsage(f.NodeUsage),
+		NodeUsage:       nodes,
 		LastUpdatedAt:   f.LastUpdatedAt,
 		LastReportedAt:  f.LastReportedAt,
 		ReportStatus:    f.ReportStatus,
@@ -598,166 +681,71 @@ func (s *TrafficStore) Snapshot(now time.Time) (*TrafficIdentity, PersistentTraf
 	}
 }
 
-func summarizeNodeUsage(m map[string]trafficNodeUsage) TrafficNodeUsageStats {
-	var most, longest *TrafficNodeUsageSummary
-	for name, u := range m {
-		item := TrafficNodeUsageSummary{
-			Name: name, Upload: u.Upload, Download: u.Download, DurationMs: u.DurationMs, LastUsedAt: u.LastUsedAt,
-		}
-		if most == nil || (item.Upload+item.Download) > (most.Upload+most.Download) {
-			cp := item
-			most = &cp
-		}
-		if longest == nil || item.DurationMs > longest.DurationMs {
-			cp := item
-			longest = &cp
-		}
-	}
-	return TrafficNodeUsageStats{MostUsed: most, LongestUsed: longest}
-}
+// Counters advance monotonically for one ledger, so after the first read only
+// the newly sampled node can overtake either leader. Never share the mutable
+// counters (or the caller's returned summaries) between accounts.
+type usageRanks struct{ most, longest string }
 
-func isTransientConnectionReset(err error) bool {
-	if err == nil {
-		return false
+func (f *trafficFile) rankNode(name string, usage trafficNodeUsage) {
+	if name == "" || name == "DIRECT" || usage.Upload == 0 && usage.Download == 0 && usage.DurationMs == 0 {
+		return
 	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return true
-	}
-	lower := strings.ToLower(err.Error())
-	return strings.Contains(lower, "eof") ||
-		strings.Contains(lower, "connection reset") ||
-		strings.Contains(lower, "broken pipe")
-}
-
-func formatBackgroundNetworkError(task string, err error) string {
-	if err == nil {
-		return ""
-	}
-	lower := strings.ToLower(err.Error())
-	switch {
-	case strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded"):
-		return task + "超时（网络波动，将在下次自动重试）"
-	case isTransientConnectionReset(err):
-		return task + "连接中断（网络波动，将在下次自动重试）"
-	case strings.Contains(lower, "no such host") || strings.Contains(lower, "dns"):
-		return task + "域名解析失败（将在网络恢复后重试）"
-	default:
-		return task + "：" + RedactDiagnosticText(err.Error())
-	}
-}
-
-// requestWithFallback tries direct HTTPS first (with one clean retry on transient EOF/reset),
-// falling back to YouYu's local proxy when running or the host environment proxy when stopped.
-func requestJSONWithFallback(ctx context.Context, method, rawURL string, bodyText string, headers map[string]string, proxyURL string, maxBytes int64) (int, []byte, error) {
-	doOnce := func(client *http.Client) (int, []byte, error) {
-		var r io.Reader
-		if bodyText != "" {
-			r = strings.NewReader(bodyText)
+	// Windows 1.x ranked ties by the other metric, then by last use.
+	wins := func(current string, durationFirst bool) bool {
+		if name == current || current == "" {
+			return true
 		}
-		req, err := http.NewRequestWithContext(ctx, method, rawURL, r)
-		if err != nil {
-			return 0, nil, err
+		other := f.NodeUsage[current]
+		if durationFirst && usage.DurationMs != other.DurationMs {
+			return usage.DurationMs > other.DurationMs
 		}
-		for k, v := range headers {
-			req.Header.Set(k, v)
+		a, b := uint64(usage.Upload)+uint64(usage.Download), uint64(other.Upload)+uint64(other.Download)
+		if a != b {
+			return a > b
 		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return 0, nil, err
+		if usage.DurationMs != other.DurationMs {
+			return usage.DurationMs > other.DurationMs
 		}
-		defer resp.Body.Close()
-		data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
-		if err != nil {
-			return resp.StatusCode, nil, err
-		}
-		if int64(len(data)) > maxBytes {
-			return resp.StatusCode, nil, errors.New("response body too large")
-		}
-		return resp.StatusCode, data, nil
-	}
-
-	status, data, err := doOnce(newDirectHTTPClient(15 * time.Second))
-	if err != nil && isTransientConnectionReset(err) && ctx.Err() == nil {
-		select {
-		case <-ctx.Done():
-		case <-time.After(250 * time.Millisecond):
-			status, data, err = doOnce(newDirectHTTPClient(15 * time.Second))
-		}
-	}
-	if err == nil && status < 500 {
-		return status, data, nil
-	}
-	if proxyURL != "" {
-		if pClient, pErr := newProxiedHTTPClient(proxyURL, 15*time.Second); pErr == nil {
-			pStatus, pData, pDoErr := doOnce(pClient)
-			if pDoErr == nil {
-				return pStatus, pData, nil
+		if usage.LastUsedAt != other.LastUsedAt {
+			at, _ := time.Parse(time.RFC3339Nano, usage.LastUsedAt)
+			prev, _ := time.Parse(time.RFC3339Nano, other.LastUsedAt)
+			if !at.Equal(prev) {
+				return at.After(prev)
 			}
 		}
-	} else if hasEnvProxy() {
-		eStatus, eData, eErr := doOnce(newSystemEnvHTTPClient(15 * time.Second))
-		if eErr == nil && eStatus < 500 {
-			return eStatus, eData, nil
+		return name < current
+	}
+	if wins(f.ranks.most, false) {
+		f.ranks.most = name
+	}
+	if wins(f.ranks.longest, true) {
+		f.ranks.longest = name
+	}
+}
+
+func (f *trafficFile) summarizeNodeUsage() TrafficNodeUsageStats {
+	if f.ranks == nil {
+		f.ranks = &usageRanks{}
+		for name, usage := range f.NodeUsage {
+			f.rankNode(name, usage)
 		}
 	}
-	return status, data, err
+	summary := func(name string) *TrafficNodeUsageSummary {
+		if name == "" {
+			return nil
+		}
+		u := f.NodeUsage[name]
+		return &TrafficNodeUsageSummary{Name: name, Upload: u.Upload, Download: u.Download, DurationMs: u.DurationMs, LastUsedAt: u.LastUsedAt}
+	}
+	return TrafficNodeUsageStats{MostUsed: summary(f.ranks.most), LongestUsed: summary(f.ranks.longest)}
 }
 
 type TrafficReporter struct {
-	store               *TrafficStore
-	endpoint            string
-	appVersion          string
-	getProxyURL         func() string
-	onError             func(error)
-	onIdentityInvalid   func()
-	mu                  sync.Mutex
-	reporting           bool
-	stopCh              chan struct{}
-}
-
-func NewTrafficReporter(store *TrafficStore, endpoint, appVersion string, getProxyURL func() string, onError func(error), onIdentityInvalid func()) *TrafficReporter {
-	return &TrafficReporter{
-		store:             store,
-		endpoint:          strings.TrimRight(strings.TrimSpace(endpoint), "/"),
-		appVersion:        appVersion,
-		getProxyURL:       getProxyURL,
-		onError:           onError,
-		onIdentityInvalid: onIdentityInvalid,
-	}
-}
-
-func (r *TrafficReporter) Start() {
-	r.mu.Lock()
-	if r.stopCh != nil {
-		r.mu.Unlock()
-		return
-	}
-	stopCh := make(chan struct{})
-	r.stopCh = stopCh
-	r.mu.Unlock()
-	go func() {
-		ticker := time.NewTicker(10 * time.Minute)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-stopCh:
-				return
-			case <-ticker.C:
-				if err := r.ReportPending(context.Background()); err != nil && r.onError != nil {
-					r.onError(err)
-				}
-			}
-		}
-	}()
-}
-
-func (r *TrafficReporter) Stop() {
-	r.mu.Lock()
-	if r.stopCh != nil {
-		close(r.stopCh)
-		r.stopCh = nil
-	}
-	r.mu.Unlock()
+	transport            *http.Transport
+	store                *TrafficStore
+	endpoint, appVersion string
+	getProxyURL          func() string
+	deviceKey            func() string
 }
 
 func (r *TrafficReporter) Register(ctx context.Context, in TrafficRegistrationInput) (*TrafficIdentity, error) {
@@ -772,21 +760,37 @@ func (r *TrafficReporter) Register(ctx context.Context, in TrafficRegistrationIn
 	if pass == "" {
 		return nil, errors.New("请填写登记口令")
 	}
+	if previous, stats := r.store.snapshot(time.Now(), false); previous != nil && previous.VerificationStatus == "pending" && previous.Name != "" &&
+		!strings.EqualFold(strings.TrimSpace(previous.Name), name) && (stats.PendingUpload > 0 || stats.PendingDownload > 0) {
+		return nil, errors.New("请先使用原姓名完成登记并同步用量")
+	}
 	seed := r.store.GetDeviceSeed()
-	host, _ := os.Hostname()
+	host := strings.TrimSpace(in.DeviceName)
+	if len([]rune(host)) > 120 || strings.ContainsAny(host, "\r\n\x00") {
+		return nil, errors.New("设备名称无效")
+	}
+	if host == "" {
+		host, _ = os.Hostname()
+	}
 	platformName := "darwin"
 	if r.store != nil && r.store.platform != nil {
 		platformName = r.store.platform.PlatformName()
 	}
-	payload, _ := json.Marshal(map[string]any{
+	activation := map[string]any{
 		"name":       name,
 		"passphrase": pass,
 		"deviceSeed": seed,
 		"deviceName": host,
 		"appVersion": r.appVersion,
 		"platform":   platformName,
-	})
-	status, data, err := requestJSONWithFallback(ctx, http.MethodPost, r.endpoint+"/api/activate", string(payload),
+	}
+	if r.deviceKey != nil {
+		if key := r.deviceKey(); journalIDPattern.MatchString(key) {
+			activation["deviceKey"] = strings.ToLower(key)
+		}
+	}
+	payload, _ := json.Marshal(activation)
+	status, data, err := requestJSONWithFallback(ctx, r.transport, http.MethodPost, r.endpoint+"/api/activate", string(payload),
 		map[string]string{"content-type": "application/json"}, r.proxyURL(), 1<<20)
 	if err != nil {
 		return nil, err
@@ -818,27 +822,74 @@ func (r *TrafficReporter) Register(ctx context.Context, in TrafficRegistrationIn
 	}, *resp.Traffic, time.Now())
 }
 
-func (r *TrafficReporter) ReportPending(ctx context.Context) error {
-	r.mu.Lock()
-	if r.reporting {
-		r.mu.Unlock()
-		return nil
+// Only drain batches present when the user clicked sync. A busy connection
+// cannot hold the operation lock indefinitely by adding more samples.
+func (s *TrafficStore) pendingReportCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := s.cached
+	if f == nil || f.Identity == nil || f.Identity.VerificationStatus == "pending" {
+		return 0
 	}
-	r.reporting = true
-	r.mu.Unlock()
-	defer func() {
-		r.mu.Lock()
-		r.reporting = false
-		r.mu.Unlock()
-	}()
+	up, down, count := f.PendingUpload, f.PendingDownload, 0
+	if p := f.PendingReport; p != nil {
+		count++
+		up -= p.Upload
+		down -= p.Download
+	}
+	if p := f.LegacyBatch; p != nil {
+		count++
+		up -= p.Upload
+		down -= p.Download
+	}
+	if up > 0 || down > 0 {
+		count++
+	}
+	return count
+}
 
+type reportDelivery func(context.Context, *pendingTrafficReport, *TrafficIdentity, string) (*ActivationTotals, error)
+
+func (r *TrafficReporter) ReportPending(ctx context.Context) error {
+	return r.drainPending(ctx, r.sendReport)
+}
+
+// The batch ID and amounts are durable before any request. A canceled send
+// may have reached the server, so leave the batch intact for an idempotent retry.
+func (r *TrafficReporter) drainPending(ctx context.Context, deliver reportDelivery) error {
 	if r.endpoint == "" {
 		return nil
 	}
-	rep, id, seed := r.store.GetOrCreatePendingReport(time.Now())
-	if rep == nil || id == nil || seed == "" {
-		return nil
+	for range r.store.pendingReportCount() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rep, id, seed, err := r.store.GetOrCreatePendingReport(time.Now())
+		if err != nil {
+			if isLegacyUsageError(err) {
+				return err
+			}
+			return errors.New("无法保存待报批次，未上报流量")
+		}
+		if rep == nil || id == nil || seed == "" {
+			return nil
+		}
+		totals, err := deliver(ctx, rep, id, seed)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			r.store.MarkReportFailed(rep.ID, err.Error())
+			return err
+		}
+		if err := r.store.MarkReported(rep.ID, rep.Upload, rep.Download, totals, time.Now()); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+func (r *TrafficReporter) sendReport(ctx context.Context, rep *pendingTrafficReport, id *TrafficIdentity, seed string) (*ActivationTotals, error) {
 	bodyBytes, _ := json.Marshal(map[string]any{
 		"reportId":      rep.ID,
 		"userId":        id.UserID,
@@ -852,10 +903,9 @@ func (r *TrafficReporter) ReportPending(ctx context.Context) error {
 	headers := CreateDeviceAuthHeaders(http.MethodPost, urlStr, string(bodyBytes), seed, "", time.Now())
 	headers["content-type"] = "application/json"
 
-	status, data, err := requestJSONWithFallback(ctx, http.MethodPost, urlStr, string(bodyBytes), headers, r.proxyURL(), 1<<20)
+	status, data, err := requestJSONWithFallback(ctx, r.transport, http.MethodPost, urlStr, string(bodyBytes), headers, r.proxyURL(), 1<<20)
 	if err != nil {
-		r.store.MarkReportFailed(rep.ID, err.Error())
-		return err
+		return nil, err
 	}
 	if status < 200 || status >= 300 {
 		var errBody struct {
@@ -863,25 +913,16 @@ func (r *TrafficReporter) ReportPending(ctx context.Context) error {
 		}
 		_ = json.Unmarshal(data, &errBody)
 		msg := fmt.Sprintf("traffic report failed: %d %s", status, errBody.Error)
-		if status == 403 && strings.EqualFold(strings.TrimSpace(errBody.Error), "unknown device") {
-			if r.store.ClearIdentityIfReport(rep.ID, msg) && r.onIdentityInvalid != nil {
-				r.onIdentityInvalid()
-			}
-		} else {
-			r.store.MarkReportFailed(rep.ID, msg)
-		}
-		return errors.New(msg)
+		return nil, errors.New(msg)
 	}
 	var resp struct {
 		OK      bool              `json:"ok"`
 		Traffic *ActivationTotals `json:"traffic"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil || !resp.OK || resp.Traffic == nil {
-		r.store.MarkReportFailed(rep.ID, "traffic report response invalid")
-		return errors.New("traffic report response invalid")
+		return nil, errors.New("traffic report response invalid")
 	}
-	r.store.MarkReported(rep.ID, rep.Upload, rep.Download, resp.Traffic, time.Now())
-	return nil
+	return resp.Traffic, nil
 }
 
 func (r *TrafficReporter) proxyURL() string {
@@ -893,41 +934,38 @@ func (r *TrafficReporter) proxyURL() string {
 
 // TrafficTracker samples Mihomo traffic deltas and recovers stalled Codex connections.
 type TrafficTracker struct {
-	mu              sync.Mutex
-	store           *TrafficStore
-	mihomo          *MihomoProcess
-	onLog           func(string)
-	stopCh          chan struct{}
-	lastUpload      int64
-	lastDownload    int64
-	lastSampleAt    time.Time
-	codexTracked    map[string]struct{ startedAt time.Time; samples int }
-	lastCodexRecov  time.Time
+	flushMu      sync.Mutex
+	record       func(int64, int64, string, int64, time.Time)
+	onSample     func(controllerStats, string)
+	mihomo       *MihomoProcess
+	onLog        func(string)
+	stopCh       chan struct{}
+	lastUpload   int64
+	lastDownload int64
+	lastSampleAt time.Time
+	skipAccount  bool
+	recovery     codexRecovery
+	recheck      *time.Timer
 }
 
-func NewTrafficTracker(store *TrafficStore, mihomo *MihomoProcess, onLog func(string)) *TrafficTracker {
+func NewTrafficTracker(record func(int64, int64, string, int64, time.Time), mihomo *MihomoProcess, onLog func(string)) *TrafficTracker {
 	return &TrafficTracker{
-		store:  store,
+		record: record,
 		mihomo: mihomo,
 		onLog:  onLog,
-		codexTracked: map[string]struct {
-			startedAt time.Time
-			samples   int
-		}{},
 	}
 }
 
 func (t *TrafficTracker) Start() {
-	t.mu.Lock()
+	t.flushMu.Lock()
+	defer t.flushMu.Unlock()
 	if t.stopCh != nil {
-		t.mu.Unlock()
 		return
 	}
 	stopCh := make(chan struct{})
 	t.stopCh = stopCh
 	t.lastUpload, t.lastDownload = 0, 0
-	t.lastSampleAt = time.Time{}
-	t.mu.Unlock()
+	t.lastSampleAt = time.Now()
 	go func() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
@@ -936,38 +974,90 @@ func (t *TrafficTracker) Start() {
 			case <-stopCh:
 				return
 			case <-ticker.C:
-				_ = t.Flush(context.Background())
+			case <-t.mihomo.routeHint:
 			}
+			t.flushMu.Lock()
+			if t.stopCh == stopCh {
+				_ = t.sample(context.Background())
+			}
+			t.flushMu.Unlock()
 		}
 	}()
 }
 
 func (t *TrafficTracker) Stop() {
-	t.mu.Lock()
+	t.flushMu.Lock()
+	defer t.flushMu.Unlock()
 	if t.stopCh != nil {
 		close(t.stopCh)
 		t.stopCh = nil
 	}
 	t.lastUpload, t.lastDownload = 0, 0
 	t.lastSampleAt = time.Time{}
-	t.codexTracked = map[string]struct {
-		startedAt time.Time
-		samples   int
-	}{}
-	t.mu.Unlock()
+	t.skipAccount = false
+	t.recovery.tracked = nil
+	if t.recheck != nil {
+		t.recheck.Stop()
+		t.recheck = nil
+	}
+}
+
+// Account changes take a final sample under the same lock as periodic
+// accounting. No partial interval is charged to the next identity.
+func (t *TrafficTracker) cutover(ctx context.Context, commit func() error) error {
+	t.flushMu.Lock()
+	defer t.flushMu.Unlock()
+	if err := t.sample(ctx); err != nil {
+		return err
+	}
+	return commit()
 }
 
 func (t *TrafficTracker) Flush(ctx context.Context) error {
+	t.flushMu.Lock()
+	defer t.flushMu.Unlock()
+	return t.sample(ctx)
+}
+func (t *TrafficTracker) sample(ctx context.Context) error {
+	if t.stopCh == nil {
+		return nil
+	}
 	if !t.mihomo.IsRunning() {
 		return nil
 	}
-	stats, err := t.mihomo.GetRuntimeStats(ctx, true)
+	stats, err := t.mihomo.readStats(ctx, true)
 	if err != nil {
 		return err
 	}
-	node, _ := t.mihomo.GetCurrentNode(ctx)
+	node := t.mihomo.sampledNode(ctx, stats.Selected)
 	now := time.Now()
-	t.mu.Lock()
+	t.addSample(stats.RuntimeStats, node, now)
+	if t.onSample != nil {
+		t.onSample(stats, node)
+	}
+	t.observeCodexConnections(ctx, stats.Waiting, now)
+	return nil
+}
+
+// A selection already has to read the old route. Settle its byte and time
+// counters before making the first change. A periodic sample that finished
+// during that read wins, as applying older totals would count a reset twice.
+func (t *TrafficTracker) beforeNodeChange(target string) selectionSample {
+	return func(at time.Time, groups map[string]mihomoProxyItem, stats RuntimeStats) {
+		sel, _ := findCurrentSelector(groups)
+		current := resolveCurrentNode(groups, sel)
+		if current == "" || current == target {
+			return
+		}
+		t.flushMu.Lock()
+		defer t.flushMu.Unlock()
+		if t.stopCh != nil && !at.Before(t.lastSampleAt) {
+			t.addSample(stats, current, at)
+		}
+	}
+}
+
+func (t *TrafficTracker) addSample(stats RuntimeStats, node string, now time.Time) {
 	var upDelta, downDelta, durMs int64
 	if !t.lastSampleAt.IsZero() {
 		if stats.UploadTotal >= t.lastUpload {
@@ -985,71 +1075,9 @@ func (t *TrafficTracker) Flush(ctx context.Context) error {
 	t.lastUpload = stats.UploadTotal
 	t.lastDownload = stats.DownloadTotal
 	t.lastSampleAt = now
-	t.mu.Unlock()
 
 	if upDelta > 0 || downDelta > 0 || (node != "" && durMs > 0) {
-		t.store.AddTraffic(upDelta, downDelta, node, durMs, now)
+		t.record(upDelta, downDelta, node, durMs, now)
 	}
-	t.observeCodexConnections(ctx, stats.Connections, now)
-	return nil
+	t.skipAccount = false
 }
-
-func (t *TrafficTracker) observeCodexConnections(ctx context.Context, conns []RuntimeConnectionStats, now time.Time) {
-	t.mu.Lock()
-	live := map[string]bool{}
-	var stalledID string
-	for _, c := range conns {
-		if c.ID == "" || c.Metadata == nil {
-			continue
-		}
-		live[c.ID] = true
-		proc := strings.ToLower(filepath.Base(strings.TrimSpace(c.Metadata.Process)))
-		host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(c.Metadata.Host), "."))
-		isOpenAI := false
-		for _, d := range codexDNSDomains {
-			if host == d || strings.HasSuffix(host, "."+d) {
-				isOpenAI = true
-				break
-			}
-		}
-		if proc != "codex" || !strings.EqualFold(c.Metadata.Network, "tcp") || !isOpenAI || c.Download != 0 || c.Upload > 8*1024 {
-			delete(t.codexTracked, c.ID)
-			continue
-		}
-		entry, ok := t.codexTracked[c.ID]
-		if !ok {
-			started := now
-			if parsed, err := time.Parse(time.RFC3339Nano, c.Start); err == nil && !parsed.After(now) {
-				started = parsed
-			}
-			entry.startedAt = started
-		}
-		entry.samples++
-		t.codexTracked[c.ID] = entry
-		if stalledID == "" && entry.samples >= 2 && now.Sub(entry.startedAt) >= 8*time.Second && now.Sub(t.lastCodexRecov) >= 30*time.Second {
-			stalledID = c.ID
-		}
-	}
-	for id := range t.codexTracked {
-		if !live[id] {
-			delete(t.codexTracked, id)
-		}
-	}
-	if stalledID != "" {
-		t.lastCodexRecov = now
-		delete(t.codexTracked, stalledID)
-	}
-	t.mu.Unlock()
-
-	if stalledID != "" {
-		if err := t.mihomo.CloseConnection(ctx, stalledID); err == nil {
-			_ = t.mihomo.FlushDNSCache(ctx)
-			if t.onLog != nil {
-				t.onLog("已恢复无响应的 Codex 连接")
-			}
-		}
-	}
-}
-
-// Keep bytes package imported if needed in future.
-var _ = bytes.NewReader

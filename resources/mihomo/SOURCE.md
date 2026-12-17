@@ -1,0 +1,15 @@
+# Mihomo 源码与构建
+
+Windows x64 和 macOS Apple Silicon 使用同一份 [MetaCubeX/mihomo v1.19.28 源码](https://github.com/MetaCubeX/mihomo/tree/cbd11db1e13a75d8e680e0fe7742c95be4cba2be)，作为独立程序运行。上游提交、压缩包长度与 SHA256 在 [manifest.json](manifest.json) 固定。许可证见 [GPL 3.0](LICENSE-GPL-3.0.txt)。
+
+YouYu 从该提交构建客户端专用版本。两端都关闭 gVisor 构建标签，使用系统网络栈。构建脚本修改出站与监听解析器，裁去未启用的协议和服务端监听实现。具体差异以 [构建脚本](../../native/mygo/product/build-mihomo-lean.mjs) 中的列表为准。同一份源码在原有认证控制器中增加按节点下载测速，实现在 [hub/route](hub/route/youyu_bandwidth.go)。单次只访问固定的 HTTPS 测速地址，按选择的出站连接，不调整分组，不另开端口。严格地区策略在切换前用所选出站访问固定的 Cloudflare 跟踪地址，仅返回两位地区码。[节点清单](hub/route/youyu_catalog.go)合并读取分组、来源、节点名和最近延迟，静态清单再次读取时只传实时选点和分组延迟。[分组索引](tunnel/youyu_routes.go)在内核更新配置时一次生成，实时选点仍从对应分组读取。界面需要的连接数使用现有连接表计数，与流量总量随同一请求返回，不附带连接明细。按请求取消测速，不将主动取消记录为节点失效。[连接摘要](hub/route/youyu_connections.go)仅在本机控制器返回总量、采样需要的等待中连接与分组，连通测试按本机源端口查实际线路。[被动故障提示](tunnel/youyu_health.go)只计分组的 TCP 最终连接结果，单连接内部重试不重复计数。短时连续失败首次达标时只经已有标准输出发送固定提示，主程序再通过认证控制器取回分组和时间核对。保留周期采样，不记录目的地址。主程序通过标准输入交给内核配置。[配置解析](config/youyu_policy.go)直接读取应用生成的大型 JSON 节点和规则，运行设置仍由原 YAML 解析器处理。其他格式保留原有解析路径。该模式解析失败时返回 78，创建监听后输出就绪提示，释放初始配置原文，忽略 SIGHUP 以免重载已失效的配置。热更新仍走认证控制器。改动和本地 TLS 测试同属 GPL 3.0，随内核对应源码一起分发。应用目录下只有一份内核。开启 TUN 时，受限的中继进程使用同一个文件。
+
+在 macOS 上，[主进程退出处理](youyu_parent_darwin.go)通过独立的匿名管道感知主程序异常退出，让受管内核结束。正常停止仍由主程序先还原代理。配置校验和 TUN 中继不使用此管道。
+
+## 核验与复现
+
+在仓库根目录安装开发依赖后运行 `npm run build:core` 和 `npm run validate:mihomo`。核验包含上游压缩包、实际裁剪后的对应源码包、构建脚本、许可证和当前平台内核。已安装的程序不需要在启动时下载内核。
+
+2.0 的公开 Release 须随附 `YouYu-<应用版本>-Mihomo-v1.19.28-source.tar.gz`。归档来自实际编译的目录，包含裁剪后的源码、上游 go.mod 和 go.sum、构建说明 YouYu-build.txt、构建脚本及锁定清单。解压后可按说明在 mihomo 目录中重建。用于分发的内核若经过系统代码签名，最终文件摘要须以分发清单为准。`Mihomo-source.json` 保留签名前的构建记录。
+
+旧 1.x Windows 原版二进制及其来源对照保留在 [v1.8.7](https://github.com/fishknowsss/YouYu/tree/v1.8.7/resources/mihomo/win-x64)。

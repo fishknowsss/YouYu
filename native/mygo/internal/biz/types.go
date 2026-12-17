@@ -74,9 +74,10 @@ func (n *NullableString) UnmarshalJSON(data []byte) error {
 }
 
 type ProxyNode struct {
+	checkedAt int64
 	Name      string `json:"name"`
-	Delay     *int   `json:"delay,omitempty"`
-	Active    bool   `json:"active,omitempty"`
+	Delay     int    `json:"delay,omitzero"`
+	Active    bool   `json:"active,omitzero"`
 	TestState string `json:"testState,omitempty"`
 }
 
@@ -92,7 +93,7 @@ type NodeAvailabilitySnapshot struct {
 type CurrentNodeHealth struct {
 	NodeName       string                   `json:"nodeName"`
 	DelayStatus    string                   `json:"delayStatus"`
-	Delay          *int                     `json:"delay,omitempty"`
+	Delay          int                      `json:"delay,omitzero"`
 	DelayCheckedAt string                   `json:"delayCheckedAt,omitempty"`
 	Availability   NodeAvailabilitySnapshot `json:"availability"`
 }
@@ -103,37 +104,27 @@ type StrategyGroup struct {
 	Target string `json:"target"`
 	Active bool   `json:"active"`
 	Now    string `json:"now,omitempty"`
-	Delay  *int   `json:"delay,omitempty"`
+	Delay  int    `json:"delay,omitzero"`
 }
 
 type RuntimeConnectionMetadata struct {
-	Network         string `json:"network,omitempty"`
-	Type            string `json:"type,omitempty"`
-	Host            string `json:"host,omitempty"`
-	DestinationIP   string `json:"destinationIP,omitempty"`
-	Process         string `json:"process,omitempty"`
-	ProcessPath     string `json:"processPath,omitempty"`
-	SourceIP        string `json:"sourceIP,omitempty"`
-	SourcePort      string `json:"sourcePort,omitempty"`
-	DestinationPort string `json:"destinationPort,omitempty"`
+	Network string `json:"network"`
+	Host    string `json:"host"`
+	Process string `json:"process"`
 }
 
 type RuntimeConnectionStats struct {
 	ID       string                     `json:"id,omitempty"`
 	Start    string                     `json:"start,omitempty"`
-	Upload   int64                      `json:"upload,omitempty"`
-	Download int64                      `json:"download,omitempty"`
-	Chains   []string                   `json:"chains,omitempty"`
-	Rule     string                     `json:"rule,omitempty"`
-	Payload  string                     `json:"rulePayload,omitempty"`
+	Upload   *int64                     `json:"upload,omitempty"`
+	Download *int64                     `json:"download,omitempty"`
 	Metadata *RuntimeConnectionMetadata `json:"metadata,omitempty"`
 }
 
 type RuntimeStats struct {
-	ActiveConnections int                      `json:"activeConnections"`
-	UploadTotal       int64                    `json:"uploadTotal"`
-	DownloadTotal     int64                    `json:"downloadTotal"`
-	Connections       []RuntimeConnectionStats `json:"connections,omitempty"`
+	ActiveConnections int   `json:"activeConnections"`
+	UploadTotal       int64 `json:"uploadTotal"`
+	DownloadTotal     int64 `json:"downloadTotal"`
 }
 
 type TrafficIdentity struct {
@@ -187,7 +178,7 @@ type RemoteControlConfig struct {
 	Version               int      `json:"version"`
 	Enabled               bool     `json:"enabled"`
 	ConfigSource          string   `json:"configSource,omitempty"`
-	CanEditManagedConfig  bool     `json:"canEditManagedConfig,omitempty"`
+	CanEditManagedConfig  bool     `json:"canEditManagedConfig,omitzero"`
 	SubscriptionURL       string   `json:"subscriptionUrl,omitempty"`
 	RuleProfile           string   `json:"ruleProfile,omitempty"`
 	PreferredRegion       string   `json:"preferredRegion,omitempty"`
@@ -248,14 +239,16 @@ type AppDiagnostics struct {
 }
 
 type AppUpdateSnapshot struct {
-	CurrentVersion   string   `json:"currentVersion"`
-	BuildChannel     string   `json:"buildChannel"`
-	UpdateChannel    string   `json:"updateChannel"`
-	Status           string   `json:"status"`
-	AvailableVersion string   `json:"availableVersion,omitempty"`
-	Percent          *float64 `json:"percent,omitempty"`
-	CheckedAt        string   `json:"checkedAt,omitempty"`
-	Message          string   `json:"message,omitempty"`
+	CurrentVersion   string  `json:"currentVersion"`
+	BuildChannel     string  `json:"buildChannel"`
+	UpdateChannel    string  `json:"updateChannel"`
+	Status           string  `json:"status"`
+	AvailableVersion string  `json:"availableVersion,omitempty"`
+	Percent          float64 `json:"percent,omitzero"`
+	Transferred      int64   `json:"transferredBytes,omitzero"`
+	Total            int64   `json:"totalBytes,omitzero"`
+	CheckedAt        string  `json:"checkedAt,omitempty"`
+	Message          string  `json:"message,omitempty"`
 }
 
 type NodeSelectionNotice struct {
@@ -264,9 +257,13 @@ type NodeSelectionNotice struct {
 }
 
 type AppSnapshot struct {
+	NodeListUnavailable   bool                   `json:"nodeListUnavailable,omitzero"`
+	CloudRuleProfile      string                 `json:"cloudRuleProfile,omitempty"`
+	CloudEnabled          bool                   `json:"cloudEnabled"`
 	Status                string                 `json:"status"`
 	CurrentNode           string                 `json:"currentNode"`
 	Nodes                 []ProxyNode            `json:"nodes"`
+	NodesRevision         uint64                 `json:"nodesRevision,omitzero"`
 	NodeHealth            CurrentNodeHealth      `json:"nodeHealth"`
 	Strategies            []StrategyGroup        `json:"strategies"`
 	Mode                  string                 `json:"mode"`
@@ -280,6 +277,7 @@ type AppSnapshot struct {
 	Runtime               RuntimeStats           `json:"runtime"`
 	Traffic               PersistentTrafficStats `json:"traffic"`
 	TrafficIdentity       *TrafficIdentity       `json:"trafficIdentity,omitempty"`
+	RegistrationDraft     *RegistrationDraft     `json:"registrationDraft,omitempty"`
 	UserNotice            *UserNotice            `json:"userNotice,omitempty"`
 	NodeSelectionNotice   *NodeSelectionNotice   `json:"nodeSelectionNotice,omitempty"`
 	SubscriptionURL       string                 `json:"subscriptionUrl"`
@@ -293,7 +291,13 @@ type OperationRequest struct {
 	RequestID string `json:"requestId"`
 }
 
+// The UI can resume an old registration, but never receives stored secrets.
+type RegistrationDraft struct {
+	Name       string `json:"name"`
+	DeviceName string `json:"deviceName,omitempty"`
+}
 type TrafficRegistrationInput struct {
+	DeviceName string `json:"deviceName,omitempty"`
 	Name       string `json:"name"`
 	Passphrase string `json:"passphrase"`
 }

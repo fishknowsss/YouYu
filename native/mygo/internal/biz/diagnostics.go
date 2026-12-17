@@ -12,25 +12,26 @@ import (
 )
 
 const (
-	DiagnosticLogCapacity       = 200
-	DiagnosticSnapshotLogLimit  = 80
-	DiagnosticLogMessageLimit   = 4096
-	DiagnosticCoalesceWindow    = 2 * time.Minute
+	DiagnosticLogCapacity      = 200
+	DiagnosticSnapshotLogLimit = 7 // last seven rows on Home, exports use the full buffer
+	DiagnosticLogMessageLimit  = 4096
+	DiagnosticCoalesceWindow   = 2 * time.Minute
 )
 
 type diagnosticEntry struct {
-	summaryMessage string
-	exportMessage  string
-	coalesceKey    string
-	firstAt        time.Time
-	lastAt         time.Time
-	occurrences    int
+	summaryMessage   string
+	formattedSummary string
+	exportMessage    string
+	coalesceKey      string
+	firstAt          time.Time
+	lastAt           time.Time
+	occurrences      int
 }
 
 type DiagnosticLogBuffer struct {
 	mu       sync.Mutex
 	capacity int
-	entries  []diagnosticEntry
+	entries  []*diagnosticEntry
 	dropped  int
 }
 
@@ -39,18 +40,6 @@ func NewDiagnosticLogBuffer() *DiagnosticLogBuffer {
 }
 
 func (b *DiagnosticLogBuffer) Capacity() int { return b.capacity }
-
-func (b *DiagnosticLogBuffer) Size() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return len(b.entries)
-}
-
-func (b *DiagnosticLogBuffer) DroppedCount() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.dropped
-}
 
 func (b *DiagnosticLogBuffer) Append(input string) {
 	b.AppendAt(input, time.Now())
@@ -66,11 +55,14 @@ func (b *DiagnosticLogBuffer) AppendAt(input string, at time.Time) {
 		return
 	}
 	exportMsg := boundString(safe, DiagnosticLogMessageLimit)
+	// Only extract destinations from text that has already been redacted.
 	summaryMsg := exportMsg
-	key := "message:" + exportMsg
-	if target, network, ok := parseMihomoDialWarning(trimmed); ok {
-		summaryMsg = boundString(toSafeDiagnosticLine(fmt.Sprintf("连接警告：%s 访问失败（%s）", target, network)), DiagnosticLogMessageLimit)
+	var key string
+	if target, network, ok := parseMihomoDialWarning(safe); ok {
+		summaryMsg = boundString("连接警告："+target+" 访问失败（"+network+"）", DiagnosticLogMessageLimit)
 		key = mihomoCoalesceKey(safe)
+	} else {
+		key = "message:" + exportMsg
 	}
 
 	b.mu.Lock()
@@ -83,45 +75,50 @@ func (b *DiagnosticLogBuffer) AppendAt(input string, at time.Time) {
 		if elapsed >= 0 && elapsed <= DiagnosticCoalesceWindow {
 			entry := b.entries[i]
 			entry.summaryMessage = summaryMsg
+			entry.formattedSummary = ""
 			entry.exportMessage = exportMsg
 			entry.lastAt = at
 			entry.occurrences++
-			if i != len(b.entries)-1 {
-				b.entries = append(b.entries[:i], b.entries[i+1:]...)
-				b.entries = append(b.entries, entry)
-			} else {
-				b.entries[i] = entry
-			}
+			b.moveToEnd(i)
 			return
 		}
 		break
 	}
-	b.entries = append(b.entries, diagnosticEntry{
-		summaryMessage: summaryMsg,
-		exportMessage:  exportMsg,
-		coalesceKey:    key,
-		firstAt:        at,
-		lastAt:         at,
-		occurrences:    1,
-	})
-	if len(b.entries) > b.capacity {
-		excess := len(b.entries) - b.capacity
-		b.entries = append([]diagnosticEntry(nil), b.entries[excess:]...)
-		b.dropped += excess
+	var entry *diagnosticEntry
+	if len(b.entries) == b.capacity {
+		entry = b.entries[0]
+		b.moveToEnd(0)
+		b.dropped++
+	} else {
+		entry = new(diagnosticEntry)
+		b.entries = append(b.entries, entry)
+	}
+	*entry = diagnosticEntry{
+		summaryMessage: summaryMsg, exportMessage: exportMsg, coalesceKey: key,
+		firstAt: at, lastAt: at, occurrences: 1,
 	}
 }
 
-func (b *DiagnosticLogBuffer) GetLogs(limit int) []string {
-	return b.formatLogs(limit, false)
+// Keep the buffer in display order. Move references only, and reuse the
+// oldest entry when full instead of allocating a new slice for each warning.
+func (b *DiagnosticLogBuffer) moveToEnd(i int) {
+	entry := b.entries[i]
+	copy(b.entries[i:], b.entries[i+1:])
+	b.entries[len(b.entries)-1] = entry
 }
 
-func (b *DiagnosticLogBuffer) GetExportLogs(limit int) []string {
-	return b.formatLogs(limit, true)
-}
-
-func (b *DiagnosticLogBuffer) formatLogs(limit int, export bool) []string {
+func (b *DiagnosticLogBuffer) snapshot(limit int, export bool) (lines []string, count, dropped int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.formatLocked(limit, export), len(b.entries), b.dropped
+}
+
+func (b *DiagnosticLogBuffer) GetLogs(limit int) []string {
+	logs, _, _ := b.snapshot(limit, false)
+	return logs
+}
+
+func (b *DiagnosticLogBuffer) formatLocked(limit int, export bool) []string {
 	if limit <= 0 || len(b.entries) == 0 {
 		return []string{}
 	}
@@ -131,20 +128,24 @@ func (b *DiagnosticLogBuffer) formatLogs(limit int, export bool) []string {
 	}
 	out := make([]string, 0, len(b.entries)-start)
 	for _, e := range b.entries[start:] {
-		msg := e.summaryMessage
 		if export {
-			msg = e.exportMessage
+			out = append(out, e.format(e.exportMessage))
+			continue
 		}
-		if e.occurrences <= 1 {
-			out = append(out, fmt.Sprintf("%s %s", e.lastAt.Format("2006-01-02 15:04:05"), msg))
-		} else {
-			out = append(out, fmt.Sprintf("%s - %s %s（重复 %d 次）",
-				e.firstAt.Format("2006-01-02 15:04:05"),
-				e.lastAt.Format("2006-01-02 15:04:05"),
-				msg, e.occurrences))
+		if e.formattedSummary == "" {
+			e.formattedSummary = e.format(e.summaryMessage)
 		}
+		out = append(out, e.formattedSummary)
 	}
 	return out
+}
+
+func (e *diagnosticEntry) format(msg string) string {
+	const layout = "2006-01-02 15:04:05"
+	if e.occurrences <= 1 {
+		return e.lastAt.Format(layout) + " " + msg
+	}
+	return fmt.Sprintf("%s - %s %s（重复 %d 次）", e.firstAt.Format(layout), e.lastAt.Format(layout), msg, e.occurrences)
 }
 
 var (
@@ -169,18 +170,44 @@ var (
 )
 
 func RedactDiagnosticText(input string) string {
-	s := reURL.ReplaceAllStringFunc(input, redactURL)
-	s = reUserPathMac.ReplaceAllString(s, "/Users/[已隐藏]")
-	s = reUserPathWin.ReplaceAllString(s, "${1}[已隐藏]")
-	s = reLineSensitive.ReplaceAllString(s, "${1}${2}${3}${4}[已隐藏]")
-	s = reBearer.ReplaceAllString(s, "Bearer [已隐藏]")
-	s = reBasic.ReplaceAllString(s, "Basic [已隐藏]")
-	s = reSensitiveKey.ReplaceAllString(s, "${1}${2}${3}${4}[已隐藏]")
-	s = reEmail.ReplaceAllString(s, "[已隐藏邮箱]")
-	s = reJWT.ReplaceAllString(s, "[已隐藏标识]")
-	s = reUUID.ReplaceAllString(s, "[已隐藏标识]")
-	s = reLongHex.ReplaceAllString(s, "[已隐藏标识]")
-	s = reLongToken.ReplaceAllString(s, "[已隐藏标识]")
+	// Skip only patterns missing a required literal or minimum byte length.
+	// Preserve the replacement order, including nested URLs and credentials.
+	s := input
+	if strings.Contains(s, "://") {
+		s = reURL.ReplaceAllStringFunc(s, redactURL)
+	}
+	if strings.Contains(s, "/") {
+		s = reUserPathMac.ReplaceAllString(s, "/Users/[已隐藏]")
+	}
+	if strings.ContainsAny(s, "/\\") {
+		s = reUserPathWin.ReplaceAllString(s, "${1}[已隐藏]")
+	}
+	keys := strings.ContainsAny(s, ":=：")
+	if keys {
+		s = reLineSensitive.ReplaceAllString(s, "${1}${2}${3}${4}[已隐藏]")
+	}
+	if strings.ContainsAny(s, "Bb") {
+		s = reBearer.ReplaceAllString(s, "Bearer [已隐藏]")
+		s = reBasic.ReplaceAllString(s, "Basic [已隐藏]")
+	}
+	if keys {
+		s = reSensitiveKey.ReplaceAllString(s, "${1}${2}${3}${4}[已隐藏]")
+	}
+	if strings.Contains(s, "@") {
+		s = reEmail.ReplaceAllString(s, "[已隐藏邮箱]")
+	}
+	if strings.Contains(s, "eyJ") {
+		s = reJWT.ReplaceAllString(s, "[已隐藏标识]")
+	}
+	if len(s) >= 36 && strings.Contains(s, "-") {
+		s = reUUID.ReplaceAllString(s, "[已隐藏标识]")
+	}
+	if len(s) >= 32 {
+		s = reLongHex.ReplaceAllString(s, "[已隐藏标识]")
+	}
+	if len(s) >= 40 {
+		s = reLongToken.ReplaceAllString(s, "[已隐藏标识]")
+	}
 	return s
 }
 
@@ -211,11 +238,19 @@ func toSafeDiagnosticLine(v string) string {
 }
 
 func boundString(s string, maxRunes int) string {
-	r := []rune(s)
-	if len(r) <= maxRunes {
-		return s
+	if len(s) > maxRunes {
+		n, cut := 0, 0
+		for i := range s {
+			if n == maxRunes {
+				return s[:cut] + "…"
+			}
+			if n == maxRunes-1 {
+				cut = i
+			}
+			n++
+		}
 	}
-	return string(r[:maxRunes-1]) + "…"
+	return s
 }
 
 func parseMihomoDialWarning(msg string) (string, string, bool) {
@@ -284,7 +319,7 @@ type DiagnosticReportInput struct {
 	Platform        string
 	Architecture    string
 	OSRelease       string
-	Features        FeatureSettings
+	Features        *FeatureSettings
 	Ports           RuntimePorts
 	LastError       string
 	Logs            []string
@@ -309,13 +344,17 @@ func BuildDiagnosticReport(in DiagnosticReportInput) string {
 		fmt.Sprintf("日志条数: %d", len(in.Logs)),
 		fmt.Sprintf("日志容量: %d 条", in.LogCapacity),
 		fmt.Sprintf("已丢弃较早日志: %d 条", in.DroppedLogCount),
-		"系统代理: " + fmtBool(in.Features.SystemProxyEnabled),
-		"DNS 增强: " + fmtBool(in.Features.DNSEnhanced),
-		"流量识别: " + fmtBool(in.Features.SnifferEnabled),
-		"TUN: " + fmtBool(in.Features.TUNEnabled),
-		fmt.Sprintf("运行端口: mixed=%d, controller=%d, dns=%d", in.Ports.MixedPort, in.Ports.ControllerPort, in.Ports.DNSPort),
-		"",
 	}
+	if in.Features == nil {
+		lines = append(lines, "无法读取网络设置")
+	} else {
+		lines = append(lines,
+			"系统代理: "+fmtBool(in.Features.SystemProxyEnabled),
+			"DNS 增强: "+fmtBool(in.Features.DNSEnhanced),
+			"流量识别: "+fmtBool(in.Features.SnifferEnabled),
+			"TUN: "+fmtBool(in.Features.TUNEnabled))
+	}
+	lines = append(lines, fmt.Sprintf("运行端口: mixed=%d, controller=%d, dns=%d", in.Ports.MixedPort, in.Ports.ControllerPort, in.Ports.DNSPort), "")
 	lastErr := "无"
 	if strings.TrimSpace(in.LastError) != "" {
 		lastErr = toSafeDiagnosticLine(in.LastError)

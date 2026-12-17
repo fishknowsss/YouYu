@@ -1,14 +1,11 @@
 package biz
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -17,15 +14,28 @@ import (
 	"time"
 )
 
-type TunnelFunc func(op string, port int) error
+// TunnelTarget is produced by the managed, authenticated core, never by a
+// renderer or an imported profile.
+type TunnelTarget struct {
+	ProcessID uint32
+	MixedPort int
+	DNSPort   int
+}
+type TunnelFunc func(context.Context, string, TunnelTarget) error
 
 type Options struct {
-	ResourcesDir string
-	DataDir      string
-	AppVersion   string
-	Endpoint     string
-	TunnelCall   TunnelFunc
-	Platform     PlatformAdapter
+	DeviceKey      func() string
+	ResourcesDir   string
+	MihomoSHA256   string
+	DataDir        string
+	AppVersion     string
+	Update         func() AppUpdateSnapshot
+	OnSnapshot     func(AppSnapshot)
+	OnConnectivity func(context.Context, ConnectivityProgress)
+	OnNodeTests    func(context.Context, NodeTestProgress)
+	Endpoint       string
+	TunnelCall     TunnelFunc
+	Platform       PlatformAdapter
 }
 
 type Service struct {
@@ -36,12 +46,14 @@ type Service struct {
 
 	settings *SettingsStore
 	traffic  *TrafficStore
-	remote   *RemoteConfigClient
-	health   *NodeHealthStore
-	logs     *DiagnosticLogBuffer
-	mihomo   *MihomoProcess
-	reporter *TrafficReporter
-	tracker  *TrafficTracker
+	cloud    atomic.Pointer[cloudSession]
+	// A failed local write must never resurrect a revoked cloud session.
+	optOutPending  bool          // guarded by opMu
+	unsavedAccount *TrafficStore // local retry only, guarded by opMu
+	health         *NodeHealthStore
+	logs           *DiagnosticLogBuffer
+	mihomo         *MihomoProcess
+	tracker        *TrafficTracker
 
 	opMu            sync.Mutex // serializes lifecycle, settings, switch & wake mutations
 	stateMu         sync.Mutex
@@ -54,37 +66,41 @@ type Service struct {
 	lastError       string
 	errorCount      int
 	subRevision     int
-	lastWakeSync    time.Time
 	sleeping        bool
-	sleepStartedAt  time.Time
 
-	opsMu      sync.Mutex
-	activeOps  map[string]context.CancelFunc
-	nodeTestMu sync.Mutex
-	nodeCancel context.CancelFunc
+	opsMu       sync.Mutex
+	startCancel context.CancelFunc
+	optInCancel context.CancelFunc // cancels only an unpublished session transition
+	activeOps   map[string]*context.CancelFunc
+	nodeTestMu  sync.Mutex
+	nodeCancel  *context.CancelFunc
 
-	watchMu    sync.Mutex
-	watchCmd   *exec.Cmd
-	watchStop  chan struct{}
+	subscriptionCancel *context.CancelFunc // only while fetching outside opMu
+	autoCancel         *context.CancelFunc // guarded by opMu
+	selectionNoticeID  int
+	watchStop          context.CancelFunc // protected by opMu
+	closeMu            sync.Mutex
 
+	changes    chan struct{}
+	samples    chan RuntimeStats
+	lastNode   string // protected by stateMu
 	schedStop  chan struct{}
-	schedMu    sync.Mutex
 	schedReset chan struct{}
+}
+
+func UpdateChannel() string {
+	if runtime.GOOS == "windows" {
+		return "windows-x64"
+	}
+	return "mac-arm64"
 }
 
 func NewService(opts Options) (*Service, error) {
 	if err := os.MkdirAll(opts.DataDir, 0700); err != nil {
 		return nil, err
 	}
-	endpoint := strings.TrimSpace(opts.Endpoint)
-	if endpoint == "" {
-		if raw, err := os.ReadFile(filepath.Join(opts.ResourcesDir, "traffic-api-url.txt")); err == nil {
-			endpoint = strings.TrimSpace(string(raw))
-		}
-	}
-	opts.Endpoint = endpoint
 	if opts.TunnelCall == nil {
-		opts.TunnelCall = func(string, int) error { return errors.New("TUN 服务不可用") }
+		opts.TunnelCall = func(context.Context, string, TunnelTarget) error { return errors.New("TUN 服务不可用") }
 	}
 	platform := opts.Platform
 	if platform == nil {
@@ -96,87 +112,228 @@ func NewService(opts Options) (*Service, error) {
 		proxyRec:   filepath.Join(opts.DataDir, "proxy-ownership.plist"),
 		resumeFile: filepath.Join(opts.DataDir, "resume-update.json"),
 		settings:   NewSettingsStore(opts.DataDir),
-		traffic:    NewTrafficStore(opts.DataDir, platform),
+		traffic:    &TrafficStore{filePath: filepath.Join(opts.DataDir, "local-usage.json"), localOnly: true},
 		health:     NewNodeHealthStore(opts.DataDir),
 		logs:       NewDiagnosticLogBuffer(),
 		status:     "stopped",
-		activeOps:  map[string]context.CancelFunc{},
+		activeOps:  map[string]*context.CancelFunc{},
+		changes:    make(chan struct{}, 1),
+		samples:    make(chan RuntimeStats, 1),
 		schedStop:  make(chan struct{}),
 		schedReset: make(chan struct{}, 1),
 	}
-	s.remote = NewRemoteConfigClient(opts.DataDir, opts.Endpoint, opts.AppVersion, s.traffic)
+	binary := "mihomo"
+	if runtime.GOOS == "windows" {
+		binary = "mihomo.exe"
+		s.proxyRec = filepath.Join(opts.DataDir, "system-proxy-ownership.json")
+	}
+	// The previous process may have died with the OS still pointing at
+	// its listener. Restore that endpoint before any unrelated data can
+	// fail to load, including a large or damaged traffic ledger.
+	recoveryErr := s.restoreNetwork(context.Background())
+	if err := s.traffic.loadLocal(); err != nil {
+		if recoveryErr != nil {
+			return nil, fmt.Errorf("系统代理尚未恢复。%w", err)
+		}
+		return nil, err
+	}
+	if s.traffic.localRestored {
+		s.logs.Append("已从备份恢复本机流量")
+	}
+	if recoveryErr != nil {
+		s.recoveryNeeded = true
+		s.recordError(recoveryErr)
+	}
 	s.mihomo = NewMihomoProcess(
-		filepath.Join(opts.ResourcesDir, "mihomo"),
+		filepath.Join(opts.ResourcesDir, binary),
 		opts.DataDir,
 		platform,
 		func(line string) { s.logs.Append(line) },
 		func(reason string) {
-			s.recordError(errors.New("代理内核意外退出"))
 			go func() {
 				s.opMu.Lock()
 				defer s.opMu.Unlock()
-				_ = s.stopLocked(context.Background())
+				// A stale exit notification must not stop a replacement core.
+				if s.closing.Load() || s.mihomo.IsRunning() {
+					return
+				}
+				s.stateMu.Lock()
+				active := s.status == "running"
+				s.stateMu.Unlock()
+				if !active {
+					return
+				}
+				s.recordError(errors.New("代理内核意外退出"))
+				if err := s.stopLocked(context.Background()); err != nil {
+					s.recordError(err)
+				}
 			}()
 		},
 	)
-	s.reporter = NewTrafficReporter(
-		s.traffic,
-		opts.Endpoint,
-		opts.AppVersion,
-		s.proxyURL,
-		func(err error) { s.recordBackgroundLog("后台流量补偿上报", err) },
-		func() {
-			go func() {
-				s.opMu.Lock()
-				defer s.opMu.Unlock()
-				_ = s.stopLocked(context.Background())
-				s.applyRemoteLocked()
-			}()
-		},
-	)
-	s.tracker = NewTrafficTracker(s.traffic, s.mihomo, func(line string) { s.logs.Append(line) })
+	s.mihomo.expectedHash = opts.MihomoSHA256
+	s.tracker = NewTrafficTracker(s.recordTraffic, s.mihomo, func(line string) { s.logs.Append(line) })
+	s.tracker.onSample = s.publishSample
 
-	if err := s.restoreNetwork(context.Background()); err != nil {
-		s.stateMu.Lock()
-		s.recoveryNeeded = true
-		s.stateMu.Unlock()
-		s.recordError(err)
-	}
-	s.reporter.Start()
+	s.loadCloudPreference()
 	go s.runSubscriptionScheduler()
 
-	// Resume proxy after an automated app upgrade if requested.
-	if raw, err := os.ReadFile(s.resumeFile); err == nil {
-		_ = os.Remove(s.resumeFile)
-		var resume struct {
-			Version string `json:"version"`
-		}
-		if json.Unmarshal(raw, &resume) == nil && resume.Version == opts.AppVersion {
-			s.opMu.Lock()
-			_ = s.startLocked(context.Background())
-			s.opMu.Unlock()
-		}
-	}
 	return s, nil
 }
 
-func (s *Service) Close() error {
+// An unsuccessful replacement must leave the resume record for the previous
+// build. Run only after the desktop has acknowledged a usable main window.
+func (s *Service) ResumeAfterRestart(ctx context.Context) error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if s.closing.Load() {
+		return nil
+	}
+	raw, err := regularFile(s.resumeFile, 4096)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	var r struct {
+		Version  string `json:"version"`
+		Previous string `json:"previous"`
+		Repair   bool   `json:"repair"`
+	}
+	if json.Unmarshal(raw, &r) != nil || r.Version == "" || r.Version != s.opts.AppVersion && r.Previous != s.opts.AppVersion {
+		return nil
+	}
+	if err = os.Remove(s.resumeFile); err != nil {
+		return err
+	}
+	if s.isRunning() {
+		return nil
+	}
+	defer s.notifyDesktop()
+	st, err := s.settings.Read()
+	if err == nil && st.TUNEnabled {
+		err = errors.New("请手动连接，以确认 TUN 权限")
+	}
+	if err == nil {
+		if r.Repair {
+			err = s.startFromLocked(ctx, currentSubscription)
+		} else {
+			err = s.startLocked(ctx)
+		}
+	}
+	if err != nil {
+		s.recordError(err)
+	}
+	return err
+}
+
+// Collapse state changes while the desktop is busy. The native shell reads
+// the current account when consuming the event, never a stale renderer payload.
+func (s *Service) DesktopChanges() <-chan struct{} { return s.changes }
+func (s *Service) Samples() <-chan RuntimeStats    { return s.samples }
+
+// The tracker already reads counters and the active selector. Reuse that
+// sample, dropping connection metadata before it can reach a window.
+func (s *Service) publishSample(stats controllerStats, node string) {
+	s.stateMu.Lock()
+	changed := node != "" && node != s.lastNode
+	if changed {
+		s.lastNode = node
+	}
+	s.stateMu.Unlock()
+	if changed {
+		s.notifyDesktop()
+	}
+	if stats.FailedAt != 0 && stats.failedRoute(node) {
+		go s.recoverFailedRoute(node, stats.FailedAt)
+	}
+	select {
+	case s.samples <- stats.RuntimeStats:
+	default:
+	}
+}
+
+func (s *Service) Usage() (*TrafficIdentity, PersistentTrafficStats) {
+	id, stats, _ := s.usage(s.cloud.Load(), true)
+	return id, stats
+}
+func (s *Service) TodayUsage() (int64, int64) {
+	_, stats, _ := s.usage(s.cloud.Load(), false)
+	return stats.TodayUpload, stats.TodayDownload
+}
+func (s *Service) usage(c *cloudSession, includeNodes bool) (*TrafficIdentity, PersistentTrafficStats, *RegistrationDraft) {
+	now := time.Now()
+	var draft *RegistrationDraft
+	if c != nil {
+		if id, stats := c.account.snapshot(now, includeNodes); id != nil {
+			if id.VerificationStatus != "pending" {
+				return id, stats, nil
+			}
+			if includeNodes && id.Name != "" {
+				draft = &RegistrationDraft{Name: id.Name, DeviceName: id.DeviceName}
+			}
+		}
+	}
+	_, local := s.traffic.snapshot(now, includeNodes)
+	return nil, local, draft
+}
+
+func (s *Service) notifyDesktop() {
+	select {
+	case s.changes <- struct{}{}:
+	default:
+	}
+}
+func (s *Service) ActiveNotice() *UserNotice {
+	if c := s.cloud.Load(); c != nil && c.ctx.Err() == nil && !s.closing.Load() {
+		return c.remote.ActiveNotice(time.Now())
+	}
+	return nil
+}
+
+func (s *Service) flushTraffic() error {
+	err := errors.Join(s.traffic.Flush(), s.saveOptOutLocked())
+	if c := s.cloud.Load(); c != nil {
+		err = errors.Join(err, c.account.Flush())
+	}
+	if err != nil {
+		return errors.New("流量记录暂未保存")
+	}
+	return nil
+}
+
+func (s *Service) Close() error { return s.closeService(false) }
+
+func (s *Service) closeService(repair bool) error {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
 	if s.closing.Swap(true) {
 		return nil
 	}
-	close(s.schedStop)
 	s.cancelAllOps()
-	s.stopNetworkWatch()
-	s.reporter.Stop()
-	_ = s.tracker.Flush(context.Background())
-	s.tracker.Stop()
-
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-	err1 := s.stopLocked(context.Background())
-	err2 := s.restoreNetwork(context.Background())
-	err3 := s.traffic.Flush()
-	return errors.Join(err1, err2, err3)
+	resume := repair && s.repairCanResume()
+	err := s.stopLocked(context.Background())
+	if err == nil {
+		err = s.flushTraffic()
+	}
+	if err == nil && resume {
+		if writeJSONAtomic(s.resumeFile, map[string]any{"version": s.opts.AppVersion, "repair": true}) != nil {
+			err = errors.New("无法保存连接状态，已停止代理")
+		}
+	}
+	if err != nil {
+		s.closing.Store(false)
+		s.recordError(err)
+		return err
+	}
+	s.mihomo.releaseCore()
+	close(s.schedStop)
+	if c := s.cloud.Load(); c != nil {
+		c.cancel()
+	}
+	return nil
 }
 
 func (s *Service) recordError(err error) string {
@@ -213,6 +370,14 @@ func (s *Service) isRunning() bool {
 	return s.status == "running" && s.mihomo.IsRunning()
 }
 
+// MixedPort is used by the native tray. The controller port and credentials
+// are deliberately absent from the renderer's snapshot.
+func (s *Service) MixedPort() int {
+	if !s.isRunning() {
+		return 0
+	}
+	return s.mihomo.Ports().MixedPort
+}
 func (s *Service) proxyURL() string {
 	if !s.isRunning() {
 		return ""
@@ -228,39 +393,43 @@ func (s *Service) restoreNetwork(ctx context.Context) error {
 	s.stateMu.Lock()
 	active := s.tunnelActive
 	s.stateMu.Unlock()
+	var tunnelErr error
 	if active {
-		err := s.opts.TunnelCall("stop", 0)
-		s.stateMu.Lock()
-		s.tunnelActive = false
-		s.stateMu.Unlock()
-		if err != nil {
-			_ = s.platform.RestoreSystemProxy(ctx, s.proxyRec)
-			return err
+		tunnelErr = s.opts.TunnelCall(ctx, "stop", TunnelTarget{})
+		if tunnelErr == nil {
+			s.stateMu.Lock()
+			s.tunnelActive = false
+			s.stateMu.Unlock()
 		}
 	}
-	return s.platform.RestoreSystemProxy(ctx, s.proxyRec)
-}
-
-func (s *Service) applyRemoteLocked() {
-	snap := s.remote.ActiveSnapshot()
-	var nextRemote NullableString
-	nextRemote.Set = true
-	if snap.Config != nil && strings.TrimSpace(snap.Config.SubscriptionURL) != "" {
-		nextRemote.Valid = true
-		nextRemote.Value = strings.TrimSpace(snap.Config.SubscriptionURL)
-	}
-	_, _ = s.settings.Update(AppSettingsInput{RemoteSubscriptionURL: nextRemote})
-}
-
-func (s *Service) requireIdentity() error {
-	id, _ := s.traffic.Snapshot(time.Now())
-	if id == nil {
-		return errors.New("请先完成使用登记")
-	}
-	return nil
+	return errors.Join(tunnelErr, s.platform.RestoreSystemProxy(ctx, s.proxyRec))
 }
 
 func (s *Service) startLocked(ctx context.Context) error {
+	return s.startFromLocked(ctx, startupSubscription)
+}
+
+func (s *Service) startFromLocked(ctx context.Context, source subscriptionSource) error {
+	return s.startCandidateLocked(ctx, source, nil)
+}
+
+// Easy start proposes a URL, mode and strategy together. Keep that draft out
+// of both the settings cache and the profile until the listener, tunnel and
+// system proxy have all accepted it.
+func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionSource, draft *AppSettings) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.opsMu.Lock()
+	ctx, abort := context.WithCancel(ctx)
+	s.startCancel = abort
+	s.opsMu.Unlock()
+	defer func() {
+		abort()
+		s.opsMu.Lock()
+		s.startCancel = nil
+		s.opsMu.Unlock()
+	}()
 	if s.closing.Load() {
 		return errors.New("应用正在退出")
 	}
@@ -272,47 +441,74 @@ func (s *Service) startLocked(ctx context.Context) error {
 		return errors.New("应用正在更新")
 	}
 	if recNeeded {
-		if err := s.restoreNetwork(ctx); err != nil {
+		if err := s.stopLocked(ctx); err != nil {
 			return err
 		}
-		s.stateMu.Lock()
-		s.recoveryNeeded = false
-		s.stateMu.Unlock()
 	}
-	if err := s.requireIdentity(); err != nil {
-		return err
-	}
-	if !s.remote.ActiveSnapshot().Ready {
-		if _, _, err := s.remote.Sync(ctx, s.proxyURL()); err != nil {
-			return err
+	c := s.cloud.Load()
+	ctx, cancel := c.bind(ctx)
+	defer cancel()
+	remoteSnap := c.active()
+	if remoteSnap.Binding != "" && !remoteSnap.Ready {
+		if err := s.syncCloudLocked(ctx, c, cloudTransition); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errors.Join(errCloudNeedsChoice, err)
 		}
-		s.applyRemoteLocked()
+		remoteSnap = c.active()
+		if !remoteSnap.Ready {
+			return errCloudNeedsChoice
+		}
 	}
 	if s.isRunning() {
 		return nil
 	}
-	settings, err := s.settings.Read()
-	if err != nil {
-		return err
+	// A rollback can put v1 back in control after the one-time import.
+	// Check once per connection, never while browsing or changing nodes.
+	if filepath.Base(s.opts.DataDir) == "v2" {
+		old := filepath.Join(filepath.Dir(s.opts.DataDir), filepath.Base(s.proxyRec))
+		if _, err := os.Lstat(old); !errors.Is(err, os.ErrNotExist) {
+			return errLegacyProxy
+		}
 	}
-	remoteSnap := s.remote.ActiveSnapshot()
-	ports, err := s.mihomo.Start(ctx, settings, remoteSnap.Config)
-	if err != nil {
-		return err
-	}
-	if err := s.platform.EnableSystemProxy(ctx, s.proxyRec, ports.MixedPort); err != nil {
-		_ = s.mihomo.Stop()
-		return err
-	}
-	if settings.TUNEnabled {
-		if err := s.opts.TunnelCall("start", ports.MixedPort); err != nil {
-			_ = s.platform.RestoreSystemProxy(ctx, s.proxyRec)
-			_ = s.mihomo.Stop()
+	// Only an actual start invalidates the desktop. A node switch on an
+	// already running core returns its own updated snapshot.
+	defer s.notifyDesktop()
+	var settings AppSettings
+	if draft != nil {
+		settings = *draft
+	} else {
+		current, err := s.settings.Read()
+		if err != nil {
 			return err
 		}
-		s.stateMu.Lock()
-		s.tunnelActive = true
-		s.stateMu.Unlock()
+		settings = current
+	}
+	settings = withCloudConfig(settings, remoteSnap)
+	ports, err := s.mihomo.start(ctx, settings, remoteSnap.Config, source)
+	if err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return errors.Join(err, s.stopLocked(context.Background()))
+	}
+	if settings.TUNEnabled {
+		if err := s.changeTunnel(ctx, true); err != nil {
+			return errors.Join(err, s.stopLocked(context.Background()))
+		}
+	}
+	if err = ctx.Err(); err != nil {
+		return errors.Join(err, s.stopLocked(context.Background()))
+	}
+	if err = s.platform.EnableSystemProxy(ctx, s.proxyRec, ports.MixedPort); err == nil {
+		err = ctx.Err()
+	}
+	if err == nil && draft != nil {
+		err = s.settings.save(*draft)
+	}
+	if err != nil {
+		return errors.Join(err, s.stopLocked(context.Background()))
 	}
 	s.stateMu.Lock()
 	s.status = "running"
@@ -320,31 +516,55 @@ func (s *Service) startLocked(ctx context.Context) error {
 	s.stateMu.Unlock()
 	s.startNetworkWatch()
 	s.tracker.Start()
-	s.triggerScheduleReset()
+	if source == refreshSubscription {
+		s.bumpSubscriptionRevision()
+	} else {
+		s.triggerScheduleReset()
+	}
+	return nil
+}
+
+// Only an explicit start or settings change may ask for authorization.
+func (s *Service) changeTunnel(ctx context.Context, enable bool) error {
+	op := "stop"
+	if enable {
+		op = "start"
+	}
+	if err := s.opts.TunnelCall(ctx, op, s.mihomo.tunnelTarget()); err != nil {
+		return err
+	}
+	s.stateMu.Lock()
+	s.tunnelActive = enable
+	s.stateMu.Unlock()
 	return nil
 }
 
 func (s *Service) stopLocked(ctx context.Context) error {
+	s.cancelAutomaticLocked()
+	defer s.notifyDesktop()
+	if err := s.restoreNetwork(ctx); err != nil {
+		s.stateMu.Lock()
+		s.recoveryNeeded = true
+		s.stateMu.Unlock()
+		return err
+	}
 	s.stopNetworkWatch()
-	_ = s.tracker.Flush(ctx)
+	if s.mihomo.IsRunning() {
+		_ = s.tracker.Flush(ctx)
+	}
 	s.tracker.Stop()
-	err1 := s.restoreNetwork(ctx)
-	err2 := s.mihomo.Stop()
+	if err := s.flushTraffic(); err != nil {
+		s.recordError(err)
+	}
+	err := s.mihomo.Stop()
 	s.stateMu.Lock()
-	s.status = "stopped"
+	s.recoveryNeeded = err != nil
+	if err == nil {
+		s.status = "stopped"
+	}
 	s.stateMu.Unlock()
 	s.triggerScheduleReset()
-	return errors.Join(err1, err2)
-}
-
-func (s *Service) restartLocked(ctx context.Context) error {
-	if err := s.requireIdentity(); err != nil {
-		return err
-	}
-	if err := s.stopLocked(ctx); err != nil {
-		return err
-	}
-	return s.startLocked(ctx)
+	return err
 }
 
 func isDisconnectedNetworkEvent(line string) bool {
@@ -362,152 +582,252 @@ func isDisconnectedNetworkEvent(line string) bool {
 }
 
 func (s *Service) startNetworkWatch() {
-	s.watchMu.Lock()
-	if s.watchCmd != nil {
-		s.watchMu.Unlock()
+	if s.watchStop != nil {
 		return
 	}
-	cmd, stdout, err := s.platform.StartNetworkWatch()
-	if err != nil {
-		s.watchMu.Unlock()
-		s.recordError(err)
-		return
-	}
-	stopCh := make(chan struct{})
-	s.watchCmd = cmd
-	s.watchStop = stopCh
-	s.watchMu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	s.watchStop = cancel
+	go s.watchNetwork(ctx)
+}
 
-	go func() {
-		defer func() {
-			_ = cmd.Wait()
-			s.watchMu.Lock()
-			if s.watchCmd == cmd {
-				s.watchCmd = nil
-				s.watchStop = nil
-			}
-			s.watchMu.Unlock()
-		}()
-		var applied, observed string
-		hasObserved := false
-		sc := bufio.NewScanner(stdout)
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if line == "" {
-				continue
-			}
-			if !hasObserved {
-				applied = line
-				observed = line
-				hasObserved = true
-				continue
-			}
-			if line == observed {
-				continue
-			}
-			observed = line
-			if isDisconnectedNetworkEvent(line) {
-				continue
-			}
-			target := line
-			go func() {
-				s.opMu.Lock()
-				defer s.opMu.Unlock()
-				s.watchMu.Lock()
-				stillActive := s.watchCmd == cmd
-				s.watchMu.Unlock()
-				s.stateMu.Lock()
-				installing := s.installing
-				s.stateMu.Unlock()
-				if !stillActive || !s.isRunning() || installing || target == applied {
-					return
-				}
-				_ = s.tracker.Flush(context.Background())
-				if err := s.restartLocked(context.Background()); err != nil {
-					s.recordError(err)
-					return
-				}
-				applied = target
-				s.logs.Append("检测到物理网络切换，已重新接管代理与路由")
-			}()
+// A macOS watcher may exit cleanly on a closed pipe. Windows can fail to
+// register during interface changes. Keep the last observed route across
+// registrations so the next initial sample can detect a switch in the gap.
+func (s *Service) watchNetwork(ctx context.Context) {
+	emit := s.networkEvents(ctx)
+	delay := time.Second
+	for ctx.Err() == nil {
+		started := time.Now()
+		err := s.platform.WatchNetwork(ctx, emit)
+		if ctx.Err() != nil {
+			return
 		}
-	}()
+		if time.Since(started) >= time.Minute {
+			delay = time.Second
+		}
+		if delay == time.Second {
+			if err == nil {
+				err = errors.New("监听进程已退出")
+			}
+			s.recordBackgroundLog("监听网络变化", err)
+		}
+		// A healthy listener stays blocked in the OS with no retry timer.
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+			delay = min(delay*4, time.Minute)
+		}
+	}
+}
+
+// Each native watcher delivers its coalesced events in order.
+func (s *Service) networkEvents(ctx context.Context) func(string) {
+	applied, failure := "", ""
+	pending := false
+	return func(line string) {
+		if line == "" || ctx.Err() != nil || line == applied && !pending {
+			return
+		}
+		if isDisconnectedNetworkEvent(line) {
+			pending = true
+			return
+		}
+		if applied == "" && !pending {
+			// The initial route belongs to the already running core.
+			applied = line
+			return
+		}
+		s.opMu.Lock()
+		defer s.opMu.Unlock()
+		if ctx.Err() != nil || s.closing.Load() || !s.isRunning() {
+			return
+		}
+		s.stateMu.Lock()
+		skip := s.installing || s.sleeping || s.recoveryNeeded
+		s.stateMu.Unlock()
+		if skip {
+			pending = true
+			return
+		}
+		var err error
+		if line == applied {
+			// Reconnecting to the same route must not drop healthy streams.
+			err = s.checkNetworkHealthLocked(ctx, true)
+			s.notifyDesktop()
+		} else {
+			err = s.rebindLocked(ctx)
+			if err == nil {
+				s.logs.Append("网络已切换，代理与路由已恢复")
+			} else {
+				// A partial switch may have changed the tunnel interface.
+				applied = ""
+			}
+		}
+		// Never spin on a failure. The next independent OS notification
+		// can retry, even if its signature is identical to the failed one.
+		pending = err != nil
+		if pending {
+			failure = RedactDiagnosticText(err.Error())
+			return
+		}
+		applied = line
+		if failure != "" {
+			s.stateMu.Lock()
+			if s.lastError == failure {
+				s.lastError = ""
+			}
+			s.stateMu.Unlock()
+			failure = ""
+			s.notifyDesktop()
+		}
+	}
+}
+
+func (s *Service) rebindProxy(ctx context.Context) error {
+	if p, ok := s.platform.(interface {
+		RebindSystemProxy(context.Context, string, int) error
+	}); ok {
+		return p.RebindSystemProxy(ctx, s.proxyRec, s.mihomo.Ports().MixedPort)
+	}
+	return nil
+}
+
+// Keep the active listener, proxy ownership and any authorized relay across
+// a physical interface change. Do not prompt or redownload the subscription.
+func (s *Service) rebindLocked(ctx context.Context) error {
+	s.cancelAutomaticLocked()
+	s.mihomo.resetNodes()
+	defer s.notifyDesktop()
+	settings, err := s.settings.Read()
+	if err == nil && settings.TUNEnabled {
+		snap := s.cloud.Load().active()
+		target := withCloudConfig(settings, snap)
+		if target.SubscriptionURL != s.mihomo.LoadedSubscriptionURL() {
+			err = errors.New("订阅已变化，请先刷新")
+		} else {
+			err = s.mihomo.reload(ctx, target, snap.Config, currentSubscription, nil)
+		}
+	}
+	if err == nil {
+		err = s.rebindProxy(ctx)
+	}
+	if err != nil {
+		s.recordError(err)
+		return err
+	}
+	_ = s.mihomo.FlushDNSCache(ctx)
+	_ = s.mihomo.CloseConnections(ctx)
+	return nil
 }
 
 func (s *Service) stopNetworkWatch() {
-	s.watchMu.Lock()
-	cmd := s.watchCmd
-	s.watchCmd = nil
 	if s.watchStop != nil {
-		close(s.watchStop)
+		s.watchStop()
 		s.watchStop = nil
 	}
-	s.watchMu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
+}
+
+func (s *Service) cancelSubscriptionLocked() {
+	if cancel := s.subscriptionCancel; cancel != nil {
+		s.subscriptionCancel = nil
+		(*cancel)()
 	}
 }
 
 func (s *Service) triggerScheduleReset() {
+	s.cancelSubscriptionLocked()
 	select {
 	case s.schedReset <- struct{}{}:
 	default:
 	}
 }
 
+func (s *Service) canScheduleRefresh() bool {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	return s.status == "running" && !s.sleeping && !s.installing && !s.closing.Load() && s.mihomo.IsRunning()
+}
+
+func (s *Service) refreshScheduled() {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	// The previous timer could have fired while the user was changing
+	// the interval, disabling refresh or replacing the source.
+	select {
+	case <-s.schedReset:
+		return
+	default:
+	}
+	if s.subscriptionCancel != nil || !s.canScheduleRefresh() {
+		return
+	}
+	ctx, cancel := s.withOperation(context.Background(), nil)
+	defer cancel()
+	err := s.refreshLoadedSubscriptionLocked(ctx)
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return
+	}
+	if err != nil {
+		s.recordError(err)
+	}
+	s.notifyDesktop()
+}
+
 func (s *Service) runSubscriptionScheduler() {
-	remoteTicker := time.NewTicker(3 * time.Minute)
-	defer remoteTicker.Stop()
-	subTicker := time.NewTicker(12 * time.Hour)
-	defer subTicker.Stop()
-	currentHours := 12
+	var alarm *time.Timer
+	var due <-chan time.Time
 	for {
 		select {
 		case <-s.schedStop:
+			if alarm != nil {
+				alarm.Stop()
+			}
 			return
 		case <-s.schedReset:
-			if st, err := s.settings.Read(); err == nil && st.SubscriptionRefreshIntervalHours != currentHours {
-				currentHours = st.SubscriptionRefreshIntervalHours
-				if currentHours > 0 {
-					subTicker.Reset(time.Duration(currentHours) * time.Hour)
+		case <-due:
+			s.refreshScheduled()
+		}
+		if alarm != nil {
+			alarm.Stop()
+		}
+		due = nil
+		if s.canScheduleRefresh() {
+			if st, err := s.settings.Read(); err == nil && st.SubscriptionRefreshIntervalHours > 0 {
+				delay := s.mihomo.untilRefresh(st.SubscriptionRefreshIntervalHours)
+				if alarm == nil {
+					alarm = time.NewTimer(delay)
+				} else {
+					alarm.Reset(delay)
 				}
-			}
-		case <-remoteTicker.C:
-			if s.remote.ActiveSnapshot().Binding != "" {
-				go func() {
-					s.opMu.Lock()
-					defer s.opMu.Unlock()
-					changed, _, err := s.remote.Sync(context.Background(), s.proxyURL())
-					if err != nil {
-						s.recordError(err)
-						return
-					}
-					s.applyRemoteLocked()
-					if changed && s.isRunning() {
-						if err := s.restartLocked(context.Background()); err != nil {
-							s.recordError(err)
-						} else {
-							s.stateMu.Lock()
-							s.subRevision++
-							s.stateMu.Unlock()
-						}
-					}
-				}()
-			}
-		case <-subTicker.C:
-			if currentHours > 0 && s.isRunning() {
-				go func() {
-					s.opMu.Lock()
-					defer s.opMu.Unlock()
-					if s.isRunning() {
-						if err := s.refreshLoadedSubscriptionLocked(context.Background()); err != nil {
-							s.recordError(err)
-						}
-					}
-				}()
+				due = alarm.C
 			}
 		}
 	}
+}
+
+// Fetch either an active source or a validated replacement without blocking
+// local controls. Only the matching cache can supply a conditional request.
+// A new fetch, stop or lifecycle change cancels this one before it can commit.
+func (s *Service) fetchSubscriptionLocked(parent context.Context, address string) (*subscriptionResponse, error) {
+	s.cancelSubscriptionLocked()
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	s.subscriptionCancel = &cancel
+	receipt := s.mihomo.lastAcceptedConfig(nil, false)
+	if receipt != nil && receipt.cachePath != filepath.Join(s.mihomo.workDir(), subscriptionCacheName(address)) {
+		receipt = nil
+	}
+	s.opMu.Unlock()
+	response, err := fetchSubscription(ctx, address, receipt)
+	s.opMu.Lock()
+	if s.subscriptionCancel == &cancel {
+		s.subscriptionCancel = nil
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return response, err
 }
 
 func (s *Service) refreshLoadedSubscriptionLocked(ctx context.Context) error {
@@ -515,18 +835,40 @@ func (s *Service) refreshLoadedSubscriptionLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if s.isRunning() && settings.SubscriptionURL != s.mihomo.LoadedSubscriptionURL() {
-		if err := s.restartLocked(ctx); err != nil {
+	c := s.cloud.Load()
+	ctx, cancel := c.bind(ctx)
+	defer cancel()
+	snap := c.active()
+	settings = withCloudConfig(settings, snap)
+	var response *subscriptionResponse
+	if s.isRunning() {
+		address := s.mihomo.LoadedSubscriptionURL()
+		if address == "" || settings.SubscriptionURL != address {
+			return errors.New("订阅已变化，请先刷新")
+		}
+		response, err = s.fetchSubscriptionLocked(ctx, address)
+		if err != nil {
 			return err
 		}
-	} else if s.isRunning() {
-		if err := s.mihomo.UpdateProviders(ctx); err != nil {
+		if !s.isRunning() || s.cloud.Load() != c || s.closing.Load() {
+			return context.Canceled
+		}
+		// The user can change mode, selection and other local preferences
+		// while the GET is running. Render only from the current settings.
+		settings, err = s.settings.Read()
+		if err != nil {
 			return err
+		}
+		snap = c.active()
+		settings = withCloudConfig(settings, snap)
+		if settings.SubscriptionURL != address {
+			return context.Canceled
 		}
 	}
-	s.stateMu.Lock()
-	s.subRevision++
-	s.stateMu.Unlock()
+	if err = s.mihomo.reloadWithResponse(ctx, settings, snap.Config, refreshSubscription, nil, response); err != nil {
+		return err
+	}
+	s.bumpSubscriptionRevision()
 	return nil
 }
 
@@ -535,93 +877,165 @@ func (s *Service) prepareSleep(ctx context.Context) {
 	defer s.opMu.Unlock()
 	s.stateMu.Lock()
 	s.sleeping = true
-	s.sleepStartedAt = time.Now()
 	s.stateMu.Unlock()
+	s.triggerScheduleReset()
 	if s.isRunning() {
-		_ = s.tracker.Flush(ctx)
-		_ = s.traffic.Flush()
+		if err := errors.Join(s.tracker.Flush(ctx), s.flushTraffic()); err != nil {
+			s.recordError(errors.New("休眠前无法保存流量记录"))
+			return
+		}
 		s.logs.Append("系统即将进入睡眠，已保存流量基线")
+	}
+}
+
+// Re-check current ownership under the lifecycle lock. An old helper exiting
+// after reconnect must not stop a replacement relay.
+func (s *Service) OnTunnelExit() {
+	if !s.closing.Load() {
+		s.checkNetworkHealth(context.Background(), false)
 	}
 }
 
 func (s *Service) checkNetworkHealth(ctx context.Context, afterWake bool) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	s.checkNetworkHealthLocked(ctx, afterWake)
+}
+
+func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) error {
 	s.stateMu.Lock()
 	installing := s.installing
 	tunActive := s.tunnelActive
-	wasSleeping := s.sleeping
-	s.sleeping = false
+	sleeping := s.sleeping
+	if afterWake {
+		s.sleeping = false
+	}
 	s.stateMu.Unlock()
-	if installing || !s.isRunning() {
-		return
+	if afterWake && sleeping {
+		s.triggerScheduleReset()
+	}
+	if installing || sleeping && !afterWake || s.closing.Load() || !s.isRunning() {
+		return nil
 	}
 	var err error
 	if afterWake {
-		_ = s.mihomo.FlushDNSCache(ctx)
-		_, err = s.mihomo.GetRuntimeStats(ctx, false)
+		s.cancelAutomaticLocked()
+		s.mihomo.resetNodes()
+		// Flushing the cache is itself a controller round trip. No need to
+		// download every live connection just to check that the core answers.
+		if err = s.mihomo.FlushDNSCache(ctx); err != nil {
+			_, err = s.mihomo.readStats(ctx, false)
+		}
 	}
 	if err == nil && tunActive {
-		err = s.opts.TunnelCall("status", 0)
-	}
-	if err == nil && tunActive && (afterWake || wasSleeping) {
-		if prevIface := s.mihomo.LoadedInterface(); prevIface != "" {
-			if curIface, uErr := s.mihomo.ReadPhysicalUplink(ctx); uErr != nil {
-				err = uErr
-			} else if curIface != prevIface {
-				err = fmt.Errorf("睡眠唤醒后物理网卡已切换: %s -> %s", prevIface, curIface)
+		err = s.opts.TunnelCall(ctx, "status", s.mihomo.tunnelTarget())
+		if err != nil && s.platform.PlatformName() == "darwin" && ctx.Err() == nil {
+			// Restart only the previously authorized relay. "start" cannot
+			// register a new SMAppService or request user authorization.
+			err = s.changeTunnel(ctx, true)
+			if err == nil {
+				s.logs.Append("系统隧道已恢复")
 			}
 		}
 	}
 	if err != nil {
 		s.recordError(err)
-		_ = s.tracker.Flush(ctx)
-		if rErr := s.restartLocked(ctx); rErr != nil {
-			s.recordError(rErr)
-		} else if wasSleeping {
-			s.logs.Append("深睡眠唤醒自愈完成")
+		// Do not silently replace ownership or request privileges on wake.
+		if ctx.Err() == nil {
+			if stopErr := s.stopLocked(context.Background()); stopErr != nil {
+				s.recordError(stopErr)
+			}
+		}
+		return err
+	}
+	if !afterWake {
+		return nil
+	}
+	if tunActive {
+		if prev := s.mihomo.LoadedInterface(); prev != "" {
+			current, e := s.mihomo.ReadPhysicalUplink(ctx)
+			if e != nil {
+				s.recordError(e)
+				return e
+			}
+			if current != prev {
+				return s.rebindLocked(ctx)
+			}
 		}
 	}
+	if e := s.rebindProxy(ctx); e != nil {
+		s.recordError(e)
+		return e
+	}
+	return nil
 }
 
 func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
+	return s.readSnapshot(ctx, nil)
+}
+
+func (s *Service) readSnapshot(ctx context.Context, groups map[string]mihomoProxyItem) (AppSnapshot, error) {
+	for {
+		read, err := s.mihomo.readableCatalog(ctx)
+		if err != nil {
+			return AppSnapshot{}, err
+		}
+		snap, err := s.snapshotFor(ctx, read, groups)
+		if err != errCatalogChanged {
+			return snap, err
+		}
+		if err = ctx.Err(); err != nil {
+			return AppSnapshot{}, err
+		}
+		// A different config won the race. Re-read its settings and groups.
+		groups = nil
+	}
+}
+
+func (s *Service) snapshotStatus() (status, lastErr string, errorCount, revision int) {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	status = s.status
+	if s.recoveryNeeded {
+		status = "failed"
+	}
+	return status, s.lastError, s.errorCount, s.subRevision
+}
+
+func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[string]mihomoProxyItem) (AppSnapshot, error) {
 	settings, err := s.settings.Read()
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-	s.stateMu.Lock()
-	status := s.status
-	if s.recoveryNeeded {
-		status = "failed"
-	}
-	lastErr := s.lastError
-	errCount := s.errorCount
-	subRev := s.subRevision
-	s.stateMu.Unlock()
+	status, lastErr, errCount, subRev := s.snapshotStatus()
 
 	running := status == "running" && s.mihomo.IsRunning()
 	var (
-		nodes       []ProxyNode
-		strategies  []StrategyGroup
-		rtStats     RuntimeStats
-		currentNode string
+		nodes         []ProxyNode
+		nodesRevision uint64
+		strategies    []StrategyGroup
+		rtStats       RuntimeStats
+		currentNode   string
 	)
+	nodeListUnavailable := false
 	if running {
-		nodes, err = s.mihomo.ListNodes(ctx)
-		if err != nil {
+		view, proxyErr := s.mihomo.nodeView(ctx, read, groups, true)
+		if proxyErr == errCatalogChanged {
+			return AppSnapshot{}, proxyErr
+		}
+		nodes, strategies, currentNode = view.nodes, view.strategies, view.current
+		nodesRevision = view.revision
+		if proxyErr != nil {
 			nodes = []ProxyNode{}
-		}
-		strategies, err = s.mihomo.ListStrategies(ctx)
-		if err != nil {
+			nodeListUnavailable = true
 			strategies = DefaultStrategies(settings.Strategy)
-		}
-		rtStats, err = s.mihomo.GetRuntimeStats(ctx, false)
-		if err != nil {
-			rtStats = RuntimeStats{}
-		}
-		currentNode, err = s.mihomo.GetCurrentNode(ctx)
-		if err != nil {
 			currentNode = StrategyTargets["auto"]
+		}
+		if view.usage != nil {
+			rtStats = *view.usage
+		} else {
+			totals, _ := s.mihomo.readStats(ctx, false)
+			rtStats = totals.RuntimeStats
 		}
 	} else {
 		nodes = []ProxyNode{}
@@ -642,26 +1056,44 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 			break
 		}
 	}
-	id, trafficStats := s.traffic.Snapshot(time.Now())
-	notice := s.remote.ActiveNotice(time.Now())
-	remoteSnap := s.remote.ActiveSnapshot()
+	s.stateMu.Lock()
+	s.lastNode = currentNode
+	s.stateMu.Unlock()
+	c := s.cloud.Load()
+	id, trafficStats, draft := s.usage(c, true)
+	var notice *UserNotice
+	var remoteSnap ActiveRemoteConfigSnapshot
+	if id != nil {
+		var cache *remoteConfigCache
+		remoteSnap, cache = c.remote.forIdentity(&remoteConfigIdentity{UserID: id.UserID, DeviceID: id.DeviceID})
+		notice = cache.notice(time.Now())
+	}
+	update := AppUpdateSnapshot{CurrentVersion: s.opts.AppVersion, BuildChannel: "standard", UpdateChannel: UpdateChannel(), Status: "idle"}
+	if s.opts.Update != nil {
+		update = s.opts.Update()
+	}
+	settings = withCloudConfig(settings, remoteSnap)
 	ruleProfile := settings.RuleProfile
 	configSource := "local"
-	var configUpdatedAt string
+	var configUpdatedAt, cloudRuleProfile string
 	if remoteSnap.Config != nil {
-		if remoteSnap.Config.RuleProfile == "ruleset" || remoteSnap.Config.RuleProfile == "subscription" {
-			ruleProfile = remoteSnap.Config.RuleProfile
-		}
+		cloudRuleProfile = remoteSnap.Config.RuleProfile
+
 		if remoteSnap.Config.ConfigSource != "" {
 			configSource = remoteSnap.Config.ConfigSource
 		}
 		configUpdatedAt = remoteSnap.Config.UpdatedAt
 	}
+	logLines, logCount, dropped := s.logs.snapshot(DiagnosticSnapshotLogLimit, false)
 	return AppSnapshot{
 		Status:                status,
+		CloudEnabled:          c != nil,
+		CloudRuleProfile:      cloudRuleProfile,
+		NodeListUnavailable:   nodeListUnavailable,
 		CurrentNode:           currentNode,
 		Nodes:                 nodes,
-		NodeHealth:            s.health.Snapshot(currentNode, running),
+		NodesRevision:         nodesRevision,
+		NodeHealth:            s.health.Snapshot(s.mihomo.LoadedSubscriptionURL(), currentNode, running, nodes),
 		Strategies:            strategies,
 		Mode:                  settings.Mode,
 		Strategy:              activeStrategy,
@@ -674,23 +1106,19 @@ func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
 		Runtime:               rtStats,
 		Traffic:               trafficStats,
 		TrafficIdentity:       id,
+		RegistrationDraft:     draft,
 		UserNotice:            notice,
 		SubscriptionURL:       settings.SubscriptionURL,
 		RemoteSubscriptionURL: settings.RemoteSubscriptionURL,
 		SubscriptionRevision:  subRev,
-		Update: AppUpdateSnapshot{
-			CurrentVersion: s.opts.AppVersion,
-			BuildChannel:   "standard",
-			UpdateChannel:  "mac-arm64",
-			Status:         "idle",
-		},
+		Update:                update,
 		Diagnostics: AppDiagnostics{
 			LastError:       lastErr,
 			ErrorCount:      errCount,
-			Logs:            s.logs.GetLogs(DiagnosticSnapshotLogLimit),
-			LogCount:        s.logs.Size(),
+			Logs:            logLines,
+			LogCount:        logCount,
 			LogCapacity:     s.logs.Capacity(),
-			DroppedLogCount: s.logs.DroppedCount(),
+			DroppedLogCount: dropped,
 			IssueKind:       ClassifyDiagnosticIssue(lastErr),
 		},
 	}, nil
@@ -703,35 +1131,40 @@ func (s *Service) withOperation(parent context.Context, req *OperationRequest) (
 		id = strings.TrimSpace(req.RequestID)
 	}
 	if id == "" {
-		return ctx, cancel
+		// Native calls and scheduled work have no renderer request id, but
+		// still participate in stop, quit and update cancellation.
+		id = newUUID()
 	}
 	s.opsMu.Lock()
 	if prev, ok := s.activeOps[id]; ok {
-		prev()
+		(*prev)()
 	}
-	s.activeOps[id] = cancel
+	s.activeOps[id] = &cancel
 	s.opsMu.Unlock()
 	return ctx, func() {
 		cancel()
 		s.opsMu.Lock()
-		delete(s.activeOps, id)
+		if s.activeOps[id] == &cancel {
+			delete(s.activeOps, id)
+		}
 		s.opsMu.Unlock()
 	}
 }
 
 func (s *Service) cancelAllOps() {
 	s.opsMu.Lock()
+	if s.startCancel != nil {
+		s.startCancel()
+	}
+	if s.optInCancel != nil {
+		s.optInCancel()
+	}
 	for id, cancel := range s.activeOps {
-		cancel()
+		(*cancel)()
 		delete(s.activeOps, id)
 	}
 	s.opsMu.Unlock()
-	s.nodeTestMu.Lock()
-	if s.nodeCancel != nil {
-		s.nodeCancel()
-		s.nodeCancel = nil
-	}
-	s.nodeTestMu.Unlock()
+	s.cancelNodeTests()
 }
 
 func (s *Service) CancelOperation(requestID string) bool {
@@ -742,21 +1175,31 @@ func (s *Service) CancelOperation(requestID string) bool {
 	}
 	s.opsMu.Unlock()
 	if ok {
-		cancel()
+		(*cancel)()
 	}
 	return ok
 }
 
-// Dispatch invokes any YouYuApi / internal product method using JSON args array.
+// Dispatch serializes responses for clients using the JSON protocol.
 func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawMessage) (json.RawMessage, error) {
-	if s.closing.Load() {
-		return nil, errors.New("应用正在退出")
-	}
 	var args []json.RawMessage
 	if len(rawArgs) > 0 && string(rawArgs) != "null" {
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
 			return nil, errors.New("请求参数无效")
 		}
+	}
+	value, err := s.Execute(ctx, method, args)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(value)
+}
+
+// Execute keeps native results in Go. Only a reply crossing the WebView
+// boundary needs encoding, never a tray action, power event or local export.
+func (s *Service) Execute(ctx context.Context, method string, args []json.RawMessage) (any, error) {
+	if s.closing.Load() {
+		return nil, errors.New("应用正在退出")
 	}
 	parseReq := func(idx int) *OperationRequest {
 		if idx >= len(args) || len(args[idx]) == 0 || string(args[idx]) == "null" {
@@ -781,11 +1224,12 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 	switch method {
 	case "prepareSleep":
 		s.prepareSleep(ctx)
-		return json.RawMessage("null"), nil
+		return nil, nil
 
 	case "resumeNetwork":
 		s.checkNetworkHealth(ctx, true)
-		return json.RawMessage("null"), nil
+		s.notifyDesktop()
+		return nil, nil
 
 	case "prepareUpdate":
 		var ver string
@@ -793,15 +1237,15 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 			_ = json.Unmarshal(args[0], &ver)
 		}
 		err = s.prepareUpdate(ctx, ver)
-		return json.RawMessage("null"), err
+		return nil, err
 
 	case "cancelUpdate":
 		err = s.cancelUpdate(ctx)
-		return json.RawMessage("null"), err
+		return nil, err
 
 	case "getSnapshot":
 		s.stateMu.Lock()
-		checkTun := s.tunnelActive && !s.installing
+		checkTun := s.tunnelActive && !s.installing && s.platform.PlatformName() != "win32"
 		s.stateMu.Unlock()
 		if checkTun && s.isRunning() {
 			s.checkNetworkHealth(ctx, false)
@@ -819,6 +1263,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		}
 
 	case "stop":
+		s.cancelAllOps()
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
 		s.opMu.Lock()
@@ -831,56 +1276,22 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 	case "repair":
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
-		s.opMu.Lock()
-		wasRunning := s.isRunning()
-		_ = s.stopLocked(opCtx)
-		err = s.restoreNetwork(opCtx)
-		_ = os.Remove(filepath.Join(s.opts.DataDir, "mihomo", "cache.db"))
-		if err == nil {
-			s.stateMu.Lock()
-			s.recoveryNeeded = false
-			s.lastError = ""
-			s.stateMu.Unlock()
-			if wasRunning {
-				err = s.startLocked(opCtx)
-			}
-		}
-		s.opMu.Unlock()
-		if err == nil {
-			result, err = s.ReadSnapshot(opCtx)
-		}
+		result, err = s.repair(opCtx)
 
-	case "registerTrafficIdentity":
-		if len(args) < 1 {
-			return nil, errors.New("缺少登记参数")
-		}
-		var in TrafficRegistrationInput
-		if err = json.Unmarshal(args[0], &in); err != nil {
-			return nil, errors.New("登记参数无效")
-		}
-		s.opMu.Lock()
-		prevID, _ := s.traffic.Snapshot(time.Now())
-		if prevID != nil && prevID.VerificationStatus != "pending" {
-			_ = s.tracker.Flush(ctx)
-			_ = s.reporter.ReportPending(ctx)
-			_, st := s.traffic.Snapshot(time.Now())
-			if st.PendingUpload > 0 || st.PendingDownload > 0 || st.TotalSource != "server" {
-				s.opMu.Unlock()
-				return nil, errors.New("当前用户用量尚未同步")
+	case "setCloudEnabled", "saveCloudConfig", "registerTrafficIdentity", "acknowledgeUserNotice", "wakeRemoteConfig", "syncRemoteConfig":
+		if method != "setCloudEnabled" {
+			idx := 0
+			if method == "saveCloudConfig" {
+				idx = 1
 			}
-			_ = s.stopLocked(ctx)
+			opCtx, done := s.withOperation(ctx, parseReq(idx))
+			defer done()
+			ctx = opCtx
 		}
-		_, err = s.reporter.Register(ctx, in)
-		if err == nil {
-			s.clearLastError()
-			s.applyRemoteLocked()
-			if _, _, syncErr := s.remote.Sync(ctx, s.proxyURL()); syncErr != nil {
-				s.recordBackgroundLog("后台远程配置同步", syncErr)
-			} else {
-				s.applyRemoteLocked()
-			}
+		err = s.cloudAction(ctx, method, args)
+		if method == "wakeRemoteConfig" {
+			return nil, err
 		}
-		s.opMu.Unlock()
 		if err == nil {
 			result, err = s.ReadSnapshot(ctx)
 		}
@@ -909,46 +1320,14 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		if err = json.Unmarshal(args[0], &name); err != nil {
 			return nil, errors.New("节点名称无效")
 		}
-		s.opMu.Lock()
-		err = s.startLocked(ctx)
-		if err == nil {
-			err = s.mihomo.SelectNode(ctx, name)
-		}
-		if err == nil {
-			strat := "manual"
-			_, err = s.settings.Update(AppSettingsInput{
-				SelectedNode: NullableString{Set: true, Valid: true, Value: name},
-				Strategy:     &strat,
-			})
-			_ = s.mihomo.CloseConnections(ctx)
-			_ = s.mihomo.FlushDNSCache(ctx)
-		}
-		s.opMu.Unlock()
-		if err == nil {
-			result, err = s.ReadSnapshot(ctx)
-		}
+		opCtx, done := s.withOperation(ctx, nil)
+		defer done()
+		result, err = s.selectNode(opCtx, name)
 
 	case "selectBestAutoNode":
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
-		s.opMu.Lock()
-		err = s.startLocked(opCtx)
-		if err == nil {
-			policy := ResolveNodeSelectionPolicy(s.remote.ActiveSnapshot().Config)
-			var selected string
-			selected, err = s.mihomo.SelectBestUsableNode(opCtx, policy)
-			if err == nil {
-				strat := "manual"
-				_, err = s.settings.Update(AppSettingsInput{
-					SelectedNode: NullableString{Set: true, Valid: true, Value: selected},
-					Strategy:     &strat,
-				})
-			}
-		}
-		s.opMu.Unlock()
-		if err == nil {
-			result, err = s.ReadSnapshot(opCtx)
-		}
+		result, err = s.selectAutomatic(opCtx)
 
 	case "selectStrategy":
 		if len(args) < 1 {
@@ -958,15 +1337,7 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		if err = json.Unmarshal(args[0], &strat); err != nil {
 			return nil, errors.New("策略名称无效")
 		}
-		s.opMu.Lock()
-		_, err = s.settings.Update(AppSettingsInput{Strategy: &strat})
-		if err == nil && s.isRunning() && strat != "manual" {
-			err = s.mihomo.SelectStrategy(ctx, strat)
-		}
-		s.opMu.Unlock()
-		if err == nil {
-			result, err = s.ReadSnapshot(ctx)
-		}
+		result, err = s.saveSettings(ctx, AppSettingsInput{Strategy: &strat}, "")
 
 	case "setMode":
 		if len(args) < 1 {
@@ -976,63 +1347,29 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		if err = json.Unmarshal(args[0], &mode); err != nil {
 			return nil, errors.New("模式参数无效")
 		}
-		s.opMu.Lock()
-		_, err = s.settings.Update(AppSettingsInput{Mode: &mode})
-		if err == nil && s.isRunning() {
-			err = s.mihomo.SetMode(ctx, mode)
-		}
-		s.opMu.Unlock()
-		if err == nil {
-			result, err = s.ReadSnapshot(ctx)
-		}
+		result, err = s.saveSettings(ctx, AppSettingsInput{Mode: &mode}, "")
 
 	case "testNode":
-		if err = s.requireIdentity(); err != nil {
-			return nil, err
-		}
 		var name string
 		if len(args) > 0 {
 			_ = json.Unmarshal(args[0], &name)
 		}
-		var d *int
-		d, err = s.mihomo.TestNodeDelay(ctx, name, delayTestTimeoutMs)
+		_, err = s.mihomo.TestNodeDelay(ctx, name, delayTestTimeoutMs)
 		if err == nil {
-			s.health.RecordDelay(name, d)
 			result, err = s.ReadSnapshot(ctx)
 		}
 
 	case "testAllNodes":
-		if err = s.requireIdentity(); err != nil {
-			return nil, err
-		}
-		s.nodeTestMu.Lock()
-		if s.nodeCancel != nil {
-			s.nodeCancel()
-		}
-		tCtx, cancel := context.WithCancel(ctx)
-		s.nodeCancel = cancel
-		s.nodeTestMu.Unlock()
-		err = s.mihomo.TestAllNodes(tCtx, nil, func(n ProxyNode) {
-			s.health.RecordDelay(n.Name, n.Delay)
-		})
-		cancel()
+		err = s.runNodeTests(ctx, parseReq(0))
 		if err == nil || errors.Is(err, context.Canceled) {
 			result, err = s.ReadSnapshot(ctx)
 		}
 
 	case "cancelNodeTests":
-		s.nodeTestMu.Lock()
-		if s.nodeCancel != nil {
-			s.nodeCancel()
-			s.nodeCancel = nil
-		}
-		s.nodeTestMu.Unlock()
+		s.cancelNodeTests()
 		result, err = s.ReadSnapshot(ctx)
 
 	case "testNodeBandwidth":
-		if err = s.requireIdentity(); err != nil {
-			return nil, err
-		}
 		var name string
 		var duration int
 		if len(args) > 0 {
@@ -1053,14 +1390,10 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		result, err = TestConnectivityService(opCtx, s.mihomo, key)
 
 	case "testAllConnectivity":
-		var all []ConnectivityResult
-		all, err = TestAllConnectivity(ctx, s.mihomo)
-		if err == nil {
-			if cur, cErr := s.mihomo.GetCurrentNode(ctx); cErr == nil && cur != "" {
-				s.health.SaveAvailability(cur, all)
-			}
-			result = all
-		}
+		req := parseReq(0)
+		opCtx, done := s.withOperation(ctx, req)
+		defer done()
+		result, err = s.connectivityBatch(opCtx, req)
 
 	case "closeConnections":
 		if s.isRunning() {
@@ -1074,77 +1407,16 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
 		s.opMu.Lock()
-		err = s.requireIdentity()
-		if err == nil {
+		// The nodes page explicitly offers to connect when stopped. Start
+		// from the fresh response once. A plain refresh never takes ownership
+		// of the system proxy, even if a concurrent stop wins.
+		switch {
+		case opCtx.Err() != nil:
+			err = opCtx.Err()
+		case len(args) == 2 && stringArg(args[1]) == "start" && !s.isRunning():
+			err = s.startFromLocked(opCtx, refreshSubscription)
+		default:
 			err = s.refreshLoadedSubscriptionLocked(opCtx)
-		}
-		s.opMu.Unlock()
-		if err == nil {
-			result, err = s.ReadSnapshot(opCtx)
-		}
-
-	case "acknowledgeUserNotice":
-		var rev int64
-		if len(args) > 0 {
-			_ = json.Unmarshal(args[0], &rev)
-		}
-		_, err = s.remote.AcknowledgeNotice(ctx, rev, s.proxyURL())
-		if err == nil {
-			result, err = s.ReadSnapshot(ctx)
-		}
-
-	case "wakeRemoteConfig":
-		s.stateMu.Lock()
-		tooSoon := time.Since(s.lastWakeSync) < 12*time.Second
-		if !tooSoon {
-			s.lastWakeSync = time.Now()
-		}
-		s.stateMu.Unlock()
-		if !tooSoon && s.requireIdentity() == nil {
-			s.opMu.Lock()
-			changed, _, syncErr := s.remote.Sync(ctx, s.proxyURL())
-			if syncErr != nil {
-				s.recordBackgroundLog("后台远程配置同步", syncErr)
-			} else {
-				s.applyRemoteLocked()
-				if changed && s.isRunning() {
-					if rErr := s.restartLocked(ctx); rErr != nil {
-						s.recordError(rErr)
-					} else {
-						s.stateMu.Lock()
-						s.subRevision++
-						s.stateMu.Unlock()
-					}
-				}
-			}
-			s.opMu.Unlock()
-		}
-		return json.RawMessage("null"), nil
-
-	case "syncRemoteConfig":
-		opCtx, done := s.withOperation(ctx, parseReq(0))
-		defer done()
-		s.opMu.Lock()
-		err = s.requireIdentity()
-		if err == nil {
-			var changed bool
-			changed, _, err = s.remote.Sync(opCtx, s.proxyURL())
-			if err == nil {
-				s.clearLastError()
-				s.applyRemoteLocked()
-				if s.isRunning() {
-					if changed {
-						err = s.restartLocked(opCtx)
-						if err == nil {
-							s.stateMu.Lock()
-							s.subRevision++
-							s.stateMu.Unlock()
-						}
-					} else {
-						err = s.refreshLoadedSubscriptionLocked(opCtx)
-					}
-				}
-			}
 		}
 		s.opMu.Unlock()
 		if err == nil {
@@ -1159,103 +1431,223 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 		result = s.CancelOperation(id)
 
 	case "exportDiagnostics":
-		snap, sErr := s.ReadSnapshot(ctx)
-		if sErr != nil {
-			return nil, sErr
+		// Export is also offered when the first snapshot could not load.
+		// Do not depend on the controller, cloud session or valid settings.
+		status, lastErr, _, _ := s.snapshotStatus()
+		var features *FeatureSettings
+		if settings, readErr := s.settings.Read(); readErr == nil {
+			features = &settings.FeatureSettings
 		}
+		logs, count, dropped := s.logs.snapshot(s.logs.Capacity(), true)
 		text := BuildDiagnosticReport(DiagnosticReportInput{
 			ExportedAt:      time.Now(),
 			AppVersion:      s.opts.AppVersion,
 			BuildChannel:    "standard",
-			Status:          snap.Status,
+			Status:          status,
 			Platform:        s.platform.PlatformName(),
 			Architecture:    runtime.GOARCH,
 			OSRelease:       s.platform.OSRelease(),
-			Features:        snap.Features,
+			Features:        features,
 			Ports:           s.mihomo.Ports(),
-			LastError:       snap.Diagnostics.LastError,
-			Logs:            s.logs.GetExportLogs(s.logs.Capacity()),
+			LastError:       lastErr,
+			Logs:            logs,
 			LogCapacity:     s.logs.Capacity(),
-			DroppedLogCount: s.logs.DroppedCount(),
+			DroppedLogCount: dropped,
 		})
-		result = DiagnosticExportPayload{Text: text, Count: s.logs.Size()}
+		result = DiagnosticExportPayload{Text: text, Count: count}
 
 	default:
 		return nil, errors.New("此操作不可用")
 	}
 
 	if err != nil {
-		s.recordError(err)
+		if !errors.Is(err, context.Canceled) {
+			s.recordError(err)
+		}
 		return nil, err
 	}
-	encoded, mErr := json.Marshal(result)
-	if mErr != nil {
-		return nil, mErr
+	if snapshot, ok := result.(AppSnapshot); ok && s.opts.OnSnapshot != nil {
+		s.opts.OnSnapshot(snapshot)
 	}
-	return encoded, nil
+	return result, nil
+}
+
+func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	s.cancelAutomaticLocked()
+	if err := s.startLocked(ctx); err != nil {
+		return AppSnapshot{}, err
+	}
+	groups, changed, err := s.mihomo.selectNode(ctx, name, s.tracker.beforeNodeChange(name), func() error {
+		strat := "manual"
+		_, err := s.settings.Update(AppSettingsInput{
+			SelectedNode: NullableString{Set: true, Valid: true, Value: name},
+			Strategy:     &strat,
+		})
+		return err
+	})
+	if err != nil {
+		return AppSnapshot{}, err
+	}
+	if changed {
+		_ = s.mihomo.CloseConnections(ctx)
+		_ = s.mihomo.FlushDNSCache(ctx)
+	}
+	return s.readSnapshot(ctx, groups)
 }
 
 func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent string) (AppSnapshot, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	s.cancelAutomaticLocked()
 
-	if in.TUNEnabled != nil && *in.TUNEnabled {
-		if err := s.opts.TunnelCall("authorize", 0); err != nil {
-			return AppSnapshot{}, err
-		}
+	if in.RemoteSubscriptionURL.Set {
+		return AppSnapshot{}, errors.New("请在云服务中同步订阅")
 	}
-	prev, err := s.settings.Read()
-	if err != nil {
+	if s.closing.Load() {
+		return AppSnapshot{}, errors.New("应用正在退出")
+	}
+	c := s.cloud.Load()
+	var snap ActiveRemoteConfigSnapshot
+	var prev, next, updated AppSettings
+	plan := func() error {
+		before, err := s.settings.Read()
+		if err != nil {
+			return err
+		}
+		snap = c.active()
+		if cfg := snap.Config; cfg != nil && ((cfg.SubscriptionURL != "" && in.SubscriptionURL != nil) || (cfg.RuleProfile != "" && in.RuleProfile != nil)) {
+			return errors.New("请在云服务中修改云端配置")
+		}
+		if next, err = applySettings(before, in); err != nil {
+			return err
+		}
+		prev, updated = withCloudConfig(before, snap), withCloudConfig(next, snap)
+		return ctx.Err()
+	}
+	if err := plan(); err != nil {
 		return AppSnapshot{}, err
+	}
+	if intent == "easy-start" && updated.SubscriptionURL == "" {
+		return AppSnapshot{}, errors.New("请先配置订阅地址")
 	}
 	wasRunning := s.isRunning()
-
-	// If managed cloud config is editable and subscriptionUrl/ruleProfile changed, update cloud first.
-	remoteSnap := s.remote.ActiveSnapshot()
-	if remoteSnap.CanEditManagedConfig && (in.SubscriptionURL != nil || in.RuleProfile != nil) {
-		if _, _, err := s.remote.UpdateUserConfig(ctx, in.SubscriptionURL, in.RuleProfile, s.proxyURL()); err != nil {
+	subChanged := prev.SubscriptionURL != updated.SubscriptionURL
+	var response *subscriptionResponse
+	var err error
+	if wasRunning && subChanged && updated.SubscriptionURL != "" {
+		first, address := prev.SubscriptionURL, updated.SubscriptionURL
+		fetchCtx, done := c.bind(ctx)
+		response, err = s.fetchSubscriptionLocked(fetchCtx, address)
+		done()
+		if err != nil {
 			return AppSnapshot{}, err
 		}
-		s.applyRemoteLocked()
+		if !s.isRunning() || s.cloud.Load() != c || s.closing.Load() {
+			return AppSnapshot{}, context.Canceled
+		}
+		// Keep mode, selected node and other edits made from the tray during
+		// the GET. Only the original source can be replaced by this response.
+		if err = plan(); err != nil {
+			return AppSnapshot{}, err
+		}
+		if prev.SubscriptionURL != first || updated.SubscriptionURL != address {
+			return AppSnapshot{}, context.Canceled
+		}
+		s.cancelAutomaticLocked()
 	}
-
-	updated, err := s.settings.Update(in)
+	tunChanged := prev.TUNEnabled != updated.TUNEnabled
+	ruleChanged := prev.RuleProfile != updated.RuleProfile
+	if response == nil && (in.SubscriptionURL != nil || tunChanged || ruleChanged) {
+		// Reverting to the original source or changing network policy must
+		// also supersede a pending replacement, even without a new GET.
+		s.cancelSubscriptionLocked()
+	}
+	commit := func() error { return s.settings.save(next) }
+	if tunChanged && updated.TUNEnabled {
+		if err = s.opts.TunnelCall(ctx, "authorize", TunnelTarget{}); err != nil {
+			return AppSnapshot{}, err
+		}
+	}
+	switch {
+	case wasRunning && updated.SubscriptionURL == "":
+		if err = s.stopLocked(ctx); err == nil {
+			err = commit()
+		}
+		if err != nil && !s.isRunning() && ctx.Err() == nil && !s.closing.Load() {
+			err = errors.Join(err, s.startLocked(ctx))
+		}
+	case wasRunning && (subChanged || ruleChanged || tunChanged):
+		var cancel context.CancelFunc
+		ctx, cancel = c.bind(ctx)
+		defer cancel()
+		source := currentSubscription
+		if subChanged {
+			source = refreshSubscription
+		}
+		if tunChanged && !updated.TUNEnabled {
+			if err = s.changeTunnel(ctx, false); err != nil {
+				return AppSnapshot{}, err
+			}
+		}
+		err = s.mihomo.reloadWithResponse(ctx, updated, snap.Config, source, func() error {
+			if tunChanged && updated.TUNEnabled {
+				if e := s.changeTunnel(ctx, true); e != nil {
+					return e
+				}
+				if e := commit(); e != nil {
+					return errors.Join(e, s.changeTunnel(context.Background(), false))
+				}
+				return nil
+			}
+			return commit()
+		}, response)
+		if err != nil && tunChanged && !updated.TUNEnabled {
+			// Do not leave an unprotected running connection after a failed
+			// transition or silently ask the user for elevation again.
+			err = errors.Join(err, s.stopLocked(context.Background()))
+		}
+	case wasRunning:
+		modeChanged := prev.Mode != updated.Mode
+		selectionChanged := prev.Strategy != updated.Strategy || prev.SelectedNode != updated.SelectedNode
+		if modeChanged {
+			err = s.mihomo.SetMode(ctx, updated.Mode)
+		}
+		if err == nil && selectionChanged {
+			target := StrategyTargets[updated.Strategy]
+			if updated.Strategy == "manual" {
+				target = updated.SelectedNode
+			}
+			err = s.mihomo.applySelection(ctx, updated, s.tracker.beforeNodeChange(target))
+		}
+		if err == nil {
+			err = commit()
+		}
+		if err != nil {
+			rollback, done := context.WithTimeout(context.Background(), 5*time.Second)
+			defer done()
+			if modeChanged {
+				err = errors.Join(err, s.mihomo.SetMode(rollback, prev.Mode))
+			}
+			if selectionChanged {
+				err = errors.Join(err, s.mihomo.applySelection(rollback, prev, nil))
+			}
+		}
+	case intent == "easy-start":
+		err = s.startCandidateLocked(ctx, startupSubscription, &next)
+	default:
+		// An explicit save must also work offline.
+		err = commit()
+	}
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-
-	subChanged := prev.SubscriptionURL != updated.SubscriptionURL
-	tunChanged := prev.TUNEnabled != updated.TUNEnabled
-	ruleChanged := prev.RuleProfile != updated.RuleProfile
-	needRestart := wasRunning && (subChanged || tunChanged || ruleChanged)
-
-	if needRestart {
-		if err := s.restartLocked(ctx); err != nil {
-			if tunChanged {
-				origTun := prev.TUNEnabled
-				_, _ = s.settings.Update(AppSettingsInput{TUNEnabled: &origTun})
-				if wasRunning && !s.isRunning() && ctx.Err() == nil {
-					_ = s.startLocked(ctx)
-				}
-			}
-			return AppSnapshot{}, err
-		}
-	} else if wasRunning && in.Mode != nil && *in.Mode != prev.Mode {
-		if err := s.mihomo.SetMode(ctx, updated.Mode); err != nil {
-			return AppSnapshot{}, err
-		}
-	} else if !wasRunning && intent == "easy-start" {
-		if err := s.startLocked(ctx); err != nil {
-			return AppSnapshot{}, err
-		}
-	}
-
 	if subChanged {
-		s.stateMu.Lock()
-		s.subRevision++
-		s.stateMu.Unlock()
+		s.bumpSubscriptionRevision()
+	} else if prev.SubscriptionRefreshIntervalHours != updated.SubscriptionRefreshIntervalHours {
+		s.triggerScheduleReset()
 	}
-	s.triggerScheduleReset()
 	return s.ReadSnapshot(ctx)
 }
 
@@ -1274,15 +1666,20 @@ func (s *Service) prepareUpdate(ctx context.Context, targetVersion string) error
 	if err := s.stopLocked(ctx); err != nil {
 		s.stateMu.Lock()
 		s.installing = false
+		s.resumeOnFailure = false
 		s.stateMu.Unlock()
-		if wasRunning {
-			_ = s.startLocked(ctx)
-		}
 		return err
 	}
 	if wasRunning {
-		_ = writeJSONAtomic(s.resumeFile, map[string]string{"version": targetVersion})
+		if err := writeJSONAtomic(s.resumeFile, map[string]string{"version": targetVersion, "previous": s.opts.AppVersion}); err != nil {
+			s.stateMu.Lock()
+			s.installing = false
+			s.resumeOnFailure = false
+			s.stateMu.Unlock()
+			return errors.Join(errors.New("无法保存更新前的连接状态"), s.startLocked(ctx))
+		}
 	}
+	s.mihomo.releaseCore()
 	return nil
 }
 
@@ -1299,86 +1696,4 @@ func (s *Service) cancelUpdate(ctx context.Context) error {
 		return s.startLocked(ctx)
 	}
 	return nil
-}
-
-// ServeStdio exposes the Go native Service over stdin/stdout JSON-RPC lines,
-// enabling black-box end-to-end testing (product/check.mjs) with zero Node.js.
-func ServeStdio(opts Options, in io.Reader, out io.Writer) error {
-	var writeMu sync.Mutex
-	sendJSON := func(v any) {
-		data, err := json.Marshal(v)
-		if err != nil {
-			return
-		}
-		writeMu.Lock()
-		_, _ = out.Write(append(data, '\n'))
-		writeMu.Unlock()
-	}
-
-	var nativeMu sync.Mutex
-	var nativeSeq uint64
-	nativePending := map[uint64]chan error{}
-	opts.TunnelCall = func(op string, port int) error {
-		nativeMu.Lock()
-		nativeSeq++
-		id := nativeSeq
-		ch := make(chan error, 1)
-		nativePending[id] = ch
-		nativeMu.Unlock()
-		sendJSON(map[string]any{"native": op, "nativeID": id, "port": port})
-		return <-ch
-	}
-
-	svc, err := NewService(opts)
-	if err != nil {
-		return err
-	}
-
-	var wg sync.WaitGroup
-	sc := bufio.NewScanner(in)
-	sc.Buffer(make([]byte, 64*1024), 16<<20)
-	for sc.Scan() {
-		var msg struct {
-			ID       uint64          `json:"id"`
-			Method   string          `json:"method"`
-			Args     json.RawMessage `json:"args"`
-			NativeID uint64          `json:"nativeID"`
-			Error    string          `json:"error"`
-		}
-		if err := json.Unmarshal(sc.Bytes(), &msg); err != nil {
-			continue
-		}
-		if msg.NativeID != 0 {
-			nativeMu.Lock()
-			ch := nativePending[msg.NativeID]
-			delete(nativePending, msg.NativeID)
-			nativeMu.Unlock()
-			if ch != nil {
-				if msg.Error != "" {
-					ch <- errors.New(msg.Error)
-				} else {
-					ch <- nil
-				}
-			}
-			continue
-		}
-		wg.Add(1)
-		go func(id uint64, method string, args json.RawMessage) {
-			defer wg.Done()
-			val, err := svc.Dispatch(context.Background(), method, args)
-			if err != nil {
-				sendJSON(map[string]any{"id": id, "error": RedactDiagnosticText(err.Error())})
-				return
-			}
-			sendJSON(map[string]any{"id": id, "value": val})
-		}(msg.ID, msg.Method, msg.Args)
-	}
-	nativeMu.Lock()
-	for id, ch := range nativePending {
-		ch <- errors.New("应用正在退出")
-		delete(nativePending, id)
-	}
-	nativeMu.Unlock()
-	wg.Wait()
-	return svc.Close()
 }

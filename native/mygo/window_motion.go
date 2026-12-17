@@ -65,6 +65,16 @@ func centeredFrame(current mygo.Rectangle, width, height int, area mygo.Rectangl
 	return clampPet(b, area)
 }
 
+func (d *Desktop) mainModeSize(mode string) (int, int) {
+	if mode == "easy" {
+		return 380, 420
+	}
+	if d.advancedBounds.Width > 0 && d.advancedBounds.Height > 0 {
+		return d.advancedBounds.Width, d.advancedBounds.Height
+	}
+	return d.mainMetrics.Width, d.mainMetrics.Height
+}
+
 // ResizeMain is main-only. The spring keeps velocity when a new mode interrupts
 // the current movement. A stale request returns false without committing UI.
 func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (bool, error) {
@@ -75,59 +85,32 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 	if mode != "easy" && mode != "advanced" {
 		return false, errors.New("invalid window mode")
 	}
-	if runtime.GOOS != "darwin" {
-		return true, nil
-	}
 	var done chan bool
 	_, err := d.perform(ctx, func() (DesktopReply, error) {
 		if d.main == nil || d.main != w {
 			return DesktopReply{}, errors.New("main window unavailable")
 		}
-		now := time.Now()
-		current := d.main.ContentBounds()
-		old := d.frame
-		if old != nil {
-			old.done <- false
+		if d.frame != nil {
+			d.frame.done <- false
 		}
-		if old == nil && d.mode == "advanced" && mode == "easy" && !w.IsFullScreen() && !w.IsMaximized() {
-			d.advancedBounds = current
-		}
+		previous := d.mode
 		d.mode = mode
-		// This is the current SmokeDev compact content size. Keep it as the
-		// source of truth so the default small window matches the preview.
-		width, height := 380, 420
-		if mode == "advanced" {
-			width, height = d.advancedBounds.Width, d.advancedBounds.Height
-		}
-		target := centeredFrame(current, width, height, mygo.Screen.DisplayMatching(current).WorkArea)
-		setMainMinimumContentSize(d.main, min(340, target.Width), min(360, target.Height))
-		if animated && !w.IsFullScreen() && !w.IsMaximized() {
-			setMainTrafficLightsAlpha(d.main, 0, true)
-		} else {
-			setMainTrafficLightsAlpha(d.main, 1, false)
-		}
-		motion := newFrameMotion(current, target, now)
-		motion.mode = mode
-		if old != nil {
-			for i := range motion.axes {
-				motion.axes[i].velocity = old.axes[i].velocity
-			}
-		}
-		done = motion.done
-		if !animated || w.IsFullScreen() || w.IsMaximized() {
-			if !w.IsFullScreen() && !w.IsMaximized() {
-				w.SetContentBounds(target)
+		// The OS owns both the expanded frame and its saved normal bounds.
+		// Wait for the latter before sizing or changing minimum constraints.
+		if w.IsFullScreen() || w.IsMaximized() {
+			if d.modeBeforeExpand == "" {
+				d.modeBeforeExpand = previous
 			}
 			d.frame = nil
-			d.finishMode(mode, target)
-			done <- true
+			setMainTrafficLightsAlpha(w, 1, false)
 		} else {
-			d.frame = motion
+			d.modeBeforeExpand = ""
+			done = d.applyWindowMode(w, previous, animated, mygo.Rectangle{})
 		}
 		return DesktopReply{}, nil
 	})
-	if err != nil {
-		return false, err
+	if err != nil || done == nil {
+		return err == nil, err
 	}
 	select {
 	case completed := <-done:
@@ -138,6 +121,52 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 		return false, errors.New("desktop stopped")
 	}
 }
+
+func (d *Desktop) restoreWindowMode(w *mygo.Window, normal mygo.Rectangle) {
+	if d.main != w || d.modeBeforeExpand == "" || w.IsFullScreen() || w.IsMaximized() || w.IsMinimized() {
+		return
+	}
+	previous := d.modeBeforeExpand
+	d.modeBeforeExpand = ""
+	if previous != d.mode {
+		d.applyWindowMode(w, previous, false, normal)
+	}
+}
+
+func (d *Desktop) applyWindowMode(w *mygo.Window, previous string, animated bool, normal mygo.Rectangle) chan bool {
+	current := w.ContentBounds()
+	if normal.Width == 0 {
+		normal = current
+	}
+	old := d.frame
+	if old == nil && previous == "advanced" && d.mode == "easy" {
+		d.advancedBounds = normal
+	}
+	width, height := d.mainModeSize(d.mode)
+	screen := chooseDisplay(mygo.Screen.Displays(), windowMonitor(w), "", current)
+	target := centeredFrame(normal, width, height, screen.WorkArea)
+	setMainMinimumContentSize(w, min(340, target.Width), min(360, target.Height))
+	if !animated || current == target || !w.IsVisible() || w.IsMinimized() {
+		setMainTrafficLightsAlpha(w, 1, false)
+		if current != target {
+			w.SetContentBounds(target)
+		}
+		d.frame = nil
+		d.finishMode(d.mode, target)
+		return nil
+	}
+	setMainTrafficLightsAlpha(w, 0, true)
+	motion := newFrameMotion(current, target, time.Now())
+	motion.mode = d.mode
+	if old != nil {
+		for i := range motion.axes {
+			motion.axes[i].velocity = old.axes[i].velocity
+		}
+	}
+	d.frame = motion
+	return motion.done
+}
+
 func (d *Desktop) finishMode(mode string, target mygo.Rectangle) {
 	if d.main == nil {
 		return
@@ -183,29 +212,24 @@ func configureMacMenu() {
 			{Label: "隐藏有鱼", Role: mygo.RoleHide}, {Label: "隐藏其他", Role: mygo.RoleHideOthers}, {Label: "全部显示", Role: mygo.RoleUnhide}, mygo.Separator(), {Label: "退出有鱼", Role: mygo.RoleQuit},
 		}},
 		{Label: "编辑", Submenu: []*mygo.MenuItem{{Label: "撤销", Role: mygo.RoleUndo}, {Label: "重做", Role: mygo.RoleRedo}, mygo.Separator(), {Label: "剪切", Role: mygo.RoleCut}, {Label: "复制", Role: mygo.RoleCopy}, {Label: "粘贴", Role: mygo.RolePaste}, {Label: "全选", Role: mygo.RoleSelectAll}}},
-		{Label: "窗口", Submenu: []*mygo.MenuItem{{Label: "最小化", Role: mygo.RoleMinimize}, {Label: "缩放", Role: mygo.RoleZoom}, {Label: "关闭窗口", Role: mygo.RoleClose}, mygo.Separator(), {Label: "前置所有窗口", Role: mygo.RoleFront}, {Role: mygo.RoleWindow}}},
+		{Label: "窗口", Submenu: []*mygo.MenuItem{{Label: "最小化", Role: mygo.RoleMinimize}, {Label: "缩放", Role: mygo.RoleZoom}, {Label: "切换全屏", Role: mygo.RoleToggleFullScreen}, {Label: "关闭窗口", Role: mygo.RoleClose}, mygo.Separator(), {Label: "前置所有窗口", Role: mygo.RoleFront}, {Role: mygo.RoleWindow}}},
 	}))
 }
 
+var settingsRequested = mygo.NewEvent[bool]("youyu:settings")
+
 func (d *Desktop) openSettingsFromMenu() {
-	d.action(d.showMain)
-	go func() {
-		deadline := time.Now().Add(4 * time.Second)
-		for time.Now().Before(deadline) {
-			w := d.mainWindow()
-			if w != nil {
-				done, err := w.Page().Eval(`(() => {
-					const nav = Array.from(document.querySelectorAll('.nav-list button')).find(b => b.textContent?.trim() === '设置');
-					if (nav) { nav.click(); return true; }
-					const toggle = document.querySelector('.mac-mode-button[data-mode-target="advanced"]');
-					if (toggle) { toggle.click(); return false; }
-					return false;
-				})()`)
-				if err == nil && done == true {
-					return
-				}
-			}
-			time.Sleep(120 * time.Millisecond)
+	d.action(func() {
+		d.settingsPending = true
+		d.showMain()
+		d.deliverSettings()
+	})
+}
+
+func (d *Desktop) deliverSettings() {
+	if d.main != nil && d.mainReady && d.settingsPending {
+		if settingsRequested.Emit(d.main, true) == nil {
+			d.settingsPending = false
 		}
-	}()
+	}
 }

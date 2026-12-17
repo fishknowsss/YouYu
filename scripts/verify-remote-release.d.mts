@@ -58,6 +58,7 @@ export function preflightReleaseCdn(options?: {
 }>;
 
 export type RemoteReleaseVerificationDependencies = {
+  publicKey?: string;
   preflightReleaseCdn?: typeof preflightReleaseCdn;
   downloadGitHubApiFile?: (url: string, destination: string) => Promise<void>;
   downloadLargeFile?: (url: string, destination: string) => Promise<void>;
@@ -66,5 +67,6 @@ export type RemoteReleaseVerificationDependencies = {
 export function verifyRemoteRelease(options?: {
   version?: string;
   root?: string;
+  archive?: boolean;
   dependencies?: RemoteReleaseVerificationDependencies;
 }): Promise<{ version: string; assetCount: number; manifestAssetCount: number }>;

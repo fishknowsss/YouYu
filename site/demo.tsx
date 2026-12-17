@@ -1,26 +1,28 @@
 import { createRoot } from 'react-dom/client';
+import { applyTheme } from '../src/renderer/desktop/appearance';
+import { DemoMacTitlebar } from './demo-mac-titlebar';
 import { App } from '../src/renderer/App';
 import { RendererErrorBoundary } from '../src/renderer/components/RendererErrorBoundary';
-import { createDevYouYuApi } from '../src/renderer/devApi';
+import { createDevYouYuApi } from './demo-api';
 import type { AppSnapshot } from '../src/shared/ipc';
 import '../src/renderer/styles.css';
-import '../native/mygo/mac-material.css';
-import '../native/mygo/mac-shell.css';
-import '../native/mygo/mac-dark.css';
+import '../src/renderer/desktop/material.css';
+import '../src/renderer/desktop/shell.css';
+import '../src/renderer/desktop/dark.css';
 import './demo-mac.css';
 
 declare const __YOUYU_APP_VERSION__: string;
 
 const params = new URLSearchParams(location.search);
-const initialTheme =
-  params.get('theme') === 'dark' || params.get('theme') === 'light'
-    ? params.get('theme')!
+const requestedTheme = params.get('theme');
+document.documentElement.classList.add('youyu-desktop');
+applyTheme(
+  requestedTheme === 'dark' || requestedTheme === 'light'
+    ? requestedTheme
     : window.matchMedia('(prefers-color-scheme: dark)').matches
       ? 'dark'
-      : 'light';
-
-document.documentElement.classList.add('youyu-mac');
-document.documentElement.dataset.theme = initialTheme;
+      : 'light'
+);
 document.documentElement.dataset.youyuMode = params.get('mode') === 'easy' ? 'easy' : 'advanced';
 
 // Clean macOS showcase snapshot: remove test warning notice and allow interactive rule slider.
@@ -28,7 +30,7 @@ function sanitizeDemoSnapshot(snapshot: AppSnapshot): AppSnapshot {
   return {
     ...snapshot,
     userNotice: undefined,
-    remoteConfigReady: true,
+    remoteConfigReady: false,
     canEditManagedConfig: true,
     update: {
       ...snapshot.update,
@@ -39,13 +41,6 @@ function sanitizeDemoSnapshot(snapshot: AppSnapshot): AppSnapshot {
     }
   };
 }
-
-const demoBandwidthByNode: Record<string, number> = {
-  '日本 01': 196.4,
-  '香港 01': 168.2,
-  '新加坡 01': 142.7,
-  '香港 02': 118.5
-};
 
 const api = createDevYouYuApi({ preset: 'readme' });
 const features: Record<string, string> = {
@@ -58,6 +53,7 @@ const features: Record<string, string> = {
   selectStrategy: 'auto',
   setMode: 'mode',
   testNode: 'speed',
+  testNodeBandwidth: 'speed',
   testAllNodes: 'speed',
   testConnectivity: 'test',
   testAllConnectivity: 'test',
@@ -72,22 +68,7 @@ function report(key: string) {
   window.parent.postMessage({ source: 'youyu-demo', type: 'feature', key, mode }, location.origin);
 }
 
-const enhancedApi = Object.assign({}, api, {
-  async testNodeBandwidth(nodeName: string) {
-    await new Promise((resolve) => setTimeout(resolve, 480));
-    const mbps = demoBandwidthByNode[nodeName] ?? 134.6;
-    report('speed');
-    return {
-      nodeName,
-      bytes: Math.round(mbps * 125000 * 4),
-      durationMs: 4000,
-      bytesPerSecond: mbps * 125000,
-      mbps
-    };
-  }
-});
-
-window.youyu = new Proxy(enhancedApi, {
+window.youyu = new Proxy(api, {
   get(target, property, receiver) {
     if (property === 'onSnapshotUpdated') {
       return (listener: (snapshot: AppSnapshot) => void) =>
@@ -135,7 +116,7 @@ window.youyu = new Proxy(enhancedApi, {
 const root = createRoot(document.getElementById('root')!);
 root.render(
   <RendererErrorBoundary>
-    <App />
+    <App Titlebar={DemoMacTitlebar} demo />
   </RendererErrorBoundary>
 );
 
@@ -180,7 +161,7 @@ window.addEventListener('message', (event) => {
   if (event.data.type === 'theme' && (event.data.theme === 'light' || event.data.theme === 'dark')) {
     if (document.documentElement.dataset.theme !== event.data.theme) {
       document.documentElement.classList.add('is-theme-switching');
-      document.documentElement.dataset.theme = event.data.theme;
+      applyTheme(event.data.theme);
       window.clearTimeout(themeSwitchTimer);
       themeSwitchTimer = window.setTimeout(() => {
         document.documentElement.classList.remove('is-theme-switching');

@@ -1,64 +1,4 @@
-import type { AppSnapshot, OperationRequest } from '../shared/ipc';
-import { isExpectedOperationCancellation } from '../shared/operationCancellation';
 import { getActionErrorMessage as formatSharedActionErrorMessage } from '../shared/userFacingCopy';
-import { createOperationRequest } from './operationRequest';
-
-export type OperationRequestTracker = {
-  current?: OperationRequest;
-  next: () => OperationRequest;
-};
-
-export async function startEasyProxy(
-  api: NonNullable<Window['youyu']>,
-  requestTracker: OperationRequestTracker,
-  signal?: AbortSignal
-): Promise<AppSnapshot> {
-  try {
-    return await startAndSelectUsableNode(api, requestTracker, signal);
-  } catch (error) {
-    if (isInputError(error) || isOperationCancelled(error)) {
-      throw error;
-    }
-
-    signal?.throwIfAborted();
-    await api.repair(requestTracker.next()).catch((repairError) => {
-      if (isOperationCancelled(repairError)) throw repairError;
-      return undefined;
-    });
-    signal?.throwIfAborted();
-    try {
-      return await startAndSelectUsableNode(api, requestTracker, signal);
-    } catch (retryError) {
-      if (isOperationCancelled(retryError)) throw retryError;
-      signal?.throwIfAborted();
-      await api.repair(requestTracker.next()).catch((repairError) => {
-        if (isOperationCancelled(repairError)) throw repairError;
-        return undefined;
-      });
-      throw retryError;
-    }
-  }
-}
-
-async function startAndSelectUsableNode(
-  api: NonNullable<Window['youyu']>,
-  requestTracker: OperationRequestTracker,
-  signal?: AbortSignal
-): Promise<AppSnapshot> {
-  signal?.throwIfAborted();
-  const current = await api.getSnapshot();
-  signal?.throwIfAborted();
-  return current.status === 'running' ? current : await api.start(requestTracker.next());
-}
-
-function isInputError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return message.includes('missing subscription url') || message.includes('核心接口未加载');
-}
-
-function isOperationCancelled(error: unknown): boolean {
-  return isExpectedOperationCancellation(error);
-}
 
 export async function withTimeout<T>(
   promise: Promise<T>,
@@ -115,19 +55,4 @@ export class ActionTimeoutError extends Error {
     super(`operation timed out: ${operation}`);
     this.name = 'ActionTimeoutError';
   }
-}
-
-export function createOperationRequestTracker(
-  onNext?: (request: OperationRequest, previous?: OperationRequest) => void
-): OperationRequestTracker {
-  const tracker: OperationRequestTracker = {
-    next: () => {
-      const previous = tracker.current;
-      const request = createOperationRequest();
-      tracker.current = request;
-      onNext?.(request, previous);
-      return request;
-    }
-  };
-  return tracker;
 }

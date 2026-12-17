@@ -4,30 +4,30 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"runtime"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
-// A non-empty version selects the signed bundle's frontend and in-process Go business service.
+// Set at link time from the repository version.
 var productVersion string
+var mihomoDigest string
 var resourceDir, dataDir string
 var verifyWindow bool
 var service = &Business{}
-var serviceExited = mygo.NewEvent[string]("youyu:serviceExit")
+var NodeTestsUpdated = mygo.NewEvent[biz.NodeTestProgress]("youyu:node-tests")
+var ConnectivityUpdated = mygo.NewEvent[biz.ConnectivityProgress]("youyu:connectivity")
 
 type Business struct {
 	mu            sync.Mutex
+	closeMu       sync.Mutex
 	engine        *biz.Service
 	finishFixture func()
-	unavailable   chan struct{}
 	closing       atomic.Bool
 }
 
@@ -35,21 +35,46 @@ func (s *Business) start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	endpoint := ""
+	var platform biz.PlatformAdapter
 	finishFixture := func() {}
 	if verifyWindow {
-		ep, finish, err := configureWindowFixture()
+		ep, finish, err := verification.fixture()
 		if err != nil {
 			return err
 		}
 		endpoint = ep
+		if !liveNetworkCheck {
+			platform = verification.platform(resourceDir)
+		}
 		finishFixture = finish
 	}
+	var deviceKey func() string
+	if !verifyWindow {
+		deviceKey = legacyDeviceKey
+	}
 	engine, err := biz.NewService(biz.Options{
+		Platform:     platform,
+		DeviceKey:    deviceKey,
 		ResourcesDir: resourceDir,
+		MihomoSHA256: mihomoDigest,
 		DataDir:      dataDir,
 		AppVersion:   productVersion,
-		Endpoint:     endpoint,
-		TunnelCall:   tunnelCall,
+		Update:       updateState,
+		OnSnapshot:   desktop.rememberTraySnapshot,
+		OnNodeTests: func(ctx context.Context, progress biz.NodeTestProgress) {
+			w := mygo.CallerWindow(ctx)
+			if w != nil && desktop.isMainWindow(w) && mygo.CallerPage(ctx) == w.Page() && ctx.Err() == nil {
+				_ = NodeTestsUpdated.Emit(w, progress)
+			}
+		},
+		OnConnectivity: func(ctx context.Context, progress biz.ConnectivityProgress) {
+			w := mygo.CallerWindow(ctx)
+			if w != nil && desktop.isMainWindow(w) && mygo.CallerPage(ctx) == w.Page() && ctx.Err() == nil {
+				_ = ConnectivityUpdated.Emit(w, progress)
+			}
+		},
+		Endpoint:   endpoint,
+		TunnelCall: nativeTunnel,
 	})
 	if err != nil {
 		finishFixture()
@@ -57,170 +82,108 @@ func (s *Business) start() error {
 	}
 	s.engine = engine
 	s.finishFixture = finishFixture
-	s.unavailable = make(chan struct{})
-	if recoveryFixture == "1" {
-		s.armRecoveryFixtureLocked()
-	}
 	return nil
 }
 
-func (s *Business) markUnavailable() {
-	s.mu.Lock()
-	if s.unavailable != nil {
-		select {
-		case <-s.unavailable:
-		default:
-			close(s.unavailable)
+// Native actions already have Go values. Only encode the individual
+// arguments needed by the shared business operation.
+func (s *Business) call(ctx context.Context, method string, inputs ...any) (any, error) {
+	args := make([]json.RawMessage, len(inputs))
+	for i, input := range inputs {
+		data, err := json.Marshal(input)
+		if err != nil {
+			return nil, err
 		}
+		args[i] = data
 	}
-	s.mu.Unlock()
+	return s.execute(ctx, method, args)
 }
 
-func (s *Business) armRecoveryFixtureLocked() {
-	dir := strings.TrimSpace(os.Getenv("YOUYU_RECOVERY_CHECK"))
-	if dir == "" {
-		return
-	}
-	stagePath := filepath.Join(dir, "recovery-stage")
-	raw, err := os.ReadFile(stagePath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			close(s.unavailable)
-		}
-		return
-	}
-	if strings.TrimSpace(string(raw)) != "early" {
-		return
-	}
-	triggerPath := filepath.Join(dir, "terminate-child")
-	unavail := s.unavailable
-	go func() {
-		ticker := time.NewTicker(25 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-unavail:
-				return
-			case <-ticker.C:
-				if s.closing.Load() {
-					return
-				}
-				if _, statErr := os.Stat(triggerPath); statErr == nil {
-					s.markUnavailable()
-					return
-				}
-			}
-		}
-	}()
-}
-
-func (s *Business) call(ctx context.Context, method string, args json.RawMessage) (json.RawMessage, error) {
+func (s *Business) execute(ctx context.Context, method string, args []json.RawMessage) (any, error) {
 	s.mu.Lock()
 	engine := s.engine
 	s.mu.Unlock()
 	if engine == nil {
 		return nil, errors.New("业务服务已关闭")
 	}
-	return engine.Dispatch(ctx, method, args)
+	return engine.Execute(ctx, method, args)
 }
 
-func (s *Business) Invoke(ctx context.Context, method, arguments string) (string, error) {
+type diagnosticResult struct {
+	Canceled      bool `json:"canceled"`
+	ExportedCount int  `json:"exportedCount"`
+}
+
+func (s *Business) Invoke(ctx context.Context, method string, arguments json.RawMessage, nodesRevision uint64) (any, error) {
 	w := mygo.CallerWindow(ctx)
 	if w == nil || !desktop.isMainWindow(w) || mygo.CallerPage(ctx) != w.Page() {
-		return "", errors.New("没有业务操作权限")
+		return nil, errors.New("没有业务操作权限")
 	}
-	if len(arguments) > 1<<16 || !json.Valid([]byte(arguments)) {
-		return "", errors.New("请求参数无效")
-	}
-	available := true
-	if s.unavailable != nil {
-		select {
-		case <-s.unavailable:
-			available = false
-		default:
-		}
-	}
-	if method == "serviceAvailable" {
-		if available {
-			return "true", nil
-		}
-		return "false", nil
-	}
-	if method == "reopenService" || (method == "repair" && !available) {
-		if available {
-			return "", errors.New("本机服务仍在运行")
-		}
-		if err := s.close(); err != nil {
-			return "", err
-		}
-		core.quitReady.Store(true)
-		mygo.App.Relaunch()
-		return "null", nil
-	}
-	if method == "prepareUpdate" || method == "cancelUpdate" || method == "resumeNetwork" || method == "prepareSleep" {
-		return "", errors.New("此操作不可用")
+	args, err := biz.ParseWindowRequest(method, arguments)
+	if err != nil {
+		return nil, err
 	}
 	if method == "checkForUpdates" || method == "installUpdate" {
-		if arguments != "[]" {
-			return "", errors.New("请求参数无效")
-		}
 		if err := manageUpdate(ctx, method == "installUpdate"); err != nil {
-			return "", err
+			return nil, err
 		}
 		method = "getSnapshot"
 	}
-	value, err := s.call(ctx, method, json.RawMessage(arguments))
+	value, err := s.execute(ctx, method, args)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if shouldRefreshTrayAfterRPC(method) {
-		desktop.scheduleTrayRefresh()
+	// A revision belongs to this app process. The caller captures its own
+	// list for this request so concurrent operations can finish out of order.
+	if snap, ok := value.(biz.AppSnapshot); ok && nodesRevision != 0 && snap.NodesRevision == nodesRevision {
+		snap.Nodes = nil
+		return snap, nil
 	}
 	if method == "exportDiagnostics" {
-		var report struct {
-			Text  string
-			Count int
-		}
-		if err = json.Unmarshal(value, &report); err != nil {
-			return "", err
+		report, ok := value.(biz.DiagnosticExportPayload)
+		if !ok {
+			return nil, errors.New("无法生成诊断日志")
 		}
 		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: w, Title: "导出诊断日志", DefaultPath: "YouYu-诊断日志.txt"})
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if path == "" {
-			return `{"canceled":true,"exportedCount":0}`, nil
+			return diagnosticResult{Canceled: true}, nil
 		}
 		if err = os.WriteFile(path, []byte("\uFEFF"+report.Text), 0600); err != nil {
-			return "", err
+			return nil, err
 		}
-		return fmt.Sprintf(`{"canceled":false,"exportedCount":%d}`, report.Count), nil
+		return diagnosticResult{ExportedCount: report.Count}, nil
 	}
-	return string(withUpdateState(value)), nil
+	return value, nil
 }
 
-func (s *Business) close() error {
+func (s *Business) close(repair bool) error {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
 	if s.closing.Swap(true) {
 		return nil
 	}
 	s.mu.Lock()
 	engine := s.engine
-	finish := s.finishFixture
-	s.engine = nil
-	s.finishFixture = nil
-	if s.unavailable != nil {
-		select {
-		case <-s.unavailable:
-		default:
-			close(s.unavailable)
+	s.mu.Unlock()
+	if engine != nil {
+		closeEngine := engine.Close
+		if repair {
+			closeEngine = engine.CloseForRepair
+		}
+		if err := closeEngine(); err != nil {
+			s.closing.Store(false)
+			return err
 		}
 	}
+	s.mu.Lock()
+	finish := s.finishFixture
+	s.engine, s.finishFixture = nil, nil
 	s.mu.Unlock()
 	if finish != nil {
-		defer finish()
-	}
-	if engine != nil {
-		return engine.Close()
+		finish()
 	}
 	return nil
 }
@@ -231,19 +194,22 @@ func initProduct() error {
 		return err
 	}
 	resourceDir = filepath.Clean(filepath.Join(filepath.Dir(exe), "../Resources"))
+	if runtime.GOOS == "windows" {
+		resourceDir = filepath.Join(filepath.Dir(exe), "resources")
+	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return err
 	}
-	dataDir = filepath.Join(base, "YouYu")
-	if verifyWindow && recoveryFixture == "1" {
-		work, err := os.Getwd()
+	dataDir = filepath.Join(base, "YouYu", "v2")
+	if verifyWindow {
+		dataDir, err = os.MkdirTemp("", "youyu-window-")
 		if err != nil {
 			return err
 		}
-		dataDir = filepath.Join(work, "recovery-profile")
-	} else if verifyWindow {
-		dataDir, err = os.MkdirTemp("", "youyu-window-")
+	}
+	if !verifyWindow {
+		dataDir, err = biz.PrepareProfile(context.Background(), filepath.Join(base, "YouYu"))
 		if err != nil {
 			return err
 		}
@@ -251,13 +217,8 @@ func initProduct() error {
 	if err = os.MkdirAll(dataDir, 0700); err != nil {
 		return err
 	}
+	mygo.App.SetPath(mygo.PathUserData, dataDir)
+	mygo.App.SetPath(mygo.PathLogs, filepath.Join(dataDir, "logs"))
 	mygo.SetFrontend(os.DirFS(filepath.Join(resourceDir, "web")))
 	return service.start()
-}
-
-func positionFile(name string) string {
-	if productVersion != "" {
-		return filepath.Join(dataDir, name)
-	}
-	return filepath.Join(".cache", name)
 }

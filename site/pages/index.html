@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>YouYu - macOS 与 Windows Mihomo 桌面客户端</title>
+    <meta
+      name="description"
+      content="YouYu 是一款面向 macOS（Apple Silicon）与 Windows x64 的 Mihomo 桌面客户端。日常一键启停，专业管理节点、测速、TUN 与网络修复。"
+    />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f4f1f9" />
+    <link rel="canonical" href="https://fishknowsss.github.io/YouYu/" />
+    <link rel="icon" type="image/png" href="assets/youyu-icon.png" />
+    <link rel="apple-touch-icon" href="assets/youyu-icon.png" />
+    <link rel="stylesheet" href="assets/site.css" />
+    <link rel="preload" as="image" href="screenshots/mac/home-light.webp" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:site_name" content="YouYu" />
+    <meta property="og:title" content="YouYu - macOS 与 Windows Mihomo 桌面客户端" />
+    <meta
+      property="og:description"
+      content="一键启停代理，需要时看清节点、流量与连通性。支持 macOS Apple Silicon与 Windows x64。"
+    />
+    <meta property="og:url" content="https://fishknowsss.github.io/YouYu/" />
+    <meta property="og:image" content="https://fishknowsss.github.io/YouYu/assets/social-cover.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="YouYu：日常一键启停，专业全面掌控" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://fishknowsss.github.io/YouYu/assets/social-cover.png" />
+    <meta name="twitter:image:alt" content="YouYu macOS 与 Windows Mihomo 桌面客户端" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "YouYu",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "macOS 14+ (Apple Silicon), Windows 10 / 11 x64",
+        "softwareVersion": "{{windows}}",
+        "description": "面向 macOS Apple Silicon 与 Windows x64 的 Mihomo 桌面客户端，支持代理管理、节点测速、TUN、网络修复、签名自动更新和桌宠。",
+        "url": "https://fishknowsss.github.io/YouYu/",
+        "downloadUrl": "https://fishknowsss.github.io/YouYu/download.html",
+        "codeRepository": "https://github.com/fishknowsss/YouYu",
+        "license": "https://github.com/fishknowsss/YouYu/blob/main/LICENSE",
+        "isAccessibleForFree": true,
+        "author": { "@type": "Organization", "name": "118 Studio" }
+      }
+    </script>
+    <script src="assets/site.js" defer></script>
+    <script type="module" src="assets/showcase.js"></script>
+    <script src="assets/pages.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#top">跳到正文</a>
+    <div class="header-shell">
+      <header class="site-header page-width">
+        <a class="brand" href="index.html" aria-label="YouYu 首页">
+          <img src="assets/youyu-icon.png" width="34" height="34" alt="" />
+          <span>YouYu</span>
+        </a>
+        <div class="header-actions">
+          <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button>
+        </div>
+        <nav id="site-nav" aria-label="页面导航">
+          <a href="index.html#features">产品体验</a>
+          <a href="index.html#companion">桌宠</a>
+          <a href="guide.html">使用指南</a>
+          <a class="nav-updates" href="changelog.html">更新记录</a>
+          <a class="nav-source" href="https://github.com/fishknowsss/YouYu">源码</a>
+          <button
+            class="theme-toggle"
+            type="button"
+            data-theme-toggle
+            aria-label="切换浅色或深色外观"
+            aria-pressed="false"
+            hidden
+          >
+            深色
+          </button>
+          <a class="nav-download" href="download.html">下载</a>
+        </nav>
+      </header>
+    </div>
+
+    <main id="top">
+      <section class="hero screen-section page-width" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <div class="platform-pills" data-reveal="rise">
+            <span>macOS Apple Silicon</span>
+            <span>Windows 10 / 11 x64</span>
+          </div>
+          <h1 id="hero-title" data-reveal="title">日常一键连接<br /><span>需要时，细致调整</span></h1>
+          <p class="hero-summary" data-reveal="rise">
+            日常一键连接，需要时切换到专业模式，选择节点、测试网络、查看流量。
+          </p>
+          <div class="hero-actions" data-reveal="rise">
+            <a class="button" data-platform-cta="mac" href="{{macFile}}">下载 macOS 版</a>
+            <a class="button button-secondary" data-platform-cta="win" href="{{winFile}}">下载 Windows 版</a>
+            <a class="hero-sublink" href="download.html">下载说明 ↗</a>
+          </div>
+          <p class="release-note" data-reveal="rise">
+            macOS v{{macos}}　Windows v<span data-release-version>{{windows}}</span>　MIT 开源
+          </p>
+          <p class="subscription-note">内核已随应用安装。请在设置中添加自己的订阅。</p>
+        </div>
+        <figure class="hero-preview" data-pet-src="">
+          <div class="preview-toolbar" hidden>
+            <div class="mode-switch" role="group" aria-label="切换界面预览" data-active-mode="advanced">
+              <button type="button" data-mode="easy" aria-pressed="false">小白模式</button>
+              <button type="button" data-mode="advanced" aria-pressed="true">专业模式</button>
+            </div>
+            <a class="preview-link" href="#features">交互体验 <span aria-hidden="true">↗</span></a>
+          </div>
+          <div id="hero-preview-stage" class="preview-stage">
+            <img
+              id="hero-image"
+              src="screenshots/mac/home-light.webp"
+              width="1800"
+              height="1200"
+              fetchpriority="high"
+              alt="YouYu macOS 专业模式，液态玻璃界面显示当前节点、延迟、流量和诊断"
+              data-reveal="picture"
+            />
+          </div>
+          <figcaption id="preview-caption" aria-live="polite" aria-atomic="true">
+            专业模式：macOS 原生液态玻璃界面，集中查看节点、流量与连接状态。
+          </figcaption>
+        </figure>
+      </section>
+
+      <section class="section screen-section page-width" id="features" aria-labelledby="features-title">
+        <div class="tour-heading">
+          <div class="section-heading">
+            <h2 id="features-title" data-reveal="rise">先用起来，再按需要调整</h2>
+            <p data-reveal="rise">在网页中试用 macOS 界面，切换页面时保留当前操作状态。</p>
+          </div>
+          <div class="tour-scenes" role="group" aria-label="选择体验场景" hidden>
+            <button type="button" data-scene="easy" aria-pressed="false">日常连接</button>
+            <button type="button" data-scene="advanced" aria-pressed="true">专业控制</button>
+            <button type="button" data-scene="nodes" aria-pressed="false">选择节点</button>
+            <button type="button" data-scene="test" aria-pressed="false">检查连接</button>
+            <button type="button" data-scene="settings" aria-pressed="false">按需设置</button>
+          </div>
+        </div>
+        <div class="product-tour" data-reveal="picture">
+          <div class="tour-window">
+            <div class="tour-viewport">
+              <div id="demo-stage" class="tour-stage">
+                <img
+                  id="tour-image"
+                  src="screenshots/mac/home-light.webp"
+                  width="1800"
+                  height="1200"
+                  loading="lazy"
+                  alt="YouYu macOS 专业模式交互预览"
+                />
+              </div>
+            </div>
+            <div class="tour-footnote">
+              <span>使用安全示例数据，不会修改系统网络。</span>
+              <div class="tour-footnote-actions">
+                <button class="text-action" id="demo-start" data-demo-src="demo/index.html" type="button" hidden>
+                  重试
+                </button>
+                <span class="tour-load-status" id="demo-status" role="status" hidden>正在加载交互窗口</span>
+                <span class="tour-mobile-hint">左右滑动</span>
+              </div>
+            </div>
+          </div>
+          <aside class="tour-guide" aria-label="功能导览">
+            <div class="tour-description" aria-live="polite" aria-atomic="true">
+              <h3 id="tour-title">需要调整时，看得更清楚</h3>
+              <p id="tour-description">当前节点、延迟、代理模式、运行数据与错误诊断，全部汇聚在同一控制台。</p>
+              <p class="tour-prompt" id="tour-prompt">试试切换规则 / 全局 / 直连，或点击右上角顺滑切回小白模式。</p>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="section screen-section pet-section page-width" id="companion" aria-labelledby="pet-title">
+        <figure class="pet-showcase">
+          <figcaption data-reveal="rise">
+            <h2 id="pet-title">桌面上，多一个小伙伴</h2>
+            <p>
+              唤出后遵循与软件一致的真实桌面物理：拖动到屏幕任意位置松手会原地停留，靠近左右边缘自动贴边探头、眨眼入睡，靠近顶栏倒挂小憩。
+            </p>
+            <p>桌宠有 24 种状态。需要安静时，可在托盘或菜单栏隐藏桌宠。</p>
+            <button class="text-action" type="button" data-release-pet hidden>请它出来</button>
+            <p class="pet-instructions">双击或长按小鱿鱼也可唤出，右键打开动作菜单，Esc 顺滑收回。</p>
+            <p class="pet-status" role="status" hidden></p>
+          </figcaption>
+          <div class="pet-stage" data-sprite-src="" data-reveal="picture" aria-label="桌宠动作演示">
+            <div class="pet-desktop-window" aria-hidden="true">
+              <img
+                id="pet-backdrop-image"
+                src="screenshots/mac/home-light.webp"
+                width="1800"
+                height="1200"
+                loading="lazy"
+                alt=""
+              />
+            </div>
+            <button class="pet-character" type="button" aria-label="YouYu 桌宠：单击挥手，双击或长按唤出" disabled>
+              <span class="pet-sprite" aria-hidden="true"
+                ><img class="pet-poster" src="assets/pet-idle.png" width="192" height="208" alt="" loading="lazy"
+              /></span>
+            </button>
+            <div class="pet-controls" role="group" aria-label="预览桌宠动作" hidden>
+              <button type="button" data-pet-action="wave">挥手</button>
+              <button type="button" data-pet-action="jump">跳起</button>
+              <button type="button" data-pet-action="walk">游动</button>
+              <button type="button" data-pet-action="happy">开心</button>
+              <button type="button" data-pet-action="sleep" aria-pressed="false">趴睡</button>
+            </div>
+          </div>
+        </figure>
+      </section>
+
+      <section
+        class="section screen-section download-section page-width"
+        id="download"
+        aria-labelledby="download-title"
+      >
+        <div class="section-heading">
+          <h2 id="download-title" data-reveal="rise">从这里开始使用 YouYu</h2>
+          <p data-reveal="rise">
+            提供 macOS Apple Silicon（v{{macos}}）与 Windows 10 / 11 x64（v<span data-release-version>{{windows}}</span
+            >）。内置离线内核开箱即用，公开安装包不内置订阅。
+          </p>
+        </div>
+        <div class="download-fields">
+          <article class="download-option" data-reveal="rise">
+            <span class="option-tag">macOS 14+　Apple Silicon</span>
+            <h3>macOS 版</h3>
+            <p>可在菜单栏测速、切换节点和隐藏桌宠。窗口隐藏后会自动释放界面占用的内存。</p>
+            <a class="button" href="{{macFile}}">下载 macOS 版（{{macos}}）</a>
+          </article>
+          <article class="download-option" data-reveal="rise">
+            <span class="option-tag">Windows 10 / 11　x64</span>
+            <h3>Windows 版</h3>
+            <p>可从系统托盘快速控制代理和桌宠，支持节点测速、连通性测试、TUN 与网络修复。</p>
+            <a class="button" href="{{winFile}}">下载 Windows 版（{{windows}}）</a>
+          </article>
+        </div>
+        <div class="download-details">
+          <p>
+            {{releaseLinks}} /
+            <a href="guide.html">使用指南</a> / <a href="download.html">完整下载说明</a>
+          </p>
+        </div>
+        <div class="install-guide" data-reveal="rise">
+          <h3>安装后，三步开始</h3>
+          <ol>
+            <li>
+              <span>安装软件</span>
+              <p>Mac 拖入“应用程序”，Windows 运行安装包。</p>
+            </li>
+            <li>
+              <span>添加订阅</span>
+              <p>{{registration}}</p>
+            </li>
+            <li>
+              <span>启动代理</span>
+              <p>日常用小白模式一键启停，需要时切到专业模式或菜单栏细调。</p>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="section screen-section faq page-width" id="faq" aria-labelledby="faq-title">
+        <h2 id="faq-title" data-reveal="rise">常见问题</h2>
+        <dl>
+          <div data-reveal="rise">
+            <dt>macOS 版和 Windows 版有什么区别？</dt>
+            <dd>
+              Mac 使用系统菜单栏，Windows
+              使用任务栏托盘。两个平台都提供小白模式、专业模式和桌宠，选择适合电脑架构的安装包即可。
+            </dd>
+          </div>
+          <div data-reveal="rise">
+            <dt>小白模式和专业模式要分别下载吗？</dt>
+            <dd>
+              不用。所有版本都包含这两种模式。小白模式保留中央启停按钮与五态反馈，专业模式提供节点延迟排序、带宽速测、规则分流、TUN、15
+              项连通性测试与诊断导出。
+            </dd>
+          </div>
+          <div data-reveal="rise">
+            <dt>停止代理后仍无法联网？</dt>
+            <dd>在设置中点击“修复”。如果仍无法联网，请导出诊断，检查内容后再反馈问题。</dd>
+          </div>
+          <div data-reveal="rise">
+            <dt>版本会自动更新吗？</dt>
+            <dd>可在设置里检查更新，根据提示下载并安装。也可以退出应用后，从下载页获取适合当前系统的安装包。</dd>
+          </div>
+          <div data-reveal="rise">
+            <dt>安装时遇到系统安全提示怎么办？</dt>
+            <dd>请从官方 GitHub Release 下载，核对同一版本的 SHA256 清单。来源、文件摘要或签名异常时，请停止安装。</dd>
+          </div>
+          <div data-reveal="rise">
+            <dt>如何贡献或报告问题？</dt>
+            <dd>
+              一般问题与改进建议可在
+              <a href="https://github.com/fishknowsss/YouYu/issues">GitHub Issues</a> 提交。安全问题请按<a
+                href="https://github.com/fishknowsss/YouYu/blob/main/SECURITY.md"
+                >安全策略</a
+              >私下报告，避免公开订阅和凭据。
+            </dd>
+          </div>
+        </dl>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="page-width">
+        <div class="footer-links">
+          <p><span class="footer-brand">YouYu</span>　118 Studio<br />macOS &amp; Windows Mihomo 桌面客户端</p>
+          <div>
+            <a href="guide.html">使用指南</a><a href="changelog.html">更新记录</a
+            ><a href="https://github.com/fishknowsss/YouYu">GitHub</a
+            ><a href="https://github.com/fishknowsss/YouYu/blob/main/LICENSE">MIT 许可</a
+            ><a href="https://github.com/fishknowsss/YouYu/blob/main/SECURITY.md">安全策略</a
+            ><a href="#top">返回顶部</a>
+          </div>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

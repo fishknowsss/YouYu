@@ -1,0 +1,574 @@
+package biz
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+)
+
+var errNodeMissing = errors.New("mihomo node missing")
+
+type selectionStep struct {
+	group    string
+	name     string
+	required bool
+}
+
+func resolveSelectionStepsForGroup(proxies map[string]mihomoProxyItem, group, target string) []selectionStep {
+	top := proxies[group].All
+	for _, n := range top {
+		if n == target {
+			return []selectionStep{{group: group, name: target, required: true}}
+		}
+	}
+	var findPath func(names []string, visited map[string]bool) []string
+	findPath = func(names []string, visited map[string]bool) []string {
+		for _, n := range names {
+			item, ok := proxies[n]
+			if !ok || len(item.All) == 0 || builtInProxyNames[n] || visited[n] {
+				continue
+			}
+			for _, child := range item.All {
+				if child == target {
+					return []string{n}
+				}
+			}
+			visited[n] = true
+			if sub := findPath(item.All, visited); sub != nil {
+				return append([]string{n}, sub...)
+			}
+		}
+		return nil
+	}
+	path := findPath(top, map[string]bool{group: true})
+	if len(path) == 0 {
+		return nil
+	}
+	steps := []selectionStep{{group: path[len(path)-1], name: target, required: true}}
+	for i := len(path) - 2; i >= 0; i-- {
+		steps = append(steps, selectionStep{group: path[i], name: path[i+1], required: true})
+	}
+	steps = append(steps, selectionStep{group: group, name: path[0], required: true})
+	return steps
+}
+
+// An automatic group's "now" is its current best node, not a manual pin.
+func (item mihomoProxyItem) automatic() bool {
+	return strings.EqualFold(item.Type, "URLTest") || strings.EqualFold(item.Type, "url-test") || strings.EqualFold(item.Type, "Fallback")
+}
+
+// Always read live choices and pins for rollback. A static catalog already
+// knows which selector owns the route until the next config replacement.
+func (m *MihomoProcess) selectionGroups(ctx context.Context, sample selectionSample) (map[string]mihomoProxyItem, string, error) {
+	groups, err := m.selectedGroups(ctx, nil, sample)
+	if err != nil {
+		return nil, "", err
+	}
+	m.cacheMu.Lock()
+	catalog, replacing := m.catalog, m.replacing
+	m.cacheMu.Unlock()
+	if replacing == nil && catalog != nil && catalog.providerVersion == 0 && len(groups[catalog.selector].All) > 0 {
+		return groups, catalog.selector, nil
+	}
+	root, _, ok := findSelector(groups)
+	if !ok {
+		return nil, "", errors.New("mihomo selector missing")
+	}
+	return groups, root, nil
+}
+
+func nodeSelectionSteps(groups map[string]mihomoProxyItem, root, name string) ([]selectionStep, error) {
+	steps := resolveSelectionStepsForGroup(groups, root, name)
+	if len(steps) == 0 {
+		return nil, errNodeMissing
+	}
+	chosen := make(map[string]bool, len(steps))
+	for _, step := range steps {
+		chosen[step.group] = true
+	}
+	for _, group := range slices.Sorted(maps.Keys(groups)) {
+		item := groups[group]
+		if chosen[group] || len(item.All) == 0 || builtInProxyNames[group] || item.automatic() {
+			continue
+		}
+		// GLOBAL can follow the primary selector instead of persisting the
+		// same leaf again on every switch. Never create a path back to itself.
+		if group == "GLOBAL" && root != "GLOBAL" && slices.Contains(item.All, root) {
+			steps = append(steps, selectionStep{group: group, name: root, required: true})
+			chosen[group] = true
+			continue
+		}
+		if strings.EqualFold(item.Type, "LoadBalance") || strings.EqualFold(item.Type, "Relay") {
+			continue
+		}
+		for _, step := range resolveSelectionStepsForGroup(groups, group, name) {
+			if chosen[step.group] || groups[step.group].automatic() {
+				continue
+			}
+			step.required = slices.Contains(effectiveCurrentGroups, step.group)
+			chosen[step.group] = true
+			steps = append(steps, step)
+		}
+	}
+	return steps, nil
+}
+
+func (m *MihomoProcess) setGroup(ctx context.Context, group, name string) error {
+	path := "/proxies/" + url.PathEscape(group)
+	if name == "" {
+		return m.ctrlRequest(ctx, http.MethodDelete, path, nil, nil)
+	}
+	return m.ctrlRequest(ctx, http.MethodPut, path, map[string]string{"name": name}, nil)
+}
+
+// Called only when restoring the previous payload after a failed commit.
+// Selectors start on the first item, automatic groups start without a pin.
+func (m *MihomoProcess) restoreGroups(ctx context.Context, groups map[string]mihomoProxyItem) error {
+	var err error
+	for name, group := range groups {
+		var target string
+		switch {
+		case group.automatic():
+			target = group.Fixed
+		case strings.EqualFold(group.Type, "Selector") && len(group.All) > 0 && group.Now != group.All[0]:
+			target = group.Now
+		}
+		if target != "" {
+			err = errors.Join(err, m.setGroup(ctx, name, target))
+		}
+	}
+	return err
+}
+
+// The bundled core's PUT commits synchronously. Check the resulting route
+// once and reuse it for the UI response. Undo changed groups in reverse order
+// if a required step, verification or persistence fails.
+func (m *MihomoProcess) updateSelection(ctx context.Context, groups map[string]mihomoProxyItem, steps []selectionStep, expected string, commit func() error) (live map[string]mihomoProxyItem, changed bool, err error) {
+	var undo []selectionStep
+	defer func() {
+		if err == nil || len(undo) == 0 {
+			return
+		}
+		rollback, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		for i := len(undo) - 1; i >= 0; i-- {
+			if e := m.setGroup(rollback, undo[i].group, undo[i].name); e != nil {
+				err = errors.Join(err, errors.New("恢复原节点失败"))
+			}
+		}
+	}()
+	for _, step := range steps {
+		item := groups[step.group]
+		previous := item.Now
+		if item.automatic() {
+			previous = item.Fixed
+		}
+		if previous == step.name {
+			continue
+		}
+		if e := m.setGroup(ctx, step.group, step.name); e != nil {
+			if step.required || ctx.Err() != nil {
+				return nil, false, e
+			}
+			continue
+		}
+		changed = true
+		if previous != "" || item.automatic() {
+			undo = append(undo, selectionStep{group: step.group, name: previous})
+		}
+	}
+	live = groups
+	if expected != "" {
+		if changed {
+			live, err = m.selectedGroups(ctx, groups, nil)
+			if err != nil {
+				return nil, false, err
+			}
+		}
+		sel, _ := findCurrentSelector(live)
+		if resolveCurrentNode(live, sel) != expected {
+			return nil, false, errors.New("mihomo node selection not applied")
+		}
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	if commit != nil {
+		err = commit()
+	}
+	return live, changed, err
+}
+
+func (m *MihomoProcess) selectNode(ctx context.Context, name string, sample selectionSample, commit func() error) (map[string]mihomoProxyItem, bool, error) {
+	if IsBlockedSelectableNodeName(name) {
+		return nil, false, errNodeMissing
+	}
+	// A manual path through selectors only needs their live choices. If
+	// it touches an automatic pin we need its full state for rollback.
+	m.cacheMu.Lock()
+	catalog := m.catalog
+	static := !m.hasProviders && m.replacing == nil
+	m.cacheMu.Unlock()
+	if static && catalog != nil && catalog.routes != nil {
+		steps, err := nodeSelectionSteps(catalog.routes, catalog.selector, name)
+		if err != nil {
+			return nil, false, err
+		}
+		if !slices.ContainsFunc(steps, func(step selectionStep) bool { return catalog.routes[step.group].automatic() }) {
+			groups, err := m.selectedGroups(ctx, catalog.routes, sample)
+			if err != nil {
+				return nil, false, err
+			}
+			return m.updateSelection(ctx, groups, steps, name, commit)
+		}
+	}
+	groups, root, err := m.selectionGroups(ctx, sample)
+	if err != nil {
+		return nil, false, err
+	}
+	steps, err := nodeSelectionSteps(groups, root, name)
+	if err != nil {
+		return nil, false, err
+	}
+	return m.updateSelection(ctx, groups, steps, name, commit)
+}
+
+func (m *MihomoProcess) SelectNode(ctx context.Context, name string) error {
+	_, _, err := m.selectNode(ctx, name, nil, nil)
+	return err
+}
+
+// A raw subscription can have a custom selector, or just proxies and
+// rules. Its synthetic GLOBAL starts with DIRECT, REJECT, the inline nodes,
+// then the groups in file order. Prefer the subscription's working group.
+func defaultSelection(groups map[string]mihomoProxyItem, root string) []selectionStep {
+	item := groups[root]
+	if !builtInProxyNames[item.Now] {
+		return nil
+	}
+	if root == "GLOBAL" {
+		for _, name := range item.All {
+			group := groups[name]
+			if len(group.All) != 0 && name != root && group.Now != "" && !builtInProxyNames[group.Now] {
+				return []selectionStep{{group: root, name: name, required: true}}
+			}
+		}
+	}
+	for _, name := range item.All {
+		if !builtInProxyNames[name] && name != root && !IsBlockedSelectableNodeName(name) {
+			return []selectionStep{{group: root, name: name, required: true}}
+		}
+	}
+	return nil
+}
+
+func (m *MihomoProcess) selectStrategy(ctx context.Context, strategy string, sample selectionSample) error {
+	target, ok := StrategyTargets[strategy]
+	if !ok {
+		return errors.New("无效的节点策略")
+	}
+	groups, root, err := m.selectionGroups(ctx, sample)
+	if err != nil {
+		return err
+	}
+	steps := resolveSelectionStepsForGroup(groups, root, target)
+	// A subscription may not have YouYu's named strategy groups. Preserve
+	// its selection, but still attach GLOBAL to that selector.
+	if len(steps) == 0 && strategy != "direct" {
+		steps = defaultSelection(groups, root)
+	} else if group := groups[target]; group.automatic() && group.Fixed != "" {
+		steps = append([]selectionStep{{group: target, required: true}}, steps...)
+	}
+	if root != "GLOBAL" && slices.Contains(groups["GLOBAL"].All, root) {
+		steps = append(steps, selectionStep{group: "GLOBAL", name: root, required: true})
+	}
+	_, _, err = m.updateSelection(ctx, groups, steps, "", nil)
+	return err
+}
+
+// Reuse a recent success and expand the search in small groups. Explicit
+// latency tests always bypass the freshness window.
+const autoDelayAge = time.Minute
+
+func (m *MihomoProcess) chooseAutomatic(ctx context.Context, policy NodeSelectionPolicy, avoid map[string]bool) (name, notice string, err error) {
+	nodes, err := m.ListNodes(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	var preferred, others []ProxyNode
+	for _, node := range nodes {
+		if avoid[node.Name] {
+			continue
+		}
+		if IsNodeInPreferredRegion(node.Name, policy.PreferredRegion) {
+			preferred = append(preferred, node)
+		} else if policy.RegionFallback == "global" {
+			others = append(others, node)
+		}
+	}
+	required := strings.ToUpper(policy.PreferredRegion)
+	label := regionDisplayNames[required]
+	strict := policy.RegionFallback == "strict" && label != ""
+	for len(preferred) > 0 {
+		name, err = m.chooseFrom(ctx, preferred)
+		if err != nil {
+			return "", "", err
+		}
+		if name == "" {
+			break
+		}
+		if !strict {
+			return name, "", nil
+		}
+		region, e := m.exitRegion(ctx, name)
+		if e != nil {
+			return "", "", e
+		}
+		if region == required {
+			return name, "", nil
+		}
+		preferred = slices.DeleteFunc(preferred, func(n ProxyNode) bool { return n.Name == name })
+	}
+	if strict {
+		return "", "", errors.New("没有可用的" + label + "节点")
+	}
+	name, err = m.chooseFrom(ctx, others)
+	if err != nil {
+		return "", "", err
+	}
+	if name == "" {
+		return "", "", errors.New("没有可用节点")
+	}
+	if label != "" {
+		notice = label + "节点不可用，已切换到其他地区"
+	}
+	return name, notice, nil
+}
+
+// Only an explicitly strict policy needs an exit check. Use the nominated
+// outbound before changing any selector. A location belongs to one sample.
+func (m *MihomoProcess) exitRegion(ctx context.Context, name string) (string, error) {
+	m.cacheMu.Lock()
+	sample, provider, generation := m.delayCache[name], m.providerCache[name], m.generation
+	m.cacheMu.Unlock()
+	if sample.region != "" && sample.checkedAt >= time.Now().Add(-autoDelayAge).UnixNano() {
+		return sample.region, nil
+	}
+	var result struct{ Region string }
+	err := m.ctrlRequest(ctx, http.MethodPost, proxyResource(name, provider)+"/region", nil, &result)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err != nil || len(result.Region) != 2 {
+		return "", errors.New("无法确认节点出口地区")
+	}
+	m.cacheMu.Lock()
+	defer m.cacheMu.Unlock()
+	if m.generation != generation || m.delayCache[name].checkedAt != sample.checkedAt {
+		return "", context.Canceled
+	}
+	sample.region = result.Region
+	m.delayCache[name] = sample
+	m.nodeRevision++
+	return sample.region, nil
+}
+
+func (m *MihomoProcess) chooseFrom(ctx context.Context, nodes []ProxyNode) (string, error) {
+	if len(nodes) == 0 {
+		return "", nil
+	}
+	if best := m.pickBest(nodes); best != "" {
+		return best, nil
+	}
+	slices.SortStableFunc(nodes, func(a, b ProxyNode) int {
+		// Use health history to order the first group, never to claim
+		// that an unknown or stale outbound was just tested.
+		if a.Delay == b.Delay {
+			return 0
+		}
+		if a.Delay == 0 {
+			return 1
+		}
+		if b.Delay == 0 {
+			return -1
+		}
+		return a.Delay - b.Delay
+	})
+	scoped, generation, release := m.probeSession(ctx)
+	defer release()
+	for turn := range delayTargets {
+		for batch := range slices.Chunk(nodes, delayTestConcurrency) {
+			if err := scoped.Err(); err != nil {
+				return "", err
+			}
+			m.autoBatch(scoped, generation, batch, turn)
+			if err := scoped.Err(); err != nil {
+				return "", err
+			}
+			if best := m.pickBest(batch); best != "" {
+				return best, nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// Spread the first pass across endpoints. A second pass is only needed
+// when no node could reach its first target. Once an outbound works,
+// compare peers that finish soon instead of waiting for the slowest.
+func (m *MihomoProcess) autoBatch(parent context.Context, generation uint64, batch []ProxyNode, turn int) {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	done := make(chan bool, len(batch))
+	for i, node := range batch {
+		index := (i + turn) % len(delayTargets)
+		go func() {
+			delay, _ := m.measureDelay(ctx, generation, node.Name, delayTestTimeoutMs, delayTargets[index:index+1])
+			done <- delay != nil
+		}()
+	}
+	var grace *time.Timer
+	for range batch {
+		if ok := <-done; ok && grace == nil {
+			grace = time.AfterFunc(80*time.Millisecond, cancel)
+			defer grace.Stop()
+		}
+	}
+}
+
+// Only the active automatic choice can commit. The lifecycle lock is
+// released for all network probes so stop, manual selection and configuration
+// replacement can cancel the old work immediately.
+func (s *Service) cancelAutomaticLocked() {
+	if s.autoCancel != nil {
+		(*s.autoCancel)()
+		s.autoCancel = nil
+	}
+}
+
+func (s *Service) selectAutomatic(parent context.Context) (AppSnapshot, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	s.cancelAutomaticLocked()
+	if err := parent.Err(); err != nil {
+		return AppSnapshot{}, err
+	}
+	if !s.isRunning() {
+		if err := s.startLocked(parent); err != nil {
+			return AppSnapshot{}, err
+		}
+	}
+	return s.runAutomaticLocked(parent, "", nil)
+}
+
+// The lifecycle lock is temporarily released for the network part only.
+// Both explicit and passive choices must still own the same operation,
+// subscription and policy when they reacquire it.
+func (s *Service) runAutomaticLocked(parent context.Context, failed string, avoid map[string]bool) (AppSnapshot, error) {
+	cloud := s.cloud.Load()
+	policy := ResolveNodeSelectionPolicy(cloud.active().Config)
+	bound, unbind := cloud.bind(parent)
+	defer unbind()
+	scoped, generation, release := s.mihomo.probeSession(bound)
+	defer release()
+	ctx, cancel := context.WithCancel(scoped)
+	defer cancel()
+	s.autoCancel = &cancel
+	s.opMu.Unlock()
+
+	var name, notice string
+	var err error
+	var reachable *int
+	if failed != "" {
+		reachable, err = s.mihomo.TestNodeDelay(ctx, failed, delayTestTimeoutMs)
+	}
+	if reachable == nil && err == nil {
+		name, notice, err = s.mihomo.chooseAutomatic(ctx, policy, avoid)
+	}
+	s.opMu.Lock()
+	if s.autoCancel != &cancel {
+		return AppSnapshot{}, context.Canceled
+	}
+	s.autoCancel = nil
+	if ctx.Err() != nil {
+		return AppSnapshot{}, ctx.Err()
+	}
+	s.mihomo.cacheMu.Lock()
+	current := generation == s.mihomo.generation
+	s.mihomo.cacheMu.Unlock()
+	if !current || !s.isRunning() || s.closing.Load() || s.cloud.Load() != cloud || ResolveNodeSelectionPolicy(cloud.active().Config) != policy {
+		return AppSnapshot{}, context.Canceled
+	}
+	if err != nil {
+		return AppSnapshot{}, err
+	}
+	if reachable != nil {
+		return AppSnapshot{}, nil
+	}
+	groups, changed, err := s.mihomo.applyAutomatic(ctx, name, failed, s.tracker.beforeNodeChange(name), func() error {
+		if failed != "" {
+			return nil
+		}
+		strategy := "auto"
+		_, err := s.settings.Update(AppSettingsInput{Strategy: &strategy, SelectedNode: NullableString{Set: true}})
+		return err
+	})
+	if err != nil {
+		return AppSnapshot{}, err
+	}
+	if changed {
+		if failed == "" {
+			_ = s.mihomo.CloseConnections(ctx)
+		}
+		_ = s.mihomo.FlushDNSCache(ctx)
+	}
+	if failed != "" {
+		if changed {
+			s.mihomo.markFailed(generation, failed)
+			s.logs.Append("节点连接失败，已自动切换")
+			s.notifyDesktop()
+		}
+		return AppSnapshot{}, nil
+	}
+	result, err := s.readSnapshot(ctx, groups)
+	if err == nil && notice != "" {
+		s.selectionNoticeID++
+		result.NodeSelectionNotice = &NodeSelectionNotice{ID: s.selectionNoticeID, Message: notice}
+	}
+	return result, err
+}
+
+// Prefer the subscription's automatic group. For a selector-only subscription
+// the app chooses the leaf and still remembers automatic user intent.
+func (m *MihomoProcess) applyAutomatic(ctx context.Context, name, failed string, sample selectionSample, commit func() error) (map[string]mihomoProxyItem, bool, error) {
+	groups, root, err := m.selectionGroups(ctx, sample)
+	if err != nil {
+		return nil, false, err
+	}
+	if failed != "" {
+		current, _ := findCurrentSelector(groups)
+		if resolveCurrentNode(groups, current) != failed {
+			return nil, false, context.Canceled
+		}
+	}
+	auto := StrategyTargets["auto"]
+	via := resolveSelectionStepsForGroup(groups, root, auto)
+	steps := resolveSelectionStepsForGroup(groups, auto, name)
+	if len(steps) > 0 && (root == auto || len(via) > 0) {
+		steps = append(steps, via...)
+		if root != "GLOBAL" && slices.Contains(groups["GLOBAL"].All, root) {
+			steps = append(steps, selectionStep{group: "GLOBAL", name: root, required: true})
+		}
+	} else {
+		steps, err = nodeSelectionSteps(groups, root, name)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	return m.updateSelection(ctx, groups, steps, name, commit)
+}

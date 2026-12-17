@@ -4,8 +4,7 @@ on:
   workflow_dispatch:
   pull_request:
   push:
-    branches:
-      - main
+    branches: [main]
 
 permissions:
   contents: read
@@ -15,97 +14,107 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  validate:
-    runs-on: windows-latest
-    timeout-minutes: 20
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
     env:
-      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-
+      GOTOOLCHAIN: local
+      WRANGLER_SEND_METRICS: 'false'
     steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-
-      - name: Setup Node
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
           cache: npm
-
-      - name: Validate repository hygiene
-        run: npm run validate:repo
-
-      - name: Install
-        run: npm ci
-
-      - name: Validate bundled Mihomo
-        run: npm run validate:mihomo
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Verify real Electron startup layout
-        run: npm run test:window
-
-      - name: Test
-        # Avoid a PowerShell 7 module path while retaining the runner's prewarmed PS5 analysis cache.
-        # Run real PS5 process-boundary files separately so cold startup and native compilation
-        # do not compete with the coverage suite or each other on a fresh runner.
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: native/mygo/go.sum
+      - run: npm ci
+      - run: go -C native/mygo mod download
+      - run: go -C native/mygo mod verify
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run vet
+      - run: npm run site:build
+      - run: npm run validate:repo
+      - name: Check generated files against the commit
+        run: |
+          git diff --exit-code
+          node -e "if(require('node:child_process').execSync('git ls-files -o --exclude-standard').length)process.exit(1)"
+      - run: npm run test:worker
+      - run: npm run typecheck:worker
+      - run: npm run build:worker
+      - run: npm run build:core
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: npm run validate:mihomo
+      - name: Keep Windows test profiles on the runner's temporary volume
+        if: runner.os == 'Windows'
         shell: cmd
         run: |
-          if not defined PSModuleAnalysisCachePath (
-            echo ERROR: GitHub runner PS5 analysis cache is unavailable.
-            exit /b 1
-          )
-          if /I "%PSModuleAnalysisCachePath%"=="NUL" (
-            echo ERROR: GitHub runner PS5 analysis cache is disabled.
-            exit /b 1
-          )
-          if not exist "%PSModuleAnalysisCachePath%" (
-            echo ERROR: GitHub runner PS5 analysis cache file does not exist.
-            exit /b 1
-          )
+          if not exist "%RUNNER_TEMP%\" exit /b 1
+          echo TMP=%RUNNER_TEMP%>>"%GITHUB_ENV%"
+          echo TEMP=%RUNNER_TEMP%>>"%GITHUB_ENV%"
+      - run: npm run test:race
+      - name: Shared tests with coverage
+        run: npm test
+        env:
+          YOUYU_TEST_COVERAGE: '1'
+      - run: npm run test:payload
+        id: payload
+      - name: Windows installation, cleanup and rollback
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
           set "PSModulePath="
-          node node_modules\vitest\vitest.mjs run --coverage --exclude tests/main/updateInstallerLauncher.test.ts --exclude tests/main/manageInstalledProcessScript.test.ts --exclude tests/main/elevatedProcess.test.ts --exclude tests/main/windowsPowerShell.test.ts --exclude tests/main/windowsJobProcess.test.ts --exclude tests/main/cleanupStartupTasksScript.test.ts --exclude tests/main/restoreOwnedProxyScript.test.ts --exclude tests/main/windowsFullscreenProbe.test.ts
-          if errorlevel 1 exit /b 1
-          node node_modules\vitest\vitest.mjs run tests/main/restoreOwnedProxyScript.test.ts
-          if errorlevel 1 exit /b 1
-          node node_modules\vitest\vitest.mjs run tests/main/windowsFullscreenProbe.test.ts
-          if errorlevel 1 exit /b 1
-          node node_modules\vitest\vitest.mjs run tests/main/windowsPowerShell.test.ts
-          if errorlevel 1 exit /b 1
-          node node_modules\vitest\vitest.mjs run tests/main/windowsJobProcess.test.ts
-          if errorlevel 1 exit /b 1
-          node node_modules\vitest\vitest.mjs run tests/main/cleanupStartupTasksScript.test.ts
-          if errorlevel 1 exit /b 1
-          node node_modules\vitest\vitest.mjs run tests/main/elevatedProcess.test.ts
-          if errorlevel 1 exit /b 1
-          node node_modules\vitest\vitest.mjs run tests/main/manageInstalledProcessScript.test.ts
-          if errorlevel 1 exit /b 1
-          node node_modules\vitest\vitest.mjs run tests/main/updateInstallerLauncher.test.ts
-          if errorlevel 1 exit /b 1
-
-      - name: Upload critical-domain coverage
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+          set "PSModuleAnalysisCachePath="
+          set "YOUYU_PS_BOUNDARY=1"
+          go -C native/mygo test -count=1 -run "TestRetiringMappedImage|TestPowerShell51CleanupEnvironment" ./internal/install || exit /b 1
+          call npm run test:install
+      - name: Window, core recovery and hibernation on one build
+        if: ${{ !cancelled() && steps.payload.outcome == 'success' }}
+        run: npm run test:window
+        env:
+          YOUYU_VERIFY_HIBERNATE: '1'
+          YOUYU_VERIFY_DELIVERY: '1'
+          YOUYU_VERIFY_EXPANDED: '1'
+          YOUYU_USE_BUILT: '1'
+      - name: Windows entry point with a temporary profile
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.payload.outcome == 'success' }}
+        run: npm run test:product
+        env:
+          YOUYU_USE_BUILT: '1'
+      - name: Windows manual launch with the runner's existing token
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.payload.outcome == 'success' }}
+        run: go -C native/mygo test -count=1 -v -run '^TestWindowsProductProcess$/^manual$' .
+        env:
+          YOUYU_RUN_PRODUCT: '1'
+      - name: Windows per-user installation and rollback with the runner's existing token
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.payload.outcome == 'success' }}
+        shell: cmd
+        run: |
+          set "PSModulePath="
+          set "PSModuleAnalysisCachePath="
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows"
+          go -C native/mygo test -count=1 -v -run "^TestWindowsInstallLifecycle$" ./internal/install
+      - name: Mac service, signed upgrade and recovery
+        if: runner.os == 'macOS'
+        run: npm run test:mac:suite
+        env:
+          YOUYU_USE_BUILT: '1'
+      - name: Store only coverage reports
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: critical-domain-coverage-${{ github.sha }}
-          path: coverage/critical
+          name: coverage-${{ runner.os }}-${{ github.sha }}
+          path: |
+            coverage/critical/coverage-summary.json
+            coverage/critical/lcov.info
+            coverage/desktop.out
           if-no-files-found: error
-          retention-days: 14
-
-      - name: Test Worker maintenance
-        run: npm run test:worker
-
-      - name: Typecheck Worker
-        run: npm run typecheck:worker
-
-      - name: Build Worker
-        run: npm run build:worker
-
-      - name: Lint
-        run: npm run lint --if-present
-
-      - name: Check formatting
-        run: npm run format:check --if-present
-
-      - name: Build
-        run: npm run build

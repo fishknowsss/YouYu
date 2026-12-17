@@ -3,13 +3,14 @@
 package biz
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -39,11 +40,15 @@ func (p *darwinPlatformAdapter) OSRelease() string {
 	return strings.TrimSpace(string(out))
 }
 
-func (p *darwinPlatformAdapter) ReadSecretKey() ([]byte, error) {
+func (p *darwinPlatformAdapter) ReadSecretKey(_ string, create bool) ([]byte, error) {
 	if p.helperPath == "" {
 		return nil, errors.New("登录钥匙串不可用")
 	}
-	out, err := exec.Command(p.helperPath, "key").Output()
+	op := "read-key"
+	if create {
+		op = "key"
+	}
+	out, err := exec.Command(p.helperPath, op).Output()
 	if err != nil || len(out) != 32 {
 		return nil, errors.New("登录钥匙串密钥无效")
 	}
@@ -78,20 +83,36 @@ func (p *darwinPlatformAdapter) EnableSystemProxy(ctx context.Context, recordPat
 	return p.runAction(ctx, "enable", recordPath, fmt.Sprintf("%d", mixedPort))
 }
 
+// Network services on macOS have separate proxy preferences. Carry ownership
+// across a service change without releasing the listener or prompting again.
+func (p *darwinPlatformAdapter) RebindSystemProxy(ctx context.Context, recordPath string, mixedPort int) error {
+	return p.runAction(ctx, "rebind", recordPath, fmt.Sprint(mixedPort))
+}
+
 func (p *darwinPlatformAdapter) RestoreSystemProxy(ctx context.Context, recordPath string) error {
+	if _, err := os.Lstat(recordPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	return p.runAction(ctx, "restore", recordPath)
 }
 
-func (p *darwinPlatformAdapter) StartNetworkWatch() (*exec.Cmd, io.ReadCloser, error) {
-	cmd := exec.Command(p.helperPath, "watch")
+func (p *darwinPlatformAdapter) WatchNetwork(ctx context.Context, emit func(string)) error {
+	cmd := exec.CommandContext(ctx, p.helperPath, "watch")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, nil, err
+		return err
 	}
-	return cmd, stdout, nil
+	sc := bufio.NewScanner(stdout)
+	for sc.Scan() {
+		emit(strings.TrimSpace(sc.Text()))
+	}
+	if sc.Err() != nil {
+		_ = cmd.Process.Kill()
+	}
+	return errors.Join(sc.Err(), cmd.Wait())
 }
 
 func (p *darwinPlatformAdapter) MihomoEnv() []string {
@@ -108,8 +129,24 @@ func (p *darwinPlatformAdapter) MihomoEnv() []string {
 	return env
 }
 
-func (p *darwinPlatformAdapter) PrepareChildProcess(cmd *exec.Cmd) {
+func (p *darwinPlatformAdapter) StartChildProcess(cmd *exec.Cmd) (func(), error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if !slices.Contains(cmd.Env, "YOUYU_MANAGED_STDIN=1") {
+		return func() {}, cmd.Start()
+	}
+	// The child inherits only the read end as fd 3. Keep the writer until
+	// Wait completes. An abrupt desktop exit also closes it in the kernel.
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	cmd.ExtraFiles = []*os.File{reader}
+	if err = cmd.Start(); err != nil {
+		writer.Close()
+		return nil, err
+	}
+	return func() { _ = writer.Close() }, nil
 }
 
 func (p *darwinPlatformAdapter) TerminateChildProcess(cmd *exec.Cmd, done <-chan struct{}) {

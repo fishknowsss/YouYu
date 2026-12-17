@@ -1,0 +1,152 @@
+//go:build darwin
+
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
+
+extern void YYPetInput(uintptr_t handle, char *op);
+
+static void emitPet(NSWindow *panel, char *op) {
+    YYPetInput((uintptr_t)(__bridge void *)panel, op);
+}
+
+@interface YYPetPanel : NSPanel
+@end
+
+@implementation YYPetPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return NO; }
+- (void)resignKeyWindow {
+    [super resignKeyWindow];
+    emitPet(self, "blur");
+}
+- (void)displayChanged:(NSNotification *)note { emitPet(self, "display"); }
+- (void)performClose:(id)sender { emitPet(self, "hide"); }
+@end
+
+@interface YYPetView : NSView
+@property(nonatomic, strong) NSImage *sprite;
+@end
+
+@implementation YYPetView
+- (BOOL)isOpaque { return NO; }
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (void)drawRect:(NSRect)dirtyRect {
+    [self.sprite drawInRect:self.bounds fromRect:NSZeroRect operation:NSCompositingOperationCopy
+                   fraction:1.0 respectFlipped:YES hints:nil];
+}
+- (void)mouseDown:(NSEvent *)event {
+    [self.window makeFirstResponder:self];
+    emitPet(self.window, event.clickCount >= 2 ? "showMain" : "startDrag");
+}
+- (void)mouseDragged:(NSEvent *)event {} // The shared player samples only during a drag.
+- (void)mouseUp:(NSEvent *)event { emitPet(self.window, "stopDrag"); }
+- (void)rightMouseUp:(NSEvent *)event { emitPet(self.window, "petMenu"); }
+- (void)keyDown:(NSEvent *)event {
+    if (event.isARepeat) return;
+    switch (event.keyCode) {
+        case 36: case 49: case 76:
+            emitPet(self.window, "focus");
+            emitPet(self.window, "wave");
+            break;
+        case 48: emitPet(self.window, "focus"); break;
+        case 53:
+            emitPet(self.window, "cancel");
+            emitPet(self.window, "blur");
+            break;
+        default: [super keyDown:event];
+    }
+}
+- (BOOL)isAccessibilityElement { return YES; }
+- (NSAccessibilityRole)accessibilityRole { return NSAccessibilityButtonRole; }
+- (NSString *)accessibilityLabel { return @"YouYu 桌宠"; }
+- (BOOL)accessibilityPerformPress {
+    emitPet(self.window, "wave");
+    return YES;
+}
+@end
+
+static YYPetPanel *petPanel(uintptr_t handle) {
+    return (__bridge YYPetPanel *)(void *)handle;
+}
+
+// AppKit uses points with an upward y-axis. MyGo uses the primary screen's top left.
+static NSRect petFrame(int x, int y, int width, int height) {
+    return NSMakeRect(x, NSMaxY(NSScreen.screens.firstObject.frame) - y - height, width, height);
+}
+
+uintptr_t YYPetOpen(int x, int y, int width, int height) {
+    @autoreleasepool {
+        YYPetPanel *panel = [[YYPetPanel alloc] initWithContentRect:petFrame(x, y, width, height)
+            styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+        if (!panel) return 0;
+        panel.releasedWhenClosed = NO;
+        panel.hidesOnDeactivate = NO;
+        panel.opaque = NO;
+        panel.hasShadow = NO;
+        panel.backgroundColor = NSColor.clearColor;
+        panel.floatingPanel = YES;
+        panel.level = NSFloatingWindowLevel;
+        panel.ignoresMouseEvents = YES;
+        panel.collectionBehavior = NSWindowCollectionBehaviorFullScreenNone;
+        panel.title = @"YouYu 桌宠";
+        YYPetView *view = [[YYPetView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+        panel.contentView = view;
+        [panel makeFirstResponder:view];
+        [NSWorkspace.sharedWorkspace.notificationCenter addObserver:panel selector:@selector(displayChanged:)
+            name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
+        [NSNotificationCenter.defaultCenter addObserver:panel selector:@selector(displayChanged:)
+            name:NSWindowDidChangeBackingPropertiesNotification object:panel];
+        return (uintptr_t)(__bridge_retained void *)panel;
+    }
+}
+
+void YYPetClose(uintptr_t handle) {
+    @autoreleasepool {
+        YYPetPanel *panel = (__bridge_transfer YYPetPanel *)(void *)handle;
+        [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:panel];
+        [NSNotificationCenter.defaultCenter removeObserver:panel];
+        [panel close];
+    }
+}
+
+void YYPetShow(uintptr_t handle, int visible) {
+    @autoreleasepool {
+        if (visible) [petPanel(handle) orderFrontRegardless];
+        else [petPanel(handle) orderOut:nil];
+    }
+}
+
+void YYPetMove(uintptr_t handle, int x, int y, int width, int height) {
+    @autoreleasepool {
+        [petPanel(handle) setFrame:petFrame(x, y, width, height) display:NO];
+    }
+}
+
+void YYPetIgnore(uintptr_t handle, int ignore) {
+    petPanel(handle).ignoresMouseEvents = ignore != 0;
+}
+
+int YYPetReduceMotion(void) {
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+
+int YYPetPresent(uintptr_t handle, const void *rgba, int width, int height) {
+    @autoreleasepool {
+        NSData *data = [[NSData alloc] initWithBytes:rgba length:(NSUInteger)width * height * 4];
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+        if (!provider) return 0;
+        CGColorSpaceRef colors = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGImageRef image = CGImageCreate(width, height, 8, 32, width * 4, colors,
+            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big,
+            provider, NULL, false, kCGRenderingIntentDefault);
+        CGColorSpaceRelease(colors);
+        CGDataProviderRelease(provider);
+        if (!image) return 0;
+        YYPetView *view = (YYPetView *)petPanel(handle).contentView;
+        view.sprite = [[NSImage alloc] initWithCGImage:image size:view.bounds.size];
+        CGImageRelease(image);
+        view.needsDisplay = YES;
+        return view.sprite != nil;
+    }
+}

@@ -1,0 +1,191 @@
+/* Main window overrides follow the native shell. */
+:where([data-theme='dark']).youyu-desktop
+  :is(
+    .brand-text strong,
+    .section-label,
+    .update-activity-spinner,
+    .test-status.testing,
+    .test-retry,
+    .easy-connection-feedback.is-starting,
+    .easy-connection-feedback.is-running
+  ) {
+  color: var(--accent-strong);
+}
+:where([data-theme='dark']).youyu-desktop .node:not(.active) .node-test {
+  color: var(--accent-strong);
+}
+
+:where([data-theme='dark']).youyu-desktop .easy-error-notice button {
+  background: #9b3d60;
+}
+
+/* Incumbent pages have a few literal white surfaces and status fills. */
+:where([data-theme='dark']).youyu-desktop
+  :is(
+    .test-summary-item,
+    .route-test-table,
+    .test-detail-strip,
+    .diagnostics-tail-button,
+    .registration-dialog,
+    .pet-preview-card,
+    .pet-preview-large,
+    .pet-preview-detail
+  ) {
+  background: var(--panel);
+  border-color: var(--line);
+}
+:where([data-theme='dark']).youyu-desktop .node {
+  background: var(--panel);
+}
+:where([data-theme='dark']).youyu-desktop .node:hover {
+  background: var(--accent-tint);
+  border-color: var(--line-strong);
+}
+:where([data-theme='dark']).youyu-desktop .node.switching {
+  background: var(--accent-soft);
+  border-color: var(--line-strong);
+}
+:where([data-theme='dark']).youyu-desktop .node.active.switching {
+  background: #3f3157;
+}
+:where([data-theme='dark']).youyu-desktop .delay {
+  background: var(--accent-tint);
+}
+:where([data-theme='dark']).youyu-desktop .route-test-row:hover {
+  background: rgb(255 255 255 / 3%);
+}
+:where([data-theme='dark']).youyu-desktop .route-test-row.active {
+  background: rgb(143 88 215 / 16%);
+  box-shadow: none;
+  border-left: 0;
+}
+:where([data-theme='dark']).youyu-desktop .route-test-row.active .test-service-name {
+  color: var(--accent-strong);
+}
+:where([data-theme='dark']).youyu-desktop .diagnostics-log span {
+  color: var(--ink-soft);
+}
+:where([data-theme='dark']).youyu-desktop .route-test-row {
+  border-bottom-color: var(--line);
+}
+:where([data-theme='dark']).youyu-desktop .nav-list > button:not(.active) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-soft);
+}
+:where([data-theme='dark']).youyu-desktop .nav-list > button:not(.active):hover {
+  background: rgb(255 255 255 / 6.5%);
+  border-color: transparent;
+  color: var(--ink);
+}
+:where([data-theme='dark']).youyu-desktop .version-chip {
+  border-color: color-mix(in srgb, var(--accent-strong) 24%, var(--line));
+  background: rgb(255 255 255 / 3%);
+}
+:where([data-theme='dark']).youyu-desktop .status-badge {
+  background: var(--mac-track-bg);
+  border-color: var(--mac-track-border);
+  color: var(--ink-soft);
+}
+:where([data-theme='dark']).youyu-desktop .status-badge.running {
+  background: #1f3b30;
+  border-color: #346250;
+  color: var(--success);
+}
+:where([data-theme='dark']).youyu-desktop .status-badge.failed {
+  background: var(--danger-soft);
+  border-color: #7c425c;
+  color: var(--danger);
+}
+:where([data-theme='dark']).youyu-desktop .pet-preview-card.active {
+  border-color: var(--accent-strong);
+  background: var(--mac-active-node-bg);
+}
+:where([data-theme='dark']).youyu-desktop:not([data-youyu-transition])
+  .easy-power-button:not(:disabled):hover
+  .startup-mark {
+  --fish-light: 1.06;
+  --fish-opacity: 1;
+}
+:where([data-theme='dark']).youyu-desktop:not([data-youyu-transition])
+  .easy-power-button[data-connection-phase='stopped']:not(:disabled):hover
+  .startup-mark {
+  --fish-gray: 0.28;
+  --fish-light: var(--mac-idle-fish-hover);
+  --fish-opacity: 0.96;
+}
+:where([data-theme='dark']).youyu-desktop:not([data-youyu-transition]) .mac-mode-button:hover::before {
+  opacity: 0.16;
+}
+
+:where([data-theme='dark']).youyu-desktop :is(.status-badge, .easy-update-state, .usage-switch) {
+  background: var(--accent-soft);
+}
+:where([data-theme='dark']).youyu-desktop :is(.status-badge.running, .test-status.available) {
+  background: #244638;
+}
+:where([data-theme='dark']).youyu-desktop :is(.status-badge.failed, .test-status.blocked, .test-status.failed) {
+  background: var(--danger-soft);
+}
+:where([data-theme='dark']).youyu-desktop .test-category {
+  color: #a7c4ff;
+  border-color: #42577c;
+  background: #2b3951;
+}
+:where([data-theme='dark']).youyu-desktop .test-category.domestic {
+  color: var(--success);
+  border-color: #3d6655;
+  background: #293e35;
+}
+:where([data-theme='dark']).youyu-desktop .test-category.ai {
+  color: var(--accent-strong);
+  border-color: #64517c;
+  background: var(--accent-soft);
+}
+:where([data-theme='dark']).youyu-desktop .test-category.special {
+  color: #f0bf90;
+  border-color: #78583d;
+  background: #49372c;
+}
+
+:where([data-theme='dark']).youyu-desktop :is(.easy-update-notice, .easy-info-notice, .easy-error-notice) {
+  background: var(--mac-popover-glass);
+  border-color: var(--line-strong);
+  box-shadow: var(--mac-glass-shadow);
+}
+:where([data-theme='dark']).youyu-desktop .easy-error-notice {
+  border-color: #825168;
+}
+:where([data-theme='dark']).youyu-desktop .easy-update-notice.is-ready {
+  border-color: var(--line-strong);
+}
+:where([data-theme='dark']).youyu-desktop :is(.update-progress, .easy-update-progress) {
+  background: var(--accent-soft);
+}
+:where([data-theme='dark']).youyu-desktop :is(.settings-action-repair, .settings-action-repair:hover:not(:disabled)) {
+  color: var(--danger);
+}
+:where([data-theme='dark']).youyu-desktop :is(.quick-field input, .field input)::placeholder {
+  color: var(--muted);
+}
+:where([data-theme='dark']).youyu-desktop .busy-overlay {
+  background: rgb(30 26 37 / 76%);
+}
+:where([data-theme='dark']).youyu-desktop .advanced-board.is-running .connection-card {
+  border-color: #3d6655;
+}
+:where([data-theme='dark']).youyu-desktop .advanced-board.is-failed .connection-card {
+  border-color: #825168;
+}
+
+:where([data-theme='dark']).youyu-desktop :is(.node-list, .pet-preview-grid, .diagnostics-log, .route-test-body) {
+  scrollbar-color: #766186 transparent;
+}
+:where([data-theme='dark']).youyu-desktop
+  :is(.node-list, .pet-preview-grid, .diagnostics-log, .route-test-body)::-webkit-scrollbar-thumb {
+  background-color: #766186;
+}
+:where([data-theme='dark']).youyu-desktop
+  :is(.node-list, .pet-preview-grid, .diagnostics-log, .route-test-body)::-webkit-scrollbar-thumb:hover {
+  background-color: #9a7bad;
+}

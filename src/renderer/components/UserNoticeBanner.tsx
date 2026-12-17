@@ -1,3 +1,4 @@
+import { DesktopMaterial } from '../desktop/Material';
 import { useEffect, useState } from 'react';
 import type { UserNotice } from '../../shared/ipc';
 
@@ -68,7 +69,9 @@ export function UserNoticeBanner({
         aria-live={warning ? 'assertive' : 'polite'}
         aria-labelledby="user-notice-title"
         aria-describedby="user-notice-message"
+        data-youyu-floating=""
       >
+        {variant === 'desktop' && <DesktopMaterial kind="panel" />}
         <span className="user-notice-mark" aria-hidden="true">
           {warning ? '!' : 'i'}
         </span>

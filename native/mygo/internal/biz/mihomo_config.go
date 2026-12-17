@@ -1,12 +1,14 @@
 package biz
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -99,8 +101,9 @@ var (
 		"subscribe", "official", "address", "expire", "reset",
 	}
 	noticeExcludeFilter = `(?i)(剩余流量|剩余|订阅|官网|官网地址|订阅地址|订阅链接|距离下次重置|重置剩余|套餐到期|失去支持|更新.*客户端|丛雨云|全部超时|congyu\.org|全球直连|节点选择|自动选择|全球拦截|traffic|remaining|subscription|subscribe|official|address|expire|reset)`
+	windowsIfaceRe      = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} _().#-]{0,126}$`)
 	validIfaceRe        = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,12}\d+$`)
-	tunnelIfaceRe       = regexp.MustCompile(`^(?:utun|lo|tun|tap)`)
+	tunnelIfaceRe       = regexp.MustCompile(`(?i)^(?:(?:utun|lo|tun|tap)\d*$|loopback|wintun|youyu|mihomo|wireguard)`)
 )
 
 func IsBlockedSelectableNodeName(name string) bool {
@@ -239,13 +242,13 @@ type MihomoConfigInput struct {
 	SubscriptionURL        string
 	Secret                 string
 	Mode                   string
-	Strategy               string
 	RuleProfile            string
 	DNSEnhanced            bool
 	SnifferEnabled         bool
 	TUNEnabled             bool
 	AllowLan               bool
 	SubscriptionConfigText string
+	ProviderFile           string
 	RemoteConfig           *RemoteControlConfig
 	Ports                  RuntimePorts
 	PhysicalInterface      string // required when TUNEnabled == true
@@ -253,50 +256,100 @@ type MihomoConfigInput struct {
 
 func ValidatePhysicalInterface(iface string) (string, error) {
 	iface = strings.TrimSpace(iface)
-	if !validIfaceRe.MatchString(iface) || tunnelIfaceRe.MatchString(iface) {
+	valid := validIfaceRe.MatchString(iface)
+	if runtime.GOOS == "windows" {
+		valid = windowsIfaceRe.MatchString(iface)
+	}
+	if !valid || tunnelIfaceRe.MatchString(iface) {
 		return "", errors.New("请先连接可用的物理网络并断开其他系统隧道")
 	}
 	return iface, nil
 }
 
 func BuildMihomoConfig(in MihomoConfigInput) (string, error) {
+	var parsed map[string]any
+	if strings.TrimSpace(in.SubscriptionConfigText) != "" {
+		parsed = parseSubscription([]byte(in.SubscriptionConfigText))
+		if parsed == nil {
+			return "", errors.New("订阅内容无效")
+		}
+	}
+	data, _, err := renderConfig(in, parsed)
+	return string(data), err
+}
+
+func renderConfig(in MihomoConfigInput, parsed map[string]any) ([]byte, int, error) {
 	if in.TUNEnabled {
 		iface, err := ValidatePhysicalInterface(in.PhysicalInterface)
 		if err != nil {
-			return "", err
+			return nil, 0, err
 		}
 		in.PhysicalInterface = iface
 	}
 	if in.RuleProfile != "ruleset" && in.RuleProfile != "subscription" {
 		in.RuleProfile = "ruleset"
 	}
-	if in.Mode != "rule" && in.Mode != "global" && in.Mode != "direct" {
-		in.Mode = "rule"
-	}
 
 	var cfg map[string]any
-	if strings.TrimSpace(in.SubscriptionConfigText) != "" {
-		cfg = buildSubscriptionMap(in)
+	if parsed != nil {
+		cfg = buildSubscriptionMap(in, parsed)
 		if cfg == nil {
-			cfg = buildInlineSubscriptionMap(in)
+			cfg = buildInlineSubscriptionMap(in, parsed)
+			if cfg == nil {
+				return nil, 0, errors.New("订阅中没有可用节点")
+			}
 		}
 	}
 	if cfg == nil {
 		cfg = buildFallbackProviderMap(in)
+	}
+	if in.ProviderFile != "" {
+		providers := cfg["proxy-providers"].(map[string]any)
+		provider := providers["airport"].(map[string]any)
+		provider["type"] = "file"
+		provider["path"] = "./" + in.ProviderFile
+		delete(provider, "url")
+		delete(provider, "interval")
 	}
 	scopeProxyProviders(cfg, in.SubscriptionURL)
 	if in.TUNEnabled {
 		delete(cfg, "tun")
 		cfg["interface-name"] = in.PhysicalInterface
 	}
-	out, err := yaml.Marshal(cfg)
+	// Only whitelisted subscription fields are in cfg. Keep them together
+	// so another launch can attach fresh runtime options to the accepted
+	// policy without parsing or retaining the entire node list in memory.
+	policy, err := json.Marshal(cfg)
 	if err != nil {
-		return "", err
+		// Preserve unusual YAML keys that cannot be represented as JSON.
+		for k, v := range buildRuntimeOptions(in) {
+			cfg[k] = v
+		}
+		data, err := yaml.Marshal(cfg)
+		return data, 0, err
 	}
-	return string(out), nil
+	policy[len(policy)-1] = ','
+	data, err := appendRuntimeOptions(policy, in)
+	return data, len(policy), err
+}
+
+// Both objects are nonempty and have disjoint keys. Only use a prefix
+// produced above or read back from that exact accepted configuration.
+func appendRuntimeOptions(policy []byte, in MihomoConfigInput) ([]byte, error) {
+	runtimeJSON, err := json.Marshal(buildRuntimeOptions(in))
+	if err != nil {
+		return nil, err
+	}
+	// This newline is valid JSON whitespace. It lets the managed core
+	// decode the large policy without reinterpreting typed runtime options.
+	runtimeJSON[0] = '\n'
+	return append(policy, runtimeJSON...), nil
 }
 
 func buildRuntimeOptions(in MihomoConfigInput) map[string]any {
+	if in.Mode != "rule" && in.Mode != "global" && in.Mode != "direct" {
+		in.Mode = "rule"
+	}
 	mixedPort := in.Ports.MixedPort
 	if mixedPort <= 0 {
 		mixedPort = 7890
@@ -328,7 +381,10 @@ func buildRuntimeOptions(in MihomoConfigInput) map[string]any {
 		"geodata-loader":      "memconservative",
 		"global-ua":           "Clash Verge/2.3.2",
 		"profile": map[string]any{
-			"store-selected": true,
+			// The application persists the user's choice. The core's second
+			// store blocks each selector change on a separate database batch
+			// and can carry a choice into an unrelated subscription.
+			"store-selected": false,
 			"store-fake-ip":  true,
 		},
 	}
@@ -355,21 +411,21 @@ func buildRuntimeOptions(in MihomoConfigInput) map[string]any {
 			nsPolicy["+."+d] = append([]string(nil), stableProxyDoH...)
 		}
 		opts["dns"] = map[string]any{
-			"enable":                         true,
-			"listen":                         fmt.Sprintf("127.0.0.1:%d", dnsPort),
-			"ipv6":                           false,
-			"cache-algorithm":                "arc",
-			"prefer-h3":                      false,
-			"enhanced-mode":                  "fake-ip",
-			"fake-ip-range":                  "198.18.0.1/16",
-			"fake-ip-filter":                 dedupeStrings(fakeIPFilter),
-			"default-nameserver":             append([]string(nil), defaultBootstrapDNS...),
-			"nameserver":                     append([]string(nil), ipDirectDoHResolvers...),
-			"nameserver-policy":              nsPolicy,
-			"direct-nameserver":              append([]string(nil), ipDirectDoHResolvers...),
-			"proxy-server-nameserver":        append([]string(nil), ipDirectDoHResolvers...),
+			"enable":                          true,
+			"listen":                          fmt.Sprintf("127.0.0.1:%d", dnsPort),
+			"ipv6":                            false,
+			"cache-algorithm":                 "arc",
+			"prefer-h3":                       false,
+			"enhanced-mode":                   "fake-ip",
+			"fake-ip-range":                   "198.18.0.1/16",
+			"fake-ip-filter":                  dedupeStrings(fakeIPFilter),
+			"default-nameserver":              append([]string(nil), defaultBootstrapDNS...),
+			"nameserver":                      append([]string(nil), ipDirectDoHResolvers...),
+			"nameserver-policy":               nsPolicy,
+			"direct-nameserver":               append([]string(nil), ipDirectDoHResolvers...),
+			"proxy-server-nameserver":         append([]string(nil), ipDirectDoHResolvers...),
 			"direct-nameserver-follow-policy": false,
-			"respect-rules":                  true,
+			"respect-rules":                   true,
 		}
 	}
 	if in.SnifferEnabled {
@@ -387,11 +443,7 @@ func buildRuntimeOptions(in MihomoConfigInput) map[string]any {
 	return opts
 }
 
-func buildSubscriptionMap(in MihomoConfigInput) map[string]any {
-	var parsed map[string]any
-	if err := yaml.Unmarshal([]byte(in.SubscriptionConfigText), &parsed); err != nil || parsed == nil {
-		return nil
-	}
+func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[string]any {
 	_, hasProxies := parsed["proxies"].([]any)
 	_, hasProviders := parsed["proxy-providers"].(map[string]any)
 	_, hasRules := parsed["rules"].([]any)
@@ -410,9 +462,6 @@ func buildSubscriptionMap(in MihomoConfigInput) map[string]any {
 		if rec, ok := parsed[k].(map[string]any); ok {
 			merged[k] = rec
 		}
-	}
-	for k, v := range buildRuntimeOptions(in) {
-		merged[k] = v
 	}
 	sanitizeHealthChecks(merged)
 	sanitizeProviderBounds(merged)
@@ -448,11 +497,7 @@ func buildSubscriptionMap(in MihomoConfigInput) map[string]any {
 	return merged
 }
 
-func buildInlineSubscriptionMap(in MihomoConfigInput) map[string]any {
-	var parsed map[string]any
-	if err := yaml.Unmarshal([]byte(in.SubscriptionConfigText), &parsed); err != nil || parsed == nil {
-		return nil
-	}
+func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[string]any {
 	rawProxies, ok := parsed["proxies"].([]any)
 	if !ok || len(rawProxies) == 0 {
 		return nil
@@ -474,7 +519,7 @@ func buildInlineSubscriptionMap(in MihomoConfigInput) map[string]any {
 		return nil
 	}
 	ordered := orderProxyNames(names)
-	cfg := buildRuntimeOptions(in)
+	cfg := map[string]any{}
 	cfg["proxies"] = validProxies
 	groups := buildInlineProxyGroups(ordered)
 	if in.RuleProfile == "ruleset" {
@@ -493,7 +538,7 @@ func buildInlineSubscriptionMap(in MihomoConfigInput) map[string]any {
 }
 
 func buildFallbackProviderMap(in MihomoConfigInput) map[string]any {
-	cfg := buildRuntimeOptions(in)
+	cfg := map[string]any{}
 	cfg["proxy-providers"] = map[string]any{
 		"airport": map[string]any{
 			"type":           "http",
@@ -549,6 +594,13 @@ func scopeProxyProviders(cfg map[string]any, subscriptionURL string) {
 	}
 }
 
+// Managed profiles always route GLOBAL through the same selector as the
+// rules. This also keeps the synthetic group from duplicating every node
+// and starting in DIRECT until a later controller request.
+func managedGlobal() map[string]any {
+	return map[string]any{"name": "GLOBAL", "type": "select", "proxies": []string{SelectorName}}
+}
+
 func buildProviderProxyGroups() []any {
 	return []any{
 		map[string]any{
@@ -586,6 +638,7 @@ func buildProviderProxyGroups() []any {
 			"interval":        nodeHealthCheckIntervalSec,
 			"lazy":            true,
 		},
+		managedGlobal(),
 	}
 }
 
@@ -609,6 +662,7 @@ func buildInlineProxyGroups(ordered []string) []any {
 			"url": secureHealthCheckURL, "expected-status": healthCheckExpectedStatus,
 			"interval": nodeHealthCheckIntervalSec, "strategy": "consistent-hashing", "lazy": true,
 		},
+		managedGlobal(),
 	}
 }
 
@@ -1102,23 +1156,21 @@ func dedupeStrings(items []string) []string {
 	return out
 }
 
-func IsUsableSubscriptionYAML(text string) bool {
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
-		return false
+func IsUsableSubscriptionYAML(text string) bool { return parseSubscription([]byte(text)) != nil }
+
+func parseSubscription(text []byte) map[string]any {
+	trimmed := bytes.TrimSpace(text)
+	if len(trimmed) == 0 || trimmed[0] == '<' {
+		return nil
 	}
-	for _, r := range trimmed {
+	for _, r := range string(trimmed) {
 		if r == 0x7f || (r >= 0x80 && r <= 0x9f) || (r < 0x20 && r != '\t' && r != '\n' && r != '\r') {
-			return false
+			return nil
 		}
 	}
-	lower := strings.ToLower(trimmed)
-	if strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html") || strings.HasPrefix(lower, "<head") || strings.HasPrefix(lower, "<body") {
-		return false
-	}
 	var parsed map[string]any
-	if err := yaml.Unmarshal([]byte(trimmed), &parsed); err != nil || parsed == nil {
-		return false
+	if err := yaml.Unmarshal(trimmed, &parsed); err != nil || parsed == nil {
+		return nil
 	}
 	if proxies, ok := parsed["proxies"].([]any); ok {
 		for _, p := range proxies {
@@ -1126,7 +1178,7 @@ func IsUsableSubscriptionYAML(text string) bool {
 				name, _ := m["name"].(string)
 				typ, _ := m["type"].(string)
 				if strings.TrimSpace(name) != "" && strings.TrimSpace(typ) != "" && !IsBlockedSelectableNodeName(name) {
-					return true
+					return parsed
 				}
 			}
 		}
@@ -1144,8 +1196,8 @@ func IsUsableSubscriptionYAML(text string) bool {
 		_, hasRules := parsed["rules"].([]any)
 		_, hasGroups := parsed["proxy-groups"].([]any)
 		if hasProviderURL && (hasRules || hasGroups) {
-			return true
+			return parsed
 		}
 	}
-	return false
+	return nil
 }
