@@ -24,6 +24,7 @@
     "tunnel/youyu_health.go",
     "tunnel/youyu_routes.go",
     "hub/route/youyu_connections.go",
+    "hub/route/youyu_connections_test.go",
     "hub/route/youyu_catalog.go",
     "hub/route/youyu_bandwidth.go",
     "hub/route/youyu_bandwidth_test.go"
