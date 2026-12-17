@@ -1,5 +1,14 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-17，Windows 安装后 WebView2 先于主程序退出
+
+分支 `codex/windows-webview2-cold-exit`，已验代码 `06761c0a913457b254e0d5b9025a1f69eefc6cc9`，回退点 `87b97de727d452baa1e5ac262087808de4756dd4`。前一提交 `648f5deb3c47a750bd2908c909d7be240b7f2072` 解决关窗计时，以下单独验证浏览器晚退。Mac 通过本分支 PR 复核并合并，合并后以同一 main 的双端 Validate 为准。未改 macOS 退出策略。
+
+- 关窗销毁控制器时，浏览器仍会写入偏好和会话数据。旧主程序在 1527 ms 退出，WebView2 到 1679 ms 才退出。单实例锁已提前释放，安装器也可能把主程序退出当成可接手信号。
+- Windows 11 24H2、WebView2 159.0.4402.55、Go 1.27.5。对 `TestWindowsInstallLifecycle` 使用临时 Go overlay，仅在空白测试档案为 WebView2 的 `Default/Preferences` 建立空 JSON。关窗时取得文件机会锁，等浏览器请求写入后延迟 4 秒释放。旧程序在 1520 ms 退出，5 秒报 `GUI=0 WebView2=258`。它复现了[历史失败](https://github.com/fishknowsss/YouYu/actions/runs/50014477669/job/154172035087)的状态，原运行没有记录阻塞源。相同夹具修复后浏览器 4057 ms、主程序 4069 ms 退出。阻塞 5.4 秒仍在第 5 秒判失败。
+- 安装或升级后的首个主窗关闭即开始回写。正常启动及重开保留 1.5 秒缓冲。Windows 最终退出只检查一次本进程的浏览器，核对父子关系、映像和创建时间，按原截止时间等自然退出再交接。未终止浏览器或更改系统策略。安装验收核对两个进程的系统退出时间、正常退出码及 WM_CLOSE 起 5 秒总时限，任一不满足即失败。
+- `npm run build` 后运行 `npm run test:install` 对应的安装用例，独立档案首装挂载 5973 ms，浏览器 268 ms、主程序 281 ms，合计 283 ms。受限令牌合计 280 ms。安装后立即重开、故障回退、卸载保留档案、定向竞态检查、`npm run vet` 和 `npm run validate:repo` 通过。
+
 ## 2026-12-17，Windows 首次关窗复查
 
 本地分支 `codex/windows-webview2-cold-exit`，基线和回退点为 [PR #24 合并提交](https://github.com/fishknowsss/YouYu/commit/87b97de727d452baa1e5ac262087808de4756dd4) `87b97de727d452baa1e5ac262087808de4756dd4`。Windows 11 24H2 26100.4061 x64、WebView2 159.0.4402.55、Go 1.27.5。以下本地改动由 Mac 统一收口。
