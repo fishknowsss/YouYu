@@ -1,10 +1,44 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { resolve } from 'node:path';
+import { defaultTreeAdapter, parse, serialize } from 'parse5';
 import type { Declaration } from 'postcss';
 import { createRendererCspPlugin } from '../../scripts/renderer-csp';
 import { getAmbientSteps, getPetFrames, isDockHoldState, petStates } from '../../src/renderer/pet/model';
 import { version } from '../../package.json';
+
+// WebView2 file URLs can't import ES modules across opaque file origins.
+// Use one classic script and relative assets without relaxing CSP or CORS.
+const windowsDocument: Plugin = {
+  name: 'youyu-windows-document',
+  apply: 'build',
+  enforce: 'post',
+  config: () => ({
+    base: './',
+    build: {
+      modulePreload: false,
+      cssCodeSplit: false,
+      rollupOptions: { output: { format: 'iife', inlineDynamicImports: true } }
+    }
+  }),
+  transformIndexHtml(html) {
+    const doc = parse(html);
+    const root = doc.childNodes.find(defaultTreeAdapter.isElementNode);
+    const head = root?.childNodes.filter(defaultTreeAdapter.isElementNode).find((node) => node.tagName === 'head');
+    const elements = head?.childNodes.filter(defaultTreeAdapter.isElementNode) ?? [];
+    const scripts = elements.filter((node) => node.tagName === 'script');
+    if (scripts.length !== 1 || !scripts[0].attrs.some((a) => a.name === 'src' && a.value.startsWith('./assets/'))) {
+      throw new Error('Expected one local Windows entry script');
+    }
+    const script = scripts[0];
+    script.attrs = script.attrs.filter((a) => a.name !== 'type' && a.name !== 'crossorigin');
+    script.attrs.push({ name: 'defer', value: '' });
+    for (const link of elements.filter((node) => node.tagName === 'link')) {
+      link.attrs = link.attrs.filter((a) => a.name !== 'crossorigin');
+    }
+    return serialize(doc);
+  }
+};
 
 export default defineConfig({
   root: resolve(import.meta.dirname, '../..'),
@@ -18,6 +52,7 @@ export default defineConfig({
   plugins: [
     createRendererCspPlugin(),
     react(),
+    process.platform === 'win32' && windowsDocument,
     {
       name: 'youyu-pet-atlas',
       enforce: 'post',

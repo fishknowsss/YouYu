@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"strconv"
@@ -288,6 +289,17 @@ func (d *Desktop) action(fn func()) {
 	}()
 }
 
+// A first navigation to MyGo's virtual HTTP host can keep WebView2 alive
+// after its last controller closes. Open the bundled document directly so
+// WebView2 can finish its own shutdown, including profile writes.
+func desktopPageURL(query string) string {
+	if runtime.GOOS != "windows" {
+		return "/?" + query
+	}
+	index := filepath.Join(resourceDir, "web", "index.html")
+	return (&url.URL{Scheme: "file", Path: "/" + filepath.ToSlash(index), RawQuery: query}).String()
+}
+
 func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 	w.Page().OnRenderProcessGone(func(reason string) {
 		if reason == "crashed" || reason == "terminated" || reason == "browser-exited" {
@@ -296,9 +308,14 @@ func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 	})
 	w.Page().OnPageTitleUpdated(func(e *mygo.TitleEvent) { e.PreventDefault() })
 	w.Page().OnWillNavigate(func(e *mygo.NavigateEvent) {
+		// MyGo handles native LoadURL and reload separately. A renderer must
+		// never transfer its native bridge to another file or website.
+		if runtime.GOOS == "windows" {
+			e.PreventDefault()
+			return
+		}
 		u, err := url.Parse(e.URL)
-		valid := err == nil && u.User == nil && (u.Scheme == "mygo" && u.Host == "localhost" || runtime.GOOS == "windows" && u.Scheme == "http" && u.Host == "mygo.localhost")
-		if !valid {
+		if err != nil || u.User != nil || u.Scheme != "mygo" || u.Host != "localhost" {
 			e.PreventDefault()
 		}
 	})
@@ -572,7 +589,7 @@ func (d *Desktop) loadMain() error {
 		d.main.SetOpacity(0)
 		d.main.ShowInactive()
 	}
-	return d.main.Page().LoadURL("/?native=1")
+	return d.main.Page().LoadURL(desktopPageURL("native=1"))
 }
 
 func (d *Desktop) load() error {
@@ -594,7 +611,7 @@ func (d *Desktop) load() error {
 		}
 	}
 	if d.notice != nil {
-		if err := d.notice.Page().LoadURL("/?native=1&view=notice"); err != nil {
+		if err := d.notice.Page().LoadURL(desktopPageURL("native=1&view=notice")); err != nil {
 			return err
 		}
 	}
@@ -829,7 +846,7 @@ func (d *Desktop) publishNotice() {
 	}
 	if d.noticeSnapshot.UserNotice != nil && d.notice == nil {
 		w := d.createNoticeWindowLocked()
-		if err := w.Page().LoadURL("/?native=1&view=notice"); err != nil {
+		if err := w.Page().LoadURL(desktopPageURL("native=1&view=notice")); err != nil {
 			d.retireNotice()
 			log.Print("加载通知窗口失败")
 		}
