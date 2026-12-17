@@ -114,6 +114,7 @@ type Desktop struct {
 	lastNoticeRecovery   time.Time
 	settingsPending      bool
 	mainHibernateAt      time.Time
+	mainCloseAt          atomic.Pointer[time.Time]
 	mainGen              uint64
 	hibernateArmed       atomic.Bool
 }
@@ -321,9 +322,12 @@ func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 	})
 	w.Page().SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
 	w.OnClose(func(e *mygo.CloseEvent) {
+		requested := time.Now()
+		if runtime.GOOS == "windows" && role == "main" {
+			d.mainCloseAt.CompareAndSwap(nil, &requested)
+		}
 		if !d.stopping.Load() {
 			e.PreventDefault()
-			requested := time.Now()
 			d.action(func() {
 				switch role {
 				case "main":
@@ -441,6 +445,11 @@ func (d *Desktop) scheduleMainHibernate(requested time.Time) {
 		if runtime.GOOS != "windows" {
 			requested = time.Now()
 		} else if !d.mainHibernateAt.IsZero() {
+			return
+		} else if acceptingInstallation && d.mainGen == 1 {
+			// Let WebView2 persist a fresh profile as soon as the first
+			// post-install window closes. Later windows keep the reopen grace.
+			d.mainHibernateAt = requested
 			return
 		}
 		d.mainHibernateAt = requested.Add(d.hibernateGrace())
@@ -804,6 +813,7 @@ func (d *Desktop) presentMainLocked() {
 func (d *Desktop) showMain() {
 	d.mainPassive = false
 	d.mainHibernateAt = time.Time{}
+	d.mainCloseAt.Store(nil)
 	// An explicit request can retry a load that never reached the bridge.
 	if d.mainLoadExpired {
 		d.retireMain()
