@@ -1,0 +1,5 @@
+/* In a zoomed WKWebView grid, viewport units can leave the rail unscaled.
+   Match --mac-rail-width using the grid's own width instead. */
+.youyu-desktop[data-platform='darwin'] .app-shell.advanced-shell {
+  grid-template-columns: clamp(138px, 16%, 162px) minmax(0, 1fr);
+}
