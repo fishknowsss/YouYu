@@ -3,7 +3,19 @@ import type { GlassOptics } from './liquid-glass/glass-layer';
 import './material.css';
 import { getAppearance, subscribeAppearance } from './appearance';
 
+// The CSS surface is present from the first render. WebKit must finish
+// presenting that frame before we ask it to compile the WebGL shaders.
+let firstPresentation: Promise<void> | undefined;
+export function deferGlassUntilShown() {
+  let show!: () => void;
+  firstPresentation = new Promise<void>((resolve) => {
+    show = resolve;
+  });
+  return show;
+}
+
 const GlassLayer = lazy(async () => {
+  if (firstPresentation) await firstPresentation;
   const module = await import('./liquid-glass/glass-layer');
   return { default: module.GlassLayer };
 });
