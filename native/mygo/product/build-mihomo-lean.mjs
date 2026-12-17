@@ -161,6 +161,13 @@ try {
     'yaml.Unmarshal(buf, rawCfg)',
     'yaml.Unmarshal(desktopRuntime(buf, rawCfg), rawCfg)'
   ]);
+  // In this revision StackDevice.Start only queues EventUp. The send worker
+  // drops packets until Device.Up has actually started the configured peers.
+  patchSource(
+    'adapter/outbound/wireguard.go',
+    ['type wireguardGoDevice interface {', 'type wireguardGoDevice interface {\n\tUp() error'],
+    ['err = w.tunDevice.Start()', 'err = w.device.Up()']
+  );
   // A readiness hint only. The app still verifies port ownership and the
   // authenticated controller, independently of optional provider downloads.
   patchSource('hub/executor/executor.go', [
@@ -242,6 +249,7 @@ try {
     'tunnel/youyu_routes.go indexes groups on UpdateProxies. tunnel/statistic/manager.go exposes the active map count.',
     'tunnel/tunnel.go records final TCP group failures using tunnel/youyu_health.go. A fixed hint wakes the desktop on a burst. No destination is retained.',
     'Source and local TLS tests are in hub/route/youyu_bandwidth*.go.',
+    'adapter/outbound/wireguard.go brings the userspace device up synchronously before accepting the first packet.',
     'The client WireGuard round trip in config/youyu_wireguard_test.go uses only loopback sockets.',
     'Rebuild with CGO_ENABLED=0 and GOOS/GOARCH set to windows/amd64 or darwin/arm64.',
     'go build -tags with_gvisor -mod=readonly -buildvcs=false -trimpath -ldflags "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v' +

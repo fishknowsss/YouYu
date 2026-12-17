@@ -80,8 +80,10 @@ func TestYouYuWireGuard(t *testing.T) {
 		}
 		inner[i] = pc
 	}
+	// Send immediately on the last-created outbound. Waiting or sending a
+	// warm-up packet would hide the asynchronous device startup race.
 	for i, msg := range []string{"request", "reply"} {
-		from, to := inner[i], inner[1-i]
+		from, to := inner[1-i], inner[i]
 		if _, err := from.WriteTo([]byte(msg), to.LocalAddr().(N.CustomAddr).RawAddr()); err != nil {
 			t.Fatal(err)
 		}
