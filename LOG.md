@@ -1,5 +1,13 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-18，Windows 内核端口配对
+
+[PR #25](https://github.com/fishknowsss/YouYu/pull/25) 分支 `codex/windows-webview2-cold-exit`。本条与端口修复同一提交，用 `git log -1 --format=%H --diff-filter=A -- native/mygo/internal/biz/ports_windows_test.go` 定位。回退点 `0208eb3ce318d65e0001a5fe3a1780089f0f7ba1`。Windows 和 macOS 的 Validate 均通过后由 Mac 复核合并，再锁定合并后的 main 提交。
+
+- [上轮 Windows](https://github.com/fishknowsss/YouYu/actions/runs/50091952052/job/154440221592) 四项测试在分配端口时报错。此前连续让 TCP 选端口，同号 UDP 不可用时会耗尽 32 个候选。隔离回环实绑复现了 32 次冲突，此时让 UDP 选号仍能找到可用组合。运行器未记录具体占用者。
+- Windows 配对冲突后改由另一种协议选号。混合代理和 DNS 都要实际绑定同号 TCP 和 UDP，控制器单独绑定 TCP，三个端口互异。保留 32 个候选的总上限、内核监听归属校验、默认并行和全部时限。macOS 仍由 TCP 选号。
+- Windows 11 x64、Go 1.27.5、内置 Mihomo 1.19.28。新增 `TestWindowsRuntimePorts` 系列覆盖连续冲突、双向耗尽及中途失败释放。用临时 Go overlay 占用 TCP 所选端口的同号 UDP，原四项带 `youyucheck` 的测试均通过。另跑七项竞态测试、`YOUYU_TEST_COVERAGE=1 npm run test:go` 两套完整测试、`npm run vet` 和隔离实窗检查，均通过。未调整系统代理、TUN、驱动或日用连接。
+
 ## 2026-12-17，Windows 全新档案首次关窗回托盘
 
 [PR #25](https://github.com/fishknowsss/YouYu/pull/25) 分支 `codex/windows-webview2-cold-exit`，已验代码 `be4cc576c3f7f47dac5153c7b48aa9cfacb0ab49`，上轮提交 `06881205a2cd09ee268eb4aef5c85801f7f32e20`。由 Mac 接续复核和合并，基线 `87b97de727d452baa1e5ac262087808de4756dd4`。
