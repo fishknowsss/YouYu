@@ -67,61 +67,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - run: npm run validate:mihomo
-      - name: Import Windows certificate in the disposable runner
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          CERT: ${{ secrets.YOUYU_WINDOWS_PFX_BASE64 }}
-          PASSWORD: ${{ secrets.YOUYU_WINDOWS_PFX_PASSWORD }}
-        run: |
-          $path = Join-Path $env:RUNNER_TEMP 'youyu-signing.pfx'
-          try {
-            [IO.File]::WriteAllBytes($path,[Convert]::FromBase64String($env:CERT))
-            $pw = ConvertTo-SecureString -String $env:PASSWORD -AsPlainText -Force
-            $cert = @(Import-PfxCertificate -FilePath $path -CertStoreLocation 'Cert:\CurrentUser\My' -Password $pw | Where-Object HasPrivateKey)
-            if ($cert.Count -ne 1) { throw 'Expected one code signing certificate' }
-            "YOUYU_WINDOWS_CERT_SHA1=$($cert[0].Thumbprint)" | Out-File $env:GITHUB_ENV -Append
-          } finally {
-            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
-          }
-          $tool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName -Descending | Select-Object -First 1
-          if (!$tool) { throw 'Missing Windows SDK' }
-          $tool.DirectoryName | Out-File $env:GITHUB_PATH -Append
-      - name: Import Developer ID and notary profile in the disposable runner
-        if: runner.os == 'macOS'
-        env:
-          CERT: ${{ secrets.YOUYU_MAC_P12_BASE64 }}
-          PASSWORD: ${{ secrets.YOUYU_MAC_P12_PASSWORD }}
-          API_KEY: ${{ secrets.YOUYU_NOTARY_P8_BASE64 }}
-          API_ID: ${{ secrets.YOUYU_NOTARY_ID }}
-          ISSUER: ${{ secrets.YOUYU_NOTARY_ISSUER }}
-        run: |
-          set -eu
-          umask 077
-          keychain="$RUNNER_TEMP/youyu.keychain-db"
-          p12="$RUNNER_TEMP/signing.p12"
-          p8="$RUNNER_TEMP/notary.p8"
-          trap 'rm -f "$p12" "$p8"' EXIT
-          printf %s "$CERT" | base64 -D > "$p12"
-          printf %s "$API_KEY" | base64 -D > "$p8"
-          pass="$(openssl rand -hex 24)"
-          security create-keychain -p "$pass" "$keychain"
-          security set-keychain-settings -lut 7200 "$keychain"
-          security unlock-keychain -p "$pass" "$keychain"
-          security import "$p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$keychain" >/dev/null
-          security list-keychains -d user -s "$keychain"
-          security default-keychain -d user -s "$keychain"
-          xcrun notarytool store-credentials youyu --key "$p8" --key-id "$API_ID" --issuer "$ISSUER" --keychain "$keychain"
-          echo "YOUYU_APPLE_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
-      - name: Build signed distribution
-        env:
-          YOUYU_REQUIRE_CODE_SIGNING: '1'
-          YOUYU_WINDOWS_PUBLISHER_NAME: ${{ vars.YOUYU_WINDOWS_PUBLISHER_NAME }}
-          YOUYU_MAC_SIGN_ID: ${{ vars.YOUYU_MAC_SIGN_ID }}
-          YOUYU_APPLE_NOTARY_PROFILE: youyu
+      - name: Build the free desktop package
         run: npm run dist:desktop
-      - name: Exercise the signed Windows installer, replacement, rollback and GUI
+      - name: Exercise the Windows installer, replacement, rollback and GUI
         if: runner.os == 'Windows'
         shell: cmd
         run: |
@@ -136,7 +84,7 @@ jobs:
           set "YOUYU_USE_BUILT=1"
           set "YOUYU_SAMPLE_PET=1"
           call npm run test:product
-      - name: Verify the same signed Windows build with the runner's existing token
+      - name: Verify the same Windows build with the runner's existing token
         if: runner.os == 'Windows'
         shell: cmd
         run: |
@@ -149,7 +97,7 @@ jobs:
           go -C native/mygo test -count=1 -v -run "^TestWindowsProductProcess$/^manual$" . || exit /b 1
           set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
           go -C native/mygo test -count=1 -v -run "^TestWindowsInstallLifecycle$" ./internal/install
-      - name: Mount the notarized DMG and test the unchanged update archive
+      - name: Mount the ad-hoc signed DMG and test the unchanged update archive
         if: runner.os == 'macOS'
         run: |
           set -eu

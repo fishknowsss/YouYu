@@ -1,4 +1,8 @@
-import { windowsSigner } from '../../../scripts/windows-signing.mjs';
+import {
+  createWindowsSigningTargets,
+  inspectAuthenticodeTargets,
+  verifyUnsignedTargets
+} from '../../../scripts/windows-signing.mjs';
 import { desktopFiles, publicKey, sourceAsset } from '../../../scripts/desktop-release.mjs';
 import { buildSetup, withResource } from './win-resource.mjs';
 import { execFileSync } from 'node:child_process';
@@ -22,7 +26,6 @@ const run = (program, args, options = {}) =>
   execFileSync(program, args, { cwd: native, stdio: 'inherit', windowsHide: true, ...options });
 const output = join(root, 'out/desktop/windows-x64');
 const setup = join(output, desktopFiles(version).files.find((f) => f.target === 'windows-x64').file);
-const signer = release ? windowsSigner(dist, setup) : null;
 if (release) {
   mkdirSync(join(root, 'out/desktop'), { recursive: true });
   mkdirSync(output);
@@ -30,8 +33,7 @@ if (release) {
 mkdirSync(res, { recursive: true });
 buildDesktopWeb(res, verify);
 const runtime = stageRuntime(res);
-signer?.sign('mihomo-core');
-const digest = recordProduct(res, version, runtime, release);
+const digest = recordProduct(res, version, runtime);
 const flags = [
   '-X',
   'main.mihomoDigest=' + digest,
@@ -57,10 +59,9 @@ withResource(version, () =>
   )
 );
 if (release) {
-  signer.sign('application');
   buildSetup(dist, version, setup);
-  signer.sign('installer');
-  signer.verify();
+  const targets = createWindowsSigningTargets(dist, setup);
+  verifyUnsignedTargets(targets, inspectAuthenticodeTargets(targets));
   copyFileSync(join(native, '.cache/runtime/mihomo-source.tar.gz'), join(output, sourceAsset(version)));
   copyFileSync(join(res, 'YouYu.json'), join(output, 'YouYu.json'));
 } else if (!verify) verifyProduct(dist, version);

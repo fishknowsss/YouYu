@@ -33,17 +33,21 @@ try {
     '-o',
     join(res, 'youyu-platform')
   ]);
-  // Use the same identity for the credential-store helper across local upgrades.
-  const available = verify
-    ? ''
-    : execFileSync('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'], { encoding: 'utf8' });
-  const development = available.match(/([A-F0-9]{40}) "Apple Development:/)?.[1];
-  const identity = verify ? '-' : process.env.YOUYU_MAC_SIGN_ID?.toUpperCase() || (release ? '' : development || '-');
-  if (release && (!/^[A-F0-9]{40}$/.test(identity) || !available.includes(identity + ' "Developer ID Application:')))
-    throw new Error('需要 Developer ID Application 身份的指纹');
-  const timestamp = release ? '--timestamp' : '--timestamp=none';
+  // Identical signing policy on a developer Mac and a clean hosted runner.
+  const identity = '-';
+  const timestamp = '--timestamp=none';
   for (const item of [join(res, 'youyu-platform'), join(res, 'mihomo')]) {
-    command('codesign', ['--force', '--options', 'runtime', '--sign', identity, timestamp, item]);
+    command('codesign', [
+      '--force',
+      '--options',
+      'runtime',
+      '--sign',
+      identity,
+      timestamp,
+      '--identifier',
+      item.split('/').at(-1),
+      item
+    ]);
   }
   if (existsSync(join(res, 'node')) || existsSync(join(res, 'business.mjs'))) {
     throw new Error('纯原生 Mac 包不得包含 node 或 business.mjs');
