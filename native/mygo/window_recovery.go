@@ -32,12 +32,23 @@ func (d *Desktop) watchRenderer(last bool) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		state, err := w.Page().EvalContext(ctx, `document.querySelector('.app-shell[data-youyu-painted="true"]') ? 'ready' : document.querySelector('.renderer-snapshot-actions,.renderer-snapshot-state[role="alert"],.renderer-error-state') ? 'error' : ''`)
+		state, err := w.Page().EvalContext(ctx, `document.querySelector('.app-shell[data-youyu-painted="true"]') ? 'ready' : document.querySelector('.renderer-snapshot-actions,.renderer-snapshot-state[role="alert"],.renderer-error-state') ? 'error' : document.querySelector('.app-shell') ? 'painting' : document.querySelector('.renderer-snapshot-state') ? 'snapshot' : 'loading'`)
 		d.action(func() {
 			if d.main != w || d.mainGen != gen || d.mainReady {
 				return
 			}
 			d.mainProbe = nil
+			if acceptingInstallation && runtime.GOOS == "windows" {
+				// Emit only fixed milestones, never page content or a raw error.
+				phase := "unreachable"
+				if err == nil {
+					switch state {
+					case "loading", "snapshot", "painting", "ready", "error":
+						phase = state.(string)
+					}
+				}
+				log.Print("youyu-install-phase=" + phase)
+			}
 			if err == nil && (state == "ready" || state == "error") {
 				d.rendererReady(state == "ready")
 			} else if !last {
