@@ -104,12 +104,35 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	plan.Activate = func(ctx context.Context, entry, version string) error {
 		cmd := exec.Command(entry, AcceptArgument)
 		cmd.Dir = filepath.Dir(entry)
+		trace, e := os.CreateTemp(profile, "install-phase-")
+		if e != nil {
+			return e
+		}
+		defer trace.Close()
+		cmd.Stderr = trace
 		started = time.Now()
 		launch, stop := context.WithTimeout(ctx, launchTimeout)
 		process, e := Start(launch, cmd, "ready "+version)
 		stop()
 		if e != nil {
-			return fmt.Errorf("installed GUI handshake after %s: %w", time.Since(started), e)
+			phase := "before-window-probe"
+			if _, err := os.Stat(filepath.Join(legacy, "v2", "migration.json")); err != nil {
+				phase = "before-migration"
+			} else if _, err := os.Stat(filepath.Join(legacy, "WebView2")); err != nil {
+				phase = "before-webview-profile"
+			}
+			var buf [4096]byte
+			n, _ := trace.ReadAt(buf[:], 0)
+			for _, line := range strings.Split(string(buf[:n]), "\n") {
+				_, value, ok := strings.Cut(strings.TrimSpace(line), "youyu-install-phase=")
+				if ok {
+					switch value {
+					case "unreachable", "loading", "snapshot", "painting", "ready", "error":
+						phase = value
+					}
+				}
+			}
+			return fmt.Errorf("installed GUI handshake after %s (phase=%s): %w", time.Since(started), phase, e)
 		}
 		mounted = time.Now()
 		// The fixture keeps the child for the shutdown check. A late handshake

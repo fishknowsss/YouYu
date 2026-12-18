@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { BrandMark } from '../../src/renderer/components/BrandMark';
 import { afterEach, expect, it, vi } from 'vitest';
 import { installNativeBridge } from '../../src/renderer/desktop/bridge';
 
@@ -30,6 +33,12 @@ async function openWindow(platform: string) {
   call.mockClear();
   return { root, call };
 }
+
+it('includes the paint marker in the first image markup, before observing mutations', () => {
+  const fragment = document.createElement('template');
+  fragment.innerHTML = renderToStaticMarkup(createElement(BrandMark));
+  expect(fragment.content.querySelector('img')?.getAttribute('elementtiming')).toBe('youyu-main');
+});
 
 it.each(['easy-power-button', 'mac-titlebar-brand'])('waits for WebView2 to paint the %s icon', async (container) => {
   const { root, call } = await openWindow('win32');
@@ -120,4 +129,33 @@ it('shows the Windows error page without acknowledging a successful installation
   root.innerHTML = '<div class="renderer-error-state"></div>';
   await Promise.resolve();
   expect(call).toHaveBeenCalledExactlyOnceWith('Desktop.Invoke', 'mainReady', { value: false });
+});
+
+it('waits for the replacement icon when the first Windows shell changes before paint', async () => {
+  const { root, call } = await openWindow('win32');
+  const reports: ((element: Element) => void)[] = [];
+  vi.stubGlobal(
+    'PerformanceObserver',
+    class {
+      static supportedEntryTypes = ['element'];
+      constructor(notify: (list: { getEntries: () => { element: Element }[] }) => void) {
+        reports.push((element) => notify({ getEntries: () => [{ element }] }));
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  root.innerHTML = '<div class="app-shell"><div class="easy-power-button"><img class="brand-mark"></div></div>';
+  await Promise.resolve();
+  const oldIcon = root.querySelector('img')!;
+  root.innerHTML = '<div class="app-shell"><div class="mac-titlebar-brand"><img class="brand-mark"></div></div>';
+  await Promise.resolve();
+  const current = root.querySelector('img')!;
+  reports[0](oldIcon);
+  oldIcon.dispatchEvent(new Event('error'));
+  expect(call).not.toHaveBeenCalled();
+  expect(current.getAttribute('elementtiming')).toBe('youyu-main');
+  reports.at(-1)!(current);
+  expect(current.closest('.app-shell')?.getAttribute('data-youyu-painted')).toBe('true');
+  expect(call).toHaveBeenCalledExactlyOnceWith('Desktop.Invoke', 'mainReady', { value: true });
 });
