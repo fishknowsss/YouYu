@@ -1,5 +1,11 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-18，Windows 首装就绪信号
+
+[PR #29 检查通过](https://github.com/fishknowsss/YouYu/actions/runs/50273005222)，[合入后的主线](https://github.com/fishknowsss/YouYu/actions/runs/50274984620) `ec842c186d2c2fee46cdc8b6531b9ecfdc7c645b` 不能作为候选。Mac 与 PowerShell 通过，普通权限 Windows 首次安装 25 秒未收到就绪消息，含 1.5 秒退出清理共 26.51 秒。后续独立实窗和原令牌安装通过。原记录无法证明是浏览器创建、读取状态还是等待首帧所致。
+
+fix/windows-install-ready 从该主线接续。`a6200c8e21ec8b4ee1ca52111599b2bf9a8ad062` 修正独立复现的首帧竞态。改前首个图标被替换后，绘制事件仍可误报旧页面就绪，原事件不来时新图标也无人监听。现在在图片首次赋源前声明标记，替换后只接受当前图标。安装超时记录最后一次慢启动探测的固定阶段，不记录页面内容。保留实际绘制、安装启动 25 秒、全流程 45 秒和退出 5 秒约束。Mac 上旧代码新增反例失败，修改后 8 项首帧测试、类型、lint、vet、Windows 应用与安装测试交叉编译、官网和仓库校验通过。未将本地反例直接认定为托管机超时的唯一根因。后续以新提交的双端实测为准。
+
 ## 2026-12-18，Mac 系统隧道独立验收入口
 
 [PR #28](https://github.com/fishknowsss/YouYu/pull/28) 已合并至 `b3c77301f7dc9b767f37bb550fb0dec63c2b071f`，与已验收的分支文件树相同。[首次双端 Validate](https://github.com/fishknowsss/YouYu/actions/runs/50269953959) 通过，Mac 真实分发格式的 DMG 启动、失败回滚与更新归档替换通过，Windows 安装包两次关窗至 GUI 与 WebView2 退出均 265 ms。Mac 本地核验磁盘映像、展开归档、应用包、许可及声明一致，另用临时进程路径检查隔离内核替换与同尺寸篡改拒绝。[合并后主线检查](https://github.com/fishknowsss/YouYu/actions/runs/50272280829) 以 GitHub 对应提交的最终结果为准。
