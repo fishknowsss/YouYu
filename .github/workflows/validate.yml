@@ -150,6 +150,9 @@ jobs:
           export YOUYU_TEST_MAC_DIST="$GITHUB_WORKSPACE/out/desktop/mac-arm64"
           export YOUYU_TEST_MAC_VERSION="$(node -p "require('./package.json').version")"
           go -C native/mygo test -count=1 -v -run '^TestMacDistribution$' .
+      - name: Verify the isolated Mac tunnel caller without privileges
+        if: runner.os == 'macOS'
+        run: bash scripts/prepare-mac-tunnel-test.sh
       - name: Store only coverage reports
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:

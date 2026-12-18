@@ -1,5 +1,11 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-18，Mac TUN 测试调用端身份
+
+[PR #30](https://github.com/fishknowsss/YouYu/pull/30) 修订后合入 `c3bcb67e795aa6abed5faf652f4b939ebcde68ab`。[主线 Validate](https://github.com/fishknowsss/YouYu/actions/runs/50281217712) 双端和 Windows PowerShell 5.1 通过，Windows 普通安装就绪用时 5344 ms，退出 258 ms。分发安装包两次退出分别为 251、255 ms。Mac 磁盘映像启动与失败回退通过。
+
+经用户授权在 GitHub 一次性 Mac 上单独验收提权 TUN。[首次运行](https://github.com/fishknowsss/YouYu/actions/runs/50286359864) 在授权前因服务身份不匹配退出，未测试流量。fix/mac-tun-check 从该提交接续。macOS 本机用 Go 1.27.5 对同一份分发服务和内核做无提权对照，原 `-X main.…` 传参复现失败。测试入口占用 main 包，实际被测变量属于模块导入路径。改用 go list 取得包路径后，`RUNNER_TEMP="$(mktemp -d)" bash scripts/prepare-mac-tunnel-test.sh` 通过，核对服务和内核字节、服务 SHA256、标识与 CDHash。匿名 XPC 双向拒绝测试、授权脚本隔离检查、带 youyuhosted 的 vet 和仓库检查通过。两条工作流共用无提权预检，系统服务和路由仅在获授权的独立工作流中操作。未修改正式程序或放宽校验，真实隧道以修订后的主线验收为准。个人机器的管理员弹窗和真实网络仍未测。
+
 ## 2026-12-18，Windows 首装就绪信号
 
 [PR #29 检查通过](https://github.com/fishknowsss/YouYu/actions/runs/50273005222)，[合入后的主线](https://github.com/fishknowsss/YouYu/actions/runs/50274984620) `ec842c186d2c2fee46cdc8b6531b9ecfdc7c645b` 不能作为候选。Mac 与 PowerShell 通过，普通权限 Windows 首次安装 25 秒未收到就绪消息，含 1.5 秒退出清理共 26.51 秒。后续独立实窗和原令牌安装通过。原记录无法证明是浏览器创建、读取状态还是等待首帧所致。
