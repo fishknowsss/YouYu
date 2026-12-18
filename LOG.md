@@ -1,5 +1,16 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-18，免费开源交付与 Mac TUN
+
+分支 release/2.0.0，回退点为 [PR #27 主线](https://github.com/fishknowsss/YouYu/actions/runs/50154149557) `7896e535fdb6145d93bc4785e42bef86027685ec`。Mac 统一负责双端交付。以下决定取代历史记录中要求商业签名、公证或提供 PFX、P12、P8 的部分。
+
+- `d839508` 将个人署名统一为 Fishknowsss。2.0 起自有代码和文档用 GPL-3.0-only，原创美术用 CC BY-SA 4.0，保留第三方声明与旧版许可。旧工作室名只用于读取 Windows 旧注册表，防止丢失原设备关联。
+- `d143f2d` 取消证书构建。Validate 预先构建并验证实际分发格式。Windows 核实内核、应用、安装器均无 Authenticode 签名，Mac 核实本地签名和强化运行时。双端更新仍必须验 Ed25519 和 SHA256，同一次 Build Desktop 生成七个文件。官网和 README 仍下载 1.8.7 与 1.8.21。
+- 复核 Mac 1.8.21 现有安装及更新归档。归档 SHA256 匹配旧更新描述，主程序、服务和内核为同团队 Apple Development 签名。原 SMAppService 及 XPC 使用团队身份，直接换成本地签名会拒绝授权。
+- `2f19055311ba1d99d45d5e4db2b483c5c1d4b39b` 保留独立特权服务、XPC、固定回环转发、断开清理。授权由用户主动触发，按本次应用 CDHash 在系统启动周期内加载，重启或换版后按需重新授权。服务不注册开机项，不接受外部路径、命令、订阅或配置。双向校验标识及代码哈希，限制控制台用户，核对服务 SHA256，逐字节校验隔离内核后才运行。当前用户会话唤醒、切网和恢复不能请求新授权。
+- M5 Pro、macOS 27.2、Go 1.27.5、Node 24。npm run dist:desktop 已生成本地 DMG 与更新归档，未上传。npm run build、test:payload、验收包配合 node product/check.mjs、go test -race -run '^TestTunnelIdentity$'、vet、typecheck、lint、12 项交付测试、site:build、validate:repo 通过。原生匿名 XPC 拒绝错误的主程序和服务身份，隔离脚本拒绝不符的服务摘要。五种内核篡改、真实内核回环、模拟授权取消与切网唤醒通过。未在个人设备上提权、加载服务或接管网络。
+- 双端 Validate 与安装回退结果见本分支 PR。系统管理员弹窗、实际提权后的 TUN、浏览器下载后的系统安全提示、特殊硬件、休眠与真实系统代理仍须区分记录。未打标签、未发布、未切换更新源。
+
 ## 2026-12-18，Windows 连续端口冲突
 
 [PR #27 首轮](https://github.com/fishknowsss/YouYu/actions/runs/50148995830) 对应 `0935db65131561d78889aa08960d6252d318587e`。双端冷缓存构建和协议校验通过，Mac 重开 10 次平均 2271 ms、最慢 2501 ms，图标在主界面出现时或其后 1 ms 已加载。Windows PowerShell 通过，普通 Go 测试 TestWindowsRuntimePortsBlockedUDP 失败，TCP 与 UDP 各选 16 次仍未配成，未记录具体占用者。

@@ -1,6 +1,15 @@
 YouYu third-party notices
 
-YouYu code and documentation are distributed under the MIT license in LICENSE.
+Copyright (c) 2026 Fishknowsss
+Starting with YouYu 2.0, original code and documentation are licensed under
+GNU GPL version 3 only (GPL-3.0-only). See YouYu-LICENSE.txt in the app or
+LICENSE in the repository. Source and build instructions for each release:
+https://github.com/fishknowsss/YouYu/releases
+Original YouYu icons and pet artwork by Fishknowsss are licensed under
+CC BY-SA 4.0. Credit the author, link the license, state changes and share
+adaptations under the same or a compatible license. No endorsement is implied.
+https://creativecommons.org/licenses/by-sa/4.0/
+https://github.com/fishknowsss/YouYu/blob/main/BRANDING.md
 Third-party components retain their respective licenses and copyrights.
 
 The desktop application uses the Go runtime and the following libraries.

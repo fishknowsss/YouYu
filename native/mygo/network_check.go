@@ -36,8 +36,8 @@ func checkLiveNetwork() {
 		if _, err := call("stop"); err != nil {
 			fmt.Println("LIVE stop-failed")
 		}
-		// A newly installed bundle can initially report notFound (3), as well as notRegistered (0).
-		if requestedRegistration && (initialRegistration == 0 || initialRegistration == 3) && (tunnelRegistration() == 1 || tunnelRegistration() == 2) {
+		// Clean up only the boot-scoped service installed by this session.
+		if requestedRegistration && initialRegistration == 0 && tunnelRegistration() == 1 {
 			if err := tunnelCall("unregister-check", 0); err != nil {
 				fmt.Println("LIVE unregister-failed")
 			}
