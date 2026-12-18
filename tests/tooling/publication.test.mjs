@@ -31,6 +31,9 @@ describe('two public downloads', () => {
     expect(next).toContain('专业模式左下角连续点击版本号 7 次');
     expect(next).toContain('窗口顶部');
     expect(next).toContain('软件更新独立于云服务');
+    expect(next).toContain('未经 Apple 公证');
+    expect(next).toContain('未知发布者');
+    expect(legacy).not.toContain('未经 Apple 公证');
     expect(next).not.toMatch(/完成使用登记|20 秒|点击窗口左下角|WinHTTP|\{\{/);
     const index = renderReleaseText(readFileSync('site/pages/index.html', 'utf8'), release);
     expect(index.split(release.winPage)).toHaveLength(2);
@@ -59,6 +62,21 @@ describe('two public downloads', () => {
     expect(setup.with['cache-dependency-path'].trim().split(/\s+/)).toEqual(
       expect.arrayContaining(['native/mygo/go.sum', 'resources/mihomo/manifest.json'])
     );
+  });
+
+  it('builds without platform certificates and isolates the update key from both native builds', () => {
+    for (const [file, job] of [
+      ['validate', 'desktop'],
+      ['build-desktop', 'build']
+    ]) {
+      const workflow = parse(readFileSync(`.github/workflows/${file}.yml`, 'utf8'));
+      const build = JSON.stringify(workflow.jobs[job]);
+      expect(build).not.toMatch(/PFX|P12|signtool|notarytool|YOUYU_MAC_SIGN_ID|YOUYU_UPDATE_PRIVATE_KEY/);
+      for (const step of ['npm run dist:desktop', 'YOUYU_TEST_SETUP=', 'TestMacDistribution'])
+        expect(build).toContain(step);
+      if (file === 'build-desktop')
+        expect(JSON.stringify(workflow.jobs.assemble)).toContain('secrets.YOUYU_UPDATE_PRIVATE_KEY');
+    }
   });
 
   it('validates the shared application natively on Windows and Mac', () => {

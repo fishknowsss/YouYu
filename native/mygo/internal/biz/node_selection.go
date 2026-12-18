@@ -464,7 +464,7 @@ func (s *Service) selectAutomatic(parent context.Context) (AppSnapshot, error) {
 		return AppSnapshot{}, err
 	}
 	if !s.isRunning() {
-		if err := s.startLocked(parent); err != nil {
+		if err := s.startCandidateLocked(parent, startupSubscription, nil, true); err != nil {
 			return AppSnapshot{}, err
 		}
 	}

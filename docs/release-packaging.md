@@ -15,15 +15,15 @@
 
 1. 更新发布说明，运行 npm run site:build 和 npm run validate:repo。经授权合入 main 后在干净 runner 等待同一提交的 Validate 全绿，包括双端原生及 Windows PowerShell 5.1 进程边界测试。失败使用 gh run view RUN_ID --log-failed 排查，修正后从新提交重新验证。
 2. 确认 main、当前提交和 vX.Y.Z 精确对应。只推这一枚新标签，禁止批量推送、移动旧标签或使用本地重建的副本。Build Desktop 会检查 main 和精确提交的 Validate 结果。
-3. 两个临时 runner 各执行一次 npm run dist:desktop。成品输出到全新的 out/desktop/平台 目录，拒绝覆盖旧交付。Windows 用相同证书依次签内核、应用、安装器，嵌入已签内核的摘要，核对发布者、指纹和时间戳，隔离验证已封装内容。Mac 使用 Developer ID、强化运行时及时间戳，提交签名磁盘映像，校验公证票据和 Gatekeeper，再从同一应用生成更新包。参见 [Apple 公证流程](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)。
+3. 两个临时 runner 各执行一次 npm run dist:desktop。成品输出到全新的 out/desktop/平台 目录，拒绝覆盖旧交付。Windows 不使用 Authenticode，核实内核、应用与安装器均为未签名，校验嵌入文件的原始摘要并用实际安装器完成安装、替换、失败回退与卸载。Mac 使用 ad hoc 签名与强化运行时，不使用开发者账号、商业证书、时间戳或公证。严格校验应用和 DMG，挂载后隔离启动、验证更新归档和失败回退。Validate 也在打标签前构建并测试双端实际分发格式。托管机直接启动不能证明从浏览器下载后的首次系统放行。
 4. 汇总步骤只收同次运行、同一尝试的双端结果。核对版本、平台及同一份 Mihomo 对应源码，使用现有 Ed25519 更新密钥签署两个独立描述。同一遍读取生成摘要和签名。公钥保存在 native/mygo/product/update-channel.json。Mac 更新描述同时保留旧版用的原始摘要签名。签名文件绝不来自本地团队包。任何失败重新运行整个构建，禁止跨尝试拼接。
 5. 等待 Build Desktop 全部通过。保存该次唯一的 desktop-vX.Y.Z-提交SHA-尝试号 构建产物。下载到全新空的 release 目录，保留原始名称和字节，执行 npm run release:verify 和 npm run release:archive。校验清单不能重写。release-archive 按 2.x 起的当前版本与前两版保留，1.x 回退档案另外保留。遇到更高版本须停止复核。不得读取、覆盖或上传 team-builds、local-subscription-builds、私人订阅及本地用户档案。
 
 ## 受保护的环境
 
-- Windows 环境 windows-x64 使用 YOUYU_WINDOWS_PFX_BASE64、YOUYU_WINDOWS_PFX_PASSWORD 机密及 YOUYU_WINDOWS_PUBLISHER_NAME 变量。证书仅导入一次性 runner 的当前用户证书库。正式签名从证书库按指纹选择。
-- Mac 环境 mac-arm64 使用 YOUYU_MAC_SIGN_ID 变量及 YOUYU_MAC_P12_BASE64、YOUYU_MAC_P12_PASSWORD、YOUYU_NOTARY_P8_BASE64、YOUYU_NOTARY_ID、YOUYU_NOTARY_ISSUER 机密。临时钥匙串只存在本次 runner。
-- desktop-update 只给签署步骤提供 YOUYU_UPDATE_PRIVATE_KEY 的 Ed25519 PEM。desktop-release 仅用于人工授权的发布。配置环境审批、限定标签与 main 和密钥权限，禁止把签名材料留在仓库、日志、Actions 附件或安装包。缺少签名身份时只能开发测试。
+- windows-x64 与 mac-arm64 只限制构建来源，不读取任何签名材料。平台签名不能替代项目的更新验签。下载说明须明示 Windows 未知发布者、macOS 未公证提示与官方校验清单，不要求用户关闭系统安全保护。
+- Mac 保留 1.8.21 的独立特权服务和 XPC。主动开启 TUN 或手动连接时按需授权，仅在当前启动周期按本次应用的 CDHash 加载服务。没有跨重启的系统登录项，唤醒和后台修复不得申请新授权。主程序核对服务摘要、服务与主程序双向校验标识及 CDHash，服务还检查控制台用户，并仅运行固定大小、SHA256 与签名匹配的隔离内核。验证错误身份、内核替换、取消与服务退出清理，分别记录隔离验收与真实提权结果。
+- desktop-update 只给签署步骤提供 YOUYU_UPDATE_PRIVATE_KEY 的 Ed25519 PEM。desktop-release 仅用于人工授权的发布。配置环境审批、限定标签与 main 和密钥权限，禁止把签名材料留在仓库、日志、Actions 附件或安装包。缺少更新私钥或签名不匹配时禁止交付。
 
 ## 交付与回退
 

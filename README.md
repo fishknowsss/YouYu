@@ -1,6 +1,6 @@
 # YouYu
 
-YouYu 是 Windows x64 与 macOS Apple Silicon 上的 Mihomo 桌面客户端。小白模式一键启停，专业模式可选节点、测延迟和带宽、检查连通性、管理订阅与导出诊断。请自备订阅。
+YouYu 是 Fishknowsss 个人开发的免费开源软件，为 Windows x64 与 macOS Apple Silicon 提供 Mihomo 桌面客户端。小白模式一键启停，专业模式可选节点、测延迟和带宽、检查连通性、管理订阅与导出诊断。请自备订阅。
 
 [官网](https://fishknowsss.github.io/YouYu/)　[使用指南](https://fishknowsss.github.io/YouYu/guide.html)　[更新记录](CHANGELOG.md)　[反馈问题](https://github.com/fishknowsss/YouYu/issues)
 
@@ -19,6 +19,8 @@ YouYu 是 Windows x64 与 macOS Apple Silicon 上的 Mihomo 桌面客户端。�
 
 2.0 正在迁移，尚未发布。Windows 和 Mac 共用 MyGo、Go 业务核心、React 界面、接口与测试。两个平台均包含桌宠、完整功能入口及一份离线 Mihomo 内核，安装包不带订阅。内核启用 gVisor，保留 WireGuard、Tailscale、SSH 等全部上游出站类型。界面以 Mac 稳定版为基准，保留各自的窗口、托盘或菜单栏、系统代理、TUN 权限和安全存储。
 
+- 2.0 采用免费分发方式。Windows 可能提示“未知发布者”，Mac 应用使用本地签名，未经 Apple 公证。请核对官方 Release 的 SHA256 清单，保留系统安全保护。应用内更新还会核对 Ed25519 签名。
+- Mac 保留独立的 TUN 服务。每次开机后首次启用 TUN 或更新应用后首次使用时，按系统提示授权。普通代理无需此授权。关闭 TUN 或退出会停止隧道。
 - 首次启动直接进入本地模式。在专业模式的“设置”里保存自己的订阅，回到首页启动。桌宠使用独立透明窗口，不需要额外的浏览器进程。双击桌宠可打开主窗口，在托盘或菜单栏可关闭或重新显示桌宠。
 - Windows 双击即可使用，也支持右键“以管理员身份运行”。再次打开会唤回已有窗口。开启 TUN 时，只有缺少权限才会请求系统授权。安装和更新都只作用于当前用户。
 - 云服务默认关闭。仅在专业模式左下角连续点击版本号 7 次打开管理窗口。开启后可登记或切换身份、管理设备名称、编辑有权限的配置、同步订阅、上报流量和接收通知。启用时沿用旧身份，待验证的用户需重新输入口令。设备签名密钥由本机安全存储保护。关闭后使用本机设置，旧身份和未确认批次保留。软件更新独立于云服务。
@@ -59,6 +61,10 @@ npm run build
 
 维护时阅读 [工程约定](AGENTS.md)、[进度与交接](LOG.md) 和 [发布检查清单](docs/release-packaging.md)。请先脱敏诊断内容，不要公开订阅、身份凭据和私人数据。安全问题按 [SECURITY.md](SECURITY.md) 处理。
 
-## 许可证
+## 许可证与署名
 
-YouYu 自有代码使用 [MIT 许可证](LICENSE)。Mihomo 以独立进程运行，随包保留 [GPL 3.0](resources/mihomo/LICENSE-GPL-3.0.txt) 和[源码说明](resources/mihomo/SOURCE.md)。其余组件见[第三方声明](THIRD-PARTY-NOTICES.txt)。
+Copyright (c) 2026 Fishknowsss
+
+自 2.0 起，YouYu 自有代码和文档按 [GNU GPL 第 3 版](LICENSE)（`GPL-3.0-only`）提供。分发修改版时请标明改动，并按许可证提供对应源码。此前已按 MIT 发布的版本继续适用原许可。项目不提供任何担保。
+
+[品牌与原创美术](BRANDING.md)另列使用说明。Mihomo 以独立进程运行，随包保留 [GPL 3.0](resources/mihomo/LICENSE-GPL-3.0.txt) 和[对应源码说明](resources/mihomo/SOURCE.md)。第三方组件保留各自的[许可与署名](THIRD-PARTY-NOTICES.txt)。

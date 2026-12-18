@@ -7,9 +7,6 @@ import manifest from '../../../package.json' with { type: 'json' };
 import { verifyProduct } from './runtime.mjs';
 
 if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('需要 Apple Silicon Mac');
-const profile = process.env.YOUYU_APPLE_NOTARY_PROFILE?.trim();
-const identity = process.env.YOUYU_MAC_SIGN_ID?.trim();
-if (!profile || !identity) throw new Error('需要分发签名和公证身份');
 const { version } = manifest;
 const native = resolve(import.meta.dirname, '..');
 const app = join(native, '.cache/mac-release/YouYu.app');
@@ -43,22 +40,8 @@ try {
 } finally {
   rmSync(stage, { recursive: true, force: true });
 }
-run('/usr/bin/codesign', '--sign', identity, '--timestamp', dmg);
-run(
-  '/usr/bin/xcrun',
-  'notarytool',
-  'submit',
-  dmg,
-  '--keychain-profile',
-  profile,
-  ...(process.env.YOUYU_APPLE_KEYCHAIN ? ['--keychain', process.env.YOUYU_APPLE_KEYCHAIN] : []),
-  '--wait'
-);
-for (const file of [dmg, app]) {
-  run('/usr/bin/xcrun', 'stapler', 'staple', file);
-  run('/usr/bin/xcrun', 'stapler', 'validate', file);
-}
+run('/usr/bin/codesign', '--sign', '-', '--timestamp=none', dmg);
+run('/usr/bin/codesign', '--verify', '--strict', dmg);
 run('/usr/bin/codesign', '--verify', '--deep', '--strict', app);
-run('/usr/sbin/spctl', '--assess', '--type', 'execute', app);
 verifyProduct(app, version, archive);
 copyFileSync(join(app, 'Contents/Resources/YouYu.json'), join(target, 'YouYu.json'));
