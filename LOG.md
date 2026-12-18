@@ -9,6 +9,8 @@
 - macOS 27.2 实验中，严格模式下的域名规则未触发进程识别，补查后在本机仍可能看不到来源。未知进程限本机 HTTP CONNECT 到 chatgpt.com、ws.chatgpt.com、api.openai.com 的 443 端口。两次采样核对连接、未变化的小额上传、零下载、超时与冷却。已收到数据的连接不干预。此路径在进程不可见时也可能覆盖其他应用到这三个地址的握手。无请求重放。Codex 日志有超时与连接重置，未能关联具体请求。
 - Apple Silicon、Go 1.27.3、Node 24。npm run build:core、validate:mihomo、build、site:build、validate:repo、typecheck、lint、vet、npm test 通过，含 286 个前端与工具链用例、两套 Go 测试、25 种出站和混合订阅。真实内核配合本地 CONNECT 夹具，TestLiveOpenAIWaitingSample 在旧路径失败，新路径通过。相关 go test -race 通过，Swift 隔离偏好事务、授权管道复用和取消、产品隔离联调通过。本地旧生成文件 native/mygo/.mygo/smoke.ts 导致格式检查报错，未修改该忽略文件。git checkout-index 导出的干净树 npm run format:check 通过。
 - 双端实窗及 Windows 安装检查以同一提交的 Validate 为准。个人设备授权弹窗次数、真实网络接管和长期 ChatGPT 会话待验。未改机器网络、登录项、生产 Worker、稳定标签或更新源。
+- 补测 37f5d54 的 Mac 内核。在库外用 go test -overlay 扩展 TestLiveOpenAIWaitingSample，本地上游吞掉第一次 TLS 握手，10.12 秒后客户端收到 EOF，确认 DNS 清理完成。应用发起第二次 CONNECT，经回环 TLS 收到预期回复，总共两次连接。
+- [首次 Validate](https://github.com/fishknowsss/YouYu/actions/runs/50408824523) 的 Mac 和独立 Windows PowerShell 5.1 通过。Windows 受限令牌下首装 7455 ms，第二次 629 ms，回退通过。卸载等待 11.53 秒未启动，应用保留。实窗首轮重开建窗 6 ms 后仍未显示，取不到文档，WebView2 退出也报错。相同产物原令牌安装、卸载和产品重开通过，无法确认两个故障是否同源。区分卸载就绪超时与创建失败，测量卸载交接耗时，慢窗口复用已有探测标明阶段，保留原时限、并行度与所有断言。
 
 ## 2026-12-18，2.0.0 双端正式发布
 

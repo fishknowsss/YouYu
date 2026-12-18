@@ -299,9 +299,11 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	remove := exec.CommandContext(ctx, w.exe(), "-test.run=^TestRemoveFixture$")
 	remove.Dir = filepath.Dir(w.dir)
 	remove.Env = append(os.Environ(), "YOUYU_REMOVE_FIXTURE_KEY="+w.key)
+	removeStarted := time.Now()
 	if out, e := remove.CombinedOutput(); e != nil {
-		t.Fatalf("uninstall: %s %v", out, e)
+		t.Fatalf("uninstall after %v: %s %v", time.Since(removeStarted), out, e)
 	}
+	t.Logf("uninstaller exited after %v, checking staged file removal", time.Since(removeStarted))
 	if _, e = os.Stat(w.dir); !os.IsNotExist(e) {
 		t.Error("application directory left behind", e)
 	}
