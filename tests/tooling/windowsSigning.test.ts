@@ -31,9 +31,9 @@ describe('Windows code-signing gate', () => {
       assertWindowsSigningEnvironment({
         YOUYU_REQUIRE_CODE_SIGNING: '1',
         YOUYU_WINDOWS_CERT_SHA1: 'A'.repeat(40),
-        YOUYU_WINDOWS_PUBLISHER_NAME: '118 Studio'
+        YOUYU_WINDOWS_PUBLISHER_NAME: 'Fishknowsss'
       })
-    ).toEqual({ required: true, publisherName: '118 Studio' });
+    ).toEqual({ required: true, publisherName: 'Fishknowsss' });
     expect(assertWindowsSigningEnvironment({})).toEqual({ required: false, publisherName: undefined });
   });
 
@@ -44,7 +44,7 @@ describe('Windows code-signing gate', () => {
       ['WIN_CSC_LINK', 'certificate.pfx'],
       ['CSC_KEY_PASSWORD', 'secret'],
       ['WIN_CSC_KEY_PASSWORD', 'secret'],
-      ['YOUYU_WINDOWS_PUBLISHER_NAME', '118 Studio']
+      ['YOUYU_WINDOWS_PUBLISHER_NAME', 'Fishknowsss']
     ]) {
       expect(() => assertWindowsSigningEnvironment({ [name]: value })).toThrow(/YOUYU_REQUIRE_CODE_SIGNING is not 1/);
       expect(() => assertWindowsSigningEnvironment({ YOUYU_REQUIRE_CODE_SIGNING: '0', [name]: value })).toThrow(
@@ -73,28 +73,28 @@ describe('Windows code-signing gate', () => {
       role,
       path: `target-${index}.exe`,
       status: 'Valid',
-      subject: 'CN=118 Studio, O=118 Studio',
+      subject: 'CN=Fishknowsss, O=Fishknowsss',
       thumbprint: 'A'.repeat(40),
       timestampSubject: 'CN=DigiCert Timestamp 2022'
     }));
 
-    expect(validateAuthenticodeRecords(records, { expectedPublisher: '118 Studio' })).toEqual({
+    expect(validateAuthenticodeRecords(records, { expectedPublisher: 'Fishknowsss' })).toEqual({
       signerThumbprint: 'A'.repeat(40),
       targetCount: 3
     });
     expect(() =>
       validateAuthenticodeRecords([{ ...records[0], status: 'NotSigned' }, ...records.slice(1)], {
-        expectedPublisher: '118 Studio'
+        expectedPublisher: 'Fishknowsss'
       })
     ).toThrow(/NotSigned/);
     expect(() =>
       validateAuthenticodeRecords([{ ...records[0], timestampSubject: undefined }, ...records.slice(1)], {
-        expectedPublisher: '118 Studio'
+        expectedPublisher: 'Fishknowsss'
       })
     ).toThrow(/timestamp/);
     expect(() =>
       validateAuthenticodeRecords([{ ...records[0], thumbprint: 'B'.repeat(40) }, ...records.slice(1)], {
-        expectedPublisher: '118 Studio'
+        expectedPublisher: 'Fishknowsss'
       })
     ).toThrow(/same certificate/);
   });
@@ -104,22 +104,22 @@ describe('Windows code-signing gate', () => {
       role: 'installer',
       path: 'installer.exe',
       status: 'Valid',
-      subject: 'CN=Evil 118 Studio Tools, O=Other Publisher',
+      subject: 'CN=Evil Fishknowsss Tools, O=Other Publisher',
       thumbprint: 'A'.repeat(40),
       timestampSubject: 'CN=DigiCert Timestamp 2022'
     };
 
-    expect(() => validateAuthenticodeRecords([record], { expectedPublisher: '118 Studio' })).toThrow(
+    expect(() => validateAuthenticodeRecords([record], { expectedPublisher: 'Fishknowsss' })).toThrow(
       /signer does not match/
     );
     expect(() =>
-      validateAuthenticodeRecords([{ ...record, subject: 'CN=118 Studio, O=118 Studio' }], {
-        expectedPublisher: '118 studio'
+      validateAuthenticodeRecords([{ ...record, subject: 'CN=Fishknowsss, O=Fishknowsss' }], {
+        expectedPublisher: 'fishknowsss'
       })
     ).toThrow(/signer does not match/);
     expect(
-      validateAuthenticodeRecords([{ ...record, subject: 'CN=118 Studio, O=118 Studio' }], {
-        expectedPublisher: ' 118 Studio '
+      validateAuthenticodeRecords([{ ...record, subject: 'CN=Fishknowsss, O=Fishknowsss' }], {
+        expectedPublisher: ' Fishknowsss '
       })
     ).toEqual({ signerThumbprint: 'A'.repeat(40), targetCount: 1 });
   });
@@ -129,19 +129,19 @@ describe('Windows code-signing gate', () => {
       role: 'installer',
       path: 'installer.exe',
       status: 'Valid',
-      subject: 'CN=118 Studio\\, Inc., O=YouYu Studio, C=CN',
+      subject: 'CN=Fishknowsss\\, Inc., O=YouYu Studio, C=CN',
       thumbprint: 'A'.repeat(40),
       timestampSubject: 'CN=DigiCert Timestamp 2022'
     };
 
     expect(
       validateAuthenticodeRecords([record], {
-        expectedPublisher: ' CN="118 Studio, Inc." ; O = YouYu Studio '
+        expectedPublisher: ' CN="Fishknowsss, Inc." ; O = YouYu Studio '
       })
     ).toEqual({ signerThumbprint: 'A'.repeat(40), targetCount: 1 });
     expect(() =>
       validateAuthenticodeRecords([record], {
-        expectedPublisher: 'CN=118 Studio\\2C Inc., O=Different Studio'
+        expectedPublisher: 'CN=Fishknowsss\\2C Inc., O=Different Studio'
       })
     ).toThrow(/signer does not match/);
   });

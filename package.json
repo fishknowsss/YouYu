@@ -2,8 +2,8 @@
   "name": "youyu",
   "version": "2.0.0",
   "private": true,
-  "author": "118 Studio",
-  "license": "MIT",
+  "author": "Fishknowsss",
+  "license": "GPL-3.0-only",
   "description": "YouYu for Windows and macOS",
   "type": "module",
   "scripts": {
