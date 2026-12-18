@@ -31,6 +31,7 @@ describe('two public downloads', () => {
     expect(next).toContain('专业模式左下角连续点击版本号 7 次');
     expect(next).toContain('窗口顶部');
     expect(next).toContain('软件更新独立于云服务');
+    expect(next).toContain('从 1.x 升级请手动下载安装包');
     expect(next).toContain('未经 Apple 公证');
     expect(next).toContain('未知发布者');
     expect(legacy).not.toContain('未经 Apple 公证');
