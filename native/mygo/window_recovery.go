@@ -38,7 +38,7 @@ func (d *Desktop) watchRenderer(last bool) {
 				return
 			}
 			d.mainProbe = nil
-			if acceptingInstallation && runtime.GOOS == "windows" {
+			if (acceptingInstallation || verifyWindow) && runtime.GOOS == "windows" {
 				// Emit only fixed milestones, never page content or a raw error.
 				phase := "unreachable"
 				if err == nil {
@@ -47,7 +47,11 @@ func (d *Desktop) watchRenderer(last bool) {
 						phase = state.(string)
 					}
 				}
-				log.Print("youyu-install-phase=" + phase)
+				if acceptingInstallation {
+					log.Print("youyu-install-phase=" + phase)
+				} else {
+					log.Printf("window generation %d slow renderer phase=%s", gen, phase)
+				}
 			}
 			if err == nil && (state == "ready" || state == "error") {
 				d.rendererReady(state == "ready")

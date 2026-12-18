@@ -66,6 +66,9 @@ func (w windowsLocation) remove() error {
 	defer os.Remove(stage)
 	image := filepath.Join(stage, "YouYu.exe")
 	pending, err := prepareCleanup(image)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errors.New("等待 Windows PowerShell 启动超时，已保留应用。请稍后再卸载")
+	}
 	if err != nil {
 		return errors.New("无法启动卸载程序，已保留应用")
 	}
