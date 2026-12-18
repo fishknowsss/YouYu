@@ -25,7 +25,7 @@ export function renderReleaseText(template, release = published) {
     ? {
         registration: '在设置中保存自己的订阅地址，无需登记。',
         start:
-          '首次打开无需登记。云服务默认关闭。如需使用，请在专业模式左下角连续点击版本号 7 次，在弹出的面板中启用并管理云服务。',
+          '首次打开无需登记。Windows 可能提示未知发布者，Mac 版未经 Apple 公证。请先核对官方发布页的 SHA256。Mac 重启或更新后首次使用 TUN 时按系统提示授权。云服务默认关闭。如需使用，请在专业模式左下角连续点击版本号 7 次，在弹出的面板中启用并管理云服务。',
         windowBehavior:
           '主窗口隐藏片刻后会释放网页界面占用的资源，已启动的代理继续运行。关闭桌宠会同时释放桌宠窗口和动画资源。',
         modeSwitch: '点击窗口顶部的“专业模式”或“小白模式”即可切换。也可以依次按 ↑ ↑ ↓ ↓ ← → ← → B A。',
@@ -81,7 +81,7 @@ export async function renderSitePages(index) {
     <section class="page-width download-page-options" aria-label="选择安装包">
     <article class="download-option"><span class="option-tag">macOS 14+\u3000Apple Silicon</span><h2>macOS 版</h2><p>通过菜单栏控制代理和节点。</p><ul><li>小白模式与专业模式</li><li>节点测速、连通性测试与 TUN</li><li>桌宠与应用内更新</li></ul><a class="button" href="${macFile}">下载 macOS 版（${macVersion}）</a></article>
     <article class="download-option"><span class="option-tag">Windows 10 / 11\u3000x64</span><h2>Windows 版</h2><p>通过系统托盘管理代理和桌宠。</p><ul><li>小白模式与专业模式</li><li>节点测速、连通性测试与 TUN</li><li>桌宠与应用内更新</li></ul><a class="button" href="${winFile}">下载 Windows 版（${version}）</a></article></section>
-    <section class="page-width download-support"><div><h2>安装前</h2><p>Mac 打开 DMG，将 YouYu 拖入“应用程序”。Windows 运行安装包，按提示完成安装。</p><p>请从官方 GitHub Release 下载，并对照同一版本的 SHA256 清单核验文件。</p></div><div class="resource-links"><a href="guide.html#start">首次安装与使用 <span aria-hidden="true">↗</span></a>${releaseLinks(published, true)}<a href="changelog.html">查看更新记录 <span aria-hidden="true">↗</span></a></div></section>
+    <section class="page-width download-support"><div><h2>安装前</h2><p>Mac 打开 DMG，将 YouYu 拖入“应用程序”。Windows 运行安装包，按提示完成安装。</p><p>请从官方 GitHub Release 下载，并对照同一版本的 SHA256 清单核验文件。</p>${unified ? '<p>Windows 可能提示未知发布者，Mac 版未经 Apple 公证。请保留系统安全保护。</p>' : ''}</div><div class="resource-links"><a href="guide.html#start">首次安装与使用 <span aria-hidden="true">↗</span></a>${releaseLinks(published, true)}<a href="changelog.html">查看更新记录 <span aria-hidden="true">↗</span></a></div></section>
     <section class="page-width subpage-note"><h2>已经装过 YouYu？</h2><p>可以在设置中检查更新。手动安装前，请先停止代理并退出应用。</p><a class="story-link" href="guide.html#update">查看更新说明 <span aria-hidden="true">↗</span></a></section>`;
 
   const changelog = await readFile(new URL('CHANGELOG.md', root), 'utf8');
