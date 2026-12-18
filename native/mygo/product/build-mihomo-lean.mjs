@@ -168,11 +168,12 @@ try {
     ['type wireguardGoDevice interface {', 'type wireguardGoDevice interface {\n\tUp() error'],
     ['err = w.tunDevice.Start()', 'err = w.device.Up()']
   );
-  // A readiness hint only. The app still verifies port ownership and the
-  // authenticated controller, independently of optional provider downloads.
+  // Inner loading accepts provider fetches but rejects user traffic. Restore
+  // selection only after the first lists and rules have finished loading.
+  // The host still verifies port ownership and controller authentication.
   patchSource('hub/executor/executor.go', [
-    '\ttunnel.OnInnerLoading()',
-    '\ttunnel.OnInnerLoading()\n\tif os.Getenv("YOUYU_MANAGED_STDIN") == "1" {\n\t\tfmt.Println("YouYu listeners ready")\n\t}'
+    '\ttunnel.OnRunning()',
+    '\ttunnel.OnRunning()\n\tif os.Getenv("YOUYU_MANAGED_STDIN") == "1" {\n\t\tfmt.Println("YouYu listeners ready")\n\t}'
   ]);
   patchSource(
     'hub/route/proxies.go',
@@ -241,7 +242,7 @@ try {
     'YouYu managed stdin: main.go returns 78 on parse errors and ignores SIGHUP to prevent replay of old data.',
     'On macOS youyu_parent_darwin.go terminates a managed core when its desktop lifetime pipe closes.',
     'config/youyu_policy.go decodes large managed JSON policies while preserving YAML parsing for runtime settings.',
-    'hub/executor/executor.go emits a listener readiness hint. Configuration changes use the authenticated API.',
+    'hub/executor/executor.go signals readiness after the tunnel starts handling user traffic. Configuration changes use the authenticated API.',
     'YouYu adds compact group, node and versioned HTTP provider views in hub/route/youyu_catalog.go.',
     'URL tests follow request cancellation in hub/route/proxies.go and adapter/adapter.go.',
     'YouYu adds POST /bandwidth and /region beside the proxy delay routes in hub/route/proxies.go and provider.go.',
