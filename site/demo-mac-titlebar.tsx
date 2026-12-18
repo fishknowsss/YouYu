@@ -37,7 +37,13 @@ export function DemoMacTitlebar({
       const rootEl = document.documentElement;
       const currentMode = modeRef.current;
 
+      // A second click may reverse a change before React commits the new mode.
       if (nextMode === currentMode) {
+        if (rootEl.dataset.demoTransition === 'out') {
+          ++tokenRef.current;
+          clearTimers();
+          delete rootEl.dataset.demoTransition;
+        }
         if (nextMode === 'advanced' && nextPage) {
           onPageChange(nextPage);
         }
@@ -48,6 +54,7 @@ export function DemoMacTitlebar({
       clearTimers();
 
       if (reduced) {
+        delete rootEl.dataset.demoTransition;
         modeRef.current = nextMode;
         rootEl.dataset.youyuMode = nextMode;
         onModeChange(nextMode);
@@ -55,7 +62,6 @@ export function DemoMacTitlebar({
         return;
       }
 
-      // Unified macOS-style fade-out -> smooth window morph -> fade-in choreography.
       rootEl.dataset.demoTransition = 'out';
 
       timersRef.current.push(

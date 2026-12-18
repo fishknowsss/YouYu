@@ -42,7 +42,7 @@
 }
 .pet-hit-target:focus-visible {
   outline: 2px solid rgb(109 62 196 / 58%);
-  outline-offset: 2px;
+  outline-offset: -2px;
   border-radius: 24px;
 }
 .pet-sprite {

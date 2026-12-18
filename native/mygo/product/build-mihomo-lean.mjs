@@ -205,6 +205,10 @@ try {
   const updateProxies = 'func UpdateProxies(newProxies map[string]C.Proxy, newProviders map[string]P.ProxyProvider) {';
   patchSource(
     'tunnel/tunnel.go',
+    [
+      '\t\tproxy, rule, err = match(metadata, helper)\n\t}\n\treturn',
+      '\t\tproxy, rule, err = match(metadata, helper)\n\t}\n\tif err == nil && mode != Direct && helper.FindProcess != nil && attemptProcessLookup && desktopNeedsProcess(metadata) {\n\t\thelper.FindProcess()\n\t}\n\treturn'
+    ],
     [dialResult, dialResult.replace('\n\tif err', '\n\tobserveDesktopDial(proxy, err)\n\tif err')],
     [updateProxies, updateProxies + '\n\tnextGroups := indexDesktopGroups(newProxies)\n\tdesktopFailures.Store(nil)'],
     ['\tproxies = newProxies', '\tproxies = newProxies\n\tdesktopGroups = nextGroups']
@@ -249,6 +253,7 @@ try {
     'YouYu adds summary and single-route reads in hub/route/connections.go and youyu_connections.go.',
     'tunnel/youyu_routes.go indexes groups on UpdateProxies. tunnel/statistic/manager.go exposes the active map count.',
     'tunnel/tunnel.go records final TCP group failures using tunnel/youyu_health.go. A fixed hint wakes the desktop on a burst. No destination is retained.',
+    'In strict mode the desktop also resolves process names for OpenAI TCP sessions after routing, for stalled handshake recovery.',
     'Source and local TLS tests are in hub/route/youyu_bandwidth*.go.',
     'adapter/outbound/wireguard.go brings the userspace device up synchronously before accepting the first packet.',
     'The client WireGuard round trip in config/youyu_wireguard_test.go uses only loopback sockets.',
@@ -277,8 +282,9 @@ try {
       '-mod=readonly',
       '-trimpath',
       '-run',
-      '^TestYouYu(Bandwidth|ExitRegion|Policy|Release|WireGuard)$',
+      '^TestYouYu(Bandwidth|ExitRegion|Policy|Release|WireGuard|Process|Pending)$',
       './hub/route',
+      './tunnel',
       './config'
     ],
     {

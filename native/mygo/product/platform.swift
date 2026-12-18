@@ -115,9 +115,66 @@ struct IsolatedPreferences {
   }
 }
 
+// Keep one AuthorizationRef for the lifetime of this app's private pipe.
+// No bearer token, listening socket, login item or privileged daemon.
+final class ProxyAuthorization {
+  private var ref: AuthorizationRef?
+
+  deinit {
+    if let ref { AuthorizationFree(ref, []) }
+  }
+
+  func preferences(interactive: Bool) throws -> SCPreferences {
+    if ref == nil {
+      try require(AuthorizationCreate(nil, nil, [], &ref) == errAuthorizationSuccess, "无法创建网络授权会话")
+    }
+    guard let ref else { throw PlatformError.message("网络授权不可用") }
+    let status = "system.preferences.network".withCString { name -> OSStatus in
+      var right = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
+      return withUnsafeMutablePointer(to: &right) { item in
+        var rights = AuthorizationRights(count: 1, items: item)
+        // Check the existing right first. Only an explicit request can renew it.
+        let cached = AuthorizationCopyRights(ref, &rights, nil, [.extendRights], nil)
+        if cached == errAuthorizationSuccess || !interactive { return cached }
+        return AuthorizationCopyRights(ref, &rights, nil, [.extendRights, .interactionAllowed], nil)
+      }
+    }
+    try require(status == errAuthorizationSuccess, interactive ? "未获得修改网络设置的授权" : "网络授权已失效，请重新连接")
+    guard let prefs = SCPreferencesCreateWithAuthorization(nil, "YouYu" as CFString, nil, ref)
+    else { throw PlatformError.message("无法读取网络设置") }
+    return prefs
+  }
+}
+
+func proxySession(journal: URL) {
+  let authorization = ProxyAuthorization()
+  while let command = readLine() {
+    autoreleasepool {
+      let parts = command.split(separator: " ")
+      do {
+        if command == "restore" {
+          try changeProxy(nil, journalURL: journal, authorization: authorization)
+        } else {
+          guard parts.count == 2, ["enable", "resume", "rebind"].contains(parts[0]),
+            let port = Int(parts[1]), (1...65535).contains(port)
+          else { throw PlatformError.message("无效的系统代理操作") }
+          try changeProxy(port, journalURL: journal, rebind: parts[0] == "rebind",
+            authorization: authorization, interactive: parts[0] == "enable")
+        }
+        print("ok")
+      } catch PlatformError.message(let message) {
+        print("error " + message)
+      } catch {
+        print("error 无法读写代理恢复记录")
+      }
+      fflush(stdout)
+    }
+  }
+}
+
 func changeProxy(
   _ port: Int?, journalURL: URL, fixture: IsolatedPreferences? = nil,
-  rebind: Bool = false
+  rebind: Bool = false, authorization: ProxyAuthorization = ProxyAuthorization(), interactive: Bool = true
 ) throws {
   let fm = FileManager.default
   if port == nil && !fm.fileExists(atPath: journalURL.path) { return }
@@ -133,25 +190,11 @@ func changeProxy(
     if primary.isEmpty || (!interrupted && Set(primary) == Set(saved.keys)) { return }
   }
   if port != nil && fixture == nil { try checkProxyTarget() }
-  var auth: AuthorizationRef?
-  defer { if let auth { AuthorizationFree(auth, []) } }
-  let prefsID = fixture?.file.path as CFString?
   var preferences: SCPreferences?
   if fixture != nil || geteuid() == 0 {
-    preferences = SCPreferencesCreate(nil, "YouYu" as CFString, prefsID)
+    preferences = SCPreferencesCreate(nil, "YouYu" as CFString, fixture?.file.path as CFString?)
   } else {
-    // Only a user-initiated connect or an outstanding ownership journal
-    // reaches this branch. No authorization dialog is shown on clean launch.
-    let status = "system.preferences.network".withCString { name -> OSStatus in
-      var right = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
-      return withUnsafeMutablePointer(to: &right) { item in
-        var rights = AuthorizationRights(count: 1, items: item)
-        let flags: AuthorizationFlags = rebind ? [.extendRights] : [.extendRights, .interactionAllowed]
-        return AuthorizationCreate(&rights, nil, flags, &auth)
-      }
-    }
-    try require(status == errAuthorizationSuccess, rebind ? "网络已切换，请重新连接" : "未获得修改网络设置的授权")
-    preferences = SCPreferencesCreateWithAuthorization(nil, "YouYu" as CFString, nil, auth)
+    preferences = try authorization.preferences(interactive: interactive && !rebind)
   }
   guard let prefs = preferences else { throw PlatformError.message("无法读取网络设置") }
   if fixture == nil { try require(SCPreferencesLock(prefs, true), "无法锁定网络设置") }
@@ -457,13 +500,8 @@ do {
     print(active)
   case "watch": try watchServices()
   case "key", "read-key": FileHandle.standardOutput.write(try encryptionKey(create: args.first == "key"))
-  case "enable", "rebind":
-    guard args.count == 3, let port = Int(args[2]), (1...65535).contains(port) else {
-      throw PlatformError.message("端口无效")
-    }
-    try changeProxy(port, journalURL: URL(fileURLWithPath: args[1]), rebind: args.first == "rebind")
-  case "restore" where args.count == 2:
-    try changeProxy(nil, journalURL: URL(fileURLWithPath: args[1]))
+  case "proxy-session" where args.count == 2:
+    proxySession(journal: URL(fileURLWithPath: args[1]))
   case "verify-preferences": try verifyPreferenceTransaction()
   case "verify-cross-nic":
     try verifyCrossNICTransaction()

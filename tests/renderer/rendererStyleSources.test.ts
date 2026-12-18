@@ -16,7 +16,12 @@ describe('renderer style source contract', () => {
       .map((path) => `./${toPosixPath(relative(dirname(rendererStyleEntryPath), path))}`);
 
     expect(imports).toEqual(expectedImports);
-    const main = await readFile('src/renderer/desktop/mainWindow.ts', 'utf8');
+    expect(await readFile('src/renderer/desktop/mainWindow.ts', 'utf8')).toContain("import './mainWindowStyles';");
+    const demo = await readFile('site/demo.tsx', 'utf8');
+    expect(demo).toMatch(
+      /import '\.\.\/src\/renderer\/styles\.css';\s*import '\.\.\/src\/renderer\/desktop\/mainWindowStyles';/
+    );
+    const main = await readFile('src/renderer/desktop/mainWindowStyles.ts', 'utf8');
     const mainCSS = [...main.matchAll(/^import '\.\.\/styles\/(.*\.css)';/gm)].map(
       (m) => 'src/renderer/styles/' + m[1]
     );

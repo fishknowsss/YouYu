@@ -1,3 +1,5 @@
+import '../src/renderer/styles.css';
+import '../src/renderer/desktop/mainWindowStyles';
 import { createRoot } from 'react-dom/client';
 import { applyTheme } from '../src/renderer/desktop/appearance';
 import { DemoMacTitlebar } from './demo-mac-titlebar';
@@ -5,10 +7,6 @@ import { App } from '../src/renderer/App';
 import { RendererErrorBoundary } from '../src/renderer/components/RendererErrorBoundary';
 import { createDevYouYuApi } from './demo-api';
 import type { AppSnapshot } from '../src/shared/ipc';
-import '../src/renderer/styles.css';
-import '../src/renderer/desktop/material.css';
-import '../src/renderer/desktop/shell.css';
-import '../src/renderer/desktop/dark.css';
 import './demo-mac.css';
 
 declare const __YOUYU_APP_VERSION__: string;
@@ -180,6 +178,5 @@ window.addEventListener('message', (event) => {
   url.searchParams.set('mode', mode);
   url.searchParams.set('page', page);
   history.replaceState(null, '', url);
-  // Navigate live inside the mounted React App — zero remount, zero flash, state preserved!
   window.__youyuDemoNavigate?.(mode, page);
 });

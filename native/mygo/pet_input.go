@@ -79,7 +79,8 @@ func (d *Desktop) handlePetInput(event petInput) {
 		w.nextFrame = now
 	case "petMenu":
 		if d.menu != nil {
-			go d.menu.Popup(nil)
+			menu := mygo.NewMenu(buildQuickMenu(d, d.renderedTray, true))
+			go menu.Popup(nil)
 		}
 	case "hide":
 		d.hidePetLocked(true)

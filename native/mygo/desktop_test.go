@@ -294,34 +294,30 @@ func TestBuildProductTrayItems(t *testing.T) {
 		t.Fatalf("missing tray item %q", label)
 		return nil
 	}
-	if !findItem("启动代理").Disabled {
-		t.Fatal("start item should be disabled while running")
+	if slices.ContainsFunc(items, func(item *mygo.MenuItem) bool { return item.Label == "启动代理" }) {
+		t.Fatal("start item should be absent while running")
 	}
 	if findItem("停止代理").Disabled {
 		t.Fatal("stop item should be enabled while running")
 	}
 	modeMenu := findItem("代理模式").Submenu
-	if len(modeMenu) != 3 || !modeMenu[1].Checked || modeMenu[1].Label != "全局模式" {
+	if len(modeMenu) != 3 || !modeMenu[1].Checked || modeMenu[1].Label != "全局" {
 		t.Fatalf("unexpected mode submenu: %+v", modeMenu)
 	}
 	nodeMenu := findItem("切换节点").Submenu
-	// [自动选优, 选最快节点, 立即测速, Separator, 香港 01 42ms  最快, 日本 01 120ms]
-	if len(nodeMenu) != 6 || nodeMenu[1].Label != "选最快节点" || nodeMenu[2].Label != "立即测速" {
-		t.Fatalf("unexpected node submenu header: %+v", nodeMenu)
+	if len(nodeMenu) != 5 || nodeMenu[0].Label != "自动选择" || nodeMenu[0].Checked || nodeMenu[1].Label != "全部测速" {
+		t.Fatal("unexpected automatic actions")
 	}
-	if !nodeMenu[4].Checked || nodeMenu[4].Label != "香港 01  42ms  最快" {
-		t.Fatalf("expected fastest active node first, got %+v", nodeMenu[4])
+	if !nodeMenu[3].Checked || nodeMenu[3].Label != "香港 01  42 ms  最快" || nodeMenu[4].Label != "日本 01  120 ms" {
+		t.Fatal("missing checked node, fastest marker or measured delay")
 	}
-	if nodeMenu[5].Label != "日本 01  120ms" {
-		t.Fatalf("expected slower node second, got %+v", nodeMenu[5])
-	}
-	if findItem("复制终端代理命令").Disabled {
-		t.Fatal("expected enabled proxy copy item")
+	if findItem("复制终端代理命令  :7897").Disabled {
+		t.Fatal("missing live port")
 	}
 	if slices.ContainsFunc(items, func(it *mygo.MenuItem) bool { return it.Label == "网络修复…" }) != (runtime.GOOS == "windows") {
 		t.Fatal("platform-specific network repair missing or misplaced")
 	}
-	if findItem("打开设置…") == nil || findItem("检查更新…") == nil {
+	if findItem("设置…") == nil || findItem("检查更新…") == nil {
 		t.Fatal("expected quick settings and update tray items")
 	}
 	wantCmd := "export https_proxy=http://127.0.0.1:7897 http_proxy=http://127.0.0.1:7897 all_proxy=socks5://127.0.0.1:7897"
@@ -342,5 +338,48 @@ func TestMacNoticeBoundsBottomRight(t *testing.T) {
 	want := mygo.Rectangle{X: 1512 - 336 - 16, Y: 25 + 920 - 188 - 16, Width: 336, Height: 188}
 	if got != want {
 		t.Fatalf("macNoticeBounds = %+v, want %+v", got, want)
+	}
+}
+
+func TestQuickMenuStates(t *testing.T) {
+	labels := func(items []*mygo.MenuItem) []string {
+		var out []string
+		for _, item := range items {
+			if item.Label != "" {
+				out = append(out, item.Label)
+			}
+		}
+		return out
+	}
+	d := &Desktop{}
+	v := traySnapshotView{Status: "stopped"}
+	menu := labels(buildProductTrayItems(d, v))
+	if !slices.Contains(menu, "启动代理") || !slices.Contains(menu, "显示桌宠") || slices.Contains(menu, "隐藏桌宠") || slices.Contains(menu, "切换节点") {
+		t.Fatal(menu)
+	}
+	v.Status = "failed"
+	if !slices.Contains(labels(buildProductTrayItems(d, v)), "重试恢复") {
+		t.Fatal("no restore")
+	}
+	d.petVisible = true
+	v.Status = "running"
+	v.Mode = "direct"
+	v.CurrentNode = "unused"
+	v.Nodes = []trayNodeView{{Name: "unused"}}
+	menu = labels(buildQuickMenu(d, v, true))
+	if !slices.Equal(menu, []string{"代理运行中  直连模式", "停止代理", "代理模式", "打开 YouYu", "移到右下角", "隐藏桌宠"}) {
+		t.Fatal(menu)
+	}
+	menu = labels(buildProductTrayItems(d, v))
+	if !slices.Contains(menu, "隐藏桌宠") || slices.Contains(menu, "显示桌宠") {
+		t.Fatal(menu)
+	}
+	snap := biz.AppSnapshot{Status: "running", CurrentNode: "N49", Strategy: "manual", Nodes: []biz.ProxyNode{{Name: "自动选择"}, {Name: "DIRECT"}, {Name: "REJECT"}}}
+	for i := range 50 {
+		snap.Nodes = append(snap.Nodes, biz.ProxyNode{Name: fmt.Sprintf("N%d", i), Delay: i + 1})
+	}
+	nodes := trayNodeItems(d, newTrayRefresh(snap).menuView())
+	if len(nodes) != 12 || nodes[3].Label != "N49  50 ms" || !nodes[3].Checked || nodes[11].Label != "更多节点" || len(nodes[11].Submenu) != 29 {
+		t.Fatal(labels(nodes))
 	}
 }

@@ -332,6 +332,9 @@ func (s *Service) closeService(repair bool) error {
 		s.recordError(err)
 		return err
 	}
+	if platform, ok := s.platform.(interface{ closeProxySession() }); ok {
+		platform.closeProxySession()
+	}
 	s.mihomo.releaseCore()
 	close(s.schedStop)
 	if c := s.cloud.Load(); c != nil {
@@ -512,7 +515,13 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 	if err = ctx.Err(); err != nil {
 		return errors.Join(err, s.stopLocked(context.Background()))
 	}
-	if err = s.platform.EnableSystemProxy(ctx, s.proxyRec, ports.MixedPort); err == nil {
+	enable := s.platform.EnableSystemProxy
+	if p, ok := s.platform.(interface {
+		resumeSystemProxy(context.Context, string, int) error
+	}); ok && !interactive {
+		enable = p.resumeSystemProxy
+	}
+	if err = enable(ctx, s.proxyRec, ports.MixedPort); err == nil {
 		err = ctx.Err()
 	}
 	if err == nil && draft != nil {

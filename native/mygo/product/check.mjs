@@ -154,6 +154,13 @@ try {
   await rm(join(dir, 'Tamper.app'), { recursive: true, force: true });
   execFileSync(join(bundle, 'youyu-platform'), ['verify-restore']);
   execFileSync(join(bundle, 'youyu-platform'), ['verify-preferences']);
+  assert.equal(
+    execFileSync(join(bundle, 'youyu-platform'), ['proxy-session', join(dir, 'absent-journal')], {
+      encoding: 'utf8',
+      input: 'enable 0\nrebind 65536\nrestore\n'
+    }),
+    'error 无效的系统代理操作\nerror 无效的系统代理操作\nok\n'
+  );
   const ethernetEvents = execFileSync(join(bundle, 'youyu-platform'), ['verify-cross-nic'], { encoding: 'utf8' });
   assert.equal(ethernetEvents, '{"services":["ethernet"],"uplink":"en9"}\n'.repeat(3));
   await mkdir(profile, { mode: 0o700 });
@@ -184,7 +191,15 @@ case "$1" in
   watch) /usr/bin/printf '{"services":["wifi"],"uplink":"en0"}\\n'; exec /bin/cat "$here/network-events";;
   uplink) /bin/cat "$here/current-uplink";;
   key|read-key) /usr/bin/printf "01234567890123456789012345678901";;
-  rebind|enable)
+  proxy-session)
+    while read -r op port; do
+      if reply=$("$0" "$op" "$2" "$port" 2>&1); then
+        echo ok
+      else
+        echo "error $reply"
+      fi
+    done;;
+  rebind|enable|resume)
     current=$(/bin/cat "$here/current-uplink")
     if [ "$1" = rebind ]; then
       test "$(/bin/cat "$2")" = "$3"

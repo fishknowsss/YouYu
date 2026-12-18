@@ -32,8 +32,15 @@ describe('two public downloads', () => {
     expect(next).toContain('窗口顶部');
     expect(next).toContain('软件更新独立于云服务');
     expect(next).toContain('从 1.x 升级请手动下载安装包');
-    expect(next).toContain('未经 Apple 公证');
-    expect(next).toContain('未知发布者');
+    const home = readFileSync('docs/index.html', 'utf8');
+    expect(home).toContain('未经 Apple 公证');
+    expect(home).toContain('未知发布者');
+    for (const name of ['download', 'guide', 'changelog']) {
+      expect(home).toContain('id="' + name + '"');
+      expect(home).toContain('href="#' + name + '"');
+      expect(home).not.toContain('href="' + name + '.html');
+      expect(readFileSync('docs/' + name + '.html', 'utf8')).toContain("location.hash || '#" + name + "'");
+    }
     expect(legacy).not.toContain('未经 Apple 公证');
     expect(next).not.toMatch(/完成使用登记|20 秒|点击窗口左下角|WinHTTP|\{\{/);
     const index = renderReleaseText(readFileSync('site/pages/index.html', 'utf8'), release);

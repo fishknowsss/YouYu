@@ -16,6 +16,7 @@ const (
 type codexSample struct {
 	started     time.Time
 	host, start string
+	upload      int64
 }
 type codexRecovery struct {
 	tracked      map[string]codexSample
@@ -23,19 +24,28 @@ type codexRecovery struct {
 }
 
 func initialCodexHost(c RuntimeConnectionStats, osName string) string {
-	if strings.TrimSpace(c.ID) == "" || strings.ContainsAny(c.ID, "/\\\r\n") || c.ID == "." || c.ID == ".." || c.Metadata == nil || c.Download == nil || c.Upload == nil || *c.Download != 0 || *c.Upload < 0 || *c.Upload > 8192 {
+	if strings.TrimSpace(c.ID) == "" || strings.ContainsAny(c.ID, "/\\\r\n") || c.ID == "." || c.ID == ".." || c.Metadata == nil || c.Download == nil || c.Upload == nil || *c.Download != 0 || *c.Upload <= 0 || *c.Upload > 8192 {
 		return ""
 	}
 	meta := c.Metadata
-	expected := "codex"
+	suffix := ""
 	if osName == "windows" {
-		expected = "codex.exe"
+		suffix = ".exe"
 	}
 	process := path.Base(strings.ReplaceAll(strings.TrimSpace(meta.Process), "\\", "/"))
-	if !strings.EqualFold(expected, process) || !strings.EqualFold(strings.TrimSpace(meta.Network), "tcp") {
+	if !strings.EqualFold(strings.TrimSpace(meta.Network), "tcp") {
 		return ""
 	}
 	host := strings.ToLower(strings.TrimRight(strings.TrimSpace(meta.Host), "."))
+	if meta.Process == "" && meta.PendingHTTPS {
+		switch host {
+		case "ws.chatgpt.com", "chatgpt.com", "api.openai.com":
+			return host
+		}
+	}
+	if !strings.EqualFold("codex"+suffix, process) && !strings.EqualFold("chatgpt"+suffix, process) {
+		return ""
+	}
 	for _, domain := range codexDNSDomains {
 		if host == domain || strings.HasSuffix(host, "."+domain) {
 			return host
@@ -62,13 +72,13 @@ func (r *codexRecovery) observe(connections []RuntimeConnectionStats, now time.T
 			live = make(map[string]codexSample)
 		}
 		prev, ok := r.tracked[c.ID]
-		confirmed := ok && prev.host == host && prev.start == c.Start
+		confirmed := ok && prev.host == host && prev.start == c.Start && prev.upload == *c.Upload
 		if !confirmed {
 			start, err := time.Parse(time.RFC3339Nano, c.Start)
-			if err != nil || start.After(now) {
+			if err != nil || start.After(now) || (ok && prev.upload != *c.Upload) {
 				start = now
 			}
-			prev = codexSample{start, host, c.Start}
+			prev = codexSample{start, host, c.Start, *c.Upload}
 		}
 		live[c.ID] = prev
 		ready := prev.started.Add(codexStall)
@@ -127,9 +137,9 @@ func (t *TrafficTracker) observeCodexConnections(ctx context.Context, conns []Ru
 	}
 	if t.onLog != nil {
 		if err != nil {
-			t.onLog("未能恢复无响应的 Codex 连接")
+			t.onLog("ChatGPT 或 Codex 首包超时，连接清理未完成")
 		} else {
-			t.onLog("已恢复无响应的 Codex 连接")
+			t.onLog("ChatGPT 或 Codex 首包超时，已断开无响应连接，等待应用重试")
 		}
 	}
 }

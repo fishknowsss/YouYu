@@ -1,0 +1,66 @@
+package biz
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestProxySessionReuseAndCancellation(t *testing.T) {
+	dir := t.TempDir()
+	helper := filepath.Join(dir, "youyu-platform")
+	journal := filepath.Join(dir, "record")
+	if err := os.WriteFile(helper, []byte(`#!/bin/sh
+[ "$1" = proxy-session ] || exit 1
+while read -r op port; do
+ case "$op" in
+ enable) echo "$$" > "$2"; echo ok;;
+ rebind) echo 'error 网络已切换';;
+ resume) exec /bin/sleep 20;;
+ restore) test "$(cat "$2")" = "$$" || exit 1; rm "$2"; echo ok;;
+ esac
+done
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	p := NewDefaultPlatformAdapter(dir).(*darwinPlatformAdapter)
+	defer p.closeProxySession()
+	ctx := t.Context()
+	if err := p.RestoreSystemProxy(ctx, journal); err != nil || p.proxy != nil {
+		t.Fatal("created session on clean launch")
+	}
+	if err := p.EnableSystemProxy(ctx, journal, 12345); err != nil {
+		t.Fatal(err)
+	}
+	first := p.proxy
+	if err := p.RebindSystemProxy(ctx, journal, 12345); err == nil || err.Error() != "网络已切换" {
+		t.Fatal(err)
+	}
+	if err := p.RestoreSystemProxy(ctx, journal); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.EnableSystemProxy(ctx, journal, 12345); err != nil || p.proxy != first {
+		t.Fatal("did not reuse session", err)
+	}
+	c, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if err := p.resumeSystemProxy(c, journal, 12345); !errors.Is(err, context.DeadlineExceeded) || p.proxy != nil {
+		t.Fatal("pending session survived cancellation", err)
+	}
+	if _, err := os.Stat(journal); err != nil {
+		t.Fatal("lost journal")
+	}
+	if err := p.EnableSystemProxy(ctx, journal, 12345); err != nil || p.proxy == first {
+		t.Fatal("cannot start fresh session", err)
+	}
+	if err := p.RestoreSystemProxy(ctx, journal); err != nil {
+		t.Fatal(err)
+	}
+	p.closeProxySession()
+	if p.proxy != nil {
+		t.Fatal("session survived close")
+	}
+}
