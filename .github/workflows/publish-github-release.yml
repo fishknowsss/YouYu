@@ -60,6 +60,8 @@ jobs:
           npm run release:verify
       - run: npm ci --ignore-scripts
       - run: npm run release:network:preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Publish only the verified release directory
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,3 +71,5 @@ jobs:
           gh release create "$TAG" --verify-tag --draft --title "YouYu $TAG" --notes "$NOTES" release/*
           gh release edit "$TAG" --draft=false --latest
       - run: npm run release:verify:remote
+        env:
+          GH_TOKEN: ${{ github.token }}

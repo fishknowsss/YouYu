@@ -1,5 +1,18 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-18，2.0.0 双端正式发布
+
+[PR #32](https://github.com/fishknowsss/YouYu/pull/32) 合入后的正式构建与公开标签 v2.0.0 指向 `efc36588518531acf6a46914cf0922e6f64c4e79`。两条临时修复分支已核对并清理。官网同步在此提交之后合入，正式标签和发布文件保持不变。
+
+- [主线 Validate](https://github.com/fishknowsss/YouYu/actions/runs/50291739097) 首次通过 Windows、macOS 和 PowerShell 5.1 三项。两端真实内核校验 25 种出站、混合订阅、首次加载与更新。两端各重开窗口 10 次，托管 Windows 平均 210 ms、最慢 387 ms，托管 Mac 平均 2629 ms、最慢 2910 ms。以上为虚拟机数据。
+- [第一次构建](https://github.com/fishknowsss/YouYu/actions/runs/50293372115) 在 hdiutil 制作 DMG 时报告 Resource busy，未进入提权步骤。换全新 GitHub macos-15 临时机，从相同提交执行完整 [Check Mac TUN](https://github.com/fishknowsss/YouYu/actions/runs/50293916426) 通过。测试调用端使用与本次应用构建逐字节相同的服务和内核。普通用户经授权的临时系统服务完成双向 XPC、启动、状态、utun 路由和本地 SOCKS5 数据往返，随后停止、卸载、确认服务消失和路由还原。未在个人机器上提权。该测试和标签构建为相同提交的两次独立构建。
+- [Build Desktop 50294298413](https://github.com/fishknowsss/YouYu/actions/runs/50294298413) 第 1 次尝试全部通过。Windows 安装、原位替换、启动失败还原、自动交接失败恢复、卸载和实窗通过。两种令牌下 GUI 与 WebView2 四次首关自然退出 274、263、266、278 ms。Mac 分发 DMG 挂载启动、失败回退与更新归档替换通过。Windows 无商业代码签名，Mac 本地签名与强化运行时，无公证。更新签名采用项目 Ed25519 密钥。
+- 唯一交付来源为 [Actions 附件 17224209488](https://github.com/fishknowsss/YouYu/actions/runs/50294298413/artifacts/17224209488)，名称 `desktop-v2.0.0-efc36588518531acf6a46914cf0922e6f64c4e79-1`，ZIP 80318945 字节，SHA256 `fbaa6e0762976e2a057eefcdde7c07d3ae3272553bc8cd22a7069a4bbb45538d`。Mac 下载原件，校验 ZIP 后按原名提取七个文件，`npm run release:verify`、`shasum -a 256 -c SHA256SUMS.txt`、`npm run release:archive`、`diff -qr release release-archive/2.0.0` 通过。另核对 DMG 和归档内应用签名、版本、服务摘要与 CDHash、隔离内核及对应源码的清单和构建脚本。Windows EXE 30478848 字节，Mac DMG 24409721 字节。
+- 经用户最终确认，[Publish GitHub Release](https://github.com/fishknowsss/YouYu/actions/runs/50301941474) 于北京时间 21:12:11 发布 [v2.0.0](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.0) 并设为最新稳定版，Release ID 487914334。首台托管机在上传前查询 GitHub 元数据连续收到 403，未创建草稿。确认原附件和签名无误后，在新托管机从头执行原发布任务，预检 7.29 MB/s，发布和远端验证通过。构建仍为 50294298413 第 1 次尝试，没有重新签名。两处元数据查询原来没有传递工作流令牌，本次官网同步一并修正后续版本的查询并补回归测试。不改变下载门槛。
+- Mac 独立执行 `npm run release:verify:remote`，预检 0.79 MB/s，从公开地址下载全部七个附件。名称、地址、长度、GitHub 摘要、六项 SHA256、Ed25519 签名、清单原文和发布说明均与归档或确认稿一致。用本次源码的 internal/update 客户端分别访问两端 latest 入口，2.0.0 不重复提示，以较低版本号模拟检查后下载 EXE 和 Mac 更新归档，内容与归档相同。未运行旧客户端升级，未安装到个人设备。
+- 官网、README 和更新说明按 site/published.json 的统一版本 2.0.0 生成。从 1.x 手动升级，保留旧 Mac 更新描述及旧 Windows 资产，不部署 Worker。合入后主线、GitHub Pages 及公网逐项复核结果见本次官网同步 PR。
+- 仍未验证浏览器下载后的首次系统放行、个人设备管理员弹窗、真实用户旧档案与凭据、系统代理和登录、Windows UAC 与 TUN 驱动、混合 DPI 拔屏、物理休眠切网和断电。可能遇到首次放行或授权失败、窗口还原或网络恢复差异。不把这些项目记作通过，不重复安排人工验收。保留 1.x 原应用和档案，以便回退。
+
 ## 2026-12-18，订阅节点首次加载与连接就绪
 
 [PR #31](https://github.com/fishknowsss/YouYu/pull/31) 双端检查通过，合并提交 `246502e1618424bd3ccc747a823b3cab514afe4d` 的[主线检查](https://github.com/fishknowsss/YouYu/actions/runs/50288467275) 中 Mac 分发包与无提权身份预检、Windows PowerShell 5.1 通过。Windows TestLiveConditionalRefresh 在启动后读到 0 个节点，该提交不打标签，独立 TUN 实测留给修复后的主线。

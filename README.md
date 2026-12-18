@@ -9,15 +9,15 @@ YouYu 是 Fishknowsss 个人开发的免费开源软件，为 Windows x64 与 ma
 <!-- published -->
 | 平台 | 安装包 | 校验 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [YouYu 1.8.7](https://github.com/fishknowsss/YouYu/releases/download/v1.8.7/YouYu-1.8.7-x64.exe) | [发布记录](https://github.com/fishknowsss/YouYu/releases/tag/v1.8.7) |
-| macOS 14+ Apple Silicon | [YouYu 1.8.21](https://github.com/fishknowsss/YouYu/releases/download/mac-v1.8.21/YouYu-1.8.21-arm64.dmg) | [发布记录](https://github.com/fishknowsss/YouYu/releases/tag/mac-v1.8.21) |
+| Windows 10 / 11 x64 | [YouYu 2.0.0](https://github.com/fishknowsss/YouYu/releases/download/v2.0.0/YouYu-2.0.0-x64.exe) | [发布记录](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.0) |
+| macOS 14+ Apple Silicon | [YouYu 2.0.0](https://github.com/fishknowsss/YouYu/releases/download/v2.0.0/YouYu-2.0.0-arm64.dmg) | [发布记录](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.0) |
 <!-- /published -->
 
-上表只列已经发布的稳定版。1.x 的登记、安装和更新流程以对应版本的说明为准。
+从 1.x 升级请手动下载安装包。先停止代理、关闭旧版开机启动并退出，备份应用和数据。Windows 版安装到当前用户目录，Mac 版请将 YouYu 拖入“应用程序”。
 
-## 2.0 开发版
+## 使用 YouYu
 
-2.0 正在迁移，尚未发布。Windows 和 Mac 共用 MyGo、Go 业务核心、React 界面、接口与测试。两个平台均包含桌宠、完整功能入口及一份离线 Mihomo 内核，安装包不带订阅。内核启用 gVisor，保留 WireGuard、Tailscale、SSH 等全部上游出站类型。界面以 Mac 稳定版为基准，保留各自的窗口、托盘或菜单栏、系统代理、TUN 权限和安全存储。
+Windows 和 Mac 共用 MyGo、Go 业务核心、React 界面、接口与测试。两个平台均包含桌宠、完整功能入口及一份离线 Mihomo 内核，安装包不带订阅。内核启用 gVisor，保留 WireGuard、Tailscale、SSH 等全部上游出站类型。界面以 Mac 稳定版为基准，保留各自的窗口、托盘或菜单栏、系统代理、TUN 权限和安全存储。
 
 - 2.0 采用免费分发方式。Windows 可能提示“未知发布者”，Mac 应用使用本地签名，未经 Apple 公证。请核对官方 Release 的 SHA256 清单，保留系统安全保护。应用内更新还会核对 Ed25519 签名。
 - Mac 保留独立的 TUN 服务。每次开机后首次启用 TUN 或更新应用后首次使用时，按系统提示授权。普通代理无需此授权。关闭 TUN 或退出会停止隧道。
@@ -27,7 +27,7 @@ YouYu 是 Fishknowsss 个人开发的免费开源软件，为 Windows x64 与 ma
 - 同一次运行内，重连复用刚更新的订阅，刷新周期从上次成功获取开始计算。节点页的“启动并更新”会获取新订阅并连接。连接等待时再次点击电源键可取消。已连接时可取消订阅更新并保留现有连接。普通启动首次连接时先取新内容，失败时保留上次可用副本。
 - 专业模式“测试”按需检测 15 个站点，完成后首页显示当前节点当天的可用度。停止测试会取消未完成的请求。首页直接使用节点列表已有的延迟数据。点击“自动”优先复用最近一分钟的可用结果，需要时再分批测速。手选节点会取消这次自动选择。
 - 用内置规则和自动选点时，若 GitHub 发布文件持续下载缓慢，YouYu 会尝试让后续下载连接使用同组的其他可用节点。原连接会继续传输。若下载工具没有自动重试，可重新开始下载。手动选点后，下载也会跟随你的选择。
-- 初次迁移在旧档案旁建立独立的 `v2` 子目录。Windows 位于 `%APPDATA%\YouYu`，Mac 位于 `~/Library/Application Support/YouYu`。先在旧版停止代理、同步用量并关闭开机启动，退出后备份整个目录再试用。Windows 首次迁移或接续旧用量时，如果旧版仍占用数据，请先退出旧版再重试。请勿同时运行两代程序或复制身份凭据给其他人。
+- 初次迁移在旧档案旁建立独立的 `v2` 子目录。Windows 位于 `%APPDATA%\YouYu`，Mac 位于 `~/Library/Application Support/YouYu`。先在旧版停止代理、同步用量并关闭开机启动，退出后备份整个目录再升级。Windows 首次迁移或接续旧用量时，如果旧版仍占用数据，请先退出旧版再重试。请勿同时运行两代程序或复制身份凭据给其他人。
 - 本地模式只读旧档案。明确启用云服务后，如有尚未编号的旧用量，首次补报前会在原目录保留 `traffic.before-youyu2.json`，并为两版写入相同的待报编号。回退时沿用当前的 `traffic.json`，避免恢复过期副本导致重复计量。
 - 回到旧版前先停止代理、确认系统网络恢复并退出 2.0。保留新旧档案，使用原版应用及原档案。备份或恢复 2.0 数据时复制整个 `v2` 目录，包括本机流量主档 `local-usage.json`、同名的 `.bak`、`.initialized` 和可能存在的 `.delta` 增量。主档损坏或丢失时会尝试用备份恢复，损坏原件以 `.damaged-*` 留存。若提示无法安全恢复，退出后先保留当前目录，再从同一次备份成套还原本机流量文件，避免混入其他日期的增量或覆盖云端待报记录。2.0 中新增的数据不会自动反写旧版。升级回退、云端补报和双端原生回归的实测范围见 [LOG.md](LOG.md)。
 
