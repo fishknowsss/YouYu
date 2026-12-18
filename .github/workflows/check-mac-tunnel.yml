@@ -52,22 +52,7 @@ jobs:
       - run: npm run validate:mihomo
       - run: npm run dist:desktop
       - name: Use a disposable XPC caller with the release service and core
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/relay-check"
-          mkdir -m 700 "$root"
-          app="$root/YouYu.app"
-          ditto native/mygo/.cache/mac-release/YouYu.app "$app"
-          service="$app/Contents/Library/LaunchServices/studio.youyu.mac.tunnel"
-          "$service" --check-core
-          digest="$(shasum -a 256 "$service" | cut -d' ' -f1)"
-          hash="$(codesign -dv --verbose=4 "$service" 2>&1 | sed -n 's/^CDHash=//p')"
-          [[ "$digest" =~ ^[0-9a-f]{64}$ && "$hash" =~ ^[0-9a-f]{40}$ ]]
-          go -C native/mygo test -c -tags youyuhosted -o "$app/Contents/MacOS/YouYu" -ldflags "-X main.tunnelHelperDigest=$digest -X main.tunnelHelperCDHash=$hash" .
-          codesign --force --options runtime --sign - --timestamp=none "$app"
-          codesign --verify --strict --deep "$app"
-          cmp "$service" native/mygo/.cache/mac-release/YouYu.app/Contents/Library/LaunchServices/studio.youyu.mac.tunnel
-          cmp "$app/Contents/Resources/mihomo" native/mygo/.cache/mac-release/YouYu.app/Contents/Resources/mihomo
+        run: bash scripts/prepare-mac-tunnel-test.sh
       - name: Verify system XPC, tunnel traffic and cleanup
         timeout-minutes: 2
         env:

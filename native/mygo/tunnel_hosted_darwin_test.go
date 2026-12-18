@@ -17,6 +17,42 @@ import (
 	"time"
 )
 
+// This preflight runs without privileges, including on a local bundle copy.
+func TestHostedMacIdentity(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostedTunnelScript(t, exe)
+}
+
+func hostedTunnelScript(t *testing.T, exe string) (string, string) {
+	t.Helper()
+	host := hostHash()
+	if !validCodeHash(host) || tunnelRegistered(host) {
+		t.Fatal("invalid or previously loaded host")
+	}
+	helper := filepath.Join(filepath.Dir(exe), "../Library/LaunchServices", tunnelName)
+	payload, err := os.ReadFile(helper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(payload)
+	digest := hex.EncodeToString(sum[:])
+	if digest != tunnelHelperDigest || !validCodeHash(tunnelHelperCDHash) {
+		t.Fatal("unexpected service identity (check test package linker flags)")
+	}
+	requirement := `=identifier "` + tunnelName + `" and cdhash H"` + tunnelHelperCDHash + `"`
+	if err := exec.Command("/usr/bin/codesign", "--verify", "--strict", "-R", requirement, helper).Run(); err != nil {
+		t.Fatal("service signature does not match test caller", err)
+	}
+	script, err := tunnelScript(host, payload, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return host, script
+}
+
 // Test-only caller. Never built into either GUI. The workflow signs this test
 // binary inside a disposable copy, retaining the distribution helper and core.
 func TestHostedMacTunnel(t *testing.T) {
@@ -35,24 +71,7 @@ func TestHostedMacTunnel(t *testing.T) {
 	if err != nil || e != nil || !filepath.IsAbs(root) || exe != filepath.Join(root, "relay-check", "YouYu.app", "Contents", "MacOS", "YouYu") {
 		t.Fatal("unexpected test location")
 	}
-	host := hostHash()
-	if !validCodeHash(host) || tunnelRegistered(host) {
-		t.Fatal("invalid or previously loaded host")
-	}
-	helper := filepath.Join(filepath.Dir(exe), "../Library/LaunchServices", tunnelName)
-	payload, err := os.ReadFile(helper)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256(payload)
-	digest := hex.EncodeToString(sum[:])
-	if digest != tunnelHelperDigest || !validCodeHash(tunnelHelperCDHash) {
-		t.Fatal("unexpected service identity")
-	}
-	script, err := tunnelScript(host, payload, digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	host, script := hostedTunnelScript(t, exe)
 	elevated := func(script string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
