@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { BrandMark } from '../../src/renderer/components/BrandMark';
 import { afterEach, expect, it, vi } from 'vitest';
 import { installNativeBridge } from '../../src/renderer/desktop/bridge';
 
@@ -31,6 +34,12 @@ async function openWindow(platform: string) {
   return { root, call };
 }
 
+it('includes the paint marker in the first image markup, before observing mutations', () => {
+  const fragment = document.createElement('template');
+  fragment.innerHTML = renderToStaticMarkup(createElement(BrandMark));
+  expect(fragment.content.querySelector('img')?.getAttribute('elementtiming')).toBe('youyu-main');
+});
+
 it.each(['easy-power-button', 'mac-titlebar-brand'])('waits for WebView2 to paint the %s icon', async (container) => {
   const { root, call } = await openWindow('win32');
   let report!: (element: Element) => void;
@@ -48,12 +57,16 @@ it.each(['easy-power-button', 'mac-titlebar-brand'])('waits for WebView2 to pain
       }
     }
   );
-  root.innerHTML = `<div class="app-shell">
-    <aside hidden><img class="brand-mark"></aside>
-    <div class="${container}"><img class="brand-mark"></div>
-  </div>`;
+  const logo = `<div class="${container}"><img class="brand-mark"></div>`;
+  // The professional title bar is a sibling of AppShell. The easy power
+  // button is a descendant of AppShell.
+  root.innerHTML =
+    container === 'mac-titlebar-brand'
+      ? `<header>${logo}</header><div class="app-shell"><aside hidden><img class="brand-mark"></aside></div>`
+      : `<div class="app-shell"><aside hidden><img class="brand-mark"></aside>${logo}</div>`;
   await Promise.resolve();
-  const [hidden, icon] = root.querySelectorAll('img');
+  const icon = root.querySelector(`.${container} img`)!;
+  const hidden = root.querySelector('aside img')!;
   expect(icon.getAttribute('elementtiming')).toBeTruthy();
   report(hidden);
   expect(call).not.toHaveBeenCalled();
@@ -120,4 +133,34 @@ it('shows the Windows error page without acknowledging a successful installation
   root.innerHTML = '<div class="renderer-error-state"></div>';
   await Promise.resolve();
   expect(call).toHaveBeenCalledExactlyOnceWith('Desktop.Invoke', 'mainReady', { value: false });
+});
+
+it('waits for the replacement icon when the first Windows shell changes before paint', async () => {
+  const { root, call } = await openWindow('win32');
+  const reports: ((element: Element) => void)[] = [];
+  vi.stubGlobal(
+    'PerformanceObserver',
+    class {
+      static supportedEntryTypes = ['element'];
+      constructor(notify: (list: { getEntries: () => { element: Element }[] }) => void) {
+        reports.push((element) => notify({ getEntries: () => [{ element }] }));
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  root.innerHTML = '<div class="app-shell"><div class="easy-power-button"><img class="brand-mark"></div></div>';
+  await Promise.resolve();
+  const oldIcon = root.querySelector('img')!;
+  root.innerHTML =
+    '<header><div class="mac-titlebar-brand"><img class="brand-mark"></div></header><div class="app-shell"></div>';
+  await Promise.resolve();
+  const current = root.querySelector('img')!;
+  reports[0](oldIcon);
+  oldIcon.dispatchEvent(new Event('error'));
+  expect(call).not.toHaveBeenCalled();
+  expect(current.getAttribute('elementtiming')).toBe('youyu-main');
+  reports.at(-1)!(current);
+  expect(root.querySelector('.app-shell')?.getAttribute('data-youyu-painted')).toBe('true');
+  expect(call).toHaveBeenCalledExactlyOnceWith('Desktop.Invoke', 'mainReady', { value: true });
 });

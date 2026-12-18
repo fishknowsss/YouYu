@@ -5,5 +5,9 @@ type BrandMarkProps = {
 };
 
 export function BrandMark({ size = 'md' }: BrandMarkProps) {
-  return <img className={`brand-mark brand-mark-${size}`} src={iconUrl} alt="YouYu" />;
+  // Register before React assigns the preloaded src. The bridge filters
+  // buffered entries by the identity of the visible image.
+  return (
+    <img className={`brand-mark brand-mark-${size}`} {...{ elementtiming: 'youyu-main' }} src={iconUrl} alt="YouYu" />
+  );
 }
