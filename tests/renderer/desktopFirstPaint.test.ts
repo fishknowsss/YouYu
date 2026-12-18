@@ -57,12 +57,16 @@ it.each(['easy-power-button', 'mac-titlebar-brand'])('waits for WebView2 to pain
       }
     }
   );
-  root.innerHTML = `<div class="app-shell">
-    <aside hidden><img class="brand-mark"></aside>
-    <div class="${container}"><img class="brand-mark"></div>
-  </div>`;
+  const logo = `<div class="${container}"><img class="brand-mark"></div>`;
+  // The professional title bar is a sibling of AppShell. The easy power
+  // button is a descendant of AppShell.
+  root.innerHTML =
+    container === 'mac-titlebar-brand'
+      ? `<header>${logo}</header><div class="app-shell"><aside hidden><img class="brand-mark"></aside></div>`
+      : `<div class="app-shell"><aside hidden><img class="brand-mark"></aside>${logo}</div>`;
   await Promise.resolve();
-  const [hidden, icon] = root.querySelectorAll('img');
+  const icon = root.querySelector(`.${container} img`)!;
+  const hidden = root.querySelector('aside img')!;
   expect(icon.getAttribute('elementtiming')).toBeTruthy();
   report(hidden);
   expect(call).not.toHaveBeenCalled();
@@ -148,7 +152,8 @@ it('waits for the replacement icon when the first Windows shell changes before p
   root.innerHTML = '<div class="app-shell"><div class="easy-power-button"><img class="brand-mark"></div></div>';
   await Promise.resolve();
   const oldIcon = root.querySelector('img')!;
-  root.innerHTML = '<div class="app-shell"><div class="mac-titlebar-brand"><img class="brand-mark"></div></div>';
+  root.innerHTML =
+    '<header><div class="mac-titlebar-brand"><img class="brand-mark"></div></header><div class="app-shell"></div>';
   await Promise.resolve();
   const current = root.querySelector('img')!;
   reports[0](oldIcon);
@@ -156,6 +161,6 @@ it('waits for the replacement icon when the first Windows shell changes before p
   expect(call).not.toHaveBeenCalled();
   expect(current.getAttribute('elementtiming')).toBe('youyu-main');
   reports.at(-1)!(current);
-  expect(current.closest('.app-shell')?.getAttribute('data-youyu-painted')).toBe('true');
+  expect(root.querySelector('.app-shell')?.getAttribute('data-youyu-painted')).toBe('true');
   expect(call).toHaveBeenCalledExactlyOnceWith('Desktop.Invoke', 'mainReady', { value: true });
 });

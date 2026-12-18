@@ -58,12 +58,15 @@ export async function installNativeBridge(): Promise<ComponentType> {
       native.call<boolean>('Desktop.ResizeMain', next, animated)
     );
     let failureReported = false;
+    const root = document.getElementById('root')!;
     let pendingIcon: HTMLImageElement | undefined;
+    let pendingShell: HTMLElement | null = null;
     let stopPaint: (() => void) | undefined;
     const observer = new MutationObserver(() => {
       const shell = document.querySelector<HTMLElement>('.app-shell');
       const mounted = !!shell;
-      if (pendingIcon && pendingIcon.isConnected && shell?.contains(pendingIcon)) return;
+      // The title bar and app shell are siblings under the same React root.
+      if (pendingIcon && pendingShell === shell && root.contains(pendingIcon)) return;
       stopPaint?.();
       if (
         !mounted &&
@@ -82,7 +85,7 @@ export async function installNativeBridge(): Promise<ComponentType> {
         if (showGlass && mounted) void shown.then(showGlass);
       };
       if (!mounted) return present();
-      const icon = document.querySelector<HTMLImageElement>(
+      const icon = root.querySelector<HTMLImageElement>(
         '.easy-power-button .brand-mark, .mac-titlebar-brand .brand-mark'
       );
       // WebView2 can run animation callbacks before its first frame is
@@ -90,17 +93,19 @@ export async function installNativeBridge(): Promise<ComponentType> {
       if (native.platform === 'win32' && globalThis.PerformanceObserver?.supportedEntryTypes.includes('element')) {
         if (icon) {
           pendingIcon = icon;
+          pendingShell = shell;
           const painted = new PerformanceObserver((list) => {
             if (list.getEntries().some((entry) => 'element' in entry && entry.element === icon)) finish();
           });
           const dispose = () => {
             pendingIcon = undefined;
+            pendingShell = null;
             stopPaint = undefined;
             painted.disconnect();
             icon.removeEventListener('error', finish);
           };
           const finish = () => {
-            if (pendingIcon !== icon || !icon.isConnected || !shell?.contains(icon)) return;
+            if (pendingIcon !== icon || pendingShell !== shell || !shell?.isConnected || !root.contains(icon)) return;
             observer.disconnect();
             dispose();
             present();
@@ -120,7 +125,7 @@ export async function installNativeBridge(): Promise<ComponentType> {
       if (mark) void mark.decode().then(paint, paint);
       else paint();
     });
-    observer.observe(document.getElementById('root')!, { childList: true, subtree: true });
+    observer.observe(root, { childList: true, subtree: true });
     disposers.push(() => {
       observer.disconnect();
       stopPaint?.();
