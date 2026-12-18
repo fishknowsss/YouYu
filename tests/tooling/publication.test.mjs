@@ -31,6 +31,7 @@ describe('two public downloads', () => {
     expect(next).toContain('专业模式左下角连续点击版本号 7 次');
     expect(next).toContain('窗口顶部');
     expect(next).toContain('软件更新独立于云服务');
+    expect(next).toContain('从 1.x 升级请手动下载安装包');
     expect(next).toContain('未经 Apple 公证');
     expect(next).toContain('未知发布者');
     expect(legacy).not.toContain('未经 Apple 公证');
@@ -62,6 +63,15 @@ describe('two public downloads', () => {
     expect(setup.with['cache-dependency-path'].trim().split(/\s+/)).toEqual(
       expect.arrayContaining(['native/mygo/go.sum', 'resources/mihomo/manifest.json'])
     );
+  });
+
+  it('authenticates GitHub metadata reads before and after publication', () => {
+    const workflow = parse(readFileSync('.github/workflows/publish-github-release.yml', 'utf8'));
+    const steps = workflow.jobs.publish.steps;
+    for (const command of ['npm run release:network:preflight', 'npm run release:verify:remote']) {
+      const step = steps.find((item) => item.run === command);
+      expect(step.env?.GH_TOKEN).toBe('${{ github.token }}');
+    }
   });
 
   it('builds without platform certificates and isolates the update key from both native builds', () => {
