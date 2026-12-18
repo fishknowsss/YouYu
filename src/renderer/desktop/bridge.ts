@@ -58,15 +58,19 @@ export async function installNativeBridge(): Promise<ComponentType> {
       native.call<boolean>('Desktop.ResizeMain', next, animated)
     );
     let failureReported = false;
+    let pendingIcon: HTMLImageElement | undefined;
+    let stopPaint: (() => void) | undefined;
     const observer = new MutationObserver(() => {
       const shell = document.querySelector<HTMLElement>('.app-shell');
       const mounted = !!shell;
-      if (mounted) observer.disconnect();
-      else if (
-        failureReported ||
-        !document.querySelector(
-          '.renderer-snapshot-actions,.renderer-snapshot-state[role="alert"],.renderer-error-state'
-        )
+      if (pendingIcon && pendingIcon.isConnected && shell?.contains(pendingIcon)) return;
+      stopPaint?.();
+      if (
+        !mounted &&
+        (failureReported ||
+          !document.querySelector(
+            '.renderer-snapshot-actions,.renderer-snapshot-state[role="alert"],.renderer-error-state'
+          ))
       )
         return;
       failureReported = !mounted;
@@ -85,24 +89,30 @@ export async function installNativeBridge(): Promise<ComponentType> {
       // presented. Observe the visible icon, not the hidden sidebar logo.
       if (native.platform === 'win32' && globalThis.PerformanceObserver?.supportedEntryTypes.includes('element')) {
         if (icon) {
+          pendingIcon = icon;
           const painted = new PerformanceObserver((list) => {
             if (list.getEntries().some((entry) => 'element' in entry && entry.element === icon)) finish();
           });
           const dispose = () => {
+            pendingIcon = undefined;
+            stopPaint = undefined;
             painted.disconnect();
             icon.removeEventListener('error', finish);
           };
           const finish = () => {
+            if (pendingIcon !== icon || !icon.isConnected || !shell?.contains(icon)) return;
+            observer.disconnect();
             dispose();
             present();
           };
-          disposers.push(dispose);
+          stopPaint = dispose;
           icon.addEventListener('error', finish);
           painted.observe({ type: 'element', buffered: true });
-          icon.setAttribute('elementtiming', 'youyu-main');
+          if (!icon.hasAttribute('elementtiming')) icon.setAttribute('elementtiming', 'youyu-main');
           return;
         }
       }
+      observer.disconnect();
       // WebKit and runtimes without Element Timing need a paint between
       // callbacks after the image has decoded.
       const mark = icon ?? document.querySelector<HTMLImageElement>('.app-shell .brand-mark');
@@ -111,7 +121,10 @@ export async function installNativeBridge(): Promise<ComponentType> {
       else paint();
     });
     observer.observe(document.getElementById('root')!, { childList: true, subtree: true });
-    disposers.push(() => observer.disconnect());
+    disposers.push(() => {
+      observer.disconnect();
+      stopPaint?.();
+    });
     disposers.push(native.on<boolean>('youyu:settings', () => window.dispatchEvent(new Event('youyu:settings'))));
     const business = liveBusiness(
       (name, args, revision = 0) => native.call<unknown>('Business.Invoke', name, args, revision),
