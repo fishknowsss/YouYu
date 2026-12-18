@@ -1,5 +1,13 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-18，订阅节点首次加载与连接就绪
+
+[PR #31](https://github.com/fishknowsss/YouYu/pull/31) 双端检查通过，合并提交 `246502e1618424bd3ccc747a823b3cab514afe4d` 的[主线检查](https://github.com/fishknowsss/YouYu/actions/runs/50288467275) 中 Mac 分发包与无提权身份预检、Windows PowerShell 5.1 通过。Windows TestLiveConditionalRefresh 在启动后读到 0 个节点，该提交不打标签，独立 TUN 实测留给修复后的主线。
+
+fix/provider-readiness 从该提交接续。macOS 27.2、Go 1.27.5、Mihomo 1.19.28，原回环夹具在 Mac 连续 60 次未复现，首个节点列表延迟 250 ms 后原内核首屏为 0 个节点，选中 COMPATIBLE。监听刚创建时只放行内核自身流量。将原提示移至初次节点和规则加载结束、进入 OnRunning 之后，避免过早恢复手选和接管系统代理。下载较慢的订阅可能需要更久才能连接，原 15 秒启动上限、取消、端口归属及认证检查不变。延迟只加在测试服务器，启动结果仍须立即包含唯一节点和正确选择。
+
+`npm run build:core`、`npm run validate:mihomo`、`npm run build`、Mac 隔离应用内核配合 `go -C native/mygo test -tags youyucheck -race -count=1 -v ./internal/biz` 通过。25 种出站、混合配置、无效节点拒绝、延迟首载、条件刷新、外部列表更新及真实内核下载恢复均通过，无跳过。对应源码 SHA256 为 `1bb1f73b2d4b13ec2aa59234f9dcf409c8cc53ab7375aeb41567946336526e87`。双端与 TUN 提权结果按合入后的提交独立核对。
+
 ## 2026-12-18，Mac TUN 测试调用端身份
 
 [PR #30](https://github.com/fishknowsss/YouYu/pull/30) 修订后合入 `c3bcb67e795aa6abed5faf652f4b939ebcde68ab`。[主线 Validate](https://github.com/fishknowsss/YouYu/actions/runs/50281217712) 双端和 Windows PowerShell 5.1 通过，Windows 普通安装就绪用时 5344 ms，退出 258 ms。分发安装包两次退出分别为 251、255 ms。Mac 磁盘映像启动与失败回退通过。

@@ -416,6 +416,11 @@ func TestLiveConditionalRefresh(t *testing.T) {
 		switch r.URL.Path {
 		case "/nodes":
 			n := providers.Add(1)
+			// A listening controller is not yet ready for user traffic. Keep
+			// the first provider in flight while the host checks its ports.
+			if n == 1 {
+				time.Sleep(250 * time.Millisecond)
+			}
 			fmt.Fprintln(w, "proxies:\n  - {name: first, type: direct}")
 			if n > 1 {
 				fmt.Fprintln(w, "  - {name: second, type: direct}")
@@ -449,8 +454,8 @@ rules: ["MATCH,节点选择"]
 		t.Fatal(err)
 	}
 	snap := callSnapshot(t, s, "start", "[]")
-	if len(snap.Nodes) != 1 {
-		t.Fatal("missing provider", len(snap.Nodes))
+	if len(snap.Nodes) != 1 || snap.CurrentNode != "first" {
+		t.Fatal("missing provider or selection", len(snap.Nodes), snap.CurrentNode)
 	}
 	original := s.mihomo.tunnelTarget()
 	for i := 0; i < 2; i++ {
