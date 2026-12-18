@@ -64,6 +64,15 @@ describe('two public downloads', () => {
     );
   });
 
+  it('authenticates GitHub metadata reads before and after publication', () => {
+    const workflow = parse(readFileSync('.github/workflows/publish-github-release.yml', 'utf8'));
+    const steps = workflow.jobs.publish.steps;
+    for (const command of ['npm run release:network:preflight', 'npm run release:verify:remote']) {
+      const step = steps.find((item) => item.run === command);
+      expect(step.env?.GH_TOKEN).toBe('${{ github.token }}');
+    }
+  });
+
   it('builds without platform certificates and isolates the update key from both native builds', () => {
     for (const [file, job] of [
       ['validate', 'desktop'],
