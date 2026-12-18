@@ -1,5 +1,11 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-18，Mac 系统隧道独立验收入口
+
+[PR #28](https://github.com/fishknowsss/YouYu/pull/28) 已合并至 `b3c77301f7dc9b767f37bb550fb0dec63c2b071f`，与已验收的分支文件树相同。[首次双端 Validate](https://github.com/fishknowsss/YouYu/actions/runs/50269953959) 通过，Mac 真实分发格式的 DMG 启动、失败回滚与更新归档替换通过，Windows 安装包两次关窗至 GUI 与 WebView2 退出均 265 ms。Mac 本地核验磁盘映像、展开归档、应用包、许可及声明一致，另用临时进程路径检查隔离内核替换与同尺寸篡改拒绝。[合并后主线检查](https://github.com/fishknowsss/YouYu/actions/runs/50272280829) 以 GitHub 对应提交的最终结果为准。
+
+feature/mac-tun-check 只补充手动工作流、独立测试程序与文档。工作流不随推送、PR、合并或打标签启动，须另获授权。已在非特权临时目录复验构建步骤、XPC 调用端签名、服务和内核字节一致、普通 Mac 执行拒绝、内存回环应答和无关目标拒绝，go vet -tags youyuhosted 通过。系统提权、实际隧道、路由恢复和系统弹窗未验。普通 Validate 无论是否成功都不能替代该项。
+
 ## 2026-12-18，免费开源交付与 Mac TUN
 
 分支 release/2.0.0，回退点为 [PR #27 主线](https://github.com/fishknowsss/YouYu/actions/runs/50154149557) `7896e535fdb6145d93bc4785e42bef86027685ec`。Mac 统一负责双端交付。以下决定取代历史记录中要求商业签名、公证或提供 PFX、P12、P8 的部分。

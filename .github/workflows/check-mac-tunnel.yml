@@ -1,0 +1,79 @@
+name: Check Mac TUN
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Confirm temporary system TUN on a hosted Mac for this exact validated main SHA
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  tunnel:
+    if: github.repository == 'fishknowsss/YouYu' && github.actor == github.repository_owner && github.ref == 'refs/heads/main' && inputs.commit == github.sha
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+    steps:
+      - name: Require the exact validated main commit and a disposable runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_TRIGGERING_ACTOR" = "$GITHUB_REPOSITORY_OWNER"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/validate.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA" |
+            jq -e --arg sha "$GITHUB_SHA" '.workflow_runs[0] | .head_sha==$sha and .status=="completed" and .conclusion=="success"'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: |
+            native/mygo/go.sum
+            resources/mihomo/manifest.json
+      - run: npm ci
+      - run: go -C native/mygo mod download
+      - run: npm run build:core
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: npm run validate:mihomo
+      - run: npm run dist:desktop
+      - name: Use a disposable XPC caller with the release service and core
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/relay-check"
+          mkdir -m 700 "$root"
+          app="$root/YouYu.app"
+          ditto native/mygo/.cache/mac-release/YouYu.app "$app"
+          service="$app/Contents/Library/LaunchServices/studio.youyu.mac.tunnel"
+          "$service" --check-core
+          digest="$(shasum -a 256 "$service" | cut -d' ' -f1)"
+          hash="$(codesign -dv --verbose=4 "$service" 2>&1 | sed -n 's/^CDHash=//p')"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ && "$hash" =~ ^[0-9a-f]{40}$ ]]
+          go -C native/mygo test -c -tags youyuhosted -o "$app/Contents/MacOS/YouYu" -ldflags "-X main.tunnelHelperDigest=$digest -X main.tunnelHelperCDHash=$hash" .
+          codesign --force --options runtime --sign - --timestamp=none "$app"
+          codesign --verify --strict --deep "$app"
+          cmp "$service" native/mygo/.cache/mac-release/YouYu.app/Contents/Library/LaunchServices/studio.youyu.mac.tunnel
+          cmp "$app/Contents/Resources/mihomo" native/mygo/.cache/mac-release/YouYu.app/Contents/Resources/mihomo
+      - name: Verify system XPC, tunnel traffic and cleanup
+        timeout-minutes: 2
+        env:
+          YOUYU_TEST_HOSTED_TUN: '1'
+        run: |
+          set -eu
+          exe="$RUNNER_TEMP/relay-check/YouYu.app/Contents/MacOS/YouYu"
+          "$exe" -test.list='^TestHostedMacTunnel$' | grep -Fx TestHostedMacTunnel
+          "$exe" -test.v -test.timeout=75s -test.run='^TestHostedMacTunnel$'
