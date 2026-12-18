@@ -36,61 +36,47 @@ function positionSceneThumb(instant = false) {
 }
 
 const scenes = {
-  easy: [
-    '日常，只需一个按钮',
-    '紧凑 380×420 小窗居中呈现，打开即连，用完即停；切换专业模式一镜到底无缝展开。',
-    '点击中央小鱿鱼体验连接，或点右上角进入专业模式。',
-    'easy',
-    'easy',
-    'home'
-  ],
-  advanced: [
-    '需要调整时，看得更清楚',
-    '当前节点、延迟、代理模式、运行数据与错误诊断，全部汇聚在同一控制台。',
-    '试试切换规则 / 全局 / 直连，或点击右上角顺滑切回小白模式。',
-    'home',
-    'advanced',
-    'home'
-  ],
+  easy: ['一键启停', '点一下小鱿鱼就能连接，再点一次即可停止。', '右上角可以切回专业模式。', 'easy', 'easy', 'home'],
+  advanced: ['连接概览', '查看当前节点、延迟和今日流量。', '点“自动”让 YouYu 选择节点。', 'home', 'advanced', 'home'],
   nodes: [
-    '按延迟排序，一眼选最快',
-    '支持默认 / 按延迟排序，自动标注最快可用节点，单项测速与带宽速测一应俱全。',
-    '试试切换“按延迟”或点“带宽”体验真实节点交互。',
+    '选一个合适的节点',
+    '延迟影响响应速度，带宽影响下载速度。',
+    '试试“全部测速”，再按延迟排序。',
     'nodes',
     'advanced',
     'nodes'
   ],
   test: [
-    '15 项服务，单屏直出结果',
-    '涵盖 Steam、AI 服务与 t.co 短链，集中查看耗时、出口 IP 与实际策略链。',
-    '点击“测全部”或单项“重测”，查看底部详情栏。',
+    '检查网站能否访问',
+    '分别测试 15 个站点，定位连接问题。',
+    '点“测全部”，再选中一行查看线路。',
     'test',
     'advanced',
     'test'
   ],
-  settings: [
-    '横向分段滑块，清晰顺手',
-    '订阅、规则来源、后台刷新与 TUN 虚拟网卡集中管理，导出诊断与签名更新也在本页。',
-    '试试滑动规则来源、刷新周期或 TUN 开关。',
-    'settings',
+  petPreview: [
+    '桌宠的 24 种动作',
+    '从挥手到打盹，小鱿鱼会随操作改变姿势。',
+    '点一个动作，看看它的反应。',
+    'pet',
     'advanced',
-    'settings'
-  ]
+    'petPreview'
+  ],
+  settings: ['管理订阅', '设置规则来源、订阅刷新间隔和 TUN。', '更改后点“保存”。', 'settings', 'advanced', 'settings']
 };
 const operations = {
-  connect: ['连接已启动', '当前节点、流量和连接状态会随启动结果实时更新，下方桌宠也会同步开心回应。'],
-  stop: ['代理已停止', '日常用完即可停止；节点与模式选择都会自动保留。'],
-  select: ['当前节点已切换', '首页与菜单栏会实时同步所选节点与延迟。'],
-  speed: ['节点延迟与带宽测速', '这里使用固定示例结果；安装版会通过实际网络测速。'],
-  auto: ['交给自动选择', '可以按策略自动选点，也可以随时回到手动选择。'],
-  rule: ['按访问目标分流', '规则模式根据智能或机场规则决定代理或直连，适合日常使用。'],
-  global: ['统一使用代理', '全局模式让全部流量经过选定的代理节点。'],
-  direct: ['直接访问目标', '直连模式不经过代理节点。'],
-  repair: ['清理网络设置', '安装版会停止代理并清理相关残留，帮助恢复网络。'],
-  subscription: ['刷新订阅与节点', '安装版会根据订阅内容更新节点，演示使用示例节点。'],
-  diagnostics: ['导出诊断，方便排查', '安装版会保存脱敏诊断文件；网页只演示操作反馈。'],
-  update: ['在软件内检查更新', 'macOS 使用 Ed25519 签名独立更新源，一键校验安装。'],
-  petPreview: ['24 种桌宠状态画廊', '选中任意卡片自动播放动态；向下滚动到桌宠区，还可以把小鱿鱼请出来玩。']
+  connect: ['已连接', '回到首页查看当前节点，或在“测试”里检查网站。'],
+  stop: ['代理已停止', '再次连接会保留你的节点和模式选择。'],
+  select: ['已切换节点', '回到首页可以看到新节点的延迟。'],
+  speed: ['测速结果', '网页展示示例数值。请在应用内测试自己的网络。'],
+  auto: ['自动选择', '你也可以随时手动选择节点。'],
+  rule: ['规则模式', '根据访问目标选择直连或代理。'],
+  global: ['全局模式', '已接管的流量通过代理。'],
+  direct: ['直连模式', '直接访问目标。'],
+  repair: ['网络修复', '应用会检查当前连接，保留你手动更改的系统代理设置。'],
+  subscription: ['更新订阅', '在应用中重新获取最新的节点列表。'],
+  diagnostics: ['导出诊断', '应用会保存诊断文件。分享前请检查其中的个人信息。'],
+  update: ['检查更新', '安装更新前，应用会核对签名和文件摘要。']
 };
 let current = 'advanced';
 let frame;
@@ -126,7 +112,7 @@ function markScene(key, instantThumb = false) {
   const scene = scenes[key];
   if (scene) {
     image.src = sceneImage(scene[3]);
-    image.alt = `YouYu ${document.querySelector(`[data-scene="${key}"]`).textContent}实际界面`;
+    image.alt = `YouYu ${document.querySelector(`[data-scene="${key}"]`).textContent}界面预览`;
     describe(...scene.slice(0, 3));
   }
   if (ready) fitDemo();
@@ -142,7 +128,26 @@ new ResizeObserver(() => {
 }).observe(stage);
 if (scenesBar) new ResizeObserver(() => positionSceneThumb(true)).observe(scenesBar);
 
+const zoom = document.querySelector('.tour-mobile-hint');
+zoom.hidden = false;
+zoom.addEventListener('click', () => {
+  const large = stage.classList.toggle('zoomed');
+  zoom.setAttribute('aria-pressed', String(large));
+  zoom.textContent = large ? '还原' : '放大';
+  fitDemo();
+});
+
 function selectScene(key) {
+  if (key !== current && ready && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    frame.getAnimations().forEach((a) => a.cancel());
+    frame.animate(
+      [
+        { opacity: 0.76, translate: '0 4px' },
+        { opacity: 1, translate: 'none' }
+      ],
+      { duration: 260, easing: 'ease-out' }
+    );
+  }
   markScene(key);
   if (ready) {
     frame.contentWindow.postMessage(
@@ -192,7 +197,7 @@ function loadDemo() {
   stage.classList.add('is-loading');
   stage.setAttribute('aria-busy', 'true');
   frame = document.createElement('iframe');
-  frame.title = 'YouYu macOS 液态玻璃软件交互演示';
+  frame.title = 'YouYu 交互演示';
   frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
   frame.referrerPolicy = 'no-referrer';
   const url = new URL(start.dataset.demoSrc, location.href);
@@ -293,8 +298,7 @@ async function releasePet() {
     petButton.textContent = '收回桌宠';
     petButton.setAttribute('aria-pressed', 'true');
     petStatus.hidden = false;
-    petStatus.textContent =
-      '拖动到屏幕任意位置松手可原地停留，靠近四边自动吸附贴边或顶栏倒睡；右键打开菜单，Esc 顺滑收回。';
+    petStatus.textContent = '拖动小鱿鱼，试试把它放在屏幕边缘。';
     document.querySelector('.pet-stage').classList.add('pet-away');
   } catch {
     host?.remove();

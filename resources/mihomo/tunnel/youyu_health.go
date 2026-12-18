@@ -3,6 +3,7 @@ package tunnel
 
 import (
 	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -66,4 +67,20 @@ func RecentDialFailure() (string, int64) {
 		return f.group, f.at[2].UnixMilli()
 	}
 	return "", 0
+}
+
+// Strict mode resolves a process only when a rule asks for it. Domain
+// routing and global mode normally bypass that lookup. Fill the gap after
+// routing so it cannot change the chosen outbound or enable global tracking.
+func desktopNeedsProcess(md *C.Metadata) bool {
+	if md.NetWork != C.TCP || md.Process != "" || md.Type == C.INNER || md.Host == "" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(md.Host, "."))
+	for _, suffix := range []string{"openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com"} {
+		if host == suffix || strings.HasSuffix(host, "."+suffix) {
+			return true
+		}
+	}
+	return false
 }

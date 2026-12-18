@@ -10,7 +10,7 @@
     "dev": "node scripts/desktop.mjs run",
     "build": "node scripts/desktop.mjs build",
     "build:core": "node scripts/desktop.mjs core",
-    "test": "vitest run && npm run test:go",
+    "test": "vitest run --config scripts/vitest.config.ts && npm run test:go",
     "test:go": "node scripts/desktop.mjs test",
     "test:race": "node scripts/desktop.mjs race",
     "test:install": "node scripts/desktop.mjs install",
@@ -18,12 +18,12 @@
     "test:window": "node scripts/desktop.mjs check",
     "test:hibernate": "node scripts/desktop.mjs hibernate",
     "test:product": "node scripts/desktop.mjs product",
-    "test:coverage": "vitest run --coverage && node scripts/desktop.mjs coverage",
+    "test:coverage": "vitest run --config scripts/vitest.config.ts --coverage && node scripts/desktop.mjs coverage",
     "validate:mihomo": "node scripts/desktop.mjs validate",
     "validate:repo": "node scripts/validate-repository-hygiene.mjs && node native/mygo/audit.mjs && npm run site:check",
     "vet": "node scripts/desktop.mjs vet",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint . --max-warnings 0",
+    "lint": "eslint --config scripts/eslint.config.js . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test:worker": "node --import tsx --test cloudflare/youyu-traffic/test/*.test.mjs",
@@ -71,5 +71,11 @@
     "miniflare": {
       "ws": "8.23.3"
     }
+  },
+  "prettier": {
+    "printWidth": 120,
+    "singleQuote": true,
+    "trailingComma": "none",
+    "endOfLine": "auto"
   }
 }

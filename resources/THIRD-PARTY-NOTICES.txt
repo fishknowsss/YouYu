@@ -9,7 +9,7 @@ Original YouYu icons and pet artwork by Fishknowsss are licensed under
 CC BY-SA 4.0. Credit the author, link the license, state changes and share
 adaptations under the same or a compatible license. No endorsement is implied.
 https://creativecommons.org/licenses/by-sa/4.0/
-https://github.com/fishknowsss/YouYu/blob/main/BRANDING.md
+https://github.com/fishknowsss/YouYu/blob/main/resources/BRANDING.md
 Third-party components retain their respective licenses and copyrights.
 
 The desktop application uses the Go runtime and the following libraries.

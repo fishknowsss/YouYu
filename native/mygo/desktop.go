@@ -471,6 +471,12 @@ func (d *Desktop) hibernateMainLocked() {
 }
 
 func (d *Desktop) hidePetLocked(persist bool) {
+	before := d.petVisible
+	defer func() {
+		if d.tray != nil && before != d.petVisible {
+			d.setTrayMenu(d.renderedTray)
+		}
+	}()
 	d.petVisible = false
 	d.fullscreen = fullscreenGuard{}
 	d.steps = nil
@@ -494,6 +500,12 @@ func (d *Desktop) hidePetLocked(persist bool) {
 }
 
 func (d *Desktop) showPetLocked(persist bool) {
+	before := d.petVisible
+	defer func() {
+		if d.tray != nil && before != d.petVisible {
+			d.setTrayMenu(d.renderedTray)
+		}
+	}()
 	d.petVisible = true
 	if d.pet == nil {
 		d.createPetWindowLocked()
@@ -932,5 +944,5 @@ func trayIcon() []byte {
 }
 
 func (d *Desktop) runTrayOperation(method string) {
-	d.runTrayCall(method, "[]")
+	d.runTrayCall(method)
 }

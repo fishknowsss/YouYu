@@ -32,6 +32,11 @@ describe('settings diagnostic export', () => {
 
     expect(html).toContain('订阅（跟随全局，只读）');
     expect(html).toContain('规则来源（只读）');
+    const editable = renderSettings('', { ...snapshot, canEditManagedConfig: true });
+    expect(editable).toContain('跟随全局，请在云服务中编辑');
+    expect(editable).toContain('规则来源（云端管理）');
+    expect(editable).not.toContain('同步');
+    expect(editable).toMatch(/<input[^>]*type="password"[^>]*disabled/);
     expect(html).toMatch(/<input[^>]*disabled=""[^>]*placeholder="https:\/\/\.\.\."/);
   });
 

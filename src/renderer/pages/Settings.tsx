@@ -155,7 +155,13 @@ function SettingsView({
 
           <div className="settings-row settings-control-row">
             <SettingsSelect<RuleProfile>
-              label={ruleLocked ? '规则来源（只读）' : '规则来源'}
+              label={
+                ruleLocked
+                  ? snapshot.canEditManagedConfig && snapshot.remoteConfigReady
+                    ? '规则来源（云端管理）'
+                    : '规则来源（只读）'
+                  : '规则来源'
+              }
               value={ruleProfile}
               options={ruleProfileOptions}
               disabled={busy || ruleLocked}
@@ -299,7 +305,8 @@ function formatConfigSource(source: AppSnapshot['configSource']): string {
 
 function formatManagedConfigState(snapshot: AppSnapshot): string {
   if (!snapshot.remoteSubscriptionUrl) return '仅本机';
-  return formatConfigSource(snapshot.configSource) + '，只读';
+  const source = formatConfigSource(snapshot.configSource);
+  return source + (snapshot.canEditManagedConfig && snapshot.remoteConfigReady ? '，请在云服务中编辑' : '，只读');
 }
 
 function getDiagnosticIssueCopy(issueKind: AppSnapshot['diagnostics']['issueKind']): string {

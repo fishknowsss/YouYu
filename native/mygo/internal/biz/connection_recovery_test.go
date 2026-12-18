@@ -3,9 +3,11 @@ package biz
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"runtime"
 	"slices"
 	"sync"
@@ -55,6 +57,17 @@ func TestCodexConnectionFilters(t *testing.T) {
 	if initialCodexHost(mac, "darwin") == "" || initialCodexHost(mac, "windows") != "" {
 		t.Fatal("process filter")
 	}
+	for osName, proc := range map[string]string{"darwin": "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT", "windows": "ChatGPT.exe"} {
+		app := pendingCodex(now, proc)
+		app.Metadata.Host = "ws.chatgpt.com"
+		if initialCodexHost(app, osName) == "" {
+			t.Fatal("ChatGPT was missed")
+		}
+		*app.Download = 1
+		if initialCodexHost(app, osName) != "" {
+			t.Fatal("interrupted stream")
+		}
+	}
 	for _, change := range []func(*RuntimeConnectionStats){
 		func(c *RuntimeConnectionStats) { c.ID = ".." },
 		func(c *RuntimeConnectionStats) { c.Metadata.Process = "other-codex.exe" },
@@ -64,6 +77,8 @@ func TestCodexConnectionFilters(t *testing.T) {
 		func(c *RuntimeConnectionStats) { *c.Upload++ },
 		func(c *RuntimeConnectionStats) { *c.Download = 1 },
 		func(c *RuntimeConnectionStats) { *c.Upload = -1 },
+		func(c *RuntimeConnectionStats) { *c.Upload = 0 },
+		func(c *RuntimeConnectionStats) { c.Metadata.Process = "browser.exe" },
 		func(c *RuntimeConnectionStats) { c.Download = nil },
 		func(c *RuntimeConnectionStats) { c.Upload = nil },
 	} {
@@ -124,5 +139,111 @@ func TestCodexRecheckAndControllerDNS(t *testing.T) {
 	}
 	if tracker.recheck != nil || tracker.recovery.tracked != nil {
 		t.Fatal("retained recheck")
+	}
+}
+
+// Use a real mixed port and an isolated CONNECT peer. Strict process lookup
+// used to skip the domain rule and leave Waiting empty until a process rule ran.
+func TestLiveOpenAIWaitingSample(t *testing.T) {
+	received := make(chan struct{}, 1)
+	gate := make(chan struct{})
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "CONNECT" || r.Host != "ws.chatgpt.com:443" {
+			w.WriteHeader(400)
+			return
+		}
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(8 * time.Second))
+		fmt.Fprint(conn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+		if b, err := rw.Reader.ReadByte(); err != nil || b != 22 {
+			return
+		}
+		received <- struct{}{}
+		<-gate
+
+	}))
+	t.Cleanup(peer.Close)
+	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "proxies:\n  - {name: Local, type: http, server: 127.0.0.1, port: %d}\nproxy-groups:\n  - {name: 节点选择, type: select, proxies: [Local]}\nrules: [\"MATCH,节点选择\"]\n", peer.Listener.Addr().(*net.TCPAddr).Port)
+	}))
+	t.Cleanup(sub.Close)
+	svc, _ := realCore(t, sub.URL)
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile, st.Strategy, st.SelectedNode = sub.URL+"/sub", "subscription", "manual", "Local"
+	if err := svc.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	callSnapshot(t, svc, "start", "[]")
+	proxy, err := url.Parse(svc.proxyURL())
+	if err != nil || proxy.Hostname() != "127.0.0.1" {
+		t.Fatal("expected isolated proxy")
+	}
+	transport := &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}
+	defer transport.CloseIdleConnections()
+	defer close(gate)
+	done := make(chan error, 1)
+	go func() {
+		client := http.Client{Transport: transport, Timeout: 8 * time.Second}
+		res, err := client.Get("https://ws.chatgpt.com/fixture")
+		if res != nil {
+			res.Body.Close()
+		}
+		done <- err
+	}()
+	select {
+	case <-received:
+	case err := <-done:
+		t.Fatalf("unexpected early reply: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing loopback request")
+	}
+	stats, err := svc.mihomo.readStats(t.Context(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range stats.Waiting {
+		if row.Metadata == nil || row.Metadata.Host != "ws.chatgpt.com" || row.Upload == nil || *row.Upload <= 0 {
+			continue
+		}
+		if row.Metadata.Process != "" {
+			if row.Metadata.PendingHTTPS || initialCodexHost(row, runtime.GOOS) != "" {
+				t.Fatal("test process treated as ChatGPT")
+			}
+		} else if !row.Metadata.PendingHTTPS || initialCodexHost(row, runtime.GOOS) == "" {
+			t.Fatal("no local TLS confirmation")
+		}
+		t.Logf("captured pending TLS request, process available=%t", row.Metadata.Process != "")
+		return
+	}
+	t.Fatal("missing pending OpenAI request")
+}
+
+func TestUnidentifiedOpenAIGate(t *testing.T) {
+	now := time.Now()
+	c := pendingCodex(now, "")
+	c.Metadata.Host = "ws.chatgpt.com"
+	if initialCodexHost(c, "darwin") != "" {
+		t.Fatal("unverified transport")
+	}
+	c.Metadata.PendingHTTPS = true
+	c.Metadata.Host = "assets.chatgpt.com"
+	if initialCodexHost(c, "darwin") != "" {
+		t.Fatal("unverified endpoint")
+	}
+	c.Metadata.Host = "chatgpt.com"
+	*c.Upload = 1000
+	r := codexRecovery{}
+	r.observe([]RuntimeConnectionStats{c}, now, "darwin")
+	*c.Upload = 2000
+	if got, _ := r.observe([]RuntimeConnectionStats{c}, now.Add(10*time.Second), "darwin"); got != "" {
+		t.Fatal("closed moving upload")
+	}
+	if got, _ := r.observe([]RuntimeConnectionStats{c}, now.Add(18*time.Second), "darwin"); got != c.ID {
+		t.Fatal("stalled local connection not recovered")
 	}
 }

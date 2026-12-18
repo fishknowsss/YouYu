@@ -2,6 +2,7 @@
 package route
 
 import (
+	"net/netip"
 	"testing"
 	"time"
 
@@ -26,5 +27,25 @@ func TestYouYuRelease(t *testing.T) {
 	s.observeRelease(md, chain, now, 3000)
 	if s.Release == nil || s.Release.Node != "next" || s.Release.Bytes != 2000 || s.Release.Started != now.Add(time.Second).UnixMilli() {
 		t.Fatal("lost the newest release transfer")
+	}
+}
+
+func TestYouYuPending(t *testing.T) {
+	m := C.Metadata{Type: C.HTTPS, Host: "WS.ChatGPT.com.", DstPort: 443, SrcIP: netip.MustParseAddr("127.0.0.1")}
+	if !pendingDesktopHTTPS(&m) {
+		t.Fatal("missing local HTTPS")
+	}
+	for _, change := range []func(*C.Metadata){
+		func(md *C.Metadata) { md.Type = C.HTTP },
+		func(md *C.Metadata) { md.Host = "other.chatgpt.com" },
+		func(md *C.Metadata) { md.Host = "chatgpt.com.invalid" },
+		func(md *C.Metadata) { md.SrcIP = netip.MustParseAddr("192.0.2.2") },
+		func(md *C.Metadata) { md.DstPort = 8443 },
+	} {
+		copy := m
+		change(&copy)
+		if pendingDesktopHTTPS(&copy) {
+			t.Fatal("unrelated connection exposed")
+		}
 	}
 }

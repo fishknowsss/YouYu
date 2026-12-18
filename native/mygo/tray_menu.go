@@ -33,7 +33,7 @@ type traySnapshotView struct {
 	Status, Mode, Strategy, CurrentNode string
 	CurrentDelay                        int
 	FastestName                         string
-	OpenAtLogin                         bool
+	OpenAtLogin, TUN                    bool
 	Ports                               struct{ MixedPort int }
 	Traffic                             struct{ TodayUpload, TodayDownload int64 }
 	Nodes                               []trayNodeView
@@ -84,6 +84,9 @@ func modeDisplayLabel(mode string) string {
 func formatTrayStatusLine(v traySnapshotView) string {
 	switch v.Status {
 	case "running":
+		if v.Mode == "direct" {
+			return "代理运行中  直连模式"
+		}
 		node := strings.TrimSpace(v.CurrentNode)
 		if node == "" || node == "未连接" {
 			return fmt.Sprintf("已连接（%s）", modeDisplayLabel(v.Mode))
@@ -93,7 +96,7 @@ func formatTrayStatusLine(v traySnapshotView) string {
 		}
 		return fmt.Sprintf("已连接  %s（%s）", node, modeDisplayLabel(v.Mode))
 	case "failed":
-		return "连接异常"
+		return "网络设置待恢复"
 	default:
 		return "未连接"
 	}
@@ -103,13 +106,14 @@ func formatTrayDetailLine(v traySnapshotView) string {
 	if v.Traffic.TodayUpload > 0 || v.Traffic.TodayDownload > 0 {
 		return fmt.Sprintf("今日流量 ↑ %s  ↓ %s", formatTrayBytes(v.Traffic.TodayUpload), formatTrayBytes(v.Traffic.TodayDownload))
 	}
-	if v.Status == "running" && v.Ports.MixedPort > 0 {
-		return fmt.Sprintf("本地端口 127.0.0.1:%d", v.Ports.MixedPort)
-	}
+
 	return ""
 }
 
 func formatTrayTooltip(v traySnapshotView) string {
+	if v.Status == "failed" || v.Mode == "direct" {
+		return "YouYu  " + formatTrayStatusLine(v)
+	}
 	if v.Status == "running" {
 		node := strings.TrimSpace(v.CurrentNode)
 		if node != "" && node != "未连接" {
@@ -141,12 +145,16 @@ func (r *trayRefresh) menuView() traySnapshotView {
 	v := r.view
 	v.Nodes = make([]trayNodeView, 0, min(len(r.nodes), trayNodeLimit))
 	best, count := 0, 0
+	var selected trayNodeView
 	for i := range r.nodes {
 		raw := &r.nodes[i]
 		if v.CurrentDelay == 0 && (raw.Active || raw.Name == v.CurrentNode) {
 			v.CurrentDelay = raw.Delay
 		}
 		n := trayNodeView{Name: raw.Name, Delay: raw.Delay, Active: raw.Active, strategy: isTrayStrategyNode(raw.Name)}
+		if !n.strategy && n.Name == v.CurrentNode {
+			selected = n
+		}
 		if !n.strategy && n.Delay > 0 {
 			count++
 			if best == 0 || n.Delay < best {
@@ -163,6 +171,9 @@ func (r *trayRefresh) menuView() traySnapshotView {
 		pos := sort.Search(len(v.Nodes), func(i int) bool { return n.before(v.Nodes[i]) })
 		v.Nodes = slices.Insert(v.Nodes, pos, n)
 	}
+	if v.Strategy == "manual" && selected.Name != "" && len(v.Nodes) == trayNodeLimit && !slices.Contains(v.Nodes, selected) {
+		v.Nodes[len(v.Nodes)-1] = selected
+	}
 	if count < 2 {
 		v.FastestName = ""
 	}
@@ -170,139 +181,110 @@ func (r *trayRefresh) menuView() traySnapshotView {
 }
 
 func buildProductTrayItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
-	running := v.Status == "running"
-	mode := v.Mode
+	return buildQuickMenu(d, v, false)
+}
+
+func trayModeItems(d *Desktop, mode string) []*mygo.MenuItem {
 	if mode != "global" && mode != "direct" {
 		mode = "rule"
 	}
-	strategy := v.Strategy
-	if strategy != "manual" {
-		strategy = "auto"
+	var items []*mygo.MenuItem
+	for _, value := range []string{"rule", "global", "direct"} {
+		items = append(items, &mygo.MenuItem{Label: modeDisplayLabel(value), Type: mygo.MenuItemRadio, Checked: mode == value, Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("setMode", value) }})
 	}
+	return items
+}
 
-	modeItems := []*mygo.MenuItem{
-		{
-			Label:   "规则模式",
-			Type:    mygo.MenuItemRadio,
-			Checked: mode == "rule",
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				go d.runTrayCall("saveSettings", map[string]string{"mode": "rule"})
-			},
-		},
-		{
-			Label:   "全局模式",
-			Type:    mygo.MenuItemRadio,
-			Checked: mode == "global",
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				go d.runTrayCall("saveSettings", map[string]string{"mode": "global"})
-			},
-		},
-		{
-			Label:   "直连模式",
-			Type:    mygo.MenuItemRadio,
-			Checked: mode == "direct",
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				go d.runTrayCall("saveSettings", map[string]string{"mode": "direct"})
-			},
-		},
-	}
-
-	nodeItems := []*mygo.MenuItem{
-		{
-			Label:    "自动选优",
-			Type:     mygo.MenuItemRadio,
-			Checked:  strategy == "auto",
-			Disabled: !running,
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				go d.runTrayCall("selectStrategy", "auto")
-			},
-		},
-		{
-			Label:    "选最快节点",
-			Disabled: !running || len(v.Nodes) == 0,
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				go d.runTrayCall("selectBestAutoNode")
-			},
-		},
-		{
-			Label:    "立即测速",
-			Disabled: !running || len(v.Nodes) == 0,
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				go d.runTrayCall("testAllNodes")
-			},
-		},
-	}
-	if len(v.Nodes) > 0 {
-		nodeItems = append(nodeItems, mygo.Separator())
-		for _, node := range v.Nodes {
-			n := node
-			label := n.Name
-			if n.Delay > 0 {
-				label = fmt.Sprintf("%s  %dms", n.Name, n.Delay)
-				if v.FastestName != "" && n.Name == v.FastestName {
-					label += "  最快"
-				}
-			}
-			nodeItems = append(nodeItems, &mygo.MenuItem{
-				Label:    label,
-				Type:     mygo.MenuItemRadio,
-				Checked:  strategy == "manual" && n.Active,
-				Disabled: !running,
-				Click: func(*mygo.MenuItem, *mygo.Window) {
-					go d.runTrayCall("selectNode", n.Name)
-				},
-			})
-		}
-	} else {
-		nodeItems = append(nodeItems, mygo.Separator(), &mygo.MenuItem{
-			Label:    "启动后显示可用节点",
-			Disabled: true,
-		})
-	}
-
+func trayNodeItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
+	// Use the same automatic selection policy as Home. Strategy placeholders
+	// are not servers and must not reappear as manual pinning options.
 	items := []*mygo.MenuItem{
-		{Label: formatTrayStatusLine(v), Disabled: true},
+		{Label: "自动选择", Type: mygo.MenuItemRadio, Checked: v.Strategy != "manual", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("selectBestAutoNode") }},
+		{Label: "全部测速", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("testAllNodes") }},
 	}
-	if detail := formatTrayDetailLine(v); detail != "" {
-		items = append(items, &mygo.MenuItem{ID: "usage", Label: detail, Disabled: true})
+	var choices []*mygo.MenuItem
+	for _, n := range v.Nodes {
+		if n.strategy {
+			continue
+		}
+		label := n.Name
+		if n.Delay > 0 {
+			label += fmt.Sprintf("  %d ms", n.Delay)
+		}
+		if n.Name == v.FastestName {
+			label += "  最快"
+		}
+		item := &mygo.MenuItem{Label: label, Type: mygo.MenuItemRadio, Checked: v.Strategy == "manual" && (n.Active || n.Name == v.CurrentNode), Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("selectNode", n.Name) }}
+		if item.Checked {
+			choices = slices.Insert(choices, 0, item)
+		} else {
+			choices = append(choices, item)
+		}
 	}
-	items = append(items,
-		mygo.Separator(),
-		&mygo.MenuItem{Label: "打开窗口", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.showMain) }},
-		&mygo.MenuItem{Label: "启动代理", Disabled: running, Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayOperation("start") }},
-		&mygo.MenuItem{Label: "停止代理", Disabled: !running, Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayOperation("stop") }},
-		&mygo.MenuItem{Label: "代理模式", Submenu: modeItems},
-		&mygo.MenuItem{Label: "切换节点", Submenu: nodeItems},
-		&mygo.MenuItem{
-			Label:    "复制终端代理命令",
-			Disabled: !running || v.Ports.MixedPort <= 0,
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				if v.Ports.MixedPort > 0 {
-					mygo.Clipboard.WriteText(formatProxyExportCommand(v.Ports.MixedPort))
-				}
-			},
-		},
-		mygo.Separator(),
-		&mygo.MenuItem{
-			ID:      "login",
-			Label:   "登录时启动",
-			Type:    mygo.MenuItemCheckbox,
-			Checked: v.OpenAtLogin,
-			Click:   func(item *mygo.MenuItem, _ *mygo.Window) { d.changeLoginItem(item.IsChecked()) },
-		},
-		&mygo.MenuItem{Label: "打开设置…", Click: func(*mygo.MenuItem, *mygo.Window) { d.openSettingsFromMenu() }},
-		&mygo.MenuItem{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCheckUpdate() }},
-		mygo.Separator(),
-		&mygo.MenuItem{Label: "显示桌宠", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(func() { d.showPetLocked(true) }) }},
-		&mygo.MenuItem{Label: "右下贴边", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.dockPetBottomRightLocked) }},
-		&mygo.MenuItem{Label: "隐藏桌宠", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(func() { d.hidePetLocked(true) }) }},
-		mygo.Separator(),
-	)
+	if len(choices) == 0 {
+		return nil
+	}
+	items = append(items, mygo.Separator())
+	const quick = 8
+	if len(choices) > quick {
+		items = append(items, choices[:quick]...)
+		return append(items, &mygo.MenuItem{Label: "更多节点", Submenu: choices[quick:]})
+	}
+	return append(items, choices...)
+}
+
+func buildQuickMenu(d *Desktop, v traySnapshotView, pet bool) []*mygo.MenuItem {
+	running := v.Status == "running"
+	status := formatTrayStatusLine(v)
+	if running && v.TUN {
+		status += "  TUN"
+	}
+	items := []*mygo.MenuItem{{Label: status, Disabled: true}}
+	if !pet {
+		if detail := formatTrayDetailLine(v); detail != "" {
+			items = append(items, &mygo.MenuItem{ID: "usage", Label: detail, Disabled: true})
+		}
+	}
+	label, op := "启动代理", "start"
+	if running {
+		label, op = "停止代理", "stop"
+	} else if v.Status == "failed" {
+		label, op = "重试恢复", "stop"
+	}
+	items = append(items, mygo.Separator(), &mygo.MenuItem{Label: label, Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayOperation(op) }})
+	if running && v.Mode != "direct" {
+		if nodes := trayNodeItems(d, v); len(nodes) > 0 {
+			items = append(items, &mygo.MenuItem{Label: "切换节点", Submenu: nodes})
+		}
+	}
+	if !pet || running {
+		items = append(items, &mygo.MenuItem{Label: "代理模式", Submenu: trayModeItems(d, v.Mode)})
+	}
+	open := &mygo.MenuItem{Label: "打开 YouYu", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.showMain) }}
+	hide := &mygo.MenuItem{Label: "隐藏桌宠", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(func() { d.hidePetLocked(true) }) }}
+	dock := &mygo.MenuItem{Label: "移到右下角", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.dockPetBottomRightLocked) }}
+	if pet {
+		return append(items, mygo.Separator(), open, dock, hide)
+	}
+	if running && v.Ports.MixedPort > 0 {
+		items = append(items, &mygo.MenuItem{Label: fmt.Sprintf("复制终端代理命令  :%d", v.Ports.MixedPort), Click: func(*mygo.MenuItem, *mygo.Window) {
+			mygo.Clipboard.WriteText(formatProxyExportCommand(v.Ports.MixedPort))
+		}})
+	}
+	items = append(items, mygo.Separator(), open)
+	if d.petVisible {
+		items = append(items, hide, dock)
+	} else {
+		items = append(items, &mygo.MenuItem{Label: "显示桌宠", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(func() { d.showPetLocked(true) }) }})
+	}
+	items = append(items, mygo.Separator(),
+		&mygo.MenuItem{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { d.openSettingsFromMenu() }},
+		&mygo.MenuItem{ID: "login", Label: "登录时启动", Type: mygo.MenuItemCheckbox, Checked: v.OpenAtLogin, Click: func(item *mygo.MenuItem, _ *mygo.Window) { d.changeLoginItem(item.IsChecked()) }},
+		&mygo.MenuItem{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCheckUpdate() }})
 	if runtime.GOOS == "windows" {
 		items = append(items, &mygo.MenuItem{Label: "网络修复…", Click: func(*mygo.MenuItem, *mygo.Window) { go d.repairFromTray() }})
 	}
-	items = append(items, &mygo.MenuItem{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }})
-	return items
+	return append(items, mygo.Separator(), &mygo.MenuItem{Label: "退出 YouYu", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }})
 }
 
 func (d *Desktop) repairFromTray() {
@@ -401,13 +383,14 @@ func (d *Desktop) trayRefreshWorker() {
 // Compare only the fields that change menu structure or labels. Test progress
 // and usage have their own updates and never invalidate node menu items.
 func (v traySnapshotView) sameMenu(other traySnapshotView) bool {
-	return v.Status == other.Status && v.Mode == other.Mode && v.Strategy == other.Strategy &&
+	return v.Status == other.Status && v.TUN == other.TUN && v.Mode == other.Mode && v.Strategy == other.Strategy &&
 		v.CurrentNode == other.CurrentNode && v.OpenAtLogin == other.OpenAtLogin && v.Ports == other.Ports &&
 		v.CurrentDelay == other.CurrentDelay && v.FastestName == other.FastestName && slices.Equal(v.Nodes, other.Nodes)
 }
 
 func newTrayRefresh(snapshot biz.AppSnapshot) *trayRefresh {
 	view := traySnapshotView{revision: snapshot.NodesRevision, Status: snapshot.Status, Mode: snapshot.Mode, Strategy: snapshot.Strategy, CurrentNode: snapshot.CurrentNode}
+	view.TUN = snapshot.Features.TUNEnabled
 	view.Traffic.TodayUpload = snapshot.Traffic.TodayUpload
 	view.Traffic.TodayDownload = snapshot.Traffic.TodayDownload
 	return &trayRefresh{view: view, nodes: snapshot.Nodes}

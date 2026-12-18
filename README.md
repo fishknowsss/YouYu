@@ -1,10 +1,27 @@
-# YouYu
+<p align="center"><a href="https://fishknowsss.github.io/YouYu/"><img src="docs/assets/youyu-icon.png" width="96" height="96" alt="YouYu"></a></p>
 
-YouYu 是 Fishknowsss 个人开发的免费开源软件，为 Windows x64 与 macOS Apple Silicon 提供 Mihomo 桌面客户端。小白模式一键启停，专业模式可选节点、测延迟和带宽、检查连通性、管理订阅与导出诊断。请自备订阅。
+<h1 align="center">YouYu</h1>
 
-[官网](https://fishknowsss.github.io/YouYu/)　[使用指南](https://fishknowsss.github.io/YouYu/guide.html)　[更新记录](CHANGELOG.md)　[反馈问题](https://github.com/fishknowsss/YouYu/issues)
+<p align="center">适用于 macOS 和 Windows 的免费开源 Mihomo 客户端<br>一键连接，手动选点或自动测速，也可以让小鱿鱼住在桌面上。</p>
 
-## 稳定版下载
+<p align="center">
+  <a href="https://fishknowsss.github.io/YouYu/#download">下载安装</a>　<a href="https://fishknowsss.github.io/YouYu/#features">在线试用</a>　<a href="https://fishknowsss.github.io/YouYu/#guide">使用指南</a>　<a href="CHANGELOG.md">更新记录</a>　<a href="https://github.com/fishknowsss/YouYu/issues">反馈问题</a>
+</p>
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/mac/easy-light.webp" alt="浅色小白模式，中间的小鱿鱼是连接按钮"><br>小白模式　点一下连接，再点一下停止。</td>
+<td width="50%"><img src="docs/screenshots/mac/home-dark.webp" alt="深色专业首页，显示当前节点、延迟、代理模式和流量"><br>专业模式　切换线路，查看流量和连接状态。</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/mac/nodes-light.webp" alt="节点列表，按延迟排序或逐个测试带宽"><br>节点　按延迟排序，单独测试下载带宽。</td>
+<td width="50%"><img src="docs/screenshots/mac/test-dark.webp" alt="连通性测试，列出包含 ChatGPT 在内的 15 个站点"><br>测试　检查 15 个站点的出口、耗时和线路。</td>
+</tr>
+</table>
+
+以上截图来自 [2.0 交互演示](https://fishknowsss.github.io/YouYu/#features)，使用示例订阅和流量。两个平台都包含完整功能与离线内核，请自备订阅。
+
+## 下载与安装
 
 <!-- published -->
 | 平台 | 安装包 | 校验 |
@@ -13,23 +30,58 @@ YouYu 是 Fishknowsss 个人开发的免费开源软件，为 Windows x64 与 ma
 | macOS 14+ Apple Silicon | [YouYu 2.0.0](https://github.com/fishknowsss/YouYu/releases/download/v2.0.0/YouYu-2.0.0-arm64.dmg) | [发布记录](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.0) |
 <!-- /published -->
 
-从 1.x 升级请手动下载安装包。先停止代理、关闭旧版开机启动并退出，备份应用和数据。Windows 版安装到当前用户目录，Mac 版请将 YouYu 拖入“应用程序”。
+Mac 版适用于 Apple Silicon（ARM64），打开 DMG 后拖入“应用程序”。Windows 版适用于 Intel 或 AMD 的 x86-64 电脑，运行 EXE 安装到当前用户目录。
 
-## 使用 YouYu
+Windows 可能显示“未知发布者”，Mac 版使用本地签名，未经 Apple 公证。安装前请核对发布页中的 SHA256 清单。应用内更新还会验证 Ed25519 签名。
 
-Windows 和 Mac 共用 MyGo、Go 业务核心、React 界面、接口与测试。两个平台均包含桌宠、完整功能入口及一份离线 Mihomo 内核，安装包不带订阅。内核启用 gVisor，保留 WireGuard、Tailscale、SSH 等全部上游出站类型。界面以 Mac 稳定版为基准，保留各自的窗口、托盘或菜单栏、系统代理、TUN 权限和安全存储。
+## 第一次连接
 
-- 2.0 采用免费分发方式。Windows 可能提示“未知发布者”，Mac 应用使用本地签名，未经 Apple 公证。请核对官方 Release 的 SHA256 清单，保留系统安全保护。应用内更新还会核对 Ed25519 签名。
-- Mac 保留独立的 TUN 服务。每次开机后首次启用 TUN 或更新应用后首次使用时，按系统提示授权。普通代理无需此授权。关闭 TUN 或退出会停止隧道。
-- 首次启动直接进入本地模式。在专业模式的“设置”里保存自己的订阅，回到首页启动。桌宠使用独立透明窗口，不需要额外的浏览器进程。双击桌宠可打开主窗口，在托盘或菜单栏可关闭或重新显示桌宠。
-- Windows 双击即可使用，也支持右键“以管理员身份运行”。再次打开会唤回已有窗口。开启 TUN 时，只有缺少权限才会请求系统授权。安装和更新都只作用于当前用户。
-- 云服务默认关闭。仅在专业模式左下角连续点击版本号 7 次打开管理窗口。开启后可登记或切换身份、管理设备名称、编辑有权限的配置、同步订阅、上报流量和接收通知。启用时沿用旧身份，待验证的用户需重新输入口令。设备签名密钥由本机安全存储保护。关闭后使用本机设置，旧身份和未确认批次保留。软件更新独立于云服务。
-- 同一次运行内，重连复用刚更新的订阅，刷新周期从上次成功获取开始计算。节点页的“启动并更新”会获取新订阅并连接。连接等待时再次点击电源键可取消。已连接时可取消订阅更新并保留现有连接。普通启动首次连接时先取新内容，失败时保留上次可用副本。
-- 专业模式“测试”按需检测 15 个站点，完成后首页显示当前节点当天的可用度。停止测试会取消未完成的请求。首页直接使用节点列表已有的延迟数据。点击“自动”优先复用最近一分钟的可用结果，需要时再分批测速。手选节点会取消这次自动选择。
-- 用内置规则和自动选点时，若 GitHub 发布文件持续下载缓慢，YouYu 会尝试让后续下载连接使用同组的其他可用节点。原连接会继续传输。若下载工具没有自动重试，可重新开始下载。手动选点后，下载也会跟随你的选择。
+1. 在窗口顶部切到专业模式，打开“设置”，粘贴订阅地址并保存。
+2. 回到首页，选择“规则”，点“启动代理”。如果系统请求修改网络配置，请核对发起应用。Mac 的 TUN 另需授权。
+3. 访问不顺时，到“节点”里点“全部测速”，换个节点，再到“测试”里检查目标网站。需要获取最新节点时，点“更新订阅”。
+
+关闭窗口后，代理可以继续运行。用菜单栏或系统托盘切换节点、启停代理或隐藏桌宠。双击小鱿鱼可打开主窗口。
+
+<details>
+<summary>查看桌宠与设置</summary>
+
+| 桌宠的 24 种动作 | 本机订阅、刷新间隔和 TUN |
+| --- | --- |
+| ![桌宠预览](docs/screenshots/mac/pet-light.webp) | ![设置页](docs/screenshots/mac/settings-dark.webp) |
+
+</details>
+
+<details>
+<summary>本机设置和云端配置有什么区别？</summary>
+
+默认无需登记，订阅保存在本机。需要使用云服务时，在专业模式左下角连续点击版本号 7 次，打开云服务面板。启用后可管理身份和设备、同步订阅与配置、上报用量并接收通知。
+
+云端提供的订阅和规则在设置页只读。获得编辑权限后，在“云服务”中打开“云端配置”修改。停用后恢复本机设置，保留原身份和待报用量，停用期间的用量只记在本机。软件更新独立工作。
+
+</details>
+
+<details>
+<summary>连接、订阅刷新与故障排查</summary>
+
+- 本次运行内重连可复用刚更新的订阅。首次连接会尝试获取新内容，失败时保留上次可用副本。正在连接时可再次点击电源键取消。已连接时取消订阅更新会保留现有连接。
+- 自动选择优先使用最近一分钟测得的可用结果，必要时分批测速。手选节点会取消自动选择。使用内置规则和自动选点时，GitHub 发布文件持续下载缓慢，后续下载连接可尝试同组其他可用节点。原连接会继续传输。
+- 在设置中点击“修复”可检查当前连接。仍有问题时请导出诊断，检查并移除个人信息后再反馈。安全漏洞请按[安全策略](.github/SECURITY.md)私下报告。
+
+</details>
+
+<a id="upgrade"></a>
+## 从 1.x 升级
+
+请先停止代理，同步用量，关闭旧版开机启动并退出。备份旧应用和完整数据目录后，手动下载安装新版。两代应用请勿同时运行。
+
+<details>
+<summary>数据目录、迁移与回退</summary>
+
 - 初次迁移在旧档案旁建立独立的 `v2` 子目录。Windows 位于 `%APPDATA%\YouYu`，Mac 位于 `~/Library/Application Support/YouYu`。先在旧版停止代理、同步用量并关闭开机启动，退出后备份整个目录再升级。Windows 首次迁移或接续旧用量时，如果旧版仍占用数据，请先退出旧版再重试。请勿同时运行两代程序或复制身份凭据给其他人。
 - 本地模式只读旧档案。明确启用云服务后，如有尚未编号的旧用量，首次补报前会在原目录保留 `traffic.before-youyu2.json`，并为两版写入相同的待报编号。回退时沿用当前的 `traffic.json`，避免恢复过期副本导致重复计量。
 - 回到旧版前先停止代理、确认系统网络恢复并退出 2.0。保留新旧档案，使用原版应用及原档案。备份或恢复 2.0 数据时复制整个 `v2` 目录，包括本机流量主档 `local-usage.json`、同名的 `.bak`、`.initialized` 和可能存在的 `.delta` 增量。主档损坏或丢失时会尝试用备份恢复，损坏原件以 `.damaged-*` 留存。若提示无法安全恢复，退出后先保留当前目录，再从同一次备份成套还原本机流量文件，避免混入其他日期的增量或覆盖云端待报记录。2.0 中新增的数据不会自动反写旧版。升级回退、云端补报和双端原生回归的实测范围见 [LOG.md](LOG.md)。
+
+</details>
 
 ## 从源码运行
 
@@ -59,7 +111,7 @@ npm run build
 
 原生应用和构建脚本位于 [native/mygo](native/mygo)，业务代码位于 [internal/biz](native/mygo/internal/biz)，共享前端位于 [src](src)。[site](site) 只包含官网模板和无真实用户数据的演示。云服务在 [cloudflare/youyu-traffic](cloudflare/youyu-traffic) 独立维护。
 
-维护时阅读 [工程约定](AGENTS.md)、[进度与交接](LOG.md) 和 [发布检查清单](docs/release-packaging.md)。请先脱敏诊断内容，不要公开订阅、身份凭据和私人数据。安全问题按 [SECURITY.md](SECURITY.md) 处理。
+维护时阅读 [工程约定](AGENTS.md)、[进度与交接](LOG.md) 和 [发布检查清单](docs/release-packaging.md)。请先脱敏诊断内容，不要公开订阅、身份凭据和私人数据。安全问题按 [SECURITY.md](.github/SECURITY.md) 处理。
 
 ## 许可证与署名
 
@@ -67,4 +119,4 @@ Copyright (c) 2026 Fishknowsss
 
 自 2.0 起，YouYu 自有代码和文档按 [GNU GPL 第 3 版](LICENSE)（`GPL-3.0-only`）提供。分发修改版时请标明改动，并按许可证提供对应源码。此前已按 MIT 发布的版本继续适用原许可。项目不提供任何担保。
 
-[品牌与原创美术](BRANDING.md)另列使用说明。Mihomo 以独立进程运行，随包保留 [GPL 3.0](resources/mihomo/LICENSE-GPL-3.0.txt) 和[对应源码说明](resources/mihomo/SOURCE.md)。第三方组件保留各自的[许可与署名](THIRD-PARTY-NOTICES.txt)。
+[品牌与原创美术](resources/BRANDING.md)另列使用说明。Mihomo 以独立进程运行，随包保留 [GPL 3.0](resources/mihomo/LICENSE-GPL-3.0.txt) 和[对应源码说明](resources/mihomo/SOURCE.md)。第三方组件保留各自的[许可与署名](resources/THIRD-PARTY-NOTICES.txt)。

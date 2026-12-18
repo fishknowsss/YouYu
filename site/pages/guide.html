@@ -1,102 +1,43 @@
-<div class="guide-layout page-width">
-  <aside class="guide-toc" aria-label="使用指南目录">
-    <p>使用指南</p>
-    <nav aria-label="本页目录">
-      <a href="#start">安装与开始</a>
-      <a href="#modes">两种模式</a>
-      <a href="#nodes">节点与测试</a>
-      <a href="#network">设置与修复</a>
-      <a href="#pet">桌宠交互</a>
-      <a href="#update">更新与帮助</a>
-    </nav>
-  </aside>
-  <div class="guide-content">
-    <header class="page-intro">
-      <h1>开始使用 YouYu</h1>
-      <p>先完成安装和订阅设置，之后按自己的习惯使用。</p>
-    </header>
-    <section id="start">
-      <h2>安装与开始</h2>
+<section id="guide" class="section page-width">
+  <h2>使用指南</h2>
+  <div class="guide-grid">
+    <article id="start">
+      <h3>第一次连接</h3>
       <ol>
-        <li>
-          在<a href="download.html">下载页</a>选择适合系统的安装包：macOS（Apple Silicon）打开 DMG 后将 YouYu
-          拖入“应用程序”，Windows 运行安装包。
-        </li>
-        <li>{{start}}</li>
-        <li>
-          进入专业模式的“设置”（macOS 可按 <code>Cmd + ,</code> 直达），填写并保存自己的订阅地址。公开安装包不内置订阅。
-        </li>
-        <li>
-          启动代理，等待连接状态更新。日常启停可以使用小白模式，macOS
-          也可以直接通过菜单栏切换节点、选最快节点或立即测速。
-        </li>
+        <li>打开专业模式，进入“设置”。</li>
+        <li>粘贴订阅地址，点“保存”。YouYu 不提供订阅。</li>
+        <li>回到首页，点“启动代理”。显示已连接后即可使用。</li>
       </ol>
-      <p>两个平台均内置离线 Mihomo 内核。{{windowBehavior}}</p>
-    </section>
-    <section id="modes">
-      <h2>小白模式与专业模式</h2>
-      <p>
-        两种模式包含在同一个安装包中。小白模式保留中央连接按钮和状态反馈。专业模式提供首页、节点、测试、桌宠和设置页面。
-      </p>
-      <p>{{modeSwitch}}</p>
-      <figure class="guide-image">
-        <img
-          src="screenshots/mac/home-light.webp"
-          width="1770"
-          height="1180"
-          loading="lazy"
-          alt="YouYu macOS 专业模式控制台，液态玻璃界面与左侧页面导航"
-        />
-        <figcaption>专业模式：集中显示当前节点、延迟、代理模式、运行数据与诊断状态。</figcaption>
-      </figure>
-      <a class="story-link" href="index.html#features">在网页里试试 <span aria-hidden="true">↗</span></a>
-    </section>
-    <section id="nodes">
-      <h2>选择节点，检查连接</h2>
-      <p>
-        在“节点”中可以按默认或延迟排序、单独测速、全部测速或切换节点，并自动标注当前最快可用节点。全部测速期间仍可选择节点，也可以随时停止。切换后，首页与菜单栏会实时同步。
-      </p>
-      <p>
-        “测试”中提供 Steam、AI 服务、短链与常用站点等 15
-        项检查。开启代理后测试，展开任意一项即可查看耗时、出口信息和实际策略链。
-      </p>
-      <p>规则模式按目标分流，全局模式使用代理，直连模式直接访问。需要时可在专业模式首页或菜单栏快速切换。</p>
-    </section>
-    <section id="network">
-      <h2>设置与网络修复</h2>
-      <p>
-        “设置”集中提供订阅、规则来源、TUN 和订阅刷新周期。修改后保存设置。启用 TUN 或执行修复时，会按需请求管理员授权。
-      </p>
+      <p>{{start}}</p>
+    </article>
+    <article id="modes">
+      <h3>选择连接方式</h3>
+      <p>{{modeSwitch}}小白模式只需点中央按钮就能启停代理。</p>
+      <p>日常使用选“规则”，按访问目标分流。“全局”让接管的流量通过代理，“直连”让它直接访问目标。</p>
+      <p>{{windowBehavior}}</p>
+    </article>
+    <article id="nodes">
+      <h3>某个网站打不开？</h3>
+      <p>连接后到“测试”检查对应站点，点开结果查看耗时、出口和实际线路。节点延迟低，也可能无法访问某个站点。</p>
+      <p>在“节点”里点“全部测速”，按延迟排序，换一个节点后再测。也可以回首页点“自动”。</p>
+    </article>
+    <article id="network">
+      <h3>代理和网络修复</h3>
+      <p>需要接管不使用系统代理的应用时，可在设置中开启 TUN。Mac 重启或升级后首次使用 TUN 时需按提示授权。</p>
       <p>{{repairGuide}}</p>
-      <p>继续排查时，导出诊断并描述发生问题的操作。诊断会脱敏，提交前也请检查内容，避免公开自己的订阅和凭据。</p>
-    </section>
-    <section id="pet">
-      <h2>和桌宠互动</h2>
-      <ul>
-        <li>单击或使用 Enter / Space：挥手打招呼。</li>
-        <li>按住后拖动：提起、随方向游动；松手停在原地，靠近屏幕左右/顶/底边缘时自动磁吸贴边。</li>
-        <li>双击：跳跃并恢复软件主窗口。</li>
-        <li>贴边自治：靠左右边缘自动探头、每隔数秒眨眼并侧睡；贴顶栏倒挂小憩，贴底栏安静趴睡。</li>
-      </ul>
-      <p>专业模式的“桌宠”页可以预览 24 种状态。在托盘或菜单栏中可以隐藏或显示桌宠。</p>
-      <a class="story-link" href="index.html#companion">体验网页桌宠 <span aria-hidden="true">↗</span></a>
-    </section>
-    <section id="update">
-      <h2>更新与帮助</h2>
-      <p>在“设置”中检查更新，按提示下载和安装。如果应用内更新失败，先退出软件，再运行对应系统的安装包。</p>
-      <p>{{updateGuide}}</p>
-      <div class="guide-next">
-        <a href="changelog.html"><span>查看变化</span><strong>更新记录 ↗</strong></a
-        ><a href="https://github.com/fishknowsss/YouYu/issues"
-          ><span>一般问题与建议</span><strong>GitHub Issues ↗</strong></a
-        >
-      </div>
       <p>
-        安全问题请按<a href="https://github.com/fishknowsss/YouYu/blob/main/SECURITY.md">现有安全策略</a
-        >私下报告。开发、贡献和更完整的功能说明见<a href="https://github.com/fishknowsss/YouYu/blob/main/README.md"
-          >项目 README</a
-        >。
+        仍有问题时请导出诊断，检查并移除私人信息后再<a href="https://github.com/fishknowsss/YouYu/issues">反馈问题</a>。
       </p>
-    </section>
+    </article>
+    <article id="pet">
+      <h3>桌宠和快捷操作</h3>
+      <p>单击小鱿鱼打招呼，双击打开主窗口。按住可拖动，靠近屏幕边缘会自动贴边。</p>
+      <p>关闭主窗口后，代理仍可继续运行。在 Mac 菜单栏或 Windows 托盘可以切换节点、隐藏桌宠或退出应用。</p>
+    </article>
+    <article id="update">
+      <h3>更新与回退</h3>
+      <p>在设置中检查更新。{{updateGuide}}</p>
+      <a href="https://github.com/fishknowsss/YouYu#upgrade">备份和回退说明 ↗</a>
+    </article>
   </div>
-</div>
+</section>

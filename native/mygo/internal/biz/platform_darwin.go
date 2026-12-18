@@ -7,17 +7,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
 
 type darwinPlatformAdapter struct {
 	helperPath string
+	proxyMu    sync.Mutex
+	proxy      *proxySession
 }
 
 // NewDefaultPlatformAdapter creates the macOS platform adapter backed by
@@ -65,35 +69,105 @@ func (p *darwinPlatformAdapter) ResolvePhysicalUplink(ctx context.Context) (stri
 	return ValidatePhysicalInterface(string(out))
 }
 
-func (p *darwinPlatformAdapter) runAction(ctx context.Context, args ...string) error {
+type proxySession struct {
+	cmd     *exec.Cmd
+	journal string
+	in      io.WriteCloser
+	out     *bufio.Scanner
+}
+
+func (p *darwinPlatformAdapter) closeProxySession() {
+	p.proxyMu.Lock()
+	defer p.proxyMu.Unlock()
+	p.endProxy()
+}
+
+func (p *darwinPlatformAdapter) endProxy() {
+	if s := p.proxy; s != nil {
+		_ = s.in.Close()
+		_ = s.cmd.Wait()
+		p.proxy = nil
+	}
+}
+
+// Serialize one request and its reply, including cancellation. Never replay
+// an interrupted write: the journal may already require restoration.
+func (p *darwinPlatformAdapter) runAction(ctx context.Context, op, recordPath string, port int) error {
+	p.proxyMu.Lock()
+	defer p.proxyMu.Unlock()
 	c, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(c, p.helperPath, args...).CombinedOutput()
-	if err != nil {
-		detail := strings.TrimSpace(string(out))
-		if detail != "" {
+	if err := c.Err(); err != nil {
+		return err
+	}
+	if p.proxy != nil && p.proxy.journal != recordPath {
+		p.endProxy()
+	}
+	if p.proxy == nil {
+		cmd := exec.Command(p.helperPath, "proxy-session", recordPath)
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			return err
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			in.Close()
+			return err
+		}
+		if err = cmd.Start(); err != nil {
+			in.Close()
+			out.Close()
+			return err
+		}
+		p.proxy = &proxySession{cmd, recordPath, in, bufio.NewScanner(out)}
+	}
+	s := p.proxy
+	done := make(chan struct{})
+	stop := context.AfterFunc(c, func() { _ = s.cmd.Process.Kill(); close(done) })
+	command := op
+	if op != "restore" {
+		command = fmt.Sprintf("%s %d", op, port)
+	}
+	_, err := fmt.Fprintln(s.in, command)
+	read := err == nil && s.out.Scan()
+	if !stop() {
+		<-done
+		p.endProxy()
+		return c.Err()
+	}
+	if read {
+		line := s.out.Text()
+		if line == "ok" {
+			return nil
+		}
+		if detail, ok := strings.CutPrefix(line, "error "); ok && detail != "" {
 			return errors.New(detail)
 		}
-		return errors.New("无法更新 macOS 网络设置")
 	}
-	return nil
+	_ = s.cmd.Process.Kill()
+	p.endProxy()
+	return errors.New("系统代理会话已中断，请重试")
+}
+
+func (p *darwinPlatformAdapter) resumeSystemProxy(ctx context.Context, recordPath string, mixedPort int) error {
+	return p.runAction(ctx, "resume", recordPath, mixedPort)
 }
 
 func (p *darwinPlatformAdapter) EnableSystemProxy(ctx context.Context, recordPath string, mixedPort int) error {
-	return p.runAction(ctx, "enable", recordPath, fmt.Sprintf("%d", mixedPort))
+	return p.runAction(ctx, "enable", recordPath, mixedPort)
 }
 
 // Network services on macOS have separate proxy preferences. Carry ownership
 // across a service change without releasing the listener or prompting again.
 func (p *darwinPlatformAdapter) RebindSystemProxy(ctx context.Context, recordPath string, mixedPort int) error {
-	return p.runAction(ctx, "rebind", recordPath, fmt.Sprint(mixedPort))
+	return p.runAction(ctx, "rebind", recordPath, mixedPort)
 }
 
 func (p *darwinPlatformAdapter) RestoreSystemProxy(ctx context.Context, recordPath string) error {
 	if _, err := os.Lstat(recordPath); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	return p.runAction(ctx, "restore", recordPath)
+	return p.runAction(ctx, "restore", recordPath, 0)
 }
 
 func (p *darwinPlatformAdapter) WatchNetwork(ctx context.Context, emit func(string)) error {

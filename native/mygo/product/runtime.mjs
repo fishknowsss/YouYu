@@ -105,7 +105,7 @@ export function stageRuntime(resources) {
     [join(root, 'resources/mihomo/LICENSE-GPL-3.0.txt'), 'Mihomo-LICENSE.txt'],
     [join(root, 'src/renderer/desktop/liquid-glass/LICENSE'), 'Liquid-Glass-UI-LICENSE.txt'],
     [join(root, 'LICENSE'), 'YouYu-LICENSE.txt'],
-    [join(root, 'THIRD-PARTY-NOTICES.txt'), 'THIRD-PARTY-NOTICES.txt'],
+    [join(root, 'resources', 'THIRD-PARTY-NOTICES.txt'), 'THIRD-PARTY-NOTICES.txt'],
     [join(root, 'resources/traffic-api-url.txt'), 'traffic-api-url.txt']
   ])
     copyRuntimeFile(source, join(resources, name));

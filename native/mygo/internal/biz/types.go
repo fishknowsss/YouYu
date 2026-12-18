@@ -108,9 +108,10 @@ type StrategyGroup struct {
 }
 
 type RuntimeConnectionMetadata struct {
-	Network string `json:"network"`
-	Host    string `json:"host"`
-	Process string `json:"process"`
+	PendingHTTPS bool   `json:"pendingHTTPS,omitempty"`
+	Network      string `json:"network"`
+	Host         string `json:"host"`
+	Process      string `json:"process"`
 }
 
 type RuntimeConnectionStats struct {

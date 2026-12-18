@@ -12,13 +12,13 @@
       return {
         image: dark ? 'screenshots/mac/easy-dark.webp' : 'screenshots/mac/easy-light.webp',
         alt: 'YouYu macOS 小白模式，380×420 紧凑液态玻璃窗口，一键启停代理',
-        caption: '小白模式：紧凑 380×420 液态玻璃小窗，一个按钮连接或停止代理。'
+        caption: '小白模式可一键启停代理。'
       };
     }
     return {
       image: dark ? 'screenshots/mac/home-dark.webp' : 'screenshots/mac/home-light.webp',
       alt: 'YouYu macOS 专业模式，显示当前节点、延迟、流量和诊断',
-      caption: '专业模式：macOS 原生液态玻璃界面，集中查看节点、流量与连接状态。'
+      caption: '专业模式可查看延迟、流量和诊断记录。'
     };
   };
 
@@ -33,8 +33,6 @@
   const macCta = document.querySelector('[data-platform-cta="mac"]');
   const winCta = document.querySelector('[data-platform-cta="win"]');
   if (isWindowsVisitor && macCta && winCta) {
-    winCta.classList.remove('button-secondary');
-    macCta.classList.add('button-secondary');
     winCta.parentElement.prepend(winCta);
   }
 

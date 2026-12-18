@@ -4,6 +4,7 @@ package route
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/metacubex/chi/render"
@@ -20,9 +21,10 @@ type waitingConnection struct {
 	Upload   int64     `json:"upload"`
 	Download int64     `json:"download"`
 	Metadata struct {
-		Host    string    `json:"host"`
-		Network C.NetWork `json:"network"`
-		Process string    `json:"process"`
+		Host         string    `json:"host"`
+		Network      C.NetWork `json:"network"`
+		Process      string    `json:"process"`
+		PendingHTTPS bool      `json:"pendingHTTPS,omitempty"`
 	} `json:"metadata"`
 }
 
@@ -61,6 +63,19 @@ func getConnectionSummary(w http.ResponseWriter, r *http.Request) {
 	render.JSON(w, r, readDesktopUsage(r.URL.Query().Get("sample") == "1"))
 }
 
+// On some systems the originating PID is unavailable even for local
+// clients. Never export arbitrary unidentified destinations as a result.
+func pendingDesktopHTTPS(md *C.Metadata) bool {
+	if md.Type != C.HTTPS || !md.SrcIP.IsLoopback() || md.DstPort != 443 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSuffix(md.Host, ".")) {
+	case "chatgpt.com", "ws.chatgpt.com", "api.openai.com":
+		return true
+	}
+	return false
+}
+
 func readDesktopUsage(sample bool) connectionSummary {
 	manager := statistic.DefaultManager
 	var result connectionSummary
@@ -77,10 +92,11 @@ func readDesktopUsage(sample bool) connectionSummary {
 			return true
 		}
 		md := info.Metadata
-		if md == nil || md.NetWork != C.TCP || md.Process == "" || md.Host == "" {
+		if md == nil || md.NetWork != C.TCP || md.Host == "" || (md.Process == "" && !pendingDesktopHTTPS(md)) {
 			return true
 		}
 		row := waitingConnection{ID: t.ID(), Start: info.Start, Upload: info.UploadTotal.Load()}
+		row.Metadata.PendingHTTPS = md.Process == ""
 		row.Metadata.Host, row.Metadata.Network, row.Metadata.Process = md.Host, md.NetWork, md.Process
 		result.Waiting = append(result.Waiting, row)
 		return true

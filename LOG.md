@@ -1,5 +1,15 @@
 # YouYu 2.0 开发与交接
 
+## 2026-12-19，2.0.0 后的官网和客户端修订
+
+基线 main 0d38c17，分支 fix/desktop-and-site。目标是修复线上演示丢失主窗样式、简化导航与仓库、避免每次启停都新建授权、识别长时间无首包的连接并精简菜单。公开下载仍为 v2.0.0，不替换原包。
+
+- 官网与桌面共用 mainWindowStyles.ts。合并下载、指南和更新记录，原网址只保留书签兼容入口。README 双栏图来自 Chrome 中的 2.0 演示夹具。Chrome 1440 和 390 宽度检查了六个场景、快速反向切换、外观跟随及手动覆盖、旧指南链接、桌宠和移动端缩放。改动前线上 HTML 与本地一致。GitHub About 和主题已更新回读。根目录减少六项，保留第三方许可的包内文件名。
+- mac-v1.8.21 的有权账号可在设置保存时提交修改。2.0 保留云服务内的编辑和同步，设置页区分托管与本地。菜单按运行状态显示启停或重试，桌宠用独立短菜单，手选节点置顶。macOS 非特权辅助程序在私有管道生命周期内复用系统授权，后台重连与切网不主动请求新权限，取消后保留恢复记录。
+- macOS 27.2 实验中，严格模式下的域名规则未触发进程识别，补查后在本机仍可能看不到来源。未知进程限本机 HTTP CONNECT 到 chatgpt.com、ws.chatgpt.com、api.openai.com 的 443 端口。两次采样核对连接、未变化的小额上传、零下载、超时与冷却。已收到数据的连接不干预。此路径在进程不可见时也可能覆盖其他应用到这三个地址的握手。无请求重放。Codex 日志有超时与连接重置，未能关联具体请求。
+- Apple Silicon、Go 1.27.3、Node 24。npm run build:core、validate:mihomo、build、site:build、validate:repo、typecheck、lint、vet、npm test 通过，含 286 个前端与工具链用例、两套 Go 测试、25 种出站和混合订阅。真实内核配合本地 CONNECT 夹具，TestLiveOpenAIWaitingSample 在旧路径失败，新路径通过。相关 go test -race 通过，Swift 隔离偏好事务、授权管道复用和取消、产品隔离联调通过。本地旧生成文件 native/mygo/.mygo/smoke.ts 导致格式检查报错，未修改该忽略文件。git checkout-index 导出的干净树 npm run format:check 通过。
+- 双端实窗及 Windows 安装检查以同一提交的 Validate 为准。个人设备授权弹窗次数、真实网络接管和长期 ChatGPT 会话待验。未改机器网络、登录项、生产 Worker、稳定标签或更新源。
+
 ## 2026-12-18，2.0.0 双端正式发布
 
 [PR #32](https://github.com/fishknowsss/YouYu/pull/32) 合入后的正式构建与公开标签 v2.0.0 指向 `efc36588518531acf6a46914cf0922e6f64c4e79`。两条临时修复分支已核对并清理。官网同步在此提交之后合入，正式标签和发布文件保持不变。
