@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,9 +14,9 @@ import (
 // Use the actual distribution files on a tag. Validate exercises the same
 // replacement and rollback path using disposable media from its native build.
 func TestMacDistribution(t *testing.T) {
-	dist, signed := os.LookupEnv("YOUYU_TEST_MAC_DIST")
+	dist, distribution := os.LookupEnv("YOUYU_TEST_MAC_DIST")
 	src := os.Getenv("YOUYU_TEST_APP_DIR")
-	if !signed && src == "" {
+	if !distribution && src == "" {
 		t.Skip("requires a native build or distribution")
 	}
 	root, err := os.MkdirTemp("/tmp", "yy-media-")
@@ -34,7 +35,7 @@ func TestMacDistribution(t *testing.T) {
 		}
 	}
 	version := os.Getenv("YOUYU_TEST_MAC_VERSION")
-	if signed {
+	if distribution {
 		if !filepath.IsAbs(dist) || !bundle.DesktopVersion(version) {
 			t.Fatal("missing release directory or version")
 		}
@@ -47,10 +48,9 @@ func TestMacDistribution(t *testing.T) {
 	}
 	base := filepath.Join(dist, "YouYu-"+version+"-arm64")
 	dmg, archive := base+".dmg", base+"-update.tar.gz"
-	if signed {
+	if distribution {
 		run("/usr/bin/codesign", "--verify", "--strict", dmg)
-		run("/usr/bin/xcrun", "stapler", "validate", dmg)
-		run("/usr/sbin/spctl", "--assess", "--type", "open", "--context", "context:primary-signature", dmg)
+		checkAdHoc(t, dmg)
 	} else {
 		stage := filepath.Join(root, "stage")
 		run("/usr/bin/ditto", src, filepath.Join(stage, "YouYu.app"))
@@ -77,8 +77,10 @@ func TestMacDistribution(t *testing.T) {
 		if _, err := bundle.Inspect(app, bundle.Mac, version); err != nil {
 			t.Fatal(err)
 		}
-		if signed {
-			run("/usr/sbin/spctl", "--assess", "--type", "execute", app)
+		if distribution {
+			for _, name := range []string{"", "Contents/Resources/mihomo", "Contents/Resources/youyu-platform", "Contents/Library/LaunchServices/studio.youyu.mac.tunnel"} {
+				checkAdHoc(t, filepath.Join(app, name))
+			}
 		}
 	}
 	checkApp()
@@ -144,8 +146,13 @@ func TestMacDistribution(t *testing.T) {
 	}
 	checkApp()
 	run("/usr/bin/cmp", filepath.Join(fromImage, bundle.EntryPoint(bundle.Mac)), entry)
-	if signed {
-		run("/usr/bin/xcrun", "stapler", "validate", app)
+	t.Logf("macOS %s image launch, failed launch rollback and archive replacement passed (distribution=%t)", version, distribution)
+}
+
+func checkAdHoc(t *testing.T, path string) {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "/usr/bin/codesign", "-d", "--verbose=4", path).CombinedOutput()
+	if err != nil || !bytes.Contains(out, []byte("Signature=adhoc\n")) || bytes.Contains(out, []byte("Authority=")) {
+		t.Fatalf("expected ad-hoc signature on %s: %v %.600s", filepath.Base(path), err, out)
 	}
-	t.Logf("macOS %s image launch, failed launch rollback and archive replacement passed (distribution=%t)", version, signed)
 }

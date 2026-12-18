@@ -79,8 +79,8 @@ switch (action) {
     break;
   case 'install':
     if (!win) throw new Error('此项使用 Windows 原生安装器');
-    // Only Build Desktop supplies an installer. Compare its payload with
-    // the signed directory from this build, never the development tree.
+    // Distribution tests supply an installer. Compare its payload with
+    // the release directory from this build, never the development tree.
     process.env.YOUYU_TEST_APP_DIR = join(
       native,
       process.env.YOUYU_TEST_SETUP ? '.cache/windows-release' : '.cache/windows'

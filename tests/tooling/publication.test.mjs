@@ -61,6 +61,21 @@ describe('two public downloads', () => {
     );
   });
 
+  it('builds without platform certificates and isolates the update key from both native builds', () => {
+    for (const [file, job] of [
+      ['validate', 'desktop'],
+      ['build-desktop', 'build']
+    ]) {
+      const workflow = parse(readFileSync(`.github/workflows/${file}.yml`, 'utf8'));
+      const build = JSON.stringify(workflow.jobs[job]);
+      expect(build).not.toMatch(/PFX|P12|signtool|notarytool|YOUYU_MAC_SIGN_ID|YOUYU_UPDATE_PRIVATE_KEY/);
+      for (const step of ['npm run dist:desktop', 'YOUYU_TEST_SETUP=', 'TestMacDistribution'])
+        expect(build).toContain(step);
+      if (file === 'build-desktop')
+        expect(JSON.stringify(workflow.jobs.assemble)).toContain('secrets.YOUYU_UPDATE_PRIVATE_KEY');
+    }
+  });
+
   it('validates the shared application natively on Windows and Mac', () => {
     const workflow = parse(readFileSync('.github/workflows/validate.yml', 'utf8'));
     const job = workflow.jobs.desktop;
