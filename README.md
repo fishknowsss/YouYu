@@ -1,6 +1,6 @@
 # YouYu
 
-YouYu 是 Windows x64 与 macOS Apple Silicon 上的 Mihomo 桌面客户端。小白模式一键启停，专业模式可选节点、测延迟和带宽、检查连通性、管理订阅与导出诊断。请自备订阅。
+YouYu 是 Fishknowsss 个人开发的免费开源软件，为 Windows x64 与 macOS Apple Silicon 提供 Mihomo 桌面客户端。小白模式一键启停，专业模式可选节点、测延迟和带宽、检查连通性、管理订阅与导出诊断。请自备订阅。
 
 [官网](https://fishknowsss.github.io/YouYu/)　[使用指南](https://fishknowsss.github.io/YouYu/guide.html)　[更新记录](CHANGELOG.md)　[反馈问题](https://github.com/fishknowsss/YouYu/issues)
 
@@ -59,6 +59,10 @@ npm run build
 
 维护时阅读 [工程约定](AGENTS.md)、[进度与交接](LOG.md) 和 [发布检查清单](docs/release-packaging.md)。请先脱敏诊断内容，不要公开订阅、身份凭据和私人数据。安全问题按 [SECURITY.md](SECURITY.md) 处理。
 
-## 许可证
+## 许可证与署名
 
-YouYu 自有代码使用 [MIT 许可证](LICENSE)。Mihomo 以独立进程运行，随包保留 [GPL 3.0](resources/mihomo/LICENSE-GPL-3.0.txt) 和[源码说明](resources/mihomo/SOURCE.md)。其余组件见[第三方声明](THIRD-PARTY-NOTICES.txt)。
+Copyright (c) 2026 Fishknowsss
+
+自 2.0 起，YouYu 自有代码和文档按 [GNU GPL 第 3 版](LICENSE)（`GPL-3.0-only`）提供。分发修改版时请标明改动，并按许可证提供对应源码。此前已按 MIT 发布的版本继续适用原许可。项目不提供任何担保。
+
+[品牌与原创美术](BRANDING.md)另列使用说明。Mihomo 以独立进程运行，随包保留 [GPL 3.0](resources/mihomo/LICENSE-GPL-3.0.txt) 和[对应源码说明](resources/mihomo/SOURCE.md)。第三方组件保留各自的[许可与署名](THIRD-PARTY-NOTICES.txt)。

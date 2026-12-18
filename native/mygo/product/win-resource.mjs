@@ -33,7 +33,8 @@ BEGIN
  BEGIN
   BLOCK "040904b0"
   BEGIN
-   VALUE "CompanyName", "118 Studio"
+   VALUE "CompanyName", "Fishknowsss"
+   VALUE "LegalCopyright", "Copyright (c) 2026 Fishknowsss"
    VALUE "FileDescription", "${name}"
    VALUE "InternalName", "${name}"
    VALUE "FileVersion", "${version}"
