@@ -1,50 +1,36 @@
-// go:build darwin
-
 #import "product/tun/Protocol.h"
-#import <ServiceManagement/ServiceManagement.h>
 static NSXPCConnection *connection;
 
-int YYTunnelRegistration(void) {
+const char *YYHostHash(void) {
   @autoreleasepool {
-    return (int)[SMAppService
-               daemonServiceWithPlistName:@"studio.youyu.mac.tunnel.plist"]
-        .status;
+    SecCodeRef code = NULL;
+    CFDictionaryRef details = NULL;
+    if (SecCodeCopySelf(kSecCSDefaultFlags, &code) != errSecSuccess)
+      return NULL;
+    OSStatus result = SecCodeCopySigningInformation(code, kSecCSSigningInformation, &details);
+    CFRelease(code);
+    if (result != errSecSuccess || !details) return NULL;
+    NSDictionary *info = CFBridgingRelease(details);
+    NSData *unique = info[(__bridge NSString *)kSecCodeInfoUnique];
+    if (unique.length != 20 || ![info[(__bridge NSString *)kSecCodeInfoIdentifier] isEqual:YYHost]) return NULL;
+    NSMutableString *hash = [NSMutableString string];
+    const uint8_t *bytes = unique.bytes;
+    for (NSUInteger i = 0; i < unique.length; i++) [hash appendFormat:@"%02x", bytes[i]];
+    return strdup(hash.UTF8String);
   }
 }
-const char *YYTunnelCall(const char *operation, int port) {
+const char *YYTunnelCall(const char *operation, int port, const char *label, const char *hash) {
   @autoreleasepool {
     NSString *op = [NSString stringWithUTF8String:operation];
-    SMAppService *service = [SMAppService
-        daemonServiceWithPlistName:@"studio.youyu.mac.tunnel.plist"];
     NSString *message = nil;
-    if ([op isEqual:@"authorize"]) {
-      if (!YYRequirement(YYService))
-        message = @"TUN 需要使用 Apple 签名的应用";
-      else if (service.status != SMAppServiceStatusEnabled) {
-        NSError *error = nil;
-        if (service.status != SMAppServiceStatusRequiresApproval)
-          [service registerAndReturnError:&error];
-        if (service.status == SMAppServiceStatusRequiresApproval) {
-          [SMAppService openSystemSettingsLoginItems];
-          message = @"请在登录项中允许 YouYu 后重新保存";
-        } else if (service.status != SMAppServiceStatusEnabled) {
-          message = @"请将 YouYu 放入应用程序文件夹，并允许后台服务";
-        }
-      }
-    } else if ([op isEqual:@"unregister-check"]) {
-      NSError *error = nil;
-      if (service.status != SMAppServiceStatusNotRegistered &&
-          ![service unregisterAndReturnError:&error])
-        message = @"临时 TUN 服务尚未注销";
-    } else if ([op isEqual:@"stop"] && !connection) {
+    if ([op isEqual:@"stop"] && !connection) {
       return NULL;
     } else {
       if (!connection) {
-        NSString *requirement = YYRequirement(YYService);
-        if (!requirement || service.status != SMAppServiceStatusEnabled)
-          return strdup("请先在设置中授权 TUN");
+        NSString *requirement = YYRequirement(YYService, [NSString stringWithUTF8String:hash]);
+        if (!requirement) return strdup("无法校验 TUN 服务");
         connection = [[NSXPCConnection alloc]
-            initWithMachServiceName:YYService
+            initWithMachServiceName:[NSString stringWithUTF8String:label]
                             options:NSXPCConnectionPrivileged];
         connection.remoteObjectInterface =
             [NSXPCInterface interfaceWithProtocol:@protocol(YYTunnel)];

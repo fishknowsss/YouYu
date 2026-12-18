@@ -84,6 +84,15 @@ func TestMacDistribution(t *testing.T) {
 		}
 	}
 	checkApp()
+	if distribution {
+		helper := filepath.Join(app, "Contents/Library/LaunchServices", tunnelName)
+		run(helper, "--check-core")
+		raw, e := os.ReadFile(helper)
+		if e != nil {
+			t.Fatal(e)
+		}
+		testTunnelStaging(t, raw)
+	}
 	// Keep both the GUI and the single-instance socket away from the user's
 	// profile. A temporary HOME alone does not isolate Core Foundation.
 	home := filepath.Join(root, "home")

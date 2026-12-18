@@ -369,6 +369,8 @@ rules:
   assert(tunnelSteps.includes('start') && tunnelSteps.includes('status'));
 
   // Phase 4: Cross-NIC hot switch (Wi-Fi en0 -> USB Ethernet en9) while TUN is active.
+  const authorizations = () => tunnelSteps.filter((op) => op === 'authorize').length;
+  const granted = authorizations();
   const beforeCrossNic = await enables();
   await writeFile(uplinkFile, 'en9\n');
   await networkEvents.write('{"services":["ethernet"],"uplink":"en9"}\n');
@@ -408,6 +410,7 @@ rules:
   assert.equal(tunnelOwned, true);
   assert.equal(await enables(), beforeWake);
   assert.equal(starts(), beforeRepair + 2);
+  assert.equal(authorizations(), granted);
   assert.equal(Number(await readFile(ownershipFile, 'utf8')), proxyPort);
 
   assert.equal((await call('saveSettings', { tunEnabled: false }, 'advanced-save')).features.tunEnabled, false);

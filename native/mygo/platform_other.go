@@ -24,5 +24,5 @@ func nativeTunnel(ctx context.Context, op string, target biz.TunnelTarget) error
 	if err := ctx.Err(); err != nil && op != "stop" {
 		return err
 	}
-	return tunnelCall(op, target.MixedPort)
+	return tunnelCallContext(ctx, op, target.MixedPort)
 }
