@@ -5,6 +5,7 @@
 #import <fcntl.h>
 #import <ifaddrs.h>
 #import <limits.h>
+#import <libproc.h>
 #import <mach-o/dyld.h>
 #import <net/if.h>
 #import <signal.h>
@@ -45,32 +46,37 @@ static BOOL decodeHexSha256(const char *hex, uint8_t out[CC_SHA256_DIGEST_LENGTH
   return YES;
 }
 
-static BOOL openBundledMihomo(int *outFd, NSString **outPath, NSString **outError) {
-  uint32_t bufSize = PATH_MAX;
-  NSMutableData *rawBuf = [NSMutableData dataWithLength:bufSize];
-  if (_NSGetExecutablePath(rawBuf.mutableBytes, &bufSize) != 0) {
-    rawBuf = [NSMutableData dataWithLength:bufSize];
+// A running service obtains the bundle from its authenticated XPC peer.
+// --check-core validates the original bundle without making an XPC connection.
+static BOOL openBundledMihomo(pid_t peer, int *outFd, NSString **outPath, NSString **outError) {
+  char resolved[PROC_PIDPATHINFO_MAXSIZE];
+  if (peer > 0) {
+    if (proc_pidpath(peer, resolved, sizeof(resolved)) <= 0) {
+      if (outError) *outError = @"无法定位正在运行的 YouYu";
+      return NO;
+    }
+  } else {
+    uint32_t bufSize = PATH_MAX;
+    NSMutableData *rawBuf = [NSMutableData dataWithLength:bufSize];
     if (_NSGetExecutablePath(rawBuf.mutableBytes, &bufSize) != 0) {
-      if (outError) *outError = @"无法解析 TUN 服务路径";
+      rawBuf = [NSMutableData dataWithLength:bufSize];
+      if (_NSGetExecutablePath(rawBuf.mutableBytes, &bufSize) != 0) {
+        if (outError) *outError = @"无法解析 TUN 服务路径";
+        return NO;
+      }
+    }
+    if (!realpath((const char *)rawBuf.bytes, resolved)) {
+      if (outError) *outError = @"无法规范化 TUN 服务路径";
       return NO;
     }
   }
-  char resolved[PATH_MAX];
-  if (!realpath((const char *)rawBuf.bytes, resolved)) {
-    if (outError) *outError = @"无法规范化 TUN 服务路径";
-    return NO;
-  }
   NSString *selfPath = [NSString stringWithUTF8String:resolved];
-  NSString *expectedSuffix =
-      [NSString stringWithFormat:@"/Contents/Library/LaunchServices/%@", YYService];
-  if (![selfPath hasSuffix:expectedSuffix]) {
+  NSString *suffix = peer > 0 ? @"/MacOS/YouYu" : @"/Library/LaunchServices/" YYService;
+  if (![selfPath hasSuffix:[@"/Contents" stringByAppendingString:suffix]]) {
     if (outError) *outError = @"TUN 服务不在合法应用包目录内";
     return NO;
   }
-  NSString *suffixAfterContents =
-      [NSString stringWithFormat:@"/Library/LaunchServices/%@", YYService];
-  NSString *contentsDir =
-      [selfPath substringToIndex:selfPath.length - suffixAfterContents.length];
+  NSString *contentsDir = [selfPath substringToIndex:selfPath.length - suffix.length];
 
   int contentsFd = open(contentsDir.fileSystemRepresentation,
                         O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -85,7 +91,7 @@ static BOOL openBundledMihomo(int *outFd, NSString **outPath, NSString **outErro
     if (outError) *outError = @"无法安全打开应用 Resources 目录";
     return NO;
   }
-  int srcFd = openat(resFd, "mihomo", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  int srcFd = openat(resFd, "mihomo", O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
   close(resFd);
   if (srcFd < 0) {
     if (outError) *outError = @"无法安全打开应用内核文件";
@@ -106,15 +112,9 @@ static BOOL openBundledMihomo(int *outFd, NSString **outPath, NSString **outErro
   return YES;
 }
 
-static BOOL verifyCoreSignature(NSString *path, BOOL requireTeam, NSString **outError) {
-  NSString *reqStr = YYRequirement(@"mihomo");
-  if (!reqStr) {
-    if (requireTeam) {
-      if (outError) *outError = @"无法构建内核代码签名校验规则";
-      return NO;
-    }
-    return YES;
-  }
+static BOOL verifyCoreSignature(NSString *path, NSString **outError) {
+  NSString *reqStr = YYRequirement(@"mihomo", @YY_MIHOMO_CDHASH);
+  if (!reqStr) return NO;
   SecRequirementRef requirement = NULL;
   OSStatus reqStatus = SecRequirementCreateWithString(
       (__bridge CFStringRef)reqStr, kSecCSDefaultFlags, &requirement);
@@ -145,7 +145,7 @@ static BOOL verifyCoreSignature(NSString *path, BOOL requireTeam, NSString **out
 // Streams Contents/Resources/mihomo in one pass to compute SHA-256 and, when
 // destExe is set, write into a root-owned 0700 directory so execution is free
 // from TOCTOU tampering.
-static BOOL stageAndVerifyCore(NSString *destExe, BOOL requireTeam, NSString **outError) {
+static BOOL stageAndVerifyCore(NSString *destExe, pid_t peer, NSString **outError) {
   uint8_t expected[CC_SHA256_DIGEST_LENGTH];
   if (!decodeHexSha256(YY_MIHOMO_SHA256, expected)) {
     if (outError) *outError = @"内置内核校验摘要配置无效";
@@ -153,7 +153,7 @@ static BOOL stageAndVerifyCore(NSString *destExe, BOOL requireTeam, NSString **o
   }
   int srcFd = -1;
   NSString *sourcePath = nil;
-  if (!openBundledMihomo(&srcFd, &sourcePath, outError))
+  if (!openBundledMihomo(peer, &srcFd, &sourcePath, outError))
     return NO;
 
   int dstFd = -1;
@@ -223,7 +223,7 @@ static BOOL stageAndVerifyCore(NSString *destExe, BOOL requireTeam, NSString **o
     return NO;
   }
   NSString *targetForSig = destExe ?: sourcePath;
-  if (!verifyCoreSignature(targetForSig, requireTeam, outError)) {
+  if (!verifyCoreSignature(targetForSig, outError)) {
     if (destExe) unlink(destExe.fileSystemRepresentation);
     return NO;
   }
@@ -305,6 +305,7 @@ static BOOL interfaceReady(NSString *device) {
 }
 @interface Session : NSObject <YYTunnel>
 @property(nonatomic) pid_t child;
+@property(nonatomic) pid_t peer;
 @property(nonatomic, copy) NSString *device;
 @property(nonatomic, copy) NSString *directory;
 @property(nonatomic, strong) dispatch_queue_t queue;
@@ -367,7 +368,7 @@ static BOOL interfaceReady(NSString *device) {
     NSString *cfg =
         [self.directory stringByAppendingPathComponent:@"config.yaml"];
     NSString *coreError = nil;
-    if (!stageAndVerifyCore(exe, YES, &coreError) ||
+    if (self.peer <= 0 || !stageAndVerifyCore(exe, self.peer, &coreError) ||
         ![configForPort(port, device) writeToFile:cfg
                                        atomically:YES
                                          encoding:NSUTF8StringEncoding
@@ -439,6 +440,7 @@ static BOOL interfaceReady(NSString *device) {
 @end
 
 @interface Listener : NSObject <NSXPCListenerDelegate>
+@property(nonatomic, copy) NSString *hostRequirement;
 @property(nonatomic, strong) NSXPCConnection *owner;
 @property(nonatomic, strong) Session *activeSession;
 - (void)shutdownActiveSessionSync;
@@ -460,14 +462,15 @@ static BOOL interfaceReady(NSString *device) {
 }
 - (BOOL)listener:(NSXPCListener *)listener
     shouldAcceptNewConnection:(NSXPCConnection *)peer {
-  NSString *requirement = YYRequirement(@"studio.youyu.mac");
+  NSString *requirement = self.hostRequirement;
   uid_t console = (uid_t)-1;
   CFStringRef name = SCDynamicStoreCopyConsoleUser(NULL, &console, NULL);
   if (name)
     CFRelease(name);
-  if (!requirement || console == 0 || peer.effectiveUserIdentifier != console)
+  if (!requirement || console == 0 || console == (uid_t)-1 || peer.effectiveUserIdentifier != console || peer.processIdentifier <= 0)
     return NO;
   Session *session = [Session new];
+  session.peer = peer.processIdentifier;
   @synchronized(self) {
     if (self.owner)
       return NO;
@@ -502,16 +505,17 @@ int main(int argc, const char *argv[]) {
     }
     if (argc == 2 && strcmp(argv[1], "--check-core") == 0) {
       NSString *err = nil;
-      BOOL requireTeam = YYRequirement(YYService) != nil;
-      if (!stageAndVerifyCore(nil, requireTeam, &err)) {
+      if (!stageAndVerifyCore(nil, 0, &err)) {
         fprintf(stderr, "%s\n", (err ?: @"TUN 内核校验失败").UTF8String);
         return 1;
       }
       printf("ok\n");
       return 0;
     }
-    if (geteuid() != 0)
-      return 1;
+    if (geteuid() != 0 || argc != 2) return 1;
+    NSString *hash = [NSString stringWithUTF8String:argv[1]];
+    NSString *requirement = YYRequirement(YYHost, hash);
+    if (!requirement) return 1;
     umask(0077);
     __attribute__((objc_precise_lifetime)) Listener *delegate = [Listener new];
     signal(SIGTERM, SIG_IGN);
@@ -524,10 +528,8 @@ int main(int argc, const char *argv[]) {
     });
     dispatch_resume(termSource);
     NSXPCListener *listener =
-        [[NSXPCListener alloc] initWithMachServiceName:YYService];
-    NSString *requirement = YYRequirement(@"studio.youyu.mac");
-    if (!requirement)
-      return 1;
+        [[NSXPCListener alloc] initWithMachServiceName:[YYService stringByAppendingFormat:@".v2.%@", hash]];
+    delegate.hostRequirement = requirement;
     [listener setConnectionCodeSigningRequirement:requirement];
     listener.delegate = delegate;
     [listener resume];

@@ -2,8 +2,13 @@
 
 package main
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
-func tunnelCall(op string, port int) error { return errors.New("当前平台不支持 TUN") }
+func tunnelCallContext(_ context.Context, op string, port int) error {
+	return errors.New("当前平台不支持 TUN")
+}
 
 func tunnelRegistration() int { return -1 }

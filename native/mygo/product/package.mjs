@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,27 +71,6 @@ try {
     'github.com/egoist/mygo.production=1'
   ];
   if (release) flags.push('-X', 'main.updatePublicKey=' + publicKey);
-  command(
-    'go',
-    [
-      'build',
-      ...(verify ? ['-tags', 'youyucheck'] : []),
-      '-trimpath',
-      '-ldflags',
-      flags.join(' ') + ' -extldflags=-mmacosx-version-min=14.0',
-      '-o',
-      join(mac, 'YouYu'),
-      '.'
-    ],
-    {
-      env: {
-        ...process.env,
-        MACOSX_DEPLOYMENT_TARGET: '14.0',
-        CGO_CFLAGS: (process.env.CGO_CFLAGS || '-O2 -g') + ' -mmacosx-version-min=14.0',
-        CGO_LDFLAGS: (process.env.CGO_LDFLAGS || '-O2 -g') + ' -mmacosx-version-min=14.0'
-      }
-    }
-  );
   const iconset = join(stage, 'AppIcon.iconset');
   mkdirSync(iconset);
   const iconSrc = join(here, 'assets/app-icon-mac.png');
@@ -125,10 +105,14 @@ try {
   };
   writeFileSync(join(contents, 'Info.plist'), JSON.stringify(info));
   command('plutil', ['-convert', 'xml1', join(contents, 'Info.plist')]);
-  const helpers = join(contents, 'Library', 'LaunchServices'),
-    daemons = join(contents, 'Library', 'LaunchDaemons');
+  const helpers = join(contents, 'Library', 'LaunchServices');
   mkdirSync(helpers, { recursive: true });
-  mkdirSync(daemons, { recursive: true });
+  const cdhash = (path) => {
+    const info = spawnSync('/usr/bin/codesign', ['-d', '--verbose=4', path], { encoding: 'utf8' });
+    const hash = info.stderr?.match(/^CDHash=([0-9a-f]{40})$/m)?.[1];
+    if (info.status || !hash || !info.stderr.includes('Signature=adhoc')) throw new Error('无法核验临时签名');
+    return hash;
+  };
   const label = 'studio.youyu.mac.tunnel',
     daemon = join(helpers, label);
   command('clang', [
@@ -136,6 +120,7 @@ try {
     '-O2',
     '-mmacosx-version-min=14',
     '-DYY_MIHOMO_SHA256="' + signedMihomoHash + '"',
+    '-DYY_MIHOMO_CDHASH="' + cdhash(join(res, 'mihomo')) + '"',
     '-DYY_MIHOMO_SIZE=' + signedMihomoSize + 'ULL',
     '-framework',
     'Foundation',
@@ -148,18 +133,6 @@ try {
     daemon
   ]);
   command('strip', ['-x', daemon]);
-  const plist = join(daemons, label + '.plist');
-  writeFileSync(
-    plist,
-    JSON.stringify({
-      Label: label,
-      BundleProgram: 'Contents/Library/LaunchServices/' + label,
-      MachServices: { [label]: true },
-      AssociatedBundleIdentifiers: ['studio.youyu.mac'],
-      ProcessType: 'Interactive'
-    })
-  );
-  command('plutil', ['-convert', 'xml1', plist]);
   command('codesign', [
     '--force',
     '--options',
@@ -171,10 +144,38 @@ try {
     timestamp,
     daemon
   ]);
+  flags.push(
+    '-X',
+    'main.tunnelHelperDigest=' + createHash('sha256').update(readFileSync(daemon)).digest('hex'),
+    '-X',
+    'main.tunnelHelperCDHash=' + cdhash(daemon)
+  );
+  command(
+    'go',
+    [
+      'build',
+      ...(verify ? ['-tags', 'youyucheck'] : []),
+      '-trimpath',
+      '-ldflags',
+      flags.join(' ') + ' -extldflags=-mmacosx-version-min=14.0',
+      '-o',
+      join(mac, 'YouYu'),
+      '.'
+    ],
+    {
+      env: {
+        ...process.env,
+        MACOSX_DEPLOYMENT_TARGET: '14.0',
+        CGO_CFLAGS: (process.env.CGO_CFLAGS || '-O2 -g') + ' -mmacosx-version-min=14.0',
+        CGO_LDFLAGS: (process.env.CGO_LDFLAGS || '-O2 -g') + ' -mmacosx-version-min=14.0'
+      }
+    }
+  );
   command('codesign', ['--force', '--options', 'runtime', '--sign', identity, timestamp, app]);
+  command('/usr/bin/codesign', ['--verify', '-R=identifier "studio.youyu.mac" and cdhash H"' + cdhash(app) + '"', app]);
   command('codesign', ['--verify', '--deep', '--strict', app]);
   const daemonSize = statSync(daemon).size;
-  if (daemonSize >= 4 * 1024 * 1024) throw new Error('TUN 提权服务体积异常: ' + daemonSize);
+  if (daemonSize > 256 * 1024) throw new Error('TUN 提权服务体积异常: ' + daemonSize);
   command(daemon, ['--check-core'], { stdio: 'pipe' });
   if (!verify && !release) verifyProduct(app, version);
   const backup = join(stage, 'previous.app');

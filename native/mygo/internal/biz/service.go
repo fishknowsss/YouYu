@@ -414,13 +414,13 @@ func (s *Service) startLocked(ctx context.Context) error {
 }
 
 func (s *Service) startFromLocked(ctx context.Context, source subscriptionSource) error {
-	return s.startCandidateLocked(ctx, source, nil)
+	return s.startCandidateLocked(ctx, source, nil, false)
 }
 
 // Easy start proposes a URL, mode and strategy together. Keep that draft out
 // of both the settings cache and the profile until the listener, tunnel and
 // system proxy have all accepted it.
-func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionSource, draft *AppSettings) error {
+func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionSource, draft *AppSettings, interactive bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -490,6 +490,13 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 		settings = current
 	}
 	settings = withCloudConfig(settings, remoteSnap)
+	// Only a foreground connection may renew the boot-scoped Mac grant.
+	// Repair, wake and update recovery must never display a password dialog.
+	if interactive && settings.TUNEnabled && s.platform.PlatformName() == "darwin" {
+		if err := s.opts.TunnelCall(ctx, "authorize", TunnelTarget{}); err != nil {
+			return err
+		}
+	}
 	ports, err := s.mihomo.start(ctx, settings, remoteSnap.Config, source)
 	if err != nil {
 		return err
@@ -935,7 +942,7 @@ func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) 
 		err = s.opts.TunnelCall(ctx, "status", s.mihomo.tunnelTarget())
 		if err != nil && s.platform.PlatformName() == "darwin" && ctx.Err() == nil {
 			// Restart only the previously authorized relay. "start" cannot
-			// register a new SMAppService or request user authorization.
+			// register a new service or request user authorization.
 			err = s.changeTunnel(ctx, true)
 			if err == nil {
 				s.logs.Append("系统隧道已恢复")
@@ -1260,7 +1267,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
 		s.opMu.Lock()
-		err = s.startLocked(opCtx)
+		err = s.startCandidateLocked(opCtx, startupSubscription, nil, true)
 		s.opMu.Unlock()
 		if err == nil {
 			result, err = s.ReadSnapshot(opCtx)
@@ -1418,7 +1425,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		case opCtx.Err() != nil:
 			err = opCtx.Err()
 		case len(args) == 2 && stringArg(args[1]) == "start" && !s.isRunning():
-			err = s.startFromLocked(opCtx, refreshSubscription)
+			err = s.startCandidateLocked(opCtx, refreshSubscription, nil, true)
 		default:
 			err = s.refreshLoadedSubscriptionLocked(opCtx)
 		}
@@ -1480,7 +1487,7 @@ func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, err
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	s.cancelAutomaticLocked()
-	if err := s.startLocked(ctx); err != nil {
+	if err := s.startCandidateLocked(ctx, startupSubscription, nil, true); err != nil {
 		return AppSnapshot{}, err
 	}
 	groups, changed, err := s.mihomo.selectNode(ctx, name, s.tracker.beforeNodeChange(name), func() error {
@@ -1639,7 +1646,7 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 			}
 		}
 	case intent == "easy-start":
-		err = s.startCandidateLocked(ctx, startupSubscription, &next)
+		err = s.startCandidateLocked(ctx, startupSubscription, &next, true)
 	default:
 		// An explicit save must also work offline.
 		err = commit()
