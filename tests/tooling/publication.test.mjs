@@ -31,7 +31,9 @@ describe('two public downloads', () => {
     expect(next).toContain('专业模式左下角连续点击版本号 7 次');
     expect(next).toContain('窗口顶部');
     expect(next).toContain('软件更新独立于云服务');
-    expect(next).toContain('从 1.x 升级请手动下载安装包');
+    expect(next).toContain('2.0.0 可在应用内更新到 2.0.1');
+    expect(next).toContain('macOS 1.8.21 也可在设置中直接迁移');
+    expect(next).toContain('Windows 1.x 使用旧 Electron 安装协议');
     const home = readFileSync('docs/index.html', 'utf8');
     expect(home).toContain('未经 Apple 公证');
     expect(home).toContain('未知发布者');
