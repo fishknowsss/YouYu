@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -43,6 +44,27 @@ func subscriptionService(t *testing.T, url string) (*Service, *noLaunchAdapter) 
 		t.Fatal(err)
 	}
 	return s, noLaunch
+}
+
+func TestDownloadSubscriptionFallsBackToSystemProxy(t *testing.T) {
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.String() != "http://subscription.invalid/config.yaml" {
+			t.Fatalf("proxy received %q", r.URL.String())
+		}
+		w.Header().Set("ETag", `"proxy-fixture"`)
+		_, _ = io.WriteString(w, "proxies: [{name: proxy, type: direct}]\n")
+	}))
+	defer proxy.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	response, err := downloadSubscription(ctx, "http://subscription.invalid/config.yaml", "", proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response == nil || !bytes.Contains(response.body, []byte("name: proxy")) {
+		t.Fatalf("proxy response was not accepted: %#v", response)
+	}
 }
 
 func TestStopCancelsPendingStart(t *testing.T) {

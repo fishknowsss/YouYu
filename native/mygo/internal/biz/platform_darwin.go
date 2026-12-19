@@ -44,9 +44,16 @@ func (p *darwinPlatformAdapter) OSRelease() string {
 	return strings.TrimSpace(string(out))
 }
 
-func (p *darwinPlatformAdapter) ReadSecretKey(_ string, create bool) ([]byte, error) {
+func (p *darwinPlatformAdapter) ReadSecretKey(storageDir string, create bool) ([]byte, error) {
 	if p.helperPath == "" {
 		return nil, errors.New("登录钥匙串不可用")
+	}
+	// Ad-hoc updates can change the helper's code requirement and make an
+	// otherwise unchanged keychain item ask again. Keep a user-only cache after
+	// the first successful unwrap so a normal restart never opens that prompt.
+	cache := filepath.Join(storageDir, "device-key.bin")
+	if key, err := os.ReadFile(cache); err == nil && len(key) == 32 {
+		return key, nil
 	}
 	op := "read-key"
 	if create {
@@ -56,7 +63,23 @@ func (p *darwinPlatformAdapter) ReadSecretKey(_ string, create bool) ([]byte, er
 	if err != nil || len(out) != 32 {
 		return nil, errors.New("登录钥匙串密钥无效")
 	}
+	if err := writeFileAtomic(cache, out); err != nil {
+		return nil, errors.New("无法保存设备密钥")
+	}
 	return out, nil
+}
+
+func (p *darwinPlatformAdapter) SystemProxyURL(ctx context.Context) (string, error) {
+	if p.helperPath == "" {
+		return "", errors.New("系统代理读取不可用")
+	}
+	c, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(c, p.helperPath, "proxy-url").Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 func (p *darwinPlatformAdapter) ResolvePhysicalUplink(ctx context.Context) (string, error) {

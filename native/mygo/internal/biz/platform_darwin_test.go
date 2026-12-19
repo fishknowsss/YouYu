@@ -64,3 +64,26 @@ done
 		t.Fatal("session survived close")
 	}
 }
+
+func TestDarwinDeviceKeyCacheAvoidsHelperPromptOnRestart(t *testing.T) {
+	dir := t.TempDir()
+	helper := filepath.Join(dir, "youyu-platform")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\ncase \"$1\" in\n  key|read-key) printf '12345678901234567890123456789012' ;;\n  *) exit 1 ;;\nesac\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	p := NewDefaultPlatformAdapter(dir).(*darwinPlatformAdapter)
+	first, err := p.ReadSecretKey(dir, true)
+	if err != nil || string(first) != "12345678901234567890123456789012" {
+		t.Fatalf("first key read: %v", err)
+	}
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	second, err := p.ReadSecretKey(dir, false)
+	if err != nil || string(second) != string(first) {
+		t.Fatalf("cached key read: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(dir, "device-key.bin")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("cache permissions: %v %v", info, err)
+	}
+}

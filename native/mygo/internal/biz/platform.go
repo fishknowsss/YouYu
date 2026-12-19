@@ -20,3 +20,10 @@ type PlatformAdapter interface {
 	StartChildProcess(cmd *exec.Cmd) (release func(), err error)
 	TerminateChildProcess(cmd *exec.Cmd, done <-chan struct{})
 }
+
+// systemProxyReader is optional because only the desktop platforms expose a
+// user-level proxy preference. It is used while bootstrapping a subscription
+// before YouYu owns the system proxy.
+type systemProxyReader interface {
+	SystemProxyURL(context.Context) (string, error)
+}

@@ -9,11 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 func openCoreFile(name string) (*os.File, bool, error) {
@@ -130,6 +132,41 @@ func (*windowsPlatformAdapter) MihomoEnv() []string {
 		}
 	}
 	return env
+}
+
+func (p *windowsPlatformAdapter) SystemProxyURL(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	key, err := registry.OpenKey(registry.CURRENT_USER, p.proxyKey, registry.QUERY_VALUE)
+	if err != nil {
+		return "", err
+	}
+	defer key.Close()
+	enabled, _, err := key.GetIntegerValue("ProxyEnable")
+	if err != nil || enabled == 0 {
+		return "", errors.New("系统代理未开启")
+	}
+	server, _, err := key.GetStringValue("ProxyServer")
+	if err != nil || strings.TrimSpace(server) == "" {
+		return "", errors.New("系统代理地址不可用")
+	}
+	// WinINET accepts a single host:port or protocol-specific entries.
+	for _, part := range strings.Split(server, ";") {
+		part = strings.TrimSpace(part)
+		if strings.Contains(part, "=") {
+			name, value, ok := strings.Cut(part, "=")
+			if !ok || !strings.EqualFold(strings.TrimSpace(name), "http") {
+				continue
+			}
+			part = strings.TrimSpace(value)
+		}
+		if part == "" || strings.ContainsAny(part, "\\/ \t\r\n") {
+			continue
+		}
+		return "http://" + part, nil
+	}
+	return "", errors.New("系统代理地址不可用")
 }
 
 // Assign the suspended child to a non-inheritable job before its first instruction.
