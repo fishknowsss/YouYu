@@ -82,8 +82,8 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 3px solid var(--accent-strong);
-  outline-offset: 2px;
+  outline: 1px solid currentColor;
+  outline-offset: -2px;
 }
 
 @media (forced-colors: active) {

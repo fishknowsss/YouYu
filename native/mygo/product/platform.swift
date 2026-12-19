@@ -82,6 +82,35 @@ func checkProxyTarget() throws {
   }
   try require(available, "当前网络没有可接管的代理服务。若正在使用其他 VPN，请先断开再连接 YouYu")
 }
+
+// Read an already active user proxy without taking ownership or requesting
+// administrator rights. It lets the subscription bootstrap through another
+// trusted proxy before YouYu changes the system preference.
+func currentSystemProxyURL() throws -> String {
+  guard let prefs = SCPreferencesCreate(nil, "YouYu" as CFString, nil),
+    let set = SCNetworkSetCopyCurrent(prefs),
+    let services = SCNetworkSetCopyServices(set) as? [SCNetworkService]
+  else { throw PlatformError.message("无法读取网络服务") }
+  let primary = try primaryServiceIDs()
+  for service in services {
+    guard let id = SCNetworkServiceGetServiceID(service) as String?, primary.contains(id),
+      SCNetworkServiceGetEnabled(service),
+      let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies),
+      SCNetworkProtocolGetEnabled(proto),
+      let values = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings
+    else { continue }
+    for kind in ["HTTP", "HTTPS", "SOCKS"] {
+      guard (values[kind + "Enable"] as? NSNumber)?.intValue == 1,
+        let host = values[kind + "Proxy"] as? String,
+        let port = (values[kind + "Port"] as? NSNumber)?.intValue,
+        (1...65535).contains(port), !host.isEmpty,
+        !host.contains(where: { $0 == "/" || $0 == "\\" || $0.isWhitespace })
+      else { continue }
+      return "http://\(host):\(port)"
+    }
+  }
+  throw PlatformError.message("系统代理未开启")
+}
 func readJournal(_ url: URL) throws -> Journal {
   let bytes = try Data(contentsOf: url)
   guard let saved = try PropertyListSerialization.propertyList(from: bytes, format: nil) as? Journal,
@@ -490,6 +519,7 @@ do {
   let args = Array(CommandLine.arguments.dropFirst())
   switch args.first {
   case "check-target": try checkProxyTarget()
+  case "proxy-url": print(try currentSystemProxyURL())
   case "uplink":
     guard let store = SCDynamicStoreCreate(nil, "YouYu" as CFString, nil, nil) else {
       throw PlatformError.message("无法读取网络接口")

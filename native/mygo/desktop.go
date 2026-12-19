@@ -586,7 +586,7 @@ func initDesktop(d *Desktop) error {
 	d.trayRefresh = make(chan struct{}, 1)
 	d.renderedTray = traySnapshotView{Status: "stopped", Mode: "rule", Strategy: "auto", OpenAtLogin: mygo.App.OpenAtLogin()}
 	d.menu = mygo.NewMenu(buildProductTrayItems(d, d.renderedTray))
-	d.tray, err = mygo.NewTray(mygo.TrayOptions{ID: "youyu", Icon: trayIcon(), IconIsTemplate: runtime.GOOS == "darwin", ToolTip: "YouYu", Menu: d.menu})
+	d.tray, err = mygo.NewTray(mygo.TrayOptions{ID: "youyu", Icon: trayIcon(false), IconIsTemplate: runtime.GOOS == "darwin", ToolTip: "YouYu · 未连接", Menu: d.menu})
 	if err != nil {
 		return fmt.Errorf("create tray: %w", err)
 	}
@@ -933,12 +933,24 @@ func (d *Desktop) savePosition() {
 //go:embed assets/menubar-template-36.png
 var menuBarIcon []byte
 
+//go:embed assets/menubar-disconnected-36.png
+var menuBarDisconnectedIcon []byte
+
 //go:embed assets/tray-windows.png
 var windowsTrayIcon []byte
 
-func trayIcon() []byte {
+//go:embed assets/tray-windows-disconnected.png
+var windowsTrayDisconnectedIcon []byte
+
+func trayIcon(connected bool) []byte {
 	if runtime.GOOS == "windows" {
+		if !connected {
+			return windowsTrayDisconnectedIcon
+		}
 		return windowsTrayIcon
+	}
+	if !connected {
+		return menuBarDisconnectedIcon
 	}
 	return menuBarIcon
 }

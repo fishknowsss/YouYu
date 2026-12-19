@@ -820,6 +820,9 @@ html.youyu-desktop {
   max-height: none;
   margin-block: 0;
 }
+.youyu-desktop .settings-form-grid.has-cloud {
+  grid-template-rows: repeat(7, var(--settings-row-height));
+}
 .youyu-desktop .settings-form-grid > .settings-row {
   height: var(--settings-row-height);
   align-items: end;
@@ -1016,6 +1019,18 @@ html.youyu-desktop {
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
+}
+.youyu-desktop .settings-cloud-row {
+  grid-template-columns: minmax(0, 1fr) var(--settings-action-width);
+  column-gap: 12px;
+}
+.youyu-desktop .settings-cloud-sync {
+  height: var(--settings-control-height);
+}
+.youyu-desktop .version-chip:focus,
+.youyu-desktop .version-chip:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 .youyu-desktop .settings-panel .settings-action-export {
   background: var(--mac-btn-bg);
@@ -1612,12 +1627,12 @@ html.youyu-desktop {
   animation: none;
 }
 :is(.youyu-desktop, .youyu-desktop-notice) :is(button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 2px solid var(--accent-strong);
+  outline: 1px solid currentColor;
   outline-offset: -2px;
   box-shadow: none;
 }
 .youyu-desktop :is(.wide-button, .power-button, .node.active):focus-visible {
-  outline-color: white;
+  outline-color: currentColor;
 }
 /* Subtract the intersection of four shifted silhouettes from the original.
    The keyboard stroke stays inside the artwork, including the tentacles. */

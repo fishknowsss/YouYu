@@ -108,15 +108,19 @@ func subscriptionTag(resp *http.Response, fallback string) string {
 // Only send a conditional request while the exact bytes we accepted are
 // still available. Retain them for this request only, including across a
 // concurrent mode change which requires rendering the same bytes again.
-func fetchSubscription(ctx context.Context, address string, receipt *acceptedConfig) (*subscriptionResponse, error) {
+func fetchSubscription(ctx context.Context, address string, receipt *acceptedConfig, proxyURLs ...string) (*subscriptionResponse, error) {
+	proxyURL := ""
+	if len(proxyURLs) > 0 {
+		proxyURL = proxyURLs[0]
+	}
 	if receipt == nil || receipt.etag == "" {
-		return downloadSubscription(ctx, address, "")
+		return downloadSubscription(ctx, address, "", proxyURL)
 	}
 	saved, err := regularFile(receipt.cachePath, maxSubscriptionBody)
 	if err != nil || sha256.Sum256(saved) != receipt.content {
-		return downloadSubscription(ctx, address, "")
+		return downloadSubscription(ctx, address, "", proxyURL)
 	}
-	response, err := downloadSubscription(ctx, address, receipt.etag)
+	response, err := downloadSubscription(ctx, address, receipt.etag, proxyURL)
 	if err != nil {
 		return nil, err
 	}
@@ -127,39 +131,52 @@ func fetchSubscription(ctx context.Context, address string, receipt *acceptedCon
 	return response, nil
 }
 
-func downloadSubscription(ctx context.Context, address, tag string) (*subscriptionResponse, error) {
-	client := newDirectHTTPClient(15 * time.Second)
-	client.CheckRedirect = subscriptionRedirect
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return nil, errors.New("订阅地址无效")
-	}
-	req.Header.Set("User-Agent", mihomoUserAgent)
-	if tag != "" {
-		req.Header.Set("If-None-Match", tag)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*subscriptionResponse, error) {
+	request := func(client *http.Client) (*subscriptionResponse, error) {
+		client.CheckRedirect = subscriptionRedirect
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+		if err != nil {
+			return nil, errors.New("订阅地址无效")
 		}
-		return nil, errors.New("无法连接订阅服务")
+		req.Header.Set("User-Agent", mihomoUserAgent)
+		if tag != "" {
+			req.Header.Set("If-None-Match", tag)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, errors.New("无法连接订阅服务")
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusNotModified && tag != "" && resp.Request.Response == nil {
+			return &subscriptionResponse{unchanged: true, etag: subscriptionTag(resp, tag)}, nil
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("获取订阅失败（HTTP %d）", resp.StatusCode)
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxSubscriptionBody+1))
+		if err != nil {
+			return nil, errors.New("读取订阅失败")
+		}
+		if len(body) > maxSubscriptionBody {
+			return nil, errors.New("订阅内容过大")
+		}
+		return &subscriptionResponse{body: body, etag: subscriptionTag(resp, "")}, nil
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotModified && tag != "" && resp.Request.Response == nil {
-		return &subscriptionResponse{unchanged: true, etag: subscriptionTag(resp, tag)}, nil
+	response, err := request(newDirectHTTPClient(10 * time.Second))
+	if err == nil || ctx.Err() != nil || proxyURL == "" {
+		return response, err
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("获取订阅失败（HTTP %d）", resp.StatusCode)
+	proxy, parseErr := newProxiedHTTPClient(proxyURL, 12*time.Second)
+	if parseErr != nil {
+		return response, err
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSubscriptionBody+1))
-	if err != nil {
-		return nil, errors.New("读取订阅失败")
+	if fallback, fallbackErr := request(proxy); fallbackErr == nil {
+		return fallback, nil
 	}
-	if len(body) > maxSubscriptionBody {
-		return nil, errors.New("订阅内容过大")
-	}
-	return &subscriptionResponse{body: body, etag: subscriptionTag(resp, "")}, nil
+	return response, err
 }
 
 // Mihomo also accepts native URL lists, optionally wrapped in base64. Retain
@@ -322,7 +339,11 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 		if source == refreshSubscription && matching {
 			conditional = receipt
 		}
-		response, err = fetchSubscription(ctx, address, conditional)
+		proxyURL := ""
+		if reader, ok := m.platform.(systemProxyReader); ok {
+			proxyURL, _ = reader.SystemProxyURL(ctx)
+		}
+		response, err = fetchSubscription(ctx, address, conditional, proxyURL)
 	}
 	var data []byte
 	if err == nil {

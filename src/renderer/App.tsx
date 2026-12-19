@@ -148,6 +148,7 @@ export function App({
             onCheckUpdate={controller.checkForUpdates}
             onInstallUpdate={controller.installSettingsUpdate}
             onExportDiagnostics={controller.exportDiagnostics}
+            onSyncCloud={() => void controller.syncRemoteConfig()}
           />
         )}
       </AppShell>

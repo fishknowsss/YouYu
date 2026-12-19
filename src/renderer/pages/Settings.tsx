@@ -16,6 +16,7 @@ type SettingsProps = {
   onExportDiagnostics: () => void;
   onCheckUpdate: () => void;
   onInstallUpdate: () => void;
+  onSyncCloud?: () => void;
 };
 
 export const ruleProfileOptions = [
@@ -42,7 +43,8 @@ function SettingsView({
   onCancelSave,
   onExportDiagnostics,
   onCheckUpdate,
-  onInstallUpdate
+  onInstallUpdate,
+  onSyncCloud
 }: SettingsProps) {
   const [subscriptionUrl, setSubscriptionUrl] = useState(snapshot.subscriptionUrl);
   const [ruleProfile, setRuleProfile] = useState<RuleProfile>(snapshot.ruleProfile);
@@ -134,7 +136,23 @@ function SettingsView({
     <div className="workspace settings-workspace">
       <WorkspaceHeader title="设置" description="订阅与网络开关" />
       <section className="panel settings-panel">
-        <div className="settings-form-grid">
+        <div className={`settings-form-grid${snapshot.cloudEnabled ? ' has-cloud' : ''}`}>
+          {snapshot.cloudEnabled && (
+            <div className="settings-row settings-cloud-row">
+              <div className="network-status-item settings-cloud-status" role="status" aria-live="polite">
+                <span>云服务</span>
+                <strong>{snapshot.remoteConfigReady ? '已连接' : '待同步'}</strong>
+              </div>
+              <button
+                type="button"
+                className="wide-button settings-cloud-sync"
+                disabled={busy || !snapshot.trafficIdentity}
+                onClick={onSyncCloud}
+              >
+                {busy && busyLabel === '同步中' ? '同步中' : '同步'}
+              </button>
+            </div>
+          )}
           <div className="settings-row settings-subscription-row">
             <label className="field settings-subscription-field">
               <span>订阅（{formatManagedConfigState(snapshot)}）</span>
@@ -261,6 +279,7 @@ function areSettingsPropsEqual(previous: SettingsProps, next: SettingsProps): bo
     previous.onExportDiagnostics === next.onExportDiagnostics &&
     previous.onCheckUpdate === next.onCheckUpdate &&
     previous.onInstallUpdate === next.onInstallUpdate &&
+    previous.onSyncCloud === next.onSyncCloud &&
     getSettingsRenderKey(previous.snapshot) === getSettingsRenderKey(next.snapshot)
   );
 }

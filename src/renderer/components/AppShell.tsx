@@ -80,6 +80,7 @@ export function AppShell({
           </nav>
           <button
             type="button"
+            tabIndex={-1}
             className="version-chip"
             aria-label={`当前版本 ${versionLabel}`}
             onBlur={() => {

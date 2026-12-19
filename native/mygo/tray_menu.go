@@ -505,6 +505,7 @@ func (d *Desktop) setTrayMenu(view traySnapshotView) {
 	d.renderedTray = view
 	d.menu = mygo.NewMenu(buildProductTrayItems(d, view))
 	d.tray.SetMenu(d.menu)
+	d.tray.SetIcon(trayIcon(view.Status == "running"), runtime.GOOS == "darwin")
 	d.tray.SetToolTip(formatTrayTooltip(view))
 }
 

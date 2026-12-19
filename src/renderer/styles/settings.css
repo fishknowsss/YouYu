@@ -23,6 +23,10 @@
   row-gap: var(--settings-row-gap);
 }
 
+.settings-form-grid.has-cloud {
+  grid-template-rows: repeat(7, var(--settings-row-height));
+}
+
 .settings-row {
   grid-column: 1 / -1;
   min-width: 0;
@@ -155,6 +159,22 @@
 
 .settings-save-button {
   height: var(--settings-control-height);
+}
+
+.settings-cloud-row {
+  grid-template-columns: minmax(0, 1fr) var(--settings-action-width);
+  column-gap: 16px;
+}
+
+.settings-cloud-status,
+.settings-cloud-sync {
+  height: var(--settings-control-height);
+}
+
+.version-chip:focus,
+.version-chip:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 .settings-control-button,

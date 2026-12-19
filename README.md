@@ -10,16 +10,32 @@
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/mac/easy-light.webp" alt="浅色小白模式，中间的小鱿鱼是连接按钮"><br>小白模式　点一下连接，再点一下停止。</td>
-<td width="50%"><img src="docs/screenshots/mac/home-dark.webp" alt="深色专业首页，显示当前节点、延迟、代理模式和流量"><br>专业模式　切换线路，查看流量和连接状态。</td>
+<td width="50%"><img src="docs/screenshots/mac/easy-light.webp" alt="浅色小白模式，点击中央按钮启动代理"><br><b>小白模式</b>　用一个按钮完成连接与停止。</td>
+<td width="50%"><img src="docs/screenshots/mac/easy-dark.webp" alt="深色小白模式，点击中央按钮启动代理"><br><b>小白模式</b>　深色外观跟随系统切换。</td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/screenshots/mac/nodes-light.webp" alt="节点列表，按延迟排序或逐个测试带宽"><br>节点　按延迟排序，单独测试下载带宽。</td>
-<td width="50%"><img src="docs/screenshots/mac/test-dark.webp" alt="连通性测试，列出包含 ChatGPT 在内的 15 个站点"><br>测试　检查 15 个站点的出口、耗时和线路。</td>
+<td width="50%"><img src="docs/screenshots/mac/home-light.webp" alt="浅色专业首页，显示当前节点、延迟、代理模式和流量"><br><b>首页</b>　节点、延迟、模式和流量一屏可见。</td>
+<td width="50%"><img src="docs/screenshots/mac/home-dark.webp" alt="深色专业首页，显示当前节点、延迟、代理模式和流量"><br><b>首页</b>　状态、错误和下一步操作清楚呈现。</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/mac/nodes-light.webp" alt="浅色节点列表，按延迟排序并支持测速"><br><b>节点</b>　按延迟排序，手动选择或自动测速。</td>
+<td width="50%"><img src="docs/screenshots/mac/nodes-dark.webp" alt="深色节点列表，按延迟排序并支持测速"><br><b>节点</b>　保留当前选择，快速比较线路。</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/mac/test-light.webp" alt="浅色连通性测试页面，列出目标网站和耗时"><br><b>测试</b>　检查出口、耗时和目标网站。</td>
+<td width="50%"><img src="docs/screenshots/mac/test-dark.webp" alt="深色连通性测试页面，列出目标网站和耗时"><br><b>测试</b>　包含 ChatGPT 在内的常用目标。</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/mac/pet-light.webp" alt="浅色桌宠页面，展示小鱿鱼动作"><br><b>桌宠</b>　24 种动作，随时隐藏并释放资源。</td>
+<td width="50%"><img src="docs/screenshots/mac/pet-dark.webp" alt="深色桌宠页面，展示小鱿鱼动作"><br><b>桌宠</b>　桌面陪伴与代理状态保持独立。</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/mac/settings-light.webp" alt="浅色设置页面，管理订阅、刷新和网络选项"><br><b>设置</b>　订阅、刷新、TUN 和云服务各自清晰。</td>
+<td width="50%"><img src="docs/screenshots/mac/settings-dark.webp" alt="深色设置页面，管理订阅、刷新和网络选项"><br><b>设置</b>　云服务按需开启，本地功能无需登记。</td>
 </tr>
 </table>
 
-以上截图来自 [2.0 交互演示](https://fishknowsss.github.io/YouYu/#features)，使用示例订阅和流量。两个平台都包含完整功能与离线内核，请自备订阅。
+以上截图来自 [2.0 交互演示](https://fishknowsss.github.io/YouYu/#features)，使用示例订阅和流量。macOS 与 Windows 共用同一套界面和业务逻辑，均内置可离线运行的 Mihomo。请自备订阅。
 
 ## 下载与安装
 
