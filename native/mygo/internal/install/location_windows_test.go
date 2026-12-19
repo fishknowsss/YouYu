@@ -66,6 +66,29 @@ func TestWindowsShellRegistration(t *testing.T) {
 	}
 }
 
+func TestLegacyInstallDirectoryCanBeRestored(t *testing.T) {
+	w := tempLocation(t)
+	if err := os.MkdirAll(filepath.Join(w.dir, "resources"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(w.exe(), []byte("legacy"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := w.moveLegacyAside()
+	if err != nil || archive == "" {
+		t.Fatal("legacy tree was not staged", err)
+	}
+	if _, err := os.Stat(w.dir); !os.IsNotExist(err) {
+		t.Fatal("destination remained after staging", err)
+	}
+	if err := restoreLegacy(archive, w.dir); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(w.exe()); err != nil || string(data) != "legacy" {
+		t.Fatal("legacy tree was not restored", err)
+	}
+}
+
 func TestWindowsShellShortParent(t *testing.T) {
 	parent := filepath.Join(t.TempDir(), "install folder with spaces")
 	w := windowsLocation{dir: filepath.Join(parent, "YouYu")}

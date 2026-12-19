@@ -83,7 +83,7 @@ func hasLegacyLoginTask() bool {
 	sid := user.User.Sid.String()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	for _, name := range []string{"YouYu-Startup-" + sid, "YouYu"} {
+	for _, name := range legacyLoginTaskNames(sid) {
 		cmd := exec.CommandContext(ctx, filepath.Join(dir, "schtasks.exe"), "/Query", "/TN", name, "/XML")
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 		data, err := cmd.Output()
@@ -92,6 +92,75 @@ func hasLegacyLoginTask() bool {
 		}
 	}
 	return false
+}
+
+func legacyLoginTaskNames(sid string) []string {
+	return []string{"YouYu-Startup-" + sid, "YouYu"}
+}
+
+// Disable removes only the old YouYu startup entries that we can positively
+// identify. This is intentionally separate from refresh and enable, so a
+// normal tray-menu redraw never touches another program's login settings.
+func disableLegacyLogin() string {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return unknownLoginMessage
+	}
+	dir, err := windows.GetSystemDirectory()
+	if err != nil {
+		return unknownLoginMessage
+	}
+	sid := user.User.Sid.String()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, name := range legacyLoginTaskNames(sid) {
+		query := exec.CommandContext(ctx, filepath.Join(dir, "schtasks.exe"), "/Query", "/TN", name, "/XML")
+		query.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+		data, queryErr := query.Output()
+		if queryErr != nil || !legacyLoginTask(data, sid) {
+			continue
+		}
+		remove := exec.CommandContext(ctx, filepath.Join(dir, "schtasks.exe"), "/Delete", "/TN", name, "/F")
+		remove.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+		if err := remove.Run(); err != nil {
+			return "无法关闭旧版 YouYu 的开机启动，请在任务计划程序中停用对应的 YouYu 任务。"
+		}
+	}
+	if err := disableLegacyRunValues(); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+func disableLegacyRunValues() error {
+	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Run`, registry.QUERY_VALUE|registry.SET_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return errors.New("无法关闭旧版 YouYu 的开机启动，请在系统设置的登录应用中停用它。")
+	}
+	defer key.Close()
+	exe, err := os.Executable()
+	if err != nil {
+		return errors.New("无法确认 YouYu 的开机启动来源。")
+	}
+	if real, e := filepath.EvalSymlinks(exe); e == nil {
+		exe = real
+	}
+	for _, name := range []string{install.LoginValue, "YouYu"} {
+		value, _, e := key.GetStringValue(name)
+		if e != nil {
+			continue
+		}
+		if loginOwnerConflict(value, exe) != oldLoginMessage {
+			continue
+		}
+		if e = key.DeleteValue(name); e != nil && !errors.Is(e, registry.ErrNotExist) {
+			return errors.New("无法关闭旧版 YouYu 的开机启动，请在系统设置的登录应用中停用它。")
+		}
+	}
+	return nil
 }
 
 func legacyLoginTask(data []byte, sid string) bool {

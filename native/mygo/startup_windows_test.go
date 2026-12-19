@@ -61,3 +61,10 @@ func TestPreviousLogonTask(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyLoginTaskNames(t *testing.T) {
+	got := legacyLoginTaskNames("S-1-5-21-test")
+	if len(got) != 2 || got[0] != "YouYu-Startup-S-1-5-21-test" || got[1] != "YouYu" {
+		t.Fatal(got)
+	}
+}

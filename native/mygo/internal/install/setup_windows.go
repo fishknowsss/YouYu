@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 	"unsafe"
 )
 
@@ -40,7 +42,10 @@ func (w windowsLocation) idle() error {
 			h, path, e := processHandle(entry.ProcessID)
 			if e == nil {
 				windows.CloseHandle(h)
-				if strings.EqualFold(path, w.exe()) {
+				// 1.x and 2.x use the same image name. Treat either location
+				// as active so a legacy process cannot keep the old directory
+				// locked while the new setup is replacing it.
+				if strings.EqualFold(filepath.Base(path), "YouYu.exe") {
 					return errors.New("请先从托盘退出 YouYu")
 				}
 			}
@@ -51,6 +56,49 @@ func (w windowsLocation) idle() error {
 		return err
 	}
 	return CheckWebViewIdle()
+}
+
+// A 1.x Electron install can occupy the 2.x per-user directory while still
+// lacking the authenticated MyGo inventory. Move that complete tree aside as
+// one unit, then let the normal atomic installer take the directory name.
+// The old tree is retained for rollback or manual recovery.
+func (w windowsLocation) moveLegacyAside() (string, error) {
+	if _, err := os.Lstat(w.dir); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	if _, err := bundle.Inventory(w.dir, bundle.Windows); err == nil {
+		return "", nil
+	}
+	image := filepath.Join(w.dir, "YouYu.exe")
+	info, err := os.Lstat(image)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", errors.New("安装目录含其他文件，已保留原件")
+	}
+	archive := filepath.Join(filepath.Dir(w.dir), ".YouYu-legacy-"+strconv.FormatInt(time.Now().UnixNano(), 10))
+	if err := os.Rename(w.dir, archive); err != nil {
+		return "", errors.New("旧版安装目录仍被占用，请先退出 YouYu 后重试")
+	}
+	return archive, nil
+}
+
+func restoreLegacy(archive, destination string) error {
+	if archive == "" {
+		return nil
+	}
+	if _, err := os.Lstat(destination); err == nil {
+		failed := destination + ".failed-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+		if err := os.Rename(destination, failed); err != nil {
+			return errors.New("新版安装失败，旧版目录无法恢复")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(archive, destination); err != nil {
+		return errors.New("新版安装失败，旧版目录无法恢复")
+	}
+	return nil
 }
 
 // WindowsSetup is called by the per-user, embedded-payload installer. No
@@ -75,7 +123,7 @@ func WindowsSetup(data string, version string) int {
 		if errors.Is(err, ErrWebViewBusy) {
 			message(ErrWebViewBusy.Error(), windows.MB_OK|windows.MB_ICONWARNING)
 		} else if !automatic || committed {
-			text := "未能完成安装。请退出 YouYu 并检查安装位置。"
+			text := "未能完成安装。\n\n" + err.Error()
 			if committed {
 				text = "新版启动失败，请检查原版本或备份。"
 			}
@@ -87,6 +135,17 @@ func WindowsSetup(data string, version string) int {
 }
 
 func (w windowsLocation) apply(archive io.Reader, version string, automatic bool, committed *bool) error {
+	legacyArchive := ""
+	if !automatic {
+		if err := w.idle(); err != nil {
+			return err
+		}
+		var err error
+		legacyArchive, err = w.moveLegacyAside()
+		if err != nil {
+			return err
+		}
+	}
 	plan := Plan{Target: bundle.Windows, Destination: w.dir, Version: version, Register: w.register, Activate: Launch}
 	if automatic {
 		parent, path, err := processHandle(uint32(os.Getppid()))
@@ -115,7 +174,11 @@ func (w windowsLocation) apply(archive io.Reader, version string, automatic bool
 	} else {
 		plan.Prepared = w.idle
 	}
-	return plan.Apply(context.Background(), archive)
+	err := plan.Apply(context.Background(), archive)
+	if err != nil && legacyArchive != "" {
+		err = errors.Join(err, restoreLegacy(legacyArchive, w.dir))
+	}
+	return err
 }
 
 // Keep the handle across the acknowledgement. The installer can exit
