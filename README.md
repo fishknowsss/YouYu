@@ -26,8 +26,8 @@
 <!-- published -->
 | 平台 | 安装包 | 校验 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [YouYu 2.0.0](https://github.com/fishknowsss/YouYu/releases/download/v2.0.0/YouYu-2.0.0-x64.exe) | [发布记录](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.0) |
-| macOS 14+ Apple Silicon | [YouYu 2.0.0](https://github.com/fishknowsss/YouYu/releases/download/v2.0.0/YouYu-2.0.0-arm64.dmg) | [发布记录](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.0) |
+| Windows 10 / 11 x64 | [YouYu 2.0.1](https://github.com/fishknowsss/YouYu/releases/download/v2.0.1/YouYu-2.0.1-x64.exe) | [发布记录](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.1) |
+| macOS 14+ Apple Silicon | [YouYu 2.0.1](https://github.com/fishknowsss/YouYu/releases/download/v2.0.1/YouYu-2.0.1-arm64.dmg) | [发布记录](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.1) |
 <!-- /published -->
 
 Mac 版适用于 Apple Silicon（ARM64），打开 DMG 后拖入“应用程序”。Windows 版适用于 Intel 或 AMD 的 x86-64 电脑，运行 EXE 安装到当前用户目录。
