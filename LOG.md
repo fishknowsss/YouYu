@@ -1,5 +1,11 @@
 # YouYu 2.0 开发与交接
 
+# 2026-12-20，2.0.2 正式发布完成
+
+`v2.0.2` 已指向 `ecc0d4ab9dacfa532cb478d5a8f59c3803dc6733`，与发布前通过的 main 提交一致。Validate `50545298437`、Build Desktop `50547140470` 第 5 次尝试和 Publish GitHub Release `50549411193` 均成功。Build Desktop 同次产物完成 macOS Apple Silicon 分发验收、Windows x64 安装替换回滚和产品进程验收，汇总目录通过 `release:verify` 与 `release:archive`。
+
+线上 `v2.0.2` Release 已公开为最新稳定版，固定七个资产、两份签名更新描述和六项 SHA256 清单均由 `npm run release:verify:remote` 复核通过。README、官网和 CHANGELOG 均已同步到 2.0.2。2.0.0 与 2.0.1 的应用内更新入口已指向 2.0.2，macOS 1.8.21 保留直接迁移路径，Windows 1.x 首次迁移仍使用 2.0.2 安装器。
+
 # 2026-12-20，2.0.2 Windows 安装与开机启动修复
 
 当前候选版本为 `2.0.2`，前一提交 `01de855` 已通过 GitHub Validate `50543922046`，macOS 与 Windows 原生任务均成功。针对 Windows 从 1.x 退出后运行 2.0.1 安装器提示“未能完成安装”的实机反馈，安装器现在先确认所有 `YouYu.exe` 已退出，识别同一路径中的旧 Electron 目录后将整目录原子移到隐藏备份，再安装 MyGo。安装失败会把旧目录恢复到原位置，成功后保留备份以便手动回退。旧版目录之外的用户数据仍由迁移逻辑独立处理。
