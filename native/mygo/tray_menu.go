@@ -479,11 +479,16 @@ func (d *Desktop) changeLoginItem(wanted bool) {
 	go func() {
 		message := ""
 		if !verifyWindow {
-			message = loginConflict(wanted)
+			if wanted {
+				message = loginConflict(true)
+			}
 			if message == "" && !d.stopping.Load() {
 				if err := mygo.App.SetOpenAtLogin(wanted); err != nil {
 					message = "请在系统设置的登录项中检查 YouYu"
 				}
+			}
+			if message == "" && !wanted && runtime.GOOS == "windows" {
+				message = disableLegacyLogin()
 			}
 		}
 		d.action(func() {

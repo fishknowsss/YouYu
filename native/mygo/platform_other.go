@@ -8,7 +8,8 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
 )
 
-func loginConflict(bool) string { return "" }
+func loginConflict(bool) string  { return "" }
+func disableLegacyLogin() string { return "" }
 
 func prepareWebViewSession() error { return nil }
 
