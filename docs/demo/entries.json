@@ -16,13 +16,13 @@
     "src": "../src/renderer/assets/youyu-icon.png"
   },
   "../src/renderer/desktop/CloudPanel.tsx": {
-    "file": "assets/CloudPanel-DUKKp3kq.js",
+    "file": "assets/CloudPanel-zNNmyN85.js",
     "name": "CloudPanel",
     "src": "../src/renderer/desktop/CloudPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-md25gS4K.js",
-      "_index-Bogfe6uJ.js"
+      "_index-CmVUwGWX.js"
     ],
     "css": [
       "assets/CloudPanel-CMp7epaa.css"
@@ -38,19 +38,23 @@
     ]
   },
   "../src/renderer/pages/PetPreviewPage.tsx": {
-    "file": "assets/PetPreviewPage-B3C8tHH7.js",
+    "file": "assets/PetPreviewPage-BFBvJ_eD.js",
     "name": "PetPreviewPage",
     "src": "../src/renderer/pages/PetPreviewPage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-md25gS4K.js",
-      "_pet-sprite-BhCmRsFS.js",
-      "_index-Bogfe6uJ.js",
+      "_pet-sprite-D3u6HKlj.js",
+      "_index-CmVUwGWX.js",
       "_motion-B2VsXHYC.js"
     ]
   },
-  "_index-Bogfe6uJ.js": {
-    "file": "assets/index-Bogfe6uJ.js",
+  "_index-CjKlM27I.css": {
+    "file": "assets/index-CjKlM27I.css",
+    "src": "_index-CjKlM27I.css"
+  },
+  "_index-CmVUwGWX.js": {
+    "file": "assets/index-CmVUwGWX.js",
     "name": "index",
     "imports": [
       "_react-md25gS4K.js"
@@ -61,16 +65,12 @@
       "../src/renderer/pages/PetPreviewPage.tsx"
     ],
     "css": [
-      "assets/index-CcwtBegd.css"
+      "assets/index-CjKlM27I.css"
     ],
     "assets": [
       "assets/youyu-icon-BcIhgbtb.png",
       "assets/youyu-icon-Bj1kyXHr.png"
     ]
-  },
-  "_index-CcwtBegd.css": {
-    "file": "assets/index-CcwtBegd.css",
-    "src": "_index-CcwtBegd.css"
   },
   "_motion-B2VsXHYC.js": {
     "file": "assets/motion-B2VsXHYC.js",
@@ -79,36 +79,36 @@
       "_react-md25gS4K.js"
     ]
   },
-  "_pet-sprite-BhCmRsFS.js": {
-    "file": "assets/pet-sprite-BhCmRsFS.js",
+  "_pet-sprite-CZXRaI89.css": {
+    "file": "assets/pet-sprite-CZXRaI89.css",
+    "src": "_pet-sprite-CZXRaI89.css"
+  },
+  "_pet-sprite-D3u6HKlj.js": {
+    "file": "assets/pet-sprite-D3u6HKlj.js",
     "name": "pet-sprite",
     "imports": [
       "_react-md25gS4K.js"
     ],
     "css": [
-      "assets/pet-sprite-DK9KvU-B.css"
+      "assets/pet-sprite-CZXRaI89.css"
     ],
     "assets": [
       "assets/main-spritesheet-BsdxAAmx.webp",
       "assets/extra-spritesheet-BsDP_gbH.webp"
     ]
   },
-  "_pet-sprite-DK9KvU-B.css": {
-    "file": "assets/pet-sprite-DK9KvU-B.css",
-    "src": "_pet-sprite-DK9KvU-B.css"
-  },
   "_react-md25gS4K.js": {
     "file": "assets/react-md25gS4K.js",
     "name": "react"
   },
   "pet.tsx": {
-    "file": "assets/pet-4djN3F5p.js",
+    "file": "assets/pet-mwJxHJes.js",
     "name": "pet",
     "src": "pet.tsx",
     "isEntry": true,
     "imports": [
       "_react-md25gS4K.js",
-      "_pet-sprite-BhCmRsFS.js",
+      "_pet-sprite-D3u6HKlj.js",
       "_motion-B2VsXHYC.js"
     ]
   }
