@@ -26,12 +26,12 @@ describe('two public downloads', () => {
     const guide = readFileSync('site/pages/guide.html', 'utf8');
     const legacy = renderReleaseText(guide, publishedDownloads({ windows: '1.8.7', macos: '1.8.21' }));
     expect(legacy).toContain('完成使用登记');
-    const release = publishedDownloads({ version: '2.0.0' });
+    const release = publishedDownloads({ version: '2.0.2' });
     const next = renderReleaseText(guide, release);
     expect(next).toContain('专业模式左下角连续点击版本号 7 次');
     expect(next).toContain('窗口顶部');
     expect(next).toContain('软件更新独立于云服务');
-    expect(next).toContain('2.0.0 可在应用内更新到 2.0.1');
+    expect(next).toContain('2.0.0 和 2.0.1 可在应用内更新到 2.0.2');
     expect(next).toContain('macOS 1.8.21 也可在设置中直接迁移');
     expect(next).toContain('Windows 1.x 使用旧 Electron 安装协议');
     const home = readFileSync('docs/index.html', 'utf8');

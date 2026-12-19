@@ -42,8 +42,8 @@
 <!-- published -->
 | 平台 | 安装包 | 校验 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [YouYu 2.0.1](https://github.com/fishknowsss/YouYu/releases/download/v2.0.1/YouYu-2.0.1-x64.exe) | [发布记录](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.1) |
-| macOS 14+ Apple Silicon | [YouYu 2.0.1](https://github.com/fishknowsss/YouYu/releases/download/v2.0.1/YouYu-2.0.1-arm64.dmg) | [发布记录](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.1) |
+| Windows 10 / 11 x64 | [YouYu 2.0.2](https://github.com/fishknowsss/YouYu/releases/download/v2.0.2/YouYu-2.0.2-x64.exe) | [发布记录](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.2) |
+| macOS 14+ Apple Silicon | [YouYu 2.0.2](https://github.com/fishknowsss/YouYu/releases/download/v2.0.2/YouYu-2.0.2-arm64.dmg) | [发布记录](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.2) |
 <!-- /published -->
 
 Mac 版适用于 Apple Silicon（ARM64），打开 DMG 后拖入“应用程序”。Windows 版适用于 Intel 或 AMD 的 x86-64 电脑，运行 EXE 安装到当前用户目录。
@@ -88,7 +88,7 @@ Windows 可能显示“未知发布者”，Mac 版使用本地签名，未经 A
 <a id="upgrade"></a>
 ## 从 1.x 升级
 
-2.0.0 用户可在软件内检查更新，直接下载并安装 2.0.1。macOS 1.8.21 用户也可在设置中检查更新，直接迁移到 2.0.1。Windows 1.x 使用旧 Electron 安装协议，无法安全接收 MyGo 安装包，首次迁移仍需下载安装包。升级前请停止代理、同步用量、关闭旧版开机启动并退出，备份旧应用和完整数据目录。两代应用请勿同时运行。
+2.0.0 和 2.0.1 用户可在软件内检查更新，直接下载并安装 2.0.2。macOS 1.8.21 用户也可在设置中检查更新，直接迁移到 2.0.2。Windows 1.x 使用旧 Electron 安装协议，无法安全接收 MyGo 安装包，首次迁移仍需下载安装包。升级前请停止代理、同步用量、关闭旧版开机启动并退出，备份旧应用和完整数据目录。两代应用请勿同时运行。
 
 <details>
 <summary>数据目录、迁移与回退</summary>
