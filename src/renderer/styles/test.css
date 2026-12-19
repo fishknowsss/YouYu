@@ -135,8 +135,8 @@
 }
 
 .route-test-row:focus-visible {
-  outline: 3px solid var(--accent-strong);
-  outline-offset: -3px;
+  outline: 1px solid currentColor;
+  outline-offset: -2px;
 }
 
 .test-service-name,
