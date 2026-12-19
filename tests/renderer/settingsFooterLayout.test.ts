@@ -28,7 +28,8 @@ describe('settings footer layout', () => {
     expect(formGrid).toContain('column-gap: 16px;');
     expect(formGrid).toContain('align-content: center;');
     expect(row).toContain('grid-template-columns: subgrid;');
-    expect(markup.match(/className="settings-row/g)).toHaveLength(6);
+    expect(markup.match(/className="settings-row/g)).toHaveLength(7);
+    expect(markup).toContain('className="settings-row settings-cloud-row"');
     expect(source).not.toContain('.settings-controls-grid {');
     expect(source).not.toContain('.settings-footer {');
     expect(markup).not.toContain('className="settings-controls-grid"');

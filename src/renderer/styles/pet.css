@@ -111,8 +111,8 @@
 }
 
 .pet-hit-target:focus-visible {
-  outline: 4px solid var(--accent-strong);
-  outline-offset: -4px;
+  outline: 1px solid currentColor;
+  outline-offset: -2px;
   border-radius: 18px;
 }
 

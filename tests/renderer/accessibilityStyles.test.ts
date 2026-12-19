@@ -42,11 +42,11 @@ describe('renderer accessibility styles', () => {
   });
 
   it('keeps focus and selected states visible without relying on color alone', () => {
-    expect(shellSource).toMatch(/button:focus-visible[\s\S]*outline:\s*3px solid var\(--accent-strong\)/);
+    expect(shellSource).toMatch(/button:focus-visible[\s\S]*outline:\s*1px solid currentColor/);
     expect(shellSource).toContain('@media (forced-colors: active)');
     expect(shellSource).toContain('outline: 3px solid Highlight');
     expect(dashboardSource).toMatch(/\.node-current-mark\s*\{[\s\S]*border:\s*1px solid currentColor/);
-    expect(petSource).toMatch(/\.pet-hit-target:focus-visible\s*\{[\s\S]*outline:\s*4px solid/);
+    expect(petSource).toMatch(/\.pet-hit-target:focus-visible\s*\{[\s\S]*outline:\s*1px solid currentColor/);
     expect(petSource).not.toMatch(/\.pet-hit-target:focus-visible\s*\{[^}]*outline:\s*none/);
     expect(petSource).toMatch(
       /@media \(forced-colors: active\)[\s\S]*\.pet-hit-target:focus-visible\s*\{[\s\S]*outline:\s*3px solid Highlight/

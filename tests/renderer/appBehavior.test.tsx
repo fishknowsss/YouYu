@@ -238,19 +238,22 @@ describe('renderer action behavior', () => {
     root = createRoot(container);
     await act(async () => root?.render(<App />));
     await act(async () => clickVersionEntry(container.querySelector<HTMLButtonElement>('.version-chip')));
-    await act(async () => findAction(container, '同步').click());
-    expect(findAction(container, '同步').disabled).toBe(true);
-    expect(findAction(container, '切换用户').disabled).toBe(true);
-    expect(findAction(container, '停用').disabled).toBe(false);
-    await act(async () => findAction(container, '停用').click());
+    const cloudPanel = container.querySelector<HTMLElement>('.cloud-panel');
+    expect(cloudPanel).toBeTruthy();
+    const cloudAction = (label: string) => findAction(cloudPanel!, label);
+    await act(async () => cloudAction('同步').click());
+    expect(cloudAction('同步').disabled).toBe(true);
+    expect(cloudAction('切换用户').disabled).toBe(true);
+    expect(cloudAction('停用').disabled).toBe(false);
+    await act(async () => cloudAction('停用').click());
     expect(api.setCloudEnabled).toHaveBeenCalledWith(false);
-    expect(findAction(container, '停用').disabled).toBe(true);
+    expect(cloudAction('停用').disabled).toBe(true);
     await act(async () => sync.reject(new Error('取消同步')));
     expect(container.querySelector('.cloud-status')?.textContent).toBe('停用中');
-    expect(findAction(container, '停用').disabled).toBe(true);
+    expect(cloudAction('停用').disabled).toBe(true);
     expect(api.getSnapshot).toHaveBeenCalledOnce();
     await act(async () => disable.resolve({ ...snapshot, cloudEnabled: false }));
-    expect(findAction(container, '启用').disabled).toBe(false);
+    expect(cloudAction('启用').disabled).toBe(false);
     expect(container.querySelector('.cloud-status')?.textContent).toBe('');
   });
 
@@ -272,11 +275,13 @@ describe('renderer action behavior', () => {
 
     await act(async () => root?.render(<App />));
     await act(async () => Promise.resolve());
-    expect(container.textContent).not.toContain('同步');
+    expect(container.querySelector('.settings-cloud-sync')?.textContent).toBe('同步');
     await act(async () => clickVersionEntry(container.querySelector<HTMLButtonElement>('.version-chip')));
-    const syncButton = [...container.querySelectorAll('button')].find((button) => button.textContent === '同步');
-    expect(syncButton).toBeTruthy();
-    await act(async () => syncButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    const dialogSyncButton = [
+      ...(container.querySelector('.cloud-panel')?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+    ].find((button) => button.textContent === '同步');
+    expect(dialogSyncButton).toBeTruthy();
+    await act(async () => dialogSyncButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     expect(api.syncRemoteConfig).toHaveBeenCalledOnce();
     expect(container.querySelector('.cloud-status')?.textContent).toBe('已同步');
     await act(async () => container.querySelector<HTMLButtonElement>('.cloud-close')?.click());
