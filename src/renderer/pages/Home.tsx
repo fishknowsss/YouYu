@@ -386,14 +386,12 @@ function AdvancedHome(props: HomeProps) {
 
         <DashboardPanel className="runtime-panel" title="运行数据">
           <div className="runtime-metric-grid">
-            <RuntimeMetric label="上行" value={formatRate(props.snapshot.runtime?.uploadPerSecond)} />
-            <RuntimeMetric label="下行" value={formatRate(props.snapshot.runtime?.downloadPerSecond)} />
             <RuntimeMetric label="今日上传" value={formatBytes(props.snapshot.traffic.todayUpload)} />
             <RuntimeMetric label="今日下载" value={formatBytes(props.snapshot.traffic.todayDownload)} />
-            <RuntimeMetric
-              label="累计流量"
-              value={formatBytes(props.snapshot.traffic.totalUpload + props.snapshot.traffic.totalDownload)}
-            />
+            <RuntimeMetric label="累计上传" value={formatBytes(props.snapshot.traffic.totalUpload)} />
+            <RuntimeMetric label="累计下载" value={formatBytes(props.snapshot.traffic.totalDownload)} />
+            <RuntimeMetric label="上行" value={formatRate(props.snapshot.runtime?.uploadPerSecond)} />
+            <RuntimeMetric label="下行" value={formatRate(props.snapshot.runtime?.downloadPerSecond)} />
             <RuntimeMetric label="活动连接" value={`${props.snapshot.runtime?.activeConnections ?? 0}`} />
             <RuntimeMetric
               label="常用节点"
