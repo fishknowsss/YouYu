@@ -16,13 +16,13 @@
     "src": "../src/renderer/assets/youyu-icon.png"
   },
   "../src/renderer/desktop/CloudPanel.tsx": {
-    "file": "assets/CloudPanel-R13W8y-P.js",
+    "file": "assets/CloudPanel-CWp8SL97.js",
     "name": "CloudPanel",
     "src": "../src/renderer/desktop/CloudPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-md25gS4K.js",
-      "_index-aj8Dhl81.js"
+      "_index-DxBNJ1q4.js"
     ],
     "css": [
       "assets/CloudPanel-CMp7epaa.css"
@@ -38,23 +38,23 @@
     ]
   },
   "../src/renderer/pages/PetPreviewPage.tsx": {
-    "file": "assets/PetPreviewPage-COGWK_Wk.js",
+    "file": "assets/PetPreviewPage-Cc5mRn-g.js",
     "name": "PetPreviewPage",
     "src": "../src/renderer/pages/PetPreviewPage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-md25gS4K.js",
       "_pet-sprite-D3u6HKlj.js",
-      "_index-aj8Dhl81.js",
+      "_index-DxBNJ1q4.js",
       "_motion-B2VsXHYC.js"
     ]
   },
-  "_index-4D35GD5h.css": {
-    "file": "assets/index-4D35GD5h.css",
-    "src": "_index-4D35GD5h.css"
+  "_index-BdiRhZw6.css": {
+    "file": "assets/index-BdiRhZw6.css",
+    "src": "_index-BdiRhZw6.css"
   },
-  "_index-aj8Dhl81.js": {
-    "file": "assets/index-aj8Dhl81.js",
+  "_index-DxBNJ1q4.js": {
+    "file": "assets/index-DxBNJ1q4.js",
     "name": "index",
     "imports": [
       "_react-md25gS4K.js"
@@ -65,7 +65,7 @@
       "../src/renderer/pages/PetPreviewPage.tsx"
     ],
     "css": [
-      "assets/index-4D35GD5h.css"
+      "assets/index-BdiRhZw6.css"
     ],
     "assets": [
       "assets/youyu-icon-BcIhgbtb.png",
