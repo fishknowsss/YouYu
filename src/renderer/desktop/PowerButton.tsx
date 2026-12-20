@@ -25,12 +25,11 @@ export function PowerButton({
   onStop: () => void;
 }) {
   const running = status === 'running';
-  const pending = busy && (busyLabel === '启动中' || busyLabel === '停止中');
   const action = powerAction(status, busy, busyLabel);
-  const starting = busy && busyLabel === '启动中';
-  const stopping = busy && busyLabel === '停止中';
-  const label =
-    action === 'cancel' ? '取消连接' : busy && busyLabel === '停止中' ? '停止中' : running ? '停止代理' : '启动代理';
+  const starting = busy && busyLabel === '启动中' && !running;
+  const stopping = busy && busyLabel === '停止中' && running;
+  const pending = starting || stopping;
+  const label = action === 'cancel' ? '取消连接' : stopping ? '停止中' : running ? '停止代理' : '启动代理';
 
   return (
     <button

@@ -24,7 +24,12 @@
 }
 
 .settings-form-grid.has-cloud {
+  --settings-row-height: 54px;
+  --settings-control-height: 38px;
+  --settings-footer-row-height: 44px;
   grid-template-rows: repeat(7, var(--settings-row-height));
+  row-gap: 6px;
+  align-content: safe center;
 }
 
 .settings-row {

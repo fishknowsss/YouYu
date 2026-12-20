@@ -559,6 +559,16 @@ export function useAppController() {
       }),
     [runAction]
   );
+  const syncSettingsCloud = useCallback(
+    () =>
+      void runAction((api, request) => api.syncRemoteConfig(request), '已同步', {
+        workingMessage: '同步中',
+        timeoutLabel: '同步',
+        messageSink: setSettingsMessage,
+        cancellable: true
+      }),
+    [runAction]
+  );
   const acknowledgeUserNotice = useCallback(
     (revision: number) =>
       runAction((api) => api.acknowledgeUserNotice(revision), '', {
@@ -610,6 +620,7 @@ export function useAppController() {
     settingsRepair,
     saveSettings,
     syncRemoteConfig,
+    syncSettingsCloud,
     checkForUpdates: updateActions.checkForUpdates,
     installUpdate: updateActions.installUpdate,
     installSettingsUpdate: updateActions.installSettingsUpdate,

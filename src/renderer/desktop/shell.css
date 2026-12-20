@@ -372,6 +372,8 @@ html.youyu-desktop {
   :is(
     .panel,
     .connection-card,
+    .route-map-panel,
+    .network-info-panel,
     .home-side-panel,
     .settings-panel,
     .route-test-table,
@@ -821,7 +823,12 @@ html.youyu-desktop {
   margin-block: 0;
 }
 .youyu-desktop .settings-form-grid.has-cloud {
+  --settings-row-height: 58px;
+  --settings-control-height: 38px;
+  --settings-footer-row-height: 38px;
   grid-template-rows: repeat(7, var(--settings-row-height));
+  row-gap: 8px;
+  align-content: safe center;
 }
 .youyu-desktop .settings-form-grid > .settings-row {
   height: var(--settings-row-height);
@@ -1559,8 +1566,10 @@ html.youyu-desktop {
 }
 
 .youyu-desktop .runtime-metric-grid {
-  grid-template-rows: repeat(4, minmax(41px, 1fr));
-  overflow: auto;
+  grid-template-rows: repeat(5, minmax(34px, 1fr));
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
   align-items: stretch;
 }
 .youyu-desktop .runtime-metric:not(.runtime-metric-node) {
@@ -1636,7 +1645,7 @@ html.youyu-desktop {
   animation: none;
 }
 :is(.youyu-desktop, .youyu-desktop-notice) :is(button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 1px solid currentColor;
+  outline: 2px solid currentColor;
   outline-offset: -2px;
   box-shadow: none;
 }

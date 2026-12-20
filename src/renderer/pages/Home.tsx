@@ -249,6 +249,7 @@ function EasyUpdateNotice({
 function AdvancedHome(props: HomeProps) {
   const running = props.snapshot.status === 'running';
   const failed = props.snapshot.status === 'failed';
+  const advancedPhase = getAdvancedConnectionPhase(props, running, failed);
   const statusLabel = getStatusLabel(props.snapshot.status);
   const mostUsedNode = props.snapshot.traffic.nodeUsage.mostUsed;
   const longestUsedNode = props.snapshot.traffic.nodeUsage.longestUsed;
@@ -352,13 +353,9 @@ function AdvancedHome(props: HomeProps) {
               onStart={props.onStart}
               onStop={props.onStop}
             />
-            <div
-              className={`connection-phase connection-phase-${running ? 'running' : failed ? 'failed' : props.busy ? 'starting' : 'stopped'}`}
-              role="status"
-              aria-live="polite"
-            >
+            <div className={`connection-phase connection-phase-${advancedPhase}`} role="status" aria-live="polite">
               <span className="connection-phase-dot" aria-hidden="true" />
-              <span>{getConnectionPhaseLabel(props, running, failed)}</span>
+              <span>{advancedConnectionLabels[advancedPhase]}</span>
             </div>
           </div>
         </div>
@@ -390,9 +387,17 @@ function AdvancedHome(props: HomeProps) {
             <RuntimeMetric label="今日下载" value={formatBytes(props.snapshot.traffic.todayDownload)} />
             <RuntimeMetric label="累计上传" value={formatBytes(props.snapshot.traffic.totalUpload)} />
             <RuntimeMetric label="累计下载" value={formatBytes(props.snapshot.traffic.totalDownload)} />
-            <RuntimeMetric label="上行" value={formatRate(props.snapshot.runtime?.uploadPerSecond)} />
-            <RuntimeMetric label="下行" value={formatRate(props.snapshot.runtime?.downloadPerSecond)} />
-            <RuntimeMetric label="活动连接" value={`${props.snapshot.runtime?.activeConnections ?? 0}`} />
+            <RuntimeMetric label="上行" value={formatRate(props.snapshot.runtime?.uploadPerSecond)} variant="compact" />
+            <RuntimeMetric
+              label="下行"
+              value={formatRate(props.snapshot.runtime?.downloadPerSecond)}
+              variant="compact"
+            />
+            <RuntimeMetric
+              label="活动连接"
+              value={`${props.snapshot.runtime?.activeConnections ?? 0}`}
+              variant="compact"
+            />
             <RuntimeMetric
               label="常用节点"
               value={mostUsedNode?.name ?? '暂无'}
@@ -462,10 +467,12 @@ function RuntimeMetric({
   label: string;
   value: string;
   detail?: string;
-  variant?: 'metric' | 'node';
+  variant?: 'metric' | 'compact' | 'node';
 }) {
+  const variantClass =
+    variant === 'node' ? ' runtime-metric-node' : variant === 'compact' ? ' runtime-metric-compact' : '';
   return (
-    <div className={`runtime-metric${variant === 'node' ? ' runtime-metric-node' : ''}`}>
+    <div className={`runtime-metric${variantClass}`}>
       <span className="label">{label}</span>
       <strong title={value}>{value}</strong>
       {detail && <small>{detail}</small>}
@@ -473,16 +480,24 @@ function RuntimeMetric({
   );
 }
 
-function getConnectionPhaseLabel(props: HomeProps, running: boolean, failed: boolean): string {
-  if (props.busyLabel === '启动中') return '正在连接';
-  if (props.busyLabel === '停止中') return '正在关闭';
-  if (running) return '已连接';
-  if (failed) return '连接异常';
-  return '未连接';
+const advancedConnectionLabels: Record<EasyConnectionPhase, string> = {
+  starting: '正在连接',
+  running: '已连接',
+  stopping: '正在关闭',
+  stopped: '未连接',
+  failed: '连接异常'
+};
+
+function getAdvancedConnectionPhase(props: HomeProps, running: boolean, failed: boolean): EasyConnectionPhase {
+  if (props.busy && props.busyLabel === '启动中' && !running) return 'starting';
+  if (props.busy && props.busyLabel === '停止中' && running) return 'stopping';
+  if (running) return 'running';
+  if (failed) return 'failed';
+  return 'stopped';
 }
 
 function formatRate(bytesPerSecond = 0): string {
-  if (!bytesPerSecond) return '0 B/s';
+  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '0B/s';
   return `${formatBytes(bytesPerSecond)}/s`;
 }
 
@@ -511,10 +526,10 @@ function HomeNetworkOverview({ snapshot }: { snapshot: AppSnapshot }) {
           <circle className="route-map-pulse route-map-pulse-proxy" cx="414" cy="106" r="8" />
           <circle className="route-map-point" cx="104" cy="112" r="4" />
           <circle className="route-map-point route-map-point-proxy" cx="414" cy="106" r="4" />
-          <text x="82" y="145">
+          <text x="104" y="145" textAnchor="middle">
             本地
           </text>
-          <text x="383" y="139">
+          <text x="414" y="139" textAnchor="middle">
             {routeLabel}
           </text>
         </svg>

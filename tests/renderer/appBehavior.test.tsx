@@ -9,9 +9,11 @@ import { App } from '../../src/renderer/App';
 import { getActionErrorMessage, withTimeout } from '../../src/renderer/appActions';
 import type { AppSnapshot } from '../../src/shared/ipc';
 import { CloudPanel } from '../../src/renderer/desktop/CloudPanel';
+import { PowerButton } from '../../src/renderer/desktop/PowerButton';
 import { AppShell } from '../../src/renderer/components/AppShell';
 import { type AppController, useAppController } from '../../src/renderer/hooks/useAppController';
 import { Home } from '../../src/renderer/pages/Home';
+import { DemoMacTitlebar } from '../../site/demo-mac-titlebar';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1108,5 +1110,98 @@ describe('advanced home diagnostics', () => {
     );
 
     expect(container.querySelector('.status-badge')?.textContent).toBe('异常');
+  });
+
+  it('routes settings cloud sync errors and success to the settings status line', async () => {
+    const snapshot = createRegisteredRendererSnapshot();
+    const syncRemoteConfig = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('无法连接远端配置'))
+      .mockResolvedValueOnce(snapshot);
+    const api = {
+      getSnapshot: vi.fn(async () => snapshot),
+      syncRemoteConfig,
+      onSnapshotUpdated: vi.fn(() => () => undefined),
+      cancelOperation: vi.fn(async () => true)
+    };
+    window.history.replaceState({}, '', '/?mode=advanced&page=settings');
+    Object.defineProperty(window, 'youyu', { configurable: true, value: api });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<App />));
+
+    const syncButton = container.querySelector<HTMLButtonElement>('.settings-cloud-sync');
+    expect(syncButton).toBeTruthy();
+
+    await act(async () => syncButton?.click());
+    const errorStatus = container.querySelector('.settings-action-status');
+    expect(errorStatus?.classList.contains('is-error')).toBe(true);
+    expect(errorStatus?.textContent).toContain('无法连接远端配置');
+
+    await act(async () => syncButton?.click());
+    const okStatus = container.querySelector('.settings-action-status');
+    expect(okStatus?.classList.contains('is-error')).toBe(false);
+    expect(okStatus?.textContent).toContain('已同步');
+  });
+
+  it('keeps advanced home connection phases, power button state, and demo titlebar labels consistent', () => {
+    const snapshot = createRegisteredRendererSnapshot();
+    snapshot.runtime = {
+      uploadPerSecond: Number.NaN,
+      downloadPerSecond: -5,
+      uploadTotal: 1024,
+      downloadTotal: 2048,
+      activeConnections: 7
+    };
+    const baseProps = {
+      usageMode: 'advanced' as const,
+      snapshot,
+      busy: false,
+      busyLabel: '',
+      message: '',
+      onQuickStart: vi.fn(),
+      onStart: vi.fn(),
+      onStop: vi.fn(),
+      onRepair: vi.fn(),
+      onModeChange: vi.fn(),
+      onStrategyChange: vi.fn(),
+      onOpenNodes: vi.fn(),
+      onUsageModeChange: vi.fn(),
+      onInstallUpdate: vi.fn()
+    };
+
+    const stoppingHtml = renderToStaticMarkup(<Home {...baseProps} busy busyLabel="停止中" />);
+    expect(stoppingHtml).toContain('connection-phase-stopping');
+    expect(stoppingHtml).toContain('>正在关闭<');
+    expect(stoppingHtml).toContain('0B/s');
+
+    const unrelatedBusyHtml = renderToStaticMarkup(
+      <Home {...baseProps} snapshot={{ ...snapshot, status: 'stopped' }} busy busyLabel="修复中" />
+    );
+    expect(unrelatedBusyHtml).toContain('connection-phase-stopped');
+    expect(unrelatedBusyHtml).not.toContain('connection-phase-starting');
+
+    const runningPowerHtml = renderToStaticMarkup(
+      <PowerButton status="running" busy busyLabel="启动中" onStart={vi.fn()} onStop={vi.fn()} />
+    );
+    expect(runningPowerHtml).toContain('data-connection-phase="running"');
+    expect(runningPowerHtml).toContain('>停止代理<');
+
+    const stoppedPowerHtml = renderToStaticMarkup(
+      <PowerButton status="stopped" busy busyLabel="停止中" onStart={vi.fn()} onStop={vi.fn()} />
+    );
+    expect(stoppedPowerHtml).toContain('data-connection-phase="stopped"');
+    expect(stoppedPowerHtml).toContain('>启动代理<');
+
+    const container = document.createElement('div');
+    container.innerHTML = renderToStaticMarkup(
+      <DemoMacTitlebar usageMode="easy" onModeChange={vi.fn()} onPageChange={vi.fn()} />
+    );
+    const modeButton = container.querySelector<HTMLButtonElement>('.mac-mode-button');
+    expect(modeButton?.getAttribute('aria-label')).toBe('切换为专业视图');
+    expect(
+      [...(modeButton?.querySelectorAll('span') ?? [])].every((span) => span.getAttribute('aria-hidden') === 'true')
+    ).toBe(true);
   });
 });

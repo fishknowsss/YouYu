@@ -286,6 +286,7 @@ function areSettingsPropsEqual(previous: SettingsProps, next: SettingsProps): bo
 
 export function getSettingsRenderKey(snapshot: AppSnapshot): string {
   return JSON.stringify({
+    cloudEnabled: snapshot.cloudEnabled,
     subscriptionUrl: snapshot.subscriptionUrl,
     remoteSubscriptionUrl: snapshot.remoteSubscriptionUrl ?? '',
     ruleProfile: snapshot.ruleProfile,

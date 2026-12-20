@@ -198,7 +198,7 @@
 
 .advanced-board {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: 86px minmax(138px, auto) 58px minmax(0, 1fr);
+  grid-template-rows: 86px 144px 54px minmax(0, 1fr);
 }
 
 .advanced-board .connection-card {
@@ -210,7 +210,7 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 420px);
   align-items: center;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 10px 16px;
 }
 
 .connection-identity {
@@ -315,7 +315,7 @@
   grid-template-columns: 154px 116px minmax(0, 132px);
   align-items: center;
   justify-content: end;
-  gap: 8px;
+  gap: 4px 8px;
 }
 
 .connection-phase {
@@ -340,16 +340,18 @@
 }
 
 .connection-phase-running .connection-phase-dot,
-.route-map-footer .connection-phase-dot {
+.route-map-panel.is-running .route-map-footer .connection-phase-dot {
   background: var(--success);
 }
 
-.connection-phase-starting .connection-phase-dot {
+.connection-phase-starting .connection-phase-dot,
+.connection-phase-stopping .connection-phase-dot {
   background: var(--warning);
   animation: connection-phase-pulse 1s ease-in-out infinite;
 }
 
-.connection-phase-failed .connection-phase-dot {
+.connection-phase-failed .connection-phase-dot,
+.route-map-panel.is-failed .route-map-footer .connection-phase-dot {
   background: var(--danger);
 }
 
@@ -429,8 +431,10 @@
 }
 
 .route-map {
+  display: block;
   width: 100%;
-  min-height: 68px;
+  height: 76px;
+  max-height: 76px;
   overflow: visible;
 }
 
@@ -455,17 +459,17 @@
   stroke-width: 2;
 }
 
-.route-map-point-proxy,
-.route-map-pulse-proxy {
-  fill: var(--success);
-}
-
 .route-map-pulse {
   fill: var(--accent);
   opacity: 0.24;
   transform-box: fill-box;
   transform-origin: center;
   animation: route-map-pulse 1.8s ease-out infinite;
+}
+
+.route-map-point-proxy,
+.route-map-pulse-proxy {
+  fill: var(--success);
 }
 
 .route-map text {
@@ -488,7 +492,8 @@
 
 .route-map-panel.is-idle .route-map-line,
 .route-map-panel.is-idle .route-map-pulse,
-.route-map-panel.is-failed .route-map-line {
+.route-map-panel.is-failed .route-map-line,
+.route-map-panel.is-failed .route-map-pulse {
   animation-play-state: paused;
   opacity: 0.35;
 }
@@ -788,13 +793,14 @@
   min-height: 0;
   height: 100%;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(4, minmax(0, 1fr));
-  gap: 7px 10px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-rows: repeat(5, minmax(0, 1fr));
+  gap: 6px 8px;
   overflow: hidden;
 }
 
 .runtime-metric {
+  grid-column: span 3;
   min-width: 0;
   min-height: 0;
   display: grid;
@@ -803,10 +809,15 @@
   justify-items: start;
   gap: 3px;
   border-radius: 8px;
-  padding: 7px 12px;
+  padding: 6px 11px;
   background: var(--accent-tint);
   text-align: left;
   overflow: hidden;
+}
+
+.runtime-metric-compact {
+  grid-column: span 2;
+  padding: 6px 9px;
 }
 
 .runtime-metric strong,

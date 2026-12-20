@@ -66,6 +66,12 @@ describe('renderer page render keys', () => {
     expect(
       getSettingsRenderKey({
         ...snapshot,
+        cloudEnabled: !snapshot.cloudEnabled
+      })
+    ).not.toBe(baseKey);
+    expect(
+      getSettingsRenderKey({
+        ...snapshot,
         trafficIdentity: {
           userId: 'user-1',
           deviceId: 'device-1',
