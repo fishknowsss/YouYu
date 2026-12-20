@@ -1,5 +1,13 @@
 # YouYu 2.0 开发与交接
 
+# 2026-12-21，官网与首页信息层级修订
+
+当前实现提交为 `8160015`，GitHub Pages 已从同次提交部署。官网模式切换器改为按自身容器绑定状态，修复简洁视图与专业视图滑槽不移动的问题。演示窗口按缩放后的内容高度计算舞台高度，分页内容可在自定义滚动容器中完整查看，并使用 `scrollbar-color`、`scrollbar-width` 和 WebKit 回退样式。平台色条保持移除。
+
+桌面首页增加连接阶段状态、上行与下行速率、出口 IP、区域、DNS 和轻量 2D 代理路径图。路径图是随连接探测结果更新的语义示意，不伪装成精确地理定位。流量速率由 MyGo 共享服务层计算，macOS 与 Windows 共用同一数据模型。简洁模式和专业模式的公开文案已统一，启动按钮在启动、停止、连接异常和已连接状态下显示不同反馈，键盘焦点改为控件内侧的 `focus-visible` 轮廓，不再使用紫色外圈。
+
+本轮本地类型、Go 业务测试、前端测试、站点构建、仓库校验、窗口交付验收均通过。GitHub Actions `50658980981` 第 2 次尝试的 macOS、Windows 和清理任务全部通过。Dependabot 历史作者已从默认分支改写为维护者身份并强推，GitHub contributors API 当前只返回 `fishknowsss`。旧 release 标签保留，避免破坏既有版本入口。
+
 # 2026-12-20，2.0.2 正式发布完成
 
 `v2.0.2` 已指向 `ecc0d4ab9dacfa532cb478d5a8f59c3803dc6733`，与发布前通过的 main 提交一致。Validate `50545298437`、Build Desktop `50547140470` 第 5 次尝试和 Publish GitHub Release `50549411193` 均成功。Build Desktop 同次产物完成 macOS Apple Silicon 分发验收、Windows x64 安装替换回滚和产品进程验收，汇总目录通过 `release:verify` 与 `release:archive`。
