@@ -526,7 +526,7 @@ function HomeNetworkOverview({ snapshot }: { snapshot: AppSnapshot }) {
             {running ? '线路正常' : snapshot.status === 'failed' ? '连接失败' : '未连接'}
           </span>
           <span>
-            {formatRate(snapshot.runtime?.downloadPerSecond)} ↓　{formatRate(snapshot.runtime?.uploadPerSecond)} ↑
+            {formatRate(snapshot.runtime?.downloadPerSecond)} ↓ · {formatRate(snapshot.runtime?.uploadPerSecond)} ↑
           </span>
         </div>
       </div>
