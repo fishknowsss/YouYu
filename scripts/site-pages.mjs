@@ -13,7 +13,7 @@ function releaseLinks(release) {
         ['macOS ', release.macPage],
         ['Windows ', release.winPage]
       ];
-  const label = '发布页与校验清单 ↗';
+  const label = '发布说明 ↗';
   return entries.map(([platform, url]) => '<a href="' + url + '">' + platform + label + '</a>').join(' / ');
 }
 
@@ -22,14 +22,13 @@ export function renderReleaseText(template, release = published) {
   const copy = release.unified
     ? {
         registration: '在设置中保存自己的订阅地址，无需登记。',
-        start:
-          '本地使用无需登记。云服务默认关闭，在专业模式左下角连续点击版本号 7 次即可管理。云端订阅和规则请在“云服务”里编辑，保存后会同步到云端。',
+        start: '本地使用无需登记。准备订阅地址后即可开始连接。',
         windowBehavior: '隐藏窗口后，代理继续运行。',
         modeSwitch: '点击窗口顶部的“专业模式”或“小白模式”即可切换。',
         repairGuide:
           '遇到网络问题，在设置中点击“修复”。YouYu 会根据当前状态检查订阅、内核或代理，保留你手动更改的系统代理设置。若提示重新连接，请先停止代理再启动。',
         updateGuide:
-          '软件更新独立于云服务。2.0.0 和 2.0.1 可在应用内更新到 2.0.2，macOS 1.8.21 也可在设置中直接迁移。Windows 1.x 使用旧 Electron 安装协议，首次迁移仍需下载安装包。先停止代理，关闭旧版开机启动并退出，备份应用和数据。不要同时运行两个版本。回退时先停止代理、退出新版，确认系统网络恢复后再打开旧版。新版新增的数据不会自动写回旧版。'
+          '2.0.0 和 2.0.1 可在应用内更新到 2.0.2。macOS 1.8.21 支持直接迁移，Windows 1.x 需要首次运行安装包。'
       }
     : {
         registration: '1.x 按提示登记后，在设置中保存订阅地址。',
@@ -68,7 +67,7 @@ export async function renderSitePages(template) {
         .map(([, heading, text]) => {
           const items = text
             .split(/\r?\n/)
-            .filter((line) => line.startsWith('- '))
+            .filter((line) => line.startsWith('- ') && !/SHA(?:256|512)|签名|校验/.test(line))
             .map((line) => '<li>' + inline(line.slice(2)) + '</li>')
             .join('');
           return items ? '<h3>' + escape(heading.trim()) + '</h3><ul>' + items + '</ul>' : '';

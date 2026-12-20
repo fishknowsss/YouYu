@@ -23,7 +23,7 @@
     <link rel="canonical" href="https://fishknowsss.github.io/YouYu/" />
     <link rel="icon" type="image/png" href="assets/youyu-icon.png" />
     <link rel="apple-touch-icon" href="assets/youyu-icon.png" />
-    <link rel="stylesheet" href="assets/site.css?v=d4a3a7e94c" />
+    <link rel="stylesheet" href="assets/site.css?v=09996a78df" />
 
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="zh_CN" />
@@ -80,7 +80,7 @@
           ><img src="assets/youyu-icon.png" width="34" height="34" alt="" />YouYu</a
         >
         <nav id="site-nav" aria-label="页面导航">
-          <a href="#features">试用</a><a href="#companion">桌宠</a><a href="#download">下载</a><a href="#guide">指南</a
+          <a href="#features">功能</a><a href="#companion">桌宠</a><a href="#download">下载</a><a href="#guide">指南</a
           ><a href="#changelog">更新记录</a>
         </nav>
         <div class="header-actions">
@@ -122,9 +122,7 @@
         <div class="hero-copy">
           <p class="eyebrow">YouYu　v2.0.2</p>
           <h1 id="hero-title">一键连接<br /><span>随时切换节点</span></h1>
-          <p class="hero-summary">
-            免费开源的 Mihomo 桌面客户端。用自己的订阅连接，在同一个窗口测速、查流量、排查网络问题。
-          </p>
+          <p class="hero-summary">连接、选点和测试，都在一个窗口完成。</p>
           <div class="hero-actions">
             <a class="button" data-platform-cta="mac" href="https://github.com/fishknowsss/YouYu/releases/download/v2.0.2/YouYu-2.0.2-arm64.dmg"
               ><svg aria-hidden="true"><use href="#mac" /></svg
@@ -165,7 +163,7 @@
       <section class="section screen-section page-width" id="features" aria-labelledby="features-title">
         <div class="tour-heading">
           <div class="section-heading">
-            <h2 id="features-title" data-reveal="rise">试用 YouYu</h2>
+            <h2 id="features-title" data-reveal="rise">功能预览</h2>
             <p data-reveal="rise">选择一个页面，直接操作窗口里的控件。</p>
           </div>
           <div class="tour-scenes" role="group" aria-label="选择体验场景" hidden>
@@ -253,28 +251,28 @@
 
       <section class="section page-width" id="download" aria-labelledby="download-title">
         <h2 id="download-title">下载 YouYu 2.0.2</h2>
-        <p>两个版本都包含 Mihomo 内核和桌宠。使用前请准备好订阅地址。</p>
+        <p>选择平台即可开始。两个版本都内置 Mihomo 和桌宠。</p>
         <div class="downloads">
           <article>
             <h3>
               <svg aria-hidden="true"><use href="#mac" /></svg>macOS
             </h3>
-            <strong>macOS 14 及以上</strong>
-            <p>Apple Silicon（ARM64），不支持 Intel Mac。</p>
-            <a class="button" href="https://github.com/fishknowsss/YouYu/releases/download/v2.0.2/YouYu-2.0.2-arm64.dmg">下载 .dmg</a>
-            <p>打开磁盘映像，把 YouYu 拖入“应用程序”。Mac 版未经 Apple 公证。</p>
+            <strong>macOS 14+ · Apple Silicon</strong>
+            <p>ARM64 原生应用。打开磁盘映像，拖入“应用程序”。</p>
+            <a class="button" href="https://github.com/fishknowsss/YouYu/releases/download/v2.0.2/YouYu-2.0.2-arm64.dmg">下载 macOS 版</a>
+            <p><a class="story-link" href="https://github.com/fishknowsss/YouYu/releases/tag/v2.0.2">查看发布说明 ↗</a></p>
           </article>
           <article>
             <h3>
               <svg aria-hidden="true"><use href="#win" /></svg>Windows
             </h3>
-            <strong>Windows 10 / 11</strong>
-            <p>Intel 或 AMD 64 位处理器（x86-64）。无原生 ARM64 或 32 位安装包。</p>
-            <a class="button windows" href="https://github.com/fishknowsss/YouYu/releases/download/v2.0.2/YouYu-2.0.2-x64.exe">下载 .exe</a>
-            <p>运行安装包，按提示安装到当前用户目录。系统可能提示“未知发布者”。</p>
+            <strong>Windows 10 / 11 · x64</strong>
+            <p>适用于 Intel 和 AMD 64 位电脑。</p>
+            <a class="button windows" href="https://github.com/fishknowsss/YouYu/releases/download/v2.0.2/YouYu-2.0.2-x64.exe">下载 Windows 版</a>
+            <p><a class="story-link" href="https://github.com/fishknowsss/YouYu/releases/tag/v2.0.2">查看发布说明 ↗</a></p>
           </article>
         </div>
-        <p class="checks">安装前请核对同一版本的 SHA256。<a href="https://github.com/fishknowsss/YouYu/releases/tag/v2.0.2">发布页与校验清单 ↗</a>　<a href="#update">从 1.x 升级</a></p>
+        <p class="checks">需要从旧版本迁移？<a href="#update">查看升级方式</a></p>
       </section>
       <section id="guide" class="section page-width">
   <h2>使用指南</h2>
@@ -286,11 +284,11 @@
         <li>粘贴订阅地址，点“保存”。YouYu 不提供订阅。</li>
         <li>回到首页，点“启动代理”。显示已连接后即可使用。</li>
       </ol>
-      <p>本地使用无需登记。云服务默认关闭，在专业模式左下角连续点击版本号 7 次即可管理。云端订阅和规则请在“云服务”里编辑，保存后会同步到云端。</p>
+      <p>本地使用无需登记。准备订阅地址后即可开始连接。</p>
     </article>
     <article id="modes">
       <h3>选择连接方式</h3>
-      <p>点击窗口顶部的“专业模式”或“小白模式”即可切换。小白模式只需点中央按钮就能启停代理。</p>
+      <p>点击窗口顶部的“专业模式”或“小白模式”即可切换。小白模式保留连接按钮，专业模式提供节点、测速和网络设置。</p>
       <p>日常使用选“规则”，按访问目标分流。“全局”让接管的流量通过代理，“直连”让它直接访问目标。</p>
       <p>隐藏窗口后，代理继续运行。</p>
     </article>
@@ -301,11 +299,9 @@
     </article>
     <article id="network">
       <h3>代理和网络修复</h3>
-      <p>需要接管不使用系统代理的应用时，可在设置中开启 TUN。Mac 重启或升级后首次使用 TUN 时需按提示授权。</p>
+      <p>需要接管不使用系统代理的应用时，在设置中开启 TUN，首次使用按系统提示完成授权。</p>
       <p>遇到网络问题，在设置中点击“修复”。YouYu 会根据当前状态检查订阅、内核或代理，保留你手动更改的系统代理设置。若提示重新连接，请先停止代理再启动。</p>
-      <p>
-        仍有问题时请导出诊断，检查并移除私人信息后再<a href="https://github.com/fishknowsss/YouYu/issues">反馈问题</a>。
-      </p>
+      <p>需要帮助时，导出诊断并在 <a href="https://github.com/fishknowsss/YouYu/issues">GitHub 反馈问题</a>。</p>
     </article>
     <article id="pet">
       <h3>桌宠和快捷操作</h3>
@@ -314,7 +310,7 @@
     </article>
     <article id="update">
       <h3>更新与回退</h3>
-      <p>在设置中检查更新。软件更新独立于云服务。2.0.0 和 2.0.1 可在应用内更新到 2.0.2，macOS 1.8.21 也可在设置中直接迁移。Windows 1.x 使用旧 Electron 安装协议，首次迁移仍需下载安装包。先停止代理，关闭旧版开机启动并退出，备份应用和数据。不要同时运行两个版本。回退时先停止代理、退出新版，确认系统网络恢复后再打开旧版。新版新增的数据不会自动写回旧版。</p>
+      <p>在设置中检查更新。2.0.0 和 2.0.1 可在应用内更新到 2.0.2。macOS 1.8.21 支持直接迁移，Windows 1.x 需要首次运行安装包。</p>
       <a href="https://github.com/fishknowsss/YouYu#upgrade">备份和回退说明 ↗</a>
     </article>
   </div>
@@ -323,8 +319,8 @@
       <section id="changelog" class="section page-width">
         <h2>更新记录</h2>
         <details id="v2.0.2" open><summary>v2.0.2 <time>2026-12-20</time></summary><div><h3>Windows 安装与启动</h3><ul><li>1.x Electron 安装目录可由 2.0.2 安全接续。安装器会保留旧目录备份，安装失败时自动恢复，不再把旧版目录误报为无法安装。</li><li>关闭“登录时启动”会同时清理已确认属于 YouYu 1.x 的 Run 项和计划任务，不触碰无法确认归属的其他登录项。</li><li>安装和更新会识别任意位置仍在运行的 YouYu 进程，避免旧版退出不完整时留下半安装状态。</li></ul><h3>云服务与连接</h3><ul><li>macOS 设备密钥使用本机受限缓存，重启应用不再重复弹出 Keychain 输入。云服务状态与外部同步按钮保持一致。</li><li>订阅刷新在直连失败时可复用系统代理，减少代理启动后 GitHub 拉取失败导致的连接超时。</li><li>焦点样式改为控件内部的细线，移除紫色外圈和光晕。菜单栏连接状态使用清晰的已连接与未连接图标。</li></ul><h3>发布</h3><ul><li>2.0.0 和 2.0.1 可在软件内更新到 2.0.2。Windows 1.x 仍需首次运行新版安装器，之后由 2.x 应用内更新。</li></ul><a href="https://github.com/fishknowsss/YouYu/releases/tag/v2.0.2">GitHub Release ↗</a></div></details>
-<details id="v2.0.1"><summary>v2.0.1 <time>2026-12-20</time></summary><div><h3>连接与更新</h3><ul><li>macOS 在同一次应用运行中复用有效的系统代理授权，后台重连、切网和唤醒不主动重复请求权限。</li><li>ChatGPT、Codex 等 OpenAI 连接在首包长期无响应时会经过连续采样再清理，收到数据的连接不会被中断，也不会自动重放请求。</li><li>2.0.0 用户可从应用内检查、下载和安装 2.0.1。更新包在切换前验证版本、来源、签名、大小和 SHA256，失败时保留旧版本并回滚。</li><li>macOS 1.8.21 仍可使用旧更新器直接迁移到 2.0.1。Windows 1.x 使用 Electron / NSIS 更新协议，无法安全接收 MyGo 安装包，首次迁移需下载安装包。</li></ul><h3>Windows</h3><ul><li>修复受限权限下安装、替换、卸载和失败回退的边界处理。</li><li>Windows 菜单和托盘按连接状态显示启停或恢复，当前节点、延迟、模式和今日流量集中呈现。</li><li>桌面窗口重开、WebView2 退出和安装交接增加阶段诊断，安装失败时不删除原应用。</li><li>Windows 10 / 11 x64 的完整安装、覆盖更新、失败回退、卸载和窗口验收通过。</li></ul><h3>官网与文档</h3><ul><li>官网演示恢复桌面样式，改为单页平滑导航，增加三态外观切换和双平台下载说明。</li><li>README 更新为图标、双栏界面截图、安装范围、首次连接、升级和回退说明。</li></ul><a href="https://github.com/fishknowsss/YouYu/releases/tag/v2.0.1">GitHub Release ↗</a></div></details>
-<details id="v2.0.0"><summary>v2.0.0 <time>2026-12-18</time></summary><div><h3>YouYu 2.0</h3><ul><li>YouYu 是 Fishknowsss 的个人作品。自 2.0 起，自有代码和文档采用 GPL-3.0-only，原创图标与桌宠采用 CC BY-SA 4.0。旧版本的许可不变。</li><li>Windows 安装包无商业代码签名，Mac 使用本地签名，未经 Apple 公证。两个平台的应用内更新均验证 Ed25519 签名和文件摘要。</li><li>Mac 的 TUN 服务仅在本次开机期间授权。重启电脑或更新后首次使用 TUN 时按提示授权，正常重连、切网及唤醒无需反复授权。</li><li>Windows x64 和 Apple Silicon Mac 现在使用同一套界面和连接逻辑。两个安装包都含离线内核，订阅由你提供。可在托盘或菜单栏关闭桌宠。</li><li>两端恢复完整的 Mihomo 客户端出站支持。包含 WireGuard、Tailscale 或 SSH 节点的混合配置可正常载入和刷新。</li><li>等待内核完成首轮节点和规则加载后再恢复手动选择，避免订阅响应较慢时首次列表为空。</li><li>首次启动即可在本地使用，无需登记。云服务默认关闭。如需同步，在专业模式左下角连续点击版本号 7 次。软件更新独立运行。</li><li>Windows 支持普通启动和右键以管理员身份运行。首次关闭窗口时会尽早保存浏览器数据。更新或卸载前会检查数据是否已写完。</li><li>使用内置规则和自动选点时，若 GitHub 发布文件持续下载缓慢，后续下载连接会尝试同组的其他可用节点。原连接继续传输，手动选点优先。</li></ul><h3>从 1.x 升级</h3><ul><li>先停止代理、关闭旧版登录项并退出旧版，备份应用和数据。Windows 请手动安装到当前用户，Mac 请在替换前保留原应用。两个版本请勿同时运行。</li><li>2.0 保留原档案，新增数据不会自动写回旧版。回退时先停止代理、退出新版并确认系统网络恢复，再打开旧版。使用过云服务的用户请按 README 的回退说明保留待报流量记录。</li></ul><a href="https://github.com/fishknowsss/YouYu/releases/tag/v2.0.0">GitHub Release ↗</a></div></details>
+<details id="v2.0.1"><summary>v2.0.1 <time>2026-12-20</time></summary><div><h3>连接与更新</h3><ul><li>macOS 在同一次应用运行中复用有效的系统代理授权，后台重连、切网和唤醒不主动重复请求权限。</li><li>ChatGPT、Codex 等 OpenAI 连接在首包长期无响应时会经过连续采样再清理，收到数据的连接不会被中断，也不会自动重放请求。</li><li>macOS 1.8.21 仍可使用旧更新器直接迁移到 2.0.1。Windows 1.x 使用 Electron / NSIS 更新协议，无法安全接收 MyGo 安装包，首次迁移需下载安装包。</li></ul><h3>Windows</h3><ul><li>修复受限权限下安装、替换、卸载和失败回退的边界处理。</li><li>Windows 菜单和托盘按连接状态显示启停或恢复，当前节点、延迟、模式和今日流量集中呈现。</li><li>桌面窗口重开、WebView2 退出和安装交接增加阶段诊断，安装失败时不删除原应用。</li><li>Windows 10 / 11 x64 的完整安装、覆盖更新、失败回退、卸载和窗口验收通过。</li></ul><h3>官网与文档</h3><ul><li>官网演示恢复桌面样式，改为单页平滑导航，增加三态外观切换和双平台下载说明。</li><li>README 更新为图标、双栏界面截图、安装范围、首次连接、升级和回退说明。</li></ul><a href="https://github.com/fishknowsss/YouYu/releases/tag/v2.0.1">GitHub Release ↗</a></div></details>
+<details id="v2.0.0"><summary>v2.0.0 <time>2026-12-18</time></summary><div><h3>YouYu 2.0</h3><ul><li>YouYu 是 Fishknowsss 的个人作品。自 2.0 起，自有代码和文档采用 GPL-3.0-only，原创图标与桌宠采用 CC BY-SA 4.0。旧版本的许可不变。</li><li>Mac 的 TUN 服务仅在本次开机期间授权。重启电脑或更新后首次使用 TUN 时按提示授权，正常重连、切网及唤醒无需反复授权。</li><li>Windows x64 和 Apple Silicon Mac 现在使用同一套界面和连接逻辑。两个安装包都含离线内核，订阅由你提供。可在托盘或菜单栏关闭桌宠。</li><li>两端恢复完整的 Mihomo 客户端出站支持。包含 WireGuard、Tailscale 或 SSH 节点的混合配置可正常载入和刷新。</li><li>等待内核完成首轮节点和规则加载后再恢复手动选择，避免订阅响应较慢时首次列表为空。</li><li>首次启动即可在本地使用，无需登记。云服务默认关闭。如需同步，在专业模式左下角连续点击版本号 7 次。软件更新独立运行。</li><li>Windows 支持普通启动和右键以管理员身份运行。首次关闭窗口时会尽早保存浏览器数据。更新或卸载前会检查数据是否已写完。</li><li>使用内置规则和自动选点时，若 GitHub 发布文件持续下载缓慢，后续下载连接会尝试同组的其他可用节点。原连接继续传输，手动选点优先。</li></ul><h3>从 1.x 升级</h3><ul><li>先停止代理、关闭旧版登录项并退出旧版，备份应用和数据。Windows 请手动安装到当前用户，Mac 请在替换前保留原应用。两个版本请勿同时运行。</li><li>2.0 保留原档案，新增数据不会自动写回旧版。回退时先停止代理、退出新版并确认系统网络恢复，再打开旧版。使用过云服务的用户请按 README 的回退说明保留待报流量记录。</li></ul><a href="https://github.com/fishknowsss/YouYu/releases/tag/v2.0.0">GitHub Release ↗</a></div></details>
         <a class="story-link" href="https://github.com/fishknowsss/YouYu/blob/main/CHANGELOG.md">查看完整更新日志 ↗</a>
       </section>
     </main>

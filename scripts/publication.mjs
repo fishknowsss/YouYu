@@ -34,20 +34,20 @@ export const published = publishedDownloads(
 export function readmeDownloads(links) {
   return [
     '<!-- published -->',
-    '| 平台 | 安装包 | 校验 |',
+    '| 平台 | 安装包 | 发布说明 |',
     '| --- | --- | --- |',
-    '| Windows 10 / 11 x64 | [YouYu ' +
+    '| Windows 10 / 11 x64 | [下载 YouYu ' +
       links.windows +
       '](' +
       links.winFile +
-      ') | [发布记录](' +
+      ') | [发布说明](' +
       links.winPage +
       ') |',
-    '| macOS 14+ Apple Silicon | [YouYu ' +
+    '| macOS 14+ Apple Silicon | [下载 YouYu ' +
       links.macos +
       '](' +
       links.macFile +
-      ') | [发布记录](' +
+      ') | [发布说明](' +
       links.macPage +
       ') |',
     '<!-- /published -->'

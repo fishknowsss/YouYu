@@ -80,7 +80,7 @@
           ><img src="assets/youyu-icon.png" width="34" height="34" alt="" />YouYu</a
         >
         <nav id="site-nav" aria-label="页面导航">
-          <a href="#features">试用</a><a href="#companion">桌宠</a><a href="#download">下载</a><a href="#guide">指南</a
+          <a href="#features">功能</a><a href="#companion">桌宠</a><a href="#download">下载</a><a href="#guide">指南</a
           ><a href="#changelog">更新记录</a>
         </nav>
         <div class="header-actions">
@@ -122,9 +122,7 @@
         <div class="hero-copy">
           <p class="eyebrow">YouYu　v{{windows}}</p>
           <h1 id="hero-title">一键连接<br /><span>随时切换节点</span></h1>
-          <p class="hero-summary">
-            免费开源的 Mihomo 桌面客户端。用自己的订阅连接，在同一个窗口测速、查流量、排查网络问题。
-          </p>
+          <p class="hero-summary">连接、选点和测试，都在一个窗口完成。</p>
           <div class="hero-actions">
             <a class="button" data-platform-cta="mac" href="{{macFile}}"
               ><svg aria-hidden="true"><use href="#mac" /></svg
@@ -165,7 +163,7 @@
       <section class="section screen-section page-width" id="features" aria-labelledby="features-title">
         <div class="tour-heading">
           <div class="section-heading">
-            <h2 id="features-title" data-reveal="rise">试用 YouYu</h2>
+            <h2 id="features-title" data-reveal="rise">功能预览</h2>
             <p data-reveal="rise">选择一个页面，直接操作窗口里的控件。</p>
           </div>
           <div class="tour-scenes" role="group" aria-label="选择体验场景" hidden>
@@ -253,28 +251,28 @@
 
       <section class="section page-width" id="download" aria-labelledby="download-title">
         <h2 id="download-title">下载 YouYu {{windows}}</h2>
-        <p>两个版本都包含 Mihomo 内核和桌宠。使用前请准备好订阅地址。</p>
+        <p>选择平台即可开始。两个版本都内置 Mihomo 和桌宠。</p>
         <div class="downloads">
           <article>
             <h3>
               <svg aria-hidden="true"><use href="#mac" /></svg>macOS
             </h3>
-            <strong>macOS 14 及以上</strong>
-            <p>Apple Silicon（ARM64），不支持 Intel Mac。</p>
-            <a class="button" href="{{macFile}}">下载 .dmg</a>
-            <p>打开磁盘映像，把 YouYu 拖入“应用程序”。Mac 版未经 Apple 公证。</p>
+            <strong>macOS 14+ · Apple Silicon</strong>
+            <p>ARM64 原生应用。打开磁盘映像，拖入“应用程序”。</p>
+            <a class="button" href="{{macFile}}">下载 macOS 版</a>
+            <p><a class="story-link" href="{{macPage}}">查看发布说明 ↗</a></p>
           </article>
           <article>
             <h3>
               <svg aria-hidden="true"><use href="#win" /></svg>Windows
             </h3>
-            <strong>Windows 10 / 11</strong>
-            <p>Intel 或 AMD 64 位处理器（x86-64）。无原生 ARM64 或 32 位安装包。</p>
-            <a class="button windows" href="{{winFile}}">下载 .exe</a>
-            <p>运行安装包，按提示安装到当前用户目录。系统可能提示“未知发布者”。</p>
+            <strong>Windows 10 / 11 · x64</strong>
+            <p>适用于 Intel 和 AMD 64 位电脑。</p>
+            <a class="button windows" href="{{winFile}}">下载 Windows 版</a>
+            <p><a class="story-link" href="{{winPage}}">查看发布说明 ↗</a></p>
           </article>
         </div>
-        <p class="checks">安装前请核对同一版本的 SHA256。{{releaseLinks}}　<a href="#update">从 1.x 升级</a></p>
+        <p class="checks">需要从旧版本迁移？<a href="#update">查看升级方式</a></p>
       </section>
       <!-- guide -->
       <section id="changelog" class="section page-width">

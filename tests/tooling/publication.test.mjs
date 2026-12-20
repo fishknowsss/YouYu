@@ -28,15 +28,15 @@ describe('two public downloads', () => {
     expect(legacy).toContain('完成使用登记');
     const release = publishedDownloads({ version: '2.0.2' });
     const next = renderReleaseText(guide, release);
-    expect(next).toContain('专业模式左下角连续点击版本号 7 次');
+    expect(next).toContain('准备订阅地址后即可开始连接');
     expect(next).toContain('窗口顶部');
-    expect(next).toContain('软件更新独立于云服务');
     expect(next).toContain('2.0.0 和 2.0.1 可在应用内更新到 2.0.2');
-    expect(next).toContain('macOS 1.8.21 也可在设置中直接迁移');
-    expect(next).toContain('Windows 1.x 使用旧 Electron 安装协议');
+    expect(next).toContain('macOS 1.8.21 支持直接迁移');
+    expect(next).toContain('Windows 1.x 需要首次运行安装包');
     const home = readFileSync('docs/index.html', 'utf8');
-    expect(home).toContain('未经 Apple 公证');
-    expect(home).toContain('未知发布者');
+    expect(home).not.toContain('SHA256');
+    expect(home).not.toContain('未经 Apple 公证');
+    expect(home).not.toContain('未知发布者');
     for (const name of ['download', 'guide', 'changelog']) {
       expect(home).toContain('id="' + name + '"');
       expect(home).toContain('href="#' + name + '"');
@@ -46,7 +46,7 @@ describe('two public downloads', () => {
     expect(legacy).not.toContain('未经 Apple 公证');
     expect(next).not.toMatch(/完成使用登记|20 秒|点击窗口左下角|WinHTTP|\{\{/);
     const index = renderReleaseText(readFileSync('site/pages/index.html', 'utf8'), release);
-    expect(index.split(release.winPage)).toHaveLength(2);
+    expect(index.match(new RegExp(release.winPage.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'))).toHaveLength(2);
     expect(index).not.toContain('{{');
   });
 

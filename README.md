@@ -40,15 +40,15 @@
 ## 下载与安装
 
 <!-- published -->
-| 平台 | 安装包 | 校验 |
+| 平台 | 安装包 | 发布说明 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [YouYu 2.0.2](https://github.com/fishknowsss/YouYu/releases/download/v2.0.2/YouYu-2.0.2-x64.exe) | [发布记录](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.2) |
-| macOS 14+ Apple Silicon | [YouYu 2.0.2](https://github.com/fishknowsss/YouYu/releases/download/v2.0.2/YouYu-2.0.2-arm64.dmg) | [发布记录](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.2) |
+| Windows 10 / 11 x64 | [下载 YouYu 2.0.2](https://github.com/fishknowsss/YouYu/releases/download/v2.0.2/YouYu-2.0.2-x64.exe) | [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.2) |
+| macOS 14+ Apple Silicon | [下载 YouYu 2.0.2](https://github.com/fishknowsss/YouYu/releases/download/v2.0.2/YouYu-2.0.2-arm64.dmg) | [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.2) |
 <!-- /published -->
 
 Mac 版适用于 Apple Silicon（ARM64），打开 DMG 后拖入“应用程序”。Windows 版适用于 Intel 或 AMD 的 x86-64 电脑，运行 EXE 安装到当前用户目录。
 
-Windows 可能显示“未知发布者”，Mac 版使用本地签名，未经 Apple 公证。安装前请核对发布页中的 SHA256 清单。应用内更新还会验证 Ed25519 签名。
+打开对应平台的安装包即可开始。后续版本可在软件内更新。
 
 ## 第一次连接
 
