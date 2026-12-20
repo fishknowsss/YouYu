@@ -99,14 +99,22 @@ func currentSystemProxyURL() throws -> String {
       SCNetworkProtocolGetEnabled(proto),
       let values = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings
     else { continue }
-    for kind in ["HTTP", "HTTPS", "SOCKS"] {
+    for kind in ["HTTPS", "HTTP", "SOCKS"] {
       guard (values[kind + "Enable"] as? NSNumber)?.intValue == 1,
-        let host = values[kind + "Proxy"] as? String,
+        let rawHost = values[kind + "Proxy"] as? String,
         let port = (values[kind + "Port"] as? NSNumber)?.intValue,
-        (1...65535).contains(port), !host.isEmpty,
-        !host.contains(where: { $0 == "/" || $0 == "\\" || $0.isWhitespace })
+        (1...65535).contains(port)
       else { continue }
-      return "http://\(host):\(port)"
+      let host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
+      let forbidden: Set<Character> = ["/", "\\", "@", "?", "#"]
+      guard !host.isEmpty,
+        !host.contains(where: { forbidden.contains($0) || $0.isWhitespace || $0.isNewline })
+      else { continue }
+      let scheme = (kind == "SOCKS") ? "socks5" : "http"
+      let formattedHost =
+        (host.contains(":") && !(host.hasPrefix("[") && host.hasSuffix("]")))
+        ? "[\(host)]" : host
+      return "\(scheme)://\(formattedHost):\(port)"
     }
   }
   throw PlatformError.message("系统代理未开启")

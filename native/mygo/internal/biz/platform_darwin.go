@@ -48,12 +48,16 @@ func (p *darwinPlatformAdapter) ReadSecretKey(storageDir string, create bool) ([
 	if p.helperPath == "" {
 		return nil, errors.New("登录钥匙串不可用")
 	}
-	// Ad-hoc updates can change the helper's code requirement and make an
-	// otherwise unchanged keychain item ask again. Keep a user-only cache after
-	// the first successful unwrap so a normal restart never opens that prompt.
-	cache := filepath.Join(storageDir, "device-key.bin")
-	if key, err := os.ReadFile(cache); err == nil && len(key) == 32 {
-		return key, nil
+	storageDir = strings.TrimSpace(storageDir)
+	cache := ""
+	if storageDir != "" {
+		// Ad-hoc updates can change the helper's code requirement and make an
+		// otherwise unchanged keychain item ask again. Keep a user-only cache after
+		// the first successful unwrap so a normal restart never opens that prompt.
+		cache = filepath.Join(storageDir, "device-key.bin")
+		if key, err := regularFile(cache, 64); err == nil && len(key) == 32 {
+			return key, nil
+		}
 	}
 	op := "read-key"
 	if create {
@@ -63,8 +67,10 @@ func (p *darwinPlatformAdapter) ReadSecretKey(storageDir string, create bool) ([
 	if err != nil || len(out) != 32 {
 		return nil, errors.New("登录钥匙串密钥无效")
 	}
-	if err := writeFileAtomic(cache, out); err != nil {
-		return nil, errors.New("无法保存设备密钥")
+	if cache != "" {
+		if err := writeFileAtomic(cache, out); err != nil {
+			return nil, errors.New("无法保存设备密钥")
+		}
 	}
 	return out, nil
 }
@@ -127,6 +133,9 @@ func (p *darwinPlatformAdapter) runAction(ctx context.Context, op, recordPath st
 		p.endProxy()
 	}
 	if p.proxy == nil {
+		if p.helperPath == "" {
+			return errors.New("代理辅助程序不可用")
+		}
 		cmd := exec.Command(p.helperPath, "proxy-session", recordPath)
 		in, err := cmd.StdinPipe()
 		if err != nil {

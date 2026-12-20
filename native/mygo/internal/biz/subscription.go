@@ -175,6 +175,8 @@ func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*
 	}
 	if fallback, fallbackErr := request(proxy); fallbackErr == nil {
 		return fallback, nil
+	} else if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	return response, err
 }

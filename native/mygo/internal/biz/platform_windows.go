@@ -151,22 +151,7 @@ func (p *windowsPlatformAdapter) SystemProxyURL(ctx context.Context) (string, er
 	if err != nil || strings.TrimSpace(server) == "" {
 		return "", errors.New("系统代理地址不可用")
 	}
-	// WinINET accepts a single host:port or protocol-specific entries.
-	for _, part := range strings.Split(server, ";") {
-		part = strings.TrimSpace(part)
-		if strings.Contains(part, "=") {
-			name, value, ok := strings.Cut(part, "=")
-			if !ok || !strings.EqualFold(strings.TrimSpace(name), "http") {
-				continue
-			}
-			part = strings.TrimSpace(value)
-		}
-		if part == "" || strings.ContainsAny(part, "\\/ \t\r\n") {
-			continue
-		}
-		return "http://" + part, nil
-	}
-	return "", errors.New("系统代理地址不可用")
+	return parseWindowsProxyServer(server)
 }
 
 // Assign the suspended child to a non-inheritable job before its first instruction.

@@ -209,7 +209,6 @@ func (s *Service) connectivityBatch(parent context.Context, req *OperationReques
 			return
 		}
 		results[i] = r
-		s.rememberConnectivity(r)
 		if req != nil && s.opts.OnConnectivity != nil {
 			s.opts.OnConnectivity(ctx, ConnectivityProgress{RequestID: req.RequestID, Result: r})
 		}
@@ -236,7 +235,7 @@ func (s *Service) connectivityBatch(parent context.Context, req *OperationReques
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	// Never persist the test under a node that became active mid-batch.
+	// Never persist the test or exit metadata under a node that became active mid-batch.
 	if started != "" && scope != "" {
 		node, err := m.GetCurrentNode(ctx)
 		if err == nil && node == started && scope == m.LoadedSubscriptionURL() {
@@ -244,15 +243,59 @@ func (s *Service) connectivityBatch(parent context.Context, req *OperationReques
 			current := m.generation == generation
 			m.cacheMu.Unlock()
 			if current && ctx.Err() == nil {
+				notify := false
+				if best, ok := selectNetworkOverviewResult(results); ok && s.rememberConnectivity(best) {
+					notify = true
+				}
 				if err := s.health.SaveAvailability(scope, node, results); err != nil {
 					s.logs.Append("无法保存本次节点测试结果")
 				} else {
+					notify = true
+				}
+				if notify {
 					s.notifyDesktop()
 				}
 			}
 		}
 	}
 	return results, ctx.Err()
+}
+
+func (s *Service) testConnectivity(parent context.Context, key string) (ConnectivityResult, error) {
+	m := s.mihomo
+	ctx, generation, done := m.probeSession(parent)
+	defer done()
+	started, _ := m.GetCurrentNode(ctx)
+	result, err := TestConnectivityService(ctx, m, key)
+	if err != nil || ctx.Err() != nil || !s.isRunning() {
+		return result, err
+	}
+	node, nerr := m.GetCurrentNode(ctx)
+	m.cacheMu.Lock()
+	sameGen := m.generation == generation
+	m.cacheMu.Unlock()
+	if nerr == nil && sameGen && (started == "" || node == started) && s.rememberConnectivity(result) {
+		s.notifyDesktop()
+	}
+	return result, nil
+}
+
+func selectNetworkOverviewResult(results []ConnectivityResult) (ConnectivityResult, bool) {
+	var fallback ConnectivityResult
+	hasFallback := false
+	for _, r := range results {
+		if _, ok := networkOverviewFrom(r); !ok {
+			continue
+		}
+		if r.Key == "cloudflare" {
+			return r, true
+		}
+		if !hasFallback {
+			fallback = r
+			hasFallback = true
+		}
+	}
+	return fallback, hasFallback
 }
 
 type connectivityProbe struct {

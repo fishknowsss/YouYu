@@ -87,3 +87,33 @@ func TestDarwinDeviceKeyCacheAvoidsHelperPromptOnRestart(t *testing.T) {
 		t.Fatalf("cache permissions: %v %v", info, err)
 	}
 }
+
+func TestDarwinDeviceKeyRejectsEmptyDirAndSymlink(t *testing.T) {
+	dir := t.TempDir()
+	helper := filepath.Join(dir, "youyu-platform")
+	const keyHex = "abcdef0123456789abcdef0123456789"
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\ncase \"$1\" in\n  key|read-key) printf '"+keyHex+"' ;;\n  *) exit 1 ;;\nesac\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	p := NewDefaultPlatformAdapter(dir).(*darwinPlatformAdapter)
+
+	// Empty storageDir must never read/write ./device-key.bin and must still resolve via helper.
+	got, err := p.ReadSecretKey("", false)
+	if err != nil || string(got) != keyHex {
+		t.Fatalf("empty storageDir key read: %q %v", got, err)
+	}
+
+	// Symlink at device-key.bin must not be trusted; must fall back to helper.
+	outside := filepath.Join(t.TempDir(), "outside.bin")
+	if err := os.WriteFile(outside, []byte("99999999999999999999999999999999"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storage := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(storage, "device-key.bin")); err != nil {
+		t.Fatal(err)
+	}
+	got, err = p.ReadSecretKey(storage, false)
+	if err != nil || string(got) != keyHex {
+		t.Fatalf("symlink cache was trusted or failed fallback: %q %v", got, err)
+	}
+}

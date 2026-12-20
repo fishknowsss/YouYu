@@ -5,8 +5,11 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -332,5 +335,132 @@ func TestSilentBackgroundErrorsDoNotTripLastErrorAndRetryEOF(t *testing.T) {
 	}
 	if snap2.Diagnostics.LastError == "" {
 		t.Fatal("expected explicit user syncRemoteConfig failure to set LastError")
+	}
+}
+
+func TestServiceSnapshotRateAndNetworkOverviewLifecycle(t *testing.T) {
+	svc, err := NewService(Options{
+		Platform:     testPlatform(),
+		ResourcesDir: t.TempDir(),
+		DataDir:      t.TempDir(),
+		AppVersion:   "2.0.2",
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	defer svc.Close()
+
+	// 1) rememberConnectivity rejects DIRECT and non-available entries, and replaces fields atomically.
+	if svc.rememberConnectivity(ConnectivityResult{Key: "cloudflare", Status: "available", IP: "1.1.1.1", Region: "中国", Chains: []string{"DIRECT"}}) {
+		t.Fatal("DIRECT route must not update network overview")
+	}
+	if svc.rememberConnectivity(ConnectivityResult{Key: "cloudflare", Status: "blocked", IP: "2.2.2.2", Region: "日本", Chains: []string{"节点选择", "JP"}}) {
+		t.Fatal("non-available probe must not update network overview")
+	}
+	if !svc.rememberConnectivity(ConnectivityResult{Key: "cloudflare", Status: "available", IP: "203.0.113.10", Region: "日本", Colo: "NRT", Chains: []string{"节点选择", "JP"}}) {
+		t.Fatal("valid proxy trace should update network overview")
+	}
+	if !svc.rememberConnectivity(ConnectivityResult{Key: "ip", Status: "available", IP: "198.51.100.7", Region: "新加坡", Colo: "", Chains: []string{"节点选择", "SG"}}) {
+		t.Fatal("subsequent valid trace should replace network overview")
+	}
+	svc.stateMu.Lock()
+	if svc.lastNetwork.PublicIP != "198.51.100.7" || svc.lastNetwork.Region != "新加坡" || svc.lastNetwork.Colo != "" {
+		svc.stateMu.Unlock()
+		t.Fatalf("stale colo survived replacement: %+v", svc.lastNetwork)
+	}
+	svc.stateMu.Unlock()
+
+	// 2) selectNetworkOverviewResult prefers available non-DIRECT cloudflare, falling back otherwise.
+	chosen, ok := selectNetworkOverviewResult([]ConnectivityResult{
+		{Key: "ip", Status: "available", IP: "198.51.100.1", Region: "新加坡", Chains: []string{"SG"}},
+		{Key: "cloudflare", Status: "available", IP: "203.0.113.2", Region: "日本", Colo: "NRT", Chains: []string{"JP"}},
+	})
+	if !ok || chosen.Key != "cloudflare" || chosen.IP != "203.0.113.2" {
+		t.Fatalf("expected cloudflare overview result, got ok=%v %+v", ok, chosen)
+	}
+	fallback, ok := selectNetworkOverviewResult([]ConnectivityResult{
+		{Key: "cloudflare", Status: "available", IP: "1.2.3.4", Region: "中国", Chains: []string{"DIRECT"}},
+		{Key: "ip", Status: "available", IP: "198.51.100.1", Region: "新加坡", Chains: []string{"SG"}},
+	})
+	if !ok || fallback.Key != "ip" || fallback.IP != "198.51.100.1" {
+		t.Fatalf("expected non-DIRECT fallback overview result, got ok=%v %+v", ok, fallback)
+	}
+
+	// 3) snapshotFor computes live delta rate when totals advance and hides network when stopped.
+	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/proxies":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"proxies": map[string]any{
+					"节点选择": map[string]any{"name": "节点选择", "type": "Selector", "now": "日本 01", "all": []string{"日本 01"}},
+					"日本 01": map[string]any{"name": "日本 01", "type": "Shadowsocks", "history": []any{map[string]any{"delay": 45}}},
+				},
+			})
+		case "/connections/summary":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"uploadTotal":   20480,
+				"downloadTotal": 61440,
+				"active":        4,
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer controller.Close()
+
+	svc.mihomo.mu.Lock()
+	svc.mihomo.cmd = &exec.Cmd{}
+	svc.mihomo.ports = RuntimePorts{
+		ControllerPort: controller.Listener.Addr().(*net.TCPAddr).Port,
+		DNSPort:        1053,
+		MixedPort:      7897,
+	}
+	svc.mihomo.mu.Unlock()
+
+	svc.stateMu.Lock()
+	svc.status = "running"
+	svc.lastNode = "日本 01"
+	svc.lastRuntime = RuntimeStats{UploadTotal: 10240, DownloadTotal: 20480, UploadPerSecond: 100, DownloadPerSecond: 200}
+	svc.lastRuntimeAt = time.Now().Add(-2 * time.Second)
+	svc.lastNetwork = NetworkOverview{PublicIP: "203.0.113.10", Region: "日本", Colo: "NRT"}
+	svc.stateMu.Unlock()
+
+	snap, err := svc.ReadSnapshot(context.Background())
+	if err != nil {
+		t.Fatalf("ReadSnapshot(running): %v", err)
+	}
+	if snap.Runtime.UploadPerSecond <= 0 || snap.Runtime.DownloadPerSecond <= 0 {
+		t.Fatalf("expected live delta rates to stay positive, got %+v", snap.Runtime)
+	}
+	if snap.Network.PublicIP != "203.0.113.10" || snap.Network.Region != "日本" || snap.Network.Colo != "NRT" {
+		t.Fatalf("expected running snapshot network overview, got %+v", snap.Network)
+	}
+
+	// Active node switch clears stale network overview.
+	svc.publishSample(controllerStats{RuntimeStats: RuntimeStats{UploadTotal: 20480, DownloadTotal: 61440}}, "新加坡 01")
+	svc.stateMu.Lock()
+	if svc.lastNetwork.PublicIP != "" || svc.lastNetwork.Region != "" || svc.lastNetwork.Colo != "" {
+		svc.stateMu.Unlock()
+		t.Fatalf("node change did not clear network overview: %+v", svc.lastNetwork)
+	}
+	svc.lastNetwork = NetworkOverview{PublicIP: "198.51.100.8", Region: "新加坡", Colo: "SIN"}
+	svc.stateMu.Unlock()
+
+	// Stopped state clears network overview from snapshot and stopLocked resets runtime state.
+	svc.mihomo.mu.Lock()
+	svc.mihomo.cmd = nil
+	svc.mihomo.ports = RuntimePorts{}
+	svc.mihomo.mu.Unlock()
+	svc.opMu.Lock()
+	_ = svc.stopLocked(context.Background())
+	svc.opMu.Unlock()
+
+	stopped, err := svc.ReadSnapshot(context.Background())
+	if err != nil {
+		t.Fatalf("ReadSnapshot(stopped): %v", err)
+	}
+	if stopped.Network.PublicIP != "" || stopped.Network.Region != "" || stopped.Network.Colo != "" || stopped.Runtime.UploadPerSecond != 0 || stopped.Runtime.DownloadPerSecond != 0 {
+		t.Fatalf("stopped snapshot leaked runtime or network state: runtime=%+v network=%+v", stopped.Runtime, stopped.Network)
 	}
 }

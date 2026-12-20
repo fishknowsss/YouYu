@@ -68,6 +68,7 @@ type Service struct {
 	subRevision     int
 	sleeping        bool
 	lastRuntime     RuntimeStats
+	lastRuntimeAt   time.Time
 	lastNetwork     NetworkOverview
 
 	opsMu       sync.Mutex
@@ -239,9 +240,11 @@ func (s *Service) Samples() <-chan RuntimeStats    { return s.samples }
 func (s *Service) publishSample(stats controllerStats, node string) {
 	s.stateMu.Lock()
 	s.lastRuntime = stats.RuntimeStats
+	s.lastRuntimeAt = time.Now()
 	changed := node != "" && node != s.lastNode
 	if changed {
 		s.lastNode = node
+		s.lastNetwork = NetworkOverview{}
 	}
 	s.stateMu.Unlock()
 	if changed {
@@ -260,18 +263,37 @@ func (s *Service) publishSample(stats controllerStats, node string) {
 	}
 }
 
-func (s *Service) rememberConnectivity(result ConnectivityResult) {
+func networkOverviewFrom(result ConnectivityResult) (NetworkOverview, bool) {
+	if result.Status != "available" || (len(result.Chains) > 0 && strings.EqualFold(strings.TrimSpace(result.Chains[0]), "DIRECT")) {
+		return NetworkOverview{}, false
+	}
+	next := NetworkOverview{
+		PublicIP: strings.TrimSpace(result.IP),
+		Region:   strings.TrimSpace(result.Region),
+		Colo:     strings.TrimSpace(result.Colo),
+	}
+	if next.PublicIP == "" && next.Region == "" {
+		return NetworkOverview{}, false
+	}
+	return next, true
+}
+
+func (s *Service) clearNetworkOverview() {
 	s.stateMu.Lock()
-	defer s.stateMu.Unlock()
-	if result.IP != "" {
-		s.lastNetwork.PublicIP = result.IP
+	s.lastNetwork = NetworkOverview{}
+	s.stateMu.Unlock()
+}
+
+func (s *Service) rememberConnectivity(result ConnectivityResult) bool {
+	next, ok := networkOverviewFrom(result)
+	if !ok {
+		return false
 	}
-	if result.Region != "" {
-		s.lastNetwork.Region = result.Region
-	}
-	if result.Colo != "" {
-		s.lastNetwork.Colo = result.Colo
-	}
+	s.stateMu.Lock()
+	changed := s.lastNetwork != next
+	s.lastNetwork = next
+	s.stateMu.Unlock()
+	return changed
 }
 
 func (s *Service) Usage() (*TrafficIdentity, PersistentTrafficStats) {
@@ -598,6 +620,9 @@ func (s *Service) stopLocked(ctx context.Context) error {
 	s.recoveryNeeded = err != nil
 	if err == nil {
 		s.status = "stopped"
+		s.lastRuntime = RuntimeStats{}
+		s.lastRuntimeAt = time.Time{}
+		s.lastNetwork = NetworkOverview{}
 	}
 	s.stateMu.Unlock()
 	s.triggerScheduleReset()
@@ -735,6 +760,7 @@ func (s *Service) rebindProxy(ctx context.Context) error {
 func (s *Service) rebindLocked(ctx context.Context) error {
 	s.cancelAutomaticLocked()
 	s.mihomo.resetNodes()
+	s.clearNetworkOverview()
 	defer s.notifyDesktop()
 	settings, err := s.settings.Read()
 	if err == nil && settings.TUNEnabled {
@@ -1079,9 +1105,23 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 			rtStats = totals.RuntimeStats
 		}
 		s.stateMu.Lock()
-		if s.lastRuntime.UploadTotal == rtStats.UploadTotal && s.lastRuntime.DownloadTotal == rtStats.DownloadTotal {
-			rtStats.UploadPerSecond = s.lastRuntime.UploadPerSecond
-			rtStats.DownloadPerSecond = s.lastRuntime.DownloadPerSecond
+		if !s.lastRuntimeAt.IsZero() {
+			if elapsed := time.Since(s.lastRuntimeAt); elapsed <= 15*time.Second {
+				durMs := elapsed.Milliseconds()
+				upDelta := rtStats.UploadTotal - s.lastRuntime.UploadTotal
+				downDelta := rtStats.DownloadTotal - s.lastRuntime.DownloadTotal
+				if durMs >= 200 && (upDelta > 0 || downDelta > 0) {
+					if upDelta >= 0 {
+						rtStats.UploadPerSecond = upDelta * 1000 / durMs
+					}
+					if downDelta >= 0 {
+						rtStats.DownloadPerSecond = downDelta * 1000 / durMs
+					}
+				} else if upDelta >= 0 && downDelta >= 0 {
+					rtStats.UploadPerSecond = s.lastRuntime.UploadPerSecond
+					rtStats.DownloadPerSecond = s.lastRuntime.DownloadPerSecond
+				}
+			}
 		}
 		s.stateMu.Unlock()
 	} else {
@@ -1096,9 +1136,12 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 			currentNode = StrategyTargets["auto"]
 		}
 	}
-	s.stateMu.Lock()
-	network := s.lastNetwork
-	s.stateMu.Unlock()
+	var network NetworkOverview
+	if running {
+		s.stateMu.Lock()
+		network = s.lastNetwork
+		s.stateMu.Unlock()
+	}
 	if settings.FeatureSettings.DNSEnhanced {
 		network.DNSMode = "增强 DNS"
 	} else {
@@ -1448,7 +1491,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		}
 		opCtx, done := s.withOperation(ctx, parseReq(1))
 		defer done()
-		result, err = TestConnectivityService(opCtx, s.mihomo, key)
+		result, err = s.testConnectivity(opCtx, key)
 
 	case "testAllConnectivity":
 		req := parseReq(0)
@@ -1552,6 +1595,7 @@ func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, err
 		return AppSnapshot{}, err
 	}
 	if changed {
+		s.clearNetworkOverview()
 		_ = s.mihomo.CloseConnections(ctx)
 		_ = s.mihomo.FlushDNSCache(ctx)
 	}
@@ -1703,6 +1747,9 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 	}
 	if err != nil {
 		return AppSnapshot{}, err
+	}
+	if wasRunning && (subChanged || ruleChanged || tunChanged || prev.Mode != updated.Mode || prev.Strategy != updated.Strategy || prev.SelectedNode != updated.SelectedNode) {
+		s.clearNetworkOverview()
 	}
 	if subChanged {
 		s.bumpSubscriptionRevision()

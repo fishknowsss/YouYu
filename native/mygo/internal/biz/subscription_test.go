@@ -228,3 +228,65 @@ func TestSubscriptionRedirectDoesNotLeakSourceOrDowngrade(t *testing.T) {
 		t.Fatal("leaked source URL")
 	}
 }
+
+func TestParseWindowsProxyServer(t *testing.T) {
+	valid := []struct {
+		raw  string
+		want string
+	}{
+		{"127.0.0.1:7890", "http://127.0.0.1:7890"},
+		{"http=127.0.0.1:7890;https=127.0.0.1:7891", "http://127.0.0.1:7891"},
+		{"http=127.0.0.1:7890;socks=127.0.0.1:7892", "http://127.0.0.1:7890"},
+		{"socks=127.0.0.1:7892", "socks5://127.0.0.1:7892"},
+		{"socks5=socks5://[::1]:1080", "socks5://[::1]:1080"},
+		{"https=http://proxy.example.com:8080/", "http://proxy.example.com:8080"},
+		{"[::1]:7897", "http://[::1]:7897"},
+	}
+	for _, tc := range valid {
+		got, err := parseWindowsProxyServer(tc.raw)
+		if err != nil || got != tc.want {
+			t.Errorf("parseWindowsProxyServer(%q) = (%q, %v), want (%q, nil)", tc.raw, got, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"", "   ", "ftp=127.0.0.1:21", "127.0.0.1:0", "127.0.0.1:70000", "user:pass@127.0.0.1:7890", "127.0.0.1:7890/path", "127.0.0.1:7890?a=1"} {
+		if got, err := parseWindowsProxyServer(bad); err == nil {
+			t.Errorf("parseWindowsProxyServer(%q) unexpectedly accepted %q", bad, got)
+		}
+	}
+}
+
+func TestDownloadSubscriptionRespectsCancelDuringFallback(t *testing.T) {
+	entered := make(chan struct{})
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-r.Context().Done()
+	}))
+	defer proxy.Close()
+
+	// Closed loopback listener forces fast direct failure before entering proxy fallback.
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	deadURL := dead.URL
+	dead.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := downloadSubscription(ctx, deadURL+"/sub.yaml", "", proxy.URL)
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		cancel()
+		t.Fatal("proxy fallback was not reached")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled on canceled fallback, got %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("downloadSubscription did not exit after cancel")
+	}
+}

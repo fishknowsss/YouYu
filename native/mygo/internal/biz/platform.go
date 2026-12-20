@@ -2,7 +2,12 @@ package biz
 
 import (
 	"context"
+	"errors"
+	"net"
+	"net/url"
 	"os/exec"
+	"strconv"
+	"strings"
 )
 
 // PlatformAdapter isolates OS-specific system proxy, credential storage,
@@ -26,4 +31,93 @@ type PlatformAdapter interface {
 // before YouYu owns the system proxy.
 type systemProxyReader interface {
 	SystemProxyURL(context.Context) (string, error)
+}
+
+// parseWindowsProxyServer normalizes a WinINET ProxyServer value (single
+// host:port or semicolon-delimited scheme=host:port entries) into a validated
+// proxy URL, preferring https -> http -> socks for HTTPS subscription fetches.
+func parseWindowsProxyServer(server string) (string, error) {
+	var bare, httpsVal, httpVal, socksVal string
+	for _, rawPart := range strings.Split(server, ";") {
+		part := strings.TrimSpace(rawPart)
+		if part == "" {
+			continue
+		}
+		if name, value, ok := strings.Cut(part, "="); ok {
+			switch strings.ToLower(strings.TrimSpace(name)) {
+			case "https":
+				if httpsVal == "" {
+					httpsVal = strings.TrimSpace(value)
+				}
+			case "http":
+				if httpVal == "" {
+					httpVal = strings.TrimSpace(value)
+				}
+			case "socks", "socks5":
+				if socksVal == "" {
+					socksVal = strings.TrimSpace(value)
+				}
+			}
+			continue
+		}
+		if bare == "" {
+			bare = part
+		}
+	}
+	candidates := []struct {
+		raw           string
+		defaultScheme string
+	}{
+		{bare, "http"},
+		{httpsVal, "http"},
+		{httpVal, "http"},
+		{socksVal, "socks5"},
+	}
+	for _, cand := range candidates {
+		if cand.raw == "" {
+			continue
+		}
+		if formatted, ok := formatProxyEndpoint(cand.raw, cand.defaultScheme); ok {
+			return formatted, nil
+		}
+	}
+	return "", errors.New("系统代理地址不可用")
+}
+
+func formatProxyEndpoint(raw, defaultScheme string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if strings.ContainsAny(raw, " \t\r\n\\@?#") {
+		return "", false
+	}
+	scheme := defaultScheme
+	hostPort := raw
+	if idx := strings.Index(raw, "://"); idx >= 0 {
+		prefix := strings.ToLower(raw[:idx])
+		hostPort = raw[idx+3:]
+		switch prefix {
+		case "http", "https":
+			scheme = "http"
+		case "socks", "socks5", "socks5h":
+			scheme = "socks5"
+		default:
+			return "", false
+		}
+	}
+	hostPort = strings.TrimSuffix(hostPort, "/")
+	if strings.Contains(hostPort, "/") {
+		return "", false
+	}
+	host, portStr, err := net.SplitHostPort(hostPort)
+	if err != nil || host == "" {
+		return "", false
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return "", false
+	}
+	formatted := scheme + "://" + net.JoinHostPort(host, strconv.Itoa(port))
+	if u, err := url.Parse(formatted); err != nil || u.Host == "" {
+		return "", false
+	}
+	return formatted, true
 }

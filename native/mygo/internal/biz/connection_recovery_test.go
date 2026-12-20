@@ -247,3 +247,30 @@ func TestUnidentifiedOpenAIGate(t *testing.T) {
 		t.Fatal("stalled local connection not recovered")
 	}
 }
+
+func TestCodexIdleConnectionStartsTimerOnFirstUpload(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	up, down := int64(0), int64(0)
+	c := RuntimeConnectionStats{
+		ID:       "preconnect",
+		Start:    now.Format(time.RFC3339Nano),
+		Upload:   &up,
+		Download: &down,
+		Metadata: &RuntimeConnectionMetadata{Process: "/Applications/Codex.app/Contents/MacOS/Codex", Network: "TCP", Host: "api.openai.com"},
+	}
+	r := codexRecovery{}
+	if got, _ := r.observe([]RuntimeConnectionStats{c}, now.Add(12*time.Second), "darwin"); got != "" {
+		t.Fatalf("closed idle pre-connected socket: %q", got)
+	}
+	// First upload arrives 12s after socket open; timer must start at now+12s, not c.Start.
+	*c.Upload = 4096
+	if got, next := r.observe([]RuntimeConnectionStats{c}, now.Add(12*time.Second), "darwin"); got != "" || !next.Equal(now.Add(20*time.Second)) {
+		t.Fatalf("expected 8s grace from first upload, got closed=%q next=%v", got, next)
+	}
+	if got, _ := r.observe([]RuntimeConnectionStats{c}, now.Add(19*time.Second), "darwin"); got != "" {
+		t.Fatalf("closed before 8s stall window: %q", got)
+	}
+	if got, _ := r.observe([]RuntimeConnectionStats{c}, now.Add(20*time.Second), "darwin"); got != c.ID {
+		t.Fatalf("failed to recover after 8s stall window: %q", got)
+	}
+}

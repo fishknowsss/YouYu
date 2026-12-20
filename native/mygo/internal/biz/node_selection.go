@@ -544,6 +544,7 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 		return AppSnapshot{}, err
 	}
 	if changed {
+		s.clearNetworkOverview()
 		if failed == "" {
 			_ = s.mihomo.CloseConnections(ctx)
 		}

@@ -20,11 +20,12 @@ type codexSample struct {
 }
 type codexRecovery struct {
 	tracked      map[string]codexSample
+	idle         map[string]struct{}
 	lastRecovery time.Time
 }
 
-func initialCodexHost(c RuntimeConnectionStats, osName string) string {
-	if strings.TrimSpace(c.ID) == "" || strings.ContainsAny(c.ID, "/\\\r\n") || c.ID == "." || c.ID == ".." || c.Metadata == nil || c.Download == nil || c.Upload == nil || *c.Download != 0 || *c.Upload <= 0 || *c.Upload > 8192 {
+func matchCodexHost(c RuntimeConnectionStats, osName string) string {
+	if strings.TrimSpace(c.ID) == "" || strings.ContainsAny(c.ID, "/\\\r\n") || c.ID == "." || c.ID == ".." || c.Metadata == nil || c.Download == nil || c.Upload == nil || *c.Download != 0 {
 		return ""
 	}
 	meta := c.Metadata
@@ -54,15 +55,33 @@ func initialCodexHost(c RuntimeConnectionStats, osName string) string {
 	return ""
 }
 
+func initialCodexHost(c RuntimeConnectionStats, osName string) string {
+	if c.Upload == nil || *c.Upload <= 0 || *c.Upload > 8192 {
+		return ""
+	}
+	return matchCodexHost(c, osName)
+}
+
 // Observe only fresh controller samples. Multiple records in the same reply
 // never count as confirmation. Losing a candidate resets its observation.
 func (r *codexRecovery) observe(connections []RuntimeConnectionStats, now time.Time, osName string) (string, time.Time) {
 	var id string
 	var next time.Time
 	var live map[string]codexSample
+	var nextIdle map[string]struct{}
 	for _, c := range connections {
-		host := initialCodexHost(c, osName)
+		if c.Upload == nil || *c.Upload < 0 || *c.Upload > 8192 {
+			continue
+		}
+		host := matchCodexHost(c, osName)
 		if host == "" {
+			continue
+		}
+		if *c.Upload == 0 {
+			if nextIdle == nil {
+				nextIdle = make(map[string]struct{})
+			}
+			nextIdle[c.ID] = struct{}{}
 			continue
 		}
 		if _, seen := live[c.ID]; seen {
@@ -72,10 +91,11 @@ func (r *codexRecovery) observe(connections []RuntimeConnectionStats, now time.T
 			live = make(map[string]codexSample)
 		}
 		prev, ok := r.tracked[c.ID]
+		_, wasIdle := r.idle[c.ID]
 		confirmed := ok && prev.host == host && prev.start == c.Start && prev.upload == *c.Upload
 		if !confirmed {
 			start, err := time.Parse(time.RFC3339Nano, c.Start)
-			if err != nil || start.After(now) || (ok && prev.upload != *c.Upload) {
+			if err != nil || start.After(now) || (ok && prev.upload != *c.Upload) || wasIdle {
 				start = now
 			}
 			prev = codexSample{start, host, c.Start, *c.Upload}
@@ -93,6 +113,7 @@ func (r *codexRecovery) observe(connections []RuntimeConnectionStats, now time.T
 		}
 	}
 	r.tracked = live
+	r.idle = nextIdle
 	if id != "" {
 		delete(r.tracked, id)
 		r.lastRecovery = now
