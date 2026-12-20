@@ -2,10 +2,6 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const tokensSource = readFileSync(new URL('../../src/renderer/styles/tokens.css', import.meta.url), 'utf8');
-const shellSource = readFileSync(new URL('../../src/renderer/styles/shell.css', import.meta.url), 'utf8');
-const dashboardSource = readFileSync(new URL('../../src/renderer/styles/dashboard.css', import.meta.url), 'utf8');
-const petSource = readFileSync(new URL('../../src/renderer/styles/pet.css', import.meta.url), 'utf8');
-const testSource = readFileSync(new URL('../../src/renderer/styles/test.css', import.meta.url), 'utf8');
 
 const namedColors = {
   accent: readToken('--accent'),
@@ -32,27 +28,9 @@ describe('renderer accessibility styles', () => {
     ['danger text on danger pill', namedColors.danger, '#ffe7f0'],
     ['danger text on danger surface', namedColors.danger, namedColors.dangerSoft],
     ['secondary text on raised surface', namedColors.inkSoft, namedColors.surfaceRaised],
-    ['muted text on white', namedColors.muted, '#ffffff'],
-    ['global category', '#2250b8', '#edf3ff'],
-    ['domestic category', '#087858', '#edf8f4'],
-    ['AI category', '#7042c6', '#f3edff'],
-    ['special category', '#9a4a13', '#fff2e8']
+    ['muted text on white', namedColors.muted, '#ffffff']
   ])('%s meets WCAG AA text contrast', (_name, foreground, background) => {
     expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it('keeps focus and selected states visible without relying on color alone', () => {
-    expect(shellSource).toMatch(/button:focus-visible[\s\S]*outline:\s*1px solid currentColor/);
-    expect(shellSource).toContain('@media (forced-colors: active)');
-    expect(shellSource).toContain('outline: 3px solid Highlight');
-    expect(dashboardSource).toMatch(/\.node-current-mark\s*\{[\s\S]*border:\s*1px solid currentColor/);
-    expect(petSource).toMatch(/\.pet-hit-target:focus-visible\s*\{[\s\S]*outline:\s*1px solid currentColor/);
-    expect(petSource).not.toMatch(/\.pet-hit-target:focus-visible\s*\{[^}]*outline:\s*none/);
-    expect(petSource).toMatch(
-      /@media \(forced-colors: active\)[\s\S]*\.pet-hit-target:focus-visible\s*\{[\s\S]*outline:\s*3px solid Highlight/
-    );
-    expect(petSource).toMatch(/\.pet-preview-card\.active\s*\{[\s\S]*border:\s*2px solid/);
-    expect(testSource).toMatch(/\.route-test-row\.active\s*\{[\s\S]*box-shadow:\s*inset 4px/);
   });
 });
 

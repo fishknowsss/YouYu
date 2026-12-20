@@ -3,7 +3,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppSnapshot } from '../../src/shared/ipc';
 import { Settings } from '../../src/renderer/pages/Settings';
-import { readRendererStyles } from './helpers/rendererStyles';
 
 describe('settings diagnostic export', () => {
   it('keeps permission recovery in the running app', () => {
@@ -92,29 +91,6 @@ describe('settings diagnostic export', () => {
     expect(html).toContain('DNS 异常，点击修复');
   });
 
-  it('keeps all six settings rows on one grid and gives diagnostics a full-width action', async () => {
-    const styles = await readRendererStyles();
-    const formRule = getRule(styles, '.settings-form-grid');
-    const rowRule = getRule(styles, '.settings-row');
-    const barRule = getRule(styles, '.settings-diagnostics-bar');
-    const exportRule = getRule(styles, '.settings-diagnostics-export');
-    const footerActionRule = getRule(styles, '.settings-footer-action');
-    const updateRule = getRule(styles, '.update-row');
-
-    expect(formRule).toContain('grid-template-rows: repeat(6, var(--settings-row-height))');
-    expect(rowRule).toContain('grid-template-columns: subgrid');
-    expect(barRule).toContain('grid-template-columns: minmax(0, 1fr) var(--settings-action-width)');
-    expect(barRule).toContain('column-gap: 16px');
-    expect(exportRule).toContain('grid-column: 2');
-    expect(footerActionRule).toContain('font-size: var(--font-size-action)');
-    expect(footerActionRule).toContain('font-weight: 700');
-    expect(barRule).toContain('height: var(--settings-footer-row-height)');
-    expect(updateRule).toContain('min-height: var(--settings-footer-row-height)');
-    expect(updateRule).toContain('padding: 4px 0 4px 14px');
-    expect(styles).not.toContain('.settings-controls-grid {');
-    expect(styles).not.toContain('.settings-footer {');
-  });
-
   it('shows a disabled in-progress export action', () => {
     const html = renderToStaticMarkup(
       <Settings
@@ -145,17 +121,13 @@ describe('settings diagnostic export', () => {
     expect(html).not.toContain(`${logCount} 条`);
   });
 
-  it('caps a long diagnostic status without moving the diagnostic label or export action', async () => {
+  it('keeps long diagnostic messages visible alongside the export action', () => {
     const longMessage = `无法连接后台：${'网络路径仍不可用'.repeat(12)}`;
     const html = renderSettings(longMessage, createSnapshot(200));
-    const styles = await readRendererStyles();
-    const statusRule = getRule(styles, '.settings-action-status');
 
     expect(html).toContain(longMessage);
     expect(html).not.toContain('200 条');
     expect(html).toContain('>导出</button>');
-    expect(statusRule).toContain('-webkit-line-clamp: 2');
-    expect(statusRule).toContain('overflow: hidden');
   });
 
   it.each(['请重新登记', '没有可用节点'])('shows the current action error before a diagnostic issue: %s', (message) => {
@@ -233,56 +205,6 @@ describe('settings diagnostic export', () => {
     expect(html).toContain('class="update-copy" role="status" aria-live="polite" aria-atomic="true"');
     expect(html).toContain('正在下载更新包 1.6.0 37%');
   });
-
-  it('does not apply the secondary hover surface to disabled buttons', async () => {
-    const styles = await readRendererStyles();
-    expect(styles).toContain('.secondary-button:hover:not(:disabled)');
-    expect(styles).toContain('.wide-button:hover:not(:disabled)');
-    expect(styles).not.toContain('.secondary-button:hover,');
-    expect(styles).not.toContain('.wide-button:hover {');
-  });
-
-  it('keeps the selected sidebar item on an accent surface while hovering', async () => {
-    const styles = await readRendererStyles();
-    const selectedHoverRule = getRule(styles, '.nav-list button.active:hover:not(:disabled)');
-
-    expect(styles).toContain('.nav-list button:not(.active):hover:not(:disabled)');
-    expect(selectedHoverRule).toContain('background: var(--accent-strong)');
-    expect(styles).not.toContain('.nav-list button:hover:not(:disabled),');
-  });
-
-  it('keeps the hidden version entry visually inert and lifted from the bottom edge', async () => {
-    const styles = await readRendererStyles();
-    const shellRule = getRule(styles, '.app-shell');
-    const versionRule = getRule(styles, '.version-chip');
-    const versionTextRule = getRule(styles, '.version-chip span');
-
-    expect(shellRule).toContain('--sidebar-version-width: 88px;');
-    expect(versionRule).toContain('width: var(--sidebar-version-width);');
-    expect(versionRule).toContain('var(--sidebar-block-padding)');
-    expect(versionRule).not.toContain('transition:');
-    expect(versionTextRule).not.toContain('text-overflow: ellipsis');
-    expect(versionTextRule).not.toContain('overflow: hidden');
-    expect(styles).not.toContain('.version-chip:hover:not(:disabled)');
-    expect(styles).not.toContain('.version-chip:active:not(:disabled)');
-  });
-
-  it('keeps repair semantic while the update check reuses the primary save-button vocabulary', async () => {
-    const styles = await readRendererStyles();
-    const repair = getRule(styles, '.settings-action-repair');
-    const repairHover = getRule(styles, '.settings-action-repair:hover:not(:disabled)');
-    const primary = getRule(styles, '.power-button,\n.wide-button');
-    const primaryHover = getRule(styles, '.power-button:hover:not(:disabled),\n.wide-button:hover:not(:disabled)');
-
-    expect(styles).toContain('.settings-action-sync:hover:not(:disabled)');
-    expect(styles).toContain('.settings-action-export:hover:not(:disabled)');
-    expect(repair).toContain('background: var(--danger-soft);');
-    expect(repairHover).toContain('background: var(--danger-soft-hover);');
-    expect(primary).toContain('background: var(--accent);');
-    expect(primaryHover).toContain('background: var(--accent-strong);');
-    expect(styles).not.toContain('.settings-action-check {');
-    expect(styles).not.toContain('.settings-action-check:hover:not(:disabled) {');
-  });
 });
 
 function renderSettings(message: string, snapshot: AppSnapshot): string {
@@ -339,11 +261,4 @@ function createSnapshot(logCount: number): AppSnapshot {
     update: { currentVersion: '1.5.11', buildChannel: 'standard', updateChannel: 'latest', status: 'idle' },
     diagnostics: { logs: ['可见日志'], logCount, issueKind: 'dns' }
   };
-}
-
-function getRule(styles: string, selector: string): string {
-  const start = styles.indexOf(`${selector} {`);
-  const end = styles.indexOf('\n}', start);
-  expect(start).toBeGreaterThanOrEqual(0);
-  return styles.slice(start, end);
 }

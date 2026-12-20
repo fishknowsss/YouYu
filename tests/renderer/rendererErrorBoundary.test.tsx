@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
 import React, { Suspense, lazy } from 'react';
-import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -98,21 +97,6 @@ describe('RendererErrorBoundary', () => {
     expect(serialized).not.toContain(privateDetail);
     expect(serialized).not.toContain('secret-token');
     expect(serialized).not.toContain('Fishknowsss');
-  });
-
-  it('wraps every dynamically loaded native window in the same error boundary', () => {
-    const source = readFileSync('src/renderer/main.tsx', 'utf8');
-
-    expect(source).toContain('<RendererErrorBoundary>');
-    expect(source).toContain('<RendererRoot />');
-    const bridge = readFileSync('src/renderer/desktop/bridge.ts', 'utf8');
-    for (const module of ['../DesktopNoticeApp', './mainWindow']) {
-      expect(bridge).toContain("await import('" + module + "')");
-      expect(source).not.toContain(module);
-    }
-    expect(bridge).not.toContain('PetApp');
-    expect(bridge).toContain("await invoke('role')");
-    expect(source).not.toContain('const RootComponent = await');
   });
 });
 

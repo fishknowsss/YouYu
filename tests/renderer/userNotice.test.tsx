@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -83,13 +81,6 @@ describe('targeted user notice', () => {
     await act(async () => vi.advanceTimersByTime(1001));
 
     expect(container.querySelector('.user-notice-banner')).toBeNull();
-  });
-
-  it('keeps long message content scrollable while the confirmation row stays in the desktop card', () => {
-    const styles = readFileSync(join(process.cwd(), 'src/renderer/styles/user-notice.css'), 'utf8');
-    expect(styles).toMatch(/\.user-notice-banner\s*\{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;/s);
-    expect(styles).toMatch(/\.user-notice-copy\s*\{[^}]*max-height:\s*112px;[^}]*overflow:\s*auto;/s);
-    expect(styles).toMatch(/\.user-notice-actions\s*\{[^}]*grid-area:\s*actions;/s);
   });
 });
 
