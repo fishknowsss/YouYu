@@ -109,4 +109,27 @@ describe('createDevYouYuApi', () => {
     });
     expect(Date.parse(notice.userNotice?.expiresAt ?? '')).toBeGreaterThan(Date.now());
   });
+
+  it('keeps network overview synchronized across start, node switch, stop and repair', async () => {
+    const api = createDevYouYuApi({ preset: 'readme' });
+    const initial = await api.getSnapshot();
+    expect(initial.network).toMatchObject({ region: '日本', colo: 'Tokyo' });
+
+    const switched = await api.selectNode('新加坡 01');
+    expect(switched.network).toMatchObject({ region: '新加坡', colo: 'SIN' });
+    expect(switched.network?.publicIP).not.toBe(initial.network?.publicIP);
+
+    const stopped = await api.stop();
+    expect(stopped.network?.publicIP).toBeUndefined();
+    expect(stopped.network?.region).toBeUndefined();
+    expect(stopped.network?.colo).toBeUndefined();
+
+    const restarted = await api.start();
+    expect(restarted.network?.publicIP).toBeTruthy();
+
+    const repaired = await api.repair();
+    expect(repaired.network?.publicIP).toBeUndefined();
+    expect(repaired.network?.region).toBeUndefined();
+    expect(repaired.network?.colo).toBeUndefined();
+  });
 });

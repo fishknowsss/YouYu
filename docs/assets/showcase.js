@@ -124,17 +124,23 @@ function markScene(key, instantThumb = false) {
   }
   if (ready) fitDemo();
 }
+let lastStageWidth = 0;
 function fitDemo() {
   if (!frame) return;
-  const scale = Math.max(0.1, stage.clientWidth / 900);
+  const width = stage.clientWidth;
+  if (width <= 0) return;
+  lastStageWidth = width;
+  const scale = Math.max(0.1, width / 900);
   frame.style.transform = `scale(${scale})`;
-  // Keep the stage as tall as the scaled demo. This prevents the lower
-  // sections of a page from being clipped when the viewport becomes narrow.
-  stage.style.blockSize = `${Math.max(360, 600 * scale)}px`;
+  // Match the scaled 900x600 demo frame exactly without adding dead space on narrow screens.
+  stage.style.blockSize = `${Math.round(600 * scale)}px`;
   if (ready) viewport.scrollLeft = current === 'easy' ? Math.max(0, (stage.clientWidth - viewport.clientWidth) / 2) : 0;
 }
 new ResizeObserver(() => {
-  fitDemo();
+  const width = stage.clientWidth;
+  if (width > 0 && width !== lastStageWidth) {
+    fitDemo();
+  }
   positionSceneThumb(true);
 }).observe(stage);
 if (scenesBar) new ResizeObserver(() => positionSceneThumb(true)).observe(scenesBar);
@@ -194,7 +200,9 @@ function resetDemo() {
   frame?.remove();
   frame = undefined;
   ready = false;
+  lastStageWidth = 0;
   stage.classList.remove('is-interactive', 'is-loading');
+  stage.style.removeProperty('block-size');
   stage.removeAttribute('aria-busy');
   start.hidden = false;
   start.disabled = false;

@@ -157,6 +157,48 @@ export function createDevYouYuApi(
     return Promise.reject(new Error('演示环境不提供云服务'));
   }
 
+  const demoNetworkNodes = [
+    { match: ['新加坡', 'sg'], publicIP: '198.51.100.18', region: '新加坡', colo: 'SIN' },
+    { match: ['美国', 'us'], publicIP: '192.0.2.42', region: '美国', colo: 'SJC' },
+    { match: ['香港', 'hk'], publicIP: '203.0.113.88', region: '中国香港', colo: 'HKG' }
+  ];
+
+  function demoNetworkFor(nodeName: string, running: boolean) {
+    const dnsMode = snapshot.features.dnsEnhanced ? '增强 DNS' : '系统 DNS';
+    if (!running || nodeName === '直连') {
+      return { dnsMode, dnsEndpoint: running ? '127.0.0.1:11053' : undefined };
+    }
+    const lower = nodeName.toLowerCase();
+    const exit = demoNetworkNodes.find(({ match }) => match.some((token) => lower.includes(token))) ?? {
+      publicIP: '203.0.113.24',
+      region: '日本',
+      colo: 'Tokyo'
+    };
+    return {
+      publicIP: exit.publicIP,
+      region: exit.region,
+      colo: exit.colo,
+      dnsMode,
+      dnsEndpoint: '127.0.0.1:11053'
+    };
+  }
+
+  function stoppedState(): Partial<AppSnapshot> {
+    return {
+      status: 'stopped',
+      nodes: [],
+      nodeHealth: createDevNodeHealth(snapshot.currentNode),
+      runtime: {
+        activeConnections: 0,
+        uploadTotal: 0,
+        downloadTotal: 0,
+        uploadPerSecond: 0,
+        downloadPerSecond: 0
+      },
+      network: demoNetworkFor(snapshot.currentNode, false)
+    };
+  }
+
   function runningState(): Partial<AppSnapshot> {
     return {
       status: 'running',
@@ -169,13 +211,7 @@ export function createDevYouYuApi(
         uploadPerSecond: 128 * 1024,
         downloadPerSecond: 2.8 * 1024 * 1024
       },
-      network: {
-        publicIP: '203.0.113.24',
-        region: '日本',
-        colo: 'Tokyo',
-        dnsMode: '增强 DNS',
-        dnsEndpoint: '127.0.0.1:11053'
-      }
+      network: demoNetworkFor(snapshot.currentNode, true)
     };
   }
 
@@ -191,32 +227,10 @@ export function createDevYouYuApi(
       return publish(runningState());
     },
     async stop() {
-      return publish({
-        status: 'stopped',
-        nodes: [],
-        nodeHealth: createDevNodeHealth(snapshot.currentNode),
-        runtime: {
-          activeConnections: 0,
-          uploadTotal: 0,
-          downloadTotal: 0,
-          uploadPerSecond: 0,
-          downloadPerSecond: 0
-        }
-      });
+      return publish(stoppedState());
     },
     async repair() {
-      return publish({
-        status: 'stopped',
-        nodes: [],
-        nodeHealth: createDevNodeHealth(snapshot.currentNode),
-        runtime: {
-          activeConnections: 0,
-          uploadTotal: 0,
-          downloadTotal: 0,
-          uploadPerSecond: 0,
-          downloadPerSecond: 0
-        }
-      });
+      return publish(stoppedState());
     },
     async selectNode(name) {
       return publish({
@@ -224,7 +238,8 @@ export function createDevYouYuApi(
         currentNode: name,
         nodes: withNodes(name),
         nodeHealth: createDevNodeHealth(name, 96),
-        strategies: createStrategies('manual')
+        strategies: createStrategies('manual'),
+        network: demoNetworkFor(name, snapshot.status === 'running')
       });
     },
     async selectBestAutoNode() {
@@ -237,16 +252,19 @@ export function createDevYouYuApi(
         currentNode,
         nodes: withNodes(currentNode),
         nodeHealth: createDevNodeHealth(currentNode, bestNode?.delay ?? 92),
-        strategies: createStrategies('auto')
+        strategies: createStrategies('auto'),
+        network: demoNetworkFor(currentNode, snapshot.status === 'running')
       });
     },
     async selectStrategy(strategy) {
+      const nextNode = strategyLabel(strategy);
       return publish({
         strategy,
-        currentNode: strategyLabel(strategy),
+        currentNode: nextNode,
         strategies: createStrategies(strategy),
-        nodeHealth: createDevNodeHealth(strategyLabel(strategy), strategy === 'direct' ? undefined : 92),
-        nodes: withNodes()
+        nodeHealth: createDevNodeHealth(nextNode, strategy === 'direct' ? undefined : 92),
+        nodes: withNodes(),
+        network: demoNetworkFor(nextNode, snapshot.status === 'running')
       });
     },
     async setMode(mode: MihomoMode) {

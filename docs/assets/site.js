@@ -267,10 +267,10 @@
   }
   pet.disabled = false;
   document.querySelector('.pet-controls').hidden = false;
-  pet.addEventListener('click', (event) => playPet('wave', false, event.detail > 0));
+  pet.addEventListener('click', (event) => playPet('wave', false, event.isTrusted));
   petControls.forEach((button) =>
     button.addEventListener('click', (event) =>
-      playPet(button === sleepButton && sleeping ? 'idle' : button.dataset.petAction, false, event.detail > 0)
+      playPet(button === sleepButton && sleeping ? 'idle' : button.dataset.petAction, false, event.isTrusted)
     )
   );
   if ('IntersectionObserver' in window) {

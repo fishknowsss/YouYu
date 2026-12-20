@@ -113,9 +113,18 @@ export function DemoMacTitlebar({
           <span>YouYu</span>
         </span>
       )}
-      <button type="button" className="mac-mode-button" onClick={() => transitionTo(advanced ? 'easy' : 'advanced')}>
-        <span className={advanced ? 'is-visible' : undefined}>简洁视图</span>
-        <span className={!advanced ? 'is-visible' : undefined}>专业视图</span>
+      <button
+        type="button"
+        className="mac-mode-button"
+        aria-label={advanced ? '切换为简洁视图' : '切换为专业视图'}
+        onClick={() => transitionTo(advanced ? 'easy' : 'advanced')}
+      >
+        <span className={advanced ? 'is-visible' : undefined} aria-hidden="true">
+          简洁视图
+        </span>
+        <span className={!advanced ? 'is-visible' : undefined} aria-hidden="true">
+          专业视图
+        </span>
       </button>
     </header>
   );

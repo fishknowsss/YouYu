@@ -45,9 +45,9 @@
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.32), 0 16px 38px rgba(0, 0, 0, 0.36);
   --shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.36), 0 3px 8px rgba(0, 0, 0, 0.24);
   --ink: #f2eff8;
-  --muted: #a99ec0;
-  --accent: #9569ef;
-  --accent-hover: #ab85f6;
+  --muted: #beb3ce;
+  --accent: #bf9aff;
+  --accent-hover: #d0baff;
   --accent-soft: rgba(149, 105, 239, 0.16);
   --scrollbar-thumb: rgba(190, 155, 255, 0.66);
   --scrollbar-track: rgba(190, 155, 255, 0.12);
@@ -242,9 +242,9 @@ h3 {
 }
 .tour-viewport {
   max-width: 100%;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  overflow-x: auto;
+  overflow-y: visible;
+  overscroll-behavior-x: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
@@ -252,32 +252,28 @@ h3 {
   position: relative;
   width: 100%;
   min-width: 0;
-  min-block-size: 360px;
-  block-size: clamp(360px, 68dvh, 680px);
+  min-block-size: 220px;
+  block-size: clamp(240px, 64dvh, 620px);
   overflow: clip;
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   background: var(--bg);
 }
+.tour-stage.is-interactive {
+  min-block-size: 0;
+}
 @supports not (scrollbar-color: auto) {
-  .tour-viewport,
-  .tour-stage {
+  .tour-viewport {
     scrollbar-width: auto;
   }
-  .tour-viewport::-webkit-scrollbar,
-  .tour-stage::-webkit-scrollbar {
+  .tour-viewport::-webkit-scrollbar {
     width: 10px;
     height: 10px;
   }
-  .tour-viewport::-webkit-scrollbar-thumb,
-  .tour-stage::-webkit-scrollbar-thumb {
+  .tour-viewport::-webkit-scrollbar-thumb {
     background: var(--scrollbar-thumb);
     border: 2px solid var(--scrollbar-track);
     border-radius: 999px;
   }
-  .tour-viewport::-webkit-scrollbar-track,
-  .tour-stage::-webkit-scrollbar-track {
+  .tour-viewport::-webkit-scrollbar-track {
     background: var(--scrollbar-track);
   }
 }
@@ -471,11 +467,6 @@ h3 {
 
 :root[data-theme='light'] {
   color-scheme: light;
-}
-:root[data-theme='dark'] {
-  --accent: #bf9aff;
-  --accent-hover: #d0baff;
-  --muted: #beb3ce;
 }
 .page-width {
   width: min(1160px, 90%);
@@ -722,7 +713,7 @@ article > a + p {
 .tour-window {
   background: var(--surface);
   border: 1px solid var(--hairline);
-  overflow: visible;
+  overflow: clip;
 }
 .tour-heading {
   margin-bottom: 32px;
