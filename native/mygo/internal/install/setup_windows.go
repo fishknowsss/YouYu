@@ -39,13 +39,22 @@ func (w windowsLocation) idle() error {
 	err = windows.Process32First(snap, &entry)
 	for err == nil {
 		if entry.ProcessID != windows.GetCurrentProcessId() && strings.EqualFold(windows.UTF16ToString(entry.ExeFile[:]), "YouYu.exe") {
-			h, path, e := processHandle(entry.ProcessID)
-			if e == nil {
+			h, e := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, entry.ProcessID)
+			if e != nil {
+				// An elevated legacy YouYu.exe can return ERROR_ACCESS_DENIED
+				// to a per-user installer; never treat that as idle.
+				if errors.Is(e, windows.ERROR_ACCESS_DENIED) {
+					return errors.New("请先从托盘退出 YouYu")
+				}
+			} else {
+				buf := make([]uint16, 32768)
+				n := uint32(len(buf))
+				qerr := windows.QueryFullProcessImageName(h, 0, &buf[0], &n)
 				windows.CloseHandle(h)
 				// 1.x and 2.x use the same image name. Treat either location
 				// as active so a legacy process cannot keep the old directory
 				// locked while the new setup is replacing it.
-				if strings.EqualFold(filepath.Base(path), "YouYu.exe") {
+				if qerr != nil || strings.EqualFold(filepath.Base(windows.UTF16ToString(buf[:n])), "YouYu.exe") {
 					return errors.New("请先从托盘退出 YouYu")
 				}
 			}
@@ -63,10 +72,14 @@ func (w windowsLocation) idle() error {
 // one unit, then let the normal atomic installer take the directory name.
 // The old tree is retained for rollback or manual recovery.
 func (w windowsLocation) moveLegacyAside() (string, error) {
-	if _, err := os.Lstat(w.dir); errors.Is(err, os.ErrNotExist) {
+	dirInfo, err := os.Lstat(w.dir)
+	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	} else if err != nil {
 		return "", err
+	}
+	if !dirInfo.IsDir() {
+		return "", errors.New("安装目录含其他文件，已保留原件")
 	}
 	if _, err := bundle.Inventory(w.dir, bundle.Windows); err == nil {
 		return "", nil
@@ -135,18 +148,19 @@ func WindowsSetup(data string, version string) int {
 }
 
 func (w windowsLocation) apply(archive io.Reader, version string, automatic bool, committed *bool) error {
-	legacyArchive := ""
+	plan := Plan{Target: bundle.Windows, Destination: w.dir, Version: version, Register: w.register, Activate: Launch}
 	if !automatic {
-		if err := w.idle(); err != nil {
-			return err
-		}
-		var err error
-		legacyArchive, err = w.moveLegacyAside()
-		if err != nil {
-			return err
+		plan.BeforeInspect = func() (func() error, error) {
+			if err := w.idle(); err != nil {
+				return nil, err
+			}
+			legacyArchive, err := w.moveLegacyAside()
+			if err != nil || legacyArchive == "" {
+				return nil, err
+			}
+			return func() error { return restoreLegacy(legacyArchive, w.dir) }, nil
 		}
 	}
-	plan := Plan{Target: bundle.Windows, Destination: w.dir, Version: version, Register: w.register, Activate: Launch}
 	if automatic {
 		parent, path, err := processHandle(uint32(os.Getppid()))
 		if err != nil {
@@ -174,11 +188,7 @@ func (w windowsLocation) apply(archive io.Reader, version string, automatic bool
 	} else {
 		plan.Prepared = w.idle
 	}
-	err := plan.Apply(context.Background(), archive)
-	if err != nil && legacyArchive != "" {
-		err = errors.Join(err, restoreLegacy(legacyArchive, w.dir))
-	}
-	return err
+	return plan.Apply(context.Background(), archive)
 }
 
 // Keep the handle across the acknowledgement. The installer can exit

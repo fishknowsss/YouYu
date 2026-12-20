@@ -8,8 +8,12 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
 )
 
-func loginConflict(bool) string  { return "" }
-func disableLegacyLogin() string { return "" }
+func applyLoginItemChange(wanted bool, setOpenAtLogin func(bool) error) string {
+	if err := setOpenAtLogin(wanted); err != nil {
+		return "请在系统设置的登录项中检查 YouYu"
+	}
+	return ""
+}
 
 func prepareWebViewSession() error { return nil }
 

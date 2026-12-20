@@ -25,9 +25,47 @@ func showStartupError(text string) {
 }
 
 // 1.x preferred a per-user scheduled task and fell back to a Run value
-// with the same identifier. Never remove, launch or replace an old entry.
+// with the same identifier. Clean only positively identified legacy entries
+// when explicitly requested, never removing entries owned by another install.
 const oldLoginMessage = "旧版 YouYu 仍会在登录时启动。请先在旧版关闭开机启动。"
 const unknownLoginMessage = "无法确认登录项归属，已保留原设置。"
+
+func applyLoginItemChange(wanted bool, setOpenAtLogin func(bool) error) string {
+	return applyWindowsLoginItemChange(wanted, loginConflict, disableLegacyLogin, setOpenAtLogin)
+}
+
+func applyWindowsLoginItemChange(
+	wanted bool,
+	checkConflict func(bool) string,
+	cleanLegacy func() string,
+	setOpenAtLogin func(bool) error,
+) string {
+	conflict := checkConflict(wanted)
+	if wanted {
+		if conflict == oldLoginMessage {
+			if msg := cleanLegacy(); msg != "" {
+				return msg
+			}
+			conflict = checkConflict(true)
+		}
+		if conflict != "" {
+			return conflict
+		}
+		if err := setOpenAtLogin(true); err != nil {
+			return "请在系统设置的登录项中检查 YouYu"
+		}
+		return ""
+	}
+	if conflict == unknownLoginMessage {
+		return conflict
+	}
+	if conflict == "" {
+		if err := setOpenAtLogin(false); err != nil {
+			return "请在系统设置的登录项中检查 YouYu"
+		}
+	}
+	return cleanLegacy()
+}
 
 func loginConflict(enable bool) string {
 	if enable && hasLegacyLoginTask() {
@@ -81,17 +119,25 @@ func hasLegacyLoginTask() bool {
 		return false
 	}
 	sid := user.User.Sid.String()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
 	for _, name := range legacyLoginTaskNames(sid) {
-		cmd := exec.CommandContext(ctx, filepath.Join(dir, "schtasks.exe"), "/Query", "/TN", name, "/XML")
-		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-		data, err := cmd.Output()
+		data, err := runSchtasks(dir, "/Query", "/TN", name, "/XML")
 		if err == nil && legacyLoginTask(data, sid) {
 			return true
 		}
 	}
 	return false
+}
+
+func runSchtasks(dir string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, filepath.Join(dir, "schtasks.exe"), args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return out, err
 }
 
 func legacyLoginTaskNames(sid string) []string {
@@ -111,18 +157,15 @@ func disableLegacyLogin() string {
 		return unknownLoginMessage
 	}
 	sid := user.User.Sid.String()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	for _, name := range legacyLoginTaskNames(sid) {
-		query := exec.CommandContext(ctx, filepath.Join(dir, "schtasks.exe"), "/Query", "/TN", name, "/XML")
-		query.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-		data, queryErr := query.Output()
+		data, queryErr := runSchtasks(dir, "/Query", "/TN", name, "/XML")
+		if errors.Is(queryErr, context.DeadlineExceeded) {
+			return "无法关闭旧版 YouYu 的开机启动，请在任务计划程序中停用对应的 YouYu 任务。"
+		}
 		if queryErr != nil || !legacyLoginTask(data, sid) {
 			continue
 		}
-		remove := exec.CommandContext(ctx, filepath.Join(dir, "schtasks.exe"), "/Delete", "/TN", name, "/F")
-		remove.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-		if err := remove.Run(); err != nil {
+		if _, delErr := runSchtasks(dir, "/Delete", "/TN", name, "/F"); delErr != nil {
 			return "无法关闭旧版 YouYu 的开机启动，请在任务计划程序中停用对应的 YouYu 任务。"
 		}
 	}

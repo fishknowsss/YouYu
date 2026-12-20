@@ -225,8 +225,15 @@ func TestTrayReusesOnlyCurrentNodes(t *testing.T) {
 	}
 	snap.NodesRevision++
 	snap.Nodes[1].Delay = 3
-	if newTrayRefresh(snap).resolveMenu(switched).CurrentDelay != 3 {
+	rechecked := newTrayRefresh(snap).resolveMenu(switched)
+	if rechecked.CurrentDelay != 3 {
 		t.Fatal("stale delay")
+	}
+	snap.Strategy = "auto"
+	rechecked.Strategy = "manual"
+	autoMenu := newTrayRefresh(snap).resolveMenu(rechecked)
+	if autoMenu.Strategy != "auto" || &autoMenu.Nodes[0] == &rechecked.Nodes[0] {
+		t.Fatal("strategy change reused stale menu nodes")
 	}
 }
 

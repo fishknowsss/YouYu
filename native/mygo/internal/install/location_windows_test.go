@@ -89,6 +89,16 @@ func TestLegacyInstallDirectoryCanBeRestored(t *testing.T) {
 	}
 }
 
+func TestMoveLegacyAsideRejectsRegularFile(t *testing.T) {
+	w := tempLocation(t)
+	if err := os.WriteFile(w.dir, []byte("not-a-dir"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if archive, err := w.moveLegacyAside(); err == nil || archive != "" {
+		t.Fatalf("expected regular file destination to be rejected, got archive=%q err=%v", archive, err)
+	}
+}
+
 func TestWindowsShellShortParent(t *testing.T) {
 	parent := filepath.Join(t.TempDir(), "install folder with spaces")
 	w := windowsLocation{dir: filepath.Join(parent, "YouYu")}

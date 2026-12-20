@@ -17,6 +17,9 @@ type Plan struct {
 	Destination string
 	Target      string
 	Version     string
+	// BeforeInspect runs while holding the parent install lock before inspecting
+	// Destination. If returned, rollback runs under the same lock on failure.
+	BeforeInspect func() (rollback func() error, err error)
 	// Prepared runs after extraction and before the first directory rename.
 	// The update worker waits here for a successful application shutdown.
 	Prepared func() error
@@ -27,7 +30,7 @@ type Plan struct {
 	Restore  func(string) error
 }
 
-func (p Plan) Apply(ctx context.Context, archive io.Reader) error {
+func (p Plan) Apply(ctx context.Context, archive io.Reader) (err error) {
 	name := "YouYu"
 	if p.Target == bundle.Mac {
 		name += ".app"
@@ -45,6 +48,20 @@ func (p Plan) Apply(ctx context.Context, archive io.Reader) error {
 		return err
 	}
 	defer release()
+
+	if p.BeforeInspect != nil {
+		beforeRollback, beforeErr := p.BeforeInspect()
+		if beforeErr != nil {
+			return beforeErr
+		}
+		if beforeRollback != nil {
+			defer func() {
+				if err != nil {
+					err = errors.Join(err, beforeRollback())
+				}
+			}()
+		}
+	}
 
 	previous := filepath.Join(parent, "."+name+".previous")
 	old, err := inspectIfPresent(dest, p.Target)

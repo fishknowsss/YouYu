@@ -406,7 +406,7 @@ func (d *Desktop) rememberTraySnapshot(snapshot biz.AppSnapshot) {
 // a second full list. Mode, usage and ports can change independently.
 func (r *trayRefresh) resolveMenu(previous traySnapshotView) traySnapshotView {
 	v := r.view
-	if v.revision == 0 || v.revision != previous.revision || v.CurrentNode != previous.CurrentNode {
+	if v.revision == 0 || v.revision != previous.revision || v.CurrentNode != previous.CurrentNode || v.Strategy != previous.Strategy {
 		return r.menuView()
 	}
 	v.Nodes, v.FastestName, v.CurrentDelay = previous.Nodes, previous.FastestName, previous.CurrentDelay
@@ -478,18 +478,8 @@ func (d *Desktop) changeLoginItem(wanted bool) {
 	}
 	go func() {
 		message := ""
-		if !verifyWindow {
-			if wanted {
-				message = loginConflict(true)
-			}
-			if message == "" && !d.stopping.Load() {
-				if err := mygo.App.SetOpenAtLogin(wanted); err != nil {
-					message = "请在系统设置的登录项中检查 YouYu"
-				}
-			}
-			if message == "" && !wanted && runtime.GOOS == "windows" {
-				message = disableLegacyLogin()
-			}
+		if !verifyWindow && !d.stopping.Load() {
+			message = applyLoginItemChange(wanted, mygo.App.SetOpenAtLogin)
 		}
 		d.action(func() {
 			d.changingLogin.Store(false)

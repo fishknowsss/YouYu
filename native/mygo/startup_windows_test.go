@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/binary"
+	"errors"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -66,5 +67,78 @@ func TestLegacyLoginTaskNames(t *testing.T) {
 	got := legacyLoginTaskNames("S-1-5-21-test")
 	if len(got) != 2 || got[0] != "YouYu-Startup-S-1-5-21-test" || got[1] != "YouYu" {
 		t.Fatal(got)
+	}
+}
+
+func TestApplyWindowsLoginItemChange(t *testing.T) {
+	cases := []struct {
+		name             string
+		wanted           bool
+		conflict         string
+		cleanMsg         string
+		clearOnClean     bool
+		setErr           error
+		wantMsg          string
+		wantChecks       int
+		wantCleans       int
+		wantEnabled      int
+		wantDisabled     int
+	}{
+		{
+			name: "enable over legacy", wanted: true, conflict: oldLoginMessage, clearOnClean: true,
+			wantChecks: 2, wantCleans: 1, wantEnabled: 1,
+		},
+		{
+			name: "enable legacy cleanup failed", wanted: true, conflict: oldLoginMessage, cleanMsg: "cleanup failed",
+			wantMsg: "cleanup failed", wantChecks: 1, wantCleans: 1,
+		},
+		{
+			name: "enable unknown owner", wanted: true, conflict: unknownLoginMessage,
+			wantMsg: unknownLoginMessage, wantChecks: 1,
+		},
+		{
+			name: "disable unknown owner", wanted: false, conflict: unknownLoginMessage,
+			wantMsg: unknownLoginMessage, wantChecks: 1,
+		},
+		{
+			name: "disable owned v2", wanted: false,
+			wantChecks: 1, wantCleans: 1, wantDisabled: 1,
+		},
+		{
+			name: "disable legacy only", wanted: false, conflict: oldLoginMessage, setErr: errors.New("should not run"),
+			wantChecks: 1, wantCleans: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var checks, cleans, enabled, disabled int
+			conflict := tc.conflict
+			msg := applyWindowsLoginItemChange(
+				tc.wanted,
+				func(bool) string {
+					checks++
+					return conflict
+				},
+				func() string {
+					cleans++
+					if tc.clearOnClean {
+						conflict = ""
+					}
+					return tc.cleanMsg
+				},
+				func(want bool) error {
+					if want {
+						enabled++
+					} else {
+						disabled++
+					}
+					return tc.setErr
+				},
+			)
+			if msg != tc.wantMsg || checks != tc.wantChecks || cleans != tc.wantCleans || enabled != tc.wantEnabled || disabled != tc.wantDisabled {
+				t.Fatalf("got msg=%q checks=%d cleans=%d enabled=%d disabled=%d", msg, checks, cleans, enabled, disabled)
+			}
+		})
 	}
 }
