@@ -70,7 +70,9 @@ export function createDevYouYuApi(
     runtime: {
       activeConnections: 0,
       uploadTotal: 0,
-      downloadTotal: 0
+      downloadTotal: 0,
+      uploadPerSecond: 0,
+      downloadPerSecond: 0
     },
     traffic: {
       totalUpload: 0,
@@ -160,7 +162,20 @@ export function createDevYouYuApi(
       status: 'running',
       nodes: withNodes(),
       nodeHealth: createDevNodeHealth(snapshot.currentNode, 92),
-      runtime: { activeConnections: 4, uploadTotal: 728493, downloadTotal: 5829342 }
+      runtime: {
+        activeConnections: 4,
+        uploadTotal: 728493,
+        downloadTotal: 5829342,
+        uploadPerSecond: 128 * 1024,
+        downloadPerSecond: 2.8 * 1024 * 1024
+      },
+      network: {
+        publicIP: '203.0.113.24',
+        region: '日本',
+        colo: 'Tokyo',
+        dnsMode: '增强 DNS',
+        dnsEndpoint: '127.0.0.1:11053'
+      }
     };
   }
 
@@ -183,7 +198,9 @@ export function createDevYouYuApi(
         runtime: {
           activeConnections: 0,
           uploadTotal: 0,
-          downloadTotal: 0
+          downloadTotal: 0,
+          uploadPerSecond: 0,
+          downloadPerSecond: 0
         }
       });
     },
@@ -195,7 +212,9 @@ export function createDevYouYuApi(
         runtime: {
           activeConnections: 0,
           uploadTotal: 0,
-          downloadTotal: 0
+          downloadTotal: 0,
+          uploadPerSecond: 0,
+          downloadPerSecond: 0
         }
       });
     },
@@ -448,7 +467,16 @@ function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
     runtime: {
       activeConnections: 4,
       uploadTotal: Math.round(1.2 * gib),
-      downloadTotal: Math.round(8.6 * gib)
+      downloadTotal: Math.round(8.6 * gib),
+      uploadPerSecond: 420 * 1024,
+      downloadPerSecond: 8.6 * 1024 * 1024
+    },
+    network: {
+      publicIP: '203.0.113.24',
+      region: '日本',
+      colo: 'Tokyo',
+      dnsMode: '增强 DNS',
+      dnsEndpoint: '127.0.0.1:11053'
     },
     traffic: {
       totalUpload: Math.round(12.4 * gib),

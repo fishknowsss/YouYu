@@ -943,6 +943,8 @@ type TrafficTracker struct {
 	lastUpload   int64
 	lastDownload int64
 	lastSampleAt time.Time
+	uploadRate   int64
+	downloadRate int64
 	skipAccount  bool
 	recovery     codexRecovery
 	recheck      *time.Timer
@@ -1032,6 +1034,8 @@ func (t *TrafficTracker) sample(ctx context.Context) error {
 	node := t.mihomo.sampledNode(ctx, stats.Selected)
 	now := time.Now()
 	t.addSample(stats.RuntimeStats, node, now)
+	stats.UploadPerSecond = t.uploadRate
+	stats.DownloadPerSecond = t.downloadRate
 	if t.onSample != nil {
 		t.onSample(stats, node)
 	}
@@ -1078,6 +1082,13 @@ func (t *TrafficTracker) addSample(stats RuntimeStats, node string, now time.Tim
 
 	if upDelta > 0 || downDelta > 0 || (node != "" && durMs > 0) {
 		t.record(upDelta, downDelta, node, durMs, now)
+	}
+	if durMs > 0 {
+		t.uploadRate = upDelta * 1000 / durMs
+		t.downloadRate = downDelta * 1000 / durMs
+	} else {
+		t.uploadRate = 0
+		t.downloadRate = 0
 	}
 	t.skipAccount = false
 }

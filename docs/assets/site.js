@@ -11,14 +11,14 @@
     if (name === 'easy') {
       return {
         image: dark ? 'screenshots/mac/easy-dark.webp' : 'screenshots/mac/easy-light.webp',
-        alt: 'YouYu macOS 小白模式，380×420 紧凑液态玻璃窗口，一键启停代理',
-        caption: '小白模式可一键启停代理。'
+        alt: 'YouYu macOS 简洁视图，380×420 紧凑窗口，显示连接状态和当前节点',
+        caption: '简洁视图保留连接、当前节点和主要状态，适合日常快速使用。'
       };
     }
     return {
       image: dark ? 'screenshots/mac/home-dark.webp' : 'screenshots/mac/home-light.webp',
-      alt: 'YouYu macOS 专业模式，显示当前节点、延迟、流量和诊断',
-      caption: '专业模式可查看延迟、流量和诊断记录。'
+      alt: 'YouYu macOS 专业视图，显示当前节点、延迟、流量和诊断',
+      caption: '专业视图集中呈现节点、延迟、流量、网络设置和诊断记录。'
     };
   };
 
@@ -41,7 +41,7 @@
   const caption = document.querySelector('#preview-caption');
   const petBackdrop = document.querySelector('#pet-backdrop-image');
   const controls = [...document.querySelectorAll('[data-mode]')];
-  const switcher = document.querySelector('.mode-switch');
+  const switcher = document.querySelector('[data-mode-switcher]');
   const imageCache = new Map();
   let currentMode = 'advanced';
   let modeRequest = 0;
@@ -98,8 +98,10 @@
     image.alt = mode.alt;
     caption.textContent = mode.caption;
     currentMode = name;
-    switcher.dataset.instant = String(!animate || reducedMotion.matches);
-    switcher.dataset.activeMode = name;
+    if (switcher) {
+      switcher.dataset.instant = String(!animate || reducedMotion.matches);
+      switcher.dataset.activeMode = name;
+    }
     controls.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.mode === name)));
     document.dispatchEvent(new CustomEvent('youyu:preview-mode', { detail: { mode: name } }));
     stage.removeAttribute('aria-busy');

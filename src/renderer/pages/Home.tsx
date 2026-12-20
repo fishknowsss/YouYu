@@ -297,7 +297,7 @@ function AdvancedHome(props: HomeProps) {
         actions={
           <>
             <button className="secondary-button original-mode-return" onClick={() => props.onUsageModeChange('easy')}>
-              返回小白
+              返回简洁视图
             </button>
             <span
               className={`status-badge ${props.snapshot.status}`}
@@ -352,8 +352,18 @@ function AdvancedHome(props: HomeProps) {
               onStart={props.onStart}
               onStop={props.onStop}
             />
+            <div
+              className={`connection-phase connection-phase-${running ? 'running' : failed ? 'failed' : props.busy ? 'starting' : 'stopped'}`}
+              role="status"
+              aria-live="polite"
+            >
+              <span className="connection-phase-dot" aria-hidden="true" />
+              <span>{getConnectionPhaseLabel(props, running, failed)}</span>
+            </div>
           </div>
         </div>
+
+        <HomeNetworkOverview snapshot={props.snapshot} />
 
         <section className="panel mode-panel">
           <div className="mode-strip" aria-label="代理模式">
@@ -376,10 +386,15 @@ function AdvancedHome(props: HomeProps) {
 
         <DashboardPanel className="runtime-panel" title="运行数据">
           <div className="runtime-metric-grid">
+            <RuntimeMetric label="上行" value={formatRate(props.snapshot.runtime?.uploadPerSecond)} />
+            <RuntimeMetric label="下行" value={formatRate(props.snapshot.runtime?.downloadPerSecond)} />
             <RuntimeMetric label="今日上传" value={formatBytes(props.snapshot.traffic.todayUpload)} />
             <RuntimeMetric label="今日下载" value={formatBytes(props.snapshot.traffic.todayDownload)} />
-            <RuntimeMetric label="累计上传" value={formatBytes(props.snapshot.traffic.totalUpload)} />
-            <RuntimeMetric label="累计下载" value={formatBytes(props.snapshot.traffic.totalDownload)} />
+            <RuntimeMetric
+              label="累计流量"
+              value={formatBytes(props.snapshot.traffic.totalUpload + props.snapshot.traffic.totalDownload)}
+            />
+            <RuntimeMetric label="活动连接" value={`${props.snapshot.runtime?.activeConnections ?? 0}`} />
             <RuntimeMetric
               label="常用节点"
               value={mostUsedNode?.name ?? '暂无'}
@@ -456,6 +471,85 @@ function RuntimeMetric({
       <span className="label">{label}</span>
       <strong title={value}>{value}</strong>
       {detail && <small>{detail}</small>}
+    </div>
+  );
+}
+
+function getConnectionPhaseLabel(props: HomeProps, running: boolean, failed: boolean): string {
+  if (props.busyLabel === '启动中') return '正在连接';
+  if (props.busyLabel === '停止中') return '正在关闭';
+  if (running) return '已连接';
+  if (failed) return '连接异常';
+  return '未连接';
+}
+
+function formatRate(bytesPerSecond = 0): string {
+  if (!bytesPerSecond) return '0 B/s';
+  return `${formatBytes(bytesPerSecond)}/s`;
+}
+
+function HomeNetworkOverview({ snapshot }: { snapshot: AppSnapshot }) {
+  const running = snapshot.status === 'running';
+  const network = snapshot.network;
+  const routeLabel = network?.region || network?.colo || (running ? '当前节点' : '等待连接');
+  const status = running ? 'running' : snapshot.status === 'failed' ? 'failed' : 'idle';
+  return (
+    <section className="home-overview-grid" aria-label="网络概览">
+      <div className={`route-map-panel is-${status}`}>
+        <div className="route-map-heading">
+          <div>
+            <span className="panel-kicker">连接路径</span>
+            <strong>{running ? '本地 → 代理节点' : '连接后显示线路'}</strong>
+          </div>
+          <span className="route-map-node">{snapshot.currentNode}</span>
+        </div>
+        <svg className="route-map" viewBox="0 0 520 210" role="img" aria-label={`本地到${routeLabel}的代理路径`}>
+          <path
+            className="route-map-land"
+            d="M34 78 63 54l45 8 31 29-18 22-35-4-18 28-31-14zm148-31 39-17 43 13 13 32-25 16-5 29-42-5-14-32zm160 48 29-20 56 9 50 27-23 17-37-3-17 28-42-14z"
+          />
+          <path className="route-map-line" d="M104 112 C185 42 297 46 414 106" pathLength="1" />
+          <circle className="route-map-pulse" cx="104" cy="112" r="8" />
+          <circle className="route-map-pulse route-map-pulse-proxy" cx="414" cy="106" r="8" />
+          <circle className="route-map-point" cx="104" cy="112" r="4" />
+          <circle className="route-map-point route-map-point-proxy" cx="414" cy="106" r="4" />
+          <text x="82" y="145">
+            本地
+          </text>
+          <text x="383" y="139">
+            {routeLabel}
+          </text>
+        </svg>
+        <div className="route-map-footer">
+          <span>
+            <i className="connection-phase-dot" aria-hidden="true" />
+            {running ? '线路正常' : snapshot.status === 'failed' ? '连接失败' : '未连接'}
+          </span>
+          <span>
+            {formatRate(snapshot.runtime?.downloadPerSecond)} ↓　{formatRate(snapshot.runtime?.uploadPerSecond)} ↑
+          </span>
+        </div>
+      </div>
+      <div className="network-info-panel">
+        <div className="network-info-heading">
+          <span className="panel-kicker">网络信息</span>
+          <span>{running ? '实时' : '连接后更新'}</span>
+        </div>
+        <div className="network-info-list">
+          <NetworkInfoItem label="出口 IP" value={network?.publicIP || '连接后检测'} />
+          <NetworkInfoItem label="区域" value={network?.region || network?.colo || '等待线路信息'} />
+          <NetworkInfoItem label="DNS" value={network?.dnsEndpoint || network?.dnsMode || '系统 DNS'} />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function NetworkInfoItem({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="network-info-item">
+      <span>{label}</span>
+      <strong title={value}>{value}</strong>
     </div>
   );
 }

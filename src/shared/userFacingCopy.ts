@@ -28,7 +28,7 @@ export function getActionErrorMessage(error: unknown): string {
   return formatActionErrorMessage(message);
 }
 
-export const cloudConnectionHelp = '云端配置不可用。在专业模式左下角连点版本号 7 次，可停用云服务后连接。';
+export const cloudConnectionHelp = '云端配置不可用。在专业视图左下角连点版本号 7 次，可停用云服务后连接。';
 
 export function formatActionErrorMessage(message: string): string {
   if (message.includes('operation timed out')) return '操作超时';

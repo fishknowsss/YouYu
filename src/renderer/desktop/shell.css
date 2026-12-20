@@ -1374,6 +1374,15 @@ html.youyu-desktop {
   background: transparent;
   box-shadow: inset 0 0 0 1.5px currentColor;
 }
+.youyu-desktop .power-button.starting,
+.youyu-desktop .power-button.stopping {
+  --mac-material-fill: var(--accent);
+  background: var(--mac-primary-bg-hover);
+}
+.youyu-desktop .power-button.starting .power-dot,
+.youyu-desktop .power-button.stopping .power-dot {
+  animation: connection-phase-pulse 1s ease-in-out infinite;
+}
 .youyu-desktop .connection-actions button[aria-disabled='true'],
 .youyu-desktop .mode-strip button[aria-disabled='true'] {
   cursor: default;

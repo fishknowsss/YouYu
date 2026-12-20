@@ -19,6 +19,8 @@
   --accent: #6d3ec4;
   --accent-hover: #572ca8;
   --accent-soft: rgba(109, 62, 196, 0.1);
+  --scrollbar-thumb: rgba(109, 62, 196, 0.5);
+  --scrollbar-track: rgba(109, 62, 196, 0.08);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --header-height: 68px;
   font-family:
@@ -47,6 +49,8 @@
   --accent: #9569ef;
   --accent-hover: #ab85f6;
   --accent-soft: rgba(149, 105, 239, 0.16);
+  --scrollbar-thumb: rgba(190, 155, 255, 0.66);
+  --scrollbar-track: rgba(190, 155, 255, 0.12);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
@@ -70,6 +74,8 @@
     --accent: #9569ef;
     --accent-hover: #ab85f6;
     --accent-soft: rgba(149, 105, 239, 0.16);
+    --scrollbar-thumb: rgba(190, 155, 255, 0.66);
+    --scrollbar-track: rgba(190, 155, 255, 0.12);
   }
 }
 * {
@@ -235,16 +241,45 @@ h3 {
   pointer-events: none;
 }
 .tour-viewport {
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
+  max-width: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
-  scrollbar-color: #c9b7df transparent;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 .tour-stage {
   position: relative;
-  aspect-ratio: 3 / 2;
-  overflow: hidden;
+  width: 100%;
+  min-width: 0;
+  min-block-size: 360px;
+  block-size: clamp(360px, 68dvh, 680px);
+  overflow: clip;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   background: var(--bg);
+}
+@supports not (scrollbar-color: auto) {
+  .tour-viewport,
+  .tour-stage {
+    scrollbar-width: auto;
+  }
+  .tour-viewport::-webkit-scrollbar,
+  .tour-stage::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  .tour-viewport::-webkit-scrollbar-thumb,
+  .tour-stage::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border: 2px solid var(--scrollbar-track);
+    border-radius: 999px;
+  }
+  .tour-viewport::-webkit-scrollbar-track,
+  .tour-stage::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
 }
 .tour-stage > img {
   width: 100%;
@@ -687,7 +722,7 @@ article > a + p {
 .tour-window {
   background: var(--surface);
   border: 1px solid var(--hairline);
-  overflow: hidden;
+  overflow: visible;
 }
 .tour-heading {
   margin-bottom: 32px;

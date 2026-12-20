@@ -114,8 +114,8 @@ export function DemoMacTitlebar({
         </span>
       )}
       <button type="button" className="mac-mode-button" onClick={() => transitionTo(advanced ? 'easy' : 'advanced')}>
-        <span className={advanced ? 'is-visible' : undefined}>小白模式</span>
-        <span className={!advanced ? 'is-visible' : undefined}>专业模式</span>
+        <span className={advanced ? 'is-visible' : undefined}>简洁视图</span>
+        <span className={!advanced ? 'is-visible' : undefined}>专业视图</span>
       </button>
     </header>
   );

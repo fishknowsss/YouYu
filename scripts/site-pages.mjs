@@ -24,7 +24,7 @@ export function renderReleaseText(template, release = published) {
         registration: '在设置中保存自己的订阅地址，无需登记。',
         start: '本地使用无需登记。准备订阅地址后即可开始连接。',
         windowBehavior: '隐藏窗口后，代理继续运行。',
-        modeSwitch: '点击窗口顶部的“专业模式”或“小白模式”即可切换。',
+        modeSwitch: '点击窗口顶部的“专业视图”或“简洁视图”即可切换。',
         repairGuide:
           '遇到网络问题，在设置中点击“修复”。YouYu 会根据当前状态检查订阅、内核或代理，保留你手动更改的系统代理设置。若提示重新连接，请先停止代理再启动。',
         updateGuide:
@@ -36,7 +36,7 @@ export function renderReleaseText(template, release = published) {
         windowBehavior:
           'macOS 版隐藏窗口 20 秒后会自动休眠，释放 WebView 内存，支持切换网络和从深度睡眠唤醒后恢复连接。',
         modeSwitch:
-          '从小白模式进入专业模式，连续点击窗口左下角 7 次，也可以依次按 ↑ ↑ ↓ ↓ ← → ← → B A 切换模式。专业模式首页的“返回小白”可直接返回。',
+          '从简洁视图进入专业视图，连续点击窗口左下角 7 次，也可以依次按 ↑ ↑ ↓ ↓ ← → ← → B A 切换模式。专业视图首页可以直接返回简洁视图。',
         repairGuide: '停止代理后仍不能联网，先尝试设置页的“修复”。需要重启应用时，可使用托盘里的“网络修复”。',
         updateGuide: '手动安装前，请先停止代理并退出应用。'
       };

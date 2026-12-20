@@ -209,6 +209,7 @@ func (s *Service) connectivityBatch(parent context.Context, req *OperationReques
 			return
 		}
 		results[i] = r
+		s.rememberConnectivity(r)
 		if req != nil && s.opts.OnConnectivity != nil {
 			s.opts.OnConnectivity(ctx, ConnectivityProgress{RequestID: req.RequestID, Result: r})
 		}

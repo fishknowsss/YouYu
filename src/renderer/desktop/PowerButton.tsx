@@ -27,12 +27,15 @@ export function PowerButton({
   const running = status === 'running';
   const pending = busy && (busyLabel === '启动中' || busyLabel === '停止中');
   const action = powerAction(status, busy, busyLabel);
+  const starting = busy && busyLabel === '启动中';
+  const stopping = busy && busyLabel === '停止中';
   const label =
     action === 'cancel' ? '取消连接' : busy && busyLabel === '停止中' ? '停止中' : running ? '停止代理' : '启动代理';
 
   return (
     <button
-      className={`power-button ${running ? 'running' : ''}`}
+      className={`power-button ${running ? 'running' : ''} ${starting ? 'starting' : ''} ${stopping ? 'stopping' : ''}`}
+      data-connection-phase={starting ? 'starting' : stopping ? 'stopping' : running ? 'running' : 'stopped'}
       aria-disabled={!action || undefined}
       aria-busy={pending || undefined}
       onClick={() => {

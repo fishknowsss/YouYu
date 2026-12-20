@@ -23,7 +23,7 @@
     <link rel="canonical" href="https://fishknowsss.github.io/YouYu/" />
     <link rel="icon" type="image/png" href="assets/youyu-icon.png" />
     <link rel="apple-touch-icon" href="assets/youyu-icon.png" />
-    <link rel="stylesheet" href="assets/site.css?v=d4a3a7e94c" />
+    <link rel="stylesheet" href="assets/site.css?v=776d94592c" />
 
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="zh_CN" />
@@ -59,8 +59,8 @@
       }
     </script>
     <script src="assets/pages.js?v=0d8fa80e5e" defer></script>
-    <script src="assets/site.js?v=8e6f4bed1e" defer></script>
-    <script type="module" src="assets/showcase.js?v=28fd00438d"></script>
+    <script src="assets/site.js?v=8973321aa1" defer></script>
+    <script type="module" src="assets/showcase.js?v=3ca55455d8"></script>
   </head>
   <body>
     <a class="skip-link" href="#top">跳到正文</a>
@@ -121,8 +121,11 @@
       <section class="hero screen-section page-width" aria-labelledby="hero-title">
         <div class="hero-copy">
           <p class="eyebrow">YouYu　v2.0.2</p>
-          <h1 id="hero-title">一键连接<br /><span>随时切换节点</span></h1>
-          <p class="hero-summary">连接、选点和测试，都在一个窗口完成。</p>
+          <h1 id="hero-title">把连接和节点<br /><span>放在一个窗口里</span></h1>
+          <p class="hero-summary">
+            YouYu 是基于 Mihomo 的跨平台桌面客户端。用自己的订阅连接，选择节点、查看延迟、测试常用服务，并在需要时开启
+            TUN。macOS Apple Silicon 与 Windows x64 共用同一套界面和连接逻辑。
+          </p>
           <div class="hero-actions">
             <a class="button" data-platform-cta="mac" href="https://github.com/fishknowsss/YouYu/releases/download/v2.0.2/YouYu-2.0.2-arm64.dmg"
               ><svg aria-hidden="true"><use href="#mac" /></svg
@@ -137,9 +140,15 @@
         </div>
         <figure class="hero-preview" data-pet-src="demo/assets/pet-mwJxHJes.js">
           <div class="preview-toolbar" hidden>
-            <div class="mode-switch" role="group" aria-label="切换界面预览" data-active-mode="advanced">
-              <button type="button" data-mode="easy" aria-pressed="false">小白模式</button>
-              <button type="button" data-mode="advanced" aria-pressed="true">专业模式</button>
+            <div
+              class="mode-switch"
+              role="group"
+              aria-label="切换界面预览"
+              data-mode-switcher
+              data-active-mode="advanced"
+            >
+              <button type="button" data-mode="easy" aria-pressed="false">简洁视图</button>
+              <button type="button" data-mode="advanced" aria-pressed="true">专业视图</button>
             </div>
             <a class="preview-link" href="#features">在线试用 <span aria-hidden="true">↓</span></a>
           </div>
@@ -150,12 +159,12 @@
               width="1800"
               height="1200"
               fetchpriority="high"
-              alt="YouYu macOS 专业模式，液态玻璃界面显示当前节点、延迟、流量和诊断"
+              alt="YouYu macOS 专业视图，显示当前节点、延迟、流量和诊断"
               data-reveal="picture"
             />
           </div>
           <figcaption id="preview-caption" aria-live="polite" aria-atomic="true">
-            专业模式可查看延迟、流量和诊断记录。
+            专业视图可查看延迟、流量和诊断记录。
           </figcaption>
         </figure>
       </section>
@@ -167,7 +176,7 @@
             <p data-reveal="rise">选择一个页面，直接操作窗口里的控件。</p>
           </div>
           <div class="tour-scenes" role="group" aria-label="选择体验场景" hidden>
-            <button type="button" data-scene="easy" aria-pressed="false">小白模式</button>
+            <button type="button" data-scene="easy" aria-pressed="false">简洁视图</button>
             <button type="button" data-scene="advanced" aria-pressed="true">首页</button>
             <button type="button" data-scene="nodes" aria-pressed="false">节点</button>
             <button type="button" data-scene="test" aria-pressed="false">测试</button>
@@ -185,14 +194,14 @@
                   width="1800"
                   height="1200"
                   loading="lazy"
-                  alt="YouYu macOS 专业模式交互预览"
+                  alt="YouYu macOS 专业视图交互预览"
                 />
               </div>
             </div>
             <div class="tour-footnote">
               <span>演示使用示例数据，请勿输入真实订阅。</span>
               <div class="tour-footnote-actions">
-                <button class="text-action" id="demo-start" data-demo-src="demo/index.html?v=3c79e7d46a" type="button" hidden>
+                <button class="text-action" id="demo-start" data-demo-src="demo/index.html?v=1f9d81b227" type="button" hidden>
                   重试
                 </button>
                 <span class="tour-load-status" id="demo-status" role="status" hidden>正在加载交互窗口</span>
@@ -280,7 +289,7 @@
     <article id="start">
       <h3>第一次连接</h3>
       <ol>
-        <li>打开专业模式，进入“设置”。</li>
+        <li>打开专业视图，进入“设置”。</li>
         <li>粘贴订阅地址，点“保存”。YouYu 不提供订阅。</li>
         <li>回到首页，点“启动代理”。显示已连接后即可使用。</li>
       </ol>
@@ -288,7 +297,7 @@
     </article>
     <article id="modes">
       <h3>选择连接方式</h3>
-      <p>点击窗口顶部的“专业模式”或“小白模式”即可切换。小白模式保留连接按钮，专业模式提供节点、测速和网络设置。</p>
+      <p>点击窗口顶部的“专业视图”或“简洁视图”即可切换。简洁视图保留连接、节点和当前状态，专业视图提供节点、测速和网络设置。</p>
       <p>日常使用选“规则”，按访问目标分流。“全局”让接管的流量通过代理，“直连”让它直接访问目标。</p>
       <p>隐藏窗口后，代理继续运行。</p>
     </article>

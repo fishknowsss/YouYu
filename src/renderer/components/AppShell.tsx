@@ -97,7 +97,7 @@ export function AppShell({
         <button
           type="button"
           className="advanced-unlock-hotspot"
-          aria-label="进入专业模式"
+          aria-label="进入专业视图"
           tabIndex={-1}
           onClick={onAdvancedUnlock}
         />

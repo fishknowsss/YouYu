@@ -126,6 +126,16 @@ type RuntimeStats struct {
 	ActiveConnections int   `json:"activeConnections"`
 	UploadTotal       int64 `json:"uploadTotal"`
 	DownloadTotal     int64 `json:"downloadTotal"`
+	UploadPerSecond   int64 `json:"uploadPerSecond"`
+	DownloadPerSecond int64 `json:"downloadPerSecond"`
+}
+
+type NetworkOverview struct {
+	PublicIP    string `json:"publicIP,omitempty"`
+	Region      string `json:"region,omitempty"`
+	Colo        string `json:"colo,omitempty"`
+	DNSMode     string `json:"dnsMode,omitempty"`
+	DNSEndpoint string `json:"dnsEndpoint,omitempty"`
 }
 
 type TrafficIdentity struct {
@@ -276,6 +286,7 @@ type AppSnapshot struct {
 	ConfigUpdatedAt       string                 `json:"configUpdatedAt,omitempty"`
 	Features              FeatureSettings        `json:"features"`
 	Runtime               RuntimeStats           `json:"runtime"`
+	Network               NetworkOverview        `json:"network,omitempty"`
 	Traffic               PersistentTrafficStats `json:"traffic"`
 	TrafficIdentity       *TrafficIdentity       `json:"trafficIdentity,omitempty"`
 	RegistrationDraft     *RegistrationDraft     `json:"registrationDraft,omitempty"`

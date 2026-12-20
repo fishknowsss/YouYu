@@ -11,6 +11,10 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .home-overview-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(200px, 0.72fr);
+  }
+
   .connection-card {
     grid-template-columns: minmax(0, 1fr) minmax(0, 404px);
     gap: 10px;

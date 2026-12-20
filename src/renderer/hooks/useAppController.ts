@@ -51,7 +51,9 @@ const emptySnapshot: AppSnapshot = {
   runtime: {
     activeConnections: 0,
     uploadTotal: 0,
-    downloadTotal: 0
+    downloadTotal: 0,
+    uploadPerSecond: 0,
+    downloadPerSecond: 0
   },
   traffic: {
     totalUpload: 0,

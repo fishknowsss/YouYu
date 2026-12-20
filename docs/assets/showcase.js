@@ -36,7 +36,14 @@ function positionSceneThumb(instant = false) {
 }
 
 const scenes = {
-  easy: ['一键启停', '点一下小鱿鱼就能连接，再点一次即可停止。', '右上角可以切回专业模式。', 'easy', 'easy', 'home'],
+  easy: [
+    '简洁视图',
+    '保留连接、节点和当前状态，适合日常快速使用。',
+    '右上角可以切回专业视图。',
+    'easy',
+    'easy',
+    'home'
+  ],
   advanced: ['连接概览', '查看当前节点、延迟和今日流量。', '点“自动”让 YouYu 选择节点。', 'home', 'advanced', 'home'],
   nodes: [
     '选一个合适的节点',
@@ -119,7 +126,11 @@ function markScene(key, instantThumb = false) {
 }
 function fitDemo() {
   if (!frame) return;
-  frame.style.transform = `scale(${stage.clientWidth / 900})`;
+  const scale = Math.max(0.1, stage.clientWidth / 900);
+  frame.style.transform = `scale(${scale})`;
+  // Keep the stage as tall as the scaled demo. This prevents the lower
+  // sections of a page from being clipped when the viewport becomes narrow.
+  stage.style.blockSize = `${Math.max(360, 600 * scale)}px`;
   if (ready) viewport.scrollLeft = current === 'easy' ? Math.max(0, (stage.clientWidth - viewport.clientWidth) / 2) : 0;
 }
 new ResizeObserver(() => {

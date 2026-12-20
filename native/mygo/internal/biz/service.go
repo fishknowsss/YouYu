@@ -67,6 +67,8 @@ type Service struct {
 	errorCount      int
 	subRevision     int
 	sleeping        bool
+	lastRuntime     RuntimeStats
+	lastNetwork     NetworkOverview
 
 	opsMu       sync.Mutex
 	startCancel context.CancelFunc
@@ -236,6 +238,7 @@ func (s *Service) Samples() <-chan RuntimeStats    { return s.samples }
 // sample, dropping connection metadata before it can reach a window.
 func (s *Service) publishSample(stats controllerStats, node string) {
 	s.stateMu.Lock()
+	s.lastRuntime = stats.RuntimeStats
 	changed := node != "" && node != s.lastNode
 	if changed {
 		s.lastNode = node
@@ -254,6 +257,20 @@ func (s *Service) publishSample(stats controllerStats, node string) {
 	select {
 	case s.samples <- stats.RuntimeStats:
 	default:
+	}
+}
+
+func (s *Service) rememberConnectivity(result ConnectivityResult) {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	if result.IP != "" {
+		s.lastNetwork.PublicIP = result.IP
+	}
+	if result.Region != "" {
+		s.lastNetwork.Region = result.Region
+	}
+	if result.Colo != "" {
+		s.lastNetwork.Colo = result.Colo
 	}
 }
 
@@ -1061,6 +1078,12 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 			totals, _ := s.mihomo.readStats(ctx, false)
 			rtStats = totals.RuntimeStats
 		}
+		s.stateMu.Lock()
+		if s.lastRuntime.UploadTotal == rtStats.UploadTotal && s.lastRuntime.DownloadTotal == rtStats.DownloadTotal {
+			rtStats.UploadPerSecond = s.lastRuntime.UploadPerSecond
+			rtStats.DownloadPerSecond = s.lastRuntime.DownloadPerSecond
+		}
+		s.stateMu.Unlock()
 	} else {
 		nodes = []ProxyNode{}
 		strategies = DefaultStrategies(settings.Strategy)
@@ -1071,6 +1094,19 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 			currentNode = t
 		} else {
 			currentNode = StrategyTargets["auto"]
+		}
+	}
+	s.stateMu.Lock()
+	network := s.lastNetwork
+	s.stateMu.Unlock()
+	if settings.FeatureSettings.DNSEnhanced {
+		network.DNSMode = "增强 DNS"
+	} else {
+		network.DNSMode = "系统 DNS"
+	}
+	if running {
+		if ports := s.mihomo.Ports(); ports.DNSPort > 0 {
+			network.DNSEndpoint = fmt.Sprintf("127.0.0.1:%d", ports.DNSPort)
 		}
 	}
 	activeStrategy := settings.Strategy
@@ -1128,6 +1164,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		ConfigUpdatedAt:       configUpdatedAt,
 		Features:              settings.FeatureSettings,
 		Runtime:               rtStats,
+		Network:               network,
 		Traffic:               trafficStats,
 		TrafficIdentity:       id,
 		RegistrationDraft:     draft,

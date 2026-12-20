@@ -151,12 +151,12 @@ export function DesktopTitlebar({
       <button
         type="button"
         className="mac-mode-button"
-        aria-label={targetMode === 'easy' ? '专业模式' : '小白模式'}
+        aria-label={targetMode === 'easy' ? '专业视图' : '简洁视图'}
         data-mode-target={targetMode === 'easy' ? 'advanced' : 'easy'}
         onClick={() => onModeChange(targetMode === 'easy' ? 'advanced' : 'easy')}
       >
-        <span aria-hidden="true">专业模式</span>
-        <span aria-hidden="true">小白模式</span>
+        <span aria-hidden="true">专业视图</span>
+        <span aria-hidden="true">简洁视图</span>
       </button>
     </header>
   );

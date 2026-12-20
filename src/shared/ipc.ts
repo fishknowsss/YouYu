@@ -92,6 +92,16 @@ export type RuntimeStats = {
   activeConnections: number;
   uploadTotal: number;
   downloadTotal: number;
+  uploadPerSecond?: number;
+  downloadPerSecond?: number;
+};
+
+export type NetworkOverview = {
+  publicIP?: string;
+  region?: string;
+  colo?: string;
+  dnsMode?: string;
+  dnsEndpoint?: string;
 };
 
 export type TrafficIdentity = {
@@ -301,6 +311,7 @@ export type AppSnapshot = {
   configUpdatedAt?: string;
   features: FeatureSettings;
   runtime: RuntimeStats;
+  network?: NetworkOverview;
   traffic: PersistentTrafficStats;
   trafficIdentity?: TrafficIdentity;
   registrationDraft?: Pick<TrafficRegistrationInput, 'name' | 'deviceName'>;
