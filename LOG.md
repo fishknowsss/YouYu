@@ -1,5 +1,11 @@
 # YouYu 2.0 开发与交接
 
+# 2026-12-21，2.0.5 正式发布完成
+
+`v2.0.5` 指向 `ffe5c51fbcfe0b3d03bc14b689534b6a5b65d04a`，主干 Validate `50839497745`（`checks` 40s、`windows-cleanup` 1m7s、`macos-15` 5m42s、`windows-latest` 6m0s）、Build Desktop `50840783993`（4m53s，零审批直出双端签名产物）与 Publish GitHub Release `50841986414`（26s）全部一次通过。
+
+线上 `v2.0.5` 固定 7 项公开资产（Windows EXE `29,929,984` 字节、Mac DMG `19,170,039` 字节、Mac 更新归档 `23,814,786` 字节、两份 Ed25519 更新描述、Mihomo `v1.19.28` 对应源码与 `SHA256SUMS.txt`）已通过云端与本机 `release:verify`、`release:archive`（保留 2.0.3–2.0.5 与 1.x 回退档，默认同步 `docs/mac/latest-mac-arm64.json`）及 `release:verify:remote` 核验。实测 `https://dl.fishknowsss.com/` 下载 `v2.0.5` Win EXE `4.43 MB/s`、Mac DMG `5.09 MB/s`，SHA256 与原件逐字节一致；`https://youyu.fishknowsss.com/` 与 GitHub Pages 已同步上线 `v2.0.5`。
+
 # 2026-12-21，2.0.5 Windows 安装更新修复、图标更新与安装器重构
 
 - **Windows 安装与更新根因修复**：`bundle.ReadProduct` 替代对既有目录的严苛全文件白名单检查，容忍 `desktop.ini`、`YouYu.exe.WebView2` 等额外文件及跨版本清单差异；`Plan.Apply` 自动清理半删残留的 `.YouYu.previous` 并增加 `renamePath`（3.5s 退避重试应对 Defender/Explorer 瞬时文件锁）；`moveLegacyAside` 自动清理空目录/元数据目录，将 1.x 或缺少 `YouYu.exe` 的残留目录原子移出备份并支持失败回滚；`process.Start` 回传自动更新子进程明确错误原因，`stageUpdate` 超时放宽至 60s。
