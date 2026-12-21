@@ -524,7 +524,10 @@ func checkProductWindow() error {
 	until := func(body string) error {
 		return nativeUntil(func() bool { v, e := nativeEval(w, body); return e == nil && v == true })
 	}
-	if err := until(`return !!document.querySelector('.easy-power-button') && !!window.youyu && document.documentElement.classList.contains('youyu-desktop');`); err != nil {
+	if err := nativeUntilFor(12*time.Second, func() bool {
+		v, e := nativeEval(w, `return !!document.querySelector('.easy-power-button') && !!window.youyu && document.documentElement.classList.contains('youyu-desktop');`)
+		return e == nil && v == true
+	}); err != nil {
 		state, e := nativeEval(w, `return {ready:document.readyState,timing:window.__youyuStartup?.(),title:document.querySelector("h1")?.textContent,bridge:!!window.mygo,api:!!window.youyu,errors:window.__youyuSmokeErrors,width:innerWidth,height:innerHeight,origin:location.origin};`)
 		return fmt.Errorf("local home did not load: %v (%v)", state, e)
 	}

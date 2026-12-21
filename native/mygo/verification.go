@@ -157,7 +157,10 @@ func nativeEval(w *mygo.Window, body string) (any, error) {
 	return w.Page().EvalContext(ctx, "(async()=>{\n"+body+"\n})()")
 }
 func nativeUntil(check func() bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	return nativeUntilFor(3*time.Second, check)
+}
+func nativeUntilFor(timeout time.Duration, check func() bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
