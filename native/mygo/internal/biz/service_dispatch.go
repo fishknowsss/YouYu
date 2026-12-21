@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -121,8 +122,25 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		network.DNSMode = "系统 DNS"
 	}
 	if running {
-		if ports := s.mihomo.Ports(); ports.DNSPort > 0 {
+		ports := s.mihomo.Ports()
+		if ports.DNSPort > 0 {
 			network.DNSEndpoint = fmt.Sprintf("127.0.0.1:%d", ports.DNSPort)
+		}
+		if ports.MixedPort > 0 {
+			network.MixedPort = ports.MixedPort
+		}
+		if settings.AllowLan {
+			network.LANAddresses = listLANIPv4Addresses()
+		}
+	}
+	if len(nodes) > 0 && len(settings.FavoriteNodes) > 0 {
+		favSet := make(map[string]bool, len(settings.FavoriteNodes))
+		for _, name := range settings.FavoriteNodes {
+			favSet[name] = true
+		}
+		nodes = slices.Clone(nodes)
+		for i := range nodes {
+			nodes[i].Favorite = favSet[nodes[i].Name]
 		}
 	}
 	activeStrategy := settings.Strategy
@@ -159,6 +177,26 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		}
 		configUpdatedAt = remoteSnap.Config.UpdatedAt
 	}
+	var subscriptionUserinfo *SubscriptionUserinfo
+	if settings.RemoteSubscriptionURL != "" {
+		s.stateMu.Lock()
+		if s.cloudUserinfoSource == settings.RemoteSubscriptionURL {
+			subscriptionUserinfo = cloneUserinfo(s.cloudUserinfo)
+		}
+		s.stateMu.Unlock()
+	} else if activeSub := settings.ActiveSubscription(); activeSub != nil {
+		subscriptionUserinfo = cloneUserinfo(activeSub.Userinfo)
+	}
+	var openAtLogin *bool
+	if s.opts.GetOpenAtLogin != nil {
+		enabled := s.opts.GetOpenAtLogin()
+		openAtLogin = &enabled
+	}
+	subscriptions := cloneSubscriptionProfiles(settings.Subscriptions)
+	favoriteNodes := slices.Clone(settings.FavoriteNodes)
+	if favoriteNodes == nil {
+		favoriteNodes = []string{}
+	}
 	logLines, logCount, dropped := s.logs.snapshot(DiagnosticSnapshotLogLimit, false)
 	return AppSnapshot{
 		Status:                status,
@@ -187,6 +225,11 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		SubscriptionURL:       settings.SubscriptionURL,
 		RemoteSubscriptionURL: settings.RemoteSubscriptionURL,
 		SubscriptionRevision:  subRev,
+		Subscriptions:         subscriptions,
+		ActiveSubscriptionID:  settings.ActiveSubscriptionID,
+		SubscriptionUserinfo:  subscriptionUserinfo,
+		FavoriteNodes:         favoriteNodes,
+		OpenAtLogin:           openAtLogin,
 		Update:                update,
 		Diagnostics: AppDiagnostics{
 			LastError:       lastErr,
@@ -474,6 +517,68 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 			result, err = s.ReadSnapshot(ctx)
 		}
 
+	case "getConnections":
+		result, err = s.mihomo.ReadConnections(ctx)
+
+	case "closeConnection":
+		var id string
+		if len(args) != 1 || json.Unmarshal(args[0], &id) != nil {
+			return nil, errors.New("连接标识无效")
+		}
+		id = strings.TrimSpace(id)
+		if !connectionIDPattern.MatchString(id) {
+			return nil, errors.New("连接标识无效")
+		}
+		if !s.isRunning() {
+			result = false
+		} else {
+			err = s.mihomo.CloseConnection(ctx, id)
+			if err == nil {
+				result = true
+			}
+		}
+
+	case "toggleFavoriteNode":
+		var name string
+		if len(args) != 1 || json.Unmarshal(args[0], &name) != nil {
+			return nil, errors.New("节点名称无效")
+		}
+		result, err = s.toggleFavoriteNode(ctx, name)
+
+	case "saveSubscriptionProfile":
+		if len(args) < 1 {
+			return nil, errors.New("缺少订阅参数")
+		}
+		var in SubscriptionProfileInput
+		if err = json.Unmarshal(args[0], &in); err != nil {
+			return nil, errors.New("订阅参数无效")
+		}
+		opCtx, done := s.withOperation(ctx, parseReq(1))
+		defer done()
+		result, err = s.saveSubscriptionProfile(opCtx, in)
+
+	case "selectSubscriptionProfile":
+		var id string
+		if len(args) < 1 || json.Unmarshal(args[0], &id) != nil {
+			return nil, errors.New("订阅标识无效")
+		}
+		opCtx, done := s.withOperation(ctx, parseReq(1))
+		defer done()
+		result, err = s.selectSubscriptionProfile(opCtx, id)
+
+	case "deleteSubscriptionProfile":
+		var id string
+		if len(args) != 1 || json.Unmarshal(args[0], &id) != nil {
+			return nil, errors.New("订阅标识无效")
+		}
+		result, err = s.deleteSubscriptionProfile(ctx, id)
+
+	case "setOpenAtLogin":
+		if len(args) != 1 || (string(args[0]) != "true" && string(args[0]) != "false") {
+			return nil, errors.New("开机自启动参数无效")
+		}
+		result, err = s.setOpenAtLogin(ctx, string(args[0]) == "true")
+
 	case "updateSubscription":
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
@@ -538,6 +643,55 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 	return result, nil
 }
 
+func (s *Service) toggleFavoriteNode(ctx context.Context, name string) (AppSnapshot, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return AppSnapshot{}, errors.New("节点名称无效")
+	}
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if s.closing.Load() {
+		return AppSnapshot{}, errors.New("应用正在退出")
+	}
+	st, err := s.settings.Read()
+	if err != nil {
+		return AppSnapshot{}, err
+	}
+	next := cloneSettings(st)
+	idx := slices.Index(next.FavoriteNodes, name)
+	if idx >= 0 {
+		next.FavoriteNodes = append(next.FavoriteNodes[:idx], next.FavoriteNodes[idx+1:]...)
+	} else {
+		if len(next.FavoriteNodes) >= maxFavoriteNodes {
+			return AppSnapshot{}, errors.New("收藏节点数量已达上限")
+		}
+		next.FavoriteNodes = append(next.FavoriteNodes, name)
+	}
+	if err := s.settings.save(next); err != nil {
+		return AppSnapshot{}, err
+	}
+	s.mihomo.bumpNodeRevision()
+	s.notifyDesktop()
+	s.notifySettingsChanged(next)
+	return s.ReadSnapshot(ctx)
+}
+
+func (s *Service) setOpenAtLogin(ctx context.Context, enabled bool) (AppSnapshot, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if s.closing.Load() {
+		return AppSnapshot{}, errors.New("应用正在退出")
+	}
+	if s.opts.SetOpenAtLogin == nil {
+		return AppSnapshot{}, errors.New("当前环境不支持开机自启动设置")
+	}
+	if err := s.opts.SetOpenAtLogin(enabled); err != nil {
+		return AppSnapshot{}, err
+	}
+	s.notifyDesktop()
+	return s.ReadSnapshot(ctx)
+}
+
 func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
@@ -545,12 +699,19 @@ func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, err
 	if err := s.startCandidateLocked(ctx, startupSubscription, nil, true); err != nil {
 		return AppSnapshot{}, err
 	}
+	s.stateMu.Lock()
+	prevNode := s.lastNode
+	s.stateMu.Unlock()
+	var updatedSettings AppSettings
 	groups, changed, err := s.mihomo.selectNode(ctx, name, s.tracker.beforeNodeChange(name), func() error {
 		strat := "manual"
-		_, err := s.settings.Update(AppSettingsInput{
+		st, err := s.settings.Update(AppSettingsInput{
 			SelectedNode: NullableString{Set: true, Valid: true, Value: name},
 			Strategy:     &strat,
 		})
+		if err == nil {
+			updatedSettings = st
+		}
 		return err
 	})
 	if err != nil {
@@ -558,9 +719,12 @@ func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, err
 	}
 	if changed {
 		s.clearNetworkOverview()
-		_ = s.mihomo.CloseConnections(ctx)
-		_ = s.mihomo.FlushDNSCache(ctx)
+		if updatedSettings.CloseConnectionsOnNodeSwitch {
+			_ = s.mihomo.CloseGroupConnections(ctx, s.switchCloseTargets(groups, prevNode)...)
+			_ = s.mihomo.FlushDNSCache(ctx)
+		}
 	}
+	s.notifySettingsChanged(updatedSettings)
 	return s.readSnapshot(ctx, groups)
 }
 
@@ -596,15 +760,24 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 	if err := plan(); err != nil {
 		return AppSnapshot{}, err
 	}
-	if intent == "easy-start" && updated.SubscriptionURL == "" {
+	if intent == "easy-start" && !updated.HasActiveSource() {
 		return AppSnapshot{}, errors.New("请先配置订阅地址")
 	}
 	wasRunning := s.isRunning()
-	subChanged := prev.SubscriptionURL != updated.SubscriptionURL
+	subChanged := prev.EffectiveSourceFingerprint() != updated.EffectiveSourceFingerprint()
+	tunChanged := prev.TUNEnabled != updated.TUNEnabled
+	ruleChanged := prev.RuleProfile != updated.RuleProfile
+	allowLanChanged := prev.AllowLan != updated.AllowLan
+	customPortChanged := prev.CustomMixedPort != updated.CustomMixedPort
+	if updated.CustomMixedPort > 0 && (!wasRunning && (customPortChanged || intent == "easy-start") || wasRunning && customPortChanged && updated.CustomMixedPort != s.mihomo.Ports().MixedPort) {
+		if err := checkMixedPortAvailable(updated.CustomMixedPort, updated.AllowLan); err != nil {
+			return AppSnapshot{}, err
+		}
+	}
 	var response *subscriptionResponse
 	var err error
-	if wasRunning && subChanged && updated.SubscriptionURL != "" {
-		first, address := prev.SubscriptionURL, updated.SubscriptionURL
+	if wasRunning && !customPortChanged && subChanged && updated.ManualNodeLinks() == "" && updated.SubscriptionURL != "" {
+		first, address := prev.EffectiveSourceFingerprint(), updated.SubscriptionURL
 		fetchCtx, done := c.bind(ctx)
 		response, err = s.fetchSubscriptionLocked(fetchCtx, address)
 		done()
@@ -617,36 +790,52 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 		if err = plan(); err != nil {
 			return AppSnapshot{}, err
 		}
-		if prev.SubscriptionURL != first || updated.SubscriptionURL != address {
+		if prev.EffectiveSourceFingerprint() != first || updated.SubscriptionURL != address {
 			return AppSnapshot{}, context.Canceled
 		}
 		s.cancelAutomaticLocked()
+		subChanged = prev.EffectiveSourceFingerprint() != updated.EffectiveSourceFingerprint()
+		tunChanged = prev.TUNEnabled != updated.TUNEnabled
+		ruleChanged = prev.RuleProfile != updated.RuleProfile
+		allowLanChanged = prev.AllowLan != updated.AllowLan
+		customPortChanged = prev.CustomMixedPort != updated.CustomMixedPort
 	}
-	tunChanged := prev.TUNEnabled != updated.TUNEnabled
-	ruleChanged := prev.RuleProfile != updated.RuleProfile
-	if response == nil && (in.SubscriptionURL != nil || tunChanged || ruleChanged) {
+	if response == nil && (in.SubscriptionURL != nil || tunChanged || ruleChanged || allowLanChanged || customPortChanged) {
 		s.cancelSubscriptionLocked()
 	}
 	commit := func() error { return s.settings.save(next) }
-	if tunChanged && updated.TUNEnabled {
+	if tunChanged && updated.TUNEnabled && !customPortChanged {
 		if err = s.opts.TunnelCall(ctx, "authorize", TunnelTarget{}); err != nil {
 			return AppSnapshot{}, err
 		}
 	}
 	switch {
-	case wasRunning && updated.SubscriptionURL == "":
+	case wasRunning && !updated.HasActiveSource():
 		if err = s.stopLocked(ctx); err == nil {
 			err = commit()
 		}
 		if err != nil && !s.isRunning() && ctx.Err() == nil && !s.closing.Load() {
 			err = errors.Join(err, s.startLocked(ctx))
 		}
-	case wasRunning && (subChanged || ruleChanged || tunChanged):
+	case wasRunning && customPortChanged:
+		source := currentSubscription
+		if subChanged && updated.ManualNodeLinks() == "" {
+			source = refreshSubscription
+		}
+		if err = s.stopLocked(ctx); err == nil {
+			err = s.startCandidateLocked(ctx, source, &next, true)
+		}
+		if err != nil && !s.isRunning() && ctx.Err() == nil && !s.closing.Load() {
+			rollbackCtx, done := context.WithTimeout(context.Background(), 10*time.Second)
+			defer done()
+			err = errors.Join(err, s.startFromLocked(rollbackCtx, currentSubscription))
+		}
+	case wasRunning && (subChanged || ruleChanged || tunChanged || allowLanChanged):
 		var cancel context.CancelFunc
 		ctx, cancel = c.bind(ctx)
 		defer cancel()
 		source := currentSubscription
-		if subChanged {
+		if subChanged && updated.ManualNodeLinks() == "" {
 			source = refreshSubscription
 		}
 		if tunChanged && !updated.TUNEnabled {
@@ -666,12 +855,17 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 			}
 			return commit()
 		}, response)
-		if err != nil && tunChanged && !updated.TUNEnabled {
+		if err == nil {
+			s.recordAcceptedSubscriptionMetadata(updated)
+		} else if tunChanged && !updated.TUNEnabled {
 			err = errors.Join(err, s.stopLocked(context.Background()))
 		}
 	case wasRunning:
 		modeChanged := prev.Mode != updated.Mode
 		selectionChanged := prev.Strategy != updated.Strategy || prev.SelectedNode != updated.SelectedNode
+		s.stateMu.Lock()
+		prevNode := s.lastNode
+		s.stateMu.Unlock()
 		if modeChanged {
 			err = s.mihomo.SetMode(ctx, updated.Mode)
 		}
@@ -684,6 +878,10 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 		}
 		if err == nil {
 			err = commit()
+		}
+		if err == nil && selectionChanged && updated.CloseConnectionsOnNodeSwitch {
+			_ = s.mihomo.CloseGroupConnections(ctx, s.switchCloseTargets(nil, prevNode)...)
+			_ = s.mihomo.FlushDNSCache(ctx)
 		}
 		if err != nil {
 			rollback, done := context.WithTimeout(context.Background(), 5*time.Second)
@@ -703,7 +901,7 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-	if wasRunning && (subChanged || ruleChanged || tunChanged || prev.Mode != updated.Mode || prev.Strategy != updated.Strategy || prev.SelectedNode != updated.SelectedNode) {
+	if wasRunning && (subChanged || ruleChanged || tunChanged || allowLanChanged || customPortChanged || prev.Mode != updated.Mode || prev.Strategy != updated.Strategy || prev.SelectedNode != updated.SelectedNode) {
 		s.clearNetworkOverview()
 	}
 	if subChanged {
@@ -711,6 +909,11 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 	} else if prev.SubscriptionRefreshIntervalHours != updated.SubscriptionRefreshIntervalHours {
 		s.triggerScheduleReset()
 	}
+	if prev.MenuBarDisplay != next.MenuBarDisplay || prev.ThemePreference != next.ThemePreference ||
+		prev.CloseBehavior != next.CloseBehavior || allowLanChanged || customPortChanged {
+		s.notifyDesktop()
+	}
+	s.notifySettingsChanged(next)
 	return s.ReadSnapshot(ctx)
 }
 

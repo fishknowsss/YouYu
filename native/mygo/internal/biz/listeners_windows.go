@@ -13,6 +13,10 @@ var udpTable = ipHelper.NewProc("GetExtendedUdpTable")
 // MIB_TCPROW_OWNER_PID and MIB_UDPROW_OWNER_PID. Both ports are stored in
 // network byte order. Only loopback listeners owned by this core qualify.
 func OwnsLoopbackListeners(pid uint32, udp bool, ports ...int) bool {
+	return ownsIPv4Listeners(pid, udp, false, ports...)
+}
+
+func ownsIPv4Listeners(pid uint32, udp, allowAny bool, ports ...int) bool {
 	if pid == 0 || len(ports) == 0 {
 		return false
 	}
@@ -27,8 +31,6 @@ func OwnsLoopbackListeners(pid uint32, udp bool, ports ...int) bool {
 		proc, class = udpTable, 1
 		width, offset = 3, 0
 	}
-	// Most desktops fit in a single call. Let Windows request a larger
-	// buffer only when needed, once per protocol instead of per port.
 	size := uint32(4096)
 	for size >= 4 && size < 16<<20 {
 		buf := make([]uint32, (size+3)/4)
@@ -43,7 +45,8 @@ func OwnsLoopbackListeners(pid uint32, udp bool, ports ...int) bool {
 			found := false
 			for i := 0; i < int(buf[0]); i++ {
 				row := buf[1+i*width : 1+(i+1)*width]
-				if row[width-1] != pid || row[offset] != 0x0100007f {
+				addr := row[offset]
+				if row[width-1] != pid || (addr != 0x0100007f && !(allowAny && addr == 0)) {
 					continue
 				}
 				raw := row[offset+1]
@@ -61,7 +64,54 @@ func OwnsLoopbackListeners(pid uint32, udp bool, ports ...int) bool {
 	return false
 }
 
+// MIB_TCP6ROW_OWNER_PID (14 uint32s) and MIB_UDP6ROW_OWNER_PID (7 uint32s).
+func ownsIPv6WildcardListener(pid uint32, udp bool, port int) bool {
+	if pid == 0 || port < 1024 || port > 65535 {
+		return false
+	}
+	proc, class := tcpTable, uintptr(3)
+	width := 14
+	if udp {
+		proc, class = udpTable, 1
+		width = 7
+	}
+	size := uint32(4096)
+	for size >= 4 && size < 16<<20 {
+		buf := make([]uint32, (size+3)/4)
+		result, _, _ := proc.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, windows.AF_INET6, class, 0)
+		if result == uintptr(windows.ERROR_INSUFFICIENT_BUFFER) && int(size) > len(buf)*4 {
+			continue
+		}
+		if result != 0 || int(buf[0]) > (len(buf)-1)/width {
+			return false
+		}
+		for i := 0; i < int(buf[0]); i++ {
+			row := buf[1+i*width : 1+(i+1)*width]
+			if row[width-1] != pid || (row[0]|row[1]|row[2]|row[3]) != 0 {
+				continue
+			}
+			raw := row[5]
+			if int(raw&255)<<8|int((raw>>8)&255) == port {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
 func ownsRuntimePorts(pid uint32, ports RuntimePorts) bool {
-	return OwnsLoopbackListeners(pid, false, ports.ControllerPort, ports.MixedPort) &&
-		OwnsLoopbackListeners(pid, true, ports.MixedPort, ports.DNSPort)
+	return ownsRuntimePortsWithLAN(pid, ports, false)
+}
+
+func ownsRuntimePortsWithLAN(pid uint32, ports RuntimePorts, allowLan bool) bool {
+	if !allowLan {
+		return OwnsLoopbackListeners(pid, false, ports.ControllerPort, ports.MixedPort) &&
+			OwnsLoopbackListeners(pid, true, ports.MixedPort, ports.DNSPort)
+	}
+	tcpMixed := ownsIPv4Listeners(pid, false, true, ports.MixedPort) || ownsIPv6WildcardListener(pid, false, ports.MixedPort)
+	udpMixed := ownsIPv4Listeners(pid, true, true, ports.MixedPort) || ownsIPv6WildcardListener(pid, true, ports.MixedPort)
+	return OwnsLoopbackListeners(pid, false, ports.ControllerPort) &&
+		OwnsLoopbackListeners(pid, true, ports.DNSPort) &&
+		tcpMixed && udpMixed
 }

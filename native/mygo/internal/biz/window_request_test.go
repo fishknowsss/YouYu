@@ -15,24 +15,56 @@ func TestWindowRequestBoundary(t *testing.T) {
 		{"cancelOperation", `["abcdefgh"]`, []string{`["../op-12345"]`, `["` + strings.Repeat("a", 81) + `"]`}},
 		{"setMode", `["rule"]`, []string{`["manual"]`, `["direct",null]`}},
 		{"testNode", `["东京 1"]`, []string{`[" "]`, `["\u0000a"]`, `[{"name":"text"}]`}},
+		{"toggleFavoriteNode", `["东京 1"]`, []string{`[" "]`, `["\u0000a"]`, `[]`}},
+		{"getConnections", `[]`, []string{`[null]`, `["x"]`}},
+		{"closeConnection", `["conn-1234:abcd"]`, []string{`[""]`, `["../all"]`, `["a b"]`, `["a/b"]`, `[123]`}},
+		{"setOpenAtLogin", `[true]`, []string{`["true"]`, `[1]`, `[null]`, `[]`}},
+		{"saveSubscriptionProfile", `[{"name":"备用机场","kind":"url","url":"https://example.com/sub","activate":true},{"requestId":"op-12345678"}]`, []string{
+			`[{"name":"x"}]`,
+			`[{"name":"x","kind":"ftp"}]`,
+			`[{"name":"x","kind":"manual","nodeLinks":"vless://a\u0000b"}]`,
+			`[{"name":"x","kind":"url","id":"../bad"}]`,
+			`[{"name":"x","kind":"url","unknown":1}]`,
+		}},
+		{"selectSubscriptionProfile", `["sub-abc123",{"requestId":"op-12345678"}]`, []string{`[""]`, `["../bad"]`, `["sub 1"]`}},
+		{"deleteSubscriptionProfile", `["sub-abc123"]`, []string{`[""]`, `["../bad"]`, `["sub-abc123",null]`}},
 		{"testNodeBandwidth", `["东京 1",4]`, []string{`["x",10]`, `["x",3.5]`, `["x","4"]`}},
-		{"saveSettings", `[{"tunEnabled":false,"petWindow":{"x":-34,"y":56},"subscriptionRefreshIntervalHours":12},"advanced-save",null]`, []string{`[{"remoteSubscriptionUrl":"x"},"advanced-save"]`, `[{"controllerSecret":"na"},"advanced-save"]`, `[{"TUNENABLED":true},"advanced-save"]`, `[{"allowLan":true},"easy-start"]`, `[{"tunEnabled":true,"tunEnabled":false},"advanced-save"]`, `[{"petWindow":{"x":null,"y":6}},"advanced-save"]`, `[{},"bad-intent"]`}},
+		{"saveSettings", `[{"tunEnabled":false,"allowLan":true,"customMixedPort":7890,"closeConnectionsOnNodeSwitch":false,"autoConnectOnLaunch":true,"closeBehavior":"quit","menuBarDisplay":"speed","themePreference":"dark","petWindow":{"x":-34,"y":56},"subscriptionRefreshIntervalHours":12},"advanced-save",null]`, []string{
+			`[{"remoteSubscriptionUrl":"x"},"advanced-save"]`,
+			`[{"controllerSecret":"na"},"advanced-save"]`,
+			`[{"TUNENABLED":true},"advanced-save"]`,
+			`[{"allowLan":"true"},"easy-start"]`,
+			`[{"customMixedPort":80},"advanced-save"]`,
+			`[{"customMixedPort":70000},"advanced-save"]`,
+			`[{"customMixedPort":null},"advanced-save"]`,
+			`[{"closeBehavior":"minimize"},"advanced-save"]`,
+			`[{"menuBarDisplay":"text"},"advanced-save"]`,
+			`[{"themePreference":"auto"},"advanced-save"]`,
+			`[{"tunEnabled":true,"tunEnabled":false},"advanced-save"]`,
+			`[{"petWindow":{"x":null,"y":6}},"advanced-save"]`,
+			`[{},"bad-intent"]`,
+		}},
 		{"saveCloudConfig", `[{"subscriptionUrl":"","ruleProfile":"subscription"}]`, []string{`[{"tunEnabled":true}]`, `[{}]`}},
 		{"testAllConnectivity", `[{"requestId":"op-12345678"}]`, []string{`[{"requestId":"x"}]`, `["https://example.invalid"]`}},
 		{"testConnectivity", `["pixverse"]`, []string{`["http://localhost"]`, `["invalid"]`}},
 		{"registerTrafficIdentity", `[{"name":"测试","passphrase":"demo","deviceName":"笔记本"}]`, []string{`[{"name":"X"}]`, `[{"name":"demo","passphrase":"x","deviceKey":"fake"}]`}},
 		{"setCloudEnabled", `[false]`, []string{`["false"]`, `[0]`, `[null]`}},
 		{"acknowledgeUserNotice", `[2]`, []string{`[-1]`, `[0]`, `[9007199254740992]`}},
-		{"getSnapshot", `[]`, []string{`[null]`, `null`, `{}`, `[` + strings.Repeat(" ", 64<<10) + `]`}},
+		{"getSnapshot", `[]`, []string{`[null]`, `null`, `{}`, `[` + strings.Repeat(" ", maxWindowRequestBytes) + `]`}},
 	} {
 		if _, err := ParseWindowRequest(tc.method, []byte(tc.valid)); err != nil {
-			t.Errorf("%s rejected %s", tc.method, tc.valid)
+			t.Errorf("%s rejected %s: %v", tc.method, tc.valid, err)
 		}
 		for i, input := range tc.invalid {
 			if _, err := ParseWindowRequest(tc.method, []byte(input)); err == nil {
-				t.Errorf("%s accepted case %d", tc.method, i)
+				t.Errorf("%s accepted case %d (%s)", tc.method, i, input)
 			}
 		}
+	}
+	// Multiline nodeLinks payload up to ~100KB must be accepted.
+	bigLinks := strings.Repeat("vless://11111111-1111-1111-1111-111111111111@example.com:443#JP\\n", 1200)
+	if _, err := ParseWindowRequest("saveSubscriptionProfile", []byte(`[{"name":"批量节点","kind":"manual","nodeLinks":"`+bigLinks+`"}]`)); err != nil {
+		t.Fatalf("large multiline manual links rejected: %v", err)
 	}
 	for _, m := range []string{"prepareSleep", "prepareUpdate", "cancelUpdate", "resumeNetwork", "publishNotice", "notAnAPI"} {
 		if _, err := ParseWindowRequest(m, []byte("[]")); err == nil {

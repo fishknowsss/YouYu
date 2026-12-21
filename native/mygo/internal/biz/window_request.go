@@ -12,13 +12,22 @@ import (
 
 // The renderer only receives these operations. OS events, exit and update
 // preparation enter the service directly and must never be forwarded from JS.
-var operationID = regexp.MustCompile("^[a-zA-Z0-9-]{8,80}$")
+var (
+	operationID         = regexp.MustCompile("^[a-zA-Z0-9-]{8,80}$")
+	connectionIDPattern = regexp.MustCompile("^[A-Za-z0-9._:-]{1,128}$")
+	profileIDPattern    = regexp.MustCompile("^[A-Za-z0-9._-]{1,80}$")
+)
+
+const (
+	maxWindowRequestBytes = 256 << 10
+	maxManualLinksRunes   = 200 << 10
+)
 
 var errWindowArgs = errors.New("请求参数无效")
 
 // ParseWindowRequest keeps the same bounded arguments for validation and execution.
 func ParseWindowRequest(method string, arguments json.RawMessage) ([]json.RawMessage, error) {
-	if len(method) > 48 || len(arguments) > 64<<10 || len(arguments) < 2 || arguments[0] != '[' || !utf8.Valid(arguments) {
+	if len(method) > 48 || len(arguments) > maxWindowRequestBytes || len(arguments) < 2 || arguments[0] != '[' || !utf8.Valid(arguments) {
 		return nil, errWindowArgs
 	}
 	var a []json.RawMessage
@@ -50,7 +59,7 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 	}
 	name := func() bool { return len(a) == 1 && boundedText(a[0], 256, true) }
 	switch method {
-	case "getSnapshot", "wakeRemoteConfig", "cancelNodeTests", "closeConnections", "exportDiagnostics", "checkForUpdates", "installUpdate":
+	case "getSnapshot", "getConnections", "wakeRemoteConfig", "cancelNodeTests", "closeConnections", "exportDiagnostics", "checkForUpdates", "installUpdate":
 		if len(a) == 0 {
 			return nil
 		}
@@ -63,8 +72,12 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 		if op(0) {
 			return nil
 		}
-	case "selectNode", "testNode":
+	case "selectNode", "testNode", "toggleFavoriteNode":
 		if name() {
+			return nil
+		}
+	case "closeConnection":
+		if len(a) == 1 && boundedText(a[0], 128, true) && connectionIDPattern.MatchString(stringArg(a[0])) {
 			return nil
 		}
 	case "testNodeBandwidth":
@@ -94,8 +107,20 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 		if len(a) == 1 && json.Unmarshal(a[0], &rev) == nil && rev > 0 && rev <= 1<<53-1 {
 			return nil
 		}
-	case "setCloudEnabled":
+	case "setCloudEnabled", "setOpenAtLogin":
 		if len(a) == 1 && oneOf(string(a[0]), "true", "false") {
+			return nil
+		}
+	case "saveSubscriptionProfile":
+		if len(a) >= 1 && op(1) && validSubscriptionProfileInput(a[0]) {
+			return nil
+		}
+	case "selectSubscriptionProfile":
+		if len(a) >= 1 && op(1) && boundedText(a[0], 80, true) && profileIDPattern.MatchString(stringArg(a[0])) {
+			return nil
+		}
+	case "deleteSubscriptionProfile":
+		if len(a) == 1 && boundedText(a[0], 80, true) && profileIDPattern.MatchString(stringArg(a[0])) {
 			return nil
 		}
 	case "registerTrafficIdentity":
@@ -139,6 +164,22 @@ func boundedText(v json.RawMessage, max int, required bool) bool {
 	return (!required || strings.TrimSpace(s) != "") && utf8.RuneCountInString(s) <= max && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
+func boundedMultilineText(v json.RawMessage, max int) bool {
+	if len(v) == 0 || v[0] != '"' {
+		return false
+	}
+	var s string
+	if json.Unmarshal(v, &s) != nil || utf8.RuneCountInString(s) > max {
+		return false
+	}
+	for _, r := range s {
+		if (r < 0x20 && r != '\n' && r != '\r' && r != '\t') || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return false
+		}
+	}
+	return true
+}
+
 // encoding/json accepts duplicate keys and case-insensitive field names.
 // Validate exact names before decoding into the business types.
 func checkFields(v json.RawMessage, valid func(string, json.RawMessage) bool) int {
@@ -158,6 +199,34 @@ func checkFields(v json.RawMessage, valid func(string, json.RawMessage) bool) in
 		seen[k] = true
 	}
 	return len(seen)
+}
+
+func validSubscriptionProfileInput(raw json.RawMessage) bool {
+	var hasName, hasKind bool
+	count := checkFields(raw, func(k string, v json.RawMessage) bool {
+		switch k {
+		case "id":
+			if !boundedText(v, 80, false) {
+				return false
+			}
+			id := strings.TrimSpace(stringArg(v))
+			return id == "" || profileIDPattern.MatchString(id)
+		case "name":
+			hasName = boundedText(v, 80, true)
+			return hasName
+		case "kind":
+			hasKind = len(v) > 0 && v[0] == '"' && oneOf(stringArg(v), "url", "manual")
+			return hasKind
+		case "url":
+			return boundedText(v, 8192, false)
+		case "nodeLinks":
+			return boundedMultilineText(v, maxManualLinksRunes)
+		case "activate":
+			return oneOf(string(v), "true", "false")
+		}
+		return false
+	})
+	return count >= 2 && hasName && hasKind
 }
 
 func validRegistration(raw json.RawMessage) bool {
@@ -183,25 +252,39 @@ func cloudField(k string, v json.RawMessage) bool {
 	case "subscriptionUrl":
 		return boundedText(v, 8192, false)
 	case "ruleProfile":
-		return oneOf(stringArg(v), "ruleset", "subscription")
+		return len(v) > 0 && v[0] == '"' && oneOf(stringArg(v), "ruleset", "subscription")
 	}
 	return false
+}
+
+func validJSONCustomPort(v json.RawMessage) bool {
+	if len(v) == 0 || v[0] < '0' || v[0] > '9' {
+		return false
+	}
+	var n int
+	return json.Unmarshal(v, &n) == nil && validCustomPort(n)
 }
 
 func localField(k string, v json.RawMessage) bool {
 	switch k {
 	case "systemProxyEnabled", "dnsEnhanced", "snifferEnabled", "strictRouteEnabled":
 		return string(v) == "true"
-	case "allowLan":
-		return string(v) == "false"
-	case "tunEnabled":
+	case "allowLan", "tunEnabled", "closeConnectionsOnNodeSwitch", "autoConnectOnLaunch":
 		return oneOf(string(v), "true", "false")
+	case "customMixedPort":
+		return validJSONCustomPort(v)
+	case "closeBehavior":
+		return len(v) > 0 && v[0] == '"' && oneOf(stringArg(v), "tray", "quit")
+	case "menuBarDisplay":
+		return len(v) > 0 && v[0] == '"' && oneOf(stringArg(v), "icon", "speed", "region")
+	case "themePreference":
+		return len(v) > 0 && v[0] == '"' && oneOf(stringArg(v), "system", "light", "dark")
 	case "subscriptionRefreshIntervalHours":
 		return oneOf(string(v), "0", "6", "12", "24")
 	case "mode":
-		return oneOf(stringArg(v), "rule", "global", "direct")
+		return len(v) > 0 && v[0] == '"' && oneOf(stringArg(v), "rule", "global", "direct")
 	case "strategy":
-		return oneOf(stringArg(v), "manual", "auto", "fallback", "load-balance", "direct")
+		return len(v) > 0 && v[0] == '"' && oneOf(stringArg(v), "manual", "auto", "fallback", "load-balance", "direct")
 	case "selectedNode":
 		return string(v) == "null" || boundedText(v, 256, false)
 	case "petWindow":

@@ -6,6 +6,59 @@ export type RuleProfile = 'ruleset' | 'subscription';
 export type SettingsSaveIntent = 'easy-start' | 'advanced-save';
 export type PreferredNodeRegion = 'auto' | 'jp' | 'hk' | 'tw' | 'sg' | 'us' | 'kr';
 export type RegionFallback = 'strict' | 'global';
+export type ThemePreference = 'system' | 'light' | 'dark';
+export type CloseBehavior = 'tray' | 'quit';
+export type MenuBarDisplay = 'icon' | 'speed' | 'region';
+
+export type SubscriptionUserinfo = {
+  upload?: number;
+  download?: number;
+  total?: number;
+  expire?: number;
+};
+
+export type SubscriptionProfile = {
+  id: string;
+  name: string;
+  kind: 'url' | 'manual';
+  url?: string;
+  nodeLinks?: string;
+  userinfo?: SubscriptionUserinfo;
+  updatedAt?: string;
+  nodeCount?: number;
+};
+
+export type SubscriptionProfileInput = {
+  id?: string;
+  name: string;
+  kind: 'url' | 'manual';
+  url?: string;
+  nodeLinks?: string;
+  activate?: boolean;
+};
+
+export type ActiveConnection = {
+  id: string;
+  host: string;
+  destinationIP?: string;
+  destinationPort: string;
+  sourceIP?: string;
+  network: string;
+  type?: string;
+  process?: string;
+  rule: string;
+  rulePayload?: string;
+  chains: string[];
+  upload: number;
+  download: number;
+  start: string;
+};
+
+export type ConnectionsSnapshot = {
+  uploadTotal: number;
+  downloadTotal: number;
+  connections: ActiveConnection[];
+};
 export type RemoteControlConfig = {
   version: number;
   enabled: boolean;
@@ -56,6 +109,7 @@ export type ProxyNode = {
   name: string;
   delay?: number;
   active?: boolean;
+  favorite?: boolean;
   testState?: 'testing' | 'tested' | 'failed';
 };
 
@@ -102,6 +156,8 @@ export type NetworkOverview = {
   colo?: string;
   dnsMode?: string;
   dnsEndpoint?: string;
+  mixedPort?: number;
+  lanAddresses?: string[];
 };
 
 export type TrafficIdentity = {
@@ -258,6 +314,12 @@ export type FeatureSettings = {
   tunEnabled: boolean;
   strictRouteEnabled: boolean;
   allowLan: boolean;
+  customMixedPort: number;
+  closeConnectionsOnNodeSwitch: boolean;
+  autoConnectOnLaunch: boolean;
+  closeBehavior: CloseBehavior;
+  menuBarDisplay: MenuBarDisplay;
+  themePreference: ThemePreference;
   subscriptionRefreshIntervalHours: number;
 };
 
@@ -323,6 +385,11 @@ export type AppSnapshot = {
   subscriptionUrl: string;
   remoteSubscriptionUrl?: string;
   subscriptionRevision?: number;
+  subscriptions: SubscriptionProfile[];
+  activeSubscriptionId?: string;
+  subscriptionUserinfo?: SubscriptionUserinfo;
+  favoriteNodes: string[];
+  openAtLogin?: boolean;
   update: AppUpdateSnapshot;
   diagnostics: AppDiagnostics;
 };
@@ -367,6 +434,13 @@ export type YouYuApi = {
     onProgress?: (result: ConnectivityResult) => void
   ) => Promise<ConnectivityResult[]>;
   closeConnections: () => Promise<AppSnapshot>;
+  getConnections: () => Promise<ConnectionsSnapshot>;
+  closeConnection: (id: string) => Promise<boolean>;
+  toggleFavoriteNode: (name: string) => Promise<AppSnapshot>;
+  saveSubscriptionProfile: (input: SubscriptionProfileInput, request?: OperationRequest) => Promise<AppSnapshot>;
+  selectSubscriptionProfile: (id: string, request?: OperationRequest) => Promise<AppSnapshot>;
+  deleteSubscriptionProfile: (id: string) => Promise<AppSnapshot>;
+  setOpenAtLogin: (enabled: boolean) => Promise<AppSnapshot>;
   updateSubscription: (request?: OperationRequest, intent?: 'start') => Promise<AppSnapshot>;
   saveSettings: (
     settings: AppSettingsInput,
@@ -413,6 +487,13 @@ export const businessOperations = {
   cancelNodeTests: 'snapshot',
   testNodeBandwidth: 'result',
   closeConnections: 'snapshot',
+  getConnections: 'result',
+  closeConnection: 'result',
+  toggleFavoriteNode: 'snapshot',
+  saveSubscriptionProfile: 'snapshot',
+  selectSubscriptionProfile: 'snapshot',
+  deleteSubscriptionProfile: 'snapshot',
+  setOpenAtLogin: 'snapshot',
   testConnectivity: 'result',
   testAllConnectivity: 'result',
   repair: 'snapshot',

@@ -4,17 +4,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -34,12 +35,23 @@ type configurationCandidate struct {
 	config            []byte
 	subscription      []byte
 	cachePath         string
+	sourceKey         string
 	physicalInterface string
 	hasProviders      bool
 	managed           bool
 	cached            bool
 	fetched           bool
+	userinfo          *SubscriptionUserinfo
+	nodeCount         int
 	checked           *acceptedConfig
+}
+
+type subscriptionAcceptedMeta struct {
+	sourceKey string
+	userinfo  *SubscriptionUserinfo
+	nodeCount int
+	fetched   bool
+	at        time.Time
 }
 
 // Remember one accepted configuration, never a second subscription body.
@@ -88,7 +100,58 @@ type subscriptionResponse struct {
 	body      []byte
 	etag      string
 	unchanged bool
+	userinfo  *SubscriptionUserinfo
 	verified  *acceptedConfig // conditional GET used this exact cache entry
+}
+
+func parseSubscriptionUserinfo(header string) *SubscriptionUserinfo {
+	trimmed := strings.TrimSpace(header)
+	if trimmed == "" {
+		return nil
+	}
+	var info SubscriptionUserinfo
+	found := false
+	for part := range strings.SplitSeq(trimmed, ";") {
+		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(k))
+		valStr := strings.TrimSpace(v)
+		if valStr == "" {
+			continue
+		}
+		var n int64
+		if parsed, err := strconv.ParseInt(valStr, 10, 64); err == nil {
+			n = parsed
+		} else if f, err := strconv.ParseFloat(valStr, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 && f <= float64(math.MaxInt64) {
+			n = int64(math.Round(f))
+		} else {
+			continue
+		}
+		if n < 0 {
+			continue
+		}
+		val := n
+		switch key {
+		case "upload":
+			info.Upload = &val
+			found = true
+		case "download":
+			info.Download = &val
+			found = true
+		case "total":
+			info.Total = &val
+			found = true
+		case "expire":
+			info.Expire = &val
+			found = true
+		}
+	}
+	if !found {
+		return nil
+	}
+	return &info
 }
 
 func subscriptionTag(resp *http.Response, fallback string) string {
@@ -157,8 +220,9 @@ func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*
 			return nil, errors.New("无法连接订阅服务")
 		}
 		defer resp.Body.Close()
+		userinfo := parseSubscriptionUserinfo(resp.Header.Get("Subscription-Userinfo"))
 		if resp.StatusCode == http.StatusNotModified && tag != "" && resp.Request.Response == nil {
-			return &subscriptionResponse{unchanged: true, etag: subscriptionTag(resp, tag)}, nil
+			return &subscriptionResponse{unchanged: true, etag: subscriptionTag(resp, tag), userinfo: userinfo}, nil
 		}
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("获取订阅失败（HTTP %d）", resp.StatusCode)
@@ -170,7 +234,7 @@ func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*
 		if len(body) > maxSubscriptionBody {
 			return nil, errors.New("订阅内容过大")
 		}
-		return &subscriptionResponse{body: body, etag: subscriptionTag(resp, "")}, nil
+		return &subscriptionResponse{body: body, etag: subscriptionTag(resp, ""), userinfo: userinfo}, nil
 	}
 
 	var fallbackProxy func(*http.Request) (*url.URL, error)
@@ -199,49 +263,18 @@ func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*
 	return response, err
 }
 
-// Mihomo also accepts native URL lists, optionally wrapped in base64. Retain
-// that format without treating arbitrary HTML or diagnostics as providers.
-func isProviderList(data []byte) bool {
-	raw := strings.TrimSpace(string(data))
-	if !strings.Contains(raw, "://") {
-		raw = strings.TrimRight(raw, "=")
-		decoded, err := base64.RawStdEncoding.DecodeString(raw)
-		if err != nil {
-			decoded, err = base64.RawURLEncoding.DecodeString(raw)
-		}
-		if err != nil {
-			return false
-		}
-		raw = string(decoded)
-	}
-	found := false
-	for line := range strings.SplitSeq(raw, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		scheme, body, ok := strings.Cut(line, "://")
-		if !ok || body == "" {
-			return false
-		}
-		switch strings.ToLower(scheme) {
-		case "ss", "ssr", "vmess", "vless", "trojan", "hysteria", "hysteria2", "hy2", "hysteria2+realm", "hy2+realm",
-			"tuic", "socks", "socks5", "socks5h", "wireguard", "anytls", "mierus":
-			found = true
-		default:
-			return false
-		}
-	}
-	return found
-}
-
 func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings, remote *RemoteControlConfig, ports RuntimePorts, source subscriptionSource, previous []byte, response *subscriptionResponse) (*configurationCandidate, error) {
+	manualLinks := st.ManualNodeLinks()
+	isManual := manualLinks != ""
 	address := strings.TrimSpace(st.SubscriptionURL)
-	if address == "" {
-		return nil, errors.New("请先配置订阅地址")
-	}
-	if err := validateSubscription(&address); err != nil {
-		return nil, err
+	sourceKey := st.EffectiveSourceKey()
+	if !isManual {
+		if address == "" {
+			return nil, errors.New("请先配置订阅地址")
+		}
+		if err := validateSubscription(&address); err != nil {
+			return nil, err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -269,9 +302,9 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 			return nil, err
 		}
 	}
-	cache := filepath.Join(work, subscriptionCacheName(address))
+	cache := filepath.Join(work, subscriptionCacheName(sourceKey))
 	base := MihomoConfigInput{
-		SubscriptionURL: address, Secret: st.ControllerSecret, Mode: st.Mode, RuleProfile: st.RuleProfile,
+		SubscriptionURL: sourceKey, Secret: st.ControllerSecret, Mode: st.Mode, RuleProfile: st.RuleProfile,
 		DNSEnhanced: st.DNSEnhanced, SnifferEnabled: st.SnifferEnabled, TUNEnabled: st.TUNEnabled, AllowLan: st.AllowLan,
 		RemoteConfig: remote, Ports: ports, PhysicalInterface: iface,
 	}
@@ -290,30 +323,52 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 	fingerprint := sha256.Sum256(params)
 	samePolicy := receipt != nil && receipt.cachePath == cache && receipt.settings == fingerprint
 	matching := samePolicy && (staging || previous != nil && receipt.rendered == sha256.Sum256(previous))
+	resolveSystemProxyURL := func() string {
+		if reader, ok := m.platform.(systemProxyReader); ok {
+			p, _ := reader.SystemProxyURL(ctx)
+			return p
+		}
+		return ""
+	}
+	resolveRulesetProxyURL := func() string {
+		if local := m.localProxyURL(); local != "" {
+			return local
+		}
+		return resolveSystemProxyURL()
+	}
 	build := func(data []byte, cached bool) (*configurationCandidate, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		check := &acceptedConfig{cachePath: cache, binary: binary, settings: fingerprint, content: sha256.Sum256(data)}
-		if cached && receipt != nil && receipt.cachePath == cache {
+		if cached && !isManual && receipt != nil && receipt.cachePath == cache {
 			if receipt.content != check.content {
 				return nil, errors.New("订阅缓存已变化，请重新刷新")
 			}
 			check.etag = receipt.etag
 		}
-		candidate := &configurationCandidate{subscription: data, cachePath: cache, cached: cached, fetched: !cached, physicalInterface: iface, checked: check}
+		candidate := &configurationCandidate{
+			subscription: data, cachePath: cache, sourceKey: sourceKey,
+			cached: cached, fetched: !cached, physicalInterface: iface, checked: check,
+		}
 		if previous == nil && !staging && cached && samePolicy && receipt.policyEnd > 0 {
-			file, e := regularFile(filepath.Join(work, "config.yaml"), maxSubscriptionBody)
-			if e == nil && sha256.Sum256(file) == receipt.rendered {
-				config, err := appendRuntimeOptions(file[:receipt.policyEnd], base)
-				if err != nil {
-					return nil, err
+			var fallbackNames map[string]bool
+			if base.RuleProfile == "ruleset" {
+				fallbackNames = m.prefetchMissingRulesets(ctx, resolveRulesetProxyURL())
+			}
+			if len(fallbackNames) == 0 {
+				file, e := regularFile(filepath.Join(work, "config.yaml"), maxSubscriptionBody)
+				if e == nil && sha256.Sum256(file) == receipt.rendered {
+					config, err := appendRuntimeOptions(file[:receipt.policyEnd], base)
+					if err != nil {
+						return nil, err
+					}
+					*check = *receipt
+					check.rendered = sha256.Sum256(config)
+					candidate.config = config
+					candidate.hasProviders, candidate.managed = receipt.hasProviders, receipt.managed
+					return candidate, nil
 				}
-				*check = *receipt
-				check.rendered = sha256.Sum256(config)
-				candidate.config = config
-				candidate.hasProviders, candidate.managed = receipt.hasProviders, receipt.managed
-				return candidate, nil
 			}
 		}
 		if matching && receipt.content == check.content {
@@ -333,9 +388,22 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 				return nil, err
 			}
 		}
-		if err := m.renderCandidate(ctx, base, candidate, previous, source); err != nil {
+		renderInput := base
+		if err := m.renderCandidate(ctx, renderInput, candidate, previous, source, resolveRulesetProxyURL); err != nil {
 			return nil, err
 		}
+		return candidate, nil
+	}
+	if isManual {
+		normalized, count, normErr := NormalizeNodeLinks(manualLinks)
+		if normErr != nil {
+			return nil, normErr
+		}
+		candidate, err := build([]byte(normalized), true)
+		if err != nil {
+			return nil, err
+		}
+		candidate.nodeCount = count
 		return candidate, nil
 	}
 	if source == startupSubscription && m.subscriptionFresh(cache, st.SubscriptionRefreshIntervalHours) {
@@ -359,11 +427,7 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 		if source == refreshSubscription && matching {
 			conditional = receipt
 		}
-		proxyURL := ""
-		if reader, ok := m.platform.(systemProxyReader); ok {
-			proxyURL, _ = reader.SystemProxyURL(ctx)
-		}
-		response, err = fetchSubscription(ctx, address, conditional, proxyURL)
+		response, err = fetchSubscription(ctx, address, conditional, resolveSystemProxyURL())
 	}
 	var data []byte
 	if err == nil {
@@ -371,8 +435,9 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 			check := *receipt
 			check.etag = response.etag
 			return &configurationCandidate{
-				config: previous, subscription: response.body, cachePath: cache, physicalInterface: iface,
-				cached: true, fetched: true, checked: &check, hasProviders: receipt.hasProviders,
+				config: previous, subscription: response.body, cachePath: cache, sourceKey: sourceKey,
+				physicalInterface: iface, cached: true, fetched: true, userinfo: cloneUserinfo(response.userinfo),
+				checked: &check, hasProviders: receipt.hasProviders,
 			}, nil
 		}
 		data = response.body
@@ -380,6 +445,7 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 		candidate, err = build(data, response.unchanged)
 		if err == nil {
 			candidate.fetched = true
+			candidate.userinfo = cloneUserinfo(response.userinfo)
 			candidate.checked.etag = response.etag
 			return candidate, nil
 		}
@@ -411,7 +477,7 @@ func subscriptionCacheName(address string) string {
 
 // Render only when the accepted input changed. Running cores parse live
 // replacements. At startup the real core parses stdin before OS takeover.
-func (m *MihomoProcess) renderCandidate(ctx context.Context, input MihomoConfigInput, c *configurationCandidate, previous []byte, source subscriptionSource) error {
+func (m *MihomoProcess) renderCandidate(ctx context.Context, input MihomoConfigInput, c *configurationCandidate, previous []byte, source subscriptionSource, resolveProxyURL func() string) error {
 	staging := input.Ports.ControllerPort == 0
 	if staging {
 		var err error
@@ -421,10 +487,21 @@ func (m *MihomoProcess) renderCandidate(ctx context.Context, input MihomoConfigI
 	}
 	parsed := parseSubscription(c.subscription)
 	if parsed == nil {
-		if !isProviderList(c.subscription) {
+		_, count, err := NormalizeNodeLinks(string(c.subscription))
+		if err != nil || count == 0 {
 			return errors.New("订阅内容无效")
 		}
+		c.nodeCount = count
 		input.ProviderFile = "provider-" + hex.EncodeToString(c.checked.content[:]) + ".txt"
+	} else {
+		c.nodeCount = countParsedNodes(parsed)
+	}
+	if input.RuleProfile == "ruleset" && !staging {
+		proxyURL := ""
+		if resolveProxyURL != nil {
+			proxyURL = resolveProxyURL()
+		}
+		input.RuleFallbackNames = m.prefetchMissingRulesets(ctx, proxyURL)
 	}
 	config, policyEnd, err := renderConfig(input, parsed)
 	if err != nil {
@@ -546,6 +623,15 @@ func (m *MihomoProcess) acceptSubscription(c *configurationCandidate, commit fun
 	if c.fetched {
 		m.lastFetchPath, m.lastFetchedAt = c.cachePath, time.Now()
 	}
+	if c.fetched || c.userinfo != nil || c.nodeCount > 0 {
+		m.lastAcceptedMeta = &subscriptionAcceptedMeta{
+			sourceKey: c.sourceKey,
+			userinfo:  cloneUserinfo(c.userinfo),
+			nodeCount: c.nodeCount,
+			fetched:   c.fetched,
+			at:        time.Now(),
+		}
+	}
 	m.mu.Unlock()
 	return nil
 }
@@ -608,8 +694,9 @@ func (m *MihomoProcess) reloadWithResponse(ctx context.Context, st AppSettings, 
 			return err
 		}
 		m.mu.Lock()
-		sourceChanged := m.loadedSubURL != st.SubscriptionURL
-		m.loadedSubURL = st.SubscriptionURL
+		nextSource := st.EffectiveSourceKey()
+		sourceChanged := m.loadedSubURL != nextSource
+		m.loadedSubURL = nextSource
 		m.mu.Unlock()
 		if sourceChanged {
 			m.resetNodes()
@@ -655,7 +742,7 @@ func (m *MihomoProcess) reloadWithResponse(ctx context.Context, st AppSettings, 
 		return errors.Join(err, rollback, writeFileAtomic(file, previous))
 	}
 	m.mu.Lock()
-	m.loadedSubURL = st.SubscriptionURL
+	m.loadedSubURL = st.EffectiveSourceKey()
 	m.loadedInterface = candidate.physicalInterface
 	m.liveMode = st.Mode
 	m.mu.Unlock()

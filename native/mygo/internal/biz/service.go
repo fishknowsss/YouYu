@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,18 +25,21 @@ type TunnelTarget struct {
 type TunnelFunc func(context.Context, string, TunnelTarget) error
 
 type Options struct {
-	DeviceKey      func() string
-	ResourcesDir   string
-	MihomoSHA256   string
-	DataDir        string
-	AppVersion     string
-	Update         func() AppUpdateSnapshot
-	OnSnapshot     func(AppSnapshot)
-	OnConnectivity func(context.Context, ConnectivityProgress)
-	OnNodeTests    func(context.Context, NodeTestProgress)
-	Endpoint       string
-	TunnelCall     TunnelFunc
-	Platform       PlatformAdapter
+	DeviceKey         func() string
+	ResourcesDir      string
+	MihomoSHA256      string
+	DataDir           string
+	AppVersion        string
+	Update            func() AppUpdateSnapshot
+	OnSnapshot        func(AppSnapshot)
+	OnConnectivity    func(context.Context, ConnectivityProgress)
+	OnNodeTests       func(context.Context, NodeTestProgress)
+	GetOpenAtLogin    func() bool
+	SetOpenAtLogin    func(bool) error
+	OnSettingsChanged func(AppSettings)
+	Endpoint          string
+	TunnelCall        TunnelFunc
+	Platform          PlatformAdapter
 }
 
 type Service struct {
@@ -55,21 +59,23 @@ type Service struct {
 	mihomo         *MihomoProcess
 	tracker        *TrafficTracker
 
-	opMu            sync.Mutex // serializes lifecycle, settings, switch & wake mutations
-	stateMu         sync.Mutex
-	status          string // "stopped" | "running" | "failed"
-	recoveryNeeded  bool
-	tunnelActive    bool
-	installing      bool
-	resumeOnFailure bool
-	closing         atomic.Bool
-	lastError       string
-	errorCount      int
-	subRevision     int
-	sleeping        bool
-	lastRuntime     RuntimeStats
-	lastRuntimeAt   time.Time
-	lastNetwork     NetworkOverview
+	opMu                sync.Mutex // serializes lifecycle, settings, switch & wake mutations
+	stateMu             sync.Mutex
+	status              string // "stopped" | "running" | "failed"
+	recoveryNeeded      bool
+	tunnelActive        bool
+	installing          bool
+	resumeOnFailure     bool
+	closing             atomic.Bool
+	lastError           string
+	errorCount          int
+	subRevision         int
+	sleeping            bool
+	lastRuntime         RuntimeStats
+	lastRuntimeAt       time.Time
+	lastNetwork         NetworkOverview
+	cloudUserinfoSource string
+	cloudUserinfo       *SubscriptionUserinfo
 
 	opsMu       sync.Mutex
 	startCancel context.CancelFunc
@@ -284,13 +290,106 @@ func (s *Service) clearNetworkOverview() {
 	s.stateMu.Unlock()
 }
 
+func (s *Service) CurrentSettings() (AppSettings, error) {
+	return s.settings.Read()
+}
+
+func (s *Service) notifySettingsChanged(st AppSettings) {
+	if s.opts.OnSettingsChanged != nil {
+		s.opts.OnSettingsChanged(cloneSettings(st))
+	}
+}
+
+func (s *Service) recordAcceptedSubscriptionMetadata(effective AppSettings) {
+	meta := s.mihomo.consumeAcceptedMeta()
+	if meta == nil || meta.sourceKey == "" {
+		return
+	}
+	if remote := strings.TrimSpace(effective.RemoteSubscriptionURL); remote != "" && meta.sourceKey == remote {
+		if meta.userinfo != nil {
+			s.stateMu.Lock()
+			s.cloudUserinfoSource = remote
+			s.cloudUserinfo = cloneUserinfo(meta.userinfo)
+			s.stateMu.Unlock()
+		}
+		return
+	}
+	st, err := s.settings.Read()
+	if err != nil {
+		return
+	}
+	idx := -1
+	for i := range st.Subscriptions {
+		p := st.Subscriptions[i]
+		if p.Kind == "manual" && "manual:"+p.ID == meta.sourceKey {
+			idx = i
+			break
+		}
+		if p.Kind == "url" && p.URL == meta.sourceKey {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	changed := false
+	if meta.userinfo != nil && !userinfoEqual(st.Subscriptions[idx].Userinfo, meta.userinfo) {
+		st.Subscriptions[idx].Userinfo = cloneUserinfo(meta.userinfo)
+		changed = true
+	}
+	if meta.nodeCount > 0 && st.Subscriptions[idx].NodeCount != meta.nodeCount {
+		st.Subscriptions[idx].NodeCount = meta.nodeCount
+		changed = true
+	}
+	if meta.fetched || st.Subscriptions[idx].UpdatedAt == "" {
+		ts := formatISOMillis(meta.at)
+		if st.Subscriptions[idx].UpdatedAt != ts {
+			st.Subscriptions[idx].UpdatedAt = ts
+			changed = true
+		}
+	}
+	if changed {
+		_ = s.settings.save(st)
+	}
+}
+
+func (s *Service) switchCloseTargets(groups map[string]mihomoProxyItem, prevNode string) []string {
+	targets := []string{
+		SelectorName,
+		"GLOBAL",
+		StrategyTargets["auto"],
+		StrategyTargets["fallback"],
+		StrategyTargets["load-balance"],
+	}
+	if len(groups) > 0 {
+		if root, _, ok := findSelector(groups); ok && root != "" {
+			targets = append(targets, root)
+		}
+	}
+	if prev := strings.TrimSpace(prevNode); prev != "" && !strings.EqualFold(prev, "DIRECT") && !builtInProxyNames[prev] {
+		targets = append(targets, prev)
+	}
+	return dedupeStrings(targets)
+}
+
+func sameNetworkOverview(a, b NetworkOverview) bool {
+	return a.PublicIP == b.PublicIP &&
+		a.Region == b.Region &&
+		a.Colo == b.Colo &&
+		a.DNSMode == b.DNSMode &&
+		a.DNSEndpoint == b.DNSEndpoint &&
+		a.MixedPort == b.MixedPort &&
+		slices.Equal(a.LANAddresses, b.LANAddresses)
+}
+
 func (s *Service) rememberConnectivity(result ConnectivityResult) bool {
 	next, ok := networkOverviewFrom(result)
 	if !ok {
 		return false
 	}
 	s.stateMu.Lock()
-	changed := s.lastNetwork != next
+	changed := !sameNetworkOverview(s.lastNetwork, next)
 	s.lastNetwork = next
 	s.stateMu.Unlock()
 	return changed
@@ -573,6 +672,10 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 	s.status = "running"
 	s.lastError = ""
 	s.stateMu.Unlock()
+	s.recordAcceptedSubscriptionMetadata(settings)
+	if draft != nil {
+		s.notifySettingsChanged(*draft)
+	}
 	s.startNetworkWatch()
 	s.tracker.Start()
 	if source == refreshSubscription {

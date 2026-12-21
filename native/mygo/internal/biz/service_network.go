@@ -4,9 +4,70 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"slices"
 	"strings"
 	"time"
 )
+
+func isPrivateIPv4(ip net.IP) bool {
+	return ip[0] == 10 || (ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31) || (ip[0] == 192 && ip[1] == 168)
+}
+
+func listLANIPv4Addresses() []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var privateIPs, otherIPs []string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagPointToPoint != 0 {
+			continue
+		}
+		if tunnelIfaceRe.MatchString(strings.TrimSpace(iface.Name)) {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			ip4 := ip.To4()
+			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() || ip4.IsLinkLocalMulticast() || ip4.IsMulticast() || ip4.IsUnspecified() {
+				continue
+			}
+			// Exclude Clash fake-ip pool (198.18.0.0/15).
+			if ip4[0] == 198 && (ip4[1] == 18 || ip4[1] == 19) {
+				continue
+			}
+			text := ip4.String()
+			if seen[text] {
+				continue
+			}
+			seen[text] = true
+			if isPrivateIPv4(ip4) {
+				privateIPs = append(privateIPs, text)
+			} else {
+				otherIPs = append(otherIPs, text)
+			}
+		}
+	}
+	slices.Sort(privateIPs)
+	slices.Sort(otherIPs)
+	out := append(privateIPs, otherIPs...)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
 
 func isDisconnectedNetworkEvent(line string) bool {
 	if line == "[]" {
@@ -133,7 +194,7 @@ func (s *Service) rebindLocked(ctx context.Context) error {
 	if err == nil && settings.TUNEnabled {
 		snap := s.cloud.Load().active()
 		target := withCloudConfig(settings, snap)
-		if target.SubscriptionURL != s.mihomo.LoadedSubscriptionURL() {
+		if target.EffectiveSourceKey() != s.mihomo.LoadedSubscriptionURL() {
 			err = errors.New("订阅已变化，请先刷新")
 		} else {
 			err = s.mihomo.reload(ctx, target, snap.Config, currentSubscription, nil)

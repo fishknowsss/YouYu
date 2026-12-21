@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -120,30 +121,371 @@ func (s *Service) refreshLoadedSubscriptionLocked(ctx context.Context) error {
 	settings = withCloudConfig(settings, snap)
 	var response *subscriptionResponse
 	if s.isRunning() {
-		address := s.mihomo.LoadedSubscriptionURL()
-		if address == "" || settings.SubscriptionURL != address {
+		loaded := s.mihomo.LoadedSubscriptionURL()
+		sourceKey := settings.EffectiveSourceKey()
+		if loaded == "" || sourceKey != loaded {
 			return errors.New("订阅已变化，请先刷新")
 		}
-		response, err = s.fetchSubscriptionLocked(ctx, address)
-		if err != nil {
-			return err
-		}
-		if !s.isRunning() || s.cloud.Load() != c || s.closing.Load() {
-			return context.Canceled
-		}
-		settings, err = s.settings.Read()
-		if err != nil {
-			return err
-		}
-		snap = c.active()
-		settings = withCloudConfig(settings, snap)
-		if settings.SubscriptionURL != address {
-			return context.Canceled
+		if settings.ManualNodeLinks() == "" {
+			response, err = s.fetchSubscriptionLocked(ctx, settings.SubscriptionURL)
+			if err != nil {
+				return err
+			}
+			if !s.isRunning() || s.cloud.Load() != c || s.closing.Load() {
+				return context.Canceled
+			}
+			settings, err = s.settings.Read()
+			if err != nil {
+				return err
+			}
+			snap = c.active()
+			settings = withCloudConfig(settings, snap)
+			if settings.EffectiveSourceKey() != loaded {
+				return context.Canceled
+			}
 		}
 	}
 	if err = s.mihomo.reloadWithResponse(ctx, settings, snap.Config, refreshSubscription, nil, response); err != nil {
 		return err
 	}
+	s.recordAcceptedSubscriptionMetadata(settings)
 	s.bumpSubscriptionRevision()
 	return nil
+}
+
+func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionProfileInput) (AppSnapshot, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	s.cancelAutomaticLocked()
+
+	if s.closing.Load() {
+		return AppSnapshot{}, errors.New("应用正在退出")
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return AppSnapshot{}, errors.New("请填写订阅名称")
+	}
+	kind := strings.TrimSpace(in.Kind)
+	var cleanURL, cleanLinks string
+	var manualCount int
+	switch kind {
+	case "url":
+		cleanURL = strings.TrimSpace(in.URL)
+		if cleanURL == "" {
+			return AppSnapshot{}, errors.New("请填写有效的 HTTPS 订阅地址")
+		}
+		if err := validateSubscription(&cleanURL); err != nil {
+			return AppSnapshot{}, err
+		}
+	case "manual":
+		var err error
+		cleanLinks, manualCount, err = NormalizeNodeLinks(in.NodeLinks)
+		if err != nil {
+			return AppSnapshot{}, err
+		}
+	default:
+		return AppSnapshot{}, errors.New("订阅类型无效")
+	}
+
+	c := s.cloud.Load()
+	var snap ActiveRemoteConfigSnapshot
+	var prev, next, updated AppSettings
+	id := strings.TrimSpace(in.ID)
+	plan := func() error {
+		before, err := s.settings.Read()
+		if err != nil {
+			return err
+		}
+		snap = c.active()
+		next = cloneSettings(before)
+		targetIdx := -1
+		if id != "" {
+			for i := range next.Subscriptions {
+				if next.Subscriptions[i].ID == id {
+					targetIdx = i
+					break
+				}
+			}
+			if targetIdx < 0 {
+				return errors.New("订阅不存在")
+			}
+		} else {
+			if len(next.Subscriptions) >= maxSubscriptionProfiles {
+				return errors.New("订阅数量已达上限")
+			}
+			id = "sub-" + randomHex(6)
+		}
+		profile := SubscriptionProfile{
+			ID:        id,
+			Name:      name,
+			Kind:      kind,
+			URL:       cleanURL,
+			NodeLinks: cleanLinks,
+		}
+		if targetIdx >= 0 {
+			existing := next.Subscriptions[targetIdx]
+			if kind == "url" && existing.Kind == "url" && existing.URL == cleanURL {
+				profile.Userinfo = cloneUserinfo(existing.Userinfo)
+				profile.UpdatedAt = existing.UpdatedAt
+				profile.NodeCount = existing.NodeCount
+			}
+			if kind == "manual" {
+				profile.NodeCount = manualCount
+				profile.UpdatedAt = formatISOMillis(time.Now())
+			}
+			next.Subscriptions[targetIdx] = profile
+		} else {
+			if kind == "manual" {
+				profile.NodeCount = manualCount
+				profile.UpdatedAt = formatISOMillis(time.Now())
+			}
+			next.Subscriptions = append(next.Subscriptions, profile)
+		}
+		if in.Activate || next.ActiveSubscriptionID == "" {
+			next.ActiveSubscriptionID = profile.ID
+		}
+		if next.ActiveSubscriptionID == profile.ID {
+			if profile.Kind == "url" {
+				next.LocalSubscriptionURL = profile.URL
+			} else {
+				next.LocalSubscriptionURL = ""
+			}
+		}
+		next = normalizeSettings(next, currentSettingsVersion)
+		prev, updated = withCloudConfig(before, snap), withCloudConfig(next, snap)
+		return ctx.Err()
+	}
+	if err := plan(); err != nil {
+		return AppSnapshot{}, err
+	}
+
+	wasRunning := s.isRunning()
+	subChanged := prev.EffectiveSourceFingerprint() != updated.EffectiveSourceFingerprint()
+	var response *subscriptionResponse
+	var err error
+	if wasRunning && subChanged && updated.ManualNodeLinks() == "" && updated.SubscriptionURL != "" {
+		firstFP, address := prev.EffectiveSourceFingerprint(), updated.SubscriptionURL
+		fetchCtx, done := c.bind(ctx)
+		response, err = s.fetchSubscriptionLocked(fetchCtx, address)
+		done()
+		if err != nil {
+			return AppSnapshot{}, err
+		}
+		if !s.isRunning() || s.cloud.Load() != c || s.closing.Load() {
+			return AppSnapshot{}, context.Canceled
+		}
+		if err = plan(); err != nil {
+			return AppSnapshot{}, err
+		}
+		if prev.EffectiveSourceFingerprint() != firstFP || updated.SubscriptionURL != address {
+			return AppSnapshot{}, context.Canceled
+		}
+		s.cancelAutomaticLocked()
+	}
+
+	commit := func() error { return s.settings.save(next) }
+	if wasRunning && subChanged {
+		var cancel context.CancelFunc
+		ctx, cancel = c.bind(ctx)
+		defer cancel()
+		source := refreshSubscription
+		if updated.ManualNodeLinks() != "" {
+			source = currentSubscription
+		}
+		err = s.mihomo.reloadWithResponse(ctx, updated, snap.Config, source, commit, response)
+		if err != nil {
+			return AppSnapshot{}, err
+		}
+		s.recordAcceptedSubscriptionMetadata(updated)
+		s.clearNetworkOverview()
+		s.bumpSubscriptionRevision()
+	} else {
+		if err = commit(); err != nil {
+			return AppSnapshot{}, err
+		}
+	}
+	s.notifyDesktop()
+	s.notifySettingsChanged(next)
+	return s.ReadSnapshot(ctx)
+}
+
+func (s *Service) selectSubscriptionProfile(ctx context.Context, id string) (AppSnapshot, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	s.cancelAutomaticLocked()
+
+	if s.closing.Load() {
+		return AppSnapshot{}, errors.New("应用正在退出")
+	}
+	id = strings.TrimSpace(id)
+	c := s.cloud.Load()
+	var snap ActiveRemoteConfigSnapshot
+	var prev, next, updated AppSettings
+	plan := func() error {
+		before, err := s.settings.Read()
+		if err != nil {
+			return err
+		}
+		snap = c.active()
+		if cfg := snap.Config; cfg != nil && cfg.SubscriptionURL != "" {
+			return errors.New("请在云服务中修改云端配置")
+		}
+		next = cloneSettings(before)
+		found := -1
+		for i := range next.Subscriptions {
+			if next.Subscriptions[i].ID == id {
+				found = i
+				break
+			}
+		}
+		if found < 0 {
+			return errors.New("订阅不存在")
+		}
+		next.ActiveSubscriptionID = id
+		if next.Subscriptions[found].Kind == "url" {
+			next.LocalSubscriptionURL = next.Subscriptions[found].URL
+		} else {
+			next.LocalSubscriptionURL = ""
+		}
+		next = normalizeSettings(next, currentSettingsVersion)
+		prev, updated = withCloudConfig(before, snap), withCloudConfig(next, snap)
+		return ctx.Err()
+	}
+	if err := plan(); err != nil {
+		return AppSnapshot{}, err
+	}
+
+	wasRunning := s.isRunning()
+	subChanged := prev.EffectiveSourceFingerprint() != updated.EffectiveSourceFingerprint()
+	var response *subscriptionResponse
+	var err error
+	if wasRunning && subChanged && updated.ManualNodeLinks() == "" && updated.SubscriptionURL != "" {
+		firstFP, address := prev.EffectiveSourceFingerprint(), updated.SubscriptionURL
+		fetchCtx, done := c.bind(ctx)
+		response, err = s.fetchSubscriptionLocked(fetchCtx, address)
+		done()
+		if err != nil {
+			return AppSnapshot{}, err
+		}
+		if !s.isRunning() || s.cloud.Load() != c || s.closing.Load() {
+			return AppSnapshot{}, context.Canceled
+		}
+		if err = plan(); err != nil {
+			return AppSnapshot{}, err
+		}
+		if prev.EffectiveSourceFingerprint() != firstFP || updated.SubscriptionURL != address {
+			return AppSnapshot{}, context.Canceled
+		}
+		s.cancelAutomaticLocked()
+	}
+
+	commit := func() error { return s.settings.save(next) }
+	if wasRunning && subChanged {
+		var cancel context.CancelFunc
+		ctx, cancel = c.bind(ctx)
+		defer cancel()
+		source := refreshSubscription
+		if updated.ManualNodeLinks() != "" {
+			source = currentSubscription
+		}
+		err = s.mihomo.reloadWithResponse(ctx, updated, snap.Config, source, commit, response)
+		if err != nil {
+			return AppSnapshot{}, err
+		}
+		s.recordAcceptedSubscriptionMetadata(updated)
+		s.clearNetworkOverview()
+		s.bumpSubscriptionRevision()
+	} else {
+		if err = commit(); err != nil {
+			return AppSnapshot{}, err
+		}
+	}
+	s.notifyDesktop()
+	s.notifySettingsChanged(next)
+	return s.ReadSnapshot(ctx)
+}
+
+func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (AppSnapshot, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	s.cancelAutomaticLocked()
+
+	if s.closing.Load() {
+		return AppSnapshot{}, errors.New("应用正在退出")
+	}
+	id = strings.TrimSpace(id)
+	before, err := s.settings.Read()
+	if err != nil {
+		return AppSnapshot{}, err
+	}
+	next := cloneSettings(before)
+	idx := -1
+	for i := range next.Subscriptions {
+		if next.Subscriptions[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return AppSnapshot{}, errors.New("订阅不存在")
+	}
+	next.Subscriptions = append(next.Subscriptions[:idx], next.Subscriptions[idx+1:]...)
+	if next.ActiveSubscriptionID == id {
+		if len(next.Subscriptions) > 0 {
+			next.ActiveSubscriptionID = next.Subscriptions[0].ID
+			if next.Subscriptions[0].Kind == "url" {
+				next.LocalSubscriptionURL = next.Subscriptions[0].URL
+			} else {
+				next.LocalSubscriptionURL = ""
+			}
+		} else {
+			next.ActiveSubscriptionID = ""
+			next.LocalSubscriptionURL = ""
+		}
+	}
+	next = normalizeSettings(next, currentSettingsVersion)
+
+	c := s.cloud.Load()
+	snap := c.active()
+	prev, updated := withCloudConfig(before, snap), withCloudConfig(next, snap)
+	commit := func() error { return s.settings.save(next) }
+	wasRunning := s.isRunning()
+	subChanged := prev.EffectiveSourceFingerprint() != updated.EffectiveSourceFingerprint()
+	switch {
+	case wasRunning && subChanged && !updated.HasActiveSource():
+		if err = s.stopLocked(ctx); err == nil {
+			err = commit()
+		}
+		if err != nil && !s.isRunning() && ctx.Err() == nil && !s.closing.Load() {
+			err = errors.Join(err, s.startLocked(ctx))
+		}
+		if err != nil {
+			return AppSnapshot{}, err
+		}
+		s.bumpSubscriptionRevision()
+	case wasRunning && subChanged:
+		source := preferSavedSubscription
+		if updated.ManualNodeLinks() != "" {
+			source = currentSubscription
+		}
+		if err = s.mihomo.reloadWithResponse(ctx, updated, snap.Config, source, commit, nil); err != nil {
+			if stopErr := s.stopLocked(context.Background()); stopErr != nil {
+				return AppSnapshot{}, errors.Join(err, stopErr)
+			}
+			if commitErr := commit(); commitErr != nil {
+				return AppSnapshot{}, errors.Join(err, commitErr)
+			}
+		} else {
+			s.recordAcceptedSubscriptionMetadata(updated)
+		}
+		s.clearNetworkOverview()
+		s.bumpSubscriptionRevision()
+	default:
+		if err = commit(); err != nil {
+			return AppSnapshot{}, err
+		}
+	}
+	s.notifyDesktop()
+	s.notifySettingsChanged(next)
+	return s.ReadSnapshot(ctx)
 }

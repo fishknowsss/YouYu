@@ -5,12 +5,13 @@ package biz
 /*
 #include <arpa/inet.h>
 #include <libproc.h>
+#include <netinet/in.h>
 #include <stdlib.h>
 #include <sys/socket.h>
 
 // Query only the child we launched, once at admission. Never inspect another
 // process's arguments or parse localized output from a system utility.
-static int yyOwnsRuntimePorts(int pid, int controller, int mixed, int dns) {
+static int yyOwnsRuntimePorts(int pid, int controller, int mixed, int dns, int allowLan) {
     int size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
     if (size <= 0 || size > 1024 * 1024) return 0;
     size += 16 * sizeof(struct proc_fdinfo);
@@ -23,7 +24,7 @@ static int yyOwnsRuntimePorts(int pid, int controller, int mixed, int dns) {
         struct socket_fdinfo info;
         if (proc_pidfdinfo(pid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &info, sizeof(info)) != sizeof(info)) continue;
         struct socket_info *s = &info.psi;
-        if (s->soi_family != AF_INET) continue;
+        if (s->soi_family != AF_INET && !(allowLan && s->soi_family == AF_INET6)) continue;
         const struct in_sockinfo *in;
         if (s->soi_kind == SOCKINFO_TCP && s->soi_proto.pri_tcp.tcpsi_state == TSI_S_LISTEN) {
             in = &s->soi_proto.pri_tcp.tcpsi_ini;
@@ -32,14 +33,16 @@ static int yyOwnsRuntimePorts(int pid, int controller, int mixed, int dns) {
         } else {
             continue;
         }
-        if (ntohl(in->insi_laddr.ina_46.i46a_addr4.s_addr) != INADDR_LOOPBACK) continue;
+        int isLoopback4 = (s->soi_family == AF_INET && ntohl(in->insi_laddr.ina_46.i46a_addr4.s_addr) == INADDR_LOOPBACK);
+        int isWildcard = (s->soi_family == AF_INET && ntohl(in->insi_laddr.ina_46.i46a_addr4.s_addr) == INADDR_ANY) ||
+                         (s->soi_family == AF_INET6 && IN6_IS_ADDR_UNSPECIFIED(&in->insi_laddr.ina_6));
         int port = ntohs((uint16_t)in->insi_lport);
         if (s->soi_kind == SOCKINFO_TCP) {
-            if (port == controller) mask |= 1;
-            if (port == mixed) mask |= 2;
+            if (isLoopback4 && port == controller) mask |= 1;
+            if ((isLoopback4 || (allowLan && isWildcard)) && port == mixed) mask |= 2;
         } else {
-            if (port == mixed) mask |= 4;
-            if (port == dns) mask |= 8;
+            if ((isLoopback4 || (allowLan && isWildcard)) && port == mixed) mask |= 4;
+            if (isLoopback4 && port == dns) mask |= 8;
         }
     }
     free(fds);
@@ -49,6 +52,10 @@ static int yyOwnsRuntimePorts(int pid, int controller, int mixed, int dns) {
 import "C"
 
 func ownsRuntimePorts(pid uint32, p RuntimePorts) bool {
+	return ownsRuntimePortsWithLAN(pid, p, false)
+}
+
+func ownsRuntimePortsWithLAN(pid uint32, p RuntimePorts, allowLan bool) bool {
 	if pid == 0 || pid > 1<<31-1 || p.ControllerPort == p.MixedPort || p.MixedPort == p.DNSPort || p.ControllerPort == p.DNSPort {
 		return false
 	}
@@ -57,5 +64,9 @@ func ownsRuntimePorts(pid uint32, p RuntimePorts) bool {
 			return false
 		}
 	}
-	return C.yyOwnsRuntimePorts(C.int(pid), C.int(p.ControllerPort), C.int(p.MixedPort), C.int(p.DNSPort)) != 0
+	lanFlag := C.int(0)
+	if allowLan {
+		lanFlag = 1
+	}
+	return C.yyOwnsRuntimePorts(C.int(pid), C.int(p.ControllerPort), C.int(p.MixedPort), C.int(p.DNSPort), lanFlag) != 0
 }

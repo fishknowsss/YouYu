@@ -24,7 +24,7 @@ func TestSettingsStoreNormalizationAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.SettingsVersion != 6 || s.Mode != "rule" || s.Strategy != "auto" || s.RuleProfile != "ruleset" || len(s.ControllerSecret) < 16 {
+	if s.SettingsVersion != currentSettingsVersion || s.Mode != "rule" || s.Strategy != "auto" || s.RuleProfile != "ruleset" || len(s.ControllerSecret) < 16 {
 		t.Fatalf("unexpected defaults: %+v", s)
 	}
 	mode := "direct"

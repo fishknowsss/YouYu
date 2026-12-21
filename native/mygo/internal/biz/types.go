@@ -1,16 +1,78 @@
 package biz
 
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
+)
+
 // Types mirror src/shared/ipc.ts exactly so the existing React frontend and
 // persisted Application Support/YouYu JSON files stay 100% compatible.
 
 type FeatureSettings struct {
-	SystemProxyEnabled               bool `json:"systemProxyEnabled"`
-	DNSEnhanced                      bool `json:"dnsEnhanced"`
-	SnifferEnabled                   bool `json:"snifferEnabled"`
-	TUNEnabled                       bool `json:"tunEnabled"`
-	StrictRouteEnabled               bool `json:"strictRouteEnabled"`
-	AllowLan                         bool `json:"allowLan"`
-	SubscriptionRefreshIntervalHours int  `json:"subscriptionRefreshIntervalHours"`
+	SystemProxyEnabled               bool   `json:"systemProxyEnabled"`
+	DNSEnhanced                      bool   `json:"dnsEnhanced"`
+	SnifferEnabled                   bool   `json:"snifferEnabled"`
+	TUNEnabled                       bool   `json:"tunEnabled"`
+	StrictRouteEnabled               bool   `json:"strictRouteEnabled"`
+	AllowLan                         bool   `json:"allowLan"`
+	CustomMixedPort                  int    `json:"customMixedPort"`
+	CloseConnectionsOnNodeSwitch     bool   `json:"closeConnectionsOnNodeSwitch"`
+	AutoConnectOnLaunch              bool   `json:"autoConnectOnLaunch"`
+	CloseBehavior                    string `json:"closeBehavior"`
+	MenuBarDisplay                   string `json:"menuBarDisplay"`
+	ThemePreference                  string `json:"themePreference"`
+	SubscriptionRefreshIntervalHours int    `json:"subscriptionRefreshIntervalHours"`
+}
+
+type SubscriptionUserinfo struct {
+	Upload   *int64 `json:"upload,omitempty"`
+	Download *int64 `json:"download,omitempty"`
+	Total    *int64 `json:"total,omitempty"`
+	Expire   *int64 `json:"expire,omitempty"`
+}
+
+type SubscriptionProfile struct {
+	ID        string                `json:"id"`
+	Name      string                `json:"name"`
+	Kind      string                `json:"kind"` // "url" | "manual"
+	URL       string                `json:"url,omitempty"`
+	NodeLinks string                `json:"nodeLinks,omitempty"`
+	Userinfo  *SubscriptionUserinfo `json:"userinfo,omitempty"`
+	UpdatedAt string                `json:"updatedAt,omitempty"`
+	NodeCount int                   `json:"nodeCount,omitempty"`
+}
+
+type SubscriptionProfileInput struct {
+	ID        string `json:"id,omitempty"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	URL       string `json:"url,omitempty"`
+	NodeLinks string `json:"nodeLinks,omitempty"`
+	Activate  bool   `json:"activate,omitempty"`
+}
+
+type ActiveConnection struct {
+	ID              string   `json:"id"`
+	Host            string   `json:"host"`
+	DestinationIP   string   `json:"destinationIP,omitempty"`
+	DestinationPort string   `json:"destinationPort"`
+	SourceIP        string   `json:"sourceIP,omitempty"`
+	Network         string   `json:"network"`
+	Type            string   `json:"type,omitempty"`
+	Process         string   `json:"process,omitempty"`
+	Rule            string   `json:"rule"`
+	RulePayload     string   `json:"rulePayload,omitempty"`
+	Chains          []string `json:"chains"`
+	Upload          int64    `json:"upload"`
+	Download        int64    `json:"download"`
+	Start           string   `json:"start"`
+}
+
+type ConnectionsSnapshot struct {
+	UploadTotal   int64              `json:"uploadTotal"`
+	DownloadTotal int64              `json:"downloadTotal"`
+	Connections   []ActiveConnection `json:"connections"`
 }
 
 type PetWindowPosition struct {
@@ -20,16 +82,105 @@ type PetWindowPosition struct {
 
 type AppSettings struct {
 	FeatureSettings
-	SettingsVersion       int                `json:"settingsVersion"`
-	SubscriptionURL       string             `json:"subscriptionUrl"`
-	LocalSubscriptionURL  string             `json:"-"`
-	RemoteSubscriptionURL string             `json:"remoteSubscriptionUrl,omitempty"`
-	ControllerSecret      string             `json:"controllerSecret"`
-	Mode                  string             `json:"mode"`
-	Strategy              string             `json:"strategy"`
-	RuleProfile           string             `json:"ruleProfile"`
-	SelectedNode          string             `json:"selectedNode"`
-	PetWindow             *PetWindowPosition `json:"petWindow,omitempty"`
+	SettingsVersion       int                   `json:"settingsVersion"`
+	SubscriptionURL       string                `json:"subscriptionUrl"`
+	LocalSubscriptionURL  string                `json:"-"`
+	RemoteSubscriptionURL string                `json:"remoteSubscriptionUrl,omitempty"`
+	Subscriptions         []SubscriptionProfile `json:"subscriptions,omitempty"`
+	ActiveSubscriptionID  string                `json:"activeSubscriptionId,omitempty"`
+	FavoriteNodes         []string              `json:"favoriteNodes,omitempty"`
+	ControllerSecret      string                `json:"controllerSecret"`
+	Mode                  string                `json:"mode"`
+	Strategy              string                `json:"strategy"`
+	RuleProfile           string                `json:"ruleProfile"`
+	SelectedNode          string                `json:"selectedNode"`
+	PetWindow             *PetWindowPosition    `json:"petWindow,omitempty"`
+}
+
+func (s AppSettings) ActiveSubscription() *SubscriptionProfile {
+	if s.RemoteSubscriptionURL != "" || s.ActiveSubscriptionID == "" {
+		return nil
+	}
+	for i := range s.Subscriptions {
+		if s.Subscriptions[i].ID == s.ActiveSubscriptionID {
+			p := s.Subscriptions[i]
+			p.Userinfo = cloneUserinfo(p.Userinfo)
+			return &p
+		}
+	}
+	return nil
+}
+
+func (s AppSettings) ManualNodeLinks() string {
+	active := s.ActiveSubscription()
+	if active == nil || active.Kind != "manual" {
+		return ""
+	}
+	return strings.TrimSpace(active.NodeLinks)
+}
+
+func (s AppSettings) HasActiveSource() bool {
+	return strings.TrimSpace(s.SubscriptionURL) != "" || s.ManualNodeLinks() != ""
+}
+
+func (s AppSettings) EffectiveSourceKey() string {
+	if remote := strings.TrimSpace(s.RemoteSubscriptionURL); remote != "" {
+		return remote
+	}
+	if active := s.ActiveSubscription(); active != nil && active.Kind == "manual" && strings.TrimSpace(active.NodeLinks) != "" {
+		return "manual:" + active.ID
+	}
+	return strings.TrimSpace(s.SubscriptionURL)
+}
+
+func (s AppSettings) EffectiveSourceFingerprint() string {
+	if remote := strings.TrimSpace(s.RemoteSubscriptionURL); remote != "" {
+		return "url:" + remote
+	}
+	if active := s.ActiveSubscription(); active != nil && active.Kind == "manual" && strings.TrimSpace(active.NodeLinks) != "" {
+		sum := sha256.Sum256([]byte(strings.TrimSpace(active.NodeLinks)))
+		return "manual:" + active.ID + ":" + hex.EncodeToString(sum[:])
+	}
+	if u := strings.TrimSpace(s.SubscriptionURL); u != "" {
+		return "url:" + u
+	}
+	return ""
+}
+
+func cloneUserinfo(u *SubscriptionUserinfo) *SubscriptionUserinfo {
+	if u == nil {
+		return nil
+	}
+	cp := &SubscriptionUserinfo{}
+	if u.Upload != nil {
+		v := *u.Upload
+		cp.Upload = &v
+	}
+	if u.Download != nil {
+		v := *u.Download
+		cp.Download = &v
+	}
+	if u.Total != nil {
+		v := *u.Total
+		cp.Total = &v
+	}
+	if u.Expire != nil {
+		v := *u.Expire
+		cp.Expire = &v
+	}
+	return cp
+}
+
+func cloneSubscriptionProfiles(in []SubscriptionProfile) []SubscriptionProfile {
+	if len(in) == 0 {
+		return []SubscriptionProfile{}
+	}
+	out := make([]SubscriptionProfile, len(in))
+	for i, p := range in {
+		p.Userinfo = cloneUserinfo(p.Userinfo)
+		out[i] = p
+	}
+	return out
 }
 
 type AppSettingsInput struct {
@@ -39,6 +190,12 @@ type AppSettingsInput struct {
 	TUNEnabled                       *bool              `json:"tunEnabled,omitempty"`
 	StrictRouteEnabled               *bool              `json:"strictRouteEnabled,omitempty"`
 	AllowLan                         *bool              `json:"allowLan,omitempty"`
+	CustomMixedPort                  *int               `json:"customMixedPort,omitempty"`
+	CloseConnectionsOnNodeSwitch     *bool              `json:"closeConnectionsOnNodeSwitch,omitempty"`
+	AutoConnectOnLaunch              *bool              `json:"autoConnectOnLaunch,omitempty"`
+	CloseBehavior                    *string            `json:"closeBehavior,omitempty"`
+	MenuBarDisplay                   *string            `json:"menuBarDisplay,omitempty"`
+	ThemePreference                  *string            `json:"themePreference,omitempty"`
 	SubscriptionRefreshIntervalHours *int               `json:"subscriptionRefreshIntervalHours,omitempty"`
 	SubscriptionURL                  *string            `json:"subscriptionUrl,omitempty"`
 	RemoteSubscriptionURL            NullableString     `json:"remoteSubscriptionUrl,omitempty"`
@@ -78,6 +235,7 @@ type ProxyNode struct {
 	Name      string `json:"name"`
 	Delay     int    `json:"delay,omitzero"`
 	Active    bool   `json:"active,omitzero"`
+	Favorite  bool   `json:"favorite,omitzero"`
 	TestState string `json:"testState,omitempty"`
 }
 
@@ -131,11 +289,13 @@ type RuntimeStats struct {
 }
 
 type NetworkOverview struct {
-	PublicIP    string `json:"publicIP,omitempty"`
-	Region      string `json:"region,omitempty"`
-	Colo        string `json:"colo,omitempty"`
-	DNSMode     string `json:"dnsMode,omitempty"`
-	DNSEndpoint string `json:"dnsEndpoint,omitempty"`
+	PublicIP     string   `json:"publicIP,omitempty"`
+	Region       string   `json:"region,omitempty"`
+	Colo         string   `json:"colo,omitempty"`
+	DNSMode      string   `json:"dnsMode,omitempty"`
+	DNSEndpoint  string   `json:"dnsEndpoint,omitempty"`
+	MixedPort    int      `json:"mixedPort,omitempty"`
+	LANAddresses []string `json:"lanAddresses,omitempty"`
 }
 
 type TrafficIdentity struct {
@@ -295,6 +455,11 @@ type AppSnapshot struct {
 	SubscriptionURL       string                 `json:"subscriptionUrl"`
 	RemoteSubscriptionURL string                 `json:"remoteSubscriptionUrl,omitempty"`
 	SubscriptionRevision  int                    `json:"subscriptionRevision"`
+	Subscriptions         []SubscriptionProfile  `json:"subscriptions"`
+	ActiveSubscriptionID  string                 `json:"activeSubscriptionId,omitempty"`
+	SubscriptionUserinfo  *SubscriptionUserinfo  `json:"subscriptionUserinfo,omitempty"`
+	FavoriteNodes         []string               `json:"favoriteNodes"`
+	OpenAtLogin           *bool                  `json:"openAtLogin,omitempty"`
 	Update                AppUpdateSnapshot      `json:"update"`
 	Diagnostics           AppDiagnostics         `json:"diagnostics"`
 }

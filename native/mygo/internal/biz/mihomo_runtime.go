@@ -109,8 +109,7 @@ func AllocateDistinctRuntimePorts() (RuntimePorts, error) {
 	return allocateRuntimePorts(runtime.GOOS == "windows", listenRuntimePort, listenRuntimePort)
 }
 
-func listenRuntimePort(network string, port int) (io.Closer, int, error) {
-	ip := net.IPv4(127, 0, 0, 1)
+func listenRuntimePortOn(ip net.IP, network string, port int) (io.Closer, int, error) {
 	if network == "udp4" {
 		conn, err := net.ListenUDP(network, &net.UDPAddr{IP: ip, Port: port})
 		if err != nil {
@@ -123,6 +122,111 @@ func listenRuntimePort(network string, port int) (io.Closer, int, error) {
 		return nil, 0, err
 	}
 	return l, l.Addr().(*net.TCPAddr).Port, nil
+}
+
+func listenRuntimePort(network string, port int) (io.Closer, int, error) {
+	return listenRuntimePortOn(net.IPv4(127, 0, 0, 1), network, port)
+}
+
+func checkMixedPortAvailable(port int, allowLan bool) error {
+	if port == 0 {
+		return nil
+	}
+	if !validCustomPort(port) {
+		return errors.New("自定义端口须为 0（自动）或 1024-65535")
+	}
+	ip := net.IPv4(127, 0, 0, 1)
+	if allowLan {
+		ip = net.IPv4zero
+	}
+	tcpL, _, err := listenRuntimePortOn(ip, "tcp4", port)
+	if err != nil {
+		return fmt.Errorf("端口 %d 已被占用，请更换其他端口", port)
+	}
+	defer tcpL.Close()
+	udpL, _, err := listenRuntimePortOn(ip, "udp4", port)
+	if err != nil {
+		return fmt.Errorf("端口 %d 已被占用，请更换其他端口", port)
+	}
+	defer udpL.Close()
+	return nil
+}
+
+func AllocateRuntimePorts(customMixedPort int, allowLan bool) (RuntimePorts, error) {
+	if customMixedPort == 0 {
+		return AllocateDistinctRuntimePorts()
+	}
+	if !validCustomPort(customMixedPort) {
+		return RuntimePorts{}, errors.New("自定义端口须为 0（自动）或 1024-65535")
+	}
+	ip := net.IPv4(127, 0, 0, 1)
+	if allowLan {
+		ip = net.IPv4zero
+	}
+	tcpL, _, err := listenRuntimePortOn(ip, "tcp4", customMixedPort)
+	if err != nil {
+		return RuntimePorts{}, fmt.Errorf("端口 %d 已被占用，请更换其他端口", customMixedPort)
+	}
+	defer tcpL.Close()
+	udpL, _, err := listenRuntimePortOn(ip, "udp4", customMixedPort)
+	if err != nil {
+		return RuntimePorts{}, fmt.Errorf("端口 %d 已被占用，请更换其他端口", customMixedPort)
+	}
+	defer udpL.Close()
+
+	// Allocate distinct controller & DNS ports while holding the custom mixed port.
+	var listeners []io.Closer
+	defer func() {
+		for _, l := range listeners {
+			_ = l.Close()
+		}
+	}()
+	reserve := func(network string, hint int) (int, error) {
+		l, port, err := listenRuntimePort(network, hint)
+		if err != nil {
+			return 0, err
+		}
+		if port == customMixedPort {
+			_ = l.Close()
+			return 0, errors.New("port collides with custom mixed port")
+		}
+		listeners = append(listeners, l)
+		return port, nil
+	}
+	var ctrlPort, dnsPort int
+	for attempts := 0; ctrlPort == 0; attempts++ {
+		if attempts >= 32 {
+			return RuntimePorts{}, errors.New("本地端口被占用")
+		}
+		if p, err := reserve("tcp4", 0); err == nil {
+			ctrlPort = p
+		}
+	}
+	primary, other := "tcp4", "udp4"
+	alternate := runtime.GOOS == "windows"
+	conflicts := 0
+	for attempts := 0; dnsPort == 0; attempts++ {
+		if attempts >= 32 {
+			return RuntimePorts{}, errors.New("本地端口被占用")
+		}
+		hint := 0
+		if alternate && conflicts%4 >= 2 {
+			hint = 49152 + rand.IntN(16384)
+		}
+		p, err := reserve(primary, hint)
+		if err == nil {
+			_, err = reserve(other, p)
+		}
+		if err != nil {
+			conflicts++
+			if alternate {
+				primary, other = other, primary
+			}
+			continue
+		}
+		dnsPort = p
+	}
+	return RuntimePorts{MixedPort: customMixedPort, ControllerPort: ctrlPort, DNSPort: dnsPort}, nil
 }
 
 type runtimePortBinder func(string, int) (io.Closer, int, error)
@@ -238,18 +342,19 @@ type MihomoProcess struct {
 	onUnexpectedExit func(string)
 	routeHint        chan struct{}
 
-	cmd             *exec.Cmd
-	done            chan struct{}
-	stopping        bool
-	ports           RuntimePorts
-	secret          string
-	loadedSubURL    string
-	liveMode        string
-	lastFetchPath   string
-	lastFetchedAt   time.Time
-	acceptedConfig  *acceptedConfig
-	loadedInterface string
-	httpClient      *http.Client
+	cmd              *exec.Cmd
+	done             chan struct{}
+	stopping         bool
+	ports            RuntimePorts
+	secret           string
+	loadedSubURL     string
+	liveMode         string
+	lastFetchPath    string
+	lastFetchedAt    time.Time
+	acceptedConfig   *acceptedConfig
+	lastAcceptedMeta *subscriptionAcceptedMeta
+	loadedInterface  string
+	httpClient       *http.Client
 
 	cacheMu        sync.Mutex
 	generation     uint64
@@ -318,6 +423,29 @@ func (m *MihomoProcess) LoadedInterface() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.loadedInterface
+}
+
+func (m *MihomoProcess) localProxyURL() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cmd == nil || m.stopping || m.ports.MixedPort <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d", m.ports.MixedPort)
+}
+
+func (m *MihomoProcess) consumeAcceptedMeta() *subscriptionAcceptedMeta {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	meta := m.lastAcceptedMeta
+	m.lastAcceptedMeta = nil
+	return meta
+}
+
+func (m *MihomoProcess) bumpNodeRevision() {
+	m.cacheMu.Lock()
+	m.nodeRevision++
+	m.cacheMu.Unlock()
 }
 
 func (m *MihomoProcess) ReadPhysicalUplink(ctx context.Context) (string, error) {
@@ -400,8 +528,11 @@ var errRejectedConfig = errors.New("订阅配置校验失败")
 var errEarlyExit = errors.New("代理内核启动后提前退出")
 
 func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteCfg *RemoteControlConfig, source subscriptionSource) (RuntimePorts, error) {
-	ports, err := AllocateDistinctRuntimePorts()
+	ports, err := AllocateRuntimePorts(settings.CustomMixedPort, settings.AllowLan)
 	if err != nil {
+		if strings.HasPrefix(err.Error(), "端口 ") || strings.HasPrefix(err.Error(), "自定义端口") {
+			return RuntimePorts{}, err
+		}
 		return RuntimePorts{}, fmt.Errorf("分配本地端口失败: %w", err)
 	}
 	candidate, err := m.prepareConfiguration(ctx, settings, remoteCfg, ports, source, nil, nil)
@@ -536,7 +667,7 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 		}
 	}()
 
-	if err := m.waitForController(ctx, uint32(cmd.Process.Pid), ports, settings.ControllerSecret, done, ready); err != nil {
+	if err := m.waitForController(ctx, uint32(cmd.Process.Pid), ports, settings.ControllerSecret, settings.AllowLan, done, ready); err != nil {
 		if errors.Is(err, errEarlyExit) && cmd.ProcessState.ExitCode() == 78 {
 			return RuntimePorts{}, errRejectedConfig
 		}
@@ -554,7 +685,7 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 	if running {
 		m.ports = ports
 		m.secret = settings.ControllerSecret
-		m.loadedSubURL = settings.SubscriptionURL
+		m.loadedSubURL = settings.EffectiveSourceKey()
 		m.liveMode = settings.Mode
 		m.loadedInterface = candidate.physicalInterface
 	}
@@ -643,7 +774,7 @@ func (m *MihomoProcess) Stop() error {
 	return nil
 }
 
-func (m *MihomoProcess) waitForController(ctx context.Context, pid uint32, ports RuntimePorts, secret string, done, ready <-chan struct{}) error {
+func (m *MihomoProcess) waitForController(ctx context.Context, pid uint32, ports RuntimePorts, secret string, allowLan bool, done, ready <-chan struct{}) error {
 	port := ports.ControllerPort
 	deadline := time.Now().Add(15 * time.Second)
 	timer := time.NewTimer(time.Until(deadline))
@@ -670,7 +801,7 @@ func (m *MihomoProcess) waitForController(ctx context.Context, pid uint32, ports
 		}
 		// Do not send the controller credential until the spawned core owns
 		// the loopback listeners. Platform wrappers cannot opt out of this.
-		if ownsRuntimePorts(pid, ports) {
+		if ownsRuntimePortsWithLAN(pid, ports, allowLan) {
 			reqCtx, cancel := context.WithTimeout(ctx, time.Second)
 			req, _ := http.NewRequestWithContext(reqCtx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/version", port), nil)
 			req.Header.Set("Authorization", "Bearer "+secret)
@@ -1124,6 +1255,125 @@ func (m *MihomoProcess) CloseConnection(ctx context.Context, id string) error {
 
 func (m *MihomoProcess) CloseConnections(ctx context.Context) error {
 	return m.ctrlRequest(ctx, http.MethodDelete, "/connections", nil, nil)
+}
+
+func (m *MihomoProcess) ReadConnections(ctx context.Context) (ConnectionsSnapshot, error) {
+	empty := ConnectionsSnapshot{Connections: []ActiveConnection{}}
+	if !m.IsRunning() {
+		return empty, nil
+	}
+	var raw struct {
+		UploadTotal   int64 `json:"uploadTotal"`
+		DownloadTotal int64 `json:"downloadTotal"`
+		Connections   []struct {
+			ID       string `json:"id"`
+			Metadata struct {
+				Network         string `json:"network"`
+				Type            string `json:"type"`
+				SourceIP        string `json:"sourceIP"`
+				DestinationIP   string `json:"destinationIP"`
+				DestinationPort string `json:"destinationPort"`
+				Host            string `json:"host"`
+				Process         string `json:"process"`
+				ProcessPath     string `json:"processPath"`
+			} `json:"metadata"`
+			Upload      int64    `json:"upload"`
+			Download    int64    `json:"download"`
+			Start       string   `json:"start"`
+			Chains      []string `json:"chains"`
+			Rule        string   `json:"rule"`
+			RulePayload string   `json:"rulePayload"`
+		} `json:"connections"`
+	}
+	if err := m.ctrlRequest(ctx, http.MethodGet, "/connections", nil, &raw); err != nil {
+		return empty, err
+	}
+	conns := make([]ActiveConnection, 0, len(raw.Connections))
+	for _, c := range raw.Connections {
+		host := strings.TrimSpace(c.Metadata.Host)
+		destIP := strings.TrimSpace(c.Metadata.DestinationIP)
+		if host == "" {
+			host = destIP
+		}
+		proc := strings.TrimSpace(c.Metadata.Process)
+		if proc == "" && strings.TrimSpace(c.Metadata.ProcessPath) != "" {
+			proc = filepath.Base(strings.TrimSpace(c.Metadata.ProcessPath))
+		}
+		chains := make([]string, len(c.Chains))
+		copy(chains, c.Chains)
+		conns = append(conns, ActiveConnection{
+			ID:              strings.TrimSpace(c.ID),
+			Host:            host,
+			DestinationIP:   destIP,
+			DestinationPort: strings.TrimSpace(c.Metadata.DestinationPort),
+			SourceIP:        strings.TrimSpace(c.Metadata.SourceIP),
+			Network:         strings.ToLower(strings.TrimSpace(c.Metadata.Network)),
+			Type:            strings.TrimSpace(c.Metadata.Type),
+			Process:         proc,
+			Rule:            strings.TrimSpace(c.Rule),
+			RulePayload:     strings.TrimSpace(c.RulePayload),
+			Chains:          chains,
+			Upload:          c.Upload,
+			Download:        c.Download,
+			Start:           strings.TrimSpace(c.Start),
+		})
+	}
+	return ConnectionsSnapshot{
+		UploadTotal:   raw.UploadTotal,
+		DownloadTotal: raw.DownloadTotal,
+		Connections:   conns,
+	}, nil
+}
+
+func isDirectOrBuiltInChain(chains []string) bool {
+	if len(chains) == 0 {
+		return true
+	}
+	for _, item := range chains {
+		upper := strings.ToUpper(strings.TrimSpace(item))
+		if upper == "DIRECT" || builtInProxyNames[upper] {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *MihomoProcess) CloseGroupConnections(ctx context.Context, targets ...string) error {
+	if !m.IsRunning() {
+		return nil
+	}
+	snap, err := m.ReadConnections(ctx)
+	if err != nil {
+		return err
+	}
+	targetSet := make(map[string]bool, len(targets))
+	for _, t := range targets {
+		if trimmed := strings.TrimSpace(t); trimmed != "" && !strings.EqualFold(trimmed, "DIRECT") {
+			targetSet[trimmed] = true
+		}
+	}
+	var closeErr error
+	for _, conn := range snap.Connections {
+		if conn.ID == "" || isDirectOrBuiltInChain(conn.Chains) {
+			continue
+		}
+		matched := len(targetSet) == 0
+		if !matched {
+			for _, item := range conn.Chains {
+				if targetSet[item] {
+					matched = true
+					break
+				}
+			}
+		}
+		if !matched {
+			continue
+		}
+		if err := m.CloseConnection(ctx, conn.ID); err != nil && !errors.Is(err, controllerStatus(http.StatusNotFound)) {
+			closeErr = errors.Join(closeErr, err)
+		}
+	}
+	return closeErr
 }
 
 func (m *MihomoProcess) FlushDNSCache(ctx context.Context) error {

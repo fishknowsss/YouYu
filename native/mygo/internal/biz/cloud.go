@@ -201,6 +201,10 @@ func (s *Service) setCloudEnabled(ctx context.Context, enabled bool) error {
 	s.unsavedAccount = old.account
 	saveErr := s.saveOptOutLocked()
 	s.clearLastError()
+	s.stateMu.Lock()
+	s.cloudUserinfoSource = ""
+	s.cloudUserinfo = nil
+	s.stateMu.Unlock()
 	s.bumpSubscriptionRevision()
 	// Never keep managed routes after consent is revoked.
 	if err := s.routeCloudLocked(ctx, before, ActiveRemoteConfigSnapshot{}, cloudTransition, nil); err != nil {
@@ -279,6 +283,10 @@ func (s *Service) enableCloudLocked(ctx context.Context) error {
 		return fmt.Errorf("云服务启用失败。%w", err)
 	}
 	s.clearLastError()
+	s.stateMu.Lock()
+	s.cloudUserinfoSource = ""
+	s.cloudUserinfo = nil
+	s.stateMu.Unlock()
 	s.bumpSubscriptionRevision()
 	s.startCloudTasks(next)
 	return nil
@@ -366,6 +374,10 @@ func (s *Service) registerLocked(ctx context.Context, c *cloudSession, in Traffi
 	}
 	s.startCloudTasks(c)
 	s.clearLastError()
+	s.stateMu.Lock()
+	s.cloudUserinfoSource = ""
+	s.cloudUserinfo = nil
+	s.stateMu.Unlock()
 	s.bumpSubscriptionRevision()
 	change, err := c.remote.Sync(ctx, s.proxyURL())
 	if err == nil {
@@ -552,7 +564,7 @@ func (s *Service) routeCloudLocked(ctx context.Context, before, after ActiveRemo
 		}
 		target := withCloudConfig(local, after)
 		switch {
-		case target.SubscriptionURL == "":
+		case !target.HasActiveSource():
 			if err = s.stopLocked(ctx); err != nil {
 				return err
 			}
@@ -560,14 +572,14 @@ func (s *Service) routeCloudLocked(ctx context.Context, before, after ActiveRemo
 			source := currentSubscription
 			if mode == cloudManual {
 				source = refreshSubscription
-			} else if target.SubscriptionURL != s.mihomo.LoadedSubscriptionURL() {
+			} else if target.EffectiveSourceKey() != s.mihomo.LoadedSubscriptionURL() {
 				source = refreshSubscription
 				if target.RemoteSubscriptionURL == "" {
 					source = preferSavedSubscription
 				}
 			}
 			var response *subscriptionResponse
-			if source == refreshSubscription && mode != cloudTransition {
+			if source == refreshSubscription && mode != cloudTransition && target.ManualNodeLinks() == "" {
 				if mode == cloudScheduled && s.subscriptionCancel != nil {
 					return context.Canceled
 				}
@@ -585,7 +597,11 @@ func (s *Service) routeCloudLocked(ctx context.Context, before, after ActiveRemo
 					return context.Canceled
 				}
 			}
-			return s.mihomo.reloadWithResponse(ctx, target, after.Config, source, commit, response)
+			if err = s.mihomo.reloadWithResponse(ctx, target, after.Config, source, commit, response); err != nil {
+				return err
+			}
+			s.recordAcceptedSubscriptionMetadata(target)
+			return nil
 		}
 	}
 	if commit != nil {

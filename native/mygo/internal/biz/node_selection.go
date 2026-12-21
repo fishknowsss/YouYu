@@ -532,12 +532,19 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 		s.logs.Append("GitHub 下载持续较慢，后续下载已换用其他节点")
 		return AppSnapshot{}, nil
 	}
+	s.stateMu.Lock()
+	prevNode := s.lastNode
+	s.stateMu.Unlock()
+	var updatedSettings AppSettings
 	groups, changed, err := s.mihomo.applyAutomatic(ctx, name, failed, s.tracker.beforeNodeChange(name), func() error {
 		if failed != "" {
 			return nil
 		}
 		strategy := "auto"
-		_, err := s.settings.Update(AppSettingsInput{Strategy: &strategy, SelectedNode: NullableString{Set: true}})
+		st, err := s.settings.Update(AppSettingsInput{Strategy: &strategy, SelectedNode: NullableString{Set: true}})
+		if err == nil {
+			updatedSettings = st
+		}
 		return err
 	})
 	if err != nil {
@@ -546,9 +553,16 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 	if changed {
 		s.clearNetworkOverview()
 		if failed == "" {
-			_ = s.mihomo.CloseConnections(ctx)
+			if updatedSettings.CloseConnectionsOnNodeSwitch {
+				_ = s.mihomo.CloseGroupConnections(ctx, s.switchCloseTargets(groups, prevNode)...)
+				_ = s.mihomo.FlushDNSCache(ctx)
+			}
+		} else {
+			_ = s.mihomo.FlushDNSCache(ctx)
 		}
-		_ = s.mihomo.FlushDNSCache(ctx)
+	}
+	if failed == "" {
+		s.notifySettingsChanged(updatedSettings)
 	}
 	if failed != "" {
 		if changed {
