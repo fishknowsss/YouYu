@@ -26,11 +26,11 @@ describe('two public downloads', () => {
     const guide = readFileSync('site/pages/guide.html', 'utf8');
     const legacy = renderReleaseText(guide, publishedDownloads({ windows: '1.8.7', macos: '1.8.21' }));
     expect(legacy).toContain('完成使用登记');
-    const release = publishedDownloads({ version: '2.0.2' });
+    const release = publishedDownloads({ version: '2.0.3' });
     const next = renderReleaseText(guide, release);
     expect(next).toContain('准备订阅地址后即可开始连接');
     expect(next).toContain('窗口顶部');
-    expect(next).toContain('2.0.0 和 2.0.1 可在应用内更新到 2.0.2');
+    expect(next).toContain('2.0.x 可在应用内直接更新到 2.0.3');
     expect(next).toContain('macOS 1.8.21 支持直接迁移');
     expect(next).toContain('Windows 1.x 需要首次运行安装包');
     const home = readFileSync('docs/index.html', 'utf8');

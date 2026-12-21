@@ -27,8 +27,7 @@ export function renderReleaseText(template, release = published) {
         modeSwitch: '点击窗口顶部的“专业视图”或“简洁视图”即可切换。',
         repairGuide:
           '遇到网络问题，在设置中点击“修复”。YouYu 会根据当前状态检查订阅、内核或代理，保留你手动更改的系统代理设置。若提示重新连接，请先停止代理再启动。',
-        updateGuide:
-          '2.0.0 和 2.0.1 可在应用内更新到 2.0.2。macOS 1.8.21 支持直接迁移，Windows 1.x 需要首次运行安装包。'
+        updateGuide: `2.0.x 可在应用内直接更新到 ${release.windows}。macOS 1.8.21 支持直接迁移，Windows 1.x 需要首次运行安装包。`
       }
     : {
         registration: '1.x 按提示登记后，在设置中保存订阅地址。',
