@@ -1,5 +1,11 @@
 # YouYu 2.0 开发与交接
 
+# 2026-12-22，2.1.0 正式发布完成
+
+`v2.1.0` 指向 `aec7014e12c9ffd2dccd9c29aa191aec4834149a`，主干 Validate `50926129484`（`checks` 41s、`windows-cleanup` 1m18s、`macos-15` 5m21s、`windows-latest` 6m37s）、Build Desktop `50927367636`（4m5s，双端打包与 Ed25519 签名封装）与 Publish GitHub Release `50928122668`（22s）均一次通过。
+
+线上 `v2.1.0` 固定 7 项公开资产（Windows EXE `30,088,192` 字节、Mac DMG `19,006,018` 字节、Mac 更新归档 `23,902,060` 字节、两份 Ed25519 更新描述、Mihomo `v1.19.28` 对应源码 `1,063,006` 字节与 `SHA256SUMS.txt`）已通过本机与云端 `release:verify`、`release:archive`（保留 2.0.4–2.1.0 与 1.x 回退档，默认同步 `docs/mac/latest-mac-arm64.json`）及 `release:verify:remote` 核验。`cloudflare/youyu-download`（`dl.fishknowsss.com`）已上线 `/rulesets/` 17 项规则集边缘白名单并生效 `v2.1.0` 资产与 `/latest/` 更新源；`https://youyu.fishknowsss.com/` 与 GitHub Pages 已同步上线 `v2.1.0` 官网、新版交互演示与 14 张明暗 Retina 截图。
+
 # 2026-12-22，2.1.0 双端体验升级、核心代理增强与设置重构
 
 目标版本 `2.1.0`，基于 `v2.0.5` 主干完成双端原生细节、核心代理能力、设置页重构、模块拆分与官网演示同步：
