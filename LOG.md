@@ -1,8 +1,14 @@
 # YouYu 2.0 开发与交接
 
+# 2026-12-21，2.0.5 Windows 安装更新修复、图标更新与安装器重构
+
+- **Windows 安装与更新根因修复**：`bundle.ReadProduct` 替代对既有目录的严苛全文件白名单检查，容忍 `desktop.ini`、`YouYu.exe.WebView2` 等额外文件及跨版本清单差异；`Plan.Apply` 自动清理半删残留的 `.YouYu.previous` 并增加 `renamePath`（3.5s 退避重试应对 Defender/Explorer 瞬时文件锁）；`moveLegacyAside` 自动清理空目录/元数据目录，将 1.x 或缺少 `YouYu.exe` 的残留目录原子移出备份并支持失败回滚；`process.Start` 回传自动更新子进程明确错误原因，`stageUpdate` 超时放宽至 60s。
+- **Windows 新图标与原生安装界面**：用 `app-icon-mac.png` 重新生成 16–256px 7 档 `native/mygo/assets/icon-windows.ico`；新增 `ui_windows.go`（DPI 自适应 Win32 原生安装窗口 + `windows.manifest` ComCtl32 v6 视觉样式 + 自动安全退出运行中 `YouYu.exe` + 实时进度条 + 桌面快捷方式选项 + 一键重试）；开始菜单快捷方式统一为 `YouYu.lnk` 并清理旧 `YouYu 2.lnk`，注册后调用 `SHChangeNotify` 刷新图标缓存。
+- **纯边缘缓存下载源**：彻底移除 `cloudflare/youyu-download` R2 预留代码与文档，新增 `/latest/latest-(windows-x64|mac-arm64).json` 加速并重新部署 `dl.fishknowsss.com`；客户端 `internal/update` 检查更新与下载均优先走 `dl.fishknowsss.com`，失败自动回退 GitHub Release。
+
 # 2026-12-21，官网与安装包下载加速上线
 
-- **下载加速域 `https://dl.fishknowsss.com/`**：新增 `cloudflare/youyu-download` 独立 Worker（白名单仅放行官方 Release 资产、零拷贝流式转发、`Accept-Encoding: identity`、支持 `HTTP/2 206` 断点续传、预留 `RELEASES` R2 绑定以便后续开启 R2 后零改 URL 切换）。实测下载 `v2.0.4` Mac DMG（`24,019,153` 字节）4.3s / `5.59 MB/s`、Win EXE（`30,537,728` 字节）5.86s / `5.21 MB/s`，SHA256 与发布原件逐字节一致。后续发版自动生效、无需人工同步。
+- **下载加速域 `https://dl.fishknowsss.com/`**：新增 `cloudflare/youyu-download` 独立 Worker（白名单仅放行官方 Release 资产与 `/latest/` 更新描述、零拷贝流式转发、`Accept-Encoding: identity`、支持 `HTTP/2 206` 断点续传与 Cloudflare 边缘缓存）。实测下载 `v2.0.4` Mac DMG（`24,019,153` 字节）4.3s / `5.59 MB/s`、Win EXE（`30,537,728` 字节）5.86s / `5.21 MB/s`，SHA256 与发布原件逐字节一致。后续发版自动生效、无需人工同步。
 - **主官网 `https://youyu.fishknowsss.com/`**：通过 `cloudflare/youyu-site`（Cloudflare Workers Static Assets + `docs/_headers` 强缓存）上线，官网主下载链接与 `README.md` 切至 `dl.fishknowsss.com` 并保留 GitHub Release 备用源。客户端 `internal/update` 同步支持下载优先走 `dl.fishknowsss.com`、失败自动回退 GitHub Release，验签与 SHA256 逻辑不变。
 - **安装包体积优化**：macOS DMG 打包格式切换为 `ULMO`（LZMA，实测体积从 23.03 MB 降至 17.93 MB，-22.1%），`bundle.Pack` 提升至 `gzip.BestCompression`（下个版本自动生效）。
 

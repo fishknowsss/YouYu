@@ -2,6 +2,18 @@
 
 本文件记录 YouYu 的重要版本变化。版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)，分类参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [2.0.5] - 2026-12-21
+
+### Windows 安装器与更新修复
+
+- 修复 Windows 安装与自动更新误报“安装目录含其他文件，已保留原件”的问题：空目录或仅含系统元数据目录直接清理安装，1.x/残缺旧目录自动备份移开并支持失败回滚，已有 2.x 安装容忍 `desktop.ini` / `WebView2` 等额外文件，自动清理上次更新残留的 `.YouYu.previous`。
+- 重做 Windows 安装器为高分屏原生 Win32 安装界面（ComCtl32 v6 视觉样式），支持检测运行中实例并自动安全退出、展示实时安装阶段与进度条、提供创建桌面快捷方式选项和失败一键重试，替换目录增加 Windows Defender/文件占用重试。
+- 将 Windows 安装包、主程序与快捷方式图标统一更新为新版品牌圆角图标；开始菜单快捷方式统一为 `YouYu.lnk`（自动清理旧版 `YouYu 2.lnk`），注册后主动通知资源管理器刷新图标缓存，并补全系统卸载项体积与日期信息。
+
+### 下载与更新加速
+
+- 官网与客户端更新检测/下载全面接入 `https://dl.fishknowsss.com/` 边缘加速源（同步加速 `/latest/` 更新描述，失败自动回退 GitHub Release，验签与 SHA256 校验不变）；macOS DMG 切至 `ULMO`（LZMA）压缩，更新包启用 `gzip` 最高压缩。
+
 ## [2.0.4] - 2026-12-21
 
 ### 节点与测试页
