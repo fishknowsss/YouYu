@@ -2,7 +2,6 @@ package tunwin
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -28,6 +27,7 @@ type Controller struct {
 	generation       uint64
 	mu               sync.Mutex
 	pipe, process    windows.Handle
+	active           bool
 	target           biz.TunnelTarget
 }
 
@@ -36,9 +36,9 @@ func (c *Controller) Call(ctx context.Context, op string, target biz.TunnelTarge
 	defer c.mu.Unlock()
 	switch op {
 	case "stop":
-		return c.stop()
+		return c.stop(ctx)
 	case "status":
-		if c.pipe == 0 || target != c.target || !alive(c.process) {
+		if !c.active || c.pipe == 0 || target != c.target || !alive(c.process) {
 			return errNotReady
 		}
 		return nil
@@ -46,34 +46,76 @@ func (c *Controller) Call(ctx context.Context, op string, target biz.TunnelTarge
 		// Defer any UAC request until the local core is ready.
 		return ctx.Err()
 	case "start":
-		if c.process != 0 {
-			return errors.New("上次 TUN 会话尚未退出")
-		}
-		return c.start(ctx, target, launchSession)
+		return c.startLocked(ctx, target, launchSession)
 	default:
 		return errors.New("不支持的 TUN 操作")
 	}
 }
 
-func encodeTarget(target biz.TunnelTarget) ([12]byte, error) {
-	var frame [12]byte
-	if target.ProcessID == 0 || target.MixedPort < 1024 || target.MixedPort > 65535 || target.DNSPort < 1024 || target.DNSPort > 65535 || target.MixedPort == target.DNSPort {
-		return frame, errPeer
-	}
-	binary.LittleEndian.PutUint32(frame[:], target.ProcessID)
-	binary.LittleEndian.PutUint32(frame[4:], uint32(target.MixedPort))
-	binary.LittleEndian.PutUint32(frame[8:], uint32(target.DNSPort))
-	return frame, nil
+// Close terminates the reusable elevated TUN helper process and releases all
+// session handles. Call it on application exit so no helper lingers.
+func (c *Controller) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closeLocked()
 }
 
 func (c *Controller) start(ctx context.Context, target biz.TunnelTarget, launch launchHelper) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.startLocked(ctx, target, launch)
+}
+
+func (c *Controller) startLocked(ctx context.Context, target biz.TunnelTarget, launch launchHelper) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	frame, err := encodeTarget(target)
+	frame, err := encodeStartFrame(target)
 	if err != nil {
 		return err
 	}
+	if c.active {
+		if c.pipe != 0 && alive(c.process) {
+			return errors.New("上次 TUN 会话尚未退出")
+		}
+		c.resetDeadLocked()
+	}
+
+	// Reuse the already authenticated helper process without another UAC prompt.
+	if c.pipe != 0 && c.process != 0 {
+		if !alive(c.process) {
+			c.resetDeadLocked()
+		} else {
+			handshake, done := context.WithTimeout(ctx, handshakeTimeout)
+			ack, ioErr := exchangeCommand(handshake, c.pipe, frame[:])
+			done()
+			if ioErr == nil && alive(c.process) {
+				if ack != respOK {
+					return errNotReady
+				}
+				if err := ctx.Err(); err != nil {
+					stopCtx, cancel := context.WithTimeout(context.Background(), stopTimeout)
+					stopFrame := encodeStopFrame()
+					if stopAck, stopErr := exchangeCommand(stopCtx, c.pipe, stopFrame[:]); stopErr != nil || stopAck != respOK {
+						_ = c.closeLocked()
+					}
+					cancel()
+					return err
+				}
+				c.active = true
+				c.target = target
+				return nil
+			}
+			// Pipe framing may be out of sync or helper died while idle; tear down before rebuilding.
+			if closeErr := c.closeLocked(); closeErr != nil {
+				return closeErr
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+	}
+
 	server, id, err := createPipe()
 	if err != nil {
 		return errors.New("无法创建 TUN 会话")
@@ -105,40 +147,70 @@ func (c *Controller) start(ctx context.Context, target biz.TunnelTarget, launch 
 	if err != nil || windows.GetNamedPipeClientProcessId(server, &peer) != nil || pid == 0 || pid != peer || !alive(process) {
 		return errPeer
 	}
-	var ack [1]byte
-	if pipeIO(handshake, server, send, frame[:]) != nil || pipeIO(handshake, server, receive, ack[:]) != nil || ack[0] != 1 || !alive(process) {
+	ack, ioErr := exchangeCommand(handshake, server, frame[:])
+	if ioErr != nil || ack != respOK || !alive(process) {
 		return errNotReady
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	c.generation++
+	generation := c.generation
 	if callback := c.OnUnexpectedExit; callback != nil {
 		var watch windows.Handle
 		self := windows.CurrentProcess()
 		if windows.DuplicateHandle(self, process, self, &watch, windows.SYNCHRONIZE, false, 0) != nil {
 			return errNotReady
 		}
-		c.generation++
-		generation := c.generation
 		go func() {
 			defer windows.CloseHandle(watch)
 			if status, err := windows.WaitForSingleObject(watch, windows.INFINITE); err != nil || status != windows.WAIT_OBJECT_0 {
 				return
 			}
 			c.mu.Lock()
-			current := c.generation == generation && c.process == process && c.pipe != 0
+			notify := c.generation == generation && c.process == process && c.pipe != 0 && c.active
 			c.mu.Unlock()
-			if current {
+			if notify {
 				callback()
 			}
 		}()
 	}
-	c.pipe, c.process, c.target = server, process, target
+	c.pipe, c.process, c.target, c.active = server, process, target, true
 	keep = true
 	return nil
 }
 
-func (c *Controller) stop() error {
+func (c *Controller) stop(ctx context.Context) error {
+	if !c.active {
+		if c.process != 0 && !alive(c.process) {
+			c.resetDeadLocked()
+		}
+		return nil
+	}
+	if c.pipe == 0 || c.process == 0 || !alive(c.process) {
+		c.resetDeadLocked()
+		return nil
+	}
+	baseCtx := ctx
+	if baseCtx == nil || baseCtx.Err() != nil {
+		baseCtx = context.Background()
+	}
+	stopCtx, cancel := context.WithTimeout(baseCtx, stopTimeout)
+	stopFrame := encodeStopFrame()
+	ack, err := exchangeCommand(stopCtx, c.pipe, stopFrame[:])
+	cancel()
+	if err == nil && ack == respOK && alive(c.process) {
+		c.active = false
+		c.target = biz.TunnelTarget{}
+		return nil
+	}
+	return c.closeLocked()
+}
+
+func (c *Controller) closeLocked() error {
+	c.generation++
+	c.active = false
+	c.target = biz.TunnelTarget{}
 	if c.pipe != 0 {
 		_ = windows.CloseHandle(c.pipe)
 		c.pipe = 0
@@ -146,13 +218,37 @@ func (c *Controller) stop() error {
 	if c.process == 0 {
 		return nil
 	}
-	if status, err := windows.WaitForSingleObject(c.process, 5000); err != nil || status != windows.WAIT_OBJECT_0 {
+	if status, err := windows.WaitForSingleObject(c.process, uint32(stopTimeout/time.Millisecond)); err != nil || status != windows.WAIT_OBJECT_0 {
 		return errors.New("TUN 正在关闭，请稍后重试")
 	}
 	windows.CloseHandle(c.process)
 	c.process = 0
-	c.target = biz.TunnelTarget{}
 	return nil
+}
+
+func (c *Controller) resetDeadLocked() {
+	c.generation++
+	c.active = false
+	c.target = biz.TunnelTarget{}
+	if c.pipe != 0 {
+		_ = windows.CloseHandle(c.pipe)
+		c.pipe = 0
+	}
+	if c.process != 0 {
+		_ = windows.CloseHandle(c.process)
+		c.process = 0
+	}
+}
+
+func exchangeCommand(ctx context.Context, pipe windows.Handle, request []byte) (byte, error) {
+	if err := pipeIO(ctx, pipe, send, request); err != nil {
+		return respErr, err
+	}
+	var ack [1]byte
+	if err := pipeIO(ctx, pipe, receive, ack[:]); err != nil {
+		return respErr, err
+	}
+	return ack[0], nil
 }
 
 // SHELLEXECUTEINFOW for the only supported Windows target, x64.

@@ -3,7 +3,6 @@ package tunwin
 import (
 	"context"
 	"crypto/rand"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -85,6 +84,220 @@ func relayReady() bool {
 	return err == nil && len(addresses) > 0
 }
 
+type activeRelay struct {
+	lock    *os.File
+	owner   windows.Handle
+	dir     string
+	release func()
+	done    chan struct{}
+}
+
+func (r *activeRelay) stop(ctx context.Context, ready func() bool) {
+	if r == nil {
+		return
+	}
+	if r.release != nil {
+		r.release()
+	}
+	if r.done != nil {
+		<-r.done
+	}
+	r.cleanupResources()
+	waitRelayReleased(ctx, ready)
+}
+
+func (r *activeRelay) cleanupResources() {
+	if r == nil {
+		return
+	}
+	if r.dir != "" {
+		_ = os.RemoveAll(r.dir)
+		r.dir = ""
+	}
+	if r.owner != 0 {
+		_ = windows.CloseHandle(r.owner)
+		r.owner = 0
+	}
+	if r.lock != nil {
+		_ = r.lock.Close()
+		r.lock = nil
+	}
+}
+
+func waitRelayReleased(ctx context.Context, ready func() bool) {
+	if ready == nil {
+		return
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for ready() && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+type sessionHooks struct {
+	start        func(sessionCtx context.Context, target biz.TunnelTarget, cmds <-chan pipeCommand) (relay *activeRelay, fatal bool, err error)
+	alive        func(windows.Handle) bool
+	ready        func() bool
+	pollInterval time.Duration
+}
+
+func readPipeCommands(ctx context.Context, pipe windows.Handle) <-chan pipeCommand {
+	cmds := make(chan pipeCommand)
+	go func() {
+		defer close(cmds)
+		var opBuf [1]byte
+		for {
+			if err := pipeIO(ctx, pipe, receive, opBuf[:]); err != nil {
+				return
+			}
+			var cmd pipeCommand
+			switch opBuf[0] {
+			case opStart:
+				readCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+				var payload [targetFrameSize]byte
+				err := pipeIO(readCtx, pipe, receive, payload[:])
+				cancel()
+				if err != nil {
+					return
+				}
+				target, err := decodeTarget(payload)
+				if err != nil {
+					return
+				}
+				cmd = pipeCommand{op: opStart, target: target}
+			case opStop:
+				cmd = pipeCommand{op: opStop}
+			default:
+				return
+			}
+			select {
+			case cmds <- cmd:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return cmds
+}
+
+func sendResponse(ctx context.Context, pipe windows.Handle, status byte) error {
+	replyCtx, cancel := context.WithTimeout(ctx, stopTimeout)
+	defer cancel()
+	return pipeIO(replyCtx, pipe, send, []byte{status})
+}
+
+func servePipeSession(parentCtx context.Context, pipe, parent windows.Handle, hooks sessionHooks) error {
+	if hooks.alive == nil {
+		hooks.alive = alive
+	}
+	if hooks.ready == nil {
+		hooks.ready = relayReady
+	}
+	if hooks.pollInterval <= 0 {
+		hooks.pollInterval = 2 * time.Second
+	}
+
+	sessionCtx, cancelSession := context.WithCancel(parentCtx)
+	cmds := readPipeCommands(sessionCtx, pipe)
+	defer func() {
+		cancelSession()
+		for range cmds {
+		}
+	}()
+
+	var active *activeRelay
+	defer func() {
+		if active != nil {
+			active.stop(context.Background(), hooks.ready)
+		}
+	}()
+
+	for {
+		if active == nil {
+			select {
+			case <-sessionCtx.Done():
+				return nil
+			case cmd, ok := <-cmds:
+				if !ok {
+					return nil
+				}
+				switch cmd.op {
+				case opStop:
+					if err := sendResponse(sessionCtx, pipe, respOK); err != nil {
+						return nil
+					}
+				case opStart:
+					relay, fatal, startErr := hooks.start(sessionCtx, cmd.target, cmds)
+					if fatal {
+						return startErr
+					}
+					if startErr != nil {
+						if sendResponse(sessionCtx, pipe, respErr) != nil {
+							return startErr
+						}
+						continue
+					}
+					if relay == nil {
+						continue
+					}
+					if err := sendResponse(sessionCtx, pipe, respOK); err != nil {
+						relay.stop(context.Background(), hooks.ready)
+						return err
+					}
+					active = relay
+				default:
+					return errPeer
+				}
+			}
+			continue
+		}
+
+		tick := time.NewTicker(hooks.pollInterval)
+		for active != nil {
+			select {
+			case <-sessionCtx.Done():
+				tick.Stop()
+				active.stop(context.Background(), hooks.ready)
+				active = nil
+				return nil
+			case cmd, ok := <-cmds:
+				tick.Stop()
+				if !ok {
+					active.stop(context.Background(), hooks.ready)
+					active = nil
+					return nil
+				}
+				if cmd.op != opStop {
+					active.stop(context.Background(), hooks.ready)
+					active = nil
+					return errPeer
+				}
+				active.stop(sessionCtx, hooks.ready)
+				active = nil
+				if err := sendResponse(sessionCtx, pipe, respOK); err != nil {
+					return nil
+				}
+			case <-active.done:
+				tick.Stop()
+				active.cleanupResources()
+				active = nil
+				return errNotReady
+			case <-tick.C:
+				if !hooks.alive(parent) || (active.owner != 0 && !hooks.alive(active.owner)) || !hooks.ready() {
+					tick.Stop()
+					active.stop(context.Background(), hooks.ready)
+					active = nil
+					return errNotReady
+				}
+			}
+		}
+	}
+}
+
 // Serve is entered before single-instance locking, profile initialization or
 // loading any frontend resources. A rejected peer cannot start a child.
 func Serve(id, digest string) error {
@@ -109,61 +322,80 @@ func Serve(id, digest string) error {
 		return err
 	}
 	defer windows.CloseHandle(parent)
-	ctx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
-	defer cancel()
-	var frame [12]byte
-	if pipeIO(ctx, pipe, receive, frame[:]) != nil {
-		return errPeer
+
+	stopWatch, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		return err
 	}
-	target := biz.TunnelTarget{
-		ProcessID: binary.LittleEndian.Uint32(frame[:]),
-		MixedPort: int(binary.LittleEndian.Uint32(frame[4:])),
-		DNSPort:   int(binary.LittleEndian.Uint32(frame[8:])),
+	sessionCtx, cancelSession := context.WithCancel(context.Background())
+	parentWatchDone := make(chan struct{})
+	go func() {
+		defer close(parentWatchDone)
+		status, err := windows.WaitForMultipleObjects([]windows.Handle{parent, stopWatch}, false, windows.INFINITE)
+		if err == nil && status == windows.WAIT_OBJECT_0 {
+			cancelSession()
+		}
+	}()
+	defer func() {
+		cancelSession()
+		_ = windows.SetEvent(stopWatch)
+		<-parentWatchDone
+		_ = windows.CloseHandle(stopWatch)
+	}()
+
+	binaryPath := filepath.Join(filepath.Dir(exe), "resources", "mihomo.exe")
+	return servePipeSession(sessionCtx, pipe, parent, sessionHooks{
+		start: func(ctx context.Context, target biz.TunnelTarget, cmds <-chan pipeCommand) (*activeRelay, bool, error) {
+			return startRelay(ctx, pipe, parentID, parent, binaryPath, digest, target, cmds)
+		},
+		alive: alive,
+		ready: relayReady,
+	})
+}
+
+func startRelay(
+	sessionCtx context.Context,
+	pipe windows.Handle,
+	parentID uint32,
+	parent windows.Handle,
+	binaryPath, digest string,
+	target biz.TunnelTarget,
+	cmds <-chan pipeCommand,
+) (relay *activeRelay, fatal bool, err error) {
+	if !alive(parent) || sessionCtx.Err() != nil {
+		return nil, true, errPeer
 	}
 	config, err := relayConfig(target)
 	if err != nil {
-		return err
+		return nil, false, err
 	}
-	binaryPath := filepath.Join(filepath.Dir(exe), "resources", "mihomo.exe")
 	lock, err := lockVerifiedCore(binaryPath, digest)
 	if err != nil {
-		return err
+		return nil, false, err
 	}
-	defer lock.Close()
 	owner, err := verifyTarget(parentID, target, binaryPath)
 	if err != nil {
-		return err
+		_ = lock.Close()
+		return nil, false, err
 	}
-	defer windows.CloseHandle(owner)
-	if !alive(parent) || ctx.Err() != nil {
-		return errPeer
-	}
-	return runRelay(ctx, pipe, parent, owner, binaryPath, config)
-}
-
-func runRelay(ctx context.Context, pipe, parent, owner windows.Handle, binaryPath, config string) error {
 	if relayReady() {
-		return errors.New("TUN 设备已被占用")
+		_ = windows.CloseHandle(owner)
+		_ = lock.Close()
+		return nil, false, errors.New("TUN 设备已被占用")
 	}
 	dir, err := privateWorkDir()
 	if err != nil {
-		return err
+		_ = windows.CloseHandle(owner)
+		_ = lock.Close()
+		return nil, false, err
 	}
-	defer os.RemoveAll(dir)
 	root, err := windows.GetWindowsDirectory()
 	if err != nil {
-		return err
+		_ = os.RemoveAll(dir)
+		_ = windows.CloseHandle(owner)
+		_ = lock.Close()
+		return nil, false, err
 	}
-	// Stop promptly when either the parent closes its handle or the proxy
-	// exits. The relay's job also terminates it if the helper itself exits.
-	life, stop := context.WithCancel(context.Background())
-	disconnected := make(chan struct{})
-	go func() {
-		var unexpected [1]byte
-		_ = pipeIO(life, pipe, receive, unexpected[:])
-		close(disconnected)
-	}()
-	defer func() { stop(); <-disconnected }()
 	cmd := exec.Command(binaryPath, "-d", dir, "-f", "-")
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(config)
@@ -171,43 +403,54 @@ func runRelay(ctx context.Context, pipe, parent, owner windows.Handle, binaryPat
 	adapter := biz.NewDefaultPlatformAdapter("")
 	release, err := adapter.StartChildProcess(cmd)
 	if err != nil {
-		return err
+		_ = os.RemoveAll(dir)
+		_ = windows.CloseHandle(owner)
+		_ = lock.Close()
+		return nil, false, err
 	}
 	done := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(done) }()
-	defer func() { release(); <-done }()
+
+	candidate := &activeRelay{lock: lock, owner: owner, dir: dir, release: release, done: done}
+	deadline := time.NewTimer(handshakeTimeout)
+	defer deadline.Stop()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
+
 	for {
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
+		case <-sessionCtx.Done():
+			candidate.stop(context.Background(), relayReady)
+			return nil, true, nil
+		case <-deadline.C:
+			candidate.stop(sessionCtx, relayReady)
+			return nil, false, context.DeadlineExceeded
 		case <-done:
-			return errNotReady
-		case <-disconnected:
-			return nil
-		case <-tick.C:
-			if !alive(parent) || !alive(owner) {
-				return errPeer
+			candidate.cleanupResources()
+			return nil, false, errNotReady
+		case next, ok := <-cmds:
+			candidate.stop(sessionCtx, relayReady)
+			if !ok {
+				return nil, true, nil
 			}
-			if !relayReady() {
-				continue
-			}
-			if err := pipeIO(ctx, pipe, send, []byte{1}); err != nil {
-				return err
-			}
-			tick.Reset(2 * time.Second)
-			for {
-				select {
-				case <-disconnected:
-					return nil
-				case <-done:
-					return errNotReady
-				case <-tick.C:
-					if !alive(parent) || !alive(owner) || !relayReady() {
-						return errNotReady
-					}
+			if next.op == opStop {
+				if err := sendResponse(sessionCtx, pipe, respOK); err != nil {
+					return nil, true, err
 				}
+				return nil, false, nil
+			}
+			return nil, true, errPeer
+		case <-tick.C:
+			if !alive(parent) {
+				candidate.stop(context.Background(), relayReady)
+				return nil, true, errPeer
+			}
+			if !alive(owner) {
+				candidate.stop(sessionCtx, relayReady)
+				return nil, false, errPeer
+			}
+			if relayReady() {
+				return candidate, false, nil
 			}
 		}
 	}

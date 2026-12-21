@@ -1,5 +1,6 @@
-// Package tunwin implements the one-session Windows TUN broker. Its protocol
-// has one fixed request, one readiness response and EOF to release the session.
+// Package tunwin implements an app-lifecycle reusable Windows TUN broker.
+// One authenticated elevated helper serves framed start/stop commands for the
+// parent YouYu.exe process and exits immediately on pipe EOF or parent exit.
 package tunwin
 
 import (
@@ -14,8 +15,6 @@ import (
 
 	"golang.org/x/sys/windows"
 )
-
-var errPeer = errors.New("无法确认 TUN 会话身份")
 
 func pipePath(id string) (*uint16, error) {
 	if len(id) != 48 {
@@ -79,12 +78,34 @@ const (
 // The buffer and OVERLAPPED must stay alive until the operation completes,
 // including on timeout. Do not let an absent peer hold the desktop lock.
 func pipeIO(ctx context.Context, h windows.Handle, op pipeOp, buffer []byte) error {
+	if op == connect {
+		return pipeIOOnce(ctx, h, connect, nil)
+	}
+	for len(buffer) > 0 {
+		n, err := pipeIOTransfer(ctx, h, op, buffer)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrUnexpectedEOF
+		}
+		buffer = buffer[n:]
+	}
+	return nil
+}
+
+func pipeIOOnce(ctx context.Context, h windows.Handle, op pipeOp, buffer []byte) error {
+	_, err := pipeIOTransfer(ctx, h, op, buffer)
+	return err
+}
+
+func pipeIOTransfer(ctx context.Context, h windows.Handle, op pipeOp, buffer []byte) (int, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return 0, err
 	}
 	event, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer windows.CloseHandle(event)
 	ov := &windows.Overlapped{HEvent: event}
@@ -94,14 +115,14 @@ func pipeIO(ctx context.Context, h windows.Handle, op pipeOp, buffer []byte) err
 	case connect:
 		err = windows.ConnectNamedPipe(h, ov)
 		if errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
-			return nil
+			return 0, nil
 		}
 	case send:
 		err = windows.WriteFile(h, buffer, &n, ov)
 	case receive:
 		err = windows.ReadFile(h, buffer, &n, ov)
 	default:
-		return errors.New("TUN 会话操作无效")
+		return 0, errors.New("TUN 会话操作无效")
 	}
 	if errors.Is(err, windows.ERROR_IO_PENDING) {
 		// Wake on cancellation without a polling timer while the user is connected.
@@ -112,16 +133,13 @@ func pipeIO(ctx context.Context, h windows.Handle, op pipeOp, buffer []byte) err
 			<-finished
 		}
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return 0, ctx.Err()
 		}
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if op != connect && int(n) != len(buffer) {
-		return io.ErrUnexpectedEOF
-	}
-	return nil
+	return int(n), nil
 }
 
 func alive(h windows.Handle) bool {
@@ -163,4 +181,7 @@ func sameLogin(peer windows.Handle, pid uint32) bool {
 	return err == nil && myErr == nil && me.User.Sid.Equals(user.User.Sid)
 }
 
-const handshakeTimeout = 15 * time.Second
+const (
+	handshakeTimeout = 15 * time.Second
+	stopTimeout      = 5 * time.Second
+)

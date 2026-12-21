@@ -25,102 +25,192 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func runPipeHelperFixture(t *testing.T, id string) {
+	// No UAC, device, routing change or privileged command in this fixture.
+	pipe, err := openPipe(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(pipe)
+	var parent uint32
+	if err = windows.GetNamedPipeServerProcessId(pipe, &parent); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = peerProcess(parent, filepath.Join(filepath.Dir(exe), "other.exe")); !errors.Is(err, errPeer) {
+		t.Fatal("accepted other executable")
+	}
+	peer, err := peerProcess(parent, exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(peer)
+	if !isChild(uint32(os.Getpid()), parent) {
+		t.Fatal("missing parent relationship")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	var opBuf [1]byte
+	for {
+		err = pipeIO(ctx, pipe, receive, opBuf[:])
+		if errors.Is(err, windows.ERROR_BROKEN_PIPE) {
+			return
+		}
+		if err != nil {
+			t.Fatal("unexpected pipe read error:", err)
+		}
+		switch opBuf[0] {
+		case opStart:
+			var payload [targetFrameSize]byte
+			if err = pipeIO(ctx, pipe, receive, payload[:]); err != nil {
+				t.Fatal(err)
+			}
+			target, err := decodeTarget(payload)
+			if err != nil {
+				t.Fatal("invalid start payload:", err)
+			}
+			if target.ProcessID != parent {
+				t.Fatalf("unexpected target pid=%d want=%d", target.ProcessID, parent)
+			}
+			// Simulate a rejected start (e.g. target verification failure) on sentinel port 49999.
+			status := respOK
+			if target.MixedPort == 49999 {
+				status = respErr
+			}
+			if err = pipeIO(ctx, pipe, send, []byte{status}); err != nil {
+				t.Fatal(err)
+			}
+		case opStop:
+			if err = pipeIO(ctx, pipe, send, []byte{respOK}); err != nil {
+				t.Fatal(err)
+			}
+		default:
+			t.Fatalf("unexpected opcode %d", opBuf[0])
+		}
+	}
+}
+
 func TestTunnelPipeBoundary(t *testing.T) {
 	if id := testPipeID; id != "" {
-		// No UAC, device, routing change or privileged command in this fixture.
-		pipe, err := openPipe(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer windows.CloseHandle(pipe)
-		var parent uint32
-		if err = windows.GetNamedPipeServerProcessId(pipe, &parent); err != nil {
-			t.Fatal(err)
-		}
-		exe, err := os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = peerProcess(parent, filepath.Join(filepath.Dir(exe), "other.exe")); !errors.Is(err, errPeer) {
-			t.Fatal("accepted other executable")
-		}
-		peer, err := peerProcess(parent, exe)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer windows.CloseHandle(peer)
-		if !isChild(uint32(os.Getpid()), parent) {
-			t.Fatal("missing parent relationship")
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
-		var frame [12]byte
-		if err = pipeIO(ctx, pipe, receive, frame[:]); err != nil {
-			t.Fatal(err)
-		}
-		expected, _ := encodeTarget(biz.TunnelTarget{ProcessID: parent, MixedPort: 40019, DNSPort: 42019})
-		if frame != expected {
-			t.Fatal("unexpected data in request")
-		}
-		if err = pipeIO(ctx, pipe, send, []byte{1}); err != nil {
-			t.Fatal(err)
-		}
-		err = pipeIO(ctx, pipe, receive, frame[:1])
-		if !errors.Is(err, windows.ERROR_BROKEN_PIPE) {
-			t.Fatal("did not see pipe closure", err)
-		}
+		runPipeHelperFixture(t, id)
 		return
 	}
 	if unsafe.Sizeof(shellExecuteInfo{}) != 112 {
 		t.Fatal("incorrect x64 shell structure")
 	}
+
+	launches := 0
 	launch := func(ctx context.Context, id string) (windows.Handle, error) {
+		launches++
 		// Exercise the direct path without requesting or changing privileges.
 		return launchForToken(ctx, id, true)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	lost := make(chan struct{}, 1)
+	lost := make(chan struct{}, 2)
 	c := Controller{OnUnexpectedExit: func() { lost <- struct{}{} }}
-	defer c.Call(ctx, "stop", biz.TunnelTarget{})
-	target := biz.TunnelTarget{ProcessID: uint32(os.Getpid()), MixedPort: 40019, DNSPort: 42019}
-	if err := c.Call(ctx, "authorize", target); err != nil || c.process != 0 || c.pipe != 0 {
+	defer c.Close()
+
+	first := biz.TunnelTarget{ProcessID: uint32(os.Getpid()), MixedPort: 40019, DNSPort: 42019}
+	second := biz.TunnelTarget{ProcessID: uint32(os.Getpid()), MixedPort: 40029, DNSPort: 42029}
+	rejected := biz.TunnelTarget{ProcessID: uint32(os.Getpid()), MixedPort: 49999, DNSPort: 42039}
+
+	if err := c.Call(ctx, "authorize", first); err != nil || c.process != 0 || c.pipe != 0 {
 		t.Fatal("preflight must accept the current token without starting a session", err)
 	}
-	if err := c.start(ctx, target, launch); err != nil {
+	if err := c.start(ctx, first, launch); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Call(ctx, "status", target); err != nil {
+	if launches != 1 {
+		t.Fatalf("expected 1 launch, got %d", launches)
+	}
+	firstHelperPID, err := windows.GetProcessId(c.process)
+	if err != nil || firstHelperPID == 0 {
+		t.Fatal("missing helper pid", err)
+	}
+	if err := c.Call(ctx, "status", first); err != nil {
 		t.Fatal(err)
 	}
-	another := target
+	another := first
 	another.MixedPort++
 	if err := c.Call(ctx, "status", another); err == nil {
 		t.Fatal("stale peer accepted")
 	}
+	// Duplicate start while active must fail without spawning another helper.
+	if err := c.start(ctx, second, launch); err == nil || launches != 1 {
+		t.Fatalf("active double-start should fail without relaunch: err=%v launches=%d", err, launches)
+	}
+
 	var helper windows.Handle
 	self := windows.CurrentProcess()
 	if err := windows.DuplicateHandle(self, c.process, self, &helper, windows.PROCESS_QUERY_LIMITED_INFORMATION, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	defer windows.CloseHandle(helper)
+
+	// Stop releases active TUN state but preserves the authenticated helper for zero-UAC reuse.
 	if err := c.Call(ctx, "stop", biz.TunnelTarget{}); err != nil {
 		t.Fatal(err)
-	}
-	var code uint32
-	if err := windows.GetExitCodeProcess(helper, &code); err != nil || code != 0 {
-		t.Fatal("helper did not exit cleanly", code, err)
 	}
 	select {
 	case <-lost:
 		t.Fatal("normal stop reported as a crash")
 	default:
 	}
-	if err := c.Call(ctx, "status", target); err == nil || c.process != 0 || c.pipe != 0 {
-		t.Fatal("handle leak after stop")
+	if err := c.Call(ctx, "status", first); err == nil {
+		t.Fatal("stopped session still reported active")
 	}
-	if err := c.start(ctx, target, launch); err != nil {
+	if c.process == 0 || c.pipe == 0 || !alive(c.process) {
+		t.Fatal("reusable helper was closed on normal stop")
+	}
+
+	// A rejected opStart returns errNotReady while keeping the healthy idle helper reusable.
+	if err := c.start(ctx, rejected, launch); !errors.Is(err, errNotReady) || launches != 1 {
+		t.Fatalf("rejected start should not trigger relaunch: err=%v launches=%d", err, launches)
+	}
+
+	// Second start with new ports reuses the exact same helper process (zero extra UAC).
+	if err := c.start(ctx, second, launch); err != nil {
 		t.Fatal(err)
+	}
+	if launches != 1 {
+		t.Fatalf("expected helper reuse with 1 launch, got %d", launches)
+	}
+	secondHelperPID, err := windows.GetProcessId(c.process)
+	if err != nil || secondHelperPID != firstHelperPID {
+		t.Fatalf("helper pid changed on reuse: got %d want %d", secondHelperPID, firstHelperPID)
+	}
+	if err := c.Call(ctx, "status", second); err != nil {
+		t.Fatal(err)
+	}
+
+	// Close terminates the helper cleanly with exit code 0 and zero handle leaks.
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var code uint32
+	if err := windows.GetExitCodeProcess(helper, &code); err != nil || code != 0 {
+		t.Fatal("helper did not exit cleanly on Close", code, err)
+	}
+	select {
+	case <-lost:
+		t.Fatal("normal Close reported as a crash")
+	default:
+	}
+	if c.process != 0 || c.pipe != 0 || c.active {
+		t.Fatal("handle leak after Close")
+	}
+
+	// Unexpected helper death while active triggers OnUnexpectedExit and allows rebuild.
+	if err := c.start(ctx, first, launch); err != nil {
+		t.Fatal(err)
+	}
+	if launches != 2 {
+		t.Fatalf("expected 2nd launch after Close, got %d", launches)
 	}
 	if err := windows.TerminateProcess(c.process, 1); err != nil {
 		t.Fatal(err)
@@ -131,6 +221,36 @@ func TestTunnelPipeBoundary(t *testing.T) {
 		t.Fatal("missed helper death")
 	}
 	if err := c.Call(ctx, "stop", biz.TunnelTarget{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unexpected helper death while idle must NOT trigger OnUnexpectedExit, and next start rebuilds.
+	if err := c.start(ctx, first, launch); err != nil {
+		t.Fatal(err)
+	}
+	if launches != 3 {
+		t.Fatalf("expected 3rd launch after crash recovery, got %d", launches)
+	}
+	if err := c.Call(ctx, "stop", biz.TunnelTarget{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.TerminateProcess(c.process, 1); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = windows.WaitForSingleObject(c.process, 2000)
+	time.Sleep(80 * time.Millisecond)
+	select {
+	case <-lost:
+		t.Fatal("idle helper death reported as active crash")
+	default:
+	}
+	if err := c.start(ctx, second, launch); err != nil {
+		t.Fatal("failed to rebuild after idle helper death:", err)
+	}
+	if launches != 4 {
+		t.Fatalf("expected 4th launch to rebuild dead idle helper, got %d", launches)
+	}
+	if err := c.Close(); err != nil {
 		t.Fatal(err)
 	}
 }

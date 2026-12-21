@@ -153,3 +153,128 @@ func TestWindowsCorePortOwnershipAndRelaySyntax(t *testing.T) {
 		t.Fatalf("relay syntax rejected: %v %s", err, out.String())
 	}
 }
+
+func TestServePipeSessionReuseAndCrash(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	// Scenario 1: start -> stop -> rejected start -> start(next) -> pipe EOF cleans up active relay.
+	server, id, err := createPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if server != 0 {
+			windows.CloseHandle(server)
+		}
+	}()
+	client, err := openPipe(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(client)
+	if err := pipeIO(ctx, server, connect, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	var startedTargets []biz.TunnelTarget
+	var stoppedCount int
+	var isReady bool
+	sessionDone := make(chan error, 1)
+	go func() {
+		sessionDone <- servePipeSession(ctx, client, 0, sessionHooks{
+			start: func(_ context.Context, target biz.TunnelTarget, _ <-chan pipeCommand) (*activeRelay, bool, error) {
+				startedTargets = append(startedTargets, target)
+				if target.MixedPort == 49999 {
+					return nil, false, errPeer
+				}
+				isReady = true
+				done := make(chan struct{})
+				return &activeRelay{
+					done: done,
+					release: func() {
+						stoppedCount++
+						isReady = false
+						close(done)
+					},
+				}, false, nil
+			},
+			alive:        func(windows.Handle) bool { return true },
+			ready:        func() bool { return isReady },
+			pollInterval: 50 * time.Millisecond,
+		})
+	}()
+
+	t1 := biz.TunnelTarget{ProcessID: 1001, MixedPort: 30001, DNSPort: 30002}
+	t2 := biz.TunnelTarget{ProcessID: 1002, MixedPort: 30011, DNSPort: 30012}
+	bad := biz.TunnelTarget{ProcessID: 1003, MixedPort: 49999, DNSPort: 30022}
+
+	f1, _ := encodeStartFrame(t1)
+	if ack, err := exchangeCommand(ctx, server, f1[:]); err != nil || ack != respOK {
+		t.Fatalf("first start failed: ack=%d err=%v", ack, err)
+	}
+	stopFrame := encodeStopFrame()
+	if ack, err := exchangeCommand(ctx, server, stopFrame[:]); err != nil || ack != respOK {
+		t.Fatalf("first stop failed: ack=%d err=%v", ack, err)
+	}
+	if stoppedCount != 1 {
+		t.Fatalf("expected 1 relay stop, got %d", stoppedCount)
+	}
+	// Idempotent stop while idle.
+	if ack, err := exchangeCommand(ctx, server, stopFrame[:]); err != nil || ack != respOK {
+		t.Fatalf("idle stop failed: ack=%d err=%v", ack, err)
+	}
+	// Rejected start returns respErr and leaves session alive.
+	fBad, _ := encodeStartFrame(bad)
+	if ack, err := exchangeCommand(ctx, server, fBad[:]); err != nil || ack != respErr {
+		t.Fatalf("expected respErr on bad start: ack=%d err=%v", ack, err)
+	}
+	// Second start succeeds in the same session.
+	f2, _ := encodeStartFrame(t2)
+	if ack, err := exchangeCommand(ctx, server, f2[:]); err != nil || ack != respOK {
+		t.Fatalf("second start failed: ack=%d err=%v", ack, err)
+	}
+	// Closing server pipe stops active relay and exits cleanly.
+	windows.CloseHandle(server)
+	server = 0
+	if err := <-sessionDone; err != nil {
+		t.Fatalf("session did not exit cleanly on EOF: %v", err)
+	}
+	if stoppedCount != 2 || len(startedTargets) != 3 || startedTargets[0] != t1 || startedTargets[2] != t2 {
+		t.Fatalf("unexpected lifecycle counts: stopped=%d targets=%+v", stoppedCount, startedTargets)
+	}
+
+	// Scenario 2: active relay crashes unexpectedly -> session exits with errNotReady.
+	server2, id2, err := createPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(server2)
+	client2, err := openPipe(id2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(client2)
+	if err := pipeIO(ctx, server2, connect, nil); err != nil {
+		t.Fatal(err)
+	}
+	relayCrash := make(chan struct{})
+	crashDone := make(chan error, 1)
+	go func() {
+		crashDone <- servePipeSession(ctx, client2, 0, sessionHooks{
+			start: func(_ context.Context, _ biz.TunnelTarget, _ <-chan pipeCommand) (*activeRelay, bool, error) {
+				return &activeRelay{done: relayCrash, release: func() {}}, false, nil
+			},
+			alive:        func(windows.Handle) bool { return true },
+			ready:        func() bool { return true },
+			pollInterval: 50 * time.Millisecond,
+		})
+	}()
+	if ack, err := exchangeCommand(ctx, server2, f1[:]); err != nil || ack != respOK {
+		t.Fatalf("crash scenario start failed: ack=%d err=%v", ack, err)
+	}
+	close(relayCrash)
+	if err := <-crashDone; err != errNotReady {
+		t.Fatalf("expected errNotReady on active relay crash, got %v", err)
+	}
+}
