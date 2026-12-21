@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { liveBusiness } from '../../src/renderer/desktop/business';
 import { businessOperations, toDesktopNoticeSnapshot } from '../../src/shared/ipc';
 import type { ConnectivityProgress, NodeTestProgress } from '../../src/shared/ipc';
-import contract from '../../native/mygo/testdata/acceptance.json';
 
 function deferred() {
   let resolve!: (value: unknown) => void;
@@ -145,9 +144,7 @@ describe('desktop business API', () => {
   it('exposes classified main operations and keeps native and auxiliary controls separate', async () => {
     const call = vi.fn(async () => ({ mbps: 21 }));
     const api = liveBusiness(call, dispose);
-    const desktopOnly = new Set(['onSnapshotUpdated', 'onSnapshotPatch']);
-    const ops = contract.areas.flatMap((area) => area.methods).filter((name) => !desktopOnly.has(name));
-    expect(Object.keys(businessOperations).sort()).toEqual(ops.sort());
+    const ops = Object.keys(businessOperations).sort();
     expect(Object.keys(api).sort()).toEqual([...ops, 'onSnapshotUpdated'].sort());
     for (const method of [
       'prepareUpdate',

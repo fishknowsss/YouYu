@@ -1,0 +1,215 @@
+import { DesktopMaterial } from '../desktop/Material';
+import type { AppSnapshot } from '../../shared/ipc';
+import { updatePresentation } from '../desktop/updatePresentation';
+import { BrandMark } from '../components/BrandMark';
+import { powerAction } from '../desktop/PowerButton';
+import { isActionErrorMessage, isActionNoticeMessage } from '../actionMessages';
+import { cloudConnectionHelp } from '../../shared/userFacingCopy';
+import type { ConnectionPhase, HomeProps } from './Home';
+
+const easyConnectionLabels: Record<ConnectionPhase, string> = {
+  starting: '正在连接',
+  running: '已连接',
+  stopping: '正在关闭',
+  stopped: '未连接',
+  failed: '连接失败'
+};
+
+export function EasyHome(props: HomeProps) {
+  const running = props.snapshot.status === 'running';
+  const failed = props.snapshot.status === 'failed';
+  const starting = props.busyLabel === '启动中' && !running;
+  const stopping = props.busyLabel === '停止中';
+  const action = powerAction(props.snapshot.status, props.busy, props.busyLabel);
+  const primaryLabel =
+    action === 'cancel'
+      ? '取消连接'
+      : action === 'stop'
+        ? '停止使用'
+        : action === 'start'
+          ? '一键连接'
+          : props.busyLabel || '处理中';
+  const connectionPhase: ConnectionPhase = starting
+    ? 'starting'
+    : stopping && running
+      ? 'stopping'
+      : failed
+        ? 'failed'
+        : running
+          ? 'running'
+          : 'stopped';
+  const boardClassName = [
+    'home-board',
+    'easy-board',
+    running ? 'is-running' : '',
+    failed && !starting ? 'is-failed' : '',
+    starting ? 'is-starting' : '',
+    stopping ? 'is-stopping' : ''
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const powerButtonClassName = [
+    'easy-power-button',
+    running ? 'running' : failed && !starting ? 'failed' : 'idle',
+    starting ? 'starting' : '',
+    stopping ? 'stopping' : ''
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  function handlePrimaryAction() {
+    if (action === 'stop' || action === 'cancel') {
+      props.onStop();
+      return;
+    }
+    props.onQuickStart(props.snapshot.subscriptionUrl);
+  }
+
+  return (
+    <div className="workspace easy-workspace">
+      <section className={boardClassName}>
+        <div className="launch-panel">
+          <button
+            className={powerButtonClassName}
+            data-connection-phase={connectionPhase}
+            disabled={!action}
+            onClick={handlePrimaryAction}
+            aria-label={primaryLabel}
+          >
+            <span className="startup-mark">
+              <BrandMark size="lg" />
+            </span>
+          </button>
+          <EasyConnectionFeedback phase={connectionPhase} />
+        </div>
+        <div className="easy-notice-stack">
+          {isActionNoticeMessage(props.message) && (
+            <aside
+              className="easy-info-notice"
+              data-youyu-floating=""
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              <DesktopMaterial kind="floating" />
+              <strong>{props.message}</strong>
+            </aside>
+          )}
+          {isActionErrorMessage(props.message) && (
+            <aside
+              className="easy-error-notice"
+              data-cloud-choice={props.message === cloudConnectionHelp || undefined}
+              data-youyu-floating=""
+              role="alert"
+              aria-atomic="true"
+            >
+              <DesktopMaterial kind="floating" />
+              <strong>{props.message}</strong>
+              {props.message !== cloudConnectionHelp && (
+                <button disabled={props.busy} onClick={props.onRepair}>
+                  修复
+                </button>
+              )}
+            </aside>
+          )}
+          <EasyUpdateNotice
+            snapshot={props.snapshot}
+            busy={props.busy}
+            busyLabel={props.busyLabel}
+            onCheckUpdate={props.onCheckUpdate}
+            onInstallUpdate={props.onInstallUpdate}
+          />
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function EasyConnectionFeedback({ phase }: { phase: ConnectionPhase }) {
+  return (
+    <span className={`easy-connection-feedback is-${phase}`} role="status" aria-live="polite" aria-atomic="true">
+      <span className="easy-connection-visual" aria-hidden="true">
+        <svg viewBox="0 0 24 24" focusable="false">
+          <circle className="easy-status-loader" cx="12" cy="12" r="8.5" pathLength="100" />
+          <path className="easy-status-check" d="m5.5 12.5 4.25 4.25L18.5 7.5" pathLength="1" />
+          <g className="easy-status-power">
+            <path d="M12 2.75v8.5" />
+            <path d="M6.4 6.7a8 8 0 1 0 11.2 0" pathLength="1" />
+          </g>
+          <g className="easy-status-off">
+            <path d="M12 2.75v8.5" />
+            <path d="M6.4 6.7a8 8 0 1 0 11.2 0" pathLength="1" />
+          </g>
+          <path className="easy-status-failure" d="m7 7 10 10M17 7 7 17" pathLength="1" />
+        </svg>
+      </span>
+      <span className="easy-connection-announcement">{easyConnectionLabels[phase]}</span>
+    </span>
+  );
+}
+
+function EasyUpdateNotice({
+  snapshot,
+  busy,
+  busyLabel,
+  onCheckUpdate,
+  onInstallUpdate
+}: {
+  snapshot: AppSnapshot;
+  busy: boolean;
+  busyLabel: string;
+  onCheckUpdate?: () => void;
+  onInstallUpdate: () => void;
+}) {
+  const { visible, active, ready, failed, installing, downloading, verifying, progress, label, text, transfer } =
+    updatePresentation(snapshot.update, busy, busyLabel);
+  if (!visible) return null;
+  const noticeClass = installing
+    ? 'is-installing'
+    : downloading
+      ? 'is-downloading'
+      : active
+        ? 'is-checking'
+        : ready
+          ? 'is-ready'
+          : 'is-failed';
+
+  return (
+    <aside
+      className={`easy-update-notice ${noticeClass}`}
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      aria-busy={active}
+      data-youyu-floating=""
+    >
+      <DesktopMaterial kind="floating" />
+      <div className="easy-update-copy">
+        <span>软件更新</span>
+        <strong>{text}</strong>
+      </div>
+      {downloading && (
+        <>
+          <div className={`easy-update-progress ${verifying ? 'is-verifying' : ''}`} aria-hidden="true">
+            <span style={{ width: `${progress}%` }} />
+          </div>
+          <span className="easy-update-transfer">{transfer}</span>
+        </>
+      )}
+      <div className="easy-update-action">
+        {active && <span className="update-activity-spinner" aria-hidden="true" />}
+        {failed && !active ? (
+          <button className="wide-button" disabled={busy || !onCheckUpdate} onClick={onCheckUpdate}>
+            重新检查
+          </button>
+        ) : ready ? (
+          <button className="wide-button" disabled={busy} onClick={onInstallUpdate}>
+            安装
+          </button>
+        ) : (
+          <span className="easy-update-state">{installing ? '即将重启' : label}</span>
+        )}
+      </div>
+    </aside>
+  );
+}

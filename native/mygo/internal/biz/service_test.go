@@ -393,7 +393,7 @@ func TestServiceSnapshotRateAndNetworkOverviewLifecycle(t *testing.T) {
 		case "/proxies":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"proxies": map[string]any{
-					"节点选择": map[string]any{"name": "节点选择", "type": "Selector", "now": "日本 01", "all": []string{"日本 01"}},
+					"节点选择":  map[string]any{"name": "节点选择", "type": "Selector", "now": "日本 01", "all": []string{"日本 01"}},
 					"日本 01": map[string]any{"name": "日本 01", "type": "Shadowsocks", "history": []any{map[string]any{"delay": 45}}},
 				},
 			})
