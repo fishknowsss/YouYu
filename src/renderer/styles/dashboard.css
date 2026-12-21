@@ -1332,10 +1332,10 @@
 }
 
 .node-filter {
-  width: 132px;
+  width: 116px;
   min-width: 0;
   height: var(--header-action-height);
-  padding: 0 12px;
+  padding: 0 10px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   color: var(--ink);
@@ -1348,9 +1348,113 @@
 }
 
 .list-panel {
+  container: node-panel / inline-size;
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 8px;
   min-height: 0;
   padding: 10px;
+}
+
+.list-panel.has-subbar {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.node-subbar {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.node-region-tabs {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 1px;
+}
+
+.node-region-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.node-region-tabs > button {
+  flex: none;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    border-color 130ms ease,
+    color 130ms ease;
+}
+
+.node-region-tabs > button small {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.node-region-tabs > button:hover:not(.active) {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.node-region-tabs > button.active {
+  border-color: color-mix(in oklab, var(--accent) 44%, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.node-region-tabs > button.active small {
+  color: var(--accent-strong);
+  opacity: 0.85;
+}
+
+.node-test-progress {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent-strong);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.node-test-track {
+  width: 64px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  overflow: hidden;
+}
+
+.node-test-track > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform 180ms ease;
 }
 
 .node-list {
@@ -1361,7 +1465,59 @@
   align-content: start;
   gap: var(--node-gap);
   overflow: auto;
+  overscroll-behavior: contain;
   padding-right: 2px;
+}
+
+.node-list.is-grid {
+  grid-template-columns: repeat(auto-fill, minmax(264px, 1fr));
+}
+
+.node-list.is-grid .node {
+  min-height: 82px;
+  contain-intrinsic-block-size: auto 82px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 6px;
+  padding: 9px 10px 8px;
+}
+
+.node-list.is-grid .node-main {
+  min-height: 0;
+  padding: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+
+.node-list.is-grid .delay {
+  width: auto;
+  min-width: 58px;
+  min-height: 26px;
+  padding: 2px 7px;
+  font-size: 12.5px;
+}
+
+.node-list.is-grid .mac-node-actions {
+  width: 100%;
+  justify-content: flex-end;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in oklab, var(--line) 72%, transparent);
+}
+
+.node-list.is-grid .node-test,
+.node-list.is-grid .mac-node-bw {
+  height: 28px;
+  font-size: 12px;
+}
+
+.node-list.is-grid .node-test {
+  width: 48px;
+}
+
+.node-list.is-grid .mac-node-bw {
+  min-width: 52px;
 }
 
 .node-list.windowed {
@@ -1436,24 +1592,35 @@
 
 .node-name {
   min-width: 0;
-  overflow: hidden;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   text-align: left;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow-wrap: anywhere;
   font-weight: var(--font-weight-bold);
   line-height: 1.25;
 }
 
+.node-name-text {
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
 .node-current-mark {
   display: inline-flex;
-  margin-left: 8px;
-  padding: 1px 5px;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
   border: 1px solid currentColor;
   border-radius: 999px;
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
+  font-size: 11px;
+  line-height: 1;
+  flex: none;
 }
 
 .node-test {

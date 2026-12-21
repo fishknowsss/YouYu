@@ -1,6 +1,15 @@
 import { memo, useDeferredValue, useMemo, useState } from 'react';
 import type { AppSnapshot } from '../../shared/ipc';
-import { NodeSortToggle, sortNodes, useNodeSort } from '../desktop/NodeControls';
+import {
+  buildRegionTabs,
+  extractNodeRegion,
+  isStrategyGroupNode,
+  NodeLayoutToggle,
+  NodeSortToggle,
+  sortNodes,
+  useNodeLayout,
+  useNodeSort
+} from '../desktop/NodeControls';
 import { NodeList } from '../components/NodeList';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 
@@ -34,14 +43,33 @@ function NodeSelectView({
   onCancelRefresh
 }: NodeSelectProps) {
   const [nodeSort, setNodeSort] = useNodeSort();
+  const [nodeLayout, setNodeLayout] = useNodeLayout();
+  const [regionKey, setRegionKey] = useState('all');
   const [filter, setFilter] = useState('');
   const query = useDeferredValue(filter.trim().toLocaleLowerCase());
+  const regionTabs = useMemo(() => buildRegionTabs(snapshot.nodes), [snapshot.nodes]);
+  const activeRegion = regionTabs.some((tab) => tab.key === regionKey) ? regionKey : 'all';
+
   const nodes = useMemo(() => {
-    const visible = query
-      ? snapshot.nodes.filter((node) => node.name.toLocaleLowerCase().includes(query))
-      : snapshot.nodes;
+    const visible = snapshot.nodes.filter((node) => {
+      if (activeRegion !== 'all' && extractNodeRegion(node.name)?.key !== activeRegion) return false;
+      if (query && !node.name.toLocaleLowerCase().includes(query)) return false;
+      return true;
+    });
     return sortNodes(visible, nodeSort);
-  }, [snapshot.nodes, query, nodeSort]);
+  }, [snapshot.nodes, activeRegion, query, nodeSort]);
+
+  const testProgress = useMemo(() => {
+    if (!testingAll) return null;
+    const targets = snapshot.nodes.filter((node) => !isStrategyGroupNode(node));
+    const total = targets.length || snapshot.nodes.length;
+    if (total === 0) return null;
+    const completed = (targets.length ? targets : snapshot.nodes).filter(
+      (node) => node.testState === 'tested' || node.testState === 'failed'
+    ).length;
+    return { completed, total, ratio: Math.min(1, completed / total) };
+  }, [testingAll, snapshot.nodes]);
+
   const exitDescription =
     snapshot.status !== 'running'
       ? '未连接'
@@ -55,9 +83,10 @@ function NodeSelectView({
     : '先保存订阅';
   const emptyText = snapshot.nodeListUnavailable
     ? '暂时无法读取节点'
-    : query && snapshot.nodes.length
+    : (query || activeRegion !== 'all') && snapshot.nodes.length
       ? '没有匹配的节点'
       : subscriptionEmptyText;
+  const showSubbar = regionTabs.length > 0 || testProgress !== null;
 
   return (
     <div className="workspace fill-space">
@@ -67,6 +96,7 @@ function NodeSelectView({
         actions={
           <>
             <NodeSortToggle sort={nodeSort} onChange={setNodeSort} />
+            <NodeLayoutToggle layout={nodeLayout} onChange={setNodeLayout} />
             <input
               className="node-filter"
               type="search"
@@ -101,9 +131,40 @@ function NodeSelectView({
           </>
         }
       />
-      <section className="panel list-panel">
+      <section className={`panel list-panel${showSubbar ? ' has-subbar' : ''}`}>
+        {showSubbar && (
+          <div className="node-subbar">
+            {regionTabs.length > 0 && (
+              <div className="node-region-tabs" role="group" aria-label="按地区筛选">
+                {regionTabs.map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    className={activeRegion === tab.key ? 'active' : undefined}
+                    aria-pressed={activeRegion === tab.key}
+                    onClick={() => setRegionKey(tab.key)}
+                  >
+                    <span>{tab.label}</span>
+                    <small>{tab.count}</small>
+                  </button>
+                ))}
+              </div>
+            )}
+            {testProgress && (
+              <div className="node-test-progress" role="status" aria-live="polite">
+                <span>
+                  已测 {testProgress.completed}/{testProgress.total}
+                </span>
+                <span className="node-test-track" aria-hidden="true">
+                  <span style={{ transform: `scaleX(${Math.max(0.06, testProgress.ratio)})` }} />
+                </span>
+              </div>
+            )}
+          </div>
+        )}
         <NodeList
           nodes={nodes}
+          layout={nodeLayout}
           selectionBusy={Boolean(snapshot.nodeListUnavailable) || (busy && !testingAll)}
           testingBusy={Boolean(snapshot.nodeListUnavailable) || busy}
           switchingNode={switchingNode}

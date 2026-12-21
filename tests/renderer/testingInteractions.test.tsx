@@ -151,6 +151,55 @@ describe('testing interactions', () => {
     await act(async () => rows[1]?.click());
     expect(rows[0]?.getAttribute('aria-selected')).toBe('false');
     expect(rows[1]?.getAttribute('aria-selected')).toBe('true');
+
+    const aiFilter = findButton(container, 'AI');
+    await act(async () => aiFilter?.click());
+    const filteredRows = [...container.querySelectorAll<HTMLElement>('.route-test-row')];
+    expect(filteredRows.length).toBeGreaterThan(0);
+    expect(filteredRows.length).toBeLessThan(rows.length);
+  });
+
+  it('filters nodes by region, toggles grid layout, and shows speed-test progress', async () => {
+    const base = await createRunningSnapshot();
+    const snapshot: AppSnapshot = {
+      ...base,
+      nodes: [
+        { name: '自动选择', delay: 90 },
+        { name: '日本 01', active: true, delay: 86, testState: 'tested' },
+        { name: '香港 01', delay: 112, testState: 'testing' },
+        { name: '美国 01', delay: 184, testState: 'failed' }
+      ]
+    };
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () =>
+      root?.render(
+        <NodeSelect
+          snapshot={snapshot}
+          busy
+          message=""
+          testingAll
+          onSelect={() => undefined}
+          onTestNode={() => undefined}
+          onTestAll={() => undefined}
+          onCancelTestAll={() => undefined}
+          onRefresh={() => undefined}
+        />
+      )
+    );
+
+    expect(container.querySelector('.node-test-progress')?.textContent).toContain('已测 2/3');
+    const jpTab = [...container.querySelectorAll<HTMLButtonElement>('.node-region-tabs button')].find((button) =>
+      button.textContent?.includes('日本')
+    );
+    await act(async () => jpTab?.click());
+    expect(container.querySelectorAll('.node')).toHaveLength(1);
+
+    const gridButton = container.querySelector<HTMLButtonElement>('button[aria-label="网格视图"]');
+    await act(async () => gridButton?.click());
+    expect(container.querySelector('.node-list')?.classList.contains('is-grid')).toBe(true);
   });
 
   it('marks the selected pet state without exposing a redundant header interaction', async () => {

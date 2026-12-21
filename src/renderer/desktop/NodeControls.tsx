@@ -2,33 +2,98 @@ import { useCallback, useState } from 'react';
 import type { ProxyNode } from '../../shared/ipc';
 
 export type NodeSort = 'default' | 'delay';
+export type NodeLayout = 'list' | 'grid';
 
-const STORAGE_KEY = 'youyu:mac:node-sort';
+export type NodeRegionTab = {
+  key: string;
+  label: string;
+  count: number;
+};
 
-function readInitialSort(): NodeSort {
+const SORT_STORAGE_KEY = 'youyu:mac:node-sort';
+const LAYOUT_STORAGE_KEY = 'youyu:node-layout';
+
+const regionMatchers: Array<{ key: string; label: string; pattern: RegExp }> = [
+  { key: 'hk', label: '香港', pattern: /香港|hong\s*kong|🇭🇰|\bhk\b|hk[-_\s\d]/i },
+  { key: 'tw', label: '台湾', pattern: /台湾|台灣|taiwan|🇹🇼|\btw\b|tw[-_\s\d]/i },
+  { key: 'jp', label: '日本', pattern: /日本|japan|tokyo|osaka|🇯🇵|\bjp\b|jp[-_\s\d]/i },
+  { key: 'sg', label: '新加坡', pattern: /新加坡|狮城|singapore|🇸🇬|\bsg\b|sg[-_\s\d]/i },
+  { key: 'us', label: '美国', pattern: /美国|美國|america|los\s*angeles|san\s*jose|seattle|🇺🇸|\busa?\b|us[-_\s\d]/i },
+  { key: 'kr', label: '韩国', pattern: /韩国|韓國|korea|seoul|🇰🇷|\bkr\b|kr[-_\s\d]/i },
+  {
+    key: 'eu',
+    label: '欧洲',
+    pattern: /英国|德國|德国|法国|荷兰|欧洲|london|frankfurt|paris|🇬🇧|🇩🇪|🇫🇷|🇳🇱|\b(?:uk|gb|de|fr|nl|eu)\b/i
+  }
+];
+
+function readStorage<T extends string>(key: string, valid: readonly T[], fallback: T): T {
   try {
-    return localStorage.getItem(STORAGE_KEY) === 'delay' ? 'delay' : 'default';
+    const value = localStorage.getItem(key) as T | null;
+    return value && valid.includes(value) ? value : fallback;
   } catch {
-    return 'default';
+    return fallback;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Restricted storage environment.
   }
 }
 
 export function useNodeSort(): [NodeSort, (next: NodeSort) => void] {
-  const [sort, setSortState] = useState<NodeSort>(readInitialSort);
+  const [sort, setSortState] = useState<NodeSort>(() => readStorage(SORT_STORAGE_KEY, ['default', 'delay'], 'default'));
   const setSort = useCallback((next: NodeSort) => {
     setSortState(next);
-    try {
-      localStorage.setItem(STORAGE_KEY, next);
-    } catch {
-      // Ignore storage failures in restricted contexts.
-    }
+    writeStorage(SORT_STORAGE_KEY, next);
   }, []);
   return [sort, setSort];
 }
 
-function isStrategyGroupNode(node: ProxyNode): boolean {
+export function useNodeLayout(): [NodeLayout, (next: NodeLayout) => void] {
+  const [layout, setLayoutState] = useState<NodeLayout>(() =>
+    readStorage(LAYOUT_STORAGE_KEY, ['list', 'grid'], 'list')
+  );
+  const setLayout = useCallback((next: NodeLayout) => {
+    setLayoutState(next);
+    writeStorage(LAYOUT_STORAGE_KEY, next);
+  }, []);
+  return [layout, setLayout];
+}
+
+export function isStrategyGroupNode(node: Pick<ProxyNode, 'name'>): boolean {
   const name = node.name.trim();
-  return name === '自动选择' || name === 'DIRECT' || name === 'REJECT';
+  return name === '自动选择' || name === '故障转移' || name === '负载均衡' || name === 'DIRECT' || name === 'REJECT';
+}
+
+export function extractNodeRegion(name: string): { key: string; label: string } | null {
+  if (isStrategyGroupNode({ name })) return null;
+  for (const matcher of regionMatchers) {
+    if (matcher.pattern.test(name)) return { key: matcher.key, label: matcher.label };
+  }
+  return { key: 'other', label: '其他' };
+}
+
+export function buildRegionTabs(nodes: ProxyNode[]): NodeRegionTab[] {
+  const counts = new Map<string, { label: string; count: number }>();
+  for (const node of nodes) {
+    const region = extractNodeRegion(node.name);
+    if (!region) continue;
+    const entry = counts.get(region.key);
+    if (entry) entry.count += 1;
+    else counts.set(region.key, { label: region.label, count: 1 });
+  }
+  if (counts.size < 2) return [];
+  const orderedKeys = [...regionMatchers.map((item) => item.key), 'other'];
+  const tabs: NodeRegionTab[] = [{ key: 'all', label: '全部', count: nodes.length }];
+  for (const key of orderedKeys) {
+    const entry = counts.get(key);
+    if (entry) tabs.push({ key, label: entry.label, count: entry.count });
+  }
+  return tabs;
 }
 
 function delayRank(node: ProxyNode): number {
@@ -40,7 +105,6 @@ function delayRank(node: ProxyNode): number {
 
 export function sortNodes(nodes: ProxyNode[], sort: NodeSort): ProxyNode[] {
   if (sort !== 'delay' || nodes.length < 2) return nodes;
-  // Stable sort preserves subscription order on ties.
   return nodes.slice().sort((a, b) => {
     const rank = delayRank(a);
     const diff = rank - delayRank(b);
@@ -83,6 +147,40 @@ export function NodeSortToggle({ sort, onChange }: { sort: NodeSort; onChange: (
         onClick={() => onChange('delay')}
       >
         按延迟
+      </button>
+    </div>
+  );
+}
+
+export function NodeLayoutToggle({ layout, onChange }: { layout: NodeLayout; onChange: (next: NodeLayout) => void }) {
+  return (
+    <div className="node-layout-toggle" role="group" aria-label="视图布局">
+      <button
+        type="button"
+        className={layout === 'list' ? 'active' : undefined}
+        aria-pressed={layout === 'list'}
+        aria-label="列表视图"
+        title="列表视图"
+        onClick={() => onChange('list')}
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className={layout === 'grid' ? 'active' : undefined}
+        aria-pressed={layout === 'grid'}
+        aria-label="网格视图"
+        title="网格视图"
+        onClick={() => onChange('grid')}
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="2.2" y="2.2" width="4.6" height="4.6" rx="1" />
+          <rect x="9.2" y="2.2" width="4.6" height="4.6" rx="1" />
+          <rect x="2.2" y="9.2" width="4.6" height="4.6" rx="1" />
+          <rect x="9.2" y="9.2" width="4.6" height="4.6" rx="1" />
+        </svg>
       </button>
     </div>
   );

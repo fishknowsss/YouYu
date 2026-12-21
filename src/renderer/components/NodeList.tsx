@@ -1,10 +1,11 @@
 import { NodeBandwidth } from '../desktop/NodeBandwidth';
-import { findFastestNodeName } from '../desktop/NodeControls';
+import { findFastestNodeName, type NodeLayout } from '../desktop/NodeControls';
 import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ProxyNode } from '../../shared/ipc';
 
 type NodeListProps = {
   nodes: ProxyNode[];
+  layout?: NodeLayout;
   selectionBusy: boolean;
   testingBusy: boolean;
   switchingNode?: string;
@@ -13,13 +14,11 @@ type NodeListProps = {
   onTestNode: (name: string) => void;
 };
 
-// Short lists cost less to render directly. For large subscriptions, keep
-// the same scrolling element, row controls and DOM order as the full list.
 const windowThreshold = 320;
 const overscan = 8;
 
 export function NodeList(props: NodeListProps) {
-  const { nodes, emptyText = '先更新订阅' } = props;
+  const { nodes, layout = 'list', emptyText = '先更新订阅' } = props;
   const fastest = useMemo(() => findFastestNodeName(nodes), [nodes]);
   if (!nodes.length) return <div className="empty">{emptyText}</div>;
   const row = (node: ProxyNode, index: number) => (
@@ -36,9 +35,9 @@ export function NodeList(props: NodeListProps) {
       count={nodes.length}
     />
   );
-  if (nodes.length > windowThreshold) return <WindowedNodes nodes={nodes} row={row} />;
+  if (layout === 'list' && nodes.length > windowThreshold) return <WindowedNodes nodes={nodes} row={row} />;
   return (
-    <div className="node-list" role="list" aria-label="节点">
+    <div className={`node-list${layout === 'grid' ? ' is-grid' : ''}`} role="list" aria-label="节点">
       {nodes.map(row)}
     </div>
   );
@@ -55,8 +54,6 @@ function WindowedNodes({ nodes, row }: { nodes: ProxyNode[]; row: (node: ProxyNo
   useLayoutEffect(() => {
     const element = list.current!;
     const update = () => {
-      // Work in CSS pixels, including system scaling. A missing final gap is
-      // smaller than one row and covered by the overscan in both directions.
       const pitch = element.scrollHeight / count;
       if (!pitch) return;
       const first = Math.floor(element.scrollTop / pitch / overscan) * overscan;
@@ -74,8 +71,6 @@ function WindowedNodes({ nodes, row }: { nodes: ProxyNode[]; row: (node: ProxyNo
     };
   }, [count]);
 
-  // Tab and Shift+Tab can enter from either end. A keyboard focus and its
-  // neighbours survive an independent mouse scroll or a re-sort.
   const mounted = new Set([0, count - 1, currentIndex, focusIndex - 1, focusIndex, focusIndex + 1]);
   for (let i = range.start; i < range.end; i++) mounted.add(i);
   let next = 0;
@@ -146,7 +141,7 @@ const NodeRow = memo(function NodeRow({
     <div className={className} role="listitem" aria-posinset={index + 1} aria-setsize={count}>
       <button className="node-main" disabled={selectionDisabled} aria-pressed={active} onClick={() => onSelect(name)}>
         <span className="node-name">
-          {name}
+          <span className="node-name-text">{name}</span>
           {active && <span className="node-current-mark">当前</span>}
           {fastest && <span className="mac-node-fastest-mark">最快</span>}
         </span>

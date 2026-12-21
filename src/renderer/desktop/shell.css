@@ -144,13 +144,16 @@ html.youyu-desktop {
   min-height: 30px;
   align-items: center;
 }
-.youyu-desktop .test-workspace .workspace-header .wide-button {
+.youyu-desktop .test-workspace .workspace-header .wide-button,
+.youyu-desktop .test-workspace .workspace-header .test-copy-button {
   height: 28px;
   min-height: 28px;
-  min-width: 78px;
-  padding: 0 12px;
+  padding: 0 11px;
   font-size: 12.5px;
   line-height: 1;
+}
+.youyu-desktop .test-workspace .workspace-header .wide-button {
+  min-width: 74px;
 }
 .youyu-desktop .test-panel {
   min-height: 0;
@@ -159,16 +162,27 @@ html.youyu-desktop {
   gap: 6px;
 }
 .youyu-desktop .test-summary {
-  gap: 8px;
+  gap: 6px;
 }
 .youyu-desktop .test-summary-item {
   height: 30px;
   min-height: 30px;
-  padding: 0 11px;
+  padding: 0 9px;
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
+}
+.youyu-desktop .test-filter-tabs {
+  border-color: var(--mac-track-border);
+  background: var(--mac-track-bg);
+  box-shadow: var(--mac-track-shadow);
+  border-radius: var(--mac-control-radius);
+}
+.youyu-desktop .test-filter-tabs > button.active {
+  background: var(--mac-btn-bg);
+  border-color: var(--mac-btn-border);
+  box-shadow: var(--mac-btn-shadow);
 }
 .youyu-desktop .route-test-table {
   min-height: 0;
@@ -189,12 +203,19 @@ html.youyu-desktop {
   flex-direction: column;
   overflow: hidden;
 }
+.youyu-desktop .route-test-body.is-filtered {
+  overflow: auto;
+}
 .youyu-desktop .route-test-row {
   flex: 1 1 0;
   min-height: 0;
   padding-block: 0;
   font-size: 12px;
   line-height: 17px;
+}
+.youyu-desktop .route-test-body.is-filtered .route-test-row {
+  flex: 0 0 32px;
+  height: 32px;
 }
 .youyu-desktop .route-test-row .test-service-name {
   font-size: 12.5px;
@@ -414,6 +435,9 @@ html.youyu-desktop {
     border-color 140ms ease,
     box-shadow 140ms ease;
 }
+.youyu-desktop .node-list.is-grid .node {
+  grid-template-columns: minmax(0, 1fr);
+}
 .youyu-desktop .node:hover {
   box-shadow: var(--mac-card-hover-shadow);
 }
@@ -604,7 +628,7 @@ html.youyu-desktop {
 .youyu-desktop .node.switching {
   transform: none;
 }
-.youyu-desktop .mac-node-sort {
+.youyu-desktop :is(.mac-node-sort, .node-layout-toggle) {
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -616,7 +640,7 @@ html.youyu-desktop {
   box-shadow: var(--mac-track-shadow);
   flex: none;
 }
-.youyu-desktop .mac-node-sort > button {
+.youyu-desktop :is(.mac-node-sort, .node-layout-toggle) > button {
   height: calc(var(--header-action-height, 36px) - 8px);
   padding: 0 10px;
   border: 1px solid transparent;
@@ -634,22 +658,48 @@ html.youyu-desktop {
     border-color 130ms ease,
     box-shadow 130ms ease;
 }
-.youyu-desktop .mac-node-sort > button:not(.active):hover {
+.youyu-desktop :is(.mac-node-sort, .node-layout-toggle) > button:not(.active):hover {
   color: var(--ink);
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
-.youyu-desktop .mac-node-sort > button.active {
+.youyu-desktop :is(.mac-node-sort, .node-layout-toggle) > button.active {
   background: var(--mac-btn-bg);
   border-color: var(--mac-btn-border);
   color: var(--accent-strong);
   box-shadow: var(--mac-btn-shadow);
+}
+.youyu-desktop .node-layout-toggle > button {
+  width: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.youyu-desktop .node-layout-toggle svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.youyu-desktop .node-region-tabs > button {
+  background: var(--mac-btn-bg);
+  border-color: var(--mac-btn-border);
+  box-shadow: var(--mac-btn-shadow);
+}
+.youyu-desktop .node-region-tabs > button.active {
+  background: var(--mac-tint-btn-bg);
+  border-color: var(--mac-tint-btn-border);
+  color: var(--mac-tint-btn-color);
+  box-shadow: var(--mac-tint-btn-shadow);
 }
 .youyu-desktop .mac-node-fastest-mark {
   display: inline-flex;
   align-items: center;
   height: 18px;
   padding: 0 6px;
-  margin-left: 6px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--success) 34%, transparent);
   background: color-mix(in srgb, var(--success) 13%, transparent);

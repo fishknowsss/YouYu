@@ -38,15 +38,19 @@
   .route-test-head-row,
   .route-test-row {
     grid-template-columns:
-      minmax(70px, 1fr)
-      50px
-      58px
-      minmax(92px, 1fr)
-      56px
+      minmax(84px, 1.08fr)
+      48px
       54px
-      minmax(94px, 1fr)
-      46px;
-    gap: 5px;
+      minmax(92px, 1fr)
+      62px
+      60px
+      minmax(98px, 1.12fr)
+      48px;
+    gap: 6px;
+  }
+
+  .test-overview-bar {
+    gap: 6px;
   }
 
   .test-detail-strip {

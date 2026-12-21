@@ -2,27 +2,36 @@
   min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-rows: 34px minmax(0, 1fr) 42px;
+  grid-template-rows: 32px minmax(0, 1fr) 42px;
   gap: 6px;
   overflow: hidden;
+}
+
+.test-overview-bar {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
 }
 
 .test-summary {
   min-width: 0;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
 }
 
 .test-summary-item {
   min-width: 0;
+  height: 30px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 0 10px;
+  padding: 0 9px;
   background: #fff;
 }
 
@@ -36,8 +45,9 @@
 .test-summary-item strong {
   min-width: 0;
   color: var(--ink);
-  font-size: var(--font-size-action);
+  font-size: var(--font-size-body-small);
   font-weight: var(--font-weight-bold);
+  font-variant-numeric: tabular-nums;
   line-height: var(--line-height-action);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -50,6 +60,56 @@
 
 .test-summary-item.failed strong {
   color: var(--danger);
+}
+
+.test-filter-tabs {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  flex: none;
+}
+
+.test-filter-tabs > button {
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    color 130ms ease,
+    border-color 130ms ease;
+}
+
+.test-filter-tabs > button small {
+  color: var(--danger);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.test-filter-tabs > button:hover:not(.active) {
+  color: var(--ink);
+}
+
+.test-filter-tabs > button.active {
+  background: var(--panel);
+  border-color: var(--line-strong);
+  color: var(--accent-strong);
 }
 
 .route-test-table {
@@ -68,16 +128,16 @@
   min-width: 0;
   display: grid;
   grid-template-columns:
-    minmax(78px, 1fr)
-    54px
-    60px
-    minmax(102px, 1fr)
-    62px
-    58px
-    minmax(112px, 1.2fr)
-    48px;
+    minmax(88px, 1.08fr)
+    50px
+    56px
+    minmax(98px, 1fr)
+    66px
+    64px
+    minmax(106px, 1.15fr)
+    50px;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 
 .route-test-head {
@@ -102,12 +162,33 @@
   justify-self: center;
 }
 
+.route-test-head-row span:nth-child(6) {
+  text-align: right;
+  padding-inline-end: 8px;
+}
+
 .route-test-body {
   min-width: 0;
   min-height: 0;
   display: grid;
   grid-auto-rows: minmax(22px, 1fr);
   overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.route-test-body.is-filtered {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+
+.route-test-empty {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: var(--font-size-body-small);
+  font-weight: 600;
 }
 
 .route-test-row {
@@ -125,13 +206,16 @@
   border-bottom: 0;
 }
 
-.route-test-row:hover,
-.route-test-row.active {
+.route-test-row:hover {
   background: var(--accent-tint);
 }
 
 .route-test-row.active {
-  box-shadow: inset 4px 0 0 var(--accent-strong);
+  background: color-mix(in oklab, var(--accent) 9%, var(--panel));
+}
+
+.route-test-row.active .test-service-name {
+  color: var(--accent-strong);
 }
 
 .route-test-row:focus-visible {
@@ -162,6 +246,7 @@
 .test-number {
   color: var(--ink-soft);
   text-align: right;
+  padding-inline-end: 8px;
 }
 
 .test-ip {
@@ -171,6 +256,12 @@
 .test-region,
 .test-chain {
   color: var(--ink-soft);
+}
+
+.route-test-row .is-empty {
+  color: var(--muted);
+  opacity: 0.56;
+  font-weight: 500;
 }
 
 .test-category {

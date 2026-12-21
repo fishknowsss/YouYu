@@ -18,7 +18,11 @@ const baseNodes: ProxyNode[] = [
   { name: '香港 01', delay: 118 },
   { name: '香港 02', delay: 151 },
   { name: '日本 01', delay: 96 },
-  { name: '新加坡 01', delay: 138 }
+  { name: '日本 02', delay: 114 },
+  { name: '台湾 01', delay: 126 },
+  { name: '新加坡 01', delay: 138 },
+  { name: '美国 01', delay: 184 },
+  { name: '英国 01', delay: 228 }
 ];
 
 const sampleTimings: Record<ConnectivityServiceKey, { totalMs: number; ip?: string; region?: string }> = {
@@ -42,9 +46,13 @@ const devConnectivity = connectivityServices.map((service) => ({ ...service, ...
 
 const demoBandwidthByNode: Record<string, number> = {
   '日本 01': 196.4,
+  '日本 02': 174.8,
   '香港 01': 168.2,
+  '台湾 01': 154.1,
   '新加坡 01': 142.7,
-  '香港 02': 118.5
+  '香港 02': 118.5,
+  '美国 01': 129.3,
+  '英国 01': 102.6
 };
 
 export function createDevYouYuApi(
@@ -169,6 +177,7 @@ export function createDevYouYuApi(
   const demoNetworkNodes = [
     { match: ['新加坡', 'sg'], publicIP: '198.51.100.18', region: '新加坡', colo: 'SIN' },
     { match: ['美国', 'us'], publicIP: '192.0.2.42', region: '美国', colo: 'SJC' },
+    { match: ['英国', '德国', '法国', '欧洲', 'uk', 'eu'], publicIP: '192.0.2.76', region: '英国', colo: 'LHR' },
     { match: ['台湾', 'tw'], publicIP: '198.51.100.56', region: '中国台湾', colo: 'TPE' },
     { match: ['韩国', 'kr'], publicIP: '203.0.113.64', region: '韩国', colo: 'ICN' },
     { match: ['香港', 'hk'], publicIP: '203.0.113.88', region: '中国香港', colo: 'HKG' }
@@ -341,12 +350,22 @@ export function createDevYouYuApi(
             : snapshot.nodeHealth
       });
     },
-    async testAllNodes() {
+    async testAllNodes(_request, onProgress) {
+      const nextNodes = withNodes(snapshot.currentNode).map((node, index) => ({
+        ...node,
+        delay: 78 + index * 17,
+        testState: 'tested' as const
+      }));
+      if (onProgress && options.liveTraffic) {
+        onProgress(nextNodes.map((node, index) => ({ index, name: node.name, testState: 'testing' as const })));
+        for (let index = 0; index < nextNodes.length; index += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 65));
+          const node = nextNodes[index];
+          onProgress([{ index, name: node.name, delay: node.delay, testState: 'tested' }]);
+        }
+      }
       return publish({
-        nodes: withNodes(snapshot.currentNode).map((node, index) => ({
-          ...node,
-          delay: 78 + index * 19
-        })),
+        nodes: nextNodes,
         nodeHealth: createDevNodeHealth(snapshot.currentNode, 78)
       });
     },

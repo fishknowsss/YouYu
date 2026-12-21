@@ -20,9 +20,18 @@ type TestRow = ConnectivityResult & {
 
 type TestResults = Record<ConnectivityServiceKey, TestRow>;
 type ConnectivityApi = NonNullable<Window['youyu']>;
+type TestCategoryFilter = 'all' | 'ai' | 'special' | 'global' | 'issues';
 
 const maxCacheEntries = 12;
 const connectivityCache = new Map<string, { results: TestResults; activeKey: ConnectivityServiceKey }>();
+
+const categoryFilters: Array<{ key: TestCategoryFilter; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'ai', label: 'AI' },
+  { key: 'special', label: '专项' },
+  { key: 'global', label: '国际' },
+  { key: 'issues', label: '异常' }
+];
 
 export const TestPage = memo(TestPageView, areTestPagePropsEqual);
 
@@ -41,17 +50,22 @@ function areTestPagePropsEqual(previous: TestPageProps, next: TestPageProps): bo
 function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: string }) {
   const [results, setResults] = useState<TestResults>(() => getCachedResults(cacheKey));
   const [activeKey, setActiveKey] = useState<ConnectivityServiceKey>(() => getCachedActiveKey(cacheKey));
+  const [categoryFilter, setCategoryFilter] = useState<TestCategoryFilter>('all');
+  const [copied, setCopied] = useState(false);
   const [busyAll, setBusyAll] = useState(false);
   const [stoppingAll, setStoppingAll] = useState(false);
   const activeRef = useRef(true);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const runGenerationRef = useRef(0);
   const individualRunsRef = useRef(new Map<ConnectivityServiceKey, symbol>());
   const activeRequestIdsRef = useRef(new Set<string>());
   const apiReady = Boolean(window.youyu);
   const proxyReady = snapshot.status === 'running';
-  const rows = useMemo(() => services.map((service) => results[service.key]), [results]);
+  const allRows = useMemo(() => services.map((service) => results[service.key]), [results]);
+  const rows = useMemo(() => filterTestRows(allRows, categoryFilter), [allRows, categoryFilter]);
   const active = results[activeKey];
-  const summary = getSummary(rows);
+  const summary = useMemo(() => getSummary(allRows), [allRows]);
+  const testedCount = allRows.filter((row) => !row.testing && row.status !== 'untested').length;
 
   useEffect(() => {
     const activeRequestIds = activeRequestIdsRef.current;
@@ -59,6 +73,7 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
     activeRef.current = true;
     return () => {
       activeRef.current = false;
+      clearTimeout(copyTimerRef.current);
       runGenerationRef.current += 1;
       individualRuns.clear();
       const api = window.youyu;
@@ -139,6 +154,21 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
     }
   }
 
+  async function copySummary() {
+    if (testedCount === 0 || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(formatSummaryText(snapshot.currentNode, allRows, summary));
+      if (!activeRef.current) return;
+      setCopied(true);
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        if (activeRef.current) setCopied(false);
+      }, 1800);
+    } catch {
+      // Clipboard denied in headless/sandbox environments.
+    }
+  }
+
   function selectActiveKey(key: ConnectivityServiceKey) {
     setCachedActiveKey(cacheKey, key);
     setActiveKey(key);
@@ -170,29 +200,61 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
     }
   }
 
+  const headerDescription = !proxyReady
+    ? '开启代理后可测各站点连通状态'
+    : busyAll
+      ? `当前节点：${snapshot.currentNode} · 已测 ${testedCount}/${services.length}`
+      : `当前节点：${snapshot.currentNode}`;
+
   return (
     <section className="workspace advanced-workspace test-workspace" aria-label="测试">
       <WorkspaceHeader
         title="测试"
-        description={proxyReady ? `当前节点：${snapshot.currentNode}` : '开启代理后可测各站点连通状态'}
+        description={headerDescription}
         actions={
-          <button
-            className="wide-button"
-            disabled={!apiReady || !proxyReady || stoppingAll || (!busyAll && individualRunsRef.current.size > 0)}
-            onClick={() => void (busyAll ? stopAll() : testAll())}
-            aria-pressed={busyAll}
-          >
-            {stoppingAll ? '停止中' : busyAll ? '停止' : '测全部'}
-          </button>
+          <>
+            <button
+              type="button"
+              className="secondary-button test-copy-button"
+              disabled={testedCount === 0}
+              onClick={() => void copySummary()}
+            >
+              {copied ? '已复制' : '复制摘要'}
+            </button>
+            <button
+              className="wide-button"
+              disabled={!apiReady || !proxyReady || stoppingAll || (!busyAll && individualRunsRef.current.size > 0)}
+              onClick={() => void (busyAll ? stopAll() : testAll())}
+              aria-pressed={busyAll}
+            >
+              {stoppingAll ? '停止中' : busyAll ? '停止' : '测全部'}
+            </button>
+          </>
         }
       />
 
       <div className="test-panel">
-        <div className="test-summary" aria-label="测试概览">
-          <SummaryItem label="可用" value={summary.available} tone="available" />
-          <SummaryItem label="受限" value={summary.blocked} tone="failed" />
-          <SummaryItem label="出口" value={summary.ipCount} />
-          <SummaryItem label="平均" value={summary.averageMs ? `${summary.averageMs} ms` : '-'} />
+        <div className="test-overview-bar">
+          <div className="test-summary" aria-label="测试概览">
+            <SummaryItem label="可用" value={summary.available} tone="available" />
+            <SummaryItem label="受限" value={summary.blocked} tone="failed" />
+            <SummaryItem label="出口" value={summary.ipCount} />
+            <SummaryItem label="平均" value={summary.averageMs ? `${summary.averageMs} ms` : '—'} />
+          </div>
+          <div className="test-filter-tabs" role="group" aria-label="站点分类筛选">
+            {categoryFilters.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                className={categoryFilter === item.key ? 'active' : undefined}
+                aria-pressed={categoryFilter === item.key}
+                onClick={() => setCategoryFilter(item.key)}
+              >
+                {item.label}
+                {item.key === 'issues' && summary.blocked > 0 && <small>{summary.blocked}</small>}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="route-test-table" role="table" aria-label="网站分流测试">
@@ -208,57 +270,66 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
               <span role="columnheader" aria-label="操作" />
             </div>
           </div>
-          <div className="route-test-body" role="rowgroup">
-            {rows.map((row) => (
-              <div
-                key={row.key}
-                className={`route-test-row ${activeKey === row.key ? 'active' : ''}`}
-                role="row"
-                tabIndex={0}
-                aria-selected={activeKey === row.key}
-                onClick={() => selectActiveKey(row.key)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    selectActiveKey(row.key);
-                  }
-                }}
-              >
-                <span className="test-service-name" role="cell">
-                  {row.name}
-                </span>
-                <span className={`test-category ${row.category ?? 'global'}`} role="cell">
-                  {getCategoryText(row.category)}
-                </span>
-                <span className={`test-status ${getStatusClass(row.status, row.testing)}`} role="cell">
-                  {row.testing ? '测试中' : row.statusText}
-                </span>
-                <span className="test-ip" role="cell">
-                  {row.ip || '-'}
-                </span>
-                <span className="test-region" role="cell">
-                  {row.region || '-'}
-                </span>
-                <span className="test-number" role="cell">
-                  {formatMs(row.timings.totalMs)}
-                </span>
-                <span className="test-chain" role="cell">
-                  {row.chains?.length ? row.chains.join(' / ') : '-'}
-                </span>
-                <span className="test-retry-cell" role="cell">
-                  <button
-                    className="test-retry"
-                    disabled={!apiReady || !proxyReady || row.testing || busyAll}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void testOne(row.key);
-                    }}
-                  >
-                    重测
-                  </button>
-                </span>
+          <div className={`route-test-body${categoryFilter !== 'all' ? ' is-filtered' : ''}`} role="rowgroup">
+            {rows.length === 0 ? (
+              <div className="route-test-empty">
+                {categoryFilter === 'issues' ? '当前没有受限或失败站点' : '该分类下暂无站点'}
               </div>
-            ))}
+            ) : (
+              rows.map((row) => (
+                <div
+                  key={row.key}
+                  className={`route-test-row ${activeKey === row.key ? 'active' : ''}`}
+                  role="row"
+                  tabIndex={0}
+                  aria-selected={activeKey === row.key}
+                  onClick={() => selectActiveKey(row.key)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      selectActiveKey(row.key);
+                    }
+                  }}
+                >
+                  <span className="test-service-name" role="cell">
+                    {row.name}
+                  </span>
+                  <span className={`test-category ${row.category ?? 'global'}`} role="cell">
+                    {getCategoryText(row.category)}
+                  </span>
+                  <span className={`test-status ${getStatusClass(row.status, row.testing)}`} role="cell">
+                    {row.testing ? '测试中' : row.statusText}
+                  </span>
+                  <span className={`test-ip${row.ip ? '' : ' is-empty'}`} role="cell">
+                    {row.ip || '—'}
+                  </span>
+                  <span className={`test-region${row.region ? '' : ' is-empty'}`} role="cell">
+                    {row.region || '—'}
+                  </span>
+                  <span
+                    className={`test-number${typeof row.timings.totalMs === 'number' && row.timings.totalMs > 0 ? '' : ' is-empty'}`}
+                    role="cell"
+                  >
+                    {formatMs(row.timings.totalMs)}
+                  </span>
+                  <span className={`test-chain${row.chains?.length ? '' : ' is-empty'}`} role="cell">
+                    {row.chains?.length ? row.chains.join(' / ') : '—'}
+                  </span>
+                  <span className="test-retry-cell" role="cell">
+                    <button
+                      className="test-retry"
+                      disabled={!apiReady || !proxyReady || row.testing || busyAll}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void testOne(row.key);
+                      }}
+                    >
+                      重测
+                    </button>
+                  </span>
+                </div>
+              ))
+            )}
           </div>
         </div>
 
@@ -277,7 +348,7 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
           </div>
           <div>
             <span>HTTP</span>
-            <strong>{active.httpCode ?? '-'}</strong>
+            <strong>{active.httpCode ?? '—'}</strong>
           </div>
           {active.error && (
             <div className="test-detail-error">
@@ -300,8 +371,38 @@ function SummaryItem({ label, value, tone }: { label: string; value: number | st
   );
 }
 
-// Traffic and update events keep the immutable nodes array. Sorting and
-// serializing a large roster is only necessary when the array itself changes.
+function filterTestRows(rows: TestRow[], filter: TestCategoryFilter): TestRow[] {
+  if (filter === 'all') return rows;
+  if (filter === 'issues') {
+    return rows.filter((row) => row.status === 'blocked' || row.status === 'timeout' || row.status === 'failed');
+  }
+  return rows.filter((row) => (row.category ?? 'global') === filter);
+}
+
+function formatSummaryText(
+  nodeName: string,
+  rows: TestRow[],
+  summary: { available: number; blocked: number; ipCount: number; averageMs?: number }
+): string {
+  const header = [
+    `节点: ${nodeName}`,
+    `可用 ${summary.available}/${rows.length}`,
+    `受限 ${summary.blocked}`,
+    `出口 ${summary.ipCount}`,
+    summary.averageMs ? `平均 ${summary.averageMs} ms` : ''
+  ]
+    .filter(Boolean)
+    .join(' | ');
+  const lines = rows
+    .filter((row) => row.status !== 'untested')
+    .map((row) => {
+      const ms = typeof row.timings.totalMs === 'number' && row.timings.totalMs > 0 ? `${row.timings.totalMs}ms` : '-';
+      const ip = row.ip ? ` ${row.ip}${row.region ? `(${row.region})` : ''}` : '';
+      return `${row.name}: ${row.statusText} ${ms}${ip}${row.error ? ` [${row.error}]` : ''}`;
+    });
+  return [header, ...lines].join('\n');
+}
+
 const rosterKeys = new WeakMap<AppSnapshot['nodes'], string>();
 
 export function getConnectivityCacheKey(snapshot: AppSnapshot): string {
@@ -459,10 +560,10 @@ function getCategoryText(category?: ConnectivityCategory): string {
 }
 
 function formatMs(value?: number): string {
-  return typeof value === 'number' && value > 0 ? `${value} ms` : '-';
+  return typeof value === 'number' && value > 0 ? `${value} ms` : '—';
 }
 
 function formatRule(result: TestRow): string {
-  if (!result.rule) return '-';
+  if (!result.rule) return '—';
   return result.rulePayload ? `${result.rule} ${result.rulePayload}` : result.rule;
 }

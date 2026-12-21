@@ -48,6 +48,33 @@
 :where([data-theme='dark']).youyu-desktop .node.active.switching {
   background: #3f3157;
 }
+:where([data-theme='dark']).youyu-desktop .node.active .delay {
+  background: var(--mac-track-bg);
+}
+:where([data-theme='dark']).youyu-desktop .node-region-tabs > button {
+  background: var(--panel);
+  border-color: var(--line);
+}
+:where([data-theme='dark']).youyu-desktop .node-region-tabs > button.active {
+  background: var(--accent-soft);
+  border-color: color-mix(in oklab, var(--accent-strong) 42%, var(--line));
+  color: var(--accent-strong);
+}
+:where([data-theme='dark']).youyu-desktop .node-test-track {
+  background: var(--accent-soft);
+}
+:where([data-theme='dark']).youyu-desktop .node-test-track > span {
+  background: var(--accent-strong);
+}
+:where([data-theme='dark']).youyu-desktop .test-filter-tabs {
+  background: var(--mac-track-bg);
+  border-color: var(--mac-track-border);
+}
+:where([data-theme='dark']).youyu-desktop .test-filter-tabs > button.active {
+  background: var(--mac-btn-bg);
+  border-color: var(--mac-btn-border);
+  color: var(--accent-strong);
+}
 :where([data-theme='dark']).youyu-desktop .delay {
   background: var(--accent-tint);
 }
