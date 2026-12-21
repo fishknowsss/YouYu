@@ -1,5 +1,11 @@
 # YouYu 2.0 开发与交接
 
+# 2026-12-21，2.0.4 正式发布完成
+
+`v2.0.4` 指向 `2aafe1711a78dd16e9fed2c0cd909e1126eb1873`，主干 Validate `50822824624`（`checks` 42s、`windows-cleanup` 1m10s、`windows-latest` 5m21s、`macos-15` 5m40s）、Build Desktop `50824090454`（零人工审批全程 4m22s，Mac 2m20s、Windows 2m30s、Ed25519 签名封存 37s）及 Publish GitHub Release `50825012505`（37s）均一次通过。
+
+线上 `v2.0.4` Release 已公开为最新稳定版（`2026-12-21T14:42:52Z`），固定 7 项公开资产（Windows EXE `30,537,728` 字节、Mac DMG `24,019,153` 字节、Mac 更新归档 `24,364,417` 字节、两份 Ed25519 更新描述、Mihomo `v1.19.28` 对应源码与 `SHA256SUMS.txt`）已由云端与本机 `release:verify`、`release:archive`（保留 2.0.2–2.0.4 与 1.x 回退档，默认同步 `docs/mac/latest-mac-arm64.json` 至 `2.0.4`）及 `release:verify:remote` 核验通过。GitHub Pages 已上线 `v2.0.4` 官网、新版节点/测试交互演示与 12 张浅深色截图。
+
 # 2026-12-21，2.0.4 节点/测试页升级、核心拆分与发布流程精简
 
 目标版本 `2.0.4`，围绕“代码面向 Agent、软件面向用户”完成四项改动：
