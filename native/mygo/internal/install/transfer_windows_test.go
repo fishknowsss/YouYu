@@ -32,9 +32,9 @@ func TestMain(m *testing.M) {
 		!strings.Contains(root, "TestWindowsInstallLifecycle") || filepath.Base(os.Getenv("APPDATA")) != "not-a-directory" {
 		os.Exit(10)
 	}
-	w := windowsLocation{filepath.Join(root, "YouYu"), filepath.Join(root, "快捷方式.lnk"), key}
+	w := windowsLocation{dir: filepath.Join(root, "YouYu"), link: filepath.Join(root, "快捷方式.lnk"), key: key}
 	stage := filepath.Join(root, "worker.test.exe")
-	info, err := bundle.Inventory(w.dir, bundle.Windows)
+	info, err := bundle.ReadProduct(w.dir, bundle.Windows)
 	if err != nil {
 		os.Exit(11)
 	}

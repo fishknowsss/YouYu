@@ -185,7 +185,11 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 	worker, err := stageUpdate(ctx, file, r)
 	if err != nil {
 		_ = file.Remove()
-		return fail("无法准备更新，当前版本已保留")
+		msg := "无法准备更新，当前版本已保留"
+		if text := err.Error(); text != "" && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) && len([]rune(text)) <= 48 {
+			msg = "无法准备更新：" + text
+		}
+		return fail(msg)
 	}
 	if _, err = service.call(ctx, "prepareUpdate", r.Version); err != nil {
 		worker.Abort()

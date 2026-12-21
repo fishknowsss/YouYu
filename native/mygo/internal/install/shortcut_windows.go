@@ -11,7 +11,15 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var createInstance = windows.NewLazySystemDLL("ole32.dll").NewProc("CoCreateInstance")
+var (
+	createInstance = windows.NewLazySystemDLL("ole32.dll").NewProc("CoCreateInstance")
+	shChangeNotify = windows.NewLazySystemDLL("shell32.dll").NewProc("SHChangeNotify")
+)
+
+func notifyShellIconRefresh() {
+	// SHCNE_ASSOCCHANGED (0x08000000), SHCNF_IDLIST (0x0000) flushes Explorer/Start Menu icon cache.
+	_, _, _ = shChangeNotify.Call(0x08000000, 0x0000, 0, 0)
+}
 
 // Shell links can expand an 8.3 parent (e.g. a short TEMP path). Only
 // canonicalize the known local installation directory, never a link's
@@ -83,10 +91,22 @@ func shortcut(path, exe string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	dirW, err := windows.UTF16PtrFromString(filepath.Dir(exe))
+	if err != nil {
+		return "", err
+	}
+	descW, err := windows.UTF16PtrFromString("YouYu")
+	if err != nil {
+		return "", err
+	}
+	// IShellLinkW vtable: 7=SetDescription, 9=SetWorkingDirectory, 17=SetIconLocation, 20=SetPath.
 	hr, _, _ = syscall.SyscallN(link.methods[20], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(exeW)))
 	if int32(hr) < 0 {
 		return "", fail
 	}
+	_, _, _ = syscall.SyscallN(link.methods[9], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(dirW)))
+	_, _, _ = syscall.SyscallN(link.methods[17], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(exeW)), 0)
+	_, _, _ = syscall.SyscallN(link.methods[7], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(descW)))
 	hr, _, _ = syscall.SyscallN(file.methods[6], uintptr(unsafe.Pointer(file)), uintptr(unsafe.Pointer(pathW)), 1)
 	if int32(hr) < 0 {
 		return "", fail

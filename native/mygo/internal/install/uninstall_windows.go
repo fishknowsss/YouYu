@@ -56,7 +56,7 @@ func (w windowsLocation) remove() error {
 	}
 	installed, err := inspectIfPresent(w.dir, bundle.Windows)
 	if err != nil || installed == nil {
-		return errors.New("安装目录含其他文件，已保留原件")
+		return errors.New("安装目录不完整或无效，已保留原件")
 	}
 	parent := filepath.Dir(w.dir)
 	stage, err := os.MkdirTemp(parent, ".youyu-uninstall-")
@@ -76,17 +76,17 @@ func (w windowsLocation) remove() error {
 		pending.Abort()
 		return err
 	}
-	if err = os.Rename(w.exe(), image); err != nil {
+	if err = renamePath(w.exe(), image); err != nil {
 		pending.Abort()
 		return errors.Join(err, w.register(installed.Version))
 	}
 	retired := filepath.Join(stage, "files")
-	if err = os.Rename(w.dir, retired); err != nil {
+	if err = renamePath(w.dir, retired); err != nil {
 		pending.Abort()
-		return errors.Join(err, os.Rename(image, w.exe()), w.register(installed.Version))
+		return errors.Join(err, renamePath(image, w.exe()), w.register(installed.Version))
 	}
 	if err = pending.Commit(); err != nil {
-		return errors.Join(err, os.Rename(retired, w.dir), os.Rename(image, w.exe()), w.register(installed.Version))
+		return errors.Join(err, renamePath(retired, w.dir), renamePath(image, w.exe()), w.register(installed.Version))
 	}
 	return os.RemoveAll(retired)
 }

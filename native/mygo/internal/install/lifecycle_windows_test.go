@@ -267,14 +267,17 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 		t.Fatal("legacy changes", e)
 	}
 	t.Log("failed GUI launch restored original Windows file identity and shell registration")
-	outside := filepath.Join(w.dir, "user.txt")
-	if err = os.WriteFile(outside, []byte("keep"), 0600); err != nil {
+	// Real Windows installs often contain shell metadata, WebView2 artifacts, or a
+	// partially cleaned .previous directory from an earlier update. Updates and uninstall
+	// must tolerate those instead of blocking the user.
+	if err = os.WriteFile(filepath.Join(w.dir, "desktop.ini"), []byte("[.ShellClassInfo]\r\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if plan.Apply(ctx, reader()) == nil || w.remove() == nil {
-		t.Fatal("unexpected user files not protected")
+	stalePrev := filepath.Join(filepath.Dir(w.dir), ".YouYu.previous")
+	if err = os.MkdirAll(stalePrev, 0700); err != nil {
+		t.Fatal(err)
 	}
-	if err = os.Remove(outside); err != nil {
+	if err = os.WriteFile(filepath.Join(stalePrev, "partial.tmp"), []byte("stale"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	// Use this test process as the mapped image in the isolated tree. Only

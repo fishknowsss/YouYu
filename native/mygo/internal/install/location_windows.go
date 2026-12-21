@@ -2,9 +2,11 @@ package install
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -17,9 +19,12 @@ const UninstallArgument = "--uninstall"
 const LoginValue = "studio.youyu.proxy"
 
 type windowsLocation struct {
-	dir  string
-	link string
-	key  string
+	dir         string
+	link        string
+	key         string
+	legacyLink  string
+	desktopLink string
+	wantDesktop bool
 }
 
 func location() (windowsLocation, error) {
@@ -31,9 +36,30 @@ func location() (windowsLocation, error) {
 	if err != nil {
 		return windowsLocation{}, err
 	}
-	return windowsLocation{filepath.Join(base, "Programs", "YouYu"), filepath.Join(programs, "YouYu 2.lnk"), uninstallKey}, nil
+	desktop, _ := windows.KnownFolderPath(windows.FOLDERID_Desktop, 0)
+	var desktopLink string
+	if desktop != "" {
+		desktopLink = filepath.Join(desktop, "YouYu.lnk")
+	}
+	return windowsLocation{
+		dir:         filepath.Join(base, "Programs", "YouYu"),
+		link:        filepath.Join(programs, "YouYu.lnk"),
+		key:         uninstallKey,
+		legacyLink:  filepath.Join(programs, "YouYu 2.lnk"),
+		desktopLink: desktopLink,
+	}, nil
 }
+
 func (w windowsLocation) exe() string { return filepath.Join(w.dir, "YouYu.exe") }
+
+func samePath(a, b string) bool {
+	if strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) {
+		return true
+	}
+	fa, ea := os.Stat(a)
+	fb, eb := os.Stat(b)
+	return ea == nil && eb == nil && os.SameFile(fa, fb)
+}
 
 func (w windowsLocation) ownsRegistration() (bool, error) {
 	k, err := registry.OpenKey(registry.CURRENT_USER, w.key, registry.QUERY_VALUE)
@@ -45,10 +71,40 @@ func (w windowsLocation) ownsRegistration() (bool, error) {
 	}
 	defer k.Close()
 	path, _, err := k.GetStringValue("InstallLocation")
-	if err != nil || !strings.EqualFold(filepath.Clean(path), w.dir) {
+	if err != nil || !samePath(path, w.dir) {
 		return false, errors.New("卸载记录属于其他安装位置")
 	}
 	return true, nil
+}
+
+func (w windowsLocation) removeOwnedShortcut(path string) {
+	if path == "" {
+		return
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return
+	}
+	if target, err := shortcut(path, ""); err == nil && w.ownsShortcut(target) {
+		_ = os.Remove(path)
+	}
+}
+
+func dirSizeKB(dir string) uint32 {
+	var total int64
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if info, err := d.Info(); err == nil {
+			total += info.Size()
+		}
+		return nil
+	})
+	if total <= 0 {
+		return 0
+	}
+	return uint32((total + 1023) / 1024)
 }
 
 func (w windowsLocation) register(version string) error {
@@ -62,7 +118,8 @@ func (w windowsLocation) register(version string) error {
 			return errors.New("开始菜单中已有同名项目")
 		}
 		path, e := shortcut(w.link, "")
-		if e != nil || !w.ownsShortcut(path) {
+		canReplaceLegacy := version != "" && e == nil && strings.EqualFold(filepath.Base(path), "YouYu.exe")
+		if e != nil || (!w.ownsShortcut(path) && !canReplaceLegacy) {
 			return errors.New("请保留或重命名开始菜单中的同名快捷方式")
 		}
 		linked = true
@@ -75,14 +132,27 @@ func (w windowsLocation) register(version string) error {
 				return err
 			}
 		}
+		w.removeOwnedShortcut(w.legacyLink)
+		w.removeOwnedShortcut(w.desktopLink)
 		if exists {
-			return registry.DeleteKey(registry.CURRENT_USER, w.key)
+			if err = registry.DeleteKey(registry.CURRENT_USER, w.key); err != nil {
+				return err
+			}
 		}
+		notifyShellIconRefresh()
 		return nil
 	}
-	if !linked {
-		if _, err = shortcut(w.link, w.exe()); err != nil {
-			return err
+	if _, err = shortcut(w.link, w.exe()); err != nil {
+		return err
+	}
+	w.removeOwnedShortcut(w.legacyLink)
+	if w.desktopLink != "" {
+		if info, e := os.Lstat(w.desktopLink); e == nil && info.Mode().IsRegular() {
+			if target, e := shortcut(w.desktopLink, ""); e == nil && w.ownsShortcut(target) {
+				_, _ = shortcut(w.desktopLink, w.exe())
+			}
+		} else if os.IsNotExist(e) && w.wantDesktop {
+			_, _ = shortcut(w.desktopLink, w.exe())
 		}
 	}
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, w.key, registry.SET_VALUE)
@@ -94,14 +164,24 @@ func (w windowsLocation) register(version string) error {
 		return err
 	}
 	for name, value := range map[string]string{
-		"DisplayName": "YouYu", "Publisher": "YouYu", "DisplayVersion": version,
-		"DisplayIcon": w.exe() + ",0", "UninstallString": `"` + w.exe() + `" ` + UninstallArgument,
+		"DisplayName":     "YouYu",
+		"Publisher":       "YouYu",
+		"DisplayVersion":  version,
+		"DisplayIcon":     w.exe() + ",0",
+		"UninstallString": `"` + w.exe() + `" ` + UninstallArgument,
+		"InstallDate":     time.Now().Format("20060102"),
+		"URLInfoAbout":    "https://youyu.fishknowsss.com/",
 	} {
 		if err = k.SetStringValue(name, value); err != nil {
 			return err
 		}
 	}
-	return errors.Join(k.SetDWordValue("NoModify", 1), k.SetDWordValue("NoRepair", 1))
+	if kb := dirSizeKB(w.dir); kb > 0 {
+		_ = k.SetDWordValue("EstimatedSize", kb)
+	}
+	err = errors.Join(k.SetDWordValue("NoModify", 1), k.SetDWordValue("NoRepair", 1))
+	notifyShellIconRefresh()
+	return err
 }
 
 func IsInstalled() bool {
@@ -110,7 +190,7 @@ func IsInstalled() bool {
 		return false
 	}
 	exe, err := os.Executable()
-	return err == nil && strings.EqualFold(w.exe(), exe)
+	return err == nil && samePath(w.exe(), exe)
 }
 
 func message(text string, kind uint32) bool {

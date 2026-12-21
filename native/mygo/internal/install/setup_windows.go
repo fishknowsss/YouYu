@@ -3,8 +3,6 @@ package install
 import (
 	"context"
 	"errors"
-	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
-	"golang.org/x/sys/windows"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +10,16 @@ import (
 	"strings"
 	"time"
 	"unsafe"
+
+	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
+	"golang.org/x/sys/windows"
+)
+
+var (
+	setupUser32         = windows.NewLazySystemDLL("user32.dll")
+	procPostMessageW    = setupUser32.NewProc("PostMessageW")
+	procPostThreadMsgW  = setupUser32.NewProc("PostThreadMessageW")
+	procEnumThreadWnds  = setupUser32.NewProc("EnumThreadWindows")
 )
 
 func processHandle(pid uint32) (windows.Handle, string, error) {
@@ -28,49 +36,147 @@ func processHandle(pid uint32) (windows.Handle, string, error) {
 	return h, windows.UTF16ToString(buf[:n]), nil
 }
 
-func (w windowsLocation) idle() error {
+func runningAppPIDs() (pids []uint32, elevated bool, err error) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
-		return err
+		return nil, false, err
 	}
 	defer windows.CloseHandle(snap)
 	entry := windows.ProcessEntry32{}
 	entry.Size = uint32(unsafe.Sizeof(entry))
-	err = windows.Process32First(snap, &entry)
-	for err == nil {
-		if entry.ProcessID != windows.GetCurrentProcessId() && strings.EqualFold(windows.UTF16ToString(entry.ExeFile[:]), "YouYu.exe") {
-			h, e := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, entry.ProcessID)
-			if e != nil {
-				// An elevated legacy YouYu.exe can return ERROR_ACCESS_DENIED
-				// to a per-user installer; never treat that as idle.
-				if errors.Is(e, windows.ERROR_ACCESS_DENIED) {
-					return errors.New("请先从托盘退出 YouYu")
-				}
-			} else {
-				buf := make([]uint16, 32768)
-				n := uint32(len(buf))
-				qerr := windows.QueryFullProcessImageName(h, 0, &buf[0], &n)
-				windows.CloseHandle(h)
-				// 1.x and 2.x use the same image name. Treat either location
-				// as active so a legacy process cannot keep the old directory
-				// locked while the new setup is replacing it.
-				if qerr != nil || strings.EqualFold(filepath.Base(windows.UTF16ToString(buf[:n])), "YouYu.exe") {
-					return errors.New("请先从托盘退出 YouYu")
-				}
-			}
+	self := windows.GetCurrentProcessId()
+	for err = windows.Process32First(snap, &entry); err == nil; err = windows.Process32Next(snap, &entry) {
+		if entry.ProcessID == self || !strings.EqualFold(windows.UTF16ToString(entry.ExeFile[:]), "YouYu.exe") {
+			continue
 		}
-		err = windows.Process32Next(snap, &entry)
+		h, e := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, entry.ProcessID)
+		if e != nil {
+			if errors.Is(e, windows.ERROR_ACCESS_DENIED) {
+				elevated = true
+			}
+			continue
+		}
+		buf := make([]uint16, 32768)
+		n := uint32(len(buf))
+		qerr := windows.QueryFullProcessImageName(h, 0, &buf[0], &n)
+		windows.CloseHandle(h)
+		if qerr != nil || strings.EqualFold(filepath.Base(windows.UTF16ToString(buf[:n])), "YouYu.exe") {
+			pids = append(pids, entry.ProcessID)
+		}
 	}
 	if !errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+		return nil, false, err
+	}
+	return pids, elevated, nil
+}
+
+func (w windowsLocation) hasRunningApp() bool {
+	pids, elevated, err := runningAppPIDs()
+	return err == nil && (elevated || len(pids) > 0)
+}
+
+func (w windowsLocation) idle() error {
+	pids, elevated, err := runningAppPIDs()
+	if err != nil {
 		return err
+	}
+	if elevated || len(pids) > 0 {
+		return errors.New("请先从托盘退出 YouYu")
 	}
 	return CheckWebViewIdle()
 }
 
-// A 1.x Electron install can occupy the 2.x per-user directory while still
-// lacking the authenticated MyGo inventory. Move that complete tree aside as
-// one unit, then let the normal atomic installer take the directory name.
-// The old tree is retained for rollback or manual recovery.
+var (
+	threadHasWindowCb = windows.NewCallback(func(hwnd windows.HWND, found *bool) uintptr {
+		*found = true
+		return 0
+	})
+	closePidWindowCb = windows.NewCallback(func(hwnd windows.HWND, targetPID *uint32) uintptr {
+		var owner uint32
+		if _, err := windows.GetWindowThreadProcessId(hwnd, &owner); err == nil && owner == *targetPID && windows.IsWindowVisible(hwnd) {
+			_, _, _ = procPostMessageW.Call(uintptr(hwnd), 0x0010, 0, 0) // WM_CLOSE
+		}
+		return 1
+	})
+)
+
+func (w windowsLocation) closeRunning(ctx context.Context) error {
+	pids, elevated, err := runningAppPIDs()
+	if err != nil {
+		return err
+	}
+	if elevated {
+		return errors.New("当前运行的 YouYu 拥有管理员权限，请先从托盘退出后重试")
+	}
+	if len(pids) == 0 {
+		return waitWebViewIdleBrief(ctx)
+	}
+	pidSet := make(map[uint32]bool, len(pids))
+	for _, pid := range pids {
+		pidSet[pid] = true
+		p := pid
+		_ = windows.EnumWindows(closePidWindowCb, unsafe.Pointer(&p))
+	}
+	time.Sleep(150 * time.Millisecond)
+
+	// Send WM_QUIT to every GUI thread owned by running YouYu.exe processes so tray-only
+	// instances also trigger clean beforeQuit shutdown (proxy restore + WebView2 flush).
+	if snap, snapErr := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0); snapErr == nil {
+		var te windows.ThreadEntry32
+		te.Size = uint32(unsafe.Sizeof(te))
+		for e := windows.Thread32First(snap, &te); e == nil; e = windows.Thread32Next(snap, &te) {
+			if !pidSet[te.OwnerProcessID] {
+				continue
+			}
+			var hasWnd bool
+			_, _, _ = procEnumThreadWnds.Call(uintptr(te.ThreadID), threadHasWindowCb, uintptr(unsafe.Pointer(&hasWnd)))
+			if hasWnd {
+				_, _, _ = procPostThreadMsgW.Call(uintptr(te.ThreadID), 0x0012, 0, 0) // WM_QUIT
+			}
+		}
+		windows.CloseHandle(snap)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if err := w.idle(); err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if time.Now().After(deadline) {
+			return errors.New("未能自动关闭正在运行的 YouYu，请先从托盘退出后重试")
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}
+
+func waitWebViewIdleBrief(ctx context.Context) error {
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	for {
+		err := CheckWebViewIdle()
+		if err == nil || !errors.Is(err, ErrWebViewBusy) {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func isIgnorableShellMeta(name string) bool {
+	return strings.EqualFold(name, "desktop.ini") || strings.EqualFold(name, "thumbs.db")
+}
+
+// Prepare an existing destination directory before atomic replacement:
+// - Empty or shell-metadata-only directories are removed directly.
+// - Valid 2.x installations pass through to the standard in-place swap.
+// - Legacy 1.x or incomplete/leftover trees are moved aside atomically (and restored on failure).
 func (w windowsLocation) moveLegacyAside() (string, error) {
 	dirInfo, err := os.Lstat(w.dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -78,19 +184,33 @@ func (w windowsLocation) moveLegacyAside() (string, error) {
 	} else if err != nil {
 		return "", err
 	}
-	if !dirInfo.IsDir() {
-		return "", errors.New("安装目录含其他文件，已保留原件")
+	if !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("安装路径不是有效文件夹，已保留原件")
 	}
-	if _, err := bundle.Inventory(w.dir, bundle.Windows); err == nil {
+	if _, err := bundle.ReadProduct(w.dir, bundle.Windows); err == nil {
 		return "", nil
 	}
-	image := filepath.Join(w.dir, "YouYu.exe")
-	info, err := os.Lstat(image)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", errors.New("安装目录含其他文件，已保留原件")
+	entries, err := os.ReadDir(w.dir)
+	if err != nil {
+		return "", err
+	}
+	ignorableOnly := true
+	for _, entry := range entries {
+		if entry.IsDir() || !isIgnorableShellMeta(entry.Name()) {
+			ignorableOnly = false
+			break
+		}
+	}
+	if ignorableOnly {
+		for _, entry := range entries {
+			_ = os.Remove(filepath.Join(w.dir, entry.Name()))
+		}
+		if err := os.Remove(w.dir); err == nil || errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
 	}
 	archive := filepath.Join(filepath.Dir(w.dir), ".YouYu-legacy-"+strconv.FormatInt(time.Now().UnixNano(), 10))
-	if err := os.Rename(w.dir, archive); err != nil {
+	if err := renamePath(w.dir, archive); err != nil {
 		return "", errors.New("旧版安装目录仍被占用，请先退出 YouYu 后重试")
 	}
 	return archive, nil
@@ -102,13 +222,13 @@ func restoreLegacy(archive, destination string) error {
 	}
 	if _, err := os.Lstat(destination); err == nil {
 		failed := destination + ".failed-" + strconv.FormatInt(time.Now().UnixNano(), 10)
-		if err := os.Rename(destination, failed); err != nil {
+		if err := renamePath(destination, failed); err != nil {
 			return errors.New("新版安装失败，旧版目录无法恢复")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := os.Rename(archive, destination); err != nil {
+	if err := renamePath(archive, destination); err != nil {
 		return errors.New("新版安装失败，旧版目录无法恢复")
 	}
 	return nil
@@ -117,7 +237,6 @@ func restoreLegacy(archive, destination string) error {
 // WindowsSetup is called by the per-user, embedded-payload installer. No
 // caller-provided destination or command can be passed to the helper.
 func WindowsSetup(data string, version string) int {
-	// Both launch modes use the same per-user folders and HKCU registration.
 	w, err := location()
 	if err != nil {
 		return 1
@@ -127,20 +246,17 @@ func WindowsSetup(data string, version string) int {
 		if len(os.Args) != 1 {
 			return 1
 		}
-		if !message("为当前用户安装 YouYu "+version+" 并打开应用？\n\n旧版和个人数据会保留。", windows.MB_YESNO|windows.MB_ICONQUESTION) {
-			return 0
-		}
+		return runInstallDialog(w, data, version)
 	}
 	committed := false
-	if err = w.apply(strings.NewReader(data), version, automatic, &committed); err != nil {
+	if err = w.applyWithProgress(strings.NewReader(data), version, true, &committed, nil); err != nil {
+		if !committed {
+			_, _ = io.WriteString(os.Stdout, "error "+strings.ReplaceAll(err.Error(), "\n", " ")+"\n")
+		}
 		if errors.Is(err, ErrWebViewBusy) {
 			message(ErrWebViewBusy.Error(), windows.MB_OK|windows.MB_ICONWARNING)
-		} else if !automatic || committed {
-			text := "未能完成安装。\n\n" + err.Error()
-			if committed {
-				text = "新版启动失败，请检查原版本或备份。"
-			}
-			message(text, windows.MB_OK|windows.MB_ICONWARNING)
+		} else if committed {
+			message("新版启动失败，请检查原版本或备份。", windows.MB_OK|windows.MB_ICONWARNING)
 		}
 		return 1
 	}
@@ -148,7 +264,18 @@ func WindowsSetup(data string, version string) int {
 }
 
 func (w windowsLocation) apply(archive io.Reader, version string, automatic bool, committed *bool) error {
-	plan := Plan{Target: bundle.Windows, Destination: w.dir, Version: version, Register: w.register, Activate: Launch}
+	return w.applyWithProgress(archive, version, automatic, committed, nil)
+}
+
+func (w windowsLocation) applyWithProgress(archive io.Reader, version string, automatic bool, committed *bool, progress func(int, string)) error {
+	plan := Plan{
+		Target:      bundle.Windows,
+		Destination: w.dir,
+		Version:     version,
+		Register:    w.register,
+		Activate:    Launch,
+		Progress:    progress,
+	}
 	if !automatic {
 		plan.BeforeInspect = func() (func() error, error) {
 			if err := w.idle(); err != nil {
@@ -167,7 +294,7 @@ func (w windowsLocation) apply(archive io.Reader, version string, automatic bool
 			return err
 		}
 		defer windows.CloseHandle(parent)
-		if !strings.EqualFold(path, w.exe()) {
+		if !samePath(path, w.exe()) {
 			return errors.New("需要从已安装的应用进行更新")
 		}
 		plan.Prepared = func() error {

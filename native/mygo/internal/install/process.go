@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -47,24 +48,44 @@ func Start(ctx context.Context, cmd *exec.Cmd, expected string) (*Pending, error
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	child := &Pending{cmd: cmd, in: send, done: done}
-	ready := make(chan bool, 1)
+	type signal struct {
+		ok  bool
+		err error
+	}
+	ready := make(chan signal, 1)
 	go func() {
-		s := bufio.NewScanner(io.LimitReader(read, 512))
+		s := bufio.NewScanner(io.LimitReader(read, 2048))
 		for s.Scan() {
-			if s.Text() == expected {
-				ready <- true
+			line := s.Text()
+			if line == expected {
+				ready <- signal{ok: true}
+				return
+			}
+			if msg, ok := strings.CutPrefix(line, "error "); ok && msg != "" {
+				ready <- signal{err: errors.New(msg)}
 				return
 			}
 		}
-		ready <- false
+		ready <- signal{}
 	}()
 	select {
-	case ok := <-ready:
-		if ok {
+	case res := <-ready:
+		if res.ok {
 			return child, nil
+		}
+		if res.err != nil {
+			child.Abort()
+			return nil, res.err
 		}
 	case <-done:
 		send.Close()
+		select {
+		case res := <-ready:
+			if res.err != nil {
+				return nil, res.err
+			}
+		default:
+		}
 		return nil, errors.New("新进程已提前退出")
 	case <-ctx.Done():
 	}

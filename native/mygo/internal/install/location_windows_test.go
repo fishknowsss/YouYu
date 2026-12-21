@@ -16,7 +16,7 @@ import (
 func tempLocation(t *testing.T) windowsLocation {
 	t.Helper()
 	base := t.TempDir()
-	w := windowsLocation{filepath.Join(base, "YouYu"), filepath.Join(base, "快捷方式.lnk"), fmt.Sprintf("Software\\YouYu-Install-Test-%d-%s", os.Getpid(), filepath.Base(base))}
+	w := windowsLocation{dir: filepath.Join(base, "YouYu"), link: filepath.Join(base, "快捷方式.lnk"), key: fmt.Sprintf("Software\\YouYu-Install-Test-%d-%s", os.Getpid(), filepath.Base(base))}
 	t.Cleanup(func() { _ = registry.DeleteKey(registry.CURRENT_USER, w.key) })
 	return w
 }
@@ -96,6 +96,75 @@ func TestMoveLegacyAsideRejectsRegularFile(t *testing.T) {
 	}
 	if archive, err := w.moveLegacyAside(); err == nil || archive != "" {
 		t.Fatalf("expected regular file destination to be rejected, got archive=%q err=%v", archive, err)
+	}
+}
+
+func TestMoveLegacyAsideHandlesEmptyAndLeftoverDirs(t *testing.T) {
+	// Empty or shell-metadata-only directories are removed directly.
+	w := tempLocation(t)
+	if err := os.MkdirAll(w.dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w.dir, "desktop.ini"), []byte("meta"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := w.moveLegacyAside()
+	if err != nil || archive != "" {
+		t.Fatalf("expected empty/meta dir to be cleared directly, got archive=%q err=%v", archive, err)
+	}
+	if _, err := os.Stat(w.dir); !os.IsNotExist(err) {
+		t.Fatalf("expected destination removed, err=%v", err)
+	}
+
+	// Incomplete leftover directory without YouYu.exe is moved aside safely and restorable.
+	if err := os.MkdirAll(filepath.Join(w.dir, "locales"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	leftover := filepath.Join(w.dir, "locales", "zh-CN.pak")
+	if err := os.WriteFile(leftover, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	archive, err = w.moveLegacyAside()
+	if err != nil || archive == "" {
+		t.Fatalf("expected leftover dir moved aside, got archive=%q err=%v", archive, err)
+	}
+	if err := restoreLegacy(archive, w.dir); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(leftover); err != nil || string(data) != "old" {
+		t.Fatalf("leftover dir not restored: %v", err)
+	}
+}
+
+func TestWindowsRegisterCleansLegacyAndDesktopShortcuts(t *testing.T) {
+	w := tempLocation(t)
+	base := filepath.Dir(w.dir)
+	w.legacyLink = filepath.Join(base, "YouYu 2.lnk")
+	w.desktopLink = filepath.Join(base, "DesktopYouYu.lnk")
+	w.wantDesktop = true
+	if err := os.MkdirAll(w.dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(w.exe(), []byte("placeholder"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := shortcut(w.legacyLink, w.exe()); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.register("2.0.5"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(w.legacyLink); !os.IsNotExist(err) {
+		t.Fatal("expected legacy YouYu 2.lnk to be cleaned up")
+	}
+	if target, err := shortcut(w.desktopLink, ""); err != nil || !w.ownsShortcut(target) {
+		t.Fatalf("expected desktop shortcut created, target=%q err=%v", target, err)
+	}
+	if err := w.register(""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(w.desktopLink); !os.IsNotExist(err) {
+		t.Fatal("expected desktop shortcut removed on uninstall")
 	}
 }
 

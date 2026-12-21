@@ -157,6 +157,26 @@ func Inventory(dir, target string) (Product, error) {
 	return scanLayout(root.FS(), target, "")
 }
 
+// ReadProduct verifies an existing 2.x installation via its entrypoint and
+// YouYu.json without failing on harmless OS/runtime files or cross-version layout diffs.
+func ReadProduct(dir, target string) (Product, error) {
+	root, err := openBundle(dir, target)
+	if err != nil {
+		return Product{}, err
+	}
+	defer root.Close()
+	files := root.FS()
+	info, err := fs.Stat(files, EntryPoint(target))
+	if err != nil || !info.Mode().IsRegular() {
+		return Product{}, errors.New("缺少应用主程序")
+	}
+	var product Product
+	if err := readRecord(files, ResourceDir(target)+"/YouYu.json", &product); err != nil || !product.Valid() || product.Target != target {
+		return Product{}, errors.New("应用版本或平台不匹配")
+	}
+	return product, nil
+}
+
 type inventory struct {
 	needed                     map[string]bool
 	prefix                     string
