@@ -4,6 +4,7 @@ package main
 
 import (
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,17 +70,20 @@ func onMainWindowUnexpanded(w *mygo.Window, restore func(mygo.Rectangle)) {
 }
 
 var (
-	macObjcOnce       sync.Once
-	macMsgSetSize     func(obj objc.ID, sel objc.SEL, s cgSize)
-	macMsgGetSize     func(obj objc.ID, sel objc.SEL) cgSize
-	macMsgSetFloat    func(obj objc.ID, sel objc.SEL, v float64)
-	selSetMinSize     objc.SEL
-	selMinSize        objc.SEL
-	selSetToolbarStyl objc.SEL
-	selSetLevel       objc.SEL
-	selStandardWinBtn objc.SEL
-	selAnimator       objc.SEL
-	selSetAlphaValue  objc.SEL
+	macObjcOnce        sync.Once
+	macMsgSetSize      func(obj objc.ID, sel objc.SEL, s cgSize)
+	macMsgGetSize      func(obj objc.ID, sel objc.SEL) cgSize
+	macMsgSetFloat     func(obj objc.ID, sel objc.SEL, v float64)
+	selSetMinSize      objc.SEL
+	selMinSize         objc.SEL
+	selSetToolbarStyl  objc.SEL
+	selSetLevel        objc.SEL
+	selStandardWinBtn  objc.SEL
+	selAnimator        objc.SEL
+	selSetAlphaValue   objc.SEL
+	selSetAppearance   objc.SEL
+	selAppearanceNamed objc.SEL
+	selStringWithUTF8  objc.SEL
 )
 
 func initMacObjc() {
@@ -102,6 +106,9 @@ func initMacObjc() {
 		selStandardWinBtn = objc.RegisterName("standardWindowButton:")
 		selAnimator = objc.RegisterName("animator")
 		selSetAlphaValue = objc.RegisterName("setAlphaValue:")
+		selSetAppearance = objc.RegisterName("setAppearance:")
+		selAppearanceNamed = objc.RegisterName("appearanceNamed:")
+		selStringWithUTF8 = objc.RegisterName("stringWithUTF8String:")
 	})
 }
 
@@ -237,6 +244,44 @@ func raiseNoticeAbovePet(w *mygo.Window) {
 		win.Send(selSetLevel, int64(5))
 	})
 }
+
+func macAppearanceName(pref string) string {
+	switch strings.ToLower(strings.TrimSpace(pref)) {
+	case "light":
+		return "NSAppearanceNameAqua"
+	case "dark":
+		return "NSAppearanceNameDarkAqua"
+	default:
+		return ""
+	}
+}
+
+func applyNativeWindowAppearance(w *mygo.Window, pref string) {
+	if w == nil {
+		return
+	}
+	name := macAppearanceName(pref)
+	initMacObjc()
+	mygo.RunOnMain(func() {
+		if w.IsDestroyed() {
+			return
+		}
+		win := objc.ID(w.NativeHandle())
+		if win == 0 {
+			return
+		}
+		var appearance objc.ID
+		if name != "" {
+			if cls := objc.GetClass("NSAppearance"); cls != 0 {
+				nsName := objc.ID(objc.GetClass("NSString")).Send(selStringWithUTF8, name)
+				appearance = objc.ID(cls).Send(selAppearanceNamed, nsName)
+			}
+		}
+		win.Send(selSetAppearance, appearance)
+	})
+}
+
+func syncMainWindowDPI(_ *mygo.Window, _, _ int) {}
 
 func windowMonitor(*mygo.Window) int64                                 { return 0 }
 func positionBeforeRestore(*mygo.Window, mygo.Display, mygo.Rectangle) {}

@@ -19,6 +19,21 @@ func desktopPageURL(query string) string {
 	return (&url.URL{Scheme: "file", Path: "/" + filepath.ToSlash(index), RawQuery: query}).String()
 }
 
+func currentThemePreference() string {
+	if st, ok := service.currentSettings(); ok && st.ThemePreference != "" {
+		return st.ThemePreference
+	}
+	return "system"
+}
+
+func shouldQuitOnMainClose() bool {
+	if verifyWindow {
+		return false
+	}
+	st, ok := service.currentSettings()
+	return ok && st.CloseBehavior == "quit"
+}
+
 func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 	w.Page().OnRenderProcessGone(func(reason string) {
 		if reason == "crashed" || reason == "terminated" || reason == "browser-exited" {
@@ -44,6 +59,10 @@ func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 		}
 		if !d.stopping.Load() {
 			e.PreventDefault()
+			if role == "main" && shouldQuitOnMainClose() {
+				mygo.App.Quit()
+				return
+			}
 			d.action(func() {
 				switch role {
 				case "main":
@@ -79,6 +98,7 @@ func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
 		m.MinWidth, m.MinHeight = min(m.Width, m.MinWidth), min(m.Height, m.MinHeight)
 	}
 	w := newMainWindow(m)
+	applyNativeWindowAppearance(w, currentThemePreference())
 	if last.Width > 0 {
 		target := centeredFrame(last, m.Width, m.Height, area)
 		positionBeforeRestore(w, screen, target)
@@ -87,6 +107,7 @@ func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
 		}
 	}
 	setMainMinimumContentSize(w, m.MinWidth, m.MinHeight)
+	syncMainWindowDPI(w, m.MinWidth, m.MinHeight)
 	d.setWindowRole(w, "main")
 	d.attachWindowGuards(w, "main")
 	d.modeBeforeExpand = ""
@@ -248,6 +269,9 @@ func (d *Desktop) presentMainLocked() {
 	if verifyWindow {
 		d.main.ShowInactive()
 		return
+	}
+	if d.main.IsMinimized() {
+		d.main.Restore()
 	}
 	d.main.Show()
 	d.main.Focus()

@@ -201,3 +201,5 @@ func tunnelCallContext(ctx context.Context, op string, port int) error {
 	defer C.free(unsafe.Pointer(msg))
 	return errors.New(C.GoString(msg))
 }
+
+func closeTunnel() {}

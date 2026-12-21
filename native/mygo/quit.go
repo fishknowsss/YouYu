@@ -31,6 +31,7 @@ func (c *Core) beforeQuit(e *mygo.QuitEvent) bool {
 			c.quitPending.Store(false)
 			return
 		}
+		closeTunnel()
 		c.quitReady.Store(true)
 		if c.relaunch.Load() {
 			mygo.App.Relaunch()

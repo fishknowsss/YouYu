@@ -73,6 +73,26 @@ func (s *Business) start() error {
 				_ = ConnectivityUpdated.Emit(w, progress)
 			}
 		},
+		GetOpenAtLogin: func() bool {
+			if verifyWindow {
+				return false
+			}
+			return mygo.App.OpenAtLogin()
+		},
+		SetOpenAtLogin: func(enabled bool) error {
+			if verifyWindow {
+				return nil
+			}
+			if msg := applyLoginItemChange(enabled, mygo.App.SetOpenAtLogin); msg != "" {
+				return errors.New(msg)
+			}
+			desktop.action(desktop.refreshLoginItem)
+			return nil
+		},
+		OnSettingsChanged: func(st biz.AppSettings) {
+			desktop.action(func() { desktop.applySettingsChangedLocked(st) })
+			desktop.scheduleTrayRefresh()
+		},
 		Endpoint:   endpoint,
 		TunnelCall: nativeTunnel,
 	})
@@ -107,6 +127,20 @@ func (s *Business) execute(ctx context.Context, method string, args []json.RawMe
 		return nil, errors.New("业务服务已关闭")
 	}
 	return engine.Execute(ctx, method, args)
+}
+
+func (s *Business) currentSettings() (biz.AppSettings, bool) {
+	s.mu.Lock()
+	engine := s.engine
+	s.mu.Unlock()
+	if engine == nil {
+		return biz.AppSettings{}, false
+	}
+	st, err := engine.CurrentSettings()
+	if err != nil {
+		return biz.AppSettings{}, false
+	}
+	return st, true
 }
 
 type diagnosticResult struct {
@@ -178,6 +212,7 @@ func (s *Business) close(repair bool) error {
 			return err
 		}
 	}
+	closeTunnel()
 	s.mu.Lock()
 	finish := s.finishFixture
 	s.engine, s.finishFixture = nil, nil

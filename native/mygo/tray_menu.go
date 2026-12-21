@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -13,7 +14,7 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
-const trayNodeLimit = 40
+const trayRegionNodeLimit = 25
 
 // Only the newest refresh can retain a full list during a burst. Compute the
 // visible menu after coalescing, off the native window loop.
@@ -25,7 +26,8 @@ type trayRefresh struct {
 type trayNodeView struct {
 	Name             string
 	Delay            int
-	Active, strategy bool
+	Active, Favorite bool
+	strategy         bool
 }
 
 type traySnapshotView struct {
@@ -33,10 +35,209 @@ type traySnapshotView struct {
 	Status, Mode, Strategy, CurrentNode string
 	CurrentDelay                        int
 	FastestName                         string
+	MenuBarDisplay                      string
+	NetworkRegion, NetworkColo          string
 	OpenAtLogin, TUN                    bool
 	Ports                               struct{ MixedPort int }
 	Traffic                             struct{ TodayUpload, TodayDownload int64 }
 	Nodes                               []trayNodeView
+}
+
+type trayRegionGroup struct {
+	Key   string
+	Label string
+}
+
+var trayRegionOrder = []trayRegionGroup{
+	{Key: "hk", Label: "香港"},
+	{Key: "tw", Label: "台湾"},
+	{Key: "jp", Label: "日本"},
+	{Key: "sg", Label: "新加坡"},
+	{Key: "us", Label: "美国"},
+	{Key: "kr", Label: "韩国"},
+	{Key: "eu", Label: "欧洲"},
+	{Key: "other", Label: "其他"},
+}
+
+type nodeRegionInfo struct {
+	Code       string
+	GroupKey   string
+	GroupLabel string
+}
+
+type regionMatcher struct {
+	code       string
+	groupKey   string
+	groupLabel string
+	pattern    *regexp.Regexp
+}
+
+var regionMatchers = []regionMatcher{
+	{code: "HK", groupKey: "hk", groupLabel: "香港", pattern: regexp.MustCompile(`(?i)香港|🇭🇰|hong\s*kong|(?:^|[^a-z])hk(?:[^a-z]|$)`)},
+	{code: "TW", groupKey: "tw", groupLabel: "台湾", pattern: regexp.MustCompile(`(?i)台湾|台灣|台北|臺北|高雄|🇹🇼|taiwan|taipei|(?:^|[^a-z])tw(?:[^a-z]|$)`)},
+	{code: "JP", groupKey: "jp", groupLabel: "日本", pattern: regexp.MustCompile(`(?i)日本|东京|東京|大阪|🇯🇵|japan|tokyo|osaka|(?:^|[^a-z])jp(?:[^a-z]|$)`)},
+	{code: "SG", groupKey: "sg", groupLabel: "新加坡", pattern: regexp.MustCompile(`(?i)新加坡|狮城|獅城|🇸🇬|singapore|(?:^|[^a-z])sg(?:[^a-z]|$)`)},
+	{code: "US", groupKey: "us", groupLabel: "美国", pattern: regexp.MustCompile(`(?i)美国|美國|洛杉矶|洛杉磯|圣何塞|聖何塞|西雅图|西雅圖|纽约|紐約|达拉斯|達拉斯|芝加哥|硅谷|🇺🇸|united\s*states|america|los\s*angeles|san\s*jose|seattle|silicon\s*valley|dallas|chicago|new\s*york|miami|phoenix|ashburn|(?:^|[^a-z])usa?(?:[^a-z]|$)`)},
+	{code: "KR", groupKey: "kr", groupLabel: "韩国", pattern: regexp.MustCompile(`(?i)韩国|韓國|首尔|首爾|🇰🇷|korea|seoul|(?:^|[^a-z])kr(?:[^a-z]|$)`)},
+	{code: "UK", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)英国|英國|伦敦|倫敦|🇬🇧|united\s*kingdom|britain|london|(?:^|[^a-z])(?:uk|gb)(?:[^a-z]|$)`)},
+	{code: "DE", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)德国|德國|法兰克福|法蘭克福|柏林|🇩🇪|germany|frankfurt|berlin|(?:^|[^a-z])de(?:[^a-z]|$)`)},
+	{code: "FR", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)法国|法國|巴黎|🇫🇷|france|paris|(?:^|[^a-z])fr(?:[^a-z]|$)`)},
+	{code: "NL", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)荷兰|荷蘭|阿姆斯特丹|🇳🇱|netherlands|amsterdam|(?:^|[^a-z])nl(?:[^a-z]|$)`)},
+	{code: "CH", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)瑞士|苏黎世|🇨🇭|switzerland|zurich|(?:^|[^a-z])ch(?:[^a-z]|$)`)},
+	{code: "SE", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)瑞典|斯德哥尔摩|🇸🇪|sweden|stockholm|(?:^|[^A-Za-z])SE(?:[^A-Za-z]|$)`)},
+	{code: "IT", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)意大利|米兰|🇮🇹|italy|milan|(?:^|[^A-Za-z])IT(?:[^A-Za-z]|$)`)},
+	{code: "ES", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)西班牙|马德里|🇪🇸|spain|madrid|(?:^|[^a-z])es(?:[^a-z]|$)`)},
+	{code: "IE", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)爱尔兰|愛爾蘭|都柏林|🇮🇪|ireland|dublin|(?:^|[^a-z])ie(?:[^a-z]|$)`)},
+	{code: "PL", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)波兰|波蘭|华沙|🇵🇱|poland|warsaw|(?:^|[^a-z])pl(?:[^a-z]|$)`)},
+	{code: "EU", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)欧洲|歐洲|🇪🇺|europe|(?:^|[^a-z])eu(?:[^a-z]|$)`)},
+	{code: "CA", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)加拿大|多伦多|多倫多|温哥华|溫哥華|🇨🇦|canada|toronto|vancouver|montreal|(?:^|[^a-z])ca(?:[^a-z]|$)`)},
+	{code: "AU", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)澳大利亚|澳大利亞|澳洲|悉尼|墨尔本|🇦🇺|australia|sydney|melbourne|(?:^|[^a-z])au(?:[^a-z]|$)`)},
+	{code: "IN", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)印度|孟买|🇮🇳|india|mumbai|bangalore|(?:^|[^A-Za-z])IN(?:[^A-Za-z]|$)`)},
+	{code: "RU", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)俄罗斯|俄羅斯|莫斯科|🇷🇺|russia|moscow|(?:^|[^a-z])ru(?:[^a-z]|$)`)},
+	{code: "TR", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)土耳其|伊斯坦布尔|🇹🇷|turkey|istanbul|(?:^|[^a-z])tr(?:[^a-z]|$)`)},
+	{code: "BR", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)巴西|圣保罗|🇧🇷|brazil|sao\s*paulo|(?:^|[^a-z])br(?:[^a-z]|$)`)},
+	{code: "AR", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)阿根廷|🇦🇷|argentina|(?:^|[^A-Za-z])AR(?:[^A-Za-z]|$)`)},
+	{code: "MY", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)马来西亚|馬來西亞|吉隆坡|🇲🇾|malaysia|kuala\s*lumpur|(?:^|[^A-Za-z])MY(?:[^A-Za-z]|$)`)},
+	{code: "TH", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)泰国|泰國|曼谷|🇹🇭|thailand|bangkok|(?:^|[^a-z])th(?:[^a-z]|$)`)},
+	{code: "VN", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)越南|河内|胡志明|🇻🇳|vietnam|(?:^|[^a-z])vn(?:[^a-z]|$)`)},
+	{code: "PH", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)菲律宾|菲律賓|马尼拉|🇵🇭|philippines|manila|(?:^|[^a-z])ph(?:[^a-z]|$)`)},
+	{code: "ID", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)印尼|印度尼西亚|雅加达|🇮🇩|indonesia|jakarta|(?:^|[^A-Za-z])ID(?:[^A-Za-z]|$)`)},
+}
+
+var coloRegionCodes = map[string]string{
+	"HKG": "HK", "MFM": "HK",
+	"TPE": "TW", "KHH": "TW",
+	"NRT": "JP", "HND": "JP", "KIX": "JP", "OKA": "JP", "FUK": "JP",
+	"SIN": "SG",
+	"ICN": "KR",
+	"LAX": "US", "SJC": "US", "SFO": "US", "SEA": "US", "DFW": "US", "ORD": "US",
+	"EWR": "US", "JFK": "US", "IAD": "US", "MIA": "US", "ATL": "US", "PHX": "US",
+	"DEN": "US", "LAS": "US", "BOS": "US", "PDX": "US",
+	"LHR": "UK", "MAN": "UK", "EDI": "UK",
+	"FRA": "DE", "DUS": "DE", "MUC": "DE", "HAM": "DE", "TXL": "DE", "BER": "DE",
+	"CDG": "FR", "MRS": "FR", "LYS": "FR",
+	"AMS": "NL",
+	"ZRH": "CH", "GVA": "CH",
+	"ARN": "SE", "GOT": "SE",
+	"MXP": "IT", "FCO": "IT",
+	"MAD": "ES", "BCN": "ES",
+	"DUB": "IE",
+	"WAW": "PL",
+	"YYZ": "CA", "YVR": "CA", "YUL": "CA", "YYC": "CA",
+	"SYD": "AU", "MEL": "AU", "BNE": "AU", "PER": "AU",
+	"BOM": "IN", "DEL": "IN", "MAA": "IN", "BLR": "IN", "HYD": "IN",
+	"KUL": "MY", "BKK": "TH", "CNX": "TH", "SGN": "VN", "HAN": "VN",
+	"MNL": "PH", "CEB": "PH", "CGK": "ID",
+	"IST": "TR", "GRU": "BR", "GIG": "BR", "EZE": "AR", "DME": "RU", "LED": "RU",
+}
+
+func extractNodeRegion(name string) nodeRegionInfo {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || trimmed == "未连接" || isTrayStrategyNode(trimmed) {
+		return nodeRegionInfo{GroupKey: "other", GroupLabel: "其他"}
+	}
+	for _, m := range regionMatchers {
+		if m.pattern.MatchString(trimmed) {
+			return nodeRegionInfo{Code: m.code, GroupKey: m.groupKey, GroupLabel: m.groupLabel}
+		}
+	}
+	return nodeRegionInfo{GroupKey: "other", GroupLabel: "其他"}
+}
+
+func extractRegionCode(name string) string {
+	return extractNodeRegion(name).Code
+}
+
+func regionCodeFromNetwork(region, colo string) string {
+	if r := strings.TrimSpace(region); r != "" {
+		if len(r) == 2 && isASCIILetter(r[0]) && isASCIILetter(r[1]) {
+			code := strings.ToUpper(r)
+			if code == "GB" {
+				return "UK"
+			}
+			return code
+		}
+		if code := extractRegionCode(r); code != "" {
+			return code
+		}
+	}
+	if c := strings.ToUpper(strings.TrimSpace(colo)); c != "" {
+		return coloRegionCodes[c]
+	}
+	return ""
+}
+
+func isASCIILetter(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+}
+
+func resolveExitRegionCode(v traySnapshotView) string {
+	if v.Status != "running" || v.Mode == "direct" {
+		return ""
+	}
+	node := strings.TrimSpace(v.CurrentNode)
+	if strings.EqualFold(node, "DIRECT") || strings.EqualFold(node, "REJECT") {
+		return ""
+	}
+	if code := extractRegionCode(node); code != "" {
+		return code
+	}
+	return regionCodeFromNetwork(v.NetworkRegion, v.NetworkColo)
+}
+
+func formatCompactSpeed(bps int64) string {
+	if bps < 0 {
+		bps = 0
+	}
+	const (
+		kb = 1024
+		mb = 1024 * kb
+		gb = 1024 * mb
+	)
+	switch {
+	case bps >= gb:
+		return fmt.Sprintf("%.1fG", float64(bps)/float64(gb))
+	case bps >= 10*mb:
+		return fmt.Sprintf("%.0fM", float64(bps)/float64(mb))
+	case bps >= mb:
+		return fmt.Sprintf("%.1fM", float64(bps)/float64(mb))
+	case bps >= kb:
+		return fmt.Sprintf("%.0fK", float64(bps)/float64(kb))
+	default:
+		return "0K"
+	}
+}
+
+func formatMenuBarSpeed(up, down int64) string {
+	if up < 0 {
+		up = 0
+	}
+	if down < 0 {
+		down = 0
+	}
+	const kb = 1024
+	if down < kb && up >= kb {
+		return "↑" + formatCompactSpeed(up)
+	}
+	return "↓" + formatCompactSpeed(down)
+}
+
+func formatMenuBarTitleForOS(goos string, v traySnapshotView, stats biz.RuntimeStats) string {
+	if goos != "darwin" || v.Status != "running" {
+		return ""
+	}
+	switch v.MenuBarDisplay {
+	case "speed":
+		return formatMenuBarSpeed(stats.UploadPerSecond, stats.DownloadPerSecond)
+	case "region":
+		return resolveExitRegionCode(v)
+	default:
+		return ""
+	}
+}
+
+func formatMenuBarTitle(v traySnapshotView, stats biz.RuntimeStats) string {
+	return formatMenuBarTitleForOS(runtime.GOOS, v, stats)
 }
 
 func formatProxyExportCommand(port int) string {
@@ -129,53 +330,99 @@ func formatTrayTooltip(v traySnapshotView) string {
 
 func isTrayStrategyNode(name string) bool {
 	trimmed := strings.TrimSpace(name)
-	return trimmed == "自动选择" || trimmed == "DIRECT" || trimmed == "REJECT"
+	return trimmed == "自动选择" || trimmed == "故障转移" || trimmed == "负载均衡" || trimmed == "DIRECT" || trimmed == "REJECT"
 }
 
 func (n trayNodeView) before(other trayNodeView) bool {
-	if n.strategy != other.strategy {
-		return n.strategy
-	}
 	return n.Delay > 0 && (other.Delay == 0 || n.Delay < other.Delay)
 }
 
-// Order only the visible prefix, inserting after equal delays so that ties
-// and untested nodes keep subscription order. The current node may be outside.
+func insertOrderedTrayNode(list []trayNodeView, n trayNodeView, limit int) []trayNodeView {
+	if limit > 0 && len(list) == limit {
+		if !n.before(list[limit-1]) {
+			return list
+		}
+		list = list[:limit-1]
+	}
+	pos := sort.Search(len(list), func(i int) bool { return n.before(list[i]) })
+	return slices.Insert(list, pos, n)
+}
+
+// Retain all favorite nodes plus up to trayRegionNodeLimit servers per region,
+// inserting after equal delays so ties and untested nodes keep subscription order.
 func (r *trayRefresh) menuView() traySnapshotView {
 	v := r.view
-	v.Nodes = make([]trayNodeView, 0, min(len(r.nodes), trayNodeLimit))
+	type regionBucket struct {
+		favorites []trayNodeView
+		others    []trayNodeView
+	}
+	buckets := make(map[string]*regionBucket, len(trayRegionOrder))
+	bucketFor := func(key string) *regionBucket {
+		b := buckets[key]
+		if b == nil {
+			b = &regionBucket{}
+			buckets[key] = b
+		}
+		return b
+	}
 	best, count := 0, 0
 	var selected trayNodeView
+	var selectedKey string
 	for i := range r.nodes {
 		raw := &r.nodes[i]
 		if v.CurrentDelay == 0 && (raw.Active || raw.Name == v.CurrentNode) {
 			v.CurrentDelay = raw.Delay
 		}
-		n := trayNodeView{Name: raw.Name, Delay: raw.Delay, Active: raw.Active, strategy: isTrayStrategyNode(raw.Name)}
-		if !n.strategy && n.Name == v.CurrentNode {
-			selected = n
+		if isTrayStrategyNode(raw.Name) {
+			continue
 		}
-		if !n.strategy && n.Delay > 0 {
+		n := trayNodeView{Name: raw.Name, Delay: raw.Delay, Active: raw.Active, Favorite: raw.Favorite}
+		key := extractNodeRegion(n.Name).GroupKey
+		if n.Name == v.CurrentNode || (selected.Name == "" && n.Active) {
+			selected = n
+			selectedKey = key
+		}
+		if n.Delay > 0 {
 			count++
 			if best == 0 || n.Delay < best {
 				best = n.Delay
 				v.FastestName = n.Name
 			}
 		}
-		if len(v.Nodes) == trayNodeLimit {
-			if !n.before(v.Nodes[trayNodeLimit-1]) {
-				continue
-			}
-			v.Nodes = v.Nodes[:trayNodeLimit-1]
+		b := bucketFor(key)
+		if n.Favorite {
+			b.favorites = insertOrderedTrayNode(b.favorites, n, 0)
+		} else {
+			b.others = insertOrderedTrayNode(b.others, n, trayRegionNodeLimit)
 		}
-		pos := sort.Search(len(v.Nodes), func(i int) bool { return n.before(v.Nodes[i]) })
-		v.Nodes = slices.Insert(v.Nodes, pos, n)
 	}
-	if v.Strategy == "manual" && selected.Name != "" && len(v.Nodes) == trayNodeLimit && !slices.Contains(v.Nodes, selected) {
-		v.Nodes[len(v.Nodes)-1] = selected
+	if v.Strategy == "manual" && selected.Name != "" && !selected.Favorite {
+		b := bucketFor(selectedKey)
+		if !slices.Contains(b.others, selected) {
+			if len(b.others) == trayRegionNodeLimit {
+				b.others[len(b.others)-1] = selected
+			} else {
+				b.others = append(b.others, selected)
+			}
+		}
 	}
 	if count < 2 {
 		v.FastestName = ""
+	}
+	total := 0
+	for _, rg := range trayRegionOrder {
+		if b := buckets[rg.Key]; b != nil {
+			total += len(b.favorites) + len(b.others)
+		}
+	}
+	v.Nodes = make([]trayNodeView, 0, total)
+	for _, rg := range trayRegionOrder {
+		b := buckets[rg.Key]
+		if b == nil {
+			continue
+		}
+		v.Nodes = append(v.Nodes, b.favorites...)
+		v.Nodes = append(v.Nodes, b.others...)
 	}
 	return v
 }
@@ -198,39 +445,100 @@ func trayModeItems(d *Desktop, mode string) []*mygo.MenuItem {
 func trayNodeItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 	// Use the same automatic selection policy as Home. Strategy placeholders
 	// are not servers and must not reappear as manual pinning options.
+	var servers, favorites []trayNodeView
+	grouped := make(map[string][]trayNodeView, len(trayRegionOrder))
+	for _, n := range v.Nodes {
+		if n.strategy || isTrayStrategyNode(n.Name) {
+			continue
+		}
+		servers = append(servers, n)
+		if n.Favorite {
+			favorites = insertOrderedTrayNode(favorites, n, 0)
+		}
+		key := extractNodeRegion(n.Name).GroupKey
+		grouped[key] = insertOrderedTrayNode(grouped[key], n, 0)
+	}
+	if len(servers) == 0 {
+		return nil
+	}
 	items := []*mygo.MenuItem{
 		{Label: "自动选择", Type: mygo.MenuItemRadio, Checked: v.Strategy != "manual", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("selectBestAutoNode") }},
 		{Label: "全部测速", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("testAllNodes") }},
+		mygo.Separator(),
 	}
-	var choices []*mygo.MenuItem
-	for _, n := range v.Nodes {
-		if n.strategy {
+	buildItems := func(list []trayNodeView, showStar bool) ([]*mygo.MenuItem, bool) {
+		out := make([]*mygo.MenuItem, 0, len(list))
+		hasChecked := false
+		for _, n := range list {
+			label := n.Name
+			if showStar && n.Favorite {
+				label = "★ " + label
+			}
+			if n.Delay > 0 {
+				label += fmt.Sprintf(" · %d ms", n.Delay)
+			}
+			if n.Name == v.FastestName {
+				label += " · 最快"
+			}
+			name := n.Name
+			checked := v.Strategy == "manual" && (n.Active || n.Name == v.CurrentNode)
+			item := &mygo.MenuItem{
+				Label:   label,
+				Type:    mygo.MenuItemRadio,
+				Checked: checked,
+				Click:   func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("selectNode", name) },
+			}
+			if checked {
+				hasChecked = true
+				out = slices.Insert(out, 0, item)
+			} else {
+				out = append(out, item)
+			}
+		}
+		return out, hasChecked
+	}
+	if len(favorites) > 0 {
+		favItems, _ := buildItems(favorites, true)
+		items = append(items, favItems...)
+	}
+	useRegionSubmenus := len(servers) > 8 && len(grouped) >= 2
+	if !useRegionSubmenus {
+		var rest []trayNodeView
+		for _, n := range servers {
+			if !n.Favorite {
+				rest = insertOrderedTrayNode(rest, n, 0)
+			}
+		}
+		if len(rest) == 0 {
+			return items
+		}
+		if len(favorites) > 0 {
+			items = append(items, mygo.Separator())
+		}
+		choices, _ := buildItems(rest, false)
+		const quick = 8
+		if len(choices) > quick {
+			items = append(items, choices[:quick]...)
+			return append(items, &mygo.MenuItem{Label: "更多节点", Submenu: choices[quick:]})
+		}
+		return append(items, choices...)
+	}
+	if len(favorites) > 0 {
+		items = append(items, mygo.Separator())
+	}
+	for _, rg := range trayRegionOrder {
+		list := grouped[rg.Key]
+		if len(list) == 0 {
 			continue
 		}
-		label := n.Name
-		if n.Delay > 0 {
-			label += fmt.Sprintf(" · %d ms", n.Delay)
+		sub, hasChecked := buildItems(list, true)
+		label := fmt.Sprintf("%s (%d)", rg.Label, len(sub))
+		if hasChecked {
+			label += " · 当前"
 		}
-		if n.Name == v.FastestName {
-			label += " · 最快"
-		}
-		item := &mygo.MenuItem{Label: label, Type: mygo.MenuItemRadio, Checked: v.Strategy == "manual" && (n.Active || n.Name == v.CurrentNode), Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("selectNode", n.Name) }}
-		if item.Checked {
-			choices = slices.Insert(choices, 0, item)
-		} else {
-			choices = append(choices, item)
-		}
+		items = append(items, &mygo.MenuItem{Label: label, Submenu: sub})
 	}
-	if len(choices) == 0 {
-		return nil
-	}
-	items = append(items, mygo.Separator())
-	const quick = 8
-	if len(choices) > quick {
-		items = append(items, choices[:quick]...)
-		return append(items, &mygo.MenuItem{Label: "更多节点", Submenu: choices[quick:]})
-	}
-	return append(items, choices...)
+	return items
 }
 
 func buildQuickMenu(d *Desktop, v traySnapshotView, pet bool) []*mygo.MenuItem {
@@ -259,6 +567,18 @@ func buildQuickMenu(d *Desktop, v traySnapshotView, pet bool) []*mygo.MenuItem {
 	}
 	if !pet || running {
 		items = append(items, &mygo.MenuItem{Label: "代理模式", Submenu: trayModeItems(d, v.Mode)})
+	}
+	if !pet {
+		nextTUN := !v.TUN
+		items = append(items, &mygo.MenuItem{
+			ID:      "tun",
+			Label:   "TUN 模式",
+			Type:    mygo.MenuItemCheckbox,
+			Checked: v.TUN,
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				go d.runTrayCall("saveSettings", map[string]any{"tunEnabled": nextTUN}, "advanced-save")
+			},
+		})
 	}
 	open := &mygo.MenuItem{Label: "打开 YouYu", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.showMain) }}
 	hide := &mygo.MenuItem{Label: "隐藏桌宠", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(func() { d.hidePetLocked(true) }) }}
@@ -351,6 +671,9 @@ func (d *Desktop) dockPetBottomRightLocked() {
 }
 
 func (d *Desktop) scheduleTrayRefresh() {
+	if d.trayRefresh == nil {
+		return
+	}
 	select {
 	case d.trayRefresh <- struct{}{}:
 	default:
@@ -389,7 +712,16 @@ func (v traySnapshotView) sameMenu(other traySnapshotView) bool {
 }
 
 func newTrayRefresh(snapshot biz.AppSnapshot) *trayRefresh {
-	view := traySnapshotView{revision: snapshot.NodesRevision, Status: snapshot.Status, Mode: snapshot.Mode, Strategy: snapshot.Strategy, CurrentNode: snapshot.CurrentNode}
+	view := traySnapshotView{
+		revision:       snapshot.NodesRevision,
+		Status:         snapshot.Status,
+		Mode:           snapshot.Mode,
+		Strategy:       snapshot.Strategy,
+		CurrentNode:    snapshot.CurrentNode,
+		MenuBarDisplay: snapshot.Features.MenuBarDisplay,
+		NetworkRegion:  snapshot.Network.Region,
+		NetworkColo:    snapshot.Network.Colo,
+	}
 	view.TUN = snapshot.Features.TUNEnabled
 	view.Traffic.TodayUpload = snapshot.Traffic.TodayUpload
 	view.Traffic.TodayDownload = snapshot.Traffic.TodayDownload
@@ -442,7 +774,12 @@ func (d *Desktop) applyTraySnapshot(previous *traySnapshotView) {
 			// Network activity never needs to query login items.
 			view.OpenAtLogin = d.renderedTray.OpenAtLogin
 			if d.renderedTray.sameMenu(view) {
+				d.renderedTray.MenuBarDisplay = view.MenuBarDisplay
+				d.renderedTray.NetworkRegion = view.NetworkRegion
+				d.renderedTray.NetworkColo = view.NetworkColo
+				d.syncTrayTUNCheckLocked(view.TUN)
 				d.updateTrayUsage(view.Traffic.TodayUpload, view.Traffic.TodayDownload)
+				d.syncTrayTitleLocked()
 			} else {
 				d.setTrayMenu(view)
 			}
@@ -457,7 +794,7 @@ func backgroundRequest(args []string) bool {
 
 // Run only on activation or menu access, and once after an explicit change.
 func (d *Desktop) refreshLoginItem() {
-	if d.stopping.Load() || d.changingLogin.Load() || d.menu == nil {
+	if verifyWindow || d.stopping.Load() || d.changingLogin.Load() || d.menu == nil {
 		return
 	}
 	enabled := mygo.App.OpenAtLogin()
@@ -484,6 +821,9 @@ func (d *Desktop) changeLoginItem(wanted bool) {
 		d.action(func() {
 			d.changingLogin.Store(false)
 			d.refreshLoginItem()
+			if d.main != nil && d.mainReady {
+				_ = SnapshotChanged.Emit(d.main, true)
+			}
 			if message != "" {
 				go func() {
 					_, _ = mygo.Dialog.Message(mygo.MessageOptions{
@@ -496,12 +836,44 @@ func (d *Desktop) changeLoginItem(wanted bool) {
 	}()
 }
 
+func (d *Desktop) updateTrayTitleLocked(title string) {
+	if d.tray == nil || d.trayTitle == title {
+		return
+	}
+	d.trayTitle = title
+	d.tray.SetTitle(title)
+}
+
+func (d *Desktop) syncTrayTitleLocked() {
+	stats := d.lastRuntime
+	if d.renderedTray.Status != "running" {
+		stats = biz.RuntimeStats{}
+		d.lastRuntime = stats
+	}
+	d.updateTrayTitleLocked(formatMenuBarTitle(d.renderedTray, stats))
+}
+
+func (d *Desktop) syncTrayTUNCheckLocked(enabled bool) {
+	if d.menu == nil {
+		return
+	}
+	item := d.menu.ItemByID("tun")
+	if item == nil || item.IsChecked() == enabled {
+		return
+	}
+	item.SetChecked(enabled)
+	if runtime.GOOS == "windows" && d.tray != nil {
+		d.tray.SetMenu(d.menu)
+	}
+}
+
 func (d *Desktop) setTrayMenu(view traySnapshotView) {
 	d.renderedTray = view
 	d.menu = mygo.NewMenu(buildProductTrayItems(d, view))
 	d.tray.SetMenu(d.menu)
 	d.tray.SetIcon(trayIcon(view.Status == "running"), runtime.GOOS == "darwin")
 	d.tray.SetToolTip(formatTrayTooltip(view))
+	d.syncTrayTitleLocked()
 }
 
 func (d *Desktop) updateTrayUsage(up, down int64) {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,6 +41,9 @@ type usagePatch struct {
 var SnapshotChanged = mygo.NewEvent[bool]("youyu:changed")
 var UsageUpdated = mygo.NewEvent[usagePatch]("youyu:usage")
 var NoticeUpdated = mygo.NewEvent[NoticeSnapshot]("youyu:notice")
+var ShortcutTriggered = mygo.NewEvent[string]("youyu:shortcut")
+
+const trayClickDebounce = 260 * time.Millisecond
 
 type desktopRequest struct {
 	ctx    context.Context
@@ -72,8 +76,12 @@ type Desktop struct {
 	tray                 *mygo.Tray
 	menu                 *mygo.Menu
 	renderedTray         traySnapshotView
+	trayTitle            string
+	lastRuntime          biz.RuntimeStats
+	lastTrayClick        time.Time
 	pendingTray          atomic.Pointer[trayRefresh]
 	trayRefresh          chan struct{}
+	autoConnectOnce      sync.Once
 	screenLocked         bool
 	openedAtLogin        bool
 	changingLogin        atomic.Bool
@@ -110,6 +118,7 @@ type Desktop struct {
 	lastMainRecovery     time.Time
 	lastNoticeRecovery   time.Time
 	settingsPending      bool
+	shortcutPending      string
 	mainHibernateAt      time.Time
 	mainCloseAt          atomic.Pointer[time.Time]
 	freshWebViewProfile  bool
@@ -215,7 +224,7 @@ func allowedDesktop(role, op string) bool {
 		return role == "main" || role == "notice"
 	case "notice", "acknowledge":
 		return role == "main" || role == "notice"
-	case "mainReady":
+	case "mainReady", "hideMain":
 		return role == "main"
 	}
 	return false
@@ -250,6 +259,8 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 	return d.perform(ctx, func() (DesktopReply, error) {
 		if op == "mainReady" && d.main == w {
 			d.rendererReady(input.Value)
+		} else if op == "hideMain" && d.main == w {
+			d.hideMainLocked()
 		}
 		reply := DesktopReply{Role: role}
 		if role == "main" {
@@ -280,12 +291,75 @@ func (d *Desktop) perform(ctx context.Context, fn func() (DesktopReply, error)) 
 	}
 }
 func (d *Desktop) action(fn func()) {
+	if d.requests == nil || d.stopping.Load() {
+		return
+	}
 	go func() {
 		_, err := d.perform(context.Background(), func() (DesktopReply, error) { fn(); return DesktopReply{}, nil })
 		if err != nil && !d.stopping.Load() {
 			log.Printf("desktop action: %v", err)
 		}
 	}()
+}
+
+func (d *Desktop) shouldHandleTrayClick(now time.Time) bool {
+	if !d.lastTrayClick.IsZero() && now.Sub(d.lastTrayClick) < trayClickDebounce {
+		return false
+	}
+	d.lastTrayClick = now
+	return true
+}
+
+func (d *Desktop) toggleMainFromTray() {
+	if !d.shouldHandleTrayClick(time.Now()) {
+		return
+	}
+	if d.main != nil && d.main.IsVisible() && !d.main.IsMinimized() {
+		d.hideMainLocked()
+		return
+	}
+	d.showMain()
+}
+
+func (d *Desktop) applySettingsChangedLocked(st biz.AppSettings) {
+	if d.main != nil {
+		applyNativeWindowAppearance(d.main, st.ThemePreference)
+	}
+	if st.MenuBarDisplay != d.renderedTray.MenuBarDisplay {
+		d.renderedTray.MenuBarDisplay = st.MenuBarDisplay
+		d.syncTrayTitleLocked()
+	}
+}
+
+func shouldAutoConnectOnLaunch(st biz.AppSettings) bool {
+	if !st.AutoConnectOnLaunch {
+		return false
+	}
+	return st.HasActiveSource() || strings.TrimSpace(st.RemoteSubscriptionURL) != ""
+}
+
+func (d *Desktop) autoConnectOnStartup() {
+	if verifyWindow || acceptingInstallation || d.stopping.Load() || service.closing.Load() {
+		return
+	}
+	st, ok := service.currentSettings()
+	if !ok || !shouldAutoConnectOnLaunch(st) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := service.call(ctx, "start"); err != nil {
+		if !d.stopping.Load() && !service.closing.Load() {
+			log.Printf("auto-connect on launch: %s", biz.RedactDiagnosticText(err.Error()))
+		}
+		return
+	}
+	d.action(func() {
+		if d.main != nil && d.mainReady {
+			_ = SnapshotChanged.Emit(d.main, true)
+		}
+	})
+	d.scheduleTrayRefresh()
 }
 func initDesktop(d *Desktop) error {
 	screens := mygo.Screen.Displays()
@@ -339,15 +413,32 @@ func initDesktop(d *Desktop) error {
 		d.createNoticeWindowLocked()
 	}
 	d.trayRefresh = make(chan struct{}, 1)
-	d.renderedTray = traySnapshotView{Status: "stopped", Mode: "rule", Strategy: "auto", OpenAtLogin: mygo.App.OpenAtLogin()}
+	menuBarDisplay := ""
+	if st, ok := service.currentSettings(); ok {
+		menuBarDisplay = st.MenuBarDisplay
+	}
+	d.renderedTray = traySnapshotView{
+		Status:         "stopped",
+		Mode:           "rule",
+		Strategy:       "auto",
+		MenuBarDisplay: menuBarDisplay,
+		OpenAtLogin:    !verifyWindow && mygo.App.OpenAtLogin(),
+	}
 	d.menu = mygo.NewMenu(buildProductTrayItems(d, d.renderedTray))
 	d.tray, err = mygo.NewTray(mygo.TrayOptions{ID: "youyu", Icon: trayIcon(false), IconIsTemplate: runtime.GOOS == "darwin", ToolTip: "YouYu · 未连接", Menu: d.menu})
 	if err != nil {
 		return fmt.Errorf("create tray: %w", err)
 	}
 	if runtime.GOOS == "windows" {
-		d.tray.OnClick(func() { d.action(d.showMain) })
+		d.tray.OnClick(func() { d.action(d.toggleMainFromTray) })
 		d.tray.OnRightClick(func() { d.action(d.refreshLoginItem) })
+		d.tray.OnAppearanceChange(func() {
+			d.action(func() {
+				if d.main != nil && currentThemePreference() == "system" {
+					applyNativeWindowAppearance(d.main, "system")
+				}
+			})
+		})
 	}
 	go d.trayRefreshWorker()
 	d.scheduleTrayRefresh()
@@ -407,6 +498,11 @@ func (d *Desktop) load() error {
 		if err := d.notice.Page().LoadURL(desktopPageURL("native=1&view=notice")); err != nil {
 			return err
 		}
+	}
+	if !verifyWindow && !acceptingInstallation {
+		d.autoConnectOnce.Do(func() {
+			go d.autoConnectOnStartup()
+		})
 	}
 	return nil
 }
@@ -487,6 +583,8 @@ func (d *Desktop) run() {
 				_ = updateEvent.Emit(d.main, updateState())
 			}
 		case stats := <-samples:
+			d.lastRuntime = stats
+			d.updateTrayTitleLocked(formatMenuBarTitle(d.renderedTray, stats))
 			if !d.screenLocked && d.main != nil && d.mainReady && d.main.IsVisible() && !d.main.IsMinimized() {
 				_, usage := engine.Usage()
 				d.updateTrayUsage(usage.TodayUpload, usage.TodayDownload)

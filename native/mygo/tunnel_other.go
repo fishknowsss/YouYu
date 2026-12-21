@@ -12,3 +12,5 @@ func tunnelCallContext(_ context.Context, op string, port int) error {
 }
 
 func tunnelRegistration() int { return -1 }
+
+func closeTunnel() {}

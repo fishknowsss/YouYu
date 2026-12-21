@@ -41,3 +41,5 @@ func nativeTunnel(ctx context.Context, op string, target biz.TunnelTarget) error
 	}
 	return tunnelController.Call(ctx, op, target)
 }
+
+func closeTunnel() { _ = tunnelController.Close() }

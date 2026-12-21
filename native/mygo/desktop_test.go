@@ -28,12 +28,12 @@ func TestStartupMessage(t *testing.T) {
 
 func TestDesktopPermissions(t *testing.T) {
 	want := map[string][]string{
-		"main":    {"role", "notice", "acknowledge", "mainReady"},
+		"main":    {"role", "notice", "acknowledge", "mainReady", "hideMain"},
 		"pet":     {}, // no web page or IPC on the native overlay
 		"notice":  {"role", "notice", "acknowledge"},
 		"unknown": {},
 	}
-	ops := []string{"role", "wave", "startDrag", "stopDrag", "passthrough", "showMain", "petState", "notice", "acknowledge", "publishNotice", "hitRegion", "petMenu", "start", "installUpdate", "garbage", "mainReady"}
+	ops := []string{"role", "wave", "startDrag", "stopDrag", "passthrough", "showMain", "hideMain", "petState", "notice", "acknowledge", "publishNotice", "hitRegion", "petMenu", "start", "installUpdate", "garbage", "mainReady"}
 	for role, permitted := range want {
 		for _, op := range ops {
 			expected := false
@@ -192,8 +192,8 @@ func TestTrayKeepsOnlyVisibleNodes(t *testing.T) {
 	}
 	snap.Nodes = append(snap.Nodes, biz.ProxyNode{Name: "已选", Active: true, Delay: 220}, biz.ProxyNode{Name: "快", Delay: 12}, biz.ProxyNode{Name: "DIRECT"})
 	menu := newTrayRefresh(snap).menuView()
-	if len(menu.Nodes) != 40 || cap(menu.Nodes) != 40 || menu.Nodes[0].Name != "DIRECT" || menu.Nodes[1].Name != "快" || menu.FastestName != "快" || menu.Nodes[39].Name != "节点37" {
-		t.Fatal("strategy, speed or subscription order changed")
+	if len(menu.Nodes) != trayRegionNodeLimit || cap(menu.Nodes) != trayRegionNodeLimit || menu.Nodes[0].Name != "快" || menu.FastestName != "快" || menu.Nodes[trayRegionNodeLimit-1].Name != fmt.Sprintf("节点%d", trayRegionNodeLimit-2) {
+		t.Fatalf("speed or subscription order changed: len=%d cap=%d first=%+v last=%+v", len(menu.Nodes), cap(menu.Nodes), menu.Nodes[0], menu.Nodes[len(menu.Nodes)-1])
 	}
 	if got := formatTrayTooltip(menu); got != "YouYu · 已选 (220 ms)" {
 		t.Fatal(got)
@@ -386,7 +386,7 @@ func TestQuickMenuStates(t *testing.T) {
 		snap.Nodes = append(snap.Nodes, biz.ProxyNode{Name: fmt.Sprintf("N%d", i), Delay: i + 1})
 	}
 	nodes := trayNodeItems(d, newTrayRefresh(snap).menuView())
-	if len(nodes) != 12 || nodes[3].Label != "N49 · 50 ms" || !nodes[3].Checked || nodes[11].Label != "更多节点" || len(nodes[11].Submenu) != 29 {
+	if len(nodes) != 12 || nodes[3].Label != "N49 · 50 ms" || !nodes[3].Checked || nodes[11].Label != "更多节点" || len(nodes[11].Submenu) != trayRegionNodeLimit-8 {
 		t.Fatal(labels(nodes))
 	}
 }

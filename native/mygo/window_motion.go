@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -171,13 +172,14 @@ func (d *Desktop) finishMode(mode string, target mygo.Rectangle) {
 	if d.main == nil {
 		return
 	}
+	minW, minH := target.Width, target.Height
 	if mode == "advanced" {
-		setMainMinimumContentSize(d.main, min(d.mainMetrics.MinWidth, target.Width), min(d.mainMetrics.MinHeight, target.Height))
-	} else {
-		// Default compact size (380x420) is also the exact minimum size so
-		// interactive dragging never snaps larger and cannot shrink below default.
-		setMainMinimumContentSize(d.main, target.Width, target.Height)
+		minW, minH = min(d.mainMetrics.MinWidth, target.Width), min(d.mainMetrics.MinHeight, target.Height)
 	}
+	// Default compact size (380x420) is also the exact minimum size so
+	// interactive dragging never snaps larger and cannot shrink below default.
+	setMainMinimumContentSize(d.main, minW, minH)
+	syncMainWindowDPI(d.main, minW, minH)
 	setMainTrafficLightsAlpha(d.main, 1, true)
 }
 func (d *Desktop) tickMainFrame(now time.Time) {
@@ -200,20 +202,52 @@ func (d *Desktop) tickMainFrame(now time.Time) {
 		d.frame = nil
 	}
 }
-func configureMacMenu() {
-	if runtime.GOOS != "darwin" {
-		return
+func macMenuItems() []*mygo.MenuItem {
+	shortcutItem := func(label, acc, name string) *mygo.MenuItem {
+		return &mygo.MenuItem{
+			Label:       label,
+			Accelerator: acc,
+			Click:       func(*mygo.MenuItem, *mygo.Window) { desktop.emitShortcut(name) },
+		}
 	}
-	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+	return []*mygo.MenuItem{
 		{Label: "有鱼", Submenu: []*mygo.MenuItem{
 			{Label: "关于有鱼", Role: mygo.RoleAbout}, mygo.Separator(),
 			{Label: "设置…", Accelerator: "Cmd+,", Click: func(*mygo.MenuItem, *mygo.Window) { desktop.openSettingsFromMenu() }}, mygo.Separator(),
 			{Label: "服务", Role: mygo.RoleServices}, mygo.Separator(),
 			{Label: "隐藏有鱼", Role: mygo.RoleHide}, {Label: "隐藏其他", Role: mygo.RoleHideOthers}, {Label: "全部显示", Role: mygo.RoleUnhide}, mygo.Separator(), {Label: "退出有鱼", Role: mygo.RoleQuit},
 		}},
-		{Label: "编辑", Submenu: []*mygo.MenuItem{{Label: "撤销", Role: mygo.RoleUndo}, {Label: "重做", Role: mygo.RoleRedo}, mygo.Separator(), {Label: "剪切", Role: mygo.RoleCut}, {Label: "复制", Role: mygo.RoleCopy}, {Label: "粘贴", Role: mygo.RolePaste}, {Label: "全选", Role: mygo.RoleSelectAll}}},
-		{Label: "窗口", Submenu: []*mygo.MenuItem{{Label: "最小化", Role: mygo.RoleMinimize}, {Label: "缩放", Role: mygo.RoleZoom}, {Label: "切换全屏", Role: mygo.RoleToggleFullScreen}, {Label: "关闭窗口", Role: mygo.RoleClose}, mygo.Separator(), {Label: "前置所有窗口", Role: mygo.RoleFront}, {Role: mygo.RoleWindow}}},
-	}))
+		{Label: "编辑", Submenu: []*mygo.MenuItem{
+			{Label: "撤销", Role: mygo.RoleUndo}, {Label: "重做", Role: mygo.RoleRedo}, mygo.Separator(),
+			{Label: "剪切", Role: mygo.RoleCut}, {Label: "复制", Role: mygo.RoleCopy}, {Label: "粘贴", Role: mygo.RolePaste}, {Label: "全选", Role: mygo.RoleSelectAll},
+		}},
+		{Label: "视图", Submenu: []*mygo.MenuItem{
+			shortcutItem("刷新订阅", "Cmd+R", "refresh"),
+			mygo.Separator(),
+			shortcutItem("首页", "Cmd+1", "page:1"),
+			shortcutItem("节点", "Cmd+2", "page:2"),
+			shortcutItem("连接", "Cmd+3", "page:3"),
+			shortcutItem("测试", "Cmd+4", "page:4"),
+			shortcutItem("桌宠", "Cmd+5", "page:5"),
+			shortcutItem("设置", "Cmd+6", "page:6"),
+		}},
+		{Label: "窗口", Submenu: []*mygo.MenuItem{
+			{Label: "最小化", Role: mygo.RoleMinimize},
+			{Label: "缩放", Role: mygo.RoleZoom},
+			{Label: "切换全屏", Role: mygo.RoleToggleFullScreen},
+			{Label: "关闭窗口", Accelerator: "Cmd+W", Click: func(*mygo.MenuItem, *mygo.Window) { desktop.action(desktop.hideMainLocked) }},
+			mygo.Separator(),
+			{Label: "前置所有窗口", Role: mygo.RoleFront},
+			{Role: mygo.RoleWindow},
+		}},
+	}
+}
+
+func configureMacMenu() {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	mygo.App.SetMenu(mygo.NewMenu(macMenuItems()))
 }
 
 var settingsRequested = mygo.NewEvent[bool]("youyu:settings")
@@ -226,10 +260,36 @@ func (d *Desktop) openSettingsFromMenu() {
 	})
 }
 
+func (d *Desktop) emitShortcut(shortcut string) {
+	if shortcut == "" {
+		return
+	}
+	d.action(func() {
+		if d.main != nil && d.mainReady && d.main.IsVisible() {
+			_ = ShortcutTriggered.Emit(d.main, shortcut)
+			return
+		}
+		if strings.HasPrefix(shortcut, "page:") {
+			d.shortcutPending = shortcut
+			d.showMain()
+			d.deliverSettings()
+			return
+		}
+		if d.main != nil && d.mainReady {
+			_ = ShortcutTriggered.Emit(d.main, shortcut)
+		}
+	})
+}
+
 func (d *Desktop) deliverSettings() {
 	if d.main != nil && d.mainReady && d.settingsPending {
 		if settingsRequested.Emit(d.main, true) == nil {
 			d.settingsPending = false
+		}
+	}
+	if d.main != nil && d.mainReady && d.shortcutPending != "" {
+		if ShortcutTriggered.Emit(d.main, d.shortcutPending) == nil {
+			d.shortcutPending = ""
 		}
 	}
 }
