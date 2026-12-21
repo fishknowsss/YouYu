@@ -117,7 +117,14 @@ func (c *Client) Check(ctx context.Context, current string) (*Offer, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	res, err := c.get(ctx, releases+"/latest/download/latest-"+c.target+".json")
+	feed := "latest-" + c.target + ".json"
+	res, err := c.get(ctx, downloadMirror+"/latest/"+feed)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		res, err = c.get(ctx, releases+"/latest/download/"+feed)
+	}
 	if err != nil {
 		return nil, err
 	}

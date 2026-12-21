@@ -1,11 +1,9 @@
-export interface Env {
-  RELEASES?: R2Bucket;
-}
-
 const GITHUB_RELEASES_BASE = 'https://github.com/fishknowsss/YouYu/releases/download';
+const GITHUB_LATEST_BASE = 'https://github.com/fishknowsss/YouYu/releases/latest/download';
 
-const ALLOWED_ASSET_PATH =
+const VERSIONED_ASSET_PATH =
   /^\/(v[1-9]\d*\.\d+\.\d+|mac-v1\.8\.21)\/(YouYu-[1-9]\d*\.\d+\.\d+-(?:x64\.exe|arm64\.dmg|arm64-update\.tar\.gz|Mihomo-v[\d.]+-source\.tar\.gz)|latest-(?:windows-x64|mac-arm64)\.json|SHA256SUMS\.txt)$/;
+const LATEST_FEED_PATH = /^\/latest\/(latest-(?:windows-x64|mac-arm64)\.json)$/;
 
 const CONTENT_TYPES: Record<string, string> = {
   '.exe': 'application/vnd.microsoft.portable-executable',
@@ -15,11 +13,30 @@ const CONTENT_TYPES: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8'
 };
 
-export function parseReleaseAssetPath(pathname: string): { tag: string; filename: string; key: string } | null {
-  const match = pathname.match(ALLOWED_ASSET_PATH);
+export interface ReleaseAsset {
+  upstreamUrl: string;
+  filename: string;
+  mutable: boolean;
+}
+
+export function parseReleaseAssetPath(pathname: string): ReleaseAsset | null {
+  const latest = pathname.match(LATEST_FEED_PATH);
+  if (latest) {
+    const [, filename] = latest;
+    return {
+      upstreamUrl: `${GITHUB_LATEST_BASE}/${filename}`,
+      filename,
+      mutable: true
+    };
+  }
+  const match = pathname.match(VERSIONED_ASSET_PATH);
   if (!match) return null;
   const [, tag, filename] = match;
-  return { tag, filename, key: `${tag}/${filename}` };
+  return {
+    upstreamUrl: `${GITHUB_RELEASES_BASE}/${tag}/${filename}`,
+    filename,
+    mutable: filename.endsWith('.json')
+  };
 }
 
 function contentTypeFor(filename: string): string {
@@ -29,26 +46,22 @@ function contentTypeFor(filename: string): string {
   return 'application/octet-stream';
 }
 
-function isMutableMetadata(filename: string): boolean {
-  return filename.endsWith('.json');
-}
-
 function isDownloadBinary(filename: string): boolean {
   return filename.endsWith('.exe') || filename.endsWith('.dmg') || filename.endsWith('.tar.gz');
 }
 
-function buildResponseHeaders(filename: string, source: Headers, origin: string): Headers {
+function buildResponseHeaders(asset: ReleaseAsset, source: Headers): Headers {
   const headers = new Headers();
-  headers.set('Content-Type', contentTypeFor(filename));
+  headers.set('Content-Type', contentTypeFor(asset.filename));
   headers.set(
     'Cache-Control',
-    isMutableMetadata(filename) ? 'public, max-age=60, must-revalidate' : 'public, max-age=31536000, immutable'
+    asset.mutable ? 'public, max-age=60, must-revalidate' : 'public, max-age=31536000, immutable'
   );
   headers.set('Accept-Ranges', 'bytes');
   headers.set('X-Content-Type-Options', 'nosniff');
-  headers.set('X-YouYu-Origin', origin);
-  if (isDownloadBinary(filename)) {
-    headers.set('Content-Disposition', `attachment; filename="${filename}"`);
+  headers.set('X-YouYu-Origin', 'edge');
+  if (isDownloadBinary(asset.filename)) {
+    headers.set('Content-Disposition', `attachment; filename="${asset.filename}"`);
   }
   for (const name of ['content-length', 'content-range', 'etag', 'last-modified']) {
     const value = source.get(name);
@@ -57,41 +70,8 @@ function buildResponseHeaders(filename: string, source: Headers, origin: string)
   return headers;
 }
 
-async function serveFromR2(
-  bucket: R2Bucket,
-  key: string,
-  filename: string,
-  request: Request
-): Promise<Response | null> {
-  if (request.method === 'HEAD') {
-    const head = await bucket.head(key);
-    if (!head) return null;
-    const headers = new Headers();
-    headers.set('Content-Length', String(head.size));
-    headers.set('ETag', head.httpEtag);
-    return new Response(null, { status: 200, headers: buildResponseHeaders(filename, headers, 'r2') });
-  }
-  const rangeHeader = request.headers.get('range');
-  const object = await bucket.get(key, rangeHeader ? { range: request.headers } : undefined);
-  if (!object) return null;
-  const headers = new Headers();
-  headers.set('ETag', object.httpEtag);
-  let status = 200;
-  if (object.range && 'offset' in object.range && typeof object.range.offset === 'number') {
-    const start = object.range.offset;
-    const length = object.range.length ?? object.size - start;
-    const end = start + length - 1;
-    headers.set('Content-Range', `bytes ${start}-${end}/${object.size}`);
-    headers.set('Content-Length', String(length));
-    status = 206;
-  } else {
-    headers.set('Content-Length', String(object.size));
-  }
-  return new Response(object.body, { status, headers: buildResponseHeaders(filename, headers, 'r2') });
-}
-
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request): Promise<Response> {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
     }
@@ -109,12 +89,6 @@ export default {
       return new Response('Not Found', { status: 404, headers: { 'Cache-Control': 'public, max-age=60' } });
     }
 
-    if (env.RELEASES) {
-      const r2Response = await serveFromR2(env.RELEASES, asset.key, asset.filename, request);
-      if (r2Response) return r2Response;
-    }
-
-    const upstreamUrl = `${GITHUB_RELEASES_BASE}/${asset.tag}/${asset.filename}`;
     const upstreamHeaders = new Headers({
       'User-Agent': 'YouYu-Download-Edge/1.0',
       'Accept-Encoding': 'identity'
@@ -122,14 +96,14 @@ export default {
     const rangeHeader = request.headers.get('range');
     if (rangeHeader) upstreamHeaders.set('Range', rangeHeader);
 
-    const upstream = await fetch(upstreamUrl, {
+    const upstream = await fetch(asset.upstreamUrl, {
       method: request.method,
       headers: upstreamHeaders,
       redirect: 'follow',
       cf: {
         cacheEverything: !rangeHeader,
         cacheTtlByStatus: {
-          '200-299': isMutableMetadata(asset.filename) ? 60 : 31536000,
+          '200-299': asset.mutable ? 60 : 31536000,
           '404': 60
         }
       }
@@ -142,7 +116,7 @@ export default {
       });
     }
 
-    const headers = buildResponseHeaders(asset.filename, upstream.headers, 'edge');
+    const headers = buildResponseHeaders(asset, upstream.headers);
     return new Response(request.method === 'HEAD' ? null : upstream.body, {
       status: upstream.status,
       headers
