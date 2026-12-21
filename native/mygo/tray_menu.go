@@ -85,18 +85,18 @@ func formatTrayStatusLine(v traySnapshotView) string {
 	switch v.Status {
 	case "running":
 		if v.Mode == "direct" {
-			return "代理运行中  直连模式"
+			return "已连接 · 直连模式"
 		}
 		node := strings.TrimSpace(v.CurrentNode)
 		if node == "" || node == "未连接" {
 			return fmt.Sprintf("已连接（%s）", modeDisplayLabel(v.Mode))
 		}
 		if d := v.CurrentDelay; d > 0 {
-			return fmt.Sprintf("已连接  %s  %dms（%s）", node, d, modeDisplayLabel(v.Mode))
+			return fmt.Sprintf("已连接 · %s · %d ms（%s）", node, d, modeDisplayLabel(v.Mode))
 		}
-		return fmt.Sprintf("已连接  %s（%s）", node, modeDisplayLabel(v.Mode))
+		return fmt.Sprintf("已连接 · %s（%s）", node, modeDisplayLabel(v.Mode))
 	case "failed":
-		return "网络设置待恢复"
+		return "连接异常 · 待恢复"
 	default:
 		return "未连接"
 	}
@@ -104,7 +104,7 @@ func formatTrayStatusLine(v traySnapshotView) string {
 
 func formatTrayDetailLine(v traySnapshotView) string {
 	if v.Traffic.TodayUpload > 0 || v.Traffic.TodayDownload > 0 {
-		return fmt.Sprintf("今日流量 ↑ %s  ↓ %s", formatTrayBytes(v.Traffic.TodayUpload), formatTrayBytes(v.Traffic.TodayDownload))
+		return fmt.Sprintf("今日流量  ↑ %s · ↓ %s", formatTrayBytes(v.Traffic.TodayUpload), formatTrayBytes(v.Traffic.TodayDownload))
 	}
 
 	return ""
@@ -112,19 +112,19 @@ func formatTrayDetailLine(v traySnapshotView) string {
 
 func formatTrayTooltip(v traySnapshotView) string {
 	if v.Status == "failed" || v.Mode == "direct" {
-		return "YouYu  " + formatTrayStatusLine(v)
+		return "YouYu · " + formatTrayStatusLine(v)
 	}
 	if v.Status == "running" {
 		node := strings.TrimSpace(v.CurrentNode)
 		if node != "" && node != "未连接" {
 			if d := v.CurrentDelay; d > 0 {
-				return fmt.Sprintf("YouYu  %s (%dms)", node, d)
+				return fmt.Sprintf("YouYu · %s (%d ms)", node, d)
 			}
-			return "YouYu  " + node
+			return "YouYu · " + node
 		}
-		return "YouYu  已连接"
+		return "YouYu · 已连接"
 	}
-	return "YouYu  未连接"
+	return "YouYu · 未连接"
 }
 
 func isTrayStrategyNode(name string) bool {
@@ -209,10 +209,10 @@ func trayNodeItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 		}
 		label := n.Name
 		if n.Delay > 0 {
-			label += fmt.Sprintf("  %d ms", n.Delay)
+			label += fmt.Sprintf(" · %d ms", n.Delay)
 		}
 		if n.Name == v.FastestName {
-			label += "  最快"
+			label += " · 最快"
 		}
 		item := &mygo.MenuItem{Label: label, Type: mygo.MenuItemRadio, Checked: v.Strategy == "manual" && (n.Active || n.Name == v.CurrentNode), Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("selectNode", n.Name) }}
 		if item.Checked {
@@ -237,7 +237,7 @@ func buildQuickMenu(d *Desktop, v traySnapshotView, pet bool) []*mygo.MenuItem {
 	running := v.Status == "running"
 	status := formatTrayStatusLine(v)
 	if running && v.TUN {
-		status += "  TUN"
+		status += " · TUN"
 	}
 	items := []*mygo.MenuItem{{Label: status, Disabled: true}}
 	if !pet {
@@ -267,7 +267,7 @@ func buildQuickMenu(d *Desktop, v traySnapshotView, pet bool) []*mygo.MenuItem {
 		return append(items, mygo.Separator(), open, dock, hide)
 	}
 	if running && v.Ports.MixedPort > 0 {
-		items = append(items, &mygo.MenuItem{Label: fmt.Sprintf("复制终端代理命令  :%d", v.Ports.MixedPort), Click: func(*mygo.MenuItem, *mygo.Window) {
+		items = append(items, &mygo.MenuItem{Label: fmt.Sprintf("复制终端代理命令 (:%d)", v.Ports.MixedPort), Click: func(*mygo.MenuItem, *mygo.Window) {
 			mygo.Clipboard.WriteText(formatProxyExportCommand(v.Ports.MixedPort))
 		}})
 	}

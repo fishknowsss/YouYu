@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -105,14 +106,15 @@ func subscriptionTag(resp *http.Response, fallback string) string {
 	return tag
 }
 
+const (
+	subscriptionTotalBudget       = 12 * time.Second
+	subscriptionDirectSplitBudget = 6 * time.Second
+)
+
 // Only send a conditional request while the exact bytes we accepted are
 // still available. Retain them for this request only, including across a
 // concurrent mode change which requires rendering the same bytes again.
-func fetchSubscription(ctx context.Context, address string, receipt *acceptedConfig, proxyURLs ...string) (*subscriptionResponse, error) {
-	proxyURL := ""
-	if len(proxyURLs) > 0 {
-		proxyURL = proxyURLs[0]
-	}
+func fetchSubscription(ctx context.Context, address string, receipt *acceptedConfig, proxyURL string) (*subscriptionResponse, error) {
 	if receipt == nil || receipt.etag == "" {
 		return downloadSubscription(ctx, address, "", proxyURL)
 	}
@@ -132,9 +134,14 @@ func fetchSubscription(ctx context.Context, address string, receipt *acceptedCon
 }
 
 func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*subscriptionResponse, error) {
-	request := func(client *http.Client) (*subscriptionResponse, error) {
-		client.CheckRedirect = subscriptionRedirect
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	totalCtx, cancelTotal := context.WithTimeout(ctx, subscriptionTotalBudget)
+	defer cancelTotal()
+
+	doFetch := func(attemptCtx context.Context, proxy func(*http.Request) (*url.URL, error)) (*subscriptionResponse, error) {
+		transport := newHTTPTransport(proxy)
+		defer transport.CloseIdleConnections()
+		client := &http.Client{Transport: transport, CheckRedirect: subscriptionRedirect}
+		req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, address, nil)
 		if err != nil {
 			return nil, errors.New("订阅地址无效")
 		}
@@ -165,15 +172,26 @@ func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*
 		}
 		return &subscriptionResponse{body: body, etag: subscriptionTag(resp, "")}, nil
 	}
-	response, err := request(newDirectHTTPClient(10 * time.Second))
-	if err == nil || ctx.Err() != nil || proxyURL == "" {
+
+	var fallbackProxy func(*http.Request) (*url.URL, error)
+	if proxyURL != "" {
+		if u, parseErr := url.Parse(proxyURL); parseErr == nil {
+			fallbackProxy = http.ProxyURL(u)
+		}
+	}
+
+	directCtx := totalCtx
+	var cancelDirect context.CancelFunc
+	if fallbackProxy != nil {
+		directCtx, cancelDirect = context.WithTimeout(totalCtx, subscriptionDirectSplitBudget)
+		defer cancelDirect()
+	}
+
+	response, err := doFetch(directCtx, nil)
+	if err == nil || fallbackProxy == nil || ctx.Err() != nil || totalCtx.Err() != nil {
 		return response, err
 	}
-	proxy, parseErr := newProxiedHTTPClient(proxyURL, 12*time.Second)
-	if parseErr != nil {
-		return response, err
-	}
-	if fallback, fallbackErr := request(proxy); fallbackErr == nil {
+	if fallback, fallbackErr := doFetch(totalCtx, fallbackProxy); fallbackErr == nil {
 		return fallback, nil
 	} else if ctx.Err() != nil {
 		return nil, ctx.Err()

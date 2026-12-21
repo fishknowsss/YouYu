@@ -195,7 +195,7 @@ func TestTrayKeepsOnlyVisibleNodes(t *testing.T) {
 	if len(menu.Nodes) != 40 || cap(menu.Nodes) != 40 || menu.Nodes[0].Name != "DIRECT" || menu.Nodes[1].Name != "快" || menu.FastestName != "快" || menu.Nodes[39].Name != "节点37" {
 		t.Fatal("strategy, speed or subscription order changed")
 	}
-	if got := formatTrayTooltip(menu); got != "YouYu  已选 (220ms)" {
+	if got := formatTrayTooltip(menu); got != "YouYu · 已选 (220 ms)" {
 		t.Fatal(got)
 	}
 	snap.Nodes[63].Delay++
@@ -254,13 +254,13 @@ func TestBuildProductTrayItems(t *testing.T) {
 		{Name: "香港 01", Delay: delayFast, Active: true},
 	}}).menuView()
 
-	if got := formatTrayStatusLine(view); got != "已连接  香港 01  42ms（全局）" {
+	if got := formatTrayStatusLine(view); got != "已连接 · 香港 01 · 42 ms（全局）" {
 		t.Fatalf("unexpected status line: %q", got)
 	}
-	if got := formatTrayDetailLine(view); got != "今日流量 ↑ 3.5MB  ↓ 472.3MB" {
+	if got := formatTrayDetailLine(view); got != "今日流量  ↑ 3.5MB · ↓ 472.3MB" {
 		t.Fatalf("unexpected detail line: %q", got)
 	}
-	if got := formatTrayTooltip(view); got != "YouYu  香港 01 (42ms)" {
+	if got := formatTrayTooltip(view); got != "YouYu · 香港 01 (42 ms)" {
 		t.Fatalf("unexpected tooltip: %q", got)
 	}
 	other := view
@@ -286,10 +286,10 @@ func TestBuildProductTrayItems(t *testing.T) {
 	if len(items) < 12 {
 		t.Fatalf("expected full tray menu items, got %d", len(items))
 	}
-	if !items[0].Disabled || items[0].Label != "已连接  香港 01  42ms（全局）" {
+	if !items[0].Disabled || items[0].Label != "已连接 · 香港 01 · 42 ms（全局）" {
 		t.Fatalf("unexpected header item: %+v", items[0])
 	}
-	if !items[1].Disabled || items[1].Label != "今日流量 ↑ 3.5MB  ↓ 472.3MB" {
+	if !items[1].Disabled || items[1].Label != "今日流量  ↑ 3.5MB · ↓ 472.3MB" {
 		t.Fatalf("unexpected detail item: %+v", items[1])
 	}
 	findItem := func(label string) *mygo.MenuItem {
@@ -315,10 +315,10 @@ func TestBuildProductTrayItems(t *testing.T) {
 	if len(nodeMenu) != 5 || nodeMenu[0].Label != "自动选择" || nodeMenu[0].Checked || nodeMenu[1].Label != "全部测速" {
 		t.Fatal("unexpected automatic actions")
 	}
-	if !nodeMenu[3].Checked || nodeMenu[3].Label != "香港 01  42 ms  最快" || nodeMenu[4].Label != "日本 01  120 ms" {
+	if !nodeMenu[3].Checked || nodeMenu[3].Label != "香港 01 · 42 ms · 最快" || nodeMenu[4].Label != "日本 01 · 120 ms" {
 		t.Fatal("missing checked node, fastest marker or measured delay")
 	}
-	if findItem("复制终端代理命令  :7897").Disabled {
+	if findItem("复制终端代理命令 (:7897)").Disabled {
 		t.Fatal("missing live port")
 	}
 	if slices.ContainsFunc(items, func(it *mygo.MenuItem) bool { return it.Label == "网络修复…" }) != (runtime.GOOS == "windows") {
@@ -374,7 +374,7 @@ func TestQuickMenuStates(t *testing.T) {
 	v.CurrentNode = "unused"
 	v.Nodes = []trayNodeView{{Name: "unused"}}
 	menu = labels(buildQuickMenu(d, v, true))
-	if !slices.Equal(menu, []string{"代理运行中  直连模式", "停止代理", "代理模式", "打开 YouYu", "移到右下角", "隐藏桌宠"}) {
+	if !slices.Equal(menu, []string{"已连接 · 直连模式", "停止代理", "代理模式", "打开 YouYu", "移到右下角", "隐藏桌宠"}) {
 		t.Fatal(menu)
 	}
 	menu = labels(buildProductTrayItems(d, v))
@@ -386,7 +386,7 @@ func TestQuickMenuStates(t *testing.T) {
 		snap.Nodes = append(snap.Nodes, biz.ProxyNode{Name: fmt.Sprintf("N%d", i), Delay: i + 1})
 	}
 	nodes := trayNodeItems(d, newTrayRefresh(snap).menuView())
-	if len(nodes) != 12 || nodes[3].Label != "N49  50 ms" || !nodes[3].Checked || nodes[11].Label != "更多节点" || len(nodes[11].Submenu) != 29 {
+	if len(nodes) != 12 || nodes[3].Label != "N49 · 50 ms" || !nodes[3].Checked || nodes[11].Label != "更多节点" || len(nodes[11].Submenu) != 29 {
 		t.Fatal(labels(nodes))
 	}
 }

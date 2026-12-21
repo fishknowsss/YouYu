@@ -11,6 +11,11 @@ import (
 	"time"
 )
 
+const (
+	cloudRequestBudget     = 15 * time.Second
+	cloudDirectSplitBudget = 8 * time.Second
+)
+
 // Registration, usage and configuration can share a TLS connection within
 // one opt-in session. Other targets (subscription, speed tests, controller)
 // have separate transports. Never keep a fallback proxy alive across swaps.
@@ -61,17 +66,38 @@ func formatBackgroundNetworkError(task string, err error) string {
 	}
 }
 
-// requestJSONWithFallback tries direct HTTPS first (with one clean retry on transient EOF/reset),
-// falling back to YouYu's local proxy when running or the host environment proxy when stopped.
+func resolveFallbackProxy(rawURL, proxyURL string) (func(*http.Request) (*url.URL, error), bool) {
+	if isLoopbackURL(rawURL) {
+		return nil, false
+	}
+	if proxyURL != "" {
+		if u, err := url.Parse(proxyURL); err == nil {
+			return http.ProxyURL(u), true
+		}
+		return nil, false
+	}
+	if hasEnvProxy() {
+		return http.ProxyFromEnvironment, true
+	}
+	return nil, false
+}
+
+// requestJSONWithFallback enforces a single unified timeout budget across direct
+// HTTPS (with one retry on transient EOF/reset) and proxy fallback.
 func requestJSONWithFallback(ctx context.Context, direct *http.Transport, method, rawURL string, bodyText string, headers map[string]string, proxyURL string, maxBytes int64) (int, []byte, error) {
-	doOnce := func(transport *http.Transport) (int, []byte, error) {
-		client := http.Client{Transport: transport, Timeout: 15 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	totalCtx, cancelTotal := context.WithTimeout(ctx, cloudRequestBudget)
+	defer cancelTotal()
+
+	doOnce := func(attemptCtx context.Context, transport *http.Transport) (int, []byte, error) {
+		client := http.Client{
+			Transport:     transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
 		var r io.Reader
 		if bodyText != "" {
 			r = strings.NewReader(bodyText)
 		}
-		req, err := http.NewRequestWithContext(ctx, method, rawURL, r)
+		req, err := http.NewRequestWithContext(attemptCtx, method, rawURL, r)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -93,32 +119,34 @@ func requestJSONWithFallback(ctx context.Context, direct *http.Transport, method
 		return resp.StatusCode, data, nil
 	}
 
-	status, data, err := doOnce(direct)
-	if err != nil && isTransientConnectionReset(err) && ctx.Err() == nil {
+	fallbackProxy, hasFallback := resolveFallbackProxy(rawURL, proxyURL)
+	directCtx := totalCtx
+	var cancelDirect context.CancelFunc
+	if hasFallback {
+		directCtx, cancelDirect = context.WithTimeout(totalCtx, cloudDirectSplitBudget)
+		defer cancelDirect()
+	}
+
+	status, data, err := doOnce(directCtx, direct)
+	if err != nil && isTransientConnectionReset(err) && directCtx.Err() == nil {
 		select {
-		case <-ctx.Done():
+		case <-directCtx.Done():
 		case <-time.After(250 * time.Millisecond):
-			status, data, err = doOnce(direct)
+			status, data, err = doOnce(directCtx, direct)
 		}
 	}
 	if err == nil && status < 500 {
 		return status, data, nil
 	}
-	if ctx.Err() != nil || isLoopbackURL(rawURL) {
+	if !hasFallback || totalCtx.Err() != nil {
 		return status, data, err
 	}
-	if proxyURL != "" {
-		if u, pErr := url.Parse(proxyURL); pErr == nil {
-			pStatus, pData, pDoErr := doOnce(newHTTPTransport(http.ProxyURL(u)))
-			if pDoErr == nil {
-				return pStatus, pData, nil
-			}
-		}
-	} else if hasEnvProxy() {
-		eStatus, eData, eErr := doOnce(newHTTPTransport(http.ProxyFromEnvironment))
-		if eErr == nil && eStatus < 500 {
-			return eStatus, eData, nil
-		}
+
+	fbTransport := newHTTPTransport(fallbackProxy)
+	defer fbTransport.CloseIdleConnections()
+	fStatus, fData, fErr := doOnce(totalCtx, fbTransport)
+	if fErr == nil && (proxyURL != "" || fStatus < 500) {
+		return fStatus, fData, nil
 	}
 	return status, data, err
 }
