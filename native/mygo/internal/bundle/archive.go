@@ -25,7 +25,10 @@ func Pack(dir, target, version string, w io.Writer) (err error) {
 	if _, err = inspectBuild(root, target, version); err != nil {
 		return err
 	}
-	gz := gzip.NewWriter(w)
+	gz, err := gzip.NewWriterLevel(w, gzip.BestCompression)
+	if err != nil {
+		return err
+	}
 	tw := tar.NewWriter(gz)
 	defer func() { err = errors.Join(err, tw.Close(), gz.Close()) }()
 	return fs.WalkDir(root.FS(), ".", func(n string, e fs.DirEntry, err error) error {

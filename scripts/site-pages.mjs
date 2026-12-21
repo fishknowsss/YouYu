@@ -81,12 +81,12 @@ export async function renderSitePages(template) {
   for (const section of ['download', 'guide', 'changelog']) {
     const fallback =
       section === 'download'
-        ? `<a href="${published.macFile}">macOS</a> <a href="${published.winFile}">Windows</a>`
+        ? `<a href="${published.macDownload}">macOS</a> <a href="${published.winDownload}">Windows</a>`
         : '';
     pages.set(
       section + '.html',
       `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>YouYu</title>
-<link rel="canonical" href="https://fishknowsss.github.io/YouYu/"><meta name="robots" content="noindex">
+<link rel="canonical" href="https://youyu.fishknowsss.com/"><meta name="robots" content="noindex">
 <script>location.replace('./' + (location.hash.startsWith('#v1.') ? '#changelog' : location.hash || '#${section}'))</script>
 <a href="./#${section}">打开 YouYu 官网</a> ${fallback}</html>\n`
     );

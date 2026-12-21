@@ -21,7 +21,10 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
 )
 
-const releases = "https://github.com/fishknowsss/YouYu/releases"
+const (
+	releases       = "https://github.com/fishknowsss/YouYu/releases"
+	downloadMirror = "https://dl.fishknowsss.com"
+)
 
 type Release struct {
 	Target    string `json:"target"`
@@ -160,7 +163,13 @@ func (c *Client) Download(ctx context.Context, offer Offer, progress func(int64,
 	if r.Target != c.target || r.Size < 1 {
 		return nil, errors.New("没有可用的更新")
 	}
-	res, err := c.get(ctx, r.URL)
+	res, err := c.get(ctx, downloadMirror+"/v"+r.Version+"/"+r.Filename())
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		res, err = c.get(ctx, r.URL)
+	}
 	if err != nil {
 		return nil, err
 	}

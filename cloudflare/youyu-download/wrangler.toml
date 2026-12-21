@@ -1,0 +1,9 @@
+name = "youyu-download"
+main = "src/index.ts"
+compatibility_date = "2026-05-01"
+workers_dev = false
+preview_urls = false
+
+[[routes]]
+pattern = "dl.fishknowsss.com"
+custom_domain = true

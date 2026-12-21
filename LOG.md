@@ -1,5 +1,11 @@
 # YouYu 2.0 开发与交接
 
+# 2026-12-21，官网与安装包下载加速上线
+
+- **下载加速域 `https://dl.fishknowsss.com/`**：新增 `cloudflare/youyu-download` 独立 Worker（白名单仅放行官方 Release 资产、零拷贝流式转发、`Accept-Encoding: identity`、支持 `HTTP/2 206` 断点续传、预留 `RELEASES` R2 绑定以便后续开启 R2 后零改 URL 切换）。实测下载 `v2.0.4` Mac DMG（`24,019,153` 字节）4.3s / `5.59 MB/s`、Win EXE（`30,537,728` 字节）5.86s / `5.21 MB/s`，SHA256 与发布原件逐字节一致。后续发版自动生效、无需人工同步。
+- **主官网 `https://youyu.fishknowsss.com/`**：通过 `cloudflare/youyu-site`（Cloudflare Workers Static Assets + `docs/_headers` 强缓存）上线，官网主下载链接与 `README.md` 切至 `dl.fishknowsss.com` 并保留 GitHub Release 备用源。客户端 `internal/update` 同步支持下载优先走 `dl.fishknowsss.com`、失败自动回退 GitHub Release，验签与 SHA256 逻辑不变。
+- **安装包体积优化**：macOS DMG 打包格式切换为 `ULMO`（LZMA，实测体积从 23.03 MB 降至 17.93 MB，-22.1%），`bundle.Pack` 提升至 `gzip.BestCompression`（下个版本自动生效）。
+
 # 2026-12-21，2.0.4 正式发布完成
 
 `v2.0.4` 指向 `2aafe1711a78dd16e9fed2c0cd909e1126eb1873`，主干 Validate `50822824624`（`checks` 42s、`windows-cleanup` 1m10s、`windows-latest` 5m21s、`macos-15` 5m40s）、Build Desktop `50824090454`（零人工审批全程 4m22s，Mac 2m20s、Windows 2m30s、Ed25519 签名封存 37s）及 Publish GitHub Release `50825012505`（37s）均一次通过。

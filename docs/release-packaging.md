@@ -25,7 +25,8 @@
    - `npm run release:verify`
    - `npm run release:archive`（保留当前及前两版 2.x 与历史 1.x 档案，同时默认同步 `docs/mac/latest-mac-arm64.json`）
    - `npm run release:verify:remote`
-5. 提交同步后的 `docs/mac/latest-mac-arm64.json` 与 `LOG.md` 并推送，确认 GitHub Pages 线上版本与下载链接一致。
+5. 提交同步后的 `docs/mac/latest-mac-arm64.json` 与 `LOG.md` 并推送，运行 `npm run site:deploy:cf` 同步 `https://youyu.fishknowsss.com/`。
+6. 下载加速源 `https://dl.fishknowsss.com/` 由 `cloudflare/youyu-download` 自动按白名单映射 GitHub Release（零发版手工同步；若后续开通 R2，绑定 `RELEASES` 桶即可零改 URL 切换）。
 
 ## 兼容边界
 - `2.0.x` 支持应用内直接升级；macOS `1.8.21` 通过 `docs/mac/latest-mac-arm64.json` 直接升级；Windows `1.x` 首次升级通过新 EXE 安装器完成并自动备份旧目录。

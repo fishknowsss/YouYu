@@ -20,7 +20,7 @@
       } catch {}
     </script>
     <meta name="theme-color" content="#f4f1f9" />
-    <link rel="canonical" href="https://fishknowsss.github.io/YouYu/" />
+    <link rel="canonical" href="https://youyu.fishknowsss.com/" />
     <link rel="icon" type="image/png" href="assets/youyu-icon.png" />
     <link rel="apple-touch-icon" href="assets/youyu-icon.png" />
     <link rel="stylesheet" href="assets/site.css" />
@@ -33,13 +33,13 @@
       property="og:description"
       content="一键启停代理，需要时看清节点、流量与连通性。支持 macOS Apple Silicon 与 Windows x64。"
     />
-    <meta property="og:url" content="https://fishknowsss.github.io/YouYu/" />
-    <meta property="og:image" content="https://fishknowsss.github.io/YouYu/assets/social-cover.png" />
+    <meta property="og:url" content="https://youyu.fishknowsss.com/" />
+    <meta property="og:image" content="https://youyu.fishknowsss.com/assets/social-cover.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="YouYu：日常一键启停，专业全面掌控" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:image" content="https://fishknowsss.github.io/YouYu/assets/social-cover.png" />
+    <meta name="twitter:image" content="https://youyu.fishknowsss.com/assets/social-cover.png" />
     <meta name="twitter:image:alt" content="YouYu macOS 与 Windows Mihomo 桌面客户端" />
     <script type="application/ld+json">
       {
@@ -50,8 +50,8 @@
         "operatingSystem": "macOS 14+ (Apple Silicon), Windows 10 / 11 x64",
         "softwareVersion": "{{windows}}",
         "description": "面向 macOS Apple Silicon 与 Windows x64 的 Mihomo 桌面客户端，支持代理管理、节点测速、TUN、网络修复、签名自动更新和桌宠。",
-        "url": "https://fishknowsss.github.io/YouYu/",
-        "downloadUrl": "https://fishknowsss.github.io/YouYu/#download",
+        "url": "https://youyu.fishknowsss.com/",
+        "downloadUrl": "https://youyu.fishknowsss.com/#download",
         "codeRepository": "https://github.com/fishknowsss/YouYu",
         "license": "https://github.com/fishknowsss/YouYu/blob/main/LICENSE",
         "isAccessibleForFree": true,
@@ -127,11 +127,11 @@
             TUN。macOS Apple Silicon 与 Windows x64 共用同一套界面和连接逻辑。
           </p>
           <div class="hero-actions">
-            <a class="button" data-platform-cta="mac" href="{{macFile}}"
+            <a class="button" data-platform-cta="mac" href="{{macDownload}}"
               ><svg aria-hidden="true"><use href="#mac" /></svg
               ><span>下载 macOS 版<small>14 及以上　Apple Silicon</small></span></a
             >
-            <a class="button windows" data-platform-cta="win" href="{{winFile}}"
+            <a class="button windows" data-platform-cta="win" href="{{winDownload}}"
               ><svg aria-hidden="true"><use href="#win" /></svg
               ><span>下载 Windows 版<small>10 / 11　x64</small></span></a
             >
@@ -268,8 +268,11 @@
             </h3>
             <strong>macOS 14+ · Apple Silicon</strong>
             <p>ARM64 原生应用。打开磁盘映像，拖入“应用程序”。</p>
-            <a class="button" href="{{macFile}}">下载 macOS 版</a>
-            <p><a class="story-link" href="{{macPage}}">查看发布说明 ↗</a></p>
+            <a class="button" href="{{macDownload}}">下载 macOS 版</a>
+            <p>
+              <a class="story-link" href="{{macFile}}">GitHub 备用源</a> ·
+              <a class="story-link" href="{{macPage}}">发布说明 ↗</a>
+            </p>
           </article>
           <article>
             <h3>
@@ -277,8 +280,11 @@
             </h3>
             <strong>Windows 10 / 11 · x64</strong>
             <p>适用于 Intel 和 AMD 64 位电脑。</p>
-            <a class="button windows" href="{{winFile}}">下载 Windows 版</a>
-            <p><a class="story-link" href="{{winPage}}">查看发布说明 ↗</a></p>
+            <a class="button windows" href="{{winDownload}}">下载 Windows 版</a>
+            <p>
+              <a class="story-link" href="{{winFile}}">GitHub 备用源</a> ·
+              <a class="story-link" href="{{winPage}}">发布说明 ↗</a>
+            </p>
           </article>
         </div>
         <p class="checks">需要从旧版本迁移？<a href="#update">查看升级方式</a></p>

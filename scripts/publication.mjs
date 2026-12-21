@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 
 const base = 'https://github.com/fishknowsss/YouYu/releases';
+const mirrorBase = 'https://dl.fishknowsss.com';
+
 export function publishedDownloads(snapshot) {
   const unified = Object.hasOwn(snapshot, 'version');
   if (Object.keys(snapshot).sort().join(',') !== (unified ? 'version' : 'macos,windows'))
@@ -17,16 +19,21 @@ export function publishedDownloads(snapshot) {
   }
   const winTag = 'v' + windows,
     macTag = (unified ? 'v' : 'mac-v') + macos;
+  const winName = 'YouYu-' + windows + '-x64.exe';
+  const macName = 'YouYu-' + macos + '-arm64.dmg';
   return {
     unified,
     windows,
     macos,
     winPage: base + '/tag/' + winTag,
     macPage: base + '/tag/' + macTag,
-    winFile: base + '/download/' + winTag + '/YouYu-' + windows + '-x64.exe',
-    macFile: base + '/download/' + macTag + '/YouYu-' + macos + '-arm64.dmg'
+    winFile: base + '/download/' + winTag + '/' + winName,
+    macFile: base + '/download/' + macTag + '/' + macName,
+    winDownload: mirrorBase + '/' + winTag + '/' + winName,
+    macDownload: mirrorBase + '/' + macTag + '/' + macName
   };
 }
+
 export const published = publishedDownloads(
   JSON.parse(readFileSync(new URL('../site/published.json', import.meta.url), 'utf8'))
 );
@@ -34,20 +41,24 @@ export const published = publishedDownloads(
 export function readmeDownloads(links) {
   return [
     '<!-- published -->',
-    '| 平台 | 安装包 | 发布说明 |',
+    '| 平台 | 高速下载 | GitHub 备用 / 说明 |',
     '| --- | --- | --- |',
     '| Windows 10 / 11 x64 | [下载 YouYu ' +
       links.windows +
       '](' +
+      links.winDownload +
+      ') | [GitHub](' +
       links.winFile +
-      ') | [发布说明](' +
+      ') · [发布说明](' +
       links.winPage +
       ') |',
     '| macOS 14+ Apple Silicon | [下载 YouYu ' +
       links.macos +
       '](' +
+      links.macDownload +
+      ') | [GitHub](' +
       links.macFile +
-      ') | [发布说明](' +
+      ') · [发布说明](' +
       links.macPage +
       ') |',
     '<!-- /published -->'

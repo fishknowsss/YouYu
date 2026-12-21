@@ -31,10 +31,17 @@ describe('release publication', () => {
       expect(renderReleaseText(readFileSync(file, 'utf8'), release)).not.toContain('{{');
     }
 
+    const allowed = new Set([published.macDownload, published.winDownload, published.macFile, published.winFile]);
     for (const file of ['docs/index.html', 'docs/download.html']) {
       const html = readFileSync(file, 'utf8');
-      const urls = [...html.matchAll(/href="([^"]+\/releases\/download\/[^"]+)"/g)].map((m) => m[1]);
-      expect([...new Set(urls)].sort()).toEqual([published.macFile, published.winFile].sort());
+      const urls = [
+        ...html.matchAll(
+          /href="((?:https:\/\/dl\.fishknowsss\.com\/|https:\/\/github\.com\/fishknowsss\/YouYu\/releases\/download\/)[^"]+)"/g
+        )
+      ].map((m) => m[1]);
+      expect(urls).toContain(published.macDownload);
+      expect(urls).toContain(published.winDownload);
+      expect(urls.every((url) => allowed.has(url))).toBe(true);
     }
   });
 

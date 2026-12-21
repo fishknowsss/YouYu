@@ -24,19 +24,7 @@ const stage = mkdtempSync(join(tmpdir(), 'youyu-mac-dmg-'));
 try {
   run('/usr/bin/ditto', app, join(stage, 'YouYu.app'));
   symlinkSync('/Applications', join(stage, 'Applications'));
-  run(
-    '/usr/bin/hdiutil',
-    'create',
-    '-volname',
-    'YouYu ' + version,
-    '-srcfolder',
-    stage,
-    '-format',
-    'UDZO',
-    '-imagekey',
-    'zlib-level=9',
-    dmg
-  );
+  run('/usr/bin/hdiutil', 'create', '-volname', 'YouYu ' + version, '-srcfolder', stage, '-format', 'ULMO', dmg);
 } finally {
   rmSync(stage, { recursive: true, force: true });
 }

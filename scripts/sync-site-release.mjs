@@ -34,16 +34,19 @@ updated = updated
   .replace(/data-pet-src="[^"]*"/, `data-pet-src="demo/${petEntry}"`)
   .replace(/data-demo-src="[^"]+"/, `data-demo-src="demo/index.html?v=${demoDigest}"`);
 pages.set('index.html', updated);
+const allowedDownloads = new Set([published.macDownload, published.winDownload, published.macFile, published.winFile]);
 for (const file of [updated, pages.get('download.html')]) {
   const downloads = [
-    ...file.matchAll(/href="(https:\/\/github\.com\/fishknowsss\/YouYu\/releases\/download\/[^"]+)"/g)
+    ...file.matchAll(
+      /href="((?:https:\/\/dl\.fishknowsss\.com\/|https:\/\/github\.com\/fishknowsss\/YouYu\/releases\/download\/)[^"]+)"/g
+    )
   ].map((m) => m[1]);
   if (
-    !downloads.includes(published.winFile) ||
-    !downloads.includes(published.macFile) ||
-    downloads.some((url) => url !== published.macFile && url !== published.winFile)
+    !downloads.includes(published.winDownload) ||
+    !downloads.includes(published.macDownload) ||
+    downloads.some((url) => !allowedDownloads.has(url))
   )
-    throw new Error('官网应只展示两个已发布的安装包');
+    throw new Error('官网应只展示当前版本的两个安装包链接');
 }
 if (
   !updated.includes('data-pet-src="demo/' + petEntry + '"') ||
