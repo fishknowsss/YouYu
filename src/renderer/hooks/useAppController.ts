@@ -1,22 +1,26 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type {
   AppSettingsInput,
-  CloudConfigInput,
   AppSnapshot,
+  CloudConfigInput,
   MihomoMode,
   OperationRequest,
   StrategyKey,
+  SubscriptionProfileInput,
+  ThemePreference,
   TrafficRegistrationInput
 } from '../../shared/ipc';
 import { ActionTimeoutError, getActionErrorMessage, withTimeout } from '../appActions';
 import { createOperationRunner } from '../appOperationRunner';
 import { createPageActions } from '../appPageActions';
-import { createOperationRequest } from '../operationRequest';
 import { createAppSnapshotStore } from '../appSnapshotStore';
 import { createUpdateActions } from '../appUpdateActions';
 import type { PageKey, UsageMode } from '../components/AppShell';
-import { useAdvancedModeShortcut } from './useAdvancedModeShortcut';
+import { setThemePreference } from '../desktop/appearance';
+import { createOperationRequest } from '../operationRequest';
+import type { SettingsTabKey } from '../pages/Settings';
+import { useAppShortcuts } from './useAppShortcuts';
 
 const emptySnapshot: AppSnapshot = {
   status: 'stopped',
@@ -46,6 +50,12 @@ const emptySnapshot: AppSnapshot = {
     tunEnabled: false,
     strictRouteEnabled: true,
     allowLan: false,
+    customMixedPort: 0,
+    closeConnectionsOnNodeSwitch: true,
+    autoConnectOnLaunch: false,
+    closeBehavior: 'tray',
+    menuBarDisplay: 'icon',
+    themePreference: 'system',
     subscriptionRefreshIntervalHours: 12
   },
   runtime: {
@@ -67,6 +77,9 @@ const emptySnapshot: AppSnapshot = {
   },
   subscriptionUrl: '',
   subscriptionRevision: 0,
+  subscriptions: [],
+  favoriteNodes: [],
+  openAtLogin: false,
   update: {
     currentVersion: '0.0.0',
     buildChannel: 'standard',
@@ -85,9 +98,19 @@ type AppApi = NonNullable<Window['youyu']>;
 
 export type AppController = ReturnType<typeof useAppController>;
 
-export function useAppController() {
-  const [page, setPage] = useState<PageKey>(readInitialPage);
+function hasActiveSubscriptionSource(snapshot: AppSnapshot): boolean {
+  if (snapshot.subscriptionUrl.trim() || snapshot.remoteSubscriptionUrl?.trim()) return true;
+  const active = snapshot.subscriptions?.find((item) => item.id === snapshot.activeSubscriptionId);
+  if (active) return Boolean(active.url?.trim() || active.nodeLinks?.trim());
+  return Boolean(snapshot.subscriptions?.some((item) => item.url?.trim() || item.nodeLinks?.trim()));
+}
+
+export function useAppController({ demo = false }: { demo?: boolean } = {}) {
+  const [page, setPageState] = useState<PageKey>(readInitialPage);
   const [usageMode, setUsageMode] = useState<UsageMode>(readUsageMode);
+  const [settingsTab, setSettingsTab] = useState<SettingsTabKey>(readInitialSettingsTab);
+  const [cloudTabRevealed, setCloudTabRevealed] = useState(false);
+  const [subscriptionFocusNonce, setSubscriptionFocusNonce] = useState(0);
   const [snapshot, setSnapshot] = useState<AppSnapshot>(emptySnapshot);
   const [busy, setBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState('');
@@ -96,9 +119,9 @@ export function useAppController() {
   const [testingAllNodes, setTestingAllNodes] = useState(false);
   const [switchingNode, setSwitchingNode] = useState('');
   const [snapshotState, setSnapshotState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [cloudOpen, setCloudOpen] = useState(false);
   const [cloudMessage, setCloudMessage] = useState('');
   const registerPending = useRef(false);
+  const lastThemePreferenceRef = useRef<ThemePreference | undefined>(undefined);
   const snapshotStore = useMemo(
     () =>
       createAppSnapshotStore(emptySnapshot, (next) => {
@@ -107,7 +130,6 @@ export function useAppController() {
       }),
     []
   );
-  const restoreCloudEntryFocusRef = useRef(false);
   const initialSnapshotPromiseRef = useRef<Promise<AppSnapshot> | undefined>(undefined);
   const nodeSelectionGenerationRef = useRef(0);
   const switchingNodeRef = useRef('');
@@ -128,10 +150,21 @@ export function useAppController() {
     [snapshotStore]
   );
 
+  const setPage = useCallback(
+    (nextPage: PageKey) => {
+      setPageState(nextPage);
+      if (nextPage !== 'settings' && !snapshotStore.getSnapshot().cloudEnabled) {
+        setCloudTabRevealed(false);
+      }
+    },
+    [snapshotStore]
+  );
+
   useEffect(() => {
     snapshotStore.mount();
     return () => snapshotStore.unmount();
   }, [snapshotStore]);
+
   const runAction = operationRunner.run;
   const updateActions = useMemo(
     () => createUpdateActions<AppApi, AppSnapshot>({ run: runAction, setSettingsMessage }),
@@ -147,10 +180,11 @@ export function useAppController() {
         setPage,
         setUsageMode,
         setMessage,
-        setCloudPanelOpen: setCloudOpen
+        setCloudPanelOpen: setCloudTabRevealed
       }),
-    []
+    [setPage]
   );
+
   const registerTrafficIdentity = useCallback(
     async (input: TrafficRegistrationInput) => {
       if (registerPending.current) return false;
@@ -167,13 +201,20 @@ export function useAppController() {
     },
     [runAction]
   );
+
   const setCloudEnabled = useCallback(
-    (enabled: boolean) =>
-      runAction((api) => api.setCloudEnabled(enabled), '', {
+    async (enabled: boolean) => {
+      const ok = await runAction((api) => api.setCloudEnabled(enabled), '', {
         workingMessage: enabled ? '启用中' : '停用中',
         messageSink: setCloudMessage
-      }),
-    [runAction]
+      });
+      if (ok && !enabled && snapshotStore.isMounted()) {
+        setCloudTabRevealed(false);
+        setSettingsTab('general');
+      }
+      return ok;
+    },
+    [runAction, snapshotStore]
   );
 
   const loadInitialSnapshot = useCallback(
@@ -217,46 +258,39 @@ export function useAppController() {
     };
   }, [commitSnapshot, snapshotStore]);
 
+  useEffect(() => {
+    if (snapshotState !== 'ready') return;
+    const nextPref = snapshot.features.themePreference ?? 'system';
+    if (lastThemePreferenceRef.current === undefined) {
+      lastThemePreferenceRef.current = nextPref;
+      if (!demo) setThemePreference(nextPref);
+      return;
+    }
+    if (lastThemePreferenceRef.current !== nextPref) {
+      lastThemePreferenceRef.current = nextPref;
+      setThemePreference(nextPref);
+    }
+  }, [demo, snapshot.features.themePreference, snapshotState]);
+
   useEffect(() => () => operationRunner.dispose(), [operationRunner]);
 
   useEffect(() => scheduleTransientMessageClear(message, setMessage), [message]);
   useEffect(() => scheduleTransientMessageClear(cloudMessage, setCloudMessage), [cloudMessage]);
   useEffect(() => scheduleTransientMessageClear(settingsMessage, setSettingsMessage), [settingsMessage]);
 
-  useEffect(() => {
-    if (cloudOpen || !restoreCloudEntryFocusRef.current) return;
-    restoreCloudEntryFocusRef.current = false;
-    document.querySelector<HTMLButtonElement>('.version-chip')?.focus();
-  }, [cloudOpen]);
-
-  useAdvancedModeShortcut(usageMode, pageActions.changeUsageMode);
-
-  useLayoutEffect(() => {
-    const openSettings = () => {
-      if (cloudOpen) return;
-      if (usageMode === 'advanced') setPage('settings');
-      else pageActions.changeUsageMode('advanced', 'settings');
-    };
-    window.addEventListener('youyu:settings', openSettings);
-    return () => window.removeEventListener('youyu:settings', openSettings);
-  }, [cloudOpen, pageActions, usageMode]);
-
-  const pendingSubscriptionFocus = useRef(false);
   const openSubscription = useCallback(() => {
-    pendingSubscriptionFocus.current = true;
+    setSettingsTab('subscription');
+    setSubscriptionFocusNonce((count) => count + 1);
     pageActions.changeUsageMode('advanced', 'settings');
   }, [pageActions]);
-  useEffect(() => {
-    if (usageMode !== 'advanced' || page !== 'settings' || !pendingSubscriptionFocus.current) return;
-    pendingSubscriptionFocus.current = false;
-    document.querySelector<HTMLInputElement>('.settings-subscription-field input')?.focus();
-  }, [page, usageMode]);
+
   const quickStart = useCallback(
     async (subscriptionUrl: string) => {
       if (!snapshotStore.isMounted()) return;
-      const current = snapshotStore.getSnapshot().subscriptionUrl.trim();
+      const snap = snapshotStore.getSnapshot();
+      const current = snap.subscriptionUrl.trim();
       const next = subscriptionUrl.trim() || current;
-      if (!next) {
+      if (!next && !hasActiveSubscriptionSource(snap)) {
         openSubscription();
         return;
       }
@@ -269,7 +303,7 @@ export function useAppController() {
               mode: 'rule',
               strategy: 'auto',
               selectedNode: null,
-              ...(next === current ? {} : { subscriptionUrl: next })
+              ...(next === current || !next ? {} : { subscriptionUrl: next })
             },
             'easy-start',
             request
@@ -383,6 +417,20 @@ export function useAppController() {
     [commitSnapshot, operationRunner, snapshotStore]
   );
 
+  const toggleFavoriteNode = useCallback(
+    async (name: string) => {
+      const api = window.youyu;
+      if (!api?.toggleFavoriteNode) return;
+      try {
+        const next = await api.toggleFavoriteNode(name);
+        if (snapshotStore.isMounted()) commitSnapshot(next);
+      } catch (error) {
+        if (snapshotStore.isMounted()) setMessage(getActionErrorMessage(error));
+      }
+    },
+    [commitSnapshot, snapshotStore]
+  );
+
   const exportDiagnostics = useCallback(async () => {
     const api = window.youyu;
     if (!api) {
@@ -417,31 +465,36 @@ export function useAppController() {
     }
   }, [operationRunner, snapshotStore]);
 
-  const openCloud = useCallback(
-    () =>
-      pageActions.openCloudPanel(() => {
-        setCloudMessage('');
-        restoreCloudEntryFocusRef.current = true;
-      }),
-    [pageActions]
-  );
+  const openCloud = useCallback(() => {
+    setCloudMessage('');
+    setCloudTabRevealed(true);
+    setSettingsTab('cloud');
+    setPageState('settings');
+  }, []);
+
+  const cancelCloud = useCallback(() => {
+    setCloudMessage('');
+    setCloudTabRevealed(false);
+    setSettingsTab('general');
+  }, []);
 
   const start = useCallback(() => {
-    if (!snapshotStore.getSnapshot().subscriptionUrl.trim()) return openSubscription();
+    if (!hasActiveSubscriptionSource(snapshotStore.getSnapshot())) return openSubscription();
     void runAction((api, request) => api.start(request), '已启动', {
       workingMessage: '启动中',
       timeoutLabel: '启动',
       cancellable: true
     });
   }, [openSubscription, runAction, snapshotStore]);
+
   const connectLocally = useCallback(async () => {
     // The user explicitly opts out here. Never start from a stale snapshot
     // if disabling the account or persisting the preference failed.
     if (!(await setCloudEnabled(false)) || !snapshotStore.isMounted()) return;
-    pageActions.closeCloudPanel();
     setPage('home');
     start();
-  }, [pageActions, setCloudEnabled, snapshotStore, start]);
+  }, [setCloudEnabled, setPage, snapshotStore, start]);
+
   const stop = useCallback(
     () =>
       void runAction((api) => api.stop(), '已停止', {
@@ -450,6 +503,7 @@ export function useAppController() {
       }),
     [runAction]
   );
+
   const repair = useCallback(
     () =>
       void runAction((api, request) => api.repair(request), '已修复', {
@@ -459,10 +513,12 @@ export function useAppController() {
       }),
     [runAction]
   );
+
   const setMode = useCallback(
     (mode: MihomoMode) => void runAction((api) => api.setMode(mode), '模式已切换'),
     [runAction]
   );
+
   const selectStrategy = useCallback(
     (strategy: StrategyKey) =>
       void (strategy === 'auto'
@@ -487,9 +543,10 @@ export function useAppController() {
       if (subscriptionRequest.current === request) subscriptionRequest.current = undefined;
     });
   }, []);
+
   const updateSubscription = useCallback(() => {
     const current = snapshotStore.getSnapshot();
-    if (!current.subscriptionUrl.trim()) return openSubscription();
+    if (!hasActiveSubscriptionSource(current)) return openSubscription();
     const connect = current.status !== 'running';
     void runAction(
       (api, request) =>
@@ -504,12 +561,14 @@ export function useAppController() {
       }
     );
   }, [runAction, snapshotStore, openSubscription, trackSubscription]);
+
   const cancelSubscription = useCallback(() => {
     if (window.youyu && subscriptionRequest.current) {
       setBusyLabel('取消中');
       void operationRunner.cancelOperationOnce(window.youyu, subscriptionRequest.current);
     }
   }, [operationRunner]);
+
   const settingsRepair = useCallback(
     () =>
       void runAction((api, request) => api.repair(request), '已修复', {
@@ -520,6 +579,7 @@ export function useAppController() {
       }),
     [runAction]
   );
+
   const saveSettings = useCallback(
     (settings: AppSettingsInput) => {
       const replace = !!settings.subscriptionUrl && snapshotStore.getSnapshot().status === 'running';
@@ -539,6 +599,53 @@ export function useAppController() {
     },
     [runAction, snapshotStore, trackSubscription]
   );
+
+  const setOpenAtLogin = useCallback(
+    (enabled: boolean) =>
+      void runAction((api) => api.setOpenAtLogin(enabled), '已保存', {
+        workingMessage: '保存中',
+        timeoutLabel: '开机自启',
+        messageSink: setSettingsMessage
+      }),
+    [runAction]
+  );
+
+  const saveSubscriptionProfile = useCallback(
+    (input: SubscriptionProfileInput) =>
+      runAction((api, request) => trackSubscription(request, api.saveSubscriptionProfile(input, request)), '已保存', {
+        workingMessage: '保存中',
+        timeoutLabel: '保存订阅',
+        messageSink: setSettingsMessage,
+        cancellable: true
+      }),
+    [runAction, trackSubscription]
+  );
+
+  const selectSubscriptionProfile = useCallback(
+    (id: string) =>
+      void runAction(
+        (api, request) => trackSubscription(request, api.selectSubscriptionProfile(id, request)),
+        '已切换',
+        {
+          workingMessage: '切换中',
+          timeoutLabel: '切换订阅',
+          messageSink: setSettingsMessage,
+          cancellable: true
+        }
+      ),
+    [runAction, trackSubscription]
+  );
+
+  const deleteSubscriptionProfile = useCallback(
+    (id: string) =>
+      void runAction((api) => api.deleteSubscriptionProfile(id), '已删除', {
+        workingMessage: '删除中',
+        timeoutLabel: '删除订阅',
+        messageSink: setSettingsMessage
+      }),
+    [runAction]
+  );
+
   const saveCloudConfig = useCallback(
     (settings: CloudConfigInput) =>
       runAction((api, request) => api.saveCloudConfig(settings, request), '已保存', {
@@ -549,6 +656,7 @@ export function useAppController() {
       }),
     [runAction]
   );
+
   const syncRemoteConfig = useCallback(
     () =>
       runAction((api, request) => api.syncRemoteConfig(request), '已同步', {
@@ -559,16 +667,7 @@ export function useAppController() {
       }),
     [runAction]
   );
-  const syncSettingsCloud = useCallback(
-    () =>
-      void runAction((api, request) => api.syncRemoteConfig(request), '已同步', {
-        workingMessage: '同步中',
-        timeoutLabel: '同步',
-        messageSink: setSettingsMessage,
-        cancellable: true
-      }),
-    [runAction]
-  );
+
   const acknowledgeUserNotice = useCallback(
     (revision: number) =>
       runAction((api) => api.acknowledgeUserNotice(revision), '', {
@@ -578,10 +677,23 @@ export function useAppController() {
     [runAction]
   );
 
+  useAppShortcuts({
+    usageMode,
+    busy,
+    canRefreshSubscription: hasActiveSubscriptionSource(snapshot),
+    onPageChange: setPage,
+    onUsageModeChange: pageActions.changeUsageMode,
+    onRefreshSubscription: updateSubscription
+  });
+
   return {
     page,
     setPage,
     usageMode,
+    settingsTab,
+    setSettingsTab,
+    showCloudTab: Boolean(snapshot.cloudEnabled || cloudTabRevealed),
+    subscriptionFocusNonce,
     snapshot,
     busy,
     busyLabel,
@@ -592,7 +704,6 @@ export function useAppController() {
     snapshotLoaded: snapshotState === 'ready',
     snapshotState,
     retrySnapshot,
-    cloudOpen,
     cloudMessage,
     setCloudEnabled,
     connectLocally,
@@ -600,7 +711,7 @@ export function useAppController() {
     changeUsageMode: pageActions.changeUsageMode,
     handleAdvancedUnlockClick: pageActions.handleAdvancedUnlockClick,
     openCloud,
-    closeCloud: pageActions.closeCloudPanel,
+    cancelCloud,
     registerTrafficIdentity,
     acknowledgeUserNotice,
     quickStart,
@@ -611,6 +722,7 @@ export function useAppController() {
     selectStrategy,
     openNodes: pageActions.openNodes,
     selectNode,
+    toggleFavoriteNode,
     testNode,
     testAllNodes,
     cancelNodeTests,
@@ -619,8 +731,11 @@ export function useAppController() {
     cancelSave: busyLabel === '保存订阅中' ? cancelSubscription : undefined,
     settingsRepair,
     saveSettings,
+    setOpenAtLogin,
+    saveSubscriptionProfile,
+    selectSubscriptionProfile,
+    deleteSubscriptionProfile,
     syncRemoteConfig,
-    syncSettingsCloud,
     checkForUpdates: updateActions.checkForUpdates,
     installUpdate: updateActions.installUpdate,
     installSettingsUpdate: updateActions.installSettingsUpdate,
@@ -636,6 +751,7 @@ const transientMessages = new Set([
   '已更新',
   '已取消',
   '已保存',
+  '已删除',
   '已同步',
   '已导出',
   '测速完成',
@@ -663,6 +779,13 @@ function readUsageMode(): UsageMode {
 
 function readInitialPage(): PageKey {
   const page = new URLSearchParams(window.location.search).get('page');
-  if (page === 'nodes' || page === 'test' || page === 'petPreview' || page === 'settings') return page;
+  if (page === 'nodes' || page === 'connections' || page === 'test' || page === 'petPreview' || page === 'settings')
+    return page;
   return 'home';
+}
+
+function readInitialSettingsTab(): SettingsTabKey {
+  const tab = new URLSearchParams(window.location.search).get('tab');
+  if (tab === 'subscription' || tab === 'network' || tab === 'cloud') return tab;
+  return 'general';
 }

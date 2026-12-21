@@ -32,6 +32,8 @@ type SettingsSegmentedProps<T extends string | number> = {
   options: readonly SegmentedOption<T>[];
   disabled: boolean;
   onChange: (value: T) => void;
+  inline?: boolean;
+  toneOverride?: 'purple' | 'indigo' | 'emerald' | 'neutral';
 };
 
 export function SettingsSegmented<T extends string | number>({
@@ -39,7 +41,9 @@ export function SettingsSegmented<T extends string | number>({
   value,
   options,
   disabled,
-  onChange
+  onChange,
+  inline = false,
+  toneOverride
 }: SettingsSegmentedProps<T>) {
   const labelId = useId();
   const activeIndex = Math.max(
@@ -47,46 +51,78 @@ export function SettingsSegmented<T extends string | number>({
     options.findIndex((option) => option.value === value)
   );
   const isRefresh = options.length > 2;
-  const tone = disabled ? 'locked' : isRefresh ? (value === 0 ? 'neutral' : 'indigo') : 'purple';
+  const tone = disabled ? 'locked' : (toneOverride ?? (isRefresh ? (value === 0 ? 'neutral' : 'indigo') : 'purple'));
+
+  const control = (
+    <div
+      className={`mac-seg-control is-tone-${tone}${inline ? ' is-inline' : ''}${disabled ? ' is-disabled' : ''}`}
+      role="radiogroup"
+      aria-labelledby={inline ? undefined : labelId}
+      aria-label={inline ? label : undefined}
+      aria-disabled={disabled || undefined}
+      style={
+        {
+          '--seg-count': options.length,
+          '--seg-index': activeIndex
+        } as React.CSSProperties
+      }
+      onKeyDown={(event) => navigateOptions(event, activeIndex, (index) => onChange(options[index].value))}
+    >
+      <span className="mac-seg-thumb" aria-hidden="true" />
+      {options.map((option) => {
+        const active = option.value === value;
+        return (
+          <button
+            key={String(option.value)}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            className={`mac-seg-option${active ? ' is-active' : ''}`}
+            disabled={disabled}
+            tabIndex={active ? 0 : -1}
+            onClick={() => {
+              if (!disabled && !active) onChange(option.value);
+            }}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  if (inline) return control;
 
   return (
     <div className="field settings-control-field mac-seg-field">
       <span id={labelId}>{label}</span>
-      <div
-        className={`mac-seg-control is-tone-${tone}${disabled ? ' is-disabled' : ''}`}
-        role="radiogroup"
-        aria-labelledby={labelId}
-        aria-disabled={disabled || undefined}
-        style={
-          {
-            '--seg-count': options.length,
-            '--seg-index': activeIndex
-          } as React.CSSProperties
-        }
-        onKeyDown={(event) => navigateOptions(event, activeIndex, (index) => onChange(options[index].value))}
-      >
-        <span className="mac-seg-thumb" aria-hidden="true" />
-        {options.map((option) => {
-          const active = option.value === value;
-          return (
-            <button
-              key={String(option.value)}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              className={`mac-seg-option${active ? ' is-active' : ''}`}
-              disabled={disabled}
-              tabIndex={active ? 0 : -1}
-              onClick={() => {
-                if (!disabled && !active) onChange(option.value);
-              }}
-            >
-              {option.label}
-            </button>
-          );
-        })}
-      </div>
+      {control}
     </div>
+  );
+}
+
+type SettingsSwitchProps = {
+  label: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+};
+
+export function SettingsSwitch({ label, checked, disabled, onChange }: SettingsSwitchProps) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      className={`settings-switch${checked ? ' is-on' : ''}`}
+      disabled={disabled}
+      onClick={() => {
+        if (!disabled) onChange(!checked);
+      }}
+    >
+      <span className="settings-switch-thumb" aria-hidden="true" />
+    </button>
   );
 }
 

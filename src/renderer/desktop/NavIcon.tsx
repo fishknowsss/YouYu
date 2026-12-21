@@ -3,6 +3,7 @@ import type { PageKey } from '../components/AppShell';
 const paths: Record<PageKey, string> = {
   home: 'M3 9.5 10 3l7 6.5V17H12v-5H8v5H3Z',
   nodes: 'M4 6h12M4 14h12M6.5 4v4m7 4v4',
+  connections: 'M4 7h12m-3-3 3 3-3 3M16 13H4m3-3-3 3 3 3',
   test: 'M2 10h4l2.3-5.4L12 15l2.1-5H18',
   petPreview:
     'M6 16c-2 0-2.4-2.4-.8-3.9L8 9.8c1.3-1.2 2.7-1.2 4 0l2.8 2.3c1.6 1.5 1.2 3.9-.8 3.9-1.4 0-2.2-.8-4-.8s-2.6.8-4 .8ZM4 8v.5M8 4.5v1M12 4.5v1M16 8v.5',

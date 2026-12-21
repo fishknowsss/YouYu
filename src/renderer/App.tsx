@@ -1,15 +1,14 @@
 import { lazy, Suspense, useEffect, type ComponentType } from 'react';
 import { AppShell, type PageKey, type UsageMode } from './components/AppShell';
-import { DesktopTitlebar } from './desktop/shell';
 import { UserNoticeBanner } from './components/UserNoticeBanner';
-import { useAppController } from './hooks/useAppController';
-import { Home } from './pages/Home';
 import { BandwidthResults } from './desktop/NodeBandwidth';
+import { DesktopTitlebar } from './desktop/shell';
+import { useAppController } from './hooks/useAppController';
+import { Connections } from './pages/Connections';
+import { Home } from './pages/Home';
 import { NodeSelect } from './pages/NodeSelect';
 import { Settings } from './pages/Settings';
 import { TestPage } from './pages/TestPage';
-
-const CloudPanel = lazy(async () => ({ default: (await import('./desktop/CloudPanel')).CloudPanel }));
 
 const PetPreviewPage = lazy(async () => {
   const module = await import('./pages/PetPreviewPage');
@@ -21,11 +20,12 @@ type TitlebarProps = {
   onModeChange: (mode: UsageMode) => void;
   onPageChange: (page: PageKey) => void;
 };
+
 export function App({
   Titlebar = DesktopTitlebar,
   demo = false
 }: { Titlebar?: ComponentType<TitlebarProps>; demo?: boolean } = {}) {
-  const controller = useAppController();
+  const controller = useAppController({ demo });
   const cloudActive = Boolean(controller.snapshot.cloudEnabled && controller.snapshot.trafficIdentity);
 
   useEffect(() => {
@@ -82,7 +82,6 @@ export function App({
         usageMode={controller.usageMode}
         onPageChange={controller.setPage}
         onAdvancedUnlock={controller.handleAdvancedUnlockClick}
-        inert={controller.cloudOpen}
         onCloudRequest={demo || controller.busy ? undefined : controller.openCloud}
       >
         {controller.page === 'home' && (
@@ -116,6 +115,7 @@ export function App({
               testingAll={controller.testingAllNodes}
               switchingNode={controller.switchingNode}
               onSelect={controller.selectNode}
+              onToggleFavorite={controller.toggleFavoriteNode}
               onTestNode={controller.testNode}
               onTestAll={controller.testAllNodes}
               onCancelTestAll={controller.cancelNodeTests}
@@ -124,6 +124,7 @@ export function App({
             />
           )}
         </BandwidthResults>
+        {controller.page === 'connections' && <Connections snapshot={controller.snapshot} />}
         {controller.page === 'test' && <TestPage snapshot={controller.snapshot} />}
         {controller.page === 'petPreview' && (
           <Suspense
@@ -142,31 +143,30 @@ export function App({
             busy={controller.busy}
             busyLabel={controller.busyLabel}
             message={controller.settingsMessage}
+            cloudMessage={controller.cloudMessage}
+            activeTab={controller.settingsTab}
+            showCloudTab={controller.showCloudTab}
+            subscriptionFocusNonce={controller.subscriptionFocusNonce}
+            onTabChange={controller.setSettingsTab}
             onRepair={controller.settingsRepair}
             onSave={controller.saveSettings}
             onCancelSave={controller.cancelSave}
             onCheckUpdate={controller.checkForUpdates}
             onInstallUpdate={controller.installSettingsUpdate}
             onExportDiagnostics={controller.exportDiagnostics}
-            onSyncCloud={controller.syncSettingsCloud}
+            onSetOpenAtLogin={controller.setOpenAtLogin}
+            onSaveSubscriptionProfile={controller.saveSubscriptionProfile}
+            onSelectSubscriptionProfile={controller.selectSubscriptionProfile}
+            onDeleteSubscriptionProfile={controller.deleteSubscriptionProfile}
+            onEnableCloud={controller.setCloudEnabled}
+            onUseLocalCloud={controller.connectLocally}
+            onRegisterCloud={controller.registerTrafficIdentity}
+            onSaveCloudConfig={controller.saveCloudConfig}
+            onSyncCloud={controller.syncRemoteConfig}
+            onCancelCloud={controller.cancelCloud}
           />
         )}
       </AppShell>
-      {controller.cloudOpen && (
-        <Suspense fallback={null}>
-          <CloudPanel
-            snapshot={controller.snapshot}
-            busy={controller.busy}
-            message={controller.busy ? controller.busyLabel : controller.cloudMessage}
-            onEnable={controller.setCloudEnabled}
-            onUseLocal={controller.connectLocally}
-            onSave={controller.saveCloudConfig}
-            onSync={controller.syncRemoteConfig}
-            onRegister={controller.registerTrafficIdentity}
-            onClose={controller.closeCloud}
-          />
-        </Suspense>
-      )}
       <UserNoticeBanner
         notice={controller.snapshot.userNotice}
         onAcknowledge={controller.acknowledgeUserNotice}

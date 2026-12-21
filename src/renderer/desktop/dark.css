@@ -225,14 +225,44 @@
   background: color-mix(in oklab, var(--accent-strong) 82%, var(--panel));
 }
 
-:where([data-theme='dark']).youyu-desktop :is(.node-list, .pet-preview-grid, .diagnostics-log, .route-test-body) {
+:where([data-theme='dark']).youyu-desktop .node-favorite.is-favorite {
+  color: #e5ba62;
+  border-color: color-mix(in srgb, #e5ba62 40%, var(--line));
+  background: color-mix(in srgb, #e5ba62 12%, var(--panel));
+}
+:where([data-theme='dark']).youyu-desktop .connection-row:hover td {
+  background: rgb(255 255 255 / 3.5%);
+}
+:where([data-theme='dark']).youyu-desktop .conn-exit-pill.is-direct {
+  background: var(--mac-track-bg);
+  border-color: var(--line);
+}
+:where([data-theme='dark']).youyu-desktop .settings-switch.is-on {
+  background: var(--accent);
+}
+:where([data-theme='dark']).youyu-desktop
+  :is(.node-list, .pet-preview-grid, .diagnostics-log, .route-test-body, .connections-table-wrap, .subscription-list) {
   scrollbar-color: #766186 transparent;
 }
 :where([data-theme='dark']).youyu-desktop
-  :is(.node-list, .pet-preview-grid, .diagnostics-log, .route-test-body)::-webkit-scrollbar-thumb {
+  :is(
+    .node-list,
+    .pet-preview-grid,
+    .diagnostics-log,
+    .route-test-body,
+    .connections-table-wrap,
+    .subscription-list
+  )::-webkit-scrollbar-thumb {
   background-color: #766186;
 }
 :where([data-theme='dark']).youyu-desktop
-  :is(.node-list, .pet-preview-grid, .diagnostics-log, .route-test-body)::-webkit-scrollbar-thumb:hover {
+  :is(
+    .node-list,
+    .pet-preview-grid,
+    .diagnostics-log,
+    .route-test-body,
+    .connections-table-wrap,
+    .subscription-list
+  )::-webkit-scrollbar-thumb:hover {
   background-color: #9a7bad;
 }

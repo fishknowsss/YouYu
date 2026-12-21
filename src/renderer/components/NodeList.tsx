@@ -1,5 +1,5 @@
 import { NodeBandwidth } from '../desktop/NodeBandwidth';
-import { findFastestNodeName, type NodeLayout } from '../desktop/NodeControls';
+import { findFastestNodeName, isStrategyGroupNode, type NodeLayout } from '../desktop/NodeControls';
 import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ProxyNode } from '../../shared/ipc';
 
@@ -12,6 +12,7 @@ type NodeListProps = {
   emptyText?: string;
   onSelect: (name: string) => void;
   onTestNode: (name: string) => void;
+  onToggleFavorite?: (name: string) => void;
 };
 
 const windowThreshold = 320;
@@ -31,6 +32,7 @@ export function NodeList(props: NodeListProps) {
       testingBusy={props.testingBusy}
       onSelect={props.onSelect}
       onTestNode={props.onTestNode}
+      onToggleFavorite={props.onToggleFavorite}
       index={index}
       count={nodes.length}
     />
@@ -119,6 +121,7 @@ type NodeRowProps = ProxyNode & {
   testingBusy: boolean;
   onSelect: NodeListProps['onSelect'];
   onTestNode: NodeListProps['onTestNode'];
+  onToggleFavorite?: NodeListProps['onToggleFavorite'];
 };
 
 const NodeRow = memo(function NodeRow({
@@ -126,6 +129,7 @@ const NodeRow = memo(function NodeRow({
   count,
   name,
   active,
+  favorite,
   delay,
   testState,
   fastest,
@@ -133,9 +137,11 @@ const NodeRow = memo(function NodeRow({
   selectionDisabled,
   testingBusy,
   onSelect,
-  onTestNode
+  onTestNode,
+  onToggleFavorite
 }: NodeRowProps) {
-  const node = { name, active, delay, testState };
+  const node = { name, active, favorite, delay, testState };
+  const canFavorite = Boolean(onToggleFavorite) && !isStrategyGroupNode(node);
   const className = ['node', active ? 'active' : '', switching ? 'switching' : ''].filter(Boolean).join(' ');
   return (
     <div className={className} role="listitem" aria-posinset={index + 1} aria-setsize={count}>
@@ -148,6 +154,30 @@ const NodeRow = memo(function NodeRow({
         <span className={getDelayClass(node)}>{formatDelay(node, switching)}</span>
       </button>
       <div className="mac-node-actions">
+        {canFavorite && (
+          <button
+            type="button"
+            className={`node-favorite${favorite ? ' is-favorite' : ''}`}
+            aria-pressed={Boolean(favorite)}
+            aria-label={favorite ? `取消收藏 ${name}` : `收藏 ${name}`}
+            title={favorite ? '取消收藏' : '收藏'}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleFavorite?.(name);
+            }}
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path
+                d="M8 1.9 9.85 5.65l4.15.6-3 2.92.71 4.13L8 11.35 4.29 13.3l.71-4.13-3-2.92 4.15-.6Z"
+                fill={favorite ? 'currentColor' : 'none'}
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        )}
         <button
           className="node-test"
           disabled={testingBusy || switching}

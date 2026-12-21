@@ -1,4 +1,5 @@
 import type {
+  ActiveConnection,
   AppSnapshot,
   AppSnapshotPatch,
   ConnectivityResult,
@@ -6,10 +7,12 @@ import type {
   MihomoMode,
   ProxyNode,
   StrategyKey,
+  SubscriptionProfile,
+  SubscriptionUserinfo,
   YouYuApi
 } from '../src/shared/ipc';
-import { updateInstallingMessage } from '../src/shared/updateProgress';
 import { connectivityServices } from '../src/shared/connectivity';
+import { updateInstallingMessage } from '../src/shared/updateProgress';
 
 declare const __YOUYU_APP_VERSION__: string;
 
@@ -66,6 +69,10 @@ export function createDevYouYuApi(
   const patchListeners = new Set<(patch: AppSnapshotPatch) => void>();
   let liveTimer: ReturnType<typeof setInterval> | undefined;
   let liveTick = 0;
+  let connectionTick = 0;
+  let profileSeq = 1;
+  let demoConnections: ActiveConnection[] = [];
+
   let snapshot: AppSnapshot = {
     status: 'stopped',
     currentNode: '自动选择',
@@ -82,6 +89,12 @@ export function createDevYouYuApi(
       tunEnabled: false,
       strictRouteEnabled: true,
       allowLan: false,
+      customMixedPort: 0,
+      closeConnectionsOnNodeSwitch: true,
+      autoConnectOnLaunch: false,
+      closeBehavior: 'tray',
+      menuBarDisplay: 'icon',
+      themePreference: 'system',
       subscriptionRefreshIntervalHours: 12
     },
     runtime: {
@@ -103,6 +116,9 @@ export function createDevYouYuApi(
     },
     subscriptionUrl: '',
     subscriptionRevision: 0,
+    subscriptions: [],
+    favoriteNodes: [],
+    openAtLogin: false,
     cloudEnabled: false,
     update: {
       currentVersion: __YOUYU_APP_VERSION__,
@@ -116,7 +132,10 @@ export function createDevYouYuApi(
       errorCount: 0
     }
   };
-  if (options.preset === 'readme') snapshot = createReadmePreviewSnapshot(snapshot);
+  if (options.preset === 'readme') {
+    snapshot = createReadmePreviewSnapshot(snapshot);
+    demoConnections = createDemoConnections(snapshot.currentNode);
+  }
   if (options.updateStatus === 'installing') {
     snapshot.update = {
       ...snapshot.update,
@@ -149,10 +168,12 @@ export function createDevYouYuApi(
     };
   }
 
-  function withNodes(currentNode = snapshot.currentNode): ProxyNode[] {
+  function withNodes(currentNode = snapshot.currentNode, favoriteNodes = snapshot.favoriteNodes): ProxyNode[] {
+    const favorites = new Set(favoriteNodes);
     return baseNodes.map((node) => ({
       ...node,
-      active: node.name === currentNode
+      active: node.name === currentNode,
+      favorite: favorites.has(node.name)
     }));
   }
 
@@ -164,8 +185,14 @@ export function createDevYouYuApi(
     return structuredClone(snapshot);
   }
 
+  function hasSubscriptionSource(): boolean {
+    if (snapshot.subscriptionUrl.trim()) return true;
+    const active = snapshot.subscriptions.find((item) => item.id === snapshot.activeSubscriptionId);
+    return Boolean(active?.url?.trim() || active?.nodeLinks?.trim());
+  }
+
   function requireSubscription() {
-    if (!snapshot.subscriptionUrl.trim()) {
+    if (!hasSubscriptionSource()) {
       throw new Error('missing subscription url');
     }
   }
@@ -183,10 +210,21 @@ export function createDevYouYuApi(
     { match: ['香港', 'hk'], publicIP: '203.0.113.88', region: '中国香港', colo: 'HKG' }
   ];
 
-  function demoNetworkFor(nodeName: string, running: boolean) {
-    const dnsMode = snapshot.features.dnsEnhanced ? '增强 DNS' : '系统 DNS';
+  function demoNetworkFor(
+    nodeName: string,
+    running: boolean,
+    featuresOverride: AppSnapshot['features'] = snapshot.features
+  ) {
+    const dnsMode = featuresOverride.dnsEnhanced ? '增强 DNS' : '系统 DNS';
+    const mixedPort = running ? featuresOverride.customMixedPort || 7890 : undefined;
+    const lanAddresses = running && featuresOverride.allowLan ? ['192.168.1.24'] : undefined;
     if (!running || nodeName === '直连') {
-      return { dnsMode, dnsEndpoint: running ? '127.0.0.1:11053' : undefined };
+      return {
+        dnsMode,
+        dnsEndpoint: running ? '127.0.0.1:11053' : undefined,
+        mixedPort,
+        lanAddresses
+      };
     }
     const lower = nodeName.toLowerCase();
     const exit = demoNetworkNodes.find(({ match }) => match.some((token) => lower.includes(token))) ?? {
@@ -199,11 +237,14 @@ export function createDevYouYuApi(
       region: exit.region,
       colo: exit.colo,
       dnsMode,
-      dnsEndpoint: '127.0.0.1:11053'
+      dnsEndpoint: '127.0.0.1:11053',
+      mixedPort,
+      lanAddresses
     };
   }
 
   function stoppedState(): Partial<AppSnapshot> {
+    demoConnections = [];
     return {
       status: 'stopped',
       nodes: [],
@@ -220,12 +261,13 @@ export function createDevYouYuApi(
   }
 
   function runningState(): Partial<AppSnapshot> {
+    demoConnections = createDemoConnections(snapshot.currentNode);
     return {
       status: 'running',
       nodes: withNodes(),
       nodeHealth: createDevNodeHealth(snapshot.currentNode, 92),
       runtime: {
-        activeConnections: 4,
+        activeConnections: demoConnections.length,
         uploadTotal: 728493,
         downloadTotal: 5829342,
         uploadPerSecond: 128 * 1024,
@@ -291,6 +333,11 @@ export function createDevYouYuApi(
       return publish(stoppedState());
     },
     async selectNode(name) {
+      if (snapshot.status === 'running') {
+        demoConnections = demoConnections.map((conn) =>
+          conn.chains[0] === 'DIRECT' ? conn : { ...conn, chains: [name, '节点选择'] }
+        );
+      }
       return publish({
         strategy: 'manual',
         currentNode: name,
@@ -378,13 +425,134 @@ export function createDevYouYuApi(
     async testAllConnectivity() {
       return devConnectivity.map((service) => createDevConnectivityResult(service.key));
     },
+    async getConnections() {
+      if (snapshot.status !== 'running') {
+        return { uploadTotal: 0, downloadTotal: 0, connections: [] };
+      }
+      connectionTick += 1;
+      demoConnections = demoConnections.map((conn, index) => {
+        const activeFactor = (connectionTick + index) % 3 === 0 ? 0.35 : 1;
+        const downDelta = Math.round((48 + index * 32) * 1024 * activeFactor);
+        const upDelta = Math.round((6 + index * 4) * 1024 * activeFactor);
+        return {
+          ...conn,
+          upload: conn.upload + upDelta,
+          download: conn.download + downDelta
+        };
+      });
+      const uploadTotal = demoConnections.reduce((sum, item) => sum + item.upload, 0);
+      const downloadTotal = demoConnections.reduce((sum, item) => sum + item.download, 0);
+      return structuredClone({
+        uploadTotal,
+        downloadTotal,
+        connections: demoConnections
+      });
+    },
+    async closeConnection(id: string) {
+      const before = demoConnections.length;
+      demoConnections = demoConnections.filter((conn) => conn.id !== id);
+      const removed = demoConnections.length !== before;
+      if (removed) {
+        snapshot = {
+          ...snapshot,
+          runtime: {
+            ...snapshot.runtime,
+            activeConnections: demoConnections.length
+          }
+        };
+      }
+      return removed;
+    },
     async closeConnections() {
+      demoConnections = [];
       return publish({
         runtime: {
           ...snapshot.runtime,
           activeConnections: 0
         }
       });
+    },
+    async toggleFavoriteNode(name: string) {
+      const trimmed = name.trim();
+      if (!trimmed) throw new Error('节点名称无效');
+      const exists = snapshot.favoriteNodes.includes(trimmed);
+      const favoriteNodes = exists
+        ? snapshot.favoriteNodes.filter((item) => item !== trimmed)
+        : [...snapshot.favoriteNodes, trimmed];
+      return publish({
+        favoriteNodes,
+        nodes: snapshot.nodes.length ? withNodes(snapshot.currentNode, favoriteNodes) : snapshot.nodes
+      });
+    },
+    async saveSubscriptionProfile(input) {
+      const name = input.name.trim();
+      if (!name) throw new Error('请填写订阅名称');
+      if (input.kind === 'url') {
+        const url = input.url?.trim() ?? '';
+        if (!/^https?:\/\/\S+$/i.test(url)) throw new Error('请填写有效的 HTTPS 订阅地址');
+      } else {
+        const links = input.nodeLinks?.trim() ?? '';
+        if (!links) throw new Error('请粘贴至少一条节点链接');
+      }
+      const id = input.id?.trim() || `demo-sub-${profileSeq++}`;
+      const existing = snapshot.subscriptions.find((item) => item.id === id);
+      const nodeCount =
+        input.kind === 'manual'
+          ? (input.nodeLinks ?? '')
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean).length
+          : (existing?.nodeCount ?? baseNodes.length - 1);
+      const profile: SubscriptionProfile = {
+        id,
+        name,
+        kind: input.kind,
+        url: input.kind === 'url' ? input.url?.trim() : undefined,
+        nodeLinks: input.kind === 'manual' ? input.nodeLinks?.trim() : undefined,
+        nodeCount,
+        userinfo: existing?.userinfo,
+        updatedAt: new Date().toISOString()
+      };
+      const subscriptions = existing
+        ? snapshot.subscriptions.map((item) => (item.id === id ? profile : item))
+        : [...snapshot.subscriptions, profile];
+      const shouldActivate = input.activate !== false || !snapshot.activeSubscriptionId;
+      const activeId = shouldActivate ? id : snapshot.activeSubscriptionId;
+      const activeProfile = subscriptions.find((item) => item.id === activeId);
+      return publish({
+        subscriptions,
+        activeSubscriptionId: activeId,
+        subscriptionUrl: activeProfile?.kind === 'url' ? (activeProfile.url ?? '') : '',
+        subscriptionUserinfo: activeProfile?.userinfo,
+        subscriptionRevision: (snapshot.subscriptionRevision ?? 0) + 1
+      });
+    },
+    async selectSubscriptionProfile(id: string) {
+      const target = snapshot.subscriptions.find((item) => item.id === id);
+      if (!target) throw new Error('订阅不存在');
+      return publish({
+        activeSubscriptionId: target.id,
+        subscriptionUrl: target.kind === 'url' ? (target.url ?? '') : '',
+        subscriptionUserinfo: target.userinfo,
+        subscriptionRevision: (snapshot.subscriptionRevision ?? 0) + 1
+      });
+    },
+    async deleteSubscriptionProfile(id: string) {
+      const subscriptions = snapshot.subscriptions.filter((item) => item.id !== id);
+      const activeDeleted = snapshot.activeSubscriptionId === id;
+      const nextActive = activeDeleted
+        ? subscriptions[0]
+        : subscriptions.find((item) => item.id === snapshot.activeSubscriptionId);
+      return publish({
+        subscriptions,
+        activeSubscriptionId: nextActive?.id,
+        subscriptionUrl: nextActive?.kind === 'url' ? (nextActive.url ?? '') : '',
+        subscriptionUserinfo: nextActive?.userinfo,
+        subscriptionRevision: (snapshot.subscriptionRevision ?? 0) + 1
+      });
+    },
+    async setOpenAtLogin(enabled: boolean) {
+      return publish({ openAtLogin: enabled });
     },
     async updateSubscription(_request, intent) {
       requireSubscription();
@@ -394,27 +562,50 @@ export function createDevYouYuApi(
       });
     },
     async saveSettings(settings, intent) {
-      if (intent === 'easy-start' && !(settings.subscriptionUrl ?? snapshot.subscriptionUrl).trim())
+      if (
+        intent === 'easy-start' &&
+        !(settings.subscriptionUrl ?? snapshot.subscriptionUrl).trim() &&
+        !hasSubscriptionSource()
+      )
         throw new Error('missing subscription url');
+      if (
+        settings.customMixedPort !== undefined &&
+        settings.customMixedPort !== 0 &&
+        (!Number.isSafeInteger(settings.customMixedPort) ||
+          settings.customMixedPort < 1024 ||
+          settings.customMixedPort > 65535)
+      ) {
+        throw new Error('端口范围为 1024–65535');
+      }
+      const nextFeatures: AppSnapshot['features'] = {
+        ...snapshot.features,
+        systemProxyEnabled: true,
+        dnsEnhanced: true,
+        snifferEnabled: true,
+        tunEnabled: settings.tunEnabled ?? snapshot.features.tunEnabled,
+        strictRouteEnabled: true,
+        allowLan: settings.allowLan ?? snapshot.features.allowLan,
+        customMixedPort: settings.customMixedPort ?? snapshot.features.customMixedPort,
+        closeConnectionsOnNodeSwitch:
+          settings.closeConnectionsOnNodeSwitch ?? snapshot.features.closeConnectionsOnNodeSwitch,
+        autoConnectOnLaunch: settings.autoConnectOnLaunch ?? snapshot.features.autoConnectOnLaunch,
+        closeBehavior: settings.closeBehavior ?? snapshot.features.closeBehavior,
+        menuBarDisplay: settings.menuBarDisplay ?? snapshot.features.menuBarDisplay,
+        themePreference: settings.themePreference ?? snapshot.features.themePreference,
+        subscriptionRefreshIntervalHours:
+          settings.subscriptionRefreshIntervalHours ?? snapshot.features.subscriptionRefreshIntervalHours
+      };
+      const isRunningAfter = intent === 'easy-start' || snapshot.status === 'running';
       return publish({
         subscriptionUrl:
           typeof settings.subscriptionUrl === 'string' ? settings.subscriptionUrl.trim() : snapshot.subscriptionUrl,
         mode: settings.mode ?? snapshot.mode,
         strategy: settings.strategy ?? snapshot.strategy,
         ruleProfile: settings.ruleProfile ?? snapshot.ruleProfile,
-        features: {
-          ...snapshot.features,
-          systemProxyEnabled: true,
-          dnsEnhanced: true,
-          snifferEnabled: true,
-          tunEnabled: settings.tunEnabled ?? snapshot.features.tunEnabled,
-          strictRouteEnabled: true,
-          allowLan: settings.allowLan ?? snapshot.features.allowLan,
-          subscriptionRefreshIntervalHours:
-            settings.subscriptionRefreshIntervalHours ?? snapshot.features.subscriptionRefreshIntervalHours
-        },
+        features: nextFeatures,
         nodes: snapshot.status === 'running' ? withNodes() : snapshot.nodes,
-        ...(intent === 'easy-start' ? runningState() : {})
+        ...(intent === 'easy-start' ? runningState() : {}),
+        network: demoNetworkFor(snapshot.currentNode, isRunningAfter, nextFeatures)
       });
     },
     saveCloudConfig: cloudUnavailable,
@@ -453,6 +644,97 @@ export function createDevYouYuApi(
       return structuredClone(snapshot);
     }
   };
+}
+
+function createDemoConnections(exitNode: string): ActiveConnection[] {
+  const now = Date.now();
+  const proxyNode = exitNode && exitNode !== 'DIRECT' ? exitNode : '日本 01';
+  return [
+    {
+      id: 'demo-conn-1',
+      host: 'api.github.com',
+      destinationIP: '140.82.121.6',
+      destinationPort: '443',
+      network: 'tcp',
+      process: 'Chrome',
+      rule: 'DOMAIN-SUFFIX',
+      rulePayload: 'github.com',
+      chains: [proxyNode, '节点选择'],
+      upload: 428 * 1024,
+      download: 4.8 * 1024 * 1024,
+      start: new Date(now - 225_000).toISOString()
+    },
+    {
+      id: 'demo-conn-2',
+      host: 'chatgpt.com',
+      destinationIP: '172.64.155.209',
+      destinationPort: '443',
+      network: 'tcp',
+      process: 'Chrome',
+      rule: 'DOMAIN-SUFFIX',
+      rulePayload: 'chatgpt.com',
+      chains: [proxyNode, '节点选择'],
+      upload: 216 * 1024,
+      download: 2.3 * 1024 * 1024,
+      start: new Date(now - 94_000).toISOString()
+    },
+    {
+      id: 'demo-conn-3',
+      host: 'store.steampowered.com',
+      destinationIP: '23.210.14.96',
+      destinationPort: '443',
+      network: 'tcp',
+      process: 'Steam',
+      rule: 'DOMAIN-SUFFIX',
+      rulePayload: 'steampowered.com',
+      chains: ['香港 01', '节点选择'],
+      upload: 152 * 1024,
+      download: 11.4 * 1024 * 1024,
+      start: new Date(now - 640_000).toISOString()
+    },
+    {
+      id: 'demo-conn-4',
+      host: 'dns.google',
+      destinationIP: '8.8.8.8',
+      destinationPort: '443',
+      network: 'udp',
+      process: 'mihomo',
+      rule: 'IP-CIDR',
+      rulePayload: '8.8.8.8/32',
+      chains: [proxyNode, '节点选择'],
+      upload: 18 * 1024,
+      download: 42 * 1024,
+      start: new Date(now - 48_000).toISOString()
+    },
+    {
+      id: 'demo-conn-5',
+      host: 'www.baidu.com',
+      destinationIP: '110.242.68.66',
+      destinationPort: '443',
+      network: 'tcp',
+      process: 'Safari',
+      rule: 'GEOIP',
+      rulePayload: 'CN',
+      chains: ['DIRECT'],
+      upload: 28 * 1024,
+      download: 612 * 1024,
+      start: new Date(now - 142_000).toISOString()
+    },
+    {
+      id: 'demo-conn-6',
+      host: 'fonts.gstatic.com',
+      destinationIP: '142.250.196.99',
+      destinationPort: '443',
+      network: 'tcp',
+      process: 'Chrome',
+      rule: 'DOMAIN-SUFFIX',
+      rulePayload: 'gstatic.com',
+      chains: [proxyNode, '节点选择'],
+      upload: 14 * 1024,
+      download: 384 * 1024,
+      start: new Date(now - 19_000).toISOString()
+    }
+  ];
 }
 
 function createDevNodeHealth(nodeName: string, delay?: number): AppSnapshot['nodeHealth'] {
@@ -542,16 +824,28 @@ function strategyLabel(strategy: StrategyKey): string {
 function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
   const gib = 1024 ** 3;
   const checkedAt = '2026-08-02T09:26:12.000Z';
+  const favorites = ['日本 01', '香港 01'];
+  const demoUserinfo: SubscriptionUserinfo = {
+    upload: Math.round(6.4 * gib),
+    download: Math.round(36.1 * gib),
+    total: 100 * gib,
+    expire: Math.floor(Date.now() / 1000) + 24 * 24 * 60 * 60
+  };
   return {
     ...base,
     status: 'running',
     currentNode: '日本 01',
-    nodes: baseNodes.map((node) => ({ ...node, active: node.name === '日本 01' })),
+    favoriteNodes: favorites,
+    nodes: baseNodes.map((node) => ({
+      ...node,
+      active: node.name === '日本 01',
+      favorite: favorites.includes(node.name)
+    })),
     nodeHealth: createDevNodeHealth('日本 01', 96),
     strategies: createStrategies('manual'),
     strategy: 'manual',
     runtime: {
-      activeConnections: 4,
+      activeConnections: 6,
       uploadTotal: Math.round(1.2 * gib),
       downloadTotal: Math.round(8.6 * gib),
       uploadPerSecond: 420 * 1024,
@@ -562,7 +856,8 @@ function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
       region: '日本',
       colo: 'Tokyo',
       dnsMode: '增强 DNS',
-      dnsEndpoint: '127.0.0.1:11053'
+      dnsEndpoint: '127.0.0.1:11053',
+      mixedPort: 7890
     },
     traffic: {
       totalUpload: Math.round(12.4 * gib),
@@ -593,6 +888,27 @@ function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
     },
     subscriptionUrl: 'https://example.com/sub/demo-profile',
     subscriptionRevision: 1,
+    activeSubscriptionId: 'demo-main',
+    subscriptionUserinfo: demoUserinfo,
+    subscriptions: [
+      {
+        id: 'demo-main',
+        name: '主线路订阅',
+        kind: 'url',
+        url: 'https://example.com/sub/demo-profile',
+        nodeCount: baseNodes.length - 1,
+        userinfo: demoUserinfo,
+        updatedAt: checkedAt
+      },
+      {
+        id: 'demo-manual',
+        name: '自建备用节点',
+        kind: 'manual',
+        nodeLinks: 'vless://demo@example.com:443#日本自建\nhysteria2://demo@example.com:8443#香港备用',
+        nodeCount: 2,
+        updatedAt: checkedAt
+      }
+    ],
     diagnostics: {
       logs: [
         '13:26:08 mihomo runtime ready',

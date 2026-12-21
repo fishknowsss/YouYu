@@ -2,19 +2,20 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppSnapshot } from '../../src/shared/ipc';
-import { Settings } from '../../src/renderer/pages/Settings';
+import { Settings, type SettingsTabKey } from '../../src/renderer/pages/Settings';
 
 describe('settings diagnostic export', () => {
   it('keeps permission recovery in the running app', () => {
     const snapshot = createSnapshot(0);
     snapshot.diagnostics.issueKind = 'permission';
-    const html = renderSettings('', snapshot);
+    const html = renderSettings('', snapshot, 'network');
     expect(html).toContain('权限不足，请重试');
     expect(html).not.toMatch(/管理员|重启|重新打开/);
   });
 
   it('renders cloud-managed fields as read-only when the account lacks permission', () => {
     const snapshot = createSnapshot(0);
+    snapshot.cloudEnabled = true;
     snapshot.trafficIdentity = {
       userId: 'user-1',
       deviceId: 'device-1',
@@ -27,16 +28,16 @@ describe('settings diagnostic export', () => {
     snapshot.cloudRuleProfile = 'subscription';
     snapshot.canEditManagedConfig = false;
 
-    const html = renderSettings('', snapshot);
+    const html = renderSettings('', snapshot, 'subscription');
 
-    expect(html).toContain('订阅（跟随全局，只读）');
+    expect(html).toContain('当前订阅由云端托管');
+    expect(html).toContain('跟随全局，只读');
+    expect(html).toContain('前往云服务');
     expect(html).toContain('规则来源（只读）');
-    const editable = renderSettings('', { ...snapshot, canEditManagedConfig: true });
+    const editable = renderSettings('', { ...snapshot, canEditManagedConfig: true }, 'subscription');
     expect(editable).toContain('跟随全局，请在云服务中编辑');
     expect(editable).toContain('规则来源（云端管理）');
-    expect(editable).not.toContain('同步');
-    expect(editable).toMatch(/<input[^>]*type="password"[^>]*disabled/);
-    expect(html).toMatch(/<input[^>]*disabled=""[^>]*placeholder="https:\/\/\.\.\."/);
+    expect(editable).not.toContain('>同步</button>');
   });
 
   it('keeps the local subscription editable if a registered user has no cloud configuration', () => {
@@ -49,33 +50,21 @@ describe('settings diagnostic export', () => {
     };
     snapshot.remoteConfigReady = false;
 
-    const html = renderSettings('', snapshot);
-    expect(html).toContain('订阅（仅本机）');
-    expect(html).not.toMatch(/<input[^>]*disabled/);
-    expect(html).not.toContain('同步');
+    const html = renderSettings('', snapshot, 'subscription');
+    expect(html).not.toContain('当前订阅由云端托管');
+    expect(html).toContain('新增订阅');
+    expect(html).not.toContain('>同步</button>');
   });
 
-  it('has no embedded source or external sync button in either distribution', () => {
-    const html = renderSettings('', createSnapshot(0));
+  it('has no embedded source or external sync button in default local state', () => {
+    const html = renderSettings('', createSnapshot(0), 'subscription');
     expect(html).not.toContain('内置');
-    expect(html).not.toContain('同步');
-    expect(html).toContain('订阅（仅本机）');
+    expect(html).not.toContain('>同步</button>');
+    expect(html).not.toContain('>云服务</button>');
   });
 
-  it('places the diagnostic label to the left of a concise export button', () => {
-    const html = renderToStaticMarkup(
-      <Settings
-        snapshot={createSnapshot(37)}
-        busy={false}
-        busyLabel=""
-        message=""
-        onRepair={vi.fn()}
-        onSave={vi.fn()}
-        onExportDiagnostics={vi.fn()}
-        onCheckUpdate={vi.fn()}
-        onInstallUpdate={vi.fn()}
-      />
-    );
+  it('places the diagnostic label to the left of concise repair and export buttons', () => {
+    const html = renderSettings('', createSnapshot(37), 'network');
 
     expect(html).toContain('class="settings-diagnostics-bar"');
     expect(html).toContain('class="settings-diagnostics-summary" role="status" aria-live="polite" aria-atomic="true"');
@@ -84,17 +73,21 @@ describe('settings diagnostic export', () => {
     expect(html).toContain(
       'class="secondary-button settings-footer-action settings-diagnostics-export settings-action-export"'
     );
-    expect(html).toContain('>导出</button>');
-    expect(html).toContain('class="secondary-button settings-footer-action settings-action-update"');
-    expect(html).toContain('>检查更新</button>');
+    expect(html).toContain('>导出日志</button>');
+    expect(html).toContain('>修复</button>');
     expect(html).toContain('class="settings-action-status is-error"');
     expect(html).toContain('DNS 异常，点击修复');
+
+    const generalHtml = renderSettings('', createSnapshot(37), 'general');
+    expect(generalHtml).toContain('class="secondary-button settings-footer-action settings-action-update"');
+    expect(generalHtml).toContain('>检查更新</button>');
   });
 
   it('shows a disabled in-progress export action', () => {
     const html = renderToStaticMarkup(
       <Settings
         snapshot={createSnapshot(37)}
+        activeTab="network"
         busy
         busyLabel="导出中"
         message=""
@@ -107,7 +100,7 @@ describe('settings diagnostic export', () => {
     );
 
     expect(html).toMatch(
-      /<button class="secondary-button settings-footer-action settings-diagnostics-export settings-action-export" disabled="">导出中<\/button>/
+      /<button type="button" class="secondary-button settings-footer-action settings-diagnostics-export settings-action-export" disabled="">导出中<\/button>/
     );
   });
 
@@ -116,22 +109,22 @@ describe('settings diagnostic export', () => {
     snapshot.diagnostics.issueKind = undefined;
     snapshot.diagnostics.errorCount = 2;
 
-    const html = renderSettings('', snapshot);
+    const html = renderSettings('', snapshot, 'network');
     expect(html).toContain('错误 2 条');
     expect(html).not.toContain(`${logCount} 条`);
   });
 
   it('keeps long diagnostic messages visible alongside the export action', () => {
     const longMessage = `无法连接后台：${'网络路径仍不可用'.repeat(12)}`;
-    const html = renderSettings(longMessage, createSnapshot(200));
+    const html = renderSettings(longMessage, createSnapshot(200), 'network');
 
     expect(html).toContain(longMessage);
     expect(html).not.toContain('200 条');
-    expect(html).toContain('>导出</button>');
+    expect(html).toContain('>导出日志</button>');
   });
 
   it.each(['请重新登记', '没有可用节点'])('shows the current action error before a diagnostic issue: %s', (message) => {
-    const html = renderSettings(message, createSnapshot(37));
+    const html = renderSettings(message, createSnapshot(37), 'network');
 
     expect(html).toContain('class="settings-action-status is-error"');
     expect(html).toContain(message);
@@ -139,7 +132,7 @@ describe('settings diagnostic export', () => {
   });
 
   it('shows the diagnostic issue before a successful action status', () => {
-    const html = renderSettings('已同步', createSnapshot(37));
+    const html = renderSettings('已同步', createSnapshot(37), 'network');
 
     expect(html).toContain('class="settings-action-status is-error"');
     expect(html).toContain('DNS 异常，点击修复');
@@ -149,7 +142,7 @@ describe('settings diagnostic export', () => {
   it('shows a successful action status when there is no diagnostic issue', () => {
     const snapshot = createSnapshot(37);
     snapshot.diagnostics.issueKind = undefined;
-    const html = renderSettings('已修复', snapshot);
+    const html = renderSettings('已修复', snapshot, 'network');
 
     expect(html).toContain('class="settings-action-status"');
     expect(html).toContain('已修复');
@@ -164,15 +157,18 @@ describe('settings diagnostic export', () => {
     const snapshot = createSnapshot(0);
     snapshot.configSource = configSource;
     snapshot.remoteSubscriptionUrl = configSource === 'local' ? undefined : snapshot.subscriptionUrl;
-    const html = renderSettings('', snapshot);
+    const html = renderSettings('', snapshot, 'subscription');
 
     const managed = configSource !== 'local';
-    expect(html).toContain('订阅（' + label + (managed ? '，只读' : '') + '）');
-    const input = html.match(/<input[^>]*>/)?.[0];
-    expect(input).toContain('value="' + snapshot.subscriptionUrl + '"');
-    expect(input?.includes('disabled=""')).toBe(managed);
-    expect(input?.includes('type="password"')).toBe(managed);
-    expect(html).not.toContain('同步');
+    if (managed) {
+      expect(html).toContain('当前订阅由云端托管');
+      expect(html).toContain(`${label}，只读`);
+      expect(html).not.toContain('新增订阅');
+    } else {
+      expect(html).not.toContain('当前订阅由云端托管');
+      expect(html).toContain('新增订阅');
+    }
+    expect(html).not.toContain('>同步</button>');
   });
 
   it.each(['net::ERR_NAME_NOT_RESOLVED', 'fetch failed (ENOTFOUND)'])(
@@ -186,7 +182,7 @@ describe('settings diagnostic export', () => {
         message
       };
 
-      expect(renderSettings('', snapshot)).toContain('下载失败，请检查网络后重试');
+      expect(renderSettings('', snapshot, 'general')).toContain('下载失败，请检查网络后重试');
     }
   );
 
@@ -200,17 +196,18 @@ describe('settings diagnostic export', () => {
       downloadPhase: 'downloading'
     };
 
-    const html = renderSettings('', snapshot);
+    const html = renderSettings('', snapshot, 'general');
     expect(html).toContain('aria-busy="true"');
     expect(html).toContain('class="update-copy" role="status" aria-live="polite" aria-atomic="true"');
     expect(html).toContain('正在下载更新包 1.6.0 37%');
   });
 });
 
-function renderSettings(message: string, snapshot: AppSnapshot): string {
+function renderSettings(message: string, snapshot: AppSnapshot, activeTab: SettingsTabKey = 'general'): string {
   return renderToStaticMarkup(
     <Settings
       snapshot={snapshot}
+      activeTab={activeTab}
       busy={false}
       busyLabel=""
       message={message}
@@ -244,6 +241,12 @@ function createSnapshot(logCount: number): AppSnapshot {
       tunEnabled: false,
       strictRouteEnabled: true,
       allowLan: false,
+      customMixedPort: 0,
+      closeConnectionsOnNodeSwitch: true,
+      autoConnectOnLaunch: false,
+      closeBehavior: 'tray',
+      menuBarDisplay: 'icon',
+      themePreference: 'system',
       subscriptionRefreshIntervalHours: 12
     },
     runtime: { activeConnections: 0, uploadTotal: 0, downloadTotal: 0 },
@@ -258,6 +261,9 @@ function createSnapshot(logCount: number): AppSnapshot {
       reportStatus: 'idle'
     },
     subscriptionUrl: 'https://example.com/subscription',
+    subscriptions: [],
+    favoriteNodes: [],
+    openAtLogin: false,
     update: { currentVersion: '1.5.11', buildChannel: 'standard', updateChannel: 'latest', status: 'idle' },
     diagnostics: { logs: ['可见日志'], logCount, issueKind: 'dns' }
   };

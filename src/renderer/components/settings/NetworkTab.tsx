@@ -1,0 +1,279 @@
+import { useEffect, useRef, useState } from 'react';
+import type { AppSettingsInput, AppSnapshot } from '../../../shared/ipc';
+import { isActionErrorMessage } from '../../actionMessages';
+import { SettingsSegmented, SettingsSwitch } from '../../desktop/SettingsControls';
+
+type NetworkTabProps = {
+  snapshot: AppSnapshot;
+  busy: boolean;
+  busyLabel: string;
+  message: string;
+  onSave: (settings: AppSettingsInput) => void;
+  onRepair: () => void;
+  onExportDiagnostics: () => void;
+};
+
+type PortMode = 'auto' | 'custom';
+
+const portModeOptions: ReadonlyArray<{ value: PortMode; label: string }> = [
+  { value: 'auto', label: '自动' },
+  { value: 'custom', label: '自定义' }
+];
+
+export function NetworkTab({
+  snapshot,
+  busy,
+  busyLabel,
+  message,
+  onSave,
+  onRepair,
+  onExportDiagnostics
+}: NetworkTabProps) {
+  const savedPort = snapshot.features.customMixedPort ?? 0;
+  const [portMode, setPortMode] = useState<PortMode>(savedPort > 0 ? 'custom' : 'auto');
+  const [portDraft, setPortDraft] = useState(savedPort > 0 ? String(savedPort) : '7890');
+  const [portError, setPortError] = useState('');
+  const [copiedEndpoint, setCopiedEndpoint] = useState('');
+  const copyTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    setPortMode(savedPort > 0 ? 'custom' : 'auto');
+    if (savedPort > 0) setPortDraft(String(savedPort));
+    setPortError('');
+  }, [savedPort]);
+
+  useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
+
+  const repairing = busy && busyLabel === '修复中';
+  const exporting = busy && busyLabel === '导出中';
+  const diagnosticIssue = getDiagnosticIssueCopy(snapshot.diagnostics.issueKind);
+  const actionMessageIsError = isActionErrorMessage(message);
+  const actionStatus = actionMessageIsError ? message : diagnosticIssue || message;
+  const actionStatusIsError = actionMessageIsError || Boolean(diagnosticIssue);
+
+  const running = snapshot.status === 'running';
+  const mixedPort = snapshot.network?.mixedPort;
+  const lanAddresses = snapshot.network?.lanAddresses ?? [];
+  const lanEndpoints =
+    snapshot.features.allowLan && running && mixedPort ? lanAddresses.map((ip) => `${ip}:${mixedPort}`) : [];
+
+  function handlePortModeChange(next: PortMode) {
+    setPortMode(next);
+    setPortError('');
+    if (next === 'auto' && savedPort !== 0) {
+      onSave({ customMixedPort: 0 });
+    }
+  }
+
+  function applyCustomPort() {
+    const trimmed = portDraft.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      setPortError('请输入 1024–65535 的端口');
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isSafeInteger(parsed) || parsed < 1024 || parsed > 65535) {
+      setPortError('端口范围为 1024–65535');
+      return;
+    }
+    setPortError('');
+    onSave({ customMixedPort: parsed });
+  }
+
+  async function copyEndpoint(endpoint: string) {
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(endpoint);
+      setCopiedEndpoint(endpoint);
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopiedEndpoint(''), 1600);
+    } catch {
+      // Clipboard unavailable in restricted environment.
+    }
+  }
+
+  const primaryLanEndpoint = lanEndpoints[0];
+
+  return (
+    <div className="settings-tab-stack settings-network-tab">
+      <div className="settings-group">
+        <div className="settings-item-row">
+          <div className="settings-item-copy">
+            <strong>TUN 模式</strong>
+            <span>通过虚拟网卡接管系统全部流量</span>
+          </div>
+          <SettingsSwitch
+            label="TUN 模式"
+            checked={snapshot.features.tunEnabled}
+            disabled={busy}
+            onChange={(next) => onSave({ tunEnabled: next })}
+          />
+        </div>
+
+        <div className="settings-item-row">
+          <div className="settings-item-copy">
+            <strong>局域网共享</strong>
+            {primaryLanEndpoint ? (
+              <span className="settings-lan-inline">
+                <code title={lanEndpoints.join(', ')}>{primaryLanEndpoint}</code>
+                {lanEndpoints.length > 1 && <em className="settings-lan-extra">+{lanEndpoints.length - 1}</em>}
+                <button
+                  type="button"
+                  className="settings-inline-copy"
+                  onClick={() => void copyEndpoint(primaryLanEndpoint)}
+                >
+                  {copiedEndpoint === primaryLanEndpoint ? '已复制' : '复制'}
+                </button>
+              </span>
+            ) : (
+              <span>
+                {snapshot.features.allowLan
+                  ? running
+                    ? '未检测到可用局域网地址'
+                    : '启动代理后显示局域网地址'
+                  : '允许局域网内其他设备使用本机代理'}
+              </span>
+            )}
+          </div>
+          <SettingsSwitch
+            label="局域网共享"
+            checked={snapshot.features.allowLan}
+            disabled={busy}
+            onChange={(next) => onSave({ allowLan: next })}
+          />
+        </div>
+
+        <div className="settings-item-row">
+          <div className="settings-item-copy">
+            <strong>监听端口</strong>
+            {portError ? (
+              <span className="is-error" role="alert">
+                {portError}
+              </span>
+            ) : (
+              <span>
+                {running && mixedPort
+                  ? `当前监听端口 :${mixedPort}`
+                  : savedPort > 0
+                    ? `固定端口 :${savedPort}`
+                    : '自动分配可用本地端口'}
+              </span>
+            )}
+          </div>
+          <div className="settings-port-controls">
+            <div className="settings-port-mode">
+              <SettingsSegmented<PortMode>
+                label="监听端口模式"
+                inline
+                toneOverride="neutral"
+                value={portMode}
+                options={portModeOptions}
+                disabled={busy}
+                onChange={handlePortModeChange}
+              />
+            </div>
+            {portMode === 'custom' && (
+              <div className="settings-port-input-group">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  aria-label="自定义端口"
+                  className="settings-port-input"
+                  value={portDraft}
+                  disabled={busy}
+                  maxLength={5}
+                  placeholder="7890"
+                  onChange={(event) => {
+                    setPortError('');
+                    setPortDraft(event.target.value);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      applyCustomPort();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="wide-button is-compact"
+                  disabled={busy || !portDraft.trim()}
+                  onClick={applyCustomPort}
+                >
+                  应用
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="settings-item-row">
+          <div className="settings-item-copy">
+            <strong>切节点断开旧连接</strong>
+            <span>避免长连接滞留旧节点</span>
+          </div>
+          <SettingsSwitch
+            label="切节点断开旧连接"
+            checked={snapshot.features.closeConnectionsOnNodeSwitch ?? true}
+            disabled={busy}
+            onChange={(next) => onSave({ closeConnectionsOnNodeSwitch: next })}
+          />
+        </div>
+      </div>
+
+      <div className="settings-diagnostics-bar">
+        <div className="settings-diagnostics-summary" role="status" aria-live="polite" aria-atomic="true">
+          {actionStatus ? (
+            <span className={`settings-action-status${actionStatusIsError ? ' is-error' : ''}`}>{actionStatus}</span>
+          ) : (
+            <span className="settings-diagnostics-title">维护与诊断</span>
+          )}
+          <span className="diagnostic-error-count">错误 {snapshot.diagnostics.errorCount ?? 0} 条</span>
+        </div>
+        <div className="settings-diagnostics-actions">
+          <button
+            type="button"
+            className="secondary-button settings-footer-action settings-action-repair"
+            disabled={busy}
+            onClick={onRepair}
+          >
+            {repairing ? '修复中' : '修复'}
+          </button>
+          <button
+            type="button"
+            className="secondary-button settings-footer-action settings-diagnostics-export settings-action-export"
+            disabled={busy}
+            onClick={onExportDiagnostics}
+          >
+            {exporting ? '导出中' : '导出日志'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function getDiagnosticIssueCopy(issueKind: AppSnapshot['diagnostics']['issueKind']): string {
+  switch (issueKind) {
+    case 'system-proxy':
+      return '系统代理异常，点击修复';
+    case 'dns':
+      return 'DNS 异常，点击修复';
+    case 'kernel':
+      return '内核异常，点击修复';
+    case 'network':
+      return '网络连接异常，点击修复';
+    case 'subscription':
+      return '订阅异常，检查后保存';
+    case 'permission':
+      return '权限不足，请重试';
+    case 'backend':
+      return '后台异常，稍后同步';
+    case 'registration':
+      return '登记异常，重新登记';
+    case 'unknown':
+      return '运行异常，导出日志';
+    default:
+      return '';
+  }
+}

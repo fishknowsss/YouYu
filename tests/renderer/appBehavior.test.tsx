@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/renderer/App';
 import { getActionErrorMessage, withTimeout } from '../../src/renderer/appActions';
 import type { AppSnapshot } from '../../src/shared/ipc';
-import { CloudPanel } from '../../src/renderer/desktop/CloudPanel';
+import { CloudTab } from '../../src/renderer/components/settings/CloudTab';
 import { PowerButton } from '../../src/renderer/desktop/PowerButton';
 import { AppShell } from '../../src/renderer/components/AppShell';
 import { type AppController, useAppController } from '../../src/renderer/hooks/useAppController';
@@ -219,7 +219,7 @@ describe('renderer action behavior', () => {
     await act(async () => findAction(container, '本机连接').click());
     expect(api.setCloudEnabled).toHaveBeenLastCalledWith(false);
     expect(api.start).toHaveBeenCalledOnce();
-    expect(container.querySelector('.cloud-panel')).toBeNull();
+    expect(container.querySelector('.settings-cloud-tab')).toBeNull();
   });
 
   it('allows opt-out during a slow sync and retains the newer pending state', async () => {
@@ -240,9 +240,9 @@ describe('renderer action behavior', () => {
     root = createRoot(container);
     await act(async () => root?.render(<App />));
     await act(async () => clickVersionEntry(container.querySelector<HTMLButtonElement>('.version-chip')));
-    const cloudPanel = container.querySelector<HTMLElement>('.cloud-panel');
-    expect(cloudPanel).toBeTruthy();
-    const cloudAction = (label: string) => findAction(cloudPanel!, label);
+    const cloudTab = container.querySelector<HTMLElement>('.settings-cloud-tab');
+    expect(cloudTab).toBeTruthy();
+    const cloudAction = (label: string) => findAction(cloudTab!, label);
     await act(async () => cloudAction('同步').click());
     expect(cloudAction('同步').disabled).toBe(true);
     expect(cloudAction('切换用户').disabled).toBe(true);
@@ -255,8 +255,8 @@ describe('renderer action behavior', () => {
     expect(cloudAction('停用').disabled).toBe(true);
     expect(api.getSnapshot).toHaveBeenCalledOnce();
     await act(async () => disable.resolve({ ...snapshot, cloudEnabled: false }));
-    expect(cloudAction('启用').disabled).toBe(false);
-    expect(container.querySelector('.cloud-status')?.textContent).toBe('');
+    expect(container.querySelector('.settings-cloud-tab')).toBeNull();
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('常规');
   });
 
   it('keeps the successful sync message out of the home diagnostics panel', async () => {
@@ -277,17 +277,11 @@ describe('renderer action behavior', () => {
 
     await act(async () => root?.render(<App />));
     await act(async () => Promise.resolve());
-    expect(container.querySelector('.settings-cloud-sync')?.textContent).toBe('同步');
     await act(async () => clickVersionEntry(container.querySelector<HTMLButtonElement>('.version-chip')));
-    const dialogSyncButton = [
-      ...(container.querySelector('.cloud-panel')?.querySelectorAll<HTMLButtonElement>('button') ?? [])
-    ].find((button) => button.textContent === '同步');
-    expect(dialogSyncButton).toBeTruthy();
-    await act(async () => dialogSyncButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    const syncButton = findAction(container.querySelector<HTMLElement>('.settings-cloud-tab')!, '同步');
+    await act(async () => syncButton.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     expect(api.syncRemoteConfig).toHaveBeenCalledOnce();
     expect(container.querySelector('.cloud-status')?.textContent).toBe('已同步');
-    await act(async () => container.querySelector<HTMLButtonElement>('.cloud-close')?.click());
-    expect(container.querySelector('.cloud-panel')).toBeNull();
 
     await act(async () => {
       const homeButton = [...container.querySelectorAll('.nav-list button')].find(
@@ -303,9 +297,9 @@ describe('renderer action behavior', () => {
   });
 
   it.each([
-    { button: '保存', done: '已保存' },
-    { button: '修复', done: '已修复' }
-  ])('keeps the $done settings message out of the home diagnostics panel', async ({ button, done }) => {
+    { tab: '常规', action: 'switch', done: '已保存' },
+    { tab: '网络与高级', action: '修复', done: '已修复' }
+  ])('keeps the $done settings message out of the home diagnostics panel', async ({ tab, action, done }) => {
     window.history.replaceState({}, '', '/?mode=advanced&page=settings');
     const snapshot = createRegisteredRendererSnapshot();
     const saveSettings = vi.fn(async (_settings?: unknown, _intent?: unknown) => snapshot);
@@ -324,11 +318,19 @@ describe('renderer action behavior', () => {
 
     await act(async () => root?.render(<App />));
     await act(async () => Promise.resolve());
-    const actionButton = [...container.querySelectorAll('button')].find(
-      (candidate) => candidate.textContent === button
+    const tabButton = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+      (candidate) => candidate.textContent === tab
     );
-    expect(actionButton).toBeTruthy();
-    await act(async () => actionButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await act(async () => tabButton?.click());
+
+    if (action === 'switch') {
+      const toggle = container.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="启动时自动连接"]');
+      expect(toggle).toBeTruthy();
+      await act(async () => toggle?.click());
+    } else {
+      const actionButton = findAction(container, action);
+      await act(async () => actionButton.click());
+    }
     expect(container.textContent).toContain(done);
 
     await act(async () => {
@@ -339,16 +341,15 @@ describe('renderer action behavior', () => {
     });
 
     expect(container.querySelector('.diagnostics-status')?.textContent ?? '').not.toContain(done);
-    expect(button === '保存' ? saveSettings : repair).toHaveBeenCalledOnce();
-    if (button === '保存') {
-      expect(saveSettings.mock.calls[0]?.[0]).not.toHaveProperty('subscriptionUrl');
-      expect(saveSettings.mock.calls[0]?.[0]).not.toHaveProperty('ruleProfile');
+    expect(action === 'switch' ? saveSettings : repair).toHaveBeenCalledOnce();
+    if (action === 'switch') {
+      expect(saveSettings.mock.calls[0]?.[0]).toEqual({ autoConnectOnLaunch: true });
       expect(saveSettings.mock.calls[0]?.[1]).toBe('advanced-save');
     }
   });
 
   it('exports diagnostics through the preload API and reports completion only after a saved file', async () => {
-    window.history.replaceState({}, '', '/?mode=advanced&page=settings');
+    window.history.replaceState({}, '', '/?mode=advanced&page=settings&tab=network');
     const snapshot = createRegisteredRendererSnapshot();
     const exportDiagnostics = vi.fn(async () => ({ canceled: false, exportedCount: 12 }));
     const api = {
@@ -364,11 +365,10 @@ describe('renderer action behavior', () => {
 
     await act(async () => root?.render(<App />));
     await act(async () => Promise.resolve());
-    const exportButton = [...container.querySelectorAll('button')].find((button) => button.textContent === '导出');
-    expect(exportButton).toBeTruthy();
+    const exportButton = findAction(container, '导出日志');
 
     await act(async () => {
-      exportButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      exportButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       await Promise.resolve();
     });
 
@@ -430,8 +430,8 @@ describe('renderer action behavior', () => {
     expect(container.querySelector('.easy-shell')).toBeNull();
   });
 
-  it('opens the only cloud dialog after seven version clicks and restores the same page and focus', async () => {
-    window.history.replaceState({}, '', '/?mode=advanced&page=settings');
+  it('navigates directly to the unified cloud settings tab after seven version clicks', async () => {
+    window.history.replaceState({}, '', '/?mode=advanced&page=home');
     const snapshot = createRegisteredRendererSnapshot();
     const api = {
       getSnapshot: vi.fn(async () => snapshot),
@@ -447,26 +447,14 @@ describe('renderer action behavior', () => {
     await act(async () => Promise.resolve());
     const versionEntry = container.querySelector<HTMLButtonElement>('.version-chip');
     expect(versionEntry).toBeTruthy();
-    versionEntry?.focus();
-    expect(document.activeElement).toBe(versionEntry);
 
     await act(async () => clickVersionEntry(versionEntry));
 
-    const modal = container.querySelector<HTMLDialogElement>('.cloud-panel');
-    expect(modal?.open).toBe(true);
-    expect(modal?.getAttribute('aria-labelledby')).toBe('cloud-title');
-    expect(modal?.querySelector('h1')?.textContent).toBe('云服务');
-    expect(modal?.textContent).toContain('测试用户');
-    expect(modal?.querySelector('form')).toBeNull();
+    expect(container.querySelector('dialog')).toBeNull();
     expect(container.querySelector('.settings-workspace')).toBeTruthy();
-    expect(container.querySelector('.app-shell')?.hasAttribute('inert')).toBe(true);
-    await act(async () => modal?.querySelector<HTMLButtonElement>('.cloud-close')?.click());
-    const restoredVersionEntry = container.querySelector<HTMLButtonElement>('.version-chip');
-    expect(container.querySelector('.app-shell')).toBeTruthy();
-    expect(container.querySelector('.cloud-panel')).toBeNull();
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('云服务');
+    expect(container.querySelector('.settings-cloud-tab')?.textContent).toContain('测试用户');
     expect(container.querySelector('.app-shell')?.hasAttribute('inert')).toBe(false);
-    expect(restoredVersionEntry).toBe(versionEntry);
-    expect(document.activeElement).toBe(restoredVersionEntry);
   });
 
   it('offers a pending registration only after opt-in and prompts for the passphrase', async () => {
@@ -494,6 +482,7 @@ describe('renderer action behavior', () => {
     expect(document.activeElement).toBe(password);
     expect(registerTrafficIdentity).not.toHaveBeenCalled();
   });
+
   it('keeps the cloud user switch open and marks a rejected switch as an error', async () => {
     window.history.replaceState({}, '', '/?mode=advanced&page=settings');
     const snapshot = createRegisteredRendererSnapshot();
@@ -536,8 +525,7 @@ describe('renderer action behavior', () => {
     });
 
     expect(registerTrafficIdentity).toHaveBeenCalledOnce();
-    expect(container.querySelector('.app-shell')?.hasAttribute('inert')).toBe(true);
-    expect(container.querySelector('.cloud-panel')).toBeTruthy();
+    expect(container.querySelector('.settings-cloud-tab')).toBeTruthy();
     const status = container.querySelector('.cloud-status');
     expect(status?.classList.contains('is-error')).toBe(true);
     expect(status?.textContent).toContain('口令不对');
@@ -618,6 +606,12 @@ function createRegisteredRendererSnapshot(): AppSnapshot {
       tunEnabled: false,
       strictRouteEnabled: true,
       allowLan: false,
+      customMixedPort: 0,
+      closeConnectionsOnNodeSwitch: true,
+      autoConnectOnLaunch: false,
+      closeBehavior: 'tray',
+      menuBarDisplay: 'icon',
+      themePreference: 'system',
       subscriptionRefreshIntervalHours: 12
     },
     runtime: { activeConnections: 0, uploadTotal: 0, downloadTotal: 0 },
@@ -638,6 +632,9 @@ function createRegisteredRendererSnapshot(): AppSnapshot {
       registeredAt: '2026-07-15T00:00:00.000Z'
     },
     subscriptionUrl: 'https://example.com/subscription',
+    subscriptions: [],
+    favoriteNodes: [],
+    openAtLogin: false,
     update: {
       currentVersion: '1.5.11',
       buildChannel: 'standard',
@@ -668,7 +665,7 @@ function clickVersionEntry(entry: HTMLButtonElement | null | undefined): void {
   for (let count = 0; count < 7; count += 1) entry?.click();
 }
 
-describe('optional cloud dialog', () => {
+describe('optional cloud settings tab', () => {
   const props = () => ({
     busy: false,
     message: '',
@@ -676,14 +673,14 @@ describe('optional cloud dialog', () => {
     onRegister: vi.fn(async () => true),
     onEnable: vi.fn(async () => true),
     onUseLocal: vi.fn(async () => undefined),
-    onSave: vi.fn(async () => true),
-    onSync: vi.fn(),
-    onClose: vi.fn()
+    onSaveConfig: vi.fn(async () => true),
+    onSync: vi.fn(async () => true),
+    onCancel: vi.fn()
   });
   it('exposes no account, sync action or form before opting in', () => {
     const p = props();
     const html = renderToStaticMarkup(
-      <CloudPanel {...p} snapshot={{ ...createRegisteredRendererSnapshot(), cloudEnabled: false }} />
+      <CloudTab {...p} snapshot={{ ...createRegisteredRendererSnapshot(), cloudEnabled: false }} />
     );
     expect(html).toContain('>启用</button>');
     expect(html).not.toContain('测试用户');
@@ -695,11 +692,10 @@ describe('optional cloud dialog', () => {
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    await act(async () => root?.render(<CloudPanel {...p} />));
-    const dialog = container.querySelector('dialog');
-    expect(dialog?.open).toBe(true);
-    expect(dialog?.querySelectorAll('input[required]')).toHaveLength(2);
-    expect(dialog?.querySelector('[type="password"]')?.getAttribute('autocomplete')).toBe('off');
+    await act(async () => root?.render(<CloudTab {...p} />));
+    expect(container.querySelector('dialog')).toBeNull();
+    expect(container.querySelectorAll('input[required]')).toHaveLength(2);
+    expect(container.querySelector('[type="password"]')?.getAttribute('autocomplete')).toBe('off');
     const name = container.querySelector<HTMLInputElement>('[name="name"]')!;
     expect(document.activeElement).toBe(name);
     await act(async () => setControlledInputValue(name, '测试'));
@@ -714,7 +710,7 @@ describe('optional cloud dialog', () => {
   });
   it('keeps progress in an atomic live region and prevents duplicate actions', () => {
     const p = props();
-    const html = renderToStaticMarkup(<CloudPanel {...p} busy message="登记中" />);
+    const html = renderToStaticMarkup(<CloudTab {...p} busy message="登记中" />);
     expect(html).toContain('aria-busy="true"');
     expect(html).toContain('aria-live="polite" aria-atomic="true">登记中');
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>登记<\/button>/);
@@ -1112,7 +1108,7 @@ describe('advanced home diagnostics', () => {
     expect(container.querySelector('.status-badge')?.textContent).toBe('异常');
   });
 
-  it('routes settings cloud sync errors and success to the settings status line', async () => {
+  it('routes cloud tab sync errors and success to the cloud status line', async () => {
     const snapshot = createRegisteredRendererSnapshot();
     const syncRemoteConfig = vi
       .fn()
@@ -1124,23 +1120,21 @@ describe('advanced home diagnostics', () => {
       onSnapshotUpdated: vi.fn(() => () => undefined),
       cancelOperation: vi.fn(async () => true)
     };
-    window.history.replaceState({}, '', '/?mode=advanced&page=settings');
+    window.history.replaceState({}, '', '/?mode=advanced&page=settings&tab=cloud');
     Object.defineProperty(window, 'youyu', { configurable: true, value: api });
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
     await act(async () => root?.render(<App />));
 
-    const syncButton = container.querySelector<HTMLButtonElement>('.settings-cloud-sync');
-    expect(syncButton).toBeTruthy();
-
-    await act(async () => syncButton?.click());
-    const errorStatus = container.querySelector('.settings-action-status');
+    const syncButton = findAction(container.querySelector<HTMLElement>('.settings-cloud-tab')!, '同步');
+    await act(async () => syncButton.click());
+    const errorStatus = container.querySelector('.cloud-status');
     expect(errorStatus?.classList.contains('is-error')).toBe(true);
     expect(errorStatus?.textContent).toContain('无法连接远端配置');
 
-    await act(async () => syncButton?.click());
-    const okStatus = container.querySelector('.settings-action-status');
+    await act(async () => syncButton.click());
+    const okStatus = container.querySelector('.cloud-status');
     expect(okStatus?.classList.contains('is-error')).toBe(false);
     expect(okStatus?.textContent).toContain('已同步');
   });

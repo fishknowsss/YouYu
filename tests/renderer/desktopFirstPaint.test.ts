@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { BrandMark } from '../../src/renderer/components/BrandMark';
 import { afterEach, expect, it, vi } from 'vitest';
-import { installNativeBridge } from '../../src/renderer/desktop/bridge';
+import { hideMainWindow, installNativeBridge } from '../../src/renderer/desktop/bridge';
 
 const showGlass = vi.hoisted(() => vi.fn());
 vi.mock('../../src/renderer/desktop/appearance', () => ({ followSystemTheme: () => () => {} }));
@@ -163,4 +163,32 @@ it('waits for the replacement icon when the first Windows shell changes before p
   reports.at(-1)!(current);
   expect(root.querySelector('.app-shell')?.getAttribute('data-youyu-painted')).toBe('true');
   expect(call).toHaveBeenCalledExactlyOnceWith('Desktop.Invoke', 'mainReady', { value: true });
+});
+
+it('bridges youyu:shortcut events and hideMainWindow to the native runtime', async () => {
+  const listeners = new Map<string, (value: unknown) => void>();
+  const call = vi.fn().mockResolvedValue({ role: 'main', mode: 'advanced', professionalScale: 1 });
+  vi.stubGlobal('mygo', {
+    platform: 'darwin',
+    call,
+    on: (name: string, fn: (value: unknown) => void) => {
+      listeners.set(name, fn);
+      return () => listeners.delete(name);
+    }
+  });
+  const root = document.createElement('div');
+  root.id = 'root';
+  document.body.append(root);
+  await installNativeBridge();
+  call.mockClear();
+
+  const received: string[] = [];
+  const onShortcut = (event: Event) => received.push(String((event as CustomEvent).detail));
+  window.addEventListener('youyu:shortcut', onShortcut);
+  listeners.get('youyu:shortcut')?.('page:3');
+  window.removeEventListener('youyu:shortcut', onShortcut);
+  expect(received).toEqual(['page:3']);
+
+  await hideMainWindow();
+  expect(call).toHaveBeenCalledWith('Desktop.Invoke', 'hideMain', {});
 });

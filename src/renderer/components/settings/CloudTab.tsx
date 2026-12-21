@@ -1,22 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
-import type { AppSnapshot, CloudConfigInput, TrafficRegistrationInput } from '../../shared/ipc';
-import { isActionErrorMessage } from '../actionMessages';
-import { CloudConfigForm, CloudRegistrationForm } from './CloudForms';
-import { DesktopMaterial } from './Material';
-import './cloud.css';
+import { useState } from 'react';
+import type { AppSnapshot, CloudConfigInput, TrafficRegistrationInput } from '../../../shared/ipc';
+import { isActionErrorMessage } from '../../actionMessages';
+import { CloudConfigForm, CloudRegistrationForm } from '../../desktop/CloudForms';
 
 type CloudView = 'summary' | 'switch' | 'device' | 'config';
 
-type Props = {
+type CloudTabProps = {
   snapshot: AppSnapshot;
   busy: boolean;
   message: string;
   onEnable: (enabled: boolean) => Promise<boolean>;
   onUseLocal: () => Promise<void>;
   onRegister: (input: TrafficRegistrationInput) => Promise<boolean>;
-  onSave: (input: CloudConfigInput) => Promise<boolean>;
+  onSaveConfig: (input: CloudConfigInput) => Promise<boolean>;
   onSync: () => Promise<boolean>;
-  onClose: () => void;
+  onCancel?: () => void;
 };
 
 const viewTitles: Record<CloudView, string> = {
@@ -26,18 +24,17 @@ const viewTitles: Record<CloudView, string> = {
   config: '云端配置'
 };
 
-export function CloudPanel({
+export function CloudTab({
   snapshot,
   busy,
   message,
   onEnable,
   onUseLocal,
   onRegister,
-  onSave,
+  onSaveConfig,
   onSync,
-  onClose
-}: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  onCancel
+}: CloudTabProps) {
   const [syncing, setSyncing] = useState(false);
   const [view, setView] = useState<CloudView>('summary');
 
@@ -47,13 +44,6 @@ export function CloudPanel({
   const activeView: CloudView = enabled && identity ? view : 'summary';
   const pending = snapshot.traffic.pendingUpload + snapshot.traffic.pendingDownload;
   const syncStatus = !snapshot.remoteConfigReady ? '配置待同步' : pending ? '用量待同步' : '已同步';
-
-  useEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    element.focus({ preventScroll: true });
-    return () => element.close();
-  }, []);
 
   async function handleSync() {
     setSyncing(true);
@@ -71,97 +61,97 @@ export function CloudPanel({
   }
 
   return (
-    <dialog
-      ref={dialog}
-      className="cloud-panel registration-dialog"
-      aria-labelledby="cloud-title"
-      aria-busy={busy}
-      data-youyu-floating=""
-      onCancel={(event) => {
-        event.preventDefault();
-        if (busy) return;
-        if (activeView !== 'summary') setView('summary');
-        else onClose();
-      }}
-    >
-      <DesktopMaterial kind="floating" />
-      <div className="cloud-heading">
-        <h1 id="cloud-title">{viewTitles[activeView]}</h1>
-        <button type="button" className="cloud-close" aria-label="关闭" disabled={busy} onClick={onClose}>
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-            <path d="m4 4 8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-          </svg>
-        </button>
-      </div>
+    <div className="settings-tab-stack settings-cloud-tab" aria-busy={busy}>
+      {activeView !== 'summary' && (
+        <div className="cloud-subview-head">
+          <h2>{viewTitles[activeView]}</h2>
+        </div>
+      )}
 
       {!enabled ? (
-        <>
+        <div className="settings-group cloud-optin-card">
           <p>启用后可恢复账号、同步订阅和配置、上报用量并接收通知。停用期间的用量仅保存在本机。</p>
           <p>请先退出旧版。如有未同步用量，将备份旧账本并写入共用编号。</p>
-          <div className="registration-actions has-cancel">
-            <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>
-              取消
-            </button>
+          <div className="cloud-optin-actions">
+            {onCancel && (
+              <button type="button" className="secondary-button" disabled={busy} onClick={onCancel}>
+                取消
+              </button>
+            )}
             <button type="button" className="wide-button" disabled={busy} onClick={() => void onEnable(true)}>
               启用
             </button>
           </div>
-        </>
+        </div>
       ) : !identity ? (
-        <CloudRegistrationForm
-          mode="register"
-          initialName={draft?.name || ''}
-          initialDeviceName={draft?.deviceName || ''}
-          focusPasswordFirst={Boolean(draft?.name)}
-          busy={busy}
-          onSubmit={handleRegister}
-          onCancel={() => {
-            setView('summary');
-            void onEnable(false);
-          }}
-        />
+        <div className="settings-group cloud-form-card">
+          <CloudRegistrationForm
+            mode="register"
+            initialName={draft?.name || ''}
+            initialDeviceName={draft?.deviceName || ''}
+            focusPasswordFirst={Boolean(draft?.name)}
+            busy={busy}
+            onSubmit={handleRegister}
+            onCancel={() => {
+              setView('summary');
+              void onEnable(false);
+            }}
+          />
+        </div>
       ) : activeView === 'config' ? (
-        <CloudConfigForm snapshot={snapshot} busy={busy} onSave={onSave} onBack={() => setView('summary')} />
+        <div className="settings-group cloud-form-card">
+          <CloudConfigForm snapshot={snapshot} busy={busy} onSave={onSaveConfig} onBack={() => setView('summary')} />
+        </div>
       ) : activeView === 'switch' || activeView === 'device' ? (
-        <CloudRegistrationForm
-          mode={activeView}
-          initialName={activeView === 'device' ? identity.name : ''}
-          initialDeviceName={activeView === 'device' ? identity.deviceName || '' : ''}
-          focusPasswordFirst={false}
-          busy={busy}
-          onSubmit={handleRegister}
-          onCancel={() => setView('summary')}
-        />
+        <div className="settings-group cloud-form-card">
+          <CloudRegistrationForm
+            mode={activeView}
+            initialName={activeView === 'device' ? identity.name : ''}
+            initialDeviceName={activeView === 'device' ? identity.deviceName || '' : ''}
+            focusPasswordFirst={false}
+            busy={busy}
+            onSubmit={handleRegister}
+            onCancel={() => setView('summary')}
+          />
+        </div>
       ) : (
         <>
-          <dl className="cloud-account">
-            <dt>用户</dt>
-            <dd>{identity.name}</dd>
-            <dt>设备</dt>
-            <dd>
-              <button
-                type="button"
-                className="cloud-detail"
-                disabled={busy}
-                aria-label="管理本机设备"
-                onClick={() => setView('device')}
-              >
-                {identity.deviceName || '本机'}
-              </button>
-            </dd>
-            <dt>云端配置</dt>
-            <dd>
-              <button
-                type="button"
-                className="cloud-detail"
-                disabled={busy || !snapshot.remoteConfigReady}
-                onClick={() => setView('config')}
-              >
-                {snapshot.remoteConfigReady ? (snapshot.canEditManagedConfig ? '编辑' : '查看') : '待同步'}
-              </button>
-            </dd>
-            <dt>同步状态</dt>
-            <dd>{syncStatus}</dd>
+          <dl className="settings-group cloud-account">
+            <div className="cloud-account-row">
+              <dt>用户</dt>
+              <dd>{identity.name}</dd>
+            </div>
+            <div className="cloud-account-row">
+              <dt>设备</dt>
+              <dd>
+                <button
+                  type="button"
+                  className="cloud-detail"
+                  disabled={busy}
+                  aria-label="管理本机设备"
+                  onClick={() => setView('device')}
+                >
+                  {identity.deviceName || '本机'}
+                </button>
+              </dd>
+            </div>
+            <div className="cloud-account-row">
+              <dt>云端配置</dt>
+              <dd>
+                <button
+                  type="button"
+                  className="cloud-detail"
+                  disabled={busy || !snapshot.remoteConfigReady}
+                  onClick={() => setView('config')}
+                >
+                  {snapshot.remoteConfigReady ? (snapshot.canEditManagedConfig ? '编辑' : '查看') : '待同步'}
+                </button>
+              </dd>
+            </div>
+            <div className="cloud-account-row">
+              <dt>同步状态</dt>
+              <dd>{syncStatus}</dd>
+            </div>
           </dl>
 
           {!snapshot.remoteConfigReady && snapshot.status !== 'running' && (
@@ -172,7 +162,7 @@ export function CloudPanel({
               {snapshot.subscriptionUrl.trim() && (
                 <button
                   type="button"
-                  className="secondary-button"
+                  className="secondary-button is-compact"
                   disabled={busy}
                   aria-describedby="local-choice-description"
                   onClick={() => void onUseLocal()}
@@ -213,6 +203,6 @@ export function CloudPanel({
       >
         {message}
       </div>
-    </dialog>
+    </div>
   );
 }

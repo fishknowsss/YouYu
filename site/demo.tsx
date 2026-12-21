@@ -14,6 +14,7 @@ declare const __YOUYU_APP_VERSION__: string;
 const params = new URLSearchParams(location.search);
 const requestedTheme = params.get('theme');
 document.documentElement.classList.add('youyu-desktop');
+document.documentElement.dataset.platform = 'darwin';
 applyTheme(
   requestedTheme === 'dark' || requestedTheme === 'light'
     ? requestedTheme
@@ -55,6 +56,13 @@ const features: Record<string, string> = {
   testAllNodes: 'speed',
   testConnectivity: 'test',
   testAllConnectivity: 'test',
+  closeConnection: 'connections',
+  closeConnections: 'connections',
+  toggleFavoriteNode: 'nodes',
+  saveSubscriptionProfile: 'subscription',
+  selectSubscriptionProfile: 'subscription',
+  deleteSubscriptionProfile: 'subscription',
+  setOpenAtLogin: 'settings',
   saveSettings: 'settings',
   updateSubscription: 'subscription',
   exportDiagnostics: 'diagnostics',
@@ -124,6 +132,7 @@ let themeSwitchTimer: number | undefined;
 const pages: Record<string, string> = {
   首页: 'advanced',
   节点: 'nodes',
+  连接: 'connections',
   测试: 'test',
   桌宠: 'petPreview',
   设置: 'settings'
@@ -171,7 +180,7 @@ window.addEventListener('message', (event) => {
   if (
     event.data.type !== 'scene' ||
     !['easy', 'advanced'].includes(mode) ||
-    !['home', 'nodes', 'test', 'settings', 'petPreview'].includes(page)
+    !['home', 'nodes', 'connections', 'test', 'settings', 'petPreview'].includes(page)
   )
     return;
   const url = new URL(location.href);

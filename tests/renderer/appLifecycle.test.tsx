@@ -456,6 +456,12 @@ function createRegisteredRendererSnapshot(): AppSnapshot {
       tunEnabled: false,
       strictRouteEnabled: true,
       allowLan: false,
+      customMixedPort: 0,
+      closeConnectionsOnNodeSwitch: true,
+      autoConnectOnLaunch: false,
+      closeBehavior: 'tray',
+      menuBarDisplay: 'icon',
+      themePreference: 'system',
       subscriptionRefreshIntervalHours: 12
     },
     runtime: { activeConnections: 0, uploadTotal: 0, downloadTotal: 0 },
@@ -477,6 +483,9 @@ function createRegisteredRendererSnapshot(): AppSnapshot {
     },
     subscriptionUrl: 'https://example.com/subscription',
     subscriptionRevision: 1,
+    subscriptions: [],
+    favoriteNodes: [],
+    openAtLogin: false,
     update: {
       currentVersion: '1.6.5',
       buildChannel: 'standard',

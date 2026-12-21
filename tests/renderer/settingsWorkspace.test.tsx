@@ -1,0 +1,295 @@
+// @vitest-environment jsdom
+
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createDevYouYuApi } from '../../site/demo-api';
+import { App } from '../../src/renderer/App';
+import { followSystemTheme, getThemePreference, setThemePreference } from '../../src/renderer/desktop/appearance';
+import { Settings } from '../../src/renderer/pages/Settings';
+import type { AppSnapshot } from '../../src/shared/ipc';
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root | undefined;
+
+function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+afterEach(async () => {
+  if (root) await act(async () => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+  delete document.documentElement.dataset.platform;
+  delete document.documentElement.dataset.theme;
+  Object.defineProperty(window, 'youyu', { configurable: true, value: undefined });
+  window.history.replaceState({}, '', '/');
+  setThemePreference('system');
+});
+
+describe('Settings tabs, dynamic Cloud tab, and controls', () => {
+  it('defaults to 3 tabs, hides Cloud until 7 version clicks, and hides it again on cancel or disable', async () => {
+    const devApi = createDevYouYuApi({ preset: 'readme' });
+    const base = await devApi.getSnapshot();
+    const api = {
+      ...devApi,
+      getSnapshot: vi.fn(async () => base),
+      onSnapshotUpdated: vi.fn(() => () => undefined),
+      setCloudEnabled: vi.fn(async (enabled: boolean) => ({ ...base, cloudEnabled: enabled }))
+    };
+    window.history.replaceState({}, '', '/?mode=advanced&page=settings');
+    Object.defineProperty(window, 'youyu', { configurable: true, value: api });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => root?.render(<App />));
+    const tabLabels = () =>
+      [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].map((btn) => btn.textContent);
+
+    expect(tabLabels()).toEqual(['常规', '订阅', '网络与高级']);
+
+    // 7 clicks on version chip dynamically reveals and selects 云服务 tab
+    const versionChip = container.querySelector<HTMLButtonElement>('.version-chip')!;
+    await act(async () => {
+      for (let i = 0; i < 7; i += 1) versionChip.click();
+    });
+    expect(tabLabels()).toEqual(['常规', '订阅', '网络与高级', '云服务']);
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('云服务');
+    expect(container.querySelector('dialog')).toBeNull();
+
+    // Cancel returns to 常规 and hides 云服务 tab
+    const cancelBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === '取消'
+    );
+    await act(async () => cancelBtn?.click());
+    expect(tabLabels()).toEqual(['常规', '订阅', '网络与高级']);
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('常规');
+  });
+
+  it('supports keyboard tab navigation and platform-specific General controls', async () => {
+    const snapshot = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const onSave = vi.fn();
+    const onSetOpenAtLogin = vi.fn();
+
+    document.documentElement.dataset.platform = 'darwin';
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () =>
+      root?.render(
+        <Settings
+          snapshot={snapshot}
+          busy={false}
+          busyLabel=""
+          message=""
+          onRepair={vi.fn()}
+          onSave={onSave}
+          onSetOpenAtLogin={onSetOpenAtLogin}
+          onExportDiagnostics={vi.fn()}
+          onCheckUpdate={vi.fn()}
+          onInstallUpdate={vi.fn()}
+        />
+      )
+    );
+
+    expect(container.textContent).toContain('隐藏到菜单栏');
+    expect(container.textContent).toContain('菜单栏显示');
+
+    // Toggle 开机自启
+    const loginSwitch = container.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="开机自启"]');
+    await act(async () => loginSwitch?.click());
+    expect(onSetOpenAtLogin).toHaveBeenCalledWith(true);
+
+    // Switch theme to dark updates document dataset immediately and saves
+    const darkOption = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
+      (btn) => btn.textContent === '深色'
+    );
+    await act(async () => darkOption?.click());
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(getThemePreference()).toBe('dark');
+    expect(onSave).toHaveBeenCalledWith({ themePreference: 'dark' });
+
+    // ArrowRight on tablist moves to 订阅 tab
+    const generalTab = container.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')!;
+    generalTab.focus();
+    await act(async () => {
+      generalTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('订阅');
+
+    // Windows platform hides 菜单栏显示 and uses 最小化到托盘
+    document.documentElement.dataset.platform = 'windows';
+    await act(async () =>
+      root?.render(
+        <Settings
+          snapshot={snapshot}
+          activeTab="general"
+          busy={false}
+          busyLabel=""
+          message=""
+          onRepair={vi.fn()}
+          onSave={onSave}
+          onSetOpenAtLogin={onSetOpenAtLogin}
+          onExportDiagnostics={vi.fn()}
+          onCheckUpdate={vi.fn()}
+          onInstallUpdate={vi.fn()}
+        />
+      )
+    );
+    expect(container.textContent).toContain('最小化到托盘');
+    expect(container.textContent).not.toContain('菜单栏显示');
+  });
+
+  it('manages multi-subscriptions, manual node links validation, and LAN/port controls', async () => {
+    const base = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const snapshot: AppSnapshot = {
+      ...base,
+      features: { ...base.features, allowLan: true },
+      network: { ...base.network, mixedPort: 7890, lanAddresses: ['192.168.1.24'] }
+    };
+    const onSave = vi.fn();
+    const onSaveProfile = vi.fn(async () => true);
+    const onSelectProfile = vi.fn();
+    const onDeleteProfile = vi.fn();
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    // Subscription tab: displays multi-profiles, quota, activate & paste-nodes editor
+    await act(async () =>
+      root?.render(
+        <Settings
+          snapshot={snapshot}
+          activeTab="subscription"
+          busy={false}
+          busyLabel=""
+          message=""
+          onRepair={vi.fn()}
+          onSave={onSave}
+          onSaveSubscriptionProfile={onSaveProfile}
+          onSelectSubscriptionProfile={onSelectProfile}
+          onDeleteSubscriptionProfile={onDeleteProfile}
+          onExportDiagnostics={vi.fn()}
+          onCheckUpdate={vi.fn()}
+          onInstallUpdate={vi.fn()}
+        />
+      )
+    );
+    expect(container.textContent).toContain('主线路订阅');
+    expect(container.textContent).toContain('自建备用节点');
+    expect(container.textContent).toContain('42.5GB / 100GB');
+
+    const activateSecondary = container.querySelector<HTMLButtonElement>('button[aria-label="启用 自建备用节点"]');
+    await act(async () => activateSecondary?.click());
+    expect(onSelectProfile).toHaveBeenCalledWith('demo-manual');
+
+    // Open paste-nodes editor and validate empty submit
+    const pasteBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent === '粘贴节点'
+    );
+    await act(async () => pasteBtn?.click());
+    const saveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent === '保存'
+    );
+    await act(async () => saveBtn?.click());
+    expect(container.querySelector('.subscription-editor-error')?.textContent).toContain('请填写订阅名称');
+
+    const nameInput = container.querySelector<HTMLInputElement>('input[name="subscription-name"]')!;
+    const linksInput = container.querySelector<HTMLTextAreaElement>('textarea[name="subscription-links"]')!;
+    await act(async () => {
+      setInputValue(nameInput, '自建专线');
+      setInputValue(linksInput, 'vless://demo@example.com:443#JP');
+    });
+    await act(async () => saveBtn?.click());
+    expect(onSaveProfile).toHaveBeenCalledWith({
+      id: undefined,
+      name: '自建专线',
+      kind: 'manual',
+      nodeLinks: 'vless://demo@example.com:443#JP',
+      activate: true
+    });
+
+    // Network tab: LAN address + copy + custom port validation
+    await act(async () =>
+      root?.render(
+        <Settings
+          snapshot={snapshot}
+          activeTab="network"
+          busy={false}
+          busyLabel=""
+          message=""
+          onRepair={vi.fn()}
+          onSave={onSave}
+          onExportDiagnostics={vi.fn()}
+          onCheckUpdate={vi.fn()}
+          onInstallUpdate={vi.fn()}
+        />
+      )
+    );
+    expect(container.textContent).toContain('192.168.1.24:7890');
+    const copyBtn = container.querySelector<HTMLButtonElement>('.settings-inline-copy');
+    await act(async () => copyBtn?.click());
+    expect(writeText).toHaveBeenCalledWith('192.168.1.24:7890');
+
+    const customPortRadio = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
+      (btn) => btn.textContent === '自定义'
+    );
+    await act(async () => customPortRadio?.click());
+    const portInput = container.querySelector<HTMLInputElement>('input[aria-label="自定义端口"]')!;
+    const applyBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent === '应用'
+    );
+
+    await act(async () => setInputValue(portInput, '80'));
+    await act(async () => applyBtn?.click());
+    expect(container.textContent).toContain('1024–65535');
+
+    await act(async () => setInputValue(portInput, '8899'));
+    await act(async () => applyBtn?.click());
+    expect(onSave).toHaveBeenCalledWith({ customMixedPort: 8899 });
+  });
+
+  it('keeps manual theme override when OS color scheme changes until restored to system', () => {
+    let changeHandler: (() => void) | undefined;
+    let systemDark = false;
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      get matches() {
+        return query.includes('dark') ? systemDark : false;
+      },
+      addEventListener: (_event: string, listener: () => void) => {
+        if (query.includes('dark')) changeHandler = listener;
+      },
+      removeEventListener: vi.fn()
+    }));
+
+    const stop = followSystemTheme();
+    expect(document.documentElement.dataset.theme).toBe('light');
+
+    setThemePreference('dark');
+    expect(document.documentElement.dataset.theme).toBe('dark');
+
+    // OS changes to light -> explicit dark override stays locked
+    systemDark = false;
+    changeHandler?.();
+    expect(document.documentElement.dataset.theme).toBe('dark');
+
+    // Restoring system follows OS again
+    setThemePreference('system');
+    expect(document.documentElement.dataset.theme).toBe('light');
+    systemDark = true;
+    changeHandler?.();
+    expect(document.documentElement.dataset.theme).toBe('dark');
+
+    stop();
+    vi.unstubAllGlobals();
+  });
+});

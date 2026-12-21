@@ -12,6 +12,7 @@ import {
 } from '../desktop/NodeControls';
 import { NodeList } from '../components/NodeList';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
+import { formatSubscriptionCompactText, formatSubscriptionInfo } from '../utils/subscriptionInfo';
 
 type NodeSelectProps = {
   snapshot: AppSnapshot;
@@ -25,6 +26,7 @@ type NodeSelectProps = {
   onCancelTestAll: () => void;
   onRefresh: () => void;
   onCancelRefresh?: () => void;
+  onToggleFavorite?: (name: string) => void;
 };
 
 export const NodeSelect = memo(NodeSelectView, areNodeSelectPropsEqual);
@@ -40,7 +42,8 @@ function NodeSelectView({
   onTestAll,
   onCancelTestAll,
   onRefresh,
-  onCancelRefresh
+  onCancelRefresh,
+  onToggleFavorite
 }: NodeSelectProps) {
   const [nodeSort, setNodeSort] = useNodeSort();
   const [nodeLayout, setNodeLayout] = useNodeLayout();
@@ -49,10 +52,18 @@ function NodeSelectView({
   const query = useDeferredValue(filter.trim().toLocaleLowerCase());
   const regionTabs = useMemo(() => buildRegionTabs(snapshot.nodes), [snapshot.nodes]);
   const activeRegion = regionTabs.some((tab) => tab.key === regionKey) ? regionKey : 'all';
+  const subscriptionSummary = useMemo(
+    () => formatSubscriptionInfo(snapshot.subscriptionUserinfo),
+    [snapshot.subscriptionUserinfo]
+  );
 
   const nodes = useMemo(() => {
     const visible = snapshot.nodes.filter((node) => {
-      if (activeRegion !== 'all' && extractNodeRegion(node.name)?.key !== activeRegion) return false;
+      if (activeRegion === 'favorites') {
+        if (!node.favorite || isStrategyGroupNode(node)) return false;
+      } else if (activeRegion !== 'all' && extractNodeRegion(node.name)?.key !== activeRegion) {
+        return false;
+      }
       if (query && !node.name.toLocaleLowerCase().includes(query)) return false;
       return true;
     });
@@ -86,7 +97,7 @@ function NodeSelectView({
     : (query || activeRegion !== 'all') && snapshot.nodes.length
       ? '没有匹配的节点'
       : subscriptionEmptyText;
-  const showSubbar = regionTabs.length > 0 || testProgress !== null;
+  const showSubbar = regionTabs.length > 0 || testProgress !== null || subscriptionSummary !== null;
 
   return (
     <div className="workspace fill-space">
@@ -150,7 +161,7 @@ function NodeSelectView({
                 ))}
               </div>
             )}
-            {testProgress && (
+            {testProgress ? (
               <div className="node-test-progress" role="status" aria-live="polite">
                 <span>
                   已测 {testProgress.completed}/{testProgress.total}
@@ -159,6 +170,15 @@ function NodeSelectView({
                   <span style={{ transform: `scaleX(${Math.max(0.06, testProgress.ratio)})` }} />
                 </span>
               </div>
+            ) : (
+              subscriptionSummary && (
+                <div
+                  className={`subscription-quota-inline${subscriptionSummary.expired ? ' is-danger' : subscriptionSummary.expiringSoon || subscriptionSummary.nearLimit ? ' is-warning' : ''}`}
+                  title={formatSubscriptionCompactText(subscriptionSummary)}
+                >
+                  <span>{formatSubscriptionCompactText(subscriptionSummary)}</span>
+                </div>
+              )
             )}
           </div>
         )}
@@ -171,6 +191,7 @@ function NodeSelectView({
           emptyText={emptyText}
           onSelect={onSelect}
           onTestNode={onTestNode}
+          onToggleFavorite={onToggleFavorite}
         />
       </section>
       <p className="inline-message" role="status">
@@ -192,6 +213,7 @@ function areNodeSelectPropsEqual(previous: NodeSelectProps, next: NodeSelectProp
     previous.onCancelTestAll === next.onCancelTestAll &&
     previous.onRefresh === next.onRefresh &&
     previous.onCancelRefresh === next.onCancelRefresh &&
+    previous.onToggleFavorite === next.onToggleFavorite &&
     sameNodeView(previous.snapshot, next.snapshot)
   );
 }
@@ -204,15 +226,32 @@ export function sameNodeView(prev: AppSnapshot, next: AppSnapshot): boolean {
     prev.subscriptionUrl !== next.subscriptionUrl ||
     prev.subscriptionRevision !== next.subscriptionRevision ||
     prev.nodeListUnavailable !== next.nodeListUnavailable ||
-    prev.nodes.length !== next.nodes.length
+    prev.nodes.length !== next.nodes.length ||
+    !sameSubscriptionUserinfo(prev.subscriptionUserinfo, next.subscriptionUserinfo)
   )
     return false;
   if (prev.nodes === next.nodes) return true;
   for (let i = 0; i < prev.nodes.length; i++) {
     const a = prev.nodes[i],
       b = next.nodes[i];
-    if (a !== b && (a.name !== b.name || a.delay !== b.delay || a.active !== b.active || a.testState !== b.testState))
+    if (
+      a !== b &&
+      (a.name !== b.name ||
+        a.delay !== b.delay ||
+        a.active !== b.active ||
+        Boolean(a.favorite) !== Boolean(b.favorite) ||
+        a.testState !== b.testState)
+    )
       return false;
   }
   return true;
+}
+
+function sameSubscriptionUserinfo(
+  a: AppSnapshot['subscriptionUserinfo'],
+  b: AppSnapshot['subscriptionUserinfo']
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.upload === b.upload && a.download === b.download && a.total === b.total && a.expire === b.expire;
 }

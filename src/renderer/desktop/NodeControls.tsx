@@ -79,21 +79,35 @@ export function extractNodeRegion(name: string): { key: string; label: string } 
 
 export function buildRegionTabs(nodes: ProxyNode[]): NodeRegionTab[] {
   const counts = new Map<string, { label: string; count: number }>();
+  let favoriteCount = 0;
   for (const node of nodes) {
+    if (isStrategyGroupNode(node)) continue;
+    if (node.favorite) favoriteCount += 1;
     const region = extractNodeRegion(node.name);
     if (!region) continue;
     const entry = counts.get(region.key);
     if (entry) entry.count += 1;
     else counts.set(region.key, { label: region.label, count: 1 });
   }
-  if (counts.size < 2) return [];
+  if (counts.size < 2 && favoriteCount === 0) return [];
   const orderedKeys = [...regionMatchers.map((item) => item.key), 'other'];
   const tabs: NodeRegionTab[] = [{ key: 'all', label: '全部', count: nodes.length }];
-  for (const key of orderedKeys) {
-    const entry = counts.get(key);
-    if (entry) tabs.push({ key, label: entry.label, count: entry.count });
+  if (favoriteCount > 0) {
+    tabs.push({ key: 'favorites', label: '已收藏', count: favoriteCount });
+  }
+  if (counts.size >= 2) {
+    for (const key of orderedKeys) {
+      const entry = counts.get(key);
+      if (entry) tabs.push({ key, label: entry.label, count: entry.count });
+    }
   }
   return tabs;
+}
+
+function nodeGroupRank(node: ProxyNode): number {
+  if (isStrategyGroupNode(node)) return 0;
+  if (node.favorite) return 1;
+  return 2;
 }
 
 function delayRank(node: ProxyNode): number {
@@ -104,8 +118,13 @@ function delayRank(node: ProxyNode): number {
 }
 
 export function sortNodes(nodes: ProxyNode[], sort: NodeSort): ProxyNode[] {
-  if (sort !== 'delay' || nodes.length < 2) return nodes;
+  if (nodes.length < 2) return nodes;
+  const hasFavorite = nodes.some((node) => Boolean(node.favorite) && !isStrategyGroupNode(node));
+  if (sort !== 'delay' && !hasFavorite) return nodes;
   return nodes.slice().sort((a, b) => {
+    const groupDiff = nodeGroupRank(a) - nodeGroupRank(b);
+    if (groupDiff) return groupDiff;
+    if (sort !== 'delay') return 0;
     const rank = delayRank(a);
     const diff = rank - delayRank(b);
     if (diff || rank !== 0) return diff;

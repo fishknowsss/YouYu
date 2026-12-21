@@ -233,6 +233,35 @@
   gap: 8px;
 }
 
+.subscription-quota-inline {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.subscription-quota-inline.is-warning {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 36%, var(--line));
+}
+
+.subscription-quota-inline.is-danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 38%, var(--line));
+  background: var(--danger-soft);
+}
+
 .connection-identity-head > span:first-child {
   color: var(--muted);
   font-size: var(--font-size-caption);
@@ -1507,9 +1536,55 @@
 }
 
 .node-list.is-grid .node-test,
-.node-list.is-grid .mac-node-bw {
+.node-list.is-grid .mac-node-bw,
+.node-list.is-grid .node-favorite {
   height: 28px;
   font-size: 12px;
+}
+
+.node-list.is-grid .node-favorite {
+  width: 28px;
+}
+
+.node-favorite {
+  width: 34px;
+  height: 40px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--mac-btn-border, var(--line));
+  border-radius: var(--mac-control-radius, 8px);
+  background: var(--mac-btn-bg, var(--panel));
+  color: var(--muted);
+  box-shadow: var(--mac-btn-shadow, none);
+  cursor: pointer;
+  transition:
+    color 130ms ease,
+    border-color 130ms ease,
+    background 130ms ease;
+}
+
+.node-favorite:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--mac-btn-border-hover, var(--line-strong));
+  background: var(--mac-btn-bg-hover, var(--surface-raised));
+}
+
+.node-favorite.is-favorite {
+  color: #b87a14;
+  border-color: color-mix(in srgb, #b87a14 36%, var(--line));
+  background: color-mix(in srgb, #b87a14 10%, var(--panel));
+}
+
+.node.active .node-favorite {
+  background: var(--mac-active-node-bw-bg, var(--panel));
+  border-color: var(--mac-active-node-bw-border, var(--line));
+}
+
+.node.active .node-favorite.is-favorite {
+  color: #b87a14;
 }
 
 .node-list.is-grid .node-test {

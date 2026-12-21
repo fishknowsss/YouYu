@@ -132,4 +132,52 @@ describe('createDevYouYuApi', () => {
     expect(repaired.network?.region).toBeUndefined();
     expect(repaired.network?.colo).toBeUndefined();
   });
+
+  it('supports connections, favorites, multi-subscription profiles, openAtLogin, and LAN/port settings', async () => {
+    const api = createDevYouYuApi({ preset: 'readme' });
+    const conns = await api.getConnections();
+    expect(conns.connections.length).toBeGreaterThan(0);
+
+    const firstId = conns.connections[0].id;
+    await expect(api.closeConnection(firstId)).resolves.toBe(true);
+    const afterOne = await api.getConnections();
+    expect(afterOne.connections.find((item) => item.id === firstId)).toBeUndefined();
+
+    const closedAll = await api.closeConnections();
+    expect(closedAll.runtime.activeConnections).toBe(0);
+    expect((await api.getConnections()).connections).toHaveLength(0);
+
+    const toggled = await api.toggleFavoriteNode('新加坡 01');
+    expect(toggled.favoriteNodes).toContain('新加坡 01');
+    expect(toggled.nodes.find((n) => n.name === '新加坡 01')?.favorite).toBe(true);
+
+    const savedManual = await api.saveSubscriptionProfile({
+      name: '测试手填',
+      kind: 'manual',
+      nodeLinks: 'vless://a@example.com:443#NodeA',
+      activate: true
+    });
+    const manualProfile = savedManual.subscriptions.find((s) => s.name === '测试手填');
+    expect(manualProfile).toMatchObject({ kind: 'manual', nodeCount: 1 });
+    expect(savedManual.activeSubscriptionId).toBe(manualProfile?.id);
+
+    const switchedBack = await api.selectSubscriptionProfile('demo-main');
+    expect(switchedBack.activeSubscriptionId).toBe('demo-main');
+
+    const deleted = await api.deleteSubscriptionProfile(manualProfile!.id);
+    expect(deleted.subscriptions.find((s) => s.id === manualProfile!.id)).toBeUndefined();
+
+    const loginOn = await api.setOpenAtLogin(true);
+    expect(loginOn.openAtLogin).toBe(true);
+
+    const lanUpdated = await api.saveSettings(
+      { allowLan: true, customMixedPort: 8899, themePreference: 'dark' },
+      'advanced-save'
+    );
+    expect(lanUpdated.features.allowLan).toBe(true);
+    expect(lanUpdated.features.customMixedPort).toBe(8899);
+    expect(lanUpdated.features.themePreference).toBe('dark');
+    expect(lanUpdated.network?.mixedPort).toBe(8899);
+    expect(lanUpdated.network?.lanAddresses).toEqual(['192.168.1.24']);
+  });
 });

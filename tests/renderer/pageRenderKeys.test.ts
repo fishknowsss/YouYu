@@ -25,6 +25,24 @@ describe('renderer page render keys', () => {
         nodes: [...snapshot.nodes, { name: '新增节点', delay: 80 }]
       })
     ).toBe(false);
+    expect(
+      sameNodeView(
+        { ...snapshot, nodes: [{ name: '日本 01', delay: 80, favorite: false }] },
+        { ...snapshot, nodes: [{ name: '日本 01', delay: 80, favorite: false }] }
+      )
+    ).toBe(true);
+    expect(
+      sameNodeView(
+        { ...snapshot, nodes: [{ name: '日本 01', delay: 80, favorite: false }] },
+        { ...snapshot, nodes: [{ name: '日本 01', delay: 80, favorite: true }] }
+      )
+    ).toBe(false);
+    expect(
+      same({
+        ...snapshot,
+        subscriptionUserinfo: { upload: 10, download: 20, total: 100 }
+      })
+    ).toBe(false);
   });
 
   it('ignores traffic-only snapshots on settings but tracks settings, diagnostics and updates', async () => {
@@ -67,6 +85,30 @@ describe('renderer page render keys', () => {
       getSettingsRenderKey({
         ...snapshot,
         cloudEnabled: !snapshot.cloudEnabled
+      })
+    ).not.toBe(baseKey);
+    expect(
+      getSettingsRenderKey({
+        ...snapshot,
+        openAtLogin: !snapshot.openAtLogin
+      })
+    ).not.toBe(baseKey);
+    expect(
+      getSettingsRenderKey({
+        ...snapshot,
+        features: { ...snapshot.features, customMixedPort: 7891 }
+      })
+    ).not.toBe(baseKey);
+    expect(
+      getSettingsRenderKey({
+        ...snapshot,
+        features: { ...snapshot.features, themePreference: 'dark' }
+      })
+    ).not.toBe(baseKey);
+    expect(
+      getSettingsRenderKey({
+        ...snapshot,
+        network: { ...snapshot.network, mixedPort: 7890, lanAddresses: ['192.168.1.24'] }
       })
     ).not.toBe(baseKey);
     expect(

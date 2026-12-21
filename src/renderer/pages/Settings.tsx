@@ -1,35 +1,59 @@
-import { UpdateControl } from '../desktop/UpdateControl';
-import { memo, useEffect, useRef, useState } from 'react';
-import type { AppSettingsInput, AppSnapshot, RuleProfile } from '../../shared/ipc';
-import { SettingsSegmented as SettingsSelect, TunSegmented } from '../desktop/SettingsControls';
-import { WorkspaceHeader } from '../components/WorkspaceHeader';
+import { memo, useId, useState } from 'react';
+import type {
+  AppSettingsInput,
+  AppSnapshot,
+  CloudConfigInput,
+  SubscriptionProfileInput,
+  TrafficRegistrationInput
+} from '../../shared/ipc';
 import { isActionErrorMessage } from '../actionMessages';
+import { WorkspaceHeader } from '../components/WorkspaceHeader';
+import { CloudTab } from '../components/settings/CloudTab';
+import { GeneralTab } from '../components/settings/GeneralTab';
+import { NetworkTab } from '../components/settings/NetworkTab';
+import { ruleProfileOptions, SubscriptionTab } from '../components/settings/SubscriptionTab';
+import { DesktopMaterial } from '../desktop/Material';
 
-type SettingsProps = {
+export { ruleProfileOptions };
+
+export type SettingsTabKey = 'general' | 'subscription' | 'network' | 'cloud';
+
+export type SettingsProps = {
   snapshot: AppSnapshot;
   busy: boolean;
   busyLabel: string;
   message: string;
+  cloudMessage?: string;
+  activeTab?: SettingsTabKey;
+  showCloudTab?: boolean;
+  subscriptionFocusNonce?: number;
+  onTabChange?: (tab: SettingsTabKey) => void;
   onRepair: () => void;
   onSave: (settings: AppSettingsInput) => void;
   onCancelSave?: () => void;
   onExportDiagnostics: () => void;
   onCheckUpdate: () => void;
   onInstallUpdate: () => void;
-  onSyncCloud?: () => void;
+  onSetOpenAtLogin?: (enabled: boolean) => void;
+  onSaveSubscriptionProfile?: (input: SubscriptionProfileInput) => Promise<boolean>;
+  onSelectSubscriptionProfile?: (id: string) => void;
+  onDeleteSubscriptionProfile?: (id: string) => void;
+  onEnableCloud?: (enabled: boolean) => Promise<boolean>;
+  onUseLocalCloud?: () => Promise<void>;
+  onRegisterCloud?: (input: TrafficRegistrationInput) => Promise<boolean>;
+  onSaveCloudConfig?: (input: CloudConfigInput) => Promise<boolean>;
+  onSyncCloud?: () => Promise<boolean>;
+  onCancelCloud?: () => void;
 };
 
-export const ruleProfileOptions = [
-  { value: 'ruleset', label: '智能规则' },
-  { value: 'subscription', label: '机场规则' }
-] as const;
+const baseTabs: ReadonlyArray<{ key: SettingsTabKey; label: string }> = [
+  { key: 'general', label: '常规' },
+  { key: 'subscription', label: '订阅' },
+  { key: 'network', label: '网络与高级' }
+];
 
-const refreshIntervalOptions = [
-  { value: 0, label: '关闭' },
-  { value: 6, label: '6 小时' },
-  { value: 12, label: '12 小时' },
-  { value: 24, label: '24 小时' }
-] as const;
+const noopAsyncBool = async () => false;
+const noopAsyncVoid = async () => undefined;
 
 export const Settings = memo(SettingsView, areSettingsPropsEqual);
 
@@ -38,230 +62,165 @@ function SettingsView({
   busy,
   busyLabel,
   message,
+  cloudMessage = '',
+  activeTab,
+  showCloudTab,
+  subscriptionFocusNonce = 0,
+  onTabChange,
   onRepair,
   onSave,
   onCancelSave,
   onExportDiagnostics,
   onCheckUpdate,
   onInstallUpdate,
-  onSyncCloud
+  onSetOpenAtLogin,
+  onSaveSubscriptionProfile,
+  onSelectSubscriptionProfile,
+  onDeleteSubscriptionProfile,
+  onEnableCloud = noopAsyncBool,
+  onUseLocalCloud = noopAsyncVoid,
+  onRegisterCloud = noopAsyncBool,
+  onSaveCloudConfig = noopAsyncBool,
+  onSyncCloud = noopAsyncBool,
+  onCancelCloud
 }: SettingsProps) {
-  const [subscriptionUrl, setSubscriptionUrl] = useState(snapshot.subscriptionUrl);
-  const [ruleProfile, setRuleProfile] = useState<RuleProfile>(snapshot.ruleProfile);
-  const [tunEnabled, setTunEnabled] = useState(snapshot.features.tunEnabled);
-  const [subscriptionRefreshIntervalHours, setSubscriptionRefreshIntervalHours] = useState(
-    snapshot.features.subscriptionRefreshIntervalHours
+  const [uncontrolledTab, setUncontrolledTab] = useState<SettingsTabKey>('general');
+  const tabIdPrefix = useId();
+
+  const cloudVisible = Boolean(showCloudTab || snapshot.cloudEnabled);
+  const tabs = cloudVisible ? [...baseTabs, { key: 'cloud' as const, label: '云服务' }] : baseTabs;
+  const requestedTab = activeTab ?? uncontrolledTab;
+  const currentTab: SettingsTabKey = requestedTab === 'cloud' && !cloudVisible ? 'general' : requestedTab;
+  const activeIndex = Math.max(
+    0,
+    tabs.findIndex((tab) => tab.key === currentTab)
   );
-  const [settingsDirty, setSettingsDirty] = useState(false);
-  const pendingSettingsKey = useRef<string | undefined>(undefined);
-  const saving = busy && busyLabel === '保存中';
-  const repairing = busy && busyLabel === '修复中';
-  const exporting = busy && busyLabel === '导出中';
-  const diagnosticIssue = getDiagnosticIssueCopy(snapshot.diagnostics.issueKind);
-  const actionMessageIsError = isActionErrorMessage(message);
-  const actionStatus = actionMessageIsError ? message : diagnosticIssue || message;
-  const actionStatusIsError = actionMessageIsError || Boolean(diagnosticIssue);
-  const snapshotSettingsKey = getSnapshotSettingsKey(snapshot);
-  const snapshotSubscriptionUrl = snapshot.subscriptionUrl;
-  const snapshotRuleProfile = snapshot.ruleProfile;
-  const snapshotTunEnabled = snapshot.features.tunEnabled;
-  const snapshotRefreshIntervalHours = snapshot.features.subscriptionRefreshIntervalHours;
-  const managedConfigLocked = Boolean(snapshot.remoteSubscriptionUrl);
-  const ruleLocked = Boolean(snapshot.cloudRuleProfile);
 
-  useEffect(() => {
-    if (managedConfigLocked || ruleLocked) {
-      if (managedConfigLocked) setSubscriptionUrl(snapshotSubscriptionUrl);
-      if (ruleLocked) setRuleProfile(snapshotRuleProfile);
-      const hasLocalDraft =
-        tunEnabled !== snapshotTunEnabled ||
-        subscriptionRefreshIntervalHours !== snapshotRefreshIntervalHours ||
-        (!managedConfigLocked && subscriptionUrl !== snapshotSubscriptionUrl) ||
-        (!ruleLocked && ruleProfile !== snapshotRuleProfile);
-      if (!hasLocalDraft) {
-        setSettingsDirty(false);
-        pendingSettingsKey.current = undefined;
-      }
-      if (hasLocalDraft && settingsDirty) return;
-    }
-    const saved = message === '已保存' && pendingSettingsKey.current !== undefined;
-    if (settingsDirty && !saved && pendingSettingsKey.current !== snapshotSettingsKey) {
-      return;
-    }
-
-    setSubscriptionUrl(snapshotSubscriptionUrl);
-    setRuleProfile(snapshotRuleProfile);
-    setTunEnabled(snapshotTunEnabled);
-    setSubscriptionRefreshIntervalHours(snapshotRefreshIntervalHours);
-    setSettingsDirty(false);
-    pendingSettingsKey.current = undefined;
-  }, [
-    managedConfigLocked,
-    ruleLocked,
-    ruleProfile,
-    subscriptionUrl,
-    message,
-    settingsDirty,
-    subscriptionRefreshIntervalHours,
-    snapshotRefreshIntervalHours,
-    snapshotRuleProfile,
-    snapshotSettingsKey,
-    snapshotSubscriptionUrl,
-    snapshotTunEnabled,
-    tunEnabled
-  ]);
-
-  function save() {
-    const nextSettings: AppSettingsInput = {
-      systemProxyEnabled: true,
-      dnsEnhanced: true,
-      snifferEnabled: true,
-      tunEnabled,
-      strictRouteEnabled: true,
-      subscriptionRefreshIntervalHours
-    };
-    if (!managedConfigLocked && subscriptionUrl.trim() !== snapshotSubscriptionUrl) {
-      nextSettings.subscriptionUrl = subscriptionUrl.trim();
-    }
-    if (!ruleLocked && ruleProfile !== snapshotRuleProfile) nextSettings.ruleProfile = ruleProfile;
-    pendingSettingsKey.current = getInputSettingsKey({
-      ...nextSettings,
-      subscriptionUrl: subscriptionUrl.trim(),
-      ruleProfile
-    });
-    onSave(nextSettings);
+  function selectTab(next: SettingsTabKey) {
+    if (activeTab === undefined) setUncontrolledTab(next);
+    onTabChange?.(next);
   }
+
+  function handleTabKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    const tabButtons = event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="tab"]');
+    if (!tabButtons.length) return;
+    const last = tabButtons.length - 1;
+    const keyMap: Record<string, number> = {
+      ArrowLeft: activeIndex === 0 ? last : activeIndex - 1,
+      ArrowRight: activeIndex === last ? 0 : activeIndex + 1,
+      Home: 0,
+      End: last
+    };
+    const nextIndex = keyMap[event.key];
+    if (typeof nextIndex !== 'number') return;
+    event.preventDefault();
+    tabButtons[nextIndex].focus();
+    const target = tabs[nextIndex];
+    if (target && target.key !== currentTab) selectTab(target.key);
+  }
+
+  const showTopStatus = currentTab !== 'network' && currentTab !== 'cloud' && Boolean(message);
+  const topStatusIsError = isActionErrorMessage(message);
 
   return (
     <div className="workspace settings-workspace">
-      <WorkspaceHeader title="设置" description="订阅与网络开关" />
+      <WorkspaceHeader title="设置" description="应用与代理配置" />
       <section className="panel settings-panel">
-        <div className={`settings-form-grid${snapshot.cloudEnabled ? ' has-cloud' : ''}`}>
-          {snapshot.cloudEnabled && (
-            <div className="settings-row settings-cloud-row">
-              <div className="network-status-item settings-cloud-status" role="status" aria-live="polite">
-                <span>云服务</span>
-                <strong>{snapshot.remoteConfigReady ? '已连接' : '待同步'}</strong>
-              </div>
-              <button
-                type="button"
-                className="wide-button settings-cloud-sync"
-                disabled={busy || !snapshot.trafficIdentity}
-                onClick={onSyncCloud}
-              >
-                {busy && busyLabel === '同步中' ? '同步中' : '同步'}
-              </button>
-            </div>
+        <div className="settings-top-bar">
+          <div
+            className="settings-tabs"
+            role="tablist"
+            aria-label="设置分类"
+            style={
+              {
+                '--tab-count': tabs.length,
+                '--tab-index': activeIndex
+              } as React.CSSProperties
+            }
+            onKeyDown={handleTabKeyDown}
+          >
+            <DesktopMaterial kind="selection" />
+            <span className="settings-tabs-thumb" aria-hidden="true" />
+            {tabs.map((tab) => {
+              const selected = tab.key === currentTab;
+              return (
+                <button
+                  key={tab.key}
+                  id={`${tabIdPrefix}-tab-${tab.key}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
+                  className={`settings-tab-btn${selected ? ' active' : ''}`}
+                  onClick={() => selectTab(tab.key)}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+          {showTopStatus && (
+            <span
+              className={`settings-top-status${topStatusIsError ? ' is-error' : ''}`}
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {message}
+            </span>
           )}
-          <div className="settings-row settings-subscription-row">
-            <label className="field settings-subscription-field">
-              <span>订阅（{formatManagedConfigState(snapshot)}）</span>
-              <input
-                autoComplete="off"
-                spellCheck={false}
-                type={managedConfigLocked ? 'password' : 'text'}
-                value={subscriptionUrl}
-                disabled={busy || managedConfigLocked}
-                onChange={(event) => {
-                  setSettingsDirty(true);
-                  setSubscriptionUrl(event.target.value);
-                }}
-                placeholder="https://..."
-              />
-            </label>
-          </div>
+        </div>
 
-          <div className="settings-row settings-control-row">
-            <SettingsSelect<RuleProfile>
-              label={
-                ruleLocked
-                  ? snapshot.canEditManagedConfig && snapshot.remoteConfigReady
-                    ? '规则来源（云端管理）'
-                    : '规则来源（只读）'
-                  : '规则来源'
-              }
-              value={ruleProfile}
-              options={ruleProfileOptions}
-              disabled={busy || ruleLocked}
-              onChange={(nextRuleProfile) => {
-                setSettingsDirty(true);
-                setRuleProfile(nextRuleProfile);
-              }}
-            />
-            <NetworkStatus label="系统代理" value={formatEnabled(snapshot.features.systemProxyEnabled)} />
-            <button
-              className="wide-button settings-save-button settings-action-save"
-              disabled={busy && !onCancelSave}
-              onClick={onCancelSave ?? save}
-            >
-              {onCancelSave ? '取消保存' : saving ? '保存中' : '保存'}
-            </button>
-          </div>
-
-          <div className="settings-row settings-control-row">
-            <SettingsSelect
-              label="后台刷新"
-              value={subscriptionRefreshIntervalHours}
-              options={refreshIntervalOptions}
-              disabled={busy}
-              onChange={(nextRefreshInterval) => {
-                setSettingsDirty(true);
-                setSubscriptionRefreshIntervalHours(nextRefreshInterval);
-              }}
-            />
-            <NetworkStatus label="DNS 增强" value={formatEnabled(snapshot.features.dnsEnhanced)} />
-          </div>
-
-          <div className="settings-row settings-control-row">
-            <TunSegmented
-              checked={tunEnabled}
-              disabled={busy}
-              onChange={(next) => {
-                setSettingsDirty(true);
-                setTunEnabled(next);
-              }}
-            />
-            <NetworkStatus label="流量识别" value={formatEnabled(snapshot.features.snifferEnabled)} />
-            <button
-              className="secondary-button settings-control-button settings-action-repair"
-              disabled={busy}
-              onClick={onRepair}
-            >
-              {repairing ? '修复中' : '修复'}
-            </button>
-          </div>
-
-          <div className="settings-row settings-diagnostics-row">
-            <div className="settings-diagnostics-bar">
-              <div className="settings-diagnostics-summary" role="status" aria-live="polite" aria-atomic="true">
-                {actionStatus ? (
-                  <span className={`settings-action-status${actionStatusIsError ? ' is-error' : ''}`}>
-                    {actionStatus}
-                  </span>
-                ) : (
-                  <span className="settings-diagnostics-title">诊断日志</span>
-                )}
-                <span className="diagnostic-error-count">错误 {snapshot.diagnostics.errorCount ?? 0} 条</span>
-              </div>
-              <button
-                className="secondary-button settings-footer-action settings-diagnostics-export settings-action-export"
-                disabled={busy}
-                onClick={onExportDiagnostics}
-              >
-                {exporting ? '导出中' : '导出'}
-              </button>
-            </div>
-          </div>
-
-          <div className="settings-row settings-update-track">
-            <UpdateControl
+        <div className="settings-tab-body" role="tabpanel" aria-labelledby={`${tabIdPrefix}-tab-${currentTab}`}>
+          {currentTab === 'general' && (
+            <GeneralTab
               snapshot={snapshot}
               busy={busy}
               busyLabel={busyLabel}
+              onSave={onSave}
+              onSetOpenAtLogin={onSetOpenAtLogin}
               onCheckUpdate={onCheckUpdate}
               onInstallUpdate={onInstallUpdate}
             />
-          </div>
+          )}
+          {currentTab === 'subscription' && (
+            <SubscriptionTab
+              snapshot={snapshot}
+              busy={busy}
+              busyLabel={busyLabel}
+              focusNonce={subscriptionFocusNonce}
+              onSave={onSave}
+              onCancelSave={onCancelSave}
+              onSaveProfile={onSaveSubscriptionProfile}
+              onSelectProfile={onSelectSubscriptionProfile}
+              onDeleteProfile={onDeleteSubscriptionProfile}
+              onOpenCloudTab={cloudVisible ? () => selectTab('cloud') : undefined}
+            />
+          )}
+          {currentTab === 'network' && (
+            <NetworkTab
+              snapshot={snapshot}
+              busy={busy}
+              busyLabel={busyLabel}
+              message={message}
+              onSave={onSave}
+              onRepair={onRepair}
+              onExportDiagnostics={onExportDiagnostics}
+            />
+          )}
+          {currentTab === 'cloud' && cloudVisible && (
+            <CloudTab
+              snapshot={snapshot}
+              busy={busy}
+              message={busy ? busyLabel : cloudMessage}
+              onEnable={onEnableCloud}
+              onUseLocal={onUseLocalCloud}
+              onRegister={onRegisterCloud}
+              onSaveConfig={onSaveCloudConfig}
+              onSync={onSyncCloud}
+              onCancel={onCancelCloud}
+            />
+          )}
         </div>
       </section>
     </div>
@@ -273,22 +232,41 @@ function areSettingsPropsEqual(previous: SettingsProps, next: SettingsProps): bo
     previous.busy === next.busy &&
     previous.busyLabel === next.busyLabel &&
     previous.message === next.message &&
+    previous.cloudMessage === next.cloudMessage &&
+    previous.activeTab === next.activeTab &&
+    previous.showCloudTab === next.showCloudTab &&
+    previous.subscriptionFocusNonce === next.subscriptionFocusNonce &&
+    previous.onTabChange === next.onTabChange &&
     previous.onRepair === next.onRepair &&
     previous.onSave === next.onSave &&
     previous.onCancelSave === next.onCancelSave &&
     previous.onExportDiagnostics === next.onExportDiagnostics &&
     previous.onCheckUpdate === next.onCheckUpdate &&
     previous.onInstallUpdate === next.onInstallUpdate &&
+    previous.onSetOpenAtLogin === next.onSetOpenAtLogin &&
+    previous.onSaveSubscriptionProfile === next.onSaveSubscriptionProfile &&
+    previous.onSelectSubscriptionProfile === next.onSelectSubscriptionProfile &&
+    previous.onDeleteSubscriptionProfile === next.onDeleteSubscriptionProfile &&
+    previous.onEnableCloud === next.onEnableCloud &&
+    previous.onUseLocalCloud === next.onUseLocalCloud &&
+    previous.onRegisterCloud === next.onRegisterCloud &&
+    previous.onSaveCloudConfig === next.onSaveCloudConfig &&
     previous.onSyncCloud === next.onSyncCloud &&
+    previous.onCancelCloud === next.onCancelCloud &&
     getSettingsRenderKey(previous.snapshot) === getSettingsRenderKey(next.snapshot)
   );
 }
 
 export function getSettingsRenderKey(snapshot: AppSnapshot): string {
   return JSON.stringify({
+    status: snapshot.status,
     cloudEnabled: snapshot.cloudEnabled,
+    openAtLogin: snapshot.openAtLogin,
     subscriptionUrl: snapshot.subscriptionUrl,
     remoteSubscriptionUrl: snapshot.remoteSubscriptionUrl ?? '',
+    activeSubscriptionId: snapshot.activeSubscriptionId ?? '',
+    subscriptions: snapshot.subscriptions ?? [],
+    subscriptionUserinfo: snapshot.subscriptionUserinfo ?? null,
     ruleProfile: snapshot.ruleProfile,
     cloudRuleProfile: snapshot.cloudRuleProfile,
     configSource: snapshot.configSource ?? 'local',
@@ -296,13 +274,26 @@ export function getSettingsRenderKey(snapshot: AppSnapshot): string {
     canEditManagedConfig: snapshot.canEditManagedConfig,
     remoteConfigReady: snapshot.remoteConfigReady,
     trafficIdentity: snapshot.trafficIdentity
-      ? `${snapshot.trafficIdentity.userId}:${snapshot.trafficIdentity.deviceId}`
+      ? `${snapshot.trafficIdentity.userId}:${snapshot.trafficIdentity.deviceId}:${snapshot.trafficIdentity.deviceName ?? ''}`
       : '',
+    registrationDraft: snapshot.registrationDraft ?? null,
+    hasPendingTraffic: snapshot.traffic.pendingUpload + snapshot.traffic.pendingDownload > 0,
+    network: {
+      mixedPort: snapshot.network?.mixedPort ?? 0,
+      lanAddresses: snapshot.network?.lanAddresses ?? []
+    },
     features: {
       systemProxyEnabled: snapshot.features.systemProxyEnabled,
       dnsEnhanced: snapshot.features.dnsEnhanced,
       snifferEnabled: snapshot.features.snifferEnabled,
       tunEnabled: snapshot.features.tunEnabled,
+      allowLan: snapshot.features.allowLan,
+      customMixedPort: snapshot.features.customMixedPort,
+      closeConnectionsOnNodeSwitch: snapshot.features.closeConnectionsOnNodeSwitch,
+      autoConnectOnLaunch: snapshot.features.autoConnectOnLaunch,
+      closeBehavior: snapshot.features.closeBehavior,
+      menuBarDisplay: snapshot.features.menuBarDisplay,
+      themePreference: snapshot.features.themePreference,
       subscriptionRefreshIntervalHours: snapshot.features.subscriptionRefreshIntervalHours
     },
     diagnostics: {
@@ -310,81 +301,5 @@ export function getSettingsRenderKey(snapshot: AppSnapshot): string {
       errorCount: snapshot.diagnostics.errorCount ?? 0
     },
     update: snapshot.update
-  });
-}
-
-function formatEnabled(enabled: boolean): string {
-  return enabled ? '开启' : '关闭';
-}
-
-function formatConfigSource(source: AppSnapshot['configSource']): string {
-  if (source === 'user') return '单独配置';
-  if (source === 'global') return '跟随全局';
-  return '仅本机';
-}
-
-function formatManagedConfigState(snapshot: AppSnapshot): string {
-  if (!snapshot.remoteSubscriptionUrl) return '仅本机';
-  const source = formatConfigSource(snapshot.configSource);
-  return source + (snapshot.canEditManagedConfig && snapshot.remoteConfigReady ? '，请在云服务中编辑' : '，只读');
-}
-
-function getDiagnosticIssueCopy(issueKind: AppSnapshot['diagnostics']['issueKind']): string {
-  switch (issueKind) {
-    case 'system-proxy':
-      return '系统代理异常，点击修复';
-    case 'dns':
-      return 'DNS 异常，点击修复';
-    case 'kernel':
-      return '内核异常，点击修复';
-    case 'network':
-      return '网络连接异常，点击修复';
-    case 'subscription':
-      return '订阅异常，检查后保存';
-    case 'permission':
-      return '权限不足，请重试';
-    case 'backend':
-      return '后台异常，稍后同步';
-    case 'registration':
-      return '登记异常，重新登记';
-    case 'unknown':
-      return '运行异常，导出日志';
-    default:
-      return '';
-  }
-}
-
-function NetworkStatus({ label, value, className = '' }: { label: string; value: string; className?: string }) {
-  return (
-    <div className={`network-status-item${className ? ` ${className}` : ''}`}>
-      <span>{label}</span>
-      <strong>{value}</strong>
-    </div>
-  );
-}
-
-function getSnapshotSettingsKey(snapshot: AppSnapshot): string {
-  return getInputSettingsKey({
-    subscriptionUrl: snapshot.subscriptionUrl,
-    ruleProfile: snapshot.ruleProfile,
-    systemProxyEnabled: true,
-    dnsEnhanced: true,
-    snifferEnabled: true,
-    tunEnabled: snapshot.features.tunEnabled,
-    strictRouteEnabled: true,
-    subscriptionRefreshIntervalHours: snapshot.features.subscriptionRefreshIntervalHours
-  });
-}
-
-function getInputSettingsKey(settings: AppSettingsInput): string {
-  return JSON.stringify({
-    subscriptionUrl: settings.subscriptionUrl ?? '',
-    ruleProfile: settings.ruleProfile ?? 'ruleset',
-    systemProxyEnabled: settings.systemProxyEnabled ?? true,
-    dnsEnhanced: settings.dnsEnhanced ?? true,
-    snifferEnabled: true,
-    tunEnabled: settings.tunEnabled ?? false,
-    strictRouteEnabled: settings.strictRouteEnabled ?? true,
-    subscriptionRefreshIntervalHours: settings.subscriptionRefreshIntervalHours ?? 12
   });
 }

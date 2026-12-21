@@ -5,7 +5,7 @@ import { BrandMark } from './BrandMark';
 
 declare const __YOUYU_APP_VERSION__: string;
 
-export type PageKey = 'home' | 'nodes' | 'test' | 'petPreview' | 'settings';
+export type PageKey = 'home' | 'nodes' | 'connections' | 'test' | 'petPreview' | 'settings';
 export type UsageMode = 'easy' | 'advanced';
 
 type AppShellProps = {
@@ -30,10 +30,11 @@ export function AppShell({
   const navItems: Array<{ key: PageKey; label: string }> = [
     { key: 'home', label: '首页' },
     { key: 'nodes', label: '节点' },
+    { key: 'connections', label: '连接' },
     { key: 'test', label: '测试' },
+    { key: 'petPreview', label: '桌宠' },
     { key: 'settings', label: '设置' }
   ];
-  navItems.splice(3, 0, { key: 'petPreview', label: '桌宠' });
   const versionLabel = 'v' + __YOUYU_APP_VERSION__;
   const cloudUnlockClicks = useRef(0);
   const lastClick = useRef(0);

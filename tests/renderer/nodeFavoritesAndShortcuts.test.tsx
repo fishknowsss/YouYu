@@ -1,0 +1,259 @@
+// @vitest-environment jsdom
+
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createDevYouYuApi } from '../../site/demo-api';
+import { App } from '../../src/renderer/App';
+import { useAppShortcuts } from '../../src/renderer/hooks/useAppShortcuts';
+import { buildRegionTabs, sortNodes } from '../../src/renderer/desktop/NodeControls';
+import { NodeSelect } from '../../src/renderer/pages/NodeSelect';
+import { ProHome } from '../../src/renderer/pages/ProHome';
+import { formatSubscriptionCompactText, formatSubscriptionInfo } from '../../src/renderer/utils/subscriptionInfo';
+import type { ProxyNode } from '../../src/shared/ipc';
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root | undefined;
+
+afterEach(async () => {
+  if (root) await act(async () => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+  delete document.documentElement.dataset.platform;
+  Object.defineProperty(window, 'youyu', { configurable: true, value: undefined });
+  window.history.replaceState({}, '', '/');
+  vi.unstubAllGlobals();
+});
+
+describe('subscription userinfo formatting', () => {
+  const gib = 1024 ** 3;
+  const now = Date.parse('2026-08-01T00:00:00.000Z');
+
+  it('returns null when neither total nor expire is present', () => {
+    expect(formatSubscriptionInfo(undefined, now)).toBeNull();
+    expect(formatSubscriptionInfo({ upload: 100, download: 200 }, now)).toBeNull();
+  });
+
+  it('formats usage, percentage, near-limit, remaining days, and expiry boundaries', () => {
+    const active = formatSubscriptionInfo(
+      { upload: 20 * gib, download: 70 * gib, total: 100 * gib, expire: Math.floor(now / 1000) + 5 * 86400 },
+      now
+    );
+    expect(active).toMatchObject({
+      percent: 90,
+      nearLimit: true,
+      expiringSoon: true,
+      expired: false,
+      usageText: '90GB / 100GB',
+      expireText: '剩余 5 天'
+    });
+    expect(formatSubscriptionCompactText(active!)).toBe('90GB / 100GB · 剩余 5 天');
+
+    const expired = formatSubscriptionInfo({ expire: Math.floor(now / 1000) - 60 }, now);
+    expect(expired).toMatchObject({ expired: true, expireText: '已过期' });
+
+    const farFuture = formatSubscriptionInfo(
+      { expire: Math.floor(Date.parse('2027-06-15T00:00:00.000Z') / 1000) },
+      now
+    );
+    expect(farFuture?.expireText).toBe('2027-06-15 到期');
+  });
+});
+
+describe('node favorites sorting, region tabs, and quota display', () => {
+  it('pins favorite nodes after strategy groups while preserving intra-group sort order', () => {
+    const nodes: ProxyNode[] = [
+      { name: '自动选择', delay: 90 },
+      { name: '香港 01', delay: 50 },
+      { name: '日本 01', delay: 110, favorite: true },
+      { name: '美国 01', delay: 80, favorite: true },
+      { name: '新加坡 01', delay: 60 }
+    ];
+
+    expect(sortNodes(nodes, 'default').map((n) => n.name)).toEqual([
+      '自动选择',
+      '日本 01',
+      '美国 01',
+      '香港 01',
+      '新加坡 01'
+    ]);
+    expect(sortNodes(nodes, 'delay').map((n) => n.name)).toEqual([
+      '自动选择',
+      '美国 01',
+      '日本 01',
+      '香港 01',
+      '新加坡 01'
+    ]);
+
+    const tabs = buildRegionTabs(nodes);
+    expect(tabs[0]).toEqual({ key: 'all', label: '全部', count: 5 });
+    expect(tabs[1]).toEqual({ key: 'favorites', label: '已收藏', count: 2 });
+  });
+
+  it('toggles star favorite without selecting the node and shows quota on NodeSelect and ProHome', async () => {
+    const snapshot = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const onSelect = vi.fn();
+    const onToggleFavorite = vi.fn();
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () =>
+      root?.render(
+        <NodeSelect
+          snapshot={snapshot}
+          busy={false}
+          message=""
+          testingAll={false}
+          onSelect={onSelect}
+          onToggleFavorite={onToggleFavorite}
+          onTestNode={vi.fn()}
+          onTestAll={vi.fn()}
+          onCancelTestAll={vi.fn()}
+          onRefresh={vi.fn()}
+        />
+      )
+    );
+
+    expect(container.querySelector('.subscription-quota-inline')?.textContent).toContain('42.5GB / 100GB');
+
+    // Star button stops propagation so node is not switched
+    const starBtn = container.querySelector<HTMLButtonElement>('button[aria-label="收藏 新加坡 01"]');
+    expect(starBtn).toBeTruthy();
+    await act(async () => starBtn?.click());
+    expect(onToggleFavorite).toHaveBeenCalledWith('新加坡 01');
+    expect(onSelect).not.toHaveBeenCalled();
+
+    // Clicking 已收藏 tab filters to only favorited nodes (日本 01, 香港 01)
+    const favTab = [...container.querySelectorAll<HTMLButtonElement>('.node-region-tabs button')].find((b) =>
+      b.textContent?.includes('已收藏')
+    );
+    await act(async () => favTab?.click());
+    expect(container.querySelectorAll('.node')).toHaveLength(2);
+
+    // ProHome displays compact subscription quota inline
+    await act(async () =>
+      root?.render(
+        <ProHome
+          usageMode="advanced"
+          snapshot={snapshot}
+          busy={false}
+          busyLabel=""
+          message=""
+          onQuickStart={vi.fn()}
+          onStart={vi.fn()}
+          onStop={vi.fn()}
+          onRepair={vi.fn()}
+          onModeChange={vi.fn()}
+          onStrategyChange={vi.fn()}
+          onOpenNodes={vi.fn()}
+          onUsageModeChange={vi.fn()}
+          onInstallUpdate={vi.fn()}
+        />
+      )
+    );
+    expect(container.querySelector('.subscription-quota-inline')?.textContent).toContain('42.5GB / 100GB');
+  });
+});
+
+describe('unified keyboard and native shortcuts', () => {
+  it('handles Cmd/Ctrl+, Cmd/Ctrl+R, Cmd/Ctrl+1..6, input guards, and native youyu:shortcut events', async () => {
+    document.documentElement.dataset.platform = 'darwin';
+    const devApi = createDevYouYuApi({ preset: 'readme' });
+    const snapshot = await devApi.getSnapshot();
+    const updateSubscription = vi.fn(async () => snapshot);
+    const getConnections = vi.fn(async () => ({ uploadTotal: 0, downloadTotal: 0, connections: [] }));
+    const api = {
+      ...devApi,
+      getSnapshot: vi.fn(async () => snapshot),
+      onSnapshotUpdated: vi.fn(() => () => undefined),
+      updateSubscription,
+      getConnections
+    };
+    window.history.replaceState({}, '', '/?mode=easy');
+    Object.defineProperty(window, 'youyu', { configurable: true, value: api });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<App />));
+
+    // Cmd+3 enters advanced mode directly on Connections page
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '3', metaKey: true, cancelable: true }));
+    });
+    expect(container.querySelector('.connections-workspace')).toBeTruthy();
+
+    // Cmd+R refreshes subscription
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', metaKey: true, cancelable: true }));
+    });
+    expect(updateSubscription).toHaveBeenCalledTimes(1);
+
+    // Editable input blocks Cmd+R and Cmd+1 but allows Cmd+,
+    const searchInput = container.querySelector<HTMLInputElement>('.connections-search')!;
+    await act(async () => {
+      searchInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'r', metaKey: true, bubbles: true, cancelable: true })
+      );
+      searchInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '1', metaKey: true, bubbles: true, cancelable: true })
+      );
+    });
+    expect(updateSubscription).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('.connections-workspace')).toBeTruthy();
+
+    await act(async () => {
+      searchInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: ',', metaKey: true, bubbles: true, cancelable: true })
+      );
+    });
+    expect(container.querySelector('.settings-workspace')).toBeTruthy();
+
+    // Windows Ctrl+2 switches to Nodes page
+    document.documentElement.dataset.platform = 'windows';
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', ctrlKey: true, cancelable: true }));
+    });
+    expect(container.querySelector('.node-list')).toBeTruthy();
+
+    // Native youyu:shortcut event navigates pages and triggers refresh
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('youyu:shortcut', { detail: 'page:4' }));
+    });
+    expect(container.querySelector('.test-workspace')).toBeTruthy();
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('youyu:shortcut', { detail: 'refresh' }));
+    });
+    expect(updateSubscription).toHaveBeenCalledTimes(2);
+  });
+
+  it('triggers hideMain on Cmd/Ctrl+W even when focused inside an input', async () => {
+    document.documentElement.dataset.platform = 'windows';
+    const onHideMain = vi.fn();
+    function ShortcutProbe() {
+      useAppShortcuts({
+        usageMode: 'advanced',
+        busy: false,
+        canRefreshSubscription: false,
+        onPageChange: vi.fn(),
+        onUsageModeChange: vi.fn(),
+        onRefreshSubscription: vi.fn(),
+        onHideMain
+      });
+      return <input aria-label="probe-input" />;
+    }
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<ShortcutProbe />));
+
+    const input = container.querySelector('input')!;
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(onHideMain).toHaveBeenCalledOnce();
+  });
+});

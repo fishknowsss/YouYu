@@ -22,6 +22,13 @@ type NativeRuntime = {
   on<T>(name: string, listener: (value: T) => void): () => void;
 };
 
+let hideMainHandler: (() => Promise<void>) | undefined;
+
+export async function hideMainWindow(): Promise<void> {
+  if (!hideMainHandler) return;
+  await hideMainHandler().catch(() => undefined);
+}
+
 export async function installNativeBridge(): Promise<ComponentType> {
   const native = (window as unknown as { mygo: NativeRuntime }).mygo;
   if (!native) throw new Error('无法连接本机服务');
@@ -130,7 +137,18 @@ export async function installNativeBridge(): Promise<ComponentType> {
       observer.disconnect();
       stopPaint?.();
     });
+    hideMainHandler = async () => {
+      await invoke('hideMain', {});
+    };
+    disposers.push(() => {
+      hideMainHandler = undefined;
+    });
     disposers.push(native.on<boolean>('youyu:settings', () => window.dispatchEvent(new Event('youyu:settings'))));
+    disposers.push(
+      native.on<string>('youyu:shortcut', (action) =>
+        window.dispatchEvent(new CustomEvent<string>('youyu:shortcut', { detail: action }))
+      )
+    );
     const business = liveBusiness(
       (name, args, revision = 0) => native.call<unknown>('Business.Invoke', name, args, revision),
       disposers,

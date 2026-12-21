@@ -1,5 +1,6 @@
 import '../styles/home.css';
 import '../styles/dashboard.css';
+import '../styles/connections.css';
 import '../styles/settings.css';
 import '../styles/user-notice.css';
 import '../styles/test.css';

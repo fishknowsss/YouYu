@@ -8,6 +8,7 @@ import { PowerButton } from '../desktop/PowerButton';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { isActionErrorMessage, isActionNoticeMessage } from '../actionMessages';
 import { cloudConnectionHelp, toUserFacingDiagnostic, toVisibleDiagnosticText } from '../../shared/userFacingCopy';
+import { formatSubscriptionCompactText, formatSubscriptionInfo } from '../utils/subscriptionInfo';
 import type { ConnectionPhase, HomeProps } from './Home';
 
 const modeOptions: Array<{ key: MihomoMode; label: string }> = [
@@ -38,6 +39,10 @@ export function ProHome(props: HomeProps) {
   const todayUpload = props.snapshot.traffic.todayUpload;
   const todayDownload = props.snapshot.traffic.todayDownload;
   const todayTotal = todayUpload + todayDownload;
+  const subscriptionSummary = useMemo(
+    () => formatSubscriptionInfo(props.snapshot.subscriptionUserinfo),
+    [props.snapshot.subscriptionUserinfo]
+  );
   const uploadShare =
     todayTotal > 0 ? Math.max(todayUpload > 0 ? 4 : 0, Math.min(96, (todayUpload / todayTotal) * 100)) : 0;
   const rateHistory = useRateHistory(props.snapshot);
@@ -111,6 +116,14 @@ export function ProHome(props: HomeProps) {
                   <span className="connection-phase-dot" aria-hidden="true" />
                   <span>{advancedConnectionLabels[advancedPhase]}</span>
                 </span>
+                {subscriptionSummary && (
+                  <span
+                    className={`subscription-quota-inline${subscriptionSummary.expired ? ' is-danger' : subscriptionSummary.expiringSoon || subscriptionSummary.nearLimit ? ' is-warning' : ''}`}
+                    title={`套餐 ${formatSubscriptionCompactText(subscriptionSummary)}`}
+                  >
+                    {formatSubscriptionCompactText(subscriptionSummary)}
+                  </span>
+                )}
               </div>
               <h2 title={props.snapshot.currentNode}>{props.snapshot.currentNode}</h2>
             </div>
