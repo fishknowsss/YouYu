@@ -1,5 +1,22 @@
 # YouYu 2.0 开发与交接
 
+# 2026-12-22，2.1.0 双端体验升级、核心代理增强与设置重构
+
+目标版本 `2.1.0`，基于 `v2.0.5` 主干完成双端原生细节、核心代理能力、设置页重构、模块拆分与官网演示同步：
+
+- **Windows 专项体验**：
+  - 矢量重绘 64×64 高分屏抗锯齿托盘图标（`tray-windows.png` / `tray-windows-disconnected.png` 及对应 SVG 源），兼顾深浅任务栏对比度与连接态识别。
+  - `native_chrome_windows.go` 补全 Windows 11 DWM 圆角（`DWMWA_WINDOW_CORNER_PREFERENCE`）、暗色标题栏跟随系统/应用偏好同步（`DWMWA_USE_IMMERSIVE_DARK_MODE` 20/19）及跨 DPI 显示器拖动尺寸/最小帧校正；托盘左键单击/双击支持 260ms 去抖直切主窗。
+  - `internal/install` 抽离共享 Win32 对话框层并将 `Uninstall()` 升级为与安装器一致的原生界面，新增默认不勾选的「同时清除本地订阅与配置数据」选项（`Lstat` + 重解析点校验，仅清理 `UserConfigDir\YouYu`）。
+  - **Windows TUN 提权安全评估与会话复用**：由于 YouYu 无商业代码签名且安装于每用户可写 `%LOCALAPPDATA%`，注册持久 `LocalSystem` SCM 服务指向该路径会引入本地提权（LPE）风险，移至管理员目录又会破坏非提权更新与卸载；因此将 `internal/tunwin` 升级为应用生命周期内帧式多命令可复用已认证会话（`opStart`/`opStop`），每次启动均重验父进程、固定路径 `mihomo.exe` SHA256 防篡改读锁与回环端口归属，减少反复 UAC 弹窗且退出即零残留关闭。
+- **macOS 菜单栏、托盘、快捷键与规则集冷启动加速**：
+  - `tray_menu.go` / `desktop.go` / `window_motion.go` / `native_chrome_darwin.go` 新增 macOS 菜单栏「仅图标 / 实时速率 / 地区短标」无重建增量更新、双端托盘 TUN 复选开关与收藏置顶 + 地区二级菜单、统一原生快捷键（`Cmd/Ctrl+,`、`Cmd/Ctrl+W`、`Cmd/Ctrl+R`、`Cmd/Ctrl+1–6`）、关闭行为配置、开机自启双向同步与启动自动连接。
+  - `cloudflare/youyu-download` 新增 `/rulesets/<filename>` 严格 17 项白名单边缘缓存；`mihomo_rules.go` 实现冷启动并发预热（直连 `dl.fishknowsss.com` 失败自动回退 GitHub Raw）。
+- **核心代理能力、设置重构与代码拆分**：
+  - 将 1,241 行的 `mihomo_config.go` 拆分为 `mihomo_config.go`、`mihomo_dns.go`、`mihomo_rules.go`、`mihomo_filter.go`。
+  - 设置架构升至 v7（平滑迁移单订阅），新增多订阅 CRUD、`Subscription-Userinfo` 流量/到期解析、单节点链接（`ss/vmess/vless/trojan/hysteria2` 等）粘贴导入、按需 `/connections` 实时连接与规则命中查看器（切走/隐藏零后台轮询）、节点星标收藏、切节点定向清理非 `DIRECT` 代理组长连接、解锁局域网共享（展示局域网 IPv4 + 端口）与自定义监听端口（含冲突校验）。
+  - 设置页全面重构为「常规」「订阅」「网络与高级」零滚动分段布局，并将云服务彻底统一至连点版本号 7 次后动态出现的「云服务」专属标签（移除旧独立模态框，默认关闭零请求）。
+
 # 2026-12-21，2.0.5 正式发布完成
 
 `v2.0.5` 指向 `ffe5c51fbcfe0b3d03bc14b689534b6a5b65d04a`，主干 Validate `50839497745`（`checks` 40s、`windows-cleanup` 1m7s、`macos-15` 5m42s、`windows-latest` 6m0s）、Build Desktop `50840783993`（4m53s，零审批直出双端签名产物）与 Publish GitHub Release `50841986414`（26s）全部一次通过。

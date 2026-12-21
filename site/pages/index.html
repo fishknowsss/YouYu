@@ -179,6 +179,7 @@
             <button type="button" data-scene="easy" aria-pressed="false">简洁视图</button>
             <button type="button" data-scene="advanced" aria-pressed="true">首页</button>
             <button type="button" data-scene="nodes" aria-pressed="false">节点</button>
+            <button type="button" data-scene="connections" aria-pressed="false">连接</button>
             <button type="button" data-scene="test" aria-pressed="false">测试</button>
             <button type="button" data-scene="petPreview" aria-pressed="false">桌宠</button
             ><button type="button" data-scene="settings" aria-pressed="false">设置</button>
@@ -267,7 +268,11 @@
               <svg aria-hidden="true"><use href="#mac" /></svg>macOS
             </h3>
             <strong>macOS 14+ · Apple Silicon</strong>
-            <p>ARM64 原生应用。打开磁盘映像，拖入“应用程序”。</p>
+            <p>
+              ARM64 原生应用。打开磁盘映像，拖入“应用程序”。未做 Apple 公证，macOS 15+
+              首次打开若提示无法验证或已损坏，可在「系统设置 → 隐私与安全性」点击“仍要打开”，或在终端执行
+              <code>xattr -dr com.apple.quarantine /Applications/YouYu.app</code>。
+            </p>
             <a class="button" href="{{macDownload}}">下载 macOS 版</a>
             <p>
               <a class="story-link" href="{{macFile}}">GitHub 备用源</a> ·
@@ -279,7 +284,10 @@
               <svg aria-hidden="true"><use href="#win" /></svg>Windows
             </h3>
             <strong>Windows 10 / 11 · x64</strong>
-            <p>适用于 Intel 和 AMD 64 位电脑。</p>
+            <p>
+              适用于 Intel 和 AMD 64 位电脑。安装包无商业代码签名，若 Windows Defender 提示未知发布者，点击“更多信息 →
+              仍要运行”即可安装。
+            </p>
             <a class="button windows" href="{{winDownload}}">下载 Windows 版</a>
             <p>
               <a class="story-link" href="{{winFile}}">GitHub 备用源</a> ·

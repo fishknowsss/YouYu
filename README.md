@@ -18,8 +18,12 @@
 <td width="50%"><img src="docs/screenshots/mac/home-dark.webp" alt="深色专业视图首页，显示连接路径、出口网络、代理模式、实时流量和诊断"><br><b>首页</b>　状态、错误和下一步操作清楚呈现。</td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/screenshots/mac/nodes-light.webp" alt="浅色节点列表，按延迟排序并支持测速"><br><b>节点</b>　按延迟排序，手动选择或自动测速。</td>
-<td width="50%"><img src="docs/screenshots/mac/nodes-dark.webp" alt="深色节点列表，按延迟排序并支持测速"><br><b>节点</b>　保留当前选择，快速比较线路。</td>
+<td width="50%"><img src="docs/screenshots/mac/nodes-light.webp" alt="浅色节点列表，按延迟排序并支持星标收藏与测速"><br><b>节点</b>　按地区筛选与星标置顶，支持延迟和带宽测速。</td>
+<td width="50%"><img src="docs/screenshots/mac/nodes-dark.webp" alt="深色节点列表，按延迟排序并支持星标收藏与测速"><br><b>节点</b>　保留当前选择，快速比较线路与套餐流量。</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/mac/connections-light.webp" alt="浅色实时连接页，显示活动连接、命中规则与出口节点"><br><b>连接</b>　按需查看实时连接、规则命中与速率，支持单条或全部断开。</td>
+<td width="50%"><img src="docs/screenshots/mac/connections-dark.webp" alt="深色实时连接页，显示活动连接、命中规则与出口节点"><br><b>连接</b>　切走或隐藏主窗自动停止轮询，零后台开销。</td>
 </tr>
 <tr>
 <td width="50%"><img src="docs/screenshots/mac/test-light.webp" alt="浅色连通性测试页面，列出目标网站和耗时"><br><b>测试</b>　检查出口、耗时和目标网站。</td>
@@ -42,13 +46,17 @@
 <!-- published -->
 | 平台 | 高速下载 | GitHub 备用 / 说明 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [下载 YouYu 2.0.5](https://dl.fishknowsss.com/v2.0.5/YouYu-2.0.5-x64.exe) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.0.5/YouYu-2.0.5-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.5) |
-| macOS 14+ Apple Silicon | [下载 YouYu 2.0.5](https://dl.fishknowsss.com/v2.0.5/YouYu-2.0.5-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.0.5/YouYu-2.0.5-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.5) |
+| Windows 10 / 11 x64 | [下载 YouYu 2.1.0](https://dl.fishknowsss.com/v2.1.0/YouYu-2.1.0-x64.exe) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.1.0/YouYu-2.1.0-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.1.0) |
+| macOS 14+ Apple Silicon | [下载 YouYu 2.1.0](https://dl.fishknowsss.com/v2.1.0/YouYu-2.1.0-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.1.0/YouYu-2.1.0-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.1.0) |
 <!-- /published -->
 
-Mac 版适用于 Apple Silicon（ARM64），打开 DMG 后拖入“应用程序”。Windows 版适用于 Intel 或 AMD 的 x86-64 电脑，运行 EXE 安装到当前用户目录。
+Mac 版适用于 Apple Silicon（ARM64），打开 DMG 后拖入“应用程序”。未做 Apple 公证，macOS 15+ 首次打开若提示无法验证或已损坏，可在「系统设置 → 隐私与安全性」点击“仍要打开”，或在终端运行：
 
-打开对应平台的安装包即可开始。后续版本可在软件内更新。
+```sh
+xattr -dr com.apple.quarantine /Applications/YouYu.app
+```
+
+Windows 版适用于 Intel 或 AMD 的 x86-64 电脑，运行 EXE 安装到当前用户目录；安装包无商业代码签名，若 SmartScreen 提示未知发布者，选择“更多信息 → 仍要运行”即可。后续版本可在软件内更新。
 
 ## 第一次连接
 
@@ -79,7 +87,7 @@ Mac 版适用于 Apple Silicon（ARM64），打开 DMG 后拖入“应用程序�
 <a id="upgrade"></a>
 ## 从 1.x 升级
 
-2.0.0 至 2.0.2 用户可在软件内检查更新，直接下载并安装 2.0.3。macOS 1.8.21 用户也可在设置中检查更新，直接迁移到 2.0.x。Windows 1.x 使用旧 Electron 安装协议，无法安全接收 MyGo 安装包，首次迁移仍需下载新版安装包。升级前请停止代理、同步用量、关闭旧版开机启动并退出，备份旧应用和完整数据目录。两代应用请勿同时运行。
+2.0.x 用户可在软件内检查更新，直接下载并安装 2.1.0。macOS 1.8.21 用户也可在设置中检查更新，直接迁移到 2.x。Windows 1.x 使用旧 Electron 安装协议，无法安全接收 MyGo 安装包，首次迁移仍需下载新版安装包。升级前请停止代理、同步用量、关闭旧版开机启动并退出，备份旧应用和完整数据目录。两代应用请勿同时运行。
 
 <details>
 <summary>数据目录、迁移与回退</summary>

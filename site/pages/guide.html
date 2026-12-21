@@ -4,16 +4,28 @@
     <article id="start">
       <h3>第一次连接</h3>
       <ol>
-        <li>打开专业视图，进入“设置”。</li>
-        <li>粘贴订阅地址，点“保存”。YouYu 不提供订阅。</li>
+        <li>打开专业视图，进入“设置 → 订阅”。</li>
+        <li>
+          新增 URL 订阅，或直接粘贴
+          <code>ss://</code>、<code>vmess://</code>、<code>vless://</code>、<code>trojan://</code>、<code
+            >hysteria2://</code
+          >
+          单节点链接并保存。YouYu 不提供订阅。
+        </li>
         <li>回到首页，点“启动代理”。显示已连接后即可使用。</li>
       </ol>
       <p>{{start}}</p>
     </article>
     <article id="modes">
-      <h3>选择连接方式</h3>
-      <p>{{modeSwitch}}简洁视图保留连接、节点和当前状态，专业视图提供节点、测速和网络设置。</p>
-      <p>日常使用选“规则”，按访问目标分流。“全局”让接管的流量通过代理，“直连”让它直接访问目标。</p>
+      <h3>视图、连接与快捷键</h3>
+      <p>{{modeSwitch}}简洁视图保留一键启停与状态，专业视图提供节点收藏、实时连接查看、连通性测试与分栏设置。</p>
+      <p>
+        日常使用选“规则”，按访问目标分流；在“连接”分栏可按需查看实时命中规则与出口节点并一键断开。支持
+        <code>Cmd/Ctrl+,</code> 打开设置、<code>Cmd/Ctrl+W</code> 隐藏窗口、<code>Cmd/Ctrl+R</code> 刷新订阅、<code
+          >Cmd/Ctrl+1–6</code
+        >
+        切页。
+      </p>
       <p>{{windowBehavior}}</p>
     </article>
     <article id="nodes">
@@ -28,13 +40,20 @@
       <p>需要帮助时，导出诊断并在 <a href="https://github.com/fishknowsss/YouYu/issues">GitHub 反馈问题</a>。</p>
     </article>
     <article id="pet">
-      <h3>桌宠和快捷操作</h3>
+      <h3>桌宠与托盘菜单</h3>
       <p>单击小鱿鱼打招呼，双击打开主窗口。按住可拖动，靠近屏幕边缘会自动贴边。</p>
-      <p>关闭主窗口后，代理仍可继续运行。在 Mac 菜单栏或 Windows 托盘可以切换节点、隐藏桌宠或退出应用。</p>
+      <p>
+        关闭主窗口后可隐藏至 Mac 菜单栏或 Windows 托盘，支持直接开关 TUN、按地区二级菜单切换节点与置顶收藏节点；Mac
+        菜单栏还可显示实时速率或出口地区短标。
+      </p>
     </article>
     <article id="update">
-      <h3>更新与回退</h3>
+      <h3>更新、放行与回退</h3>
       <p>在设置中检查更新。{{updateGuide}}</p>
+      <p>
+        macOS 15+ 首次打开若被拦截，可在「系统设置 → 隐私与安全性」放行，或运行
+        <code>xattr -dr com.apple.quarantine /Applications/YouYu.app</code>。
+      </p>
       <a href="https://github.com/fishknowsss/YouYu#upgrade">备份和回退说明 ↗</a>
     </article>
   </div>

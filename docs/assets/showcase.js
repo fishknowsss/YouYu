@@ -54,11 +54,19 @@ const scenes = {
   ],
   nodes: [
     '选一个合适的节点',
-    '延迟影响响应速度，带宽影响下载速度。',
-    '试试“全部测速”，再按延迟排序。',
+    '按地区筛选、星标收藏置顶，支持延迟与带宽测试。',
+    '试试星标收藏或“全部测速”，再按延迟排序。',
     'nodes',
     'advanced',
     'nodes'
+  ],
+  connections: [
+    '实时连接与规则命中',
+    '按需查看活动连接的域名、命中规则、出口节点与实时速率。',
+    '支持关键字与代理/直连筛选，可一键断开单条或全部连接。',
+    'connections',
+    'advanced',
+    'connections'
   ],
   test: [
     '检查网站能否访问',
@@ -76,7 +84,14 @@ const scenes = {
     'advanced',
     'petPreview'
   ],
-  settings: ['管理订阅', '设置规则来源、订阅刷新间隔和 TUN。', '更改后点“保存”。', 'settings', 'advanced', 'settings']
+  settings: [
+    '分栏管理应用与代理',
+    '常规、订阅、网络与高级清晰分组，支持多订阅、粘贴单节点、局域网共享与外观切换。',
+    '切换顶部分段，体验各分栏设置。',
+    'settings',
+    'advanced',
+    'settings'
+  ]
 };
 const operations = {
   connect: ['已连接', '回到首页查看当前节点，或在“测试”里检查网站。'],
