@@ -549,7 +549,8 @@ func checkDeliveryWindow(check func(string, string) error, until func(string) er
 		return err
 	}
 	const choice = `const b=document.querySelector(".cloud-local-choice button:enabled");
-		return b?.textContent==="本机连接" && b.getBoundingClientRect().bottom<=innerHeight &&
+		const panel=document.querySelector(".settings-panel");
+		return b?.textContent==="本机连接" && !!panel && b.getBoundingClientRect().bottom<=panel.getBoundingClientRect().bottom+1 &&
 			document.querySelector(".cloud-local-choice")?.textContent.includes("停用云服务") &&
 			!document.querySelector(".settings-cloud-tab").textContent.includes("已同步");`
 	if err := until(choice); err != nil {

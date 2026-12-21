@@ -25,11 +25,17 @@ func TestDialogScaleAndRGB(t *testing.T) {
 }
 
 func TestExecuteUninstallPreservesUserDataOnRemoveFailure(t *testing.T) {
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	w := tempLocation(t)
 	if err := os.MkdirAll(w.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	appData := t.TempDir()
+	// Register after temp dirs so LIFO cleanup leaves TempDir before RemoveAll on Windows.
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
 	t.Setenv("APPDATA", appData)
 	userData := filepath.Join(appData, "YouYu", "v2", "settings.json")
 	if err := os.MkdirAll(filepath.Dir(userData), 0o700); err != nil {

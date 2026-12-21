@@ -589,13 +589,15 @@ func checkProductWindow() error {
 		switch name {
 		case "cloud", "register", "account", "device", "switch", "config":
 			result, err := nativeEval(w, `
+				const main = document.querySelector('.main-surface');
 				const panel = document.querySelector('.settings-panel');
 				const tab = document.querySelector('.settings-cloud-tab');
-				if (!panel || !tab) return 'missing cloud tab';
+				if (!main || !panel || !tab) return 'missing cloud tab';
 				const dx = panel.scrollWidth - panel.clientWidth;
 				const dy = panel.scrollHeight - panel.clientHeight;
+				const m = main.getBoundingClientRect();
 				const box = panel.getBoundingClientRect();
-				if (dx > 1 || dy > 2 || box.left < 0 || box.top < 0 || box.right > innerWidth + 1 || box.bottom > innerHeight + 1)
+				if (dx > 1 || dy > 2 || box.left < m.left - 1 || box.top < m.top - 1 || box.right > m.right + 1 || box.bottom > m.bottom + 1)
 					return [innerWidth, innerHeight, dx, dy].join(',');
 				return 'ok';`)
 			if err != nil || result != "ok" {
