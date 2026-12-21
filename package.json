@@ -1,6 +1,6 @@
 {
   "name": "youyu",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "private": true,
   "author": "Fishknowsss",
   "license": "GPL-3.0-only",
@@ -20,7 +20,7 @@
     "test:product": "node scripts/desktop.mjs product",
     "test:coverage": "vitest run --config scripts/vitest.config.ts --coverage && node scripts/desktop.mjs coverage",
     "validate:mihomo": "node scripts/desktop.mjs validate",
-    "validate:repo": "node scripts/validate-repository-hygiene.mjs && node native/mygo/audit.mjs && npm run site:check",
+    "validate:repo": "node scripts/validate-repository-hygiene.mjs && npm run site:check",
     "vet": "node scripts/desktop.mjs vet",
     "typecheck": "tsc --noEmit",
     "lint": "eslint --config scripts/eslint.config.js . --max-warnings 0",

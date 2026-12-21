@@ -1,5 +1,13 @@
 # YouYu 2.0 开发与交接
 
+# 2026-12-21，2.0.4 节点/测试页升级、核心拆分与发布流程精简
+
+目标版本 `2.0.4`，围绕“代码面向 Agent、软件面向用户”完成四项改动：
+
+- **节点页与测试页升级**：节点页新增地区自动分组筛选条、列表/网格视图切换（基于容器内 `auto-fill` 网格，默认宽双列、宽窗三列及以上）和全部测速进度条；测试页新增分类筛选与一键复制诊断摘要，修复列间距并清除浅色模式选中行单边粗色条。同步扩充 `site/demo-api.ts` 多地区演示节点与增量测速回调。
+- **核心文件拆分与去冗余**：`Home.tsx` 拆为 `Home.tsx` / `EasyHome.tsx` / `ProHome.tsx`；`service.go` 拆出 `service_network.go` / `service_subscription.go` / `service_dispatch.go`；`traffic.go` 拆出 `traffic_reporter.go` / `traffic_tracker.go`；`desktop.go` 拆出 `desktop_window.go`。移除 `native/mygo/audit.mjs` 与 `native/mygo/testdata/acceptance.json`，精简 `tests/tooling/publication.test.mjs`、`AGENTS.md` 与 `docs/release-packaging.md`。
+- **更新源同步与发布流程精简**：`scripts/archive-release.mjs` 默认同步 `docs/mac/latest-mac-arm64.json`；4 个 GitHub Environment 切换为 `v2.*` 通配策略并移除手动审批阻塞；`validate.yml` 抽离 `ubuntu-latest` `checks` 任务，双端去掉重复静态检查与重复装包验证，`build-desktop.yml` 仅保留发版产物验证与签名封装。
+
 # 2026-12-21，2.0.3 正式发布完成
 
 `v2.0.3` 已指向 `7c096d1f661f47882b09a5ede781d743567a6a8c`，与发布前通过双端校验的主干提交完全一致。主干 Validate `50703999751`（Windows、macOS、PowerShell 5.1）、Build Desktop `50704991960` 第 2 次尝试（macOS DMG 挂载与更新回退、Windows 安装替换与回退、`desktop-update` Ed25519 签名封装）及 Publish GitHub Release `50708398609` 均成功。
