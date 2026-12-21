@@ -8,31 +8,31 @@
   }
 
   .advanced-board {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
   }
 
   .home-overview-grid {
-    grid-template-columns: minmax(0, 1fr) minmax(200px, 0.72fr);
+    grid-template-columns: minmax(0, 1.36fr) minmax(242px, 1fr);
   }
 
   .connection-card {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 404px);
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 10px;
-    padding: 14px;
+    padding: 8px 14px;
   }
 
   .connection-actions {
-    grid-template-columns: 146px 108px minmax(0, 128px);
+    grid-template-columns: 142px 102px 116px;
     gap: 7px;
   }
 
   .node-mode-toggle {
-    height: 38px;
+    height: 36px;
   }
 
   .node-health-metric,
   .connection-actions .power-button {
-    height: 38px;
+    height: 36px;
   }
 
   .route-test-head-row,

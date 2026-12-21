@@ -177,6 +177,26 @@
 :where([data-theme='dark']).youyu-desktop .advanced-board.is-failed .connection-card {
   border-color: #825168;
 }
+:where([data-theme='dark']).youyu-desktop .route-map-matrix circle {
+  fill: color-mix(in oklab, var(--accent-strong) 28%, var(--line-strong));
+  opacity: 0.62;
+}
+:where([data-theme='dark']).youyu-desktop .route-grad-start,
+:where([data-theme='dark']).youyu-desktop .sparkline-fill-top,
+:where([data-theme='dark']).youyu-desktop .sparkline-fill-bottom {
+  stop-color: var(--accent-strong);
+}
+:where([data-theme='dark']).youyu-desktop .sparkline-down {
+  stroke: var(--accent-strong);
+}
+:where([data-theme='dark']).youyu-desktop .sparkline-tip,
+:where([data-theme='dark']).youyu-desktop .legend-tick.is-down {
+  fill: var(--accent-strong);
+  background: var(--accent-strong);
+}
+:where([data-theme='dark']).youyu-desktop .runtime-share-down {
+  background: color-mix(in oklab, var(--accent-strong) 82%, var(--panel));
+}
 
 :where([data-theme='dark']).youyu-desktop :is(.node-list, .pet-preview-grid, .diagnostics-log, .route-test-body) {
   scrollbar-color: #766186 transparent;

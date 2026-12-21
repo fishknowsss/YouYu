@@ -5,6 +5,7 @@ import { formatBytes, updatePresentation } from '../desktop/updatePresentation';
 import type { UsageMode } from '../components/AppShell';
 import { BrandMark } from '../components/BrandMark';
 import { DashboardPanel } from '../components/DashboardPanel';
+import { HomeNetworkOverview, type RateSample, type RoutePhase } from '../components/HomeNetworkOverview';
 import { PowerButton, powerAction } from '../desktop/PowerButton';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { isActionErrorMessage, isActionNoticeMessage } from '../actionMessages';
@@ -250,9 +251,19 @@ function AdvancedHome(props: HomeProps) {
   const running = props.snapshot.status === 'running';
   const failed = props.snapshot.status === 'failed';
   const advancedPhase = getAdvancedConnectionPhase(props, running, failed);
+  const routePhase: RoutePhase =
+    running && props.busy && (props.busyLabel === '选择中' || props.busyLabel === '切换中')
+      ? 'switching'
+      : advancedPhase;
   const statusLabel = getStatusLabel(props.snapshot.status);
   const mostUsedNode = props.snapshot.traffic.nodeUsage.mostUsed;
   const longestUsedNode = props.snapshot.traffic.nodeUsage.longestUsed;
+  const todayUpload = props.snapshot.traffic.todayUpload;
+  const todayDownload = props.snapshot.traffic.todayDownload;
+  const todayTotal = todayUpload + todayDownload;
+  const uploadShare =
+    todayTotal > 0 ? Math.max(todayUpload > 0 ? 4 : 0, Math.min(96, (todayUpload / todayTotal) * 100)) : 0;
+  const rateHistory = useRateHistory(props.snapshot);
   const diagnosticsLogs = props.snapshot.diagnostics.logs;
   const logLines = useMemo(() => diagnosticsLogs.slice(-7).map(toVisibleDiagnosticText), [diagnosticsLogs]);
   const diagnosticsLogRef = useRef<HTMLDivElement>(null);
@@ -317,7 +328,13 @@ function AdvancedHome(props: HomeProps) {
           <DesktopMaterial kind="panel" />
           <div className="connection-identity">
             <div>
-              <span>当前节点</span>
+              <div className="connection-identity-head">
+                <span>当前节点</span>
+                <span className={`connection-phase connection-phase-${advancedPhase}`} role="status" aria-live="polite">
+                  <span className="connection-phase-dot" aria-hidden="true" />
+                  <span>{advancedConnectionLabels[advancedPhase]}</span>
+                </span>
+              </div>
               <h2 title={props.snapshot.currentNode}>{props.snapshot.currentNode}</h2>
             </div>
           </div>
@@ -353,14 +370,8 @@ function AdvancedHome(props: HomeProps) {
               onStart={props.onStart}
               onStop={props.onStop}
             />
-            <div className={`connection-phase connection-phase-${advancedPhase}`} role="status" aria-live="polite">
-              <span className="connection-phase-dot" aria-hidden="true" />
-              <span>{advancedConnectionLabels[advancedPhase]}</span>
-            </div>
           </div>
         </div>
-
-        <HomeNetworkOverview snapshot={props.snapshot} />
 
         <section className="panel mode-panel">
           <div className="mode-strip" aria-label="代理模式">
@@ -381,35 +392,69 @@ function AdvancedHome(props: HomeProps) {
           </div>
         </section>
 
-        <DashboardPanel className="runtime-panel" title="运行数据">
+        <HomeNetworkOverview snapshot={props.snapshot} phase={routePhase} rateHistory={rateHistory} />
+
+        <DashboardPanel
+          className="runtime-panel"
+          title="运行数据"
+          meta={
+            todayTotal > 0 ? <span className="runtime-today-total">今日 {formatBytes(todayTotal)}</span> : undefined
+          }
+        >
           <div className="runtime-metric-grid">
-            <RuntimeMetric label="今日上传" value={formatBytes(props.snapshot.traffic.todayUpload)} />
-            <RuntimeMetric label="今日下载" value={formatBytes(props.snapshot.traffic.todayDownload)} />
-            <RuntimeMetric label="累计上传" value={formatBytes(props.snapshot.traffic.totalUpload)} />
-            <RuntimeMetric label="累计下载" value={formatBytes(props.snapshot.traffic.totalDownload)} />
-            <RuntimeMetric label="上行" value={formatRate(props.snapshot.runtime?.uploadPerSecond)} variant="compact" />
-            <RuntimeMetric
-              label="下行"
-              value={formatRate(props.snapshot.runtime?.downloadPerSecond)}
-              variant="compact"
-            />
-            <RuntimeMetric
-              label="活动连接"
-              value={`${props.snapshot.runtime?.activeConnections ?? 0}`}
-              variant="compact"
-            />
-            <RuntimeMetric
-              label="常用节点"
-              value={mostUsedNode?.name ?? '暂无'}
-              detail={mostUsedNode ? formatBytes(mostUsedNode.upload + mostUsedNode.download) : undefined}
-              variant="node"
-            />
-            <RuntimeMetric
-              label="最长使用"
-              value={longestUsedNode?.name ?? '暂无'}
-              detail={longestUsedNode ? formatDuration(longestUsedNode.durationMs) : undefined}
-              variant="node"
-            />
+            <div className="runtime-traffic-row">
+              <RuntimeMetric label="今日上传" value={formatBytes(todayUpload)} variant="quad" />
+              <RuntimeMetric label="今日下载" value={formatBytes(todayDownload)} variant="quad" />
+              <RuntimeMetric label="累计上传" value={formatBytes(props.snapshot.traffic.totalUpload)} variant="quad" />
+              <RuntimeMetric
+                label="累计下载"
+                value={formatBytes(props.snapshot.traffic.totalDownload)}
+                variant="quad"
+              />
+            </div>
+            <div
+              className={`runtime-share-bar ${todayTotal > 0 ? 'has-data' : ''}`}
+              role="presentation"
+              aria-hidden="true"
+            >
+              {todayTotal > 0 && (
+                <>
+                  <span className="runtime-share-up" style={{ width: `${uploadShare}%` }} />
+                  <span className="runtime-share-down" style={{ width: `${100 - uploadShare}%` }} />
+                </>
+              )}
+            </div>
+            <div className="runtime-live-row">
+              <RuntimeMetric
+                label="实时上行"
+                value={formatRate(props.snapshot.runtime?.uploadPerSecond)}
+                variant="compact"
+              />
+              <RuntimeMetric
+                label="实时下行"
+                value={formatRate(props.snapshot.runtime?.downloadPerSecond)}
+                variant="compact"
+              />
+              <RuntimeMetric
+                label="活动连接"
+                value={`${props.snapshot.runtime?.activeConnections ?? 0}`}
+                variant="compact"
+              />
+            </div>
+            <div className="runtime-node-row">
+              <RuntimeMetric
+                label="常用节点"
+                value={mostUsedNode?.name ?? '暂无'}
+                detail={mostUsedNode ? formatBytes(mostUsedNode.upload + mostUsedNode.download) : undefined}
+                variant="node"
+              />
+              <RuntimeMetric
+                label="最长使用"
+                value={longestUsedNode?.name ?? '暂无'}
+                detail={longestUsedNode ? formatDuration(longestUsedNode.durationMs) : undefined}
+                variant="node"
+              />
+            </div>
           </div>
         </DashboardPanel>
 
@@ -458,6 +503,28 @@ function AdvancedHome(props: HomeProps) {
   );
 }
 
+function useRateHistory(snapshot: AppSnapshot): RateSample[] {
+  const running = snapshot.status === 'running';
+  const down = Math.max(0, snapshot.runtime?.downloadPerSecond ?? 0);
+  const up = Math.max(0, snapshot.runtime?.uploadPerSecond ?? 0);
+  const downTotal = snapshot.runtime?.downloadTotal ?? 0;
+  const upTotal = snapshot.runtime?.uploadTotal ?? 0;
+  const [history, setHistory] = useState<RateSample[]>(() => (running && (down > 0 || up > 0) ? [{ down, up }] : []));
+
+  useEffect(() => {
+    if (!running) {
+      setHistory((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
+    setHistory((prev) => {
+      if (prev.length === 0 && down === 0 && up === 0) return prev;
+      return [...prev.slice(-17), { down, up }];
+    });
+  }, [running, down, up, downTotal, upTotal]);
+
+  return history;
+}
+
 function RuntimeMetric({
   label,
   value,
@@ -467,10 +534,16 @@ function RuntimeMetric({
   label: string;
   value: string;
   detail?: string;
-  variant?: 'metric' | 'compact' | 'node';
+  variant?: 'metric' | 'quad' | 'compact' | 'node';
 }) {
   const variantClass =
-    variant === 'node' ? ' runtime-metric-node' : variant === 'compact' ? ' runtime-metric-compact' : '';
+    variant === 'node'
+      ? ' runtime-metric-node'
+      : variant === 'compact'
+        ? ' runtime-metric-compact'
+        : variant === 'quad'
+          ? ' runtime-metric-quad'
+          : '';
   return (
     <div className={`runtime-metric${variantClass}`}>
       <span className="label">{label}</span>
@@ -499,72 +572,6 @@ function getAdvancedConnectionPhase(props: HomeProps, running: boolean, failed: 
 function formatRate(bytesPerSecond = 0): string {
   if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '0B/s';
   return `${formatBytes(bytesPerSecond)}/s`;
-}
-
-function HomeNetworkOverview({ snapshot }: { snapshot: AppSnapshot }) {
-  const running = snapshot.status === 'running';
-  const network = snapshot.network;
-  const routeLabel = network?.region || network?.colo || (running ? '当前节点' : '等待连接');
-  const status = running ? 'running' : snapshot.status === 'failed' ? 'failed' : 'idle';
-  return (
-    <section className="home-overview-grid" aria-label="网络概览">
-      <div className={`route-map-panel is-${status}`}>
-        <div className="route-map-heading">
-          <div>
-            <span className="panel-kicker">连接路径</span>
-            <strong>{running ? '本地 → 代理节点' : '连接后显示线路'}</strong>
-          </div>
-          <span className="route-map-node">{snapshot.currentNode}</span>
-        </div>
-        <svg className="route-map" viewBox="0 0 520 210" role="img" aria-label={`本地到${routeLabel}的代理路径`}>
-          <path
-            className="route-map-land"
-            d="M34 78 63 54l45 8 31 29-18 22-35-4-18 28-31-14zm148-31 39-17 43 13 13 32-25 16-5 29-42-5-14-32zm160 48 29-20 56 9 50 27-23 17-37-3-17 28-42-14z"
-          />
-          <path className="route-map-line" d="M104 112 C185 42 297 46 414 106" pathLength="1" />
-          <circle className="route-map-pulse" cx="104" cy="112" r="8" />
-          <circle className="route-map-pulse route-map-pulse-proxy" cx="414" cy="106" r="8" />
-          <circle className="route-map-point" cx="104" cy="112" r="4" />
-          <circle className="route-map-point route-map-point-proxy" cx="414" cy="106" r="4" />
-          <text x="104" y="145" textAnchor="middle">
-            本地
-          </text>
-          <text x="414" y="139" textAnchor="middle">
-            {routeLabel}
-          </text>
-        </svg>
-        <div className="route-map-footer">
-          <span>
-            <i className="connection-phase-dot" aria-hidden="true" />
-            {running ? '线路正常' : snapshot.status === 'failed' ? '连接失败' : '未连接'}
-          </span>
-          <span>
-            {formatRate(snapshot.runtime?.downloadPerSecond)} ↓ · {formatRate(snapshot.runtime?.uploadPerSecond)} ↑
-          </span>
-        </div>
-      </div>
-      <div className="network-info-panel">
-        <div className="network-info-heading">
-          <span className="panel-kicker">网络信息</span>
-          <span>{running ? '实时' : '连接后更新'}</span>
-        </div>
-        <div className="network-info-list">
-          <NetworkInfoItem label="出口 IP" value={network?.publicIP || '连接后检测'} />
-          <NetworkInfoItem label="区域" value={network?.region || network?.colo || '等待线路信息'} />
-          <NetworkInfoItem label="DNS" value={network?.dnsEndpoint || network?.dnsMode || '系统 DNS'} />
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function NetworkInfoItem({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="network-info-item">
-      <span>{label}</span>
-      <strong title={value}>{value}</strong>
-    </div>
-  );
 }
 
 function NodeHealth({ snapshot }: { snapshot: AppSnapshot }) {

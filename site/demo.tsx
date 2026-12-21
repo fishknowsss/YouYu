@@ -40,7 +40,7 @@ function sanitizeDemoSnapshot(snapshot: AppSnapshot): AppSnapshot {
   };
 }
 
-const api = createDevYouYuApi({ preset: 'readme' });
+const api = createDevYouYuApi({ preset: 'readme', liveTraffic: true });
 const features: Record<string, string> = {
   getSnapshot: 'snapshot',
   start: 'connect',

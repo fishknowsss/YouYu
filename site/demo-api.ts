@@ -1,5 +1,6 @@
 import type {
   AppSnapshot,
+  AppSnapshotPatch,
   ConnectivityResult,
   ConnectivityServiceKey,
   MihomoMode,
@@ -47,8 +48,16 @@ const demoBandwidthByNode: Record<string, number> = {
 };
 
 export function createDevYouYuApi(
-  options: { preset?: 'readme'; updateStatus?: 'installing' | 'rerouting'; noticeTone?: 'info' | 'warning' } = {}
+  options: {
+    preset?: 'readme';
+    updateStatus?: 'installing' | 'rerouting';
+    noticeTone?: 'info' | 'warning';
+    liveTraffic?: boolean;
+  } = {}
 ): YouYuApi {
+  const patchListeners = new Set<(patch: AppSnapshotPatch) => void>();
+  let liveTimer: ReturnType<typeof setInterval> | undefined;
+  let liveTick = 0;
   let snapshot: AppSnapshot = {
     status: 'stopped',
     currentNode: '自动选择',
@@ -160,6 +169,8 @@ export function createDevYouYuApi(
   const demoNetworkNodes = [
     { match: ['新加坡', 'sg'], publicIP: '198.51.100.18', region: '新加坡', colo: 'SIN' },
     { match: ['美国', 'us'], publicIP: '192.0.2.42', region: '美国', colo: 'SJC' },
+    { match: ['台湾', 'tw'], publicIP: '198.51.100.56', region: '中国台湾', colo: 'TPE' },
+    { match: ['韩国', 'kr'], publicIP: '203.0.113.64', region: '韩国', colo: 'ICN' },
     { match: ['香港', 'hk'], publicIP: '203.0.113.88', region: '中国香港', colo: 'HKG' }
   ];
 
@@ -215,12 +226,50 @@ export function createDevYouYuApi(
     };
   }
 
+  function emitDemoTrafficTick() {
+    if (snapshot.status !== 'running' || patchListeners.size === 0) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    liveTick += 1;
+    const wave = [0.84, 0.96, 1.08, 0.92, 1.14, 1.02, 0.88, 1.06][liveTick % 8];
+    const upWave = [0.78, 0.92, 1.05, 0.86, 1.12, 0.94, 0.82, 1.0][liveTick % 8];
+    const downPerSecond = Math.round(8.6 * 1024 * 1024 * wave);
+    const upPerSecond = Math.round(420 * 1024 * upWave);
+    snapshot = {
+      ...snapshot,
+      runtime: {
+        ...snapshot.runtime,
+        uploadPerSecond: upPerSecond,
+        downloadPerSecond: downPerSecond,
+        uploadTotal: snapshot.runtime.uploadTotal + upPerSecond,
+        downloadTotal: snapshot.runtime.downloadTotal + downPerSecond
+      }
+    };
+    const patch: AppSnapshotPatch = { runtime: structuredClone(snapshot.runtime) };
+    patchListeners.forEach((listener) => listener(patch));
+  }
+
+  function ensureLiveTraffic() {
+    if (!options.liveTraffic || liveTimer || patchListeners.size === 0) return;
+    liveTimer = setInterval(emitDemoTrafficTick, 1800);
+  }
+
   return {
     async getSnapshot() {
       return structuredClone(snapshot);
     },
     onSnapshotUpdated() {
       return () => undefined;
+    },
+    onSnapshotPatch(listener) {
+      patchListeners.add(listener);
+      ensureLiveTraffic();
+      return () => {
+        patchListeners.delete(listener);
+        if (patchListeners.size === 0 && liveTimer) {
+          clearInterval(liveTimer);
+          liveTimer = undefined;
+        }
+      };
     },
     async start() {
       requireSubscription();
