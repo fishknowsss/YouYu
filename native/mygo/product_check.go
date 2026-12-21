@@ -589,18 +589,17 @@ func checkProductWindow() error {
 		switch name {
 		case "cloud", "register", "account", "device", "switch", "config":
 			result, err := nativeEval(w, `
-				const panel = document.querySelector('.cloud-panel[open]');
-				if (!panel) return 'missing dialog';
-				const glass = panel.querySelector(':scope > .mac-material');
-				if (!glass || getComputedStyle(glass).overflow === 'visible') return 'unbounded glass';
+				const panel = document.querySelector('.settings-panel');
+				const tab = document.querySelector('.settings-cloud-tab');
+				if (!panel || !tab) return 'missing cloud tab';
 				const dx = panel.scrollWidth - panel.clientWidth;
 				const dy = panel.scrollHeight - panel.clientHeight;
 				const box = panel.getBoundingClientRect();
-				if (dx || dy || box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight)
+				if (dx > 1 || dy > 2 || box.left < 0 || box.top < 0 || box.right > innerWidth + 1 || box.bottom > innerHeight + 1)
 					return [innerWidth, innerHeight, dx, dy].join(',');
 				return 'ok';`)
 			if err != nil || result != "ok" {
-				return fmt.Errorf("%s dialog layout (width,height,overflow x,y): %v %v", name, result, err)
+				return fmt.Errorf("%s cloud tab layout (width,height,overflow x,y): %v %v", name, result, err)
 			}
 		}
 		if os.Getenv("YOUYU_VERIFY_CAPTURE") != "1" {
@@ -664,21 +663,21 @@ func checkProductWindow() error {
 	if err := capture("home"); err != nil {
 		return err
 	}
-	if err := check("private entry", `const b=document.querySelector(".version-chip");b.focus();for(let i=0;i<6;i++)b.click();if(document.querySelector("dialog"))return false;b.click();return true;`); err != nil {
+	if err := check("private entry", `const b=document.querySelector(".version-chip");b.focus();for(let i=0;i<6;i++)b.click();if(document.querySelector(".settings-cloud-tab"))return false;b.click();return true;`); err != nil {
 		return err
 	}
-	if err := until(`return !!document.querySelector(".cloud-panel[open]");`); err != nil {
-		return fmt.Errorf("cloud panel did not open: %w", err)
+	if err := until(`return !!document.querySelector(".settings-cloud-tab");`); err != nil {
+		return fmt.Errorf("cloud tab did not open: %w", err)
 	}
-	if err := check("native modal containment", `const dialog=document.querySelector('.cloud-panel');document.querySelector('.version-chip').focus();
-        return dialog.matches(':modal')&&document.activeElement===dialog&&document.querySelector('.app-shell').inert&&
-            !dialog.querySelector('form')&&!Array.from(document.querySelectorAll('button')).some(b=>b.textContent==="同步");`); err != nil {
+	if err := check("unified cloud tab", `const tab=document.querySelector('.settings-cloud-tab');
+        return !!tab && !document.querySelector('dialog') &&
+            !tab.querySelector('form') && !Array.from(document.querySelectorAll('.settings-panel button')).some(b=>b.textContent==="同步");`); err != nil {
 		return err
 	}
 	if err := capture("cloud"); err != nil {
 		return err
 	}
-	if err := check("opt in", `const b=document.querySelector(".cloud-panel .wide-button"); if (b?.textContent!=="启用") return false; b.click();return true;`); err != nil {
+	if err := check("opt in", `const b=document.querySelector(".settings-cloud-tab .wide-button"); if (b?.textContent!=="启用") return false; b.click();return true;`); err != nil {
 		return err
 	}
 	if err := until(`return document.activeElement===document.querySelector('.registration-form input[name="name"]') && !!document.activeElement;`); err != nil {
@@ -737,7 +736,7 @@ if (b.disabled || b.textContent!=="停用" || !document.querySelector(".cloud-ac
 b.click();return true;`); err != nil {
 			return err
 		}
-		if err := until(`const s=await window.youyu.getSnapshot();return !s.cloudEnabled&&!s.trafficIdentity&&!s.userNotice&&!s.remoteSubscriptionUrl&&document.querySelector(".cloud-panel .wide-button")?.textContent==="启用"`); err != nil {
+		if err := until(`const s=await window.youyu.getSnapshot();return !s.cloudEnabled&&!s.trafficIdentity&&!s.userNotice&&!s.remoteSubscriptionUrl&&!document.querySelector(".settings-cloud-tab")&&!!document.querySelector(".settings-general-tab")`); err != nil {
 			return fmt.Errorf("did not restore local profile: %w", err)
 		}
 		pauseSync.Store(false)
@@ -757,13 +756,7 @@ b.click();return true;`); err != nil {
 			return fmt.Errorf("disabled notice persisted: %w", err)
 		}
 	}
-	if err := check("close", `document.querySelector(".cloud-close").click();return true;`); err != nil {
-		return err
-	}
-	if err := until(`return !document.querySelector(".cloud-panel")&&document.activeElement===document.querySelector(".version-chip");`); err != nil {
-		return fmt.Errorf("version focus not restored: %w", err)
-	}
-	for _, label := range []string{"节点", "测试", "桌宠", "设置"} {
+	for _, label := range []string{"节点", "连接", "测试", "桌宠", "设置"} {
 		title := label
 		if label == "桌宠" {
 			title = "桌宠预览"
@@ -783,8 +776,16 @@ b.click();return true;`); err != nil {
 			}
 		}
 	}
-	if err := check("local settings", `return !Array.from(document.querySelectorAll(".settings-panel button")).some(b=>b.textContent==="同步") && !!document.querySelector(".mac-tun-control");`); err != nil {
+	if err := check("local settings", `
+const tabs=Array.from(document.querySelectorAll('.settings-tabs button[role="tab"]'));
+if(tabs.length!==3) return false;
+if(Array.from(document.querySelectorAll(".settings-panel button")).some(b=>b.textContent==="同步")) return false;
+tabs[2].click();
+return true;`); err != nil {
 		return err
+	}
+	if err := until(`return !!document.querySelector('.settings-network-tab [role="switch"][aria-label="TUN 模式"]');`); err != nil {
+		return fmt.Errorf("local settings TUN control missing: %w", err)
 	}
 	if updatePublicKey == "" {
 		if err := check("local update channel", fmt.Sprintf(`const s=await window.youyu.checkForUpdates();return s.update.updateChannel===%q&&s.update.message==='此本机版本使用手动更新';`, biz.UpdateChannel())); err != nil {

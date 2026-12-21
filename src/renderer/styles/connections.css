@@ -162,15 +162,15 @@
 }
 
 .connections-table .col-rule {
-  width: 17%;
+  width: 19%;
 }
 
 .connections-table .col-exit {
-  width: 14%;
+  width: 12%;
 }
 
 .connections-table .col-rate {
-  width: 16%;
+  width: 13%;
 }
 
 .connections-table .col-traffic {
@@ -178,7 +178,7 @@
 }
 
 .connections-table .col-duration {
-  width: 7%;
+  width: 58px;
   text-align: right;
 }
 
@@ -231,10 +231,15 @@
   line-height: 14px;
 }
 
-.conn-rule-text,
-.conn-traffic-text,
-.conn-duration-text {
-  display: block;
+.conn-rule-cell,
+.conn-traffic-cell {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.conn-rule-payload,
+.conn-traffic-down {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -242,10 +247,28 @@
   color: var(--ink-soft);
   font-size: 11.5px;
   font-weight: 500;
+  line-height: 15px;
+}
+
+.conn-rule-kind,
+.conn-traffic-up {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 13px;
 }
 
 .conn-duration-text {
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
   color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
 }
 
 .conn-exit-pill {

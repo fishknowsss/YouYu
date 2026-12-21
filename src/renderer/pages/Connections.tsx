@@ -393,9 +393,16 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
                         </div>
                       </td>
                       <td className="col-rule">
-                        <span className="conn-rule-text" title={ruleText}>
-                          {ruleText}
-                        </span>
+                        <div className="conn-rule-cell" title={ruleText}>
+                          {conn.rulePayload?.trim() ? (
+                            <>
+                              <span className="conn-rule-payload">{conn.rulePayload.trim()}</span>
+                              <span className="conn-rule-kind">{conn.rule.trim()}</span>
+                            </>
+                          ) : (
+                            <span className="conn-rule-payload">{conn.rule.trim() || '—'}</span>
+                          )}
+                        </div>
                       </td>
                       <td className="col-exit">
                         <span className={`conn-exit-pill${direct ? ' is-direct' : ''}`} title={fullChain}>
@@ -413,12 +420,13 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
                         </div>
                       </td>
                       <td className="col-traffic">
-                        <span
-                          className="conn-traffic-text"
+                        <div
+                          className="conn-traffic-cell"
                           title={`下载 ${formatBytes(conn.download)} / 上传 ${formatBytes(conn.upload)}`}
                         >
-                          ↓{formatBytes(conn.download)} ↑{formatBytes(conn.upload)}
-                        </span>
+                          <span className="conn-traffic-down">↓ {formatBytes(conn.download)}</span>
+                          <span className="conn-traffic-up">↑ {formatBytes(conn.upload)}</span>
+                        </div>
                       </td>
                       <td className="col-duration">
                         <span className="conn-duration-text">{formatConnectionDuration(conn.start, nowMs)}</span>

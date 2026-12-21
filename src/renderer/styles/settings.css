@@ -27,7 +27,7 @@
   position: relative;
   isolation: isolate;
   display: inline-grid;
-  grid-template-columns: repeat(var(--tab-count), minmax(88px, auto));
+  grid-template-columns: repeat(var(--tab-count), minmax(96px, 1fr));
   align-items: center;
   height: 36px;
   padding: 3px;
@@ -36,10 +36,6 @@
   background: var(--mac-track-bg, var(--surface-raised));
   box-shadow: var(--mac-track-shadow, none);
   flex: none;
-}
-
-.settings-tabs > .mac-material {
-  display: none;
 }
 
 .settings-tabs-thumb {

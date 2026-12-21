@@ -69,12 +69,23 @@ return true;`, dark))
 			return err
 		}
 		if !dark {
-			for _, pair := range [][2]string{{"节点", "appearance-light-nodes"}, {"测试", "appearance-light-test"}, {"桌宠", "appearance-light-pet"}, {"设置", "appearance-light-settings"}} {
-				if _, err := nativeEval(d.main, fmt.Sprintf(`Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent==='%s').click();return true;`, pair[0])); err != nil {
+			for _, pair := range [][2]string{{"节点", "appearance-light-nodes"}, {"连接", "appearance-light-connections"}, {"测试", "appearance-light-test"}, {"桌宠", "appearance-light-pet"}, {"设置", "appearance-light-settings"}} {
+				if _, err := nativeEval(d.main, fmt.Sprintf(`Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent.trim()==='%s').click();return true;`, pair[0])); err != nil {
 					return err
 				}
 				if err := settlePresentation(d); err != nil {
 					return err
+				}
+				if pair[0] == "连接" {
+					if _, err := nativeEval(d.main, `
+const ws=document.querySelector('.connections-workspace');
+if(!ws) throw new Error('Missing connections workspace');
+if(ws.scrollWidth>ws.clientWidth+1) throw new Error('Connections horizontal overflow');
+const main=document.querySelector('.main-surface');
+if(main.scrollWidth>main.clientWidth+1) throw new Error('Main surface horizontal overflow on connections');
+return true;`); err != nil {
+						return fmt.Errorf("connections page lint: %w", err)
+					}
 				}
 				if pair[0] == "节点" {
 					if _, err := nativeEval(d.main, `
@@ -142,28 +153,35 @@ return true;`); err != nil {
 				}
 				if pair[0] == "设置" {
 					if _, err := nativeEval(d.main, `
-const btns=Array.from(document.querySelectorAll('.settings-panel .settings-row > button, .settings-panel .settings-diagnostics-export, .settings-panel .update-row > button, .settings-panel .update-action-group button'));
-if(btns.length!==4 || !['.settings-action-save','.settings-action-repair','.settings-action-export','.settings-action-update'].every((name,i)=>btns[i].matches(name)))throw new Error('Missing settings actions');
-if([...document.querySelectorAll('.settings-panel button')].some(b=>b.textContent.trim()==='同步'))throw new Error('Sync outside cloud module');
-const rects=btns.map(b=>b.getBoundingClientRect());
-for(const r of rects){
-  if(Math.abs(r.height-rects[0].height)>1.5) throw new Error('Settings button heights mismatch: '+rects.map(x=>x.height.toFixed(1)).join(','));
-}
-// The refresh row no longer has a separate sync button. Compare that
-// control with the other rows while keeping all action buttons aligned.
-const refresh=document.querySelectorAll('.settings-row.settings-control-row .mac-seg-control')[1].getBoundingClientRect();
-const rows=[rects[0],refresh,...rects.slice(1)];
-const step=rows[1].top-rows[0].top;
-if(step<=rects[0].height || rows.some((r,i)=>Math.abs(r.top-rows[0].top-i*step)>2))throw new Error('Settings row spacing unequal');
-if(rects.some(r=>Math.abs(r.right-rects[0].right)>1))throw new Error('Settings buttons misaligned');
+const tabs=Array.from(document.querySelectorAll('.settings-tabs button[role="tab"]'));
+const labels=tabs.map(t=>t.textContent.trim());
+if(labels.join(',')!=='常规,订阅,网络与高级') throw new Error('Unexpected default settings tabs: '+labels.join(','));
+if([...document.querySelectorAll('.settings-panel button')].some(b=>b.textContent.trim()==='同步')) throw new Error('Sync outside cloud module');
+const checkFit=(name)=>{
+  const panel=document.querySelector('.settings-panel');
+  const body=document.querySelector('.settings-tab-body');
+  if(!panel || !body) throw new Error('Missing settings panel in '+name);
+  if(panel.scrollWidth>panel.clientWidth+1 || body.scrollWidth>body.clientWidth+1) throw new Error('Horizontal overflow in settings '+name);
+  if(body.scrollHeight>body.clientHeight+2) throw new Error('Vertical scroll overflow in settings '+name+': '+body.scrollHeight+' > '+body.clientHeight);
+};
+checkFit('常规');
 const ucEl=document.querySelector('.settings-panel .update-copy');
-const uc=ucEl.getBoundingClientRect();
-if(Math.abs(uc.height-rects[0].height)>1.5) throw new Error('Update row height mismatch: '+uc.height.toFixed(1)+' vs '+rects[0].height.toFixed(1));
-if(ucEl.textContent.includes('当前版本')) throw new Error('Update row should not repeat version number: '+ucEl.textContent);
-const tunOff=document.querySelector('.mac-tun-control .mac-seg-option:first-of-type');
-if(!tunOff || tunOff.textContent.trim()!=='关闭') throw new Error('TUN off label should be 关闭, got '+tunOff?.textContent);
+if(ucEl && ucEl.textContent.includes('当前版本')) throw new Error('Update row should not repeat version number: '+ucEl.textContent);
+tabs[2].click();
+await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+checkFit('网络与高级');
+if(!document.querySelector('.settings-network-tab [role="switch"][aria-label="TUN 模式"]')) throw new Error('Missing TUN switch in 网络与高级');
+tabs[1].click();
+await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+const subPanel=document.querySelector('.settings-panel');
+if(subPanel.scrollWidth>subPanel.clientWidth+1) throw new Error('Horizontal overflow in settings 订阅');
+tabs[0].click();
+await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
 return true;`); err != nil {
 						return fmt.Errorf("settings page lint: %w", err)
+					}
+					if err := settlePresentation(d); err != nil {
+						return err
 					}
 				}
 				if err := screenshot(d.main, pair[1]); err != nil {
@@ -198,12 +216,14 @@ return true;`); err != nil {
 		return err
 	}
 	if _, err := nativeEval(d.main, `
-const controls=Array.from(document.querySelectorAll('.settings-panel .mac-seg-control'));
-if(controls.length<3) throw new Error('Expected 3 segmented sliders in Settings, got '+controls.length);
-const tunOn=document.querySelector('.mac-tun-control button:nth-of-type(2)');
-tunOn.click();
-await new Promise(requestAnimationFrame);
-if(tunOn.getAttribute('aria-checked')!=='true' || !document.querySelector('.mac-tun-control.is-tone-emerald')) throw new Error('TUN slider did not switch to emerald active tone');
+const tabs=Array.from(document.querySelectorAll('.settings-tabs button[role="tab"]'));
+if(tabs.length!==3) throw new Error('Expected 3 default tabs in Settings, got '+tabs.length);
+tabs[2].click();
+await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+const tunSwitch=document.querySelector('.settings-network-tab [role="switch"][aria-label="TUN 模式"]');
+if(!tunSwitch) throw new Error('Missing TUN switch in dark settings');
+tabs[0].click();
+await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
 return true;`); err != nil {
 		return err
 	}
@@ -213,20 +233,12 @@ return true;`); err != nil {
 	if err := screenshot(d.main, "appearance-dark-settings"); err != nil {
 		return err
 	}
-	if _, err := nativeEval(d.main, `
-const tunOff=document.querySelector('.mac-tun-control button:nth-of-type(1)');
-tunOff.click();
-await new Promise(requestAnimationFrame);
-if(tunOff.getAttribute('aria-checked')!=='true') throw new Error('TUN slider did not restore idle state');
-return true;`); err != nil {
-		return err
-	}
-	for _, label := range []string{"节点", "测试", "桌宠"} {
+	for _, label := range []string{"节点", "连接", "测试", "桌宠"} {
 		title := label
 		if label == "桌宠" {
 			title = "桌宠预览"
 		}
-		if _, err := nativeEval(d.main, fmt.Sprintf(`Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent==='%s').click();return true;`, label)); err != nil {
+		if _, err := nativeEval(d.main, fmt.Sprintf(`Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent.trim()==='%s').click();return true;`, label)); err != nil {
 			return err
 		}
 		if err := nativeUntil(func() bool {
@@ -242,6 +254,10 @@ return true;`); err != nil {
 			if err := screenshot(d.main, "appearance-dark-nodes"); err != nil {
 				return err
 			}
+		} else if label == "连接" {
+			if err := screenshot(d.main, "appearance-dark-connections"); err != nil {
+				return err
+			}
 		} else if label == "测试" {
 			if err := screenshot(d.main, "appearance-dark-test"); err != nil {
 				return err
@@ -252,7 +268,7 @@ return true;`); err != nil {
 			}
 		}
 		if _, err := nativeEval(d.main, `
-for(const element of document.querySelectorAll('.node,.route-test-table,.test-summary-item,.pet-preview-card,.pet-preview-large,.pet-preview-detail')) {
+for(const element of document.querySelectorAll('.node,.connections-panel,.route-test-table,.test-summary-item,.pet-preview-card,.pet-preview-large,.pet-preview-detail,.settings-group')) {
   const color=getComputedStyle(element).backgroundColor.match(/[\d.]+/g).map(Number);
   if(color[0]>180&&color[1]>180&&color[2]>180)throw new Error('Light surface left in dark page: '+element.className);
 }

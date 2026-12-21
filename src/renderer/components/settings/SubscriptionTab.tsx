@@ -281,7 +281,7 @@ export function SubscriptionTab({
                 {onCancelSave ? '取消保存' : '取消'}
               </button>
               <button type="submit" className="wide-button" disabled={busy}>
-                {busy && busyLabel === '保存中' ? '保存中' : '保存'}
+                {busy && (busyLabel === '保存中' || busyLabel === '保存订阅中') ? '保存中' : '保存'}
               </button>
             </div>
           </div>

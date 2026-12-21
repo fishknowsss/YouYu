@@ -12,7 +12,6 @@ import { CloudTab } from '../components/settings/CloudTab';
 import { GeneralTab } from '../components/settings/GeneralTab';
 import { NetworkTab } from '../components/settings/NetworkTab';
 import { ruleProfileOptions, SubscriptionTab } from '../components/settings/SubscriptionTab';
-import { DesktopMaterial } from '../desktop/Material';
 
 export { ruleProfileOptions };
 
@@ -139,7 +138,6 @@ function SettingsView({
             }
             onKeyDown={handleTabKeyDown}
           >
-            <DesktopMaterial kind="selection" />
             <span className="settings-tabs-thumb" aria-hidden="true" />
             {tabs.map((tab) => {
               const selected = tab.key === currentTab;

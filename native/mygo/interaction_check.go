@@ -27,7 +27,7 @@ return b.left>=0 && b.right<=innerWidth-inset && (window.mygo.platform!=="win32"
 	if err := check("first use action", `document.querySelector(".easy-power-button").click();return true;`); err != nil {
 		return err
 	}
-	if err := until(`return !document.documentElement.dataset.youyuTransition && document.activeElement?.matches(".advanced-shell .settings-subscription-field input");`); err != nil {
+	if err := until(`return !document.documentElement.dataset.youyuTransition && document.activeElement?.matches('.advanced-shell .subscription-editor input');`); err != nil {
 		return fmt.Errorf("missing first-use subscription focus: %w", err)
 	}
 	if err := check("return to compact", `document.querySelector(".mac-mode-button").click();return true;`); err != nil {
@@ -82,18 +82,34 @@ func verifyCoreRecovery(check func(string, string) error, until func(string) err
 		return fmt.Errorf("reconnect failed: %w", err)
 	}
 	desktop.openSettingsFromMenu()
-	if err := until(`return !document.documentElement.dataset.youyuTransition && !!document.querySelector(".advanced-shell .settings-subscription-field input")`); err != nil {
+	if err := until(`return !document.documentElement.dataset.youyuTransition && !!document.querySelector(".advanced-shell .settings-panel")`); err != nil {
 		return fmt.Errorf("native settings event: %w", err)
 	}
-	const draft = `const input=document.querySelector(".settings-subscription-field input");const button=document.querySelector(".settings-action-save:enabled");`
+	if err := check("open subscription editor", `
+		Array.from(document.querySelectorAll('.settings-tabs button[role="tab"]')).find(b=>b.textContent.trim()==="订阅").click();
+		return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !!document.querySelector(".subscription-item-actions button");`); err != nil {
+		return err
+	}
+	if err := check("edit active subscription", `
+		const edit=Array.from(document.querySelectorAll(".subscription-item-actions button")).find(b=>b.textContent.trim()==="编辑");
+		if(!edit)return false;edit.click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !!document.querySelector(".settings-subscription-field input");`); err != nil {
+		return err
+	}
+	const draft = `const input=document.querySelector(".settings-subscription-field input");const saveBtn=document.querySelector('.subscription-editor button[type="submit"]');const cancelBtn=document.querySelector('.subscription-editor-actions .secondary-button');`
 	if err := verifyCanceledSubscription(check, until, draft+`
 		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,input.value+"?replace=1");
 		input.dispatchEvent(new Event("input",{bubbles:true}));
-		await Promise.resolve();button.click();return true;`,
-		draft+`if(button?.textContent!=="取消保存")return false;button.click();return true;`,
-		draft+`if(button?.textContent!=="保存" || !input.value.endsWith("?replace=1"))return false;
+		await Promise.resolve();saveBtn.click();return true;`,
+		draft+`if(cancelBtn?.textContent!=="取消保存")return false;cancelBtn.click();return true;`,
+		draft+`if(saveBtn?.disabled || cancelBtn?.textContent!=="取消" || !input.value.endsWith("?replace=1"))return false;
 		const state=await window.youyu.getSnapshot();
-		return state.status==="running" && state.subscriptionUrl+"?replace=1"===input.value && document.querySelector(".settings-action-status")?.textContent==="已取消";`); err != nil {
+		return state.status==="running" && state.subscriptionUrl+"?replace=1"===input.value && document.querySelector(".settings-top-status")?.textContent==="已取消";`); err != nil {
 		return fmt.Errorf("cancel settings replacement: %w", err)
 	}
 	fmt.Println("Canceled subscription replacement and retained both the active session and the edited address")
@@ -474,19 +490,19 @@ func checkDeliveryWindow(check func(string, string) error, until func(string) er
 		if err := check("cloud entry", `const b=document.querySelector(".version-chip");for(let i=0;i<7;i++)b.click();return true;`); err != nil {
 			return err
 		}
-		return until(`return !!document.querySelector(".cloud-panel[open]");`)
+		return until(`return !!document.querySelector(".settings-cloud-tab");`)
 	}
 	closePanel := func() error {
-		if err := check("close opt-in", `document.querySelector(".cloud-close:enabled").click();return true;`); err != nil {
+		if err := check("close opt-in", `const cancel=document.querySelector(".cloud-optin-actions .secondary-button:enabled"); if(cancel){cancel.click();return true;} Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="首页").click();return true;`); err != nil {
 			return err
 		}
-		return until(`return !document.querySelector(".cloud-panel");`)
+		return until(`return !document.querySelector(".settings-cloud-tab");`)
 	}
 	enable := func() error {
 		if err := open(); err != nil {
 			return err
 		}
-		return check("enable cloud", `const b=document.querySelector(".cloud-panel .wide-button:enabled");if(b?.textContent!=="启用")return false;b.click();return true;`)
+		return check("enable cloud", `const b=document.querySelector(".settings-cloud-tab .wide-button:enabled");if(b?.textContent!=="启用")return false;b.click();return true;`)
 	}
 	for _, suffix := range []string{"/missing", "/bad"} {
 		if err := check("store policy "+suffix, fmt.Sprintf(`const api=window.youyu;
@@ -500,7 +516,7 @@ func checkDeliveryWindow(check func(string, string) error, until func(string) er
 		if err := enable(); err != nil {
 			return err
 		}
-		if err := until(`const panel=document.querySelector(".cloud-panel");
+		if err := until(`const panel=document.querySelector(".settings-cloud-tab");
 			const msg=panel?.querySelector(".cloud-status")?.textContent||"";
 			return msg.includes("云服务")&&msg.includes("失败")&&!panel.textContent.includes("已同步")&&panel.querySelector(".wide-button:enabled")?.textContent==="启用";`); err != nil {
 			msg, _ := nativeEval(desktop.main, `return document.querySelector(".cloud-status")?.textContent;`)
@@ -535,7 +551,7 @@ func checkDeliveryWindow(check func(string, string) error, until func(string) er
 	const choice = `const b=document.querySelector(".cloud-local-choice button:enabled");
 		return b?.textContent==="本机连接" && b.getBoundingClientRect().bottom<=innerHeight &&
 			document.querySelector(".cloud-local-choice")?.textContent.includes("停用云服务") &&
-			!document.querySelector(".cloud-panel").textContent.includes("已同步");`
+			!document.querySelector(".settings-cloud-tab").textContent.includes("已同步");`
 	if err := until(choice); err != nil {
 		return fmt.Errorf("no explicit local choice: %w", err)
 	}
@@ -571,7 +587,7 @@ func checkDeliveryWindow(check func(string, string) error, until func(string) er
 	if err := check("choose local connection", `document.querySelector(".cloud-local-choice button").click();return true;`); err != nil {
 		return err
 	}
-	if err := until(`return !document.querySelector(".cloud-panel")&&!!document.querySelector(".power-button.running");`); err != nil {
+	if err := until(`return !document.querySelector(".settings-cloud-tab")&&!!document.querySelector(".power-button.running");`); err != nil {
 		return fmt.Errorf("local start not visible: %w", err)
 	}
 	if err := check("local choice preserved settings", running); err != nil {

@@ -153,8 +153,11 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const setPage = useCallback(
     (nextPage: PageKey) => {
       setPageState(nextPage);
-      if (nextPage !== 'settings' && !snapshotStore.getSnapshot().cloudEnabled) {
-        setCloudTabRevealed(false);
+      if (nextPage !== 'settings') {
+        setSubscriptionFocusNonce(0);
+        if (!snapshotStore.getSnapshot().cloudEnabled) {
+          setCloudTabRevealed(false);
+        }
       }
     },
     [snapshotStore]
@@ -611,14 +614,20 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   );
 
   const saveSubscriptionProfile = useCallback(
-    (input: SubscriptionProfileInput) =>
-      runAction((api, request) => trackSubscription(request, api.saveSubscriptionProfile(input, request)), '已保存', {
-        workingMessage: '保存中',
-        timeoutLabel: '保存订阅',
-        messageSink: setSettingsMessage,
-        cancellable: true
-      }),
-    [runAction, trackSubscription]
+    (input: SubscriptionProfileInput) => {
+      const replace = input.kind === 'url' && snapshotStore.getSnapshot().status === 'running';
+      return runAction(
+        (api, request) => trackSubscription(request, api.saveSubscriptionProfile(input, request)),
+        '已保存',
+        {
+          workingMessage: replace ? '保存订阅中' : '保存中',
+          timeoutLabel: '保存订阅',
+          messageSink: setSettingsMessage,
+          cancellable: true
+        }
+      );
+    },
+    [runAction, snapshotStore, trackSubscription]
   );
 
   const selectSubscriptionProfile = useCallback(
