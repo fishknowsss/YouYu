@@ -10,12 +10,12 @@
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/mac/easy-light.webp" alt="浅色小白模式，点击中央按钮启动代理"><br><b>小白模式</b>　用一个按钮完成连接与停止。</td>
-<td width="50%"><img src="docs/screenshots/mac/easy-dark.webp" alt="深色小白模式，点击中央按钮启动代理"><br><b>小白模式</b>　深色外观跟随系统切换。</td>
+<td width="50%"><img src="docs/screenshots/mac/easy-light.webp" alt="浅色简洁视图，点击中央按钮启动代理"><br><b>简洁视图</b>　用一个按钮完成连接与停止。</td>
+<td width="50%"><img src="docs/screenshots/mac/easy-dark.webp" alt="深色简洁视图，点击中央按钮启动代理"><br><b>简洁视图</b>　深色外观跟随系统切换。</td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/screenshots/mac/home-light.webp" alt="浅色专业首页，显示当前节点、延迟、代理模式和流量"><br><b>首页</b>　节点、延迟、模式和流量一屏可见。</td>
-<td width="50%"><img src="docs/screenshots/mac/home-dark.webp" alt="深色专业首页，显示当前节点、延迟、代理模式和流量"><br><b>首页</b>　状态、错误和下一步操作清楚呈现。</td>
+<td width="50%"><img src="docs/screenshots/mac/home-light.webp" alt="浅色专业视图首页，显示连接路径、出口网络、代理模式、实时流量和诊断"><br><b>首页</b>　连接路径、出口网络、流量与诊断一屏呈现。</td>
+<td width="50%"><img src="docs/screenshots/mac/home-dark.webp" alt="深色专业视图首页，显示连接路径、出口网络、代理模式、实时流量和诊断"><br><b>首页</b>　状态、错误和下一步操作清楚呈现。</td>
 </tr>
 <tr>
 <td width="50%"><img src="docs/screenshots/mac/nodes-light.webp" alt="浅色节点列表，按延迟排序并支持测速"><br><b>节点</b>　按延迟排序，手动选择或自动测速。</td>
@@ -42,8 +42,8 @@
 <!-- published -->
 | 平台 | 安装包 | 发布说明 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [下载 YouYu 2.0.2](https://github.com/fishknowsss/YouYu/releases/download/v2.0.2/YouYu-2.0.2-x64.exe) | [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.2) |
-| macOS 14+ Apple Silicon | [下载 YouYu 2.0.2](https://github.com/fishknowsss/YouYu/releases/download/v2.0.2/YouYu-2.0.2-arm64.dmg) | [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.2) |
+| Windows 10 / 11 x64 | [下载 YouYu 2.0.3](https://github.com/fishknowsss/YouYu/releases/download/v2.0.3/YouYu-2.0.3-x64.exe) | [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.3) |
+| macOS 14+ Apple Silicon | [下载 YouYu 2.0.3](https://github.com/fishknowsss/YouYu/releases/download/v2.0.3/YouYu-2.0.3-arm64.dmg) | [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.0.3) |
 <!-- /published -->
 
 Mac 版适用于 Apple Silicon（ARM64），打开 DMG 后拖入“应用程序”。Windows 版适用于 Intel 或 AMD 的 x86-64 电脑，运行 EXE 安装到当前用户目录。
@@ -52,25 +52,16 @@ Mac 版适用于 Apple Silicon（ARM64），打开 DMG 后拖入“应用程序�
 
 ## 第一次连接
 
-1. 在窗口顶部切到专业模式，打开“设置”，粘贴订阅地址并保存。
+1. 在窗口顶部切到专业视图，打开“设置”，粘贴订阅地址并保存。
 2. 回到首页，选择“规则”，点“启动代理”。如果系统请求修改网络配置，请核对发起应用。Mac 的 TUN 另需授权。
 3. 访问不顺时，到“节点”里点“全部测速”，换个节点，再到“测试”里检查目标网站。需要获取最新节点时，点“更新订阅”。
 
 关闭窗口后，代理可以继续运行。用菜单栏或系统托盘切换节点、启停代理或隐藏桌宠。双击小鱿鱼可打开主窗口。
 
 <details>
-<summary>查看桌宠与设置</summary>
-
-| 桌宠的 24 种动作 | 本机订阅、刷新间隔和 TUN |
-| --- | --- |
-| ![桌宠预览](docs/screenshots/mac/pet-light.webp) | ![设置页](docs/screenshots/mac/settings-dark.webp) |
-
-</details>
-
-<details>
 <summary>本机设置和云端配置有什么区别？</summary>
 
-默认无需登记，订阅保存在本机。需要使用云服务时，在专业模式左下角连续点击版本号 7 次，打开云服务面板。启用后可管理身份和设备、同步订阅与配置、上报用量并接收通知。
+默认无需登记，订阅保存在本机。需要使用云服务时，在专业视图左下角连续点击版本号 7 次，打开云服务面板。启用后可管理身份和设备、同步订阅与配置、上报用量并接收通知。
 
 云端提供的订阅和规则在设置页只读。获得编辑权限后，在“云服务”中打开“云端配置”修改。停用后恢复本机设置，保留原身份和待报用量，停用期间的用量只记在本机。软件更新独立工作。
 
@@ -88,7 +79,7 @@ Mac 版适用于 Apple Silicon（ARM64），打开 DMG 后拖入“应用程序�
 <a id="upgrade"></a>
 ## 从 1.x 升级
 
-2.0.0 和 2.0.1 用户可在软件内检查更新，直接下载并安装 2.0.2。macOS 1.8.21 用户也可在设置中检查更新，直接迁移到 2.0.2。Windows 1.x 使用旧 Electron 安装协议，无法安全接收 MyGo 安装包，首次迁移仍需下载安装包。升级前请停止代理、同步用量、关闭旧版开机启动并退出，备份旧应用和完整数据目录。两代应用请勿同时运行。
+2.0.0 至 2.0.2 用户可在软件内检查更新，直接下载并安装 2.0.3。macOS 1.8.21 用户也可在设置中检查更新，直接迁移到 2.0.x。Windows 1.x 使用旧 Electron 安装协议，无法安全接收 MyGo 安装包，首次迁移仍需下载新版安装包。升级前请停止代理、同步用量、关闭旧版开机启动并退出，备份旧应用和完整数据目录。两代应用请勿同时运行。
 
 <details>
 <summary>数据目录、迁移与回退</summary>
