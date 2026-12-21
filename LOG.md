@@ -1,5 +1,11 @@
 # YouYu 2.0 开发与交接
 
+# 2026-12-21，2.0.3 正式发布完成
+
+`v2.0.3` 已指向 `7c096d1f661f47882b09a5ede781d743567a6a8c`，与发布前通过双端校验的主干提交完全一致。主干 Validate `50703999751`（Windows、macOS、PowerShell 5.1）、Build Desktop `50704991960` 第 2 次尝试（macOS DMG 挂载与更新回退、Windows 安装替换与回退、`desktop-update` Ed25519 签名封装）及 Publish GitHub Release `50708398609` 均成功。
+
+线上 `v2.0.3` Release 已公开为最新稳定版（`2026-12-21T01:35:47Z`），固定 7 项资产（Windows EXE `30,547,968` 字节、Mac DMG `24,450,942` 字节、Mac 更新归档 `24,360,969` 字节、两份 Ed25519 更新描述、Mihomo `v1.19.28` 对应源码与 `SHA256SUMS.txt`）已由云端与本机独立 `npm run release:verify:remote`（`1.13 MB/s`）及 `npm run release:verify`、`npm run release:archive`（保留 2.0.1–2.0.3 与 1.x 回退档）复核通过。GitHub Pages（`50703997599`）已上线 `v2.0.3` 官网、新交互演示与 12 张浅深色截图，页面下载链接与线上 Release 一致。2.0.0–2.0.2 支持应用内更新至 2.0.3，Windows 1.x 首次迁移保留手动安装包边界。
+
 # 2026-12-21，2.0.3 专业首页视觉重构、工程收尾与发布准备
 
 目标版本为 `2.0.3`，基于主干干净基线完成专业首页重构、工程收尾与文档截图更新：
