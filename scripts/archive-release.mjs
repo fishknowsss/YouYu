@@ -1,8 +1,24 @@
 import { randomUUID } from 'node:crypto';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm } from 'node:fs/promises';
-import { join, resolve, sep } from 'node:path';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listAssets, releaseSha256ManifestName, verifyReleaseSha256Manifest } from './release-sha256-manifest.mjs';
+
+export async function syncLegacyMacFeed(releaseDir, targetPath, releasedAt = new Date().toISOString()) {
+  const source = JSON.parse(await readFile(join(releaseDir, 'latest-mac-arm64.json'), 'utf8'));
+  const feed = {
+    version: source.version,
+    size: source.size,
+    sha256: source.sha256,
+    url: source.url,
+    signature: source.signature,
+    signed: source.signed === true,
+    releasedAt
+  };
+  await mkdir(dirname(targetPath), { recursive: true });
+  await writeFile(targetPath, JSON.stringify(feed, null, 2) + '\n', 'utf8');
+  return feed;
+}
 
 export async function archiveRelease({ releaseDir, archiveRoot, version, publicKey, retainCount = 3 }) {
   assertVersion(version);
@@ -118,13 +134,15 @@ function assertVersion(version) {
 async function run() {
   const root = process.cwd();
   const packageJson = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+  const releaseDir = join(root, 'release');
   const result = await archiveRelease({
-    releaseDir: join(root, 'release'),
+    releaseDir,
     archiveRoot: join(root, 'release-archive'),
     version: packageJson.version
   });
+  await syncLegacyMacFeed(releaseDir, join(root, 'docs/mac/latest-mac-arm64.json'));
   console.log(
-    `archived Desktop release ${packageJson.version}: ${result.assetCount} assets${
+    `archived Desktop release ${packageJson.version}: ${result.assetCount} assets; synced docs/mac/latest-mac-arm64.json${
       result.removedVersions.length > 0 ? `; removed ${result.removedVersions.join(', ')}` : ''
     }`
   );

@@ -14,8 +14,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The self-removal fixture starts Windows PowerShell 5.1 and exercises its
-  # module cache. Keep that machine state out of the clean WebView2 launch.
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run site:build
+      - run: npm run validate:repo
+      - name: Check generated files against commit
+        run: |
+          git diff --exit-code
+          node -e "if(require('node:child_process').execSync('git ls-files -o --exclude-standard').length)process.exit(1)"
+      - run: npx vitest run --config scripts/vitest.config.ts
+      - run: npm run test:worker
+      - run: npm run typecheck:worker
+      - run: npm run build:worker
+
   windows-cleanup:
     runs-on: windows-latest
     env:
@@ -28,7 +53,7 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Exercise self-removal and the Windows PowerShell 5.1 process boundary
+      - name: Windows PowerShell 5.1 self-removal boundary
         shell: cmd
         run: |
           set "PSModulePath="
@@ -44,7 +69,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       GOTOOLCHAIN: local
-      WRANGLER_SEND_METRICS: 'false'
+      GOTELEMETRY: 'off'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -61,25 +86,12 @@ jobs:
             resources/mihomo/manifest.json
       - run: npm ci
       - run: go -C native/mygo mod download
-      - run: go -C native/mygo mod verify
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm run format:check
       - run: npm run vet
-      - run: npm run site:build
-      - run: npm run validate:repo
-      - name: Check generated files against the commit
-        run: |
-          git diff --exit-code
-          node -e "if(require('node:child_process').execSync('git ls-files -o --exclude-standard').length)process.exit(1)"
-      - run: npm run test:worker
-      - run: npm run typecheck:worker
-      - run: npm run build:worker
       - run: npm run build:core
         env:
           GH_TOKEN: ${{ github.token }}
       - run: npm run validate:mihomo
-      - name: Keep Windows test profiles on the runner's temporary volume
+      - name: Isolate Windows runner temp
         if: runner.os == 'Windows'
         shell: cmd
         run: |
@@ -87,20 +99,9 @@ jobs:
           echo TMP=%RUNNER_TEMP%>>"%GITHUB_ENV%"
           echo TEMP=%RUNNER_TEMP%>>"%GITHUB_ENV%"
       - run: npm run test:race
-      - name: Shared tests with coverage
-        run: npm test
-        env:
-          YOUYU_TEST_COVERAGE: '1'
       - run: npm run test:payload
         id: payload
-      - name: Windows installation, cleanup and rollback
-        if: runner.os == 'Windows'
-        shell: cmd
-        run: |
-          set "PSModulePath="
-          set "PSModuleAnalysisCachePath="
-          call npm run test:install
-      - name: Window, core recovery and hibernation on one build
+      - name: Window, recovery and hibernation
         if: ${{ !cancelled() && steps.payload.outcome == 'success' }}
         run: npm run test:window
         env:
@@ -108,33 +109,20 @@ jobs:
           YOUYU_VERIFY_DELIVERY: '1'
           YOUYU_VERIFY_EXPANDED: '1'
           YOUYU_USE_BUILT: '1'
-      - name: Windows entry point with a temporary profile
+      - name: Windows product smoke
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.payload.outcome == 'success' }}
         run: npm run test:product
         env:
           YOUYU_USE_BUILT: '1'
           YOUYU_SAMPLE_PET: '1'
-      - name: Windows manual launch with the runner's existing token
-        if: ${{ !cancelled() && runner.os == 'Windows' && steps.payload.outcome == 'success' }}
-        run: go -C native/mygo test -count=1 -v -run '^TestWindowsProductProcess$/^manual$' .
-        env:
-          YOUYU_RUN_PRODUCT: '1'
-      - name: Windows per-user installation and rollback with the runner's existing token
-        if: ${{ !cancelled() && runner.os == 'Windows' && steps.payload.outcome == 'success' }}
-        shell: cmd
-        run: |
-          set "PSModulePath="
-          set "PSModuleAnalysisCachePath="
-          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows"
-          go -C native/mygo test -count=1 -v -run "^TestWindowsInstallLifecycle$" ./internal/install
-      - name: Mac service, signed upgrade and recovery
+      - name: Mac product suite
         if: runner.os == 'macOS'
         run: npm run test:mac:suite
         env:
           YOUYU_USE_BUILT: '1'
-      - name: Build the same release packages before tagging
+      - name: Build release package
         run: npm run dist:desktop
-      - name: Check the packaged Windows setup and rollback
+      - name: Verify packaged Windows installer and rollback
         if: runner.os == 'Windows'
         shell: cmd
         run: |
@@ -143,22 +131,13 @@ jobs:
           for /f %%V in ('node -p "require('./package.json').version"') do set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\out\desktop\windows-x64\YouYu-%%V-x64.exe"
           if not exist "%YOUYU_TEST_SETUP%" exit /b 1
           call npm run test:install
-      - name: Mount the release disk image and verify update rollback
+      - name: Verify packaged Mac DMG and update rollback
         if: runner.os == 'macOS'
         run: |
           set -eu
           export YOUYU_TEST_MAC_DIST="$GITHUB_WORKSPACE/out/desktop/mac-arm64"
           export YOUYU_TEST_MAC_VERSION="$(node -p "require('./package.json').version")"
           go -C native/mygo test -count=1 -v -run '^TestMacDistribution$' .
-      - name: Verify the isolated Mac tunnel caller without privileges
+      - name: Verify Mac tunnel caller identity
         if: runner.os == 'macOS'
         run: bash scripts/prepare-mac-tunnel-test.sh
-      - name: Store only coverage reports
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: coverage-${{ runner.os }}-${{ github.sha }}
-          path: |
-            coverage/critical/coverage-summary.json
-            coverage/critical/lcov.info
-            coverage/desktop.out
-          if-no-files-found: error

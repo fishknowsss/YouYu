@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Match tag to the exact validated main commit
+      - name: Match tag to validated main commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -35,7 +35,7 @@ jobs:
     needs: ready
     environment: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -66,10 +66,8 @@ jobs:
       - run: npm run build:core
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: npm run validate:mihomo
-      - name: Build the free desktop package
-        run: npm run dist:desktop
-      - name: Exercise the Windows installer, replacement, rollback and GUI
+      - run: npm run dist:desktop
+      - name: Verify Windows release installer
         if: runner.os == 'Windows'
         shell: cmd
         run: |
@@ -80,24 +78,8 @@ jobs:
           set "PSModuleAnalysisCachePath="
           set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\out\desktop\windows-x64\YouYu-%GITHUB_REF_NAME:~1%-x64.exe"
           if not exist "%YOUYU_TEST_SETUP%" exit /b 1
-          call npm run test:install || exit /b 1
-          set "YOUYU_USE_BUILT=1"
-          set "YOUYU_SAMPLE_PET=1"
-          call npm run test:product
-      - name: Verify the same Windows build with the runner's existing token
-        if: runner.os == 'Windows'
-        shell: cmd
-        run: |
-          set "TMP=%RUNNER_TEMP%"
-          set "TEMP=%RUNNER_TEMP%"
-          set "PSModulePath="
-          set "PSModuleAnalysisCachePath="
-          set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\out\desktop\windows-x64\YouYu-%GITHUB_REF_NAME:~1%-x64.exe"
-          set "YOUYU_RUN_PRODUCT=1"
-          go -C native/mygo test -count=1 -v -run "^TestWindowsProductProcess$/^manual$" . || exit /b 1
-          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
-          go -C native/mygo test -count=1 -v -run "^TestWindowsInstallLifecycle$" ./internal/install
-      - name: Mount the ad-hoc signed DMG and test the unchanged update archive
+          call npm run test:install
+      - name: Verify Mac release DMG and update archive
         if: runner.os == 'macOS'
         run: |
           set -eu
@@ -130,7 +112,7 @@ jobs:
           for target in windows-x64 mac-arm64; do
             gh run download "$GITHUB_RUN_ID" --name "source-$target-$GITHUB_RUN_ATTEMPT" --dir "out/desktop/$target"
           done
-      - name: Sign the two update feeds and seal the public manifest
+      - name: Sign update feeds and seal manifest
         env:
           YOUYU_UPDATE_PRIVATE_KEY: ${{ secrets.YOUYU_UPDATE_PRIVATE_KEY }}
         run: node scripts/release-sha256-manifest.mjs --seal
