@@ -2,9 +2,15 @@
 
 > 仅保留最近版本记录（2.1.x 及以后）。2.0.0–2.0.5 完整历史记录已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)。
 
+# 2026-12-23，2.1.5 正式发布完成
+
+`v2.1.5` 指向 `bb8d699175d7dfcc4a8a9e1e5ae5e71b5b63fbbe`，主干 Validate `51134233727`（`checks` 56s、`windows-cleanup` 1m19s、`macos-15` 6m17s、`windows-latest` 6m13s）、Build Desktop `51135760319`（Windows 3m56s、macOS 2m47s、Ed25519 签名封存 30s）与 Publish GitHub Release `51137119515`（41s）均一次通过。
+
+线上 `v2.1.5` 固定 7 项公开资产（Windows EXE `30,277,632` 字节、Mac DMG `19,176,989` 字节、Mac 更新归档 `23,925,931` 字节、两份 Ed25519 更新描述、Mihomo `v1.19.28` 对应源码 `1,064,993` 字节与 `SHA256SUMS.txt`）已通过云端与本机 `release:verify`、`release:archive`（保留 2.1.0–2.1.5 与 1.x 回退档，同步 `docs/mac/latest-mac-arm64.json`）及 `release:verify:remote` 核验。`https://youyu.fishknowsss.com/` 与 GitHub Pages 已同步上线 `v2.1.5`。
+
 # 2026-12-23，2.1.5 核心规则升级、纯原生 CSS 材质替换与跨层契约收口
 
-基于 `main`（`ddc7228`）在 `feat/v2.1.5` 完成客户端 2.1.5 核心体验升级、WebGL 材质移除、跨层契约门禁与更新日志人话重写，经独立全量审查与隔离实窗验证通过（待确认后合入 `main` 发版）：
+基于 `main`（`ddc7228`）完成客户端 2.1.5 核心体验升级、WebGL 材质移除、跨层契约门禁与更新日志人话重写（另补修简洁视图零订阅引导的淡出淡入过渡与引导态图标尺寸保持），经独立全量审查与隔离实窗验证通过并合入 `main`：
 
 - **规则集 `.mrs` 升级与 `SystemProxyEnabled` 开放**：切换至 19 项 MetaCubeX `.mrs`（15 `geosite/domain` + 4 `geoip/ipcidr` 带 `no-resolve`），接入可开关的 `Advertising.mrs` 广告拦截（默认开启）并严格排序（自定义 → 私网/LAN/local → Apple/Microsoft/连通性防误杀白名单 → Advertising → 细分策略组 → China 域/IP → Proxy/MATCH）；补齐社区 `fake-ip-filter`；冷启动预热复用单连接池 HTTP/2 Transport、12s 总预算与 3 次边缘熔断并将 `AllocateRuntimePorts` 推迟至预热之后；正式打通 `SystemProxyEnabled`（支持系统代理 / 仅 TUN / 仅本地端口，macOS 仅 TUN 且关系统代理免冗余 `SystemConfiguration` 授权），固定常开开关 `DNSEnhanced`/`SnifferEnabled`/`StrictRouteEnabled` 与 `petWindow` 从可写输入契约收口；修复 `youyu_policy.go` 固定首字段 struct、Windows `RestoreSystemProxy` 逆序恢复与 `writeFileAtomic` 短重试。
 - **纯原生 CSS 材质与前端体验**：以纯现代 CSS（`backdrop-filter`、多层高光与 `inset 0.5px` 细棱线）复刻并优化明/暗材质层次，彻底删除 `src/renderer/desktop/liquid-glass/` 与对应许可/构建引用，同步更新 `site/demo-mac*` 与 `site/demo-api.ts`；修复暗色 `--muted`（7.26:1）与 `.route-test-row .is-empty` 对比度，清理零引用死 CSS/TS 与废弃 `ipc.ts` 字段；设置「网络与高级」接入「系统代理」与「广告与追踪拦截」开关；零订阅简洁视图补引导与「保存并连接」；`Connections` 与 `NodeList`（含网格视图）补虚拟化及 `mutationEpoch` 防闪回。
