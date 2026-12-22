@@ -818,11 +818,15 @@ func TestRemoteConfigUpdateDoesNotRetryOnHTTP400RequestIdEnvelope(t *testing.T) 
 	}
 }
 
+type darwinTestPlatform struct{ PlatformAdapter }
+
+func (darwinTestPlatform) PlatformName() string { return "darwin" }
+
 func TestMacTUNGetsnapshotTryLockThrottleAndCancelNoLastError(t *testing.T) {
 	var tunStatusCalls atomic.Int32
 	ctrl := newMockController(t, nil)
 	svc, err := NewService(Options{
-		Platform:     testPlatform(),
+		Platform:     darwinTestPlatform{testPlatform()},
 		ResourcesDir: t.TempDir(),
 		DataDir:      t.TempDir(),
 		AppVersion:   "2.1.1",
@@ -1380,7 +1384,7 @@ func TestStopLockedCancelsInFlightSampleAndTryCheckTunnelHealthIsCancelable(t *t
 	tunEntered := make(chan struct{}, 1)
 	tunCanceled := make(chan struct{}, 1)
 	svc2, err := NewService(Options{
-		Platform:     testPlatform(),
+		Platform:     darwinTestPlatform{testPlatform()},
 		ResourcesDir: t.TempDir(),
 		DataDir:      t.TempDir(),
 		AppVersion:   "2.1.1",
