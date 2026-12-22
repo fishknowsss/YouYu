@@ -311,7 +311,7 @@ func applyMonospacedDigitFontToStatusView(view objc.ID, btnCls objc.Class, fontC
 	if view == 0 {
 		return
 	}
-	if view.Send(selIsKindOfClass, btnCls) != 0 {
+	if objc.Send[bool](view, selIsKindOfClass, btnCls) {
 		size := 13.0
 		if cur := view.Send(selFont); cur != 0 && macMsgGetFloat != nil {
 			if pt := macMsgGetFloat(cur, selPointSize); pt > 0 {

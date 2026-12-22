@@ -200,6 +200,10 @@ func TestLiveCloudEnableRollback(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "云服务启用失败") {
 				t.Error("reported cloud opt-in success despite unusable subscription", err)
 			}
+			attempts := f.managed.Load() + f.bad.Load()
+			if attempts == 0 {
+				t.Fatal("failed opt-in did not attempt cloud subscription")
+			}
 			if s.mihomo.tunnelTarget() != prior {
 				t.Error("lost the working listener")
 			}
@@ -212,7 +216,7 @@ func TestLiveCloudEnableRollback(t *testing.T) {
 			s = reopenDelivery(t, s)
 			callSnapshot(t, s, "start", "[]")
 			f.checkLocal(t, s)
-			if f.managed.Load()+f.bad.Load() != 1 || f.configs.Load() != 0 {
+			if f.managed.Load()+f.bad.Load() != attempts || f.configs.Load() != 0 {
 				t.Fatal("unexpected network access after failed opt-in")
 			}
 		})

@@ -27,6 +27,12 @@ return b.left>=0 && b.right<=innerWidth-inset && (window.mygo.platform!=="win32"
 	if err := check("first use action", `document.querySelector(".easy-power-button").click();return true;`); err != nil {
 		return err
 	}
+	if err := until(`return !document.documentElement.dataset.youyuTransition && !!document.querySelector(".easy-onboarding-error") && document.activeElement?.matches('.easy-onboarding-card input[name="easy-subscription-url"]');`); err != nil {
+		return fmt.Errorf("missing first-use onboarding focus: %w", err)
+	}
+	if err := check("first use paste nodes action", `document.querySelector(".easy-onboarding-actions .secondary-button").click();return true;`); err != nil {
+		return err
+	}
 	if err := until(`return !document.documentElement.dataset.youyuTransition && document.activeElement?.matches('.advanced-shell .subscription-editor input');`); err != nil {
 		return fmt.Errorf("missing first-use subscription focus: %w", err)
 	}
@@ -195,9 +201,9 @@ b.click();return true;`); err != nil {
 		return err
 	}
 	count := fixtureNodeCount()
-	ready := `document.querySelectorAll('.node-list .node').length===256`
-	if count > 256 {
-		ready = `document.querySelectorAll('.node-list .node').length<64 && !!document.querySelector('.node[aria-posinset="4096"][aria-setsize="4096"]')`
+	ready := fmt.Sprintf(`document.querySelectorAll('.node-list .node').length===%d`, count)
+	if count > 60 {
+		ready = fmt.Sprintf(`document.querySelectorAll('.node-list .node').length<64 && !!document.querySelector('.node[aria-posinset="%d"][aria-setsize="%d"]')`, count, count)
 	}
 	if err := until(`return ` + ready + ` && document.querySelector('.node.active .node-main')?.textContent.includes('Live Direct')`); err != nil {
 		return fmt.Errorf("live node catalogue: %w", err)
