@@ -2,6 +2,15 @@
 
 > 仅保留最近版本记录（2.1.x 及以后）。2.0.0–2.0.5 完整历史记录已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)。
 
+# 2026-12-23，2.1.5 核心规则升级、纯原生 CSS 材质替换与跨层契约收口
+
+基于 `main`（`ddc7228`）在 `feat/v2.1.5` 完成客户端 2.1.5 核心体验升级、WebGL 材质移除、跨层契约门禁与更新日志人话重写，经独立全量审查与隔离实窗验证通过（待确认后合入 `main` 发版）：
+
+- **规则集 `.mrs` 升级与 `SystemProxyEnabled` 开放**：切换至 19 项 MetaCubeX `.mrs`（15 `geosite/domain` + 4 `geoip/ipcidr` 带 `no-resolve`），接入可开关的 `Advertising.mrs` 广告拦截（默认开启）并严格排序（自定义 → 私网/LAN/local → Apple/Microsoft/连通性防误杀白名单 → Advertising → 细分策略组 → China 域/IP → Proxy/MATCH）；补齐社区 `fake-ip-filter`；冷启动预热复用单连接池 HTTP/2 Transport、12s 总预算与 3 次边缘熔断并将 `AllocateRuntimePorts` 推迟至预热之后；正式打通 `SystemProxyEnabled`（支持系统代理 / 仅 TUN / 仅本地端口，macOS 仅 TUN 且关系统代理免冗余 `SystemConfiguration` 授权），固定常开开关 `DNSEnhanced`/`SnifferEnabled`/`StrictRouteEnabled` 与 `petWindow` 从可写输入契约收口；修复 `youyu_policy.go` 固定首字段 struct、Windows `RestoreSystemProxy` 逆序恢复与 `writeFileAtomic` 短重试。
+- **纯原生 CSS 材质与前端体验**：以纯现代 CSS（`backdrop-filter`、多层高光与 `inset 0.5px` 细棱线）复刻并优化明/暗材质层次，彻底删除 `src/renderer/desktop/liquid-glass/` 与对应许可/构建引用，同步更新 `site/demo-mac*` 与 `site/demo-api.ts`；修复暗色 `--muted`（7.26:1）与 `.route-test-row .is-empty` 对比度，清理零引用死 CSS/TS 与废弃 `ipc.ts` 字段；设置「网络与高级」接入「系统代理」与「广告与追踪拦截」开关；零订阅简洁视图补引导与「保存并连接」；`Connections` 与 `NodeList`（含网格视图）补虚拟化及 `mutationEpoch` 防闪回。
+- **原生体验、跨层契约与文档**：修复 `tray_menu.go` 地区正则大小写误匹配并补专线简称；macOS 菜单栏速率改 `U+2007` 定宽 + `NSStatusBarButton` `monospacedDigitSystemFontOfSize` 防抖；清理 `scaleForDPIChange` 并按 6 页与新版设置修复 `motion-check.js`；新增 `tests/tooling/ipcContract.test.ts` 与 `rulesetContract.test.ts` 跨层门禁；归档 2.0.x 历史至 `docs/archive/LOG-2.0.md`，重写 `CHANGELOG.md`（2.1.5、2.1.1、2.1.0–2.0.3）全篇零代码符号与零 AI 黑话并同步 `site:build`。
+- **实测对比与全量验证**：19 项 `.mrs` 较 17 项 `.yaml` 磁盘体积 `-93.73%`（`12.30 MiB → 790.0 KiB`），缓存冷启动中位 `3,075.8 ms → 56.4 ms`（54.5×），`GOMEMLIMIT=48MiB GOGC=50` 下稳态 RSS `89.84 MiB → 42.36 MiB`（Go `inuse` `91.84 → 42.75 MiB`）；移除 `liquid-glass/` 后桌面端 JS `-22.9%`（gzip `-26.1%`，`-39.6 KB`），官网演示 JS `-21.3%`（gzip `-24.5%`）。`build:core`、`validate:mihomo`、`typecheck`、`lint`、`vet`、`npm test`（Vitest 40/40 325 用例 + Go 全包）、`test:race`、`YOUYU_VERIFY_APPEARANCE=1 test:window`（12 张明/暗实窗验收）、`test:hibernate`、`site:build`、`validate:repo`、`format:check` 与 Windows amd64 交叉编译全绿。
+
 # 2026-12-22，云服务、下载代理、官网演示与 CI 发布链深度重构上线
 
 基于 `v2.1.1` 后基线（`336fb55`）经 `refactor/cloud-download-site` 分支完成全量重构并快进合入 `main`（`b488702345d586b5073ac5f765edcd4c80c18e45`），客户端版本保持 `2.1.1`，未改动 `src/renderer`，`native/mygo` 仅更新 `internal/biz/traffic.go:56` 过时注释。独立安全与 Diff 复核查出并闭环修复 3 项 P1（管理后台局部登录失败残留令牌/DOM、在途写请求锁定后回写 DOM 与空令牌 403、`verifyEdgeMirror` 命中 60 秒边缘缓存）与多项 P2 后签发 PASS；本地全量校验与主干 GitHub `Validate` `51108749739`（`checks` 45s、`windows-cleanup` 1m1s、`desktop (macos-15)` 6m31s、`desktop (windows-latest)` 6m43s）全部通过。
