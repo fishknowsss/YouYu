@@ -19,7 +19,6 @@ The distribution contains the associated license texts.
 - github.com/ebitengine/purego (purego-LICENSE.txt)
 - golang.org/x/image, x/net, x/sys and x/text (image-, net-, sys- and text-LICENSE.txt)
 - gopkg.in/yaml.v3 (yaml.v3-LICENSE.txt)
-- Liquid Glass UI by Bilal Abdullah Gürşen (Liquid-Glass-UI-LICENSE.txt)
 
 The Windows and macOS editions use the system WebView2 and WKWebView
 respectively. Neither includes a separate browser runtime.

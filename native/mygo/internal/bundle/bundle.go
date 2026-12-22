@@ -97,7 +97,7 @@ func coreName(target string) string {
 	return "resources/mihomo.exe"
 }
 
-var licenses = []string{"YouYu-LICENSE.txt", "Go-LICENSE.txt", "mygo-LICENSE.txt", "purego-LICENSE.txt", "image-LICENSE.txt", "net-LICENSE.txt", "sys-LICENSE.txt", "text-LICENSE.txt", "yaml.v3-LICENSE.txt", "Mihomo-LICENSE.txt", "Liquid-Glass-UI-LICENSE.txt", "THIRD-PARTY-NOTICES.txt"}
+var licenses = []string{"YouYu-LICENSE.txt", "Go-LICENSE.txt", "mygo-LICENSE.txt", "purego-LICENSE.txt", "image-LICENSE.txt", "net-LICENSE.txt", "sys-LICENSE.txt", "text-LICENSE.txt", "yaml.v3-LICENSE.txt", "Mihomo-LICENSE.txt", "THIRD-PARTY-NOTICES.txt"}
 var macFiles = []string{"Contents/Info.plist", "Contents/_CodeSignature/CodeResources", "Contents/Library/LaunchServices/studio.youyu.mac.tunnel", "Contents/Resources/AppIcon.icns", "Contents/Resources/youyu-platform"}
 var webFile = regexp.MustCompile(`^web/assets/[A-Za-z0-9_-]+\.(js|css|webp|png|svg|woff2)$`)
 

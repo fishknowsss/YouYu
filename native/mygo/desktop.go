@@ -431,6 +431,7 @@ func initDesktop(d *Desktop) error {
 	if err != nil {
 		return fmt.Errorf("create tray: %w", err)
 	}
+	configureTrayMonospacedDigits()
 	if runtime.GOOS == "windows" {
 		d.tray.OnClick(func() { d.action(d.toggleMainFromTray) })
 		d.tray.OnRightClick(func() { d.action(d.refreshLoginItem) })

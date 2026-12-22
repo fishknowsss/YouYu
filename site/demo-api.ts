@@ -84,6 +84,7 @@ export function createDevYouYuApi(
     ruleProfile: 'ruleset',
     features: {
       systemProxyEnabled: true,
+      adBlockEnabled: true,
       dnsEnhanced: true,
       snifferEnabled: true,
       tunEnabled: false,
@@ -579,7 +580,8 @@ export function createDevYouYuApi(
       }
       const nextFeatures: AppSnapshot['features'] = {
         ...snapshot.features,
-        systemProxyEnabled: true,
+        systemProxyEnabled: settings.systemProxyEnabled ?? snapshot.features.systemProxyEnabled,
+        adBlockEnabled: settings.adBlockEnabled ?? snapshot.features.adBlockEnabled ?? true,
         dnsEnhanced: true,
         snifferEnabled: true,
         tunEnabled: settings.tunEnabled ?? snapshot.features.tunEnabled,

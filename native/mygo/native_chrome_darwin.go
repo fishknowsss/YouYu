@@ -70,20 +70,33 @@ func onMainWindowUnexpanded(w *mygo.Window, restore func(mygo.Rectangle)) {
 }
 
 var (
-	macObjcOnce        sync.Once
-	macMsgSetSize      func(obj objc.ID, sel objc.SEL, s cgSize)
-	macMsgGetSize      func(obj objc.ID, sel objc.SEL) cgSize
-	macMsgSetFloat     func(obj objc.ID, sel objc.SEL, v float64)
-	selSetMinSize      objc.SEL
-	selMinSize         objc.SEL
-	selSetToolbarStyl  objc.SEL
-	selSetLevel        objc.SEL
-	selStandardWinBtn  objc.SEL
-	selAnimator        objc.SEL
-	selSetAlphaValue   objc.SEL
-	selSetAppearance   objc.SEL
-	selAppearanceNamed objc.SEL
-	selStringWithUTF8  objc.SEL
+	macObjcOnce              sync.Once
+	macMsgSetSize            func(obj objc.ID, sel objc.SEL, s cgSize)
+	macMsgGetSize            func(obj objc.ID, sel objc.SEL) cgSize
+	macMsgSetFloat           func(obj objc.ID, sel objc.SEL, v float64)
+	macMsgGetFloat           func(obj objc.ID, sel objc.SEL) float64
+	macMsgMonoDigitFont      func(obj objc.ID, sel objc.SEL, size, weight float64) objc.ID
+	selSetMinSize            objc.SEL
+	selMinSize               objc.SEL
+	selSetToolbarStyl        objc.SEL
+	selSetLevel              objc.SEL
+	selStandardWinBtn        objc.SEL
+	selAnimator              objc.SEL
+	selSetAlphaValue         objc.SEL
+	selSetAppearance         objc.SEL
+	selAppearanceNamed       objc.SEL
+	selStringWithUTF8        objc.SEL
+	selSharedApplication     objc.SEL
+	selWindows               objc.SEL
+	selContentView           objc.SEL
+	selSubviews              objc.SEL
+	selCount                 objc.SEL
+	selObjectAtIndex         objc.SEL
+	selIsKindOfClass         objc.SEL
+	selFont                  objc.SEL
+	selSetFont               objc.SEL
+	selPointSize             objc.SEL
+	selMonospacedDigitFont   objc.SEL
 )
 
 func initMacObjc() {
@@ -99,6 +112,8 @@ func initMacObjc() {
 		purego.RegisterFunc(&macMsgSetSize, sym)
 		purego.RegisterFunc(&macMsgGetSize, sym)
 		purego.RegisterFunc(&macMsgSetFloat, sym)
+		purego.RegisterFunc(&macMsgGetFloat, sym)
+		purego.RegisterFunc(&macMsgMonoDigitFont, sym)
 		selSetMinSize = objc.RegisterName("setMinSize:")
 		selMinSize = objc.RegisterName("minSize")
 		selSetToolbarStyl = objc.RegisterName("setToolbarStyle:")
@@ -109,6 +124,17 @@ func initMacObjc() {
 		selSetAppearance = objc.RegisterName("setAppearance:")
 		selAppearanceNamed = objc.RegisterName("appearanceNamed:")
 		selStringWithUTF8 = objc.RegisterName("stringWithUTF8String:")
+		selSharedApplication = objc.RegisterName("sharedApplication")
+		selWindows = objc.RegisterName("windows")
+		selContentView = objc.RegisterName("contentView")
+		selSubviews = objc.RegisterName("subviews")
+		selCount = objc.RegisterName("count")
+		selObjectAtIndex = objc.RegisterName("objectAtIndex:")
+		selIsKindOfClass = objc.RegisterName("isKindOfClass:")
+		selFont = objc.RegisterName("font")
+		selSetFont = objc.RegisterName("setFont:")
+		selPointSize = objc.RegisterName("pointSize")
+		selMonospacedDigitFont = objc.RegisterName("monospacedDigitSystemFontOfSize:weight:")
 	})
 }
 
@@ -278,6 +304,61 @@ func applyNativeWindowAppearance(w *mygo.Window, pref string) {
 			}
 		}
 		win.Send(selSetAppearance, appearance)
+	})
+}
+
+func applyMonospacedDigitFontToStatusView(view objc.ID, btnCls objc.Class, fontCls objc.Class) {
+	if view == 0 {
+		return
+	}
+	if view.Send(selIsKindOfClass, btnCls) != 0 {
+		size := 13.0
+		if cur := view.Send(selFont); cur != 0 && macMsgGetFloat != nil {
+			if pt := macMsgGetFloat(cur, selPointSize); pt > 0 {
+				size = pt
+			}
+		}
+		if mono := macMsgMonoDigitFont(objc.ID(fontCls), selMonospacedDigitFont, size, 0); mono != 0 {
+			view.Send(selSetFont, mono)
+		}
+		return
+	}
+	subs := view.Send(selSubviews)
+	if subs == 0 {
+		return
+	}
+	for i, n := uintptr(0), uintptr(subs.Send(selCount)); i < n; i++ {
+		applyMonospacedDigitFontToStatusView(subs.Send(selObjectAtIndex, i), btnCls, fontCls)
+	}
+}
+
+func configureTrayMonospacedDigits() {
+	initMacObjc()
+	if macMsgMonoDigitFont == nil {
+		return
+	}
+	mygo.RunOnMain(func() {
+		appCls := objc.GetClass("NSApplication")
+		btnCls := objc.GetClass("NSStatusBarButton")
+		fontCls := objc.GetClass("NSFont")
+		if appCls == 0 || btnCls == 0 || fontCls == 0 {
+			return
+		}
+		app := objc.ID(appCls).Send(selSharedApplication)
+		if app == 0 {
+			return
+		}
+		windows := app.Send(selWindows)
+		if windows == 0 {
+			return
+		}
+		for i, n := uintptr(0), uintptr(windows.Send(selCount)); i < n; i++ {
+			win := windows.Send(selObjectAtIndex, i)
+			if win == 0 {
+				continue
+			}
+			applyMonospacedDigitFontToStatusView(win.Send(selContentView), btnCls, fontCls)
+		}
 	})
 }
 

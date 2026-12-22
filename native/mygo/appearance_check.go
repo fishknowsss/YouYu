@@ -295,20 +295,20 @@ return true;`)
 func requireGlass(d *Desktop, selectors string) error {
 	err := nativeUntil(func() bool {
 		v, err := nativeEval(d.main, fmt.Sprintf(`
-const canDraw = !matchMedia('(prefers-contrast: more), (prefers-reduced-transparency: reduce), (forced-colors: active)').matches
-  && (window.__youyuGlassTestGPU ??= !!document.createElement('canvas').getContext('webgl2'));
 return %q.split(', ').every(selector => {
   const target = document.querySelector(selector);
   const layer = target?.querySelector(':scope > .mac-material');
   if (!layer || layer.getAttribute('aria-hidden') !== 'true') return false;
-  if (!canDraw) return !layer.hasAttribute('data-glass-ready') && getComputedStyle(target).visibility === 'visible';
-  const canvas = layer.querySelector('canvas');
-  return layer.hasAttribute('data-glass-ready') && canvas?.width > 1 && canvas?.height > 1;
+  if (layer.querySelector('canvas')) return false;
+  const rect = layer.getBoundingClientRect();
+  const cs = getComputedStyle(layer);
+  const painted = cs.backgroundImage !== 'none' || (cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)') || (cs.backdropFilter && cs.backdropFilter !== 'none') || (cs.webkitBackdropFilter && cs.webkitBackdropFilter !== 'none');
+  return rect.width > 1 && rect.height > 1 && painted && getComputedStyle(target).visibility === 'visible';
 });`, selectors))
 		return err == nil && v == true
 	})
 	if err != nil {
-		if diag, derr := nativeEval(d.main, fmt.Sprintf(`return JSON.stringify(%q.split(', ').map(s=>{const t=document.querySelector(s),l=t?.querySelector(':scope > .mac-material'),c=l?.querySelector('canvas');return {s,hasL:!!l,ready:l?.hasAttribute('data-glass-ready'),cw:c?.width,ch:c?.height,bg:l?getComputedStyle(l).backgroundColor:null};}));`, selectors)); derr == nil {
+		if diag, derr := nativeEval(d.main, fmt.Sprintf(`return JSON.stringify(%q.split(', ').map(s=>{const t=document.querySelector(s),l=t?.querySelector(':scope > .mac-material'),r=l?.getBoundingClientRect(),cs=l?getComputedStyle(l):null;return {s,hasL:!!l,hasCanvas:!!l?.querySelector('canvas'),w:r?.width,h:r?.height,bg:cs?.backgroundColor,bgi:cs?.backgroundImage,bf:cs?.backdropFilter||cs?.webkitBackdropFilter};}));`, selectors)); derr == nil {
 			return fmt.Errorf("%w (%v)", err, diag)
 		}
 	}

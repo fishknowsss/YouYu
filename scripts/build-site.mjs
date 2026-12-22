@@ -42,13 +42,5 @@ const notices = await Promise.all(
     return `${name}\n${license.trim()}\n`;
   })
 );
-await writeFile(
-  new URL('docs/demo/THIRD_PARTY_NOTICES.txt', root),
-  [
-    ...notices,
-    'Liquid Glass UI\n' +
-      (await readFile(new URL('src/renderer/desktop/liquid-glass/LICENSE', root), 'utf8')).trim() +
-      '\n'
-  ].join('\n')
-);
+await writeFile(new URL('docs/demo/THIRD_PARTY_NOTICES.txt', root), notices.join('\n'));
 await import('./sync-site-release.mjs');
