@@ -1,5 +1,11 @@
 # YouYu 2.0 开发与交接
 
+# 2026-12-22，2.1.1 正式发布完成
+
+`v2.1.1` 指向 `11ffc62f4e319eef90127fdca37f6be535596d83`，主干 Validate `51085330998`（`checks` 58s、`windows-cleanup` 58s、`desktop (windows-latest)` 5m17s、`desktop (macos-15)` 5m30s）、Build Desktop `51086727561`（4m4s，Windows 3m36s、macOS 1m48s、Ed25519 签名封存 12s）与 Publish GitHub Release `51087860654`（23s）均全部通过。
+
+线上 `v2.1.1` 固定 7 项公开资产（Windows EXE `30,308,352` 字节、Mac DMG `19,239,833` 字节、Mac 更新归档 `23,959,014` 字节、两份 Ed25519 更新描述、Mihomo `v1.19.28` 对应源码 `1,064,890` 字节与 `SHA256SUMS.txt`）已通过云端与本机 `release:verify`、`release:archive`（保留 2.0.5–2.1.1 与 1.x 回退档，默认同步 `docs/mac/latest-mac-arm64.json`）及 `release:verify:remote` 核验。`https://youyu.fishknowsss.com/` 与 GitHub Pages 已同步上线 `v2.1.1`。
+
 # 2026-12-22，2.1.1 客户端安全止血与稳定性修复
 
 目标版本 `2.1.1`，围绕客户端安全止血、双端原生提权边界、规则引擎防 Exit 78、自动更新与安装卸载闭环、以及前端状态机健壮性完成系统性修复：
