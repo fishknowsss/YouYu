@@ -24,27 +24,31 @@ import (
 )
 
 func TestRulesetEdgeMirrorAndFallback(t *testing.T) {
+	edgePayload := append([]byte{0x28, 0xb5, 0x2f, 0xfd}, []byte("edge-mrs-fixture-data")...)
+	fallbackPayload := append([]byte{0x28, 0xb5, 0x2f, 0xfd}, []byte("fallback-mrs-fixture")...)
+	proxyPayload := append([]byte{0x28, 0xb5, 0x2f, 0xfd}, []byte("via-proxy-mrs-fixture")...)
+
 	var edgeCalls, fallbackCalls atomic.Int32
 	edgeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		edgeCalls.Add(1)
 		switch r.URL.Path {
-		case "/OpenAI.yaml":
+		case "/OpenAI.mrs":
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = io.WriteString(w, "upstream error")
-		case "/China.yaml":
+		case "/China.mrs":
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = io.WriteString(w, "<html><body>blocked</body></html>")
 		default:
-			w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
-			_, _ = io.WriteString(w, "payload:\n  - DOMAIN-SUFFIX,edge.example\n")
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write(edgePayload)
 		}
 	}))
 	defer edgeSrv.Close()
 
 	fallbackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fallbackCalls.Add(1)
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = io.WriteString(w, "payload:\n  - DOMAIN-SUFFIX,fallback.example\n")
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(fallbackPayload)
 	}))
 	defer fallbackSrv.Close()
 
@@ -58,7 +62,7 @@ func TestRulesetEdgeMirrorAndFallback(t *testing.T) {
 
 	dir := t.TempDir()
 	m := NewMihomoProcess(filepath.Join(dir, "mihomo"), dir, testPlatform(), nil, nil)
-	fallback := m.prefetchMissingRulesets(context.Background(), "")
+	fallback := m.prefetchMissingRulesets(context.Background(), "", true)
 	if !fallback["OpenAI"] || !fallback["China"] || len(fallback) != 2 {
 		t.Fatalf("unexpected fallback map: %+v", fallback)
 	}
@@ -66,42 +70,55 @@ func TestRulesetEdgeMirrorAndFallback(t *testing.T) {
 		t.Fatalf("edgeCalls=%d fallbackCalls=%d", edgeCalls.Load(), fallbackCalls.Load())
 	}
 
-	// Verify atomic writes on disk contain expected YAML payloads.
-	openAIFile, err := os.ReadFile(filepath.Join(m.workDir(), "rulesets", "OpenAI.yaml"))
-	if err != nil || !strings.Contains(string(openAIFile), "fallback.example") {
-		t.Fatalf("OpenAI fallback YAML missing: %q err=%v", string(openAIFile), err)
+	// Verify atomic writes on disk contain expected MRS payloads.
+	openAIFile, err := os.ReadFile(filepath.Join(m.workDir(), "rulesets", "OpenAI.mrs"))
+	if err != nil || !strings.Contains(string(openAIFile), "fallback-mrs-fixture") {
+		t.Fatalf("OpenAI fallback MRS missing: %q err=%v", string(openAIFile), err)
 	}
-	googleFile, err := os.ReadFile(filepath.Join(m.workDir(), "rulesets", "Google.yaml"))
-	if err != nil || !strings.Contains(string(googleFile), "edge.example") {
-		t.Fatalf("Google edge YAML missing: %q err=%v", string(googleFile), err)
+	googleFile, err := os.ReadFile(filepath.Join(m.workDir(), "rulesets", "Google.mrs"))
+	if err != nil || !strings.Contains(string(googleFile), "edge-mrs-fixture") {
+		t.Fatalf("Google edge MRS missing: %q err=%v", string(googleFile), err)
 	}
 
 	// Second prefetch with all files present must make zero HTTP requests.
 	beforeEdge, beforeFallback := edgeCalls.Load(), fallbackCalls.Load()
-	if again := m.prefetchMissingRulesets(context.Background(), ""); len(again) != 0 {
+	if again := m.prefetchMissingRulesets(context.Background(), "", true); len(again) != 0 {
 		t.Fatalf("expected nil fallback when cached, got %+v", again)
 	}
 	if edgeCalls.Load() != beforeEdge || fallbackCalls.Load() != beforeFallback {
 		t.Fatal("cached rulesets triggered redundant fetches")
 	}
 
-	// buildRuleProviders points OpenAI/China to fallback URL and others to edge URL.
-	providers := buildRuleProviders(SelectorName, fallback)
-	if got := providers["OpenAI"].(map[string]any)["url"].(string); got != fallbackSrv.URL+"/OpenAI/OpenAI.yaml" {
-		t.Fatalf("OpenAI provider URL = %q", got)
+	// buildRuleProviders points OpenAI/China to fallback URL and others to edge URL with format=mrs.
+	providers := buildRuleProviders(SelectorName, fallback, true)
+	if len(providers) != 19 {
+		t.Fatalf("expected 19 providers with adBlockEnabled=true, got %d", len(providers))
 	}
-	if got := providers["China"].(map[string]any)["url"].(string); got != fallbackSrv.URL+"/China/China_Classical_No_Resolve.yaml" {
+	openAIProv := providers["OpenAI"].(map[string]any)
+	if openAIProv["url"].(string) != fallbackSrv.URL+"/geosite/openai.mrs" || openAIProv["format"] != "mrs" || openAIProv["behavior"] != "domain" {
+		t.Fatalf("OpenAI provider mismatch: %+v", openAIProv)
+	}
+	chinaIPProv := providers["China-IP"].(map[string]any)
+	if chinaIPProv["url"].(string) != edgeSrv.URL+"/China-IP.mrs" || chinaIPProv["format"] != "mrs" || chinaIPProv["behavior"] != "ipcidr" {
+		t.Fatalf("China-IP provider mismatch: %+v", chinaIPProv)
+	}
+	if got := providers["China"].(map[string]any)["url"].(string); got != fallbackSrv.URL+"/geosite/cn.mrs" {
 		t.Fatalf("China provider URL = %q", got)
 	}
-	if got := providers["Google"].(map[string]any)["url"].(string); got != edgeSrv.URL+"/Google.yaml" {
+	if got := providers["Google"].(map[string]any)["url"].(string); got != edgeSrv.URL+"/Google.mrs" {
 		t.Fatalf("Google provider URL = %q", got)
+	}
+	noAdProviders := buildRuleProviders(SelectorName, fallback, false)
+	if _, hasAd := noAdProviders["Advertising"]; hasAd || len(noAdProviders) != 18 {
+		t.Fatalf("expected 18 providers without Advertising when adBlockEnabled=false, got %d", len(noAdProviders))
 	}
 
 	// Proxy fallback when both edge and direct fallback fail.
 	var proxyHits atomic.Int32
 	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		proxyHits.Add(1)
-		_, _ = io.WriteString(w, "payload:\n  - DOMAIN-SUFFIX,via-proxy.example\n")
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(proxyPayload)
 	}))
 	defer proxySrv.Close()
 
@@ -111,8 +128,8 @@ func TestRulesetEdgeMirrorAndFallback(t *testing.T) {
 
 	ruleEdgeBaseURL = deadURL
 	ruleFallbackBaseURL = "http://rules-fallback.invalid"
-	_ = os.Remove(filepath.Join(m.workDir(), "rulesets", "GitHub.yaml"))
-	viaProxy := m.prefetchMissingRulesets(context.Background(), proxySrv.URL)
+	_ = os.Remove(filepath.Join(m.workDir(), "rulesets", "GitHub.mrs"))
+	viaProxy := m.prefetchMissingRulesets(context.Background(), proxySrv.URL, true)
 	if !viaProxy["GitHub"] || proxyHits.Load() != 1 {
 		t.Fatalf("proxy fallback failed: viaProxy=%+v proxyHits=%d", viaProxy, proxyHits.Load())
 	}
@@ -148,11 +165,13 @@ func TestSettingsV6ToV7MigrationAndExtendedPreferences(t *testing.T) {
 		st.Subscriptions[0].Kind != "url" || st.Subscriptions[0].URL != "https://sub.example.com/v6" {
 		t.Fatalf("unexpected migrated profiles: %+v", st.Subscriptions)
 	}
-	if !st.CloseConnectionsOnNodeSwitch || st.CloseBehavior != "tray" || st.MenuBarDisplay != "icon" || st.ThemePreference != "system" || st.AutoConnectOnLaunch || st.CustomMixedPort != 0 {
+	if !st.SystemProxyEnabled || !st.AdBlockEnabled || !st.CloseConnectionsOnNodeSwitch || st.CloseBehavior != "tray" || st.MenuBarDisplay != "icon" || st.ThemePreference != "system" || st.AutoConnectOnLaunch || st.CustomMixedPort != 0 {
 		t.Fatalf("unexpected v7 defaults: %+v", st.FeatureSettings)
 	}
 
-	// Verify disabling closeConnectionsOnNodeSwitch and enabling allowLan survive disk reload.
+	// Verify disabling systemProxyEnabled, adBlockEnabled, closeConnectionsOnNodeSwitch and enabling allowLan survive disk reload.
+	sysProxy := false
+	adBlock := false
 	allowLan := true
 	closeConn := false
 	autoConn := true
@@ -161,6 +180,8 @@ func TestSettingsV6ToV7MigrationAndExtendedPreferences(t *testing.T) {
 	menuBar := "speed"
 	theme := "dark"
 	if _, err := store.Update(AppSettingsInput{
+		SystemProxyEnabled:           &sysProxy,
+		AdBlockEnabled:               &adBlock,
 		AllowLan:                     &allowLan,
 		CustomMixedPort:              &port,
 		CloseConnectionsOnNodeSwitch: &closeConn,
@@ -175,8 +196,9 @@ func TestSettingsV6ToV7MigrationAndExtendedPreferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reloaded.AllowLan || reloaded.CustomMixedPort != 17899 || reloaded.CloseConnectionsOnNodeSwitch || !reloaded.AutoConnectOnLaunch ||
-		reloaded.CloseBehavior != "quit" || reloaded.MenuBarDisplay != "speed" || reloaded.ThemePreference != "dark" {
+	if reloaded.SystemProxyEnabled || reloaded.AdBlockEnabled || !reloaded.AllowLan || reloaded.CustomMixedPort != 17899 || reloaded.CloseConnectionsOnNodeSwitch || !reloaded.AutoConnectOnLaunch ||
+		reloaded.CloseBehavior != "quit" || reloaded.MenuBarDisplay != "speed" || reloaded.ThemePreference != "dark" ||
+		!reloaded.DNSEnhanced || !reloaded.SnifferEnabled || !reloaded.StrictRouteEnabled {
 		t.Fatalf("extended preferences lost after reload: %+v", reloaded.FeatureSettings)
 	}
 }

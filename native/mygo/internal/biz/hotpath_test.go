@@ -163,15 +163,24 @@ func TestIdleLedgerCoalescesOnlyDuration(t *testing.T) {
 func TestSettingsCacheDetachedAndCommitOnly(t *testing.T) {
 	dir := t.TempDir()
 	store := NewSettingsStore(dir)
-	position := &PetWindowPosition{X: 20, Y: 31}
-	st, err := store.Update(AppSettingsInput{PetWindow: position, HasPetWindow: true})
+	st, err := store.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.PetWindow = &PetWindowPosition{X: 20, Y: 31}
+	st.FavoriteNodes = []string{"JP-01"}
+	if err = store.save(st); err != nil {
+		t.Fatal(err)
+	}
+	st, err = store.Read()
 	if err != nil {
 		t.Fatal(err)
 	}
 	st.PetWindow.X = 0
+	st.FavoriteNodes[0] = "MUTATED"
 	st, err = store.Read()
-	if err != nil || st.PetWindow.X != 20 {
-		t.Fatal("shared settings pointer")
+	if err != nil || st.PetWindow.X != 20 || st.FavoriteNodes[0] != "JP-01" {
+		t.Fatal("shared settings pointer or slice")
 	}
 	original := store.filePath
 	store.filePath = dir
@@ -188,7 +197,7 @@ func TestSettingsCacheDetachedAndCommitOnly(t *testing.T) {
 	}
 	store.filePath = original
 	st, err = store.Read()
-	if err != nil || st.Mode != "rule" || st.PetWindow.X != 20 {
+	if err != nil || st.Mode != "rule" || st.PetWindow.X != 20 || st.FavoriteNodes[0] != "JP-01" {
 		t.Fatal("lost committed preferences")
 	}
 }

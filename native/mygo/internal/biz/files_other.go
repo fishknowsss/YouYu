@@ -12,3 +12,5 @@ func openCoreFile(name string) (*os.File, bool, error) {
 
 // Both Mac versions acquire the same per-user MyGo instance lock at startup.
 func lockLegacyProfile(string) (func(), error) { return func() {}, nil }
+
+func isRetryableRenameError(error) bool { return false }

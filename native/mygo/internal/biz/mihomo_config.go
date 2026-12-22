@@ -72,6 +72,7 @@ type MihomoConfigInput struct {
 	Secret                 string
 	Mode                   string
 	RuleProfile            string
+	AdBlockEnabled         bool
 	DNSEnhanced            bool
 	SnifferEnabled         bool
 	TUNEnabled             bool
@@ -140,7 +141,7 @@ func renderConfig(in MihomoConfigInput, parsed map[string]any) ([]byte, int, err
 	// policy without parsing or retaining the entire node list in memory.
 	policy, err := json.Marshal(cfg)
 	if err != nil {
-		for k, v := range buildRuntimeOptions(in) {
+		for k, v := range buildRuntimeOptions(in).asMap() {
 			cfg[k] = v
 		}
 		data, err := yaml.Marshal(cfg)
@@ -149,6 +150,74 @@ func renderConfig(in MihomoConfigInput, parsed map[string]any) ([]byte, int, err
 	policy[len(policy)-1] = ','
 	data, err := appendRuntimeOptions(policy, in)
 	return data, len(policy), err
+}
+
+type mihomoProfileOptions struct {
+	StoreSelected bool `json:"store-selected"`
+	StoreFakeIP   bool `json:"store-fake-ip"`
+}
+
+// AllowLan is pinned as the first field so JSON serialization order matches
+// resources/mihomo/config/youyu_policy.go deterministically instead of relying
+// on map-key alphabetical sorting.
+type mihomoRuntimeOptions struct {
+	AllowLan           bool                 `json:"allow-lan"`
+	BindAddress        string               `json:"bind-address,omitempty"`
+	MixedPort          int                  `json:"mixed-port"`
+	Mode               string               `json:"mode"`
+	LogLevel           string               `json:"log-level"`
+	ExternalController string               `json:"external-controller"`
+	Secret             string               `json:"secret"`
+	IPv6               bool                 `json:"ipv6"`
+	UnifiedDelay       bool                 `json:"unified-delay"`
+	TCPConcurrent      bool                 `json:"tcp-concurrent"`
+	DisableKeepAlive   bool                 `json:"disable-keep-alive"`
+	KeepAliveIdle      int                  `json:"keep-alive-idle"`
+	KeepAliveInterval  int                  `json:"keep-alive-interval"`
+	FindProcessMode    string               `json:"find-process-mode"`
+	GeodataMode        bool                 `json:"geodata-mode"`
+	GeoAutoUpdate      bool                 `json:"geo-auto-update"`
+	GeodataLoader      string               `json:"geodata-loader"`
+	GlobalUA           string               `json:"global-ua"`
+	Profile            mihomoProfileOptions `json:"profile"`
+	DNS                map[string]any       `json:"dns,omitempty"`
+	Sniffer            map[string]any       `json:"sniffer,omitempty"`
+}
+
+func (o mihomoRuntimeOptions) asMap() map[string]any {
+	m := map[string]any{
+		"allow-lan":           o.AllowLan,
+		"mixed-port":          o.MixedPort,
+		"mode":                o.Mode,
+		"log-level":           o.LogLevel,
+		"external-controller": o.ExternalController,
+		"secret":              o.Secret,
+		"ipv6":                o.IPv6,
+		"unified-delay":       o.UnifiedDelay,
+		"tcp-concurrent":      o.TCPConcurrent,
+		"disable-keep-alive":  o.DisableKeepAlive,
+		"keep-alive-idle":     o.KeepAliveIdle,
+		"keep-alive-interval": o.KeepAliveInterval,
+		"find-process-mode":   o.FindProcessMode,
+		"geodata-mode":        o.GeodataMode,
+		"geo-auto-update":     o.GeoAutoUpdate,
+		"geodata-loader":      o.GeodataLoader,
+		"global-ua":           o.GlobalUA,
+		"profile": map[string]any{
+			"store-selected": o.Profile.StoreSelected,
+			"store-fake-ip":  o.Profile.StoreFakeIP,
+		},
+	}
+	if o.BindAddress != "" {
+		m["bind-address"] = o.BindAddress
+	}
+	if o.DNS != nil {
+		m["dns"] = o.DNS
+	}
+	if o.Sniffer != nil {
+		m["sniffer"] = o.Sniffer
+	}
+	return m
 }
 
 // Both objects are nonempty and have disjoint keys. Only use a prefix
@@ -164,7 +233,7 @@ func appendRuntimeOptions(policy []byte, in MihomoConfigInput) ([]byte, error) {
 	return append(policy, runtimeJSON...), nil
 }
 
-func buildRuntimeOptions(in MihomoConfigInput) map[string]any {
+func buildRuntimeOptions(in MihomoConfigInput) mihomoRuntimeOptions {
 	if in.Mode != "rule" && in.Mode != "global" && in.Mode != "direct" {
 		in.Mode = "rule"
 	}
@@ -180,40 +249,40 @@ func buildRuntimeOptions(in MihomoConfigInput) map[string]any {
 	if dnsPort <= 0 {
 		dnsPort = 1053
 	}
-	opts := map[string]any{
-		"mixed-port":          mixedPort,
-		"allow-lan":           in.AllowLan,
-		"mode":                in.Mode,
-		"log-level":           "warning",
-		"external-controller": fmt.Sprintf("127.0.0.1:%d", ctrlPort),
-		"secret":              in.Secret,
-		"ipv6":                false,
-		"unified-delay":       true,
-		"tcp-concurrent":      true,
-		"disable-keep-alive":  false,
-		"keep-alive-idle":     30,
-		"keep-alive-interval": 15,
-		"find-process-mode":   "strict",
-		"geodata-mode":        false,
-		"geo-auto-update":     false,
-		"geodata-loader":      "memconservative",
-		"global-ua":           "Clash Verge/2.3.2",
-		"profile": map[string]any{
+	opts := mihomoRuntimeOptions{
+		AllowLan:           in.AllowLan,
+		MixedPort:          mixedPort,
+		Mode:               in.Mode,
+		LogLevel:           "warning",
+		ExternalController: fmt.Sprintf("127.0.0.1:%d", ctrlPort),
+		Secret:             in.Secret,
+		IPv6:               false,
+		UnifiedDelay:       true,
+		TCPConcurrent:      true,
+		DisableKeepAlive:   false,
+		KeepAliveIdle:      30,
+		KeepAliveInterval:  15,
+		FindProcessMode:    "strict",
+		GeodataMode:        false,
+		GeoAutoUpdate:      false,
+		GeodataLoader:      "memconservative",
+		GlobalUA:           "Clash Verge/2.3.2",
+		Profile: mihomoProfileOptions{
 			// The application persists the user's choice. The core's second
 			// store blocks each selector change on a separate database batch
 			// and can carry a choice into an unrelated subscription.
-			"store-selected": false,
-			"store-fake-ip":  true,
+			StoreSelected: false,
+			StoreFakeIP:   true,
 		},
 	}
 	if in.AllowLan {
-		opts["bind-address"] = "*"
+		opts.BindAddress = "*"
 	}
 	if in.DNSEnhanced {
-		opts["dns"] = buildDNSConfig(dnsPort)
+		opts.DNS = buildDNSConfig(dnsPort)
 	}
 	if in.SnifferEnabled {
-		opts["sniffer"] = buildSnifferConfig()
+		opts.Sniffer = buildSnifferConfig()
 	}
 	return opts
 }
@@ -266,9 +335,9 @@ func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[strin
 			proxyTarget = nextTarget
 			policyGroups = buildPolicyGroups(proxyTarget, baseRefs)
 		}
-		merged["rule-providers"] = buildRuleProviders(proxyTarget, in.RuleFallbackNames)
+		merged["rule-providers"] = buildRuleProviders(proxyTarget, in.RuleFallbackNames, in.AdBlockEnabled)
 		merged["proxy-groups"] = mergeGroupsByName(merged["proxy-groups"], policyGroups)
-		merged["rules"] = buildRuleSetRules(proxyTarget, in.RemoteConfig)
+		merged["rules"] = buildRuleSetRules(proxyTarget, in.RemoteConfig, in.AdBlockEnabled)
 	} else {
 		sanitizeSubRules(merged, removedRuleProviders)
 		merged["rules"] = buildRulesForFullSubscription(merged["rules"], proxyTarget, in.RemoteConfig, removedRuleProviders)
@@ -282,11 +351,11 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 		return nil
 	}
 	reservedGroups := map[string]bool{
-		SelectorName:                     true,
-		StrategyTargets["auto"]:          true,
-		StrategyTargets["fallback"]:      true,
-		StrategyTargets["load-balance"]:  true,
-		"GLOBAL":                         true,
+		SelectorName:                    true,
+		StrategyTargets["auto"]:         true,
+		StrategyTargets["fallback"]:     true,
+		StrategyTargets["load-balance"]: true,
+		"GLOBAL":                        true,
 	}
 	if in.RuleProfile == "ruleset" {
 		for _, g := range buildPolicyGroups(SelectorName, nil) {
@@ -340,9 +409,9 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 	cfg := map[string]any{"proxies": validProxies}
 	groups := buildInlineProxyGroups(names)
 	if in.RuleProfile == "ruleset" {
-		cfg["rule-providers"] = buildRuleProviders(SelectorName, in.RuleFallbackNames)
+		cfg["rule-providers"] = buildRuleProviders(SelectorName, in.RuleFallbackNames, in.AdBlockEnabled)
 		groups = append(groups, buildPolicyGroups(SelectorName, []string{"自动选择", "故障转移", "负载均衡"})...)
-		cfg["rules"] = buildRuleSetRules(SelectorName, in.RemoteConfig)
+		cfg["rules"] = buildRuleSetRules(SelectorName, in.RemoteConfig, in.AdBlockEnabled)
 	} else {
 		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig)
 	}
@@ -373,9 +442,9 @@ func buildFallbackProviderMap(in MihomoConfigInput) map[string]any {
 	}
 	groups := buildProviderProxyGroups()
 	if in.RuleProfile == "ruleset" {
-		cfg["rule-providers"] = buildRuleProviders(SelectorName, in.RuleFallbackNames)
+		cfg["rule-providers"] = buildRuleProviders(SelectorName, in.RuleFallbackNames, in.AdBlockEnabled)
 		groups = append(groups, buildPolicyGroups(SelectorName, []string{"自动选择", "故障转移", "负载均衡"})...)
-		cfg["rules"] = buildRuleSetRules(SelectorName, in.RemoteConfig)
+		cfg["rules"] = buildRuleSetRules(SelectorName, in.RemoteConfig, in.AdBlockEnabled)
 	} else {
 		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig)
 	}

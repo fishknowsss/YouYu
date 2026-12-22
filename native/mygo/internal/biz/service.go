@@ -64,6 +64,7 @@ type Service struct {
 	status              string // "stopped" | "running" | "failed"
 	recoveryNeeded      bool
 	tunnelActive        bool
+	systemProxyActive   bool
 	installing          bool
 	resumeOnFailure     bool
 	closing             atomic.Bool
@@ -539,9 +540,57 @@ func (s *Service) proxyURL() string {
 	return fmt.Sprintf("http://127.0.0.1:%d", ports.MixedPort)
 }
 
+func (s *Service) systemProxyEnabled() bool {
+	st, err := s.settings.Read()
+	if err != nil {
+		return true
+	}
+	return st.SystemProxyEnabled
+}
+
+func (s *Service) hasProxyOwnershipRecord() bool {
+	_, err := os.Lstat(s.proxyRec)
+	return !errors.Is(err, os.ErrNotExist)
+}
+
+func (s *Service) enableSystemProxy(ctx context.Context, port int, interactive bool) error {
+	enable := s.platform.EnableSystemProxy
+	if p, ok := s.platform.(interface {
+		resumeSystemProxy(context.Context, string, int) error
+	}); ok && !interactive {
+		enable = p.resumeSystemProxy
+	}
+	if err := enable(ctx, s.proxyRec, port); err != nil {
+		return err
+	}
+	s.stateMu.Lock()
+	s.systemProxyActive = true
+	s.stateMu.Unlock()
+	return nil
+}
+
+func (s *Service) disableSystemProxy(ctx context.Context) error {
+	if err := s.platform.RestoreSystemProxy(ctx, s.proxyRec); err != nil {
+		return err
+	}
+	s.stateMu.Lock()
+	s.systemProxyActive = false
+	s.stateMu.Unlock()
+	return nil
+}
+
 func (s *Service) restoreNetwork(ctx context.Context) error {
+	return s.restoreNetworkState(ctx, true)
+}
+
+func (s *Service) restoreSessionNetwork(ctx context.Context) error {
+	return s.restoreNetworkState(ctx, false)
+}
+
+func (s *Service) restoreNetworkState(ctx context.Context, forceProxyRestore bool) error {
 	s.stateMu.Lock()
 	active := s.tunnelActive
+	proxyActive := s.systemProxyActive
 	s.stateMu.Unlock()
 	var tunnelErr error
 	if active {
@@ -552,7 +601,16 @@ func (s *Service) restoreNetwork(ctx context.Context) error {
 			s.stateMu.Unlock()
 		}
 	}
-	return errors.Join(tunnelErr, s.platform.RestoreSystemProxy(ctx, s.proxyRec))
+	var proxyErr error
+	if forceProxyRestore || proxyActive || s.hasProxyOwnershipRecord() {
+		proxyErr = s.platform.RestoreSystemProxy(ctx, s.proxyRec)
+		if proxyErr == nil {
+			s.stateMu.Lock()
+			s.systemProxyActive = false
+			s.stateMu.Unlock()
+		}
+	}
+	return errors.Join(tunnelErr, proxyErr)
 }
 
 func (s *Service) startLocked(ctx context.Context) error {
@@ -658,13 +716,15 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 	if err = ctx.Err(); err != nil {
 		return errors.Join(err, s.stopLocked(context.Background()))
 	}
-	enable := s.platform.EnableSystemProxy
-	if p, ok := s.platform.(interface {
-		resumeSystemProxy(context.Context, string, int) error
-	}); ok && !interactive {
-		enable = p.resumeSystemProxy
-	}
-	if err = enable(ctx, s.proxyRec, ports.MixedPort); err == nil {
+	if settings.SystemProxyEnabled {
+		if err = s.enableSystemProxy(ctx, ports.MixedPort, interactive); err == nil {
+			err = ctx.Err()
+		}
+	} else if s.hasProxyOwnershipRecord() {
+		if err = s.disableSystemProxy(ctx); err == nil {
+			err = ctx.Err()
+		}
+	} else {
 		err = ctx.Err()
 	}
 	if err == nil && draft != nil {
@@ -710,7 +770,7 @@ func (s *Service) changeTunnel(ctx context.Context, enable bool) error {
 func (s *Service) stopLocked(ctx context.Context) error {
 	s.cancelAutomaticLocked()
 	defer s.notifyDesktop()
-	if err := s.restoreNetwork(ctx); err != nil {
+	if err := s.restoreSessionNetwork(ctx); err != nil {
 		s.stateMu.Lock()
 		s.recoveryNeeded = true
 		s.stateMu.Unlock()

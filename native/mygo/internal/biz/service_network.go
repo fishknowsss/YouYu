@@ -185,6 +185,9 @@ func (s *Service) networkEvents(ctx context.Context) func(string) {
 }
 
 func (s *Service) rebindProxy(ctx context.Context) error {
+	if !s.systemProxyEnabled() {
+		return nil
+	}
 	if p, ok := s.platform.(interface {
 		RebindSystemProxy(context.Context, string, int) error
 	}); ok {
@@ -210,7 +213,7 @@ func (s *Service) rebindLocked(ctx context.Context) error {
 			err = s.mihomo.reload(opCtx, target, snap.Config, currentSubscription, nil)
 		}
 	}
-	if err == nil {
+	if err == nil && settings.SystemProxyEnabled {
 		err = s.rebindProxy(opCtx)
 	}
 	if err != nil {

@@ -540,6 +540,7 @@ func TestRulesetOrderingAntiExit78AndDNS(t *testing.T) {
 		Secret:          "0123456789abcdef0123456789abcdef",
 		Mode:            "rule",
 		RuleProfile:     "ruleset",
+		AdBlockEnabled:  true,
 		DNSEnhanced:     true,
 		RemoteConfig: &RemoteControlConfig{
 			DirectRules: []string{"DOMAIN-SUFFIX,openai.com"},
@@ -579,20 +580,24 @@ rules:
 	iLocal := idx("DOMAIN-SUFFIX,localhost,DIRECT")
 	iRFC1918 := idx("IP-CIDR,192.168.0.0/16,DIRECT,no-resolve")
 	iMSDirect := idx("DOMAIN-SUFFIX,apps.microsoft.com,DIRECT")
+	iAppleDirect := idx("DOMAIN-SUFFIX,captive.apple.com,DIRECT")
+	iAdBlock := idx("RULE-SET,Advertising,REJECT")
 	iOpenAIRuleSet := idx("RULE-SET,OpenAI,AI")
 	iRelease := idx("DOMAIN,release-assets.githubusercontent.com," + releaseGroup)
 	iGitHubRuleSet := idx("RULE-SET,GitHub,开发平台")
 	iFallbackOpenAI := idx("DOMAIN-SUFFIX,openai.com,主力出口")
 	iChina := idx("RULE-SET,China,DIRECT")
+	iChinaIP := idx("RULE-SET,China-IP,DIRECT,no-resolve")
+	iProxy := idx("RULE-SET,Proxy,主力出口")
 	iMatch := idx("MATCH,主力出口")
 
-	if iCustomDirect < 0 || iLocal < 0 || iRFC1918 < 0 || iMSDirect < 0 || iOpenAIRuleSet < 0 || iRelease < 0 || iGitHubRuleSet < 0 || iFallbackOpenAI < 0 || iChina < 0 || iMatch < 0 {
-		t.Fatalf("missing expected rules: custom=%d local=%d rfc1918=%d ms=%d openaiRS=%d rel=%d ghRS=%d fb=%d china=%d match=%d",
-			iCustomDirect, iLocal, iRFC1918, iMSDirect, iOpenAIRuleSet, iRelease, iGitHubRuleSet, iFallbackOpenAI, iChina, iMatch)
+	if iCustomDirect < 0 || iLocal < 0 || iRFC1918 < 0 || iMSDirect < 0 || iAppleDirect < 0 || iAdBlock < 0 || iOpenAIRuleSet < 0 || iRelease < 0 || iGitHubRuleSet < 0 || iFallbackOpenAI < 0 || iChina < 0 || iChinaIP < 0 || iProxy < 0 || iMatch < 0 {
+		t.Fatalf("missing expected rules: custom=%d local=%d rfc1918=%d ms=%d apple=%d ad=%d openaiRS=%d rel=%d ghRS=%d fb=%d china=%d chinaIP=%d proxy=%d match=%d",
+			iCustomDirect, iLocal, iRFC1918, iMSDirect, iAppleDirect, iAdBlock, iOpenAIRuleSet, iRelease, iGitHubRuleSet, iFallbackOpenAI, iChina, iChinaIP, iProxy, iMatch)
 	}
-	if !(iCustomDirect < iLocal && iLocal < iRFC1918 && iRFC1918 < iMSDirect && iMSDirect < iOpenAIRuleSet && iOpenAIRuleSet < iRelease && iRelease < iGitHubRuleSet && iGitHubRuleSet < iFallbackOpenAI && iFallbackOpenAI < iChina && iChina < iMatch) {
-		t.Fatalf("unexpected ruleset precedence order: custom=%d local=%d rfc1918=%d ms=%d openaiRS=%d rel=%d ghRS=%d fb=%d china=%d match=%d",
-			iCustomDirect, iLocal, iRFC1918, iMSDirect, iOpenAIRuleSet, iRelease, iGitHubRuleSet, iFallbackOpenAI, iChina, iMatch)
+	if !(iCustomDirect < iLocal && iLocal < iRFC1918 && iRFC1918 < iMSDirect && iMSDirect < iAppleDirect && iAppleDirect < iAdBlock && iAdBlock < iOpenAIRuleSet && iOpenAIRuleSet < iRelease && iRelease < iGitHubRuleSet && iGitHubRuleSet < iFallbackOpenAI && iFallbackOpenAI < iChina && iChina < iChinaIP && iChinaIP < iProxy && iProxy < iMatch) {
+		t.Fatalf("unexpected ruleset precedence order: custom=%d local=%d rfc1918=%d ms=%d apple=%d ad=%d openaiRS=%d rel=%d ghRS=%d fb=%d china=%d chinaIP=%d proxy=%d match=%d",
+			iCustomDirect, iLocal, iRFC1918, iMSDirect, iAppleDirect, iAdBlock, iOpenAIRuleSet, iRelease, iGitHubRuleSet, iFallbackOpenAI, iChina, iChinaIP, iProxy, iMatch)
 	}
 
 	// Verify proxies: notice node & pure carrier placeholder dropped, real carrier+transit & word-boundary nodes kept, colliding "AI" disambiguated.
@@ -1300,11 +1305,11 @@ func TestFakeIPAndDNSPoisoningFallbackToProxyAndDowngradeShortCircuit(t *testing
 	m := &MihomoProcess{userDataDir: t.TempDir()}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, err := fetchRulesetYAML(ctx, ruleEdgeBaseURL+"/China.yaml", time.Second, "")
+	_, err := fetchRulesetMRS(ctx, ruleEdgeBaseURL+"/China.mrs", time.Second, "")
 	if !errors.Is(err, errResolvedNonPublicAddress) {
 		t.Fatalf("expected errResolvedNonPublicAddress on direct Fake-IP ruleset fetch, got %v", err)
 	}
-	_ = m.prefetchMissingRulesets(ctx, proxySrv.URL)
+	_ = m.prefetchMissingRulesets(ctx, proxySrv.URL, true)
 	if proxyCount("dl.fishknowsss.com:443") == beforeRuleset {
 		t.Fatal("dl.fishknowsss.com ruleset prefetch under Fake-IP did not fall back to proxy")
 	}

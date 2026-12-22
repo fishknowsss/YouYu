@@ -41,6 +41,7 @@ type configurationCandidate struct {
 	cachePath         string
 	sourceKey         string
 	physicalInterface string
+	ports             RuntimePorts
 	hasProviders      bool
 	managed           bool
 	cached            bool
@@ -525,6 +526,10 @@ func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*
 }
 
 func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings, remote *RemoteControlConfig, ports RuntimePorts, source subscriptionSource, previous []byte, response *subscriptionResponse) (*configurationCandidate, error) {
+	return m.prepareConfigurationWithAllocator(ctx, st, remote, ports, nil, source, previous, response)
+}
+
+func (m *MihomoProcess) prepareConfigurationWithAllocator(ctx context.Context, st AppSettings, remote *RemoteControlConfig, ports RuntimePorts, allocatePorts func() (RuntimePorts, error), source subscriptionSource, previous []byte, response *subscriptionResponse) (*configurationCandidate, error) {
 	manualLinks := st.ManualNodeLinks()
 	isManual := manualLinks != ""
 	address := strings.TrimSpace(st.SubscriptionURL)
@@ -541,7 +546,7 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 		return nil, err
 	}
 	var binary os.FileInfo
-	staging := ports.ControllerPort == 0
+	staging := ports.ControllerPort == 0 && allocatePorts == nil
 	if staging {
 		binary, _ = os.Lstat(m.binaryPath)
 	}
@@ -566,7 +571,7 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 	cache := filepath.Join(work, subscriptionCacheName(sourceKey))
 	base := MihomoConfigInput{
 		SubscriptionURL: sourceKey, Secret: st.ControllerSecret, Mode: st.Mode, RuleProfile: st.RuleProfile,
-		DNSEnhanced: st.DNSEnhanced, SnifferEnabled: st.SnifferEnabled, TUNEnabled: st.TUNEnabled, AllowLan: st.AllowLan,
+		AdBlockEnabled: st.AdBlockEnabled, DNSEnhanced: st.DNSEnhanced, SnifferEnabled: st.SnifferEnabled, TUNEnabled: st.TUNEnabled, AllowLan: st.AllowLan,
 		RemoteConfig: remote, Ports: ports, PhysicalInterface: iface,
 	}
 	// Mode is controlled independently through PATCH. Selection and cloud
@@ -591,7 +596,7 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 		}
 		return ""
 	}
-	resolveRulesetProxyURL := func() string {
+	resolveFallbackProxyURL := func() string {
 		if local := m.localProxyURL(); local != "" {
 			return local
 		}
@@ -609,18 +614,27 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 			check.etag = receipt.etag
 		}
 		candidate := &configurationCandidate{
-			subscription: data, cachePath: cache, sourceKey: sourceKey,
+			subscription: data, cachePath: cache, sourceKey: sourceKey, ports: ports,
 			cached: cached, fetched: !cached, physicalInterface: iface, checked: check,
 		}
 		if previous == nil && !staging && cached && samePolicy && receipt.policyEnd > 0 {
 			var fallbackNames map[string]bool
 			if base.RuleProfile == "ruleset" {
-				fallbackNames = m.prefetchMissingRulesets(ctx, resolveRulesetProxyURL())
+				fallbackNames = m.prefetchMissingRulesets(ctx, resolveFallbackProxyURL(), base.AdBlockEnabled)
 			}
 			if len(fallbackNames) == 0 {
 				file, e := regularFile(filepath.Join(work, "config.yaml"), maxSubscriptionBody)
 				if e == nil && sha256.Sum256(file) == receipt.rendered {
-					config, err := appendRuntimeOptions(file[:receipt.policyEnd], base)
+					renderBase := base
+					if allocatePorts != nil {
+						allocated, allocErr := allocatePorts()
+						if allocErr != nil {
+							return nil, allocErr
+						}
+						renderBase.Ports = allocated
+						candidate.ports = allocated
+					}
+					config, err := appendRuntimeOptions(file[:receipt.policyEnd], renderBase)
 					if err != nil {
 						return nil, err
 					}
@@ -650,7 +664,7 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 			}
 		}
 		renderInput := base
-		if err := m.renderCandidate(ctx, renderInput, candidate, previous, source, resolveRulesetProxyURL); err != nil {
+		if err := m.renderCandidate(ctx, renderInput, candidate, previous, source, resolveFallbackProxyURL, allocatePorts); err != nil {
 			return nil, err
 		}
 		return candidate, nil
@@ -688,7 +702,7 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 		if source == refreshSubscription && matching {
 			conditional = receipt
 		}
-		response, err = fetchSubscription(ctx, address, conditional, resolveSystemProxyURL())
+		response, err = fetchSubscription(ctx, address, conditional, resolveFallbackProxyURL())
 	}
 	var data []byte
 	if err == nil {
@@ -738,14 +752,8 @@ func subscriptionCacheName(address string) string {
 
 // Render only when the accepted input changed. Running cores parse live
 // replacements. At startup the real core parses stdin before OS takeover.
-func (m *MihomoProcess) renderCandidate(ctx context.Context, input MihomoConfigInput, c *configurationCandidate, previous []byte, source subscriptionSource, resolveProxyURL func() string) error {
-	staging := input.Ports.ControllerPort == 0
-	if staging {
-		var err error
-		if input.Ports, err = AllocateDistinctRuntimePorts(); err != nil {
-			return err
-		}
-	}
+func (m *MihomoProcess) renderCandidate(ctx context.Context, input MihomoConfigInput, c *configurationCandidate, previous []byte, source subscriptionSource, resolveProxyURL func() string, allocatePorts func() (RuntimePorts, error)) error {
+	staging := input.Ports.ControllerPort == 0 && allocatePorts == nil
 	parsed := parseSubscription(c.subscription)
 	if parsed == nil {
 		_, count, err := NormalizeNodeLinks(string(c.subscription))
@@ -762,8 +770,20 @@ func (m *MihomoProcess) renderCandidate(ctx context.Context, input MihomoConfigI
 		if resolveProxyURL != nil {
 			proxyURL = resolveProxyURL()
 		}
-		input.RuleFallbackNames = m.prefetchMissingRulesets(ctx, proxyURL)
+		input.RuleFallbackNames = m.prefetchMissingRulesets(ctx, proxyURL, input.AdBlockEnabled)
 	}
+	if allocatePorts != nil {
+		var err error
+		if input.Ports, err = allocatePorts(); err != nil {
+			return err
+		}
+	} else if staging {
+		var err error
+		if input.Ports, err = AllocateDistinctRuntimePorts(); err != nil {
+			return err
+		}
+	}
+	c.ports = input.Ports
 	config, policyEnd, err := renderConfig(input, parsed)
 	if err != nil {
 		return err

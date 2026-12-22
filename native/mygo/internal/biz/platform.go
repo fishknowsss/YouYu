@@ -10,6 +10,23 @@ import (
 	"strings"
 )
 
+// Order matters: enable claims destination before enabling; restore runs in reverse.
+var windowsProxyFields = [...]string{"ProxyServer", "ProxyOverride", "ProxyEnable"}
+
+func windowsProxyRestoreFields(claimed int) []string {
+	if claimed <= 0 {
+		return nil
+	}
+	if claimed > len(windowsProxyFields) {
+		claimed = len(windowsProxyFields)
+	}
+	out := make([]string, 0, claimed)
+	for i := claimed - 1; i >= 0; i-- {
+		out = append(out, windowsProxyFields[i])
+	}
+	return out
+}
+
 // PlatformAdapter isolates OS-specific system proxy, credential storage,
 // physical uplink discovery, network watcher, and child process-group
 // management so internal/biz compiles cleanly across darwin and windows.

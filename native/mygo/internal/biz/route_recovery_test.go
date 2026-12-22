@@ -159,7 +159,11 @@ rules: ["MATCH,节点选择"]
 		t.Fatal(err)
 	}
 	for _, rule := range ruleSetDefs {
-		if err := os.WriteFile(filepath.Join(dir, rule.Name+".yaml"), []byte("payload:\n  - DOMAIN,local.invalid\n"), 0600); err != nil {
+		payload := testMinimalDomainMRS
+		if rule.Behavior == "ipcidr" {
+			payload = testMinimalIPCIDRMRS
+		}
+		if err := os.WriteFile(filepath.Join(dir, rule.Name+".mrs"), payload, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -748,3 +748,23 @@ func TestWindowsLegacyProfileAccess(t *testing.T) {
 		t.Fatal("deleted or modified a pre-existing file")
 	}
 }
+
+func TestWindowsRetryableRenameErrorsAndReverseRestoreOrder(t *testing.T) {
+	for _, err := range []error{
+		windows.ERROR_ACCESS_DENIED,
+		windows.ERROR_SHARING_VIOLATION,
+		windows.ERROR_LOCK_VIOLATION,
+		os.ErrPermission,
+	} {
+		if !isRetryableRenameError(err) {
+			t.Errorf("expected %v to be retryable on Windows", err)
+		}
+	}
+	if isRetryableRenameError(os.ErrNotExist) {
+		t.Fatal("ErrNotExist must not be retried")
+	}
+	got := windowsProxyRestoreFields(3)
+	if len(got) != 3 || got[0] != "ProxyEnable" || got[1] != "ProxyOverride" || got[2] != "ProxyServer" {
+		t.Fatalf("unexpected reverse restore order: %v", got)
+	}
+}

@@ -23,6 +23,22 @@ type desktopPolicy struct {
 	Interface     string                    `json:"interface-name"`
 }
 
+// Fixed-first-field struct matching mihomoRuntimeOptions so tail detection
+// relies on struct field order rather than alphabetical JSON map sorting.
+type desktopRuntimeHead struct {
+	AllowLan bool `json:"allow-lan"`
+}
+
+var desktopRuntimeKeyPrefix = func() []byte {
+	raw, err := json.Marshal(desktopRuntimeHead{})
+	if err == nil {
+		if colon := bytes.IndexByte(raw, ':'); colon > 1 {
+			return raw[1 : colon+1]
+		}
+	}
+	return []byte(`"allow-lan":`)
+}()
+
 // Return the part that still needs YAML decoding. On any other input,
 // preserve all defaults and pass the original bytes to the upstream parser.
 func desktopRuntime(buf []byte, dst *RawConfig) []byte {
@@ -30,7 +46,7 @@ func desktopRuntime(buf []byte, dst *RawConfig) []byte {
 		return buf
 	}
 	n := bytes.IndexByte(buf, '\n')
-	if n < 2 || buf[n-1] != ',' || !bytes.HasPrefix(buf[n+1:], []byte(`"allow-lan":`)) {
+	if n < 2 || buf[n-1] != ',' || !bytes.HasPrefix(buf[n+1:], desktopRuntimeKeyPrefix) {
 		return buf
 	}
 	p := desktopPolicy{Proxy: dst.Proxy, ProxyGroup: dst.ProxyGroup, Rule: dst.Rule}

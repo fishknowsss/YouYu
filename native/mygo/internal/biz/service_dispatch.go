@@ -770,6 +770,8 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 	subChanged := prev.EffectiveSourceFingerprint() != updated.EffectiveSourceFingerprint()
 	tunChanged := prev.TUNEnabled != updated.TUNEnabled
 	ruleChanged := prev.RuleProfile != updated.RuleProfile
+	adBlockChanged := prev.AdBlockEnabled != updated.AdBlockEnabled && (prev.RuleProfile == "ruleset" || updated.RuleProfile == "ruleset")
+	sysProxyChanged := prev.SystemProxyEnabled != updated.SystemProxyEnabled
 	allowLanChanged := prev.AllowLan != updated.AllowLan
 	customPortChanged := prev.CustomMixedPort != updated.CustomMixedPort
 	if updated.CustomMixedPort > 0 && (!wasRunning && (customPortChanged || allowLanChanged || intent == "easy-start") || wasRunning && customPortChanged && updated.CustomMixedPort != s.mihomo.Ports().MixedPort) {
@@ -800,10 +802,12 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 		subChanged = prev.EffectiveSourceFingerprint() != updated.EffectiveSourceFingerprint()
 		tunChanged = prev.TUNEnabled != updated.TUNEnabled
 		ruleChanged = prev.RuleProfile != updated.RuleProfile
+		adBlockChanged = prev.AdBlockEnabled != updated.AdBlockEnabled && (prev.RuleProfile == "ruleset" || updated.RuleProfile == "ruleset")
+		sysProxyChanged = prev.SystemProxyEnabled != updated.SystemProxyEnabled
 		allowLanChanged = prev.AllowLan != updated.AllowLan
 		customPortChanged = prev.CustomMixedPort != updated.CustomMixedPort
 	}
-	if response == nil && (in.SubscriptionURL != nil || tunChanged || ruleChanged || allowLanChanged || customPortChanged) {
+	if response == nil && (in.SubscriptionURL != nil || tunChanged || ruleChanged || adBlockChanged || allowLanChanged || customPortChanged) {
 		s.cancelSubscriptionLocked()
 	}
 	commit := func() error { return s.settings.save(next) }
@@ -833,7 +837,7 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 			defer done()
 			err = errors.Join(err, s.startFromLocked(rollbackCtx, currentSubscription))
 		}
-	case wasRunning && (subChanged || ruleChanged || tunChanged || allowLanChanged):
+	case wasRunning && (subChanged || ruleChanged || adBlockChanged || tunChanged || allowLanChanged):
 		var cancel context.CancelFunc
 		ctx, cancel = c.bind(ctx)
 		defer cancel()
@@ -851,12 +855,36 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 				if e := s.changeTunnel(ctx, true); e != nil {
 					return e
 				}
-				if e := commit(); e != nil {
-					return errors.Join(e, s.changeTunnel(context.Background(), false))
-				}
-				return nil
 			}
-			return commit()
+			if sysProxyChanged {
+				var e error
+				if updated.SystemProxyEnabled {
+					e = s.enableSystemProxy(ctx, s.mihomo.Ports().MixedPort, true)
+				} else {
+					e = s.disableSystemProxy(ctx)
+				}
+				if e != nil {
+					if tunChanged && updated.TUNEnabled {
+						return errors.Join(e, s.changeTunnel(context.Background(), false))
+					}
+					return e
+				}
+			}
+			if e := commit(); e != nil {
+				var rb error
+				if sysProxyChanged {
+					if updated.SystemProxyEnabled {
+						rb = errors.Join(rb, s.disableSystemProxy(context.Background()))
+					} else {
+						rb = errors.Join(rb, s.enableSystemProxy(context.Background(), s.mihomo.Ports().MixedPort, false))
+					}
+				}
+				if tunChanged && updated.TUNEnabled {
+					rb = errors.Join(rb, s.changeTunnel(context.Background(), false))
+				}
+				return errors.Join(e, rb)
+			}
+			return nil
 		}, response)
 		if err == nil {
 			s.recordAcceptedSubscriptionMetadata(updated)
@@ -879,6 +907,15 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 			}
 			err = s.mihomo.applySelection(ctx, updated, s.tracker.beforeNodeChange(target))
 		}
+		proxyApplied := false
+		if err == nil && sysProxyChanged {
+			if updated.SystemProxyEnabled {
+				err = s.enableSystemProxy(ctx, s.mihomo.Ports().MixedPort, true)
+			} else {
+				err = s.disableSystemProxy(ctx)
+			}
+			proxyApplied = err == nil
+		}
 		if err == nil {
 			err = commit()
 		}
@@ -889,6 +926,13 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 		if err != nil {
 			rollback, done := context.WithTimeout(context.Background(), 5*time.Second)
 			defer done()
+			if proxyApplied {
+				if prev.SystemProxyEnabled {
+					err = errors.Join(err, s.enableSystemProxy(rollback, s.mihomo.Ports().MixedPort, false))
+				} else {
+					err = errors.Join(err, s.disableSystemProxy(rollback))
+				}
+			}
 			if modeChanged {
 				err = errors.Join(err, s.mihomo.SetMode(rollback, prev.Mode))
 			}
@@ -913,7 +957,7 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 		s.triggerScheduleReset()
 	}
 	if prev.MenuBarDisplay != next.MenuBarDisplay || prev.ThemePreference != next.ThemePreference ||
-		prev.CloseBehavior != next.CloseBehavior || allowLanChanged || customPortChanged {
+		prev.CloseBehavior != next.CloseBehavior || allowLanChanged || customPortChanged || sysProxyChanged || adBlockChanged {
 		s.notifyDesktop()
 	}
 	s.notifySettingsChanged(next)

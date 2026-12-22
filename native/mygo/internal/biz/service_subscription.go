@@ -95,9 +95,11 @@ func (s *Service) fetchSubscriptionLocked(parent context.Context, address string
 		receipt = nil
 	}
 	s.opMu.Unlock()
-	proxyURL := ""
-	if reader, ok := s.platform.(systemProxyReader); ok {
-		proxyURL, _ = reader.SystemProxyURL(ctx)
+	proxyURL := s.proxyURL()
+	if proxyURL == "" {
+		if reader, ok := s.platform.(systemProxyReader); ok {
+			proxyURL, _ = reader.SystemProxyURL(ctx)
+		}
 	}
 	response, err := fetchSubscription(ctx, address, receipt, proxyURL)
 	s.opMu.Lock()

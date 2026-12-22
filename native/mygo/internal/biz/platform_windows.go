@@ -31,6 +31,15 @@ func openCoreFile(name string) (*os.File, bool, error) {
 	return os.NewFile(uintptr(h), name), true, nil
 }
 
+// Windows Defender and search indexers can briefly lock a freshly closed temp
+// file or target right before MoveFileExW replaces it.
+func isRetryableRenameError(err error) bool {
+	return errors.Is(err, windows.ERROR_ACCESS_DENIED) ||
+		errors.Is(err, windows.ERROR_SHARING_VIOLATION) ||
+		errors.Is(err, windows.ERROR_LOCK_VIOLATION) ||
+		errors.Is(err, os.ErrPermission)
+}
+
 // The Windows 1.x single-instance lock is scoped to the user data directory.
 // Create only a transient file we own. Never truncate, delete or follow a
 // pre-existing lock. Holding a stale file read-only also excludes a new writer.

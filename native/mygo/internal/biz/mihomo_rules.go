@@ -1,10 +1,10 @@
 package biz
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -12,24 +12,26 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
-
-	"gopkg.in/yaml.v3"
 )
 
 const (
 	defaultRuleEdgeBaseURL     = "https://dl.fishknowsss.com/rulesets"
-	defaultRuleFallbackBaseURL = "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash"
-	rulesetEdgeTimeout         = 4 * time.Second
-	rulesetFallbackTimeout     = 5 * time.Second
+	defaultRuleFallbackBaseURL = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo"
 	rulesetPrefetchConcurrency = 6
 	rulesetPrefetchMaxBytes    = 8 * 1024 * 1024
+	rulesetEdgeFailureLimit    = 3
 )
 
 var (
-	ruleEdgeBaseURL     = defaultRuleEdgeBaseURL
-	ruleFallbackBaseURL = defaultRuleFallbackBaseURL
+	ruleEdgeBaseURL        = defaultRuleEdgeBaseURL
+	ruleFallbackBaseURL    = defaultRuleFallbackBaseURL
+	rulesetEdgeTimeout     = 4 * time.Second
+	rulesetFallbackTimeout = 5 * time.Second
+	rulesetTotalTimeout    = 12 * time.Second
+	zstdFrameMagic         = [4]byte{0x28, 0xB5, 0x2F, 0xFD}
 )
 
 var criticalProxyDomains = []string{
@@ -76,8 +78,22 @@ var msDirectDomains = []string{
 	"fe3.delivery.mp.microsoft.com", "store-images.s-microsoft.com",
 	"store-images.microsoft.com", "storecatalogrevocation.storequality.microsoft.com",
 	"sls.update.microsoft.com", "login.live.com", "login.microsoftonline.com",
-	"windowsupdate.com", "update.microsoft.com", "xboxlive.com",
-	"xboxservices.com", "assets1.xboxlive.com", "assets2.xboxlive.com",
+	"windowsupdate.com", "update.microsoft.com", "ctldl.windowsupdate.com",
+	"officecdn.microsoft.com", "time.windows.com",
+	"xboxlive.com", "xboxservices.com", "assets1.xboxlive.com", "assets2.xboxlive.com",
+}
+
+var appleDirectDomains = []string{
+	"captive.apple.com", "time.apple.com", "time-ios.apple.com",
+	"ocsp.apple.com", "ocsp2.apple.com", "mesu.apple.com", "gdmf.apple.com",
+	"swscan.apple.com", "swcdn.apple.com", "updates.cdn-apple.com", "updates-http.cdn-apple.com",
+	"push.apple.com", "idmsa.apple.com", "appleid.apple.com", "gsa.apple.com",
+	"itunes.apple.com", "apps.apple.com", "gspe1-ssl.ls.apple.com",
+}
+
+var connectivityDirectDomains = []string{
+	"msftconnecttest.com", "msftncsi.com", "detectportal.firefox.com",
+	"connectivitycheck.platform.hicloud.com", "connect.rom.miui.com", "wifi.vivo.com.cn",
 }
 
 var chinaDirectDomains = []string{
@@ -122,23 +138,25 @@ type ruleSetDef struct {
 }
 
 var ruleSetDefs = []ruleSetDef{
-	{"Advertising", "Advertising/Advertising_Classical.yaml", "classical"},
-	{"Privacy", "Privacy/Privacy_Classical.yaml", "classical"},
-	{"OpenAI", "OpenAI/OpenAI.yaml", "classical"},
-	{"Claude", "Claude/Claude.yaml", "classical"},
-	{"Gemini", "Gemini/Gemini.yaml", "classical"},
-	{"Telegram", "Telegram/Telegram.yaml", "classical"},
-	{"Discord", "Discord/Discord.yaml", "classical"},
-	{"GitHub", "GitHub/GitHub.yaml", "classical"},
-	{"Google", "Google/Google.yaml", "classical"},
-	{"YouTube", "YouTube/YouTube.yaml", "classical"},
-	{"Netflix", "Netflix/Netflix.yaml", "classical"},
-	{"GlobalMedia", "GlobalMedia/GlobalMedia_Classical.yaml", "classical"},
-	{"Steam", "Steam/Steam.yaml", "classical"},
-	{"Apple", "Apple/Apple_Classical.yaml", "classical"},
-	{"Microsoft", "Microsoft/Microsoft.yaml", "classical"},
-	{"China", "China/China_Classical_No_Resolve.yaml", "classical"},
-	{"Proxy", "Proxy/Proxy_Classical_No_Resolve.yaml", "classical"},
+	{"Advertising", "geosite/category-ads-all.mrs", "domain"},
+	{"OpenAI", "geosite/openai.mrs", "domain"},
+	{"Claude", "geosite/anthropic.mrs", "domain"},
+	{"Gemini", "geosite/google-gemini.mrs", "domain"},
+	{"Telegram", "geosite/telegram.mrs", "domain"},
+	{"Telegram-IP", "geoip/telegram.mrs", "ipcidr"},
+	{"Discord", "geosite/discord.mrs", "domain"},
+	{"GitHub", "geosite/github.mrs", "domain"},
+	{"Google", "geosite/google.mrs", "domain"},
+	{"Google-IP", "geoip/google.mrs", "ipcidr"},
+	{"YouTube", "geosite/youtube.mrs", "domain"},
+	{"Netflix", "geosite/netflix.mrs", "domain"},
+	{"Netflix-IP", "geoip/netflix.mrs", "ipcidr"},
+	{"Steam", "geosite/steam.mrs", "domain"},
+	{"Apple", "geosite/apple.mrs", "domain"},
+	{"Microsoft", "geosite/microsoft.mrs", "domain"},
+	{"China", "geosite/cn.mrs", "domain"},
+	{"China-IP", "geoip/cn.mrs", "ipcidr"},
+	{"Proxy", "geosite/geolocation-!cn.mrs", "domain"},
 }
 
 var supportedCustomRuleTypes = map[string]bool{
@@ -146,44 +164,46 @@ var supportedCustomRuleTypes = map[string]bool{
 	"IP-CIDR": true, "IP-CIDR6": true, "PROCESS-NAME": true, "PROCESS-PATH": true,
 }
 
-func isValidRulesetYAML(data []byte) bool {
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 || trimmed[0] == '<' {
-		return false
-	}
-	var doc struct {
-		Payload []string `yaml:"payload"`
-	}
-	if err := yaml.Unmarshal(trimmed, &doc); err != nil {
-		return false
-	}
-	return len(doc.Payload) > 0
+// MRS v1 files are zstd-compressed frames starting with RFC 8878 magic bytes.
+func isValidRulesetMRS(data []byte) bool {
+	return len(data) >= 12 &&
+		data[0] == zstdFrameMagic[0] &&
+		data[1] == zstdFrameMagic[1] &&
+		data[2] == zstdFrameMagic[2] &&
+		data[3] == zstdFrameMagic[3]
 }
 
-func fetchRulesetYAML(ctx context.Context, rawURL string, timeout time.Duration, proxyURL string) ([]byte, error) {
+func newRulesetHTTPTransport(proxyFunc func(*http.Request) (*url.URL, error)) *http.Transport {
+	t := &http.Transport{
+		Proxy:               proxyFunc,
+		ForceAttemptHTTP2:   true,
+		MaxIdleConns:        rulesetPrefetchConcurrency * 2,
+		MaxIdleConnsPerHost: rulesetPrefetchConcurrency,
+		MaxConnsPerHost:     rulesetPrefetchConcurrency,
+		IdleConnTimeout:     30 * time.Second,
+		TLSHandshakeTimeout: 4 * time.Second,
+		TLSClientConfig:     buildTLSConfig(),
+	}
+	if proxyFunc == nil {
+		t.DialContext = safeSubscriptionDialContext
+	} else {
+		t.DialContext = (&net.Dialer{Timeout: 4 * time.Second}).DialContext
+	}
+	return t
+}
+
+func fetchRulesetMRSWithClient(ctx context.Context, client *http.Client, rawURL string, timeout time.Duration, proxied bool) ([]byte, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	var proxyFunc func(*http.Request) (*url.URL, error)
-	if proxyURL != "" {
-		parsedTarget, parseTargetErr := url.Parse(strings.TrimSpace(rawURL))
-		if parseTargetErr != nil {
-			return nil, parseTargetErr
+	if proxied {
+		parsedTarget, err := url.Parse(strings.TrimSpace(rawURL))
+		if err != nil {
+			return nil, err
 		}
 		if err := validateFallbackProxyTarget(parsedTarget); err != nil {
 			return nil, err
 		}
-		u, err := url.Parse(proxyURL)
-		if err != nil {
-			return nil, err
-		}
-		proxyFunc = http.ProxyURL(u)
 	}
-	transport := newHTTPTransport(proxyFunc)
-	if proxyFunc == nil {
-		transport.DialContext = safeSubscriptionDialContext
-	}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, CheckRedirect: subscriptionRedirect}
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
@@ -199,16 +219,32 @@ func fetchRulesetYAML(ctx context.Context, rawURL string, timeout time.Duration,
 		return nil, errors.New("ruleset fetch non-200")
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, rulesetPrefetchMaxBytes+1))
-	if err != nil || len(body) > rulesetPrefetchMaxBytes || !isValidRulesetYAML(body) {
-		return nil, errors.New("invalid ruleset yaml")
+	if err != nil || len(body) > rulesetPrefetchMaxBytes || !isValidRulesetMRS(body) {
+		return nil, errors.New("invalid ruleset mrs")
 	}
 	return body, nil
 }
 
-// Pre-warm missing ruleset files before Mihomo starts so cold start does not
-// stall waiting for GitHub Raw through an unready proxy. Never performs real
-// internet requests inside `go test` unless loopback test servers are injected.
-func (m *MihomoProcess) prefetchMissingRulesets(ctx context.Context, proxyURL string) map[string]bool {
+func fetchRulesetMRS(ctx context.Context, rawURL string, timeout time.Duration, proxyURL string) ([]byte, error) {
+	var proxyFunc func(*http.Request) (*url.URL, error)
+	if proxyURL != "" {
+		u, err := url.Parse(proxyURL)
+		if err != nil {
+			return nil, err
+		}
+		proxyFunc = http.ProxyURL(u)
+	}
+	transport := newRulesetHTTPTransport(proxyFunc)
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, CheckRedirect: subscriptionRedirect}
+	return fetchRulesetMRSWithClient(ctx, client, rawURL, timeout, proxyFunc != nil)
+}
+
+// Pre-warm missing .mrs ruleset files before Mihomo starts using a shared pooled
+// HTTP/2 transport, a bounded total timeout budget, and an edge circuit breaker.
+// Never performs real internet requests inside `go test` unless loopback test
+// servers are injected.
+func (m *MihomoProcess) prefetchMissingRulesets(ctx context.Context, proxyURL string, adBlockEnabled bool) map[string]bool {
 	edgeBase := strings.TrimRight(ruleEdgeBaseURL, "/")
 	fallbackBase := strings.TrimRight(ruleFallbackBaseURL, "/")
 	if testing.Testing() && !isLoopbackURL(edgeBase) && !isLoopbackURL(fallbackBase) {
@@ -217,8 +253,11 @@ func (m *MihomoProcess) prefetchMissingRulesets(ctx context.Context, proxyURL st
 	dir := filepath.Join(m.workDir(), "rulesets")
 	var missing []ruleSetDef
 	for _, def := range ruleSetDefs {
-		info, err := os.Stat(filepath.Join(dir, def.Name+".yaml"))
-		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		if !adBlockEnabled && def.Name == "Advertising" {
+			continue
+		}
+		info, err := os.Stat(filepath.Join(dir, def.Name+".mrs"))
+		if err != nil || !info.Mode().IsRegular() || info.Size() < 12 {
 			missing = append(missing, def)
 		}
 	}
@@ -229,12 +268,31 @@ func (m *MihomoProcess) prefetchMissingRulesets(ctx context.Context, proxyURL st
 		return nil
 	}
 
+	prefetchCtx, cancel := context.WithTimeout(ctx, rulesetTotalTimeout)
+	defer cancel()
+
+	directTransport := newRulesetHTTPTransport(nil)
+	defer directTransport.CloseIdleConnections()
+	directClient := &http.Client{Transport: directTransport, CheckRedirect: subscriptionRedirect}
+
+	var proxyClient *http.Client
+	if proxyURL != "" {
+		if parsedProxy, err := url.Parse(proxyURL); err == nil {
+			proxyTransport := newRulesetHTTPTransport(http.ProxyURL(parsedProxy))
+			defer proxyTransport.CloseIdleConnections()
+			proxyClient = &http.Client{Transport: proxyTransport, CheckRedirect: subscriptionRedirect}
+		}
+	}
+
 	var fallbackMu sync.Mutex
 	var fallbackNames map[string]bool
+	var edgeConsecFailures atomic.Int32
+	var edgeTripped atomic.Bool
+
 	sem := make(chan struct{}, rulesetPrefetchConcurrency)
 	var wg sync.WaitGroup
 	for _, def := range missing {
-		if ctx.Err() != nil {
+		if prefetchCtx.Err() != nil {
 			break
 		}
 		wg.Add(1)
@@ -243,29 +301,33 @@ func (m *MihomoProcess) prefetchMissingRulesets(ctx context.Context, proxyURL st
 			select {
 			case sem <- struct{}{}:
 				defer func() { <-sem }()
-			case <-ctx.Done():
+			case <-prefetchCtx.Done():
 				return
 			}
-			target := filepath.Join(dir, r.Name+".yaml")
-			if edgeBase != "" {
-				edgeURL := edgeBase + "/" + r.Name + ".yaml"
-				body, err := fetchRulesetYAML(ctx, edgeURL, rulesetEdgeTimeout, "")
-				if errors.Is(err, errResolvedNonPublicAddress) && proxyURL != "" && ctx.Err() == nil {
-					body, err = fetchRulesetYAML(ctx, edgeURL, rulesetEdgeTimeout, proxyURL)
+			target := filepath.Join(dir, r.Name+".mrs")
+			if edgeBase != "" && !edgeTripped.Load() {
+				edgeURL := edgeBase + "/" + r.Name + ".mrs"
+				body, err := fetchRulesetMRSWithClient(prefetchCtx, directClient, edgeURL, rulesetEdgeTimeout, false)
+				if errors.Is(err, errResolvedNonPublicAddress) && proxyClient != nil && prefetchCtx.Err() == nil {
+					body, err = fetchRulesetMRSWithClient(prefetchCtx, proxyClient, edgeURL, rulesetEdgeTimeout, true)
 				}
 				if err == nil {
+					edgeConsecFailures.Store(0)
 					_ = writeFileAtomic(target, body)
 					return
 				}
+				if prefetchCtx.Err() == nil && edgeConsecFailures.Add(1) >= rulesetEdgeFailureLimit {
+					edgeTripped.Store(true)
+				}
 			}
-			if ctx.Err() != nil || fallbackBase == "" {
+			if prefetchCtx.Err() != nil || fallbackBase == "" {
 				return
 			}
 			rawURL := fallbackBase + "/" + r.File
-			body, err := fetchRulesetYAML(ctx, rawURL, rulesetEdgeTimeout, "")
-			if err != nil && proxyURL != "" && ctx.Err() == nil &&
+			body, err := fetchRulesetMRSWithClient(prefetchCtx, directClient, rawURL, rulesetEdgeTimeout, false)
+			if err != nil && proxyClient != nil && prefetchCtx.Err() == nil &&
 				!errors.Is(err, errBlockedSubscriptionAddress) && !errors.Is(err, errInvalidSubscriptionRedirect) {
-				body, err = fetchRulesetYAML(ctx, rawURL, rulesetFallbackTimeout, proxyURL)
+				body, err = fetchRulesetMRSWithClient(prefetchCtx, proxyClient, rawURL, rulesetFallbackTimeout, true)
 			}
 			if err == nil && writeFileAtomic(target, body) == nil {
 				fallbackMu.Lock()
@@ -281,23 +343,26 @@ func (m *MihomoProcess) prefetchMissingRulesets(ctx context.Context, proxyURL st
 	return fallbackNames
 }
 
-func buildRuleProviders(downloadProxy string, fallbackNames map[string]bool) map[string]any {
+func buildRuleProviders(downloadProxy string, fallbackNames map[string]bool, adBlockEnabled bool) map[string]any {
 	edgeBase := strings.TrimRight(ruleEdgeBaseURL, "/")
 	fallbackBase := strings.TrimRight(ruleFallbackBaseURL, "/")
 	out := make(map[string]any, len(ruleSetDefs))
 	for _, r := range ruleSetDefs {
-		providerURL := edgeBase + "/" + r.Name + ".yaml"
+		if !adBlockEnabled && r.Name == "Advertising" {
+			continue
+		}
+		providerURL := edgeBase + "/" + r.Name + ".mrs"
 		if fallbackNames[r.Name] {
 			providerURL = fallbackBase + "/" + r.File
 		}
 		out[r.Name] = map[string]any{
 			"type":       "http",
 			"behavior":   r.Behavior,
-			"format":     "yaml",
+			"format":     "mrs",
 			"interval":   ruleProviderRefreshIntervalSec,
 			"size-limit": ruleProviderSizeLimitBytes,
 			"proxy":      downloadProxy,
-			"path":       "./rulesets/" + r.Name + ".yaml",
+			"path":       "./rulesets/" + r.Name + ".mrs",
 			"url":        providerURL,
 		}
 	}
@@ -380,8 +445,14 @@ func buildLANPrivateDirectRules() []string {
 }
 
 func buildRulePrefix() []string {
-	var out []string
+	out := make([]string, 0, len(msDirectDomains)+len(appleDirectDomains)+len(connectivityDirectDomains))
 	for _, d := range msDirectDomains {
+		out = append(out, "DOMAIN-SUFFIX,"+d+",DIRECT")
+	}
+	for _, d := range appleDirectDomains {
+		out = append(out, "DOMAIN-SUFFIX,"+d+",DIRECT")
+	}
+	for _, d := range connectivityDirectDomains {
 		out = append(out, "DOMAIN-SUFFIX,"+d+",DIRECT")
 	}
 	return dedupeStrings(out)
@@ -415,7 +486,7 @@ func buildPriorityProxyRules(target string) []string {
 	return dedupeStrings(out)
 }
 
-func buildRuleSetRules(proxy string, remote *RemoteControlConfig) []string {
+func buildRuleSetRules(proxy string, remote *RemoteControlConfig, adBlockEnabled bool) []string {
 	var out []string
 	// 1. Custom rules take top precedence.
 	if remote != nil {
@@ -424,14 +495,19 @@ func buildRuleSetRules(proxy string, remote *RemoteControlConfig) []string {
 	}
 	// 2. Private/LAN/local direct rules.
 	out = append(out, buildLANPrivateDirectRules()...)
-	// 3. Anti-breakage direct rules (Windows Store / Update / Live auth).
+	// 3. Apple/Microsoft/connectivity anti-breakage whitelist.
 	out = append(out, buildRulePrefix()...)
-	// 4. Fine-grained policy groups.
+	// 4. Optional ad & tracker blocking.
+	if adBlockEnabled {
+		out = append(out, "RULE-SET,Advertising,REJECT")
+	}
+	// 5. Fine-grained policy groups.
 	out = append(out,
 		"RULE-SET,OpenAI,AI",
 		"RULE-SET,Claude,AI",
 		"RULE-SET,Gemini,AI",
 		"RULE-SET,Telegram,Telegram",
+		"RULE-SET,Telegram-IP,Telegram,no-resolve",
 		"RULE-SET,Discord,Discord",
 		"RULE-SET,GitHub,开发平台",
 	)
@@ -443,13 +519,13 @@ func buildRuleSetRules(proxy string, remote *RemoteControlConfig) []string {
 	out = append(out,
 		"RULE-SET,YouTube,国际媒体",
 		"RULE-SET,Netflix,国际媒体",
-		"RULE-SET,GlobalMedia,国际媒体",
+		"RULE-SET,Netflix-IP,国际媒体,no-resolve",
 		"RULE-SET,Steam,"+proxy,
 		"RULE-SET,Google,"+proxy,
+		"RULE-SET,Google-IP,"+proxy+",no-resolve",
 		"RULE-SET,Apple,苹果服务",
 		"RULE-SET,Microsoft,微软服务",
 	)
-	// 5. Built-in fallback domains (single pass, no duplicate criticalProxyDomains) & MATCH.
 	for _, d := range criticalProxyDomains {
 		if !captchaSet[d] {
 			out = append(out, "DOMAIN-SUFFIX,"+d+","+proxy)
@@ -461,8 +537,13 @@ func buildRuleSetRules(proxy string, remote *RemoteControlConfig) []string {
 	for _, d := range steamAccelDomains {
 		out = append(out, "DOMAIN-SUFFIX,"+d+","+proxy)
 	}
+	// 6. China domain/IP direct.
 	out = append(out,
 		"RULE-SET,China,DIRECT",
+		"RULE-SET,China-IP,DIRECT,no-resolve",
+	)
+	// 7. Proxy & MATCH.
+	out = append(out,
 		"RULE-SET,Proxy,"+proxy,
 		"MATCH,"+proxy,
 	)

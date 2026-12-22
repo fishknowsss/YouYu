@@ -48,16 +48,42 @@ func applyTUNConfig(cfg map[string]any, in MihomoConfigInput) {
 
 func buildDNSConfig(dnsPort int) map[string]any {
 	fakeIPFilter := []string{
-		"*.lan", "*.local", "localhost.ptlogin2.qq.com",
-		"dns.msftncsi.com", "www.msftconnecttest.com", "*.msftconnecttest.com", "*.msftncsi.com",
+		// Single-label hostnames, LAN, mDNS & local router portals
+		"*",
+		"+.lan", "+.local", "+.localhost", "+.localdomain", "+.home.arpa",
+		"+.internal", "+.intranet", "+.corp", "+.arpa",
+		"+.linksys.com", "+.linksyssmartwifi.com", "+.router.asus.com",
+		"+.tplinkwifi.net", "+.miwifi.com", "+.ts.net",
+		// Local desktop login loopback
+		"localhost.ptlogin2.qq.com", "localhost.sec.qq.com", "localhost.work.weixin.qq.com",
+		// Captive portal & OS connectivity checks
+		"+.msftconnecttest.com", "+.msftncsi.com", "+.captive.apple.com",
+		"+.connectivitycheck.gstatic.com", "+.connectivitycheck.android.com",
+		"+.detectportal.firefox.com", "+.nmcheck.gnome.org", "+.network-test.debian.org",
+		"+.connectivitycheck.platform.hicloud.com", "+.connect.rom.miui.com", "+.wifi.vivo.com.cn",
+		// NTP time synchronization
+		"+.ntp.org", "+.time.windows.com", "+.time.apple.com", "+.time-ios.apple.com",
+		"+.time.asia.apple.com", "+.time.euro.apple.com", "+.time.nist.gov",
+		"+.time.cloudflare.com", "+.time.google.com", "+.time.android.com",
+		"+.ntp.aliyun.com", "+.ntp.tencent.com", "+.ntp.ntsc.ac.cn", "+.cn.ntp.org.cn",
+		"time.*.com", "time.*.gov", "time.*.edu.cn", "time.*.apple.com",
+		"ntp.*.com", "ntp1.*.com", "ntp2.*.com", "ntp3.*.com", "ntp4.*.com",
+		"ntp5.*.com", "ntp6.*.com", "ntp7.*.com",
+		// STUN / TURN / game console NAT traversal
+		"+.stun.*.*", "+.stun.*.*.*", "+.stun.*.*.*.*", "+.stun.*.*.*.*.*",
+		"+.turn.*.*", "+.turn.*.*.*",
+		"+.nintendo.net", "+.playstation.net", "+.battlenet.com.cn",
+		"+.wotgame.cn", "+.wggames.cn", "+.wowsgame.cn", "+.wargaming.net",
 	}
 	for _, d := range msDirectDomains {
-		fakeIPFilter = append(fakeIPFilter, d, "*."+d)
+		fakeIPFilter = append(fakeIPFilter, "+."+d)
+	}
+	for _, d := range appleDirectDomains {
+		fakeIPFilter = append(fakeIPFilter, "+."+d)
 	}
 	for _, d := range steamAccelDomains {
 		fakeIPFilter = append(fakeIPFilter, "+."+d)
 	}
-	fakeIPFilter = append(fakeIPFilter, "stun.*.*")
 
 	nsPolicy := map[string]any{}
 	for _, d := range append(append([]string(nil), steamAccelDomains...), codexDNSDomains...) {

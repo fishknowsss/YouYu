@@ -544,39 +544,51 @@ func (m *MihomoProcess) startCoreProcess(cmd *exec.Cmd) (func(), error) {
 	return m.platform.StartChildProcess(cmd)
 }
 
-var errCoreIntegrity = errors.New("内核校验失败，请重新安装")
-var errRejectedConfig = errors.New("订阅配置校验失败")
-var errEarlyExit = errors.New("代理内核启动后提前退出")
+var (
+	errCoreIntegrity       = errors.New("内核校验失败，请重新安装")
+	errRejectedConfig      = errors.New("订阅配置校验失败")
+	errEarlyExit           = errors.New("代理内核启动后提前退出")
+	allocateRuntimePortsFn = AllocateRuntimePorts
+)
 
-func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteCfg *RemoteControlConfig, source subscriptionSource) (RuntimePorts, error) {
-	ports, err := AllocateRuntimePorts(settings.CustomMixedPort, settings.AllowLan)
+func allocateStartupPorts(customMixedPort int, allowLan bool) (RuntimePorts, error) {
+	ports, err := allocateRuntimePortsFn(customMixedPort, allowLan)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "端口 ") || strings.HasPrefix(err.Error(), "自定义端口") {
 			return RuntimePorts{}, err
 		}
 		return RuntimePorts{}, fmt.Errorf("分配本地端口失败: %w", err)
 	}
-	candidate, err := m.prepareConfiguration(ctx, settings, remoteCfg, ports, source, nil, nil)
+	return ports, nil
+}
+
+func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteCfg *RemoteControlConfig, source subscriptionSource) (RuntimePorts, error) {
+	allocatePorts := func() (RuntimePorts, error) {
+		return allocateStartupPorts(settings.CustomMixedPort, settings.AllowLan)
+	}
+	// Defer runtime port allocation until after subscription fetch and ruleset preheat
+	// so freshly probed ports are bound by Mihomo immediately with minimal race window.
+	candidate, err := m.prepareConfigurationWithAllocator(ctx, settings, remoteCfg, RuntimePorts{}, allocatePorts, source, nil, nil)
 	if err != nil {
 		return RuntimePorts{}, err
 	}
 	if err = m.Stop(); err != nil {
 		return RuntimePorts{}, err
 	}
-	result, err := m.launch(ctx, settings, ports, candidate)
+	result, err := m.launch(ctx, settings, candidate.ports, candidate)
 	// Only a definite parse refusal is eligible for fallback. Do not retry
 	// a cancelled operation, an ownership conflict or a process failure.
 	if !errors.Is(err, errRejectedConfig) || source != startupSubscription || candidate.cached || ctx.Err() != nil {
 		return result, err
 	}
-	saved, e := m.prepareConfiguration(ctx, settings, remoteCfg, ports, currentSubscription, nil, nil)
+	saved, e := m.prepareConfigurationWithAllocator(ctx, settings, remoteCfg, RuntimePorts{}, allocatePorts, currentSubscription, nil, nil)
 	if e != nil {
 		if ctx.Err() != nil {
 			return RuntimePorts{}, ctx.Err()
 		}
 		return RuntimePorts{}, err
 	}
-	result, err = m.launch(ctx, settings, ports, saved)
+	result, err = m.launch(ctx, settings, saved.ports, saved)
 	if err == nil && m.logLine != nil {
 		m.logLine("订阅配置无效，已加载上次验证通过的订阅")
 	}

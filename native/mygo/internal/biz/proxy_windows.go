@@ -15,7 +15,7 @@ import (
 )
 
 // Order matters: take ownership of the destination before enabling the proxy.
-var proxyFields = [...]string{"ProxyServer", "ProxyOverride", "ProxyEnable"}
+var proxyFields = windowsProxyFields
 
 type proxyValue struct {
 	Kind   uint32 `json:"kind"` // zero means the registry value was absent
@@ -216,7 +216,9 @@ func (p *windowsPlatformAdapter) RestoreSystemProxy(ctx context.Context, path st
 	defer key.Close()
 	target := proxyTarget(rec.Port)
 	restored := map[string]proxyValue{}
-	for _, name := range proxyFields[:rec.Claimed] {
+	// Restore in reverse order (ProxyEnable -> ProxyOverride -> ProxyServer)
+	// so traffic never observes an enabled proxy with a cleared destination.
+	for _, name := range windowsProxyRestoreFields(rec.Claimed) {
 		current, err := readProxyValue(key, name)
 		if err != nil {
 			return err
@@ -230,7 +232,7 @@ func (p *windowsPlatformAdapter) RestoreSystemProxy(ctx context.Context, path st
 			if err != nil {
 				return err
 			}
-			if server != rec.Previous["ProxyServer"] {
+			if server != target["ProxyServer"] && server != rec.Previous["ProxyServer"] {
 				continue
 			}
 		}

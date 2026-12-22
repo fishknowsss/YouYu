@@ -11,6 +11,7 @@ import (
 
 type FeatureSettings struct {
 	SystemProxyEnabled               bool   `json:"systemProxyEnabled"`
+	AdBlockEnabled                   bool   `json:"adBlockEnabled"`
 	DNSEnhanced                      bool   `json:"dnsEnhanced"`
 	SnifferEnabled                   bool   `json:"snifferEnabled"`
 	TUNEnabled                       bool   `json:"tunEnabled"`
@@ -184,27 +185,23 @@ func cloneSubscriptionProfiles(in []SubscriptionProfile) []SubscriptionProfile {
 }
 
 type AppSettingsInput struct {
-	SystemProxyEnabled               *bool              `json:"systemProxyEnabled,omitempty"`
-	DNSEnhanced                      *bool              `json:"dnsEnhanced,omitempty"`
-	SnifferEnabled                   *bool              `json:"snifferEnabled,omitempty"`
-	TUNEnabled                       *bool              `json:"tunEnabled,omitempty"`
-	StrictRouteEnabled               *bool              `json:"strictRouteEnabled,omitempty"`
-	AllowLan                         *bool              `json:"allowLan,omitempty"`
-	CustomMixedPort                  *int               `json:"customMixedPort,omitempty"`
-	CloseConnectionsOnNodeSwitch     *bool              `json:"closeConnectionsOnNodeSwitch,omitempty"`
-	AutoConnectOnLaunch              *bool              `json:"autoConnectOnLaunch,omitempty"`
-	CloseBehavior                    *string            `json:"closeBehavior,omitempty"`
-	MenuBarDisplay                   *string            `json:"menuBarDisplay,omitempty"`
-	ThemePreference                  *string            `json:"themePreference,omitempty"`
-	SubscriptionRefreshIntervalHours *int               `json:"subscriptionRefreshIntervalHours,omitempty"`
-	SubscriptionURL                  *string            `json:"subscriptionUrl,omitempty"`
-	RemoteSubscriptionURL            NullableString     `json:"remoteSubscriptionUrl,omitempty"`
-	Mode                             *string            `json:"mode,omitempty"`
-	Strategy                         *string            `json:"strategy,omitempty"`
-	RuleProfile                      *string            `json:"ruleProfile,omitempty"`
-	SelectedNode                     NullableString     `json:"selectedNode,omitempty"`
-	PetWindow                        *PetWindowPosition `json:"petWindow,omitempty"`
-	HasPetWindow                     bool               `json:"-"`
+	SystemProxyEnabled               *bool          `json:"systemProxyEnabled,omitempty"`
+	AdBlockEnabled                   *bool          `json:"adBlockEnabled,omitempty"`
+	TUNEnabled                       *bool          `json:"tunEnabled,omitempty"`
+	AllowLan                         *bool          `json:"allowLan,omitempty"`
+	CustomMixedPort                  *int           `json:"customMixedPort,omitempty"`
+	CloseConnectionsOnNodeSwitch     *bool          `json:"closeConnectionsOnNodeSwitch,omitempty"`
+	AutoConnectOnLaunch              *bool          `json:"autoConnectOnLaunch,omitempty"`
+	CloseBehavior                    *string        `json:"closeBehavior,omitempty"`
+	MenuBarDisplay                   *string        `json:"menuBarDisplay,omitempty"`
+	ThemePreference                  *string        `json:"themePreference,omitempty"`
+	SubscriptionRefreshIntervalHours *int           `json:"subscriptionRefreshIntervalHours,omitempty"`
+	SubscriptionURL                  *string        `json:"subscriptionUrl,omitempty"`
+	RemoteSubscriptionURL            NullableString `json:"remoteSubscriptionUrl,omitempty"`
+	Mode                             *string        `json:"mode,omitempty"`
+	Strategy                         *string        `json:"strategy,omitempty"`
+	RuleProfile                      *string        `json:"ruleProfile,omitempty"`
+	SelectedNode                     NullableString `json:"selectedNode,omitempty"`
 }
 
 // NullableString distinguishes omitted, explicit null, and string values in JSON.

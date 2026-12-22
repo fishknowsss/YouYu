@@ -267,9 +267,7 @@ func validJSONCustomPort(v json.RawMessage) bool {
 
 func localField(k string, v json.RawMessage) bool {
 	switch k {
-	case "systemProxyEnabled", "dnsEnhanced", "snifferEnabled", "strictRouteEnabled":
-		return string(v) == "true"
-	case "allowLan", "tunEnabled", "closeConnectionsOnNodeSwitch", "autoConnectOnLaunch":
+	case "systemProxyEnabled", "adBlockEnabled", "allowLan", "tunEnabled", "closeConnectionsOnNodeSwitch", "autoConnectOnLaunch":
 		return oneOf(string(v), "true", "false")
 	case "customMixedPort":
 		return validJSONCustomPort(v)
@@ -287,14 +285,6 @@ func localField(k string, v json.RawMessage) bool {
 		return len(v) > 0 && v[0] == '"' && oneOf(stringArg(v), "manual", "auto", "fallback", "load-balance", "direct")
 	case "selectedNode":
 		return string(v) == "null" || boundedText(v, 256, false)
-	case "petWindow":
-		if string(v) == "null" {
-			return true
-		}
-		return checkFields(v, func(field string, r json.RawMessage) bool {
-			var n int
-			return (field == "x" || field == "y") && string(r) != "null" && json.Unmarshal(r, &n) == nil && n >= -1000000 && n <= 1000000
-		}) == 2
 	}
 	return cloudField(k, v)
 }

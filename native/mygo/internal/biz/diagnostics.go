@@ -484,6 +484,7 @@ func BuildDiagnosticReport(in DiagnosticReportInput) string {
 	} else {
 		lines = append(lines,
 			"系统代理: "+fmtBool(in.Features.SystemProxyEnabled),
+			"广告拦截: "+fmtBool(in.Features.AdBlockEnabled),
 			"DNS 增强: "+fmtBool(in.Features.DNSEnhanced),
 			"流量识别: "+fmtBool(in.Features.SnifferEnabled),
 			"TUN: "+fmtBool(in.Features.TUNEnabled))

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -31,6 +32,35 @@ func writeJSONAtomic(path string, value any) error {
 		return err
 	}
 	return writeFileAtomic(path, append(data, '\n'))
+}
+
+var (
+	atomicRenameFn     = os.Rename
+	atomicRenameDelays = []time.Duration{
+		15 * time.Millisecond,
+		30 * time.Millisecond,
+		60 * time.Millisecond,
+		120 * time.Millisecond,
+	}
+	atomicSleepFn = time.Sleep
+)
+
+func renameFileAtomic(tmpName, path string, retryable func(error) bool) error {
+	err := atomicRenameFn(tmpName, path)
+	if err == nil || retryable == nil || !retryable(err) {
+		return err
+	}
+	if info, statErr := os.Lstat(path); statErr == nil && info.IsDir() {
+		return err
+	}
+	for _, delay := range atomicRenameDelays {
+		atomicSleepFn(delay)
+		err = atomicRenameFn(tmpName, path)
+		if err == nil || !retryable(err) {
+			return err
+		}
+	}
+	return err
 }
 
 func writeFileAtomic(path string, data []byte) error {
@@ -63,7 +93,7 @@ func writeFileAtomic(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := renameFileAtomic(tmpName, path, isRetryableRenameError); err != nil {
 		return err
 	}
 	tmpName = ""
@@ -99,7 +129,8 @@ type persistedSettings struct {
 	RuleProfile                      string                `json:"ruleProfile"`
 	SelectedNode                     string                `json:"selectedNode"`
 	PetWindow                        *PetWindowPosition    `json:"petWindow,omitempty"`
-	SystemProxyEnabled               bool                  `json:"systemProxyEnabled"`
+	SystemProxyEnabled               *bool                 `json:"systemProxyEnabled,omitempty"`
+	AdBlockEnabled                   *bool                 `json:"adBlockEnabled,omitempty"`
 	DNSEnhanced                      bool                  `json:"dnsEnhanced"`
 	SnifferEnabled                   bool                  `json:"snifferEnabled"`
 	TUNEnabled                       bool                  `json:"tunEnabled"`
@@ -197,6 +228,12 @@ func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
 			cur.SelectedNode = ""
 		}
 	}
+	if in.SystemProxyEnabled != nil {
+		cur.SystemProxyEnabled = *in.SystemProxyEnabled
+	}
+	if in.AdBlockEnabled != nil {
+		cur.AdBlockEnabled = *in.AdBlockEnabled
+	}
 	if in.TUNEnabled != nil {
 		cur.TUNEnabled = *in.TUNEnabled
 	}
@@ -223,9 +260,6 @@ func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
 	}
 	if in.SubscriptionRefreshIntervalHours != nil {
 		cur.SubscriptionRefreshIntervalHours = *in.SubscriptionRefreshIntervalHours
-	}
-	if in.HasPetWindow {
-		cur.PetWindow = in.PetWindow
 	}
 	return normalizeSettings(cur, currentSettingsVersion), nil
 }
@@ -377,7 +411,7 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 		p.MenuBarDisplay != normalized.MenuBarDisplay ||
 		p.ThemePreference != normalized.ThemePreference ||
 		p.ActiveSubscriptionID != normalized.ActiveSubscriptionID ||
-		!p.SystemProxyEnabled || !p.DNSEnhanced || !p.SnifferEnabled || !p.StrictRouteEnabled
+		p.SystemProxyEnabled == nil || p.AdBlockEnabled == nil || !p.DNSEnhanced || !p.SnifferEnabled || !p.StrictRouteEnabled
 	if needsSave {
 		if err := s.writeLocked(normalized); err != nil {
 			return AppSettings{}, err
@@ -413,6 +447,14 @@ func decodeSettings(data []byte) (persistedSettings, int, error) {
 }
 
 func fromPersisted(p persistedSettings, origVer int) AppSettings {
+	systemProxyEnabled := true
+	if p.SystemProxyEnabled != nil {
+		systemProxyEnabled = *p.SystemProxyEnabled
+	}
+	adBlockEnabled := true
+	if p.AdBlockEnabled != nil {
+		adBlockEnabled = *p.AdBlockEnabled
+	}
 	closeOnSwitch := true
 	if p.CloseConnectionsOnNodeSwitch != nil {
 		closeOnSwitch = *p.CloseConnectionsOnNodeSwitch
@@ -432,7 +474,8 @@ func fromPersisted(p persistedSettings, origVer int) AppSettings {
 		SelectedNode:          strings.TrimSpace(p.SelectedNode),
 		PetWindow:             p.PetWindow,
 		FeatureSettings: FeatureSettings{
-			SystemProxyEnabled:               p.SystemProxyEnabled,
+			SystemProxyEnabled:               systemProxyEnabled,
+			AdBlockEnabled:                   adBlockEnabled,
 			DNSEnhanced:                      p.DNSEnhanced,
 			SnifferEnabled:                   p.SnifferEnabled,
 			TUNEnabled:                       p.TUNEnabled,
@@ -481,6 +524,8 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 	if s.current != nil && settingsEqual(*s.current, v) {
 		return nil
 	}
+	systemProxyEnabled := v.SystemProxyEnabled
+	adBlockEnabled := v.AdBlockEnabled
 	closeOnSwitch := v.CloseConnectionsOnNodeSwitch
 	p := persistedSettings{
 		SettingsVersion:                  v.SettingsVersion,
@@ -495,7 +540,8 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 		RuleProfile:                      v.RuleProfile,
 		SelectedNode:                     v.SelectedNode,
 		PetWindow:                        v.PetWindow,
-		SystemProxyEnabled:               v.SystemProxyEnabled,
+		SystemProxyEnabled:               &systemProxyEnabled,
+		AdBlockEnabled:                   &adBlockEnabled,
 		DNSEnhanced:                      v.DNSEnhanced,
 		SnifferEnabled:                   v.SnifferEnabled,
 		TUNEnabled:                       v.TUNEnabled,
@@ -525,6 +571,7 @@ func defaultSettings() AppSettings {
 		RuleProfile:     "ruleset",
 		FeatureSettings: FeatureSettings{
 			SystemProxyEnabled:               true,
+			AdBlockEnabled:                   true,
 			DNSEnhanced:                      true,
 			SnifferEnabled:                   true,
 			TUNEnabled:                       false,
@@ -724,7 +771,8 @@ func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 		SelectedNode:          strings.TrimSpace(v.SelectedNode),
 		PetWindow:             v.PetWindow,
 		FeatureSettings: FeatureSettings{
-			SystemProxyEnabled:               true,
+			SystemProxyEnabled:               v.SystemProxyEnabled,
+			AdBlockEnabled:                   v.AdBlockEnabled,
 			DNSEnhanced:                      true,
 			SnifferEnabled:                   true,
 			TUNEnabled:                       v.TUNEnabled,

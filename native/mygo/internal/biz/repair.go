@@ -100,6 +100,9 @@ func (s *Service) repairSession(ctx context.Context, issue string, tunnel bool) 
 // Only explicit repairs ask WinINET to refresh. Uplink notifications and
 // ordinary startup do not need a registry audit.
 func (s *Service) refreshOwnedProxy(ctx context.Context) error {
+	if !s.systemProxyEnabled() {
+		return nil
+	}
 	if platform, ok := s.platform.(interface {
 		RefreshSystemProxy(context.Context, int) error
 	}); ok {
