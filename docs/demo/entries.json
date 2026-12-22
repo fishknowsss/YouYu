@@ -16,7 +16,7 @@
     "src": "../src/renderer/assets/youyu-icon.png"
   },
   "../src/renderer/desktop/liquid-glass/glass-layer.tsx": {
-    "file": "assets/glass-layer-AbSWz8nB.js",
+    "file": "assets/glass-layer-gIIDz_1v.js",
     "name": "glass-layer",
     "src": "../src/renderer/desktop/liquid-glass/glass-layer.tsx",
     "isDynamicEntry": true,
@@ -25,23 +25,19 @@
     ]
   },
   "../src/renderer/pages/PetPreviewPage.tsx": {
-    "file": "assets/PetPreviewPage-DOl0ABMs.js",
+    "file": "assets/PetPreviewPage-DLn4ncu-.js",
     "name": "PetPreviewPage",
     "src": "../src/renderer/pages/PetPreviewPage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-md25gS4K.js",
       "_pet-sprite-ooJCz6Th.js",
-      "_index-n1GkiAdI.js",
+      "_index-B0-B7bjo.js",
       "_motion-B2VsXHYC.js"
     ]
   },
-  "_index-BoaeEWJh.css": {
-    "file": "assets/index-BoaeEWJh.css",
-    "src": "_index-BoaeEWJh.css"
-  },
-  "_index-n1GkiAdI.js": {
-    "file": "assets/index-n1GkiAdI.js",
+  "_index-B0-B7bjo.js": {
+    "file": "assets/index-B0-B7bjo.js",
     "name": "index",
     "imports": [
       "_react-md25gS4K.js"
@@ -51,12 +47,16 @@
       "../src/renderer/pages/PetPreviewPage.tsx"
     ],
     "css": [
-      "assets/index-BoaeEWJh.css"
+      "assets/index-CanxS-Ia.css"
     ],
     "assets": [
       "assets/youyu-icon-BcIhgbtb.png",
       "assets/youyu-icon-Bj1kyXHr.png"
     ]
+  },
+  "_index-CanxS-Ia.css": {
+    "file": "assets/index-CanxS-Ia.css",
+    "src": "_index-CanxS-Ia.css"
   },
   "_motion-B2VsXHYC.js": {
     "file": "assets/motion-B2VsXHYC.js",

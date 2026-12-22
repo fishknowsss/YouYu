@@ -1,5 +1,13 @@
 # YouYu 2.0 开发与交接
 
+# 2026-12-22，2.1.1 客户端安全止血与稳定性修复
+
+目标版本 `2.1.1`，围绕客户端安全止血、双端原生提权边界、规则引擎防 Exit 78、自动更新与安装卸载闭环、以及前端状态机健壮性完成系统性修复：
+
+- **Go 核心与内核安全**：修复 `saveSubscriptionProfile` 解锁重跑误报“订阅不存在”与 `deleteSubscriptionProfile` 锁外拉取/错误透传；`ruleset` 模式丢弃外部 `rule-providers` 并重排规则优先级补齐私网直连，`subscription` 模式落地 `scopeRuleProviders`、禁用外部 `type: file`/`header` 与 `sub-rules` 悬空引用清洗；引入 `netip.Addr` + `safeSubscriptionDialContext` + 严格重定向校验拦截全段非公网地址，同时区分直连 DNS Fake-IP/污染与硬拦截以支持公网域名回退本地代理；`sanitizeNoticeNodes` 补 `DIRECT` 兜底并清除硬编码节点名、`mergeGroupsByName` 改精确大小写并消歧内联节点冲突、`steamAccelDomains` 改 `+.` 前缀；`resources/mihomo/tunnel/youyu_health.go` 按叶节点 4 槽环聚合失败并在同叶/同组成功时清理；修复 `strict` `/region` 剔除续试、`CurrentSettings` 云叠加、`acceptCloudLocked` 自动重选点、删除 HTTP 400 `"requestId"` 误重发、macOS TUN `TryLock`+节流、`stopLocked` 先取消在途采样再短超时 `Flush`、`tryCheckTunnelHealth` 接入 `withOperation`、Windows `AllowLan + CustomMixedPort` 通配与回环遮蔽校验、以及含空格用户名路径与导出拨号目标/公网 IP 脱敏。
+- **双端原生、提权 TUN、更新与安装卸载**：Windows `tunwin` 落地 SY/BA 专属 `privateWorkDir()` 单遍流式校验 SHA-256 与私有目录执行，接入统一 `biz.OwnsTunnelTarget`，修复 `closeLocked` 超时失步与 `cleanupResources` 统一释放 JobObject，新增标准账户 `TokenElevationType` 预检（严守同用户 SID 校验）；macOS TUN `Client.m` 用 `os_unfair_lock` + 完成标志位 + 无锁 `YYTunnelClose()` / `ctx` `AfterFunc` 消除 20s 超时 ARC 竞态与退出阻塞，`Service.m` 补齐 `DNSPort`、`dns-hijack`、同包 `mihomo` 路径与端口核验、以及 `livenessPipe` + `DISPATCH_PROC_EXIT` + `YOUYU_PARENT_PIPE=1`（`youyu_parent_darwin.go` 独立 fd 3）双层看门狗且不触发健康干预；Windows 安装器改为单实例 `--quit-for-setup` 优先 + 旧版 `NormalPIDs` 降级兼容与跨会话 `AccessDenied` 防误判；卸载器延后 `pending.Commit()` 并同步清理 `%LOCALAPPDATA%\YouYu`；`install.go` 先移走 `.previous` 再删并采用完整 `bundle.Inventory`；`updates.go` 将 `installUpdate` 升级为独立应用级异步任务，`update.go` 补全 `DialContext`/镜像子预算/断流损坏验签与死代理全路径回退；修复托盘忙时误报“已是最新版本”及双端 `Cmd/Ctrl+W` 遵循 `shouldQuitOnMainClose()`。
+- **前端状态机与交互安全网**：废除 `isActionErrorMessage` 与 11 处中文 `busyLabel` 状态机比对，改用结构化 `OperationKind` + `ActionMessage` 并优先透传 Go 原生中文更新错误；`acknowledgeUserNotice` 移出单槽 `operationRunner` 与 `liveBusiness` 主流并加 revision 守卫；修复遮罩期间对 `AppShell` 与 `DesktopTitlebar` 均传入 `inert` 并暂停快捷键；统一 `hasActiveSubscriptionSource` 对齐后端、修复手动节点误判与孤儿配置死锁、连通性缓存键纳入 `activeSubscriptionId`、`CloudForms` 对齐 80/512 上限；`business.ts` 乱序写统一置 `dirty = true`；新增 `SubscriptionTab` 行内删除确认与焦点管理、保护订阅/端口/云端草稿；`engine.ts` 修复 `webglcontextlost` 清理与移除无效 `body` observer，Windows 端同步启用 `deferGlassUntilShown`。
+
 # 2026-12-22，2.1.0 正式发布完成
 
 `v2.1.0` 指向 `aec7014e12c9ffd2dccd9c29aa191aec4834149a`，主干 Validate `50926129484`（`checks` 41s、`windows-cleanup` 1m18s、`macos-15` 5m21s、`windows-latest` 6m37s）、Build Desktop `50927367636`（4m5s，双端打包与 Ed25519 签名封装）与 Publish GitHub Release `50928122668`（22s）均一次通过。
