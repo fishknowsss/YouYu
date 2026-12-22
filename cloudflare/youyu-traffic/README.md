@@ -68,15 +68,10 @@ current-day traffic totals are reused.
 Names are not separate credentials, so distribute this passphrase only to trusted team members and rotate it if it is
 exposed. Repeating activation with the same device key or device seed and normalized name is idempotent.
 
-The production Worker is exposed through the `youyu-api.fishknowsss.com` Custom Domain declared in `wrangler.toml`.
-Cloudflare manages its DNS record and certificate; the existing `workers.dev` address remains available for legacy
-diagnostics. After deploy, put the production Custom Domain URL into:
-
-```text
-resources/traffic-api-url.txt
-```
-
-Then rebuild the Windows installers.
+The production Worker is exposed exclusively through the `youyu-api.fishknowsss.com` Custom Domain declared in
+`wrangler.toml` (`workers_dev = false`, `preview_urls = false`). Cloudflare manages its DNS record and certificate.
+macOS and Windows 2.x desktop builds target `https://youyu-api.fishknowsss.com` by default when cloud services are
+explicitly enabled by the user.
 
 ## Admin APIs
 
@@ -105,8 +100,8 @@ it fails explicitly if one view would exceed its 5,000-row in-memory safety limi
 
 Each user-list item also includes `latestAppVersion` and `appVersionReportedAt`. They come from the most recently
 seen device row that has a non-empty version, populated by activation, authenticated `GET /api/config`, or authenticated
-traffic reporting. They are inventory metadata, not a live-online signal. New desktop builds label internal and
-no-pet channels as `-IN` and `-NO`; older clients can legitimately report an unlabelled version string.
+traffic reporting. They are inventory metadata, not a live-online signal. Unified 2.x desktop builds report standard
+version strings, while legacy clients can still report historical channel suffixes.
 
 Each user-list item also includes `notice`. It is `null` when the user has no notice row; otherwise it contains the
 current `revision`, `enabled`, `tone`, `expiresAt`, `acknowledgedCount`, and `deviceCount`. `acknowledgedCount` is the
@@ -188,12 +183,14 @@ Traffic-period limits and timestamps are administrator-owned live state. Values 
 examples only and must not be treated as the current production period; inspect the authenticated endpoint immediately
 before an authorized operational change.
 
-The response sums trusted `traffic_reports` whose server receipt time is at or after the configured start and before
-the configured expiry, across active, unmerged users. Changing the start opens a new reporting period without deleting
-or rewriting historical daily totals. Because desktop clients report about every two minutes, a start placed between
-two reports can include the first report interval that crosses the boundary. Remaining traffic never goes below zero,
-usage percentage is capped at 100%, and the dashboard has no overage state because the upstream subscription enforces
-its own hard limit.
+The response aggregates trusted traffic across active, unmerged users from the configured start up to the configured
+expiry using a hybrid period query: full calendar days predating the 90-day `traffic_reports` retention window are
+summed from permanent `traffic_daily` aggregates, while the boundary day and recent window use detailed
+`traffic_reports` receipts so long periods stay accurate even after audit-row pruning. Changing the start opens a new
+reporting period without deleting or rewriting historical daily totals. Because desktop clients report about every 10
+minutes, a start placed between two reports can include the first report interval that crosses the boundary. Remaining
+traffic never goes below zero, usage percentage is capped at 100%, and the dashboard has no overage state because the
+upstream subscription enforces its own hard limit.
 
 The overview traffic chart uses authenticated aggregate data:
 
@@ -251,7 +248,7 @@ acknowledgement row is a device with `deviceId`, `deviceName`, `lastSeenAt`, and
 
 `POST /api/admin/notices/broadcast` accepts `userIds` (1–200 unique UUIDs), `message`, `tone`, `durationMinutes`, and
 `requestId`. It writes the same enabled notice to each selected user through the existing per-user notice slot, so
-current 1.7.x clients receive it without an app update. Duplicate IDs are ignored. The Worker persists one result per
+existing desktop clients receive it without an app update. Duplicate IDs are ignored. The Worker persists one result per
 target: eligible users are sent independently, while unknown, merged, or inactive users are reported as failures
 without rolling back successful targets. A retry with the same payload processes only prior failures; completed
 targets do not advance their revision or repeat side effects. A changed payload conflicts. The response reports the
@@ -308,15 +305,15 @@ report id with a different device, byte delta, or normalized report timestamp is
 `appVersion` metadata are deliberately excluded from the hash so a legitimate delayed retry remains compatible after
 a merge or app update. Daily traffic totals in `traffic_daily` are not deleted. Report
 deletion is bounded to 20 batches of 500 rows per table and invocation so a backlog cannot monopolize one Worker run.
-`traffic_daily` remains the permanent historical aggregate. The current subscription-period calculation uses the
-detailed `traffic_reports`; the configured monthly period therefore remains fully covered by the 90-day audit-row
-retention window.
+`traffic_daily` remains the permanent historical aggregate. The subscription-period calculation uses hybrid aggregation
+(`traffic_daily` for older full days plus detailed `traffic_reports` for recent receipts), so both monthly and
+multi-month periods remain accurate beyond the 90-day audit-row retention window.
 
 Exact deduplication has a deliberate storage tradeoff: UUID v4 report ids are unordered, so one high-water mark cannot
 prove that an arbitrary old id was already accepted. Only reports with a non-zero traffic mutation receive a permanent
 proof; zero-traffic heartbeats update device presence and return current totals without reserving their report id. At
-the current two-minute client interval the theoretical worst case is still 720 proof rows per device per day (262,800
-per year) when every interval contains traffic, while an idle device adds none. New rows keep only the four proof fields
+the current 10-minute client interval the theoretical worst case is 144 proof rows per device per day (52,560 per year)
+when every interval contains traffic, while an idle device adds none. New rows keep only the four proof fields
 above and use a `WITHOUT ROWID` table. Columns prefixed with `legacy_` exist only to backfill pre-migration audit rows
 and are cleared when such a row is first retried. Each maintenance response exposes row count, estimated payload
 bytes, oldest/newest traffic date, and configured budgets for the permanent proof table. The current warning budgets
@@ -342,8 +339,14 @@ Configuration remains server-ordered last-writer-wins in this phase. A future op
 contract can let capable clients receive a conflict with the current revision, while legacy requests continue through
 the existing behavior. Revision enforcement must not become mandatory until old clients have aged out.
 
-Run the complete Worker test suite with Node.js 24 or newer:
+Run the complete Worker test suite with Node.js 24 or newer from the repository root:
 
-```powershell
-node --import tsx --test test/*.test.mjs
+```sh
+npm run test:worker
+```
+
+Or run only `youyu-traffic` tests inside `cloudflare/youyu-traffic`:
+
+```sh
+node --import tsx --import ./test/textModuleHook.mjs --test test/*.test.mjs
 ```

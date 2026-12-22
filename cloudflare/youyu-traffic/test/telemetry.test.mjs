@@ -119,6 +119,17 @@ test('ordinary rejected requests do not generate noisy telemetry', async () => {
 function createAdminFailureDatabase(message) {
   return {
     prepare(sql) {
+      if (sql.includes('FROM rate_limits')) {
+        return {
+          bind() {
+            return {
+              async first() {
+                return null;
+              }
+            };
+          }
+        };
+      }
       if (sql.includes('INSERT INTO rate_limits')) {
         return {
           bind() {

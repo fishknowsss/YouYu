@@ -1,8 +1,11 @@
 name = "youyu-traffic"
 main = "src/index.ts"
 compatibility_date = "2026-05-01"
-workers_dev = true
+workers_dev = false
 preview_urls = false
+
+[observability]
+enabled = true
 
 [[routes]]
 pattern = "youyu-api.fishknowsss.com"
@@ -15,3 +18,8 @@ crons = ["17 */6 * * *"]
 binding = "DB"
 database_name = "youyu_traffic"
 database_id = "eaf565fc-38bd-4483-bbbf-517f31c751fb"
+
+[[rules]]
+type = "Text"
+globs = ["**/*.css", "**/*.client.js"]
+fallthrough = true

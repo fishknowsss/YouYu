@@ -53,7 +53,7 @@ func newUUID() string {
 	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// CreateDeviceAuthHeaders mirrors src/main/deviceAuth.ts byte-for-byte.
+// CreateDeviceAuthHeaders mirrors signDeviceRequest in cloudflare/youyu-traffic/src/auth.ts byte-for-byte.
 func CreateDeviceAuthHeaders(method, rawURL, body, secret, requestID string, now time.Time) map[string]string {
 	u, err := url.Parse(rawURL)
 	pathAndQuery := rawURL

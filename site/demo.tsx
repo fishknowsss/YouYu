@@ -42,8 +42,7 @@ function sanitizeDemoSnapshot(snapshot: AppSnapshot): AppSnapshot {
 }
 
 const api = createDevYouYuApi({ preset: 'readme', liveTraffic: true });
-const features: Record<string, string> = {
-  getSnapshot: 'snapshot',
+const operations: Record<string, string> = {
   start: 'connect',
   stop: 'stop',
   repair: 'repair',
@@ -58,7 +57,7 @@ const features: Record<string, string> = {
   testAllConnectivity: 'test',
   closeConnection: 'connections',
   closeConnections: 'connections',
-  toggleFavoriteNode: 'nodes',
+  toggleFavoriteNode: 'favorite',
   saveSubscriptionProfile: 'subscription',
   selectSubscriptionProfile: 'subscription',
   deleteSubscriptionProfile: 'subscription',
@@ -69,9 +68,20 @@ const features: Record<string, string> = {
   checkForUpdates: 'update'
 };
 
-function report(key: string) {
-  const mode = document.querySelector('.easy-shell') ? 'easy' : 'advanced';
-  window.parent.postMessage({ source: 'youyu-demo', type: 'feature', key, mode }, location.origin);
+function currentMode(): 'easy' | 'advanced' {
+  return document.querySelector('.easy-shell') ? 'easy' : 'advanced';
+}
+
+function reportReady() {
+  window.parent.postMessage({ source: 'youyu-demo', type: 'ready', mode: currentMode() }, location.origin);
+}
+
+function reportScene(key: string) {
+  window.parent.postMessage({ source: 'youyu-demo', type: 'scene', key, mode: currentMode() }, location.origin);
+}
+
+function reportOperation(key: string) {
+  window.parent.postMessage({ source: 'youyu-demo', type: 'operation', key, mode: currentMode() }, location.origin);
 }
 
 window.youyu = new Proxy(api, {
@@ -82,8 +92,8 @@ window.youyu = new Proxy(api, {
     }
     const method = Reflect.get(target, property, receiver);
     if (typeof method !== 'function') return method;
-    const feature = features[String(property)];
-    if (!feature) {
+    const operation = operations[String(property)];
+    if (!operation && property !== 'getSnapshot') {
       return (...args: unknown[]) => {
         const result: unknown = Reflect.apply(method, target, args);
         if (result instanceof Promise) {
@@ -102,7 +112,15 @@ window.youyu = new Proxy(api, {
         raw && typeof raw === 'object' && 'subscriptionRevision' in raw
           ? sanitizeDemoSnapshot(raw as AppSnapshot)
           : raw;
-      report(property === 'setMode' ? String(args[0]) : feature);
+      if (operation) {
+        const operationKey =
+          property === 'setMode'
+            ? String(args[0])
+            : property === 'saveSettings' && args[1] === 'easy-start'
+              ? 'connect'
+              : operation;
+        reportOperation(operationKey);
+      }
       if (
         result &&
         typeof result === 'object' &&
@@ -147,13 +165,13 @@ const observer = new MutationObserver(() => {
   }
   if (!loaded) {
     loaded = true;
-    report('ready');
+    reportReady();
   }
   const activeText = document.querySelector('[aria-current="page"]')?.textContent?.trim() ?? '首页';
   const key = isEasy ? 'easy' : (pages[activeText] ?? 'advanced');
   if (key !== previous) {
     previous = key;
-    report(key);
+    reportScene(key);
   }
 });
 observer.observe(document.getElementById('root')!, {

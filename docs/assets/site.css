@@ -646,6 +646,14 @@ h1 span {
   margin: 32px 0 14px;
   gap: 10px;
 }
+html[data-platform='win'] .hero-actions [data-platform-cta='win'] {
+  order: -1;
+}
+.hero-note {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--muted);
+}
 .button {
   background: #6940b6;
   border-radius: 14px;

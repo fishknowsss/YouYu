@@ -166,13 +166,23 @@ CREATE INDEX IF NOT EXISTS idx_traffic_reports_created_at ON traffic_reports(cre
 
 CREATE TABLE IF NOT EXISTS traffic_report_dedup (
   id TEXT PRIMARY KEY,
-  payload_hash TEXT NOT NULL CHECK (length(payload_hash) = 64),
+  payload_hash TEXT,
   traffic_date TEXT NOT NULL,
   anomaly INTEGER NOT NULL DEFAULT 0 CHECK (anomaly IN (0, 1)),
   legacy_device_id TEXT,
   legacy_upload_delta INTEGER,
   legacy_download_delta INTEGER,
-  legacy_reported_at TEXT
+  legacy_reported_at TEXT,
+  CHECK (payload_hash IS NULL OR length(payload_hash) = 64),
+  CHECK (
+    payload_hash IS NOT NULL OR
+    (
+      legacy_device_id IS NOT NULL AND
+      legacy_upload_delta IS NOT NULL AND
+      legacy_download_delta IS NOT NULL AND
+      legacy_reported_at IS NOT NULL
+    )
+  )
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS rate_limits (
@@ -254,3 +264,8 @@ CREATE TABLE IF NOT EXISTS user_merge_audit (
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_merged_into ON users(merged_into_user_id);
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  name TEXT PRIMARY KEY,
+  applied_at TEXT NOT NULL
+) WITHOUT ROWID;

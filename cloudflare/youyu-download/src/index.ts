@@ -1,11 +1,12 @@
 const GITHUB_RELEASES_BASE = 'https://github.com/fishknowsss/YouYu/releases/download';
 const GITHUB_LATEST_BASE = 'https://github.com/fishknowsss/YouYu/releases/latest/download';
 const GITHUB_RULESETS_BASE = 'https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash';
+const GITHUB_MRS_RULESETS_BASE = 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo';
 
 const VERSIONED_ASSET_PATH =
   /^\/(v[1-9]\d*\.\d+\.\d+|mac-v1\.8\.21)\/(YouYu-[1-9]\d*\.\d+\.\d+-(?:x64\.exe|arm64\.dmg|arm64-update\.tar\.gz|Mihomo-v[\d.]+-source\.tar\.gz)|latest-(?:windows-x64|mac-arm64)\.json|SHA256SUMS\.txt)$/;
 const LATEST_FEED_PATH = /^\/latest\/(latest-(?:windows-x64|mac-arm64)\.json)$/;
-const RULESET_PATH = /^\/rulesets\/([A-Za-z]+\.yaml)$/;
+const RULESET_PATH = /^\/rulesets\/([A-Za-z][A-Za-z0-9-]*\.(?:yaml|mrs))$/;
 
 export const RULESET_UPSTREAMS: Readonly<Record<string, string>> = Object.freeze({
   'Advertising.yaml': 'Advertising/Advertising_Classical.yaml',
@@ -27,11 +28,34 @@ export const RULESET_UPSTREAMS: Readonly<Record<string, string>> = Object.freeze
   'Proxy.yaml': 'Proxy/Proxy_Classical_No_Resolve.yaml'
 });
 
+export const RULESET_MRS_UPSTREAMS: Readonly<Record<string, string>> = Object.freeze({
+  'Advertising.mrs': 'geosite/category-ads-all.mrs',
+  'OpenAI.mrs': 'geosite/openai.mrs',
+  'Claude.mrs': 'geosite/anthropic.mrs',
+  'Gemini.mrs': 'geosite/google-gemini.mrs',
+  'Telegram.mrs': 'geosite/telegram.mrs',
+  'Telegram-IP.mrs': 'geoip/telegram.mrs',
+  'Discord.mrs': 'geosite/discord.mrs',
+  'GitHub.mrs': 'geosite/github.mrs',
+  'Google.mrs': 'geosite/google.mrs',
+  'Google-IP.mrs': 'geoip/google.mrs',
+  'YouTube.mrs': 'geosite/youtube.mrs',
+  'Netflix.mrs': 'geosite/netflix.mrs',
+  'Netflix-IP.mrs': 'geoip/netflix.mrs',
+  'Steam.mrs': 'geosite/steam.mrs',
+  'Apple.mrs': 'geosite/apple.mrs',
+  'Microsoft.mrs': 'geosite/microsoft.mrs',
+  'China.mrs': 'geosite/cn.mrs',
+  'China-IP.mrs': 'geoip/cn.mrs',
+  'Proxy.mrs': 'geosite/geolocation-!cn.mrs'
+});
+
 const CONTENT_TYPES: Record<string, string> = {
   '.exe': 'application/vnd.microsoft.portable-executable',
   '.dmg': 'application/x-apple-diskimage',
   '.gz': 'application/gzip',
   '.json': 'application/json; charset=utf-8',
+  '.mrs': 'application/octet-stream',
   '.txt': 'text/plain; charset=utf-8',
   '.yaml': 'text/yaml; charset=utf-8'
 };
@@ -72,10 +96,19 @@ export function parseRulesetPath(pathname: string): RulesetAsset | null {
   const match = pathname.match(RULESET_PATH);
   if (!match) return null;
   const [, filename] = match;
-  if (!Object.hasOwn(RULESET_UPSTREAMS, filename)) return null;
-  const subpath = RULESET_UPSTREAMS[filename];
+  if (filename.endsWith('.yaml')) {
+    if (!Object.hasOwn(RULESET_UPSTREAMS, filename)) return null;
+    const subpath = RULESET_UPSTREAMS[filename];
+    return {
+      upstreamUrl: `${GITHUB_RULESETS_BASE}/${subpath}`,
+      filename,
+      subpath
+    };
+  }
+  if (!Object.hasOwn(RULESET_MRS_UPSTREAMS, filename)) return null;
+  const subpath = RULESET_MRS_UPSTREAMS[filename];
   return {
-    upstreamUrl: `${GITHUB_RULESETS_BASE}/${subpath}`,
+    upstreamUrl: `${GITHUB_MRS_RULESETS_BASE}/${subpath}`,
     filename,
     subpath
   };
@@ -126,10 +159,30 @@ function buildResponseHeaders(asset: ReleaseAsset, source: Headers): Headers {
   return headers;
 }
 
-function buildRulesetHeaders(source: Headers): Headers {
+function notFoundResponse(): Response {
+  return new Response('Not Found', {
+    status: 404,
+    headers: {
+      'Cache-Control': 'public, max-age=60',
+      'X-Content-Type-Options': 'nosniff'
+    }
+  });
+}
+
+function upstreamErrorResponse(): Response {
+  return new Response('Upstream Error', {
+    status: 502,
+    headers: {
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff'
+    }
+  });
+}
+
+function buildRulesetHeaders(ruleset: RulesetAsset, source: Headers): Headers {
   const headers = new Headers();
-  headers.set('Content-Type', 'text/yaml; charset=utf-8');
-  headers.set('Cache-Control', 'public, max-age=3600');
+  headers.set('Content-Type', contentTypeFor(ruleset.filename));
+  headers.set('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400, stale-if-error=604800');
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('X-YouYu-Origin', 'edge');
   for (const name of ['content-length', 'etag', 'last-modified']) {
@@ -140,66 +193,80 @@ function buildRulesetHeaders(source: Headers): Headers {
 }
 
 async function fetchRuleset(request: Request, ruleset: RulesetAsset): Promise<Response> {
-  const upstream = await fetch(ruleset.upstreamUrl, {
-    method: request.method,
-    headers: {
-      'User-Agent': 'YouYu-Download-Edge/1.0',
-      'Accept-Encoding': 'identity'
-    },
-    redirect: 'follow',
-    cf: {
-      cacheEverything: true,
-      cacheTtlByStatus: {
-        '200-299': 3600,
-        '404': 60
+  let upstream: Response;
+  try {
+    upstream = await fetch(ruleset.upstreamUrl, {
+      method: request.method,
+      headers: {
+        'User-Agent': 'YouYu-Download-Edge/1.0',
+        'Accept-Encoding': 'identity'
+      },
+      redirect: 'follow',
+      cf: {
+        cacheEverything: true,
+        cacheTtlByStatus: {
+          '200-299': 3600,
+          '404': 60,
+          '500-599': 0
+        }
       }
-    }
-  });
+    });
+  } catch {
+    return upstreamErrorResponse();
+  }
 
+  if (upstream.status === 404) {
+    await upstream.body?.cancel();
+    return notFoundResponse();
+  }
   if (upstream.status !== 200) {
     await upstream.body?.cancel();
-    return new Response(upstream.status === 404 ? 'Not Found' : 'Upstream Error', {
-      status: upstream.status === 404 ? 404 : 502,
-      headers: { 'Cache-Control': upstream.status === 404 ? 'public, max-age=60' : 'public, max-age=30' }
-    });
+    return upstreamErrorResponse();
   }
 
   return new Response(request.method === 'HEAD' ? null : upstream.body, {
     status: 200,
-    headers: buildRulesetHeaders(upstream.headers)
+    headers: buildRulesetHeaders(ruleset, upstream.headers)
   });
 }
 
 export default {
   async fetch(request: Request): Promise<Response> {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
-      return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
+      return new Response('Method Not Allowed', {
+        status: 405,
+        headers: {
+          Allow: 'GET, HEAD',
+          'X-Content-Type-Options': 'nosniff'
+        }
+      });
     }
 
     const url = new URL(request.url);
     if (url.pathname === '/' || url.pathname === '/health') {
       return new Response('ok\n', {
         status: 200,
-        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff'
+        }
       });
     }
 
     const raw = extractRawPathAndQuery(request.url);
-    if (url.pathname.startsWith('/rulesets/') || raw?.rawPath.startsWith('/rulesets/')) {
-      if (!raw || raw.hasQuery || url.search !== '' || raw.rawPath !== url.pathname) {
-        return new Response('Not Found', { status: 404, headers: { 'Cache-Control': 'public, max-age=60' } });
-      }
+    if (!raw || raw.hasQuery || url.search !== '' || raw.rawPath !== url.pathname) {
+      return notFoundResponse();
+    }
+
+    if (raw.rawPath.startsWith('/rulesets/')) {
       const ruleset = parseRulesetPath(raw.rawPath);
-      if (!ruleset) {
-        return new Response('Not Found', { status: 404, headers: { 'Cache-Control': 'public, max-age=60' } });
-      }
+      if (!ruleset) return notFoundResponse();
       return fetchRuleset(request, ruleset);
     }
 
-    const asset = parseReleaseAssetPath(url.pathname);
-    if (!asset) {
-      return new Response('Not Found', { status: 404, headers: { 'Cache-Control': 'public, max-age=60' } });
-    }
+    const asset = parseReleaseAssetPath(raw.rawPath);
+    if (!asset) return notFoundResponse();
 
     const upstreamHeaders = new Headers({
       'User-Agent': 'YouYu-Download-Edge/1.0',
@@ -208,25 +275,49 @@ export default {
     const rangeHeader = request.headers.get('range');
     if (rangeHeader) upstreamHeaders.set('Range', rangeHeader);
 
-    const upstream = await fetch(asset.upstreamUrl, {
-      method: request.method,
-      headers: upstreamHeaders,
-      redirect: 'follow',
-      cf: {
-        cacheEverything: !rangeHeader,
-        cacheTtlByStatus: {
-          '200-299': asset.mutable ? 60 : 31536000,
-          '404': 60
-        }
-      }
-    });
+    const bypassCache = asset.mutable && Boolean(rangeHeader);
+    let upstream: Response;
+    try {
+      upstream = await fetch(asset.upstreamUrl, {
+        method: request.method,
+        headers: upstreamHeaders,
+        redirect: 'follow',
+        ...(bypassCache
+          ? {}
+          : {
+              cf: {
+                cacheEverything: true,
+                cacheTtlByStatus: {
+                  '200-299': asset.mutable ? 60 : 31536000,
+                  '404': 60,
+                  '500-599': 0
+                }
+              }
+            })
+      });
+    } catch {
+      return upstreamErrorResponse();
+    }
+
+    if (upstream.status === 404) {
+      await upstream.body?.cancel();
+      return notFoundResponse();
+    }
+
+    if (upstream.status === 416) {
+      await upstream.body?.cancel();
+      const rangeHeaders = new Headers({
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff'
+      });
+      const contentRange = upstream.headers.get('content-range');
+      if (contentRange) rangeHeaders.set('Content-Range', contentRange);
+      return new Response('Range Not Satisfiable', { status: 416, headers: rangeHeaders });
+    }
 
     if (upstream.status !== 200 && upstream.status !== 206) {
       await upstream.body?.cancel();
-      return new Response(upstream.status === 404 ? 'Not Found' : 'Upstream Error', {
-        status: upstream.status === 404 ? 404 : 502,
-        headers: { 'Cache-Control': 'public, max-age=30' }
-      });
+      return upstreamErrorResponse();
     }
 
     const headers = buildResponseHeaders(asset, upstream.headers);

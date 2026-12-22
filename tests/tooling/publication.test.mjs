@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { renderReleaseText } from '../../scripts/site-pages.mjs';
+import { renderReleaseText, renderSitePages } from '../../scripts/site-pages.mjs';
 import { parse } from 'yaml';
 import { publishedDownloads, readmeDownloads, published } from '../../scripts/publication.mjs';
 
@@ -57,5 +57,17 @@ describe('release publication', () => {
         expect(JSON.stringify(workflow.jobs.assemble)).toContain('secrets.YOUYU_UPDATE_PRIVATE_KEY');
       }
     }
+  });
+
+  it('keeps security and verification changelog entries and derives sitemap lastmod from CHANGELOG.md', async () => {
+    const pages = await renderSitePages(readFileSync('site/pages/index.html', 'utf8'));
+    const html = pages.get('index.html') ?? '';
+    const sitemap = pages.get('sitemap.xml') ?? '';
+    const changelog = readFileSync('CHANGELOG.md', 'utf8');
+    const latestDate = changelog.match(/^## \[[\d.]+\] - (\d{4}-\d{2}-\d{2})/m)?.[1];
+
+    expect(html).toContain('Windows TUN 本地提权防护');
+    expect(html).toContain('SHA-256');
+    expect(sitemap).toContain(`<lastmod>${latestDate}</lastmod>`);
   });
 });

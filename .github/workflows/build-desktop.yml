@@ -29,7 +29,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           gh api "repos/$GITHUB_REPOSITORY/actions/workflows/validate.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA" |
-            jq -e --arg sha "$GITHUB_SHA" '.workflow_runs[0] | .head_sha==$sha and .status=="completed" and .conclusion=="success"'
+            jq -e --arg sha "$GITHUB_SHA" 'any(.workflow_runs[]; .head_sha==$sha and .status=="completed" and .conclusion=="success")'
 
   build:
     needs: ready

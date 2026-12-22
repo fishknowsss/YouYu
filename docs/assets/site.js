@@ -22,20 +22,6 @@
     };
   };
 
-  // Highlight the matching platform CTA without hiding either platform.
-  const platformHint = (
-    navigator.userAgentData?.platform ||
-    navigator.platform ||
-    navigator.userAgent ||
-    ''
-  ).toLowerCase();
-  const isWindowsVisitor = platformHint.includes('win');
-  const macCta = document.querySelector('[data-platform-cta="mac"]');
-  const winCta = document.querySelector('[data-platform-cta="win"]');
-  if (isWindowsVisitor && macCta && winCta) {
-    winCta.parentElement.prepend(winCta);
-  }
-
   const image = document.querySelector('#hero-image');
   const stage = document.querySelector('#hero-preview-stage');
   const caption = document.querySelector('#preview-caption');

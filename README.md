@@ -1,11 +1,11 @@
-<p align="center"><a href="https://fishknowsss.github.io/YouYu/"><img src="docs/assets/youyu-icon.png" width="96" height="96" alt="YouYu"></a></p>
+<p align="center"><a href="https://youyu.fishknowsss.com/"><img src="docs/assets/youyu-icon.png" width="96" height="96" alt="YouYu"></a></p>
 
 <h1 align="center">YouYu</h1>
 
 <p align="center">适用于 macOS 和 Windows 的免费开源 Mihomo 客户端<br>一键连接，手动选点或自动测速，也可以让小鱿鱼住在桌面上。</p>
 
 <p align="center">
-  <a href="https://fishknowsss.github.io/YouYu/#download">下载安装</a>　<a href="https://fishknowsss.github.io/YouYu/#features">在线试用</a>　<a href="https://fishknowsss.github.io/YouYu/#guide">使用指南</a>　<a href="CHANGELOG.md">更新记录</a>　<a href="https://github.com/fishknowsss/YouYu/issues">反馈问题</a>
+  <a href="https://youyu.fishknowsss.com/#download">下载安装</a>　<a href="https://youyu.fishknowsss.com/#features">在线试用</a>　<a href="https://youyu.fishknowsss.com/#guide">使用指南</a>　<a href="CHANGELOG.md">更新记录</a>　<a href="https://github.com/fishknowsss/YouYu/issues">反馈问题</a>
 </p>
 
 <table>
@@ -39,7 +39,7 @@
 </tr>
 </table>
 
-以上截图来自 [2.0 交互演示](https://fishknowsss.github.io/YouYu/#features)，使用示例订阅和流量。macOS 与 Windows 共用同一套界面和业务逻辑，均内置可离线运行的 Mihomo。请自备订阅。
+以上截图来自 [2.0 交互演示](https://youyu.fishknowsss.com/#features)，使用示例订阅和流量。macOS 与 Windows 共用同一套界面和业务逻辑，均内置可离线运行的 Mihomo。请自备订阅。
 
 ## 下载与安装
 

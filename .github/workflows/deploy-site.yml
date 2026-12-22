@@ -1,0 +1,184 @@
+name: Deploy Site
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: Exact 40-character commit SHA to audit and deploy
+        required: true
+        type: string
+      confirm_production:
+        description: Confirm the protected production deployment
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-site-production
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - name: Checkout requested commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.commit_sha }}
+          persist-credentials: false
+
+      - name: Verify exact commit
+        shell: bash
+        env:
+          REQUESTED_COMMIT_SHA: ${{ inputs.commit_sha }}
+          WORKFLOW_COMMIT_SHA: ${{ github.sha }}
+          WORKFLOW_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          requested="$REQUESTED_COMMIT_SHA"
+          if [[ "$WORKFLOW_REF" != 'refs/heads/main' ]]; then
+            echo 'Deploy Site must be dispatched from main' >&2
+            exit 1
+          fi
+          if [[ ! "$requested" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'commit_sha must be an exact lowercase 40-character commit SHA' >&2
+            exit 1
+          fi
+          if [[ "$requested" != "$WORKFLOW_COMMIT_SHA" ]]; then
+            echo 'commit_sha must match the exact main commit that defines this workflow run' >&2
+            exit 1
+          fi
+          actual="$(git rev-parse HEAD)"
+          if [[ "$actual" != "$requested" ]]; then
+            echo "checked out $actual instead of requested commit" >&2
+            exit 1
+          fi
+
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build website and demo
+        run: npm run site:build
+
+      - name: Validate repository hygiene and site sync
+        run: npm run validate:repo
+
+      - name: Check generated files against commit
+        run: |
+          git diff --exit-code
+          node -e "if(require('node:child_process').execSync('git ls-files -o --exclude-standard').length)process.exit(1)"
+
+      - name: Dry run site deploy
+        run: npx --no-install wrangler deploy --config cloudflare/youyu-site/wrangler.toml --dry-run
+
+  deploy:
+    needs: prepare
+    if: ${{ inputs.confirm_production }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production-site
+      url: https://youyu.fishknowsss.com/
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      WRANGLER_SEND_METRICS: 'false'
+      YOUYU_SITE_DEPLOY_ENABLED: ${{ vars.YOUYU_SITE_DEPLOY_ENABLED }}
+    steps:
+      - name: Checkout requested commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.commit_sha }}
+          persist-credentials: false
+
+      - name: Verify exact commit
+        shell: bash
+        env:
+          REQUESTED_COMMIT_SHA: ${{ inputs.commit_sha }}
+          WORKFLOW_COMMIT_SHA: ${{ github.sha }}
+          WORKFLOW_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          requested="$REQUESTED_COMMIT_SHA"
+          actual="$(git rev-parse HEAD)"
+          [[ "$WORKFLOW_REF" == 'refs/heads/main' ]]
+          [[ "$requested" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$requested" == "$WORKFLOW_COMMIT_SHA" ]]
+          [[ "$actual" == "$requested" ]]
+
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Verify protected environment readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$YOUYU_SITE_DEPLOY_ENABLED" != 'enabled' ]]; then
+            echo 'production-site must define YOUYU_SITE_DEPLOY_ENABLED=enabled after protection is configured' >&2
+            exit 1
+          fi
+
+      - name: Validate repository hygiene and site sync
+        run: npm run validate:repo
+
+      - name: Deploy Site
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --no-install wrangler deploy --config cloudflare/youyu-site/wrangler.toml
+
+      - name: Smoke production routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          root_headers="$(curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            --connect-timeout 10 --max-time 30 -D - -o /dev/null \
+            https://youyu.fishknowsss.com/)"
+          grep -iqE "^content-security-policy:.*frame-ancestors 'none'" <<< "$root_headers"
+
+          demo_headers="$(curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            --connect-timeout 10 --max-time 30 -D - -o /dev/null \
+            https://youyu.fishknowsss.com/demo/)"
+          grep -iqE "^content-security-policy:.*frame-ancestors 'self'" <<< "$demo_headers"
+          ! grep -iqE "^content-security-policy:.*frame-ancestors 'none'" <<< "$demo_headers"
+
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            --connect-timeout 10 --max-time 30 --output /dev/null \
+            https://youyu.fishknowsss.com/sitemap.xml
+
+      - name: Write deployment audit summary
+        if: always()
+        shell: bash
+        env:
+          AUDIT_COMMIT_SHA: ${{ inputs.commit_sha }}
+          AUDIT_ACTOR: ${{ github.actor }}
+          AUDIT_RUN_ID: ${{ github.run_id }}
+          AUDIT_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          {
+            echo '## YouYu Site deployment audit'
+            echo
+            echo "- Commit: \`$AUDIT_COMMIT_SHA\`"
+            echo "- Requested by: \`$AUDIT_ACTOR\`"
+            echo "- Run: \`$AUDIT_RUN_ID\` attempt \`$AUDIT_RUN_ATTEMPT\`"
+            echo '- Environment: `production-site`'
+            echo '- Sequence: build → validate → dry-run → deploy → HTTPS smoke'
+          } >> "$GITHUB_STEP_SUMMARY"

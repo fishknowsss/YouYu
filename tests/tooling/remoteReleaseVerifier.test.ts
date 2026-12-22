@@ -1,8 +1,9 @@
-import { createHash } from 'node:crypto';
-import { cp, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash, generateKeyPairSync } from 'node:crypto';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import mihomoManifest from '../../resources/mihomo/manifest.json';
 import { createReleaseSha256Manifest } from '../../scripts/release-sha256-manifest.mjs';
 import {
   describeEffectiveProxy,
@@ -13,6 +14,7 @@ import {
   resolveReleaseSourceArchiveName,
   validateChannelMetadata,
   validateReleaseAssetNames,
+  verifyEdgeMirror,
   verifyRemoteRelease
 } from '../../scripts/verify-remote-release.mjs';
 
@@ -252,6 +254,212 @@ describe('remote release verifier', () => {
       expect(harness.downloads).toHaveLength(11);
     } finally {
       await harness.cleanup();
+    }
+  });
+
+  it('verifies dl.fishknowsss.com latest feeds and SHA256SUMS.txt for 2.x releases', async () => {
+    const version = '2.1.1';
+    const root = await mkdtemp(join(tmpdir(), 'youyu-remote-v2-root-'));
+    const releaseDir = join(root, 'release');
+    await mkdir(releaseDir, { recursive: true });
+    try {
+      const key = generateKeyPairSync('ed25519');
+      const publicKey = key.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64');
+      const sourceName = `YouYu-${version}-Mihomo-v${mihomoManifest.version}-source.tar.gz`;
+      const payloadNames = [
+        `YouYu-${version}-x64.exe`,
+        `YouYu-${version}-arm64.dmg`,
+        `YouYu-${version}-arm64-update.tar.gz`,
+        sourceName
+      ];
+      for (const name of payloadNames) {
+        await writeFile(join(releaseDir, name), `v2-fixture:${name}\n`, 'utf8');
+      }
+      await createReleaseSha256Manifest({ releaseDir, version, signingKey: key.privateKey, publicKey });
+      const names = (await readdir(releaseDir)).sort();
+      const assets = await Promise.all(
+        names.map(async (name) => ({
+          name,
+          size: (await stat(join(releaseDir, name))).size,
+          browser_download_url: `https://github.com/fishknowsss/YouYu/releases/download/v${version}/${name}`
+        }))
+      );
+
+      const edgeRequests: string[] = [];
+      const sleptIntervals: number[] = [];
+      const baseDependencies = {
+        publicKey,
+        sleep: async (ms: number) => {
+          sleptIntervals.push(ms);
+        },
+        retryIntervalMs: 10,
+        retryTimeoutMs: 25,
+        preflightReleaseCdn: async () => ({
+          httpCode: 206,
+          bytes: 2 * 1024 * 1024,
+          bytesPerSecond: 2 * 1024 * 1024,
+          route: 'local fixture',
+          assetName: `YouYu-${version}-x64.exe`
+        }),
+        downloadGitHubApiFile: async (_url: string, destination: string) => {
+          await writeFile(
+            destination,
+            JSON.stringify({ tag_name: `v${version}`, draft: false, prerelease: false, assets }),
+            'utf8'
+          );
+        },
+        downloadLargeFile: async (url: string, destination: string) => {
+          await cp(join(releaseDir, basename(new URL(url).pathname)), destination);
+        },
+        downloadEdgeFile: async (url: string, destination: string) => {
+          edgeRequests.push(url);
+          await cp(join(releaseDir, basename(new URL(url).pathname)), destination);
+        }
+      };
+
+      await expect(verifyRemoteRelease({ version, root, dependencies: baseDependencies })).resolves.toEqual({
+        version,
+        assetCount: 7,
+        manifestAssetCount: 6
+      });
+      expect(edgeRequests).toEqual([
+        `https://dl.fishknowsss.com/v${version}/SHA256SUMS.txt`,
+        'https://dl.fishknowsss.com/latest/latest-windows-x64.json',
+        'https://dl.fishknowsss.com/latest/latest-mac-arm64.json'
+      ]);
+      expect(sleptIntervals).toEqual([]);
+
+      // Transient 404 on SHA256SUMS.txt and stale cached 200 feed recover within retry budget.
+      let manifestAttempts = 0;
+      let winFeedAttempts = 0;
+      let retryNow = 0;
+      const retrySleeps: number[] = [];
+      await expect(
+        verifyRemoteRelease({
+          version,
+          root,
+          dependencies: {
+            ...baseDependencies,
+            now: () => retryNow,
+            sleep: async (ms: number) => {
+              retrySleeps.push(ms);
+              retryNow += ms;
+            },
+            retryIntervalMs: 10,
+            retryTimeoutMs: 50,
+            downloadEdgeFile: async (url: string, destination: string) => {
+              if (url.endsWith('/SHA256SUMS.txt')) {
+                manifestAttempts += 1;
+                if (manifestAttempts === 1) throw new Error('curl exited with 22: 404 Not Found');
+              }
+              if (url.endsWith('/latest-windows-x64.json')) {
+                winFeedAttempts += 1;
+                if (winFeedAttempts === 1) {
+                  await writeFile(destination, JSON.stringify({ version: '2.1.0' }), 'utf8');
+                  return;
+                }
+              }
+              await cp(join(releaseDir, basename(new URL(url).pathname)), destination);
+            }
+          }
+        })
+      ).resolves.toEqual({
+        version,
+        assetCount: 7,
+        manifestAssetCount: 6
+      });
+      expect(manifestAttempts).toBe(2);
+      expect(winFeedAttempts).toBe(2);
+      expect(retrySleeps).toEqual([10, 10]);
+
+      // Persistent stale feed version times out with a clear error.
+      let timeoutNow = 0;
+      const timeoutSleeps: number[] = [];
+      await expect(
+        verifyRemoteRelease({
+          version,
+          root,
+          dependencies: {
+            ...baseDependencies,
+            now: () => timeoutNow,
+            sleep: async (ms: number) => {
+              timeoutSleeps.push(ms);
+              timeoutNow += ms;
+            },
+            retryIntervalMs: 10,
+            retryTimeoutMs: 25,
+            downloadEdgeFile: async (url: string, destination: string) => {
+              if (url.endsWith('/latest-mac-arm64.json')) {
+                await writeFile(destination, JSON.stringify({ version: '2.1.0' }), 'utf8');
+                return;
+              }
+              await cp(join(releaseDir, basename(new URL(url).pathname)), destination);
+            }
+          }
+        })
+      ).rejects.toThrow(
+        'Edge mirror did not converge within 25ms: Edge mirror latest-mac-arm64.json points to version 2.1.0'
+      );
+      expect(timeoutSleeps).toEqual([10, 10, 5]);
+
+      // Matching version string with tampered feed bytes (e.g. altered signature or URL) is rejected.
+      await expect(
+        verifyRemoteRelease({
+          version,
+          root,
+          dependencies: {
+            ...baseDependencies,
+            retryTimeoutMs: 0,
+            downloadEdgeFile: async (url: string, destination: string) => {
+              if (url.endsWith('/latest-windows-x64.json')) {
+                const feed = JSON.parse(await readFile(join(releaseDir, 'latest-windows-x64.json'), 'utf8'));
+                feed.metadataSignature = 'tampered';
+                await writeFile(destination, JSON.stringify(feed, null, 2) + '\n', 'utf8');
+                return;
+              }
+              await cp(join(releaseDir, basename(new URL(url).pathname)), destination);
+            }
+          }
+        })
+      ).rejects.toThrow('Edge mirror latest-windows-x64.json differs from the local signed feed');
+
+      await expect(
+        verifyRemoteRelease({
+          version,
+          root,
+          dependencies: {
+            ...baseDependencies,
+            retryTimeoutMs: 0,
+            downloadEdgeFile: async (url: string, destination: string) => {
+              if (url.endsWith('/SHA256SUMS.txt')) {
+                await writeFile(destination, 'tampered manifest\n', 'utf8');
+                return;
+              }
+              await cp(join(releaseDir, basename(new URL(url).pathname)), destination);
+            }
+          }
+        })
+      ).rejects.toThrow('Edge mirror SHA256SUMS.txt differs from the local manifest');
+
+      const archiveEdgeRequests: string[] = [];
+      const localManifest = await readFile(join(releaseDir, 'SHA256SUMS.txt'));
+      await expect(
+        verifyEdgeMirror({
+          version,
+          localManifest,
+          temporaryDirectory: root,
+          archive: true,
+          sleep: async () => {},
+          retryTimeoutMs: 0,
+          downloadEdgeFile: async (url: string, destination: string) => {
+            archiveEdgeRequests.push(url);
+            await cp(join(releaseDir, basename(new URL(url).pathname)), destination);
+          }
+        })
+      ).resolves.toEqual({ version, manifestMatched: true, verifiedFeeds: [] });
+      expect(archiveEdgeRequests).toEqual([`https://dl.fishknowsss.com/v${version}/SHA256SUMS.txt`]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 });

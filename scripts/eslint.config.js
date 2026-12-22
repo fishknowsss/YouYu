@@ -13,6 +13,7 @@ export default tseslint.config(
       '**/release/**',
       '**/release-archive/**',
       '**/.wrangler/**',
+      'cloudflare/*/worker-configuration.d.ts',
       '**/.cache/**',
       'team-builds/**',
       'local-subscription-builds/**',
@@ -56,7 +57,7 @@ export default tseslint.config(
     }
   },
   {
-    files: ['cloudflare/youyu-traffic/src/**/*.ts'],
+    files: ['cloudflare/*/src/**/*.ts'],
     languageOptions: {
       globals: {
         ...globals.serviceworker

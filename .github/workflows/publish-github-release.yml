@@ -39,6 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
@@ -47,17 +48,41 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -eu
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[1-9][0-9]*\.[0-9]+\.[0-9]+$ ]]
           [[ "$BUILD" =~ ^[1-9][0-9]*$ ]]
-          test "v$(node -p "require('./package.json').version")" = "$TAG"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          [[ "$tag_sha" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$tag_sha"
+          git merge-base --is-ancestor "$tag_sha" HEAD
+          tag_version=$(git show "$tag_sha:package.json" | node -e "const fs=require('node:fs');console.log(JSON.parse(fs.readFileSync(0,'utf8')).version)")
+          test "v$tag_version" = "$TAG"
+          main_version=$(node -p "require('./package.json').version")
+          node -e '
+            const parse = (v) => {
+              const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v);
+              if (!m) throw new Error(`Invalid semver: ${v}`);
+              return m.slice(1).map(Number);
+            };
+            const tag = parse(process.argv[1]);
+            const main = parse(process.argv[2]);
+            for (let i = 0; i < 3; i++) {
+              if (tag[i] !== main[i]) {
+                if (tag[i] < main[i]) {
+                  console.error(`Refusing to publish older tag v${process.argv[1]} as latest when main is at v${process.argv[2]}`);
+                  process.exit(1);
+                }
+                break;
+              }
+            }
+          ' "$tag_version" "$main_version"
           attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD" |
-            jq -er --arg sha "$GITHUB_SHA" --arg tag "$TAG" --arg repo "$GITHUB_REPOSITORY" '
+            jq -er --arg sha "$tag_sha" --arg tag "$TAG" --arg repo "$GITHUB_REPOSITORY" '
               select(.event=="push" and .conclusion=="success" and .status=="completed" and
                 .path==".github/workflows/build-desktop.yml" and .head_sha==$sha and
                 .head_branch==$tag and .head_repository.full_name==$repo) | .run_attempt')
-          gh run download "$BUILD" --name "desktop-$TAG-$GITHUB_SHA-$attempt" --dir release
-          npm run release:verify
+          gh run download "$BUILD" --name "desktop-$TAG-$tag_sha-$attempt" --dir release
+          npm run release:verify -- --version "${TAG#v}"
       - run: npm ci --ignore-scripts
       - run: npm run release:network:preflight
         env:
@@ -70,6 +95,6 @@ jobs:
           set -eu
           gh release create "$TAG" --verify-tag --draft --title "YouYu $TAG" --notes "$NOTES" release/*
           gh release edit "$TAG" --draft=false --latest
-      - run: npm run release:verify:remote
+      - run: npm run release:verify:remote -- --version "${TAG#v}"
         env:
           GH_TOKEN: ${{ github.token }}

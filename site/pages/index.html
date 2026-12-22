@@ -18,6 +18,15 @@
           document.querySelector('meta[name="color-scheme"]').content = saved;
         }
       } catch {}
+      try {
+        const hint = (
+          navigator.userAgentData?.platform ||
+          navigator.platform ||
+          navigator.userAgent ||
+          ''
+        ).toLowerCase();
+        if (hint.includes('win')) document.documentElement.dataset.platform = 'win';
+      } catch {}
     </script>
     <meta name="theme-color" content="#f4f1f9" />
     <link rel="canonical" href="https://youyu.fishknowsss.com/" />
@@ -136,7 +145,10 @@
               ><span>下载 Windows 版<small>10 / 11　x64</small></span></a
             >
           </div>
-          <a class="story-link" href="#download">系统要求与安装说明 ↓</a>
+          <p class="hero-note">
+            未做商业签名与公证，首次打开遇 macOS「仍要打开」或 Windows SmartScreen 提示，请查看
+            <a class="story-link" href="#download">安装与放行说明 ↓</a>
+          </p>
         </div>
         <figure class="hero-preview" data-pet-src="">
           <div class="preview-toolbar" hidden>

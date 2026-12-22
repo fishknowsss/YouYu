@@ -7,3 +7,6 @@ preview_urls = false
 [[routes]]
 pattern = "dl.fishknowsss.com"
 custom_domain = true
+
+[observability]
+enabled = true

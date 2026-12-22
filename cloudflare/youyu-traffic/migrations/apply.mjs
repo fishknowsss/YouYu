@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { basename, dirname, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const migrationDirectory = dirname(fileURLToPath(import.meta.url));
@@ -9,23 +9,47 @@ const workerDirectory = resolve(migrationDirectory, '..');
 const configPath = resolve(workerDirectory, 'wrangler.toml');
 const databaseName = 'youyu_traffic';
 const subscriptionTables = ['remote_config', 'user_remote_config'];
-const migrationFiles = [
-  '2026-07-03-add-remote-subscription-url.sql',
-  '2026-07-08-security-and-idempotency.sql',
-  '2026-07-11-retention-cleanup.sql',
-  '2026-07-19-device-identity-and-user-merge.sql',
-  '2026-07-19-add-admin-traffic-limit.sql',
-  '2026-07-20-add-traffic-expiry-and-trend-index.sql',
-  '2026-08-01-persist-traffic-report-dedup.sql',
-  '2026-08-02-add-user-profiles-and-notices.sql',
-  '2026-08-02-add-user-notice-audit.sql',
-  '2026-08-10-add-node-region-policy.sql',
-  '2026-08-11-add-managed-config-permission.sql',
-  '2026-08-12-add-traffic-period-start.sql',
-  '2026-08-12-add-managed-config-default.sql',
-  '2026-08-21-add-admin-notice-batches.sql',
-  '2026-08-21-add-device-request-nonces.sql'
-].map((name) => resolve(migrationDirectory, name));
+
+const CREATE_SCHEMA_MIGRATIONS_SQL = `CREATE TABLE IF NOT EXISTS schema_migrations (
+  name TEXT PRIMARY KEY,
+  applied_at TEXT NOT NULL
+) WITHOUT ROWID`;
+
+// D1 blocks PRAGMA table-valued calls on internal _cf_* tables with SQLITE_AUTH.
+export const SCHEMA_SNAPSHOT_SQL = `SELECT
+  'table_column' AS kind,
+  m.name AS tableName,
+  ti.name AS itemName,
+  NULL AS secondaryName,
+  ti.pk AS num1,
+  ti.cid AS num2
+FROM sqlite_master m
+JOIN pragma_table_info(m.name) ti
+WHERE m.type = 'table' AND substr(m.name, 1, 7) <> 'sqlite_' AND substr(m.name, 1, 4) <> '_cf_'
+UNION ALL
+SELECT
+  'index_meta' AS kind,
+  m.name AS tableName,
+  il.name AS itemName,
+  il.origin AS secondaryName,
+  il."unique" AS num1,
+  il.partial AS num2
+FROM sqlite_master m
+JOIN pragma_index_list(m.name) il
+WHERE m.type = 'table' AND substr(m.name, 1, 7) <> 'sqlite_' AND substr(m.name, 1, 4) <> '_cf_'
+UNION ALL
+SELECT
+  'index_column' AS kind,
+  m.name AS tableName,
+  il.name AS itemName,
+  ii.name AS secondaryName,
+  ii.seqno AS num1,
+  NULL AS num2
+FROM sqlite_master m
+JOIN pragma_index_list(m.name) il
+JOIN pragma_index_info(il.name) ii
+WHERE m.type = 'table' AND substr(m.name, 1, 7) <> 'sqlite_' AND substr(m.name, 1, 4) <> '_cf_'`;
+
 const repairableColumns = new Map([
   ['remote_config.subscription_url', 'TEXT'],
   ['user_remote_config.subscription_url', 'TEXT'],
@@ -44,6 +68,135 @@ const repairableColumns = new Map([
   ['admin_settings.traffic_expires_at', "TEXT NOT NULL DEFAULT '2026-09-11T00:25:00.000Z'"],
   ['admin_settings.traffic_period_started_at', "TEXT NOT NULL DEFAULT '2026-08-12T00:25:00.000Z'"]
 ]);
+
+const migrationSpecs = [
+  {
+    name: '2026-07-03-add-remote-subscription-url.sql',
+    repairableColumns: ['remote_config.subscription_url', 'user_remote_config.subscription_url'],
+    requiredTables: ['remote_config', 'user_remote_config', 'traffic_anomalies'],
+    requiredColumns: ['remote_config.subscription_url', 'user_remote_config.subscription_url'],
+    requiredIndexes: ['idx_traffic_anomalies_user_created']
+  },
+  {
+    name: '2026-07-08-security-and-idempotency.sql',
+    repairableColumns: [],
+    requiredTables: ['traffic_reports', 'rate_limits'],
+    requiredColumns: [],
+    requiredIndexes: ['idx_traffic_reports_user_created']
+  },
+  {
+    name: '2026-07-11-retention-cleanup.sql',
+    repairableColumns: [],
+    requiredTables: [],
+    requiredColumns: [],
+    requiredIndexes: ['idx_traffic_reports_created_at', 'idx_rate_limits_reset_at']
+  },
+  {
+    name: '2026-07-19-device-identity-and-user-merge.sql',
+    repairableColumns: ['users.merged_into_user_id', 'devices.device_key'],
+    requiredTables: ['user_merge_audit'],
+    requiredColumns: ['users.merged_into_user_id', 'devices.device_key'],
+    requiredIndexes: ['idx_devices_device_key', 'idx_users_merged_into']
+  },
+  {
+    name: '2026-07-19-add-admin-traffic-limit.sql',
+    repairableColumns: [],
+    requiredTables: ['admin_settings'],
+    requiredColumns: ['admin_settings.traffic_limit_bytes'],
+    requiredIndexes: []
+  },
+  {
+    name: '2026-07-20-add-traffic-expiry-and-trend-index.sql',
+    repairableColumns: ['admin_settings.traffic_expires_at'],
+    requiredTables: [],
+    requiredColumns: ['admin_settings.traffic_expires_at'],
+    requiredIndexes: ['idx_traffic_daily_date_user']
+  },
+  {
+    name: '2026-08-01-persist-traffic-report-dedup.sql',
+    repairableColumns: [],
+    requiredTables: ['traffic_report_dedup'],
+    requiredColumns: ['traffic_report_dedup.payload_hash', 'traffic_report_dedup.traffic_date'],
+    requiredIndexes: []
+  },
+  {
+    name: '2026-08-02-add-user-profiles-and-notices.sql',
+    repairableColumns: [],
+    requiredTables: ['user_name_aliases', 'user_profile_audit', 'user_notices', 'user_notice_acknowledgements'],
+    requiredColumns: [],
+    requiredIndexes: [
+      'idx_user_name_aliases_user_id',
+      'idx_user_profile_audit_user_renamed',
+      'idx_user_notice_acknowledgements_device'
+    ]
+  },
+  {
+    name: '2026-08-02-add-user-notice-audit.sql',
+    repairableColumns: [],
+    requiredTables: ['user_notice_audit'],
+    requiredColumns: [],
+    requiredIndexes: ['idx_user_notice_audit_user_updated']
+  },
+  {
+    name: '2026-08-10-add-node-region-policy.sql',
+    repairableColumns: [
+      'remote_config.preferred_region',
+      'remote_config.region_fallback',
+      'user_remote_config.preferred_region',
+      'user_remote_config.region_fallback'
+    ],
+    requiredTables: [],
+    requiredColumns: [
+      'remote_config.preferred_region',
+      'remote_config.region_fallback',
+      'user_remote_config.preferred_region',
+      'user_remote_config.region_fallback'
+    ],
+    requiredIndexes: []
+  },
+  {
+    name: '2026-08-11-add-managed-config-permission.sql',
+    repairableColumns: ['users.can_edit_managed_config'],
+    requiredTables: [],
+    requiredColumns: ['users.can_edit_managed_config'],
+    requiredIndexes: []
+  },
+  {
+    name: '2026-08-12-add-traffic-period-start.sql',
+    repairableColumns: ['admin_settings.traffic_period_started_at'],
+    requiredTables: [],
+    requiredColumns: ['admin_settings.traffic_period_started_at'],
+    requiredIndexes: []
+  },
+  {
+    name: '2026-08-12-add-managed-config-default.sql',
+    repairableColumns: ['remote_config.can_edit_managed_config', 'users.can_edit_managed_config_override'],
+    requiredTables: [],
+    requiredColumns: ['remote_config.can_edit_managed_config', 'users.can_edit_managed_config_override'],
+    requiredIndexes: []
+  },
+  {
+    name: '2026-08-21-add-admin-notice-batches.sql',
+    repairableColumns: [],
+    requiredTables: ['admin_notice_batches', 'admin_notice_batch_targets'],
+    requiredColumns: [],
+    requiredIndexes: ['idx_admin_notice_batch_targets_status']
+  },
+  {
+    name: '2026-08-21-add-device-request-nonces.sql',
+    repairableColumns: [],
+    requiredTables: ['device_request_nonces'],
+    requiredColumns: [],
+    requiredIndexes: ['idx_device_request_nonces_expires_at']
+  }
+].map((spec) => ({
+  ...spec,
+  path: resolve(migrationDirectory, spec.name)
+}));
+
+const migrationFiles = migrationSpecs.map((spec) => spec.path);
+const migrationSpecByName = new Map(migrationSpecs.map((spec) => [spec.name, spec]));
+
 const requiredTableColumns = {
   users: [
     'id',
@@ -159,6 +312,7 @@ const requiredTableColumns = {
     'response_json'
   ]
 };
+
 const requiredIndexes = {
   idx_devices_user_id: { table: 'devices', columns: ['user_id'] },
   idx_devices_device_key: { table: 'devices', columns: ['device_key'], unique: true, partial: true },
@@ -188,6 +342,7 @@ const requiredIndexes = {
     columns: ['expires_at']
   }
 };
+
 const requiredPrimaryKeyColumns = {
   users: ['id'],
   devices: ['id'],
@@ -209,6 +364,7 @@ const requiredPrimaryKeyColumns = {
   admin_notice_batch_targets: ['request_id', 'user_id'],
   device_request_nonces: ['device_id', 'request_id']
 };
+
 const requiredUniqueConstraintColumns = {
   users: [['normalized_name']],
   devices: [['device_seed']],
@@ -216,37 +372,82 @@ const requiredUniqueConstraintColumns = {
   user_profile_audit: [['request_id']],
   user_notice_audit: [['request_id']]
 };
+
 const baseTableNames = new Set(['users', 'devices', 'traffic_daily']);
 const baseIndexNames = new Set(['idx_devices_user_id', 'idx_traffic_daily_user_date']);
 
 export function parseMigrationArgs(args) {
-  const knownArgs = new Set(['--local', '--remote', '--check', '--dry-run', '--apply']);
-  const unknown = args.filter((arg) => !knownArgs.has(arg));
-  if (unknown.length > 0) throw new Error(`unknown argument: ${unknown.join(', ')}`);
+  const knownFlags = new Set(['--local', '--remote', '--check', '--dry-run', '--apply']);
+  const flags = [];
+  let persistTo;
 
-  const modes = [args.includes('--local') ? 'local' : null, args.includes('--remote') ? 'remote' : null].filter(
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === '--persist-to') {
+      const value = args[index + 1];
+      if (!value || value.startsWith('--')) throw new Error('missing value for --persist-to');
+      persistTo = value;
+      index += 1;
+      continue;
+    }
+    if (!knownFlags.has(arg)) throw new Error(`unknown argument: ${arg}`);
+    flags.push(arg);
+  }
+
+  const modes = [flags.includes('--local') ? 'local' : null, flags.includes('--remote') ? 'remote' : null].filter(
     Boolean
   );
   if (modes.length !== 1) throw new Error('choose exactly one explicit target: --local or --remote');
 
   const operations = [
-    args.includes('--check') ? 'check' : null,
-    args.includes('--dry-run') ? 'dry-run' : null,
-    args.includes('--apply') ? 'apply' : null
+    flags.includes('--check') ? 'check' : null,
+    flags.includes('--dry-run') ? 'dry-run' : null,
+    flags.includes('--apply') ? 'apply' : null
   ].filter(Boolean);
   if (operations.length !== 1) {
     throw new Error('choose exactly one explicit operation: --check, --dry-run, or --apply');
   }
+  if (persistTo !== undefined && modes[0] !== 'local') {
+    throw new Error('--persist-to is only supported with --local');
+  }
 
-  return { mode: modes[0], operation: operations[0] };
+  return persistTo !== undefined
+    ? { mode: modes[0], operation: operations[0], persistTo }
+    : { mode: modes[0], operation: operations[0] };
 }
 
 export async function planWorkerMigrations(runner) {
-  const validation = await inspectSchema(runner, requiredTableColumns, requiredIndexes);
+  const snapshot = await loadSchemaSnapshot(runner);
+  const recordedMigrations = snapshot.hasSchemaMigrationsTable
+    ? new Set(
+        (await runner.querySql('SELECT name FROM schema_migrations ORDER BY name'))
+          .map((row) => row.name)
+          .filter((name) => typeof name === 'string')
+      )
+    : new Set();
+  const validation = validateSchemaSnapshot(snapshot, requiredTableColumns, requiredIndexes);
   const columnsToAdd = validation.missingColumns.filter((column) => repairableColumns.has(column));
+  const isBootstrap = !snapshot.hasSchemaMigrationsTable || recordedMigrations.size === 0;
+
+  const appliedMigrations = [];
+  const migrationsToAdopt = [];
+  const migrationsToApply = [];
+  for (const spec of migrationSpecs) {
+    if (recordedMigrations.has(spec.name)) {
+      appliedMigrations.push(spec.name);
+    } else if (isBootstrap && isMigrationSatisfiedBySnapshot(spec, snapshot)) {
+      migrationsToAdopt.push(spec.name);
+    } else {
+      migrationsToApply.push(spec.name);
+    }
+  }
 
   return {
     migrationFiles: [...migrationFiles],
+    hasSchemaMigrationsTable: snapshot.hasSchemaMigrationsTable,
+    appliedMigrations,
+    migrationsToAdopt,
+    migrationsToApply,
     ...validation,
     columnsToAdd,
     subscriptionColumnsToAdd: columnsToAdd.filter((column) =>
@@ -257,40 +458,112 @@ export async function planWorkerMigrations(runner) {
 
 export async function applyWorkerMigrations(runner, options = {}) {
   const onStep = options.onStep ?? (() => undefined);
-  const preflight = await planWorkerMigrations(runner);
+  const snapshot = await loadSchemaSnapshot(runner);
+  const recordedMigrations = snapshot.hasSchemaMigrationsTable
+    ? new Set(
+        (await runner.querySql('SELECT name FROM schema_migrations ORDER BY name'))
+          .map((row) => row.name)
+          .filter((name) => typeof name === 'string')
+      )
+    : new Set();
+  const validation = validateSchemaSnapshot(snapshot, requiredTableColumns, requiredIndexes);
+  const columnsToAdd = validation.missingColumns.filter((column) => repairableColumns.has(column));
+  const isBootstrap = !snapshot.hasSchemaMigrationsTable || recordedMigrations.size === 0;
+
+  const appliedMigrations = [];
+  const migrationsToAdopt = [];
+  const migrationsToApply = [];
+  for (const spec of migrationSpecs) {
+    if (recordedMigrations.has(spec.name)) {
+      appliedMigrations.push(spec.name);
+    } else if (isBootstrap && isMigrationSatisfiedBySnapshot(spec, snapshot)) {
+      migrationsToAdopt.push(spec.name);
+    } else {
+      migrationsToApply.push(spec.name);
+    }
+  }
+
+  const preflight = {
+    migrationFiles: [...migrationFiles],
+    hasSchemaMigrationsTable: snapshot.hasSchemaMigrationsTable,
+    appliedMigrations,
+    migrationsToAdopt,
+    migrationsToApply,
+    ...validation,
+    columnsToAdd,
+    subscriptionColumnsToAdd: columnsToAdd.filter((column) =>
+      subscriptionTables.some((table) => column === `${table}.subscription_url`)
+    )
+  };
   assertMigrationPreflight(preflight);
 
-  onStep(`execute ${basename(migrationFiles[0])}`);
-  await runner.executeFile(migrationFiles[0]);
+  if (
+    preflight.hasSchemaMigrationsTable &&
+    migrationsToAdopt.length === 0 &&
+    migrationsToApply.length === 0 &&
+    !hasSchemaProblems(preflight)
+  ) {
+    return preflight;
+  }
 
-  for (const path of migrationFiles.slice(1)) {
-    for (const qualifiedColumn of await getMissingRepairableColumns(runner)) {
-      const [table, column] = qualifiedColumn.split('.');
-      const statement = `ALTER TABLE ${quoteIdentifier(table)} ADD COLUMN ${quoteSqlIdentifier(column)} ${repairableColumns.get(qualifiedColumn)}`;
-      onStep(`add ${qualifiedColumn}`);
-      await runner.executeSql(statement);
+  const now = new Date().toISOString();
+  if (!preflight.hasSchemaMigrationsTable || migrationsToAdopt.length > 0) {
+    const bootstrapStatements = [];
+    if (!preflight.hasSchemaMigrationsTable) {
+      onStep('create schema_migrations');
+      bootstrapStatements.push(CREATE_SCHEMA_MIGRATIONS_SQL);
     }
-    onStep(`execute ${basename(path)}`);
-    await runner.executeFile(path);
+    if (migrationsToAdopt.length > 0) {
+      for (const name of migrationsToAdopt) onStep(`adopt ${name}`);
+      const values = migrationsToAdopt.map((name) => `(${quoteSqlString(name)}, ${quoteSqlString(now)})`).join(', ');
+      bootstrapStatements.push(`INSERT OR IGNORE INTO schema_migrations (name, applied_at) VALUES ${values}`);
+    }
+    await runner.executeSql(`${bootstrapStatements.join(';\n')};`);
   }
 
-  for (const qualifiedColumn of await getMissingRepairableColumns(runner)) {
-    const [table, column] = qualifiedColumn.split('.');
-    const statement = `ALTER TABLE ${quoteIdentifier(table)} ADD COLUMN ${quoteSqlIdentifier(column)} ${repairableColumns.get(qualifiedColumn)}`;
-    onStep(`add ${qualifiedColumn}`);
-    await runner.executeSql(statement);
+  const tableColumns = new Map();
+  for (const [tableName, info] of snapshot.tables.entries()) {
+    tableColumns.set(tableName, new Set(info.columns));
   }
 
-  const validation = await planWorkerMigrations(runner);
-  if (hasSchemaProblems(validation)) {
-    throw new Error(`schema validation failed: ${formatMissingSchema(validation)}`);
+  for (const name of migrationsToApply) {
+    const spec = migrationSpecByName.get(name);
+    if (!spec) throw new Error(`unknown migration: ${name}`);
+
+    for (const qualifiedColumn of spec.repairableColumns) {
+      const [table, column] = qualifiedColumn.split('.');
+      if (!tableColumns.has(table)) {
+        const rows = await runner.querySql(`PRAGMA table_info(${quoteIdentifier(table)})`);
+        const cols = rows.map((row) => row.name).filter((col) => typeof col === 'string');
+        if (cols.length > 0) tableColumns.set(table, new Set(cols));
+      }
+      const existingColumns = tableColumns.get(table);
+      if (existingColumns && !existingColumns.has(column)) {
+        const statement = `ALTER TABLE ${quoteIdentifier(table)} ADD COLUMN ${quoteSqlIdentifier(column)} ${repairableColumns.get(qualifiedColumn)}`;
+        onStep(`add ${qualifiedColumn}`);
+        await runner.executeSql(statement);
+        existingColumns.add(column);
+      }
+    }
+
+    onStep(`execute ${spec.name}`);
+    await runner.executeFile(spec.path);
+    await runner.executeSql(
+      `INSERT OR IGNORE INTO schema_migrations (name, applied_at) VALUES (${quoteSqlString(spec.name)}, ${quoteSqlString(new Date().toISOString())})`
+    );
   }
-  return validation;
+
+  const finalValidation = await planWorkerMigrations(runner);
+  if (hasSchemaProblems(finalValidation)) {
+    throw new Error(`schema validation failed: ${formatMissingSchema(finalValidation)}`);
+  }
+  return finalValidation;
 }
 
-export function createWranglerRunner(mode, spawn = spawnSync) {
+export function createWranglerRunner(mode, spawn = spawnSync, options = {}) {
   if (mode !== 'local' && mode !== 'remote') throw new Error('invalid Wrangler target');
   const wranglerBin = resolveWranglerBin();
+  const persistArgs = options.persistTo ? ['--persist-to', options.persistTo] : [];
 
   const runWrangler = (operationArgs) => {
     const args = [
@@ -301,6 +574,7 @@ export function createWranglerRunner(mode, spawn = spawnSync) {
       '--config',
       configPath,
       `--${mode}`,
+      ...persistArgs,
       '--yes',
       '--json',
       ...operationArgs
@@ -327,61 +601,8 @@ export function createWranglerRunner(mode, spawn = spawnSync) {
     async executeSql(sql) {
       runWrangler(['--command', sql]);
     },
-    async getTableInfo(table) {
-      assertKnownTable(table);
-      const rows = parseWranglerRows(runWrangler(['--command', `PRAGMA table_info(${quoteIdentifier(table)})`]));
-      return {
-        columns: rows.map((row) => row.name).filter((name) => typeof name === 'string'),
-        primaryKeyColumns: rows
-          .filter((row) => Number(row.pk) > 0 && typeof row.name === 'string')
-          .sort((left, right) => Number(left.pk) - Number(right.pk))
-          .map((row) => row.name)
-      };
-    },
-    async getUniqueConstraintColumns(table) {
-      assertKnownTable(table);
-      const indexes = parseWranglerRows(
-        runWrangler(['--command', `PRAGMA index_list(${quoteIdentifier(table)})`])
-      ).filter((row) => Number(row.unique) === 1 && Number(row.partial) === 0 && typeof row.name === 'string');
-      const constraints = [];
-      for (const index of indexes) {
-        const rows = parseWranglerRows(
-          runWrangler(['--command', `PRAGMA index_info(${quoteSqlIdentifier(index.name)})`])
-        );
-        const columns = rows
-          .sort((left, right) => Number(left.seqno) - Number(right.seqno))
-          .map((row) => row.name)
-          .filter((name) => typeof name === 'string');
-        if (columns.length > 0) constraints.push(columns);
-      }
-      return constraints;
-    },
-    async getIndexInfo(index) {
-      assertKnownIndex(index);
-      const owners = parseWranglerRows(
-        runWrangler([
-          '--command',
-          `SELECT tbl_name AS tableName FROM sqlite_master WHERE type = 'index' AND name = ${quoteSqlString(index)}`
-        ])
-      );
-      const tableName = owners[0]?.tableName;
-      if (typeof tableName !== 'string' || !tableName) return null;
-
-      const rows = parseWranglerRows(runWrangler(['--command', `PRAGMA index_info(${quoteIdentifier(index)})`]));
-      const columns = rows
-        .sort((left, right) => Number(left.seqno) - Number(right.seqno))
-        .map((row) => row.name)
-        .filter((name) => typeof name === 'string');
-      const metadata = parseWranglerRows(
-        runWrangler(['--command', `PRAGMA index_list(${quoteSqlIdentifier(tableName)})`])
-      ).find((row) => row.name === index);
-
-      return {
-        tableName,
-        columns,
-        unique: metadata ? parseSqliteFlag(metadata.unique) : null,
-        partial: metadata ? parseSqliteFlag(metadata.partial) : null
-      };
+    async querySql(sql) {
+      return parseWranglerRows(runWrangler(['--command', sql]));
     }
   };
 }
@@ -391,8 +612,8 @@ function isRetryableWranglerFailure(detail) {
 }
 
 export async function main(args = process.argv.slice(2)) {
-  const { mode, operation } = parseMigrationArgs(args);
-  const runner = createWranglerRunner(mode);
+  const { mode, operation, persistTo } = parseMigrationArgs(args);
+  const runner = createWranglerRunner(mode, spawnSync, persistTo ? { persistTo } : {});
 
   if (operation === 'check') {
     const validation = await planWorkerMigrations(runner);
@@ -408,12 +629,20 @@ export async function main(args = process.argv.slice(2)) {
     const plan = await planWorkerMigrations(runner);
     assertMigrationPreflight(plan);
     console.log(`[dry-run] target: ${mode}`);
-    console.log(`- execute ${basename(plan.migrationFiles[0])}`);
+    if (!plan.hasSchemaMigrationsTable) {
+      console.log('- create schema_migrations');
+    }
+    for (const name of plan.migrationsToAdopt) {
+      console.log(`- adopt ${name}`);
+    }
     for (const table of plan.missingTables.filter((name) => subscriptionTables.includes(name))) {
       console.log(`- create ${table} with subscription_url`);
     }
     for (const column of plan.columnsToAdd) console.log(`- add ${column}`);
-    for (const path of plan.migrationFiles.slice(1)) console.log(`- execute ${basename(path)}`);
+    for (const name of plan.migrationsToApply) console.log(`- execute ${name}`);
+    if (plan.migrationsToApply.length === 0) {
+      console.log('- skip all migrations (schema already current)');
+    }
     console.log('- validate all required tables, columns, indexes, and key constraints');
     return;
   }
@@ -443,50 +672,106 @@ function parseWranglerRows(stdout) {
   return envelopes.flatMap((entry) => (Array.isArray(entry?.results) ? entry.results : []));
 }
 
-function quoteIdentifier(value) {
-  if (!Object.hasOwn(requiredTableColumns, value) && !Object.hasOwn(requiredIndexes, value)) {
-    throw new Error(`unsupported identifier: ${value}`);
+async function loadSchemaSnapshot(runner) {
+  const rows = await runner.querySql(SCHEMA_SNAPSHOT_SQL);
+  const rawTableColumns = new Map();
+  const rawIndexMeta = new Map();
+  const rawIndexColumns = new Map();
+
+  for (const row of rows) {
+    if (row.kind === 'table_column' && typeof row.tableName === 'string' && typeof row.itemName === 'string') {
+      let cols = rawTableColumns.get(row.tableName);
+      if (!cols) {
+        cols = [];
+        rawTableColumns.set(row.tableName, cols);
+      }
+      cols.push({
+        name: row.itemName,
+        pk: Number(row.num1) || 0,
+        cid: Number(row.num2) || 0
+      });
+    } else if (row.kind === 'index_meta' && typeof row.tableName === 'string' && typeof row.itemName === 'string') {
+      rawIndexMeta.set(row.itemName, {
+        tableName: row.tableName,
+        unique: parseSqliteFlag(row.num1),
+        partial: parseSqliteFlag(row.num2)
+      });
+    } else if (
+      row.kind === 'index_column' &&
+      typeof row.itemName === 'string' &&
+      typeof row.secondaryName === 'string'
+    ) {
+      let cols = rawIndexColumns.get(row.itemName);
+      if (!cols) {
+        cols = [];
+        rawIndexColumns.set(row.itemName, cols);
+      }
+      cols.push({
+        name: row.secondaryName,
+        seqno: Number(row.num1) || 0
+      });
+    }
   }
-  return `"${value}"`;
+
+  const indexes = new Map();
+  const tableUniqueConstraints = new Map();
+  for (const [indexName, meta] of rawIndexMeta.entries()) {
+    const cols = (rawIndexColumns.get(indexName) ?? [])
+      .sort((left, right) => left.seqno - right.seqno)
+      .map((entry) => entry.name);
+    indexes.set(indexName, {
+      tableName: meta.tableName,
+      columns: cols,
+      unique: meta.unique,
+      partial: meta.partial
+    });
+    if (meta.unique === true && meta.partial === false && cols.length > 0) {
+      let constraints = tableUniqueConstraints.get(meta.tableName);
+      if (!constraints) {
+        constraints = [];
+        tableUniqueConstraints.set(meta.tableName, constraints);
+      }
+      constraints.push(cols);
+    }
+  }
+
+  const tables = new Map();
+  for (const [tableName, cols] of rawTableColumns.entries()) {
+    const ordered = [...cols].sort((left, right) => left.cid - right.cid);
+    const primaryKeyColumns = [...cols]
+      .filter((col) => col.pk > 0)
+      .sort((left, right) => left.pk - right.pk)
+      .map((col) => col.name);
+    tables.set(tableName, {
+      columns: ordered.map((col) => col.name),
+      primaryKeyColumns,
+      uniqueConstraintColumns: tableUniqueConstraints.get(tableName) ?? []
+    });
+  }
+
+  return {
+    tables,
+    indexes,
+    hasSchemaMigrationsTable: tables.has('schema_migrations')
+  };
 }
 
-function quoteSqlIdentifier(value) {
-  if (typeof value !== 'string' || !value) throw new Error('unsupported empty identifier');
-  return `"${value.replaceAll('"', '""')}"`;
+function isMigrationSatisfiedBySnapshot(spec, snapshot) {
+  for (const table of spec.requiredTables) {
+    if (!snapshot.tables.has(table)) return false;
+  }
+  for (const qualifiedColumn of spec.requiredColumns) {
+    const [table, column] = qualifiedColumn.split('.');
+    const tableInfo = snapshot.tables.get(table);
+    if (!tableInfo || !tableInfo.columns.includes(column)) return false;
+  }
+  for (const index of spec.requiredIndexes) {
+    if (!snapshot.indexes.has(index)) return false;
+  }
+  return true;
 }
 
-function quoteSqlString(value) {
-  if (typeof value !== 'string') throw new Error('unsupported SQL string');
-  return `'${value.replaceAll("'", "''")}'`;
-}
-
-function parseSqliteFlag(value) {
-  const numeric = Number(value);
-  if (numeric === 0) return false;
-  if (numeric === 1) return true;
-  return null;
-}
-
-function assertKnownTable(value) {
-  if (!Object.hasOwn(requiredTableColumns, value)) throw new Error(`unsupported table: ${value}`);
-}
-
-function assertKnownIndex(value) {
-  if (!Object.hasOwn(requiredIndexes, value)) throw new Error(`unsupported index: ${value}`);
-}
-
-function formatMissingSchema(plan) {
-  return [
-    ...plan.missingTables.map((table) => `${table} table`),
-    ...plan.missingColumns,
-    ...plan.missingIndexes.map((index) => `${index} index`),
-    ...plan.invalidIndexes,
-    ...plan.invalidPrimaryKeys,
-    ...plan.missingUniqueConstraints
-  ].join(', ');
-}
-
-async function inspectSchema(runner, tableColumns, indexes) {
+function validateSchemaSnapshot(snapshot, tableColumns, indexes) {
   const missingTables = [];
   const missingColumns = [];
   const missingIndexes = [];
@@ -495,35 +780,32 @@ async function inspectSchema(runner, tableColumns, indexes) {
   const missingUniqueConstraints = [];
 
   for (const [table, expectedColumns] of Object.entries(tableColumns)) {
-    const { columns: actualColumns, primaryKeyColumns } = await runner.getTableInfo(table);
-    if (actualColumns.length === 0) {
+    const info = snapshot.tables.get(table);
+    if (!info || info.columns.length === 0) {
       missingTables.push(table);
       continue;
     }
     for (const column of expectedColumns) {
-      if (!actualColumns.includes(column)) missingColumns.push(`${table}.${column}`);
+      if (!info.columns.includes(column)) missingColumns.push(`${table}.${column}`);
     }
 
     const expectedPrimaryKey = requiredPrimaryKeyColumns[table];
-    if (expectedPrimaryKey && !sameColumns(primaryKeyColumns, expectedPrimaryKey)) {
+    if (expectedPrimaryKey && !sameColumns(info.primaryKeyColumns, expectedPrimaryKey)) {
       invalidPrimaryKeys.push(
-        `${table} primary key (${primaryKeyColumns.join(',')}) expected (${expectedPrimaryKey.join(',')})`
+        `${table} primary key (${info.primaryKeyColumns.join(',')}) expected (${expectedPrimaryKey.join(',')})`
       );
     }
 
     const expectedUniqueConstraints = requiredUniqueConstraintColumns[table] ?? [];
-    if (expectedUniqueConstraints.length > 0) {
-      const actualUniqueConstraints = await runner.getUniqueConstraintColumns(table);
-      for (const expectedConstraint of expectedUniqueConstraints) {
-        if (!actualUniqueConstraints.some((actualConstraint) => sameColumns(actualConstraint, expectedConstraint))) {
-          missingUniqueConstraints.push(`${table} missing unique (${expectedConstraint.join(',')})`);
-        }
+    for (const expectedConstraint of expectedUniqueConstraints) {
+      if (!info.uniqueConstraintColumns.some((actualConstraint) => sameColumns(actualConstraint, expectedConstraint))) {
+        missingUniqueConstraints.push(`${table} missing unique (${expectedConstraint.join(',')})`);
       }
     }
   }
 
   for (const [index, expected] of Object.entries(indexes)) {
-    const actual = await runner.getIndexInfo(index);
+    const actual = snapshot.indexes.get(index);
     if (!actual) {
       missingIndexes.push(index);
       continue;
@@ -555,14 +837,39 @@ async function inspectSchema(runner, tableColumns, indexes) {
   };
 }
 
-async function getMissingRepairableColumns(runner) {
-  const missing = [];
-  for (const qualifiedColumn of repairableColumns.keys()) {
-    const [table, column] = qualifiedColumn.split('.');
-    const { columns } = await runner.getTableInfo(table);
-    if (columns.length > 0 && !columns.includes(column)) missing.push(qualifiedColumn);
+function quoteIdentifier(value) {
+  if (!Object.hasOwn(requiredTableColumns, value) && !Object.hasOwn(requiredIndexes, value)) {
+    throw new Error(`unsupported identifier: ${value}`);
   }
-  return missing;
+  return `"${value}"`;
+}
+
+function quoteSqlIdentifier(value) {
+  if (typeof value !== 'string' || !value) throw new Error('unsupported empty identifier');
+  return `"${value.replaceAll('"', '""')}"`;
+}
+
+function quoteSqlString(value) {
+  if (typeof value !== 'string') throw new Error('unsupported SQL string');
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
+function parseSqliteFlag(value) {
+  const numeric = Number(value);
+  if (numeric === 0) return false;
+  if (numeric === 1) return true;
+  return null;
+}
+
+function formatMissingSchema(plan) {
+  return [
+    ...plan.missingTables.map((table) => `${table} table`),
+    ...plan.missingColumns,
+    ...plan.missingIndexes.map((index) => `${index} index`),
+    ...plan.invalidIndexes,
+    ...plan.invalidPrimaryKeys,
+    ...plan.missingUniqueConstraints
+  ].join(', ');
 }
 
 function assertMigrationPreflight(plan) {

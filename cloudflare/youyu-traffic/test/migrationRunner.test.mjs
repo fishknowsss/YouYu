@@ -66,12 +66,22 @@ test('migration runner repairs legacy subscription columns once and preserves th
   ]);
 
   await applyWorkerMigrations(runner);
+  assert.equal(runner.executedFiles.length, 15);
+  assert.equal(database.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get().count, 15);
+  assert.equal(
+    database.prepare('SELECT traffic_expires_at FROM admin_settings WHERE id = 1').get().traffic_expires_at,
+    '2026-09-11T00:25:00.000Z'
+  );
   database.prepare('UPDATE remote_config SET subscription_url = ? WHERE id = 1').run('https://example.com/global');
   database.prepare('UPDATE admin_settings SET traffic_limit_bytes = ? WHERE id = 1').run(987654321);
   database
     .prepare('INSERT INTO user_remote_config (user_id, subscription_url, updated_at) VALUES (?, ?, ?)')
     .run('user-1', 'https://example.com/alice', '2026-07-13T01:00:00.000Z');
+  const queriesBeforeSecondApply = runner.queries.length;
+  const filesBeforeSecondApply = runner.executedFiles.length;
   await applyWorkerMigrations(runner);
+  assert.equal(runner.executedFiles.length, filesBeforeSecondApply);
+  assert.equal(runner.queries.length - queriesBeforeSecondApply, 2);
 
   assert.equal(runner.alterStatements.length, 12);
   assert.equal(
@@ -105,8 +115,96 @@ test('migration runner repairs legacy subscription columns once and preserves th
 test('migration CLI requires an explicit target and operation', () => {
   assert.throws(() => parseMigrationArgs([]), /target/);
   assert.throws(() => parseMigrationArgs(['--remote']), /operation/);
+  assert.throws(() => parseMigrationArgs(['--remote', '--apply', '--persist-to', '/tmp/db']), /--local/);
   assert.deepEqual(parseMigrationArgs(['--local', '--dry-run']), { mode: 'local', operation: 'dry-run' });
   assert.deepEqual(parseMigrationArgs(['--remote', '--apply']), { mode: 'remote', operation: 'apply' });
+  assert.deepEqual(parseMigrationArgs(['--local', '--check', '--persist-to', '/tmp/db']), {
+    mode: 'local',
+    operation: 'check',
+    persistTo: '/tmp/db'
+  });
+});
+
+test('migration runner adopts an existing production schema without schema_migrations in a read-only plan and zero-backfill apply', async (context) => {
+  const database = new DatabaseSync(':memory:');
+  context.after(() => database.close());
+  database.exec(currentSchema);
+  database.exec('DROP TABLE schema_migrations');
+  database.exec(`
+    INSERT INTO users (id, name, normalized_name, status, created_at)
+    VALUES ('user-1', 'Alice', 'alice', 'active', '2026-07-01T00:00:00.000Z');
+    INSERT INTO devices (id, user_id, device_seed, first_seen_at, last_seen_at)
+    VALUES ('device-1', 'user-1', 'seed-1', '2026-07-01T00:00:00.000Z', '2026-07-01T00:00:00.000Z');
+    INSERT INTO remote_config (id, version, enabled, can_edit_managed_config, subscription_url, preferred_region, region_fallback, updated_at)
+    VALUES (1, 9, 1, 0, 'https://example.com/prod-sub', 'sg', 'strict', '2026-09-01T00:00:00.000Z');
+    INSERT INTO admin_settings (id, traffic_limit_bytes, traffic_period_started_at, traffic_expires_at, updated_at)
+    VALUES (1, 1099511627776, '2026-09-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z');
+    INSERT INTO traffic_reports (id, user_id, device_id, upload_delta, download_delta, reported_at, created_at)
+    VALUES ('report-1', 'user-1', 'device-1', 100, 200, '2026-09-02T00:00:00.000Z', '2026-09-02T00:00:00.000Z');
+  `);
+  const runner = createSqliteRunner(database);
+
+  const plan = await planWorkerMigrations(runner);
+  assert.equal(runner.queries.length, 1);
+  assert.equal(runner.executedSql.length, 0);
+  assert.equal(runner.executedFiles.length, 0);
+  assert.equal(plan.hasSchemaMigrationsTable, false);
+  assert.equal(plan.migrationsToAdopt.length, 15);
+  assert.equal(plan.migrationsToApply.length, 0);
+  assert.equal(
+    database
+      .prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
+      .get().count,
+    0
+  );
+
+  const steps = [];
+  await applyWorkerMigrations(runner, { onStep: (step) => steps.push(step) });
+  assert.equal(runner.executedFiles.length, 0);
+  assert.equal(runner.alterStatements.length, 0);
+  assert.ok(steps.includes('create schema_migrations'));
+  assert.equal(database.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get().count, 15);
+  assert.equal(
+    database.prepare('SELECT COUNT(*) AS count FROM traffic_report_dedup').get().count,
+    0,
+    'adoption must not re-run legacy traffic_report_dedup backfill'
+  );
+  assert.deepEqual(
+    {
+      ...database
+        .prepare(
+          'SELECT version, subscription_url, preferred_region, can_edit_managed_config FROM remote_config WHERE id = 1'
+        )
+        .get()
+    },
+    {
+      version: 9,
+      subscription_url: 'https://example.com/prod-sub',
+      preferred_region: 'sg',
+      can_edit_managed_config: 0
+    }
+  );
+  assert.deepEqual(
+    {
+      ...database
+        .prepare(
+          'SELECT traffic_limit_bytes, traffic_period_started_at, traffic_expires_at FROM admin_settings WHERE id = 1'
+        )
+        .get()
+    },
+    {
+      traffic_limit_bytes: 1099511627776,
+      traffic_period_started_at: '2026-09-01T00:00:00.000Z',
+      traffic_expires_at: '2026-10-01T00:00:00.000Z'
+    }
+  );
+
+  const sqlBeforeRepeat = runner.executedSql.length;
+  const queriesBeforeRepeat = runner.queries.length;
+  await applyWorkerMigrations(runner);
+  assert.equal(runner.executedSql.length, sqlBeforeRepeat);
+  assert.equal(runner.executedFiles.length, 0);
+  assert.equal(runner.queries.length - queriesBeforeRepeat, 2);
 });
 
 test('Wrangler runner retries transient API failures but not SQL failures', async () => {
@@ -397,67 +495,25 @@ test('migration runner rejects unique, wrong-table, and partial named indexes be
 function createSqliteRunner(database) {
   const alterStatements = [];
   const executedFiles = [];
+  const executedSql = [];
+  const queries = [];
   return {
     alterStatements,
     executedFiles,
+    executedSql,
+    queries,
     async executeFile(path) {
       executedFiles.push(path);
       database.exec(readFileSync(path, 'utf8'));
     },
     async executeSql(sql) {
+      executedSql.push(sql);
       if (/^ALTER TABLE/i.test(sql.trim())) alterStatements.push(sql);
       database.exec(sql);
     },
-    async getTableInfo(table) {
-      const rows = database.prepare(`PRAGMA table_info(${table})`).all();
-      return {
-        columns: rows.map((row) => row.name),
-        primaryKeyColumns: rows
-          .filter((row) => Number(row.pk) > 0)
-          .sort((left, right) => Number(left.pk) - Number(right.pk))
-          .map((row) => row.name)
-      };
-    },
-    async getUniqueConstraintColumns(table) {
-      return database
-        .prepare(`PRAGMA index_list(${table})`)
-        .all()
-        .filter((row) => Number(row.unique) === 1 && Number(row.partial) === 0)
-        .map((row) =>
-          database
-            .prepare(`PRAGMA index_info(${quoteIdentifier(row.name)})`)
-            .all()
-            .sort((left, right) => Number(left.seqno) - Number(right.seqno))
-            .map((column) => column.name)
-        )
-        .filter((columns) => columns.length > 0);
-    },
-    async getIndexInfo(index) {
-      const owner = database
-        .prepare("SELECT tbl_name AS tableName FROM sqlite_master WHERE type = 'index' AND name = ?")
-        .get(index);
-      if (!owner || typeof owner.tableName !== 'string') return null;
-
-      const columns = database
-        .prepare(`PRAGMA index_info(${quoteIdentifier(index)})`)
-        .all()
-        .sort((left, right) => Number(left.seqno) - Number(right.seqno))
-        .map((row) => row.name);
-      const metadata = database
-        .prepare(`PRAGMA index_list(${quoteIdentifier(owner.tableName)})`)
-        .all()
-        .find((row) => row.name === index);
-
-      return {
-        tableName: owner.tableName,
-        columns,
-        unique: metadata ? Number(metadata.unique) === 1 : null,
-        partial: metadata ? Number(metadata.partial) === 1 : null
-      };
+    async querySql(sql) {
+      queries.push(sql);
+      return database.prepare(sql).all();
     }
   };
-}
-
-function quoteIdentifier(value) {
-  return `"${String(value).replaceAll('"', '""')}"`;
 }

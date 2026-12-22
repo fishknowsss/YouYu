@@ -22,6 +22,13 @@ for (const asset of ['site.css', 'site.js', 'showcase.js', 'pages.js']) {
   const escaped = asset.replace('.', '\\.');
   updated = updated.replace(new RegExp(`assets/${escaped}(?:\\?v=[a-f0-9]+)?`, 'g'), `assets/${asset}?v=${digest}`);
 }
+const pngAssets = [...new Set([...updated.matchAll(/assets\/([A-Za-z0-9._-]+\.png)/g)].map((match) => match[1]))];
+for (const asset of pngAssets) {
+  const content = await readFile(new URL(`docs/assets/${asset}`, root));
+  const digest = createHash('sha256').update(content).digest('hex').slice(0, 10);
+  const escaped = asset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  updated = updated.replace(new RegExp(`assets/${escaped}(?:\\?v=[a-f0-9]+)?`, 'g'), `assets/${asset}?v=${digest}`);
+}
 const entries = JSON.parse(await readFile(new URL('docs/demo/entries.json', root), 'utf8'));
 const petEntry = entries['pet.tsx'].file;
 const petAtlas = entries['../src/renderer/assets/pet/youyu/main-spritesheet.webp'].file;

@@ -84,7 +84,8 @@ it('binds one Windows installer and one Mac app to a single release and keeps v1
         }),
         downloadGitHubApiFile: async (_, dest) =>
           writeFile(dest, JSON.stringify({ assets, tag_name: 'v2.0.0', draft: false, prerelease: false })),
-        downloadLargeFile: async (url, dest) => copyFile(join(releaseDir, basename(url)), dest)
+        downloadLargeFile: async (url, dest) => copyFile(join(releaseDir, basename(url)), dest),
+        downloadEdgeFile: async (url, dest) => copyFile(join(releaseDir, basename(new URL(url).pathname)), dest)
       }
     });
     expect(result).toEqual({ version, assetCount: 7, manifestAssetCount: 6 });

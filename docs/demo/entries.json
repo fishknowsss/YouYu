@@ -25,19 +25,19 @@
     ]
   },
   "../src/renderer/pages/PetPreviewPage.tsx": {
-    "file": "assets/PetPreviewPage-DLn4ncu-.js",
+    "file": "assets/PetPreviewPage-C2xbeKx7.js",
     "name": "PetPreviewPage",
     "src": "../src/renderer/pages/PetPreviewPage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-md25gS4K.js",
       "_pet-sprite-ooJCz6Th.js",
-      "_index-B0-B7bjo.js",
+      "_index-CDOBRyuo.js",
       "_motion-B2VsXHYC.js"
     ]
   },
-  "_index-B0-B7bjo.js": {
-    "file": "assets/index-B0-B7bjo.js",
+  "_index-CDOBRyuo.js": {
+    "file": "assets/index-CDOBRyuo.js",
     "name": "index",
     "imports": [
       "_react-md25gS4K.js"

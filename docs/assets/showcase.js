@@ -103,6 +103,10 @@ const operations = {
   global: ['全局模式', '已接管的流量通过代理。'],
   direct: ['直连模式', '直接访问目标。'],
   repair: ['网络修复', '应用会检查当前连接，保留你手动更改的系统代理设置。'],
+  test: ['连通性测试', '展示示例站点耗时与线路。请在应用内测试实际网络。'],
+  connections: ['已更新连接', '可以按需筛选或断开单条与全部活动连接。'],
+  favorite: ['已更新收藏', '星标收藏的节点会在列表和托盘菜单中置顶。'],
+  settings: ['已保存设置', '修改会立即应用到当前演示会话。'],
   subscription: ['更新订阅', '在应用中重新获取最新的节点列表。'],
   diagnostics: ['导出诊断', '应用会保存诊断文件。分享前请检查其中的个人信息。'],
   update: ['检查更新', '安装更新前，应用会核对签名和文件摘要。']
@@ -274,7 +278,7 @@ window.addEventListener('message', (event) => {
     event.source !== frame.contentWindow ||
     event.origin !== location.origin ||
     event.data?.source !== 'youyu-demo' ||
-    !['feature', 'runtime'].includes(event.data.type)
+    !['ready', 'scene', 'operation', 'runtime'].includes(event.data.type)
   )
     return;
   if (event.data.type === 'runtime') {
@@ -282,8 +286,7 @@ window.addEventListener('message', (event) => {
     disposePet?.setRunning(running);
     return;
   }
-  const { key } = event.data;
-  if (key === 'ready') {
+  if (event.data.type === 'ready') {
     ready = true;
     clearTimeout(timeout);
     frame.hidden = false;
@@ -294,10 +297,13 @@ window.addEventListener('message', (event) => {
     status.hidden = true;
     syncDemoTheme();
     selectScene(current);
-  } else if (Object.hasOwn(scenes, key)) {
-    markScene(key);
-  } else if (Object.hasOwn(operations, key)) {
-    describe(...operations[key]);
+    return;
+  }
+  const { key } = event.data;
+  if (event.data.type === 'scene') {
+    if (Object.hasOwn(scenes, key)) markScene(key);
+  } else if (event.data.type === 'operation') {
+    if (Object.hasOwn(operations, key)) describe(...operations[key]);
   }
 });
 

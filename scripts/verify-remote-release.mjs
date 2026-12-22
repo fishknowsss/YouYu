@@ -10,6 +10,11 @@ import { fixedPublicAssets, legacyRelease, verifyReleaseSha256Manifest } from '.
 
 const repository = 'fishknowsss/YouYu';
 const apiBaseUrl = `https://api.github.com/repos/${repository}/releases`;
+const edgeMirrorBaseUrl = 'https://dl.fishknowsss.com';
+const edgeLatestFeeds = ['latest-windows-x64.json', 'latest-mac-arm64.json'];
+const defaultEdgeRetryIntervalMs = 5_000;
+const defaultEdgeRetryTimeoutMs = 75_000;
+const defaultSleep = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 const preflightBytes = 2 * 1024 * 1024;
 const defaultMinimumBytesPerSecond = 64 * 1024;
 const expectedChannelAssets = ['latest.yml', 'latest-in.yml', 'latest-no.yml'];
@@ -203,6 +208,116 @@ export async function preflightReleaseCdn({ temporaryDirectory, environment = pr
   }
 }
 
+export async function verifyEdgeMirror({
+  version,
+  releaseDir,
+  localManifest,
+  localFeeds,
+  temporaryDirectory,
+  archive = false,
+  downloadEdgeFile: downloadEdge = downloadEdgeFile,
+  sleep = defaultSleep,
+  now = Date.now,
+  retryIntervalMs = defaultEdgeRetryIntervalMs,
+  retryTimeoutMs = defaultEdgeRetryTimeoutMs,
+  environment = process.env
+}) {
+  assertVersion(version);
+  if (!Number.isFinite(retryIntervalMs) || retryIntervalMs < 0) {
+    throw new Error(`Invalid edge retry interval: ${String(retryIntervalMs)}`);
+  }
+  if (!Number.isFinite(retryTimeoutMs) || retryTimeoutMs < 0) {
+    throw new Error(`Invalid edge retry timeout: ${String(retryTimeoutMs)}`);
+  }
+
+  const expectedManifest = localManifest ?? (releaseDir ? await readFile(join(releaseDir, 'SHA256SUMS.txt')) : null);
+  if (!expectedManifest) {
+    throw new Error('Local SHA256SUMS.txt bytes are required to verify edge mirror');
+  }
+
+  const expectedFeeds = new Map();
+  if (!archive) {
+    for (const feedName of edgeLatestFeeds) {
+      const provided = localFeeds instanceof Map ? localFeeds.get(feedName) : localFeeds?.[feedName];
+      const bytes = provided ?? (releaseDir ? await readFile(join(releaseDir, feedName)) : null);
+      if (!bytes) {
+        throw new Error(`Local ${feedName} bytes are required to verify edge mirror`);
+      }
+      expectedFeeds.set(feedName, bytes);
+    }
+  }
+
+  const edgeDir = join(temporaryDirectory, 'edge');
+  await mkdir(edgeDir, { recursive: true });
+
+  const startedAt = now();
+  let sleptMs = 0;
+
+  async function retryWithBudget(check) {
+    let attempts = 0;
+    while (true) {
+      attempts += 1;
+      try {
+        return await check();
+      } catch (error) {
+        const elapsedMs = Math.max(now() - startedAt, sleptMs);
+        const remainingMs = retryTimeoutMs - elapsedMs;
+        if (remainingMs <= 0) {
+          if (attempts > 1 && retryTimeoutMs > 0) {
+            throw new Error(`Edge mirror did not converge within ${retryTimeoutMs}ms: ${formatError(error)}`, {
+              cause: error
+            });
+          }
+          throw error;
+        }
+        const waitMs = Math.min(retryIntervalMs, remainingMs);
+        await sleep(waitMs);
+        sleptMs += waitMs > 0 ? waitMs : remainingMs;
+      }
+    }
+  }
+
+  const edgeManifestUrl = `${edgeMirrorBaseUrl}/v${version}/SHA256SUMS.txt`;
+  const edgeManifestPath = join(edgeDir, 'SHA256SUMS.txt');
+  await retryWithBudget(async () => {
+    await rm(edgeManifestPath, { force: true });
+    await downloadEdge(edgeManifestUrl, edgeManifestPath, environment);
+    const edgeManifest = await readFile(edgeManifestPath);
+    if (!expectedManifest.equals(edgeManifest)) {
+      throw new Error('Edge mirror SHA256SUMS.txt differs from the local manifest');
+    }
+  });
+
+  const verifiedFeeds = [];
+  if (!archive) {
+    for (const feedName of edgeLatestFeeds) {
+      const feedUrl = `${edgeMirrorBaseUrl}/latest/${feedName}`;
+      const feedPath = join(edgeDir, feedName);
+      const expectedFeedBytes = expectedFeeds.get(feedName);
+      await retryWithBudget(async () => {
+        await rm(feedPath, { force: true });
+        await downloadEdge(feedUrl, feedPath, environment);
+        const remoteFeedBytes = await readFile(feedPath);
+        let feed;
+        try {
+          feed = JSON.parse(remoteFeedBytes.toString('utf8'));
+        } catch (error) {
+          throw new Error(`Edge mirror ${feedName} is not valid JSON: ${formatError(error)}`, { cause: error });
+        }
+        if (!feed || typeof feed !== 'object' || feed.version !== version) {
+          throw new Error(`Edge mirror ${feedName} points to version ${String(feed?.version)}`);
+        }
+        if (!expectedFeedBytes.equals(remoteFeedBytes)) {
+          throw new Error(`Edge mirror ${feedName} differs from the local signed feed`);
+        }
+      });
+      verifiedFeeds.push(feedName);
+    }
+  }
+
+  return { version, manifestMatched: true, verifiedFeeds };
+}
+
 export async function verifyRemoteRelease({
   version = packageJson.version,
   root = process.cwd(),
@@ -213,7 +328,12 @@ export async function verifyRemoteRelease({
   const {
     preflightReleaseCdn: runPreflight = preflightReleaseCdn,
     downloadGitHubApiFile: downloadApiFile = downloadGitHubApiFile,
-    downloadLargeFile: downloadAsset = downloadLargeFile
+    downloadLargeFile: downloadAsset = downloadLargeFile,
+    downloadEdgeFile: downloadEdge = downloadEdgeFile,
+    sleep = defaultSleep,
+    now = Date.now,
+    retryIntervalMs = defaultEdgeRetryIntervalMs,
+    retryTimeoutMs = defaultEdgeRetryTimeoutMs
   } = dependencies;
   const releaseDir = archive ? join(root, 'release-archive', version) : join(root, 'release');
   const { publicKey } = dependencies;
@@ -253,6 +373,20 @@ export async function verifyRemoteRelease({
     const localManifest = await readFile(join(releaseDir, 'SHA256SUMS.txt'));
     const remoteManifest = await readFile(join(remoteDirectory, 'SHA256SUMS.txt'));
     if (!localManifest.equals(remoteManifest)) throw new Error('Remote SHA256SUMS.txt differs from the local manifest');
+    if (!legacyRelease(version)) {
+      await verifyEdgeMirror({
+        version,
+        releaseDir,
+        localManifest,
+        temporaryDirectory,
+        archive,
+        downloadEdgeFile: downloadEdge,
+        sleep,
+        now,
+        retryIntervalMs,
+        retryTimeoutMs
+      });
+    }
     if (legacyRelease(version))
       for (const name of expectedChannelAssets) {
         const installerName = resolveChannelInstallerName(name, version);
@@ -293,6 +427,30 @@ async function downloadSmallFile(url, destination, environment = process.env) {
       '45',
       '--header',
       'Accept: application/vnd.github+json',
+      '--header',
+      'User-Agent: YouYu-release-verifier',
+      '--output',
+      destination,
+      url
+    ],
+    environment
+  );
+}
+
+async function downloadEdgeFile(url, destination, environment = process.env) {
+  await runCurl(
+    [
+      '--silent',
+      '--show-error',
+      '--fail',
+      '--location',
+      '--retry',
+      '3',
+      '--retry-all-errors',
+      '--connect-timeout',
+      '10',
+      '--max-time',
+      '45',
       '--header',
       'User-Agent: YouYu-release-verifier',
       '--output',

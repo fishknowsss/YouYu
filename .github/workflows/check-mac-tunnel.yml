@@ -30,7 +30,7 @@ jobs:
           test "$GITHUB_TRIGGERING_ACTOR" = "$GITHUB_REPOSITORY_OWNER"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           gh api "repos/$GITHUB_REPOSITORY/actions/workflows/validate.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA" |
-            jq -e --arg sha "$GITHUB_SHA" '.workflow_runs[0] | .head_sha==$sha and .status=="completed" and .conclusion=="success"'
+            jq -e --arg sha "$GITHUB_SHA" 'any(.workflow_runs[]; .head_sha==$sha and .status=="completed" and .conclusion=="success")'
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false

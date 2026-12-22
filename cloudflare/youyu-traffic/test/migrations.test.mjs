@@ -96,12 +96,21 @@ test('legacy database can apply every migration in order', () => {
   );
   assert.equal(
     database.prepare('SELECT traffic_expires_at FROM admin_settings WHERE id = 1').get().traffic_expires_at,
-    '2026-08-11T20:00:00.000Z'
+    '2026-09-11T00:25:00.000Z'
   );
   assert.equal(
     database.prepare('SELECT traffic_period_started_at FROM admin_settings WHERE id = 1').get()
       .traffic_period_started_at,
     '2026-08-12T00:25:00.000Z'
+  );
+  assert.ok(
+    Date.parse(
+      database.prepare('SELECT traffic_period_started_at FROM admin_settings WHERE id = 1').get()
+        .traffic_period_started_at
+    ) <
+      Date.parse(
+        database.prepare('SELECT traffic_expires_at FROM admin_settings WHERE id = 1').get().traffic_expires_at
+      )
   );
   assert.equal(
     database
@@ -414,5 +423,71 @@ test('managed config default migration enables inheritance and preserves later p
     },
     { can_edit_managed_config: 0, can_edit_managed_config_override: 0 }
   );
+  database.close();
+});
+
+test('traffic period start migration repairs inverted legacy default expiry without touching valid admin periods', () => {
+  const database = new DatabaseSync(':memory:');
+  database.exec(`
+    CREATE TABLE admin_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      traffic_limit_bytes INTEGER NOT NULL,
+      traffic_period_started_at TEXT NOT NULL DEFAULT '2026-08-12T00:25:00.000Z',
+      traffic_expires_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    INSERT INTO admin_settings
+      (id, traffic_limit_bytes, traffic_period_started_at, traffic_expires_at, updated_at)
+    VALUES (1, 3380139261952, '2026-08-12T00:25:00.000Z', '2026-08-11T20:00:00.000Z', '2026-07-19T00:00:00.000Z');
+  `);
+  const migration = readFileSync(new URL('migrations/2026-08-12-add-traffic-period-start.sql', baseUrl), 'utf8');
+
+  database.exec(migration);
+  assert.deepEqual(
+    {
+      ...database.prepare('SELECT traffic_period_started_at, traffic_expires_at FROM admin_settings WHERE id = 1').get()
+    },
+    {
+      traffic_period_started_at: '2026-08-12T00:25:00.000Z',
+      traffic_expires_at: '2026-09-11T00:25:00.000Z'
+    }
+  );
+
+  database
+    .prepare('UPDATE admin_settings SET traffic_period_started_at = ?, traffic_expires_at = ? WHERE id = 1')
+    .run('2026-08-12T00:25:00.000Z', '2026-11-12T00:25:00.000Z');
+  database.exec(migration);
+  assert.deepEqual(
+    {
+      ...database.prepare('SELECT traffic_period_started_at, traffic_expires_at FROM admin_settings WHERE id = 1').get()
+    },
+    {
+      traffic_period_started_at: '2026-08-12T00:25:00.000Z',
+      traffic_expires_at: '2026-11-12T00:25:00.000Z'
+    }
+  );
+  database.close();
+});
+
+test('schema.sql aligns traffic_report_dedup payload_hash nullability and CHECK constraints with migration', () => {
+  const database = new DatabaseSync(':memory:');
+  database.exec(currentSchema);
+  database
+    .prepare(
+      `INSERT INTO traffic_report_dedup
+         (id, payload_hash, traffic_date, anomaly, legacy_device_id, legacy_upload_delta, legacy_download_delta, legacy_reported_at)
+       VALUES (?, NULL, ?, 0, ?, ?, ?, ?)`
+    )
+    .run('legacy-1', '2026-08-01', 'device-1', 100, 200, '2026-08-01T00:00:00.000Z');
+  assert.throws(() => {
+    database
+      .prepare('INSERT INTO traffic_report_dedup (id, payload_hash, traffic_date, anomaly) VALUES (?, NULL, ?, 0)')
+      .run('broken-legacy', '2026-08-01');
+  }, /CHECK constraint failed/i);
+  assert.throws(() => {
+    database
+      .prepare('INSERT INTO traffic_report_dedup (id, payload_hash, traffic_date, anomaly) VALUES (?, ?, ?, 0)')
+      .run('bad-hash', 'short', '2026-08-01');
+  }, /CHECK constraint failed/i);
   database.close();
 });

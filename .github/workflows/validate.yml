@@ -16,6 +16,7 @@ concurrency:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       WRANGLER_SEND_METRICS: 'false'
     steps:
@@ -43,6 +44,7 @@ jobs:
 
   windows-cleanup:
     runs-on: windows-latest
+    timeout-minutes: 15
     env:
       GOTOOLCHAIN: local
     steps:
@@ -67,6 +69,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     env:
       GOTOOLCHAIN: local
       GOTELEMETRY: 'off'

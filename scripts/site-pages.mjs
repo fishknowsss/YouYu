@@ -4,7 +4,15 @@ import { readFile } from 'node:fs/promises';
 const repository = 'https://github.com/fishknowsss/YouYu';
 const escape = (value) =>
   value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-const inline = (value) => escape(value).replace(/`([^`]+)`/g, '<code>$1</code>');
+const inline = (value) =>
+  escape(value)
+    .split(/(`[^`]+`)/g)
+    .map((part) =>
+      part.startsWith('`') && part.endsWith('`')
+        ? '<code>' + part.slice(1, -1) + '</code>'
+        : part.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    )
+    .join('');
 
 function releaseLinks(release) {
   const entries = release.unified
@@ -66,7 +74,7 @@ export async function renderSitePages(template) {
         .map(([, heading, text]) => {
           const items = text
             .split(/\r?\n/)
-            .filter((line) => line.startsWith('- ') && !/SHA(?:256|512)|签名|校验/.test(line))
+            .filter((line) => line.startsWith('- '))
             .map((line) => '<li>' + inline(line.slice(2)) + '</li>')
             .join('');
           return items ? '<h3>' + escape(heading.trim()) + '</h3><ul>' + items + '</ul>' : '';
@@ -75,8 +83,16 @@ export async function renderSitePages(template) {
       return `<details id="v${tag}"${i === 0 ? ' open' : ''}><summary>v${tag} <time>${date}</time></summary><div>${notes}<a href="${repository}/releases/tag/v${tag}">GitHub Release ↗</a></div></details>`;
     })
     .join('\n');
+  const releaseDate = releases[0]?.[2];
+  if (!releaseDate) throw new Error('CHANGELOG.md 缺少稳定版发布日期');
   const index = renderReleaseText(template.replace('<!-- guide -->', guide)).replace('<!-- history -->', () => history);
-  const pages = new Map([['index.html', index.replace(/\r\n/g, '\n')]]);
+  const pages = new Map([
+    ['index.html', index.replace(/\r\n/g, '\n')],
+    [
+      'sitemap.xml',
+      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>https://youyu.fishknowsss.com/</loc>\n    <lastmod>${releaseDate}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>1.0</priority>\n  </url>\n</urlset>\n`
+    ]
+  ]);
   // GitHub Pages has no server-side rewrite rules. Preserve bookmarked 1.x URLs and fragments.
   for (const section of ['download', 'guide', 'changelog']) {
     const fallback =

@@ -9,13 +9,14 @@ function createDatabase(
   nonceChanges = [0],
   dedupCapacity = {
     rowCount: 12,
-    estimatedBytes: 2048,
     oldestTrafficDate: '2026-01-01',
     newestTrafficDate: '2026-07-11'
-  }
+  },
+  anomalyChanges = [0]
 ) {
   const calls = [];
   const remainingReportChanges = [...reportChanges];
+  const remainingAnomalyChanges = [...anomalyChanges];
   const remainingRateLimitChanges = [...rateLimitChanges];
   const remainingNonceChanges = [...nonceChanges];
 
@@ -38,6 +39,9 @@ function createDatabase(
               if (sql.includes('DELETE FROM traffic_reports')) {
                 return { meta: { changes: remainingReportChanges.shift() ?? 0 } };
               }
+              if (sql.includes('DELETE FROM traffic_anomalies')) {
+                return { meta: { changes: remainingAnomalyChanges.shift() ?? 0 } };
+              }
               if (sql.includes('DELETE FROM rate_limits')) {
                 return { meta: { changes: remainingRateLimitChanges.shift() ?? 0 } };
               }
@@ -53,8 +57,8 @@ function createDatabase(
   };
 }
 
-test('cleanup removes only old report ids in bounded batches and expired rate limits', async () => {
-  const db = createDatabase([500, 120], [7]);
+test('cleanup removes old reports, anomalies, rate limits, and nonces in bounded batches', async () => {
+  const db = createDatabase([500, 120], [7], [3], undefined, [15]);
   const now = Date.parse('2026-07-11T00:00:00.000Z');
 
   const result = await cleanupExpiredData({ DB: db }, now);
@@ -62,14 +66,16 @@ test('cleanup removes only old report ids in bounded batches and expired rate li
   assert.deepEqual(result, {
     cutoff: '2026-04-12T00:00:00.000Z',
     deletedReportRows: 620,
+    deletedAnomalyRows: 15,
     deletedRateLimitRows: 7,
-    deletedNonceRows: 0,
+    deletedNonceRows: 3,
     reportBatchLimitReached: false,
+    anomalyBatchLimitReached: false,
     rateLimitBatchLimitReached: false,
     nonceBatchLimitReached: false,
     dedupCapacity: {
       rowCount: 12,
-      estimatedBytes: 2048,
+      estimatedBytes: 12 * 160,
       oldestTrafficDate: '2026-01-01',
       newestTrafficDate: '2026-07-11',
       rowBudget: 5_000_000,
@@ -77,26 +83,33 @@ test('cleanup removes only old report ids in bounded batches and expired rate li
       overBudget: false
     }
   });
-  assert.equal(db.calls.length, 5);
+  assert.equal(db.calls.length, 6);
   assert.match(db.calls[0].sql, /SELECT id FROM traffic_reports/);
   assert.match(db.calls[0].sql, /created_at < \?/);
   assert.deepEqual(db.calls[0].bindings, ['2026-04-12T00:00:00.000Z', 500]);
-  assert.match(db.calls[2].sql, /SELECT key FROM rate_limits/);
-  assert.deepEqual(db.calls[2].bindings, [now, 500]);
-  assert.match(db.calls[3].sql, /SELECT device_id, request_id FROM device_request_nonces/);
-  assert.deepEqual(db.calls[3].bindings, [new Date(now).toISOString(), 500]);
-  assert.match(db.calls[4].sql, /FROM traffic_report_dedup/);
+  assert.match(db.calls[2].sql, /SELECT id FROM traffic_anomalies/);
+  assert.match(db.calls[2].sql, /created_at < \?/);
+  assert.deepEqual(db.calls[2].bindings, ['2026-04-12T00:00:00.000Z', 500]);
+  assert.match(db.calls[3].sql, /SELECT key FROM rate_limits/);
+  assert.deepEqual(db.calls[3].bindings, [now, 500]);
+  assert.match(db.calls[4].sql, /SELECT device_id, request_id FROM device_request_nonces/);
+  assert.deepEqual(db.calls[4].bindings, [new Date(now).toISOString(), 500]);
+  assert.match(db.calls[5].sql, /FROM traffic_report_dedup/);
+  assert.doesNotMatch(db.calls[5].sql, /SUM\s*\(\s*LENGTH\s*\(/i);
   assert.doesNotMatch(db.calls.map((call) => call.sql).join('\n'), /DELETE FROM traffic_report_dedup/);
 });
 
-test('cleanup reports when the configured report batch ceiling is reached', async () => {
-  const db = createDatabase([500, 500], [0]);
+test('cleanup reports when the configured report or anomaly batch ceiling is reached', async () => {
+  const db = createDatabase([500, 500], [0], [0], undefined, [500, 500]);
 
   const result = await cleanupExpiredData({ DB: db }, Date.parse('2026-07-11T00:00:00.000Z'), 2);
 
   assert.equal(result.deletedReportRows, 1000);
   assert.equal(result.reportBatchLimitReached, true);
+  assert.equal(result.deletedAnomalyRows, 1000);
+  assert.equal(result.anomalyBatchLimitReached, true);
   assert.equal(db.calls.filter((call) => call.sql.includes('traffic_reports')).length, 2);
+  assert.equal(db.calls.filter((call) => call.sql.includes('traffic_anomalies')).length, 2);
 });
 
 test('cleanup bounds an expired rate-limit backlog too', async () => {
@@ -109,10 +122,9 @@ test('cleanup bounds an expired rate-limit backlog too', async () => {
   assert.equal(db.calls.filter((call) => call.sql.includes('rate_limits')).length, 2);
 });
 
-test('cleanup measures permanent dedup capacity and never deletes tombstones', async () => {
+test('cleanup measures permanent dedup capacity with lightweight estimation and never deletes tombstones', async () => {
   const db = createDatabase([0], [0], [0], {
     rowCount: 5_000_001,
-    estimatedBytes: 1024 * 1024 * 1024 + 1,
     oldestTrafficDate: '2025-01-01',
     newestTrafficDate: '2026-07-11'
   });
@@ -121,7 +133,7 @@ test('cleanup measures permanent dedup capacity and never deletes tombstones', a
 
   assert.equal(result.dedupCapacity.overBudget, true);
   assert.equal(result.dedupCapacity.rowCount, 5_000_001);
-  assert.equal(result.dedupCapacity.estimatedBytes, 1024 * 1024 * 1024 + 1);
+  assert.equal(result.dedupCapacity.estimatedBytes, 5_000_001 * 160);
   assert.doesNotMatch(db.calls.map((call) => call.sql).join('\n'), /DELETE FROM traffic_report_dedup/);
 });
 
@@ -151,7 +163,6 @@ test('scheduled handler defers cleanup with the scheduled timestamp', async () =
 test('scheduled handler warns when permanent dedup capacity exceeds its budget', async () => {
   const db = createDatabase([0], [0], [0], {
     rowCount: 5_000_001,
-    estimatedBytes: 1024 * 1024 * 1024 + 1,
     oldestTrafficDate: '2025-01-01',
     newestTrafficDate: '2026-07-11'
   });
@@ -181,7 +192,7 @@ test('scheduled handler warns when permanent dedup capacity exceeds its budget',
         event: 'traffic_report_dedup_capacity_warning',
         scheduledTime,
         rowCount: 5_000_001,
-        estimatedBytes: 1024 * 1024 * 1024 + 1,
+        estimatedBytes: 5_000_001 * 160,
         rowBudget: 5_000_000,
         byteBudget: 1024 * 1024 * 1024
       }

@@ -62,7 +62,27 @@ export type RemoteReleaseVerificationDependencies = {
   preflightReleaseCdn?: typeof preflightReleaseCdn;
   downloadGitHubApiFile?: (url: string, destination: string) => Promise<void>;
   downloadLargeFile?: (url: string, destination: string) => Promise<void>;
+  downloadEdgeFile?: (url: string, destination: string, environment?: NodeJS.ProcessEnv) => Promise<void>;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  retryIntervalMs?: number;
+  retryTimeoutMs?: number;
 };
+
+export function verifyEdgeMirror(options: {
+  version: string;
+  releaseDir?: string;
+  localManifest?: Buffer;
+  localFeeds?: Map<string, Buffer> | Record<string, Buffer>;
+  temporaryDirectory: string;
+  archive?: boolean;
+  downloadEdgeFile?: (url: string, destination: string, environment?: NodeJS.ProcessEnv) => Promise<void>;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  retryIntervalMs?: number;
+  retryTimeoutMs?: number;
+  environment?: NodeJS.ProcessEnv;
+}): Promise<{ version: string; manifestMatched: boolean; verifiedFeeds: string[] }>;
 
 export function verifyRemoteRelease(options?: {
   version?: string;

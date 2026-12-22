@@ -1,31 +1,59 @@
 type WorkerAuthOptions<Environment> = {
   getAdminToken: (env: Environment) => string | undefined;
   getClientIp: (request: Request) => string;
-  consumeRateLimitAttempt: (env: Environment, key: string, maxAttempts: number, windowMs: number) => Promise<void>;
+  assertNotRateLimited: (
+    env: Environment,
+    key: string,
+    maxAttempts: number,
+    windowMs: number
+  ) => Promise<boolean | void>;
+  recordRateLimitFailure: (env: Environment, key: string, maxAttempts: number, windowMs: number) => Promise<void>;
   clearRateLimit: (env: Environment, key: string) => Promise<void>;
   resolveCanonicalUserId: (env: Environment, requestedUserId: string) => Promise<string>;
   findDeviceSeed: (env: Environment, deviceId: string, canonicalUserId: string) => Promise<string | undefined>;
   createHttpError: (status: number, message: string) => Error;
   getHttpErrorStatus?: (error: unknown) => number | undefined;
   now?: () => number;
+  adminFailureLimit?: number;
+  adminFailureWindowMs?: number;
   deviceFailureLimit: number;
   deviceFailureWindowMs: number;
+  deviceIpFailureLimit?: number;
+  deviceIpFailureWindowMs?: number;
 };
+
+const DEFAULT_ADMIN_FAILURE_LIMIT = 10;
+const DEFAULT_ADMIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
 
 export function createWorkerAuth<Environment>(options: WorkerAuthOptions<Environment>) {
   const now = options.now ?? Date.now;
+  const adminFailureLimit = options.adminFailureLimit ?? DEFAULT_ADMIN_FAILURE_LIMIT;
+  const adminFailureWindowMs = options.adminFailureWindowMs ?? DEFAULT_ADMIN_FAILURE_WINDOW_MS;
+  const deviceIpFailureLimit = options.deviceIpFailureLimit ?? options.deviceFailureLimit * 5;
+  const deviceIpFailureWindowMs = options.deviceIpFailureWindowMs ?? options.deviceFailureWindowMs;
 
   async function requireAdmin(request: Request, env: Environment): Promise<void> {
     const expectedToken = options.getAdminToken(env)?.trim();
     if (!expectedToken) throw options.createHttpError(403, 'admin disabled');
-    const token = request.headers
-      .get('authorization')
-      ?.replace(/^Bearer\s+/i, '')
-      .trim();
-    if (constantTimeEqual(token ?? '', expectedToken)) return;
 
     const rateLimitKey = `admin:${options.getClientIp(request)}`;
-    await options.consumeRateLimitAttempt(env, rateLimitKey, 10, 15 * 60 * 1000);
+    const hadFailure = Boolean(
+      await options.assertNotRateLimited(env, rateLimitKey, adminFailureLimit, adminFailureWindowMs)
+    );
+
+    const token =
+      request.headers
+        .get('authorization')
+        ?.replace(/^Bearer\s+/i, '')
+        .trim() ?? '';
+    if (await timingSafeEqualStrings(token, expectedToken)) {
+      if (hadFailure) {
+        await options.clearRateLimit(env, rateLimitKey);
+      }
+      return;
+    }
+
+    await options.recordRateLimitFailure(env, rateLimitKey, adminFailureLimit, adminFailureWindowMs);
     throw options.createHttpError(403, 'forbidden');
   }
 
@@ -49,8 +77,14 @@ export function createWorkerAuth<Environment>(options: WorkerAuthOptions<Environ
       throw options.createHttpError(401, 'stale signature');
     }
 
-    const rateLimitKey = `device-auth:${options.getClientIp(request)}:${deviceId}`;
-    await options.consumeRateLimitAttempt(env, rateLimitKey, options.deviceFailureLimit, options.deviceFailureWindowMs);
+    const clientIp = options.getClientIp(request);
+    const ipRateLimitKey = `device-auth-ip:${clientIp}`;
+    const deviceRateLimitKey = `device-auth:${clientIp}:${deviceId}`;
+    const [, deviceHadFailure] = await Promise.all([
+      options.assertNotRateLimited(env, ipRateLimitKey, deviceIpFailureLimit, deviceIpFailureWindowMs),
+      options.assertNotRateLimited(env, deviceRateLimitKey, options.deviceFailureLimit, options.deviceFailureWindowMs)
+    ]);
+
     try {
       const canonicalUserId = await options.resolveCanonicalUserId(env, userId);
       const deviceSeed = await options.findDeviceSeed(env, deviceId, canonicalUserId);
@@ -64,13 +98,23 @@ export function createWorkerAuth<Environment>(options: WorkerAuthOptions<Environ
         timestamp,
         requestId
       );
-      if (!constantTimeEqual(signature, expected)) throw options.createHttpError(401, 'invalid signature');
-      await options.clearRateLimit(env, rateLimitKey);
+      if (!(await timingSafeEqualStrings(signature.toLowerCase(), expected))) {
+        throw options.createHttpError(401, 'invalid signature');
+      }
+      if (deviceHadFailure) {
+        await options.clearRateLimit(env, deviceRateLimitKey);
+      }
       return canonicalUserId;
     } catch (error) {
       const status = options.getHttpErrorStatus?.(error);
-      if (status !== 401 && status !== 403) {
-        await options.clearRateLimit(env, rateLimitKey).catch(() => undefined);
+      if (status === 401 || status === 403) {
+        await options.recordRateLimitFailure(env, ipRateLimitKey, deviceIpFailureLimit, deviceIpFailureWindowMs);
+        await options.recordRateLimitFailure(
+          env,
+          deviceRateLimitKey,
+          options.deviceFailureLimit,
+          options.deviceFailureWindowMs
+        );
       }
       throw error;
     }
@@ -98,6 +142,28 @@ export async function sha256Hex(value: string): Promise<string> {
   const bytes = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return bytesToHex(new Uint8Array(digest));
+}
+
+export async function timingSafeEqualStrings(left: string, right: string): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [leftDigest, rightDigest] = await Promise.all([
+    crypto.subtle.digest('SHA-256', encoder.encode(left)),
+    crypto.subtle.digest('SHA-256', encoder.encode(right))
+  ]);
+  const leftBytes = new Uint8Array(leftDigest);
+  const rightBytes = new Uint8Array(rightDigest);
+  // Workers exposes crypto.subtle.timingSafeEqual; Node 24's WebCrypto omits it, so fall back to fixed-length XOR.
+  const subtle = crypto.subtle as SubtleCrypto & {
+    timingSafeEqual?: (a: ArrayBufferView | ArrayBuffer, b: ArrayBufferView | ArrayBuffer) => boolean;
+  };
+  if (typeof subtle.timingSafeEqual === 'function') {
+    return subtle.timingSafeEqual(leftBytes, rightBytes);
+  }
+  let diff = 0;
+  for (let index = 0; index < leftBytes.length; index += 1) {
+    diff |= leftBytes[index] ^ rightBytes[index];
+  }
+  return diff === 0;
 }
 
 async function hmacSha256Hex(secret: string, value: string): Promise<string> {

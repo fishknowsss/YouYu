@@ -144,7 +144,9 @@ export async function combine({ directory, version, releaseDir }) {
 }
 
 async function run() {
-  const version = JSON.parse(await readFile('package.json', 'utf8')).version;
+  const versionIndex = process.argv.indexOf('--version');
+  const version =
+    versionIndex >= 0 ? process.argv[versionIndex + 1] : JSON.parse(await readFile('package.json', 'utf8')).version;
   const releaseDir = resolve('release');
   if (legacyRelease(version)) throw new Error('历史包仅供归档核验');
   let result;

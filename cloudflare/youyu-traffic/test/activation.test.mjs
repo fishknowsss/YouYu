@@ -1811,14 +1811,18 @@ test('a whitespace-only admin token keeps the admin API disabled', async (contex
   await assertWorkerError(response, 403, 'admin disabled');
 });
 
-test('a valid admin token bypasses rate-limit storage entirely', async (context) => {
+test('a valid admin token performs only a read-only rate-limit precheck with zero writes', async (context) => {
   const database = createD1Database();
   context.after(() => database.close());
-  const rateLimitStatements = [];
+  const rateLimitWrites = [];
+  const rateLimitReads = [];
   const observedDatabase = {
     ...database,
     prepare(sql) {
-      if (/\brate_limits\b/i.test(sql)) rateLimitStatements.push(sql);
+      if (/\brate_limits\b/i.test(sql)) {
+        if (/^\s*SELECT\b/i.test(sql)) rateLimitReads.push(sql);
+        else rateLimitWrites.push(sql);
+      }
       return database.prepare(sql);
     }
   };
@@ -1835,10 +1839,11 @@ test('a valid admin token bypasses rate-limit storage entirely', async (context)
   );
 
   assert.equal(response.status, 200);
-  assert.deepEqual(rateLimitStatements, []);
+  assert.equal(rateLimitReads.length, 1);
+  assert.deepEqual(rateLimitWrites, []);
 });
 
-test('invalid admin tokens consume the failure window and return 429 only after the threshold', async (context) => {
+test('invalid admin tokens consume the failure window and return 429 without extra writes after the threshold', async (context) => {
   const database = createD1Database();
   context.after(() => database.close());
   const requestInvalidAdmin = () =>
@@ -1862,11 +1867,11 @@ test('invalid admin tokens consume the failure window and return 429 only after 
     database
       .queryAll('SELECT attempts FROM rate_limits WHERE key = ?', 'admin:203.0.113.11')
       .map((row) => row.attempts),
-    [11]
+    [10]
   );
 });
 
-test('prior admin failures never block or clear a valid token and expire naturally', async (context) => {
+test('admin rate limit blocks even a valid token once locked out and recovers after expiry or sub-threshold login', async (context) => {
   const database = createD1Database();
   context.after(() => database.close());
   const clientIp = '203.0.113.12';
@@ -1882,21 +1887,27 @@ test('prior admin failures never block or clear a valid token and expire natural
       }
     );
 
-  for (let attempt = 1; attempt <= 11; attempt += 1) {
-    await requestAdminToken('invalid-admin-token');
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    await assertWorkerError(await requestAdminToken('invalid-admin-token'), 403, 'forbidden', 'FORBIDDEN');
+  }
+  assert.equal((await requestAdminToken(adminToken)).status, 200);
+  assert.deepEqual(database.queryAll('SELECT attempts FROM rate_limits WHERE key = ?', `admin:${clientIp}`), []);
+
+  for (let attempt = 1; attempt <= 10; attempt += 1) {
+    await assertWorkerError(await requestAdminToken('invalid-admin-token'), 403, 'forbidden', 'FORBIDDEN');
   }
 
-  const validResponse = await requestAdminToken(adminToken);
-  assert.equal(validResponse.status, 200);
+  await assertWorkerError(await requestAdminToken(adminToken), 429, 'too many attempts', 'TOO_MANY_ATTEMPTS');
   assert.deepEqual(
     database.queryAll('SELECT attempts FROM rate_limits WHERE key = ?', `admin:${clientIp}`).map((row) => row.attempts),
-    [11]
+    [10]
   );
 
   database
     .prepare('UPDATE rate_limits SET reset_at = ? WHERE key = ?')
     .bind(Date.now() - 1, `admin:${clientIp}`)
     .run();
+  assert.equal((await requestAdminToken(adminToken)).status, 200);
   await assertWorkerError(await requestAdminToken('invalid-admin-token'), 403, 'forbidden', 'FORBIDDEN');
   assert.deepEqual(
     database.queryAll('SELECT attempts FROM rate_limits WHERE key = ?', `admin:${clientIp}`).map((row) => row.attempts),
@@ -2153,7 +2164,7 @@ test('admin page edits a user profile and plain-text targeted notice end to end'
   await waitFor(
     () =>
       database.queryAll('SELECT can_edit_managed_config FROM remote_config WHERE id = 1')[0]
-        ?.can_edit_managed_config === 0
+        ?.can_edit_managed_config === 0 && document.getElementById('saveGlobal').disabled === false
   );
   globalPermissionSelect.value = 'true';
   document
@@ -2162,7 +2173,7 @@ test('admin page edits a user profile and plain-text targeted notice end to end'
   await waitFor(
     () =>
       database.queryAll('SELECT can_edit_managed_config FROM remote_config WHERE id = 1')[0]
-        ?.can_edit_managed_config === 1
+        ?.can_edit_managed_config === 1 && document.getElementById('saveGlobal').disabled === false
   );
 
   const detailButton = [...document.querySelectorAll('button')].find((button) => button.textContent === '详情');
@@ -2356,7 +2367,15 @@ test('admin traffic limit reports only the configured subscription period for ac
         ('period-user-2', 'user-2', 'device-2', 25, 50, '2026-08-13T00:00:00.000Z', '2026-08-13T00:00:00.000Z'),
         ('period-merged', 'user-merged', 'device-merged', 1000, 2000, '2026-08-13T00:00:00.000Z', '2026-08-13T00:00:00.000Z'),
         ('period-disabled', 'user-disabled', 'device-disabled', 1000, 2000, '2026-08-13T00:00:00.000Z', '2026-08-13T00:00:00.000Z'),
-        ('at-expiry', 'user-1', 'device-1', 1000, 2000, '2026-09-11T00:25:00.000Z', '2026-09-11T00:25:00.000Z')`)
+        ('at-expiry', 'user-1', 'device-1', 1000, 2000, '2026-09-11T00:25:00.000Z', '2026-09-11T00:25:00.000Z')`),
+    database.prepare(`
+      INSERT INTO traffic_daily
+        (user_id, device_id, date, upload_bytes, download_bytes, updated_at) VALUES
+        ('user-1', 'device-1', '2026-08-12', 1100, 2200, '2026-08-12T00:25:00.000Z'),
+        ('user-2', 'device-2', '2026-08-13', 25, 50, '2026-08-13T00:00:00.000Z'),
+        ('user-merged', 'device-merged', '2026-08-13', 1000, 2000, '2026-08-13T00:00:00.000Z'),
+        ('user-disabled', 'device-disabled', '2026-08-13', 1000, 2000, '2026-08-13T00:00:00.000Z'),
+        ('user-1', 'device-1', '2026-09-11', 1000, 2000, '2026-09-11T00:25:00.000Z')`)
   ]);
 
   const defaultResponse = await getAdminTrafficLimit(database);
@@ -3409,6 +3428,394 @@ test('device API rate limits invalid authentication without penalizing valid syn
     { DB: database, REGISTRATION_PASSPHRASE: registrationPassphrase }
   );
   await assertWorkerError(blocked, 429, 'too many attempts');
+});
+
+test('valid device requests perform zero rate_limits writes and IP aggregate gate bounds random UUID spray', async (context) => {
+  const database = createD1Database();
+  context.after(() => database.close());
+  const deviceSeed = '11111111-1111-4111-8111-111111111111';
+  const identity = await (await activate(database, { name: 'Alice', deviceSeed })).json();
+
+  const rateLimitWrites = [];
+  const observedDatabase = {
+    ...database,
+    prepare(sql) {
+      if (/\brate_limits\b/i.test(sql) && !/^\s*SELECT\b/i.test(sql)) {
+        rateLimitWrites.push(sql);
+      }
+      return database.prepare(sql);
+    }
+  };
+
+  assert.equal((await getClientConfig(observedDatabase, identity, deviceSeed)).status, 200);
+  assert.deepEqual(rateLimitWrites, []);
+
+  const attackerIp = '198.51.100.77';
+  const validUserId = '11111111-1111-4111-8111-111111111111';
+  for (let index = 0; index < 60; index += 1) {
+    const randomDeviceId = crypto.randomUUID();
+    const url = new URL('https://worker.example/api/config');
+    url.searchParams.set('userId', validUserId);
+    url.searchParams.set('deviceId', randomDeviceId);
+    const response = await worker.fetch(
+      new Request(url, {
+        headers: {
+          'cf-connecting-ip': attackerIp,
+          'x-youyu-timestamp': String(Date.now()),
+          'x-youyu-signature': '0'.repeat(64)
+        }
+      }),
+      { DB: database, REGISTRATION_PASSPHRASE: registrationPassphrase }
+    );
+    await assertWorkerError(response, 403, 'unknown device');
+  }
+  const rowsAtLimit = database.queryAll('SELECT key FROM rate_limits').length;
+  const blockedUrl = new URL('https://worker.example/api/config');
+  blockedUrl.searchParams.set('userId', validUserId);
+  blockedUrl.searchParams.set('deviceId', crypto.randomUUID());
+  const blocked = await worker.fetch(
+    new Request(blockedUrl, {
+      headers: {
+        'cf-connecting-ip': attackerIp,
+        'x-youyu-timestamp': String(Date.now()),
+        'x-youyu-signature': '0'.repeat(64)
+      }
+    }),
+    { DB: database, REGISTRATION_PASSPHRASE: registrationPassphrase }
+  );
+  await assertWorkerError(blocked, 429, 'too many attempts');
+  assert.equal(database.queryAll('SELECT key FROM rate_limits').length, rowsAtLimit);
+});
+
+test('activation converts a disabled target user to 409 conflict instead of a NOT NULL 500', async (context) => {
+  const database = createD1Database();
+  context.after(() => database.close());
+  const deviceSeed = '11111111-1111-4111-8111-111111111111';
+  const identity = await (await activate(database, { name: 'Alice', deviceSeed })).json();
+  await database.prepare("UPDATE users SET status = 'disabled' WHERE id = ?").bind(identity.userId).run();
+
+  const retry = await activate(database, { name: 'Alice', deviceSeed });
+  await assertWorkerError(retry, 409, 'registration conflict');
+});
+
+test('subscription URL validation strips fragments, rejects userinfo and malformed hosts, and enforces 8192 bytes', async (context) => {
+  const database = createD1Database();
+  context.after(() => database.close());
+  const deviceSeed = '11111111-1111-4111-8111-111111111111';
+  const identity = await (await activate(database, { name: 'Alice', deviceSeed })).json();
+
+  const withFragment = await updateAdminConfig(database, {
+    subscriptionUrl: 'https://example.com/sub?token=abc#MyNodeLabel'
+  });
+  assert.equal(withFragment.status, 200);
+  assert.equal((await withFragment.json()).config.subscriptionUrl, 'https://example.com/sub?token=abc');
+
+  const maxLengthUrl = `https://example.com/${'a'.repeat(8192 - 'https://example.com/'.length)}`;
+  assert.equal(maxLengthUrl.length, 8192);
+  const maxAccepted = await updateAdminConfig(database, {
+    subscriptionUrl: `${maxLengthUrl}#ignored-fragment`
+  });
+  assert.equal(maxAccepted.status, 200);
+  assert.equal((await maxAccepted.json()).config.subscriptionUrl, maxLengthUrl);
+
+  const invalidUrls = [
+    'http://example.com/sub',
+    'https://user:pass@example.com/sub',
+    'https://user@example.com/sub',
+    'https://:pass@example.com/sub',
+    'https://@example.com/sub',
+    'https:///missing-host',
+    'https:example.com/missing-slashes',
+    '#only-fragment',
+    'https://example.com/sub\nnewline',
+    `https://example.com/${'a'.repeat(8193 - 'https://example.com/'.length)}`,
+    `https://example.com/${'a'.repeat(8193 - 'https://example.com/'.length)}#frag`
+  ];
+  for (const subscriptionUrl of invalidUrls) {
+    const response = await updateAdminConfig(database, { subscriptionUrl });
+    await assertWorkerError(response, 400, 'invalid subscription url');
+  }
+
+  await database
+    .prepare('UPDATE remote_config SET subscription_url = ? WHERE id = 1')
+    .bind('https://example.com/legacy#old-frag')
+    .run();
+  assert.equal(
+    (await (await getClientConfig(database, identity, deviceSeed)).json()).config.subscriptionUrl,
+    'https://example.com/legacy'
+  );
+
+  await database
+    .prepare('UPDATE remote_config SET subscription_url = ? WHERE id = 1')
+    .bind('https://user:pass@example.com/bad')
+    .run();
+  assert.equal(
+    (await (await getClientConfig(database, identity, deviceSeed)).json()).config.subscriptionUrl,
+    undefined
+  );
+});
+
+test('POST /api/config never commits completed_at on failed writes and reclaims expired nonces', async (context) => {
+  const database = createD1Database();
+  context.after(() => database.close());
+  const deviceSeed = '11111111-1111-4111-8111-111111111111';
+  const identity = await (await activate(database, { name: 'Alice', deviceSeed })).json();
+  assert.equal((await updateAdminManagedConfigPermission(database, identity.userId, false)).status, 200);
+  const requestId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+
+  const denied = await updateClientConfigWithRequestId(database, identity, deviceSeed, requestId, {
+    ruleProfile: 'subscription'
+  });
+  await assertWorkerError(denied, 403, 'managed config editing forbidden', 'MANAGED_CONFIG_EDITING_FORBIDDEN');
+  assert.equal(
+    database.queryAll(
+      'SELECT * FROM device_request_nonces WHERE device_id = ? AND request_id = ?',
+      identity.deviceId,
+      requestId
+    ).length,
+    0
+  );
+
+  assert.equal((await updateAdminManagedConfigPermission(database, identity.userId, true)).status, 200);
+  const first = await updateClientConfigWithRequestId(database, identity, deviceSeed, requestId, {
+    ruleProfile: 'subscription'
+  });
+  assert.equal(first.status, 200);
+  assert.equal((await first.json()).alreadyApplied, false);
+
+  await database
+    .prepare('UPDATE device_request_nonces SET expires_at = ? WHERE device_id = ? AND request_id = ?')
+    .bind('2020-01-01T00:00:00.000Z', identity.deviceId, requestId)
+    .run();
+  const reclaimed = await updateClientConfigWithRequestId(database, identity, deviceSeed, requestId, {
+    ruleProfile: 'ruleset'
+  });
+  assert.equal(reclaimed.status, 200);
+  const reclaimedBody = await reclaimed.json();
+  assert.equal(reclaimedBody.alreadyApplied, false);
+  assert.equal(reclaimedBody.config.ruleProfile, 'ruleset');
+});
+
+test('admin traffic limit aggregates hybrid Shanghai full days from traffic_daily and boundary slices from traffic_reports', async (context) => {
+  const database = createD1Database();
+  context.after(() => database.close());
+  await database.batch([
+    database.prepare(`
+      INSERT INTO users (id, name, normalized_name, status, created_at, merged_into_user_id) VALUES
+        ('user-1', 'Alice', 'alice', 'active', '2026-01-01T00:00:00.000Z', NULL),
+        ('user-merged', 'Merged', 'merged', 'merged', '2026-01-01T00:00:00.000Z', 'user-1')`),
+    database.prepare(`
+      INSERT INTO devices (id, user_id, device_seed, first_seen_at, last_seen_at) VALUES
+        ('device-1', 'user-1', 'seed-1', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+        ('device-merged', 'user-merged', 'seed-merged', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`),
+    database.prepare(`
+      INSERT INTO traffic_reports (id, user_id, device_id, upload_delta, download_delta, reported_at, created_at) VALUES
+        ('r-head-out', 'user-1', 'device-1', 900, 900, '2026-01-02T01:59:59.999Z', '2026-01-02T01:59:59.999Z'),
+        ('r-head-in', 'user-1', 'device-1', 10, 20, '2026-01-02T02:00:00.000Z', '2026-01-02T02:00:00.000Z'),
+        ('r-same-day-2', 'user-1', 'device-1', 30, 40, '2026-01-02T10:00:00.000Z', '2026-01-02T10:00:00.000Z'),
+        ('r-tail-in', 'user-1', 'device-1', 5, 15, '2026-05-09T20:00:00.000Z', '2026-05-09T20:00:00.000Z'),
+        ('r-tail-out', 'user-1', 'device-1', 800, 800, '2026-05-10T02:00:00.000Z', '2026-05-10T02:00:00.000Z')`),
+    database.prepare(`
+      INSERT INTO traffic_daily (user_id, device_id, date, upload_bytes, download_bytes, updated_at) VALUES
+        ('user-1', 'device-1', '2026-01-02', 940, 960, '2026-01-02T10:00:00.000Z'),
+        ('user-1', 'device-1', '2026-01-03', 100, 200, '2026-01-03T12:00:00.000Z'),
+        ('user-merged', 'device-merged', '2026-01-03', 9999, 9999, '2026-01-03T12:00:00.000Z'),
+        ('user-1', 'device-1', '2026-03-15', 300, 400, '2026-03-15T12:00:00.000Z'),
+        ('user-1', 'device-1', '2026-05-09', 50, 60, '2026-05-09T12:00:00.000Z'),
+        ('user-1', 'device-1', '2026-05-10', 805, 815, '2026-05-10T02:00:00.000Z')`)
+  ]);
+
+  // Same-day Shanghai period: 2026-01-02 10:00+08 to 2026-01-02 20:00+08 (only traffic_reports)
+  await updateAdminTrafficLimit(database, {
+    trafficPeriodStartedAt: '2026-01-02T10:00:00.000+08:00',
+    trafficExpiresAt: '2026-01-02T20:00:00.000+08:00'
+  });
+  const sameDay = await (await getAdminTrafficLimit(database)).json();
+  assert.equal(sameDay.uploadBytes, 40);
+  assert.equal(sameDay.downloadBytes, 60);
+
+  // Exact Shanghai midnight aligned start & end: 2026-01-03 00:00+08 to 2026-05-10 00:00+08 (pure traffic_daily)
+  await updateAdminTrafficLimit(database, {
+    trafficPeriodStartedAt: '2026-01-03T00:00:00.000+08:00',
+    trafficExpiresAt: '2026-05-10T00:00:00.000+08:00'
+  });
+  const aligned = await (await getAdminTrafficLimit(database)).json();
+  assert.equal(aligned.uploadBytes, 450);
+  assert.equal(aligned.downloadBytes, 660);
+
+  // Cross-day > 90-day unaligned period even when old traffic_reports (>90d) are absent/cleaned up
+  await updateAdminTrafficLimit(database, {
+    trafficPeriodStartedAt: '2026-01-02T10:00:00.000+08:00',
+    trafficExpiresAt: '2026-05-10T10:00:00.000+08:00'
+  });
+  const hybrid = await (await getAdminTrafficLimit(database)).json();
+  assert.equal(hybrid.uploadBytes, 40 + 450 + 5);
+  assert.equal(hybrid.downloadBytes, 60 + 660 + 15);
+});
+
+test('admin user traffic returns 404 for unknown or merged users', async (context) => {
+  const database = createD1Database();
+  context.after(() => database.close());
+  const missing = await requestAdmin(database, '/api/admin/users/ffffffff-ffff-4fff-8fff-ffffffffffff/traffic');
+  await assertWorkerError(missing, 404, 'unknown user');
+});
+
+test('bulk notice broadcast and reset for 200 users stay within 25 D1 roundtrips with per-user isolation', async (context) => {
+  const database = createD1Database();
+  context.after(() => database.close());
+  const userIds = Array.from({ length: 199 }, () => crypto.randomUUID());
+  const unknownUserId = crypto.randomUUID();
+  const now = new Date().toISOString();
+  await database.batch(
+    userIds.map((id, index) =>
+      database
+        .prepare('INSERT INTO users (id, name, normalized_name, status, created_at) VALUES (?, ?, ?, ?, ?)')
+        .bind(id, `User-${index}`, `user-${index}`, 'active', now)
+    )
+  );
+
+  const allTargets = [...userIds, unknownUserId];
+  let roundtrips = 0;
+  const countedDatabase = {
+    ...database,
+    prepare(sql) {
+      const stmt = database.prepare(sql);
+      return {
+        bind(...bindings) {
+          const bound = stmt.bind(...bindings);
+          return {
+            async first() {
+              roundtrips += 1;
+              return bound.first();
+            },
+            async run() {
+              roundtrips += 1;
+              return bound.run();
+            },
+            async all() {
+              roundtrips += 1;
+              return bound.all();
+            },
+            runSync() {
+              return bound.runSync();
+            }
+          };
+        },
+        async first() {
+          roundtrips += 1;
+          return stmt.first();
+        },
+        async run() {
+          roundtrips += 1;
+          return stmt.run();
+        },
+        async all() {
+          roundtrips += 1;
+          return stmt.all();
+        },
+        runSync() {
+          return stmt.runSync();
+        }
+      };
+    },
+    async batch(statements) {
+      roundtrips += 1;
+      return database.batch(statements);
+    }
+  };
+
+  const broadcastRequestId = crypto.randomUUID();
+  const broadcast = await requestAdminConfig(
+    countedDatabase,
+    '/api/admin/notices/broadcast',
+    JSON.stringify({
+      userIds: allTargets,
+      message: '全量维护通知',
+      tone: 'warning',
+      durationMinutes: 30,
+      requestId: broadcastRequestId
+    })
+  );
+  assert.equal(broadcast.status, 200);
+  const broadcastBody = await broadcast.json();
+  assert.equal(broadcastBody.ok, false);
+  assert.equal(broadcastBody.sent, 199);
+  assert.equal(broadcastBody.notices.length, 199);
+  assert.deepEqual(broadcastBody.failed, [{ userId: unknownUserId, error: 'unknown user' }]);
+  assert.ok(roundtrips <= 25, `expected <= 25 D1 roundtrips for 200-user broadcast, got ${roundtrips}`);
+
+  roundtrips = 0;
+  const resetRequestId = crypto.randomUUID();
+  const reset = await requestAdminConfig(
+    countedDatabase,
+    '/api/admin/notices/reset',
+    JSON.stringify({
+      userIds: allTargets,
+      requestId: resetRequestId
+    })
+  );
+  assert.equal(reset.status, 200);
+  const resetBody = await reset.json();
+  assert.equal(resetBody.ok, false);
+  assert.equal(resetBody.sent, 199);
+  assert.equal(resetBody.cleared, 199);
+  assert.deepEqual(resetBody.failed, [{ userId: unknownUserId, error: 'unknown user' }]);
+  assert.ok(roundtrips <= 25, `expected <= 25 D1 roundtrips for 200-user reset, got ${roundtrips}`);
+});
+
+test('user merge preserves source can_edit_managed_config_override across inherit, use_source, conflict, and reset_to_global', async (context) => {
+  const database = createD1Database();
+  context.after(() => database.close());
+
+  // 1. Target inherits (NULL), source has explicit override (false): both keep_target and default merge preserve source override.
+  const s1 = await (await activate(database, { name: 'S1', deviceSeed: crypto.randomUUID() })).json();
+  const t1 = await (await activate(database, { name: 'T1', deviceSeed: crypto.randomUUID() })).json();
+  assert.equal((await updateAdminManagedConfigPermission(database, s1.userId, false)).status, 200);
+  const preview1 = await (
+    await requestAdmin(
+      database,
+      `/api/admin/users/${encodeURIComponent(s1.userId)}/merge-preview?targetUserId=${encodeURIComponent(t1.userId)}`
+    )
+  ).json();
+  assert.deepEqual(preview1.config, {
+    conflict: false,
+    sourceHasOverride: true,
+    targetHasOverride: false,
+    recommendedResolution: 'use_source'
+  });
+  const merge1 = await requestAdmin(database, `/api/admin/users/${encodeURIComponent(s1.userId)}/merge`, {
+    method: 'POST',
+    body: JSON.stringify({ targetUserId: t1.userId, configResolution: 'keep_target' })
+  });
+  assert.equal(merge1.status, 200);
+  assert.equal((await (await getAdminUserConfig(database, t1.userId)).json()).canEditManagedConfigOverride, false);
+
+  // 2. Conflicting permission overrides (source = false, target = true) trigger 409 conflict and honor use_source / reset_to_global.
+  const s2 = await (await activate(database, { name: 'S2', deviceSeed: crypto.randomUUID() })).json();
+  const t2 = await (await activate(database, { name: 'T2', deviceSeed: crypto.randomUUID() })).json();
+  assert.equal((await updateAdminManagedConfigPermission(database, s2.userId, false)).status, 200);
+  assert.equal((await updateAdminManagedConfigPermission(database, t2.userId, true)).status, 200);
+  const conflictMerge = await requestAdmin(database, `/api/admin/users/${encodeURIComponent(s2.userId)}/merge`, {
+    method: 'POST',
+    body: JSON.stringify({ targetUserId: t2.userId })
+  });
+  await assertWorkerError(conflictMerge, 409, 'config conflict');
+
+  const useSourceMerge = await requestAdmin(database, `/api/admin/users/${encodeURIComponent(s2.userId)}/merge`, {
+    method: 'POST',
+    body: JSON.stringify({ targetUserId: t2.userId, configResolution: 'use_source' })
+  });
+  assert.equal(useSourceMerge.status, 200);
+  assert.equal((await (await getAdminUserConfig(database, t2.userId)).json()).canEditManagedConfigOverride, false);
+
+  // 3. reset_to_global resets target permission override back to NULL.
+  const s3 = await (await activate(database, { name: 'S3', deviceSeed: crypto.randomUUID() })).json();
+  const resetMerge = await requestAdmin(database, `/api/admin/users/${encodeURIComponent(s3.userId)}/merge`, {
+    method: 'POST',
+    body: JSON.stringify({ targetUserId: t2.userId, configResolution: 'reset_to_global' })
+  });
+  assert.equal(resetMerge.status, 200);
+  assert.equal((await (await getAdminUserConfig(database, t2.userId)).json()).canEditManagedConfigOverride, null);
 });
 
 async function activate(database, input) {

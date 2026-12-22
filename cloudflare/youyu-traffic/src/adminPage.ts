@@ -65,6 +65,7 @@ export function adminPage(): string {
     <symbol id="icon-config" viewBox="0 0 24 24"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z" /><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.86 2.86-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.55v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06-2.86-2.86.06-.06A1.7 1.7 0 0 0 4.06 15a1.7 1.7 0 0 0-1.56-1H2.4V10h.1A1.7 1.7 0 0 0 4 9a1.7 1.7 0 0 0-.34-1.88l-.06-.06L6.46 4.2l.06.06A1.7 1.7 0 0 0 8.4 4a1.7 1.7 0 0 0 1-1.56V2.4h4.04v.09A1.7 1.7 0 0 0 14.5 4a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.86 2.86-.06.06A1.7 1.7 0 0 0 19 8.4a1.7 1.7 0 0 0 1.56 1h.09v4.04h-.09A1.7 1.7 0 0 0 19.4 15Z" /></symbol>
     <symbol id="icon-warning" viewBox="0 0 24 24"><path d="m10.3 3.7-8 14A2 2 0 0 0 4 20.7h16a2 2 0 0 0 1.7-3l-8-14a2 2 0 0 0-3.4 0ZM12 9v4m0 4h.01" /></symbol>
     <symbol id="icon-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4" /><path d="m11 12 8-8m-3 3 2 2m-5 1 2 2" /></symbol>
+    <symbol id="icon-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 1 1 8 0v4" /></symbol>
     <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" /></symbol>
     <symbol id="icon-devices" viewBox="0 0 24 24"><rect x="2.5" y="4" width="13" height="10" rx="2" /><path d="M7 18h4m-2-4v4m8-8h4.5v10H17z" /></symbol>
     <symbol id="icon-upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M5 13a5 5 0 0 0 1 9h12a5 5 0 0 0 1-9" /></symbol>
@@ -105,6 +106,7 @@ export function adminPage(): string {
         <div class="top-actions">
           <button class="button secondary" id="changeToken" type="button" aria-label="管理令牌" aria-controls="authPanel" aria-expanded="true">${icon('key', 'icon-sm')}<span>管理令牌</span></button>
           <button class="button secondary" id="refresh" type="button" aria-label="刷新数据" disabled>${icon('refresh', 'icon-sm')}<span>刷新数据</span></button>
+          <button class="button secondary" id="lockSession" type="button" aria-label="锁定" disabled hidden>${icon('lock', 'icon-sm')}<span>锁定</span></button>
           <form class="auth-panel" id="authPanel">
             <label class="visually-hidden" for="token">管理令牌</label>
             <input id="token" type="password" placeholder="管理令牌" autocomplete="current-password" required />
@@ -373,12 +375,12 @@ export function adminPage(): string {
 
             <div class="config-column">
               <article class="panel accent-blue" data-config-pane="quota">
-                <div class="panel-head"><div class="panel-heading">${icon('chart')}<div><h2 class="panel-title">订阅周期</h2></div></div></div>
+                <div class="panel-head"><div class="panel-heading">${icon('chart')}<div><h2 class="panel-title">订阅周期</h2><p class="panel-subtitle" id="trafficPeriodTimezone">北京时间 (UTC+8)</p></div></div></div>
                 <form class="panel-body quota-config-grid" id="trafficLimitForm">
                   <div class="quota-fields">
                     <label class="field" for="trafficLimitGb">套餐额度<div class="input-suffix"><input id="trafficLimitGb" type="number" min="1" step="1" inputmode="numeric" value="648" /><span>GB</span></div></label>
-                    <label class="field" for="trafficPeriodStartedAt">开始时间<input id="trafficPeriodStartedAt" type="datetime-local" step="60" required /></label>
-                    <label class="field" for="trafficExpiresAt">到期时间<input id="trafficExpiresAt" type="datetime-local" step="60" required /></label>
+                    <label class="field" for="trafficPeriodStartedAt">开始时间<input id="trafficPeriodStartedAt" type="datetime-local" step="60" aria-describedby="trafficPeriodTimezone" required /></label>
+                    <label class="field" for="trafficExpiresAt">到期时间<input id="trafficExpiresAt" type="datetime-local" step="60" aria-describedby="trafficPeriodTimezone" required /></label>
                     <button class="button quota-save" id="saveTrafficLimit" type="submit">${icon('save', 'icon-sm')}保存</button>
                   </div>
                   ${quotaDonut()}
@@ -431,7 +433,7 @@ export function adminPage(): string {
     <form class="dialog-form" method="dialog">
       <p id="confirmText"></p>
       <label class="field hidden" id="confirmPhraseWrap" for="confirmPhrase">确认内容<input id="confirmPhrase" autocomplete="off" /></label>
-      <div class="button-row"><button class="button secondary" type="submit" value="cancel">取消</button><button class="button" id="confirmAccept" type="submit" value="confirm">确认</button></div>
+      <div class="button-row"><button class="button secondary" type="submit" value="cancel" autofocus>取消</button><button class="button" id="confirmAccept" type="submit" value="confirm">确认</button></div>
     </form>
   </dialog>
   <dialog id="broadcastDialog" aria-labelledby="broadcastDialogTitle">
