@@ -59,15 +59,23 @@ describe('release publication', () => {
     }
   });
 
-  it('keeps security and verification changelog entries and derives sitemap lastmod from CHANGELOG.md', async () => {
+  it('renders 2.x changelog sections without verification blocks and derives sitemap lastmod from CHANGELOG.md', async () => {
     const pages = await renderSitePages(readFileSync('site/pages/index.html', 'utf8'));
     const html = pages.get('index.html') ?? '';
     const sitemap = pages.get('sitemap.xml') ?? '';
     const changelog = readFileSync('CHANGELOG.md', 'utf8');
-    const latestDate = changelog.match(/^## \[[\d.]+\] - (\d{4}-\d{2}-\d{2})/m)?.[1];
+    const releaseMatches = [...changelog.matchAll(/^## \[([\d.]+)\] - (\d{4}-\d{2}-\d{2})/gm)];
+    const major = published.windows.split('.')[0];
+    const expectedTags = releaseMatches.map(([, tag]) => tag).filter((tag) => tag.split('.')[0] === major);
+    const latestDate = releaseMatches[0]?.[2];
 
-    expect(html).toContain('Windows TUN 本地提权防护');
-    expect(html).toContain('SHA-256');
+    expect(expectedTags.length).toBeGreaterThan(0);
+    expect(html).toContain(`<details id="v${published.windows}" open>`);
+    for (const tag of expectedTags) {
+      expect(html).toContain(`<details id="v${tag}"`);
+      expect(html).toContain(`/releases/tag/v${tag}"`);
+    }
+    expect(html).not.toMatch(/<h3>验证<\/h3>/);
     expect(sitemap).toContain(`<lastmod>${latestDate}</lastmod>`);
   });
 });

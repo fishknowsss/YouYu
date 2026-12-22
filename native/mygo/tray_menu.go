@@ -72,36 +72,38 @@ type regionMatcher struct {
 	pattern    *regexp.Regexp
 }
 
+// Scope (?i:...) to full names and unambiguous codes so 2-letter codes that collide
+// with common English words (IT, IN, MY, ID, SE, AR, US, TH) stay case-sensitive.
 var regionMatchers = []regionMatcher{
-	{code: "HK", groupKey: "hk", groupLabel: "香港", pattern: regexp.MustCompile(`(?i)香港|🇭🇰|hong\s*kong|(?:^|[^a-z])hk(?:[^a-z]|$)`)},
-	{code: "TW", groupKey: "tw", groupLabel: "台湾", pattern: regexp.MustCompile(`(?i)台湾|台灣|台北|臺北|高雄|🇹🇼|taiwan|taipei|(?:^|[^a-z])tw(?:[^a-z]|$)`)},
-	{code: "JP", groupKey: "jp", groupLabel: "日本", pattern: regexp.MustCompile(`(?i)日本|东京|東京|大阪|🇯🇵|japan|tokyo|osaka|(?:^|[^a-z])jp(?:[^a-z]|$)`)},
-	{code: "SG", groupKey: "sg", groupLabel: "新加坡", pattern: regexp.MustCompile(`(?i)新加坡|狮城|獅城|🇸🇬|singapore|(?:^|[^a-z])sg(?:[^a-z]|$)`)},
-	{code: "US", groupKey: "us", groupLabel: "美国", pattern: regexp.MustCompile(`(?i)美国|美國|洛杉矶|洛杉磯|圣何塞|聖何塞|西雅图|西雅圖|纽约|紐約|达拉斯|達拉斯|芝加哥|硅谷|🇺🇸|united\s*states|america|los\s*angeles|san\s*jose|seattle|silicon\s*valley|dallas|chicago|new\s*york|miami|phoenix|ashburn|(?:^|[^a-z])usa?(?:[^a-z]|$)`)},
-	{code: "KR", groupKey: "kr", groupLabel: "韩国", pattern: regexp.MustCompile(`(?i)韩国|韓國|首尔|首爾|🇰🇷|korea|seoul|(?:^|[^a-z])kr(?:[^a-z]|$)`)},
-	{code: "UK", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)英国|英國|伦敦|倫敦|🇬🇧|united\s*kingdom|britain|london|(?:^|[^a-z])(?:uk|gb)(?:[^a-z]|$)`)},
-	{code: "DE", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)德国|德國|法兰克福|法蘭克福|柏林|🇩🇪|germany|frankfurt|berlin|(?:^|[^a-z])de(?:[^a-z]|$)`)},
-	{code: "FR", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)法国|法國|巴黎|🇫🇷|france|paris|(?:^|[^a-z])fr(?:[^a-z]|$)`)},
-	{code: "NL", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)荷兰|荷蘭|阿姆斯特丹|🇳🇱|netherlands|amsterdam|(?:^|[^a-z])nl(?:[^a-z]|$)`)},
-	{code: "CH", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)瑞士|苏黎世|🇨🇭|switzerland|zurich|(?:^|[^a-z])ch(?:[^a-z]|$)`)},
-	{code: "SE", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)瑞典|斯德哥尔摩|🇸🇪|sweden|stockholm|(?:^|[^A-Za-z])SE(?:[^A-Za-z]|$)`)},
-	{code: "IT", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)意大利|米兰|🇮🇹|italy|milan|(?:^|[^A-Za-z])IT(?:[^A-Za-z]|$)`)},
-	{code: "ES", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)西班牙|马德里|🇪🇸|spain|madrid|(?:^|[^a-z])es(?:[^a-z]|$)`)},
-	{code: "IE", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)爱尔兰|愛爾蘭|都柏林|🇮🇪|ireland|dublin|(?:^|[^a-z])ie(?:[^a-z]|$)`)},
-	{code: "PL", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)波兰|波蘭|华沙|🇵🇱|poland|warsaw|(?:^|[^a-z])pl(?:[^a-z]|$)`)},
-	{code: "EU", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`(?i)欧洲|歐洲|🇪🇺|europe|(?:^|[^a-z])eu(?:[^a-z]|$)`)},
-	{code: "CA", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)加拿大|多伦多|多倫多|温哥华|溫哥華|🇨🇦|canada|toronto|vancouver|montreal|(?:^|[^a-z])ca(?:[^a-z]|$)`)},
-	{code: "AU", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)澳大利亚|澳大利亞|澳洲|悉尼|墨尔本|🇦🇺|australia|sydney|melbourne|(?:^|[^a-z])au(?:[^a-z]|$)`)},
-	{code: "IN", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)印度|孟买|🇮🇳|india|mumbai|bangalore|(?:^|[^A-Za-z])IN(?:[^A-Za-z]|$)`)},
-	{code: "RU", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)俄罗斯|俄羅斯|莫斯科|🇷🇺|russia|moscow|(?:^|[^a-z])ru(?:[^a-z]|$)`)},
-	{code: "TR", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)土耳其|伊斯坦布尔|🇹🇷|turkey|istanbul|(?:^|[^a-z])tr(?:[^a-z]|$)`)},
-	{code: "BR", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)巴西|圣保罗|🇧🇷|brazil|sao\s*paulo|(?:^|[^a-z])br(?:[^a-z]|$)`)},
-	{code: "AR", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)阿根廷|🇦🇷|argentina|(?:^|[^A-Za-z])AR(?:[^A-Za-z]|$)`)},
-	{code: "MY", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)马来西亚|馬來西亞|吉隆坡|🇲🇾|malaysia|kuala\s*lumpur|(?:^|[^A-Za-z])MY(?:[^A-Za-z]|$)`)},
-	{code: "TH", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)泰国|泰國|曼谷|🇹🇭|thailand|bangkok|(?:^|[^a-z])th(?:[^a-z]|$)`)},
-	{code: "VN", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)越南|河内|胡志明|🇻🇳|vietnam|(?:^|[^a-z])vn(?:[^a-z]|$)`)},
-	{code: "PH", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)菲律宾|菲律賓|马尼拉|🇵🇭|philippines|manila|(?:^|[^a-z])ph(?:[^a-z]|$)`)},
-	{code: "ID", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`(?i)印尼|印度尼西亚|雅加达|🇮🇩|indonesia|jakarta|(?:^|[^A-Za-z])ID(?:[^A-Za-z]|$)`)},
+	{code: "HK", groupKey: "hk", groupLabel: "香港", pattern: regexp.MustCompile(`香港|深港|广港|廣港|沪港|滬港|京港|莞港|粤港|粵港|中港|🇭🇰|(?i:hong\s*kong|(?:^|[^a-z])(?:hk|hkg)(?:[^a-z]|$))`)},
+	{code: "TW", groupKey: "tw", groupLabel: "台湾", pattern: regexp.MustCompile(`台湾|台灣|台北|臺北|高雄|深台|深臺|广台|廣臺|沪台|滬臺|厦台|廈臺|🇹🇼|(?i:taiwan|taipei|(?:^|[^a-z])(?:tw|twn)(?:[^a-z]|$))`)},
+	{code: "JP", groupKey: "jp", groupLabel: "日本", pattern: regexp.MustCompile(`日本|东京|東京|大阪|名古屋|福冈|福岡|沪日|滬日|深日|广日|廣日|京日|苏日|蘇日|中日|🇯🇵|(?i:japan|tokyo|osaka|nagoya|fukuoka|(?:^|[^a-z])(?:jp|jpn)(?:[^a-z]|$))`)},
+	{code: "SG", groupKey: "sg", groupLabel: "新加坡", pattern: regexp.MustCompile(`新加坡|狮城|獅城|深新|广新|廣新|沪新|滬新|京新|🇸🇬|(?i:singapore|(?:^|[^a-z])(?:sg|sgp)(?:[^a-z]|$))`)},
+	{code: "US", groupKey: "us", groupLabel: "美国", pattern: regexp.MustCompile(`美国|美國|美西|美东|美東|深美|沪美|滬美|广美|廣美|京美|中美|洛杉矶|洛杉磯|圣何塞|聖何塞|西雅图|西雅圖|纽约|紐約|达拉斯|達拉斯|芝加哥|硅谷|🇺🇸|(?i:united\s*states|america|los\s*angeles|san\s*jose|seattle|silicon\s*valley|dallas|chicago|new\s*york|miami|phoenix|ashburn|(?:^|[^a-z])usa(?:[^a-z]|$))|(?:^|[^A-Za-z])(?:US(?:[^A-Za-z]|$)|us[-_\d])`)},
+	{code: "KR", groupKey: "kr", groupLabel: "韩国", pattern: regexp.MustCompile(`韩国|韓國|首尔|首爾|沪韩|滬韓|深韩|深韓|广韩|廣韓|京韩|京韓|青韩|青韓|中韩|中韓|🇰🇷|(?i:korea|seoul|(?:^|[^a-z])(?:kr|kor)(?:[^a-z]|$))`)},
+	{code: "UK", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`英国|英國|伦敦|倫敦|🇬🇧|(?i:united\s*kingdom|britain|london|(?:^|[^a-z])(?:uk|gb)(?:[^a-z]|$))`)},
+	{code: "DE", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`德国|德國|法兰克福|法蘭克福|柏林|🇩🇪|(?i:germany|frankfurt|berlin|(?:^|[^a-z])de(?:[^a-z]|$))`)},
+	{code: "FR", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`法国|法國|巴黎|🇫🇷|(?i:france|paris|(?:^|[^a-z])fr(?:[^a-z]|$))`)},
+	{code: "NL", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`荷兰|荷蘭|阿姆斯特丹|🇳🇱|(?i:netherlands|amsterdam|(?:^|[^a-z])nl(?:[^a-z]|$))`)},
+	{code: "CH", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`瑞士|苏黎世|🇨🇭|(?i:switzerland|zurich|(?:^|[^a-z])ch(?:[^a-z]|$))`)},
+	{code: "SE", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`瑞典|斯德哥尔摩|🇸🇪|(?i:sweden|stockholm)|(?:^|[^A-Za-z])SE(?:[^A-Za-z]|$)`)},
+	{code: "IT", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`意大利|米兰|🇮🇹|(?i:italy|milan)|(?:^|[^A-Za-z])IT(?:[^A-Za-z]|$)`)},
+	{code: "ES", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`西班牙|马德里|🇪🇸|(?i:spain|madrid|(?:^|[^a-z])es(?:[^a-z]|$))`)},
+	{code: "IE", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`爱尔兰|愛爾蘭|都柏林|🇮🇪|(?i:ireland|dublin|(?:^|[^a-z])ie(?:[^a-z]|$))`)},
+	{code: "PL", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`波兰|波蘭|华沙|🇵🇱|(?i:poland|warsaw|(?:^|[^a-z])pl(?:[^a-z]|$))`)},
+	{code: "EU", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`欧洲|歐洲|🇪🇺|(?i:europe|(?:^|[^a-z])eu(?:[^a-z]|$))`)},
+	{code: "CA", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`加拿大|多伦多|多倫多|温哥华|溫哥華|🇨🇦|(?i:canada|toronto|vancouver|montreal|(?:^|[^a-z])ca(?:[^a-z]|$))`)},
+	{code: "AU", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`澳大利亚|澳大利亞|澳洲|悉尼|墨尔本|🇦🇺|(?i:australia|sydney|melbourne|(?:^|[^a-z])au(?:[^a-z]|$))`)},
+	{code: "IN", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`印度|孟买|🇮🇳|(?i:india|mumbai|bangalore)|(?:^|[^A-Za-z])IN(?:[^A-Za-z]|$)`)},
+	{code: "RU", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`俄罗斯|俄羅斯|莫斯科|🇷🇺|(?i:russia|moscow|(?:^|[^a-z])ru(?:[^a-z]|$))`)},
+	{code: "TR", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`土耳其|伊斯坦布尔|🇹🇷|(?i:turkey|istanbul|(?:^|[^a-z])tr(?:[^a-z]|$))`)},
+	{code: "BR", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`巴西|圣保罗|🇧🇷|(?i:brazil|sao\s*paulo|(?:^|[^a-z])br(?:[^a-z]|$))`)},
+	{code: "AR", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`阿根廷|🇦🇷|(?i:argentina)|(?:^|[^A-Za-z])AR(?:[^A-Za-z]|$)`)},
+	{code: "MY", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`马来西亚|馬來西亞|吉隆坡|🇲🇾|(?i:malaysia|kuala\s*lumpur)|(?:^|[^A-Za-z])MY(?:[^A-Za-z]|$)`)},
+	{code: "TH", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`泰国|泰國|曼谷|🇹🇭|(?i:thailand|bangkok)|(?:^|[^A-Za-z])TH(?:[^A-Za-z]|$)`)},
+	{code: "VN", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`越南|河内|胡志明|🇻🇳|(?i:vietnam|(?:^|[^a-z])vn(?:[^a-z]|$))`)},
+	{code: "PH", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`菲律宾|菲律賓|马尼拉|🇵🇭|(?i:philippines|manila|(?:^|[^a-z])ph(?:[^a-z]|$))`)},
+	{code: "ID", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`印尼|印度尼西亚|雅加达|🇮🇩|(?i:indonesia|jakarta)|(?:^|[^A-Za-z])ID(?:[^A-Za-z]|$)`)},
 }
 
 var coloRegionCodes = map[string]string{
@@ -185,6 +187,18 @@ func resolveExitRegionCode(v traySnapshotView) string {
 	return regionCodeFromNetwork(v.NetworkRegion, v.NetworkColo)
 }
 
+const (
+	menuBarFigureSpace = "\u2007"
+	menuBarSpeedWidth  = 4
+)
+
+func padMenuBarSpeed(s string) string {
+	if len(s) >= menuBarSpeedWidth {
+		return s
+	}
+	return strings.Repeat(menuBarFigureSpace, menuBarSpeedWidth-len(s)) + s
+}
+
 func formatCompactSpeed(bps int64) string {
 	if bps < 0 {
 		bps = 0
@@ -195,16 +209,22 @@ func formatCompactSpeed(bps int64) string {
 		gb = 1024 * mb
 	)
 	switch {
-	case bps >= gb:
-		return fmt.Sprintf("%.1fG", float64(bps)/float64(gb))
-	case bps >= 10*mb:
-		return fmt.Sprintf("%.0fM", float64(bps)/float64(mb))
-	case bps >= mb:
-		return fmt.Sprintf("%.1fM", float64(bps)/float64(mb))
+	case bps >= 999*mb+mb/2:
+		g := float64(bps) / float64(gb)
+		if g >= 9.95 {
+			return padMenuBarSpeed(fmt.Sprintf("%.0fG", g))
+		}
+		return padMenuBarSpeed(fmt.Sprintf("%.1fG", g))
+	case bps >= 999*kb+kb/2:
+		m := float64(bps) / float64(mb)
+		if m >= 9.95 {
+			return padMenuBarSpeed(fmt.Sprintf("%.0fM", m))
+		}
+		return padMenuBarSpeed(fmt.Sprintf("%.1fM", m))
 	case bps >= kb:
-		return fmt.Sprintf("%.0fK", float64(bps)/float64(kb))
+		return padMenuBarSpeed(fmt.Sprintf("%.0fK", float64(bps)/float64(kb)))
 	default:
-		return "0K"
+		return padMenuBarSpeed("0K")
 	}
 }
 

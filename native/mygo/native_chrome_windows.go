@@ -73,15 +73,6 @@ func windowDPI(hwnd uintptr) uint32 {
 	return defaultWindowDPI
 }
 
-func scaleForDPIChange(value int, oldDPI, newDPI uint32) int {
-	oldDPI = normalizeWindowDPI(oldDPI)
-	newDPI = normalizeWindowDPI(newDPI)
-	if oldDPI == newDPI {
-		return value
-	}
-	return int(math.Round(float64(value) * float64(newDPI) / float64(oldDPI)))
-}
-
 func calcMinFrameSize(minContentW, minContentH int, frame, content mygo.Rectangle) (int, int) {
 	if minContentW <= 0 || minContentH <= 0 {
 		return 0, 0

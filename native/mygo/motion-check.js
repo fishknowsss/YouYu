@@ -151,6 +151,7 @@ for (const index of [0, 1, 2, 0, 2, 1, 0]) {
 
 const nav = select('.nav-list');
 const navButtons = [...nav.querySelectorAll('button')];
+if (navButtons.length !== 6) findings.push('expected 6 sidebar navigation items, got ' + navButtons.length);
 const readNavigation = () => {
   const plate = select('.mac-material', nav);
   const style = getComputedStyle(plate);
@@ -166,9 +167,10 @@ const readNavigation = () => {
 };
 for (const [index, title] of [
   [1, '节点'],
-  [2, '测试'],
-  [3, '桌宠预览'],
-  [4, '设置'],
+  [2, '连接'],
+  [3, '测试'],
+  [4, '桌宠预览'],
+  [5, '设置'],
   [0, '控制台']
 ]) {
   window.__youyuFrameProbeStep = 'navigation-' + title;
@@ -228,7 +230,7 @@ if (
   findings.push('home content exceeded the native viewport');
 
 window.__youyuFrameProbeStep = 'pet-and-settings';
-navButtons[3].click();
+navButtons[4].click();
 await frame();
 await frame();
 const pets = [...document.querySelectorAll('.pet-preview-card')];
@@ -253,14 +255,42 @@ if (
 )
   findings.push('last pet pose did not switch active animation');
 
-navButtons[4].click();
+navButtons[5].click();
 await frame();
 await frame();
-if (
-  !['.settings-subscription-row', '.settings-control-row', '.settings-diagnostics-row', '.settings-update-track'].every(
-    fits
+const settingsTabs = [...document.querySelectorAll('.settings-tabs button[role="tab"]')];
+const tabLabels = settingsTabs.slice(0, 3).map((tab) => tab.textContent.trim());
+if (tabLabels.join(',') !== '常规,订阅,网络与高级') {
+  findings.push('unexpected settings tabs: ' + tabLabels.join(','));
+} else {
+  if (
+    !['.settings-panel', '.settings-tabs', '.settings-general-tab', '.settings-update-footer'].every(fits) ||
+    !['.settings-panel', '.settings-tab-body'].every(noOverflow)
   )
-)
-  findings.push('settings exceeded the native viewport');
+    findings.push('settings general tab exceeded the native viewport');
+
+  settingsTabs[1].click();
+  await frame();
+  await frame();
+  const subPanel = select('.settings-panel');
+  if (
+    !['.settings-panel', '.settings-tab-body', '.settings-subscription-tab'].every(fits) ||
+    subPanel.scrollWidth > subPanel.clientWidth + 2
+  )
+    findings.push('settings subscription tab exceeded the native viewport');
+
+  settingsTabs[2].click();
+  await frame();
+  await frame();
+  if (
+    !['.settings-panel', '.settings-network-tab', '.settings-diagnostics-bar'].every(fits) ||
+    !['.settings-panel', '.settings-tab-body'].every(noOverflow)
+  )
+    findings.push('settings network tab exceeded the native viewport');
+
+  settingsTabs[0].click();
+  await frame();
+  await frame();
+}
 
 return { ...output, findings, reducedMotion: reduce, durationMs: rounded(performance.now() - startedAt) };

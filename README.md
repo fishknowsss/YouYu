@@ -124,7 +124,7 @@ npm run build
 | `npm run test:worker`、`npm run typecheck:worker` | 可选云服务的本地测试 |
 | `npm run site:build`、`npm run validate:repo` | 生成官网与演示，核对已发布版本、接口清单及仓库 |
 
-原生应用和构建脚本位于 [native/mygo](native/mygo)，业务代码位于 [internal/biz](native/mygo/internal/biz)，共享前端位于 [src](src)。[site](site) 只包含官网模板和无真实用户数据的演示。云服务在 [cloudflare/youyu-traffic](cloudflare/youyu-traffic) 独立维护。
+原生应用和构建脚本位于 [native/mygo](native/mygo)，业务代码位于 [internal/biz](native/mygo/internal/biz)，共享前端位于 [src](src)。[site](site) 只包含官网模板和无真实用户数据的演示。Cloudflare Workers 独立维护在 [cloudflare/](cloudflare)：[cloudflare/youyu-traffic](cloudflare/youyu-traffic) 为可选云服务与管理后台，[cloudflare/youyu-download](cloudflare/youyu-download) 为安装包、更新描述与规则集边缘下载代理（`dl.fishknowsss.com`），[cloudflare/youyu-site](cloudflare/youyu-site) 为主官网静态资源部署配置（`youyu.fishknowsss.com`）。
 
 维护时阅读 [工程约定](AGENTS.md)、[进度与交接](LOG.md) 和 [发布检查清单](docs/release-packaging.md)。请先脱敏诊断内容，不要公开订阅、身份凭据和私人数据。安全问题按 [SECURITY.md](.github/SECURITY.md) 处理。
 

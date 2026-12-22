@@ -37,7 +37,7 @@ func TestResolveNativeDarkMode(t *testing.T) {
 	}
 }
 
-func TestNormalizeAndScaleForDPIChange(t *testing.T) {
+func TestNormalizeWindowDPI(t *testing.T) {
 	for _, tc := range []struct {
 		in   uint32
 		want uint32
@@ -53,19 +53,6 @@ func TestNormalizeAndScaleForDPIChange(t *testing.T) {
 		if got := normalizeWindowDPI(tc.in); got != tc.want {
 			t.Fatalf("normalizeWindowDPI(%d) = %d, want %d", tc.in, got, tc.want)
 		}
-	}
-
-	if got := scaleForDPIChange(400, 96, 144); got != 600 {
-		t.Fatalf("scale 96->144: got %d, want 600", got)
-	}
-	if got := scaleForDPIChange(600, 192, 96); got != 300 {
-		t.Fatalf("scale 192->96: got %d, want 300", got)
-	}
-	if got := scaleForDPIChange(380, 144, 144); got != 380 {
-		t.Fatalf("same DPI changed value: got %d, want 380", got)
-	}
-	if got := scaleForDPIChange(380, 0, 120); got != 475 {
-		t.Fatalf("fallback base DPI 96->120: got %d, want 475", got)
 	}
 }
 

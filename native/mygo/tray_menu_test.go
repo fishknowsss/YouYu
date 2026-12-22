@@ -200,24 +200,32 @@ func TestMenuBarTitleFormatting(t *testing.T) {
 		t.Fatalf("windows menu bar title = %q, want empty", got)
 	}
 
-	// Speed mode cases on darwin.
+	// Speed mode cases on darwin: fixed 4-slot figure-space width prevents menu bar jitter.
 	speedCases := []struct {
 		name  string
 		stats biz.RuntimeStats
 		want  string
 	}{
-		{name: "idle zero", stats: biz.RuntimeStats{}, want: "↓0K"},
-		{name: "sub-kb trickle", stats: biz.RuntimeStats{UploadPerSecond: 512, DownloadPerSecond: 900}, want: "↓0K"},
+		{name: "idle zero", stats: biz.RuntimeStats{}, want: "↓\u2007\u20070K"},
+		{name: "sub-kb trickle", stats: biz.RuntimeStats{UploadPerSecond: 512, DownloadPerSecond: 900}, want: "↓\u2007\u20070K"},
+		{name: "single digit kb", stats: biz.RuntimeStats{DownloadPerSecond: 8 * 1024}, want: "↓\u2007\u20078K"},
 		{name: "kilobytes down", stats: biz.RuntimeStats{UploadPerSecond: 32 * 1024, DownloadPerSecond: 240 * 1024}, want: "↓240K"},
-		{name: "upload only", stats: biz.RuntimeStats{UploadPerSecond: 64 * 1024, DownloadPerSecond: 0}, want: "↑64K"},
+		{name: "upload only", stats: biz.RuntimeStats{UploadPerSecond: 64 * 1024, DownloadPerSecond: 0}, want: "↑\u200764K"},
+		{name: "kb to mb boundary", stats: biz.RuntimeStats{DownloadPerSecond: 1000 * 1024}, want: "↓1.0M"},
 		{name: "megabytes down", stats: biz.RuntimeStats{DownloadPerSecond: 1258291}, want: "↓1.2M"},
-		{name: "high megabytes down", stats: biz.RuntimeStats{DownloadPerSecond: 15 * 1024 * 1024}, want: "↓15M"},
+		{name: "mb rounding boundary", stats: biz.RuntimeStats{DownloadPerSecond: 10440000}, want: "↓\u200710M"},
+		{name: "high megabytes down", stats: biz.RuntimeStats{DownloadPerSecond: 15 * 1024 * 1024}, want: "↓\u200715M"},
 		{name: "gigabytes down", stats: biz.RuntimeStats{DownloadPerSecond: 1288490188}, want: "↓1.2G"},
-		{name: "negative clamped", stats: biz.RuntimeStats{UploadPerSecond: -50, DownloadPerSecond: -100}, want: "↓0K"},
+		{name: "high gigabytes down", stats: biz.RuntimeStats{DownloadPerSecond: 12 * 1024 * 1024 * 1024}, want: "↓\u200712G"},
+		{name: "negative clamped", stats: biz.RuntimeStats{UploadPerSecond: -50, DownloadPerSecond: -100}, want: "↓\u2007\u20070K"},
 	}
 	for _, tc := range speedCases {
-		if got := formatMenuBarTitleForOS("darwin", running, tc.stats); got != tc.want {
+		got := formatMenuBarTitleForOS("darwin", running, tc.stats)
+		if got != tc.want {
 			t.Errorf("speed %s = %q, want %q", tc.name, got, tc.want)
+		}
+		if len([]rune(got)) != 5 {
+			t.Errorf("speed %s = %q has %d runes, want fixed 5 runes", tc.name, got, len([]rune(got)))
 		}
 	}
 
@@ -364,6 +372,72 @@ func TestTrayUpdateFeedbackDoesNotMisreportBusyStates(t *testing.T) {
 		}
 		if tc.st.Status != "not-available" && tc.st.Status != "idle" && strings.Contains(msg, "已是最新版本") {
 			t.Errorf("%s misreported up-to-date: %q", tc.name, msg)
+		}
+	}
+}
+
+func TestTrayRegionMatcherCaseSensitivityAndDedicatedLines(t *testing.T) {
+	cases := []struct {
+		node      string
+		wantCode  string
+		wantGroup string
+	}{
+		// Case-sensitive 2-letter codes must NOT false-match common English words or mixed case.
+		{node: "Try it fast", wantCode: "", wantGroup: "other"},
+		{node: "It Works 01", wantCode: "", wantGroup: "other"},
+		{node: "All in One", wantCode: "", wantGroup: "other"},
+		{node: "Built-in Direct", wantCode: "", wantGroup: "other"},
+		{node: "In Stock 02", wantCode: "", wantGroup: "other"},
+		{node: "My Fast Server", wantCode: "", wantGroup: "other"},
+		{node: "my-proxy-01", wantCode: "", wantGroup: "other"},
+		{node: "Node id 03", wantCode: "", wantGroup: "other"},
+		{node: "User Id Check", wantCode: "", wantGroup: "other"},
+		{node: "Special se edition", wantCode: "", wantGroup: "other"},
+		{node: "Se Line 01", wantCode: "", wantGroup: "other"},
+		{node: "ar-backup-01", wantCode: "", wantGroup: "other"},
+		{node: "Ar Relay 02", wantCode: "", wantGroup: "other"},
+		{node: "Contact us support", wantCode: "", wantGroup: "other"},
+		{node: "5th Gen Relay", wantCode: "", wantGroup: "other"},
+
+		// Explicit uppercase codes and full region names must still match accurately.
+		{node: "IT-01 Milan", wantCode: "IT", wantGroup: "eu"},
+		{node: "[IT] 02", wantCode: "IT", wantGroup: "eu"},
+		{node: "italy-01", wantCode: "IT", wantGroup: "eu"},
+		{node: "IN-01", wantCode: "IN", wantGroup: "other"},
+		{node: "mumbai-relay", wantCode: "IN", wantGroup: "other"},
+		{node: "[MY] 01", wantCode: "MY", wantGroup: "other"},
+		{node: "malaysia-02", wantCode: "MY", wantGroup: "other"},
+		{node: "ID-01", wantCode: "ID", wantGroup: "other"},
+		{node: "jakarta-01", wantCode: "ID", wantGroup: "other"},
+		{node: "SE-01", wantCode: "SE", wantGroup: "eu"},
+		{node: "stockholm-01", wantCode: "SE", wantGroup: "eu"},
+		{node: "AR-01", wantCode: "AR", wantGroup: "other"},
+		{node: "argentina-01", wantCode: "AR", wantGroup: "other"},
+		{node: "TH-01", wantCode: "TH", wantGroup: "other"},
+		{node: "us-01", wantCode: "US", wantGroup: "us"},
+		{node: "USA 02", wantCode: "US", wantGroup: "us"},
+
+		// Chinese dedicated line (IPLC/IEPL) shorthand abbreviations.
+		{node: "深港 IEPL 01", wantCode: "HK", wantGroup: "hk"},
+		{node: "广港 IPLC 02", wantCode: "HK", wantGroup: "hk"},
+		{node: "沪港 专线 03", wantCode: "HK", wantGroup: "hk"},
+		{node: "粤港 BGP 01", wantCode: "HK", wantGroup: "hk"},
+		{node: "沪日 IEPL 01", wantCode: "JP", wantGroup: "jp"},
+		{node: "深日 专线 02", wantCode: "JP", wantGroup: "jp"},
+		{node: "深新 IEPL 01", wantCode: "SG", wantGroup: "sg"},
+		{node: "沪新 专线 02", wantCode: "SG", wantGroup: "sg"},
+		{node: "深台 01", wantCode: "TW", wantGroup: "tw"},
+		{node: "沪美 CN2 01", wantCode: "US", wantGroup: "us"},
+		{node: "美西 GIA 01", wantCode: "US", wantGroup: "us"},
+		{node: "美东 02", wantCode: "US", wantGroup: "us"},
+		{node: "沪韩 IEPL 01", wantCode: "KR", wantGroup: "kr"},
+	}
+
+	for _, tc := range cases {
+		got := extractNodeRegion(tc.node)
+		if got.Code != tc.wantCode || got.GroupKey != tc.wantGroup {
+			t.Errorf("extractNodeRegion(%q) = {Code:%q, GroupKey:%q}, want {Code:%q, GroupKey:%q}",
+				tc.node, got.Code, got.GroupKey, tc.wantCode, tc.wantGroup)
 		}
 	}
 }
