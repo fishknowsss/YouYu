@@ -16,19 +16,23 @@
     "src": "../src/renderer/assets/youyu-icon.png"
   },
   "../src/renderer/pages/PetPreviewPage.tsx": {
-    "file": "assets/PetPreviewPage-C9A38rLG.js",
+    "file": "assets/PetPreviewPage-DAfsnJIU.js",
     "name": "PetPreviewPage",
     "src": "../src/renderer/pages/PetPreviewPage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-md25gS4K.js",
       "_pet-sprite-BI4sm22-.js",
-      "_index-BebpZtE_.js",
+      "_index-J1S4L8zI.js",
       "_motion-B2VsXHYC.js"
     ]
   },
-  "_index-BebpZtE_.js": {
-    "file": "assets/index-BebpZtE_.js",
+  "_index-D9B3_tAe.css": {
+    "file": "assets/index-D9B3_tAe.css",
+    "src": "_index-D9B3_tAe.css"
+  },
+  "_index-J1S4L8zI.js": {
+    "file": "assets/index-J1S4L8zI.js",
     "name": "index",
     "imports": [
       "_react-md25gS4K.js"
@@ -37,16 +41,12 @@
       "../src/renderer/pages/PetPreviewPage.tsx"
     ],
     "css": [
-      "assets/index-D09Ar4tX.css"
+      "assets/index-D9B3_tAe.css"
     ],
     "assets": [
       "assets/youyu-icon-BcIhgbtb.png",
       "assets/youyu-icon-Bj1kyXHr.png"
     ]
-  },
-  "_index-D09Ar4tX.css": {
-    "file": "assets/index-D09Ar4tX.css",
-    "src": "_index-D09Ar4tX.css"
   },
   "_motion-B2VsXHYC.js": {
     "file": "assets/motion-B2VsXHYC.js",

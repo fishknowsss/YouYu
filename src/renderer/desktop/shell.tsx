@@ -80,7 +80,10 @@ export function setDesktopUsageMode(mode: unknown, apply: () => void) {
   const { resize, professionalScale } = desktop;
   publishMode(mode);
   if (revealTimer) clearTimeout(revealTimer);
-  const reduced = reducedMotion() || document.hidden || document.activeElement?.matches(':focus-visible');
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const textFocused = Boolean(active?.matches('input, textarea, select'));
+  if (textFocused) active?.blur();
+  const reduced = reducedMotion() || document.hidden || (!textFocused && Boolean(active?.matches(':focus-visible')));
   root.dataset.youyuTransition = 'out';
   const commit = () => {
     root.dataset.youyuMode = mode;

@@ -927,18 +927,28 @@ html.youyu-desktop {
   width: 100%;
 }
 
-/* The compact artwork is a stable visual layer. Its size and transform never
-   change while the native window moves; visibility is the only handoff state. */
+/* The compact artwork and onboarding form are stable visual layers. Their size
+   and transform never change while the native window moves; visibility is the
+   only handoff state. */
 .youyu-desktop[data-youyu-transition='out'] .easy-shell .easy-power-button,
 .youyu-desktop[data-youyu-transition='out'] .easy-shell .easy-connection-feedback,
-.youyu-desktop[data-youyu-transition='out'] .easy-notice-stack {
+.youyu-desktop[data-youyu-transition='out'] .easy-shell .easy-onboarding-card,
+.youyu-desktop[data-youyu-transition='out'] .easy-notice-stack,
+.youyu-desktop[data-youyu-resizing] .easy-shell .easy-power-button,
+.youyu-desktop[data-youyu-resizing] .easy-shell .easy-connection-feedback,
+.youyu-desktop[data-youyu-resizing] .easy-shell .easy-onboarding-card,
+.youyu-desktop[data-youyu-transition='handoff'] .easy-shell .easy-power-button,
+.youyu-desktop[data-youyu-transition='handoff'] .easy-shell .easy-connection-feedback,
+.youyu-desktop[data-youyu-transition='handoff'] .easy-shell .easy-onboarding-card {
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--mac-mode-fade) var(--mac-settle) !important;
   will-change: opacity;
 }
 
 .youyu-desktop[data-youyu-transition='in'] .easy-shell .easy-power-button,
 .youyu-desktop[data-youyu-transition='in'] .easy-shell .easy-connection-feedback,
+.youyu-desktop[data-youyu-transition='in'] .easy-shell .easy-onboarding-card,
 .youyu-desktop[data-youyu-transition='in'] .easy-notice-stack {
   opacity: 1;
 }
@@ -1111,6 +1121,7 @@ html.youyu-desktop {
    native-frame handoff. */
 .youyu-desktop[data-youyu-transition] .easy-shell .easy-power-button,
 .youyu-desktop[data-youyu-transition] .easy-shell .easy-connection-feedback,
+.youyu-desktop[data-youyu-transition] .easy-shell .easy-onboarding-card,
 .youyu-desktop[data-youyu-transition] .easy-notice-stack {
   transform: none !important;
   transition: opacity var(--mac-mode-fade) var(--mac-settle) !important;
@@ -1122,6 +1133,11 @@ html.youyu-desktop {
   height: 146px !important;
   transform: none !important;
   transition: none !important;
+}
+
+.youyu-desktop[data-youyu-transition] .easy-shell .easy-board.is-onboarding .easy-power-button .brand-mark-lg {
+  width: 108px !important;
+  height: 108px !important;
 }
 
 .youyu-desktop[data-youyu-transition] .easy-shell .easy-connection-feedback {
@@ -1431,7 +1447,14 @@ html.youyu-desktop {
 
 @media (prefers-reduced-motion: reduce) {
   .youyu-desktop[data-youyu-transition]
-    :is(.main-surface, .sidebar, .easy-power-button, .easy-connection-feedback, .easy-notice-stack),
+    :is(
+      .main-surface,
+      .sidebar,
+      .easy-power-button,
+      .easy-connection-feedback,
+      .easy-onboarding-card,
+      .easy-notice-stack
+    ),
   .youyu-desktop
     .easy-connection-visual
     :is(.easy-status-loader, .easy-status-check, .easy-status-power, .easy-status-power path, .easy-status-failure) {
