@@ -18,6 +18,7 @@ export type HomeProps = {
   onModeChange: (mode: MihomoMode) => void;
   onStrategyChange: (strategy: StrategyKey) => void;
   onOpenNodes: () => void;
+  onOpenSubscription?: (kind?: 'url' | 'manual') => void;
   onUsageModeChange: (mode: UsageMode) => void;
   onCheckUpdate?: () => void;
   onInstallUpdate: () => void;

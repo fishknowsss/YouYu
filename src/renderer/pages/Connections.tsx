@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ActiveConnection, AppSnapshot } from '../../shared/ipc';
 import { getActionErrorMessage } from '../appActions';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
@@ -19,6 +19,10 @@ type PollBaseline = {
 };
 
 const POLL_INTERVAL_MS = 1200;
+export const CONNECTIONS_WINDOW_THRESHOLD = 60;
+const CONNECTION_ROW_HEIGHT = 44;
+const CONNECTIONS_OVERSCAN = 8;
+const DEFAULT_CONNECTIONS_VIEWPORT_HEIGHT = 440;
 
 const filterOptions: ReadonlyArray<{ key: ConnectionFilter; label: string }> = [
   { key: 'all', label: '全部' },
@@ -116,11 +120,23 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
   const [closingAll, setClosingAll] = useState(false);
   const [closingIds, setClosingIds] = useState<Set<string>>(() => new Set());
   const [statusMessage, setStatusMessage] = useState('');
+  const [focusedId, setFocusedId] = useState<string>();
+  const [windowRange, setWindowRange] = useState(() => ({
+    start: 0,
+    end: Math.ceil(DEFAULT_CONNECTIONS_VIEWPORT_HEIGHT / CONNECTION_ROW_HEIGHT) + 2 * CONNECTIONS_OVERSCAN
+  }));
   const deferredQuery = useDeferredValue(search);
   const baselineRef = useRef<PollBaseline | undefined>(undefined);
+  const mutationEpochRef = useRef(0);
+  const closingIdsRef = useRef<Set<string>>(new Set());
+  const closingAllRef = useRef(false);
+  const tableWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!running) {
+      mutationEpochRef.current += 1;
+      closingIdsRef.current.clear();
+      closingAllRef.current = false;
       baselineRef.current = undefined;
       setConnections([]);
       setRowRates({});
@@ -151,14 +167,22 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
 
     const pollOnce = async () => {
       if (!active || document.hidden || inFlight) return;
+      if (closingAllRef.current) {
+        scheduleNext();
+        return;
+      }
       const api = window.youyu;
       if (!api?.getConnections) return;
+      const pollEpoch = mutationEpochRef.current;
       inFlight = true;
       try {
         const result = await api.getConnections();
-        if (!active || document.hidden) return;
+        if (!active || document.hidden || pollEpoch !== mutationEpochRef.current || closingAllRef.current) return;
         const sampledAt = Date.now();
-        const list = Array.isArray(result?.connections) ? result.connections : [];
+        const rawList = Array.isArray(result?.connections) ? result.connections : [];
+        const list = closingIdsRef.current.size
+          ? rawList.filter((item) => !closingIdsRef.current.has(item.id))
+          : rawList;
         const prev = baselineRef.current;
         const nextRowRates: Record<string, ConnectionRate> = {};
         let nextUpRate = 0;
@@ -202,7 +226,7 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
         setTotalRate({ uploadPerSecond: nextUpRate, downloadPerSecond: nextDownRate });
         setStatusMessage('');
       } catch (error) {
-        if (!active) return;
+        if (!active || pollEpoch !== mutationEpochRef.current) return;
         setStatusMessage(getActionErrorMessage(error));
       } finally {
         inFlight = false;
@@ -223,6 +247,7 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
 
     return () => {
       active = false;
+      mutationEpochRef.current += 1;
       clearTimer();
       document.removeEventListener('visibilitychange', handleVisibility);
     };
@@ -233,17 +258,51 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
     [connections, filter, deferredQuery]
   );
 
+  const windowed = visibleConnections.length > CONNECTIONS_WINDOW_THRESHOLD;
+  const focusedIndex = useMemo(
+    () => (focusedId ? visibleConnections.findIndex((item) => item.id === focusedId) : -1),
+    [visibleConnections, focusedId]
+  );
+
+  useLayoutEffect(() => {
+    if (!windowed) return;
+    const wrap = tableWrapRef.current;
+    if (!wrap) return;
+    const total = visibleConnections.length;
+    const update = () => {
+      const viewportHeight = wrap.clientHeight > 0 ? wrap.clientHeight : DEFAULT_CONNECTIONS_VIEWPORT_HEIGHT;
+      const start = Math.max(0, Math.floor(wrap.scrollTop / CONNECTION_ROW_HEIGHT) - CONNECTIONS_OVERSCAN);
+      const end = Math.min(
+        total,
+        Math.ceil((wrap.scrollTop + viewportHeight) / CONNECTION_ROW_HEIGHT) + CONNECTIONS_OVERSCAN
+      );
+      setWindowRange((last) => (last.start === start && last.end === end ? last : { start, end }));
+    };
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : undefined;
+    observer?.observe(wrap);
+    wrap.addEventListener('scroll', update, { passive: true });
+    update();
+    return () => {
+      observer?.disconnect();
+      wrap.removeEventListener('scroll', update);
+    };
+  }, [windowed, visibleConnections.length]);
+
   async function handleCloseOne(id: string) {
     const api = window.youyu;
-    if (!api?.closeConnection || closingIds.has(id)) return;
+    if (!api?.closeConnection || closingIdsRef.current.has(id)) return;
+    mutationEpochRef.current += 1;
+    closingIdsRef.current.add(id);
     setClosingIds((prev) => new Set(prev).add(id));
     setConnections((prev) => prev.filter((item) => item.id !== id));
     baselineRef.current?.byId.delete(id);
     try {
       await api.closeConnection(id);
+      mutationEpochRef.current += 1;
     } catch (error) {
       setStatusMessage(getActionErrorMessage(error));
     } finally {
+      closingIdsRef.current.delete(id);
       setClosingIds((prev) => {
         const next = new Set(prev);
         next.delete(id);
@@ -254,11 +313,15 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
 
   async function handleCloseAll() {
     const api = window.youyu;
-    if (!api?.closeConnections || closingAll || !running) return;
+    if (!api?.closeConnections || closingAllRef.current || !running) return;
+    mutationEpochRef.current += 1;
+    closingAllRef.current = true;
     setClosingAll(true);
     setStatusMessage('');
     try {
       await api.closeConnections();
+      mutationEpochRef.current += 1;
+      closingIdsRef.current.clear();
       setConnections([]);
       setRowRates({});
       setTotalRate({ uploadPerSecond: 0, downloadPerSecond: 0 });
@@ -266,8 +329,120 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
     } catch (error) {
       setStatusMessage(getActionErrorMessage(error));
     } finally {
+      closingAllRef.current = false;
       setClosingAll(false);
     }
+  }
+
+  function renderConnectionRow(conn: ActiveConnection, index: number): ReactNode {
+    const target = formatConnectionTarget(conn);
+    const ruleText = formatConnectionRule(conn);
+    const { exit, fullChain } = resolveConnectionExit(conn.chains);
+    const direct = isDirectConnection(conn);
+    const rate = rowRates[conn.id];
+    const hasRate = Boolean(rate && (rate.downloadPerSecond >= 1 || rate.uploadPerSecond >= 1));
+    const protocol = (conn.network || conn.type || 'tcp').toUpperCase();
+    const rateText = hasRate
+      ? `↓${formatCompactRate(rate.downloadPerSecond)} ↑${formatCompactRate(rate.uploadPerSecond)}`
+      : '空闲';
+    const durationText = formatConnectionDuration(conn.start, nowMs);
+    return (
+      <tr key={conn.id} className="connection-row" data-connection-id={conn.id} aria-rowindex={index + 2}>
+        <td className="col-target">
+          <div className="conn-target-cell">
+            <strong title={target}>{target}</strong>
+            {conn.process && (
+              <span className="conn-process" title={conn.process}>
+                {conn.process}
+              </span>
+            )}
+          </div>
+        </td>
+        <td className="col-rule">
+          <div className="conn-rule-cell" title={ruleText}>
+            {conn.rulePayload?.trim() ? (
+              <>
+                <span className="conn-rule-payload">{conn.rulePayload.trim()}</span>
+                <span className="conn-rule-kind">{conn.rule.trim()}</span>
+              </>
+            ) : (
+              <span className="conn-rule-payload">{conn.rule.trim() || '—'}</span>
+            )}
+          </div>
+        </td>
+        <td className="col-exit">
+          <span className={`conn-exit-pill${direct ? ' is-direct' : ''}`} title={fullChain}>
+            {exit}
+          </span>
+        </td>
+        <td className="col-rate">
+          <div className="conn-rate-cell" title={`${protocol} · ${rateText}`}>
+            <span className="conn-proto">{protocol}</span>
+            <span className={`conn-rate-value${hasRate ? ' is-live' : ''}`}>{rateText}</span>
+          </div>
+        </td>
+        <td className="col-traffic">
+          <div
+            className="conn-traffic-cell"
+            title={`下载 ${formatBytes(conn.download)} / 上传 ${formatBytes(conn.upload)}`}
+          >
+            <span className="conn-traffic-down">↓ {formatBytes(conn.download)}</span>
+            <span className="conn-traffic-up">↑ {formatBytes(conn.upload)}</span>
+          </div>
+        </td>
+        <td className="col-duration">
+          <span className="conn-duration-text" title={durationText}>
+            {durationText}
+          </span>
+        </td>
+        <td className="col-action">
+          <button
+            type="button"
+            className="conn-close-btn"
+            aria-label={`断开 ${target}`}
+            disabled={closingIds.has(conn.id)}
+            onClick={() => void handleCloseOne(conn.id)}
+          >
+            断开
+          </button>
+        </td>
+      </tr>
+    );
+  }
+
+  function renderTableBody(): ReactNode {
+    if (!windowed) {
+      return visibleConnections.map((conn, index) => renderConnectionRow(conn, index));
+    }
+    const total = visibleConnections.length;
+    const start = Math.min(windowRange.start, Math.max(0, total - 1));
+    const end = Math.min(total, Math.max(windowRange.end, start + 1));
+    const mounted = new Set<number>();
+    for (let i = start; i < end; i += 1) mounted.add(i);
+    if (focusedIndex >= 0 && focusedIndex < total) mounted.add(focusedIndex);
+    const sorted = [...mounted].sort((a, b) => a - b);
+
+    const nodes: ReactNode[] = [];
+    let cursor = 0;
+    for (const index of sorted) {
+      if (index > cursor) {
+        nodes.push(
+          <tr key={`spacer-${cursor}`} className="connections-spacer" aria-hidden="true">
+            <td colSpan={7} style={{ height: `${(index - cursor) * CONNECTION_ROW_HEIGHT}px` }} />
+          </tr>
+        );
+      }
+      nodes.push(renderConnectionRow(visibleConnections[index], index));
+      cursor = index + 1;
+    }
+    if (cursor < total) {
+      nodes.push(
+        <tr key={`spacer-tail-${cursor}`} className="connections-spacer" aria-hidden="true">
+          <td colSpan={7} style={{ height: `${(total - cursor) * CONNECTION_ROW_HEIGHT}px` }} />
+        </tr>
+      );
+    }
+    return nodes;
   }
 
   const hasFilters = Boolean(search.trim()) || filter !== 'all';
@@ -343,11 +518,24 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
             </button>
           </div>
         ) : (
-          <div className="connections-table-wrap" tabIndex={0} role="region" aria-label="活动连接列表">
-            <table className="connections-table">
+          <div
+            ref={tableWrapRef}
+            className={`connections-table-wrap${windowed ? ' is-windowed' : ''}`}
+            tabIndex={0}
+            role="region"
+            aria-label="活动连接列表"
+            onFocusCapture={(event) => {
+              const id = event.target.closest<HTMLElement>('[data-connection-id]')?.dataset.connectionId;
+              setFocusedId(id);
+            }}
+            onBlurCapture={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(undefined);
+            }}
+          >
+            <table className="connections-table" aria-rowcount={visibleConnections.length + 1}>
               <caption className="visually-hidden">活动连接列表</caption>
               <thead>
-                <tr>
+                <tr aria-rowindex={1}>
                   <th scope="col" className="col-target">
                     目标
                   </th>
@@ -371,81 +559,7 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
                   </th>
                 </tr>
               </thead>
-              <tbody>
-                {visibleConnections.map((conn) => {
-                  const target = formatConnectionTarget(conn);
-                  const ruleText = formatConnectionRule(conn);
-                  const { exit, fullChain } = resolveConnectionExit(conn.chains);
-                  const direct = isDirectConnection(conn);
-                  const rate = rowRates[conn.id];
-                  const hasRate = Boolean(rate && (rate.downloadPerSecond >= 1 || rate.uploadPerSecond >= 1));
-                  const protocol = (conn.network || conn.type || 'tcp').toUpperCase();
-                  return (
-                    <tr key={conn.id} className="connection-row">
-                      <td className="col-target">
-                        <div className="conn-target-cell">
-                          <strong title={target}>{target}</strong>
-                          {conn.process && (
-                            <span className="conn-process" title={conn.process}>
-                              {conn.process}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="col-rule">
-                        <div className="conn-rule-cell" title={ruleText}>
-                          {conn.rulePayload?.trim() ? (
-                            <>
-                              <span className="conn-rule-payload">{conn.rulePayload.trim()}</span>
-                              <span className="conn-rule-kind">{conn.rule.trim()}</span>
-                            </>
-                          ) : (
-                            <span className="conn-rule-payload">{conn.rule.trim() || '—'}</span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="col-exit">
-                        <span className={`conn-exit-pill${direct ? ' is-direct' : ''}`} title={fullChain}>
-                          {exit}
-                        </span>
-                      </td>
-                      <td className="col-rate">
-                        <div className="conn-rate-cell">
-                          <span className="conn-proto">{protocol}</span>
-                          <span className={`conn-rate-value${hasRate ? ' is-live' : ''}`}>
-                            {hasRate
-                              ? `↓${formatCompactRate(rate.downloadPerSecond)} ↑${formatCompactRate(rate.uploadPerSecond)}`
-                              : '空闲'}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="col-traffic">
-                        <div
-                          className="conn-traffic-cell"
-                          title={`下载 ${formatBytes(conn.download)} / 上传 ${formatBytes(conn.upload)}`}
-                        >
-                          <span className="conn-traffic-down">↓ {formatBytes(conn.download)}</span>
-                          <span className="conn-traffic-up">↑ {formatBytes(conn.upload)}</span>
-                        </div>
-                      </td>
-                      <td className="col-duration">
-                        <span className="conn-duration-text">{formatConnectionDuration(conn.start, nowMs)}</span>
-                      </td>
-                      <td className="col-action">
-                        <button
-                          type="button"
-                          className="conn-close-btn"
-                          aria-label={`断开 ${target}`}
-                          disabled={closingIds.has(conn.id)}
-                          onClick={() => void handleCloseOne(conn.id)}
-                        >
-                          断开
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
+              <tbody>{renderTableBody()}</tbody>
             </table>
           </div>
         )}

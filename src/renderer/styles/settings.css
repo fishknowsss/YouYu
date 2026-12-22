@@ -132,7 +132,17 @@
   justify-content: space-between;
   gap: 14px;
   padding: 9px 14px;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
+  border-bottom: 1px solid color-mix(in oklab, var(--line) 76%, transparent);
+}
+
+.settings-network-tab .settings-group {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.settings-network-tab .settings-item-row {
+  min-height: 48px;
+  padding: 7px 14px;
 }
 
 .settings-item-row:last-child {
@@ -427,8 +437,6 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 2px;
-  scrollbar-width: thin;
-  scrollbar-color: #c9b7df transparent;
 }
 
 .subscription-item {

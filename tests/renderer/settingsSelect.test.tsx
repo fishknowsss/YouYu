@@ -3,12 +3,12 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SettingsSegmented, TunSegmented } from '../../src/renderer/desktop/SettingsControls';
-import { isEditableShortcutTarget } from '../../src/renderer/hooks/useAdvancedModeShortcut';
+import { SettingsSegmented, SettingsSwitch } from '../../src/renderer/desktop/SettingsControls';
+import { isEditableShortcutTarget } from '../../src/renderer/hooks/useAppShortcuts';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-describe('SettingsSegmented', () => {
+describe('SettingsSegmented and SettingsSwitch', () => {
   let root: Root | undefined;
   let container: HTMLDivElement | undefined;
 
@@ -51,21 +51,56 @@ describe('SettingsSegmented', () => {
     expect(onChange).toHaveBeenCalledTimes(3);
   });
 
-  it('wraps TUN selection and blocks interaction while disabled', async () => {
+  it('wraps binary segmented selection and blocks interaction while disabled', async () => {
     const onChange = vi.fn();
     await renderSelect(onChange);
     for (const disabled of [true, false]) {
-      await act(async () => root!.render(<TunSegmented checked={false} disabled={disabled} onChange={onChange} />));
+      await act(async () =>
+        root!.render(
+          <SettingsSegmented
+            label="监听端口模式"
+            value="auto"
+            options={[
+              { value: 'auto', label: '自动' },
+              { value: 'custom', label: '自定义' }
+            ]}
+            disabled={disabled}
+            onChange={onChange}
+          />
+        )
+      );
       const choices = container!.querySelectorAll<HTMLButtonElement>('[role="radio"]');
       await act(async () => {
         choices[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
       });
       if (disabled) expect(onChange).not.toHaveBeenCalled();
       else {
-        expect(onChange).toHaveBeenCalledWith(true);
+        expect(onChange).toHaveBeenCalledWith('custom');
         expect(document.activeElement).toBe(choices[1]);
       }
     }
+  });
+
+  it('toggles SettingsSwitch with accessible role and respects disabled state', async () => {
+    const onChange = vi.fn();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () =>
+      root!.render(<SettingsSwitch label="系统代理" checked={true} disabled={false} onChange={onChange} />)
+    );
+    const toggle = container.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="系统代理"]')!;
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    await act(async () => toggle.click());
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(false);
+
+    onChange.mockClear();
+    await act(async () =>
+      root!.render(<SettingsSwitch label="系统代理" checked={false} disabled={true} onChange={onChange} />)
+    );
+    await act(async () => toggle.click());
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('keeps combobox navigation out of the global usage-mode shortcut sequence', () => {

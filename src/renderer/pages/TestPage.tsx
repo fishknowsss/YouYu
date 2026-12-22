@@ -426,6 +426,7 @@ export function getConnectivityCacheKey(snapshot: AppSnapshot): string {
       ruleProfile: snapshot.ruleProfile,
       routing: {
         systemProxy: snapshot.features.systemProxyEnabled,
+        adBlock: snapshot.features.adBlockEnabled ?? true,
         dns: snapshot.features.dnsEnhanced,
         sniffer: snapshot.features.snifferEnabled,
         tun: snapshot.features.tunEnabled,

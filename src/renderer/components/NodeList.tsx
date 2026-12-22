@@ -1,6 +1,6 @@
 import { NodeBandwidth } from '../desktop/NodeBandwidth';
 import { findFastestNodeName, isStrategyGroupNode, type NodeLayout } from '../desktop/NodeControls';
-import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { ProxyNode } from '../../shared/ipc';
 
 type NodeListProps = {
@@ -15,8 +15,21 @@ type NodeListProps = {
   onToggleFavorite?: (name: string) => void;
 };
 
-const windowThreshold = 320;
-const overscan = 8;
+export const NODE_WINDOW_THRESHOLD = 60;
+const NODE_GAP = 8;
+const LIST_ROW_HEIGHT = 60;
+const GRID_ROW_HEIGHT = 82;
+const GRID_MIN_COL_WIDTH = 264;
+const LIST_OVERSCAN_ROWS = 8;
+const GRID_OVERSCAN_ROWS = 4;
+const DEFAULT_VIEWPORT_HEIGHT = 480;
+const DEFAULT_GRID_COLUMNS = 2;
+
+export function resolveGridColumns(containerWidth: number): number {
+  if (!Number.isFinite(containerWidth) || containerWidth <= 0) return DEFAULT_GRID_COLUMNS;
+  const innerWidth = Math.max(0, containerWidth - 2);
+  return Math.max(1, Math.floor((innerWidth + NODE_GAP) / (GRID_MIN_COL_WIDTH + NODE_GAP)));
+}
 
 export function NodeList(props: NodeListProps) {
   const { nodes, layout = 'list', emptyText = '先更新订阅' } = props;
@@ -37,7 +50,9 @@ export function NodeList(props: NodeListProps) {
       count={nodes.length}
     />
   );
-  if (layout === 'list' && nodes.length > windowThreshold) return <WindowedNodes nodes={nodes} row={row} />;
+  if (nodes.length > NODE_WINDOW_THRESHOLD) {
+    return <WindowedNodes nodes={nodes} layout={layout} row={row} />;
+  }
   return (
     <div className={`node-list${layout === 'grid' ? ' is-grid' : ''}`} role="list" aria-label="节点">
       {nodes.map(row)}
@@ -45,58 +60,100 @@ export function NodeList(props: NodeListProps) {
   );
 }
 
-function WindowedNodes({ nodes, row }: { nodes: ProxyNode[]; row: (node: ProxyNode, index: number) => ReactNode }) {
+function WindowedNodes({
+  nodes,
+  layout,
+  row
+}: {
+  nodes: ProxyNode[];
+  layout: NodeLayout;
+  row: (node: ProxyNode, index: number) => ReactNode;
+}) {
   const list = useRef<HTMLDivElement>(null);
-  const [range, setRange] = useState({ start: 0, end: 3 * overscan });
+  const isGrid = layout === 'grid';
+  const rowHeight = isGrid ? GRID_ROW_HEIGHT : LIST_ROW_HEIGHT;
+  const pitch = rowHeight + NODE_GAP;
+  const overscanRows = isGrid ? GRID_OVERSCAN_ROWS : LIST_OVERSCAN_ROWS;
+  const count = nodes.length;
+
+  const [windowState, setWindowState] = useState(() => ({
+    columns: isGrid ? DEFAULT_GRID_COLUMNS : 1,
+    startRow: 0,
+    endRow: Math.ceil(DEFAULT_VIEWPORT_HEIGHT / pitch) + 2 * overscanRows
+  }));
   const [focus, setFocus] = useState<string>();
   const currentIndex = useMemo(() => nodes.findIndex((node) => node.active), [nodes]);
   const focusIndex = useMemo(() => (focus ? nodes.findIndex((node) => node.name === focus) : -1), [nodes, focus]);
-  const count = nodes.length;
 
   useLayoutEffect(() => {
-    const element = list.current!;
+    const element = list.current;
+    if (!element) return;
     const update = () => {
-      const pitch = element.scrollHeight / count;
-      if (!pitch) return;
-      const first = Math.floor(element.scrollTop / pitch / overscan) * overscan;
-      const start = Math.max(0, first - overscan);
-      const end = Math.min(count, first + Math.ceil(element.clientHeight / pitch) + 2 * overscan);
-      setRange((last) => (last.start === start && last.end === end ? last : { start, end }));
+      const columns = isGrid ? resolveGridColumns(element.clientWidth) : 1;
+      const totalRows = Math.max(1, Math.ceil(count / columns));
+      const viewportHeight = element.clientHeight > 0 ? element.clientHeight : DEFAULT_VIEWPORT_HEIGHT;
+      const firstRow = Math.floor(element.scrollTop / pitch);
+      const startRow = Math.max(0, firstRow - overscanRows);
+      const endRow = Math.min(totalRows, Math.ceil((element.scrollTop + viewportHeight) / pitch) + overscanRows);
+      setWindowState((last) =>
+        last.columns === columns && last.startRow === startRow && last.endRow === endRow
+          ? last
+          : { columns, startRow, endRow }
+      );
     };
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : undefined;
+    observer?.observe(element);
     element.addEventListener('scroll', update, { passive: true });
     update();
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       element.removeEventListener('scroll', update);
     };
-  }, [count]);
+  }, [count, isGrid, overscanRows, pitch]);
 
-  const mounted = new Set([0, count - 1, currentIndex, focusIndex - 1, focusIndex, focusIndex + 1]);
-  for (let i = range.start; i < range.end; i++) mounted.add(i);
-  let next = 0;
-  const rows: ReactNode[] = [];
-  for (const index of [...mounted].sort((a, b) => a - b)) {
-    if (index < 0 || index >= count) continue;
-    if (index > next) {
-      rows.push(
+  const columns = isGrid ? Math.max(1, windowState.columns) : 1;
+  const totalRows = Math.max(1, Math.ceil(count / columns));
+  const clampedStartRow = Math.min(windowState.startRow, totalRows - 1);
+  const clampedEndRow = Math.min(totalRows, Math.max(windowState.endRow, clampedStartRow + 1));
+
+  const mountedRows = new Set<number>([0, totalRows - 1]);
+  if (currentIndex >= 0) mountedRows.add(Math.floor(currentIndex / columns));
+  if (focusIndex >= 0) {
+    const focusRow = Math.floor(focusIndex / columns);
+    mountedRows.add(focusRow - 1);
+    mountedRows.add(focusRow);
+    mountedRows.add(focusRow + 1);
+  }
+  for (let r = clampedStartRow; r < clampedEndRow; r += 1) mountedRows.add(r);
+
+  const sortedRows = [...mountedRows].filter((r) => r >= 0 && r < totalRows).sort((a, b) => a - b);
+  let nextRow = 0;
+  const items: ReactNode[] = [];
+  for (const rowIndex of sortedRows) {
+    if (rowIndex > nextRow) {
+      const skippedRows = rowIndex - nextRow;
+      items.push(
         <div
-          key={next}
+          key={`spacer-${nextRow}`}
+          className="node-window-spacer"
           aria-hidden="true"
-          style={{
-            height: 'calc(' + (index - next) + ' * (var(--node-height) + var(--node-gap)) - var(--node-gap))'
-          }}
+          style={{ height: `${skippedRows * pitch - NODE_GAP}px` }}
         />
       );
     }
-    rows.push(row(nodes[index], index));
-    next = index + 1;
+    const rowStart = rowIndex * columns;
+    const rowEnd = Math.min(count, rowStart + columns);
+    for (let index = rowStart; index < rowEnd; index += 1) {
+      items.push(row(nodes[index], index));
+    }
+    nextRow = rowIndex + 1;
   }
+
   return (
     <div
       ref={list}
-      className="node-list windowed"
+      className={isGrid ? 'node-list is-grid windowed' : 'node-list windowed'}
+      style={isGrid ? ({ '--node-grid-cols': columns } as CSSProperties) : undefined}
       role="list"
       aria-label="节点"
       onFocusCapture={(event) => {
@@ -107,7 +164,7 @@ function WindowedNodes({ nodes, row }: { nodes: ProxyNode[]; row: (node: ProxyNo
         if (!event.currentTarget.contains(event.relatedTarget)) setFocus(undefined);
       }}
     >
-      {rows}
+      {items}
     </div>
   );
 }
@@ -147,7 +204,9 @@ const NodeRow = memo(function NodeRow({
     <div className={className} role="listitem" aria-posinset={index + 1} aria-setsize={count}>
       <button className="node-main" disabled={selectionDisabled} aria-pressed={active} onClick={() => onSelect(name)}>
         <span className="node-name">
-          <span className="node-name-text">{name}</span>
+          <span className="node-name-text" title={name}>
+            {name}
+          </span>
           {active && <span className="node-current-mark">当前</span>}
           {fastest && <span className="mac-node-fastest-mark">最快</span>}
         </span>

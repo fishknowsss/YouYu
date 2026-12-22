@@ -27,6 +27,7 @@ export type SettingsProps = {
   activeTab?: SettingsTabKey;
   showCloudTab?: boolean;
   subscriptionFocusNonce?: number;
+  subscriptionFocusKind?: 'url' | 'manual';
   onTabChange?: (tab: SettingsTabKey) => void;
   onRepair: () => void;
   onSave: (settings: AppSettingsInput) => void;
@@ -67,6 +68,7 @@ function SettingsView({
   activeTab,
   showCloudTab,
   subscriptionFocusNonce = 0,
+  subscriptionFocusKind = 'url',
   onTabChange,
   onRepair,
   onSave,
@@ -189,6 +191,7 @@ function SettingsView({
               busy={busy}
               operationKind={operationKind}
               focusNonce={subscriptionFocusNonce}
+              focusKind={subscriptionFocusKind}
               onSave={onSave}
               onCancelSave={onCancelSave}
               onSaveProfile={onSaveSubscriptionProfile}
@@ -248,6 +251,7 @@ function areSettingsPropsEqual(previous: SettingsProps, next: SettingsProps): bo
     previous.activeTab === next.activeTab &&
     previous.showCloudTab === next.showCloudTab &&
     previous.subscriptionFocusNonce === next.subscriptionFocusNonce &&
+    previous.subscriptionFocusKind === next.subscriptionFocusKind &&
     previous.onTabChange === next.onTabChange &&
     previous.onRepair === next.onRepair &&
     previous.onSave === next.onSave &&
@@ -296,6 +300,7 @@ export function getSettingsRenderKey(snapshot: AppSnapshot): string {
     },
     features: {
       systemProxyEnabled: snapshot.features.systemProxyEnabled,
+      adBlockEnabled: snapshot.features.adBlockEnabled ?? true,
       dnsEnhanced: snapshot.features.dnsEnhanced,
       snifferEnabled: snapshot.features.snifferEnabled,
       tunEnabled: snapshot.features.tunEnabled,

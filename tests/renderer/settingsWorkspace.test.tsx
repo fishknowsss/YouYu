@@ -570,4 +570,62 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
     stop();
     vi.unstubAllGlobals();
   });
+
+  it('exposes system proxy and ad-block switches with contextual hints in NetworkTab', async () => {
+    const base = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const onSave = vi.fn();
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    const renderNet = (snap: AppSnapshot) =>
+      act(async () =>
+        root?.render(
+          <Settings
+            snapshot={snap}
+            activeTab="network"
+            busy={false}
+            message={emptyActionMessage}
+            onRepair={vi.fn()}
+            onSave={onSave}
+            onExportDiagnostics={vi.fn()}
+            onCheckUpdate={vi.fn()}
+            onInstallUpdate={vi.fn()}
+          />
+        )
+      );
+
+    await renderNet(base);
+    const sysProxySwitch = container.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="系统代理"]')!;
+    const adBlockSwitch = container.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="广告与追踪拦截"]'
+    )!;
+    expect(sysProxySwitch.getAttribute('aria-checked')).toBe('true');
+    expect(adBlockSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(container.textContent).toContain('自动写入系统代理，关闭后可仅用 TUN 或本地端口');
+    expect(container.textContent).toContain('拦截常见广告与追踪域名');
+
+    await act(async () => sysProxySwitch.click());
+    expect(onSave).toHaveBeenCalledWith({ systemProxyEnabled: false });
+
+    await act(async () => adBlockSwitch.click());
+    expect(onSave).toHaveBeenCalledWith({ adBlockEnabled: false });
+
+    // TUN-only hint when system proxy is off and TUN is on
+    await renderNet({
+      ...base,
+      features: { ...base.features, systemProxyEnabled: false, tunEnabled: true, adBlockEnabled: false }
+    });
+    expect(container.textContent).toContain('已关闭，当前仅通过 TUN 接管流量');
+    expect(adBlockSwitch.getAttribute('aria-checked')).toBe('false');
+
+    // Local-port-only hint + subscription-profile ad-block note
+    await renderNet({
+      ...base,
+      ruleProfile: 'subscription',
+      features: { ...base.features, systemProxyEnabled: false, tunEnabled: false, adBlockEnabled: true }
+    });
+    expect(container.textContent).toContain('已关闭，当前仅监听本地端口供手动配置');
+    expect(container.textContent).toContain('仅智能规则模式生效');
+  });
 });

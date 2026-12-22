@@ -78,6 +78,18 @@ describe('renderer page render keys', () => {
     expect(
       getSettingsRenderKey({
         ...snapshot,
+        features: { ...snapshot.features, systemProxyEnabled: !snapshot.features.systemProxyEnabled }
+      })
+    ).not.toBe(baseKey);
+    expect(
+      getSettingsRenderKey({
+        ...snapshot,
+        features: { ...snapshot.features, adBlockEnabled: false }
+      })
+    ).not.toBe(baseKey);
+    expect(
+      getSettingsRenderKey({
+        ...snapshot,
         update: { ...snapshot.update, status: 'checking' }
       })
     ).not.toBe(baseKey);

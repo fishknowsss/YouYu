@@ -5,17 +5,14 @@ import { BrandMark } from '../../src/renderer/components/BrandMark';
 import { afterEach, expect, it, vi } from 'vitest';
 import { hideMainWindow, installNativeBridge } from '../../src/renderer/desktop/bridge';
 
-const showGlass = vi.hoisted(() => vi.fn());
 vi.mock('../../src/renderer/desktop/appearance', () => ({ followSystemTheme: () => () => {} }));
 vi.mock('../../src/renderer/desktop/mainWindow', () => ({
   App: () => null,
-  deferGlassUntilShown: () => showGlass,
   installDesktopShell: () => {},
   liveBusiness: () => ({})
 }));
 
 afterEach(() => {
-  showGlass.mockClear();
   window.dispatchEvent(new Event('pagehide'));
   document.body.replaceChildren();
   delete document.documentElement.dataset.platform;
@@ -76,9 +73,6 @@ it.each(['easy-power-button', 'mac-titlebar-brand'])('waits for WebView2 to pain
   expect(disconnect).toHaveBeenCalledOnce();
   icon.dispatchEvent(new Event('error'));
   expect(call).toHaveBeenCalledExactlyOnceWith('Desktop.Invoke', 'mainReady', { value: true });
-  expect(showGlass).not.toHaveBeenCalled();
-  await Promise.resolve();
-  expect(showGlass).toHaveBeenCalledOnce();
 });
 
 it.each(['win32', 'darwin'])('waits for decoding and a paint on %s without Element Timing', async (platform) => {
@@ -105,12 +99,10 @@ it.each(['win32', 'darwin'])('waits for decoding and a paint on %s without Eleme
   expect(call).toHaveBeenCalledExactlyOnceWith('Desktop.Invoke', 'mainReady', { value: true });
 });
 
-it('decodes the visible Mac icon and defers glass until the host has presented the window', async () => {
+it('decodes the visible Mac icon before notifying the native host that the window is ready', async () => {
   const { root, call } = await openWindow('darwin');
   const frames: FrameRequestCallback[] = [];
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
-  let shown!: () => void;
-  call.mockReturnValueOnce(new Promise<void>((resolve) => (shown = resolve)));
   root.innerHTML = `<div class="app-shell">
     <aside hidden><img class="brand-mark"></aside>
     <div class="mac-titlebar-brand"><img class="brand-mark"></div>
@@ -125,10 +117,6 @@ it('decodes the visible Mac icon and defers glass until the host has presented t
   frames.shift()!(0);
   frames.shift()!(16);
   expect(call).toHaveBeenCalledExactlyOnceWith('Desktop.Invoke', 'mainReady', { value: true });
-  expect(showGlass).not.toHaveBeenCalled();
-  shown();
-  await Promise.resolve();
-  expect(showGlass).toHaveBeenCalledOnce();
 });
 
 it('shows the Windows error page without acknowledging a successful installation', async () => {
@@ -136,8 +124,6 @@ it('shows the Windows error page without acknowledging a successful installation
   root.innerHTML = '<div class="renderer-error-state"></div>';
   await Promise.resolve();
   expect(call).toHaveBeenCalledExactlyOnceWith('Desktop.Invoke', 'mainReady', { value: false });
-  await Promise.resolve();
-  expect(showGlass).not.toHaveBeenCalled();
 });
 
 it('waits for the replacement icon when the first Windows shell changes before paint', async () => {

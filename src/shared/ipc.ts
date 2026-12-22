@@ -4,8 +4,6 @@ export type MihomoMode = 'rule' | 'global' | 'direct';
 export type StrategyKey = 'manual' | 'auto' | 'fallback' | 'load-balance' | 'direct';
 export type RuleProfile = 'ruleset' | 'subscription';
 export type SettingsSaveIntent = 'easy-start' | 'advanced-save';
-export type PreferredNodeRegion = 'auto' | 'jp' | 'hk' | 'tw' | 'sg' | 'us' | 'kr';
-export type RegionFallback = 'strict' | 'global';
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type CloseBehavior = 'tray' | 'quit';
 export type MenuBarDisplay = 'icon' | 'speed' | 'region';
@@ -59,26 +57,7 @@ export type ConnectionsSnapshot = {
   downloadTotal: number;
   connections: ActiveConnection[];
 };
-export type RemoteControlConfig = {
-  version: number;
-  enabled: boolean;
-  configSource?: 'global' | 'user';
-  canEditManagedConfig?: boolean;
-  subscriptionUrl?: string;
-  ruleProfile?: RuleProfile;
-  preferredRegion?: PreferredNodeRegion;
-  regionFallback?: RegionFallback;
-  preferredNode?: string;
-  preferredStrategy?: StrategyKey;
-  directRules: string[];
-  proxyRules: string[];
-  anomalyThresholdBytes?: number;
-  updatedAt?: string;
-};
-export type PetWindowPosition = {
-  x: number;
-  y: number;
-};
+
 export type DesktopPetState =
   | 'idle'
   | 'walkRight'
@@ -309,6 +288,7 @@ export type AppUpdateSnapshot = {
 
 export type FeatureSettings = {
   systemProxyEnabled: boolean;
+  adBlockEnabled?: boolean;
   dnsEnhanced: boolean;
   snifferEnabled: boolean;
   tunEnabled: boolean;
@@ -323,13 +303,14 @@ export type FeatureSettings = {
   subscriptionRefreshIntervalHours: number;
 };
 
-export type AppSettingsInput = Partial<FeatureSettings> & {
+export type WritableFeatureSettings = Omit<FeatureSettings, 'dnsEnhanced' | 'snifferEnabled' | 'strictRouteEnabled'>;
+
+export type AppSettingsInput = Partial<WritableFeatureSettings> & {
   subscriptionUrl?: string;
   mode?: MihomoMode;
   strategy?: StrategyKey;
   ruleProfile?: RuleProfile;
   selectedNode?: string | null;
-  petWindow?: PetWindowPosition | null;
 };
 
 export type CloudConfigInput = {

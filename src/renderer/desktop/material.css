@@ -19,38 +19,44 @@ html:is(.youyu-desktop, .youyu-desktop-notice) {
   --interactive-hover-strong: #dcd0ef;
   --success: #16794e;
   --danger: #b42857;
-  --mac-rim: inset 0 0.5px 0 rgb(255 255 255 / 72%);
+  --scrollbar-thumb: #c4b5da;
+  --scrollbar-thumb-hover: #a792c8;
+  --mac-rim: inset 0 0.5px 0 rgb(255 255 255 / 82%);
+  --mac-inner-stroke: inset 0 0 0 0.5px rgb(92 68 134 / 8%);
   --mac-glass: rgb(255 255 255 / 92%);
-  --mac-mode-sheen: transparent;
   --mac-panel-glass: #ffffff;
-  --mac-popover-glass: rgb(253 252 255 / 95%);
-  --mac-popup-tint: #fbf9fe;
+  --mac-panel-surface: linear-gradient(180deg, rgb(255 255 255 / 98%) 0%, rgb(252 250 255 / 94%) 100%);
+  --mac-popover-glass: rgb(253 252 255 / 94%);
+  --mac-floating-surface: linear-gradient(180deg, rgb(255 255 255 / 92%) 0%, rgb(249 246 254 / 86%) 100%);
+  --mac-floating-rim: inset 0 0.5px 0 rgb(255 255 255 / 92%), inset 0 0 0 0.5px rgb(115 70 182 / 10%);
+  --mac-action-sheen: linear-gradient(180deg, rgb(255 255 255 / 18%) 0%, rgb(255 255 255 / 3%) 48%, transparent 100%);
+  --mac-action-rim: inset 0 0.5px 0 rgb(255 255 255 / 28%);
   --mac-selection-glass: #ffffff;
   --mac-selection-edge: #cfc3e3;
   --mac-segment-glass: #6e42b0;
   --mac-compact-background: #f5f3fa;
   --mac-idle-fish-light: 1.02;
   --mac-idle-fish-hover: 1.12;
-  --mac-idle-status: #665e73;
-  --mac-glass-edge: rgb(255 255 255 / 76%);
+  --mac-idle-status: #605573;
+  --mac-glass-edge: rgb(255 255 255 / 80%);
   --mac-glass-shadow: var(--mac-rim), 0 1px 2px rgb(35 22 56 / 6%);
   --mac-floating-shadow: var(--mac-rim), 0 10px 28px rgb(28 18 46 / 12%), 0 2px 6px rgb(28 18 46 / 5%);
   /* Unified 4-tier calm ceramic light-skeuomorphic tokens (Light). */
-  --mac-card-shadow: 0 1px 2px rgb(35 22 56 / 3.5%);
-  --mac-card-hover-shadow: 0 2px 7px rgb(43 25 72 / 5.5%);
+  --mac-card-shadow: inset 0 0.5px 0 rgb(255 255 255 / 72%), 0 1px 2px rgb(35 22 56 / 3.5%);
+  --mac-card-hover-shadow: inset 0 0.5px 0 rgb(255 255 255 / 85%), 0 2px 7px rgb(43 25 72 / 5.5%);
   --mac-track-bg: #f1ecf8;
   --mac-track-border: #dfd7ec;
   --mac-track-shadow: inset 0 1px 1.5px rgb(42 26 72 / 3.5%);
   --mac-btn-bg: linear-gradient(180deg, #ffffff 0%, #faf8fd 100%);
   --mac-btn-bg-hover: linear-gradient(180deg, #ffffff 0%, #f4effb 100%);
   --mac-btn-border: rgb(92 68 134 / 19%);
-  --mac-btn-border-hover: color-mix(in srgb, var(--accent) 50%, var(--line));
+  --mac-btn-border-hover: color-mix(in oklab, var(--accent) 50%, var(--line));
   --mac-btn-shadow: inset 0 0.5px 0 rgb(255 255 255 / 92%), 0 1px 1.5px rgb(35 22 56 / 6%);
   --mac-btn-shadow-hover: inset 0 0.5px 0 rgb(255 255 255 / 95%), 0 1.5px 3px rgb(45 28 76 / 8%);
-  --mac-nav-pill-bg: linear-gradient(180deg, #ffffff 0%, #fcfbfe 100%);
-  --mac-nav-pill-border: rgb(92 68 134 / 14%);
+  --mac-nav-pill-bg: linear-gradient(180deg, #ffffff 0%, #faf8fd 100%);
+  --mac-nav-pill-border: rgb(92 68 134 / 15%);
   --mac-nav-pill-shadow:
-    inset 0 0.5px 0 rgb(255 255 255 / 95%), 0 1px 2.5px rgb(40 24 72 / 8%), 0 0.5px 1px rgb(40 24 72 / 4%);
+    inset 0 0.5px 0 rgb(255 255 255 / 96%), 0 1px 2.5px rgb(40 24 72 / 8%), 0 0.5px 1px rgb(40 24 72 / 4%);
   --mac-tint-btn-bg: linear-gradient(180deg, #f4eefc 0%, #efe6fb 100%);
   --mac-tint-btn-bg-hover: linear-gradient(180deg, #eee4fb 0%, #e6d9f8 100%);
   --mac-tint-btn-border: #cab6e8;
@@ -59,18 +65,18 @@ html:is(.youyu-desktop, .youyu-desktop-notice) {
   --mac-primary-bg: linear-gradient(180deg, #794dc0 0%, #6d41b3 100%);
   --mac-primary-bg-hover: linear-gradient(180deg, #8356c9 0%, #7548bc 100%);
   --mac-primary-border: rgb(74 34 136 / 30%);
-  --mac-primary-shadow: inset 0 0.5px 0 rgb(255 255 255 / 22%), 0 1.5px 4px rgb(86 44 156 / 18%);
-  --mac-segment-shadow: inset 0 0.5px 0 rgb(255 255 255 / 20%), 0 1px 2.5px rgb(68 34 128 / 18%);
+  --mac-primary-shadow: inset 0 0.5px 0 rgb(255 255 255 / 24%), 0 1.5px 4px rgb(86 44 156 / 18%);
+  --mac-segment-shadow: inset 0 0.5px 0 rgb(255 255 255 / 22%), 0 1px 2.5px rgb(68 34 128 / 18%);
   --mac-danger-btn-bg: linear-gradient(180deg, #fdf3f7 0%, #faebf1 100%);
   --mac-danger-btn-bg-hover: linear-gradient(180deg, #fae8ef 0%, #f5dde7 100%);
   --mac-danger-btn-border: #e4b8ca;
   --mac-danger-btn-color: #9e2550;
   --mac-danger-btn-shadow: inset 0 0.5px 0 rgb(255 255 255 / 78%), 0 1px 1.5px rgb(140 30 68 / 6%);
   --mac-active-node-bg: linear-gradient(180deg, #f7f3fe 0%, #f2eafc 100%);
-  --mac-active-node-border: color-mix(in srgb, var(--accent) 40%, var(--line));
+  --mac-active-node-border: color-mix(in oklab, var(--accent) 40%, var(--line));
   --mac-active-node-shadow: inset 0 0.5px 0 rgb(255 255 255 / 78%), 0 2px 7px rgb(115 70 182 / 7%);
   --mac-active-node-bw-bg: linear-gradient(180deg, #ffffff 0%, #faf8fd 100%);
-  --mac-active-node-bw-border: color-mix(in srgb, var(--accent) 26%, var(--line));
+  --mac-active-node-bw-border: color-mix(in oklab, var(--accent) 26%, var(--line));
   --mac-disabled-bg: #f4f0fa;
   --mac-disabled-border: #e3dced;
   --mac-disabled-color: var(--ink-soft);
@@ -103,6 +109,7 @@ html:is(.youyu-desktop, .youyu-desktop-notice) {
   color-scheme: light;
   accent-color: var(--accent);
 }
+
 :where(html.youyu-desktop, html.youyu-desktop-notice) .mac-material {
   position: absolute;
   inset: 0;
@@ -112,44 +119,32 @@ html:is(.youyu-desktop, .youyu-desktop-notice) {
   background: var(--mac-material-fill, var(--mac-glass));
 }
 
-:where(html.youyu-desktop, html.youyu-desktop-notice) .mac-material[data-glass-ready]::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -2;
-  border-radius: inherit;
-  background: var(--mac-material-fill, var(--mac-glass));
+:where(html.youyu-desktop, html.youyu-desktop-notice) .mac-material[data-material='panel'] {
+  background: var(--mac-panel-surface);
+  box-shadow: var(--mac-rim), var(--mac-inner-stroke);
 }
 
-.youyu-desktop :is(.connection-card, .nav-list, .settings-select-trigger) > .mac-material[data-glass-ready] > canvas {
-  opacity: 0.3;
+:where(html.youyu-desktop, html.youyu-desktop-notice) .mac-material[data-material='control'] {
+  background: var(--mac-btn-bg);
+  box-shadow: var(--mac-rim), var(--mac-inner-stroke);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  :where(html.youyu-desktop, html.youyu-desktop-notice)
-    :where([data-youyu-floating])
-    .mac-material[data-glass-ready]
-    > canvas {
-    animation: mac-glass-appear 120ms ease-out;
-  }
-}
-
-@keyframes mac-glass-appear {
-  from {
-    opacity: 0;
-  }
+:where(html.youyu-desktop, html.youyu-desktop-notice) .mac-material[data-material='action'] {
+  z-index: 0;
+  background: var(--mac-action-sheen);
+  box-shadow: var(--mac-action-rim);
 }
 
 :where(html.youyu-desktop, html.youyu-desktop-notice) [data-youyu-floating] {
   isolation: isolate;
 }
 
-:where(html.youyu-desktop, html.youyu-desktop-notice) [data-youyu-floating] .mac-material {
-  --glass-tint: var(--mac-popup-tint);
-  --mac-material-fill: transparent;
-  /* The glass canvas samples beyond the surface. Keep its extra pixels
-     out of the parent's scrollable area without clipping real content. */
-  overflow: clip;
+:where(html.youyu-desktop, html.youyu-desktop-notice) [data-youyu-floating] > .mac-material[data-material='floating'] {
+  --mac-material-fill: var(--mac-popover-glass);
+  background: var(--mac-floating-surface);
+  -webkit-backdrop-filter: blur(22px) saturate(1.42);
+  backdrop-filter: blur(22px) saturate(1.42);
+  box-shadow: var(--mac-floating-rim);
 }
 
 .youyu-desktop-notice .user-notice-layer.desktop {
@@ -166,15 +161,16 @@ html:is(.youyu-desktop, .youyu-desktop-notice) {
   gap: 8px 10px;
   border: 1px solid rgb(115 70 182 / 16%);
   border-radius: 15px;
-  background: rgb(253 252 255 / 96%);
-  backdrop-filter: blur(28px) saturate(1.45);
+  background: rgb(253 252 255 / 92%);
+  -webkit-backdrop-filter: blur(24px) saturate(1.45);
+  backdrop-filter: blur(24px) saturate(1.45);
   box-shadow: var(--mac-floating-shadow);
-  --mac-material-fill: rgb(253 252 255 / 96%);
+  --mac-material-fill: rgb(253 252 255 / 94%);
 }
 :is(.youyu-desktop, .youyu-desktop-notice) .user-notice-banner.warning {
   border-color: rgb(184 126 30 / 26%);
-  background: rgb(255 252 246 / 96%);
-  --mac-material-fill: rgb(255 252 246 / 96%);
+  background: rgb(255 252 246 / 94%);
+  --mac-material-fill: rgb(255 252 246 / 94%);
 }
 :is(.youyu-desktop, .youyu-desktop-notice) .user-notice-mark {
   width: 26px;
@@ -182,7 +178,7 @@ html:is(.youyu-desktop, .youyu-desktop-notice) {
   margin-top: 1px;
   font-size: 13px;
   color: var(--accent-strong);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  background: color-mix(in oklab, var(--accent) 12%, transparent);
 }
 :is(.youyu-desktop, .youyu-desktop-notice) .user-notice-banner.warning .user-notice-mark {
   color: #a66208;
@@ -222,17 +218,17 @@ html:is(.youyu-desktop, .youyu-desktop-notice) {
 /* Both window roles load this sheet. Keep dark tokens after their light defaults. */
 html:where([data-theme='dark']):is(.youyu-desktop, .youyu-desktop-notice) {
   color-scheme: dark;
-  --mac-chrome: #1f1c26;
-  --mac-frame-light: #292433;
-  --mac-frame-line: #363042;
-  --surface: #191720;
-  --surface-raised: #221f2b;
-  --panel: #25222f;
-  --line: #3a3447;
-  --line-strong: #554d68;
+  --mac-chrome: #1d1a25;
+  --mac-frame-light: #292434;
+  --mac-frame-line: #393348;
+  --surface: #17151e;
+  --surface-raised: #201d2a;
+  --panel: #262232;
+  --line: #3b354b;
+  --line-strong: #584f6e;
   --ink: #f3effa;
   --ink-soft: #d5cde2;
-  --muted: #a99db9;
+  --muted: #b8adc9;
   /* Keep the brand purple for primary actions; lift text accents for legibility. */
   --accent-strong: #cba6ff;
   --accent-soft: #332944;
@@ -246,55 +242,61 @@ html:where([data-theme='dark']):is(.youyu-desktop, .youyu-desktop-notice) {
   --danger: #efa2bd;
   --danger-soft: #442838;
   --danger-soft-hover: #563045;
-  --mac-glass: rgb(44 39 55 / 84%);
-  --mac-mode-sheen: transparent;
-  --mac-panel-glass: #282433;
-  --mac-popover-glass: rgb(36 32 45 / 90%);
-  --mac-popup-tint: #252130;
-  --mac-selection-glass: #3f3353;
+  --scrollbar-thumb: #76668d;
+  --scrollbar-thumb-hover: #9681b0;
+  --mac-glass: rgb(44 39 56 / 86%);
+  --mac-panel-glass: #282435;
+  --mac-panel-surface: linear-gradient(180deg, rgb(44 39 58 / 96%) 0%, rgb(36 32 48 / 95%) 100%);
+  --mac-popover-glass: rgb(36 32 47 / 90%);
+  --mac-floating-surface: linear-gradient(180deg, rgb(48 43 63 / 90%) 0%, rgb(35 31 48 / 88%) 100%);
+  --mac-floating-rim: inset 0 0.5px 0 rgb(255 255 255 / 14%), inset 0 0 0 0.5px rgb(255 255 255 / 7%);
+  --mac-action-sheen: linear-gradient(180deg, rgb(255 255 255 / 14%) 0%, rgb(255 255 255 / 2%) 48%, transparent 100%);
+  --mac-action-rim: inset 0 0.5px 0 rgb(255 255 255 / 18%);
+  --mac-selection-glass: #362f47;
   --mac-selection-edge: #604f7c;
   --mac-segment-glass: #7449b6;
-  --mac-compact-background: #1a1822;
+  --mac-compact-background: #181620;
   --mac-idle-fish-light: 1.03;
   --mac-idle-fish-hover: 1.08;
-  --mac-idle-status: #9d96a8;
-  --mac-glass-edge: rgb(255 255 255 / 8%);
+  --mac-idle-status: #afa5c0;
+  --mac-glass-edge: rgb(255 255 255 / 11%);
   --mac-rim: inset 0 0.5px 0 var(--mac-glass-edge);
+  --mac-inner-stroke: inset 0 0 0 0.5px rgb(255 255 255 / 6%);
   --mac-glass-shadow: var(--mac-rim), 0 1px 3px rgb(0 0 0 / 24%);
   --mac-floating-shadow: var(--mac-rim), 0 12px 32px rgb(0 0 0 / 44%), 0 2px 6px rgb(0 0 0 / 22%);
   /* Unified 4-tier calm ceramic light-skeuomorphic tokens (Dark). */
-  --mac-card-shadow: inset 0 0.5px 0 rgb(255 255 255 / 4%), 0 1px 3px rgb(0 0 0 / 20%);
-  --mac-card-hover-shadow: inset 0 0.5px 0 rgb(255 255 255 / 6%), 0 3px 9px rgb(0 0 0 / 26%);
-  --mac-track-bg: #1e1b27;
-  --mac-track-border: #332d41;
-  --mac-track-shadow: inset 0 1px 2px rgb(0 0 0 / 24%);
-  --mac-btn-bg: linear-gradient(180deg, #302a3d 0%, #2b2638 100%);
-  --mac-btn-bg-hover: linear-gradient(180deg, #393248 0%, #322c41 100%);
-  --mac-btn-border: rgb(255 255 255 / 10%);
-  --mac-btn-border-hover: color-mix(in srgb, var(--accent-strong) 44%, rgb(255 255 255 / 12%));
-  --mac-btn-shadow: inset 0 0.5px 0 rgb(255 255 255 / 8%), 0 1px 2px rgb(0 0 0 / 26%);
-  --mac-btn-shadow-hover: inset 0 0.5px 0 rgb(255 255 255 / 10%), 0 1.5px 4px rgb(0 0 0 / 30%);
-  --mac-nav-pill-bg: linear-gradient(180deg, #342d44 0%, #2e283d 100%);
-  --mac-nav-pill-border: rgb(255 255 255 / 9%);
-  --mac-nav-pill-shadow: inset 0 0.5px 0 rgb(255 255 255 / 9%), 0 2px 5px rgb(0 0 0 / 26%);
-  --mac-tint-btn-bg: linear-gradient(180deg, #382c4e 0%, #322746 100%);
-  --mac-tint-btn-bg-hover: linear-gradient(180deg, #43355c 0%, #3b2e52 100%);
-  --mac-tint-btn-border: #644d8c;
+  --mac-card-shadow: inset 0 0.5px 0 rgb(255 255 255 / 7%), 0 1px 3px rgb(0 0 0 / 22%);
+  --mac-card-hover-shadow: inset 0 0.5px 0 rgb(255 255 255 / 10%), 0 3px 9px rgb(0 0 0 / 28%);
+  --mac-track-bg: #1c1925;
+  --mac-track-border: #342e44;
+  --mac-track-shadow: inset 0 1px 2px rgb(0 0 0 / 26%);
+  --mac-btn-bg: linear-gradient(180deg, #322c40 0%, #2b2638 100%);
+  --mac-btn-bg-hover: linear-gradient(180deg, #3b344b 0%, #332d42 100%);
+  --mac-btn-border: rgb(255 255 255 / 11%);
+  --mac-btn-border-hover: color-mix(in oklab, var(--accent-strong) 44%, rgb(255 255 255 / 13%));
+  --mac-btn-shadow: inset 0 0.5px 0 rgb(255 255 255 / 10%), 0 1px 2px rgb(0 0 0 / 26%);
+  --mac-btn-shadow-hover: inset 0 0.5px 0 rgb(255 255 255 / 13%), 0 1.5px 4px rgb(0 0 0 / 30%);
+  --mac-nav-pill-bg: linear-gradient(180deg, #373049 0%, #2f293f 100%);
+  --mac-nav-pill-border: rgb(255 255 255 / 11%);
+  --mac-nav-pill-shadow: inset 0 0.5px 0 rgb(255 255 255 / 12%), 0 2px 5px rgb(0 0 0 / 28%);
+  --mac-tint-btn-bg: linear-gradient(180deg, #392d50 0%, #322747 100%);
+  --mac-tint-btn-bg-hover: linear-gradient(180deg, #44365e 0%, #3c2f54 100%);
+  --mac-tint-btn-border: #664f8e;
   --mac-tint-btn-color: #e2cbff;
-  --mac-tint-btn-shadow: inset 0 0.5px 0 rgb(255 255 255 / 9%), 0 1px 2px rgb(0 0 0 / 26%);
+  --mac-tint-btn-shadow: inset 0 0.5px 0 rgb(255 255 255 / 10%), 0 1px 2px rgb(0 0 0 / 26%);
   --mac-primary-bg: linear-gradient(180deg, #7c50c0 0%, #6d42b0 100%);
   --mac-primary-bg-hover: linear-gradient(180deg, #875bcb 0%, #774cbb 100%);
-  --mac-primary-border: rgb(255 255 255 / 12%);
-  --mac-primary-shadow: inset 0 0.5px 0 rgb(255 255 255 / 13%), 0 2px 5px rgb(0 0 0 / 32%);
-  --mac-segment-shadow: inset 0 0.5px 0 rgb(255 255 255 / 12%), 0 1px 3px rgb(0 0 0 / 30%);
+  --mac-primary-border: rgb(255 255 255 / 14%);
+  --mac-primary-shadow: inset 0 0.5px 0 rgb(255 255 255 / 16%), 0 2px 5px rgb(0 0 0 / 32%);
+  --mac-segment-shadow: inset 0 0.5px 0 rgb(255 255 255 / 15%), 0 1px 3px rgb(0 0 0 / 30%);
   --mac-danger-btn-bg: linear-gradient(180deg, #412635 0%, #39212f 100%);
   --mac-danger-btn-bg-hover: linear-gradient(180deg, #4e2e40 0%, #442737 100%);
   --mac-danger-btn-border: #6e3d58;
   --mac-danger-btn-color: #f3a7c2;
-  --mac-danger-btn-shadow: inset 0 0.5px 0 rgb(255 255 255 / 6%), 0 1px 2px rgb(0 0 0 / 26%);
-  --mac-active-node-bg: linear-gradient(180deg, #332a47 0%, #2d243f 100%);
-  --mac-active-node-border: #6a5390;
-  --mac-active-node-shadow: inset 0 0.5px 0 rgb(255 255 255 / 7%), 0 3px 10px rgb(0 0 0 / 24%);
+  --mac-danger-btn-shadow: inset 0 0.5px 0 rgb(255 255 255 / 8%), 0 1px 2px rgb(0 0 0 / 26%);
+  --mac-active-node-bg: linear-gradient(180deg, #342b49 0%, #2d2440 100%);
+  --mac-active-node-border: #6b5492;
+  --mac-active-node-shadow: inset 0 0.5px 0 rgb(255 255 255 / 9%), 0 3px 10px rgb(0 0 0 / 24%);
   --mac-active-node-bw-bg: linear-gradient(180deg, #3b3150 0%, #342b47 100%);
   --mac-active-node-bw-border: rgb(255 255 255 / 11%);
   --mac-disabled-bg: #1e1b27;
@@ -302,27 +304,27 @@ html:where([data-theme='dark']):is(.youyu-desktop, .youyu-desktop-notice) {
   --mac-disabled-color: var(--muted);
   /* Distinct Settings horizontal segmented slider accents (Dark). */
   --mac-seg-purple-bg: #784cc0;
-  --mac-seg-purple-border: rgb(255 255 255 / 12%);
+  --mac-seg-purple-border: rgb(255 255 255 / 13%);
   --mac-seg-indigo-bg: #4f6cd0;
-  --mac-seg-indigo-border: rgb(255 255 255 / 12%);
+  --mac-seg-indigo-border: rgb(255 255 255 / 13%);
   --mac-seg-emerald-bg: #239162;
-  --mac-seg-emerald-border: rgb(255 255 255 / 12%);
-  --mac-seg-neutral-bg: #352f44;
-  --mac-seg-neutral-border: rgb(255 255 255 / 11%);
+  --mac-seg-emerald-border: rgb(255 255 255 / 13%);
+  --mac-seg-neutral-bg: #363046;
+  --mac-seg-neutral-border: rgb(255 255 255 / 12%);
   --mac-seg-neutral-ink: var(--ink);
   --mac-seg-locked-bg: #2a2535;
   --mac-seg-locked-border: #3b344a;
   --mac-seg-locked-ink: var(--muted);
 }
 :where([data-theme='dark']):is(.youyu-desktop, .youyu-desktop-notice) .user-notice-banner {
-  border-color: rgb(255 255 255 / 13%);
-  background: rgb(35 31 44 / 96%);
-  --mac-material-fill: rgb(35 31 44 / 96%);
+  border-color: rgb(255 255 255 / 14%);
+  background: rgb(35 31 46 / 92%);
+  --mac-material-fill: rgb(35 31 46 / 94%);
 }
 :where([data-theme='dark']):is(.youyu-desktop, .youyu-desktop-notice) .user-notice-banner.warning {
   border-color: rgb(229 195 126 / 28%);
-  background: rgb(42 36 44 / 96%);
-  --mac-material-fill: rgb(42 36 44 / 96%);
+  background: rgb(42 36 46 / 94%);
+  --mac-material-fill: rgb(42 36 46 / 94%);
 }
 :where([data-theme='dark']):is(.youyu-desktop, .youyu-desktop-notice) .user-notice-mark {
   color: var(--accent-strong);
@@ -335,4 +337,19 @@ html:where([data-theme='dark']):is(.youyu-desktop, .youyu-desktop-notice) {
 :where([data-theme='dark']):is(.youyu-desktop, .youyu-desktop-notice) .user-notice-banner.warning .user-notice-confirm {
   color: #1f1708;
   background: var(--warning);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  html:is(.youyu-desktop, .youyu-desktop-notice) {
+    --mac-glass: var(--panel);
+    --mac-panel-glass: var(--panel);
+    --mac-panel-surface: var(--panel);
+    --mac-popover-glass: var(--panel);
+    --mac-floating-surface: var(--panel);
+  }
+  :where(html.youyu-desktop, html.youyu-desktop-notice) [data-youyu-floating] > .mac-material[data-material='floating'],
+  :is(.youyu-desktop, .youyu-desktop-notice) .user-notice-banner {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }

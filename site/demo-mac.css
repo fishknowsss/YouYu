@@ -1,4 +1,4 @@
-/* Web showcase presentation layer for the authentic macOS Liquid Glass demo. */
+/* Web showcase presentation layer for the native macOS desktop demo. */
 html.youyu-desktop {
   --mygo-titlebar-height: 44px;
   --mac-titlebar-height: 44px;
@@ -144,37 +144,6 @@ html.youyu-desktop.is-theme-switching *::after {
     border-color 240ms ease,
     color 200ms ease,
     box-shadow 240ms ease !important;
-}
-
-/* Restore native macOS active pill surfaces when WebGL DesktopMaterial is omitted in web demo. */
-.youyu-desktop .nav-list button {
-  transition:
-    background-color 180ms ease,
-    border-color 180ms ease,
-    color 160ms ease,
-    box-shadow 180ms ease;
-}
-
-.youyu-desktop .nav-list button.active,
-.youyu-desktop .nav-list button[aria-current='page'] {
-  background: var(--mac-nav-pill-bg) !important;
-  border: 1px solid var(--mac-nav-pill-border) !important;
-  box-shadow: var(--mac-nav-pill-shadow) !important;
-}
-
-.youyu-desktop .node-mode-toggle button.active,
-.youyu-desktop .mode-strip button.active {
-  background: var(--mac-primary-bg) !important;
-  color: #ffffff !important;
-  border: 1px solid var(--mac-primary-border) !important;
-  box-shadow: var(--mac-segment-shadow) !important;
-}
-
-html[data-theme='dark'].youyu-desktop .node-mode-toggle button.active,
-html[data-theme='dark'].youyu-desktop .mode-strip button.active {
-  background: linear-gradient(180deg, #8356ce 0%, #6f44b8 100%) !important;
-  color: #ffffff !important;
-  border-color: rgb(255 255 255 / 14%) !important;
 }
 
 /* True 380x420 floating macOS compact window for Easy Mode inside the 900x600 stage. */

@@ -40,42 +40,63 @@ button:disabled {
 .node-list,
 .pet-preview-grid,
 .diagnostics-log,
-.route-test-body {
+.route-test-body,
+.connections-table-wrap,
+.subscription-list {
   scrollbar-width: thin;
-  scrollbar-color: #c9b7df transparent;
+  scrollbar-color: var(--scrollbar-thumb, #c9b7df) transparent;
 }
 
-.node-list::-webkit-scrollbar,
-.pet-preview-grid::-webkit-scrollbar,
-.diagnostics-log::-webkit-scrollbar,
-.route-test-body::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
+@supports not (scrollbar-color: auto) {
+  .node-list,
+  .pet-preview-grid,
+  .diagnostics-log,
+  .route-test-body,
+  .connections-table-wrap,
+  .subscription-list {
+    scrollbar-width: auto;
+  }
 
-.node-list::-webkit-scrollbar-track,
-.pet-preview-grid::-webkit-scrollbar-track,
-.diagnostics-log::-webkit-scrollbar-track,
-.route-test-body::-webkit-scrollbar-track {
-  background: transparent;
-}
+  .node-list::-webkit-scrollbar,
+  .pet-preview-grid::-webkit-scrollbar,
+  .diagnostics-log::-webkit-scrollbar,
+  .route-test-body::-webkit-scrollbar,
+  .connections-table-wrap::-webkit-scrollbar,
+  .subscription-list::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
 
-.node-list::-webkit-scrollbar-thumb,
-.pet-preview-grid::-webkit-scrollbar-thumb,
-.diagnostics-log::-webkit-scrollbar-thumb,
-.route-test-body::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: #c9b7df;
-  background-clip: padding-box;
-}
+  .node-list::-webkit-scrollbar-track,
+  .pet-preview-grid::-webkit-scrollbar-track,
+  .diagnostics-log::-webkit-scrollbar-track,
+  .route-test-body::-webkit-scrollbar-track,
+  .connections-table-wrap::-webkit-scrollbar-track,
+  .subscription-list::-webkit-scrollbar-track {
+    background: transparent;
+  }
 
-.node-list::-webkit-scrollbar-thumb:hover,
-.pet-preview-grid::-webkit-scrollbar-thumb:hover,
-.diagnostics-log::-webkit-scrollbar-thumb:hover,
-.route-test-body::-webkit-scrollbar-thumb:hover {
-  background: #ae93d0;
-  background-clip: padding-box;
+  .node-list::-webkit-scrollbar-thumb,
+  .pet-preview-grid::-webkit-scrollbar-thumb,
+  .diagnostics-log::-webkit-scrollbar-thumb,
+  .route-test-body::-webkit-scrollbar-thumb,
+  .connections-table-wrap::-webkit-scrollbar-thumb,
+  .subscription-list::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: var(--scrollbar-thumb, #c9b7df);
+    background-clip: padding-box;
+  }
+
+  .node-list::-webkit-scrollbar-thumb:hover,
+  .pet-preview-grid::-webkit-scrollbar-thumb:hover,
+  .diagnostics-log::-webkit-scrollbar-thumb:hover,
+  .route-test-body::-webkit-scrollbar-thumb:hover,
+  .connections-table-wrap::-webkit-scrollbar-thumb:hover,
+  .subscription-list::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover, #ae93d0);
+    background-clip: padding-box;
+  }
 }
 
 button:focus-visible,
@@ -213,36 +234,6 @@ textarea:focus-visible {
   font-weight: var(--font-weight-bold);
 }
 
-.usage-switch {
-  width: 100%;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #f1e9fb;
-}
-
-.usage-switch button {
-  min-width: 0;
-  height: 32px;
-  border-radius: 6px;
-  color: var(--ink-soft);
-  background: transparent;
-  font-size: 13px;
-  font-weight: var(--font-weight-bold);
-  transition:
-    background 140ms ease,
-    color 140ms ease,
-    transform 140ms ease;
-}
-
-.usage-switch button.active {
-  color: #fff;
-  background: var(--accent);
-}
-
 .nav-list {
   display: grid;
   align-content: start;
@@ -268,9 +259,7 @@ textarea:focus-visible {
   background: var(--interactive-hover);
 }
 
-.secondary-button:hover:not(:disabled),
-.action-row button:hover:not(:disabled),
-.quick-edit-button:hover:not(:disabled) {
+.secondary-button:hover:not(:disabled) {
   background: var(--interactive-hover);
 }
 

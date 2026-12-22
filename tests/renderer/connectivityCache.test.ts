@@ -76,6 +76,18 @@ describe('connectivity test cache context', () => {
         features: { ...snapshot.features, tunEnabled: !snapshot.features.tunEnabled }
       })
     ).not.toBe(baseKey);
+    expect(
+      getConnectivityCacheKey({
+        ...snapshot,
+        features: { ...snapshot.features, systemProxyEnabled: !snapshot.features.systemProxyEnabled }
+      })
+    ).not.toBe(baseKey);
+    expect(
+      getConnectivityCacheKey({
+        ...snapshot,
+        features: { ...snapshot.features, adBlockEnabled: false }
+      })
+    ).not.toBe(baseKey);
   });
 
   it('keeps recently read contexts when the LRU reaches its capacity', async () => {

@@ -159,10 +159,32 @@ export function NetworkTab({
   }
 
   const primaryLanEndpoint = lanEndpoints[0];
+  const systemProxyEnabled = snapshot.features.systemProxyEnabled;
+  const tunEnabled = snapshot.features.tunEnabled;
+  const adBlockEnabled = snapshot.features.adBlockEnabled ?? true;
+  const systemProxyHint = systemProxyEnabled
+    ? '自动写入系统代理，关闭后可仅用 TUN 或本地端口'
+    : tunEnabled
+      ? '已关闭，当前仅通过 TUN 接管流量'
+      : '已关闭，当前仅监听本地端口供手动配置';
+  const adBlockHint = snapshot.ruleProfile === 'subscription' ? '仅智能规则模式生效' : '拦截常见广告与追踪域名';
 
   return (
     <div className="settings-tab-stack settings-network-tab">
       <div className="settings-group">
+        <div className="settings-item-row">
+          <div className="settings-item-copy">
+            <strong>系统代理</strong>
+            <span>{systemProxyHint}</span>
+          </div>
+          <SettingsSwitch
+            label="系统代理"
+            checked={systemProxyEnabled}
+            disabled={busy}
+            onChange={(next) => onSave({ systemProxyEnabled: next })}
+          />
+        </div>
+
         <div className="settings-item-row">
           <div className="settings-item-copy">
             <strong>TUN 模式</strong>
@@ -170,9 +192,22 @@ export function NetworkTab({
           </div>
           <SettingsSwitch
             label="TUN 模式"
-            checked={snapshot.features.tunEnabled}
+            checked={tunEnabled}
             disabled={busy}
             onChange={(next) => onSave({ tunEnabled: next })}
+          />
+        </div>
+
+        <div className="settings-item-row">
+          <div className="settings-item-copy">
+            <strong>广告与追踪拦截</strong>
+            <span>{adBlockHint}</span>
+          </div>
+          <SettingsSwitch
+            label="广告与追踪拦截"
+            checked={adBlockEnabled}
+            disabled={busy}
+            onChange={(next) => onSave({ adBlockEnabled: next })}
           />
         </div>
 

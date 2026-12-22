@@ -1,5 +1,7 @@
+import { useRef, useState } from 'react';
 import { DesktopMaterial } from '../desktop/Material';
 import type { AppSnapshot } from '../../shared/ipc';
+import { hasActiveSubscriptionSource } from '../../shared/subscription';
 import { updatePresentation } from '../desktop/updatePresentation';
 import { BrandMark } from '../components/BrandMark';
 import { powerAction } from '../desktop/PowerButton';
@@ -15,10 +17,16 @@ const easyConnectionLabels: Record<ConnectionPhase, string> = {
 };
 
 export function EasyHome(props: HomeProps) {
+  const [urlDraft, setUrlDraft] = useState('');
+  const [onboardingError, setOnboardingError] = useState('');
+  const urlInputRef = useRef<HTMLInputElement>(null);
+
   const running = props.snapshot.status === 'running';
   const failed = props.snapshot.status === 'failed';
   const starting = props.busy && props.operationKind === 'start' && !running;
   const stopping = props.busy && props.operationKind === 'stop';
+  const hasSource = hasActiveSubscriptionSource(props.snapshot);
+  const showOnboarding = !hasSource && !running && !props.snapshot.cloudEnabled;
   const action = powerAction(props.snapshot.status, props.busy, props.operationKind);
   const primaryLabel =
     action === 'cancel'
@@ -40,6 +48,7 @@ export function EasyHome(props: HomeProps) {
   const boardClassName = [
     'home-board',
     'easy-board',
+    showOnboarding ? 'is-onboarding' : '',
     running ? 'is-running' : '',
     failed && !starting ? 'is-failed' : '',
     starting ? 'is-starting' : '',
@@ -56,12 +65,38 @@ export function EasyHome(props: HomeProps) {
     .filter(Boolean)
     .join(' ');
 
+  function submitOnboardingUrl() {
+    const trimmed = urlDraft.trim();
+    if (!trimmed) {
+      setOnboardingError('请粘贴订阅地址');
+      urlInputRef.current?.focus();
+      return;
+    }
+    if (!/^https?:\/\/\S+$/i.test(trimmed)) {
+      setOnboardingError('请填写有效的订阅地址');
+      urlInputRef.current?.focus();
+      return;
+    }
+    setOnboardingError('');
+    props.onQuickStart(trimmed);
+  }
+
   function handlePrimaryAction() {
     if (action === 'stop' || action === 'cancel') {
       props.onStop();
       return;
     }
+    if (showOnboarding) {
+      submitOnboardingUrl();
+      return;
+    }
     props.onQuickStart(props.snapshot.subscriptionUrl);
+  }
+
+  function handleOnboardingSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (props.busy) return;
+    submitOnboardingUrl();
   }
 
   return (
@@ -79,7 +114,49 @@ export function EasyHome(props: HomeProps) {
               <BrandMark size="lg" />
             </span>
           </button>
-          <EasyConnectionFeedback phase={connectionPhase} />
+          {showOnboarding ? (
+            <form className="easy-onboarding-card" onSubmit={handleOnboardingSubmit} noValidate>
+              <p className="easy-onboarding-title">添加订阅后即可连接</p>
+              <input
+                ref={urlInputRef}
+                name="easy-subscription-url"
+                type="url"
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                aria-label="订阅地址"
+                placeholder="粘贴订阅地址 https://..."
+                value={urlDraft}
+                disabled={props.busy}
+                onChange={(event) => {
+                  setOnboardingError('');
+                  setUrlDraft(event.target.value);
+                }}
+              />
+              {onboardingError && (
+                <p className="easy-onboarding-error" role="alert">
+                  {onboardingError}
+                </p>
+              )}
+              <div className="easy-onboarding-actions">
+                <button type="submit" className="wide-button" disabled={props.busy}>
+                  {starting ? '连接中' : '保存并连接'}
+                </button>
+                {props.onOpenSubscription && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={props.busy}
+                    onClick={() => props.onOpenSubscription?.('manual')}
+                  >
+                    粘贴节点
+                  </button>
+                )}
+              </div>
+            </form>
+          ) : (
+            <EasyConnectionFeedback phase={connectionPhase} />
+          )}
         </div>
         <div className="easy-notice-stack">
           {props.message.notice && props.message.text && (

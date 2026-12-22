@@ -58,8 +58,7 @@ export async function installNativeBridge(): Promise<ComponentType> {
     };
     api = notice;
   } else {
-    const { App, installDesktopShell, liveBusiness, deferGlassUntilShown } = await import('./mainWindow');
-    const showGlass = native.platform === 'darwin' || native.platform === 'win32' ? deferGlassUntilShown() : undefined;
+    const { App, installDesktopShell, liveBusiness } = await import('./mainWindow');
     Window = App;
     installDesktopShell(mode, professionalScale, (next, animated) =>
       native.call<boolean>('Desktop.ResizeMain', next, animated)
@@ -88,8 +87,7 @@ export async function installNativeBridge(): Promise<ComponentType> {
         // A late native probe can recover a lost message. DOM insertion by
         // itself is not evidence that the first frame has been painted.
         if (shell) shell.dataset.youyuPainted = 'true';
-        const shown = invoke('mainReady', { value: mounted });
-        if (showGlass && mounted) void shown.then(showGlass, showGlass);
+        void invoke('mainReady', { value: mounted });
       };
       if (!mounted) return present();
       const icon = root.querySelector<HTMLImageElement>(

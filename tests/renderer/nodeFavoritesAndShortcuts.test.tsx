@@ -8,6 +8,8 @@ import { App } from '../../src/renderer/App';
 import { emptyActionMessage } from '../../src/renderer/actionMessages';
 import { useAppShortcuts } from '../../src/renderer/hooks/useAppShortcuts';
 import { buildRegionTabs, sortNodes } from '../../src/renderer/desktop/NodeControls';
+import { NodeList, resolveGridColumns } from '../../src/renderer/components/NodeList';
+import { EasyHome } from '../../src/renderer/pages/EasyHome';
 import { NodeSelect } from '../../src/renderer/pages/NodeSelect';
 import { ProHome } from '../../src/renderer/pages/ProHome';
 import { formatSubscriptionCompactText, formatSubscriptionInfo } from '../../src/renderer/utils/subscriptionInfo';
@@ -326,5 +328,169 @@ describe('unified keyboard and native shortcuts', () => {
     expect(onUsageModeChange).not.toHaveBeenCalled();
     expect(onRefreshSubscription).not.toHaveBeenCalled();
     expect(onHideMain).not.toHaveBeenCalled();
+  });
+});
+
+describe('NodeList virtualization and EasyHome zero-subscription onboarding', () => {
+  it('virtualizes both grid and list node views, preserves active node, and sets single-line title tooltips', async () => {
+    expect(resolveGridColumns(0)).toBe(2);
+    expect(resolveGridColumns(560)).toBe(2);
+    expect(resolveGridColumns(840)).toBe(3);
+
+    const nodes: ProxyNode[] = Array.from({ length: 180 }, (_, index) => ({
+      name: `超长节点名称演示线路-${String(index).padStart(3, '0')}-IPLC-Premium`,
+      delay: 40 + (index % 200),
+      active: index === 150
+    }));
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    // Grid layout virtualization
+    await act(async () =>
+      root?.render(
+        <NodeList
+          nodes={nodes}
+          layout="grid"
+          selectionBusy={false}
+          testingBusy={false}
+          onSelect={vi.fn()}
+          onTestNode={vi.fn()}
+        />
+      )
+    );
+
+    const gridList = container.querySelector<HTMLDivElement>('.node-list')!;
+    expect(gridList.classList.contains('is-grid')).toBe(true);
+    expect(gridList.classList.contains('windowed')).toBe(true);
+    const mountedGridNodes = container.querySelectorAll('.node');
+    expect(mountedGridNodes.length).toBeGreaterThan(0);
+    expect(mountedGridNodes.length).toBeLessThan(nodes.length);
+    expect(container.querySelectorAll('.node-window-spacer').length).toBeGreaterThan(0);
+    // Active node (#150) stays mounted and every node name exposes full text via title
+    expect(container.querySelector('.node.active .node-name-text')?.getAttribute('title')).toBe(nodes[150].name);
+    expect(mountedGridNodes[0].querySelector('.node-name-text')?.getAttribute('title')).toBe(nodes[0].name);
+
+    // Scroll grid down -> mounts middle rows cleanly
+    Object.defineProperty(gridList, 'clientWidth', { configurable: true, value: 840 });
+    Object.defineProperty(gridList, 'clientHeight', { configurable: true, value: 450 });
+    Object.defineProperty(gridList, 'scrollTop', { configurable: true, value: 90 * 30 });
+    await act(async () => {
+      gridList.dispatchEvent(new Event('scroll'));
+    });
+    const scrolledNames = [...container.querySelectorAll('.node-name-text')].map((el) => el.textContent);
+    expect(scrolledNames).toContain(nodes[90].name);
+    expect(scrolledNames).not.toContain(nodes[10].name);
+
+    // List layout virtualization also caps mounted DOM
+    await act(async () =>
+      root?.render(
+        <NodeList
+          nodes={nodes}
+          layout="list"
+          selectionBusy={false}
+          testingBusy={false}
+          onSelect={vi.fn()}
+          onTestNode={vi.fn()}
+        />
+      )
+    );
+    const listEl = container.querySelector<HTMLDivElement>('.node-list')!;
+    expect(listEl.classList.contains('is-grid')).toBe(false);
+    expect(listEl.classList.contains('windowed')).toBe(true);
+    expect(container.querySelectorAll('.node').length).toBeLessThan(nodes.length);
+  });
+
+  it('renders lightweight zero-subscription onboarding in EasyHome with validation and direct save-and-connect', async () => {
+    const emptySnapshot = await createDevYouYuApi().getSnapshot();
+    const onQuickStart = vi.fn();
+    const onOpenSubscription = vi.fn();
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () =>
+      root?.render(
+        <EasyHome
+          usageMode="easy"
+          snapshot={emptySnapshot}
+          busy={false}
+          message={emptyActionMessage}
+          onQuickStart={onQuickStart}
+          onStart={vi.fn()}
+          onStop={vi.fn()}
+          onRepair={vi.fn()}
+          onModeChange={vi.fn()}
+          onStrategyChange={vi.fn()}
+          onOpenNodes={vi.fn()}
+          onOpenSubscription={onOpenSubscription}
+          onUsageModeChange={vi.fn()}
+          onInstallUpdate={vi.fn()}
+        />
+      )
+    );
+
+    expect(container.querySelector('.easy-board')?.classList.contains('is-onboarding')).toBe(true);
+    expect(container.textContent).toContain('添加订阅后即可连接');
+    const submitBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent === '保存并连接'
+    )!;
+    expect(submitBtn).toBeTruthy();
+
+    // Empty submit shows inline validation error without calling onQuickStart
+    await act(async () => submitBtn.click());
+    expect(onQuickStart).not.toHaveBeenCalled();
+    expect(container.querySelector('.easy-onboarding-error')?.textContent).toContain('请粘贴订阅地址');
+
+    // Invalid URL rejected inline
+    const urlInput = container.querySelector<HTMLInputElement>('input[name="easy-subscription-url"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      setter?.call(urlInput, 'not-a-valid-url');
+      urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => submitBtn.click());
+    expect(onQuickStart).not.toHaveBeenCalled();
+    expect(container.querySelector('.easy-onboarding-error')?.textContent).toContain('请填写有效的订阅地址');
+
+    // Valid URL triggers direct save-and-connect via onQuickStart
+    await act(async () => {
+      setter?.call(urlInput, '  https://example.com/my-sub  ');
+      urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => submitBtn.click());
+    expect(onQuickStart).toHaveBeenCalledExactlyOnceWith('https://example.com/my-sub');
+
+    // Secondary action opens manual node paste editor
+    const pasteBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent === '粘贴节点'
+    )!;
+    await act(async () => pasteBtn.click());
+    expect(onOpenSubscription).toHaveBeenCalledExactlyOnceWith('manual');
+
+    // Once subscription is present, onboarding card hides cleanly
+    await act(async () =>
+      root?.render(
+        <EasyHome
+          usageMode="easy"
+          snapshot={{ ...emptySnapshot, subscriptionUrl: 'https://example.com/my-sub' }}
+          busy={false}
+          message={emptyActionMessage}
+          onQuickStart={onQuickStart}
+          onStart={vi.fn()}
+          onStop={vi.fn()}
+          onRepair={vi.fn()}
+          onModeChange={vi.fn()}
+          onStrategyChange={vi.fn()}
+          onOpenNodes={vi.fn()}
+          onOpenSubscription={onOpenSubscription}
+          onUsageModeChange={vi.fn()}
+          onInstallUpdate={vi.fn()}
+        />
+      )
+    );
+    expect(container.querySelector('.easy-onboarding-card')).toBeNull();
+    expect(container.querySelector('.easy-connection-feedback')).toBeTruthy();
   });
 });

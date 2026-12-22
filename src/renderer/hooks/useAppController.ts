@@ -56,6 +56,7 @@ const emptySnapshot: AppSnapshot = {
   ruleProfile: 'ruleset',
   features: {
     systemProxyEnabled: true,
+    adBlockEnabled: true,
     dnsEnhanced: true,
     snifferEnabled: true,
     tunEnabled: false,
@@ -115,6 +116,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const [settingsTab, setSettingsTab] = useState<SettingsTabKey>(readInitialSettingsTab);
   const [cloudTabRevealed, setCloudTabRevealed] = useState(false);
   const [subscriptionFocusNonce, setSubscriptionFocusNonce] = useState(0);
+  const [subscriptionFocusKind, setSubscriptionFocusKind] = useState<'url' | 'manual'>('url');
   const [snapshot, setSnapshot] = useState<AppSnapshot>(emptySnapshot);
   const [busy, setBusy] = useState(false);
   const [operationKind, setOperationKind] = useState<OperationKind | undefined>(undefined);
@@ -289,11 +291,15 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   useEffect(() => scheduleTransientMessageClear(cloudMessage, setCloudMessage), [cloudMessage]);
   useEffect(() => scheduleTransientMessageClear(settingsMessage, setSettingsMessage), [settingsMessage]);
 
-  const openSubscription = useCallback(() => {
-    setSettingsTab('subscription');
-    setSubscriptionFocusNonce((count) => count + 1);
-    pageActions.changeUsageMode('advanced', 'settings');
-  }, [pageActions]);
+  const openSubscription = useCallback(
+    (kind: 'url' | 'manual' = 'url') => {
+      setSettingsTab('subscription');
+      setSubscriptionFocusKind(kind);
+      setSubscriptionFocusNonce((count) => count + 1);
+      pageActions.changeUsageMode('advanced', 'settings');
+    },
+    [pageActions]
+  );
 
   const quickStart = useCallback(
     async (subscriptionUrl: string) => {
@@ -773,6 +779,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     setSettingsTab,
     showCloudTab: Boolean(snapshot.cloudEnabled || cloudTabRevealed),
     subscriptionFocusNonce,
+    subscriptionFocusKind,
     snapshot,
     busy,
     operationKind,
@@ -792,6 +799,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     changeUsageMode: pageActions.changeUsageMode,
     handleAdvancedUnlockClick: pageActions.handleAdvancedUnlockClick,
     openCloud,
+    openSubscription,
     cancelCloud,
     registerTrafficIdentity,
     acknowledgeUserNotice,

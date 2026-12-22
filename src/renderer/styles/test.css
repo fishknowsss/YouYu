@@ -260,7 +260,6 @@
 
 .route-test-row .is-empty {
   color: var(--muted);
-  opacity: 0.56;
   font-weight: 500;
 }
 

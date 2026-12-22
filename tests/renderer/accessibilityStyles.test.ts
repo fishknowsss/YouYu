@@ -5,40 +5,176 @@ import postcss from 'postcss';
 import { describe, expect, it } from 'vitest';
 
 const tokensSource = readFileSync(new URL('../../src/renderer/styles/tokens.css', import.meta.url), 'utf8');
+const materialSource = readFileSync(new URL('../../src/renderer/desktop/material.css', import.meta.url), 'utf8');
+const testCssSource = readFileSync(new URL('../../src/renderer/styles/test.css', import.meta.url), 'utf8');
 const rendererDir = fileURLToPath(new URL('../../src/renderer', import.meta.url));
+const demoMacCssPath = fileURLToPath(new URL('../../site/demo-mac.css', import.meta.url));
 
-const namedColors = {
-  accent: readToken('--accent'),
-  accentStrong: readToken('--accent-strong'),
-  accentSoft: readToken('--accent-soft'),
-  surface: readToken('--surface'),
-  surfaceRaised: readToken('--surface-raised'),
-  inkSoft: readToken('--ink-soft'),
-  muted: readToken('--muted'),
-  success: readToken('--success'),
-  warning: readToken('--warning'),
-  danger: readToken('--danger'),
-  dangerSoft: readToken('--danger-soft')
+const baseTokens = parseBlockTokens(tokensSource, (selector) => selector.trim() === ':root');
+const lightDesktopTokens = {
+  ...baseTokens,
+  ...parseBlockTokens(
+    materialSource,
+    (selector) => selector.includes('youyu-desktop') && !selector.includes("data-theme='dark'")
+  )
 };
+const darkDesktopTokens = {
+  ...lightDesktopTokens,
+  ...parseBlockTokens(
+    materialSource,
+    (selector) => selector.includes("data-theme='dark'") && selector.includes('youyu-desktop')
+  )
+};
+
+function token(map: Record<string, string>, name: string): string {
+  const raw = map[name];
+  if (!raw) throw new Error(`Missing color token: ${name}`);
+  const expanded = expandHex(raw);
+  if (!expanded) throw new Error(`Expected hex color for ${name}, got: ${raw}`);
+  return expanded;
+}
 
 describe('renderer accessibility styles', () => {
   it.each([
-    ['accent text on soft accent', namedColors.accent, namedColors.accentSoft],
-    ['accent text on surface', namedColors.accent, namedColors.surface],
-    ['focus ring on surface', namedColors.accentStrong, namedColors.surface],
-    ['success text on success pill', namedColors.success, '#e3f4ee'],
-    ['warning text on warning surface', namedColors.warning, '#fffaf0'],
-    ['white text on warning action', '#ffffff', namedColors.warning],
-    ['danger text on danger pill', namedColors.danger, '#ffe7f0'],
-    ['danger text on danger surface', namedColors.danger, namedColors.dangerSoft],
-    ['secondary text on raised surface', namedColors.inkSoft, namedColors.surfaceRaised],
-    ['muted text on white', namedColors.muted, '#ffffff']
+    ['base: accent text on soft accent', token(baseTokens, '--accent'), token(baseTokens, '--accent-soft')],
+    ['base: accent text on surface', token(baseTokens, '--accent'), token(baseTokens, '--surface')],
+    ['base: focus ring on surface', token(baseTokens, '--accent-strong'), token(baseTokens, '--surface')],
+    ['base: success text on success pill', token(baseTokens, '--success'), '#e3f4ee'],
+    ['base: warning text on warning surface', token(baseTokens, '--warning'), '#fffaf0'],
+    ['base: white text on warning action', '#ffffff', token(baseTokens, '--warning')],
+    ['base: danger text on danger pill', token(baseTokens, '--danger'), '#ffe7f0'],
+    ['base: danger text on danger surface', token(baseTokens, '--danger'), token(baseTokens, '--danger-soft')],
+    ['base: secondary text on raised surface', token(baseTokens, '--ink-soft'), token(baseTokens, '--surface-raised')],
+    ['base: muted text on white', token(baseTokens, '--muted'), '#ffffff']
   ])('%s meets WCAG AA text contrast', (_name, foreground, background) => {
     expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(4.5);
   });
 
+  it.each([
+    ['light desktop: ink on panel', token(lightDesktopTokens, '--ink'), token(lightDesktopTokens, '--panel')],
+    [
+      'light desktop: ink-soft on surface-raised',
+      token(lightDesktopTokens, '--ink-soft'),
+      token(lightDesktopTokens, '--surface-raised')
+    ],
+    ['light desktop: muted on panel', token(lightDesktopTokens, '--muted'), token(lightDesktopTokens, '--panel')],
+    ['light desktop: muted on surface', token(lightDesktopTokens, '--muted'), token(lightDesktopTokens, '--surface')],
+    [
+      'light desktop: muted on surface-raised',
+      token(lightDesktopTokens, '--muted'),
+      token(lightDesktopTokens, '--surface-raised')
+    ],
+    [
+      'light desktop: muted on track',
+      token(lightDesktopTokens, '--muted'),
+      token(lightDesktopTokens, '--mac-track-bg')
+    ],
+    [
+      'light desktop: accent on accent-soft',
+      token(lightDesktopTokens, '--accent'),
+      token(lightDesktopTokens, '--accent-soft')
+    ],
+    [
+      'light desktop: accent-strong on surface',
+      token(lightDesktopTokens, '--accent-strong'),
+      token(lightDesktopTokens, '--surface')
+    ],
+    ['light desktop: success on running pill', token(lightDesktopTokens, '--success'), '#e8f6ef'],
+    ['light desktop: danger on failed pill', token(lightDesktopTokens, '--danger'), '#fdeef3'],
+    ['light desktop: white on segment pill', '#ffffff', token(lightDesktopTokens, '--mac-segment-glass')],
+    [
+      'light desktop: idle status on compact surface',
+      token(lightDesktopTokens, '--mac-idle-status'),
+      token(lightDesktopTokens, '--mac-compact-background')
+    ],
+    ['light desktop: tint button text', token(lightDesktopTokens, '--mac-tint-btn-color'), '#efe6fb'],
+    ['light desktop: danger button text', token(lightDesktopTokens, '--mac-danger-btn-color'), '#faebf1']
+  ])('%s meets WCAG AA text contrast', (_name, foreground, background) => {
+    expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each([
+    ['dark desktop: ink on panel', token(darkDesktopTokens, '--ink'), token(darkDesktopTokens, '--panel')],
+    ['dark desktop: ink on surface', token(darkDesktopTokens, '--ink'), token(darkDesktopTokens, '--surface')],
+    [
+      'dark desktop: ink-soft on surface-raised',
+      token(darkDesktopTokens, '--ink-soft'),
+      token(darkDesktopTokens, '--surface-raised')
+    ],
+    ['dark desktop: muted on surface', token(darkDesktopTokens, '--muted'), token(darkDesktopTokens, '--surface')],
+    [
+      'dark desktop: muted on surface-raised',
+      token(darkDesktopTokens, '--muted'),
+      token(darkDesktopTokens, '--surface-raised')
+    ],
+    ['dark desktop: muted on panel', token(darkDesktopTokens, '--muted'), token(darkDesktopTokens, '--panel')],
+    ['dark desktop: muted on track', token(darkDesktopTokens, '--muted'), token(darkDesktopTokens, '--mac-track-bg')],
+    [
+      'dark desktop: muted on accent-soft',
+      token(darkDesktopTokens, '--muted'),
+      token(darkDesktopTokens, '--accent-soft')
+    ],
+    [
+      'dark desktop: idle status on compact surface',
+      token(darkDesktopTokens, '--mac-idle-status'),
+      token(darkDesktopTokens, '--mac-compact-background')
+    ],
+    [
+      'dark desktop: accent-strong on panel',
+      token(darkDesktopTokens, '--accent-strong'),
+      token(darkDesktopTokens, '--panel')
+    ],
+    [
+      'dark desktop: accent-strong on accent-soft',
+      token(darkDesktopTokens, '--accent-strong'),
+      token(darkDesktopTokens, '--accent-soft')
+    ],
+    ['dark desktop: success on running badge', token(darkDesktopTokens, '--success'), '#1f3b30'],
+    ['dark desktop: success on test available pill', token(darkDesktopTokens, '--success'), '#244638'],
+    ['dark desktop: warning on panel', token(darkDesktopTokens, '--warning'), token(darkDesktopTokens, '--panel')],
+    [
+      'dark desktop: danger on danger-soft',
+      token(darkDesktopTokens, '--danger'),
+      token(darkDesktopTokens, '--danger-soft')
+    ],
+    ['dark desktop: white on segment pill', '#ffffff', token(darkDesktopTokens, '--mac-segment-glass')],
+    ['dark desktop: tint button text', token(darkDesktopTokens, '--mac-tint-btn-color'), '#392d50'],
+    ['dark desktop: danger button text', token(darkDesktopTokens, '--mac-danger-btn-color'), '#412635']
+  ])('%s meets WCAG AA text contrast', (_name, foreground, background) => {
+    expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('keeps .route-test-row .is-empty readable at WCAG AA contrast in both light and dark desktop themes', () => {
+    const root = postcss.parse(testCssSource);
+    let emptyColor: string | undefined;
+    let emptyOpacity = 1;
+    root.walkRules((rule) => {
+      if (rule.selector.trim() === '.route-test-row .is-empty') {
+        rule.walkDecls((decl) => {
+          const prop = decl.prop.toLowerCase();
+          if (prop === 'color') emptyColor = decl.value.trim();
+          if (prop === 'opacity') emptyOpacity = Number(decl.value.trim());
+        });
+      }
+    });
+    expect(emptyColor).toBe('var(--muted)');
+
+    const lightEffective = blendOver(
+      token(lightDesktopTokens, '--muted'),
+      token(lightDesktopTokens, '--panel'),
+      emptyOpacity
+    );
+    const darkEffective = blendOver(
+      token(darkDesktopTokens, '--muted'),
+      token(darkDesktopTokens, '--panel'),
+      emptyOpacity
+    );
+    expect(contrastRatio(lightEffective, token(lightDesktopTokens, '--panel'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(darkEffective, token(darkDesktopTokens, '--panel'))).toBeGreaterThanOrEqual(4.5);
+  });
+
   it('forbids single-side thick decorative accent stripes on rounded containers and purple focus halos', () => {
-    const cssFiles = collectCssFiles(rendererDir);
+    const cssFiles = [...collectCssFiles(rendererDir), demoMacCssPath];
     expect(cssFiles.length).toBeGreaterThan(0);
     const violations: string[] = [];
 
@@ -79,6 +215,19 @@ describe('renderer accessibility styles', () => {
   });
 });
 
+function parseBlockTokens(source: string, matchSelector: (selector: string) => boolean): Record<string, string> {
+  const tokens: Record<string, string> = {};
+  const root = postcss.parse(source);
+  root.walkRules((rule) => {
+    if (rule.parent?.type === 'atrule') return;
+    if (!matchSelector(rule.selector)) return;
+    rule.walkDecls((decl) => {
+      if (decl.prop.startsWith('--')) tokens[decl.prop] = decl.value.trim();
+    });
+  });
+  return tokens;
+}
+
 function collectCssFiles(dir: string): string[] {
   const results: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -99,10 +248,31 @@ function parseLeadingPx(value: string): number {
   return match ? Number(match[1]) : 0;
 }
 
-function readToken(name: string): string {
-  const value = tokensSource.match(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, 'i'))?.[1];
-  if (!value) throw new Error(`Missing color token: ${name}`);
-  return value;
+function expandHex(value: string): string | undefined {
+  if (/^#[0-9a-f]{6}$/i.test(value)) return value.toLowerCase();
+  if (/^#[0-9a-f]{3}$/i.test(value)) {
+    const [, r, g, b] = value;
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return undefined;
+}
+
+function hexToRgb(color: string): [number, number, number] {
+  return [
+    Number.parseInt(color.slice(1, 3), 16),
+    Number.parseInt(color.slice(3, 5), 16),
+    Number.parseInt(color.slice(5, 7), 16)
+  ];
+}
+
+function blendOver(foreground: string, background: string, alpha: number): string {
+  const [fr, fg, fb] = hexToRgb(foreground);
+  const [br, bg, bb] = hexToRgb(background);
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  const r = clamp(fr * alpha + br * (1 - alpha));
+  const g = clamp(fg * alpha + bg * (1 - alpha));
+  const b = clamp(fb * alpha + bb * (1 - alpha));
+  return `#${[r, g, b].map((c) => c.toString(16).padStart(2, '0')).join('')}`;
 }
 
 function contrastRatio(foreground: string, background: string): number {
@@ -112,7 +282,7 @@ function contrastRatio(foreground: string, background: string): number {
 }
 
 function relativeLuminance(color: string): number {
-  const values = [1, 3, 5].map((offset) => Number.parseInt(color.slice(offset, offset + 2), 16) / 255);
+  const values = hexToRgb(color).map((channel) => channel / 255);
   const [red, green, blue] = values.map((value) =>
     value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
   );

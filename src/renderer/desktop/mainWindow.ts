@@ -3,4 +3,3 @@ import './mainWindowStyles';
 export { App } from '../App';
 export { installDesktopShell } from './shell';
 export { liveBusiness } from './business';
-export { deferGlassUntilShown } from './Material';

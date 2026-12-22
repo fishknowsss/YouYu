@@ -232,4 +232,149 @@ describe('Connections page polling and actions', () => {
     expect(closeConnections).toHaveBeenCalledOnce();
     expect(container.textContent).toContain('暂无活动连接');
   });
+
+  it('prevents stale in-flight polls from flashing back closed connections via mutationEpoch', async () => {
+    vi.useFakeTimers();
+    setDocumentHidden(false);
+    const snapshot = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+
+    const makeConn = (id: string, host: string): ActiveConnection => ({
+      id,
+      host,
+      destinationPort: '443',
+      network: 'tcp',
+      process: 'Chrome',
+      rule: 'DOMAIN-SUFFIX',
+      rulePayload: host,
+      chains: ['日本 01', '节点选择'],
+      upload: 512,
+      download: 1024,
+      start: new Date(Date.now() - 10_000).toISOString()
+    });
+
+    const initialList = [makeConn('c1', 'alpha.example.com'), makeConn('c2', 'beta.example.com')];
+    let resolveStaleSinglePoll: ((value: ConnectionsSnapshot) => void) | undefined;
+    let resolveStaleAllPoll: ((value: ConnectionsSnapshot) => void) | undefined;
+    let pollCount = 0;
+
+    const getConnections = vi.fn((): Promise<ConnectionsSnapshot> => {
+      pollCount += 1;
+      if (pollCount === 1) {
+        return Promise.resolve({ uploadTotal: 1024, downloadTotal: 2048, connections: initialList });
+      }
+      if (pollCount === 2) {
+        return new Promise<ConnectionsSnapshot>((resolve) => {
+          resolveStaleSinglePoll = resolve;
+        });
+      }
+      return new Promise<ConnectionsSnapshot>((resolve) => {
+        resolveStaleAllPoll = resolve;
+      });
+    });
+    const closeConnection = vi.fn(async () => true);
+    const closeConnections = vi.fn(async () => snapshot);
+
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: { getConnections, closeConnection, closeConnections }
+    });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => root?.render(<Connections snapshot={snapshot} />));
+    expect(container.querySelectorAll('tbody tr.connection-row')).toHaveLength(2);
+
+    // Trigger poll #2 so it is in-flight before closing c1
+    await act(async () => vi.advanceTimersByTimeAsync(1200));
+    expect(getConnections).toHaveBeenCalledTimes(2);
+    expect(resolveStaleSinglePoll).toBeTypeOf('function');
+
+    // Close c1 while poll #2 is in flight
+    const closeOne = container.querySelector<HTMLButtonElement>('button[aria-label="断开 alpha.example.com:443"]')!;
+    await act(async () => closeOne.click());
+    expect(container.querySelectorAll('tbody tr.connection-row')).toHaveLength(1);
+
+    // Resolve stale poll #2 that still includes c1 -> must be discarded!
+    await act(async () => {
+      resolveStaleSinglePoll?.({ uploadTotal: 2048, downloadTotal: 4096, connections: initialList });
+      await Promise.resolve();
+    });
+    expect(container.querySelectorAll('tbody tr.connection-row')).toHaveLength(1);
+    expect(container.textContent).not.toContain('alpha.example.com:443');
+    expect(container.textContent).toContain('beta.example.com:443');
+
+    // Trigger poll #3 so it is in-flight before closing all
+    await act(async () => vi.advanceTimersByTimeAsync(1200));
+    expect(getConnections).toHaveBeenCalledTimes(3);
+    expect(resolveStaleAllPoll).toBeTypeOf('function');
+
+    // Close all while poll #3 is in flight
+    const closeAllBtn = container.querySelector<HTMLButtonElement>('.connections-close-all')!;
+    await act(async () => closeAllBtn.click());
+    expect(container.textContent).toContain('暂无活动连接');
+
+    // Resolve stale poll #3 -> must NOT repopulate closed rows
+    await act(async () => {
+      resolveStaleAllPoll?.({ uploadTotal: 4096, downloadTotal: 8192, connections: initialList });
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('暂无活动连接');
+    expect(container.querySelectorAll('tbody tr.connection-row')).toHaveLength(0);
+  });
+
+  it('virtualizes large connection lists with fixed-height spacers, scroll updates, and truncation titles', async () => {
+    const snapshot = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const total = 160;
+    const many: ActiveConnection[] = Array.from({ length: total }, (_, index) => ({
+      id: `conn-${index}`,
+      host: `very-long-service-subdomain-${index}.example.com`,
+      destinationPort: '443',
+      network: 'tcp',
+      process: `ProcessName-${index}`,
+      rule: 'DOMAIN-SUFFIX',
+      rulePayload: `service-${index}.example.com`,
+      chains: ['日本 01', '节点选择'],
+      upload: 1024 * (index + 1),
+      download: 2048 * (index + 1),
+      start: new Date(Date.now() - 10_000).toISOString()
+    }));
+
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: {
+        getConnections: vi.fn(async () => ({ uploadTotal: 100_000, downloadTotal: 200_000, connections: many }))
+      }
+    });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => root?.render(<Connections snapshot={snapshot} />));
+
+    const wrap = container.querySelector<HTMLDivElement>('.connections-table-wrap')!;
+    expect(wrap.classList.contains('is-windowed')).toBe(true);
+    const initialRows = container.querySelectorAll<HTMLTableRowElement>('tbody tr.connection-row');
+    expect(initialRows.length).toBeGreaterThan(0);
+    expect(initialRows.length).toBeLessThan(total);
+    expect(container.querySelectorAll('tbody tr.connections-spacer').length).toBeGreaterThan(0);
+    expect(initialRows[0].querySelector('.conn-target-cell strong')?.getAttribute('title')).toBe(
+      'very-long-service-subdomain-0.example.com:443'
+    );
+
+    // Scroll deep into the list and verify window shifts cleanly
+    Object.defineProperty(wrap, 'clientHeight', { configurable: true, value: 440 });
+    Object.defineProperty(wrap, 'scrollTop', { configurable: true, value: 44 * 100 });
+    await act(async () => {
+      wrap.dispatchEvent(new Event('scroll'));
+    });
+
+    const scrolledIds = [...container.querySelectorAll<HTMLTableRowElement>('tbody tr.connection-row')].map(
+      (tr) => tr.dataset.connectionId
+    );
+    expect(scrolledIds).toContain('conn-100');
+    expect(scrolledIds).not.toContain('conn-0');
+  });
 });

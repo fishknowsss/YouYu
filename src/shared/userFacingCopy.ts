@@ -246,13 +246,6 @@ export function formatLegacyUpdateFailure(message: string | undefined): string {
   return '失败：请稍后重试';
 }
 
-export function classifyUpdateInstallFailure(error: unknown): AppUpdateFailureKind {
-  const message = error instanceof Error ? error.message : String(error);
-  if (isUpdatePermissionFailure(message)) return 'permission-denied';
-  if (isUpdateNetworkFailure(message)) return 'download-failed';
-  return 'installer-launch-failed';
-}
-
 function isUpdatePermissionFailure(message: string, failureKind?: string): boolean {
   if (failureKind === 'permission-denied') return true;
   return /canceled by the user|cancelled by the user|user canceled|user cancelled|1223|elevation (?:was )?denied|用户取消|未允许安装/i.test(

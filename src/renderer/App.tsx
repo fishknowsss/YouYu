@@ -103,6 +103,7 @@ export function App({
             onModeChange={controller.setMode}
             onStrategyChange={controller.selectStrategy}
             onOpenNodes={controller.openNodes}
+            onOpenSubscription={controller.openSubscription}
             onUsageModeChange={controller.changeUsageMode}
             onCheckUpdate={controller.checkForUpdates}
             onInstallUpdate={controller.installUpdate}
@@ -153,6 +154,7 @@ export function App({
             activeTab={controller.settingsTab}
             showCloudTab={controller.showCloudTab}
             subscriptionFocusNonce={controller.subscriptionFocusNonce}
+            subscriptionFocusKind={controller.subscriptionFocusKind}
             onTabChange={controller.setSettingsTab}
             onRepair={controller.settingsRepair}
             onSave={controller.saveSettings}

@@ -35,6 +35,7 @@ type SubscriptionTabProps = {
   busy: boolean;
   operationKind?: OperationKind;
   focusNonce?: number;
+  focusKind?: 'url' | 'manual';
   onSave: (settings: AppSettingsInput) => void;
   onCancelSave?: () => void;
   onSaveProfile?: (input: SubscriptionProfileInput) => Promise<boolean>;
@@ -48,6 +49,7 @@ export function SubscriptionTab({
   busy,
   operationKind,
   focusNonce = 0,
+  focusKind = 'url',
   onSave,
   onCancelSave,
   onSaveProfile,
@@ -97,8 +99,8 @@ export function SubscriptionTab({
     handledFocusNonce.current = focusNonce;
     setValidationError('');
     setPendingDeleteId(null);
-    setEditor((current) => current ?? { kind: 'url', name: '', url: '', nodeLinks: '' });
-  }, [focusNonce, managedConfigLocked]);
+    setEditor((current) => current ?? { kind: focusKind, name: '', url: '', nodeLinks: '' });
+  }, [focusKind, focusNonce, managedConfigLocked]);
 
   useEffect(() => {
     if (editorOpenKey) {

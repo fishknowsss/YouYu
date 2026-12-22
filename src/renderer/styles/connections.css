@@ -100,24 +100,10 @@
   height: 100%;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: #c9b7df transparent;
 }
 
-.connections-table-wrap::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.connections-table-wrap::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.connections-table-wrap::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: #c9b7df;
-  background-clip: padding-box;
+.connections-table-wrap.is-windowed {
+  overflow-anchor: none;
 }
 
 .connections-table {
@@ -187,12 +173,24 @@
   text-align: right;
 }
 
+.connection-row {
+  height: 44px;
+}
+
 .connection-row td {
-  height: 40px;
+  height: 44px;
+  max-height: 44px;
   padding: 4px 8px;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  border-bottom: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
   color: var(--ink);
   vertical-align: middle;
+  overflow: hidden;
+}
+
+.connections-spacer td {
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
 }
 
 .connection-row:last-child td {
@@ -301,6 +299,10 @@
 }
 
 .conn-proto {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
   font-size: 10.5px;
   font-weight: 600;

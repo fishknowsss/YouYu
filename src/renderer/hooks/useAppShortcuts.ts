@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { PageKey, UsageMode } from '../components/AppShell';
 import { hideMainWindow } from '../desktop/bridge';
-import { isEditableShortcutTarget } from './useAdvancedModeShortcut';
 
 const advancedSequence = [
   'ArrowUp',
@@ -159,4 +158,14 @@ export function isPrimaryShortcutModifier(
     ? platform === 'darwin'
     : typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent || '');
   return isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+}
+
+export function isEditableShortcutTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLSelectElement ||
+    target instanceof HTMLTextAreaElement ||
+    (target instanceof HTMLElement &&
+      (target.isContentEditable || Boolean(target.closest('[role="combobox"], [role="listbox"], [role="radiogroup"]'))))
+  );
 }
