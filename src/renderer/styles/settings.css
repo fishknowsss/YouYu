@@ -318,6 +318,17 @@
   border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
 }
 
+.settings-panel .is-danger-confirm {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 42%, var(--line));
+}
+
+.settings-panel .is-danger-confirm:hover:not(:disabled) {
+  background: var(--danger-soft-hover);
+  border-color: var(--danger);
+}
+
 /* Subscription Tab */
 .settings-subscription-tab {
   min-height: 0;
@@ -438,6 +449,18 @@
 .subscription-item.is-active {
   border-color: var(--mac-active-node-border, color-mix(in srgb, var(--accent) 42%, var(--line)));
   background: var(--mac-active-node-bg, var(--accent-tint));
+}
+
+.subscription-item.is-confirming-delete {
+  border-color: color-mix(in srgb, var(--danger) 36%, var(--line));
+  background: color-mix(in srgb, var(--danger-soft) 55%, var(--surface-raised));
+}
+
+.subscription-delete-prompt {
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .subscription-item-main {
@@ -1007,6 +1030,10 @@
   background: rgb(246 242 251 / 72%);
   backdrop-filter: blur(4px);
   -webkit-app-region: no-drag;
+}
+
+.busy-overlay:focus {
+  outline: none;
 }
 
 .busy-overlay span {

@@ -140,7 +140,11 @@ func (t *TrafficTracker) observeCodexConnections(ctx context.Context, conns []Ru
 				return
 			}
 			t.recheck = nil
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			parent := t.sampleCtx
+			if parent == nil {
+				parent = context.Background()
+			}
+			ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 			defer cancel()
 			stats, err := t.mihomo.readStats(ctx, true)
 			if err == nil {

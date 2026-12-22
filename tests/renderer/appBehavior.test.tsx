@@ -6,9 +6,17 @@ import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/renderer/App';
+import {
+  createActionMessage,
+  createNoticeMessage,
+  createSuccessMessage,
+  emptyActionMessage,
+  type OperationKind
+} from '../../src/renderer/actionMessages';
 import { getActionErrorMessage, withTimeout } from '../../src/renderer/appActions';
 import type { AppSnapshot } from '../../src/shared/ipc';
 import { CloudTab } from '../../src/renderer/components/settings/CloudTab';
+import { CloudConfigForm } from '../../src/renderer/desktop/CloudForms';
 import { PowerButton } from '../../src/renderer/desktop/PowerButton';
 import { AppShell } from '../../src/renderer/components/AppShell';
 import { type AppController, useAppController } from '../../src/renderer/hooks/useAppController';
@@ -668,7 +676,7 @@ function clickVersionEntry(entry: HTMLButtonElement | null | undefined): void {
 describe('optional cloud settings tab', () => {
   const props = () => ({
     busy: false,
-    message: '',
+    message: emptyActionMessage,
     snapshot: { ...createRegisteredRendererSnapshot(), trafficIdentity: undefined },
     onRegister: vi.fn(async () => true),
     onEnable: vi.fn(async () => true),
@@ -695,6 +703,8 @@ describe('optional cloud settings tab', () => {
     await act(async () => root?.render(<CloudTab {...p} />));
     expect(container.querySelector('dialog')).toBeNull();
     expect(container.querySelectorAll('input[required]')).toHaveLength(2);
+    expect(container.querySelector<HTMLInputElement>('[name="device-name"]')?.maxLength).toBe(80);
+    expect(container.querySelector<HTMLInputElement>('[name="registration-passphrase"]')?.maxLength).toBe(512);
     expect(container.querySelector('[type="password"]')?.getAttribute('autocomplete')).toBe('off');
     const name = container.querySelector<HTMLInputElement>('[name="name"]')!;
     expect(document.activeElement).toBe(name);
@@ -710,10 +720,84 @@ describe('optional cloud settings tab', () => {
   });
   it('keeps progress in an atomic live region and prevents duplicate actions', () => {
     const p = props();
-    const html = renderToStaticMarkup(<CloudTab {...p} busy message="登记中" />);
+    const html = renderToStaticMarkup(<CloudTab {...p} busy message={createActionMessage('登记中', 'neutral')} />);
     expect(html).toContain('aria-busy="true"');
     expect(html).toContain('aria-live="polite" aria-atomic="true">登记中');
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>登记<\/button>/);
+  });
+
+  it('recognizes active manual node subscriptions in CloudTab local fallback choice', () => {
+    const p = props();
+    const manualSnapshot: AppSnapshot = {
+      ...createRegisteredRendererSnapshot(),
+      status: 'stopped',
+      remoteConfigReady: false,
+      subscriptionUrl: '',
+      activeSubscriptionId: 'manual-1',
+      subscriptions: [
+        { id: 'manual-1', name: '自建节点', kind: 'manual', nodeLinks: 'vless://demo@example.com:443#JP' }
+      ]
+    };
+    const html = renderToStaticMarkup(<CloudTab {...p} snapshot={manualSnapshot} />);
+    expect(html).toContain('使用本机订阅将停用云服务。');
+    expect(html).toContain('>本机连接</button>');
+  });
+
+  it('refreshes CloudConfigForm on remote sync when clean, and protects unsaved drafts when dirty', async () => {
+    const base: AppSnapshot = {
+      ...createRegisteredRendererSnapshot(),
+      remoteConfigReady: true,
+      canEditManagedConfig: true,
+      remoteSubscriptionUrl: 'https://cloud.example.com/v1',
+      cloudRuleProfile: 'ruleset',
+      configUpdatedAt: '2026-08-01T00:00:00.000Z'
+    };
+    const onSave = vi.fn(async () => true);
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () =>
+      root?.render(<CloudConfigForm snapshot={base} busy={false} onSave={onSave} onBack={vi.fn()} />)
+    );
+    const urlInput = container.querySelector<HTMLInputElement>('input[name="cloud-subscription"]')!;
+    expect(urlInput.value).toBe('https://cloud.example.com/v1');
+
+    // Clean form updates automatically when remote sync arrives
+    await act(async () =>
+      root?.render(
+        <CloudConfigForm
+          snapshot={{
+            ...base,
+            remoteSubscriptionUrl: 'https://cloud.example.com/v2',
+            cloudRuleProfile: 'subscription',
+            configUpdatedAt: '2026-08-01T00:05:00.000Z'
+          }}
+          busy={false}
+          onSave={onSave}
+          onBack={vi.fn()}
+        />
+      )
+    );
+    expect(urlInput.value).toBe('https://cloud.example.com/v2');
+
+    // Once user edits draft, another remote sync must NOT overwrite the draft
+    await act(async () => setControlledInputValue(urlInput, 'https://cloud.example.com/draft'));
+    await act(async () =>
+      root?.render(
+        <CloudConfigForm
+          snapshot={{
+            ...base,
+            remoteSubscriptionUrl: 'https://cloud.example.com/v3',
+            configUpdatedAt: '2026-08-01T00:10:00.000Z'
+          }}
+          busy={false}
+          onSave={onSave}
+          onBack={vi.fn()}
+        />
+      )
+    );
+    expect(urlInput.value).toBe('https://cloud.example.com/draft');
   });
 
   it('keeps the background inert when the cloud dialog is modal', async () => {
@@ -783,8 +867,8 @@ describe('easy home connection feedback', () => {
         usageMode="easy"
         snapshot={snapshot}
         busy
-        busyLabel="启动中"
-        message=""
+        operationKind="start"
+        message={emptyActionMessage}
         onQuickStart={vi.fn()}
         onStart={vi.fn()}
         onStop={vi.fn()}
@@ -812,8 +896,8 @@ describe('easy home connection feedback', () => {
         usageMode="easy"
         snapshot={snapshot}
         busy
-        busyLabel="停止中"
-        message=""
+        operationKind="stop"
+        message={emptyActionMessage}
         onQuickStart={vi.fn()}
         onStart={vi.fn()}
         onStop={vi.fn()}
@@ -838,16 +922,16 @@ describe('easy home connection feedback', () => {
       phase: 'starting' | 'running' | 'stopping' | 'stopped' | 'failed',
       status: AppSnapshot['status'],
       busy: boolean,
-      busyLabel: string,
+      operationKind: OperationKind | undefined,
       label: string
     ]
   >([
-    ['starting', 'stopped', true, '启动中', '正在连接'],
-    ['running', 'running', false, '', '已连接'],
-    ['stopping', 'running', true, '停止中', '正在关闭'],
-    ['stopped', 'stopped', false, '', '未连接'],
-    ['failed', 'failed', false, '', '连接失败']
-  ])('renders the %s state as an atomic polite status', (_phase, status, busy, busyLabel, label) => {
+    ['starting', 'stopped', true, 'start', '正在连接'],
+    ['running', 'running', false, undefined, '已连接'],
+    ['stopping', 'running', true, 'stop', '正在关闭'],
+    ['stopped', 'stopped', false, undefined, '未连接'],
+    ['failed', 'failed', false, undefined, '连接失败']
+  ])('renders the %s state as an atomic polite status', (_phase, status, busy, operationKind, label) => {
     const snapshot = createRegisteredRendererSnapshot();
     snapshot.status = status;
     const html = renderToStaticMarkup(
@@ -855,8 +939,8 @@ describe('easy home connection feedback', () => {
         usageMode="easy"
         snapshot={snapshot}
         busy={busy}
-        busyLabel={busyLabel}
-        message=""
+        operationKind={operationKind}
+        message={emptyActionMessage}
         onQuickStart={vi.fn()}
         onStart={vi.fn()}
         onStop={vi.fn()}
@@ -892,8 +976,7 @@ describe('easy home connection feedback', () => {
         usageMode="easy"
         snapshot={snapshot}
         busy={false}
-        busyLabel=""
-        message="日本节点均不可用，已自动切换至美国节点"
+        message={createNoticeMessage('日本节点均不可用，已自动切换至美国节点')}
         onQuickStart={vi.fn()}
         onStart={vi.fn()}
         onStop={vi.fn()}
@@ -926,8 +1009,7 @@ describe('advanced home diagnostics', () => {
         usageMode="advanced"
         snapshot={snapshot}
         busy={false}
-        busyLabel=""
-        message=""
+        message={emptyActionMessage}
         onQuickStart={vi.fn()}
         onStart={vi.fn()}
         onStop={vi.fn()}
@@ -955,8 +1037,7 @@ describe('advanced home diagnostics', () => {
         usageMode="advanced"
         snapshot={snapshot}
         busy={false}
-        busyLabel=""
-        message=""
+        message={emptyActionMessage}
         onQuickStart={vi.fn()}
         onStart={vi.fn()}
         onStop={vi.fn()}
@@ -980,8 +1061,7 @@ describe('advanced home diagnostics', () => {
         usageMode="advanced"
         snapshot={createRegisteredRendererSnapshot()}
         busy={false}
-        busyLabel=""
-        message={message}
+        message={createSuccessMessage(message)}
         onQuickStart={vi.fn()}
         onStart={vi.fn()}
         onStop={vi.fn()}
@@ -1026,8 +1106,7 @@ describe('advanced home diagnostics', () => {
       usageMode: 'advanced' as const,
       snapshot,
       busy: false,
-      busyLabel: '',
-      message: '',
+      message: emptyActionMessage,
       onQuickStart: vi.fn(),
       onStart: vi.fn(),
       onStop: vi.fn(),
@@ -1090,8 +1169,7 @@ describe('advanced home diagnostics', () => {
           usageMode="advanced"
           snapshot={snapshot}
           busy={false}
-          busyLabel=""
-          message=""
+          message={emptyActionMessage}
           onQuickStart={vi.fn()}
           onStart={vi.fn()}
           onStop={vi.fn()}
@@ -1152,8 +1230,7 @@ describe('advanced home diagnostics', () => {
       usageMode: 'advanced' as const,
       snapshot,
       busy: false,
-      busyLabel: '',
-      message: '',
+      message: emptyActionMessage,
       onQuickStart: vi.fn(),
       onStart: vi.fn(),
       onStop: vi.fn(),
@@ -1165,25 +1242,25 @@ describe('advanced home diagnostics', () => {
       onInstallUpdate: vi.fn()
     };
 
-    const stoppingHtml = renderToStaticMarkup(<Home {...baseProps} busy busyLabel="停止中" />);
+    const stoppingHtml = renderToStaticMarkup(<Home {...baseProps} busy operationKind="stop" />);
     expect(stoppingHtml).toContain('connection-phase-stopping');
     expect(stoppingHtml).toContain('>正在关闭<');
     expect(stoppingHtml).toContain('0B/s');
 
     const unrelatedBusyHtml = renderToStaticMarkup(
-      <Home {...baseProps} snapshot={{ ...snapshot, status: 'stopped' }} busy busyLabel="修复中" />
+      <Home {...baseProps} snapshot={{ ...snapshot, status: 'stopped' }} busy operationKind="repair" />
     );
     expect(unrelatedBusyHtml).toContain('connection-phase-stopped');
     expect(unrelatedBusyHtml).not.toContain('connection-phase-starting');
 
     const runningPowerHtml = renderToStaticMarkup(
-      <PowerButton status="running" busy busyLabel="启动中" onStart={vi.fn()} onStop={vi.fn()} />
+      <PowerButton status="running" busy operationKind="start" onStart={vi.fn()} onStop={vi.fn()} />
     );
     expect(runningPowerHtml).toContain('data-connection-phase="running"');
     expect(runningPowerHtml).toContain('>停止代理<');
 
     const stoppedPowerHtml = renderToStaticMarkup(
-      <PowerButton status="stopped" busy busyLabel="停止中" onStart={vi.fn()} onStop={vi.fn()} />
+      <PowerButton status="stopped" busy operationKind="stop" onStart={vi.fn()} onStop={vi.fn()} />
     );
     expect(stoppedPowerHtml).toContain('data-connection-phase="stopped"');
     expect(stoppedPowerHtml).toContain('>启动代理<');

@@ -124,9 +124,11 @@ export function setDesktopUsageMode(mode: unknown, apply: () => void) {
 
 export function DesktopTitlebar({
   usageMode,
+  inert = false,
   onModeChange
 }: {
   usageMode: UsageMode;
+  inert?: boolean;
   onModeChange: (mode: UsageMode) => void;
 }) {
   const active = Boolean(desktop);
@@ -141,7 +143,7 @@ export function DesktopTitlebar({
   }, [active, usageMode]);
   if (!active) return null;
   return (
-    <header className="mac-titlebar">
+    <header className="mac-titlebar" inert={inert} aria-hidden={inert || undefined}>
       {usageMode === 'advanced' && (
         <div className="mac-titlebar-brand">
           <BrandMark size="sm" />

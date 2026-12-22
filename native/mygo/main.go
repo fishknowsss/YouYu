@@ -78,7 +78,11 @@ func main() {
 	} else {
 		mygo.App.SetName("YouYu")
 	}
+	quitOnly := len(os.Args) == 2 && os.Args[1] == install.QuitArgument && verification.parse == nil
 	if (!verifyWindow || liveNetworkCheck) && !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+	if quitOnly {
 		return
 	}
 	if err := prepareWebViewSession(); err != nil {

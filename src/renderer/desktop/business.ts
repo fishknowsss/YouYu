@@ -32,7 +32,9 @@ export function liveBusiness(
   // A completed action already includes the new state. Only request another
   // snapshot for changes outside the main window or while reading an old one.
   async function invoke(name: keyof BusinessApi, args: unknown[]) {
-    if (businessOperations[name] === 'result') return call(name, args);
+    // Keep notice acknowledgement out of the main snapshot token stream so it
+    // never bumps latest/snapshotGeneration or drops an in-flight start/repair.
+    if (businessOperations[name] === 'result' || name === 'acknowledgeUserNotice') return call(name, args);
     if (name === 'cancelNodeTests') nodeRequest = undefined;
     const token = ++latest;
     const revision = change;
@@ -61,9 +63,10 @@ export function liveBusiness(
         }
         listeners.forEach((listener) => listener(value));
       }
-      // A user may switch nodes during a batch. If that newer snapshot
-      // won, refresh once after both actions settle, preserving its selection.
-      if (name === 'testAllNodes' && token !== latest && nodeRequest) dirty = true;
+      // Any write settling out of order may have mutated backend state after a
+      // newer reply won; refresh once in-flight calls drain. Explicitly
+      // canceled node-test batches clear nodeRequest and need no extra read.
+      if (token !== latest && name !== 'getSnapshot' && (name !== 'testAllNodes' || nodeRequest)) dirty = true;
       return value;
     } finally {
       inFlight--;

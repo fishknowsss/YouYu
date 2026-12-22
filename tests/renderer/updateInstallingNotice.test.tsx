@@ -2,11 +2,13 @@
 
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
+import { App } from '../../src/renderer/App';
+import { emptyActionMessage, type OperationKind } from '../../src/renderer/actionMessages';
 import { Home } from '../../src/renderer/pages/Home';
 import { Settings } from '../../src/renderer/pages/Settings';
-import type { AppSnapshot } from '../../src/shared/ipc';
+import type { AppSnapshot, AppSnapshotPatch } from '../../src/shared/ipc';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -16,6 +18,8 @@ afterEach(async () => {
   if (root) await act(async () => root?.unmount());
   root = undefined;
   document.body.replaceChildren();
+  Object.defineProperty(window, 'youyu', { configurable: true, value: undefined });
+  window.history.replaceState({}, '', '/');
 });
 
 describe('silent update installation notice', () => {
@@ -35,6 +39,132 @@ describe('silent update installation notice', () => {
       expect(container.textContent).toContain('正在确认最新版');
     }
   );
+
+  it('transitions smoothly from fast async installUpdate RPC through downloading patches to installing and native Go failures', async () => {
+    const base = await createDevYouYuApi().getSnapshot();
+    const initial: AppSnapshot = {
+      ...base,
+      update: {
+        currentVersion: '2.1.0',
+        buildChannel: 'standard',
+        updateChannel: 'mac-arm64',
+        status: 'available',
+        availableVersion: '2.1.1'
+      }
+    };
+    const downloading: AppSnapshot = {
+      ...initial,
+      update: {
+        ...initial.update,
+        status: 'downloading',
+        totalBytes: 24 * 1024 * 1024
+      }
+    };
+    let emitPatch: ((patch: AppSnapshotPatch) => void) | undefined;
+    const installUpdate = vi.fn(async () => downloading);
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: {
+        ...createDevYouYuApi(),
+        getSnapshot: vi.fn(async () => initial),
+        onSnapshotUpdated: vi.fn(() => () => undefined),
+        onSnapshotPatch: vi.fn((listener: (patch: AppSnapshotPatch) => void) => {
+          emitPatch = listener;
+          return () => undefined;
+        }),
+        installUpdate
+      }
+    });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<App />));
+
+    const installBtn = findButton(container, '安装');
+    expect(installBtn?.disabled).toBe(false);
+    await act(async () => installBtn?.click());
+
+    expect(installUpdate).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain('正在下载更新包 2.1.1');
+    expect(container.textContent).toContain('准备下载');
+
+    await act(async () => {
+      emitPatch?.({
+        update: {
+          ...downloading.update,
+          status: 'downloading',
+          transferredBytes: 12 * 1024 * 1024,
+          totalBytes: 24 * 1024 * 1024,
+          percent: 50
+        }
+      });
+    });
+    expect(container.textContent).toContain('正在下载更新包 2.1.1 50%');
+    expect(container.textContent).toContain('12.0MB / 24.0MB');
+
+    await act(async () => {
+      emitPatch?.({
+        update: {
+          ...downloading.update,
+          status: 'failed',
+          message: '更新文件不完整或已损坏'
+        }
+      });
+    });
+    expect(container.textContent).toContain('更新文件不完整或已损坏');
+    expect(container.textContent).not.toContain('失败：请稍后重试');
+    expect(findButton(container, '重新检查')?.disabled).toBe(false);
+
+    await act(async () => {
+      emitPatch?.({
+        update: {
+          ...downloading.update,
+          status: 'installing',
+          message: ''
+        }
+      });
+    });
+    expect(container.textContent).toContain('已开始自动安装，无需操作');
+    expect(container.textContent).toContain('即将重启');
+  });
+
+  it('marks synchronous EasyHome installUpdate errors as non-repairable without showing a network repair button', async () => {
+    const base = await createDevYouYuApi().getSnapshot();
+    const initial: AppSnapshot = {
+      ...base,
+      update: {
+        currentVersion: '2.1.0',
+        buildChannel: 'standard',
+        updateChannel: 'mac-arm64',
+        status: 'available',
+        availableVersion: '2.1.1'
+      }
+    };
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: {
+        ...createDevYouYuApi(),
+        getSnapshot: vi.fn(async () => initial),
+        onSnapshotUpdated: vi.fn(() => () => undefined),
+        installUpdate: vi.fn(async () => {
+          throw new Error('请先安装 YouYu，再使用自动更新');
+        })
+      }
+    });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<App />));
+
+    const installBtn = findButton(container, '安装');
+    await act(async () => installBtn?.click());
+
+    const errorNotice = container.querySelector('.easy-error-notice');
+    expect(errorNotice?.textContent).toContain('请先安装 YouYu，再使用自动更新');
+    expect(findButton(errorNotice as HTMLElement, '修复')).toBeUndefined();
+  });
 
   it('shows the install freshness check before easy mode reports a real installation', async () => {
     const container = document.createElement('div');
@@ -86,7 +216,7 @@ describe('silent update installation notice', () => {
     document.body.append(container);
     root = createRoot(container);
 
-    await act(async () => root?.render(<Home {...createHomeProps(snapshot)} busy busyLabel="修复中" />));
+    await act(async () => root?.render(<Home {...createHomeProps(snapshot)} busy operationKind="repair" />));
 
     expect(findButton(container, '安装')?.disabled).toBe(true);
     expect(container.querySelector('.update-activity-spinner')).toBeNull();
@@ -97,8 +227,8 @@ describe('silent update installation notice', () => {
         <Settings
           snapshot={snapshot}
           busy
-          busyLabel="修复中"
-          message=""
+          operationKind="repair"
+          message={emptyActionMessage}
           onRepair={() => undefined}
           onSave={() => undefined}
           onExportDiagnostics={() => undefined}
@@ -139,8 +269,8 @@ describe('silent update installation notice', () => {
         <Settings
           snapshot={await createInstallingSnapshot()}
           busy
-          busyLabel="安装中"
-          message=""
+          operationKind="update-install"
+          message={emptyActionMessage}
           onRepair={() => undefined}
           onSave={() => undefined}
           onExportDiagnostics={() => undefined}
@@ -178,7 +308,9 @@ describe('silent update installation notice', () => {
       document.body.append(container);
       root = createRoot(container);
 
-      await act(async () => root?.render(<Home {...createHomeProps(snapshot)} busy={false} busyLabel="" />));
+      await act(async () =>
+        root?.render(<Home {...createHomeProps(snapshot)} busy={false} operationKind={undefined} />)
+      );
 
       const easySpinner = container.querySelector('.update-activity-spinner');
       expect(easySpinner?.parentElement?.classList.contains('easy-update-action')).toBe(true);
@@ -189,8 +321,7 @@ describe('silent update installation notice', () => {
           <Settings
             snapshot={snapshot}
             busy={false}
-            busyLabel=""
-            message=""
+            message={emptyActionMessage}
             onRepair={() => undefined}
             onSave={() => undefined}
             onExportDiagnostics={() => undefined}
@@ -218,8 +349,8 @@ describe('silent update installation notice', () => {
         <Settings
           snapshot={snapshot}
           busy
-          busyLabel="检查中"
-          message=""
+          operationKind="update-check"
+          message={emptyActionMessage}
           onRepair={() => undefined}
           onSave={() => undefined}
           onExportDiagnostics={() => undefined}
@@ -249,10 +380,43 @@ describe('silent update installation notice', () => {
     document.body.append(container);
     root = createRoot(container);
 
-    await act(async () => root?.render(<Home {...createHomeProps(snapshot)} busy={false} busyLabel="" />));
+    await act(async () => root?.render(<Home {...createHomeProps(snapshot)} busy={false} operationKind={undefined} />));
 
     expect(container.textContent).toContain('安装器未能启动，请重试');
     expect(findButton(container, '安装')?.disabled).toBe(false);
+  });
+
+  it('shows real Go updater Chinese errors verbatim on both update surfaces', async () => {
+    const snapshot = await createDownloadedSnapshot();
+    snapshot.update = {
+      ...snapshot.update,
+      status: 'failed',
+      downloadedVersion: undefined,
+      message: '更新信息签名无效'
+    };
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => root?.render(<Home {...createHomeProps(snapshot)} busy={false} operationKind={undefined} />));
+    expect(container.textContent).toContain('更新信息签名无效');
+    expect(findButton(container, '重新检查')?.disabled).toBe(false);
+
+    await act(async () =>
+      root?.render(
+        <Settings
+          snapshot={snapshot}
+          busy={false}
+          message={emptyActionMessage}
+          onRepair={() => undefined}
+          onSave={() => undefined}
+          onExportDiagnostics={() => undefined}
+          onCheckUpdate={() => undefined}
+          onInstallUpdate={() => undefined}
+        />
+      )
+    );
+    expect(container.textContent).toContain('更新信息签名无效');
   });
 
   it('shows a concise actionable recovery after the app reopens from an incomplete install', async () => {
@@ -273,7 +437,7 @@ describe('silent update installation notice', () => {
         <Home
           {...createHomeProps(snapshot)}
           busy={false}
-          busyLabel=""
+          operationKind={undefined}
           onCheckUpdate={() => {
             checks += 1;
           }}
@@ -293,8 +457,7 @@ describe('silent update installation notice', () => {
         <Settings
           snapshot={snapshot}
           busy={false}
-          busyLabel=""
-          message=""
+          message={emptyActionMessage}
           onRepair={() => undefined}
           onSave={() => undefined}
           onExportDiagnostics={() => undefined}
@@ -330,7 +493,7 @@ describe('silent update installation notice', () => {
     document.body.append(container);
     root = createRoot(container);
 
-    await act(async () => root?.render(<Home {...createHomeProps(snapshot)} busy={false} busyLabel="" />));
+    await act(async () => root?.render(<Home {...createHomeProps(snapshot)} busy={false} operationKind={undefined} />));
     expect(container.textContent).toContain('线路不稳定，已自动切换重试');
     expect(container.textContent).toContain('18.0MB / 100.0MB');
 
@@ -339,8 +502,7 @@ describe('silent update installation notice', () => {
         <Settings
           snapshot={snapshot}
           busy={false}
-          busyLabel=""
-          message=""
+          message={emptyActionMessage}
           onRepair={() => undefined}
           onSave={() => undefined}
           onExportDiagnostics={() => undefined}
@@ -363,7 +525,7 @@ describe('silent update installation notice', () => {
     document.body.append(container);
     root = createRoot(container);
 
-    await act(async () => root?.render(<Home {...createHomeProps(snapshot)} busy={false} busyLabel="" />));
+    await act(async () => root?.render(<Home {...createHomeProps(snapshot)} busy={false} operationKind={undefined} />));
     expect(container.textContent).toContain('未能确认最新版，请重试');
     expect(container.textContent).not.toContain('安装未开始');
 
@@ -372,8 +534,7 @@ describe('silent update installation notice', () => {
         <Settings
           snapshot={snapshot}
           busy={false}
-          busyLabel=""
-          message=""
+          message={emptyActionMessage}
           onRepair={() => undefined}
           onSave={() => undefined}
           onExportDiagnostics={() => undefined}
@@ -418,7 +579,7 @@ function EasyInstallGapHarness({ snapshot }: { snapshot: AppSnapshot }) {
     <Home
       {...createHomeProps(snapshot)}
       busy={installRequested}
-      busyLabel={installRequested ? '确认新版中' : ''}
+      operationKind={installRequested ? 'update-install' : undefined}
       onInstallUpdate={() => setInstallRequested(true)}
     />
   );
@@ -430,8 +591,8 @@ function SettingsInstallGapHarness({ snapshot }: { snapshot: AppSnapshot }) {
     <Settings
       snapshot={snapshot}
       busy={installRequested}
-      busyLabel={installRequested ? '确认新版中' : ''}
-      message=""
+      operationKind={installRequested ? 'update-install' : undefined}
+      message={emptyActionMessage}
       onRepair={() => undefined}
       onSave={() => undefined}
       onExportDiagnostics={() => undefined}
@@ -450,8 +611,8 @@ function createHomeProps(snapshot: AppSnapshot) {
     usageMode: 'easy' as const,
     snapshot,
     busy: true,
-    busyLabel: '安装中',
-    message: '',
+    operationKind: 'update-install' as OperationKind | undefined,
+    message: emptyActionMessage,
     onQuickStart: () => undefined,
     onStart: () => undefined,
     onStop: () => undefined,

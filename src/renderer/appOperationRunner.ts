@@ -1,5 +1,13 @@
 import type { OperationRequest } from '../shared/ipc';
-import { ActionTimeoutError, getActionErrorMessage, withTimeout } from './appActions';
+import {
+  createErrorMessage,
+  createSuccessMessage,
+  emptyActionMessage,
+  toActionMessageFromError,
+  type ActionMessage,
+  type OperationKind
+} from './actionMessages';
+import { ActionTimeoutError, withTimeout } from './appActions';
 import type { AppSnapshotStore } from './appSnapshotStore';
 import { createOperationRequest } from './operationRequest';
 
@@ -12,14 +20,16 @@ type OperationApi<Snapshot> = {
 export type OperationAction<Api, Snapshot> = (api: Api, request?: OperationRequest) => Promise<Snapshot>;
 
 export type OperationOptions<Api> = {
+  kind?: OperationKind;
   workingMessage?: string;
   timeoutMs?: number;
   timeoutLabel?: string;
-  messageSink?: (value: string) => void;
+  messageSink?: (value: ActionMessage) => void;
   cancellable?: boolean;
   recoverSnapshotOnError?: boolean;
   cancelNodeTestsOnDispose?: boolean;
   clearMessage?: boolean;
+  repairable?: boolean;
   onTimeout?: (api: Api) => void;
 };
 
@@ -28,11 +38,17 @@ type OperationRunnerDependencies<Snapshot, Api> = {
   snapshotStore: AppSnapshotStore<Snapshot>;
   createRequest?: () => OperationRequest;
   setBusy: (value: boolean) => void;
+  setOperationKind?: (value: OperationKind | undefined) => void;
   setBusyLabel: (value: string) => void;
-  setMessage: (value: string) => void;
-  formatError?: (error: unknown) => string;
+  setMessage: (value: ActionMessage) => void;
+  formatError?: (error: unknown) => ActionMessage;
   defaultTimeoutMs: number;
 };
+
+function normalizeDoneMessage(value: ActionMessage | string): ActionMessage {
+  if (typeof value === 'string') return value ? createSuccessMessage(value) : emptyActionMessage;
+  return value;
+}
 
 export function createOperationRunner<Snapshot, Api extends OperationApi<Snapshot>>(
   dependencies: OperationRunnerDependencies<Snapshot, Api>
@@ -44,7 +60,7 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
   // A stop or opt-out may take over before the request it cancels settles.
   let currentTask: AbortController | undefined;
   const makeRequest = dependencies.createRequest ?? createOperationRequest;
-  const formatError = dependencies.formatError ?? getActionErrorMessage;
+  const formatError = dependencies.formatError ?? toActionMessageFromError;
 
   async function cancelOperationOnce(api: Api, request?: OperationRequest): Promise<boolean> {
     if (!request || canceledRequests.has(request.requestId)) return false;
@@ -81,10 +97,11 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
 
   async function run(
     action: OperationAction<Api, Snapshot>,
-    doneMessage: string | ((next: Snapshot) => string),
+    doneMessage: ActionMessage | string | ((next: Snapshot) => ActionMessage | string),
     options: OperationOptions<Api> = {}
   ): Promise<boolean> {
     const {
+      kind,
       workingMessage = '',
       timeoutMs = dependencies.defaultTimeoutMs,
       timeoutLabel = workingMessage.replace(/中$/, '') || '操作',
@@ -93,12 +110,14 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
       recoverSnapshotOnError = true,
       cancelNodeTestsOnDispose = false,
       clearMessage = true,
+      repairable,
       onTimeout
     } = options;
     const api = dependencies.getApi();
     if (!api) {
-      if (messageSink) messageSink('核心接口未加载');
-      else dependencies.setMessage('核心接口未加载');
+      const unavailable = createErrorMessage('核心接口未加载');
+      if (messageSink) messageSink(unavailable);
+      else dependencies.setMessage(unavailable);
       return false;
     }
 
@@ -111,10 +130,11 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
     if (cancelNodeTestsOnDispose) trackNodeTests(api);
     const snapshotGeneration = dependencies.snapshotStore.getGeneration();
     dependencies.setBusy(true);
+    dependencies.setOperationKind?.(kind);
     dependencies.setBusyLabel(workingMessage);
     if (clearMessage) {
-      if (messageSink) messageSink('');
-      else dependencies.setMessage('');
+      if (messageSink) messageSink(emptyActionMessage);
+      else dependencies.setMessage(emptyActionMessage);
     }
     try {
       const next = await withTimeout(
@@ -126,7 +146,8 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
       );
       if (!isCurrent()) return false;
       dependencies.snapshotStore.commit(next, snapshotGeneration);
-      const message = typeof doneMessage === 'function' ? doneMessage(next) : doneMessage;
+      const rawMessage = typeof doneMessage === 'function' ? doneMessage(next) : doneMessage;
+      const message = normalizeDoneMessage(rawMessage);
       if (messageSink) messageSink(message);
       else dependencies.setMessage(message);
       return true;
@@ -141,7 +162,9 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
         if (!isCurrent()) return false;
         dependencies.snapshotStore.commit(next, snapshotGeneration);
       }
-      const errorMessage = formatError(error);
+      const rawError = formatError(error);
+      const errorMessage =
+        repairable === false && rawError.tone === 'error' ? { ...rawError, repairable: false } : rawError;
       if (messageSink) messageSink(errorMessage);
       else dependencies.setMessage(errorMessage);
       return false;
@@ -152,6 +175,7 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
       if (isCurrent()) {
         currentTask = undefined;
         dependencies.setBusy(false);
+        dependencies.setOperationKind?.(undefined);
         dependencies.setBusyLabel('');
       }
     }

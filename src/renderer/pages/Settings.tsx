@@ -6,7 +6,7 @@ import type {
   SubscriptionProfileInput,
   TrafficRegistrationInput
 } from '../../shared/ipc';
-import { isActionErrorMessage } from '../actionMessages';
+import { createActionMessage, emptyActionMessage, type ActionMessage, type OperationKind } from '../actionMessages';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { CloudTab } from '../components/settings/CloudTab';
 import { GeneralTab } from '../components/settings/GeneralTab';
@@ -20,9 +20,10 @@ export type SettingsTabKey = 'general' | 'subscription' | 'network' | 'cloud';
 export type SettingsProps = {
   snapshot: AppSnapshot;
   busy: boolean;
-  busyLabel: string;
-  message: string;
-  cloudMessage?: string;
+  operationKind?: OperationKind;
+  busyLabel?: string;
+  message: ActionMessage;
+  cloudMessage?: ActionMessage;
   activeTab?: SettingsTabKey;
   showCloudTab?: boolean;
   subscriptionFocusNonce?: number;
@@ -59,9 +60,10 @@ export const Settings = memo(SettingsView, areSettingsPropsEqual);
 function SettingsView({
   snapshot,
   busy,
-  busyLabel,
+  operationKind,
+  busyLabel = '',
   message,
-  cloudMessage = '',
+  cloudMessage = emptyActionMessage,
   activeTab,
   showCloudTab,
   subscriptionFocusNonce = 0,
@@ -118,8 +120,8 @@ function SettingsView({
     if (target && target.key !== currentTab) selectTab(target.key);
   }
 
-  const showTopStatus = currentTab !== 'network' && currentTab !== 'cloud' && Boolean(message);
-  const topStatusIsError = isActionErrorMessage(message);
+  const showTopStatus = currentTab !== 'network' && currentTab !== 'cloud' && Boolean(message.text);
+  const topStatusIsError = message.tone === 'error';
 
   return (
     <div className="workspace settings-workspace">
@@ -164,7 +166,7 @@ function SettingsView({
               aria-live="polite"
               aria-atomic="true"
             >
-              {message}
+              {message.text}
             </span>
           )}
         </div>
@@ -174,7 +176,7 @@ function SettingsView({
             <GeneralTab
               snapshot={snapshot}
               busy={busy}
-              busyLabel={busyLabel}
+              operationKind={operationKind}
               onSave={onSave}
               onSetOpenAtLogin={onSetOpenAtLogin}
               onCheckUpdate={onCheckUpdate}
@@ -185,7 +187,7 @@ function SettingsView({
             <SubscriptionTab
               snapshot={snapshot}
               busy={busy}
-              busyLabel={busyLabel}
+              operationKind={operationKind}
               focusNonce={subscriptionFocusNonce}
               onSave={onSave}
               onCancelSave={onCancelSave}
@@ -199,7 +201,7 @@ function SettingsView({
             <NetworkTab
               snapshot={snapshot}
               busy={busy}
-              busyLabel={busyLabel}
+              operationKind={operationKind}
               message={message}
               onSave={onSave}
               onRepair={onRepair}
@@ -210,7 +212,7 @@ function SettingsView({
             <CloudTab
               snapshot={snapshot}
               busy={busy}
-              message={busy ? busyLabel : cloudMessage}
+              message={busy && busyLabel ? createActionMessage(busyLabel, 'neutral') : cloudMessage}
               onEnable={onEnableCloud}
               onUseLocal={onUseLocalCloud}
               onRegister={onRegisterCloud}
@@ -225,12 +227,24 @@ function SettingsView({
   );
 }
 
+function sameActionMessage(a?: ActionMessage, b?: ActionMessage): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.text === b.text &&
+    a.tone === b.tone &&
+    Boolean(a.repairable) === Boolean(b.repairable) &&
+    Boolean(a.notice) === Boolean(b.notice)
+  );
+}
+
 function areSettingsPropsEqual(previous: SettingsProps, next: SettingsProps): boolean {
   return (
     previous.busy === next.busy &&
+    previous.operationKind === next.operationKind &&
     previous.busyLabel === next.busyLabel &&
-    previous.message === next.message &&
-    previous.cloudMessage === next.cloudMessage &&
+    sameActionMessage(previous.message, next.message) &&
+    sameActionMessage(previous.cloudMessage, next.cloudMessage) &&
     previous.activeTab === next.activeTab &&
     previous.showCloudTab === next.showCloudTab &&
     previous.subscriptionFocusNonce === next.subscriptionFocusNonce &&

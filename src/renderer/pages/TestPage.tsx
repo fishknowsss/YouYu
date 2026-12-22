@@ -414,6 +414,7 @@ export function getConnectivityCacheKey(snapshot: AppSnapshot): string {
   return (
     JSON.stringify({
       subscription: snapshot.subscriptionUrl.trim(),
+      activeSubscriptionId: snapshot.activeSubscriptionId?.trim() ?? '',
       subscriptionRevision: snapshot.subscriptionRevision ?? 0,
       remoteSubscription: snapshot.remoteSubscriptionUrl?.trim() ?? '',
       identity: snapshot.trafficIdentity

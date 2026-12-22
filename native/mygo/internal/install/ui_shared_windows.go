@@ -77,6 +77,7 @@ var (
 	procTranslateMessage      = uiUser32.NewProc("TranslateMessage")
 	procDispatchMessageW      = uiUser32.NewProc("DispatchMessageW")
 	procPostQuitMessage       = uiUser32.NewProc("PostQuitMessage")
+	procPostMessageW          = uiUser32.NewProc("PostMessageW")
 	procSendMessageW          = uiUser32.NewProc("SendMessageW")
 	procSetWindowTextW        = uiUser32.NewProc("SetWindowTextW")
 	procEnableWindow          = uiUser32.NewProc("EnableWindow")

@@ -35,6 +35,19 @@ describe('connectivity test cache context', () => {
     expect(
       getConnectivityCacheKey({
         ...base,
+        subscriptionUrl: '',
+        activeSubscriptionId: 'manual-a'
+      })
+    ).not.toBe(
+      getConnectivityCacheKey({
+        ...base,
+        subscriptionUrl: '',
+        activeSubscriptionId: 'manual-b'
+      })
+    );
+    expect(
+      getConnectivityCacheKey({
+        ...base,
         trafficIdentity: { ...base.trafficIdentity, deviceId: 'device-b' }
       })
     ).not.toBe(getConnectivityCacheKey(base));

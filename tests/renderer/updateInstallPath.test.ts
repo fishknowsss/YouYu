@@ -3,10 +3,10 @@ import { createUpdateActions } from '../../src/renderer/appUpdateActions';
 
 describe('update install entry points', () => {
   it.each(['installUpdate', 'installSettingsUpdate'] as const)(
-    'shares the native update operation for %s',
+    'shares the async native update operation for %s',
     (method) => {
       const setSettingsMessage = vi.fn();
-      const installUpdate = vi.fn(async () => ({ status: 'installing' }));
+      const installUpdate = vi.fn(async () => ({ status: 'downloading' }));
       const checkForUpdates = vi.fn();
       const api = { installUpdate, checkForUpdates };
       const run = vi.fn(async (action: (client: typeof api) => Promise<unknown>) => {
@@ -22,6 +22,7 @@ describe('update install entry points', () => {
         expect.any(Function),
         '',
         expect.objectContaining({
+          kind: 'update-install',
           timeoutLabel: '安装更新',
           messageSink: method === 'installUpdate' ? undefined : setSettingsMessage
         })

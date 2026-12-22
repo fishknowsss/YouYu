@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
 import { App } from '../../src/renderer/App';
+import { createErrorMessage, emptyActionMessage, type ActionMessage } from '../../src/renderer/actionMessages';
 import { followSystemTheme, getThemePreference, setThemePreference } from '../../src/renderer/desktop/appearance';
 import { Settings } from '../../src/renderer/pages/Settings';
 import type { AppSnapshot } from '../../src/shared/ipc';
@@ -86,8 +87,7 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
         <Settings
           snapshot={snapshot}
           busy={false}
-          busyLabel=""
-          message=""
+          message={emptyActionMessage}
           onRepair={vi.fn()}
           onSave={onSave}
           onSetOpenAtLogin={onSetOpenAtLogin}
@@ -131,8 +131,7 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
           snapshot={snapshot}
           activeTab="general"
           busy={false}
-          busyLabel=""
-          message=""
+          message={emptyActionMessage}
           onRepair={vi.fn()}
           onSave={onSave}
           onSetOpenAtLogin={onSetOpenAtLogin}
@@ -171,8 +170,7 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
           snapshot={snapshot}
           activeTab="subscription"
           busy={false}
-          busyLabel=""
-          message=""
+          message={emptyActionMessage}
           onRepair={vi.fn()}
           onSave={onSave}
           onSaveSubscriptionProfile={onSaveProfile}
@@ -225,8 +223,7 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
           snapshot={snapshot}
           activeTab="network"
           busy={false}
-          busyLabel=""
-          message=""
+          message={emptyActionMessage}
           onRepair={vi.fn()}
           onSave={onSave}
           onExportDiagnostics={vi.fn()}
@@ -256,6 +253,287 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
     await act(async () => setInputValue(portInput, '8899'));
     await act(async () => applyBtn?.click());
     expect(onSave).toHaveBeenCalledWith({ customMixedPort: 8899 });
+  });
+
+  it('requires inline confirmation before deleting a subscription profile and supports cancel/Escape', async () => {
+    const snapshot = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const onDeleteProfile = vi.fn();
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () =>
+      root?.render(
+        <Settings
+          snapshot={snapshot}
+          activeTab="subscription"
+          busy={false}
+          message={emptyActionMessage}
+          onRepair={vi.fn()}
+          onSave={vi.fn()}
+          onDeleteSubscriptionProfile={onDeleteProfile}
+          onExportDiagnostics={vi.fn()}
+          onCheckUpdate={vi.fn()}
+          onInstallUpdate={vi.fn()}
+        />
+      )
+    );
+
+    const deleteBtn = container.querySelector<HTMLButtonElement>('button[aria-label="删除 自建备用节点"]');
+    await act(async () => deleteBtn?.click());
+    expect(onDeleteProfile).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('确认删除？');
+
+    const cancelBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent === '取消'
+    );
+    expect(document.activeElement).toBe(cancelBtn);
+    await act(async () => cancelBtn?.click());
+    expect(onDeleteProfile).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('确认删除？');
+
+    // Re-open -> focus lands on 取消 button so Escape directly cancels without extra tabbing
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="删除 自建备用节点"]')?.click()
+    );
+    const activeCancel = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent === '取消'
+    )!;
+    expect(document.activeElement).toBe(activeCancel);
+    await act(async () => {
+      activeCancel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('.subscription-item.is-confirming-delete')).toBeNull();
+
+    // Confirm deletion
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="删除 自建备用节点"]')?.click()
+    );
+    const confirmDeleteBtn = container.querySelector<HTMLButtonElement>('button[aria-label="确认删除 自建备用节点"]');
+    await act(async () => confirmDeleteBtn?.click());
+    expect(onDeleteProfile).toHaveBeenCalledExactlyOnceWith('demo-manual');
+  });
+
+  it('breaks orphan deadlock when activeSubscriptionId is empty by showing 启用 on every profile', async () => {
+    const base = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const orphanSnapshot: AppSnapshot = {
+      ...base,
+      subscriptionUrl: '',
+      activeSubscriptionId: ''
+    };
+    const onSelectProfile = vi.fn();
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () =>
+      root?.render(
+        <Settings
+          snapshot={orphanSnapshot}
+          activeTab="subscription"
+          busy={false}
+          message={emptyActionMessage}
+          onRepair={vi.fn()}
+          onSave={vi.fn()}
+          onSelectSubscriptionProfile={onSelectProfile}
+          onExportDiagnostics={vi.fn()}
+          onCheckUpdate={vi.fn()}
+          onInstallUpdate={vi.fn()}
+        />
+      )
+    );
+
+    expect(container.querySelector('.subscription-active-tag')).toBeNull();
+    const activateFirst = container.querySelector<HTMLButtonElement>('button[aria-label="启用 主线路订阅"]');
+    expect(activateFirst).toBeTruthy();
+    await act(async () => activateFirst?.click());
+    expect(onSelectProfile).toHaveBeenCalledExactlyOnceWith('demo-main');
+  });
+
+  it('preserves unsaved subscription editor and custom port drafts across background snapshot refreshes', async () => {
+    const base = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    const renderSub = (snap: AppSnapshot) =>
+      act(async () =>
+        root?.render(
+          <Settings
+            snapshot={snap}
+            activeTab="subscription"
+            busy={false}
+            message={emptyActionMessage}
+            onRepair={vi.fn()}
+            onSave={vi.fn()}
+            onSaveSubscriptionProfile={vi.fn(async () => true)}
+            onExportDiagnostics={vi.fn()}
+            onCheckUpdate={vi.fn()}
+            onInstallUpdate={vi.fn()}
+          />
+        )
+      );
+
+    await renderSub(base);
+    const addBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent === '新增订阅'
+    );
+    await act(async () => addBtn?.click());
+
+    const nameInput = container.querySelector<HTMLInputElement>('input[name="subscription-name"]')!;
+    const urlInput = container.querySelector<HTMLInputElement>('input[name="subscription-url"]')!;
+    urlInput.focus();
+    await act(async () => {
+      setInputValue(nameInput, '草稿订阅');
+      setInputValue(urlInput, 'https://draft.example.com/sub');
+    });
+    // Typing in URL input must not yank focus back to name input
+    expect(document.activeElement).toBe(urlInput);
+
+    // Background snapshot update with changed userinfo/errorCount must not wipe editor draft
+    await renderSub({
+      ...base,
+      diagnostics: { ...base.diagnostics, errorCount: 5 },
+      subscriptionUserinfo: { upload: 100, download: 200, total: 1000 }
+    });
+    expect(container.querySelector<HTMLInputElement>('input[name="subscription-name"]')?.value).toBe('草稿订阅');
+    expect(container.querySelector<HTMLInputElement>('input[name="subscription-url"]')?.value).toBe(
+      'https://draft.example.com/sub'
+    );
+
+    // NetworkTab custom port draft protection
+    const renderNet = (snap: AppSnapshot) =>
+      act(async () =>
+        root?.render(
+          <Settings
+            snapshot={snap}
+            activeTab="network"
+            busy={false}
+            message={emptyActionMessage}
+            onRepair={vi.fn()}
+            onSave={vi.fn()}
+            onExportDiagnostics={vi.fn()}
+            onCheckUpdate={vi.fn()}
+            onInstallUpdate={vi.fn()}
+          />
+        )
+      );
+
+    await renderNet(base);
+    const customRadio = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
+      (btn) => btn.textContent === '自定义'
+    );
+    await act(async () => customRadio?.click());
+    const portInput = container.querySelector<HTMLInputElement>('input[aria-label="自定义端口"]')!;
+    await act(async () => setInputValue(portInput, '9099'));
+
+    // Background snapshot refresh changes saved port externally -> dirty draft stays intact
+    await renderNet({
+      ...base,
+      features: { ...base.features, customMixedPort: 7891 },
+      diagnostics: { ...base.diagnostics, errorCount: 9 }
+    });
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="自定义端口"]')?.value).toBe('9099');
+  });
+
+  it('does not bounce back to custom when switching to auto after editing a dirty custom port', async () => {
+    const base = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const savedCustom: AppSnapshot = {
+      ...base,
+      features: { ...base.features, customMixedPort: 7890 }
+    };
+    const onSave = vi.fn();
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    const renderNet = (snap: AppSnapshot, busy = false, msg: ActionMessage = emptyActionMessage) =>
+      act(async () =>
+        root?.render(
+          <Settings
+            snapshot={snap}
+            activeTab="network"
+            busy={busy}
+            operationKind={busy ? 'save-settings' : undefined}
+            message={msg}
+            onRepair={vi.fn()}
+            onSave={onSave}
+            onExportDiagnostics={vi.fn()}
+            onCheckUpdate={vi.fn()}
+            onInstallUpdate={vi.fn()}
+          />
+        )
+      );
+
+    await renderNet(savedCustom);
+    const portInput = container.querySelector<HTMLInputElement>('input[aria-label="自定义端口"]')!;
+    await act(async () => setInputValue(portInput, '9099'));
+
+    const autoRadio = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
+      (btn) => btn.textContent === '自动'
+    )!;
+    await act(async () => autoRadio.click());
+
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ customMixedPort: 0 });
+    expect(autoRadio.getAttribute('aria-checked')).toBe('true');
+    expect(container.querySelector('input[aria-label="自定义端口"]')).toBeNull();
+
+    // Still saving in flight (savedPort still 7890) -> must remain in auto mode
+    await renderNet(savedCustom, true);
+    expect(autoRadio.getAttribute('aria-checked')).toBe('true');
+
+    // Save completes -> stays in auto mode cleanly
+    await renderNet({ ...base, features: { ...base.features, customMixedPort: 0 } }, false);
+    expect(autoRadio.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('reverts port mode back to custom with persisted port when switching to auto fails', async () => {
+    const base = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const savedCustom: AppSnapshot = {
+      ...base,
+      features: { ...base.features, customMixedPort: 7890 }
+    };
+    const onSave = vi.fn();
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    const renderNet = (snap: AppSnapshot, busy = false, msg: ActionMessage = emptyActionMessage) =>
+      act(async () =>
+        root?.render(
+          <Settings
+            snapshot={snap}
+            activeTab="network"
+            busy={busy}
+            operationKind={busy ? 'save-settings' : undefined}
+            message={msg}
+            onRepair={vi.fn()}
+            onSave={onSave}
+            onExportDiagnostics={vi.fn()}
+            onCheckUpdate={vi.fn()}
+            onInstallUpdate={vi.fn()}
+          />
+        )
+      );
+
+    await renderNet(savedCustom);
+    const autoRadio = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
+      (btn) => btn.textContent === '自动'
+    )!;
+    const customRadio = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
+      (btn) => btn.textContent === '自定义'
+    )!;
+
+    await act(async () => autoRadio.click());
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ customMixedPort: 0 });
+    expect(autoRadio.getAttribute('aria-checked')).toBe('true');
+
+    // Save transitions busy true -> false without changing customMixedPort (failed save)
+    await renderNet(savedCustom, true);
+    await renderNet(savedCustom, false, createErrorMessage('保存失败'));
+
+    expect(customRadio.getAttribute('aria-checked')).toBe('true');
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="自定义端口"]')?.value).toBe('7890');
   });
 
   it('keeps manual theme override when OS color scheme changes until restored to system', () => {

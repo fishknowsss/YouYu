@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
 // This preflight runs without privileges, including on a local bundle copy.
@@ -106,6 +109,7 @@ func TestHostedMacTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
+	probePort := listener.Addr().(*net.TCPAddr).Port
 	go func() {
 		for {
 			c, e := listener.Accept()
@@ -115,6 +119,44 @@ func TestHostedMacTunnel(t *testing.T) {
 			go answerTunnelProbe(c)
 		}
 	}()
+	ports, err := biz.AllocateDistinctRuntimePorts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mihomoExe := filepath.Join(filepath.Dir(exe), "../Resources/mihomo")
+	workDir := t.TempDir()
+	coreCfg := fmt.Sprintf(`mode: rule
+allow-lan: false
+mixed-port: %d
+find-process-mode: off
+geo-auto-update: false
+dns:
+  enable: true
+  listen: 127.0.0.1:%d
+  enhanced-mode: redir-host
+  nameserver: ["127.0.0.1"]
+proxies:
+  - { name: Probe, type: socks5, server: 127.0.0.1, port: %d, udp: false }
+rules:
+  - MATCH,Probe
+`, ports.MixedPort, ports.DNSPort, probePort)
+	coreCmd := exec.Command(mihomoExe, "-d", workDir, "-f", "-")
+	coreCmd.Dir = workDir
+	coreCmd.Stdin = strings.NewReader(coreCfg)
+	if err := coreCmd.Start(); err != nil {
+		t.Fatal("start bundled mihomo:", err)
+	}
+	defer func() {
+		_ = coreCmd.Process.Kill()
+		_ = coreCmd.Wait()
+	}()
+	target := biz.TunnelTarget{ProcessID: uint32(coreCmd.Process.Pid), MixedPort: ports.MixedPort, DNSPort: ports.DNSPort}
+	for deadline := time.Now().Add(5 * time.Second); !biz.OwnsTunnelTarget(target); {
+		if time.Now().After(deadline) {
+			t.Fatal("bundled mihomo did not open mixed/dns listeners")
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
 	if err = elevated(script); err != nil {
 		t.Fatal("temporary service bootstrap", err)
 	}
@@ -136,15 +178,15 @@ dir="/private/var/run/$label"
 	if !tunnelRegistered(host) {
 		t.Fatal("system service not visible to ordinary user")
 	}
-	if err = tunnelCall("start", listener.Addr().(*net.TCPAddr).Port); err != nil {
+	if err = tunnelCall("start", target); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := tunnelCall("stop", 0); err != nil {
+		if err := tunnelCall("stop", biz.TunnelTarget{}); err != nil {
 			t.Error(err)
 		}
 	}()
-	if err = tunnelCall("status", 0); err != nil {
+	if err = tunnelCall("status", biz.TunnelTarget{}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(route(), "utun") {

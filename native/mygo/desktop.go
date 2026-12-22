@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
 )
 
 type UserNotice = biz.UserNotice
@@ -260,7 +262,7 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 		if op == "mainReady" && d.main == w {
 			d.rendererReady(input.Value)
 		} else if op == "hideMain" && d.main == w {
-			d.hideMainLocked()
+			d.closeOrHideMainLocked()
 		}
 		reply := DesktopReply{Role: role}
 		if role == "main" {
@@ -451,6 +453,10 @@ func initDesktop(d *Desktop) error {
 		}
 	})
 	mygo.App.OnSecondInstance(func(args []string, _ string) {
+		if slices.Contains(args, install.QuitArgument) {
+			quitAppFn()
+			return
+		}
 		if !backgroundRequest(args) {
 			d.action(d.showMain)
 		}

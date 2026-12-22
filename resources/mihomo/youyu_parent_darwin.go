@@ -9,7 +9,7 @@ import (
 // The macOS desktop's managed process gets a lifetime pipe separate from
 // stdin (the configuration). No timer, parent PID lookup or helper process.
 func init() {
-	if os.Getenv("YOUYU_MANAGED_STDIN") != "1" {
+	if os.Getenv("YOUYU_MANAGED_STDIN") != "1" && os.Getenv("YOUYU_PARENT_PIPE") != "1" {
 		return
 	}
 	const fd = 3

@@ -1,6 +1,7 @@
 #import "Protocol.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <SystemConfiguration/SystemConfiguration.h>
+#import <arpa/inet.h>
 #import <errno.h>
 #import <fcntl.h>
 #import <ifaddrs.h>
@@ -8,8 +9,11 @@
 #import <libproc.h>
 #import <mach-o/dyld.h>
 #import <net/if.h>
+#import <netinet/in.h>
+#import <poll.h>
 #import <signal.h>
 #import <spawn.h>
+#import <sys/proc.h>
 #import <sys/socket.h>
 #import <sys/stat.h>
 #import <sys/un.h>
@@ -235,18 +239,158 @@ static BOOL stageAndVerifyCore(NSString *destExe, pid_t peer, NSString **outErro
   return YES;
 }
 
+static BOOL isProcessAlive(pid_t pid) {
+  if (pid <= 0)
+    return NO;
+  struct proc_bsdinfo bsd = {0};
+  if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, sizeof(bsd)) != (int)sizeof(bsd))
+    return NO;
+  return bsd.pbi_status != SZOMB;
+}
+
+static BOOL expectedMihomoPathForPeer(pid_t peerPid, char outPath[PATH_MAX]) {
+  char peerRaw[PROC_PIDPATHINFO_MAXSIZE];
+  if (peerPid <= 0 || proc_pidpath(peerPid, peerRaw, sizeof(peerRaw)) <= 0)
+    return NO;
+  NSString *peerPath = [NSString stringWithUTF8String:peerRaw];
+  NSString *suffix = @"/MacOS/YouYu";
+  if (![peerPath hasSuffix:[@"/Contents" stringByAppendingString:suffix]])
+    return NO;
+  NSString *contentsDir =
+      [peerPath substringToIndex:peerPath.length - suffix.length];
+  NSString *candidate = [[contentsDir stringByAppendingPathComponent:@"Resources"]
+      stringByAppendingPathComponent:@"mihomo"];
+  struct stat candSt = {0};
+  if (lstat(candidate.fileSystemRepresentation, &candSt) != 0 ||
+      !S_ISREG(candSt.st_mode))
+    return NO;
+  return realpath(candidate.fileSystemRepresentation, outPath) != NULL;
+}
+
+// Verify childPid is a live direct child of the authenticated XPC peer running
+// under the same user, matching the expected bundled mihomo executable, and
+// listening on mixedPort (TCP+UDP, loopback or AllowLan wildcard) and dnsPort
+// (UDP on 127.0.0.1 only).
+static BOOL verifyTargetOwnership(pid_t peerPid, uid_t peerUid, pid_t childPid,
+                                  int mixedPort, int dnsPort,
+                                  const char *expectedExePath) {
+  if (peerPid <= 0 || childPid <= 0 || childPid == peerPid)
+    return NO;
+  if (mixedPort < 1024 || mixedPort > 65535 || dnsPort < 1024 ||
+      dnsPort > 65535 || mixedPort == dnsPort)
+    return NO;
+  struct proc_bsdinfo bsd = {0};
+  if (proc_pidinfo(childPid, PROC_PIDTBSDINFO, 0, &bsd, sizeof(bsd)) !=
+      (int)sizeof(bsd))
+    return NO;
+  if (bsd.pbi_status == SZOMB || (pid_t)bsd.pbi_ppid != peerPid ||
+      bsd.pbi_uid != peerUid)
+    return NO;
+
+  if (expectedExePath && expectedExePath[0] != '\0') {
+    char childRaw[PROC_PIDPATHINFO_MAXSIZE];
+    char childReal[PATH_MAX];
+    char expectedReal[PATH_MAX];
+    if (proc_pidpath(childPid, childRaw, sizeof(childRaw)) <= 0 ||
+        !realpath(childRaw, childReal) ||
+        !realpath(expectedExePath, expectedReal) ||
+        strcmp(childReal, expectedReal) != 0)
+      return NO;
+    struct stat childSt = {0}, expectedSt = {0};
+    if (lstat(expectedReal, &expectedSt) != 0 || !S_ISREG(expectedSt.st_mode) ||
+        stat(childReal, &childSt) != 0 ||
+        childSt.st_dev != expectedSt.st_dev || childSt.st_ino != expectedSt.st_ino)
+      return NO;
+  }
+
+  int size = proc_pidinfo(childPid, PROC_PIDLISTFDS, 0, NULL, 0);
+  if (size <= 0 || size > 1024 * 1024)
+    return NO;
+  size += 16 * (int)sizeof(struct proc_fdinfo);
+  struct proc_fdinfo *fds = malloc((size_t)size);
+  if (!fds)
+    return NO;
+  int n = proc_pidinfo(childPid, PROC_PIDLISTFDS, 0, fds, size);
+  int mask = 0;
+  for (int i = 0; i < n / (int)sizeof(*fds) && mask != 7; ++i) {
+    if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET)
+      continue;
+    struct socket_fdinfo info;
+    if (proc_pidfdinfo(childPid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &info,
+                       sizeof(info)) != (int)sizeof(info))
+      continue;
+    struct socket_info *s = &info.psi;
+    if (s->soi_family != AF_INET && s->soi_family != AF_INET6)
+      continue;
+    const struct in_sockinfo *in = NULL;
+    if (s->soi_kind == SOCKINFO_TCP &&
+        s->soi_proto.pri_tcp.tcpsi_state == TSI_S_LISTEN) {
+      in = &s->soi_proto.pri_tcp.tcpsi_ini;
+    } else if (s->soi_kind == SOCKINFO_IN && s->soi_protocol == IPPROTO_UDP) {
+      in = &s->soi_proto.pri_in;
+    } else {
+      continue;
+    }
+    BOOL isLoopback4 =
+        (s->soi_family == AF_INET &&
+         ntohl(in->insi_laddr.ina_46.i46a_addr4.s_addr) == INADDR_LOOPBACK);
+    BOOL isWildcard =
+        (s->soi_family == AF_INET &&
+         ntohl(in->insi_laddr.ina_46.i46a_addr4.s_addr) == INADDR_ANY) ||
+        (s->soi_family == AF_INET6 &&
+         IN6_IS_ADDR_UNSPECIFIED(&in->insi_laddr.ina_6));
+    int port = (int)ntohs((uint16_t)in->insi_lport);
+    if (s->soi_kind == SOCKINFO_TCP) {
+      if ((isLoopback4 || isWildcard) && port == mixedPort)
+        mask |= 1;
+    } else {
+      if ((isLoopback4 || isWildcard) && port == mixedPort)
+        mask |= 2;
+      if (isLoopback4 && port == dnsPort)
+        mask |= 4;
+    }
+  }
+  free(fds);
+  return mask == 7;
+}
+
+static BOOL isPipeClosed(int fd) {
+  if (fd < 0)
+    return NO;
+  struct pollfd pfd = {.fd = fd, .events = POLLIN};
+  int r = poll(&pfd, 1, 0);
+  if (r < 0)
+    return errno != EINTR;
+  if (r == 0)
+    return NO;
+  if (pfd.revents & (POLLHUP | POLLERR | POLLNVAL))
+    return YES;
+  if (pfd.revents & POLLIN) {
+    char buf[64];
+    ssize_t n = read(fd, buf, sizeof(buf));
+    if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR))
+      return YES;
+  }
+  return NO;
+}
+
 // Only the unprivileged engine handles subscriptions. The privileged relay
-// has one fixed route to that engine and no API for loading files or URLs.
-static NSString *configForPort(int port, NSString *device) {
+// has one fixed route and DNS forwarder to that engine and no API for loading
+// files, URLs, or health interventions.
+static NSString *configForPorts(int mixedPort, int dnsPort, NSString *device) {
   return [NSString
       stringWithFormat:
           @"mode: rule\nipv6: true\nallow-lan: false\nlog-level: warning\n"
+           "find-process-mode: off\ngeo-auto-update: false\n"
            "external-controller-unix: control.sock\ntun:\n  device: %@\n  "
            "enable: true\n  stack: system\n  auto-route: true\n  "
-           "auto-detect-interface: true\n  strict-route: true\n"
+           "auto-detect-interface: true\n  strict-route: true\n  "
+           "dns-hijack: [\"any:53\", \"tcp://any:53\"]\n"
+           "dns:\n  enable: true\n  enhanced-mode: redir-host\n  "
+           "nameserver: [\"udp://127.0.0.1:%d\"]\n"
            "proxies:\n  - { name: Local, type: socks5, server: 127.0.0.1, "
            "port: %d, udp: true }\nrules:\n  - MATCH,Local\n",
-          device, port];
+          device, dnsPort, mixedPort];
 }
 static BOOL controllerReady(NSString *dir) {
   NSString *path = [dir stringByAppendingPathComponent:@"control.sock"];
@@ -280,8 +424,10 @@ static BOOL controllerReady(NSString *dir) {
         NSDictionary *cfg = [NSJSONSerialization JSONObjectWithData:body
                                                             options:0
                                                               error:nil];
-        ok = [cfg isKindOfClass:NSDictionary.class] &&
-             [cfg[@"tun"][@"enable"] boolValue];
+        id tun = [cfg isKindOfClass:NSDictionary.class] ? cfg[@"tun"] : nil;
+        id enabled = [tun isKindOfClass:NSDictionary.class] ? tun[@"enable"] : nil;
+        ok = [enabled respondsToSelector:@selector(boolValue)] &&
+             [enabled boolValue];
       }
     }
   }
@@ -306,20 +452,182 @@ static BOOL interfaceReady(NSString *device) {
 @interface Session : NSObject <YYTunnel>
 @property(nonatomic) pid_t child;
 @property(nonatomic) pid_t peer;
+@property(nonatomic) uid_t peerUid;
+@property(nonatomic) pid_t targetPid;
+@property(nonatomic) int childPipeWriteFd;
 @property(nonatomic, copy) NSString *device;
 @property(nonatomic, copy) NSString *directory;
 @property(nonatomic, strong) dispatch_queue_t queue;
+@property(nonatomic, strong) dispatch_source_t peerWatch;
+@property(nonatomic, strong) dispatch_source_t targetWatch;
+@property(nonatomic, strong) dispatch_source_t childWatch;
+@property(nonatomic, strong) dispatch_source_t pipeWatch;
+@property(nonatomic, strong) dispatch_source_t livenessTimer;
+@property(nonatomic, copy) void (^onPeerGone)(void);
 @property(nonatomic) BOOL closed;
+- (void)startPeerWatch;
 - (void)invalidate;
 @end
 @implementation Session
 - (instancetype)init {
-  if ((self = [super init]))
+  if ((self = [super init])) {
     _queue = dispatch_queue_create("studio.youyu.tunnel.session",
                                    DISPATCH_QUEUE_SERIAL);
+    _childPipeWriteFd = -1;
+  }
   return self;
 }
+- (void)dealloc {
+  if (_childPipeWriteFd >= 0) {
+    close(_childPipeWriteFd);
+    _childPipeWriteFd = -1;
+  }
+}
+- (void)stopPeerWatch {
+  if (self.peerWatch) {
+    dispatch_source_cancel(self.peerWatch);
+    self.peerWatch = nil;
+  }
+}
+- (void)stopRelayWatchdogs {
+  if (self.livenessTimer) {
+    dispatch_source_cancel(self.livenessTimer);
+    self.livenessTimer = nil;
+  }
+  if (self.pipeWatch) {
+    dispatch_source_cancel(self.pipeWatch);
+    self.pipeWatch = nil;
+  }
+  if (self.targetWatch) {
+    dispatch_source_cancel(self.targetWatch);
+    self.targetWatch = nil;
+  }
+  if (self.childWatch) {
+    dispatch_source_cancel(self.childWatch);
+    self.childWatch = nil;
+  }
+}
+- (void)startPeerWatch {
+  dispatch_async(self.queue, ^{
+    if (self.closed || self.peer <= 0 || self.peerWatch)
+      return;
+    pid_t peerPid = self.peer;
+    dispatch_source_t src = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)peerPid, DISPATCH_PROC_EXIT,
+        self.queue);
+    if (!src)
+      return;
+    __weak Session *weakSelf = self;
+    dispatch_source_set_event_handler(src, ^{
+      Session *strong = weakSelf;
+      if (!strong)
+        return;
+      strong.closed = YES;
+      [strong cleanup];
+      [strong stopPeerWatch];
+      void (^cb)(void) = strong.onPeerGone;
+      strong.onPeerGone = nil;
+      if (cb)
+        cb();
+    });
+    self.peerWatch = src;
+    dispatch_resume(src);
+    if (!isProcessAlive(peerPid)) {
+      self.closed = YES;
+      [self cleanup];
+      [self stopPeerWatch];
+      void (^cb)(void) = self.onPeerGone;
+      self.onPeerGone = nil;
+      if (cb)
+        cb();
+    }
+  });
+}
+- (void)installRelayWatchdogsWithPipeFd:(int)watchFd {
+  __weak Session *weakSelf = self;
+  if (watchFd >= 0) {
+    dispatch_source_t pipeSrc = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_READ, (uintptr_t)watchFd, 0, self.queue);
+    if (pipeSrc) {
+      dispatch_source_set_event_handler(pipeSrc, ^{
+        char buf[64];
+        for (;;) {
+          ssize_t n = read(watchFd, buf, sizeof(buf));
+          if (n > 0)
+            continue;
+          if (n < 0 && errno == EINTR)
+            continue;
+          if (n < 0 && errno == EAGAIN)
+            return;
+          Session *strong = weakSelf;
+          if (strong)
+            [strong cleanup];
+          return;
+        }
+      });
+      dispatch_source_set_cancel_handler(pipeSrc, ^{
+        close(watchFd);
+      });
+      self.pipeWatch = pipeSrc;
+      dispatch_resume(pipeSrc);
+    } else {
+      close(watchFd);
+    }
+  }
+  if (self.targetPid > 0) {
+    dispatch_source_t targetSrc = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)self.targetPid, DISPATCH_PROC_EXIT,
+        self.queue);
+    if (targetSrc) {
+      dispatch_source_set_event_handler(targetSrc, ^{
+        Session *strong = weakSelf;
+        if (strong)
+          [strong cleanup];
+      });
+      self.targetWatch = targetSrc;
+      dispatch_resume(targetSrc);
+    }
+  }
+  if (self.child > 0) {
+    dispatch_source_t childSrc = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)self.child, DISPATCH_PROC_EXIT,
+        self.queue);
+    if (childSrc) {
+      dispatch_source_set_event_handler(childSrc, ^{
+        Session *strong = weakSelf;
+        if (strong)
+          [strong cleanup];
+      });
+      self.childWatch = childSrc;
+      dispatch_resume(childSrc);
+    }
+  }
+  dispatch_source_t timer = dispatch_source_create(
+      DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.queue);
+  if (timer) {
+    dispatch_source_set_timer(
+        timer, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+        2 * NSEC_PER_SEC, 200 * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(timer, ^{
+      Session *strong = weakSelf;
+      if (!strong || strong.child <= 0)
+        return;
+      int status = 0;
+      if (!isProcessAlive(strong.peer) || !isProcessAlive(strong.targetPid) ||
+          waitpid(strong.child, &status, WNOHANG) != 0) {
+        [strong cleanup];
+      }
+    });
+    self.livenessTimer = timer;
+    dispatch_resume(timer);
+  }
+}
 - (void)cleanup {
+  [self stopRelayWatchdogs];
+  if (self.childPipeWriteFd >= 0) {
+    close(self.childPipeWriteFd);
+    self.childPipeWriteFd = -1;
+  }
   if (self.child > 0) {
     int status = 0;
     pid_t pid = self.child;
@@ -334,15 +642,41 @@ static BOOL interfaceReady(NSString *device) {
     }
     self.child = 0;
   }
+  self.targetPid = 0;
   if (self.directory) {
     [[NSFileManager defaultManager] removeItemAtPath:self.directory error:nil];
     self.directory = nil;
   }
 }
-- (void)start:(int)port reply:(void (^)(NSString *))reply {
+- (void)start:(int)mixedPort
+      dnsPort:(int)dnsPort
+     childPid:(int)childPid
+ livenessPipe:(NSFileHandle *)livenessPipe
+        reply:(void (^)(NSString *))reply {
+  int watchFd = -1;
+  if (livenessPipe) {
+    int raw = livenessPipe.fileDescriptor;
+    if (raw >= 0) {
+      watchFd = dup(raw);
+      if (watchFd >= 0) {
+        fcntl(watchFd, F_SETFD, FD_CLOEXEC);
+        fcntl(watchFd, F_SETFL, O_NONBLOCK);
+      }
+    }
+  }
   dispatch_async(self.queue, ^{
-    if (self.closed || self.child > 0 || port < 1024 || port > 65535) {
-      reply(@"TUN 会话或端口无效");
+    int localWatchFd = watchFd;
+    if (localWatchFd < 0) {
+      reply(@"缺少 TUN 存活监测通道");
+      return;
+    }
+    char expectedExe[PATH_MAX];
+    if (self.closed || self.child > 0 ||
+        !expectedMihomoPathForPeer(self.peer, expectedExe) ||
+        !verifyTargetOwnership(self.peer, self.peerUid, (pid_t)childPid,
+                               mixedPort, dnsPort, expectedExe)) {
+      close(localWatchFd);
+      reply(@"TUN 会话、目标进程或端口无效");
       return;
     }
     NSString *device = nil;
@@ -354,12 +688,16 @@ static BOOL interfaceReady(NSString *device) {
       }
     }
     if (!device) {
+      if (localWatchFd >= 0)
+        close(localWatchFd);
       reply(@"没有可用的系统隧道接口");
       return;
     }
     self.device = device;
     char path[] = "/private/var/run/youyu-tun.XXXXXX";
     if (!mkdtemp(path)) {
+      if (localWatchFd >= 0)
+        close(localWatchFd);
       reply(@"无法创建 TUN 工作目录");
       return;
     }
@@ -369,13 +707,39 @@ static BOOL interfaceReady(NSString *device) {
         [self.directory stringByAppendingPathComponent:@"config.yaml"];
     NSString *coreError = nil;
     if (self.peer <= 0 || !stageAndVerifyCore(exe, self.peer, &coreError) ||
-        ![configForPort(port, device) writeToFile:cfg
-                                       atomically:YES
-                                         encoding:NSUTF8StringEncoding
-                                            error:nil]) {
+        ![configForPorts(mixedPort, dnsPort, device)
+            writeToFile:cfg
+             atomically:YES
+               encoding:NSUTF8StringEncoding
+                  error:nil]) {
+      if (localWatchFd >= 0)
+        close(localWatchFd);
       [self cleanup];
       reply(coreError ?: @"无法准备 TUN 内核");
       return;
+    }
+    int childPipe[2] = {-1, -1};
+    if (pipe(childPipe) != 0) {
+      if (localWatchFd >= 0)
+        close(localWatchFd);
+      [self cleanup];
+      reply(@"无法创建 TUN 子进程监测通道");
+      return;
+    }
+    fcntl(childPipe[0], F_SETFD, FD_CLOEXEC);
+    fcntl(childPipe[1], F_SETFD, FD_CLOEXEC);
+    if (childPipe[0] <= 3) {
+      int moved = fcntl(childPipe[0], F_DUPFD_CLOEXEC, 4);
+      close(childPipe[0]);
+      if (moved < 0) {
+        close(childPipe[1]);
+        if (localWatchFd >= 0)
+          close(localWatchFd);
+        [self cleanup];
+        reply(@"无法配置 TUN 子进程监测通道");
+        return;
+      }
+      childPipe[0] = moved;
     }
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
@@ -383,32 +747,51 @@ static BOOL interfaceReady(NSString *device) {
     posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
     posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
     posix_spawn_file_actions_adddup2(&actions, 1, 2);
+    posix_spawn_file_actions_adddup2(&actions, childPipe[0], 3);
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
     char *env[] = {"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "GOMEMLIMIT=48MiB",
-                   "GOGC=50", NULL};
+                   "GOGC=50", "YOUYU_PARENT_PIPE=1", NULL};
     char *args[] = {(char *)exe.fileSystemRepresentation, "-d", path, "-f",
                     (char *)cfg.fileSystemRepresentation, NULL};
     pid_t pid = 0;
     int result = posix_spawn(&pid, args[0], &actions, &attr, args, env);
     posix_spawnattr_destroy(&attr);
     posix_spawn_file_actions_destroy(&actions);
+    close(childPipe[0]);
     if (result == 0) {
+      self.childPipeWriteFd = childPipe[1];
       self.child = pid;
+      self.targetPid = (pid_t)childPid;
       for (int i = 0; i < 80; i++) {
         int status = 0;
         if (waitpid(pid, &status, WNOHANG) != 0) {
           self.child = 0;
           break;
         }
+        if (self.closed || !isProcessAlive(self.peer) ||
+            !isProcessAlive((pid_t)childPid) || isPipeClosed(localWatchFd)) {
+          break;
+        }
         if (interfaceReady(device) && controllerReady(self.directory)) {
+          [self installRelayWatchdogsWithPipeFd:localWatchFd];
+          localWatchFd = -1;
+          if (!isProcessAlive(self.peer) || !isProcessAlive((pid_t)childPid)) {
+            [self cleanup];
+            reply(@"宿主进程已退出，已撤销本次连接");
+            return;
+          }
           reply(@"");
           return;
         }
         usleep(100000);
       }
+    } else {
+      close(childPipe[1]);
     }
+    if (localWatchFd >= 0)
+      close(localWatchFd);
     [self cleanup];
     reply(@"未能建立系统隧道，已撤销本次连接");
   });
@@ -417,7 +800,7 @@ static BOOL interfaceReady(NSString *device) {
   dispatch_async(self.queue, ^{
     int status = 0;
     if (self.child > 0 && waitpid(self.child, &status, WNOHANG) == 0 &&
-        interfaceReady(self.device)) {
+        isProcessAlive(self.targetPid) && interfaceReady(self.device)) {
       reply(@"");
       return;
     }
@@ -435,6 +818,7 @@ static BOOL interfaceReady(NSString *device) {
   dispatch_async(self.queue, ^{
     self.closed = YES;
     [self cleanup];
+    [self stopPeerWatch];
   });
 }
 @end
@@ -457,6 +841,7 @@ static BOOL interfaceReady(NSString *device) {
     dispatch_sync(session.queue, ^{
       session.closed = YES;
       [session cleanup];
+      [session stopPeerWatch];
     });
   }
 }
@@ -471,6 +856,7 @@ static BOOL interfaceReady(NSString *device) {
     return NO;
   Session *session = [Session new];
   session.peer = peer.processIdentifier;
+  session.peerUid = peer.effectiveUserIdentifier;
   @synchronized(self) {
     if (self.owner)
       return NO;
@@ -482,17 +868,28 @@ static BOOL interfaceReady(NSString *device) {
       [NSXPCInterface interfaceWithProtocol:@protocol(YYTunnel)];
   peer.exportedObject = session;
   __weak NSXPCConnection *weakPeer = peer;
+  void (^releaseOwner)(void) = ^{
+    @synchronized(self) {
+      if (self.owner == weakPeer) {
+        self.owner = nil;
+        self.activeSession = nil;
+      }
+    }
+  };
+  session.onPeerGone = ^{
+    releaseOwner();
+    [weakPeer invalidate];
+  };
+  peer.interruptionHandler = ^{
+    [session invalidate];
+    dispatch_async(session.queue, releaseOwner);
+    [weakPeer invalidate];
+  };
   peer.invalidationHandler = ^{
     [session invalidate];
-    dispatch_async(session.queue, ^{
-      @synchronized(self) {
-        if (self.owner == weakPeer) {
-          self.owner = nil;
-          self.activeSession = nil;
-        }
-      }
-    });
+    dispatch_async(session.queue, releaseOwner);
   };
+  [session startPeerWatch];
   [peer resume];
   return YES;
 }
@@ -500,7 +897,7 @@ static BOOL interfaceReady(NSString *device) {
 int main(int argc, const char *argv[]) {
   @autoreleasepool {
     if (argc == 2 && strcmp(argv[1], "--check-config") == 0) {
-      printf("%s", configForPort(12345, @"utun30").UTF8String);
+      printf("%s", configForPorts(12345, 12346, @"utun30").UTF8String);
       return 0;
     }
     if (argc == 2 && strcmp(argv[1], "--check-core") == 0) {
@@ -510,6 +907,55 @@ int main(int argc, const char *argv[]) {
         return 1;
       }
       printf("ok\n");
+      return 0;
+    }
+    if ((argc == 6 || argc == 7) && strcmp(argv[1], "--check-target") == 0) {
+      pid_t peerPid = (pid_t)atoi(argv[2]);
+      pid_t childPid = (pid_t)atoi(argv[3]);
+      int mixedPort = atoi(argv[4]);
+      int dnsPort = atoi(argv[5]);
+      const char *expectedExe = (argc == 7) ? argv[6] : NULL;
+      return verifyTargetOwnership(peerPid, geteuid(), childPid, mixedPort,
+                                   dnsPort, expectedExe)
+                 ? 0
+                 : 1;
+    }
+    if (argc == 3 && strcmp(argv[1], "--check-watchdog") == 0) {
+      pid_t targetPid = (pid_t)atoi(argv[2]);
+      if (targetPid <= 0) return 1;
+      Session *session = [Session new];
+      session.peer = targetPid;
+      dispatch_semaphore_t done = dispatch_semaphore_create(0);
+      session.onPeerGone = ^{
+        dispatch_semaphore_signal(done);
+      };
+      [session startPeerWatch];
+      int pipeFd = dup(STDIN_FILENO);
+      if (pipeFd >= 0) {
+        fcntl(pipeFd, F_SETFL, O_NONBLOCK);
+        dispatch_source_t pipeSrc = dispatch_source_create(
+            DISPATCH_SOURCE_TYPE_READ, (uintptr_t)pipeFd, 0, session.queue);
+        if (pipeSrc) {
+          dispatch_source_set_event_handler(pipeSrc, ^{
+            char buf[64];
+            ssize_t n = read(pipeFd, buf, sizeof(buf));
+            if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {
+              dispatch_source_cancel(pipeSrc);
+              dispatch_semaphore_signal(done);
+            }
+          });
+          dispatch_source_set_cancel_handler(pipeSrc, ^{ close(pipeFd); });
+          dispatch_resume(pipeSrc);
+        } else {
+          close(pipeFd);
+        }
+      }
+      printf("armed\n");
+      fflush(stdout);
+      long timedOut = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+      [session invalidate];
+      if (timedOut != 0) return 1;
+      printf("triggered\n");
       return 0;
     }
     if (geteuid() != 0 || argc != 2) return 1;

@@ -44,25 +44,77 @@ func TestRestrictedRelayConfiguration(t *testing.T) {
 	}
 }
 
-func TestLockedExecutableRefusesReplacement(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "core.bin")
-	data := []byte("not executable")
-	if err := os.WriteFile(path, data, 0600); err != nil {
+func TestStagedCoreVerificationACLAndJunctionRejection(t *testing.T) {
+	srcRoot := t.TempDir()
+	resDir := filepath.Join(srcRoot, "resources")
+	if err := os.MkdirAll(resDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lockVerifiedCore(path, strings.Repeat("0", 64)); err == nil {
+	srcPath := filepath.Join(resDir, "mihomo.exe")
+	data := []byte("not executable test core")
+	if err := os.WriteFile(srcPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+
+	// Junction pointing to the valid resources directory must be rejected.
+	junctionDir := filepath.Join(srcRoot, "junction-resources")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", junctionDir, resDir).CombinedOutput(); err == nil {
+		defer os.Remove(junctionDir)
+		if err := checkNotReparseDir(junctionDir); err == nil {
+			t.Fatal("accepted NTFS junction directory")
+		}
+		if _, _, err := stageVerifiedCore(filepath.Join(junctionDir, "mihomo.exe"), t.TempDir(), digest); err == nil {
+			t.Fatal("staged core through NTFS junction")
+		}
+	} else {
+		t.Logf("skipping mklink /J sub-assertion: %v %s", err, out)
+	}
+
+	destBase := t.TempDir()
+	workDir, err := createPrivateWorkDir(destBase)
+	if err != nil {
+		t.Fatalf("createPrivateWorkDir: %v", err)
+	}
+	defer os.RemoveAll(workDir)
+
+	sd, err := windows.GetNamedSecurityInfo(workDir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatalf("GetNamedSecurityInfo: %v", err)
+	}
+	sddl := sd.String()
+	if !strings.Contains(sddl, "D:P") || !strings.Contains(sddl, "SY") || !strings.Contains(sddl, "BA") {
+		t.Fatalf("unexpected privateWorkDir ACL: %s", sddl)
+	}
+	for _, forbidden := range []string{";WD)", ";AU)", ";BU)", ";IU)"} {
+		if strings.Contains(sddl, forbidden) {
+			t.Fatalf("privateWorkDir ACL granted forbidden principal %s: %s", forbidden, sddl)
+		}
+	}
+
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Log("skipping write-inside-SY/BA-dir subtest without elevation")
+		return
+	}
+	if _, _, err := stageVerifiedCore(srcPath, workDir, strings.Repeat("0", 64)); err == nil {
 		t.Fatal("tampered core accepted")
 	}
-	f, err := lockVerifiedCore(path, fmt.Sprintf("%x", sha256.Sum256(data)))
+	if _, err := os.Stat(filepath.Join(workDir, "mihomo.exe")); !os.IsNotExist(err) {
+		t.Fatalf("failed verification left staged core behind: %v", err)
+	}
+	stagedPath, lock, err := stageVerifiedCore(srcPath, workDir, digest)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("stageVerifiedCore: %v", err)
 	}
-	defer f.Close()
-	if err = os.WriteFile(path, []byte("other"), 0600); err == nil {
-		t.Fatal("verified executable was replaceable")
+	defer lock.Close()
+	if got, err := os.ReadFile(stagedPath); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("staged binary mismatch: err=%v", err)
 	}
-	if err = os.Rename(path, path+".old"); err == nil {
-		t.Fatal("verified executable could be renamed")
+	if err = os.WriteFile(stagedPath, []byte("other"), 0600); err == nil {
+		t.Fatal("staged executable was replaceable while locked")
+	}
+	if err = os.Rename(stagedPath, stagedPath+".old"); err == nil {
+		t.Fatal("staged executable could be renamed while locked")
 	}
 }
 
@@ -107,7 +159,7 @@ func TestWindowsCorePortOwnershipAndRelaySyntax(t *testing.T) {
 	pid := uint32(cmd.Process.Pid)
 	target := biz.TunnelTarget{ProcessID: pid, MixedPort: ports.MixedPort, DNSPort: ports.DNSPort}
 	for deadline := time.Now().Add(4 * time.Second); ; {
-		if biz.OwnsLoopbackListeners(pid, false, ports.MixedPort) && biz.OwnsLoopbackListeners(pid, true, ports.MixedPort) && biz.OwnsLoopbackListeners(pid, true, ports.DNSPort) {
+		if biz.OwnsTunnelTarget(target) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -259,11 +311,12 @@ func TestServePipeSessionReuseAndCrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	relayCrash := make(chan struct{})
+	var crashReleased int
 	crashDone := make(chan error, 1)
 	go func() {
 		crashDone <- servePipeSession(ctx, client2, 0, sessionHooks{
 			start: func(_ context.Context, _ biz.TunnelTarget, _ <-chan pipeCommand) (*activeRelay, bool, error) {
-				return &activeRelay{done: relayCrash, release: func() {}}, false, nil
+				return &activeRelay{done: relayCrash, release: func() { crashReleased++ }}, false, nil
 			},
 			alive:        func(windows.Handle) bool { return true },
 			ready:        func() bool { return true },
@@ -276,5 +329,8 @@ func TestServePipeSessionReuseAndCrash(t *testing.T) {
 	close(relayCrash)
 	if err := <-crashDone; err != errNotReady {
 		t.Fatalf("expected errNotReady on active relay crash, got %v", err)
+	}
+	if crashReleased != 1 {
+		t.Fatalf("expected crash cleanup to call release() once (no JobObject leak), got %d", crashReleased)
 	}
 }

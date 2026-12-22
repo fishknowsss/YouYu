@@ -1,12 +1,16 @@
 import type { AppStatus } from '../../shared/ipc';
+import type { OperationKind } from '../actionMessages';
 import { DesktopMaterial } from './Material';
 
-export function powerAction(status: AppStatus, busy: boolean, busyLabel: string) {
+export function powerAction(status: AppStatus, busy: boolean, operationKind?: OperationKind) {
   if (!busy) return status === 'running' ? 'stop' : 'start';
-  if (busyLabel === '启动中') return status === 'running' ? 'stop' : 'cancel';
+  if (operationKind === 'start') return status === 'running' ? 'stop' : 'cancel';
   if (
     status === 'running' &&
-    (busyLabel === '更新中' || busyLabel === '保存订阅中' || busyLabel === '选择中' || busyLabel === '测速中')
+    (operationKind === 'update-subscription' ||
+      operationKind === 'save-subscription' ||
+      operationKind === 'switch-strategy' ||
+      operationKind === 'test-nodes')
   )
     return 'stop';
 }
@@ -14,20 +18,20 @@ export function powerAction(status: AppStatus, busy: boolean, busyLabel: string)
 export function PowerButton({
   status,
   busy,
-  busyLabel,
+  operationKind,
   onStart,
   onStop
 }: {
   status: AppStatus;
   busy: boolean;
-  busyLabel: string;
+  operationKind?: OperationKind;
   onStart: () => void;
   onStop: () => void;
 }) {
   const running = status === 'running';
-  const action = powerAction(status, busy, busyLabel);
-  const starting = busy && busyLabel === '启动中' && !running;
-  const stopping = busy && busyLabel === '停止中' && running;
+  const action = powerAction(status, busy, operationKind);
+  const starting = busy && operationKind === 'start' && !running;
+  const stopping = busy && operationKind === 'stop' && running;
   const pending = starting || stopping;
   const label = action === 'cancel' ? '取消连接' : stopping ? '停止中' : running ? '停止代理' : '启动代理';
 

@@ -1,5 +1,6 @@
 import { memo, useDeferredValue, useMemo, useState } from 'react';
 import type { AppSnapshot } from '../../shared/ipc';
+import { hasActiveSubscriptionSource } from '../../shared/subscription';
 import {
   buildRegionTabs,
   extractNodeRegion,
@@ -87,7 +88,8 @@ function NodeSelectView({
       : snapshot.nodeListUnavailable || !snapshot.currentNode
         ? '暂时无法读取出口'
         : '当前出口：' + snapshot.currentNode;
-  const subscriptionEmptyText = snapshot.subscriptionUrl
+  const hasSource = hasActiveSubscriptionSource(snapshot);
+  const subscriptionEmptyText = hasSource
     ? snapshot.status === 'running'
       ? '先更新订阅'
       : '启动后显示节点'
@@ -224,6 +226,9 @@ export function sameNodeView(prev: AppSnapshot, next: AppSnapshot): boolean {
     prev.status !== next.status ||
     prev.currentNode !== next.currentNode ||
     prev.subscriptionUrl !== next.subscriptionUrl ||
+    prev.remoteSubscriptionUrl !== next.remoteSubscriptionUrl ||
+    prev.activeSubscriptionId !== next.activeSubscriptionId ||
+    hasActiveSubscriptionSource(prev) !== hasActiveSubscriptionSource(next) ||
     prev.subscriptionRevision !== next.subscriptionRevision ||
     prev.nodeListUnavailable !== next.nodeListUnavailable ||
     prev.nodes.length !== next.nodes.length ||

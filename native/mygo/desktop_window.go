@@ -26,6 +26,8 @@ func currentThemePreference() string {
 	return "system"
 }
 
+var shouldQuitOnMainCloseFn = shouldQuitOnMainClose
+
 func shouldQuitOnMainClose() bool {
 	if verifyWindow {
 		return false
@@ -157,6 +159,14 @@ func (d *Desktop) rememberMainBounds() {
 	if d.mode == "advanced" {
 		d.advancedBounds = d.lastMainBounds
 	}
+}
+
+func (d *Desktop) closeOrHideMainLocked() {
+	if shouldQuitOnMainCloseFn() {
+		quitAppFn()
+		return
+	}
+	d.hideMainLocked()
 }
 
 func (d *Desktop) hideMainLocked() {

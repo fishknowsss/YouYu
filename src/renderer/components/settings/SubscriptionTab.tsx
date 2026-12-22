@@ -6,6 +6,7 @@ import type {
   SubscriptionProfile,
   SubscriptionProfileInput
 } from '../../../shared/ipc';
+import type { OperationKind } from '../../actionMessages';
 import { SettingsSegmented } from '../../desktop/SettingsControls';
 import { formatSubscriptionCompactText, formatSubscriptionInfo } from '../../utils/subscriptionInfo';
 
@@ -32,7 +33,7 @@ type SubscriptionEditorState = {
 type SubscriptionTabProps = {
   snapshot: AppSnapshot;
   busy: boolean;
-  busyLabel: string;
+  operationKind?: OperationKind;
   focusNonce?: number;
   onSave: (settings: AppSettingsInput) => void;
   onCancelSave?: () => void;
@@ -45,7 +46,7 @@ type SubscriptionTabProps = {
 export function SubscriptionTab({
   snapshot,
   busy,
-  busyLabel,
+  operationKind,
   focusNonce = 0,
   onSave,
   onCancelSave,
@@ -58,45 +59,62 @@ export function SubscriptionTab({
   const ruleLocked = Boolean(snapshot.cloudRuleProfile);
   const [editor, setEditor] = useState<SubscriptionEditorState | null>(null);
   const [validationError, setValidationError] = useState('');
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const primaryFieldRef = useRef<HTMLInputElement>(null);
+  const cancelDeleteButtonRef = useRef<HTMLButtonElement>(null);
   const handledFocusNonce = useRef(0);
 
-  const profiles: SubscriptionProfile[] =
-    snapshot.subscriptions && snapshot.subscriptions.length > 0
-      ? snapshot.subscriptions
-      : snapshot.subscriptionUrl.trim()
-        ? [
-            {
-              id: snapshot.activeSubscriptionId || 'legacy-local',
-              name: '本机订阅',
-              kind: 'url',
-              url: snapshot.subscriptionUrl.trim(),
-              userinfo: snapshot.subscriptionUserinfo
-            }
-          ]
-        : [];
-  const activeProfileId = snapshot.activeSubscriptionId || profiles[0]?.id;
+  const hasStoredProfiles = Boolean(snapshot.subscriptions && snapshot.subscriptions.length > 0);
+  const profiles: SubscriptionProfile[] = hasStoredProfiles
+    ? snapshot.subscriptions
+    : snapshot.subscriptionUrl.trim()
+      ? [
+          {
+            id: snapshot.activeSubscriptionId || 'legacy-local',
+            name: '本机订阅',
+            kind: 'url',
+            url: snapshot.subscriptionUrl.trim(),
+            userinfo: snapshot.subscriptionUserinfo
+          }
+        ]
+      : [];
+  const activeProfileId = hasStoredProfiles ? snapshot.activeSubscriptionId?.trim() || '' : (profiles[0]?.id ?? '');
+  const hasMatchedActiveProfile = Boolean(
+    activeProfileId && profiles.some((profile) => profile.id === activeProfileId)
+  );
+  const confirmingDeleteId =
+    pendingDeleteId && profiles.some((profile) => profile.id === pendingDeleteId) ? pendingDeleteId : null;
+  const editorOpenKey = editor ? (editor.id ?? '__new__') : null;
+
+  useEffect(() => {
+    if (confirmingDeleteId) {
+      cancelDeleteButtonRef.current?.focus();
+    }
+  }, [confirmingDeleteId]);
 
   useEffect(() => {
     if (!focusNonce || focusNonce === handledFocusNonce.current || managedConfigLocked) return;
     handledFocusNonce.current = focusNonce;
     setValidationError('');
+    setPendingDeleteId(null);
     setEditor((current) => current ?? { kind: 'url', name: '', url: '', nodeLinks: '' });
   }, [focusNonce, managedConfigLocked]);
 
   useEffect(() => {
-    if (editor) {
+    if (editorOpenKey) {
       primaryFieldRef.current?.focus();
     }
-  }, [editor]);
+  }, [editorOpenKey]);
 
   function openNewEditor(kind: 'url' | 'manual' = 'url') {
     setValidationError('');
+    setPendingDeleteId(null);
     setEditor({ kind, name: '', url: '', nodeLinks: '' });
   }
 
   function openEditEditor(profile: SubscriptionProfile) {
     setValidationError('');
+    setPendingDeleteId(null);
     setEditor({
       id: profile.id === 'legacy-local' ? undefined : profile.id,
       kind: profile.kind,
@@ -119,6 +137,7 @@ export function SubscriptionTab({
       setValidationError('请填写订阅名称');
       return;
     }
+    const shouldActivate = !editor.id || !hasMatchedActiveProfile || editor.id === activeProfileId;
     if (editor.kind === 'url') {
       const url = editor.url.trim();
       if (!/^https?:\/\/\S+$/i.test(url)) {
@@ -132,7 +151,7 @@ export function SubscriptionTab({
           name,
           kind: 'url',
           url,
-          activate: !editor.id || editor.id === activeProfileId
+          activate: shouldActivate
         });
         if (ok) setEditor(null);
       } else {
@@ -154,7 +173,7 @@ export function SubscriptionTab({
         name,
         kind: 'manual',
         nodeLinks,
-        activate: !editor.id || editor.id === activeProfileId
+        activate: shouldActivate
       });
       if (ok) setEditor(null);
     }
@@ -281,7 +300,9 @@ export function SubscriptionTab({
                 {onCancelSave ? '取消保存' : '取消'}
               </button>
               <button type="submit" className="wide-button" disabled={busy}>
-                {busy && (busyLabel === '保存中' || busyLabel === '保存订阅中') ? '保存中' : '保存'}
+                {busy && (operationKind === 'save-settings' || operationKind === 'save-subscription')
+                  ? '保存中'
+                  : '保存'}
               </button>
             </div>
           </div>
@@ -318,13 +339,28 @@ export function SubscriptionTab({
           ) : (
             <div className="subscription-list" role="list" aria-label="订阅列表">
               {profiles.map((profile) => {
-                const isActive = profile.id === activeProfileId;
+                const isActive = Boolean(activeProfileId && profile.id === activeProfileId);
+                const isConfirmingDelete = confirmingDeleteId === profile.id;
                 const info = formatSubscriptionInfo(
                   profile.userinfo ?? (isActive ? snapshot.subscriptionUserinfo : undefined)
                 );
                 const infoText = info ? formatSubscriptionCompactText(info) : '';
                 return (
-                  <div key={profile.id} className={`subscription-item${isActive ? ' is-active' : ''}`} role="listitem">
+                  <div
+                    key={profile.id}
+                    className={`subscription-item${isActive ? ' is-active' : ''}${isConfirmingDelete ? ' is-confirming-delete' : ''}`}
+                    role="listitem"
+                    onKeyDown={
+                      isConfirmingDelete
+                        ? (event) => {
+                            if (event.key === 'Escape') {
+                              event.preventDefault();
+                              setPendingDeleteId(null);
+                            }
+                          }
+                        : undefined
+                    }
+                  >
                     <div className="subscription-item-main">
                       <div className="subscription-item-title">
                         <strong title={profile.name}>{profile.name}</strong>
@@ -365,36 +401,70 @@ export function SubscriptionTab({
                       )}
                     </div>
                     <div className="subscription-item-actions">
-                      {!isActive && onSelectProfile && profile.id !== 'legacy-local' && (
-                        <button
-                          type="button"
-                          className="secondary-button is-tiny"
-                          disabled={busy}
-                          aria-label={`启用 ${profile.name}`}
-                          onClick={() => onSelectProfile(profile.id)}
-                        >
-                          启用
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="secondary-button is-tiny"
-                        disabled={busy}
-                        aria-label={`编辑 ${profile.name}`}
-                        onClick={() => openEditEditor(profile)}
-                      >
-                        编辑
-                      </button>
-                      {onDeleteProfile && profile.id !== 'legacy-local' && (
-                        <button
-                          type="button"
-                          className="secondary-button is-tiny is-danger-subtle"
-                          disabled={busy}
-                          aria-label={`删除 ${profile.name}`}
-                          onClick={() => onDeleteProfile(profile.id)}
-                        >
-                          删除
-                        </button>
+                      {isConfirmingDelete && onDeleteProfile ? (
+                        <>
+                          <span className="subscription-delete-prompt" role="status">
+                            确认删除？
+                          </span>
+                          <button
+                            ref={cancelDeleteButtonRef}
+                            type="button"
+                            className="secondary-button is-tiny"
+                            disabled={busy}
+                            onClick={() => setPendingDeleteId(null)}
+                          >
+                            取消
+                          </button>
+                          <button
+                            type="button"
+                            className="secondary-button is-tiny is-danger-confirm"
+                            disabled={busy}
+                            aria-label={`确认删除 ${profile.name}`}
+                            onClick={() => {
+                              setPendingDeleteId(null);
+                              onDeleteProfile(profile.id);
+                            }}
+                          >
+                            确认删除
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          {!isActive && onSelectProfile && profile.id !== 'legacy-local' && (
+                            <button
+                              type="button"
+                              className="secondary-button is-tiny"
+                              disabled={busy}
+                              aria-label={`启用 ${profile.name}`}
+                              onClick={() => {
+                                setPendingDeleteId(null);
+                                onSelectProfile(profile.id);
+                              }}
+                            >
+                              启用
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="secondary-button is-tiny"
+                            disabled={busy}
+                            aria-label={`编辑 ${profile.name}`}
+                            onClick={() => openEditEditor(profile)}
+                          >
+                            编辑
+                          </button>
+                          {onDeleteProfile && profile.id !== 'legacy-local' && (
+                            <button
+                              type="button"
+                              className="secondary-button is-tiny is-danger-subtle"
+                              disabled={busy}
+                              aria-label={`删除 ${profile.name}`}
+                              onClick={() => setPendingDeleteId(profile.id)}
+                            >
+                              删除
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>

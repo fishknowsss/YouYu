@@ -78,6 +78,32 @@ func TestWebViewUnknownOwnerPreserved(t *testing.T) {
 	}
 }
 
+func TestWebViewIgnoresShellMetadataFiles(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	dir, err := webViewOwners()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, meta := range []string{"desktop.ini", "Thumbs.db"} {
+		if err = os.WriteFile(filepath.Join(dir, meta), []byte("meta"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = CheckWebViewIdle(); err != nil {
+		t.Fatalf("shell metadata blocked CheckWebViewIdle: %v", err)
+	}
+	s, err := BeginWebViewSession(false)
+	if err != nil {
+		t.Fatalf("shell metadata blocked BeginWebViewSession: %v", err)
+	}
+	if err = s.Finish(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWebViewWaitIsBounded(t *testing.T) {
 	// The test process cannot signal during this wait. A live owner at the
 	// deadline must be reported as busy without terminating it or retrying.

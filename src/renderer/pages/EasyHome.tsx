@@ -3,8 +3,7 @@ import type { AppSnapshot } from '../../shared/ipc';
 import { updatePresentation } from '../desktop/updatePresentation';
 import { BrandMark } from '../components/BrandMark';
 import { powerAction } from '../desktop/PowerButton';
-import { isActionErrorMessage, isActionNoticeMessage } from '../actionMessages';
-import { cloudConnectionHelp } from '../../shared/userFacingCopy';
+import type { OperationKind } from '../actionMessages';
 import type { ConnectionPhase, HomeProps } from './Home';
 
 const easyConnectionLabels: Record<ConnectionPhase, string> = {
@@ -18,9 +17,9 @@ const easyConnectionLabels: Record<ConnectionPhase, string> = {
 export function EasyHome(props: HomeProps) {
   const running = props.snapshot.status === 'running';
   const failed = props.snapshot.status === 'failed';
-  const starting = props.busyLabel === '启动中' && !running;
-  const stopping = props.busyLabel === '停止中';
-  const action = powerAction(props.snapshot.status, props.busy, props.busyLabel);
+  const starting = props.busy && props.operationKind === 'start' && !running;
+  const stopping = props.busy && props.operationKind === 'stop';
+  const action = powerAction(props.snapshot.status, props.busy, props.operationKind);
   const primaryLabel =
     action === 'cancel'
       ? '取消连接'
@@ -83,7 +82,7 @@ export function EasyHome(props: HomeProps) {
           <EasyConnectionFeedback phase={connectionPhase} />
         </div>
         <div className="easy-notice-stack">
-          {isActionNoticeMessage(props.message) && (
+          {props.message.notice && props.message.text && (
             <aside
               className="easy-info-notice"
               data-youyu-floating=""
@@ -92,20 +91,20 @@ export function EasyHome(props: HomeProps) {
               aria-atomic="true"
             >
               <DesktopMaterial kind="floating" />
-              <strong>{props.message}</strong>
+              <strong>{props.message.text}</strong>
             </aside>
           )}
-          {isActionErrorMessage(props.message) && (
+          {props.message.tone === 'error' && props.message.text && (
             <aside
               className="easy-error-notice"
-              data-cloud-choice={props.message === cloudConnectionHelp || undefined}
+              data-cloud-choice={props.message.repairable === false || undefined}
               data-youyu-floating=""
               role="alert"
               aria-atomic="true"
             >
               <DesktopMaterial kind="floating" />
-              <strong>{props.message}</strong>
-              {props.message !== cloudConnectionHelp && (
+              <strong>{props.message.text}</strong>
+              {props.message.repairable !== false && (
                 <button disabled={props.busy} onClick={props.onRepair}>
                   修复
                 </button>
@@ -115,7 +114,7 @@ export function EasyHome(props: HomeProps) {
           <EasyUpdateNotice
             snapshot={props.snapshot}
             busy={props.busy}
-            busyLabel={props.busyLabel}
+            operationKind={props.operationKind}
             onCheckUpdate={props.onCheckUpdate}
             onInstallUpdate={props.onInstallUpdate}
           />
@@ -151,18 +150,18 @@ function EasyConnectionFeedback({ phase }: { phase: ConnectionPhase }) {
 function EasyUpdateNotice({
   snapshot,
   busy,
-  busyLabel,
+  operationKind,
   onCheckUpdate,
   onInstallUpdate
 }: {
   snapshot: AppSnapshot;
   busy: boolean;
-  busyLabel: string;
+  operationKind?: OperationKind;
   onCheckUpdate?: () => void;
   onInstallUpdate: () => void;
 }) {
   const { visible, active, ready, failed, installing, downloading, verifying, progress, label, text, transfer } =
-    updatePresentation(snapshot.update, busy, busyLabel);
+    updatePresentation(snapshot.update, busy, operationKind);
   if (!visible) return null;
   const noticeClass = installing
     ? 'is-installing'

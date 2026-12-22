@@ -83,12 +83,17 @@ func isDisconnectedNetworkEvent(line string) bool {
 	return false
 }
 
+const tunnelHealthCheckInterval = 5 * time.Second
+
 func (s *Service) startNetworkWatch() {
+	s.opsMu.Lock()
 	if s.watchStop != nil {
+		s.opsMu.Unlock()
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.watchStop = cancel
+	s.opsMu.Unlock()
 	go s.watchNetwork(ctx)
 }
 
@@ -159,6 +164,9 @@ func (s *Service) networkEvents(ctx context.Context) func(string) {
 			}
 		}
 		pending = err != nil
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			return
+		}
 		if pending {
 			failure = RedactDiagnosticText(err.Error())
 			return
@@ -186,6 +194,8 @@ func (s *Service) rebindProxy(ctx context.Context) error {
 }
 
 func (s *Service) rebindLocked(ctx context.Context) error {
+	opCtx, done := s.withOperation(ctx, nil)
+	defer done()
 	s.cancelAutomaticLocked()
 	s.mihomo.resetNodes()
 	s.clearNetworkOverview()
@@ -197,25 +207,30 @@ func (s *Service) rebindLocked(ctx context.Context) error {
 		if target.EffectiveSourceKey() != s.mihomo.LoadedSubscriptionURL() {
 			err = errors.New("订阅已变化，请先刷新")
 		} else {
-			err = s.mihomo.reload(ctx, target, snap.Config, currentSubscription, nil)
+			err = s.mihomo.reload(opCtx, target, snap.Config, currentSubscription, nil)
 		}
 	}
 	if err == nil {
-		err = s.rebindProxy(ctx)
+		err = s.rebindProxy(opCtx)
 	}
 	if err != nil {
-		s.recordError(err)
+		if opCtx.Err() == nil && !errors.Is(err, context.Canceled) {
+			s.recordError(err)
+		}
 		return err
 	}
-	_ = s.mihomo.FlushDNSCache(ctx)
-	_ = s.mihomo.CloseConnections(ctx)
+	_ = s.mihomo.FlushDNSCache(opCtx)
+	_ = s.mihomo.CloseConnections(opCtx)
 	return nil
 }
 
 func (s *Service) stopNetworkWatch() {
-	if s.watchStop != nil {
-		s.watchStop()
-		s.watchStop = nil
+	s.opsMu.Lock()
+	cancel := s.watchStop
+	s.watchStop = nil
+	s.opsMu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
 }
 
@@ -239,6 +254,32 @@ func (s *Service) OnTunnelExit() {
 	if !s.closing.Load() {
 		s.checkNetworkHealth(context.Background(), false)
 	}
+}
+
+func (s *Service) tryCheckTunnelHealth(ctx context.Context) {
+	now := time.Now()
+	s.stateMu.Lock()
+	due := s.tunnelActive && !s.installing && !s.sleeping &&
+		s.platform.PlatformName() != "win32" &&
+		(s.lastTunHealthAt.IsZero() || now.Sub(s.lastTunHealthAt) >= tunnelHealthCheckInterval)
+	s.stateMu.Unlock()
+	if !due || !s.isRunning() {
+		return
+	}
+	if !s.opMu.TryLock() {
+		return
+	}
+	defer s.opMu.Unlock()
+	s.stateMu.Lock()
+	if !s.lastTunHealthAt.IsZero() && time.Since(s.lastTunHealthAt) < tunnelHealthCheckInterval {
+		s.stateMu.Unlock()
+		return
+	}
+	s.lastTunHealthAt = time.Now()
+	s.stateMu.Unlock()
+	opCtx, done := s.withOperation(ctx, nil)
+	defer done()
+	_ = s.checkNetworkHealthLocked(opCtx, false)
 }
 
 func (s *Service) checkNetworkHealth(ctx context.Context, afterWake bool) {
@@ -266,13 +307,13 @@ func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) 
 	if afterWake {
 		s.cancelAutomaticLocked()
 		s.mihomo.resetNodes()
-		if err = s.mihomo.FlushDNSCache(ctx); err != nil {
+		if err = s.mihomo.FlushDNSCache(ctx); err != nil && ctx.Err() == nil {
 			_, err = s.mihomo.readStats(ctx, false)
 		}
 	}
 	if err == nil && tunActive {
 		err = s.opts.TunnelCall(ctx, "status", s.mihomo.tunnelTarget())
-		if err != nil && s.platform.PlatformName() == "darwin" && ctx.Err() == nil {
+		if err != nil && s.platform.PlatformName() == "darwin" && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 			err = s.changeTunnel(ctx, true)
 			if err == nil {
 				s.logs.Append("系统隧道已恢复")
@@ -280,8 +321,8 @@ func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) 
 		}
 	}
 	if err != nil {
-		s.recordError(err)
-		if ctx.Err() == nil {
+		if ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+			s.recordError(err)
 			if stopErr := s.stopLocked(context.Background()); stopErr != nil {
 				s.recordError(stopErr)
 			}
@@ -295,7 +336,9 @@ func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) 
 		if prev := s.mihomo.LoadedInterface(); prev != "" {
 			current, e := s.mihomo.ReadPhysicalUplink(ctx)
 			if e != nil {
-				s.recordError(e)
+				if ctx.Err() == nil && !errors.Is(e, context.Canceled) {
+					s.recordError(e)
+				}
 				return e
 			}
 			if current != prev {
@@ -304,7 +347,9 @@ func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) 
 		}
 	}
 	if e := s.rebindProxy(ctx); e != nil {
-		s.recordError(e)
+		if ctx.Err() == nil && !errors.Is(e, context.Canceled) {
+			s.recordError(e)
+		}
 		return e
 	}
 	return nil

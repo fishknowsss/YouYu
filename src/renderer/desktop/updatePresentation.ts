@@ -1,6 +1,6 @@
 import type { AppUpdateSnapshot } from '../../shared/ipc';
 import { updateInstallingMessage } from '../../shared/updateProgress';
-import { formatUpdateUserMessage } from '../../shared/userFacingCopy';
+import { formatUpdateUserMessage, type OperationKind } from '../../shared/userFacingCopy';
 
 export function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes}B`;
@@ -20,14 +20,14 @@ function transfer(update: AppUpdateSnapshot, progress: number) {
 
 // The native updater can offer an install directly. Older pending downloads
 // keep their handoff and recovery messages across a profile migration.
-export function updatePresentation(update: AppUpdateSnapshot, busy: boolean, busyLabel: string) {
+export function updatePresentation(update: AppUpdateSnapshot, busy: boolean, operationKind?: OperationKind) {
   const version = update.downloadedVersion || update.availableVersion;
   const failed = update.status === 'failed';
-  const checking = update.status === 'checking' || (busy && busyLabel === '检查中');
+  const checking = update.status === 'checking' || (busy && operationKind === 'update-check');
   const downloading = update.status === 'downloading';
   const installing = update.status === 'installing';
   const offered = update.status === 'downloaded' || update.status === 'available';
-  const confirming = offered && busy && busyLabel === '确认新版中';
+  const confirming = offered && busy && operationKind === 'update-install';
   const verifying = downloading && update.downloadPhase === 'verifying';
   const full = downloading && update.downloadPhase === 'full-download';
   const active = checking || confirming || downloading || installing;

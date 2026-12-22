@@ -226,16 +226,6 @@ func (c *RemoteConfigClient) UpdateUserConfig(ctx context.Context, subURL *strin
 	if err != nil {
 		return nil, err
 	}
-	if status == 400 && strings.Contains(strings.ToLower(string(data)), "requestid") {
-		delete(bodyMap, "requestId")
-		rawBody, _ = json.Marshal(bodyMap)
-		headers = CreateDeviceAuthHeaders(http.MethodPost, urlStr, string(rawBody), seed, "", time.Now())
-		headers["content-type"] = "application/json"
-		status, data, err = requestJSONWithFallback(ctx, c.transport, http.MethodPost, urlStr, string(rawBody), headers, proxyURL, 1<<20)
-		if err != nil {
-			return nil, err
-		}
-	}
 	if status < 200 || status >= 300 {
 		return nil, fmt.Errorf("remote config update failed: %d", status)
 	}

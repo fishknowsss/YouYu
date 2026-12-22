@@ -1,6 +1,41 @@
 import type { AppUpdateFailureKind, AppUpdateStatus } from './ipc';
 import { isExpectedOperationCancellation } from './operationCancellation';
 
+export type OperationKind =
+  | 'start'
+  | 'stop'
+  | 'repair'
+  | 'switch-mode'
+  | 'switch-strategy'
+  | 'test-node'
+  | 'test-nodes'
+  | 'cancel-node-tests'
+  | 'update-subscription'
+  | 'save-subscription'
+  | 'switch-subscription'
+  | 'delete-subscription'
+  | 'cancel-operation'
+  | 'save-settings'
+  | 'export-diagnostics'
+  | 'update-check'
+  | 'update-install'
+  | 'register-cloud'
+  | 'toggle-cloud'
+  | 'save-cloud-config'
+  | 'sync-cloud';
+
+export type ActionMessageTone = 'neutral' | 'success' | 'error';
+
+export type ActionMessage = {
+  text: string;
+  tone: ActionMessageTone;
+  repairable?: boolean;
+  notice?: boolean;
+  transient?: boolean;
+};
+
+export const emptyActionMessage: ActionMessage = { text: '', tone: 'neutral' };
+
 const fallbackNoticePattern = /节点均不可用，已自动切换|节点不可用，已切换到其他地区|节点出口验证暂不可用/;
 const chineseTextPattern = /[\u4e00-\u9fff]/;
 const technicalEnglishPattern =
@@ -10,9 +45,46 @@ export function isActionNoticeMessage(message: string): boolean {
   return fallbackNoticePattern.test(message);
 }
 
-export function isActionErrorMessage(message: string): boolean {
-  if (!message || isActionNoticeMessage(message)) return false;
-  return /失败|超时|错误|无法|不可用|未加载|未获|先|没有|不对|太频繁|请重新登记/.test(message);
+export function createActionMessage(
+  text: string,
+  tone: ActionMessageTone = 'neutral',
+  options?: { repairable?: boolean; notice?: boolean; transient?: boolean }
+): ActionMessage {
+  if (!text) return emptyActionMessage;
+  return {
+    text,
+    tone,
+    ...(options?.repairable !== undefined ? { repairable: options.repairable } : {}),
+    ...(options?.notice ? { notice: true } : {}),
+    ...(options?.transient ? { transient: true } : {})
+  };
+}
+
+export function createSuccessMessage(text: string, transient = true): ActionMessage {
+  return createActionMessage(text, 'success', { transient });
+}
+
+export function createNoticeMessage(text: string): ActionMessage {
+  return createActionMessage(text, 'neutral', { notice: true });
+}
+
+export function createErrorMessage(text: string, repairable = text !== cloudConnectionHelp): ActionMessage {
+  return createActionMessage(text, 'error', { repairable });
+}
+
+export function toActionMessageFromError(error: unknown): ActionMessage {
+  if (isExpectedOperationCancellation(error)) {
+    return createActionMessage('已取消', 'neutral', { transient: true });
+  }
+  const text = getActionErrorMessage(error);
+  return createErrorMessage(text, text !== cloudConnectionHelp);
+}
+
+export function toDiagnosticActionMessage(raw: string): ActionMessage | undefined {
+  const visible = toUserFacingDiagnostic(raw);
+  if (!visible) return undefined;
+  if (isActionNoticeMessage(visible)) return createNoticeMessage(visible);
+  return createErrorMessage(visible, visible !== cloudConnectionHelp);
 }
 
 export function getActionErrorMessage(error: unknown): string {
@@ -146,15 +218,20 @@ export function formatUpdateUserMessage(update: {
   failureKind?: AppUpdateFailureKind | string;
   message?: string;
 }): string {
-  const message = update.message ?? '';
+  const message = toSingleLine(update.message ?? '');
   if (update.failureKind === 'refresh-check-failed') return '未能确认最新版，请重试';
   if (isUpdatePermissionFailure(message, update.failureKind)) return '未允许安装';
   if (update.failureKind === 'installer-launch-failed' || isInstallerLaunchFailure(message)) {
     return '安装器未能启动，请重试';
   }
-  if (update.status === 'failed' && isUpdateNetworkFailure(message)) return '下载失败，请检查网络后重试';
   if (message.includes('更新安装未完成') || message.includes('已重新打开当前版本')) return '安装未完成，请重新检查';
-  if (update.status === 'failed') return formatLegacyUpdateFailure(message);
+  if (update.status === 'failed') {
+    if (/context deadline exceeded/i.test(message)) return '更新超时，请稍后重试';
+    if (/context canceled/i.test(message)) return '更新已取消';
+    if (isUpdateNetworkFailure(message)) return '下载失败，请检查网络后重试';
+    if (isNativeChineseUpdateCopy(message)) return message;
+    return formatLegacyUpdateFailure(message);
+  }
   if (update.status === 'downloaded' && message) return '安装未开始，请重试';
   return '';
 }
@@ -191,6 +268,11 @@ function isUpdateNetworkFailure(message: string): boolean {
   return /ENOTFOUND|EAI_AGAIN|ERR_NAME_NOT_RESOLVED|ERR_CONNECTION|ETIMEDOUT|fetch failed|Failed to fetch|net::ERR_/i.test(
     message
   );
+}
+
+function isNativeChineseUpdateCopy(message: string): boolean {
+  if (!chineseTextPattern.test(message) || technicalEnglishPattern.test(message)) return false;
+  return !/\b(?:404|cannot find)\b/i.test(message);
 }
 
 function isMostlyChineseUserCopy(message: string): boolean {

@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AppSettingsInput, AppSnapshot } from '../../../shared/ipc';
-import { isActionErrorMessage } from '../../actionMessages';
+import type { ActionMessage, OperationKind } from '../../actionMessages';
 import { SettingsSegmented, SettingsSwitch } from '../../desktop/SettingsControls';
 
 type NetworkTabProps = {
   snapshot: AppSnapshot;
   busy: boolean;
-  busyLabel: string;
-  message: string;
+  operationKind?: OperationKind;
+  message: ActionMessage;
   onSave: (settings: AppSettingsInput) => void;
   onRepair: () => void;
   onExportDiagnostics: () => void;
@@ -23,32 +23,76 @@ const portModeOptions: ReadonlyArray<{ value: PortMode; label: string }> = [
 export function NetworkTab({
   snapshot,
   busy,
-  busyLabel,
+  operationKind,
   message,
   onSave,
   onRepair,
   onExportDiagnostics
 }: NetworkTabProps) {
   const savedPort = snapshot.features.customMixedPort ?? 0;
-  const [portMode, setPortMode] = useState<PortMode>(savedPort > 0 ? 'custom' : 'auto');
+  const savedPortMode: PortMode = savedPort > 0 ? 'custom' : 'auto';
+  const [portMode, setPortMode] = useState<PortMode>(savedPortMode);
   const [portDraft, setPortDraft] = useState(savedPort > 0 ? String(savedPort) : '7890');
+  const [portDirty, setPortDirty] = useState(false);
   const [portError, setPortError] = useState('');
   const [copiedEndpoint, setCopiedEndpoint] = useState('');
   const copyTimerRef = useRef<number | undefined>(undefined);
+  const pendingSavedPortRef = useRef<number | undefined>(undefined);
+  const pendingSawBusyRef = useRef(false);
+  const prevBusyRef = useRef(busy);
+  const prevSavedPortRef = useRef(savedPort);
+  const prevMessageRef = useRef(message);
 
   useEffect(() => {
-    setPortMode(savedPort > 0 ? 'custom' : 'auto');
-    if (savedPort > 0) setPortDraft(String(savedPort));
-    setPortError('');
-  }, [savedPort]);
+    const savedPortChanged = prevSavedPortRef.current !== savedPort;
+    const busyEnded = prevBusyRef.current && !busy;
+    const newErrorMessage = prevMessageRef.current !== message && message.tone === 'error' && Boolean(message.text);
+    prevSavedPortRef.current = savedPort;
+    prevBusyRef.current = busy;
+    prevMessageRef.current = message;
+
+    const pending = pendingSavedPortRef.current;
+    if (pending !== undefined) {
+      if (savedPort === pending) {
+        pendingSavedPortRef.current = undefined;
+        pendingSawBusyRef.current = false;
+        setPortDirty(false);
+        setPortMode(savedPortMode);
+        if (savedPort > 0) setPortDraft(String(savedPort));
+        setPortError('');
+        return;
+      }
+      if (busy) {
+        pendingSawBusyRef.current = true;
+        return;
+      }
+      if ((busyEnded && pendingSawBusyRef.current) || newErrorMessage) {
+        pendingSavedPortRef.current = undefined;
+        pendingSawBusyRef.current = false;
+        if (pending === 0) {
+          setPortDirty(false);
+          setPortMode(savedPortMode);
+          if (savedPort > 0) setPortDraft(String(savedPort));
+          setPortError('');
+        }
+      }
+      return;
+    }
+
+    if (savedPortChanged && !portDirty) {
+      setPortMode(savedPortMode);
+      if (savedPort > 0) setPortDraft(String(savedPort));
+      setPortError('');
+    }
+  }, [savedPort, savedPortMode, busy, message, portDirty]);
 
   useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
 
-  const repairing = busy && busyLabel === '修复中';
-  const exporting = busy && busyLabel === '导出中';
+  const repairing = busy && operationKind === 'repair';
+  const exporting = busy && operationKind === 'export-diagnostics';
   const diagnosticIssue = getDiagnosticIssueCopy(snapshot.diagnostics.issueKind);
-  const actionMessageIsError = isActionErrorMessage(message);
-  const actionStatus = actionMessageIsError ? message : diagnosticIssue || message;
+  const actionMessageIsError = message.tone === 'error' && Boolean(message.text);
+  const actionStatus = actionMessageIsError ? message.text : diagnosticIssue || message.text;
   const actionStatusIsError = actionMessageIsError || Boolean(diagnosticIssue);
 
   const running = snapshot.status === 'running';
@@ -60,9 +104,22 @@ export function NetworkTab({
   function handlePortModeChange(next: PortMode) {
     setPortMode(next);
     setPortError('');
-    if (next === 'auto' && savedPort !== 0) {
-      onSave({ customMixedPort: 0 });
+    if (next === 'auto') {
+      if (savedPort !== 0) {
+        pendingSavedPortRef.current = 0;
+        pendingSawBusyRef.current = false;
+        setPortDirty(true);
+        onSave({ customMixedPort: 0 });
+      } else {
+        pendingSavedPortRef.current = undefined;
+        pendingSawBusyRef.current = false;
+        setPortDirty(false);
+      }
+      return;
     }
+    pendingSavedPortRef.current = undefined;
+    pendingSawBusyRef.current = false;
+    setPortDirty(savedPort === 0 || portDraft.trim() !== String(savedPort));
   }
 
   function applyCustomPort() {
@@ -77,6 +134,15 @@ export function NetworkTab({
       return;
     }
     setPortError('');
+    if (parsed === savedPort) {
+      pendingSavedPortRef.current = undefined;
+      pendingSawBusyRef.current = false;
+      setPortDirty(false);
+    } else {
+      pendingSavedPortRef.current = parsed;
+      pendingSawBusyRef.current = false;
+      setPortDirty(true);
+    }
     onSave({ customMixedPort: parsed });
   }
 
@@ -184,8 +250,10 @@ export function NetworkTab({
                   maxLength={5}
                   placeholder="7890"
                   onChange={(event) => {
+                    const nextValue = event.target.value;
                     setPortError('');
-                    setPortDraft(event.target.value);
+                    setPortDraft(nextValue);
+                    setPortDirty(savedPort === 0 || nextValue.trim() !== String(savedPort));
                   }}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') {

@@ -332,7 +332,11 @@ func (m *MihomoProcess) chooseAutomatic(ctx context.Context, policy NodeSelectio
 		}
 		region, e := m.exitRegion(ctx, name)
 		if e != nil {
-			return "", "", e
+			if ctx.Err() != nil || errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) {
+				return "", "", e
+			}
+			preferred = slices.DeleteFunc(preferred, func(n ProxyNode) bool { return n.Name == name })
+			continue
 		}
 		if region == required {
 			return name, "", nil

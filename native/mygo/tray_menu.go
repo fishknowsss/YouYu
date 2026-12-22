@@ -631,18 +631,40 @@ func (d *Desktop) repairFromTray() {
 	}
 }
 
+func trayUpdateFeedback(st desktopUpdateState) (openSettings bool, message string) {
+	switch st.Status {
+	case "available":
+		return true, ""
+	case "checking":
+		return false, "正在检查更新，请稍候"
+	case "downloading":
+		if st.Percent > 0 {
+			return false, fmt.Sprintf("正在下载更新（%.0f%%），请在设置页查看进度", st.Percent)
+		}
+		return false, "正在下载更新，请在设置页查看进度"
+	case "installing":
+		return false, "正在安装更新，请稍候"
+	case "failed":
+		if st.Message != "" {
+			return false, st.Message
+		}
+		return false, "检查更新失败，请稍后重试"
+	default:
+		if st.Message != "" {
+			return false, st.Message
+		}
+		return false, "已是最新版本"
+	}
+}
+
 func (d *Desktop) runTrayCheckUpdate() {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	_ = manageUpdate(ctx, false)
-	st := updateState()
-	if st.Status == "available" {
+	openSettings, msg := trayUpdateFeedback(updateState())
+	if openSettings {
 		d.openSettingsFromMenu()
 		return
-	}
-	msg := st.Message
-	if msg == "" {
-		msg = "已是最新版本"
 	}
 	_, _ = mygo.Dialog.Message(mygo.MessageOptions{
 		Type:    mygo.MessageInfo,

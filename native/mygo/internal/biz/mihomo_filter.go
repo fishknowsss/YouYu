@@ -13,22 +13,23 @@ import (
 
 var (
 	noticeNodeKeywords = []string{
-		"失去支持", "更新你的代理客户端", "官网公告", "代理客户端", "剩余", "订阅", "官网", "丛雨云", "全部超时", "congyu.org",
+		"失去支持", "更新你的代理客户端", "官网公告", "代理客户端", "剩余", "订阅", "官网", "全部超时",
 	}
 	noticeNodePatterns = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)剩余流量[:：]`),
-		regexp.MustCompile(`(?i)距离下次重置|重置剩余|套餐到期|官网地址|更新.*客户端|官网公告|congyu\.org`),
+		regexp.MustCompile(`(?i)距离下次重置|重置剩余|套餐到期|官网地址|更新.*客户端|官网公告`),
 		regexp.MustCompile(`(?i)\b(?:traffic|remaining|subscription|subscribe|official|address|expire|reset)\b`),
 	}
-	carrierOnlyRe    = regexp.MustCompile(`(?i)^(?:中国)?(?:联通|电信|移动)$|^(?:china\s*)?(?:unicom|telecom|mobile)$`)
-	carrierTransitRe = regexp.MustCompile(`(?i)(?:中转|cf|cloudflare|relay)`)
-	carrierKeywords  = []string{"联通", "电信", "移动", "unicom", "telecom", "mobile"}
-	carrierHints     = []string{
+	carrierOnlyRe       = regexp.MustCompile(`(?i)^(?:中国)?(?:联通|电信|移动)$|^(?:china\s*)?(?:unicom|telecom|mobile)$`)
+	carrierWordsRe      = regexp.MustCompile(`(?i)联通|电信|移动|\b(?:unicom|telecom|mobile)\b`)
+	carrierTransitRe    = regexp.MustCompile(`(?i)中转|\b(?:cf|cloudflare|relay)\b`)
+	carrierNoiseStripRe = regexp.MustCompile(`(?i)(?:中国|\bchina\b|联通|电信|移动|\b(?:unicom|telecom|mobile)\b|中转|\b(?:cf|cloudflare|relay)\b|线路|入口|专用|仅限|[\s/|·\-_+、，,()（）【】\[\]:：])`)
+	carrierHintsCN      = []string{
 		"订阅", "官网", "地址", "链接", "公告", "剩余", "流量", "重置", "到期", "套餐",
-		"失去支持", "客户端", "更新", "通知", "traffic", "remaining", "subscription",
-		"subscribe", "official", "address", "expire", "reset",
+		"失去支持", "客户端", "更新", "通知",
 	}
-	noticeExcludeFilter = `(?i)(剩余流量|剩余|订阅|官网|官网地址|订阅地址|订阅链接|距离下次重置|重置剩余|套餐到期|失去支持|更新.*客户端|丛雨云|全部超时|congyu\.org|全球直连|节点选择|自动选择|全球拦截|traffic|remaining|subscription|subscribe|official|address|expire|reset)`
+	carrierHintsASCIIRe = regexp.MustCompile(`(?i)\b(?:traffic|remaining|subscription|subscribe|official|address|expire|reset)\b`)
+	noticeExcludeFilter = `(?i)(剩余流量|剩余|订阅|官网|官网地址|订阅地址|订阅链接|距离下次重置|重置剩余|套餐到期|失去支持|更新.*客户端|全部超时|全球直连|节点选择|自动选择|全球拦截|\b(?:traffic|remaining|subscription|subscribe|official|address|expire|reset)\b)`
 
 	supportedNodeLinkSchemes = map[string]bool{
 		"ss":              true,
@@ -51,6 +52,31 @@ var (
 	}
 )
 
+func countDistinctCarriers(lower string) int {
+	var hasUnicom, hasTelecom, hasMobile bool
+	for _, m := range carrierWordsRe.FindAllString(lower, -1) {
+		switch m {
+		case "联通", "unicom":
+			hasUnicom = true
+		case "电信", "telecom":
+			hasTelecom = true
+		case "移动", "mobile":
+			hasMobile = true
+		}
+	}
+	count := 0
+	if hasUnicom {
+		count++
+	}
+	if hasTelecom {
+		count++
+	}
+	if hasMobile {
+		count++
+	}
+	return count
+}
+
 func IsBlockedSelectableNodeName(name string) bool {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" || reservedSelectableNames[trimmed] {
@@ -60,17 +86,15 @@ func IsBlockedSelectableNodeName(name string) bool {
 	if carrierOnlyRe.MatchString(lower) {
 		return true
 	}
-	carrierCount := 0
-	for _, kw := range carrierKeywords {
-		if strings.Contains(lower, kw) {
-			carrierCount++
-		}
-	}
-	if carrierCount >= 2 && carrierTransitRe.MatchString(lower) {
+	carrierCount := countDistinctCarriers(lower)
+	if carrierCount >= 2 && carrierTransitRe.MatchString(lower) && carrierNoiseStripRe.ReplaceAllString(lower, "") == "" {
 		return true
 	}
 	if carrierCount >= 1 {
-		for _, h := range carrierHints {
+		if carrierHintsASCIIRe.MatchString(lower) {
+			return true
+		}
+		for _, h := range carrierHintsCN {
 			if strings.Contains(lower, h) {
 				return true
 			}
@@ -91,14 +115,26 @@ func IsBlockedSelectableNodeName(name string) bool {
 
 func sanitizeHealthChecks(cfg map[string]any) {
 	norm := func(m map[string]any) {
-		u, _ := m["url"].(string)
+		u := strings.TrimSpace(stringField(m["url"]))
+		if u == "" {
+			return
+		}
 		if u == insecureGoogleHealthCheckURL {
 			m["url"] = secureHealthCheckURL
 			m["expected-status"] = healthCheckExpectedStatus
-		} else if u == insecureCloudflareHealthURL {
+			return
+		}
+		if u == insecureCloudflareHealthURL {
 			m["url"] = secureCloudflareHealthCheckURL
 			m["expected-status"] = healthCheckExpectedStatus
+			return
 		}
+		if validateExternalURL(u) != nil {
+			m["url"] = secureHealthCheckURL
+			m["expected-status"] = healthCheckExpectedStatus
+			return
+		}
+		m["url"] = u
 	}
 	if groups, ok := cfg["proxy-groups"].([]any); ok {
 		for _, g := range groups {
@@ -114,6 +150,73 @@ func sanitizeHealthChecks(cfg map[string]any) {
 					norm(hc)
 				}
 			}
+		}
+	}
+}
+
+func sanitizeExternalProxyProviders(cfg map[string]any) {
+	providers, ok := cfg["proxy-providers"].(map[string]any)
+	if !ok {
+		return
+	}
+	var removed map[string]bool
+	markRemoved := func(name string) {
+		if removed == nil {
+			removed = map[string]bool{}
+		}
+		removed[name] = true
+		delete(providers, name)
+	}
+	for name, raw := range providers {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			markRemoved(name)
+			continue
+		}
+		delete(entry, "header")
+		typ := strings.ToLower(strings.TrimSpace(stringField(entry["type"])))
+		if typ != "http" {
+			markRemoved(name)
+			continue
+		}
+		u := strings.TrimSpace(stringField(entry["url"]))
+		if u == "" || validateExternalURL(u) != nil {
+			markRemoved(name)
+			continue
+		}
+		entry["type"] = "http"
+		entry["url"] = u
+	}
+	if len(providers) == 0 {
+		delete(cfg, "proxy-providers")
+	}
+	if len(removed) == 0 {
+		return
+	}
+	groups, ok := cfg["proxy-groups"].([]any)
+	if !ok {
+		return
+	}
+	for _, g := range groups {
+		m, ok := g.(map[string]any)
+		if !ok {
+			continue
+		}
+		rawUse, ok := m["use"].([]any)
+		if !ok {
+			continue
+		}
+		var kept []any
+		for _, item := range rawUse {
+			if name, ok := item.(string); ok && removed[name] {
+				continue
+			}
+			kept = append(kept, item)
+		}
+		if len(kept) == 0 {
+			delete(m, "use")
+		} else {
+			m["use"] = kept
 		}
 	}
 }
@@ -202,31 +305,62 @@ func clampPositiveIntAny(v any, maxVal, fallback int) int {
 	return n
 }
 
-func sanitizeNoticeNodes(cfg map[string]any) {
-	rawProxies, ok := cfg["proxies"].([]any)
-	if !ok {
-		return
+func hasDynamicGroupMembers(m map[string]any) bool {
+	if arr, ok := m["use"].([]any); ok && len(arr) > 0 {
+		return true
 	}
+	if arr, ok := m["use"].([]string); ok && len(arr) > 0 {
+		return true
+	}
+	for _, key := range [...]string{"include-all", "include-all-proxies", "include-all-providers"} {
+		if b, ok := m[key].(bool); ok && b {
+			return true
+		}
+	}
+	return false
+}
+
+func stringSliceField(v any) []string {
+	switch arr := v.(type) {
+	case []string:
+		return arr
+	case []any:
+		out := make([]string, 0, len(arr))
+		for _, item := range arr {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func sanitizeNoticeNodes(cfg map[string]any) {
 	blocked := map[string]bool{}
 	validNames := map[string]bool{}
-	var filtered []any
-	for _, item := range rawProxies {
-		m, ok := item.(map[string]any)
-		if !ok {
-			continue
+	rawProxies, hasProxies := cfg["proxies"].([]any)
+	if hasProxies {
+		var filtered []any
+		for _, item := range rawProxies {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			name, _ := m["name"].(string)
+			if name == "" {
+				continue
+			}
+			if IsBlockedSelectableNodeName(name) {
+				blocked[name] = true
+				continue
+			}
+			validNames[name] = true
+			filtered = append(filtered, m)
 		}
-		name, _ := m["name"].(string)
-		if name == "" {
-			continue
-		}
-		if IsBlockedSelectableNodeName(name) {
-			blocked[name] = true
-			continue
-		}
-		validNames[name] = true
-		filtered = append(filtered, m)
+		cfg["proxies"] = filtered
 	}
-	cfg["proxies"] = filtered
 	groups, ok := cfg["proxy-groups"].([]any)
 	if !ok {
 		return
@@ -244,8 +378,12 @@ func sanitizeNoticeNodes(cfg map[string]any) {
 		if !ok {
 			continue
 		}
-		arr, ok := m["proxies"].([]any)
-		if !ok {
+		hasDynamic := hasDynamicGroupMembers(m)
+		arr, hasList := m["proxies"].([]any)
+		if !hasList {
+			if !hasDynamic {
+				m["proxies"] = []any{"DIRECT"}
+			}
 			continue
 		}
 		var kept []any
@@ -255,15 +393,23 @@ func sanitizeNoticeNodes(cfg map[string]any) {
 				kept = append(kept, p)
 				continue
 			}
-			if reservedSelectableNames[s] && groupNames[s] {
+			if groupNames[s] || builtInProxyNames[s] {
 				kept = append(kept, s)
 				continue
 			}
-			if !blocked[s] && !IsBlockedSelectableNodeName(s) && (validNames[s] || groupNames[s] || builtInProxyNames[s]) {
+			if !blocked[s] && !IsBlockedSelectableNodeName(s) && validNames[s] {
 				kept = append(kept, s)
 			}
 		}
-		m["proxies"] = kept
+		if len(kept) == 0 {
+			if hasDynamic {
+				delete(m, "proxies")
+			} else {
+				m["proxies"] = []any{"DIRECT"}
+			}
+		} else {
+			m["proxies"] = kept
+		}
 	}
 }
 
@@ -272,6 +418,8 @@ func findPrimaryProxyTarget(cfg map[string]any) string {
 	if !ok {
 		return ""
 	}
+	items := make(map[string]mihomoProxyItem, len(groups))
+	excluded := map[string]bool{}
 	for _, g := range groups {
 		m, ok := g.(map[string]any)
 		if !ok {
@@ -281,17 +429,44 @@ func findPrimaryProxyTarget(cfg map[string]any) string {
 		if strings.TrimSpace(name) == "" {
 			continue
 		}
-		typ, _ := m["type"].(string)
-		if !routableGroupTypes[strings.ToLower(strings.TrimSpace(typ))] {
+		typ := strings.ToLower(strings.TrimSpace(stringField(m["type"])))
+		if !routableGroupTypes[typ] {
 			continue
 		}
-		proxies, _ := m["proxies"].([]any)
-		use, _ := m["use"].([]any)
-		if len(proxies) > 0 || len(use) > 0 {
-			return name
+		hidden, _ := m["hidden"].(bool)
+		if hidden {
+			excluded[name] = true
 		}
+		proxies := stringSliceField(m["proxies"])
+		use := stringSliceField(m["use"])
+		hasDynamic := hasDynamicGroupMembers(m)
+		if len(proxies) == 0 && !hasDynamic {
+			continue
+		}
+		if len(proxies) > 0 && !hasDynamic {
+			first := strings.ToUpper(strings.TrimSpace(proxies[0]))
+			if first == "REJECT" || first == "REJECT-DROP" || first == "DIRECT" {
+				excluded[name] = true
+			}
+		}
+		all := make([]string, 0, len(proxies)+len(use)+1)
+		all = append(all, proxies...)
+		for _, providerName := range use {
+			if strings.TrimSpace(providerName) != "" {
+				all = append(all, "__provider__:"+providerName)
+			}
+		}
+		if hasDynamic && len(use) == 0 {
+			all = append(all, "__include_all__")
+		}
+		items[name] = mihomoProxyItem{Type: typ, All: all, Hidden: hidden}
 	}
-	return ""
+	members := groupMembers{groups: items}
+	name, _, ok := members.selectorExcluding(excluded)
+	if !ok {
+		return ""
+	}
+	return name
 }
 
 func findFirstUsableInlineProxy(cfg map[string]any) string {
@@ -308,21 +483,6 @@ func findFirstUsableInlineProxy(cfg map[string]any) string {
 		}
 	}
 	return ""
-}
-
-func orderProxyNames(names []string) []string {
-	for _, n := range names {
-		if strings.Contains(n, "台湾") && strings.Contains(n, "08") && strings.Contains(n, "家宽") {
-			out := []string{n}
-			for _, other := range names {
-				if other != n {
-					out = append(out, other)
-				}
-			}
-			return out
-		}
-	}
-	return names
 }
 
 func IsUsableSubscriptionYAML(text string) bool { return parseSubscription([]byte(text)) != nil }
@@ -356,7 +516,9 @@ func parseSubscription(text []byte) map[string]any {
 		hasProviderURL := false
 		for _, p := range providers {
 			if m, ok := p.(map[string]any); ok {
-				if u, _ := m["url"].(string); strings.TrimSpace(u) != "" {
+				typ := strings.ToLower(strings.TrimSpace(stringField(m["type"])))
+				u := strings.TrimSpace(stringField(m["url"]))
+				if typ == "http" && u != "" && validateExternalURL(u) == nil {
 					hasProviderURL = true
 					break
 				}

@@ -83,7 +83,7 @@ export function CloudRegistrationForm({
           name="device-name"
           autoComplete="off"
           value={deviceName}
-          maxLength={120}
+          maxLength={80}
           placeholder="默认使用本机名称"
           onChange={(e) => setDeviceName(e.target.value)}
           readOnly={busy}
@@ -97,6 +97,7 @@ export function CloudRegistrationForm({
           name="registration-passphrase"
           type="password"
           autoComplete="off"
+          maxLength={512}
           value={passphrase}
           onChange={(e) => setPassphrase(e.target.value)}
           readOnly={busy}
@@ -126,20 +127,33 @@ export function CloudConfigForm({
   onSave: (input: CloudConfigInput) => Promise<boolean>;
   onBack: () => void;
 }) {
-  const [sub, setSub] = useState(snapshot.remoteSubscriptionUrl || '');
-  const [rule, setRule] = useState<RuleProfile>(snapshot.cloudRuleProfile ?? snapshot.ruleProfile);
-  const [initial] = useState({
-    sub: snapshot.remoteSubscriptionUrl || '',
-    rule: snapshot.cloudRuleProfile ?? snapshot.ruleProfile
-  });
+  const remoteSub = snapshot.remoteSubscriptionUrl || '';
+  const remoteRule: RuleProfile = snapshot.cloudRuleProfile ?? snapshot.ruleProfile;
+  const remoteUpdatedAt = snapshot.configUpdatedAt ?? '';
+  const [baseline, setBaseline] = useState({ sub: remoteSub, rule: remoteRule, updatedAt: remoteUpdatedAt });
+  const [sub, setSub] = useState(remoteSub);
+  const [rule, setRule] = useState<RuleProfile>(remoteRule);
   const editable = Boolean(snapshot.canEditManagedConfig && snapshot.remoteConfigReady);
-  const changed = sub.trim() !== initial.sub || rule !== initial.rule;
+  const dirty = sub !== baseline.sub || rule !== baseline.rule;
+  const changed = sub.trim() !== baseline.sub.trim() || rule !== baseline.rule;
+
+  useEffect(() => {
+    if (remoteSub === baseline.sub && remoteRule === baseline.rule && remoteUpdatedAt === baseline.updatedAt) {
+      return;
+    }
+    if (!dirty) {
+      setSub(remoteSub);
+      setRule(remoteRule);
+      setBaseline({ sub: remoteSub, rule: remoteRule, updatedAt: remoteUpdatedAt });
+    }
+  }, [remoteSub, remoteRule, remoteUpdatedAt, baseline.sub, baseline.rule, baseline.updatedAt, dirty]);
 
   async function save() {
     if (busy || !changed || !editable) return;
+    const nextSub = sub.trim();
     const ok = await onSave({
-      ...(sub.trim() !== initial.sub ? { subscriptionUrl: sub.trim() } : {}),
-      ...(rule !== initial.rule ? { ruleProfile: rule } : {})
+      ...(nextSub !== baseline.sub.trim() ? { subscriptionUrl: nextSub } : {}),
+      ...(rule !== baseline.rule ? { ruleProfile: rule } : {})
     });
     if (ok) onBack();
   }

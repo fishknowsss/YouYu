@@ -38,7 +38,7 @@ func checkLiveNetwork() {
 		}
 		// Clean up only the boot-scoped service installed by this session.
 		if requestedRegistration && initialRegistration == 0 && tunnelRegistration() == 1 {
-			if err := tunnelCall("unregister-check", 0); err != nil {
+			if err := tunnelCall("unregister-check", biz.TunnelTarget{}); err != nil {
 				fmt.Println("LIVE unregister-failed")
 			}
 		}
@@ -72,14 +72,14 @@ func checkLiveNetwork() {
 				// Explicit rollback of a previous acceptance session. The app holds
 				// the single-instance lock and must release its network state first.
 				if _, err = call("stop"); err == nil {
-					err = tunnelCall("unregister-check", 0)
+					err = tunnelCall("unregister-check", biz.TunnelTarget{})
 				}
 			case "registration":
 				fmt.Printf("LIVE registration %d\n", tunnelRegistration())
 				continue
 			case "authorize":
 				requestedRegistration = true
-				err = tunnelCall("authorize", 0)
+				err = tunnelCall("authorize", biz.TunnelTarget{})
 			case "proxy", "tun":
 				if line == "tun" && tunnelRegistration() != 1 {
 					err = errors.New("请先完成 TUN 授权")

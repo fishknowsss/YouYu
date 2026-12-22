@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { AppSnapshot, CloudConfigInput, TrafficRegistrationInput } from '../../../shared/ipc';
-import { isActionErrorMessage } from '../../actionMessages';
+import { hasActiveSubscriptionSource } from '../../../shared/subscription';
+import type { ActionMessage } from '../../actionMessages';
 import { CloudConfigForm, CloudRegistrationForm } from '../../desktop/CloudForms';
 
 type CloudView = 'summary' | 'switch' | 'device' | 'config';
@@ -8,7 +9,7 @@ type CloudView = 'summary' | 'switch' | 'device' | 'config';
 type CloudTabProps = {
   snapshot: AppSnapshot;
   busy: boolean;
-  message: string;
+  message: ActionMessage;
   onEnable: (enabled: boolean) => Promise<boolean>;
   onUseLocal: () => Promise<void>;
   onRegister: (input: TrafficRegistrationInput) => Promise<boolean>;
@@ -44,6 +45,7 @@ export function CloudTab({
   const activeView: CloudView = enabled && identity ? view : 'summary';
   const pending = snapshot.traffic.pendingUpload + snapshot.traffic.pendingDownload;
   const syncStatus = !snapshot.remoteConfigReady ? '配置待同步' : pending ? '用量待同步' : '已同步';
+  const hasLocalSource = hasActiveSubscriptionSource(snapshot);
 
   async function handleSync() {
     setSyncing(true);
@@ -157,9 +159,9 @@ export function CloudTab({
           {!snapshot.remoteConfigReady && snapshot.status !== 'running' && (
             <div className="cloud-local-choice">
               <span id="local-choice-description">
-                {snapshot.subscriptionUrl.trim() ? '使用本机订阅将停用云服务。' : '停用后请在设置中填写本机订阅。'}
+                {hasLocalSource ? '使用本机订阅将停用云服务。' : '停用后请在设置中填写本机订阅。'}
               </span>
-              {snapshot.subscriptionUrl.trim() && (
+              {hasLocalSource && (
                 <button
                   type="button"
                   className="secondary-button is-compact"
@@ -197,11 +199,11 @@ export function CloudTab({
 
       <div
         role="status"
-        className={isActionErrorMessage(message) ? 'cloud-status is-error' : 'cloud-status'}
+        className={message.tone === 'error' && message.text ? 'cloud-status is-error' : 'cloud-status'}
         aria-live="polite"
         aria-atomic="true"
       >
-        {message}
+        {message.text}
       </div>
     </div>
   );

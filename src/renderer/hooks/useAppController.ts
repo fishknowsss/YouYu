@@ -11,7 +11,18 @@ import type {
   ThemePreference,
   TrafficRegistrationInput
 } from '../../shared/ipc';
-import { ActionTimeoutError, getActionErrorMessage, withTimeout } from '../appActions';
+import { getEffectiveSubscriptionSourceKey, hasActiveSubscriptionSource } from '../../shared/subscription';
+import {
+  createActionMessage,
+  createErrorMessage,
+  createNoticeMessage,
+  createSuccessMessage,
+  emptyActionMessage,
+  toActionMessageFromError,
+  type ActionMessage,
+  type OperationKind
+} from '../actionMessages';
+import { ActionTimeoutError, withTimeout } from '../appActions';
 import { createOperationRunner } from '../appOperationRunner';
 import { createPageActions } from '../appPageActions';
 import { createAppSnapshotStore } from '../appSnapshotStore';
@@ -98,13 +109,6 @@ type AppApi = NonNullable<Window['youyu']>;
 
 export type AppController = ReturnType<typeof useAppController>;
 
-function hasActiveSubscriptionSource(snapshot: AppSnapshot): boolean {
-  if (snapshot.subscriptionUrl.trim() || snapshot.remoteSubscriptionUrl?.trim()) return true;
-  const active = snapshot.subscriptions?.find((item) => item.id === snapshot.activeSubscriptionId);
-  if (active) return Boolean(active.url?.trim() || active.nodeLinks?.trim());
-  return Boolean(snapshot.subscriptions?.some((item) => item.url?.trim() || item.nodeLinks?.trim()));
-}
-
 export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const [page, setPageState] = useState<PageKey>(readInitialPage);
   const [usageMode, setUsageMode] = useState<UsageMode>(readUsageMode);
@@ -113,13 +117,14 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const [subscriptionFocusNonce, setSubscriptionFocusNonce] = useState(0);
   const [snapshot, setSnapshot] = useState<AppSnapshot>(emptySnapshot);
   const [busy, setBusy] = useState(false);
+  const [operationKind, setOperationKind] = useState<OperationKind | undefined>(undefined);
   const [busyLabel, setBusyLabel] = useState('');
-  const [message, setMessage] = useState('');
-  const [settingsMessage, setSettingsMessage] = useState('');
+  const [message, setMessage] = useState<ActionMessage>(emptyActionMessage);
+  const [settingsMessage, setSettingsMessage] = useState<ActionMessage>(emptyActionMessage);
   const [testingAllNodes, setTestingAllNodes] = useState(false);
   const [switchingNode, setSwitchingNode] = useState('');
   const [snapshotState, setSnapshotState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [cloudMessage, setCloudMessage] = useState('');
+  const [cloudMessage, setCloudMessage] = useState<ActionMessage>(emptyActionMessage);
   const registerPending = useRef(false);
   const lastThemePreferenceRef = useRef<ThemePreference | undefined>(undefined);
   const snapshotStore = useMemo(
@@ -139,6 +144,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
         getApi: () => window.youyu,
         snapshotStore,
         setBusy,
+        setOperationKind,
         setBusyLabel,
         setMessage,
         defaultTimeoutMs: actionTimeoutMs
@@ -194,6 +200,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
       registerPending.current = true;
       try {
         return await runAction((api) => api.registerTrafficIdentity(input), '已登记', {
+          kind: 'register-cloud',
           workingMessage: '登记中',
           timeoutLabel: '登记',
           messageSink: setCloudMessage
@@ -208,6 +215,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const setCloudEnabled = useCallback(
     async (enabled: boolean) => {
       const ok = await runAction((api) => api.setCloudEnabled(enabled), '', {
+        kind: 'toggle-cloud',
         workingMessage: enabled ? '启用中' : '停用中',
         messageSink: setCloudMessage
       });
@@ -228,7 +236,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
         return;
       }
       if (retry) {
-        setSettingsMessage('');
+        setSettingsMessage(emptyActionMessage);
         initialSnapshotPromiseRef.current = undefined;
       }
       if (snapshotStore.isMounted()) setSnapshotState('loading');
@@ -313,6 +321,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
           ),
         '已启动',
         {
+          kind: 'start',
           workingMessage: '启动中',
           timeoutLabel: '启动',
           cancellable: true,
@@ -327,14 +336,16 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     if (!snapshotStore.isMounted()) return;
     setTestingAllNodes(true);
     try {
-      const { subscriptionUrl, subscriptionRevision } = snapshotStore.getSnapshot();
+      const initial = snapshotStore.getSnapshot();
+      const sourceKey = getEffectiveSubscriptionSourceKey(initial);
+      const { subscriptionRevision } = initial;
       await runAction(
         (api) =>
           api.testAllNodes(createOperationRequest(), (changes) => {
             const current = snapshotStore.getSnapshot();
             if (
               current.status !== 'running' ||
-              current.subscriptionUrl !== subscriptionUrl ||
+              getEffectiveSubscriptionSourceKey(current) !== sourceKey ||
               current.subscriptionRevision !== subscriptionRevision
             )
               return;
@@ -349,6 +360,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
           }),
         '测速完成',
         {
+          kind: 'test-nodes',
           workingMessage: '测速中',
           timeoutMs: nodeTestActionTimeoutMs,
           timeoutLabel: '测速',
@@ -362,8 +374,9 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   }, [runAction, snapshotStore]);
 
   const cancelNodeTests = useCallback(async () => {
-    setMessage('停止中');
+    setMessage(createActionMessage('停止中', 'neutral'));
     await runAction((api) => api.cancelNodeTests(), '已停止', {
+      kind: 'cancel-node-tests',
       timeoutLabel: '停止测速',
       clearMessage: false
     });
@@ -374,7 +387,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     async (name: string) => {
       const api = window.youyu;
       if (!api) {
-        setMessage('核心接口未加载');
+        setMessage(createErrorMessage('核心接口未加载'));
         return;
       }
       if (switchingNodeRef.current) return;
@@ -384,7 +397,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
       operationRunner.trackTask(taskController);
       switchingNodeRef.current = name;
       setSwitchingNode(name);
-      setMessage('');
+      setMessage(emptyActionMessage);
       try {
         const next = await withTimeout(
           api.selectNode(name),
@@ -397,7 +410,13 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
         commitSnapshot(next);
         const activeNode = next.nodes.find((node) => node.active)?.name || next.currentNode;
         const selected = activeNode === name || next.currentNode === name;
-        setMessage(selected ? '已切换' : activeNode ? `已切至${activeNode}` : '切换失败');
+        setMessage(
+          selected
+            ? createSuccessMessage('已切换')
+            : activeNode
+              ? createSuccessMessage(`已切至${activeNode}`)
+              : createErrorMessage('切换失败')
+        );
       } catch (error) {
         if (
           !snapshotStore.isMounted() ||
@@ -408,7 +427,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
         const next = await api.getSnapshot().catch(() => snapshotStore.getSnapshot());
         if (!snapshotStore.isMounted() || selectionGeneration !== nodeSelectionGenerationRef.current) return;
         commitSnapshot(next);
-        setMessage(getActionErrorMessage(error));
+        setMessage(toActionMessageFromError(error));
       } finally {
         operationRunner.untrackTask(taskController);
         if (selectionGeneration === nodeSelectionGenerationRef.current) {
@@ -428,7 +447,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
         const next = await api.toggleFavoriteNode(name);
         if (snapshotStore.isMounted()) commitSnapshot(next);
       } catch (error) {
-        if (snapshotStore.isMounted()) setMessage(getActionErrorMessage(error));
+        if (snapshotStore.isMounted()) setMessage(toActionMessageFromError(error));
       }
     },
     [commitSnapshot, snapshotStore]
@@ -437,15 +456,16 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const exportDiagnostics = useCallback(async () => {
     const api = window.youyu;
     if (!api) {
-      setSettingsMessage('核心接口未加载');
+      setSettingsMessage(createErrorMessage('核心接口未加载'));
       return;
     }
 
     const taskController = new AbortController();
     operationRunner.trackTask(taskController);
     setBusy(true);
+    setOperationKind('export-diagnostics');
     setBusyLabel('导出中');
-    setSettingsMessage('');
+    setSettingsMessage(emptyActionMessage);
     try {
       const result = await withTimeout(
         api.exportDiagnostics(),
@@ -454,29 +474,32 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
         undefined,
         taskController.signal
       );
-      if (snapshotStore.isMounted() && !result.canceled) setSettingsMessage('已导出');
+      if (snapshotStore.isMounted() && !result.canceled) setSettingsMessage(createSuccessMessage('已导出'));
     } catch (error) {
       if (snapshotStore.isMounted() && !taskController.signal.aborted) {
-        setSettingsMessage(error instanceof ActionTimeoutError ? getActionErrorMessage(error) : '导出失败');
+        setSettingsMessage(
+          error instanceof ActionTimeoutError ? toActionMessageFromError(error) : createErrorMessage('导出失败')
+        );
       }
     } finally {
       operationRunner.untrackTask(taskController);
       if (snapshotStore.isMounted()) {
         setBusy(false);
+        setOperationKind(undefined);
         setBusyLabel('');
       }
     }
   }, [operationRunner, snapshotStore]);
 
   const openCloud = useCallback(() => {
-    setCloudMessage('');
+    setCloudMessage(emptyActionMessage);
     setCloudTabRevealed(true);
     setSettingsTab('cloud');
     setPageState('settings');
   }, []);
 
   const cancelCloud = useCallback(() => {
-    setCloudMessage('');
+    setCloudMessage(emptyActionMessage);
     setCloudTabRevealed(false);
     setSettingsTab('general');
   }, []);
@@ -484,6 +507,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const start = useCallback(() => {
     if (!hasActiveSubscriptionSource(snapshotStore.getSnapshot())) return openSubscription();
     void runAction((api, request) => api.start(request), '已启动', {
+      kind: 'start',
       workingMessage: '启动中',
       timeoutLabel: '启动',
       cancellable: true
@@ -501,6 +525,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const stop = useCallback(
     () =>
       void runAction((api) => api.stop(), '已停止', {
+        kind: 'stop',
         workingMessage: '停止中',
         timeoutLabel: '停止'
       }),
@@ -510,6 +535,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const repair = useCallback(
     () =>
       void runAction((api, request) => api.repair(request), '已修复', {
+        kind: 'repair',
         workingMessage: '修复中',
         timeoutLabel: '修复',
         cancellable: true
@@ -518,7 +544,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   );
 
   const setMode = useCallback(
-    (mode: MihomoMode) => void runAction((api) => api.setMode(mode), '模式已切换'),
+    (mode: MihomoMode) => void runAction((api) => api.setMode(mode), '模式已切换', { kind: 'switch-mode' }),
     [runAction]
   );
 
@@ -527,18 +553,25 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
       void (strategy === 'auto'
         ? runAction(
             (api, request) => api.selectBestAutoNode(request),
-            (next) => next.nodeSelectionNotice?.message || '已切换',
+            (next) =>
+              next.nodeSelectionNotice?.message
+                ? createNoticeMessage(next.nodeSelectionNotice.message)
+                : createSuccessMessage('已切换'),
             {
+              kind: 'switch-strategy',
               workingMessage: '选择中',
               timeoutLabel: '切换',
               cancellable: true
             }
           )
-        : runAction((api) => api.selectStrategy(strategy), '已切换')),
+        : runAction((api) => api.selectStrategy(strategy), '已切换', { kind: 'switch-strategy' })),
     [runAction]
   );
 
-  const testNode = useCallback((name: string) => void runAction((api) => api.testNode(name), '测速完成'), [runAction]);
+  const testNode = useCallback(
+    (name: string) => void runAction((api) => api.testNode(name), '测速完成', { kind: 'test-node' }),
+    [runAction]
+  );
   const subscriptionRequest = useRef<OperationRequest | undefined>(undefined);
   const trackSubscription = useCallback((request: OperationRequest | undefined, work: Promise<AppSnapshot>) => {
     subscriptionRequest.current = request;
@@ -558,6 +591,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
           : trackSubscription(request, api.updateSubscription(request)),
       '已更新',
       {
+        kind: connect ? 'start' : 'update-subscription',
         workingMessage: connect ? '启动中' : '更新中',
         timeoutLabel: '更新',
         cancellable: true
@@ -567,6 +601,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
 
   const cancelSubscription = useCallback(() => {
     if (window.youyu && subscriptionRequest.current) {
+      setOperationKind('cancel-operation');
       setBusyLabel('取消中');
       void operationRunner.cancelOperationOnce(window.youyu, subscriptionRequest.current);
     }
@@ -575,6 +610,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const settingsRepair = useCallback(
     () =>
       void runAction((api, request) => api.repair(request), '已修复', {
+        kind: 'repair',
         workingMessage: '修复中',
         timeoutLabel: '修复',
         messageSink: setSettingsMessage,
@@ -593,6 +629,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
         },
         '已保存',
         {
+          kind: replace ? 'save-subscription' : 'save-settings',
           workingMessage: replace ? '保存订阅中' : '保存中',
           timeoutLabel: '保存',
           messageSink: setSettingsMessage,
@@ -606,6 +643,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const setOpenAtLogin = useCallback(
     (enabled: boolean) =>
       void runAction((api) => api.setOpenAtLogin(enabled), '已保存', {
+        kind: 'save-settings',
         workingMessage: '保存中',
         timeoutLabel: '开机自启',
         messageSink: setSettingsMessage
@@ -616,10 +654,12 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const saveSubscriptionProfile = useCallback(
     (input: SubscriptionProfileInput) => {
       const replace = input.kind === 'url' && snapshotStore.getSnapshot().status === 'running';
+      const urlSave = input.kind === 'url';
       return runAction(
         (api, request) => trackSubscription(request, api.saveSubscriptionProfile(input, request)),
         '已保存',
         {
+          kind: urlSave ? 'save-subscription' : 'save-settings',
           workingMessage: replace ? '保存订阅中' : '保存中',
           timeoutLabel: '保存订阅',
           messageSink: setSettingsMessage,
@@ -636,6 +676,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
         (api, request) => trackSubscription(request, api.selectSubscriptionProfile(id, request)),
         '已切换',
         {
+          kind: 'switch-subscription',
           workingMessage: '切换中',
           timeoutLabel: '切换订阅',
           messageSink: setSettingsMessage,
@@ -648,6 +689,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const deleteSubscriptionProfile = useCallback(
     (id: string) =>
       void runAction((api) => api.deleteSubscriptionProfile(id), '已删除', {
+        kind: 'delete-subscription',
         workingMessage: '删除中',
         timeoutLabel: '删除订阅',
         messageSink: setSettingsMessage
@@ -658,6 +700,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const saveCloudConfig = useCallback(
     (settings: CloudConfigInput) =>
       runAction((api, request) => api.saveCloudConfig(settings, request), '已保存', {
+        kind: 'save-cloud-config',
         workingMessage: '保存中',
         timeoutLabel: '保存',
         messageSink: setCloudMessage,
@@ -669,6 +712,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const syncRemoteConfig = useCallback(
     () =>
       runAction((api, request) => api.syncRemoteConfig(request), '已同步', {
+        kind: 'sync-cloud',
         workingMessage: '同步中',
         timeoutLabel: '同步',
         messageSink: setCloudMessage,
@@ -677,18 +721,44 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     [runAction]
   );
 
+  // Kept outside single-slot operationRunner so acknowledging the z-index:30
+  // notice never preempts an active start/repair operation or drops its result.
   const acknowledgeUserNotice = useCallback(
-    (revision: number) =>
-      runAction((api) => api.acknowledgeUserNotice(revision), '', {
-        timeoutLabel: '确认信息',
-        clearMessage: false
-      }),
-    [runAction]
+    async (revision: number): Promise<boolean> => {
+      const api = window.youyu;
+      if (!api) return false;
+      const taskController = new AbortController();
+      operationRunner.trackTask(taskController);
+      try {
+        const next = await withTimeout(
+          api.acknowledgeUserNotice(revision),
+          actionTimeoutMs,
+          '确认信息',
+          undefined,
+          taskController.signal
+        );
+        if (!snapshotStore.isMounted() || taskController.signal.aborted) return false;
+        const currentNotice = snapshotStore.getSnapshot().userNotice;
+        if (currentNotice && currentNotice.revision > revision) {
+          if (!next.userNotice || next.userNotice.revision <= currentNotice.revision) return true;
+        }
+        snapshotStore.patch({ userNotice: next.userNotice });
+        return true;
+      } catch {
+        return false;
+      } finally {
+        operationRunner.untrackTask(taskController);
+      }
+    },
+    [operationRunner, snapshotStore]
   );
+
+  const blockingOverlay = busy && operationKind === 'repair';
 
   useAppShortcuts({
     usageMode,
     busy,
+    disabled: blockingOverlay,
     canRefreshSubscription: hasActiveSubscriptionSource(snapshot),
     onPageChange: setPage,
     onUsageModeChange: pageActions.changeUsageMode,
@@ -705,6 +775,8 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     subscriptionFocusNonce,
     snapshot,
     busy,
+    operationKind,
+    blockingOverlay,
     busyLabel,
     message,
     settingsMessage,
@@ -736,8 +808,9 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     testAllNodes,
     cancelNodeTests,
     updateSubscription,
-    cancelRefresh: busyLabel === '启动中' ? stop : busyLabel === '更新中' ? cancelSubscription : undefined,
-    cancelSave: busyLabel === '保存订阅中' ? cancelSubscription : undefined,
+    cancelRefresh:
+      operationKind === 'start' ? stop : operationKind === 'update-subscription' ? cancelSubscription : undefined,
+    cancelSave: operationKind === 'save-subscription' ? cancelSubscription : undefined,
     settingsRepair,
     saveSettings,
     setOpenAtLogin,
@@ -752,29 +825,13 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   };
 }
 
-const transientMessages = new Set([
-  '已启动',
-  '已停止',
-  '已修复',
-  '已切换',
-  '已更新',
-  '已取消',
-  '已保存',
-  '已删除',
-  '已同步',
-  '已导出',
-  '测速完成',
-  '模式已切换',
-  '已登记'
-]);
-
 function scheduleTransientMessageClear(
-  message: string,
-  setMessage: Dispatch<SetStateAction<string>>
+  message: ActionMessage,
+  setMessage: Dispatch<SetStateAction<ActionMessage>>
 ): (() => void) | undefined {
-  if (!transientMessages.has(message)) return undefined;
+  if (!message.text || !message.transient) return undefined;
   const timer = window.setTimeout(() => {
-    setMessage((current) => (current === message ? '' : current));
+    setMessage((current) => (current === message ? emptyActionMessage : current));
   }, 3000);
   return () => window.clearTimeout(timer);
 }

@@ -59,13 +59,7 @@ func validateSubscription(raw *string) error {
 	if raw == nil || strings.TrimSpace(*raw) == "" {
 		return nil
 	}
-	address := strings.TrimSpace(*raw)
-	u, err := url.Parse(address)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(address) > 8192 ||
-		(u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackURL(address))) {
-		return errors.New("请填写有效的 HTTPS 订阅地址")
-	}
-	return nil
+	return validateExternalURL(*raw)
 }
 
 func (s *Service) newCloudSession() (*cloudSession, error) {
@@ -78,7 +72,7 @@ func (s *Service) newCloudSession() (*cloudSession, error) {
 	}
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-		(u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackURL(endpoint))) {
+		(u.Scheme != "https" && !(allowLoopbackInTests && u.Scheme == "http" && isTestLoopbackHost(u.Hostname()))) {
 		return nil, errors.New("云服务地址不可用")
 	}
 	dir := filepath.Join(s.opts.DataDir, "cloud")
@@ -537,7 +531,37 @@ func (s *Service) acceptCloudLocked(ctx context.Context, c *cloudSession, before
 	if mode == cloudManual || !sameRoutes(before.Config, after.Config) {
 		s.bumpSubscriptionRevision()
 	}
+	if ResolveNodeSelectionPolicy(before.Config) != ResolveNodeSelectionPolicy(after.Config) && s.isRunning() && !s.closing.Load() {
+		if st, err := s.settings.Read(); err == nil && st.Strategy == "auto" {
+			s.cancelAutomaticLocked()
+			go s.reselectAutoForCloudPolicy(c)
+		}
+	}
 	return nil
+}
+
+func (s *Service) reselectAutoForCloudPolicy(c *cloudSession) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if s.closing.Load() || !s.isRunning() || s.cloud.Load() != c || c.ctx.Err() != nil {
+		return
+	}
+	st, err := s.settings.Read()
+	if err != nil || st.Strategy != "auto" {
+		return
+	}
+	s.cancelAutomaticLocked()
+	opCtx, done := s.withOperation(c.ctx, nil)
+	defer done()
+	ctx, cancel := context.WithTimeout(opCtx, 15*time.Second)
+	defer cancel()
+	if _, err := s.runAutomaticLocked(ctx, automaticChoice{}); err != nil {
+		if ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+			s.recordBackgroundLog("云端地区策略重选节点", err)
+		}
+		return
+	}
+	s.notifyDesktop()
 }
 
 func sameRoutes(a, b *RemoteControlConfig) bool {

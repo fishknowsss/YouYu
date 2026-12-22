@@ -18,8 +18,9 @@ static int yyOwnsRuntimePorts(int pid, int controller, int mixed, int dns, int a
     struct proc_fdinfo *fds = malloc(size);
     if (!fds) return 0;
     int n = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds, size);
+    int want = controller > 0 ? 15 : 14;
     int mask = 0;
-    for (int i = 0; i < n / (int)sizeof(*fds) && mask != 15; ++i) {
+    for (int i = 0; i < n / (int)sizeof(*fds) && mask != want; ++i) {
         if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET) continue;
         struct socket_fdinfo info;
         if (proc_pidfdinfo(pid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &info, sizeof(info)) != sizeof(info)) continue;
@@ -38,7 +39,7 @@ static int yyOwnsRuntimePorts(int pid, int controller, int mixed, int dns, int a
                          (s->soi_family == AF_INET6 && IN6_IS_ADDR_UNSPECIFIED(&in->insi_laddr.ina_6));
         int port = ntohs((uint16_t)in->insi_lport);
         if (s->soi_kind == SOCKINFO_TCP) {
-            if (isLoopback4 && port == controller) mask |= 1;
+            if (controller > 0 && isLoopback4 && port == controller) mask |= 1;
             if ((isLoopback4 || (allowLan && isWildcard)) && port == mixed) mask |= 2;
         } else {
             if ((isLoopback4 || (allowLan && isWildcard)) && port == mixed) mask |= 4;
@@ -46,10 +47,30 @@ static int yyOwnsRuntimePorts(int pid, int controller, int mixed, int dns, int a
         }
     }
     free(fds);
-    return mask == 15;
+    return mask == want;
 }
 */
 import "C"
+
+import (
+	"errors"
+	"syscall"
+)
+
+func OwnsTunnelTarget(target TunnelTarget) bool {
+	if target.ProcessID == 0 || target.ProcessID > 1<<31-1 || target.MixedPort == target.DNSPort ||
+		target.MixedPort < 1024 || target.MixedPort > 65535 ||
+		target.DNSPort < 1024 || target.DNSPort > 65535 {
+		return false
+	}
+	return C.yyOwnsRuntimePorts(C.int(target.ProcessID), 0, C.int(target.MixedPort), C.int(target.DNSPort), 1) != 0
+}
+
+func hasLoopbackShadowListener(int) bool { return false }
+
+func isAddrFamilyUnsupported(err error) bool {
+	return errors.Is(err, syscall.EAFNOSUPPORT) || errors.Is(err, syscall.EPROTONOSUPPORT)
+}
 
 func ownsRuntimePorts(pid uint32, p RuntimePorts) bool {
 	return ownsRuntimePortsWithLAN(pid, p, false)

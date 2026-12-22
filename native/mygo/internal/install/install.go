@@ -82,7 +82,7 @@ func (p Plan) Apply(ctx context.Context, archive io.Reader) (err error) {
 	if err != nil {
 		return err
 	}
-	backup, backupErr := inspectIfPresent(previous, p.Target)
+	backup, backupErr := inspectBackupIfPresent(previous, p.Target)
 	if backupErr != nil {
 		// A previous update may have left a partially removed .previous tree when a
 		// file was briefly locked. Retire that stale directory instead of blocking updates.
@@ -173,10 +173,21 @@ func (p Plan) Apply(ctx context.Context, archive io.Reader) (err error) {
 		return rollback(err, true, true)
 	}
 	if old != nil {
-		_ = os.RemoveAll(previous)
+		// Move .previous aside before deleting so a transient lock during removal
+		// never leaves a half-deleted backup at the canonical recovery path.
+		retiredPrevious := filepath.Join(scratch, "previous")
+		if renamePath(previous, retiredPrevious) == nil {
+			_ = removeAllWithRetry(retiredPrevious)
+		} else {
+			_ = removeAllWithRetry(previous)
+		}
 	}
 	p.report(100, "安装完成")
 	return nil
+}
+
+func isIgnorableShellMeta(name string) bool {
+	return strings.EqualFold(name, "desktop.ini") || strings.EqualFold(name, "thumbs.db")
 }
 
 func inspectIfPresent(path, target string) (*bundle.Product, error) {
@@ -187,12 +198,32 @@ func inspectIfPresent(path, target string) (*bundle.Product, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+	if !info.IsDir() || isReparsePoint(path, info) {
 		return nil, errors.New("安装路径不是有效文件夹，已保留原件")
 	}
 	v, err := bundle.ReadProduct(path, target)
 	if err != nil {
 		return nil, errors.New("目标目录安装不完整，已保留原件")
+	}
+	return &v, nil
+}
+
+// inspectBackupIfPresent requires a full bundle.Inventory match before an
+// interrupted .previous tree may be restored or used as a rollback target.
+func inspectBackupIfPresent(path, target string) (*bundle.Product, error) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() || isReparsePoint(path, info) {
+		return nil, errors.New("备份路径不是有效文件夹")
+	}
+	v, err := bundle.Inventory(path, target)
+	if err != nil {
+		return nil, err
 	}
 	return &v, nil
 }

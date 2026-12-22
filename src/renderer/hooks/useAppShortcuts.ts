@@ -21,6 +21,7 @@ export const shortcutPageOrder: readonly PageKey[] = ['home', 'nodes', 'connecti
 type AppShortcutOptions = {
   usageMode: UsageMode;
   busy: boolean;
+  disabled?: boolean;
   canRefreshSubscription: boolean;
   onPageChange: (page: PageKey) => void;
   onUsageModeChange: (mode: UsageMode, destination?: PageKey) => void;
@@ -77,6 +78,10 @@ export function useAppShortcuts(options: AppShortcutOptions): void {
     }
 
     function handleKeyDown(event: KeyboardEvent) {
+      if (optionsRef.current.disabled) {
+        sequenceIndex = 0;
+        return;
+      }
       if (document.querySelector('dialog[open]')) return;
 
       if (isPrimaryShortcutModifier(event)) {
@@ -124,10 +129,12 @@ export function useAppShortcuts(options: AppShortcutOptions): void {
     }
 
     function handleNativeSettings() {
+      if (optionsRef.current.disabled) return;
       navigateToPage('settings');
     }
 
     function handleNativeShortcut(event: Event) {
+      if (optionsRef.current.disabled) return;
       const detail = (event as CustomEvent<unknown>).detail;
       if (typeof detail === 'string') handleShortcutAction(detail);
     }

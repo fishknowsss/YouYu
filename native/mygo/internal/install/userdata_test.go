@@ -111,3 +111,57 @@ func TestRemoveUserDataRejectsUnsafePathsAndSymlinks(t *testing.T) {
 		t.Fatalf("target under symlinked configDir was deleted: %v", err)
 	}
 }
+
+func TestRemoveUserDataDirsCleansConfigAndCacheAndSkipsSymlink(t *testing.T) {
+	roaming := t.TempDir()
+	local := t.TempDir()
+	roamingTarget := filepath.Join(roaming, "YouYu", "v2", "settings.json")
+	localTarget := filepath.Join(local, "YouYu", "WebView2", "cache.dat")
+	for _, p := range []string{roamingTarget, localTarget} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := removeUserDataDirs(roaming, local, roaming); err != nil {
+		t.Fatalf("removeUserDataDirs failed: %v", err)
+	}
+	for _, dir := range []string{filepath.Join(roaming, "YouYu"), filepath.Join(local, "YouYu")} {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("expected %s deleted, err=%v", dir, err)
+		}
+	}
+
+	// If local cache YouYu is a symlink, it must be rejected without touching the victim,
+	// while valid roaming YouYu is still cleaned and an error is reported.
+	roaming2 := t.TempDir()
+	local2 := t.TempDir()
+	victim := filepath.Join(t.TempDir(), "victim")
+	if err := os.MkdirAll(filepath.Join(roaming2, "YouYu"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(victim, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	victimFile := filepath.Join(victim, "keep.txt")
+	if err := os.WriteFile(victimFile, []byte("safe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(local2, "YouYu")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink creation requires privilege on Windows: %v", err)
+		}
+		t.Fatal(err)
+	}
+	if err := removeUserDataDirs(roaming2, local2); err == nil {
+		t.Fatal("expected symlinked cache dir to return error")
+	}
+	if _, err := os.Stat(filepath.Join(roaming2, "YouYu")); !os.IsNotExist(err) {
+		t.Fatalf("expected valid roaming dir removed, err=%v", err)
+	}
+	if data, err := os.ReadFile(victimFile); err != nil || string(data) != "safe" {
+		t.Fatalf("victim file altered: %q %v", data, err)
+	}
+}

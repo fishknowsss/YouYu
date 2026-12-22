@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, type ComponentType } from 'react';
+import { lazy, Suspense, useEffect, useRef, type ComponentType } from 'react';
+import { getEffectiveSubscriptionSourceKey } from '../shared/subscription';
 import { AppShell, type PageKey, type UsageMode } from './components/AppShell';
 import { UserNoticeBanner } from './components/UserNoticeBanner';
 import { BandwidthResults } from './desktop/NodeBandwidth';
@@ -17,6 +18,7 @@ const PetPreviewPage = lazy(async () => {
 
 type TitlebarProps = {
   usageMode: UsageMode;
+  inert?: boolean;
   onModeChange: (mode: UsageMode) => void;
   onPageChange: (page: PageKey) => void;
 };
@@ -50,7 +52,7 @@ export function App({
     return (
       <RendererSnapshotState
         title="状态读取失败"
-        message={controller.busy ? controller.busyLabel : controller.settingsMessage}
+        message={controller.busy ? controller.busyLabel : controller.settingsMessage.text}
         actions={
           <>
             <button type="button" className="wide-button" disabled={controller.busy} onClick={controller.retrySnapshot}>
@@ -74,12 +76,14 @@ export function App({
     <>
       <Titlebar
         usageMode={controller.usageMode}
-        onModeChange={controller.changeUsageMode}
-        onPageChange={controller.setPage}
+        inert={controller.blockingOverlay}
+        onModeChange={controller.blockingOverlay ? () => undefined : controller.changeUsageMode}
+        onPageChange={controller.blockingOverlay ? () => undefined : controller.setPage}
       />
       <AppShell
         page={controller.page}
         usageMode={controller.usageMode}
+        inert={controller.blockingOverlay}
         onPageChange={controller.setPage}
         onAdvancedUnlock={controller.handleAdvancedUnlockClick}
         onCloudRequest={demo || controller.busy ? undefined : controller.openCloud}
@@ -89,6 +93,7 @@ export function App({
             usageMode={controller.usageMode}
             snapshot={controller.snapshot}
             busy={controller.busy}
+            operationKind={controller.operationKind}
             busyLabel={controller.busyLabel}
             message={controller.message}
             onQuickStart={controller.quickStart}
@@ -105,13 +110,13 @@ export function App({
         )}
         <BandwidthResults
           revision={controller.snapshot.subscriptionRevision}
-          source={controller.snapshot.subscriptionUrl}
+          source={getEffectiveSubscriptionSourceKey(controller.snapshot)}
         >
           {controller.page === 'nodes' && (
             <NodeSelect
               snapshot={controller.snapshot}
               busy={controller.busy}
-              message={controller.message}
+              message={controller.message.text}
               testingAll={controller.testingAllNodes}
               switchingNode={controller.switchingNode}
               onSelect={controller.selectNode}
@@ -141,6 +146,7 @@ export function App({
           <Settings
             snapshot={controller.snapshot}
             busy={controller.busy}
+            operationKind={controller.operationKind}
             busyLabel={controller.busyLabel}
             message={controller.settingsMessage}
             cloudMessage={controller.cloudMessage}
@@ -172,13 +178,35 @@ export function App({
         onAcknowledge={controller.acknowledgeUserNotice}
         variant="main"
       />
-      {controller.busyLabel === '修复中' && (
-        <div className="busy-overlay" aria-live="polite" aria-label="修复中">
-          <div className="busy-spinner" />
-          <span>修复中</span>
-        </div>
-      )}
+      {controller.blockingOverlay && <BusyOverlay label="修复中" />}
     </>
+  );
+}
+
+function BusyOverlay({ label }: { label: string }) {
+  const overlayRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    overlayRef.current?.focus();
+    return () => {
+      if (previous?.isConnected) previous.focus();
+    };
+  }, []);
+
+  return (
+    <div
+      ref={overlayRef}
+      className="busy-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-live="polite"
+      aria-label={label}
+      tabIndex={-1}
+    >
+      <div className="busy-spinner" aria-hidden="true" />
+      <span>{label}</span>
+    </div>
   );
 }
 

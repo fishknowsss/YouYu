@@ -76,6 +76,9 @@ it.each(['easy-power-button', 'mac-titlebar-brand'])('waits for WebView2 to pain
   expect(disconnect).toHaveBeenCalledOnce();
   icon.dispatchEvent(new Event('error'));
   expect(call).toHaveBeenCalledExactlyOnceWith('Desktop.Invoke', 'mainReady', { value: true });
+  expect(showGlass).not.toHaveBeenCalled();
+  await Promise.resolve();
+  expect(showGlass).toHaveBeenCalledOnce();
 });
 
 it.each(['win32', 'darwin'])('waits for decoding and a paint on %s without Element Timing', async (platform) => {
@@ -133,6 +136,8 @@ it('shows the Windows error page without acknowledging a successful installation
   root.innerHTML = '<div class="renderer-error-state"></div>';
   await Promise.resolve();
   expect(call).toHaveBeenCalledExactlyOnceWith('Desktop.Invoke', 'mainReady', { value: false });
+  await Promise.resolve();
+  expect(showGlass).not.toHaveBeenCalled();
 });
 
 it('waits for the replacement icon when the first Windows shell changes before paint', async () => {

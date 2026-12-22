@@ -5,6 +5,7 @@ import type {
   MenuBarDisplay,
   ThemePreference
 } from '../../../shared/ipc';
+import type { OperationKind } from '../../actionMessages';
 import { setThemePreference } from '../../desktop/appearance';
 import { SettingsSegmented, SettingsSwitch } from '../../desktop/SettingsControls';
 import { UpdateControl } from '../../desktop/UpdateControl';
@@ -12,7 +13,7 @@ import { UpdateControl } from '../../desktop/UpdateControl';
 type GeneralTabProps = {
   snapshot: AppSnapshot;
   busy: boolean;
-  busyLabel: string;
+  operationKind?: OperationKind;
   onSave: (settings: AppSettingsInput) => void;
   onSetOpenAtLogin?: (enabled: boolean) => void;
   onCheckUpdate: () => void;
@@ -34,7 +35,7 @@ const themeOptions: ReadonlyArray<{ value: ThemePreference; label: string }> = [
 export function GeneralTab({
   snapshot,
   busy,
-  busyLabel,
+  operationKind,
   onSave,
   onSetOpenAtLogin,
   onCheckUpdate,
@@ -141,7 +142,7 @@ export function GeneralTab({
         <UpdateControl
           snapshot={snapshot}
           busy={busy}
-          busyLabel={busyLabel}
+          operationKind={operationKind}
           onCheckUpdate={onCheckUpdate}
           onInstallUpdate={onInstallUpdate}
         />

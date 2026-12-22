@@ -29,6 +29,24 @@ func renamePath(oldPath, newPath string) error {
 	}
 }
 
+func removeAllWithRetry(path string) error {
+	deadline := time.Now().Add(3500 * time.Millisecond)
+	delay := 80 * time.Millisecond
+	for {
+		err := os.RemoveAll(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if !isTransientLock(err) || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(delay)
+		if delay < 240*time.Millisecond {
+			delay += 40 * time.Millisecond
+		}
+	}
+}
+
 func isTransientLock(err error) bool {
 	return errors.Is(err, os.ErrPermission) ||
 		errors.Is(err, windows.ERROR_ACCESS_DENIED) ||

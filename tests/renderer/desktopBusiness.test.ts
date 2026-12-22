@@ -141,6 +141,62 @@ describe('desktop business API', () => {
     expect(call).toHaveBeenLastCalledWith('getSnapshot', []);
   });
 
+  it('marks dirty and refreshes when any non-getSnapshot write settles out of order', async () => {
+    const slowWrite = deferred();
+    const call = vi
+      .fn()
+      .mockReturnValueOnce(slowWrite.promise)
+      .mockResolvedValueOnce({ traffic: {}, status: 'running', currentNode: 'B' })
+      .mockResolvedValueOnce({
+        traffic: {},
+        status: 'running',
+        currentNode: 'B',
+        favoriteNodes: ['A']
+      });
+    const api = liveBusiness(call, dispose);
+    const receive = vi.fn();
+    api.onSnapshotUpdated(receive);
+
+    const fav = api.toggleFavoriteNode('A');
+    await api.selectNode('B');
+    slowWrite.resolve({ traffic: {}, status: 'running', currentNode: 'A', favoriteNodes: ['A'] });
+    await fav;
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(call).toHaveBeenLastCalledWith('getSnapshot', []);
+    expect(receive.mock.lastCall?.[0]).toEqual({
+      traffic: {},
+      status: 'running',
+      currentNode: 'B',
+      favoriteNodes: ['A']
+    });
+  });
+
+  it('keeps acknowledgeUserNotice out of snapshot stream so concurrent repair/start is never dropped', async () => {
+    const slowRepair = deferred();
+    const call = vi.fn((name: string) => {
+      if (name === 'repair') return slowRepair.promise;
+      if (name === 'acknowledgeUserNotice')
+        return Promise.resolve({ traffic: {}, status: 'failed', userNotice: undefined });
+      return Promise.resolve({ traffic: {}, status: 'running' });
+    });
+    const api = liveBusiness(call, dispose);
+    const receive = vi.fn();
+    api.onSnapshotUpdated(receive);
+
+    const repairing = api.repair();
+    const acked = await api.acknowledgeUserNotice(9);
+    expect(acked).toEqual({ traffic: {}, status: 'failed', userNotice: undefined });
+    // Notice ack must not broadcast to snapshot listeners (which would bump snapshotGeneration).
+    expect(receive).not.toHaveBeenCalled();
+
+    slowRepair.resolve({ traffic: {}, status: 'running', userNotice: undefined });
+    await repairing;
+    expect(receive).toHaveBeenCalledOnce();
+    expect(receive).toHaveBeenCalledWith({ traffic: {}, status: 'running', userNotice: undefined });
+  });
+
   it('exposes classified main operations and keeps native and auxiliary controls separate', async () => {
     const call = vi.fn(async () => ({ mbps: 21 }));
     const api = liveBusiness(call, dispose);

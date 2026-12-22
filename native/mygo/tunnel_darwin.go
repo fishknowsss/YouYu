@@ -7,7 +7,8 @@ package main
 #cgo LDFLAGS: -framework Foundation -framework Security
 #include <stdlib.h>
 const char *YYHostHash(void);
-const char *YYTunnelCall(const char *operation, int port, const char *label, const char *hash);
+const char *YYTunnelCall(const char *operation, int mixedPort, int dnsPort, int childPid, const char *label, const char *hash);
+void YYTunnelClose(void);
 */
 import "C"
 import (
@@ -23,6 +24,8 @@ import (
 	"sync"
 	"time"
 	"unsafe"
+
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
 var tunnelMu sync.Mutex
@@ -174,11 +177,11 @@ dir="/private/var/run/$label"
 	return nil
 }
 
-func tunnelCall(op string, port int) error {
-	return tunnelCallContext(context.Background(), op, port)
+func tunnelCall(op string, target biz.TunnelTarget) error {
+	return tunnelCallContext(context.Background(), op, target)
 }
 
-func tunnelCallContext(ctx context.Context, op string, port int) error {
+func tunnelCallContext(ctx context.Context, op string, target biz.TunnelTarget) error {
 	tunnelMu.Lock()
 	defer tunnelMu.Unlock()
 	host := hostHash()
@@ -188,13 +191,29 @@ func tunnelCallContext(ctx context.Context, op string, port int) error {
 	if !validCodeHash(host) || !validCodeHash(tunnelHelperCDHash) || (op != "start" && op != "status" && op != "stop") {
 		return errors.New("无法校验 TUN 身份")
 	}
+	if op == "start" && (target.ProcessID == 0 || target.ProcessID > 1<<31-1 || target.MixedPort < 1024 || target.MixedPort > 65535 || target.DNSPort < 1024 || target.DNSPort > 65535 || target.MixedPort == target.DNSPort) {
+		return errors.New("TUN 目标端口或进程无效")
+	}
+	if op != "stop" {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		stopWatch := context.AfterFunc(ctx, func() { C.YYTunnelClose() })
+		defer stopWatch()
+	}
 	method := C.CString(op)
 	defer C.free(unsafe.Pointer(method))
 	label := C.CString(tunnelLabel(host))
 	defer C.free(unsafe.Pointer(label))
 	hash := C.CString(tunnelHelperCDHash)
 	defer C.free(unsafe.Pointer(hash))
-	msg := C.YYTunnelCall(method, C.int(port), label, hash)
+	msg := C.YYTunnelCall(method, C.int(target.MixedPort), C.int(target.DNSPort), C.int(target.ProcessID), label, hash)
+	if op != "stop" && ctx.Err() != nil {
+		if msg != nil {
+			C.free(unsafe.Pointer(msg))
+		}
+		return ctx.Err()
+	}
 	if msg == nil {
 		return nil
 	}
@@ -202,4 +221,6 @@ func tunnelCallContext(ctx context.Context, op string, port int) error {
 	return errors.New(C.GoString(msg))
 }
 
-func closeTunnel() {}
+// YYTunnelClose is thread-safe in Client.m and must NOT wait on tunnelMu so
+// exit or cancellation can immediately interrupt a blocked 20s XPC call.
+func closeTunnel() { C.YYTunnelClose() }

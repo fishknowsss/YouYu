@@ -6,8 +6,8 @@ import { DashboardPanel } from '../components/DashboardPanel';
 import { HomeNetworkOverview, type RateSample, type RoutePhase } from '../components/HomeNetworkOverview';
 import { PowerButton } from '../desktop/PowerButton';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
-import { isActionErrorMessage, isActionNoticeMessage } from '../actionMessages';
-import { cloudConnectionHelp, toUserFacingDiagnostic, toVisibleDiagnosticText } from '../../shared/userFacingCopy';
+import { toDiagnosticActionMessage } from '../actionMessages';
+import { toVisibleDiagnosticText } from '../../shared/userFacingCopy';
 import { formatSubscriptionCompactText, formatSubscriptionInfo } from '../utils/subscriptionInfo';
 import type { ConnectionPhase, HomeProps } from './Home';
 
@@ -30,7 +30,9 @@ export function ProHome(props: HomeProps) {
   const failed = props.snapshot.status === 'failed';
   const advancedPhase = getAdvancedConnectionPhase(props, running, failed);
   const routePhase: RoutePhase =
-    running && props.busy && (props.busyLabel === '选择中' || props.busyLabel === '切换中')
+    running &&
+    props.busy &&
+    (props.operationKind === 'switch-strategy' || props.operationKind === 'switch-subscription')
       ? 'switching'
       : advancedPhase;
   const statusLabel = getStatusLabel(props.snapshot.status);
@@ -51,15 +53,12 @@ export function ProHome(props: HomeProps) {
   const diagnosticsLogRef = useRef<HTMLDivElement>(null);
   const followingDiagnosticsTailRef = useRef(true);
   const [followingDiagnosticsTail, setFollowingDiagnosticsTail] = useState(true);
-  const rawDiagnosticMessage =
-    isActionErrorMessage(props.message) || isActionNoticeMessage(props.message)
+  const diagnosticMessage =
+    props.message.text && (props.message.tone === 'error' || props.message.notice)
       ? props.message
-      : props.snapshot.diagnostics.lastError;
-  const diagnosticMessage = rawDiagnosticMessage
-    ? isActionNoticeMessage(rawDiagnosticMessage)
-      ? rawDiagnosticMessage
-      : toUserFacingDiagnostic(rawDiagnosticMessage)
-    : undefined;
+      : props.snapshot.diagnostics.lastError
+        ? toDiagnosticActionMessage(props.snapshot.diagnostics.lastError)
+        : undefined;
 
   useEffect(() => {
     const diagnosticsLog = diagnosticsLogRef.current;
@@ -154,7 +153,7 @@ export function ProHome(props: HomeProps) {
               </button>
             </div>
             <PowerButton
-              busyLabel={props.busyLabel}
+              operationKind={props.operationKind}
               status={props.snapshot.status}
               busy={props.busy}
               onStart={props.onStart}
@@ -257,13 +256,13 @@ export function ProHome(props: HomeProps) {
             {diagnosticMessage && (
               <div
                 className="diagnostics-status"
-                data-cloud-choice={diagnosticMessage === cloudConnectionHelp || undefined}
+                data-cloud-choice={diagnosticMessage.repairable === false || undefined}
                 aria-live="polite"
               >
-                <p className={isActionErrorMessage(diagnosticMessage) ? 'diagnostics-error' : ''}>
-                  {diagnosticMessage}
+                <p className={diagnosticMessage.tone === 'error' ? 'diagnostics-error' : ''}>
+                  {diagnosticMessage.text}
                 </p>
-                {isActionErrorMessage(diagnosticMessage) && diagnosticMessage !== cloudConnectionHelp && (
+                {diagnosticMessage.tone === 'error' && diagnosticMessage.repairable !== false && (
                   <button
                     className="secondary-button diagnostics-repair"
                     disabled={props.busy}
@@ -344,8 +343,8 @@ function RuntimeMetric({
 }
 
 function getAdvancedConnectionPhase(props: HomeProps, running: boolean, failed: boolean): ConnectionPhase {
-  if (props.busy && props.busyLabel === '启动中' && !running) return 'starting';
-  if (props.busy && props.busyLabel === '停止中' && running) return 'stopping';
+  if (props.busy && props.operationKind === 'start' && !running) return 'starting';
+  if (props.busy && props.operationKind === 'stop' && running) return 'stopping';
   if (running) return 'running';
   if (failed) return 'failed';
   return 'stopped';

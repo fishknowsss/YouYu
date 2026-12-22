@@ -10,14 +10,18 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
+	"unicode"
 )
 
 type subscriptionSource uint8
@@ -80,19 +84,232 @@ func (m *MihomoProcess) lastAcceptedConfig(info os.FileInfo, staging bool) *acce
 	return rec
 }
 
+var (
+	// Production binaries always enforce strict public-only SSRF blocking.
+	// Isolated tests using loopback httptest servers may allow exact 127.0.0.1 / ::1 / localhost.
+	allowLoopbackInTests           = testing.Testing()
+	errBlockedSubscriptionAddress  = errors.New("订阅地址不允许访问本机或内网地址")
+	errResolvedNonPublicAddress    = errors.New("订阅域名解析为非公网地址")
+	errInvalidSubscriptionRedirect = errors.New("订阅重定向无效")
+	subscriptionLookupNetIP        = func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+		return net.DefaultResolver.LookupNetIP(ctx, network, host)
+	}
+
+	prefixThisNet4   = netip.MustParsePrefix("0.0.0.0/8")
+	prefixCGNAT4     = netip.MustParsePrefix("100.64.0.0/10")
+	prefixBenchmark4 = netip.MustParsePrefix("198.18.0.0/15")
+	prefixReserved4  = netip.MustParsePrefix("240.0.0.0/4")
+	prefixV4Compat6  = netip.MustParsePrefix("::/96")
+	prefixDiscard6   = netip.MustParsePrefix("100::/64")
+	prefixSiteLocal6 = netip.MustParsePrefix("fec0::/10")
+	prefixNAT64Well  = netip.MustParsePrefix("64:ff9b::/96")
+	prefixNAT64Local = netip.MustParsePrefix("64:ff9b:1::/48")
+	prefix6to4       = netip.MustParsePrefix("2002::/16")
+)
+
+func isNonPublicAddr(addr netip.Addr) bool {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return true
+	}
+	unmapped := addr.Unmap()
+	if unmapped.IsLoopback() || unmapped.IsPrivate() || unmapped.IsLinkLocalUnicast() ||
+		unmapped.IsLinkLocalMulticast() || unmapped.IsInterfaceLocalMulticast() ||
+		unmapped.IsMulticast() || unmapped.IsUnspecified() {
+		return true
+	}
+	if unmapped.Is4() {
+		return prefixThisNet4.Contains(unmapped) ||
+			prefixCGNAT4.Contains(unmapped) ||
+			prefixBenchmark4.Contains(unmapped) ||
+			prefixReserved4.Contains(unmapped)
+	}
+	if prefixV4Compat6.Contains(unmapped) || prefixDiscard6.Contains(unmapped) ||
+		prefixSiteLocal6.Contains(unmapped) || prefixNAT64Local.Contains(unmapped) {
+		return true
+	}
+	if prefixNAT64Well.Contains(unmapped) {
+		b := unmapped.As16()
+		return isNonPublicAddr(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
+	}
+	if prefix6to4.Contains(unmapped) {
+		b := unmapped.As16()
+		return isNonPublicAddr(netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}))
+	}
+	return false
+}
+
+func isExactLoopbackAddr(addr netip.Addr) bool {
+	if !addr.IsValid() || addr.Zone() != "" || addr.Is4In6() {
+		return false
+	}
+	return addr == netip.AddrFrom4([4]byte{127, 0, 0, 1}) || addr == netip.IPv6Loopback()
+}
+
+func isTestLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if h == "localhost" {
+		return true
+	}
+	addr, err := netip.ParseAddr(h)
+	return err == nil && isExactLoopbackAddr(addr)
+}
+
+func isAllowedSubscriptionAddr(addr netip.Addr, allowLoopback bool) bool {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return false
+	}
+	if allowLoopback && isExactLoopbackAddr(addr) {
+		return true
+	}
+	return !isNonPublicAddr(addr)
+}
+
+func isAmbiguousNumericHost(host string) bool {
+	parts := strings.Split(host, ".")
+	if len(parts) == 0 {
+		return true
+	}
+	for _, p := range parts {
+		if p == "" {
+			return true
+		}
+		if _, err := strconv.ParseUint(p, 0, 64); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func isAllowedSubscriptionHostname(host string, allowLoopback bool) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if h == "" {
+		return false
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return isAllowedSubscriptionAddr(addr, allowLoopback)
+	}
+	if h == "localhost" {
+		return allowLoopback
+	}
+	if strings.HasSuffix(h, ".localhost") || h == "ip6-localhost" || h == "ip6-loopback" ||
+		strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".localdomain") ||
+		strings.HasSuffix(h, ".internal") || strings.HasSuffix(h, ".home.arpa") {
+		return false
+	}
+	if !strings.Contains(h, ".") || isAmbiguousNumericHost(h) {
+		return false
+	}
+	return true
+}
+
+func isNonPublicOrLoopbackHost(host string) bool {
+	return !isAllowedSubscriptionHostname(host, false)
+}
+
+func validateExternalURL(address string) error {
+	address = strings.TrimSpace(address)
+	if address == "" || len(address) > 8192 || strings.IndexFunc(address, unicode.IsControl) >= 0 {
+		return errors.New("请填写有效的 HTTPS 订阅地址")
+	}
+	u, err := url.Parse(address)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return errors.New("请填写有效的 HTTPS 订阅地址")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	switch scheme {
+	case "https":
+		if !isAllowedSubscriptionHostname(u.Hostname(), allowLoopbackInTests) {
+			return errBlockedSubscriptionAddress
+		}
+		return nil
+	case "http":
+		if allowLoopbackInTests && isTestLoopbackHost(u.Hostname()) {
+			return nil
+		}
+		return errors.New("请填写有效的 HTTPS 订阅地址")
+	default:
+		return errors.New("请填写有效的 HTTPS 订阅地址")
+	}
+}
+
+func safeSubscriptionDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, errors.New("订阅地址无效")
+	}
+	allowLoopback := allowLoopbackInTests
+	dialer := &net.Dialer{Timeout: 8 * time.Second}
+
+	if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
+		if !isAllowedSubscriptionAddr(ip, allowLoopback) {
+			return nil, errBlockedSubscriptionAddress
+		}
+		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+	}
+	if !isAllowedSubscriptionHostname(host, allowLoopback) {
+		return nil, errBlockedSubscriptionAddress
+	}
+
+	ipNet := "ip"
+	switch network {
+	case "tcp4", "udp4":
+		ipNet = "ip4"
+	case "tcp6", "udp6":
+		ipNet = "ip6"
+	}
+	addrs, err := subscriptionLookupNetIP(ctx, ipNet, host)
+	if err != nil {
+		return nil, err
+	}
+	if len(addrs) == 0 {
+		return nil, errors.New("无法解析订阅域名")
+	}
+	allowed := make([]netip.Addr, 0, len(addrs))
+	for _, a := range addrs {
+		if !isAllowedSubscriptionAddr(a, allowLoopback) {
+			return nil, errResolvedNonPublicAddress
+		}
+		allowed = append(allowed, a.Unmap())
+	}
+	var lastErr error
+	for _, ip := range allowed {
+		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if dialErr == nil {
+			return conn, nil
+		}
+		lastErr = dialErr
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	return nil, lastErr
+}
+
 func subscriptionRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 5 {
 		return errors.New("订阅重定向过多")
 	}
+	if len(via) > 0 {
+		orig := via[0].URL
+		if strings.EqualFold(orig.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+			return errInvalidSubscriptionRedirect
+		}
+		if !isTestLoopbackHost(orig.Hostname()) && isNonPublicOrLoopbackHost(req.URL.Hostname()) {
+			return errInvalidSubscriptionRedirect
+		}
+	}
 	raw := req.URL.String()
 	if err := validateSubscription(&raw); err != nil {
-		return err
-	}
-	if len(via) > 0 && via[0].URL.Scheme == "https" && (req.URL.Scheme != "https" || isLoopbackURL(raw) && !isLoopbackURL(via[0].URL.String())) {
-		return errors.New("订阅重定向无效")
+		if errors.Is(err, errBlockedSubscriptionAddress) {
+			return errBlockedSubscriptionAddress
+		}
+		return errInvalidSubscriptionRedirect
 	}
 	req.Header.Del("Referer")
 	req.Header.Del("If-None-Match")
+	req.Header.Del("Authorization")
+	req.Header.Del("Cookie")
+	req.Header.Del("Proxy-Authorization")
 	return nil
 }
 
@@ -196,12 +413,36 @@ func fetchSubscription(ctx context.Context, address string, receipt *acceptedCon
 	return response, nil
 }
 
+func validateFallbackProxyTarget(u *url.URL) error {
+	if u == nil || u.Hostname() == "" || u.User != nil {
+		return errors.New("订阅地址无效")
+	}
+	if !isAllowedSubscriptionHostname(u.Hostname(), allowLoopbackInTests) {
+		return errBlockedSubscriptionAddress
+	}
+	if !allowLoopbackInTests && !strings.EqualFold(u.Scheme, "https") {
+		return errBlockedSubscriptionAddress
+	}
+	return nil
+}
+
 func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*subscriptionResponse, error) {
+	parsedAddr, parseErr := url.Parse(strings.TrimSpace(address))
+	if parseErr != nil || parsedAddr.Hostname() == "" || parsedAddr.User != nil {
+		return nil, errors.New("订阅地址无效")
+	}
+	if !isAllowedSubscriptionHostname(parsedAddr.Hostname(), allowLoopbackInTests) {
+		return nil, errBlockedSubscriptionAddress
+	}
+
 	totalCtx, cancelTotal := context.WithTimeout(ctx, subscriptionTotalBudget)
 	defer cancelTotal()
 
 	doFetch := func(attemptCtx context.Context, proxy func(*http.Request) (*url.URL, error)) (*subscriptionResponse, error) {
 		transport := newHTTPTransport(proxy)
+		if proxy == nil {
+			transport.DialContext = safeSubscriptionDialContext
+		}
 		defer transport.CloseIdleConnections()
 		client := &http.Client{Transport: transport, CheckRedirect: subscriptionRedirect}
 		req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, address, nil)
@@ -216,6 +457,15 @@ func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
+			}
+			if errors.Is(err, errBlockedSubscriptionAddress) {
+				return nil, errBlockedSubscriptionAddress
+			}
+			if errors.Is(err, errResolvedNonPublicAddress) {
+				return nil, errResolvedNonPublicAddress
+			}
+			if errors.Is(err, errInvalidSubscriptionRedirect) {
+				return nil, errInvalidSubscriptionRedirect
 			}
 			return nil, errors.New("无法连接订阅服务")
 		}
@@ -252,13 +502,24 @@ func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*
 	}
 
 	response, err := doFetch(directCtx, nil)
-	if err == nil || fallbackProxy == nil || ctx.Err() != nil || totalCtx.Err() != nil {
+	if err == nil || errors.Is(err, errBlockedSubscriptionAddress) || errors.Is(err, errInvalidSubscriptionRedirect) || fallbackProxy == nil || ctx.Err() != nil || totalCtx.Err() != nil {
+		if errors.Is(err, errResolvedNonPublicAddress) {
+			return nil, errBlockedSubscriptionAddress
+		}
 		return response, err
+	}
+	if policyErr := validateFallbackProxyTarget(parsedAddr); policyErr != nil {
+		return nil, policyErr
 	}
 	if fallback, fallbackErr := doFetch(totalCtx, fallbackProxy); fallbackErr == nil {
 		return fallback, nil
 	} else if ctx.Err() != nil {
 		return nil, ctx.Err()
+	} else if errors.Is(fallbackErr, errBlockedSubscriptionAddress) || errors.Is(fallbackErr, errInvalidSubscriptionRedirect) {
+		return nil, fallbackErr
+	}
+	if errors.Is(err, errResolvedNonPublicAddress) {
+		return nil, errBlockedSubscriptionAddress
 	}
 	return response, err
 }

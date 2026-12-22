@@ -337,3 +337,33 @@ func TestShouldAutoConnectOnLaunch(t *testing.T) {
 		t.Fatal("should auto-connect with remote subscription")
 	}
 }
+
+func TestTrayUpdateFeedbackDoesNotMisreportBusyStates(t *testing.T) {
+	if open, msg := trayUpdateFeedback(desktopUpdateState{Status: "available", AvailableVersion: "2.1.1"}); !open || msg != "" {
+		t.Fatalf("available should open settings: open=%v msg=%q", open, msg)
+	}
+	for _, tc := range []struct {
+		name string
+		st   desktopUpdateState
+		want string
+	}{
+		{name: "checking", st: desktopUpdateState{Status: "checking"}, want: "正在检查更新"},
+		{name: "downloading 0%", st: desktopUpdateState{Status: "downloading"}, want: "正在下载更新"},
+		{name: "downloading 42%", st: desktopUpdateState{Status: "downloading", Percent: 42}, want: "42%"},
+		{name: "installing", st: desktopUpdateState{Status: "installing"}, want: "正在安装更新"},
+		{name: "failed empty", st: desktopUpdateState{Status: "failed"}, want: "失败"},
+		{name: "failed with msg", st: desktopUpdateState{Status: "failed", Message: "网络超时"}, want: "网络超时"},
+		{name: "not-available", st: desktopUpdateState{Status: "not-available"}, want: "已是最新版本"},
+	} {
+		open, msg := trayUpdateFeedback(tc.st)
+		if open {
+			t.Errorf("%s unexpectedly opened settings", tc.name)
+		}
+		if !strings.Contains(msg, tc.want) {
+			t.Errorf("%s: got %q, want substring %q", tc.name, msg, tc.want)
+		}
+		if tc.st.Status != "not-available" && tc.st.Status != "idle" && strings.Contains(msg, "已是最新版本") {
+			t.Errorf("%s misreported up-to-date: %q", tc.name, msg)
+		}
+	}
+}

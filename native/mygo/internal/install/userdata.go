@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 )
 
 // resolveSafeUserDataDir validates that the target user data directory is an
@@ -50,13 +52,52 @@ func removeUserData(configDir string) error {
 	if err != nil || target == "" {
 		return err
 	}
-	return os.RemoveAll(target)
+	return removeAllWithRetry(target)
+}
+
+func removeUserDataDirs(dirs ...string) error {
+	var errs []error
+	seen := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		cleaned := filepath.Clean(dir)
+		duplicate := false
+		for _, prev := range seen {
+			if (runtime.GOOS == "windows" && strings.EqualFold(prev, cleaned)) || prev == cleaned {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
+			continue
+		}
+		seen = append(seen, cleaned)
+		if err := removeUserData(dir); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func removeCurrentUserData() error {
-	configDir, err := os.UserConfigDir()
-	if err != nil {
-		return err
+	var errs []error
+	var dirs []string
+	if configDir, err := os.UserConfigDir(); err != nil {
+		errs = append(errs, err)
+	} else {
+		dirs = append(dirs, configDir)
 	}
-	return removeUserData(configDir)
+	if runtime.GOOS == "windows" {
+		if cacheDir, err := os.UserCacheDir(); err != nil {
+			errs = append(errs, err)
+		} else {
+			dirs = append(dirs, cacheDir)
+		}
+	}
+	if err := removeUserDataDirs(dirs...); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }

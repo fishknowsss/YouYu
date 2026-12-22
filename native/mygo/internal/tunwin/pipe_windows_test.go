@@ -313,3 +313,47 @@ func TestTunnelRejectsOtherPipeClientAndCancellation(t *testing.T) {
 		t.Fatal("accepted wrong process", err)
 	}
 }
+
+func TestCloseLockedTimeoutConsistencyAndNoHandleLeak(t *testing.T) {
+	// Simulate a lingering helper process (our own process handle duplicated with SYNCHRONIZE)
+	// where TerminateProcess is denied (mimicking an elevated helper unwinding under UAC).
+	var dup windows.Handle
+	self := windows.CurrentProcess()
+	if err := windows.DuplicateHandle(self, self, self, &dup, windows.SYNCHRONIZE, false, 0); err != nil {
+		t.Fatal(err)
+	}
+	pipe, _, err := createPipe()
+	if err != nil {
+		_ = windows.CloseHandle(dup)
+		t.Fatal(err)
+	}
+	terminateCalls := 0
+	c := Controller{
+		pipe:             pipe,
+		process:          dup,
+		active:           true,
+		stopWaitOverride: 40 * time.Millisecond,
+		terminateHook: func(windows.Handle) error {
+			terminateCalls++
+			return windows.ERROR_ACCESS_DENIED
+		},
+	}
+	if err := c.Close(); err == nil {
+		t.Fatal("expected timeout error while helper is still alive")
+	}
+	if c.pipe != 0 || c.active || c.process != dup || terminateCalls != 1 {
+		t.Fatalf("unexpected state after timeout: pipe=%v active=%v process=%v calls=%d", c.pipe, c.active, c.process, terminateCalls)
+	}
+	// Starting again while pipe==0 && process!=0 must NOT launch a second helper or overwrite c.process.
+	launched := false
+	target := biz.TunnelTarget{ProcessID: uint32(os.Getpid()), MixedPort: 40019, DNSPort: 42019}
+	if err := c.start(context.Background(), target, func(context.Context, string) (windows.Handle, error) {
+		launched = true
+		return 0, nil
+	}); err == nil || launched {
+		t.Fatalf("expected lingering helper to block new launch without leaking handle: err=%v launched=%v", err, launched)
+	}
+	// Once terminate succeeds (or the helper exits), Close reaps and clears c.process cleanly.
+	_ = windows.CloseHandle(dup)
+	c.process = 0
+}

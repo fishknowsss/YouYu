@@ -8,6 +8,9 @@ import (
 
 type TrafficTracker struct {
 	flushMu      sync.Mutex
+	cancelMu     sync.Mutex
+	sampleCtx    context.Context
+	sampleCancel context.CancelFunc
 	record       func(int64, int64, string, int64, time.Time)
 	onSample     func(controllerStats, string)
 	mihomo       *MihomoProcess
@@ -38,7 +41,12 @@ func (t *TrafficTracker) Start() {
 		return
 	}
 	stopCh := make(chan struct{})
+	sampleCtx, sampleCancel := context.WithCancel(context.Background())
 	t.stopCh = stopCh
+	t.cancelMu.Lock()
+	t.sampleCtx = sampleCtx
+	t.sampleCancel = sampleCancel
+	t.cancelMu.Unlock()
 	t.lastUpload, t.lastDownload = 0, 0
 	t.lastSampleAt = time.Now()
 	go func() {
@@ -53,16 +61,35 @@ func (t *TrafficTracker) Start() {
 			}
 			t.flushMu.Lock()
 			if t.stopCh == stopCh {
-				_ = t.sample(context.Background())
+				_ = t.sample(sampleCtx)
 			}
 			t.flushMu.Unlock()
 		}
 	}()
 }
 
+func (t *TrafficTracker) CancelInFlight() {
+	t.cancelMu.Lock()
+	cancel := t.sampleCancel
+	t.sampleCancel = nil
+	t.cancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 func (t *TrafficTracker) Stop() {
+	t.CancelInFlight()
+
 	t.flushMu.Lock()
 	defer t.flushMu.Unlock()
+	t.cancelMu.Lock()
+	if t.sampleCancel != nil {
+		t.sampleCancel()
+		t.sampleCancel = nil
+	}
+	t.sampleCtx = nil
+	t.cancelMu.Unlock()
 	if t.stopCh != nil {
 		close(t.stopCh)
 		t.stopCh = nil

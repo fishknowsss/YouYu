@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type testRoute struct {
@@ -193,4 +195,290 @@ func (r mirrorRoute) RoundTrip(req *http.Request) (*http.Response, error) {
 	q := req.Clone(req.Context())
 	q.URL.Host = r.dest.Host
 	return r.transport.RoundTrip(q)
+}
+
+type splitHostRoute struct {
+	mirrorDest, githubDest *url.URL
+	mirrorTR, githubTR     http.RoundTripper
+}
+
+func (r splitHostRoute) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != "https" {
+		return nil, errors.New("invalid scheme")
+	}
+	q := req.Clone(req.Context())
+	switch req.URL.Host {
+	case "dl.fishknowsss.com":
+		q.URL.Host = r.mirrorDest.Host
+		return r.mirrorTR.RoundTrip(q)
+	case "github.com":
+		q.URL.Host = r.githubDest.Host
+		return r.githubTR.RoundTrip(q)
+	default:
+		return nil, errors.New("unexpected host: " + req.URL.Host)
+	}
+}
+
+func signedTestRelease(t *testing.T, target, version, payload string) (string, Release) {
+	t.Helper()
+	pub, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc := Release{
+		Version: version,
+		Target:  target,
+		Size:    int64(len(payload)),
+		SHA256:  fmt.Sprintf("%x", sha256.Sum256([]byte(payload))),
+	}
+	desc.URL = releases + "/download/v" + desc.Version + "/" + desc.Filename()
+	desc.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(key, desc.signedBytes()))
+	return base64.StdEncoding.EncodeToString(pub), desc
+}
+
+func TestFallbackOnCorrupt200SignatureAndTruncatedDownload(t *testing.T) {
+	const payload = "authentic-release-binary-payload"
+	pub, desc := signedTestRelease(t, bundle.Mac, "2.1.1", payload)
+
+	var mirrorCheckMode, mirrorDownloadMode atomic.Int32
+	var mirrorHits, githubHits atomic.Int32
+
+	mirrorSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mirrorHits.Add(1)
+		switch r.URL.Path {
+		case "/latest/latest-mac-arm64.json":
+			switch mirrorCheckMode.Load() {
+			case 0:
+				_, _ = io.WriteString(w, "<html>captive portal 200</html>")
+			case 1:
+				bad := desc
+				bad.Signature = base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize))
+				_ = json.NewEncoder(w).Encode(bad)
+			}
+		case "/v2.1.1/" + desc.Filename():
+			switch mirrorDownloadMode.Load() {
+			case 0:
+				// HTTP 200 with wrong SHA-256 (same size).
+				_, _ = io.WriteString(w, strings.Repeat("Z", len(payload)))
+			case 1:
+				// HTTP 200 with truncated body.
+				w.Header().Set("Content-Length", fmt.Sprintf("%d", len(payload)))
+				_, _ = io.WriteString(w, payload[:8])
+			case 2:
+				// HTTP 200 with mismatched Content-Length header.
+				w.Header().Set("Content-Length", fmt.Sprintf("%d", len(payload)+10))
+				_, _ = io.WriteString(w, payload)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mirrorSrv.Close()
+
+	githubSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		githubHits.Add(1)
+		switch r.URL.Path {
+		case "/fishknowsss/YouYu/releases/latest/download/latest-mac-arm64.json":
+			_ = json.NewEncoder(w).Encode(desc)
+		case "/fishknowsss/YouYu/releases/download/v2.1.1/" + desc.Filename():
+			_, _ = io.WriteString(w, payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer githubSrv.Close()
+
+	mDest, _ := url.Parse(mirrorSrv.URL)
+	gDest, _ := url.Parse(githubSrv.URL)
+	c := New(pub, bundle.Mac, 0)
+	defer c.Close()
+	c.http.Transport = splitHostRoute{mDest, gDest, mirrorSrv.Client().Transport, githubSrv.Client().Transport}
+
+	for _, mode := range []int32{0, 1} {
+		mirrorCheckMode.Store(mode)
+		offer, err := c.Check(t.Context(), "2.1.0")
+		if err != nil || offer == nil || offer.Release() != desc {
+			t.Fatalf("check mode %d did not fall back to GitHub: offer=%v err=%v", mode, offer, err)
+		}
+	}
+
+	offer, err := VerifyOffer(desc, pub, bundle.Mac, "2.1.0")
+	if err != nil || offer == nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, k := range []string{"TEMP", "TMP", "TMPDIR"} {
+		t.Setenv(k, dir)
+	}
+	for _, mode := range []int32{0, 1, 2} {
+		mirrorDownloadMode.Store(mode)
+		f, err := c.Download(t.Context(), *offer, nil)
+		if err != nil {
+			t.Fatalf("download mode %d did not fall back to GitHub: %v", mode, err)
+		}
+		got, readErr := os.ReadFile(f.Path)
+		_ = f.Remove()
+		if readErr != nil || string(got) != payload {
+			t.Fatalf("download mode %d payload mismatch: %q %v", mode, got, readErr)
+		}
+		if entries, e := os.ReadDir(dir); e != nil || len(entries) != 0 {
+			t.Fatalf("download mode %d leaked temp dir: %v %v", mode, entries, e)
+		}
+	}
+	if mirrorHits.Load() < 5 || githubHits.Load() < 5 {
+		t.Fatalf("expected both mirror and github hits: mirror=%d github=%d", mirrorHits.Load(), githubHits.Load())
+	}
+}
+
+func TestMirrorSubBudgetAndMidStreamStallFallback(t *testing.T) {
+	const payload = "fast-github-fallback-after-mirror-stall"
+	pub, desc := signedTestRelease(t, bundle.Windows, "2.1.1", payload)
+
+	mirrorSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest/latest-windows-x64.json":
+			// Hang until request context is canceled by the short mirror sub-budget.
+			<-r.Context().Done()
+		case "/v2.1.1/" + desc.Filename():
+			// Send 4 bytes then stall mid-stream.
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(payload)))
+			_, _ = io.WriteString(w, payload[:4])
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mirrorSrv.Close()
+
+	githubSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/fishknowsss/YouYu/releases/latest/download/latest-windows-x64.json":
+			_ = json.NewEncoder(w).Encode(desc)
+		case "/fishknowsss/YouYu/releases/download/v2.1.1/" + desc.Filename():
+			_, _ = io.WriteString(w, payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer githubSrv.Close()
+
+	mDest, _ := url.Parse(mirrorSrv.URL)
+	gDest, _ := url.Parse(githubSrv.URL)
+	c := New(pub, bundle.Windows, 0)
+	defer c.Close()
+	c.checkTimeout = 3 * time.Second
+	c.mirrorCheckTimeout = 120 * time.Millisecond
+	c.mirrorDownloadTimeout = 2 * time.Second
+	c.stallTimeout = 120 * time.Millisecond
+	c.http.Transport = splitHostRoute{mDest, gDest, mirrorSrv.Client().Transport, githubSrv.Client().Transport}
+
+	start := time.Now()
+	offer, err := c.Check(t.Context(), "2.1.0")
+	if err != nil || offer == nil {
+		t.Fatalf("slow mirror should have fallen back to github: %v", err)
+	}
+	if time.Since(start) > 1500*time.Millisecond {
+		t.Fatalf("slow mirror ate too much budget on Check: %v", time.Since(start))
+	}
+
+	dlStart := time.Now()
+	f, err := c.Download(t.Context(), *offer, nil)
+	if err != nil {
+		t.Fatalf("stalled mirror download should have fallen back to github: %v", err)
+	}
+	defer f.Remove()
+	if time.Since(dlStart) > 1500*time.Millisecond {
+		t.Fatalf("stalled mirror ate too much budget on Download: %v", time.Since(dlStart))
+	}
+	if got, err := os.ReadFile(f.Path); err != nil || string(got) != payload {
+		t.Fatalf("unexpected fallback payload: %q %v", got, err)
+	}
+}
+
+func TestDeadAndHangingLocalProxyFallbackToDirect(t *testing.T) {
+	const payload = "direct-fallback-after-dead-proxy"
+	pub, desc := signedTestRelease(t, bundle.Windows, "2.1.1", payload)
+
+	directSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest/latest-windows-x64.json":
+			_ = json.NewEncoder(w).Encode(desc)
+		case "/v2.1.1/" + desc.Filename():
+			_, _ = io.WriteString(w, payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer directSrv.Close()
+	dDest, _ := url.Parse(directSrv.URL)
+
+	// Subcase 1: Closed local proxy port (immediate connection refused).
+	closedLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadPort := closedLn.Addr().(*net.TCPAddr).Port
+	_ = closedLn.Close()
+
+	c := New(pub, bundle.Windows, deadPort)
+	defer c.Close()
+	if c.direct == nil {
+		t.Fatal("expected direct fallback client when proxy port is configured")
+	}
+	c.direct.Transport = mirrorRoute{dDest, directSrv.Client().Transport}
+
+	offer, err := c.Check(t.Context(), "2.1.0")
+	if err != nil || offer == nil || offer.Release() != desc {
+		t.Fatalf("dead local proxy did not fall back to direct on Check: %v", err)
+	}
+	f, err := c.Download(t.Context(), *offer, nil)
+	if err != nil {
+		t.Fatalf("dead local proxy did not fall back to direct on Download: %v", err)
+	}
+	defer f.Remove()
+
+	// Subcase 2: Blackhole local proxy (accepts TCP connection and never replies).
+	hangLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hangLn.Close()
+	stopHang := make(chan struct{})
+	defer close(stopHang)
+	go func() {
+		for {
+			conn, err := hangLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(nc net.Conn) {
+				defer nc.Close()
+				<-stopHang
+			}(conn)
+		}
+	}()
+
+	c2 := New(pub, bundle.Windows, hangLn.Addr().(*net.TCPAddr).Port)
+	defer c2.Close()
+	c2.checkTimeout = 3 * time.Second
+	c2.mirrorCheckTimeout = 100 * time.Millisecond
+	c2.proxyCheckTimeout = 100 * time.Millisecond
+	c2.mirrorDownloadTimeout = 100 * time.Millisecond
+	c2.proxyDownloadTimeout = 100 * time.Millisecond
+	c2.direct.Transport = mirrorRoute{dDest, directSrv.Client().Transport}
+
+	offer2, err := c2.Check(t.Context(), "2.1.0")
+	if err != nil || offer2 == nil {
+		t.Fatalf("hanging local proxy did not fall back to direct on Check: %v", err)
+	}
+	dlCtx, dlCancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer dlCancel()
+	f2, err := c2.Download(dlCtx, *offer2, nil)
+	if err != nil {
+		t.Fatalf("hanging local proxy did not fall back to direct on Download: %v", err)
+	}
+	defer f2.Remove()
 }

@@ -1,14 +1,22 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestTunnelIdentity(t *testing.T) {
@@ -32,6 +40,245 @@ func TestTunnelIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	testTunnelStaging(t, payload)
+}
+
+func TestTunnelListenerChildHelper(t *testing.T) {
+	mode := os.Getenv("YOUYU_TEST_LISTENER_CHILD")
+	if mode == "" {
+		return
+	}
+	tcpAddr := "127.0.0.1:0"
+	udpMixedHost := "127.0.0.1"
+	udpDNSAddr := "127.0.0.1:0"
+	switch mode {
+	case "loopback":
+	case "allowlan":
+		tcpAddr = ":0"
+		udpMixedHost = ""
+	case "wildcard-dns":
+		udpDNSAddr = "0.0.0.0:0"
+	case "no-udp-mixed":
+	default:
+		t.Fatalf("unknown mode %s", mode)
+	}
+	tcpLn, err := net.Listen("tcp", tcpAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcpLn.Close()
+	mixedPort := tcpLn.Addr().(*net.TCPAddr).Port
+	if mode != "no-udp-mixed" {
+		udpNet := "udp4"
+		if udpMixedHost == "" {
+			udpNet = "udp"
+		}
+		udpMixed, err := net.ListenPacket(udpNet, fmt.Sprintf("%s:%d", udpMixedHost, mixedPort))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer udpMixed.Close()
+	}
+	udpDNS, err := net.ListenPacket("udp4", udpDNSAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udpDNS.Close()
+	dnsPort := udpDNS.LocalAddr().(*net.UDPAddr).Port
+	fmt.Printf("READY %d %d\n", mixedPort, dnsPort)
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+func TestTunnelServiceConfigOwnershipAndWatchdog(t *testing.T) {
+	dir := t.TempDir()
+	daemon := filepath.Join(dir, "studio.youyu.mac.tunnel")
+	run := func(file string, args ...string) []byte {
+		t.Helper()
+		out, err := exec.CommandContext(t.Context(), file, args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v %.400s", file, err, out)
+		}
+		return out
+	}
+	run("/usr/bin/clang",
+		"-fobjc-arc", "-O2", "-mmacosx-version-min=14",
+		"-DYY_MIHOMO_SHA256=\""+strings.Repeat("a", 64)+"\"",
+		"-DYY_MIHOMO_CDHASH=\""+strings.Repeat("b", 40)+"\"",
+		"-DYY_MIHOMO_SIZE=1ULL",
+		"-framework", "Foundation", "-framework", "Security", "-framework", "SystemConfiguration",
+		"product/tun/Service.m", "-o", daemon,
+	)
+	run("/usr/bin/strip", "-x", daemon)
+	info, err := os.Stat(daemon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() > 256*1024 {
+		t.Fatalf("stripped TUN daemon exceeds 256 KiB limit: %d", info.Size())
+	}
+
+	// 1. Validate --check-config emits pure fixed relay with dns-hijack and loopback nameserver.
+	cfgRaw := string(run(daemon, "--check-config"))
+	var parsed map[string]any
+	if err := yaml.Unmarshal([]byte(cfgRaw), &parsed); err != nil {
+		t.Fatalf("invalid relay yaml: %v\n%s", err, cfgRaw)
+	}
+	if parsed["allow-lan"] != false || parsed["find-process-mode"] != "off" || parsed["geo-auto-update"] != false {
+		t.Fatalf("unexpected relay top-level flags: %+v", parsed)
+	}
+	for _, forbidden := range []string{"external-controller", "proxy-providers", "rule-providers", "external-ui", "mixed-port"} {
+		if _, ok := parsed[forbidden]; ok {
+			t.Fatalf("unexpected key %s in privileged relay config", forbidden)
+		}
+	}
+	if !strings.Contains(cfgRaw, `dns-hijack: ["any:53", "tcp://any:53"]`) ||
+		!strings.Contains(cfgRaw, `nameserver: ["udp://127.0.0.1:12346"]`) ||
+		!strings.Contains(cfgRaw, `server: 127.0.0.1, port: 12345, udp: true`) ||
+		!strings.Contains(cfgRaw, "MATCH,Local") {
+		t.Fatalf("relay config missing expected dns-hijack or fixed route:\n%s", cfgRaw)
+	}
+
+	// 2. Validate --check-target enforces direct parent, AllowLan wildcard on mixedPort, and loopback-only dnsPort.
+	spawnListener := func(mode string) (*exec.Cmd, io.WriteCloser, int, int) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestTunnelListenerChildHelper$")
+		cmd.Env = append(os.Environ(), "YOUYU_TEST_LISTENER_CHILD="+mode)
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		var mixedPort, dnsPort int
+		sc := bufio.NewScanner(out)
+		if !sc.Scan() {
+			_ = in.Close()
+			_ = cmd.Wait()
+			t.Fatalf("listener helper %s produced no output", mode)
+		}
+		if _, err := fmt.Sscanf(sc.Text(), "READY %d %d", &mixedPort, &dnsPort); err != nil {
+			_ = in.Close()
+			_ = cmd.Wait()
+			t.Fatalf("listener helper %s output %q: %v", mode, sc.Text(), err)
+		}
+		return cmd, in, mixedPort, dnsPort
+	}
+	stopChild := func(cmd *exec.Cmd, in io.WriteCloser) {
+		_ = in.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}
+	checkTarget := func(peerPID, childPID, mixedPort, dnsPort int, expectedExe string) bool {
+		args := []string{"--check-target",
+			strconv.Itoa(peerPID), strconv.Itoa(childPID), strconv.Itoa(mixedPort), strconv.Itoa(dnsPort)}
+		if expectedExe != "" {
+			args = append(args, expectedExe)
+		}
+		err := exec.CommandContext(t.Context(), daemon, args...).Run()
+		return err == nil
+	}
+
+	selfPID := os.Getpid()
+	selfExe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		mode string
+		want bool
+	}{
+		{"loopback", true},
+		{"allowlan", true},
+		{"wildcard-dns", false},
+		{"no-udp-mixed", false},
+	} {
+		cmd, in, mixed, dns := spawnListener(tc.mode)
+		got := checkTarget(selfPID, cmd.Process.Pid, mixed, dns, selfExe)
+		if got != tc.want {
+			stopChild(cmd, in)
+			t.Fatalf("check-target mode=%s got=%v want=%v", tc.mode, got, tc.want)
+		}
+		if tc.mode == "loopback" {
+			if checkTarget(selfPID, cmd.Process.Pid, mixed, dns, "/bin/sleep") {
+				stopChild(cmd, in)
+				t.Fatal("accepted child process whose executable does not match expected bundled binary")
+			}
+			if checkTarget(os.Getppid(), cmd.Process.Pid, mixed, dns, selfExe) {
+				stopChild(cmd, in)
+				t.Fatal("accepted non-parent peer pid")
+			}
+			if checkTarget(cmd.Process.Pid, cmd.Process.Pid, mixed, dns, selfExe) {
+				stopChild(cmd, in)
+				t.Fatal("accepted self as child")
+			}
+			if checkTarget(selfPID, cmd.Process.Pid, mixed, mixed, selfExe) {
+				stopChild(cmd, in)
+				t.Fatal("accepted identical mixed and dns ports")
+			}
+		}
+		stopChild(cmd, in)
+	}
+
+	// 3. Validate --check-watchdog triggers immediately on both SIGKILL peer exit and liveness pipe EOF.
+	for _, trigger := range []string{"proc-exit", "pipe-eof"} {
+		t.Run("watchdog-"+trigger, func(t *testing.T) {
+			sleeper := exec.CommandContext(t.Context(), "/bin/sleep", "30")
+			if err := sleeper.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				_ = sleeper.Process.Kill()
+				_ = sleeper.Wait()
+			}()
+			watch := exec.CommandContext(t.Context(), daemon, "--check-watchdog", strconv.Itoa(sleeper.Process.Pid))
+			watchIn, err := watch.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			watchOut, err := watch.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := watch.Start(); err != nil {
+				t.Fatal(err)
+			}
+			sc := bufio.NewScanner(watchOut)
+			if !sc.Scan() || sc.Text() != "armed" {
+				t.Fatalf("watchdog did not arm: %q", sc.Text())
+			}
+			start := time.Now()
+			if trigger == "proc-exit" {
+				_ = sleeper.Process.Kill()
+			} else {
+				_ = watchIn.Close()
+			}
+			done := make(chan error, 1)
+			go func() {
+				if !sc.Scan() || sc.Text() != "triggered" {
+					done <- fmt.Errorf("unexpected watchdog output: %q", sc.Text())
+					return
+				}
+				done <- watch.Wait()
+			}()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("watchdog %s failed: %v", trigger, err)
+				}
+				if elapsed := time.Since(start); elapsed > 2*time.Second {
+					t.Fatalf("watchdog %s took too long: %v", trigger, elapsed)
+				}
+			case <-time.After(3 * time.Second):
+				_ = watch.Process.Kill()
+				t.Fatalf("watchdog %s timed out", trigger)
+			}
+			_ = watchIn.Close()
+		})
+	}
 }
 
 func testTunnelStaging(t *testing.T, payload []byte) {

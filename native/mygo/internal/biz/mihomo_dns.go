@@ -55,12 +55,7 @@ func buildDNSConfig(dnsPort int) map[string]any {
 		fakeIPFilter = append(fakeIPFilter, d, "*."+d)
 	}
 	for _, d := range steamAccelDomains {
-		if strings.HasPrefix(d, "steamcloud-") || strings.HasPrefix(d, "steamcdn-") ||
-			strings.HasPrefix(d, "steamstore-") || strings.HasPrefix(d, "steamuserimages-") {
-			fakeIPFilter = append(fakeIPFilter, d)
-		} else {
-			fakeIPFilter = append(fakeIPFilter, "*."+d)
-		}
+		fakeIPFilter = append(fakeIPFilter, "+."+d)
 	}
 	fakeIPFilter = append(fakeIPFilter, "stun.*.*")
 

@@ -90,6 +90,9 @@ func checkWebViewOwners(dir, own string) error {
 		if entry.Name() == own {
 			continue
 		}
+		if !entry.IsDir() && isIgnorableShellMeta(entry.Name()) {
+			continue
+		}
 		var s WebViewSession
 		if _, err := fmt.Sscanf(entry.Name(), "%d-%d", &s.pid, &s.born); err != nil || s.pid == 0 || s.born <= 0 || s.name() != entry.Name() || !entry.IsDir() {
 			return errors.New("无法确认窗口数据的使用状态")

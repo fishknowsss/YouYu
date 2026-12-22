@@ -1,23 +1,24 @@
 import type { AppSnapshot } from '../../shared/ipc';
+import type { OperationKind } from '../actionMessages';
 import { updatePresentation } from './updatePresentation';
 
 export function UpdateControl({
   snapshot,
   busy,
-  busyLabel,
+  operationKind,
   onCheckUpdate,
   onInstallUpdate
 }: {
   snapshot: AppSnapshot;
   busy: boolean;
-  busyLabel: string;
+  operationKind?: OperationKind;
   onCheckUpdate: () => void;
   onInstallUpdate: () => void;
 }) {
   const { active, ready, failed, downloading, verifying, text, progress, transfer, label } = updatePresentation(
     snapshot.update,
     busy,
-    busyLabel
+    operationKind
   );
   return (
     <div

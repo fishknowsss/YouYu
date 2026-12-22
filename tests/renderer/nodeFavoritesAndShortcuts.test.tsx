@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
 import { App } from '../../src/renderer/App';
+import { emptyActionMessage } from '../../src/renderer/actionMessages';
 import { useAppShortcuts } from '../../src/renderer/hooks/useAppShortcuts';
 import { buildRegionTabs, sortNodes } from '../../src/renderer/desktop/NodeControls';
 import { NodeSelect } from '../../src/renderer/pages/NodeSelect';
@@ -139,8 +140,7 @@ describe('node favorites sorting, region tabs, and quota display', () => {
           usageMode="advanced"
           snapshot={snapshot}
           busy={false}
-          busyLabel=""
-          message=""
+          message={emptyActionMessage}
           onQuickStart={vi.fn()}
           onStart={vi.fn()}
           onStop={vi.fn()}
@@ -154,6 +154,38 @@ describe('node favorites sorting, region tabs, and quota display', () => {
       )
     );
     expect(container.querySelector('.subscription-quota-inline')?.textContent).toContain('42.5GB / 100GB');
+  });
+
+  it('recognizes active manual node profiles in NodeSelect instead of showing 先保存订阅', async () => {
+    const base = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const manualStopped = {
+      ...base,
+      status: 'stopped' as const,
+      nodes: [],
+      subscriptionUrl: '',
+      activeSubscriptionId: 'demo-manual'
+    };
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () =>
+      root?.render(
+        <NodeSelect
+          snapshot={manualStopped}
+          busy={false}
+          message=""
+          testingAll={false}
+          onSelect={vi.fn()}
+          onTestNode={vi.fn()}
+          onTestAll={vi.fn()}
+          onCancelTestAll={vi.fn()}
+          onRefresh={vi.fn()}
+        />
+      )
+    );
+    expect(container.textContent).toContain('启动后显示节点');
+    expect(container.textContent).not.toContain('先保存订阅');
   });
 });
 
@@ -255,5 +287,44 @@ describe('unified keyboard and native shortcuts', () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }));
     });
     expect(onHideMain).toHaveBeenCalledOnce();
+  });
+
+  it('pauses all keyboard and native shortcuts when disabled is true', async () => {
+    document.documentElement.dataset.platform = 'darwin';
+    const onPageChange = vi.fn();
+    const onUsageModeChange = vi.fn();
+    const onRefreshSubscription = vi.fn();
+    const onHideMain = vi.fn();
+    function DisabledShortcutProbe() {
+      useAppShortcuts({
+        usageMode: 'advanced',
+        busy: true,
+        disabled: true,
+        canRefreshSubscription: true,
+        onPageChange,
+        onUsageModeChange,
+        onRefreshSubscription,
+        onHideMain
+      });
+      return <div />;
+    }
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<DisabledShortcutProbe />));
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', metaKey: true, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', metaKey: true, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', metaKey: true, cancelable: true }));
+      window.dispatchEvent(new Event('youyu:settings'));
+      window.dispatchEvent(new CustomEvent('youyu:shortcut', { detail: 'page:4' }));
+    });
+
+    expect(onPageChange).not.toHaveBeenCalled();
+    expect(onUsageModeChange).not.toHaveBeenCalled();
+    expect(onRefreshSubscription).not.toHaveBeenCalled();
+    expect(onHideMain).not.toHaveBeenCalled();
   });
 });

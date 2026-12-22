@@ -60,7 +60,7 @@ var reservedSelectableNames = map[string]bool{
 }
 
 var routableGroupTypes = map[string]bool{
-	"select": true, "url-test": true, "fallback": true, "load-balance": true, "relay": true,
+	"select": true, "url-test": true, "fallback": true, "load-balance": true,
 }
 
 var healthCheckGroupTypes = map[string]bool{
@@ -132,7 +132,7 @@ func renderConfig(in MihomoConfigInput, parsed map[string]any) ([]byte, int, err
 		delete(provider, "url")
 		delete(provider, "interval")
 	}
-	scopeProxyProviders(cfg, in.SubscriptionURL)
+	scopeProxyProviders(cfg, in.SubscriptionURL, in.ProviderFile)
 	applyTUNConfig(cfg, in)
 
 	// Only whitelisted subscription fields are in cfg. Keep them together
@@ -238,6 +238,15 @@ func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[strin
 			merged[k] = rec
 		}
 	}
+	if in.RuleProfile == "ruleset" {
+		delete(merged, "rule-providers")
+		delete(merged, "sub-rules")
+	}
+	sanitizeExternalProxyProviders(merged)
+	var removedRuleProviders map[string]bool
+	if in.RuleProfile == "subscription" {
+		removedRuleProviders = scopeRuleProviders(merged, in.SubscriptionURL)
+	}
 	sanitizeHealthChecks(merged)
 	sanitizeProviderBounds(merged)
 	sanitizeNoticeNodes(merged)
@@ -251,23 +260,18 @@ func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[strin
 	}
 
 	if in.RuleProfile == "ruleset" {
-		existingRP, _ := merged["rule-providers"].(map[string]any)
-		rp := map[string]any{}
-		for k, v := range existingRP {
-			rp[k] = v
+		baseRefs := pickExistingBaseRefs(merged["proxy-groups"])
+		policyGroups := buildPolicyGroups(proxyTarget, baseRefs)
+		if nextTarget := disambiguateInlineProxyCollisions(merged, policyGroups, proxyTarget); nextTarget != proxyTarget {
+			proxyTarget = nextTarget
+			policyGroups = buildPolicyGroups(proxyTarget, baseRefs)
 		}
-		for k, v := range buildRuleProviders(proxyTarget, in.RuleFallbackNames) {
-			rp[k] = v
-		}
-		merged["rule-providers"] = rp
-		merged["proxy-groups"] = mergeGroupsByName(merged["proxy-groups"], buildPolicyGroups(proxyTarget, pickExistingBaseRefs(merged["proxy-groups"])))
-		var rules []string
-		rules = append(rules, buildRulePrefix()...)
-		rules = append(rules, buildPriorityProxyRules(proxyTarget)...)
-		rules = append(rules, buildRuleSetRules(proxyTarget, in.RemoteConfig)...)
-		merged["rules"] = dedupeStrings(rules)
+		merged["rule-providers"] = buildRuleProviders(proxyTarget, in.RuleFallbackNames)
+		merged["proxy-groups"] = mergeGroupsByName(merged["proxy-groups"], policyGroups)
+		merged["rules"] = buildRuleSetRules(proxyTarget, in.RemoteConfig)
 	} else {
-		merged["rules"] = buildRulesForFullSubscription(merged["rules"], proxyTarget, in.RemoteConfig)
+		sanitizeSubRules(merged, removedRuleProviders)
+		merged["rules"] = buildRulesForFullSubscription(merged["rules"], proxyTarget, in.RemoteConfig, removedRuleProviders)
 	}
 	return merged
 }
@@ -276,6 +280,36 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 	rawProxies, ok := parsed["proxies"].([]any)
 	if !ok || len(rawProxies) == 0 {
 		return nil
+	}
+	reservedGroups := map[string]bool{
+		SelectorName:                     true,
+		StrategyTargets["auto"]:          true,
+		StrategyTargets["fallback"]:      true,
+		StrategyTargets["load-balance"]:  true,
+		"GLOBAL":                         true,
+	}
+	if in.RuleProfile == "ruleset" {
+		for _, g := range buildPolicyGroups(SelectorName, nil) {
+			if m, ok := g.(map[string]any); ok {
+				if name, _ := m["name"].(string); name != "" {
+					reservedGroups[name] = true
+				}
+			}
+		}
+	}
+	usedNames := make(map[string]bool, len(rawProxies)+len(reservedGroups))
+	for k := range reservedGroups {
+		usedNames[k] = true
+	}
+	for k := range builtInProxyNames {
+		usedNames[k] = true
+	}
+	for _, item := range rawProxies {
+		if m, ok := item.(map[string]any); ok {
+			if name, _ := m["name"].(string); name != "" {
+				usedNames[name] = true
+			}
+		}
 	}
 	var validProxies []any
 	var names []string
@@ -286,6 +320,16 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 		}
 		name, _ := m["name"].(string)
 		if name != "" && strings.TrimSpace(name) == name && !IsBlockedSelectableNodeName(name) {
+			if reservedGroups[name] {
+				renamed := uniqueDisambiguatedProxyName(name, usedNames)
+				cloned := make(map[string]any, len(m))
+				for k, v := range m {
+					cloned[k] = v
+				}
+				cloned["name"] = renamed
+				m = cloned
+				name = renamed
+			}
 			validProxies = append(validProxies, m)
 			names = append(names, name)
 		}
@@ -293,17 +337,12 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 	if len(names) == 0 {
 		return nil
 	}
-	ordered := orderProxyNames(names)
 	cfg := map[string]any{"proxies": validProxies}
-	groups := buildInlineProxyGroups(ordered)
+	groups := buildInlineProxyGroups(names)
 	if in.RuleProfile == "ruleset" {
 		cfg["rule-providers"] = buildRuleProviders(SelectorName, in.RuleFallbackNames)
 		groups = append(groups, buildPolicyGroups(SelectorName, []string{"自动选择", "故障转移", "负载均衡"})...)
-		var rules []string
-		rules = append(rules, buildRulePrefix()...)
-		rules = append(rules, buildPriorityProxyRules(SelectorName)...)
-		rules = append(rules, buildRuleSetRules(SelectorName, in.RemoteConfig)...)
-		cfg["rules"] = dedupeStrings(rules)
+		cfg["rules"] = buildRuleSetRules(SelectorName, in.RemoteConfig)
 	} else {
 		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig)
 	}
@@ -336,11 +375,7 @@ func buildFallbackProviderMap(in MihomoConfigInput) map[string]any {
 	if in.RuleProfile == "ruleset" {
 		cfg["rule-providers"] = buildRuleProviders(SelectorName, in.RuleFallbackNames)
 		groups = append(groups, buildPolicyGroups(SelectorName, []string{"自动选择", "故障转移", "负载均衡"})...)
-		var rules []string
-		rules = append(rules, buildRulePrefix()...)
-		rules = append(rules, buildPriorityProxyRules(SelectorName)...)
-		rules = append(rules, buildRuleSetRules(SelectorName, in.RemoteConfig)...)
-		cfg["rules"] = dedupeStrings(rules)
+		cfg["rules"] = buildRuleSetRules(SelectorName, in.RemoteConfig)
 	} else {
 		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig)
 	}
@@ -348,7 +383,7 @@ func buildFallbackProviderMap(in MihomoConfigInput) map[string]any {
 	return cfg
 }
 
-func scopeProxyProviders(cfg map[string]any, subscriptionURL string) {
+func scopeProxyProviders(cfg map[string]any, subscriptionURL, internalProviderFile string) {
 	providers, ok := cfg["proxy-providers"].(map[string]any)
 	if !ok {
 		return
@@ -356,17 +391,232 @@ func scopeProxyProviders(cfg map[string]any, subscriptionURL string) {
 	for name, raw := range providers {
 		entry, ok := raw.(map[string]any)
 		if !ok {
+			delete(providers, name)
 			continue
 		}
-		typ, _ := entry["type"].(string)
-		u, _ := entry["url"].(string)
-		if typ != "http" || u == "" {
+		delete(entry, "header")
+		typ := strings.ToLower(strings.TrimSpace(stringField(entry["type"])))
+		if internalProviderFile != "" && name == "airport" && typ == "file" && stringField(entry["path"]) == "./"+internalProviderFile {
 			continue
 		}
+		if typ != "http" {
+			delete(providers, name)
+			continue
+		}
+		u := strings.TrimSpace(stringField(entry["url"]))
+		if u == "" || validateExternalURL(u) != nil {
+			delete(providers, name)
+			continue
+		}
+		entry["type"] = "http"
+		entry["url"] = u
 		payload, _ := json.Marshal([]string{subscriptionURL, name, u})
 		sum := sha256.Sum256(payload)
 		entry["path"] = "./providers/youyu-" + hex.EncodeToString(sum[:]) + ".yaml"
 	}
+	if len(providers) == 0 {
+		delete(cfg, "proxy-providers")
+	}
+}
+
+func scopeRuleProviders(cfg map[string]any, subscriptionURL string) map[string]bool {
+	providers, ok := cfg["rule-providers"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	var removed map[string]bool
+	markRemoved := func(name string) {
+		if removed == nil {
+			removed = map[string]bool{}
+		}
+		removed[name] = true
+		delete(providers, name)
+	}
+	for name, raw := range providers {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			markRemoved(name)
+			continue
+		}
+		delete(entry, "header")
+		typ := strings.ToLower(strings.TrimSpace(stringField(entry["type"])))
+		switch typ {
+		case "http":
+			u := strings.TrimSpace(stringField(entry["url"]))
+			if u == "" || validateExternalURL(u) != nil {
+				markRemoved(name)
+				continue
+			}
+			ext := ".yaml"
+			switch strings.ToLower(strings.TrimSpace(stringField(entry["format"]))) {
+			case "mrs":
+				ext = ".mrs"
+			case "text":
+				ext = ".txt"
+			}
+			entry["type"] = "http"
+			entry["url"] = u
+			payload, _ := json.Marshal([]string{subscriptionURL, name, u})
+			sum := sha256.Sum256(payload)
+			entry["path"] = "./rule-providers/youyu-" + hex.EncodeToString(sum[:]) + ext
+		case "inline":
+			delete(entry, "path")
+			delete(entry, "url")
+		default:
+			markRemoved(name)
+		}
+	}
+	if len(providers) == 0 {
+		delete(cfg, "rule-providers")
+	}
+	return removed
+}
+
+func sanitizeSubRules(cfg map[string]any, removedRuleProviders map[string]bool) {
+	if len(removedRuleProviders) == 0 {
+		return
+	}
+	subRules, ok := cfg["sub-rules"].(map[string]any)
+	if !ok {
+		return
+	}
+	for name, raw := range subRules {
+		arr, ok := raw.([]any)
+		if !ok {
+			continue
+		}
+		filtered := make([]any, 0, len(arr))
+		for _, item := range arr {
+			r, ok := item.(string)
+			if !ok {
+				filtered = append(filtered, item)
+				continue
+			}
+			trimmed := strings.TrimSpace(r)
+			if strings.HasPrefix(strings.ToUpper(trimmed), "RULE-SET,") {
+				parts := strings.Split(trimmed, ",")
+				if len(parts) >= 2 && removedRuleProviders[strings.TrimSpace(parts[1])] {
+					continue
+				}
+			}
+			filtered = append(filtered, item)
+		}
+		subRules[name] = filtered
+	}
+}
+
+func stringField(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func uniqueDisambiguatedProxyName(base string, used map[string]bool) string {
+	candidate := base + " (节点)"
+	if !used[candidate] {
+		used[candidate] = true
+		return candidate
+	}
+	for n := 2; ; n++ {
+		candidate = fmt.Sprintf("%s (节点 %d)", base, n)
+		if !used[candidate] {
+			used[candidate] = true
+			return candidate
+		}
+	}
+}
+
+func disambiguateInlineProxyCollisions(cfg map[string]any, addedGroups []any, proxyTarget string) string {
+	rawProxies, ok := cfg["proxies"].([]any)
+	if !ok || len(rawProxies) == 0 {
+		return proxyTarget
+	}
+	existingGroups := map[string]bool{}
+	if groups, ok := cfg["proxy-groups"].([]any); ok {
+		for _, g := range groups {
+			if m, ok := g.(map[string]any); ok {
+				if name, _ := m["name"].(string); name != "" {
+					existingGroups[name] = true
+				}
+			}
+		}
+	}
+	addedNames := map[string]bool{}
+	for _, g := range addedGroups {
+		if m, ok := g.(map[string]any); ok {
+			if name, _ := m["name"].(string); name != "" && !existingGroups[name] {
+				addedNames[name] = true
+			}
+		}
+	}
+	if len(addedNames) == 0 {
+		return proxyTarget
+	}
+	used := make(map[string]bool, len(rawProxies)+len(existingGroups)+len(addedNames))
+	for k := range existingGroups {
+		used[k] = true
+	}
+	for k := range addedNames {
+		used[k] = true
+	}
+	for k := range builtInProxyNames {
+		used[k] = true
+	}
+	for _, item := range rawProxies {
+		if m, ok := item.(map[string]any); ok {
+			if name, _ := m["name"].(string); name != "" {
+				used[name] = true
+			}
+		}
+	}
+	renames := map[string]string{}
+	for _, item := range rawProxies {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := m["name"].(string)
+		if name == "" || !addedNames[name] {
+			continue
+		}
+		renamed := uniqueDisambiguatedProxyName(name, used)
+		m["name"] = renamed
+		renames[name] = renamed
+	}
+	if len(renames) == 0 {
+		return proxyTarget
+	}
+	if groups, ok := cfg["proxy-groups"].([]any); ok {
+		for _, g := range groups {
+			m, ok := g.(map[string]any)
+			if !ok {
+				continue
+			}
+			switch arr := m["proxies"].(type) {
+			case []any:
+				for i, v := range arr {
+					if s, ok := v.(string); ok && !existingGroups[s] {
+						if renamed, hit := renames[s]; hit {
+							arr[i] = renamed
+						}
+					}
+				}
+			case []string:
+				for i, s := range arr {
+					if !existingGroups[s] {
+						if renamed, hit := renames[s]; hit {
+							arr[i] = renamed
+						}
+					}
+				}
+			}
+		}
+	}
+	if !existingGroups[proxyTarget] {
+		if renamed, hit := renames[proxyTarget]; hit {
+			return renamed
+		}
+	}
+	return proxyTarget
 }
 
 // Managed profiles always route GLOBAL through the same selector as the
@@ -477,12 +727,11 @@ func mergeGroupsByName(existing any, added []any) []any {
 			continue
 		}
 		name, _ := m["name"].(string)
-		key := strings.ToLower(strings.TrimSpace(name))
-		if key != "" {
-			if seen[key] {
+		if name != "" {
+			if seen[name] {
 				continue
 			}
-			seen[key] = true
+			seen[name] = true
 		}
 		out = append(out, g)
 	}

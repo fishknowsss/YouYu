@@ -235,7 +235,7 @@ func macMenuItems() []*mygo.MenuItem {
 			{Label: "最小化", Role: mygo.RoleMinimize},
 			{Label: "缩放", Role: mygo.RoleZoom},
 			{Label: "切换全屏", Role: mygo.RoleToggleFullScreen},
-			{Label: "关闭窗口", Accelerator: "Cmd+W", Click: func(*mygo.MenuItem, *mygo.Window) { desktop.action(desktop.hideMainLocked) }},
+			{Label: "关闭窗口", Accelerator: "Cmd+W", Click: func(*mygo.MenuItem, *mygo.Window) { desktop.action(desktop.closeOrHideMainLocked) }},
 			mygo.Separator(),
 			{Label: "前置所有窗口", Role: mygo.RoleFront},
 			{Role: mygo.RoleWindow},

@@ -123,6 +123,11 @@ textarea:focus-visible {
   grid-template-columns: minmax(0, 1fr);
 }
 
+.app-shell[inert] {
+  pointer-events: none;
+  user-select: none;
+}
+
 .sidebar {
   min-width: 0;
   height: calc(100dvh - 30px);

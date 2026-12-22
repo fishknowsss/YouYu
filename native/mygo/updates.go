@@ -104,33 +104,57 @@ func startUpdateScheduler() {
 	})
 }
 
+type updateClient interface {
+	Check(ctx context.Context, current string) (*update.Offer, error)
+	Download(ctx context.Context, offer update.Offer, progress func(int64, int64)) (*update.File, error)
+	Close()
+}
+
+var (
+	newUpdateClient = func(key, target string, port int) updateClient {
+		return update.New(key, target, port)
+	}
+	canApplyUpdateFn = canApplyUpdate
+	stageUpdateFn    = stageUpdate
+	prepareUpdateFn  = func(ctx context.Context, version string) error {
+		_, err := service.call(ctx, "prepareUpdate", version)
+		return err
+	}
+	quitAppFn = func() { mygo.App.Quit() }
+)
+
 func manageUpdate(ctx context.Context, apply bool) error { return checkOrInstall(ctx, apply, false) }
 
 func checkOrInstall(ctx context.Context, apply, background bool) error {
 	if !updates.op.TryLock() {
 		return nil
 	}
-	defer updates.op.Unlock()
+	handOff := false
+	defer func() {
+		if !handOff {
+			updates.op.Unlock()
+		}
+	}()
 	if core.quitPending.Load() || service.closing.Load() || updates.pending != nil {
+		if apply {
+			return errors.New("正在退出或安装更新，请稍候")
+		}
 		return nil
 	}
 	if updatePublicKey == "" {
-		setUpdate(desktopUpdateState{Status: "not-available", Message: "此本机版本使用手动更新"})
+		msg := "此本机版本使用手动更新"
+		setUpdate(desktopUpdateState{Status: "not-available", Message: msg})
+		if apply {
+			return errors.New(msg)
+		}
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	updates.mu.Lock()
-	updates.cancel = cancel
-	updates.mu.Unlock()
-	defer func() { cancel(); updates.mu.Lock(); updates.cancel = nil; updates.mu.Unlock() }()
 	service.mu.Lock()
 	engine := service.engine
 	service.mu.Unlock()
 	if engine == nil {
 		return errors.New("本机服务已关闭")
 	}
-	client := update.New(updatePublicKey, biz.UpdateChannel(), engine.MixedPort())
-	defer client.Close()
 
 	state := updateState()
 	fail := func(msg string) error {
@@ -144,13 +168,29 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 		}
 		return nil
 	}
-	if !apply || updates.offer == nil || state.Status != "available" {
+
+	if !apply {
+		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		updates.mu.Lock()
+		updates.cancel = cancel
+		updates.mu.Unlock()
+		defer func() { cancel(); updates.mu.Lock(); updates.cancel = nil; updates.mu.Unlock() }()
+
+		client := newUpdateClient(updatePublicKey, biz.UpdateChannel(), engine.MixedPort())
+		defer client.Close()
+
 		state = desktopUpdateState{Status: "checking", CheckedAt: time.Now().UTC().Format(time.RFC3339)}
 		if !background {
 			setUpdate(state)
 		}
-		offer, err := client.Check(ctx, productVersion)
+		offer, err := client.Check(checkCtx, productVersion)
 		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return fail("检查更新超时，请稍后重试")
+			}
+			if errors.Is(err, context.Canceled) {
+				return fail("已取消检查更新")
+			}
 			return fail(err.Error())
 		}
 		updates.offer = offer
@@ -165,42 +205,122 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 		return nil
 	}
 
-	r := updates.offer.Release()
-	if !canApplyUpdate() {
+	if updates.offer == nil || state.Status != "available" {
+		return fail("请先检查并确认可用更新")
+	}
+	if !canApplyUpdateFn() {
 		return fail("请先安装 YouYu，再使用自动更新")
 	}
+
+	offer := *updates.offer
+	r := offer.Release()
 	state.Status = "downloading"
-	state.Message = ""
+	state.AvailableVersion = r.Version
 	state.Total = r.Size
+	state.Transferred = 0
+	state.Percent = 0
+	state.Message = ""
 	setUpdate(state)
-	file, err := client.Download(ctx, *updates.offer, func(n, total int64) {
+
+	// Run download, staging, and update handoff on an app-scoped context
+	// independent of the calling window RPC so 1.5s window hibernation or
+	// frontend RPC timeouts cannot abort an active download.
+	bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	updates.mu.Lock()
+	updates.cancel = cancel
+	updates.mu.Unlock()
+
+	key, channel, mixedPort := updatePublicKey, biz.UpdateChannel(), engine.MixedPort()
+	handOff = true
+	go runInstallUpdate(bgCtx, cancel, key, channel, mixedPort, offer, state)
+	return nil
+}
+
+func runInstallUpdate(ctx context.Context, cancel context.CancelFunc, key, channel string, mixedPort int, offer update.Offer, state desktopUpdateState) {
+	opLocked := true
+	unlockOp := func() {
+		if opLocked {
+			opLocked = false
+			updates.op.Unlock()
+		}
+	}
+	cancelCleared := false
+	clearCancel := func() {
+		if !cancelCleared {
+			cancelCleared = true
+			cancel()
+			updates.mu.Lock()
+			updates.cancel = nil
+			updates.mu.Unlock()
+		}
+	}
+	defer unlockOp()
+	defer clearCancel()
+
+	fail := func(msg string) {
+		state.Status = "failed"
+		state.Message = msg
+		setUpdate(state)
+	}
+
+	r := offer.Release()
+	client := newUpdateClient(key, channel, mixedPort)
+	defer client.Close()
+
+	file, err := client.Download(ctx, offer, func(n, total int64) {
 		state.Transferred = n
-		state.Percent = float64(n) * 100 / float64(total)
+		if total > 0 {
+			state.Percent = float64(n) * 100 / float64(total)
+		}
 		setUpdate(state)
 	})
 	if err != nil {
-		return fail(err.Error())
+		if core.quitPending.Load() || service.closing.Load() {
+			return
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			fail("下载更新超时，请检查网络后重试")
+			return
+		}
+		if errors.Is(err, context.Canceled) {
+			fail("更新下载已取消")
+			return
+		}
+		fail(err.Error())
+		return
 	}
 	// Decompress in the worker before stopping a working network connection.
-	worker, err := stageUpdate(ctx, file, r)
+	worker, err := stageUpdateFn(ctx, file, r)
 	if err != nil {
 		_ = file.Remove()
+		if core.quitPending.Load() || service.closing.Load() {
+			return
+		}
 		msg := "无法准备更新，当前版本已保留"
 		if text := err.Error(); text != "" && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) && len([]rune(text)) <= 48 {
 			msg = "无法准备更新：" + text
 		}
-		return fail(msg)
+		fail(msg)
+		return
 	}
-	if _, err = service.call(ctx, "prepareUpdate", r.Version); err != nil {
+	if err = prepareUpdateFn(ctx, r.Version); err != nil {
 		worker.Abort()
 		_ = file.Remove()
-		return fail("无法恢复原网络设置，请稍后重试")
+		if core.quitPending.Load() || service.closing.Load() {
+			return
+		}
+		fail("无法恢复原网络设置，请稍后重试")
+		return
 	}
 	updates.pending, updates.file = worker, file
 	state.Status = "installing"
+	state.Message = ""
 	setUpdate(state)
-	mygo.App.Quit()
-	return nil
+	// Release updates.op before invoking quit so synchronous quit hooks or
+	// tests re-entering closeForExit() cannot self-deadlock.
+	clearCancel()
+	unlockOp()
+	quitAppFn()
 }
 
 // Cancel a download on user-initiated quit. Only the worker owning an already

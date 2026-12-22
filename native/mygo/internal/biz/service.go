@@ -73,6 +73,7 @@ type Service struct {
 	sleeping            bool
 	lastRuntime         RuntimeStats
 	lastRuntimeAt       time.Time
+	lastTunHealthAt     time.Time
 	lastNetwork         NetworkOverview
 	cloudUserinfoSource string
 	cloudUserinfo       *SubscriptionUserinfo
@@ -87,7 +88,7 @@ type Service struct {
 	subscriptionCancel *context.CancelFunc // only while fetching outside opMu
 	autoCancel         *context.CancelFunc // guarded by opMu
 	selectionNoticeID  int
-	watchStop          context.CancelFunc // protected by opMu
+	watchStop          context.CancelFunc // protected by opsMu
 	closeMu            sync.Mutex
 
 	changes    chan struct{}
@@ -291,7 +292,11 @@ func (s *Service) clearNetworkOverview() {
 }
 
 func (s *Service) CurrentSettings() (AppSettings, error) {
-	return s.settings.Read()
+	st, err := s.settings.Read()
+	if err != nil {
+		return AppSettings{}, err
+	}
+	return withCloudConfig(st, s.cloud.Load().active()), nil
 }
 
 func (s *Service) notifySettingsChanged(st AppSettings) {
@@ -697,6 +702,7 @@ func (s *Service) changeTunnel(ctx context.Context, enable bool) error {
 	}
 	s.stateMu.Lock()
 	s.tunnelActive = enable
+	s.lastTunHealthAt = time.Time{}
 	s.stateMu.Unlock()
 	return nil
 }
@@ -711,8 +717,11 @@ func (s *Service) stopLocked(ctx context.Context) error {
 		return err
 	}
 	s.stopNetworkWatch()
+	s.tracker.CancelInFlight()
 	if s.mihomo.IsRunning() {
-		_ = s.tracker.Flush(ctx)
+		flushCtx, cancelFlush := context.WithTimeout(ctx, 2*time.Second)
+		_ = s.tracker.Flush(flushCtx)
+		cancelFlush()
 	}
 	s.tracker.Stop()
 	if err := s.flushTraffic(); err != nil {
@@ -725,6 +734,7 @@ func (s *Service) stopLocked(ctx context.Context) error {
 		s.status = "stopped"
 		s.lastRuntime = RuntimeStats{}
 		s.lastRuntimeAt = time.Time{}
+		s.lastTunHealthAt = time.Time{}
 		s.lastNetwork = NetworkOverview{}
 	}
 	s.stateMu.Unlock()

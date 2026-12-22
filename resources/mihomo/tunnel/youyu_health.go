@@ -10,15 +10,43 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 )
 
-// Remember only the last sequence of completed TCP failures. No target,
-// account, request text or connection details are retained. One retried
-// connection is a single result. Success on the hot path is an atomic read.
-type failedDials struct {
+const desktopFailureSlots = 4
+
+// Aggregate completed TCP dial failures by resolved leaf outbound across a
+// small fixed slot ring so multiple policy groups sharing one dead leaf do not
+// clear each other's burst count. Success on the hot path stays an atomic read.
+type failedSlot struct {
+	leaf  string
 	group string
 	at    [3]time.Time
 }
 
-var desktopFailures atomic.Pointer[failedDials]
+type failedDials struct {
+	slots [desktopFailureSlots]failedSlot
+	n     int
+}
+
+var (
+	desktopFailures atomic.Pointer[failedDials]
+	desktopHealthNow = time.Now
+)
+
+func resolveDesktopLeaf(proxy C.Proxy) string {
+	cur := proxy
+	for i := 0; i < 16; i++ {
+		switch cur.Type() {
+		case C.Selector, C.URLTest, C.Fallback:
+			next := cur.Unwrap(nil, false)
+			if next == nil || next == cur || next.Name() == cur.Name() {
+				return cur.Name()
+			}
+			cur = next
+		default:
+			return cur.Name()
+		}
+	}
+	return cur.Name()
+}
 
 func observeDesktopDial(proxy C.Proxy, err error) {
 	old := desktopFailures.Load()
@@ -31,23 +59,57 @@ func observeDesktopDial(proxy C.Proxy, err error) {
 		return
 	}
 	group := proxy.Name()
+	leaf := resolveDesktopLeaf(proxy)
+	if leaf == "" {
+		leaf = group
+	}
+	now := desktopHealthNow()
 	for {
 		var next *failedDials
+		var signal bool
 		if err == nil {
-			if old == nil || old.group != group {
+			if old == nil {
 				return
 			}
-		} else {
-			next = &failedDials{group: group}
-			if old != nil && old.group == group {
-				next.at[0], next.at[1] = old.at[1], old.at[2]
+			var copied failedDials
+			removed := false
+			for i := 0; i < old.n; i++ {
+				slot := old.slots[i]
+				if slot.leaf == leaf || slot.group == group {
+					removed = true
+					continue
+				}
+				copied.slots[copied.n] = slot
+				copied.n++
 			}
-			next.at[2] = time.Now()
+			if !removed {
+				return
+			}
+			if copied.n > 0 {
+				next = &copied
+			}
+		} else {
+			var copied failedDials
+			if old != nil {
+				copied = *old
+			}
+			idx := copied.findLeaf(leaf)
+			wasRecent := idx >= 0 && copied.slots[idx].recent(now)
+			if idx >= 0 {
+				slot := &copied.slots[idx]
+				slot.group = group
+				slot.at[0], slot.at[1], slot.at[2] = slot.at[1], slot.at[2], now
+				signal = slot.recent(now) && !wasRecent
+			} else {
+				target := copied.allocateSlot(now)
+				copied.slots[target] = failedSlot{leaf: leaf, group: group, at: [3]time.Time{{}, {}, now}}
+			}
+			next = &copied
 		}
 		if desktopFailures.CompareAndSwap(old, next) {
 			// Signal only the leading edge of a burst. No destination, group,
 			// decision or configuration is sent over the process pipe.
-			if next != nil && next.recent(next.at[2]) && (old == nil || old.group != group || !old.recent(next.at[2])) && os.Getenv("YOUYU_MANAGED_STDIN") == "1" {
+			if signal && os.Getenv("YOUYU_MANAGED_STDIN") == "1" {
 				_, _ = os.Stdout.WriteString("YouYu route check\n")
 			}
 			return
@@ -56,17 +118,55 @@ func observeDesktopDial(proxy C.Proxy, err error) {
 	}
 }
 
-func (f *failedDials) recent(now time.Time) bool {
-	return !f.at[0].IsZero() && f.at[2].Sub(f.at[0]) <= 30*time.Second && now.Sub(f.at[2]) <= 15*time.Second
+func (f *failedDials) findLeaf(leaf string) int {
+	for i := 0; i < f.n; i++ {
+		if f.slots[i].leaf == leaf {
+			return i
+		}
+	}
+	return -1
+}
+
+func (f *failedDials) allocateSlot(now time.Time) int {
+	if f.n < desktopFailureSlots {
+		idx := f.n
+		f.n++
+		return idx
+	}
+	oldest := 0
+	for i := 1; i < f.n; i++ {
+		if f.slots[i].at[2].Before(f.slots[oldest].at[2]) {
+			oldest = i
+		}
+	}
+	return oldest
+}
+
+func (s *failedSlot) recent(now time.Time) bool {
+	return !s.at[0].IsZero() && s.at[2].Sub(s.at[0]) <= 30*time.Second && now.Sub(s.at[2]) <= 15*time.Second
 }
 
 // RecentDialFailure is an advisory signal for the desktop, never permission
-// to replace a selected route. A later success clears the signal.
+// to replace a selected route. A later success on the same leaf clears it.
 func RecentDialFailure() (string, int64) {
-	if f := desktopFailures.Load(); f != nil && f.recent(time.Now()) {
-		return f.group, f.at[2].UnixMilli()
+	f := desktopFailures.Load()
+	if f == nil {
+		return "", 0
 	}
-	return "", 0
+	now := desktopHealthNow()
+	bestIdx := -1
+	for i := 0; i < f.n; i++ {
+		if !f.slots[i].recent(now) {
+			continue
+		}
+		if bestIdx < 0 || f.slots[i].at[2].After(f.slots[bestIdx].at[2]) {
+			bestIdx = i
+		}
+	}
+	if bestIdx < 0 {
+		return "", 0
+	}
+	return f.slots[bestIdx].group, f.slots[bestIdx].at[2].UnixMilli()
 }
 
 // Strict mode resolves a process only when a rule asks for it. Domain

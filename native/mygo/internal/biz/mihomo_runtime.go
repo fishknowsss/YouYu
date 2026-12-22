@@ -42,7 +42,7 @@ var (
 		"https://www.gstatic.com/generate_204",
 		"https://cp.cloudflare.com/generate_204",
 	}
-	effectiveCurrentGroups = []string{"Final", "GLOBAL", "MESL"}
+	effectiveCurrentGroups = []string{"Final", "GLOBAL"}
 	strategyTargetSet      = map[string]bool{
 		"自动选择": true, "故障转移": true, "负载均衡": true,
 		"COMPATIBLE": true, "DIRECT": true, "PASS": true, "REJECT": true, "REJECT-DROP": true,
@@ -110,7 +110,7 @@ func AllocateDistinctRuntimePorts() (RuntimePorts, error) {
 }
 
 func listenRuntimePortOn(ip net.IP, network string, port int) (io.Closer, int, error) {
-	if network == "udp4" {
+	if strings.HasPrefix(network, "udp") {
 		conn, err := net.ListenUDP(network, &net.UDPAddr{IP: ip, Port: port})
 		if err != nil {
 			return nil, 0, err
@@ -128,6 +128,26 @@ func listenRuntimePort(network string, port int) (io.Closer, int, error) {
 	return listenRuntimePortOn(net.IPv4(127, 0, 0, 1), network, port)
 }
 
+func probePortPair(ip net.IP, tcpNet, udpNet string, port int, allowUnsupported bool) error {
+	tcpL, _, err := listenRuntimePortOn(ip, tcpNet, port)
+	if err != nil {
+		if allowUnsupported && isAddrFamilyUnsupported(err) {
+			return nil
+		}
+		return err
+	}
+	_ = tcpL.Close()
+	udpL, _, err := listenRuntimePortOn(ip, udpNet, port)
+	if err != nil {
+		if allowUnsupported && isAddrFamilyUnsupported(err) {
+			return nil
+		}
+		return err
+	}
+	_ = udpL.Close()
+	return nil
+}
+
 func checkMixedPortAvailable(port int, allowLan bool) error {
 	if port == 0 {
 		return nil
@@ -135,20 +155,21 @@ func checkMixedPortAvailable(port int, allowLan bool) error {
 	if !validCustomPort(port) {
 		return errors.New("自定义端口须为 0（自动）或 1024-65535")
 	}
-	ip := net.IPv4(127, 0, 0, 1)
+	occupiedErr := fmt.Errorf("端口 %d 已被占用，请更换其他端口", port)
+	if err := probePortPair(net.IPv4(127, 0, 0, 1), "tcp4", "udp4", port, false); err != nil {
+		return occupiedErr
+	}
 	if allowLan {
-		ip = net.IPv4zero
+		if hasLoopbackShadowListener(port) {
+			return occupiedErr
+		}
+		if err := probePortPair(net.IPv4zero, "tcp4", "udp4", port, false); err != nil {
+			return occupiedErr
+		}
+		if err := probePortPair(net.IPv6unspecified, "tcp6", "udp6", port, true); err != nil {
+			return occupiedErr
+		}
 	}
-	tcpL, _, err := listenRuntimePortOn(ip, "tcp4", port)
-	if err != nil {
-		return fmt.Errorf("端口 %d 已被占用，请更换其他端口", port)
-	}
-	defer tcpL.Close()
-	udpL, _, err := listenRuntimePortOn(ip, "udp4", port)
-	if err != nil {
-		return fmt.Errorf("端口 %d 已被占用，请更换其他端口", port)
-	}
-	defer udpL.Close()
 	return nil
 }
 
@@ -156,8 +177,8 @@ func AllocateRuntimePorts(customMixedPort int, allowLan bool) (RuntimePorts, err
 	if customMixedPort == 0 {
 		return AllocateDistinctRuntimePorts()
 	}
-	if !validCustomPort(customMixedPort) {
-		return RuntimePorts{}, errors.New("自定义端口须为 0（自动）或 1024-65535")
+	if err := checkMixedPortAvailable(customMixedPort, allowLan); err != nil {
+		return RuntimePorts{}, err
 	}
 	ip := net.IPv4(127, 0, 0, 1)
 	if allowLan {
@@ -996,14 +1017,20 @@ func findSelector(proxies map[string]mihomoProxyItem) (string, mihomoProxyItem, 
 }
 
 func (g *groupMembers) selector() (string, mihomoProxyItem, bool) {
+	return g.selectorExcluding(nil)
+}
+
+func (g *groupMembers) selectorExcluding(excluded map[string]bool) (string, mihomoProxyItem, bool) {
 	proxies := g.groups
-	if item, ok := proxies[SelectorName]; ok && len(item.All) > 0 {
-		return SelectorName, item, true
+	if !excluded[SelectorName] {
+		if item, ok := proxies[SelectorName]; ok && len(item.All) > 0 && len(g.collect(item.All)) > 0 {
+			return SelectorName, item, true
+		}
 	}
 	var bestName string
 	var bestScore int
 	for name, item := range proxies {
-		if len(item.All) == 0 || builtInProxyNames[name] || item.releaseSelector(name) {
+		if excluded[name] || len(item.All) == 0 || builtInProxyNames[name] || item.releaseSelector(name) {
 			continue
 		}
 		nodes := g.collect(item.All)

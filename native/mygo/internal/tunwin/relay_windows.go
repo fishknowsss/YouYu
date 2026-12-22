@@ -54,7 +54,17 @@ func privateWorkDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+	if err := checkNotReparseDir(root); err != nil {
+		return "", err
+	}
+	return createPrivateWorkDir(filepath.Join(root, "Temp"))
+}
+
+func createPrivateWorkDir(tempRoot string) (string, error) {
+	if err := checkNotReparseDir(tempRoot); err != nil {
+		return "", err
+	}
+	sd, err := windows.SecurityDescriptorFromString(privateWorkDirSDDL)
 	if err != nil {
 		return "", err
 	}
@@ -64,12 +74,16 @@ func privateWorkDir() (string, error) {
 	if _, err = rand.Read(random[:]); err != nil {
 		return "", err
 	}
-	dir := filepath.Join(root, "Temp", "YouYu-"+hex.EncodeToString(random[:]))
+	dir := filepath.Join(tempRoot, "YouYu-"+hex.EncodeToString(random[:]))
 	ptr, err := windows.UTF16PtrFromString(dir)
 	if err != nil {
 		return "", err
 	}
 	if err = windows.CreateDirectory(ptr, &sa); err != nil {
+		return "", err
+	}
+	if err = checkNotReparseDir(dir); err != nil {
+		_ = os.Remove(dir)
 		return "", err
 	}
 	return dir, nil
@@ -98,6 +112,7 @@ func (r *activeRelay) stop(ctx context.Context, ready func() bool) {
 	}
 	if r.release != nil {
 		r.release()
+		r.release = nil
 	}
 	if r.done != nil {
 		<-r.done
@@ -110,17 +125,31 @@ func (r *activeRelay) cleanupResources() {
 	if r == nil {
 		return
 	}
-	if r.dir != "" {
-		_ = os.RemoveAll(r.dir)
-		r.dir = ""
+	if r.release != nil {
+		r.release()
+		r.release = nil
+	}
+	// Release staged binary lock before removing privateWorkDir.
+	if r.lock != nil {
+		_ = r.lock.Close()
+		r.lock = nil
 	}
 	if r.owner != 0 {
 		_ = windows.CloseHandle(r.owner)
 		r.owner = 0
 	}
-	if r.lock != nil {
-		_ = r.lock.Close()
-		r.lock = nil
+	if r.dir != "" {
+		removeDirWithRetry(r.dir)
+		r.dir = ""
+	}
+}
+
+func removeDirWithRetry(dir string) {
+	for i := 0; i < 6; i++ {
+		if err := os.RemoveAll(dir); err == nil {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
@@ -369,43 +398,48 @@ func startRelay(
 	if err != nil {
 		return nil, false, err
 	}
-	lock, err := lockVerifiedCore(binaryPath, digest)
-	if err != nil {
+	if err := checkNotReparseDir(filepath.Dir(filepath.Dir(binaryPath))); err != nil {
+		return nil, false, err
+	}
+	if err := checkNotReparseDir(filepath.Dir(binaryPath)); err != nil {
 		return nil, false, err
 	}
 	owner, err := verifyTarget(parentID, target, binaryPath)
 	if err != nil {
-		_ = lock.Close()
 		return nil, false, err
 	}
 	if relayReady() {
 		_ = windows.CloseHandle(owner)
-		_ = lock.Close()
 		return nil, false, errors.New("TUN 设备已被占用")
 	}
 	dir, err := privateWorkDir()
 	if err != nil {
 		_ = windows.CloseHandle(owner)
-		_ = lock.Close()
+		return nil, false, err
+	}
+	stagedExe, lock, err := stageVerifiedCore(binaryPath, dir, digest)
+	if err != nil {
+		removeDirWithRetry(dir)
+		_ = windows.CloseHandle(owner)
 		return nil, false, err
 	}
 	root, err := windows.GetWindowsDirectory()
 	if err != nil {
-		_ = os.RemoveAll(dir)
-		_ = windows.CloseHandle(owner)
 		_ = lock.Close()
+		removeDirWithRetry(dir)
+		_ = windows.CloseHandle(owner)
 		return nil, false, err
 	}
-	cmd := exec.Command(binaryPath, "-d", dir, "-f", "-")
+	cmd := exec.Command(stagedExe, "-d", dir, "-f", "-")
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(config)
 	cmd.Env = []string{"GOMEMLIMIT=32MiB", "GOGC=50", "SystemRoot=" + root, "WINDIR=" + root, "TEMP=" + dir, "TMP=" + dir, "USERPROFILE=" + dir, "LOCALAPPDATA=" + dir}
 	adapter := biz.NewDefaultPlatformAdapter("")
 	release, err := adapter.StartChildProcess(cmd)
 	if err != nil {
-		_ = os.RemoveAll(dir)
-		_ = windows.CloseHandle(owner)
 		_ = lock.Close()
+		removeDirWithRetry(dir)
+		_ = windows.CloseHandle(owner)
 		return nil, false, err
 	}
 	done := make(chan struct{})

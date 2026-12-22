@@ -12,6 +12,10 @@ import (
 	"sync"
 )
 
+func init() {
+	allowLoopbackInTests = true
+}
+
 // The acceptance executable exercises the real core and TLS path without
 // contacting third-party diagnostics. Production has no endpoint override.
 func WindowProbeFixture(server *httptest.Server, delayURL string) func() {

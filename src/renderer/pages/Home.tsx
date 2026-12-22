@@ -1,4 +1,5 @@
 import type { AppSnapshot, MihomoMode, StrategyKey } from '../../shared/ipc';
+import type { ActionMessage, OperationKind } from '../actionMessages';
 import type { UsageMode } from '../components/AppShell';
 import { EasyHome } from './EasyHome';
 import { ProHome } from './ProHome';
@@ -7,8 +8,9 @@ export type HomeProps = {
   usageMode: UsageMode;
   snapshot: AppSnapshot;
   busy: boolean;
-  busyLabel: string;
-  message: string;
+  operationKind?: OperationKind;
+  busyLabel?: string;
+  message: ActionMessage;
   onQuickStart: (subscriptionUrl: string) => void;
   onStart: () => void;
   onStop: () => void;

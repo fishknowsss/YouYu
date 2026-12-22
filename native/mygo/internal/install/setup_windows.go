@@ -5,21 +5,16 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unsafe"
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
 	"golang.org/x/sys/windows"
-)
-
-var (
-	setupUser32         = windows.NewLazySystemDLL("user32.dll")
-	procPostMessageW    = setupUser32.NewProc("PostMessageW")
-	procPostThreadMsgW  = setupUser32.NewProc("PostThreadMessageW")
-	procEnumThreadWnds  = setupUser32.NewProc("EnumThreadWindows")
 )
 
 func processHandle(pid uint32) (windows.Handle, string, error) {
@@ -36,62 +31,93 @@ func processHandle(pid uint32) (windows.Handle, string, error) {
 	return h, windows.UTF16ToString(buf[:n]), nil
 }
 
-func runningAppPIDs() (pids []uint32, elevated bool, err error) {
+func (w windowsLocation) inspectRunningApp() (runningAppSummary, error) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
-		return nil, false, err
+		return runningAppSummary{}, err
 	}
 	defer windows.CloseHandle(snap)
+	self := windows.GetCurrentProcessId()
+	var mySession uint32
+	if err := windows.ProcessIdToSessionId(self, &mySession); err != nil {
+		return runningAppSummary{}, err
+	}
+	var records []processRecord
 	entry := windows.ProcessEntry32{}
 	entry.Size = uint32(unsafe.Sizeof(entry))
-	self := windows.GetCurrentProcessId()
 	for err = windows.Process32First(snap, &entry); err == nil; err = windows.Process32Next(snap, &entry) {
 		if entry.ProcessID == self || !strings.EqualFold(windows.UTF16ToString(entry.ExeFile[:]), "YouYu.exe") {
 			continue
 		}
-		h, e := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, entry.ProcessID)
-		if e != nil {
-			if errors.Is(e, windows.ERROR_ACCESS_DENIED) {
-				elevated = true
+		rec := processRecord{PID: entry.ProcessID, ParentPID: entry.ParentProcessID}
+		var procSession uint32
+		if windows.ProcessIdToSessionId(entry.ProcessID, &procSession) == nil {
+			rec.SessionID = procSession
+			rec.HasSession = true
+			if procSession != mySession {
+				continue
+			}
+		}
+		h, openErr := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, entry.ProcessID)
+		if openErr != nil {
+			if errors.Is(openErr, windows.ERROR_ACCESS_DENIED) {
+				rec.AccessDenied = true
+				records = append(records, rec)
 			}
 			continue
 		}
 		buf := make([]uint16, 32768)
 		n := uint32(len(buf))
 		qerr := windows.QueryFullProcessImageName(h, 0, &buf[0], &n)
-		windows.CloseHandle(h)
-		if qerr != nil || strings.EqualFold(filepath.Base(windows.UTF16ToString(buf[:n])), "YouYu.exe") {
-			pids = append(pids, entry.ProcessID)
+		if qerr == nil {
+			rec.ImagePath = windows.UTF16ToString(buf[:n])
 		}
+		var tok windows.Token
+		if windows.OpenProcessToken(h, windows.TOKEN_QUERY, &tok) == nil {
+			rec.Elevated = tok.IsElevated()
+			_ = tok.Close()
+		}
+		_ = windows.CloseHandle(h)
+		if qerr != nil {
+			continue
+		}
+		records = append(records, rec)
 	}
 	if !errors.Is(err, windows.ERROR_NO_MORE_FILES) {
-		return nil, false, err
+		return runningAppSummary{}, err
 	}
-	return pids, elevated, nil
+	targetExe := w.exe()
+	if _, statErr := os.Lstat(targetExe); errors.Is(statErr, os.ErrNotExist) {
+		targetExe = ""
+	}
+	return classifyRunningApp(self, mySession, targetExe, records, samePath), nil
 }
 
 func (w windowsLocation) hasRunningApp() bool {
-	pids, elevated, err := runningAppPIDs()
-	return err == nil && (elevated || len(pids) > 0)
+	summary, err := w.inspectRunningApp()
+	return err == nil && summary.any()
 }
 
 func (w windowsLocation) idle() error {
-	pids, elevated, err := runningAppPIDs()
+	summary, err := w.inspectRunningApp()
 	if err != nil {
 		return err
 	}
-	if elevated || len(pids) > 0 {
+	if summary.any() {
 		return errors.New("请先从托盘退出 YouYu")
 	}
 	return CheckWebViewIdle()
 }
 
 var (
-	threadHasWindowCb = windows.NewCallback(func(hwnd windows.HWND, found *bool) uintptr {
+	setupUser32             = windows.NewLazySystemDLL("user32.dll")
+	procPostThreadMsgW      = setupUser32.NewProc("PostThreadMessageW")
+	procEnumThreadWnds      = setupUser32.NewProc("EnumThreadWindows")
+	legacyThreadHasWindowCb = windows.NewCallback(func(hwnd windows.HWND, found *bool) uintptr {
 		*found = true
 		return 0
 	})
-	closePidWindowCb = windows.NewCallback(func(hwnd windows.HWND, targetPID *uint32) uintptr {
+	legacyClosePidWindowCb = windows.NewCallback(func(hwnd windows.HWND, targetPID *uint32) uintptr {
 		var owner uint32
 		if _, err := windows.GetWindowThreadProcessId(hwnd, &owner); err == nil && owner == *targetPID && windows.IsWindowVisible(hwnd) {
 			_, _, _ = procPostMessageW.Call(uintptr(hwnd), 0x0010, 0, 0) // WM_CLOSE
@@ -100,56 +126,66 @@ var (
 	})
 )
 
-func (w windowsLocation) closeRunning(ctx context.Context) error {
-	pids, elevated, err := runningAppPIDs()
-	if err != nil {
-		return err
+// postLegacyQuit is only used after the v2.1.1+ single-instance graceful quit
+// grace period expires while non-elevated legacy (<= v2.1.0) main processes are
+// still alive. Never invoke it with elevated TUN helper PIDs.
+func postLegacyQuit(normalPIDs []uint32) {
+	if len(normalPIDs) == 0 {
+		return
 	}
-	if elevated {
-		return errors.New("当前运行的 YouYu 拥有管理员权限，请先从托盘退出后重试")
-	}
-	if len(pids) == 0 {
-		return waitWebViewIdleBrief(ctx)
-	}
-	pidSet := make(map[uint32]bool, len(pids))
-	for _, pid := range pids {
+	pidSet := make(map[uint32]bool, len(normalPIDs))
+	for _, pid := range normalPIDs {
 		pidSet[pid] = true
 		p := pid
-		_ = windows.EnumWindows(closePidWindowCb, unsafe.Pointer(&p))
+		_ = windows.EnumWindows(legacyClosePidWindowCb, unsafe.Pointer(&p))
 	}
 	time.Sleep(150 * time.Millisecond)
 
-	// Send WM_QUIT to every GUI thread owned by running YouYu.exe processes so tray-only
-	// instances also trigger clean beforeQuit shutdown (proxy restore + WebView2 flush).
-	if snap, snapErr := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0); snapErr == nil {
-		var te windows.ThreadEntry32
-		te.Size = uint32(unsafe.Sizeof(te))
-		for e := windows.Thread32First(snap, &te); e == nil; e = windows.Thread32Next(snap, &te) {
-			if !pidSet[te.OwnerProcessID] {
-				continue
-			}
-			var hasWnd bool
-			_, _, _ = procEnumThreadWnds.Call(uintptr(te.ThreadID), threadHasWindowCb, uintptr(unsafe.Pointer(&hasWnd)))
-			if hasWnd {
-				_, _, _ = procPostThreadMsgW.Call(uintptr(te.ThreadID), 0x0012, 0, 0) // WM_QUIT
-			}
-		}
-		windows.CloseHandle(snap)
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
+	if err != nil {
+		return
 	}
+	defer windows.CloseHandle(snap)
+	var te windows.ThreadEntry32
+	te.Size = uint32(unsafe.Sizeof(te))
+	for e := windows.Thread32First(snap, &te); e == nil; e = windows.Thread32Next(snap, &te) {
+		if !pidSet[te.OwnerProcessID] {
+			continue
+		}
+		var hasWnd bool
+		_, _, _ = procEnumThreadWnds.Call(uintptr(te.ThreadID), legacyThreadHasWindowCb, uintptr(unsafe.Pointer(&hasWnd)))
+		if hasWnd {
+			_, _, _ = procPostThreadMsgW.Call(uintptr(te.ThreadID), 0x0012, 0, 0) // WM_QUIT
+		}
+	}
+}
 
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if err := w.idle(); err == nil {
+// closeRunning triggers the running non-elevated instance's normal App.Quit()
+// via the single-instance handoff first (v2.1.1+). If non-elevated legacy
+// (<= v2.1.0) main processes remain alive after the grace window, it falls back
+// to WM_CLOSE + GUI-thread WM_QUIT solely for those NormalPIDs, then waits for
+// both main processes and child elevated TUN helpers to exit cleanly.
+func (w windowsLocation) closeRunning(ctx context.Context) error {
+	return closeRunningWithHooks(ctx, closeRunningHooks{
+		inspect:     w.inspectRunningApp,
+		checkIdle:   w.idle,
+		waitWebView: waitWebViewIdleBrief,
+		sendQuitSignal: func(ctx context.Context) error {
+			exe := w.exe()
+			info, statErr := os.Lstat(exe)
+			if statErr != nil || !info.Mode().IsRegular() || isReparsePoint(exe, info) {
+				return errors.New("无法定位正在运行的 YouYu，请先从托盘退出后重试")
+			}
+			sigCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(sigCtx, exe, QuitArgument)
+			cmd.Dir = w.dir
+			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+			_ = cmd.Run()
 			return nil
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if time.Now().After(deadline) {
-			return errors.New("未能自动关闭正在运行的 YouYu，请先从托盘退出后重试")
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
+		},
+		legacyFallback: postLegacyQuit,
+	})
 }
 
 func waitWebViewIdleBrief(ctx context.Context) error {
@@ -169,14 +205,6 @@ func waitWebViewIdleBrief(ctx context.Context) error {
 	}
 }
 
-func isIgnorableShellMeta(name string) bool {
-	return strings.EqualFold(name, "desktop.ini") || strings.EqualFold(name, "thumbs.db")
-}
-
-// Prepare an existing destination directory before atomic replacement:
-// - Empty or shell-metadata-only directories are removed directly.
-// - Valid 2.x installations pass through to the standard in-place swap.
-// - Legacy 1.x or incomplete/leftover trees are moved aside atomically (and restored on failure).
 func (w windowsLocation) moveLegacyAside() (string, error) {
 	dirInfo, err := os.Lstat(w.dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -184,7 +212,7 @@ func (w windowsLocation) moveLegacyAside() (string, error) {
 	} else if err != nil {
 		return "", err
 	}
-	if !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 {
+	if !dirInfo.IsDir() || isReparsePoint(w.dir, dirInfo) {
 		return "", errors.New("安装路径不是有效文件夹，已保留原件")
 	}
 	if _, err := bundle.ReadProduct(w.dir, bundle.Windows); err == nil {

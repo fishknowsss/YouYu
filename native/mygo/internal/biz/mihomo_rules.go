@@ -97,10 +97,25 @@ var chinaDirectDomains = []string{
 	"feishu.cn", "larksuite.com", "sina.com.cn", "weibo.com",
 }
 
-var chinaDirectCIDRs = []string{
+var captchaPolicyDomains = []string{
+	"hcaptcha.com", "hcaptchausercontent.com", "js.hcaptcha.com",
+	"recaptcha.net", "challenges.cloudflare.com", "turnstile.cloudflare.com",
+}
+
+var lanPrivateDomains = []string{
+	"local", "localhost", "lan", "home.arpa",
+}
+
+var lanPrivateCIDRs = []string{
 	"10.0.0.0/8", "100.64.0.0/10", "172.16.0.0/12", "192.168.0.0/16",
 	"127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32",
 }
+
+var lanPrivateCIDR6s = []string{
+	"::1/128", "fc00::/7", "fe80::/10",
+}
+
+var chinaDirectCIDRs = lanPrivateCIDRs
 
 type ruleSetDef struct {
 	Name, File, Behavior string
@@ -150,6 +165,13 @@ func fetchRulesetYAML(ctx context.Context, rawURL string, timeout time.Duration,
 	defer cancel()
 	var proxyFunc func(*http.Request) (*url.URL, error)
 	if proxyURL != "" {
+		parsedTarget, parseTargetErr := url.Parse(strings.TrimSpace(rawURL))
+		if parseTargetErr != nil {
+			return nil, parseTargetErr
+		}
+		if err := validateFallbackProxyTarget(parsedTarget); err != nil {
+			return nil, err
+		}
 		u, err := url.Parse(proxyURL)
 		if err != nil {
 			return nil, err
@@ -157,8 +179,11 @@ func fetchRulesetYAML(ctx context.Context, rawURL string, timeout time.Duration,
 		proxyFunc = http.ProxyURL(u)
 	}
 	transport := newHTTPTransport(proxyFunc)
+	if proxyFunc == nil {
+		transport.DialContext = safeSubscriptionDialContext
+	}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport}
+	client := &http.Client{Transport: transport, CheckRedirect: subscriptionRedirect}
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
@@ -223,7 +248,12 @@ func (m *MihomoProcess) prefetchMissingRulesets(ctx context.Context, proxyURL st
 			}
 			target := filepath.Join(dir, r.Name+".yaml")
 			if edgeBase != "" {
-				if body, err := fetchRulesetYAML(ctx, edgeBase+"/"+r.Name+".yaml", rulesetEdgeTimeout, ""); err == nil {
+				edgeURL := edgeBase + "/" + r.Name + ".yaml"
+				body, err := fetchRulesetYAML(ctx, edgeURL, rulesetEdgeTimeout, "")
+				if errors.Is(err, errResolvedNonPublicAddress) && proxyURL != "" && ctx.Err() == nil {
+					body, err = fetchRulesetYAML(ctx, edgeURL, rulesetEdgeTimeout, proxyURL)
+				}
+				if err == nil {
 					_ = writeFileAtomic(target, body)
 					return
 				}
@@ -233,7 +263,8 @@ func (m *MihomoProcess) prefetchMissingRulesets(ctx context.Context, proxyURL st
 			}
 			rawURL := fallbackBase + "/" + r.File
 			body, err := fetchRulesetYAML(ctx, rawURL, rulesetEdgeTimeout, "")
-			if err != nil && proxyURL != "" && ctx.Err() == nil {
+			if err != nil && proxyURL != "" && ctx.Err() == nil &&
+				!errors.Is(err, errBlockedSubscriptionAddress) && !errors.Is(err, errInvalidSubscriptionRedirect) {
 				body, err = fetchRulesetYAML(ctx, rawURL, rulesetFallbackTimeout, proxyURL)
 			}
 			if err == nil && writeFileAtomic(target, body) == nil {
@@ -301,24 +332,51 @@ func addReleaseRoute(cfg map[string]any) {
 		return
 	}
 	rules, _ := cfg["rules"].([]string)
+	target := ""
+	fallbackIdx := -1
+	githubIdx := -1
 	for i, rule := range rules {
-		target, ok := strings.CutPrefix(rule, "DOMAIN-SUFFIX,githubusercontent.com,")
-		if !ok || target == "" || builtInProxyNames[target] {
-			continue
+		if githubIdx < 0 && strings.HasPrefix(rule, "RULE-SET,GitHub,") {
+			githubIdx = i
 		}
-		if !slices.ContainsFunc(groups, func(raw any) bool {
-			item, _ := raw.(map[string]any)
-			return item["name"] == target
-		}) {
-			return
+		if t, ok := strings.CutPrefix(rule, "DOMAIN-SUFFIX,githubusercontent.com,"); ok && t != "" && !builtInProxyNames[t] {
+			target = t
+			fallbackIdx = i
+			break
 		}
-		cfg["proxy-groups"] = append(groups, map[string]any{
-			"name": releaseGroup, "type": "select", "hidden": true,
-			"proxies": []string{target}, "include-all": true,
-		})
-		cfg["rules"] = slices.Insert(rules, i, "DOMAIN,release-assets.githubusercontent.com,"+releaseGroup)
+	}
+	if target == "" || fallbackIdx < 0 {
 		return
 	}
+	if !slices.ContainsFunc(groups, func(raw any) bool {
+		item, _ := raw.(map[string]any)
+		return item["name"] == target
+	}) {
+		return
+	}
+	insertIdx := fallbackIdx
+	if githubIdx >= 0 && githubIdx < insertIdx {
+		insertIdx = githubIdx
+	}
+	cfg["proxy-groups"] = append(groups, map[string]any{
+		"name": releaseGroup, "type": "select", "hidden": true,
+		"proxies": []string{target}, "include-all": true,
+	})
+	cfg["rules"] = slices.Insert(rules, insertIdx, "DOMAIN,release-assets.githubusercontent.com,"+releaseGroup)
+}
+
+func buildLANPrivateDirectRules() []string {
+	out := make([]string, 0, len(lanPrivateDomains)+len(lanPrivateCIDRs)+len(lanPrivateCIDR6s))
+	for _, d := range lanPrivateDomains {
+		out = append(out, "DOMAIN-SUFFIX,"+d+",DIRECT")
+	}
+	for _, c := range lanPrivateCIDRs {
+		out = append(out, "IP-CIDR,"+c+",DIRECT,no-resolve")
+	}
+	for _, c := range lanPrivateCIDR6s {
+		out = append(out, "IP-CIDR6,"+c+",DIRECT,no-resolve")
+	}
+	return out
 }
 
 func buildRulePrefix() []string {
@@ -336,6 +394,9 @@ func buildChinaDirectRules() []string {
 	}
 	for _, c := range chinaDirectCIDRs {
 		out = append(out, "IP-CIDR,"+c+",DIRECT,no-resolve")
+	}
+	for _, c := range lanPrivateCIDR6s {
+		out = append(out, "IP-CIDR6,"+c+",DIRECT,no-resolve")
 	}
 	return out
 }
@@ -356,13 +417,16 @@ func buildPriorityProxyRules(target string) []string {
 
 func buildRuleSetRules(proxy string, remote *RemoteControlConfig) []string {
 	var out []string
+	// 1. Custom rules take top precedence.
 	if remote != nil {
 		out = append(out, normalizeCustomRules(remote.DirectRules, "DIRECT")...)
 		out = append(out, normalizeCustomRules(remote.ProxyRules, proxy)...)
 	}
-	for _, d := range criticalProxyDomains {
-		out = append(out, "DOMAIN-SUFFIX,"+d+","+proxy)
-	}
+	// 2. Private/LAN/local direct rules.
+	out = append(out, buildLANPrivateDirectRules()...)
+	// 3. Anti-breakage direct rules (Windows Store / Update / Live auth).
+	out = append(out, buildRulePrefix()...)
+	// 4. Fine-grained policy groups.
 	out = append(out,
 		"RULE-SET,OpenAI,AI",
 		"RULE-SET,Claude,AI",
@@ -370,6 +434,13 @@ func buildRuleSetRules(proxy string, remote *RemoteControlConfig) []string {
 		"RULE-SET,Telegram,Telegram",
 		"RULE-SET,Discord,Discord",
 		"RULE-SET,GitHub,开发平台",
+	)
+	captchaSet := make(map[string]bool, len(captchaPolicyDomains))
+	for _, d := range captchaPolicyDomains {
+		captchaSet[d] = true
+		out = append(out, "DOMAIN-SUFFIX,"+d+",验证码")
+	}
+	out = append(out,
 		"RULE-SET,YouTube,国际媒体",
 		"RULE-SET,Netflix,国际媒体",
 		"RULE-SET,GlobalMedia,国际媒体",
@@ -377,6 +448,20 @@ func buildRuleSetRules(proxy string, remote *RemoteControlConfig) []string {
 		"RULE-SET,Google,"+proxy,
 		"RULE-SET,Apple,苹果服务",
 		"RULE-SET,Microsoft,微软服务",
+	)
+	// 5. Built-in fallback domains (single pass, no duplicate criticalProxyDomains) & MATCH.
+	for _, d := range criticalProxyDomains {
+		if !captchaSet[d] {
+			out = append(out, "DOMAIN-SUFFIX,"+d+","+proxy)
+		}
+	}
+	for _, d := range aiFlowDomains {
+		out = append(out, "DOMAIN-SUFFIX,"+d+","+proxy)
+	}
+	for _, d := range steamAccelDomains {
+		out = append(out, "DOMAIN-SUFFIX,"+d+","+proxy)
+	}
+	out = append(out,
 		"RULE-SET,China,DIRECT",
 		"RULE-SET,Proxy,"+proxy,
 		"MATCH,"+proxy,
@@ -390,6 +475,7 @@ func buildManagedRules(target string, remote *RemoteControlConfig) []string {
 		out = append(out, normalizeCustomRules(remote.DirectRules, "DIRECT")...)
 		out = append(out, normalizeCustomRules(remote.ProxyRules, target)...)
 	}
+	out = append(out, buildLANPrivateDirectRules()...)
 	out = append(out, buildRulePrefix()...)
 	out = append(out, buildChinaDirectRules()...)
 	out = append(out, buildPriorityProxyRules(target)...)
@@ -397,12 +483,12 @@ func buildManagedRules(target string, remote *RemoteControlConfig) []string {
 	return dedupeStrings(out)
 }
 
-func buildRulesForFullSubscription(rawRules any, target string, remote *RemoteControlConfig) []string {
+func buildRulesForFullSubscription(rawRules any, target string, remote *RemoteControlConfig, removedRuleProviders map[string]bool) []string {
 	arr, ok := rawRules.([]any)
 	if !ok || len(arr) == 0 {
 		return buildManagedRules(target, remote)
 	}
-	var reject, direct, other, match []string
+	var body, match []string
 	for _, item := range arr {
 		r, ok := item.(string)
 		if !ok {
@@ -413,22 +499,16 @@ func buildRulesForFullSubscription(rawRules any, target string, remote *RemoteCo
 		if upper == "" || strings.HasPrefix(upper, "GEOIP,") || strings.HasPrefix(upper, "GEOSITE,") {
 			continue
 		}
-		parts := strings.Split(upper, ",")
-		ruleTarget := ""
-		if len(parts) >= 2 && parts[0] == "MATCH" {
-			ruleTarget = strings.TrimSpace(parts[1])
-		} else if len(parts) >= 3 {
-			ruleTarget = strings.TrimSpace(parts[2])
+		if len(removedRuleProviders) > 0 && strings.HasPrefix(upper, "RULE-SET,") {
+			parts := strings.Split(trimmed, ",")
+			if len(parts) >= 2 && removedRuleProviders[strings.TrimSpace(parts[1])] {
+				continue
+			}
 		}
-		switch {
-		case strings.HasPrefix(upper, "MATCH,"):
+		if strings.HasPrefix(upper, "MATCH,") {
 			match = append(match, trimmed)
-		case ruleTarget == "REJECT" || ruleTarget == "REJECT-DROP":
-			reject = append(reject, trimmed)
-		case ruleTarget == "DIRECT":
-			direct = append(direct, trimmed)
-		default:
-			other = append(other, trimmed)
+		} else {
+			body = append(body, trimmed)
 		}
 	}
 	var out []string
@@ -436,12 +516,11 @@ func buildRulesForFullSubscription(rawRules any, target string, remote *RemoteCo
 		out = append(out, normalizeCustomRules(remote.DirectRules, "DIRECT")...)
 		out = append(out, normalizeCustomRules(remote.ProxyRules, target)...)
 	}
+	out = append(out, buildLANPrivateDirectRules()...)
 	out = append(out, buildRulePrefix()...)
 	out = append(out, buildChinaDirectRules()...)
 	out = append(out, buildPriorityProxyRules(target)...)
-	out = append(out, reject...)
-	out = append(out, direct...)
-	out = append(out, other...)
+	out = append(out, body...)
 	out = append(out, match...)
 	return dedupeStrings(out)
 }

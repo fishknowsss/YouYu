@@ -2,6 +2,12 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppSnapshot } from '../../src/shared/ipc';
+import {
+  createErrorMessage,
+  createSuccessMessage,
+  emptyActionMessage,
+  type ActionMessage
+} from '../../src/renderer/actionMessages';
 import { Settings, type SettingsTabKey } from '../../src/renderer/pages/Settings';
 
 describe('settings diagnostic export', () => {
@@ -89,8 +95,8 @@ describe('settings diagnostic export', () => {
         snapshot={createSnapshot(37)}
         activeTab="network"
         busy
-        busyLabel="导出中"
-        message=""
+        operationKind="export-diagnostics"
+        message={emptyActionMessage}
         onRepair={vi.fn()}
         onSave={vi.fn()}
         onExportDiagnostics={vi.fn()}
@@ -116,23 +122,26 @@ describe('settings diagnostic export', () => {
 
   it('keeps long diagnostic messages visible alongside the export action', () => {
     const longMessage = `无法连接后台：${'网络路径仍不可用'.repeat(12)}`;
-    const html = renderSettings(longMessage, createSnapshot(200), 'network');
+    const html = renderSettings(createErrorMessage(longMessage), createSnapshot(200), 'network');
 
     expect(html).toContain(longMessage);
     expect(html).not.toContain('200 条');
     expect(html).toContain('>导出日志</button>');
   });
 
-  it.each(['请重新登记', '没有可用节点'])('shows the current action error before a diagnostic issue: %s', (message) => {
-    const html = renderSettings(message, createSnapshot(37), 'network');
+  it.each(['请重新登记', '没有可用节点', '自定义错误不依赖正则'])(
+    'shows the current action error before a diagnostic issue: %s',
+    (message) => {
+      const html = renderSettings(createErrorMessage(message), createSnapshot(37), 'network');
 
-    expect(html).toContain('class="settings-action-status is-error"');
-    expect(html).toContain(message);
-    expect(html).not.toContain('DNS 异常，点击修复');
-  });
+      expect(html).toContain('class="settings-action-status is-error"');
+      expect(html).toContain(message);
+      expect(html).not.toContain('DNS 异常，点击修复');
+    }
+  );
 
   it('shows the diagnostic issue before a successful action status', () => {
-    const html = renderSettings('已同步', createSnapshot(37), 'network');
+    const html = renderSettings(createSuccessMessage('已同步'), createSnapshot(37), 'network');
 
     expect(html).toContain('class="settings-action-status is-error"');
     expect(html).toContain('DNS 异常，点击修复');
@@ -142,7 +151,7 @@ describe('settings diagnostic export', () => {
   it('shows a successful action status when there is no diagnostic issue', () => {
     const snapshot = createSnapshot(37);
     snapshot.diagnostics.issueKind = undefined;
-    const html = renderSettings('已修复', snapshot, 'network');
+    const html = renderSettings(createSuccessMessage('已修复'), snapshot, 'network');
 
     expect(html).toContain('class="settings-action-status"');
     expect(html).toContain('已修复');
@@ -186,6 +195,18 @@ describe('settings diagnostic export', () => {
     }
   );
 
+  it('shows native Go update failure copy verbatim in general settings', () => {
+    const snapshot = createSnapshot(0);
+    snapshot.diagnostics.issueKind = undefined;
+    snapshot.update = {
+      ...snapshot.update,
+      status: 'failed',
+      message: '无法连接更新服务'
+    };
+
+    expect(renderSettings('', snapshot, 'general')).toContain('无法连接更新服务');
+  });
+
   it('announces update progress without making the rest of the page wait for visual polling', () => {
     const snapshot = createSnapshot(0);
     snapshot.update = {
@@ -203,14 +224,19 @@ describe('settings diagnostic export', () => {
   });
 });
 
-function renderSettings(message: string, snapshot: AppSnapshot, activeTab: SettingsTabKey = 'general'): string {
+function renderSettings(
+  message: ActionMessage | string,
+  snapshot: AppSnapshot,
+  activeTab: SettingsTabKey = 'general'
+): string {
+  const structured =
+    typeof message === 'string' ? (message ? createSuccessMessage(message) : emptyActionMessage) : message;
   return renderToStaticMarkup(
     <Settings
       snapshot={snapshot}
       activeTab={activeTab}
       busy={false}
-      busyLabel=""
-      message={message}
+      message={structured}
       onRepair={vi.fn()}
       onSave={vi.fn()}
       onExportDiagnostics={vi.fn()}

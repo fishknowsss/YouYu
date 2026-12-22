@@ -14,6 +14,7 @@ import (
 const (
 	ApplyArgument  = "--apply-update"
 	AcceptArgument = "--finish-install"
+	QuitArgument   = "--quit-for-setup"
 	launchTimeout  = 25 * time.Second
 )
 

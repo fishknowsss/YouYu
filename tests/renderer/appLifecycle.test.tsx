@@ -84,6 +84,255 @@ describe('App renderer lifecycle', () => {
     expect(container.querySelector('.user-notice-banner')).toBeNull();
   });
 
+  it('keeps repair overlay inert and shortcuts paused while allowing concurrent notice acknowledgement without preempting repair', async () => {
+    document.documentElement.dataset.platform = 'darwin';
+    window.history.replaceState({}, '', '/?mode=advanced&page=settings&tab=network');
+    const baseSnapshot = {
+      ...createRegisteredRendererSnapshot(),
+      status: 'failed' as const,
+      diagnostics: { logs: ['异常'], logCount: 1, issueKind: 'dns' as const },
+      userNotice: {
+        revision: 9,
+        tone: 'info' as const,
+        message: '维护公告',
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        updatedAt: new Date().toISOString()
+      }
+    };
+    let resolveRepair!: (value: AppSnapshot) => void;
+    const repair = vi.fn(
+      () =>
+        new Promise<AppSnapshot>((resolve) => {
+          resolveRepair = resolve;
+        })
+    );
+    const acknowledgeUserNotice = vi.fn(async () => ({ ...baseSnapshot, userNotice: undefined }));
+    const updateSubscription = vi.fn(async () => baseSnapshot);
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: {
+        getSnapshot: vi.fn(async () => baseSnapshot),
+        onSnapshotUpdated: vi.fn(() => vi.fn()),
+        repair,
+        acknowledgeUserNotice,
+        updateSubscription,
+        cancelOperation: vi.fn(async () => true)
+      } as unknown as NonNullable<Window['youyu']>
+    });
+
+    const TestTitlebar = ({ inert }: { inert?: boolean }) => (
+      <header className="mac-titlebar" inert={inert} aria-hidden={inert || undefined}>
+        <button type="button" className="mac-mode-button">
+          简洁视图
+        </button>
+      </header>
+    );
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<App Titlebar={TestTitlebar} />));
+
+    expect(container.querySelector('.mac-titlebar')?.hasAttribute('inert')).toBe(false);
+
+    const repairBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === '修复'
+    );
+    await act(async () => {
+      repairBtn?.click();
+      await Promise.resolve();
+    });
+
+    const shell = container.querySelector('.app-shell');
+    const titlebar = container.querySelector('.mac-titlebar');
+    const overlay = container.querySelector<HTMLElement>('.busy-overlay');
+    expect(overlay).not.toBeNull();
+    expect(overlay?.getAttribute('role')).toBe('dialog');
+    expect(overlay?.getAttribute('aria-modal')).toBe('true');
+    expect(document.activeElement).toBe(overlay);
+    expect(shell?.hasAttribute('inert')).toBe(true);
+    expect(shell?.getAttribute('aria-hidden')).toBe('true');
+    expect(titlebar?.hasAttribute('inert')).toBe(true);
+    expect(titlebar?.getAttribute('aria-hidden')).toBe('true');
+
+    // Global shortcuts must be paused while the blocking overlay is active
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', metaKey: true, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', metaKey: true, cancelable: true }));
+      window.dispatchEvent(new CustomEvent('youyu:shortcut', { detail: 'page:1' }));
+    });
+    expect(container.querySelector('.settings-workspace')).not.toBeNull();
+    expect(updateSubscription).not.toHaveBeenCalled();
+
+    // Acknowledging the z-index:30 user notice during repair must NOT preempt repair or hide the overlay
+    const confirmNotice = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === '知道了'
+    );
+    await act(async () => confirmNotice?.click());
+    expect(acknowledgeUserNotice).toHaveBeenCalledWith(9);
+    expect(container.querySelector('.user-notice-banner')).toBeNull();
+    expect(container.querySelector('.busy-overlay')).not.toBeNull();
+    expect(container.querySelector('.app-shell')?.hasAttribute('inert')).toBe(true);
+    expect(container.querySelector('.mac-titlebar')?.hasAttribute('inert')).toBe(true);
+
+    // Resolving repair commits its snapshot, shows 已修复, and releases inert & overlay
+    await act(async () => {
+      resolveRepair({
+        ...baseSnapshot,
+        status: 'running',
+        userNotice: undefined,
+        diagnostics: { logs: ['已恢复'], logCount: 1 }
+      });
+      await Promise.resolve();
+    });
+    expect(container.querySelector('.busy-overlay')).toBeNull();
+    expect(container.querySelector('.app-shell')?.hasAttribute('inert')).toBe(false);
+    expect(container.querySelector('.mac-titlebar')?.hasAttribute('inert')).toBe(false);
+    expect(container.querySelector('.mac-titlebar')?.getAttribute('aria-hidden')).toBeNull();
+    expect(container.textContent).toContain('已修复');
+  });
+
+  it('does not overwrite a newer userNotice when an older acknowledgeUserNotice settles late', async () => {
+    const baseSnapshot = {
+      ...createRegisteredRendererSnapshot(),
+      userNotice: {
+        revision: 9,
+        message: '旧通知',
+        tone: 'info' as const,
+        expiresAt: '2099-01-01T00:00:00.000Z',
+        updatedAt: '2026-04-12T00:00:00.000Z'
+      }
+    };
+    let resolveAck!: (value: AppSnapshot) => void;
+    let pushSnapshot!: (value: AppSnapshot) => void;
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: {
+        getSnapshot: vi.fn(async () => baseSnapshot),
+        onSnapshotUpdated: vi.fn((listener: (value: AppSnapshot) => void) => {
+          pushSnapshot = listener;
+          return vi.fn();
+        }),
+        acknowledgeUserNotice: vi.fn(
+          () =>
+            new Promise<AppSnapshot>((resolve) => {
+              resolveAck = resolve;
+            })
+        )
+      } as unknown as NonNullable<Window['youyu']>
+    });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<App />));
+
+    const confirmBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === '知道了'
+    );
+    await act(async () => {
+      confirmBtn?.click();
+    });
+
+    // Newer notice revision 10 arrives before old ack for revision 9 settles.
+    await act(async () => {
+      pushSnapshot({
+        ...baseSnapshot,
+        userNotice: {
+          revision: 10,
+          message: '新通知',
+          tone: 'warning' as const,
+          expiresAt: '2099-01-01T00:00:00.000Z',
+          updatedAt: '2026-04-12T00:01:00.000Z'
+        }
+      });
+    });
+    expect(container.textContent).toContain('新通知');
+
+    // Old ack settles with userNotice: undefined -> revision guard must keep revision 10 visible.
+    await act(async () => {
+      resolveAck({ ...baseSnapshot, userNotice: undefined });
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('新通知');
+  });
+
+  it('marks the desktop Titlebar inert while a blocking overlay is active', async () => {
+    window.history.replaceState({}, '', '/?mode=advanced&page=settings&tab=network');
+    const baseSnapshot = {
+      ...createRegisteredRendererSnapshot(),
+      status: 'failed' as const,
+      diagnostics: { logs: ['异常'], logCount: 1, issueKind: 'dns' as const }
+    };
+    let resolveRepair!: (value: AppSnapshot) => void;
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: {
+        getSnapshot: vi.fn(async () => baseSnapshot),
+        onSnapshotUpdated: vi.fn(() => vi.fn()),
+        repair: vi.fn(
+          () =>
+            new Promise<AppSnapshot>((resolve) => {
+              resolveRepair = resolve;
+            })
+        ),
+        cancelOperation: vi.fn(async () => true)
+      } as unknown as NonNullable<Window['youyu']>
+    });
+
+    vi.resetModules();
+    try {
+      const [{ App: FreshApp }, { installDesktopShell }] = await Promise.all([
+        import('../../src/renderer/App'),
+        import('../../src/renderer/desktop/shell')
+      ]);
+      installDesktopShell('advanced', 1, async () => true);
+
+      const container = document.createElement('div');
+      document.body.append(container);
+      root = createRoot(container);
+      await act(async () => root?.render(<FreshApp />));
+
+      const titlebarBefore = container.querySelector('header.mac-titlebar');
+      expect(titlebarBefore).not.toBeNull();
+      expect(titlebarBefore?.hasAttribute('inert')).toBe(false);
+
+      const repairBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent === '修复'
+      );
+      await act(async () => {
+        repairBtn?.click();
+        await Promise.resolve();
+      });
+
+      const titlebarDuring = container.querySelector('header.mac-titlebar');
+      expect(container.querySelector('.busy-overlay')).not.toBeNull();
+      expect(titlebarDuring?.hasAttribute('inert')).toBe(true);
+      expect(titlebarDuring?.getAttribute('aria-hidden')).toBe('true');
+
+      await act(async () => {
+        resolveRepair({
+          ...baseSnapshot,
+          status: 'running',
+          diagnostics: { logs: ['已恢复'], logCount: 1 }
+        });
+        await Promise.resolve();
+      });
+
+      const titlebarAfter = container.querySelector('header.mac-titlebar');
+      expect(container.querySelector('.busy-overlay')).toBeNull();
+      expect(titlebarAfter?.hasAttribute('inert')).toBe(false);
+      expect(titlebarAfter?.getAttribute('aria-hidden')).toBeNull();
+    } finally {
+      if (root) await act(async () => root?.unmount());
+      root = undefined;
+      document.documentElement.classList.remove('youyu-desktop');
+      delete document.documentElement.dataset.youyuMode;
+      document.documentElement.style.removeProperty('--mac-professional-scale');
+      vi.resetModules();
+    }
+  });
+
   it('does not show a stopped state before the first snapshot arrives', async () => {
     let resolveSnapshot: ((snapshot: AppSnapshot) => void) | undefined;
     const snapshot = createRegisteredRendererSnapshot();

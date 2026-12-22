@@ -5,9 +5,11 @@ package main
 import (
 	"context"
 	"errors"
+
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
-func tunnelCallContext(_ context.Context, op string, port int) error {
+func tunnelCallContext(_ context.Context, _ string, _ biz.TunnelTarget) error {
 	return errors.New("当前平台不支持 TUN")
 }
 

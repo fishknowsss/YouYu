@@ -276,6 +276,10 @@ func (s *Service) cancelAllOps() {
 	if s.optInCancel != nil {
 		s.optInCancel()
 	}
+	if s.watchStop != nil {
+		s.watchStop()
+		s.watchStop = nil
+	}
 	for id, cancel := range s.activeOps {
 		(*cancel)()
 		delete(s.activeOps, id)
@@ -341,7 +345,9 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		return nil, nil
 
 	case "resumeNetwork":
-		s.checkNetworkHealth(ctx, true)
+		opCtx, done := s.withOperation(ctx, nil)
+		defer done()
+		s.checkNetworkHealth(opCtx, true)
 		s.notifyDesktop()
 		return nil, nil
 
@@ -358,12 +364,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		return nil, err
 
 	case "getSnapshot":
-		s.stateMu.Lock()
-		checkTun := s.tunnelActive && !s.installing && s.platform.PlatformName() != "win32"
-		s.stateMu.Unlock()
-		if checkTun && s.isRunning() {
-			s.checkNetworkHealth(ctx, false)
-		}
+		s.tryCheckTunnelHealth(ctx)
 		result, err = s.ReadSnapshot(ctx)
 
 	case "start":
@@ -571,7 +572,9 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		if len(args) != 1 || json.Unmarshal(args[0], &id) != nil {
 			return nil, errors.New("订阅标识无效")
 		}
-		result, err = s.deleteSubscriptionProfile(ctx, id)
+		opCtx, done := s.withOperation(ctx, nil)
+		defer done()
+		result, err = s.deleteSubscriptionProfile(opCtx, id)
 
 	case "setOpenAtLogin":
 		if len(args) != 1 || (string(args[0]) != "true" && string(args[0]) != "false") {
@@ -769,7 +772,7 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 	ruleChanged := prev.RuleProfile != updated.RuleProfile
 	allowLanChanged := prev.AllowLan != updated.AllowLan
 	customPortChanged := prev.CustomMixedPort != updated.CustomMixedPort
-	if updated.CustomMixedPort > 0 && (!wasRunning && (customPortChanged || intent == "easy-start") || wasRunning && customPortChanged && updated.CustomMixedPort != s.mihomo.Ports().MixedPort) {
+	if updated.CustomMixedPort > 0 && (!wasRunning && (customPortChanged || allowLanChanged || intent == "easy-start") || wasRunning && customPortChanged && updated.CustomMixedPort != s.mihomo.Ports().MixedPort) {
 		if err := checkMixedPortAvailable(updated.CustomMixedPort, updated.AllowLan); err != nil {
 			return AppSnapshot{}, err
 		}

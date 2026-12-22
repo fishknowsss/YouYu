@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/netip"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -129,7 +131,7 @@ func (b *DiagnosticLogBuffer) formatLocked(limit int, export bool) []string {
 	out := make([]string, 0, len(b.entries)-start)
 	for _, e := range b.entries[start:] {
 		if export {
-			out = append(out, e.format(e.exportMessage))
+			out = append(out, e.format(redactExportDiagnosticText(e.exportMessage)))
 			continue
 		}
 		if e.formattedSummary == "" {
@@ -149,25 +151,93 @@ func (e *diagnosticEntry) format(msg string) string {
 }
 
 var (
-	reClixml        = regexp.MustCompile(`(?i)^\[mihomo\]\s*#<\s*CLIXML\s*$`)
-	reURL           = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>|]+`)
-	reTrailingPunct = regexp.MustCompile(`[).,;!?，。；！）]+$`)
-	reUserPathMac   = regexp.MustCompile(`(?i)/Users/[^/\r\n\s"'<>|]+`)
-	reUserPathWin   = regexp.MustCompile(`(?i)\b([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\r\n\s"'<>|]+`)
-	reBearer        = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*`)
-	reBasic         = regexp.MustCompile(`(?i)\bBasic\s+[A-Za-z0-9+/_=-]{8,}`)
-	reLineSensitive = regexp.MustCompile(`(?i)(["']?)((?:proxy[_ -]?)?authorization|(?:set[_ -]?)?cookies?|proxy[_ -]?(?:server(?:\(s\))?|override))(["']?)\s*([:=：])\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\[已隐藏\]|[^|\r\n}]+)`)
-	reSensitiveKey  = regexp.MustCompile(`(?i)(["']?)((?:(?:controller|client|device|private|shared)[_ -]?)?secret|(?:(?:access|refresh|session|auth)[_ -]?)?token|credentials?|api[_ -]?key|(?:private|secret)[_ -]?key|passphrase|password|device[_ -]?(?:id|key|seed|name)|session[_ -]?id|user[_ -]?(?:id|name)|accounts?(?:[_ -]?(?:id|name|email))?|e[_ -]?mail|login(?:[_ -]?(?:id|name))?|(?:remote[_ -]?)?subscription[_ -]?url|x[_ -]?device[_ -]?signature|x[_ -]?youyu[_ -]?signature)(["']?)\s*([:=：])\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\[已隐藏\]|[^\s|,;}]+)`)
-	reEmail         = regexp.MustCompile(`(?i)\b[A-Z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+\b`)
-	reJWT           = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`)
-	reUUID          = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
-	reLongHex       = regexp.MustCompile(`\b[A-Fa-f0-9]{32,}\b`)
-	reLongToken     = regexp.MustCompile(`\b[A-Za-z0-9+/_=-]{40,}\b`)
-	reMihomoTime    = regexp.MustCompile(`(?i)\btime\s*=\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)`)
-	reMihomoWarnLvl = regexp.MustCompile(`(?i)level=(?:warning|error)`)
-	reMihomoDial    = regexp.MustCompile(`(?i)\[(TCP|UDP)\]\s+dial`)
-	reMihomoDest    = regexp.MustCompile(`-->\s+(\[[^\]]+\]|[^:\s]+)(?::\d+)?(?:\s|$)`)
+	reClixml            = regexp.MustCompile(`(?i)^\[mihomo\]\s*#<\s*CLIXML\s*$`)
+	reURL               = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>|]+`)
+	reTrailingPunct     = regexp.MustCompile(`[).,;!?，。；！）]+$`)
+	reUserPathMacQuoted = regexp.MustCompile(`(?i)(["'])/Users/[^/\r\n"'<>|]+([/"'])`)
+	reUserPathMac       = regexp.MustCompile(`(?i)/Users/[^/\r\n\s"'<>|]+`)
+	reUserPathWinQuoted = regexp.MustCompile(`(?i)(["'])([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\r\n"'<>|]+([\\/"'])`)
+	reUserPathWin       = regexp.MustCompile(`(?i)\b([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\r\n\s"'<>|]+`)
+	reBearer            = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*`)
+	reBasic             = regexp.MustCompile(`(?i)\bBasic\s+[A-Za-z0-9+/_=-]{8,}`)
+	reLineSensitive     = regexp.MustCompile(`(?i)(["']?)((?:proxy[_ -]?)?authorization|(?:set[_ -]?)?cookies?|proxy[_ -]?(?:server(?:\(s\))?|override))(["']?)\s*([:=：])\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\[已隐藏\]|[^|\r\n}]+)`)
+	reSensitiveKey      = regexp.MustCompile(`(?i)(["']?)((?:(?:controller|client|device|private|shared)[_ -]?)?secret|(?:(?:access|refresh|session|auth)[_ -]?)?token|credentials?|api[_ -]?key|(?:private|secret)[_ -]?key|passphrase|password|device[_ -]?(?:id|key|seed|name)|session[_ -]?id|user[_ -]?(?:id|name)|accounts?(?:[_ -]?(?:id|name|email))?|e[_ -]?mail|login(?:[_ -]?(?:id|name))?|(?:remote[_ -]?)?subscription[_ -]?url|x[_ -]?device[_ -]?signature|x[_ -]?youyu[_ -]?signature)(["']?)\s*([:=：])\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\[已隐藏\]|[^\s|,;}]+)`)
+	reEmail             = regexp.MustCompile(`(?i)\b[A-Z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+\b`)
+	reJWT               = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`)
+	reUUID              = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
+	reLongHex           = regexp.MustCompile(`\b[A-Fa-f0-9]{32,}\b`)
+	reLongToken         = regexp.MustCompile(`\b[A-Za-z0-9+/_=-]{40,}\b`)
+	reMihomoTime        = regexp.MustCompile(`(?i)\btime\s*=\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)`)
+	reMihomoWarnLvl     = regexp.MustCompile(`(?i)level=(?:warning|error)`)
+	reMihomoDial        = regexp.MustCompile(`(?i)\[(TCP|UDP)\]\s+dial`)
+	reMihomoDest        = regexp.MustCompile(`-->\s+(\[[^\]]+\]|[^:\s]+)(?::\d+)?(?:\s|$)`)
+	reExportMihomoArrow = regexp.MustCompile(`(-->\s*)(?:\[[^\]]+\]|[^\s"'()]+)(?::\d+)?`)
+	reExportMatchRule   = regexp.MustCompile(`(?i)(\(match\s+(?:Domain(?:Suffix|Keyword|Wildcard|Regex)?|IPCIDR6?)/)[^)\s]+(\))`)
+	reExportNetIO       = regexp.MustCompile(`(?i)\b((?:read|write)\s+(?:tcp|udp)[46]?\s+)(?:\[[^\]]+\]|[^\s:]+):\d+->(?:\[[^\]]+\]|[^\s:]+):\d+`)
+	reExportNetDial     = regexp.MustCompile(`(?i)\b(dial\s+(?:tcp|udp|ip)[46]?\s+)(?:\[[^\]]+\]|[^\s:]+):\d+(?:->(?:\[[^\]]+\]|[^\s:]+):\d+)?`)
+	reExportLookup      = regexp.MustCompile(`(?i)\b(lookup\s+)([^\s:]+)(:)`)
+	reIPv4Candidate     = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+	reIPv6Candidate     = regexp.MustCompile(`(?i)\[?[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?::\d{1,3}(?:\.\d{1,3}){3})?\]?`)
+	reHomeUsersMac      = regexp.MustCompile(`(?i)^/Users/([^/]+)$`)
+	reHomeUsersWin      = regexp.MustCompile(`(?i)^[A-Za-z]:[\\/]+Users[\\/]+([^\\/]+)$`)
+
+	cachedHomeOnce     sync.Once
+	cachedHomeMu       sync.RWMutex
+	cachedHomeRedactor *homePathRedactor
 )
+
+type homePathRedactor struct {
+	macRe  *regexp.Regexp
+	winRe  *regexp.Regexp
+	fullRe *regexp.Regexp
+}
+
+func compileHomePathRedactor(home string) *homePathRedactor {
+	trimmed := strings.TrimRight(strings.TrimSpace(home), "/\\")
+	if trimmed == "" {
+		return nil
+	}
+	r := &homePathRedactor{}
+	const boundary = `([\\/\s"'<>|:;,)\]]|$)`
+	if m := reHomeUsersMac.FindStringSubmatch(trimmed); len(m) == 2 && m[1] != "" {
+		r.macRe = regexp.MustCompile(`(?i)(/Users/)` + regexp.QuoteMeta(m[1]) + boundary)
+	} else if m := reHomeUsersWin.FindStringSubmatch(trimmed); len(m) == 2 && m[1] != "" {
+		r.winRe = regexp.MustCompile(`(?i)\b([A-Za-z]:[\\/]+Users[\\/]+)` + regexp.QuoteMeta(m[1]) + boundary)
+	} else if len(trimmed) > 1 {
+		parts := strings.FieldsFunc(trimmed, func(ch rune) bool { return ch == '/' || ch == '\\' })
+		if len(parts) > 0 {
+			escaped := make([]string, len(parts))
+			for i, p := range parts {
+				escaped[i] = regexp.QuoteMeta(p)
+			}
+			prefix := ""
+			if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "\\") {
+				prefix = `[\\/]+`
+			}
+			r.fullRe = regexp.MustCompile(`(?i)` + prefix + strings.Join(escaped, `[\\/]+`) + boundary)
+		}
+	}
+	if r.macRe == nil && r.winRe == nil && r.fullRe == nil {
+		return nil
+	}
+	return r
+}
+
+func currentHomeRedactor() *homePathRedactor {
+	cachedHomeOnce.Do(func() {
+		if home, err := os.UserHomeDir(); err == nil {
+			cachedHomeMu.Lock()
+			if cachedHomeRedactor == nil {
+				cachedHomeRedactor = compileHomePathRedactor(home)
+			}
+			cachedHomeMu.Unlock()
+		}
+	})
+	cachedHomeMu.RLock()
+	r := cachedHomeRedactor
+	cachedHomeMu.RUnlock()
+	return r
+}
 
 func RedactDiagnosticText(input string) string {
 	// Skip only patterns missing a required literal or minimum byte length.
@@ -176,10 +246,25 @@ func RedactDiagnosticText(input string) string {
 	if strings.Contains(s, "://") {
 		s = reURL.ReplaceAllStringFunc(s, redactURL)
 	}
+	if strings.ContainsAny(s, "/\\") {
+		if hr := currentHomeRedactor(); hr != nil {
+			if hr.macRe != nil {
+				s = hr.macRe.ReplaceAllString(s, "${1}[已隐藏]${2}")
+			}
+			if hr.winRe != nil {
+				s = hr.winRe.ReplaceAllString(s, "${1}[已隐藏]${2}")
+			}
+			if hr.fullRe != nil {
+				s = hr.fullRe.ReplaceAllString(s, "[已隐藏主目录]${1}")
+			}
+		}
+	}
 	if strings.Contains(s, "/") {
+		s = reUserPathMacQuoted.ReplaceAllString(s, "${1}/Users/[已隐藏]${2}")
 		s = reUserPathMac.ReplaceAllString(s, "/Users/[已隐藏]")
 	}
 	if strings.ContainsAny(s, "/\\") {
+		s = reUserPathWinQuoted.ReplaceAllString(s, "${1}${2}[已隐藏]${3}")
 		s = reUserPathWin.ReplaceAllString(s, "${1}[已隐藏]")
 	}
 	keys := strings.ContainsAny(s, ":=：")
@@ -209,6 +294,55 @@ func RedactDiagnosticText(input string) string {
 		s = reLongToken.ReplaceAllString(s, "[已隐藏标识]")
 	}
 	return s
+}
+
+func redactExportDiagnosticText(input string) string {
+	s := RedactDiagnosticText(input)
+	if strings.Contains(s, "-->") {
+		s = reExportMihomoArrow.ReplaceAllString(s, "${1}[已隐藏目标]")
+	}
+	lower := strings.ToLower(s)
+	if strings.Contains(lower, "(match ") {
+		s = reExportMatchRule.ReplaceAllString(s, "${1}[已隐藏规则]${2}")
+		lower = strings.ToLower(s)
+	}
+	if strings.Contains(s, "->") {
+		s = reExportNetIO.ReplaceAllString(s, "${1}[已隐藏连接]")
+		lower = strings.ToLower(s)
+	}
+	if strings.Contains(lower, "dial ") {
+		s = reExportNetDial.ReplaceAllString(s, "${1}[已隐藏目标]")
+		lower = strings.ToLower(s)
+	}
+	if strings.Contains(lower, "lookup ") {
+		s = reExportLookup.ReplaceAllString(s, "${1}[已隐藏目标]${3}")
+	}
+	if strings.Contains(s, ".") {
+		s = reIPv4Candidate.ReplaceAllStringFunc(s, func(tok string) string {
+			if addr, err := netip.ParseAddr(tok); err == nil && !isNonPublicAddr(addr) {
+				return "[已隐藏IP]"
+			}
+			return tok
+		})
+	}
+	if strings.Contains(s, ":") {
+		s = reIPv6Candidate.ReplaceAllStringFunc(s, func(tok string) string {
+			bare := strings.TrimPrefix(strings.TrimSuffix(tok, "]"), "[")
+			if addr, err := netip.ParseAddr(bare); err == nil && addr.Is6() && !isNonPublicAddr(addr) {
+				return "[已隐藏IP]"
+			}
+			return tok
+		})
+	}
+	return s
+}
+
+func toSafeExportDiagnosticLine(v string) string {
+	s := redactExportDiagnosticText(v)
+	s = strings.ReplaceAll(s, "\r\n", " ↩ ")
+	s = strings.ReplaceAll(s, "\n", " ↩ ")
+	s = strings.ReplaceAll(s, "\r", " ↩ ")
+	return strings.TrimSpace(s)
 }
 
 func redactURL(raw string) string {
@@ -281,7 +415,7 @@ func ClassifyDiagnosticIssue(msg string) string {
 		return ""
 	}
 	switch {
-	case containsAny(v, "access is denied", "access denied", "eacces", "eperm", "elevation", "administrator", "拒绝访问", "权限", "管理员", "授权"):
+	case containsAny(v, "access is denied", "access denied", "permission denied", "eacces", "eperm", "elevation", "administrator", "拒绝访问", "权限", "管理员", "授权"):
 		return "permission"
 	case containsAny(v, "system proxy", "系统代理", "代理设置", "网络服务"):
 		return "system-proxy"
@@ -357,14 +491,14 @@ func BuildDiagnosticReport(in DiagnosticReportInput) string {
 	lines = append(lines, fmt.Sprintf("运行端口: mixed=%d, controller=%d, dns=%d", in.Ports.MixedPort, in.Ports.ControllerPort, in.Ports.DNSPort), "")
 	lastErr := "无"
 	if strings.TrimSpace(in.LastError) != "" {
-		lastErr = toSafeDiagnosticLine(in.LastError)
+		lastErr = toSafeExportDiagnosticLine(in.LastError)
 	}
 	lines = append(lines, "最近错误: "+lastErr, "", "日志:")
 	if len(in.Logs) == 0 {
 		lines = append(lines, "（无）")
 	} else {
 		for i, l := range in.Logs {
-			lines = append(lines, fmt.Sprintf("[%03d] %s", i+1, toSafeDiagnosticLine(l)))
+			lines = append(lines, fmt.Sprintf("[%03d] %s", i+1, toSafeExportDiagnosticLine(l)))
 		}
 	}
 	return strings.Join(lines, "\r\n") + "\r\n"

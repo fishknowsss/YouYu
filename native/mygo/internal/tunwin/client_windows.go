@@ -29,6 +29,8 @@ type Controller struct {
 	pipe, process    windows.Handle
 	active           bool
 	target           biz.TunnelTarget
+	stopWaitOverride time.Duration
+	terminateHook    func(windows.Handle) error
 }
 
 func (c *Controller) Call(ctx context.Context, op string, target biz.TunnelTarget) error {
@@ -79,6 +81,15 @@ func (c *Controller) startLocked(ctx context.Context, target biz.TunnelTarget, l
 			return errors.New("上次 TUN 会话尚未退出")
 		}
 		c.resetDeadLocked()
+	}
+
+	// Drain any lingering helper process left after a prior close timeout before starting anew.
+	if c.pipe == 0 && c.process != 0 {
+		if !alive(c.process) {
+			c.resetDeadLocked()
+		} else if closeErr := c.closeLocked(); closeErr != nil {
+			return closeErr
+		}
 	}
 
 	// Reuse the already authenticated helper process without another UAC prompt.
@@ -182,8 +193,12 @@ func (c *Controller) startLocked(ctx context.Context, target biz.TunnelTarget, l
 
 func (c *Controller) stop(ctx context.Context) error {
 	if !c.active {
-		if c.process != 0 && !alive(c.process) {
-			c.resetDeadLocked()
+		if c.process != 0 {
+			if !alive(c.process) {
+				c.resetDeadLocked()
+			} else if c.pipe == 0 {
+				return c.closeLocked()
+			}
 		}
 		return nil
 	}
@@ -207,6 +222,13 @@ func (c *Controller) stop(ctx context.Context) error {
 	return c.closeLocked()
 }
 
+func (c *Controller) stopWait() time.Duration {
+	if c.stopWaitOverride > 0 {
+		return c.stopWaitOverride
+	}
+	return stopTimeout
+}
+
 func (c *Controller) closeLocked() error {
 	c.generation++
 	c.active = false
@@ -218,12 +240,34 @@ func (c *Controller) closeLocked() error {
 	if c.process == 0 {
 		return nil
 	}
-	if status, err := windows.WaitForSingleObject(c.process, uint32(stopTimeout/time.Millisecond)); err != nil || status != windows.WAIT_OBJECT_0 {
+	status, err := windows.WaitForSingleObject(c.process, uint32(c.stopWait()/time.Millisecond))
+	if err == nil && status == windows.WAIT_OBJECT_0 {
+		_ = windows.CloseHandle(c.process)
+		c.process = 0
+		return nil
+	}
+	if err != nil {
+		_ = windows.CloseHandle(c.process)
+		c.process = 0
 		return errors.New("TUN 正在关闭，请稍后重试")
 	}
-	windows.CloseHandle(c.process)
-	c.process = 0
-	return nil
+	terminate := c.terminateHook
+	if terminate == nil {
+		terminate = func(h windows.Handle) error { return windows.TerminateProcess(h, 1) }
+	}
+	if terminate(c.process) == nil {
+		if st, e := windows.WaitForSingleObject(c.process, 1000); e == nil && st == windows.WAIT_OBJECT_0 {
+			_ = windows.CloseHandle(c.process)
+			c.process = 0
+			return nil
+		}
+	}
+	if !alive(c.process) {
+		_ = windows.CloseHandle(c.process)
+		c.process = 0
+		return nil
+	}
+	return errors.New("TUN 正在关闭，请稍后重试")
 }
 
 func (c *Controller) resetDeadLocked() {
@@ -265,7 +309,29 @@ type shellExecuteInfo struct {
 
 var shellExecuteEx = windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW")
 
+func currentTokenElevationType() (uint32, error) {
+	var elevationType uint32
+	var outLen uint32
+	err := windows.GetTokenInformation(
+		windows.GetCurrentProcessToken(),
+		windows.TokenElevationType,
+		(*byte)(unsafe.Pointer(&elevationType)),
+		uint32(unsafe.Sizeof(elevationType)),
+		&outLen,
+	)
+	return elevationType, err
+}
+
+func checkCurrentTokenForTUN() error {
+	elevated := windows.GetCurrentProcessToken().IsElevated()
+	elevationType, err := currentTokenElevationType()
+	return checkElevationEligibility(elevated, elevationType, err)
+}
+
 func launchSession(ctx context.Context, id string) (windows.Handle, error) {
+	if err := checkCurrentTokenForTUN(); err != nil {
+		return 0, err
+	}
 	return launchForToken(ctx, id, windows.GetCurrentProcessToken().IsElevated())
 }
 

@@ -1,0 +1,393 @@
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/update"
+)
+
+func TestStagePendingHelper(t *testing.T) {
+	if os.Getenv("YOUYU_TEST_STAGE_HELPER") != "1" {
+		return
+	}
+	_ = install.Confirm("staged")
+}
+
+type fakeUpdateClient struct {
+	checkFn    func(ctx context.Context, current string) (*update.Offer, error)
+	downloadFn func(ctx context.Context, offer update.Offer, progress func(int64, int64)) (*update.File, error)
+}
+
+func (f *fakeUpdateClient) Check(ctx context.Context, current string) (*update.Offer, error) {
+	if f.checkFn != nil {
+		return f.checkFn(ctx, current)
+	}
+	return nil, nil
+}
+
+func (f *fakeUpdateClient) Download(ctx context.Context, offer update.Offer, progress func(int64, int64)) (*update.File, error) {
+	if f.downloadFn != nil {
+		return f.downloadFn(ctx, offer, progress)
+	}
+	return nil, errors.New("not configured")
+}
+
+func (f *fakeUpdateClient) Close() {}
+
+func makeSignedTestOffer(t *testing.T, version string, size int64) (string, *update.Offer) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := base64.StdEncoding.EncodeToString(pub)
+	target := biz.UpdateChannel()
+	r := update.Release{
+		Target:  target,
+		Version: version,
+		Size:    size,
+		SHA256:  fmt.Sprintf("%x", sha256.Sum256([]byte("payload"))),
+	}
+	r.URL = "https://github.com/fishknowsss/YouYu/releases/download/v" + version + "/" + r.Filename()
+	msg := fmt.Appendf(nil, "YouYu Desktop Update v2\n%s\n%s\n%s\n%d\n%s\n", r.Version, r.Target, r.URL, r.Size, r.SHA256)
+	r.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, msg))
+	offer, err := update.VerifyOffer(r, key, target, "2.1.0")
+	if err != nil || offer == nil {
+		t.Fatalf("VerifyOffer: %v", err)
+	}
+	return key, offer
+}
+
+func resetUpdatesTestState(t *testing.T) {
+	t.Helper()
+	origKey := updatePublicKey
+	origVersion := productVersion
+	origClient := newUpdateClient
+	origCanApply := canApplyUpdateFn
+	origStage := stageUpdateFn
+	origPrepare := prepareUpdateFn
+	origQuit := quitAppFn
+	origEngine := service.engine
+
+	service.closing.Store(false)
+	core.quitPending.Store(false)
+	core.relaunch.Store(false)
+	updates.mu.Lock()
+	updates.state = desktopUpdateState{}
+	updates.cancel = nil
+	updates.offer = nil
+	updates.pending = nil
+	updates.file = nil
+	updates.mu.Unlock()
+	for len(updateChanged) > 0 {
+		<-updateChanged
+	}
+
+	t.Cleanup(func() {
+		updates.mu.Lock()
+		if updates.cancel != nil {
+			updates.cancel()
+		}
+		updates.mu.Unlock()
+		updates.op.Lock()
+		updates.state = desktopUpdateState{}
+		updates.cancel = nil
+		updates.offer = nil
+		updates.pending = nil
+		updates.file = nil
+		updates.op.Unlock()
+
+		updatePublicKey = origKey
+		productVersion = origVersion
+		newUpdateClient = origClient
+		canApplyUpdateFn = origCanApply
+		stageUpdateFn = origStage
+		prepareUpdateFn = origPrepare
+		quitAppFn = origQuit
+		service.mu.Lock()
+		service.engine = origEngine
+		service.mu.Unlock()
+		service.closing.Store(false)
+		core.quitPending.Store(false)
+		core.relaunch.Store(false)
+	})
+}
+
+func makeIsolatedEngine(t *testing.T) *biz.Service {
+	t.Helper()
+	engine, err := biz.NewService(biz.Options{
+		ResourcesDir: t.TempDir(),
+		DataDir:      t.TempDir(),
+		AppVersion:   "2.1.0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = engine.Close() })
+	return engine
+}
+
+func TestInstallUpdatePreconditionsAndAsyncLifecycle(t *testing.T) {
+	resetUpdatesTestState(t)
+	productVersion = "2.1.0"
+	key, offer := makeSignedTestOffer(t, "2.1.1", 4096)
+
+	// 1. Missing public key rejects apply immediately with Chinese message.
+	updatePublicKey = ""
+	if err := manageUpdate(context.Background(), true); err == nil || err.Error() != "此本机版本使用手动更新" {
+		t.Fatalf("expected manual update error, got %v", err)
+	}
+
+	// 2. Missing engine rejects apply immediately.
+	updatePublicKey = key
+	service.mu.Lock()
+	service.engine = nil
+	service.mu.Unlock()
+	if err := manageUpdate(context.Background(), true); err == nil || err.Error() != "本机服务已关闭" {
+		t.Fatalf("expected service closed error, got %v", err)
+	}
+
+	engine := makeIsolatedEngine(t)
+	service.mu.Lock()
+	service.engine = engine
+	service.mu.Unlock()
+
+	// 3. No available offer rejects apply immediately and updates failed state.
+	if err := manageUpdate(context.Background(), true); err == nil {
+		t.Fatal("expected error when no offer is available")
+	}
+	if st := updateState(); st.Status != "failed" || st.Message == "" {
+		t.Fatalf("unexpected state after missing offer: %+v", st)
+	}
+
+	// 4. canApplyUpdate == false rejects apply immediately.
+	updates.offer = offer
+	setUpdate(desktopUpdateState{Status: "available", AvailableVersion: "2.1.1"})
+	canApplyUpdateFn = func() bool { return false }
+	if err := manageUpdate(context.Background(), true); err == nil || err.Error() != "请先安装 YouYu，再使用自动更新" {
+		t.Fatalf("expected install-first error, got %v", err)
+	}
+	if st := updateState(); st.Status != "failed" {
+		t.Fatalf("expected failed state when cannot apply, got %+v", st)
+	}
+
+	// 5. Async background download:
+	//    - returns nil synchronously with downloading state & updateChanged signal
+	//    - ignores caller RPC ctx cancellation (survives window hibernation/RPC timeout)
+	//    - concurrent installUpdate / checkForUpdates while busy returns nil idempotently
+	//    - completes stage -> prepare -> installing -> quitAppFn
+	updates.offer = offer
+	setUpdate(desktopUpdateState{Status: "available", AvailableVersion: "2.1.1"})
+	for len(updateChanged) > 0 {
+		<-updateChanged
+	}
+	canApplyUpdateFn = func() bool { return true }
+	downloadStarted := make(chan struct{})
+	releaseDownload := make(chan struct{})
+	var rpcSurvived atomic.Bool
+	var quitCalled atomic.Bool
+	quitDone := make(chan struct{})
+
+	tmpFile := filepath.Join(t.TempDir(), offer.Release().Filename())
+	if err := os.WriteFile(tmpFile, []byte("payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newUpdateClient = func(_, _ string, _ int) updateClient {
+		return &fakeUpdateClient{
+			downloadFn: func(ctx context.Context, o update.Offer, progress func(int64, int64)) (*update.File, error) {
+				close(downloadStarted)
+				<-releaseDownload
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				rpcSurvived.Store(true)
+				progress(2048, o.Release().Size)
+				progress(o.Release().Size, o.Release().Size)
+				return &update.File{Path: tmpFile}, nil
+			},
+		}
+	}
+	stageUpdateFn = func(_ context.Context, _ *update.File, _ update.Release) (*install.Pending, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cmd := exec.Command(os.Args[0], "-test.run=^TestStagePendingHelper$")
+		cmd.Env = append(os.Environ(), "YOUYU_TEST_STAGE_HELPER=1")
+		return install.Start(ctx, cmd, "staged")
+	}
+	prepareUpdateFn = func(_ context.Context, version string) error {
+		if version != "2.1.1" {
+			return fmt.Errorf("unexpected version %s", version)
+		}
+		return nil
+	}
+	quitAppFn = func() {
+		if quitCalled.CompareAndSwap(false, true) {
+			close(quitDone)
+		}
+	}
+
+	rpcCtx, rpcCancel := context.WithCancel(context.Background())
+	if err := manageUpdate(rpcCtx, true); err != nil {
+		t.Fatalf("async installUpdate returned unexpected error: %v", err)
+	}
+	// Caller RPC cancels immediately (simulating window close/hibernation or RPC timeout).
+	rpcCancel()
+
+	st := updateState()
+	if st.Status != "downloading" || st.Total != 4096 || st.Transferred != 0 || st.Percent != 0 || st.Message != "" {
+		t.Fatalf("expected immediate downloading state, got %+v", st)
+	}
+	select {
+	case <-updateChanged:
+	default:
+		t.Fatal("expected updateChanged emitted before returning")
+	}
+
+	<-downloadStarted
+	// Busy idempotency: repeated installUpdate and checkForUpdates return nil without clobbering state.
+	if err := manageUpdate(context.Background(), true); err != nil {
+		t.Fatalf("busy installUpdate errored: %v", err)
+	}
+	if err := manageUpdate(context.Background(), false); err != nil {
+		t.Fatalf("busy checkForUpdates errored: %v", err)
+	}
+	if cur := updateState(); cur.Status != "downloading" {
+		t.Fatalf("busy call clobbered state: %+v", cur)
+	}
+
+	close(releaseDownload)
+	select {
+	case <-quitDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("background installUpdate did not complete and trigger quit")
+	}
+	if !rpcSurvived.Load() {
+		t.Fatal("caller RPC cancellation aborted background download")
+	}
+	if cur := updateState(); cur.Status != "installing" {
+		t.Fatalf("expected installing state, got %+v", cur)
+	}
+	// Wait for background goroutine to release updates.op and abort the test pending worker.
+	updates.op.Lock()
+	if updates.pending == nil {
+		updates.op.Unlock()
+		t.Fatal("expected pending worker recorded")
+	}
+	updates.pending.Abort()
+	updates.pending = nil
+	updates.op.Unlock()
+}
+
+func TestCloseForExitCancelsBackgroundDownloadCleanly(t *testing.T) {
+	resetUpdatesTestState(t)
+	productVersion = "2.1.0"
+	key, offer := makeSignedTestOffer(t, "2.1.2", 8192)
+	updatePublicKey = key
+	canApplyUpdateFn = func() bool { return true }
+	engine := makeIsolatedEngine(t)
+	service.mu.Lock()
+	service.engine = engine
+	service.mu.Unlock()
+
+	updates.offer = offer
+	setUpdate(desktopUpdateState{Status: "available", AvailableVersion: "2.1.2"})
+
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	newUpdateClient = func(_, _ string, _ int) updateClient {
+		return &fakeUpdateClient{
+			downloadFn: func(ctx context.Context, _ update.Offer, _ func(int64, int64)) (*update.File, error) {
+				close(started)
+				<-ctx.Done()
+				close(canceled)
+				return nil, ctx.Err()
+			},
+		}
+	}
+
+	if err := manageUpdate(context.Background(), true); err != nil {
+		t.Fatalf("installUpdate failed: %v", err)
+	}
+	<-started
+
+	core.quitPending.Store(true)
+	if err := closeForExit(); err != nil {
+		t.Fatalf("closeForExit returned error: %v", err)
+	}
+	select {
+	case <-canceled:
+	default:
+		t.Fatal("closeForExit returned before canceling active background download")
+	}
+	if !updates.op.TryLock() {
+		t.Fatal("updates.op remained locked after closeForExit")
+	}
+	updates.op.Unlock()
+}
+
+func TestInstallUpdateSyncQuitReentryNoDeadlock(t *testing.T) {
+	resetUpdatesTestState(t)
+	productVersion = "2.1.0"
+	key, offer := makeSignedTestOffer(t, "2.1.3", 1024)
+	updatePublicKey = key
+	canApplyUpdateFn = func() bool { return true }
+	engine := makeIsolatedEngine(t)
+	service.mu.Lock()
+	service.engine = engine
+	service.mu.Unlock()
+
+	updates.offer = offer
+	setUpdate(desktopUpdateState{Status: "available", AvailableVersion: "2.1.3"})
+
+	tmpFile := filepath.Join(t.TempDir(), offer.Release().Filename())
+	if err := os.WriteFile(tmpFile, []byte("payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newUpdateClient = func(_, _ string, _ int) updateClient {
+		return &fakeUpdateClient{
+			downloadFn: func(_ context.Context, _ update.Offer, _ func(int64, int64)) (*update.File, error) {
+				return &update.File{Path: tmpFile}, nil
+			},
+		}
+	}
+	stageUpdateFn = func(_ context.Context, _ *update.File, _ update.Release) (*install.Pending, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cmd := exec.Command(os.Args[0], "-test.run=^TestStagePendingHelper$")
+		cmd.Env = append(os.Environ(), "YOUYU_TEST_STAGE_HELPER=1")
+		return install.Start(ctx, cmd, "staged")
+	}
+	prepareUpdateFn = func(context.Context, string) error { return nil }
+
+	exited := make(chan error, 1)
+	quitAppFn = func() {
+		// Synchronously invoke closeForExit() from inside quitAppFn to prove
+		// runInstallUpdate released updates.op before calling quit.
+		exited <- closeForExit()
+	}
+
+	if err := manageUpdate(context.Background(), true); err != nil {
+		t.Fatalf("installUpdate failed: %v", err)
+	}
+	select {
+	case err := <-exited:
+		if err != nil {
+			t.Fatalf("synchronous closeForExit failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("synchronous quit callback deadlocked on updates.op")
+	}
+}

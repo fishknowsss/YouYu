@@ -390,3 +390,30 @@ func TestQuickMenuStates(t *testing.T) {
 		t.Fatal(labels(nodes))
 	}
 }
+
+func TestCloseOrHideMainRespectsQuitSetting(t *testing.T) {
+	origCheck := shouldQuitOnMainCloseFn
+	origQuit := quitAppFn
+	t.Cleanup(func() {
+		shouldQuitOnMainCloseFn = origCheck
+		quitAppFn = origQuit
+	})
+
+	d := &Desktop{}
+	var quitCount int
+	quitAppFn = func() { quitCount++ }
+
+	// When closeBehavior == "quit", closeOrHideMainLocked (used by both Ctrl+W/hideMain and Cmd+W) quits.
+	shouldQuitOnMainCloseFn = func() bool { return true }
+	d.closeOrHideMainLocked()
+	if quitCount != 1 {
+		t.Fatalf("expected quitApp called once, got %d", quitCount)
+	}
+
+	// When closeBehavior != "quit", closeOrHideMainLocked hides instead of quitting.
+	shouldQuitOnMainCloseFn = func() bool { return false }
+	d.closeOrHideMainLocked()
+	if quitCount != 1 {
+		t.Fatalf("expected hide without quit, quitCount=%d", quitCount)
+	}
+}

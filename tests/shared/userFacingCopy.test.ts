@@ -1,28 +1,69 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cloudConnectionHelp,
+  createErrorMessage,
+  createNoticeMessage,
+  createSuccessMessage,
   formatUpdateUserMessage,
   getActionErrorMessage,
-  isActionErrorMessage,
   isActionNoticeMessage,
+  toActionMessageFromError,
+  toDiagnosticActionMessage,
   toUserFacingDiagnostic
 } from '../../src/shared/userFacingCopy';
 
 describe('user-facing copy', () => {
-  it('does not treat a successful region fallback as an error', () => {
+  it('classifies structured action messages without regex error guessing', () => {
     const fallback = '日本节点均不可用，已自动切换至美国节点';
     const verifyFallback = '日本节点出口验证暂不可用，已使用当前可用节点';
 
-    expect(isActionErrorMessage(fallback)).toBe(false);
-    expect(isActionErrorMessage(verifyFallback)).toBe(false);
     expect(isActionNoticeMessage(fallback)).toBe(true);
     expect(isActionNoticeMessage(verifyFallback)).toBe(true);
+    expect(createNoticeMessage(fallback)).toEqual({ text: fallback, tone: 'neutral', notice: true });
+    expect(createSuccessMessage('已保存')).toEqual({ text: '已保存', tone: 'success', transient: true });
+    expect(createErrorMessage('证书链校验异常')).toEqual({
+      text: '证书链校验异常',
+      tone: 'error',
+      repairable: true
+    });
+    expect(createErrorMessage(cloudConnectionHelp)).toEqual({
+      text: cloudConnectionHelp,
+      tone: 'error',
+      repairable: false
+    });
   });
 
-  it('still treats real failures as errors', () => {
-    expect(isActionErrorMessage('没有可用节点')).toBe(true);
-    expect(isActionErrorMessage('没有可用的日本节点')).toBe(true);
-    expect(isActionErrorMessage('先填写订阅地址')).toBe(true);
-    expect(isActionErrorMessage('操作失败')).toBe(true);
+  it('maps expected cancellations to non-error neutral messages and real errors to error messages', () => {
+    expect(toActionMessageFromError(new Error('proxy start canceled'))).toEqual({
+      text: '已取消',
+      tone: 'neutral',
+      transient: true
+    });
+    expect(toActionMessageFromError(new Error('operation replaced'))).toEqual({
+      text: '已取消',
+      tone: 'neutral',
+      transient: true
+    });
+    expect(toActionMessageFromError(new Error('missing subscription url'))).toEqual({
+      text: '先填写订阅地址',
+      tone: 'error',
+      repairable: true
+    });
+    expect(toActionMessageFromError(new Error(cloudConnectionHelp))).toEqual({
+      text: cloudConnectionHelp,
+      tone: 'error',
+      repairable: false
+    });
+    expect(toDiagnosticActionMessage('日本节点均不可用，已自动切换至美国节点')).toEqual({
+      text: '日本节点均不可用，已自动切换至美国节点',
+      tone: 'neutral',
+      notice: true
+    });
+    expect(toDiagnosticActionMessage('启动失败: some totally unknown boom')).toEqual({
+      text: '启动失败',
+      tone: 'error',
+      repairable: true
+    });
   });
 
   it('maps leftover English errors instead of always saying 操作失败', () => {
@@ -47,7 +88,36 @@ describe('user-facing copy', () => {
     expect(toUserFacingDiagnostic('启动失败: some totally unknown boom')).toBe('启动失败');
   });
 
-  it('distinguishes update permission, installer launch, and download failures', () => {
+  it.each([
+    '更新地址无效',
+    '无法连接更新服务',
+    '更新文件暂不可用',
+    '当前版本无效',
+    '更新信息签名无效',
+    '没有可用的更新',
+    '更新文件不完整或已损坏',
+    '无法创建更新目录',
+    '无法写入更新目录',
+    '本机服务已关闭',
+    '请先安装 YouYu，再使用自动更新',
+    '无法准备更新，当前版本已保留',
+    '无法准备更新：安装包结构异常',
+    '无法恢复原网络设置，请稍后重试',
+    '未能完成更新，当前版本已保留'
+  ])('passes through real Go native updater Chinese error: %s', (nativeMessage) => {
+    expect(
+      formatUpdateUserMessage({
+        status: 'failed',
+        message: nativeMessage
+      })
+    ).toBe(nativeMessage);
+  });
+
+  it('maps Go context cancellation/deadline and legacy update failures cleanly', () => {
+    expect(formatUpdateUserMessage({ status: 'failed', message: 'context deadline exceeded' })).toBe(
+      '更新超时，请稍后重试'
+    );
+    expect(formatUpdateUserMessage({ status: 'failed', message: 'context canceled' })).toBe('更新已取消');
     expect(
       formatUpdateUserMessage({
         status: 'downloaded',

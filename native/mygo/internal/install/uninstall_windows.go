@@ -285,20 +285,19 @@ func executeUninstall(ctx context.Context, w windowsLocation, clearUserData bool
 	if err = os.Chdir(filepath.Dir(w.dir)); err != nil {
 		return false, err
 	}
-	if err = w.removeWithProgress(progress); err != nil {
-		return false, err
+	afterRetire := func() error {
+		report(84, "正在清理开机自启项...")
+		loginErr := removeLoginRunValue(w.exe())
+		legacyErr := removeLegacyLoginEntries(w.exe())
+		var dataErr error
+		if clearUserData {
+			report(92, "正在清理本地订阅与配置数据...")
+			dataErr = removeCurrentUserData()
+		}
+		return errors.Join(loginErr, legacyErr, dataErr)
 	}
-	committed = true
-
-	report(86, "正在清理开机自启项...")
-	loginErr := removeLoginRunValue(w.exe())
-
-	var dataErr error
-	if clearUserData {
-		report(92, "正在清理本地订阅与配置数据...")
-		dataErr = removeCurrentUserData()
-	}
-	if err = errors.Join(loginErr, dataErr); err != nil {
+	committed, err = w.removeWithProgress(progress, afterRetire)
+	if err != nil {
 		return committed, err
 	}
 	report(100, "卸载完成")
@@ -318,11 +317,82 @@ func removeLoginRunValue(exe string) error {
 	return nil
 }
 
-func (w windowsLocation) remove() error {
-	return w.removeWithProgress(nil)
+func removeLegacyLoginEntries(exe string) error {
+	var errs []error
+	if err := removeLegacyLoginTasks(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := removeLegacyRunValues(exe); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
-func (w windowsLocation) removeWithProgress(progress func(int, string)) error {
+func removeLegacyLoginTasks() error {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil
+	}
+	sysDir, err := windows.GetSystemDirectory()
+	if err != nil {
+		return nil
+	}
+	sid := user.User.Sid.String()
+	schtasks := filepath.Join(sysDir, "schtasks.exe")
+	var errs []error
+	for _, name := range []string{"YouYu-Startup-" + sid, "YouYu"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		query := exec.CommandContext(ctx, schtasks, "/Query", "/TN", name, "/XML")
+		query.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+		data, qErr := query.Output()
+		cancel()
+		if qErr != nil || !isLegacyLoginTaskXML(data, sid) {
+			continue
+		}
+		delCtx, delCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		delCmd := exec.CommandContext(delCtx, schtasks, "/Delete", "/TN", name, "/F")
+		delCmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+		if dErr := delCmd.Run(); dErr != nil {
+			errs = append(errs, errors.New("无法清理旧版开机启动任务"))
+		}
+		delCancel()
+	}
+	return errors.Join(errs...)
+}
+
+func removeLegacyRunValues(exe string) error {
+	const run = `Software\Microsoft\Windows\CurrentVersion\Run`
+	k, err := registry.OpenKey(registry.CURRENT_USER, run, registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		return nil
+	}
+	defer k.Close()
+	var errs []error
+	for _, name := range []string{LoginValue, "YouYu"} {
+		value, _, err := k.GetStringValue(name)
+		if err != nil {
+			continue
+		}
+		if strings.EqualFold(value, `"`+exe+`" --mygo-opened-at-login`) {
+			continue
+		}
+		args, err := windows.DecomposeCommandLine(value)
+		if err != nil || len(args) != 2 || !strings.EqualFold(filepath.Base(args[0]), "YouYu.exe") || !isLegacyBackgroundArg(args[1]) {
+			continue
+		}
+		if dErr := k.DeleteValue(name); dErr != nil && !errors.Is(dErr, registry.ErrNotExist) {
+			errs = append(errs, dErr)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (w windowsLocation) remove() error {
+	_, err := w.removeWithProgress(nil, nil)
+	return err
+}
+
+func (w windowsLocation) removeWithProgress(progress func(int, string), afterRetire func() error) (committed bool, err error) {
 	report := func(pct int, stage string) {
 		if progress != nil {
 			progress(pct, stage)
@@ -331,54 +401,60 @@ func (w windowsLocation) removeWithProgress(progress func(int, string)) error {
 	report(24, "正在校验安装目录...")
 	unlock, err := lock(filepath.Dir(w.dir))
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer unlock()
 	if err = w.idle(); err != nil {
-		return err
+		return false, err
 	}
 	if ok, e := w.ownsRegistration(); e != nil || !ok {
-		return errors.New("未找到本机安装记录")
+		return false, errors.New("未找到本机安装记录")
 	}
 	installed, err := inspectIfPresent(w.dir, bundle.Windows)
 	if err != nil || installed == nil {
-		return errors.New("安装目录不完整或无效，已保留原件")
+		return false, errors.New("安装目录不完整或无效，已保留原件")
 	}
 	report(36, "正在准备安全卸载...")
 	parent := filepath.Dir(w.dir)
 	stage, err := os.MkdirTemp(parent, ".youyu-uninstall-")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer os.Remove(stage)
 	image := filepath.Join(stage, "YouYu.exe")
 	pending, err := prepareCleanup(image)
 	if errors.Is(err, context.DeadlineExceeded) {
-		return errors.New("等待 Windows PowerShell 启动超时，已保留应用。请稍后再卸载")
+		return false, errors.New("等待 Windows PowerShell 启动超时，已保留应用。请稍后再卸载")
 	}
 	if err != nil {
-		return errors.New("无法启动卸载程序，已保留应用")
+		return false, errors.New("无法启动卸载程序，已保留应用")
 	}
 	report(52, "正在移除快捷方式与系统注册...")
 	if err = w.register(""); err != nil {
 		pending.Abort()
-		return err
+		return false, err
 	}
 	report(66, "正在移除应用文件...")
 	if err = renamePath(w.exe(), image); err != nil {
 		pending.Abort()
-		return errors.Join(err, w.register(installed.Version))
+		return false, errors.Join(err, w.register(installed.Version))
 	}
 	retired := filepath.Join(stage, "files")
 	if err = renamePath(w.dir, retired); err != nil {
 		pending.Abort()
-		return errors.Join(err, renamePath(image, w.exe()), w.register(installed.Version))
+		return false, errors.Join(err, renamePath(image, w.exe()), w.register(installed.Version))
 	}
-	if err = pending.Commit(); err != nil {
-		return errors.Join(err, renamePath(retired, w.dir), renamePath(image, w.exe()), w.register(installed.Version))
+	committed = true
+	// Complete retired-file removal, autostart cleanup, and optional user data
+	// deletion before pending.Commit() starts PowerShell's 15 s exit countdown.
+	report(74, "正在清理残余程序文件...")
+	retiredErr := removeAllWithRetry(retired)
+	var extraErr error
+	if afterRetire != nil {
+		extraErr = afterRetire()
 	}
-	report(78, "正在清理残余程序文件...")
-	return os.RemoveAll(retired)
+	commitErr := pending.Commit()
+	return committed, errors.Join(retiredErr, extraErr, commitErr)
 }
 
 // An executing image remains locked until the uninstaller exits. This single
