@@ -2,6 +2,12 @@
 
 > 仅保留最近版本记录（2.2.0 及以后）。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 及 2026-12-22 云/下载/官网重构已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)。
 
+# 2026-12-24，2.2.2 正式发布完成
+
+`v2.2.2` 指向 `771ed197b0573d2f5e74cabf2bdc84f39e0c33b2`，主干 Validate `51398541142`（`checks` 1m1s、`windows-cleanup` 1m3s、`desktop (windows-latest)` 6m4s、`desktop (macos-15)` 6m18s）、Build Desktop `51399945549`（macOS 2m28s、Windows 3m55s、Ed25519 签名封存 18s）与 Publish GitHub Release `51401023515`（53s）均一次通过。
+
+线上 `v2.2.2` 固定 7 项公开资产（Windows EXE `30,348,288` 字节、Mac DMG `18,499,211` 字节、Mac 更新归档 `23,985,768` 字节、两份 Ed25519 更新描述、Mihomo `v1.19.28` 对应源码 `1,064,993` 字节与 `SHA256SUMS.txt`）已通过云端与本机 `release:verify`、`release:archive`（保留 2.2.0、2.2.1、2.2.2 与 1.x 回退档，同步 `docs/mac/latest-mac-arm64.json`）及 `release:verify:remote` 核验，`https://youyu.fishknowsss.com/` 与 `https://dl.fishknowsss.com/` 边缘缓存已同步就绪。
+
 # 2026-12-24，2.2.2 Windows 退出死锁根治与僵尸进程回收
 
 基于 `main`（`f06d956`）审查并快进合入 Windows 实机验证分支 `fix/windows-update-exit-lock`（`cab3389`），推进 `2.2.2`：
