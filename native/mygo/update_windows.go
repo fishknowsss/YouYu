@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
@@ -15,5 +17,13 @@ func confirmInstallation() error { return install.ConfirmWindows(productVersion)
 func stageUpdate(ctx context.Context, file *update.File, r update.Release) (*install.Pending, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	return install.Start(ctx, exec.Command(file.Path, install.ApplyArgument), "staged "+r.Version)
+	cmd := exec.Command(file.Path, install.ApplyArgument)
+	// Avoid inheriting %LOCALAPPDATA%\Programs\YouYu from shortcut launches or
+	// holding the per-download temp directory during CleanDownload.
+	if dir := os.TempDir(); dir != "" {
+		cmd.Dir = dir
+	} else {
+		cmd.Dir = filepath.Dir(file.Path)
+	}
+	return install.Start(ctx, cmd, "staged "+r.Version)
 }

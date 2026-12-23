@@ -250,7 +250,7 @@ func installDialogWndProc(hwnd windows.HWND, msg uint32, wParam, lParam uintptr)
 			if errors.Is(err, ErrWebViewBusy) {
 				text = ErrWebViewBusy.Error()
 			} else if committed {
-				text = "新版启动失败，请检查原版本或备份。"
+				text = formatCommittedUpdateError(err)
 			}
 			setText(d.hTitle, "未能完成安装")
 			setText(d.hStatus, text)

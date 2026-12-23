@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -128,12 +130,12 @@ func TestInspectBackupRequiresFullBundleInventory(t *testing.T) {
 func TestClassifyRunningAppSessionPathAndTUNHelper(t *testing.T) {
 	target := `C:\Users\Alice\AppData\Local\Programs\YouYu\YouYu.exe`
 	records := []processRecord{
-		{PID: 100, ParentPID: 1, SessionID: 1, HasSession: true, ImagePath: target},                                 // self
-		{PID: 200, ParentPID: 1, SessionID: 1, HasSession: true, ImagePath: target},                                 // normal main
-		{PID: 201, ParentPID: 200, SessionID: 1, HasSession: true, ImagePath: target, Elevated: true},               // TUN helper child
-		{PID: 202, ParentPID: 200, SessionID: 1, HasSession: true, AccessDenied: true},                              // inaccessible TUN helper child
-		{PID: 300, ParentPID: 1, SessionID: 2, HasSession: true, ImagePath: target},                                 // other session -> ignore
-		{PID: 400, ParentPID: 1, SessionID: 1, HasSession: true, ImagePath: `D:\Portable\YouYu.exe`},                // other path -> ignore
+		{PID: 100, ParentPID: 1, SessionID: 1, HasSession: true, ImagePath: target},                                     // self
+		{PID: 200, ParentPID: 1, SessionID: 1, HasSession: true, ImagePath: target},                                     // normal main
+		{PID: 201, ParentPID: 200, SessionID: 1, HasSession: true, ImagePath: target, Elevated: true},                   // TUN helper child
+		{PID: 202, ParentPID: 200, SessionID: 1, HasSession: true, AccessDenied: true},                                  // inaccessible TUN helper child
+		{PID: 300, ParentPID: 1, SessionID: 2, HasSession: true, ImagePath: target},                                     // other session -> ignore
+		{PID: 400, ParentPID: 1, SessionID: 1, HasSession: true, ImagePath: `D:\Portable\YouYu.exe`},                    // other path -> ignore
 		{PID: 500, ParentPID: 1, SessionID: 2, HasSession: true, ImagePath: target, Elevated: true, AccessDenied: true}, // other session elevated -> ignore
 	}
 	got := classifyRunningApp(100, 1, target, records, nil)
@@ -334,4 +336,56 @@ func TestCloseRunningGracefulAndLegacyFallback(t *testing.T) {
 			t.Fatalf("expected timeout after single legacy fallback: err=%v fallbackCount=%d", err, fallbackCount)
 		}
 	})
+}
+
+func TestFormatCommittedUpdateErrorSurfacesConcreteCause(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want []string
+	}{
+		{
+			name: "directory busy",
+			err:  errors.New("安装目录被占用，请退出 YouYu 后重试"),
+			want: []string{"安装目录被占用，请退出 YouYu 后重试", "请检查原版本或备份"},
+		},
+		{
+			name: "shortcut registration",
+			err:  errors.New("无法访问开始菜单快捷方式"),
+			want: []string{"无法访问开始菜单快捷方式", "请检查原版本或备份"},
+		},
+		{
+			name: "launch failure with manual relaunch",
+			err:  errors.Join(errors.New("新版未完成启动"), errors.New("请手动启动原版本")),
+			want: []string{"新版未完成启动", "请手动启动原版本", "请检查原版本或备份"},
+		},
+		{
+			name: "raw os link error normalized",
+			err:  &os.LinkError{Op: "rename", Old: `C:\Users\A\AppData\Local\Programs\YouYu`, New: `C:\Users\A\AppData\Local\Programs\.YouYu.previous`, Err: syscall.EACCES},
+			want: []string{"安装目录被占用或无法访问", "请检查原版本或备份"},
+		},
+		{
+			name: "raw registry errno normalized",
+			err:  syscall.EACCES,
+			want: []string{"快捷方式或系统注册更新失败", "请检查原版本或备份"},
+		},
+		{
+			name: "nil fallback",
+			err:  nil,
+			want: []string{"新版启动失败，请检查原版本或备份"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := formatCommittedUpdateError(tc.err)
+			for _, sub := range tc.want {
+				if !strings.Contains(got, sub) {
+					t.Fatalf("formatCommittedUpdateError(%v) = %q, missing %q", tc.err, got, sub)
+				}
+			}
+			if strings.Contains(got, `C:\Users`) {
+				t.Fatalf("formatCommittedUpdateError leaked raw path: %q", got)
+			}
+		})
+	}
 }

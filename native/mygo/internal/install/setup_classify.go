@@ -6,8 +6,10 @@ import (
 	"encoding/binary"
 	"encoding/xml"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf16"
 )
@@ -210,4 +212,41 @@ func isLegacyLoginTaskXML(data []byte, sid string) bool {
 		base = base[idx+1:]
 	}
 	return strings.EqualFold(base, "YouYu.exe") && isLegacyBackgroundArg(task.Arguments)
+}
+
+func collectCommittedErrorReasons(err error, seen map[string]bool, out *[]string) {
+	if err == nil {
+		return
+	}
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, sub := range multi.Unwrap() {
+			collectCommittedErrorReasons(sub, seen, out)
+		}
+		return
+	}
+	var reason string
+	switch err.(type) {
+	case *os.LinkError, *os.PathError:
+		reason = "安装目录被占用或无法访问"
+	case syscall.Errno:
+		reason = "快捷方式或系统注册更新失败"
+	default:
+		reason = strings.TrimRight(strings.TrimSpace(strings.ReplaceAll(err.Error(), "\n", "；")), "。.")
+	}
+	if reason == "" || seen[reason] {
+		return
+	}
+	seen[reason] = true
+	*out = append(*out, reason)
+}
+
+// formatCommittedUpdateError surfaces the concrete user-readable failure reason
+// after an update swap has started while keeping the rollback/backup guidance.
+func formatCommittedUpdateError(err error) string {
+	var reasons []string
+	collectCommittedErrorReasons(err, map[string]bool{}, &reasons)
+	if len(reasons) == 0 {
+		return "新版启动失败，请检查原版本或备份。"
+	}
+	return "更新未能完成：" + strings.Join(reasons, "；") + "。\n\n请检查原版本或备份。"
 }

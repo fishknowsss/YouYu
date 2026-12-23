@@ -93,8 +93,9 @@ func (s *Business) start() error {
 			desktop.action(func() { desktop.applySettingsChangedLocked(st) })
 			desktop.scheduleTrayRefresh()
 		},
-		Endpoint:   endpoint,
-		TunnelCall: nativeTunnel,
+		Endpoint:             endpoint,
+		TunnelCall:           nativeTunnel,
+		DeferSettingsUpgrade: acceptingInstallation,
 	})
 	if err != nil {
 		finishFixture()

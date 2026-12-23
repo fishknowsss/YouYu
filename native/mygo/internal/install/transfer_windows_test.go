@@ -26,9 +26,18 @@ func TestMain(m *testing.M) {
 	if key == "" {
 		os.Exit(m.Run())
 	}
-	root, err := os.Getwd()
+	wd, err := os.Getwd()
 	path, e := os.Executable()
-	if err != nil || e != nil || !strings.HasPrefix(key, `Software\YouYu-Install-Test-`) ||
+	var root string
+	if e == nil {
+		switch {
+		case strings.EqualFold(filepath.Base(path), "YouYu.exe"):
+			root = filepath.Dir(filepath.Dir(path))
+		case strings.EqualFold(filepath.Base(path), "worker.test.exe"):
+			root = filepath.Dir(path)
+		}
+	}
+	if err != nil || e != nil || root == "" || !strings.HasPrefix(key, `Software\YouYu-Install-Test-`) ||
 		!strings.Contains(root, "TestWindowsInstallLifecycle") || filepath.Base(os.Getenv("APPDATA")) != "not-a-directory" {
 		os.Exit(10)
 	}
@@ -39,33 +48,46 @@ func TestMain(m *testing.M) {
 		os.Exit(11)
 	}
 	switch {
-	case path == w.exe() && len(os.Args) == 1:
+	case samePath(path, w.exe()) && len(os.Args) == 1:
 		// Only the production rollback path relaunches the old owner with no args.
-		if os.WriteFile("restored", []byte(info.Version), 0600) != nil {
+		if os.WriteFile(filepath.Join(root, "restored"), []byte(info.Version), 0600) != nil {
 			os.Exit(12)
 		}
-	case path == w.exe() && len(os.Args) == 2 && os.Args[1] == "--stage-fixture":
+	case samePath(path, w.exe()) && len(os.Args) == 2 && os.Args[1] == "--stage-fixture":
+		// Simulate a shortcut-launched older version (e.g. v2.0.5) whose CWD is
+		// w.dir and that spawns the updater without overriding cmd.Dir.
+		if !samePath(wd, w.dir) {
+			os.Exit(20)
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		pending, e := Start(ctx, exec.Command(stage, ApplyArgument), "staged "+info.Version)
 		cancel()
 		if e != nil {
 			os.Exit(13)
 		}
-		if os.WriteFile("worker.pid", []byte(strconv.Itoa(pending.cmd.Process.Pid)), 0600) != nil {
+		if os.WriteFile(filepath.Join(root, "worker.pid"), []byte(strconv.Itoa(pending.cmd.Process.Pid)), 0600) != nil {
 			pending.Abort()
 			os.Exit(14)
 		}
 		if pending.Commit() != nil || Confirm("old owner still running") != nil {
 			os.Exit(15)
 		}
-	case path == stage && len(os.Args) == 2 && os.Args[1] == ApplyArgument:
-		file, e := os.Open("update.archive")
+	case samePath(path, stage) && len(os.Args) == 2 && os.Args[1] == ApplyArgument:
+		// Verify the updater actually inherited w.dir from the shortcut-launched parent.
+		if !samePath(wd, w.dir) {
+			os.Exit(20)
+		}
+		file, e := os.Open(filepath.Join(root, "update.archive"))
 		if e != nil {
 			os.Exit(16)
 		}
 		committed := false
 		e = w.apply(file, info.Version, true, &committed)
 		file.Close()
+		afterWD, wdErr := os.Getwd()
+		if wdErr != nil || !samePath(afterWD, root) {
+			os.Exit(21)
+		}
 		if !committed && errors.Is(e, ErrWebViewBusy) {
 			os.Exit(19)
 		}
@@ -90,8 +112,10 @@ func checkWindowsUpdate(t *testing.T, ctx context.Context, w windowsLocation, im
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Launch the simulated previous app with CWD = w.dir to match the Start Menu
+	// and Desktop shortcuts created by shortcut_windows.go.
 	cmd := exec.Command(w.exe(), "--stage-fixture")
-	cmd.Dir = root
+	cmd.Dir = w.dir
 	cmd.Env = append(os.Environ(), transferKey+"="+w.key)
 	owner, err := Start(ctx, cmd, "old owner still running")
 	if err != nil {

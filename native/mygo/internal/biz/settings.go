@@ -107,13 +107,40 @@ func randomHex(nBytes int) string {
 }
 
 type SettingsStore struct {
-	mu       sync.Mutex
-	filePath string
-	current  *AppSettings
+	mu           sync.Mutex
+	filePath     string
+	current      *AppSettings
+	deferUpgrade bool
+	pendingSave  bool
 }
 
 func NewSettingsStore(baseDir string) *SettingsStore {
 	return &SettingsStore{filePath: filepath.Join(baseDir, settingsFileName)}
+}
+
+// SetDeferUpgrade prevents Read from writing an upgraded settingsVersion back
+// to disk until ConfirmUpgrade is called after the replacement build confirms
+// startup, preserving rollback compatibility with older versions.
+func (s *SettingsStore) SetDeferUpgrade(deferUpgrade bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deferUpgrade = deferUpgrade
+}
+
+// ConfirmUpgrade flushes any deferred settings schema upgrade to disk once an
+// installation has been acknowledged.
+func (s *SettingsStore) ConfirmUpgrade() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deferUpgrade = false
+	if !s.pendingSave {
+		return nil
+	}
+	if s.current == nil {
+		s.pendingSave = false
+		return nil
+	}
+	return s.writeLocked(*s.current)
 }
 
 type persistedSettings struct {
@@ -395,6 +422,12 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			def := defaultSettings()
+			if s.deferUpgrade {
+				stored := cloneSettings(def)
+				s.current = &stored
+				s.pendingSave = true
+				return def, nil
+			}
 			if wErr := s.writeLocked(def); wErr != nil {
 				return AppSettings{}, wErr
 			}
@@ -420,7 +453,11 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 		p.ActiveSubscriptionID != normalized.ActiveSubscriptionID ||
 		p.SystemProxyEnabled == nil || p.AdBlockEnabled == nil || !p.DNSEnhanced || !p.SnifferEnabled || !p.StrictRouteEnabled
 	if needsSave {
-		if err := s.writeLocked(normalized); err != nil {
+		if s.deferUpgrade {
+			stored := cloneSettings(normalized)
+			s.current = &stored
+			s.pendingSave = true
+		} else if err := s.writeLocked(normalized); err != nil {
 			return AppSettings{}, err
 		}
 	} else {
@@ -530,7 +567,7 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 		}
 	}
 	v.SubscriptionURL = v.LocalSubscriptionURL
-	if s.current != nil && settingsEqual(*s.current, v) {
+	if s.current != nil && !s.pendingSave && settingsEqual(*s.current, v) {
 		return nil
 	}
 	systemProxyEnabled := v.SystemProxyEnabled
@@ -571,6 +608,7 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 	}
 	stored := cloneSettings(v)
 	s.current = &stored
+	s.pendingSave = false
 	return nil
 }
 

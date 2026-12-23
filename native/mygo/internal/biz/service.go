@@ -25,21 +25,22 @@ type TunnelTarget struct {
 type TunnelFunc func(context.Context, string, TunnelTarget) error
 
 type Options struct {
-	DeviceKey         func() string
-	ResourcesDir      string
-	MihomoSHA256      string
-	DataDir           string
-	AppVersion        string
-	Update            func() AppUpdateSnapshot
-	OnSnapshot        func(AppSnapshot)
-	OnConnectivity    func(context.Context, ConnectivityProgress)
-	OnNodeTests       func(context.Context, NodeTestProgress)
-	GetOpenAtLogin    func() bool
-	SetOpenAtLogin    func(bool) error
-	OnSettingsChanged func(AppSettings)
-	Endpoint          string
-	TunnelCall        TunnelFunc
-	Platform          PlatformAdapter
+	DeviceKey            func() string
+	ResourcesDir         string
+	MihomoSHA256         string
+	DataDir              string
+	AppVersion           string
+	Update               func() AppUpdateSnapshot
+	OnSnapshot           func(AppSnapshot)
+	OnConnectivity       func(context.Context, ConnectivityProgress)
+	OnNodeTests          func(context.Context, NodeTestProgress)
+	GetOpenAtLogin       func() bool
+	SetOpenAtLogin       func(bool) error
+	OnSettingsChanged    func(AppSettings)
+	Endpoint             string
+	TunnelCall           TunnelFunc
+	Platform             PlatformAdapter
+	DeferSettingsUpgrade bool
 }
 
 type Service struct {
@@ -117,12 +118,16 @@ func NewService(opts Options) (*Service, error) {
 	if platform == nil {
 		platform = NewDefaultPlatformAdapter(opts.ResourcesDir)
 	}
+	settingsStore := NewSettingsStore(opts.DataDir)
+	if opts.DeferSettingsUpgrade {
+		settingsStore.SetDeferUpgrade(true)
+	}
 	s := &Service{
 		opts:       opts,
 		platform:   platform,
 		proxyRec:   filepath.Join(opts.DataDir, "proxy-ownership.plist"),
 		resumeFile: filepath.Join(opts.DataDir, "resume-update.json"),
-		settings:   NewSettingsStore(opts.DataDir),
+		settings:   settingsStore,
 		traffic:    &TrafficStore{filePath: filepath.Join(opts.DataDir, "local-usage.json"), localOnly: true},
 		health:     NewNodeHealthStore(opts.DataDir),
 		logs:       NewDiagnosticLogBuffer(),
@@ -189,6 +194,15 @@ func NewService(opts Options) (*Service, error) {
 	go s.runSubscriptionScheduler()
 
 	return s, nil
+}
+
+// ConfirmInstallation persists any deferred settings schema upgrade once the
+// replacement build has mounted and confirmed installation.
+func (s *Service) ConfirmInstallation() error {
+	if s == nil || s.settings == nil {
+		return nil
+	}
+	return s.settings.ConfirmUpgrade()
 }
 
 // An unsuccessful replacement must leave the resume record for the previous

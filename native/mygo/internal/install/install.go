@@ -132,7 +132,7 @@ func (p Plan) Apply(ctx context.Context, archive io.Reader) (err error) {
 		// A previous replacement ended before readiness was confirmed. Keep
 		// its known-good predecessor as the fallback for this attempt.
 		if err = renamePath(dest, filepath.Join(scratch, "unconfirmed")); err != nil {
-			return errors.Join(err, relaunch())
+			return errors.Join(errors.New("安装目录被占用，请退出 YouYu 后重试"), relaunch())
 		}
 		old = backup
 	} else if old != nil {
@@ -160,7 +160,7 @@ func (p Plan) Apply(ctx context.Context, archive io.Reader) (err error) {
 		return errors.Join(reason, relaunch())
 	}
 	if err = renamePath(stage, dest); err != nil {
-		return rollback(err, false, false)
+		return rollback(errors.New("无法写入安装目录，请检查目录占用或权限后重试"), false, false)
 	}
 	p.report(82, "正在更新快捷方式与系统注册...")
 	if p.Register != nil {

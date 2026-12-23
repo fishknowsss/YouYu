@@ -179,7 +179,7 @@ func (w windowsLocation) closeRunning(ctx context.Context) error {
 			sigCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(sigCtx, exe, QuitArgument)
-			cmd.Dir = w.dir
+			cmd.Dir = filepath.Dir(w.dir)
 			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 			_ = cmd.Run()
 			return nil
@@ -262,6 +262,14 @@ func restoreLegacy(archive, destination string) error {
 	return nil
 }
 
+func (w windowsLocation) leaveInstallDir() error {
+	parent := filepath.Dir(w.dir)
+	if err := os.MkdirAll(parent, 0755); err != nil {
+		return err
+	}
+	return os.Chdir(parent)
+}
+
 // WindowsSetup is called by the per-user, embedded-payload installer. No
 // caller-provided destination or command can be passed to the helper.
 func WindowsSetup(data string, version string) int {
@@ -269,6 +277,9 @@ func WindowsSetup(data string, version string) int {
 	if err != nil {
 		return 1
 	}
+	// Release any working-directory handle inherited from a shortcut-launched
+	// YouYu.exe before inspecting or renaming the installation directory.
+	_ = w.leaveInstallDir()
 	automatic := len(os.Args) == 2 && os.Args[1] == ApplyArgument
 	if !automatic {
 		if len(os.Args) != 1 {
@@ -284,7 +295,7 @@ func WindowsSetup(data string, version string) int {
 		if errors.Is(err, ErrWebViewBusy) {
 			message(ErrWebViewBusy.Error(), windows.MB_OK|windows.MB_ICONWARNING)
 		} else if committed {
-			message("新版启动失败，请检查原版本或备份。", windows.MB_OK|windows.MB_ICONWARNING)
+			message(formatCommittedUpdateError(err), windows.MB_OK|windows.MB_ICONWARNING)
 		}
 		return 1
 	}
@@ -296,6 +307,9 @@ func (w windowsLocation) apply(archive io.Reader, version string, automatic bool
 }
 
 func (w windowsLocation) applyWithProgress(archive io.Reader, version string, automatic bool, committed *bool, progress func(int, string)) error {
+	if err := w.leaveInstallDir(); err != nil {
+		return err
+	}
 	plan := Plan{
 		Target:      bundle.Windows,
 		Destination: w.dir,

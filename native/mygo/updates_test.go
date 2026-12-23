@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -77,9 +79,11 @@ func resetUpdatesTestState(t *testing.T) {
 	origVersion := productVersion
 	origClient := newUpdateClient
 	origCanApply := canApplyUpdateFn
+	origConfirm := confirmInstallationFn
 	origStage := stageUpdateFn
 	origPrepare := prepareUpdateFn
 	origQuit := quitAppFn
+	origAccepting := acceptingInstallation
 	origEngine := service.engine
 
 	service.closing.Store(false)
@@ -114,9 +118,12 @@ func resetUpdatesTestState(t *testing.T) {
 		productVersion = origVersion
 		newUpdateClient = origClient
 		canApplyUpdateFn = origCanApply
+		confirmInstallationFn = origConfirm
 		stageUpdateFn = origStage
 		prepareUpdateFn = origPrepare
 		quitAppFn = origQuit
+		acceptingInstallation = origAccepting
+		firstDesktop = sync.Once{}
 		service.mu.Lock()
 		service.engine = origEngine
 		service.mu.Unlock()
@@ -390,4 +397,85 @@ func TestInstallUpdateSyncQuitReentryNoDeadlock(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("synchronous quit callback deadlocked on updates.op")
 	}
+}
+
+func TestDesktopMountedConfirmsSettingsUpgradeOnlyAfterInstallAck(t *testing.T) {
+	rawV6 := []byte(`{"settingsVersion":6,"subscriptionUrl":"https://sub.example.com/v6","controllerSecret":"0123456789abcdef0123456789abcdef","mode":"rule","strategy":"auto","ruleProfile":"ruleset","systemProxyEnabled":true,"dnsEnhanced":true,"snifferEnabled":true,"tunEnabled":false,"strictRouteEnabled":true,"allowLan":false,"subscriptionRefreshIntervalHours":12}`)
+
+	newDeferredEngine := func(t *testing.T) (*biz.Service, string) {
+		t.Helper()
+		dir := t.TempDir()
+		settingsPath := filepath.Join(dir, "settings.json")
+		if err := os.WriteFile(settingsPath, rawV6, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		engine, err := biz.NewService(biz.Options{
+			DataDir:              dir,
+			ResourcesDir:         t.TempDir(),
+			AppVersion:           "2.2.0",
+			DeferSettingsUpgrade: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = engine.Close() })
+		if _, err := engine.CurrentSettings(); err != nil {
+			t.Fatal(err)
+		}
+		return engine, settingsPath
+	}
+
+	t.Run("failed-confirm-keeps-v6", func(t *testing.T) {
+		resetUpdatesTestState(t)
+		acceptingInstallation = true
+		engine, settingsPath := newDeferredEngine(t)
+		service.mu.Lock()
+		service.engine = engine
+		service.mu.Unlock()
+
+		confirmInstallationFn = func() error { return errors.New("pipe closed") }
+		quitted := false
+		quitAppFn = func() { quitted = true }
+
+		finishDesktopMount(true)
+		if !quitted {
+			t.Fatal("expected quitAppFn when confirmInstallation fails")
+		}
+		got, err := os.ReadFile(settingsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != string(rawV6) {
+			t.Fatalf("settings.json overwritten despite failed confirmation: %s", string(got))
+		}
+	})
+
+	t.Run("confirmed-install-persists-v7", func(t *testing.T) {
+		resetUpdatesTestState(t)
+		acceptingInstallation = true
+		updatePublicKey = ""
+		engine, settingsPath := newDeferredEngine(t)
+		service.mu.Lock()
+		service.engine = engine
+		service.mu.Unlock()
+
+		confirmed := false
+		confirmInstallationFn = func() error {
+			confirmed = true
+			return nil
+		}
+		quitAppFn = func() { t.Error("unexpected quit on successful install confirmation") }
+
+		finishDesktopMount(true)
+		if !confirmed {
+			t.Fatal("confirmInstallationFn was not called")
+		}
+		got, err := os.ReadFile(settingsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(got), `"settingsVersion":7`) {
+			t.Fatalf("settings.json was not upgraded to v7 after confirmation: %s", string(got))
+		}
+	})
 }

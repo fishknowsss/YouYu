@@ -9,7 +9,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +51,85 @@ func TestSettingsStoreNormalizationAndPersistence(t *testing.T) {
 	}
 	if reloaded.ControllerSecret != s.ControllerSecret || reloaded.Mode != "direct" || !reloaded.TUNEnabled || reloaded.SelectedNode != "JP-01" {
 		t.Fatalf("reloaded settings mismatch: %+v", reloaded)
+	}
+}
+
+func TestSettingsStoreDefersUpgradeUntilInstallConfirmed(t *testing.T) {
+	dir := t.TempDir()
+	rawV6 := []byte(`{"settingsVersion":6,"subscriptionUrl":"https://sub.example.com/v6","controllerSecret":"0123456789abcdef0123456789abcdef","mode":"rule","strategy":"auto","ruleProfile":"ruleset","systemProxyEnabled":true,"dnsEnhanced":true,"snifferEnabled":true,"tunEnabled":false,"strictRouteEnabled":true,"allowLan":false,"subscriptionRefreshIntervalHours":12}`)
+	settingsPath := filepath.Join(dir, settingsFileName)
+	if err := os.WriteFile(settingsPath, rawV6, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate startup during --finish-install before confirmInstallation() succeeds.
+	svc, err := NewService(Options{
+		DataDir:              dir,
+		ResourcesDir:         t.TempDir(),
+		AppVersion:           "2.2.0",
+		DeferSettingsUpgrade: true,
+		Platform:             testPlatform(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	// Reading settings / snapshot normalizes to v7 in memory but MUST NOT bump
+	// settingsVersion on disk yet so a rollback to v2.0.5 never hits errNewerProfile.
+	st, err := svc.CurrentSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.SettingsVersion != currentSettingsVersion || st.SubscriptionURL != "https://sub.example.com/v6" {
+		t.Fatalf("expected normalized in-memory v%d settings, got %+v", currentSettingsVersion, st)
+	}
+	if _, err := svc.ReadSnapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	onDiskBefore, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(onDiskBefore) != string(rawV6) {
+		t.Fatalf("settings.json modified before install confirmation: %s", string(onDiskBefore))
+	}
+
+	// Once installation is confirmed, the deferred v6->v7 upgrade is persisted cleanly.
+	if err := svc.ConfirmInstallation(); err != nil {
+		t.Fatal(err)
+	}
+	onDiskAfter, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted map[string]any
+	if err := json.Unmarshal(onDiskAfter, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if ver, _ := persisted["settingsVersion"].(float64); int(ver) != currentSettingsVersion {
+		t.Fatalf("expected persisted settingsVersion=%d after ConfirmInstallation, got %v", currentSettingsVersion, persisted["settingsVersion"])
+	}
+	// Repeating ConfirmInstallation is a no-op.
+	if err := svc.ConfirmInstallation(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fresh install without settings.json also defers initial creation until confirmed.
+	freshDir := t.TempDir()
+	freshStore := NewSettingsStore(freshDir)
+	freshStore.SetDeferUpgrade(true)
+	if _, err := freshStore.Read(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(freshDir, settingsFileName)); !os.IsNotExist(err) {
+		t.Fatalf("expected fresh settings.json deferred until confirmation, err=%v", err)
+	}
+	if err := freshStore.ConfirmUpgrade(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(freshDir, settingsFileName)); err != nil {
+		t.Fatalf("expected fresh settings.json written after ConfirmUpgrade, err=%v", err)
 	}
 }
 

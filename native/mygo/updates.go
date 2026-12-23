@@ -61,22 +61,27 @@ func desktopMounted(ok bool) {
 		return
 	}
 	firstDesktop.Do(func() {
-		go func() {
-			if acceptingInstallation {
-				if !ok || confirmInstallation() != nil {
-					mygo.App.Quit()
-					return
-				}
-			}
-			service.mu.Lock()
-			engine := service.engine
-			service.mu.Unlock()
-			if engine != nil {
-				_ = engine.ResumeAfterRestart(context.Background())
-			}
-			startUpdateScheduler()
-		}()
+		go finishDesktopMount(ok)
 	})
+}
+
+func finishDesktopMount(ok bool) {
+	if acceptingInstallation {
+		if !ok || confirmInstallationFn() != nil {
+			quitAppFn()
+			return
+		}
+	}
+	service.mu.Lock()
+	engine := service.engine
+	service.mu.Unlock()
+	if engine != nil {
+		if acceptingInstallation {
+			_ = engine.ConfirmInstallation()
+		}
+		_ = engine.ResumeAfterRestart(context.Background())
+	}
+	startUpdateScheduler()
 }
 
 func startUpdateScheduler() {
@@ -114,9 +119,10 @@ var (
 	newUpdateClient = func(key, target string, port int) updateClient {
 		return update.New(key, target, port)
 	}
-	canApplyUpdateFn = canApplyUpdate
-	stageUpdateFn    = stageUpdate
-	prepareUpdateFn  = func(ctx context.Context, version string) error {
+	canApplyUpdateFn      = canApplyUpdate
+	confirmInstallationFn = confirmInstallation
+	stageUpdateFn         = stageUpdate
+	prepareUpdateFn       = func(ctx context.Context, version string) error {
 		_, err := service.call(ctx, "prepareUpdate", version)
 		return err
 	}
