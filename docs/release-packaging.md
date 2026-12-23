@@ -18,7 +18,7 @@
 - `Check Mac TUN`：仅在需要真实提权验证 macOS XPC/TUN 路由时从 `main` 手动触发一次性托管 Mac。
 
 ## 发版步骤
-1. 更新 `package.json`、`package-lock.json`、`site/published.json`、`CHANGELOG.md`、`LOG.md`，执行 `npm run site:build` 与本地检查后推送 `main`。
+1. 更新 `package.json`、`package-lock.json`、`site/published.json`、`CHANGELOG.md`、`LOG.md`，执行 `npm run site:build`（界面有视觉变更时再执行 `npm run site:screenshots` 刷新 14 张明/暗截图与社交封面）与本地检查后推送 `main`。
 2. 等 `Validate` 在该提交通过，推送对应 `vX.Y.Z` 标签触发 `Build Desktop`。
 3. `Build Desktop` 通过后触发 `Publish GitHub Release` 公开 7 项资产。
 4. 本地下载 7 项已发布资产到 `release/`，运行：

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { renderSitePages } from './site-pages.mjs';
 
@@ -29,6 +29,20 @@ for (const asset of pngAssets) {
   const escaped = asset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   updated = updated.replace(new RegExp(`assets/${escaped}(?:\\?v=[a-f0-9]+)?`, 'g'), `assets/${asset}?v=${digest}`);
 }
+const screenshotDir = new URL('docs/screenshots/mac/', root);
+const screenshotFiles = (await readdir(screenshotDir)).filter((name) => name.endsWith('.webp')).sort();
+if (screenshotFiles.length === 0) throw new Error('缺少官网截图 docs/screenshots/mac/*.webp');
+const screenshotHash = createHash('sha256');
+for (const file of screenshotFiles) {
+  screenshotHash
+    .update(file)
+    .update('\0')
+    .update(await readFile(new URL(file, screenshotDir)));
+}
+const screenshotsDigest = screenshotHash.digest('hex').slice(0, 10);
+updated = updated
+  .replace(/screenshots\/mac\/([A-Za-z0-9._-]+\.webp)(?:\?v=[a-f0-9]+)?/g, `screenshots/mac/$1?v=${screenshotsDigest}`)
+  .replace(/data-screenshots-v="[^"]*"/, `data-screenshots-v="${screenshotsDigest}"`);
 const entries = JSON.parse(await readFile(new URL('docs/demo/entries.json', root), 'utf8'));
 const petEntry = entries['pet.tsx'].file;
 const petAtlas = entries['../src/renderer/assets/pet/youyu/main-spritesheet.webp'].file;

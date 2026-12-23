@@ -6,17 +6,20 @@
       ? 'dark'
       : 'light';
 
+  const screenshotsRev = document.querySelector('[data-screenshots-v]')?.dataset.screenshotsV || '';
+  const screenshotUrl = (file) => `screenshots/mac/${file}${screenshotsRev ? `?v=${screenshotsRev}` : ''}`;
+
   const getModeAsset = (name) => {
     const dark = getSiteTheme() === 'dark';
     if (name === 'easy') {
       return {
-        image: dark ? 'screenshots/mac/easy-dark.webp' : 'screenshots/mac/easy-light.webp',
+        image: screenshotUrl(dark ? 'easy-dark.webp' : 'easy-light.webp'),
         alt: 'YouYu macOS 简洁视图，380×420 紧凑窗口，显示连接状态和当前节点',
         caption: '简洁视图保留连接、当前节点和主要状态，适合日常快速使用。'
       };
     }
     return {
-      image: dark ? 'screenshots/mac/home-dark.webp' : 'screenshots/mac/home-light.webp',
+      image: screenshotUrl(dark ? 'home-dark.webp' : 'home-light.webp'),
       alt: 'YouYu macOS 专业视图，显示当前节点、延迟、流量和诊断',
       caption: '专业视图集中呈现节点、延迟、流量、网络设置和诊断记录。'
     };
@@ -117,7 +120,7 @@
   }
   function syncThemeImages(animate = false) {
     const dark = getSiteTheme() === 'dark';
-    if (petBackdrop) petBackdrop.src = dark ? 'screenshots/mac/home-dark.webp' : 'screenshots/mac/home-light.webp';
+    if (petBackdrop) petBackdrop.src = screenshotUrl(dark ? 'home-dark.webp' : 'home-light.webp');
     void showMode(currentMode, animate, true);
   }
   document.addEventListener('youyu:theme-change', () => syncThemeImages(true));

@@ -32,6 +32,7 @@
     "site:sync": "node scripts/sync-site-release.mjs",
     "site:check": "node scripts/sync-site-release.mjs --check",
     "site:build": "node scripts/build-site.mjs",
+    "site:screenshots": "node scripts/capture-site-screenshots.mjs",
     "site:deploy:cf": "wrangler deploy --config cloudflare/youyu-site/wrangler.toml",
     "dist:desktop": "node scripts/desktop.mjs release",
     "release:verify": "node scripts/release-sha256-manifest.mjs --verify",

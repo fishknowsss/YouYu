@@ -43,6 +43,14 @@ describe('release publication', () => {
       expect(urls).toContain(published.winDownload);
       expect(urls.every((url) => allowed.has(url))).toBe(true);
     }
+    const indexHtml = readFileSync('docs/index.html', 'utf8');
+    const revMatch = indexHtml.match(/data-screenshots-v="([a-f0-9]{10})"/);
+    expect(revMatch).not.toBeNull();
+    const screenshotUrls = [...indexHtml.matchAll(/screenshots\/mac\/[A-Za-z0-9._-]+\.webp(?:\?v=[a-f0-9]+)?/g)].map(
+      (m) => m[0]
+    );
+    expect(screenshotUrls.length).toBeGreaterThanOrEqual(3);
+    expect(screenshotUrls.every((url) => url.endsWith(`?v=${revMatch[1]}`))).toBe(true);
   });
 
   it('isolates the Ed25519 update key to assemble and keeps native builds unsigned', () => {

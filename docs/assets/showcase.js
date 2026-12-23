@@ -116,8 +116,9 @@ let frame;
 let ready = false;
 let timeout;
 let running = true;
+const screenshotsRev = preview?.dataset.screenshotsV || '';
 function sceneImage(slug) {
-  return `screenshots/mac/${slug}-${getTheme()}.webp`;
+  return `screenshots/mac/${slug}-${getTheme()}.webp${screenshotsRev ? `?v=${screenshotsRev}` : ''}`;
 }
 function describe(headline, copy, next = '') {
   const changed = title.textContent !== headline;
