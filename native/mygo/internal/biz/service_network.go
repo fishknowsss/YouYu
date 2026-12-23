@@ -14,6 +14,25 @@ func isPrivateIPv4(ip net.IP) bool {
 	return ip[0] == 10 || (ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31) || (ip[0] == 192 && ip[1] == 168)
 }
 
+func isVirtualLANInterface(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" {
+		return false
+	}
+	if tunnelIfaceRe.MatchString(lower) {
+		return true
+	}
+	for _, token := range []string{
+		"vethernet", "vmnet", "vmware", "virtualbox", "vboxnet",
+		"docker", "wsl", "hyper-v", "tailscale", "zerotier", "hamachi", "radmin",
+	} {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
+}
+
 func listLANIPv4Addresses() []string {
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -25,7 +44,7 @@ func listLANIPv4Addresses() []string {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagPointToPoint != 0 {
 			continue
 		}
-		if tunnelIfaceRe.MatchString(strings.TrimSpace(iface.Name)) {
+		if isVirtualLANInterface(iface.Name) {
 			continue
 		}
 		addrs, err := iface.Addrs()

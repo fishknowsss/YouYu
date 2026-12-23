@@ -767,4 +767,25 @@ func TestWindowsRetryableRenameErrorsAndReverseRestoreOrder(t *testing.T) {
 	if len(got) != 3 || got[0] != "ProxyEnable" || got[1] != "ProxyOverride" || got[2] != "ProxyServer" {
 		t.Fatalf("unexpected reverse restore order: %v", got)
 	}
+	override := proxyTarget(7890)["ProxyOverride"].Text
+	for _, mustKeep := range []string{"localhost", "127.*", "192.168.*", "*.local", "<local>"} {
+		if !strings.Contains(override, mustKeep) {
+			t.Fatalf("ProxyOverride missing local bypass %q: %s", mustKeep, override)
+		}
+	}
+	for _, forbidden := range []string{"*.cn", "*.bilibili.com", "*.qq.com", "*.taobao.com"} {
+		if strings.Contains(override, forbidden) {
+			t.Fatalf("ProxyOverride must not bypass public domain %q: %s", forbidden, override)
+		}
+	}
+	for _, virt := range []string{"vEthernet (WSL)", "VMware Network Adapter VMnet8", "Tailscale", "ZeroTier One", "YouYu"} {
+		if !isVirtualLANInterface(virt) {
+			t.Fatalf("expected virtual interface %q to be filtered", virt)
+		}
+	}
+	for _, phys := range []string{"以太网", "WLAN", "Ethernet 2"} {
+		if isVirtualLANInterface(phys) {
+			t.Fatalf("physical interface %q was misclassified as virtual", phys)
+		}
+	}
 }

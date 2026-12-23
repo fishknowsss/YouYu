@@ -3,12 +3,18 @@
 package main
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
 	"math"
 	"strings"
 	"sync"
 	"unsafe"
 
 	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
+	"golang.org/x/image/draw"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -19,15 +25,31 @@ const (
 	dwmwaWindowCornerPreference         = 33
 	dwmwcpRound                         = 2
 
+	wmSetIcon  = 0x0080
+	iconSmall  = 0
+	iconBig    = 1
+	imageIcon  = 1
+	lrShared   = 0x8000
+	smCxIcon   = 11
+	smCxSmIcon = 49
+
 	defaultWindowDPI uint32 = 96
 	maxWindowDPI     uint32 = 480
 )
 
 var (
-	setWindowPos          = desktopUser32.NewProc("SetWindowPos")
-	getDpiForWindow       = desktopUser32.NewProc("GetDpiForWindow")
-	desktopDwmapi         = windows.NewLazySystemDLL("dwmapi.dll")
-	dwmSetWindowAttribute = desktopDwmapi.NewProc("DwmSetWindowAttribute")
+	desktopKernel32        = windows.NewLazySystemDLL("kernel32.dll")
+	getModuleHandleW       = desktopKernel32.NewProc("GetModuleHandleW")
+	desktopShell32         = windows.NewLazySystemDLL("shell32.dll")
+	setCurrentProcessAUMID = desktopShell32.NewProc("SetCurrentProcessExplicitAppUserModelID")
+	setWindowPos           = desktopUser32.NewProc("SetWindowPos")
+	getDpiForWindow        = desktopUser32.NewProc("GetDpiForWindow")
+	getDpiForSystem        = desktopUser32.NewProc("GetDpiForSystem")
+	getSystemMetricsForDpi = desktopUser32.NewProc("GetSystemMetricsForDpi")
+	loadImageW             = desktopUser32.NewProc("LoadImageW")
+	sendMessageW           = desktopUser32.NewProc("SendMessageW")
+	desktopDwmapi          = windows.NewLazySystemDLL("dwmapi.dll")
+	dwmSetWindowAttribute  = desktopDwmapi.NewProc("DwmSetWindowAttribute")
 )
 
 type mainChromeState struct {
@@ -71,6 +93,163 @@ func windowDPI(hwnd uintptr) uint32 {
 		}
 	}
 	return defaultWindowDPI
+}
+
+func systemWindowDPI() uint32 {
+	if getDpiForSystem.Find() == nil {
+		if d, _, _ := getDpiForSystem.Call(); d != 0 {
+			return normalizeWindowDPI(uint32(d))
+		}
+	}
+	return defaultWindowDPI
+}
+
+func fallbackWindowIconSizes(dpi uint32) (big, small int) {
+	d := int(normalizeWindowDPI(dpi))
+	return (32*d + 48) / 96, (16*d + 48) / 96
+}
+
+func windowIconSizes(dpi uint32) (big, small int) {
+	big, small = fallbackWindowIconSizes(dpi)
+	d := uintptr(normalizeWindowDPI(dpi))
+	if getSystemMetricsForDpi.Find() == nil {
+		if n, _, _ := getSystemMetricsForDpi.Call(smCxIcon, d); n > 0 {
+			big = int(n)
+		}
+		if n, _, _ := getSystemMetricsForDpi.Call(smCxSmIcon, d); n > 0 {
+			small = int(n)
+		}
+	}
+	return big, small
+}
+
+func applyMainWindowIcons(hwnd uintptr, dpi uint32) {
+	if hwnd == 0 || getModuleHandleW.Find() != nil || loadImageW.Find() != nil || sendMessageW.Find() != nil {
+		return
+	}
+	hInst, _, _ := getModuleHandleW.Call(0)
+	if hInst == 0 {
+		return
+	}
+	big, small := windowIconSizes(dpi)
+	if hBig, _, _ := loadImageW.Call(hInst, 1, imageIcon, uintptr(big), uintptr(big), lrShared); hBig != 0 {
+		_, _, _ = sendMessageW.Call(hwnd, wmSetIcon, iconBig, hBig)
+	}
+	if hSmall, _, _ := loadImageW.Call(hInst, 1, imageIcon, uintptr(small), uintptr(small), lrShared); hSmall != 0 {
+		_, _, _ = sendMessageW.Call(hwnd, wmSetIcon, iconSmall, hSmall)
+	}
+}
+
+func configureProcessIdentity() {
+	if setCurrentProcessAUMID.Find() != nil {
+		return
+	}
+	appID := install.LoginValue
+	if verifyWindow && !liveNetworkCheck {
+		appID += ".check"
+	}
+	if ptr, err := windows.UTF16PtrFromString(appID); err == nil {
+		_, _, _ = setCurrentProcessAUMID.Call(uintptr(unsafe.Pointer(ptr)))
+	}
+}
+
+func themeSourceForPreference(pref string) mygo.ThemeSource {
+	switch strings.ToLower(strings.TrimSpace(pref)) {
+	case "dark":
+		return mygo.ThemeDark
+	case "light":
+		return mygo.ThemeLight
+	default:
+		return mygo.ThemeSystem
+	}
+}
+
+type trayIconCacheKey struct {
+	connected bool
+	size      int
+}
+
+var (
+	trayIconCacheMu sync.Mutex
+	trayIconCache   = map[trayIconCacheKey][]byte{}
+)
+
+func windowsTrayIconTargetSize() int {
+	_, small := windowIconSizes(systemWindowDPI())
+	if small < 16 {
+		return 16
+	}
+	if small > 64 {
+		return 64
+	}
+	return small
+}
+
+func scalePNGToSquare(raw []byte, size int) []byte {
+	if len(raw) == 0 || size <= 0 {
+		return raw
+	}
+	src, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return raw
+	}
+	b := src.Bounds()
+	if b.Dx() == size && b.Dy() == size {
+		return raw
+	}
+	premul := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			premul.SetRGBA(x-b.Min.X, y-b.Min.Y, color.RGBAModel.Convert(src.At(x, y)).(color.RGBA))
+		}
+	}
+	scaled := image.NewRGBA(image.Rect(0, 0, size, size))
+	draw.CatmullRom.Scale(scaled, scaled.Bounds(), premul, premul.Bounds(), draw.Src, nil)
+	out := image.NewNRGBA(image.Rect(0, 0, size, size))
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			c := scaled.RGBAAt(x, y)
+			if c.A == 0 {
+				continue
+			}
+			a := uint32(c.A)
+			out.SetNRGBA(x, y, color.NRGBA{
+				R: uint8(min(255, (uint32(c.R)*255+a/2)/a)),
+				G: uint8(min(255, (uint32(c.G)*255+a/2)/a)),
+				B: uint8(min(255, (uint32(c.B)*255+a/2)/a)),
+				A: c.A,
+			})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, out); err != nil {
+		return raw
+	}
+	return buf.Bytes()
+}
+
+func scaledWindowsTrayIcon(connected bool, raw []byte) ([]byte, int) {
+	size := windowsTrayIconTargetSize()
+	key := trayIconCacheKey{connected: connected, size: size}
+	trayIconCacheMu.Lock()
+	if cached := trayIconCache[key]; len(cached) > 0 {
+		trayIconCacheMu.Unlock()
+		return cached, size
+	}
+	trayIconCacheMu.Unlock()
+
+	scaled := scalePNGToSquare(raw, size)
+	trayIconCacheMu.Lock()
+	trayIconCache[key] = scaled
+	trayIconCacheMu.Unlock()
+	return scaled, size
+}
+
+func initNativeAppearance(pref string) {
+	if verifyWindow {
+		return
+	}
+	mygo.Theme.SetSource(themeSourceForPreference(pref))
 }
 
 func calcMinFrameSize(minContentW, minContentH int, frame, content mygo.Rectangle) (int, int) {
@@ -152,6 +331,11 @@ func applyImmersiveDarkMode(hwnd uintptr, dark bool) {
 }
 
 func applyNativeWindowAppearance(w *mygo.Window, pref string) {
+	if !verifyWindow {
+		// Sync MyGo's theme source so hidden-titlebar caption buttons, native
+		// tray menus, and window background brushes match the user's choice.
+		mygo.Theme.SetSource(themeSourceForPreference(pref))
+	}
 	if w == nil {
 		return
 	}
@@ -168,14 +352,16 @@ func configureMainChrome(w *mygo.Window) {
 	if w == nil {
 		return
 	}
+	pref := currentThemePreference()
 	mygo.RunOnMain(func() {
 		if w.IsDestroyed() {
 			return
 		}
 		hwnd := w.NativeHandle()
-		applyWindowCornerPreference(hwnd)
-		applyImmersiveDarkMode(hwnd, resolveNativeDarkMode("system", readWindowsAppsUseLightTheme))
 		dpi := windowDPI(hwnd)
+		applyWindowCornerPreference(hwnd)
+		applyMainWindowIcons(hwnd, dpi)
+		applyImmersiveDarkMode(hwnd, resolveNativeDarkMode(pref, readWindowsAppsUseLightTheme))
 		mainChromeMu.Lock()
 		getOrCreateMainChromeState(w).lastDPI = dpi
 		mainChromeMu.Unlock()
@@ -265,6 +451,7 @@ func syncMainWindowDPI(w *mygo.Window, minContentW, minContentH int) {
 		if prevDPI == 0 || prevDPI == dpi {
 			return
 		}
+		applyMainWindowIcons(w.NativeHandle(), dpi)
 		if !w.IsVisible() || w.IsMinimized() || w.IsMaximized() || w.IsFullScreen() {
 			return
 		}

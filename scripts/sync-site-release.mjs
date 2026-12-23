@@ -75,6 +75,8 @@ if (
 )
   throw new Error('页面缺少桌宠资源');
 
+const normalizeLF = (text) => text.replace(/\r\n/g, '\n');
+
 let pagesStale = false;
 for (const [file, content] of pages) {
   const path = new URL(`docs/${file}`, root);
@@ -82,13 +84,13 @@ for (const [file, content] of pages) {
     if (error.code === 'ENOENT') return '';
     throw error;
   });
-  if (existing !== content) {
+  if (normalizeLF(existing) !== normalizeLF(content)) {
     pagesStale = true;
     if (!process.argv.includes('--check')) await writeFile(path, content);
   }
 }
 if (process.argv.includes('--check')) {
-  if (pagesStale || updatedReadme !== readme) {
+  if (pagesStale || normalizeLF(updatedReadme) !== normalizeLF(readme)) {
     console.error('README or website release information or asset revisions are stale. Run npm run site:sync.');
     process.exitCode = 1;
   } else console.log(`README and website release v${version} and asset revisions are current.`);

@@ -79,6 +79,7 @@ func main() {
 	} else {
 		mygo.App.SetName("YouYu")
 	}
+	configureProcessIdentity()
 	quitOnly := len(os.Args) == 2 && os.Args[1] == install.QuitArgument && verification.parse == nil
 	if (!verifyWindow || liveNetworkCheck) && !mygo.App.RequestSingleInstanceLock() {
 		return
@@ -209,6 +210,8 @@ func newMainWindow(m metrics) *mygo.Window {
 	if runtime.GOOS == "darwin" {
 		options.TitleBarStyle = mygo.TitleBarHiddenInset
 		options.TrafficLightPosition = &mygo.Point{X: 24, Y: 19}
+	} else if runtime.GOOS == "windows" {
+		options.TitleBarHeight = 52
 	}
 	w := mygo.NewWindow(options)
 	configureMainChrome(w)

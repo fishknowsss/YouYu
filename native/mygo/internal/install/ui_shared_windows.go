@@ -884,14 +884,27 @@ func dialogHostWndProc(hwnd windows.HWND, msg uint32, wParam, lParam uintptr) ui
 			h.dpi = newDPI
 			h.layout = computeDialogLayout(newDPI)
 			h.rebuildResources(newDPI)
+			if h.iconBig != 0 {
+				_, _, _ = procSendMessageW.Call(uintptr(hwnd), wmSetIcon, 1, uintptr(h.iconBig))
+			}
+			if h.iconSmall != 0 {
+				_, _, _ = procSendMessageW.Call(uintptr(hwnd), wmSetIcon, 0, uintptr(h.iconSmall))
+			}
 			style := uint32(wsOverlapped | wsCaption | wsSysMenu | wsMinimizeBox)
 			rc := winRect{Right: scalePx(dialogLogicalW, newDPI), Bottom: scalePx(dialogLogicalH, newDPI)}
 			adjustRectForDPI(&rc, style, newDPI)
-			var cur winRect
-			_, _, _ = procGetWindowRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&cur)))
+			var posX, posY int32
+			if lParam != 0 {
+				suggested := (*winRect)(nativeAddr(lParam))
+				posX, posY = suggested.Left, suggested.Top
+			} else {
+				var cur winRect
+				_, _, _ = procGetWindowRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&cur)))
+				posX, posY = cur.Left, cur.Top
+			}
 			_, _, _ = procSetWindowPos.Call(
 				uintptr(hwnd), 0,
-				uintptr(cur.Left), uintptr(cur.Top),
+				uintptr(posX), uintptr(posY),
 				uintptr(rc.Right-rc.Left), uintptr(rc.Bottom-rc.Top),
 				swpNoZOrder|swpNoActivate,
 			)

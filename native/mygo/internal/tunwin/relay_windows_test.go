@@ -71,6 +71,19 @@ func TestStagedCoreVerificationACLAndJunctionRejection(t *testing.T) {
 		t.Logf("skipping mklink /J sub-assertion: %v %s", err, out)
 	}
 
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		// createPrivateWorkDir restricts the directory DACL to SY/BA only, so
+		// post-creation handle inspection requires an elevated administrator token.
+		if _, err := windows.SecurityDescriptorFromString(privateWorkDirSDDL); err != nil {
+			t.Fatalf("invalid privateWorkDirSDDL: %v", err)
+		}
+		if _, err := windows.SecurityDescriptorFromString(privateFileSDDL); err != nil {
+			t.Fatalf("invalid privateFileSDDL: %v", err)
+		}
+		t.Log("skipping SY/BA-locked privateWorkDir creation and staging subtests without elevation")
+		return
+	}
+
 	destBase := t.TempDir()
 	workDir, err := createPrivateWorkDir(destBase)
 	if err != nil {
@@ -92,10 +105,6 @@ func TestStagedCoreVerificationACLAndJunctionRejection(t *testing.T) {
 		}
 	}
 
-	if !windows.GetCurrentProcessToken().IsElevated() {
-		t.Log("skipping write-inside-SY/BA-dir subtest without elevation")
-		return
-	}
 	if _, _, err := stageVerifiedCore(srcPath, workDir, strings.Repeat("0", 64)); err == nil {
 		t.Fatal("tampered core accepted")
 	}

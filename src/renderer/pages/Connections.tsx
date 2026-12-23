@@ -75,7 +75,7 @@ export function deriveRuleInputForConnection(
     return { type: 'DOMAIN-SUFFIX', value, action };
   }
   const processName = conn.process?.trim();
-  if (processName) {
+  if (processName && !/^mihomo(?:\.exe)?$/i.test(processName)) {
     return { type: 'PROCESS-NAME', value: processName, action };
   }
   return null;

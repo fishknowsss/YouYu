@@ -40,6 +40,10 @@ func TestWindowsShellRegistration(t *testing.T) {
 	if err != nil || !samePath(workDir, filepath.Dir(w.dir)) {
 		t.Fatalf("shortcut working directory = %q (err=%v), want parent %q (must never hold w.dir)", workDir, err, filepath.Dir(w.dir))
 	}
+	aumid, err := shortcutAppUserModelID(w.link)
+	if err != nil || aumid != LoginValue {
+		t.Fatalf("shortcut AppUserModelID = %q (err=%v), want %q", aumid, err, LoginValue)
+	}
 	if err := w.register("2.0.1"); err != nil {
 		t.Fatal(err)
 	}
@@ -271,5 +275,40 @@ if (!$cmd.Module.ModuleBase.StartsWith($PSHOME, [StringComparison]::OrdinalIgnor
 	}
 	if out, e := cmd.CombinedOutput(); e != nil {
 		t.Fatal(e, string(out))
+	}
+}
+
+func TestCleanDownloadMatchesShortTempPath(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "long temp folder with spaces")
+	if err := os.MkdirAll(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ptr, err := windows.UTF16PtrFromString(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shortBuf, longBuf := make([]uint16, 32768), make([]uint16, 32768)
+	if _, err := windows.GetShortPathName(ptr, &shortBuf[0], uint32(len(shortBuf))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := windows.GetLongPathName(ptr, &longBuf[0], uint32(len(longBuf))); err != nil {
+		t.Fatal(err)
+	}
+	shortBase := windows.UTF16ToString(shortBuf)
+	longBase := windows.UTF16ToString(longBuf)
+	t.Setenv("TMP", shortBase)
+	t.Setenv("TEMP", shortBase)
+
+	dlDir := filepath.Join(longBase, "YouYu-update-test123")
+	if err := os.MkdirAll(dlDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dlFile := filepath.Join(dlDir, "YouYu-2.2.2-x64.exe")
+	if err := os.WriteFile(dlFile, []byte("stub"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	CleanDownload(dlFile, "2.2.2")
+	if _, err := os.Stat(dlDir); !os.IsNotExist(err) {
+		t.Fatalf("CleanDownload failed when TEMP is 8.3 short path (short=%q long=%q): err=%v", shortBase, longBase, err)
 	}
 }

@@ -347,7 +347,11 @@ func launchForToken(ctx context.Context, id string, elevated bool) (windows.Hand
 		return 0, errPeer
 	}
 	file, _ := windows.UTF16PtrFromString(exe)
-	dir, _ := windows.UTF16PtrFromString(filepath.Dir(exe))
+	workDir := filepath.Dir(exe)
+	if parent := filepath.Dir(workDir); parent != "" && parent != workDir {
+		workDir = parent
+	}
+	dir, _ := windows.UTF16PtrFromString(workDir)
 	if elevated {
 		// Keep the same isolated helper and handshake, without another runas.
 		args, _ := windows.UTF16PtrFromString(windows.ComposeCommandLine([]string{exe, Argument, id}))

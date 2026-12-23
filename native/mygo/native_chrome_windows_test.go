@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"image/png"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -103,5 +105,45 @@ func TestCalcDPICorrectedContentBounds(t *testing.T) {
 	got = calcDPICorrectedContentBounds(shrunk, 380, 420, mygo.Rectangle{})
 	if got != (mygo.Rectangle{X: 200, Y: 120, Width: 380, Height: 420}) {
 		t.Fatalf("empty work area altered origin: got %+v", got)
+	}
+}
+
+func TestThemeSourceAndWindowIconScaling(t *testing.T) {
+	for _, tc := range []struct {
+		pref string
+		want mygo.ThemeSource
+	}{
+		{"dark", mygo.ThemeDark},
+		{" DARK ", mygo.ThemeDark},
+		{"light", mygo.ThemeLight},
+		{"system", mygo.ThemeSystem},
+		{"", mygo.ThemeSystem},
+	} {
+		if got := themeSourceForPreference(tc.pref); got != tc.want {
+			t.Fatalf("themeSourceForPreference(%q) = %q, want %q", tc.pref, got, tc.want)
+		}
+	}
+
+	for _, tc := range []struct {
+		dpi        uint32
+		big, small int
+	}{
+		{96, 32, 16},
+		{120, 40, 20},
+		{144, 48, 24},
+		{192, 64, 32},
+	} {
+		big, small := fallbackWindowIconSizes(tc.dpi)
+		if big != tc.big || small != tc.small {
+			t.Fatalf("fallbackWindowIconSizes(%d) = (%d, %d), want (%d, %d)", tc.dpi, big, small, tc.big, tc.small)
+		}
+	}
+
+	for _, sz := range []int{16, 20, 24, 32} {
+		out := scalePNGToSquare(windowsTrayIcon, sz)
+		cfg, err := png.DecodeConfig(bytes.NewReader(out))
+		if err != nil || cfg.Width != sz || cfg.Height != sz {
+			t.Fatalf("scalePNGToSquare(%d) => %dx%d err=%v", sz, cfg.Width, cfg.Height, err)
+		}
 	}
 }

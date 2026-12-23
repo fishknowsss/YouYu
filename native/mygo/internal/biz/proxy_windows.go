@@ -37,7 +37,9 @@ func proxyTarget(port int) map[string]proxyValue {
 	for n := 16; n <= 31; n++ {
 		exclusions = append(exclusions, fmt.Sprintf("172.%d.*", n))
 	}
-	exclusions = append(exclusions, "192.168.*", "*.local", "*.lan", "*.cn", "*.qq.com", "*.tencent.com", "*.weixin.qq.com", "*.wechat.com", "*.alipay.com", "*.taobao.com", "*.tmall.com", "*.jd.com", "*.bilibili.com", "<local>")
+	// Keep bypass strictly to local/LAN addresses so Global Mode and user
+	// custom PROXY rules are never bypassed by WinINET for public domains.
+	exclusions = append(exclusions, "192.168.*", "*.local", "*.lan", "<local>")
 	return map[string]proxyValue{
 		"ProxyEnable":   {Kind: registry.DWORD, Number: 1},
 		"ProxyServer":   {Kind: registry.SZ, Text: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))},

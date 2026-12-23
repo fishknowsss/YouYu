@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
+import { verifiedRuntime } from '../native/mygo/product/runtime.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const native = join(root, 'native/mygo');
@@ -98,7 +99,32 @@ switch (action) {
   case 'product': {
     if ((action === 'product' && !built) || action === 'race') build();
     if (action === 'race') process.env.YOUYU_ART_ROOT = join(resources, 'web');
-    if (existsSync(join(resources, win ? 'mihomo.exe' : 'mihomo'))) process.env.YOUYU_MIHOMO_DIR = resources;
+    const cachedCore = join(resources, win ? 'mihomo.exe' : 'mihomo');
+    if (existsSync(cachedCore)) {
+      const runtimeDir = join(native, '.cache/runtime');
+      const hasLeanArtifacts =
+        existsSync(join(runtimeDir, win ? 'mihomo-lean.exe' : 'mihomo-lean')) &&
+        existsSync(join(runtimeDir, 'mihomo-lean.json')) &&
+        existsSync(join(runtimeDir, 'mihomo-source.tar.gz')) &&
+        existsSync(join(resources, 'YouYu.json'));
+      let coreFresh = false;
+      if (hasLeanArtifacts) {
+        try {
+          const expected = verifiedRuntime().binarySha256;
+          const recorded = JSON.parse(readFileSync(join(resources, 'YouYu.json'), 'utf8')).coreSha256;
+          coreFresh = Boolean(expected) && recorded === expected;
+        } catch {
+          coreFresh = false;
+        }
+      }
+      if (coreFresh) {
+        process.env.YOUYU_MIHOMO_DIR = resources;
+      } else {
+        console.warn(
+          '[youyu] 跳过过期缓存内核（与当前内核源码或 manifest 不符）；如需运行含活核单测，请先执行 npm run build:core && npm run build'
+        );
+      }
+    }
     if (action === 'product') {
       if (win) {
         process.env.YOUYU_RUN_PRODUCT = '1';

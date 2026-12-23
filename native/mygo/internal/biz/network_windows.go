@@ -27,12 +27,18 @@ func defaultUplink() (name, signature string, err error) {
 		if windows.GetIfEntry2Ex(windows.MibIfEntryNormalWithoutStatistics, &nic) != nil || nic.OperStatus != windows.IfOperStatusUp {
 			continue
 		}
+		if nic.TunnelType != 0 || nic.InterfaceAndOperStatusFlags&0x02 != 0 {
+			continue
+		}
 		switch nic.Type {
 		case windows.IF_TYPE_ETHERNET_CSMACD, windows.IF_TYPE_IEEE80211, 243, 244: // Ethernet, Wi-Fi, WWAN
 		default:
 			continue
 		}
 		alias := windows.UTF16ToString(nic.Alias[:])
+		if isVirtualLANInterface(alias) {
+			continue
+		}
 		if _, invalid := ValidatePhysicalInterface(alias); invalid != nil {
 			continue
 		}
@@ -42,6 +48,9 @@ func defaultUplink() (name, signature string, err error) {
 			continue
 		}
 		score := uint64(route.Metric) + uint64(ip.Metric)
+		if nic.InterfaceAndOperStatusFlags&0x01 == 0 { // prefer hardware NICs over software virtual adapters
+			score += 1 << 44
+		}
 		if family != windows.AF_INET {
 			score += 1 << 40
 		}

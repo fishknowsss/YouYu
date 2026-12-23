@@ -2,6 +2,15 @@
 
 > 仅保留最近版本记录（2.2.0 及以后）。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 及 2026-12-22 云/下载/官网重构已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)。
 
+# 2026-12-24，Windows 实机深度审查与原生图标/主题/网络/工具链修复
+
+在 Windows 11 x64 本机完成全链路核查与修复，覆盖图标清晰度、原生明暗主题、网络规则及本地开发验证链路：
+
+- **高 DPI 多尺寸原生图标与身份标识**：以 1254px 主图经预乘 Lanczos-3 重制 `icon-windows.ico`（11 档 DPI 帧：`16–256`、无裁边阴影与 macOS 框底）；`native_chrome_windows.go` 启动及跨屏 DPI 变更时通过 `LoadImageW` + `WM_SETICON` 按 `GetSystemMetricsForDpi` 加载 1:1 大小图标，托盘按 `SM_CXSMICON` 预乘缩放并缓存去重；`main.go` 与 `shortcut_windows.go` 对齐进程与快捷方式 `AppUserModelID`（`studio.youyu.proxy`）；`ui_shared_windows.go` 在 `WM_DPICHANGED` 同步刷新安装器图标与建议矩形。
+- **原生主题、标题栏与浮窗体验**：`native_chrome_windows.go` / `desktop.go` 同步调用 `mygo.Theme.SetSource` 并同时监听 `mygo.Theme.OnUpdated`，修复浅/深色切换后 Windows 原生标题栏按钮失步及自定义颜色模式不同步；`main.go` 对齐 `TitleBarHeight = 52`，`shell.css` 将简洁视图切换胶囊左置避让窗口控制区，`material.css` 补全 `Segoe UI Variable` / `Microsoft YaHei UI` 字体栈；`desktop_window.go` 为 Windows 通知窗启用 `Panel: true`（`WS_EX_TOOLWINDOW`），`fullscreen_windows.go` 跳过自有通知窗与零面积幽灵窗。
+- **代理绕过、虚拟网卡、规则与安装器加固**：`proxy_windows.go` 清除硬编码公网国内域名 `ProxyOverride`，仅保留本地/局域网回环绕过；`service_network.go` / `network_windows.go` 过滤 Hyper-V/WSL/Docker/VMware/Tailscale 等虚拟与隧道网卡并降权非物理接口；`Connections.tsx` 排除 `mihomo`/`mihomo.exe` 一键生成进程规则；`install.go` / `rename_windows.go` 用 `samePath` 与重试删除修复 8.3 短路径 `%TEMP%` 清理失败；`tunwin/client_windows.go` 将提权工作目录移至安装目录父级。
+- **Windows 工具链与全量实机验证**：补齐 `.gitattributes`（LF）与 `sync-site-release.mjs` 换行归一化、`desktop.mjs` 陈旧缓存内核校验与 `relay_windows_test.go` 非提权守卫；Windows 11 本机全量通过 `build:core`、`validate:mihomo`、`build`、`test:payload`、`npm test`（Vitest 40/40 331 例 + Go 含真实 Mihomo 活核双标签全包）、PowerShell 5.1 边界测试、`test:install`、`YOUYU_VERIFY_APPEARANCE=1 test:window`（实拍明/暗界面核验）、`typecheck`、`lint`、`format:check`、`vet`、`validate:repo` 及 `darwin/arm64` 交叉编译检查。
+
 # 2026-12-24，2.2.2 正式发布完成
 
 `v2.2.2` 指向 `771ed197b0573d2f5e74cabf2bdc84f39e0c33b2`，主干 Validate `51398541142`（`checks` 1m1s、`windows-cleanup` 1m3s、`desktop (windows-latest)` 6m4s、`desktop (macos-15)` 6m18s）、Build Desktop `51399945549`（macOS 2m28s、Windows 3m55s、Ed25519 签名封存 18s）与 Publish GitHub Release `51401023515`（53s）均一次通过。

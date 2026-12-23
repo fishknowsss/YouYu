@@ -97,11 +97,13 @@ describe('Connections helpers', () => {
       value: 'api.github.com',
       action: 'PROXY'
     });
-    expect(deriveRuleInputForConnection({ host: '8.8.8.8', process: 'mihomo' }, 'REJECT')).toEqual({
+    expect(deriveRuleInputForConnection({ host: '8.8.8.8', process: 'Steam.exe' }, 'REJECT')).toEqual({
       type: 'PROCESS-NAME',
-      value: 'mihomo',
+      value: 'Steam.exe',
       action: 'REJECT'
     });
+    expect(deriveRuleInputForConnection({ host: '8.8.8.8', process: 'mihomo.exe' }, 'REJECT')).toBeNull();
+    expect(deriveRuleInputForConnection({ host: '8.8.8.8', process: 'mihomo' }, 'DIRECT')).toBeNull();
     expect(deriveRuleInputForConnection({ host: '1.1.1.1' }, 'DIRECT')).toBeNull();
   });
 });

@@ -47,6 +47,24 @@ func removeAllWithRetry(path string) error {
 	}
 }
 
+func removeFileWithRetry(path string) error {
+	deadline := time.Now().Add(4 * time.Second)
+	delay := 80 * time.Millisecond
+	for {
+		err := os.Remove(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if !isTransientLock(err) || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(delay)
+		if delay < 250*time.Millisecond {
+			delay += 40 * time.Millisecond
+		}
+	}
+}
+
 func isTransientLock(err error) bool {
 	return errors.Is(err, os.ErrPermission) ||
 		errors.Is(err, windows.ERROR_ACCESS_DENIED) ||

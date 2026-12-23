@@ -79,6 +79,8 @@ type Desktop struct {
 	menu                 *mygo.Menu
 	renderedTray         traySnapshotView
 	trayTitle            string
+	trayIconState        uint8 // 0=unset, 1=disconnected, 2=connected
+	trayIconSize         int
 	lastRuntime          biz.RuntimeStats
 	lastTrayClick        time.Time
 	pendingTray          atomic.Pointer[trayRefresh]
@@ -384,6 +386,7 @@ func initDesktop(d *Desktop) error {
 	d.state, d.petVisible = "edgeRight", true
 	d.petEvents = make(chan petInput, 32)
 	d.mainMetrics = m
+	initNativeAppearance(currentThemePreference())
 	d.openedAtLogin = mygo.App.WasOpenedAtLogin() || backgroundRequest(os.Args[1:])
 	// A login item can own just the tray. Creating even a hidden primary
 	// window starts a full browser process tree.
@@ -427,21 +430,26 @@ func initDesktop(d *Desktop) error {
 		OpenAtLogin:    !verifyWindow && mygo.App.OpenAtLogin(),
 	}
 	d.menu = mygo.NewMenu(buildProductTrayItems(d, d.renderedTray))
-	d.tray, err = mygo.NewTray(mygo.TrayOptions{ID: "youyu", Icon: trayIcon(false), IconIsTemplate: runtime.GOOS == "darwin", ToolTip: "YouYu · 未连接", Menu: d.menu})
+	initialIcon, initialIconSize := trayIconWithSize(false)
+	d.tray, err = mygo.NewTray(mygo.TrayOptions{ID: "youyu", Icon: initialIcon, IconIsTemplate: runtime.GOOS == "darwin", ToolTip: "YouYu · 未连接", Menu: d.menu})
 	if err != nil {
 		return fmt.Errorf("create tray: %w", err)
 	}
+	d.trayIconState = 1
+	d.trayIconSize = initialIconSize
 	configureTrayMonospacedDigits()
 	if runtime.GOOS == "windows" {
-		d.tray.OnClick(func() { d.action(d.toggleMainFromTray) })
-		d.tray.OnRightClick(func() { d.action(d.refreshLoginItem) })
-		d.tray.OnAppearanceChange(func() {
+		syncSystemAppearance := func() {
 			d.action(func() {
 				if d.main != nil && currentThemePreference() == "system" {
 					applyNativeWindowAppearance(d.main, "system")
 				}
 			})
-		})
+		}
+		d.tray.OnClick(func() { d.action(d.toggleMainFromTray) })
+		d.tray.OnRightClick(func() { d.action(d.refreshLoginItem) })
+		d.tray.OnAppearanceChange(syncSystemAppearance)
+		mygo.Theme.OnUpdated(syncSystemAppearance)
 	}
 	go d.trayRefreshWorker()
 	d.scheduleTrayRefresh()
@@ -468,7 +476,12 @@ func initDesktop(d *Desktop) error {
 		}
 	})
 	d.watchPower()
-	mygo.Screen.OnDisplaysChanged(func() { d.action(d.refreshPetDisplay) })
+	mygo.Screen.OnDisplaysChanged(func() {
+		d.action(func() {
+			d.refreshPetDisplay()
+			d.syncTrayIconLocked(d.renderedTray.Status == "running", false)
+		})
+	})
 	go d.run()
 	return nil
 }
@@ -702,17 +715,23 @@ var windowsTrayIcon []byte
 //go:embed assets/tray-windows-disconnected.png
 var windowsTrayDisconnectedIcon []byte
 
-func trayIcon(connected bool) []byte {
+func trayIconWithSize(connected bool) ([]byte, int) {
 	if runtime.GOOS == "windows" {
+		raw := windowsTrayIcon
 		if !connected {
-			return windowsTrayDisconnectedIcon
+			raw = windowsTrayDisconnectedIcon
 		}
-		return windowsTrayIcon
+		return scaledWindowsTrayIcon(connected, raw)
 	}
 	if !connected {
-		return menuBarDisconnectedIcon
+		return menuBarDisconnectedIcon, 0
 	}
-	return menuBarIcon
+	return menuBarIcon, 0
+}
+
+func trayIcon(connected bool) []byte {
+	icon, _ := trayIconWithSize(connected)
+	return icon
 }
 
 func (d *Desktop) runTrayOperation(method string) {

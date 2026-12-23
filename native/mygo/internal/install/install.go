@@ -242,10 +242,10 @@ func CleanDownload(file, version string) {
 		return
 	}
 	tmp, err := filepath.Abs(os.TempDir())
-	if err != nil || !strings.EqualFold(filepath.Dir(parent), tmp) {
+	if err != nil || !samePath(filepath.Dir(parent), tmp) {
 		return
 	}
-	if os.Remove(file) == nil {
+	if removeFileWithRetry(file) == nil {
 		_ = os.Remove(parent)
 	}
 }

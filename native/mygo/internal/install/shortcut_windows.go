@@ -12,9 +12,58 @@ import (
 )
 
 var (
-	createInstance = windows.NewLazySystemDLL("ole32.dll").NewProc("CoCreateInstance")
-	shChangeNotify = windows.NewLazySystemDLL("shell32.dll").NewProc("SHChangeNotify")
+	createInstance   = windows.NewLazySystemDLL("ole32.dll").NewProc("CoCreateInstance")
+	propVariantClear = windows.NewLazySystemDLL("ole32.dll").NewProc("PropVariantClear")
+	shChangeNotify   = windows.NewLazySystemDLL("shell32.dll").NewProc("SHChangeNotify")
 )
+
+type propertyKey struct {
+	fmtid windows.GUID
+	pid   uint32
+}
+
+// PROPVARIANT on windows/amd64 (24 bytes): vt=31 (VT_LPWSTR) holds a UTF-16 pointer in val.
+type propVariant struct {
+	vt        uint16
+	reserved1 uint16
+	reserved2 uint16
+	reserved3 uint16
+	val       uintptr
+	pad       uintptr
+}
+
+const vtLPWSTR = 31
+
+func appUserModelPropertyKey() propertyKey {
+	// PKEY_AppUserModel_ID: {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5
+	fmtid, _ := windows.GUIDFromString("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}")
+	return propertyKey{fmtid: fmtid, pid: 5}
+}
+
+func setShortcutAppUserModelID(link *comObject, appID string) {
+	if link == nil || appID == "" {
+		return
+	}
+	iidStore, _ := windows.GUIDFromString("{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}")
+	var store *comObject
+	hr, _, _ := syscall.SyscallN(link.methods[0], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(&iidStore)), uintptr(unsafe.Pointer(&store)))
+	if int32(hr) < 0 || store == nil {
+		return
+	}
+	defer store.release()
+	appIDW, err := windows.UTF16PtrFromString(appID)
+	if err != nil {
+		return
+	}
+	key := appUserModelPropertyKey()
+	pv := propVariant{vt: vtLPWSTR, val: uintptr(unsafe.Pointer(appIDW))}
+	// IPropertyStore vtable: 5=GetValue, 6=SetValue, 7=Commit.
+	hr, _, _ = syscall.SyscallN(store.methods[6], uintptr(unsafe.Pointer(store)), uintptr(unsafe.Pointer(&key)), uintptr(unsafe.Pointer(&pv)))
+	if int32(hr) >= 0 {
+		_, _, _ = syscall.SyscallN(store.methods[7], uintptr(unsafe.Pointer(store)))
+	}
+	runtime.KeepAlive(appIDW)
+}
 
 func notifyShellIconRefresh() {
 	// SHCNE_ASSOCCHANGED (0x08000000), SHCNF_IDLIST (0x0000) flushes Explorer/Start Menu icon cache.
@@ -109,11 +158,70 @@ func shortcut(path, exe string) (string, error) {
 	_, _, _ = syscall.SyscallN(link.methods[9], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(dirW)))
 	_, _, _ = syscall.SyscallN(link.methods[17], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(exeW)), 0)
 	_, _, _ = syscall.SyscallN(link.methods[7], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(descW)))
+	setShortcutAppUserModelID(link, LoginValue)
 	hr, _, _ = syscall.SyscallN(file.methods[6], uintptr(unsafe.Pointer(file)), uintptr(unsafe.Pointer(pathW)), 1)
 	if int32(hr) < 0 {
 		return "", fail
 	}
 	return exe, nil
+}
+
+func shortcutAppUserModelID(path string) (string, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED); err != nil && !errors.Is(err, syscall.Errno(1)) {
+		return "", err
+	}
+	defer windows.CoUninitialize()
+
+	clsid, _ := windows.GUIDFromString("{00021401-0000-0000-C000-000000000046}")
+	iid, _ := windows.GUIDFromString("{000214F9-0000-0000-C000-000000000046}")
+	persist, _ := windows.GUIDFromString("{0000010B-0000-0000-C000-000000000046}")
+	iidStore, _ := windows.GUIDFromString("{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}")
+	var link, file, store *comObject
+	fail := errors.New("无法访问开始菜单快捷方式")
+	hr, _, _ := createInstance.Call(uintptr(unsafe.Pointer(&clsid)), 0, 1, uintptr(unsafe.Pointer(&iid)), uintptr(unsafe.Pointer(&link)))
+	if int32(hr) < 0 || link == nil {
+		return "", fail
+	}
+	defer link.release()
+	hr, _, _ = syscall.SyscallN(link.methods[0], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(&persist)), uintptr(unsafe.Pointer(&file)))
+	if int32(hr) < 0 || file == nil {
+		return "", fail
+	}
+	defer file.release()
+	pathW, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return "", err
+	}
+	hr, _, _ = syscall.SyscallN(file.methods[5], uintptr(unsafe.Pointer(file)), uintptr(unsafe.Pointer(pathW)), 0)
+	if int32(hr) < 0 {
+		return "", fail
+	}
+	hr, _, _ = syscall.SyscallN(link.methods[0], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(&iidStore)), uintptr(unsafe.Pointer(&store)))
+	if int32(hr) < 0 || store == nil {
+		return "", fail
+	}
+	defer store.release()
+	key := appUserModelPropertyKey()
+	var pv propVariant
+	hr, _, _ = syscall.SyscallN(store.methods[5], uintptr(unsafe.Pointer(store)), uintptr(unsafe.Pointer(&key)), uintptr(unsafe.Pointer(&pv)))
+	if int32(hr) < 0 {
+		return "", fail
+	}
+	defer func() {
+		if propVariantClear.Find() == nil {
+			_, _, _ = propVariantClear.Call(uintptr(unsafe.Pointer(&pv)))
+		}
+	}()
+	if pv.vt != vtLPWSTR || pv.val == 0 {
+		return "", nil
+	}
+	return windows.UTF16PtrToString((*uint16)(nativeAddr(pv.val))), nil
+}
+
+func nativeAddr(addr uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&addr))
 }
 
 func shortcutWorkingDir(path string) (string, error) {

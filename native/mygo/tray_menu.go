@@ -909,11 +909,29 @@ func (d *Desktop) syncTrayTUNCheckLocked(enabled bool) {
 	}
 }
 
+func (d *Desktop) syncTrayIconLocked(connected bool, force bool) {
+	if d.tray == nil {
+		return
+	}
+	wantState := uint8(1)
+	if connected {
+		wantState = 2
+	}
+	wantSize := windowsTrayIconTargetSize()
+	if !force && d.trayIconState == wantState && d.trayIconSize == wantSize {
+		return
+	}
+	icon, size := trayIconWithSize(connected)
+	d.tray.SetIcon(icon, runtime.GOOS == "darwin")
+	d.trayIconState = wantState
+	d.trayIconSize = size
+}
+
 func (d *Desktop) setTrayMenu(view traySnapshotView) {
 	d.renderedTray = view
 	d.menu = mygo.NewMenu(buildProductTrayItems(d, view))
 	d.tray.SetMenu(d.menu)
-	d.tray.SetIcon(trayIcon(view.Status == "running"), runtime.GOOS == "darwin")
+	d.syncTrayIconLocked(view.Status == "running", false)
 	d.tray.SetToolTip(formatTrayTooltip(view))
 	d.syncTrayTitleLocked()
 }

@@ -124,7 +124,8 @@ func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
 
 func (d *Desktop) createNoticeWindowLocked() *mygo.Window {
 	w := mygo.NewWindow(mygo.WindowOptions{Title: "YouYu 通知", Width: 336, Height: 188, Hidden: true,
-		UseContentSize: true, Frameless: true, Transparent: true, AlwaysOnTop: true, SkipTaskbar: true, DisableShadow: true,
+		UseContentSize: true, Frameless: true, Transparent: true, AlwaysOnTop: true, SkipTaskbar: true,
+		Panel: runtime.GOOS == "windows", DisableShadow: true,
 		DisableResize: true, DisableMaximize: true, DisableFullScreen: true, Page: mygo.PageOptions{PreloadScript: verification.probe}})
 	d.setWindowRole(w, "notice")
 	d.attachWindowGuards(w, "notice")

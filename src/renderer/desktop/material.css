@@ -102,7 +102,9 @@ html:is(.youyu-desktop, .youyu-desktop-notice) {
   --mac-settle: cubic-bezier(0.16, 1, 0.3, 1);
   --mac-respond: 150ms;
   --mac-mode-fade: 180ms;
-  --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', system-ui,
+    sans-serif;
   --font-size-caption: 12px;
   --font-size-body-small: 12px;
   --font-size-body: 14px;
