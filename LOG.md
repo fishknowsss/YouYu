@@ -2,6 +2,12 @@
 
 > 仅保留最近版本记录（2.2.0 及以后）。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 及 2026-12-22 云/下载/官网重构已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)。
 
+# 2026-12-24，2.2.3 正式发布完成
+
+`v2.2.3` 指向 `e377b48797b549ddf35186a8e6a22d29aa62cbc9`，主干 Validate `51426928181`（`checks` 52s、`windows-cleanup` 1m37s、`desktop (windows-latest)` 4m54s、`desktop (macos-15)` 5m18s）、Build Desktop `51428035094`（macOS 2m35s、Windows 3m25s、Ed25519 签名封存 14s）与 Publish GitHub Release `51428923216`（24s）均一次通过。
+
+线上 `v2.2.3` 固定 7 项公开资产（Windows EXE `30,472,192` 字节、Mac DMG `19,296,909` 字节、Mac 更新归档 `23,986,785` 字节、两份 Ed25519 更新描述、Mihomo `v1.19.28` 对应源码 `1,064,993` 字节与 `SHA256SUMS.txt`）已通过云端与本机 `release:verify`、`release:archive`（保留 2.2.1、2.2.2、2.2.3 与 1.x 回退档，同步 `docs/mac/latest-mac-arm64.json`）及 `release:verify:remote` 核验，`https://youyu.fishknowsss.com/`（含 14 张 `v2.2.3` 截图与哈希防缓存）与 `https://dl.fishknowsss.com/` 边缘缓存已同步就绪。
+
 # 2026-12-24，2.2.3 Windows 高分屏图标、原生主题、代理绕过与双机规范收口
 
 在 Windows 11 x64 本机（`ac16fc8`）与 macOS 主开发机协同完成全链路审查、修复与发布准备：
