@@ -2,6 +2,12 @@
 
 > 仅保留最近版本记录（2.1.6 及以后）。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.5 及 2026-12-22 云/下载/官网重构已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)。
 
+# 2026-12-23，2.2.1 正式发布完成
+
+`v2.2.1` 指向 `270f551f2b6754212738056f006d6bab37be4334`，分支 Validate `51363258874`、主干 Validate `51364884951`（`checks` 59s、`windows-cleanup` 56s、`desktop (windows-latest)` 5m48s、`desktop (macos-15)` 5m51s）、Build Desktop `51366292845`（macOS 2m26s、Windows 3m49s、Ed25519 签名封存 9s）与 Publish GitHub Release `51367412888`（44s）均一次通过。
+
+线上 `v2.2.1` 固定 7 项公开资产（Windows EXE `30,323,712` 字节、Mac DMG `19,083,731` 字节、Mac 更新归档 `23,986,158` 字节、两份 Ed25519 更新描述、Mihomo `v1.19.28` 对应源码 `1,064,993` 字节与 `SHA256SUMS.txt`）已通过云端与本机 `release:verify`、`release:archive`（保留 2.1.6、2.2.0、2.2.1 与 1.x 回退档，同步 `docs/mac/latest-mac-arm64.json`）及 `release:verify:remote` 核验，`https://youyu.fishknowsss.com/` 与 `https://dl.fishknowsss.com/` 边缘缓存已同步就绪。
+
 # 2026-12-23，2.2.1 Windows 更新/卸载根因修复与定制原生安装器
 
 基于 `main`（`34e9ac8`）经 `fix/v2.2.1` 分支推进 `2.2.1`：
