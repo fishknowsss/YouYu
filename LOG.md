@@ -2,6 +2,13 @@
 
 > 仅保留最近版本记录（2.1.x 及以后）。2.0.0–2.0.5 完整历史记录已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)。
 
+# 2026-12-23，2.1.6 macOS 旧版应用内更新兼容修复
+
+基于 `main`（`6e99d75`）经 `fix/v2.1.6-mac-update-compat` 完成紧急修复并合入 `main`：
+
+- **旧版更新器兼容与前向放宽**：`native/mygo/product/runtime.mjs` 在 `stageRuntime` 中写入非空单行兼容说明文件 `Liquid-Glass-UI-LICENSE.txt`（不恢复任何已移除的 `liquid-glass` 代码），使 2.0.0–2.1.1 版 macOS 应用内更新器可完整通过 `required(Mac)` 校验；`native/mygo/internal/bundle/bundle.go` 将必选许可收敛为 `YouYu-LICENSE.txt`、`Mihomo-LICENSE.txt`、`THIRD-PARTY-NOTICES.txt`，并在 `accept()` 中对 `ResourceDir` 下匹配 `^[A-Za-z0-9._-]+-LICENSE\.txt$` 的非空文件放行，同时继续严格拒绝 `default-subscription.txt` 等非白名单文件。
+- **回归验证与规则补齐**：`native/mygo/internal/bundle/bundle_test.go` 新增 `TestLegacyMacRequiredPayload`（核验打包产物覆盖全部 24 项 2.0.0–2.1.1 旧版 Mac 必选文件且无旧版拒收项）与 `TestExtractLicenseForwardCompat`（覆盖含/不含占位许可、未来新增 `*-LICENSE.txt` 及非法/空 `.txt` 拒收）；`AGENTS.md` 补充临时分支合入后及时清理规则，并删除本地已合入旧分支。`typecheck`、`lint`、`vet`、`npm test`、`test:payload`、`validate:repo`、`format:check` 及 Windows amd64 交叉编译全部通过。
+
 # 2026-12-23，2.1.5 正式发布完成
 
 `v2.1.5` 指向 `bb8d699175d7dfcc4a8a9e1e5ae5e71b5b63fbbe`，主干 Validate `51134233727`（`checks` 56s、`windows-cleanup` 1m19s、`macos-15` 6m17s、`windows-latest` 6m13s）、Build Desktop `51135760319`（Windows 3m56s、macOS 2m47s、Ed25519 签名封存 30s）与 Publish GitHub Release `51137119515`（41s）均一次通过。
