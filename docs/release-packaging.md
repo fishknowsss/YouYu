@@ -31,3 +31,8 @@
 ## 兼容边界
 - `2.0.x` 支持应用内直接升级；macOS `1.8.21` 通过 `docs/mac/latest-mac-arm64.json` 直接升级；Windows `1.x` 首次升级通过新 EXE 安装器完成并自动备份旧目录。
 - 下载说明须保留 Windows 未知发布者与 macOS 首次放行指引；Windows 1.x 历史发布资产按原样只读保护。
+
+## 双机开发与同步约定
+- **随仓自动同步（单一事实源）**：仓库规则 `AGENTS.md`、发版文档 `docs/release-packaging.md`、跨端换行策略 `.gitattributes` 与自动化脚本 `scripts/` 均提交在 `main`，双机每次开工前先 `git pull --ff-only origin main` 即可同步。
+- **提交前必填检查**：任一机器只要修改 `src/renderer/**`、`src/shared/**` 或 `site/**`，推送前须运行 `npm run site:build && npm run validate:repo && npm run format:check`，避免触发 CI `Check generated files against commit` 失败。
+- **发布主机收尾**：单平台实机验证完成后优先推送 `fix/*` 或 `feature/*` 分支交由发布主机统一审查、合并、执行 `npm run site:screenshots`（如需更新截图版本号或视觉画面）并走完上方第 1–6 步发版与官网部署闭环。

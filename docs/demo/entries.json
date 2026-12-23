@@ -16,23 +16,23 @@
     "src": "../src/renderer/assets/youyu-icon.png"
   },
   "../src/renderer/pages/PetPreviewPage.tsx": {
-    "file": "assets/PetPreviewPage-CsLjqPot.js",
+    "file": "assets/PetPreviewPage-_uz5gnXI.js",
     "name": "PetPreviewPage",
     "src": "../src/renderer/pages/PetPreviewPage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-md25gS4K.js",
       "_pet-sprite-BI4sm22-.js",
-      "_index-S2NSCjDx.js",
+      "_index-DzSR7emm.js",
       "_motion-B2VsXHYC.js"
     ]
   },
-  "_index-CaPbCmJ9.css": {
-    "file": "assets/index-CaPbCmJ9.css",
-    "src": "_index-CaPbCmJ9.css"
+  "_index-BygfrrxU.css": {
+    "file": "assets/index-BygfrrxU.css",
+    "src": "_index-BygfrrxU.css"
   },
-  "_index-S2NSCjDx.js": {
-    "file": "assets/index-S2NSCjDx.js",
+  "_index-DzSR7emm.js": {
+    "file": "assets/index-DzSR7emm.js",
     "name": "index",
     "imports": [
       "_react-md25gS4K.js"
@@ -41,7 +41,7 @@
       "../src/renderer/pages/PetPreviewPage.tsx"
     ],
     "css": [
-      "assets/index-CaPbCmJ9.css"
+      "assets/index-BygfrrxU.css"
     ],
     "assets": [
       "assets/youyu-icon-BcIhgbtb.png",

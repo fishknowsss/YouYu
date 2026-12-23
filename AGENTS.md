@@ -31,4 +31,5 @@
 ## 构建与发布
 - 详见 `docs/release-packaging.md`。每版一个 `vX.Y.Z` 标签、一个 GitHub Release，固定 7 项公开资产（Win EXE、Mac DMG、Mac update tar.gz、两份 Ed25519 签名 feed、Mihomo 对应源码、SHA256SUMS.txt）。
 - Windows 无商业签名，macOS 用 ad hoc 签名与强化运行时，更新完整性由 Ed25519 + SHA256 保证。
-- 归档并发布后默认同步 `docs/mac/latest-mac-arm64.json`（兼容旧版 Mac 客户端）、更新 `site/published.json` / `README.md` / `CHANGELOG.md` / 官网并执行 `npm run release:verify:remote`。
+- 跨端提交门禁：改动涉及 `src/renderer/**`、`src/shared/**` 或 `site/**` 时，提交前必须执行 `npm run site:build`（有视觉变化时再执行 `npm run site:screenshots`）与 `npm run validate:repo`，确保 `docs/demo/` 与生成页和提交完全一致。
+- 双机协作与发布收尾：单平台实机改动优先走临时分支（`fix/*`/`feature/*`）或在合入后由具备 `gh`、`wrangler` 与 `release-archive/` 的发布主机统一完成发版打标、双端 CI 公开、本地归档、同步 `docs/mac/latest-mac-arm64.json`、`site:deploy:cf` 与 `npm run release:verify:remote`。
