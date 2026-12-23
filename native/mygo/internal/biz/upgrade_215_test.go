@@ -261,6 +261,7 @@ func TestAllocateRuntimePortsRunsAfterRulesetPreheat(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := NewMihomoProcess(bin, dir, testPlatform(), nil, nil)
+	defer m.releaseCore()
 	m.expectedHash = fmt.Sprintf("%x", sha256.Sum256(binary))
 
 	st := defaultSettings()
