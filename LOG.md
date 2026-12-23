@@ -2,6 +2,12 @@
 
 > 仅保留最近版本记录（2.1.5 及以后）。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.1 及 2026-12-22 云/下载/官网重构已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)。
 
+# 2026-12-23，2.2.0 正式发布完成
+
+`v2.2.0` 指向 `54dbbfd476d213dd5482231a1790818f7bc861f0`，主干 Validate `51325902057`（`checks` 54s、`windows-cleanup` 1m21s、`desktop (windows-latest)` 4m49s 含模拟快捷方式 `cmd.Dir = w.dir` 更新回滚验证、`desktop (macos-15)` 5m42s）、Build Desktop `51327052649`（macOS 2m16s、Windows 3m4s、Ed25519 签名封存 12s）与 Publish GitHub Release `51327841267`（32s）均一次通过。
+
+线上 `v2.2.0` 固定 7 项公开资产（Windows EXE `30,350,336` 字节、Mac DMG `19,265,389` 字节、Mac 更新归档 `23,985,918` 字节、两份 Ed25519 更新描述、Mihomo `v1.19.28` 对应源码 `1,064,993` 字节与 `SHA256SUMS.txt`）已通过云端与本机 `release:verify`、`release:archive`（保留 2.1.5、2.1.6、2.2.0 与 1.x 回退档，同步 `docs/mac/latest-mac-arm64.json`）及 `release:verify:remote` 核验。`https://youyu.fishknowsss.com/` 与 GitHub Pages 已同步上线 `v2.2.0`。
+
 # 2026-12-23，2.2.0 界面质感重构、矢量航线地图、国旗渲染、代理升级与 Windows 更新 P0 修复
 
 基于 `main`（`f1415c3`）经 `feat/v2.2.0` 分支完成开发、独立审读、实窗双主题视觉核验与 Windows 自动更新 P0 修复，已快进合入 `main` 并清理临时分支：
