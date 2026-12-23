@@ -53,6 +53,40 @@ type SubscriptionProfileInput struct {
 	Activate  bool   `json:"activate,omitempty"`
 }
 
+type UserRule struct {
+	ID        string `json:"id"`
+	Type      string `json:"type"` // "DOMAIN" | "DOMAIN-SUFFIX" | "PROCESS-NAME"
+	Value     string `json:"value"`
+	Action    string `json:"action"` // "DIRECT" | "PROXY" | "REJECT"
+	CreatedAt string `json:"createdAt,omitempty"`
+}
+
+type UserRuleInput struct {
+	Type   string `json:"type"`
+	Value  string `json:"value"`
+	Action string `json:"action"`
+}
+
+type RuleMatchResult struct {
+	Query       string `json:"query"`
+	Matched     bool   `json:"matched"`
+	RuleType    string `json:"ruleType"`
+	RulePayload string `json:"rulePayload,omitempty"`
+	Target      string `json:"target"`
+	ExitNode    string `json:"exitNode,omitempty"`
+	Source      string `json:"source,omitempty"` // "user" | "ruleset" | "subscription" | "mode" | "fallback"
+	Mode        string `json:"mode"`             // "rule" | "global" | "direct"
+}
+
+type PolicyGroupView struct {
+	Name          string   `json:"name"`
+	Current       string   `json:"current"`
+	DefaultTarget string   `json:"defaultTarget"`
+	IsCustom      bool     `json:"isCustom"`
+	ResolvedNode  string   `json:"resolvedNode,omitempty"`
+	Options       []string `json:"options"`
+}
+
 type ActiveConnection struct {
 	ID              string   `json:"id"`
 	Host            string   `json:"host"`
@@ -90,6 +124,8 @@ type AppSettings struct {
 	Subscriptions         []SubscriptionProfile `json:"subscriptions,omitempty"`
 	ActiveSubscriptionID  string                `json:"activeSubscriptionId,omitempty"`
 	FavoriteNodes         []string              `json:"favoriteNodes,omitempty"`
+	UserRules             []UserRule            `json:"userRules,omitempty"`
+	PolicyGroupSelections map[string]string     `json:"policyGroupSelections,omitempty"`
 	ControllerSecret      string                `json:"controllerSecret"`
 	Mode                  string                `json:"mode"`
 	Strategy              string                `json:"strategy"`
@@ -456,6 +492,8 @@ type AppSnapshot struct {
 	ActiveSubscriptionID  string                 `json:"activeSubscriptionId,omitempty"`
 	SubscriptionUserinfo  *SubscriptionUserinfo  `json:"subscriptionUserinfo,omitempty"`
 	FavoriteNodes         []string               `json:"favoriteNodes"`
+	UserRules             []UserRule             `json:"userRules"`
+	PolicyGroups          []PolicyGroupView      `json:"policyGroups"`
 	OpenAtLogin           *bool                  `json:"openAtLogin,omitempty"`
 	Update                AppUpdateSnapshot      `json:"update"`
 	Diagnostics           AppDiagnostics         `json:"diagnostics"`

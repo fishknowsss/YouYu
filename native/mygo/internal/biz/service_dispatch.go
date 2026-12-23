@@ -52,11 +52,13 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 
 	running := status == "running" && s.mihomo.IsRunning()
 	var (
-		nodes         []ProxyNode
-		nodesRevision uint64
-		strategies    []StrategyGroup
-		rtStats       RuntimeStats
-		currentNode   string
+		nodes          []ProxyNode
+		nodesRevision  uint64
+		strategies     []StrategyGroup
+		rtStats        RuntimeStats
+		currentNode    string
+		liveGroups     map[string]mihomoProxyItem
+		policyDefaults map[string]string
 	)
 	nodeListUnavailable := false
 	if running {
@@ -71,6 +73,9 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 			nodeListUnavailable = true
 			strategies = DefaultStrategies(settings.Strategy)
 			currentNode = StrategyTargets["auto"]
+		} else {
+			liveGroups = view.groups
+			policyDefaults = view.policyDefaults
 		}
 		if view.usage != nil {
 			rtStats = *view.usage
@@ -197,6 +202,8 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 	if favoriteNodes == nil {
 		favoriteNodes = []string{}
 	}
+	userRules := cloneUserRules(settings.UserRules)
+	policyGroups := buildPolicyGroupViews(ruleProfile, running && !nodeListUnavailable, liveGroups, policyDefaults, currentNode, settings.PolicyGroupSelections)
 	logLines, logCount, dropped := s.logs.snapshot(DiagnosticSnapshotLogLimit, false)
 	return AppSnapshot{
 		Status:                status,
@@ -229,6 +236,8 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		ActiveSubscriptionID:  settings.ActiveSubscriptionID,
 		SubscriptionUserinfo:  subscriptionUserinfo,
 		FavoriteNodes:         favoriteNodes,
+		UserRules:             userRules,
+		PolicyGroups:          policyGroups,
 		OpenAtLogin:           openAtLogin,
 		Update:                update,
 		Diagnostics: AppDiagnostics{
@@ -575,6 +584,43 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		opCtx, done := s.withOperation(ctx, nil)
 		defer done()
 		result, err = s.deleteSubscriptionProfile(opCtx, id)
+
+	case "addUserRule":
+		if len(args) != 1 {
+			return nil, errors.New("缺少规则参数")
+		}
+		var in UserRuleInput
+		if err = json.Unmarshal(args[0], &in); err != nil {
+			return nil, errors.New("规则参数无效")
+		}
+		opCtx, done := s.withOperation(ctx, nil)
+		defer done()
+		result, err = s.addUserRule(opCtx, in)
+
+	case "removeUserRule":
+		var id string
+		if len(args) != 1 || json.Unmarshal(args[0], &id) != nil {
+			return nil, errors.New("规则标识无效")
+		}
+		opCtx, done := s.withOperation(ctx, nil)
+		defer done()
+		result, err = s.removeUserRule(opCtx, id)
+
+	case "matchRule":
+		var query string
+		if len(args) != 1 || json.Unmarshal(args[0], &query) != nil {
+			return nil, errors.New("查询内容无效")
+		}
+		result, err = s.matchRule(ctx, query)
+
+	case "selectGroupNode":
+		var group, node string
+		if len(args) != 2 || json.Unmarshal(args[0], &group) != nil || json.Unmarshal(args[1], &node) != nil {
+			return nil, errors.New("策略组参数无效")
+		}
+		opCtx, done := s.withOperation(ctx, nil)
+		defer done()
+		result, err = s.selectGroupNode(opCtx, group, node)
 
 	case "setOpenAtLogin":
 		if len(args) != 1 || (string(args[0]) != "true" && string(args[0]) != "false") {

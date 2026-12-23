@@ -572,7 +572,7 @@ func (m *MihomoProcess) prepareConfigurationWithAllocator(ctx context.Context, s
 	base := MihomoConfigInput{
 		SubscriptionURL: sourceKey, Secret: st.ControllerSecret, Mode: st.Mode, RuleProfile: st.RuleProfile,
 		AdBlockEnabled: st.AdBlockEnabled, DNSEnhanced: st.DNSEnhanced, SnifferEnabled: st.SnifferEnabled, TUNEnabled: st.TUNEnabled, AllowLan: st.AllowLan,
-		RemoteConfig: remote, Ports: ports, PhysicalInterface: iface,
+		RemoteConfig: remote, UserRules: st.UserRules, Ports: ports, PhysicalInterface: iface,
 	}
 	// Mode is controlled independently through PATCH. Selection and cloud
 	// metadata do not change the rule payload either. A fresh launch always

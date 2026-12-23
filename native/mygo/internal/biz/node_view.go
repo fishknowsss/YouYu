@@ -17,6 +17,7 @@ type nodeCatalog struct {
 	selector, root  string
 	measured        time.Time
 	routes          map[string]mihomoProxyItem
+	policyDefaults  map[string]string
 	rows            []ProxyNode
 	rowsRevision    uint64
 	activeName      string
@@ -114,11 +115,13 @@ func (m *MihomoProcess) ListNodes(ctx context.Context) ([]ProxyNode, error) {
 }
 
 type nodeSnapshot struct {
-	revision   uint64
-	nodes      []ProxyNode
-	strategies []StrategyGroup
-	current    string
-	usage      *RuntimeStats
+	revision       uint64
+	nodes          []ProxyNode
+	strategies     []StrategyGroup
+	current        string
+	usage          *RuntimeStats
+	groups         map[string]mihomoProxyItem
+	policyDefaults map[string]string
 }
 
 func (m *MihomoProcess) readDesktopCatalog(ctx context.Context, query string, withUsage bool) (desktopCatalog, error) {
@@ -231,6 +234,8 @@ func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups m
 		view.current = resolveCurrentNode(groups, groups[catalog.root])
 	}
 	view.strategies = strategiesFromProxies(groups, groups[catalog.selector])
+	view.groups = groups
+	view.policyDefaults = catalog.policyDefaults
 	m.cacheMu.Lock()
 	// A slow, older response must not replace membership published by a
 	// concurrent reader. Compare versions only inside the same generation.
@@ -360,8 +365,18 @@ func buildCatalog(live desktopCatalog) *nodeCatalog {
 			routes[name] = mihomoProxyItem{Type: item.Type, All: item.All, Hidden: item.Hidden}
 		}
 	}
+	var policyDefaults map[string]string
+	for _, name := range fineGrainedPolicyGroups {
+		if g, ok := live.Groups[name]; ok && len(g.All) > 0 {
+			if policyDefaults == nil {
+				policyDefaults = make(map[string]string, len(fineGrainedPolicyGroups))
+			}
+			policyDefaults[name] = g.All[0]
+		}
+	}
 	return &nodeCatalog{
 		routes:          routes,
+		policyDefaults:  policyDefaults,
 		providerVersion: live.ProviderVersion, selector: selector, root: root,
 		rows: rows, measured: time.Now(),
 	}

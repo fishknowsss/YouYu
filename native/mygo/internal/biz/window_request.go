@@ -123,6 +123,22 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 		if len(a) == 1 && boundedText(a[0], 80, true) && profileIDPattern.MatchString(stringArg(a[0])) {
 			return nil
 		}
+	case "addUserRule":
+		if len(a) == 1 && validUserRuleInput(a[0]) {
+			return nil
+		}
+	case "removeUserRule":
+		if len(a) == 1 && boundedText(a[0], 80, true) && profileIDPattern.MatchString(stringArg(a[0])) {
+			return nil
+		}
+	case "matchRule":
+		if len(a) == 1 && boundedText(a[0], 512, true) {
+			return nil
+		}
+	case "selectGroupNode":
+		if len(a) == 2 && boundedText(a[0], 64, true) && oneOf(stringArg(a[0]), "AI", "开发平台", "Telegram", "Discord", "国际媒体") && boundedText(a[1], 256, false) {
+			return nil
+		}
 	case "registerTrafficIdentity":
 		if len(a) == 1 && validRegistration(a[0]) {
 			return nil
@@ -227,6 +243,41 @@ func validSubscriptionProfileInput(raw json.RawMessage) bool {
 		return false
 	})
 	return count >= 2 && hasName && hasKind
+}
+
+func validUserRuleInput(raw json.RawMessage) bool {
+	var hasType, hasValue, hasAction bool
+	var ruleType, ruleValue string
+	count := checkFields(raw, func(k string, v json.RawMessage) bool {
+		switch k {
+		case "type":
+			if len(v) == 0 || v[0] != '"' {
+				return false
+			}
+			ruleType = stringArg(v)
+			hasType = oneOf(ruleType, "DOMAIN", "DOMAIN-SUFFIX", "PROCESS-NAME")
+			return hasType
+		case "value":
+			if !boundedText(v, 256, true) {
+				return false
+			}
+			ruleValue = stringArg(v)
+			hasValue = true
+			return true
+		case "action":
+			if len(v) == 0 || v[0] != '"' {
+				return false
+			}
+			hasAction = oneOf(stringArg(v), "DIRECT", "PROXY", "REJECT")
+			return hasAction
+		}
+		return false
+	})
+	if count != 3 || !hasType || !hasValue || !hasAction {
+		return false
+	}
+	_, err := normalizeUserRuleValue(ruleType, ruleValue)
+	return err == nil
 }
 
 func validRegistration(raw json.RawMessage) bool {

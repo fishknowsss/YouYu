@@ -14,10 +14,15 @@ import (
 var (
 	noticeNodeKeywords = []string{
 		"失去支持", "更新你的代理客户端", "官网公告", "代理客户端", "剩余", "订阅", "官网", "全部超时",
+		"通知群", "交流群", "售后群", "用户群", "官方群", "官方频道",
+		"客服", "失联", "防失联", "防走失",
+		"最新网址", "最新地址", "最新域名", "导航页", "发布页", "永久域名", "永久地址",
+		"邀请返利", "续费",
 	}
 	noticeNodePatterns = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)剩余流量[:：]`),
 		regexp.MustCompile(`(?i)距离下次重置|重置剩余|套餐到期|官网地址|更新.*客户端|官网公告`),
+		regexp.MustCompile(`(?i)(?:\btelegram|\btg|电报)[\s\-_·:：]*(?:群组?|频道|通知|交流|客服|\b(?:group|channel)\b)`),
 		regexp.MustCompile(`(?i)\b(?:traffic|remaining|subscription|subscribe|official|address|expire|reset)\b`),
 	}
 	carrierOnlyRe       = regexp.MustCompile(`(?i)^(?:中国)?(?:联通|电信|移动)$|^(?:china\s*)?(?:unicom|telecom|mobile)$`)
@@ -28,8 +33,10 @@ var (
 		"订阅", "官网", "地址", "链接", "公告", "剩余", "流量", "重置", "到期", "套餐",
 		"失去支持", "客户端", "更新", "通知",
 	}
-	carrierHintsASCIIRe = regexp.MustCompile(`(?i)\b(?:traffic|remaining|subscription|subscribe|official|address|expire|reset)\b`)
-	noticeExcludeFilter = `(?i)(剩余流量|剩余|订阅|官网|官网地址|订阅地址|订阅链接|距离下次重置|重置剩余|套餐到期|失去支持|更新.*客户端|全部超时|全球直连|节点选择|自动选择|全球拦截|\b(?:traffic|remaining|subscription|subscribe|official|address|expire|reset)\b)`
+	carrierHintsASCIIRe            = regexp.MustCompile(`(?i)\b(?:traffic|remaining|subscription|subscribe|official|address|expire|reset)\b`)
+	promoNoticeFilterBody          = `剩余流量|剩余|订阅|官网|官网地址|订阅地址|订阅链接|距离下次重置|重置剩余|套餐到期|失去支持|更新.*客户端|全部超时|通知群|交流群|售后群|用户群|官方群|官方频道|客服|防失联|失联|防走失|最新网址|最新地址|最新域名|导航页|发布页|永久域名|永久地址|邀请返利|续费|(?:\btelegram|\btg|电报)[\s\-_·:：]*(?:群组?|频道|通知|交流|客服|\b(?:group|channel)\b)|\b(?:traffic|remaining|subscription|subscribe|official|address|expire|reset)\b`
+	policyGroupNoticeExcludeFilter = `(?i)(` + promoNoticeFilterBody + `)`
+	noticeExcludeFilter            = `(?i)(` + promoNoticeFilterBody + `|全球直连|节点选择|自动选择|全球拦截)`
 
 	supportedNodeLinkSchemes = map[string]bool{
 		"ss":              true,

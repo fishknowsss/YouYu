@@ -206,6 +206,10 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
       'SubscriptionUserinfo',
       'SubscriptionProfile',
       'SubscriptionProfileInput',
+      'UserRule',
+      'UserRuleInput',
+      'RuleMatchResult',
+      'PolicyGroupView',
       'ActiveConnection',
       'ConnectionsSnapshot',
       'ProxyNode',
@@ -247,6 +251,7 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
     const cloudBody = extractGoFunctionBody(goWindowRequest, 'cloudField');
     const localBody = extractGoFunctionBody(goWindowRequest, 'localField');
     const subProfileBody = extractGoFunctionBody(goWindowRequest, 'validSubscriptionProfileInput');
+    const userRuleBody = extractGoFunctionBody(goWindowRequest, 'validUserRuleInput');
     const regBody = extractGoFunctionBody(goWindowRequest, 'validRegistration');
 
     const goCloudKeys = extractTopLevelSwitchCaseStrings(cloudBody, 'k');
@@ -277,6 +282,7 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
     expect(extractTopLevelSwitchCaseStrings(subProfileBody, 'k')).toEqual(
       tsIpc.getTypePropertyNames('SubscriptionProfileInput')
     );
+    expect(extractTopLevelSwitchCaseStrings(userRuleBody, 'k')).toEqual(tsIpc.getTypePropertyNames('UserRuleInput'));
     expect(extractTopLevelSwitchCaseStrings(regBody, 'k')).toEqual(
       tsIpc.getTypePropertyNames('TrafficRegistrationInput')
     );
@@ -286,6 +292,7 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
     const validateBody = extractGoFunctionBody(goWindowRequest, 'validateWindowArgs');
     const localBody = extractGoFunctionBody(goWindowRequest, 'localField');
     const cloudBody = extractGoFunctionBody(goWindowRequest, 'cloudField');
+    const userRuleBody = extractGoFunctionBody(goWindowRequest, 'validUserRuleInput');
 
     expect(extractOneOfArgsInCase(validateBody, 'setMode')).toEqual(tsIpc.getUnionLiteralStrings('MihomoMode'));
     expect(extractOneOfArgsInCase(localBody, 'mode')).toEqual(tsIpc.getUnionLiteralStrings('MihomoMode'));
@@ -297,5 +304,7 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
     expect(extractOneOfArgsInCase(localBody, 'themePreference')).toEqual(
       tsIpc.getUnionLiteralStrings('ThemePreference')
     );
+    expect(extractOneOfArgsInCase(userRuleBody, 'type')).toEqual(tsIpc.getUnionLiteralStrings('UserRuleType'));
+    expect(extractOneOfArgsInCase(userRuleBody, 'action')).toEqual(tsIpc.getUnionLiteralStrings('UserRuleAction'));
   });
 });

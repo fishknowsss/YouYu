@@ -80,6 +80,7 @@ type MihomoConfigInput struct {
 	SubscriptionConfigText string
 	ProviderFile           string
 	RemoteConfig           *RemoteControlConfig
+	UserRules              []UserRule
 	Ports                  RuntimePorts
 	PhysicalInterface      string // required when TUNEnabled == true
 	RuleFallbackNames      map[string]bool
@@ -336,11 +337,11 @@ func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[strin
 			policyGroups = buildPolicyGroups(proxyTarget, baseRefs)
 		}
 		merged["rule-providers"] = buildRuleProviders(proxyTarget, in.RuleFallbackNames, in.AdBlockEnabled)
-		merged["proxy-groups"] = mergeGroupsByName(merged["proxy-groups"], policyGroups)
-		merged["rules"] = buildRuleSetRules(proxyTarget, in.RemoteConfig, in.AdBlockEnabled)
+		merged["proxy-groups"] = mergePolicyGroups(merged["proxy-groups"], policyGroups, proxyTarget)
+		merged["rules"] = buildRuleSetRules(proxyTarget, in.RemoteConfig, in.AdBlockEnabled, in.UserRules...)
 	} else {
 		sanitizeSubRules(merged, removedRuleProviders)
-		merged["rules"] = buildRulesForFullSubscription(merged["rules"], proxyTarget, in.RemoteConfig, removedRuleProviders)
+		merged["rules"] = buildRulesForFullSubscription(merged["rules"], proxyTarget, in.RemoteConfig, removedRuleProviders, in.UserRules...)
 	}
 	return merged
 }
@@ -411,9 +412,9 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 	if in.RuleProfile == "ruleset" {
 		cfg["rule-providers"] = buildRuleProviders(SelectorName, in.RuleFallbackNames, in.AdBlockEnabled)
 		groups = append(groups, buildPolicyGroups(SelectorName, []string{"自动选择", "故障转移", "负载均衡"})...)
-		cfg["rules"] = buildRuleSetRules(SelectorName, in.RemoteConfig, in.AdBlockEnabled)
+		cfg["rules"] = buildRuleSetRules(SelectorName, in.RemoteConfig, in.AdBlockEnabled, in.UserRules...)
 	} else {
-		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig)
+		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig, in.UserRules...)
 	}
 	cfg["proxy-groups"] = groups
 	return cfg
@@ -444,9 +445,9 @@ func buildFallbackProviderMap(in MihomoConfigInput) map[string]any {
 	if in.RuleProfile == "ruleset" {
 		cfg["rule-providers"] = buildRuleProviders(SelectorName, in.RuleFallbackNames, in.AdBlockEnabled)
 		groups = append(groups, buildPolicyGroups(SelectorName, []string{"自动选择", "故障转移", "负载均衡"})...)
-		cfg["rules"] = buildRuleSetRules(SelectorName, in.RemoteConfig, in.AdBlockEnabled)
+		cfg["rules"] = buildRuleSetRules(SelectorName, in.RemoteConfig, in.AdBlockEnabled, in.UserRules...)
 	} else {
-		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig)
+		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig, in.UserRules...)
 	}
 	cfg["proxy-groups"] = groups
 	return cfg
@@ -780,6 +781,34 @@ func pickExistingBaseRefs(rawGroups any) []string {
 		}
 	}
 	return out
+}
+
+func mergePolicyGroups(existing any, added []any, proxyTarget string) []any {
+	arr, ok := existing.([]any)
+	if !ok {
+		return added
+	}
+	override := make(map[string]any, len(added))
+	for _, g := range added {
+		if m, ok := g.(map[string]any); ok {
+			if name, _ := m["name"].(string); isFineGrainedPolicyGroup(name) && name != proxyTarget {
+				override[name] = g
+			}
+		}
+	}
+	if len(override) == 0 {
+		return mergeGroupsByName(existing, added)
+	}
+	filtered := make([]any, 0, len(arr))
+	for _, g := range arr {
+		if m, ok := g.(map[string]any); ok {
+			if name, _ := m["name"].(string); override[name] != nil {
+				continue
+			}
+		}
+		filtered = append(filtered, g)
+	}
+	return mergeGroupsByName(filtered, added)
 }
 
 func mergeGroupsByName(existing any, added []any) []any {

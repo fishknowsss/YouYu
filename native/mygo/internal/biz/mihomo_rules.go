@@ -372,13 +372,22 @@ func buildRuleProviders(downloadProxy string, fallbackNames map[string]bool, adB
 func buildPolicyGroups(proxyTarget string, baseRefs []string) []any {
 	base := dedupeStrings(append(append([]string{proxyTarget}, baseRefs...), "DIRECT"))
 	directFirst := dedupeStrings(append([]string{"DIRECT", proxyTarget}, baseRefs...))
+	selectable := func(name string) map[string]any {
+		return map[string]any{
+			"name":           name,
+			"type":           "select",
+			"proxies":        base,
+			"include-all":    true,
+			"exclude-filter": policyGroupNoticeExcludeFilter,
+		}
+	}
 	return []any{
-		map[string]any{"name": "AI", "type": "select", "proxies": base},
-		map[string]any{"name": "Telegram", "type": "select", "proxies": base},
-		map[string]any{"name": "Discord", "type": "select", "proxies": base},
-		map[string]any{"name": "开发平台", "type": "select", "proxies": base},
+		selectable("AI"),
+		selectable("Telegram"),
+		selectable("Discord"),
+		selectable("开发平台"),
 		map[string]any{"name": "验证码", "type": "select", "proxies": base},
-		map[string]any{"name": "国际媒体", "type": "select", "proxies": base},
+		selectable("国际媒体"),
 		map[string]any{"name": "苹果服务", "type": "select", "proxies": directFirst},
 		map[string]any{"name": "微软服务", "type": "select", "proxies": directFirst},
 	}
@@ -486,9 +495,11 @@ func buildPriorityProxyRules(target string) []string {
 	return dedupeStrings(out)
 }
 
-func buildRuleSetRules(proxy string, remote *RemoteControlConfig, adBlockEnabled bool) []string {
+func buildRuleSetRules(proxy string, remote *RemoteControlConfig, adBlockEnabled bool, userRules ...UserRule) []string {
 	var out []string
-	// 1. Custom rules take top precedence.
+	// 0. Local user rules take highest precedence.
+	out = append(out, buildUserRuleLines(userRules, proxy)...)
+	// 1. Remote custom rules.
 	if remote != nil {
 		out = append(out, normalizeCustomRules(remote.DirectRules, "DIRECT")...)
 		out = append(out, normalizeCustomRules(remote.ProxyRules, proxy)...)
@@ -550,8 +561,9 @@ func buildRuleSetRules(proxy string, remote *RemoteControlConfig, adBlockEnabled
 	return dedupeStrings(out)
 }
 
-func buildManagedRules(target string, remote *RemoteControlConfig) []string {
+func buildManagedRules(target string, remote *RemoteControlConfig, userRules ...UserRule) []string {
 	var out []string
+	out = append(out, buildUserRuleLines(userRules, target)...)
 	if remote != nil {
 		out = append(out, normalizeCustomRules(remote.DirectRules, "DIRECT")...)
 		out = append(out, normalizeCustomRules(remote.ProxyRules, target)...)
@@ -564,10 +576,10 @@ func buildManagedRules(target string, remote *RemoteControlConfig) []string {
 	return dedupeStrings(out)
 }
 
-func buildRulesForFullSubscription(rawRules any, target string, remote *RemoteControlConfig, removedRuleProviders map[string]bool) []string {
+func buildRulesForFullSubscription(rawRules any, target string, remote *RemoteControlConfig, removedRuleProviders map[string]bool, userRules ...UserRule) []string {
 	arr, ok := rawRules.([]any)
 	if !ok || len(arr) == 0 {
-		return buildManagedRules(target, remote)
+		return buildManagedRules(target, remote, userRules...)
 	}
 	var body, match []string
 	for _, item := range arr {
@@ -593,6 +605,7 @@ func buildRulesForFullSubscription(rawRules any, target string, remote *RemoteCo
 		}
 	}
 	var out []string
+	out = append(out, buildUserRuleLines(userRules, target)...)
 	if remote != nil {
 		out = append(out, normalizeCustomRules(remote.DirectRules, "DIRECT")...)
 		out = append(out, normalizeCustomRules(remote.ProxyRules, target)...)

@@ -760,18 +760,23 @@ func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings
 }
 
 func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettings, candidate *configurationCandidate) error {
-	if candidate.managed && settings.Strategy == "auto" {
-		return nil // Already the default of the freshly created groups.
-	}
-	err := m.applySelection(ctx, settings, nil)
-	if errors.Is(err, errNodeMissing) && ctx.Err() == nil {
-		// Preserve the saved preference in case the node reappears.
-		err = m.selectStrategy(ctx, "auto", nil)
-		if err == nil && m.logLine != nil {
-			m.logLine("原节点不可用，已使用订阅默认节点")
+	if !candidate.managed || settings.Strategy != "auto" {
+		err := m.applySelection(ctx, settings, nil)
+		if errors.Is(err, errNodeMissing) && ctx.Err() == nil {
+			// Preserve the saved preference in case the node reappears.
+			err = m.selectStrategy(ctx, "auto", nil)
+			if err == nil && m.logLine != nil {
+				m.logLine("原节点不可用，已使用订阅默认节点")
+			}
+		}
+		if err != nil {
+			return err
 		}
 	}
-	return err
+	if settings.RuleProfile == "ruleset" && len(settings.PolicyGroupSelections) > 0 {
+		return m.restorePolicyGroupSelections(ctx, settings.PolicyGroupSelections)
+	}
+	return nil
 }
 
 func (m *MihomoProcess) mihomoEnv() []string {
@@ -1039,35 +1044,42 @@ func (g *groupMembers) selectorExcluding(excluded map[string]bool) (string, miho
 			return SelectorName, item, true
 		}
 	}
-	var bestName string
-	var bestScore int
-	for name, item := range proxies {
-		if excluded[name] || len(item.All) == 0 || builtInProxyNames[name] || item.releaseSelector(name) {
-			continue
+	pick := func(skipManaged bool) (string, int) {
+		var bestName string
+		var bestScore int
+		for name, item := range proxies {
+			if excluded[name] || (skipManaged && managedPolicyGroupSet[name]) || len(item.All) == 0 || builtInProxyNames[name] || item.releaseSelector(name) {
+				continue
+			}
+			nodes := g.collect(item.All)
+			if len(nodes) == 0 {
+				continue
+			}
+			score := len(nodes)
+			lt := strings.ToLower(item.Type)
+			if lt == "selector" || lt == "select" {
+				score += 10000
+			}
+			ln := strings.ToLower(name)
+			if strings.Contains(name, "节点") || strings.Contains(name, "选择") || strings.Contains(name, "代理") ||
+				strings.Contains(ln, "proxy") || strings.Contains(ln, "global") || strings.Contains(ln, "final") || strings.Contains(ln, "select") {
+				score += 5000
+			}
+			if strategyTargetSet[name] {
+				score -= 2000
+			}
+			if lt == "urltest" || lt == "url-test" || lt == "fallback" || lt == "load-balance" || lt == "loadbalance" {
+				score -= 2000
+			}
+			if bestName == "" || score > bestScore || score == bestScore && name < bestName {
+				bestName, bestScore = name, score
+			}
 		}
-		nodes := g.collect(item.All)
-		if len(nodes) == 0 {
-			continue
-		}
-		score := len(nodes)
-		lt := strings.ToLower(item.Type)
-		if lt == "selector" || lt == "select" {
-			score += 10000
-		}
-		ln := strings.ToLower(name)
-		if strings.Contains(name, "节点") || strings.Contains(name, "选择") || strings.Contains(name, "代理") ||
-			strings.Contains(ln, "proxy") || strings.Contains(ln, "global") || strings.Contains(ln, "final") || strings.Contains(ln, "select") {
-			score += 5000
-		}
-		if strategyTargetSet[name] {
-			score -= 2000
-		}
-		if lt == "urltest" || lt == "url-test" || lt == "fallback" || lt == "load-balance" || lt == "loadbalance" {
-			score -= 2000
-		}
-		if bestName == "" || score > bestScore || score == bestScore && name < bestName {
-			bestName, bestScore = name, score
-		}
+		return bestName, bestScore
+	}
+	bestName, _ := pick(true)
+	if bestName == "" {
+		bestName, _ = pick(false)
 	}
 	return bestName, proxies[bestName], bestName != ""
 }

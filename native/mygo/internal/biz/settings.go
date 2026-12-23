@@ -123,6 +123,8 @@ type persistedSettings struct {
 	Subscriptions                    []SubscriptionProfile `json:"subscriptions,omitempty"`
 	ActiveSubscriptionID             string                `json:"activeSubscriptionId,omitempty"`
 	FavoriteNodes                    []string              `json:"favoriteNodes,omitempty"`
+	UserRules                        []UserRule            `json:"userRules,omitempty"`
+	PolicyGroupSelections            map[string]string     `json:"policyGroupSelections,omitempty"`
 	ControllerSecret                 string                `json:"controllerSecret"`
 	Mode                             string                `json:"mode"`
 	Strategy                         string                `json:"strategy"`
@@ -326,6 +328,8 @@ func cloneSettings(v AppSettings) AppSettings {
 	} else {
 		v.FavoriteNodes = slices.Clone(v.FavoriteNodes)
 	}
+	v.UserRules = cloneUserRules(v.UserRules)
+	v.PolicyGroupSelections = clonePolicyGroupSelections(v.PolicyGroupSelections)
 	return v
 }
 
@@ -377,7 +381,10 @@ func settingsEqual(a, b AppSettings) bool {
 	if a.PetWindow != nil && *a.PetWindow != *b.PetWindow {
 		return false
 	}
-	return slices.Equal(a.FavoriteNodes, b.FavoriteNodes) && profilesEqual(a.Subscriptions, b.Subscriptions)
+	return slices.Equal(a.FavoriteNodes, b.FavoriteNodes) &&
+		profilesEqual(a.Subscriptions, b.Subscriptions) &&
+		userRulesEqual(a.UserRules, b.UserRules) &&
+		policyGroupSelectionsEqual(a.PolicyGroupSelections, b.PolicyGroupSelections)
 }
 
 func (s *SettingsStore) readLocked() (AppSettings, error) {
@@ -467,6 +474,8 @@ func fromPersisted(p persistedSettings, origVer int) AppSettings {
 		Subscriptions:         p.Subscriptions,
 		ActiveSubscriptionID:  strings.TrimSpace(p.ActiveSubscriptionID),
 		FavoriteNodes:         p.FavoriteNodes,
+		UserRules:             p.UserRules,
+		PolicyGroupSelections: p.PolicyGroupSelections,
 		ControllerSecret:      p.ControllerSecret,
 		Mode:                  p.Mode,
 		Strategy:              p.Strategy,
@@ -534,6 +543,8 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 		Subscriptions:                    v.Subscriptions,
 		ActiveSubscriptionID:             v.ActiveSubscriptionID,
 		FavoriteNodes:                    v.FavoriteNodes,
+		UserRules:                        v.UserRules,
+		PolicyGroupSelections:            v.PolicyGroupSelections,
 		ControllerSecret:                 v.ControllerSecret,
 		Mode:                             v.Mode,
 		Strategy:                         v.Strategy,
@@ -764,6 +775,8 @@ func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 		Subscriptions:         subs,
 		ActiveSubscriptionID:  activeID,
 		FavoriteNodes:         normalizeFavoriteNodes(v.FavoriteNodes),
+		UserRules:             normalizeUserRules(v.UserRules),
+		PolicyGroupSelections: normalizePolicyGroupSelections(v.PolicyGroupSelections),
 		ControllerSecret:      secret,
 		Mode:                  mode,
 		Strategy:              strategy,
