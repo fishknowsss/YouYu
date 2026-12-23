@@ -262,7 +262,27 @@ func restoreLegacy(archive, destination string) error {
 	return nil
 }
 
+func sameOrWithinDir(path, dir string) bool {
+	if samePath(path, dir) {
+		return true
+	}
+	cur := filepath.Clean(path)
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return false
+		}
+		if samePath(parent, dir) {
+			return true
+		}
+		cur = parent
+	}
+}
+
 func (w windowsLocation) leaveInstallDir() error {
+	if wd, err := os.Getwd(); err == nil && !sameOrWithinDir(wd, w.dir) {
+		return nil
+	}
 	parent := filepath.Dir(w.dir)
 	if err := os.MkdirAll(parent, 0755); err != nil {
 		return err
