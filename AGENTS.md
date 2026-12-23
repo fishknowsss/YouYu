@@ -4,6 +4,7 @@
 
 ## 仓库与许可
 - 单仓库 `fishknowsss/YouYu`，单主干 `main`，不重写公开历史。临时分支命名：`feature/*`、`fix/*`、`release/*`。
+- 临时分支合入 `main` 后及时删除本地/远端已合入临时分支。
 - 自有代码与文档采用 `GPL-3.0-only`；原创美术与品牌按 `resources/BRANDING.md`；保留第三方声明和历史版本许可。
 - 依赖由维护者在 `main` 手动审查更新，不启用 Dependabot 自动 PR。
 - 文档职责：`README.md` 面向用户和开发者；`AGENTS.md` 维护长期工程规则；`LOG.md` 记录关键决策、验证结论与发版记录。

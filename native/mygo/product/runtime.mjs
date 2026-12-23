@@ -124,6 +124,10 @@ export function stageRuntime(resources) {
     copyRuntimeFile(join(dir, 'LICENSE'), join(resources, name.split('/').at(-1) + '-LICENSE.txt'));
   }
   copyRuntimeFile(join(go('env', 'GOROOT'), 'LICENSE'), join(resources, 'Go-LICENSE.txt'));
+  writeFileSync(
+    join(resources, 'Liquid-Glass-UI-LICENSE.txt'),
+    'Liquid-Glass-UI 已于 YouYu 2.1.5 移除，此说明仅用于兼容 2.0.0–2.1.1 版 macOS 应用内更新。\n'
+  );
   return m;
 }
 

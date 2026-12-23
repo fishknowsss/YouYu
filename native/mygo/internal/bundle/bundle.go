@@ -97,8 +97,9 @@ func coreName(target string) string {
 	return "resources/mihomo.exe"
 }
 
-var licenses = []string{"YouYu-LICENSE.txt", "Go-LICENSE.txt", "mygo-LICENSE.txt", "purego-LICENSE.txt", "image-LICENSE.txt", "net-LICENSE.txt", "sys-LICENSE.txt", "text-LICENSE.txt", "yaml.v3-LICENSE.txt", "Mihomo-LICENSE.txt", "THIRD-PARTY-NOTICES.txt"}
+var licenses = []string{"YouYu-LICENSE.txt", "Mihomo-LICENSE.txt", "THIRD-PARTY-NOTICES.txt"}
 var macFiles = []string{"Contents/Info.plist", "Contents/_CodeSignature/CodeResources", "Contents/Library/LaunchServices/studio.youyu.mac.tunnel", "Contents/Resources/AppIcon.icns", "Contents/Resources/youyu-platform"}
+var licenseFile = regexp.MustCompile(`^[A-Za-z0-9._-]+-LICENSE\.txt$`)
 var webFile = regexp.MustCompile(`^web/assets/[A-Za-z0-9_-]+\.(js|css|webp|png|svg|woff2)$`)
 
 func required(target string) map[string]bool {
@@ -195,8 +196,14 @@ func (v *inventory) accept(n string) error {
 		delete(v.needed, n)
 		return nil
 	}
-	web, ok := strings.CutPrefix(n, v.prefix)
-	if !ok || !webFile.MatchString(web) {
+	rel, ok := strings.CutPrefix(n, v.prefix)
+	if !ok {
+		return errors.New("安装包含意外文件")
+	}
+	if licenseFile.MatchString(rel) {
+		return nil
+	}
+	if !webFile.MatchString(rel) {
 		return errors.New("安装包含意外文件")
 	}
 	v.js = v.js || strings.HasSuffix(n, ".js")
