@@ -4,7 +4,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -145,5 +148,71 @@ func TestThemeSourceAndWindowIconScaling(t *testing.T) {
 		if err != nil || cfg.Width != sz || cfg.Height != sz {
 			t.Fatalf("scalePNGToSquare(%d) => %dx%d err=%v", sz, cfg.Width, cfg.Height, err)
 		}
+	}
+}
+
+func TestWindowsIconAssetInventory(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("assets", "icon-windows.ico"))
+	if err != nil {
+		t.Fatalf("read icon-windows.ico: %v", err)
+	}
+	if len(data) < 6 {
+		t.Fatalf("icon-windows.ico too short: %d bytes", len(data))
+	}
+	count := int(binary.LittleEndian.Uint16(data[4:6]))
+	wantSizes := []int{16, 20, 24, 30, 32, 36, 40, 48, 64, 128, 256}
+	if count != len(wantSizes) {
+		t.Fatalf("icon-windows.ico frame count = %d, want %d", count, len(wantSizes))
+	}
+	got := map[int]bool{}
+	for i := 0; i < count; i++ {
+		off := 6 + i*16
+		w := int(data[off])
+		if w == 0 {
+			w = 256
+		}
+		h := int(data[off+1])
+		if h == 0 {
+			h = 256
+		}
+		sz := binary.LittleEndian.Uint32(data[off+8 : off+12])
+		pos := binary.LittleEndian.Uint32(data[off+12 : off+16])
+		if int(pos+sz) > len(data) {
+			t.Fatalf("frame %d out of bounds", i)
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(data[pos : pos+sz]))
+		if err != nil || cfg.Width != w || cfg.Height != h || w != h {
+			t.Fatalf("frame %d declared %dx%d decoded %dx%d err=%v", i, w, h, cfg.Width, cfg.Height, err)
+		}
+		got[w] = true
+	}
+	for _, want := range wantSizes {
+		if !got[want] {
+			t.Fatalf("icon-windows.ico missing %dx%d frame", want, want)
+		}
+	}
+
+	onImg, err := png.Decode(bytes.NewReader(windowsTrayIcon))
+	if err != nil {
+		t.Fatalf("decode connected tray icon: %v", err)
+	}
+	offImg, err := png.Decode(bytes.NewReader(windowsTrayDisconnectedIcon))
+	if err != nil {
+		t.Fatalf("decode disconnected tray icon: %v", err)
+	}
+	if onImg.Bounds().Dx() != 64 || onImg.Bounds().Dy() != 64 || offImg.Bounds().Dx() != 64 || offImg.Bounds().Dy() != 64 {
+		t.Fatalf("tray icons must be 64x64, got on=%v off=%v", onImg.Bounds(), offImg.Bounds())
+	}
+	// Sample upper tile body: connected is brand purple (B clearly > G), disconnected is neutral gray.
+	onR, onG, onB, onA := onImg.At(32, 12).RGBA()
+	offR, offG, offB, offA := offImg.At(32, 12).RGBA()
+	if onA == 0 || offA == 0 {
+		t.Fatalf("expected opaque tile body sample, got alpha on=%d off=%d", onA>>8, offA>>8)
+	}
+	if int(onB>>8)-int(onG>>8) < 25 || int(onR>>8)-int(onG>>8) < 15 {
+		t.Fatalf("connected tray tile should remain brand purple, got rgb(%d,%d,%d)", onR>>8, onG>>8, onB>>8)
+	}
+	if d := int(offB>>8) - int(offR>>8); d < -16 || d > 16 {
+		t.Fatalf("disconnected tray tile should remain neutral gray, got rgb(%d,%d,%d)", offR>>8, offG>>8, offB>>8)
 	}
 }
