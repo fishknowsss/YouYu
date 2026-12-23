@@ -2,6 +2,10 @@
 
 > 仅保留最近版本记录（2.1.5 及以后）。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.1 及 2026-12-22 云/下载/官网重构已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)。
 
+# 2026-12-23，下载边缘节点启用 Workers Caching
+
+在 `cloudflare/youyu-download/wrangler.toml` 启用原生 `[cache] enabled = true` 并补充回归单测，修复 `dl.fishknowsss.com` 因 GitHub Release 302 跳转一次性签名链接导致子请求 `cf.cacheEverything` 0% 命中的问题；无需在 Worker 内存内 `response.clone()` 大文件，支持全局分层缓存与原生 `Range`/`HEAD` 切片。已部署线上（Version ID `8f11b9e9-78e4-438f-8b94-ebbcb527e554`），现网实测 `YouYu-2.2.0-x64.exe`（含 `GET`/`HEAD`/`Range` 与 SHA256 核对）、`YouYu-2.2.0-arm64.dmg`（含冷 `Range` 首包）、`China.mrs` 与 `latest-windows-x64.json` 均命中 `cf-cache-status: HIT`，`/health` 保持 `BYPASS`。
+
 # 2026-12-23，2.2.0 正式发布完成
 
 `v2.2.0` 指向 `54dbbfd476d213dd5482231a1790818f7bc861f0`，主干 Validate `51325902057`（`checks` 54s、`windows-cleanup` 1m21s、`desktop (windows-latest)` 4m49s 含模拟快捷方式 `cmd.Dir = w.dir` 更新回滚验证、`desktop (macos-15)` 5m42s）、Build Desktop `51327052649`（macOS 2m16s、Windows 3m4s、Ed25519 签名封存 12s）与 Publish GitHub Release `51327841267`（32s）均一次通过。

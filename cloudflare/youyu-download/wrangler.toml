@@ -8,5 +8,8 @@ preview_urls = false
 pattern = "dl.fishknowsss.com"
 custom_domain = true
 
+[cache]
+enabled = true
+
 [observability]
 enabled = true

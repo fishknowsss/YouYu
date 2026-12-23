@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import worker, {
   parseReleaseAssetPath,
@@ -6,6 +7,11 @@ import worker, {
   RULESET_MRS_UPSTREAMS,
   RULESET_UPSTREAMS
 } from '../src/index.ts';
+
+test('wrangler.toml enables Workers Caching so GitHub 302 release binaries cache on dl.fishknowsss.com', () => {
+  const config = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
+  assert.match(config, /^\[cache\]\s*\r?\nenabled\s*=\s*true\b/m);
+});
 
 test('parseReleaseAssetPath allows only official YouYu release assets', () => {
   assert.deepEqual(parseReleaseAssetPath('/v2.0.4/YouYu-2.0.4-arm64.dmg'), {
