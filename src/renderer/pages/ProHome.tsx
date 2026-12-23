@@ -2,7 +2,7 @@ import { DesktopMaterial } from '../desktop/Material';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AppSnapshot, MihomoMode } from '../../shared/ipc';
 import { formatBytes } from '../desktop/updatePresentation';
-import { DashboardPanel } from '../components/DashboardPanel';
+import { NodeNameWithFlag } from '../components/FlagIcon';
 import { HomeNetworkOverview, type RateSample, type RoutePhase } from '../components/HomeNetworkOverview';
 import { PowerButton } from '../desktop/PowerButton';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
@@ -10,6 +10,10 @@ import { toDiagnosticActionMessage } from '../actionMessages';
 import { toVisibleDiagnosticText } from '../../shared/userFacingCopy';
 import { formatSubscriptionCompactText, formatSubscriptionInfo } from '../utils/subscriptionInfo';
 import type { ConnectionPhase, HomeProps } from './Home';
+
+export type ProHomeProps = HomeProps & {
+  onOpenConnections?: () => void;
+};
 
 const modeOptions: Array<{ key: MihomoMode; label: string }> = [
   { key: 'rule', label: '规则' },
@@ -25,7 +29,7 @@ const advancedConnectionLabels: Record<ConnectionPhase, string> = {
   failed: '连接异常'
 };
 
-export function ProHome(props: HomeProps) {
+export function ProHome(props: ProHomeProps) {
   const running = props.snapshot.status === 'running';
   const failed = props.snapshot.status === 'failed';
   const advancedPhase = getAdvancedConnectionPhase(props, running, failed);
@@ -49,7 +53,7 @@ export function ProHome(props: HomeProps) {
     todayTotal > 0 ? Math.max(todayUpload > 0 ? 4 : 0, Math.min(96, (todayUpload / todayTotal) * 100)) : 0;
   const rateHistory = useRateHistory(props.snapshot);
   const diagnosticsLogs = props.snapshot.diagnostics.logs;
-  const logLines = useMemo(() => diagnosticsLogs.slice(-7).map(toVisibleDiagnosticText), [diagnosticsLogs]);
+  const logLines = useMemo(() => diagnosticsLogs.slice(-8).map(toVisibleDiagnosticText), [diagnosticsLogs]);
   const diagnosticsLogRef = useRef<HTMLDivElement>(null);
   const followingDiagnosticsTailRef = useRef(true);
   const [followingDiagnosticsTail, setFollowingDiagnosticsTail] = useState(true);
@@ -59,12 +63,25 @@ export function ProHome(props: HomeProps) {
       : props.snapshot.diagnostics.lastError
         ? toDiagnosticActionMessage(props.snapshot.diagnostics.lastError)
         : undefined;
+  const errorCount = props.snapshot.diagnostics.errorCount ?? 0;
+  const hasDiagnosticIssue = failed || errorCount > 0 || Boolean(diagnosticMessage);
+  const [manualDiagnosticsExpanded, setManualDiagnosticsExpanded] = useState<boolean | null>(null);
+  const prevIssueRef = useRef(hasDiagnosticIssue);
+
+  useEffect(() => {
+    if (hasDiagnosticIssue && !prevIssueRef.current) {
+      setManualDiagnosticsExpanded(true);
+    }
+    prevIssueRef.current = hasDiagnosticIssue;
+  }, [hasDiagnosticIssue]);
+
+  const diagnosticsExpanded = manualDiagnosticsExpanded ?? hasDiagnosticIssue;
 
   useEffect(() => {
     const diagnosticsLog = diagnosticsLogRef.current;
     if (!diagnosticsLog || !followingDiagnosticsTailRef.current) return;
     diagnosticsLog.scrollTop = diagnosticsLog.scrollHeight;
-  }, [diagnosticsLogs]);
+  }, [diagnosticsLogs, diagnosticsExpanded]);
 
   function updateDiagnosticsTailState() {
     const diagnosticsLog = diagnosticsLogRef.current;
@@ -104,31 +121,54 @@ export function ProHome(props: HomeProps) {
         }
       />
 
-      <section className={`home-board advanced-board ${running ? 'is-running' : ''} ${failed ? 'is-failed' : ''}`}>
-        <div className="connection-card">
+      <section
+        className={`home-board advanced-board ${running ? 'is-running' : ''} ${failed ? 'is-failed' : ''}${diagnosticsExpanded ? ' has-diagnostics-open' : ''}`}
+      >
+        <div className="connection-card pro-control-bar">
           <DesktopMaterial kind="panel" />
           <div className="connection-identity">
-            <div>
-              <div className="connection-identity-head">
-                <span>当前节点</span>
-                <span className={`connection-phase connection-phase-${advancedPhase}`} role="status" aria-live="polite">
-                  <span className="connection-phase-dot" aria-hidden="true" />
-                  <span>{advancedConnectionLabels[advancedPhase]}</span>
+            <div className="pro-node-summary">
+              <span className={`pro-status-dot is-${advancedPhase}`} aria-hidden="true" />
+              <h2 className="pro-current-node-heading" title={props.snapshot.currentNode}>
+                <NodeNameWithFlag
+                  name={props.snapshot.currentNode}
+                  size="md"
+                  className="pro-current-node-flag"
+                  showFallback
+                />
+              </h2>
+              <span className={`connection-phase connection-phase-${advancedPhase}`} role="status" aria-live="polite">
+                <span>{advancedConnectionLabels[advancedPhase]}</span>
+              </span>
+              {subscriptionSummary && (
+                <span
+                  className={`subscription-quota-inline${subscriptionSummary.expired ? ' is-danger' : subscriptionSummary.expiringSoon || subscriptionSummary.nearLimit ? ' is-warning' : ''}`}
+                  title={`套餐 ${formatSubscriptionCompactText(subscriptionSummary)}`}
+                >
+                  {formatSubscriptionCompactText(subscriptionSummary)}
                 </span>
-                {subscriptionSummary && (
-                  <span
-                    className={`subscription-quota-inline${subscriptionSummary.expired ? ' is-danger' : subscriptionSummary.expiringSoon || subscriptionSummary.nearLimit ? ' is-warning' : ''}`}
-                    title={`套餐 ${formatSubscriptionCompactText(subscriptionSummary)}`}
-                  >
-                    {formatSubscriptionCompactText(subscriptionSummary)}
-                  </span>
-                )}
-              </div>
-              <h2 title={props.snapshot.currentNode}>{props.snapshot.currentNode}</h2>
+              )}
             </div>
           </div>
+
           <div className="connection-actions">
-            <NodeHealth snapshot={props.snapshot} />
+            <div className="mode-strip" aria-label="代理模式">
+              <DesktopMaterial kind="selection" />
+              {modeOptions.map((mode) => (
+                <button
+                  key={mode.key}
+                  className={props.snapshot.mode === mode.key ? 'active' : ''}
+                  aria-pressed={props.snapshot.mode === mode.key}
+                  aria-disabled={props.busy || undefined}
+                  onClick={() => {
+                    if (!props.busy && props.snapshot.mode !== mode.key) props.onModeChange(mode.key);
+                  }}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+
             <div className="node-mode-toggle" aria-label="节点方式">
               <DesktopMaterial kind="selection" />
               <button
@@ -152,6 +192,7 @@ export function ProHome(props: HomeProps) {
                 自动
               </button>
             </div>
+
             <PowerButton
               operationKind={props.operationKind}
               status={props.snapshot.status}
@@ -162,44 +203,36 @@ export function ProHome(props: HomeProps) {
           </div>
         </div>
 
-        <section className="panel mode-panel">
-          <div className="mode-strip" aria-label="代理模式">
-            <DesktopMaterial kind="selection" />
-            {modeOptions.map((mode) => (
-              <button
-                key={mode.key}
-                className={props.snapshot.mode === mode.key ? 'active' : ''}
-                aria-pressed={props.snapshot.mode === mode.key}
-                aria-disabled={props.busy || undefined}
-                onClick={() => {
-                  if (!props.busy && props.snapshot.mode !== mode.key) props.onModeChange(mode.key);
-                }}
-              >
-                {mode.label}
-              </button>
-            ))}
-          </div>
-        </section>
+        <HomeNetworkOverview
+          snapshot={props.snapshot}
+          phase={routePhase}
+          rateHistory={rateHistory}
+          onOpenConnections={props.onOpenConnections}
+        />
 
-        <HomeNetworkOverview snapshot={props.snapshot} phase={routePhase} rateHistory={rateHistory} />
-
-        <DashboardPanel
-          className="runtime-panel"
-          title="运行数据"
-          meta={
-            todayTotal > 0 ? <span className="runtime-today-total">今日 {formatBytes(todayTotal)}</span> : undefined
-          }
-        >
-          <div className="runtime-metric-grid">
-            <div className="runtime-traffic-row">
-              <RuntimeMetric label="今日上传" value={formatBytes(todayUpload)} variant="quad" />
-              <RuntimeMetric label="今日下载" value={formatBytes(todayDownload)} variant="quad" />
-              <RuntimeMetric label="累计上传" value={formatBytes(props.snapshot.traffic.totalUpload)} variant="quad" />
-              <RuntimeMetric
-                label="累计下载"
-                value={formatBytes(props.snapshot.traffic.totalDownload)}
-                variant="quad"
-              />
+        <section className="panel runtime-panel" aria-label="流量与常用节点">
+          <div className="runtime-traffic-section">
+            <div className="runtime-section-head">
+              <h2>流量统计</h2>
+              {todayTotal > 0 && <span className="runtime-today-total">今日 {formatBytes(todayTotal)}</span>}
+            </div>
+            <div className="runtime-traffic-strip">
+              <div className="traffic-stat">
+                <span>今日下载</span>
+                <strong>{formatBytes(todayDownload)}</strong>
+              </div>
+              <div className="traffic-stat">
+                <span>今日上传</span>
+                <strong>{formatBytes(todayUpload)}</strong>
+              </div>
+              <div className="traffic-stat">
+                <span>累计下载</span>
+                <strong>{formatBytes(props.snapshot.traffic.totalDownload)}</strong>
+              </div>
+              <div className="traffic-stat">
+                <span>累计上传</span>
+                <strong>{formatBytes(props.snapshot.traffic.totalUpload)}</strong>
+              </div>
             </div>
             <div
               className={`runtime-share-bar ${todayTotal > 0 ? 'has-data' : ''}`}
@@ -208,51 +241,93 @@ export function ProHome(props: HomeProps) {
             >
               {todayTotal > 0 && (
                 <>
-                  <span className="runtime-share-up" style={{ width: `${uploadShare}%` }} />
                   <span className="runtime-share-down" style={{ width: `${100 - uploadShare}%` }} />
+                  <span className="runtime-share-up" style={{ width: `${uploadShare}%` }} />
                 </>
               )}
             </div>
-            <div className="runtime-live-row">
-              <RuntimeMetric
-                label="实时上行"
-                value={formatRate(props.snapshot.runtime?.uploadPerSecond)}
-                variant="compact"
-              />
-              <RuntimeMetric
-                label="实时下行"
-                value={formatRate(props.snapshot.runtime?.downloadPerSecond)}
-                variant="compact"
-              />
-              <RuntimeMetric
-                label="活动连接"
-                value={`${props.snapshot.runtime?.activeConnections ?? 0}`}
-                variant="compact"
-              />
+          </div>
+
+          <div className="runtime-nodes-section">
+            <div className="runtime-section-head">
+              <h2>节点使用</h2>
             </div>
-            <div className="runtime-node-row">
-              <RuntimeMetric
-                label="常用节点"
-                value={mostUsedNode?.name ?? '暂无'}
-                detail={mostUsedNode ? formatBytes(mostUsedNode.upload + mostUsedNode.download) : undefined}
-                variant="node"
-              />
-              <RuntimeMetric
-                label="最长使用"
-                value={longestUsedNode?.name ?? '暂无'}
-                detail={longestUsedNode ? formatDuration(longestUsedNode.durationMs) : undefined}
-                variant="node"
-              />
+            <div className="runtime-nodes-list">
+              <div className="node-usage-row">
+                <span className="node-usage-label">常用节点</span>
+                <div className="node-usage-name">
+                  {mostUsedNode ? (
+                    <NodeNameWithFlag name={mostUsedNode.name} size="sm" />
+                  ) : (
+                    <span className="node-usage-empty">暂无</span>
+                  )}
+                </div>
+                <span className="node-usage-meta">
+                  {mostUsedNode ? formatBytes(mostUsedNode.upload + mostUsedNode.download) : '—'}
+                </span>
+              </div>
+              <div className="node-usage-row">
+                <span className="node-usage-label">最长使用</span>
+                <div className="node-usage-name">
+                  {longestUsedNode ? (
+                    <NodeNameWithFlag name={longestUsedNode.name} size="sm" />
+                  ) : (
+                    <span className="node-usage-empty">暂无</span>
+                  )}
+                </div>
+                <span className="node-usage-meta">
+                  {longestUsedNode ? formatDuration(longestUsedNode.durationMs) : '—'}
+                </span>
+              </div>
             </div>
           </div>
-        </DashboardPanel>
+        </section>
 
-        <DashboardPanel
-          className="diagnostics-panel"
-          title="诊断"
-          meta={<span className="diagnostic-error-count">错误 {props.snapshot.diagnostics.errorCount ?? 0} 条</span>}
+        <section
+          className={`panel diagnostics-panel${diagnosticsExpanded ? ' is-expanded' : ' is-collapsed'}${hasDiagnosticIssue ? ' has-issue' : ''}`}
+          aria-label="诊断"
         >
-          <div className="diagnostics-body">
+          <button
+            type="button"
+            className="diagnostics-toggle"
+            aria-expanded={diagnosticsExpanded}
+            onClick={() => setManualDiagnosticsExpanded(!diagnosticsExpanded)}
+          >
+            <span className="diagnostics-toggle-left">
+              <svg
+                className={`diagnostics-chevron${diagnosticsExpanded ? ' is-open' : ''}`}
+                viewBox="0 0 12 12"
+                width="12"
+                height="12"
+                aria-hidden="true"
+              >
+                <path
+                  d="M4.2 2.6L7.8 6l-3.6 3.4"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span className="diagnostics-title">诊断</span>
+              {!(diagnosticsExpanded && diagnosticMessage) && (
+                <span className={`diagnostics-brief${hasDiagnosticIssue ? ' is-issue' : ''}`}>
+                  {diagnosticMessage
+                    ? diagnosticMessage.text
+                    : errorCount > 0
+                      ? `最近发现 ${errorCount} 条异常`
+                      : '运行正常'}
+                </span>
+              )}
+            </span>
+            <span className="diagnostics-toggle-right">
+              <span className={`diagnostic-error-count${errorCount > 0 ? ' is-issue' : ''}`}>错误 {errorCount} 条</span>
+              <span className="diagnostics-toggle-action">{diagnosticsExpanded ? '收起' : '展开'}</span>
+            </span>
+          </button>
+
+          <div className="diagnostics-body" hidden={!diagnosticsExpanded}>
             {diagnosticMessage && (
               <div
                 className="diagnostics-status"
@@ -286,7 +361,7 @@ export function ProHome(props: HomeProps) {
               </button>
             )}
           </div>
-        </DashboardPanel>
+        </section>
       </section>
     </div>
   );
@@ -307,39 +382,11 @@ function useRateHistory(snapshot: AppSnapshot): RateSample[] {
     }
     setHistory((prev) => {
       if (prev.length === 0 && down === 0 && up === 0) return prev;
-      return [...prev.slice(-17), { down, up }];
+      return [...prev.slice(-59), { down, up }];
     });
   }, [running, down, up, downTotal, upTotal]);
 
   return history;
-}
-
-function RuntimeMetric({
-  label,
-  value,
-  detail,
-  variant = 'metric'
-}: {
-  label: string;
-  value: string;
-  detail?: string;
-  variant?: 'metric' | 'quad' | 'compact' | 'node';
-}) {
-  const variantClass =
-    variant === 'node'
-      ? ' runtime-metric-node'
-      : variant === 'compact'
-        ? ' runtime-metric-compact'
-        : variant === 'quad'
-          ? ' runtime-metric-quad'
-          : '';
-  return (
-    <div className={`runtime-metric${variantClass}`}>
-      <span className="label">{label}</span>
-      <strong title={value}>{value}</strong>
-      {detail && <small>{detail}</small>}
-    </div>
-  );
 }
 
 function getAdvancedConnectionPhase(props: HomeProps, running: boolean, failed: boolean): ConnectionPhase {
@@ -348,49 +395,6 @@ function getAdvancedConnectionPhase(props: HomeProps, running: boolean, failed: 
   if (running) return 'running';
   if (failed) return 'failed';
   return 'stopped';
-}
-
-function formatRate(bytesPerSecond = 0): string {
-  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '0B/s';
-  return `${formatBytes(bytesPerSecond)}/s`;
-}
-
-function NodeHealth({ snapshot }: { snapshot: AppSnapshot }) {
-  const health = snapshot.nodeHealth;
-  if (snapshot.status !== 'running') {
-    return (
-      <div className="connection-health connection-health-single" aria-label="节点状态 未连接">
-        <div className="node-health-metric node-health-summary is-muted">
-          <strong>未连接</strong>
-        </div>
-      </div>
-    );
-  }
-  if (health.delayStatus === 'untested' && health.availability.status === 'untested') {
-    return (
-      <div className="connection-health connection-health-single" aria-label="节点状态 未测">
-        <div className="node-health-metric node-health-summary is-muted">
-          <strong>未测</strong>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="connection-health" aria-label="节点状态">
-      <div
-        className={`node-health-metric ${getDelayToneClass(health.delay, health.delayStatus)}`}
-        aria-label={`延迟 ${formatDelay(health)}`}
-      >
-        <strong>{formatDelay(health)}</strong>
-      </div>
-      <div
-        className={`node-health-metric ${getAvailabilityToneClass(health.availability)}`}
-        aria-label={`可用度 ${formatAvailability(health.availability)}`}
-      >
-        <strong>{formatAvailability(health.availability)}</strong>
-      </div>
-    </div>
-  );
 }
 
 function getStatusLabel(status: AppSnapshot['status']): string {
@@ -407,38 +411,4 @@ function formatDuration(durationMs: number): string {
   if (hours > 0) return `${hours}小时`;
   if (minutes > 0) return `${minutes}分钟`;
   return '不足1分钟';
-}
-
-function formatDelay(health: AppSnapshot['nodeHealth']): string {
-  if (health.delayStatus === 'testing') return '测试中';
-  if (health.delayStatus === 'failed') return '失败';
-  if (typeof health.delay === 'number') return `${health.delay} ms`;
-  return '未测';
-}
-
-function formatAvailability(availability: AppSnapshot['nodeHealth']['availability']): string {
-  if (availability.status === 'testing') return '测试中';
-  if (availability.status === 'failed') return '失败';
-  if (availability.tone === 'danger') return '不良';
-  if (availability.tone === 'warning') return '一般';
-  if (availability.tone === 'success') return '优秀';
-  return '未测';
-}
-
-function getDelayToneClass(delay: number | undefined, status: AppSnapshot['nodeHealth']['delayStatus']): string {
-  if (status === 'testing') return 'is-testing';
-  if (status === 'failed') return 'is-danger';
-  if (typeof delay !== 'number') return 'is-muted';
-  if (delay <= 120) return 'is-success';
-  if (delay <= 260) return 'is-warning';
-  return 'is-danger';
-}
-
-function getAvailabilityToneClass(availability: AppSnapshot['nodeHealth']['availability']): string {
-  if (availability.status === 'testing') return 'is-testing';
-  if (availability.status === 'failed') return 'is-danger';
-  if (availability.tone === 'success') return 'is-success';
-  if (availability.tone === 'warning') return 'is-warning';
-  if (availability.tone === 'danger') return 'is-danger';
-  return 'is-muted';
 }
