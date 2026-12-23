@@ -107,6 +107,7 @@ func main() {
 			}()
 		})
 		_ = mygo.App.Run()
+		cleanupNativeWindowsBeforeExit()
 		os.Exit(1)
 	}
 	if verifyWindow {
@@ -131,7 +132,9 @@ func main() {
 			}
 		}()
 	})
-	if err := mygo.App.Run(); err != nil {
+	err := mygo.App.Run()
+	cleanupNativeWindowsBeforeExit()
+	if err != nil {
 		log.Fatal(err)
 	}
 	if failed.Load() {

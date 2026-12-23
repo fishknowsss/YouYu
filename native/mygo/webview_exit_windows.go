@@ -5,10 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/egoist/mygo"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
+	"golang.org/x/sys/windows"
 )
 
 // Keep the single-instance lock while the browser finishes its writes.
@@ -17,6 +21,83 @@ import (
 const webViewShutdownBudget = 10 * time.Second
 
 var webViewSession *install.WebViewSession
+
+var (
+	exitKernel32          = windows.NewLazySystemDLL("kernel32.dll")
+	exitUser32            = windows.NewLazySystemDLL("user32.dll")
+	exitOle32             = windows.NewLazySystemDLL("ole32.dll")
+	procExitCurThreadID   = exitKernel32.NewProc("GetCurrentThreadId")
+	procExitEnumThreadWnd = exitUser32.NewProc("EnumThreadWindows")
+	procExitGetClassNameW = exitUser32.NewProc("GetClassNameW")
+	procExitSetWndLongPtr = exitUser32.NewProc("SetWindowLongPtrW")
+	procExitDefWndProcW   = exitUser32.NewProc("DefWindowProcW")
+	procExitDestroyWindow = exitUser32.NewProc("DestroyWindow")
+	procExitCoUninit      = exitOle32.NewProc("CoUninitialize")
+
+	exitCleanupMu      sync.Mutex
+	exitCleanupTargets []exitCleanupWindow
+	exitCleanupEnumCB  = windows.NewCallback(func(hwnd windows.HWND, _ uintptr) uintptr {
+		var buf [128]uint16
+		n, _, _ := procExitGetClassNameW.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+		if n > 0 {
+			cls := windows.UTF16ToString(buf[:n])
+			if isOwnedExitCleanupClass(cls) {
+				exitCleanupTargets = append(exitCleanupTargets, exitCleanupWindow{hwnd: hwnd, className: cls})
+			}
+		}
+		return 1
+	})
+)
+
+type exitCleanupWindow struct {
+	hwnd      windows.HWND
+	className string
+}
+
+func isOwnedExitCleanupClass(className string) bool {
+	return strings.HasPrefix(className, "MyGo") || strings.HasPrefix(className, "YouYu.")
+}
+
+// MyGo's Windows backend leaves its hidden MyGoApp HWND (with a Go WndProc
+// callback) alive and COM initialized when App.Run returns. During ExitProcess,
+// MSCTF/IME DLL_PROCESS_DETACH can dispatch a window message into that Go
+// callback after runtime.exit already holds exitLock, permanently deadlocking
+// the process as a 1-thread zombie holding YouYu.exe open.
+func cleanupOwnedThreadWindows() (destroyed int, foundApp bool) {
+	tid, _, _ := procExitCurThreadID.Call()
+	if tid == 0 {
+		return 0, false
+	}
+	exitCleanupMu.Lock()
+	exitCleanupTargets = exitCleanupTargets[:0]
+	_, _, _ = procExitEnumThreadWnd.Call(tid, exitCleanupEnumCB, 0)
+	targets := append([]exitCleanupWindow(nil), exitCleanupTargets...)
+	exitCleanupTargets = exitCleanupTargets[:0]
+	exitCleanupMu.Unlock()
+
+	if procExitDefWndProcW.Find() != nil {
+		return 0, false
+	}
+	defProc := procExitDefWndProcW.Addr()
+	const gwlWndProc = ^uintptr(3) // GWLP_WNDPROC (-4)
+	for _, t := range targets {
+		if t.className == "MyGoApp" {
+			foundApp = true
+		}
+		_, _, _ = procExitSetWndLongPtr.Call(uintptr(t.hwnd), gwlWndProc, defProc)
+		if ok, _, _ := procExitDestroyWindow.Call(uintptr(t.hwnd)); ok != 0 {
+			destroyed++
+		}
+	}
+	return destroyed, foundApp
+}
+
+func cleanupNativeWindowsBeforeExit() {
+	_, foundApp := cleanupOwnedThreadWindows()
+	if foundApp && procExitCoUninit.Find() == nil {
+		_, _, _ = procExitCoUninit.Call()
+	}
+}
 
 func leaveInstalledWorkingDir() {
 	install.LeaveInstallDir()

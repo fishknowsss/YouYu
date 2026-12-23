@@ -40,11 +40,21 @@ type closeRunningHooks struct {
 	waitWebView    func(context.Context) error
 	sendQuitSignal func(context.Context) error
 	legacyFallback func(normalPIDs []uint32)
+	reapDeadlocked func(normalPIDs []uint32, initial bool) int
 	sleep          func(time.Duration)
 	now            func() time.Time
 	graceWait      time.Duration
 	totalWait      time.Duration
 	pollInterval   time.Duration
+}
+
+const winStillActive uint32 = 259
+
+// isDeadlockedExitCandidate identifies a process that already entered
+// ExitProcess (exit code no longer STILL_ACTIVE, all other threads terminated)
+// yet never exited because LdrShutdownProcess re-entered Go's exitLock.
+func isDeadlockedExitCandidate(alive bool, exitCode, threads uint32) bool {
+	return alive && exitCode != winStillActive && threads <= 1
 }
 
 // closeRunningWithHooks prefers the v2.1.1+ single-instance graceful quit
@@ -82,6 +92,22 @@ func closeRunningWithHooks(ctx context.Context, h closeRunningHooks) error {
 		return errors.New("当前运行的 YouYu 拥有管理员权限，请先从托盘退出后重试")
 	}
 
+	if h.reapDeadlocked != nil && h.reapDeadlocked(summary.NormalPIDs, true) > 0 {
+		summary, err = h.inspect()
+		if err != nil {
+			return err
+		}
+		if !summary.any() {
+			if h.waitWebView != nil {
+				return h.waitWebView(ctx)
+			}
+			return nil
+		}
+		if len(summary.NormalPIDs) == 0 {
+			return errors.New("当前运行的 YouYu 拥有管理员权限，请先从托盘退出后重试")
+		}
+	}
+
 	if h.sendQuitSignal != nil {
 		if err := h.sendQuitSignal(ctx); err != nil {
 			return err
@@ -101,9 +127,22 @@ func closeRunningWithHooks(ctx context.Context, h closeRunningHooks) error {
 			return ctx.Err()
 		}
 		now := h.now()
+		var cur runningAppSummary
+		var curErr error
+		if h.reapDeadlocked != nil || (!fallbackSent && !now.Before(graceDeadline)) {
+			cur, curErr = h.inspect()
+		}
+		if h.reapDeadlocked != nil && curErr == nil && len(cur.NormalPIDs) > 0 {
+			if h.reapDeadlocked(cur.NormalPIDs, false) > 0 {
+				if err := h.checkIdle(); err == nil {
+					return nil
+				}
+				cur, curErr = h.inspect()
+			}
+		}
 		if !fallbackSent && !now.Before(graceDeadline) {
 			fallbackSent = true
-			if cur, checkErr := h.inspect(); checkErr == nil && len(cur.NormalPIDs) > 0 && h.legacyFallback != nil {
+			if curErr == nil && len(cur.NormalPIDs) > 0 && h.legacyFallback != nil {
 				h.legacyFallback(cur.NormalPIDs)
 			}
 		}
@@ -254,6 +293,7 @@ func formatCommittedUpdateError(err error) string {
 type procNode struct {
 	PID       uint32
 	ParentPID uint32
+	Threads   uint32
 	ExeName   string
 }
 

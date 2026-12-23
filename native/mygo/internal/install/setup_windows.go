@@ -174,10 +174,18 @@ func (w windowsLocation) closeRunning(ctx context.Context) error {
 	}
 	defer closeTrackedProcesses(descendants)
 
+	tracker := newExitDeadlockTracker()
 	err := closeRunningWithHooks(ctx, closeRunningHooks{
 		inspect:     w.inspectRunningApp,
 		checkIdle:   w.idle,
 		waitWebView: waitWebViewIdleBrief,
+		reapDeadlocked: func(pids []uint32, initial bool) int {
+			if initial {
+				return tracker.reapWithConfirm(w.exe(), pids)
+			}
+			reaped, _ := tracker.observeAndReap(w.exe(), pids, time.Now())
+			return reaped
+		},
 		sendQuitSignal: func(ctx context.Context) error {
 			exe := w.exe()
 			info, statErr := os.Lstat(exe)
@@ -206,6 +214,16 @@ func (w windowsLocation) closeRunning(ctx context.Context) error {
 
 func waitWebViewIdleBrief(ctx context.Context) error {
 	return waitWebViewIdleAfterExit(ctx, 0, 5*time.Second)
+}
+
+func (w windowsLocation) drainRemainingApps(ctx context.Context) {
+	summary, err := w.inspectRunningApp()
+	if err != nil || len(summary.NormalPIDs) == 0 {
+		return
+	}
+	closeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_ = w.closeRunning(closeCtx)
 }
 
 func (w windowsLocation) moveLegacyAside() (string, error) {
@@ -398,16 +416,17 @@ func (w windowsLocation) applyWithProgress(archive io.Reader, version string, au
 			if err := Confirm("staged " + version); err != nil {
 				return err
 			}
-			status, err := windows.WaitForSingleObject(parent, 15000)
+			waitErr := waitParentExit(parent, parentPID, w.exe(), 15*time.Second)
 			// Release our handle to the exited parent image immediately before rename.
 			_ = windows.CloseHandle(parent)
 			parent = 0
-			if err != nil || status != windows.WAIT_OBJECT_0 {
-				return errors.New("原版本未退出")
+			if waitErr != nil {
+				return waitErr
 			}
 			drainDeadline := time.Now().Add(8 * time.Second)
 			waitTrackedProcesses(descendants, drainDeadline)
 			descendants = nil
+			w.drainRemainingApps(context.Background())
 			waitDirectoryProcessesExit(w.dir, selfPID, drainDeadline)
 			if err := waitWebViewIdleAfterExit(context.Background(), parentPID, 4*time.Second); err != nil {
 				return err

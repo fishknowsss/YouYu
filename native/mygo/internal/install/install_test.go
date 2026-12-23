@@ -336,6 +336,99 @@ func TestCloseRunningGracefulAndLegacyFallback(t *testing.T) {
 			t.Fatalf("expected timeout after single legacy fallback: err=%v fallbackCount=%d", err, fallbackCount)
 		}
 	})
+
+	// 5. Pre-existing ExitProcess-deadlocked zombies are reaped before spawning
+	//    --quit-for-setup so legacy <= v2.1.0 binaries are never launched into an empty lock.
+	t.Run("preexisting-zombies-reaped-before-signal", func(t *testing.T) {
+		zombiesAlive := true
+		signalCalled := false
+		legacyCalled := false
+		err := closeRunningWithHooks(context.Background(), closeRunningHooks{
+			inspect: func() (runningAppSummary, error) {
+				if zombiesAlive {
+					return runningAppSummary{NormalPIDs: []uint32{501, 502}}, nil
+				}
+				return runningAppSummary{}, nil
+			},
+			checkIdle: func() error {
+				if zombiesAlive {
+					return errors.New("zombies")
+				}
+				return nil
+			},
+			reapDeadlocked: func(pids []uint32, initial bool) int {
+				if initial && slices.Equal(pids, []uint32{501, 502}) {
+					zombiesAlive = false
+					return 2
+				}
+				return 0
+			},
+			sendQuitSignal: func(context.Context) error { signalCalled = true; return nil },
+			legacyFallback: func([]uint32) { legacyCalled = true },
+		})
+		if err != nil || signalCalled || legacyCalled {
+			t.Fatalf("err=%v signalCalled=%v legacyCalled=%v, want nil/false/false", err, signalCalled, legacyCalled)
+		}
+	})
+
+	// 6. Legacy process that deadlocks in ExitProcess after receiving WM_QUIT is reaped during polling.
+	t.Run("legacy-exit-deadlock-reaped-in-poll", func(t *testing.T) {
+		now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+		stage := "running"
+		err := closeRunningWithHooks(context.Background(), closeRunningHooks{
+			now:   func() time.Time { return now },
+			sleep: func(d time.Duration) { now = now.Add(d) },
+			inspect: func() (runningAppSummary, error) {
+				if stage == "exited" {
+					return runningAppSummary{}, nil
+				}
+				return runningAppSummary{NormalPIDs: []uint32{601}}, nil
+			},
+			checkIdle: func() error {
+				if stage == "exited" {
+					return nil
+				}
+				return errors.New("still alive")
+			},
+			sendQuitSignal: func(context.Context) error { return nil },
+			legacyFallback: func(pids []uint32) {
+				if slices.Equal(pids, []uint32{601}) {
+					stage = "deadlocked"
+				}
+			},
+			reapDeadlocked: func(pids []uint32, initial bool) int {
+				if !initial && stage == "deadlocked" && slices.Equal(pids, []uint32{601}) {
+					stage = "exited"
+					return 1
+				}
+				return 0
+			},
+			graceWait:    500 * time.Millisecond,
+			totalWait:    5 * time.Second,
+			pollInterval: 100 * time.Millisecond,
+		})
+		if err != nil || stage != "exited" {
+			t.Fatalf("err=%v stage=%q, want nil/exited", err, stage)
+		}
+	})
+}
+
+func TestIsDeadlockedExitCandidate(t *testing.T) {
+	if !isDeadlockedExitCandidate(true, 0, 1) {
+		t.Fatal("alive 1-thread process with exitCode 0 must be detected")
+	}
+	if !isDeadlockedExitCandidate(true, 2, 1) {
+		t.Fatal("alive 1-thread process with non-zero exitCode must be detected")
+	}
+	if isDeadlockedExitCandidate(true, winStillActive, 1) {
+		t.Fatal("STILL_ACTIVE process must never be treated as deadlocked")
+	}
+	if isDeadlockedExitCandidate(true, 0, 2) {
+		t.Fatal("multi-thread process must never be treated as deadlocked")
+	}
+	if isDeadlockedExitCandidate(false, 0, 1) {
+		t.Fatal("already-exited process must not match")
+	}
 }
 
 func TestFormatCommittedUpdateErrorSurfacesConcreteCause(t *testing.T) {

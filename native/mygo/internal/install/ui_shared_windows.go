@@ -101,6 +101,8 @@ var (
 	procPostMessageW          = uiUser32.NewProc("PostMessageW")
 	procSendMessageW          = uiUser32.NewProc("SendMessageW")
 	procDestroyWindow         = uiUser32.NewProc("DestroyWindow")
+	procIsWindow              = uiUser32.NewProc("IsWindow")
+	procSetWindowLongPtrW     = uiUser32.NewProc("SetWindowLongPtrW")
 	procLoadImageW            = uiUser32.NewProc("LoadImageW")
 	procLoadCursorW           = uiUser32.NewProc("LoadCursorW")
 	procSetCursor             = uiUser32.NewProc("SetCursor")
@@ -348,6 +350,13 @@ func (h *dialogHost) Close() {
 		dialogHostsMu.Lock()
 		delete(dialogHosts, h.hwnd)
 		dialogHostsMu.Unlock()
+		if alive, _, _ := procIsWindow.Call(uintptr(h.hwnd)); alive != 0 {
+			if procDefWindowProcW.Find() == nil {
+				_, _, _ = procSetWindowLongPtrW.Call(uintptr(h.hwnd), ^uintptr(3), procDefWindowProcW.Addr())
+			}
+			_, _, _ = procDestroyWindow.Call(uintptr(h.hwnd))
+		}
+		h.hwnd = 0
 	}
 	h.freeFonts()
 	if h.gp != nil {
