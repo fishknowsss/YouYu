@@ -214,10 +214,10 @@
 .subscription-quota-inline {
   min-width: 0;
   flex: 0 1 auto;
-  max-width: 184px;
+  max-width: 220px;
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: 1px 7px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--surface-raised);
@@ -1111,8 +1111,15 @@
 .runtime-section-head {
   min-width: 0;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
+  gap: 8px;
+}
+
+.runtime-section-meta {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
 }
 

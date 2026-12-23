@@ -11,6 +11,9 @@
   ) {
   color: var(--accent-strong);
 }
+:where([data-theme='dark']).youyu-desktop .settings-action-update .update-activity-spinner {
+  color: currentColor;
+}
 :where([data-theme='dark']).youyu-desktop .node:not(.active) .node-test {
   color: var(--accent-strong);
 }
@@ -235,17 +238,20 @@
   color: var(--danger);
   background: var(--danger-soft);
 }
-:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-direct.is-active {
+:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-direct.is-active,
+:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-direct:hover:not(:disabled) {
   color: var(--success);
   background: #1f3b30;
   border-color: #346250;
 }
-:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-proxy.is-active {
+:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-proxy.is-active,
+:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-proxy:hover:not(:disabled) {
   color: var(--accent-strong);
   background: var(--accent-soft);
   border-color: rgb(203 166 255 / 32%);
 }
-:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-reject.is-active {
+:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-reject.is-active,
+:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-reject:hover:not(:disabled) {
   color: var(--danger);
   background: var(--danger-soft);
   border-color: rgb(239 162 189 / 32%);

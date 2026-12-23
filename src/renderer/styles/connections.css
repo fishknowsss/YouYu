@@ -159,7 +159,7 @@
 
 .connections-table th {
   height: 30px;
-  padding: 0 8px;
+  padding: 0 6px;
   text-align: left;
   color: var(--muted);
   background: var(--surface-raised);
@@ -184,28 +184,28 @@
 }
 
 .connections-table .col-rule {
-  width: 104px;
+  width: 94px;
 }
 
 .connections-table .col-exit {
-  width: 112px;
+  width: 108px;
 }
 
 .connections-table .col-rate {
-  width: 82px;
+  width: 66px;
 }
 
 .connections-table .col-traffic {
-  width: 68px;
+  width: 80px;
 }
 
 .connections-table .col-duration {
-  width: 44px;
+  width: 58px;
   text-align: right;
 }
 
 .connections-table .col-action {
-  width: 162px;
+  width: 156px;
   text-align: right;
 }
 
@@ -216,7 +216,7 @@
 .connection-row td {
   height: 44px;
   max-height: 44px;
-  padding: 4px 8px;
+  padding: 4px 6px;
   border-bottom: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
   color: var(--ink);
   vertical-align: middle;

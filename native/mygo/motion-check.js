@@ -211,20 +211,16 @@ const noOverflow = (selector) => {
   return element.scrollHeight <= element.clientHeight + 2 && element.scrollWidth <= element.clientWidth + 2;
 };
 if (
-  ![
-    '.connection-card',
-    '.mode-panel',
-    '.route-map-panel',
-    '.network-info-panel',
-    '.runtime-panel',
-    '.diagnostics-panel'
-  ].every(fits) ||
+  !['.connection-card', '.route-map-panel', '.network-info-panel', '.runtime-panel', '.diagnostics-panel'].every(
+    fits
+  ) ||
   ![
     '.advanced-board',
     '.route-map-panel',
     '.network-info-panel',
-    '.runtime-panel .dashboard-panel-body',
-    '.runtime-metric-grid'
+    '.runtime-panel',
+    '.runtime-traffic-section',
+    '.runtime-nodes-section'
   ].every(noOverflow)
 )
   findings.push('home content exceeded the native viewport');

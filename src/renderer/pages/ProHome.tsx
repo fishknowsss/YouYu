@@ -140,14 +140,6 @@ export function ProHome(props: ProHomeProps) {
               <span className={`connection-phase connection-phase-${advancedPhase}`} role="status" aria-live="polite">
                 <span>{advancedConnectionLabels[advancedPhase]}</span>
               </span>
-              {subscriptionSummary && (
-                <span
-                  className={`subscription-quota-inline${subscriptionSummary.expired ? ' is-danger' : subscriptionSummary.expiringSoon || subscriptionSummary.nearLimit ? ' is-warning' : ''}`}
-                  title={`套餐 ${formatSubscriptionCompactText(subscriptionSummary)}`}
-                >
-                  {formatSubscriptionCompactText(subscriptionSummary)}
-                </span>
-              )}
             </div>
           </div>
 
@@ -214,7 +206,19 @@ export function ProHome(props: ProHomeProps) {
           <div className="runtime-traffic-section">
             <div className="runtime-section-head">
               <h2>流量统计</h2>
-              {todayTotal > 0 && <span className="runtime-today-total">今日 {formatBytes(todayTotal)}</span>}
+              {(subscriptionSummary || todayTotal > 0) && (
+                <div className="runtime-section-meta">
+                  {subscriptionSummary && (
+                    <span
+                      className={`subscription-quota-inline${subscriptionSummary.expired ? ' is-danger' : subscriptionSummary.expiringSoon || subscriptionSummary.nearLimit ? ' is-warning' : ''}`}
+                      title={`套餐 ${formatSubscriptionCompactText(subscriptionSummary)}`}
+                    >
+                      {formatSubscriptionCompactText(subscriptionSummary)}
+                    </span>
+                  )}
+                  {todayTotal > 0 && <span className="runtime-today-total">今日 {formatBytes(todayTotal)}</span>}
+                </div>
+              )}
             </div>
             <div className="runtime-traffic-strip">
               <div className="traffic-stat">

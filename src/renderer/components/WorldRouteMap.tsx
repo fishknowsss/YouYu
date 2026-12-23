@@ -349,6 +349,17 @@ function formatDelayBadge(
   return { text: `${health.delay} ms`, tone };
 }
 
+function formatAvailabilityBadge(
+  health: CurrentNodeHealth | undefined,
+  running: boolean
+): { label: string; tone: 'success' | 'warning' | 'danger' } | null {
+  const availability = health?.availability;
+  if (!running || !availability || availability.status !== 'measured') return null;
+  if (availability.tone === 'danger') return { label: '不良', tone: 'danger' };
+  if (availability.tone === 'warning') return { label: '一般', tone: 'warning' };
+  return { label: '优秀', tone: 'success' };
+}
+
 function formatRegionColoTitle(dest: ResolvedDestination, network: NetworkOverview | undefined): string {
   if (dest.direct) return '直连出口';
   const region = dest.label;
@@ -378,6 +389,7 @@ export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phas
 
   const animatePlane = useCanAnimateRoute(phase === 'running');
   const delayBadge = formatDelayBadge(snapshot.nodeHealth, running);
+  const availabilityBadge = formatAvailabilityBadge(snapshot.nodeHealth, running);
   const takeover = formatTakeoverMode(snapshot);
   const dnsMode = snapshot.network?.dnsMode;
   const publicIP = running ? snapshot.network?.publicIP : undefined;
@@ -400,7 +412,7 @@ export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phas
         <svg
           className="world-map-svg"
           viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
-          preserveAspectRatio="xMidYMid slice"
+          preserveAspectRatio="xMidYMid meet"
           role="img"
           aria-label={ariaDescription}
         >
@@ -492,7 +504,7 @@ export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phas
               <path
                 className="world-map-plane-shape"
                 d="M5.6 0 L1.7 -1.1 L-1.8 -5.1 L-3.1 -5.1 L-1.2 -1.0 L-4.1 -0.8 L-5.3 -2.3 L-6.1 -2.3 L-5.4 0 L-6.1 2.3 L-5.3 2.3 L-4.1 0.8 L-1.2 1.0 L-3.1 5.1 L-1.8 5.1 L1.7 1.1 Z"
-                transform="scale(0.88)"
+                transform="scale(1.42)"
               />
             </g>
           )}
@@ -533,6 +545,19 @@ export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phas
                     ·
                   </span>
                   <span className={`world-map-badge-delay is-${delayBadge.tone}`}>{delayBadge.text}</span>
+                </>
+              )}
+              {availabilityBadge && !showFailedRoute && (
+                <>
+                  <span className="world-map-badge-sep" aria-hidden="true">
+                    ·
+                  </span>
+                  <span
+                    className={`world-map-badge-delay is-${availabilityBadge.tone}`}
+                    aria-label={`可用度 ${availabilityBadge.label}`}
+                  >
+                    可用 {availabilityBadge.label}
+                  </span>
                 </>
               )}
             </div>
