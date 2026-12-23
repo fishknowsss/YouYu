@@ -389,3 +389,172 @@ func TestFormatCommittedUpdateErrorSurfacesConcreteCause(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectDescendantPIDsWalksFullTree(t *testing.T) {
+	nodes := []procNode{
+		{PID: 100, ParentPID: 1, ExeName: "YouYu.exe"},
+		{PID: 200, ParentPID: 100, ExeName: "msedgewebview2.exe"},  // browser child
+		{PID: 201, ParentPID: 200, ExeName: "msedgewebview2.exe"},  // GPU grandchild
+		{PID: 202, ParentPID: 200, ExeName: "msedgewebview2.exe"},  // crashpad grandchild
+		{PID: 203, ParentPID: 201, ExeName: "msedgewebview2.exe"},  // great-grandchild
+		{PID: 250, ParentPID: 100, ExeName: "mihomo.exe"},          // proxy core child
+		{PID: 300, ParentPID: 100, ExeName: "YouYu-2.2.1-x64.exe"}, // self updater (excluded)
+		{PID: 301, ParentPID: 300, ExeName: "msedgewebview2.exe"},  // child of self (excluded)
+		{PID: 400, ParentPID: 999, ExeName: "msedgewebview2.exe"},  // unrelated browser
+		{PID: 500, ParentPID: 501, ExeName: "cycleA.exe"},          // cycle outside root
+		{PID: 501, ParentPID: 500, ExeName: "cycleB.exe"},          // cycle outside root
+	}
+
+	all := collectDescendantPIDs(100, 300, nodes, nil)
+	wantAll := []uint32{200, 250, 201, 202, 203}
+	if !slices.Equal(all, wantAll) {
+		t.Fatalf("collectDescendantPIDs(all) = %v, want %v", all, wantAll)
+	}
+
+	webOnly := collectDescendantPIDs(100, 300, nodes, isWebViewExeName)
+	wantWeb := []uint32{200, 201, 202, 203}
+	if !slices.Equal(webOnly, wantWeb) {
+		t.Fatalf("collectDescendantPIDs(webview) = %v, want %v", webOnly, wantWeb)
+	}
+
+	if got := collectDescendantPIDs(0, 300, nodes, nil); len(got) != 0 {
+		t.Fatalf("expected empty for zero root, got %v", got)
+	}
+}
+
+func TestFormatLockingProcessNamesAndMessage(t *testing.T) {
+	got := describeDirLockErrorMessage("默认占用提示", []string{
+		`C:\Program Files (x86)\Microsoft\EdgeWebView\msedgewebview2.exe`,
+		"msedgewebview2.exe",
+		"mihomo.exe",
+		"explorer.exe",
+		"powershell.exe",
+	})
+	want := "安装目录正被占用（WebView2 窗口进程、YouYu 代理内核、文件资源管理器 等），请关闭相关程序后重试"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if fallback := describeDirLockErrorMessage("默认占用提示", nil); fallback != "默认占用提示" {
+		t.Fatalf("empty names should return fallback, got %q", fallback)
+	}
+}
+
+func TestStaleArtifactFiltersAndCleanups(t *testing.T) {
+	for _, owned := range []string{".YouYu.previous", ".YouYu-legacy-123456789", ".youyu-998877", ".youyu-uninstall-42"} {
+		if !isOwnedStagingArtifact(owned, "") {
+			t.Fatalf("expected %q to be classified as owned staging artifact", owned)
+		}
+	}
+	if isOwnedStagingArtifact(".youyu-uninstall-42", ".youyu-uninstall-42") {
+		t.Fatal("excluded active staging dir must not match")
+	}
+	for _, keep := range []string{"YouYu", ".YouYu-legacy-abc", ".youyu-", "OtherApp", ".git"} {
+		if isOwnedStagingArtifact(keep, "") {
+			t.Fatalf("unexpected match for unrelated dir %q", keep)
+		}
+	}
+	if !isOwnedUpdateTempDir("YouYu-update-12345") || isOwnedUpdateTempDir("YouYu-update-") || isOwnedUpdateTempDir("other-123") {
+		t.Fatal("unexpected isOwnedUpdateTempDir result")
+	}
+
+	parent := t.TempDir()
+	for _, name := range []string{"YouYu", "OtherApp", ".YouYu.previous", ".YouYu-legacy-12345", ".youyu-active", ".youyu-stale"} {
+		if err := os.MkdirAll(filepath.Join(parent, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cleanStaleStagingDirs(parent, ".youyu-active")
+	for _, removed := range []string{".YouYu.previous", ".YouYu-legacy-12345", ".youyu-stale"} {
+		if _, err := os.Stat(filepath.Join(parent, removed)); !os.IsNotExist(err) {
+			t.Fatalf("expected stale dir %s removed, err=%v", removed, err)
+		}
+	}
+	for _, kept := range []string{"YouYu", "OtherApp", ".youyu-active"} {
+		if _, err := os.Stat(filepath.Join(parent, kept)); err != nil {
+			t.Fatalf("expected dir %s preserved, err=%v", kept, err)
+		}
+	}
+
+	gotParent := parentWorkDirForExe(filepath.Join(parent, "YouYu", "YouYu.exe"))
+	if gotParent != parent {
+		t.Fatalf("parentWorkDirForExe = %q, want %q", gotParent, parent)
+	}
+}
+
+func TestDialogLayoutHitTestAnimationAndGeometry(t *testing.T) {
+	for _, dpi := range []uint32{96, 120, 144, 192} {
+		l := computeDialogLayout(dpi)
+		if l.Card.X+l.Card.W > l.Client.W || l.Card.Y+l.Card.H > l.Footer.Y {
+			t.Fatalf("dpi=%d card overlaps client/footer: card=%+v footer=%+v client=%+v", dpi, l.Card, l.Footer, l.Client)
+		}
+		if l.SecondaryBtn.X+l.SecondaryBtn.W >= l.PrimaryBtn.X {
+			t.Fatalf("dpi=%d footer buttons overlap: sec=%+v pri=%+v", dpi, l.SecondaryBtn, l.PrimaryBtn)
+		}
+		if l.PrimaryBtn.X+l.PrimaryBtn.W > l.Client.W || l.PrimaryBtn.Y+l.PrimaryBtn.H > l.Client.H {
+			t.Fatalf("dpi=%d primary button clipped: %+v client=%+v", dpi, l.PrimaryBtn, l.Client)
+		}
+
+		st := dialogHitState{Phase: phaseReady, ShowCheck: true, SecondaryEnabled: true, PrimaryEnabled: true}
+		if got := hitTestDialog(l, st, l.PrimaryBtn.X+5, l.PrimaryBtn.Y+5); got != hitPrimary {
+			t.Fatalf("dpi=%d expected hitPrimary, got %v", dpi, got)
+		}
+		if got := hitTestDialog(l, st, l.SecondaryBtn.X+5, l.SecondaryBtn.Y+5); got != hitSecondary {
+			t.Fatalf("dpi=%d expected hitSecondary, got %v", dpi, got)
+		}
+		if got := hitTestDialog(l, st, l.CheckRow.X+5, l.CheckRow.Y+5); got != hitCheck {
+			t.Fatalf("dpi=%d expected hitCheck, got %v", dpi, got)
+		}
+		runningSt := dialogHitState{Phase: phaseRunning, ShowCheck: true, SecondaryEnabled: false, PrimaryEnabled: false}
+		if got := hitTestDialog(l, runningSt, l.PrimaryBtn.X+5, l.PrimaryBtn.Y+5); got != hitNone {
+			t.Fatalf("dpi=%d expected hitNone while running, got %v", dpi, got)
+		}
+	}
+
+	// Tab focus cycle forward and backward
+	st := dialogHitState{Phase: phaseReady, ShowCheck: true, SecondaryEnabled: true, PrimaryEnabled: true}
+	if got := nextFocusTarget(hitNone, st, false); got != hitCheck {
+		t.Fatalf("first tab focus = %v, want hitCheck", got)
+	}
+	if got := nextFocusTarget(hitCheck, st, false); got != hitSecondary {
+		t.Fatalf("second tab focus = %v, want hitSecondary", got)
+	}
+	if got := nextFocusTarget(hitSecondary, st, false); got != hitPrimary {
+		t.Fatalf("third tab focus = %v, want hitPrimary", got)
+	}
+	if got := nextFocusTarget(hitCheck, st, true); got != hitPrimary {
+		t.Fatalf("reverse tab from hitCheck = %v, want hitPrimary", got)
+	}
+
+	// Progress smoothing approaches target monotonically and advances shimmer
+	disp, shim, active := stepProgressAnimation(10, 60, -0.35, true)
+	if !active || disp <= 10 || disp >= 60 || shim <= -0.35 {
+		t.Fatalf("unexpected running step: disp=%v shim=%v active=%v", disp, shim, active)
+	}
+	dispDone, _, activeDone := stepProgressAnimation(99.9, 100, 0.2, false)
+	if activeDone || dispDone != 100 {
+		t.Fatalf("expected done snap to 100: disp=%v active=%v", dispDone, activeDone)
+	}
+
+	// Rounded rectangle Bezier geometry and pill degeneracy
+	for _, r := range []int32{1, 5, 12, 99} {
+		pts, types := roundedRectPathPoints(10, 20, 100, 10, r)
+		if len(pts) < 13 || len(pts) != len(types) {
+			t.Fatalf("radius=%d invalid path len pts=%d types=%d", r, len(pts), len(types))
+		}
+		if types[0] != 0 || (types[len(types)-1]&0x80) == 0 {
+			t.Fatalf("radius=%d invalid start/close types: %v", r, types)
+		}
+	}
+	chkPts, chkTypes := checkmarkPolygon(uiRect{X: 0, Y: 0, W: 18, H: 18})
+	if len(chkPts) != 6 || len(chkTypes) != 6 {
+		t.Fatalf("unexpected checkmark polygon len=%d", len(chkPts))
+	}
+
+	// Brand purple progress palette (never default Windows green) in both Light & Dark modes
+	for _, dark := range []bool{false, true} {
+		pal := paletteForMode(dark)
+		if !(pal.ProgStart.B > pal.ProgStart.G && pal.ProgStart.R > pal.ProgStart.G) {
+			t.Fatalf("dark=%v ProgStart %+v is not brand purple", dark, pal.ProgStart)
+		}
+	}
+}

@@ -18,6 +18,10 @@ const webViewShutdownBudget = 10 * time.Second
 
 var webViewSession *install.WebViewSession
 
+func leaveInstalledWorkingDir() {
+	install.LeaveInstallDir()
+}
+
 func prepareWebViewSession() error {
 	s, err := install.BeginWebViewSession(verifyWindow && !liveNetworkCheck)
 	if err != nil {

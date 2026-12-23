@@ -15,6 +15,8 @@ func applyLoginItemChange(wanted bool, setOpenAtLogin func(bool) error) string {
 	return ""
 }
 
+func leaveInstalledWorkingDir() {}
+
 func prepareWebViewSession() error { return nil }
 
 func runPlatformHelper(args []string) bool {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
 )
@@ -28,7 +29,9 @@ type Plan struct {
 	// Activate must only return success when the new main window has mounted.
 	Activate func(context.Context, string, string) error
 	Restore  func(string) error
-	Progress func(percent int, stage string)
+	// AfterSuccess runs after Activate succeeds and .previous is removed.
+	AfterSuccess func()
+	Progress     func(percent int, stage string)
 }
 
 func (p Plan) report(percent int, stage string) {
@@ -75,7 +78,7 @@ func (p Plan) Apply(ctx context.Context, archive io.Reader) (err error) {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(scratch)
+	defer func() { _ = removeAllWithRetry(scratch) }()
 
 	previous := filepath.Join(parent, "."+name+".previous")
 	old, err := inspectIfPresent(dest, p.Target)
@@ -132,12 +135,12 @@ func (p Plan) Apply(ctx context.Context, archive io.Reader) (err error) {
 		// A previous replacement ended before readiness was confirmed. Keep
 		// its known-good predecessor as the fallback for this attempt.
 		if err = renamePath(dest, filepath.Join(scratch, "unconfirmed")); err != nil {
-			return errors.Join(errors.New("安装目录被占用，请退出 YouYu 后重试"), relaunch())
+			return errors.Join(describeDirLockError(dest, "安装目录被占用，请退出 YouYu 后重试"), relaunch())
 		}
 		old = backup
 	} else if old != nil {
 		if err = renamePath(dest, previous); err != nil {
-			return errors.Join(errors.New("安装目录被占用，请退出 YouYu 后重试"), relaunch())
+			return errors.Join(describeDirLockError(dest, "安装目录被占用，请退出 YouYu 后重试"), relaunch())
 		}
 	}
 
@@ -181,6 +184,9 @@ func (p Plan) Apply(ctx context.Context, archive io.Reader) (err error) {
 		} else {
 			_ = removeAllWithRetry(previous)
 		}
+	}
+	if p.AfterSuccess != nil {
+		p.AfterSuccess()
 	}
 	p.report(100, "安装完成")
 	return nil
@@ -241,5 +247,67 @@ func CleanDownload(file, version string) {
 	}
 	if os.Remove(file) == nil {
 		_ = os.Remove(parent)
+	}
+}
+
+// cleanStaleStagingDirs sweeps leftover hidden YouYu staging directories inside
+// parent (never reparse points, never exclude, never the live app directory).
+func cleanStaleStagingDirs(parent, exclude string) {
+	if parent == "" {
+		return
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !isOwnedStagingArtifact(name, exclude) {
+			continue
+		}
+		full := filepath.Join(parent, name)
+		info, lerr := os.Lstat(full)
+		if lerr != nil || !info.IsDir() || isReparsePoint(full, info) {
+			continue
+		}
+		_ = removeAllWithRetry(full)
+	}
+}
+
+// CleanStaleDownloads removes abandoned %TEMP%\YouYu-update-* directories while
+// never touching activePath's parent directory or reparse points.
+func CleanStaleDownloads(activePath string, minAge time.Duration) {
+	tmp, err := filepath.Abs(os.TempDir())
+	if err != nil || tmp == "" {
+		return
+	}
+	var skipDir string
+	if activePath != "" {
+		if abs, e := filepath.Abs(activePath); e == nil {
+			skipDir = filepath.Dir(abs)
+		}
+	}
+	entries, err := os.ReadDir(tmp)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-minAge)
+	for _, entry := range entries {
+		name := entry.Name()
+		if !isOwnedUpdateTempDir(name) {
+			continue
+		}
+		full := filepath.Join(tmp, name)
+		if skipDir != "" && strings.EqualFold(filepath.Clean(full), filepath.Clean(skipDir)) {
+			continue
+		}
+		info, lerr := os.Lstat(full)
+		if lerr != nil || !info.IsDir() || isReparsePoint(full, info) {
+			continue
+		}
+		if minAge > 0 && info.ModTime().After(cutoff) {
+			continue
+		}
+		_ = os.RemoveAll(full)
 	}
 }

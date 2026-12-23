@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -131,7 +132,11 @@ func Confirm(message string) error {
 func Launch(ctx context.Context, entry, version string) error {
 	ctx, cancel := context.WithTimeout(ctx, launchTimeout)
 	defer cancel()
-	child, err := Start(ctx, exec.Command(entry, AcceptArgument), "ready "+version)
+	cmd := exec.Command(entry, AcceptArgument)
+	if runtime.GOOS == "windows" {
+		cmd.Dir = parentWorkDirForExe(entry)
+	}
+	child, err := Start(ctx, cmd, "ready "+version)
 	if err != nil {
 		return errors.New("新版未完成启动")
 	}
@@ -140,6 +145,9 @@ func Launch(ctx context.Context, entry, version string) error {
 
 func Relaunch(entry string) error {
 	cmd := exec.Command(entry)
+	if runtime.GOOS == "windows" {
+		cmd.Dir = parentWorkDirForExe(entry)
+	}
 	if err := cmd.Start(); err != nil {
 		return errors.New("请手动启动原版本")
 	}

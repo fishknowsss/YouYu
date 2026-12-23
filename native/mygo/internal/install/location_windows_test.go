@@ -36,6 +36,10 @@ func TestWindowsShellRegistration(t *testing.T) {
 		t.Fatalf("shell target mismatch (read=%v, absolute=%t, same filename=%t, variables=%t, short input=%t)", err,
 			filepath.IsAbs(target), strings.EqualFold(filepath.Base(target), "YouYu.exe"), strings.Contains(target, "%"), strings.Contains(w.dir, "~"))
 	}
+	workDir, err := shortcutWorkingDir(w.link)
+	if err != nil || !samePath(workDir, filepath.Dir(w.dir)) {
+		t.Fatalf("shortcut working directory = %q (err=%v), want parent %q (must never hold w.dir)", workDir, err, filepath.Dir(w.dir))
+	}
 	if err := w.register("2.0.1"); err != nil {
 		t.Fatal(err)
 	}

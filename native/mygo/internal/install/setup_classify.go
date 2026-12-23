@@ -250,3 +250,159 @@ func formatCommittedUpdateError(err error) string {
 	}
 	return "更新未能完成：" + strings.Join(reasons, "；") + "。\n\n请检查原版本或备份。"
 }
+
+type procNode struct {
+	PID       uint32
+	ParentPID uint32
+	ExeName   string
+}
+
+// collectDescendantPIDs performs a cycle-safe BFS from rootPID across nodes.
+// All descendants are traversed even if an intermediate node does not match
+// filter, while only matching nodes (or all nodes when filter is nil) are
+// returned. rootPID and selfPID are never included.
+func collectDescendantPIDs(rootPID, selfPID uint32, nodes []procNode, filter func(exeName string) bool) []uint32 {
+	if rootPID == 0 || len(nodes) == 0 {
+		return nil
+	}
+	children := make(map[uint32][]procNode, len(nodes))
+	for _, n := range nodes {
+		if n.PID == 0 || n.PID == n.ParentPID {
+			continue
+		}
+		children[n.ParentPID] = append(children[n.ParentPID], n)
+	}
+	visited := map[uint32]bool{rootPID: true}
+	if selfPID != 0 {
+		visited[selfPID] = true
+	}
+	queue := []uint32{rootPID}
+	var out []uint32
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, child := range children[cur] {
+			if visited[child.PID] {
+				continue
+			}
+			visited[child.PID] = true
+			queue = append(queue, child.PID)
+			if filter == nil || filter(child.ExeName) {
+				out = append(out, child.PID)
+			}
+		}
+	}
+	return out
+}
+
+func isWebViewExeName(name string) bool {
+	return strings.EqualFold(strings.TrimSpace(name), "msedgewebview2.exe")
+}
+
+func friendlyLockingProcessName(raw string) string {
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		return ""
+	}
+	if idx := strings.LastIndexAny(name, `\/`); idx >= 0 {
+		name = name[idx+1:]
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
+	switch strings.ToLower(name) {
+	case "msedgewebview2.exe":
+		return "WebView2 窗口进程"
+	case "mihomo.exe":
+		return "YouYu 代理内核"
+	case "youyu.exe":
+		return "YouYu"
+	case "explorer.exe":
+		return "文件资源管理器"
+	case "searchindexer.exe", "searchprotocolhost.exe", "searchfilterhost.exe":
+		return "Windows 搜索索引"
+	case "msmpeng.exe":
+		return "Windows 安全中心"
+	}
+	runes := []rune(name)
+	if len(runes) > 40 {
+		name = string(runes[:40])
+	}
+	return name
+}
+
+func formatLockingProcessNames(rawNames []string) string {
+	seen := make(map[string]bool, len(rawNames))
+	names := make([]string, 0, 3)
+	overflow := false
+	for _, raw := range rawNames {
+		label := friendlyLockingProcessName(raw)
+		if label == "" {
+			continue
+		}
+		key := strings.ToLower(label)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if len(names) >= 3 {
+			overflow = true
+			break
+		}
+		names = append(names, label)
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	joined := strings.Join(names, "、")
+	if overflow {
+		joined += " 等"
+	}
+	return joined
+}
+
+func describeDirLockErrorMessage(fallback string, rawNames []string) string {
+	if formatted := formatLockingProcessNames(rawNames); formatted != "" {
+		return "安装目录正被占用（" + formatted + "），请关闭相关程序后重试"
+	}
+	return fallback
+}
+
+func isOwnedStagingArtifact(name, exclude string) bool {
+	if name == "" || (exclude != "" && strings.EqualFold(name, exclude)) {
+		return false
+	}
+	if strings.EqualFold(name, ".YouYu.previous") {
+		return true
+	}
+	if suffix, ok := strings.CutPrefix(name, ".YouYu-legacy-"); ok && len(suffix) > 0 {
+		for _, r := range suffix {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+		return true
+	}
+	if suffix, ok := strings.CutPrefix(name, ".youyu-"); ok && len(suffix) > 0 {
+		return true
+	}
+	return false
+}
+
+func isOwnedUpdateTempDir(name string) bool {
+	suffix, ok := strings.CutPrefix(name, "YouYu-update-")
+	return ok && len(suffix) > 0
+}
+
+// parentWorkDirForExe returns the parent of the application folder (e.g.
+// %LOCALAPPDATA%\Programs for ...\Programs\YouYu\YouYu.exe) so shortcuts and
+// launched processes never hold a working-directory handle on the install dir.
+func parentWorkDirForExe(entry string) string {
+	appDir := filepath.Dir(filepath.Clean(entry))
+	parent := filepath.Dir(appDir)
+	if parent != "" && parent != appDir {
+		return parent
+	}
+	return appDir
+}

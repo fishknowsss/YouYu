@@ -164,9 +164,17 @@ func postLegacyQuit(normalPIDs []uint32) {
 // via the single-instance handoff first (v2.1.1+). If non-elevated legacy
 // (<= v2.1.0) main processes remain alive after the grace window, it falls back
 // to WM_CLOSE + GUI-thread WM_QUIT solely for those NormalPIDs, then waits for
-// both main processes and child elevated TUN helpers to exit cleanly.
+// main processes, elevated TUN helpers, and the full WebView2/Mihomo descendant
+// tree to exit cleanly.
 func (w windowsLocation) closeRunning(ctx context.Context) error {
-	return closeRunningWithHooks(ctx, closeRunningHooks{
+	self := windows.GetCurrentProcessId()
+	var descendants []trackedProcess
+	if summary, err := w.inspectRunningApp(); err == nil && len(summary.NormalPIDs) > 0 {
+		descendants = captureDescendantTree(summary.NormalPIDs, self)
+	}
+	defer closeTrackedProcesses(descendants)
+
+	err := closeRunningWithHooks(ctx, closeRunningHooks{
 		inspect:     w.inspectRunningApp,
 		checkIdle:   w.idle,
 		waitWebView: waitWebViewIdleBrief,
@@ -186,23 +194,18 @@ func (w windowsLocation) closeRunning(ctx context.Context) error {
 		},
 		legacyFallback: postLegacyQuit,
 	})
+	if err != nil {
+		return err
+	}
+	drainDeadline := time.Now().Add(6 * time.Second)
+	waitTrackedProcesses(descendants, drainDeadline)
+	descendants = nil
+	waitDirectoryProcessesExit(w.dir, self, drainDeadline)
+	return waitWebViewIdleAfterExit(ctx, 0, 3*time.Second)
 }
 
 func waitWebViewIdleBrief(ctx context.Context) error {
-	deadline := time.Now().Add(1500 * time.Millisecond)
-	for {
-		err := CheckWebViewIdle()
-		if err == nil || !errors.Is(err, ErrWebViewBusy) {
-			return err
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if time.Now().After(deadline) {
-			return err
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	return waitWebViewIdleAfterExit(ctx, 0, 5*time.Second)
 }
 
 func (w windowsLocation) moveLegacyAside() (string, error) {
@@ -239,7 +242,7 @@ func (w windowsLocation) moveLegacyAside() (string, error) {
 	}
 	archive := filepath.Join(filepath.Dir(w.dir), ".YouYu-legacy-"+strconv.FormatInt(time.Now().UnixNano(), 10))
 	if err := renamePath(w.dir, archive); err != nil {
-		return "", errors.New("旧版安装目录仍被占用，请先退出 YouYu 后重试")
+		return "", describeDirLockError(w.dir, "旧版安装目录仍被占用，请先退出 YouYu 后重试")
 	}
 	return archive, nil
 }
@@ -290,6 +293,16 @@ func (w windowsLocation) leaveInstallDir() error {
 	return os.Chdir(parent)
 }
 
+// LeaveInstallDir moves the current process's working directory out of the
+// per-user installation tree when launched from a legacy shortcut or Explorer
+// inside Programs\YouYu, preventing child/grandchild WebView2 handles from
+// locking the directory during updates or uninstalls.
+func LeaveInstallDir() {
+	if w, err := location(); err == nil {
+		_ = w.leaveInstallDir()
+	}
+}
+
 // WindowsSetup is called by the per-user, embedded-payload installer. No
 // caller-provided destination or command can be passed to the helper.
 func WindowsSetup(data string, version string) int {
@@ -330,44 +343,73 @@ func (w windowsLocation) applyWithProgress(archive io.Reader, version string, au
 	if err := w.leaveInstallDir(); err != nil {
 		return err
 	}
+	var legacyArchive string
 	plan := Plan{
 		Target:      bundle.Windows,
 		Destination: w.dir,
 		Version:     version,
 		Register:    w.register,
 		Activate:    Launch,
-		Progress:    progress,
+		AfterSuccess: func() {
+			if legacyArchive != "" {
+				_ = removeAllWithRetry(legacyArchive)
+			}
+			cleanStaleStagingDirs(filepath.Dir(w.dir), "")
+			selfExe, _ := os.Executable()
+			CleanStaleDownloads(selfExe, 10*time.Minute)
+		},
+		Progress: progress,
 	}
 	if !automatic {
 		plan.BeforeInspect = func() (func() error, error) {
 			if err := w.idle(); err != nil {
 				return nil, err
 			}
-			legacyArchive, err := w.moveLegacyAside()
-			if err != nil || legacyArchive == "" {
+			archiveDir, err := w.moveLegacyAside()
+			if err != nil || archiveDir == "" {
 				return nil, err
 			}
-			return func() error { return restoreLegacy(legacyArchive, w.dir) }, nil
+			legacyArchive = archiveDir
+			return func() error { return restoreLegacy(archiveDir, w.dir) }, nil
 		}
 	}
 	if automatic {
-		parent, path, err := processHandle(uint32(os.Getppid()))
+		parentPID := uint32(os.Getppid())
+		selfPID := windows.GetCurrentProcessId()
+		parent, path, err := processHandle(parentPID)
 		if err != nil {
 			return err
 		}
-		defer windows.CloseHandle(parent)
+		defer func() {
+			if parent != 0 {
+				_ = windows.CloseHandle(parent)
+			}
+		}()
 		if !samePath(path, w.exe()) {
 			return errors.New("需要从已安装的应用进行更新")
 		}
 		plan.Prepared = func() error {
+			// Capture the old version's entire descendant tree (msedgewebview2.exe
+			// browser/GPU/crashpad grandchildren, mihomo.exe, TUN helpers) BEFORE
+			// signaling it to quit so orphaned grandchildren cannot lock w.dir.
+			descendants := captureDescendantTree([]uint32{parentPID}, selfPID)
+			defer closeTrackedProcesses(descendants)
+
 			if err := Confirm("staged " + version); err != nil {
 				return err
 			}
 			status, err := windows.WaitForSingleObject(parent, 15000)
+			// Release our handle to the exited parent image immediately before rename.
+			_ = windows.CloseHandle(parent)
+			parent = 0
 			if err != nil || status != windows.WAIT_OBJECT_0 {
 				return errors.New("原版本未退出")
 			}
-			if err := CheckWebViewIdle(); err != nil {
+			drainDeadline := time.Now().Add(8 * time.Second)
+			waitTrackedProcesses(descendants, drainDeadline)
+			descendants = nil
+			waitDirectoryProcessesExit(w.dir, selfPID, drainDeadline)
+			if err := waitWebViewIdleAfterExit(context.Background(), parentPID, 4*time.Second); err != nil {
 				return err
 			}
 			*committed = true

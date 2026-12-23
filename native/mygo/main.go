@@ -60,6 +60,7 @@ var liveNetworkCheck bool
 
 func main() {
 	configureRuntimeMemory()
+	leaveInstalledWorkingDir()
 	if runPlatformHelper(os.Args[1:]) {
 		return
 	}

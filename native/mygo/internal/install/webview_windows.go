@@ -1,13 +1,13 @@
 package install
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -61,7 +61,7 @@ func BeginWebViewSession(disposable bool) (*WebViewSession, error) {
 	if err = os.Mkdir(s.marker, 0700); err != nil {
 		return nil, err
 	}
-	if err = checkWebViewOwners(dir, s.name()); err != nil {
+	if err = checkWebViewOwners(dir, s.name(), time.Time{}); err != nil {
 		_ = os.Remove(s.marker)
 		return nil, err
 	}
@@ -75,10 +75,68 @@ func CheckWebViewIdle() error {
 	if err != nil {
 		return err
 	}
-	return checkWebViewOwners(dir, "")
+	return checkWebViewOwners(dir, "", time.Time{})
 }
 
-func checkWebViewOwners(dir, own string) error {
+// waitWebViewIdleAfterExit checks WebView2 session ownership with a bounded
+// drain window ONLY for sessions whose host process has already exited (or
+// matches exitedPID). A session owned by a still-live foreign host fails
+// immediately with ErrWebViewBusy.
+func waitWebViewIdleAfterExit(ctx context.Context, exitedPID uint32, budget time.Duration) error {
+	dir, err := webViewOwners()
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(budget)
+	for {
+		err = checkWebViewOwners(dir, "", time.Time{})
+		if err == nil || !errors.Is(err, ErrWebViewBusy) {
+			return err
+		}
+		if hasLiveWebViewHost(dir, exitedPID) {
+			return ErrWebViewBusy
+		}
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if time.Now().After(deadline) {
+			return ErrWebViewBusy
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func hasLiveWebViewHost(dir string, ignorePID uint32) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		var s WebViewSession
+		if _, err := fmt.Sscanf(entry.Name(), "%d-%d", &s.pid, &s.born); err != nil || s.pid == 0 || s.born <= 0 || s.name() != entry.Name() {
+			continue
+		}
+		if ignorePID != 0 && s.pid == ignorePID {
+			continue
+		}
+		h, openErr := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, s.pid)
+		if openErr != nil {
+			continue
+		}
+		birth, birthErr := processBirth(h)
+		live := birthErr == nil && birth == s.born && waitWebViewProcess(h, time.Time{}) != nil
+		_ = windows.CloseHandle(h)
+		if live {
+			return true
+		}
+	}
+	return false
+}
+
+func checkWebViewOwners(dir, own string, browserDeadline time.Time) error {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -97,7 +155,7 @@ func checkWebViewOwners(dir, own string) error {
 		if _, err := fmt.Sscanf(entry.Name(), "%d-%d", &s.pid, &s.born); err != nil || s.pid == 0 || s.born <= 0 || s.name() != entry.Name() || !entry.IsDir() {
 			return errors.New("无法确认窗口数据的使用状态")
 		}
-		if err := s.checkReleased(); err != nil {
+		if err := s.checkReleased(browserDeadline); err != nil {
 			return err
 		}
 		// Remove only the empty ownership record, never the browser profile.
@@ -108,7 +166,7 @@ func checkWebViewOwners(dir, own string) error {
 	return nil
 }
 
-func (s WebViewSession) checkReleased() error {
+func (s WebViewSession) checkReleased(browserDeadline time.Time) error {
 	var reused int64
 	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, s.pid)
 	if err == nil {
@@ -127,9 +185,9 @@ func (s WebViewSession) checkReleased() error {
 	} else if !errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 		return err
 	}
-	// The old host may be gone while its browser is still saving Preferences.
-	// Never wait in a new launch, update, install or uninstall.
-	return s.waitBrowsers(time.Time{}, reused)
+	// The old host may be gone while its browser or grandchildren are still
+	// flushing Preferences / crashpad state.
+	return s.waitBrowsers(browserDeadline, reused)
 }
 
 // Finish has one deadline across all browsers. Leave ownership in place on
@@ -145,28 +203,20 @@ func (s WebViewSession) Finish(deadline time.Time) error {
 }
 
 func (s WebViewSession) waitBrowsers(deadline time.Time, reused int64) error {
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	nodes, err := snapshotProcessNodes()
 	if err != nil {
 		return err
 	}
-	defer windows.CloseHandle(snap)
-	var item windows.ProcessEntry32
-	item.Size = uint32(unsafe.Sizeof(item))
-	for err = windows.Process32First(snap, &item); err == nil; err = windows.Process32Next(snap, &item) {
-		if item.ParentProcessID != s.pid || !strings.EqualFold(windows.UTF16ToString(item.ExeFile[:]), "msedgewebview2.exe") {
-			continue
-		}
-		if err := s.waitBrowserChild(item.ProcessID, deadline, reused); err != nil {
+	// Walk the full msedgewebview2.exe descendant tree (browser + GPU/renderer/crashpad grandchildren).
+	for _, pid := range collectDescendantPIDs(s.pid, 0, nodes, isWebViewExeName) {
+		if err := s.waitBrowserDescendant(pid, deadline, reused); err != nil {
 			return err
 		}
 	}
-	if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
-		return nil
-	}
-	return err
+	return nil
 }
 
-func (s WebViewSession) waitBrowserChild(pid uint32, deadline time.Time, reused int64) error {
+func (s WebViewSession) waitBrowserDescendant(pid uint32, deadline time.Time, reused int64) error {
 	h, path, err := processHandle(pid)
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 		return nil
@@ -176,13 +226,6 @@ func (s WebViewSession) waitBrowserChild(pid uint32, deadline time.Time, reused 
 	}
 	defer windows.CloseHandle(h)
 	if !strings.EqualFold(filepath.Base(path), "msedgewebview2.exe") {
-		return nil
-	}
-	var info windows.PROCESS_BASIC_INFORMATION
-	if err = windows.NtQueryInformationProcess(h, windows.ProcessBasicInformation, unsafe.Pointer(&info), uint32(unsafe.Sizeof(info)), nil); err != nil {
-		return err
-	}
-	if info.InheritedFromUniqueProcessId != uintptr(s.pid) {
 		return nil
 	}
 	born, err := processBirth(h)

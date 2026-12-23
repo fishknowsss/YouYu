@@ -21,14 +21,6 @@ import (
 const (
 	wmUninstallProgress = wmApp + 11
 	wmUninstallDone     = wmApp + 12
-
-	idUninstallBtn    = 1 // IDOK
-	idUninstallCancel = 2 // IDCANCEL
-	idClearDataChk    = 201
-	idUninstallProg   = 202
-	idUninstallStatus = 203
-	idUninstallHint   = 204
-	idUninstallTitle  = 205
 )
 
 type uninstallDialog struct {
@@ -39,25 +31,14 @@ type uninstallDialog struct {
 	done         bool
 	committed    bool
 
-	chrome        *dialogChrome
-	hwnd          windows.HWND
-	hTitle        windows.HWND
-	hStatus       windows.HWND
-	hHint         windows.HWND
-	hProgress     windows.HWND
-	hClearDataChk windows.HWND
-	hUninstallBtn windows.HWND
-	hCancelBtn    windows.HWND
+	host *dialogHost
 
 	mu        sync.Mutex
 	stageText string
 	lastErr   error
 }
 
-var (
-	activeUninstall *uninstallDialog
-	uninstallProc   = windows.NewCallback(uninstallDialogWndProc)
-)
+var activeUninstall *uninstallDialog
 
 func Uninstall() error {
 	w, err := location()
@@ -71,9 +52,6 @@ func runUninstallDialog(w windowsLocation) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	chrome := newDialogChrome()
-	defer chrome.Close()
-
 	var version string
 	if meta, err := bundle.ReadProduct(w.dir, bundle.Windows); err == nil {
 		version = meta.Version
@@ -83,13 +61,55 @@ func runUninstallDialog(w windowsLocation) error {
 		loc:     w,
 		version: version,
 		running: w.hasRunningApp(),
-		chrome:  chrome,
 	}
-	activeUninstall = dlg
-	defer func() { activeUninstall = nil }()
 
-	hwnd := chrome.createWindow("YouYuUninstallWindow", "YouYu 卸载程序", uninstallProc)
-	if hwnd == 0 {
+	pill := ""
+	if version != "" {
+		pill = "v" + version
+	}
+	notice := "默认保留个人订阅链接与配置文件"
+	noticeActive := false
+	if dlg.running {
+		notice = "检测到 YouYu 正在运行，卸载前将自动安全关闭"
+		noticeActive = true
+	}
+
+	initial := dialogContent{
+		Title:            "卸载 YouYu",
+		VersionPill:      pill,
+		Subtitle:         "将彻底移除应用文件、桌面/开始菜单快捷方式、开机自启与更新临时残留。",
+		Path:             w.dir,
+		Notice:           notice,
+		NoticeActive:     noticeActive,
+		CheckVisible:     true,
+		Checked:          false,
+		CheckLabel:       "同时清除本地订阅、配置与窗口缓存数据",
+		CheckSub:         "不勾选时，重新安装后可自动恢复所有订阅与偏好设置",
+		FooterNote:       "默认保留订阅与个人设置",
+		SecondaryLabel:   "取消",
+		SecondaryEnabled: true,
+		PrimaryLabel:     "立即卸载",
+		PrimaryEnabled:   true,
+		PrimaryDanger:    true,
+		DefaultAction:    hitSecondary, // Keep Enter safely bound to Cancel
+		Phase:            phaseReady,
+	}
+	initial.OnPrimary = dlg.startUninstall
+	initial.OnSecondary = dlg.cancelDialog
+	initial.OnToggleCheck = func(checked bool) {
+		if checked {
+			dlg.host.state.CheckSub = "将永久删除本机订阅、设置与 WebView2 缓存，无法恢复"
+			dlg.host.state.CheckSubDanger = true
+			dlg.host.state.FooterNote = "将连同本地配置一并彻底清除"
+		} else {
+			dlg.host.state.CheckSub = "不勾选时，重新安装后可自动恢复所有订阅与偏好设置"
+			dlg.host.state.CheckSubDanger = false
+			dlg.host.state.FooterNote = "默认保留订阅与个人设置"
+		}
+	}
+
+	host := newDialogHost("YouYuUninstallWindow", "YouYu 卸载程序", initial)
+	if host == nil {
 		// Headless fallback if window creation fails; never delete user data.
 		if !message("卸载 YouYu？\n\n保留订阅、设置和本机数据。", windows.MB_YESNO|windows.MB_ICONQUESTION|windows.MB_DEFBUTTON2) {
 			return nil
@@ -97,43 +117,21 @@ func runUninstallDialog(w windowsLocation) error {
 		_, err := executeUninstall(context.Background(), w, false, nil)
 		return err
 	}
-	dlg.hwnd = hwnd
-	chrome.addBrandIcon(hwnd)
+	defer host.Close()
 
-	titleText := "卸载 YouYu"
-	if version != "" {
-		titleText = "卸载 YouYu " + version
-	}
-	statusText := "将移除 YouYu 应用文件、快捷方式与开机自启项。默认保留订阅与个人配置。"
-	hintText := "安装位置：" + w.dir
-	if dlg.running {
-		hintText = "检测到 YouYu 正在运行，点击后将自动安全关闭并继续。"
-	}
+	dlg.host = host
+	activeUninstall = dlg
+	defer func() { activeUninstall = nil }()
 
-	dlg.hTitle = chrome.makeChild(hwnd, "STATIC", titleText, wsVisible, 88, 22, 356, 28, idUninstallTitle)
-	setFont(dlg.hTitle, chrome.fontTitle)
-
-	dlg.hStatus = chrome.makeChild(hwnd, "STATIC", statusText, wsVisible, 88, 54, 356, 40, idUninstallStatus)
-	setFont(dlg.hStatus, chrome.fontBody)
-
-	dlg.hHint = chrome.makeChild(hwnd, "STATIC", hintText, wsVisible|ssLeftNoWrap|ssPathEllipsis, 88, 100, 356, 22, idUninstallHint)
-	setFont(dlg.hHint, chrome.fontSmall)
-
-	dlg.hClearDataChk = chrome.makeChild(hwnd, "BUTTON", "同时清除本地订阅与配置数据", wsVisible|wsTabStop|bsAutoCheckBox, 88, 140, 320, 24, idClearDataChk)
-	setFont(dlg.hClearDataChk, chrome.fontBody)
-	setChecked(dlg.hClearDataChk, false)
-
-	dlg.hProgress = chrome.makeChild(hwnd, "msctls_progress32", "", pbsSmooth, 24, 152, dialogClientW-48, 16, idUninstallProg)
-	_, _, _ = procSendMessageW.Call(uintptr(dlg.hProgress), pbmSetRange, 0, uintptr(100<<16))
-
-	dlg.hCancelBtn = chrome.makeChild(hwnd, "BUTTON", "取消", wsVisible|wsTabStop|bsDefPushButton, dialogClientW-224, dialogClientH-dialogFooterH+16, 94, 32, idUninstallCancel)
-	setFont(dlg.hCancelBtn, chrome.fontBody)
-
-	dlg.hUninstallBtn = chrome.makeChild(hwnd, "BUTTON", "立即卸载", wsVisible|wsTabStop, dialogClientW-118, dialogClientH-dialogFooterH+16, 94, 32, idUninstallBtn)
-	setFont(dlg.hUninstallBtn, chrome.fontBody)
-
-	runDialogLoop(hwnd)
+	host.run()
 	return nil
+}
+
+func (d *uninstallDialog) cancelDialog() {
+	if d.uninstalling && !d.done && !d.committed {
+		return
+	}
+	_, _, _ = procDestroyWindow.Call(uintptr(d.host.hwnd))
 }
 
 func (d *uninstallDialog) startUninstall() {
@@ -141,23 +139,27 @@ func (d *uninstallDialog) startUninstall() {
 		return
 	}
 	d.uninstalling = true
-	clearData := isChecked(d.hClearDataChk)
+	clearData := d.host.state.Checked
 
-	setCloseEnabled(d.hwnd, false)
-	showControl(d.hClearDataChk, false)
-	showControl(d.hProgress, true)
-	enableControl(d.hUninstallBtn, false)
-	enableControl(d.hCancelBtn, false)
-	setText(d.hTitle, "正在卸载 YouYu")
-	setText(d.hStatus, "正在准备卸载环境，请稍候...")
-	setText(d.hHint, "安装位置："+d.loc.dir)
-	setProgress(d.hProgress, 8)
+	d.host.setCloseLocked(true)
+	d.host.state.Phase = phaseRunning
+	d.host.state.Title = "正在卸载 YouYu"
+	d.host.state.Subtitle = "正在移除应用文件与系统注册，请稍候。"
+	d.host.state.StageText = "正在准备卸载环境..."
+	d.host.state.ProgressNote = "安装位置：" + d.loc.dir + "\n卸载完成后将自动清理自身临时文件。"
+	d.host.state.TargetPct = 8
+	d.host.state.PrimaryEnabled = false
+	d.host.state.SecondaryEnabled = false
+	d.host.state.FooterNote = "正在安全卸载，请稍候..."
+	d.host.displayPct = 4
+	d.host.ensureAnimationTimer()
+	d.host.invalidate()
 
 	postProgress := func(pct int, stage string) {
 		d.mu.Lock()
 		d.stageText = stage
 		d.mu.Unlock()
-		_, _, _ = procPostMessageW.Call(uintptr(d.hwnd), wmUninstallProgress, uintptr(pct), 0)
+		_, _, _ = procPostMessageW.Call(uintptr(d.host.hwnd), wmUninstallProgress, uintptr(pct), 0)
 	}
 
 	go func() {
@@ -166,108 +168,87 @@ func (d *uninstallDialog) startUninstall() {
 		d.lastErr = err
 		d.committed = committed
 		d.mu.Unlock()
-		ok := uintptr(1)
-		if err != nil {
-			ok = 0
-		}
-		_, _, _ = procPostMessageW.Call(uintptr(d.hwnd), wmUninstallDone, ok, 0)
+		_, _, _ = procPostMessageW.Call(uintptr(d.host.hwnd), wmUninstallDone, 0, 0)
 	}()
 }
 
-func uninstallDialogWndProc(hwnd windows.HWND, msg uint32, wParam, lParam uintptr) uintptr {
-	d := activeUninstall
-	switch msg {
-	case wmEraseBkgnd:
-		if d != nil {
-			d.chrome.paintBackground(hwnd, wParam)
-			return 1
-		}
-	case wmCtlColorStatic, wmCtlColorBtn:
-		if d != nil {
-			child := windows.HWND(lParam)
-			return d.chrome.ctlColor(wParam, child == d.hUninstallBtn || child == d.hCancelBtn, child == d.hHint)
-		}
-	case wmCommand:
-		if d != nil && (wParam>>16) == 0 {
-			switch wParam & 0xFFFF {
-			case idUninstallBtn:
-				d.startUninstall()
-				return 0
-			case idUninstallCancel:
-				if !d.uninstalling || d.done || d.committed {
-					_, _, _ = procDestroyWindow.Call(uintptr(hwnd))
-				}
-				return 0
-			}
-		}
-	case wmUninstallProgress:
-		if d != nil {
-			d.mu.Lock()
-			stage := d.stageText
-			d.mu.Unlock()
-			setProgress(d.hProgress, int(wParam))
-			if stage != "" {
-				setText(d.hStatus, stage)
-			}
-		}
-		return 0
-	case wmUninstallDone:
-		if d != nil {
-			d.mu.Lock()
-			err := d.lastErr
-			committed := d.committed
-			d.mu.Unlock()
-			if err == nil {
-				d.done = true
-				setProgress(d.hProgress, 100)
-				setText(d.hTitle, "YouYu 已卸载")
-				setText(d.hStatus, "卸载已完成，本窗口即将自动关闭。")
-				// PowerShell cleanup waits up to 15s for this process to exit before
-				// deleting the staged executable, so close automatically right away.
-				go func() {
-					time.Sleep(400 * time.Millisecond)
-					_, _, _ = procPostMessageW.Call(uintptr(hwnd), wmClose, 0, 0)
-				}()
-				return 0
-			}
-			d.uninstalling = false
-			setCloseEnabled(hwnd, true)
-			if committed {
-				d.done = true
-				setText(d.hTitle, "应用已卸载，部分清理未完成")
-				setText(d.hStatus, err.Error())
-				setText(d.hHint, "窗口即将关闭以完成程序清理。")
-				setText(d.hCancelBtn, "关闭")
-				enableControl(d.hCancelBtn, true)
-				go func() {
-					time.Sleep(6 * time.Second)
-					_, _, _ = procPostMessageW.Call(uintptr(hwnd), wmClose, 0, 0)
-				}()
-				return 0
-			}
-			showControl(d.hProgress, false)
-			showControl(d.hClearDataChk, true)
-			setText(d.hTitle, "未能完成卸载")
-			setText(d.hStatus, err.Error())
-			setText(d.hHint, "解决问题后可点击“重试”，原有应用与数据已保留。")
-			setText(d.hUninstallBtn, "重试")
-			setText(d.hCancelBtn, "关闭")
-			enableControl(d.hUninstallBtn, true)
-			enableControl(d.hCancelBtn, true)
-		}
-		return 0
-	case wmClose:
-		if d != nil && d.uninstalling && !d.done {
-			return 0
-		}
-		_, _, _ = procDestroyWindow.Call(uintptr(hwnd))
-		return 0
-	case wmDestroy:
-		_, _, _ = procPostQuitMessage.Call(0)
-		return 0
+func (d *uninstallDialog) onProgressMessage(pct int) {
+	d.mu.Lock()
+	stage := d.stageText
+	d.mu.Unlock()
+	if float64(pct) > d.host.state.TargetPct {
+		d.host.state.TargetPct = float64(pct)
 	}
-	ret, _, _ := procDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
-	return ret
+	if stage != "" {
+		d.host.state.StageText = stage
+	}
+	d.host.ensureAnimationTimer()
+	d.host.invalidate()
+}
+
+func (d *uninstallDialog) onDoneMessage() {
+	d.mu.Lock()
+	err := d.lastErr
+	committed := d.committed
+	d.mu.Unlock()
+
+	if err == nil {
+		d.done = true
+		d.host.setCloseLocked(false)
+		d.host.state.Phase = phaseDone
+		d.host.state.Title = "YouYu 已卸载"
+		d.host.state.Subtitle = "全部程序文件与系统残留已移除，本窗口即将自动关闭。"
+		d.host.state.StageText = "卸载已干净完成"
+		d.host.state.ProgressNote = "程序退出后将自动清除最后一枚卸载临时文件。"
+		d.host.state.TargetPct = 100
+		d.host.displayPct = 100
+		d.host.ensureAnimationTimer()
+		d.host.invalidate()
+		// PowerShell cleanup waits up to 15s for this process to exit before
+		// deleting the staged executable, so close automatically right away.
+		hwnd := d.host.hwnd
+		go func() {
+			time.Sleep(450 * time.Millisecond)
+			_, _, _ = procPostMessageW.Call(uintptr(hwnd), wmClose, 0, 0)
+		}()
+		return
+	}
+
+	d.uninstalling = false
+	d.host.setCloseLocked(false)
+	if committed {
+		d.done = true
+		d.host.state.Phase = phaseError
+		d.host.state.Title = "应用已卸载，部分清理未完成"
+		d.host.state.Subtitle = "主程序已移除，窗口即将关闭以完成自身清理。"
+		d.host.state.ErrorText = err.Error()
+		d.host.state.CheckVisible = false
+		d.host.state.ErrorFooterHint = "窗口将在数秒后自动关闭以完成卸载收尾。"
+		d.host.state.PrimaryLabel = ""
+		d.host.state.PrimaryEnabled = false
+		d.host.state.SecondaryLabel = "关闭"
+		d.host.state.SecondaryEnabled = true
+		d.host.ensureAnimationTimer()
+		d.host.invalidate()
+		hwnd := d.host.hwnd
+		go func() {
+			time.Sleep(6 * time.Second)
+			_, _, _ = procPostMessageW.Call(uintptr(hwnd), wmClose, 0, 0)
+		}()
+		return
+	}
+
+	d.host.state.Phase = phaseError
+	d.host.state.Title = "未能完成卸载"
+	d.host.state.Subtitle = "原有应用与个人数据已完整保留，解决问题后可点击“重试”。"
+	d.host.state.ErrorText = err.Error()
+	d.host.state.PrimaryLabel = "重试"
+	d.host.state.SecondaryLabel = "关闭"
+	d.host.state.PrimaryEnabled = true
+	d.host.state.SecondaryEnabled = true
+	d.host.state.DefaultAction = hitSecondary
+	d.host.ensureAnimationTimer()
+	d.host.invalidate()
 }
 
 func executeUninstall(ctx context.Context, w windowsLocation, clearUserData bool, progress func(int, string)) (committed bool, err error) {
@@ -285,16 +266,20 @@ func executeUninstall(ctx context.Context, w windowsLocation, clearUserData bool
 	if err = os.Chdir(filepath.Dir(w.dir)); err != nil {
 		return false, err
 	}
-	afterRetire := func() error {
-		report(84, "正在清理开机自启项...")
+	afterRetire := func(activeStage string) error {
+		report(82, "正在清理开机自启与临时残留...")
 		loginErr := removeLoginRunValue(w.exe())
+		approvedErr := removeStartupApprovedValues()
 		legacyErr := removeLegacyLoginEntries(w.exe())
+		cleanStaleStagingDirs(filepath.Dir(w.dir), activeStage)
+		CleanStaleDownloads("", 0)
 		var dataErr error
 		if clearUserData {
 			report(92, "正在清理本地订阅与配置数据...")
-			dataErr = removeCurrentUserData()
+			_ = waitWebViewIdleAfterExit(ctx, 0, 4*time.Second)
+			dataErr = errors.Join(removeCurrentUserData(), removeLegacyDeviceKey())
 		}
-		return errors.Join(loginErr, legacyErr, dataErr)
+		return errors.Join(loginErr, approvedErr, legacyErr, dataErr)
 	}
 	committed, err = w.removeWithProgress(progress, afterRetire)
 	if err != nil {
@@ -313,6 +298,28 @@ func removeLoginRunValue(exe string) error {
 	defer k.Close()
 	if value, _, err := k.GetStringValue(LoginValue); err == nil && strings.EqualFold(value, `"`+exe+`" --mygo-opened-at-login`) {
 		return k.DeleteValue(LoginValue)
+	}
+	return nil
+}
+
+func removeStartupApprovedValues() error {
+	const approved = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
+	k, err := registry.OpenKey(registry.CURRENT_USER, approved, registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		return nil
+	}
+	defer k.Close()
+	for _, name := range []string{LoginValue, "YouYu"} {
+		if _, _, err := k.GetBinaryValue(name); err == nil {
+			_ = k.DeleteValue(name)
+		}
+	}
+	return nil
+}
+
+func removeLegacyDeviceKey() error {
+	if err := registry.DeleteKey(registry.CURRENT_USER, `Software\118 Studio\YouYu`); err != nil && !errors.Is(err, registry.ErrNotExist) {
+		return err
 	}
 	return nil
 }
@@ -392,7 +399,7 @@ func (w windowsLocation) remove() error {
 	return err
 }
 
-func (w windowsLocation) removeWithProgress(progress func(int, string), afterRetire func() error) (committed bool, err error) {
+func (w windowsLocation) removeWithProgress(progress func(int, string), afterRetire func(activeStage string) error) (committed bool, err error) {
 	report := func(pct int, stage string) {
 		if progress != nil {
 			progress(pct, stage)
@@ -437,12 +444,12 @@ func (w windowsLocation) removeWithProgress(progress func(int, string), afterRet
 	report(66, "正在移除应用文件...")
 	if err = renamePath(w.exe(), image); err != nil {
 		pending.Abort()
-		return false, errors.Join(err, w.register(installed.Version))
+		return false, errors.Join(describeDirLockError(w.dir, "安装目录被占用，请退出 YouYu 后重试"), w.register(installed.Version))
 	}
 	retired := filepath.Join(stage, "files")
 	if err = renamePath(w.dir, retired); err != nil {
 		pending.Abort()
-		return false, errors.Join(err, renamePath(image, w.exe()), w.register(installed.Version))
+		return false, errors.Join(describeDirLockError(w.dir, "安装目录被占用，请退出 YouYu 后重试"), renamePath(image, w.exe()), w.register(installed.Version))
 	}
 	committed = true
 	// Complete retired-file removal, autostart cleanup, and optional user data
@@ -451,7 +458,7 @@ func (w windowsLocation) removeWithProgress(progress func(int, string), afterRet
 	retiredErr := removeAllWithRetry(retired)
 	var extraErr error
 	if afterRetire != nil {
-		extraErr = afterRetire()
+		extraErr = afterRetire(filepath.Base(stage))
 	}
 	commitErr := pending.Commit()
 	return committed, errors.Join(retiredErr, extraErr, commitErr)
@@ -459,8 +466,9 @@ func (w windowsLocation) removeWithProgress(progress func(int, string), afterRet
 
 // An executing image remains locked until the uninstaller exits. This single
 // Windows PowerShell 5.1 process holds the parent process handle, then removes
-// that one file and its now-empty temporary directory. No recursive removal,
-// shell interpolation, elevation, or persisted background task.
+// that one file and its now-empty temporary directory (with bounded retries
+// against brief AV scans). No recursive removal, shell interpolation, elevation,
+// or persisted background task.
 const cleanupCommand = `$ErrorActionPreference = 'Stop'
 $owner = [Diagnostics.Process]::GetProcessById([int]$env:YOUYU_UNINSTALL_PID)
 $handle = $owner.Handle
@@ -470,8 +478,16 @@ if ([IO.Path]::GetFileName($image) -cne 'YouYu.exe' -or [IO.Path]::GetFileName($
 [Console]::Out.WriteLine('ready')
 if ([Console]::In.ReadLine() -cne 'apply') { exit 0 }
 if (!$owner.WaitForExit(15000)) { exit 1 }
-[IO.File]::Delete($image)
-[IO.Directory]::Delete($folder)
+for ($i = 0; $i -lt 25; $i++) {
+  try {
+    if ([IO.File]::Exists($image)) { [IO.File]::Delete($image) }
+    if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder) }
+    exit 0
+  } catch {
+    if ($i -eq 24) { throw }
+    Start-Sleep -Milliseconds 200
+  }
+}
 `
 
 func cleanupProcess(script string, image string) (*exec.Cmd, error) {

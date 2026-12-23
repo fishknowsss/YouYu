@@ -91,7 +91,9 @@ func shortcut(path, exe string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dirW, err := windows.UTF16PtrFromString(filepath.Dir(exe))
+	// Point WorkingDirectory to the parent of the install dir (e.g. %LOCALAPPDATA%\Programs)
+	// so shortcut-launched YouYu.exe and its WebView2/Mihomo descendants never lock Programs\YouYu.
+	dirW, err := windows.UTF16PtrFromString(parentWorkDirForExe(exe))
 	if err != nil {
 		return "", err
 	}
@@ -99,7 +101,7 @@ func shortcut(path, exe string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// IShellLinkW vtable: 7=SetDescription, 9=SetWorkingDirectory, 17=SetIconLocation, 20=SetPath.
+	// IShellLinkW vtable: 7=SetDescription, 8=GetWorkingDirectory, 9=SetWorkingDirectory, 17=SetIconLocation, 20=SetPath.
 	hr, _, _ = syscall.SyscallN(link.methods[20], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(exeW)))
 	if int32(hr) < 0 {
 		return "", fail
@@ -112,4 +114,43 @@ func shortcut(path, exe string) (string, error) {
 		return "", fail
 	}
 	return exe, nil
+}
+
+func shortcutWorkingDir(path string) (string, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED); err != nil && !errors.Is(err, syscall.Errno(1)) {
+		return "", err
+	}
+	defer windows.CoUninitialize()
+
+	clsid, _ := windows.GUIDFromString("{00021401-0000-0000-C000-000000000046}")
+	iid, _ := windows.GUIDFromString("{000214F9-0000-0000-C000-000000000046}")
+	persist, _ := windows.GUIDFromString("{0000010B-0000-0000-C000-000000000046}")
+	var link, file *comObject
+	fail := errors.New("无法访问开始菜单快捷方式")
+	hr, _, _ := createInstance.Call(uintptr(unsafe.Pointer(&clsid)), 0, 1, uintptr(unsafe.Pointer(&iid)), uintptr(unsafe.Pointer(&link)))
+	if int32(hr) < 0 || link == nil {
+		return "", fail
+	}
+	defer link.release()
+	hr, _, _ = syscall.SyscallN(link.methods[0], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(&persist)), uintptr(unsafe.Pointer(&file)))
+	if int32(hr) < 0 || file == nil {
+		return "", fail
+	}
+	defer file.release()
+	pathW, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return "", err
+	}
+	hr, _, _ = syscall.SyscallN(file.methods[5], uintptr(unsafe.Pointer(file)), uintptr(unsafe.Pointer(pathW)), 0)
+	if int32(hr) < 0 {
+		return "", fail
+	}
+	buf := make([]uint16, 32768)
+	hr, _, _ = syscall.SyscallN(link.methods[8], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if int32(hr) < 0 {
+		return "", fail
+	}
+	return windows.UTF16ToString(buf), nil
 }
