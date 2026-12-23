@@ -2,6 +2,7 @@ import { NodeBandwidth } from '../desktop/NodeBandwidth';
 import { findFastestNodeName, isStrategyGroupNode, type NodeLayout } from '../desktop/NodeControls';
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { ProxyNode } from '../../shared/ipc';
+import { NodeNameWithFlag } from './FlagIcon';
 
 type NodeListProps = {
   nodes: ProxyNode[];
@@ -204,9 +205,7 @@ const NodeRow = memo(function NodeRow({
     <div className={className} role="listitem" aria-posinset={index + 1} aria-setsize={count}>
       <button className="node-main" disabled={selectionDisabled} aria-pressed={active} onClick={() => onSelect(name)}>
         <span className="node-name">
-          <span className="node-name-text" title={name}>
-            {name}
-          </span>
+          <NodeNameWithFlag name={name} size="sm" className="node-name-flag" textClassName="node-name-text" />
           {active && <span className="node-current-mark">当前</span>}
           {fastest && <span className="mac-node-fastest-mark">最快</span>}
         </span>

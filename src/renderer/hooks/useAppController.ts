@@ -9,7 +9,8 @@ import type {
   StrategyKey,
   SubscriptionProfileInput,
   ThemePreference,
-  TrafficRegistrationInput
+  TrafficRegistrationInput,
+  UserRuleInput
 } from '../../shared/ipc';
 import { getEffectiveSubscriptionSourceKey, hasActiveSubscriptionSource } from '../../shared/subscription';
 import {
@@ -91,6 +92,8 @@ const emptySnapshot: AppSnapshot = {
   subscriptionRevision: 0,
   subscriptions: [],
   favoriteNodes: [],
+  userRules: [],
+  policyGroups: [],
   openAtLogin: false,
   update: {
     currentVersion: '0.0.0',
@@ -291,6 +294,10 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   useEffect(() => scheduleTransientMessageClear(cloudMessage, setCloudMessage), [cloudMessage]);
   useEffect(() => scheduleTransientMessageClear(settingsMessage, setSettingsMessage), [settingsMessage]);
 
+  const openConnections = useCallback(() => {
+    setPage('connections');
+  }, [setPage]);
+
   const openSubscription = useCallback(
     (kind: 'url' | 'manual' = 'url') => {
       setSettingsTab('subscription');
@@ -454,6 +461,98 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
         if (snapshotStore.isMounted()) commitSnapshot(next);
       } catch (error) {
         if (snapshotStore.isMounted()) setMessage(toActionMessageFromError(error));
+      }
+    },
+    [commitSnapshot, snapshotStore]
+  );
+
+  const selectGroupNode = useCallback(
+    async (group: string, node: string) => {
+      const api = window.youyu;
+      if (!api?.selectGroupNode) {
+        setMessage(createErrorMessage('核心接口未加载'));
+        return;
+      }
+      if (switchingNodeRef.current) return;
+
+      const selectionGeneration = ++nodeSelectionGenerationRef.current;
+      const taskController = new AbortController();
+      operationRunner.trackTask(taskController);
+      switchingNodeRef.current = `${group}:${node || 'default'}`;
+      setSwitchingNode(node || group);
+      setMessage(emptyActionMessage);
+      try {
+        const next = await withTimeout(
+          api.selectGroupNode(group, node),
+          actionTimeoutMs,
+          '切换策略组',
+          undefined,
+          taskController.signal
+        );
+        if (!snapshotStore.isMounted() || selectionGeneration !== nodeSelectionGenerationRef.current) return;
+        commitSnapshot(next);
+        setMessage(createSuccessMessage(node ? `${group} 已切至 ${node}` : `${group} 已恢复跟随主组`));
+      } catch (error) {
+        if (
+          !snapshotStore.isMounted() ||
+          taskController.signal.aborted ||
+          selectionGeneration !== nodeSelectionGenerationRef.current
+        )
+          return;
+        const next = await api.getSnapshot().catch(() => snapshotStore.getSnapshot());
+        if (!snapshotStore.isMounted() || selectionGeneration !== nodeSelectionGenerationRef.current) return;
+        commitSnapshot(next);
+        setMessage(toActionMessageFromError(error));
+      } finally {
+        operationRunner.untrackTask(taskController);
+        if (selectionGeneration === nodeSelectionGenerationRef.current) {
+          switchingNodeRef.current = '';
+          if (snapshotStore.isMounted()) setSwitchingNode('');
+        }
+      }
+    },
+    [commitSnapshot, operationRunner, snapshotStore]
+  );
+
+  const addUserRule = useCallback(
+    async (input: UserRuleInput): Promise<boolean> => {
+      const api = window.youyu;
+      if (!api?.addUserRule) return false;
+      const next = await api.addUserRule(input);
+      if (snapshotStore.isMounted()) commitSnapshot(next);
+      return true;
+    },
+    [commitSnapshot, snapshotStore]
+  );
+
+  const removeUserRule = useCallback(
+    async (id: string): Promise<boolean> => {
+      const api = window.youyu;
+      if (!api?.removeUserRule) return false;
+      const next = await api.removeUserRule(id);
+      if (snapshotStore.isMounted()) commitSnapshot(next);
+      return true;
+    },
+    [commitSnapshot, snapshotStore]
+  );
+
+  const removeSettingsUserRule = useCallback(
+    async (id: string): Promise<boolean> => {
+      const api = window.youyu;
+      if (!api?.removeUserRule) {
+        setSettingsMessage(createErrorMessage('核心接口未加载'));
+        return false;
+      }
+      try {
+        const next = await api.removeUserRule(id);
+        if (snapshotStore.isMounted()) {
+          commitSnapshot(next);
+          setSettingsMessage(createSuccessMessage('已删除规则'));
+        }
+        return true;
+      } catch (error) {
+        if (snapshotStore.isMounted()) setSettingsMessage(toActionMessageFromError(error));
+        return false;
       }
     },
     [commitSnapshot, snapshotStore]
@@ -810,8 +909,13 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     setMode,
     selectStrategy,
     openNodes: pageActions.openNodes,
+    openConnections,
     selectNode,
+    selectGroupNode,
     toggleFavoriteNode,
+    addUserRule,
+    removeUserRule,
+    removeSettingsUserRule,
     testNode,
     testAllNodes,
     cancelNodeTests,

@@ -628,4 +628,58 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
     expect(container.textContent).toContain('已关闭，当前仅监听本地端口供手动配置');
     expect(container.textContent).toContain('仅智能规则模式生效');
   });
+
+  it('lists and deletes custom user rules in NetworkTab and keeps cloud-managed button compact', async () => {
+    const base = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const onRemoveUserRule = vi.fn(async () => true);
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () =>
+      root?.render(
+        <Settings
+          snapshot={base}
+          activeTab="network"
+          busy={false}
+          message={emptyActionMessage}
+          onRepair={vi.fn()}
+          onSave={vi.fn()}
+          onRemoveUserRule={onRemoveUserRule}
+          onExportDiagnostics={vi.fn()}
+          onCheckUpdate={vi.fn()}
+          onInstallUpdate={vi.fn()}
+        />
+      )
+    );
+
+    expect(container.textContent).toContain('自定义规则');
+    expect(container.textContent).toContain('internal.corp');
+    const removeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="删除规则 internal.corp"]');
+    expect(removeBtn).toBeTruthy();
+    await act(async () => removeBtn?.click());
+    expect(onRemoveUserRule).toHaveBeenCalledExactlyOnceWith('demo-rule-seed-1');
+
+    // Cloud-managed SubscriptionTab keeps 前往云服务 compact
+    await act(async () =>
+      root?.render(
+        <Settings
+          snapshot={{ ...base, cloudEnabled: true, remoteSubscriptionUrl: base.subscriptionUrl }}
+          activeTab="subscription"
+          showCloudTab
+          busy={false}
+          message={emptyActionMessage}
+          onRepair={vi.fn()}
+          onSave={vi.fn()}
+          onExportDiagnostics={vi.fn()}
+          onCheckUpdate={vi.fn()}
+          onInstallUpdate={vi.fn()}
+        />
+      )
+    );
+    const cloudBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent === '前往云服务'
+    );
+    expect(cloudBtn?.classList.contains('is-compact')).toBe(true);
+  });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AppSettingsInput, AppSnapshot } from '../../../shared/ipc';
+import type { AppSettingsInput, AppSnapshot, UserRuleAction } from '../../../shared/ipc';
 import type { ActionMessage, OperationKind } from '../../actionMessages';
 import { SettingsSegmented, SettingsSwitch } from '../../desktop/SettingsControls';
 
@@ -11,6 +11,7 @@ type NetworkTabProps = {
   onSave: (settings: AppSettingsInput) => void;
   onRepair: () => void;
   onExportDiagnostics: () => void;
+  onRemoveUserRule?: (id: string) => void | Promise<boolean>;
 };
 
 type PortMode = 'auto' | 'custom';
@@ -27,7 +28,8 @@ export function NetworkTab({
   message,
   onSave,
   onRepair,
-  onExportDiagnostics
+  onExportDiagnostics,
+  onRemoveUserRule
 }: NetworkTabProps) {
   const savedPort = snapshot.features.customMixedPort ?? 0;
   const savedPortMode: PortMode = savedPort > 0 ? 'custom' : 'auto';
@@ -36,6 +38,7 @@ export function NetworkTab({
   const [portDirty, setPortDirty] = useState(false);
   const [portError, setPortError] = useState('');
   const [copiedEndpoint, setCopiedEndpoint] = useState('');
+  const [removingRuleIds, setRemovingRuleIds] = useState<Set<string>>(() => new Set());
   const copyTimerRef = useRef<number | undefined>(undefined);
   const pendingSavedPortRef = useRef<number | undefined>(undefined);
   const pendingSawBusyRef = useRef(false);
@@ -159,6 +162,25 @@ export function NetworkTab({
   }
 
   const primaryLanEndpoint = lanEndpoints[0];
+  const userRules = snapshot.userRules ?? [];
+
+  async function handleRemoveRule(id: string) {
+    if (removingRuleIds.has(id)) return;
+    setRemovingRuleIds((prev) => new Set(prev).add(id));
+    try {
+      if (onRemoveUserRule) {
+        await onRemoveUserRule(id);
+      } else {
+        await window.youyu?.removeUserRule(id);
+      }
+    } finally {
+      setRemovingRuleIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
+  }
   const systemProxyEnabled = snapshot.features.systemProxyEnabled;
   const tunEnabled = snapshot.features.tunEnabled;
   const adBlockEnabled = snapshot.features.adBlockEnabled ?? true;
@@ -322,6 +344,37 @@ export function NetworkTab({
             onChange={(next) => onSave({ closeConnectionsOnNodeSwitch: next })}
           />
         </div>
+
+        <div className={`settings-item-row settings-rules-row${userRules.length > 0 ? ' has-rules' : ''}`}>
+          <div className="settings-rules-head">
+            <div className="settings-item-copy">
+              <strong>自定义规则</strong>
+              {userRules.length === 0 && <span>可在「连接」页一键添加直连、代理或拦截规则</span>}
+            </div>
+            <span className="settings-rules-count">{userRules.length > 0 ? `${userRules.length} 条` : '暂无'}</span>
+          </div>
+          {userRules.length > 0 && (
+            <div className="settings-rules-chips" role="list" aria-label="自定义规则列表">
+              {userRules.map((rule) => (
+                <span key={rule.id} className={`user-rule-chip is-${rule.action.toLowerCase()}`} role="listitem">
+                  <em className="user-rule-action">{formatRuleActionLabel(rule.action)}</em>
+                  <span className="user-rule-value" title={`${rule.type}: ${rule.value}`}>
+                    {rule.value}
+                  </span>
+                  <button
+                    type="button"
+                    className="user-rule-remove"
+                    aria-label={`删除规则 ${rule.value}`}
+                    disabled={busy || removingRuleIds.has(rule.id)}
+                    onClick={() => void handleRemoveRule(rule.id)}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="settings-diagnostics-bar">
@@ -354,6 +407,12 @@ export function NetworkTab({
       </div>
     </div>
   );
+}
+
+function formatRuleActionLabel(action: UserRuleAction): string {
+  if (action === 'DIRECT') return '直连';
+  if (action === 'REJECT') return '拦截';
+  return '代理';
 }
 
 export function getDiagnosticIssueCopy(issueKind: AppSnapshot['diagnostics']['issueKind']): string {

@@ -180,4 +180,58 @@ describe('createDevYouYuApi', () => {
     expect(lanUpdated.network?.mixedPort).toBe(8899);
     expect(lanUpdated.network?.lanAddresses).toEqual(['192.168.1.24']);
   });
+
+  it('supports user rules, offline rule matching, policy group selection, and flag/emoji nodes', async () => {
+    const api = createDevYouYuApi({ preset: 'readme' });
+    const initial = await api.getSnapshot();
+    expect(initial.nodes.some((n) => n.name === '🇹🇼 台湾 01 🎞')).toBe(true);
+    expect(initial.policyGroups.map((g) => g.name)).toEqual(['AI', '开发平台', 'Telegram', 'Discord', '国际媒体']);
+
+    const added = await api.addUserRule({ type: 'DOMAIN-SUFFIX', value: 'Example.ORG', action: 'DIRECT' });
+    const createdRule = added.userRules.find((r) => r.value === 'example.org');
+    expect(createdRule).toMatchObject({ type: 'DOMAIN-SUFFIX', value: 'example.org', action: 'DIRECT' });
+
+    // Deduplicates same type+value and updates action
+    const updated = await api.addUserRule({ type: 'DOMAIN-SUFFIX', value: 'example.org', action: 'REJECT' });
+    expect(updated.userRules.filter((r) => r.value === 'example.org')).toHaveLength(1);
+    expect(updated.userRules.find((r) => r.value === 'example.org')?.action).toBe('REJECT');
+
+    const matchedUser = await api.matchRule('https://api.example.org/v1');
+    expect(matchedUser).toMatchObject({
+      query: 'api.example.org',
+      matched: true,
+      ruleType: 'DOMAIN-SUFFIX',
+      rulePayload: 'example.org',
+      target: 'REJECT',
+      source: 'user'
+    });
+
+    const matchedAi = await api.matchRule('openai.com');
+    expect(matchedAi).toMatchObject({
+      matched: true,
+      target: 'AI',
+      exitNode: '美国 01',
+      source: 'ruleset'
+    });
+
+    const removed = await api.removeUserRule(createdRule!.id);
+    expect(removed.userRules.find((r) => r.id === createdRule!.id)).toBeUndefined();
+
+    const customGroup = await api.selectGroupNode('AI', '🇹🇼 台湾 01 🎞');
+    expect(customGroup.policyGroups.find((g) => g.name === 'AI')).toMatchObject({
+      current: '🇹🇼 台湾 01 🎞',
+      isCustom: true,
+      resolvedNode: '🇹🇼 台湾 01 🎞'
+    });
+
+    const resetGroup = await api.selectGroupNode('AI', '');
+    expect(resetGroup.policyGroups.find((g) => g.name === 'AI')).toMatchObject({
+      current: '节点选择',
+      isCustom: false,
+      resolvedNode: '日本 01'
+    });
+
+    const subProfile = await api.saveSettings({ ruleProfile: 'subscription' }, 'advanced-save');
+    expect(subProfile.policyGroups).toEqual([]);
+  });
 });

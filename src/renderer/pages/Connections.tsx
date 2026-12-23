@@ -1,10 +1,23 @@
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ActiveConnection, AppSnapshot } from '../../shared/ipc';
+import type { ActiveConnection, AppSnapshot, UserRule, UserRuleAction, UserRuleInput } from '../../shared/ipc';
 import { getActionErrorMessage } from '../appActions';
+import { NodeNameWithFlag } from '../components/FlagIcon';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { formatBytes } from '../desktop/updatePresentation';
 
 export type ConnectionFilter = 'all' | 'proxy' | 'direct';
+
+type ConnectionsProps = {
+  snapshot: AppSnapshot;
+  onAddUserRule?: (input: UserRuleInput) => Promise<boolean>;
+  onRemoveUserRule?: (id: string) => Promise<boolean>;
+};
+
+const quickRuleActions: ReadonlyArray<{ action: UserRuleAction; label: string }> = [
+  { action: 'DIRECT', label: '直连' },
+  { action: 'PROXY', label: '代理' },
+  { action: 'REJECT', label: '拦截' }
+];
 
 type ConnectionRate = {
   uploadPerSecond: number;
@@ -30,7 +43,62 @@ const filterOptions: ReadonlyArray<{ key: ConnectionFilter; label: string }> = [
   { key: 'direct', label: '直连' }
 ];
 
-const groupLikeNames = new Set(['自动选择', '节点选择', '故障转移', '负载均衡', 'PROXY', 'GLOBAL', 'FINAL']);
+const groupLikeNames = new Set([
+  '自动选择',
+  '节点选择',
+  '故障转移',
+  '负载均衡',
+  'AI',
+  '开发平台',
+  'Telegram',
+  'Discord',
+  '国际媒体',
+  'PROXY',
+  'GLOBAL',
+  'FINAL'
+]);
+
+function isIpLiteral(value: string): boolean {
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) return true;
+  return value.includes(':');
+}
+
+export function deriveRuleInputForConnection(
+  conn: Pick<ActiveConnection, 'host' | 'destinationIP' | 'process'>,
+  action: UserRuleAction
+): UserRuleInput | null {
+  const rawHost = conn.host?.trim().replace(/\.+$/, '');
+  if (rawHost && !isIpLiteral(rawHost)) {
+    const lower = rawHost.toLowerCase();
+    const parts = lower.split('.');
+    const value = parts.length >= 3 && parts[0] === 'www' ? parts.slice(1).join('.') : lower;
+    return { type: 'DOMAIN-SUFFIX', value, action };
+  }
+  const processName = conn.process?.trim();
+  if (processName) {
+    return { type: 'PROCESS-NAME', value: processName, action };
+  }
+  return null;
+}
+
+export function formatUserRuleAction(action: UserRuleAction): string {
+  if (action === 'DIRECT') return '直连';
+  if (action === 'REJECT') return '拦截';
+  return '代理';
+}
+
+function findMatchingUserRule(
+  rules: UserRule[],
+  target: Pick<UserRuleInput, 'type' | 'value'> | null
+): UserRule | undefined {
+  if (!target) return undefined;
+  const normalized = target.type === 'PROCESS-NAME' ? target.value : target.value.toLowerCase();
+  return rules.find(
+    (rule) =>
+      rule.type === target.type &&
+      (rule.type === 'PROCESS-NAME' ? rule.value === normalized : rule.value.toLowerCase() === normalized)
+  );
+}
 
 export function isDirectConnection(conn: Pick<ActiveConnection, 'chains' | 'rule'>): boolean {
   if (!conn.chains || conn.chains.length === 0) {
@@ -109,7 +177,7 @@ function formatCompactRate(bytesPerSecond: number): string {
   return `${formatBytes(Math.round(bytesPerSecond))}/s`;
 }
 
-export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
+export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: ConnectionsProps) {
   const running = snapshot.status === 'running';
   const [connections, setConnections] = useState<ActiveConnection[]>([]);
   const [totalRate, setTotalRate] = useState<ConnectionRate>({ uploadPerSecond: 0, downloadPerSecond: 0 });
@@ -119,7 +187,11 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
   const [filter, setFilter] = useState<ConnectionFilter>('all');
   const [closingAll, setClosingAll] = useState(false);
   const [closingIds, setClosingIds] = useState<Set<string>>(() => new Set());
+  const [ruleBusyKeys, setRuleBusyKeys] = useState<Set<string>>(() => new Set());
+  const [removingRuleIds, setRemovingRuleIds] = useState<Set<string>>(() => new Set());
+  const [localRules, setLocalRules] = useState<UserRule[] | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
+  const [statusTone, setStatusTone] = useState<'info' | 'error'>('error');
   const [focusedId, setFocusedId] = useState<string>();
   const [windowRange, setWindowRange] = useState(() => ({
     start: 0,
@@ -130,7 +202,27 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
   const mutationEpochRef = useRef(0);
   const closingIdsRef = useRef<Set<string>>(new Set());
   const closingAllRef = useRef(false);
+  const statusToneRef = useRef<'info' | 'error'>('error');
+  const statusTimerRef = useRef<number | undefined>(undefined);
   const tableWrapRef = useRef<HTMLDivElement>(null);
+
+  const userRules = localRules ?? snapshot.userRules ?? [];
+
+  useEffect(() => {
+    setLocalRules(null);
+  }, [snapshot.userRules]);
+
+  useEffect(() => () => window.clearTimeout(statusTimerRef.current), []);
+
+  function flashStatus(text: string, tone: 'info' | 'error') {
+    window.clearTimeout(statusTimerRef.current);
+    statusToneRef.current = tone;
+    setStatusTone(tone);
+    setStatusMessage(text);
+    if (tone === 'info' && text) {
+      statusTimerRef.current = window.setTimeout(() => setStatusMessage(''), 2600);
+    }
+  }
 
   useEffect(() => {
     if (!running) {
@@ -224,10 +316,10 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
         setConnections(list);
         setRowRates(nextRowRates);
         setTotalRate({ uploadPerSecond: nextUpRate, downloadPerSecond: nextDownRate });
-        setStatusMessage('');
+        if (statusToneRef.current === 'error') setStatusMessage('');
       } catch (error) {
         if (!active || pollEpoch !== mutationEpochRef.current) return;
-        setStatusMessage(getActionErrorMessage(error));
+        flashStatus(getActionErrorMessage(error), 'error');
       } finally {
         inFlight = false;
         if (active && !document.hidden) scheduleNext();
@@ -300,7 +392,7 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
       await api.closeConnection(id);
       mutationEpochRef.current += 1;
     } catch (error) {
-      setStatusMessage(getActionErrorMessage(error));
+      flashStatus(getActionErrorMessage(error), 'error');
     } finally {
       closingIdsRef.current.delete(id);
       setClosingIds((prev) => {
@@ -327,10 +419,57 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
       setTotalRate({ uploadPerSecond: 0, downloadPerSecond: 0 });
       baselineRef.current = undefined;
     } catch (error) {
-      setStatusMessage(getActionErrorMessage(error));
+      flashStatus(getActionErrorMessage(error), 'error');
     } finally {
       closingAllRef.current = false;
       setClosingAll(false);
+    }
+  }
+
+  async function handleQuickRule(conn: ActiveConnection, action: UserRuleAction) {
+    const input = deriveRuleInputForConnection(conn, action);
+    if (!input) return;
+    const key = `${conn.id}:${action}`;
+    if (ruleBusyKeys.has(key)) return;
+    setRuleBusyKeys((prev) => new Set(prev).add(key));
+    try {
+      if (onAddUserRule) {
+        await onAddUserRule(input);
+      } else {
+        const next = await window.youyu?.addUserRule(input);
+        if (next?.userRules) setLocalRules(next.userRules);
+      }
+      flashStatus(`已设${formatUserRuleAction(action)}：${input.value}`, 'info');
+    } catch (error) {
+      flashStatus(getActionErrorMessage(error), 'error');
+    } finally {
+      setRuleBusyKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
+  }
+
+  async function handleRemoveRule(rule: UserRule) {
+    if (removingRuleIds.has(rule.id)) return;
+    setRemovingRuleIds((prev) => new Set(prev).add(rule.id));
+    try {
+      if (onRemoveUserRule) {
+        await onRemoveUserRule(rule.id);
+      } else {
+        const next = await window.youyu?.removeUserRule(rule.id);
+        if (next?.userRules) setLocalRules(next.userRules);
+      }
+      flashStatus(`已删除规则：${rule.value}`, 'info');
+    } catch (error) {
+      flashStatus(getActionErrorMessage(error), 'error');
+    } finally {
+      setRemovingRuleIds((prev) => {
+        const next = new Set(prev);
+        next.delete(rule.id);
+        return next;
+      });
     }
   }
 
@@ -346,6 +485,8 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
       ? `↓${formatCompactRate(rate.downloadPerSecond)} ↑${formatCompactRate(rate.uploadPerSecond)}`
       : '空闲';
     const durationText = formatConnectionDuration(conn.start, nowMs);
+    const rulePreview = deriveRuleInputForConnection(conn, 'DIRECT');
+    const matchedRule = findMatchingUserRule(userRules, rulePreview);
     return (
       <tr key={conn.id} className="connection-row" data-connection-id={conn.id} aria-rowindex={index + 2}>
         <td className="col-target">
@@ -372,7 +513,7 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
         </td>
         <td className="col-exit">
           <span className={`conn-exit-pill${direct ? ' is-direct' : ''}`} title={fullChain}>
-            {exit}
+            <NodeNameWithFlag name={exit} size="sm" />
           </span>
         </td>
         <td className="col-rate">
@@ -396,15 +537,37 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
           </span>
         </td>
         <td className="col-action">
-          <button
-            type="button"
-            className="conn-close-btn"
-            aria-label={`断开 ${target}`}
-            disabled={closingIds.has(conn.id)}
-            onClick={() => void handleCloseOne(conn.id)}
-          >
-            断开
-          </button>
+          <div className="conn-row-actions">
+            {rulePreview && (
+              <div className="conn-rule-actions" role="group" aria-label={`为 ${rulePreview.value} 添加规则`}>
+                {quickRuleActions.map(({ action, label }) => {
+                  const isActive = matchedRule?.action === action;
+                  return (
+                    <button
+                      key={action}
+                      type="button"
+                      className={`conn-rule-btn is-${action.toLowerCase()}${isActive ? ' is-active' : ''}`}
+                      aria-label={`将 ${rulePreview.value} 设为${label}`}
+                      aria-pressed={isActive}
+                      disabled={ruleBusyKeys.has(`${conn.id}:${action}`)}
+                      onClick={() => void handleQuickRule(conn, action)}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <button
+              type="button"
+              className="conn-close-btn"
+              aria-label={`断开 ${target}`}
+              disabled={closingIds.has(conn.id)}
+              onClick={() => void handleCloseOne(conn.id)}
+            >
+              断开
+            </button>
+          </div>
         </td>
       </tr>
     );
@@ -492,7 +655,31 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
         }
       />
 
-      <section className="panel list-panel connections-panel">
+      <section className={`panel list-panel connections-panel${userRules.length > 0 ? ' has-rules' : ''}`}>
+        {userRules.length > 0 && (
+          <div className="connections-rules-bar" aria-label="自定义规则">
+            <span className="connections-rules-label">自定义规则 ({userRules.length})</span>
+            <div className="connections-rules-list" role="list">
+              {userRules.map((rule) => (
+                <span key={rule.id} className={`user-rule-chip is-${rule.action.toLowerCase()}`} role="listitem">
+                  <em className="user-rule-action">{formatUserRuleAction(rule.action)}</em>
+                  <span className="user-rule-value" title={`${rule.type}: ${rule.value}`}>
+                    {rule.value}
+                  </span>
+                  <button
+                    type="button"
+                    className="user-rule-remove"
+                    aria-label={`删除规则 ${rule.value}`}
+                    disabled={removingRuleIds.has(rule.id)}
+                    onClick={() => void handleRemoveRule(rule)}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
         {!running ? (
           <div className="empty connections-empty">
             <p>代理未启动</p>
@@ -564,7 +751,11 @@ export function Connections({ snapshot }: { snapshot: AppSnapshot }) {
           </div>
         )}
         {statusMessage && (
-          <p className="connections-status is-error" role="status" aria-live="polite">
+          <p
+            className={`connections-status${statusTone === 'error' ? ' is-error' : ''}`}
+            role="status"
+            aria-live="polite"
+          >
             {statusMessage}
           </p>
         )}

@@ -36,12 +36,12 @@ export function UpdateControl({
         </div>
       )}
       <div className="update-action-group">
-        {active && <span className="update-activity-spinner" aria-hidden="true" />}
         <button
           className={(ready ? 'wide-button' : 'secondary-button') + ' settings-footer-action settings-action-update'}
           disabled={busy || active}
           onClick={ready ? onInstallUpdate : onCheckUpdate}
         >
+          {active && <span className="update-activity-spinner" aria-hidden="true" />}
           {label}
         </button>
       </div>

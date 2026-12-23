@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
 import {
   Connections,
+  deriveRuleInputForConnection,
   filterConnections,
   formatConnectionDuration,
   isDirectConnection,
@@ -83,6 +84,25 @@ describe('Connections helpers', () => {
     expect(filterConnections(rows, 'direct', '')).toHaveLength(1);
     expect(filterConnections(rows, 'all', 'safari')).toHaveLength(1);
     expect(filterConnections(rows, 'all', '日本')).toHaveLength(1);
+  });
+
+  it('derives domain-suffix rules before process-name rules and skips raw IP hosts', () => {
+    expect(deriveRuleInputForConnection({ host: 'www.baidu.com', process: 'Safari' }, 'DIRECT')).toEqual({
+      type: 'DOMAIN-SUFFIX',
+      value: 'baidu.com',
+      action: 'DIRECT'
+    });
+    expect(deriveRuleInputForConnection({ host: 'api.github.com', process: 'Chrome' }, 'PROXY')).toEqual({
+      type: 'DOMAIN-SUFFIX',
+      value: 'api.github.com',
+      action: 'PROXY'
+    });
+    expect(deriveRuleInputForConnection({ host: '8.8.8.8', process: 'mihomo' }, 'REJECT')).toEqual({
+      type: 'PROCESS-NAME',
+      value: 'mihomo',
+      action: 'REJECT'
+    });
+    expect(deriveRuleInputForConnection({ host: '1.1.1.1' }, 'DIRECT')).toBeNull();
   });
 });
 
@@ -376,5 +396,61 @@ describe('Connections page polling and actions', () => {
     );
     expect(scrolledIds).toContain('conn-100');
     expect(scrolledIds).not.toContain('conn-0');
+  });
+
+  it('supports one-click custom rule creation from connection rows and rule chip deletion', async () => {
+    const devApi = createDevYouYuApi({ preset: 'readme' });
+    const snapshot = await devApi.getSnapshot();
+    const onAddUserRule = vi.fn(async () => true);
+    const onRemoveUserRule = vi.fn(async () => true);
+
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: {
+        getConnections: vi.fn(async (): Promise<ConnectionsSnapshot> => ({
+          uploadTotal: 1024,
+          downloadTotal: 4096,
+          connections: [
+            {
+              id: 'r1',
+              host: 'api.openai.com',
+              destinationPort: '443',
+              network: 'tcp',
+              process: 'Chrome',
+              rule: 'MATCH',
+              chains: ['日本 01', '节点选择'],
+              upload: 512,
+              download: 2048,
+              start: new Date(Date.now() - 10_000).toISOString()
+            }
+          ]
+        }))
+      }
+    });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () =>
+      root?.render(
+        <Connections snapshot={snapshot} onAddUserRule={onAddUserRule} onRemoveUserRule={onRemoveUserRule} />
+      )
+    );
+
+    const directRuleBtn = container.querySelector<HTMLButtonElement>('button[aria-label="将 api.openai.com 设为直连"]');
+    expect(directRuleBtn).toBeTruthy();
+    await act(async () => directRuleBtn?.click());
+    expect(onAddUserRule).toHaveBeenCalledWith({
+      type: 'DOMAIN-SUFFIX',
+      value: 'api.openai.com',
+      action: 'DIRECT'
+    });
+
+    // Existing seed custom rule from readme preset can be removed cleanly
+    const removeSeedBtn = container.querySelector<HTMLButtonElement>('button[aria-label="删除规则 internal.corp"]');
+    expect(removeSeedBtn).toBeTruthy();
+    await act(async () => removeSeedBtn?.click());
+    expect(onRemoveUserRule).toHaveBeenCalledWith('demo-rule-seed-1');
   });
 });

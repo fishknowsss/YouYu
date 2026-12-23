@@ -16,16 +16,12 @@ html.youyu-desktop body {
   overflow: hidden;
   display: grid;
   place-items: center;
-  background:
-    radial-gradient(640px 420px at 50% 42%, rgb(156 122 224 / 14%), transparent 70%),
-    linear-gradient(180deg, #f0ebf8 0%, #e7dff3 100%);
+  background: #eceaf2;
   transition: background 260ms ease;
 }
 
 html.youyu-desktop[data-theme='dark'] body {
-  background:
-    radial-gradient(640px 420px at 50% 42%, rgb(138 96 226 / 18%), transparent 70%),
-    linear-gradient(180deg, #171321 0%, #110e19 100%);
+  background: #14131a;
 }
 
 html.youyu-desktop #root {

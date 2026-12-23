@@ -103,6 +103,7 @@ export function App({
             onModeChange={controller.setMode}
             onStrategyChange={controller.selectStrategy}
             onOpenNodes={controller.openNodes}
+            onOpenConnections={controller.openConnections}
             onOpenSubscription={controller.openSubscription}
             onUsageModeChange={controller.changeUsageMode}
             onCheckUpdate={controller.checkForUpdates}
@@ -121,6 +122,7 @@ export function App({
               testingAll={controller.testingAllNodes}
               switchingNode={controller.switchingNode}
               onSelect={controller.selectNode}
+              onSelectGroupNode={controller.selectGroupNode}
               onToggleFavorite={controller.toggleFavoriteNode}
               onTestNode={controller.testNode}
               onTestAll={controller.testAllNodes}
@@ -130,7 +132,13 @@ export function App({
             />
           )}
         </BandwidthResults>
-        {controller.page === 'connections' && <Connections snapshot={controller.snapshot} />}
+        {controller.page === 'connections' && (
+          <Connections
+            snapshot={controller.snapshot}
+            onAddUserRule={controller.addUserRule}
+            onRemoveUserRule={controller.removeUserRule}
+          />
+        )}
         {controller.page === 'test' && <TestPage snapshot={controller.snapshot} />}
         {controller.page === 'petPreview' && (
           <Suspense
@@ -166,6 +174,7 @@ export function App({
             onSaveSubscriptionProfile={controller.saveSubscriptionProfile}
             onSelectSubscriptionProfile={controller.selectSubscriptionProfile}
             onDeleteSubscriptionProfile={controller.deleteSubscriptionProfile}
+            onRemoveUserRule={controller.removeSettingsUserRule}
             onEnableCloud={controller.setCloudEnabled}
             onUseLocalCloud={controller.connectLocally}
             onRegisterCloud={controller.registerTrafficIdentity}

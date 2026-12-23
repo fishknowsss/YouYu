@@ -289,6 +289,8 @@ function createSnapshot(logCount: number): AppSnapshot {
     subscriptionUrl: 'https://example.com/subscription',
     subscriptions: [],
     favoriteNodes: [],
+    userRules: [],
+    policyGroups: [],
     openAtLogin: false,
     update: { currentVersion: '1.5.11', buildChannel: 'standard', updateChannel: 'latest', status: 'idle' },
     diagnostics: { logs: ['可见日志'], logCount, issueKind: 'dns' }

@@ -642,6 +642,8 @@ function createRegisteredRendererSnapshot(): AppSnapshot {
     subscriptionUrl: 'https://example.com/subscription',
     subscriptions: [],
     favoriteNodes: [],
+    userRules: [],
+    policyGroups: [],
     openAtLogin: false,
     update: {
       currentVersion: '1.5.11',

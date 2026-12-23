@@ -199,3 +199,54 @@
   background: var(--mac-track-bg);
   border-color: var(--line);
 }
+:where([data-theme='dark']).youyu-desktop .test-rule-query {
+  background: var(--panel);
+  border-color: var(--line);
+}
+:where([data-theme='dark']).youyu-desktop .test-rule-source.is-user {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-color: rgb(203 166 255 / 26%);
+}
+:where([data-theme='dark']).youyu-desktop .test-rule-source.is-ruleset {
+  color: var(--success);
+  background: #1f3b30;
+  border-color: #346250;
+}
+:where([data-theme='dark']).youyu-desktop .test-rule-exit.is-direct {
+  background: var(--mac-track-bg);
+  border-color: var(--line);
+  color: var(--ink-soft);
+}
+:where([data-theme='dark']).youyu-desktop .test-rule-exit.is-reject {
+  background: var(--danger-soft);
+  border-color: rgb(239 162 189 / 28%);
+  color: var(--danger);
+}
+:where([data-theme='dark']).youyu-desktop .user-rule-chip.is-direct .user-rule-action {
+  color: var(--success);
+  background: #1f3b30;
+}
+:where([data-theme='dark']).youyu-desktop .user-rule-chip.is-proxy .user-rule-action {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+:where([data-theme='dark']).youyu-desktop .user-rule-chip.is-reject .user-rule-action {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-direct.is-active {
+  color: var(--success);
+  background: #1f3b30;
+  border-color: #346250;
+}
+:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-proxy.is-active {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-color: rgb(203 166 255 / 32%);
+}
+:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-reject.is-active {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: rgb(239 162 189 / 32%);
+}

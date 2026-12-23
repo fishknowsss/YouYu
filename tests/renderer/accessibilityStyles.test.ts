@@ -87,8 +87,16 @@ describe('renderer accessibility styles', () => {
       token(lightDesktopTokens, '--mac-idle-status'),
       token(lightDesktopTokens, '--mac-compact-background')
     ],
-    ['light desktop: tint button text', token(lightDesktopTokens, '--mac-tint-btn-color'), '#efe6fb'],
-    ['light desktop: danger button text', token(lightDesktopTokens, '--mac-danger-btn-color'), '#faebf1']
+    [
+      'light desktop: tint button text',
+      token(lightDesktopTokens, '--mac-tint-btn-color'),
+      token(lightDesktopTokens, '--mac-tint-btn-bg')
+    ],
+    [
+      'light desktop: danger button text',
+      token(lightDesktopTokens, '--mac-danger-btn-color'),
+      token(lightDesktopTokens, '--mac-danger-btn-bg')
+    ]
   ])('%s meets WCAG AA text contrast', (_name, foreground, background) => {
     expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(4.5);
   });
@@ -138,8 +146,16 @@ describe('renderer accessibility styles', () => {
       token(darkDesktopTokens, '--danger-soft')
     ],
     ['dark desktop: white on segment pill', '#ffffff', token(darkDesktopTokens, '--mac-segment-glass')],
-    ['dark desktop: tint button text', token(darkDesktopTokens, '--mac-tint-btn-color'), '#392d50'],
-    ['dark desktop: danger button text', token(darkDesktopTokens, '--mac-danger-btn-color'), '#412635']
+    [
+      'dark desktop: tint button text',
+      token(darkDesktopTokens, '--mac-tint-btn-color'),
+      token(darkDesktopTokens, '--mac-tint-btn-bg')
+    ],
+    [
+      'dark desktop: danger button text',
+      token(darkDesktopTokens, '--mac-danger-btn-color'),
+      token(darkDesktopTokens, '--mac-danger-btn-bg')
+    ]
   ])('%s meets WCAG AA text contrast', (_name, foreground, background) => {
     expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(4.5);
   });
@@ -173,7 +189,7 @@ describe('renderer accessibility styles', () => {
     expect(contrastRatio(darkEffective, token(darkDesktopTokens, '--panel'))).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('forbids single-side thick decorative accent stripes on rounded containers and purple focus halos', () => {
+  it('forbids single-side thick decorative accent stripes, purple focus halos, hard currentColor outlines, and purple-white button gradients', () => {
     const cssFiles = [...collectCssFiles(rendererDir), demoMacCssPath];
     expect(cssFiles.length).toBeGreaterThan(0);
     const violations: string[] = [];
@@ -207,8 +223,31 @@ describe('renderer accessibility styles', () => {
           if (shadow && shadow !== 'none' && !/^inset\s+0\s+0\s+0\s+\d+px\s+var\(--surface\)$/i.test(shadow)) {
             violations.push(`${filePath}: ${selector} uses box-shadow focus halo: ${shadow}`);
           }
+          const outline = decls.get('outline');
+          if (outline && /currentColor/i.test(outline)) {
+            violations.push(`${filePath}: ${selector} uses harsh currentColor focus outline: ${outline}`);
+          }
         }
       });
+    }
+
+    for (const tokenName of [
+      '--mac-panel-surface',
+      '--mac-btn-bg',
+      '--mac-btn-bg-hover',
+      '--mac-nav-pill-bg',
+      '--mac-tint-btn-bg',
+      '--mac-active-node-bg'
+    ]) {
+      for (const [themeName, tokens] of [
+        ['light', lightDesktopTokens],
+        ['dark', darkDesktopTokens]
+      ] as const) {
+        const value = tokens[tokenName] ?? '';
+        if (/gradient\(/i.test(value)) {
+          violations.push(`material.css (${themeName}): ${tokenName} must use a solid surface, got ${value}`);
+        }
+      }
     }
 
     expect(violations).toEqual([]);

@@ -1,7 +1,8 @@
 .settings-panel {
-  --settings-control-height: 36px;
-  --settings-footer-row-height: 44px;
-  --settings-action-width: 108px;
+  --settings-control-height: 34px;
+  --settings-footer-height: 52px;
+  --settings-footer-row-height: 34px;
+  --settings-action-width: 112px;
   align-self: stretch;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -112,8 +113,21 @@
 }
 
 .settings-general-tab,
+.settings-subscription-tab,
 .settings-network-tab {
-  justify-content: space-between;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) var(--settings-footer-height);
+  gap: 10px;
+}
+
+.settings-general-tab .settings-group,
+.settings-network-tab .settings-group {
+  align-self: start;
+  max-height: 100%;
+  overflow-y: auto;
 }
 
 .settings-group {
@@ -135,14 +149,42 @@
   border-bottom: 1px solid color-mix(in oklab, var(--line) 76%, transparent);
 }
 
-.settings-network-tab .settings-group {
-  min-height: 0;
-  overflow-y: auto;
+.settings-network-tab .settings-item-row {
+  min-height: 44px;
+  padding: 5px 14px;
 }
 
-.settings-network-tab .settings-item-row {
-  min-height: 48px;
-  padding: 7px 14px;
+.settings-rules-row {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 6px;
+}
+
+.settings-rules-head {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-rules-count {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-rules-chips {
+  min-width: 0;
+  max-height: 54px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .settings-item-row:last-child {
@@ -303,12 +345,19 @@
   text-align: center;
 }
 
-/* Compact button helpers inside settings */
-.settings-panel .is-compact {
+/* Unified button hierarchy inside settings */
+.settings-panel .is-compact,
+.settings-managed-banner button {
   height: 32px;
   min-height: 32px;
   padding: 0 12px;
   font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.settings-panel .wide-button.is-compact {
+  font-weight: 600;
 }
 
 .settings-panel .is-tiny {
@@ -317,6 +366,8 @@
   padding: 0 9px;
   border-radius: 7px;
   font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
 }
 
 .settings-panel .is-danger-subtle {
@@ -340,13 +391,6 @@
 }
 
 /* Subscription Tab */
-.settings-subscription-tab {
-  min-height: 0;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  gap: 12px;
-}
-
 .settings-managed-banner {
   align-self: start;
   display: flex;
@@ -684,23 +728,35 @@
 }
 
 .subscription-editor-actions button {
-  height: 34px;
-  min-height: 34px;
-  padding: 0 14px;
-  font-size: 13px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 13px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.subscription-editor-actions .wide-button {
+  font-weight: 600;
 }
 
 .subscription-footer-controls {
+  align-self: end;
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
   gap: 12px;
   align-items: end;
 }
 
+.subscription-footer-controls .field {
+  gap: 4px;
+}
+
 /* Diagnostics bar inside NetworkTab */
 .settings-diagnostics-bar {
+  align-self: end;
   min-width: 0;
-  min-height: var(--settings-footer-row-height);
+  height: var(--settings-control-height);
+  min-height: var(--settings-control-height);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -753,8 +809,13 @@
 .settings-footer-action {
   height: var(--settings-control-height);
   min-height: var(--settings-control-height);
-  padding: 0 14px;
-  font-size: 13px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.wide-button.settings-footer-action {
   font-weight: 600;
 }
 
@@ -772,11 +833,14 @@
 
 /* Update footer inside GeneralTab */
 .settings-update-footer {
+  align-self: end;
   min-width: 0;
+  height: var(--settings-control-height);
 }
 
 .update-row {
   min-width: 0;
+  height: var(--settings-control-height);
   min-height: var(--settings-control-height);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -863,6 +927,13 @@
 
 .update-action-group .settings-footer-action {
   min-width: var(--settings-action-width);
+  gap: 6px;
+}
+
+.settings-action-update .update-activity-spinner {
+  width: 13px;
+  height: 13px;
+  color: currentColor;
 }
 
 /* Cloud Tab (flat native layout) */
@@ -900,8 +971,14 @@
 }
 
 .cloud-optin-actions button {
-  min-width: 88px;
-  height: 36px;
+  min-width: 84px;
+  height: 32px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.cloud-optin-actions .wide-button {
+  font-weight: 600;
 }
 
 .cloud-form-card {
@@ -931,8 +1008,14 @@
 }
 
 .cloud-form-card .registration-actions button {
-  min-width: 88px;
-  height: 36px;
+  min-width: 84px;
+  height: 32px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.cloud-form-card .registration-actions .wide-button {
+  font-weight: 600;
 }
 
 .cloud-account {
@@ -1001,8 +1084,14 @@
 }
 
 .cloud-actions button {
-  min-width: 88px;
-  height: 36px;
+  min-width: 84px;
+  height: 32px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.cloud-actions .wide-button {
+  font-weight: 600;
 }
 
 .cloud-status {

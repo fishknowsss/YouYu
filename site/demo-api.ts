@@ -5,10 +5,14 @@ import type {
   ConnectivityResult,
   ConnectivityServiceKey,
   MihomoMode,
+  PolicyGroupView,
   ProxyNode,
+  RuleMatchResult,
   StrategyKey,
   SubscriptionProfile,
   SubscriptionUserinfo,
+  UserRule,
+  UserRuleInput,
   YouYuApi
 } from '../src/shared/ipc';
 import { connectivityServices } from '../src/shared/connectivity';
@@ -19,14 +23,17 @@ declare const __YOUYU_APP_VERSION__: string;
 const baseNodes: ProxyNode[] = [
   { name: '自动选择', delay: 92 },
   { name: '香港 01', delay: 118 },
-  { name: '香港 02', delay: 151 },
+  { name: '🇭🇰 香港 02 🎞', delay: 151 },
   { name: '日本 01', delay: 96 },
   { name: '日本 02', delay: 114 },
-  { name: '台湾 01', delay: 126 },
+  { name: '🇹🇼 台湾 01 🎞', delay: 126 },
   { name: '新加坡 01', delay: 138 },
   { name: '美国 01', delay: 184 },
   { name: '英国 01', delay: 228 }
 ];
+
+const demoPolicyGroupNames = ['AI', '开发平台', 'Telegram', 'Discord', '国际媒体'] as const;
+const defaultPolicyTarget = '节点选择';
 
 const sampleTimings: Record<ConnectivityServiceKey, { totalMs: number; ip?: string; region?: string }> = {
   steam: { totalMs: 142, ip: '192.0.2.10', region: '演示区域' },
@@ -51,9 +58,9 @@ const demoBandwidthByNode: Record<string, number> = {
   '日本 01': 196.4,
   '日本 02': 174.8,
   '香港 01': 168.2,
-  '台湾 01': 154.1,
+  '🇹🇼 台湾 01 🎞': 154.1,
   '新加坡 01': 142.7,
-  '香港 02': 118.5,
+  '🇭🇰 香港 02 🎞': 118.5,
   '美国 01': 129.3,
   '英国 01': 102.6
 };
@@ -71,7 +78,27 @@ export function createDevYouYuApi(
   let liveTick = 0;
   let connectionTick = 0;
   let profileSeq = 1;
+  let ruleSeq = 1;
   let demoConnections: ActiveConnection[] = [];
+  const policyGroupSelections = new Map<string, string>();
+
+  function buildDemoPolicyGroups(ruleProfile: AppSnapshot['ruleProfile'], currentNode: string): PolicyGroupView[] {
+    if (ruleProfile !== 'ruleset') return [];
+    return demoPolicyGroupNames.map((name) => {
+      const selected = policyGroupSelections.get(name)?.trim() ?? '';
+      const isCustom = Boolean(selected && selected !== defaultPolicyTarget);
+      const current = isCustom ? selected : defaultPolicyTarget;
+      const resolvedNode = current === 'DIRECT' ? 'DIRECT' : isCustom ? current : currentNode;
+      return {
+        name,
+        current,
+        defaultTarget: defaultPolicyTarget,
+        isCustom,
+        resolvedNode,
+        options: [defaultPolicyTarget, 'DIRECT']
+      };
+    });
+  }
 
   let snapshot: AppSnapshot = {
     status: 'stopped',
@@ -119,6 +146,8 @@ export function createDevYouYuApi(
     subscriptionRevision: 0,
     subscriptions: [],
     favoriteNodes: [],
+    userRules: [],
+    policyGroups: buildDemoPolicyGroups('ruleset', '自动选择'),
     openAtLogin: false,
     cloudEnabled: false,
     update: {
@@ -134,7 +163,9 @@ export function createDevYouYuApi(
     }
   };
   if (options.preset === 'readme') {
-    snapshot = createReadmePreviewSnapshot(snapshot);
+    policyGroupSelections.set('AI', '美国 01');
+    policyGroupSelections.set('国际媒体', '🇹🇼 台湾 01 🎞');
+    snapshot = createReadmePreviewSnapshot(snapshot, buildDemoPolicyGroups('ruleset', '日本 01'));
     demoConnections = createDemoConnections(snapshot.currentNode);
   }
   if (options.updateStatus === 'installing') {
@@ -343,6 +374,7 @@ export function createDevYouYuApi(
         strategy: 'manual',
         currentNode: name,
         nodes: withNodes(name),
+        policyGroups: buildDemoPolicyGroups(snapshot.ruleProfile, name),
         nodeHealth: createDevNodeHealth(name, 96),
         strategies: createStrategies('manual'),
         network: demoNetworkFor(name, snapshot.status === 'running')
@@ -357,6 +389,7 @@ export function createDevYouYuApi(
         strategy: 'auto',
         currentNode,
         nodes: withNodes(currentNode),
+        policyGroups: buildDemoPolicyGroups(snapshot.ruleProfile, currentNode),
         nodeHealth: createDevNodeHealth(currentNode, bestNode?.delay ?? 92),
         strategies: createStrategies('auto'),
         network: demoNetworkFor(currentNode, snapshot.status === 'running')
@@ -368,6 +401,7 @@ export function createDevYouYuApi(
         strategy,
         currentNode: nextNode,
         strategies: createStrategies(strategy),
+        policyGroups: buildDemoPolicyGroups(snapshot.ruleProfile, nextNode),
         nodeHealth: createDevNodeHealth(nextNode, strategy === 'direct' ? undefined : 92),
         nodes: withNodes(),
         network: demoNetworkFor(nextNode, snapshot.status === 'running')
@@ -485,6 +519,176 @@ export function createDevYouYuApi(
         nodes: snapshot.nodes.length ? withNodes(snapshot.currentNode, favoriteNodes) : snapshot.nodes
       });
     },
+    async addUserRule(input: UserRuleInput) {
+      const value = input.value.trim();
+      if (!value) throw new Error('规则内容不能为空');
+      const normalized = input.type === 'PROCESS-NAME' ? value : value.toLowerCase();
+      const existing = snapshot.userRules.find(
+        (rule) =>
+          rule.type === input.type &&
+          (rule.type === 'PROCESS-NAME' ? rule.value === normalized : rule.value.toLowerCase() === normalized)
+      );
+      const nextRule: UserRule = existing
+        ? { ...existing, action: input.action }
+        : {
+            id: `demo-rule-${ruleSeq++}`,
+            type: input.type,
+            value: normalized,
+            action: input.action,
+            createdAt: new Date().toISOString()
+          };
+      const userRules = existing
+        ? snapshot.userRules.map((rule) => (rule.id === existing.id ? nextRule : rule))
+        : [nextRule, ...snapshot.userRules];
+      return publish({ userRules });
+    },
+    async removeUserRule(id: string) {
+      const userRules = snapshot.userRules.filter((rule) => rule.id !== id);
+      return publish({ userRules });
+    },
+    async matchRule(rawQuery: string): Promise<RuleMatchResult> {
+      const query = normalizeRuleQuery(rawQuery);
+      if (!query) throw new Error('请输入域名或 IP');
+      const mode = snapshot.mode;
+      if (mode === 'direct') {
+        return { query, matched: true, ruleType: 'MODE', target: 'DIRECT', exitNode: 'DIRECT', source: 'mode', mode };
+      }
+      if (mode === 'global') {
+        return {
+          query,
+          matched: true,
+          ruleType: 'MODE',
+          target: 'GLOBAL',
+          exitNode: snapshot.currentNode,
+          source: 'mode',
+          mode
+        };
+      }
+      const lower = query.toLowerCase();
+      for (const rule of snapshot.userRules) {
+        const val = rule.value.toLowerCase();
+        const hit =
+          (rule.type === 'DOMAIN' && lower === val) ||
+          (rule.type === 'DOMAIN-SUFFIX' && (lower === val || lower.endsWith(`.${val}`)));
+        if (hit) {
+          const target = rule.action === 'PROXY' ? defaultPolicyTarget : rule.action;
+          const exitNode = rule.action === 'PROXY' ? snapshot.currentNode : rule.action;
+          return {
+            query,
+            matched: true,
+            ruleType: rule.type,
+            rulePayload: rule.value,
+            target,
+            exitNode,
+            source: 'user',
+            mode
+          };
+        }
+      }
+      const resolveGroupExit = (groupName: string) => {
+        const group = snapshot.policyGroups.find((g) => g.name === groupName);
+        if (!group) return snapshot.currentNode;
+        return group.resolvedNode || (group.isCustom ? group.current : snapshot.currentNode);
+      };
+      if (/(?:^|\.)(?:openai\.com|chatgpt\.com|claude\.ai|anthropic\.com|gemini\.google\.com)$/.test(lower)) {
+        return {
+          query,
+          matched: true,
+          ruleType: 'RULE-SET',
+          rulePayload: 'AI',
+          target: 'AI',
+          exitNode: resolveGroupExit('AI'),
+          source: 'ruleset',
+          mode
+        };
+      }
+      if (/(?:^|\.)(?:github\.com|githubusercontent\.com|npmjs\.org)$/.test(lower)) {
+        return {
+          query,
+          matched: true,
+          ruleType: 'RULE-SET',
+          rulePayload: '开发平台',
+          target: '开发平台',
+          exitNode: resolveGroupExit('开发平台'),
+          source: 'ruleset',
+          mode
+        };
+      }
+      if (/(?:^|\.)(?:t\.me|telegram\.org)$/.test(lower)) {
+        return {
+          query,
+          matched: true,
+          ruleType: 'RULE-SET',
+          rulePayload: 'Telegram',
+          target: 'Telegram',
+          exitNode: resolveGroupExit('Telegram'),
+          source: 'ruleset',
+          mode
+        };
+      }
+      if (/(?:^|\.)(?:discord\.com|discord\.gg)$/.test(lower)) {
+        return {
+          query,
+          matched: true,
+          ruleType: 'RULE-SET',
+          rulePayload: 'Discord',
+          target: 'Discord',
+          exitNode: resolveGroupExit('Discord'),
+          source: 'ruleset',
+          mode
+        };
+      }
+      if (/(?:^|\.)(?:netflix\.com|youtube\.com|spotify\.com)$/.test(lower)) {
+        return {
+          query,
+          matched: true,
+          ruleType: 'RULE-SET',
+          rulePayload: '国际媒体',
+          target: '国际媒体',
+          exitNode: resolveGroupExit('国际媒体'),
+          source: 'ruleset',
+          mode
+        };
+      }
+      if (
+        /(?:^|\.)(?:baidu\.com|qq\.com|taobao\.com|bilibili\.com|cn)$/.test(lower) ||
+        /^192\.168\.|^10\.|^127\./.test(lower)
+      ) {
+        return {
+          query,
+          matched: true,
+          ruleType: 'RULE-SET',
+          rulePayload: 'China',
+          target: 'DIRECT',
+          exitNode: 'DIRECT',
+          source: 'ruleset',
+          mode
+        };
+      }
+      return {
+        query,
+        matched: false,
+        ruleType: 'MATCH',
+        target: defaultPolicyTarget,
+        exitNode: snapshot.currentNode,
+        source: 'fallback',
+        mode
+      };
+    },
+    async selectGroupNode(group: string, node: string) {
+      if (!demoPolicyGroupNames.includes(group as (typeof demoPolicyGroupNames)[number])) {
+        throw new Error(`策略组不存在: ${group}`);
+      }
+      const next = node.trim();
+      if (!next || next === defaultPolicyTarget) {
+        policyGroupSelections.delete(group);
+      } else {
+        policyGroupSelections.set(group, next);
+      }
+      return publish({
+        policyGroups: buildDemoPolicyGroups(snapshot.ruleProfile, snapshot.currentNode)
+      });
+    },
     async saveSubscriptionProfile(input) {
       const name = input.name.trim();
       if (!name) throw new Error('请填写订阅名称');
@@ -598,12 +802,14 @@ export function createDevYouYuApi(
           settings.subscriptionRefreshIntervalHours ?? snapshot.features.subscriptionRefreshIntervalHours
       };
       const isRunningAfter = intent === 'easy-start' || snapshot.status === 'running';
+      const nextRuleProfile = settings.ruleProfile ?? snapshot.ruleProfile;
       return publish({
         subscriptionUrl:
           typeof settings.subscriptionUrl === 'string' ? settings.subscriptionUrl.trim() : snapshot.subscriptionUrl,
         mode: settings.mode ?? snapshot.mode,
         strategy: settings.strategy ?? snapshot.strategy,
-        ruleProfile: settings.ruleProfile ?? snapshot.ruleProfile,
+        ruleProfile: nextRuleProfile,
+        policyGroups: buildDemoPolicyGroups(nextRuleProfile, snapshot.currentNode),
         features: nextFeatures,
         nodes: snapshot.status === 'running' ? withNodes() : snapshot.nodes,
         ...(intent === 'easy-start' ? runningState() : {}),
@@ -689,7 +895,7 @@ function createDemoConnections(exitNode: string): ActiveConnection[] {
       process: 'Steam',
       rule: 'DOMAIN-SUFFIX',
       rulePayload: 'steampowered.com',
-      chains: ['香港 01', '节点选择'],
+      chains: ['🇹🇼 台湾 01 🎞', '国际媒体'],
       upload: 152 * 1024,
       download: 11.4 * 1024 * 1024,
       start: new Date(now - 640_000).toISOString()
@@ -823,7 +1029,7 @@ function strategyLabel(strategy: StrategyKey): string {
   return '自动选择';
 }
 
-function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
+function createReadmePreviewSnapshot(base: AppSnapshot, policyGroups: PolicyGroupView[]): AppSnapshot {
   const gib = 1024 ** 3;
   const checkedAt = '2026-08-02T09:26:12.000Z';
   const favorites = ['日本 01', '香港 01'];
@@ -838,6 +1044,16 @@ function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
     status: 'running',
     currentNode: '日本 01',
     favoriteNodes: favorites,
+    userRules: [
+      {
+        id: 'demo-rule-seed-1',
+        type: 'DOMAIN-SUFFIX',
+        value: 'internal.corp',
+        action: 'DIRECT',
+        createdAt: checkedAt
+      }
+    ],
+    policyGroups,
     nodes: baseNodes.map((node) => ({
       ...node,
       active: node.name === '日本 01',
@@ -921,4 +1137,23 @@ function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
       errorCount: 0
     }
   };
+}
+
+function normalizeRuleQuery(raw: string): string {
+  let value = raw.trim();
+  if (!value) return '';
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+    try {
+      value = new URL(value).hostname;
+    } catch {
+      // Keep raw input for fallback parsing below.
+    }
+  } else {
+    value = value.split('/')[0] ?? value;
+  }
+  value = value.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!value.includes('::') && /^[^:]+:\d+$/.test(value)) {
+    value = value.slice(0, value.lastIndexOf(':'));
+  }
+  return value.trim();
 }

@@ -39,6 +39,7 @@ export type SettingsProps = {
   onSaveSubscriptionProfile?: (input: SubscriptionProfileInput) => Promise<boolean>;
   onSelectSubscriptionProfile?: (id: string) => void;
   onDeleteSubscriptionProfile?: (id: string) => void;
+  onRemoveUserRule?: (id: string) => void | Promise<boolean>;
   onEnableCloud?: (enabled: boolean) => Promise<boolean>;
   onUseLocalCloud?: () => Promise<void>;
   onRegisterCloud?: (input: TrafficRegistrationInput) => Promise<boolean>;
@@ -80,6 +81,7 @@ function SettingsView({
   onSaveSubscriptionProfile,
   onSelectSubscriptionProfile,
   onDeleteSubscriptionProfile,
+  onRemoveUserRule,
   onEnableCloud = noopAsyncBool,
   onUseLocalCloud = noopAsyncVoid,
   onRegisterCloud = noopAsyncBool,
@@ -209,6 +211,7 @@ function SettingsView({
               onSave={onSave}
               onRepair={onRepair}
               onExportDiagnostics={onExportDiagnostics}
+              onRemoveUserRule={onRemoveUserRule}
             />
           )}
           {currentTab === 'cloud' && cloudVisible && (
@@ -263,6 +266,7 @@ function areSettingsPropsEqual(previous: SettingsProps, next: SettingsProps): bo
     previous.onSaveSubscriptionProfile === next.onSaveSubscriptionProfile &&
     previous.onSelectSubscriptionProfile === next.onSelectSubscriptionProfile &&
     previous.onDeleteSubscriptionProfile === next.onDeleteSubscriptionProfile &&
+    previous.onRemoveUserRule === next.onRemoveUserRule &&
     previous.onEnableCloud === next.onEnableCloud &&
     previous.onUseLocalCloud === next.onUseLocalCloud &&
     previous.onRegisterCloud === next.onRegisterCloud &&
@@ -282,6 +286,7 @@ export function getSettingsRenderKey(snapshot: AppSnapshot): string {
     remoteSubscriptionUrl: snapshot.remoteSubscriptionUrl ?? '',
     activeSubscriptionId: snapshot.activeSubscriptionId ?? '',
     subscriptions: snapshot.subscriptions ?? [],
+    userRules: snapshot.userRules ?? [],
     subscriptionUserinfo: snapshot.subscriptionUserinfo ?? null,
     ruleProfile: snapshot.ruleProfile,
     cloudRuleProfile: snapshot.cloudRuleProfile,

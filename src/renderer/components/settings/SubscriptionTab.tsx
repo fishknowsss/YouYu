@@ -196,7 +196,7 @@ export function SubscriptionTab({
             <span>{formatManagedSourceDetail(snapshot)}</span>
           </div>
           {onOpenCloudTab && (
-            <button type="button" className="secondary-button" disabled={busy} onClick={onOpenCloudTab}>
+            <button type="button" className="secondary-button is-compact" disabled={busy} onClick={onOpenCloudTab}>
               前往云服务
             </button>
           )}

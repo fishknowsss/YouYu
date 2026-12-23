@@ -128,20 +128,20 @@ html.youyu-desktop {
   padding: 0;
   overflow: hidden;
 }
-/* Single-screen zero-scroll Test page layout (14 standard + t.co = 15 rows). */
+/* Single-screen zero-scroll Test page layout (14 standard + t.co = 15 rows + compact rule query bar). */
 .youyu-desktop .test-workspace {
   --route-test-scrollbar-gutter: 0px;
-  grid-template-rows: 30px minmax(0, 1fr);
+  grid-template-rows: 28px minmax(0, 1fr);
   gap: 6px;
 }
 .youyu-desktop .test-workspace .workspace-header {
-  height: 30px;
-  min-height: 30px;
+  height: 28px;
+  min-height: 28px;
   align-items: center;
 }
 .youyu-desktop .test-workspace .header-actions {
-  height: 30px;
-  min-height: 30px;
+  height: 28px;
+  min-height: 28px;
   align-items: center;
 }
 .youyu-desktop .test-workspace .workspace-header .wide-button,
@@ -150,23 +150,25 @@ html.youyu-desktop {
   min-height: 28px;
   padding: 0 11px;
   font-size: 12.5px;
+  font-weight: 500;
   line-height: 1;
 }
 .youyu-desktop .test-workspace .workspace-header .wide-button {
   min-width: 74px;
+  font-weight: 600;
 }
 .youyu-desktop .test-panel {
   min-height: 0;
   display: grid;
-  grid-template-rows: 30px minmax(0, 1fr) 42px;
+  grid-template-rows: 32px 28px minmax(0, 1fr) 40px;
   gap: 6px;
 }
 .youyu-desktop .test-summary {
   gap: 6px;
 }
 .youyu-desktop .test-summary-item {
-  height: 30px;
-  min-height: 30px;
+  height: 28px;
+  min-height: 28px;
   padding: 0 9px;
   display: flex;
   flex-direction: row;
@@ -174,10 +176,14 @@ html.youyu-desktop {
   justify-content: space-between;
 }
 .youyu-desktop .test-filter-tabs {
+  height: 28px;
   border-color: var(--mac-track-border);
   background: var(--mac-track-bg);
   box-shadow: var(--mac-track-shadow);
   border-radius: var(--mac-control-radius);
+}
+.youyu-desktop .test-filter-tabs > button {
+  height: 20px;
 }
 .youyu-desktop .test-filter-tabs > button.active {
   background: var(--mac-btn-bg);
@@ -240,8 +246,8 @@ html.youyu-desktop {
   height: 100%;
 }
 .youyu-desktop .test-detail-strip {
-  padding: 5px 12px;
-  min-height: 42px;
+  padding: 4px 12px;
+  min-height: 40px;
   align-content: center;
   gap: 14px;
 }
@@ -363,7 +369,7 @@ html.youyu-desktop {
   inset: 0;
   z-index: -1;
   border-radius: inherit;
-  background: var(--interactive-hover);
+  background: var(--mac-focus-fill);
   opacity: 0;
 }
 .youyu-desktop .mac-mode-button > span {
@@ -841,9 +847,10 @@ html.youyu-desktop {
   content: none;
 }
 .youyu-desktop .settings-panel {
-  --settings-control-height: 36px;
-  --settings-footer-row-height: 44px;
-  --settings-action-width: 108px;
+  --settings-control-height: 34px;
+  --settings-footer-height: 52px;
+  --settings-footer-row-height: 34px;
+  --settings-action-width: 112px;
   padding: 16px 20px;
 }
 /* Horizontal segmented sliders in Settings. */
@@ -1172,17 +1179,17 @@ html.youyu-desktop {
 }
 .youyu-desktop .power-button.running {
   --mac-material-fill: #9b3d60;
-  background: linear-gradient(180deg, #a8466a 0%, #8f3557 100%);
-  border-color: rgb(118 34 66 / 38%);
+  background: #9b3d60;
+  border-color: rgb(118 34 66 / 32%);
 }
 .youyu-desktop .power-button.running:hover:not([aria-disabled='true']) {
-  background: linear-gradient(180deg, #b44e73 0%, #9b3d60 100%);
+  background: #a84469;
 }
 .youyu-desktop .power-button[aria-disabled='true']:hover {
   background: var(--mac-primary-bg);
 }
 .youyu-desktop .power-button.running[aria-disabled='true']:hover {
-  background: linear-gradient(180deg, #a8466a 0%, #8f3557 100%);
+  background: #9b3d60;
 }
 .youyu-desktop .power-button[aria-busy='true'] .power-dot {
   background: transparent;
@@ -1328,7 +1335,7 @@ html.youyu-desktop {
   color: #fff;
 }
 .youyu-desktop :is(.mode-strip, .node-mode-toggle) > button.active:focus-visible {
-  outline-color: #fff;
+  outline-color: rgb(255 255 255 / 55%);
 }
 .youyu-desktop .version-chip {
   justify-self: center;
@@ -1370,13 +1377,22 @@ html.youyu-desktop {
 .youyu-desktop .easy-update-notice {
   animation: none;
 }
-:is(.youyu-desktop, .youyu-desktop-notice) :is(button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: -2px;
+:is(.youyu-desktop, .youyu-desktop-notice) :is(input, select, textarea):focus,
+:is(.youyu-desktop, .youyu-desktop-notice) :is(input, select, textarea):focus-visible {
+  outline: none;
+  border-color: var(--mac-input-focus-border);
   box-shadow: none;
 }
-.youyu-desktop :is(.wide-button, .power-button, .node.active):focus-visible {
-  outline-color: currentColor;
+:is(.youyu-desktop, .youyu-desktop-notice) :is(button, [tabindex]):focus-visible {
+  outline: 1px solid var(--mac-focus-ring);
+  outline-offset: -1px;
+  box-shadow: none;
+}
+.youyu-desktop :is(.nav-list > button, .node-main, .route-test-row, .settings-tab-btn, .mac-seg-option):focus-visible {
+  background: var(--mac-focus-fill);
+}
+.youyu-desktop :is(.wide-button, .power-button):focus-visible {
+  outline-color: rgb(255 255 255 / 55%);
 }
 /* Subtract the intersection of four shifted silhouettes from the original.
    The keyboard stroke stays inside the artwork, including the tentacles. */
@@ -1478,7 +1494,8 @@ html.youyu-desktop {
 @media (forced-colors: active) {
   :is(.youyu-desktop, .youyu-desktop-notice) :is(button, input, select, textarea, [tabindex]):focus-visible,
   .youyu-desktop :is(.mode-strip, .node-mode-toggle) > button.active:focus-visible {
-    outline-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
   .youyu-desktop :is(.nav-list, .mode-strip, .node-mode-toggle) > button.active {
     outline: 1px solid Highlight;

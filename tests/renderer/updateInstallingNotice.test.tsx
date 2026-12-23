@@ -204,10 +204,9 @@ describe('silent update installation notice', () => {
     expect(container.textContent).not.toContain('已开始自动安装');
     const confirmingButton = findButton(container, '确认中');
     expect(confirmingButton?.disabled).toBe(true);
-    const spinner = container.querySelector('.update-activity-spinner');
+    const spinner = confirmingButton?.querySelector('.update-activity-spinner');
     expect(spinner?.getAttribute('aria-hidden')).toBe('true');
-    expect(spinner?.parentElement?.classList.contains('update-action-group')).toBe(true);
-    expect(confirmingButton?.querySelector('.update-activity-spinner')).toBeNull();
+    expect(confirmingButton?.firstElementChild).toBe(spinner);
   });
 
   it('does not mistake another busy operation for update installation', async () => {
@@ -283,10 +282,9 @@ describe('silent update installation notice', () => {
     expect(container.textContent).toContain('已开始自动安装，无需操作');
     const installingButton = findButton(container, '安装中');
     expect(installingButton?.disabled).toBe(true);
-    const spinner = container.querySelector('.update-activity-spinner');
+    const spinner = installingButton?.querySelector('.update-activity-spinner');
     expect(spinner?.getAttribute('aria-hidden')).toBe('true');
-    expect(spinner?.parentElement?.classList.contains('update-action-group')).toBe(true);
-    expect(installingButton?.querySelector('.update-activity-spinner')).toBeNull();
+    expect(installingButton?.firstElementChild).toBe(spinner);
   });
 
   it.each([
@@ -331,9 +329,9 @@ describe('silent update installation notice', () => {
         )
       );
 
-      const settingsSpinner = container.querySelector('.update-activity-spinner');
-      expect(settingsSpinner?.parentElement?.classList.contains('update-action-group')).toBe(true);
-      expect(container.querySelector('button .update-activity-spinner')).toBeNull();
+      const settingsSpinner = container.querySelector('button.settings-action-update .update-activity-spinner');
+      expect(settingsSpinner?.getAttribute('aria-hidden')).toBe('true');
+      expect(settingsSpinner?.parentElement?.tagName).toBe('BUTTON');
     }
   );
 
@@ -361,10 +359,11 @@ describe('silent update installation notice', () => {
     );
 
     expect(container.querySelector('.update-row')?.getAttribute('aria-busy')).toBe('true');
-    expect(findButton(container, '检查中')?.disabled).toBe(true);
-    const spinner = container.querySelector('.update-activity-spinner');
-    expect(spinner?.parentElement?.classList.contains('update-action-group')).toBe(true);
-    expect(spinner?.nextElementSibling?.tagName).toBe('BUTTON');
+    const checkingButton = findButton(container, '检查中');
+    expect(checkingButton?.disabled).toBe(true);
+    const spinner = checkingButton?.querySelector('.update-activity-spinner');
+    expect(spinner?.getAttribute('aria-hidden')).toBe('true');
+    expect(checkingButton?.firstElementChild).toBe(spinner);
   });
 
   it('restores an actionable install button when the silent handoff fails', async () => {
