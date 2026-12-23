@@ -1,6 +1,19 @@
-# YouYu 2.1.0–2.1.5 开发与发布归档
+# YouYu 2.1.0–2.1.6 开发与发布归档
 
-> 本文件归档 2.1.0、2.1.1、2.1.5 及 2026-12-22 云服务/下载代理/官网重构记录；最近版本见根级 [LOG.md](../../LOG.md)。
+> 本文件归档 2.1.0、2.1.1、2.1.5、2.1.6 及 2026-12-22 云服务/下载代理/官网重构记录；最近版本见根级 [LOG.md](../../LOG.md)。
+
+# 2026-12-23，2.1.6 正式发布完成
+
+`v2.1.6` 指向 `1a40f4c3857152fa7bd97d7c65c8eff4133b07da`，主干 Validate `51259947718`（`checks` 43s、`windows-cleanup` 1m1s、`macos-15` 5m40s、`windows-latest` 6m4s）、Build Desktop `51260973874`（macOS 3m9s、Windows 4m29s、Ed25519 签名封存 26s）与 Publish GitHub Release `51261945751`（25s）均一次通过。
+
+线上 `v2.1.6` 固定 7 项公开资产（Windows EXE `30,278,144` 字节、Mac DMG `19,173,789` 字节、Mac 更新归档 `23,923,873` 字节且含非空 `Liquid-Glass-UI-LICENSE.txt` `112` 字节、两份 Ed25519 更新描述、Mihomo `v1.19.28` 对应源码 `1,064,993` 字节与 `SHA256SUMS.txt`）已通过云端与本机 `release:verify`、`release:archive`（保留 2.1.1、2.1.5、2.1.6 与 1.x 回退档，同步 `docs/mac/latest-mac-arm64.json`）及 `release:verify:remote` 核验。`https://youyu.fishknowsss.com/` 与 GitHub Pages 已同步上线 `v2.1.6`。
+
+# 2026-12-23，2.1.6 macOS 旧版应用内更新兼容修复
+
+基于 `main`（`6e99d75`）经 `fix/v2.1.6-mac-update-compat` 完成紧急修复并合入 `main`：
+
+- **旧版更新器兼容与前向放宽**：`native/mygo/product/runtime.mjs` 在 `stageRuntime` 中写入非空单行兼容说明文件 `Liquid-Glass-UI-LICENSE.txt`（不恢复任何已移除的 `liquid-glass` 代码），使 2.0.0–2.1.1 版 macOS 应用内更新器可完整通过 `required(Mac)` 校验；`native/mygo/internal/bundle/bundle.go` 将必选许可收敛为 `YouYu-LICENSE.txt`、`Mihomo-LICENSE.txt`、`THIRD-PARTY-NOTICES.txt`，并在 `accept()` 中对 `ResourceDir` 下匹配 `^[A-Za-z0-9._-]+-LICENSE\.txt$` 的非空文件放行，同时继续严格拒绝 `default-subscription.txt` 等非白名单文件。
+- **回归验证与规则补齐**：`native/mygo/internal/bundle/bundle_test.go` 新增 `TestLegacyMacRequiredPayload`（核验打包产物覆盖全部 24 项 2.0.0–2.1.1 旧版 Mac 必选文件且无旧版拒收项）与 `TestExtractLicenseForwardCompat`（覆盖含/不含占位许可、未来新增 `*-LICENSE.txt` 及非法/空 `.txt` 拒收）；`AGENTS.md` 补充临时分支合入后及时清理规则，并删除本地已合入旧分支。`typecheck`、`lint`、`vet`、`npm test`、`test:payload`、`validate:repo`、`format:check` 及 Windows amd64 交叉编译全部通过。
 
 # 2026-12-23，2.1.5 正式发布完成
 
