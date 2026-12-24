@@ -36,10 +36,10 @@ import { useAppShortcuts } from './useAppShortcuts';
 
 const emptySnapshot: AppSnapshot = {
   status: 'stopped',
-  currentNode: '自动选择',
+  currentNode: '自动节点',
   nodes: [],
   nodeHealth: {
-    nodeName: '自动选择',
+    nodeName: '自动节点',
     delayStatus: 'untested',
     availability: {
       status: 'untested',
@@ -47,7 +47,7 @@ const emptySnapshot: AppSnapshot = {
     }
   },
   strategies: [
-    { key: 'auto', label: '自动', target: '自动选择', active: true },
+    { key: 'auto', label: '自动节点', target: '自动节点', active: true },
     { key: 'fallback', label: '故障转移', target: '故障转移', active: false },
     { key: 'load-balance', label: '均衡', target: '负载均衡', active: false },
     { key: 'direct', label: '直连', target: 'DIRECT', active: false }
@@ -66,10 +66,13 @@ const emptySnapshot: AppSnapshot = {
     customMixedPort: 0,
     closeConnectionsOnNodeSwitch: true,
     autoConnectOnLaunch: false,
+    desktopPetEnabled: true,
     closeBehavior: 'tray',
     menuBarDisplay: 'icon',
     themePreference: 'system',
-    subscriptionRefreshIntervalHours: 12
+    subscriptionRefreshIntervalHours: 12,
+    delayTestTarget: 'auto',
+    delayTestTimeoutMs: 2000
   },
   runtime: {
     activeConnections: 0,
@@ -696,6 +699,18 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     [runAction, snapshotStore, trackSubscription]
   );
 
+  const resetSettings = useCallback(
+    () =>
+      void runAction((api, request) => api.resetSettings(request), '已恢复推荐默认设置', {
+        kind: 'reset-settings',
+        workingMessage: '恢复中',
+        timeoutLabel: '恢复默认设置',
+        messageSink: setSettingsMessage,
+        cancellable: true
+      }),
+    [runAction]
+  );
+
   const setOpenAtLogin = useCallback(
     (enabled: boolean) =>
       void runAction((api) => api.setOpenAtLogin(enabled), '已保存', {
@@ -875,6 +890,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     cancelSave: operationKind === 'save-subscription' ? cancelSubscription : undefined,
     settingsRepair,
     saveSettings,
+    resetSettings,
     setOpenAtLogin,
     saveSubscriptionProfile,
     selectSubscriptionProfile,

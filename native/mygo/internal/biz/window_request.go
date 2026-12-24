@@ -68,7 +68,7 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 			a = a[:1]
 		}
 		fallthrough
-	case "start", "stop", "repair", "selectBestAutoNode", "testAllNodes", "testAllConnectivity", "syncRemoteConfig":
+	case "start", "stop", "repair", "selectBestAutoNode", "testAllNodes", "testAllConnectivity", "syncRemoteConfig", "resetSettings":
 		if op(0) {
 			return nil
 		}
@@ -310,7 +310,7 @@ func validJSONCustomPort(v json.RawMessage) bool {
 
 func localField(k string, v json.RawMessage) bool {
 	switch k {
-	case "systemProxyEnabled", "adBlockEnabled", "allowLan", "tunEnabled", "closeConnectionsOnNodeSwitch", "autoConnectOnLaunch":
+	case "systemProxyEnabled", "adBlockEnabled", "allowLan", "tunEnabled", "closeConnectionsOnNodeSwitch", "autoConnectOnLaunch", "desktopPetEnabled":
 		return oneOf(string(v), "true", "false")
 	case "customMixedPort":
 		return validJSONCustomPort(v)
@@ -322,6 +322,10 @@ func localField(k string, v json.RawMessage) bool {
 		return len(v) > 0 && v[0] == '"' && oneOf(stringArg(v), "system", "light", "dark")
 	case "subscriptionRefreshIntervalHours":
 		return oneOf(string(v), "0", "6", "12", "24")
+	case "delayTestTarget":
+		return len(v) > 0 && v[0] == '"' && oneOf(stringArg(v), "auto", "gstatic", "cloudflare")
+	case "delayTestTimeoutMs":
+		return oneOf(string(v), "1500", "2000", "3000", "5000")
 	case "mode":
 		return len(v) > 0 && v[0] == '"' && oneOf(stringArg(v), "rule", "global", "direct")
 	case "strategy":

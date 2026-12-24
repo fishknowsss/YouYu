@@ -302,6 +302,12 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
     expect(extractOneOfArgsInCase(localBody, 'themePreference')).toEqual(
       tsIpc.getUnionLiteralStrings('ThemePreference')
     );
+    expect(extractOneOfArgsInCase(localBody, 'delayTestTarget')).toEqual(
+      tsIpc.getUnionLiteralStrings('DelayTestTarget')
+    );
+    expect(extractOneOfArgsInCase(localBody, 'delayTestTimeoutMs')).toEqual(
+      tsIpc.getUnionLiteralStrings('DelayTestTimeoutMs')
+    );
     expect(extractOneOfArgsInCase(userRuleBody, 'type')).toEqual(tsIpc.getUnionLiteralStrings('UserRuleType'));
     expect(extractOneOfArgsInCase(userRuleBody, 'action')).toEqual(tsIpc.getUnionLiteralStrings('UserRuleAction'));
   });

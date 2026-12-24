@@ -18,6 +18,8 @@ const (
 	currentSettingsVersion          = 7
 	remoteRuleOwnershipMigrationVer = 6
 	defaultSubscriptionRefreshHours = 12
+	defaultDelayTestTarget          = "auto"
+	defaultDelayTestTimeoutMs       = 2000
 	defaultSubscriptionProfileID    = "default"
 	defaultSubscriptionProfileName  = "默认订阅"
 	maxSubscriptionProfiles         = 50
@@ -167,10 +169,13 @@ type persistedSettings struct {
 	CustomMixedPort                  int                   `json:"customMixedPort,omitempty"`
 	CloseConnectionsOnNodeSwitch     *bool                 `json:"closeConnectionsOnNodeSwitch,omitempty"`
 	AutoConnectOnLaunch              bool                  `json:"autoConnectOnLaunch,omitempty"`
+	DesktopPetEnabled                *bool                 `json:"desktopPetEnabled,omitempty"`
 	CloseBehavior                    string                `json:"closeBehavior,omitempty"`
 	MenuBarDisplay                   string                `json:"menuBarDisplay,omitempty"`
 	ThemePreference                  string                `json:"themePreference,omitempty"`
 	SubscriptionRefreshIntervalHours int                   `json:"subscriptionRefreshIntervalHours"`
+	DelayTestTarget                  string                `json:"delayTestTarget,omitempty"`
+	DelayTestTimeoutMs               int                   `json:"delayTestTimeoutMs,omitempty"`
 }
 
 func (s *SettingsStore) Read() (AppSettings, error) {
@@ -201,6 +206,19 @@ func (s *SettingsStore) save(st AppSettings) error {
 
 func validCustomPort(port int) bool {
 	return port == 0 || (port >= 1024 && port <= 65535)
+}
+
+func validDelayTestTarget(target string) bool {
+	return target == "auto" || target == "gstatic" || target == "cloudflare"
+}
+
+func validDelayTestTimeoutMs(timeoutMs int) bool {
+	switch timeoutMs {
+	case 1500, 2000, 3000, 5000:
+		return true
+	default:
+		return false
+	}
 }
 
 func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
@@ -235,6 +253,12 @@ func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
 	}
 	if in.ThemePreference != nil && *in.ThemePreference != "system" && *in.ThemePreference != "light" && *in.ThemePreference != "dark" {
 		return AppSettings{}, errors.New("主题设置无效")
+	}
+	if in.DelayTestTarget != nil && !validDelayTestTarget(*in.DelayTestTarget) {
+		return AppSettings{}, errors.New("测速目标无效")
+	}
+	if in.DelayTestTimeoutMs != nil && !validDelayTestTimeoutMs(*in.DelayTestTimeoutMs) {
+		return AppSettings{}, errors.New("测速超时无效")
 	}
 
 	if in.SubscriptionURL != nil {
@@ -277,6 +301,9 @@ func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
 	if in.AutoConnectOnLaunch != nil {
 		cur.AutoConnectOnLaunch = *in.AutoConnectOnLaunch
 	}
+	if in.DesktopPetEnabled != nil {
+		cur.DesktopPetEnabled = *in.DesktopPetEnabled
+	}
 	if in.CloseBehavior != nil {
 		cur.CloseBehavior = *in.CloseBehavior
 	}
@@ -288,6 +315,12 @@ func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
 	}
 	if in.SubscriptionRefreshIntervalHours != nil {
 		cur.SubscriptionRefreshIntervalHours = *in.SubscriptionRefreshIntervalHours
+	}
+	if in.DelayTestTarget != nil {
+		cur.DelayTestTarget = *in.DelayTestTarget
+	}
+	if in.DelayTestTimeoutMs != nil {
+		cur.DelayTestTimeoutMs = *in.DelayTestTimeoutMs
 	}
 	return normalizeSettings(cur, currentSettingsVersion), nil
 }
@@ -444,9 +477,12 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 		p.Strategy != normalized.Strategy ||
 		p.RuleProfile != normalized.RuleProfile ||
 		p.CloseConnectionsOnNodeSwitch == nil ||
+		p.DesktopPetEnabled == nil ||
 		p.CloseBehavior != normalized.CloseBehavior ||
 		p.MenuBarDisplay != normalized.MenuBarDisplay ||
 		p.ThemePreference != normalized.ThemePreference ||
+		p.DelayTestTarget != normalized.DelayTestTarget ||
+		p.DelayTestTimeoutMs != normalized.DelayTestTimeoutMs ||
 		p.ActiveSubscriptionID != normalized.ActiveSubscriptionID ||
 		p.SystemProxyEnabled == nil || p.AdBlockEnabled == nil || !p.DNSEnhanced || !p.SnifferEnabled || !p.StrictRouteEnabled
 	if needsSave {
@@ -500,6 +536,10 @@ func fromPersisted(p persistedSettings, origVer int) AppSettings {
 	if p.CloseConnectionsOnNodeSwitch != nil {
 		closeOnSwitch = *p.CloseConnectionsOnNodeSwitch
 	}
+	desktopPetEnabled := true
+	if p.DesktopPetEnabled != nil {
+		desktopPetEnabled = *p.DesktopPetEnabled
+	}
 	loaded := AppSettings{
 		SettingsVersion:       p.SettingsVersion,
 		SubscriptionURL:       p.SubscriptionURL,
@@ -526,10 +566,13 @@ func fromPersisted(p persistedSettings, origVer int) AppSettings {
 			CustomMixedPort:                  p.CustomMixedPort,
 			CloseConnectionsOnNodeSwitch:     closeOnSwitch,
 			AutoConnectOnLaunch:              p.AutoConnectOnLaunch,
+			DesktopPetEnabled:                desktopPetEnabled,
 			CloseBehavior:                    p.CloseBehavior,
 			MenuBarDisplay:                   p.MenuBarDisplay,
 			ThemePreference:                  p.ThemePreference,
 			SubscriptionRefreshIntervalHours: p.SubscriptionRefreshIntervalHours,
+			DelayTestTarget:                  p.DelayTestTarget,
+			DelayTestTimeoutMs:               p.DelayTestTimeoutMs,
 		},
 	}
 	return normalizeSettings(loaded, origVer)
@@ -569,6 +612,7 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 	systemProxyEnabled := v.SystemProxyEnabled
 	adBlockEnabled := v.AdBlockEnabled
 	closeOnSwitch := v.CloseConnectionsOnNodeSwitch
+	desktopPetEnabled := v.DesktopPetEnabled
 	p := persistedSettings{
 		SettingsVersion:                  v.SettingsVersion,
 		SubscriptionURL:                  v.LocalSubscriptionURL,
@@ -593,10 +637,13 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 		CustomMixedPort:                  v.CustomMixedPort,
 		CloseConnectionsOnNodeSwitch:     &closeOnSwitch,
 		AutoConnectOnLaunch:              v.AutoConnectOnLaunch,
+		DesktopPetEnabled:                &desktopPetEnabled,
 		CloseBehavior:                    v.CloseBehavior,
 		MenuBarDisplay:                   v.MenuBarDisplay,
 		ThemePreference:                  v.ThemePreference,
 		SubscriptionRefreshIntervalHours: v.SubscriptionRefreshIntervalHours,
+		DelayTestTarget:                  v.DelayTestTarget,
+		DelayTestTimeoutMs:               v.DelayTestTimeoutMs,
 	}
 	if err := writeJSONAtomic(s.filePath, p); err != nil {
 		return err
@@ -607,29 +654,63 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 	return nil
 }
 
+func defaultFeatureSettings() FeatureSettings {
+	return FeatureSettings{
+		SystemProxyEnabled:               true,
+		AdBlockEnabled:                   true,
+		DNSEnhanced:                      true,
+		SnifferEnabled:                   true,
+		TUNEnabled:                       false,
+		StrictRouteEnabled:               true,
+		AllowLan:                         false,
+		CustomMixedPort:                  0,
+		CloseConnectionsOnNodeSwitch:     true,
+		AutoConnectOnLaunch:              false,
+		DesktopPetEnabled:                true,
+		CloseBehavior:                    "tray",
+		MenuBarDisplay:                   "icon",
+		ThemePreference:                  "system",
+		SubscriptionRefreshIntervalHours: defaultSubscriptionRefreshHours,
+		DelayTestTarget:                  defaultDelayTestTarget,
+		DelayTestTimeoutMs:               defaultDelayTestTimeoutMs,
+	}
+}
+
 func defaultSettings() AppSettings {
 	return normalizeSettings(AppSettings{
 		SettingsVersion: currentSettingsVersion,
 		Mode:            "rule",
 		Strategy:        "auto",
 		RuleProfile:     "ruleset",
-		FeatureSettings: FeatureSettings{
-			SystemProxyEnabled:               true,
-			AdBlockEnabled:                   true,
-			DNSEnhanced:                      true,
-			SnifferEnabled:                   true,
-			TUNEnabled:                       false,
-			StrictRouteEnabled:               true,
-			AllowLan:                         false,
-			CustomMixedPort:                  0,
-			CloseConnectionsOnNodeSwitch:     true,
-			AutoConnectOnLaunch:              false,
-			CloseBehavior:                    "tray",
-			MenuBarDisplay:                   "icon",
-			ThemePreference:                  "system",
-			SubscriptionRefreshIntervalHours: defaultSubscriptionRefreshHours,
-		},
+		FeatureSettings: defaultFeatureSettings(),
 	}, currentSettingsVersion)
+}
+
+func resetPreferenceInput(preserveRuleProfile bool) AppSettingsInput {
+	def := defaultFeatureSettings()
+	mode := "rule"
+	in := AppSettingsInput{
+		Mode:                             &mode,
+		SystemProxyEnabled:               &def.SystemProxyEnabled,
+		AdBlockEnabled:                   &def.AdBlockEnabled,
+		TUNEnabled:                       &def.TUNEnabled,
+		AllowLan:                         &def.AllowLan,
+		CustomMixedPort:                  &def.CustomMixedPort,
+		CloseConnectionsOnNodeSwitch:     &def.CloseConnectionsOnNodeSwitch,
+		AutoConnectOnLaunch:              &def.AutoConnectOnLaunch,
+		DesktopPetEnabled:                &def.DesktopPetEnabled,
+		CloseBehavior:                    &def.CloseBehavior,
+		MenuBarDisplay:                   &def.MenuBarDisplay,
+		ThemePreference:                  &def.ThemePreference,
+		SubscriptionRefreshIntervalHours: &def.SubscriptionRefreshIntervalHours,
+		DelayTestTarget:                  &def.DelayTestTarget,
+		DelayTestTimeoutMs:               &def.DelayTestTimeoutMs,
+	}
+	if !preserveRuleProfile {
+		ruleProfile := "ruleset"
+		in.RuleProfile = &ruleProfile
+	}
+	return in
 }
 
 func normalizeFavoriteNodes(items []string) []string {
@@ -799,6 +880,14 @@ func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 	if themePref != "system" && themePref != "light" && themePref != "dark" {
 		themePref = "system"
 	}
+	delayTarget := v.DelayTestTarget
+	if !validDelayTestTarget(delayTarget) {
+		delayTarget = defaultDelayTestTarget
+	}
+	delayTimeout := v.DelayTestTimeoutMs
+	if !validDelayTestTimeoutMs(delayTimeout) {
+		delayTimeout = defaultDelayTestTimeoutMs
+	}
 	subs, activeID, syncedURL := normalizeSubscriptionProfiles(v.Subscriptions, localSub, strings.TrimSpace(v.ActiveSubscriptionID))
 	return AppSettings{
 		SettingsVersion:       currentSettingsVersion,
@@ -826,10 +915,13 @@ func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 			CustomMixedPort:                  customPort,
 			CloseConnectionsOnNodeSwitch:     v.CloseConnectionsOnNodeSwitch,
 			AutoConnectOnLaunch:              v.AutoConnectOnLaunch,
+			DesktopPetEnabled:                v.DesktopPetEnabled,
 			CloseBehavior:                    closeBehavior,
 			MenuBarDisplay:                   menuBarDisplay,
 			ThemePreference:                  themePref,
 			SubscriptionRefreshIntervalHours: refresh,
+			DelayTestTarget:                  delayTarget,
+			DelayTestTimeoutMs:               delayTimeout,
 		},
 	}
 }

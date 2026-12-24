@@ -16,6 +16,7 @@ export type OperationKind =
   | 'delete-subscription'
   | 'cancel-operation'
   | 'save-settings'
+  | 'reset-settings'
   | 'export-diagnostics'
   | 'update-check'
   | 'update-install'

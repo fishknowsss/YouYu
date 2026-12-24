@@ -166,6 +166,7 @@ export function App({
             onTabChange={controller.setSettingsTab}
             onRepair={controller.settingsRepair}
             onSave={controller.saveSettings}
+            onResetSettings={controller.resetSettings}
             onCancelSave={controller.cancelSave}
             onCheckUpdate={controller.checkForUpdates}
             onInstallUpdate={controller.installSettingsUpdate}

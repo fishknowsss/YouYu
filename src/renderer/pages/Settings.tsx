@@ -31,6 +31,7 @@ export type SettingsProps = {
   onTabChange?: (tab: SettingsTabKey) => void;
   onRepair: () => void;
   onSave: (settings: AppSettingsInput) => void;
+  onResetSettings?: () => void;
   onCancelSave?: () => void;
   onExportDiagnostics: () => void;
   onCheckUpdate: () => void;
@@ -73,6 +74,7 @@ function SettingsView({
   onTabChange,
   onRepair,
   onSave,
+  onResetSettings: _onResetSettings,
   onCancelSave,
   onExportDiagnostics,
   onCheckUpdate,
@@ -264,6 +266,7 @@ function areSettingsPropsEqual(previous: SettingsProps, next: SettingsProps): bo
     previous.onTabChange === next.onTabChange &&
     previous.onRepair === next.onRepair &&
     previous.onSave === next.onSave &&
+    previous.onResetSettings === next.onResetSettings &&
     previous.onCancelSave === next.onCancelSave &&
     previous.onExportDiagnostics === next.onExportDiagnostics &&
     previous.onCheckUpdate === next.onCheckUpdate &&
@@ -319,10 +322,13 @@ export function getSettingsRenderKey(snapshot: AppSnapshot): string {
       customMixedPort: snapshot.features.customMixedPort,
       closeConnectionsOnNodeSwitch: snapshot.features.closeConnectionsOnNodeSwitch,
       autoConnectOnLaunch: snapshot.features.autoConnectOnLaunch,
+      desktopPetEnabled: snapshot.features.desktopPetEnabled,
       closeBehavior: snapshot.features.closeBehavior,
       menuBarDisplay: snapshot.features.menuBarDisplay,
       themePreference: snapshot.features.themePreference,
-      subscriptionRefreshIntervalHours: snapshot.features.subscriptionRefreshIntervalHours
+      subscriptionRefreshIntervalHours: snapshot.features.subscriptionRefreshIntervalHours,
+      delayTestTarget: snapshot.features.delayTestTarget,
+      delayTestTimeoutMs: snapshot.features.delayTestTimeoutMs
     },
     diagnostics: {
       issueKind: snapshot.diagnostics.issueKind ?? '',

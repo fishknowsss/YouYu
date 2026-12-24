@@ -7,6 +7,8 @@ export type SettingsSaveIntent = 'easy-start' | 'advanced-save';
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type CloseBehavior = 'tray' | 'quit';
 export type MenuBarDisplay = 'icon' | 'speed' | 'region';
+export type DelayTestTarget = 'auto' | 'gstatic' | 'cloudflare';
+export type DelayTestTimeoutMs = 1500 | 2000 | 3000 | 5000;
 export type UserRuleType = 'DOMAIN' | 'DOMAIN-SUFFIX' | 'PROCESS-NAME';
 export type UserRuleAction = 'DIRECT' | 'PROXY' | 'REJECT';
 
@@ -313,10 +315,13 @@ export type FeatureSettings = {
   customMixedPort: number;
   closeConnectionsOnNodeSwitch: boolean;
   autoConnectOnLaunch: boolean;
+  desktopPetEnabled: boolean;
   closeBehavior: CloseBehavior;
   menuBarDisplay: MenuBarDisplay;
   themePreference: ThemePreference;
   subscriptionRefreshIntervalHours: number;
+  delayTestTarget: DelayTestTarget;
+  delayTestTimeoutMs: DelayTestTimeoutMs;
 };
 
 export type WritableFeatureSettings = Omit<FeatureSettings, 'dnsEnhanced' | 'snifferEnabled' | 'strictRouteEnabled'>;
@@ -447,6 +452,7 @@ export type YouYuApi = {
     intent: SettingsSaveIntent,
     request?: OperationRequest
   ) => Promise<AppSnapshot>;
+  resetSettings: (request?: OperationRequest) => Promise<AppSnapshot>;
   setCloudEnabled: (enabled: boolean) => Promise<AppSnapshot>;
   saveCloudConfig: (config: CloudConfigInput, request?: OperationRequest) => Promise<AppSnapshot>;
   registerTrafficIdentity: (input: TrafficRegistrationInput) => Promise<AppSnapshot>;
@@ -477,6 +483,7 @@ export const businessOperations = {
   getSnapshot: 'snapshot',
   cancelOperation: 'result',
   saveSettings: 'snapshot',
+  resetSettings: 'snapshot',
   setMode: 'snapshot',
   selectStrategy: 'snapshot',
   updateSubscription: 'snapshot',

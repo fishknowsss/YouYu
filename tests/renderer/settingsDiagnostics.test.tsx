@@ -270,10 +270,13 @@ function createSnapshot(logCount: number): AppSnapshot {
       customMixedPort: 0,
       closeConnectionsOnNodeSwitch: true,
       autoConnectOnLaunch: false,
+      desktopPetEnabled: true,
       closeBehavior: 'tray',
       menuBarDisplay: 'icon',
       themePreference: 'system',
-      subscriptionRefreshIntervalHours: 12
+      subscriptionRefreshIntervalHours: 12,
+      delayTestTarget: 'auto',
+      delayTestTimeoutMs: 2000
     },
     runtime: { activeConnections: 0, uploadTotal: 0, downloadTotal: 0 },
     traffic: {

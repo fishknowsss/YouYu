@@ -19,7 +19,7 @@ import { updateInstallingMessage } from '../src/shared/updateProgress';
 declare const __YOUYU_APP_VERSION__: string;
 
 const baseNodes: ProxyNode[] = [
-  { name: '自动选择', delay: 92 },
+  { name: '自动节点', delay: 92 },
   { name: '香港 01', delay: 118 },
   { name: '🇭🇰 香港 02 🎞', delay: 151 },
   { name: '日本 01', delay: 96 },
@@ -78,9 +78,9 @@ export function createDevYouYuApi(
 
   let snapshot: AppSnapshot = {
     status: 'stopped',
-    currentNode: '自动选择',
+    currentNode: '自动节点',
     nodes: [],
-    nodeHealth: createDevNodeHealth('自动选择'),
+    nodeHealth: createDevNodeHealth('自动节点'),
     strategies: createStrategies('auto'),
     mode: 'rule',
     strategy: 'auto',
@@ -96,10 +96,13 @@ export function createDevYouYuApi(
       customMixedPort: 0,
       closeConnectionsOnNodeSwitch: true,
       autoConnectOnLaunch: false,
+      desktopPetEnabled: true,
       closeBehavior: 'tray',
       menuBarDisplay: 'icon',
       themePreference: 'system',
-      subscriptionRefreshIntervalHours: 12
+      subscriptionRefreshIntervalHours: 12,
+      delayTestTarget: 'auto',
+      delayTestTimeoutMs: 2000
     },
     runtime: {
       activeConnections: 0,
@@ -356,7 +359,7 @@ export function createDevYouYuApi(
       const bestNode = snapshot.nodes
         .filter((node) => typeof node.delay === 'number')
         .sort((left, right) => (left.delay ?? Number.MAX_SAFE_INTEGER) - (right.delay ?? Number.MAX_SAFE_INTEGER))[0];
-      const currentNode = bestNode?.name ?? '自动选择';
+      const currentNode = bestNode?.name ?? '自动节点';
       return publish({
         strategy: 'auto',
         currentNode,
@@ -622,11 +625,14 @@ export function createDevYouYuApi(
         closeConnectionsOnNodeSwitch:
           settings.closeConnectionsOnNodeSwitch ?? snapshot.features.closeConnectionsOnNodeSwitch,
         autoConnectOnLaunch: settings.autoConnectOnLaunch ?? snapshot.features.autoConnectOnLaunch,
+        desktopPetEnabled: settings.desktopPetEnabled ?? snapshot.features.desktopPetEnabled,
         closeBehavior: settings.closeBehavior ?? snapshot.features.closeBehavior,
         menuBarDisplay: settings.menuBarDisplay ?? snapshot.features.menuBarDisplay,
         themePreference: settings.themePreference ?? snapshot.features.themePreference,
         subscriptionRefreshIntervalHours:
-          settings.subscriptionRefreshIntervalHours ?? snapshot.features.subscriptionRefreshIntervalHours
+          settings.subscriptionRefreshIntervalHours ?? snapshot.features.subscriptionRefreshIntervalHours,
+        delayTestTarget: settings.delayTestTarget ?? snapshot.features.delayTestTarget,
+        delayTestTimeoutMs: settings.delayTestTimeoutMs ?? snapshot.features.delayTestTimeoutMs
       };
       const isRunningAfter = intent === 'easy-start' || snapshot.status === 'running';
       const nextRuleProfile = settings.ruleProfile ?? snapshot.ruleProfile;
@@ -640,6 +646,33 @@ export function createDevYouYuApi(
         nodes: snapshot.status === 'running' ? withNodes() : snapshot.nodes,
         ...(intent === 'easy-start' ? runningState() : {}),
         network: demoNetworkFor(snapshot.currentNode, isRunningAfter, nextFeatures)
+      });
+    },
+    async resetSettings() {
+      const nextFeatures: AppSnapshot['features'] = {
+        systemProxyEnabled: true,
+        adBlockEnabled: true,
+        dnsEnhanced: true,
+        snifferEnabled: true,
+        tunEnabled: false,
+        strictRouteEnabled: true,
+        allowLan: false,
+        customMixedPort: 0,
+        closeConnectionsOnNodeSwitch: true,
+        autoConnectOnLaunch: false,
+        desktopPetEnabled: true,
+        closeBehavior: 'tray',
+        menuBarDisplay: 'icon',
+        themePreference: 'system',
+        subscriptionRefreshIntervalHours: 12,
+        delayTestTarget: 'auto',
+        delayTestTimeoutMs: 2000
+      };
+      return publish({
+        mode: 'rule',
+        ruleProfile: 'ruleset',
+        features: nextFeatures,
+        network: demoNetworkFor(snapshot.currentNode, snapshot.status === 'running', nextFeatures)
       });
     },
     saveCloudConfig: cloudUnavailable,
@@ -834,7 +867,7 @@ function createDevConnectivityResult(key: ConnectivityServiceKey): ConnectivityR
 
 function createStrategies(active: StrategyKey) {
   const strategies: Array<{ key: StrategyKey; label: string; target: string }> = [
-    { key: 'auto', label: '自动', target: '自动选择' },
+    { key: 'auto', label: '自动节点', target: '自动节点' },
     { key: 'fallback', label: '故障转移', target: '故障转移' },
     { key: 'load-balance', label: '均衡', target: '负载均衡' },
     { key: 'direct', label: '直连', target: 'DIRECT' }
@@ -852,7 +885,7 @@ function strategyLabel(strategy: StrategyKey): string {
   if (strategy === 'fallback') return '故障转移';
   if (strategy === 'load-balance') return '负载均衡';
   if (strategy === 'direct') return 'DIRECT';
-  return '自动选择';
+  return '自动节点';
 }
 
 function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {

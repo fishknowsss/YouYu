@@ -20,10 +20,13 @@ type FeatureSettings struct {
 	CustomMixedPort                  int    `json:"customMixedPort"`
 	CloseConnectionsOnNodeSwitch     bool   `json:"closeConnectionsOnNodeSwitch"`
 	AutoConnectOnLaunch              bool   `json:"autoConnectOnLaunch"`
+	DesktopPetEnabled                bool   `json:"desktopPetEnabled"`
 	CloseBehavior                    string `json:"closeBehavior"`
 	MenuBarDisplay                   string `json:"menuBarDisplay"`
 	ThemePreference                  string `json:"themePreference"`
 	SubscriptionRefreshIntervalHours int    `json:"subscriptionRefreshIntervalHours"`
+	DelayTestTarget                  string `json:"delayTestTarget"`
+	DelayTestTimeoutMs               int    `json:"delayTestTimeoutMs"`
 }
 
 type SubscriptionUserinfo struct {
@@ -207,10 +210,13 @@ type AppSettingsInput struct {
 	CustomMixedPort                  *int           `json:"customMixedPort,omitempty"`
 	CloseConnectionsOnNodeSwitch     *bool          `json:"closeConnectionsOnNodeSwitch,omitempty"`
 	AutoConnectOnLaunch              *bool          `json:"autoConnectOnLaunch,omitempty"`
+	DesktopPetEnabled                *bool          `json:"desktopPetEnabled,omitempty"`
 	CloseBehavior                    *string        `json:"closeBehavior,omitempty"`
 	MenuBarDisplay                   *string        `json:"menuBarDisplay,omitempty"`
 	ThemePreference                  *string        `json:"themePreference,omitempty"`
 	SubscriptionRefreshIntervalHours *int           `json:"subscriptionRefreshIntervalHours,omitempty"`
+	DelayTestTarget                  *string        `json:"delayTestTarget,omitempty"`
+	DelayTestTimeoutMs               *int           `json:"delayTestTimeoutMs,omitempty"`
 	SubscriptionURL                  *string        `json:"subscriptionUrl,omitempty"`
 	RemoteSubscriptionURL            NullableString `json:"remoteSubscriptionUrl,omitempty"`
 	Mode                             *string        `json:"mode,omitempty"`
