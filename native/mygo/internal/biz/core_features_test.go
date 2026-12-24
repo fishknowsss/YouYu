@@ -647,14 +647,8 @@ func TestCustomMixedPortConflictAndAllowLanConfig(t *testing.T) {
 		t.Fatalf("failed port save mutated settings: %d", st.CustomMixedPort)
 	}
 
-	// Free port allocation yields exact mixed port and distinct controller/DNS ports.
-	probe, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
-	if err != nil {
-		t.Fatal(err)
-	}
-	freePort := probe.Addr().(*net.TCPAddr).Port
-	_ = probe.Close()
-
+	freePort, release := bindTestPortPair(t, net.IPv4(127, 0, 0, 1), busyPort)
+	release()
 	ports, err := AllocateRuntimePorts(freePort, false)
 	if err != nil {
 		t.Fatalf("AllocateRuntimePorts(freePort=%d) failed: %v", freePort, err)
@@ -726,21 +720,8 @@ func TestLiveAllowLanCustomPortAndManualProfile(t *testing.T) {
 	t.Cleanup(sub.Close)
 
 	s, p := realCore(t, sub.URL)
-	pickFreePort := func() int {
-		l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
-		if err != nil {
-			t.Fatal(err)
-		}
-		port := l.Addr().(*net.TCPAddr).Port
-		_ = l.Close()
-		return port
-	}
-	portA := pickFreePort()
-	portB := pickFreePort()
-	for portB == portA {
-		portB = pickFreePort()
-	}
-
+	portA, releaseA := bindTestPortPair(t, net.IPv4zero)
+	releaseA()
 	callSnapshot(t, s, "saveSettings", fmt.Sprintf(`[{"subscriptionUrl":%q,"ruleProfile":"subscription","allowLan":true,"customMixedPort":%d},"advanced-save"]`, sub.URL+"/sub", portA))
 	started := callSnapshot(t, s, "start", "[]")
 	if started.Status != "running" || started.Network.MixedPort != portA || !started.Features.AllowLan {
@@ -757,6 +738,8 @@ func TestLiveAllowLanCustomPortAndManualProfile(t *testing.T) {
 	}
 
 	// Change customMixedPort while running -> smooth restart + system proxy re-claim.
+	portB, releaseB := bindTestPortPair(t, net.IPv4(127, 0, 0, 1), portA)
+	releaseB()
 	claimsBefore := p.claims.Load()
 	switched := callSnapshot(t, s, "saveSettings", fmt.Sprintf(`[{"customMixedPort":%d},"advanced-save"]`, portB))
 	if switched.Status != "running" || switched.Network.MixedPort != portB || p.claims.Load() <= claimsBefore {

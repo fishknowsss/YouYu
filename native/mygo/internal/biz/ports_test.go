@@ -3,9 +3,42 @@ package biz
 import (
 	"errors"
 	"io"
+	"math/rand/v2"
 	"net"
+	"slices"
 	"testing"
 )
+
+func bindTestPortPair(t *testing.T, ip net.IP, exclude ...int) (int, func()) {
+	t.Helper()
+	tcpNet, udpNet := "tcp4", "udp4"
+	if ip.To4() == nil {
+		tcpNet, udpNet = "tcp6", "udp6"
+	}
+	// Windows can assign a whole run of TCP numbers that are busy on UDP.
+	// Spread candidates across the dynamic range, keeping both sockets open.
+	var lastErr error
+	for range 16 {
+		port := 49152 + rand.IntN(16384)
+		if slices.Contains(exclude, port) {
+			continue
+		}
+		tcp, err := net.ListenTCP(tcpNet, &net.TCPAddr{IP: ip, Port: port})
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		udp, err := net.ListenUDP(udpNet, &net.UDPAddr{IP: ip, Port: port})
+		if err != nil {
+			_ = tcp.Close()
+			lastErr = err
+			continue
+		}
+		return port, func() { _ = tcp.Close(); _ = udp.Close() }
+	}
+	t.Fatalf("no free TCP and UDP pair on %s: %v", ip, lastErr)
+	return 0, nil
+}
 
 // Model two disjoint, busy stretches of OS-assigned numbers on Windows.
 // Keep the sockets real and confirm every reservation is released.
