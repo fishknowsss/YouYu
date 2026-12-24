@@ -46,9 +46,9 @@ export function BandwidthResults({
 }
 
 function formatMbps(mbps: number): string {
-  if (mbps >= 100) return `${Math.round(mbps)}M`;
-  if (mbps >= 0.1) return `${mbps.toFixed(1)}M`;
-  return '<0.1M';
+  if (mbps >= 100) return `${Math.round(mbps)} Mbps`;
+  if (mbps >= 0.1) return `${mbps.toFixed(1)} Mbps`;
+  return '<0.1 Mbps';
 }
 
 export function NodeBandwidth({ nodeName, disabled }: { nodeName: string; disabled: boolean }) {
@@ -81,33 +81,67 @@ export function NodeBandwidth({ nodeName, disabled }: { nodeName: string; disabl
     }
   }
 
-  let label = '带宽';
+  let reading = '';
   let tone = '';
-  let title = `测试 ${nodeName} 真实下载带宽（约 4 秒）`;
+  let title = '测试带宽';
+  let ariaLabel = `测试 ${nodeName} 带宽`;
   if (entry.testing) {
-    label = '测速中';
     tone = 'is-testing';
-    title = `正在测试 ${nodeName} 下载带宽`;
+    ariaLabel = `正在测试 ${nodeName} 带宽`;
   } else if (typeof entry.mbps === 'number') {
-    label = formatMbps(entry.mbps);
+    reading = formatMbps(entry.mbps);
     tone = entry.mbps >= 20 ? 'is-fast' : 'is-measured';
-    title = `${nodeName} 实测 ${entry.mbps.toFixed(2)} Mbps，点击重测`;
+    ariaLabel = `测试 ${nodeName} 带宽，当前 ${reading}`;
   } else if (entry.error) {
-    label = entry.error.includes('启动') ? '未启动' : '失败';
+    reading = entry.error.includes('启动') ? '未启动' : '失败';
     tone = 'is-failed';
-    title = `${nodeName} 带宽测试失败：${entry.error}`;
+    title = `测试带宽（${entry.error}）`;
+    ariaLabel = `测试 ${nodeName} 带宽，${reading}`;
   }
+
+  const className = ['mac-node-bw', 'node-metric-btn', 'node-bw-btn', tone, reading ? 'has-reading' : '']
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <button
       type="button"
-      className={`mac-node-bw ${tone}`.trim()}
+      className={className}
       disabled={disabled || entry.testing}
-      aria-label={`${nodeName} 带宽测试`}
+      aria-label={ariaLabel}
+      aria-busy={entry.testing || undefined}
       title={title}
       onClick={() => void runProbe()}
     >
-      {label}
+      {entry.testing ? (
+        <svg
+          className="node-metric-icon node-metric-spinner"
+          viewBox="0 0 16 16"
+          width="14"
+          height="14"
+          fill="none"
+          aria-hidden="true"
+        >
+          <circle cx="8" cy="8" r="5.2" stroke="currentColor" strokeWidth="1.5" opacity="0.24" />
+          <path d="M8 2.8a5.2 5.2 0 0 1 5.2 5.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      ) : (
+        <svg
+          className="node-metric-icon"
+          viewBox="0 0 16 16"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M8 2.2v7.3M5 6.8l3 3 3-3M2.8 11.4v1.1a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-1.1" />
+        </svg>
+      )}
+      {reading && <span className="node-metric-value">{reading}</span>}
     </button>
   );
 }

@@ -6,12 +6,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
 import { App } from '../../src/renderer/App';
 import { emptyActionMessage } from '../../src/renderer/actionMessages';
+import { resolveNodeFlagCode } from '../../src/renderer/components/FlagIcon';
+import { NavIcon } from '../../src/renderer/desktop/NavIcon';
 import { useAppShortcuts } from '../../src/renderer/hooks/useAppShortcuts';
-import { buildRegionTabs, sortNodes } from '../../src/renderer/desktop/NodeControls';
+import { buildRegionTabs, isStrategyGroupNode, sortNodes } from '../../src/renderer/desktop/NodeControls';
 import { NodeList, resolveGridColumns } from '../../src/renderer/components/NodeList';
 import { EasyHome } from '../../src/renderer/pages/EasyHome';
 import { NodeSelect } from '../../src/renderer/pages/NodeSelect';
-import { ProHome } from '../../src/renderer/pages/ProHome';
 import { formatSubscriptionCompactText, formatSubscriptionInfo } from '../../src/renderer/utils/subscriptionInfo';
 import type { ProxyNode } from '../../src/shared/ipc';
 
@@ -64,10 +65,46 @@ describe('subscription userinfo formatting', () => {
   });
 });
 
-describe('node favorites sorting, region tabs, and quota display', () => {
-  it('pins favorite nodes after strategy groups while preserving intra-group sort order', () => {
+describe('sidebar nav icons and node controls', () => {
+  it('renders a distinct globe path for the nodes nav icon matching the sidebar icon contract', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () =>
+      root?.render(
+        <div>
+          <NavIcon page="nodes" />
+          <NavIcon page="connections" />
+          <NavIcon page="settings" />
+        </div>
+      )
+    );
+
+    const svgs = [...container.querySelectorAll<SVGSVGElement>('svg.mac-nav-icon')];
+    expect(svgs).toHaveLength(3);
+    for (const svg of svgs) {
+      expect(svg.getAttribute('aria-hidden')).toBe('true');
+      expect(svg.getAttribute('viewBox')).toBe('0 0 20 20');
+      expect(svg.getAttribute('width')).toBe('18');
+      expect(svg.getAttribute('height')).toBe('18');
+      expect(svg.getAttribute('stroke-width')).toBe('1.55');
+    }
+    const [nodesPath, connectionsPath, settingsPath] = svgs.map((svg) => svg.querySelector('path')?.getAttribute('d'));
+    expect(nodesPath).toBeTruthy();
+    expect(nodesPath).not.toBe(connectionsPath);
+    expect(nodesPath).not.toBe(settingsPath);
+  });
+
+  it('recognizes both 自动节点 and legacy 自动选择 as strategy group nodes', () => {
+    expect(isStrategyGroupNode({ name: '自动节点' })).toBe(true);
+    expect(isStrategyGroupNode({ name: '自动选择' })).toBe(true);
+    expect(isStrategyGroupNode({ name: '香港 01' })).toBe(false);
+    expect(resolveNodeFlagCode('自动节点')).toBeNull();
+    expect(resolveNodeFlagCode('自动选择')).toBeNull();
+
     const nodes: ProxyNode[] = [
-      { name: '自动选择', delay: 90 },
+      { name: '自动节点', delay: 90 },
       { name: '香港 01', delay: 50 },
       { name: '日本 01', delay: 110, favorite: true },
       { name: '美国 01', delay: 80, favorite: true },
@@ -75,14 +112,14 @@ describe('node favorites sorting, region tabs, and quota display', () => {
     ];
 
     expect(sortNodes(nodes, 'default').map((n) => n.name)).toEqual([
-      '自动选择',
+      '自动节点',
       '日本 01',
       '美国 01',
       '香港 01',
       '新加坡 01'
     ]);
     expect(sortNodes(nodes, 'delay').map((n) => n.name)).toEqual([
-      '自动选择',
+      '自动节点',
       '美国 01',
       '日本 01',
       '香港 01',
@@ -94,10 +131,16 @@ describe('node favorites sorting, region tabs, and quota display', () => {
     expect(tabs[1]).toEqual({ key: 'favorites', label: '已收藏', count: 2 });
   });
 
-  it('toggles star favorite without selecting the node and shows quota on NodeSelect and ProHome', async () => {
-    const snapshot = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+  it('hides subscription quota on NodeSelect, labels the auto button 自动节点, and wires dual icon actions', async () => {
+    const baseSnapshot = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const snapshot = {
+      ...baseSnapshot,
+      nodes: baseSnapshot.nodes.map((node) => (node.name === '自动选择' ? { ...node, name: '自动节点' } : node))
+    };
     const onSelect = vi.fn();
+    const onStrategyChange = vi.fn();
     const onToggleFavorite = vi.fn();
+    const onTestNode = vi.fn();
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -110,8 +153,9 @@ describe('node favorites sorting, region tabs, and quota display', () => {
           message=""
           testingAll={false}
           onSelect={onSelect}
+          onStrategyChange={onStrategyChange}
           onToggleFavorite={onToggleFavorite}
-          onTestNode={vi.fn()}
+          onTestNode={onTestNode}
           onTestAll={vi.fn()}
           onCancelTestAll={vi.fn()}
           onRefresh={vi.fn()}
@@ -119,10 +163,19 @@ describe('node favorites sorting, region tabs, and quota display', () => {
       )
     );
 
-    expect(container.querySelector('.subscription-quota-inline')?.textContent).toContain('42.5GB / 100GB');
+    // Subscription quota bar is completely removed from NodeSelect
+    expect(container.querySelector('.subscription-quota-inline')).toBeNull();
+    expect(container.textContent).not.toContain('42.5GB / 100GB');
     expect(container.querySelector('.node-policy-bar')).toBeNull();
     expect(container.querySelector('.inline-message')).toBeNull();
     expect(container.querySelector('.node-inline-toast')).toBeNull();
+
+    // Auto strategy button is labeled 自动节点 (not 自动选点)
+    const autoButton = container.querySelector<HTMLButtonElement>('.node-auto-button');
+    expect(autoButton?.textContent).toBe('自动节点');
+    expect(container.textContent).not.toContain('自动选点');
+    await act(async () => autoButton?.click());
+    expect(onStrategyChange).toHaveBeenCalledExactlyOnceWith('auto');
 
     // Header actions place search filter to the left of sort & layout toggles
     const headerChildren = [...(container.querySelector('.header-actions')?.children ?? [])];
@@ -135,7 +188,7 @@ describe('node favorites sorting, region tabs, and quota display', () => {
 
     // Strategy group row omits star button but keeps left alignment spacer; normal rows put star far-left before node-main
     const allRows = [...container.querySelectorAll<HTMLElement>('.node')];
-    const autoRow = allRows.find((row) => row.textContent?.includes('自动选择'));
+    const autoRow = allRows.find((row) => row.textContent?.includes('自动节点'));
     expect(autoRow?.querySelector('.node-favorite')).toBeNull();
     expect(autoRow?.querySelector('.node-lead > .node-favorite-spacer')).toBeTruthy();
 
@@ -148,6 +201,27 @@ describe('node favorites sorting, region tabs, and quota display', () => {
     expect(onToggleFavorite).toHaveBeenCalledWith('新加坡 01');
     expect(onSelect).not.toHaveBeenCalled();
 
+    // Dual icon action buttons: unified delay + bandwidth icon buttons with clear title, aria-label, and decorative SVG
+    const sgRow = allRows.find((row) => row.textContent?.includes('新加坡 01'))!;
+    const delayBtn = sgRow.querySelector<HTMLButtonElement>('.node-delay-btn')!;
+    const bwBtn = sgRow.querySelector<HTMLButtonElement>('.node-bw-btn')!;
+    expect(delayBtn.type).toBe('button');
+    expect(bwBtn.type).toBe('button');
+    expect(delayBtn.title).toBe('测试延迟');
+    expect(bwBtn.title).toBe('测试带宽');
+    expect(delayBtn.getAttribute('aria-label')).toMatch(/^测试 新加坡 01 延迟，当前 \d+ms$/);
+    expect(bwBtn.getAttribute('aria-label')).toBe('测试 新加坡 01 带宽');
+    expect(delayBtn.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(bwBtn.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(bwBtn.textContent).toBe('');
+
+    // Clicking the delay reading inside the delay button triggers single-node latency test without selecting node
+    const delayValue = delayBtn.querySelector<HTMLElement>('.node-metric-value')!;
+    expect(delayValue.textContent).toMatch(/^\d+ms$/);
+    await act(async () => delayValue.click());
+    expect(onTestNode).toHaveBeenCalledExactlyOnceWith('新加坡 01');
+    expect(onSelect).not.toHaveBeenCalled();
+
     // Temporary feedback renders as non-layout overlay toast inside .list-panel
     await act(async () =>
       root?.render(
@@ -157,8 +231,9 @@ describe('node favorites sorting, region tabs, and quota display', () => {
           message="已更新节点"
           testingAll={false}
           onSelect={onSelect}
+          onStrategyChange={onStrategyChange}
           onToggleFavorite={onToggleFavorite}
-          onTestNode={vi.fn()}
+          onTestNode={onTestNode}
           onTestAll={vi.fn()}
           onCancelTestAll={vi.fn()}
           onRefresh={vi.fn()}
@@ -176,28 +251,6 @@ describe('node favorites sorting, region tabs, and quota display', () => {
     await act(async () => favTab?.click());
     expect(container.querySelectorAll('.node')).toHaveLength(2);
     expect(container.querySelectorAll('.node-favorite.is-favorite')).toHaveLength(2);
-
-    // ProHome displays compact subscription quota inline
-    await act(async () =>
-      root?.render(
-        <ProHome
-          usageMode="advanced"
-          snapshot={snapshot}
-          busy={false}
-          message={emptyActionMessage}
-          onQuickStart={vi.fn()}
-          onStart={vi.fn()}
-          onStop={vi.fn()}
-          onRepair={vi.fn()}
-          onModeChange={vi.fn()}
-          onStrategyChange={vi.fn()}
-          onOpenNodes={vi.fn()}
-          onUsageModeChange={vi.fn()}
-          onInstallUpdate={vi.fn()}
-        />
-      )
-    );
-    expect(container.querySelector('.subscription-quota-inline')?.textContent).toContain('42.5GB / 100GB');
   });
 
   it('recognizes active manual node profiles in NodeSelect instead of showing 先保存订阅', async () => {

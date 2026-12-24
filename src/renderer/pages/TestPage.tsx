@@ -227,6 +227,7 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
               {copied ? '已复制' : '复制摘要'}
             </button>
             <button
+              type="button"
               className="wide-button"
               disabled={!apiReady || !proxyReady || stoppingAll || (!busyAll && individualRunsRef.current.size > 0)}
               onClick={() => void (busyAll ? stopAll() : testAll())}
@@ -244,7 +245,7 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
             <SummaryItem label="可用" value={summary.available} tone="available" />
             <SummaryItem label="受限" value={summary.blocked} tone="failed" />
             <SummaryItem label="出口" value={summary.ipCount} />
-            <SummaryItem label="平均" value={summary.averageMs ? `${summary.averageMs} ms` : '—'} />
+            <SummaryItem label="平均" value={summary.averageMs ? `${summary.averageMs} ms` : '-'} />
           </div>
           <div className="test-filter-tabs" role="group" aria-label="站点分类筛选">
             {categoryFilters.map((item) => (
@@ -281,66 +282,107 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
                 {categoryFilter === 'issues' ? '当前没有受限或失败站点' : '该分类下暂无站点'}
               </div>
             ) : (
-              rows.map((row) => (
-                <div
-                  key={row.key}
-                  className={`route-test-row ${activeKey === row.key ? 'active' : ''}`}
-                  role="row"
-                  tabIndex={0}
-                  aria-selected={activeKey === row.key}
-                  onClick={() => selectActiveKey(row.key)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      selectActiveKey(row.key);
-                    }
-                  }}
-                >
-                  <span className="test-service-name" role="cell">
-                    {row.name}
-                  </span>
-                  <span className={`test-category ${row.category ?? 'global'}`} role="cell">
-                    {getCategoryText(row.category)}
-                  </span>
-                  <span className={`test-status ${getStatusClass(row.status, row.testing)}`} role="cell">
-                    {row.testing ? '测试中' : row.statusText}
-                  </span>
-                  <span className={`test-ip${row.ip ? '' : ' is-empty'}`} role="cell">
-                    {row.ip || '—'}
-                  </span>
-                  <span className={`test-region${row.region ? '' : ' is-empty'}`} role="cell">
-                    {row.region || '—'}
-                  </span>
-                  <span
-                    className={`test-number${typeof row.timings.totalMs === 'number' && row.timings.totalMs > 0 ? '' : ' is-empty'}`}
-                    role="cell"
+              rows.map((row) => {
+                const isUntested = !row.testing && row.status === 'untested';
+                const hasTiming = typeof row.timings.totalMs === 'number' && row.timings.totalMs > 0;
+                const hasChains = Boolean(row.chains?.length);
+                return (
+                  <div
+                    key={row.key}
+                    className={`route-test-row ${activeKey === row.key ? 'active' : ''}`}
+                    role="row"
+                    tabIndex={0}
+                    aria-selected={activeKey === row.key}
+                    onClick={() => selectActiveKey(row.key)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        selectActiveKey(row.key);
+                      }
+                    }}
                   >
-                    {formatMs(row.timings.totalMs)}
-                  </span>
-                  <span className={`test-chain${row.chains?.length ? '' : ' is-empty'}`} role="cell">
-                    {row.chains?.length
-                      ? row.chains.map((item, idx) => (
+                    <span className="test-service-name" role="cell">
+                      {row.name}
+                    </span>
+                    <span className={`test-category ${row.category ?? 'global'}`} role="cell">
+                      {getCategoryText(row.category)}
+                    </span>
+                    <span
+                      className={`test-status ${getStatusClass(row.status, row.testing)}`}
+                      role="cell"
+                      aria-label={isUntested ? '未测' : undefined}
+                    >
+                      {isUntested ? <span aria-hidden="true">-</span> : row.testing ? '测试中' : row.statusText}
+                    </span>
+                    <span
+                      className={`test-ip${row.ip ? '' : ' is-empty'}`}
+                      role="cell"
+                      aria-label={row.ip ? undefined : isUntested ? '未测' : '暂无'}
+                    >
+                      {row.ip || <span aria-hidden="true">-</span>}
+                    </span>
+                    <span
+                      className={`test-region${row.region ? '' : ' is-empty'}`}
+                      role="cell"
+                      aria-label={row.region ? undefined : isUntested ? '未测' : '暂无'}
+                    >
+                      {row.region || <span aria-hidden="true">-</span>}
+                    </span>
+                    <span
+                      className={`test-number${hasTiming ? '' : ' is-empty'}`}
+                      role="cell"
+                      aria-label={hasTiming ? undefined : isUntested ? '未测' : '暂无'}
+                    >
+                      {hasTiming ? formatMs(row.timings.totalMs) : <span aria-hidden="true">-</span>}
+                    </span>
+                    <span
+                      className={`test-chain${hasChains ? '' : ' is-empty'}`}
+                      role="cell"
+                      aria-label={hasChains ? undefined : isUntested ? '未测' : '暂无'}
+                    >
+                      {row.chains?.length ? (
+                        row.chains.map((item, idx) => (
                           <Fragment key={`${row.key}-chain-${idx}`}>
                             {idx > 0 && <span className="test-chain-sep"> / </span>}
                             <NodeNameWithFlag name={item} size="sm" />
                           </Fragment>
                         ))
-                      : '—'}
-                  </span>
-                  <span className="test-retry-cell" role="cell">
-                    <button
-                      className="test-retry"
-                      disabled={!apiReady || !proxyReady || row.testing || busyAll}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void testOne(row.key);
-                      }}
-                    >
-                      重测
-                    </button>
-                  </span>
-                </div>
-              ))
+                      ) : (
+                        <span aria-hidden="true">-</span>
+                      )}
+                    </span>
+                    <span className="test-retry-cell" role="cell">
+                      <button
+                        type="button"
+                        className={`test-retry test-retry-icon${row.testing ? ' is-spinning' : ''}`}
+                        disabled={!apiReady || !proxyReady || row.testing || busyAll}
+                        title="重新测试"
+                        aria-label={row.testing ? `正在测试 ${row.name}` : `重新测试 ${row.name}`}
+                        aria-busy={row.testing || undefined}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void testOne(row.key);
+                        }}
+                      >
+                        <svg
+                          className="test-retry-svg"
+                          viewBox="0 0 16 16"
+                          width="14"
+                          height="14"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.55"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M13 8a5 5 0 1 1-1.2-3.2M11.8 2.3v2.5H9.3" />
+                        </svg>
+                      </button>
+                    </span>
+                  </div>
+                );
+              })
             )}
           </div>
         </div>
@@ -360,7 +402,7 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
           </div>
           <div>
             <span>HTTP</span>
-            <strong>{active.httpCode ?? '—'}</strong>
+            <strong>{active.httpCode ?? '-'}</strong>
           </div>
           {active.error && (
             <div className="test-detail-error">
@@ -514,7 +556,7 @@ function createInitialResults(): TestResults {
         url: service.url,
         category: service.category,
         status: 'untested',
-        statusText: '未测',
+        statusText: '-',
         reachability: 'unknown',
         timings: {}
       }
@@ -574,10 +616,10 @@ function getCategoryText(category?: ConnectivityCategory): string {
 }
 
 function formatMs(value?: number): string {
-  return typeof value === 'number' && value > 0 ? `${value} ms` : '—';
+  return typeof value === 'number' && value > 0 ? `${value} ms` : '-';
 }
 
 function formatRule(result: TestRow): string {
-  if (!result.rule) return '—';
+  if (!result.rule) return '-';
   return result.rulePayload ? `${result.rule} ${result.rulePayload}` : result.rule;
 }

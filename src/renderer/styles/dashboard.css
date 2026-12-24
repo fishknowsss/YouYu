@@ -2287,11 +2287,6 @@
   min-width: 0;
 }
 
-.nodes-workspace .subscription-quota-inline {
-  padding: 0 8px;
-  font-size: 11px;
-}
-
 .node-auto-button {
   flex: none;
   height: 26px;
@@ -2474,17 +2469,8 @@
 .node-list.is-grid .node-main {
   min-height: 0;
   padding: 0;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 8px;
-}
-
-.node-list.is-grid .delay {
-  width: auto;
-  min-width: 58px;
-  min-height: 26px;
-  padding: 2px 7px;
-  font-size: 12.5px;
+  display: flex;
+  align-items: center;
 }
 
 .node-list.is-grid .mac-node-actions {
@@ -2494,10 +2480,17 @@
   border-top: 1px solid color-mix(in oklab, var(--line) 72%, transparent);
 }
 
-.node-list.is-grid .node-test,
-.node-list.is-grid .mac-node-bw {
-  height: 28px;
-  font-size: 12px;
+.node-list.is-grid .node .mac-node-actions button.node-metric-btn {
+  height: 26px;
+  min-height: 26px;
+  min-width: 28px;
+  border-radius: var(--mac-inner-radius, var(--radius-pill, 6px));
+}
+
+.node-list.is-grid .node .mac-node-actions button.node-metric-btn.has-reading {
+  min-width: 64px;
+  padding: 0 7px;
+  gap: 4px;
 }
 
 .node-lead {
@@ -2614,14 +2607,6 @@
   }
 }
 
-.node-list.is-grid .node-test {
-  width: 48px;
-}
-
-.node-list.is-grid .mac-node-bw {
-  min-width: 52px;
-}
-
 .node-list.windowed {
   overflow-anchor: none;
 }
@@ -2689,22 +2674,20 @@
 .node-main {
   min-width: 0;
   min-height: 44px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 74px;
+  display: flex;
   align-items: center;
-  gap: 12px;
   border-radius: var(--radius-pill, 6px);
   color: inherit;
   background: transparent;
-  padding: 0 8px 0 4px;
+  padding: 0 6px 0 4px;
 }
 
-.node-main:disabled,
-.node-test:disabled {
+.node-main:disabled {
   opacity: 1;
 }
 
 .node-name {
+  flex: 1 1 auto;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -2722,7 +2705,8 @@
   white-space: nowrap;
 }
 
-.node-current-mark {
+.node-current-mark,
+.node-switching-mark {
   display: inline-flex;
   align-items: center;
   height: 18px;
@@ -2730,83 +2714,287 @@
   border: 1px solid currentColor;
   border-radius: var(--radius-full, 999px);
   font-size: 11px;
+  font-weight: 600;
   line-height: 1;
   flex: none;
 }
 
-.node-test {
-  width: 52px;
-  height: 40px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-control, 8px);
-  padding: 0;
-  color: var(--accent);
+.node-switching-mark {
+  border-color: color-mix(in oklab, var(--accent) 34%, transparent);
   background: var(--accent-soft);
-  font-size: var(--font-size-action);
-  font-weight: var(--font-weight-bold);
-  line-height: var(--line-height-action);
-  transition:
-    background 140ms ease,
-    color 140ms ease,
-    transform 140ms ease;
-}
-
-.node:not(.active) .node-test:hover:not(:disabled) {
-  background: var(--interactive-hover-strong);
-}
-
-.node.active .node-test {
-  color: #fff;
-  background: rgb(255 255 255 / 18%);
-}
-
-.delay {
-  width: 74px;
-  min-height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 4px 8px;
-  border-radius: var(--radius-pill, 6px);
-  background: rgb(255 255 255 / 60%);
-  font-size: 14px;
-  font-weight: var(--font-weight-bold);
-  text-align: center;
-  white-space: nowrap;
-}
-
-:where([data-theme='dark']) .delay {
-  background: var(--accent-tint);
-}
-
-.node.active .delay {
-  background: var(--accent-tint);
-}
-
-.delay-good {
-  color: var(--success);
-}
-
-.delay-ok {
-  color: var(--warning);
-}
-
-.delay-bad {
-  color: var(--danger);
-}
-
-.delay-testing {
   color: var(--accent-strong);
 }
 
-.delay-failed {
+.node.active .node-switching-mark {
+  border-color: rgb(255 255 255 / 42%);
+  background: rgb(255 255 255 / 18%);
+  color: #fff;
+}
+
+.youyu-desktop .node.active .node-switching-mark {
+  border-color: color-mix(in oklab, var(--accent) 34%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.mac-node-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.node-metric-btn,
+.node-list .node .mac-node-actions button.node-metric-btn {
+  width: auto;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0;
+  border: 1px solid var(--mac-btn-border, var(--line));
+  border-radius: var(--mac-control-radius, var(--radius-control, 8px));
+  background: var(--mac-btn-bg, var(--surface-raised));
+  color: var(--ink-soft);
+  box-shadow: var(--mac-btn-shadow, none);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    border-color 130ms ease,
+    color 130ms ease,
+    box-shadow 130ms ease,
+    opacity 130ms ease;
+}
+
+.node-metric-btn.has-reading,
+.node-list .node .mac-node-actions button.node-metric-btn.has-reading {
+  min-width: 72px;
+  padding: 0 8px;
+}
+
+.node-metric-icon {
+  display: block;
+  flex: none;
+  pointer-events: none;
+}
+
+.node-metric-value {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.node-metric-btn:hover:not(:disabled),
+.node-list .node:not(.active) .mac-node-actions button.node-metric-btn:hover:not(:disabled) {
+  background: var(--mac-btn-bg-hover, var(--interactive-hover));
+  border-color: var(--mac-btn-border-hover, var(--line-strong));
+  box-shadow: var(--mac-btn-shadow-hover, none);
+}
+
+.node-metric-btn:not(.is-good):not(.is-ok):not(.is-bad):not(.is-fast):not(.is-measured):not(.is-failed):not(
+    .is-testing
+  ):hover:not(:disabled),
+.node-list
+  .node:not(.active)
+  .mac-node-actions
+  button.node-metric-btn:not(.is-good):not(.is-ok):not(.is-bad):not(.is-fast):not(.is-measured):not(.is-failed):not(
+    .is-testing
+  ):hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.node-metric-btn:focus-visible,
+.node-list .node .mac-node-actions button.node-metric-btn:focus-visible {
+  outline: 1px solid var(--mac-focus-ring, rgb(30 22 42 / 24%));
+  outline-offset: -1px;
+  box-shadow: none;
+}
+
+.node-metric-btn:disabled,
+.node-list .node .mac-node-actions button.node-metric-btn:disabled {
+  opacity: 0.56;
+  cursor: default;
+}
+
+.node-metric-btn.is-good,
+.node-metric-btn.is-fast,
+.node-metric-btn.is-measured,
+.node-list .node .mac-node-actions button.node-metric-btn:is(.is-good, .is-fast, .is-measured) {
+  color: var(--success);
+  border-color: color-mix(in oklab, var(--success) 32%, var(--mac-btn-border, var(--line)));
+}
+
+.node-metric-btn.is-ok,
+.node-list .node .mac-node-actions button.node-metric-btn.is-ok {
+  color: var(--warning);
+  border-color: color-mix(in oklab, var(--warning) 34%, var(--mac-btn-border, var(--line)));
+}
+
+.node-metric-btn.is-bad,
+.node-metric-btn.is-failed,
+.node-list .node .mac-node-actions button.node-metric-btn:is(.is-bad, .is-failed) {
+  color: var(--danger);
+  border-color: color-mix(in oklab, var(--danger) 34%, var(--mac-btn-border, var(--line)));
+}
+
+.node-metric-btn.is-testing,
+.node-metric-btn.is-testing:disabled,
+.node-list .node .mac-node-actions button.node-metric-btn.is-testing,
+.node-list .node .mac-node-actions button.node-metric-btn.is-testing:disabled {
+  color: var(--accent-strong);
+  background: var(--mac-tint-btn-bg, var(--accent-soft));
+  border-color: var(--mac-tint-btn-border, color-mix(in oklab, var(--accent) 32%, var(--line)));
+  opacity: 1;
+}
+
+.node-list .node.active .mac-node-actions button.node-metric-btn {
+  color: #fff;
+  background: rgb(255 255 255 / 16%);
+  border-color: rgb(255 255 255 / 26%);
+  box-shadow: none;
+}
+
+.node-list .node.active .mac-node-actions button.node-metric-btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 24%);
+  border-color: rgb(255 255 255 / 40%);
+  box-shadow: none;
+}
+
+.node-list .node.active .mac-node-actions button.node-metric-btn.is-good,
+.node-list .node.active .mac-node-actions button.node-metric-btn.is-fast,
+.node-list .node.active .mac-node-actions button.node-metric-btn.is-measured {
+  color: #dcfce7;
+  border-color: rgb(220 252 231 / 38%);
+}
+
+.node-list .node.active .mac-node-actions button.node-metric-btn.is-ok {
+  color: #fef3c7;
+  border-color: rgb(254 243 199 / 38%);
+}
+
+.node-list .node.active .mac-node-actions button.node-metric-btn.is-bad,
+.node-list .node.active .mac-node-actions button.node-metric-btn.is-failed {
+  color: #ffe4e6;
+  border-color: rgb(255 228 230 / 40%);
+}
+
+.node-list .node.active .mac-node-actions button.node-metric-btn.is-testing,
+.node-list .node.active .mac-node-actions button.node-metric-btn.is-testing:disabled {
+  color: #fff;
+  background: rgb(255 255 255 / 24%);
+  border-color: rgb(255 255 255 / 42%);
+  opacity: 1;
+}
+
+.youyu-desktop .node-list .node.active .mac-node-actions button.node-metric-btn {
+  color: var(--ink-soft);
+  background: var(--mac-active-node-bw-bg, var(--mac-btn-bg));
+  border-color: var(--mac-active-node-bw-border, var(--mac-btn-border));
+  box-shadow: var(--mac-btn-shadow);
+}
+
+.youyu-desktop .node-list .node.active .mac-node-actions button.node-metric-btn:hover:not(:disabled) {
+  background: var(--mac-btn-bg-hover);
+  border-color: var(--mac-btn-border-hover);
+  box-shadow: var(--mac-btn-shadow-hover);
+}
+
+.youyu-desktop
+  .node-list
+  .node.active
+  .mac-node-actions
+  button.node-metric-btn:not(.is-good):not(.is-ok):not(.is-bad):not(.is-fast):not(.is-measured):not(.is-failed):not(
+    .is-testing
+  ):hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.youyu-desktop .node-list .node.active .mac-node-actions button.node-metric-btn:is(.is-good, .is-fast, .is-measured) {
+  color: var(--success);
+  border-color: color-mix(in oklab, var(--success) 32%, var(--mac-active-node-bw-border, var(--line)));
+}
+
+.youyu-desktop .node-list .node.active .mac-node-actions button.node-metric-btn.is-ok {
+  color: var(--warning);
+  border-color: color-mix(in oklab, var(--warning) 34%, var(--mac-active-node-bw-border, var(--line)));
+}
+
+.youyu-desktop .node-list .node.active .mac-node-actions button.node-metric-btn:is(.is-bad, .is-failed) {
+  color: var(--danger);
+  border-color: color-mix(in oklab, var(--danger) 34%, var(--mac-active-node-bw-border, var(--line)));
+}
+
+.youyu-desktop .node-list .node.active .mac-node-actions button.node-metric-btn.is-testing,
+.youyu-desktop .node-list .node.active .mac-node-actions button.node-metric-btn.is-testing:disabled {
+  color: var(--accent-strong);
+  background: var(--mac-tint-btn-bg);
+  border-color: var(--mac-tint-btn-border);
+  box-shadow: var(--mac-tint-btn-shadow);
+  opacity: 1;
+}
+
+:where([data-theme='dark']) .node-list .node .mac-node-actions button.node-metric-btn {
+  color: var(--ink-soft);
+}
+
+:where([data-theme='dark'])
+  .node-list
+  .node:not(.active)
+  .mac-node-actions
+  button.node-metric-btn:not(.is-good):not(.is-ok):not(.is-bad):not(.is-fast):not(.is-measured):not(.is-failed):not(
+    .is-testing
+  ):hover:not(:disabled) {
+  color: var(--ink);
+}
+
+:where([data-theme='dark'])
+  .node-list
+  .node
+  .mac-node-actions
+  button.node-metric-btn:is(.is-good, .is-fast, .is-measured) {
+  color: var(--success);
+}
+
+:where([data-theme='dark']) .node-list .node .mac-node-actions button.node-metric-btn.is-ok {
+  color: var(--warning);
+}
+
+:where([data-theme='dark']) .node-list .node .mac-node-actions button.node-metric-btn:is(.is-bad, .is-failed) {
   color: var(--danger);
 }
 
-.delay-unknown {
-  color: var(--muted);
+:where([data-theme='dark']) .node-list .node .mac-node-actions button.node-metric-btn.is-testing,
+:where([data-theme='dark']) .node-list .node .mac-node-actions button.node-metric-btn.is-testing:disabled {
+  color: var(--accent-strong);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .node-metric-spinner {
+    animation: node-metric-spin 780ms linear infinite;
+  }
+}
+
+@keyframes node-metric-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (forced-colors: active) {
+  .node-metric-btn:focus-visible,
+  .node-list .node .mac-node-actions button.node-metric-btn:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 
 .empty {

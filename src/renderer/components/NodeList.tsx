@@ -202,6 +202,16 @@ const NodeRow = memo(function NodeRow({
   const showFavoriteSlot = Boolean(onToggleFavorite);
   const canFavorite = showFavoriteSlot && !isStrategyGroupNode(node);
   const className = ['node', active ? 'active' : '', switching ? 'switching' : ''].filter(Boolean).join(' ');
+  const delayState = getDelayButtonState(node);
+  const delayClassName = [
+    'node-test',
+    'node-metric-btn',
+    'node-delay-btn',
+    delayState.tone,
+    delayState.reading ? 'has-reading' : ''
+  ]
+    .filter(Boolean)
+    .join(' ');
   return (
     <div className={className} role="listitem" aria-posinset={index + 1} aria-setsize={count}>
       <div className={`node-lead${showFavoriteSlot ? ' has-favorite-slot' : ''}`}>
@@ -231,23 +241,63 @@ const NodeRow = memo(function NodeRow({
         ) : showFavoriteSlot ? (
           <span className="node-favorite-spacer" aria-hidden="true" />
         ) : null}
-        <button className="node-main" disabled={selectionDisabled} aria-pressed={active} onClick={() => onSelect(name)}>
+        <button
+          type="button"
+          className="node-main"
+          disabled={selectionDisabled}
+          aria-pressed={active}
+          onClick={() => onSelect(name)}
+        >
           <span className="node-name">
             <NodeNameWithFlag name={name} size="sm" className="node-name-flag" textClassName="node-name-text" />
-            {active && <span className="node-current-mark">当前</span>}
+            {switching ? (
+              <span className="node-switching-mark">切换中</span>
+            ) : (
+              active && <span className="node-current-mark">当前</span>
+            )}
             {fastest && <span className="mac-node-fastest-mark">最快</span>}
           </span>
-          <span className={getDelayClass(node)}>{formatDelay(node, switching)}</span>
         </button>
       </div>
       <div className="mac-node-actions">
         <button
-          className="node-test"
+          type="button"
+          className={delayClassName}
           disabled={testingBusy || switching}
-          aria-label={name + ' 测速'}
+          aria-label={delayState.ariaLabel}
+          aria-busy={delayState.testing || undefined}
+          title={delayState.title}
           onClick={() => onTestNode(name)}
         >
-          测速
+          {delayState.testing ? (
+            <svg
+              className="node-metric-icon node-metric-spinner"
+              viewBox="0 0 16 16"
+              width="14"
+              height="14"
+              fill="none"
+              aria-hidden="true"
+            >
+              <circle cx="8" cy="8" r="5.2" stroke="currentColor" strokeWidth="1.5" opacity="0.24" />
+              <path d="M8 2.8a5.2 5.2 0 0 1 5.2 5.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+          ) : (
+            <svg
+              className="node-metric-icon"
+              viewBox="0 0 16 16"
+              width="14"
+              height="14"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M9.1 2 4 8.7h3.9L6.9 14 12 7.3H8.1L9.1 2Z" />
+            </svg>
+          )}
+          {delayState.reading && <span className="node-metric-value">{delayState.reading}</span>}
         </button>
         <NodeBandwidth nodeName={name} disabled={testingBusy || switching} />
       </div>
@@ -255,19 +305,41 @@ const NodeRow = memo(function NodeRow({
   );
 });
 
-function formatDelay(node: ProxyNode, switching: boolean): string {
-  if (switching) return '切换中';
-  if (node.testState === 'testing') return '测速中';
-  if (typeof node.delay === 'number') return `${node.delay}ms`;
-  if (node.testState === 'failed') return '不可用';
-  return '未测';
-}
-
-function getDelayClass(node: ProxyNode): string {
-  if (node.testState === 'testing') return 'delay delay-testing';
-  if (node.testState === 'failed') return 'delay delay-failed';
-  if (typeof node.delay !== 'number') return 'delay delay-unknown';
-  if (node.delay <= 120) return 'delay delay-good';
-  if (node.delay <= 260) return 'delay delay-ok';
-  return 'delay delay-bad';
+function getDelayButtonState(node: ProxyNode) {
+  if (node.testState === 'testing') {
+    return {
+      testing: true,
+      reading: '',
+      tone: 'is-testing',
+      title: '测试延迟',
+      ariaLabel: `正在测试 ${node.name} 延迟`
+    };
+  }
+  if (node.testState === 'failed') {
+    return {
+      testing: false,
+      reading: '不可用',
+      tone: 'is-failed',
+      title: '测试延迟',
+      ariaLabel: `测试 ${node.name} 延迟，不可用`
+    };
+  }
+  if (typeof node.delay === 'number') {
+    const reading = `${node.delay}ms`;
+    const tone = node.delay <= 120 ? 'is-good' : node.delay <= 260 ? 'is-ok' : 'is-bad';
+    return {
+      testing: false,
+      reading,
+      tone,
+      title: '测试延迟',
+      ariaLabel: `测试 ${node.name} 延迟，当前 ${reading}`
+    };
+  }
+  return {
+    testing: false,
+    reading: '',
+    tone: '',
+    title: '测试延迟',
+    ariaLabel: `测试 ${node.name} 延迟`
+  };
 }

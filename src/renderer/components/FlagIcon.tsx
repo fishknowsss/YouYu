@@ -88,6 +88,7 @@ export const FLAG_REGION_LABELS: Record<FlagRegionCode, string> = {
 const FLAG_REGION_SET = new Set<string>(Object.keys(FLAG_REGION_LABELS));
 
 const NON_REGION_GROUPS = new Set([
+  '自动节点',
   '自动选择',
   '故障转移',
   '负载均衡',

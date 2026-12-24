@@ -14,7 +14,6 @@ import {
 import { NodeNameWithFlag } from '../components/FlagIcon';
 import { NodeList } from '../components/NodeList';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
-import { formatSubscriptionCompactText, formatSubscriptionInfo } from '../utils/subscriptionInfo';
 
 type NodeSelectProps = {
   snapshot: AppSnapshot;
@@ -56,10 +55,6 @@ function NodeSelectView({
   const query = useDeferredValue(filter.trim().toLocaleLowerCase());
   const regionTabs = useMemo(() => buildRegionTabs(snapshot.nodes), [snapshot.nodes]);
   const activeRegion = regionTabs.some((tab) => tab.key === regionKey) ? regionKey : 'all';
-  const subscriptionSummary = useMemo(
-    () => formatSubscriptionInfo(snapshot.subscriptionUserinfo),
-    [snapshot.subscriptionUserinfo]
-  );
 
   const nodes = useMemo(() => {
     const visible = snapshot.nodes.filter((node) => {
@@ -109,7 +104,7 @@ function NodeSelectView({
       : subscriptionEmptyText;
   const showAutoButton = Boolean(onStrategyChange) && snapshot.nodes.length > 0;
   const isAutoStrategy = snapshot.strategy === 'auto';
-  const showSubbar = regionTabs.length > 0 || testProgress !== null || subscriptionSummary !== null || showAutoButton;
+  const showSubbar = regionTabs.length > 0 || testProgress !== null || showAutoButton;
   const inlineNotice = message.trim() || (snapshot.nodeListUnavailable && nodes.length ? '节点列表暂未更新' : '');
 
   return (
@@ -175,7 +170,7 @@ function NodeSelectView({
               </div>
             )}
             <div className="node-subbar-meta">
-              {testProgress ? (
+              {testProgress && (
                 <div className="node-test-progress" role="status" aria-live="polite">
                   <span>
                     已测 {testProgress.completed}/{testProgress.total}
@@ -184,15 +179,6 @@ function NodeSelectView({
                     <span style={{ transform: `scaleX(${Math.max(0.06, testProgress.ratio)})` }} />
                   </span>
                 </div>
-              ) : (
-                subscriptionSummary && (
-                  <div
-                    className={`subscription-quota-inline${subscriptionSummary.expired ? ' is-danger' : subscriptionSummary.expiringSoon || subscriptionSummary.nearLimit ? ' is-warning' : ''}`}
-                    title={formatSubscriptionCompactText(subscriptionSummary)}
-                  >
-                    <span>{formatSubscriptionCompactText(subscriptionSummary)}</span>
-                  </div>
-                )
               )}
               {showAutoButton && (
                 <button
@@ -202,7 +188,7 @@ function NodeSelectView({
                   disabled={Boolean(snapshot.nodeListUnavailable) || (busy && !testingAll)}
                   onClick={() => onStrategyChange?.('auto')}
                 >
-                  自动选点
+                  自动节点
                 </button>
               )}
             </div>
@@ -261,8 +247,7 @@ export function sameNodeView(prev: AppSnapshot, next: AppSnapshot): boolean {
     hasActiveSubscriptionSource(prev) !== hasActiveSubscriptionSource(next) ||
     prev.subscriptionRevision !== next.subscriptionRevision ||
     prev.nodeListUnavailable !== next.nodeListUnavailable ||
-    prev.nodes.length !== next.nodes.length ||
-    !sameSubscriptionUserinfo(prev.subscriptionUserinfo, next.subscriptionUserinfo)
+    prev.nodes.length !== next.nodes.length
   )
     return false;
   if (prev.nodes === next.nodes) return true;
@@ -280,13 +265,4 @@ export function sameNodeView(prev: AppSnapshot, next: AppSnapshot): boolean {
       return false;
   }
   return true;
-}
-
-function sameSubscriptionUserinfo(
-  a: AppSnapshot['subscriptionUserinfo'],
-  b: AppSnapshot['subscriptionUserinfo']
-): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return a.upload === b.upload && a.download === b.download && a.total === b.total && a.expire === b.expire;
 }

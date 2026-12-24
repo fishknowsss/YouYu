@@ -25,10 +25,14 @@ afterEach(async () => {
 });
 
 describe('testing interactions', () => {
-  it('preserves bandwidth while filtering and discards late replies from a replaced subscription', async () => {
-    const probe = vi.fn().mockResolvedValueOnce({ mbps: 21 });
+  it('preserves bandwidth while filtering, renders icon-first Mbps readings, and discards late replies', async () => {
     const pending = deferred<{ mbps: number }>();
-    probe.mockReturnValueOnce(pending.promise);
+    const probe = vi
+      .fn()
+      .mockResolvedValueOnce({ mbps: 21 })
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ mbps: 196.4 })
+      .mockResolvedValueOnce({ error: '代理未启动' });
     Object.defineProperty(window, 'youyu', { configurable: true, value: { testNodeBandwidth: probe } });
     const container = document.createElement('div');
     document.body.append(container);
@@ -44,23 +48,43 @@ describe('testing interactions', () => {
       );
     const button = () => container.querySelector<HTMLButtonElement>('button')!;
     await show(1);
+    expect(button().type).toBe('button');
+    expect(button().title).toBe('测试带宽');
+    expect(button().getAttribute('aria-label')).toBe('测试 节点 A 带宽');
+    expect(button().querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(button().textContent).toBe('');
+
     await act(async () => button().click());
-    expect(button().textContent).toBe('21.0M');
+    expect(button().textContent).toBe('21.0 Mbps');
+    expect(button().getAttribute('aria-label')).toBe('测试 节点 A 带宽，当前 21.0 Mbps');
     await show(1, false);
-    expect(button().textContent).toBe('带宽');
+    expect(button().textContent).toBe('');
+    expect(button().getAttribute('aria-label')).toBe('测试 节点 B 带宽');
     await show(1);
-    expect(button().textContent).toBe('21.0M');
+    expect(button().textContent).toBe('21.0 Mbps');
     await act(async () => button().click());
     expect(button().disabled).toBe(true);
+    expect(button().getAttribute('aria-busy')).toBe('true');
+    expect(button().classList.contains('is-testing')).toBe(true);
     await show(2);
     expect(button().disabled).toBe(false);
     await act(async () => pending.resolve({ mbps: 32 }));
-    expect(button().textContent).toBe('带宽');
-    expect(probe).toHaveBeenCalledTimes(2);
+    expect(button().textContent).toBe('');
+
+    await act(async () => button().click());
+    expect(button().textContent).toBe('196 Mbps');
+    expect(button().classList.contains('is-fast')).toBe(true);
+
+    await act(async () => button().click());
+    expect(button().textContent).toBe('未启动');
+    expect(button().classList.contains('is-failed')).toBe(true);
+    expect(button().title).toContain('代理未启动');
+
+    expect(probe).toHaveBeenCalledTimes(4);
     expect(probe).toHaveBeenCalledWith('节点 A', 4);
   });
 
-  it('exposes the connectivity grid with table, header, row-group, and cell semantics', async () => {
+  it('exposes the connectivity grid with table semantics, dash untested cells, and borderless refresh icon buttons', async () => {
     const snapshot = await createRunningSnapshot();
     const container = document.createElement('div');
     document.body.append(container);
@@ -79,8 +103,23 @@ describe('testing interactions', () => {
     for (const row of dataRows) {
       const cells = [...row.children].filter((element) => element.getAttribute('role') === 'cell');
       expect(cells).toHaveLength(8);
-      expect(cells.at(-1)?.querySelector('button.test-retry')).not.toBeNull();
+      const serviceName = cells[0]?.textContent ?? '';
+      expect(cells[2]?.textContent).toBe('-');
+      expect(cells[2]?.getAttribute('aria-label')).toBe('未测');
+      expect(cells[3]?.textContent).toBe('-');
+      expect(cells[4]?.textContent).toBe('-');
+      expect(cells[5]?.textContent).toBe('-');
+      expect(cells[6]?.textContent).toBe('-');
+      const retryBtn = cells.at(-1)?.querySelector<HTMLButtonElement>('button.test-retry.test-retry-icon');
+      expect(retryBtn).not.toBeNull();
+      expect(retryBtn?.type).toBe('button');
+      expect(retryBtn?.textContent).toBe('');
+      expect(retryBtn?.title).toBe('重新测试');
+      expect(retryBtn?.getAttribute('aria-label')).toBe(`重新测试 ${serviceName}`);
+      expect(retryBtn?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
     }
+    expect(container.querySelector('.route-test-body')?.textContent).not.toContain('未测');
+    expect(container.querySelector('.route-test-body')?.textContent).not.toContain('重测');
   });
 
   it('keeps node selection clickable while the all-node speed test is running', async () => {
@@ -191,6 +230,18 @@ describe('testing interactions', () => {
     );
 
     expect(container.querySelector('.node-test-progress')?.textContent).toContain('已测 2/3');
+    const testingDelayBtn = [...container.querySelectorAll<HTMLElement>('.node')]
+      .find((row) => row.textContent?.includes('香港 01'))
+      ?.querySelector<HTMLButtonElement>('.node-delay-btn');
+    expect(testingDelayBtn?.classList.contains('is-testing')).toBe(true);
+    expect(testingDelayBtn?.getAttribute('aria-busy')).toBe('true');
+
+    const failedDelayBtn = [...container.querySelectorAll<HTMLElement>('.node')]
+      .find((row) => row.textContent?.includes('美国 01'))
+      ?.querySelector<HTMLButtonElement>('.node-delay-btn');
+    expect(failedDelayBtn?.classList.contains('is-failed')).toBe(true);
+    expect(failedDelayBtn?.textContent).toBe('不可用');
+
     const jpTab = [...container.querySelectorAll<HTMLButtonElement>('.node-region-tabs button')].find((button) =>
       button.textContent?.includes('日本')
     );
@@ -283,7 +334,7 @@ describe('testing interactions', () => {
     expect(testAllConnectivity).toHaveBeenCalledTimes(1);
     expect(cancelOperation).toHaveBeenCalledWith(testAllConnectivity.mock.calls[0][0]?.requestId);
     await act(async () => publish?.(createConnectivityResult('chatgpt', 'ChatGPT', 42)));
-    expect(findServiceRow(container, 'ChatGPT')?.querySelector('.test-status')?.textContent).toBe('未测');
+    expect(findServiceRow(container, 'ChatGPT')?.querySelector('.test-status')?.textContent).toBe('-');
     expect(container.querySelectorAll('.test-status.testing')).toHaveLength(0);
     expect(findButton(container, '测全部')?.disabled).toBe(false);
   });
@@ -316,6 +367,10 @@ describe('testing interactions', () => {
     expect(testConnectivity.mock.calls.map(([key]) => key)).toEqual(['steam', 'chatgpt']);
     expect(findServiceRow(container, 'Steam')?.querySelector('.test-status')?.textContent).toBe('测试中');
     expect(findServiceRow(container, 'ChatGPT')?.querySelector('.test-status')?.textContent).toBe('测试中');
+    expect(steamRetry?.classList.contains('is-spinning')).toBe(true);
+    expect(steamRetry?.getAttribute('aria-busy')).toBe('true');
+    expect(steamRetry?.getAttribute('aria-label')).toBe('正在测试 Steam');
+    expect(chatGptRetry?.classList.contains('is-spinning')).toBe(true);
     expect(findButton(container, '测全部')?.disabled).toBe(true);
 
     await act(async () => {
@@ -323,13 +378,17 @@ describe('testing interactions', () => {
       await Promise.resolve();
     });
     expect(findServiceRow(container, 'ChatGPT')?.querySelector('.test-status')?.textContent).toBe('可用');
+    expect(chatGptRetry?.classList.contains('is-spinning')).toBe(false);
     expect(findServiceRow(container, 'Steam')?.querySelector('.test-status')?.textContent).toBe('测试中');
+    expect(steamRetry?.classList.contains('is-spinning')).toBe(true);
 
     await act(async () => {
       pending.get('steam')?.resolve(createConnectivityResult('steam', 'Steam', 91));
       await Promise.resolve();
     });
     expect(findServiceRow(container, 'Steam')?.querySelector('.test-status')?.textContent).toBe('可用');
+    expect(steamRetry?.classList.contains('is-spinning')).toBe(false);
+    expect(steamRetry?.getAttribute('aria-label')).toBe('重新测试 Steam');
     expect(container.querySelectorAll('.test-status.testing')).toHaveLength(0);
     expect(findButton(container, '测全部')?.disabled).toBe(false);
   });

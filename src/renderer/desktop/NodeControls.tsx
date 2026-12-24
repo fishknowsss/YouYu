@@ -66,7 +66,14 @@ export function useNodeLayout(): [NodeLayout, (next: NodeLayout) => void] {
 
 export function isStrategyGroupNode(node: Pick<ProxyNode, 'name'>): boolean {
   const name = node.name.trim();
-  return name === '自动选择' || name === '故障转移' || name === '负载均衡' || name === 'DIRECT' || name === 'REJECT';
+  return (
+    name === '自动节点' ||
+    name === '自动选择' ||
+    name === '故障转移' ||
+    name === '负载均衡' ||
+    name === 'DIRECT' ||
+    name === 'REJECT'
+  );
 }
 
 export function extractNodeRegion(name: string): { key: string; label: string } | null {
