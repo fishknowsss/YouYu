@@ -199,12 +199,14 @@ export function NetworkTab({
             <strong>系统代理</strong>
             <span>{systemProxyHint}</span>
           </div>
-          <SettingsSwitch
-            label="系统代理"
-            checked={systemProxyEnabled}
-            disabled={busy}
-            onChange={(next) => onSave({ systemProxyEnabled: next })}
-          />
+          <div className="settings-item-control">
+            <SettingsSwitch
+              label="系统代理"
+              checked={systemProxyEnabled}
+              disabled={busy}
+              onChange={(next) => onSave({ systemProxyEnabled: next })}
+            />
+          </div>
         </div>
 
         <div className="settings-item-row">
@@ -212,12 +214,14 @@ export function NetworkTab({
             <strong>TUN 模式</strong>
             <span>通过虚拟网卡接管系统全部流量</span>
           </div>
-          <SettingsSwitch
-            label="TUN 模式"
-            checked={tunEnabled}
-            disabled={busy}
-            onChange={(next) => onSave({ tunEnabled: next })}
-          />
+          <div className="settings-item-control">
+            <SettingsSwitch
+              label="TUN 模式"
+              checked={tunEnabled}
+              disabled={busy}
+              onChange={(next) => onSave({ tunEnabled: next })}
+            />
+          </div>
         </div>
 
         <div className="settings-item-row">
@@ -225,12 +229,14 @@ export function NetworkTab({
             <strong>广告与追踪拦截</strong>
             <span>{adBlockHint}</span>
           </div>
-          <SettingsSwitch
-            label="广告与追踪拦截"
-            checked={adBlockEnabled}
-            disabled={busy}
-            onChange={(next) => onSave({ adBlockEnabled: next })}
-          />
+          <div className="settings-item-control">
+            <SettingsSwitch
+              label="广告与追踪拦截"
+              checked={adBlockEnabled}
+              disabled={busy}
+              onChange={(next) => onSave({ adBlockEnabled: next })}
+            />
+          </div>
         </div>
 
         <div className="settings-item-row">
@@ -258,12 +264,14 @@ export function NetworkTab({
               </span>
             )}
           </div>
-          <SettingsSwitch
-            label="局域网共享"
-            checked={snapshot.features.allowLan}
-            disabled={busy}
-            onChange={(next) => onSave({ allowLan: next })}
-          />
+          <div className="settings-item-control">
+            <SettingsSwitch
+              label="局域网共享"
+              checked={snapshot.features.allowLan}
+              disabled={busy}
+              onChange={(next) => onSave({ allowLan: next })}
+            />
+          </div>
         </div>
 
         <div className="settings-item-row">
@@ -283,7 +291,7 @@ export function NetworkTab({
               </span>
             )}
           </div>
-          <div className="settings-port-controls">
+          <div className="settings-item-control settings-port-controls">
             <div className="settings-port-mode">
               <SettingsSegmented<PortMode>
                 label="监听端口模式"
@@ -337,12 +345,14 @@ export function NetworkTab({
             <strong>切节点断开旧连接</strong>
             <span>避免长连接滞留旧节点</span>
           </div>
-          <SettingsSwitch
-            label="切节点断开旧连接"
-            checked={snapshot.features.closeConnectionsOnNodeSwitch ?? true}
-            disabled={busy}
-            onChange={(next) => onSave({ closeConnectionsOnNodeSwitch: next })}
-          />
+          <div className="settings-item-control">
+            <SettingsSwitch
+              label="切节点断开旧连接"
+              checked={snapshot.features.closeConnectionsOnNodeSwitch ?? true}
+              disabled={busy}
+              onChange={(next) => onSave({ closeConnectionsOnNodeSwitch: next })}
+            />
+          </div>
         </div>
 
         <div className={`settings-item-row settings-rules-row${userRules.length > 0 ? ' has-rules' : ''}`}>

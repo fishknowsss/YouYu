@@ -682,4 +682,70 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
     );
     expect(cloudBtn?.classList.contains('is-compact')).toBe(true);
   });
+
+  it('wires tab aria-controls to tabpanel and renders unified CloudTab footer across opt-in and account views', async () => {
+    const base = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    // Opt-in state: cloud unlocked but not yet enabled -> unified footer holds 取消 / 启用
+    await act(async () =>
+      root?.render(
+        <Settings
+          snapshot={{ ...base, cloudEnabled: false }}
+          activeTab="cloud"
+          showCloudTab
+          busy={false}
+          message={emptyActionMessage}
+          onCancelCloud={vi.fn()}
+          onRepair={vi.fn()}
+          onSave={vi.fn()}
+          onExportDiagnostics={vi.fn()}
+          onCheckUpdate={vi.fn()}
+          onInstallUpdate={vi.fn()}
+        />
+      )
+    );
+
+    const activeTabBtn = container.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')!;
+    const tabPanel = container.querySelector<HTMLElement>('[role="tabpanel"]')!;
+    expect(activeTabBtn.getAttribute('aria-controls')).toBe(tabPanel.id);
+    expect(tabPanel.getAttribute('aria-labelledby')).toBe(activeTabBtn.id);
+    expect(container.querySelector('.cloud-tab-main .cloud-optin-card')).not.toBeNull();
+    const optinFooterButtons = [...container.querySelectorAll('.cloud-tab-footer button')].map((b) => b.textContent);
+    expect(optinFooterButtons).toEqual(['取消', '启用']);
+
+    // Account summary state -> unified footer holds 停用 / 切换用户 / 同步
+    await act(async () =>
+      root?.render(
+        <Settings
+          snapshot={{
+            ...base,
+            cloudEnabled: true,
+            remoteConfigReady: true,
+            trafficIdentity: {
+              userId: 'u1',
+              deviceId: 'd1',
+              name: '测试账号',
+              deviceName: 'MacBook',
+              registeredAt: '2026-01-01T00:00:00Z'
+            }
+          }}
+          activeTab="cloud"
+          showCloudTab
+          busy={false}
+          message={emptyActionMessage}
+          onRepair={vi.fn()}
+          onSave={vi.fn()}
+          onExportDiagnostics={vi.fn()}
+          onCheckUpdate={vi.fn()}
+          onInstallUpdate={vi.fn()}
+        />
+      )
+    );
+    expect(container.querySelector('.cloud-tab-main .cloud-account')).not.toBeNull();
+    const summaryFooterButtons = [...container.querySelectorAll('.cloud-tab-footer button')].map((b) => b.textContent);
+    expect(summaryFooterButtons).toEqual(['停用', '切换用户', '同步']);
+  });
 });

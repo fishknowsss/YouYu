@@ -60,12 +60,14 @@ export function GeneralTab({
             <strong>开机自启</strong>
             <span>登录系统后自动启动有鱼</span>
           </div>
-          <SettingsSwitch
-            label="开机自启"
-            checked={Boolean(snapshot.openAtLogin)}
-            disabled={busy || !onSetOpenAtLogin}
-            onChange={(next) => onSetOpenAtLogin?.(next)}
-          />
+          <div className="settings-item-control">
+            <SettingsSwitch
+              label="开机自启"
+              checked={Boolean(snapshot.openAtLogin)}
+              disabled={busy || !onSetOpenAtLogin}
+              onChange={(next) => onSetOpenAtLogin?.(next)}
+            />
+          </div>
         </div>
 
         <div className="settings-item-row">
@@ -73,12 +75,14 @@ export function GeneralTab({
             <strong>启动时自动连接</strong>
             <span>打开应用后自动启动代理</span>
           </div>
-          <SettingsSwitch
-            label="启动时自动连接"
-            checked={Boolean(snapshot.features.autoConnectOnLaunch)}
-            disabled={busy}
-            onChange={(next) => onSave({ autoConnectOnLaunch: next })}
-          />
+          <div className="settings-item-control">
+            <SettingsSwitch
+              label="启动时自动连接"
+              checked={Boolean(snapshot.features.autoConnectOnLaunch)}
+              disabled={busy}
+              onChange={(next) => onSave({ autoConnectOnLaunch: next })}
+            />
+          </div>
         </div>
 
         <div className="settings-item-row">

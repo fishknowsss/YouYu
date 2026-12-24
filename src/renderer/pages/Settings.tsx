@@ -154,6 +154,7 @@ function SettingsView({
                   type="button"
                   role="tab"
                   aria-selected={selected}
+                  aria-controls={`${tabIdPrefix}-panel-${tab.key}`}
                   tabIndex={selected ? 0 : -1}
                   className={`settings-tab-btn${selected ? ' active' : ''}`}
                   onClick={() => selectTab(tab.key)}
@@ -175,7 +176,12 @@ function SettingsView({
           )}
         </div>
 
-        <div className="settings-tab-body" role="tabpanel" aria-labelledby={`${tabIdPrefix}-tab-${currentTab}`}>
+        <div
+          id={`${tabIdPrefix}-panel-${currentTab}`}
+          className="settings-tab-body"
+          role="tabpanel"
+          aria-labelledby={`${tabIdPrefix}-tab-${currentTab}`}
+        >
           {currentTab === 'general' && (
             <GeneralTab
               snapshot={snapshot}

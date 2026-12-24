@@ -545,6 +545,99 @@ describe('silent update installation notice', () => {
     expect(container.textContent).toContain('未能确认最新版，请重试');
     expect(container.textContent).not.toContain('安装未开始');
   });
+
+  it('embeds determinate and indeterminate progress inside .update-copy without shifting or duplicating actions', async () => {
+    const base = await createDevYouYuApi().getSnapshot();
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    const renderSettings = (update: AppSnapshot['update'], busy = false, operationKind?: OperationKind) =>
+      act(async () =>
+        root?.render(
+          <Settings
+            snapshot={{ ...base, update }}
+            activeTab="general"
+            busy={busy}
+            operationKind={operationKind}
+            message={emptyActionMessage}
+            onRepair={() => undefined}
+            onSave={() => undefined}
+            onExportDiagnostics={() => undefined}
+            onCheckUpdate={() => undefined}
+            onInstallUpdate={() => undefined}
+          />
+        )
+      );
+
+    // Idle: no embedded progress bar, single right-side action button
+    await renderSettings({ ...base.update, status: 'idle' });
+    expect(container.querySelector('.update-copy [role="progressbar"]')).toBeNull();
+    expect(container.querySelectorAll('.update-action-group button')).toHaveLength(1);
+    expect(findButton(container, '检查更新')?.disabled).toBe(false);
+
+    // Checking: indeterminate progress bar embedded INSIDE .update-copy
+    await renderSettings({ ...base.update, status: 'checking' }, true, 'update-check');
+    const checkingCopy = container.querySelector('.update-copy')!;
+    const checkingBar = checkingCopy.querySelector('[role="progressbar"]');
+    expect(checkingBar).not.toBeNull();
+    expect(checkingBar?.classList.contains('is-indeterminate')).toBe(true);
+    expect(checkingBar?.getAttribute('aria-valuemin')).toBe('0');
+    expect(checkingBar?.getAttribute('aria-valuemax')).toBe('100');
+    expect(checkingBar?.hasAttribute('aria-valuenow')).toBe(false);
+    expect(container.querySelector('.update-progress')).toBeNull();
+    expect(container.querySelectorAll('.update-action-group button')).toHaveLength(1);
+    expect(findButton(container, '检查中')?.disabled).toBe(true);
+
+    // Downloading: determinate progress bar + speed/bytes readout embedded INSIDE .update-copy
+    await renderSettings({
+      ...base.update,
+      status: 'downloading',
+      availableVersion: '2.3.0',
+      percent: 50,
+      transferredBytes: 12 * 1024 * 1024,
+      totalBytes: 24 * 1024 * 1024,
+      bytesPerSecond: 3.5 * 1024 * 1024
+    });
+    const dlCopy = container.querySelector('.update-copy')!;
+    const dlBar = dlCopy.querySelector('[role="progressbar"]');
+    const dlFill = dlBar?.querySelector<HTMLElement>('.update-progress-fill');
+    expect(dlBar).not.toBeNull();
+    expect(dlBar?.classList.contains('is-indeterminate')).toBe(false);
+    expect(dlBar?.getAttribute('aria-valuenow')).toBe('50');
+    expect(dlFill?.style.width).toBe('50%');
+    expect(dlCopy.querySelector('.update-copy-meta')?.textContent).toBe('12.0MB / 24.0MB · 3.5MB/s');
+    expect(container.querySelectorAll('.update-action-group button')).toHaveLength(1);
+    expect(findButton(container, '下载中')?.disabled).toBe(true);
+
+    // Verifying: indeterminate verifying state inside .update-copy
+    await renderSettings({
+      ...base.update,
+      status: 'downloading',
+      availableVersion: '2.3.0',
+      downloadPhase: 'verifying',
+      percent: 100
+    });
+    const verifyBar = container.querySelector('.update-copy [role="progressbar"]');
+    expect(verifyBar?.classList.contains('is-indeterminate')).toBe(true);
+    expect(verifyBar?.classList.contains('is-verifying')).toBe(true);
+    expect(verifyBar?.hasAttribute('aria-valuenow')).toBe(false);
+    expect(container.querySelectorAll('.update-action-group button')).toHaveLength(1);
+    expect(findButton(container, '校验中')?.disabled).toBe(true);
+
+    // Installing: indeterminate installing state inside .update-copy
+    await renderSettings({ ...base.update, status: 'installing' }, true, 'update-install');
+    const installBar = container.querySelector('.update-copy [role="progressbar"]');
+    expect(installBar?.classList.contains('is-indeterminate')).toBe(true);
+    expect(container.querySelectorAll('.update-action-group button')).toHaveLength(1);
+    expect(findButton(container, '安装中')?.disabled).toBe(true);
+
+    // Ready/Downloaded: progress bar removed cleanly, single actionable install button
+    await renderSettings({ ...base.update, status: 'downloaded', downloadedVersion: '2.3.0' });
+    expect(container.querySelector('.update-copy [role="progressbar"]')).toBeNull();
+    expect(container.querySelectorAll('.update-action-group button')).toHaveLength(1);
+    expect(findButton(container, '安装')?.disabled).toBe(false);
+  });
 });
 
 async function createInstallingSnapshot(): Promise<AppSnapshot> {
