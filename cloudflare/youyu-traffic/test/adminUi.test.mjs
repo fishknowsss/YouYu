@@ -682,7 +682,7 @@ test('locking session during an in-flight write blocks DOM writeback, follow-up 
     const url = new URL(String(input), 'https://worker.example');
     const method = init.method || 'GET';
     const authorization = new Headers(init.headers).get('authorization');
-    requests.push({ method, pathname: url.pathname, authorization });
+    requests.push({ method, pathname: url.pathname, authorization, signal: init.signal });
 
     if (url.pathname === '/api/admin/config' && method === 'GET') {
       return createJsonResponse({
@@ -763,8 +763,13 @@ test('locking session during an in-flight write blocks DOM writeback, follow-up 
     .dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
   await waitFor(() => typeof releaseConfigSave === 'function');
 
+  const requestsDuringSave = requests.length;
+  document.getElementById('refresh').click();
+  assert.equal(requests.length, requestsDuringSave);
   document.getElementById('lockSession').click();
   const requestsAtConfigLock = requests.length;
+  assert.equal(requests.at(-1).signal.aborted, true);
+  assert.equal(document.getElementById('adminShell').getAttribute('aria-busy'), 'false');
   assert.equal(document.getElementById('status').textContent, '已锁定，请重新输入管理令牌');
 
   releaseConfigSave();
@@ -791,6 +796,7 @@ test('locking session during an in-flight write blocks DOM writeback, follow-up 
 
   document.getElementById('lockSession').click();
   const requestsAtTrafficLock = requests.length;
+  assert.equal(requests.at(-1).signal.aborted, true);
 
   releaseTrafficSave();
   await new Promise((resolve) => setTimeout(resolve, 40));
@@ -800,4 +806,190 @@ test('locking session during an in-flight write blocks DOM writeback, follow-up 
   assert.equal(document.getElementById('trafficExpiresAt').value, '');
   assert.equal(document.querySelector('[data-quota-used]').textContent, '—');
   assert.equal(document.getElementById('status').textContent, '已锁定，请重新输入管理令牌');
+});
+
+async function mountDeferredAdmin(context) {
+  const pending = new Map();
+  const users = ['alice', 'bob'].map((id) => ({ id, name: id }));
+  const dom = mountAdminDom(context, async (input, init) => {
+    const path = new URL(input, 'https://worker.example').pathname.slice('/api/admin/'.length);
+    const waiting = pending.get(path);
+    if (waiting) {
+      pending.delete(path);
+      waiting.signal = init.signal;
+      return waiting.promise;
+    }
+    if (path === 'users') return createJsonResponse({ users });
+    if (path === 'config') return createJsonResponse({ config: { subscriptionUrl: 'https://example.com/start' } });
+    const [, id, field] = path.split('/');
+    if (field === 'config') {
+      const override = { subscriptionUrl: 'https://example.com/' + id };
+      return createJsonResponse({ override, effective: override });
+    }
+    if (field === 'profile') return createJsonResponse({ user: users.find((user) => user.id === id) });
+    return createJsonResponse({});
+  });
+  const { document } = dom.window;
+  const get = (id) => document.getElementById(id);
+  const idle = () => waitFor(() => get('adminShell').getAttribute('aria-busy') === 'false');
+  submitToken(dom, 'test-token');
+  await idle();
+  document.querySelector('[data-view="users"]').click();
+  return {
+    dom,
+    get,
+    idle,
+    open: (id) => document.querySelector('#users tr[data-user-id="' + id + '"] button').click(),
+    defer(path) {
+      const gate = Promise.withResolvers();
+      pending.set(path, gate);
+      return gate;
+    }
+  };
+}
+
+test('an abandoned user request cannot invalidate the next user or reopen a closed drawer', async (context) => {
+  const { get, idle, open, defer } = await mountDeferredAdmin(context);
+  const abandoned = defer('users/alice/config');
+  open('alice');
+  open('bob');
+  assert.equal(abandoned.signal.aborted, true);
+  await waitFor(() => get('activeUserName').textContent === 'bob');
+  abandoned.resolve(createJsonResponse({ error: 'forbidden' }, 403));
+  await idle();
+  assert.equal(get('adminWorkspace').hidden, false);
+  assert.equal(get('userSubscription').value, 'https://example.com/bob');
+
+  const waiting = defer('users/alice/profile');
+  open('alice');
+  assert.equal(get('drawerContent').hidden, true);
+  waiting.resolve(createJsonResponse({ user: { id: 'alice', name: 'alice' } }));
+  await idle();
+  assert.equal(get('activeUserName').textContent, 'alice');
+  const refresh = defer('config');
+  get('refresh').click();
+  get('closeUserDrawer').click();
+  refresh.resolve(createJsonResponse({ config: {} }));
+  await idle();
+  assert.equal(get('drawerContent').hidden, true);
+});
+
+test('editing during refresh preserves new values and a replaced or suspended session keeps no drafts', async (context) => {
+  const { dom, get, idle, open, defer } = await mountDeferredAdmin(context);
+  open('alice');
+  await idle();
+  const refresh = defer('users/alice/config');
+  get('refresh').click();
+  await waitFor(() => refresh.signal);
+  get('userSubscription').value = 'https://new.example/draft';
+  get('userSubscription').dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  refresh.resolve(createJsonResponse({ effective: {} }));
+  await idle();
+  assert.equal(get('userSubscription').value, 'https://new.example/draft');
+  open('alice');
+  await idle();
+  assert.equal(get('userSubscription').value, 'https://new.example/draft');
+
+  const previous = defer('config');
+  get('refresh').click();
+  get('changeToken').click();
+  submitToken(dom, 'replacement-token');
+  assert.equal(previous.signal.aborted, true);
+  await idle();
+  previous.resolve(createJsonResponse({ error: 'forbidden' }, 403));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(get('adminWorkspace').hidden, false);
+  assert.equal(get('userSubscription').value, '');
+  assert.equal(get('globalSubscription').value, 'https://example.com/start');
+  dom.window.dispatchEvent(new dom.window.Event('pagehide'));
+  assert.equal(get('adminWorkspace').hidden, true);
+  assert.equal(get('globalSubscription').value, '');
+  assert.equal(get('toast').textContent, '');
+});
+
+test('review filters, repairs and masks a rejected subscription without changing it on unrelated saves', async (context) => {
+  const requests = [];
+  const user = { id: 'alice', name: 'Alice', subscriptionNeedsReview: true };
+  let override = { enabled: true, subscriptionNeedsReview: true, subscriptionReviewSource: 'user' };
+  const dom = mountAdminDom(context, async (input, init) => {
+    const path = new URL(input, 'https://worker.example').pathname.slice('/api/admin/'.length);
+    if (path === 'users') return createJsonResponse({ users: [user, { id: 'bob', name: 'Bob' }] });
+    if (path === 'config') return createJsonResponse({ config: { subscriptionUrl: 'https://example.org/global' } });
+    if (path === 'traffic-limit')
+      return createJsonResponse({ trafficLimitBytes: 1000, usedBytes: 1250, usagePercent: 100 });
+    if (path === 'users/alice/profile') return createJsonResponse({ user });
+    if (path === 'users/alice/config') {
+      if (init.method === 'POST') {
+        const body = JSON.parse(init.body);
+        requests.push(body);
+        if (body.subscriptionUrl) {
+          override = body;
+          user.subscriptionNeedsReview = false;
+        }
+      }
+      return createJsonResponse({ override, effective: override });
+    }
+    return createJsonResponse({});
+  });
+  const { document } = dom.window;
+  const find = (selector) => document.querySelector(selector);
+  const idle = () => waitFor(() => find('#adminShell').getAttribute('aria-busy') === 'false');
+  submitToken(dom, 'test-token');
+  await idle();
+  assert.equal(find('[data-quota-percent]').textContent, '125.0%');
+  assert.equal(find('[data-quota-caption]').textContent, '已超出');
+  assert.equal(find('#reviewSubscriptions').hidden, false);
+  find('#reviewSubscriptions').click();
+  assert.equal(document.querySelectorAll('#users tr').length, 1);
+  const checkbox = find('#users input[type=checkbox]');
+  checkbox.focus();
+  checkbox.click();
+  assert.equal(document.activeElement, checkbox);
+  assert.equal(find('#clearSelection').disabled, false);
+  find('#clearSelection').click();
+  assert.equal(find('#users input[type=checkbox]').checked, false);
+  find('#users tr button').click();
+  await idle();
+  const field = find('#userSubscription');
+  assert.equal(find('#userReview').hidden, false);
+  assert.equal(field.value, '');
+  find('#saveUserConfig').click();
+  await idle();
+  assert.equal('subscriptionUrl' in requests[0], false);
+  assert.equal(find('#userReview').hidden, false);
+  field.value = 'https://example.org/new';
+  field.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  find('#userReveal').click();
+  assert.equal(field.type, 'text');
+  find('#saveUserConfig').click();
+  await idle();
+  assert.equal(requests[1].subscriptionUrl, 'https://example.org/new');
+  assert.equal(find('#reviewSubscriptions').hidden, true);
+  assert.equal(find('#userReview').hidden, true);
+  assert.equal(field.type, 'password');
+  find('#userReveal').click();
+  find('#closeUserDrawer').click();
+  assert.equal(field.type, 'password');
+  assert.equal(field.value, '');
+  find('#lockSession').click();
+  assert.doesNotMatch(getAllFormValues(document), /example\.org|test-token/);
+});
+
+test('late trend errors cannot replace the current range after a refresh or a tab switch', async (context) => {
+  const { dom, get, idle, defer } = await mountDeferredAdmin(context);
+  const { document } = dom.window;
+  document.querySelector('[data-view="overview"]').click();
+  const refresh = defer('traffic-trend');
+  get('refresh').click();
+  await waitFor(() => refresh.signal);
+  const hour = defer('traffic-trend');
+  document.querySelector('[data-trend-range="hour"]').click();
+  await waitFor(() => hour.signal);
+  document.querySelector('[data-trend-range="month"]').click();
+  await new Promise((resolve) => setImmediate(resolve));
+  hour.resolve(createJsonResponse({}, 503));
+  refresh.resolve(createJsonResponse({}, 503));
+  await idle();
+  assert.equal(document.querySelector('[data-trend-range="month"]').getAttribute('aria-selected'), 'true');
+  assert.doesNotMatch(document.body.textContent, /暂时无法加载/);
 });

@@ -1595,6 +1595,10 @@ test('client config reads the device current owner after a concurrent merge', as
     (await updateAdminUserConfig(database, target.userId, { subscriptionUrl: 'https://example.com/target' })).status,
     200
   );
+  const requestId = crypto.randomUUID();
+  const write = () =>
+    updateClientConfigWithRequestId(database, source, sourceSeed, requestId, { ruleProfile: 'subscription' });
+  assert.equal((await (await write()).json()).config.subscriptionUrl, 'https://example.com/source');
   let interceptRead = true;
   const racedDatabase = {
     ...database,
@@ -1630,6 +1634,32 @@ test('client config reads the device current owner after a concurrent merge', as
   assert.equal(body.config.subscriptionUrl, 'https://example.com/target');
   assert.equal(body.profile.userId, source.userId);
   assert.equal(body.profile.name, 'Target');
+  const replay = await (await write()).json();
+  assert.equal(replay.alreadyApplied, true);
+  assert.equal(replay.config.subscriptionUrl, 'https://example.com/target');
+});
+
+test('a device switch between authentication and config access cannot read the new user or write to the previous one', async (context) => {
+  const database = createD1Database();
+  context.after(() => database.close());
+  const seed = crypto.randomUUID();
+  const source = await (await activate(database, { name: 'First', deviceSeed: seed })).json();
+  const target = await (await activate(database, { name: 'Second', deviceSeed: crypto.randomUUID() })).json();
+  await updateAdminUserConfig(database, target.userId, { subscriptionUrl: 'https://example.org/private' });
+
+  database.exec(`CREATE TRIGGER switch_on_heartbeat AFTER UPDATE OF last_seen_at ON devices
+    BEGIN UPDATE devices SET user_id = '${target.userId}' WHERE id = NEW.id; END;`);
+  await assertWorkerError(await getClientConfig(database, source, seed), 409, 'device state changed');
+  database.exec('DROP TRIGGER switch_on_heartbeat');
+  await activate(database, { name: 'First', deviceSeed: seed });
+  database.exec(`CREATE TRIGGER switch_on_claim AFTER INSERT ON device_request_nonces
+    BEGIN UPDATE devices SET user_id = '${target.userId}' WHERE id = NEW.device_id; END;`);
+  const write = await updateClientConfigWithRequestId(database, source, seed, crypto.randomUUID(), {
+    ruleProfile: 'subscription'
+  });
+  await assertWorkerError(write, 409, 'device state changed');
+  assert.equal(database.queryAll('SELECT user_id FROM user_remote_config WHERE user_id = ?', source.userId).length, 0);
+  assert.equal(database.queryAll('SELECT request_id FROM device_request_nonces').length, 0);
 });
 
 test('an orphaned existing user atomically accepts concurrent fresh devices', async (context) => {
@@ -1915,7 +1945,7 @@ test('admin rate limit blocks even a valid token once locked out and recovers af
   );
 });
 
-test('admin page exposes the fixed-viewport management workspace without removed controls', async (context) => {
+test('admin workspace serves a private console with restricted assets and compatible controls', async (context) => {
   const database = createD1Database();
   context.after(() => database.close());
   const response = await worker.fetch(new Request('https://worker.example/admin'), {
@@ -1960,69 +1990,43 @@ test('admin page exposes the fixed-viewport management workspace without removed
   });
   assert.equal(styleResponse.status, 200);
   assert.equal(styleResponse.headers.get('content-type'), 'text/css; charset=utf-8');
-  const styles = await styleResponse.text();
-  assert.match(page, /class="admin-workspace"/);
-  assert.match(page, /id="changeToken"[^>]*aria-expanded="true"/);
-  assert.match(page, /class="management-grid"/);
-  assert.match(page, /<table class="users-table">\s*<colgroup>/);
-  assert.match(styles, /html,\s*body\s*\{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;/);
-  assert.match(styles, /\.view-panel:not\(\[hidden\]\)\s*\{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;/);
-  assert.match(page, /id="trafficPagination"/);
-  assert.match(page, /data-section-switcher="overview"/);
-  assert.match(page, /data-overview-pane="trend"/);
-  assert.match(page, /data-trend-range="hour">分时/);
-  assert.match(page, /data-trend-range="day">日/);
-  assert.match(page, /data-trend-range="month">月/);
-  assert.match(page, /data-stat="todayReported"/);
-  assert.match(page, /class="metric-pair"/);
-  assert.match(page, /<th class="num">上传<\/th><th class="num">下载<\/th>/);
-  assert.match(page, /id="trafficPeriodStartedAt" type="datetime-local"/);
-  assert.match(page, /id="trafficExpiresAt" type="datetime-local"/);
-  assert.match(page, /id="globalCanEditManagedConfig"/);
-  assert.match(
-    page,
-    /id="userCanEditManagedConfig"><option value="inherit">跟随全局<\/option><option value="true">允许<\/option><option value="false">不允许<\/option>/
+  const dom = new JSDOM(page, { runScripts: 'outside-only', url: 'https://worker.example/admin' });
+  context.after(() => dom.window.close());
+  const { document } = dom.window;
+  const style = document.createElement('style');
+  style.textContent = await styleResponse.text();
+  document.head.append(style);
+  dom.window.eval(script);
+  assert.equal(dom.window.getComputedStyle(document.querySelector('.users-table')).tableLayout, 'fixed');
+  assert.equal(document.getElementById('adminWorkspace').hidden, true);
+  assert.equal(document.getElementById('changeToken').getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(
+    [...document.querySelectorAll('[data-trend-range]')].map((b) => b.dataset.trendRange),
+    ['hour', 'day', 'month']
   );
-  assert.match(page, /<h2 class="panel-title">本期流量<\/h2>/);
-  assert.match(page, /<h2 class="panel-title">订阅周期<\/h2>/);
-  assert.doesNotMatch(page, /超额流量|累计上限/);
-  assert.doesNotMatch(script, /exceededBytes/);
-  assert.match(styles, /grid-template-areas:\s*"trend quota"\s*"users ranking"\s*"users anomalies"/);
-  assert.doesNotMatch(page, /实时在线|当日在线/);
-  assert.match(styles, /table\s*\{[^}]*table-layout:\s*fixed;/);
-  assert.match(styles, /\.sort-mark\s*\{[^}]*width:\s*16px;/);
-  assert.doesNotMatch(script, /scrollIntoView\(/);
-  assert.doesNotMatch(styles, /button\[aria-busy="true"\]\s*\{[^}]*padding-right:/);
-  assert.match(script, /let committedToken = '';/);
-  assert.match(script, /const token = tokenOverride \|\| committedToken;/);
-  assert.match(page, /value="ruleset">智能规则/);
-  assert.match(page, /value="subscription">机场规则/);
-  assert.match(page, /id="userCanEditManagedConfig"/);
-  assert.match(page, /data-drawer-tab="merge">合并用户/);
-  assert.match(page, /data-drawer-tab="profile">资料通知/);
-  assert.match(page, /id="userProfileName"[^>]*maxlength="80"/);
-  assert.match(page, /id="activeUserVersion"/);
-  assert.match(page, /id="activeUserReportedAt"/);
-  assert.match(page, /id="userNoticeMessage"[^>]*maxlength="500"/);
-  assert.match(page, /id="userNoticeDuration" type="number" min="5" max="10080" step="5"/);
-  assert.match(page, /id="decreaseUserNoticeDuration" type="button"/);
-  assert.match(page, /id="increaseUserNoticeDuration" type="button"/);
-  assert.match(page, /保存通知/);
-  assert.match(page, /id="broadcastNotice"/);
-  assert.match(page, /id="resetSelectedNotices"/);
-  assert.match(page, /id="broadcastDialog"/);
-  assert.match(page, /id="selectVisibleUsers"/);
-  assert.match(page, /id="noticeReceiptList"/);
-  assert.match(page, /<th>通知<\/th>/);
-  assert.match(page, /class="users-toolbar"[\s\S]*id="broadcastNotice"[\s\S]*<\/div>\s*<div class="table-wrap">/);
-  assert.doesNotMatch(page, /<\/div>\s*<div class="users-selection">/);
-  assert.match(styles, /\.user-list-panel \{\s*display: grid;\s*grid-template-rows: 50px 48px minmax\(0, 1fr\) 46px;/);
-  assert.doesNotMatch(page, /userNoticeExpiresAt/);
-  assert.doesNotMatch(page, /id="activeUserId"/);
-  assert.doesNotMatch(page, /id="userNoticeEnabled"/);
-  assert.doesNotMatch(page, /id="userNoticeState"/);
-  assert.match(page, /id="previewMerge"[^>]*>预览合并/);
-  assert.doesNotMatch(page, /查看、筛选和配置(?:登记)?用户/);
+  assert.deepEqual(
+    [...document.querySelectorAll('[data-drawer-tab]')].map((b) => b.dataset.drawerTab),
+    ['config', 'profile', 'traffic', 'merge']
+  );
+  assert.deepEqual(
+    [...document.getElementById('userCanEditManagedConfig').options].map((o) => o.value),
+    ['inherit', 'true', 'false']
+  );
+  for (const id of ['globalRuleProfile', 'userRuleProfile']) {
+    assert.deepEqual([...document.getElementById(id).options].map((o) => o.value).sort(), ['ruleset', 'subscription']);
+  }
+  for (const id of ['globalSubscription', 'userSubscription', 'token'])
+    assert.equal(document.getElementById(id).type, 'password');
+  for (const id of ['userProfileName', 'userNoticeMessage', 'broadcastNoticeMessage'])
+    assert.equal(document.getElementById(id).maxLength, id === 'userProfileName' ? 80 : 500);
+  for (const id of ['userNoticeDuration', 'broadcastNoticeDuration']) {
+    const input = document.getElementById(id);
+    assert.deepEqual([input.min, input.max, input.step], ['5', '10080', '5']);
+  }
+  for (const id of ['selectFilteredUsers', 'broadcastNotice', 'resetSelectedNotices', 'clearSelection']) {
+    assert.ok(document.getElementById(id).closest('.users-toolbar'));
+  }
+  assert.equal(document.querySelector('#userNoticeExpiresAt,#userNoticeEnabled,#userNoticeState,#activeUserId'), null);
   for (const removed of [
     '兼容机场',
     '本地规则',
@@ -3551,10 +3555,144 @@ test('subscription URL validation strips fragments, rejects userinfo and malform
     .prepare('UPDATE remote_config SET subscription_url = ? WHERE id = 1')
     .bind('https://user:pass@example.com/bad')
     .run();
-  assert.equal(
-    (await (await getClientConfig(database, identity, deviceSeed)).json()).config.subscriptionUrl,
-    undefined
+  await assertWorkerError(await getClientConfig(database, identity, deviceSeed), 409, 'subscription requires review');
+});
+
+test('signed client writes accept exactly the shared desktop URL fixtures without normalizing them to other targets', async (context) => {
+  const database = createD1Database();
+  context.after(() => database.close());
+  const deviceSeed = crypto.randomUUID();
+  const identity = await (await activate(database, { name: 'Desktop', deviceSeed })).json();
+  const addresses = JSON.parse(
+    readFileSync(
+      new URL('../../../native/mygo/internal/biz/testdata/subscription-addresses.json', import.meta.url),
+      'utf8'
+    )
   );
+  for (const subscriptionUrl of addresses.valid) {
+    const response = await updateClientConfig(database, identity, deviceSeed, { subscriptionUrl });
+    assert.equal(response.status, 200, subscriptionUrl);
+    assert.equal((await response.json()).config.subscriptionUrl, subscriptionUrl);
+  }
+  for (const subscriptionUrl of addresses.invalid) {
+    const response = await updateClientConfig(database, identity, deviceSeed, { subscriptionUrl });
+    await assertWorkerError(response, 400, 'invalid subscription url');
+  }
+  const current = await (await getClientConfig(database, identity, deviceSeed)).json();
+  assert.equal(current.config.subscriptionUrl, addresses.valid.at(-1));
+});
+
+test('unsafe personal subscriptions block delivery without inheriting a different source or erasing data', async (context) => {
+  const database = createD1Database();
+  context.after(() => database.close());
+  const seed = crypto.randomUUID();
+  const id = await (await activate(database, { name: 'Alice', deviceSeed: seed })).json();
+  const legacy = 'https://host.internal/sub?key=legacy';
+  const personal = 'https://example.com/alice';
+  await updateAdminConfig(database, { subscriptionUrl: 'https://example.com/global' });
+  await database
+    .prepare('INSERT INTO user_remote_config (user_id, subscription_url, updated_at) VALUES (?, ?, ?)')
+    .bind(id.userId, legacy, new Date().toISOString())
+    .run();
+
+  const read = () => getClientConfig(database, id, seed);
+  await assertWorkerError(await read(), 409, 'subscription requires review');
+  const patched = await (await updateAdminUserConfig(database, id.userId, { preferredRegion: 'tw' })).json();
+  const list = await (await requestAdmin(database, '/api/admin/users')).json();
+  for (const item of [patched.override, patched.effective, list.users[0]]) {
+    assert.equal(item.subscriptionNeedsReview, true);
+    assert.equal(item.subscriptionReviewSource, 'user');
+    assert.equal('subscriptionUrl' in item, false);
+    assert.ok(!JSON.stringify(item).includes(legacy));
+  }
+  const requestId = crypto.randomUUID();
+  const attempt = (payload) => updateClientConfigWithRequestId(database, id, seed, requestId, payload);
+  await assertWorkerError(await attempt({ ruleProfile: 'subscription' }), 409, 'subscription requires review');
+  await updateAdminManagedConfigPermission(database, id.userId, false);
+  await assertWorkerError(await attempt({ subscriptionUrl: personal }), 403, 'managed config editing forbidden');
+  assert.equal(database.queryAll('SELECT * FROM device_request_nonces').length, 0);
+  const [preserved] = database.queryAll('SELECT * FROM user_remote_config');
+  assert.equal(preserved.subscription_url, legacy);
+  assert.equal(preserved.rule_profile, null);
+  assert.equal(preserved.preferred_region, 'tw');
+
+  await updateAdminUserConfig(database, id.userId, { enabled: false });
+  const disabled = await (await read()).json();
+  assert.equal(disabled.config.enabled, false);
+  assert.equal('subscriptionUrl' in disabled.config, false);
+  assert.equal('subscriptionNeedsReview' in disabled.config, false);
+  await updateAdminUserConfig(database, id.userId, { enabled: true });
+  await updateAdminManagedConfigPermission(database, id.userId, true);
+  const repaired = await (await attempt({ subscriptionUrl: personal })).json();
+  assert.equal(repaired.config.subscriptionUrl, personal);
+  assert.equal(repaired.config.preferredRegion, 'tw');
+  assert.equal((await (await read()).json()).config.subscriptionUrl, personal);
+  assert.equal(
+    'subscriptionNeedsReview' in (await (await getAdminUserConfig(database, id.userId)).json()).override,
+    false
+  );
+});
+
+test('unsafe global subscriptions never replace valid overrides and cannot be published by reset or replay', async (context) => {
+  const database = createD1Database();
+  context.after(() => database.close());
+  const seed = crypto.randomUUID();
+  const id = await (await activate(database, { name: 'Alice', deviceSeed: seed })).json();
+  const legacy = 'https://127.0.0.1/sub?key=old';
+  const personal = 'https://example.com/person';
+  const requestId = crypto.randomUUID();
+  const write = () => updateClientConfigWithRequestId(database, id, seed, requestId, { ruleProfile: 'subscription' });
+  const initial = await (await write()).json();
+  initial.config.subscriptionUrl = legacy;
+  await database
+    .prepare('UPDATE device_request_nonces SET response_json = ? WHERE request_id = ?')
+    .bind(JSON.stringify(initial), requestId)
+    .run();
+  await database.prepare('UPDATE remote_config SET subscription_url = ? WHERE id = 1').bind(legacy).run();
+
+  const global = await (await updateAdminConfig(database, { preferredRegion: 'us' })).json();
+  const inherited = await (await getAdminUserConfig(database, id.userId)).json();
+  const list = await (await requestAdmin(database, '/api/admin/users')).json();
+  for (const item of [global.config, inherited.effective, list.users[0]]) {
+    assert.equal(item.subscriptionReviewSource, 'global');
+    assert.equal('subscriptionUrl' in item, false);
+  }
+  assert.equal(database.queryAll('SELECT subscription_url FROM remote_config')[0].subscription_url, legacy);
+  await assertWorkerError(await write(), 409, 'subscription requires review');
+  await assertWorkerError(await getClientConfig(database, id, seed), 409, 'subscription requires review');
+  const replaced = await (await updateAdminUserConfig(database, id.userId, { subscriptionUrl: personal })).json();
+  assert.equal(replaced.effective.subscriptionUrl, personal);
+  assert.equal('subscriptionNeedsReview' in replaced.effective, false);
+  const listed = await (await requestAdmin(database, '/api/admin/users')).json();
+  assert.equal('subscriptionNeedsReview' in listed.users[0], false);
+  assert.ok(!JSON.stringify(listed).includes(personal));
+  for (const path of ['/api/admin/config/sync-users', '/api/admin/users/' + id.userId + '/config/reset']) {
+    await assertWorkerError(
+      await requestAdmin(database, path, { method: 'POST' }),
+      409,
+      'subscription requires review'
+    );
+  }
+  await assertWorkerError(
+    await updateAdminUserConfig(database, id.userId, { subscriptionUrl: null }),
+    409,
+    'subscription requires review'
+  );
+  await assertWorkerError(
+    await updateClientConfig(database, id, seed, { subscriptionUrl: null }),
+    409,
+    'subscription requires review'
+  );
+  const replay = await (await write()).json();
+  assert.equal(replay.alreadyApplied, true);
+  assert.equal(replay.config.subscriptionUrl, personal);
+  assert.equal((await (await getClientConfig(database, id, seed)).json()).config.subscriptionUrl, personal);
+
+  const next = 'https://example.com/fixed';
+  await updateAdminConfig(database, { subscriptionUrl: next });
+  const published = await requestAdmin(database, '/api/admin/config/sync-users', { method: 'POST' });
+  assert.equal((await published.json()).clearedUsers, 1);
+  assert.equal((await (await getClientConfig(database, id, seed)).json()).config.subscriptionUrl, next);
 });
 
 test('POST /api/config never commits completed_at on failed writes and reclaims expired nonces', async (context) => {

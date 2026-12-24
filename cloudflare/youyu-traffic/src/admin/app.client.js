@@ -10,12 +10,12 @@
    * @typedef {'asc' | 'desc'} SortDirection
    * @typedef {'follow' | 'custom' | 'disabled'} UserConfigMode
    * @typedef {{ enabled?: boolean, revision?: number, message?: string, tone?: string, expiresAt?: string, acknowledgedCount?: number, deviceCount?: number }} UserNoticeSummary
-   * @typedef {{ id?: string, name?: string, subscriptionState?: string, latestAppVersion?: string, appVersionReportedAt?: string, devices?: number, deviceRecords?: number, uploadBytes?: number, downloadBytes?: number, anomalies?: number, lastSeenAt?: string, notice?: UserNoticeSummary | null }} UserRecord
+   * @typedef {{ id?: string, name?: string, subscriptionState?: string, subscriptionNeedsReview?: boolean, subscriptionReviewSource?: 'global' | 'user', latestAppVersion?: string, appVersionReportedAt?: string, devices?: number, deviceRecords?: number, uploadBytes?: number, downloadBytes?: number, anomalies?: number, lastSeenAt?: string, notice?: UserNoticeSummary | null }} UserRecord
    * @typedef {{ userId?: string, userName?: string, deviceId?: string, deviceName?: string, date?: string, uploadBytes?: number, downloadBytes?: number, reason?: string, createdAt?: string }} AnomalyRecord
    * @typedef {{ trafficLimitBytes: number, uploadBytes: number, downloadBytes: number, usedBytes: number, remainingBytes: number, usagePercent: number, trafficPeriodStartedAt: string, trafficExpiresAt: string }} QuotaState
    * @typedef {{ key: string, label: string, uploadBytes: number, downloadBytes: number }} TrendPoint
    * @typedef {{ date?: string, deviceId?: string, deviceName?: string, uploadBytes?: number, downloadBytes?: number }} TrafficRow
-   * @typedef {{ enabled?: boolean, canEditManagedConfig?: boolean, subscriptionUrl?: string | null, ruleProfile?: string, preferredRegion?: string, regionFallback?: string, version?: number }} AdminConfig
+   * @typedef {{ enabled?: boolean, canEditManagedConfig?: boolean, subscriptionUrl?: string | null, subscriptionNeedsReview?: boolean, subscriptionReviewSource?: 'global' | 'user', ruleProfile?: string, preferredRegion?: string, regionFallback?: string, version?: number }} AdminConfig
    * @typedef {{ deviceName?: string, acknowledgedAt?: string | null }} NoticeReceipt
    * @typedef {{ notice?: UserNoticeSummary | null, acknowledgements?: NoticeReceipt[], acknowledgedCount?: number, deviceCount?: number }} UserNoticeResponse
    * @typedef {{ targetUserId: string, conflict: boolean, source: UserRecord | null, target: UserRecord | null }} MergePreviewState
@@ -146,7 +146,7 @@
     activeUserTrafficRows: [],
     userTrafficPage: 1,
     userTrafficPageSize: 8,
-    overviewSection: 'users',
+    overviewSection: 'trend',
     configSection: 'global',
     anomalySection: 'records',
     activeRequests: 0,
@@ -210,6 +210,12 @@
   const changeTokenButton = requireById('changeToken', HTMLButtonElement);
   const refreshButton = requireById('refresh', HTMLButtonElement);
   const lockSessionButton = requireById('lockSession', HTMLButtonElement);
+  /** @type {Map<HTMLInputElement,string>} */
+  const loadedLinks = new Map();
+  const reviewLink = requireById('reviewSubscriptions', HTMLButtonElement);
+  const clearSelection = requireById('clearSelection', HTMLButtonElement);
+  const trendDown = requireById('trendDown', HTMLElement);
+  const trendUp = requireById('trendUp', HTMLElement);
   const statusEl = requireById('status', HTMLElement);
   const pageTitle = requireById('pageTitle', HTMLElement);
   const toast = requireById('toast', HTMLElement);
@@ -319,12 +325,30 @@
   /** @type {HTMLElement | null} */
   let drawerReturnFocus = null;
   let sessionSequence = 0;
+  let sessionRequests = new AbortController();
+  /** @type {AbortController | undefined} */
+  let detailRequests;
+  let editRevision = 0;
+  let pendingWrites = 0;
+
+  function markEdit() {
+    editRevision += 1;
+  }
+
+  for (const root of [drawerContent, requireById('viewConfig', HTMLElement)]) {
+    root.addEventListener('input', markEdit);
+    root.addEventListener('change', markEdit);
+  }
+  window.addEventListener('pagehide', () => clearSession());
 
   let committedToken = '';
 
   authPanel.addEventListener('submit', (event) => {
     event.preventDefault();
-    runAction(loginButton, '验证中', authenticate);
+    if (loginButton.disabled) return;
+    const token = tokenInput.value.trim();
+    if (committedToken && token) clearSession();
+    runAction(loginButton, '验证中', () => authenticate(token));
   });
   changeTokenButton.addEventListener('click', () => setAuthPanelOpen(authPanel.hidden));
   refreshButton.addEventListener('click', () => runAction(refreshButton, '刷新中', () => loadAll(true)));
@@ -510,6 +534,24 @@
       renderUsers();
     });
   });
+  reviewLink.addEventListener('click', () => {
+    if (globalSubscriptionEl.dataset.review === 'global') {
+      state.configSection = 'global';
+      setView('config');
+      syncSectionSwitcher('config');
+      globalSubscriptionEl.focus();
+      return;
+    }
+    userSearch.value = '';
+    userSubscriptionFilter.value = '待修复';
+    userAnomalyFilter.value = '';
+    setView('users');
+    resetUserPageAndRender();
+  });
+  clearSelection.addEventListener('click', () => {
+    state.selectedUserIds.clear();
+    renderUsers();
+  });
   userSearch.addEventListener('input', resetUserPageAndRender);
   userSubscriptionFilter.addEventListener('change', resetUserPageAndRender);
   userAnomalyFilter.addEventListener('change', resetUserPageAndRender);
@@ -539,8 +581,8 @@
     renderAnomalies();
   });
 
-  async function authenticate() {
-    const token = tokenInput.value.trim();
+  /** @param {string} token */
+  async function authenticate(token) {
     tokenInput.value = '';
     if (!token) {
       if (!committedToken) clearSession('请输入管理令牌');
@@ -577,6 +619,20 @@
   function clearSession(statusMessage) {
     committedToken = '';
     sessionSequence += 1;
+    sessionRequests.abort();
+    sessionRequests = new AbortController();
+    detailRequests?.abort();
+    detailRequests = undefined;
+    pendingWrites = 0;
+    state.activeRequests = 0;
+    adminShell.setAttribute('aria-busy', 'false');
+    queryButtonAll('button[aria-busy="true"]').forEach((button) => {
+      button.removeAttribute('aria-busy');
+      button.disabled = false;
+    });
+    window.clearTimeout(toastTimer);
+    toast.textContent = '';
+    toast.classList.remove('is-visible');
     tokenInput.value = '';
 
     state.users = [];
@@ -639,10 +695,17 @@
   }
 
   function resetSensitiveDom() {
+    reviewLink.hidden = true;
+    reviewLink.textContent = '';
+    trendUp.textContent = trendDown.textContent = '—';
+    resetSubscription('global', {});
+    resetSubscription('user', {});
+    queryHtmlAll('[data-quota-caption]').forEach((element) => (element.textContent = '剩余流量'));
+    queryHtmlAll('[data-quota-balance]').forEach((element) => element.classList.remove('danger-text'));
     STAT_KEYS.forEach((statKey) => setStat(statKey, '—'));
     queryHtmlAll('[data-quota-donut]').forEach((donut) => {
       donut.style.setProperty('--ring', '0');
-      donut.classList.remove('warning');
+      donut.classList.remove('warning', 'excess');
     });
     queryHtmlAll('[data-quota-percent]').forEach((element) => {
       element.textContent = '0%';
@@ -679,6 +742,7 @@
     userSubscriptionFilter.value = '';
     userAnomalyFilter.value = '';
     userSelectionCount.textContent = '已选 0 人';
+    clearSelection.disabled = true;
     selectVisibleUsers.checked = false;
     selectVisibleUsers.indeterminate = false;
     broadcastNoticeButton.disabled = true;
@@ -752,16 +816,27 @@
 
   /** @param {ViewName} view */
   function setView(view) {
+    if (state.view !== view) {
+      maskLink('global');
+      maskLink('user');
+      document.documentElement.scrollTop = 0;
+    }
     state.view = view;
-    queryButtonAll('[data-view]').forEach((button) =>
-      button.classList.toggle('is-active', button.dataset.view === view)
-    );
+    queryButtonAll('[data-view]').forEach((button) => {
+      const current = button.dataset.view === view;
+      button.classList.toggle('is-active', current);
+      if (current) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
     queryHtmlAll('[data-view-panel]').forEach((panel) => {
       panel.hidden = panel.dataset.viewPanel !== view;
     });
     pageTitle.textContent = viewMeta[view].title;
     setStatus('');
-    if (view !== 'users') closeDrawerOverlay();
+    if (view !== 'users' && (state.activeUserId || detailRequests)) {
+      drawerReturnFocus = null;
+      closeUserContext();
+    }
     scheduleViewportLayout();
   }
 
@@ -856,6 +931,7 @@
   async function selectTrafficTrendRange(range) {
     if (!committedToken || range === state.trafficTrend.range) return;
     const session = sessionSequence;
+    const sequence = ++state.trafficTrend.requestSequence;
     state.trafficTrend.range = range;
     state.trafficTrend.activeIndex = -1;
     state.trafficTrend.error = '';
@@ -864,13 +940,17 @@
     renderTrafficTrend();
     if (!state.trafficTrend.cache[range]) {
       try {
-        await loadTrafficTrend(undefined, range);
+        const points = await fetchTrafficTrend(undefined, range);
+        if (session !== sessionSequence || sequence !== state.trafficTrend.requestSequence) return;
+        applyTrafficTrend(range, points);
+        renderTrafficTrend();
       } catch (error) {
         if (isSessionLockedError(error) || session !== sessionSequence) return;
         if (isAuthError(error)) {
           showToast(formatAdminError(error), true);
           return;
         }
+        if (sequence !== state.trafficTrend.requestSequence) return;
         state.trafficTrend.error = '暂时无法加载';
         renderTrafficTrend();
       }
@@ -880,10 +960,7 @@
   /** @param {SectionGroup} group */
   function syncSectionSwitcher(group) {
     const active = getSectionState(group);
-    const compact =
-      group === 'overview'
-        ? mediaMatches('(max-width:1279px), (max-height:700px)')
-        : mediaMatches('(max-width:900px), (max-height:700px)');
+    const compact = mediaMatches('(max-width: 1000px)');
     queryButtonAll('[data-' + group + '-section]').forEach((button) => {
       const selected = button.getAttribute('data-' + group + '-section') === active;
       button.classList.toggle('is-active', selected);
@@ -913,6 +990,12 @@
     let profile = height >= 850 ? { users: 10, anomalies: 8, traffic: 8 } : { users: 8, anomalies: 6, traffic: 6 };
     if (width <= 700) {
       profile = height >= 800 ? { users: 8, anomalies: 8, traffic: 8 } : { users: 6, anomalies: 6, traffic: 6 };
+    } else if (width > 1000) {
+      const toolbar = width <= 1190 ? 50 : 0;
+      profile.users = Math.min(
+        25,
+        Math.max(4, Math.floor((height - (height < 790 ? 321 : 404) - toolbar) / (height < 790 ? 42 : 48)))
+      );
     }
     if (width <= 430 && height < 700) profile = { users: 4, anomalies: 4, traffic: 4 };
     return profile;
@@ -1004,33 +1087,37 @@
     try {
       return await action();
     } catch (error) {
-      if (isSessionLockedError(error)) return undefined;
+      if (isSessionLockedError(error) || session !== sessionSequence) return undefined;
       const message = formatAdminError(error);
-      if (isAuthError(error)) {
-        if (session === sessionSequence) clearSession(message);
-        showToast(message, true);
-        return undefined;
+      if (isApiError(error) && error.data?.code === 'INVALID_SUBSCRIPTION_URL') {
+        if (button === saveGlobalButton) setFieldError(globalSubscriptionEl, globalSubscriptionError, message);
+        if (button === saveUserConfigButton) setFieldError(userSubscriptionEl, userSubscriptionError, message);
       }
-      if (session !== sessionSequence) return undefined;
       setStatus(message);
       showToast(message, true);
       return undefined;
     } finally {
-      state.activeRequests = Math.max(0, state.activeRequests - 1);
-      adminShell.setAttribute('aria-busy', state.activeRequests ? 'true' : 'false');
-      if (button) {
-        button.removeAttribute('aria-busy');
-        if (button === refreshButton || button === lockSessionButton) button.disabled = adminWorkspace.hidden;
-        else if (button === broadcastNoticeButton || button === resetSelectedNoticesButton) {
-          button.disabled = adminWorkspace.hidden || getSelectedUserIds().length === 0;
-        } else if (button === previewMergeButton) {
-          button.disabled = adminWorkspace.hidden || !state.activeUserId || !mergeTargetEl.value;
-        } else if (button !== confirmMergeButton) {
-          button.disabled = false;
-        }
-      }
-      updateMergeConfirmState();
+      if (session === sessionSequence) finishAction(button);
     }
+  }
+
+  /** @param {HTMLButtonElement | null} button */
+  function finishAction(button) {
+    state.activeRequests -= 1;
+    adminShell.setAttribute('aria-busy', state.activeRequests ? 'true' : 'false');
+    if (button) {
+      button.removeAttribute('aria-busy');
+      if (button === refreshButton || button === lockSessionButton) button.disabled = adminWorkspace.hidden;
+      else if (button === syncGlobalUsersButton) updateReviewLink();
+      else if (button === broadcastNoticeButton || button === resetSelectedNoticesButton) {
+        button.disabled = adminWorkspace.hidden || getSelectedUserIds().length === 0;
+      } else if (button === previewMergeButton) {
+        button.disabled = adminWorkspace.hidden || !state.activeUserId || !mergeTargetEl.value;
+      } else if (button !== confirmMergeButton) {
+        button.disabled = false;
+      }
+    }
+    updateMergeConfirmState();
   }
 
   /**
@@ -1047,10 +1134,23 @@
       { authorization: 'Bearer ' + token },
       options && options.headers ? options.headers : {}
     );
-    const response = await fetch(path, Object.assign({}, options || {}, { headers: headers }));
-    if (session !== sessionSequence) throw createSessionLockedError();
-    const text = await response.text();
-    if (session !== sessionSequence) throw createSessionLockedError();
+    const signal = options?.signal || sessionRequests.signal;
+    if (signal.aborted) throw createSessionLockedError();
+    const writing = options?.method === 'POST';
+    if (writing) {
+      pendingWrites += 1;
+      markEdit();
+    }
+    let response;
+    let text;
+    try {
+      response = await fetch(path, { ...options, headers, signal });
+      if (signal.aborted || session !== sessionSequence) throw createSessionLockedError();
+      text = await response.text();
+    } finally {
+      if (writing && session === sessionSequence) pendingWrites -= 1;
+    }
+    if (signal.aborted || session !== sessionSequence) throw createSessionLockedError();
     const data = parseJson(text);
     if (!response.ok) {
       const error = /** @type {AdminApiError} */ (new Error(formatApiError(response.status, data)));
@@ -1069,9 +1169,10 @@
    * @param {string} path
    * @param {string} field
    * @param {string} [tokenOverride]
+   * @param {AbortSignal} [signal]
    * @returns {Promise<T[]>}
    */
-  async function loadPagedCollection(path, field, tokenOverride) {
+  async function loadPagedCollection(path, field, tokenOverride, signal) {
     const session = sessionSequence;
     /** @type {T[]} */
     const rows = [];
@@ -1080,7 +1181,7 @@
       const separator = path.includes('?') ? '&' : '?';
       const data = await api(
         path + separator + 'limit=' + ADMIN_API_PAGE_SIZE + '&offset=' + offset,
-        undefined,
+        { signal },
         tokenOverride
       );
       if (session !== sessionSequence) throw createSessionLockedError();
@@ -1105,10 +1206,17 @@
    * @param {string} [tokenOverride]
    */
   async function loadAll(refreshActive, tokenOverride) {
+    if (refreshActive && pendingWrites) {
+      setStatus('正在保存，请稍后刷新');
+      return;
+    }
     const session = sessionSequence;
+    const edits = editRevision;
+    const userSequence = state.userLoadSequence;
     const isInitialLogin = Boolean(tokenOverride && adminWorkspace.hidden);
-    const selectedId = refreshActive ? state.activeUserId : '';
+    const selectedId = refreshActive && !detailRequests && state.view === 'users' ? state.activeUserId : '';
     const requestedRange = state.trafficTrend.range;
+    const trendSequence = state.trafficTrend.requestSequence;
     try {
       const configData = await api('/api/admin/config', undefined, tokenOverride);
       if (session !== sessionSequence) return;
@@ -1125,25 +1233,31 @@
         trendRequest
       ]);
       if (session !== sessionSequence) return;
+      if (refreshActive && editRevision !== edits) {
+        setStatus('已保留编辑内容，请稍后刷新');
+        return;
+      }
       if (tokenOverride) committedToken = tokenOverride;
-      if (refreshActive) state.trafficTrend.cache = {};
+      if (refreshActive && trendSequence === state.trafficTrend.requestSequence) state.trafficTrend.cache = {};
       applyGlobalConfig(configData);
       applyUsers(users);
       applyAnomalies(anomalies);
       applyTrafficLimit(trafficLimitData);
-      if (trendPoints) {
-        applyTrafficTrend(requestedRange, trendPoints);
-      } else {
-        state.trafficTrend.points = [];
-        state.trafficTrend.error = '暂时无法加载';
-        state.trafficTrend.activeIndex = -1;
+      if (trendSequence === state.trafficTrend.requestSequence) {
+        if (trendPoints) {
+          applyTrafficTrend(requestedRange, trendPoints);
+        } else {
+          state.trafficTrend.points = [];
+          state.trafficTrend.error = '暂时无法加载';
+          state.trafficTrend.activeIndex = -1;
+        }
       }
       renderAll();
-      if (selectedId) {
+      if (selectedId && state.view === 'users' && isCurrentUserContext(selectedId, userSequence)) {
         const selected = state.users.find((user) => user.id === selectedId);
         if (selected && selected.id) {
-          await loadUserOverview(selected.id, selected.name || '未命名');
-          if (session !== sessionSequence) return;
+          await loadUserOverview(selected.id, selected.name || '未命名', true);
+          if (session !== sessionSequence || editRevision !== edits || state.activeUserId !== selectedId) return;
         } else {
           closeUserContext();
         }
@@ -1166,7 +1280,7 @@
     const config = /** @type {AdminConfig} */ (asRecord(data.config) || {});
     globalEnabledEl.value = config.enabled === false ? 'false' : 'true';
     globalCanEditManagedConfigEl.value = config.canEditManagedConfig === false ? 'false' : 'true';
-    globalSubscriptionEl.value = typeof config.subscriptionUrl === 'string' ? config.subscriptionUrl : '';
+    resetSubscription('global', config);
     globalRuleProfileEl.value = normalizeRuleProfile(config.ruleProfile);
     globalPreferredRegionEl.value = normalizePreferredRegion(config.preferredRegion);
     globalRegionFallbackEl.value = normalizeRegionFallback(config.regionFallback);
@@ -1178,6 +1292,7 @@
   /** @param {UserRecord[]} users */
   function applyUsers(users) {
     state.users = users;
+    updateReviewLink();
     populateMergeTargets();
     if (state.mergePreviewState) resetMergePreview();
   }
@@ -1241,20 +1356,6 @@
     return rawPoints.map(normalizeTrendPoint).filter(/** @returns {point is TrendPoint} */ (point) => point !== null);
   }
 
-  /**
-   * @param {string} [tokenOverride]
-   * @param {TrendRange} [range]
-   */
-  async function loadTrafficTrend(tokenOverride, range) {
-    const session = sessionSequence;
-    const requestedRange = range || state.trafficTrend.range;
-    const sequence = ++state.trafficTrend.requestSequence;
-    const points = await fetchTrafficTrend(tokenOverride, requestedRange);
-    if (session !== sessionSequence || sequence !== state.trafficTrend.requestSequence) return;
-    applyTrafficTrend(requestedRange, points);
-    renderTrafficTrend();
-  }
-
   function renderAll() {
     renderDashboardMetrics();
     renderQuota();
@@ -1283,14 +1384,17 @@
   }
 
   function renderQuota() {
-    const quota = Object.assign({}, state.quota);
-    const ring = Math.min(100, Math.max(0, quota.usagePercent));
+    const quota = state.quota;
+    const extra = Math.max(0, quota.usedBytes - quota.trafficLimitBytes);
+    const percent = extra ? (quota.usedBytes / quota.trafficLimitBytes) * 100 : quota.usagePercent;
+    const ring = Math.min(100, Math.max(0, percent));
     queryHtmlAll('[data-quota-donut]').forEach((donut) => {
       donut.style.setProperty('--ring', String(ring));
-      donut.classList.toggle('warning', quota.usagePercent >= 80);
+      donut.classList.toggle('warning', percent >= 80);
+      donut.classList.toggle('excess', extra > 0);
     });
     queryHtmlAll('[data-quota-percent]').forEach((element) => {
-      element.textContent = formatPercent(quota.usagePercent);
+      element.textContent = formatPercent(percent);
     });
     queryHtmlAll('[data-quota-limit]').forEach((element) => {
       element.textContent = formatQuotaLimit(quota.trafficLimitBytes);
@@ -1302,7 +1406,11 @@
       element.textContent = formatQuotaLimit(quota.trafficLimitBytes);
     });
     queryHtmlAll('[data-quota-balance]').forEach((element) => {
-      element.textContent = formatBytes(quota.remainingBytes);
+      element.textContent = formatBytes(extra || quota.remainingBytes);
+      element.classList.toggle('danger-text', extra > 0);
+    });
+    queryHtmlAll('[data-quota-caption]').forEach((element) => {
+      element.textContent = extra ? '已超出' : '剩余流量';
     });
     queryHtmlAll('[data-quota-start]').forEach((element) => {
       element.textContent = formatShanghaiDateTime(quota.trafficPeriodStartedAt);
@@ -1324,6 +1432,7 @@
     trafficTrendChart.setAttribute('height', String(height));
     const points = state.trafficTrend.points;
     if (state.trafficTrend.error || !points.length) {
+      trendDown.textContent = trendUp.textContent = '—';
       trafficTrendChart.replaceChildren();
       appendSvgElement(
         trafficTrendChart,
@@ -1341,7 +1450,7 @@
       return;
     }
 
-    const margins = { left: 44, right: 12, top: 10, bottom: 24 };
+    const margins = { left: 45, right: 8, top: 27, bottom: 24 };
     const plotWidth = Math.max(1, width - margins.left - margins.right);
     const plotHeight = Math.max(1, height - margins.top - margins.bottom);
     const maximum = Math.max(0, ...points.flatMap((point) => [point.uploadBytes, point.downloadBytes]));
@@ -1430,6 +1539,8 @@
 
     const uploadTotal = points.reduce((sum, point) => sum + point.uploadBytes, 0);
     const downloadTotal = points.reduce((sum, point) => sum + point.downloadBytes, 0);
+    trendDown.textContent = formatBytes(downloadTotal);
+    trendUp.textContent = formatBytes(uploadTotal);
     const rangeLabel =
       state.trafficTrend.range === 'hour' ? '分时' : state.trafficTrend.range === 'month' ? '月' : '日';
     trafficTrendDescription.textContent =
@@ -1470,8 +1581,8 @@
     const points = state.trafficTrend.points;
     if (!points.length) return;
     const rect = trafficTrendPlot.getBoundingClientRect();
-    const plotWidth = Math.max(1, rect.width - 56);
-    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left - 44) / plotWidth));
+    const plotWidth = Math.max(1, rect.width - 53);
+    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left - 45) / plotWidth));
     const index = points.length === 1 ? 0 : Math.round(ratio * (points.length - 1));
     if (index === state.trafficTrend.activeIndex) return;
     state.trafficTrend.activeIndex = index;
@@ -1558,12 +1669,11 @@
   /** @param {number} length */
   function trendLabelIndexes(length) {
     if (length <= 1) return [0];
-    const step = Math.max(1, Math.ceil((length - 1) / 5));
-    /** @type {number[]} */
-    const indexes = [];
-    for (let index = 0; index < length; index += step) indexes.push(index);
-    if (indexes[indexes.length - 1] !== length - 1) indexes.push(length - 1);
-    return indexes;
+    const segments = Math.min(
+      length - 1,
+      Math.max(1, Math.min(6, Math.floor((trafficTrendPlot.clientWidth - 60) / 78)))
+    );
+    return Array.from({ length: segments + 1 }, (_, index) => Math.round((index * (length - 1)) / segments));
   }
 
   function renderTrafficRanking() {
@@ -1585,7 +1695,7 @@
       row.append(
         createTextElement('span', 'rank-index', String(index + 1)),
         button,
-        createBarTrack(Math.max(4, (totalBytes(user) / maximum) * 100)),
+        createBarTrack((totalBytes(user) / maximum) * 100),
         createTextElement('span', 'rank-value', formatBytes(totalBytes(user)))
       );
       trafficRankingEl.appendChild(row);
@@ -1649,11 +1759,11 @@
     if (kind === 'ranking') {
       const body = panel.querySelector('.panel-body');
       const available = body ? body.clientHeight : 0;
-      return available > 40 ? Math.max(1, Math.min(maximum, Math.floor((available + 9) / 34))) : fallback;
+      return available > 40 ? Math.max(1, Math.min(maximum, Math.floor((available - 5) / 34))) : fallback;
     }
     const wrap = panel.querySelector('.table-wrap');
     const available = wrap ? wrap.clientHeight : 0;
-    const rowHeight = kind === 'users' ? 36 : 40;
+    const rowHeight = 38;
     return available > rowHeight * 2
       ? Math.max(1, Math.min(maximum, Math.floor((available - rowHeight) / rowHeight)))
       : fallback;
@@ -1670,9 +1780,9 @@
     const anomaly = userAnomalyFilter.value;
     return state.users
       .filter((user) => {
-        const haystack = String(user.name || '');
+        const haystack = [user.name, formatAppVersion(user.latestAppVersion)].join(' ');
         if (search && !haystack.toLocaleLowerCase('zh-CN').includes(search)) return false;
-        if (subscription && user.subscriptionState !== subscription) return false;
+        if (subscription && subscriptionLabel(user) !== subscription) return false;
         const count = nonNegativeNumber(user.anomalies);
         if (anomaly === 'has' && count <= 0) return false;
         if (anomaly === 'none' && count > 0) return false;
@@ -1714,11 +1824,14 @@
         checkbox.addEventListener('click', (event) => event.stopPropagation());
         checkbox.addEventListener('change', (event) => {
           event.stopPropagation();
-          setUserSelected(userId, checkbox.checked);
+          if (!userId) return;
+          if (checkbox.checked) state.selectedUserIds.add(userId);
+          else state.selectedUserIds.delete(userId);
+          updateUserSelectionUi(visible);
         });
         selectCell.appendChild(checkbox);
         appendTableCell(row, displayName, 'name-cell', displayName);
-        appendTableCell(row).appendChild(createSubscriptionBadge(user.subscriptionState));
+        appendTableCell(row).appendChild(createSubscriptionBadge(subscriptionLabel(user)));
         appendTableCell(
           row,
           formatAppVersion(user.latestAppVersion),
@@ -1746,6 +1859,7 @@
           if (event.target instanceof Element && !event.target.closest('button')) open();
         });
         row.addEventListener('keydown', (event) => {
+          if (event.target !== row) return;
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
             open();
@@ -1760,7 +1874,7 @@
     }
     userCountEl.textContent = state.users.length + ' 个用户';
     userPageSummary.textContent =
-      filtered.length + ' 条' + (filtered.length ? ' · ' + state.userPage + '/' + totalPages + ' 页' : '');
+      filtered.length + ' 条' + (filtered.length ? '，' + state.userPage + '/' + totalPages + ' 页' : '');
     renderPagination(userPagination, state.userPage, totalPages, (page) => {
       state.userPage = page;
       renderUsers();
@@ -1787,9 +1901,19 @@
   /**
    * @param {string} userId
    * @param {string} name
+   * @param {boolean} [refresh]
    */
-  async function loadUserOverview(userId, name) {
+  async function loadUserOverview(userId, name, refresh = false) {
     if (!userId) return;
+    if (!refresh && state.activeUserId === userId && userDrawer.classList.contains('is-open')) {
+      await refreshActiveUserNotice(true);
+      setStatus('');
+      return;
+    }
+    if (state.activeUserId && state.activeUserId !== userId) {
+      drawerReturnFocus = null;
+      closeUserContext();
+    }
     if (
       !userDrawer.classList.contains('is-open') &&
       document.activeElement instanceof HTMLElement &&
@@ -1799,15 +1923,32 @@
     }
     const session = sessionSequence;
     const sequence = ++state.userLoadSequence;
-    const [configResponse, trafficRows, profileResponse, noticeResponse] = await Promise.all([
-      api('/api/admin/users/' + encodeURIComponent(userId) + '/config'),
-      /** @type {Promise<TrafficRow[]>} */ (
-        loadPagedCollection('/api/admin/users/' + encodeURIComponent(userId) + '/traffic', 'rows')
-      ),
-      api('/api/admin/users/' + encodeURIComponent(userId) + '/profile'),
-      api('/api/admin/users/' + encodeURIComponent(userId) + '/notice')
-    ]);
-    if (session !== sessionSequence || sequence !== state.userLoadSequence) return;
+    const edits = editRevision;
+    detailRequests?.abort();
+    const controller = new AbortController();
+    detailRequests = controller;
+    const { signal } = controller;
+    const base = '/api/admin/users/' + encodeURIComponent(userId);
+    const responses = await Promise.all([
+      api(base + '/config', { signal }),
+      /** @type {Promise<TrafficRow[]>} */ (loadPagedCollection(base + '/traffic', 'rows', undefined, signal)),
+      api(base + '/profile', { signal }),
+      api(base + '/notice', { signal })
+    ])
+      .catch((error) => {
+        if (signal.aborted) return;
+        controller.abort();
+        throw error;
+      })
+      .finally(() => {
+        if (detailRequests === controller) detailRequests = undefined;
+      });
+    if (!responses || signal.aborted || session !== sessionSequence || sequence !== state.userLoadSequence) return;
+    if (refresh && edits !== editRevision) {
+      setStatus('已保留编辑内容，请稍后刷新');
+      return;
+    }
+    const [configResponse, trafficRows, profileResponse, noticeResponse] = responses;
     const user = state.users.find((entry) => entry.id === userId) || { id: userId, name: name };
     state.activeUserId = userId;
     state.activeUserName = name;
@@ -1820,7 +1961,7 @@
     renderUserManagement(profileUser, /** @type {UserNoticeResponse} */ (noticeResponse));
     drawerPlaceholder.hidden = true;
     drawerContent.hidden = false;
-    setDrawerTab('config');
+    if (!refresh) setDrawerTab('config');
     populateMergeTargets();
     resetMergePreview();
     revealSelectedUser(userId);
@@ -1876,7 +2017,7 @@
   }
 
   function syncDrawerMode() {
-    const modal = mediaMatches('(max-width: 1420px)') && userDrawer.classList.contains('is-open');
+    const modal = mediaMatches('(max-width: 1639px)') && userDrawer.classList.contains('is-open');
     document.body.classList.toggle('drawer-modal', modal);
     userDrawer.setAttribute('aria-modal', modal ? 'true' : 'false');
     drawerBackgroundElements.forEach((element) => {
@@ -1917,6 +2058,8 @@
   }
 
   function closeUserContext() {
+    resetSubscription('user', {});
+    detailRequests?.abort();
     const returnFocus = drawerReturnFocus;
     state.userLoadSequence += 1;
     state.activeUserId = '';
@@ -1999,6 +2142,7 @@
 
   /** @param {number} delta */
   function adjustUserNoticeDuration(delta) {
+    markEdit();
     const current = parseUserNoticeDuration(userNoticeDuration.value);
     const base = current === null ? USER_NOTICE_DEFAULT_DURATION_MINUTES : current;
     const next = Math.min(USER_NOTICE_MAX_DURATION_MINUTES, Math.max(USER_NOTICE_MIN_DURATION_MINUTES, base + delta));
@@ -2058,17 +2202,6 @@
       .map((user) => user.id || '');
   }
 
-  /**
-   * @param {string} userId
-   * @param {boolean} selected
-   */
-  function setUserSelected(userId, selected) {
-    if (!userId) return;
-    if (selected) state.selectedUserIds.add(userId);
-    else state.selectedUserIds.delete(userId);
-    renderUsers();
-  }
-
   /** @param {boolean} selected */
   function toggleVisibleUserSelection(selected) {
     getFilteredSortedUsers()
@@ -2090,8 +2223,9 @@
 
   /** @param {UserRecord[]} visible */
   function updateUserSelectionUi(visible) {
-    const selectedCount = getSelectedUserIds().length;
+    const selectedCount = state.selectedUserIds.size;
     userSelectionCount.textContent = '已选 ' + selectedCount + ' 人';
+    clearSelection.disabled = selectedCount === 0;
     broadcastNoticeButton.disabled = selectedCount === 0;
     resetSelectedNoticesButton.disabled = selectedCount === 0;
     const visibleIds = visible.filter((user) => Boolean(user.id));
@@ -2100,10 +2234,17 @@
     selectVisibleUsers.indeterminate = selectedVisible > 0 && selectedVisible < visibleIds.length;
   }
 
+  /** @param {string[]} userIds */
+  function selectionSummary(userIds) {
+    const filtered = new Set(getFilteredSortedUsers().map((user) => user.id));
+    const outside = userIds.filter((id) => !filtered.has(id)).length;
+    return userIds.length + ' 人' + (outside ? '，包含筛选外的 ' + outside + ' 人' : '');
+  }
+
   function openBroadcastDialog() {
-    const count = getSelectedUserIds().length;
-    if (!count) return;
-    broadcastTargetSummary.textContent = '发给 ' + count + ' 人';
+    const userIds = getSelectedUserIds();
+    if (!userIds.length) return;
+    broadcastTargetSummary.textContent = '发给 ' + selectionSummary(userIds);
     broadcastNoticeTone.value = 'info';
     broadcastNoticeDuration.value = String(USER_NOTICE_DEFAULT_DURATION_MINUTES);
     broadcastNoticeMessage.value = '';
@@ -2180,7 +2321,7 @@
     const session = sessionSequence;
     const userIds = getSelectedUserIds();
     if (!userIds.length) return;
-    const accepted = await askConfirm('停止选中 ' + userIds.length + ' 人的通知？', '停止');
+    const accepted = await askConfirm('停止发送通知？已选 ' + selectionSummary(userIds), '停止');
     if (session !== sessionSequence || !accepted) return;
     const userKey = userIds.slice().sort().join(',');
     if (state.resetNoticesUserKey !== userKey) {
@@ -2223,7 +2364,7 @@
     return action + ' ' + sent + ' 人，已完成 ' + alreadyApplied + ' 人，失败 ' + failed + ' 人';
   }
 
-  async function refreshActiveUserNotice() {
+  async function refreshActiveUserNotice(receiptsOnly = false) {
     if (!state.activeUserId) return;
     const session = sessionSequence;
     const userId = state.activeUserId;
@@ -2232,7 +2373,7 @@
       await api('/api/admin/users/' + encodeURIComponent(userId) + '/notice')
     );
     if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
-    renderUserNotice(noticeData.notice || null);
+    if (!receiptsOnly) renderUserNotice(noticeData.notice || null);
     renderNoticeReceipts(noticeData);
   }
 
@@ -2250,7 +2391,7 @@
     const start = (state.userTrafficPage - 1) * state.userTrafficPageSize;
     const visibleRows = rows.slice(start, start + state.userTrafficPageSize);
     trafficPageSummary.textContent =
-      rows.length + ' 条' + (rows.length ? ' · ' + state.userTrafficPage + '/' + totalPages + ' 页' : '');
+      rows.length + ' 条' + (rows.length ? '，' + state.userTrafficPage + '/' + totalPages + ' 页' : '');
     renderPagination(trafficPagination, state.userTrafficPage, totalPages, (page) => {
       state.userTrafficPage = page;
       renderUserTrafficPage();
@@ -2281,12 +2422,18 @@
   }
 
   async function saveGlobalConfig() {
-    if (!validateSubscriptionField('global')) return;
     const session = sessionSequence;
+    if (!validateSubscriptionField('global')) return;
+    if (
+      hasRemovedLink(globalSubscriptionEl) &&
+      !(await askConfirm('移除全局订阅地址？跟随全局的用户将不再收到这个地址。', '移除'))
+    )
+      return;
+    if (session !== sessionSequence) return;
     const payload = {
       enabled: globalEnabledEl.value === 'true',
       canEditManagedConfig: globalCanEditManagedConfigEl.value === 'true',
-      subscriptionUrl: globalSubscriptionEl.value.trim() || null,
+      ...linkChange(globalSubscriptionEl),
       ruleProfile: globalRuleProfileEl.value,
       preferredRegion: globalPreferredRegionEl.value,
       regionFallback: globalRegionFallbackEl.value
@@ -2307,7 +2454,12 @@
 
   async function syncGlobalUsers() {
     const session = sessionSequence;
-    const confirmed = await askConfirm('清除所有用户的单独配置？输入“清除”确认', '清除', '清除');
+    if (globalSubscriptionEl.dataset.review) throw new Error('请先修复全局订阅地址');
+    const confirmed = await askConfirm(
+      '清除全部个人配置并改用全局设置？此操作不可撤销，请输入“清除”确认。',
+      '清除',
+      '清除'
+    );
     if (session !== sessionSequence) return;
     if (!confirmed) {
       setStatus('');
@@ -2395,24 +2547,16 @@
     const userName = state.activeUserName;
     const sequence = state.userLoadSequence;
     const mode = getUserMode();
-    if (mode === 'follow') {
-      const data = await api('/api/admin/users/' + encodeURIComponent(userId) + '/config/reset', { method: 'POST' });
+    if (mode === 'follow') return resetUserConfig();
+    if (mode === 'custom') {
+      if (!validateSubscriptionField('user')) return;
+      if (hasRemovedLink(userSubscriptionEl) && !(await askConfirm('移除个人订阅地址？此用户将改用全局订阅。', '移除')))
+        return;
       if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
-      const effective = /** @type {AdminConfig} */ (asRecord(data.effective) || {});
-      setUserConfigFields(effective);
-      setUserMode('follow');
-      setUserSubscriptionState(effective, null);
-      await loadUsers();
-      if (session !== sessionSequence) return;
-      renderAll();
-      setStatus(userName + ' 已跟随全局');
-      showToast(userName + ' 已跟随全局');
-      return;
     }
-    if (!validateSubscriptionField('user')) return;
     const payload = {
       enabled: mode !== 'disabled',
-      subscriptionUrl: mode === 'custom' ? userSubscriptionEl.value.trim() || null : null,
+      ...(mode === 'custom' ? linkChange(userSubscriptionEl) : {}),
       ruleProfile: userRuleProfileEl.value,
       preferredRegion: userPreferredRegionEl.value,
       regionFallback: userRegionFallbackEl.value
@@ -2474,6 +2618,8 @@
     const userId = state.activeUserId;
     const userName = state.activeUserName;
     const sequence = state.userLoadSequence;
+    if (!(await askConfirm('移除“' + userName + '”的个人配置并改为跟随全局？', '重置'))) return;
+    if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
     const data = await api('/api/admin/users/' + encodeURIComponent(userId) + '/config/reset', { method: 'POST' });
     if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
     const effective = /** @type {AdminConfig} */ (asRecord(data.effective) || {});
@@ -2587,7 +2733,7 @@
     /** @type {Map<string, number>} */
     const counts = new Map();
     state.users.forEach((user) => {
-      const key = user.subscriptionState || '未配置';
+      const key = subscriptionLabel(user);
       counts.set(key, (counts.get(key) || 0) + 1);
     });
     /** @type {[string, number][]} */
@@ -2658,7 +2804,7 @@
       row.append(
         createTextElement('span', '', entry[0]),
         createBarTrack(Math.max(4, (entry[1] / max) * 100)),
-        createTextElement('span', 'distribution-value', entry[1] + ' 条 · ' + percent.toFixed(1) + '%')
+        createTextElement('span', 'distribution-value', entry[1] + ' 条，' + percent.toFixed(1) + '%')
       );
       anomalyDistributionEl.appendChild(row);
     });
@@ -2735,7 +2881,7 @@
     }
     anomalyCountEl.textContent = state.anomalies.length + ' 条';
     anomalyPageSummary.textContent =
-      filtered.length + ' 条' + (filtered.length ? ' · ' + state.anomalyPage + '/' + totalPages + ' 页' : '');
+      filtered.length + ' 条' + (filtered.length ? '，' + state.anomalyPage + '/' + totalPages + ' 页' : '');
     renderPagination(anomalyPagination, state.anomalyPage, totalPages, (page) => {
       state.anomalyPage = page;
       renderAnomalies();
@@ -2874,7 +3020,7 @@
     const detail = document.createElement('span');
     title.textContent = label + '：' + name;
     detail.textContent =
-      '逻辑设备 ' + nonNegativeNumber(user.devices) + ' · 原始记录 ' + nonNegativeNumber(user.deviceRecords);
+      '逻辑设备 ' + nonNegativeNumber(user.devices) + '，原始记录 ' + nonNegativeNumber(user.deviceRecords);
     card.appendChild(title);
     card.appendChild(detail);
     return card;
@@ -3076,6 +3222,108 @@
     return button;
   }
 
+  /** @param {UserRecord} user */
+  function subscriptionLabel(user) {
+    return user.subscriptionNeedsReview ? '待修复' : user.subscriptionState || '未配置';
+  }
+
+  function updateReviewLink() {
+    const global = globalSubscriptionEl.dataset.review === 'global';
+    const count = state.users.filter((user) => user.subscriptionNeedsReview).length;
+    reviewLink.hidden = !global && !count;
+    reviewLink.textContent = global ? '全局订阅待修复' : count + ' 人待修复';
+    syncGlobalUsersButton.disabled = global || syncGlobalUsersButton.hasAttribute('aria-busy');
+  }
+
+  /** @param {HTMLInputElement} input */
+  function hasRemovedLink(input) {
+    return !input.value.trim() && Boolean(loadedLinks.get(input));
+  }
+
+  /** @param {HTMLInputElement} input */
+  function linkChange(input) {
+    const value = input.value.trim();
+    if (value === loadedLinks.get(input)) return {};
+    return { subscriptionUrl: value || null };
+  }
+
+  /** @param {'global'|'user'} scope */
+  function maskLink(scope) {
+    const button = requireById(scope + 'Reveal', HTMLButtonElement);
+    const input = scope === 'global' ? globalSubscriptionEl : userSubscriptionEl;
+    input.type = 'password';
+    button.textContent = '显示';
+    button.setAttribute('aria-pressed', 'false');
+  }
+
+  /**
+   * @param {'global'|'user'} scope
+   * @param {AdminConfig} config
+   */
+  function resetSubscription(scope, config) {
+    const input = scope === 'global' ? globalSubscriptionEl : userSubscriptionEl;
+    const note = requireById(scope + 'Review', HTMLElement);
+    input.value = config.subscriptionUrl || '';
+    loadedLinks.set(input, input.value);
+    input.dataset.review = config.subscriptionReviewSource || '';
+    clearFieldError(input, scope === 'global' ? globalSubscriptionError : userSubscriptionError);
+    maskLink(scope);
+    note.hidden = !config.subscriptionNeedsReview;
+    const inherited = scope === 'user' && input.dataset.review === 'global';
+    requireById(scope + 'Clear', HTMLButtonElement).hidden = inherited;
+    const message = note.querySelector('span');
+    if (message)
+      message.textContent = note.hidden
+        ? ''
+        : inherited
+          ? '全局地址待修复，可改用个人订阅。'
+          : '原地址不符合规则，已保留。请填写新的公网 HTTPS 地址，留空不会覆盖。';
+  }
+
+  /** @param {'global'|'user'} scope */
+  function bindLink(scope) {
+    const input = scope === 'global' ? globalSubscriptionEl : userSubscriptionEl;
+    const button = requireById(scope + 'Reveal', HTMLButtonElement);
+    button.addEventListener('click', () => {
+      if (input.type === 'text') return maskLink(scope);
+      input.type = 'text';
+      button.textContent = '隐藏';
+      button.setAttribute('aria-pressed', 'true');
+    });
+    input.addEventListener('input', () =>
+      clearFieldError(input, scope === 'global' ? globalSubscriptionError : userSubscriptionError)
+    );
+    requireById(scope + 'Clear', HTMLButtonElement).addEventListener('click', () => {
+      const session = sessionSequence,
+        sequence = state.userLoadSequence;
+      const userId = state.activeUserId;
+      const clear = requireById(scope + 'Clear', HTMLButtonElement);
+      runAction(clear, '清除中', async () => {
+        if (
+          !(await askConfirm(
+            scope === 'global' ? '清除已保留的全局订阅地址？' : '清除已保留的个人地址？此用户将改用全局订阅。',
+            '清除'
+          ))
+        )
+          return;
+        if (session !== sessionSequence || (scope === 'user' && !isCurrentUserContext(userId, sequence))) return;
+        const result = await api(
+          scope === 'global' ? '/api/admin/config' : '/api/admin/users/' + encodeURIComponent(userId) + '/config',
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ subscriptionUrl: null })
+          }
+        );
+        if (session !== sessionSequence) return;
+        if (scope === 'global') applyGlobalConfig(result);
+        else if (isCurrentUserContext(userId, sequence)) renderUserConfig(result);
+        await loadUsers();
+        if (session === sessionSequence) renderAll();
+      });
+    });
+  }
+
   /** @param {'global' | 'user'} prefix */
   function validateSubscriptionField(prefix) {
     const input = prefix === 'global' ? globalSubscriptionEl : userSubscriptionEl;
@@ -3083,8 +3331,8 @@
     const value = input.value.trim();
     input.removeAttribute('aria-invalid');
     errorEl.textContent = '';
-    if (value && !value.startsWith('https://')) {
-      const message = '订阅链接需以 https:// 开头';
+    if (value && (!/^https:\/\//i.test(value) || value.includes('#'))) {
+      const message = '请填写不含片段的公网 HTTPS 订阅地址';
       input.setAttribute('aria-invalid', 'true');
       errorEl.textContent = message;
       setStatus(message);
@@ -3125,7 +3373,7 @@
 
   /** @param {AdminConfig} config */
   function setUserConfigFields(config) {
-    userSubscriptionEl.value = typeof config.subscriptionUrl === 'string' ? config.subscriptionUrl : '';
+    resetSubscription('user', config);
     userRuleProfileEl.value = normalizeRuleProfile(config.ruleProfile);
     userPreferredRegionEl.value = normalizePreferredRegion(config.preferredRegion);
     userRegionFallbackEl.value = normalizeRegionFallback(config.regionFallback);
@@ -3173,6 +3421,8 @@
 
   /** @param {AdminConfig} config */
   function setGlobalSubscriptionState(config) {
+    updateReviewLink();
+    if (config.subscriptionNeedsReview) return setSubscriptionChip(globalSubscriptionState, '待修复');
     if (config.enabled === false) return setSubscriptionChip(globalSubscriptionState, '已停用');
     if (config.subscriptionUrl) return setSubscriptionChip(globalSubscriptionState, '已设置');
     setSubscriptionChip(globalSubscriptionState, '未配置');
@@ -3183,6 +3433,7 @@
    * @param {AdminConfig | null} override
    */
   function setUserSubscriptionState(effective, override) {
+    if (effective?.subscriptionNeedsReview) return setSubscriptionChip(userSubscriptionState, '待修复');
     if (override && override.enabled === false) return setSubscriptionChip(userSubscriptionState, '已停用');
     if (override && override.subscriptionUrl) return setSubscriptionChip(userSubscriptionState, '单独订阅');
     if (override) return setSubscriptionChip(userSubscriptionState, '单独配置');
@@ -3232,8 +3483,7 @@
    */
   function compareUserValue(a, b, key) {
     if (key === 'name') return String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN');
-    if (key === 'subscriptionState')
-      return String(a.subscriptionState || '').localeCompare(String(b.subscriptionState || ''), 'zh-CN');
+    if (key === 'subscriptionState') return subscriptionLabel(a).localeCompare(subscriptionLabel(b), 'zh-CN');
     if (key === 'lastSeenAt') return dateValue(a.lastSeenAt) - dateValue(b.lastSeenAt);
     if (key === 'totalBytes') return totalBytes(a) - totalBytes(b);
     if (key === 'devices') return nonNegativeNumber(a.devices) - nonNegativeNumber(b.devices);
@@ -3431,11 +3681,11 @@
     const time = dateValue(value);
     if (!time) return '';
     const remaining = time - Date.now();
-    if (remaining <= 0) return formatShanghaiDateTime(value) + ' · 已到期';
+    if (remaining <= 0) return formatShanghaiDateTime(value) + '，已到期';
     const hours = Math.ceil(remaining / 3600000);
     return (
       formatShanghaiDateTime(value) +
-      ' · ' +
+      '，' +
       (hours < 24 ? '剩余 ' + hours + ' 小时' : '剩余 ' + Math.ceil(hours / 24) + ' 天')
     );
   }
@@ -3474,7 +3724,10 @@
 
   /** @param {unknown} value */
   function formatPercent(value) {
-    const percent = Number.isFinite(Number(value)) ? Math.min(100, Math.max(0, Number(value))) : 0;
+    const percent = Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
+    if (percent > 999.9) return '>999%';
+    if (percent > 100 && percent < 100.1) return '>100%';
+    if (percent > 0 && percent < 0.1) return '<0.1%';
     return percent.toFixed(1) + '%';
   }
 
@@ -3721,6 +3974,7 @@
     const error = data && data.error ? String(data.error) : '';
     if (status === 403) return error === 'admin disabled' ? '后台未启用管理' : '管理令牌不正确';
     if (status === 401) return '认证无效';
+    if (error === 'subscription requires review') return '请先修复订阅地址';
     if (status === 409) {
       if (error === 'config conflict') return '用户配置存在冲突';
       if (error === 'merge state changed') return '合并状态已变化，已刷新预览，请确认后重试';
@@ -3733,7 +3987,7 @@
     }
     if (status === 429) return '请求太频繁';
     if (status === 400) {
-      if (error === 'invalid subscription url') return '订阅链接无效';
+      if (error === 'invalid subscription url') return '请填写有效的公网 HTTPS 订阅地址';
       if (error === 'invalid traffic limit') return '套餐额度无效';
       if (error === 'invalid traffic period start') return '开始时间无效';
       if (error === 'invalid traffic period') return '开始时间必须早于到期时间';
@@ -3758,5 +4012,7 @@
     return error instanceof Error && error.message ? error.message : '无法加载';
   }
 
+  bindLink('global');
+  bindLink('user');
   setView('overview');
 })();

@@ -6,7 +6,8 @@ import type {
   AdminRemoteConfigInput,
   AdminTrafficTrendRange,
   RemoteConfigInput,
-  RemoteControlConfig
+  RemoteControlConfig,
+  StoredSubscription
 } from './types';
 
 export const JSON_REQUEST_MAX_BODY_BYTES = 16 * 1024;
@@ -294,27 +295,29 @@ export function normalizeOptionalRegionFallback(value: unknown): RemoteControlCo
   return fallback === 'strict' || fallback === 'global' ? fallback : undefined;
 }
 
-export function normalizeSubscriptionUrl(raw: string): string | null {
+function normalizeSubscriptionUrl(raw: string): string | null {
   if (!raw || hasControlCharacters(raw)) return null;
   const hashIndex = raw.indexOf('#');
   const stripped = hashIndex >= 0 ? raw.slice(0, hashIndex) : raw;
   return validSubscriptionURL(stripped) ? stripped : null;
 }
 
-export function parseNullableSubscriptionUrl(value: unknown): string | null {
+export function parseNullableSubscriptionUrl(value: unknown, source: 'admin' | 'client' = 'admin'): string | null {
   if (value === null) return null;
   if (typeof value !== 'string') throw new HttpError(400, 'invalid subscription url');
   const trimmed = value.trim();
   if (!trimmed) return null;
+  // Historical admin links may have a display label. Signed desktop writes must use the exact public URL.
+  if (source === 'client' && trimmed.includes('#')) throw new HttpError(400, 'invalid subscription url');
   const normalized = normalizeSubscriptionUrl(trimmed);
   if (!normalized) throw new HttpError(400, 'invalid subscription url');
   return normalized;
 }
 
-export function normalizeStoredSubscriptionUrl(value: unknown): string | undefined {
-  const text = cleanOptional(value);
-  if (!text) return undefined;
-  return normalizeSubscriptionUrl(text) ?? undefined;
+export function readStoredSubscription(value: unknown, source: 'global' | 'user'): StoredSubscription {
+  if (value == null || (typeof value === 'string' && !value.trim())) return {};
+  const url = typeof value === 'string' && normalizeSubscriptionUrl(value.trim());
+  return url ? { subscriptionUrl: url } : { subscriptionNeedsReview: true, subscriptionReviewSource: source };
 }
 
 export function toTrafficDateKey(date: Date): string {

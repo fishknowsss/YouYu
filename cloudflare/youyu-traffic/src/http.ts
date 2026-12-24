@@ -192,6 +192,7 @@ function errorCodeFor(status: number, message: string): string {
     'invalid preferred region': 'INVALID_PREFERRED_REGION',
     'invalid region fallback': 'INVALID_REGION_FALLBACK',
     'invalid signature': 'INVALID_SIGNATURE',
+    'subscription requires review': 'SUBSCRIPTION_REQUIRES_REVIEW',
     'invalid subscription url': 'INVALID_SUBSCRIPTION_URL',
     'invalid target user': 'INVALID_TARGET_USER',
     'invalid traffic expiry': 'INVALID_TRAFFIC_EXPIRY',

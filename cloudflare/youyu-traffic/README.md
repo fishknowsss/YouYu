@@ -4,7 +4,10 @@ Cloudflare Workers + D1 backend for YouYu client traffic reports.
 
 ## Production deployment
 
-Routine production changes use `.github/workflows/deploy-worker.yml`. The workflow has no automatic trigger: it accepts
+Production can use the protected GitHub workflow or the owner-authorized local Wrangler path below.
+Desktop releases and static site deployments do not update this Worker.
+
+`.github/workflows/deploy-worker.yml` accepts
 only `workflow_dispatch`, requires an exact lowercase 40-character `commit_sha`, and requires the dispatcher to set
 `confirm_production`. It must be dispatched from `main`, and the requested SHA must equal the exact `main` commit that
 defines that workflow run. Both jobs check out and verify that commit instead of deploying a moving branch tip.
@@ -37,6 +40,22 @@ A failed dry-run, apply, post-check, deploy, or smoke stops the workflow. Dispat
 protected environment, and approving production are operational actions; local development and CI validation do not do
 any of them automatically.
 
+### Authorized release host
+
+The owner has granted standing deployment authorization for this Worker on the trusted local release host.
+Use its existing Wrangler login and the repository-pinned CLI. Do not create accounts, rotate secrets or change
+GitHub protections. Serialize deployments across both paths. Confirm that the worktree is clean, its full SHA
+matches remote `main`, and Validate passed for that SHA. Run `npm ci`, `npm run validate:repo`, `npm run test:worker`,
+`npm run typecheck:worker` and `npm run build:worker` before accessing production.
+
+Record the current active version and a private D1 recovery bookmark. Verify the target, D1 binding, triggers
+and migration plan. Use steps 1–6 above in order with `cloudflare/youyu-traffic/wrangler.toml`. Stop for any
+unexpected schema change, deployment drift or failed gate. Use `wrangler deploy --keep-vars` with the commit SHA
+in the deployment message. Check the active version and traffic allocation, the public admin assets against the
+build and the remote schema. Save a local audit with the SHA, checks, previous and current version IDs and UTC time.
+Keep credentials, user data and recovery bookmarks out of the audit. If verification fails, verify that our
+deployment is still active before rolling back code. Database recovery is a separate decision.
+
 For local or pre-review inspection, use the migration runner explicitly:
 
 ```powershell
@@ -46,7 +65,7 @@ node cloudflare/youyu-traffic/migrations/apply.mjs --remote --dry-run
 
 `--check` is read-only and exits with an error when any required Worker table, column, index, primary key, or unique
 constraint is missing. `--dry-run` prints the planned work without changing D1 schema or data. `--apply` is deliberately
-reserved for the approved production job (or a separately authorized recovery) and does not deploy the Worker.
+reserved for either authorized deployment path or a separately authorized recovery and does not deploy the Worker.
 
 Use `--local` instead of `--remote` for the local Wrangler database. The runner uses Wrangler's D1 commands, adds
 repairable columns only when an existing table is missing them, applies the idempotent table/index/data migrations,
@@ -121,6 +140,14 @@ Authorization: Bearer <ADMIN_TOKEN>
 `global` (try other healthy regions and notify) or `strict` (do not cross regions). The global defaults are `jp`,
 `global`, and permission to edit managed config. A per-user `null` clears that field's override so it inherits the
 global value. Leave the subscription empty to avoid a remote subscription override.
+
+Use public HTTPS subscription URLs accepted by the desktop validator. Admin imports retain support for stripping
+legacy fragment labels. Signed desktop writes reject fragments. A rejected stored address remains in D1 and is
+identified to admins by `subscriptionNeedsReview` and `subscriptionReviewSource`. Omit the field to retain it.
+When the effective subscription is enabled and needs review, the device gets `409 SUBSCRIPTION_REQUIRES_REVIEW`
+until the address is corrected or explicitly cleared. This preserves the last usable client configuration and
+defers notices carried by that response. Valid personal overrides, deactivation and traffic reports remain available.
+
 Config request bodies are limited to 64 KiB; removed controls are rejected instead of being silently stored. Built-in
 direct/proxy protections remain client-owned, and traffic anomaly detection uses the fixed 1 GiB threshold.
 Compatibility responses still contain empty `directRules` / `proxyRules` arrays for older clients.
@@ -139,7 +166,8 @@ X-YouYu-Signature: <device HMAC>
 New clients also send the same UUID in `X-YouYu-Request-Id`; it is covered by the body-bound device signature. The
 Worker retains the completed result for 10 minutes, so a timeout retry with the same signed request returns the same
 state with `alreadyApplied: true` instead of advancing the config version or repeating the write. Reusing an ID with a
-different signed payload conflicts. Older clients that omit `requestId` remain accepted during the compatibility
+different signed payload conflicts. A merged identity or a cached reply containing a rejected link requires
+a fresh effective-config read before replay. Older clients that omit `requestId` remain accepted during the compatibility
 window and keep the existing last-writer-wins behavior.
 
 The Worker only accepts `subscriptionUrl` and `ruleProfile`; status, region policy, and other admin-owned fields cannot

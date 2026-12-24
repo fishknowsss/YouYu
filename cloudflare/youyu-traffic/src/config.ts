@@ -22,6 +22,7 @@ import type {
   RemoteControlConfig,
   RemoteUserNotice,
   RemoteUserProfile,
+  StoredSubscription,
   UserRemoteConfigRow
 } from './types';
 import {
@@ -38,7 +39,7 @@ import {
   normalizePreferredRegion,
   normalizeRegionFallback,
   normalizeRuleProfile,
-  normalizeStoredSubscriptionUrl,
+  readStoredSubscription,
   parseAppVersion,
   parseNullableConfigChoice,
   parseNullableSubscriptionUrl,
@@ -64,7 +65,7 @@ export async function getClientConfig(request: Request, env: Env): Promise<Respo
   const appVersion = parseAppVersion(url.searchParams.get('appVersion'));
   const canonicalUserId = await verifyDeviceRequest(request, env, userId, deviceId, '');
   await updateDeviceVersionHeartbeat(env, canonicalUserId, deviceId, appVersion);
-  const state = await getEffectiveClientStateForDevice(env, deviceId);
+  const state = await getEffectiveClientStateForDevice(env, deviceId, canonicalUserId);
   return json({
     config: state.config,
     profile: { ...state.profile, userId },
@@ -92,12 +93,14 @@ export async function updateClientConfig(request: Request, env: Env): Promise<Re
   }
 
   const canonicalUserId = await verifyDeviceRequest(request, env, userId, deviceId, bodyText, requestId);
-  await getGlobalRemoteConfig(env);
+  const global = await getGlobalRemoteConfig(env);
   const columns: string[] = [];
   const selectExpressions: string[] = [];
   const bindings: unknown[] = [];
-  if (hasOwnField(input, 'subscriptionUrl')) {
-    const desired = parseNullableSubscriptionUrl(input.subscriptionUrl);
+  const desired = hasOwnField(input, 'subscriptionUrl')
+    ? parseNullableSubscriptionUrl(input.subscriptionUrl, 'client')
+    : undefined;
+  if (desired !== undefined) {
     columns.push('subscription_url');
     selectExpressions.push('CASE WHEN ? IS remote_config.subscription_url THEN NULL ELSE ? END');
     bindings.push(desired, desired);
@@ -129,11 +132,23 @@ export async function updateClientConfig(request: Request, env: Env): Promise<Re
       assertMatchingConfigRequest(existing, requestHash);
       if (existing.completedAt) {
         return json({
-          ...(await getConfigRequestReplayPayload(env, existing, deviceId, userId)),
+          ...(await getConfigRequestReplayPayload(env, existing, deviceId, userId, canonicalUserId)),
           requestId,
           alreadyApplied: true
         });
       }
+    }
+  }
+
+  // A rejected update must not claim a nonce or commit changes that cannot be delivered.
+  if (desired === undefined || (desired === null && global.subscriptionNeedsReview)) {
+    const current = await getUserRemoteConfig(env, canonicalUserId);
+    const subscription = desired === null ? global : effectiveSubscription(global, current);
+    if (subscription.subscriptionNeedsReview && (desired === null || (current?.enabled ?? global.enabled))) {
+      if (!(await getUserManagedConfigPermission(env, canonicalUserId)).effective) {
+        throw new HttpError(403, 'managed config editing forbidden');
+      }
+      throw new HttpError(409, 'subscription requires review');
     }
   }
 
@@ -149,6 +164,7 @@ export async function updateClientConfig(request: Request, env: Env): Promise<Re
      FROM users
      INNER JOIN remote_config ON remote_config.id = 1
      WHERE users.id = ?
+       AND EXISTS (SELECT 1 FROM devices WHERE id = ? AND user_id = users.id)
        AND users.status = 'active'
        AND users.merged_into_user_id IS NULL
        AND COALESCE(
@@ -181,7 +197,7 @@ export async function updateClientConfig(request: Request, env: Env): Promise<Re
            response_json = NULL
          WHERE device_request_nonces.expires_at <= ?`
       ).bind(deviceId, requestId, requestHash, claimToken, now, expiresAt, now),
-      configStatement.bind(...bindings, now, canonicalUserId, deviceId, requestId, claimToken, now)
+      configStatement.bind(...bindings, now, canonicalUserId, deviceId, deviceId, requestId, claimToken, now)
     ]);
     result = results[1];
     const stored = await getDeviceRequestNonce(env, deviceId, requestId, now);
@@ -190,13 +206,13 @@ export async function updateClientConfig(request: Request, env: Env): Promise<Re
     if (stored.claimToken !== claimToken) {
       if (!stored.completedAt) throw new HttpError(409, 'config request in progress');
       return json({
-        ...(await getConfigRequestReplayPayload(env, stored, deviceId, userId)),
+        ...(await getConfigRequestReplayPayload(env, stored, deviceId, userId, canonicalUserId)),
         requestId,
         alreadyApplied: true
       });
     }
   } else {
-    result = await configStatement.bind(...bindings, now, canonicalUserId).run();
+    result = await configStatement.bind(...bindings, now, canonicalUserId, deviceId).run();
   }
   if (getD1Changes(result) === 0) {
     if (requestId && claimToken) {
@@ -229,7 +245,7 @@ export async function updateClientConfig(request: Request, env: Env): Promise<Re
 
   await deleteEmptyUserRemoteConfig(env, canonicalUserId);
 
-  const state = await getEffectiveClientStateForDevice(env, deviceId);
+  const state = await getEffectiveClientStateForDevice(env, deviceId, canonicalUserId);
   const responsePayload = {
     config: state.config,
     profile: { ...state.profile, userId },
@@ -288,11 +304,21 @@ async function getConfigRequestReplayPayload(
   env: Env,
   nonce: DeviceRequestNonceRow,
   deviceId: string,
-  userId: string
+  userId: string,
+  canonicalUserId: string
 ): Promise<Record<string, unknown>> {
-  const stored = nonce.responseJson ? safeParseJson(nonce.responseJson) : null;
-  if (stored && typeof stored === 'object' && !Array.isArray(stored)) return stored as Record<string, unknown>;
-  const state = await getEffectiveClientStateForDevice(env, deviceId);
+  const stored = userId === canonicalUserId && nonce.responseJson ? safeParseJson(nonce.responseJson) : null;
+  if (stored && typeof stored === 'object' && 'config' in stored) {
+    const config = stored.config;
+    // Nonces issued by the previous Worker may contain a URL no longer accepted by desktop clients.
+    if (config && typeof config === 'object' && !Array.isArray(config)) {
+      const subscription = readStoredSubscription('subscriptionUrl' in config ? config.subscriptionUrl : null, 'user');
+      if (!subscription.subscriptionNeedsReview) {
+        return { ...stored, config: { ...config, subscriptionUrl: subscription.subscriptionUrl } };
+      }
+    }
+  }
+  const state = await getEffectiveClientStateForDevice(env, deviceId, canonicalUserId);
   return {
     config: state.config,
     profile: { ...state.profile, userId },
@@ -396,12 +422,13 @@ export async function updateAdminConfig(request: Request, env: Env): Promise<Res
 
 export async function getAdminUserConfig(env: Env, userId: string): Promise<Response> {
   await requireKnownUser(env, userId);
-  const [override, effective, permission] = await Promise.all([
+  const [override, global, permission] = await Promise.all([
     getUserRemoteConfig(env, userId),
-    getEffectiveRemoteConfig(env, userId),
+    getGlobalRemoteConfig(env),
     getUserManagedConfigPermission(env, userId)
   ]);
   await requireKnownUser(env, userId);
+  const effective = effectiveRemoteConfig(global, override, permission.effective);
   return json({
     canEditManagedConfig: effective.canEditManagedConfig,
     canEditManagedConfigOverride: permission.override,
@@ -451,7 +478,9 @@ export async function updateAdminUserConfig(request: Request, env: Env, userId: 
     assign('enabled', typeof input.enabled === 'boolean' ? (input.enabled ? 1 : 0) : null);
   }
   if (hasOwnField(input, 'subscriptionUrl')) {
-    assign('subscription_url', parseNullableSubscriptionUrl(input.subscriptionUrl));
+    const address = parseNullableSubscriptionUrl(input.subscriptionUrl);
+    if (address === null) await requireGlobalSubscriptionReady(env);
+    assign('subscription_url', address);
   }
   if (hasOwnField(input, 'ruleProfile')) {
     assign(
@@ -496,32 +525,32 @@ export async function updateAdminUserConfig(request: Request, env: Env, userId: 
 
   await deleteEmptyUserRemoteConfig(env, userId);
 
-  const [override, effective, permission] = await Promise.all([
-    getUserRemoteConfig(env, userId),
-    getEffectiveRemoteConfig(env, userId),
-    getUserManagedConfigPermission(env, userId)
-  ]);
-  await requireKnownUser(env, userId);
-  return json({
-    canEditManagedConfig: effective.canEditManagedConfig,
-    canEditManagedConfigOverride: permission.override,
-    override,
-    effective
-  });
+  return getAdminUserConfig(env, userId);
+}
+
+async function requireGlobalSubscriptionReady(env: Env): Promise<RemoteControlConfig> {
+  const global = await getGlobalRemoteConfig(env);
+  if (global.subscriptionNeedsReview) throw new HttpError(409, 'subscription requires review');
+  return global;
 }
 
 export async function syncGlobalConfigToUsers(env: Env): Promise<Response> {
-  const existing = await env.DB.prepare('SELECT COUNT(*) AS count FROM user_remote_config').first<{ count: number }>();
-  await env.DB.prepare('DELETE FROM user_remote_config').run();
-  return json({
-    ok: true,
-    clearedUsers: existing?.count ?? 0,
-    config: await getGlobalRemoteConfig(env)
-  });
+  const config = await requireGlobalSubscriptionReady(env);
+  const result = await env.DB.prepare(
+    'DELETE FROM user_remote_config WHERE EXISTS (SELECT 1 FROM remote_config WHERE id = 1 AND version = ?)'
+  )
+    .bind(config.version)
+    .run();
+  const clearedUsers = getD1Changes(result);
+  if (!clearedUsers && (await getGlobalRemoteConfig(env)).version !== config.version) {
+    throw new HttpError(409, 'config conflict');
+  }
+  return json({ ok: true, clearedUsers, config });
 }
 
 export async function resetAdminUserConfig(env: Env, userId: string): Promise<Response> {
   await requireKnownUser(env, userId);
+  await requireGlobalSubscriptionReady(env);
   await env.DB.prepare(
     `DELETE FROM user_remote_config
        WHERE user_id = ?
@@ -532,17 +561,7 @@ export async function resetAdminUserConfig(env: Env, userId: string): Promise<Re
   )
     .bind(userId, userId)
     .run();
-  const [effective, permission] = await Promise.all([
-    getEffectiveRemoteConfig(env, userId),
-    getUserManagedConfigPermission(env, userId)
-  ]);
-  await requireKnownUser(env, userId);
-  return json({
-    canEditManagedConfig: effective.canEditManagedConfig,
-    canEditManagedConfigOverride: permission.override,
-    override: null,
-    effective
-  });
+  return getAdminUserConfig(env, userId);
 }
 
 async function getGlobalRemoteConfig(env: Env): Promise<RemoteControlConfig> {
@@ -579,11 +598,13 @@ async function getUserRemoteConfig(env: Env, userId: string): Promise<Partial<Re
   const row = await env.DB.prepare('SELECT * FROM user_remote_config WHERE user_id = ?')
     .bind(userId)
     .first<UserRemoteConfigRow>();
-  if (!row) return null;
+  return row ? normalizeUserConfigRow(row) : null;
+}
 
+function normalizeUserConfigRow(row: UserRemoteConfigRow): Partial<RemoteControlConfig> {
   return {
     enabled: typeof row.enabled === 'number' ? row.enabled === 1 : undefined,
-    subscriptionUrl: normalizeStoredSubscriptionUrl(row.subscription_url),
+    ...readStoredSubscription(row.subscription_url, 'user'),
     ruleProfile: normalizeOptionalRuleProfile(row.rule_profile),
     preferredRegion: normalizeOptionalPreferredRegion(row.preferred_region),
     regionFallback: normalizeOptionalRegionFallback(row.region_fallback),
@@ -631,19 +652,25 @@ async function getUserManagedConfigPermission(env: Env, userId: string): Promise
   };
 }
 
-async function getEffectiveRemoteConfig(env: Env, userId: string): Promise<RemoteControlConfig> {
-  const [global, override, permission] = await Promise.all([
-    getGlobalRemoteConfig(env),
-    getUserRemoteConfig(env, userId),
-    getUserManagedConfigPermission(env, userId)
-  ]);
-  if (!override) return { ...global, canEditManagedConfig: permission.effective };
+// Only an absent personal subscription inherits the global one. Never silently replace a rejected address.
+function effectiveSubscription(global: StoredSubscription, override: StoredSubscription | null): StoredSubscription {
+  return override?.subscriptionNeedsReview || override?.subscriptionUrl ? override : global;
+}
 
+function effectiveRemoteConfig(
+  global: RemoteControlConfig,
+  override: Partial<RemoteControlConfig> | null,
+  canEditManagedConfig: boolean
+): RemoteControlConfig {
+  if (!override) return { ...global, canEditManagedConfig };
+  const sub = effectiveSubscription(global, override);
   return {
     ...global,
-    canEditManagedConfig: permission.effective,
-    enabled: typeof override.enabled === 'boolean' ? override.enabled : global.enabled,
-    subscriptionUrl: override.subscriptionUrl ?? global.subscriptionUrl,
+    canEditManagedConfig,
+    enabled: override.enabled ?? global.enabled,
+    subscriptionUrl: sub.subscriptionUrl,
+    subscriptionNeedsReview: sub.subscriptionNeedsReview,
+    subscriptionReviewSource: sub.subscriptionReviewSource,
     ruleProfile: override.ruleProfile ?? global.ruleProfile,
     preferredRegion: override.preferredRegion ?? global.preferredRegion,
     regionFallback: override.regionFallback ?? global.regionFallback,
@@ -652,7 +679,11 @@ async function getEffectiveRemoteConfig(env: Env, userId: string): Promise<Remot
   };
 }
 
-async function getEffectiveClientStateForDevice(env: Env, deviceId: string): Promise<EffectiveClientState> {
+async function getEffectiveClientStateForDevice(
+  env: Env,
+  deviceId: string,
+  canonicalUserId: string
+): Promise<EffectiveClientState> {
   await getGlobalRemoteConfig(env);
   const row = await env.DB.prepare(
     `SELECT
@@ -688,6 +719,8 @@ async function getEffectiveClientStateForDevice(env: Env, deviceId: string): Pro
        user_notice_acknowledgements.acknowledged_at AS notice_acknowledged_at
      FROM devices
      INNER JOIN users ON users.id = devices.user_id
+     INNER JOIN users signed_owner ON signed_owner.id = ?
+       AND COALESCE(signed_owner.merged_into_user_id, signed_owner.id) = devices.user_id
      INNER JOIN remote_config ON remote_config.id = 1
      LEFT JOIN user_remote_config ON user_remote_config.user_id = devices.user_id
      LEFT JOIN user_notices ON user_notices.user_id = devices.user_id
@@ -699,7 +732,7 @@ async function getEffectiveClientStateForDevice(env: Env, deviceId: string): Pro
        AND users.status = 'active'
        AND users.merged_into_user_id IS NULL`
   )
-    .bind(deviceId)
+    .bind(canonicalUserId, deviceId)
     .first<EffectiveDeviceConfigRow>();
   if (!row) throw new HttpError(409, 'device state changed');
 
@@ -708,17 +741,24 @@ async function getEffectiveClientStateForDevice(env: Env, deviceId: string): Pro
     typeof row.user_can_edit_managed_config_override === 'number'
       ? row.user_can_edit_managed_config_override === 1
       : global.canEditManagedConfig;
-  const config = {
-    ...global,
-    canEditManagedConfig,
-    enabled: typeof row.user_enabled === 'number' ? row.user_enabled === 1 : global.enabled,
-    subscriptionUrl: normalizeStoredSubscriptionUrl(row.user_subscription_url) ?? global.subscriptionUrl,
-    ruleProfile: normalizeOptionalRuleProfile(row.user_rule_profile) ?? global.ruleProfile,
-    preferredRegion: normalizeOptionalPreferredRegion(row.user_preferred_region) ?? global.preferredRegion,
-    regionFallback: normalizeOptionalRegionFallback(row.user_region_fallback) ?? global.regionFallback,
-    updatedAt: row.user_updated_at ?? global.updatedAt,
-    configSource: row.user_updated_at ? ('user' as const) : ('global' as const)
-  };
+  const override =
+    row.user_updated_at != null
+      ? normalizeUserConfigRow({
+          enabled: row.user_enabled,
+          subscription_url: row.user_subscription_url,
+          rule_profile: row.user_rule_profile,
+          preferred_region: row.user_preferred_region,
+          region_fallback: row.user_region_fallback,
+          updated_at: row.user_updated_at
+        })
+      : null;
+  const {
+    subscriptionNeedsReview,
+    subscriptionReviewSource: _source,
+    ...config
+  } = effectiveRemoteConfig(global, override, canEditManagedConfig);
+  // Omitting a blocked URL in a successful reply would switch running clients to their local subscription.
+  if (config.enabled && subscriptionNeedsReview) throw new HttpError(409, 'subscription requires review');
   const userId = cleanOptional(row.user_id);
   const name = cleanOptional(row.user_name);
   if (!userId || !name) throw new HttpError(409, 'device state changed');
@@ -752,7 +792,7 @@ function normalizeRemoteConfigRow(row: RemoteConfigRow): RemoteControlConfig {
     enabled: row.enabled !== 0,
     configSource: 'global',
     canEditManagedConfig: row.can_edit_managed_config !== 0,
-    subscriptionUrl: normalizeStoredSubscriptionUrl(row.subscription_url),
+    ...readStoredSubscription(row.subscription_url, 'global'),
     ruleProfile: normalizeRuleProfile(row.rule_profile),
     preferredRegion: normalizePreferredRegion(row.preferred_region),
     regionFallback: normalizeRegionFallback(row.region_fallback),

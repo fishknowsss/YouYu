@@ -163,12 +163,17 @@ export type EffectiveDeviceConfigRow = RemoteConfigRow & {
   notice_acknowledged_at?: string | null;
 };
 
-export type RemoteControlConfig = {
+export type StoredSubscription = {
+  subscriptionUrl?: string;
+  subscriptionNeedsReview?: true;
+  subscriptionReviewSource?: 'global' | 'user';
+};
+
+export type RemoteControlConfig = StoredSubscription & {
   version: number;
   enabled: boolean;
   configSource: 'global' | 'user';
   canEditManagedConfig: boolean;
-  subscriptionUrl?: string;
   ruleProfile?: string;
   preferredRegion: 'auto' | 'jp' | 'hk' | 'tw' | 'sg' | 'us' | 'kr';
   regionFallback: 'strict' | 'global';

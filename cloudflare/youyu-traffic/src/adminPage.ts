@@ -53,10 +53,10 @@ export function adminPage(): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#07163a" />
+  <meta name="color-scheme" content="light dark" />
   <link rel="icon" type="image/png" href="${YOUYU_ICON_DATA_URI}" />
   <link rel="stylesheet" href="/admin/assets/app.css" />
-  <title>YouYu 后台</title>
+  <title>YouYu 云服务</title>
 </head>
 <body>
   <svg class="visually-hidden" aria-hidden="true">
@@ -87,10 +87,10 @@ export function adminPage(): string {
     <aside class="sidebar" aria-label="后台导航">
       <div class="brand">
         <img src="${YOUYU_ICON_DATA_URI}" alt="" aria-hidden="true" />
-        <span class="brand-copy"><strong>YouYu 后台</strong></span>
+        <span class="brand-copy"><strong>YouYu 云服务</strong></span>
       </div>
-      <nav class="primary-nav">
-        <button class="nav-item is-active" type="button" data-view="overview" aria-label="概览">${icon('overview')}<span>概览</span></button>
+      <nav class="primary-nav" aria-label="云服务">
+        <button class="nav-item is-active" type="button" aria-current="page" data-view="overview" aria-label="概览">${icon('overview')}<span>概览</span></button>
         <button class="nav-item" type="button" data-view="users" aria-label="用户管理">${icon('users')}<span>用户</span></button>
         <button class="nav-item" type="button" data-view="config" aria-label="配置管理">${icon('config')}<span>配置</span></button>
         <button class="nav-item" type="button" data-view="anomalies" aria-label="异常记录">${icon('warning')}<span>异常</span></button>
@@ -103,14 +103,17 @@ export function adminPage(): string {
           <h1 id="pageTitle">概览</h1>
           <p class="status-text" id="status" role="status" aria-live="polite">请输入管理令牌</p>
         </div>
+        <button class="review-link" id="reviewSubscriptions" type="button" hidden>待修复</button>
         <div class="top-actions">
           <button class="button secondary" id="changeToken" type="button" aria-label="管理令牌" aria-controls="authPanel" aria-expanded="true">${icon('key', 'icon-sm')}<span>管理令牌</span></button>
           <button class="button secondary" id="refresh" type="button" aria-label="刷新数据" disabled>${icon('refresh', 'icon-sm')}<span>刷新数据</span></button>
           <button class="button secondary" id="lockSession" type="button" aria-label="锁定" disabled hidden>${icon('lock', 'icon-sm')}<span>锁定</span></button>
           <form class="auth-panel" id="authPanel">
-            <label class="visually-hidden" for="token">管理令牌</label>
-            <input id="token" type="password" placeholder="管理令牌" autocomplete="current-password" required />
-            <button class="button" id="login" type="submit">进入</button>
+            <div class="auth-brand"><img src="${YOUYU_ICON_DATA_URI}" alt="" width="60" height="60" /><h2>YouYu 云服务</h2></div>
+            <label for="token">管理令牌</label>
+            <input id="token" type="password" placeholder="输入管理令牌" autocomplete="off" spellcheck="false" autocapitalize="none" required />
+            <button class="button" id="login" type="submit">进入后台</button>
+            <small>令牌仅在当前页面有效，锁定后立即清除。</small>
           </form>
         </div>
       </header>
@@ -119,8 +122,8 @@ export function adminPage(): string {
         <section class="view-panel" id="viewOverview" data-view-panel="overview">
           ${dashboardMetrics()}
           <div class="section-switcher" data-section-switcher="overview" role="tablist" aria-label="概览内容">
-            <button type="button" role="tab" aria-selected="false" data-overview-section="trend">趋势</button>
-            <button class="is-active" type="button" role="tab" aria-selected="true" data-overview-section="users">用户</button>
+            <button class="is-active" type="button" role="tab" aria-selected="true" data-overview-section="trend">趋势</button>
+            <button type="button" role="tab" aria-selected="false" data-overview-section="users">用户</button>
             <button type="button" role="tab" aria-selected="false" data-overview-section="quota">额度</button>
             <button type="button" role="tab" aria-selected="false" data-overview-section="ranking">排行</button>
             <button type="button" role="tab" aria-selected="false" data-overview-section="anomalies">异常</button>
@@ -136,7 +139,7 @@ export function adminPage(): string {
                 </div>
               </div>
               <div class="trend-body">
-                <div class="trend-legend" aria-hidden="true"><span class="upload">上传</span><span class="download">下载</span></div>
+                <div class="trend-legend" aria-hidden="true"><span class="download">下载 <b id="trendDown">—</b></span><span class="upload">上传 <b id="trendUp">—</b></span></div>
                 <div class="trend-chart-wrap" id="trafficTrendPlot" tabindex="0">
                   <svg id="trafficTrendChart" role="img" aria-labelledby="trafficTrendTitle trafficTrendDescription"></svg>
                   <div class="trend-tooltip" id="trafficTrendTooltip" hidden></div>
@@ -169,7 +172,7 @@ export function adminPage(): string {
                 ${quotaDonut()}
                 <div class="quota-legend">
                   <div class="quota-line"><span class="quota-dot"></span><span>已用流量</span><strong data-quota-used>—</strong></div>
-                  <div class="quota-line"><span class="quota-dot muted"></span><span>剩余流量</span><strong data-quota-balance>—</strong></div>
+                  <div class="quota-line"><span class="quota-dot muted"></span><span data-quota-caption>剩余流量</span><strong data-quota-balance>—</strong></div>
                   <div class="quota-line"><span class="quota-dot limit"></span><span>套餐额度</span><strong data-quota-limit-value>648 GB</strong></div>
                   <div class="quota-line quota-start"><span class="quota-dot period"></span><span>开始时间</span><strong data-quota-start>—</strong></div>
                   <div class="quota-line quota-expiry"><span class="quota-dot expiry"></span><span>到期时间</span><strong data-quota-expiry>—</strong></div>
@@ -205,19 +208,20 @@ export function adminPage(): string {
             <article class="panel user-list-panel">
               <div class="panel-head">
                 <div class="panel-heading">${icon('users')}<div><h2 class="panel-title">用户列表</h2></div></div>
-                <span class="count-text" id="userCount" hidden>0 个用户</span>
+                <span class="count-text" id="userCount">0 个用户</span>
               </div>
               <div class="users-toolbar">
                 <div class="toolbar-group">
-                  <label class="search-box"><span class="visually-hidden">搜索用户名</span>${icon('search')}<input id="userSearch" type="search" placeholder="搜索用户名" autocomplete="off" /></label>
-                  <select class="compact" id="userSubscriptionFilter" aria-label="订阅状态"><option value="">全部订阅</option><option value="跟随全局">跟随全局</option><option value="单独订阅">单独订阅</option><option value="单独配置">单独配置</option><option value="已停用">已停用</option><option value="未配置">未配置</option></select>
+                  <label class="search-box"><span class="visually-hidden">搜索姓名或版本</span>${icon('search')}<input id="userSearch" type="search" placeholder="搜索姓名或版本" autocomplete="off" /></label>
+                  <select class="compact" id="userSubscriptionFilter" aria-label="订阅状态"><option value="">全部订阅</option><option value="待修复">待修复</option><option value="跟随全局">跟随全局</option><option value="单独订阅">单独订阅</option><option value="单独配置">单独配置</option><option value="已停用">已停用</option><option value="未配置">未配置</option></select>
                   <select class="compact" id="userAnomalyFilter" aria-label="异常筛选"><option value="">全部用户</option><option value="has">存在异常</option><option value="none">无异常</option></select>
                 </div>
                 <div class="toolbar-group users-selection">
                   <span id="userSelectionCount">已选 0 人</span>
-                  <button class="button secondary" id="selectFilteredUsers" type="button">全选筛选</button>
+                  <button class="button secondary" id="selectFilteredUsers" type="button">全选结果</button>
+                  <button class="button secondary" id="clearSelection" type="button" disabled>取消</button>
                   <button class="button" id="broadcastNotice" type="button" disabled>发通知</button>
-                  <button class="button secondary" id="resetSelectedNotices" type="button" disabled>停止</button>
+                  <button class="button secondary" id="resetSelectedNotices" type="button" disabled>停发</button>
                 </div>
                 <div class="toolbar-group">
                   <select class="compact" id="userSortKey" aria-label="排序字段"><option value="totalBytes">总量</option><option value="lastSeenAt">最近上报</option><option value="name">姓名</option><option value="subscriptionState">订阅</option><option value="devices">设备</option><option value="uploadBytes">上传</option><option value="downloadBytes">下载</option><option value="anomalies">异常</option></select>
@@ -289,7 +293,8 @@ export function adminPage(): string {
                       <label class="field" for="userRuleProfile">规则<select id="userRuleProfile"><option value="ruleset">智能规则</option><option value="subscription">机场规则</option></select></label>
                       <label class="field" for="userPreferredRegion">优先地区<select id="userPreferredRegion"><option value="jp">日本</option><option value="hk">香港</option><option value="tw">台湾</option><option value="sg">新加坡</option><option value="us">美国</option><option value="kr">韩国</option><option value="auto">最低延迟</option></select></label>
                       <label class="field" for="userRegionFallback">地区不可用<select id="userRegionFallback"><option value="global">自动切换</option><option value="strict">保持地区</option></select></label>
-                      <label class="field wide" for="userSubscription">订阅链接<input id="userSubscription" placeholder="https://..." autocomplete="off" spellcheck="false" aria-describedby="userSubscriptionError" /></label>
+                      <div class="field wide"><label for="userSubscription">订阅链接</label><div class="private-field"><input type="password" id="userSubscription" placeholder="https://…" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="userSubscriptionError userReview" /><button type="button" id="userReveal" aria-label="显示订阅链接" aria-pressed="false">显示</button></div></div>
+                    <div class="subscription-review wide" id="userReview" hidden><span></span><button class="button secondary small" type="button" id="userClear">清除地址</button></div>
                       <div class="field-error wide" id="userSubscriptionError" role="alert"></div>
                     </div>
                     <div class="drawer-actions"><button class="button" id="saveUserConfig" type="submit">${icon('save', 'icon-sm')}保存</button><button class="button secondary" id="resetUserConfig" type="button">${icon('reset', 'icon-sm')}重置</button></div>
@@ -356,11 +361,12 @@ export function adminPage(): string {
           </div>
           <div class="management-grid">
             <article class="panel accent-purple config-panel" data-config-pane="global">
-              <div class="panel-head"><div class="panel-heading">${icon('config')}<div><h2 class="panel-title">全局配置</h2><p class="panel-subtitle">适用于跟随全局的用户</p></div></div><span class="chip" id="globalVersion">v1</span></div>
+              <div class="panel-head"><div class="panel-heading">${icon('config')}<div><h2 class="panel-title">全局配置</h2><p class="panel-subtitle">跟随全局的用户将在下次同步时生效</p></div></div><span class="chip gray" id="globalSubscriptionState">未配置</span><span class="chip" id="globalVersion">v1</span></div>
               <form class="panel-body" id="globalConfigForm">
-                <div class="config-block"><span class="chip gray" id="globalSubscriptionState" hidden>未配置</span>
+                <div class="config-block">
                   <div class="form-grid">
-                    <label class="field wide" for="globalSubscription">订阅链接<input id="globalSubscription" placeholder="https://..." autocomplete="off" spellcheck="false" aria-describedby="globalSubscriptionError" /></label>
+                    <div class="field wide"><label for="globalSubscription">订阅链接</label><div class="private-field"><input type="password" id="globalSubscription" placeholder="https://…" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="globalSubscriptionError globalReview" /><button type="button" id="globalReveal" aria-label="显示订阅链接" aria-pressed="false">显示</button></div></div>
+                    <div class="subscription-review wide" id="globalReview" hidden><span></span><button class="button secondary small" type="button" id="globalClear">清除地址</button></div>
                     <div class="field-error wide" id="globalSubscriptionError" role="alert"></div>
                     <label class="field" for="globalEnabled">状态<select id="globalEnabled"><option value="true">启用</option><option value="false">停用</option></select></label>
                     <label class="field" for="globalCanEditManagedConfig">自行配置<select id="globalCanEditManagedConfig"><option value="true">允许</option><option value="false">不允许</option></select></label>
@@ -385,7 +391,7 @@ export function adminPage(): string {
                   </div>
                   ${quotaDonut()}
                 </form>
-                <div class="panel-body" style="padding-top:0"><div class="quota-legend"><div class="quota-line"><span class="quota-dot"></span><span>本期已用</span><strong data-quota-used>—</strong></div><div class="quota-line"><span class="quota-dot muted"></span><span>剩余流量</span><strong data-quota-balance>—</strong></div></div></div>
+                <div class="panel-body" style="padding-top:0"><div class="quota-legend"><div class="quota-line"><span class="quota-dot"></span><span>本期已用</span><strong data-quota-used>—</strong></div><div class="quota-line"><span class="quota-dot muted"></span><span data-quota-caption>剩余流量</span><strong data-quota-balance>—</strong></div></div></div>
               </article>
 
               <article class="panel accent-cyan" data-config-pane="distribution">

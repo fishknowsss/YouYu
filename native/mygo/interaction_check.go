@@ -330,16 +330,16 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 	start := delayRequests.Load()
 	holdDelaysAfter.Store(start + 4)
 	defer holdDelaysAfter.Store(0)
-	if err := check("probe one node", `document.querySelector('[aria-posinset="3"] .node-delay-btn').click(); return true;`); err != nil {
+	if err := check("probe one node", fixtureRows+`row("002").querySelector(".node-delay-btn").click(); return true;`); err != nil {
 		return err
 	}
-	if err := until(`return !!document.querySelector('[aria-posinset="3"] .node-delay-btn.is-testing') &&
-		!!document.querySelector('[aria-posinset="2"] .node-main:enabled') &&
-		!!document.querySelector('[aria-posinset="4"] .node-delay-btn:enabled') &&
+	if err := until(fixtureRows + `return !!row("002")?.querySelector(".node-delay-btn.is-testing") &&
+		!!row("001")?.querySelector(".node-main:enabled") &&
+		!!row("003")?.querySelector(".node-delay-btn:enabled") &&
 		!!document.querySelector('.node-filter:enabled') && !document.querySelector('.nav-list').closest('[inert]');`); err != nil {
-		return fmt.Errorf("single delay locked unrelated controls: %w", err)
+		return fmt.Errorf("single delay did not show progress with unrelated controls available: %w", err)
 	}
-	if err := until(`return !!document.querySelector('[aria-posinset="3"] .node-delay-btn.is-good .node-metric-value')`); err != nil {
+	if err := until(fixtureRows + `return !!row("002")?.querySelector(".node-delay-btn.is-good .node-metric-value")`); err != nil {
 		return fmt.Errorf("single delay did not settle: %w", err)
 	}
 	if n := delayRequests.Load() - start; n != 4 {
@@ -417,6 +417,9 @@ const s=await window.youyu.getSnapshot();return s.remoteSubscriptionUrl==="https
 	return nil
 }
 
+// Sorting by latency moves a row twice during a probe.
+const fixtureRows = `const row = id => document.querySelector('.node-name-text[title="Local '+id+'"]')?.closest('.node');`
+
 func verifyNodeProgress(check func(string, string) error, until func(string) error) error {
 	if err := check("open node tests", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="节点").click();return true;`); err != nil {
 		return err
@@ -438,7 +441,7 @@ Array.from(document.querySelectorAll(".node .node-delay-btn .node-metric-value")
 		state, _ := nativeEval(desktop.main, `return {hidden:document.hidden, button:document.querySelector(".header-actions .wide-button")?.textContent,delays:Array.from(document.querySelectorAll(".node .node-delay-btn .node-metric-value")).slice(0,16).map(x=>x.textContent),errors:window.__youyuSmokeErrors.length};`)
 		return fmt.Errorf("no intermediate latency and pending row after %d calls: %w %+v", delayRequests.Load()-start, err, state)
 	}
-	if err := check("select during batch", `const b=document.querySelector('[aria-posinset="3"] .node-main');if(b.disabled)return false;b.click();return true;`); err != nil {
+	if err := check("select during batch", fixtureRows+`const b=row("002")?.querySelector(".node-main");if(!b||b.disabled)return false;b.click();return true;`); err != nil {
 		return err
 	}
 	if err := until(`return !document.querySelector(".node.switching") && document.querySelector(".node.active .node-name")?.textContent.includes("Local 002")`); err != nil {

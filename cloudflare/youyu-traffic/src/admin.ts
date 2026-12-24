@@ -8,7 +8,8 @@ import {
   ADMIN_CONFIG_MAX_BODY_BYTES,
   createAdminPage,
   isBoundedText,
-  normalizeName
+  normalizeName,
+  readStoredSubscription
 } from './validation';
 
 type AdminUserProfileRow = {
@@ -33,6 +34,8 @@ type AdminListedUserRow = {
   canEditManagedConfig: number | boolean | null;
   canEditManagedConfigOverride: number | null;
   subscriptionState: string;
+  subscriptionSource: 'global' | 'user';
+  subscriptionUrl: string | null;
   devices: number;
   deviceRecords: number;
   uploadBytes: number;
@@ -62,11 +65,13 @@ export async function listUsers(env: Env, pagination: AdminPagination): Promise<
          1
        ) = 1 AS canEditManagedConfig,
        users.can_edit_managed_config_override AS canEditManagedConfigOverride,
+       CASE WHEN NULLIF(TRIM(user_remote_config.subscription_url), '') IS NULL THEN 'global' ELSE 'user' END AS subscriptionSource,
+       CASE WHEN NULLIF(TRIM(user_remote_config.subscription_url), '') IS NULL
+         THEN remote_config.subscription_url ELSE user_remote_config.subscription_url END AS subscriptionUrl,
        CASE
-         WHEN user_remote_config.user_id IS NOT NULL AND user_remote_config.enabled = 0 THEN '已停用'
+         WHEN COALESCE(user_remote_config.enabled, remote_config.enabled, 1) = 0 THEN '已停用'
          WHEN user_remote_config.user_id IS NOT NULL AND COALESCE(TRIM(user_remote_config.subscription_url), '') <> '' THEN '单独订阅'
          WHEN user_remote_config.user_id IS NOT NULL THEN '单独配置'
-         WHEN remote_config.enabled = 0 THEN '已停用'
          WHEN COALESCE(TRIM(remote_config.subscription_url), '') <> '' THEN '跟随全局'
          ELSE '未配置'
        END AS subscriptionState,
@@ -157,6 +162,10 @@ export async function listUsers(env: Env, pagination: AdminPagination): Promise<
 }
 
 function toAdminListedUser(row: AdminListedUserRow) {
+  const { subscriptionNeedsReview, subscriptionReviewSource } = readStoredSubscription(
+    row.subscriptionUrl,
+    row.subscriptionSource
+  );
   return {
     id: row.id,
     name: row.name,
@@ -164,6 +173,8 @@ function toAdminListedUser(row: AdminListedUserRow) {
     canEditManagedConfig: row.canEditManagedConfig,
     canEditManagedConfigOverride: row.canEditManagedConfigOverride,
     subscriptionState: row.subscriptionState,
+    subscriptionNeedsReview,
+    subscriptionReviewSource,
     devices: row.devices,
     deviceRecords: row.deviceRecords,
     uploadBytes: row.uploadBytes,
