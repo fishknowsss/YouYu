@@ -3,14 +3,14 @@
 
   /**
    * @typedef {'overview' | 'users' | 'config' | 'anomalies'} ViewName
-   * @typedef {'overview' | 'config' | 'anomaly'} SectionGroup
+   * @typedef {'config' | 'anomaly'} SectionGroup
    * @typedef {'hour' | 'day' | 'month'} TrendRange
    * @typedef {'totalBytes' | 'lastSeenAt' | 'name' | 'subscriptionState' | 'devices' | 'uploadBytes' | 'downloadBytes' | 'anomalies'} UserSortKey
    * @typedef {'createdAt' | 'uploadBytes' | 'downloadBytes'} AnomalySortKey
    * @typedef {'asc' | 'desc'} SortDirection
    * @typedef {'follow' | 'custom' | 'disabled'} UserConfigMode
    * @typedef {{ enabled?: boolean, revision?: number, message?: string, tone?: string, expiresAt?: string, acknowledgedCount?: number, deviceCount?: number }} UserNoticeSummary
-   * @typedef {{ id?: string, name?: string, subscriptionState?: string, subscriptionNeedsReview?: boolean, subscriptionReviewSource?: 'global' | 'user', latestAppVersion?: string, appVersionReportedAt?: string, devices?: number, deviceRecords?: number, uploadBytes?: number, downloadBytes?: number, anomalies?: number, lastSeenAt?: string, notice?: UserNoticeSummary | null }} UserRecord
+   * @typedef {{ id?: string, name?: string, subscriptionState?: string, canEditManagedConfigOverride?: boolean | number | null, subscriptionNeedsReview?: boolean, subscriptionReviewSource?: 'global' | 'user', latestAppVersion?: string, appVersionReportedAt?: string, devices?: number, deviceRecords?: number, uploadBytes?: number, downloadBytes?: number, anomalies?: number, lastSeenAt?: string, notice?: UserNoticeSummary | null }} UserRecord
    * @typedef {{ userId?: string, userName?: string, deviceId?: string, deviceName?: string, date?: string, uploadBytes?: number, downloadBytes?: number, reason?: string, createdAt?: string }} AnomalyRecord
    * @typedef {{ trafficLimitBytes: number, uploadBytes: number, downloadBytes: number, usedBytes: number, remainingBytes: number, usagePercent: number, trafficPeriodStartedAt: string, trafficExpiresAt: string }} QuotaState
    * @typedef {{ key: string, label: string, uploadBytes: number, downloadBytes: number }} TrendPoint
@@ -30,6 +30,7 @@
   const SHANGHAI_TIME_ZONE = 'Asia/Shanghai';
   const ADMIN_API_PAGE_SIZE = 200;
   const ADMIN_API_MAX_ROWS = 5000;
+  const USER_NOTICE_BROADCAST_MAX_USERS = 200;
   const USER_NOTICE_DEFAULT_DURATION_MINUTES = 10;
   const USER_NOTICE_MIN_DURATION_MINUTES = 5;
   const USER_NOTICE_MAX_DURATION_MINUTES = 10080;
@@ -61,9 +62,9 @@
 
   /** @type {Record<ViewName, { title: string }>} */
   const viewMeta = {
-    overview: { title: '概览' },
+    overview: { title: '服务概览' },
     users: { title: '用户管理' },
-    config: { title: '配置' },
+    config: { title: '全局配置' },
     anomalies: { title: '异常记录' }
   };
 
@@ -106,7 +107,6 @@
    *   activeUserTrafficRows: TrafficRow[],
    *   userTrafficPage: number,
    *   userTrafficPageSize: number,
-   *   overviewSection: string,
    *   configSection: string,
    *   anomalySection: string,
    *   activeRequests: number,
@@ -116,6 +116,7 @@
    *   mergeRequestId: string,
    *   profileRequestId: string,
    *   noticeRequestId: string,
+   *   broadcastUserIds: string[],
    *   broadcastRequestId: string,
    *   resetNoticesRequestId: string,
    *   resetNoticesUserKey: string,
@@ -146,7 +147,6 @@
     activeUserTrafficRows: [],
     userTrafficPage: 1,
     userTrafficPageSize: 8,
-    overviewSection: 'trend',
     configSection: 'global',
     anomalySection: 'records',
     activeRequests: 0,
@@ -156,6 +156,7 @@
     mergeRequestId: '',
     profileRequestId: '',
     noticeRequestId: '',
+    broadcastUserIds: [],
     broadcastRequestId: '',
     resetNoticesRequestId: '',
     resetNoticesUserKey: '',
@@ -210,8 +211,6 @@
   const changeTokenButton = requireById('changeToken', HTMLButtonElement);
   const refreshButton = requireById('refresh', HTMLButtonElement);
   const lockSessionButton = requireById('lockSession', HTMLButtonElement);
-  /** @type {Map<HTMLInputElement,string>} */
-  const loadedLinks = new Map();
   const reviewLink = requireById('reviewSubscriptions', HTMLButtonElement);
   const clearSelection = requireById('clearSelection', HTMLButtonElement);
   const trendDown = requireById('trendDown', HTMLElement);
@@ -235,9 +234,21 @@
   const anomalySearch = requireById('anomalySearch', HTMLInputElement);
   const anomalySortKey = requireById('anomalySortKey', HTMLSelectElement);
   const anomalySortDirection = requireById('anomalySortDirection', HTMLSelectElement);
-  const userDrawer = requireById('userDrawer', HTMLElement);
-  const drawerBackdrop = requireById('drawerBackdrop', HTMLElement);
-  const drawerPlaceholder = requireById('drawerPlaceholder', HTMLElement);
+  const userDrawer = requireDialog('userDrawer');
+  const updatedAt = requireById('updatedAt', HTMLElement);
+  const clearUserFilters = requireById('clearUserFilters', HTMLButtonElement);
+  const clearAnomalyFilters = requireById('clearAnomalyFilters', HTMLButtonElement);
+  const trafficMatch = requireById('trafficMatch', HTMLElement);
+  const retryTrend = requireById('retryTrend', HTMLButtonElement);
+  const batchResult = requireById('batchResult', HTMLElement);
+  const broadcastNames = requireById('broadcastNames', HTMLElement);
+  const noticeState = requireById('noticeState', HTMLElement);
+  const refreshReceipts = requireById('refreshReceipts', HTMLButtonElement);
+  const periodStatus = requireById('periodStatus', HTMLElement);
+  const subscriptionOrigin = requireById('subscriptionOrigin', HTMLElement);
+  /** @type {AnomalyRecord | undefined} */
+  let inspectedAnomaly;
+  let anomalyUserId = '';
   const drawerContent = requireById('drawerContent', HTMLElement);
   const detailsBody = requireById('details', HTMLTableSectionElement);
   const trafficPageSummary = requireById('trafficPageSummary', HTMLElement);
@@ -313,13 +324,6 @@
   const activeUserRecordsEl = requireById('activeUserRecords', HTMLElement);
   const activeUserTrafficEl = requireById('activeUserTraffic', HTMLElement);
   const activeUserAnomaliesEl = requireById('activeUserAnomalies', HTMLElement);
-  const drawerBackgroundElements = [
-    document.querySelector('.sidebar'),
-    document.querySelector('.topbar'),
-    document.querySelector('#viewUsers > .metric-grid'),
-    document.querySelector('#viewUsers .user-list-panel')
-  ].filter(/** @returns {element is HTMLElement} */ (element) => element instanceof HTMLElement);
-
   let toastTimer = 0;
   let viewportFrame = 0;
   /** @type {HTMLElement | null} */
@@ -329,7 +333,63 @@
   /** @type {AbortController | undefined} */
   let detailRequests;
   let editRevision = 0;
+  let noticeRefresh = 0;
   let pendingWrites = 0;
+  const globalForm = requireById('globalConfigForm', HTMLFormElement);
+  const quotaForm = requireById('trafficLimitForm', HTMLFormElement);
+  const personalForm = requireById('userConfigForm', HTMLFormElement);
+  const profileForm = requireById('userProfileForm', HTMLFormElement);
+  const noticeForm = requireById('userNoticeForm', HTMLFormElement);
+  const personalForms = [personalForm, profileForm, noticeForm];
+  const editors = [globalForm, quotaForm, ...personalForms];
+  /** @type {Map<Element, string>} */
+  const saved = new Map();
+
+  /** @param {HTMLFormElement} form */
+  function controls(form) {
+    return Array.from(form.elements).filter(
+      /** @returns {field is HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement} */
+      (field) =>
+        field instanceof HTMLInputElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement
+    );
+  }
+
+  /** @param {HTMLFormElement} form */
+  function capture(form) {
+    for (const field of controls(form)) saved.set(field, field.value);
+    delete form.dataset.dirty;
+  }
+
+  /** @param {HTMLFormElement} form */
+  function hasDraft(form) {
+    return controls(form).some((field) => saved.has(field) && saved.get(field) !== field.value);
+  }
+
+  /** @param {HTMLFormElement} form */
+  function updateDraft(form) {
+    if (hasDraft(form)) form.dataset.dirty = 'true';
+    else delete form.dataset.dirty;
+    if (form === globalForm) updateReviewLink();
+  }
+
+  for (const form of editors) {
+    form.addEventListener('input', () => updateDraft(form));
+    form.addEventListener('change', () => updateDraft(form));
+  }
+
+  function drawerBusy() {
+    return Boolean(userDrawer.querySelector('[data-writing]'));
+  }
+
+  /** @param {() => void} proceed */
+  function leaveUser(proceed) {
+    if (drawerBusy()) return showToast('正在保存，请稍候');
+    if (!state.activeUserId || !personalForms.some(hasDraft)) return proceed();
+    const sequence = state.userLoadSequence;
+    askConfirm('放弃对“' + state.activeUserName + '”尚未保存的修改？', '放弃').then((ok) => {
+      if (ok && sequence === state.userLoadSequence) proceed();
+    });
+  }
 
   function markEdit() {
     editRevision += 1;
@@ -357,31 +417,39 @@
     showToast('已锁定');
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Tab' && document.body.classList.contains('drawer-modal') && !confirmDialog.open) {
-      trapDrawerFocus(event);
-      return;
-    }
-    if (event.key !== 'Escape') return;
-    if (broadcastDialog.open || broadcastDialog.hasAttribute('open')) {
-      closeBroadcastDialog();
-      return;
-    }
+    if (event.key !== 'Escape' || confirmDialog.open || broadcastDialog.open) return;
     if (!adminWorkspace.hidden && !authPanel.hidden) setAuthPanelOpen(false);
-    else if (userDrawer.classList.contains('is-open')) closeUserContext();
+    else if (userDrawer.open && userDrawer.getAttribute('aria-modal') === 'false') {
+      event.preventDefault();
+      leaveUser(closeUserContext);
+    }
+  });
+  userDrawer.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    leaveUser(closeUserContext);
+  });
+  userDrawer.addEventListener('click', (event) => {
+    if (event.target === userDrawer && event.clientX < userDrawer.getBoundingClientRect().left)
+      leaveUser(closeUserContext);
+  });
+  broadcastDialog.addEventListener('cancel', (event) => {
+    if (broadcastNoticeForm.inert) event.preventDefault();
   });
   document.addEventListener('pointerdown', (event) => {
     if (adminWorkspace.hidden || authPanel.hidden) return;
     const target = event.target instanceof Node ? event.target : null;
     if (target && !authPanel.contains(target) && !changeTokenButton.contains(target)) setAuthPanelOpen(false);
   });
-  drawerBackdrop.addEventListener('click', closeUserContext);
-  closeUserDrawerButton.addEventListener('click', closeUserContext);
+  closeUserDrawerButton.addEventListener('click', () => leaveUser(closeUserContext));
+  refreshReceipts.addEventListener('click', () =>
+    runAction(refreshReceipts, '刷新中', () => refreshActiveUserNotice(true))
+  );
   window.addEventListener('resize', scheduleViewportLayout);
 
   queryButtonAll('[data-view]').forEach((button) => {
     button.addEventListener('click', () => {
       const targetView = button.dataset.view;
-      if (isViewName(targetView)) setView(targetView);
+      if (isViewName(targetView) && targetView !== state.view) leaveUser(() => setView(targetView));
     });
   });
   queryButtonAll('[data-go-config]').forEach((button) =>
@@ -389,23 +457,42 @@
       state.configSection = 'quota';
       setView('config');
       syncSectionSwitcher('config');
+      trafficLimitGbEl.focus();
     })
   );
-  queryButtonAll('[data-go-users]').forEach((button) => button.addEventListener('click', () => setView('users')));
-  queryButtonAll('[data-go-anomalies]').forEach((button) =>
-    button.addEventListener('click', () => setView('anomalies'))
-  );
-  bindSectionSwitcher('overview');
+  queryButtonAll('[data-go-users]').forEach((button) => button.addEventListener('click', () => showUsers('')));
+  queryButtonAll('[data-go-anomalies]').forEach((button) => button.addEventListener('click', () => showAnomalies()));
+  requireById('allRanking', HTMLButtonElement).addEventListener('click', () => {
+    state.userSort = { key: 'totalBytes', direction: 'desc' };
+    userSortKey.value = 'totalBytes';
+    userSortDirection.value = 'desc';
+    showUsers('');
+  });
+  clearUserFilters.addEventListener('click', () => showUsers(''));
+  clearAnomalyFilters.addEventListener('click', () => showAnomalies());
+  retryTrend.addEventListener('click', () => selectTrafficTrendRange(state.trafficTrend.range));
   bindSectionSwitcher('config');
   bindSectionSwitcher('anomaly');
   bindTrendRange();
 
+  const trendControls = queryButtonAll('.trend-legend button');
+  const trendMargins = { left: 50, right: 10, top: 13, bottom: 26 };
+  /** @type {((index: number) => void) | undefined} */
+  let drawTrendCursor;
+  for (const button of trendControls) {
+    button.addEventListener('click', () => {
+      if (button.getAttribute('aria-disabled') === 'true') return;
+      button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+      state.trafficTrend.activeIndex = -1;
+      renderTrafficTrend();
+    });
+  }
   trafficTrendPlot.addEventListener('pointermove', updateTrendPointer);
-  trafficTrendPlot.addEventListener('pointerleave', () => {
-    if (state.trafficTrend.activeIndex < 0) return;
-    state.trafficTrend.activeIndex = -1;
-    renderTrafficTrend();
+  trafficTrendPlot.addEventListener('pointerdown', updateTrendPointer);
+  trafficTrendPlot.addEventListener('pointerleave', (event) => {
+    if (event.pointerType !== 'touch') clearTrendCursor();
   });
+  trafficTrendPlot.addEventListener('blur', clearTrendCursor);
   trafficTrendPlot.addEventListener('keydown', moveTrendKeyboardCursor);
   if (typeof window.ResizeObserver === 'function') {
     const trendResizeObserver = new window.ResizeObserver(() => renderTrafficTrend());
@@ -422,28 +509,28 @@
   const clearUserNoticeButton = requireById('clearUserNotice', HTMLButtonElement);
   const confirmBroadcastNoticeButton = requireById('confirmBroadcastNotice', HTMLButtonElement);
 
-  requireById('globalConfigForm', HTMLFormElement).addEventListener('submit', (event) => {
+  globalForm.addEventListener('submit', (event) => {
     event.preventDefault();
     runAction(saveGlobalButton, '保存中', saveGlobalConfig);
   });
   syncGlobalUsersButton.addEventListener('click', () => runAction(syncGlobalUsersButton, '清除中', syncGlobalUsers));
-  requireById('trafficLimitForm', HTMLFormElement).addEventListener('submit', (event) => {
+  quotaForm.addEventListener('submit', (event) => {
     event.preventDefault();
     runAction(saveTrafficLimitButton, '保存中', saveTrafficLimit);
   });
-  requireById('userConfigForm', HTMLFormElement).addEventListener('submit', (event) => {
+  personalForm.addEventListener('submit', (event) => {
     event.preventDefault();
     runAction(saveUserConfigButton, '保存中', saveUserConfig);
   });
   resetUserConfigButton.addEventListener('click', () => runAction(resetUserConfigButton, '重置中', resetUserConfig));
-  requireById('userProfileForm', HTMLFormElement).addEventListener('submit', (event) => {
+  profileForm.addEventListener('submit', (event) => {
     event.preventDefault();
     runAction(saveUserProfileButton, '保存中', saveUserProfile);
   });
   userProfileNameEl.addEventListener('input', () => {
     state.profileRequestId = '';
   });
-  requireById('userNoticeForm', HTMLFormElement).addEventListener('submit', (event) => {
+  noticeForm.addEventListener('submit', (event) => {
     event.preventDefault();
     runAction(saveUserNoticeButton, '保存中', saveUserNotice);
   });
@@ -480,14 +567,6 @@
   );
   requireById('increaseBroadcastNoticeDuration', HTMLButtonElement).addEventListener('click', () =>
     adjustBroadcastNoticeDuration(USER_NOTICE_DURATION_STEP_MINUTES)
-  );
-  broadcastNoticeTone.addEventListener('change', () => {
-    state.broadcastRequestId = '';
-  });
-  [broadcastNoticeMessage, broadcastNoticeDuration].forEach((element) =>
-    element.addEventListener('input', () => {
-      state.broadcastRequestId = '';
-    })
   );
   userModeEl.addEventListener('change', updateUserModeState);
   userCanEditManagedConfigEl.addEventListener('change', () =>
@@ -534,20 +613,39 @@
       renderUsers();
     });
   });
-  reviewLink.addEventListener('click', () => {
-    if (globalSubscriptionEl.dataset.review === 'global') {
-      state.configSection = 'global';
-      setView('config');
-      syncSectionSwitcher('config');
-      globalSubscriptionEl.focus();
-      return;
-    }
+  reviewLink.addEventListener('click', () =>
+    leaveUser(() => {
+      if (state.activeUserId) closeUserContext();
+      if (globalSubscriptionEl.dataset.review === 'global') {
+        state.configSection = 'global';
+        setView('config');
+        syncSectionSwitcher('config');
+        globalSubscriptionEl.focus();
+        return;
+      }
+      showUsers('待修复');
+    })
+  );
+
+  /** @param {string} subscription */
+  function showUsers(subscription) {
     userSearch.value = '';
-    userSubscriptionFilter.value = '待修复';
+    userSubscriptionFilter.value = subscription;
     userAnomalyFilter.value = '';
     setView('users');
     resetUserPageAndRender();
-  });
+  }
+
+  /** @param {string} [userId] @param {string} [name] */
+  function showAnomalies(userId = '', name = '') {
+    anomalyUserId = userId;
+    anomalySearch.value = name;
+    state.anomalySection = 'records';
+    setView('anomalies');
+    syncSectionSwitcher('anomaly');
+    resetAnomalyPageAndRender();
+  }
+
   clearSelection.addEventListener('click', () => {
     state.selectedUserIds.clear();
     renderUsers();
@@ -567,7 +665,10 @@
     state.userPage = 1;
     renderUsers();
   });
-  anomalySearch.addEventListener('input', resetAnomalyPageAndRender);
+  anomalySearch.addEventListener('input', () => {
+    anomalyUserId = '';
+    resetAnomalyPageAndRender();
+  });
   anomalySortKey.addEventListener('change', () => {
     if (isAnomalySortKey(anomalySortKey.value)) {
       state.anomalySort.key = anomalySortKey.value;
@@ -594,7 +695,7 @@
     if (session !== sessionSequence) return;
     committedToken = token;
     setAuthenticated(true);
-    setStatus('数据已更新');
+    setStatus('');
   }
 
   /** @param {boolean} value */
@@ -658,6 +759,7 @@
     state.mergeRequestId = '';
     state.profileRequestId = '';
     state.noticeRequestId = '';
+    state.broadcastUserIds = [];
     state.broadcastRequestId = '';
     state.resetNoticesRequestId = '';
     state.resetNoticesUserKey = '';
@@ -674,9 +776,17 @@
 
     drawerReturnFocus = null;
     drawerContent.hidden = true;
-    drawerPlaceholder.hidden = false;
+
     closeDrawerOverlay();
+    saved.clear();
+    for (const form of editors) delete form.dataset.dirty;
+    for (const el of queryHtmlAll('[data-writing]')) {
+      el.inert = false;
+      delete el.dataset.writing;
+    }
+    userCanEditManagedConfigEl.disabled = false;
     resetSensitiveDom();
+    setView('overview');
     setAuthenticated(false);
     setStatus(statusMessage || '请输入管理令牌');
     tokenInput.focus();
@@ -695,6 +805,12 @@
   }
 
   function resetSensitiveDom() {
+    updatedAt.hidden = true;
+    updatedAt.textContent = periodStatus.textContent = subscriptionOrigin.textContent = '';
+    trafficMatch.textContent = noticeState.textContent = batchResult.textContent = broadcastNames.textContent = '';
+    batchResult.hidden = trafficMatch.hidden = true;
+    inspectedAnomaly = undefined;
+    anomalyUserId = '';
     reviewLink.hidden = true;
     reviewLink.textContent = '';
     trendUp.textContent = trendDown.textContent = '—';
@@ -721,19 +837,24 @@
       }
     );
 
+    drawTrendCursor = undefined;
+    for (const button of trendControls) button.setAttribute('aria-pressed', 'true');
     trafficTrendChart.replaceChildren();
     trafficTrendTooltip.replaceChildren();
     trafficTrendTooltip.hidden = true;
     trafficTrendDescription.textContent = '';
     syncTrendRange();
 
+    recentUsersBody.closest('table')?.deleteCaption();
     recentUsersBody.replaceChildren();
+    recentAnomaliesBody.closest('table')?.deleteCaption();
     recentAnomaliesBody.replaceChildren();
     trafficRankingEl.replaceChildren();
     configDistributionEl.replaceChildren();
     anomalyDistributionEl.replaceChildren();
     otherAnomalyCountEl.textContent = '0 条';
 
+    usersBody.closest('table')?.deleteCaption();
     usersBody.replaceChildren();
     userCountEl.textContent = '0 个用户';
     userPageSummary.textContent = '0 条';
@@ -748,6 +869,7 @@
     broadcastNoticeButton.disabled = true;
     resetSelectedNoticesButton.disabled = true;
 
+    anomaliesBody.closest('table')?.deleteCaption();
     anomaliesBody.replaceChildren();
     anomalyCountEl.textContent = '0 条';
     anomalyPageSummary.textContent = '0 条';
@@ -755,6 +877,7 @@
     anomalySearch.value = '';
 
     activeUserInitialEl.textContent = '—';
+    activeUserNameEl.title = '';
     activeUserNameEl.textContent = '—';
     activeUserVersionEl.textContent = '未上报';
     activeUserReportedAtEl.textContent = '—';
@@ -766,6 +889,12 @@
 
     userModeEl.value = 'follow';
     userCanEditManagedConfigEl.value = 'inherit';
+    userCanEditManagedConfigEl.options[0].text = '跟随全局';
+    for (const field of [userRuleProfileEl, userPreferredRegionEl, userRegionFallbackEl]) {
+      delete field.dataset.inherited;
+      if (field.options[0].value === '') field.options[0].remove();
+    }
+    delete userSubscriptionEl.dataset.inherited;
     delete userCanEditManagedConfigEl.dataset.savedValue;
     userSubscriptionEl.value = '';
     clearFieldError(userSubscriptionEl, userSubscriptionError);
@@ -785,6 +914,7 @@
     userNoticeDuration.removeAttribute('aria-invalid');
     noticeReceiptSummary.textContent = '0/0';
     noticeReceiptList.replaceChildren();
+    detailsBody.closest('table')?.deleteCaption();
     detailsBody.replaceChildren();
     trafficPageSummary.textContent = '0 条';
     trafficPagination.replaceChildren();
@@ -817,6 +947,7 @@
   /** @param {ViewName} view */
   function setView(view) {
     if (state.view !== view) {
+      toast.classList.remove('is-visible');
       maskLink('global');
       maskLink('user');
       document.documentElement.scrollTop = 0;
@@ -833,7 +964,7 @@
     });
     pageTitle.textContent = viewMeta[view].title;
     setStatus('');
-    if (view !== 'users' && (state.activeUserId || detailRequests)) {
+    if ((view !== 'users' || !userDrawer.open) && (state.activeUserId || detailRequests)) {
       drawerReturnFocus = null;
       closeUserContext();
     }
@@ -845,7 +976,6 @@
    * @returns {string}
    */
   function getSectionState(group) {
-    if (group === 'overview') return state.overviewSection;
     if (group === 'config') return state.configSection;
     return state.anomalySection;
   }
@@ -855,8 +985,7 @@
    * @param {string} value
    */
   function setSectionState(group, value) {
-    if (group === 'overview') state.overviewSection = value;
-    else if (group === 'config') state.configSection = value;
+    if (group === 'config') state.configSection = value;
     else state.anomalySection = value;
   }
 
@@ -878,6 +1007,7 @@
       }
       button.addEventListener('click', () => {
         if (!value) return;
+        if (group === 'config') maskLink('global');
         setSectionState(group, value);
         syncSectionSwitcher(group);
       });
@@ -929,7 +1059,7 @@
 
   /** @param {TrendRange} range */
   async function selectTrafficTrendRange(range) {
-    if (!committedToken || range === state.trafficTrend.range) return;
+    if (!committedToken || (range === state.trafficTrend.range && !state.trafficTrend.error)) return;
     const session = sessionSequence;
     const sequence = ++state.trafficTrend.requestSequence;
     state.trafficTrend.range = range;
@@ -970,34 +1100,17 @@
     queryHtmlAll('[data-' + group + '-pane]').forEach((pane) => {
       pane.hidden = compact && pane.getAttribute('data-' + group + '-pane') !== active;
     });
-    if (group === 'overview') {
-      const requestFrame =
-        typeof window.requestAnimationFrame === 'function'
-          ? window.requestAnimationFrame.bind(window)
-          : /** @param {FrameRequestCallback} callback */ (callback) => window.setTimeout(callback, 0);
-      requestFrame(() => {
-        if (!compact || active === 'trend') renderTrafficTrend();
-        if (!compact || active === 'users') renderRecentUsers();
-        if (!compact || active === 'ranking') renderTrafficRanking();
-        if (!compact || active === 'anomalies') renderRecentAnomalies();
-      });
-    }
   }
 
   function getViewportProfile() {
     const width = window.innerWidth || document.documentElement.clientWidth || 1280;
     const height = window.innerHeight || document.documentElement.clientHeight || 850;
-    let profile = height >= 850 ? { users: 10, anomalies: 8, traffic: 8 } : { users: 8, anomalies: 6, traffic: 6 };
-    if (width <= 700) {
-      profile = height >= 800 ? { users: 8, anomalies: 8, traffic: 8 } : { users: 6, anomalies: 6, traffic: 6 };
-    } else if (width > 1000) {
-      const toolbar = width <= 1190 ? 50 : 0;
-      profile.users = Math.min(
-        25,
-        Math.max(4, Math.floor((height - (height < 790 ? 321 : 404) - toolbar) / (height < 790 ? 42 : 48)))
-      );
-    }
-    if (width <= 430 && height < 700) profile = { users: 4, anomalies: 4, traffic: 4 };
+    const available = height - (width > 1000 ? 318 : width > 820 ? 354 : 468);
+    const profile = {
+      users: Math.max(6, Math.min(25, Math.floor(available / 46))),
+      anomalies: Math.max(5, Math.min(20, Math.floor((available - 94) / 46))),
+      traffic: Math.max(4, Math.min(14, Math.floor((height - 365) / (width < 520 ? 72 : 42))))
+    };
     return profile;
   }
 
@@ -1040,19 +1153,20 @@
       anomaliesChanged = true;
     }
     if (profile.traffic !== state.userTrafficPageSize) {
-      state.userTrafficPage = pageFromAnchor(state.userTrafficPage, state.userTrafficPageSize, profile.traffic);
+      const match = inspectedAnomaly ? state.activeUserTrafficRows.findIndex(matchesAnomaly) : -1;
+      state.userTrafficPage =
+        match >= 0 && Math.floor(match / state.userTrafficPageSize) + 1 === state.userTrafficPage
+          ? Math.floor(match / profile.traffic) + 1
+          : pageFromAnchor(state.userTrafficPage, state.userTrafficPageSize, profile.traffic);
       state.userTrafficPageSize = profile.traffic;
       trafficChanged = true;
     }
     syncDrawerMode();
-    syncSectionSwitcher('overview');
     syncSectionSwitcher('config');
     syncSectionSwitcher('anomaly');
     syncTrendRange();
-    renderTrafficRanking();
-    renderRecentUsers();
-    renderRecentAnomalies();
-    renderTrafficTrend();
+    if (state.view === 'overview') renderTrafficTrend();
+    renderDashboardMetrics();
     renderAnomalySummary();
     if (usersChanged) renderUsers();
     if (anomaliesChanged) renderAnomalies();
@@ -1076,6 +1190,24 @@
    */
   async function runAction(button, loadingText, action) {
     if (button && button.disabled) return undefined;
+    const scope =
+      button === loginButton || button === refreshButton || button === refreshReceipts || button === previewMergeButton
+        ? null
+        : button?.closest('form, .merge-zone, .config-panel, .users-selection') ||
+          (action === saveUserManagedConfigPermission ? personalForm : null);
+    const region = scope instanceof HTMLElement ? scope : null;
+    if (region) {
+      if (document.querySelector('[data-writing]')) {
+        showToast('请等待上一次保存完成后再提交');
+        if (action === saveUserManagedConfigPermission)
+          userCanEditManagedConfigEl.value = userCanEditManagedConfigEl.dataset.savedValue || 'inherit';
+        return;
+      }
+      region.dataset.writing = '';
+      region.inert = true;
+      if (userDrawer.contains(region)) userCanEditManagedConfigEl.disabled = true;
+      updateReviewLink();
+    }
     const session = sessionSequence;
     state.activeRequests += 1;
     adminShell.setAttribute('aria-busy', 'true');
@@ -1089,6 +1221,15 @@
     } catch (error) {
       if (isSessionLockedError(error) || session !== sessionSequence) return undefined;
       const message = formatAdminError(error);
+      if (region) region.inert = false;
+      if (button === confirmBroadcastNoticeButton) {
+        if (isApiError(error) && error.status === 400) setBroadcastRetry(false);
+        broadcastNoticeError.textContent = message;
+      }
+      if (region === quotaForm)
+        controls(quotaForm)
+          .find((field) => field.hasAttribute('aria-invalid'))
+          ?.focus();
       if (isApiError(error) && error.data?.code === 'INVALID_SUBSCRIPTION_URL') {
         if (button === saveGlobalButton) setFieldError(globalSubscriptionEl, globalSubscriptionError, message);
         if (button === saveUserConfigButton) setFieldError(userSubscriptionEl, userSubscriptionError, message);
@@ -1097,7 +1238,18 @@
       showToast(message, true);
       return undefined;
     } finally {
-      if (session === sessionSequence) finishAction(button);
+      if (session === sessionSequence) {
+        if (region) {
+          region.inert = false;
+          delete region.dataset.writing;
+          if (userDrawer.contains(region)) userCanEditManagedConfigEl.disabled = false;
+          updateReviewLink();
+          if (button === confirmMergeButton && state.mergePreviewState?.conflict && !mergeResolutionEl.value)
+            mergeResolutionEl.focus();
+        }
+        if (statusEl.textContent === loadingText) setStatus('');
+        finishAction(button);
+      }
     }
   }
 
@@ -1109,8 +1261,21 @@
       button.removeAttribute('aria-busy');
       if (button === refreshButton || button === lockSessionButton) button.disabled = adminWorkspace.hidden;
       else if (button === syncGlobalUsersButton) updateReviewLink();
-      else if (button === broadcastNoticeButton || button === resetSelectedNoticesButton) {
-        button.disabled = adminWorkspace.hidden || getSelectedUserIds().length === 0;
+      else if (
+        button === clearUserNoticeButton ||
+        button === resetUserConfigButton ||
+        button === saveUserConfigButton
+      ) {
+        if (button === clearUserNoticeButton) button.disabled = button.hidden;
+        else {
+          resetUserConfigButton.disabled = saved.get(userModeEl) === 'follow';
+          updateUserModeState();
+        }
+      } else if (button === broadcastNoticeButton || button === resetSelectedNoticesButton) {
+        button.disabled =
+          adminWorkspace.hidden ||
+          !state.selectedUserIds.size ||
+          state.selectedUserIds.size > USER_NOTICE_BROADCAST_MAX_USERS;
       } else if (button === previewMergeButton) {
         button.disabled = adminWorkspace.hidden || !state.activeUserId || !mergeTargetEl.value;
       } else if (button !== confirmMergeButton) {
@@ -1144,9 +1309,21 @@
     let response;
     let text;
     try {
-      response = await fetch(path, { ...options, headers, signal });
-      if (signal.aborted || session !== sessionSequence) throw createSessionLockedError();
-      text = await response.text();
+      const request = new AbortController();
+      const abort = () => request.abort();
+      signal.addEventListener('abort', abort, { once: true });
+      const timeout = window.setTimeout(abort, 30000);
+      try {
+        response = await fetch(path, { ...options, headers, signal: request.signal });
+        if (signal.aborted || session !== sessionSequence) throw createSessionLockedError();
+        text = await response.text();
+      } catch {
+        if (signal.aborted || session !== sessionSequence) throw createSessionLockedError();
+        throw new Error(writing ? '未收到保存结果，请刷新核对' : '网络连接中断或超时，请重试');
+      } finally {
+        window.clearTimeout(timeout);
+        signal.removeEventListener('abort', abort);
+      }
     } finally {
       if (writing && session === sessionSequence) pendingWrites -= 1;
     }
@@ -1161,7 +1338,8 @@
       }
       throw error;
     }
-    return data || {};
+    if (!data) throw new Error('服务器返回的数据无效，请刷新核对');
+    return data;
   }
 
   /**
@@ -1206,15 +1384,20 @@
    * @param {string} [tokenOverride]
    */
   async function loadAll(refreshActive, tokenOverride) {
-    if (refreshActive && pendingWrites) {
+    if (refreshActive && (pendingWrites || document.querySelector('[data-writing]'))) {
       setStatus('正在保存，请稍后刷新');
       return;
     }
     const session = sessionSequence;
+    if (refreshActive && [globalForm, quotaForm].some(hasDraft)) {
+      const accepted = await askConfirm('刷新将放弃未保存的修改，继续刷新？', '刷新');
+      if (!accepted || session !== sessionSequence) return;
+    }
     const edits = editRevision;
     const userSequence = state.userLoadSequence;
     const isInitialLogin = Boolean(tokenOverride && adminWorkspace.hidden);
-    const selectedId = refreshActive && !detailRequests && state.view === 'users' ? state.activeUserId : '';
+    const keepPersonal = personalForms.some(hasDraft);
+    const selectedId = refreshActive && !detailRequests ? state.activeUserId : '';
     const requestedRange = state.trafficTrend.range;
     const trendSequence = state.trafficTrend.requestSequence;
     try {
@@ -1239,10 +1422,10 @@
       }
       if (tokenOverride) committedToken = tokenOverride;
       if (refreshActive && trendSequence === state.trafficTrend.requestSequence) state.trafficTrend.cache = {};
-      applyGlobalConfig(configData);
+      if (isInitialLogin || refreshActive || !hasDraft(globalForm)) applyGlobalConfig(configData);
       applyUsers(users);
       applyAnomalies(anomalies);
-      applyTrafficLimit(trafficLimitData);
+      if (isInitialLogin || refreshActive || !hasDraft(quotaForm)) applyTrafficLimit(trafficLimitData);
       if (trendSequence === state.trafficTrend.requestSequence) {
         if (trendPoints) {
           applyTrafficTrend(requestedRange, trendPoints);
@@ -1252,18 +1435,21 @@
           state.trafficTrend.activeIndex = -1;
         }
       }
+      updatedAt.textContent = '更新于 ' + formatTime(new Date().toISOString()).slice(-8);
+      updatedAt.hidden = false;
       renderAll();
-      if (selectedId && state.view === 'users' && isCurrentUserContext(selectedId, userSequence)) {
+      if (selectedId && isCurrentUserContext(selectedId, userSequence)) {
         const selected = state.users.find((user) => user.id === selectedId);
         if (selected && selected.id) {
-          await loadUserOverview(selected.id, selected.name || '未命名', true);
+          if (keepPersonal) renderUserProfile(selected);
+          else await loadUserOverview(selected.id, selected.name || '未命名', true);
           if (session !== sessionSequence || editRevision !== edits || state.activeUserId !== selectedId) return;
         } else {
           closeUserContext();
         }
       }
       setStatus('');
-      if (refreshActive) showToast('已刷新');
+      if (refreshActive) showToast(keepPersonal ? '列表已刷新，已保留个人草稿' : '已刷新');
       scheduleViewportLayout();
     } catch (error) {
       if (isInitialLogin && session === sessionSequence) {
@@ -1286,6 +1472,7 @@
     globalRegionFallbackEl.value = normalizeRegionFallback(config.regionFallback);
     updateGlobalRegionFallbackState();
     globalVersionEl.textContent = 'v' + (positiveNumber(config.version) || 1);
+    capture(globalForm);
     setGlobalSubscriptionState(config);
   }
 
@@ -1293,7 +1480,7 @@
   function applyUsers(users) {
     state.users = users;
     updateReviewLink();
-    populateMergeTargets();
+    if (state.activeUserId) populateMergeTargets();
     if (state.mergePreviewState) resetMergePreview();
   }
 
@@ -1318,6 +1505,8 @@
     trafficLimitGbEl.value = formatEditableGb(limit);
     trafficPeriodStartedAtEl.value = formatShanghaiDateTimeInput(state.quota.trafficPeriodStartedAt);
     trafficExpiresAtEl.value = formatShanghaiDateTimeInput(state.quota.trafficExpiresAt);
+    for (const field of controls(quotaForm)) field.removeAttribute('aria-invalid');
+    capture(quotaForm);
   }
 
   /**
@@ -1336,7 +1525,10 @@
   async function loadUsers(tokenOverride) {
     const session = sessionSequence;
     /** @type {UserRecord[]} */
-    const users = await loadPagedCollection('/api/admin/users', 'users', tokenOverride);
+    const users = await loadPagedCollection('/api/admin/users', 'users', tokenOverride).catch((error) => {
+      if (isSessionLockedError(error) || isAuthError(error)) throw error;
+      throw new Error('操作已提交，用户列表未更新，请刷新核对');
+    });
     if (session !== sessionSequence) return;
     applyUsers(users);
   }
@@ -1385,6 +1577,14 @@
 
   function renderQuota() {
     const quota = state.quota;
+    const expired = dateValue(quota.trafficExpiresAt) <= Date.now();
+    const future = dateValue(quota.trafficPeriodStartedAt) > Date.now();
+    periodStatus.textContent = expired
+      ? '已到期'
+      : future
+        ? '未开始'
+        : formatQuotaExpiryTitle(quota.trafficExpiresAt).split('，')[1];
+    periodStatus.classList.toggle('danger-text', expired);
     const extra = Math.max(0, quota.usedBytes - quota.trafficLimitBytes);
     const percent = extra ? (quota.usedBytes / quota.trafficLimitBytes) * 100 : quota.usagePercent;
     const ring = Math.min(100, Math.max(0, percent));
@@ -1431,9 +1631,23 @@
     trafficTrendChart.setAttribute('width', String(width));
     trafficTrendChart.setAttribute('height', String(height));
     const points = state.trafficTrend.points;
+    drawTrendCursor = undefined;
+    trafficTrendChart.replaceChildren();
+    trafficTrendTooltip.hidden = true;
+    const [download, upload] = trendControls.map((button) => button.getAttribute('aria-pressed') === 'true');
+    for (const button of trendControls) {
+      const selected = button.getAttribute('aria-pressed') === 'true';
+      const only = selected && !(download && upload);
+      button.setAttribute('aria-disabled', String(only));
+      button.title = only
+        ? '至少保留一条曲线'
+        : (selected ? '隐藏' : '显示') + (button === trendControls[0] ? '下载' : '上传') + '曲线';
+    }
+    retryTrend.hidden = !state.trafficTrend.error;
     if (state.trafficTrend.error || !points.length) {
+      const placeholder =
+        state.trafficTrend.error || (state.trafficTrend.cache[state.trafficTrend.range] ? '暂无趋势数据' : '正在加载…');
       trendDown.textContent = trendUp.textContent = '—';
-      trafficTrendChart.replaceChildren();
       appendSvgElement(
         trafficTrendChart,
         'text',
@@ -1443,64 +1657,64 @@
           y: '50%',
           'text-anchor': 'middle'
         },
-        state.trafficTrend.error || '暂无趋势数据'
+        placeholder
       );
-      trafficTrendTooltip.hidden = true;
-      trafficTrendDescription.textContent = state.trafficTrend.error || '暂无趋势数据';
+      trafficTrendDescription.textContent = placeholder;
       return;
     }
 
-    const margins = { left: 45, right: 8, top: 27, bottom: 24 };
-    const plotWidth = Math.max(1, width - margins.left - margins.right);
-    const plotHeight = Math.max(1, height - margins.top - margins.bottom);
-    const maximum = Math.max(0, ...points.flatMap((point) => [point.uploadBytes, point.downloadBytes]));
-    const scale = niceChartScale(maximum);
-    const unit = chartUnit(scale.maximum);
+    const maximum = Math.max(
+      ...points.map((point) => Math.max(download ? point.downloadBytes : 0, upload ? point.uploadBytes : 0))
+    );
+    const unit = chartUnit(maximum);
+    const step = unit.label === 'B' ? Math.max(1, Math.ceil(maximum / 4)) : chartStep(maximum / unit.value);
+    const topLabel = formatAxisNumber(step * 4) + ' ' + unit.label;
+    trendMargins.left = Math.max(50, topLabel.length * 8 + 12);
+    const { left, right, top, bottom } = trendMargins;
+    const plotWidth = width - left - right;
+    const baseline = height - bottom;
     /** @param {number} index */
-    const xAt = (index) =>
-      margins.left + (points.length === 1 ? plotWidth / 2 : (index / (points.length - 1)) * plotWidth);
+    const xAt = (index) => left + (points.length === 1 ? plotWidth / 2 : (index / (points.length - 1)) * plotWidth);
     /** @param {number} value */
-    const yAt = (value) => margins.top + plotHeight - (Math.max(0, value) / scale.maximum) * plotHeight;
-    /** @type {[number, number][]} */
-    const uploadCoordinates = points.map((point, index) => [xAt(index), yAt(point.uploadBytes)]);
-    /** @type {[number, number][]} */
-    const downloadCoordinates = points.map((point, index) => [xAt(index), yAt(point.downloadBytes)]);
-    const uploadLine = svgLinePath(uploadCoordinates);
-    const downloadLine = svgLinePath(downloadCoordinates);
-    const uploadArea = svgAreaPath(uploadCoordinates, margins.top + plotHeight);
-    const downloadArea = svgAreaPath(downloadCoordinates, margins.top + plotHeight);
-    trafficTrendChart.replaceChildren();
+    const yAt = (value) => baseline - (value / (4 * step * unit.value)) * (baseline - top);
     const grid = appendSvgElement(trafficTrendChart, 'g', { class: 'trend-grid' });
-    for (let index = 0; index <= 4; index += 1) {
-      const value = (scale.maximum * index) / 4;
-      const y = yAt(value);
-      appendSvgElement(grid, 'line', {
-        x1: margins.left,
-        y1: y,
-        x2: width - margins.right,
-        y2: y
-      });
+    for (let index = 0; index <= (maximum ? 4 : 0); index += 1) {
+      const y = yAt(step * index * unit.value);
+      appendSvgElement(grid, 'line', { x1: left, y1: y, x2: width - right, y2: y });
       appendSvgElement(
         grid,
         'text',
-        {
-          x: margins.left - 7,
-          y: y + 3,
-          'text-anchor': 'end'
-        },
-        formatAxisNumber(value / unit.value)
+        { x: left - 9, y: y + 4, 'text-anchor': 'end' },
+        index === 4 ? topLabel : formatAxisNumber(step * index)
       );
     }
-    appendSvgElement(grid, 'text', { class: 'trend-unit', x: 4, y: 10 }, unit.label);
-    appendSvgElement(trafficTrendChart, 'path', { class: 'trend-area trend-area-download', d: downloadArea });
-    appendSvgElement(trafficTrendChart, 'path', { class: 'trend-area trend-area-upload', d: uploadArea });
-    appendSvgElement(trafficTrendChart, 'path', { class: 'trend-line trend-line-download', d: downloadLine });
-    appendSvgElement(trafficTrendChart, 'path', { class: 'trend-line trend-line-upload', d: uploadLine });
 
-    const labelIndexes = trendLabelIndexes(points.length);
+    const areas = appendSvgElement(trafficTrendChart, 'g', { class: 'trend-areas' });
+    /** @param {'download'|'upload'} name @param {'downloadBytes'|'uploadBytes'} field */
+    function drawSeries(name, field) {
+      const path = trendPath(
+        points.map((point) => yAt(point[field])),
+        xAt
+      );
+      const area = path + ' L' + xAt(points.length - 1) + ' ' + baseline + ' L' + xAt(0) + ' ' + baseline + ' Z';
+      appendSvgElement(areas, 'path', { class: name, d: area });
+      appendSvgElement(trafficTrendChart, 'path', { class: 'trend-line ' + name, d: path });
+    }
+    if (download && maximum) drawSeries('download', 'downloadBytes');
+    if (upload && maximum) drawSeries('upload', 'uploadBytes');
+    if (!maximum) {
+      appendSvgElement(
+        trafficTrendChart,
+        'text',
+        { x: left + plotWidth / 2, y: (top + baseline) / 2 - 7, 'text-anchor': 'middle' },
+        download && upload ? '该时段无流量' : download ? '该时段无下载流量' : '该时段无上传流量'
+      );
+    }
+    const labelIndexes = trendLabelIndexes(points.length, plotWidth);
     const xAxis = appendSvgElement(trafficTrendChart, 'g', { class: 'trend-axis-x' });
     labelIndexes.forEach((index) => {
-      const anchor = index === 0 ? 'start' : index === points.length - 1 ? 'end' : 'middle';
+      const anchor =
+        points.length === 1 ? 'middle' : index === 0 ? 'start' : index === points.length - 1 ? 'end' : 'middle';
       appendSvgElement(
         xAxis,
         'text',
@@ -1513,29 +1727,36 @@
       );
     });
 
-    const activeIndex = Math.min(points.length - 1, Math.max(-1, state.trafficTrend.activeIndex));
-    if (activeIndex >= 0) {
-      const x = xAt(activeIndex);
-      const cursor = appendSvgElement(trafficTrendChart, 'g', { class: 'trend-cursor' });
-      appendSvgElement(cursor, 'line', {
-        x1: x,
-        y1: margins.top,
-        x2: x,
-        y2: margins.top + plotHeight
-      });
-      appendSvgElement(cursor, 'circle', {
-        class: 'upload',
-        cx: x,
-        cy: yAt(points[activeIndex].uploadBytes),
-        r: 3.5
-      });
-      appendSvgElement(cursor, 'circle', {
-        class: 'download',
-        cx: x,
-        cy: yAt(points[activeIndex].downloadBytes),
-        r: 3.5
-      });
-    }
+    const cursor = appendSvgElement(trafficTrendChart, 'g', { class: 'trend-cursor' });
+    drawTrendCursor = (index) => {
+      cursor.replaceChildren();
+      const active = points[index];
+      if (!active && !maximum) {
+        trafficTrendTooltip.hidden = true;
+        return;
+      }
+      const point = active || points[points.length - 1];
+      const x = xAt(active ? index : points.length - 1);
+      if (active) appendSvgElement(cursor, 'line', { x1: x, y1: top, x2: x, y2: baseline });
+      const r = active || points.length === 1 ? 4.5 : 3.5;
+      const overlap = upload && download && Math.abs(yAt(point.downloadBytes) - yAt(point.uploadBytes)) < r;
+      if (download)
+        appendSvgElement(cursor, 'circle', {
+          class: 'trend-point download',
+          cx: x,
+          cy: yAt(point.downloadBytes),
+          r: overlap ? r + 2 : r
+        });
+      if (upload)
+        appendSvgElement(cursor, 'circle', {
+          class: 'trend-point upload',
+          cx: x,
+          cy: yAt(point.uploadBytes),
+          r: overlap ? r - 1 : r
+        });
+      updateTrendTooltip(index, x, width);
+    };
+    drawTrendCursor(state.trafficTrend.activeIndex);
 
     const uploadTotal = points.reduce((sum, point) => sum + point.uploadBytes, 0);
     const downloadTotal = points.reduce((sum, point) => sum + point.downloadBytes, 0);
@@ -1551,15 +1772,14 @@
       formatBytes(uploadTotal) +
       '，下载 ' +
       formatBytes(downloadTotal);
-    updateTrendTooltip(activeIndex, xAt, width);
   }
 
   /**
    * @param {number} activeIndex
-   * @param {(index: number) => number} xAt
+   * @param {number} x
    * @param {number} width
    */
-  function updateTrendTooltip(activeIndex, xAt, width) {
+  function updateTrendTooltip(activeIndex, x, width) {
     if (activeIndex < 0 || !state.trafficTrend.points[activeIndex]) {
       trafficTrendTooltip.hidden = true;
       return;
@@ -1571,9 +1791,17 @@
     upload.prepend(createTextElement('i', 'upload'));
     const download = createTextElement('span', '', '下载 ' + formatBytes(point.downloadBytes));
     download.prepend(createTextElement('i', 'download'));
-    trafficTrendTooltip.append(upload, download);
+    trafficTrendTooltip.append(download, upload);
     trafficTrendTooltip.hidden = false;
-    trafficTrendTooltip.style.left = Math.max(8, Math.min(width - 150, xAt(activeIndex) - 70)) + 'px';
+    const size = trafficTrendTooltip.offsetWidth;
+    const offset = x + 14 + size <= width ? x + 14 : x - 14 - size;
+    trafficTrendTooltip.style.left = Math.max(0, offset) + 'px';
+  }
+
+  function clearTrendCursor() {
+    if (state.trafficTrend.activeIndex < 0) return;
+    state.trafficTrend.activeIndex = -1;
+    drawTrendCursor?.(-1);
   }
 
   /** @param {PointerEvent} event */
@@ -1581,16 +1809,18 @@
     const points = state.trafficTrend.points;
     if (!points.length) return;
     const rect = trafficTrendPlot.getBoundingClientRect();
-    const plotWidth = Math.max(1, rect.width - 53);
-    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left - 45) / plotWidth));
+    const { left, right } = trendMargins;
+    const plotWidth = Math.max(1, rect.width - left - right);
+    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left - left) / plotWidth));
     const index = points.length === 1 ? 0 : Math.round(ratio * (points.length - 1));
     if (index === state.trafficTrend.activeIndex) return;
     state.trafficTrend.activeIndex = index;
-    renderTrafficTrend();
+    drawTrendCursor?.(index);
   }
 
   /** @param {KeyboardEvent} event */
   function moveTrendKeyboardCursor(event) {
+    if (event.key === 'Escape') return clearTrendCursor();
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return;
     const lastIndex = state.trafficTrend.points.length - 1;
     if (lastIndex < 0) return;
@@ -1607,19 +1837,17 @@
         lastIndex,
         state.trafficTrend.activeIndex < 0 ? 0 : state.trafficTrend.activeIndex + 1
       );
-    renderTrafficTrend();
+    drawTrendCursor?.(state.trafficTrend.activeIndex);
   }
 
   /** @param {number} maximum */
-  function niceChartScale(maximum) {
-    if (!(maximum > 0)) return { maximum: 1 };
+  function chartStep(maximum) {
     const rawStep = (maximum * 1.06) / 4;
     const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep)));
     const fraction = rawStep / magnitude;
     const fractions = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
     const niceFraction = fractions.find((candidate) => candidate >= fraction) || 10;
-    const step = niceFraction * magnitude;
-    return { maximum: step * 4 };
+    return niceFraction * magnitude;
   }
 
   /** @param {number} maximum */
@@ -1639,40 +1867,29 @@
     return value.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
   }
 
-  /** @param {[number, number][]} coordinates */
-  function svgLinePath(coordinates) {
-    return coordinates
-      .map((point, index) => (index ? 'L' : 'M') + point[0].toFixed(2) + ' ' + point[1].toFixed(2))
-      .join(' ');
+  /** @param {number[]} heights @param {(index: number) => number} xAt */
+  function trendPath(heights, xAt) {
+    // Equally spaced monotone Hermite segments keep extrema at the measured samples.
+    const slopes = heights.map((y, i) => {
+      const before = y - heights[i - 1];
+      const after = heights[i + 1] - y;
+      if (!i) return after || 0;
+      if (i === heights.length - 1) return before;
+      return before * after > 0 ? (2 * before * after) / (before + after) : 0;
+    });
+    let path = 'M' + xAt(0) + ' ' + heights[0];
+    for (let i = 1; i < heights.length; i++) {
+      const a = heights[i - 1] + slopes[i - 1] / 3;
+      const b = heights[i] - slopes[i] / 3;
+      path += ' C' + [xAt(i - 2 / 3), a, xAt(i - 1 / 3), b, xAt(i), heights[i]].join(' ');
+    }
+    return path;
   }
 
-  /**
-   * @param {[number, number][]} coordinates
-   * @param {number} baseline
-   */
-  function svgAreaPath(coordinates, baseline) {
-    if (!coordinates.length) return '';
-    return (
-      svgLinePath(coordinates) +
-      ' L' +
-      coordinates[coordinates.length - 1][0].toFixed(2) +
-      ' ' +
-      baseline.toFixed(2) +
-      ' L' +
-      coordinates[0][0].toFixed(2) +
-      ' ' +
-      baseline.toFixed(2) +
-      ' Z'
-    );
-  }
-
-  /** @param {number} length */
-  function trendLabelIndexes(length) {
+  /** @param {number} length @param {number} width */
+  function trendLabelIndexes(length, width) {
     if (length <= 1) return [0];
-    const segments = Math.min(
-      length - 1,
-      Math.max(1, Math.min(6, Math.floor((trafficTrendPlot.clientWidth - 60) / 78)))
-    );
+    const segments = Math.min(length - 1, Math.max(1, Math.min(6, Math.floor(width / 78))));
     return Array.from({ length: segments + 1 }, (_, index) => Math.round((index * (length - 1)) / segments));
   }
 
@@ -1681,7 +1898,7 @@
     const users = state.users
       .slice()
       .sort((a, b) => totalBytes(b) - totalBytes(a))
-      .slice(0, overviewRowCapacity('ranking'));
+      .slice(0, 5);
     if (!users.length) {
       trafficRankingEl.appendChild(createTextElement('p', 'muted', '暂无用户'));
       return;
@@ -1703,13 +1920,14 @@
   }
 
   function renderRecentUsers() {
+    recentUsersBody.closest('table')?.deleteCaption();
     recentUsersBody.replaceChildren();
     const users = state.users
       .slice()
       .sort((a, b) => dateValue(b.lastSeenAt) - dateValue(a.lastSeenAt))
-      .slice(0, overviewRowCapacity('users'));
+      .slice(0, 9);
     if (!users.length) {
-      appendEmptyTableRow(recentUsersBody, 7, '暂无用户');
+      showEmptyTable(recentUsersBody, '暂无用户');
       return;
     }
     users.forEach((user) => {
@@ -1730,43 +1948,37 @@
   }
 
   function renderRecentAnomalies() {
+    recentAnomaliesBody.closest('table')?.deleteCaption();
     recentAnomaliesBody.replaceChildren();
-    const rows = state.anomalies.slice(0, overviewRowCapacity('anomalies'));
+    const rows = state.anomalies.slice(0, 3);
     if (!rows.length) {
-      appendEmptyTableRow(recentAnomaliesBody, 4, '暂无异常记录');
+      showEmptyTable(recentAnomaliesBody, '暂无异常记录');
       return;
     }
     rows.forEach((entry) => {
       const row = document.createElement('tr');
-      appendTableCell(row, entry.userName || entry.userId || '-');
+      const user = state.users.find((item) => item.id === entry.userId);
+      const link = createButtonElement('user-link', entry.userName || entry.userId || '-');
+      link.disabled = !user;
+      if (user) link.addEventListener('click', () => openUserFromAnywhere(user, entry));
+      appendTableCell(row).appendChild(link);
       appendTableCell(row, entry.deviceName || entry.deviceId || '-');
       appendTableCell(
         row,
         formatBytes(nonNegativeNumber(entry.uploadBytes) + nonNegativeNumber(entry.downloadBytes)),
         'num danger-text'
       );
-      appendTableCell(row, formatTime(entry.createdAt));
+      const time = formatTime(entry.createdAt);
+      const timeCell = appendTableCell(row, undefined, '', time);
+      if (time === '—') timeCell.textContent = time;
+      else
+        timeCell.append(
+          createTextElement('span', 'visually-hidden', time.slice(0, 5)),
+          time.slice(5, -3),
+          createTextElement('span', 'visually-hidden', time.slice(-3))
+        );
       recentAnomaliesBody.appendChild(row);
     });
-  }
-
-  /** @param {'users' | 'ranking' | 'anomalies'} kind */
-  function overviewRowCapacity(kind) {
-    const fallback = kind === 'users' ? 9 : kind === 'ranking' ? 4 : 3;
-    const maximum = kind === 'users' ? 14 : kind === 'ranking' ? 5 : 4;
-    const panel = document.querySelector('.overview-' + kind);
-    if (!(panel instanceof HTMLElement) || panel.hidden) return fallback;
-    if (kind === 'ranking') {
-      const body = panel.querySelector('.panel-body');
-      const available = body ? body.clientHeight : 0;
-      return available > 40 ? Math.max(1, Math.min(maximum, Math.floor((available - 5) / 34))) : fallback;
-    }
-    const wrap = panel.querySelector('.table-wrap');
-    const available = wrap ? wrap.clientHeight : 0;
-    const rowHeight = 38;
-    return available > rowHeight * 2
-      ? Math.max(1, Math.min(maximum, Math.floor((available - rowHeight) / rowHeight)))
-      : fallback;
   }
 
   function resetUserPageAndRender() {
@@ -1800,11 +2012,15 @@
     state.userPage = Math.min(state.userPage, totalPages);
     const start = (state.userPage - 1) * state.userPageSize;
     const visible = filtered.slice(start, start + state.userPageSize);
+    usersBody.closest('table')?.deleteCaption();
     usersBody.replaceChildren();
     updateUserSortHeaders();
     pruneUserSelection();
     if (!visible.length) {
-      appendEmptyTableRow(usersBody, 12, '暂无符合条件的用户');
+      showEmptyTable(
+        usersBody,
+        state.users.length ? '没有匹配的用户，请更改筛选条件' : '暂无用户，客户端启用云服务后会显示在这里'
+      );
     } else {
       visible.forEach((user) => {
         const row = document.createElement('tr');
@@ -1813,7 +2029,7 @@
         const logicalDevices = nonNegativeNumber(user.devices);
         const deviceRecords = nonNegativeNumber(user.deviceRecords);
         row.dataset.userId = userId;
-        row.tabIndex = 0;
+        row.tabIndex = -1;
         row.setAttribute('aria-label', displayName + '，查看详情');
         if (userId && userId === state.activeUserId) row.classList.add('is-active');
         const selectCell = appendTableCell(row, undefined, 'select-cell');
@@ -1827,7 +2043,7 @@
           if (!userId) return;
           if (checkbox.checked) state.selectedUserIds.add(userId);
           else state.selectedUserIds.delete(userId);
-          updateUserSelectionUi(visible);
+          updateUserSelectionUi(visible, filtered);
         });
         selectCell.appendChild(checkbox);
         appendTableCell(row, displayName, 'name-cell', displayName);
@@ -1841,7 +2057,7 @@
             : '尚未收到客户端版本上报'
         );
         appendTableCell(row, formatNoticeStatus(user), 'notice-status');
-        appendTableCell(row, logicalDevices, 'num', '逻辑设备 ' + logicalDevices + '，原始记录 ' + deviceRecords);
+        appendTableCell(row, logicalDevices, 'num', '去重设备 ' + logicalDevices + '，设备记录 ' + deviceRecords);
         appendTableCell(row, formatBytes(nonNegativeNumber(user.uploadBytes)), 'num');
         appendTableCell(row, formatBytes(nonNegativeNumber(user.downloadBytes)), 'num');
         appendTableCell(row, formatBytes(totalBytes(user)), 'num');
@@ -1854,17 +2070,18 @@
         const actionCell = appendTableCell(row);
         const detailButton = createButtonElement('button secondary small', '详情');
         actionCell.appendChild(detailButton);
-        const open = () => runAction(null, displayName + ' 加载中', () => loadUserOverview(userId, displayName));
+        const open = () => {
+          const load = () => runAction(null, displayName + ' 加载中', () => loadUserOverview(userId, displayName));
+          if (state.activeUserId === userId) load();
+          else leaveUser(load);
+        };
         row.addEventListener('click', (event) => {
-          if (event.target instanceof Element && !event.target.closest('button')) open();
-        });
-        row.addEventListener('keydown', (event) => {
-          if (event.target !== row) return;
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
+          if (event.target instanceof Element && !event.target.closest('button,.select-cell')) {
+            detailButton.focus();
             open();
           }
         });
+        detailButton.setAttribute('aria-label', '查看' + displayName + '的详情');
         detailButton.addEventListener('click', (event) => {
           event.stopPropagation();
           open();
@@ -1872,7 +2089,8 @@
         usersBody.appendChild(row);
       });
     }
-    userCountEl.textContent = state.users.length + ' 个用户';
+    clearUserFilters.hidden = !(userSearch.value || userSubscriptionFilter.value || userAnomalyFilter.value);
+    userCountEl.textContent = (clearUserFilters.hidden ? '' : filtered.length + ' / ') + state.users.length + ' 个用户';
     userPageSummary.textContent =
       filtered.length + ' 条' + (filtered.length ? '，' + state.userPage + '/' + totalPages + ' 页' : '');
     renderPagination(userPagination, state.userPage, totalPages, (page) => {
@@ -1880,7 +2098,7 @@
       renderUsers();
     });
     revealSelectedUser(state.activeUserId);
-    updateUserSelectionUi(visible);
+    updateUserSelectionUi(visible, filtered);
   }
 
   function updateUserSortHeaders() {
@@ -1902,8 +2120,9 @@
    * @param {string} userId
    * @param {string} name
    * @param {boolean} [refresh]
+   * @param {AnomalyRecord} [anomaly]
    */
-  async function loadUserOverview(userId, name, refresh = false) {
+  async function loadUserOverview(userId, name, refresh = false, anomaly) {
     if (!userId) return;
     if (!refresh && state.activeUserId === userId && userDrawer.classList.contains('is-open')) {
       await refreshActiveUserNotice(true);
@@ -1953,15 +2172,32 @@
     state.activeUserId = userId;
     state.activeUserName = name;
     state.activeUserTrafficRows = Array.isArray(trafficRows) ? trafficRows : [];
-    state.userTrafficPage = 1;
+    if (!refresh) {
+      inspectedAnomaly = anomaly;
+      state.userTrafficPage = 1;
+    }
+    if (inspectedAnomaly) {
+      const index = state.activeUserTrafficRows.findIndex(matchesAnomaly);
+      if (index >= 0 && !refresh) state.userTrafficPage = Math.floor(index / state.userTrafficPageSize) + 1;
+      trafficMatch.textContent =
+        (inspectedAnomaly.date || '') +
+        '  ' +
+        (inspectedAnomaly.deviceName || inspectedAnomaly.deviceId || '') +
+        '，单次上报 ' +
+        formatBytes(
+          nonNegativeNumber(inspectedAnomaly.uploadBytes) + nonNegativeNumber(inspectedAnomaly.downloadBytes)
+        ) +
+        (index < 0 ? '，未找到对应的每日记录' : '，下表为当日合计');
+    }
+    trafficMatch.hidden = !inspectedAnomaly;
     renderUserProfile(user);
     renderUserConfig(configResponse);
     renderUserTraffic(state.activeUserTrafficRows);
     const profileUser = /** @type {UserRecord} */ (asRecord(profileResponse.user) || user);
     renderUserManagement(profileUser, /** @type {UserNoticeResponse} */ (noticeResponse));
-    drawerPlaceholder.hidden = true;
+
     drawerContent.hidden = false;
-    if (!refresh) setDrawerTab('config');
+    if (!refresh) setDrawerTab(anomaly ? 'traffic' : 'config');
     populateMergeTargets();
     resetMergePreview();
     revealSelectedUser(userId);
@@ -1973,9 +2209,9 @@
   function renderUserProfile(user) {
     const name = user.name || '未命名';
     activeUserInitialEl.textContent = Array.from(name)[0] || '—';
-    activeUserNameEl.textContent = name;
+    activeUserNameEl.title = activeUserNameEl.textContent = name;
     activeUserVersionEl.textContent = formatAppVersion(user.latestAppVersion);
-    activeUserReportedAtEl.textContent = formatShortTime(user.appVersionReportedAt || user.lastSeenAt);
+    activeUserReportedAtEl.textContent = formatShortTime(user.lastSeenAt);
     activeUserDevicesEl.textContent = String(nonNegativeNumber(user.devices));
     activeUserRecordsEl.textContent = String(nonNegativeNumber(user.deviceRecords));
     activeUserTrafficEl.textContent = formatBytes(totalBytes(user));
@@ -1985,6 +2221,8 @@
 
   /** @param {string} name */
   function setDrawerTab(name) {
+    if (name !== 'config') maskLink('user');
+    userDrawer.scrollTop = 0;
     queryButtonAll('[data-drawer-tab]').forEach((tab) => {
       const active = tab.dataset.drawerTab === name;
       tab.classList.toggle('is-active', active);
@@ -1999,68 +2237,48 @@
 
   function openDrawerOverlay() {
     userDrawer.classList.add('is-open');
-    drawerBackdrop.classList.add('is-open');
     syncDrawerMode();
-    if (document.body.classList.contains('drawer-modal')) {
-      window.setTimeout(() => {
-        if (document.body.classList.contains('drawer-modal') && !userDrawer.contains(document.activeElement)) {
-          closeUserDrawerButton.focus();
-        }
-      }, 80);
-    }
   }
 
   function closeDrawerOverlay() {
+    if (userDrawer.open && typeof userDrawer.close === 'function') userDrawer.close();
+    else userDrawer.removeAttribute('open');
     userDrawer.classList.remove('is-open');
-    drawerBackdrop.classList.remove('is-open');
-    syncDrawerMode();
+    document.body.append(toast);
   }
 
   function syncDrawerMode() {
-    const modal = mediaMatches('(max-width: 1639px)') && userDrawer.classList.contains('is-open');
-    document.body.classList.toggle('drawer-modal', modal);
-    userDrawer.setAttribute('aria-modal', modal ? 'true' : 'false');
-    drawerBackgroundElements.forEach((element) => {
-      element.inert = modal;
-    });
-  }
-
-  /** @param {KeyboardEvent} event */
-  function trapDrawerFocus(event) {
-    const focusable = Array.from(
-      userDrawer.querySelectorAll(
-        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-      )
-    ).filter(
-      /** @returns {element is HTMLElement} */ (element) =>
-        element instanceof HTMLElement &&
-        !element.hidden &&
-        element.getAttribute('aria-hidden') !== 'true' &&
-        element.getClientRects().length > 0
-    );
-    if (!focusable.length) {
-      event.preventDefault();
-      userDrawer.focus();
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (!userDrawer.contains(document.activeElement)) {
-      event.preventDefault();
-      first.focus();
-    } else if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    if (!userDrawer.classList.contains('is-open')) return;
+    const modal = state.view !== 'users' || !mediaMatches('(min-width: 1640px)');
+    if (userDrawer.open && userDrawer.getAttribute('aria-modal') === String(modal)) return;
+    if (userDrawer.open) userDrawer.close();
+    userDrawer.setAttribute('aria-modal', String(modal));
+    toast.classList.remove('is-visible');
+    if (modal) userDrawer.append(toast);
+    else document.body.append(toast);
+    if (typeof userDrawer.showModal !== 'function') userDrawer.setAttribute('open', '');
+    else if (modal) userDrawer.showModal();
+    else userDrawer.show();
   }
 
   function closeUserContext() {
+    for (const form of personalForms) {
+      delete form.dataset.dirty;
+      for (const field of controls(form)) saved.delete(field);
+    }
+    inspectedAnomaly = undefined;
+    userProfileNameEl.value = userNoticeMessage.value = '';
+    noticeReceiptList.replaceChildren();
+    detailsBody.closest('table')?.deleteCaption();
+    detailsBody.replaceChildren();
+    mergeTargetEl.value = '';
     resetSubscription('user', {});
     detailRequests?.abort();
-    const returnFocus = drawerReturnFocus;
+    const returnFocus = drawerReturnFocus?.isConnected
+      ? drawerReturnFocus
+      : queryHtmlAll('#users tr[data-user-id]')
+          .find((row) => row.dataset.userId === state.activeUserId)
+          ?.querySelector('button');
     state.userLoadSequence += 1;
     state.activeUserId = '';
     state.activeUserName = '';
@@ -2069,7 +2287,7 @@
     state.noticeRequestId = '';
     state.userTrafficPage = 1;
     drawerContent.hidden = true;
-    drawerPlaceholder.hidden = false;
+
     closeDrawerOverlay();
     revealSelectedUser('');
     resetMergePreview();
@@ -2079,7 +2297,9 @@
         typeof window.requestAnimationFrame === 'function'
           ? window.requestAnimationFrame.bind(window)
           : /** @param {FrameRequestCallback} callback */ (callback) => window.setTimeout(callback, 0);
-      requestFrame(() => returnFocus.focus());
+      requestFrame(() => {
+        if (!userDrawer.open && !adminWorkspace.hidden) returnFocus.focus();
+      });
     }
   }
 
@@ -2098,8 +2318,33 @@
     userCanEditManagedConfigEl.value =
       typeof permissionOverride === 'boolean' ? (permissionOverride ? 'true' : 'false') : 'inherit';
     userCanEditManagedConfigEl.dataset.savedValue = userCanEditManagedConfigEl.value;
-    setUserConfigFields(effective);
+    const canEdit = permissionOverride == null ? effective.canEditManagedConfig : undefined;
+    const permission = (canEdit ?? saved.get(globalCanEditManagedConfigEl) !== 'false') ? '允许' : '禁止';
+    userCanEditManagedConfigEl.options[0].text = '跟随全局（' + permission + '）';
+    resetSubscription('user', effective);
+    const inherited = !override?.subscriptionUrl && override?.subscriptionReviewSource !== 'user';
+    userSubscriptionEl.dataset.inherited = String(inherited);
+    subscriptionOrigin.textContent = effective.subscriptionNeedsReview
+      ? ''
+      : inherited
+        ? '当前使用全局设置，选择单独配置可更换地址'
+        : '个人地址，清空后改用全局订阅';
+    setInheritedChoice(userRuleProfileEl, globalRuleProfileEl, override?.ruleProfile, effective.ruleProfile);
+    setInheritedChoice(
+      userPreferredRegionEl,
+      globalPreferredRegionEl,
+      override?.preferredRegion,
+      effective.preferredRegion
+    );
+    setInheritedChoice(
+      userRegionFallbackEl,
+      globalRegionFallbackEl,
+      override?.regionFallback,
+      effective.regionFallback
+    );
+    resetUserConfigButton.disabled = !override;
     setUserMode(getUserModeFromConfig(override));
+    capture(personalForm);
     setUserSubscriptionState(effective, override);
   }
 
@@ -2111,6 +2356,7 @@
     state.profileRequestId = '';
     state.noticeRequestId = '';
     userProfileNameEl.value = profile && profile.name ? String(profile.name) : state.activeUserName;
+    capture(profileForm);
     clearFieldError(userProfileNameEl, userProfileNameError);
     renderUserNotice(noticeData ? noticeData.notice || null : null);
     renderNoticeReceipts(noticeData);
@@ -2122,6 +2368,7 @@
     userNoticeTone.value = exists && notice && notice.tone === 'warning' ? 'warning' : 'info';
     userNoticeMessage.value = exists && notice && typeof notice.message === 'string' ? notice.message : '';
     userNoticeDuration.value = String(getNoticeDurationForEditor(notice, exists));
+    capture(noticeForm);
     clearFieldError(userNoticeMessage, userNoticeError);
     userNoticeDuration.removeAttribute('aria-invalid');
   }
@@ -2147,12 +2394,24 @@
     const base = current === null ? USER_NOTICE_DEFAULT_DURATION_MINUTES : current;
     const next = Math.min(USER_NOTICE_MAX_DURATION_MINUTES, Math.max(USER_NOTICE_MIN_DURATION_MINUTES, base + delta));
     userNoticeDuration.value = String(next);
+    updateDraft(noticeForm);
     clearFieldError(userNoticeDuration, userNoticeError);
     state.noticeRequestId = '';
   }
 
   /** @param {UserNoticeResponse | null} data */
   function renderNoticeReceipts(data) {
+    const notice = data?.notice;
+    const active = notice?.enabled && dateValue(notice.expiresAt) > Date.now();
+    noticeState.textContent = !notice
+      ? '暂无通知'
+      : !notice.enabled
+        ? '已停发'
+        : active
+          ? formatShortTime(notice.expiresAt) + ' 到期'
+          : '已过期';
+    clearUserNoticeButton.hidden = !active;
+    clearUserNoticeButton.disabled = !active;
     const acknowledgements = data && Array.isArray(data.acknowledgements) ? data.acknowledgements : [];
     const acknowledgedCount = Number(data && data.acknowledgedCount);
     const deviceCount = Number(data && data.deviceCount);
@@ -2183,6 +2442,7 @@
     if (!notice || notice.enabled === false) return '—';
     const expires = dateValue(notice.expiresAt);
     if (!Number.isFinite(expires) || expires <= Date.now()) return '—';
+    if (notice.acknowledgedCount == null) return '—';
     return (nonNegativeNumber(notice.acknowledgedCount) || 0) + '/' + (nonNegativeNumber(notice.deviceCount) || 0);
   }
 
@@ -2221,13 +2481,25 @@
     renderUsers();
   }
 
-  /** @param {UserRecord[]} visible */
-  function updateUserSelectionUi(visible) {
+  /** @param {UserRecord[]} visible @param {UserRecord[]} filtered */
+  function updateUserSelectionUi(visible, filtered) {
     const selectedCount = state.selectedUserIds.size;
-    userSelectionCount.textContent = '已选 ' + selectedCount + ' 人';
+    const outside = selectedCount - filtered.filter((user) => state.selectedUserIds.has(user.id || '')).length;
+    const limitExceeded = selectedCount > USER_NOTICE_BROADCAST_MAX_USERS;
+    selectFilteredUsers.disabled = !filtered.length;
+    selectVisibleUsers.disabled = !visible.length;
+    userSelectionCount.textContent =
+      '已选 ' +
+      selectedCount +
+      ' 人' +
+      (outside ? '，筛选外 ' + outside + ' 人' : '') +
+      (limitExceeded ? '，每批最多 ' + USER_NOTICE_BROADCAST_MAX_USERS + ' 人' : '');
+    userSelectionCount.classList.toggle('danger-text', limitExceeded || outside > 0);
     clearSelection.disabled = selectedCount === 0;
-    broadcastNoticeButton.disabled = selectedCount === 0;
-    resetSelectedNoticesButton.disabled = selectedCount === 0;
+    broadcastNoticeButton.disabled = selectedCount === 0 || limitExceeded;
+    resetSelectedNoticesButton.disabled = selectedCount === 0 || limitExceeded;
+    clearSelection.hidden = broadcastNoticeButton.hidden = resetSelectedNoticesButton.hidden = !selectedCount;
+    userSelectionCount.hidden = !selectedCount;
     const visibleIds = visible.filter((user) => Boolean(user.id));
     const selectedVisible = visibleIds.filter((user) => state.selectedUserIds.has(user.id || '')).length;
     selectVisibleUsers.checked = visibleIds.length > 0 && selectedVisible === visibleIds.length;
@@ -2243,16 +2515,35 @@
 
   function openBroadcastDialog() {
     const userIds = getSelectedUserIds();
-    if (!userIds.length) return;
-    broadcastTargetSummary.textContent = '发给 ' + selectionSummary(userIds);
+    if (!userIds.length || userIds.length > USER_NOTICE_BROADCAST_MAX_USERS) return;
+    state.broadcastUserIds = userIds;
+    const recipients = state.users.filter((user) => state.selectedUserIds.has(user.id || ''));
+    const active = recipients.filter(
+      (user) => user.notice?.enabled && dateValue(user.notice.expiresAt) > Date.now()
+    ).length;
+    broadcastTargetSummary.textContent =
+      '发给 ' +
+      selectionSummary(userIds) +
+      (active ? '。将替换其中 ' + active + ' 人的当前通知，并重新统计已读。' : '');
+    broadcastNames.textContent = recipients.map((user) => user.name || '未命名').join('、');
     broadcastNoticeTone.value = 'info';
     broadcastNoticeDuration.value = String(USER_NOTICE_DEFAULT_DURATION_MINUTES);
     broadcastNoticeMessage.value = '';
     clearFieldError(broadcastNoticeMessage, broadcastNoticeError);
     broadcastNoticeDuration.removeAttribute('aria-invalid');
-    state.broadcastRequestId = '';
+    setBroadcastRetry(false);
     if (typeof broadcastDialog.showModal === 'function') broadcastDialog.showModal();
     else broadcastDialog.setAttribute('open', '');
+  }
+
+  /** @param {boolean} retry */
+  function setBroadcastRetry(retry) {
+    if (!retry) state.broadcastRequestId = '';
+    broadcastNoticeMessage.readOnly = retry;
+    broadcastNoticeDuration.readOnly = retry;
+    broadcastNoticeTone.disabled = retry;
+    for (const button of queryButtonAll('#broadcastDialog .stepper-button')) button.disabled = retry;
+    confirmBroadcastNoticeButton.textContent = retry ? '重试' : '发送';
   }
 
   function closeBroadcastDialog() {
@@ -2267,13 +2558,12 @@
     const next = Math.min(USER_NOTICE_MAX_DURATION_MINUTES, Math.max(USER_NOTICE_MIN_DURATION_MINUTES, base + delta));
     broadcastNoticeDuration.value = String(next);
     clearFieldError(broadcastNoticeDuration, broadcastNoticeError);
-    state.broadcastRequestId = '';
   }
 
   async function submitBroadcastNotice() {
     const session = sessionSequence;
-    const userIds = getSelectedUserIds();
-    if (!userIds.length) return;
+    const userIds = state.broadcastUserIds;
+    if (!userIds.length || userIds.length > USER_NOTICE_BROADCAST_MAX_USERS) return;
     const message = broadcastNoticeMessage.value.trim();
     const durationMinutes = parseUserNoticeDuration(broadcastNoticeDuration.value);
     clearFieldError(broadcastNoticeMessage, broadcastNoticeError);
@@ -2288,6 +2578,7 @@
     }
     const requestId = state.broadcastRequestId || createRequestId();
     state.broadcastRequestId = requestId;
+    setBroadcastRetry(true);
     const data = await api('/api/admin/notices/broadcast', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -2301,18 +2592,21 @@
     });
     if (session !== sessionSequence) return;
     const failedCount = Array.isArray(data.failed) ? data.failed.length : 0;
-    if (!failedCount) {
+    const result = formatNoticeBatchResult('发送', data);
+    if (failedCount) {
+      broadcastNoticeError.textContent = result + '。重试时已成功的用户不会重复发送。';
+    } else {
       closeBroadcastDialog();
-      state.broadcastRequestId = '';
+      batchResult.hidden = false;
+      batchResult.textContent = result;
     }
     await loadUsers();
     if (session !== sessionSequence) return;
     renderUsers();
     if (state.activeUserId && userIds.includes(state.activeUserId)) {
-      await refreshActiveUserNotice();
+      await refreshActiveUserNotice(hasDraft(noticeForm));
       if (session !== sessionSequence) return;
     }
-    const result = formatNoticeBatchResult('发送', data);
     setStatus(result);
     showToast(result);
   }
@@ -2320,7 +2614,7 @@
   async function resetSelectedNotices() {
     const session = sessionSequence;
     const userIds = getSelectedUserIds();
-    if (!userIds.length) return;
+    if (!userIds.length || userIds.length > USER_NOTICE_BROADCAST_MAX_USERS) return;
     const accepted = await askConfirm('停止发送通知？已选 ' + selectionSummary(userIds), '停止');
     if (session !== sessionSequence || !accepted) return;
     const userKey = userIds.slice().sort().join(',');
@@ -2345,10 +2639,12 @@
     if (session !== sessionSequence) return;
     renderUsers();
     if (state.activeUserId && userIds.includes(state.activeUserId)) {
-      await refreshActiveUserNotice();
+      await refreshActiveUserNotice(hasDraft(noticeForm));
       if (session !== sessionSequence) return;
     }
     const result = formatNoticeBatchResult('停止', data);
+    batchResult.hidden = false;
+    batchResult.textContent = result;
     setStatus(result);
     showToast(result);
   }
@@ -2361,7 +2657,13 @@
     const sent = Math.max(0, Number(data.sent) || 0);
     const alreadyApplied = Math.max(0, Number(data.alreadyApplied) || 0);
     const failed = Array.isArray(data.failed) ? data.failed.length : 0;
-    return action + ' ' + sent + ' 人，已完成 ' + alreadyApplied + ' 人，失败 ' + failed + ' 人';
+    const successful = sent + alreadyApplied;
+    const names = Array.isArray(data.failed)
+      ? data.failed.map((item) => state.users.find((user) => user.id === item.userId)?.name || item.userId)
+      : [];
+    return (
+      action + '成功 ' + successful + ' 人' + (failed ? '，失败 ' + failed + ' 人（' + names.join('、') + '）' : '')
+    );
   }
 
   async function refreshActiveUserNotice(receiptsOnly = false) {
@@ -2369,11 +2671,37 @@
     const session = sessionSequence;
     const userId = state.activeUserId;
     const sequence = state.userLoadSequence;
-    const noticeData = /** @type {UserNoticeResponse} */ (
-      await api('/api/admin/users/' + encodeURIComponent(userId) + '/notice')
+    const revision = ++noticeRefresh;
+    const noticeData = /** @type {UserNoticeResponse | undefined} */ (
+      await api('/api/admin/users/' + encodeURIComponent(userId) + '/notice').catch((error) => {
+        if (revision !== noticeRefresh || session !== sessionSequence || !isCurrentUserContext(userId, sequence))
+          return;
+        throw error;
+      })
     );
-    if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
-    if (!receiptsOnly) renderUserNotice(noticeData.notice || null);
+    if (
+      !noticeData ||
+      revision !== noticeRefresh ||
+      session !== sessionSequence ||
+      !isCurrentUserContext(userId, sequence)
+    )
+      return;
+    if (!receiptsOnly && !hasDraft(noticeForm)) renderUserNotice(noticeData.notice || null);
+    applyNoticeReceipts(noticeData);
+  }
+
+  /** @param {UserNoticeResponse} noticeData */
+  function applyNoticeReceipts(noticeData) {
+    const userId = state.activeUserId;
+    const user = state.users.find((user) => user.id === userId);
+    if (user) {
+      user.notice = noticeData.notice
+        ? { ...noticeData.notice, acknowledgedCount: noticeData.acknowledgedCount, deviceCount: noticeData.deviceCount }
+        : null;
+      const row = queryHtmlAll('#users tr[data-user-id]').find((row) => row.dataset.userId === userId);
+      const status = row?.querySelector('.notice-status');
+      if (status) status.textContent = formatNoticeStatus(user);
+    }
     renderNoticeReceipts(noticeData);
   }
 
@@ -2384,6 +2712,7 @@
   }
 
   function renderUserTrafficPage() {
+    detailsBody.closest('table')?.deleteCaption();
     detailsBody.replaceChildren();
     const rows = state.activeUserTrafficRows;
     const totalPages = Math.max(1, Math.ceil(rows.length / state.userTrafficPageSize));
@@ -2397,28 +2726,42 @@
       renderUserTrafficPage();
     });
     if (!rows.length) {
-      appendEmptyTableRow(detailsBody, 5, '暂无流量');
+      showEmptyTable(detailsBody, '暂无流量');
       return;
     }
     visibleRows.forEach((entry) => {
       const upload = nonNegativeNumber(entry.uploadBytes);
       const download = nonNegativeNumber(entry.downloadBytes);
       const row = document.createElement('tr');
+      row.classList.toggle('is-active', matchesAnomaly(entry));
       appendTableCell(row, entry.date || '');
-      appendTableCell(row, entry.deviceName || entry.deviceId || '-', '', entry.deviceId || '');
-      appendTableCell(row, formatBytes(upload), 'num');
-      appendTableCell(row, formatBytes(download), 'num');
-      appendTableCell(row, formatBytes(upload + download), 'num');
+      appendTableCell(row, entry.deviceName || entry.deviceId || '-', '', entry.deviceName || entry.deviceId || '');
+      appendTableCell(row, formatBytes(upload), 'num').dataset.label = '上传';
+      appendTableCell(row, formatBytes(download), 'num').dataset.label = '下载';
+      appendTableCell(row, formatBytes(upload + download), 'num').dataset.label = '总量';
       detailsBody.appendChild(row);
     });
   }
 
-  /** @param {UserRecord} user */
-  function openUserFromAnywhere(user) {
+  /** @param {TrafficRow} row */
+  function matchesAnomaly(row) {
+    return Boolean(
+      inspectedAnomaly && row.date === inspectedAnomaly.date && row.deviceId === inspectedAnomaly.deviceId
+    );
+  }
+
+  /** @param {UserRecord} user @param {AnomalyRecord} [anomaly] */
+  function openUserFromAnywhere(user, anomaly) {
     if (!user.id) return;
     const userId = user.id;
-    setView('users');
-    runAction(null, (user.name || '用户') + ' 加载中', () => loadUserOverview(userId, user.name || '未命名'));
+    runAction(null, (user.name || '用户') + ' 加载中', () =>
+      loadUserOverview(userId, user.name || '未命名', false, anomaly)
+    );
+  }
+
+  /** @param {HTMLSelectElement} field @param {string} key @param {boolean} [value] */
+  function changedChoice(field, key, value) {
+    return saved.get(field) === field.value ? {} : { [key]: value ?? (field.value || null) };
   }
 
   async function saveGlobalConfig() {
@@ -2431,12 +2774,16 @@
       return;
     if (session !== sessionSequence) return;
     const payload = {
-      enabled: globalEnabledEl.value === 'true',
-      canEditManagedConfig: globalCanEditManagedConfigEl.value === 'true',
+      ...changedChoice(globalEnabledEl, 'enabled', globalEnabledEl.value === 'true'),
+      ...changedChoice(
+        globalCanEditManagedConfigEl,
+        'canEditManagedConfig',
+        globalCanEditManagedConfigEl.value === 'true'
+      ),
       ...linkChange(globalSubscriptionEl),
-      ruleProfile: globalRuleProfileEl.value,
-      preferredRegion: globalPreferredRegionEl.value,
-      regionFallback: globalRegionFallbackEl.value
+      ...changedChoice(globalRuleProfileEl, 'ruleProfile'),
+      ...changedChoice(globalPreferredRegionEl, 'preferredRegion'),
+      ...changedChoice(globalRegionFallbackEl, 'regionFallback')
     };
     const data = await api('/api/admin/config', {
       method: 'POST',
@@ -2456,7 +2803,7 @@
     const session = sessionSequence;
     if (globalSubscriptionEl.dataset.review) throw new Error('请先修复全局订阅地址');
     const confirmed = await askConfirm(
-      '清除全部个人配置并改用全局设置？此操作不可撤销，请输入“清除”确认。',
+      '清除所有用户的个人订阅、规则和地区设置？将恢复全局配置，单独设置的编辑权限保持不变。此操作不可撤销，请输入“清除”确认。',
       '清除',
       '清除'
     );
@@ -2467,12 +2814,6 @@
     }
     const data = await api('/api/admin/config/sync-users', { method: 'POST' });
     if (session !== sessionSequence) return;
-    if (state.activeUserId) {
-      const config = /** @type {AdminConfig} */ (asRecord(data.config) || {});
-      setUserConfigFields(config);
-      setUserMode('follow');
-      setUserSubscriptionState(config, null);
-    }
     await loadUsers();
     if (session !== sessionSequence) return;
     renderAll();
@@ -2484,31 +2825,34 @@
   async function saveTrafficLimit() {
     const session = sessionSequence;
     const gb = Number(trafficLimitGbEl.value);
-    const bytes = Math.round(gb * GIB);
-    if (!Number.isFinite(gb) || gb <= 0 || !Number.isSafeInteger(bytes)) {
+    const bytes =
+      trafficLimitGbEl.value === saved.get(trafficLimitGbEl) ? state.quota.trafficLimitBytes : Math.round(gb * GIB);
+    if (!Number.isFinite(gb) || bytes <= 0 || !Number.isSafeInteger(bytes)) {
       trafficLimitGbEl.setAttribute('aria-invalid', 'true');
-      trafficLimitGbEl.focus();
       throw new Error('请输入有效的正数额度');
     }
     trafficLimitGbEl.removeAttribute('aria-invalid');
-    const trafficPeriodStartedAt = parseShanghaiDateTimeInput(trafficPeriodStartedAtEl.value);
+    const trafficPeriodStartedAt =
+      trafficPeriodStartedAtEl.value === saved.get(trafficPeriodStartedAtEl)
+        ? state.quota.trafficPeriodStartedAt
+        : parseShanghaiDateTimeInput(trafficPeriodStartedAtEl.value);
     if (!trafficPeriodStartedAt) {
       trafficPeriodStartedAtEl.setAttribute('aria-invalid', 'true');
-      trafficPeriodStartedAtEl.focus();
       throw new Error('请输入有效的开始时间');
     }
     trafficPeriodStartedAtEl.removeAttribute('aria-invalid');
-    const trafficExpiresAt = parseShanghaiDateTimeInput(trafficExpiresAtEl.value);
+    const trafficExpiresAt =
+      trafficExpiresAtEl.value === saved.get(trafficExpiresAtEl)
+        ? state.quota.trafficExpiresAt
+        : parseShanghaiDateTimeInput(trafficExpiresAtEl.value);
     if (!trafficExpiresAt) {
       trafficExpiresAtEl.setAttribute('aria-invalid', 'true');
-      trafficExpiresAtEl.focus();
       throw new Error('请输入有效的到期时间');
     }
     trafficExpiresAtEl.removeAttribute('aria-invalid');
     if (dateValue(trafficPeriodStartedAt) >= dateValue(trafficExpiresAt)) {
       trafficPeriodStartedAtEl.setAttribute('aria-invalid', 'true');
       trafficExpiresAtEl.setAttribute('aria-invalid', 'true');
-      trafficPeriodStartedAtEl.focus();
       throw new Error('开始时间必须早于到期时间');
     }
     const data = await api('/api/admin/traffic-limit', {
@@ -2521,20 +2865,7 @@
       })
     });
     if (session !== sessionSequence) return;
-    const limit = positiveNumber(data.trafficLimitBytes) || bytes;
-    state.quota = {
-      trafficLimitBytes: limit,
-      uploadBytes: nonNegativeNumber(data.uploadBytes),
-      downloadBytes: nonNegativeNumber(data.downloadBytes),
-      usedBytes: nonNegativeNumber(data.usedBytes),
-      remainingBytes: nonNegativeNumber(data.remainingBytes),
-      usagePercent: nonNegativeNumber(data.usagePercent),
-      trafficPeriodStartedAt: normalizeTrafficPeriodStart(data.trafficPeriodStartedAt || trafficPeriodStartedAt),
-      trafficExpiresAt: normalizeTrafficExpiry(data.trafficExpiresAt || trafficExpiresAt)
-    };
-    trafficLimitGbEl.value = formatEditableGb(limit);
-    trafficPeriodStartedAtEl.value = formatShanghaiDateTimeInput(state.quota.trafficPeriodStartedAt);
-    trafficExpiresAtEl.value = formatShanghaiDateTimeInput(state.quota.trafficExpiresAt);
+    applyTrafficLimit({ trafficLimitBytes: bytes, trafficPeriodStartedAt, trafficExpiresAt, ...data });
     renderQuota();
     setStatus('流量设置已保存');
     showToast('流量设置已保存');
@@ -2550,17 +2881,24 @@
     if (mode === 'follow') return resetUserConfig();
     if (mode === 'custom') {
       if (!validateSubscriptionField('user')) return;
+      if (hasRemovedLink(userSubscriptionEl) && userSubscriptionEl.dataset.inherited === 'true') {
+        setFieldError(userSubscriptionEl, userSubscriptionError, '当前使用全局地址。如需停止下发，请选择停用。');
+        return;
+      }
       if (hasRemovedLink(userSubscriptionEl) && !(await askConfirm('移除个人订阅地址？此用户将改用全局订阅。', '移除')))
         return;
       if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
     }
-    const payload = {
-      enabled: mode !== 'disabled',
-      ...(mode === 'custom' ? linkChange(userSubscriptionEl) : {}),
-      ruleProfile: userRuleProfileEl.value,
-      preferredRegion: userPreferredRegionEl.value,
-      regionFallback: userRegionFallbackEl.value
-    };
+    const payload =
+      mode === 'disabled'
+        ? { enabled: false }
+        : {
+            ...changedChoice(userModeEl, 'enabled', true),
+            ...linkChange(userSubscriptionEl),
+            ...changedChoice(userRuleProfileEl, 'ruleProfile'),
+            ...changedChoice(userPreferredRegionEl, 'preferredRegion'),
+            ...changedChoice(userRegionFallbackEl, 'regionFallback')
+          };
     const data = await api('/api/admin/users/' + encodeURIComponent(userId) + '/config', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -2592,6 +2930,9 @@
       });
       if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
       const acceptedOverride = data.canEditManagedConfigOverride;
+      const user = state.users.find((entry) => entry.id === userId);
+      if (user) user.canEditManagedConfigOverride = typeof acceptedOverride === 'boolean' ? acceptedOverride : null;
+      if (state.mergePreviewState) resetMergePreview();
       userCanEditManagedConfigEl.value =
         typeof acceptedOverride === 'boolean' ? (acceptedOverride ? 'true' : 'false') : 'inherit';
       userCanEditManagedConfigEl.dataset.savedValue = userCanEditManagedConfigEl.value;
@@ -2622,10 +2963,7 @@
     if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
     const data = await api('/api/admin/users/' + encodeURIComponent(userId) + '/config/reset', { method: 'POST' });
     if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
-    const effective = /** @type {AdminConfig} */ (asRecord(data.effective) || {});
-    setUserConfigFields(effective);
-    setUserMode('follow');
-    setUserSubscriptionState(effective, null);
+    renderUserConfig(data);
     await loadUsers();
     if (session !== sessionSequence) return;
     renderAll();
@@ -2655,11 +2993,17 @@
     const profile = /** @type {UserRecord} */ (asRecord(data.user) || { id: userId, name: name });
     state.profileRequestId = '';
     state.activeUserName = profile.name || name;
+    activeUserNameEl.textContent = state.activeUserName;
     userProfileNameEl.value = state.activeUserName;
+    capture(profileForm);
     await loadUsers();
     if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
     const refreshed = state.users.find((user) => user.id === userId) || profile;
     state.activeUserName = refreshed.name || state.activeUserName;
+    for (const entry of state.anomalies) {
+      if (entry.userId === userId) entry.userName = state.activeUserName;
+    }
+    if (anomalyUserId === userId) anomalySearch.value = state.activeUserName;
     renderAll();
     renderUserProfile(refreshed);
     revealSelectedUser(userId);
@@ -2686,7 +3030,7 @@
     }
     const requestId = state.noticeRequestId || createRequestId();
     state.noticeRequestId = requestId;
-    await api('/api/admin/users/' + encodeURIComponent(userId) + '/notice', {
+    const response = await api('/api/admin/users/' + encodeURIComponent(userId) + '/notice', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -2698,13 +3042,7 @@
       })
     });
     if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
-    state.noticeRequestId = '';
-    await loadUsers();
-    if (session !== sessionSequence) return;
-    renderUsers();
-    if (!isCurrentUserContext(userId, sequence)) return;
-    await refreshActiveUserNotice();
-    if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
+    applyNoticeChange(response, false);
     setStatus('定向通知已保存并重新计时');
     showToast('定向通知已保存并重新计时');
   }
@@ -2714,17 +3052,23 @@
     const session = sessionSequence;
     const userId = state.activeUserId;
     const sequence = state.userLoadSequence;
-    await api('/api/admin/users/' + encodeURIComponent(userId) + '/notice/reset', { method: 'POST' });
+    const response = await api('/api/admin/users/' + encodeURIComponent(userId) + '/notice/reset', { method: 'POST' });
     if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
-    state.noticeRequestId = '';
-    await loadUsers();
-    if (session !== sessionSequence) return;
-    renderUsers();
-    if (!isCurrentUserContext(userId, sequence)) return;
-    await refreshActiveUserNotice();
-    if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
+    applyNoticeChange(response, hasDraft(noticeForm));
     setStatus('定向通知已停用');
     showToast('定向通知已停用');
+  }
+
+  /** @param {Record<string, unknown>} response @param {boolean} keepDraft */
+  function applyNoticeChange(response, keepDraft) {
+    state.noticeRequestId = '';
+    const notice = /** @type {UserNoticeSummary | null} */ (asRecord(response.notice));
+    if (!keepDraft) renderUserNotice(notice);
+    applyNoticeReceipts({ notice });
+    noticeReceiptSummary.textContent = '更新中';
+    void refreshActiveUserNotice(true).catch(() => {
+      noticeReceiptSummary.textContent = '暂未更新，请刷新回执';
+    });
   }
 
   function renderConfigDistribution() {
@@ -2749,8 +3093,8 @@
     }
     entries.forEach((entry) => {
       const percent = state.users.length ? (entry[1] / state.users.length) * 100 : 0;
-      const row = document.createElement('div');
-      row.className = 'distribution-row';
+      const row = createButtonElement('distribution-row', '');
+      row.addEventListener('click', () => showUsers(entry[0]));
       row.append(
         createTextElement('span', '', entry[0]),
         createBarTrack(percent),
@@ -2777,7 +3121,7 @@
     const latestTime = latest ? formatShortTime(latest) : '—';
     setStat('anomalyMaxUpload', compact ? formatCompactBytes(maxUpload) : upload, upload);
     setStat('anomalyMaxDownload', compact ? formatCompactBytes(maxDownload) : download, download);
-    setStat('anomalyLatest', compact && latest ? formatClockTime(latest) : latestTime, latestTime);
+    setStat('anomalyLatest', latestTime, latest ? formatTime(latest) : '');
   }
 
   function renderAnomalyDistribution() {
@@ -2785,7 +3129,7 @@
     /** @type {Map<string, number>} */
     const counts = new Map();
     state.anomalies.forEach((entry) => {
-      const key = entry.userName || entry.userId || '未命名';
+      const key = entry.userId || entry.userName || '未命名';
       counts.set(key, (counts.get(key) || 0) + 1);
     });
     const entries = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
@@ -2799,10 +3143,13 @@
     const max = Math.max(1, top[0][1]);
     top.forEach((entry) => {
       const percent = state.anomalies.length ? (entry[1] / state.anomalies.length) * 100 : 0;
-      const row = document.createElement('div');
-      row.className = 'distribution-row';
+      const row = createButtonElement('distribution-row', '');
+      const item = state.anomalies.find((item) => (item.userId || item.userName) === entry[0]);
+      const name = item?.userName || entry[0];
+      row.title = name;
+      row.addEventListener('click', () => showAnomalies(item?.userId, name));
       row.append(
-        createTextElement('span', '', entry[0]),
+        createTextElement('span', '', name),
         createBarTrack(Math.max(4, (entry[1] / max) * 100)),
         createTextElement('span', 'distribution-value', entry[1] + ' 条，' + percent.toFixed(1) + '%')
       );
@@ -2819,6 +3166,7 @@
     const search = anomalySearch.value.trim().toLocaleLowerCase('zh-CN');
     return state.anomalies
       .filter((entry) => {
+        if (anomalyUserId) return entry.userId === anomalyUserId;
         if (!search) return true;
         const value = [entry.userName, entry.userId, entry.deviceName, entry.deviceId]
           .filter(Boolean)
@@ -2843,9 +3191,10 @@
     state.anomalyPage = Math.min(state.anomalyPage, totalPages);
     const start = (state.anomalyPage - 1) * state.anomalyPageSize;
     const visible = filtered.slice(start, start + state.anomalyPageSize);
+    anomaliesBody.closest('table')?.deleteCaption();
     anomaliesBody.replaceChildren();
     if (!visible.length) {
-      appendEmptyTableRow(anomaliesBody, 9, '暂无符合条件的异常记录');
+      showEmptyTable(anomaliesBody, state.anomalies.length ? '没有匹配的记录，请更改筛选条件' : '暂无流量突增记录');
     } else {
       visible.forEach((entry) => {
         const user = state.users.find((candidate) => candidate.id === entry.userId);
@@ -2856,7 +3205,7 @@
         const userButton = createButtonElement('user-link', entry.userName || entry.userId || '-');
         userButton.disabled = !user;
         nameCell.appendChild(userButton);
-        appendTableCell(row, entry.deviceName || entry.deviceId || '-', '', entry.deviceId || '');
+        appendTableCell(row, entry.deviceName || entry.deviceId || '-', '', entry.deviceName || entry.deviceId || '');
         appendTableCell(row, entry.date || '-');
         appendTableCell(row, formatBytes(upload), 'num danger-text');
         appendTableCell(row, formatBytes(download), 'num danger-text');
@@ -2873,13 +3222,14 @@
         detailButton.disabled = !user;
         actionCell.appendChild(detailButton);
         if (user) {
-          userButton.addEventListener('click', () => openUserFromAnywhere(user));
-          detailButton.addEventListener('click', () => openUserFromAnywhere(user));
+          userButton.addEventListener('click', () => openUserFromAnywhere(user, entry));
+          detailButton.addEventListener('click', () => openUserFromAnywhere(user, entry));
         }
         anomaliesBody.appendChild(row);
       });
     }
-    anomalyCountEl.textContent = state.anomalies.length + ' 条';
+    clearAnomalyFilters.hidden = !anomalySearch.value && !anomalyUserId;
+    anomalyCountEl.textContent = filtered.length + ' 条';
     anomalyPageSummary.textContent =
       filtered.length + ' 条' + (filtered.length ? '，' + state.anomalyPage + '/' + totalPages + ' 页' : '');
     renderPagination(anomalyPagination, state.anomalyPage, totalPages, (page) => {
@@ -3017,12 +3367,19 @@
     const card = document.createElement('div');
     card.className = 'preview-card';
     const title = document.createElement('strong');
-    const detail = document.createElement('span');
     title.textContent = label + '：' + name;
-    detail.textContent =
-      '逻辑设备 ' + nonNegativeNumber(user.devices) + '，原始记录 ' + nonNegativeNumber(user.deviceRecords);
-    card.appendChild(title);
-    card.appendChild(detail);
+    const permission = user.canEditManagedConfigOverride;
+    card.append(
+      title,
+      createTextElement(
+        'span',
+        '',
+        '去重设备 ' + nonNegativeNumber(user.devices) + '，设备记录 ' + nonNegativeNumber(user.deviceRecords)
+      ),
+      createTextElement('span', '', '累计流量 ' + formatBytes(totalBytes(user))),
+      createTextElement('span', '', '订阅 ' + subscriptionLabel(user)),
+      createTextElement('span', '', '编辑权限 ' + (permission == null ? '跟随全局' : permission ? '允许' : '禁止'))
+    );
     return card;
   }
 
@@ -3046,7 +3403,20 @@
     const targetUserId = state.mergePreviewState.targetUserId;
     const target = state.users.find((user) => user.id === targetUserId);
     const targetName = target ? target.name || '未命名' : '目标用户';
-    const confirmed = await askConfirm('当前用户的数据将并入“' + targetName + '”，合并后不能撤销。', '合并');
+    if (personalForms.some(hasDraft)) throw new Error('请先保存当前用户的修改再合并');
+    const resolution = previewState.conflict ? mergeResolutionEl.value : undefined;
+    const effect =
+      resolution === 'reset_to_global'
+        ? '配置和编辑权限都将恢复全局设置。'
+        : resolution === 'use_source'
+          ? '将使用当前用户的配置和编辑权限。'
+          : resolution === 'keep_target'
+            ? '将保留目标配置。目标未单设编辑权限时，沿用当前用户的权限设置。'
+            : '';
+    const confirmed = await askConfirm(
+      '“' + state.activeUserName + '”的设备和流量将并入“' + targetName + '”。' + effect + '合并后不能撤销。',
+      '合并'
+    );
     if (session !== sessionSequence) return;
     if (!confirmed) {
       setStatus('');
@@ -3055,7 +3425,7 @@
     if (!isCurrentUserContext(sourceUserId, sourceSequence) || state.mergePreviewState !== previewState) return;
     const payload = {
       targetUserId: targetUserId,
-      configResolution: state.mergePreviewState.conflict ? mergeResolutionEl.value : undefined,
+      configResolution: resolution,
       requestId: state.mergeRequestId || createRequestId()
     };
     try {
@@ -3073,7 +3443,6 @@
           state.mergePreviewState.conflict = true;
           mergeConflictEl.classList.remove('hidden');
           mergeResolutionEl.value = '';
-          mergeResolutionEl.focus();
           setStatus('配置存在冲突，请选择处理方式后重试');
           return;
         }
@@ -3096,10 +3465,11 @@
       throw error;
     }
     if (session !== sessionSequence) return;
-    state.activeUserId = '';
-    state.activeUserName = '';
+    closeUserContext();
+    const sequence = state.userLoadSequence;
+    const view = state.view;
     await loadAll(false);
-    if (session !== sessionSequence) return;
+    if (session !== sessionSequence || sequence !== state.userLoadSequence || view !== state.view) return;
     const refreshedTarget = state.users.find((user) => user.id === targetUserId);
     if (refreshedTarget) {
       await loadUserOverview(targetUserId, refreshedTarget.name || targetName);
@@ -3118,6 +3488,7 @@
    * @returns {Promise<boolean>}
    */
   function askConfirm(message, acceptLabel, phrase) {
+    if (confirmDialog.open) return Promise.resolve(false);
     if (typeof confirmDialog.showModal !== 'function') return Promise.resolve(window.confirm(message));
     confirmText.textContent = message;
     confirmAccept.textContent = acceptLabel;
@@ -3152,7 +3523,10 @@
    * @param {(page: number) => void} onSelect
    */
   function renderPagination(container, page, totalPages, onSelect) {
+    const restoreFocus = container.contains(document.activeElement);
     container.replaceChildren();
+    container.hidden = totalPages <= 1;
+    if (container.hidden) return;
     const previous = createPagerButton('chevron-left', page === 1, () => onSelect(page - 1), '上一页', true);
     container.appendChild(previous);
     paginationItems(page, totalPages).forEach((item) => {
@@ -3171,6 +3545,8 @@
     container.appendChild(
       createPagerButton('chevron-right', page === totalPages, () => onSelect(page + 1), '下一页', true)
     );
+    const currentPage = container.querySelector('button.is-active');
+    if (restoreFocus && currentPage instanceof HTMLButtonElement) currentPage.focus({ preventScroll: true });
   }
 
   /**
@@ -3232,18 +3608,23 @@
     const count = state.users.filter((user) => user.subscriptionNeedsReview).length;
     reviewLink.hidden = !global && !count;
     reviewLink.textContent = global ? '全局订阅待修复' : count + ' 人待修复';
-    syncGlobalUsersButton.disabled = global || syncGlobalUsersButton.hasAttribute('aria-busy');
+    syncGlobalUsersButton.disabled =
+      global ||
+      hasDraft(globalForm) ||
+      globalForm.hasAttribute('data-writing') ||
+      syncGlobalUsersButton.hasAttribute('aria-busy');
+    syncGlobalUsersButton.title = global ? '请先修复全局地址' : hasDraft(globalForm) ? '请先保存全局配置' : '';
   }
 
   /** @param {HTMLInputElement} input */
   function hasRemovedLink(input) {
-    return !input.value.trim() && Boolean(loadedLinks.get(input));
+    return !input.value.trim() && Boolean(saved.get(input));
   }
 
   /** @param {HTMLInputElement} input */
   function linkChange(input) {
     const value = input.value.trim();
-    if (value === loadedLinks.get(input)) return {};
+    if (value === saved.get(input)) return {};
     return { subscriptionUrl: value || null };
   }
 
@@ -3252,6 +3633,7 @@
     const button = requireById(scope + 'Reveal', HTMLButtonElement);
     const input = scope === 'global' ? globalSubscriptionEl : userSubscriptionEl;
     input.type = 'password';
+    button.setAttribute('aria-label', '显示订阅链接');
     button.textContent = '显示';
     button.setAttribute('aria-pressed', 'false');
   }
@@ -3264,7 +3646,7 @@
     const input = scope === 'global' ? globalSubscriptionEl : userSubscriptionEl;
     const note = requireById(scope + 'Review', HTMLElement);
     input.value = config.subscriptionUrl || '';
-    loadedLinks.set(input, input.value);
+
     input.dataset.review = config.subscriptionReviewSource || '';
     clearFieldError(input, scope === 'global' ? globalSubscriptionError : userSubscriptionError);
     maskLink(scope);
@@ -3288,6 +3670,7 @@
       if (input.type === 'text') return maskLink(scope);
       input.type = 'text';
       button.textContent = '隐藏';
+      button.setAttribute('aria-label', '隐藏订阅链接');
       button.setAttribute('aria-pressed', 'true');
     });
     input.addEventListener('input', () =>
@@ -3298,6 +3681,10 @@
         sequence = state.userLoadSequence;
       const userId = state.activeUserId;
       const clear = requireById(scope + 'Clear', HTMLButtonElement);
+      if (hasDraft(scope === 'global' ? globalForm : personalForm)) {
+        showToast('请先保存或撤销当前配置的修改', true);
+        return;
+      }
       runAction(clear, '清除中', async () => {
         if (
           !(await askConfirm(
@@ -3319,7 +3706,11 @@
         if (scope === 'global') applyGlobalConfig(result);
         else if (isCurrentUserContext(userId, sequence)) renderUserConfig(result);
         await loadUsers();
-        if (session === sessionSequence) renderAll();
+        if (session === sessionSequence) {
+          renderAll();
+          setStatus('订阅地址已清除');
+          showToast('订阅地址已清除');
+        }
       });
     });
   }
@@ -3333,10 +3724,7 @@
     errorEl.textContent = '';
     if (value && (!/^https:\/\//i.test(value) || value.includes('#'))) {
       const message = '请填写不含片段的公网 HTTPS 订阅地址';
-      input.setAttribute('aria-invalid', 'true');
-      errorEl.textContent = message;
-      setStatus(message);
-      input.focus();
+      setFieldError(input, errorEl, message);
       return false;
     }
     return true;
@@ -3348,6 +3736,8 @@
    * @param {string} message
    */
   function setFieldError(input, errorEl, message) {
+    const form = input.closest('form');
+    if (form) form.inert = false;
     input.setAttribute('aria-invalid', 'true');
     errorEl.textContent = message;
     setStatus(message);
@@ -3371,12 +3761,14 @@
     });
   }
 
-  /** @param {AdminConfig} config */
-  function setUserConfigFields(config) {
-    resetSubscription('user', config);
-    userRuleProfileEl.value = normalizeRuleProfile(config.ruleProfile);
-    userPreferredRegionEl.value = normalizePreferredRegion(config.preferredRegion);
-    userRegionFallbackEl.value = normalizeRegionFallback(config.regionFallback);
+  /** @param {HTMLSelectElement} field @param {HTMLSelectElement} global @param {string} [value] @param {string} [effective] */
+  function setInheritedChoice(field, global, value, effective) {
+    const inherited = (!value && effective) || saved.get(global);
+    field.dataset.inherited = inherited || '';
+    const label = Array.from(global.options).find((option) => option.value === inherited)?.text;
+    if (field.options[0].value !== '') field.prepend(new Option('', ''));
+    field.options[0].text = label ? '跟随全局（' + label + '）' : '跟随全局';
+    field.value = value || '';
   }
 
   /** @returns {UserConfigMode} */
@@ -3404,7 +3796,9 @@
     userSubscriptionEl.disabled = !editable;
     userRuleProfileEl.disabled = !editable;
     userPreferredRegionEl.disabled = !editable;
-    userRegionFallbackEl.disabled = !editable || userPreferredRegionEl.value === 'auto';
+    userRegionFallbackEl.disabled =
+      !editable || (userPreferredRegionEl.value || userPreferredRegionEl.dataset.inherited) === 'auto';
+    saveUserConfigButton.disabled = getUserMode() === 'follow' && resetUserConfigButton.disabled;
   }
 
   function updateGlobalRegionFallbackState() {
@@ -3434,7 +3828,8 @@
    */
   function setUserSubscriptionState(effective, override) {
     if (effective?.subscriptionNeedsReview) return setSubscriptionChip(userSubscriptionState, '待修复');
-    if (override && override.enabled === false) return setSubscriptionChip(userSubscriptionState, '已停用');
+    if (effective?.enabled === false || override?.enabled === false)
+      return setSubscriptionChip(userSubscriptionState, '已停用');
     if (override && override.subscriptionUrl) return setSubscriptionChip(userSubscriptionState, '单独订阅');
     if (override) return setSubscriptionChip(userSubscriptionState, '单独配置');
     if (effective && effective.subscriptionUrl) return setSubscriptionChip(userSubscriptionState, '跟随全局');
@@ -3512,6 +3907,7 @@
   /** @param {string} message */
   function setStatus(message) {
     statusEl.textContent = message;
+    statusEl.title = message;
   }
 
   /**
@@ -3719,7 +4115,7 @@
   /** @param {number} bytes */
   function formatEditableGb(bytes) {
     const value = bytes / GIB;
-    return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+    return String(value);
   }
 
   /** @param {unknown} value */
@@ -3752,13 +4148,6 @@
     const parts = getShanghaiParts(dateValue(value));
     if (!parts) return '—';
     return parts.month + '/' + parts.day + ' ' + parts.hour + ':' + parts.minute;
-  }
-
-  /** @param {unknown} value */
-  function formatClockTime(value) {
-    const parts = getShanghaiParts(dateValue(value));
-    if (!parts) return '—';
-    return parts.hour + ':' + parts.minute;
   }
 
   function createRequestId() {
@@ -3850,16 +4239,13 @@
     return cell;
   }
 
-  /**
-   * @param {HTMLTableSectionElement} body
-   * @param {number} columnCount
-   * @param {string} message
-   */
-  function appendEmptyTableRow(body, columnCount, message) {
-    const row = document.createElement('tr');
-    const cell = appendTableCell(row, message, 'empty-cell');
-    cell.colSpan = columnCount;
-    body.appendChild(row);
+  /** @param {HTMLTableSectionElement} body @param {string} message */
+  function showEmptyTable(body, message) {
+    const table = body.closest('table');
+    if (!table) return;
+    const caption = table.createCaption();
+    caption.className = 'empty-cell';
+    caption.textContent = message;
   }
 
   /** @param {number} percent */
@@ -3998,7 +4384,7 @@
       if (error === 'invalid notice expiry') return '通知到期时间无效';
       if (error === 'invalid notice tone') return '通知级别无效';
       if (error === 'invalid notice users') return '请选择要发送的用户';
-      if (error === 'too many notice users') return '一次最多发给 200 人';
+      if (error === 'too many notice users') return '一次最多发给 ' + USER_NOTICE_BROADCAST_MAX_USERS + ' 人';
       if (error === 'unknown user') return '有用户已不存在，请刷新后重试';
       return '请求内容有误';
     }
