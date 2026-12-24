@@ -187,7 +187,7 @@ try {
           mihomoCDHash,
           signedMihomoSize
         },
-        [join(here, 'product/tun/Service.m')]
+        [join(here, 'product/tun/Service.m'), join(here, 'product/tun/Protocol.h')]
       ).slice(0, 24)
     : '';
   const cachedDaemon = useCache ? cacheFile('tunnel', daemonKey) : '';

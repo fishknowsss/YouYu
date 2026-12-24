@@ -26,13 +26,16 @@ func TestHostedMacIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hostedTunnelScript(t, exe)
+	host, _ := hostedTunnelScript(t, exe)
+	if tunnelRPC(t.Context(), host, "probe", biz.TunnelTarget{}) == nil {
+		t.Fatal("unregistered helper answered the authenticated probe")
+	}
 }
 
 func hostedTunnelScript(t *testing.T, exe string) (string, string) {
 	t.Helper()
 	host := hostHash()
-	if !validCodeHash(host) || tunnelRegistered(host) {
+	if !validCodeHash(host) || tunnelRegistration() != 0 {
 		t.Fatal("invalid or previously loaded host")
 	}
 	helper := filepath.Join(filepath.Dir(exe), "../Library/LaunchServices", tunnelName)
@@ -157,41 +160,69 @@ rules:
 		}
 		time.Sleep(40 * time.Millisecond)
 	}
-	if err = elevated(script); err != nil {
-		t.Fatal("temporary service bootstrap", err)
+	installed := false
+	authorize := func() {
+		t.Helper()
+		err := ensureTunnelService(t.Context(),
+			func() error { return tunnelRPC(t.Context(), host, "probe", biz.TunnelTarget{}) },
+			func() (bool, error) { return tunnelServiceState(t.Context(), host) },
+			func() error {
+				if installed {
+					return fmt.Errorf("requested a second authorization")
+				}
+				installed = true
+				return elevated(script)
+			})
+		if err != nil {
+			t.Fatal("temporary service authorization", err)
+		}
 	}
 	defer func() {
-		if err := elevated(`set -eu
-label=` + tunnelLabel(host) + `
-/bin/launchctl bootout "system/$label"
-dir="/private/var/run/$label"
-[ ! -L "$dir" ] && [ "$(/usr/bin/stat -f '%u:%Lp' "$dir")" = '0:700' ] || exit 1
-/bin/rm -f "$dir/service" "$dir/service.plist"
-/bin/rmdir "$dir"
-`); err != nil || tunnelRegistered(host) {
+		closeTunnel()
+		if !installed {
+			return
+		}
+		if err := elevated(tunnelCheckCleanup(host)); err != nil || tunnelRegistration() != 0 {
 			t.Error("temporary service cleanup", err)
 		}
 		if route() != before {
 			t.Error("route not restored")
 		}
 	}()
-	if !tunnelRegistered(host) {
+	authorize()
+	if !installed || tunnelRegistration() != 1 {
 		t.Fatal("system service not visible to ordinary user")
-	}
-	if err = tunnelCall("start", target); err != nil {
-		t.Fatal(err)
 	}
 	defer func() {
 		if err := tunnelCall("stop", biz.TunnelTarget{}); err != nil {
 			t.Error(err)
 		}
 	}()
-	if err = tunnelCall("status", biz.TunnelTarget{}); err != nil {
-		t.Fatal(err)
+	for i := range 3 {
+		if i == 2 {
+			closeTunnel()
+		}
+		authorize()
+		if err = tunnelCall("start", target); err != nil {
+			t.Fatal(err)
+		}
+		authorize()
+		if err = tunnelCall("status", biz.TunnelTarget{}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(route(), "utun") {
+			t.Fatal("test destination has no tunnel route")
+		}
+		verifyTunnelRelay(t, ip)
+		if err = tunnelCall("stop", biz.TunnelTarget{}); err != nil || route() != before {
+			t.Fatal("tunnel stop or route restoration failed", err)
+		}
 	}
-	if !strings.HasPrefix(route(), "utun") {
-		t.Fatal("test destination has no tunnel route")
-	}
+	t.Log("one service grant, three tunnel starts including XPC reconnect, relay and cleanup verified")
+}
+
+func verifyTunnelRelay(t *testing.T, ip string) {
+	t.Helper()
 	c, err := net.DialTimeout("tcp4", ip+":4477", 3*time.Second)
 	if err != nil {
 		t.Fatal(err)

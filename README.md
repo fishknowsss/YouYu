@@ -67,6 +67,24 @@ Windows 版适用于 Intel 或 AMD 的 x86-64 电脑，运行 EXE 安装到当�
 关闭窗口后，代理可以继续运行。用菜单栏或系统托盘切换节点、启停代理或隐藏桌宠。双击小鱿鱼可打开主窗口。
 
 <details>
+<summary>Codex 桌面端反复重连，必须开 TUN 吗？</summary>
+
+通常可以先用系统代理。启动 YouYu 并选好节点，再打开 Codex。网页测试正常只说明 HTTPS 可用，Codex 还需要[稳定的 WebSocket 连接](https://help.openai.com/en/articles/9247338-network-recommendations-for-chatgpt-errors-on-web-and-apps)。
+
+如果只有 Codex 仍然超时，请保存工作，完全退出 Codex（或包含 Codex 的新版 ChatGPT），从 YouYu 菜单栏或系统托盘选择“通过代理打开 Codex…”。此入口只给本次启动的应用和子进程传递本地代理地址，不改 Codex 设置或系统环境变量。正常退出后直接打开应用即可恢复原启动方式。
+
+使用期间请保持 YouYu 连接。自动端口会优先沿用上次的端口，若发生冲突或主动换端口，请从菜单重新打开 Codex。此入口识别 Mac 应用程序目录中的官方签名版本和 Windows 商店的桌面包。网络或节点本身不支持长连接时，仍需检查线路。
+
+</details>
+
+<details>
+<summary>TUN 需要每次授权吗？</summary>
+
+Mac 在本次开机内复用同一版本的已授权服务，重启系统或更换构建后需要重新确认。Windows 在同一次 YouYu 运行期间复用通过身份校验的辅助进程。两端都不保存管理员密码。仅使用系统代理时无需开启 TUN。
+
+</details>
+
+<details>
 <summary>本机设置和云端配置有什么区别？</summary>
 
 默认无需登记，订阅保存在本机。需要使用云服务时，在专业视图左下角连续点击版本号 7 次，打开云服务面板。启用后可管理身份和设备、同步订阅与配置、上报用量并接收通知。

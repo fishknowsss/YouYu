@@ -393,6 +393,13 @@ func TestSystemProxyEnabledToggleAndDarwinTUNOnlyAvoidsRedundantCalls(t *testing
 		t.Fatalf("fixed-on flags must stay true: %+v", snap.Features)
 	}
 
+	tunMu.Lock()
+	authorized := slices.Contains(tunOps, "authorize") || slices.Contains(tunOps, "start")
+	tunMu.Unlock()
+	if authorized {
+		t.Fatal("saving disconnected TUN preferences prompted for authorization")
+	}
+
 	// Simulate running TUN-only session without system proxy.
 	svc.mihomo.mu.Lock()
 	svc.mihomo.cmd = &exec.Cmd{}

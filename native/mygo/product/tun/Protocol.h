@@ -4,6 +4,7 @@
 #define YYService @"studio.youyu.mac.tunnel"
 #define YYHost @"studio.youyu.mac"
 @protocol YYTunnel
+- (void)probe:(void (^)(NSString *message))reply;
 - (void)start:(int)mixedPort
       dnsPort:(int)dnsPort
      childPid:(int)childPid

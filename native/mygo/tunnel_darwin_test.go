@@ -3,8 +3,10 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -19,6 +21,54 @@ import (
 
 	"gopkg.in/yaml.v3"
 )
+
+func TestTunnelGrantReuse(t *testing.T) {
+	down := errors.New("service unavailable")
+	installed, requests, queries := false, 0, 0
+	probe := func() error {
+		if !installed {
+			return down
+		}
+		return nil
+	}
+	load := func() (bool, error) {
+		queries++
+		return tunnelServiceState(t.Context(), strings.Repeat("0", 40))
+	}
+	request := func() error {
+		requests++
+		installed = true
+		return nil
+	}
+	for range 3 {
+		if err := ensureTunnelService(t.Context(), probe, load, request); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if requests != 1 || queries != 1 {
+		t.Fatalf("expected one query and one grant, got %d and %d", queries, requests)
+	}
+	missing := func() (bool, error) { return false, nil }
+	present := func() (bool, error) { return true, nil }
+	unresponsive := func() error { return down }
+	unknown := func() (bool, error) { return false, context.DeadlineExceeded }
+	if err := ensureTunnelService(t.Context(), unresponsive, unknown, request); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("indeterminate service: %v", err)
+	}
+	if err := ensureTunnelService(t.Context(), unresponsive, present, request); !errors.Is(err, down) {
+		t.Fatalf("unresponsive service: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	if err := ensureTunnelService(ctx, unresponsive, func() (bool, error) {
+		cancel()
+		return missing()
+	}, request); !errors.Is(err, context.Canceled) || requests != 1 {
+		t.Fatalf("unexpected authorization after failed query, probe or cancellation: %d, %v", requests, err)
+	}
+	if err := ensureTunnelService(t.Context(), unresponsive, missing, request); !errors.Is(err, down) || requests != 2 {
+		t.Fatalf("bootstrap without authenticated reply: %d, %v", requests, err)
+	}
+}
 
 func TestTunnelIdentity(t *testing.T) {
 	dir := t.TempDir()

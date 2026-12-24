@@ -55,12 +55,15 @@ func notifyWinINET() error {
 	if err := set.Find(); err != nil {
 		return err
 	}
-	for _, option := range []uintptr{39, 37} { // SETTINGS_CHANGED, REFRESH
+	// PROXY_SETTINGS_CHANGED with an empty buffer also notifies other
+	// WinINET instances. SETTINGS_CHANGED alone defers the registry check.
+	var failures error
+	for _, option := range []uintptr{39, 37, 95} { // SETTINGS_CHANGED, REFRESH, PROXY_SETTINGS_CHANGED
 		if ok, _, err := set.Call(0, option, 0, 0); ok == 0 {
-			return fmt.Errorf("通知系统刷新代理失败: %w", err)
+			failures = errors.Join(failures, fmt.Errorf("通知系统刷新代理失败: %w", err))
 		}
 	}
-	return nil
+	return failures
 }
 
 func readProxyValue(key registry.Key, name string) (proxyValue, error) {
@@ -197,6 +200,16 @@ func (p *windowsPlatformAdapter) verifyOwnedProxy(ctx context.Context, path stri
 		return changed
 	}
 	return nil
+}
+
+func (p *windowsPlatformAdapter) RebindSystemProxy(ctx context.Context, path string, port int) error {
+	if err := p.verifyOwnedProxy(ctx, path, port); err != nil {
+		return err
+	}
+	if err := p.notify(); err != nil {
+		return err
+	}
+	return p.verifyOwnedProxy(ctx, path, port)
 }
 
 func (p *windowsPlatformAdapter) EnableSystemProxy(ctx context.Context, path string, port int) error {

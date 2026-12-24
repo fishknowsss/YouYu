@@ -76,10 +76,12 @@ func runPipeHelperFixture(t *testing.T, id string) {
 			if target.ProcessID != parent {
 				t.Fatalf("unexpected target pid=%d want=%d", target.ProcessID, parent)
 			}
-			// Simulate a rejected start (e.g. target verification failure) on sentinel port 49999.
 			status := respOK
-			if target.MixedPort == 49999 {
+			switch target.MixedPort {
+			case 49999:
 				status = respErr
+			case 49998:
+				status = 0xff // unrecognized acknowledgement
 			}
 			if err = pipeIO(ctx, pipe, send, []byte{status}); err != nil {
 				t.Fatal(err)
@@ -255,6 +257,42 @@ func TestTunnelPipeBoundary(t *testing.T) {
 	}
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTunnelFirstStartRecovery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	c := Controller{}
+	defer c.Close()
+	launches := 0
+	launch := func(ctx context.Context, id string) (windows.Handle, error) {
+		launches++
+		return launchForToken(ctx, id, true)
+	}
+	target := biz.TunnelTarget{ProcessID: uint32(os.Getpid()), MixedPort: 49999, DNSPort: 42019}
+	if err := c.start(ctx, target, launch); !errors.Is(err, errNotReady) || c.active || !alive(c.process) {
+		t.Fatal("a refused first relay must leave an authenticated idle helper", err)
+	}
+	process := c.process
+	if err := c.Call(ctx, "stop", biz.TunnelTarget{}); err != nil {
+		t.Fatal(err)
+	}
+	target.MixedPort = 40019
+	if err := c.start(ctx, target, launch); err != nil || c.process != process || !c.active || launches != 1 {
+		t.Fatal("retry lost authorization", err, launches)
+	}
+	if err := c.Call(ctx, "stop", biz.TunnelTarget{}); err != nil {
+		t.Fatal(err)
+	}
+	target.MixedPort = 49998
+	for _, want := range []int{1, 2} {
+		if err := c.start(ctx, target, launch); !errors.Is(err, errNotReady) || c.active || c.pipe != 0 || c.process != 0 || launches != want {
+			t.Fatal("uncertain reply left a session or restarted automatically", err, launches)
+		}
+		if err := c.Call(ctx, "resume", target); err == nil {
+			t.Fatal("resumed an unverified session")
+		}
 	}
 }
 

@@ -111,8 +111,7 @@ func (t *TrafficTracker) Stop() {
 	t.uploadRate, t.downloadRate = 0, 0
 	t.lastSampleAt = time.Time{}
 	t.skipAccount = false
-	t.recovery.tracked = nil
-	t.recovery.idle = nil
+	t.recovery = codexRecovery{}
 	if t.recheck != nil {
 		t.recheck.Stop()
 		t.recheck = nil

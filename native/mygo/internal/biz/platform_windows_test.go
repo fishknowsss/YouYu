@@ -170,6 +170,67 @@ func TestWindowsProxyRestoresOnlyOwnedFields(t *testing.T) {
 	}
 }
 
+func TestWindowsProxyRebindOnlyRefreshesOwnedSettings(t *testing.T) {
+	p, key := testWindowsPlatform(t)
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "owner.json")
+	const port = 50432
+	if err := key.SetStringValue("AutoConfigURL", "https://previous.invalid/proxy.pac"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.EnableSystemProxy(ctx, path, port); err != nil {
+		t.Fatal(err)
+	}
+	p.writeProxy = func(registry.Key, string, proxyValue) error {
+		t.Fatal("network change rewrote proxy settings")
+		return nil
+	}
+	var calls int
+	failure := errors.New("refresh failed")
+	p.notify = func() error {
+		calls++
+		switch calls {
+		case 1:
+			return failure
+		case 3:
+			return key.SetStringValue("AutoConfigURL", "https://manual.invalid/proxy.pac")
+		}
+		return nil
+	}
+	if err := p.RebindSystemProxy(ctx, path, port+1); err == nil || calls != 0 {
+		t.Fatal("refreshed a different endpoint")
+	}
+	if err := p.RebindSystemProxy(ctx, path, port); !errors.Is(err, failure) {
+		t.Fatal("lost refresh failure", err)
+	}
+	if err := p.RebindSystemProxy(ctx, path, port); err != nil || calls != 2 {
+		t.Fatal("refresh retry", err, calls)
+	}
+	if err := p.RebindSystemProxy(ctx, path, port); err == nil {
+		t.Fatal("missed manual change during notification")
+	}
+	if err := p.RebindSystemProxy(ctx, path, port); err == nil || calls != 3 {
+		t.Fatal("refreshed after external change")
+	}
+	p.writeProxy = writeProxyValue
+	if err := p.RestoreSystemProxy(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	if value, _, err := key.GetStringValue("AutoConfigURL"); err != nil || value != "https://manual.invalid/proxy.pac" {
+		t.Fatal("overwrote user PAC", err)
+	}
+}
+
+func TestHostedWindowsProxyNotifications(t *testing.T) {
+	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
+		t.Skip("only broadcast on a disposable Windows runner")
+	}
+	// Refresh existing settings only. All registry writes use sandbox keys.
+	if err := notifyWinINET(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWindowsProxyOnlyClaimsChangedFields(t *testing.T) {
 	p, k := testWindowsPlatform(t)
 	ctx := t.Context()

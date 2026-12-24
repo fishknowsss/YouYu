@@ -6,6 +6,7 @@
 @property(nonatomic) int lastDnsPort;
 @property(nonatomic) int lastChildPid;
 @property(nonatomic) BOOL sawPipe;
+@property(atomic) BOOL rejectProbe;
 @end
 @implementation Probe
 - (BOOL)listener:(NSXPCListener *)listener
@@ -16,8 +17,11 @@
   [conn resume];
   return YES;
 }
+- (void)probe:(void (^)(NSString *))reply {
+  reply(self.rejectProbe ? @"denied" : @"");
+}
 - (void)status:(void (^)(NSString *))reply {
-  reply(@"accepted");
+  reply(@"");
 }
 - (void)start:(int)mixedPort
       dnsPort:(int)dnsPort
@@ -35,6 +39,13 @@
 }
 @end
 
+static BOOL call(const char *op) {
+  const char *message = YYTunnelCall(op, 20001, 20002, 12345, "", "");
+  if (!message) return YES;
+  free((void *)message);
+  return NO;
+}
+
 static BOOL probe(NSString *host, NSString *service, BOOL testStart) {
   NSXPCListener *listener = [NSXPCListener anonymousListener];
   Probe *delegate = [Probe new];
@@ -46,37 +57,23 @@ static BOOL probe(NSString *host, NSString *service, BOOL testStart) {
   conn.remoteObjectInterface = [NSXPCInterface interfaceWithProtocol:@protocol(YYTunnel)];
   [conn setCodeSigningRequirement:YYRequirement(YYHost, service)];
   [conn resume];
-  YYTunnelCallState *state = [YYTunnelCallState new];
-  id<YYTunnel> remote = [conn remoteObjectProxyWithErrorHandler:^(NSError *e) {
-    [state finishWithMessage:@"error"];
-  }];
-  int fds[2] = {-1, -1};
-  if (testStart) {
-    if (pipe(fds) != 0) exit(6);
-    NSFileHandle *readHandle = [[NSFileHandle alloc] initWithFileDescriptor:fds[0] closeOnDealloc:YES];
-    [remote start:20001
-          dnsPort:20002
-         childPid:12345
-     livenessPipe:readHandle
-            reply:^(NSString *message) {
-              [state finishWithMessage:(message.length == 0 ? @"accepted" : message)];
-            }];
-  } else {
-    [remote status:^(NSString *message) {
-      [state finishWithMessage:message ?: @""];
-    }];
+  os_unfair_lock_lock(&gClientLock);
+  gConnection = conn;
+  os_unfair_lock_unlock(&gClientLock);
+  BOOL ok = call("probe");
+  if (ok && testStart) {
+    ok = call("start") && delegate.lastMixedPort == 20001 &&
+         delegate.lastDnsPort == 20002 && delegate.lastChildPid == 12345 && delegate.sawPipe;
+    int fd = gLivenessWriteFd;
+    delegate.rejectProbe = YES;
+    ok = ok && fd >= 0 && !call("probe") && gLivenessWriteFd == fd;
+    delegate.rejectProbe = NO;
+    ok = ok && call("probe") && call("status") && call("stop") &&
+         gLivenessWriteFd == -1 && call("probe");
   }
-  NSString *reply = [state waitWithTimeoutNanoseconds:3ULL * NSEC_PER_SEC
-                                       timeoutMessage:@"timeout"];
-  if (fds[1] >= 0) close(fds[1]);
-  [conn invalidate];
+  YYTunnelClose();
   [listener invalidate];
-  if (![reply isEqual:@"accepted"]) return NO;
-  if (testStart) {
-    return delegate.lastMixedPort == 20001 && delegate.lastDnsPort == 20002 &&
-           delegate.lastChildPid == 12345 && delegate.sawPipe;
-  }
-  return YES;
+  return ok;
 }
 
 static BOOL testCallStateTimeoutRace(void) {
@@ -122,7 +119,7 @@ int main(void) {
     if (probe(real, wrong, NO) || probe(wrong, real, NO)) return 4;
     if (!testCallStateTimeoutRace()) return 8;
     if (!testCloseInterruptsBlockedCall()) return 9;
-    puts("peer accepted, start/pipe, timeout race & close wakeup verified, wrong server and client rejected");
+    puts("peer accepted, probe/reuse, start/pipe, timeout race & close wakeup verified, wrong server and client rejected");
   }
   return 0;
 }

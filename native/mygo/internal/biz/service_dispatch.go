@@ -935,11 +935,6 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		s.cancelSubscriptionLocked()
 	}
 	commit := func() error { return s.settings.save(next) }
-	if tunChanged && updated.TUNEnabled && !customPortChanged {
-		if err = s.opts.TunnelCall(ctx, "authorize", TunnelTarget{}); err != nil {
-			return AppSnapshot{}, err
-		}
-	}
 	switch {
 	case wasRunning && !updated.HasActiveSource():
 		if err = s.stopLocked(ctx); err == nil {
@@ -979,8 +974,13 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		if subChanged && updated.ManualNodeLinks() == "" {
 			source = refreshSubscription
 		}
-		if tunChanged && !updated.TUNEnabled {
-			if err = s.changeTunnel(ctx, false); err != nil {
+		if tunChanged {
+			if updated.TUNEnabled {
+				err = s.opts.TunnelCall(ctx, "authorize", TunnelTarget{})
+			} else {
+				err = s.changeTunnel(ctx, false)
+			}
+			if err != nil {
 				return AppSnapshot{}, err
 			}
 		}

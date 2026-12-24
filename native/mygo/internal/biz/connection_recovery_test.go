@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -45,7 +46,8 @@ func TestCodexConnectionLifetime(t *testing.T) {
 	check(82, "", c)
 	c.Metadata.Host = "chatgpt.com"
 	check(83, "", c)
-	check(84, c.ID, c)
+	check(84, "", c)
+	check(91, c.ID, c)
 	c.Start = "not a timestamp"
 	check(120, "", c)
 	check(127, "", c)
@@ -89,7 +91,7 @@ func TestCodexConnectionFilters(t *testing.T) {
 		}
 	}
 }
-func TestCodexRecheckAndControllerDNS(t *testing.T) {
+func TestCodexRecheckAndConditionalClose(t *testing.T) {
 	now := time.Now()
 	proc := "codex"
 	if runtime.GOOS == "windows" {
@@ -105,13 +107,13 @@ func TestCodexRecheckAndControllerDNS(t *testing.T) {
 			return
 		}
 		mu.Lock()
-		seen = append(seen, r.Method+" "+r.URL.Path)
+		seen = append(seen, r.Method+" "+r.URL.RequestURI())
 		mu.Unlock()
 		if r.URL.RequestURI() == "/connections/summary?sample=1" {
 			_ = json.NewEncoder(w).Encode(controllerStats{Waiting: []RuntimeConnectionStats{c}})
 			return
 		}
-		if r.URL.Path == "/cache/dns/flush" {
+		if r.URL.Path == "/connections/session/pending" {
 			done <- struct{}{}
 		}
 		w.WriteHeader(204)
@@ -123,7 +125,8 @@ func TestCodexRecheckAndControllerDNS(t *testing.T) {
 	tracker := NewTrafficTracker(nil, m, nil)
 	tracker.Start()
 	tracker.flushMu.Lock()
-	tracker.observeCodexConnections(context.Background(), []RuntimeConnectionStats{c}, now)
+	tracker.observeCodexConnections(context.Background(), []RuntimeConnectionStats{c}, now.Add(-codexStall))
+	tracker.observeCodexConnections(context.Background(), []RuntimeConnectionStats{c}, now.Add(-50*time.Millisecond))
 	tracker.flushMu.Unlock()
 	select {
 	case <-done:
@@ -134,7 +137,7 @@ func TestCodexRecheckAndControllerDNS(t *testing.T) {
 	tracker.Stop()
 	mu.Lock()
 	defer mu.Unlock()
-	if !slices.Equal(seen, []string{"GET /connections/summary", "DELETE /connections/session", "POST /cache/dns/flush"}) {
+	if !slices.Equal(seen, []string{"GET /connections/summary?sample=1", "DELETE /connections/session/pending?upload=8192"}) {
 		t.Fatal(seen)
 	}
 	if tracker.recheck != nil || tracker.recovery.tracked != nil {
@@ -219,6 +222,26 @@ func TestLiveOpenAIWaitingSample(t *testing.T) {
 			t.Fatal("no local TLS confirmation")
 		}
 		t.Logf("captured pending TLS request, process available=%t", row.Metadata.Process != "")
+		request := func(n int64) error {
+			return svc.mihomo.ctrlRequest(t.Context(), http.MethodDelete, fmt.Sprintf("/connections/%s/pending?upload=%d", row.ID, n), nil, nil)
+		}
+		if err := request(*row.Upload + 1); !errors.Is(err, controllerStatus(http.StatusConflict)) {
+			t.Fatal("stale close accepted", err)
+		}
+		if err := request(*row.Upload); err != nil {
+			t.Fatal("stable close failed", err)
+		}
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("expected interrupted handshake")
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("pending socket not closed")
+		}
+		if err := request(*row.Upload); !errors.Is(err, controllerStatus(http.StatusConflict)) {
+			t.Fatal("stale id accepted", err)
+		}
 		return
 	}
 	t.Fatal("missing pending OpenAI request")
@@ -273,5 +296,42 @@ func TestCodexIdleConnectionStartsTimerOnFirstUpload(t *testing.T) {
 	}
 	if got, _ := r.observe([]RuntimeConnectionStats{c}, now.Add(20*time.Second), "darwin"); got != c.ID {
 		t.Fatalf("failed to recover after 8s stall window: %q", got)
+	}
+}
+
+func TestCodexLateFirstObservation(t *testing.T) {
+	now := time.Now()
+	c := pendingCodex(now.Add(-time.Minute), "codex")
+	r := codexRecovery{}
+	for _, offset := range []time.Duration{0, 100 * time.Millisecond, codexStall - time.Millisecond} {
+		if id, next := r.observe([]RuntimeConnectionStats{c}, now.Add(offset), "darwin"); id != "" || !next.Equal(now.Add(codexStall)) {
+			t.Fatal("counted pre-connect time as stall", id, next)
+		}
+	}
+	*c.Download = 1
+	if id, next := r.observe([]RuntimeConnectionStats{c}, now.Add(codexStall), "darwin"); id != "" || !next.IsZero() {
+		t.Fatal("interrupted active stream")
+	}
+}
+
+func TestLiveFirstReplyProtectsStream(t *testing.T) {
+	t.Parallel()
+	m, _ := activeSessions(t, 1)
+	snapshot, err := m.ReadConnections(t.Context())
+	if err != nil || len(snapshot.Connections) != 1 {
+		t.Fatal("missing active connection", err)
+	}
+	row := snapshot.Connections[0]
+	if row.Upload == 0 || row.Download == 0 {
+		t.Fatal("expected two-way traffic")
+	}
+	// Model a recheck sent while a first reply was in flight.
+	pending := fmt.Sprintf("/connections/%s/pending?upload=%d", row.ID, row.Upload)
+	if err := m.ctrlRequest(t.Context(), http.MethodDelete, pending, nil, nil); !errors.Is(err, controllerStatus(http.StatusConflict)) {
+		t.Fatal("closed after first reply", err)
+	}
+	after, err := m.ReadConnections(t.Context())
+	if err != nil || len(after.Connections) != 1 || after.Connections[0].ID != row.ID {
+		t.Fatal("interrupted stream", err)
 	}
 }

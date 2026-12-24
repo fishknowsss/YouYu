@@ -78,57 +78,43 @@ func (c *Controller) startLocked(ctx context.Context, target biz.TunnelTarget, l
 	if err != nil {
 		return err
 	}
-	if c.active {
-		if c.pipe != 0 && alive(c.process) {
-			return errors.New("上次 TUN 会话尚未退出")
-		}
+	if c.process != 0 && !alive(c.process) {
 		c.resetDeadLocked()
 	}
-
-	// Drain any lingering helper process left after a prior close timeout before starting anew.
-	if c.pipe == 0 && c.process != 0 {
-		if !alive(c.process) {
-			c.resetDeadLocked()
-		} else if closeErr := c.closeLocked(); closeErr != nil {
-			return closeErr
-		}
+	if c.active {
+		return errors.New("上次 TUN 会话尚未退出")
 	}
-
-	// Reuse the already authenticated helper process without another UAC prompt.
-	if c.pipe != 0 && c.process != 0 {
-		if !alive(c.process) {
-			c.resetDeadLocked()
-		} else {
-			handshake, done := context.WithTimeout(ctx, handshakeTimeout)
-			ack, ioErr := exchangeCommand(handshake, c.pipe, frame[:])
-			done()
-			if ioErr == nil && alive(c.process) {
-				if ack != respOK {
-					return errNotReady
-				}
-				if err := ctx.Err(); err != nil {
-					stopCtx, cancel := context.WithTimeout(context.Background(), stopTimeout)
-					stopFrame := encodeStopFrame()
-					if stopAck, stopErr := exchangeCommand(stopCtx, c.pipe, stopFrame[:]); stopErr != nil || stopAck != respOK {
-						_ = c.closeLocked()
-					}
-					cancel()
-					return err
-				}
-				c.active = true
-				c.target = target
-				return nil
-			}
-			// Pipe framing may be out of sync or helper died while idle; tear down before rebuilding.
-			if closeErr := c.closeLocked(); closeErr != nil {
-				return closeErr
-			}
-			if err := ctx.Err(); err != nil {
+	if c.pipe == 0 {
+		if c.process != 0 {
+			if err := c.closeLocked(); err != nil {
 				return err
 			}
 		}
+		if err := c.connectLocked(ctx, launch); err != nil {
+			return err
+		}
 	}
 
+	// Both first use and reuse own the process before the relay can start.
+	// A negative reply leaves a verified idle broker. An uncertain reply
+	// requires confirmed shutdown before any other launch can be attempted.
+	handshake, done := context.WithTimeout(ctx, handshakeTimeout)
+	ack, ioErr := exchangeCommand(handshake, c.pipe, frame[:])
+	done()
+	if ioErr != nil || !alive(c.process) || (ack != respOK && ack != respErr) {
+		return errors.Join(errNotReady, ctx.Err(), c.closeLocked())
+	}
+	if ack == respErr {
+		return errNotReady
+	}
+	c.active, c.target = true, target
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, c.stop(context.Background()))
+	}
+	return nil
+}
+
+func (c *Controller) connectLocked(ctx context.Context, launch launchHelper) error {
 	if launch == nil {
 		return errors.New("请手动连接，以确认 TUN 权限")
 	}
@@ -163,10 +149,6 @@ func (c *Controller) startLocked(ctx context.Context, target biz.TunnelTarget, l
 	if err != nil || windows.GetNamedPipeClientProcessId(server, &peer) != nil || pid == 0 || pid != peer || !alive(process) {
 		return errPeer
 	}
-	ack, ioErr := exchangeCommand(handshake, server, frame[:])
-	if ioErr != nil || ack != respOK || !alive(process) {
-		return errNotReady
-	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -191,7 +173,7 @@ func (c *Controller) startLocked(ctx context.Context, target biz.TunnelTarget, l
 			}
 		}()
 	}
-	c.pipe, c.process, c.target, c.active = server, process, target, true
+	c.pipe, c.process = server, process
 	keep = true
 	return nil
 }

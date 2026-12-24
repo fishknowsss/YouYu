@@ -360,6 +360,7 @@ func TestBuildProductTrayItems(t *testing.T) {
 		"停止代理",
 		"切换节点",
 		"代理模式",
+		"通过代理打开 Codex…",
 		"TUN 模式",
 		"---",
 		"隐藏桌宠",

@@ -106,7 +106,8 @@ const char *YYTunnelCall(const char *operation, int mixedPort, int dnsPort,
     BOOL isStart = [op isEqual:@"start"];
     BOOL isStop = [op isEqual:@"stop"];
     BOOL isStatus = [op isEqual:@"status"];
-    if (!isStart && !isStop && !isStatus) {
+    BOOL isProbe = [op isEqual:@"probe"];
+    if (!isStart && !isStop && !isStatus && !isProbe) {
       return strdup("不支持的 TUN 操作");
     }
 
@@ -208,7 +209,7 @@ const char *YYTunnelCall(const char *operation, int mixedPort, int dnsPort,
           [state finishWithMessage:@"无法连接已授权的 TUN 服务"];
         }];
     void (^reply)(NSString *) = ^(NSString *text) {
-      [state finishWithMessage:text ?: @""];
+      [state finishWithMessage:text ?: @"TUN 服务未返回有效结果"];
     };
     if (isStart) {
       [remote start:mixedPort
@@ -216,13 +217,15 @@ const char *YYTunnelCall(const char *operation, int mixedPort, int dnsPort,
            childPid:childPid
        livenessPipe:pipeReadHandle
               reply:reply];
+    } else if (isProbe) {
+      [remote probe:reply];
     } else if (isStatus) {
       [remote status:reply];
     } else {
       [remote stop:reply];
     }
 
-    NSString *message = [state waitWithTimeoutNanoseconds:20ULL * NSEC_PER_SEC
+    NSString *message = [state waitWithTimeoutNanoseconds:(isProbe ? 2ULL : 20ULL) * NSEC_PER_SEC
                                            timeoutMessage:@"TUN 服务响应超时"];
 
     NSXPCConnection *toInvalidate = nil;
@@ -230,12 +233,15 @@ const char *YYTunnelCall(const char *operation, int mixedPort, int dnsPort,
     if (gPendingCall == state) {
       gPendingCall = nil;
     }
-    if (isStop || message.length > 0) {
-      YYCloseLivenessLocked();
-    }
-    if (message.length > 0 && gConnection == conn) {
-      toInvalidate = gConnection;
-      gConnection = nil;
+    // A read-only probe must not sacrifice a working relay on timeout.
+    if (gConnection == conn && (!isProbe || gLivenessWriteFd < 0)) {
+      if (isStop || message.length > 0) {
+        YYCloseLivenessLocked();
+      }
+      if (message.length > 0) {
+        toInvalidate = gConnection;
+        gConnection = nil;
+      }
     }
     os_unfair_lock_unlock(&gClientLock);
 

@@ -615,9 +615,27 @@ func allocateStartupPorts(customMixedPort int, allowLan bool) (RuntimePorts, err
 	return ports, nil
 }
 
+func (m *MihomoProcess) lastAutoPort() int {
+	data, err := regularFile(filepath.Join(m.workDir(), "auto-port"), 5)
+	n, parseErr := strconv.Atoi(string(data))
+	if err != nil || parseErr != nil || !validCustomPort(n) {
+		return 0
+	}
+	return n
+}
+
 func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteCfg *RemoteControlConfig, source subscriptionSource) (RuntimePorts, error) {
 	m.ConfigureDelayTest(settings.DelayTestTarget, settings.DelayTestTimeoutMs)
 	allocatePorts := func() (RuntimePorts, error) {
+		// Long-lived HTTP clients may cache their original proxy URL. Only
+		// the public mixed port is sticky, and never at the expense of a bind check.
+		if settings.CustomMixedPort == 0 {
+			if hint := m.lastAutoPort(); hint != 0 {
+				if ports, err := allocateStartupPorts(hint, settings.AllowLan); err == nil {
+					return ports, nil
+				}
+			}
+		}
 		return allocateStartupPorts(settings.CustomMixedPort, settings.AllowLan)
 	}
 	// Defer runtime port allocation until after subscription fetch and ruleset preheat
@@ -795,6 +813,11 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 	// Only admitted configurations become the rollback payload for hot reload.
 	if err = writeFileAtomic(filepath.Join(workDir, "config.yaml"), candidate.config); err != nil {
 		return RuntimePorts{}, errors.Join(err, m.Stop())
+	}
+	if settings.CustomMixedPort == 0 && m.lastAutoPort() != ports.MixedPort {
+		if err := writeFileAtomic(filepath.Join(workDir, "auto-port"), []byte(strconv.Itoa(ports.MixedPort))); err != nil && m.logLine != nil {
+			m.logLine("无法记住自动端口，下次启动时可能变化")
+		}
 	}
 	if err = m.acceptSubscription(candidate, nil); err != nil && m.logLine != nil {
 		m.logLine("无法保存已验证的订阅")

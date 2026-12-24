@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/metacubex/chi"
 	"github.com/metacubex/chi/render"
 	"github.com/metacubex/http"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
@@ -213,6 +214,24 @@ func getConnectionSummary(w http.ResponseWriter, r *http.Request) {
 		result.readSelection()
 	}
 	render.JSON(w, r, result)
+}
+
+func closePendingConnection(w http.ResponseWriter, r *http.Request) {
+	upload, err := strconv.ParseInt(r.URL.Query().Get("upload"), 10, 64)
+	if err != nil || upload <= 0 || upload > 8192 {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	t := statistic.DefaultManager.Get(chi.URLParam(r, "id"))
+	if t == nil || t.Info().UploadTotal.Load() != upload || t.Info().DownloadTotal.Load() != 0 {
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
+	if err := t.Close(); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // On some systems the originating PID is unavailable even for local

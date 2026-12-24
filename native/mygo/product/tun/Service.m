@@ -449,6 +449,14 @@ static BOOL interfaceReady(NSString *device) {
   freeifaddrs(interfaces);
   return ready;
 }
+static BOOL isConsoleUser(uid_t uid) {
+  uid_t console = (uid_t)-1;
+  CFStringRef name = SCDynamicStoreCopyConsoleUser(NULL, &console, NULL);
+  if (name)
+    CFRelease(name);
+  return console != 0 && console != (uid_t)-1 && uid == console;
+}
+
 @interface Session : NSObject <YYTunnel>
 @property(nonatomic) pid_t child;
 @property(nonatomic) pid_t peer;
@@ -648,6 +656,11 @@ static BOOL interfaceReady(NSString *device) {
     self.directory = nil;
   }
 }
+- (void)probe:(void (^)(NSString *))reply {
+  dispatch_async(self.queue, ^{
+    reply(!self.closed && isConsoleUser(self.peerUid) ? @"" : @"请在当前登录账户中开启 TUN");
+  });
+}
 - (void)start:(int)mixedPort
       dnsPort:(int)dnsPort
      childPid:(int)childPid
@@ -671,7 +684,7 @@ static BOOL interfaceReady(NSString *device) {
       return;
     }
     char expectedExe[PATH_MAX];
-    if (self.closed || self.child > 0 ||
+    if (self.closed || self.child > 0 || !isConsoleUser(self.peerUid) ||
         !expectedMihomoPathForPeer(self.peer, expectedExe) ||
         !verifyTargetOwnership(self.peer, self.peerUid, (pid_t)childPid,
                                mixedPort, dnsPort, expectedExe)) {
@@ -848,11 +861,7 @@ static BOOL interfaceReady(NSString *device) {
 - (BOOL)listener:(NSXPCListener *)listener
     shouldAcceptNewConnection:(NSXPCConnection *)peer {
   NSString *requirement = self.hostRequirement;
-  uid_t console = (uid_t)-1;
-  CFStringRef name = SCDynamicStoreCopyConsoleUser(NULL, &console, NULL);
-  if (name)
-    CFRelease(name);
-  if (!requirement || console == 0 || console == (uid_t)-1 || peer.effectiveUserIdentifier != console || peer.processIdentifier <= 0)
+  if (!requirement || !isConsoleUser(peer.effectiveUserIdentifier) || peer.processIdentifier <= 0)
     return NO;
   Session *session = [Session new];
   session.peer = peer.processIdentifier;

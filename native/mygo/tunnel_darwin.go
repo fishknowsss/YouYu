@@ -71,7 +71,11 @@ func tunnelScript(host string, helper []byte, digest string) (string, error) {
 umask 077
 cd /private/var/run
 label=` + tunnelLabel(host) + `
-if /bin/launchctl print "system/$label" >/dev/null 2>&1; then exit 0; fi
+if /bin/launchctl print "system/$label" >/dev/null 2>&1; then
+  exit 0
+else
+  [ "$?" -eq 113 ] || exit 1
+fi
 dir="/private/var/run/$label"
 if [ -d "$dir" ]; then
   [ ! -L "$dir" ] && [ "$(/usr/bin/stat -f '%u:%Lp' "$dir")" = '0:700' ] || exit 1
@@ -101,32 +105,71 @@ trap - EXIT
 `, nil
 }
 
-func tunnelRegistered(host string) bool {
+func tunnelServiceState(ctx context.Context, host string) (bool, error) {
 	if !validCodeHash(host) {
-		return false
+		return false, errors.New("无法校验 TUN 身份")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	return exec.CommandContext(ctx, "/bin/launchctl", "print", "system/"+tunnelLabel(host)).Run() == nil
+	err := exec.CommandContext(ctx, "/bin/launchctl", "print", "system/"+tunnelLabel(host)).Run()
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if err == nil {
+		return true, nil
+	}
+	// launchctl error 113 means "Could not find specified service".
+	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 113 {
+		return false, nil
+	}
+	return false, errors.New("无法确认 TUN 服务状态，请稍后重试")
 }
 
 func tunnelRegistration() int {
-	if tunnelRegistered(hostHash()) {
+	loaded, err := tunnelServiceState(context.Background(), hostHash())
+	if err != nil {
+		return -1
+	}
+	if loaded {
 		return 1
 	}
 	return 0
 }
 
-func authorizeTunnel(ctx context.Context, host string, remove bool) error {
-	if verifyWindow && !liveNetworkCheck || !validCodeHash(host) || !validCodeHash(tunnelHelperCDHash) {
-		return errors.New("当前应用无法授权 TUN")
+// The service outlives its relay. Only a confirmed missing grant can
+// justify a password prompt. A launchctl failure alone cannot.
+func ensureTunnelService(ctx context.Context, probe func() error, loaded func() (bool, error), install func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	var script string
-	if remove {
-		if !liveNetworkCheck {
-			return errors.New("仅允许清理隔离验收服务")
+	if probe() == nil {
+		return ctx.Err()
+	}
+	present, err := loaded()
+	if err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if present {
+		// The previous XPC owner may still be detaching after a restart.
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
 		}
-		script = `set -eu
+	} else if err = install(); err != nil {
+		return err
+	}
+	return probe()
+}
+
+func tunnelCheckCleanup(host string) string {
+	if !validCodeHash(host) {
+		return "exit 1"
+	}
+	return `set -eu
 label=` + tunnelLabel(host) + `
 /bin/launchctl bootout "system/$label"
 dir="/private/var/run/$label"
@@ -134,10 +177,16 @@ dir="/private/var/run/$label"
 /bin/rm -f "$dir/service" "$dir/service.plist"
 /bin/rmdir "$dir"
 `
-	} else {
-		if tunnelRegistered(host) {
-			return nil
+}
+
+func requestTunnelRegistration(ctx context.Context, host string, remove bool) error {
+	var script string
+	if remove {
+		if !liveNetworkCheck {
+			return errors.New("仅允许清理隔离验收服务")
 		}
+		script = tunnelCheckCleanup(host)
+	} else {
 		exe, err := os.Executable()
 		if err != nil {
 			return err
@@ -171,8 +220,10 @@ dir="/private/var/run/$label"
 		}
 		return errors.New("TUN 未获授权或服务加载失败，请重试")
 	}
-	if tunnelRegistered(host) == remove {
-		return errors.New("无法确认 TUN 服务状态")
+	if remove {
+		if loaded, err := tunnelServiceState(ctx, host); err != nil || loaded {
+			return errors.New("无法确认 TUN 已移除")
+		}
 	}
 	return nil
 }
@@ -185,21 +236,46 @@ func tunnelCallContext(ctx context.Context, op string, target biz.TunnelTarget) 
 	tunnelMu.Lock()
 	defer tunnelMu.Unlock()
 	host := hostHash()
-	if op == "authorize" || op == "unregister-check" {
-		return authorizeTunnel(ctx, host, op == "unregister-check")
-	}
-	if !validCodeHash(host) || !validCodeHash(tunnelHelperCDHash) || (op != "start" && op != "status" && op != "stop") {
+	if !validCodeHash(host) || !validCodeHash(tunnelHelperCDHash) {
 		return errors.New("无法校验 TUN 身份")
+	}
+	switch op {
+	case "authorize":
+		if verifyWindow && !liveNetworkCheck {
+			return errors.New("当前应用无法授权 TUN")
+		}
+		return ensureTunnelService(ctx,
+			func() error { return tunnelRPC(ctx, host, "probe", biz.TunnelTarget{}) },
+			func() (bool, error) { return tunnelServiceState(ctx, host) },
+			func() error { return requestTunnelRegistration(ctx, host, false) })
+	case "unregister-check":
+		return requestTunnelRegistration(ctx, host, true)
+	case "start", "status", "stop":
+	default:
+		return errors.New("不支持的 TUN 操作")
 	}
 	if op == "start" && (target.ProcessID == 0 || target.ProcessID > 1<<31-1 || target.MixedPort < 1024 || target.MixedPort > 65535 || target.DNSPort < 1024 || target.DNSPort > 65535 || target.MixedPort == target.DNSPort) {
 		return errors.New("TUN 目标端口或进程无效")
 	}
-	if op != "stop" {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		stopWatch := context.AfterFunc(ctx, func() { C.YYTunnelClose() })
-		defer stopWatch()
+	return tunnelRPC(ctx, host, op, target)
+}
+
+func tunnelRPC(ctx context.Context, host, op string, target biz.TunnelTarget) error {
+	if op != "stop" && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if op == "start" || op == "status" {
+		closed := make(chan struct{})
+		stopWatch := context.AfterFunc(ctx, func() {
+			C.YYTunnelClose()
+			close(closed)
+		})
+		// A late cancellation must never close the next operation's XPC session.
+		defer func() {
+			if !stopWatch() {
+				<-closed
+			}
+		}()
 	}
 	method := C.CString(op)
 	defer C.free(unsafe.Pointer(method))

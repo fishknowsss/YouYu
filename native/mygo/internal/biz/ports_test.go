@@ -2,10 +2,17 @@ package biz
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"math/rand/v2"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -85,5 +92,70 @@ func TestRuntimePortsBothSequencesBlocked(t *testing.T) {
 		if err := l.Close(); !errors.Is(err, net.ErrClosed) {
 			t.Fatal("reservation survived handoff", err)
 		}
+	}
+}
+
+func TestLiveProxyLaunchAndRestart(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "proxies: [{name: Local, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [Local]}]\nrules: [\"MATCH,节点选择\"]\n")
+	}))
+	t.Cleanup(server.Close)
+	s, _ := realCore(t, server.URL)
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile = server.URL+"/sub", "subscription"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	var launches int
+	info := func(endpoint string) error {
+		launches++
+		if endpoint != s.proxyURL() || !strings.HasPrefix(endpoint, "http://127.0.0.1:") {
+			t.Fatal("wrong proxy", endpoint)
+		}
+		return nil
+	}
+	blocked := func() {
+		t.Helper()
+		before := launches
+		if err := s.LaunchWithProxy(info); err == nil || launches != before {
+			t.Fatal("unsafe launch")
+		}
+	}
+	blocked()
+	callSnapshot(t, s, "start", "[]")
+	if err := s.LaunchWithProxy(info); err != nil || launches != 1 {
+		t.Fatal(err)
+	}
+	s.stopRequested.Store(true)
+	blocked()
+	s.stopRequested.Store(false)
+	first := s.MixedPort()
+	callSnapshot(t, s, "stop", "[]")
+	blocked()
+	callSnapshot(t, s, "start", "[]")
+	if first != s.MixedPort() || s.mihomo.lastAutoPort() != first {
+		t.Fatal("lost cached client proxy", first, s.MixedPort())
+	}
+	callSnapshot(t, s, "stop", "[]")
+	// An occupied hint is disposable. A user-selected port is never silently replaced.
+	busy, release := bindTestPortPair(t, net.IPv4(127, 0, 0, 1), first)
+	defer release()
+	if err := os.WriteFile(filepath.Join(s.mihomo.workDir(), "auto-port"), []byte(strconv.Itoa(busy)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	callSnapshot(t, s, "start", "[]")
+	if s.MixedPort() == busy || s.mihomo.lastAutoPort() != s.MixedPort() {
+		t.Fatal("occupied port not replaced")
+	}
+	callSnapshot(t, s, "setMode", `["direct"]`)
+	blocked()
+	callSnapshot(t, s, "stop", "[]")
+	st.CustomMixedPort = busy
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Dispatch(t.Context(), "start", nil); err == nil || s.MixedPort() != 0 {
+		t.Fatal("ignored explicit conflict", err)
 	}
 }
