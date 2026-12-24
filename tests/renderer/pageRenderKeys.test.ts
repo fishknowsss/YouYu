@@ -42,7 +42,7 @@ describe('renderer page render keys', () => {
         ...snapshot,
         subscriptionUserinfo: { upload: 10, download: 20, total: 100 }
       })
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it('ignores traffic-only snapshots on settings but tracks settings, diagnostics and updates', async () => {
@@ -115,6 +115,24 @@ describe('renderer page render keys', () => {
       getSettingsRenderKey({
         ...snapshot,
         features: { ...snapshot.features, themePreference: 'dark' }
+      })
+    ).not.toBe(baseKey);
+    expect(
+      getSettingsRenderKey({
+        ...snapshot,
+        features: { ...snapshot.features, desktopPetEnabled: false }
+      })
+    ).not.toBe(baseKey);
+    expect(
+      getSettingsRenderKey({
+        ...snapshot,
+        features: { ...snapshot.features, delayTestTarget: 'cloudflare' }
+      })
+    ).not.toBe(baseKey);
+    expect(
+      getSettingsRenderKey({
+        ...snapshot,
+        features: { ...snapshot.features, delayTestTimeoutMs: 5000 }
       })
     ).not.toBe(baseKey);
     expect(

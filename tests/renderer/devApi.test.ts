@@ -7,13 +7,16 @@ describe('createDevYouYuApi', () => {
 
     expect(await api.getSnapshot()).toMatchObject({
       status: 'stopped',
-      currentNode: '自动选择',
+      currentNode: '自动节点',
       subscriptionUrl: '',
       ruleProfile: 'ruleset',
       features: {
         dnsEnhanced: true,
         tunEnabled: false,
         strictRouteEnabled: true,
+        desktopPetEnabled: true,
+        delayTestTarget: 'auto',
+        delayTestTimeoutMs: 2000,
         subscriptionRefreshIntervalHours: 12
       }
     });
@@ -171,14 +174,36 @@ describe('createDevYouYuApi', () => {
     expect(loginOn.openAtLogin).toBe(true);
 
     const lanUpdated = await api.saveSettings(
-      { allowLan: true, customMixedPort: 8899, themePreference: 'dark' },
+      {
+        allowLan: true,
+        customMixedPort: 8899,
+        themePreference: 'dark',
+        desktopPetEnabled: false,
+        delayTestTarget: 'cloudflare',
+        delayTestTimeoutMs: 5000
+      },
       'advanced-save'
     );
     expect(lanUpdated.features.allowLan).toBe(true);
     expect(lanUpdated.features.customMixedPort).toBe(8899);
     expect(lanUpdated.features.themePreference).toBe('dark');
+    expect(lanUpdated.features.desktopPetEnabled).toBe(false);
+    expect(lanUpdated.features.delayTestTarget).toBe('cloudflare');
+    expect(lanUpdated.features.delayTestTimeoutMs).toBe(5000);
     expect(lanUpdated.network?.mixedPort).toBe(8899);
     expect(lanUpdated.network?.lanAddresses).toEqual(['192.168.1.24']);
+
+    const reset = await api.resetSettings();
+    expect(reset.features).toMatchObject({
+      allowLan: false,
+      customMixedPort: 0,
+      themePreference: 'system',
+      desktopPetEnabled: true,
+      delayTestTarget: 'auto',
+      delayTestTimeoutMs: 2000
+    });
+    expect(reset.subscriptions.length).toBeGreaterThan(0);
+    expect(reset.favoriteNodes).toContain('新加坡 01');
   });
 
   it('supports user rules and flag/emoji nodes', async () => {
