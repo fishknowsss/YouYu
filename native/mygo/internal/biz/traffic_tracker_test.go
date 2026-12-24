@@ -219,7 +219,7 @@ func TestModeTrafficAttribution(t *testing.T) {
 func TestTrafficObservationOrderAcrossResetAndRestart(t *testing.T) {
 	var total int64
 	core := NewMihomoProcess("", t.TempDir(), nil, nil, nil)
-	tracker := NewTrafficTracker(func(up, _ int64, _ string, _ int64, _ time.Time) { total += up }, core, nil)
+	tracker := NewTrafficTracker(func(up, _ int64, _ string, _ int64, _ time.Time) { total += up }, core)
 	tracker.Start()
 	old := core.usageSequence.Add(1)
 	tracker.Stop()

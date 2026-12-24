@@ -585,11 +585,6 @@ func buildQuickMenu(d *Desktop, v traySnapshotView, pet bool) []*mygo.MenuItem {
 		items = append(items, &mygo.MenuItem{Label: "代理模式", Submenu: trayModeItems(d, v.Mode)})
 	}
 	if !pet {
-		if running && v.Mode != "direct" && v.Strategy != "direct" {
-			items = append(items, &mygo.MenuItem{ID: "codex", Label: "通过代理打开 Codex…", Click: func(*mygo.MenuItem, *mygo.Window) {
-				go openCodexFromTray()
-			}})
-		}
 		nextTUN := !v.TUN
 		items = append(items, &mygo.MenuItem{
 			ID:      "tun",

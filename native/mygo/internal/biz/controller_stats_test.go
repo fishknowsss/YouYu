@@ -110,7 +110,7 @@ func TestLiveSessionStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(full.Connections) != 4 || stats.ActiveConnections != 4 || len(stats.Waiting) != 0 || stats.UploadTotal <= 0 || stats.DownloadTotal <= 0 ||
+	if len(full.Connections) != 4 || stats.ActiveConnections != 4 || stats.UploadTotal <= 0 || stats.DownloadTotal <= 0 ||
 		stats.UploadTotal != full.UploadTotal || stats.DownloadTotal != full.DownloadTotal || m.sampledNode(stats.Selected) != "Local" {
 		t.Fatalf("summary mismatch %+v vs %+v", stats, full.RuntimeStats)
 	}
@@ -122,7 +122,7 @@ func TestLiveSessionStats(t *testing.T) {
 		t.Fatal("invalid controller clock", stats.SampledAt, totals.SampledAt)
 	}
 	totals.SampledAt = stats.SampledAt
-	if totals.RuntimeStats != stats.RuntimeStats || totals.Selected != nil || totals.Waiting != nil || totals.Rates != nil || stats.Rates != nil {
+	if totals.RuntimeStats != stats.RuntimeStats || totals.Selected != nil || totals.Rates != nil || stats.Rates != nil {
 		t.Fatal("ordinary totals differ from sample", totals.RuntimeStats, stats.RuntimeStats)
 	}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -160,7 +160,7 @@ func TestLiveBackgroundRates(t *testing.T) {
 		}
 		if len(stats.Rates) >= 2 {
 			first, last := stats.Rates[0], stats.Rates[len(stats.Rates)-1]
-			if first.At >= last.At || last.At > stats.SampledAt || stats.Selected != nil || stats.Waiting != nil {
+			if first.At >= last.At || last.At > stats.SampledAt || stats.Selected != nil {
 				t.Fatal("expected chronological history without route or connection details", stats.Rates)
 			}
 			return

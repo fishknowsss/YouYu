@@ -63,11 +63,11 @@ func TestMRSRulesetsAdBlockToggleAndFakeIPFilter(t *testing.T) {
 		}
 	}
 
-	rulesOn := buildRuleSetRules(SelectorName, &RemoteControlConfig{
+	rulesOn := buildRuleSetRules(SelectorName, MihomoConfigInput{AdBlockEnabled: true, RemoteConfig: &RemoteControlConfig{
 		DirectRules: []string{"DOMAIN,custom-direct.example"},
 		ProxyRules:  []string{"DOMAIN,custom-proxy.example"},
-	}, true)
-	rulesOff := buildRuleSetRules(SelectorName, nil, false)
+	}}, nil)
+	rulesOff := buildRuleSetRules(SelectorName, MihomoConfigInput{}, nil)
 
 	if !slices.Contains(rulesOn, "RULE-SET,Advertising,REJECT") {
 		t.Fatal("adBlockEnabled=true missing RULE-SET,Advertising,REJECT")
@@ -636,14 +636,8 @@ func TestMihomoRuntimeOptionsFixedFirstFieldMatchesYouYuPolicy(t *testing.T) {
 	}
 }
 
-func TestLiveSystemProxyDisabledAndAdBlockReload(t *testing.T) {
-	t.Parallel()
-	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "proxies:\n  - {name: local-a, type: direct}\nproxy-groups:\n  - {name: 节点选择, type: select, proxies: [local-a]}\nrules: [\"MATCH,节点选择\"]\n")
-	}))
-	t.Cleanup(sub.Close)
-
-	s, p := realCore(t, sub.URL)
+func seedLocalRulesets(t *testing.T, s *Service) {
+	t.Helper()
 	rulesetDir := filepath.Join(s.mihomo.workDir(), "rulesets")
 	if err := os.MkdirAll(rulesetDir, 0700); err != nil {
 		t.Fatal(err)
@@ -657,6 +651,17 @@ func TestLiveSystemProxyDisabledAndAdBlockReload(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestLiveSystemProxyDisabledAndAdBlockReload(t *testing.T) {
+	t.Parallel()
+	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "proxies:\n  - {name: local-a, type: direct}\nproxy-groups:\n  - {name: 节点选择, type: select, proxies: [local-a]}\nrules: [\"MATCH,节点选择\"]\n")
+	}))
+	t.Cleanup(sub.Close)
+
+	s, p := realCore(t, sub.URL)
+	seedLocalRulesets(t, s)
 
 	callSnapshot(t, s, "saveSettings", fmt.Sprintf(`[{"subscriptionUrl":%q,"ruleProfile":"ruleset","systemProxyEnabled":false,"adBlockEnabled":true},"advanced-save"]`, sub.URL+"/sub"))
 	started := callSnapshot(t, s, "start", "[]")

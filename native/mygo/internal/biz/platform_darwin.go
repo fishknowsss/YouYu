@@ -242,7 +242,13 @@ func (p *darwinPlatformAdapter) RestoreSystemProxy(ctx context.Context, recordPa
 }
 
 func (p *darwinPlatformAdapter) WatchNetwork(ctx context.Context, emit func(string)) error {
-	cmd := exec.CommandContext(ctx, p.helperPath, "watch")
+	args := []string{"watch"}
+	p.proxyMu.Lock()
+	if p.proxy != nil {
+		args = append(args, p.proxy.journal)
+	}
+	p.proxyMu.Unlock()
+	cmd := exec.CommandContext(ctx, p.helperPath, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

@@ -1334,16 +1334,13 @@ func (m *MihomoProcess) fullCurrentNode(ctx context.Context) (string, error) {
 	return resolveCurrentNode(proxies, sel), nil
 }
 
-// Only the tracker needs the transient list of connections waiting for a
-// response. Keep it out of UI snapshots and never fetch the global socket list.
 type controllerStats struct {
 	RuntimeStats
-	Rates       []RateSample             `json:"rates"`
-	Release     *releaseTransfer         `json:"release"`
-	FailedGroup string                   `json:"failedGroup"`
-	FailedAt    int64                    `json:"failedAt"`
-	Waiting     []RuntimeConnectionStats `json:"waiting"`
-	Selected    map[string]string        `json:"selected"`
+	Rates       []RateSample      `json:"rates"`
+	Release     *releaseTransfer  `json:"release"`
+	FailedGroup string            `json:"failedGroup"`
+	FailedAt    int64             `json:"failedAt"`
+	Selected    map[string]string `json:"selected"`
 }
 
 func (m *MihomoProcess) readStats(ctx context.Context, sample bool) (controllerStats, error) {

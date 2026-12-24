@@ -339,8 +339,9 @@ func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[strin
 			policyGroups = buildPolicyGroups(proxyTarget, baseRefs)
 		}
 		merged["rule-providers"] = buildRuleProviders(proxyTarget, in.RuleFallbackNames, in.AdBlockEnabled)
-		merged["proxy-groups"] = mergeGroupsByName(merged["proxy-groups"], policyGroups)
-		merged["rules"] = buildRuleSetRules(proxyTarget, in.RemoteConfig, in.AdBlockEnabled, in.UserRules...)
+		groups, targets := mergePolicyGroups(merged["proxy-groups"], policyGroups)
+		merged["proxy-groups"] = groups
+		merged["rules"] = buildRuleSetRules(proxyTarget, in, targets)
 	} else {
 		proxyTarget = disambiguateInlineProxyCollisions(merged, nil, proxyTarget)
 		sanitizeSubRules(merged, removedRuleProviders)
@@ -397,7 +398,7 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 	if in.RuleProfile == "ruleset" {
 		cfg["rule-providers"] = buildRuleProviders(SelectorName, in.RuleFallbackNames, in.AdBlockEnabled)
 		groups = append(groups, buildPolicyGroups(SelectorName, []string{StrategyTargets["auto"], StrategyTargets["fallback"], StrategyTargets["load-balance"]})...)
-		cfg["rules"] = buildRuleSetRules(SelectorName, in.RemoteConfig, in.AdBlockEnabled, in.UserRules...)
+		cfg["rules"] = buildRuleSetRules(SelectorName, in, nil)
 	} else {
 		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig, in.UserRules...)
 	}
@@ -430,7 +431,7 @@ func buildFallbackProviderMap(in MihomoConfigInput) map[string]any {
 	if in.RuleProfile == "ruleset" {
 		cfg["rule-providers"] = buildRuleProviders(SelectorName, in.RuleFallbackNames, in.AdBlockEnabled)
 		groups = append(groups, buildPolicyGroups(SelectorName, []string{StrategyTargets["auto"], StrategyTargets["fallback"], StrategyTargets["load-balance"]})...)
-		cfg["rules"] = buildRuleSetRules(SelectorName, in.RemoteConfig, in.AdBlockEnabled, in.UserRules...)
+		cfg["rules"] = buildRuleSetRules(SelectorName, in, nil)
 	} else {
 		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig, in.UserRules...)
 	}
@@ -764,29 +765,32 @@ func pickExistingBaseRefs(rawGroups any) []string {
 	return out
 }
 
-func mergeGroupsByName(existing any, added []any) []any {
-	arr, ok := existing.([]any)
-	if !ok {
-		return added
-	}
-	seen := map[string]bool{}
-	var out []any
-	for _, g := range append(append([]any(nil), arr...), added...) {
-		m, ok := g.(map[string]any)
-		if !ok {
-			out = append(out, g)
+// Imported groups keep their names and references. If they shadow a built-in
+// group, send managed rules to the built-in default, never the imported group.
+func mergePolicyGroups(existing any, policies []any) ([]any, map[string]string) {
+	groups, _ := existing.([]any)
+	seen := make(map[string]bool, len(groups))
+	merged := make([]any, 0, len(groups)+len(policies))
+	for _, raw := range groups {
+		g, _ := raw.(map[string]any)
+		name, _ := g["name"].(string)
+		if name != "" && seen[name] {
 			continue
 		}
-		name, _ := m["name"].(string)
-		if name != "" {
-			if seen[name] {
-				continue
-			}
-			seen[name] = true
-		}
-		out = append(out, g)
+		seen[name] = true
+		merged = append(merged, raw)
 	}
-	return out
+	targets := map[string]string{}
+	for _, raw := range policies {
+		policy := raw.(map[string]any)
+		name := policy["name"].(string)
+		if seen[name] {
+			targets[name] = policy["proxies"].([]string)[0]
+		} else {
+			merged = append(merged, raw)
+		}
+	}
+	return merged, targets
 }
 
 func dedupeStrings(items []string) []string {

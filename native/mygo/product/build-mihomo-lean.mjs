@@ -270,10 +270,6 @@ try {
   const updateProxies = 'func UpdateProxies(newProxies map[string]C.Proxy, newProviders map[string]P.ProxyProvider) {';
   patchSource(
     'tunnel/tunnel.go',
-    [
-      '\t\tproxy, rule, err = match(metadata, helper)\n\t}\n\treturn',
-      '\t\tproxy, rule, err = match(metadata, helper)\n\t}\n\tif err == nil && mode != Direct && helper.FindProcess != nil && attemptProcessLookup && desktopNeedsProcess(metadata) {\n\t\thelper.FindProcess()\n\t}\n\treturn'
-    ],
     [dialResult, dialResult.replace('\n\tif err', '\n\tobserveDesktopDial(proxy, err)\n\tif err')],
     [updateProxies, updateProxies + '\n\tnextGroups := indexDesktopGroups(newProxies)\n\tdesktopFailures.Store(nil)'],
     ['\tproxies = newProxies', '\tproxies = newProxies\n\tdesktopGroups = nextGroups']
@@ -302,7 +298,7 @@ try {
     [
       'connections.go',
       'r.Get("/", getConnections)',
-      'r.Delete("/{id}/pending", closePendingConnection)\n\tr.Get("/summary", getConnectionSummary)\n\tr.Get("/route", getProbeRoute)\n\tr.Get("/preview", desktopConnectionHandler(true))\n\tr.Get("/desktop", desktopConnectionHandler(false))'
+      'r.Get("/summary", getConnectionSummary)\n\tr.Get("/route", getProbeRoute)\n\tr.Get("/preview", desktopConnectionHandler(true))\n\tr.Get("/desktop", desktopConnectionHandler(false))'
     ]
   ]) {
     patchSource('hub/route/' + file, [anchor, anchor + '\n\t' + extra]);
@@ -329,10 +325,9 @@ try {
     'YouYu adds compact group, node and versioned HTTP provider views in hub/route/youyu_catalog.go.',
     'URL tests follow request cancellation in hub/route/proxies.go and adapter/adapter.go.',
     'YouYu adds POST /bandwidth and /region beside the proxy delay routes in hub/route/proxies.go and provider.go.',
-    'YouYu adds summary, single-route, top-24 preview and desktop detail reads, plus progress-checked close in hub/route/connections.go and youyu_connections.go.',
+    'YouYu adds summary, single-route, top-24 preview and desktop detail reads in hub/route/connections.go and youyu_connections.go.',
     'tunnel/youyu_routes.go indexes groups on UpdateProxies. tunnel/statistic/manager.go exposes the active map count, samples 60 seconds of local rates and adjusts the managed memory target on its existing tick.',
     'tunnel/tunnel.go records final TCP group failures using tunnel/youyu_health.go. A fixed hint wakes the desktop on a burst. No destination is retained.',
-    'In strict mode the desktop also resolves process names for OpenAI TCP sessions after routing, for stalled handshake recovery.',
     'Source and local TLS tests are in hub/route/youyu_bandwidth*.go.',
     'adapter/outbound/wireguard.go brings the userspace device up synchronously before accepting the first packet.',
     'The client WireGuard round trip in config/youyu_wireguard_test.go uses only loopback sockets.',
@@ -361,7 +356,7 @@ try {
       '-mod=readonly',
       '-trimpath',
       '-run',
-      '^TestYouYu(Bandwidth|ExitRegion|Policy|Release|WireGuard|Process|Pending|Connections|Memory)$',
+      '^TestYouYu(Bandwidth|ExitRegion|Policy|Release|WireGuard|DialFailures|Connections|Memory)$',
       './hub/route',
       './tunnel',
       './tunnel/statistic',

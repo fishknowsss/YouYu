@@ -68,10 +68,12 @@ type windowsPlatformAdapter struct {
 	restoredFingerprint string
 	notify              func() error
 	writeProxy          func(registry.Key, string, proxyValue) error
+	inet                *winINETOptions
 }
 
 func NewDefaultPlatformAdapter(string) PlatformAdapter {
-	return &windowsPlatformAdapter{proxyKey: `Software\Microsoft\Windows\CurrentVersion\Internet Settings`, notify: notifyWinINET, writeProxy: writeProxyValue}
+	return &windowsPlatformAdapter{proxyKey: `Software\Microsoft\Windows\CurrentVersion\Internet Settings`, notify: notifyWinINET, writeProxy: writeProxyValue,
+		inet: &winINETOptions{policy: unmanagedProxy, read: readAutomaticProxy, set: setAutomaticProxy, verify: verifyActiveProxy}}
 }
 
 func (*windowsPlatformAdapter) PlatformName() string { return "win32" }

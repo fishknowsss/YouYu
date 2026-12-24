@@ -22,7 +22,6 @@ type TrafficTracker struct {
 	record          func(int64, int64, string, int64, time.Time)
 	onSample        func(controllerStats, string)
 	mihomo          *MihomoProcess
-	onLog           func(string)
 	stopCh          chan struct{}
 	lastUpload      int64
 	lastDownload    int64
@@ -30,15 +29,12 @@ type TrafficTracker struct {
 	uploadRate      int64
 	downloadRate    int64
 	skipAccount     bool
-	recovery        codexRecovery
-	recheck         *time.Timer
 }
 
-func NewTrafficTracker(record func(int64, int64, string, int64, time.Time), mihomo *MihomoProcess, onLog func(string)) *TrafficTracker {
+func NewTrafficTracker(record func(int64, int64, string, int64, time.Time), mihomo *MihomoProcess) *TrafficTracker {
 	return &TrafficTracker{
 		record: record,
 		mihomo: mihomo,
-		onLog:  onLog,
 	}
 }
 
@@ -111,11 +107,6 @@ func (t *TrafficTracker) Stop() {
 	t.uploadRate, t.downloadRate = 0, 0
 	t.lastSampleAt = time.Time{}
 	t.skipAccount = false
-	t.recovery = codexRecovery{}
-	if t.recheck != nil {
-		t.recheck.Stop()
-		t.recheck = nil
-	}
 }
 
 func (t *TrafficTracker) cutover(ctx context.Context, commit func() error) error {
@@ -158,7 +149,7 @@ func (t *TrafficTracker) finalSample() error {
 		return nil
 	}
 	// One deadline allows a slow valid response and a retry on fast failure.
-	// Never initiate route recovery or scan waiting connections during stop.
+	// Never initiate route recovery during stop.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	err := errors.New("代理内核已退出")
@@ -199,11 +190,10 @@ func (t *TrafficTracker) sample(ctx context.Context) error {
 	if t.onSample != nil {
 		t.onSample(stats, node)
 	}
-	t.observeCodexConnections(ctx, stats.Waiting, now)
 	return nil
 }
 
-// A mode switch needs counters only, with no scan for stalled streams.
+// A mode switch needs counters only.
 // If a concurrent read or slow controller prevents a clean boundary,
 // retain every byte but do not assign the mixed interval to either node.
 func (t *TrafficTracker) beforeModeChange(ctx context.Context) {

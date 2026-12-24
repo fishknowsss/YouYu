@@ -622,7 +622,7 @@ rules:
 		groupMap[m["name"].(string)] = m
 	}
 	if groupMap["ai"] == nil || groupMap["AI"] == nil {
-		t.Fatalf("mergeGroupsByName failed exact-case matching: has ai=%v has AI=%v", groupMap["ai"] != nil, groupMap["AI"] != nil)
+		t.Fatalf("policy groups lost distinct names: has ai=%v has AI=%v", groupMap["ai"] != nil, groupMap["AI"] != nil)
 	}
 	if noticeProxies := stringSliceField(groupMap["公告组"]["proxies"]); !slices.Equal(noticeProxies, []string{"DIRECT"}) {
 		t.Fatalf("emptied notice group missing DIRECT fallback: %v", noticeProxies)
@@ -1017,7 +1017,7 @@ func TestTrafficTrackerStopCancelsInFlightSample(t *testing.T) {
 	m.cmd = &exec.Cmd{}
 	m.ports = RuntimePorts{ControllerPort: ctrl.Listener.Addr().(*net.TCPAddr).Port}
 	m.mu.Unlock()
-	tracker := NewTrafficTracker(func(int64, int64, string, int64, time.Time) {}, m, nil)
+	tracker := NewTrafficTracker(func(int64, int64, string, int64, time.Time) {}, m)
 	tracker.Start()
 
 	// Trigger an immediate sample via routeHint.

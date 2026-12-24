@@ -149,7 +149,7 @@ func TestUserRulesNormalizationPriorityAndOfflinePersistence(t *testing.T) {
 		DirectRules: []string{"DOMAIN,remote-direct.example"},
 		ProxyRules:  []string{"DOMAIN,remote-proxy.example"},
 	}
-	rsRules := buildRuleSetRules("主节点", remote, true, userRules...)
+	rsRules := buildRuleSetRules("主节点", MihomoConfigInput{RemoteConfig: remote, AdBlockEnabled: true, UserRules: userRules}, nil)
 	if !slices.Equal(rsRules[:3], []string{
 		"DOMAIN,api.openai.com,DIRECT",
 		"DOMAIN-SUFFIX,internal.corp,主节点",

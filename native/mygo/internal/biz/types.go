@@ -284,21 +284,6 @@ type StrategyGroup struct {
 	Delay  int    `json:"delay,omitzero"`
 }
 
-type RuntimeConnectionMetadata struct {
-	PendingHTTPS bool   `json:"pendingHTTPS,omitempty"`
-	Network      string `json:"network"`
-	Host         string `json:"host"`
-	Process      string `json:"process"`
-}
-
-type RuntimeConnectionStats struct {
-	ID       string                     `json:"id,omitempty"`
-	Start    string                     `json:"start,omitempty"`
-	Upload   *int64                     `json:"upload,omitempty"`
-	Download *int64                     `json:"download,omitempty"`
-	Metadata *RuntimeConnectionMetadata `json:"metadata,omitempty"`
-}
-
 type RateSample struct {
 	At   int64 `json:"at"`
 	Down int64 `json:"down"`

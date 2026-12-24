@@ -497,12 +497,18 @@ func buildPriorityProxyRules(target string) []string {
 	return dedupeStrings(out)
 }
 
-func buildRuleSetRules(proxy string, remote *RemoteControlConfig, adBlockEnabled bool, userRules ...UserRule) []string {
+func buildRuleSetRules(proxy string, in MihomoConfigInput, targets map[string]string) []string {
+	target := func(name string) string {
+		if route := targets[name]; route != "" {
+			return route
+		}
+		return name
+	}
 	var out []string
 	// 0. Local user rules take highest precedence.
-	out = append(out, buildUserRuleLines(userRules, proxy)...)
+	out = append(out, buildUserRuleLines(in.UserRules, proxy)...)
 	// 1. Remote custom rules.
-	if remote != nil {
+	if remote := in.RemoteConfig; remote != nil {
 		out = append(out, normalizeCustomRules(remote.DirectRules, "DIRECT")...)
 		out = append(out, normalizeCustomRules(remote.ProxyRules, proxy)...)
 	}
@@ -511,33 +517,34 @@ func buildRuleSetRules(proxy string, remote *RemoteControlConfig, adBlockEnabled
 	// 3. Apple/Microsoft/connectivity anti-breakage whitelist.
 	out = append(out, buildRulePrefix()...)
 	// 4. Optional ad & tracker blocking.
-	if adBlockEnabled {
+	if in.AdBlockEnabled {
 		out = append(out, "RULE-SET,Advertising,REJECT")
 	}
 	// 5. Fine-grained policy groups.
+	ai, telegram, media := target("AI"), target("Telegram"), target("国际媒体")
 	out = append(out,
-		"RULE-SET,OpenAI,AI",
-		"RULE-SET,Claude,AI",
-		"RULE-SET,Gemini,AI",
-		"RULE-SET,Telegram,Telegram",
-		"RULE-SET,Telegram-IP,Telegram,no-resolve",
-		"RULE-SET,Discord,Discord",
-		"RULE-SET,GitHub,开发平台",
+		"RULE-SET,OpenAI,"+ai,
+		"RULE-SET,Claude,"+ai,
+		"RULE-SET,Gemini,"+ai,
+		"RULE-SET,Telegram,"+telegram,
+		"RULE-SET,Telegram-IP,"+telegram+",no-resolve",
+		"RULE-SET,Discord,"+target("Discord"),
+		"RULE-SET,GitHub,"+target("开发平台"),
 	)
 	captchaSet := make(map[string]bool, len(captchaPolicyDomains))
 	for _, d := range captchaPolicyDomains {
 		captchaSet[d] = true
-		out = append(out, "DOMAIN-SUFFIX,"+d+",验证码")
+		out = append(out, "DOMAIN-SUFFIX,"+d+","+target("验证码"))
 	}
 	out = append(out,
-		"RULE-SET,YouTube,国际媒体",
-		"RULE-SET,Netflix,国际媒体",
-		"RULE-SET,Netflix-IP,国际媒体,no-resolve",
+		"RULE-SET,YouTube,"+media,
+		"RULE-SET,Netflix,"+media,
+		"RULE-SET,Netflix-IP,"+media+",no-resolve",
 		"RULE-SET,Steam,"+proxy,
 		"RULE-SET,Google,"+proxy,
 		"RULE-SET,Google-IP,"+proxy+",no-resolve",
-		"RULE-SET,Apple,苹果服务",
-		"RULE-SET,Microsoft,微软服务",
+		"RULE-SET,Apple,"+target("苹果服务"),
+		"RULE-SET,Microsoft,"+target("微软服务"),
 	)
 	for _, d := range criticalProxyDomains {
 		if !captchaSet[d] {

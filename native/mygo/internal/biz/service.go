@@ -212,7 +212,7 @@ func NewService(opts Options) (*Service, error) {
 			s.logs.Append("套餐信息暂未保存，将重试")
 		}
 	}
-	s.tracker = NewTrafficTracker(s.recordTraffic, s.mihomo, func(line string) { s.logs.Append(line) })
+	s.tracker = NewTrafficTracker(s.recordTraffic, s.mihomo)
 	s.tracker.onSample = s.publishSample
 	s.mihomo.beforeReload = s.tracker.beforeNodeChange("")
 	s.mihomo.beforeModeChange = s.tracker.beforeModeChange
@@ -672,33 +672,6 @@ func (s *Service) MixedPort() int {
 		return 0
 	}
 	return s.mihomo.Ports().MixedPort
-}
-
-// Native menu only. Never accept a program, endpoint or environment from web content.
-func (s *Service) LaunchWithProxy(launch func(string) error) error {
-	if !s.opMu.TryLock() {
-		return errors.New("正在调整连接，请稍后重试")
-	}
-	defer s.opMu.Unlock()
-	if err := s.checkMutation(); err != nil {
-		return err
-	}
-	s.stateMu.Lock()
-	sleeping := s.sleeping
-	s.stateMu.Unlock()
-	if sleeping || !s.isRunning() || s.stopRequested.Load() {
-		return errors.New("请先启动代理")
-	}
-	st, err := s.settings.Read()
-	if err != nil || st.Mode == "direct" || st.Strategy == "direct" {
-		return errors.New("请先选择代理节点")
-	}
-	target := s.mihomo.tunnelTarget()
-	if !ownsRuntimePortsWithLAN(target.ProcessID, s.mihomo.Ports(), st.AllowLan) ||
-		target != s.mihomo.tunnelTarget() || !s.isRunning() || s.stopRequested.Load() || s.closing.Load() {
-		return errors.New("无法确认代理端口，请检查连接")
-	}
-	return launch(fmt.Sprintf("http://127.0.0.1:%d", target.MixedPort))
 }
 
 func (s *Service) proxyURL() string {

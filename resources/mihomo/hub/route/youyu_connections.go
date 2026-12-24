@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/metacubex/chi"
 	"github.com/metacubex/chi/render"
 	"github.com/metacubex/http"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
@@ -158,19 +157,6 @@ func desktopConnectionHandler(preview bool) http.HandlerFunc {
 	}
 }
 
-type waitingConnection struct {
-	ID       string    `json:"id"`
-	Start    time.Time `json:"start"`
-	Upload   int64     `json:"upload"`
-	Download int64     `json:"download"`
-	Metadata struct {
-		Host         string    `json:"host"`
-		Network      C.NetWork `json:"network"`
-		Process      string    `json:"process"`
-		PendingHTTPS bool      `json:"pendingHTTPS,omitempty"`
-	} `json:"metadata"`
-}
-
 type connectionSummary struct {
 	Rates       []statistic.RateSample `json:"rates,omitempty"`
 	SampledAt   int64                  `json:"sampledAt"`
@@ -180,7 +166,6 @@ type connectionSummary struct {
 	Upload      int64                  `json:"uploadTotal"`
 	Download    int64                  `json:"downloadTotal"`
 	Active      int                    `json:"activeConnections"`
-	Waiting     []waitingConnection    `json:"waiting,omitempty"`
 	Selected    map[string]string      `json:"selected,omitempty"`
 }
 
@@ -202,8 +187,6 @@ func (s *connectionSummary) observeRelease(md *C.Metadata, chain C.Chain, start 
 	}
 }
 
-// The desktop needs only the count for its UI. Its periodic traffic sample
-// also observes established TCP streams still waiting for a first reply.
 func getConnectionSummary(w http.ResponseWriter, r *http.Request) {
 	sample := r.URL.Query().Get("sample")
 	result := readDesktopUsage(sample == "1")
@@ -214,37 +197,6 @@ func getConnectionSummary(w http.ResponseWriter, r *http.Request) {
 		result.readSelection()
 	}
 	render.JSON(w, r, result)
-}
-
-func closePendingConnection(w http.ResponseWriter, r *http.Request) {
-	upload, err := strconv.ParseInt(r.URL.Query().Get("upload"), 10, 64)
-	if err != nil || upload <= 0 || upload > 8192 {
-		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
-	t := statistic.DefaultManager.Get(chi.URLParam(r, "id"))
-	if t == nil || t.Info().UploadTotal.Load() != upload || t.Info().DownloadTotal.Load() != 0 {
-		w.WriteHeader(http.StatusConflict)
-		return
-	}
-	if err := t.Close(); err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// On some systems the originating PID is unavailable even for local
-// clients. Never export arbitrary unidentified destinations as a result.
-func pendingDesktopHTTPS(md *C.Metadata) bool {
-	if md.Type != C.HTTPS || !md.SrcIP.IsLoopback() || md.DstPort != 443 {
-		return false
-	}
-	switch strings.ToLower(strings.TrimSuffix(md.Host, ".")) {
-	case "chatgpt.com", "ws.chatgpt.com", "api.openai.com":
-		return true
-	}
-	return false
 }
 
 func readDesktopUsage(sample bool) connectionSummary {
@@ -261,16 +213,7 @@ func readDesktopUsage(sample bool) connectionSummary {
 		info := t.Info()
 		if downloaded := info.DownloadTotal.Load(); downloaded != 0 {
 			result.observeRelease(info.Metadata, info.Chain, info.Start, downloaded)
-			return true
 		}
-		md := info.Metadata
-		if md == nil || md.NetWork != C.TCP || md.Host == "" || (md.Process == "" && !pendingDesktopHTTPS(md)) {
-			return true
-		}
-		row := waitingConnection{ID: t.ID(), Start: info.Start, Upload: info.UploadTotal.Load()}
-		row.Metadata.PendingHTTPS = md.Process == ""
-		row.Metadata.Host, row.Metadata.Network, row.Metadata.Process = md.Host, md.NetWork, md.Process
-		result.Waiting = append(result.Waiting, row)
 		return true
 	})
 	result.Upload, result.Download = manager.Total()

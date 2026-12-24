@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 )
 
@@ -95,7 +94,7 @@ func TestRuntimePortsBothSequencesBlocked(t *testing.T) {
 	}
 }
 
-func TestLiveProxyLaunchAndRestart(t *testing.T) {
+func TestLiveProxyPortReuseAndConflict(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "proxies: [{name: Local, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [Local]}]\nrules: [\"MATCH,节点选择\"]\n")
@@ -107,32 +106,9 @@ func TestLiveProxyLaunchAndRestart(t *testing.T) {
 	if err := s.settings.save(st); err != nil {
 		t.Fatal(err)
 	}
-	var launches int
-	info := func(endpoint string) error {
-		launches++
-		if endpoint != s.proxyURL() || !strings.HasPrefix(endpoint, "http://127.0.0.1:") {
-			t.Fatal("wrong proxy", endpoint)
-		}
-		return nil
-	}
-	blocked := func() {
-		t.Helper()
-		before := launches
-		if err := s.LaunchWithProxy(info); err == nil || launches != before {
-			t.Fatal("unsafe launch")
-		}
-	}
-	blocked()
 	callSnapshot(t, s, "start", "[]")
-	if err := s.LaunchWithProxy(info); err != nil || launches != 1 {
-		t.Fatal(err)
-	}
-	s.stopRequested.Store(true)
-	blocked()
-	s.stopRequested.Store(false)
 	first := s.MixedPort()
 	callSnapshot(t, s, "stop", "[]")
-	blocked()
 	callSnapshot(t, s, "start", "[]")
 	if first != s.MixedPort() || s.mihomo.lastAutoPort() != first {
 		t.Fatal("lost cached client proxy", first, s.MixedPort())
@@ -148,8 +124,6 @@ func TestLiveProxyLaunchAndRestart(t *testing.T) {
 	if s.MixedPort() == busy || s.mihomo.lastAutoPort() != s.MixedPort() {
 		t.Fatal("occupied port not replaced")
 	}
-	callSnapshot(t, s, "setMode", `["direct"]`)
-	blocked()
 	callSnapshot(t, s, "stop", "[]")
 	st.CustomMixedPort = busy
 	if err := s.settings.save(st); err != nil {

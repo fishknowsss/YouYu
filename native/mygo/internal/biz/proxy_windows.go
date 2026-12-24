@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -33,6 +32,7 @@ type proxyJournal struct {
 	OriginalFingerprint string                `json:"originalFingerprint,omitempty"`
 	Released            uint8                 `json:"released,omitempty"` // bit positions follow windowsProxyFields
 	NotifyPending       bool                  `json:"notifyPending,omitempty"`
+	Automatic           *proxyValue           `json:"automatic,omitempty"`
 }
 
 func proxyTarget(port int) map[string]proxyValue {
@@ -51,15 +51,14 @@ func proxyTarget(port int) map[string]proxyValue {
 }
 
 func notifyWinINET() error {
-	set := windows.NewLazySystemDLL("wininet.dll").NewProc("InternetSetOptionW")
-	if err := set.Find(); err != nil {
+	if err := inetSet.Find(); err != nil {
 		return err
 	}
 	// PROXY_SETTINGS_CHANGED with an empty buffer also notifies other
 	// WinINET instances. SETTINGS_CHANGED alone defers the registry check.
 	var failures error
 	for _, option := range []uintptr{39, 37, 95} { // SETTINGS_CHANGED, REFRESH, PROXY_SETTINGS_CHANGED
-		if ok, _, err := set.Call(0, option, 0, 0); ok == 0 {
+		if ok, _, err := inetSet.Call(0, option, 0, 0); ok == 0 {
 			failures = errors.Join(failures, fmt.Errorf("通知系统刷新代理失败: %w", err))
 		}
 	}
@@ -135,7 +134,29 @@ func readProxyState(key registry.Key) (map[string]proxyValue, error) {
 	return state, nil
 }
 
+func (p *windowsPlatformAdapter) snapshot(key registry.Key) (map[string]proxyValue, error) {
+	state, err := readProxyState(key)
+	if err != nil || p.inet == nil {
+		return state, err
+	}
+	auto, err := p.inet.read()
+	if err != nil {
+		return nil, err
+	}
+	state["WinINET"] = auto
+	if state["AutoConfigURL"].Text == "" {
+		state["AutoConfigURL"] = proxyValue{}
+	}
+	return state, nil
+}
+
 func registryFingerprint(state map[string]proxyValue) string {
+	// v3 restart records prove only visible settings. Reuse that digest only
+	// when no discovery mode or dormant script requires additional proof.
+	if state["WinINET"] == (proxyValue{Text: pacDigest("")}) && state["AutoConfigURL"].Text == "" {
+		state = maps.Clone(state)
+		delete(state, "WinINET")
+	}
 	data, _ := json.Marshal(state)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
@@ -149,7 +170,7 @@ func (p *windowsPlatformAdapter) proxyFingerprint(ctx context.Context) (string, 
 		return "", err
 	}
 	defer key.Close()
-	state, err := readProxyState(key)
+	state, err := p.snapshot(key)
 	if err != nil {
 		return "", err
 	}
@@ -175,7 +196,10 @@ func readProxyJournal(path string) (proxyJournal, error) {
 		return rec, err
 	}
 	bad := errors.New("系统代理恢复记录异常，已保留原件")
-	if json.Unmarshal(data, &rec) != nil || rec.Version != 3 || rec.Port < 1 || rec.Port > 65535 || rec.Claimed < 1 || rec.Claimed > len(windowsProxyFields) || rec.Released>>rec.Claimed != 0 {
+	if json.Unmarshal(data, &rec) != nil || (rec.Version != 3 && rec.Version != 4) || rec.Port < 1 || rec.Port > 65535 || rec.Claimed < 1 || rec.Claimed > len(windowsProxyFields) || rec.Released>>rec.Claimed != 0 {
+		return rec, bad
+	}
+	if a := rec.Automatic; a != nil && (rec.Version != 4 || a.Number == 0 || a.Number&^proxyAutomatic != 0 || a.Kind != 0 || len(a.Text) != 64 || rec.NotifyPending || rec.Released&^2 != 0) {
 		return rec, bad
 	}
 	for _, name := range windowsProxyFields {
@@ -186,7 +210,7 @@ func readProxyJournal(path string) (proxyJournal, error) {
 	return rec, nil
 }
 
-func (p *windowsPlatformAdapter) verifyOwnedProxy(ctx context.Context, path string, port int) error {
+func (p *windowsPlatformAdapter) verifyProxyFields(ctx context.Context, path string, port int) error {
 	rec, err := readProxyJournal(path)
 	changed := errors.New("系统代理已更改，请停止后重新连接")
 	if err != nil || rec.Port != port || rec.NotifyPending || rec.Released != 0 {
@@ -203,13 +227,23 @@ func (p *windowsPlatformAdapter) verifyOwnedProxy(ctx context.Context, path stri
 }
 
 func (p *windowsPlatformAdapter) RebindSystemProxy(ctx context.Context, path string, port int) error {
-	if err := p.verifyOwnedProxy(ctx, path, port); err != nil {
+	if err := p.verifyProxyFields(ctx, path, port); err != nil {
 		return err
 	}
 	if err := p.notify(); err != nil {
 		return err
 	}
 	return p.verifyOwnedProxy(ctx, path, port)
+}
+
+func (p *windowsPlatformAdapter) verifyOwnedProxy(ctx context.Context, path string, port int) error {
+	if err := p.verifyProxyFields(ctx, path, port); err != nil {
+		return err
+	}
+	if p.inet != nil {
+		return p.inet.verify(proxyTarget(port))
+	}
+	return nil
 }
 
 func (p *windowsPlatformAdapter) EnableSystemProxy(ctx context.Context, path string, port int) error {
@@ -224,7 +258,12 @@ func (p *windowsPlatformAdapter) EnableSystemProxy(ctx context.Context, path str
 		return fmt.Errorf("无法打开系统代理设置: %w", err)
 	}
 	defer key.Close()
-	previous, err := readProxyState(key)
+	if p.inet != nil {
+		if err := p.inet.policy(); err != nil {
+			return err
+		}
+	}
+	previous, err := p.snapshot(key)
 	if err != nil {
 		return err
 	}
@@ -236,8 +275,17 @@ func (p *windowsPlatformAdapter) EnableSystemProxy(ctx context.Context, path str
 	expected := maps.Clone(previous)
 	target := proxyTarget(port)
 	target["AutoConfigURL"] = previous["AutoConfigURL"]
+	mode := previous["WinINET"]
+	if p.inet != nil {
+		pac := previous["AutoConfigURL"]
+		if (mode.Number&proxyScript != 0) != (pac.Text != "") || pac.Text != "" && (pac.Kind != registry.SZ || pacDigest(pac.Text) != mode.Text) {
+			return changed
+		}
+		target["WinINET"] = mode
+	}
+	delete(previous, "WinINET")
 	delete(previous, "AutoConfigURL")
-	rec := proxyJournal{Version: 3, Port: port, Previous: previous, Fingerprint: registryFingerprint(target), OriginalFingerprint: original}
+	rec := proxyJournal{Version: 4, Port: port, Previous: previous, Fingerprint: registryFingerprint(target), OriginalFingerprint: original}
 	for i, name := range windowsProxyFields {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -251,7 +299,7 @@ func (p *windowsPlatformAdapter) EnableSystemProxy(ctx context.Context, path str
 		}
 		// The destination and the enable flag may be edited independently
 		// between writes. Never enable another program's destination.
-		if current, err := readProxyState(key); err != nil || !maps.Equal(current, expected) {
+		if current, err := p.snapshot(key); err != nil || !maps.Equal(current, expected) {
 			return changed
 		}
 		if err = p.writeProxy(key, name, target[name]); err != nil {
@@ -269,11 +317,74 @@ func (p *windowsPlatformAdapter) EnableSystemProxy(ctx context.Context, path str
 	if err = p.notify(); err != nil {
 		return err
 	}
-	if current, err := readProxyState(key); err != nil || !maps.Equal(current, expected) {
+	if current, err := p.snapshot(key); err != nil || !maps.Equal(current, expected) {
 		return errors.New("系统代理未生效，请检查其他代理程序")
+	}
+	if p.inet != nil {
+		if mode.Number != 0 {
+			rec.Automatic = &mode
+			expected["WinINET"] = proxyValue{Text: mode.Text}
+			expected["AutoConfigURL"] = proxyValue{}
+			rec.Fingerprint = registryFingerprint(expected)
+			if err := rec.save(path); err != nil {
+				return err
+			}
+			if err := p.changeAutomatic(ctx, key, target, 0); err != nil {
+				return err
+			}
+			if current, err := p.snapshot(key); err != nil || !maps.Equal(current, expected) {
+				return changed
+			}
+		}
+		if err := p.inet.verify(target); err != nil {
+			return err
+		}
 	}
 	p.restoredFingerprint = ""
 	return ctx.Err()
+}
+
+func (p *windowsPlatformAdapter) changeAutomatic(ctx context.Context, key registry.Key, expected map[string]proxyValue, flags uint32) error {
+	if err := p.inet.policy(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if current, err := p.snapshot(key); err != nil || !maps.Equal(current, expected) {
+		return errors.New("系统代理已变化，请重试")
+	}
+	if err := p.inet.set(flags); err != nil {
+		return err
+	}
+	return p.notify()
+}
+
+func (p *windowsPlatformAdapter) restoreAutomatic(ctx context.Context, key registry.Key, rec proxyJournal) error {
+	if p.inet == nil {
+		return errors.New("无法恢复系统代理自动配置")
+	}
+	state, err := p.snapshot(key)
+	if err != nil {
+		return err
+	}
+	target := proxyTarget(rec.Port)
+	mode := state["WinINET"]
+	if state["ProxyServer"] != target["ProxyServer"] || state["ProxyEnable"] != target["ProxyEnable"] ||
+		mode.Number != 0 || mode.Text != rec.Automatic.Text || state["AutoConfigURL"].Text != "" {
+		return nil
+	}
+	if err = p.changeAutomatic(ctx, key, state, rec.Automatic.Number); err != nil {
+		if errors.Is(err, errProxyManaged) {
+			return nil
+		}
+		return err
+	}
+	current, err := p.snapshot(key)
+	if err != nil || current["WinINET"] != *rec.Automatic || rec.Automatic.Number&proxyScript != 0 && pacDigest(current["AutoConfigURL"].Text) != mode.Text {
+		return errors.New("系统代理自动配置未恢复，请重试")
+	}
+	return nil
 }
 
 func (p *windowsPlatformAdapter) RestoreSystemProxy(ctx context.Context, path string) error {
@@ -308,14 +419,23 @@ func (p *windowsPlatformAdapter) restoreRegistry(ctx context.Context, path strin
 		return fmt.Errorf("无法恢复系统代理: %w", err)
 	}
 	defer key.Close()
+	var failures error
+	if rec.Automatic != nil {
+		if failures = p.restoreAutomatic(ctx, key, rec); failures == nil {
+			rec.Automatic = nil
+			if err = rec.save(path); err != nil {
+				return err
+			}
+		}
+	}
 	target := proxyTarget(rec.Port)
 	restored := map[string]proxyValue{}
-	var failures error
 	// Never reconnect a previously disabled destination when restoring
 	// ProxyEnable failed. ProxyOverride can still be recovered independently.
 	for i, name := range windowsProxyRestoreFields(rec.Claimed) {
 		bit := uint8(1 << (rec.Claimed - i - 1))
-		if rec.Released&bit != 0 {
+		// A retry of the flags-only switch requires the same live endpoint.
+		if rec.Released&bit != 0 || rec.Automatic != nil && name != "ProxyOverride" {
 			continue
 		}
 		if err := ctx.Err(); err != nil {

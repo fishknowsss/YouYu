@@ -163,7 +163,7 @@ func TestLastSampleRetry(t *testing.T) {
 	m.cmd = &exec.Cmd{}
 	m.ports.ControllerPort = server.Listener.Addr().(*net.TCPAddr).Port
 	var up, down int64
-	tracker := NewTrafficTracker(func(u, d int64, _ string, _ int64, _ time.Time) { up += u; down += d }, m, nil)
+	tracker := NewTrafficTracker(func(u, d int64, _ string, _ int64, _ time.Time) { up += u; down += d }, m)
 	tracker.stopCh = make(chan struct{})
 	tracker.lastSampleAt = time.Now().Add(-time.Second)
 	tracker.lastUpload = 5

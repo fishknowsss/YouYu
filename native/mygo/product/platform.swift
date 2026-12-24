@@ -127,13 +127,14 @@ struct ProxyCommand {
   }
 }
 
-func networksetupCommands(for item: ProxyPlanItem) -> [ProxyCommand] {
+func networksetupCommands(for item: ProxyPlanItem, enabling: Bool = false) -> [ProxyCommand] {
   var commands: [ProxyCommand] = []
-  let specs = [
-    ("HTTP", "-setwebproxy", "-setwebproxystate"),
-    ("HTTPS", "-setsecurewebproxy", "-setsecurewebproxystate"),
-    ("SOCKS", "-setsocksfirewallproxy", "-setsocksfirewallproxystate"),
-  ]
+  let http = ("HTTP", "-setwebproxy", "-setwebproxystate")
+  let https = ("HTTPS", "-setsecurewebproxy", "-setsecurewebproxystate")
+  let socks = ("SOCKS", "-setsocksfirewallproxy", "-setsocksfirewallproxystate")
+  // Each command can publish a separate snapshot. Resolve HTTPS first;
+  // CFNetwork clients querying a raw wss URL instead rely on SOCKS.
+  let specs = enabling ? [https, socks, http] : [http, https, socks]
   for (kind, setCmd, stateCmd) in specs {
     let keys = [kind + "Enable", kind + "Proxy", kind + "Port"]
     let curOn = isProxyEnabled(item.current[keys[0]])
@@ -213,10 +214,14 @@ func primaryServiceIDs() throws -> [String] {
   guard let store = SCDynamicStoreCreate(nil, "YouYu" as CFString, nil, nil) else {
     throw PlatformError.message("无法读取当前网络")
   }
-  return ["IPv4", "IPv6"].compactMap {
+  return primaryServiceIDs(store)
+}
+
+func primaryServiceIDs(_ store: SCDynamicStore) -> [String] {
+  Set(["IPv4", "IPv6"].compactMap {
     (SCDynamicStoreCopyValue(store, "State:/Network/Global/\($0)" as CFString)
       as? ServiceSettings)?["PrimaryService"] as? String
-  }
+  }).sorted()
 }
 
 func proxyFingerprint(_ services: [SCNetworkService], _ primary: [String]) throws -> String {
@@ -463,6 +468,20 @@ func interruptedTarget(_ current: ServiceSettings, _ entry: [String: ServiceSett
   return retry
 }
 
+// A committed preference can precede the dynamic view consumed by clients.
+// Observe it after releasing the preferences lock, without reapplying settings.
+func waitForPublishedProxy(
+  _ port: Int,
+  read: () -> ServiceSettings? = { SCDynamicStoreCopyProxies(nil) as? ServiceSettings }
+) throws {
+  let expected = proxyFields(port)
+  for delay: useconds_t in [0, 10_000, 20_000, 40_000, 80_000, 160_000, 320_000, 400_000] {
+    if delay != 0 { usleep(delay) }
+    if let actual = read(), matchesExpectedProxyState(actual, expected) { return }
+  }
+  throw PlatformError.message("系统代理尚未生效，请检查当前网络后重试")
+}
+
 func proxySession(journal: URL) {
   let authorization = ProxyAuthorization()
   while let command = readLine() {
@@ -485,6 +504,15 @@ func proxySession(journal: URL) {
             try changeProxy(port, journalURL: journal, rebind: parts[0] == "rebind",
               authorization: authorization, interactive: parts[0] == "enable",
               expectedFingerprint: parts.count == 3 ? String(parts[2]) : nil)
+          }
+          if parts[0] == "rebind" {
+            // No active service while offline. Never retry a write to force publication.
+            if !(try primaryServiceIDs()).isEmpty {
+              try verifyOwnedProxy(port, journal: journal)
+              try waitForPublishedProxy(port)
+            }
+          } else {
+            try waitForPublishedProxy(port)
           }
         }
         print(reply)
@@ -748,7 +776,7 @@ func changeProxy(
       do {
         var expected = item.current
         var denied = false
-        for command in networksetupCommands(for: item) {
+        for command in networksetupCommands(for: item, enabling: enabling) {
           let keys = command.keys
           let live = try readNetworksetup(readPrefs, item, enabling: enabling)
           if !sameGroup(keys, live, expected) {
@@ -1067,6 +1095,7 @@ func verifyNetworksetupTransaction() throws {
   }
 
   var recordedCommands: [[String]] = []
+  var firstPublished: ServiceSettings?
   var forceNetworksetupFail = false
   let mockNetworksetup: NetworksetupRunner = { args in
     recordedCommands.append(args)
@@ -1116,6 +1145,7 @@ func verifyNetworksetupTransaction() throws {
     svc["Proxies"] = proxies
     netServices[matchID] = svc
     root["NetworkServices"] = netServices
+    if firstPublished == nil { firstPublished = proxies }
     guard let out = try? PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0),
       (try? out.write(to: file, options: .atomic)) != nil
     else { return 1 }
@@ -1129,6 +1159,8 @@ func verifyNetworksetupTransaction() throws {
     19283, journalURL: journal, fixture: wifiFixture, authorization: auth,
     interactive: true, useNetworksetup: true, networksetup: mockNetworksetup)
   try require(auth.calls.isEmpty, "networksetup 启用时意外触发了系统授权")
+  try require(isProxyEnabled(firstPublished?["HTTPSEnable"]) && firstPublished?["HTTPSPort"] as? Int == 19283,
+    "系统代理在 HTTPS 就绪前发布了其他协议")
   try require(
     recordedCommands.contains(["-setwebproxy", wifiName, "127.0.0.1", "19283"])
       && recordedCommands.contains(["-setsecurewebproxy", wifiName, "127.0.0.1", "19283"])
@@ -1143,6 +1175,24 @@ func verifyNetworksetupTransaction() throws {
     "账本未保存服务名或 PAC URL")
 
   try verifyOwnedProxy(19283, journal: journal, fixture: wifiFixture)
+  SCPreferencesSynchronize(p)
+  var events: [[String]] = []
+  try writeInitialNetworkEvent([wifiID], "en0", journal: journal) { ids, _ in events.append(ids) }
+  try writeInitialNetworkEvent([ethID], "en9", journal: journal) { ids, _ in events.append(ids) }
+  try require(events == [[wifiID], [], [ethID]], "网络监听未区分同网启动与首次通知前切换")
+  let ready = SCNetworkProtocolGetConfiguration(wifiProto) as? ServiceSettings ?? [:]
+  var stale = ready
+  stale["HTTPSPort"] = 19282
+  var pacActive = ready
+  pacActive["ProxyAutoConfigEnable"] = 1
+  var snapshots: [ServiceSettings?] = [nil, stale, pacActive, ready]
+  try waitForPublishedProxy(19283) { snapshots.isEmpty ? nil : snapshots.removeFirst() }
+  try require(snapshots.isEmpty, "误认尚未生效的系统代理")
+  do {
+    try waitForPublishedProxy(19283) { stale }
+    throw PlatformError.message("错误接受旧系统端口")
+  } catch PlatformError.message(let msg) where msg.contains("尚未生效") {}
+  try require(auth.calls.isEmpty && fm.fileExists(atPath: journal.path), "等待生效不应授权或撤销恢复记录")
 
   // 2. Manual user edit to HTTPS must survive rebind and restore.
   SCPreferencesSynchronize(p)
@@ -1535,13 +1585,19 @@ func resolvePhysicalUplink(_ store: SCDynamicStore) -> String? {
 // A network switch may replace IPv4 while keeping IPv6, or change the physical
 // uplink interface (e.g. Wi-Fi en0 <-> USB Ethernet en9) while utun is active.
 func publishServices(_ store: SCDynamicStore) {
-  let ids = Set(
-    ["IPv4", "IPv6"].compactMap {
-      (SCDynamicStoreCopyValue(store, "State:/Network/Global/\($0)" as CFString) as? ServiceSettings)?[
-        "PrimaryService"] as? String
-    }
-  ).sorted()
-  writeNetworkEvent(ids, resolvePhysicalUplink(store) ?? "")
+  writeNetworkEvent(primaryServiceIDs(store), resolvePhysicalUplink(store) ?? "")
+}
+
+// A handoff between enabling the proxy and registering the watcher must not
+// become the initial baseline. Reuse the service's existing pending-event path.
+func writeInitialNetworkEvent(
+  _ ids: [String], _ uplink: String, journal: URL?, emit: ([String], String) -> Void = writeNetworkEvent
+) throws {
+  if let journal, !ids.isEmpty, FileManager.default.fileExists(atPath: journal.path) {
+    let active = try readJournal(journal).filter { $0.value["deferred"] == nil }
+    if !active.isEmpty && Set(active.keys) != Set(ids) { emit([], "") }
+  }
+  emit(ids, uplink)
 }
 
 // Only the shared service knows if the last handoff committed. Forward each
@@ -1552,7 +1608,7 @@ func writeNetworkEvent(_ ids: [String], _ uplink: String) {
   data.append(10)
   FileHandle.standardOutput.write(data)
 }
-func watchServices() throws {
+func watchServices(journal: URL?) throws {
   guard
     let store = SCDynamicStoreCreate(
       nil, "YouYu" as CFString, { store, _, _ in publishServices(store) }, nil),
@@ -1563,7 +1619,7 @@ func watchServices() throws {
     let source = SCDynamicStoreCreateRunLoopSource(nil, store, 0)
   else { throw PlatformError.message("无法监听网络切换") }
   CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .defaultMode)
-  publishServices(store)
+  try writeInitialNetworkEvent(primaryServiceIDs(store), resolvePhysicalUplink(store) ?? "", journal: journal)
   CFRunLoopRun()
 }
 
@@ -1610,7 +1666,7 @@ do {
       throw PlatformError.message("没有可用网络接口")
     }
     print(active)
-  case "watch": try watchServices()
+  case "watch": try watchServices(journal: args.count == 2 ? URL(fileURLWithPath: args[1]) : nil)
   case "key", "read-key": FileHandle.standardOutput.write(try encryptionKey(create: args.first == "key"))
   case "proxy-session" where args.count == 2:
     proxySession(journal: URL(fileURLWithPath: args[1]))

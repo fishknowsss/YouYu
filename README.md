@@ -69,11 +69,9 @@ Windows 版适用于 Intel 或 AMD 的 x86-64 电脑，运行 EXE 安装到当�
 <details>
 <summary>Codex 桌面端反复重连，必须开 TUN 吗？</summary>
 
-通常可以先用系统代理。启动 YouYu 并选好节点，再打开 Codex。网页测试正常只说明 HTTPS 可用，Codex 还需要[稳定的 WebSocket 连接](https://help.openai.com/en/articles/9247338-network-recommendations-for-chatgpt-errors-on-web-and-apps)。
+启用系统代理并选好节点后，照常打开 Codex。网页测试正常只说明 HTTPS 可用，Codex 还需要[稳定的 WebSocket 连接](https://help.openai.com/en/articles/9247338-network-recommendations-for-chatgpt-errors-on-web-and-apps)。
 
-如果只有 Codex 仍然超时，请保存工作，完全退出 Codex（或包含 Codex 的新版 ChatGPT），从 YouYu 菜单栏或系统托盘选择“通过代理打开 Codex…”。此入口只给本次启动的应用和子进程传递本地代理地址，不改 Codex 设置或系统环境变量。正常退出后直接打开应用即可恢复原启动方式。
-
-使用期间请保持 YouYu 连接。自动端口会优先沿用上次的端口，若发生冲突或主动换端口，请从菜单重新打开 Codex。此入口识别 Mac 应用程序目录中的官方签名版本和 Windows 商店的桌面包。网络或节点本身不支持长连接时，仍需检查线路。
+YouYu 会优先复用上次的自动端口，不会因等待首包而断开连接。应用自行直连、系统代理例外或线路无法转发长连接时，仍可能出现超时。可在连接页查看请求是否到达 YouYu。
 
 </details>
 
