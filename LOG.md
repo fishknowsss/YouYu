@@ -2,6 +2,12 @@
 
 > 仅保留最近版本记录（2.2.2 及以后）。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.1 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-24，2.3.0 正式发布完成
+
+`v2.3.0` 指向 `ea9ea7d52f1e9a8586a0b9fca8370d2436c23f56`，主干 Validate `51479873012`（`checks` 58s、`windows-cleanup` 1m25s、`desktop (windows-latest)` 7m11s、`desktop (macos-15)` 7m46s）、Build Desktop `51481197712`（Windows 4m26s、macOS 4m33s、Ed25519 签名封存 14s）与 Publish GitHub Release `51482090465`（39s）均一次通过。
+
+线上 `v2.3.0` 固定 7 项公开资产（Windows EXE `32,906,752` 字节、Mac DMG `19,334,264` 字节、Mac 更新归档 `24,319,579` 字节、两份 Ed25519 更新描述、Mihomo `v1.19.28` 对应源码 `1,064,993` 字节与 `SHA256SUMS.txt`）已通过云端与本机 `release:verify`、`release:archive`（保留 2.2.2、2.2.3、2.3.0 与 1.x 回退档，同步 `docs/mac/latest-mac-arm64.json`）及 `release:verify:remote` 核验，`https://youyu.fishknowsss.com/`（含 14 张 `v2.3.0` 截图与 `InterVariable.woff2` 交互演示）与 `https://dl.fishknowsss.com/` 边缘缓存已同步就绪。
+
 # 2026-12-24，2.3.0 内部 UI 深度统一、离线双端字体与冗余功能清理
 
 基于 `main`（`2ec3e6d`）经 `feature/v2.3-ui-overhaul` 分支并行完成 5 大模块开发、实窗视觉核验与快进合入：
