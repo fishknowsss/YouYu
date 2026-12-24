@@ -5,7 +5,7 @@
   min-width: 0;
   min-height: 0;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-panel, 16px);
   background: var(--panel);
   box-shadow: none;
   overflow: hidden;
@@ -33,6 +33,7 @@
 
 .advanced-board {
   gap: 10px;
+  overflow: visible;
 }
 
 .launch-panel {
@@ -354,6 +355,14 @@
   border-color: #e7b7ca;
 }
 
+:where([data-theme='dark']) .advanced-board.is-running .connection-card {
+  border-color: #3d6655;
+}
+
+:where([data-theme='dark']) .advanced-board.is-failed .connection-card {
+  border-color: #825168;
+}
+
 .easy-connection-feedback {
   position: absolute;
   left: 50%;
@@ -624,4 +633,43 @@
 
 .easy-power-button:disabled {
   opacity: 1;
+}
+
+@media (max-width: 720px) {
+  .pro-control-bar .connection-actions {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  }
+
+  .runtime-main-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .runtime-traffic-section,
+  .runtime-nodes-section {
+    grid-column: 1 / -1;
+  }
+
+  .runtime-nodes-section::before {
+    display: none;
+  }
+
+  .runtime-nodes-section {
+    border-top: 1px solid var(--line);
+  }
+
+  .pro-utility-bar {
+    height: auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 0;
+  }
+
+  .pro-utility-trigger.is-connections,
+  .pro-utility-trigger.is-diagnostics {
+    grid-column: auto;
+    min-height: 38px;
+  }
+
+  .pro-utility-trigger.is-diagnostics::before {
+    inset-inline-start: 0;
+  }
 }

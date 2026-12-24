@@ -1,20 +1,25 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { AppSnapshot, CurrentNodeHealth, NetworkOverview } from '../../shared/ipc';
 import { FLAG_REGION_LABELS, FlagIcon, resolveNodeFlagCode, type FlagRegionCode } from './FlagIcon';
 import type { RoutePhase } from './HomeNetworkOverview';
 
 const MAP_WIDTH = 640;
 const MAP_HEIGHT = 280;
+const MIN_VIEW_WIDTH = 210;
+const VIEWBOX_TRANSITION_MS = 520;
 const LON_MIN = -26;
 const LAT_MAX = 76;
 const LAT_MIN = -56;
+
+export type MapViewBox = { x: number; y: number; w: number; h: number };
+export const GLOBAL_VIEW_BOX: MapViewBox = { x: 0, y: 0, w: MAP_WIDTH, h: MAP_HEIGHT };
 
 // Simplified Natural Earth 110m landmass vector paths (public domain), Pacific-centered Miller projection on 640x280.
 const WORLD_LAND_PATH =
   'M566 275l2 1 3 1-1 1h-2l-1-1v1l-2 1h-2l-5-3-2-1-3-3 7 3 1-1v-1l2-1h1l1 1zM582 268l2 1-1 1-2 1-1-1-2 1-1-1 3-1h1zM171 265h-3l1-2 3 1zM305 246h1 4v2l-1 1v2-1l-2 2v-1h-1l-2-6zM354 246v1l1-1 1 1v1l-3 3 1 1h-1l-2 1v1l-1 3h-2l-1 1-4-1-1-1 1-1 6-5 4-5zM357 236l1 2v-1h1v2l1 1 4-1-1 2v1h-2l-2 5h-1-1l1-2-1-1-2-1v-1l2-1v-1-1l-4-6h1l1 1h1zM343 209v1l-1-1-2-1-2-3 4 3zM363 200l1 1v1h-1-1l-1-1 1-1 1 1zM135 194l1 3-1 1v-1 2 1l-5 14-1 1-2 1-1-1-1-1-2-4v-1-1l1-1 1-3-1-4 1-1v-1h4l1-1 1-2 1-1h-1 1l2-3v1h1zM301 194l1 1h1 1l1 1 1 7 5 3 1 4 1-1 1 1v2l4 3v1l1 2-1 1 1 1-1 6v1l-1 2-1 1-3 5v4h-1-2l-4 3-1-1h-1v-1h-1l-1 1-6-1-1-1v-2l-1-1-1-1h-1v-1-1l-1 1h-2l2-3v-1l-1 1-1 1-1 2-1-1v-1l-1-2-1-1-5-2-10 1-1 1-2 1v1l-1 1h-7l-3 2h-1-1l-2-1-1-1v-1h1v-1-3l-1-4-3-6v-1h1v1l-1-4 1-5v2l1-1 4-3 7-1 3-3v-1-1l1-1 1 1v-1-1l1 1v-2l3-2 2-1 1 1 1 1h2 1l-1-1 2-3 4-1v-1l-1-1h1l5 2h2 1l-2 2-1 3 8 5 2-1v-1l1-1v-2-5l2-3 2 5zM261 188h-1l-2-2h1l1 1h1zM267 187l-1 1v-1l1-1 1-1h1l4-1-4 2zM256 184h2v1h-4v-1h1zM265 184l-1 1h-2-3v-1h2l1 1 1-1zM239 181l4 1v-1l3 1 1 1h3l2 1-2 1-11-2-5-1 1-2zM323 182l-1-1-1-1v-1l3 2zM316 179l-3 2-3-1v-1h2 1v-1 1h1 1l1-1v-1h1v1zM278 175l1 1h-2-3v-1l2-1zM318 177v1-1l-1-1-3-2h1 1zM285 172v2l2 1 2-1 2-1h1l11 3 1 1 1 1 1 1 3 1v1h-1v2l1 1 2 2h1l2 2-5-1-3-3-2-1h-2l-1 1v1l-1 1h-1-2l-2-2h-1-1-2l1-1 1-1-1-1-1-2-3-1-1-1-3-1-1 1-1-1v-1h-1l2-1h1v-1h-3v-1h-2l-1-1h3l1-1 2 1zM269 167l-2 2h-1-6v1l1 2 1-1h3l-1 1-2 1 2 2v1l1 2v1h-1v-2l-1 1h-1v-1l-1-1v-2l-1 1v2 2l-1 1-1-1 1-2v-1h-1l-1-2 3-5 1-2 6 1zM275 168v1h-1v1 1l-1-1v-2-2h1v1h1zM234 180h-2l-1-2-2-1-6-8-1-1v-2l-6-5v-1h1 3l5 6h2l1 1 1 2h2l-1 2h1 1v2l1 1h1l1 1-1 2zM256 166l2 2h-2l-1 1v2l-2 1v2 3l-1-1-2 1v-1h-2v-1l-3 1v-1h-1-2v-3h-1l-1-2v-1-2l1-1 1 1 2-1v-1l1-1h2l7-7 1 1v1h2l1 1v1h-1v1h-1l-1 2zM271 155v1 1 1l-1-1-1 1 1 1-1 1-2-1v-2l-1-1-3 1 1-2h1l1-1v1h2v-1h1v-2l2 1v1zM191 159h-2l-1-1v-3l1-3 1 1 1 1 1 2-1 2zM267 151l-2 3-1-2 1-2h1l-1 1 2-1zM257 153l-2 2 4-6v2l-1 1zM263 149h1 1v1l-1 1h-1v-1zM269 148l1 2h-2l1 1-1 1-1-3h1l-1-2h2zM262 146v2l-1-1-1-1zM262 137h1 1v2 2h-1l-1 2 1 1h1l3 1v2l-2-1h-1l-1-1h-1-1v-1-1 1l-1-1-1-1v-2l1 1v-3l1-1zM570 137l-3 1v-1h1 1zM550 138h-1-1l-1-1h1 2l1 1zM557 134l5 1 3 1-1 1h-3-1l-1 1-1-1h-3-1v-1h4-1v-1h-1v-1zM242 136l-1 1h-2v-2l1-1h2 1 1l-1 1zM410 136h-1v-3l2 2h-1zM545 129h2l3 3h1 1v1h1 1v1h-6l1-1h-1-1v-1l-1-1-6-2h1-2l-2 1-1 1-1-1 3-2h5zM548 127l-1-2v-1h1v2zM262 129l-1 1-1-1v-2l1-2 1-1 1 1v1zM286 107v1l-1 1-1-1-1 1v1l-1-1v-1l1-1h1zM108 104l-2 1h1l-2 1h-1v-1h2zM88 104l1 1h4l-3 1v-1h-2zM74 99l-1 3-5-2 1-1h2 1zM63 93l1 1-1 3h-1-1v-3-1h1zM297 101l-1 2v1 1l-3 1h-3l-2 2h-2v-2l-7 2 2 1-1 3-1 1-1-1v-1l-1-1-1-1 2-1 4-4h4 1l2-3 1 1 3-2 1-1 1-3v-2l1-1 2-1 1 3-1 2-1 2zM63 91v1h-1l-1-2h1l1-1zM302 86l1 1 2-1v2l-3 1-1 2-3-1-1 2h-2v-2l1-2h2v-3l1-2 2 3zM573 81h1 2l-1 1h-1-2v-1-1zM576 75h-1-2l-1-1v-1l2 1zM467 77h-1l-3-1-3-2-1-1-1-1 5 1v1l1 1 2 1zM586 72l-1 2 1-1 2 1h-1l4 1v2l1-1v2l1 1-1 2h-1-1v-2-1l-2 2h-1l1-1h-2-2-3v-1l1-1h-1l1-2 2-3 1-2h2 1-1zM450 64h2l-1 2 2 2h-1l-2-3-1-1zM302 72l1 4-2-1-1 3 1 3v1l-1-1-1 1-1-6 1-2v-3l-1-2v-3l2-1-1-2h1v2l1 2v2zM34 68l-3 2-3-1 2-2-1-3 2-2 2-1h1l2 2-1 1v2zM69 60l-1 2-2-1v-1l2-1zM414 56l-2 1-1-2h2l1-1h1l1 1zM41 52l-2 3h2 2l-1 2-1 2h2l1 3 1 1 2 3v1h2v2h-1l1 1-2 2h-2-3-1l-1 1h-2-1-1l3-2 1-1h-3v-1l2-1-1-1v-2h3v-1l-1-2h-2l-1-1 1-1h-1l-1 1v-3l-1-1 1-2 1-3 2 1zM392 49l-1 1-1-1-1-1h1 2zM545 43v2l-1-1-1-1 1-1zM541 42l-2 1h-2v-1l1-1h3zM381 39l5 1-1 1-2-1h-2zM535 33v2l1-1 5 3v1h2l1 1-2 1-3-1-1-1-1 1-3 2v-2h-3l2-1v-2l1-3zM20 31v2l2 2-2 2-5 2h-2-2l-5-1 2-1-4-2h3v-1l-4-1 1-1 3-1 3 2 2-2 3 1 2-1zM551 29h-2v-1l1-2 1-1 2 1v2zM366 23l5 3 4 3v2h1v-2l5 1 3 2-2 2h-2l-1 3h-2l-1-1-3-1v-1h-2-2l-1-1 1-1-3 1 1 1-1 1-2 1h-2l3 5v1 1l-3-1-5 2h-2l-3 2-2 2-1 1-3-2-4 2-1-1-2 2-2-1-1 2-2 2v1l2 1v4h-2v2 1l-3 1v3h-3v3l-3 2-2-10v-4l2-1v-2h3l3-3 3-3 3-2 2-4h-3l-1 2-4 3-2-3-4 1-5 5 2 1-4 1h-3v-2h-2l-3 1h-5-6l-6 5-7 6 3 1 1 1 2 1 1-2 2 1 3 2v2l-2 3v2l-1 4-2 3-1 2-6 6-2 1h-1l-2-1-4 3v1 1l-4 3v1l1 1 2 2v2 2 1l-5 2v-2-1l-1-2h2l-1-2-1-1-1 1-1-1v-1h1v-2h-1l-1-1-6 2h1v-1l1-2-1-1-4 4h-2l-1 1 1 1 2 1 1 1 2-1h2 1v1l-2 1-4 4 2 1 3 5v1l-1 1v1h1v2 2h-1l-5 6-2 2-3 2h-2l-1 1v-1l-1 1-3 1h-2v2h-1l-1-1 1-1h-3-1l-2 2-2 1v2l1 2 2 2 2 1 1 1 1 4-1 3-7 5v-1-1l-1-1h-2l-1-1v-2l-2-1h-2l1-1h-2l-1 7h1v2l1 1 4 4 1 1v4l2 2h-2l-1-1-3-1-2-5 1-1-1-1-3-3v1-1l1-6-3-10-1 1-2 2h-1l-1-1v-2-2l-1-2v-1h-1l-2-1-1-4h-2v2l-3-1v1h-1-2v2l-1 1-3 1-5 4v1l-3 1-1 2 1 2v2l-1 1v3h-1l-1 2h1l-2 1v1h-1l-2-1-3-7v-2-1l-2-3-2-10-2 1h-1l-3-2 1-1-3-2h-1v-2l-2-1h-8l-8-1v-2h-1-2l-2 1-2-1-1-1-2-1-1-2-2-2h-1-1-1v1 2l1 2 2 1v1 1l2 2-1-1 1-1h1v1 1 1h4l4-4v3l1 1 4 1 2 3-3 3h-1v3h-1-1v1l-1 1h-1-1v1l-5 1v1 1l-2 1h-3l-1 2-6 1-1 1h-2l-2-4v-3l-3-5-3-3v-2-1l-1-2-1-1h-1l-4-7h-1v-3l-1 4-3-5 3 7 3 5h-1v1l2 2h1l1 6 1 1 1 1 1 2v1l7 7-1 1 3 2h1l11-3v3l-3 7-1 2-2 2-13 12-2 4-1 2v1l1 1v3l2 4 1 7-1 1-1 1-4 3-5 4v1l1 3v4l-5 3v1h1l-1 4-4 5-2 2-2 1-4 3-6-1-5 2-2-2v-1l-1-1h1v-2l-6-9-1-9-5-7v-4l1-4 2-3 1-1v-2l-2-2v-1h1l-3-7-5-7 2-7-1-1-2-2-4 1-3-4-4 1-7 2-5-1-6 2-9-6v-1-1l-3-4-3-2v-3l-1-1-1-1h1l1-1v-3-5-1l-1-1v-1-1h1v-1-1l1-1 1-1 2-4h1l1-2 1-1h1l4-4v-2-2l1-1 4-3 1-2 1-1h1l1 1h4l7-3h7l1-1h4 2 1v1l2-1v1l-1 1 1 1-1 2-1 1 1 1h1v1h1l6 2 1 1 6 3 1-1 1-1-1-1 1-1 1-1h2 2l1 1h3v1h2l5 1 3-1h2v1h2 1 1l1-1 2-6v-1-1-1l1-1h-2-1l-1 1h-3l-1-1h-2l-1 1h-1l-2-1h-2l-1-2-1-1 1-2-1-1 2-2h2l1-1h4l2-1 2-1h3l3 1 2 1h2 2l2-1v-1-1l-9-6h2l1-2-1-1 3-1-8 2v1l1 1h2l-2 1-3 1h-1l1-2h-2v-1h2l-1-1h-2v-1h-2l-2 3-1 1h-1v2l-1 1-1 2 1 1v1h2l-1 1h-2v1l-2 1v-1-1h-2l-3 1 2 1h-1-1l-1-1-1 1 1 1 1 1h-1l1 1 1 1v1l-2-1 1 1-1 1v1l-1 1-1-1-1-2v-1l-3-4v-3l-6-4-2-2v-2h-1l-1 1v-1-1h-1l-2 1 1 3 4 4h2v1h-1l5 3v1l-1-1-2-1-1 2h2v1l-1 1-1 1h-1l1-2-1-1v-1l-4-2h-1l-1-1-2-2-1-1-1-2h-1l-1-1-4 3-4-1-2 1v1 1l-2 2h-2l-2 4v1l-1 1v1h-1l-2 2h-2-2l-1 1h-1-1v-2l-5 1 1-2v-1h-1l-1-1 2-4-1-4v-1l2-2 11 1 1-1v-5l-2-2-1-1-3-1v-2h2 3v-2l1 1 5-2v-2l4-1 2-4 4-1h1 1l1-1-1-4v-2-1-1h2l1-1h1v1l-1 1 1 1h1l-3 2 1 2v1h2v1l1-1h1l2 1 1 1 7-3h1v1h2l1-1 2-1v-2-2l1-1 1-1 2 2h1v-2l1-2h-1l-1-1v-1l2-1h2 2 2l2-1-2-1-9 1-1-1-2-1 1-3-1-2 1-2 6-5v-1l-2-2-3 1-2 2v2l-3 2-3 2-1 4 1 2 2 2-2 3h-2l-1 4-1 3h-2l-1 2h-2l-3-9-1-2-4 3-2 1-3-1v-3l-1-6 2-2 4-2 4-3 3-4 4-6 3-2 5-4 4-2 3 1 3-3h3l3-1 6 3-2 1 2 2 1-2 3 2 5 1 7 4 1 1v2l-2 2h-3l-7-2h-2l3 3v4l3 1h1v-1l-1-1 1-1 5 2 1-1-1-2 4-3h2l1 1 1-2-1-2 1-1-2-2 5 1 1 1-2 1v1l2 1h2l1-2 4-2 6-2h1l-2 2h3l1-1h3l3-1 2 2 2-3-2-1 1-1 5 1 3 1 6 3 1-2-2-1v-1h-2l1-2-1-2v-1l3-3 1-3 2-1 4 1 1 2-2 3 1 1 1 2-1 4 2 2-1 2-3 4 2 1 1-1 2-1v-1l2-2-1-2v-2h-2v-2l1-3-2-2 3-3v-2h1l1 2-1 3 2 1-1-3 3-1h4l3 2-1-3-1-4 12-1-2-2 2-2h2l4-2h4l1-1h36l1 1v1l-8 4 2 1 3 1 1-1 1 2 1-1h3 5l1 2 7 1v-3l4 1h3l3 1 1 2-1 2 2 2 3 2 1-4 3 2 3-1 4 1 1-1h3l-1-3 2-1 16 2 2 2 4 3 7-1h4l1 2v2l2 1 3-1h10l3 3 2-1-2-2 1-1 6 1h4l5 1zM516 23l-1 1-2-1h-2l-2-1 1-1 2-1 3 2zM366 15v3h-2v-1zM366 15h2l3 1-1 1h-1l-3 1zM525 22v3l3-2 2 1-1 3 2 2 2-2 1-3v-3h3 2l3 2v1l-1 2 1 2v1l-4 2-2 1-2-1-3 5-2 2h-3l-1 1v2h-2l-2 2-2 3-1 3v3h3v2l1 2h3l3 1 2 1 1 1 2 1 2 1h3 2v2 3l2 2 2 3 2-1v-3-3l-2-2 3-1 2-2 1-1v-2l-1-2-2-2 2-3-1-2-1-4 2-1 3 1h1l2-1 2 1 2 2v1h4l-1 2 1 4h2l1 2 3-2 1-3 1-1 6 9-1 1 3 2 1 1 3 1h1l1 3h1l1 1v2l-1 1-1 1-3 1-3 2h-11l-1 2-3 1-2 3-2 2 1-1 3-3 4-2h3l1 1-2 2 1 2 1 2 2 1h3l2-3v2l1 1-8 3-2 2h-1v-2l3-2h-3-2v1l-5 2-1 2h-1v1l1 1h1-1 1v1l-7 1h3l-3 1h-1 1l-1 2-1 1-1-1 1 2-1 1-1 2 1-2h-1l-1-2v1l1 1h-2 2l1 5-2 2-4 2-4 4-1 2 1 1 2 6-1 3h-1v-1h-1l-2-4v-1-1l-2-2-2 1-2-2-5 1h-1l1 1-2 1h-1l-2-1h-4l-5 2v1l-1 1 1 3-2 6 1 4 3 3 2 1 7-2 1-3 5-1h1v1l-1 1-1 2v2h-1v3l-1 1h7l3 1v2l-1 6 3 4h2l3-1 5 1 1-1h1v-1-1l1-1h3l3-2h1l-1 1h-1l1 1v1l-1 1 1 2 1-1v-1h-1v-2l3-1h-1l1-1 1 1h1l1 1v1h2 1l2 1h1l1-1h2 2-1v1h2l1 1v1l3 1 1 2 3 2h5l1 1h1l2 2h1v1l1 3h1v2l-1 1 1 1h3v2l1-1h2l3 1 1 1v1h2l3 1h3l3 1 2 2 1 1h2l1 3v3l-7 8-1 8v1 2l-2 3-1 2-1 1v1h-2-3l-5 3-2 2-1 5-1 1-2 4-1 1-2 1-2 5-2 1-2-1h-1-1-2l-1-1v1l2 1v2l1 1v1l-1 2-3 1-4 1-2-1 1 4-1 1h-2-2-1l1 2 1 1 1-1v1l-1 1-2 1v2 2h-2l-1 1-1 1 2 2h2l-1 2-2 2-1 2-2 1-1 1 1 3 1 1h-1-1l-1 1h-2v3h-1l-2-1-2-2-2-1-1-8 1-2 1-2-2-1 1-2 1-3h2l1-4-1-1-1 3h-1l1-3v-4l1-2v-2l-1-2h1l3-9v-7l1-3 1-14v-3l-2-1v-1l-8-5-1-1h1l-7-12-1-1-1-1-1-2 3-4v-1l-1 1-1-1h1l-1-2h1l1-3h1l1-1 1-2h1v-1l1-1-1-1v-4-1l-1-1v-1l-1-1h-1l-2 1 1 1-2 1v-1l-4-1v-1l-3-2v1-1h-1l-1-2h1l-4-3h1v-1h-2l-5-1-4-3-1-1h-1l-3 1-13-5-3-3-1-1h1v-2l-1-2-4-5h-2v-1-1l-1-1h-1v-2h-1l-1-1-1-1-2-4-3-1v3l6 6 2 5 2 2-1 1-1-1-3-3v-1-1l-5-4h1v-1l-1-1-1-1-3-7-2-2-4-1-7-11v-2-2-2l1-2v-4l-1-5v-1l2 1 1 2 1-1-1-1v-2l-5-4-3-1-1-2v-1l-2-1-1-2-2-2v-1l-1-1-1-1-1-2-2-2-1-2h-2-3l-2-1-3-3h-2l-3-1h-3l-3-1-2-1h-2v2l-6 2-1-1 1-3 2-1-1-1-6 6 2 1-2 2-2 1-2 1v1l-3 1v1l-12 4 6-4h2l5-4v-2l1-1h-2-1l-1 1-1-1v1l-1-2-2 1h-1v-1-1l-1-1h-2l-2-1h-1v-2l-1-1 3-5h1l1 1 2-2 1 1 1-1v-2h-1l1-1-3 1-2-1-2 1-3-1v-1l-3-2 3-1 4-1h1v1h4l-2-2-5-4-2-1 1-1h3l2-2 1-1 1-2h2l3-2 2 1 3-2 3 1 1 1 1-1 3 1 2 1h2l9 1h2l13 4 1-2 2-1 3 1 3-2h2l2 1 1-1v-1h2l3 3 2-2v2h2l1-1h2l3 1 4 1 3 1h1l3 1-3 2h3 5l2-1 2 2 2-1-2-2 1-1h2 2l1 1 2 1h2l3 1h3 2v-2h2l2 1v2l1-2h2l1-3-2-2-2-1v-4l2-2 2 1 2 1 3 4-2 1zM483 10l-1 2 4-1 3 1 2-1 1 1 2 3 1-1-1-4h1 2l2 2 1 3 1 2 2 2 4 1v1l-3 1 1 1-1 1h-3l-3-1-13 2-1-2-3-1-1 1-2-3 8-1-3-1-4 1-2-1-1-1 4-1h-3l-3-1 1-2 2-2 4-2zM500 9l-1 2-3-2 1-1h2zM551 10v1h-6-1l-2-2 1-1h4zM532 10l2 2 1-3 5-1 3 3v3l3-1 2-2 4 2 2 2v1l4-1 2 2 4 2 1 1 2 3-3 1 4 2 3 1 2 3h3v2l-3 3-3-1-2-3-3 1v1l5 4 1 3v2l-3-1-4-2 2 2 2 2 1 1-5-1-4-2-2-1v-1l-2-2-3-1v1h-5l-1-1 1-2h3 4l-1-1 1-2 2-2v-2l-1-1-3-1-3-1 1-1-2-2h-2l-1-1-1 1h-3l-13-2-2-1 2-2h-3v-3l1-3 2-1 5-1zM508 8h2 3l1 1-2 1 3 2-1 3-3 1h-1l-2-1-4-3v-1h4l-2-2zM302 10l-7-1 2-1h2l2 1zM521 11l-2 3h-2l-2-3 1-2v-1l2-1h4l3 1-2 3zM472 16l-5 1-1-1-4-2 4-6-2-2 6-1 3 1h4l2 1 2 2-2 1-5 2-2 2zM314 3l-2 2-3-1-3-1v-1h4zM520 4l-1 1h-3l-2-1 1-2 3-1 1 2zM304 2l-1 2h-7l-3 1-3-2 1-3h2 5zM511 0h1l1 1-1 3h-3l-2-1v-2l-3 1v-2zM494 0l1 1 1-1h2v2l-1 2h-6l-4 2h-3v-1l3-2h-8-2l2-3h2 5l3 2h3l-2-2h1 2zM149 18h-2-5l-1-2-3-1v-1l2-1-1-2 4-3h-2l5-3-1-2 4-2 6-1h14-2l-6 1-5 2-6 3-2 3-3 4v2zM518 0h7l3 1 2 1h3l2-1h4 3l2 1v2l-1 1-2 1-3-1-5 1h-3l-3-1-5-1-1-2v-2h-7zM638 0h2-10 10v19-2-1 2l-1 1 1 1v3l-3 2-5 1h-2l-2 1-3 3-3 2-7 2-1 2v2l-1 1-3 3 1 2-1 2-1 3h-2l-3-2h-4l-1-2-1-3-4-3v-2l-1-2-2-3v-2l-1-1 2-4 3-1v-1l1-3-5 2-2-1v-2l1-1h1 4l-3-2-2-1-2 1-1-1 2-3-5-7-2-2v-1l-5-2h-21 68z';
 
 type GeoPoint = { lon: number; lat: number };
-type ProjectedPoint = { x: number; y: number };
+export type ProjectedPoint = { x: number; y: number };
 
 type ColoLocation = GeoPoint & {
   code: FlagRegionCode;
@@ -175,7 +180,7 @@ function millerY(latDeg: number): number {
 const Y_TOP = millerY(LAT_MAX);
 const Y_BOT = millerY(LAT_MIN);
 
-function projectGeo(point: GeoPoint): ProjectedPoint {
+export function projectGeo(point: GeoPoint): ProjectedPoint {
   let nlon = point.lon;
   while (nlon < LON_MIN) nlon += 360;
   while (nlon >= LON_MIN + 360) nlon -= 360;
@@ -274,9 +279,35 @@ function buildArcGeometry(from: ProjectedPoint, to: ProjectedPoint, curveScale =
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const dist = Math.hypot(dx, dy);
-  const lift = Math.min(54, Math.max(14, dist * curveScale));
-  const cx = Number(((from.x + to.x) / 2).toFixed(1));
-  const cy = Number(Math.max(14, (from.y + to.y) / 2 - lift).toFixed(1));
+  if (dist < 1) {
+    return {
+      d: `M ${from.x} ${from.y} L ${to.x} ${to.y}`,
+      roundTripD: `M ${from.x} ${from.y} L ${to.x} ${to.y}`,
+      midX: from.x,
+      midY: from.y
+    };
+  }
+
+  const lift = Math.min(54, Math.max(10, dist * curveScale));
+  let cx: number;
+  let cy: number;
+
+  if (Math.abs(dx) >= Math.abs(dy) * 0.75) {
+    cx = (from.x + to.x) / 2;
+    cy = Math.max(12, (from.y + to.y) / 2 - lift);
+  } else {
+    let nx = -dy / dist;
+    let ny = dx / dist;
+    if (nx < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    cx = (from.x + to.x) / 2 + nx * lift * 0.85;
+    cy = Math.max(12, (from.y + to.y) / 2 + ny * lift * 0.4 - lift * 0.2);
+  }
+
+  cx = Number(cx.toFixed(1));
+  cy = Number(cy.toFixed(1));
   const midX = Number((0.25 * from.x + 0.5 * cx + 0.25 * to.x).toFixed(1));
   const midY = Number((0.25 * from.y + 0.5 * cy + 0.25 * to.y).toFixed(1));
   return {
@@ -285,6 +316,133 @@ function buildArcGeometry(from: ProjectedPoint, to: ProjectedPoint, curveScale =
     midX,
     midY
   };
+}
+
+export function computeAdaptiveViewBox(
+  origin: ProjectedPoint,
+  destPoint: ProjectedPoint,
+  arcMid: ProjectedPoint,
+  active: boolean,
+  containerAspect = MAP_WIDTH / MAP_HEIGHT
+): MapViewBox {
+  if (!active) return GLOBAL_VIEW_BOX;
+
+  const aspect = Math.max(
+    1.35,
+    Math.min(2.8, Number.isFinite(containerAspect) && containerAspect > 0 ? containerAspect : MAP_WIDTH / MAP_HEIGHT)
+  );
+  const minX = Math.min(origin.x, destPoint.x, arcMid.x);
+  const maxX = Math.max(origin.x, destPoint.x, arcMid.x);
+  const minY = Math.min(origin.y, destPoint.y, arcMid.y);
+  const maxY = Math.max(origin.y, destPoint.y, arcMid.y);
+
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  const padX = Math.max(44, spanX * 0.24);
+  const padTop = Math.max(34, spanY * 0.34);
+  const padBottom = Math.max(28, spanY * 0.3);
+
+  let w = Math.max(MIN_VIEW_WIDTH, spanX + padX * 2);
+  let h = Math.max(MIN_VIEW_WIDTH / aspect, spanY + padTop + padBottom);
+
+  if (w / h < aspect) {
+    w = h * aspect;
+  } else {
+    h = w / aspect;
+  }
+
+  if (w > MAP_WIDTH) {
+    w = MAP_WIDTH;
+    h = Math.min(MAP_HEIGHT, w / aspect);
+  }
+  if (h > MAP_HEIGHT) {
+    h = MAP_HEIGHT;
+    w = Math.min(MAP_WIDTH, h * aspect);
+  }
+
+  if (w >= MAP_WIDTH * 0.94 && h >= MAP_HEIGHT * 0.94) {
+    return GLOBAL_VIEW_BOX;
+  }
+
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2 - (padTop - padBottom) * 0.25;
+  const x = Math.max(0, Math.min(MAP_WIDTH - w, centerX - w / 2));
+  const y = Math.max(0, Math.min(MAP_HEIGHT - h, centerY - h / 2));
+
+  return {
+    x: Number(x.toFixed(1)),
+    y: Number(y.toFixed(1)),
+    w: Number(w.toFixed(1)),
+    h: Number(h.toFixed(1))
+  };
+}
+
+function sameViewBox(a: MapViewBox, b: MapViewBox): boolean {
+  return (
+    Math.abs(a.x - b.x) < 0.2 && Math.abs(a.y - b.y) < 0.2 && Math.abs(a.w - b.w) < 0.2 && Math.abs(a.h - b.h) < 0.2
+  );
+}
+
+function useReducedMotion(): boolean {
+  const [reducedMotion, setReducedMotion] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = (event: MediaQueryListEvent) => setReducedMotion(event.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  return reducedMotion;
+}
+
+function useAnimatedViewBox(target: MapViewBox, reducedMotion: boolean): MapViewBox {
+  const [current, setCurrent] = useState<MapViewBox>(target);
+  const currentRef = useRef<MapViewBox>(target);
+
+  useEffect(() => {
+    if (sameViewBox(currentRef.current, target)) return;
+
+    const hidden = typeof document !== 'undefined' && document.hidden;
+    if (reducedMotion || hidden || typeof requestAnimationFrame !== 'function') {
+      currentRef.current = target;
+      setCurrent(target);
+      return;
+    }
+
+    const from = currentRef.current;
+    let rafId = 0;
+    let startedAt: number | null = null;
+
+    const tick = (timestamp: number) => {
+      if (startedAt === null) startedAt = timestamp;
+      const rawT = Math.min(1, (timestamp - startedAt) / VIEWBOX_TRANSITION_MS);
+      const eased = 1 - Math.pow(1 - rawT, 3.2);
+      const next: MapViewBox =
+        rawT >= 1
+          ? target
+          : {
+              x: Number((from.x + (target.x - from.x) * eased).toFixed(2)),
+              y: Number((from.y + (target.y - from.y) * eased).toFixed(2)),
+              w: Number((from.w + (target.w - from.w) * eased).toFixed(2)),
+              h: Number((from.h + (target.h - from.h) * eased).toFixed(2))
+            };
+      currentRef.current = next;
+      setCurrent(next);
+      if (rawT < 1) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [target, reducedMotion]);
+
+  return current;
 }
 
 function selectAuxiliaryHubs(exitPt: ProjectedPoint): Array<{ id: string; x: number; y: number }> {
@@ -303,26 +461,14 @@ function selectAuxiliaryHubs(exitPt: ProjectedPoint): Array<{ id: string; x: num
   return picked;
 }
 
-function useCanAnimateRoute(active: boolean): boolean {
+function useCanAnimateRoute(active: boolean, reducedMotion: boolean): boolean {
   const [hidden, setHidden] = useState(() => (typeof document !== 'undefined' ? document.hidden : false));
-  const [reducedMotion, setReducedMotion] = useState(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  });
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const onVisibility = () => setHidden(document.hidden);
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const onChange = (event: MediaQueryListEvent) => setReducedMotion(event.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
   }, []);
 
   return active && !hidden && !reducedMotion;
@@ -372,11 +518,46 @@ function formatRegionColoTitle(dest: ResolvedDestination, network: NetworkOvervi
 
 export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phase: RoutePhase }) {
   const uid = useId().replace(/:/g, '');
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stageAspect, setStageAspect] = useState(MAP_WIDTH / MAP_HEIGHT);
+  const reducedMotion = useReducedMotion();
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || typeof ResizeObserver !== 'function') return;
+    const update = () => {
+      if (stage.clientWidth > 0 && stage.clientHeight > 0) {
+        const next = Number((stage.clientWidth / stage.clientHeight).toFixed(3));
+        setStageAspect((prev) => (Math.abs(prev - next) < 0.03 ? prev : next));
+      }
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(stage);
+    update();
+    return () => observer.disconnect();
+  }, []);
+
   const running = snapshot.status === 'running';
   const showActiveRoute = phase === 'running' || phase === 'switching' || phase === 'starting' || phase === 'stopping';
   const showFailedRoute = phase === 'failed';
+  const hasFramedRoute = showActiveRoute || showFailedRoute;
   const dest = useMemo(() => resolveExitDestination(snapshot, phase), [snapshot, phase]);
   const mainArc = useMemo(() => buildArcGeometry(ORIGIN_PT, dest.point, dest.direct ? 0.16 : 0.24), [dest]);
+  const targetViewBox = useMemo(
+    () =>
+      computeAdaptiveViewBox(
+        ORIGIN_PT,
+        dest.point,
+        { x: mainArc.midX, y: mainArc.midY },
+        hasFramedRoute && dest.known,
+        stageAspect
+      ),
+    [dest.point, dest.known, mainArc.midX, mainArc.midY, hasFramedRoute, stageAspect]
+  );
+  const viewBox = useAnimatedViewBox(targetViewBox, reducedMotion);
+  const zoomScale = Math.max(0.32, Math.min(1, viewBox.w / MAP_WIDTH));
+  const zoomMode = !hasFramedRoute || !dest.known ? 'global' : viewBox.w <= MAP_WIDTH * 0.52 ? 'regional' : 'corridor';
+
   const auxArcs = useMemo(() => {
     if (phase !== 'running' || dest.direct) return [];
     return selectAuxiliaryHubs(dest.point).map((hub) => ({
@@ -387,7 +568,7 @@ export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phas
     }));
   }, [phase, dest]);
 
-  const animatePlane = useCanAnimateRoute(phase === 'running');
+  const animatePlane = useCanAnimateRoute(phase === 'running', reducedMotion);
   const delayBadge = formatDelayBadge(snapshot.nodeHealth, running);
   const availabilityBadge = formatAvailabilityBadge(snapshot.nodeHealth, running);
   const takeover = formatTakeoverMode(snapshot);
@@ -396,6 +577,15 @@ export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phas
   const exitSummary = formatRegionColoTitle(dest, snapshot.network);
   const flightPathId = `${uid}-flight`;
   const arcGradId = `${uid}-arc`;
+
+  const hubRadius = Number((1.7 * zoomScale).toFixed(2));
+  const auxDotRadius = Number((2.1 * zoomScale).toFixed(2));
+  const pinRingRadius = Number((5.2 * zoomScale).toFixed(2));
+  const originCoreRadius = Number((2.6 * zoomScale).toFixed(2));
+  const destCoreRadius = Number((2.7 * zoomScale).toFixed(2));
+  const breathRadius = Number((6.2 * zoomScale).toFixed(2));
+  const planeScale = Number((1.36 * zoomScale).toFixed(3));
+  const breakScale = Number(zoomScale.toFixed(3));
 
   const ariaDescription =
     phase === 'running'
@@ -407,11 +597,16 @@ export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phas
           : '全球节点航线地图';
 
   return (
-    <div className={`route-map-panel world-map-panel is-${phase}`} data-route-phase={phase}>
-      <div className="world-map-stage">
+    <div
+      className={`route-map-panel world-map-panel is-${phase}`}
+      data-route-phase={phase}
+      data-zoom-mode={zoomMode}
+      data-zoom-level={(MAP_WIDTH / viewBox.w).toFixed(2)}
+    >
+      <div className="world-map-stage" ref={stageRef}>
         <svg
           className="world-map-svg"
-          viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
+          viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`}
           preserveAspectRatio="xMidYMid meet"
           role="img"
           aria-label={ariaDescription}
@@ -432,55 +627,58 @@ export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phas
           </defs>
 
           <g className="world-map-graticule" aria-hidden="true">
-            <line x1="0" y1="88" x2={MAP_WIDTH} y2="88" />
-            <line x1="0" y1="168" x2={MAP_WIDTH} y2="168" />
-            <line x1="160" y1="0" x2="160" y2={MAP_HEIGHT} />
-            <line x1="320" y1="0" x2="320" y2={MAP_HEIGHT} />
-            <line x1="480" y1="0" x2="480" y2={MAP_HEIGHT} />
+            <line x1="0" y1="56" x2={MAP_WIDTH} y2="56" vectorEffect="non-scaling-stroke" />
+            <line x1="0" y1="112" x2={MAP_WIDTH} y2="112" vectorEffect="non-scaling-stroke" />
+            <line x1="0" y1="168" x2={MAP_WIDTH} y2="168" vectorEffect="non-scaling-stroke" />
+            <line x1="0" y1="224" x2={MAP_WIDTH} y2="224" vectorEffect="non-scaling-stroke" />
+            <line x1="128" y1="0" x2="128" y2={MAP_HEIGHT} vectorEffect="non-scaling-stroke" />
+            <line x1="256" y1="0" x2="256" y2={MAP_HEIGHT} vectorEffect="non-scaling-stroke" />
+            <line x1="384" y1="0" x2="384" y2={MAP_HEIGHT} vectorEffect="non-scaling-stroke" />
+            <line x1="512" y1="0" x2="512" y2={MAP_HEIGHT} vectorEffect="non-scaling-stroke" />
           </g>
 
-          <path className="world-map-land" d={WORLD_LAND_PATH} aria-hidden="true" />
+          <path className="world-map-land" d={WORLD_LAND_PATH} vectorEffect="non-scaling-stroke" aria-hidden="true" />
 
-          {/* Subtle ambient hub anchors */}
           <g className="world-map-hubs" aria-hidden="true">
             {PROJECTED_HUBS.map((hub) => (
-              <circle key={hub.id} cx={hub.x} cy={hub.y} r="1.8" />
+              <circle key={hub.id} cx={hub.x} cy={hub.y} r={hubRadius} />
             ))}
           </g>
 
-          {/* Auxiliary global dashed arcs extending from proxy exit */}
           {auxArcs.length > 0 && (
             <g className="world-map-aux-arcs" aria-hidden="true">
               {auxArcs.map((arc) => (
                 <g key={arc.id}>
-                  <path className="world-map-aux-arc" d={arc.d} />
-                  <circle className="world-map-aux-dot" cx={arc.x} cy={arc.y} r="2.2" />
+                  <path className="world-map-aux-arc" d={arc.d} vectorEffect="non-scaling-stroke" />
+                  <circle className="world-map-aux-dot" cx={arc.x} cy={arc.y} r={auxDotRadius} />
                 </g>
               ))}
             </g>
           )}
 
-          {/* Main route arc (only rendered when connecting, running, or failed) */}
           {(showActiveRoute || showFailedRoute) && (
             <>
-              <path className="route-map-track" d={mainArc.d} pathLength={1} />
+              <path className="route-map-track" d={mainArc.d} pathLength={1} vectorEffect="non-scaling-stroke" />
               <path
                 className="route-map-flow"
                 d={mainArc.d}
                 pathLength={1}
+                vectorEffect="non-scaling-stroke"
                 stroke={phase === 'running' ? `url(#${arcGradId})` : undefined}
               />
             </>
           )}
 
           {showFailedRoute && (
-            <g className="route-map-break" transform={`translate(${mainArc.midX}, ${mainArc.midY})`}>
-              <circle r="7" />
-              <path d="M-2.6 -2.6 L2.6 2.6 M2.6 -2.6 L-2.6 2.6" />
+            <g
+              className="route-map-break"
+              transform={`translate(${mainArc.midX}, ${mainArc.midY}) scale(${breakScale})`}
+            >
+              <circle r="7" vectorEffect="non-scaling-stroke" />
+              <path d="M-2.6 -2.6 L2.6 2.6 M2.6 -2.6 L-2.6 2.6" vectorEffect="non-scaling-stroke" />
             </g>
           )}
 
-          {/* Cruising micro vector airplane along main arc (zero JS RAF, zero background overhead) */}
           {animatePlane && (
             <g className="world-map-plane" aria-hidden="true">
               <animateMotion
@@ -504,28 +702,40 @@ export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phas
               <path
                 className="world-map-plane-shape"
                 d="M5.6 0 L1.7 -1.1 L-1.8 -5.1 L-3.1 -5.1 L-1.2 -1.0 L-4.1 -0.8 L-5.3 -2.3 L-6.1 -2.3 L-5.4 0 L-6.1 2.3 L-5.3 2.3 L-4.1 0.8 L-1.2 1.0 L-3.1 5.1 L-1.8 5.1 L1.7 1.1 Z"
-                transform="scale(1.42)"
+                transform={`scale(${planeScale})`}
+                vectorEffect="non-scaling-stroke"
               />
             </g>
           )}
 
-          {/* Local generalized origin pin */}
           <g className="route-pin route-pin-origin">
-            <circle className="route-pin-ring" cx={ORIGIN_PT.x} cy={ORIGIN_PT.y} r="5.4" />
-            <circle className="route-pin-core" cx={ORIGIN_PT.x} cy={ORIGIN_PT.y} r="2.7" />
+            <circle
+              className="route-pin-ring"
+              cx={ORIGIN_PT.x}
+              cy={ORIGIN_PT.y}
+              r={pinRingRadius}
+              vectorEffect="non-scaling-stroke"
+            />
+            <circle className="route-pin-core" cx={ORIGIN_PT.x} cy={ORIGIN_PT.y} r={originCoreRadius} />
           </g>
 
-          {/* Proxy exit pin */}
           {(showActiveRoute || showFailedRoute || dest.known) && (
             <g className={`route-pin route-pin-dest${!showActiveRoute && !showFailedRoute ? ' is-idle-preview' : ''}`}>
-              {showActiveRoute && <circle className="route-pin-breath" cx={dest.point.x} cy={dest.point.y} r="6.4" />}
-              <circle className="route-pin-ring" cx={dest.point.x} cy={dest.point.y} r="5.4" />
-              <circle className="route-pin-core" cx={dest.point.x} cy={dest.point.y} r="2.8" />
+              {showActiveRoute && (
+                <circle className="route-pin-breath" cx={dest.point.x} cy={dest.point.y} r={breathRadius} />
+              )}
+              <circle
+                className="route-pin-ring"
+                cx={dest.point.x}
+                cy={dest.point.y}
+                r={pinRingRadius}
+                vectorEffect="non-scaling-stroke"
+              />
+              <circle className="route-pin-core" cx={dest.point.x} cy={dest.point.y} r={destCoreRadius} />
             </g>
           )}
         </svg>
 
-        {/* Restrained top-left exit badge (shown only with live/active route status, zero filler copy) */}
         {(showActiveRoute || showFailedRoute) && (
           <div className="world-map-overlay-top">
             <div className="world-map-badge">
@@ -564,7 +774,6 @@ export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phas
           </div>
         )}
 
-        {/* Restrained bottom corner metadata: exit IP (selectable) & takeover/DNS mode */}
         <div className="world-map-overlay-bottom">
           {publicIP ? (
             <span className="world-map-chip world-map-ip is-mono" title={`出口 IP ${publicIP}`}>

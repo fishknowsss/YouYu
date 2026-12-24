@@ -1,6 +1,9 @@
+import { useEffect, useRef, useState } from 'react';
 import type { AppStatus } from '../../shared/ipc';
 import type { OperationKind } from '../actionMessages';
 import { DesktopMaterial } from './Material';
+
+const CONNECTED_FEEDBACK_MS = 900;
 
 export function powerAction(status: AppStatus, busy: boolean, operationKind?: OperationKind) {
   if (!busy) return status === 'running' ? 'stop' : 'start';
@@ -33,12 +36,43 @@ export function PowerButton({
   const starting = busy && operationKind === 'start' && !running;
   const stopping = busy && operationKind === 'stop' && running;
   const pending = starting || stopping;
-  const label = action === 'cancel' ? '取消连接' : stopping ? '停止中' : running ? '停止代理' : '启动代理';
+  const phase = starting ? 'starting' : stopping ? 'stopping' : running ? 'running' : 'stopped';
+
+  const [justConnected, setJustConnected] = useState(false);
+  const prevPhaseRef = useRef(phase);
+
+  useEffect(() => {
+    const prev = prevPhaseRef.current;
+    prevPhaseRef.current = phase;
+    if (phase === 'running' && prev !== 'running') {
+      setJustConnected(true);
+      const timer = window.setTimeout(() => setJustConnected(false), CONNECTED_FEEDBACK_MS);
+      return () => window.clearTimeout(timer);
+    }
+    if (phase !== 'running') {
+      setJustConnected(false);
+    }
+  }, [phase]);
+
+  const showConnectedFeedback = running && !stopping && justConnected;
+  const label =
+    action === 'cancel'
+      ? '取消连接'
+      : stopping
+        ? '停止中'
+        : showConnectedFeedback
+          ? '已连接'
+          : running
+            ? '停止代理'
+            : '启动代理';
 
   return (
     <button
-      className={`power-button ${running ? 'running' : ''} ${starting ? 'starting' : ''} ${stopping ? 'stopping' : ''}`}
-      data-connection-phase={starting ? 'starting' : stopping ? 'stopping' : running ? 'running' : 'stopped'}
+      type="button"
+      className={`power-button${running ? ' running' : ''}${starting ? ' starting' : ''}${stopping ? ' stopping' : ''}${showConnectedFeedback ? ' just-connected' : ''}`}
+      data-connection-phase={phase}
+      data-just-connected={showConnectedFeedback ? 'true' : undefined}
+      aria-label={showConnectedFeedback ? '已连接，点击停止代理' : undefined}
       aria-disabled={!action || undefined}
       aria-busy={pending || undefined}
       onClick={() => {
@@ -46,8 +80,28 @@ export function PowerButton({
       }}
     >
       <DesktopMaterial kind="action" />
-      <span className="power-dot" aria-hidden="true" />
-      <span>{label}</span>
+      <span className="power-button-icon" aria-hidden="true">
+        {pending ? (
+          <svg className="power-spinner" viewBox="0 0 16 16" width="14" height="14">
+            <circle className="power-spinner-track" cx="8" cy="8" r="5.5" />
+            <circle className="power-spinner-arc" cx="8" cy="8" r="5.5" />
+          </svg>
+        ) : showConnectedFeedback ? (
+          <svg className="power-check" viewBox="0 0 16 16" width="14" height="14">
+            <path d="M3.4 8.4L6.6 11.4L12.8 4.8" pathLength={1} />
+          </svg>
+        ) : running ? (
+          <svg className="power-stop-icon" viewBox="0 0 16 16" width="13" height="13">
+            <rect x="3.5" y="3.5" width="9" height="9" rx="2.1" />
+          </svg>
+        ) : (
+          <svg className="power-start-icon" viewBox="0 0 16 16" width="14" height="14">
+            <path d="M8 2.4V7.6" />
+            <path d="M4.8 4.2a5.2 5.2 0 1 0 6.4 0" />
+          </svg>
+        )}
+      </span>
+      <span className="power-button-label">{label}</span>
     </button>
   );
 }

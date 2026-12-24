@@ -3,12 +3,16 @@ import type { SubscriptionUserinfo } from '../../shared/ipc';
 export type SubscriptionInfoSummary = {
   usedBytes: number;
   totalBytes?: number;
+  remainingBytes?: number;
   percent?: number;
   usageText?: string;
+  remainingText?: string;
+  remainingDays?: number;
   expireText?: string;
   expired: boolean;
   expiringSoon: boolean;
   nearLimit: boolean;
+  exhausted: boolean;
 };
 
 const dayMs = 24 * 60 * 60 * 1000;
@@ -43,15 +47,22 @@ export function formatSubscriptionInfo(
     typeof userinfo.download === 'number' && Number.isFinite(userinfo.download) ? Math.max(0, userinfo.download) : 0;
   const usedBytes = upload + download;
 
+  let remainingBytes: number | undefined;
+  let remainingText: string | undefined;
   let percent: number | undefined;
   let usageText: string | undefined;
   let nearLimit = false;
+  let exhausted = false;
   if (total) {
+    remainingBytes = Math.max(0, total - usedBytes);
+    remainingText = formatQuotaBytes(remainingBytes);
     percent = Math.min(100, Math.max(0, Math.round((usedBytes / total) * 100)));
     usageText = `${formatQuotaBytes(usedBytes)} / ${formatQuotaBytes(total)}`;
+    exhausted = usedBytes >= total;
     nearLimit = percent >= 85;
   }
 
+  let remainingDays: number | undefined;
   let expireText: string | undefined;
   let expired = false;
   let expiringSoon = false;
@@ -60,9 +71,10 @@ export function formatSubscriptionInfo(
     const remainingMs = expireMs - nowMs;
     if (remainingMs <= 0) {
       expired = true;
+      remainingDays = 0;
       expireText = '已过期';
     } else {
-      const remainingDays = Math.ceil(remainingMs / dayMs);
+      remainingDays = Math.ceil(remainingMs / dayMs);
       if (remainingDays <= 7) expiringSoon = true;
       if (remainingDays <= 90) {
         expireText = `剩余 ${remainingDays} 天`;
@@ -75,12 +87,16 @@ export function formatSubscriptionInfo(
   return {
     usedBytes,
     totalBytes: total,
+    remainingBytes,
     percent,
     usageText,
+    remainingText,
+    remainingDays,
     expireText,
     expired,
     expiringSoon,
-    nearLimit
+    nearLimit,
+    exhausted
   };
 }
 
