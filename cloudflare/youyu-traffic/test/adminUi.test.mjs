@@ -975,6 +975,74 @@ test('review filters, repairs and masks a rejected subscription without changing
   assert.doesNotMatch(getAllFormValues(document), /example\.org|test-token/);
 });
 
+test('a delayed receipt refresh cannot resurrect an old notice after sending another', async (context) => {
+  const { get, open, idle, defer } = await mountDeferredAdmin(context);
+  open('alice');
+  await idle();
+  const stale = defer('users/alice/notice');
+  get('refreshReceipts').click();
+  await waitFor(() => stale.signal);
+  const write = defer('users/alice/notice');
+  get('userNoticeMessage').value = '新通知';
+  get('saveUserNotice').click();
+  await waitFor(() => write.signal);
+  const fresh = defer('users/alice/notice');
+  const notice = {
+    revision: 2,
+    enabled: true,
+    message: '新通知',
+    expiresAt: new Date(Date.now() + 600000).toISOString()
+  };
+  write.resolve(createJsonResponse({ notice }));
+  await waitFor(() => fresh.signal);
+  fresh.resolve(createJsonResponse({ notice, acknowledgedCount: 1, deviceCount: 2 }));
+  await waitFor(() => get('noticeReceiptSummary').textContent === '1/2');
+  stale.resolve(createJsonResponse({ notice: null }));
+  await idle();
+  assert.equal(get('noticeReceiptSummary').textContent, '1/2');
+  assert.equal(get('userNoticeMessage').value, '新通知');
+  assert.equal(get('clearUserNotice').hidden, false);
+});
+
+test('isolating uploads rescales the plot but preserves totals and both readings under the keyboard cursor', async (context) => {
+  const points = [0, 512, 0].map((uploadBytes, index) => ({
+    key: String(index),
+    label: '0' + index + ':00',
+    uploadBytes,
+    downloadBytes: 2 ** 30
+  }));
+  const dom = mountAdminDom(context, async (url) =>
+    createJsonResponse(String(url).includes('/traffic-trend') ? { points } : {})
+  );
+  const { document, KeyboardEvent } = dom.window;
+  const plot = document.getElementById('trafficTrendPlot');
+  Object.defineProperties(plot, { clientWidth: { value: 320 }, clientHeight: { value: 180 } });
+  submitToken(dom, 'test-token');
+  await waitFor(() => document.getElementById('adminWorkspace').hidden === false);
+  const download = document.getElementById('trendDown');
+  const upload = document.getElementById('trendUp');
+  const totals = [download.textContent, upload.textContent];
+  const tooltip = document.getElementById('trafficTrendTooltip');
+  const key = (key) => plot.dispatchEvent(new KeyboardEvent('keydown', { key }));
+  const axis = () => Array.from(plot.querySelectorAll('svg text'), (label) => label.textContent);
+  assert.ok(axis().some((label) => label.endsWith(' GB')));
+  download.closest('button').click();
+  assert.ok(axis().some((label) => label.endsWith(' B')));
+  upload.closest('button').click();
+  assert.equal(upload.closest('button').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual([download.textContent, upload.textContent], totals);
+  key('Home');
+  key('ArrowRight');
+  assert.equal(tooltip.hidden, false);
+  assert.match(tooltip.textContent, /01:00/);
+  assert.match(tooltip.textContent, /512 B/);
+  assert.match(tooltip.textContent, /1\.00 GB/);
+  key('Escape');
+  assert.equal(tooltip.hidden, true);
+  download.closest('button').click();
+  assert.ok(axis().some((label) => label.endsWith(' GB')));
+});
+
 test('late trend errors cannot replace the current range after a refresh or a tab switch', async (context) => {
   const { dom, get, idle, defer } = await mountDeferredAdmin(context);
   const { document } = dom.window;
@@ -992,4 +1060,163 @@ test('late trend errors cannot replace the current range after a refresh or a ta
   await idle();
   assert.equal(document.querySelector('[data-trend-range="month"]').getAttribute('aria-selected'), 'true');
   assert.doesNotMatch(document.body.textContent, /暂时无法加载/);
+});
+
+test('editing a personal subscription preserves inherited choices and resetting a single choice sends null', async (context) => {
+  const writes = [];
+  const user = { id: 'alice', name: 'Alice' };
+  const config = {
+    enabled: true,
+    subscriptionUrl: 'https://example.com/base',
+    preferredRegion: 'jp',
+    ruleProfile: 'ruleset',
+    regionFallback: 'global'
+  };
+  const override = { preferredRegion: 'tw' };
+  const dom = mountAdminDom(context, async (input, init) => {
+    const path = new URL(input, 'https://worker.example').pathname;
+    if (path === '/api/admin/config') return createJsonResponse({ config });
+    if (path === '/api/admin/users') return createJsonResponse({ users: [user] });
+    if (path.endsWith('/alice/config')) {
+      if (init.method === 'POST') {
+        const patch = JSON.parse(init.body);
+        writes.push(patch);
+        for (const [key, val] of Object.entries(patch)) {
+          if (val === null) delete override[key];
+          else override[key] = val;
+        }
+      }
+      return createJsonResponse({ override, effective: { ...config, ...override } });
+    }
+    return createJsonResponse({});
+  });
+  const { document, Event } = dom.window;
+  const get = (id) => document.getElementById(id);
+  const idle = () => waitFor(() => get('adminShell').getAttribute('aria-busy') === 'false');
+  submitToken(dom, 'test-token');
+  await idle();
+  document.querySelector('#users button').click();
+  await idle();
+  get('userSubscription').value = 'https://example.com/personal';
+  get('userSubscription').dispatchEvent(new Event('input', { bubbles: true }));
+  get('saveUserConfig').click();
+  await idle();
+  assert.deepEqual(writes, [{ subscriptionUrl: 'https://example.com/personal' }]);
+  assert.equal(get('userPreferredRegion').value, 'tw');
+  get('userPreferredRegion').value = '';
+  get('userPreferredRegion').dispatchEvent(new Event('change', { bubbles: true }));
+  get('saveUserConfig').click();
+  await idle();
+  assert.deepEqual(writes[1], { preferredRegion: null });
+  assert.equal(get('userSubscription').value, 'https://example.com/personal');
+});
+
+test('changing the billing period keeps the exact byte limit and untouched timestamp', async (context) => {
+  const quota = {
+    trafficLimitBytes: 1073756652,
+    trafficPeriodStartedAt: '2026-12-01T00:00:36.125Z',
+    trafficExpiresAt: '2027-01-01T00:00:00.000Z'
+  };
+  let payload;
+  const dom = mountAdminDom(context, async (input, init) => {
+    if (String(input).endsWith('/traffic-limit')) {
+      if (init.method === 'POST') payload = JSON.parse(init.body);
+      return createJsonResponse({ ...quota, ...payload });
+    }
+    return createJsonResponse({});
+  });
+  submitToken(dom, 'test-token');
+  const { document } = dom.window;
+  await waitFor(() => !document.getElementById('adminWorkspace').hidden);
+  document.getElementById('trafficExpiresAt').value = '2027-02-01T08:00';
+  document.getElementById('saveTrafficLimit').click();
+  await waitFor(() => payload);
+  assert.deepEqual(payload, { ...quota, trafficExpiresAt: '2027-02-01T00:00:00.000Z' });
+});
+
+test('anomaly details locate the exact device and day on another page without losing the filtered records', async (context) => {
+  const user = { id: 'alice', name: 'Alice' };
+  const rows = Array.from({ length: 20 }, (_, i) => ({
+    date: '2026-12-20',
+    deviceId: 'd' + i,
+    deviceName: '设备' + i
+  }));
+  const anomalies = [{ userId: user.id, userName: user.name, ...rows[19] }];
+  const dom = mountAdminDom(context, async (input) => {
+    const path = new URL(input, 'https://worker.example').pathname;
+    if (path.endsWith('/users')) return createJsonResponse({ users: [user] });
+    if (path.endsWith('/anomalies')) return createJsonResponse({ anomalies });
+    if (path.endsWith('/traffic')) return createJsonResponse({ rows });
+    return createJsonResponse({});
+  });
+  const { document } = dom.window;
+  const get = (id) => document.getElementById(id);
+  submitToken(dom, 'test-token');
+  await waitFor(() => !get('adminWorkspace').hidden);
+  document.querySelector('[data-view="anomalies"]').click();
+  get('anomalySearch').value = '设备19';
+  get('anomalySearch').dispatchEvent(new dom.window.Event('input'));
+  document.querySelector('#anomalies button').click();
+  await waitFor(() => !get('drawerContent').hidden);
+  assert.equal(get('drawerTrafficSection').hidden, false);
+  assert.equal(document.querySelector('#details tr.is-active td:nth-child(2)').textContent, '设备19');
+  get('closeUserDrawer').click();
+  assert.equal(get('viewAnomalies').hidden, false);
+  assert.equal(get('anomalySearch').value, '设备19');
+});
+
+test('batch notices respect the server limit and reuse the same request on partial failure', async (context) => {
+  const users = Array.from({ length: 201 }, (_, i) => ({ id: String(i), name: 'User ' + i }));
+  const calls = [];
+  const dom = mountAdminDom(context, async (input, init) => {
+    const url = new URL(input, 'https://worker.example');
+    if (url.pathname.endsWith('/users')) {
+      const offset = Number(url.searchParams.get('offset'));
+      return createJsonResponse({
+        users: users.slice(offset, offset + 200),
+        page: { hasMore: !offset, nextOffset: 200 }
+      });
+    }
+    if (url.pathname.endsWith('/broadcast')) {
+      users.reverse();
+      calls.push(JSON.parse(init.body));
+      return createJsonResponse(
+        calls.length === 1
+          ? { sent: 1, failed: [{ userId: '1', error: 'failed' }] }
+          : { sent: 1, alreadyApplied: 1, failed: [] }
+      );
+    }
+    return createJsonResponse({});
+  });
+  const { document } = dom.window;
+  const get = (id) => document.getElementById(id);
+  const idle = () => waitFor(() => get('adminShell').getAttribute('aria-busy') === 'false');
+  submitToken(dom, 'test-token');
+  await idle();
+  get('selectFilteredUsers').click();
+  assert.equal(get('broadcastNotice').disabled, true);
+  assert.equal(get('resetSelectedNotices').disabled, true);
+  get('clearSelection').click();
+  for (const id of [0, 1]) document.querySelector('#users [data-user-id="' + id + '"] input').click();
+  get('userSearch').value = 'User 0';
+  get('userSearch').dispatchEvent(new dom.window.Event('input'));
+  get('broadcastNotice').click();
+  assert.match(get('broadcastNames').textContent, /User 1/);
+  get('broadcastNoticeMessage').value = '维护';
+  get('confirmBroadcastNotice').click();
+  await idle();
+  assert.match(get('broadcastNoticeError').textContent, /User 1/);
+  assert.equal(get('broadcastNoticeMessage').readOnly, true);
+  assert.equal(get('broadcastNoticeTone').disabled, true);
+  assert.equal(get('broadcastNoticeDuration').readOnly, true);
+  get('confirmBroadcastNotice').click();
+  await idle();
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], calls[0]);
+  assert.equal(get('broadcastDialog').open, false);
+  get('broadcastNotice').click();
+  assert.equal(get('broadcastNoticeMessage').readOnly, false);
+  assert.equal(get('broadcastNoticeTone').disabled, false);
+  get('lockSession').click();
+  assert.equal(get('broadcastNames').textContent, '');
 });
