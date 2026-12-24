@@ -334,49 +334,24 @@ describe('testing interactions', () => {
     expect(findButton(container, '测全部')?.disabled).toBe(false);
   });
 
-  it('queries rule match offline on TestPage and renders matched rule and exit node', async () => {
+  it('renders TestPage without the removed rule query bar and exposes all 15 connectivity rows', async () => {
     const snapshot = await createRunningSnapshot();
-    const matchRule = vi.fn(async (query: string) => ({
-      query,
-      matched: true,
-      ruleType: 'RULE-SET',
-      rulePayload: 'AI',
-      target: 'AI',
-      exitNode: '🇹🇼 台湾 01 🎞',
-      source: 'ruleset' as const,
-      mode: 'rule' as const
-    }));
-    Object.defineProperty(window, 'youyu', {
-      configurable: true,
-      value: { matchRule } as unknown as NonNullable<Window['youyu']>
-    });
-
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
 
     await act(async () => root?.render(<TestPage snapshot={snapshot} />));
 
-    const input = container.querySelector<HTMLInputElement>('input[aria-label="规则查询"]')!;
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-    await act(async () => {
-      setter?.call(input, 'openai.com');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    const submitBtn = container.querySelector<HTMLButtonElement>('.test-rule-submit')!;
-    await act(async () => submitBtn.click());
-
-    expect(matchRule).toHaveBeenCalledExactlyOnceWith('openai.com');
-    const resultText = container.querySelector('.test-rule-result')?.textContent ?? '';
-    expect(resultText).toContain('智能规则');
-    expect(resultText).toContain('RULE-SET · AI');
-    expect(resultText).toContain('台湾 01 🎞');
+    expect(container.querySelector('.test-rule-query')).toBeNull();
+    expect(container.querySelector('input[aria-label="规则查询"]')).toBeNull();
+    const panelChildren = [...(container.querySelector('.test-panel')?.children ?? [])].map((el) => el.className);
+    expect(panelChildren).toEqual(['test-overview-bar', 'route-test-table', 'test-detail-strip']);
+    expect(container.querySelectorAll('.route-test-row')).toHaveLength(15);
   });
 
-  it('switches sub-policy groups on NodeSelect and resets to main group', async () => {
+  it('renders NodeSelect without policy group tabs and selects concrete nodes directly', async () => {
     const base = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
     const onSelect = vi.fn();
-    const onSelectGroupNode = vi.fn();
 
     const container = document.createElement('div');
     document.body.append(container);
@@ -390,7 +365,6 @@ describe('testing interactions', () => {
           message=""
           testingAll={false}
           onSelect={onSelect}
-          onSelectGroupNode={onSelectGroupNode}
           onTestNode={() => undefined}
           onTestAll={() => undefined}
           onCancelTestAll={() => undefined}
@@ -399,25 +373,15 @@ describe('testing interactions', () => {
       )
     );
 
-    const aiTab = [...container.querySelectorAll<HTMLButtonElement>('.node-policy-tabs button')].find((b) =>
-      b.textContent?.includes('AI')
-    );
-    expect(aiTab).toBeTruthy();
-    await act(async () => aiTab?.click());
+    expect(container.querySelector('.node-policy-bar')).toBeNull();
+    expect(container.querySelector('.node-policy-tabs')).toBeNull();
 
-    // Selecting a concrete node inside AI policy group calls onSelectGroupNode instead of onSelect
     const sgBtn = [...container.querySelectorAll<HTMLButtonElement>('.node-main')].find((b) =>
       b.textContent?.includes('新加坡 01')
     );
+    expect(sgBtn).toBeTruthy();
     await act(async () => sgBtn?.click());
-    expect(onSelectGroupNode).toHaveBeenCalledWith('AI', '新加坡 01');
-    expect(onSelect).not.toHaveBeenCalled();
-
-    // Reset button restores defaultTarget via empty string
-    const resetBtn = container.querySelector<HTMLButtonElement>('.node-policy-reset');
-    expect(resetBtn?.textContent).toBe('跟随主组');
-    await act(async () => resetBtn?.click());
-    expect(onSelectGroupNode).toHaveBeenCalledWith('AI', '');
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('新加坡 01');
   });
 });
 

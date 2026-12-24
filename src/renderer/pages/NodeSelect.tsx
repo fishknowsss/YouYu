@@ -1,5 +1,5 @@
 import { memo, useDeferredValue, useMemo, useState } from 'react';
-import type { AppSnapshot, PolicyGroupView, ProxyNode } from '../../shared/ipc';
+import type { AppSnapshot } from '../../shared/ipc';
 import { hasActiveSubscriptionSource } from '../../shared/subscription';
 import {
   buildRegionTabs,
@@ -23,7 +23,6 @@ type NodeSelectProps = {
   testingAll: boolean;
   switchingNode?: string;
   onSelect: (name: string) => void;
-  onSelectGroupNode?: (group: string, node: string) => void;
   onTestNode: (name: string) => void;
   onTestAll: () => void;
   onCancelTestAll: () => void;
@@ -41,7 +40,6 @@ function NodeSelectView({
   testingAll,
   switchingNode,
   onSelect,
-  onSelectGroupNode,
   onTestNode,
   onTestAll,
   onCancelTestAll,
@@ -51,20 +49,10 @@ function NodeSelectView({
 }: NodeSelectProps) {
   const [nodeSort, setNodeSort] = useNodeSort();
   const [nodeLayout, setNodeLayout] = useNodeLayout();
-  const [selectedGroupName, setSelectedGroupName] = useState('');
   const [regionKey, setRegionKey] = useState('all');
   const [filter, setFilter] = useState('');
   const query = useDeferredValue(filter.trim().toLocaleLowerCase());
-  const policyGroups = useMemo(() => snapshot.policyGroups ?? [], [snapshot.policyGroups]);
-  const activePolicyGroup = useMemo(
-    () => (selectedGroupName ? policyGroups.find((group) => group.name === selectedGroupName) : undefined),
-    [policyGroups, selectedGroupName]
-  );
-  const baseSelectableNodes = useMemo<ProxyNode[]>(
-    () => buildSelectableNodes(snapshot.nodes, activePolicyGroup),
-    [activePolicyGroup, snapshot.nodes]
-  );
-  const regionTabs = useMemo(() => buildRegionTabs(baseSelectableNodes), [baseSelectableNodes]);
+  const regionTabs = useMemo(() => buildRegionTabs(snapshot.nodes), [snapshot.nodes]);
   const activeRegion = regionTabs.some((tab) => tab.key === regionKey) ? regionKey : 'all';
   const subscriptionSummary = useMemo(
     () => formatSubscriptionInfo(snapshot.subscriptionUserinfo),
@@ -72,7 +60,7 @@ function NodeSelectView({
   );
 
   const nodes = useMemo(() => {
-    const visible = baseSelectableNodes.filter((node) => {
+    const visible = snapshot.nodes.filter((node) => {
       if (activeRegion === 'favorites') {
         if (!node.favorite || isStrategyGroupNode(node)) return false;
       } else if (activeRegion !== 'all' && extractNodeRegion(node.name)?.key !== activeRegion) {
@@ -82,23 +70,7 @@ function NodeSelectView({
       return true;
     });
     return sortNodes(visible, nodeSort);
-  }, [baseSelectableNodes, activeRegion, query, nodeSort]);
-
-  function handleSelectGroupTarget(group: string, node: string) {
-    if (onSelectGroupNode) {
-      onSelectGroupNode(group, node);
-      return;
-    }
-    void window.youyu?.selectGroupNode(group, node);
-  }
-
-  function handleNodeSelect(name: string) {
-    if (activePolicyGroup) {
-      handleSelectGroupTarget(activePolicyGroup.name, name);
-      return;
-    }
-    onSelect(name);
-  }
+  }, [snapshot.nodes, activeRegion, query, nodeSort]);
 
   const testProgress = useMemo(() => {
     if (!testingAll) return null;
@@ -130,21 +102,19 @@ function NodeSelectView({
     : '先保存订阅';
   const emptyText = snapshot.nodeListUnavailable
     ? '暂时无法读取节点'
-    : (query || activeRegion !== 'all') && baseSelectableNodes.length
+    : (query || activeRegion !== 'all') && snapshot.nodes.length
       ? '没有匹配的节点'
       : subscriptionEmptyText;
-  const showPolicyBar = policyGroups.length > 0;
   const showSubbar = regionTabs.length > 0 || testProgress !== null || subscriptionSummary !== null;
+  const inlineNotice = message.trim() || (snapshot.nodeListUnavailable && nodes.length ? '节点列表暂未更新' : '');
 
   return (
-    <div className="workspace fill-space">
+    <div className="workspace fill-space nodes-workspace">
       <WorkspaceHeader
         title="节点"
         description={exitDescription}
         actions={
           <>
-            <NodeSortToggle sort={nodeSort} onChange={setNodeSort} />
-            <NodeLayoutToggle layout={nodeLayout} onChange={setNodeLayout} />
             <input
               className="node-filter"
               type="search"
@@ -153,6 +123,8 @@ function NodeSelectView({
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
             />
+            <NodeSortToggle sort={nodeSort} onChange={setNodeSort} />
+            <NodeLayoutToggle layout={nodeLayout} onChange={setNodeLayout} />
             <button
               className="wide-button"
               disabled={
@@ -179,70 +151,7 @@ function NodeSelectView({
           </>
         }
       />
-      <section
-        className={`panel list-panel${showPolicyBar && showSubbar ? ' has-two-bars' : showPolicyBar || showSubbar ? ' has-subbar' : ''}`}
-      >
-        {showPolicyBar && (
-          <div className="node-policy-bar">
-            <div className="node-policy-tabs" role="group" aria-label="策略组">
-              <button
-                type="button"
-                className={!activePolicyGroup ? 'active' : undefined}
-                aria-pressed={!activePolicyGroup}
-                onClick={() => setSelectedGroupName('')}
-              >
-                节点选择
-              </button>
-              {policyGroups.map((group) => {
-                const selected = activePolicyGroup?.name === group.name;
-                return (
-                  <button
-                    key={group.name}
-                    type="button"
-                    className={`${selected ? 'active' : ''}${group.isCustom ? ' is-custom' : ''}`.trim() || undefined}
-                    aria-pressed={selected}
-                    onClick={() => setSelectedGroupName(group.name)}
-                  >
-                    <span>{group.name}</span>
-                    {group.isCustom && <i className="policy-custom-dot" aria-hidden="true" />}
-                  </button>
-                );
-              })}
-            </div>
-            {activePolicyGroup && (
-              <div className="node-policy-status">
-                <span className="node-policy-current">
-                  {activePolicyGroup.isCustom ? (
-                    <>
-                      <span>独立：</span>
-                      <NodeNameWithFlag name={activePolicyGroup.current} size="sm" />
-                    </>
-                  ) : (
-                    <>
-                      <span>跟随主组</span>
-                      {activePolicyGroup.resolvedNode && (
-                        <>
-                          <span> · </span>
-                          <NodeNameWithFlag name={activePolicyGroup.resolvedNode} size="sm" />
-                        </>
-                      )}
-                    </>
-                  )}
-                </span>
-                {activePolicyGroup.isCustom && (
-                  <button
-                    type="button"
-                    className="secondary-button node-policy-reset"
-                    disabled={Boolean(switchingNode) || (busy && !testingAll)}
-                    onClick={() => handleSelectGroupTarget(activePolicyGroup.name, '')}
-                  >
-                    跟随主组
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+      <section className={`panel list-panel${showSubbar ? ' has-subbar' : ''}`}>
         {showSubbar && (
           <div className="node-subbar">
             {regionTabs.length > 0 && (
@@ -289,14 +198,18 @@ function NodeSelectView({
           testingBusy={Boolean(snapshot.nodeListUnavailable) || busy}
           switchingNode={switchingNode}
           emptyText={emptyText}
-          onSelect={handleNodeSelect}
+          onSelect={onSelect}
           onTestNode={onTestNode}
           onToggleFavorite={onToggleFavorite}
         />
+        <div className="node-inline-toast-live" aria-live="polite" aria-atomic="true">
+          {inlineNotice && (
+            <p className="node-inline-toast" role="status">
+              {inlineNotice}
+            </p>
+          )}
+        </div>
       </section>
-      <p className="inline-message" role="status">
-        {message || (snapshot.nodeListUnavailable && nodes.length ? '节点列表暂未更新' : ' ')}
-      </p>
     </div>
   );
 }
@@ -308,7 +221,6 @@ function areNodeSelectPropsEqual(previous: NodeSelectProps, next: NodeSelectProp
     previous.testingAll === next.testingAll &&
     previous.switchingNode === next.switchingNode &&
     previous.onSelect === next.onSelect &&
-    previous.onSelectGroupNode === next.onSelectGroupNode &&
     previous.onTestNode === next.onTestNode &&
     previous.onTestAll === next.onTestAll &&
     previous.onCancelTestAll === next.onCancelTestAll &&
@@ -331,8 +243,7 @@ export function sameNodeView(prev: AppSnapshot, next: AppSnapshot): boolean {
     prev.subscriptionRevision !== next.subscriptionRevision ||
     prev.nodeListUnavailable !== next.nodeListUnavailable ||
     prev.nodes.length !== next.nodes.length ||
-    !sameSubscriptionUserinfo(prev.subscriptionUserinfo, next.subscriptionUserinfo) ||
-    !samePolicyGroups(prev.policyGroups, next.policyGroups)
+    !sameSubscriptionUserinfo(prev.subscriptionUserinfo, next.subscriptionUserinfo)
   )
     return false;
   if (prev.nodes === next.nodes) return true;
@@ -348,48 +259,6 @@ export function sameNodeView(prev: AppSnapshot, next: AppSnapshot): boolean {
         a.testState !== b.testState)
     )
       return false;
-  }
-  return true;
-}
-
-function buildSelectableNodes(nodes: ProxyNode[], activePolicyGroup?: PolicyGroupView): ProxyNode[] {
-  if (!activePolicyGroup) return nodes;
-  const activeTarget = activePolicyGroup.current;
-  const concreteNodes = nodes
-    .filter((node) => !isStrategyGroupNode(node))
-    .map((node) => ({
-      ...node,
-      active: node.name === activeTarget
-    }));
-  const quickTargets: ProxyNode[] = [];
-  if (activePolicyGroup.options.includes('DIRECT') && !concreteNodes.some((node) => node.name === 'DIRECT')) {
-    quickTargets.push({
-      name: 'DIRECT',
-      active: activeTarget === 'DIRECT'
-    });
-  }
-  return [...quickTargets, ...concreteNodes];
-}
-
-function samePolicyGroups(a?: PolicyGroupView[], b?: PolicyGroupView[]): boolean {
-  if (a === b) return true;
-  const listA = a ?? [];
-  const listB = b ?? [];
-  if (listA.length !== listB.length) return false;
-  for (let i = 0; i < listA.length; i++) {
-    const x = listA[i];
-    const y = listB[i];
-    if (
-      x !== y &&
-      (x.name !== y.name ||
-        x.current !== y.current ||
-        x.defaultTarget !== y.defaultTarget ||
-        x.isCustom !== y.isCustom ||
-        x.resolvedNode !== y.resolvedNode ||
-        x.options.length !== y.options.length)
-    ) {
-      return false;
-    }
   }
   return true;
 }

@@ -199,20 +199,13 @@ const NodeRow = memo(function NodeRow({
   onToggleFavorite
 }: NodeRowProps) {
   const node = { name, active, favorite, delay, testState };
-  const canFavorite = Boolean(onToggleFavorite) && !isStrategyGroupNode(node);
+  const showFavoriteSlot = Boolean(onToggleFavorite);
+  const canFavorite = showFavoriteSlot && !isStrategyGroupNode(node);
   const className = ['node', active ? 'active' : '', switching ? 'switching' : ''].filter(Boolean).join(' ');
   return (
     <div className={className} role="listitem" aria-posinset={index + 1} aria-setsize={count}>
-      <button className="node-main" disabled={selectionDisabled} aria-pressed={active} onClick={() => onSelect(name)}>
-        <span className="node-name">
-          <NodeNameWithFlag name={name} size="sm" className="node-name-flag" textClassName="node-name-text" />
-          {active && <span className="node-current-mark">当前</span>}
-          {fastest && <span className="mac-node-fastest-mark">最快</span>}
-        </span>
-        <span className={getDelayClass(node)}>{formatDelay(node, switching)}</span>
-      </button>
-      <div className="mac-node-actions">
-        {canFavorite && (
+      <div className={`node-lead${showFavoriteSlot ? ' has-favorite-slot' : ''}`}>
+        {canFavorite ? (
           <button
             type="button"
             className={`node-favorite${favorite ? ' is-favorite' : ''}`}
@@ -229,13 +222,25 @@ const NodeRow = memo(function NodeRow({
                 d="M8 1.9 9.85 5.65l4.15.6-3 2.92.71 4.13L8 11.35 4.29 13.3l.71-4.13-3-2.92 4.15-.6Z"
                 fill={favorite ? 'currentColor' : 'none'}
                 stroke="currentColor"
-                strokeWidth="1.4"
+                strokeWidth="1.45"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
             </svg>
           </button>
-        )}
+        ) : showFavoriteSlot ? (
+          <span className="node-favorite-spacer" aria-hidden="true" />
+        ) : null}
+        <button className="node-main" disabled={selectionDisabled} aria-pressed={active} onClick={() => onSelect(name)}>
+          <span className="node-name">
+            <NodeNameWithFlag name={name} size="sm" className="node-name-flag" textClassName="node-name-text" />
+            {active && <span className="node-current-mark">当前</span>}
+            {fastest && <span className="mac-node-fastest-mark">最快</span>}
+          </span>
+          <span className={getDelayClass(node)}>{formatDelay(node, switching)}</span>
+        </button>
+      </div>
+      <div className="mac-node-actions">
         <button
           className="node-test"
           disabled={testingBusy || switching}

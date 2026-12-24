@@ -120,13 +120,54 @@ describe('node favorites sorting, region tabs, and quota display', () => {
     );
 
     expect(container.querySelector('.subscription-quota-inline')?.textContent).toContain('42.5GB / 100GB');
+    expect(container.querySelector('.node-policy-bar')).toBeNull();
+    expect(container.querySelector('.inline-message')).toBeNull();
+    expect(container.querySelector('.node-inline-toast')).toBeNull();
 
-    // Star button stops propagation so node is not switched
+    // Header actions place search filter to the left of sort & layout toggles
+    const headerChildren = [...(container.querySelector('.header-actions')?.children ?? [])];
+    const filterIdx = headerChildren.findIndex((el) => el.classList.contains('node-filter'));
+    const sortIdx = headerChildren.findIndex((el) => el.classList.contains('mac-node-sort'));
+    const layoutIdx = headerChildren.findIndex((el) => el.classList.contains('node-layout-toggle'));
+    expect(filterIdx).toBe(0);
+    expect(sortIdx).toBeGreaterThan(filterIdx);
+    expect(layoutIdx).toBeGreaterThan(sortIdx);
+
+    // Strategy group row omits star button but keeps left alignment spacer; normal rows put star far-left before node-main
+    const allRows = [...container.querySelectorAll<HTMLElement>('.node')];
+    const autoRow = allRows.find((row) => row.textContent?.includes('自动选择'));
+    expect(autoRow?.querySelector('.node-favorite')).toBeNull();
+    expect(autoRow?.querySelector('.node-lead > .node-favorite-spacer')).toBeTruthy();
+
+    // Star button sits at the far left of .node-lead and stops propagation so node is not switched
     const starBtn = container.querySelector<HTMLButtonElement>('button[aria-label="收藏 新加坡 01"]');
     expect(starBtn).toBeTruthy();
+    expect(starBtn?.parentElement?.classList.contains('node-lead')).toBe(true);
+    expect(starBtn?.nextElementSibling?.classList.contains('node-main')).toBe(true);
     await act(async () => starBtn?.click());
     expect(onToggleFavorite).toHaveBeenCalledWith('新加坡 01');
     expect(onSelect).not.toHaveBeenCalled();
+
+    // Temporary feedback renders as non-layout overlay toast inside .list-panel
+    await act(async () =>
+      root?.render(
+        <NodeSelect
+          snapshot={snapshot}
+          busy={false}
+          message="已更新节点"
+          testingAll={false}
+          onSelect={onSelect}
+          onToggleFavorite={onToggleFavorite}
+          onTestNode={vi.fn()}
+          onTestAll={vi.fn()}
+          onCancelTestAll={vi.fn()}
+          onRefresh={vi.fn()}
+        />
+      )
+    );
+    const toast = container.querySelector<HTMLElement>('.list-panel .node-inline-toast[role="status"]');
+    expect(toast?.textContent).toBe('已更新节点');
+    expect(container.querySelector('.inline-message')).toBeNull();
 
     // Clicking 已收藏 tab filters to only favorited nodes (日本 01, 香港 01)
     const favTab = [...container.querySelectorAll<HTMLButtonElement>('.node-region-tabs button')].find((b) =>
@@ -134,6 +175,7 @@ describe('node favorites sorting, region tabs, and quota display', () => {
     );
     await act(async () => favTab?.click());
     expect(container.querySelectorAll('.node')).toHaveLength(2);
+    expect(container.querySelectorAll('.node-favorite.is-favorite')).toHaveLength(2);
 
     // ProHome displays compact subscription quota inline
     await act(async () =>

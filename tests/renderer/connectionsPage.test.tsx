@@ -436,12 +436,45 @@ describe('Connections page polling and actions', () => {
 
     await act(async () =>
       root?.render(
-        <Connections snapshot={snapshot} onAddUserRule={onAddUserRule} onRemoveUserRule={onRemoveUserRule} />
+        <Connections
+          snapshot={{
+            ...snapshot,
+            userRules: [
+              ...(snapshot.userRules ?? []),
+              { id: 'rule-proxy-openai', type: 'DOMAIN-SUFFIX', value: 'api.openai.com', action: 'PROXY' }
+            ]
+          }}
+          onAddUserRule={onAddUserRule}
+          onRemoveUserRule={onRemoveUserRule}
+        />
       )
     );
 
     const directRuleBtn = container.querySelector<HTMLButtonElement>('button[aria-label="将 api.openai.com 设为直连"]');
+    const proxyRuleBtn = container.querySelector<HTMLButtonElement>('button[aria-label="将 api.openai.com 设为代理"]');
+    const rejectRuleBtn = container.querySelector<HTMLButtonElement>('button[aria-label="将 api.openai.com 设为拦截"]');
+    const closeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="断开 api.openai.com:443"]');
+
     expect(directRuleBtn).toBeTruthy();
+    expect(proxyRuleBtn).toBeTruthy();
+    expect(rejectRuleBtn).toBeTruthy();
+    expect(closeBtn).toBeTruthy();
+
+    // All 4 row actions use unified 16x16 inline SVG icons with tooltips & no text labels
+    for (const btn of [directRuleBtn!, proxyRuleBtn!, rejectRuleBtn!, closeBtn!]) {
+      expect(btn.textContent?.trim()).toBe('');
+      expect(btn.getAttribute('title')).toBeTruthy();
+      const svg = btn.querySelector('svg');
+      expect(svg?.getAttribute('viewBox')).toBe('0 0 16 16');
+      expect(svg?.getAttribute('aria-hidden')).toBe('true');
+    }
+
+    // Active rule highlight & aria-pressed state reflect matched user rule
+    expect(proxyRuleBtn?.classList.contains('is-active')).toBe(true);
+    expect(proxyRuleBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(directRuleBtn?.classList.contains('is-active')).toBe(false);
+    expect(directRuleBtn?.getAttribute('aria-pressed')).toBe('false');
+
     await act(async () => directRuleBtn?.click());
     expect(onAddUserRule).toHaveBeenCalledWith({
       type: 'DOMAIN-SUFFIX',

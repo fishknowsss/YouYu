@@ -4,12 +4,9 @@ import type {
   ConnectivityCategory,
   ConnectivityResult,
   ConnectivityServiceKey,
-  ConnectivityStatus,
-  MihomoMode,
-  RuleMatchResult
+  ConnectivityStatus
 } from '../../shared/ipc';
 import { connectivityServices as services } from '../../shared/connectivity';
-import { getActionErrorMessage } from '../appActions';
 import { NodeNameWithFlag } from '../components/FlagIcon';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { createOperationRequest } from '../operationRequest';
@@ -58,14 +55,9 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
   const [copied, setCopied] = useState(false);
   const [busyAll, setBusyAll] = useState(false);
   const [stoppingAll, setStoppingAll] = useState(false);
-  const [ruleQuery, setRuleQuery] = useState('');
-  const [queryingRule, setQueryingRule] = useState(false);
-  const [ruleResult, setRuleResult] = useState<RuleMatchResult | null>(null);
-  const [ruleError, setRuleError] = useState('');
   const activeRef = useRef(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const runGenerationRef = useRef(0);
-  const ruleQuerySeqRef = useRef(0);
   const individualRunsRef = useRef(new Map<ConnectivityServiceKey, symbol>());
   const activeRequestIdsRef = useRef(new Set<string>());
   const apiReady = Boolean(window.youyu);
@@ -84,7 +76,6 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
       activeRef.current = false;
       clearTimeout(copyTimerRef.current);
       runGenerationRef.current += 1;
-      ruleQuerySeqRef.current += 1;
       individualRuns.clear();
       const api = window.youyu;
       for (const requestId of activeRequestIds) {
@@ -210,27 +201,6 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
     }
   }
 
-  async function submitRuleQuery(event: React.FormEvent) {
-    event.preventDefault();
-    const api = window.youyu;
-    const trimmed = ruleQuery.trim();
-    if (!api?.matchRule || !trimmed) return;
-    const seq = ++ruleQuerySeqRef.current;
-    setQueryingRule(true);
-    setRuleError('');
-    try {
-      const matched = await api.matchRule(trimmed);
-      if (!activeRef.current || ruleQuerySeqRef.current !== seq) return;
-      setRuleResult(matched);
-    } catch (error) {
-      if (!activeRef.current || ruleQuerySeqRef.current !== seq) return;
-      setRuleResult(null);
-      setRuleError(getActionErrorMessage(error));
-    } finally {
-      if (activeRef.current && ruleQuerySeqRef.current === seq) setQueryingRule(false);
-    }
-  }
-
   const headerDescription = !proxyReady ? (
     '开启代理后可测各站点连通状态'
   ) : (
@@ -269,70 +239,6 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
       />
 
       <div className="test-panel">
-        <form className="test-rule-query" onSubmit={(event) => void submitRuleQuery(event)}>
-          <div className="test-rule-input-group">
-            <input
-              type="text"
-              className="test-rule-input"
-              aria-label="规则查询"
-              placeholder="输入域名或 IP 查分流（如 openai.com）"
-              value={ruleQuery}
-              onChange={(event) => {
-                setRuleQuery(event.target.value);
-                if (ruleError) setRuleError('');
-              }}
-            />
-            <button
-              type="submit"
-              className="secondary-button test-rule-submit"
-              disabled={!apiReady || queryingRule || !ruleQuery.trim()}
-            >
-              {queryingRule ? '查询中' : '查询'}
-            </button>
-          </div>
-          <div className="test-rule-result" role="status" aria-live="polite" aria-atomic="true">
-            {ruleError ? (
-              <span className="test-rule-error">{ruleError}</span>
-            ) : ruleResult ? (
-              <>
-                {ruleResult.source && (
-                  <span className={`test-rule-source is-${ruleResult.source}`}>
-                    {formatRuleSource(ruleResult.source)}
-                  </span>
-                )}
-                <span
-                  className="test-rule-match"
-                  title={
-                    ruleResult.rulePayload ? `${ruleResult.ruleType} · ${ruleResult.rulePayload}` : ruleResult.ruleType
-                  }
-                >
-                  {ruleResult.rulePayload ? `${ruleResult.ruleType} · ${ruleResult.rulePayload}` : ruleResult.ruleType}
-                </span>
-                <span className="test-rule-arrow" aria-hidden="true">
-                  →
-                </span>
-                <span
-                  className={`test-rule-exit${(ruleResult.exitNode || ruleResult.target) === 'DIRECT' ? ' is-direct' : ruleResult.target === 'REJECT' ? ' is-reject' : ''}`}
-                >
-                  {ruleResult.exitNode && ruleResult.exitNode !== ruleResult.target ? (
-                    <>
-                      <span className="test-rule-target">{ruleResult.target}</span>
-                      <span className="test-rule-sep" aria-hidden="true">
-                        ·
-                      </span>
-                      <NodeNameWithFlag name={ruleResult.exitNode} size="sm" />
-                    </>
-                  ) : (
-                    <NodeNameWithFlag name={ruleResult.exitNode || ruleResult.target} size="sm" />
-                  )}
-                </span>
-              </>
-            ) : (
-              <span className="test-rule-hint">当前{formatModeLabel(snapshot.mode)}模式 · 回车即查命中规则与出口</span>
-            )}
-          </div>
-        </form>
-
         <div className="test-overview-bar">
           <div className="test-summary" aria-label="测试概览">
             <SummaryItem label="可用" value={summary.available} tone="available" />
@@ -674,25 +580,4 @@ function formatMs(value?: number): string {
 function formatRule(result: TestRow): string {
   if (!result.rule) return '—';
   return result.rulePayload ? `${result.rule} ${result.rulePayload}` : result.rule;
-}
-
-function formatRuleSource(source: NonNullable<RuleMatchResult['source']>): string {
-  switch (source) {
-    case 'user':
-      return '自定义';
-    case 'ruleset':
-      return '智能规则';
-    case 'subscription':
-      return '机场规则';
-    case 'mode':
-      return '模式';
-    default:
-      return '兜底';
-  }
-}
-
-function formatModeLabel(mode: MihomoMode): string {
-  if (mode === 'global') return '全局';
-  if (mode === 'direct') return '直连';
-  return '规则';
 }
