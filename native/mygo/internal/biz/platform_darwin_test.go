@@ -12,6 +12,7 @@ import (
 )
 
 func TestProxySessionReuseAndCancellation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	helper := filepath.Join(dir, "youyu-platform")
 	journal := filepath.Join(dir, "record")
@@ -121,6 +122,7 @@ func TestDarwinDeviceKeyRejectsEmptyDirAndSymlink(t *testing.T) {
 }
 
 func TestDarwinPlatformSwiftNetworksetupAndIsolatedChecks(t *testing.T) {
+	t.Parallel()
 	swiftSrc := filepath.Join("..", "..", "product", "platform.swift")
 	if _, err := os.Stat(swiftSrc); err != nil {
 		t.Fatalf("missing platform.swift: %v", err)

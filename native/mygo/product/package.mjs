@@ -14,7 +14,16 @@ import {
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { publicKey } from '../../../scripts/desktop-release.mjs';
-import { buildDesktopWeb, recordProduct, reuseValidationBuild, stageRuntime, verifyProduct } from './runtime.mjs';
+import {
+  allowLocalBuildCache,
+  buildCacheDir,
+  buildDesktopWeb,
+  hashPaths,
+  recordProduct,
+  reuseValidationBuild,
+  stageRuntime,
+  verifyProduct
+} from './runtime.mjs';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
 const version = JSON.parse(readFileSync(join(import.meta.dirname, '../../../package.json'))).version;
@@ -35,21 +44,49 @@ try {
   mkdirSync(res, { recursive: true });
   mkdirSync(mac);
   const reuse = reuseValidationBuild(verify, release);
+  const useCache = !reuse && allowLocalBuildCache(release);
+  const cacheFile = (name, key) => join(buildCacheDir(), `${name}-${key}`);
+  const saveCacheFile = (srcPath, dstPath) => {
+    if (!useCache || existsSync(dstPath)) return;
+    const tmp = `${dstPath}.tmp-${process.pid}`;
+    try {
+      copyFileSync(srcPath, tmp);
+      if (!existsSync(dstPath)) renameSync(tmp, dstPath);
+    } finally {
+      rmSync(tmp, { force: true });
+    }
+  };
   const builtApp = join(here, '.cache/mac/YouYu.app');
   if (reuse) command('codesign', ['--verify', '--deep', '--strict', builtApp]);
   buildDesktopWeb(res, verify, release);
   const runtime = stageRuntime(res);
   const built = join(builtApp, 'Contents/Resources');
   if (reuse) copyFileSync(join(built, 'youyu-platform'), join(res, 'youyu-platform'));
-  else
-    command('swiftc', [
-      '-target',
-      'arm64-apple-macos14.0',
-      '-O',
-      'product/platform.swift',
-      '-o',
-      join(res, 'youyu-platform')
-    ]);
+  else {
+    const swiftKey = useCache
+      ? hashPaths(
+          {
+            tool: spawnSync('swiftc', ['--version'], { encoding: 'utf8' }).stdout?.trim() || '',
+            target: 'arm64-apple-macos14.0'
+          },
+          [join(here, 'product/platform.swift')]
+        ).slice(0, 24)
+      : '';
+    const cachedSwift = useCache ? cacheFile('youyu-platform', swiftKey) : '';
+    if (useCache && existsSync(cachedSwift)) {
+      copyFileSync(cachedSwift, join(res, 'youyu-platform'));
+    } else {
+      command('swiftc', [
+        '-target',
+        'arm64-apple-macos14.0',
+        '-O',
+        'product/platform.swift',
+        '-o',
+        join(res, 'youyu-platform')
+      ]);
+      saveCacheFile(join(res, 'youyu-platform'), cachedSwift);
+    }
+  }
   // Identical signing policy on a developer Mac and a clean hosted runner.
   const identity = '-';
   const timestamp = '--timestamp=none';
@@ -89,26 +126,33 @@ try {
   if (release) flags.push('-X', 'main.updatePublicKey=' + publicKey);
   if (reuse) copyFileSync(join(built, 'AppIcon.icns'), join(res, 'AppIcon.icns'));
   else {
-    const iconset = join(stage, 'AppIcon.iconset');
-    mkdirSync(iconset);
     const iconSrc = join(here, 'assets/app-icon-mac.png');
-    for (const px of [16, 32, 128, 256, 512])
-      for (const scale of [1, 2]) {
-        const sizePx = px * scale;
-        command(
-          '/usr/bin/sips',
-          [
-            '-z',
-            String(sizePx),
-            String(sizePx),
-            iconSrc,
-            '--out',
-            join(iconset, 'icon_' + px + 'x' + px + (scale === 2 ? '@2x' : '') + '.png')
-          ],
-          { stdio: 'ignore' }
-        );
-      }
-    command('iconutil', ['-c', 'icns', iconset, '-o', join(res, 'AppIcon.icns')]);
+    const iconKey = useCache ? hashPaths({ schema: 1 }, [iconSrc]).slice(0, 24) : '';
+    const cachedIcon = useCache ? cacheFile('AppIcon', iconKey) + '.icns' : '';
+    if (useCache && existsSync(cachedIcon)) {
+      copyFileSync(cachedIcon, join(res, 'AppIcon.icns'));
+    } else {
+      const iconset = join(stage, 'AppIcon.iconset');
+      mkdirSync(iconset);
+      for (const px of [16, 32, 128, 256, 512])
+        for (const scale of [1, 2]) {
+          const sizePx = px * scale;
+          command(
+            '/usr/bin/sips',
+            [
+              '-z',
+              String(sizePx),
+              String(sizePx),
+              iconSrc,
+              '--out',
+              join(iconset, 'icon_' + px + 'x' + px + (scale === 2 ? '@2x' : '') + '.png')
+            ],
+            { stdio: 'ignore' }
+          );
+        }
+      command('iconutil', ['-c', 'icns', iconset, '-o', join(res, 'AppIcon.icns')]);
+      saveCacheFile(join(res, 'AppIcon.icns'), cachedIcon);
+    }
   }
   const info = {
     CFBundleName: 'YouYu',
@@ -134,24 +178,42 @@ try {
   };
   const label = 'studio.youyu.mac.tunnel',
     daemon = join(helpers, label);
-  command('clang', [
-    '-fobjc-arc',
-    '-O2',
-    '-mmacosx-version-min=14',
-    '-DYY_MIHOMO_SHA256="' + signedMihomoHash + '"',
-    '-DYY_MIHOMO_CDHASH="' + cdhash(join(res, 'mihomo')) + '"',
-    '-DYY_MIHOMO_SIZE=' + signedMihomoSize + 'ULL',
-    '-framework',
-    'Foundation',
-    '-framework',
-    'Security',
-    '-framework',
-    'SystemConfiguration',
-    'product/tun/Service.m',
-    '-o',
-    daemon
-  ]);
-  command('strip', ['-x', daemon]);
+  const mihomoCDHash = cdhash(join(res, 'mihomo'));
+  const daemonKey = useCache
+    ? hashPaths(
+        {
+          tool: spawnSync('clang', ['--version'], { encoding: 'utf8' }).stdout?.split('\n')[0] || '',
+          signedMihomoHash,
+          mihomoCDHash,
+          signedMihomoSize
+        },
+        [join(here, 'product/tun/Service.m')]
+      ).slice(0, 24)
+    : '';
+  const cachedDaemon = useCache ? cacheFile('tunnel', daemonKey) : '';
+  if (useCache && existsSync(cachedDaemon)) {
+    copyFileSync(cachedDaemon, daemon);
+  } else {
+    command('clang', [
+      '-fobjc-arc',
+      '-O2',
+      '-mmacosx-version-min=14',
+      '-DYY_MIHOMO_SHA256="' + signedMihomoHash + '"',
+      '-DYY_MIHOMO_CDHASH="' + mihomoCDHash + '"',
+      '-DYY_MIHOMO_SIZE=' + signedMihomoSize + 'ULL',
+      '-framework',
+      'Foundation',
+      '-framework',
+      'Security',
+      '-framework',
+      'SystemConfiguration',
+      'product/tun/Service.m',
+      '-o',
+      daemon
+    ]);
+    command('strip', ['-x', daemon]);
+    saveCacheFile(daemon, cachedDaemon);
+  }
   command('codesign', [
     '--force',
     '--options',

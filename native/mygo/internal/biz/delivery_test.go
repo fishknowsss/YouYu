@@ -120,6 +120,7 @@ func (f *deliveryFixture) checkLocal(t *testing.T, s *Service) {
 }
 
 func TestLiveEasyStartRollback(t *testing.T) {
+	t.Parallel()
 	s, f := localDelivery(t)
 	callSnapshot(t, s, "start", "[]")
 	f.checkLocal(t, s)
@@ -150,6 +151,7 @@ func TestLiveEasyStartRollback(t *testing.T) {
 }
 
 func TestLiveRunningSourceRollbackAndSameBody(t *testing.T) {
+	t.Parallel()
 	s, f := localDelivery(t)
 	callSnapshot(t, s, "start", "[]")
 	before := s.mihomo.tunnelTarget()
@@ -190,6 +192,7 @@ func (f *deliveryFixture) account(t *testing.T, s *Service, path string) {
 }
 
 func TestLiveCloudEnableRollback(t *testing.T) {
+	t.Parallel()
 	for _, suffix := range []string{"/missing", "/bad"} {
 		t.Run(suffix[1:], func(t *testing.T) {
 			s, f := localDelivery(t)
@@ -224,6 +227,7 @@ func TestLiveCloudEnableRollback(t *testing.T) {
 }
 
 func TestLiveCloudUnavailableLocalChoice(t *testing.T) {
+	t.Parallel()
 	s, f := localDelivery(t)
 	f.account(t, s, "")
 	callSnapshot(t, s, "setCloudEnabled", "[true]")
@@ -244,6 +248,7 @@ func TestLiveCloudUnavailableLocalChoice(t *testing.T) {
 }
 
 func TestLiveMissingManagedPolicy(t *testing.T) {
+	t.Parallel()
 	t.Run("inactive account cannot replace a running connection without a policy", func(t *testing.T) {
 		s, f := localDelivery(t)
 		f.account(t, s, "")
@@ -271,6 +276,7 @@ func TestLiveMissingManagedPolicy(t *testing.T) {
 }
 
 func TestLiveOptInCancellation(t *testing.T) {
+	t.Parallel()
 	s, f := localDelivery(t)
 	f.account(t, s, "/waiting")
 	callSnapshot(t, s, "start", "[]")

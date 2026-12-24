@@ -127,6 +127,7 @@ func realCore(t testing.TB, endpoint string) (*Service, *privateNetwork) {
 }
 
 func TestLiveCloudTransitions(t *testing.T) {
+	t.Parallel()
 	var local, managed, invalid, config atomic.Int32
 	var rev atomic.Int32
 	paused, resume := make(chan string), make(chan struct{})

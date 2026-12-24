@@ -27,6 +27,7 @@ func (p *repairTestNetwork) RestoreSystemProxy(context.Context, string) error {
 }
 
 func TestLiveRepair(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	finish := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

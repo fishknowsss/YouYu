@@ -15,6 +15,7 @@ import (
 // Keep the outer YAML identical. Only the external lists change. All
 // controller and provider requests go through the packaged, offline core.
 func TestLiveRefreshExternalLists(t *testing.T) {
+	t.Parallel()
 	const sources = 7
 	var refresh atomic.Bool
 	var active, peak, pulls atomic.Int32

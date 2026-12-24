@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,7 +60,7 @@ func TestMacDistribution(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		err = bundle.Pack(src, bundle.Mac, version, f)
+		err = bundle.PackLevel(src, bundle.Mac, version, gzip.BestSpeed, f)
 		if e = f.Close(); e != nil || err != nil {
 			t.Fatal(err, e)
 		}

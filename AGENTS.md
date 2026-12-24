@@ -36,10 +36,11 @@
 - **跨层改动顺序**：凡涉及前后端新增配置或 RPC，先同步 `src/shared/ipc.ts`、`native/mygo/internal/biz/types.go`、`window_request.go`、`settings.go` 与 `site/demo-api.ts`，先过 `tests/tooling/ipcContract.test.ts` 再改页面或业务细节。
 - **实窗预检**：改动前端、设置或迁移逻辑后，先运行 `npm run test:window:ci`。本机从当前源码构建，跑设置与迁移用例，并与 Validate 共用 `YOUYU_VERIFY_DELIVERY=1`、`YOUYU_VERIFY_HIBERNATE=1`、`YOUYU_VERIFY_EXPANDED=1`，会聚焦窗口及切换全屏。依赖和内核已就绪时目标 30 秒内完成。此入口不替代双端竞态、产品、外观或分发门禁。
 - **提交前必跑门禁**：
-  - 基础必检：`npm run typecheck && npm run lint && npm run format:check && npm run vet && npm test && npm run test:worker` + Windows amd64 交叉编译测试与 vet（`cd native/mygo && GOOS=windows GOARCH=amd64 go test -c ./internal/biz && GOOS=windows GOARCH=amd64 go test -c . && rm -f biz.test.exe mygo.test.exe && GOOS=windows GOARCH=amd64 go vet ./...`）。
+  - 快速并行门禁：`npm run check:fast`（并行执行类型、lint、格式、vet、Vitest、Go 测试、Worker 检查与 Windows amd64 交叉编译测试/vet；带 `--full` 或 `npm run check:local` 另含 `site:build` 与 `validate:repo`）。
+  - 基础必检（完整无缓存等价入口）：`npm run typecheck && npm run lint && npm run format:check && npm run vet && npm test && npm run test:worker` + Windows amd64 交叉编译测试与 vet（`cd native/mygo && GOOS=windows GOARCH=amd64 go test -c ./internal/biz && GOOS=windows GOARCH=amd64 go test -c . && rm -f biz.test.exe mygo.test.exe && GOOS=windows GOARCH=amd64 go vet ./...`）。
   - 涉及 `src/renderer/**`、`src/shared/**` 或 `site/**`：必须跑 `npm run site:build`（有视觉变化再跑 `npm run site:screenshots`）与 `npm run validate:repo`，确保 `docs/demo/` 与生成页和提交一致。
   - 涉及原生窗口、代理或生命周期：补跑 `npm run test:race`、`npm run test:payload`、`YOUYU_VERIFY_APPEARANCE=1 YOUYU_USE_BUILT=1 npm run test:window`、`YOUYU_USE_BUILT=1 npm run test:hibernate`。
-- **产物清理**：实机验收或发版收尾后及时删除本机临时构建残留（`native/mygo/.cache/{mac,mac-check,mac-release,web,*.png,*.json}` 及根 `release/`，保留 `native/mygo/.cache/runtime/` 与 `mihomo-src/`）。
+- **产物清理**：实机验收或发版收尾后及时删除本机临时构建残留（`native/mygo/.cache/{mac,mac-check,mac-release,web,build-cache,*.png,*.json}` 及根 `release/`，保留 `native/mygo/.cache/runtime/` 与 `mihomo-src/`）。
 
 ## 构建与发布
 - 详见 `docs/release-packaging.md`。每版一个 `vX.Y.Z` 标签、一个 GitHub Release，固定 7 项公开资产（Win EXE、Mac DMG、Mac update tar.gz、两份 Ed25519 签名 feed、Mihomo 对应源码、SHA256SUMS.txt）。

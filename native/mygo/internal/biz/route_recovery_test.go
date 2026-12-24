@@ -82,6 +82,7 @@ func TestReleaseRouteScope(t *testing.T) {
 }
 
 func TestLiveReleaseRecovery(t *testing.T) {
+	t.Parallel()
 	// Both CONNECT peers terminate locally. No DNS, TLS or public CDN access.
 	chunk := strings.Repeat("s", 16<<10)
 	finish := make(chan struct{})
@@ -149,10 +150,8 @@ rules: ["MATCH,节点选择"]
 `, slow, fast, slow)
 	}))
 	t.Cleanup(server.Close)
-	original := delayTargets
-	delayTargets = []string{server.URL + "/check?1", server.URL + "/check?2"}
-	t.Cleanup(func() { delayTargets = original })
 	s, _ := realCore(t, server.URL)
+	s.mihomo.customDelayTargets = []string{server.URL + "/check?1", server.URL + "/check?2"}
 	m := s.mihomo
 	dir := filepath.Join(m.workDir(), "rulesets")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -287,6 +286,7 @@ rules: ["MATCH,节点选择"]
 }
 
 func TestLiveRouteRecovery(t *testing.T) {
+	t.Parallel()
 	var attempts, health atomic.Int32
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		attempts.Add(1)
@@ -322,10 +322,8 @@ rules: ["MATCH,节点选择"]
 		}
 	}))
 	t.Cleanup(server.Close)
-	original := delayTargets
-	delayTargets = []string{server.URL + "/check?1", server.URL + "/check?2"}
-	t.Cleanup(func() { delayTargets = original })
 	s, network := realCore(t, server.URL)
+	s.mihomo.customDelayTargets = []string{server.URL + "/check?1", server.URL + "/check?2"}
 	st := defaultSettings()
 	// Global mode exercises the selected outbound even for loopback destinations.
 	st.Mode = "global"
@@ -538,6 +536,7 @@ func TestRouteRecoveryPolicy(t *testing.T) {
 }
 
 func TestLiveNodeTrafficBoundary(t *testing.T) {
+	t.Parallel()
 	subscription, names := localSubscription(2)
 	payload := strings.Repeat("x", 32<<10)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

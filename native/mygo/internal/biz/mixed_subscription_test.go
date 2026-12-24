@@ -17,6 +17,7 @@ import (
 // Use the actual packaged core. The selected HTTP gateway and subscription
 // are loopback-only. No external account or system tunnel is involved.
 func TestLiveMixedClientSubscription(t *testing.T) {
+	t.Parallel()
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodConnect || r.Host != "mixed.invalid:80" {
 			http.Error(w, "unexpected destination", http.StatusBadGateway)
@@ -68,10 +69,8 @@ rules: ["MATCH,节点选择"]
 `, addr.Port(), private, public, r.Host, ssh, ssh)
 	}))
 	t.Cleanup(server.Close)
-	original := delayTargets
-	delayTargets = []string{server.URL + "/a", server.URL + "/b"}
-	t.Cleanup(func() { delayTargets = original })
 	s, _ := realCore(t, server.URL)
+	s.mihomo.customDelayTargets = []string{server.URL + "/a", server.URL + "/b"}
 	st := defaultSettings()
 	st.LocalSubscriptionURL, st.RuleProfile = server.URL+"/list", "subscription"
 	st.Strategy, st.SelectedNode = "manual", "via-http"
@@ -109,6 +108,7 @@ rules: ["MATCH,节点选择"]
 // Mieru and SOCKS5 host-resolution links are understood by the pinned
 // Mihomo converter. They must not invalidate the rest of a provider list.
 func TestLiveMixedClientLinks(t *testing.T) {
+	t.Parallel()
 	const links = "socks5://127.0.0.1:1#original\nsocks5h://127.0.0.1:1#resolved\nmierus://user:fixture@127.0.0.1?port=1&protocol=TCP#client"
 	encoded := base64.StdEncoding.EncodeToString([]byte(links))
 	if !isProviderList([]byte(links)) || !isProviderList([]byte(encoded)) {

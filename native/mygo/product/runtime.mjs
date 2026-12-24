@@ -5,14 +5,19 @@ import {
   closeSync,
   copyFileSync,
   cpSync,
+  mkdirSync,
+  mkdtempSync,
   openSync,
+  readdirSync,
   readSync,
   existsSync,
   readFileSync,
+  renameSync,
+  rmSync,
   statSync,
   writeFileSync
 } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 const here = resolve(import.meta.dirname, '..');
 const root = resolve(here, '../..');
@@ -80,11 +85,75 @@ export function reuseValidationBuild(verify, release) {
   return (verify || release) && process.env.GITHUB_WORKFLOW === 'Validate' && process.env.YOUYU_USE_BUILT === '1';
 }
 
+export function allowLocalBuildCache(release) {
+  if (process.env.YOUYU_NO_BUILD_CACHE === '1') return false;
+  if (process.env.GITHUB_WORKFLOW === 'Build Desktop') return false;
+  if (release && process.env.GITHUB_ACTIONS === 'true' && process.env.GITHUB_WORKFLOW !== 'Validate') return false;
+  return true;
+}
+
+export function buildCacheDir() {
+  const dir = join(here, '.cache/build-cache');
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+export function hashPaths(extra, paths) {
+  const hash = createHash('sha256');
+  hash.update(JSON.stringify(extra));
+  const files = [];
+  const walk = (target) => {
+    const stat = statSync(target);
+    if (stat.isDirectory()) {
+      for (const entry of readdirSync(target, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (entry.name === '.DS_Store') continue;
+        walk(join(target, entry.name));
+      }
+      return;
+    }
+    files.push(target);
+  };
+  for (const p of paths) walk(p);
+  for (const file of files) {
+    hash.update('\0' + relative(root, file).replaceAll('\\', '/') + '\0');
+    hash.update(readFileSync(file));
+  }
+  return hash.digest('hex');
+}
+
+function desktopWebCacheKey() {
+  const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  return hashPaths(
+    {
+      schema: 1,
+      platform: process.platform,
+      arch: process.arch,
+      version,
+      bundleWinFonts: process.platform === 'win32' || process.env.YOUYU_BUNDLE_WINDOWS_FONTS === '1'
+    },
+    [
+      join(root, 'index.html'),
+      join(here, 'tsconfig.json'),
+      join(here, 'vite.config.ts'),
+      join(root, 'scripts/renderer-csp.ts'),
+      join(root, 'src/renderer'),
+      join(root, 'src/shared')
+    ]
+  ).slice(0, 24);
+}
+
 export function buildDesktopWeb(resources, verify, release) {
   const dest = join(resources, 'web');
   if (reuseValidationBuild(verify, release) || (verify && process.env.YOUYU_USE_BUILT === '1' && !existsSync(dest))) {
     const built = join(here, '.cache', win ? 'windows/resources' : 'mac/YouYu.app/Contents/Resources', 'web');
     cpSync(built, dest, { recursive: true, errorOnExist: true, force: false });
+    return;
+  }
+  const useCache = allowLocalBuildCache(release);
+  const cachedDir = useCache ? join(buildCacheDir(), 'web-' + desktopWebCacheKey()) : '';
+  if (useCache && existsSync(join(cachedDir, 'index.html'))) {
+    rmSync(dest, { recursive: true, force: true });
+    cpSync(cachedDir, dest, { recursive: true });
     return;
   }
   const run = (tool, ...args) =>
@@ -95,6 +164,15 @@ export function buildDesktopWeb(resources, verify, release) {
     });
   run('typescript/bin/tsc', '-p', 'tsconfig.json');
   run('vite/bin/vite.js', 'build', '--config', 'vite.config.ts', '--outDir', dest);
+  if (useCache) {
+    const tmp = mkdtempSync(join(buildCacheDir(), '.web-tmp-'));
+    try {
+      cpSync(dest, tmp, { recursive: true });
+      if (!existsSync(cachedDir)) renameSync(tmp, cachedDir);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
 }
 
 export function stageRuntime(resources) {

@@ -145,6 +145,7 @@ func TestCodexRecheckAndControllerDNS(t *testing.T) {
 // Use a real mixed port and an isolated CONNECT peer. Strict process lookup
 // used to skip the domain rule and leave Waiting empty until a process rule ran.
 func TestLiveOpenAIWaitingSample(t *testing.T) {
+	t.Parallel()
 	received := make(chan struct{}, 1)
 	gate := make(chan struct{})
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

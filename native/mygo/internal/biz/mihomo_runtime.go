@@ -392,8 +392,9 @@ type MihomoProcess struct {
 	delayCache     map[string]nodeDelay
 	pendingDelays  map[string]context.Context
 	providerCache  map[string]string
-	delayTarget    string
-	delayTimeoutMs int
+	delayTarget        string
+	delayTimeoutMs     int
+	customDelayTargets []string
 }
 
 func NewMihomoProcess(binaryPath, userDataDir string, platform PlatformAdapter, logLine func(string), onUnexpectedExit func(string)) *MihomoProcess {
@@ -437,23 +438,27 @@ func (m *MihomoProcess) delayTestConfig() ([]string, int) {
 	m.cacheMu.Lock()
 	target := m.delayTarget
 	timeoutMs := m.delayTimeoutMs
+	targets := m.customDelayTargets
 	m.cacheMu.Unlock()
+	if len(targets) == 0 {
+		targets = delayTargets
+	}
 	if !validDelayTestTimeoutMs(timeoutMs) {
 		timeoutMs = defaultDelayTestTimeoutMs
 	}
 	switch target {
 	case "gstatic":
-		if len(delayTargets) >= 1 {
-			return []string{delayTargets[0]}, timeoutMs
+		if len(targets) >= 1 {
+			return []string{targets[0]}, timeoutMs
 		}
 		return []string{secureHealthCheckURL}, timeoutMs
 	case "cloudflare":
-		if len(delayTargets) >= 2 {
-			return []string{delayTargets[1]}, timeoutMs
+		if len(targets) >= 2 {
+			return []string{targets[1]}, timeoutMs
 		}
 		return []string{secureCloudflareHealthCheckURL}, timeoutMs
 	default:
-		return slices.Clone(delayTargets), timeoutMs
+		return slices.Clone(targets), timeoutMs
 	}
 }
 

@@ -11,16 +11,16 @@
   6. `SHA256SUMS.txt`（其余 6 项按名称排序的 SHA256）
 
 ## CI 与环境
-- `Validate`（`checks` + `windows-cleanup` + `desktop` 双端原生验证）：`ubuntu-latest` 跑静态检查/Vitest/官网/Worker；双端分别校验内核、跑竞态测试、实窗检查与分发形态打包验证。
-- 仅 Validate 复用内核。缓存按系统、架构、Go 版本、依赖、清单、补丁、构建脚本及源码归档工具精确匹配。命中后仍执行网络预检、`validate:mihomo` 和对应源码的回环测试。实窗与模拟分发在同一任务内复用已验收的前端资源，Mac 还复用平台工具和图标。验收程序和带更新公钥的分发程序分别链接、验包。
+- `Validate`（`plan` + 并行 `checks` + 双端 3 路并行原生验证 `core`/`window`/`dist`）：`ubuntu-latest` 并发跑静态检查/Vitest/官网/Worker，并按变更路径判定是否跳过原生桌面任务（仅改 `docs/`、`site/`、`cloudflare/` 或根目录 `*.md` 时跳过；凡含 `package.json` 或代码变更必跑全量双端）；双端各分 `core`（vet/内核校验/竞态/载荷/安装周期与 Windows PowerShell 边界）、`window`（实窗/休眠/产品验收）、`dist`（分发打包与安装/挂载回退及 Mac 隧道身份核验）三路并发。
+- 仅 Validate 复用内核。缓存按系统、架构、Go 版本、依赖、清单、补丁、构建脚本及源码归档工具精确匹配。命中后仍执行网络预检、`validate:mihomo` 和对应源码的回环测试。本地与 Validate 的前端/平台辅助组件按输入 SHA256 在 `.cache/build-cache` 增量复用；正式构建工作流关闭所有跨任务与本地缓存。
 - 正式构建和签名任务关闭 Actions 的 Go 与 npm 缓存，不读取 Validate 产物。双端从标签源码独立构建内核，安装与回退检查通过后才上传。
-- `Build Desktop`（push `v*.*.*` 触发）：核对 tag 与已通过 `Validate` 的 `main` 提交一致 → 双端打包并验证安装/挂载回退 → `assemble` 用 `desktop-update` 环境的 `YOUYU_UPDATE_PRIVATE_KEY` 签署更新描述并封存 `release/`。
+- `Build Desktop`（push `v*.*.*` 触发）：`ready` 核对 tag 与 `main` 提交一致后，双端干净 `build` 与无密钥 `validate-gate`（等待同提交 `Validate` 在 `main` 通过）并行运行；仅两者全绿后 `assemble` 才进入 `desktop-update` 环境使用 `YOUYU_UPDATE_PRIVATE_KEY` 签署更新描述并封存 `release/`。
 - `Publish GitHub Release`（手动 dispatch）：下载同次签名产物 → `release:verify` → 创建并公开 Release → `release:verify:remote`。
 - GitHub Environment 策略：`mac-arm64`、`windows-x64`、`desktop-update` 匹配 `v2.*` 标签；`desktop-release` 匹配 `main` 与 `v2.*` 标签。
 - `Check Mac TUN`：仅在需要真实提权验证 macOS XPC/TUN 路由时从 `main` 手动触发一次性托管 Mac。
 
 ## 发版步骤
-1. 更新 `package.json`、`package-lock.json`、`site/published.json`、`CHANGELOG.md`、`LOG.md`，执行 `npm run site:build`（界面有视觉变更时再执行 `npm run site:screenshots` 刷新 14 张明/暗截图与社交封面）与本地检查后推送 `main`。
+1. 更新 `package.json`、`package-lock.json`、`site/published.json`、`CHANGELOG.md`、`LOG.md`，执行 `npm run site:build`（界面有视觉变更时再执行 `npm run site:screenshots` 刷新 14 张明/暗截图与社交封面）与本地检查后推送 `main`（可同时推送 `vX.Y.Z` 标签让 `Validate` 与干净 `Build Desktop` 并行，或等 `Validate` 通过后再推标签）。
 2. 等 `Validate` 在该提交通过，推送对应 `vX.Y.Z` 标签触发 `Build Desktop`。
 3. `Build Desktop` 通过后触发 `Publish GitHub Release` 公开 7 项资产。
 4. 本地下载 7 项已发布资产到 `release/`，运行：

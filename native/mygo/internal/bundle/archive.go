@@ -16,7 +16,13 @@ import (
 
 // Pack writes a single application, without user data, into an archive that
 // can also be read by the previous Mac updater.
-func Pack(dir, target, version string, w io.Writer) (err error) {
+func Pack(dir, target, version string, w io.Writer) error {
+	return PackLevel(dir, target, version, gzip.BestCompression, w)
+}
+
+// PackLevel writes the same single-member tar.gz archive with the caller's
+// gzip compression level so test round-trips do not pay BestCompression cost.
+func PackLevel(dir, target, version string, level int, w io.Writer) (err error) {
 	root, err := openBundle(dir, target)
 	if err != nil {
 		return err
@@ -25,7 +31,7 @@ func Pack(dir, target, version string, w io.Writer) (err error) {
 	if _, err = inspectBuild(root, target, version); err != nil {
 		return err
 	}
-	gz, err := gzip.NewWriterLevel(w, gzip.BestCompression)
+	gz, err := gzip.NewWriterLevel(w, level)
 	if err != nil {
 		return err
 	}

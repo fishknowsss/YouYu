@@ -630,6 +630,7 @@ func TestMihomoRuntimeOptionsFixedFirstFieldMatchesYouYuPolicy(t *testing.T) {
 }
 
 func TestLiveSystemProxyDisabledAndAdBlockReload(t *testing.T) {
+	t.Parallel()
 	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "proxies:\n  - {name: local-a, type: direct}\nproxy-groups:\n  - {name: 节点选择, type: select, proxies: [local-a]}\nrules: [\"MATCH,节点选择\"]\n")
 	}))

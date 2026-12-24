@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { delimiter, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { delimiter, join, relative, resolve } from 'node:path';
 import { sha256, verifiedRuntime } from '../native/mygo/product/runtime.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -34,6 +34,33 @@ const macBin = join(app, 'Contents/MacOS/YouYu');
 const resources = win ? join(native, '.cache/windows/resources') : join(app, 'Contents/Resources');
 const build = () => (win ? script('windows', 'build') : script('package'));
 const go = (...args) => run('go', args);
+
+function findYouyuCheckPackages() {
+  const testDirs = new Set();
+  const buildDirs = new Set();
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.') || entry.name === 'testdata' || entry.name === 'vendor') continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!entry.name.endsWith('.go')) continue;
+      const head = readFileSync(full, 'utf8').slice(0, 256);
+      if (!/^\/\/go:build\s+.*\byouyucheck\b/m.test(head)) continue;
+      const rel = relative(native, dir).replaceAll('\\', '/');
+      const pkg = rel ? './' + rel : '.';
+      if (entry.name.endsWith('_test.go')) testDirs.add(pkg);
+      else buildDirs.add(pkg);
+    }
+  };
+  walk(native);
+  return {
+    testPackages: [...testDirs].sort(),
+    buildOnlyPackages: [...buildDirs].filter((pkg) => !testDirs.has(pkg)).sort()
+  };
+}
 
 if (
   win &&
@@ -142,6 +169,10 @@ switch (action) {
         if (!built) script('package', '--check');
         script('check');
         process.env.YOUYU_TEST_APP_DIR = app;
+        const macTestFilter =
+          process.env.YOUYU_SKIP_TEMP_MAC_DIST === '1'
+            ? '^TestMacInstallLifecycle$'
+            : '^TestMac(InstallLifecycle|Distribution)$';
         go(
           'test',
           '-count=1',
@@ -149,7 +180,7 @@ switch (action) {
           '-ldflags',
           '-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=studio.youyu.mac.updatecheck',
           '-run',
-          '^TestMac(InstallLifecycle|Distribution)$',
+          macTestFilter,
           '.'
         );
       }
@@ -162,7 +193,11 @@ switch (action) {
       opts.push('-coverprofile=' + join(root, 'coverage/desktop.out'));
     }
     go(...opts, './...');
-    if (action === 'test') go('test', '-tags', 'youyucheck', '-count=1', './...');
+    if (action === 'test') {
+      const { testPackages, buildOnlyPackages } = findYouyuCheckPackages();
+      if (testPackages.length > 0) go('test', '-tags', 'youyucheck', '-count=1', ...testPackages);
+      if (buildOnlyPackages.length > 0) go('build', '-tags', 'youyucheck', ...buildOnlyPackages);
+    }
     break;
   }
   default:

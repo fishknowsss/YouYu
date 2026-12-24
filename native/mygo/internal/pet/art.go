@@ -72,19 +72,18 @@ func Open(ctx context.Context, web fs.FS, order PixelOrder) (*Art, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Art{order: order}
-	a.glyph.ink.R, a.glyph.ink.G, a.glyph.ink.B = 111, 72, 168
-	if order == BGRA {
-		a.glyph.ink.R, a.glyph.ink.B = a.glyph.ink.B, a.glyph.ink.R
+	var meta struct {
+		Images map[string]string
 	}
-	if err = json.Unmarshal(data, &a.catalog); err != nil {
+	if err = json.Unmarshal(data, &meta); err != nil {
 		return nil, err
 	}
+	sheets := make(map[string]image.Image, 2)
 	for _, key := range []string{"main", "extra"} {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		f, err := web.Open(a.Images[key])
+		f, err := web.Open(meta.Images[key])
 		if err != nil {
 			return nil, err
 		}
@@ -93,7 +92,29 @@ func Open(ctx context.Context, web fs.FS, order PixelOrder) (*Art, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err = a.loadFrames(ctx, key, img); err != nil {
+		sheets[key] = img
+	}
+	return openWithSheets(ctx, data, sheets, order)
+}
+
+func openWithSheets(ctx context.Context, data []byte, sheets map[string]image.Image, order PixelOrder) (*Art, error) {
+	a := &Art{order: order}
+	a.glyph.ink.R, a.glyph.ink.G, a.glyph.ink.B = 111, 72, 168
+	if order == BGRA {
+		a.glyph.ink.R, a.glyph.ink.B = a.glyph.ink.B, a.glyph.ink.R
+	}
+	if err := json.Unmarshal(data, &a.catalog); err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"main", "extra"} {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		img, ok := sheets[key]
+		if !ok || img == nil {
+			return nil, errors.New("桌宠图集不可用")
+		}
+		if err := a.loadFrames(ctx, key, img); err != nil {
 			return nil, err
 		}
 	}

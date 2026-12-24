@@ -776,6 +776,7 @@ func TestCustomMixedPortConflictAndAllowLanConfig(t *testing.T) {
 }
 
 func TestLiveAllowLanCustomPortAndManualProfile(t *testing.T) {
+	t.Parallel()
 	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Subscription-Userinfo", "upload=111; download=222; total=999999; expire=1999999999")
 		fmt.Fprint(w, "proxies:\n  - {name: local-a, type: direct}\n  - {name: local-b, type: direct}\nproxy-groups:\n  - {name: 节点选择, type: select, proxies: [local-a, local-b]}\nrules: [\"MATCH,节点选择\"]\n")

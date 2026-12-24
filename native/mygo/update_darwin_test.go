@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -153,7 +154,7 @@ func TestMacInstallLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	hash := sha256.New()
-	if err = bundle.Pack(candidate, bundle.Mac, next, io.MultiWriter(file, hash)); err != nil {
+	if err = bundle.PackLevel(candidate, bundle.Mac, next, gzip.BestSpeed, io.MultiWriter(file, hash)); err != nil {
 		file.Close()
 		t.Fatal(err)
 	}

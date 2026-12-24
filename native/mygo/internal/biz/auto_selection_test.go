@@ -11,6 +11,7 @@ import (
 )
 
 func TestLiveAutomaticChoice(t *testing.T) {
+	t.Parallel()
 	var hold, slowSecond atomic.Bool
 	var requests atomic.Int64
 	entered := make(chan struct{}, delayTestConcurrency*2)

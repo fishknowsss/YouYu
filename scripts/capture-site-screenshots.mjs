@@ -1,11 +1,13 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
+const execFileAsync = promisify(execFile);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const docsDir = join(root, 'docs');
 const screenshotsDir = join(docsDir, 'screenshots', 'mac');
@@ -64,12 +66,16 @@ function findWebpEncoder() {
   throw new Error('未找到 cwebp 或 ffmpeg，无法导出 WebP 截图。');
 }
 
-function encodeWebp(encoder, inputPng, outputWebp) {
+async function encodeWebp(encoder, inputPng, outputWebp) {
   if (encoder === 'cwebp') {
-    execFileSync('cwebp', ['-quiet', '-q', '90', '-m', '6', inputPng, '-o', outputWebp]);
+    await execFileAsync('cwebp', ['-quiet', '-q', '90', '-m', '6', inputPng, '-o', outputWebp], { windowsHide: true });
     return;
   }
-  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', inputPng, '-c:v', 'libwebp', '-quality', '90', outputWebp]);
+  await execFileAsync(
+    'ffmpeg',
+    ['-y', '-loglevel', 'error', '-i', inputPng, '-c:v', 'libwebp', '-quality', '90', outputWebp],
+    { windowsHide: true }
+  );
 }
 
 function startStaticServer(baseDir) {
@@ -215,15 +221,6 @@ class CdpClient {
   }
 }
 
-async function resolvePageWsUrl(browserWsUrl) {
-  const { origin } = new URL(browserWsUrl.replace(/^ws:/, 'http:'));
-  const response = await fetch(`${origin}/json/list`);
-  const targets = await response.json();
-  const page = targets.find((item) => item.type === 'page' && item.webSocketDebuggerUrl);
-  if (!page) throw new Error('未找到可用的 Chrome Page target');
-  return page.webSocketDebuggerUrl;
-}
-
 async function waitForDemoReady(cdp, mode) {
   const expectedShell = mode === 'easy' ? '.easy-shell' : '.advanced-shell';
   const expression = `(async () => {
@@ -231,7 +228,7 @@ async function waitForDemoReady(cdp, mode) {
     while (Date.now() < deadline) {
       const shell = document.querySelector(${JSON.stringify(expectedShell)});
       if (shell && !document.documentElement.dataset.demoTransition) break;
-      await new Promise((r) => setTimeout(r, 40));
+      await new Promise((r) => setTimeout(r, 30));
     }
     if (document.fonts && document.fonts.ready) await document.fonts.ready;
     const imgs = [...document.querySelectorAll('img')];
@@ -243,7 +240,17 @@ async function waitForDemoReady(cdp, mode) {
         })
       )
     );
-    await new Promise((r) => setTimeout(r, 550));
+    const finiteAnimations = (document.getAnimations?.() || []).filter((anim) => {
+      const timing = anim.effect?.getComputedTiming?.();
+      return timing && Number.isFinite(timing.endTime);
+    });
+    if (finiteAnimations.length > 0) {
+      await Promise.race([
+        Promise.allSettled(finiteAnimations.map((a) => a.finished)),
+        new Promise((r) => setTimeout(r, 550))
+      ]);
+    }
+    await new Promise((r) => setTimeout(r, 200));
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     return Boolean(document.querySelector(${JSON.stringify(expectedShell)}));
   })()`;
@@ -256,11 +263,32 @@ async function waitForDemoReady(cdp, mode) {
 async function waitForSvgReady(cdp) {
   const expression = `(async () => {
     if (document.fonts && document.fonts.ready) await document.fonts.ready;
-    await new Promise((r) => setTimeout(r, 350));
+    await new Promise((r) => setTimeout(r, 150));
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     return true;
   })()`;
   await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+}
+
+function createLimiter(limit) {
+  let active = 0;
+  const waiting = [];
+  return (fn) =>
+    new Promise((resolveTask, rejectTask) => {
+      const start = () => {
+        active++;
+        Promise.resolve()
+          .then(fn)
+          .then(resolveTask, rejectTask)
+          .finally(() => {
+            active--;
+            const next = waiting.shift();
+            if (next) next();
+          });
+      };
+      if (active < limit) start();
+      else waiting.push(start);
+    });
 }
 
 async function run() {
@@ -276,60 +304,104 @@ async function run() {
 
   const { server, port } = await startStaticServer(docsDir);
   const { child, wsUrlPromise } = launchHeadlessChrome(chromePath, userDataDir);
-  let cdp;
+  let browserCdp;
 
   try {
     const browserWsUrl = await wsUrlPromise;
-    const pageWsUrl = await resolvePageWsUrl(browserWsUrl);
-    cdp = await CdpClient.connect(pageWsUrl);
-    await cdp.send('Page.enable');
-    await cdp.send('Runtime.enable');
+    const debugOrigin = new URL(browserWsUrl).host;
+    browserCdp = await CdpClient.connect(browserWsUrl);
 
+    const jobs = [];
     for (const theme of themes) {
-      await cdp.send('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-color-scheme', value: theme }]
-      });
-      await cdp.send('Emulation.setDeviceMetricsOverride', {
-        width: 900,
-        height: 600,
-        deviceScaleFactor: 2,
-        mobile: false
-      });
-
-      for (const scene of scenes) {
-        const url = `http://127.0.0.1:${port}/demo/index.html?mode=${scene.mode}&page=${scene.page}&theme=${theme}`;
-        const loaded = cdp.once('Page.loadEventFired');
-        await cdp.send('Page.navigate', { url });
-        await loaded;
-        await waitForDemoReady(cdp, scene.mode);
-
-        const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
-        const pngPath = join(workDir, `${scene.slug}-${theme}.png`);
-        const webpPath = join(screenshotsDir, `${scene.slug}-${theme}.webp`);
-        await writeFile(pngPath, Buffer.from(shot.data, 'base64'));
-        encodeWebp(encoder, pngPath, webpPath);
-        console.log(`captured docs/screenshots/mac/${scene.slug}-${theme}.webp`);
-      }
+      for (const scene of scenes) jobs.push({ kind: 'scene', theme, scene });
     }
+    jobs.push({ kind: 'cover' });
 
-    await cdp.send('Emulation.setEmulatedMedia', {
-      features: [{ name: 'prefers-color-scheme', value: 'light' }]
-    });
-    await cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: 1200,
-      height: 630,
-      deviceScaleFactor: 1,
-      mobile: false
-    });
-    const coverLoaded = cdp.once('Page.loadEventFired');
-    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/assets/social-cover.svg` });
-    await coverLoaded;
-    await waitForSvgReady(cdp);
-    const coverShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
-    await writeFile(socialCoverPng, Buffer.from(coverShot.data, 'base64'));
-    console.log('captured docs/assets/social-cover.png');
+    const pageWorkers = Math.min(6, Math.max(2, availableParallelism()), jobs.length);
+    const limitEncode = createLimiter(Math.max(2, availableParallelism()));
+    const encodePromises = [];
+    const queue = [...jobs];
+
+    const runWorker = async () => {
+      const { targetId } = await browserCdp.send('Target.createTarget', { url: 'about:blank' });
+      const pageCdp = await CdpClient.connect(`ws://${debugOrigin}/devtools/page/${targetId}`);
+      try {
+        await pageCdp.send('Page.enable');
+        await pageCdp.send('Runtime.enable');
+        let lastMetrics = '';
+        let lastTheme = '';
+
+        while (queue.length > 0) {
+          const job = queue.shift();
+          if (!job) break;
+          if (job.kind === 'scene') {
+            if (lastTheme !== job.theme) {
+              await pageCdp.send('Emulation.setEmulatedMedia', {
+                features: [{ name: 'prefers-color-scheme', value: job.theme }]
+              });
+              lastTheme = job.theme;
+            }
+            if (lastMetrics !== 'scene') {
+              await pageCdp.send('Emulation.setDeviceMetricsOverride', {
+                width: 900,
+                height: 600,
+                deviceScaleFactor: 2,
+                mobile: false
+              });
+              lastMetrics = 'scene';
+            }
+            const url = `http://127.0.0.1:${port}/demo/index.html?mode=${job.scene.mode}&page=${job.scene.page}&theme=${job.theme}`;
+            const loaded = pageCdp.once('Page.loadEventFired');
+            await pageCdp.send('Page.navigate', { url });
+            await loaded;
+            await waitForDemoReady(pageCdp, job.scene.mode);
+
+            const shot = await pageCdp.send('Page.captureScreenshot', { format: 'png' });
+            const pngPath = join(workDir, `${job.scene.slug}-${job.theme}.png`);
+            const webpPath = join(screenshotsDir, `${job.scene.slug}-${job.theme}.webp`);
+            await writeFile(pngPath, Buffer.from(shot.data, 'base64'));
+            const label = `docs/screenshots/mac/${job.scene.slug}-${job.theme}.webp`;
+            encodePromises.push(
+              limitEncode(async () => {
+                await encodeWebp(encoder, pngPath, webpPath);
+                console.log(`captured ${label}`);
+              })
+            );
+          } else {
+            if (lastTheme !== 'light') {
+              await pageCdp.send('Emulation.setEmulatedMedia', {
+                features: [{ name: 'prefers-color-scheme', value: 'light' }]
+              });
+              lastTheme = 'light';
+            }
+            if (lastMetrics !== 'cover') {
+              await pageCdp.send('Emulation.setDeviceMetricsOverride', {
+                width: 1200,
+                height: 630,
+                deviceScaleFactor: 1,
+                mobile: false
+              });
+              lastMetrics = 'cover';
+            }
+            const coverLoaded = pageCdp.once('Page.loadEventFired');
+            await pageCdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/assets/social-cover.svg` });
+            await coverLoaded;
+            await waitForSvgReady(pageCdp);
+            const coverShot = await pageCdp.send('Page.captureScreenshot', { format: 'png' });
+            await writeFile(socialCoverPng, Buffer.from(coverShot.data, 'base64'));
+            console.log('captured docs/assets/social-cover.png');
+          }
+        }
+      } finally {
+        pageCdp.close();
+        await browserCdp.send('Target.closeTarget', { targetId }).catch(() => {});
+      }
+    };
+
+    await Promise.all(Array.from({ length: pageWorkers }, runWorker));
+    await Promise.all(encodePromises);
   } finally {
-    cdp?.close();
+    browserCdp?.close();
     if (child.exitCode === null) {
       const exited = new Promise((resolveExit) => {
         child.once('exit', resolveExit);

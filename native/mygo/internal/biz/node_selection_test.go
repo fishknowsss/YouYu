@@ -56,6 +56,7 @@ func TestCatalogRowsStayImmutable(t *testing.T) {
 }
 
 func TestLiveNodeSelection(t *testing.T) {
+	t.Parallel()
 	var replaced atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/list" {
@@ -77,10 +78,8 @@ rules: ["MATCH,节点选择"]
 `, name, name, r.Host, name)
 	}))
 	t.Cleanup(server.Close)
-	original := delayTargets
-	delayTargets = []string{server.URL + "/a", server.URL + "/b"}
-	t.Cleanup(func() { delayTargets = original })
 	svc, _ := realCore(t, server.URL)
+	svc.mihomo.customDelayTargets = []string{server.URL + "/a", server.URL + "/b"}
 	m := svc.mihomo
 	meter := &countController{RoundTripper: m.httpClient.Transport}
 	m.httpClient.Transport = meter
@@ -200,6 +199,7 @@ rules: ["MATCH,节点选择"]
 }
 
 func TestLivePinnedSelectionRollback(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/list" {
 			w.WriteHeader(204)
@@ -237,6 +237,7 @@ rules: ["MATCH,节点选择"]
 }
 
 func TestLiveGlobalSelection(t *testing.T) {
+	t.Parallel()
 	var plain atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, "proxies:\n  - {name: local-a, type: direct}\n  - {name: local-b, type: direct}")

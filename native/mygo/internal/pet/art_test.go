@@ -2,18 +2,24 @@ package pet
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/image/webp"
 )
 
 func TestPoseLimits(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"idle", "wave", "walkRight", "fallRecover", "bottomAngry", "bottomDizzy", "jump", "edgeLeft", "edgeRight", "liftHold"} {
 		_, next := placement(name, 2*time.Second, false)
 		if next != 0 {
@@ -36,6 +42,51 @@ func TestPoseLimits(t *testing.T) {
 	}
 }
 
+type cachedAtlas struct {
+	data   []byte
+	sheets map[string]image.Image
+}
+
+var (
+	atlasCacheMu sync.Mutex
+	atlasCache   = map[string]*cachedAtlas{}
+)
+
+func loadCachedAtlas(path string) (*cachedAtlas, error) {
+	atlasCacheMu.Lock()
+	defer atlasCacheMu.Unlock()
+	if cached, ok := atlasCache[path]; ok {
+		return cached, nil
+	}
+	web := os.DirFS(path)
+	data, err := fs.ReadFile(web, "assets/pet.json")
+	if err != nil {
+		return nil, err
+	}
+	var meta struct {
+		Images map[string]string
+	}
+	if err = json.Unmarshal(data, &meta); err != nil {
+		return nil, err
+	}
+	sheets := make(map[string]image.Image, 2)
+	for _, key := range []string{"main", "extra"} {
+		f, err := web.Open(meta.Images[key])
+		if err != nil {
+			return nil, err
+		}
+		img, err := webp.Decode(f)
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		sheets[key] = img
+	}
+	cached := &cachedAtlas{data: data, sheets: sheets}
+	atlasCache[path] = cached
+	return cached, nil
+}
+
 func testArt(t testing.TB) *Art {
 	return testOrder(t, RGBA)
 }
@@ -46,13 +97,18 @@ func testOrder(t testing.TB, order PixelOrder) *Art {
 	if path == "" {
 		t.Skip("requires a built desktop web directory")
 	}
-	a, err := Open(t.Context(), os.DirFS(path), order)
+	cached, err := loadCachedAtlas(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := openWithSheets(t.Context(), cached.data, cached.sheets, order)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return a
 }
 func TestAtlasPlayback(t *testing.T) {
+	t.Parallel()
 	a := testArt(t)
 	states := []string{"idle", "happy", "focusWait", "wave", "walkLeft", "walkRight", "drag", "liftHold", "jump", "fallRecover", "bottomDizzy", "bottomAngry", "edgeLeft", "edgeRight", "edgeLeftBlink", "edgeRightBlink", "edgeLeftSleep", "edgeRightSleep", "topSleep", "bottomSleep", "rewardObserve", "comfortSad", "annoyed", "sleepWake"}
 	if len(states) != len(a.States) {
@@ -106,6 +162,7 @@ func TestAtlasPlayback(t *testing.T) {
 }
 
 func TestSurfaceOrderAndReuse(t *testing.T) {
+	t.Parallel()
 	mac, win := testOrder(t, RGBA), testOrder(t, BGRA)
 	for _, dpi := range []float64{1, 1.5, 2, 1} {
 		for _, name := range []string{"idle", "happy", "focusWait", "edgeLeftSleep", "edgeRightSleep", "bottomSleep", "wave"} {
@@ -131,6 +188,7 @@ func TestSurfaceOrderAndReuse(t *testing.T) {
 }
 
 func TestFocusPreservesSprite(t *testing.T) {
+	t.Parallel()
 	a := testArt(t)
 	for _, dpi := range []float64{1, 1.5, 2} {
 		for _, name := range []string{"idle", "wave", "edgeRight", "topSleep", "bottomSleep"} {

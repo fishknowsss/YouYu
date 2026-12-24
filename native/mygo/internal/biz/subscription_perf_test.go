@@ -28,6 +28,7 @@ func (p *launchCounter) StartChildProcess(cmd *exec.Cmd) (func(), error) {
 }
 
 func TestLiveBootAdmission(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if requests.Add(1) == 1 {
@@ -123,6 +124,7 @@ func (p *canceledClaim) RestoreSystemProxy(context.Context, string) error {
 }
 
 func TestLiveEasyStart(t *testing.T) {
+	t.Parallel()
 	var gets atomic.Int32
 	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gets.Add(1)
@@ -162,6 +164,7 @@ func TestLiveEasyStart(t *testing.T) {
 }
 
 func TestLiveConnectAndRefresh(t *testing.T) {
+	t.Parallel()
 	var gets atomic.Int32
 	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := gets.Add(1)
@@ -196,6 +199,7 @@ func TestLiveConnectAndRefresh(t *testing.T) {
 }
 
 func TestLiveStoppedRefresh(t *testing.T) {
+	t.Parallel()
 	var gets atomic.Int32
 	var invalid atomic.Bool
 	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -273,6 +277,7 @@ func TestLiveStoppedRefresh(t *testing.T) {
 }
 
 func TestLiveRefreshLeavesControlsAvailable(t *testing.T) {
+	t.Parallel()
 	const tag = `"first"`
 	saved, superseded := make(chan struct{}), make(chan struct{})
 	var requests atomic.Int32
@@ -410,6 +415,7 @@ func TestLiveRefreshLeavesControlsAvailable(t *testing.T) {
 }
 
 func TestLiveConditionalRefresh(t *testing.T) {
+	t.Parallel()
 	const tag = `"accepted"`
 	var bodies, conditional, providers atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

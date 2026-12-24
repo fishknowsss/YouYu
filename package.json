@@ -27,6 +27,8 @@
     "lint": "eslint --config scripts/eslint.config.js . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "check:fast": "node scripts/verify-local.mjs",
+    "check:local": "node scripts/verify-local.mjs --full",
     "test:worker": "node --import tsx --import ./cloudflare/youyu-traffic/test/textModuleHook.mjs --test cloudflare/youyu-traffic/test/*.test.mjs cloudflare/youyu-download/test/*.test.mjs",
     "typecheck:worker": "tsc -p cloudflare/youyu-traffic/tsconfig.json && tsc -p cloudflare/youyu-traffic/tsconfig.admin.json && tsc -p cloudflare/youyu-download/tsconfig.json",
     "build:worker": "wrangler deploy --config cloudflare/youyu-traffic/wrangler.toml --dry-run --outdir out/worker && wrangler deploy --config cloudflare/youyu-download/wrangler.toml --dry-run --outdir out/worker-download",

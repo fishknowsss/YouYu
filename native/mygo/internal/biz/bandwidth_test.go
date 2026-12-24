@@ -14,6 +14,7 @@ import (
 // A CONNECT endpoint stops the test at the local TLS boundary. Nothing is
 // forwarded. The TLS and byte-count success path runs in the upstream module.
 func TestLiveBandwidthIsolation(t *testing.T) {
+	t.Parallel()
 	var attempts, regions atomic.Int32
 	started, closed := make(chan struct{}, 1), make(chan struct{}, 1)
 	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

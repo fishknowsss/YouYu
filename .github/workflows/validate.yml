@@ -14,6 +14,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      desktop: ${{ steps.scope.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine validation scope
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            files="$(git diff --name-only "$base...$GITHUB_SHA")"
+          else
+            base="${{ github.event.before }}"
+            if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+              echo "desktop=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            files="$(git diff --name-only "$base..$GITHUB_SHA")"
+          fi
+          if [ -z "$files" ]; then
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if printf '%s\n' "$files" | grep -Evq '^(docs/|site/|cloudflare/|[^/]+\.md$)'; then
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "desktop=false" >> "$GITHUB_OUTPUT"
+          fi
+
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -28,46 +68,35 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm run format:check
       - run: npm run site:build
       - run: npm run validate:repo
       - name: Check generated files against commit
         run: |
           git diff --exit-code
           node -e "if(require('node:child_process').execSync('git ls-files -o --exclude-standard').length)process.exit(1)"
-      - run: npx vitest run --config scripts/vitest.config.ts
-      - run: npm run test:worker
-      - run: npm run typecheck:worker
-      - run: npm run build:worker
-
-  windows-cleanup:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    env:
-      GOTOOLCHAIN: local
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        with:
-          go-version: '1.27.5'
-          cache: false
-      - name: Windows PowerShell 5.1 self-removal boundary
-        shell: cmd
-        run: |
-          set "PSModulePath="
-          set "PSModuleAnalysisCachePath="
-          set "YOUYU_PS_BOUNDARY=1"
-          go -C native/mygo test -count=1 -v -run "TestRetiringMappedImage|TestPowerShell51CleanupEnvironment" ./internal/install
+      - name: Run static, Vitest and Worker checks in parallel
+        run: node scripts/verify-local.mjs --ci-checks
 
   desktop:
+    needs: plan
+    if: needs.plan.outputs.desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15]
+        include:
+          - os: windows-latest
+            lane: core
+          - os: windows-latest
+            lane: window
+          - os: windows-latest
+            lane: dist
+          - os: macos-15
+            lane: core
+          - os: macos-15
+            lane: window
+          - os: macos-15
+            lane: dist
+    name: desktop (${{ matrix.os }}, ${{ matrix.lane }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -90,9 +119,13 @@ jobs:
             native/mygo/go.mod
             native/mygo/go.sum
             resources/mihomo/manifest.json
-      - run: npm ci
-      - run: go -C native/mygo mod download
-      - run: npm run vet
+      - name: Install dependencies
+        shell: bash
+        run: |
+          go -C native/mygo mod download &
+          modules=$!
+          npm ci
+          wait "$modules"
       - name: Restore validated Mihomo runtime
         id: runtime
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -103,15 +136,31 @@ jobs:
         if: steps.runtime.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: npm run release:network:preflight
-        if: steps.runtime.outputs.cache-hit == 'true'
+      - name: Vet, preflight and validate Mihomo
+        if: matrix.lane == 'core'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: npm run validate:mihomo
-        env:
           YOUYU_TEST_CACHED_SOURCE: ${{ steps.runtime.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          npm run vet &
+          p_vet=$!
+          if [ "${{ steps.runtime.outputs.cache-hit }}" = "true" ]; then
+            npm run release:network:preflight &
+            p_pre=$!
+          else
+            p_pre=""
+          fi
+          npm run validate:mihomo &
+          p_val=$!
+          rc=0
+          wait "$p_vet" || rc=1
+          if [ -n "$p_pre" ]; then wait "$p_pre" || rc=1; fi
+          wait "$p_val" || rc=1
+          exit "$rc"
       - name: Save validated Mihomo runtime
-        if: steps.runtime.outputs.cache-hit != 'true'
+        if: matrix.lane == 'core' && steps.runtime.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: native/mygo/.cache/runtime
@@ -123,31 +172,53 @@ jobs:
           if not exist "%RUNNER_TEMP%\" exit /b 1
           echo TMP=%RUNNER_TEMP%>>"%GITHUB_ENV%"
           echo TEMP=%RUNNER_TEMP%>>"%GITHUB_ENV%"
+
+      # --- lane: core ---
       - run: npm run test:race
+        if: matrix.lane == 'core'
       - run: npm run test:payload
-        id: payload
+        if: matrix.lane == 'core'
+      - name: Windows PowerShell 5.1 self-removal boundary
+        if: matrix.lane == 'core' && runner.os == 'Windows'
+        shell: cmd
+        run: |
+          set "PSModulePath="
+          set "PSModuleAnalysisCachePath="
+          set "YOUYU_PS_BOUNDARY=1"
+          go -C native/mygo test -count=1 -v -run "TestRetiringMappedImage|TestPowerShell51CleanupEnvironment" ./internal/install
+      - name: Mac install lifecycle
+        if: matrix.lane == 'core' && runner.os == 'macOS'
+        run: |
+          set -eu
+          export YOUYU_TEST_APP_DIR="$GITHUB_WORKSPACE/native/mygo/.cache/mac/YouYu.app"
+          go -C native/mygo test -count=1 -v \
+            -ldflags '-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=studio.youyu.mac.updatecheck' \
+            -run '^TestMacInstallLifecycle$' .
+
+      # --- lane: window ---
+      - run: npm run build
+        if: matrix.lane == 'window'
       - name: Window, recovery and hibernation
-        if: ${{ !cancelled() && steps.payload.outcome == 'success' }}
+        if: matrix.lane == 'window'
         run: npm run test:window:ci
         env:
           YOUYU_USE_BUILT: '1'
       - name: Windows product smoke
-        if: ${{ !cancelled() && runner.os == 'Windows' && steps.payload.outcome == 'success' }}
+        if: matrix.lane == 'window' && runner.os == 'Windows'
         run: npm run test:product
         env:
           YOUYU_USE_BUILT: '1'
           YOUYU_SAMPLE_PET: '1'
-      - name: Mac product suite
-        if: runner.os == 'macOS'
-        run: npm run test:mac:suite
-        env:
-          YOUYU_USE_BUILT: '1'
+      - name: Mac product service checks
+        if: matrix.lane == 'window' && runner.os == 'macOS'
+        run: node native/mygo/product/check.mjs
+
+      # --- lane: dist ---
       - name: Build release package
+        if: matrix.lane == 'dist'
         run: npm run dist:desktop
-        env:
-          YOUYU_USE_BUILT: '1'
       - name: Verify packaged Windows installer and rollback
-        if: runner.os == 'Windows'
+        if: matrix.lane == 'dist' && runner.os == 'Windows'
         shell: cmd
         run: |
           set "PSModulePath="
@@ -156,12 +227,12 @@ jobs:
           if not exist "%YOUYU_TEST_SETUP%" exit /b 1
           call npm run test:install
       - name: Verify packaged Mac DMG and update rollback
-        if: runner.os == 'macOS'
+        if: matrix.lane == 'dist' && runner.os == 'macOS'
         run: |
           set -eu
           export YOUYU_TEST_MAC_DIST="$GITHUB_WORKSPACE/out/desktop/mac-arm64"
           export YOUYU_TEST_MAC_VERSION="$(node -p "require('./package.json').version")"
           go -C native/mygo test -count=1 -v -run '^TestMacDistribution$' .
       - name: Verify Mac tunnel caller identity
-        if: runner.os == 'macOS'
+        if: matrix.lane == 'dist' && runner.os == 'macOS'
         run: bash scripts/prepare-mac-tunnel-test.sh

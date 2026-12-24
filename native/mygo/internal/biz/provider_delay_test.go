@@ -51,10 +51,8 @@ rules: ["MATCH,节点选择"]
 		}
 	}))
 	t.Cleanup(endpoint.Close)
-	original := delayTargets
-	delayTargets = []string{endpoint.URL + "/one", endpoint.URL + "/two"}
-	t.Cleanup(func() { delayTargets = original })
 	s, _ := realCore(t, endpoint.URL)
+	s.mihomo.customDelayTargets = []string{endpoint.URL + "/one", endpoint.URL + "/two"}
 	m := s.mihomo
 	meter := &responseMeter{RoundTripper: m.httpClient.Transport}
 	calls := &probeCount{RoundTripper: meter}
@@ -83,6 +81,7 @@ rules: ["MATCH,节点选择"]
 }
 
 func TestLiveProviderDelay(t *testing.T) {
+	t.Parallel()
 	var blocked atomic.Bool
 	started, closed := make(chan struct{}, 24), make(chan struct{}, 24)
 	s, nodes, calls, _ := liveProvider(t, 24, func(w http.ResponseWriter, r *http.Request) {

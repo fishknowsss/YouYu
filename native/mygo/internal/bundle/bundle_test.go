@@ -16,6 +16,7 @@ import (
 )
 
 func TestProductVersion(t *testing.T) {
+	t.Parallel()
 	for _, v := range []string{"", "2.00.1", "1.0", "1.0.0-beta", "-1.2.3", "2.0.65536", "../../../", "v2.0.1", "0.0.0"} {
 		if ValidVersion(v) {
 			t.Fatal(v)
@@ -26,6 +27,7 @@ func TestProductVersion(t *testing.T) {
 	}
 }
 func TestUntrustedEntries(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		n    string
 		kind byte
@@ -131,6 +133,7 @@ func buildSyntheticBundleArchive(t *testing.T, target, version string, extra map
 }
 
 func TestExtractLicenseForwardCompat(t *testing.T) {
+	t.Parallel()
 	const version = "2.1.6"
 	for _, target := range []string{Mac, Windows} {
 		prefix := ResourceDir(target) + "/"
@@ -229,6 +232,7 @@ func TestExtractLicenseForwardCompat(t *testing.T) {
 }
 
 func TestLegacyMacRequiredPayload(t *testing.T) {
+	t.Parallel()
 	src := os.Getenv("YOUYU_TEST_APP_DIR")
 	if src == "" || runtime.GOOS != "darwin" {
 		t.Skip("run via npm run test:payload after a macOS native build")
@@ -238,7 +242,7 @@ func TestLegacyMacRequiredPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	var archive bytes.Buffer
-	if err := Pack(src, Mac, product.Version, &archive); err != nil {
+	if err := PackLevel(src, Mac, product.Version, gzip.BestSpeed, &archive); err != nil {
 		t.Fatal(err)
 	}
 	// Exact required(Mac) set enforced by 2.0.0-2.1.1 macOS in-app updaters.
@@ -307,6 +311,7 @@ func TestLegacyMacRequiredPayload(t *testing.T) {
 }
 
 func TestIsolatedProductRoundTrip(t *testing.T) {
+	t.Parallel()
 	src := os.Getenv("YOUYU_TEST_APP_DIR")
 	if src == "" {
 		t.Skip("run via npm run test:payload after a native build")
@@ -329,7 +334,7 @@ func TestIsolatedProductRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer archive.Close()
-	if err = Pack(src, target, product.Version, archive); err != nil {
+	if err = PackLevel(src, target, product.Version, gzip.BestSpeed, archive); err != nil {
 		t.Fatal(err)
 	}
 	size, err := archive.Seek(0, io.SeekCurrent)
