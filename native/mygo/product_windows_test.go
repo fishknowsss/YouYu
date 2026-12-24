@@ -23,7 +23,6 @@ var user32Test = windows.NewLazySystemDLL("user32.dll")
 var windowStyleTest = user32Test.NewProc("GetWindowLongW")
 var windowRectTest = user32Test.NewProc("GetWindowRect")
 var postMessageTest = user32Test.NewProc("PostMessageW")
-var processMemoryTest = windows.NewLazySystemDLL("psapi.dll").NewProc("GetProcessMemoryInfo")
 
 func TestWindowsMainHibernateFromClose(t *testing.T) {
 	d := &Desktop{}
@@ -126,93 +125,123 @@ func matchingWindowUntil(t *testing.T, pid uint32, visible bool, topmost *bool, 
 	return w
 }
 
-type memoryCounters struct {
-	Size, PageFaultCount                                                                               uint32
-	PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage                   uintptr
-	QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage, PrivateUsage uintptr
-	PrivateWorkingSetSize                                                                              uintptr
-	SharedCommitUsage                                                                                  uint64
+type sampledProcess struct {
+	pid     uintptr
+	created int64
 }
+
 type treeStats struct {
 	count, web                         int
 	resident, private, privateResident uint64
-	privateResidentAvailable           bool
-	cpu                                map[uint32]uint64
+	cpu                                map[sampledProcess]uint64
 }
 
-func measureTree(t *testing.T, root uint32) treeStats {
+func measureTree(t *testing.T, root sampledProcess) treeStats {
 	t.Helper()
-	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	// Capture ancestry and counters together. Reopening a PID after enumeration
+	// can sample a different process, including a protected system process.
+	var used uint32
+	for size := uint32(1 << 20); size <= 64<<20; size = max(size*2, used) {
+		buf := make([]byte, size)
+		err := windows.NtQuerySystemInformation(windows.SystemProcessInformation, unsafe.Pointer(&buf[0]), size, &used)
+		if errors.Is(err, windows.STATUS_INFO_LENGTH_MISMATCH) {
+			continue
+		}
+		if err != nil || used > size {
+			t.Fatalf("process snapshot (%d bytes): %v", used, err)
+		}
+		buf = buf[:used]
+		var rows []*windows.SYSTEM_PROCESS_INFORMATION
+		const header = int(unsafe.Sizeof(windows.SYSTEM_PROCESS_INFORMATION{}))
+		for {
+			if len(buf) < header {
+				t.Fatal("truncated process snapshot")
+			}
+			row := (*windows.SYSTEM_PROCESS_INFORMATION)(unsafe.Pointer(&buf[0]))
+			rows = append(rows, row)
+			next := int(row.NextEntryOffset)
+			if next == 0 {
+				break
+			}
+			if next < header || next > len(buf) {
+				t.Fatal("invalid process snapshot offset")
+			}
+			buf = buf[next:]
+		}
+		stats, err := summarizeTree(root, rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stats
+	}
+	t.Fatal("process snapshot too large")
+	return treeStats{}
+}
+
+func summarizeTree(root sampledProcess, rows []*windows.SYSTEM_PROCESS_INFORMATION) (treeStats, error) {
+	children := make(map[uintptr][]*windows.SYSTEM_PROCESS_INFORMATION)
+	var pending []*windows.SYSTEM_PROCESS_INFORMATION
+	for _, row := range rows {
+		if row.UniqueProcessID == root.pid && row.CreateTime == root.created {
+			pending = append(pending, row)
+		}
+		parent := row.InheritedFromUniqueProcessID
+		children[parent] = append(children[parent], row)
+	}
+	if len(pending) == 0 {
+		return treeStats{}, errors.New("product exited")
+	}
+	stats := treeStats{cpu: make(map[sampledProcess]uint64)}
+	for len(pending) > 0 {
+		row := pending[0]
+		pending = pending[1:]
+		id := sampledProcess{row.UniqueProcessID, row.CreateTime}
+		if _, seen := stats.cpu[id]; seen {
+			continue
+		}
+		for _, child := range children[id.pid] {
+			// A stale parent PID may now belong to a younger process.
+			if child.CreateTime >= id.created {
+				pending = append(pending, child)
+			}
+		}
+		switch name := strings.ToLower(row.ImageName.String()); name {
+		case "msedgewebview2.exe":
+			stats.web++
+		case "node.exe", "electron.exe", "mihomo.exe":
+			return treeStats{}, fmt.Errorf("unexpected idle child: %s", name)
+		}
+		stats.count++
+		stats.resident += uint64(row.WorkingSetSize)
+		stats.private += uint64(row.PrivatePageCount)
+		stats.privateResident += uint64(row.WorkingSetPrivateSize)
+		stats.cpu[id] = 100 * uint64(row.KernelTime+row.UserTime)
+	}
+	return stats, nil
+}
+
+func TestWindowsProductProcessIdentity(t *testing.T) {
+	web, err := windows.NewNTUnicodeString("msedgewebview2.exe")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer windows.CloseHandle(snapshot)
-	var item windows.ProcessEntry32
-	item.Size = uint32(unsafe.Sizeof(item))
-	children := map[uint32][]uint32{}
-	names := map[uint32]string{}
-	for err = windows.Process32First(snapshot, &item); err == nil; err = windows.Process32Next(snapshot, &item) {
-		children[item.ParentProcessID] = append(children[item.ParentProcessID], item.ProcessID)
-		names[item.ProcessID] = strings.ToLower(windows.UTF16ToString(item.ExeFile[:]))
+	rows := []*windows.SYSTEM_PROCESS_INFORMATION{
+		{UniqueProcessID: 1, CreateTime: 10},
+		{UniqueProcessID: 2, InheritedFromUniqueProcessID: 1, CreateTime: 20, ImageName: *web, UserTime: 2, KernelTime: 3},
+		{UniqueProcessID: 3, InheritedFromUniqueProcessID: 2, CreateTime: 15, ImageName: *web},
+		{UniqueProcessID: 4, InheritedFromUniqueProcessID: 3, CreateTime: 30},
+		{UniqueProcessID: 5, InheritedFromUniqueProcessID: 2, CreateTime: 20, WorkingSetSize: 42},
 	}
-	if !errors.Is(err, windows.ERROR_NO_MORE_FILES) {
-		t.Fatal(err)
+	stats, err := summarizeTree(sampledProcess{1, 10}, rows)
+	if err != nil || stats.count != 3 || stats.web != 1 || stats.resident != 42 || stats.cpu[sampledProcess{2, 20}] != 500 {
+		t.Fatalf("unexpected product tree: %+v, %v", stats, err)
 	}
-	toVisit := []uint32{root}
-	stats := treeStats{cpu: map[uint32]uint64{}, privateResidentAvailable: true}
-	for len(toVisit) > 0 {
-		pid := toVisit[0]
-		toVisit = toVisit[1:]
-		if _, seen := stats.cpu[pid]; seen {
-			continue
-		}
-		toVisit = append(toVisit, children[pid]...)
-		h, err := windows.OpenProcess(windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ, false, pid)
-		if err != nil {
-			if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
-				continue
-			}
-			t.Fatalf("cannot sample %s: %v", names[pid], err)
-		}
-		var creation, exit, kernel, user windows.Filetime
-		err = windows.GetProcessTimes(h, &creation, &exit, &kernel, &user)
-		var mem memoryCounters
-		mem.Size = uint32(unsafe.Sizeof(mem))
-		mem.PrivateWorkingSetSize = ^uintptr(0)
-		ok, _, memErr := processMemoryTest.Call(uintptr(h), uintptr(unsafe.Pointer(&mem)), uintptr(mem.Size))
-		// Windows builds predating PROCESS_MEMORY_COUNTERS_EX2 can
-		// reject the larger struct or only populate the EX fields.
-		if ok == 0 && errors.Is(memErr, windows.ERROR_INVALID_PARAMETER) {
-			mem.Size = uint32(unsafe.Offsetof(mem.PrivateWorkingSetSize))
-			ok, _, memErr = processMemoryTest.Call(uintptr(h), uintptr(unsafe.Pointer(&mem)), uintptr(mem.Size))
-		}
-		windows.CloseHandle(h)
-		if err != nil || ok == 0 {
-			t.Fatalf("cannot sample %s %v %v", names[pid], err, memErr)
-		}
-		if names[pid] == "msedgewebview2.exe" {
-			stats.web++
-		}
-		if names[pid] == "node.exe" || names[pid] == "electron.exe" || names[pid] == "mihomo.exe" {
-			t.Fatalf("unexpected idle child: %s", names[pid])
-		}
-		stats.count++
-		stats.resident += uint64(mem.WorkingSetSize)
-		stats.private += uint64(mem.PrivateUsage)
-		if mem.PrivateWorkingSetSize == ^uintptr(0) || mem.Size < uint32(unsafe.Sizeof(mem)) {
-			stats.privateResidentAvailable = false
-		} else {
-			stats.privateResident += uint64(mem.PrivateWorkingSetSize)
-		}
-		stats.cpu[pid] = 100 * ((uint64(kernel.HighDateTime)+uint64(user.HighDateTime))<<32 + uint64(kernel.LowDateTime) + uint64(user.LowDateTime))
+	if _, err := summarizeTree(sampledProcess{1, 9}, rows); err == nil {
+		t.Fatal("accepted a different product with a reused PID")
 	}
-	if stats.count < 1 {
-		t.Fatal("product exited")
-	}
-	return stats
 }
 
-func sampleIdle(t *testing.T, root uint32, phase string, interval time.Duration) treeStats {
+func sampleIdle(t *testing.T, root sampledProcess, phase string, interval time.Duration) treeStats {
 	start := time.Now()
 	first := measureTree(t, root)
 	time.Sleep(interval)
@@ -223,11 +252,7 @@ func sampleIdle(t *testing.T, root uint32, phase string, interval time.Duration)
 			cpu += after - before
 		}
 	}
-	privateResident := "n/a"
-	if last.privateResidentAvailable {
-		privateResident = fmt.Sprintf("%.1fMiB", float64(last.privateResident)/1048576)
-	}
-	t.Logf("%s over %.2fs: processes=%d webview=%d private_working_set=%s summed_working_set=%.1fMiB private_commit=%.1fMiB cpu_one_logical_core=%.2f%% logical_cores=%d", phase, time.Since(start).Seconds(), last.count, last.web, privateResident, float64(last.resident)/1048576, float64(last.private)/1048576, 100*float64(cpu)/float64(time.Since(start)), runtime.NumCPU())
+	t.Logf("%s over %.2fs: processes=%d webview=%d private_working_set=%.1fMiB summed_working_set=%.1fMiB private_commit=%.1fMiB cpu_one_logical_core=%.2f%% logical_cores=%d", phase, time.Since(start).Seconds(), last.count, last.web, float64(last.privateResident)/1048576, float64(last.resident)/1048576, float64(last.private)/1048576, 100*float64(cpu)/float64(time.Since(start)), runtime.NumCPU())
 	return last
 }
 
@@ -389,11 +414,12 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 		t.Fatal("desktop changed the caller's elevation level")
 	}
 	t.Logf("desktop inherited caller token, elevated=%t", elevated)
+	productID := sampledProcess{uintptr(pid), int64(creation.HighDateTime)<<32 | int64(creation.LowDateTime)}
 	created := time.Unix(0, creation.Nanoseconds()).Sub(started)
 	t.Logf("OS creation stamp at %dms, Start returned after another %dms", created.Milliseconds(), (spawnDelay - created).Milliseconds())
 	defer func() {
 		if t.Failed() {
-			stats := measureTree(t, pid)
+			stats := measureTree(t, productID)
 			_, err := os.Stat(filepath.Join(legacy, "v2", "migration.json"))
 			t.Logf("at failure: processes=%d web=%d migrated=%v", stats.count, stats.web, err == nil)
 		}
@@ -409,7 +435,7 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	}
 	if login {
 		testWindow(t, pid, false)
-		idle := sampleIdle(t, pid, "login, pet disabled", 3*time.Second)
+		idle := sampleIdle(t, productID, "login, pet disabled", 3*time.Second)
 		if idle.web != 0 || idle.count != 1 {
 			t.Errorf("login eagerly started %d child processes including %d WebView processes", idle.count-1, idle.web)
 		}
@@ -465,7 +491,7 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 		if value, err := strconv.Atoi(os.Getenv("YOUYU_SAMPLE_SECONDS")); err == nil && value >= 1 && value <= 3600 {
 			duration = time.Duration(value) * time.Second
 		}
-		visible := sampleIdle(t, pid, "visible", duration)
+		visible := sampleIdle(t, productID, "visible", duration)
 		if visible.web == 0 {
 			t.Fatal("no real WebView2 child")
 		}
@@ -489,7 +515,7 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 				destroyed = true
 				t.Logf("main native window destroyed in %dms", time.Since(start).Milliseconds())
 			}
-			tree := measureTree(t, pid)
+			tree := measureTree(t, productID)
 			if time.Now().After(deadline) {
 				t.Fatalf("5s from WM_CLOSE exceeded: hidden after %dms, destroyed=%v, WebView processes remaining=%d private commit=%.1fMiB", hiddenAt.Milliseconds(), destroyed, tree.web, float64(tree.private)/1048576)
 			}
@@ -507,7 +533,7 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	if pet {
 		time.Sleep(2 * time.Second) // main hibernation grace
 		matchingWindow(t, pid, true, petOnly)
-		idle := sampleIdle(t, pid, "pet only", duration)
+		idle := sampleIdle(t, productID, "pet only", duration)
 		companion := matchingWindow(t, pid, true, petOnly)
 		if idle.web != 0 || idle.count != 1 || companion.width < 180 || companion.height < 204 {
 			t.Fatal("native pet missing or retained a browser", idle.count, idle.web, companion.width, companion.height)
@@ -516,13 +542,13 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 			t.Fatal(err)
 		}
 		matchingWindow(t, pid, false, petOnly)
-		after := sampleIdle(t, pid, "pet closed", 2*time.Second)
+		after := sampleIdle(t, productID, "pet closed", 2*time.Second)
 		if after.web != 0 || after.count != 1 {
 			t.Fatal("unexpected process after closing pet", after.count, after.web)
 		}
 		return
 	}
-	hidden := sampleIdle(t, pid, "hidden", duration)
+	hidden := sampleIdle(t, productID, "hidden", duration)
 	if hidden.web != 0 {
 		t.Error("WebView child processes retained after last window destroyed")
 	}
