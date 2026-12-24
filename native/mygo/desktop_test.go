@@ -177,10 +177,71 @@ func TestWindowsGeometryCompatibility(t *testing.T) {
 			t.Errorf("notice %+v, want %+v", got, f.Expected)
 		}
 	}
-	for _, f := range cases.Displays {
-		got, err := calculate(display{f.Size, f.WorkAreaSize})
-		if err != nil || got != f.Expected {
-			t.Errorf("display %+v got %+v, error %v", f, got, err)
+	displayCases := []struct {
+		name string
+		in   display
+		want metrics
+	}{
+		{
+			name: "macbook_14_retina",
+			in:   display{size{1512, 982}, size{1512, 900}},
+			want: metrics{Width: 900, Height: 600, MinWidth: 900, MinHeight: 600, ZoomFactor: 1},
+		},
+		{
+			name: "macbook_13_air",
+			in:   display{size{1440, 900}, size{1440, 830}},
+			want: metrics{Width: 900, Height: 600, MinWidth: 900, MinHeight: 600, ZoomFactor: 1},
+		},
+		{
+			name: "windows_1080p_100",
+			in:   display{size{1920, 1080}, size{1920, 1040}},
+			want: metrics{Width: 900, Height: 600, MinWidth: 900, MinHeight: 600, ZoomFactor: 1},
+		},
+		{
+			name: "windows_1080p_125",
+			in:   display{size{1536, 864}, size{1536, 824}},
+			want: metrics{Width: 900, Height: 600, MinWidth: 900, MinHeight: 600, ZoomFactor: 1},
+		},
+		{
+			name: "windows_1080p_150",
+			in:   display{size{1280, 720}, size{1280, 680}},
+			want: metrics{Width: 900, Height: 600, MinWidth: 900, MinHeight: 600, ZoomFactor: 1},
+		},
+		{
+			name: "large_2k_native_clarity",
+			in:   display{size{2560, 1440}, size{2560, 1400}},
+			want: metrics{Width: 900, Height: 600, MinWidth: 900, MinHeight: 600, ZoomFactor: 1},
+		},
+		{
+			name: "large_4k_native_clarity",
+			in:   display{size{3840, 2160}, size{3840, 2100}},
+			want: metrics{Width: 900, Height: 600, MinWidth: 900, MinHeight: 600, ZoomFactor: 1},
+		},
+		{
+			name: "small_work_area_height_constrained",
+			in:   display{size{1920, 1080}, size{1200, 500}},
+			want: metrics{Width: 750, Height: 500, MinWidth: 750, MinHeight: 500, ZoomFactor: float64(750) / 900},
+		},
+		{
+			name: "small_work_area_width_constrained",
+			in:   display{size{1920, 1080}, size{640, 480}},
+			want: metrics{Width: 640, Height: 427, MinWidth: 640, MinHeight: 427, ZoomFactor: float64(640) / 900},
+		},
+		{
+			name: "compact_1024x576",
+			in:   display{size{1024, 576}, size{1024, 552}},
+			want: metrics{Width: 828, Height: 552, MinWidth: 828, MinHeight: 552, ZoomFactor: float64(828) / 900},
+		},
+		{
+			name: "zero_display_fallback",
+			in:   display{size{0, 0}, size{0, 0}},
+			want: metrics{Width: 900, Height: 600, MinWidth: 900, MinHeight: 600, ZoomFactor: 1},
+		},
+	}
+	for _, tc := range displayCases {
+		got, err := calculate(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("%s (%+v): got %+v, want %+v, err=%v", tc.name, tc.in, got, tc.want, err)
 		}
 	}
 }

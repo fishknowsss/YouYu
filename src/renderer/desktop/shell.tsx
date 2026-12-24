@@ -52,7 +52,8 @@ async function waitForWindowLayout(token: number) {
   }
 }
 const fitProfessionalLayout = (scale: number) => {
-  const fitted = Math.min(scale, innerWidth / 900, innerHeight / 600);
+  const maxScale = Math.max(1, scale);
+  const fitted = Math.min(maxScale, innerWidth / 900, innerHeight / 600);
   document.documentElement.style.setProperty('--mac-professional-scale', String(fitted));
 };
 

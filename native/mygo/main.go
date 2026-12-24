@@ -165,7 +165,8 @@ func fail(err error) {
 	mygo.App.Quit()
 }
 
-// Keep the v1.8.7 sizing policy. See testdata/windows-v1.8.7.json.
+// Prefer 1:1 native clarity (900x600) whenever the work area fits it; only
+// shrink proportionally on smaller displays/work areas so nothing clips.
 func positiveRatio(value, baseline int) float64 {
 	if value > 0 && baseline > 0 {
 		return float64(value) / float64(baseline)
@@ -174,15 +175,9 @@ func positiveRatio(value, baseline int) float64 {
 }
 
 func calculate(d display) (metrics, error) {
-	const (
-		baseDispW, baseDispH = 1920, 1080
-		baseWinW, baseWinH   = 900, 600
-		minScale, maxScale   = 0.5, 2.0
-	)
-	displayScale := math.Min(positiveRatio(d.Size.Width, baseDispW), positiveRatio(d.Size.Height, baseDispH))
+	const baseWinW, baseWinH = 900, 600
 	availableScale := math.Min(positiveRatio(d.WorkAreaSize.Width, baseWinW), positiveRatio(d.WorkAreaSize.Height, baseWinH))
-	boundedDisplayScale := math.Min(maxScale, math.Max(minScale, displayScale))
-	targetScale := math.Min(boundedDisplayScale, availableScale)
+	targetScale := math.Min(1, availableScale)
 	width := max(1, int(math.Round(baseWinW*targetScale)))
 	height := max(1, int(math.Round(baseWinH*targetScale)))
 	zoomFactor := math.Min(float64(width)/baseWinW, float64(height)/baseWinH)
