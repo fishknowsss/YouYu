@@ -2,6 +2,12 @@
 
 > 仅保留最近版本记录（2.2.3 及以后）。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.2 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-24，2.3.5 正式发布完成
+
+`v2.3.5` 指向 `54fb192e6be90af22be9a7c095a64aed29e1f385`，主干 Validate `51533174065`（`checks` 42s、`windows-cleanup` 1m23s、`desktop (macos-15)` 7m24s、`desktop (windows-latest)` 8m37s）、Build Desktop `51534645065`（macOS 3m7s、Windows 4m20s、Ed25519 签名封存 10s）与 Publish GitHub Release `51535460933`（39s）均一次通过。
+
+线上 `v2.3.5` 固定 7 项公开资产（Windows EXE `32,923,136` 字节、Mac DMG `19,598,499` 字节、Mac 更新归档 `24,362,377` 字节、两份 Ed25519 更新描述、Mihomo `v1.19.28` 对应源码 `1,064,993` 字节与 `SHA256SUMS.txt`）已通过云端与本机 `release:verify`、`release:archive`（保留 2.2.3、2.3.0、2.3.5 与 1.x 回退档，同步 `docs/mac/latest-mac-arm64.json`）及 `release:verify:remote` 核验，`https://youyu.fishknowsss.com/`（含 14 张 `v2.3.5` 双主题截图与演示页）与 `https://dl.fishknowsss.com/` 边缘缓存已同步就绪。
+
 # 2026-12-24，2.3.5 macOS 免弹窗代理、节点记忆、套餐持久化、界面精调与托盘重构
 
 基于 `main`（`b8865ee`）经 `feature/v2.3.5-overhaul`（含 `f308a34` 900×600 1:1 原生清晰窗修复）并行完成 4 大模块合入与实机验收：
