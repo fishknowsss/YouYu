@@ -47,6 +47,7 @@ jobs:
     env:
       GOTOOLCHAIN: local
       GOTELEMETRY: 'off'
+      GOFLAGS: -trimpath
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -54,15 +55,18 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
-          cache: npm
+          package-manager-cache: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version: '1.27.5'
-          cache-dependency-path: |
-            native/mygo/go.sum
-            resources/mihomo/manifest.json
-      - run: npm ci
-      - run: go -C native/mygo mod download
+          cache: false
+      - name: Install dependencies
+        shell: bash
+        run: |
+          go -C native/mygo mod download &
+          modules=$!
+          npm ci
+          wait "$modules"
       - run: npm run build:core
         env:
           GH_TOKEN: ${{ github.token }}
@@ -105,6 +109,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Fetch both platforms from this attempt
         env:
           GH_TOKEN: ${{ github.token }}

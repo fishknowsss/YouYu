@@ -10,7 +10,8 @@ import { verifiedRuntime } from '../native/mygo/product/runtime.mjs';
 const root = resolve(import.meta.dirname, '..');
 const manifest = JSON.parse(readFileSync(join(root, 'resources/mihomo/manifest.json')));
 const dir = join(root, 'native/mygo/.cache/runtime');
-const info = verifiedRuntime();
+const cachedSource = process.env.YOUYU_TEST_CACHED_SOURCE === 'true';
+const info = verifiedRuntime(!cachedSource);
 const core = join(dir, process.platform === 'win32' ? 'mihomo-lean.exe' : 'mihomo-lean');
 const source = join(dir, 'mihomo-source.tar.gz');
 const run = (cmd, args) => execFileSync(cmd, args, { cwd: dir, windowsHide: true });
@@ -149,3 +150,30 @@ console.log(
   info.binarySha256,
   info.correspondingSourceSha256
 );
+
+// A runtime hit replaces compilation, not the loopback tests in the build recipe.
+if (cachedSource) {
+  const work = mkdtempSync(join(tmpdir(), 'youyu-mihomo-tests-'));
+  try {
+    execFileSync('tar', ['-xzf', source, '-C', work]);
+    execFileSync(
+      'go',
+      [
+        'test',
+        '-count=1',
+        '-tags',
+        'with_gvisor',
+        '-mod=readonly',
+        '-trimpath',
+        '-run',
+        '^TestYouYu',
+        './hub/route',
+        './tunnel',
+        './config'
+      ],
+      { cwd: join(work, 'mihomo'), stdio: 'inherit', env: { ...process.env, CGO_ENABLED: '0' } }
+    );
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}

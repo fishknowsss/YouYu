@@ -22,7 +22,7 @@ const bin = join(here, '.cache/runtime', win ? 'mihomo-lean.exe' : 'mihomo-lean'
 const sourceBundle = join(here, '.cache/runtime/mihomo-source.tar.gz');
 const meta = join(here, '.cache/runtime/mihomo-lean.json');
 const manifest = JSON.parse(readFileSync(join(root, 'resources/mihomo/manifest.json'), 'utf8'));
-function sha256(path) {
+export function sha256(path) {
   const hash = createHash('sha256');
   const chunk = Buffer.allocUnsafe(512 * 1024);
   const fd = openSync(path, 'r');
@@ -35,10 +35,11 @@ function sha256(path) {
   }
 }
 
-export function verifiedRuntime() {
+export function verifiedRuntime(buildIfMissing = true) {
   if (!(win && process.arch === 'x64') && !(process.platform === 'darwin' && process.arch === 'arm64'))
     throw new Error('需要 Windows x64 或 Apple Silicon Mac');
   if (!existsSync(bin) || !existsSync(meta) || !existsSync(sourceBundle)) {
+    if (!buildIfMissing) throw new Error('内核缓存不完整');
     execFileSync(process.execPath, [recipe], { cwd: root, stdio: 'inherit', windowsHide: true });
   }
   const m = JSON.parse(readFileSync(meta, 'utf8'));
@@ -75,12 +76,13 @@ function copyRuntimeFile(source, target) {
   writeFileSync(target, readFileSync(source));
 }
 
-// Both platforms and the acceptance shell use the same React output. The
-// clean Validate job can copy the build it just exercised under -race. All
-// distribution builds and standalone checks compile from source.
-export function buildDesktopWeb(resources, verify) {
+export function reuseValidationBuild(verify, release) {
+  return (verify || release) && process.env.GITHUB_WORKFLOW === 'Validate' && process.env.YOUYU_USE_BUILT === '1';
+}
+
+export function buildDesktopWeb(resources, verify, release) {
   const dest = join(resources, 'web');
-  if (verify && process.env.YOUYU_USE_BUILT === '1' && !existsSync(dest)) {
+  if (reuseValidationBuild(verify, release) || (verify && process.env.YOUYU_USE_BUILT === '1' && !existsSync(dest))) {
     const built = join(here, '.cache', win ? 'windows/resources' : 'mac/YouYu.app/Contents/Resources', 'web');
     cpSync(built, dest, { recursive: true, errorOnExist: true, force: false });
     return;

@@ -11,7 +11,9 @@
   6. `SHA256SUMS.txt`（其余 6 项按名称排序的 SHA256）
 
 ## CI 与环境
-- `Validate`（`checks` + `windows-cleanup` + `desktop` 双端原生验证）：`ubuntu-latest` 跑静态检查/Vitest/官网/Worker；双端分别构建内核、跑竞态测试、实窗检查与分发形态打包验证。
+- `Validate`（`checks` + `windows-cleanup` + `desktop` 双端原生验证）：`ubuntu-latest` 跑静态检查/Vitest/官网/Worker；双端分别校验内核、跑竞态测试、实窗检查与分发形态打包验证。
+- 仅 Validate 复用内核。缓存按系统、架构、Go 版本、依赖、清单、补丁、构建脚本及源码归档工具精确匹配。命中后仍执行网络预检、`validate:mihomo` 和对应源码的回环测试。实窗与模拟分发在同一任务内复用已验收的前端资源，Mac 还复用平台工具和图标。验收程序和带更新公钥的分发程序分别链接、验包。
+- 正式构建和签名任务关闭 Actions 的 Go 与 npm 缓存，不读取 Validate 产物。双端从标签源码独立构建内核，安装与回退检查通过后才上传。
 - `Build Desktop`（push `v*.*.*` 触发）：核对 tag 与已通过 `Validate` 的 `main` 提交一致 → 双端打包并验证安装/挂载回退 → `assemble` 用 `desktop-update` 环境的 `YOUYU_UPDATE_PRIVATE_KEY` 签署更新描述并封存 `release/`。
 - `Publish GitHub Release`（手动 dispatch）：下载同次签名产物 → `release:verify` → 创建并公开 Release → `release:verify:remote`。
 - GitHub Environment 策略：`mac-arm64`、`windows-x64`、`desktop-update` 匹配 `v2.*` 标签；`desktop-release` 匹配 `main` 与 `v2.*` 标签。

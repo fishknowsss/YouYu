@@ -1,10 +1,20 @@
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { publicKey } from '../../../scripts/desktop-release.mjs';
-import { buildDesktopWeb, recordProduct, stageRuntime, verifyProduct } from './runtime.mjs';
+import { buildDesktopWeb, recordProduct, reuseValidationBuild, stageRuntime, verifyProduct } from './runtime.mjs';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
 const version = JSON.parse(readFileSync(join(import.meta.dirname, '../../../package.json'))).version;
@@ -24,16 +34,22 @@ const target = join(dist, 'YouYu.app');
 try {
   mkdirSync(res, { recursive: true });
   mkdirSync(mac);
-  buildDesktopWeb(res, verify);
+  const reuse = reuseValidationBuild(verify, release);
+  const builtApp = join(here, '.cache/mac/YouYu.app');
+  if (reuse) command('codesign', ['--verify', '--deep', '--strict', builtApp]);
+  buildDesktopWeb(res, verify, release);
   const runtime = stageRuntime(res);
-  command('swiftc', [
-    '-target',
-    'arm64-apple-macos14.0',
-    '-O',
-    'product/platform.swift',
-    '-o',
-    join(res, 'youyu-platform')
-  ]);
+  const built = join(builtApp, 'Contents/Resources');
+  if (reuse) copyFileSync(join(built, 'youyu-platform'), join(res, 'youyu-platform'));
+  else
+    command('swiftc', [
+      '-target',
+      'arm64-apple-macos14.0',
+      '-O',
+      'product/platform.swift',
+      '-o',
+      join(res, 'youyu-platform')
+    ]);
   // Identical signing policy on a developer Mac and a clean hosted runner.
   const identity = '-';
   const timestamp = '--timestamp=none';
@@ -71,26 +87,29 @@ try {
     'github.com/egoist/mygo.production=1'
   ];
   if (release) flags.push('-X', 'main.updatePublicKey=' + publicKey);
-  const iconset = join(stage, 'AppIcon.iconset');
-  mkdirSync(iconset);
-  const iconSrc = join(here, 'assets/app-icon-mac.png');
-  for (const px of [16, 32, 128, 256, 512])
-    for (const scale of [1, 2]) {
-      const sizePx = px * scale;
-      command(
-        '/usr/bin/sips',
-        [
-          '-z',
-          String(sizePx),
-          String(sizePx),
-          iconSrc,
-          '--out',
-          join(iconset, 'icon_' + px + 'x' + px + (scale === 2 ? '@2x' : '') + '.png')
-        ],
-        { stdio: 'ignore' }
-      );
-    }
-  command('iconutil', ['-c', 'icns', iconset, '-o', join(res, 'AppIcon.icns')]);
+  if (reuse) copyFileSync(join(built, 'AppIcon.icns'), join(res, 'AppIcon.icns'));
+  else {
+    const iconset = join(stage, 'AppIcon.iconset');
+    mkdirSync(iconset);
+    const iconSrc = join(here, 'assets/app-icon-mac.png');
+    for (const px of [16, 32, 128, 256, 512])
+      for (const scale of [1, 2]) {
+        const sizePx = px * scale;
+        command(
+          '/usr/bin/sips',
+          [
+            '-z',
+            String(sizePx),
+            String(sizePx),
+            iconSrc,
+            '--out',
+            join(iconset, 'icon_' + px + 'x' + px + (scale === 2 ? '@2x' : '') + '.png')
+          ],
+          { stdio: 'ignore' }
+        );
+      }
+    command('iconutil', ['-c', 'icns', iconset, '-o', join(res, 'AppIcon.icns')]);
+  }
   const info = {
     CFBundleName: 'YouYu',
     CFBundleDisplayName: 'YouYu',
