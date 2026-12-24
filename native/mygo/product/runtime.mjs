@@ -60,6 +60,7 @@ export function verifiedRuntime(buildIfMissing = true) {
     m.buildTags[0] !== 'with_gvisor' ||
     m.prunedOutbounds?.length !== 0 ||
     m.recipeSha256 !== sha256(recipe) ||
+    ['go.mod', 'go.sum'].some((name) => m.moduleSha256?.[name] !== sha256(join(root, 'resources/mihomo/deps', name))) ||
     manifest.controllerSources.some(
       (name) => m.controllerSha256?.[name] !== sha256(join(root, 'resources/mihomo', name))
     ) ||

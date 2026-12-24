@@ -111,7 +111,7 @@ Windows 版适用于 Intel 或 AMD 的 x86-64 电脑，运行 EXE 安装到当�
 
 ## 从源码运行
 
-需要 Node.js 24 和 npm、Go 1.27.3 或更高版本。Node.js 仅用于开发和构建。Windows 需要 WebView2 和提供 windres、gcc 的 MinGW-w64。Apple Silicon Mac 需要 macOS 14 或更高版本及 Xcode 命令行工具。
+需要 Node.js 24 和 npm、Go 1.27.5 或更高版本。Node.js 仅用于开发和构建。Windows 需要 WebView2 和提供 windres、gcc 的 MinGW-w64。Apple Silicon Mac 需要 macOS 14 或更高版本及 Xcode 命令行工具。
 
 ```sh
 npm ci

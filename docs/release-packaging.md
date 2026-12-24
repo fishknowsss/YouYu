@@ -19,6 +19,11 @@
 - GitHub Environment 策略：`mac-arm64`、`windows-x64`、`desktop-update` 匹配 `v2.*` 标签；`desktop-release` 匹配 `main` 与 `v2.*` 标签。
 - `Check Mac TUN`：仅在需要真实提权验证 macOS XPC/TUN 路由时从 `main` 手动触发一次性托管 Mac。
 
+## 依赖审查
+
+- 使用完整的 `npm audit` 和 `npm audit signatures` 检查锁文件及当前平台的包签名。桌面与官网会打包部分开发依赖，判断用户影响还需核对实际产物。
+- 核对 [内核依赖锁](../resources/mihomo/SOURCE.md) 和桌面 Go 模块。用 `govulncheck` 分别检查 `native/mygo` 和内核对应源码归档中的 `mihomo` 目录。内核采用 `CGO_ENABLED=0`、`-tags=with_gvisor` 和主程序目标 `.`，覆盖 darwin/arm64 和 windows/amd64。记录数据库日期，结合 `go version -m` 核对产物。裁剪符号的二进制可能只能报告模块级结果，用同版本源码复核调用范围。
+
 ## 发版步骤
 1. 更新 `package.json`、`package-lock.json`、`site/published.json`、`CHANGELOG.md`、`LOG.md`，执行 `npm run site:build`（界面有视觉变更时再执行 `npm run site:screenshots` 刷新 14 张明/暗截图与社交封面）与本地检查后推送 `main`（可同时推送 `vX.Y.Z` 标签让 `Validate` 与干净 `Build Desktop` 并行，或等 `Validate` 通过后再推标签）。
 2. 等 `Validate` 在该提交通过，推送对应 `vX.Y.Z` 标签触发 `Build Desktop`。

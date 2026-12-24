@@ -30,6 +30,27 @@ assert.equal(info.versionOutput, run(core, ['-v']).toString().trim());
 assert.match(info.versionOutput, /Use tags: with_gvisor$/);
 assert.equal(createHash('sha256').update(member('YouYu-build.mjs')).digest('hex'), info.recipeSha256);
 assert.deepEqual(JSON.parse(member('YouYu-manifest.json')), manifest);
+const deps = join(root, 'resources/mihomo/deps');
+for (const name of ['go.mod', 'go.sum'])
+  assert.deepEqual(member(name), readFileSync(join(deps, name)), '内核源码包依赖不一致: ' + name);
+const lock = JSON.parse(run('go', ['mod', 'edit', '-json', join(deps, 'go.mod')]));
+const sums = new Set(readFileSync(join(deps, 'go.sum'), 'utf8').trim().split(/\r?\n/));
+const linked = JSON.parse(run('go', ['version', '-m', '-json', core]));
+assert.equal(linked.Main.Path, lock.Module.Path);
+assert.ok(linked.Deps.length > 0);
+for (const dep of linked.Deps) {
+  const expected = lock.Require.find((entry) => entry.Path === dep.Path);
+  assert.equal(dep.Version, expected?.Version, '内核依赖版本不符: ' + dep.Path);
+  const replacement = lock.Replace?.find(
+    ({ Old }) => Old.Path === dep.Path && (!Old.Version || Old.Version === dep.Version)
+  );
+  const target = replacement?.New ?? expected;
+  const actual = dep.Replace ?? dep;
+  assert.equal(actual.Path, target.Path);
+  assert.equal(actual.Version, target.Version);
+  assert.ok(sums.has([actual.Path, actual.Version, actual.Sum].join(' ')), '内核依赖摘要不符: ' + actual.Path);
+}
+console.log('Verified %d linked Mihomo modules against go.mod and go.sum', linked.Deps.length);
 for (const name of manifest.controllerSources)
   assert.equal(createHash('sha256').update(member(name)).digest('hex'), info.controllerSha256[name]);
 assert.equal(

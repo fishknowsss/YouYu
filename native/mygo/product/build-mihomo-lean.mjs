@@ -124,6 +124,12 @@ try {
   }
   writeFileSync(join(workSrc, 'listener/parse.go'), parseListenerGo);
 
+  const moduleSha256 = {};
+  for (const name of ['go.mod', 'go.sum']) {
+    const contents = readFileSync(join(root, 'resources/mihomo/deps', name));
+    moduleSha256[name] = createHash('sha256').update(contents).digest('hex');
+    writeFileSync(join(workSrc, name), contents);
+  }
   const controllerSha256 = {};
   for (const name of manifest.controllerSources) {
     const contents = readFileSync(join(root, 'resources/mihomo', name));
@@ -260,6 +266,7 @@ try {
     'Mihomo v' + manifest.version + ' for YouYu',
     'Upstream ' + manifest.repositoryUrl + ' at ' + manifest.tagCommit,
     'Original SHA256 ' + srcInfo.sha256,
+    'Use the included go.mod and go.sum from resources/mihomo/deps for both platforms. Go 1.27.5 or newer is required.',
     'YouYu retains all client outbounds and enables gVisor. Only the following server listeners are removed.',
     'Inbound: ' + prunedInbounds.map(([key]) => key).join(', '),
     'YouYu managed stdin: main.go returns 78 on parse errors and ignores SIGHUP to prevent replay of old data.',
@@ -330,6 +337,9 @@ try {
       }
     }
   );
+  for (const [name, digest] of Object.entries(moduleSha256)) {
+    if ((await sha256File(join(workSrc, name))) !== digest) throw new Error('内核构建期间依赖文件发生变化: ' + name);
+  }
   const size = statSync(buildTmp).size;
   const sha256 = await sha256File(buildTmp);
   const versionOutput = execFileSync(buildTmp, ['-v'], { encoding: 'utf8', windowsHide: true }).trim();
@@ -369,6 +379,7 @@ try {
     license: 'Mihomo-LICENSE.txt',
     recipeSha256: recipeHash,
     controllerSha256,
+    moduleSha256,
     correspondingSourceSha256: await sha256File(sourceBundle),
     correspondingSourceSize: statSync(sourceBundle).size
   };

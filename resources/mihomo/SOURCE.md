@@ -12,8 +12,10 @@ YouYu 从该提交构建客户端专用版本。两端都使用 `with_gvisor` �
 
 ## 核验与复现
 
-在仓库根目录安装开发依赖后运行 `npm run build:core` 和 `npm run validate:mihomo`。核验包含上游压缩包、实际裁剪后的对应源码包、构建脚本、许可证和当前平台内核。已安装的程序不需要在启动时下载内核。
+使用 Go 1.27.5 或更高版本，在仓库根目录安装开发依赖后运行 `npm run build:core` 和 `npm run validate:mihomo`。核验包含上游压缩包、实际裁剪后的对应源码包、构建脚本、许可证和当前平台内核。已安装的程序不需要在启动时下载内核。
 
-2.0 的公开 Release 须随附 `YouYu-<应用版本>-Mihomo-v1.19.28-source.tar.gz`。归档来自实际编译的目录，包含裁剪后的源码、上游 go.mod 和 go.sum、构建说明 YouYu-build.txt、构建脚本及锁定清单。解压后可按说明在 mihomo 目录中重建。用于分发的内核若经过系统代码签名，最终文件摘要须以分发清单为准。`Mihomo-source.json` 保留签名前的构建记录。
+解包固定上游提交后，双端统一使用 [go.mod](deps/go.mod) 和 [go.sum](deps/go.sum) 覆盖上游依赖清单。更新时在实际裁剪后的源码目录执行指定版本的 `go get`、`go mod tidy` 和 `go mod verify`，将核验过的两份文件同步到 `deps/`。构建和回环测试使用 `-mod=readonly`。本机缓存、双端 CI 及对应源码包校验都覆盖这两份文件。`npm run validate:mihomo` 还会从可执行文件读取实际链接的模块，核对版本、替换关系和摘要。
+
+2.x 的公开 Release 须随附 `YouYu-<应用版本>-Mihomo-v1.19.28-source.tar.gz`。归档来自实际编译的目录，包含裁剪后的源码、实际使用的 go.mod 和 go.sum、构建说明 YouYu-build.txt、构建脚本及锁定清单。解压后可按说明在 mihomo 目录中重建。用于分发的内核若经过系统代码签名，最终文件摘要须以分发清单为准。`Mihomo-source.json` 保留签名前的构建记录。
 
 旧 1.x Windows 原版二进制及其来源对照保留在 [v1.8.7](https://github.com/fishknowsss/YouYu/tree/v1.8.7/resources/mihomo/win-x64)。
