@@ -1,3 +1,4 @@
+import 'virtual:youyu-platform-fonts';
 import '../styles/home.css';
 import '../styles/dashboard.css';
 import '../styles/connections.css';

@@ -42,9 +42,10 @@ button:disabled {
 .diagnostics-log,
 .route-test-body,
 .connections-table-wrap,
-.subscription-list {
+.subscription-list,
+.popover-sheet-body {
   scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb, #c9b7df) transparent;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 @supports not (scrollbar-color: auto) {
@@ -53,7 +54,8 @@ button:disabled {
   .diagnostics-log,
   .route-test-body,
   .connections-table-wrap,
-  .subscription-list {
+  .subscription-list,
+  .popover-sheet-body {
     scrollbar-width: auto;
   }
 
@@ -62,7 +64,8 @@ button:disabled {
   .diagnostics-log::-webkit-scrollbar,
   .route-test-body::-webkit-scrollbar,
   .connections-table-wrap::-webkit-scrollbar,
-  .subscription-list::-webkit-scrollbar {
+  .subscription-list::-webkit-scrollbar,
+  .popover-sheet-body::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
@@ -72,7 +75,8 @@ button:disabled {
   .diagnostics-log::-webkit-scrollbar-track,
   .route-test-body::-webkit-scrollbar-track,
   .connections-table-wrap::-webkit-scrollbar-track,
-  .subscription-list::-webkit-scrollbar-track {
+  .subscription-list::-webkit-scrollbar-track,
+  .popover-sheet-body::-webkit-scrollbar-track {
     background: transparent;
   }
 
@@ -81,10 +85,11 @@ button:disabled {
   .diagnostics-log::-webkit-scrollbar-thumb,
   .route-test-body::-webkit-scrollbar-thumb,
   .connections-table-wrap::-webkit-scrollbar-thumb,
-  .subscription-list::-webkit-scrollbar-thumb {
+  .subscription-list::-webkit-scrollbar-thumb,
+  .popover-sheet-body::-webkit-scrollbar-thumb {
     border: 2px solid transparent;
-    border-radius: 999px;
-    background: var(--scrollbar-thumb, #c9b7df);
+    border-radius: var(--radius-full);
+    background: var(--scrollbar-thumb);
     background-clip: padding-box;
   }
 
@@ -93,8 +98,9 @@ button:disabled {
   .diagnostics-log::-webkit-scrollbar-thumb:hover,
   .route-test-body::-webkit-scrollbar-thumb:hover,
   .connections-table-wrap::-webkit-scrollbar-thumb:hover,
-  .subscription-list::-webkit-scrollbar-thumb:hover {
-    background: var(--scrollbar-thumb-hover, #ae93d0);
+  .subscription-list::-webkit-scrollbar-thumb:hover,
+  .popover-sheet-body::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
     background-clip: padding-box;
   }
 }
@@ -256,7 +262,7 @@ a:focus-visible,
 .nav-list button {
   width: 100%;
   height: 42px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   color: var(--ink-soft);
   background: transparent;
   font-weight: var(--font-weight-bold);
@@ -300,7 +306,7 @@ a:focus-visible,
   justify-content: center;
   padding: 0 8px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   color: var(--muted);
   background: transparent;
   box-shadow: none;
@@ -341,7 +347,7 @@ a:focus-visible,
 }
 
 .workspace.fill-space {
-  grid-template-rows: var(--workspace-header-height) minmax(0, 1fr) 22px;
+  grid-template-rows: var(--workspace-header-height) minmax(0, 1fr);
 }
 
 .settings-workspace {
@@ -432,7 +438,7 @@ a:focus-visible,
   width: fit-content;
   min-height: 26px;
   padding: 0 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
 }
 
 .section-label {
@@ -450,7 +456,7 @@ a:focus-visible,
   flex: none;
   justify-content: center;
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   white-space: nowrap;
   color: var(--ink-soft);
   background: #eee6f7;
@@ -485,7 +491,7 @@ a:focus-visible,
   height: 14px;
   flex: none;
   color: var(--accent);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: conic-gradient(from var(--ring-angle), currentColor, rgb(143 88 215 / 16%), currentColor);
   mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
   animation: startup-ring-spin 760ms linear infinite;
@@ -573,9 +579,34 @@ a:focus-visible,
   gap: 10px;
 }
 
-/* Node policy group bar & flag alignment (shared without touching dashboard.css) */
-.list-panel.has-two-bars {
-  grid-template-rows: auto auto minmax(0, 1fr);
+/* Non-layout-taking floating notice inside NodeSelect list panel & shared flag alignment */
+.list-panel {
+  position: relative;
+}
+
+.node-inline-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  z-index: 4;
+  margin: 0;
+  max-width: calc(100% - 28px);
+  padding: 5px 12px;
+  border: 1px solid var(--mac-btn-border, var(--line-strong));
+  border-radius: var(--radius-full);
+  background: var(--mac-floating-surface, color-mix(in oklab, var(--panel) 94%, transparent));
+  -webkit-backdrop-filter: blur(16px) saturate(1.35);
+  backdrop-filter: blur(16px) saturate(1.35);
+  box-shadow: var(--mac-floating-shadow, 0 6px 18px rgb(20 16 30 / 12%));
+  color: var(--ink);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  line-height: var(--line-height-caption);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transform: translateX(-50%);
+  pointer-events: none;
 }
 
 .node-exit-summary {
@@ -591,106 +622,6 @@ a:focus-visible,
   flex: 0 1 auto;
 }
 
-.node-policy-bar {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid color-mix(in oklab, var(--line) 78%, transparent);
-}
-
-.node-policy-tabs {
-  min-width: 0;
-  flex: 1 1 auto;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding: 1px;
-}
-
-.node-policy-tabs::-webkit-scrollbar {
-  display: none;
-}
-
-.node-policy-tabs > button {
-  flex: none;
-  height: 26px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 10px;
-  border: 1px solid var(--mac-btn-border, var(--line));
-  border-radius: 7px;
-  background: var(--mac-btn-bg, var(--panel));
-  color: var(--ink-soft);
-  box-shadow: var(--mac-btn-shadow, none);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  transition:
-    background 130ms ease,
-    border-color 130ms ease,
-    color 130ms ease;
-}
-
-.node-policy-tabs > button:hover:not(.active) {
-  border-color: var(--mac-btn-border-hover, var(--line-strong));
-  background: var(--mac-btn-bg-hover, var(--surface-raised));
-  color: var(--ink);
-}
-
-.node-policy-tabs > button.active {
-  background: var(--mac-tint-btn-bg, var(--accent-soft));
-  border-color: var(--mac-tint-btn-border, color-mix(in oklab, var(--accent) 34%, var(--line)));
-  color: var(--mac-tint-btn-color, var(--accent-strong));
-  box-shadow: var(--mac-tint-btn-shadow, none);
-  font-weight: 600;
-}
-
-.policy-custom-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 999px;
-  background: var(--accent);
-  flex: none;
-}
-
-.node-policy-status {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  max-width: 44%;
-}
-
-.node-policy-current {
-  min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-}
-
-.node-policy-reset {
-  flex: none;
-  height: 24px;
-  min-height: 24px;
-  padding: 0 8px;
-  border-radius: 6px;
-  font-size: 11.5px;
-  font-weight: 500;
-}
-
 /* Shared compact custom rule chip (Connections + Settings NetworkTab) */
 .user-rule-chip {
   flex: none;
@@ -701,7 +632,7 @@ a:focus-visible,
   gap: 5px;
   padding: 0 5px 0 4px;
   border: 1px solid var(--mac-btn-border, var(--line));
-  border-radius: 7px;
+  border-radius: var(--radius-pill);
   background: var(--panel);
   color: var(--ink);
   font-size: 11.5px;

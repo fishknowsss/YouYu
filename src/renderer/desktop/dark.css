@@ -190,41 +190,12 @@
   background: color-mix(in oklab, var(--accent-strong) 82%, var(--panel));
 }
 
-:where([data-theme='dark']).youyu-desktop .node-favorite.is-favorite {
-  color: #e5ba62;
-  border-color: color-mix(in oklab, #e5ba62 40%, var(--line));
-  background: color-mix(in oklab, #e5ba62 12%, var(--panel));
-}
 :where([data-theme='dark']).youyu-desktop .connection-row:hover td {
   background: rgb(255 255 255 / 3.5%);
 }
 :where([data-theme='dark']).youyu-desktop .conn-exit-pill.is-direct {
   background: var(--mac-track-bg);
   border-color: var(--line);
-}
-:where([data-theme='dark']).youyu-desktop .test-rule-query {
-  background: var(--panel);
-  border-color: var(--line);
-}
-:where([data-theme='dark']).youyu-desktop .test-rule-source.is-user {
-  color: var(--accent-strong);
-  background: var(--accent-soft);
-  border-color: rgb(203 166 255 / 26%);
-}
-:where([data-theme='dark']).youyu-desktop .test-rule-source.is-ruleset {
-  color: var(--success);
-  background: #1f3b30;
-  border-color: #346250;
-}
-:where([data-theme='dark']).youyu-desktop .test-rule-exit.is-direct {
-  background: var(--mac-track-bg);
-  border-color: var(--line);
-  color: var(--ink-soft);
-}
-:where([data-theme='dark']).youyu-desktop .test-rule-exit.is-reject {
-  background: var(--danger-soft);
-  border-color: rgb(239 162 189 / 28%);
-  color: var(--danger);
 }
 :where([data-theme='dark']).youyu-desktop .user-rule-chip.is-direct .user-rule-action {
   color: var(--success);

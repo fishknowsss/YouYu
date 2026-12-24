@@ -1,5 +1,7 @@
 :root {
-  --font-sans: system-ui, sans-serif;
+  --font-sans:
+    'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI',
+    system-ui, sans-serif;
   --font-size-caption: 12px;
   --line-height-caption: 16px;
   --font-size-body-small: 13px;
@@ -11,6 +13,12 @@
   --font-size-title-small: 17px;
   --line-height-title-small: 22px;
   --font-weight-bold: 700;
+  --radius-panel: 16px;
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --radius-pill: 6px;
+  --radius-full: 999px;
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --ink: #20192a;
   --ink-soft: #4a4255;
   --muted: #70677a;
@@ -32,6 +40,8 @@
   --danger-soft-hover: #f6d5e1;
   --accent-secondary: #e5d4f3;
   --accent-secondary-hover: #d8c4ef;
+  --scrollbar-thumb: #8c829e;
+  --scrollbar-thumb-hover: #706684;
   --workspace-header-height: 56px;
   --workspace-content-gap: 12px;
   --header-action-height: 40px;
@@ -43,10 +53,17 @@
   color: var(--ink);
   background: var(--surface);
   font-family: var(--font-sans);
+  line-height: 1.45;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   font-variant-numeric: tabular-nums;
-  font-feature-settings: 'tnum' 1;
+  font-feature-settings:
+    'tnum' 1,
+    'cv05' 1;
+}
+
+html[data-platform='windows'] {
+  --font-sans: 'Inter', 'YouYuSansSC', 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
 }
 
 @property --ring-angle {

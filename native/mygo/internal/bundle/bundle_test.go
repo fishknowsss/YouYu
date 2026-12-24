@@ -157,6 +157,14 @@ func TestExtractLicenseForwardCompat(t *testing.T) {
 						prefix + "future.dep_2-LICENSE.txt": []byte("Apache-2.0\n"),
 					},
 				},
+				{
+					name: "with_woff2_fonts_and_ofl_license",
+					extra: map[string][]byte{
+						prefix + "web/assets/InterVariable-abc123.woff2": []byte("wOF2"),
+						prefix + "web/assets/YouYuSansSC-def456.woff2":   []byte("wOF2"),
+						prefix + "Fonts-OFL-LICENSE.txt":                 []byte("SIL OFL 1.1\n"),
+					},
+				},
 			}
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
@@ -202,6 +210,9 @@ func TestExtractLicenseForwardCompat(t *testing.T) {
 				{prefix + "dep-LICENSE.txt.bak", []byte("bad\n")},
 				{"outside-LICENSE.txt", []byte("bad\n")},
 				{prefix + "empty-LICENSE.txt", nil},
+				{prefix + "web/assets/Inter.Variable.woff2", []byte("wOF2")},
+				{prefix + "web/assets/sub/InterVariable.woff2", []byte("wOF2")},
+				{prefix + "web/assets/InterVariable.ttf", []byte("ttf")},
 			}
 			for _, tc := range disallowed {
 				archive := buildSyntheticBundleArchive(t, target, version, map[string][]byte{tc.path: tc.content})

@@ -7,12 +7,25 @@ const root = new URL('../', import.meta.url);
 import { published } from './publication.mjs';
 const { macos: macVersion } = published;
 
+const platformFontsVirtualId = 'virtual:youyu-platform-fonts';
+const platformFontsResolvedId = '\0' + platformFontsVirtualId;
+
+const sitePlatformFonts = {
+  name: 'youyu-site-platform-fonts',
+  resolveId(id) {
+    if (id === platformFontsVirtualId) return platformFontsResolvedId;
+  },
+  load(id) {
+    if (id === platformFontsResolvedId) return 'export {};\n';
+  }
+};
+
 await build({
   configFile: false,
   root: fileURLToPath(new URL('site/', root)),
   base: './',
   publicDir: false,
-  plugins: [react()],
+  plugins: [sitePlatformFonts, react()],
   define: {
     __YOUYU_APP_VERSION__: JSON.stringify(macVersion)
   },
@@ -42,5 +55,12 @@ const notices = await Promise.all(
     return `${name}\n${license.trim()}\n`;
   })
 );
+const thirdPartySource = await readFile(new URL('resources/THIRD-PARTY-NOTICES.txt', root), 'utf8');
+const fontNoticeMarker = 'Bundled fonts (SIL Open Font License 1.1)';
+const fontNoticeIndex = thirdPartySource.indexOf(fontNoticeMarker);
+if (fontNoticeIndex < 0) {
+  throw new Error('Missing bundled font OFL section in resources/THIRD-PARTY-NOTICES.txt');
+}
+notices.push(thirdPartySource.slice(fontNoticeIndex).trim() + '\n');
 await writeFile(new URL('docs/demo/THIRD_PARTY_NOTICES.txt', root), notices.join('\n'));
 await import('./sync-site-release.mjs');

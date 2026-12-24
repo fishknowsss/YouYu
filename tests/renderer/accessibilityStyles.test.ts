@@ -189,6 +189,52 @@ describe('renderer accessibility styles', () => {
     expect(contrastRatio(darkEffective, token(darkDesktopTokens, '--panel'))).toBeGreaterThanOrEqual(4.5);
   });
 
+  it.each([
+    ['base: scrollbar thumb on panel', token(baseTokens, '--scrollbar-thumb'), token(baseTokens, '--panel')],
+    ['base: scrollbar thumb on surface', token(baseTokens, '--scrollbar-thumb'), token(baseTokens, '--surface')],
+    [
+      'light desktop: scrollbar thumb on panel',
+      token(lightDesktopTokens, '--scrollbar-thumb'),
+      token(lightDesktopTokens, '--panel')
+    ],
+    [
+      'light desktop: scrollbar thumb on surface',
+      token(lightDesktopTokens, '--scrollbar-thumb'),
+      token(lightDesktopTokens, '--surface')
+    ],
+    [
+      'dark desktop: scrollbar thumb on panel',
+      token(darkDesktopTokens, '--scrollbar-thumb'),
+      token(darkDesktopTokens, '--panel')
+    ],
+    [
+      'dark desktop: scrollbar thumb on surface',
+      token(darkDesktopTokens, '--scrollbar-thumb'),
+      token(darkDesktopTokens, '--surface')
+    ]
+  ])('%s meets WCAG 1.4.11 non-text contrast (>= 3:1)', (_name, foreground, background) => {
+    expect(contrastRatio(foreground, background)).toBeGreaterThanOrEqual(3);
+  });
+
+  it('defines concentric radius ladder and DPI-tiered hairline tokens', () => {
+    expect(baseTokens['--radius-panel']).toBe('16px');
+    expect(baseTokens['--radius-card']).toBe('12px');
+    expect(baseTokens['--radius-control']).toBe('8px');
+    expect(baseTokens['--radius-pill']).toBe('6px');
+    expect(baseTokens['--radius-full']).toBe('999px');
+    expect(baseTokens['--ease-spring']).toBe('cubic-bezier(0.22, 1, 0.36, 1)');
+
+    expect(lightDesktopTokens['--mac-panel-radius']).toBe('var(--radius-panel)');
+    expect(lightDesktopTokens['--mac-control-radius']).toBe('var(--radius-control)');
+    expect(lightDesktopTokens['--mac-inner-radius']).toBe('var(--radius-pill)');
+
+    for (const hairlineToken of ['--mac-rim', '--mac-inner-stroke', '--mac-floating-rim']) {
+      expect(lightDesktopTokens[hairlineToken]).not.toContain('0.5px');
+      expect(darkDesktopTokens[hairlineToken]).not.toContain('0.5px');
+    }
+    expect(materialSource).toMatch(/@media\s*\(min-resolution:\s*1\.5dppx\)/);
+  });
+
   it('forbids single-side thick decorative accent stripes, purple focus halos, hard currentColor outlines, and purple-white button gradients', () => {
     const cssFiles = [...collectCssFiles(rendererDir), demoMacCssPath];
     expect(cssFiles.length).toBeGreaterThan(0);

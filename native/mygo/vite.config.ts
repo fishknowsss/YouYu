@@ -40,6 +40,22 @@ const windowsDocument: Plugin = {
   }
 };
 
+const platformFontsVirtualId = 'virtual:youyu-platform-fonts';
+const platformFontsResolvedId = '\0' + platformFontsVirtualId;
+const bundleWindowsFonts = process.platform === 'win32' || process.env.YOUYU_BUNDLE_WINDOWS_FONTS === '1';
+
+const platformFonts: Plugin = {
+  name: 'youyu-platform-fonts',
+  resolveId(id) {
+    if (id === platformFontsVirtualId) return platformFontsResolvedId;
+  },
+  load(id) {
+    if (id !== platformFontsResolvedId) return;
+    if (bundleWindowsFonts) return "import '/src/renderer/styles/fonts-windows.css';\n";
+    return 'export {};\n';
+  }
+};
+
 export default defineConfig({
   root: resolve(import.meta.dirname, '../..'),
   publicDir: false,
@@ -51,6 +67,7 @@ export default defineConfig({
   define: { __YOUYU_APP_VERSION__: JSON.stringify(version) },
   plugins: [
     createRendererCspPlugin(),
+    platformFonts,
     react(),
     process.platform === 'win32' && windowsDocument,
     {
