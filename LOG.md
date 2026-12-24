@@ -2,6 +2,12 @@
 
 > 仅保留最近版本记录（2.3.0 及以后）。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-24，全流程无损提速（阶段一）
+
+- **本地预检、增量构建缓存与并发截图**：新增并行预检脚本 [verify-local.mjs](scripts/verify-local.mjs)（`npm run check:fast` / `npm run check:local`），热态 11 项全并发门禁实测 9.03s；`runtime.mjs` 与 `package.mjs` 在非正式发版构建下按输入 SHA256 缓存 `web/`、`youyu-platform`、`AppIcon.icns` 与 `studio.youyu.mac.tunnel`（二次增量 `npm run build` 实测 1.35s，`test:window:ci` 19.69s）；`desktop.mjs` 的 `test:go` 动态发现 `youyucheck` 包不再重跑全量 `internal/*`；`capture-site-screenshots.mjs` 改 6 页 CDP 并发 + 异步多核 `cwebp`（14+1 张全量截图 8.86s）。
+- **Go 活核测试并行化与打包测试去重**：在 `MihomoProcess` 上增加实例级 `customDelayTargets` 消除全局切片写入竞态，为 `internal/biz` 30 个隔离活核与慢用例补上 `t.Parallel()`；`internal/pet` 测试复用单次只读 WebP 解码并并行执行（Mac CI `-race` 从 24.7s 降至 13.0s，本机 6.39s）；`internal/bundle` 新增 `PackLevel` 供测试路径用 `gzip.BestSpeed` 保持正式包 `BestCompression` 不变（`test:payload` Mac CI 从 16.1s 降至 1.32s，本机 2.58s；`TestMacInstallLifecycle` 本机 5.92s）。
+- **CI 并行拆路与发版重叠门控**：`validate.yml` 新增 `plan` 路径分流（纯文档/官网/Worker 变更仅跑 `checks`）、并行 `checks`，并将 Mac/Windows 拆分为 `core` / `window` / `dist` 各 3 路零依赖并发（吸收原 `windows-cleanup`）；`build-desktop.yml` 将 `Validate` 核验移至与干净 `build` 并行的无密钥 `validate-gate`，全绿后才放行 `assemble` 接触签名密钥。分支实测 `Validate 51554215928` 全 8 路一次通过（总耗时 4m05s，Mac 关键路径由 6m37s 降至 3m14s）。
+
 # 2026-12-24，2.3.6 正式发布
 
 `v2.3.6` 指向 `8e9fd65f91d5601c95799378cb9d843182e9d561`。主干 Validate `51543588162`（静态 48s、Windows 清理 1m6s、Windows 原生 4m31s、Mac 原生 6m37s）、Build Desktop `51544749541`（Windows 3m45s、Mac 3m10s、签名封存 12s）、Publish GitHub Release `51545510806`（32s）均通过。已合入并删除本次修复分支。

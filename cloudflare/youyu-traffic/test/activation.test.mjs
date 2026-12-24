@@ -2200,7 +2200,9 @@ test('admin page edits a user profile and plain-text targeted notice end to end'
     .getElementById('userProfileForm')
     .dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
   await waitFor(
-    () => database.queryAll('SELECT name FROM users WHERE id = ?', identity.userId)[0]?.name === 'Alice 修正'
+    () =>
+      database.queryAll('SELECT name FROM users WHERE id = ?', identity.userId)[0]?.name === 'Alice 修正' &&
+      document.getElementById('activeUserName').textContent === 'Alice 修正'
   );
   assert.equal(document.getElementById('activeUserName').textContent, 'Alice 修正');
 
