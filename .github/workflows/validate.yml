@@ -95,7 +95,7 @@ jobs:
       - run: npm run vet
       - name: Restore validated Mihomo runtime
         id: runtime
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: native/mygo/.cache/runtime
           key: mihomo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('resources/mihomo/manifest.json', 'resources/mihomo/**/*.go', 'native/mygo/product/build-mihomo-lean.mjs', 'native/mygo/cmd/mihomosource/**', 'native/mygo/go.mod', 'native/mygo/go.sum') }}
@@ -110,6 +110,12 @@ jobs:
       - run: npm run validate:mihomo
         env:
           YOUYU_TEST_CACHED_SOURCE: ${{ steps.runtime.outputs.cache-hit }}
+      - name: Save validated Mihomo runtime
+        if: steps.runtime.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: native/mygo/.cache/runtime
+          key: ${{ steps.runtime.outputs.cache-primary-key }}
       - name: Isolate Windows runner temp
         if: runner.os == 'Windows'
         shell: cmd

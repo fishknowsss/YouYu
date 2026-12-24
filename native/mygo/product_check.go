@@ -273,14 +273,28 @@ func hibernateCheckWindows() error {
 
 // WebKit reports document-relative time. A hosted Mac can spend much of
 // the native deadline launching the WebContent process before that clock starts.
-func paintedBeforeDeadline(timing string) bool {
-	var doc struct {
-		Painted int
-		Now     int
-		Hidden  *bool
+type reopenTiming struct {
+	Shell, Frame, Painted, Now int
+	Hidden                     *bool
+}
+
+func readReopenTiming(timing string) reopenTiming {
+	var doc reopenTiming
+	if json.Unmarshal([]byte(timing), &doc) != nil || doc.Hidden == nil || *doc.Hidden {
+		return reopenTiming{}
 	}
-	return json.Unmarshal([]byte(timing), &doc) == nil && doc.Hidden != nil && !*doc.Hidden &&
-		doc.Painted > 0 && doc.Painted <= doc.Now && doc.Now < 3000
+	return doc
+}
+
+func (doc reopenTiming) paintedInTime() bool {
+	return doc.Painted > 0 && doc.Painted <= doc.Now && doc.Painted < 3000
+}
+
+func (doc reopenTiming) canConfirm() bool {
+	// WebKit signals readiness after two animation frames. The first
+	// permits a bounded wait but cannot satisfy the final check.
+	return doc.Now < 3000 && (doc.paintedInTime() ||
+		doc.Painted == 0 && doc.Shell > 0 && doc.Shell <= doc.Frame && doc.Frame <= doc.Now)
 }
 
 func verifyHibernateCycles() error {
@@ -400,6 +414,10 @@ func verifyHibernateCycles() error {
 				phase = "evaluation failed"
 			}
 			timing, ok := strings.CutPrefix(phase, "ready ")
+			if ok && !confirmBy.IsZero() && !readReopenTiming(timing).paintedInTime() {
+				phase = "missing or late document paint"
+				return false
+			}
 			if ok {
 				fmt.Printf("Document %d (ms): %s\n", i+1, timing)
 			}
@@ -414,10 +432,12 @@ func verifyHibernateCycles() error {
 				timing, _ = state.(string)
 			}
 			if runtime.GOOS == "darwin" && os.Getenv("GITHUB_ACTIONS") == "true" &&
-				phase == "waiting for first paint" && paintedBeforeDeadline(timing) {
+				phase == "waiting for first paint" && readReopenTiming(timing).canConfirm() {
 				fmt.Printf("Reopen %d: confirming native opacity after slow WebKit launch, document (ms) %s\n", i+1, timing)
-				confirmBy = time.Now().Add(time.Second)
-				err = nativeUntilFor(time.Second, ready)
+				confirmBy = started.Add(5 * time.Second)
+				if remaining := time.Until(confirmBy); remaining > 0 {
+					err = nativeUntilFor(remaining, ready)
+				}
 			}
 			if err != nil {
 				return fmt.Errorf("cycle %d reopen failed: %s, created %v, visible at full opacity %v, document (ms) %s: %w", i+1, phase, created, painted, timing, err)

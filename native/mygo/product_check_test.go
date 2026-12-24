@@ -5,7 +5,12 @@ package main
 import "testing"
 
 func TestFirstPaintConfirmation(t *testing.T) {
-	if !paintedBeforeDeadline(`{"painted":1781,"now":1847,"hidden":false}`) {
+	first := readReopenTiming(`{"shell":1123,"frame":1282,"painted":0,"now":1689,"hidden":false}`)
+	if !first.canConfirm() || first.paintedInTime() {
+		t.Fatal("first frame may extend observation but cannot pass without paint")
+	}
+	painted := readReopenTiming(`{"painted":1781,"now":1847,"hidden":false}`)
+	if !painted.canConfirm() || !painted.paintedInTime() {
 		t.Fatal("visible WebKit document already painted within its deadline")
 	}
 	for _, state := range []string{
@@ -15,7 +20,7 @@ func TestFirstPaintConfirmation(t *testing.T) {
 		`{"painted":1781,"now":1234,"hidden":false}`,
 		`{"painted":3000,"now":3100,"hidden":false}`,
 	} {
-		if paintedBeforeDeadline(state) {
+		if doc := readReopenTiming(state); doc.canConfirm() || doc.paintedInTime() {
 			t.Errorf("unexpected confirmation for %q", state)
 		}
 	}
