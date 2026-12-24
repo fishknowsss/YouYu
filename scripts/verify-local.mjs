@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
@@ -8,7 +8,8 @@ const native = join(root, 'native/mygo');
 const cacheDir = join(root, 'node_modules/.cache/youyu-check');
 const full = process.argv.includes('--full');
 const ciChecks = process.argv.includes('--ci-checks');
-const noCache = ciChecks || process.argv.includes('--no-cache');
+const corePreflight = process.argv.includes('--core-preflight');
+const noCache = ciChecks || corePreflight || process.argv.includes('--no-cache');
 const win = process.platform === 'win32';
 
 if (!noCache) mkdirSync(cacheDir, { recursive: true });
@@ -98,64 +99,98 @@ const workerTests = ['cloudflare/youyu-traffic/test', 'cloudflare/youyu-download
 );
 
 const startedAll = performance.now();
-const tasks = [
-  runTask('typecheck', bin('tsc'), tscArgs),
-  runTask('lint', bin('eslint'), eslintArgs),
-  runTask('format:check', bin('prettier'), prettierArgs),
-  runTask('vitest', bin('vitest'), ['run', '--config', 'scripts/vitest.config.ts']),
-  runTask('test:worker', process.execPath, [
-    '--import',
-    'tsx',
-    '--import',
-    './cloudflare/youyu-traffic/test/textModuleHook.mjs',
-    '--test',
-    ...workerTests
-  ]),
-  runTask('typecheck:worker:traffic', bin('tsc'), ['-p', 'cloudflare/youyu-traffic/tsconfig.json']),
-  runTask('typecheck:worker:admin', bin('tsc'), ['-p', 'cloudflare/youyu-traffic/tsconfig.admin.json']),
-  runTask('typecheck:worker:download', bin('tsc'), ['-p', 'cloudflare/youyu-download/tsconfig.json'])
-];
 
-if (ciChecks) {
-  tasks.push(
-    runTask('build:worker:traffic', bin('wrangler'), [
-      'deploy',
-      '--config',
-      'cloudflare/youyu-traffic/wrangler.toml',
-      '--dry-run',
-      '--outdir',
-      'out/worker'
-    ]),
-    runTask('build:worker:download', bin('wrangler'), [
-      'deploy',
-      '--config',
-      'cloudflare/youyu-download/wrangler.toml',
-      '--dry-run',
-      '--outdir',
-      'out/worker-download'
-    ])
-  );
-} else {
-  tasks.push(
-    runTask('test:go', process.execPath, [join(root, 'scripts/desktop.mjs'), 'test']),
-    runTask('vet', process.execPath, [join(root, 'scripts/desktop.mjs'), 'vet']),
-    runWindowsCrossCheck()
-  );
+async function runPool(factories, limit) {
+  const queue = [...factories];
+  const out = [];
+  const workers = Array.from({ length: Math.min(limit, queue.length) }, async () => {
+    while (queue.length > 0) {
+      const next = queue.shift();
+      if (next) out.push(await next());
+    }
+  });
+  await Promise.all(workers);
+  return out;
 }
 
-if (full) {
-  tasks.push(
-    runTask('site:build+repo', process.execPath, [
-      '-e',
-      `import { execFileSync } from 'node:child_process';
+const taskFactories = [];
+if (corePreflight) {
+  taskFactories.push(
+    () => runTask('vet', process.execPath, [join(root, 'scripts/desktop.mjs'), 'vet']),
+    () => runTask('validate:mihomo', process.execPath, [join(root, 'scripts/desktop.mjs'), 'validate'])
+  );
+  if (process.env.YOUYU_TEST_CACHED_SOURCE === 'true') {
+    taskFactories.push(() =>
+      runTask('release:network:preflight', process.execPath, [
+        join(root, 'scripts/verify-remote-release.mjs'),
+        '--preflight'
+      ])
+    );
+  }
+} else {
+  taskFactories.push(
+    () => runTask('vitest', bin('vitest'), ['run', '--config', 'scripts/vitest.config.ts']),
+    () => runTask('lint', bin('eslint'), eslintArgs),
+    () => runTask('typecheck', bin('tsc'), tscArgs),
+    () => runTask('format:check', bin('prettier'), prettierArgs),
+    () =>
+      runTask('test:worker', process.execPath, [
+        '--import',
+        'tsx',
+        '--import',
+        './cloudflare/youyu-traffic/test/textModuleHook.mjs',
+        '--test',
+        ...workerTests
+      ]),
+    () => runTask('typecheck:worker:traffic', bin('tsc'), ['-p', 'cloudflare/youyu-traffic/tsconfig.json']),
+    () => runTask('typecheck:worker:admin', bin('tsc'), ['-p', 'cloudflare/youyu-traffic/tsconfig.admin.json']),
+    () => runTask('typecheck:worker:download', bin('tsc'), ['-p', 'cloudflare/youyu-download/tsconfig.json'])
+  );
+
+  if (ciChecks) {
+    taskFactories.push(
+      () =>
+        runTask('build:worker:traffic', bin('wrangler'), [
+          'deploy',
+          '--config',
+          'cloudflare/youyu-traffic/wrangler.toml',
+          '--dry-run',
+          '--outdir',
+          'out/worker'
+        ]),
+      () =>
+        runTask('build:worker:download', bin('wrangler'), [
+          'deploy',
+          '--config',
+          'cloudflare/youyu-download/wrangler.toml',
+          '--dry-run',
+          '--outdir',
+          'out/worker-download'
+        ])
+    );
+  } else {
+    taskFactories.push(
+      () => runTask('test:go', process.execPath, [join(root, 'scripts/desktop.mjs'), 'test']),
+      () => runTask('vet', process.execPath, [join(root, 'scripts/desktop.mjs'), 'vet']),
+      () => runWindowsCrossCheck()
+    );
+  }
+
+  if (full) {
+    taskFactories.push(() =>
+      runTask('site:build+repo', process.execPath, [
+        '-e',
+        `import { execFileSync } from 'node:child_process';
       execFileSync(process.execPath, ['scripts/build-site.mjs'], { stdio: 'inherit' });
       execFileSync(process.execPath, ['scripts/validate-repository-hygiene.mjs'], { stdio: 'inherit' });
       execFileSync(process.execPath, ['scripts/sync-site-release.mjs', '--check'], { stdio: 'inherit' });`
-    ])
-  );
+      ])
+    );
+  }
 }
 
-const results = await Promise.all(tasks);
+const maxParallel = ciChecks ? Math.max(2, Math.min(3, availableParallelism())) : Math.max(2, availableParallelism());
+const results = await runPool(taskFactories, maxParallel);
 const totalMs = performance.now() - startedAll;
 
 for (const item of results.sort((a, b) => b.ms - a.ms)) {

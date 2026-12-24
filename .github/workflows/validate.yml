@@ -138,27 +138,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - name: Vet, preflight and validate Mihomo
         if: matrix.lane == 'core'
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           YOUYU_TEST_CACHED_SOURCE: ${{ steps.runtime.outputs.cache-hit }}
-        run: |
-          set -euo pipefail
-          npm run vet &
-          p_vet=$!
-          if [ "${{ steps.runtime.outputs.cache-hit }}" = "true" ]; then
-            npm run release:network:preflight &
-            p_pre=$!
-          else
-            p_pre=""
-          fi
-          npm run validate:mihomo &
-          p_val=$!
-          rc=0
-          wait "$p_vet" || rc=1
-          if [ -n "$p_pre" ]; then wait "$p_pre" || rc=1; fi
-          wait "$p_val" || rc=1
-          exit "$rc"
+        run: node scripts/verify-local.mjs --core-preflight
       - name: Save validated Mihomo runtime
         if: matrix.lane == 'core' && steps.runtime.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
