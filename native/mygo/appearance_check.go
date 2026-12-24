@@ -32,7 +32,7 @@ const style=getComputedStyle(main);
 const rgb=value=>value.match(/[\d.]+/g).slice(0,3).map(Number);
 const luminance=value=>rgb(value).map(v=>{v/=255;return v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4;}).reduce((n,v,i)=>n+v*[0.2126,0.7152,0.0722][i],0);
 const bg=luminance(style.backgroundColor);
-const fg=luminance(getComputedStyle(document.querySelector('.connection-identity h2')).color);
+const fg=luminance(getComputedStyle(document.querySelector('.connection-identity :is(h2, .pro-node-trigger)')).color);
 const contrast=(Math.max(bg,fg)+0.05)/(Math.min(bg,fg)+0.05);
 if(contrast<4.5)throw new Error('Heading contrast '+contrast);
 if(dark!==(bg<0.1))throw new Error('Wrong appearance surface '+style.backgroundColor);
@@ -47,7 +47,7 @@ if(Math.abs(brand.getBoundingClientRect().left-document.querySelector('.connecti
 const version=sidebar.querySelector('.version-chip').getBoundingClientRect();
 const rail=sidebar.getBoundingClientRect();
 if(Math.abs((rail.left + rail.right) - (version.left + version.right))>2 || !(rail.bottom-version.bottom>=20 && rail.bottom-version.bottom<=40)) throw new Error('Version is not centered and inset at the bottom of the side rail');
-for (const element of document.querySelectorAll(':is(.mode-strip,.node-mode-toggle) > button.active')) {
+for (const element of document.querySelectorAll('.mode-strip > button.active')) {
   const layer=element.parentElement.querySelector('.mac-material');
   if(!layer) throw new Error('Missing selection surface');
   const probe=document.createElement('span');
@@ -130,8 +130,9 @@ return true;`); err != nil {
 const main=document.querySelector('.main-surface');
 const mainRect=main.getBoundingClientRect();
 const ms=getComputedStyle(main);
-const innerRight=mainRect.right-parseFloat(ms.paddingRight);
-const innerBottom=mainRect.bottom-parseFloat(ms.paddingBottom);
+const scale=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mac-professional-scale'))||1;
+const innerRight=mainRect.right-parseFloat(ms.paddingRight)*scale;
+const innerBottom=mainRect.bottom-parseFloat(ms.paddingBottom)*scale;
 const grid=document.querySelector('.mac-pet-gallery-grid');
 const gs=getComputedStyle(grid);
 if(gs.overflowX!=='visible' || gs.overflowY!=='visible') throw new Error('Pet gallery grid must use overflow:visible to avoid clipping card borders');

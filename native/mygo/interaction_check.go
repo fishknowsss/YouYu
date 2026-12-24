@@ -179,7 +179,7 @@ func verifySubscriptionControls(check func(string, string) error, until func(str
 	}
 	if err := verifyCanceledSubscription(check, until, button+`b.click();return true;`,
 		button+`if(b?.textContent!=="取消更新")return false;b.click();return true;`,
-		button+"return "+running+` && document.querySelector('.workspace .inline-message')?.textContent==="已取消";`); err != nil {
+		button+"return "+running+` && document.querySelector('.workspace .node-inline-toast')?.textContent==="已取消";`); err != nil {
 		return fmt.Errorf("cancel refresh: %w", err)
 	}
 	if err := check("stop fresh connection", `const s=await window.youyu.stop();return s.status==="stopped"`); err != nil {
@@ -305,11 +305,23 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 		return fmt.Errorf("expected 15 loopback requests, got %d", n)
 	}
 	fmt.Println("Single batch: 15 local TLS probes, streamed rows, home availability updated")
-	if err := check("automatic route", `const b=document.querySelector(".node-mode-toggle button:last-child");if(!b||b.getAttribute("aria-pressed")!=="false")return false;b.click();return true;`); err != nil {
+	if err := check("open nodes for automatic route", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="节点").click();return true;`); err != nil {
 		return err
 	}
-	if err := until(`return !!document.querySelector('.node-mode-toggle button:last-child[aria-pressed="true"]:not([aria-disabled="true"])');`); err != nil {
-		return fmt.Errorf("automatic choice not reflected on home: %w", err)
+	if err := until(`return !!document.querySelector('.node-auto-button:enabled');`); err != nil {
+		return fmt.Errorf("missing automatic route control on nodes: %w", err)
+	}
+	if err := check("automatic route", `const b=document.querySelector(".node-auto-button");if(!b||b.getAttribute("aria-pressed")!=="false")return false;b.click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !!document.querySelector('.node-auto-button[aria-pressed="true"]:not(:disabled)');`); err != nil {
+		return fmt.Errorf("automatic choice not reflected on nodes: %w", err)
+	}
+	if err := check("return to home after automatic route", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="首页").click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !!document.querySelector('.diagnostics-status');`); err != nil {
+		return fmt.Errorf("missing home diagnostics after automatic route: %w", err)
 	}
 	if err := check("regional fallback is informative", `const d=document.querySelector('.diagnostics-status');return d?.textContent.includes('已切换到其他地区')&&!d.querySelector('.diagnostics-repair,.diagnostics-error');`); err != nil {
 		return err
@@ -410,7 +422,7 @@ Array.from(document.querySelectorAll(".node .delay")).some(d=>parseInt(d.textCon
 		return err
 	}
 	if err := until(`return document.querySelector(".header-actions .wide-button:enabled")?.textContent==="全部测速" &&
-!document.querySelector(".node .delay-testing") && document.querySelector(".node.active .node-name")?.textContent.includes("Local 002") && document.querySelector(".inline-message")?.textContent==="已停止";`); err != nil {
+!document.querySelector(".node .delay-testing") && document.querySelector(".node.active .node-name")?.textContent.includes("Local 002") && document.querySelector(".node-inline-toast")?.textContent==="已停止";`); err != nil {
 		return fmt.Errorf("cancel left stale selection or tests: %w", err)
 	}
 	fmt.Printf("Node progress: streamed partial results, switched to Local 002 during batch, stopped after %d local probes\n", delayRequests.Load()-start)

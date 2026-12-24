@@ -3,6 +3,10 @@
     "file": "assets/youyu-icon-BcIhgbtb.png",
     "src": "../docs/assets/youyu-icon.png"
   },
+  "../src/renderer/assets/fonts/InterVariable.woff2": {
+    "file": "assets/InterVariable-DiVDrmQJ.woff2",
+    "src": "../src/renderer/assets/fonts/InterVariable.woff2"
+  },
   "../src/renderer/assets/pet/youyu/extra-spritesheet.webp": {
     "file": "assets/extra-spritesheet-BsDP_gbH.webp",
     "src": "../src/renderer/assets/pet/youyu/extra-spritesheet.webp"
@@ -16,23 +20,19 @@
     "src": "../src/renderer/assets/youyu-icon.png"
   },
   "../src/renderer/pages/PetPreviewPage.tsx": {
-    "file": "assets/PetPreviewPage-_uz5gnXI.js",
+    "file": "assets/PetPreviewPage-CLAuqhht.js",
     "name": "PetPreviewPage",
     "src": "../src/renderer/pages/PetPreviewPage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-md25gS4K.js",
       "_pet-sprite-BI4sm22-.js",
-      "_index-DzSR7emm.js",
+      "_index-BZ9Cw8U0.js",
       "_motion-B2VsXHYC.js"
     ]
   },
-  "_index-BygfrrxU.css": {
-    "file": "assets/index-BygfrrxU.css",
-    "src": "_index-BygfrrxU.css"
-  },
-  "_index-DzSR7emm.js": {
-    "file": "assets/index-DzSR7emm.js",
+  "_index-BZ9Cw8U0.js": {
+    "file": "assets/index-BZ9Cw8U0.js",
     "name": "index",
     "imports": [
       "_react-md25gS4K.js"
@@ -41,12 +41,17 @@
       "../src/renderer/pages/PetPreviewPage.tsx"
     ],
     "css": [
-      "assets/index-BygfrrxU.css"
+      "assets/index-BwrKsYgX.css"
     ],
     "assets": [
       "assets/youyu-icon-BcIhgbtb.png",
-      "assets/youyu-icon-Bj1kyXHr.png"
+      "assets/youyu-icon-Bj1kyXHr.png",
+      "assets/InterVariable-DiVDrmQJ.woff2"
     ]
+  },
+  "_index-BwrKsYgX.css": {
+    "file": "assets/index-BwrKsYgX.css",
+    "src": "_index-BwrKsYgX.css"
   },
   "_motion-B2VsXHYC.js": {
     "file": "assets/motion-B2VsXHYC.js",

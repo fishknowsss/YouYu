@@ -636,40 +636,40 @@
 }
 
 @media (max-width: 720px) {
-  .pro-control-bar .connection-actions {
+  html:not(.youyu-desktop) .pro-control-bar .connection-actions {
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   }
 
-  .runtime-main-grid {
+  html:not(.youyu-desktop) .runtime-main-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .runtime-traffic-section,
-  .runtime-nodes-section {
+  html:not(.youyu-desktop) .runtime-traffic-section,
+  html:not(.youyu-desktop) .runtime-nodes-section {
     grid-column: 1 / -1;
   }
 
-  .runtime-nodes-section::before {
+  html:not(.youyu-desktop) .runtime-nodes-section::before {
     display: none;
   }
 
-  .runtime-nodes-section {
+  html:not(.youyu-desktop) .runtime-nodes-section {
     border-top: 1px solid var(--line);
   }
 
-  .pro-utility-bar {
+  html:not(.youyu-desktop) .pro-utility-bar {
     height: auto;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: 0;
   }
 
-  .pro-utility-trigger.is-connections,
-  .pro-utility-trigger.is-diagnostics {
+  html:not(.youyu-desktop) .pro-utility-trigger.is-connections,
+  html:not(.youyu-desktop) .pro-utility-trigger.is-diagnostics {
     grid-column: auto;
     min-height: 38px;
   }
 
-  .pro-utility-trigger.is-diagnostics::before {
+  html:not(.youyu-desktop) .pro-utility-trigger.is-diagnostics::before {
     inset-inline-start: 0;
   }
 }

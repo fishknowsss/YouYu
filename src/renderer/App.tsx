@@ -122,6 +122,7 @@ export function App({
               testingAll={controller.testingAllNodes}
               switchingNode={controller.switchingNode}
               onSelect={controller.selectNode}
+              onStrategyChange={controller.selectStrategy}
               onToggleFavorite={controller.toggleFavoriteNode}
               onTestNode={controller.testNode}
               onTestAll={controller.testAllNodes}

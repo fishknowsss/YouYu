@@ -2127,46 +2127,46 @@
 }
 
 @media (max-width: 720px) {
-  .advanced-board {
+  html:not(.youyu-desktop) .advanced-board {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto auto auto;
     overflow-y: auto;
   }
 
-  .connection-card {
+  html:not(.youyu-desktop) .connection-card {
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;
   }
 
-  .connection-actions {
+  html:not(.youyu-desktop) .connection-actions {
     grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr) minmax(0, 1fr);
   }
 
-  .home-overview-grid,
-  .runtime-panel {
+  html:not(.youyu-desktop) .home-overview-grid,
+  html:not(.youyu-desktop) .runtime-panel {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .world-map-panel,
-  .telemetry-panel,
-  .runtime-traffic-section,
-  .runtime-nodes-section {
+  html:not(.youyu-desktop) .world-map-panel,
+  html:not(.youyu-desktop) .telemetry-panel,
+  html:not(.youyu-desktop) .runtime-traffic-section,
+  html:not(.youyu-desktop) .runtime-nodes-section {
     grid-column: 1 / -1;
   }
 
-  .world-map-stage {
+  html:not(.youyu-desktop) .world-map-stage {
     aspect-ratio: 16 / 8;
   }
 
-  .runtime-nodes-section {
+  html:not(.youyu-desktop) .runtime-nodes-section {
     border-top: 1px solid var(--line);
   }
 
-  .runtime-nodes-section::before {
+  html:not(.youyu-desktop) .runtime-nodes-section::before {
     display: none;
   }
 
-  .runtime-traffic-strip {
+  html:not(.youyu-desktop) .runtime-traffic-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -2275,7 +2275,57 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+}
+
+.node-subbar-meta {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nodes-workspace .subscription-quota-inline {
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.node-auto-button {
+  flex: none;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border: 1px solid var(--mac-btn-border, var(--line));
+  border-radius: var(--radius-pill, 6px);
+  background: var(--mac-btn-bg, var(--panel));
+  color: var(--ink-soft);
+  box-shadow: var(--mac-btn-shadow, none);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    border-color 130ms ease,
+    color 130ms ease;
+}
+
+.node-auto-button:hover:not(:disabled):not(.active) {
+  border-color: var(--mac-btn-border-hover, var(--line-strong));
+  background: var(--mac-btn-bg-hover, var(--surface-raised));
+  color: var(--ink);
+}
+
+.node-auto-button.active {
+  border-color: var(--mac-tint-btn-border, color-mix(in oklab, var(--accent) 44%, var(--line)));
+  background: var(--mac-tint-btn-bg, var(--accent-soft));
+  color: var(--mac-tint-btn-color, var(--accent-strong));
+  box-shadow: var(--mac-tint-btn-shadow, none);
 }
 
 .node-region-tabs {
@@ -2283,7 +2333,7 @@
   flex: 1 1 auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   overflow-x: auto;
   scrollbar-width: none;
   padding: 1px;
@@ -2298,13 +2348,13 @@
   height: 26px;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 0 9px;
+  gap: 4px;
+  padding: 0 7px;
   border: 1px solid var(--line);
   border-radius: var(--radius-pill, 6px);
   background: var(--panel);
   color: var(--ink-soft);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   line-height: 1;
   cursor: pointer;

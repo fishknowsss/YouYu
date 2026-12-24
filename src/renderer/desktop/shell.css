@@ -738,7 +738,7 @@ html.youyu-desktop {
   grid-template-rows: repeat(4, minmax(0, 1fr));
   align-content: stretch;
   gap: 8px;
-  padding: 1px;
+  padding: 0 1px;
   height: 100%;
   min-height: 0;
   overflow: visible;

@@ -1,5 +1,5 @@
 import { memo, useDeferredValue, useMemo, useState } from 'react';
-import type { AppSnapshot } from '../../shared/ipc';
+import type { AppSnapshot, StrategyKey } from '../../shared/ipc';
 import { hasActiveSubscriptionSource } from '../../shared/subscription';
 import {
   buildRegionTabs,
@@ -23,6 +23,7 @@ type NodeSelectProps = {
   testingAll: boolean;
   switchingNode?: string;
   onSelect: (name: string) => void;
+  onStrategyChange?: (strategy: StrategyKey) => void;
   onTestNode: (name: string) => void;
   onTestAll: () => void;
   onCancelTestAll: () => void;
@@ -40,6 +41,7 @@ function NodeSelectView({
   testingAll,
   switchingNode,
   onSelect,
+  onStrategyChange,
   onTestNode,
   onTestAll,
   onCancelTestAll,
@@ -105,7 +107,9 @@ function NodeSelectView({
     : (query || activeRegion !== 'all') && snapshot.nodes.length
       ? '没有匹配的节点'
       : subscriptionEmptyText;
-  const showSubbar = regionTabs.length > 0 || testProgress !== null || subscriptionSummary !== null;
+  const showAutoButton = Boolean(onStrategyChange) && snapshot.nodes.length > 0;
+  const isAutoStrategy = snapshot.strategy === 'auto';
+  const showSubbar = regionTabs.length > 0 || testProgress !== null || subscriptionSummary !== null || showAutoButton;
   const inlineNotice = message.trim() || (snapshot.nodeListUnavailable && nodes.length ? '节点列表暂未更新' : '');
 
   return (
@@ -170,25 +174,38 @@ function NodeSelectView({
                 ))}
               </div>
             )}
-            {testProgress ? (
-              <div className="node-test-progress" role="status" aria-live="polite">
-                <span>
-                  已测 {testProgress.completed}/{testProgress.total}
-                </span>
-                <span className="node-test-track" aria-hidden="true">
-                  <span style={{ transform: `scaleX(${Math.max(0.06, testProgress.ratio)})` }} />
-                </span>
-              </div>
-            ) : (
-              subscriptionSummary && (
-                <div
-                  className={`subscription-quota-inline${subscriptionSummary.expired ? ' is-danger' : subscriptionSummary.expiringSoon || subscriptionSummary.nearLimit ? ' is-warning' : ''}`}
-                  title={formatSubscriptionCompactText(subscriptionSummary)}
-                >
-                  <span>{formatSubscriptionCompactText(subscriptionSummary)}</span>
+            <div className="node-subbar-meta">
+              {testProgress ? (
+                <div className="node-test-progress" role="status" aria-live="polite">
+                  <span>
+                    已测 {testProgress.completed}/{testProgress.total}
+                  </span>
+                  <span className="node-test-track" aria-hidden="true">
+                    <span style={{ transform: `scaleX(${Math.max(0.06, testProgress.ratio)})` }} />
+                  </span>
                 </div>
-              )
-            )}
+              ) : (
+                subscriptionSummary && (
+                  <div
+                    className={`subscription-quota-inline${subscriptionSummary.expired ? ' is-danger' : subscriptionSummary.expiringSoon || subscriptionSummary.nearLimit ? ' is-warning' : ''}`}
+                    title={formatSubscriptionCompactText(subscriptionSummary)}
+                  >
+                    <span>{formatSubscriptionCompactText(subscriptionSummary)}</span>
+                  </div>
+                )
+              )}
+              {showAutoButton && (
+                <button
+                  type="button"
+                  className={`node-auto-button${isAutoStrategy ? ' active' : ''}`}
+                  aria-pressed={isAutoStrategy}
+                  disabled={Boolean(snapshot.nodeListUnavailable) || (busy && !testingAll)}
+                  onClick={() => onStrategyChange?.('auto')}
+                >
+                  自动选点
+                </button>
+              )}
+            </div>
           </div>
         )}
         <NodeList
@@ -221,6 +238,7 @@ function areNodeSelectPropsEqual(previous: NodeSelectProps, next: NodeSelectProp
     previous.testingAll === next.testingAll &&
     previous.switchingNode === next.switchingNode &&
     previous.onSelect === next.onSelect &&
+    previous.onStrategyChange === next.onStrategyChange &&
     previous.onTestNode === next.onTestNode &&
     previous.onTestAll === next.onTestAll &&
     previous.onCancelTestAll === next.onCancelTestAll &&
@@ -235,6 +253,7 @@ export function sameNodeView(prev: AppSnapshot, next: AppSnapshot): boolean {
   if (prev === next) return true;
   if (
     prev.status !== next.status ||
+    prev.strategy !== next.strategy ||
     prev.currentNode !== next.currentNode ||
     prev.subscriptionUrl !== next.subscriptionUrl ||
     prev.remoteSubscriptionUrl !== next.remoteSubscriptionUrl ||

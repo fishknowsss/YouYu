@@ -330,9 +330,16 @@ async function run() {
     console.log('captured docs/assets/social-cover.png');
   } finally {
     cdp?.close();
-    child.kill('SIGTERM');
+    if (child.exitCode === null) {
+      const exited = new Promise((resolveExit) => {
+        child.once('exit', resolveExit);
+        setTimeout(resolveExit, 2000);
+      });
+      child.kill('SIGTERM');
+      await exited;
+    }
     await new Promise((resolveClose) => server.close(resolveClose));
-    await rm(workDir, { recursive: true, force: true });
+    await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 
   if (!process.argv.includes('--no-sync')) {
