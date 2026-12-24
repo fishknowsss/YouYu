@@ -73,7 +73,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 	)
 	nodeListUnavailable := false
 	if running {
-		started := time.Now()
+		order := s.mihomo.usageSequence.Add(1)
 		view, proxyErr := s.mihomo.nodeView(ctx, read, groups, true, s.opts.OnNodeTests != nil)
 		if proxyErr == errCatalogChanged {
 			return AppSnapshot{}, proxyErr
@@ -88,10 +88,10 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		}
 		if view.usage != nil {
 			rtStats = *view.usage
-			s.tracker.observeUsage(started, rtStats, view.usageNode)
+			s.tracker.observeUsage(order, rtStats, view.usageNode)
 		} else if totals, err := s.mihomo.readStats(ctx, false); err == nil {
 			rtStats = totals.RuntimeStats
-			s.tracker.observeUsage(started, rtStats, "")
+			s.tracker.observeUsage(order, rtStats, "")
 		}
 		s.stateMu.Lock()
 		if s.lastRuntime.SampledAt > 0 {
@@ -594,12 +594,12 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		if !s.isRunning() {
 			return RuntimeStats{}, nil
 		}
-		started := time.Now()
+		order := s.mihomo.usageSequence.Add(1)
 		stats, readErr := s.mihomo.readStats(ctx, false)
 		if readErr != nil {
 			return RuntimeStats{}, readErr
 		}
-		s.tracker.observeUsage(started, stats.RuntimeStats, "")
+		s.tracker.observeUsage(order, stats.RuntimeStats, "")
 		return stats.RuntimeStats, nil
 
 	case "getConnections":

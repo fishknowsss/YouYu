@@ -589,7 +589,7 @@ func TestLiveNodeTrafficBoundary(t *testing.T) {
 	// The pre-switch query can be overtaken by a periodic sample. Use
 	// actual controller readings on both sides of another transfer and
 	// deliver the earlier one after the new one has reached the ledger.
-	at := time.Now()
+	order := s.mihomo.usageSequence.Add(1)
 	earlier, err := s.mihomo.readDesktopCatalog(t.Context(), "&groups=1", true)
 	if err != nil || earlier.Runtime == nil {
 		t.Fatal("missing usage", err)
@@ -598,7 +598,7 @@ func TestLiveNodeTrafficBoundary(t *testing.T) {
 	if err = s.tracker.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	s.tracker.beforeNodeChange(names[0])(at, earlier.Groups, earlier.Runtime)
+	s.tracker.beforeNodeChange(names[0])(order, earlier.Groups, earlier.Runtime)
 	get("/second", 4096)
 	refresh.Store(true)
 	if next := callSnapshot(t, s, "updateSubscription", "[]"); next.CurrentNode != names[0] {

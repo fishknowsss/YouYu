@@ -174,7 +174,7 @@ func (m *MihomoProcess) readGroupState(ctx context.Context, catalog *nodeCatalog
 	return live, current, nil
 }
 
-type selectionSample func(time.Time, map[string]mihomoProxyItem, *RuntimeStats)
+type selectionSample func(uint64, map[string]mihomoProxyItem, *RuntimeStats)
 
 // Read membership and pins only when the previous topology cannot be
 // reused. The read before a switch can also carry the current byte counts.
@@ -191,7 +191,7 @@ func (m *MihomoProcess) selectedGroups(ctx context.Context, previous map[string]
 	} else if sample == nil {
 		return m.readGroups(ctx)
 	}
-	at := time.Now()
+	order := m.usageSequence.Add(1)
 	live, err := m.readDesktopCatalog(ctx, query, sample != nil)
 	if err != nil {
 		return nil, err
@@ -204,7 +204,7 @@ func (m *MihomoProcess) selectedGroups(ctx context.Context, previous map[string]
 		}
 	}
 	if sample != nil {
-		sample(at, live.Groups, live.Runtime)
+		sample(order, live.Groups, live.Runtime)
 	}
 	return live.Groups, nil
 }

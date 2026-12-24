@@ -199,3 +199,37 @@ func TestModeTrafficAttribution(t *testing.T) {
 		t.Fatal("unrelated or ambiguous bytes were attributed to a node", count.Load(), f.TotalDownload, f.NodeUsage)
 	}
 }
+
+func TestTrafficObservationOrderAcrossResetAndRestart(t *testing.T) {
+	var total int64
+	core := NewMihomoProcess("", t.TempDir(), nil, nil, nil)
+	tracker := NewTrafficTracker(func(up, _ int64, _ string, _ int64, _ time.Time) { total += up }, core, nil)
+	tracker.Start()
+	old := core.usageSequence.Add(1)
+	tracker.Stop()
+	tracker.Start()
+	defer tracker.Stop()
+	tracker.observeUsage(old, RuntimeStats{UploadTotal: 99}, "")
+	tracker.finalSample()
+	if total != 0 {
+		t.Fatal("reused old session", total)
+	}
+	first := core.usageSequence.Add(1)
+	next := core.usageSequence.Add(1)
+	tracker.observeUsage(next, RuntimeStats{UploadTotal: 17}, "")
+	tracker.observeUsage(first, RuntimeStats{UploadTotal: 12}, "")
+	tracker.observedAt = tracker.lastSampleAt
+	tracker.finalSample()
+	if total != 17 {
+		t.Fatal("same tick or out of order", total)
+	}
+	stale := core.usageSequence.Add(1)
+	tracker.flushMu.Lock()
+	tracker.addSample(RuntimeStats{UploadTotal: 2}, "", tracker.lastSampleAt)
+	tracker.flushMu.Unlock()
+	tracker.observeUsage(stale, RuntimeStats{UploadTotal: 25}, "")
+	tracker.finalSample()
+	if total != 19 {
+		t.Fatal("reused stale counters after reset", total)
+	}
+}

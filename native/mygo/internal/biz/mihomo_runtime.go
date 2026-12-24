@@ -357,6 +357,7 @@ type MihomoProcess struct {
 	platform         PlatformAdapter
 	logLine          func(string)
 	onUnexpectedExit func(string)
+	usageSequence    atomic.Uint64
 	beforeReload     selectionSample
 	beforeModeChange func(context.Context)
 	routeHint        chan struct{}

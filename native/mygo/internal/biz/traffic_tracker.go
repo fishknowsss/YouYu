@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"sync"
+
 	"time"
 )
 
 type TrafficTracker struct {
 	flushMu         sync.Mutex
 	stateMu         sync.Mutex
+	appliedOrder    uint64
+	observedOrder   uint64
 	observedAt      time.Time
 	unknownBoundary time.Time
 	observed        RuntimeStats
@@ -49,6 +52,7 @@ func (t *TrafficTracker) Start() {
 	sampleCtx, sampleCancel := context.WithCancel(context.Background())
 	t.stopCh = stopCh
 	t.stateMu.Lock()
+	t.invalidateObservationsLocked()
 	t.sampleCtx = sampleCtx
 	t.sampleCancel = sampleCancel
 	t.stateMu.Unlock()
@@ -94,7 +98,8 @@ func (t *TrafficTracker) Stop() {
 		t.sampleCancel = nil
 	}
 	t.sampleCtx = nil
-	t.observedAt, t.observedNode = time.Time{}, ""
+	t.invalidateObservationsLocked()
+	t.observedNode = ""
 	t.unknownBoundary = time.Time{}
 	t.observed = RuntimeStats{}
 	t.stateMu.Unlock()
@@ -129,14 +134,20 @@ func (t *TrafficTracker) Flush(ctx context.Context) error {
 	return t.sample(ctx)
 }
 
-// Keep a fallback without making the UI wait for a periodic sample or
-// writing every chart tick. The request start rejects late responses from
-// before a node change, an account handoff, or a previous core.
-func (t *TrafficTracker) observeUsage(started time.Time, stats RuntimeStats, node string) {
+// Consecutive requests and a reset can share a Windows clock tick.
+// Order them at dispatch, independently of the timestamps used for rates.
+func (t *TrafficTracker) invalidateObservationsLocked() {
+	t.appliedOrder = t.mihomo.usageSequence.Add(1)
+	t.observedOrder = t.appliedOrder
+	t.observedAt = time.Time{}
+}
+
+func (t *TrafficTracker) observeUsage(order uint64, stats RuntimeStats, node string) {
 	t.stateMu.Lock()
 	defer t.stateMu.Unlock()
-	if started.After(t.observedAt) && stats.UploadTotal >= 0 && stats.DownloadTotal >= 0 {
-		t.observedAt, t.observed, t.observedNode = started, stats, node
+	if t.sampleCtx != nil && order > t.observedOrder && stats.UploadTotal >= 0 && stats.DownloadTotal >= 0 {
+		t.observedOrder = order
+		t.observedAt, t.observed, t.observedNode = time.Now(), stats, node
 	}
 }
 
@@ -167,7 +178,7 @@ func (t *TrafficTracker) finalSample() error {
 	t.stateMu.Lock()
 	at, stats, node := t.observedAt, t.observed, t.observedNode
 	t.stateMu.Unlock()
-	if at.After(t.lastSampleAt) && stats.UploadTotal >= t.lastUpload && stats.DownloadTotal >= t.lastDownload {
+	if !at.IsZero() && stats.UploadTotal >= t.lastUpload && stats.DownloadTotal >= t.lastDownload {
 		t.addSample(stats, node, at)
 	}
 	return err
@@ -219,7 +230,7 @@ func (t *TrafficTracker) markUnknownBoundary() {
 }
 
 func (t *TrafficTracker) beforeNodeChange(target string) selectionSample {
-	return func(at time.Time, groups map[string]mihomoProxyItem, stats *RuntimeStats) {
+	return func(order uint64, groups map[string]mihomoProxyItem, stats *RuntimeStats) {
 		current := t.mihomo.groupUsageNode(groups)
 		if current != "" && current == target {
 			return
@@ -230,8 +241,8 @@ func (t *TrafficTracker) beforeNodeChange(target string) selectionSample {
 		}
 		t.flushMu.Lock()
 		defer t.flushMu.Unlock()
-		if t.stopCh != nil && !at.Before(t.lastSampleAt) {
-			t.addSample(*stats, current, at)
+		if t.stopCh != nil && order > t.appliedOrder {
+			t.addSample(*stats, current, time.Now())
 		}
 	}
 }
@@ -246,6 +257,7 @@ func (t *TrafficTracker) addSample(stats RuntimeStats, node string, now time.Tim
 		}
 	}
 	t.stateMu.Lock()
+	t.invalidateObservationsLocked()
 	if t.lastSampleAt.Before(t.unknownBoundary) {
 		node = ""
 	}

@@ -495,7 +495,7 @@ rules:
 	if _, _, uplinkErr := defaultUplink(); uplinkErr == nil {
 		// Real configuration reload and data transfer, with an isolated
 		// rejection at the final native authorization boundary. No UAC.
-		var attempts int
+		var attempts, compensations int
 		denied := errors.New("test user declined")
 		s.opts.TunnelCall = func(ctx context.Context, op string, target TunnelTarget) error {
 			switch op {
@@ -507,6 +507,11 @@ rules:
 					t.Fatal("wrong tunnel target")
 				}
 				return denied
+			case "stop":
+				compensations++
+				if attempts != 1 || ctx.Err() != nil || target.ProcessID != 0 {
+					t.Fatal("invalid cleanup after failed TUN start")
+				}
 			default:
 				t.Fatalf("unexpected call %s", op)
 			}
@@ -516,8 +521,8 @@ rules:
 		requests := subscriptions.Load()
 		before := s.mihomo.tunnelTarget()
 		_, err = s.saveSettings(ctx, AppSettingsInput{TUNEnabled: &enabled}, "")
-		if !errors.Is(err, denied) || attempts != 1 {
-			t.Fatalf("expected rejected tunnel operation, got %v", err)
+		if !errors.Is(err, denied) || attempts != 1 || compensations != 1 {
+			t.Fatalf("expected one rejected start and one compensating stop, got %d/%d: %v", attempts, compensations, err)
 		}
 		current, err := s.settings.Read()
 		if err != nil || current.TUNEnabled || s.mihomo.tunnelTarget() != before || subscriptions.Load() != requests {
