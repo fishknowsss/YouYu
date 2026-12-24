@@ -20,19 +20,19 @@
     "src": "../src/renderer/assets/youyu-icon.png"
   },
   "../src/renderer/pages/PetPreviewPage.tsx": {
-    "file": "assets/PetPreviewPage-BLLlpkNJ.js",
+    "file": "assets/PetPreviewPage-BfM0v7eM.js",
     "name": "PetPreviewPage",
     "src": "../src/renderer/pages/PetPreviewPage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-md25gS4K.js",
       "_pet-sprite-BI4sm22-.js",
-      "_index-BI8iZwuR.js",
+      "_index-BKbKv9bQ.js",
       "_motion-B2VsXHYC.js"
     ]
   },
-  "_index-BI8iZwuR.js": {
-    "file": "assets/index-BI8iZwuR.js",
+  "_index-BKbKv9bQ.js": {
+    "file": "assets/index-BKbKv9bQ.js",
     "name": "index",
     "imports": [
       "_react-md25gS4K.js"

@@ -1,6 +1,15 @@
 # YouYu 开发与交接
 
-> 仅保留最近版本记录（2.2.2 及以后）。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.1 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
+> 仅保留最近版本记录（2.2.3 及以后）。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.2 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
+
+# 2026-12-24，2.3.5 macOS 免弹窗代理、节点记忆、套餐持久化、界面精调与托盘重构
+
+基于 `main`（`b8865ee`）经 `feature/v2.3.5-overhaul`（含 `f308a34` 900×600 1:1 原生清晰窗修复）并行完成 4 大模块合入与实机验收：
+
+- **macOS 零弹窗系统代理与双端托盘**：`product/platform.swift` 默认改走硬编码 `/usr/sbin/networksetup`（覆盖 HTTP/HTTPS/SOCKS/PAC/自动发现）+ 只读 `SCPreferences` 服务名解析与回读核验，完整保留 `ownership.plist` 与 `restoreFields`；权限不足时优雅降级 `SCPreferences`，且 `restore`/`rebind`/`resume` 严格禁止交互弹窗；新增 `verify-networksetup` 与 `platform_darwin_test.go` 隔离单测。`tray_menu.go` 同步精简双端托盘（移除「复制终端代理命令」「移到右下角」、「切换节点」首项改「自动节点」、「设置…」移至「检查更新…」下方、「打开界面」移至「退出 YouYu」上方）。
+- **节点记忆、套餐持久化与设置契约**：修复 `service_dispatch.go` 未连接/异常分支硬编码回退自动策略的 bug，启动与重启忠实恢复 `SelectedNode`；全端文案统一「自动节点」并经 `legacyAutoTarget = "自动选择"` 兼容旧订阅；新增 `subscription-userinfo.json`（按订阅源 SHA-256 摘要索引）持久化云端与本地单/多订阅套餐配额；跨层契约新增 `desktopPetEnabled`（默认开启，与桌面进程双向防回环同步）、`delayTestTarget`（`auto`/`gstatic`/`cloudflare`）、`delayTestTimeoutMs`（`1500`/`2000`/`3000`/`5000`）与 `resetSettings`（仅重置常规/外观/网络/桌宠偏好，绝不清空订阅/收藏/规则/节点/流量/云绑定）。
+- **首页、节点、连接、测试与设置重构**：`ProHome` 放大顶栏模式分段控件、压低地图与吞吐占比并重做定宽 Y/X 坐标轴、升级今日/累计双维上下行可视化，订阅区锁定 `74px` 固定高度、进度条反转实心表示剩余流量并按到期周期日均预算柔和三档着色；`NavIcon` 节点图标换为地球经纬线、`NodeSelect` 去套餐显示并将延迟/带宽统一为等尺寸线性双图标按钮、`TestPage` 未测改 `-` 且单行重测改无外框旋转刷新图标；`Connections` 顶部合并「活动连接 | 自定义规则」双子标签并移除 `NetworkTab` 重复规则区；`GeneralTab` 新增桌面宠物开关与原生 `<dialog>` 二次确认「恢复推荐默认」。
+- **规范同步与全量验证**：同步更新 `AGENTS.md` 固化 v2.3.5 架构红线与本地 Agent 交接清单；本地全量通过 `typecheck`、`lint`、`format:check`、`vet`、`npm test`（Vitest 41 文件 359 用例 + Go 全包）、`test:worker`（126/126）、Windows amd64 交叉编译/vet、`test:race`、`test:payload`、`YOUYU_VERIFY_APPEARANCE=1 test:window`（900×600 明暗全页实窗验收）、`test:hibernate`（10 轮平均 173ms）、`site:build`、`site:screenshots` 与 `validate:repo`。
 
 # 2026-12-24，2.3.0 正式发布完成
 
@@ -32,17 +41,3 @@
 - **原生主题、标题栏与浮窗体验**：`native_chrome_windows.go` / `desktop.go` 同步调用 `mygo.Theme.SetSource` 并同时监听 `mygo.Theme.OnUpdated`，修复浅/深色切换后 Windows 原生标题栏按钮失步及自定义颜色模式不同步；`main.go` 对齐 `TitleBarHeight = 52`，`shell.css` 将简洁视图切换胶囊左置避让窗口控制区，`material.css` 补全 `Segoe UI Variable` / `Microsoft YaHei UI` 字体栈；`desktop_window.go` 为 Windows 通知窗启用 `Panel: true`（`WS_EX_TOOLWINDOW`），`fullscreen_windows.go` 跳过自有通知窗与零面积幽灵窗。
 - **代理绕过、虚拟网卡、规则与安装器加固**：`proxy_windows.go` 清除硬编码公网国内域名 `ProxyOverride`，仅保留本地/局域网回环绕过；`service_network.go` / `network_windows.go` 过滤 Hyper-V/WSL/Docker/VMware/Tailscale 等虚拟与隧道网卡并降权非物理接口；`Connections.tsx` 排除 `mihomo`/`mihomo.exe` 一键生成进程规则；`install.go` / `rename_windows.go` 用 `samePath` 与重试删除修复 8.3 短路径 `%TEMP%` 清理失败；`tunwin/client_windows.go` 将提权工作目录移至安装目录父级。
 - **双端工具链、规范同步与全量验证**：补齐 `.gitattributes`（LF）与 `sync-site-release.mjs` 换行归一化、`desktop.mjs` 陈旧缓存内核校验、`relay_windows_test.go` 非提权守卫，并在 `AGENTS.md` / `docs/release-packaging.md` 固化跨端提交 `site:build` 门禁与双机发布分工；Windows 11 与 macOS 主开发机均全量通过前端/跨层单测、Go 全包（含活核与竞态）、实窗与休眠校验、交叉编译及 `site:build` / `site:screenshots` 刷新。
-
-# 2026-12-24，2.2.2 正式发布完成
-
-`v2.2.2` 指向 `771ed197b0573d2f5e74cabf2bdc84f39e0c33b2`，主干 Validate `51398541142`（`checks` 1m1s、`windows-cleanup` 1m3s、`desktop (windows-latest)` 6m4s、`desktop (macos-15)` 6m18s）、Build Desktop `51399945549`（macOS 2m28s、Windows 3m55s、Ed25519 签名封存 18s）与 Publish GitHub Release `51401023515`（53s）均一次通过。
-
-线上 `v2.2.2` 固定 7 项公开资产（Windows EXE `30,348,288` 字节、Mac DMG `18,499,211` 字节、Mac 更新归档 `23,985,768` 字节、两份 Ed25519 更新描述、Mihomo `v1.19.28` 对应源码 `1,064,993` 字节与 `SHA256SUMS.txt`）已通过云端与本机 `release:verify`、`release:archive`（保留 2.2.0、2.2.1、2.2.2 与 1.x 回退档，同步 `docs/mac/latest-mac-arm64.json`）及 `release:verify:remote` 核验，`https://youyu.fishknowsss.com/` 与 `https://dl.fishknowsss.com/` 边缘缓存已同步就绪。
-
-# 2026-12-24，2.2.2 Windows 退出死锁根治与僵尸进程回收
-
-基于 `main`（`f06d956`）审查并快进合入 Windows 实机验证分支 `fix/windows-update-exit-lock`（`cab3389`），推进 `2.2.2`：
-
-- **根治 Windows `ExitProcess` 退出死锁**：`webview_exit_windows.go`、`main.go` 与 `platform_other.go` 在 `mygo.App.Run()` 返回后立即于主 STA 线程将自有窗口类（`MyGo*`、`YouYu.*`）的 `GWLP_WNDPROC` 还原为 `DefWindowProcW`、销毁窗口并配对调用 `CoUninitialize()`；`ui_shared_windows.go` 的 `dialogHost.Close()` 同步补齐存活 HWND 卸载与销毁，防止 `ExitProcess` 阶段第三方 TSF IME 回调 Go `WndProc` 触发 `runtime.exitLock` 自死锁。
-- **更新器僵尸进程识别回收与同会话提权等待**：`setup_classify.go`、`process_tree_windows.go` 与 `setup_windows.go` 新增 `isDeadlockedExitCandidate` 与 `exitDeadlockTracker`（600ms 持续确认 + `samePath` + 进程出生时间防 PID 复用），仅回收确认卡死在 `ExitProcess` 的非提权僵尸进程；`waitParentExit` 替换自动更新裸等待，`drainRemainingApps` 清理同目录其余普通实例，`closeRunning` 前置回收僵尸避免空锁误触发旧版 `--quit-for-setup`；`findProcessesInDir` 经 `PROCESS_QUERY_LIMITED_INFORMATION` 补齐同会话提权 `YouYu.exe`/`mihomo.exe` 等待且不弱化 `internal/tunwin` 隔离。
-- **双端验证**：Windows 实机已通过单测、`TestWindowsInstallLifecycle`、`v2.0.5 -> 修复版` 含 3 枚真实僵尸自动更新及交互直装验证；macOS 侧全量通过 `typecheck`、`lint`、`format:check`、`vet`、`npm test`（Vitest + Go 全包）、`test:worker`、`validate:repo`、`test:race`、`test:payload`、`test:window`、`test:hibernate` 与 Windows amd64 交叉编译校验。
