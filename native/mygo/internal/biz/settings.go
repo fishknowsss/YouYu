@@ -444,6 +444,12 @@ func settingsEqual(a, b AppSettings) bool {
 		userRulesEqual(a.UserRules, b.UserRules)
 }
 
+func legacyPetHidden(dir string) bool {
+	var pet PetSettings
+	prefs, err := pet.Load(dir)
+	return err == nil && prefs != nil && prefs.Hidden
+}
+
 func (s *SettingsStore) readLocked() (AppSettings, error) {
 	if s.current != nil {
 		return cloneSettings(*s.current), nil
@@ -452,6 +458,9 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			def := defaultSettings()
+			if legacyPetHidden(filepath.Dir(s.filePath)) {
+				def.DesktopPetEnabled = false
+			}
 			if s.deferUpgrade {
 				stored := cloneSettings(def)
 				s.current = &stored
@@ -469,6 +478,11 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 	if err != nil {
 		return AppSettings{}, err
 	}
+	missingPetEnabled := p.DesktopPetEnabled == nil
+	if missingPetEnabled && legacyPetHidden(filepath.Dir(s.filePath)) {
+		disabled := false
+		p.DesktopPetEnabled = &disabled
+	}
 	normalized := fromPersisted(p, origVer)
 	needsSave := origVer != normalized.SettingsVersion ||
 		strings.TrimSpace(p.SubscriptionURL) != normalized.LocalSubscriptionURL ||
@@ -477,7 +491,7 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 		p.Strategy != normalized.Strategy ||
 		p.RuleProfile != normalized.RuleProfile ||
 		p.CloseConnectionsOnNodeSwitch == nil ||
-		p.DesktopPetEnabled == nil ||
+		missingPetEnabled ||
 		p.CloseBehavior != normalized.CloseBehavior ||
 		p.MenuBarDisplay != normalized.MenuBarDisplay ||
 		p.ThemePreference != normalized.ThemePreference ||

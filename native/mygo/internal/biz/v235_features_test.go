@@ -794,3 +794,36 @@ func TestResetSettingsPreservesUserAssetsAndHandlesCloudLockAndRunningRollback(t
 		t.Fatalf("resetSettings did not reset local preferences under cloud lock: %+v", cloudReset.Features)
 	}
 }
+
+func TestLegacyHiddenPetMigratesToDesktopPetDisabled(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, settingsFileName), []byte(`{"settingsVersion":6,"mode":"rule","subscriptionUrl":"","ruleProfile":"subscription"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, petFileName), []byte(`{"Hidden":true,"X":100,"Y":100}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := NewSettingsStore(dir)
+	st, err := store.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.DesktopPetEnabled {
+		t.Fatal("expected legacy hidden pet-position.json to migrate desktopPetEnabled=false")
+	}
+	// Reloading after disk persistence must keep desktopPetEnabled=false even if pet-position.json changes.
+	reloaded, err := NewSettingsStore(dir).Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.DesktopPetEnabled {
+		t.Fatal("expected migrated desktopPetEnabled=false to persist on disk")
+	}
+
+	// Visible legacy pet or fresh profile still defaults to true.
+	freshDir := t.TempDir()
+	fresh, err := NewSettingsStore(freshDir).Read()
+	if err != nil || !fresh.DesktopPetEnabled {
+		t.Fatalf("expected fresh profile desktopPetEnabled=true, got %+v err=%v", fresh, err)
+	}
+}

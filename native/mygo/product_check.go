@@ -654,7 +654,7 @@ func checkProductWindow() error {
 		fmt.Printf("Professional reload retained %+v\n", before)
 	}
 	if verifyDelivery() {
-		if err := until(`const values=Array.from(document.querySelectorAll('.traffic-stat strong'),x=>x.textContent);return values[2]==='49B'&&values[3]==='37B';`); err != nil {
+		if err := until(`const totalRow=document.querySelector('.traffic-viz-row[data-traffic-scope="累计"]');const down=totalRow?.querySelector('.traffic-viz-value.is-down')?.textContent?.trim();const up=totalRow?.querySelector('.traffic-viz-value.is-up')?.textContent?.trim();return down==='↓ 49B'&&up==='↑ 37B';`); err != nil {
 			return fmt.Errorf("recovered local usage missing on dashboard: %w", err)
 		}
 		saved, _ := filepath.Glob(filepath.Join(dataDir, "local-usage.json.damaged-*"))
