@@ -212,44 +212,53 @@ func (d *Desktop) hibernateMainLocked() {
 }
 
 func (d *Desktop) hidePetLocked(persist bool) {
-	before := d.petVisible
-	defer func() {
-		if d.tray != nil && before != d.petVisible {
-			d.setTrayMenu(d.renderedTray)
-		}
-	}()
-	d.petVisible = false
-	d.fullscreen = fullscreenGuard{}
-	d.steps = nil
-	d.hit = mygo.Rectangle{}
-	d.petNearCursor = false
-	d.lastCursorCheck = time.Time{}
-	d.drag = nil
-	d.resetDock()
-	if d.pet != nil {
-		d.petBounds = d.pet.Bounds()
-		d.state = petHome(d.petBounds, d.petDisplay.WorkArea)
-		d.closePet()
-		go debug.FreeOSMemory()
-	}
-	if d.notice != nil {
-		d.layoutNotice()
-	}
-	if persist {
-		d.savePosition()
-	}
+	d.setPetVisibleLocked(false, persist, persist)
 }
 
 func (d *Desktop) showPetLocked(persist bool) {
+	d.setPetVisibleLocked(true, persist, persist)
+}
+
+func (d *Desktop) setPetVisibleLocked(visible, persistPosition, syncSetting bool) {
 	before := d.petVisible
 	defer func() {
 		if d.tray != nil && before != d.petVisible {
 			d.setTrayMenu(d.renderedTray)
 		}
 	}()
+	if !visible {
+		d.petVisible = false
+		d.fullscreen = fullscreenGuard{}
+		d.steps = nil
+		d.hit = mygo.Rectangle{}
+		d.petNearCursor = false
+		d.lastCursorCheck = time.Time{}
+		d.drag = nil
+		d.resetDock()
+		if d.pet != nil {
+			d.petBounds = d.pet.Bounds()
+			d.state = petHome(d.petBounds, d.petDisplay.WorkArea)
+			d.closePet()
+			go debug.FreeOSMemory()
+		}
+		if d.notice != nil {
+			d.layoutNotice()
+		}
+		if persistPosition {
+			d.savePosition()
+		}
+		if syncSetting && before != d.petVisible {
+			d.queueDesktopPetSettingSync(false)
+		}
+		return
+	}
 	d.petVisible = true
 	if d.pet == nil {
-		d.createPetWindowLocked()
+		if d.openPetWindowFn != nil {
+			d.openPetWindowFn(d)
+		} else {
+			d.createPetWindowLocked()
+		}
 	} else if d.petReady {
 		d.updateFullscreen(time.Now())
 		if !d.screenLocked && !d.fullscreen.suppressed {
@@ -257,8 +266,11 @@ func (d *Desktop) showPetLocked(persist bool) {
 		}
 	}
 	d.layoutNotice()
-	if persist {
+	if persistPosition {
 		d.savePosition()
+	}
+	if syncSetting && before != d.petVisible {
+		d.queueDesktopPetSettingSync(true)
 	}
 }
 

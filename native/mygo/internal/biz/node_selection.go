@@ -282,6 +282,12 @@ func (m *MihomoProcess) selectStrategy(ctx context.Context, strategy string, sam
 		return err
 	}
 	steps := resolveSelectionStepsForGroup(groups, root, target)
+	if len(steps) == 0 && strategy == "auto" {
+		if legacySteps := resolveSelectionStepsForGroup(groups, root, legacyAutoTarget); len(legacySteps) > 0 {
+			target = legacyAutoTarget
+			steps = legacySteps
+		}
+	}
 	// A subscription may not have YouYu's named strategy groups. Preserve
 	// its selection, but still attach GLOBAL to that selector.
 	if len(steps) == 0 && strategy != "direct" {
@@ -410,12 +416,13 @@ func (m *MihomoProcess) chooseFrom(ctx context.Context, nodes []ProxyNode) (stri
 	})
 	scoped, generation, release := m.probeSession(ctx)
 	defer release()
-	for turn := range delayTargets {
+	targets, timeoutMs := m.delayTestConfig()
+	for turn := range targets {
 		for batch := range slices.Chunk(nodes, delayTestConcurrency) {
 			if err := scoped.Err(); err != nil {
 				return "", err
 			}
-			m.autoBatch(scoped, generation, batch, turn)
+			m.autoBatch(scoped, generation, batch, turn, targets, timeoutMs)
 			if err := scoped.Err(); err != nil {
 				return "", err
 			}
@@ -430,14 +437,14 @@ func (m *MihomoProcess) chooseFrom(ctx context.Context, nodes []ProxyNode) (stri
 // Spread the first pass across endpoints. A second pass is only needed
 // when no node could reach its first target. Once an outbound works,
 // compare peers that finish soon instead of waiting for the slowest.
-func (m *MihomoProcess) autoBatch(parent context.Context, generation uint64, batch []ProxyNode, turn int) {
+func (m *MihomoProcess) autoBatch(parent context.Context, generation uint64, batch []ProxyNode, turn int, targets []string, timeoutMs int) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	done := make(chan bool, len(batch))
 	for i, node := range batch {
-		index := (i + turn) % len(delayTargets)
+		index := (i + turn) % len(targets)
 		go func() {
-			delay, _ := m.measureDelay(ctx, generation, node.Name, delayTestTimeoutMs, delayTargets[index:index+1])
+			delay, _ := m.measureDelay(ctx, generation, node.Name, timeoutMs, targets[index:index+1])
 			done <- delay != nil
 		}()
 	}
@@ -501,7 +508,7 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 	var err error
 	var reachable *int
 	if failed != "" {
-		reachable, err = s.mihomo.TestNodeDelay(ctx, failed, delayTestTimeoutMs)
+		reachable, err = s.mihomo.TestNodeDelay(ctx, failed, 0)
 	}
 	if choice.download != "" {
 		err = s.mihomo.limitReleaseCandidates(ctx, choice.download, choice.avoid)
@@ -597,15 +604,19 @@ func (m *MihomoProcess) applyAutomatic(ctx context.Context, name, failed string,
 			return nil, false, context.Canceled
 		}
 	}
-	auto := StrategyTargets["auto"]
-	via := resolveSelectionStepsForGroup(groups, root, auto)
-	steps := resolveSelectionStepsForGroup(groups, auto, name)
-	if len(steps) > 0 && (root == auto || len(via) > 0) {
-		steps = append(steps, via...)
-		if root != "GLOBAL" && slices.Contains(groups["GLOBAL"].All, root) {
-			steps = append(steps, selectionStep{group: "GLOBAL", name: root, required: true})
+	var steps []selectionStep
+	for _, auto := range []string{StrategyTargets["auto"], legacyAutoTarget} {
+		via := resolveSelectionStepsForGroup(groups, root, auto)
+		cand := resolveSelectionStepsForGroup(groups, auto, name)
+		if len(cand) > 0 && (root == auto || len(via) > 0) {
+			steps = append(cand, via...)
+			if root != "GLOBAL" && slices.Contains(groups["GLOBAL"].All, root) {
+				steps = append(steps, selectionStep{group: "GLOBAL", name: root, required: true})
+			}
+			break
 		}
-	} else {
+	}
+	if len(steps) == 0 {
 		steps, err = nodeSelectionSteps(groups, root, name)
 		if err != nil {
 			return nil, false, err

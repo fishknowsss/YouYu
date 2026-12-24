@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode"
@@ -57,6 +58,120 @@ type subscriptionAcceptedMeta struct {
 	nodeCount int
 	fetched   bool
 	at        time.Time
+}
+
+const subscriptionUserinfoCacheFile = "subscription-userinfo.json"
+
+type persistedUserinfoCache struct {
+	Version int                              `json:"version"`
+	Entries map[string]*SubscriptionUserinfo `json:"entries"`
+}
+
+// subscriptionUserinfoStore persists Subscription-Userinfo per source URL
+// keyed by SHA-256 digest so raw subscription URLs/tokens are never written
+// to a second file on disk (preserving cloud-config isolation as well).
+type subscriptionUserinfoStore struct {
+	mu       sync.Mutex
+	filePath string
+	entries  map[string]*SubscriptionUserinfo
+}
+
+func userinfoCacheKey(source string) string {
+	trimmed := strings.TrimSpace(source)
+	if trimmed == "" || strings.HasPrefix(trimmed, "manual:") {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(trimmed))
+	return hex.EncodeToString(sum[:])
+}
+
+func newSubscriptionUserinfoStore(dataDir string) *subscriptionUserinfoStore {
+	s := &subscriptionUserinfoStore{
+		filePath: filepath.Join(dataDir, subscriptionUserinfoCacheFile),
+		entries:  map[string]*SubscriptionUserinfo{},
+	}
+	raw, err := regularFile(s.filePath, 256<<10)
+	if err != nil {
+		return s
+	}
+	var loaded persistedUserinfoCache
+	if json.Unmarshal(raw, &loaded) != nil || loaded.Version != 1 || len(loaded.Entries) == 0 {
+		return s
+	}
+	for k, v := range loaded.Entries {
+		if k != "" && v != nil {
+			s.entries[k] = cloneUserinfo(v)
+		}
+	}
+	return s
+}
+
+func (s *subscriptionUserinfoStore) Get(source string) *SubscriptionUserinfo {
+	if s == nil {
+		return nil
+	}
+	key := userinfoCacheKey(source)
+	if key == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return cloneUserinfo(s.entries[key])
+}
+
+func (s *subscriptionUserinfoStore) Set(source string, info *SubscriptionUserinfo) error {
+	if s == nil || info == nil {
+		return nil
+	}
+	key := userinfoCacheKey(source)
+	if key == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if userinfoEqual(s.entries[key], info) {
+		return nil
+	}
+	s.entries[key] = cloneUserinfo(info)
+	return s.persistLocked()
+}
+
+func (s *subscriptionUserinfoStore) RetainOnly(sources ...string) error {
+	if s == nil {
+		return nil
+	}
+	keep := make(map[string]bool, len(sources))
+	for _, src := range sources {
+		if key := userinfoCacheKey(src); key != "" {
+			keep[key] = true
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := false
+	for k := range s.entries {
+		if !keep[k] {
+			delete(s.entries, k)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return s.persistLocked()
+}
+
+func (s *subscriptionUserinfoStore) persistLocked() error {
+	if len(s.entries) == 0 {
+		if err := os.Remove(s.filePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	return writeJSONAtomic(s.filePath, persistedUserinfoCache{
+		Version: 1,
+		Entries: s.entries,
+	})
 }
 
 // Remember one accepted configuration, never a second subscription body.

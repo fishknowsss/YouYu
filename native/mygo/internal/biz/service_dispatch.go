@@ -43,6 +43,19 @@ func (s *Service) snapshotStatus() (status, lastErr string, errorCount, revision
 	return status, s.lastError, s.errorCount, s.subRevision
 }
 
+func rememberedCurrentNode(settings AppSettings) string {
+	if settings.Strategy == "manual" {
+		if selected := strings.TrimSpace(settings.SelectedNode); selected != "" {
+			return selected
+		}
+		return StrategyTargets["auto"]
+	}
+	if t, ok := StrategyTargets[settings.Strategy]; ok {
+		return t
+	}
+	return StrategyTargets["auto"]
+}
+
 func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[string]mihomoProxyItem) (AppSnapshot, error) {
 	settings, err := s.settings.Read()
 	if err != nil {
@@ -70,7 +83,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 			nodes = []ProxyNode{}
 			nodeListUnavailable = true
 			strategies = DefaultStrategies(settings.Strategy)
-			currentNode = StrategyTargets["auto"]
+			currentNode = rememberedCurrentNode(settings)
 		}
 		if view.usage != nil {
 			rtStats = *view.usage
@@ -102,13 +115,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		nodes = []ProxyNode{}
 		strategies = DefaultStrategies(settings.Strategy)
 		rtStats = RuntimeStats{}
-		if settings.Strategy == "manual" {
-			currentNode = StrategyTargets["auto"]
-		} else if t, ok := StrategyTargets[settings.Strategy]; ok {
-			currentNode = t
-		} else {
-			currentNode = StrategyTargets["auto"]
-		}
+		currentNode = rememberedCurrentNode(settings)
 	}
 	var network NetworkOverview
 	if running {
@@ -179,13 +186,16 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 	}
 	var subscriptionUserinfo *SubscriptionUserinfo
 	if settings.RemoteSubscriptionURL != "" {
-		s.stateMu.Lock()
-		if s.cloudUserinfoSource == settings.RemoteSubscriptionURL {
-			subscriptionUserinfo = cloneUserinfo(s.cloudUserinfo)
-		}
-		s.stateMu.Unlock()
+		subscriptionUserinfo = s.userinfoCache.Get(settings.RemoteSubscriptionURL)
 	} else if activeSub := settings.ActiveSubscription(); activeSub != nil {
-		subscriptionUserinfo = cloneUserinfo(activeSub.Userinfo)
+		if activeSub.Kind == "url" {
+			subscriptionUserinfo = s.userinfoCache.Get(activeSub.URL)
+			if subscriptionUserinfo == nil {
+				subscriptionUserinfo = cloneUserinfo(activeSub.Userinfo)
+			}
+		}
+	} else if u := strings.TrimSpace(settings.SubscriptionURL); u != "" {
+		subscriptionUserinfo = s.userinfoCache.Get(u)
 	}
 	var openAtLogin *bool
 	if s.opts.GetOpenAtLogin != nil {
@@ -193,6 +203,13 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		openAtLogin = &enabled
 	}
 	subscriptions := cloneSubscriptionProfiles(settings.Subscriptions)
+	for i := range subscriptions {
+		if subscriptions[i].Kind == "url" && subscriptions[i].Userinfo == nil {
+			if cached := s.userinfoCache.Get(subscriptions[i].URL); cached != nil {
+				subscriptions[i].Userinfo = cached
+			}
+		}
+	}
 	favoriteNodes := slices.Clone(settings.FavoriteNodes)
 	if favoriteNodes == nil {
 		favoriteNodes = []string{}
@@ -429,6 +446,11 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		defer done()
 		result, err = s.saveSettings(opCtx, in, intent)
 
+	case "resetSettings":
+		opCtx, done := s.withOperation(ctx, parseReq(0))
+		defer done()
+		result, err = s.resetSettings(opCtx)
+
 	case "selectNode":
 		if len(args) < 1 {
 			return nil, errors.New("缺少节点名称")
@@ -471,7 +493,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		if len(args) > 0 {
 			_ = json.Unmarshal(args[0], &name)
 		}
-		_, err = s.mihomo.TestNodeDelay(ctx, name, delayTestTimeoutMs)
+		_, err = s.mihomo.TestNodeDelay(ctx, name, 0)
 		if err == nil {
 			result, err = s.ReadSnapshot(ctx)
 		}
@@ -755,11 +777,19 @@ func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, err
 }
 
 func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent string) (AppSnapshot, error) {
+	return s.applySettingsMutation(ctx, in, intent, false)
+}
+
+func (s *Service) resetSettings(ctx context.Context) (AppSnapshot, error) {
+	return s.applySettingsMutation(ctx, AppSettingsInput{}, "", true)
+}
+
+func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput, intent string, reset bool) (AppSnapshot, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	s.cancelAutomaticLocked()
 
-	if in.RemoteSubscriptionURL.Set {
+	if !reset && in.RemoteSubscriptionURL.Set {
 		return AppSnapshot{}, errors.New("请在云服务中同步订阅")
 	}
 	if s.closing.Load() {
@@ -774,10 +804,14 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 			return err
 		}
 		snap = c.active()
-		if cfg := snap.Config; cfg != nil && ((cfg.SubscriptionURL != "" && in.SubscriptionURL != nil) || (cfg.RuleProfile != "" && in.RuleProfile != nil)) {
+		effectiveInput := in
+		if reset {
+			preserveRuleProfile := snap.Config != nil && snap.Config.RuleProfile != ""
+			effectiveInput = resetPreferenceInput(preserveRuleProfile)
+		} else if cfg := snap.Config; cfg != nil && ((cfg.SubscriptionURL != "" && in.SubscriptionURL != nil) || (cfg.RuleProfile != "" && in.RuleProfile != nil)) {
 			return errors.New("请在云服务中修改云端配置")
 		}
-		if next, err = applySettings(before, in); err != nil {
+		if next, err = applySettings(before, effectiveInput); err != nil {
 			return err
 		}
 		prev, updated = withCloudConfig(before, snap), withCloudConfig(next, snap)
@@ -971,6 +1005,12 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 	if err != nil {
 		return AppSnapshot{}, err
 	}
+	if prev.DelayTestTarget != next.DelayTestTarget || prev.DelayTestTimeoutMs != next.DelayTestTimeoutMs {
+		s.mihomo.ConfigureDelayTest(next.DelayTestTarget, next.DelayTestTimeoutMs)
+	}
+	if subChanged || in.SubscriptionURL != nil {
+		s.reconcileUserinfoCacheLocked(next, snap)
+	}
 	if wasRunning && (subChanged || ruleChanged || tunChanged || allowLanChanged || customPortChanged || prev.Mode != updated.Mode || prev.Strategy != updated.Strategy || prev.SelectedNode != updated.SelectedNode) {
 		s.clearNetworkOverview()
 	}
@@ -980,7 +1020,8 @@ func (s *Service) saveSettings(ctx context.Context, in AppSettingsInput, intent 
 		s.triggerScheduleReset()
 	}
 	if prev.MenuBarDisplay != next.MenuBarDisplay || prev.ThemePreference != next.ThemePreference ||
-		prev.CloseBehavior != next.CloseBehavior || allowLanChanged || customPortChanged || sysProxyChanged || adBlockChanged {
+		prev.CloseBehavior != next.CloseBehavior || prev.DesktopPetEnabled != next.DesktopPetEnabled ||
+		allowLanChanged || customPortChanged || sysProxyChanged || adBlockChanged {
 		s.notifyDesktop()
 	}
 	s.notifySettingsChanged(next)

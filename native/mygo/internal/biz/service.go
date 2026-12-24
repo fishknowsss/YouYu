@@ -73,12 +73,11 @@ type Service struct {
 	errorCount          int
 	subRevision         int
 	sleeping            bool
-	lastRuntime         RuntimeStats
-	lastRuntimeAt       time.Time
-	lastTunHealthAt     time.Time
-	lastNetwork         NetworkOverview
-	cloudUserinfoSource string
-	cloudUserinfo       *SubscriptionUserinfo
+	lastRuntime     RuntimeStats
+	lastRuntimeAt   time.Time
+	lastTunHealthAt time.Time
+	lastNetwork     NetworkOverview
+	userinfoCache   *subscriptionUserinfoStore
 
 	opsMu       sync.Mutex
 	startCancel context.CancelFunc
@@ -129,8 +128,9 @@ func NewService(opts Options) (*Service, error) {
 		resumeFile: filepath.Join(opts.DataDir, "resume-update.json"),
 		settings:   settingsStore,
 		traffic:    &TrafficStore{filePath: filepath.Join(opts.DataDir, "local-usage.json"), localOnly: true},
-		health:     NewNodeHealthStore(opts.DataDir),
-		logs:       NewDiagnosticLogBuffer(),
+		health:        NewNodeHealthStore(opts.DataDir),
+		userinfoCache: newSubscriptionUserinfoStore(opts.DataDir),
+		logs:          NewDiagnosticLogBuffer(),
 		status:     "stopped",
 		activeOps:  map[string]*context.CancelFunc{},
 		changes:    make(chan struct{}, 1),
@@ -187,6 +187,9 @@ func NewService(opts Options) (*Service, error) {
 		},
 	)
 	s.mihomo.expectedHash = opts.MihomoSHA256
+	if st, err := s.settings.Read(); err == nil {
+		s.mihomo.ConfigureDelayTest(st.DelayTestTarget, st.DelayTestTimeoutMs)
+	}
 	s.tracker = NewTrafficTracker(s.recordTraffic, s.mihomo, func(line string) { s.logs.Append(line) })
 	s.tracker.onSample = s.publishSample
 
@@ -327,46 +330,39 @@ func (s *Service) recordAcceptedSubscriptionMetadata(effective AppSettings) {
 	}
 	if remote := strings.TrimSpace(effective.RemoteSubscriptionURL); remote != "" && meta.sourceKey == remote {
 		if meta.userinfo != nil {
-			s.stateMu.Lock()
-			s.cloudUserinfoSource = remote
-			s.cloudUserinfo = cloneUserinfo(meta.userinfo)
-			s.stateMu.Unlock()
+			_ = s.userinfoCache.Set(remote, meta.userinfo)
 		}
 		return
+	}
+	if meta.userinfo != nil && !strings.HasPrefix(meta.sourceKey, "manual:") {
+		_ = s.userinfoCache.Set(meta.sourceKey, meta.userinfo)
 	}
 	st, err := s.settings.Read()
 	if err != nil {
 		return
 	}
-	idx := -1
+	changed := false
 	for i := range st.Subscriptions {
 		p := st.Subscriptions[i]
-		if p.Kind == "manual" && "manual:"+p.ID == meta.sourceKey {
-			idx = i
-			break
+		matched := (p.Kind == "manual" && "manual:"+p.ID == meta.sourceKey) ||
+			(p.Kind == "url" && p.URL == meta.sourceKey)
+		if !matched {
+			continue
 		}
-		if p.Kind == "url" && p.URL == meta.sourceKey {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		return
-	}
-	changed := false
-	if meta.userinfo != nil && !userinfoEqual(st.Subscriptions[idx].Userinfo, meta.userinfo) {
-		st.Subscriptions[idx].Userinfo = cloneUserinfo(meta.userinfo)
-		changed = true
-	}
-	if meta.nodeCount > 0 && st.Subscriptions[idx].NodeCount != meta.nodeCount {
-		st.Subscriptions[idx].NodeCount = meta.nodeCount
-		changed = true
-	}
-	if meta.fetched || st.Subscriptions[idx].UpdatedAt == "" {
-		ts := formatISOMillis(meta.at)
-		if st.Subscriptions[idx].UpdatedAt != ts {
-			st.Subscriptions[idx].UpdatedAt = ts
+		if meta.userinfo != nil && !userinfoEqual(st.Subscriptions[i].Userinfo, meta.userinfo) {
+			st.Subscriptions[i].Userinfo = cloneUserinfo(meta.userinfo)
 			changed = true
+		}
+		if meta.nodeCount > 0 && st.Subscriptions[i].NodeCount != meta.nodeCount {
+			st.Subscriptions[i].NodeCount = meta.nodeCount
+			changed = true
+		}
+		if meta.fetched || st.Subscriptions[i].UpdatedAt == "" {
+			ts := formatISOMillis(meta.at)
+			if st.Subscriptions[i].UpdatedAt != ts {
+				st.Subscriptions[i].UpdatedAt = ts
+				changed = true
+			}
 		}
 	}
 	if changed {
@@ -374,11 +370,30 @@ func (s *Service) recordAcceptedSubscriptionMetadata(effective AppSettings) {
 	}
 }
 
+func (s *Service) reconcileUserinfoCacheLocked(local AppSettings, cloudSnap ActiveRemoteConfigSnapshot) {
+	sources := make([]string, 0, len(local.Subscriptions)+2)
+	for _, p := range local.Subscriptions {
+		if p.Kind == "url" && strings.TrimSpace(p.URL) != "" {
+			sources = append(sources, p.URL)
+		}
+	}
+	if u := strings.TrimSpace(local.LocalSubscriptionURL); u != "" {
+		sources = append(sources, u)
+	}
+	if cloudSnap.Config != nil {
+		if u := strings.TrimSpace(cloudSnap.Config.SubscriptionURL); u != "" {
+			sources = append(sources, u)
+		}
+	}
+	_ = s.userinfoCache.RetainOnly(sources...)
+}
+
 func (s *Service) switchCloseTargets(groups map[string]mihomoProxyItem, prevNode string) []string {
 	targets := []string{
 		SelectorName,
 		"GLOBAL",
 		StrategyTargets["auto"],
+		legacyAutoTarget,
 		StrategyTargets["fallback"],
 		StrategyTargets["load-balance"],
 	}

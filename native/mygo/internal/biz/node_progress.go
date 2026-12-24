@@ -65,6 +65,7 @@ func (m *MihomoProcess) testAllNodes(parent context.Context, nodes []ProxyNode, 
 			return err
 		}
 	}
+	targets, timeoutMs := m.delayTestConfig()
 	var events chan NodeTestChange
 	if publish != nil {
 		events = make(chan NodeTestChange, 2*delayTestConcurrency)
@@ -82,7 +83,7 @@ func (m *MihomoProcess) testAllNodes(parent context.Context, nodes []ProxyNode, 
 				if events != nil {
 					events <- NodeTestChange{Index: i, Name: name, TestState: "testing"}
 				}
-				ms, err := m.measureDelay(ctx, generation, name, delayTestTimeoutMs, delayTargets)
+				ms, err := m.measureDelay(ctx, generation, name, timeoutMs, targets)
 				if events != nil && err == nil {
 					change := NodeTestChange{Index: i, Name: name, TestState: "failed"}
 					if ms != nil {

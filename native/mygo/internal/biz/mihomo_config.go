@@ -13,6 +13,7 @@ import (
 
 const (
 	SelectorName                    = "节点选择"
+	legacyAutoTarget                = "自动选择"
 	releaseGroup                    = "YouYu GitHub 下载"
 	secureHealthCheckURL            = "https://www.gstatic.com/generate_204"
 	insecureGoogleHealthCheckURL    = "http://www.gstatic.com/generate_204"
@@ -35,7 +36,7 @@ const (
 )
 
 var StrategyTargets = map[string]string{
-	"auto":         "自动选择",
+	"auto":         "自动节点",
 	"fallback":     "故障转移",
 	"load-balance": "负载均衡",
 	"direct":       "DIRECT",
@@ -45,7 +46,7 @@ var StrategyOrder = []string{"auto", "fallback", "load-balance", "direct"}
 
 var StrategyLabels = map[string]string{
 	"manual":       "手动",
-	"auto":         "自动",
+	"auto":         "自动节点",
 	"fallback":     "故障转移",
 	"load-balance": "均衡",
 	"direct":       "直连",
@@ -56,7 +57,7 @@ var builtInProxyNames = map[string]bool{
 }
 
 var reservedSelectableNames = map[string]bool{
-	"全球直连": true, "节点选择": true, "自动选择": true, "全球拦截": true,
+	"全球直连": true, "节点选择": true, "自动节点": true, legacyAutoTarget: true, "全球拦截": true,
 }
 
 var routableGroupTypes = map[string]bool{
@@ -411,7 +412,7 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 	groups := buildInlineProxyGroups(names)
 	if in.RuleProfile == "ruleset" {
 		cfg["rule-providers"] = buildRuleProviders(SelectorName, in.RuleFallbackNames, in.AdBlockEnabled)
-		groups = append(groups, buildPolicyGroups(SelectorName, []string{"自动选择", "故障转移", "负载均衡"})...)
+		groups = append(groups, buildPolicyGroups(SelectorName, []string{StrategyTargets["auto"], StrategyTargets["fallback"], StrategyTargets["load-balance"]})...)
 		cfg["rules"] = buildRuleSetRules(SelectorName, in.RemoteConfig, in.AdBlockEnabled, in.UserRules...)
 	} else {
 		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig, in.UserRules...)
@@ -444,7 +445,7 @@ func buildFallbackProviderMap(in MihomoConfigInput) map[string]any {
 	groups := buildProviderProxyGroups()
 	if in.RuleProfile == "ruleset" {
 		cfg["rule-providers"] = buildRuleProviders(SelectorName, in.RuleFallbackNames, in.AdBlockEnabled)
-		groups = append(groups, buildPolicyGroups(SelectorName, []string{"自动选择", "故障转移", "负载均衡"})...)
+		groups = append(groups, buildPolicyGroups(SelectorName, []string{StrategyTargets["auto"], StrategyTargets["fallback"], StrategyTargets["load-balance"]})...)
 		cfg["rules"] = buildRuleSetRules(SelectorName, in.RemoteConfig, in.AdBlockEnabled, in.UserRules...)
 	} else {
 		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig, in.UserRules...)
@@ -775,7 +776,7 @@ func pickExistingBaseRefs(rawGroups any) []string {
 		}
 	}
 	var out []string
-	for _, c := range []string{"自动选择", "故障转移", "负载均衡"} {
+	for _, c := range []string{StrategyTargets["auto"], legacyAutoTarget, StrategyTargets["fallback"], StrategyTargets["load-balance"]} {
 		if names[c] {
 			out = append(out, c)
 		}

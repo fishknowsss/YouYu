@@ -94,10 +94,10 @@ if(sortBtns.length!==2 || sortBtns[0].textContent.trim()!=='默认' || sortBtns[
 const fastest=document.querySelector('.mac-node-fastest-mark');
 if(!fastest || fastest.textContent.trim()!=='最快') throw new Error('Missing fastest node highlight');
 const fastestRow=fastest.closest('.node')?.querySelector('.node-name')?.textContent || '';
-if(fastestRow.includes('自动选择')) throw new Error('Strategy group 自动选择 should not be marked fastest');
+if(fastestRow.includes('自动选择') || fastestRow.includes('自动节点')) throw new Error('Strategy group 自动节点 should not be marked fastest');
 sortBtns[1].click();
 await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-const realRows=Array.from(document.querySelectorAll('.node')).filter(el=>!(el.querySelector('.node-name')?.textContent||'').includes('自动选择'));
+const realRows=Array.from(document.querySelectorAll('.node')).filter(el=>{const n=el.querySelector('.node-name')?.textContent||'';return !n.includes('自动选择') && !n.includes('自动节点');});
 const delays=realRows.map(el=>parseInt(el.querySelector('.delay')?.textContent||'',10)).filter(n=>Number.isFinite(n));
 for(let i=1;i<delays.length;i++){
   if(delays[i]<delays[i-1]) throw new Error('Nodes not sorted ascending by delay: '+delays.join(','));

@@ -46,6 +46,9 @@ func (p *PetSettings) Load(dir string) (*PetPreferences, error) {
 }
 
 func (p *PetSettings) Save(value PetPreferences) error {
+	if p.path == "" {
+		return nil
+	}
 	if p.current != nil && *p.current == value {
 		return nil
 	}

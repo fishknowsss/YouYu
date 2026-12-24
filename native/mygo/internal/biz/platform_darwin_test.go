@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -115,5 +117,40 @@ func TestDarwinDeviceKeyRejectsEmptyDirAndSymlink(t *testing.T) {
 	got, err = p.ReadSecretKey(storage, false)
 	if err != nil || string(got) != keyHex {
 		t.Fatalf("symlink cache was trusted or failed fallback: %q %v", got, err)
+	}
+}
+
+func TestDarwinPlatformSwiftNetworksetupAndIsolatedChecks(t *testing.T) {
+	swiftSrc := filepath.Join("..", "..", "product", "platform.swift")
+	if _, err := os.Stat(swiftSrc); err != nil {
+		t.Fatalf("missing platform.swift: %v", err)
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "youyu-platform")
+	compile := exec.Command("swiftc", "-Onone", swiftSrc, "-o", bin)
+	if out, err := compile.CombinedOutput(); err != nil {
+		t.Fatalf("compile platform.swift failed: %v\n%s", err, out)
+	}
+
+	for _, cmd := range []string{"verify-restore", "verify-preferences", "verify-cross-nic", "verify-networksetup"} {
+		out, err := exec.Command(bin, cmd).CombinedOutput()
+		if err != nil {
+			t.Fatalf("youyu-platform %s failed: %v\n%s", cmd, err, out)
+		}
+		if cmd == "verify-cross-nic" && !strings.Contains(string(out), `"uplink":"en9"`) {
+			t.Fatalf("unexpected verify-cross-nic output: %q", out)
+		}
+	}
+
+	// Verify proxy-session rejects invalid ports and cleanly handles restore when no journal exists.
+	session := exec.Command(bin, "proxy-session", filepath.Join(dir, "absent-journal.plist"))
+	session.Stdin = strings.NewReader("enable 0\nrebind 65536\nrestore\n")
+	out, err := session.CombinedOutput()
+	if err != nil {
+		t.Fatalf("proxy-session failed: %v\n%s", err, out)
+	}
+	want := "error 无效的系统代理操作\nerror 无效的系统代理操作\nok\n"
+	if string(out) != want {
+		t.Fatalf("proxy-session output = %q, want %q", string(out), want)
 	}
 }

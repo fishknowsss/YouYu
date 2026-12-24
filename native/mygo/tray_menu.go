@@ -38,7 +38,6 @@ type traySnapshotView struct {
 	MenuBarDisplay                      string
 	NetworkRegion, NetworkColo          string
 	OpenAtLogin, TUN                    bool
-	Ports                               struct{ MixedPort int }
 	Traffic                             struct{ TodayUpload, TodayDownload int64 }
 	Nodes                               []trayNodeView
 }
@@ -260,16 +259,6 @@ func formatMenuBarTitle(v traySnapshotView, stats biz.RuntimeStats) string {
 	return formatMenuBarTitleForOS(runtime.GOOS, v, stats)
 }
 
-func formatProxyExportCommand(port int) string {
-	if port < 1 || port > 65535 {
-		return ""
-	}
-	if runtime.GOOS == "windows" {
-		return fmt.Sprintf("$env:HTTPS_PROXY = $env:HTTP_PROXY = 'http://127.0.0.1:%d'\r\n$env:ALL_PROXY = 'socks5://127.0.0.1:%d'", port, port)
-	}
-	return fmt.Sprintf("export https_proxy=http://127.0.0.1:%d http_proxy=http://127.0.0.1:%d all_proxy=socks5://127.0.0.1:%d", port, port, port)
-}
-
 func formatTrayBytes(bytes int64) string {
 	if bytes < 0 {
 		bytes = 0
@@ -350,7 +339,7 @@ func formatTrayTooltip(v traySnapshotView) string {
 
 func isTrayStrategyNode(name string) bool {
 	trimmed := strings.TrimSpace(name)
-	return trimmed == "自动选择" || trimmed == "故障转移" || trimmed == "负载均衡" || trimmed == "DIRECT" || trimmed == "REJECT"
+	return trimmed == "自动节点" || trimmed == "自动选择" || trimmed == "故障转移" || trimmed == "负载均衡" || trimmed == "DIRECT" || trimmed == "REJECT"
 }
 
 func (n trayNodeView) before(other trayNodeView) bool {
@@ -482,7 +471,7 @@ func trayNodeItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 		return nil
 	}
 	items := []*mygo.MenuItem{
-		{Label: "自动选择", Type: mygo.MenuItemRadio, Checked: v.Strategy != "manual", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("selectBestAutoNode") }},
+		{Label: "自动节点", Type: mygo.MenuItemRadio, Checked: v.Strategy != "manual", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("selectBestAutoNode") }},
 		{Label: "全部测速", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("testAllNodes") }},
 		mygo.Separator(),
 	}
@@ -600,31 +589,25 @@ func buildQuickMenu(d *Desktop, v traySnapshotView, pet bool) []*mygo.MenuItem {
 			},
 		})
 	}
-	open := &mygo.MenuItem{Label: "打开 YouYu", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.showMain) }}
+	open := &mygo.MenuItem{Label: "打开界面", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.showMain) }}
 	hide := &mygo.MenuItem{Label: "隐藏桌宠", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(func() { d.hidePetLocked(true) }) }}
-	dock := &mygo.MenuItem{Label: "移到右下角", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.dockPetBottomRightLocked) }}
 	if pet {
-		return append(items, mygo.Separator(), open, dock, hide)
+		return append(items, mygo.Separator(), open, hide)
 	}
-	if running && v.Ports.MixedPort > 0 {
-		items = append(items, &mygo.MenuItem{Label: fmt.Sprintf("复制终端代理命令 (:%d)", v.Ports.MixedPort), Click: func(*mygo.MenuItem, *mygo.Window) {
-			mygo.Clipboard.WriteText(formatProxyExportCommand(v.Ports.MixedPort))
-		}})
-	}
-	items = append(items, mygo.Separator(), open)
+	items = append(items, mygo.Separator())
 	if d.petVisible {
-		items = append(items, hide, dock)
+		items = append(items, hide)
 	} else {
 		items = append(items, &mygo.MenuItem{Label: "显示桌宠", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(func() { d.showPetLocked(true) }) }})
 	}
-	items = append(items, mygo.Separator(),
-		&mygo.MenuItem{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { d.openSettingsFromMenu() }},
+	items = append(items,
 		&mygo.MenuItem{ID: "login", Label: "登录时启动", Type: mygo.MenuItemCheckbox, Checked: v.OpenAtLogin, Click: func(item *mygo.MenuItem, _ *mygo.Window) { d.changeLoginItem(item.IsChecked()) }},
-		&mygo.MenuItem{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCheckUpdate() }})
+		&mygo.MenuItem{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCheckUpdate() }},
+		&mygo.MenuItem{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { d.openSettingsFromMenu() }})
 	if runtime.GOOS == "windows" {
 		items = append(items, &mygo.MenuItem{Label: "网络修复…", Click: func(*mygo.MenuItem, *mygo.Window) { go d.repairFromTray() }})
 	}
-	return append(items, mygo.Separator(), &mygo.MenuItem{Label: "退出 YouYu", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }})
+	return append(items, mygo.Separator(), open, &mygo.MenuItem{Label: "退出 YouYu", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }})
 }
 
 func (d *Desktop) repairFromTray() {
@@ -694,24 +677,6 @@ func (d *Desktop) runTrayCheckUpdate() {
 	})
 }
 
-func (d *Desktop) dockPetBottomRightLocked() {
-	if d.pet == nil {
-		d.showPetLocked(false)
-	}
-	if d.pet == nil {
-		return
-	}
-	a := d.petDisplay.WorkArea
-	pos := mygo.Rectangle{X: a.X + a.Width - 190, Y: a.Y + a.Height - 212, Width: 190, Height: 212}
-	d.pet.SetPosition(pos.X, pos.Y)
-	d.petBounds = pos
-	d.setState("edgeRight")
-	d.steps = nil
-	d.drag = nil
-	d.layoutNotice()
-	d.savePosition()
-}
-
 func (d *Desktop) scheduleTrayRefresh() {
 	if d.trayRefresh == nil {
 		return
@@ -749,7 +714,7 @@ func (d *Desktop) trayRefreshWorker() {
 // and usage have their own updates and never invalidate node menu items.
 func (v traySnapshotView) sameMenu(other traySnapshotView) bool {
 	return v.Status == other.Status && v.TUN == other.TUN && v.Mode == other.Mode && v.Strategy == other.Strategy &&
-		v.CurrentNode == other.CurrentNode && v.OpenAtLogin == other.OpenAtLogin && v.Ports == other.Ports &&
+		v.CurrentNode == other.CurrentNode && v.OpenAtLogin == other.OpenAtLogin &&
 		v.CurrentDelay == other.CurrentDelay && v.FastestName == other.FastestName && slices.Equal(v.Nodes, other.Nodes)
 }
 
@@ -809,7 +774,6 @@ func (d *Desktop) applyTraySnapshot(previous *traySnapshotView) {
 	}
 	view := pending.resolveMenu(*previous)
 	*previous = view
-	view.Ports.MixedPort = engine.MixedPort()
 	// Install in order on the desktop loop alongside the ten-second samples.
 	_, _ = d.perform(context.Background(), func() (DesktopReply, error) {
 		if !d.stopping.Load() {

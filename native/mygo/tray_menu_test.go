@@ -50,10 +50,33 @@ func TestTrayTUNCheckboxInMainMenu(t *testing.T) {
 		t.Fatalf("expected header to mention TUN, got %q", items[0].Label)
 	}
 
-	// Pet quick menu must remain concise without the TUN toggle.
+	// Verify full refactored menu ordering: 检查更新… -> 设置… and 打开界面 -> 退出 YouYu.
+	updateIdx := findLabel(items, "检查更新…")
+	settingsIdx := findLabel(items, "设置…")
+	openIdx := findLabel(items, "打开界面")
+	quitIdx := findLabel(items, "退出 YouYu")
+	if updateIdx < 0 || settingsIdx != updateIdx+1 {
+		t.Fatalf("expected 设置… directly below 检查更新… (update=%d settings=%d)", updateIdx, settingsIdx)
+	}
+	if openIdx < 0 || quitIdx != openIdx+1 || quitIdx != len(items)-1 {
+		t.Fatalf("expected 打开界面 directly above 退出 YouYu at bottom (open=%d quit=%d len=%d)", openIdx, quitIdx, len(items))
+	}
+	if findLabel(items, "打开 YouYu") >= 0 || findLabel(items, "移到右下角") >= 0 {
+		t.Fatal("legacy 打开 YouYu or 移到右下角 should not exist in tray menu")
+	}
+	for _, it := range items {
+		if strings.Contains(it.Label, "复制终端代理命令") {
+			t.Fatalf("unexpected proxy command item %q", it.Label)
+		}
+	}
+
+	// Pet quick menu must remain concise without the TUN toggle or dock item.
 	petItems := buildQuickMenu(&Desktop{}, v, true)
 	if _, petTUN := findTUN(petItems); petTUN != nil {
 		t.Fatal("pet quick menu should not include TUN checkbox")
+	}
+	if findLabel(petItems, "移到右下角") >= 0 || findLabel(petItems, "打开界面") < 0 {
+		t.Fatal("pet quick menu should use 打开界面 and omit 移到右下角")
 	}
 }
 
@@ -64,6 +87,7 @@ func TestTrayFavoritesPinnedAndRegionSubmenus(t *testing.T) {
 		Strategy:    "manual",
 		CurrentNode: "美国 03",
 		Nodes: []biz.ProxyNode{
+			{Name: "自动节点"},
 			{Name: "自动选择"},
 			{Name: "故障转移"},
 			{Name: "负载均衡"},
@@ -89,8 +113,11 @@ func TestTrayFavoritesPinnedAndRegionSubmenus(t *testing.T) {
 	if len(items) < 10 {
 		t.Fatalf("expected favorites and region submenus, got %d items", len(items))
 	}
-	if items[0].Label != "自动选择" || items[0].Checked || items[1].Label != "全部测速" {
+	if items[0].Label != "自动节点" || items[0].Checked || items[1].Label != "全部测速" {
 		t.Fatalf("unexpected header actions: %q, %q", items[0].Label, items[1].Label)
+	}
+	if !isTrayStrategyNode("自动节点") || !isTrayStrategyNode("自动选择") {
+		t.Fatal("isTrayStrategyNode must recognize both 自动节点 and 自动选择")
 	}
 	if items[2].Type != mygo.MenuItemSeparator {
 		t.Fatal("expected separator after actions")

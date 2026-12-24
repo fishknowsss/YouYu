@@ -154,6 +154,7 @@ try {
   await rm(join(dir, 'Tamper.app'), { recursive: true, force: true });
   execFileSync(join(bundle, 'youyu-platform'), ['verify-restore']);
   execFileSync(join(bundle, 'youyu-platform'), ['verify-preferences']);
+  execFileSync(join(bundle, 'youyu-platform'), ['verify-networksetup']);
   assert.equal(
     execFileSync(join(bundle, 'youyu-platform'), ['proxy-session', join(dir, 'absent-journal')], {
       encoding: 'utf8',

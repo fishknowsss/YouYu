@@ -122,7 +122,8 @@ type nodeSnapshot struct {
 }
 
 func (m *MihomoProcess) readDesktopCatalog(ctx context.Context, query string, withUsage bool) (desktopCatalog, error) {
-	path := "/proxies?view=youyu&maxDelay=" + strconv.Itoa(delayTestTimeoutMs) + query
+	_, timeoutMs := m.delayTestConfig()
+	path := "/proxies?view=youyu&maxDelay=" + strconv.Itoa(timeoutMs) + query
 	if withUsage {
 		path += "&runtime=1"
 	}
@@ -230,7 +231,8 @@ func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups m
 	if view.current == "" {
 		view.current = resolveCurrentNode(groups, groups[catalog.root])
 	}
-	view.strategies = strategiesFromProxies(groups, groups[catalog.selector])
+	_, timeoutMs := m.delayTestConfig()
+	view.strategies = strategiesFromProxies(groups, groups[catalog.selector], timeoutMs)
 	m.cacheMu.Lock()
 	// A slow, older response must not replace membership published by a
 	// concurrent reader. Compare versions only inside the same generation.

@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,7 +45,7 @@ var (
 	}
 	effectiveCurrentGroups = []string{"Final", "GLOBAL"}
 	strategyTargetSet      = map[string]bool{
-		"自动选择": true, "故障转移": true, "负载均衡": true,
+		"自动节点": true, legacyAutoTarget: true, "故障转移": true, "负载均衡": true,
 		"COMPATIBLE": true, "DIRECT": true, "PASS": true, "REJECT": true, "REJECT-DROP": true,
 	}
 	regionRegexes = map[string][]*regexp.Regexp{
@@ -390,6 +391,8 @@ type MihomoProcess struct {
 	delayCache     map[string]nodeDelay
 	pendingDelays  map[string]context.Context
 	providerCache  map[string]string
+	delayTarget    string
+	delayTimeoutMs int
 }
 
 func NewMihomoProcess(binaryPath, userDataDir string, platform PlatformAdapter, logLine func(string), onUnexpectedExit func(string)) *MihomoProcess {
@@ -408,9 +411,48 @@ func NewMihomoProcess(binaryPath, userDataDir string, platform PlatformAdapter, 
 			Timeout:       5 * time.Second,
 			Transport:     &http.Transport{DisableCompression: true, IdleConnTimeout: 30 * time.Second, MaxIdleConns: delayTestConcurrency * len(delayTargets), MaxIdleConnsPerHost: delayTestConcurrency * len(delayTargets)},
 		},
-		delayCache:    map[string]nodeDelay{},
-		pendingDelays: map[string]context.Context{},
-		providerCache: map[string]string{},
+		delayCache:     map[string]nodeDelay{},
+		pendingDelays:  map[string]context.Context{},
+		providerCache:  map[string]string{},
+		delayTarget:    defaultDelayTestTarget,
+		delayTimeoutMs: defaultDelayTestTimeoutMs,
+	}
+}
+
+func (m *MihomoProcess) ConfigureDelayTest(target string, timeoutMs int) {
+	if !validDelayTestTarget(target) {
+		target = defaultDelayTestTarget
+	}
+	if !validDelayTestTimeoutMs(timeoutMs) {
+		timeoutMs = defaultDelayTestTimeoutMs
+	}
+	m.cacheMu.Lock()
+	m.delayTarget = target
+	m.delayTimeoutMs = timeoutMs
+	m.cacheMu.Unlock()
+}
+
+func (m *MihomoProcess) delayTestConfig() ([]string, int) {
+	m.cacheMu.Lock()
+	target := m.delayTarget
+	timeoutMs := m.delayTimeoutMs
+	m.cacheMu.Unlock()
+	if !validDelayTestTimeoutMs(timeoutMs) {
+		timeoutMs = defaultDelayTestTimeoutMs
+	}
+	switch target {
+	case "gstatic":
+		if len(delayTargets) >= 1 {
+			return []string{delayTargets[0]}, timeoutMs
+		}
+		return []string{secureHealthCheckURL}, timeoutMs
+	case "cloudflare":
+		if len(delayTargets) >= 2 {
+			return []string{delayTargets[1]}, timeoutMs
+		}
+		return []string{secureCloudflareHealthCheckURL}, timeoutMs
+	default:
+		return slices.Clone(delayTargets), timeoutMs
 	}
 }
 
@@ -563,6 +605,7 @@ func allocateStartupPorts(customMixedPort int, allowLan bool) (RuntimePorts, err
 }
 
 func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteCfg *RemoteControlConfig, source subscriptionSource) (RuntimePorts, error) {
+	m.ConfigureDelayTest(settings.DelayTestTarget, settings.DelayTestTimeoutMs)
 	allocatePorts := func() (RuntimePorts, error) {
 		return allocateStartupPorts(settings.CustomMixedPort, settings.AllowLan)
 	}
@@ -768,7 +811,7 @@ func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettin
 		// Preserve the saved preference in case the node reappears.
 		err = m.selectStrategy(ctx, "auto", nil)
 		if err == nil && m.logLine != nil {
-			m.logLine("原节点不可用，已使用订阅默认节点")
+			m.logLine("原节点不可用，已使用自动节点")
 		}
 	}
 	return err
@@ -1134,10 +1177,20 @@ func resolveProxyNode(proxies map[string]mihomoProxyItem, name string, visited m
 	return firstSelectableNode(proxies, item.All, map[string]bool{})
 }
 
+func autoGroupTarget(proxies map[string]mihomoProxyItem) string {
+	if _, ok := proxies[StrategyTargets["auto"]]; ok {
+		return StrategyTargets["auto"]
+	}
+	if _, ok := proxies[legacyAutoTarget]; ok {
+		return legacyAutoTarget
+	}
+	return StrategyTargets["auto"]
+}
+
 func resolveCurrentNode(proxies map[string]mihomoProxyItem, sel mihomoProxyItem) string {
 	cur := sel.Now
 	if cur == "" {
-		cur = StrategyTargets["auto"]
+		cur = autoGroupTarget(proxies)
 	}
 	if r := resolveProxyNode(proxies, cur, map[string]bool{}); r != "" {
 		return r
@@ -1148,35 +1201,47 @@ func resolveCurrentNode(proxies map[string]mihomoProxyItem, sel mihomoProxyItem)
 	return cur
 }
 
-func latestDelayFromItem(item mihomoProxyItem) int {
-	if item.Delay > 0 && item.Delay < delayTestTimeoutMs {
+func latestDelayFromItem(item mihomoProxyItem, maxDelay int) int {
+	if maxDelay <= 0 {
+		maxDelay = delayTestTimeoutMs
+	}
+	if item.Delay > 0 && item.Delay < maxDelay {
 		return item.Delay
 	}
 	for i := len(item.History) - 1; i >= 0; i-- {
 		d := item.History[i].Delay
-		if d > 0 && d < delayTestTimeoutMs {
+		if d > 0 && d < maxDelay {
 			return d
 		}
 	}
 	return 0
 }
 
-func strategiesFromProxies(proxies map[string]mihomoProxyItem, sel mihomoProxyItem) []StrategyGroup {
+func strategiesFromProxies(proxies map[string]mihomoProxyItem, sel mihomoProxyItem, maxDelay int) []StrategyGroup {
 	selected := sel.Now
 	if selected == "" {
-		selected = StrategyTargets["auto"]
+		selected = autoGroupTarget(proxies)
 	}
 	out := make([]StrategyGroup, 0, len(StrategyOrder))
 	for _, key := range StrategyOrder {
 		tgt := StrategyTargets[key]
 		item := proxies[tgt]
+		active := selected == tgt
+		if key == "auto" {
+			if _, hasNew := proxies[tgt]; !hasNew {
+				if legacy, hasLegacy := proxies[legacyAutoTarget]; hasLegacy {
+					item = legacy
+				}
+			}
+			active = selected == tgt || selected == legacyAutoTarget
+		}
 		out = append(out, StrategyGroup{
 			Key:    key,
 			Label:  StrategyLabels[key],
 			Target: tgt,
-			Active: selected == tgt,
+			Active: active,
 			Now:    item.Now,
-			Delay:  latestDelayFromItem(item),
+			Delay:  latestDelayFromItem(item, maxDelay),
 		})
 	}
 	return out
@@ -1495,12 +1560,19 @@ func (m *MihomoProcess) probeSession(parent context.Context) (context.Context, u
 func (m *MihomoProcess) TestNodeDelay(parent context.Context, name string, timeoutMs int) (*int, error) {
 	ctx, generation, done := m.probeSession(parent)
 	defer done()
-	return m.measureDelay(ctx, generation, name, timeoutMs, delayTargets)
+	targets, configuredTimeout := m.delayTestConfig()
+	if timeoutMs <= 0 {
+		timeoutMs = configuredTimeout
+	}
+	return m.measureDelay(ctx, generation, name, timeoutMs, targets)
 }
 
 func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, name string, timeoutMs int, targets []string) (*int, error) {
 	if timeoutMs <= 0 {
-		timeoutMs = delayTestTimeoutMs
+		_, timeoutMs = m.delayTestConfig()
+	}
+	if len(targets) == 0 {
+		targets, _ = m.delayTestConfig()
 	}
 	m.cacheMu.Lock()
 	if m.generation != generation || ctx.Err() != nil {
@@ -1518,11 +1590,19 @@ func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, nam
 		path += "/delay"
 	}
 	path += "?timeout=" + strconv.Itoa(timeoutMs) + "&url="
+	client := m.httpClient
+	if need := time.Duration(timeoutMs)*time.Millisecond + 2*time.Second; need > client.Timeout {
+		client = &http.Client{
+			Transport:     m.httpClient.Transport,
+			CheckRedirect: m.httpClient.CheckRedirect,
+			Timeout:       need,
+		}
+	}
 	results := make([]int, len(targets))
 	var wg sync.WaitGroup
 	probe := func(i int) {
 		var res struct{ Delay int }
-		if err := m.ctrlRequest(ctx, http.MethodGet, path+url.QueryEscape(targets[i]), nil, &res); err == nil && res.Delay > 0 && res.Delay < timeoutMs {
+		if err := m.controller(ctx, client, http.MethodGet, path+url.QueryEscape(targets[i]), nil, &res); err == nil && res.Delay > 0 && res.Delay < timeoutMs {
 			results[i] = res.Delay
 		}
 	}

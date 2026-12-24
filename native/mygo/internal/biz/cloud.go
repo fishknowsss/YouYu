@@ -195,10 +195,9 @@ func (s *Service) setCloudEnabled(ctx context.Context, enabled bool) error {
 	s.unsavedAccount = old.account
 	saveErr := s.saveOptOutLocked()
 	s.clearLastError()
-	s.stateMu.Lock()
-	s.cloudUserinfoSource = ""
-	s.cloudUserinfo = nil
-	s.stateMu.Unlock()
+	if local, err := s.settings.Read(); err == nil {
+		s.reconcileUserinfoCacheLocked(local, ActiveRemoteConfigSnapshot{})
+	}
 	s.bumpSubscriptionRevision()
 	// Never keep managed routes after consent is revoked.
 	if err := s.routeCloudLocked(ctx, before, ActiveRemoteConfigSnapshot{}, cloudTransition, nil); err != nil {
@@ -277,10 +276,6 @@ func (s *Service) enableCloudLocked(ctx context.Context) error {
 		return fmt.Errorf("云服务启用失败。%w", err)
 	}
 	s.clearLastError()
-	s.stateMu.Lock()
-	s.cloudUserinfoSource = ""
-	s.cloudUserinfo = nil
-	s.stateMu.Unlock()
 	s.bumpSubscriptionRevision()
 	s.startCloudTasks(next)
 	return nil
@@ -368,16 +363,15 @@ func (s *Service) registerLocked(ctx context.Context, c *cloudSession, in Traffi
 	}
 	s.startCloudTasks(c)
 	s.clearLastError()
-	s.stateMu.Lock()
-	s.cloudUserinfoSource = ""
-	s.cloudUserinfo = nil
-	s.stateMu.Unlock()
 	s.bumpSubscriptionRevision()
 	change, err := c.remote.Sync(ctx, s.proxyURL())
 	if err == nil {
 		err = s.acceptCloudLocked(ctx, c, previous, change, cloudTransition)
 	}
 	if err != nil {
+		if local, readErr := s.settings.Read(); readErr == nil {
+			s.reconcileUserinfoCacheLocked(local, c.active())
+		}
 		s.recordBackgroundLog("后台远程配置同步", err)
 		current := c.active()
 		if current.Binding != "" && !current.Ready {
@@ -528,6 +522,19 @@ func (s *Service) acceptCloudLocked(ctx context.Context, c *cloudSession, before
 		return err
 	}
 	c.lastRefresh = time.Now()
+	beforeSub := ""
+	if before.Config != nil {
+		beforeSub = strings.TrimSpace(before.Config.SubscriptionURL)
+	}
+	afterSub := ""
+	if after.Config != nil {
+		afterSub = strings.TrimSpace(after.Config.SubscriptionURL)
+	}
+	if beforeSub != afterSub {
+		if local, readErr := s.settings.Read(); readErr == nil {
+			s.reconcileUserinfoCacheLocked(local, after)
+		}
+	}
 	if mode == cloudManual || !sameRoutes(before.Config, after.Config) {
 		s.bumpSubscriptionRevision()
 	}

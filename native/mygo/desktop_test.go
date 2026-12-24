@@ -307,10 +307,11 @@ func TestBuildProductTrayItems(t *testing.T) {
 		Strategy:    "manual",
 		CurrentNode: "香港 01",
 	}
-	view.Ports.MixedPort = 7897
 	view.Traffic.TodayUpload = 3_670_016
 	view.Traffic.TodayDownload = 495_242_445
 	view = (&trayRefresh{view: view, nodes: []biz.ProxyNode{
+		{Name: "自动节点"},
+		{Name: "自动选择"},
 		{Name: "日本 01", Delay: delaySlow},
 		{Name: "香港 01", Delay: delayFast, Active: true},
 	}}).menuView()
@@ -343,15 +344,38 @@ func TestBuildProductTrayItems(t *testing.T) {
 	if view.sameMenu(other) {
 		t.Fatal("new delay ignored")
 	}
-	items := buildProductTrayItems(&Desktop{}, view)
-	if len(items) < 12 {
-		t.Fatalf("expected full tray menu items, got %d", len(items))
+	items := buildProductTrayItems(&Desktop{petVisible: true}, view)
+	var labels []string
+	for _, it := range items {
+		if it.Type == mygo.MenuItemSeparator {
+			labels = append(labels, "---")
+		} else {
+			labels = append(labels, it.Label)
+		}
 	}
-	if !items[0].Disabled || items[0].Label != "已连接 · 香港 01 · 42 ms（全局）" {
-		t.Fatalf("unexpected header item: %+v", items[0])
+	wantLabels := []string{
+		"已连接 · 香港 01 · 42 ms（全局）",
+		"今日流量  ↑ 3.5MB · ↓ 472.3MB",
+		"---",
+		"停止代理",
+		"切换节点",
+		"代理模式",
+		"TUN 模式",
+		"---",
+		"隐藏桌宠",
+		"登录时启动",
+		"检查更新…",
+		"设置…",
 	}
-	if !items[1].Disabled || items[1].Label != "今日流量  ↑ 3.5MB · ↓ 472.3MB" {
-		t.Fatalf("unexpected detail item: %+v", items[1])
+	if runtime.GOOS == "windows" {
+		wantLabels = append(wantLabels, "网络修复…")
+	}
+	wantLabels = append(wantLabels, "---", "打开界面", "退出 YouYu")
+	if !slices.Equal(labels, wantLabels) {
+		t.Fatalf("tray menu order = %v, want %v", labels, wantLabels)
+	}
+	if !items[0].Disabled || !items[1].Disabled {
+		t.Fatalf("expected status and usage items disabled")
 	}
 	findItem := func(label string) *mygo.MenuItem {
 		for _, it := range items {
@@ -362,8 +386,13 @@ func TestBuildProductTrayItems(t *testing.T) {
 		t.Fatalf("missing tray item %q", label)
 		return nil
 	}
-	if slices.ContainsFunc(items, func(item *mygo.MenuItem) bool { return item.Label == "启动代理" }) {
-		t.Fatal("start item should be absent while running")
+	for _, forbidden := range []string{"启动代理", "打开 YouYu", "移到右下角"} {
+		if slices.ContainsFunc(items, func(item *mygo.MenuItem) bool { return item.Label == forbidden }) {
+			t.Fatalf("forbidden tray item %q present", forbidden)
+		}
+	}
+	if slices.ContainsFunc(items, func(item *mygo.MenuItem) bool { return strings.Contains(item.Label, "复制终端代理命令") }) {
+		t.Fatal("terminal proxy copy command should be removed from tray menu")
 	}
 	if findItem("停止代理").Disabled {
 		t.Fatal("stop item should be enabled while running")
@@ -373,30 +402,14 @@ func TestBuildProductTrayItems(t *testing.T) {
 		t.Fatalf("unexpected mode submenu: %+v", modeMenu)
 	}
 	nodeMenu := findItem("切换节点").Submenu
-	if len(nodeMenu) != 5 || nodeMenu[0].Label != "自动选择" || nodeMenu[0].Checked || nodeMenu[1].Label != "全部测速" {
-		t.Fatal("unexpected automatic actions")
+	if len(nodeMenu) != 5 || nodeMenu[0].Label != "自动节点" || nodeMenu[0].Checked || nodeMenu[1].Label != "全部测速" {
+		t.Fatalf("unexpected automatic actions: %+v", nodeMenu)
 	}
 	if !nodeMenu[3].Checked || nodeMenu[3].Label != "香港 01 · 42 ms · 最快" || nodeMenu[4].Label != "日本 01 · 120 ms" {
 		t.Fatal("missing checked node, fastest marker or measured delay")
 	}
-	if findItem("复制终端代理命令 (:7897)").Disabled {
-		t.Fatal("missing live port")
-	}
 	if slices.ContainsFunc(items, func(it *mygo.MenuItem) bool { return it.Label == "网络修复…" }) != (runtime.GOOS == "windows") {
 		t.Fatal("platform-specific network repair missing or misplaced")
-	}
-	if findItem("设置…") == nil || findItem("检查更新…") == nil {
-		t.Fatal("expected quick settings and update tray items")
-	}
-	wantCmd := "export https_proxy=http://127.0.0.1:7897 http_proxy=http://127.0.0.1:7897 all_proxy=socks5://127.0.0.1:7897"
-	if runtime.GOOS == "windows" {
-		wantCmd = "$env:HTTPS_PROXY = $env:HTTP_PROXY = 'http://127.0.0.1:7897'\r\n$env:ALL_PROXY = 'socks5://127.0.0.1:7897'"
-	}
-	if formatProxyExportCommand(-1) != "" || formatProxyExportCommand(65536) != "" {
-		t.Fatal("exported invalid port")
-	}
-	if got := formatProxyExportCommand(7897); got != wantCmd {
-		t.Fatalf("formatProxyExportCommand = %q, want %q", got, wantCmd)
 	}
 }
 
@@ -435,20 +448,102 @@ func TestQuickMenuStates(t *testing.T) {
 	v.CurrentNode = "unused"
 	v.Nodes = []trayNodeView{{Name: "unused"}}
 	menu = labels(buildQuickMenu(d, v, true))
-	if !slices.Equal(menu, []string{"已连接 · 直连模式", "停止代理", "代理模式", "打开 YouYu", "移到右下角", "隐藏桌宠"}) {
+	if !slices.Equal(menu, []string{"已连接 · 直连模式", "停止代理", "代理模式", "打开界面", "隐藏桌宠"}) {
 		t.Fatal(menu)
 	}
 	menu = labels(buildProductTrayItems(d, v))
-	if !slices.Contains(menu, "隐藏桌宠") || slices.Contains(menu, "显示桌宠") {
+	if !slices.Contains(menu, "隐藏桌宠") || slices.Contains(menu, "显示桌宠") || slices.Contains(menu, "移到右下角") {
 		t.Fatal(menu)
 	}
-	snap := biz.AppSnapshot{Status: "running", CurrentNode: "N49", Strategy: "manual", Nodes: []biz.ProxyNode{{Name: "自动选择"}, {Name: "DIRECT"}, {Name: "REJECT"}}}
+	snap := biz.AppSnapshot{Status: "running", CurrentNode: "N49", Strategy: "manual", Nodes: []biz.ProxyNode{{Name: "自动节点"}, {Name: "自动选择"}, {Name: "DIRECT"}, {Name: "REJECT"}}}
 	for i := range 50 {
 		snap.Nodes = append(snap.Nodes, biz.ProxyNode{Name: fmt.Sprintf("N%d", i), Delay: i + 1})
 	}
 	nodes := trayNodeItems(d, newTrayRefresh(snap).menuView())
-	if len(nodes) != 12 || nodes[3].Label != "N49 · 50 ms" || !nodes[3].Checked || nodes[11].Label != "更多节点" || len(nodes[11].Submenu) != trayRegionNodeLimit-8 {
+	if len(nodes) != 12 || nodes[0].Label != "自动节点" || nodes[3].Label != "N49 · 50 ms" || !nodes[3].Checked || nodes[11].Label != "更多节点" || len(nodes[11].Submenu) != trayRegionNodeLimit-8 {
 		t.Fatal(labels(nodes))
+	}
+}
+
+func TestDesktopPetEnabledBidirectionalSyncAndVerifyGuard(t *testing.T) {
+	if !initialPetVisible(biz.AppSettings{FeatureSettings: biz.FeatureSettings{DesktopPetEnabled: true}}, true, true) {
+		t.Fatal("expected initialPetVisible true when setting enabled")
+	}
+	if initialPetVisible(biz.AppSettings{FeatureSettings: biz.FeatureSettings{DesktopPetEnabled: false}}, true, true) {
+		t.Fatal("expected initialPetVisible false when setting disabled")
+	}
+	if !initialPetVisible(biz.AppSettings{FeatureSettings: biz.FeatureSettings{DesktopPetEnabled: false}}, true, false) {
+		t.Fatal("verifyWindow (non-lazy) startup must still create pet window eagerly")
+	}
+
+	origSync := syncDesktopPetSettingFn
+	origVerify := verifyWindow
+	t.Cleanup(func() {
+		syncDesktopPetSettingFn = origSync
+		verifyWindow = origVerify
+	})
+
+	synced := make(chan bool, 8)
+	syncDesktopPetSettingFn = func(enabled bool) { synced <- enabled }
+	verifyWindow = false
+
+	var opened int
+	d := &Desktop{
+		petVisible: true,
+		openPetWindowFn: func(*Desktop) *petWindow {
+			opened++
+			return nil
+		},
+	}
+
+	// 1. Settings -> Desktop (hide & show): updates petVisible without calling syncDesktopPetSettingFn (no loop).
+	d.applySettingsChangedLocked(biz.AppSettings{FeatureSettings: biz.FeatureSettings{DesktopPetEnabled: false}})
+	if d.petVisible {
+		t.Fatal("applySettingsChangedLocked(false) did not hide pet")
+	}
+	d.applySettingsChangedLocked(biz.AppSettings{FeatureSettings: biz.FeatureSettings{DesktopPetEnabled: true}})
+	if !d.petVisible || opened != 1 {
+		t.Fatalf("applySettingsChangedLocked(true) did not show pet: visible=%t opened=%d", d.petVisible, opened)
+	}
+	select {
+	case v := <-synced:
+		t.Fatalf("settings-initiated change looped back into saveSettings(%t)", v)
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	// 2. Tray/Pet manual toggle -> Settings: queues async sync, and subsequent echo does not loop.
+	d.hidePetLocked(true)
+	if d.petVisible {
+		t.Fatal("hidePetLocked did not hide pet")
+	}
+	select {
+	case got := <-synced:
+		if got {
+			t.Fatal("expected syncDesktopPetSetting(false), got true")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("hidePetLocked(true) did not sync desktopPetEnabled=false")
+	}
+	// Echo back from OnSettingsChanged is a no-op.
+	d.applySettingsChangedLocked(biz.AppSettings{FeatureSettings: biz.FeatureSettings{DesktopPetEnabled: false}})
+	d.showPetLocked(true)
+	if !d.petVisible || opened != 2 {
+		t.Fatalf("showPetLocked did not show pet: visible=%t opened=%d", d.petVisible, opened)
+	}
+	select {
+	case got := <-synced:
+		if !got {
+			t.Fatal("expected syncDesktopPetSetting(true), got false")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("showPetLocked(true) did not sync desktopPetEnabled=true")
+	}
+
+	// 3. verifyWindow guard: applySettingsChangedLocked must not toggle pet visibility under verifyWindow.
+	verifyWindow = true
+	d.applySettingsChangedLocked(biz.AppSettings{FeatureSettings: biz.FeatureSettings{DesktopPetEnabled: false}})
+	if !d.petVisible {
+		t.Fatal("verifyWindow boundary violated by applySettingsChangedLocked")
 	}
 }
 

@@ -95,6 +95,11 @@ type Desktop struct {
 	ignoring             bool
 	petVisible           bool
 	petReady             bool
+	petSyncMu            sync.Mutex
+	petSyncWanted        bool
+	petSyncDirty         bool
+	petSyncRunning       bool
+	openPetWindowFn      func(*Desktop) *petWindow
 	fullscreen           fullscreenGuard
 	petBounds            mygo.Rectangle
 	petDisplay           mygo.Display
@@ -325,6 +330,60 @@ func (d *Desktop) toggleMainFromTray() {
 	d.showMain()
 }
 
+var syncDesktopPetSettingFn = func(enabled bool) {
+	if verifyWindow || service.closing.Load() {
+		return
+	}
+	st, ok := service.currentSettings()
+	if ok && st.DesktopPetEnabled == enabled {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := service.call(ctx, "saveSettings", map[string]any{"desktopPetEnabled": enabled}, "advanced-save"); err != nil {
+		log.Printf("同步桌宠开关失败: %s", biz.RedactDiagnosticText(err.Error()))
+	}
+}
+
+func (d *Desktop) queueDesktopPetSettingSync(enabled bool) {
+	if verifyWindow {
+		return
+	}
+	d.petSyncMu.Lock()
+	d.petSyncWanted = enabled
+	d.petSyncDirty = true
+	if d.petSyncRunning {
+		d.petSyncMu.Unlock()
+		return
+	}
+	d.petSyncRunning = true
+	d.petSyncMu.Unlock()
+	go func() {
+		for {
+			d.petSyncMu.Lock()
+			if !d.petSyncDirty || d.stopping.Load() {
+				d.petSyncRunning = false
+				d.petSyncMu.Unlock()
+				return
+			}
+			target := d.petSyncWanted
+			d.petSyncDirty = false
+			d.petSyncMu.Unlock()
+			syncDesktopPetSettingFn(target)
+		}
+	}()
+}
+
+func initialPetVisible(st biz.AppSettings, hasSettings bool, lazyStartup bool) bool {
+	if !lazyStartup {
+		return true
+	}
+	if hasSettings {
+		return st.DesktopPetEnabled
+	}
+	return true
+}
+
 func (d *Desktop) applySettingsChangedLocked(st biz.AppSettings) {
 	if d.main != nil {
 		applyNativeWindowAppearance(d.main, st.ThemePreference)
@@ -333,6 +392,16 @@ func (d *Desktop) applySettingsChangedLocked(st biz.AppSettings) {
 		d.renderedTray.MenuBarDisplay = st.MenuBarDisplay
 		d.syncTrayTitleLocked()
 	}
+	if verifyWindow {
+		return
+	}
+	d.petSyncMu.Lock()
+	staleEcho := d.petSyncDirty || (d.petSyncRunning && d.petSyncWanted != st.DesktopPetEnabled)
+	d.petSyncMu.Unlock()
+	if staleEcho || st.DesktopPetEnabled == d.petVisible {
+		return
+	}
+	d.setPetVisibleLocked(st.DesktopPetEnabled, true, false)
 }
 
 func shouldAutoConnectOnLaunch(st biz.AppSettings) bool {
@@ -383,7 +452,8 @@ func initDesktop(d *Desktop) error {
 	}
 	d.requests, d.stop, d.done = make(chan desktopRequest), make(chan struct{}), make(chan struct{})
 	d.roles = make(map[*mygo.Window]string)
-	d.state, d.petVisible = "edgeRight", true
+	initialSettings, hasInitialSettings := service.currentSettings()
+	d.state, d.petVisible = "edgeRight", initialPetVisible(initialSettings, hasInitialSettings, d.lazyAuxiliaryAtStartup())
 	d.petEvents = make(chan petInput, 32)
 	d.mainMetrics = m
 	initNativeAppearance(currentThemePreference())
@@ -405,9 +475,6 @@ func initDesktop(d *Desktop) error {
 		b.X, b.Y = prefs.X, prefs.Y
 		d.petDisplay = chooseDisplay(screens, 0, prefs.Display, b)
 		b = clampPet(b, d.petDisplay.WorkArea)
-		if prefs.Hidden && d.lazyAuxiliaryAtStartup() {
-			d.petVisible = false
-		}
 	}
 	d.petBounds = b
 	d.state = petHome(b, d.petDisplay.WorkArea)
@@ -419,8 +486,8 @@ func initDesktop(d *Desktop) error {
 	}
 	d.trayRefresh = make(chan struct{}, 1)
 	menuBarDisplay := ""
-	if st, ok := service.currentSettings(); ok {
-		menuBarDisplay = st.MenuBarDisplay
+	if hasInitialSettings {
+		menuBarDisplay = initialSettings.MenuBarDisplay
 	}
 	d.renderedTray = traySnapshotView{
 		Status:         "stopped",
