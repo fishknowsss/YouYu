@@ -83,8 +83,25 @@ if(!ws) throw new Error('Missing connections workspace');
 if(ws.scrollWidth>ws.clientWidth+1) throw new Error('Connections horizontal overflow');
 const main=document.querySelector('.main-surface');
 if(main.scrollWidth>main.clientWidth+1) throw new Error('Main surface horizontal overflow on connections');
+const tabs=Array.from(document.querySelectorAll('.connections-subtabs button[role="tab"]'));
+if(tabs.length!==2) throw new Error('Expected 2 connection sub-tabs, got '+tabs.length);
+tabs[1].click();
+await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+if(ws.scrollWidth>ws.clientWidth+1) throw new Error('Connections rules sub-tab horizontal overflow');
 return true;`); err != nil {
 						return fmt.Errorf("connections page lint: %w", err)
+					}
+					if err := settlePresentation(d); err != nil {
+						return err
+					}
+					if err := screenshot(d.main, "appearance-light-connections-rules"); err != nil {
+						return err
+					}
+					if _, err := nativeEval(d.main, `document.querySelectorAll('.connections-subtabs button[role="tab"]')[0].click();return true;`); err != nil {
+						return err
+					}
+					if err := settlePresentation(d); err != nil {
+						return err
 					}
 				}
 				if pair[0] == "节点" {
@@ -98,7 +115,7 @@ if(fastestRow.includes('自动选择') || fastestRow.includes('自动节点')) t
 sortBtns[1].click();
 await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
 const realRows=Array.from(document.querySelectorAll('.node')).filter(el=>{const n=el.querySelector('.node-name')?.textContent||'';return !n.includes('自动选择') && !n.includes('自动节点');});
-const delays=realRows.map(el=>parseInt(el.querySelector('.delay')?.textContent||'',10)).filter(n=>Number.isFinite(n));
+const delays=realRows.map(el=>parseInt(el.querySelector('.node-delay-btn .node-metric-value, .delay')?.textContent||'',10)).filter(n=>Number.isFinite(n));
 for(let i=1;i<delays.length;i++){
   if(delays[i]<delays[i-1]) throw new Error('Nodes not sorted ascending by delay: '+delays.join(','));
 }
@@ -165,21 +182,43 @@ const checkFit=(name)=>{
   if(panel.scrollWidth>panel.clientWidth+1 || body.scrollWidth>body.clientWidth+1) throw new Error('Horizontal overflow in settings '+name);
   if(body.scrollHeight>body.clientHeight+2) throw new Error('Vertical scroll overflow in settings '+name+': '+body.scrollHeight+' > '+body.clientHeight);
 };
+tabs[0].click();
+await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
 checkFit('常规');
+if(!document.querySelector('.settings-general-tab [role="switch"][aria-label="桌面宠物"]')) throw new Error('Missing 桌面宠物 switch in 常规');
 const ucEl=document.querySelector('.settings-panel .update-copy');
 if(ucEl && ucEl.textContent.includes('当前版本')) throw new Error('Update row should not repeat version number: '+ucEl.textContent);
 tabs[2].click();
 await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
 checkFit('网络与高级');
 if(!document.querySelector('.settings-network-tab [role="switch"][aria-label="TUN 模式"]')) throw new Error('Missing TUN switch in 网络与高级');
+if(document.querySelector('.settings-rules-row')) throw new Error('Duplicate custom rules row still present in 网络与高级');
+return true;`); err != nil {
+						return fmt.Errorf("settings page lint: %w", err)
+					}
+					if err := settlePresentation(d); err != nil {
+						return err
+					}
+					if err := screenshot(d.main, "appearance-light-settings-network"); err != nil {
+						return err
+					}
+					if _, err := nativeEval(d.main, `
+const tabs=Array.from(document.querySelectorAll('.settings-tabs button[role="tab"]'));
 tabs[1].click();
 await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
 const subPanel=document.querySelector('.settings-panel');
 if(subPanel.scrollWidth>subPanel.clientWidth+1) throw new Error('Horizontal overflow in settings 订阅');
-tabs[0].click();
-await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
 return true;`); err != nil {
-						return fmt.Errorf("settings page lint: %w", err)
+						return fmt.Errorf("settings subscription lint: %w", err)
+					}
+					if err := settlePresentation(d); err != nil {
+						return err
+					}
+					if err := screenshot(d.main, "appearance-light-settings-subscription"); err != nil {
+						return err
+					}
+					if _, err := nativeEval(d.main, `document.querySelectorAll('.settings-tabs button[role="tab"]')[0].click();return true;`); err != nil {
+						return err
 					}
 					if err := settlePresentation(d); err != nil {
 						return err
@@ -223,9 +262,25 @@ tabs[2].click();
 await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
 const tunSwitch=document.querySelector('.settings-network-tab [role="switch"][aria-label="TUN 模式"]');
 if(!tunSwitch) throw new Error('Missing TUN switch in dark settings');
-tabs[0].click();
-await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
 return true;`); err != nil {
+		return err
+	}
+	if err := settlePresentation(d); err != nil {
+		return err
+	}
+	if err := screenshot(d.main, "appearance-dark-settings-network"); err != nil {
+		return err
+	}
+	if _, err := nativeEval(d.main, `document.querySelectorAll('.settings-tabs button[role="tab"]')[1].click();return true;`); err != nil {
+		return err
+	}
+	if err := settlePresentation(d); err != nil {
+		return err
+	}
+	if err := screenshot(d.main, "appearance-dark-settings-subscription"); err != nil {
+		return err
+	}
+	if _, err := nativeEval(d.main, `document.querySelectorAll('.settings-tabs button[role="tab"]')[0].click();return true;`); err != nil {
 		return err
 	}
 	if err := settlePresentation(d); err != nil {
@@ -257,6 +312,21 @@ return true;`); err != nil {
 			}
 		} else if label == "连接" {
 			if err := screenshot(d.main, "appearance-dark-connections"); err != nil {
+				return err
+			}
+			if _, err := nativeEval(d.main, `document.querySelectorAll('.connections-subtabs button[role="tab"]')[1].click();return true;`); err != nil {
+				return err
+			}
+			if err := settlePresentation(d); err != nil {
+				return err
+			}
+			if err := screenshot(d.main, "appearance-dark-connections-rules"); err != nil {
+				return err
+			}
+			if _, err := nativeEval(d.main, `document.querySelectorAll('.connections-subtabs button[role="tab"]')[0].click();return true;`); err != nil {
+				return err
+			}
+			if err := settlePresentation(d); err != nil {
 				return err
 			}
 		} else if label == "测试" {

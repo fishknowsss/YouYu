@@ -237,12 +237,12 @@ return row.top>=rect.top-2 && row.bottom<=rect.bottom && list.querySelectorAll("
 		}
 	}
 	if err := check("probe isolated reject node", fmt.Sprintf(`
-const b=document.querySelector('.mac-node-bw[aria-label="Local %03d 带宽测试"]');
+const b=document.querySelector('.mac-node-bw[aria-label="测试 Local %03d 带宽"]');
 if (!b || b.disabled) return false;
 b.scrollIntoView({block:"nearest"});b.focus();b.click();return true;`, count-1)); err != nil {
 		return err
 	}
-	if err := until(fmt.Sprintf(`return !!document.querySelector('.mac-node-bw.is-failed[aria-label="Local %03d 带宽测试"]')`, count-1)); err != nil {
+	if err := until(fmt.Sprintf(`return !!document.querySelector('.mac-node-bw.is-failed[aria-label^="测试 Local %03d 带宽"]')`, count-1)); err != nil {
 		return fmt.Errorf("reject node did not fail: %w", err)
 	}
 	if err := check("preserved active route", `
@@ -265,7 +265,7 @@ field.dispatchEvent(new Event('input',{bubbles:true}));return true;`, text))
 		if err := filter(""); err != nil {
 			return err
 		}
-		if err := until(`return !!document.querySelector('.node[aria-setsize="4096"]') && !!document.querySelector('.mac-node-bw.is-failed[aria-label="Local 4095 带宽测试"]');`); err != nil {
+		if err := until(`return !!document.querySelector('.node[aria-setsize="4096"]') && !!document.querySelector('.mac-node-bw.is-failed[aria-label^="测试 Local 4095 带宽"]');`); err != nil {
 			return fmt.Errorf("restored large list: %w", err)
 		}
 	}
@@ -407,9 +407,9 @@ func verifyNodeProgress(check func(string, string) error, until func(string) err
 		return err
 	}
 	if err := until(`return document.querySelector(".header-actions .wide-button")?.textContent==="停止" &&
-Array.from(document.querySelectorAll(".node .delay")).some(d=>parseInt(d.textContent)>=40) &&
-!!document.querySelector(".node .delay-testing");`); err != nil {
-		state, _ := nativeEval(desktop.main, `return {hidden:document.hidden, button:document.querySelector(".header-actions .wide-button")?.textContent,delays:Array.from(document.querySelectorAll(".node .delay")).slice(0,16).map(x=>x.textContent),errors:window.__youyuSmokeErrors.length};`)
+Array.from(document.querySelectorAll(".node .node-delay-btn .node-metric-value")).some(d=>parseInt(d.textContent)>=40) &&
+!!document.querySelector(".node .node-delay-btn.is-testing");`); err != nil {
+		state, _ := nativeEval(desktop.main, `return {hidden:document.hidden, button:document.querySelector(".header-actions .wide-button")?.textContent,delays:Array.from(document.querySelectorAll(".node .node-delay-btn .node-metric-value")).slice(0,16).map(x=>x.textContent),errors:window.__youyuSmokeErrors.length};`)
 		return fmt.Errorf("no intermediate latency and pending row after %d calls: %w %+v", delayRequests.Load()-start, err, state)
 	}
 	if err := check("select during batch", `const b=document.querySelector('[aria-posinset="3"] .node-main');if(b.disabled)return false;b.click();return true;`); err != nil {
@@ -422,7 +422,7 @@ Array.from(document.querySelectorAll(".node .delay")).some(d=>parseInt(d.textCon
 		return err
 	}
 	if err := until(`return document.querySelector(".header-actions .wide-button:enabled")?.textContent==="全部测速" &&
-!document.querySelector(".node .delay-testing") && document.querySelector(".node.active .node-name")?.textContent.includes("Local 002") && document.querySelector(".node-inline-toast")?.textContent==="已停止";`); err != nil {
+!document.querySelector(".node .node-delay-btn.is-testing") && document.querySelector(".node.active .node-name")?.textContent.includes("Local 002") && document.querySelector(".node-inline-toast")?.textContent==="已停止";`); err != nil {
 		return fmt.Errorf("cancel left stale selection or tests: %w", err)
 	}
 	fmt.Printf("Node progress: streamed partial results, switched to Local 002 during batch, stopped after %d local probes\n", delayRequests.Load()-start)
