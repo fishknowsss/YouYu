@@ -109,3 +109,56 @@ func TestAccountLedgerReopen(t *testing.T) {
 		t.Fatal("acknowledgement double counted or consumed new traffic")
 	}
 }
+
+func TestTrafficAckAcrossMidnightKeepsConcurrentUsage(t *testing.T) {
+	dir := t.TempDir()
+	s := testAccount(t, dir)
+	before := time.Date(2026, 12, 15, 23, 59, 59, 0, beijingZone)
+	after := before.Add(2 * time.Second)
+	if _, err := s.ActivateIdentity(TrafficIdentity{UserID: "u", DeviceID: "d"}, ActivationTotals{Date: BeijingDateKey(before)}, before); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddTraffic(50, 70, "A", 1000, before); err != nil {
+		t.Fatal(err)
+	}
+	batch, _, _, err := s.GetOrCreatePendingReport(before)
+	if err != nil || batch == nil {
+		t.Fatal("missing batch", err)
+	}
+	if err := s.AddTraffic(3, 9, "B", 2000, after); err != nil {
+		t.Fatal(err)
+	}
+	s = testAccount(t, dir)
+	retry, _, _, err := s.GetOrCreatePendingReport(after)
+	if err != nil || retry == nil || retry.ID != batch.ID || retry.ReportedAt != batch.ReportedAt || retry.Upload != 50 || retry.Download != 70 {
+		t.Fatal("usage or idempotency key changed during recovery", err)
+	}
+	totals := &ActivationTotals{Date: BeijingDateKey(after), TotalUpload: 150, TotalDownload: 170, TodayUpload: 50, TodayDownload: 70}
+	if err := s.MarkReported(batch.ID, 50, 70, totals, after); err != nil {
+		t.Fatal(err)
+	}
+	s = testAccount(t, dir)
+	if err := s.MarkReported(batch.ID, 50, 70, totals, after); err == nil {
+		t.Fatal("acknowledgement consumed twice")
+	}
+	_, stats := s.Snapshot(after)
+	if stats.TodayUpload != 53 || stats.TodayDownload != 79 || stats.TotalUpload != 153 || stats.TotalDownload != 179 || stats.PendingUpload != 3 || stats.PendingDownload != 9 {
+		t.Fatal("midnight acknowledgement hid newer traffic", stats)
+	}
+}
+
+func TestAccountLedgerRejectsUnrelatedDelta(t *testing.T) {
+	dir := t.TempDir()
+	s := testAccount(t, dir)
+	before := readLedgerFile(t, s.filePath)
+	if err := writeJSONAtomic(s.samplePath(), journalEntry{ID: newUUID(), RecordedAt: time.Now(), Upload: 12}); err != nil {
+		t.Fatal(err)
+	}
+	delta := readLedgerFile(t, s.samplePath())
+	if _, err := openTrafficAccount(dir, testPlatform()); err == nil {
+		t.Fatal("ignored unpaired account delta")
+	}
+	if !bytes.Equal(before, readLedgerFile(t, s.filePath)) || !bytes.Equal(delta, readLedgerFile(t, s.samplePath())) {
+		t.Fatal("altered unpaired files")
+	}
+}

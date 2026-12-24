@@ -262,7 +262,9 @@ func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
 	}
 
 	if in.SubscriptionURL != nil {
-		applySubscriptionURL(&cur, strings.TrimSpace(*in.SubscriptionURL))
+		if err := applySubscriptionURL(&cur, strings.TrimSpace(*in.SubscriptionURL)); err != nil {
+			return AppSettings{}, err
+		}
 	}
 	if in.Mode != nil {
 		cur.Mode = *in.Mode
@@ -325,7 +327,13 @@ func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
 	return normalizeSettings(cur, currentSettingsVersion), nil
 }
 
-func applySubscriptionURL(cur *AppSettings, newURL string) {
+func (p *SubscriptionProfile) replaceURL(address string) {
+	if p.URL != address {
+		p.URL, p.Userinfo, p.NodeCount, p.UpdatedAt = address, nil, 0, ""
+	}
+}
+
+func applySubscriptionURL(cur *AppSettings, newURL string) error {
 	cur.LocalSubscriptionURL = newURL
 	if newURL == "" {
 		if cur.ActiveSubscriptionID != "" {
@@ -339,24 +347,22 @@ func applySubscriptionURL(cur *AppSettings, newURL string) {
 			}
 		}
 		cur.ActiveSubscriptionID = ""
-		return
+		return nil
 	}
 	for i := range cur.Subscriptions {
 		if cur.Subscriptions[i].ID == cur.ActiveSubscriptionID && cur.Subscriptions[i].Kind == "url" {
-			if cur.Subscriptions[i].URL != newURL {
-				cur.Subscriptions[i].URL = newURL
-				cur.Subscriptions[i].Userinfo = nil
-				cur.Subscriptions[i].NodeCount = 0
-				cur.Subscriptions[i].UpdatedAt = ""
-			}
-			return
+			cur.Subscriptions[i].replaceURL(newURL)
+			return nil
 		}
 	}
 	for i := range cur.Subscriptions {
 		if cur.Subscriptions[i].Kind == "url" && cur.Subscriptions[i].URL == newURL {
 			cur.ActiveSubscriptionID = cur.Subscriptions[i].ID
-			return
+			return nil
 		}
+	}
+	if len(cur.Subscriptions) >= maxSubscriptionProfiles {
+		return errors.New("订阅数量已达上限")
 	}
 	id := defaultSubscriptionProfileID
 	for _, p := range cur.Subscriptions {
@@ -372,6 +378,7 @@ func applySubscriptionURL(cur *AppSettings, newURL string) {
 		URL:  newURL,
 	})
 	cur.ActiveSubscriptionID = id
+	return nil
 }
 
 // One desktop instance owns a profile. Reads return a detached value and
@@ -450,6 +457,16 @@ func legacyPetHidden(dir string) bool {
 	return err == nil && prefs != nil && prefs.Hidden
 }
 
+func (s *SettingsStore) storeUpgradeLocked(st AppSettings) error {
+	if !s.deferUpgrade {
+		return s.writeLocked(st)
+	}
+	stored := cloneSettings(st)
+	s.current = &stored
+	s.pendingSave = true
+	return nil
+}
+
 func (s *SettingsStore) readLocked() (AppSettings, error) {
 	if s.current != nil {
 		return cloneSettings(*s.current), nil
@@ -461,14 +478,8 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 			if legacyPetHidden(filepath.Dir(s.filePath)) {
 				def.DesktopPetEnabled = false
 			}
-			if s.deferUpgrade {
-				stored := cloneSettings(def)
-				s.current = &stored
-				s.pendingSave = true
-				return def, nil
-			}
-			if wErr := s.writeLocked(def); wErr != nil {
-				return AppSettings{}, wErr
+			if err := s.storeUpgradeLocked(def); err != nil {
+				return AppSettings{}, err
 			}
 			return def, nil
 		}
@@ -497,14 +508,10 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 		p.ThemePreference != normalized.ThemePreference ||
 		p.DelayTestTarget != normalized.DelayTestTarget ||
 		p.DelayTestTimeoutMs != normalized.DelayTestTimeoutMs ||
-		p.ActiveSubscriptionID != normalized.ActiveSubscriptionID ||
+		p.ActiveSubscriptionID != normalized.ActiveSubscriptionID || !profilesEqual(p.Subscriptions, normalized.Subscriptions) ||
 		p.SystemProxyEnabled == nil || p.AdBlockEnabled == nil || !p.DNSEnhanced || !p.SnifferEnabled || !p.StrictRouteEnabled
 	if needsSave {
-		if s.deferUpgrade {
-			stored := cloneSettings(normalized)
-			s.current = &stored
-			s.pendingSave = true
-		} else if err := s.writeLocked(normalized); err != nil {
+		if err := s.storeUpgradeLocked(normalized); err != nil {
 			return AppSettings{}, err
 		}
 	} else {
@@ -609,13 +616,15 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 			matched := false
 			for i := range v.Subscriptions {
 				if v.Subscriptions[i].ID == v.ActiveSubscriptionID && v.Subscriptions[i].Kind == "url" {
-					v.Subscriptions[i].URL = v.LocalSubscriptionURL
+					v.Subscriptions[i].replaceURL(v.LocalSubscriptionURL)
 					matched = true
 					break
 				}
 			}
 			if !matched && v.ActiveSubscriptionID == "" {
-				applySubscriptionURL(&v, v.LocalSubscriptionURL)
+				if err := applySubscriptionURL(&v, v.LocalSubscriptionURL); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -795,9 +804,6 @@ func normalizeSubscriptionProfiles(in []SubscriptionProfile, localSub, activeID 
 				NodeCount: max(0, raw.NodeCount),
 			})
 		}
-		if len(subs) >= maxSubscriptionProfiles {
-			break
-		}
 	}
 
 	if len(subs) == 0 && localSub != "" {
@@ -822,8 +828,8 @@ func normalizeSubscriptionProfiles(in []SubscriptionProfile, localSub, activeID 
 	if activeIdx >= 0 {
 		switch subs[activeIdx].Kind {
 		case "url":
-			if localSub != "" && localSub != subs[activeIdx].URL {
-				subs[activeIdx].URL = localSub
+			if localSub != "" {
+				subs[activeIdx].replaceURL(localSub)
 			}
 			return subs, subs[activeIdx].ID, subs[activeIdx].URL
 		case "manual":

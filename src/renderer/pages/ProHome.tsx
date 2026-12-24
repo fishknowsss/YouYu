@@ -1,10 +1,16 @@
+import {
+  formatConnectionTarget,
+  formatConnectionRule,
+  isDirectConnection,
+  resolveConnectionExit
+} from '../utils/connection';
+import { isStrategyGroupNode } from '../desktop/NodeControls';
 import { getActiveSubscription } from '../../shared/subscription';
 import { DesktopMaterial } from '../desktop/Material';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ActiveConnection, AppSnapshot, MihomoMode } from '../../shared/ipc';
 import { formatBytes } from '../desktop/updatePresentation';
 import { NodeNameWithFlag } from '../components/FlagIcon';
-import { useThroughput } from '../hooks/useThroughput';
 import { HomeNetworkOverview, type RoutePhase } from '../components/HomeNetworkOverview';
 import { PowerButton } from '../desktop/PowerButton';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
@@ -27,59 +33,6 @@ const modeOptions: Array<{ key: MihomoMode; label: string }> = [
   { key: 'direct', label: '直连' }
 ];
 
-const groupLikeChainNames = new Set([
-  '自动节点',
-  '自动选择',
-  '节点选择',
-  '故障转移',
-  '负载均衡',
-  'PROXY',
-  'GLOBAL',
-  'FINAL'
-]);
-
-const TRAFFIC_BAR_WIDTH = 200;
-const TRAFFIC_BAR_GAP = 3;
-const TRAFFIC_BAR_MIN_SEG = 6;
-
-type TrafficSplitGeometry = {
-  total: number;
-  downPercent: number;
-  upPercent: number;
-  downWidth: number;
-  upX: number;
-  upWidth: number;
-};
-
-function computeTrafficSplit(download: number, upload: number): TrafficSplitGeometry {
-  const safeDown = Number.isFinite(download) && download > 0 ? download : 0;
-  const safeUp = Number.isFinite(upload) && upload > 0 ? upload : 0;
-  const total = safeDown + safeUp;
-  if (total <= 0) {
-    return { total: 0, downPercent: 0, upPercent: 0, downWidth: 0, upX: TRAFFIC_BAR_WIDTH, upWidth: 0 };
-  }
-  const downPercent = Math.round((safeDown / total) * 100);
-  const upPercent = 100 - downPercent;
-  if (safeDown > 0 && safeUp > 0) {
-    const usable = TRAFFIC_BAR_WIDTH - TRAFFIC_BAR_GAP;
-    const rawDown = (safeDown / total) * usable;
-    const downWidth = Number(Math.max(TRAFFIC_BAR_MIN_SEG, Math.min(usable - TRAFFIC_BAR_MIN_SEG, rawDown)).toFixed(1));
-    const upWidth = Number((usable - downWidth).toFixed(1));
-    return {
-      total,
-      downPercent,
-      upPercent,
-      downWidth,
-      upX: Number((downWidth + TRAFFIC_BAR_GAP).toFixed(1)),
-      upWidth
-    };
-  }
-  if (safeDown > 0) {
-    return { total, downPercent: 100, upPercent: 0, downWidth: TRAFFIC_BAR_WIDTH, upX: TRAFFIC_BAR_WIDTH, upWidth: 0 };
-  }
-  return { total, downPercent: 0, upPercent: 100, downWidth: 0, upX: 0, upWidth: TRAFFIC_BAR_WIDTH };
-}
-
 type SubscriptionFallbackInput = Pick<
   AppSnapshot,
   | 'subscriptions'
@@ -96,7 +49,7 @@ function summarizeSubscriptionFallback(snapshot: SubscriptionFallbackInput) {
   const favoriteNodes = snapshot.favoriteNodes ?? [];
   const subscriptionUrl = snapshot.subscriptionUrl ?? '';
   const activeProfile = getActiveSubscription(snapshot);
-  const selectableNodes = nodes.filter((node) => !groupLikeChainNames.has(node.name));
+  const selectableNodes = nodes.filter((node) => !isStrategyGroupNode(node));
   const nodeCount = selectableNodes.length > 0 ? selectableNodes.length : (activeProfile?.nodeCount ?? 0);
   const hasUrl = Boolean(subscriptionUrl.trim() || snapshot.remoteSubscriptionUrl?.trim());
   const hasSource = Boolean(activeProfile || hasUrl);
@@ -123,7 +76,7 @@ function summarizeSubscriptionFallback(snapshot: SubscriptionFallbackInput) {
   const metaParts: string[] = [];
   if (nodeCount > 0) metaParts.push(`共 ${nodeCount} 个节点`);
   if (favoriteNodes.length > 0) metaParts.push(`收藏 ${favoriteNodes.length}`);
-  const metaText = metaParts.length > 0 ? metaParts.join(' · ') : hasSource ? '待刷新节点' : '暂无节点';
+  const metaText = metaParts.length > 0 ? metaParts.join('，') : hasSource ? '待刷新节点' : '暂无节点';
 
   return { hasSource, sourceLabel, statusLabel, detailText, metaText };
 }
@@ -145,12 +98,7 @@ export function ProHome(props: ProHomeProps) {
   const statusLabel = getStatusLabel(props.snapshot.status);
   const mostUsedNode = props.snapshot.traffic.nodeUsage.mostUsed;
   const longestUsedNode = props.snapshot.traffic.nodeUsage.longestUsed;
-  const todayUpload = props.snapshot.traffic.todayUpload;
-  const todayDownload = props.snapshot.traffic.todayDownload;
-  const totalUpload = props.snapshot.traffic.totalUpload;
-  const totalDownload = props.snapshot.traffic.totalDownload;
-  const todaySplit = useMemo(() => computeTrafficSplit(todayDownload, todayUpload), [todayDownload, todayUpload]);
-  const totalSplit = useMemo(() => computeTrafficSplit(totalDownload, totalUpload), [totalDownload, totalUpload]);
+  const { todayUpload, todayDownload, totalUpload, totalDownload } = props.snapshot.traffic;
   const subscriptionSummary = useMemo(
     () => formatSubscriptionInfo(props.snapshot.subscriptionUserinfo),
     [props.snapshot.subscriptionUserinfo]
@@ -178,7 +126,6 @@ export function ProHome(props: ProHomeProps) {
     [subscriptions, activeSubscriptionId, nodes, subscriptionUrl, remoteSubscriptionUrl, cloudEnabled, favoriteNodes]
   );
   const subscriptionTone = subscriptionSummary?.budget.tone;
-  const { samples: rateHistory, now: chartTime } = useThroughput(running, props.throughput);
 
   const [activePopover, setActivePopover] = useState<UtilityPopoverKind>(null);
   const utilityBarRef = useRef<HTMLDivElement>(null);
@@ -209,7 +156,7 @@ export function ProHome(props: ProHomeProps) {
     count: previewCount,
     loading: previewLoading,
     error: previewError
-  } = useConnectionsPreview(connectionsOpen, running);
+  } = useConnectionsPreview(connectionsOpen && running, props.snapshot);
 
   const snapshotConnectionsCount = running ? (props.snapshot.runtime?.activeConnections ?? 0) : 0;
   const displayConnectionsCount =
@@ -362,7 +309,7 @@ export function ProHome(props: ProHomeProps) {
           </div>
         </div>
 
-        <HomeNetworkOverview snapshot={props.snapshot} phase={routePhase} rateHistory={rateHistory} now={chartTime} />
+        <HomeNetworkOverview snapshot={props.snapshot} phase={routePhase} buffer={props.throughput} />
 
         <section
           className={`panel runtime-panel${subscriptionSummary ? ' has-subscription' : ' is-subscription-summary'}`}
@@ -384,18 +331,8 @@ export function ProHome(props: ProHomeProps) {
                 </div>
               </div>
               <div className="traffic-viz-rows">
-                <TrafficComparisonRow
-                  scopeLabel="今日"
-                  download={todayDownload}
-                  upload={todayUpload}
-                  split={todaySplit}
-                />
-                <TrafficComparisonRow
-                  scopeLabel="累计"
-                  download={totalDownload}
-                  upload={totalUpload}
-                  split={totalSplit}
-                />
+                <TrafficRing scopeLabel="今日" download={todayDownload} upload={todayUpload} />
+                <TrafficRing scopeLabel="累计" download={totalDownload} upload={totalUpload} />
               </div>
             </div>
 
@@ -453,7 +390,7 @@ export function ProHome(props: ProHomeProps) {
                         className={`subscription-quota-inline is-${subscriptionSummary.budget.tone}`}
                         title={
                           subscriptionSummary.usageText
-                            ? `剩余 ${subscriptionSummary.remainingQuotaText} · 已用 ${subscriptionSummary.usageText}`
+                            ? `剩余 ${subscriptionSummary.remainingQuotaText}，已用 ${subscriptionSummary.usageText}`
                             : `剩余 ${subscriptionSummary.remainingQuotaText}`
                         }
                       >
@@ -495,9 +432,7 @@ export function ProHome(props: ProHomeProps) {
                       aria-valuetext={`剩余 ${subscriptionSummary.remainingQuotaText ?? ''}（${subscriptionSummary.remainingPercent}%），状态${subscriptionSummary.budget.statusLabel}`}
                     />
                   ) : (
-                    <p className="runtime-subscription-summary-line">
-                      未提供流量配额 · {subscriptionFallback.metaText}
-                    </p>
+                    <p className="runtime-subscription-summary-line">未提供流量配额，{subscriptionFallback.metaText}</p>
                   )}
                 </div>
               </>
@@ -693,23 +628,20 @@ export function ProHome(props: ProHomeProps) {
             ) : (
               <div className="pro-connections-list" role="list" aria-label="活动连接预览">
                 {previewConnections.map((conn) => {
-                  const target = formatPreviewTarget(conn);
-                  const ruleLabel = formatPreviewRule(conn);
-                  const exit = resolvePreviewExit(conn.chains);
-                  const direct = isPreviewDirect(conn);
+                  const target = formatConnectionTarget(conn);
+                  const ruleLabel = formatConnectionRule(conn);
+                  const { exit, fullChain } = resolveConnectionExit(conn.chains);
+                  const direct = isDirectConnection(conn);
                   return (
                     <div key={conn.id} className="pro-connection-item" role="listitem">
                       <div className="pro-connection-target">
                         <strong title={target}>{target}</strong>
                         <span className="pro-connection-rule" title={ruleLabel}>
-                          {conn.process ? `${conn.process} · ${ruleLabel}` : ruleLabel}
+                          {conn.process ? `${conn.process}  ${ruleLabel}` : ruleLabel}
                         </span>
                       </div>
-                      <span
-                        className={`pro-connection-exit${direct ? ' is-direct' : ''}`}
-                        title={conn.chains?.join(' → ') || exit}
-                      >
-                        <NodeNameWithFlag name={exit} size="sm" />
+                      <span className={`pro-connection-exit${direct ? ' is-direct' : ''}`} title={fullChain}>
+                        <NodeNameWithFlag name={direct ? '直连' : exit} size="sm" />
                       </span>
                       <div
                         className="pro-connection-traffic"
@@ -802,143 +734,125 @@ export function ProHome(props: ProHomeProps) {
   );
 }
 
-function TrafficComparisonRow({
+function TrafficRing({
   scopeLabel,
   download,
-  upload,
-  split
+  upload
 }: {
   scopeLabel: '今日' | '累计';
   download: number;
   upload: number;
-  split: TrafficSplitGeometry;
 }) {
-  const hasData = split.total > 0;
-  const downText = formatBytes(download);
-  const upText = formatBytes(upload);
-  const totalText = formatBytes(split.total);
-  const ariaSummary = hasData
-    ? `${scopeLabel}流量 ${totalText}，下载 ${downText}（${split.downPercent}%），上传 ${upText}（${split.upPercent}%）`
-    : `${scopeLabel}暂无流量`;
-
+  const down = Number.isFinite(download) && download > 0 ? download : 0;
+  const up = Number.isFinite(upload) && upload > 0 ? upload : 0;
+  const total = down + up;
+  const rounded = total ? Math.round((down / total) * 100) : 0;
+  const perimeter = Math.PI * 54;
+  function segment(direction: 'down' | 'up', bytes: number) {
+    if (!bytes) return null;
+    const length = (bytes / total) * perimeter;
+    return (
+      <circle
+        className={`traffic-viz-${direction}`}
+        cx="32"
+        cy="32"
+        r="27"
+        strokeDasharray={`${length} ${perimeter}`}
+        transform={direction === 'up' ? 'translate(0 64) scale(1 -1)' : undefined}
+      />
+    );
+  }
+  function ratio(value: number, bytes: number, other: number) {
+    if (!total) return '—';
+    if (value === 0 && bytes) return '<1%';
+    if (value === 100 && other) return '>99%';
+    return value + '%';
+  }
+  const downShare = ratio(rounded, down, up);
+  const upShare = ratio(100 - rounded, up, down);
+  const totalText = formatBytes(total);
+  const downText = formatBytes(down);
+  const upText = formatBytes(up);
   return (
     <div
-      className={`traffic-viz-row${hasData ? ' has-data' : ''}`}
+      className="traffic-viz-row"
       data-traffic-scope={scopeLabel}
-      aria-label={ariaSummary}
+      role="group"
+      aria-label={
+        total
+          ? `${scopeLabel}流量 ${totalText}，下载 ${downText}（${downShare}），上传 ${upText}（${upShare}）`
+          : `${scopeLabel}暂无流量`
+      }
     >
-      <div className="traffic-viz-meta">
-        <div className="traffic-viz-scope-group">
-          <span className="traffic-viz-scope">{scopeLabel}</span>
-          <strong className="traffic-viz-total">{totalText}</strong>
-        </div>
-        <div className="traffic-viz-values">
-          <span className="traffic-viz-value is-down" title={`${scopeLabel}下载 ${downText}`}>
-            ↓ {downText}
-          </span>
-          <span className="traffic-viz-value is-up" title={`${scopeLabel}上传 ${upText}`}>
-            ↑ {upText}
-          </span>
-          <span className="traffic-viz-ratio" aria-hidden="true">
-            {hasData ? `${split.downPercent}% / ${split.upPercent}%` : '—'}
-          </span>
-        </div>
-      </div>
-      <div className="traffic-viz-bar-shell" aria-hidden="true">
-        <svg className="traffic-viz-bar" viewBox={`0 0 ${TRAFFIC_BAR_WIDTH} 8`} preserveAspectRatio="none">
-          <rect className="traffic-viz-track" x="0" y="0" width={TRAFFIC_BAR_WIDTH} height="8" rx="2" />
-          {split.downWidth > 0 && (
-            <rect className="traffic-viz-down" x="0" y="0" width={split.downWidth} height="8" rx="2" />
-          )}
-          {split.upWidth > 0 && (
-            <rect className="traffic-viz-up" x={split.upX} y="0" width={split.upWidth} height="8" rx="2" />
-          )}
+      <div className="traffic-ring">
+        <svg viewBox="0 0 64 64" aria-hidden="true" fill="none" strokeWidth="6">
+          <circle className="traffic-viz-track" cx="32" cy="32" r="27" />
+          {segment('down', down)}
+          {segment('up', up)}
         </svg>
+        <span>{scopeLabel}</span>
+      </div>
+      <div className="traffic-readings">
+        <strong>{totalText}</strong>
+        <span className="traffic-viz-value is-down">↓ {downText}</span>
+        <span className="traffic-viz-ratio">{downShare}</span>
+        <span className="traffic-viz-value is-up">↑ {upText}</span>
+        <span className="traffic-viz-ratio">{upShare}</span>
       </div>
     </div>
   );
 }
 
-function useConnectionsPreview(open: boolean, running: boolean) {
-  const [connections, setConnections] = useState<ActiveConnection[]>([]);
-  const [count, setCount] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+type Preview = {
+  connections: ActiveConnection[];
+  count: number;
+  loading: boolean;
+  error: string;
+};
 
+const emptyPreview: Preview = { connections: [], count: 0, loading: false, error: '' };
+
+function useConnectionsPreview(open: boolean, snapshot: AppSnapshot) {
+  const [preview, setPreview] = useState(emptyPreview);
   useEffect(() => {
-    if (!open || !running) {
-      setLoading(false);
-      setError('');
-      if (!running) setConnections([]);
+    const read = window.youyu?.getConnections;
+    if (!open || !read) {
+      setPreview(emptyPreview);
       return;
     }
 
-    let active = true;
+    let epoch = 0;
     let timer: number | undefined;
-    let inFlight = false;
-
-    const clearTimer = () => {
-      if (timer !== undefined) {
-        window.clearTimeout(timer);
-        timer = undefined;
-      }
-    };
-
-    const scheduleNext = () => {
-      clearTimer();
-      if (!active || document.hidden) return;
-      timer = window.setTimeout(() => {
-        timer = undefined;
-        void fetchOnce();
-      }, CONNECTIONS_PREVIEW_POLL_MS);
-    };
-
-    const fetchOnce = async () => {
-      if (!active || inFlight) return;
-      const api = window.youyu;
-      if (!api?.getConnections) {
-        setLoading(false);
-        return;
-      }
-      inFlight = true;
+    const poll = async (token: number) => {
       try {
-        const result = await api.getConnections('preview');
-        if (!active) return;
-        setConnections(result.connections);
-        setCount(result.totalCount ?? result.connections.length);
-        setError('');
-      } catch (err) {
-        if (!active) return;
-        setError(err instanceof Error && err.message ? err.message : '连接列表获取失败');
-      } finally {
-        inFlight = false;
-        if (active) {
-          setLoading(false);
-          if (!document.hidden) scheduleNext();
-        }
+        const result = await read('preview');
+        if (epoch !== token) return;
+        const { connections, totalCount = connections.length } = result;
+        setPreview({ connections, count: totalCount, loading: false, error: '' });
+      } catch (error) {
+        if (epoch !== token) return;
+        setPreview({
+          ...emptyPreview,
+          error: error instanceof Error && error.message ? error.message : '连接列表获取失败'
+        });
       }
+      if (!document.hidden) timer = window.setTimeout(() => void poll(token), CONNECTIONS_PREVIEW_POLL_MS);
     };
-
-    const handleVisibility = () => {
-      if (document.hidden) {
-        clearTimer();
-      } else {
-        void fetchOnce();
-      }
+    const refresh = () => {
+      window.clearTimeout(timer);
+      epoch++;
+      setPreview(document.hidden ? emptyPreview : { ...emptyPreview, loading: true });
+      if (!document.hidden) void poll(epoch);
     };
-
-    setLoading(true);
-    document.addEventListener('visibilitychange', handleVisibility);
-    if (!document.hidden) void fetchOnce();
-
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
     return () => {
-      active = false;
-      clearTimer();
-      document.removeEventListener('visibilitychange', handleVisibility);
+      epoch++;
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
     };
-  }, [open, running]);
-
-  return { connections, count, loading, error };
+  }, [open, snapshot.activeSubscriptionId, snapshot.subscriptionRevision, snapshot.network?.mixedPort]);
+  return preview;
 }
 
 function getAdvancedConnectionPhase(props: HomeProps, running: boolean, failed: boolean): ConnectionPhase {
@@ -963,33 +877,4 @@ function formatDuration(durationMs: number): string {
   if (hours > 0) return `${hours}小时`;
   if (minutes > 0) return `${minutes}分钟`;
   return '不足1分钟';
-}
-
-function formatPreviewTarget(conn: Pick<ActiveConnection, 'host' | 'destinationIP' | 'destinationPort'>): string {
-  const host = conn.host.trim() || conn.destinationIP?.trim() || '未知目标';
-  return conn.destinationPort ? `${host}:${conn.destinationPort}` : host;
-}
-
-function formatPreviewRule(conn: Pick<ActiveConnection, 'rule' | 'rulePayload'>): string {
-  const rule = conn.rule.trim();
-  const payload = conn.rulePayload?.trim();
-  if (!rule) return '—';
-  return payload ? `${rule} · ${payload}` : rule;
-}
-
-function isPreviewDirect(conn: Pick<ActiveConnection, 'chains' | 'rule'>): boolean {
-  if (!conn.chains || conn.chains.length === 0) {
-    return conn.rule.trim().toUpperCase() === 'DIRECT';
-  }
-  return conn.chains.some((item) => /^(DIRECT|直连)$/i.test(item.trim()));
-}
-
-function resolvePreviewExit(chains: string[]): string {
-  const clean = (chains ?? []).map((item) => item.trim()).filter(Boolean);
-  if (clean.length === 0) return 'DIRECT';
-  if (clean.length === 1) return clean[0];
-  const firstIsGroup = groupLikeChainNames.has(clean[0]);
-  const lastIsGroup = groupLikeChainNames.has(clean[clean.length - 1]);
-  if (firstIsGroup && !lastIsGroup) return clean[clean.length - 1];
-  return clean[0];
 }

@@ -23,6 +23,9 @@ func onMainWindowUnexpanded(w *mygo.Window, restore func(mygo.Rectangle)) {
 	// an older frame on the way out of a full-screen Space. Capture the
 	// user's actual normal frame before the transition instead.
 	var normal mygo.Rectangle
+	var pending *time.Timer
+	var stopWatching func()
+	var generation uint64
 	mygo.RunOnMain(func() {
 		sel := objc.RegisterName
 		center := objc.ID(objc.GetClass("NSNotificationCenter")).Send(sel("defaultCenter"))
@@ -34,11 +37,15 @@ func onMainWindowUnexpanded(w *mygo.Window, restore func(mygo.Rectangle)) {
 		})
 		defer capture.Release()
 		observer := center.Send(sel("addObserverForName:object:queue:usingBlock:"), name, w.NativeHandle(), uintptr(0), capture)
-		w.OnClosed(func() { center.Send(sel("removeObserver:"), observer) })
+		w.OnClosed(func() {
+			center.Send(sel("removeObserver:"), observer)
+			if pending != nil {
+				generation++
+				pending.Stop()
+				stopWatching()
+			}
+		})
 	})
-	var pending *time.Timer
-	var stopWatching func()
-	var generation uint64
 	settle := func() {
 		if pending != nil {
 			pending.Stop()

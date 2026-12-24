@@ -1,3 +1,4 @@
+import { validSubscriptionURL } from '../../shared/subscription';
 import { useEffect, useRef, useState } from 'react';
 import type { AppSnapshot, CloudConfigInput, RuleProfile, TrafficRegistrationInput } from '../../shared/ipc';
 import { SettingsSegmented } from './SettingsControls';
@@ -135,6 +136,7 @@ export function CloudConfigForm({
   const [rule, setRule] = useState<RuleProfile>(remoteRule);
   const editable = Boolean(snapshot.canEditManagedConfig && snapshot.remoteConfigReady);
   const dirty = sub !== baseline.sub || rule !== baseline.rule;
+  const invalid = sub.trim() !== baseline.sub.trim() && !!sub.trim() && !validSubscriptionURL(sub.trim());
   const changed = sub.trim() !== baseline.sub.trim() || rule !== baseline.rule;
 
   useEffect(() => {
@@ -149,7 +151,7 @@ export function CloudConfigForm({
   }, [remoteSub, remoteRule, remoteUpdatedAt, baseline.sub, baseline.rule, baseline.updatedAt, dirty]);
 
   async function save() {
-    if (busy || !changed || !editable) return;
+    if (busy || !changed || !editable || invalid) return;
     const nextSub = sub.trim();
     const ok = await onSave({
       ...(nextSub !== baseline.sub.trim() ? { subscriptionUrl: nextSub } : {}),
@@ -167,9 +169,10 @@ export function CloudConfigForm({
       }}
     >
       <label className="field">
-        <span>订阅地址</span>
+        <span>{invalid ? '请填写有效的 HTTPS 订阅地址' : '订阅地址'}</span>
         <input
           name="cloud-subscription"
+          aria-invalid={invalid}
           type={editable ? 'url' : 'password'}
           autoComplete="off"
           value={sub}
@@ -192,7 +195,7 @@ export function CloudConfigForm({
           返回
         </button>
         {editable && (
-          <button className="wide-button" type="submit" disabled={busy || !changed}>
+          <button className="wide-button" type="submit" disabled={busy || !changed || invalid}>
             保存
           </button>
         )}

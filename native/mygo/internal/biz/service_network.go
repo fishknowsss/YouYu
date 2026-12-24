@@ -229,7 +229,7 @@ func (s *Service) rebindLocked(ctx context.Context) error {
 		if target.EffectiveSourceKey() != s.mihomo.LoadedSubscriptionURL() {
 			err = errors.New("订阅已变化，请先刷新")
 		} else {
-			err = s.mihomo.reload(opCtx, target, snap.Config, currentSubscription, nil)
+			err = s.reloadSubscription(opCtx, target, snap.Config, currentSubscription, nil, nil)
 		}
 	}
 	if err == nil && settings.SystemProxyEnabled {
@@ -262,6 +262,10 @@ func (s *Service) prepareSleep(ctx context.Context) {
 	s.stateMu.Lock()
 	s.sleeping = true
 	s.stateMu.Unlock()
+	s.cancelDelayTestsLocked()
+	s.mihomo.cacheMu.Lock()
+	s.mihomo.cancelMeasurementsLocked()
+	s.mihomo.cacheMu.Unlock()
 	s.triggerScheduleReset()
 	if s.isRunning() {
 		if err := errors.Join(s.tracker.Flush(ctx), s.flushTraffic()); err != nil {

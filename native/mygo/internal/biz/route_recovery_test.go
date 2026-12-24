@@ -538,11 +538,17 @@ func TestRouteRecoveryPolicy(t *testing.T) {
 func TestLiveNodeTrafficBoundary(t *testing.T) {
 	t.Parallel()
 	subscription, names := localSubscription(2)
+	replacement, _ := localSubscription(1)
+	var refresh atomic.Bool
 	payload := strings.Repeat("x", 32<<10)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/sub":
-			_, _ = w.Write(subscription)
+			if refresh.Load() {
+				_, _ = w.Write(replacement)
+			} else {
+				_, _ = w.Write(subscription)
+			}
 		case "/first":
 			_, _ = io.WriteString(w, payload)
 		case "/second":
@@ -592,7 +598,12 @@ func TestLiveNodeTrafficBoundary(t *testing.T) {
 	if err = s.tracker.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	s.tracker.beforeNodeChange(names[0])(at, earlier.Groups, *earlier.Runtime)
+	s.tracker.beforeNodeChange(names[0])(at, earlier.Groups, earlier.Runtime)
+	get("/second", 4096)
+	refresh.Store(true)
+	if next := callSnapshot(t, s, "updateSubscription", "[]"); next.CurrentNode != names[0] {
+		t.Fatal("reload retained a removed node", next.CurrentNode)
+	}
 	stoppedCounters, err := s.mihomo.readStats(t.Context(), false)
 	if err != nil {
 		t.Fatal(err)
@@ -603,10 +614,73 @@ func TestLiveNodeTrafficBoundary(t *testing.T) {
 	s.traffic.mu.Unlock()
 	total := stopped.Traffic
 	t.Logf("download counted before switch=%d node A=%d node B=%d total=%d", switched.Traffic.TotalDownload, first.Download, second.Download, total.TotalDownload)
-	if first.Download < int64(len(payload)) || second.Download < 4096 || switched.Traffic.TotalDownload != first.Download ||
+	if first.Download < int64(len(payload)) || second.Download < 8192 || switched.Traffic.TotalDownload != first.Download ||
 		first.Download+second.Download != total.TotalDownload || first.Upload+second.Upload != total.TotalUpload ||
 		total.TotalDownload != stoppedCounters.DownloadTotal || total.TotalUpload != stoppedCounters.UploadTotal ||
 		total.NodeUsage.MostUsed == nil || total.NodeUsage.MostUsed.Name != names[0] {
 		t.Fatal("usage moved to another node or counted twice")
+	}
+}
+
+func TestLiveModeTrafficBoundary(t *testing.T) {
+	t.Parallel()
+	const size = 32 << 10
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/list":
+			fmt.Fprintf(w, `proxies:
+  - {name: A, type: direct}
+  - {name: B, type: direct}
+proxy-groups:
+  - {name: 节点选择, type: select, proxies: [A, B, 负载均衡]}
+  - {name: 负载均衡, type: load-balance, strategy: round-robin, proxies: [A, B], url: "http://%s/health", interval: 3600}
+rules: ["MATCH,节点选择"]
+`, r.Host)
+		case "/data":
+			_, _ = io.WriteString(w, strings.Repeat("x", size))
+		case "/health":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	s, _ := realCore(t, srv.URL)
+	st := defaultSettings()
+	st.LocalSubscriptionURL = srv.URL + "/list"
+	st.Mode, st.RuleProfile, st.Strategy, st.SelectedNode = "global", "subscription", "manual", "A"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	callSnapshot(t, s, "start", "[]")
+	proxy, _ := url.Parse(s.proxyURL())
+	client := http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}, Timeout: 3 * time.Second}
+	transfer := func() {
+		t.Helper()
+		resp, err := client.Get(srv.URL + "/data")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if n, err := io.Copy(io.Discard, resp.Body); err != nil || n != size || resp.StatusCode != 200 {
+			t.Fatal(n, err, resp.StatusCode)
+		}
+	}
+	transfer()
+	first := callSnapshot(t, s, "setMode", `["direct"]`).Traffic.TotalDownload
+	transfer()
+	direct := callSnapshot(t, s, "setMode", `["global"]`).Traffic.TotalDownload
+	callSnapshot(t, s, "selectStrategy", `["load-balance"]`)
+	transfer()
+	manual := callSnapshot(t, s, "selectNode", `["B"]`).Traffic.TotalDownload
+	transfer()
+	total := callSnapshot(t, s, "stop", "[]").Traffic.TotalDownload
+	s.traffic.mu.Lock()
+	defer s.traffic.mu.Unlock()
+	nodes := s.traffic.cached.NodeUsage
+	t.Log("after A, direct, balanced, B:", first, direct, manual, total, "assigned:", nodes)
+	if first < size || direct-first < size || manual-direct < size || total-manual < size ||
+		len(nodes) != 2 || nodes["A"].Download != first || nodes["B"].Download != total-manual {
+		t.Fatal("ambiguous traffic attributed to a node")
 	}
 }

@@ -409,7 +409,16 @@ export function toDesktopNoticeSnapshot(snapshot: Pick<AppSnapshot, 'userNotice'
   return { userNotice: snapshot.userNotice };
 }
 
+export type NodeDelayResult = {
+  name: string;
+  delay?: number;
+  testState: 'tested' | 'failed';
+};
+
 export type NodeBandwidthResult = {
+  setupMs?: number;
+  sampleBytes?: number;
+  shortSample?: boolean;
   nodeName: string;
   bytes: number;
   durationMs: number;
@@ -429,8 +438,12 @@ export type YouYuApi = {
   selectBestAutoNode: (request?: OperationRequest) => Promise<AppSnapshot>;
   selectStrategy: (strategy: StrategyKey) => Promise<AppSnapshot>;
   setMode: (mode: MihomoMode) => Promise<AppSnapshot>;
-  testNodeBandwidth: (nodeName: string, durationSec?: 3 | 4 | 5) => Promise<NodeBandwidthResult>;
-  testNode: (name: string) => Promise<AppSnapshot>;
+  testNodeBandwidth: (
+    nodeName: string | null,
+    durationSec?: 3 | 4 | 5,
+    request?: OperationRequest
+  ) => Promise<NodeBandwidthResult>;
+  testNode: (name: string, request?: OperationRequest) => Promise<NodeDelayResult>;
   testAllNodes: (request?: OperationRequest, onProgress?: (changes: NodeTestChange[]) => void) => Promise<AppSnapshot>;
   cancelNodeTests: () => Promise<AppSnapshot>;
   testConnectivity: (key: ConnectivityServiceKey, request?: OperationRequest) => Promise<ConnectivityResult>;
@@ -492,7 +505,7 @@ export const businessOperations = {
   updateSubscription: 'snapshot',
   selectNode: 'snapshot',
   selectBestAutoNode: 'snapshot',
-  testNode: 'snapshot',
+  testNode: 'result',
   testAllNodes: 'snapshot',
   cancelNodeTests: 'snapshot',
   testNodeBandwidth: 'result',

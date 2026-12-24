@@ -1,147 +1,270 @@
-import { createContext, useCallback, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode
+} from 'react';
+import type { AppSnapshot, NodeBandwidthResult } from '../../shared/ipc';
+import { getEffectiveSubscriptionSourceKey } from '../../shared/subscription';
+import { createOperationRequest } from '../operationRequest';
+import '../styles/bandwidth.css';
 
-type BandwidthEntry = {
-  testing: boolean;
-  mbps?: number;
-  error?: string;
-};
+type Target = string | null;
+type Reading = Pick<NodeBandwidthResult, 'nodeName' | 'shortSample' | 'error'> & { mbps?: number };
+type Probe = { id: string; target: Target; started: number; stopping: boolean };
 
-const emptyEntry: BandwidthEntry = { testing: false };
+function createResults() {
+  const entries = new Map<Target, Reading>();
+  const listeners = new Set<() => void>();
+  let active: Probe | undefined;
+  let revision = 0;
 
-function createResults(revision = 0, source = '') {
-  const entries = new Map<string, BandwidthEntry>();
-  // A node name identifies a single keyed row in the main window.
-  const listeners = new Map<string, () => void>();
+  function notify() {
+    revision++;
+    listeners.forEach((listener) => listener());
+  }
+
+  function cancel() {
+    if (!active || active.stopping) return;
+    active = { ...active, stopping: true };
+    void window.youyu?.cancelOperation?.(active.id).catch(() => false);
+    notify();
+  }
+
+  async function start(target: Target, currentNode: Target) {
+    const api = window.youyu;
+    if (active || !api?.testNodeBandwidth) return;
+    const request = createOperationRequest();
+    const probe = { id: request.requestId, target, started: performance.now(), stopping: false };
+    active = probe;
+    notify();
+    let reading: Reading;
+    try {
+      const result = await api.testNodeBandwidth(target, 4, request);
+      const nodeName = result?.nodeName || target || '';
+      reading = result?.error
+        ? { nodeName, error: result.error }
+        : nodeName && Number.isFinite(result?.mbps) && result.mbps > 0
+          ? { nodeName, mbps: result.mbps, shortSample: result.shortSample }
+          : { nodeName, error: '无有效速率' };
+    } catch (err) {
+      reading = { nodeName: target ?? '', error: err instanceof Error ? err.message : '测速失败' };
+    }
+    if (active?.id !== probe.id) return;
+    if (!active.stopping && !reading.error?.includes('取消')) {
+      // Only the controller can tell which outbound handled a balanced request.
+      if (target === null) {
+        entries.set(null, reading);
+        if (!reading.nodeName && currentNode && reading.error) entries.set(currentNode, reading);
+        if (reading.nodeName && reading.nodeName !== 'DIRECT') entries.set(reading.nodeName, reading);
+      } else {
+        entries.set(target, reading);
+        if (target === currentNode) entries.delete(null);
+      }
+    }
+    active = undefined;
+    notify();
+  }
+
   return {
-    revision,
-    source,
-    get: (name: string) => entries.get(name) ?? emptyEntry,
-    set(name: string, value: BandwidthEntry) {
-      entries.set(name, value);
-      listeners.get(name)?.();
-    },
-    subscribe(name: string, notify: () => void) {
-      listeners.set(name, notify);
+    subscribe(listener: () => void) {
+      listeners.add(listener);
       return () => {
-        if (listeners.get(name) === notify) listeners.delete(name);
+        listeners.delete(listener);
       };
+    },
+    version: () => revision,
+    read: (name: Target) => entries.get(name),
+    task: () => active,
+    start,
+    cancel,
+    clearRoute() {
+      if (active?.target === null) {
+        cancel();
+        active = undefined;
+      }
+      entries.delete(null);
+      notify();
+    },
+    reset() {
+      cancel();
+      active = undefined;
+      entries.clear();
+      notify();
     }
   };
 }
 
-const BandwidthContext = createContext(createResults());
+type BandwidthStore = ReturnType<typeof createResults>;
+const BandwidthContext = createContext<{ store: BandwidthStore; currentNode: Target } | null>(null);
 
-export function BandwidthResults({
-  revision,
-  source,
-  children
-}: {
-  revision?: number;
-  source?: string;
-  children: ReactNode;
-}) {
-  // Survive navigation and filtering. Late replies stay with the old subscription.
-  const results = useMemo(() => createResults(revision, source), [revision, source]);
-  return <BandwidthContext.Provider value={results}>{children}</BandwidthContext.Provider>;
+function useBandwidthLifecycle(store: BandwidthStore, scope: string) {
+  useLayoutEffect(() => {
+    const onHidden = () => {
+      if (document.hidden) store.reset();
+    };
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('pagehide', store.reset);
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('pagehide', store.reset);
+      store.reset();
+    };
+  }, [scope, store]);
 }
 
-function formatMbps(mbps: number): string {
-  if (mbps >= 100) return `${Math.round(mbps)} Mbps`;
-  if (mbps >= 0.1) return `${mbps.toFixed(1)} Mbps`;
-  return '<0.1 Mbps';
-}
-
-export function NodeBandwidth({ nodeName, disabled }: { nodeName: string; disabled: boolean }) {
-  const results = useContext(BandwidthContext);
-  const subscribe = useCallback((notify: () => void) => results.subscribe(nodeName, notify), [results, nodeName]);
-  const entry = useSyncExternalStore(
-    subscribe,
-    () => results.get(nodeName),
-    () => emptyEntry
+export function BandwidthResults({ snapshot, children }: { snapshot: AppSnapshot; children: ReactNode }) {
+  const [store] = useState(createResults);
+  useBandwidthLifecycle(
+    store,
+    JSON.stringify([
+      snapshot.status,
+      snapshot.network?.mixedPort,
+      getEffectiveSubscriptionSourceKey(snapshot),
+      snapshot.activeSubscriptionId,
+      snapshot.subscriptionRevision,
+      snapshot.trafficIdentity?.userId,
+      snapshot.trafficIdentity?.deviceId,
+      snapshot.features.tunEnabled
+    ])
   );
+  useLayoutEffect(() => store.clearRoute, [store, snapshot.currentNode, snapshot.strategy, snapshot.mode]);
+  const currentNode = snapshot.strategy === 'manual' && snapshot.mode !== 'direct' ? snapshot.currentNode : null;
+  const context = useMemo(() => ({ store, currentNode }), [store, currentNode]);
+  return <BandwidthContext.Provider value={context}>{children}</BandwidthContext.Provider>;
+}
 
-  async function runProbe() {
-    const api = window.youyu;
-    if (!api?.testNodeBandwidth || disabled || results.get(nodeName).testing) return;
-    results.set(nodeName, { testing: true });
-    try {
-      const res = await api.testNodeBandwidth(nodeName, 4);
-      if (res?.error) {
-        results.set(nodeName, { testing: false, error: res.error });
-      } else if (typeof res?.mbps === 'number' && Number.isFinite(res.mbps) && res.mbps > 0) {
-        results.set(nodeName, { testing: false, mbps: res.mbps });
-      } else {
-        results.set(nodeName, { testing: false, error: '无有效速率' });
-      }
-    } catch (error) {
-      results.set(nodeName, {
-        testing: false,
-        error: error instanceof Error ? error.message : '测速失败'
-      });
-    }
-  }
+function formatMbps(mbps: number) {
+  if (mbps >= 1000) return (mbps / 1000).toFixed(1) + ' Gbps';
+  if (mbps >= 100) return Math.round(mbps) + ' Mbps';
+  return mbps >= 0.1 ? mbps.toFixed(1) + ' Mbps' : '<0.1 Mbps';
+}
 
+function Elapsed({ started }: { started: number }) {
+  const [elapsed, setElapsed] = useState(() => performance.now() - started);
+  useEffect(() => {
+    const timer = window.setInterval(() => setElapsed(performance.now() - started), 200);
+    return () => window.clearInterval(timer);
+  }, [started]);
+  return <span aria-hidden="true">{(elapsed / 1000).toFixed(1)}s</span>;
+}
+
+function BandwidthIcon({ testing }: { testing: boolean }) {
+  return (
+    <svg
+      className="node-metric-icon"
+      viewBox="0 0 18 18"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {testing ? (
+        <>
+          <circle cx="9" cy="9" r="7" opacity=".25" />
+          <path className="bw-sweep" d="M9 2a7 7 0 0 1 7 7" />
+          <rect x="6.5" y="6.5" width="5" height="5" rx="1" fill="currentColor" stroke="none" />
+        </>
+      ) : (
+        <>
+          <path d="M3.3 14a7 7 0 1 1 11.4 0M4.1 5.1l1 1M9 3v1.4M3 10h1.5M13.5 10H15" />
+          <path d="M9 10.7l3.5-4.4" />
+          <circle cx="9" cy="10.7" r="1.45" fill="currentColor" stroke="none" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+export function CurrentBandwidth({ snapshot }: { snapshot: AppSnapshot }) {
+  const results = useContext(BandwidthContext);
+  const button = <NodeBandwidth nodeName={null} disabled={snapshot.status !== 'running'} />;
+  return results ? button : <BandwidthResults snapshot={snapshot}>{button}</BandwidthResults>;
+}
+
+type ButtonProps = { nodeName: Target; disabled: boolean };
+
+export function NodeBandwidth(props: ButtonProps) {
+  const context = useContext(BandwidthContext);
+  return context ? <BandwidthButton {...context} {...props} /> : <StandaloneButton {...props} />;
+}
+
+function StandaloneButton(props: ButtonProps) {
+  const [store] = useState(createResults);
+  useBandwidthLifecycle(store, props.nodeName ?? '');
+  return <BandwidthButton {...props} store={store} currentNode={null} />;
+}
+
+const budget = '最多下载 10 MB 正文，建连和 TLS 另有开销';
+
+function BandwidthButton({
+  nodeName,
+  disabled,
+  store,
+  currentNode
+}: ButtonProps & { store: BandwidthStore; currentNode: Target }) {
+  useSyncExternalStore(store.subscribe, store.version, store.version);
+  const task = store.task();
+  const entry = store.read(nodeName) ?? (nodeName === null ? store.read(currentNode) : undefined);
+  const current = nodeName === null;
+  const testing = !!task && (current || nodeName === task.target || (task.target === null && nodeName === currentNode));
+  let title = current ? '测试当前线路下载带宽' : '测试带宽';
+  let label = `测试 ${nodeName ?? '当前线路'} 带宽`;
   let reading = '';
   let tone = '';
-  let title = '测试带宽';
-  let ariaLabel = `测试 ${nodeName} 带宽`;
-  if (entry.testing) {
+  if (testing) {
     tone = 'is-testing';
-    ariaLabel = `正在测试 ${nodeName} 带宽`;
-  } else if (typeof entry.mbps === 'number') {
-    reading = formatMbps(entry.mbps);
-    tone = entry.mbps >= 20 ? 'is-fast' : 'is-measured';
-    ariaLabel = `测试 ${nodeName} 带宽，当前 ${reading}`;
-  } else if (entry.error) {
-    reading = entry.error.includes('启动') ? '未启动' : '失败';
+    title = `取消 ${task.target ?? '当前线路'} 带宽测速`;
+    label = title;
+  } else if (entry?.error) {
     tone = 'is-failed';
+    reading = entry.error.includes('启动') ? '未启动' : '失败';
     title = `测试带宽（${entry.error}）`;
-    ariaLabel = `测试 ${nodeName} 带宽，${reading}`;
+    label += '，' + reading;
+  } else if (entry?.mbps) {
+    const route = entry.nodeName === 'DIRECT' ? '直连' : entry.nodeName;
+    tone = entry.mbps >= 20 ? 'is-fast' : 'is-measured';
+    reading = formatMbps(entry.mbps);
+    title = [route, reading, entry.shortSample && '采样较短，仅供参考', '点击重测'].filter(Boolean).join('，');
+    label += `，当前 ${reading}` + (current ? '，' + route : '');
   }
-
-  const className = ['mac-node-bw', 'node-metric-btn', 'node-bw-btn', tone, reading ? 'has-reading' : '']
-    .filter(Boolean)
-    .join(' ');
-
+  const unavailable = disabled || !!task || typeof window === 'undefined' || !window.youyu?.testNodeBandwidth;
   return (
     <button
       type="button"
-      className={className}
-      disabled={disabled || entry.testing}
-      aria-label={ariaLabel}
-      aria-busy={entry.testing || undefined}
-      title={title}
-      onClick={() => void runProbe()}
+      className={[
+        current ? 'secondary-button current-bandwidth' : 'mac-node-bw node-metric-btn node-bw-btn',
+        tone,
+        (testing || reading) && 'has-reading'
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      disabled={testing ? task.stopping : unavailable}
+      aria-label={label}
+      aria-busy={testing || undefined}
+      title={testing ? title : title + '，' + budget}
+      onClick={() => (testing ? store.cancel() : void store.start(nodeName, currentNode))}
     >
-      {entry.testing ? (
-        <svg
-          className="node-metric-icon node-metric-spinner"
-          viewBox="0 0 16 16"
-          width="14"
-          height="14"
-          fill="none"
-          aria-hidden="true"
-        >
-          <circle cx="8" cy="8" r="5.2" stroke="currentColor" strokeWidth="1.5" opacity="0.24" />
-          <path d="M8 2.8a5.2 5.2 0 0 1 5.2 5.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        </svg>
+      <BandwidthIcon testing={testing} />
+      {testing ? (
+        task.stopping ? (
+          '取消中'
+        ) : (
+          <>
+            取消 <Elapsed started={task.started} />
+          </>
+        )
       ) : (
-        <svg
-          className="node-metric-icon"
-          viewBox="0 0 16 16"
-          width="14"
-          height="14"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M8 2.2v7.3M5 6.8l3 3 3-3M2.8 11.4v1.1a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-1.1" />
-        </svg>
+        <span className="node-metric-value">{reading || '测带宽'}</span>
       )}
-      {reading && <span className="node-metric-value">{reading}</span>}
     </button>
   );
 }

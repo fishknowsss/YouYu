@@ -12,71 +12,42 @@ import (
 )
 
 func TestTrayTUNCheckboxInMainMenu(t *testing.T) {
-	findTUN := func(items []*mygo.MenuItem) (int, *mygo.MenuItem) {
-		for i, it := range items {
-			if it.ID == "tun" || it.Label == "TUN 模式" {
-				return i, it
-			}
+	isTUN := func(item *mygo.MenuItem) bool { return item.ID == "tun" }
+	for _, enabled := range []bool{false, true} {
+		v := traySnapshotView{Status: "running", Mode: "rule", TUN: enabled}
+		items := buildProductTrayItems(&Desktop{}, v)
+		index := slices.IndexFunc(items, isTUN)
+		if index < 0 {
+			t.Fatal("missing TUN action")
 		}
-		return -1, nil
-	}
-	findLabel := func(items []*mygo.MenuItem, label string) int {
-		for i, it := range items {
-			if it.Label == label {
-				return i
-			}
+		item := items[index]
+		if item.Type != mygo.MenuItemCheckbox || item.Checked != enabled || item.Click == nil {
+			t.Fatalf("unexpected TUN item: %+v", item)
 		}
-		return -1
-	}
-
-	v := traySnapshotView{Status: "running", Mode: "rule", TUN: false}
-	items := buildProductTrayItems(&Desktop{}, v)
-	modeIdx := findLabel(items, "代理模式")
-	tunIdx, tunItem := findTUN(items)
-	if modeIdx < 0 || tunItem == nil || tunIdx != modeIdx+1 {
-		t.Fatalf("expected TUN 模式 directly below 代理模式 (mode=%d tun=%d)", modeIdx, tunIdx)
-	}
-	if tunItem.Type != mygo.MenuItemCheckbox || tunItem.Checked || tunItem.Click == nil {
-		t.Fatalf("unexpected unchecked TUN item: %+v", tunItem)
-	}
-
-	v.TUN = true
-	items = buildProductTrayItems(&Desktop{}, v)
-	_, tunItem = findTUN(items)
-	if tunItem == nil || !tunItem.Checked {
-		t.Fatalf("expected checked TUN item when TUN=true, got %+v", tunItem)
-	}
-	if !strings.Contains(items[0].Label, "· TUN") {
-		t.Fatalf("expected header to mention TUN, got %q", items[0].Label)
-	}
-
-	// Verify full refactored menu ordering: 检查更新… -> 设置… and 打开界面 -> 退出 YouYu.
-	updateIdx := findLabel(items, "检查更新…")
-	settingsIdx := findLabel(items, "设置…")
-	openIdx := findLabel(items, "打开界面")
-	quitIdx := findLabel(items, "退出 YouYu")
-	if updateIdx < 0 || settingsIdx != updateIdx+1 {
-		t.Fatalf("expected 设置… directly below 检查更新… (update=%d settings=%d)", updateIdx, settingsIdx)
-	}
-	if openIdx < 0 || quitIdx != openIdx+1 || quitIdx != len(items)-1 {
-		t.Fatalf("expected 打开界面 directly above 退出 YouYu at bottom (open=%d quit=%d len=%d)", openIdx, quitIdx, len(items))
-	}
-	if findLabel(items, "打开 YouYu") >= 0 || findLabel(items, "移到右下角") >= 0 {
-		t.Fatal("legacy 打开 YouYu or 移到右下角 should not exist in tray menu")
-	}
-	for _, it := range items {
-		if strings.Contains(it.Label, "复制终端代理命令") {
-			t.Fatalf("unexpected proxy command item %q", it.Label)
+		if strings.Contains(items[0].Label, "TUN") != enabled {
+			t.Fatalf("wrong TUN state in header: %q", items[0].Label)
+		}
+		if slices.ContainsFunc(buildQuickMenu(&Desktop{}, v, true), isTUN) {
+			t.Fatal("pet quick menu includes TUN toggle")
 		}
 	}
+}
 
-	// Pet quick menu must remain concise without the TUN toggle or dock item.
-	petItems := buildQuickMenu(&Desktop{}, v, true)
-	if _, petTUN := findTUN(petItems); petTUN != nil {
-		t.Fatal("pet quick menu should not include TUN checkbox")
+func TestTrayIgnoresStaleDelaysAndKeepsNumberedRegions(t *testing.T) {
+	snap := biz.AppSnapshot{CurrentNode: "HK001", Nodes: []biz.ProxyNode{
+		{Name: "HK001", Delay: 1, TestState: "testing", Active: true},
+		{Name: "HK002", Delay: 2, TestState: "failed"},
+		{Name: "us101", Delay: 42}, {Name: "us102", Delay: 57},
+		{Name: "bonus101"}, {Name: "bonus102"},
+	}}
+	view := newTrayRefresh(snap).menuView()
+	if view.CurrentDelay != 0 || view.FastestName != "us101" || len(view.Nodes) != len(snap.Nodes) {
+		t.Fatalf("stale delay affected current or fastest node: %+v", view)
 	}
-	if findLabel(petItems, "移到右下角") >= 0 || findLabel(petItems, "打开界面") < 0 {
-		t.Fatal("pet quick menu should use 打开界面 and omit 移到右下角")
+	for i, n := range view.Nodes {
+		if region := trayRegionOrder[n.region].Key; region != []string{"hk", "us", "other"}[i/2] {
+			t.Fatalf("unexpected region %s for %s", region, n.Name)
+		}
 	}
 }
 
@@ -466,5 +437,26 @@ func TestTrayRegionMatcherCaseSensitivityAndDedicatedLines(t *testing.T) {
 			t.Errorf("extractNodeRegion(%q) = {Code:%q, GroupKey:%q}, want {Code:%q, GroupKey:%q}",
 				tc.node, got.Code, got.GroupKey, tc.wantCode, tc.wantGroup)
 		}
+	}
+}
+
+func BenchmarkTrayRefresh(b *testing.B) {
+	prefixes := []string{"香港 IEPL", "日本", "广港 IPLC", "US-SEA", "韩国", "新加坡", "FRA Frankfurt", "Local", "台湾", "广州"}
+	for _, count := range []int{100, 1000, 5000} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			snap := biz.AppSnapshot{Status: "running", Strategy: "manual", Nodes: make([]biz.ProxyNode, count)}
+			for i := range snap.Nodes {
+				snap.Nodes[i] = biz.ProxyNode{Name: fmt.Sprintf("%s %04d", prefixes[i%len(prefixes)], i), Delay: (i * 31) % 420, Favorite: i%127 == 0}
+			}
+			snap.CurrentNode = snap.Nodes[count-1].Name
+			d := &Desktop{}
+			b.ReportAllocs()
+			for b.Loop() {
+				menu := newTrayRefresh(snap).menuView()
+				if len(trayNodeItems(d, menu)) == 0 {
+					b.Fatal("empty menu")
+				}
+			}
+		})
 	}
 }

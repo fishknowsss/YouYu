@@ -14,7 +14,6 @@ type Snapshot = { value: string };
 type Api = {
   getSnapshot: () => Promise<Snapshot>;
   cancelOperation: (requestId: string) => Promise<boolean>;
-  cancelNodeTests: () => Promise<unknown>;
 };
 
 function createHarness(api?: Api) {
@@ -53,8 +52,7 @@ describe('createOperationRunner', () => {
   it('commits a successful cancellable operation with structured kind and clears all tracking state', async () => {
     const api: Api = {
       getSnapshot: vi.fn(),
-      cancelOperation: vi.fn(),
-      cancelNodeTests: vi.fn()
+      cancelOperation: vi.fn()
     };
     const { runner, snapshotStore, commits, busy, operationKinds, busyLabels, messages } = createHarness(api);
 
@@ -75,11 +73,11 @@ describe('createOperationRunner', () => {
     expect(operationKinds).toEqual(['start', undefined]);
     expect(busyLabels).toEqual(['working', '']);
     expect(messages).toEqual([emptyActionMessage, createSuccessMessage('done')]);
-    expect(runner.getTrackingCounts()).toEqual({ tasks: 0, requests: 0, canceledRequests: 0, nodeTests: 0 });
+    expect(runner.getTrackingCounts()).toEqual({ tasks: 0, requests: 0, canceledRequests: 0 });
   });
 
   it('uses the same response for a structured selection notice when the bridge already delivered the snapshot', async () => {
-    const api: Api = { getSnapshot: vi.fn(), cancelOperation: vi.fn(), cancelNodeTests: vi.fn() };
+    const api: Api = { getSnapshot: vi.fn(), cancelOperation: vi.fn() };
     const { runner, commits, messages } = createHarness(api);
     const result = { value: '日本节点不可用，已切换到其他地区' };
     await runner.run(
@@ -94,7 +92,7 @@ describe('createOperationRunner', () => {
   });
 
   it('discards a superseded result and keeps the current operation kind in charge', async () => {
-    const api: Api = { getSnapshot: vi.fn(), cancelOperation: vi.fn(), cancelNodeTests: vi.fn() };
+    const api: Api = { getSnapshot: vi.fn(), cancelOperation: vi.fn() };
     const { runner, commits, busy, operationKinds, busyLabels, messages } = createHarness(api);
     const older = runner.run(async () => ({ value: 'enabled' }), 'synced', { kind: 'sync-cloud', cancellable: true });
     const newer = runner.run(async () => ({ value: 'disabled' }), 'disabled', {
@@ -108,14 +106,13 @@ describe('createOperationRunner', () => {
     expect(operationKinds).toEqual(['sync-cloud', 'stop', undefined]);
     expect(busyLabels).toEqual(['', 'stopping', '']);
     expect(messages).toEqual([emptyActionMessage, emptyActionMessage, createSuccessMessage('disabled')]);
-    expect(runner.getTrackingCounts()).toEqual({ tasks: 0, requests: 0, canceledRequests: 0, nodeTests: 0 });
+    expect(runner.getTrackingCounts()).toEqual({ tasks: 0, requests: 0, canceledRequests: 0 });
   });
 
   it('recovers a snapshot, marks real failures as error tone, and keeps cancellations neutral', async () => {
     const api: Api = {
       getSnapshot: vi.fn(async () => ({ value: 'recovered' })),
-      cancelOperation: vi.fn(),
-      cancelNodeTests: vi.fn()
+      cancelOperation: vi.fn()
     };
     const { runner, snapshotStore, messages } = createHarness(api);
     const sink = vi.fn();
@@ -144,8 +141,7 @@ describe('createOperationRunner', () => {
   it('cancels a timed-out request exactly once before clearing request tracking', async () => {
     const api: Api = {
       getSnapshot: vi.fn(async () => ({ value: 'recovered' })),
-      cancelOperation: vi.fn(async () => true),
-      cancelNodeTests: vi.fn()
+      cancelOperation: vi.fn(async () => true)
     };
     const { runner } = createHarness(api);
 
@@ -160,27 +156,24 @@ describe('createOperationRunner', () => {
 
     expect(api.cancelOperation).toHaveBeenCalledTimes(1);
     expect(api.cancelOperation).toHaveBeenCalledWith('request-1');
-    expect(runner.getTrackingCounts()).toEqual({ tasks: 0, requests: 0, canceledRequests: 0, nodeTests: 0 });
+    expect(runner.getTrackingCounts()).toEqual({ tasks: 0, requests: 0, canceledRequests: 0 });
   });
 
-  it('aborts active tasks and performs best-effort request and node-test cleanup on dispose', async () => {
+  it('aborts active tasks and performs best-effort request cleanup on dispose', async () => {
     const api: Api = {
       getSnapshot: vi.fn(),
-      cancelOperation: vi.fn(async () => true),
-      cancelNodeTests: vi.fn(async () => undefined)
+      cancelOperation: vi.fn(async () => true)
     };
     const { runner } = createHarness(api);
     const controller = new AbortController();
     const request = { requestId: 'external-request' };
     runner.trackTask(controller);
     runner.trackRequest(api, request);
-    runner.trackNodeTests(api);
 
     runner.dispose();
     await vi.waitFor(() => expect(api.cancelOperation).toHaveBeenCalledWith('external-request'));
 
     expect(controller.signal.aborted).toBe(true);
-    expect(api.cancelNodeTests).toHaveBeenCalledTimes(1);
-    expect(runner.getTrackingCounts()).toEqual({ tasks: 0, requests: 0, canceledRequests: 1, nodeTests: 0 });
+    expect(runner.getTrackingCounts()).toEqual({ tasks: 0, requests: 0, canceledRequests: 1 });
   });
 });

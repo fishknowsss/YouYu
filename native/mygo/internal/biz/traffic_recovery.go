@@ -34,7 +34,7 @@ func decodeLocalBase(data []byte) (*trafficFile, error) {
 		f.ServerSyncedAt != "" || f.ServerTodayDate != "" || f.LastReportedAt != "" ||
 		len(f.AppliedJournalIDs) != 0 ||
 		f.ServerUserID != "" || f.ServerDeviceID != "" || f.ServerTotalUpload != nil || f.ServerTotalDownload != nil || f.ServerTodayUpload != nil || f.ServerTodayDownload != nil || f.ServerTodayLocalUpload != nil || f.ServerTodayLocalDownload != nil ||
-		f.MergedSampleID != "" && (!journalIDPattern.MatchString(f.MergedSampleID) || f.MergedSampleID == f.SampleID) {
+		!f.validSampleIDs() {
 		return nil, errLocalRecovery
 	}
 	return normalizeLedger(f), nil

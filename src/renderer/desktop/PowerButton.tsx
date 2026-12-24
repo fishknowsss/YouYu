@@ -12,8 +12,7 @@ export function powerAction(status: AppStatus, busy: boolean, operationKind?: Op
     status === 'running' &&
     (operationKind === 'update-subscription' ||
       operationKind === 'save-subscription' ||
-      operationKind === 'switch-strategy' ||
-      operationKind === 'test-nodes')
+      operationKind === 'switch-strategy')
   )
     return 'stop';
 }

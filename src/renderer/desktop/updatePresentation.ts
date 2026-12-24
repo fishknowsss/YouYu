@@ -2,30 +2,24 @@ import type { AppUpdateSnapshot } from '../../shared/ipc';
 import { updateInstallingMessage } from '../../shared/updateProgress';
 import { formatUpdateUserMessage, type OperationKind } from '../../shared/userFacingCopy';
 
+const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB'];
+
+export function byteScale(bytes: number) {
+  let index = 0;
+  while (index < BYTE_UNITS.length - 1 && Math.round(bytes / 1024 ** index) >= 1024) index++;
+  return { unit: BYTE_UNITS[index], size: 1024 ** index };
+}
+
 export function formatBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes}B`;
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + 'KB';
-  if (bytes < 1024 ** 3) return (bytes / 1024 ** 2).toFixed(1) + 'MB';
-  return (bytes / 1024 ** 3).toFixed(1) + 'GB';
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0B';
+  const { unit, size } = byteScale(bytes);
+  const amount = bytes / size;
+  const value = amount.toFixed(size === 1 || amount >= 1000 ? 0 : 1);
+  return value + unit;
 }
 
-export function formatTransferRate(bytesPerSecond?: number) {
-  if (typeof bytesPerSecond !== 'number' || !Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) {
-    return '';
-  }
+export function formatTransferRate(bytesPerSecond = 0) {
   return `${formatBytes(bytesPerSecond)}/s`;
-}
-
-function transfer(update: AppUpdateSnapshot, progress: number, speed: string) {
-  if (update.downloadPhase === 'verifying') return '下载完成，正在校验';
-  const { transferredBytes, totalBytes } = update;
-  if (transferredBytes != null && totalBytes != null && totalBytes > 0) {
-    const base = formatBytes(transferredBytes) + ' / ' + formatBytes(totalBytes);
-    return speed ? `${base} · ${speed}` : base;
-  }
-  if (update.percent == null) return '准备下载';
-  const pct = `${progress}%`;
-  return speed ? `${pct} · ${speed}` : pct;
 }
 
 // The native updater can offer an install directly. Older pending downloads
@@ -54,8 +48,19 @@ export function updatePresentation(update: AppUpdateSnapshot, busy: boolean, ope
     : hasByteRatio
       ? Math.max(0, Math.min(100, Math.round((update.transferredBytes! / update.totalBytes!) * 100)))
       : 0;
-  const speed = downloading && !verifying ? formatTransferRate(update.bytesPerSecond) : '';
-  const transferText = downloading ? transfer(update, progress, speed) : '';
+  const speed =
+    downloading && !verifying && Number.isFinite(update.bytesPerSecond) && (update.bytesPerSecond ?? 0) > 0
+      ? formatTransferRate(update.bytesPerSecond)
+      : '';
+  let transferText = '';
+  if (verifying) transferText = '下载完成，正在校验';
+  else if (downloading && !hasKnownProgress) transferText = '准备下载';
+  else if (downloading) {
+    const amount = hasByteRatio
+      ? `${formatBytes(update.transferredBytes!)} / ${formatBytes(update.totalBytes!)}`
+      : `${progress}%`;
+    transferText = speed ? `${amount} ${speed}` : amount;
+  }
   const showProgress = active;
   const indeterminate = checking || confirming || installing || verifying || (downloading && !hasKnownProgress);
 
@@ -71,14 +76,10 @@ export function updatePresentation(update: AppUpdateSnapshot, busy: boolean, ope
     const status = verifying ? '正在校验更新包' : full ? '正在下载完整更新包' : '正在下载更新包';
     text =
       update.message ||
-      status + (version ? ' ' + version : '') + (update.percent != null && !verifying ? ' ' + progress + '%' : '');
-    progressValueText = verifying
-      ? '正在校验更新包'
-      : hasKnownProgress
-        ? transferText
-          ? `${progress}%，${transferText}`
-          : `${progress}%`
-        : '准备下载';
+      status +
+        (version ? ' ' + version : '') +
+        (Number.isFinite(update.percent) && !verifying ? ' ' + progress + '%' : '');
+    progressValueText = verifying ? '正在校验更新包' : hasByteRatio ? `${progress}%，${transferText}` : transferText;
   } else if (confirming || checking) {
     text = confirming ? '正在确认最新版' : '正在检查更新';
     label = confirming ? '确认中' : '检查中';
@@ -100,6 +101,9 @@ export function updatePresentation(update: AppUpdateSnapshot, busy: boolean, ope
   return {
     label,
     text,
+    version,
+    full,
+    hasByteRatio,
     active,
     ready,
     failed,

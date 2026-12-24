@@ -175,12 +175,22 @@ const tabs=Array.from(document.querySelectorAll('.settings-tabs button[role="tab
 const labels=tabs.map(t=>t.textContent.trim());
 if(labels.join(',')!=='常规,订阅,网络与高级') throw new Error('Unexpected default settings tabs: '+labels.join(','));
 if([...document.querySelectorAll('.settings-panel button')].some(b=>b.textContent.trim()==='同步')) throw new Error('Sync outside cloud module');
+let rowHeight;
 const checkFit=(name)=>{
   const panel=document.querySelector('.settings-panel');
   const body=document.querySelector('.settings-tab-body');
   if(!panel || !body) throw new Error('Missing settings panel in '+name);
   if(panel.scrollWidth>panel.clientWidth+1 || body.scrollWidth>body.clientWidth+1) throw new Error('Horizontal overflow in settings '+name);
   if(body.scrollHeight>body.clientHeight+2) throw new Error('Vertical scroll overflow in settings '+name+': '+body.scrollHeight+' > '+body.clientHeight);
+  const group=body.querySelector('.settings-group');
+  if(!group || group.scrollHeight>group.clientHeight+1 || group.scrollWidth>group.clientWidth+1) throw new Error('Inner settings overflow in '+name);
+  for(const item of group.querySelectorAll('.settings-item-row')){
+    const row=item.getBoundingClientRect();
+    const control=item.querySelector('.settings-item-control').getBoundingClientRect();
+    rowHeight??=row.height;
+    if(Math.abs(row.height-rowHeight)>1 || Math.abs(row.top+row.bottom-control.top-control.bottom)>2)
+      throw new Error('Settings row or control misaligned in '+name+' '+item.querySelector('strong').textContent);
+  }
 };
 tabs[0].click();
 await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
@@ -226,6 +236,11 @@ return true;`); err != nil {
 				}
 				if err := screenshot(d.main, pair[1]); err != nil {
 					return err
+				}
+				if pair[0] == "设置" {
+					if err := checkUpdateLayout(d, "light"); err != nil {
+						return err
+					}
 				}
 			}
 			if _, err := nativeEval(d.main, `Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent==='首页').click();return true;`); err != nil {
@@ -289,6 +304,9 @@ return true;`); err != nil {
 	if err := screenshot(d.main, "appearance-dark-settings"); err != nil {
 		return err
 	}
+	if err := checkUpdateLayout(d, "dark"); err != nil {
+		return err
+	}
 	for _, label := range []string{"节点", "连接", "测试", "桌宠"} {
 		title := label
 		if label == "桌宠" {
@@ -349,6 +367,52 @@ return true;`); err != nil {
 	}
 	if _, err := nativeEval(d.main, `Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent==='首页').click();return true;`); err != nil {
 		return err
+	}
+	return nil
+}
+
+// Send fixture events only. The updater never checks a feed or stages a package.
+func checkUpdateLayout(d *Desktop, theme string) error {
+	const measure = `
+const rect=s=>document.querySelector('.settings-panel '+s).getBoundingClientRect();
+const copy=rect('.update-copy'), text=rect('.update-copy strong'), button=rect('.settings-action-update');
+const bar=document.querySelector('.update-copy [role="progressbar"]')?.getBoundingClientRect();
+if(bar && (bar.width<1 || bar.left<text.right || bar.right>copy.right || Math.abs(bar.top+bar.bottom-text.top-text.bottom)>2))
+  throw new Error('Update progress must sit to the right of the status');
+return JSON.stringify([copy.top,copy.height,text.left,text.top,button.top,button.left,button.width]);`
+	before, err := nativeEval(d.main, measure)
+	if err != nil {
+		return err
+	}
+	defer updateEvent.Emit(d.main, updateState())
+	for _, state := range []desktopUpdateState{
+		{Status: "checking"},
+		{Status: "downloading", AvailableVersion: productVersion, Percent: 50, Transferred: 12 << 20, Total: 24 << 20},
+	} {
+		if err := updateEvent.Emit(d.main, state); err != nil {
+			return err
+		}
+		if err := nativeUntil(func() bool {
+			v, err := nativeEval(d.main, fmt.Sprintf(`
+const bar=document.querySelector('.update-copy [role="progressbar"]');
+return !!bar && (bar.getAttribute('aria-valuenow')==='50')===%t;`, state.Status == "downloading"))
+			return err == nil && v == true
+		}); err != nil {
+			return fmt.Errorf("update presentation %s: %w", state.Status, err)
+		}
+		if err := settlePresentation(d); err != nil {
+			return err
+		}
+		after, err := nativeEval(d.main, measure)
+		if err != nil {
+			return err
+		}
+		if before != after {
+			return fmt.Errorf("update controls shifted during %s: %v to %v", state.Status, before, after)
+		}
+		if err := screenshot(d.main, "appearance-"+theme+"-settings-"+state.Status); err != nil {
+			return err
+		}
 	}
 	return nil
 }

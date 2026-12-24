@@ -70,7 +70,7 @@ export function SubscriptionTab({
   const hasStoredProfiles = Boolean(snapshot.subscriptions && snapshot.subscriptions.length > 0);
   const profiles: SubscriptionProfile[] = hasStoredProfiles
     ? snapshot.subscriptions
-    : snapshot.subscriptionUrl.trim()
+    : !managedConfigLocked && snapshot.subscriptionUrl.trim()
       ? [
           {
             id: snapshot.activeSubscriptionId || 'legacy-local',
@@ -344,10 +344,9 @@ export function SubscriptionTab({
               {profiles.map((profile) => {
                 const isActive = Boolean(activeProfileId && profile.id === activeProfileId);
                 const isConfirmingDelete = confirmingDeleteId === profile.id;
-                const info = formatSubscriptionInfo(
-                  profile.userinfo ?? (isActive ? snapshot.subscriptionUserinfo : undefined)
-                );
+                const info = formatSubscriptionInfo(isActive ? snapshot.subscriptionUserinfo : profile.userinfo);
                 const infoText = info ? formatSubscriptionCompactText(info) : '';
+                const tone = info && info.budget.tone !== 'success' ? `is-${info.budget.tone}` : undefined;
                 return (
                   <div
                     key={profile.id}
@@ -375,17 +374,7 @@ export function SubscriptionTab({
                           <span>{profile.nodeCount} 节点</span>
                         )}
                         {infoText ? (
-                          <span
-                            className={
-                              info?.expired
-                                ? 'is-danger'
-                                : info?.expiringSoon || info?.nearLimit
-                                  ? 'is-warning'
-                                  : undefined
-                            }
-                          >
-                            {infoText}
-                          </span>
+                          <span className={tone}>{infoText}</span>
                         ) : (
                           profile.url && (
                             <span className="subscription-item-url" title={profile.url}>
@@ -394,12 +383,9 @@ export function SubscriptionTab({
                           )
                         )}
                       </div>
-                      {info?.percent !== undefined && (
+                      {info?.remainingPercent !== undefined && (
                         <div className="subscription-quota-bar" aria-hidden="true">
-                          <span
-                            className={info.expired ? 'is-danger' : info.nearLimit ? 'is-warning' : undefined}
-                            style={{ width: `${Math.max(2, info.percent)}%` }}
-                          />
+                          <span className={tone} style={{ width: `${info.remainingPercent}%` }} />
                         </div>
                       )}
                     </div>

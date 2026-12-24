@@ -88,6 +88,9 @@ describe('silent update installation notice', () => {
     expect(installUpdate).toHaveBeenCalledOnce();
     expect(container.textContent).toContain('正在下载更新包 2.1.1');
     expect(container.textContent).toContain('准备下载');
+    const initialProgress = container.querySelector('.easy-update-copy [role="progressbar"]');
+    expect(initialProgress?.getAttribute('aria-valuetext')).toBe('准备下载');
+    expect(initialProgress?.hasAttribute('aria-valuenow')).toBe(false);
 
     await act(async () => {
       emitPatch?.({
@@ -102,6 +105,9 @@ describe('silent update installation notice', () => {
     });
     expect(container.textContent).toContain('正在下载更新包 2.1.1 50%');
     expect(container.textContent).toContain('12.0MB / 24.0MB');
+    const easyProgress = container.querySelector('.easy-update-copy [role="progressbar"]');
+    expect(easyProgress?.getAttribute('aria-valuenow')).toBe('50');
+    expect(easyProgress?.getAttribute('aria-valuetext')).toBe('50%，12.0MB / 24.0MB');
 
     await act(async () => {
       emitPatch?.({
@@ -570,13 +576,11 @@ describe('silent update installation notice', () => {
         )
       );
 
-    // Idle: no embedded progress bar, single right-side action button
     await renderSettings({ ...base.update, status: 'idle' });
     expect(container.querySelector('.update-copy [role="progressbar"]')).toBeNull();
     expect(container.querySelectorAll('.update-action-group button')).toHaveLength(1);
     expect(findButton(container, '检查更新')?.disabled).toBe(false);
 
-    // Checking: indeterminate progress bar embedded INSIDE .update-copy
     await renderSettings({ ...base.update, status: 'checking' }, true, 'update-check');
     const checkingCopy = container.querySelector('.update-copy')!;
     const checkingBar = checkingCopy.querySelector('[role="progressbar"]');
@@ -585,11 +589,10 @@ describe('silent update installation notice', () => {
     expect(checkingBar?.getAttribute('aria-valuemin')).toBe('0');
     expect(checkingBar?.getAttribute('aria-valuemax')).toBe('100');
     expect(checkingBar?.hasAttribute('aria-valuenow')).toBe(false);
-    expect(container.querySelector('.update-progress')).toBeNull();
+    expect(container.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
     expect(container.querySelectorAll('.update-action-group button')).toHaveLength(1);
     expect(findButton(container, '检查中')?.disabled).toBe(true);
 
-    // Downloading: determinate progress bar + speed/bytes readout embedded INSIDE .update-copy
     await renderSettings({
       ...base.update,
       status: 'downloading',
@@ -606,11 +609,15 @@ describe('silent update installation notice', () => {
     expect(dlBar?.classList.contains('is-indeterminate')).toBe(false);
     expect(dlBar?.getAttribute('aria-valuenow')).toBe('50');
     expect(dlFill?.style.width).toBe('50%');
-    expect(dlCopy.querySelector('.update-copy-meta')?.textContent).toBe('12.0MB / 24.0MB · 3.5MB/s');
+    expect(dlCopy.querySelector('.update-copy-meta')?.textContent).toBe('12.0MB / 24.0MB 3.5MB/s');
+    expect(dlCopy.querySelector('strong')?.textContent).toBe('2.3.0 50%');
+    expect(dlCopy.querySelector('strong')?.title).toContain('正在下载更新包');
     expect(container.querySelectorAll('.update-action-group button')).toHaveLength(1);
     expect(findButton(container, '下载中')?.disabled).toBe(true);
 
-    // Verifying: indeterminate verifying state inside .update-copy
+    await renderSettings({ ...base.update, status: 'downloading', percent: 55 });
+    expect(container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext')).toBe('55%');
+
     await renderSettings({
       ...base.update,
       status: 'downloading',
@@ -625,14 +632,12 @@ describe('silent update installation notice', () => {
     expect(container.querySelectorAll('.update-action-group button')).toHaveLength(1);
     expect(findButton(container, '校验中')?.disabled).toBe(true);
 
-    // Installing: indeterminate installing state inside .update-copy
     await renderSettings({ ...base.update, status: 'installing' }, true, 'update-install');
     const installBar = container.querySelector('.update-copy [role="progressbar"]');
     expect(installBar?.classList.contains('is-indeterminate')).toBe(true);
     expect(container.querySelectorAll('.update-action-group button')).toHaveLength(1);
     expect(findButton(container, '安装中')?.disabled).toBe(true);
 
-    // Ready/Downloaded: progress bar removed cleanly, single actionable install button
     await renderSettings({ ...base.update, status: 'downloaded', downloadedVersion: '2.3.0' });
     expect(container.querySelector('.update-copy [role="progressbar"]')).toBeNull();
     expect(container.querySelectorAll('.update-action-group button')).toHaveLength(1);

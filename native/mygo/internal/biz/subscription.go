@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 	"unicode"
+
+	"golang.org/x/net/idna"
 )
 
 type subscriptionSource uint8
@@ -63,18 +65,20 @@ type subscriptionAcceptedMeta struct {
 const subscriptionUserinfoCacheFile = "subscription-userinfo.json"
 
 type persistedUserinfoCache struct {
-	Version int                              `json:"version"`
-	Entries map[string]*SubscriptionUserinfo `json:"entries"`
+	Version   int                              `json:"version"`
+	Entries   map[string]*SubscriptionUserinfo `json:"entries"`
+	UpdatedAt map[string]string                `json:"updatedAt,omitempty"`
 }
 
 // subscriptionUserinfoStore persists Subscription-Userinfo per source URL
 // keyed by SHA-256 digest so raw subscription URLs/tokens are never written
 // to a second file on disk (preserving cloud-config isolation as well).
 type subscriptionUserinfoStore struct {
-	mu       sync.Mutex
-	filePath string
-	dirty    bool
-	entries  map[string]*SubscriptionUserinfo
+	mu        sync.Mutex
+	filePath  string
+	dirty     bool
+	entries   map[string]*SubscriptionUserinfo
+	updatedAt map[string]string
 }
 
 func userinfoCacheKey(source string) string {
@@ -88,8 +92,9 @@ func userinfoCacheKey(source string) string {
 
 func newSubscriptionUserinfoStore(dataDir string) *subscriptionUserinfoStore {
 	s := &subscriptionUserinfoStore{
-		filePath: filepath.Join(dataDir, subscriptionUserinfoCacheFile),
-		entries:  map[string]*SubscriptionUserinfo{},
+		filePath:  filepath.Join(dataDir, subscriptionUserinfoCacheFile),
+		entries:   map[string]*SubscriptionUserinfo{},
+		updatedAt: map[string]string{},
 	}
 	raw, err := regularFile(s.filePath, 256<<10)
 	if err != nil {
@@ -102,9 +107,50 @@ func newSubscriptionUserinfoStore(dataDir string) *subscriptionUserinfoStore {
 	for k, v := range loaded.Entries {
 		if k != "" && v != nil {
 			s.entries[k] = cloneUserinfo(v)
+			s.updatedAt[k] = loaded.UpdatedAt[k]
 		}
 	}
 	return s
+}
+
+// On launch either file may be newer after a failed write. Older caches
+// have no per-source timestamp, so use their last successful write time.
+func (s *subscriptionUserinfoStore) restoreProfiles(profiles []SubscriptionProfile) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	legacyTime := ""
+	if info, err := os.Lstat(s.filePath); err == nil {
+		legacyTime = formatISOMillis(info.ModTime())
+	}
+	for _, p := range profiles {
+		if p.Kind != "url" || p.Userinfo == nil {
+			continue
+		}
+		key := userinfoCacheKey(p.URL)
+		stamp := s.updatedAt[key]
+		if stamp == "" {
+			stamp = legacyTime
+		}
+		if s.entries[key] == nil || p.UpdatedAt > stamp {
+			if !userinfoEqual(s.entries[key], p.Userinfo) {
+				s.entries[key] = cloneUserinfo(p.Userinfo)
+				s.dirty = true
+			}
+			s.updatedAt[key] = p.UpdatedAt
+		}
+	}
+	changed := false
+	for i, p := range profiles {
+		if p.Kind == "url" {
+			key := userinfoCacheKey(p.URL)
+			if info := s.entries[key]; info != nil && !userinfoEqual(info, p.Userinfo) {
+				profiles[i].Userinfo = cloneUserinfo(info)
+				profiles[i].UpdatedAt = max(p.UpdatedAt, s.updatedAt[key])
+				changed = true
+			}
+		}
+	}
+	return changed
 }
 
 func (s *subscriptionUserinfoStore) Get(source string) *SubscriptionUserinfo {
@@ -120,21 +166,27 @@ func (s *subscriptionUserinfoStore) Get(source string) *SubscriptionUserinfo {
 	return cloneUserinfo(s.entries[key])
 }
 
-func (s *subscriptionUserinfoStore) Set(source string, info *SubscriptionUserinfo) error {
-	if s == nil || info == nil {
-		return nil
-	}
+// Both files need the same, strictly increasing source timestamp even if
+// two refreshes finish in one millisecond or the system clock moves back.
+func (s *subscriptionUserinfoStore) Set(source string, info *SubscriptionUserinfo, at time.Time) (string, error) {
 	key := userinfoCacheKey(source)
-	if key == "" {
-		return nil
+	if s == nil || key == "" {
+		return formatISOMillis(at), nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !userinfoEqual(s.entries[key], info) {
+	if prev, err := time.Parse(isoMillisLayout, s.updatedAt[key]); err == nil && at.Sub(prev) < time.Millisecond {
+		at = prev.Add(time.Millisecond)
+	}
+	stamp := formatISOMillis(at)
+	if info != nil && !userinfoEqual(s.entries[key], info) {
 		s.entries[key] = cloneUserinfo(info)
 		s.dirty = true
 	}
-	return s.flushLocked()
+	if s.entries[key] != nil {
+		s.updatedAt[key] = stamp
+	}
+	return stamp, s.flushLocked()
 }
 
 func (s *subscriptionUserinfoStore) RetainOnly(sources ...string) error {
@@ -152,6 +204,7 @@ func (s *subscriptionUserinfoStore) RetainOnly(sources ...string) error {
 	for k := range s.entries {
 		if !keep[k] {
 			delete(s.entries, k)
+			delete(s.updatedAt, k)
 			s.dirty = true
 		}
 	}
@@ -186,8 +239,9 @@ func (s *subscriptionUserinfoStore) persistLocked() error {
 		return nil
 	}
 	return writeJSONAtomic(s.filePath, persistedUserinfoCache{
-		Version: 1,
-		Entries: s.entries,
+		Version:   1,
+		Entries:   s.entries,
+		UpdatedAt: s.updatedAt,
 	})
 }
 
@@ -297,42 +351,39 @@ func isAllowedSubscriptionAddr(addr netip.Addr, allowLoopback bool) bool {
 	return !isNonPublicAddr(addr)
 }
 
-func isAmbiguousNumericHost(host string) bool {
-	parts := strings.Split(host, ".")
-	if len(parts) == 0 {
-		return true
-	}
-	for _, p := range parts {
-		if p == "" {
-			return true
-		}
-		if _, err := strconv.ParseUint(p, 0, 64); err != nil {
-			return false
-		}
-	}
-	return true
-}
-
 func isAllowedSubscriptionHostname(host string, allowLoopback bool) bool {
-	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
-	if h == "" {
-		return false
-	}
+	h := strings.TrimSuffix(host, ".")
 	if addr, err := netip.ParseAddr(h); err == nil {
 		return isAllowedSubscriptionAddr(addr, allowLoopback)
+	}
+	h, err := idna.Lookup.ToASCII(host)
+	h = strings.TrimSuffix(h, ".")
+	if err != nil || len(h) > 253 || h == "" {
+		return false
 	}
 	if h == "localhost" {
 		return allowLoopback
 	}
-	if strings.HasSuffix(h, ".localhost") || h == "ip6-localhost" || h == "ip6-loopback" ||
-		strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".localdomain") ||
-		strings.HasSuffix(h, ".internal") || strings.HasSuffix(h, ".home.arpa") {
+	if !strings.Contains(h, ".") || h == "home.arpa" {
 		return false
 	}
-	if !strings.Contains(h, ".") || isAmbiguousNumericHost(h) {
+	for _, suffix := range []string{".localhost", ".local", ".localdomain", ".internal", ".home.arpa", ".lan", ".home", ".intranet", ".corp", ".private"} {
+		if strings.HasSuffix(h, suffix) {
+			return false
+		}
+	}
+	// Reject shortened, octal and hexadecimal spellings recognized as
+	// addresses by WHATWG URL, including malformed numeric final labels.
+	for part := range strings.SplitSeq(h, ".") {
+		if len(part) == 0 || len(part) > 63 {
+			return false
+		}
+	}
+	last := h[strings.LastIndexByte(h, '.')+1:]
+	if strings.HasPrefix(last, "0x") && strings.Trim(last[2:], "0123456789abcdef") == "" {
 		return false
 	}
-	return true
+	return strings.Trim(last, "0123456789") != ""
 }
 
 func isNonPublicOrLoopbackHost(host string) bool {
@@ -340,23 +391,42 @@ func isNonPublicOrLoopbackHost(host string) bool {
 }
 
 func validateExternalURL(address string) error {
+	return validateSubscriptionAddress(address, allowLoopbackInTests)
+}
+
+func validateSubscriptionAddress(address string, allowLoopback bool) error {
 	address = strings.TrimSpace(address)
-	if address == "" || len(address) > 8192 || strings.IndexFunc(address, unicode.IsControl) >= 0 {
+	if address == "" || len(address) > 8192 || strings.ContainsAny(address, "#\\") ||
+		strings.IndexFunc(address, unicode.IsControl) >= 0 || strings.IndexFunc(address, unicode.IsSpace) >= 0 {
 		return errors.New("请填写有效的 HTTPS 订阅地址")
 	}
+	_, raw, _ := strings.Cut(address, "://")
+	if end := strings.IndexAny(raw, "/?"); end >= 0 {
+		raw = raw[:end]
+	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+	if err != nil || strings.Contains(raw, "%") || u.Hostname() == "" || u.User != nil || strings.HasSuffix(u.Host, ":") ||
+		strings.HasPrefix(u.Host, "[") != strings.Contains(u.Hostname(), ":") {
+		return errors.New("请填写有效的 HTTPS 订阅地址")
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || len(port) > 5 || n == 0 {
+			return errors.New("请填写有效的 HTTPS 订阅地址")
+		}
+	}
+	if _, err = url.PathUnescape(u.RawQuery); err != nil {
 		return errors.New("请填写有效的 HTTPS 订阅地址")
 	}
 	scheme := strings.ToLower(u.Scheme)
 	switch scheme {
 	case "https":
-		if !isAllowedSubscriptionHostname(u.Hostname(), allowLoopbackInTests) {
+		if !isAllowedSubscriptionHostname(u.Hostname(), allowLoopback) {
 			return errBlockedSubscriptionAddress
 		}
 		return nil
 	case "http":
-		if allowLoopbackInTests && isTestLoopbackHost(u.Hostname()) {
+		if allowLoopback && isTestLoopbackHost(u.Hostname()) {
 			return nil
 		}
 		return errors.New("请填写有效的 HTTPS 订阅地址")
@@ -528,6 +598,9 @@ const (
 // still available. Retain them for this request only, including across a
 // concurrent mode change which requires rendering the same bytes again.
 func fetchSubscription(ctx context.Context, address string, receipt *acceptedConfig, proxyURL string) (*subscriptionResponse, error) {
+	if err := validateExternalURL(address); err != nil {
+		return nil, err
+	}
 	if receipt == nil || receipt.etag == "" {
 		return downloadSubscription(ctx, address, "", proxyURL)
 	}
@@ -557,6 +630,15 @@ func validateFallbackProxyTarget(u *url.URL) error {
 		return errBlockedSubscriptionAddress
 	}
 	return nil
+}
+
+// The advertised size is only an allocation hint. Chunked or decompressed
+// bodies must pass the same limit, including the overflow byte.
+func readProviderBody(resp *http.Response, limit int64) ([]byte, error) {
+	var buf bytes.Buffer
+	buf.Grow(int(min(max(16<<10, resp.ContentLength), 1<<20, limit)) + bytes.MinRead)
+	_, err := buf.ReadFrom(io.LimitReader(resp.Body, limit+1))
+	return buf.Bytes(), err
 }
 
 func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*subscriptionResponse, error) {
@@ -610,7 +692,7 @@ func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("获取订阅失败（HTTP %d）", resp.StatusCode)
 		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, maxSubscriptionBody+1))
+		body, err := readProviderBody(resp, maxSubscriptionBody)
 		if err != nil {
 			return nil, errors.New("读取订阅失败")
 		}
@@ -1118,7 +1200,7 @@ func (m *MihomoProcess) reloadWithResponse(ctx context.Context, st AppSettings, 
 	}
 	// Only a different payload needs a rollback image. Selection and mode
 	// can both have changed in memory since the previous config was loaded.
-	priorGroups, err := m.readGroups(ctx)
+	priorGroups, err := m.selectedGroups(ctx, nil, m.beforeReload)
 	if err != nil {
 		return err
 	}
@@ -1149,11 +1231,14 @@ func (m *MihomoProcess) reloadWithResponse(ctx context.Context, st AppSettings, 
 		revert, done := context.WithTimeout(context.Background(), 5*time.Second)
 		defer done()
 		rollback := reload(revert, previous)
+		restoreFile := writeFileAtomic(file, previous)
 		if rollback == nil {
 			rollback = errors.Join(m.restoreGroups(revert, priorGroups), m.SetMode(revert, liveMode))
 		}
-		return errors.Join(err, rollback, writeFileAtomic(file, previous))
+		m.uncertainConfig = rollback != nil || restoreFile != nil
+		return errors.Join(err, rollback, restoreFile)
 	}
+	m.uncertainConfig = false
 	m.mu.Lock()
 	m.loadedSubURL = st.EffectiveSourceKey()
 	m.loadedInterface = candidate.physicalInterface

@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppSnapshot,
   ConnectivityCategory,
@@ -9,6 +9,7 @@ import type {
 import { connectivityServices as services } from '../../shared/connectivity';
 import { NodeNameWithFlag } from '../components/FlagIcon';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
+import { CurrentBandwidth } from '../desktop/NodeBandwidth';
 import { createOperationRequest } from '../operationRequest';
 
 type TestPageProps = {
@@ -17,10 +18,12 @@ type TestPageProps = {
 
 type TestRow = ConnectivityResult & {
   testing?: boolean;
+  stopping?: boolean;
 };
 
 type TestResults = Record<ConnectivityServiceKey, TestRow>;
-type ConnectivityApi = NonNullable<Window['youyu']>;
+type RunKey = ConnectivityServiceKey | 'all';
+type Run = { id: string; stopping: boolean };
 type TestCategoryFilter = 'all' | 'ai' | 'special' | 'global' | 'issues';
 
 const maxCacheEntries = 12;
@@ -34,6 +37,34 @@ const categoryFilters: Array<{ key: TestCategoryFilter; label: string }> = [
   { key: 'issues', label: '异常' }
 ];
 
+export function useConnectivityCacheLifecycle(snapshot: AppSnapshot) {
+  useLayoutEffect(() => {
+    function clear() {
+      connectivityCache.clear();
+    }
+    function onVisibility() {
+      if (document.hidden) clear();
+    }
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', clear);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', clear);
+      clear();
+    };
+  }, [
+    snapshot.status,
+    snapshot.subscriptionUrl,
+    snapshot.remoteSubscriptionUrl,
+    snapshot.subscriptionRevision,
+    snapshot.activeSubscriptionId,
+    snapshot.cloudEnabled,
+    snapshot.trafficIdentity?.userId,
+    snapshot.trafficIdentity?.deviceId,
+    snapshot.trafficIdentity?.registeredAt
+  ]);
+}
+
 export const TestPage = memo(TestPageView, areTestPagePropsEqual);
 
 function TestPageView({ snapshot }: TestPageProps) {
@@ -42,10 +73,7 @@ function TestPageView({ snapshot }: TestPageProps) {
 }
 
 function areTestPagePropsEqual(previous: TestPageProps, next: TestPageProps): boolean {
-  return (
-    previous.snapshot.status === next.snapshot.status &&
-    getConnectivityCacheKey(previous.snapshot) === getConnectivityCacheKey(next.snapshot)
-  );
+  return getConnectivityCacheKey(previous.snapshot) === getConnectivityCacheKey(next.snapshot);
 }
 
 function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: string }) {
@@ -53,113 +81,115 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
   const [activeKey, setActiveKey] = useState<ConnectivityServiceKey>(() => getCachedActiveKey(cacheKey));
   const [categoryFilter, setCategoryFilter] = useState<TestCategoryFilter>('all');
   const [copied, setCopied] = useState(false);
-  const [busyAll, setBusyAll] = useState(false);
-  const [stoppingAll, setStoppingAll] = useState(false);
+  const [batch, setBatch] = useState<'idle' | 'testing' | 'stopping'>('idle');
+  const busyAll = batch !== 'idle';
   const activeRef = useRef(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const runGenerationRef = useRef(0);
-  const individualRunsRef = useRef(new Map<ConnectivityServiceKey, symbol>());
-  const activeRequestIdsRef = useRef(new Set<string>());
-  const apiReady = Boolean(window.youyu);
+  const [runs] = useState(() => new Map<RunKey, Run>());
   const proxyReady = snapshot.status === 'running';
   const allRows = useMemo(() => services.map((service) => results[service.key]), [results]);
-  const rows = useMemo(() => filterTestRows(allRows, categoryFilter), [allRows, categoryFilter]);
-  const active = results[activeKey];
+  const rows = filterTestRows(allRows, categoryFilter, busyAll);
+  const active = rows.find((row) => row.key === activeKey) ?? rows[0] ?? results[activeKey];
   const summary = useMemo(() => getSummary(allRows), [allRows]);
-  const testedCount = allRows.filter((row) => !row.testing && row.status !== 'untested').length;
+  const testedCount = allRows.filter((row) => row.status !== 'untested').length;
+  const nodeName = snapshot.mode === 'direct' || snapshot.strategy === 'direct' ? '直连' : snapshot.currentNode;
 
-  useEffect(() => {
-    const activeRequestIds = activeRequestIdsRef.current;
-    const individualRuns = individualRunsRef.current;
+  useLayoutEffect(() => {
     activeRef.current = true;
+    function discard() {
+      clearTimeout(copyTimerRef.current);
+      for (const run of runs.values()) {
+        if (!run.stopping) void window.youyu?.cancelOperation?.(run.id).catch(() => false);
+      }
+      runs.clear();
+    }
+    function suspend() {
+      discard();
+      connectivityCache.clear();
+      setResults(initialResults);
+      setBatch('idle');
+      setCopied(false);
+    }
+    function onVisibility() {
+      if (document.hidden) suspend();
+    }
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', suspend);
     return () => {
       activeRef.current = false;
-      clearTimeout(copyTimerRef.current);
-      runGenerationRef.current += 1;
-      individualRuns.clear();
-      const api = window.youyu;
-      for (const requestId of activeRequestIds) {
-        void api?.cancelOperation(requestId).catch(() => false);
-      }
-      activeRequestIds.clear();
-      setCachedResults(cacheKey, markAllTesting(getCachedResults(cacheKey), false));
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', suspend);
+      discard();
+      setCachedResults(cacheKey, finishPending(getCachedResults(cacheKey), 'all'));
     };
-  }, [cacheKey]);
+  }, [cacheKey, runs]);
 
-  async function testOne(key: ConnectivityServiceKey) {
-    const api = window.youyu;
-    if (!api || !proxyReady || busyAll || stoppingAll || individualRunsRef.current.has(key)) return;
-
-    const runToken = Symbol(key);
-    individualRunsRef.current.set(key, runToken);
-    selectActiveKey(key);
-    commitIndividualResult(key, runToken, (current) => ({
-      ...current,
-      testing: true
-    }));
-    try {
-      const result = await requestConnectivityTest(api, key);
-      commitIndividualResult(key, runToken, () => result);
-    } catch (error) {
-      commitIndividualResult(key, runToken, (current) => createFailedResult(current, error));
-    } finally {
-      if (individualRunsRef.current.get(key) === runToken) individualRunsRef.current.delete(key);
-    }
+  function commitResults(next: TestResults) {
+    setCachedResults(cacheKey, next);
+    setResults(next);
+    setCopied(false);
   }
 
-  async function testAll() {
+  async function test(key: RunKey) {
     const api = window.youyu;
-    if (!api || !proxyReady || busyAll || stoppingAll || individualRunsRef.current.size > 0) return;
-
-    const runGeneration = ++runGenerationRef.current;
-    setBusyAll(true);
-    commitResults((current) => markAllTesting(current, true), runGeneration);
-    selectActiveKey('steam');
+    if (!api || !proxyReady || runs.has('all') || (key === 'all' ? runs.size : runs.has(key))) return;
     const request = createOperationRequest();
-    activeRequestIdsRef.current.add(request.requestId);
-    try {
-      const results = await api.testAllConnectivity(request, (result) => {
-        commitResults((current) => ({ ...current, [result.key]: result }), runGeneration);
-      });
-      commitResults((current) => {
-        const next = { ...current };
-        for (const result of results) next[result.key] = result;
-        return next;
-      }, runGeneration);
-    } catch (error) {
-      commitResults((current) => {
-        const next = { ...current };
-        for (const { key } of services) if (next[key].testing) next[key] = createFailedResult(next[key], error);
-        return next;
-      }, runGeneration);
-    } finally {
-      activeRequestIdsRef.current.delete(request.requestId);
-      if (activeRef.current && runGenerationRef.current === runGeneration) setBusyAll(false);
-      commitResults((current) => markAllTesting(current, false), runGeneration);
+    const run = { id: request.requestId, stopping: false };
+    runs.set(key, run);
+    const ownsRequest = () => !run.stopping && runs.get(key) === run;
+    if (key === 'all') {
+      setBatch('testing');
+      commitResults(createInitialResults(true));
+    } else {
+      selectActiveKey(key);
+      commitResults({ ...getCachedResults(cacheKey), [key]: { ...initialResults[key], testing: true } });
     }
+
+    function publish(incoming: ConnectivityResult[]) {
+      if (!ownsRequest()) return;
+      const next = { ...getCachedResults(cacheKey) };
+      for (const result of incoming) {
+        const row = next[result.key];
+        if ((key === 'all' || result.key === key) && row?.testing)
+          next[result.key] = { ...row, ...result, testing: false };
+      }
+      commitResults(next);
+    }
+
+    let failure: unknown = '未收到测试结果';
+    try {
+      if (key === 'all') publish(await api.testAllConnectivity(request, (result) => publish([result])));
+      else publish([await api.testConnectivity(key, request)]);
+    } catch (error) {
+      failure = error;
+    }
+    if (!ownsRequest()) return;
+    runs.delete(key);
+    if (key === 'all') setBatch('idle');
+    commitResults(finishPending(getCachedResults(cacheKey), key, failure));
   }
 
-  async function stopAll() {
-    const api = window.youyu;
-    if (!api || !busyAll || stoppingAll) return;
-
-    runGenerationRef.current += 1;
-    setBusyAll(false);
-    setStoppingAll(true);
-    commitResults((current) => markAllTesting(current, false));
-    const requestIds = [...activeRequestIdsRef.current];
-    try {
-      await Promise.allSettled(requestIds.map((requestId) => api.cancelOperation(requestId)));
-    } finally {
-      if (activeRef.current) setStoppingAll(false);
+  async function stop(key: RunKey) {
+    const run = runs.get(key);
+    if (!run || run.stopping) return;
+    run.stopping = true;
+    if (key === 'all') setBatch('stopping');
+    else {
+      const current = getCachedResults(cacheKey);
+      commitResults({ ...current, [key]: { ...current[key], stopping: true } });
     }
+    await window.youyu?.cancelOperation?.(run.id).catch(() => false);
+    if (runs.get(key) !== run) return;
+    runs.delete(key);
+    if (key === 'all') setBatch('idle');
+    commitResults(finishPending(getCachedResults(cacheKey), key));
   }
 
   async function copySummary() {
     if (testedCount === 0 || !navigator.clipboard?.writeText) return;
     try {
-      await navigator.clipboard.writeText(formatSummaryText(snapshot.currentNode, allRows, summary));
-      if (!activeRef.current) return;
+      await navigator.clipboard.writeText(formatSummaryText(nodeName, allRows, summary));
+      if (!activeRef.current || results !== getCachedResults(cacheKey)) return;
       setCopied(true);
       clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => {
@@ -175,39 +205,13 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
     setActiveKey(key);
   }
 
-  function commitResults(updater: (current: TestResults) => TestResults, runGeneration?: number) {
-    if (!activeRef.current || (runGeneration !== undefined && runGenerationRef.current !== runGeneration)) return;
-    const next = updater(getCachedResults(cacheKey));
-    setCachedResults(cacheKey, next);
-    setResults(next);
-  }
-
-  function commitIndividualResult(
-    key: ConnectivityServiceKey,
-    runToken: symbol,
-    updater: (current: TestRow) => TestRow
-  ) {
-    if (!activeRef.current || individualRunsRef.current.get(key) !== runToken) return;
-    commitResults((current) => ({ ...current, [key]: updater(current[key]) }));
-  }
-
-  async function requestConnectivityTest(api: ConnectivityApi, key: ConnectivityServiceKey) {
-    const request = createOperationRequest();
-    activeRequestIdsRef.current.add(request.requestId);
-    try {
-      return await api.testConnectivity(key, request);
-    } finally {
-      activeRequestIdsRef.current.delete(request.requestId);
-    }
-  }
-
   const headerDescription = !proxyReady ? (
     '开启代理后可测各站点连通状态'
   ) : (
     <span className="test-header-node">
-      <span>当前节点：</span>
-      <NodeNameWithFlag name={snapshot.currentNode} size="sm" />
-      {busyAll && <span>{` · 已测 ${testedCount}/${services.length}`}</span>}
+      <span>当前线路</span>
+      <NodeNameWithFlag name={nodeName} size="sm" />
+      {busyAll && <span className="test-progress">{`已测 ${testedCount}/${services.length}`}</span>}
     </span>
   );
 
@@ -218,6 +222,7 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
         description={headerDescription}
         actions={
           <>
+            <CurrentBandwidth snapshot={snapshot} />
             <button
               type="button"
               className="secondary-button test-copy-button"
@@ -229,11 +234,17 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
             <button
               type="button"
               className="wide-button"
-              disabled={!apiReady || !proxyReady || stoppingAll || (!busyAll && individualRunsRef.current.size > 0)}
-              onClick={() => void (busyAll ? stopAll() : testAll())}
+              disabled={
+                !window.youyu?.testAllConnectivity ||
+                !proxyReady ||
+                batch === 'stopping' ||
+                (!busyAll && allRows.some((row) => row.testing))
+              }
+              onClick={() => void (busyAll ? stop('all') : test('all'))}
               aria-pressed={busyAll}
+              title={busyAll ? '停止站点测试' : `测试全部 ${services.length} 个站点`}
             >
-              {stoppingAll ? '停止中' : busyAll ? '停止' : '测全部'}
+              {batch === 'stopping' ? '停止中' : busyAll ? '停止' : '测全部'}
             </button>
           </>
         }
@@ -257,7 +268,6 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
                 onClick={() => setCategoryFilter(item.key)}
               >
                 {item.label}
-                {item.key === 'issues' && summary.blocked > 0 && <small>{summary.blocked}</small>}
               </button>
             ))}
           </div>
@@ -286,16 +296,23 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
                 const isUntested = !row.testing && row.status === 'untested';
                 const hasTiming = typeof row.timings.totalMs === 'number' && row.timings.totalMs > 0;
                 const hasChains = Boolean(row.chains?.length);
+                const retryLabel = row.stopping
+                  ? '取消中'
+                  : !row.testing
+                    ? '重新测试'
+                    : busyAll
+                      ? '正在测试'
+                      : '取消测试';
                 return (
                   <div
                     key={row.key}
-                    className={`route-test-row ${activeKey === row.key ? 'active' : ''}`}
+                    className={`route-test-row ${active.key === row.key ? 'active' : ''}`}
                     role="row"
                     tabIndex={0}
-                    aria-selected={activeKey === row.key}
+                    aria-selected={active.key === row.key}
                     onClick={() => selectActiveKey(row.key)}
                     onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
+                      if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
                         event.preventDefault();
                         selectActiveKey(row.key);
                       }
@@ -355,13 +372,13 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
                       <button
                         type="button"
                         className={`test-retry test-retry-icon${row.testing ? ' is-spinning' : ''}`}
-                        disabled={!apiReady || !proxyReady || row.testing || busyAll}
-                        title="重新测试"
-                        aria-label={row.testing ? `正在测试 ${row.name}` : `重新测试 ${row.name}`}
+                        disabled={!window.youyu?.testConnectivity || !proxyReady || row.stopping || busyAll}
+                        title={retryLabel}
+                        aria-label={`${retryLabel} ${row.name}`}
                         aria-busy={row.testing || undefined}
                         onClick={(event) => {
                           event.stopPropagation();
-                          void testOne(row.key);
+                          void (row.testing ? stop(row.key) : test(row.key));
                         }}
                       >
                         <svg
@@ -376,7 +393,16 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
                           strokeLinejoin="round"
                           aria-hidden="true"
                         >
-                          <path d="M13 8a5 5 0 1 1-1.2-3.2M11.8 2.3v2.5H9.3" />
+                          {row.testing ? (
+                            <>
+                              <path className="test-progress-ring" d="M8 1.5a6.5 6.5 0 1 1-6.5 6.5" />
+                              {!busyAll && (
+                                <rect x="5" y="5" width="6" height="6" rx="1" fill="currentColor" stroke="none" />
+                              )}
+                            </>
+                          ) : (
+                            <path d="M13 8a5 5 0 1 1-1.2-3.2M11.8 2.3v2.5H9.3" />
+                          )}
                         </svg>
                       </button>
                     </span>
@@ -394,22 +420,18 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
           </div>
           <div>
             <span>地址</span>
-            <strong>{active.finalUrl || active.url}</strong>
+            <strong title={active.finalUrl || active.url}>{active.finalUrl || active.url}</strong>
           </div>
-          <div>
-            <span>规则</span>
-            <strong>{formatRule(active)}</strong>
+          <div className={active.error ? 'test-detail-error' : undefined}>
+            <span>{active.error ? '错误' : '规则'}</span>
+            <strong title={[active.error, formatRule(active)].filter(Boolean).join('，')}>
+              {active.error || formatRule(active)}
+            </strong>
           </div>
           <div>
             <span>HTTP</span>
             <strong>{active.httpCode ?? '-'}</strong>
           </div>
-          {active.error && (
-            <div className="test-detail-error">
-              <span>错误</span>
-              <strong>{active.error}</strong>
-            </div>
-          )}
         </div>
       </div>
     </section>
@@ -425,10 +447,13 @@ function SummaryItem({ label, value, tone }: { label: string; value: number | st
   );
 }
 
-function filterTestRows(rows: TestRow[], filter: TestCategoryFilter): TestRow[] {
+function filterTestRows(rows: TestRow[], filter: TestCategoryFilter, batch: boolean): TestRow[] {
   if (filter === 'all') return rows;
   if (filter === 'issues') {
-    return rows.filter((row) => row.status === 'blocked' || row.status === 'timeout' || row.status === 'failed');
+    return rows.filter(
+      (row) =>
+        (!batch && row.testing) || row.status === 'blocked' || row.status === 'timeout' || row.status === 'failed'
+    );
   }
   return rows.filter((row) => (row.category ?? 'global') === filter);
 }
@@ -467,6 +492,10 @@ export function getConnectivityCacheKey(snapshot: AppSnapshot): string {
   }
   return (
     JSON.stringify({
+      status: snapshot.status,
+      port: snapshot.network?.mixedPort,
+      cloud: snapshot.cloudEnabled,
+      userRules: snapshot.userRules,
       subscription: snapshot.subscriptionUrl.trim(),
       activeSubscriptionId: snapshot.activeSubscriptionId?.trim() ?? '',
       subscriptionRevision: snapshot.subscriptionRevision ?? 0,
@@ -515,7 +544,7 @@ function getCacheEntry(cacheKey: string): { results: TestResults; activeKey: Con
     setCacheEntry(cacheKey, cached);
     return cached;
   }
-  const created = { results: createInitialResults(), activeKey: 'steam' as ConnectivityServiceKey };
+  const created = { results: initialResults, activeKey: 'steam' as ConnectivityServiceKey };
   setCacheEntry(cacheKey, created);
   return created;
 }
@@ -546,11 +575,14 @@ export function touchConnectivityCacheForTests(cacheKey: string): void {
   getCacheEntry(cacheKey);
 }
 
-function createInitialResults(): TestResults {
+const initialResults = createInitialResults();
+
+function createInitialResults(testing = false): TestResults {
   return Object.fromEntries(
     services.map((service) => [
       service.key,
       {
+        testing,
         key: service.key,
         name: service.name,
         url: service.url,
@@ -564,10 +596,14 @@ function createInitialResults(): TestResults {
   ) as TestResults;
 }
 
-function markAllTesting(current: TestResults, testing: boolean): TestResults {
+function finishPending(current: TestResults, key: RunKey, error?: unknown): TestResults {
   const next = { ...current };
-  for (const key of Object.keys(next) as ConnectivityServiceKey[]) {
-    next[key] = { ...next[key], testing };
+  for (const service of services) {
+    const row = next[service.key];
+    if ((key === 'all' || key === row.key) && row.testing) {
+      next[row.key] =
+        error === undefined ? { ...row, testing: false, stopping: false } : createFailedResult(row, error);
+    }
   }
   return next;
 }

@@ -89,6 +89,7 @@ type Desktop struct {
 	screenLocked         bool
 	openedAtLogin        bool
 	changingLogin        atomic.Bool
+	loginEnabled         atomic.Bool
 	state                string
 	drag                 *dragStart
 	hit                  mygo.Rectangle
@@ -427,19 +428,11 @@ func (d *Desktop) autoConnectOnStartup() {
 	if engine == nil {
 		return
 	}
-	if err := engine.AutoConnect(ctx); err != nil {
-		if !d.stopping.Load() && !service.closing.Load() {
-			log.Printf("auto-connect on launch: %s", biz.RedactDiagnosticText(err.Error()))
-		}
-		return
+	if err := engine.AutoConnect(ctx); err != nil && !d.stopping.Load() && !service.closing.Load() {
+		log.Printf("auto-connect on launch: %s", biz.RedactDiagnosticText(err.Error()))
 	}
-	d.action(func() {
-		if d.main != nil && d.mainReady {
-			_ = SnapshotChanged.Emit(d.main, true)
-		}
-	})
-	d.scheduleTrayRefresh()
 }
+
 func initDesktop(d *Desktop) error {
 	screens := mygo.Screen.Displays()
 	if len(screens) == 0 {
@@ -495,12 +488,13 @@ func initDesktop(d *Desktop) error {
 	if hasInitialSettings {
 		menuBarDisplay = initialSettings.MenuBarDisplay
 	}
+	d.loginEnabled.Store(!verifyWindow && mygo.App.OpenAtLogin())
 	d.renderedTray = traySnapshotView{
 		Status:         "stopped",
 		Mode:           "rule",
 		Strategy:       "auto",
 		MenuBarDisplay: menuBarDisplay,
-		OpenAtLogin:    !verifyWindow && mygo.App.OpenAtLogin(),
+		OpenAtLogin:    d.loginEnabled.Load(),
 	}
 	d.menu = mygo.NewMenu(buildProductTrayItems(d, d.renderedTray))
 	initialIcon, initialIconSize := trayIconWithSize(false)
@@ -800,13 +794,4 @@ func trayIconWithSize(connected bool) ([]byte, int) {
 		return menuBarDisconnectedIcon, 0
 	}
 	return menuBarIcon, 0
-}
-
-func trayIcon(connected bool) []byte {
-	icon, _ := trayIconWithSize(connected)
-	return icon
-}
-
-func (d *Desktop) runTrayOperation(method string) {
-	d.runTrayCall(method)
 }

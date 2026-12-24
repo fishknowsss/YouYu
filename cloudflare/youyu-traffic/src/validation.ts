@@ -1,3 +1,4 @@
+import { validSubscriptionURL } from '../../../src/shared/subscriptionUrl';
 import { isUuid } from './auth';
 import { HttpError } from './http';
 import type {
@@ -19,7 +20,6 @@ export const ACTIVATION_MAX_NAME_LENGTH = 80;
 export const ACTIVATION_MAX_DEVICE_NAME_LENGTH = 120;
 export const ACTIVATION_MAX_PLATFORM_LENGTH = 32;
 export const ACTIVATION_MAX_APP_VERSION_LENGTH = 64;
-export const SUBSCRIPTION_URL_MAX_LENGTH = 8192;
 export const TRAFFIC_TIME_ZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
 export const ANOMALY_THRESHOLD_BYTES = 1024 * 1024 * 1024;
 export const DEFAULT_TRAFFIC_LIMIT_BYTES = 648 * 1024 * 1024 * 1024;
@@ -27,8 +27,6 @@ export const DEFAULT_TRAFFIC_PERIOD_STARTED_AT = '2026-08-12T00:25:00.000Z';
 export const DEFAULT_TRAFFIC_EXPIRES_AT = '2026-09-11T00:25:00.000Z';
 export const HOUR_MS = 60 * 60 * 1000;
 export const DAY_MS = 24 * HOUR_MS;
-
-const textEncoder = new TextEncoder();
 
 export function hasOwnField(value: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
@@ -296,30 +294,11 @@ export function normalizeOptionalRegionFallback(value: unknown): RemoteControlCo
   return fallback === 'strict' || fallback === 'global' ? fallback : undefined;
 }
 
-function extractHttpsAuthority(urlText: string): string | null {
-  if (!/^https:\/\//i.test(urlText)) return null;
-  const afterScheme = urlText.slice('https://'.length);
-  const authorityEnd = afterScheme.search(/[/?#]/);
-  return authorityEnd >= 0 ? afterScheme.slice(0, authorityEnd) : afterScheme;
-}
-
 export function normalizeSubscriptionUrl(raw: string): string | null {
   if (!raw || hasControlCharacters(raw)) return null;
   const hashIndex = raw.indexOf('#');
   const stripped = hashIndex >= 0 ? raw.slice(0, hashIndex) : raw;
-  if (!stripped || stripped !== stripped.trim()) return null;
-  if (textEncoder.encode(stripped).byteLength > SUBSCRIPTION_URL_MAX_LENGTH) return null;
-  // Reject missing authority (https:///path), userinfo (https://@host), and backslashes to match Go url.Parse.
-  const authority = extractHttpsAuthority(stripped);
-  if (!authority || authority.includes('@') || authority.includes('\\')) return null;
-  try {
-    const url = new URL(stripped);
-    if (url.protocol !== 'https:' || !url.hostname) return null;
-    if (url.username !== '' || url.password !== '' || url.hash !== '') return null;
-    return stripped;
-  } catch {
-    return null;
-  }
+  return validSubscriptionURL(stripped) ? stripped : null;
 }
 
 export function parseNullableSubscriptionUrl(value: unknown): string | null {

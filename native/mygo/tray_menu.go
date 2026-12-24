@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"runtime"
@@ -27,7 +28,7 @@ type trayNodeView struct {
 	Name             string
 	Delay            int
 	Active, Favorite bool
-	strategy         bool
+	region           uint8
 }
 
 type traySnapshotView struct {
@@ -59,50 +60,48 @@ var trayRegionOrder = []trayRegionGroup{
 }
 
 type nodeRegionInfo struct {
-	Code       string
-	GroupKey   string
-	GroupLabel string
+	Code     string
+	GroupKey string
 }
 
 type regionMatcher struct {
-	code       string
-	groupKey   string
-	groupLabel string
-	pattern    *regexp.Regexp
+	code     string
+	groupKey string
+	pattern  *regexp.Regexp
 }
 
 // Scope (?i:...) to full names and unambiguous codes so 2-letter codes that collide
 // with common English words (IT, IN, MY, ID, SE, AR, US, TH) stay case-sensitive.
 var regionMatchers = []regionMatcher{
-	{code: "HK", groupKey: "hk", groupLabel: "香港", pattern: regexp.MustCompile(`香港|深港|广港|廣港|沪港|滬港|京港|莞港|粤港|粵港|中港|🇭🇰|(?i:hong\s*kong|(?:^|[^a-z])(?:hk|hkg)(?:[^a-z]|$))`)},
-	{code: "TW", groupKey: "tw", groupLabel: "台湾", pattern: regexp.MustCompile(`台湾|台灣|台北|臺北|高雄|深台|深臺|广台|廣臺|沪台|滬臺|厦台|廈臺|🇹🇼|(?i:taiwan|taipei|(?:^|[^a-z])(?:tw|twn)(?:[^a-z]|$))`)},
-	{code: "JP", groupKey: "jp", groupLabel: "日本", pattern: regexp.MustCompile(`日本|东京|東京|大阪|名古屋|福冈|福岡|沪日|滬日|深日|广日|廣日|京日|苏日|蘇日|中日|🇯🇵|(?i:japan|tokyo|osaka|nagoya|fukuoka|(?:^|[^a-z])(?:jp|jpn)(?:[^a-z]|$))`)},
-	{code: "SG", groupKey: "sg", groupLabel: "新加坡", pattern: regexp.MustCompile(`新加坡|狮城|獅城|深新|广新|廣新|沪新|滬新|京新|🇸🇬|(?i:singapore|(?:^|[^a-z])(?:sg|sgp)(?:[^a-z]|$))`)},
-	{code: "US", groupKey: "us", groupLabel: "美国", pattern: regexp.MustCompile(`美国|美國|美西|美东|美東|深美|沪美|滬美|广美|廣美|京美|中美|洛杉矶|洛杉磯|圣何塞|聖何塞|西雅图|西雅圖|纽约|紐約|达拉斯|達拉斯|芝加哥|硅谷|🇺🇸|(?i:united\s*states|america|los\s*angeles|san\s*jose|seattle|silicon\s*valley|dallas|chicago|new\s*york|miami|phoenix|ashburn|(?:^|[^a-z])usa(?:[^a-z]|$))|(?:^|[^A-Za-z])(?:US(?:[^A-Za-z]|$)|us[-_\d])`)},
-	{code: "KR", groupKey: "kr", groupLabel: "韩国", pattern: regexp.MustCompile(`韩国|韓國|首尔|首爾|沪韩|滬韓|深韩|深韓|广韩|廣韓|京韩|京韓|青韩|青韓|中韩|中韓|🇰🇷|(?i:korea|seoul|(?:^|[^a-z])(?:kr|kor)(?:[^a-z]|$))`)},
-	{code: "UK", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`英国|英國|伦敦|倫敦|🇬🇧|(?i:united\s*kingdom|britain|london|(?:^|[^a-z])(?:uk|gb)(?:[^a-z]|$))`)},
-	{code: "DE", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`德国|德國|法兰克福|法蘭克福|柏林|🇩🇪|(?i:germany|frankfurt|berlin|(?:^|[^a-z])de(?:[^a-z]|$))`)},
-	{code: "FR", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`法国|法國|巴黎|🇫🇷|(?i:france|paris|(?:^|[^a-z])fr(?:[^a-z]|$))`)},
-	{code: "NL", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`荷兰|荷蘭|阿姆斯特丹|🇳🇱|(?i:netherlands|amsterdam|(?:^|[^a-z])nl(?:[^a-z]|$))`)},
-	{code: "CH", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`瑞士|苏黎世|🇨🇭|(?i:switzerland|zurich|(?:^|[^a-z])ch(?:[^a-z]|$))`)},
-	{code: "SE", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`瑞典|斯德哥尔摩|🇸🇪|(?i:sweden|stockholm)|(?:^|[^A-Za-z])SE(?:[^A-Za-z]|$)`)},
-	{code: "IT", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`意大利|米兰|🇮🇹|(?i:italy|milan)|(?:^|[^A-Za-z])IT(?:[^A-Za-z]|$)`)},
-	{code: "ES", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`西班牙|马德里|🇪🇸|(?i:spain|madrid|(?:^|[^a-z])es(?:[^a-z]|$))`)},
-	{code: "IE", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`爱尔兰|愛爾蘭|都柏林|🇮🇪|(?i:ireland|dublin|(?:^|[^a-z])ie(?:[^a-z]|$))`)},
-	{code: "PL", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`波兰|波蘭|华沙|🇵🇱|(?i:poland|warsaw|(?:^|[^a-z])pl(?:[^a-z]|$))`)},
-	{code: "EU", groupKey: "eu", groupLabel: "欧洲", pattern: regexp.MustCompile(`欧洲|歐洲|🇪🇺|(?i:europe|(?:^|[^a-z])eu(?:[^a-z]|$))`)},
-	{code: "CA", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`加拿大|多伦多|多倫多|温哥华|溫哥華|🇨🇦|(?i:canada|toronto|vancouver|montreal|(?:^|[^a-z])ca(?:[^a-z]|$))`)},
-	{code: "AU", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`澳大利亚|澳大利亞|澳洲|悉尼|墨尔本|🇦🇺|(?i:australia|sydney|melbourne|(?:^|[^a-z])au(?:[^a-z]|$))`)},
-	{code: "IN", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`印度|孟买|🇮🇳|(?i:india|mumbai|bangalore)|(?:^|[^A-Za-z])IN(?:[^A-Za-z]|$)`)},
-	{code: "RU", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`俄罗斯|俄羅斯|莫斯科|🇷🇺|(?i:russia|moscow|(?:^|[^a-z])ru(?:[^a-z]|$))`)},
-	{code: "TR", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`土耳其|伊斯坦布尔|🇹🇷|(?i:turkey|istanbul|(?:^|[^a-z])tr(?:[^a-z]|$))`)},
-	{code: "BR", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`巴西|圣保罗|🇧🇷|(?i:brazil|sao\s*paulo|(?:^|[^a-z])br(?:[^a-z]|$))`)},
-	{code: "AR", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`阿根廷|🇦🇷|(?i:argentina)|(?:^|[^A-Za-z])AR(?:[^A-Za-z]|$)`)},
-	{code: "MY", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`马来西亚|馬來西亞|吉隆坡|🇲🇾|(?i:malaysia|kuala\s*lumpur)|(?:^|[^A-Za-z])MY(?:[^A-Za-z]|$)`)},
-	{code: "TH", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`泰国|泰國|曼谷|🇹🇭|(?i:thailand|bangkok)|(?:^|[^A-Za-z])TH(?:[^A-Za-z]|$)`)},
-	{code: "VN", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`越南|河内|胡志明|🇻🇳|(?i:vietnam|(?:^|[^a-z])vn(?:[^a-z]|$))`)},
-	{code: "PH", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`菲律宾|菲律賓|马尼拉|🇵🇭|(?i:philippines|manila|(?:^|[^a-z])ph(?:[^a-z]|$))`)},
-	{code: "ID", groupKey: "other", groupLabel: "其他", pattern: regexp.MustCompile(`印尼|印度尼西亚|雅加达|🇮🇩|(?i:indonesia|jakarta)|(?:^|[^A-Za-z])ID(?:[^A-Za-z]|$)`)},
+	{code: "HK", groupKey: "hk", pattern: regexp.MustCompile(`香港|深港|广港|廣港|沪港|滬港|京港|莞港|粤港|粵港|中港|🇭🇰|(?i:hong\s*kong|(?:^|[^a-z])(?:hk|hkg)(?:[^a-z]|$))`)},
+	{code: "TW", groupKey: "tw", pattern: regexp.MustCompile(`台湾|台灣|台北|臺北|高雄|深台|深臺|广台|廣臺|沪台|滬臺|厦台|廈臺|🇹🇼|(?i:taiwan|taipei|(?:^|[^a-z])(?:tw|twn)(?:[^a-z]|$))`)},
+	{code: "JP", groupKey: "jp", pattern: regexp.MustCompile(`日本|东京|東京|大阪|名古屋|福冈|福岡|沪日|滬日|深日|广日|廣日|京日|苏日|蘇日|中日|🇯🇵|(?i:japan|tokyo|osaka|nagoya|fukuoka|(?:^|[^a-z])(?:jp|jpn)(?:[^a-z]|$))`)},
+	{code: "SG", groupKey: "sg", pattern: regexp.MustCompile(`新加坡|狮城|獅城|深新|广新|廣新|沪新|滬新|京新|🇸🇬|(?i:singapore|(?:^|[^a-z])(?:sg|sgp)(?:[^a-z]|$))`)},
+	{code: "US", groupKey: "us", pattern: regexp.MustCompile(`美国|美國|美西|美东|美東|深美|沪美|滬美|广美|廣美|京美|中美|洛杉矶|洛杉磯|圣何塞|聖何塞|西雅图|西雅圖|纽约|紐約|达拉斯|達拉斯|芝加哥|硅谷|🇺🇸|(?i:united\s*states|america|los\s*angeles|san\s*jose|seattle|silicon\s*valley|dallas|chicago|new\s*york|miami|phoenix|ashburn|(?:^|[^a-z])usa(?:[^a-z]|$))|(?:^|[^A-Za-z])(?:US(?:[^A-Za-z]|$)|us[-_\d])`)},
+	{code: "KR", groupKey: "kr", pattern: regexp.MustCompile(`韩国|韓國|首尔|首爾|沪韩|滬韓|深韩|深韓|广韩|廣韓|京韩|京韓|青韩|青韓|中韩|中韓|🇰🇷|(?i:korea|seoul|(?:^|[^a-z])(?:kr|kor)(?:[^a-z]|$))`)},
+	{code: "UK", groupKey: "eu", pattern: regexp.MustCompile(`英国|英國|伦敦|倫敦|🇬🇧|(?i:united\s*kingdom|britain|london|(?:^|[^a-z])(?:uk|gb)(?:[^a-z]|$))`)},
+	{code: "DE", groupKey: "eu", pattern: regexp.MustCompile(`德国|德國|法兰克福|法蘭克福|柏林|🇩🇪|(?i:germany|frankfurt|berlin|(?:^|[^a-z])de(?:[^a-z]|$))`)},
+	{code: "FR", groupKey: "eu", pattern: regexp.MustCompile(`法国|法國|巴黎|🇫🇷|(?i:france|paris|(?:^|[^a-z])fr(?:[^a-z]|$))`)},
+	{code: "NL", groupKey: "eu", pattern: regexp.MustCompile(`荷兰|荷蘭|阿姆斯特丹|🇳🇱|(?i:netherlands|amsterdam|(?:^|[^a-z])nl(?:[^a-z]|$))`)},
+	{code: "CH", groupKey: "eu", pattern: regexp.MustCompile(`瑞士|苏黎世|🇨🇭|(?i:switzerland|zurich|(?:^|[^a-z])ch(?:[^a-z]|$))`)},
+	{code: "SE", groupKey: "eu", pattern: regexp.MustCompile(`瑞典|斯德哥尔摩|🇸🇪|(?i:sweden|stockholm)|(?:^|[^A-Za-z])SE(?:[^A-Za-z]|$)`)},
+	{code: "IT", groupKey: "eu", pattern: regexp.MustCompile(`意大利|米兰|🇮🇹|(?i:italy|milan)|(?:^|[^A-Za-z])IT(?:[^A-Za-z]|$)`)},
+	{code: "ES", groupKey: "eu", pattern: regexp.MustCompile(`西班牙|马德里|🇪🇸|(?i:spain|madrid|(?:^|[^a-z])es(?:[^a-z]|$))`)},
+	{code: "IE", groupKey: "eu", pattern: regexp.MustCompile(`爱尔兰|愛爾蘭|都柏林|🇮🇪|(?i:ireland|dublin|(?:^|[^a-z])ie(?:[^a-z]|$))`)},
+	{code: "PL", groupKey: "eu", pattern: regexp.MustCompile(`波兰|波蘭|华沙|🇵🇱|(?i:poland|warsaw|(?:^|[^a-z])pl(?:[^a-z]|$))`)},
+	{code: "EU", groupKey: "eu", pattern: regexp.MustCompile(`欧洲|歐洲|🇪🇺|(?i:europe|(?:^|[^a-z])eu(?:[^a-z]|$))`)},
+	{code: "CA", groupKey: "other", pattern: regexp.MustCompile(`加拿大|多伦多|多倫多|温哥华|溫哥華|🇨🇦|(?i:canada|toronto|vancouver|montreal|(?:^|[^a-z])ca(?:[^a-z]|$))`)},
+	{code: "AU", groupKey: "other", pattern: regexp.MustCompile(`澳大利亚|澳大利亞|澳洲|悉尼|墨尔本|🇦🇺|(?i:australia|sydney|melbourne|(?:^|[^a-z])au(?:[^a-z]|$))`)},
+	{code: "IN", groupKey: "other", pattern: regexp.MustCompile(`印度|孟买|🇮🇳|(?i:india|mumbai|bangalore)|(?:^|[^A-Za-z])IN(?:[^A-Za-z]|$)`)},
+	{code: "RU", groupKey: "other", pattern: regexp.MustCompile(`俄罗斯|俄羅斯|莫斯科|🇷🇺|(?i:russia|moscow|(?:^|[^a-z])ru(?:[^a-z]|$))`)},
+	{code: "TR", groupKey: "other", pattern: regexp.MustCompile(`土耳其|伊斯坦布尔|🇹🇷|(?i:turkey|istanbul|(?:^|[^a-z])tr(?:[^a-z]|$))`)},
+	{code: "BR", groupKey: "other", pattern: regexp.MustCompile(`巴西|圣保罗|🇧🇷|(?i:brazil|sao\s*paulo|(?:^|[^a-z])br(?:[^a-z]|$))`)},
+	{code: "AR", groupKey: "other", pattern: regexp.MustCompile(`阿根廷|🇦🇷|(?i:argentina)|(?:^|[^A-Za-z])AR(?:[^A-Za-z]|$)`)},
+	{code: "MY", groupKey: "other", pattern: regexp.MustCompile(`马来西亚|馬來西亞|吉隆坡|🇲🇾|(?i:malaysia|kuala\s*lumpur)|(?:^|[^A-Za-z])MY(?:[^A-Za-z]|$)`)},
+	{code: "TH", groupKey: "other", pattern: regexp.MustCompile(`泰国|泰國|曼谷|🇹🇭|(?i:thailand|bangkok)|(?:^|[^A-Za-z])TH(?:[^A-Za-z]|$)`)},
+	{code: "VN", groupKey: "other", pattern: regexp.MustCompile(`越南|河内|胡志明|🇻🇳|(?i:vietnam|(?:^|[^a-z])vn(?:[^a-z]|$))`)},
+	{code: "PH", groupKey: "other", pattern: regexp.MustCompile(`菲律宾|菲律賓|马尼拉|🇵🇭|(?i:philippines|manila|(?:^|[^a-z])ph(?:[^a-z]|$))`)},
+	{code: "ID", groupKey: "other", pattern: regexp.MustCompile(`印尼|印度尼西亚|雅加达|🇮🇩|(?i:indonesia|jakarta)|(?:^|[^A-Za-z])ID(?:[^A-Za-z]|$)`)},
 }
 
 var coloRegionCodes = map[string]string{
@@ -135,18 +134,14 @@ var coloRegionCodes = map[string]string{
 func extractNodeRegion(name string) nodeRegionInfo {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" || trimmed == "未连接" || isTrayStrategyNode(trimmed) {
-		return nodeRegionInfo{GroupKey: "other", GroupLabel: "其他"}
+		return nodeRegionInfo{GroupKey: "other"}
 	}
 	for _, m := range regionMatchers {
 		if m.pattern.MatchString(trimmed) {
-			return nodeRegionInfo{Code: m.code, GroupKey: m.groupKey, GroupLabel: m.groupLabel}
+			return nodeRegionInfo{Code: m.code, GroupKey: m.groupKey}
 		}
 	}
-	return nodeRegionInfo{GroupKey: "other", GroupLabel: "其他"}
-}
-
-func extractRegionCode(name string) string {
-	return extractNodeRegion(name).Code
+	return nodeRegionInfo{GroupKey: "other"}
 }
 
 func regionCodeFromNetwork(region, colo string) string {
@@ -158,7 +153,7 @@ func regionCodeFromNetwork(region, colo string) string {
 			}
 			return code
 		}
-		if code := extractRegionCode(r); code != "" {
+		if code := extractNodeRegion(r).Code; code != "" {
 			return code
 		}
 	}
@@ -180,7 +175,7 @@ func resolveExitRegionCode(v traySnapshotView) string {
 	if strings.EqualFold(node, "DIRECT") || strings.EqualFold(node, "REJECT") {
 		return ""
 	}
-	if code := extractRegionCode(node); code != "" {
+	if code := extractNodeRegion(node).Code; code != "" {
 		return code
 	}
 	return regionCodeFromNetwork(v.NetworkRegion, v.NetworkColo)
@@ -377,19 +372,34 @@ func (r *trayRefresh) menuView() traySnapshotView {
 	best, count := 0, 0
 	var selected trayNodeView
 	var selectedKey string
+	// Region patterns distinguish numeric boundaries, not the digits in an
+	// index. Reuse a bounded number of numbered prefixes for this menu only.
+	regions := map[string]string{}
 	for i := range r.nodes {
 		raw := &r.nodes[i]
-		if v.CurrentDelay == 0 && (raw.Active || raw.Name == v.CurrentNode) {
-			v.CurrentDelay = raw.Delay
-		}
 		if isTrayStrategyNode(raw.Name) {
 			continue
 		}
 		n := trayNodeView{Name: raw.Name, Delay: raw.Delay, Active: raw.Active, Favorite: raw.Favorite}
-		key := extractNodeRegion(n.Name).GroupKey
+		if raw.TestState == "testing" || raw.TestState == "failed" {
+			n.Delay = 0
+		}
+		if v.CurrentDelay == 0 && (n.Active || n.Name == v.CurrentNode) {
+			v.CurrentDelay = n.Delay
+		}
+		key := n.Name
+		if stem := strings.TrimRight(n.Name, "0123456789"); len(stem) < len(n.Name) {
+			key = n.Name[:len(stem)+1]
+		}
+		region := regions[key]
+		if region == "" {
+			region = extractNodeRegion(n.Name).GroupKey
+			if len(regions) < 128 && len(key) < len(n.Name) {
+				regions[key] = region
+			}
+		}
 		if n.Name == v.CurrentNode || (selected.Name == "" && n.Active) {
-			selected = n
-			selectedKey = key
+			selected, selectedKey = n, region
 		}
 		if n.Delay > 0 {
 			count++
@@ -398,7 +408,7 @@ func (r *trayRefresh) menuView() traySnapshotView {
 				v.FastestName = n.Name
 			}
 		}
-		b := bucketFor(key)
+		b := bucketFor(region)
 		if n.Favorite {
 			b.favorites = insertOrderedTrayNode(b.favorites, n, 0)
 		} else {
@@ -425,13 +435,17 @@ func (r *trayRefresh) menuView() traySnapshotView {
 		}
 	}
 	v.Nodes = make([]trayNodeView, 0, total)
-	for _, rg := range trayRegionOrder {
+	for index, rg := range trayRegionOrder {
 		b := buckets[rg.Key]
 		if b == nil {
 			continue
 		}
+		offset := len(v.Nodes)
 		v.Nodes = append(v.Nodes, b.favorites...)
 		v.Nodes = append(v.Nodes, b.others...)
+		for i := offset; i < len(v.Nodes); i++ {
+			v.Nodes[i].region = uint8(index)
+		}
 	}
 	return v
 }
@@ -452,23 +466,16 @@ func trayModeItems(d *Desktop, mode string) []*mygo.MenuItem {
 }
 
 func trayNodeItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
-	// Use the same automatic selection policy as Home. Strategy placeholders
-	// are not servers and must not reappear as manual pinning options.
-	var servers, favorites []trayNodeView
-	grouped := make(map[string][]trayNodeView, len(trayRegionOrder))
+	if len(v.Nodes) == 0 {
+		return nil
+	}
+	var favorites []trayNodeView
+	grouped := make(map[uint8][]trayNodeView, len(trayRegionOrder))
 	for _, n := range v.Nodes {
-		if n.strategy || isTrayStrategyNode(n.Name) {
-			continue
-		}
-		servers = append(servers, n)
 		if n.Favorite {
 			favorites = insertOrderedTrayNode(favorites, n, 0)
 		}
-		key := extractNodeRegion(n.Name).GroupKey
-		grouped[key] = insertOrderedTrayNode(grouped[key], n, 0)
-	}
-	if len(servers) == 0 {
-		return nil
+		grouped[n.region] = insertOrderedTrayNode(grouped[n.region], n, 0)
 	}
 	items := []*mygo.MenuItem{
 		{Label: "自动节点", Type: mygo.MenuItemRadio, Checked: v.Strategy != "manual", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("selectBestAutoNode") }},
@@ -510,10 +517,10 @@ func trayNodeItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 		favItems, _ := buildItems(favorites, true)
 		items = append(items, favItems...)
 	}
-	useRegionSubmenus := len(servers) > 8 && len(grouped) >= 2
+	useRegionSubmenus := len(v.Nodes) > 8 && len(grouped) >= 2
 	if !useRegionSubmenus {
 		var rest []trayNodeView
-		for _, n := range servers {
+		for _, n := range v.Nodes {
 			if !n.Favorite {
 				rest = insertOrderedTrayNode(rest, n, 0)
 			}
@@ -535,8 +542,8 @@ func trayNodeItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 	if len(favorites) > 0 {
 		items = append(items, mygo.Separator())
 	}
-	for _, rg := range trayRegionOrder {
-		list := grouped[rg.Key]
+	for index, rg := range trayRegionOrder {
+		list := grouped[uint8(index)]
 		if len(list) == 0 {
 			continue
 		}
@@ -568,7 +575,7 @@ func buildQuickMenu(d *Desktop, v traySnapshotView, pet bool) []*mygo.MenuItem {
 	} else if v.Status == "failed" {
 		label, op = "重试恢复", "stop"
 	}
-	items = append(items, mygo.Separator(), &mygo.MenuItem{Label: label, Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayOperation(op) }})
+	items = append(items, mygo.Separator(), &mygo.MenuItem{Label: label, Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall(op) }})
 	if running && v.Mode != "direct" {
 		if nodes := trayNodeItems(d, v); len(nodes) > 0 {
 			items = append(items, &mygo.MenuItem{Label: "切换节点", Submenu: nodes})
@@ -627,7 +634,7 @@ func (d *Desktop) repairFromTray() {
 	}
 	switch answer.Button {
 	case 0:
-		d.runTrayOperation("repair")
+		d.runTrayCall("repair")
 	case 1:
 		core.relaunch.Store(true)
 		mygo.App.Quit()
@@ -798,47 +805,63 @@ func backgroundRequest(args []string) bool {
 	return runtime.GOOS == "windows" && (slices.Contains(args, "--hidden") || slices.Contains(args, "--startup"))
 }
 
-// Run only on activation or menu access, and once after an explicit change.
+// Login status crosses the UI thread and may query the registry. Recheck
+// on focus, menu access and writes, never on traffic or node snapshots.
 func (d *Desktop) refreshLoginItem() {
 	if verifyWindow || d.stopping.Load() || d.changingLogin.Load() || d.menu == nil {
 		return
 	}
+	previous := d.loginEnabled.Load()
 	enabled := mygo.App.OpenAtLogin()
+	if !d.changingLogin.Load() && d.loginEnabled.CompareAndSwap(previous, enabled) {
+		d.syncLoginItem()
+	}
+}
+
+func (d *Desktop) syncLoginItem() {
+	if d.menu == nil || d.stopping.Load() {
+		return
+	}
+	enabled := d.loginEnabled.Load()
 	item := d.menu.ItemByID("login")
-	if item == nil || (enabled == d.renderedTray.OpenAtLogin && enabled == item.IsChecked()) {
+	if item == nil || enabled == d.renderedTray.OpenAtLogin && enabled == item.IsChecked() {
 		return
 	}
 	d.renderedTray.OpenAtLogin = enabled
 	item.SetChecked(enabled)
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" && d.tray != nil {
 		d.tray.SetMenu(d.menu)
+	}
+	if d.main != nil && d.mainReady {
+		_ = SnapshotChanged.Emit(d.main, true)
 	}
 }
 
-func (d *Desktop) changeLoginItem(wanted bool) {
-	if !d.changingLogin.CompareAndSwap(false, true) {
-		return
+func (d *Desktop) setLoginItem(wanted bool) error {
+	if verifyWindow || d.stopping.Load() {
+		return nil
 	}
+	if !d.changingLogin.CompareAndSwap(false, true) {
+		return errors.New("正在设置登录项")
+	}
+	defer d.changingLogin.Store(false)
+	message := applyLoginItemChange(wanted, mygo.App.SetOpenAtLogin)
+	d.loginEnabled.Store(mygo.App.OpenAtLogin())
+	d.action(d.syncLoginItem)
+	if message != "" {
+		return errors.New(message)
+	}
+	return nil
+}
+
+func (d *Desktop) changeLoginItem(wanted bool) {
 	go func() {
-		message := ""
-		if !verifyWindow && !d.stopping.Load() {
-			message = applyLoginItemChange(wanted, mygo.App.SetOpenAtLogin)
+		if err := d.setLoginItem(wanted); err != nil {
+			_, _ = mygo.Dialog.Message(mygo.MessageOptions{
+				Type: mygo.MessageWarning, Title: "登录时启动",
+				Message: err.Error(), Buttons: []string{"好"},
+			})
 		}
-		d.action(func() {
-			d.changingLogin.Store(false)
-			d.refreshLoginItem()
-			if d.main != nil && d.mainReady {
-				_ = SnapshotChanged.Emit(d.main, true)
-			}
-			if message != "" {
-				go func() {
-					_, _ = mygo.Dialog.Message(mygo.MessageOptions{
-						Type: mygo.MessageWarning, Title: "登录时启动",
-						Message: message, Buttons: []string{"好"},
-					})
-				}()
-			}
-		})
 	}()
 }
 
@@ -925,13 +948,16 @@ func (d *Desktop) updateTrayUsage(up, down int64) {
 }
 
 func (d *Desktop) runTrayCall(method string, args ...any) {
-	_, err := service.call(context.Background(), method, args...)
+	result, err := service.call(context.Background(), method, args...)
 	d.action(func() {
 		if d.main != nil && d.mainReady {
 			_ = SnapshotChanged.Emit(d.main, true)
 		}
 	})
-	d.scheduleTrayRefresh()
+	if _, refreshed := result.(biz.AppSnapshot); !refreshed || err != nil {
+		d.pendingTray.Store(nil)
+		d.scheduleTrayRefresh()
+	}
 	if err != nil {
 		d.action(d.showMain)
 		_, _ = mygo.Dialog.Message(mygo.MessageOptions{

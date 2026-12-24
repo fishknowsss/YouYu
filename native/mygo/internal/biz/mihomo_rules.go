@@ -218,7 +218,7 @@ func fetchRulesetMRSWithClient(ctx context.Context, client *http.Client, rawURL 
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return nil, errors.New("ruleset fetch non-200")
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, rulesetPrefetchMaxBytes+1))
+	body, err := readProviderBody(resp, rulesetPrefetchMaxBytes)
 	if err != nil || len(body) > rulesetPrefetchMaxBytes || !isValidRulesetMRS(body) {
 		return nil, errors.New("invalid ruleset mrs")
 	}

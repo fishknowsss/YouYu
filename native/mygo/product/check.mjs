@@ -192,9 +192,11 @@ case "$1" in
   watch) /usr/bin/printf '{"services":["wifi"],"uplink":"en0"}\\n'; exec /bin/cat "$here/network-events";;
   uplink) /bin/cat "$here/current-uplink";;
   key|read-key) /usr/bin/printf "01234567890123456789012345678901";;
+  proxy-fingerprint) /usr/bin/printf "%064d" 1;;
+  verify) test "$(/bin/cat "$2")" = "$3";;
   proxy-session)
-    while read -r op port; do
-      if reply=$("$0" "$op" "$2" "$port" 2>&1); then
+    while read -r op port fingerprint; do
+      if reply=$("$0" "$op" "$2" "$port" "$fingerprint" 2>&1); then
         echo ok
       else
         echo "error $reply"

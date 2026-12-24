@@ -97,6 +97,7 @@ func (m *MihomoProcess) cancelMeasurementsLocked() {
 		m.cancelDownload = nil
 	}
 	clear(m.pendingDelays)
+	m.batch = nil
 }
 
 // ListNodes returns an immutable view, shared with the desktop and tray.
@@ -106,7 +107,7 @@ func (m *MihomoProcess) ListNodes(ctx context.Context) ([]ProxyNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	view, err := m.nodeView(ctx, read, nil, false)
+	view, err := m.nodeView(ctx, read, nil, false, false)
 	if err == errCatalogChanged {
 		return nil, context.Canceled
 	}
@@ -119,16 +120,22 @@ type nodeSnapshot struct {
 	strategies []StrategyGroup
 	current    string
 	usage      *RuntimeStats
+	usageNode  string
 }
 
 func (m *MihomoProcess) readDesktopCatalog(ctx context.Context, query string, withUsage bool) (desktopCatalog, error) {
 	_, timeoutMs := m.delayTestConfig()
 	path := "/proxies?view=youyu&maxDelay=" + strconv.Itoa(timeoutMs) + query
+	var live desktopCatalog
 	if withUsage {
 		path += "&runtime=1"
+		live.Runtime = &RuntimeStats{UploadTotal: -1, DownloadTotal: -1}
 	}
-	var live desktopCatalog
+	started := time.Now()
 	err := m.ctrlRequest(ctx, http.MethodGet, path, nil, &live)
+	if live.Runtime != nil && !live.Runtime.finishRead(started) {
+		live.Runtime = nil
+	}
 	if err == nil && live.Groups == nil {
 		err = errors.New("无法读取节点清单")
 	}
@@ -137,7 +144,7 @@ func (m *MihomoProcess) readDesktopCatalog(ctx context.Context, query string, wi
 
 // Unchanged profiles need only the live chain of selected children. If a
 // group has no single active child (e.g. load balancing), resolve from
-// full membership just as for a traffic sample.
+// full membership for display only.
 func (m *MihomoProcess) readGroupState(ctx context.Context, catalog *nodeCatalog, withUsage bool) (desktopCatalog, string, error) {
 	query := "&state=1"
 	if catalog.providerVersion != 0 {
@@ -167,7 +174,7 @@ func (m *MihomoProcess) readGroupState(ctx context.Context, catalog *nodeCatalog
 	return live, current, nil
 }
 
-type selectionSample func(time.Time, map[string]mihomoProxyItem, RuntimeStats)
+type selectionSample func(time.Time, map[string]mihomoProxyItem, *RuntimeStats)
 
 // Read membership and pins only when the previous topology cannot be
 // reused. The read before a switch can also carry the current byte counts.
@@ -196,15 +203,15 @@ func (m *MihomoProcess) selectedGroups(ctx context.Context, previous map[string]
 			live.Groups[name] = state
 		}
 	}
-	if sample != nil && live.Runtime != nil {
-		sample(at, live.Groups, *live.Runtime)
+	if sample != nil {
+		sample(at, live.Groups, live.Runtime)
 	}
 	return live.Groups, nil
 }
 
 // A successful manual selection already has fresh groups. All other
 // snapshots read live group choices and traffic totals in one request.
-func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups map[string]mihomoProxyItem, withUsage bool) (nodeSnapshot, error) {
+func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups map[string]mihomoProxyItem, withUsage, streamed bool) (nodeSnapshot, error) {
 	generation, catalog := read.generation, read.catalog
 	var view nodeSnapshot
 	var refreshed *desktopCatalog
@@ -228,6 +235,9 @@ func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups m
 	if refreshed != nil {
 		catalog = buildCatalog(*refreshed)
 	}
+	if view.usage != nil {
+		view.usageNode = m.groupUsageNode(groups)
+	}
 	if view.current == "" {
 		view.current = resolveCurrentNode(groups, groups[catalog.root])
 	}
@@ -241,6 +251,10 @@ func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups m
 		return nodeSnapshot{}, errCatalogChanged
 	}
 	if refreshed != nil {
+		if m.catalog != nil && m.catalog.providerVersion != catalog.providerVersion {
+			m.cancelMeasurementsLocked()
+			m.clearCatalogLocked()
+		}
 		m.nodeRevision++
 		if m.hasProviders {
 			clear(m.providerCache)
@@ -256,12 +270,16 @@ func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups m
 			m.catalog = nil
 		}
 	}
-	// The revision covers names, order, delays and test results. Selection
-	// is always live. Do not reuse a transient or superseded list.
-	if len(m.pendingDelays) == 0 && m.catalog == catalog {
-		view.revision = m.nodeRevision
+	// Streamed progress belongs to one request. A simultaneous selection
+	// or favorite change must not commit it into the window's base snapshot.
+	revision := m.nodeRevision
+	if !streamed && (m.batch != nil || len(m.pendingDelays) != 0) {
+		revision = 0
 	}
-	view.nodes = m.catalogRows(catalog, view.revision, view.current)
+	if m.catalog == catalog {
+		view.revision = revision
+	}
+	view.nodes = m.catalogRows(catalog, revision, view.current)
 	m.cacheMu.Unlock()
 	return view, nil
 }
@@ -278,15 +296,21 @@ func (m *MihomoProcess) catalogRows(c *nodeCatalog, revision uint64, current str
 	if c.rowsRevision != 0 || revision == 0 {
 		rows = slices.Clone(rows)
 	}
+	measurements := m.delayCache
+	inBatch := revision == 0 && m.batch != nil && m.batch.ctx.Err() == nil
+	if inBatch {
+		measurements = m.batch.results
+	}
 	for i := range rows {
 		node := &rows[i]
 		node.Active = node.Name == current
 		if same {
 			continue
 		}
-		// Manual measurements replace the core delay until the catalog
-		// is discarded. They are cleared along with membership on reload.
-		if measured, ok := m.delayCache[node.Name]; ok {
+		if inBatch {
+			node.Delay, node.checkedAt, node.TestState = 0, 0, ""
+		}
+		if measured, ok := measurements[node.Name]; ok {
 			node.Delay = measured.ms
 			node.checkedAt = measured.checkedAt
 			node.TestState = "tested"

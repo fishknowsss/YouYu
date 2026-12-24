@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"sync"
@@ -21,22 +22,95 @@ type NodeTestProgress struct {
 	Changes   []NodeTestChange `json:"changes"`
 }
 
-func (s *Service) runNodeTests(ctx context.Context, req *OperationRequest) error {
-	ctx, cancel := context.WithCancel(ctx)
-	s.nodeTestMu.Lock()
-	if s.nodeCancel != nil {
-		(*s.nodeCancel)()
-	}
-	s.nodeCancel = &cancel
-	s.nodeTestMu.Unlock()
-	defer func() {
-		cancel()
-		s.nodeTestMu.Lock()
-		if s.nodeCancel == &cancel {
-			s.nodeCancel = nil
+var errDelayBusy = errors.New("已有节点正在测速")
+
+type nodeTestRun struct {
+	ctx    context.Context
+	cancel func()
+}
+
+func (s *Service) hasNodeTestsLocked() bool {
+	for name, run := range s.nodeTests {
+		if run.ctx.Err() != nil {
+			delete(s.nodeTests, name)
 		}
-		s.nodeTestMu.Unlock()
-	}()
+	}
+	return len(s.nodeTests) > 0
+}
+
+func (s *Service) cancelDelayTestsLocked() {
+	s.cancelAutomaticLocked()
+	for _, run := range s.nodeTests {
+		run.cancel()
+	}
+	clear(s.nodeTests)
+}
+
+// Register before releasing opMu, then never hold it across a probe.
+func (s *Service) beginNodeTest(parent context.Context, name string, req *OperationRequest) (context.Context, func(), error) {
+	ctx, cancel := s.withOperation(parent, req)
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if err := s.registerNodeTest(ctx, name, cancel); err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	return ctx, func() {
+		cancel()
+		s.opMu.Lock()
+		if run := s.nodeTests[name]; run != nil && run.ctx == ctx {
+			delete(s.nodeTests, name)
+		}
+		s.opMu.Unlock()
+	}, nil
+}
+
+func (s *Service) registerNodeTest(ctx context.Context, name string, cancel func()) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.checkMutation(); err != nil {
+		return err
+	}
+	s.stateMu.Lock()
+	sleeping := s.sleeping
+	s.stateMu.Unlock()
+	if sleeping || !s.isRunning() {
+		return errors.New("请先连接代理")
+	}
+	if s.autoCancel != nil || s.hasNodeTestsLocked() && (name == "" || s.nodeTests[""] != nil || s.nodeTests[name] != nil || len(s.nodeTests) >= delayTestConcurrency) {
+		return errDelayBusy
+	}
+	if s.nodeTests == nil {
+		s.nodeTests = make(map[string]*nodeTestRun)
+	}
+	s.nodeTests[name] = &nodeTestRun{ctx, cancel}
+	return nil
+}
+
+func (s *Service) testNode(parent context.Context, name string, req *OperationRequest) (NodeDelayResult, error) {
+	ctx, done, err := s.beginNodeTest(parent, name, req)
+	if err != nil {
+		return NodeDelayResult{}, err
+	}
+	defer done()
+	delay, err := s.mihomo.TestNodeDelay(ctx, name, 0)
+	if err != nil {
+		return NodeDelayResult{}, err
+	}
+	result := NodeDelayResult{Name: name, TestState: "failed"}
+	if delay != nil {
+		result.Delay, result.TestState = *delay, "tested"
+	}
+	return result, nil
+}
+
+func (s *Service) runNodeTests(parent context.Context, req *OperationRequest) error {
+	ctx, done, err := s.beginNodeTest(parent, "", req)
+	if err != nil {
+		return err
+	}
+	defer done()
 	var publish func([]NodeTestChange)
 	if req != nil && s.opts.OnNodeTests != nil {
 		publish = func(changes []NodeTestChange) {
@@ -46,13 +120,9 @@ func (s *Service) runNodeTests(ctx context.Context, req *OperationRequest) error
 	return s.mihomo.testAllNodes(ctx, nil, publish)
 }
 
-func (s *Service) cancelNodeTests() {
-	s.nodeTestMu.Lock()
-	if s.nodeCancel != nil {
-		(*s.nodeCancel)()
-		s.nodeCancel = nil
-	}
-	s.nodeTestMu.Unlock()
+type delayBatch struct {
+	ctx     context.Context
+	results map[string]nodeDelay
 }
 
 func (m *MihomoProcess) testAllNodes(parent context.Context, nodes []ProxyNode, publish func([]NodeTestChange)) error {
@@ -65,6 +135,20 @@ func (m *MihomoProcess) testAllNodes(parent context.Context, nodes []ProxyNode, 
 			return err
 		}
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	batch := &delayBatch{ctx: ctx, results: make(map[string]nodeDelay, len(nodes))}
+	m.cacheMu.Lock()
+	if ctx.Err() != nil || generation != m.generation {
+		m.cacheMu.Unlock()
+		return context.Canceled
+	}
+	if m.batch != nil && m.batch.ctx.Err() == nil {
+		m.cacheMu.Unlock()
+		return errDelayBusy
+	}
+	m.batch = batch
+	m.cacheMu.Unlock()
 	targets, timeoutMs := m.delayTestConfig()
 	var events chan NodeTestChange
 	if publish != nil {
@@ -83,8 +167,12 @@ func (m *MihomoProcess) testAllNodes(parent context.Context, nodes []ProxyNode, 
 				if events != nil {
 					events <- NodeTestChange{Index: i, Name: name, TestState: "testing"}
 				}
-				ms, err := m.measureDelay(ctx, generation, name, timeoutMs, targets)
-				if events != nil && err == nil {
+				ms, err := m.measureDelay(ctx, generation, name, timeoutMs, targets, true)
+				if err != nil {
+					cancel()
+					return
+				}
+				if events != nil {
 					change := NodeTestChange{Index: i, Name: name, TestState: "failed"}
 					if ms != nil {
 						change.Delay, change.TestState = *ms, "tested"
@@ -100,14 +188,17 @@ func (m *MihomoProcess) testAllNodes(parent context.Context, nodes []ProxyNode, 
 		go func() { wg.Wait(); close(events) }()
 		publishNodeTests(ctx, events, publish)
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
-	if m.generation != generation {
+	if m.batch != batch {
 		return context.Canceled
 	}
+	m.batch = nil
+	if ctx.Err() != nil || m.generation != generation {
+		return context.Canceled
+	}
+	maps.Copy(m.delayCache, batch.results)
+	m.nodeRevision++
 	return nil
 }
 
@@ -126,7 +217,9 @@ func publishNodeTests(ctx context.Context, events <-chan NodeTestChange, publish
 			latest[change.Index] = change
 		case <-ticker.C:
 			if len(latest) > 0 && ctx.Err() == nil {
-				publish(slices.Collect(maps.Values(latest)))
+				changes := slices.Collect(maps.Values(latest))
+				slices.SortFunc(changes, func(a, b NodeTestChange) int { return a.Index - b.Index })
+				publish(changes)
 				clear(latest)
 			}
 		}

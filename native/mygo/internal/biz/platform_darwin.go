@@ -5,6 +5,7 @@ package biz
 import (
 	"bufio"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -19,9 +20,10 @@ import (
 )
 
 type darwinPlatformAdapter struct {
-	helperPath string
-	proxyMu    sync.Mutex
-	proxy      *proxySession
+	helperPath          string
+	proxyMu             sync.Mutex
+	proxy               *proxySession
+	restoredFingerprint string
 }
 
 // NewDefaultPlatformAdapter creates the macOS platform adapter backed by
@@ -129,6 +131,16 @@ func (p *darwinPlatformAdapter) runAction(ctx context.Context, op, recordPath st
 	if err := c.Err(); err != nil {
 		return err
 	}
+	command := op
+	if op != "restore" {
+		command = fmt.Sprintf("%s %d", op, port)
+		if expected, _ := ctx.Value(proxyFingerprintKey{}).(string); op == "resume" && expected != "" {
+			if !validProxyFingerprint(expected) {
+				return errors.New("系统代理恢复记录异常")
+			}
+			command += " " + expected
+		}
+	}
 	if p.proxy != nil && p.proxy.journal != recordPath {
 		p.endProxy()
 	}
@@ -137,6 +149,7 @@ func (p *darwinPlatformAdapter) runAction(ctx context.Context, op, recordPath st
 			return errors.New("代理辅助程序不可用")
 		}
 		cmd := exec.Command(p.helperPath, "proxy-session", recordPath)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		in, err := cmd.StdinPipe()
 		if err != nil {
 			return err
@@ -154,12 +167,9 @@ func (p *darwinPlatformAdapter) runAction(ctx context.Context, op, recordPath st
 		p.proxy = &proxySession{cmd, recordPath, in, bufio.NewScanner(out)}
 	}
 	s := p.proxy
+	killSession := func() { _ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGKILL) }
 	done := make(chan struct{})
-	stop := context.AfterFunc(c, func() { _ = s.cmd.Process.Kill(); close(done) })
-	command := op
-	if op != "restore" {
-		command = fmt.Sprintf("%s %d", op, port)
-	}
+	stop := context.AfterFunc(c, func() { killSession(); close(done) })
 	_, err := fmt.Fprintln(s.in, command)
 	read := err == nil && s.out.Scan()
 	if !stop() {
@@ -169,16 +179,41 @@ func (p *darwinPlatformAdapter) runAction(ctx context.Context, op, recordPath st
 	}
 	if read {
 		line := s.out.Text()
+		if op == "restore" && strings.HasPrefix(line, "ok ") {
+			p.restoredFingerprint = strings.TrimPrefix(line, "ok ")
+			return nil
+		}
 		if line == "ok" {
+			if op != "verify" {
+				p.restoredFingerprint = ""
+			}
 			return nil
 		}
 		if detail, ok := strings.CutPrefix(line, "error "); ok && detail != "" {
 			return errors.New(detail)
 		}
 	}
-	_ = s.cmd.Process.Kill()
+	killSession()
 	p.endProxy()
 	return errors.New("系统代理会话已中断，请重试")
+}
+
+func validProxyFingerprint(value string) bool {
+	_, err := hex.DecodeString(value)
+	return len(value) == 64 && err == nil
+}
+
+func (p *darwinPlatformAdapter) proxyFingerprint(ctx context.Context) (string, error) {
+	p.proxyMu.Lock()
+	defer p.proxyMu.Unlock()
+	c, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(c, p.helperPath, "proxy-fingerprint").Output()
+	value := strings.TrimSpace(string(out))
+	if err != nil || !validProxyFingerprint(value) || p.restoredFingerprint != "" && p.restoredFingerprint != value {
+		return "", errors.New("无法核对系统代理设置")
+	}
+	return value, nil
 }
 
 func (p *darwinPlatformAdapter) verifyOwnedProxy(ctx context.Context, recordPath string, mixedPort int) error {

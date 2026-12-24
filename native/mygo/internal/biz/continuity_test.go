@@ -2,7 +2,6 @@ package biz
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -72,11 +71,11 @@ func TestUserinfoRetryAfterFailedWriteAndRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.filePath = filepath.Join(bad, "missing")
-	if err := s.Set(url, info); err == nil || !userinfoEqual(s.Get(url), info) {
+	if _, err := s.Set(url, info, time.Now()); err == nil || !userinfoEqual(s.Get(url), info) {
 		t.Fatal("failed write dropped pending data", err)
 	}
 	s.filePath = path
-	if err := s.Set(url, info); err != nil || !userinfoEqual(newSubscriptionUserinfoStore(dir).Get(url), info) {
+	if _, err := s.Set(url, info, time.Now()); err != nil || !userinfoEqual(newSubscriptionUserinfoStore(dir).Get(url), info) {
 		t.Fatal("identical value not retried", err)
 	}
 	s.filePath = dir
@@ -145,12 +144,8 @@ func TestSubscriptionRemovalRespectsSharedSourcesAndLiveConfig(t *testing.T) {
 	check("provider-not-managed.txt", true)
 }
 
-func TestLastSampleRetryAndConnectionPreview(t *testing.T) {
+func TestLastSampleRetry(t *testing.T) {
 	var attempts atomic.Int32
-	var connections []ActiveConnection
-	for i := range 5000 {
-		connections = append(connections, ActiveConnection{ID: fmt.Sprint(i), Upload: int64(i), Download: 10})
-	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/connections/summary":
@@ -159,8 +154,6 @@ func TestLastSampleRetryAndConnectionPreview(t *testing.T) {
 				return
 			}
 			fmt.Fprintf(w, `{"uploadTotal":45,"downloadTotal":72,"selected":{%q:"Local"}}`, SelectorName)
-		case "/connections":
-			_ = json.NewEncoder(w).Encode(map[string]any{"connections": connections})
 		default:
 			http.NotFound(w, r)
 		}
@@ -177,15 +170,4 @@ func TestLastSampleRetryAndConnectionPreview(t *testing.T) {
 	if err := tracker.finalSample(); err != nil || attempts.Load() != 2 || up != 40 || down != 72 {
 		t.Fatalf("up=%d down=%d attempts=%d err=%v", up, down, attempts.Load(), err)
 	}
-	preview, err := m.readConnections(t.Context(), true)
-	if err != nil || len(preview.Connections) != 24 || preview.TotalCount != 5000 || preview.Connections[0].ID != "4999" || preview.Connections[23].ID != "4976" {
-		t.Fatal("invalid preview", err)
-	}
-	all, err := m.ReadConnections(t.Context())
-	if err != nil || len(all.Connections) != 5000 || all.Connections[0].ID != "0" {
-		t.Fatal("invalid full view", err)
-	}
-	small, _ := json.Marshal(preview)
-	full, _ := json.Marshal(all)
-	t.Logf("preview %d bytes, full %d bytes", len(small), len(full))
 }

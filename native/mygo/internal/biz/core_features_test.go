@@ -388,72 +388,14 @@ func TestReadConnectionsCloseGroupConnectionsAndSwitchPolicy(t *testing.T) {
 	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/connections":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"uploadTotal":   1234,
-				"downloadTotal": 5678,
-				"connections": []any{
-					map[string]any{
-						"id":          "conn-ai-ws",
-						"upload":      100,
-						"download":    900,
-						"start":       "2026-12-21T10:00:00Z",
-						"chains":      []string{"JP 01", "自动选择", "节点选择", "AI"},
-						"rule":        "RuleSet",
-						"rulePayload": "OpenAI",
-						"metadata": map[string]any{
-							"network":         "tcp",
-							"type":            "HTTP Connect",
-							"sourceIP":        "127.0.0.1",
-							"destinationIP":   "104.18.1.1",
-							"destinationPort": "443",
-							"host":            "api.openai.com",
-							"process":         "Claude",
-						},
-					},
-					map[string]any{
-						"id":          "conn-direct-cn",
-						"upload":      50,
-						"download":    50,
-						"start":       "2026-12-21T10:00:01Z",
-						"chains":      []string{"DIRECT"},
-						"rule":        "RuleSet",
-						"rulePayload": "China",
-						"metadata": map[string]any{
-							"network":         "tcp",
-							"destinationPort": "443",
-							"host":            "www.baidu.com",
-						},
-					},
-					map[string]any{
-						"id":          "conn-direct-apple",
-						"upload":      20,
-						"download":    30,
-						"start":       "2026-12-21T10:00:02Z",
-						"chains":      []string{"DIRECT", "苹果服务"},
-						"rule":        "RuleSet",
-						"rulePayload": "Apple",
-						"metadata": map[string]any{
-							"network":         "tcp",
-							"destinationPort": "443",
-							"host":            "apple.com",
-						},
-					},
-					map[string]any{
-						"id":       "conn-other-group",
-						"upload":   10,
-						"download": 10,
-						"start":    "2026-12-21T10:00:03Z",
-						"chains":   []string{"SG 02", "自定义出口"},
-						"rule":     "MATCH",
-						"metadata": map[string]any{
-							"network":         "udp",
-							"destinationIP":   "8.8.8.8",
-							"destinationPort": "53",
-						},
-					},
-				},
-			})
+		case r.Method == http.MethodGet && r.URL.Path == "/connections/desktop":
+			_ = json.NewEncoder(w).Encode(ConnectionsSnapshot{TotalCount: 4, UploadTotal: 1234, DownloadTotal: 5678, Connections: []ActiveConnection{
+				{ID: "conn-ai-ws", Upload: 100, Download: 900, Start: "2026-12-21T10:00:00Z", Chains: []string{"JP 01", "自动选择", "节点选择", "AI"},
+					Rule: "RuleSet", RulePayload: "OpenAI", Network: "tcp", Type: "HTTP Connect", SourceIP: "127.0.0.1", DestinationIP: "104.18.1.1", DestinationPort: "443", Host: "api.openai.com", Process: "Claude"},
+				{ID: "conn-direct-cn", Upload: 50, Download: 50, Start: "2026-12-21T10:00:01Z", Chains: []string{"DIRECT"}, Rule: "RuleSet", RulePayload: "China", Network: "tcp", DestinationPort: "443", Host: "www.baidu.com"},
+				{ID: "conn-direct-apple", Upload: 20, Download: 30, Start: "2026-12-21T10:00:02Z", Chains: []string{"DIRECT", "苹果服务"}, Rule: "RuleSet", RulePayload: "Apple", Network: "tcp", DestinationPort: "443", Host: "apple.com"},
+				{ID: "conn-other-group", Upload: 10, Download: 10, Start: "2026-12-21T10:00:03Z", Chains: []string{"SG 02", "自定义出口"}, Rule: "MATCH", Network: "udp", DestinationIP: "8.8.8.8", Host: "8.8.8.8", DestinationPort: "53"},
+			}})
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/connections/"):
 			mu.Lock()
 			closedIDs = append(closedIDs, strings.TrimPrefix(r.URL.Path, "/connections/"))

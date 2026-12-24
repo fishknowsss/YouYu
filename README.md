@@ -46,8 +46,8 @@
 <!-- published -->
 | 平台 | 高速下载 | GitHub 备用 / 说明 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [下载 YouYu 2.3.6](https://dl.fishknowsss.com/v2.3.6/YouYu-2.3.6-x64.exe) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.3.6/YouYu-2.3.6-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.3.6) |
-| macOS 14+ Apple Silicon | [下载 YouYu 2.3.6](https://dl.fishknowsss.com/v2.3.6/YouYu-2.3.6-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.3.6/YouYu-2.3.6-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.3.6) |
+| Windows 10 / 11 x64 | [下载 YouYu 2.3.7](https://dl.fishknowsss.com/v2.3.7/YouYu-2.3.7-x64.exe) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.3.7/YouYu-2.3.7-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.3.7) |
+| macOS 14+ Apple Silicon | [下载 YouYu 2.3.7](https://dl.fishknowsss.com/v2.3.7/YouYu-2.3.7-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.3.7/YouYu-2.3.7-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.3.7) |
 <!-- /published -->
 
 Mac 版适用于 Apple Silicon（ARM64），打开 DMG 后拖入“应用程序”。未做 Apple 公证，macOS 15+ 首次打开若提示无法验证或已损坏，可在「系统设置 → 隐私与安全性」点击“仍要打开”，或在终端运行：
@@ -72,6 +72,17 @@ Windows 版适用于 Intel 或 AMD 的 x86-64 电脑，运行 EXE 安装到当�
 默认无需登记，订阅保存在本机。需要使用云服务时，在专业视图左下角连续点击版本号 7 次，打开云服务面板。启用后可管理身份和设备、同步订阅与配置、上报用量并接收通知。
 
 云端提供的订阅和规则在设置页只读。获得编辑权限后，在“云服务”中打开“云端配置”修改。停用后恢复本机设置，保留原身份和待报用量，停用期间的用量只记在本机。软件更新独立工作。
+
+</details>
+
+<details>
+<summary>如何理解测速和用量</summary>
+
+- 节点旁的往返箭头只测该节点。默认探测两个目标，内核会为每个目标再次发起请求，测量复用连接时的响应时间。配置单个目标后只探测该目标。全部测速覆盖当前订阅的可用候选节点，切换筛选不会缩小批次。停止后保留上一轮完整结果。
+- “测试”页检查网站能否通过当前线路访问。单独重试只检查所选网站。自动选点会优先复用近期成绩，必要时分批探测。后台健康检查不下载带宽样本。
+- “测带宽”通过选定的 Mihomo 出站向 Cloudflare 发起一次 HTTPS 下载，不切换节点或关闭其他连接。首页和测试页测当前策略实际选中的出站，节点行可指定其他节点。默认总时限 4 秒，最多下载 10 MB 正文。速率用首块之后的有效字节和经过时间换算，单位为 Mbps。建连、TLS 和首块等待占用时间预算，不算入有效测速时长。
+- 单连接结果受当时的拥塞、出口到 Cloudflare 的路径及服务器负载影响。高速线路可能很快耗尽样本，慢速线路可能来不及取得有效数据。结果只代表本次下载，测速会与其他应用共享带宽。
+- 测试内容和连接开销会计入内核总流量，套餐扣费以服务商为准。节点历史按采样时可确认的线路归类，直连和无法确定具体出站的均衡组只计总量，指定其他节点测速不会单独拆账。地图起点是固定的区域示意，不能用来判断设备位置。
 
 </details>
 

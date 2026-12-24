@@ -464,15 +464,11 @@ func TestMockRuntimeUserRulesHotReload(t *testing.T) {
 			}
 			mu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
-		case r.Method == http.MethodGet && r.URL.Path == "/connections":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"uploadTotal":   100,
-				"downloadTotal": 200,
-				"connections": []any{
-					map[string]any{"id": "conn-ai", "chains": []string{"JP-01", SelectorName, "AI"}, "metadata": map[string]any{"host": "api.openai.com", "network": "tcp", "destinationPort": "443"}},
-					map[string]any{"id": "conn-tg", "chains": []string{"JP-01", SelectorName, "Telegram"}, "metadata": map[string]any{"host": "t.me", "network": "tcp", "destinationPort": "443"}},
-				},
-			})
+		case r.Method == http.MethodGet && r.URL.Path == "/connections/desktop":
+			_ = json.NewEncoder(w).Encode(ConnectionsSnapshot{TotalCount: 2, UploadTotal: 100, DownloadTotal: 200, Connections: []ActiveConnection{
+				{ID: "conn-ai", Chains: []string{"JP-01", SelectorName, "AI"}, Host: "api.openai.com", Network: "tcp", DestinationPort: "443"},
+				{ID: "conn-tg", Chains: []string{"JP-01", SelectorName, "Telegram"}, Host: "t.me", Network: "tcp", DestinationPort: "443"},
+			}})
 		case r.Method == http.MethodDelete && r.URL.Path == "/connections":
 			closedAllConns.Add(1)
 			w.WriteHeader(http.StatusNoContent)

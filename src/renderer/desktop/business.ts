@@ -2,10 +2,14 @@ import {
   businessOperations,
   type AppSnapshot,
   type BusinessApi,
+  type NodeDelayResult,
   type NodeTestProgress,
   type ConnectivityProgress,
   type ConnectivityResult
 } from '../../shared/ipc';
+import { completedMeasurements, measurementPatch, measurementScope, type Measurement } from '../nodeMeasurements';
+
+type PendingSnapshot = { source?: string; readings?: Map<string, Measurement> };
 
 export function liveBusiness(
   call: (name: string, args: unknown[], revision?: number) => Promise<unknown>,
@@ -21,7 +25,9 @@ export function liveBusiness(
   let active = true;
   let timer: number | undefined;
   let change = 0;
-  let inFlight = 0;
+  let scope: string | undefined;
+  const probes = new Set<string>();
+  const inFlight = new Set<PendingSnapshot>();
   let dirty = false;
 
   function clearRefresh() {
@@ -34,14 +40,22 @@ export function liveBusiness(
   async function invoke(name: keyof BusinessApi, args: unknown[]) {
     // Keep notice acknowledgement out of the main snapshot token stream so it
     // never bumps latest/snapshotGeneration or drops an in-flight start/repair.
+    if (name === 'cancelOperation') {
+      probes.delete(args[0] as string);
+      if (args[0] === nodeRequest) nodeRequest = undefined;
+    }
     if (businessOperations[name] === 'result' || name === 'acknowledgeUserNotice') return call(name, args);
     if (name === 'cancelNodeTests') nodeRequest = undefined;
     const token = ++latest;
     const revision = change;
-    inFlight++;
+    const batch = name === 'testAllNodes';
+    const request = batch ? nodeRequest : undefined;
+    const pending: PendingSnapshot = { source: scope };
+    if (!batch) inFlight.add(pending);
     try {
       const previous = nodeList;
       const value = (await (previous ? call(name, args, previous.revision) : call(name, args))) as AppSnapshot;
+      if (batch && request !== nodeRequest) return value;
       // Only a response to this exact list may omit its rows. Never resolve
       // an older call against a newer subscription or a partially tested list.
       if (previous && value?.nodesRevision === previous.revision) {
@@ -53,7 +67,21 @@ export function liveBusiness(
                 return active === !!node.active ? node : { ...node, active };
               });
       }
+      const nextScope = value?.status === 'running' && value.nodes?.length ? measurementScope(value) : undefined;
+      if (pending.readings && nextScope && nextScope === pending.source)
+        Object.assign(value, measurementPatch(value, pending.readings));
+      // A concurrent favorite or selection owns the full snapshot. The node
+      // hook merges the finished batch into the current view; do the same for
+      // any outstanding replies that could still replace it.
+      if (batch && request && token !== latest && nextScope && nextScope === pending.source && nextScope === scope) {
+        if (inFlight.size) {
+          const done = completedMeasurements(value.nodes);
+          for (const other of inFlight) if (other.source === nextScope) other.readings = done;
+        }
+        return value;
+      }
       if (value && typeof value === 'object' && 'traffic' in value && token === latest && active) {
+        scope = nextScope;
         nodeList = value.nodesRevision
           ? { revision: value.nodesRevision, currentNode: value.currentNode, nodes: value.nodes }
           : undefined;
@@ -66,20 +94,20 @@ export function liveBusiness(
       // Any write settling out of order may have mutated backend state after a
       // newer reply won; refresh once in-flight calls drain. Explicitly
       // canceled node-test batches clear nodeRequest and need no extra read.
-      if (token !== latest && name !== 'getSnapshot' && (name !== 'testAllNodes' || nodeRequest)) dirty = true;
+      if (token !== latest && name !== 'getSnapshot') dirty = true;
       return value;
     } finally {
-      inFlight--;
-      if (dirty && !inFlight) scheduleRefresh();
+      inFlight.delete(pending);
+      if (dirty && !inFlight.size) scheduleRefresh();
     }
   }
 
   function scheduleRefresh(delay = 80) {
-    if (!active || document.hidden || !listeners.size || inFlight) return;
+    if (!active || document.hidden || !listeners.size || inFlight.size) return;
     clearRefresh();
     timer = window.setTimeout(async () => {
       timer = undefined;
-      if (!active || document.hidden || !listeners.size || inFlight) return;
+      if (!active || document.hidden || !listeners.size || inFlight.size) return;
       dirty = false;
       try {
         await invoke('getSnapshot', []);
@@ -101,6 +129,9 @@ export function liveBusiness(
   document.addEventListener('visibilitychange', onVisibilityChange);
   dispose.push(() => {
     active = false;
+    scope = undefined;
+    probes.clear();
+    inFlight.clear();
     nodeList = undefined;
     unsubscribe?.();
     document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -113,6 +144,26 @@ export function liveBusiness(
       (...args: unknown[]) => invoke(name, args)
     ])
   ) as BusinessApi;
+  // A snapshot may already be in transit when a single probe finishes.
+  // Carry just that reading into those replies, never into a later read.
+  api.testNode = async (name, request) => {
+    const source = scope;
+    const id = request?.requestId;
+    if (id) probes.add(id);
+    try {
+      const result = (await call('testNode', request ? [name, request] : [name])) as NodeDelayResult;
+      if (active && source && source === scope && result.name === name && (!id || probes.has(id))) {
+        for (const pending of inFlight) {
+          if (pending.source !== source) continue;
+          pending.readings ??= new Map();
+          pending.readings.set(name, result);
+        }
+      }
+      return result;
+    } finally {
+      if (id) probes.delete(id);
+    }
+  };
   // Keep the callback in this window. Only the operation ID crosses the bridge.
   api.testAllNodes = async (request, onProgress) => {
     nodeRequest = request?.requestId;

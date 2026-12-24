@@ -1,0 +1,44 @@
+button.current-bandwidth.secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 116px;
+  min-width: 116px;
+  min-height: 30px;
+  height: 30px;
+  gap: 5px;
+  padding-inline: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.youyu-desktop .test-workspace button.current-bandwidth {
+  height: 28px;
+  min-height: 28px;
+}
+
+button.current-bandwidth.is-testing {
+  color: var(--accent-strong);
+}
+button.current-bandwidth.is-fast,
+button.current-bandwidth.is-measured {
+  color: var(--success);
+}
+button.current-bandwidth.is-failed {
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bw-sweep {
+    transform-origin: center;
+    animation: bandwidth-spin 0.85s linear infinite;
+  }
+}
+@keyframes bandwidth-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

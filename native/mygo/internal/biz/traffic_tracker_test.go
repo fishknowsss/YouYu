@@ -1,0 +1,201 @@
+package biz
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestTrafficSlowFinalSample(t *testing.T) {
+	t.Parallel()
+	var requests atomic.Int32
+	ctrl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/connections/summary" || r.URL.Query().Get("sample") != "final" {
+			t.Errorf("unexpected shutdown request %s", r.URL)
+			w.WriteHeader(400)
+			return
+		}
+		requests.Add(1)
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(1100 * time.Millisecond):
+		}
+		fmt.Fprintf(w, `{"uploadTotal":71,"downloadTotal":90,"selected":{%q:"Local"}}`, SelectorName)
+	}))
+	defer ctrl.Close()
+	svc := cloudTestService(t, t.TempDir(), "")
+	attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
+	svc.tracker.Start()
+	snap := callSnapshot(t, svc, "stop", "[]")
+	if requests.Load() != 1 || snap.Traffic.TotalUpload != 71 || snap.Traffic.TotalDownload != 90 || snap.Traffic.NodeUsage.MostUsed == nil || snap.Traffic.NodeUsage.MostUsed.Name != "Local" {
+		t.Fatal("shutdown discarded a slow valid response", requests.Load(), snap.Traffic)
+	}
+}
+
+func TestTrafficLastReadingOnStop(t *testing.T) {
+	for _, mode := range []string{"incomplete", "crash", "outdated"} {
+		t.Run(mode, func(t *testing.T) {
+			var requests atomic.Int32
+			ctrl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/connections/summary" {
+					t.Errorf("unexpected controller request %s", r.URL)
+					w.WriteHeader(400)
+					return
+				}
+				if requests.Add(1) == 1 {
+					fmt.Fprint(w, `{"uploadTotal":17,"downloadTotal":26}`)
+					return
+				}
+				fmt.Fprint(w, `{"uploadTotal":92}`)
+			}))
+			defer ctrl.Close()
+			dir := t.TempDir()
+			svc := cloudTestService(t, dir, "")
+			attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
+			svc.tracker.Start()
+			if _, err := svc.Execute(t.Context(), "getThroughput", nil); err != nil {
+				t.Fatal(err)
+			}
+			wantUp, wantDown := int64(17), int64(26)
+			switch mode {
+			case "crash":
+				svc.mihomo.mu.Lock()
+				svc.mihomo.cmd = nil
+				svc.mihomo.mu.Unlock()
+			case "outdated":
+				// A later successful sample may include an independent counter reset.
+				svc.tracker.flushMu.Lock()
+				svc.tracker.addSample(RuntimeStats{UploadTotal: 9, DownloadTotal: 15}, "next", time.Now())
+				svc.tracker.flushMu.Unlock()
+				wantUp, wantDown = 9, 15
+			}
+			got := callSnapshot(t, svc, "stop", "[]")
+			if mode != "crash" && (requests.Load() != 3 || got.Diagnostics.LastError == "") {
+				t.Fatal("missing retry or warning", requests.Load(), got.Diagnostics.LastError)
+			}
+			callSnapshot(t, svc, "stop", "[]")
+			local := localLedger(dir)
+			if err := local.loadLocal(); err != nil || local.cached.TotalUpload != wantUp || local.cached.TotalDownload != wantDown {
+				t.Fatal("latest valid counters lost or applied twice", local.cached, err)
+			}
+		})
+	}
+}
+
+func TestUsageControllerClock(t *testing.T) {
+	t.Parallel()
+	var samples atomic.Int32
+	var at atomic.Int64
+	ctrl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stamp := time.Now().UnixMilli()
+		at.Store(stamp)
+		const totals = `"uploadTotal":100,"downloadTotal":500`
+		switch samples.Add(1) {
+		case 1:
+			// The controller read the counters before the response stalled.
+			time.Sleep(120 * time.Millisecond)
+			fmt.Fprintf(w, `{%s,"sampledAt":%d}`, totals, stamp)
+		case 2:
+			fmt.Fprintf(w, `{%s}`, totals)
+		default:
+			t.Error("unexpected sample")
+		}
+	}))
+	defer ctrl.Close()
+	svc := cloudTestService(t, t.TempDir(), "")
+	attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
+	read := func() int64 {
+		t.Helper()
+		out, err := svc.Execute(t.Context(), "getThroughput", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(RuntimeStats).SampledAt
+	}
+	if first := read(); first != at.Load() {
+		t.Fatal("throughput timestamp was replaced on delivery", first, at.Load())
+	}
+	started := time.Now().UnixMilli()
+	if second := read(); second < started || second > time.Now().UnixMilli() {
+		t.Fatal("missing clock fallback", second)
+	}
+}
+
+func TestModeTrafficAttribution(t *testing.T) {
+	t.Parallel()
+	var count atomic.Int32
+	ctrl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PATCH" && r.URL.Path == "/configs" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.URL.Path == "/proxies" {
+			fmt.Fprint(w, `{"groups":{"GLOBAL":{"now":"Other"}},"runtime":{"uploadTotal":8}}`)
+			return
+		}
+		if r.URL.Path != "/connections/summary" {
+			t.Errorf("unexpected extra read %s", r.URL)
+			http.Error(w, "unexpected", 400)
+			return
+		}
+		step := count.Add(1)
+		node := "Selected"
+		switch step {
+		case 1, 2, 4, 6:
+			if r.URL.Query().Get("sample") != "final" {
+				t.Error("mode change requested a full sample")
+			}
+		case 3:
+			node = "Balance"
+		case 5:
+			select {
+			case <-r.Context().Done():
+			case <-time.After(time.Second):
+				t.Error("mode switch waited for the full controller timeout")
+			}
+			return
+		}
+		fmt.Fprintf(w, `{"uploadTotal":%d,"downloadTotal":%d,"selected":{%q:%q,"Balance":"","GLOBAL":"Other"}}`, step, step*100, SelectorName, node)
+	}))
+	defer ctrl.Close()
+	svc := cloudTestService(t, t.TempDir(), "")
+	attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
+	svc.tracker.Start()
+	defer svc.tracker.Stop()
+	mode := func(value string) {
+		t.Helper()
+		if err := svc.mihomo.SetMode(t.Context(), value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mode("direct") // settle Selected
+	mode("rule")   // no leaf owns this interval
+	if err := svc.tracker.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	mode("global") // settle Selected
+	mode("rule")   // lost boundary; keep the delta unassigned
+	mode("direct")
+	mode("global")
+	if err := svc.tracker.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// A partial snapshot before selection cannot reset the missing counter.
+	if _, err := svc.mihomo.selectedGroups(t.Context(), nil, svc.tracker.beforeNodeChange("A")); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.tracker.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	svc.traffic.mu.Lock()
+	defer svc.traffic.mu.Unlock()
+	f := svc.traffic.cached
+	if count.Load() != 9 || f.TotalUpload != 9 || f.TotalDownload != 900 ||
+		len(f.NodeUsage) != 2 || f.NodeUsage["Selected"].Download != 200 || f.NodeUsage["Other"].Download != 100 {
+		t.Fatal("unrelated or ambiguous bytes were attributed to a node", count.Load(), f.TotalDownload, f.NodeUsage)
+	}
+}

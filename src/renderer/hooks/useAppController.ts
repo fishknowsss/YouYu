@@ -12,9 +12,9 @@ import type {
   TrafficRegistrationInput,
   UserRuleInput
 } from '../../shared/ipc';
-import { getEffectiveSubscriptionSourceKey, hasActiveSubscriptionSource } from '../../shared/subscription';
+import { useNodeTests } from './useNodeTests';
+import { hasActiveSubscriptionSource } from '../../shared/subscription';
 import {
-  createActionMessage,
   createErrorMessage,
   createNoticeMessage,
   createSuccessMessage,
@@ -30,7 +30,6 @@ import { createAppSnapshotStore } from '../appSnapshotStore';
 import { createUpdateActions } from '../appUpdateActions';
 import type { PageKey, UsageMode } from '../components/AppShell';
 import { setThemePreference } from '../desktop/appearance';
-import { createOperationRequest } from '../operationRequest';
 import type { SettingsTabKey } from '../pages/Settings';
 import { useAppShortcuts } from './useAppShortcuts';
 
@@ -109,7 +108,6 @@ const emptySnapshot: AppSnapshot = {
 };
 
 const actionTimeoutMs = 120000;
-const nodeTestActionTimeoutMs = 10 * 60 * 1000;
 
 type AppApi = NonNullable<Window['youyu']>;
 
@@ -128,7 +126,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const [busyLabel, setBusyLabel] = useState('');
   const [message, setMessage] = useState<ActionMessage>(emptyActionMessage);
   const [settingsMessage, setSettingsMessage] = useState<ActionMessage>(emptyActionMessage);
-  const [testingAllNodes, setTestingAllNodes] = useState(false);
   const [switchingNode, setSwitchingNode] = useState('');
   const [snapshotState, setSnapshotState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [cloudMessage, setCloudMessage] = useState<ActionMessage>(emptyActionMessage);
@@ -143,7 +140,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     []
   );
   const initialSnapshotPromiseRef = useRef<Promise<AppSnapshot> | undefined>(undefined);
-  const nodeSelectionGenerationRef = useRef(0);
   const switchingNodeRef = useRef('');
   const operationRunner = useMemo(
     () =>
@@ -336,64 +332,18 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
           kind: 'start',
           workingMessage: '启动中',
           timeoutLabel: '启动',
-          cancellable: true,
-          cancelNodeTestsOnDispose: true
+          cancellable: true
         }
       );
     },
     [runAction, openSubscription, snapshotStore]
   );
 
-  const testAllNodes = useCallback(async () => {
-    if (!snapshotStore.isMounted()) return;
-    setTestingAllNodes(true);
-    try {
-      const initial = snapshotStore.getSnapshot();
-      const sourceKey = getEffectiveSubscriptionSourceKey(initial);
-      const { subscriptionRevision } = initial;
-      await runAction(
-        (api) =>
-          api.testAllNodes(createOperationRequest(), (changes) => {
-            const current = snapshotStore.getSnapshot();
-            if (
-              current.status !== 'running' ||
-              getEffectiveSubscriptionSourceKey(current) !== sourceKey ||
-              current.subscriptionRevision !== subscriptionRevision
-            )
-              return;
-            let nodes: AppSnapshot['nodes'] | undefined;
-            for (const { index, name, delay, testState } of changes) {
-              const node = current.nodes[index];
-              if (node?.name !== name) continue;
-              nodes ??= current.nodes.slice();
-              nodes[index] = { ...node, testState, delay: testState === 'testing' ? node.delay : delay };
-            }
-            if (nodes) snapshotStore.patch({ nodes });
-          }),
-        '测速完成',
-        {
-          kind: 'test-nodes',
-          workingMessage: '测速中',
-          timeoutMs: nodeTestActionTimeoutMs,
-          timeoutLabel: '测速',
-          cancelNodeTestsOnDispose: true,
-          onTimeout: (api) => void api.cancelNodeTests().catch(() => undefined)
-        }
-      );
-    } finally {
-      if (snapshotStore.isMounted()) setTestingAllNodes(false);
-    }
-  }, [runAction, snapshotStore]);
-
-  const cancelNodeTests = useCallback(async () => {
-    setMessage(createActionMessage('停止中', 'neutral'));
-    await runAction((api) => api.cancelNodeTests(), '已停止', {
-      kind: 'cancel-node-tests',
-      timeoutLabel: '停止测速',
-      clearMessage: false
-    });
-    if (snapshotStore.isMounted()) setTestingAllNodes(false);
-  }, [runAction, snapshotStore]);
+  const { testNode, testAllNodes, cancelNodeTests, testingAllNodes, nodes } = useNodeTests(
+    snapshot,
+    snapshotStore,
+    setMessage
+  );
 
   const selectNode = useCallback(
     async (name: string) => {
@@ -404,8 +354,12 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
       }
       if (switchingNodeRef.current) return;
 
-      const selectionGeneration = ++nodeSelectionGenerationRef.current;
+      const generation = snapshotStore.getGeneration();
       const taskController = new AbortController();
+      const accept = (next: AppSnapshot) =>
+        !taskController.signal.aborted &&
+        snapshotStore.isMounted() &&
+        (snapshotStore.getSnapshot() === next || commitSnapshot(next, generation));
       operationRunner.trackTask(taskController);
       switchingNodeRef.current = name;
       setSwitchingNode(name);
@@ -418,8 +372,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
           undefined,
           taskController.signal
         );
-        if (!snapshotStore.isMounted() || selectionGeneration !== nodeSelectionGenerationRef.current) return;
-        commitSnapshot(next);
+        if (!accept(next)) return;
         const activeNode = next.nodes.find((node) => node.active)?.name || next.currentNode;
         const selected = activeNode === name || next.currentNode === name;
         setMessage(
@@ -430,22 +383,15 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
               : createErrorMessage('切换失败')
         );
       } catch (error) {
-        if (
-          !snapshotStore.isMounted() ||
-          taskController.signal.aborted ||
-          selectionGeneration !== nodeSelectionGenerationRef.current
-        )
+        if (!snapshotStore.isMounted() || taskController.signal.aborted || generation !== snapshotStore.getGeneration())
           return;
         const next = await api.getSnapshot().catch(() => snapshotStore.getSnapshot());
-        if (!snapshotStore.isMounted() || selectionGeneration !== nodeSelectionGenerationRef.current) return;
-        commitSnapshot(next);
+        if (!accept(next)) return;
         setMessage(toActionMessageFromError(error));
       } finally {
         operationRunner.untrackTask(taskController);
-        if (selectionGeneration === nodeSelectionGenerationRef.current) {
-          switchingNodeRef.current = '';
-          if (snapshotStore.isMounted()) setSwitchingNode('');
-        }
+        switchingNodeRef.current = '';
+        if (snapshotStore.isMounted()) setSwitchingNode('');
       }
     },
     [commitSnapshot, operationRunner, snapshotStore]
@@ -455,11 +401,12 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     async (name: string) => {
       const api = window.youyu;
       if (!api?.toggleFavoriteNode) return;
+      const generation = snapshotStore.getGeneration();
       try {
-        const next = await api.toggleFavoriteNode(name);
-        if (snapshotStore.isMounted()) commitSnapshot(next);
+        commitSnapshot(await api.toggleFavoriteNode(name), generation);
       } catch (error) {
-        if (snapshotStore.isMounted()) setMessage(toActionMessageFromError(error));
+        if (snapshotStore.isMounted() && snapshotStore.getGeneration() === generation)
+          setMessage(toActionMessageFromError(error));
       }
     },
     [commitSnapshot, snapshotStore]
@@ -469,8 +416,8 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     async (input: UserRuleInput): Promise<boolean> => {
       const api = window.youyu;
       if (!api?.addUserRule) return false;
-      const next = await api.addUserRule(input);
-      if (snapshotStore.isMounted()) commitSnapshot(next);
+      const generation = snapshotStore.getGeneration();
+      commitSnapshot(await api.addUserRule(input), generation);
       return true;
     },
     [commitSnapshot, snapshotStore]
@@ -480,8 +427,8 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     async (id: string): Promise<boolean> => {
       const api = window.youyu;
       if (!api?.removeUserRule) return false;
-      const next = await api.removeUserRule(id);
-      if (snapshotStore.isMounted()) commitSnapshot(next);
+      const generation = snapshotStore.getGeneration();
+      commitSnapshot(await api.removeUserRule(id), generation);
       return true;
     },
     [commitSnapshot, snapshotStore]
@@ -494,10 +441,10 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
         setSettingsMessage(createErrorMessage('核心接口未加载'));
         return false;
       }
+      const generation = snapshotStore.getGeneration();
       try {
         const next = await api.removeUserRule(id);
-        if (snapshotStore.isMounted()) {
-          commitSnapshot(next);
+        if (snapshotStore.isMounted() && (snapshotStore.getSnapshot() === next || commitSnapshot(next, generation))) {
           setSettingsMessage(createSuccessMessage('已删除规则'));
         }
         return true;
@@ -566,10 +513,9 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
       kind: 'start',
       workingMessage: '启动中',
       timeoutLabel: '启动',
-      cancellable: true,
-      cancelNodeTestsOnDispose: usageMode === 'easy'
+      cancellable: true
     });
-  }, [openSubscription, runAction, snapshotStore, usageMode]);
+  }, [openSubscription, runAction, snapshotStore]);
 
   const connectLocally = useCallback(async () => {
     // The user explicitly opts out here. Never start from a stale snapshot
@@ -625,10 +571,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     [runAction]
   );
 
-  const testNode = useCallback(
-    (name: string) => void runAction((api) => api.testNode(name), '测速完成', { kind: 'test-node' }),
-    [runAction]
-  );
   const subscriptionRequest = useRef<OperationRequest | undefined>(undefined);
   const trackSubscription = useCallback((request: OperationRequest | undefined, work: Promise<AppSnapshot>) => {
     subscriptionRequest.current = request;
@@ -843,7 +785,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     showCloudTab: Boolean(snapshot.cloudEnabled || cloudTabRevealed),
     subscriptionFocusNonce,
     subscriptionFocusKind,
-    snapshot,
+    snapshot: nodes === snapshot.nodes ? snapshot : { ...snapshot, nodes },
     busy,
     operationKind,
     blockingOverlay,

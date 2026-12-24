@@ -36,7 +36,7 @@ func testWindowsPlatform(t *testing.T) (*windowsPlatformAdapter, registry.Key) {
 			t.Error(err)
 		}
 	})
-	return &windowsPlatformAdapter{proxyKey: path, notify: func() error { return nil }}, k
+	return &windowsPlatformAdapter{proxyKey: path, notify: func() error { return nil }, writeProxy: writeProxyValue}, k
 }
 
 func TestWindowsDeviceSeedAtRest(t *testing.T) {
@@ -123,7 +123,7 @@ func TestWindowsProxyRestoresOnlyOwnedFields(t *testing.T) {
 	if err := p.EnableSystemProxy(ctx, path, 50432); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.RefreshSystemProxy(ctx, 50432); err != nil {
+	if err := p.verifyOwnedProxy(ctx, path, 50432); err != nil {
 		t.Fatal(err)
 	}
 	if got, _, _ := k.GetStringValue("ProxyServer"); got != "127.0.0.1:50432" {
@@ -147,7 +147,7 @@ func TestWindowsProxyRestoresOnlyOwnedFields(t *testing.T) {
 	if err := k.SetStringValue("ProxyServer", "user-selected"); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.RefreshSystemProxy(ctx, 50433); err == nil {
+	if err := p.verifyOwnedProxy(ctx, path, 50433); err == nil {
 		t.Fatal("reported success after user switched proxy")
 	}
 	if err := p.RestoreSystemProxy(ctx, path); err != nil {
@@ -787,5 +787,142 @@ func TestWindowsRetryableRenameErrorsAndReverseRestoreOrder(t *testing.T) {
 		if isVirtualLANInterface(phys) {
 			t.Fatalf("physical interface %q was misclassified as virtual", phys)
 		}
+	}
+}
+
+func TestWindowsProxyPartialClaimRollsBackWithFreshContext(t *testing.T) {
+	for _, failAt := range []string{"ProxyServer", "ProxyOverride", "ProxyEnable", "notify"} {
+		t.Run(failAt, func(t *testing.T) {
+			p, key := testWindowsPlatform(t)
+			s := &Service{platform: p, proxyRec: filepath.Join(t.TempDir(), "owner.json")}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			before, err := p.proxyFingerprint(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fault := errors.New("fault after write")
+			inject := func(step string) error {
+				if step == failAt && ctx.Err() == nil {
+					cancel()
+					return fault
+				}
+				return nil
+			}
+			p.writeProxy = func(k registry.Key, name string, v proxyValue) error {
+				if err := writeProxyValue(k, name, v); err != nil {
+					return err
+				}
+				return inject(name)
+			}
+			p.notify = func() error { return inject("notify") }
+			if err := s.enableSystemProxy(ctx, 50432, true); !errors.Is(err, fault) {
+				t.Fatal("missed partial claim", err)
+			}
+			after, err := p.proxyFingerprint(t.Context())
+			if err != nil || before != after || s.hasProxyOwnershipRecord() || s.recoveryNeeded || s.systemProxyActive {
+				state, _ := readProxyState(key)
+				t.Fatalf("rollback failed after %s: %+v %v", failAt, state, err)
+			}
+		})
+	}
+}
+
+func TestWindowsProxyRestoreRetryProtectsDisabledServerAndUserEdits(t *testing.T) {
+	p, key := testWindowsPlatform(t)
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "owner.json")
+	if err := key.SetStringValue("ProxyServer", "disabled.invalid:8000"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := p.proxyFingerprint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.EnableSystemProxy(ctx, path, 50432); err != nil {
+		t.Fatal(err)
+	}
+	fault := errors.New("simulated failure")
+	p.notify = func() error { return fault }
+	if err := p.verifyOwnedProxy(ctx, path, 50432); err != nil {
+		t.Fatalf("read-only check attempted a notification: %v", err)
+	}
+	p.writeProxy = func(k registry.Key, name string, v proxyValue) error {
+		if name == "ProxyEnable" {
+			return fault
+		}
+		return writeProxyValue(k, name, v)
+	}
+	if err := p.RestoreSystemProxy(ctx, path); !errors.Is(err, fault) {
+		t.Fatal(err)
+	}
+	if got, _, err := key.GetStringValue("ProxyServer"); err != nil || got != "127.0.0.1:50432" {
+		t.Fatal("re-enabled a previously disabled destination", got, err)
+	}
+	if _, _, err := key.GetStringValue("ProxyOverride"); !errors.Is(err, registry.ErrNotExist) {
+		t.Fatal("blocked independent override restore", err)
+	}
+	p.writeProxy = writeProxyValue
+	if err := p.RestoreSystemProxy(ctx, path); !errors.Is(err, fault) {
+		t.Fatal(err)
+	}
+	rec, err := readProxyJournal(path)
+	if err != nil || !rec.NotifyPending {
+		t.Fatal("missing notification retry", err)
+	}
+	if got, err := p.proxyFingerprint(ctx); err != nil || got != before {
+		t.Fatal("registry not restored", err)
+	}
+	// A user can choose this same bypass list after our writes succeeded.
+	override := proxyTarget(50432)["ProxyOverride"].Text
+	if err := key.SetStringValue("ProxyOverride", override); err != nil {
+		t.Fatal(err)
+	}
+	p.notify = func() error { return nil }
+	if err := p.RestoreSystemProxy(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := key.GetStringValue("ProxyOverride"); err != nil || got != override {
+		t.Fatal("lost user edit", err)
+	}
+	if _, err := p.proxyFingerprint(ctx); err == nil {
+		t.Fatal("restart accepted a manual edit during restore")
+	}
+	if err := p.EnableSystemProxy(context.WithValue(ctx, proxyFingerprintKey{}, before), path, 50432); err == nil {
+		t.Fatal("restart reclaimed changed proxy")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("stale journal", err)
+	}
+}
+
+func TestWindowsRetryReleasesCompletedFields(t *testing.T) {
+	p, key := testWindowsPlatform(t)
+	path := filepath.Join(t.TempDir(), "proxy.json")
+	if err := p.EnableSystemProxy(t.Context(), path, 50432); err != nil {
+		t.Fatal(err)
+	}
+	p.writeProxy = func(k registry.Key, name string, v proxyValue) error {
+		if name == "ProxyServer" {
+			return nil
+		} // acknowledged without changing the registry
+		return writeProxyValue(k, name, v)
+	}
+	if err := p.RestoreSystemProxy(t.Context(), path); err == nil {
+		t.Fatal("lost a pending destination after failed readback")
+	}
+	override := proxyTarget(50432)["ProxyOverride"].Text
+	if err := key.SetStringValue("ProxyOverride", override); err != nil {
+		t.Fatal(err)
+	}
+	p.writeProxy = writeProxyValue
+	if err := p.RestoreSystemProxy(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := key.GetStringValue("ProxyOverride"); err != nil || got != override {
+		t.Fatal("reclaimed user bypass list", got, err)
+	}
+	if _, _, err := key.GetStringValue("ProxyServer"); !errors.Is(err, registry.ErrNotExist) {
+		t.Fatal("destination not restored", err)
 	}
 }

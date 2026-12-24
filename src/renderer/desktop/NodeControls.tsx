@@ -87,8 +87,10 @@ export function extractNodeRegion(name: string): { key: string; label: string } 
 export function buildRegionTabs(nodes: ProxyNode[]): NodeRegionTab[] {
   const counts = new Map<string, { label: string; count: number }>();
   let favoriteCount = 0;
+  let total = 0;
   for (const node of nodes) {
     if (isStrategyGroupNode(node)) continue;
+    total++;
     if (node.favorite) favoriteCount += 1;
     const region = extractNodeRegion(node.name);
     if (!region) continue;
@@ -98,7 +100,7 @@ export function buildRegionTabs(nodes: ProxyNode[]): NodeRegionTab[] {
   }
   if (counts.size < 2 && favoriteCount === 0) return [];
   const orderedKeys = [...regionMatchers.map((item) => item.key), 'other'];
-  const tabs: NodeRegionTab[] = [{ key: 'all', label: '全部', count: nodes.length }];
+  const tabs: NodeRegionTab[] = [{ key: 'all', label: '全部', count: total }];
   if (favoriteCount > 0) {
     tabs.push({ key: 'favorites', label: '已收藏', count: favoriteCount });
   }
@@ -129,9 +131,7 @@ export function sortNodes(nodes: ProxyNode[], sort: NodeSort): ProxyNode[] {
   const hasFavorite = nodes.some((node) => Boolean(node.favorite) && !isStrategyGroupNode(node));
   if (sort !== 'delay' && !hasFavorite) return nodes;
   return nodes.slice().sort((a, b) => {
-    const groupDiff = nodeGroupRank(a) - nodeGroupRank(b);
-    if (groupDiff) return groupDiff;
-    if (sort !== 'delay') return 0;
+    if (sort !== 'delay') return nodeGroupRank(a) - nodeGroupRank(b);
     const rank = delayRank(a);
     const diff = rank - delayRank(b);
     if (diff || rank !== 0) return diff;
@@ -144,7 +144,7 @@ export function findFastestNodeName(nodes: ProxyNode[]): string | undefined {
   let bestName: string | undefined;
   let bestDelay = Number.POSITIVE_INFINITY;
   for (const node of nodes) {
-    if (isStrategyGroupNode(node) || node.testState === 'failed') continue;
+    if (isStrategyGroupNode(node) || node.testState === 'failed' || node.testState === 'testing') continue;
     if (typeof node.delay !== 'number' || node.delay <= 0) continue;
     validCount += 1;
     if (node.delay < bestDelay) {

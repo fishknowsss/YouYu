@@ -444,7 +444,7 @@ func (m *MihomoProcess) autoBatch(parent context.Context, generation uint64, bat
 	for i, node := range batch {
 		index := (i + turn) % len(targets)
 		go func() {
-			delay, _ := m.measureDelay(ctx, generation, node.Name, timeoutMs, targets[index:index+1])
+			delay, _ := m.measureDelay(ctx, generation, node.Name, timeoutMs, targets[index:index+1], false)
 			done <- delay != nil
 		}()
 	}
@@ -492,6 +492,9 @@ type automaticChoice struct {
 // Both explicit and passive choices must still own the same operation,
 // subscription and policy when they reacquire it.
 func (s *Service) runAutomaticLocked(parent context.Context, choice automaticChoice) (AppSnapshot, error) {
+	if s.hasNodeTestsLocked() {
+		return AppSnapshot{}, errDelayBusy
+	}
 	failed := choice.failed
 	cloud := s.cloud.Load()
 	policy := ResolveNodeSelectionPolicy(cloud.active().Config)

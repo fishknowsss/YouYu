@@ -6,11 +6,11 @@
   --line-height-caption: 16px;
   --font-size-body-small: 13px;
   --line-height-body-small: 18px;
-  --font-size-body: 15px;
+  --font-size-body: 14px;
   --line-height-body: 20px;
-  --font-size-action: 15px;
+  --font-size-action: 14px;
   --line-height-action: 20px;
-  --font-size-title-small: 17px;
+  --font-size-title-small: 16px;
   --line-height-title-small: 22px;
   --font-weight-bold: 700;
   --radius-panel: 16px;
@@ -19,6 +19,10 @@
   --radius-pill: 6px;
   --radius-full: 999px;
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --pro-down: #2177eb;
+  --pro-up: #008e79;
+  --pro-down-ink: #125cbf;
+  --pro-up-ink: #00715e;
   --ink: #20192a;
   --ink-soft: #4a4255;
   --muted: #70677a;
@@ -47,8 +51,6 @@
   --header-action-height: 40px;
   --header-action-width: 112px;
   --header-action-gap: 8px;
-  --dashboard-panel-padding-x: 14px;
-  --dashboard-panel-padding-y: 12px;
   --route-test-scrollbar-gutter: 10px;
   color: var(--ink);
   background: var(--surface);
@@ -60,6 +62,13 @@
   font-feature-settings:
     'tnum' 1,
     'cv05' 1;
+}
+
+[data-theme='dark'] {
+  --pro-down: #62acff;
+  --pro-up: #41d6b5;
+  --pro-down-ink: #81bcff;
+  --pro-up-ink: #62dec2;
 }
 
 html[data-platform='windows'] {

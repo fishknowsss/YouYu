@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 
-import React from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -14,13 +13,14 @@ import {
   type OperationKind
 } from '../../src/renderer/actionMessages';
 import { getActionErrorMessage, withTimeout } from '../../src/renderer/appActions';
-import type { AppSnapshot } from '../../src/shared/ipc';
+import type { AppSnapshot, NodeTestChange, NodeDelayResult } from '../../src/shared/ipc';
 import { CloudTab } from '../../src/renderer/components/settings/CloudTab';
 import { CloudConfigForm } from '../../src/renderer/desktop/CloudForms';
 import { PowerButton } from '../../src/renderer/desktop/PowerButton';
 import { AppShell } from '../../src/renderer/components/AppShell';
 import { type AppController, useAppController } from '../../src/renderer/hooks/useAppController';
 import { Home } from '../../src/renderer/pages/Home';
+import { liveBusiness } from '../../src/renderer/desktop/business';
 import { DemoMacTitlebar } from '../../site/demo-mac-titlebar';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -1086,6 +1086,7 @@ describe('advanced home diagnostics', () => {
     document.body.append(container);
     root = createRoot(container);
     const snapshot = {
+      ...createRegisteredRendererSnapshot(),
       status: 'running',
       currentNode: '自动选择',
       traffic: {
@@ -1147,6 +1148,7 @@ describe('advanced home diagnostics', () => {
     document.body.append(container);
     root = createRoot(container);
     const snapshot = {
+      ...createRegisteredRendererSnapshot(),
       status: 'failed',
       currentNode: '自动选择',
       traffic: {
@@ -1277,4 +1279,191 @@ describe('advanced home diagnostics', () => {
       [...(modeButton?.querySelectorAll('span') ?? [])].every((span) => span.getAttribute('aria-hidden') === 'true')
     ).toBe(true);
   });
+});
+
+it('isolates per-node requests, batch progress, replacement and unmount even when names repeat', async () => {
+  const old: AppSnapshot = {
+    ...createRegisteredRendererSnapshot(),
+    currentNode: 'JP',
+    nodes: [
+      { name: 'JP', delay: 51, testState: 'tested' },
+      { name: 'HK', delay: 25, testState: 'tested' }
+    ]
+  };
+  const a = deferred<NodeDelayResult>();
+  const b = deferred<NodeDelayResult>();
+  const all = deferred<AppSnapshot>();
+  const single = vi
+    .fn()
+    .mockReturnValueOnce(a.promise)
+    .mockReturnValueOnce(b.promise)
+    .mockReturnValue(new Promise(() => {}));
+  const batch = vi.fn().mockReturnValue(all.promise);
+  let replace!: (snapshot: AppSnapshot) => void;
+  const cancelOperation = vi.fn(async () => true);
+  Object.defineProperty(window, 'youyu', {
+    configurable: true,
+    value: {
+      getSnapshot: async () => old,
+      onSnapshotUpdated(fn: typeof replace) {
+        replace = fn;
+        return () => {};
+      },
+      testNode: single,
+      testAllNodes: batch,
+      cancelOperation
+    }
+  });
+  let app!: AppController;
+  function Probe() {
+    app = useAppController();
+    return null;
+  }
+  root = createRoot(document.createElement('div'));
+  await act(async () => root?.render(<Probe />));
+  await act(async () => {
+    app.testNode('JP');
+    app.testNode('HK');
+    app.testAllNodes();
+  });
+  expect(app.busy).toBe(false);
+  expect(batch).not.toHaveBeenCalled();
+  await act(async () => {
+    b.resolve({ name: 'HK', delay: 82, testState: 'tested' });
+    app.setPage('home');
+  });
+  expect(app.snapshot.nodes[0].testState).toBe('testing');
+  expect(app.snapshot.nodes[1].delay).toBe(82);
+  await act(async () => {
+    app.testNode('JP');
+    a.resolve({ name: 'JP', delay: 8, testState: 'tested' });
+  });
+  expect(cancelOperation).toHaveBeenCalledExactlyOnceWith(single.mock.calls[0][1].requestId);
+  expect(app.snapshot.nodes[0].delay).toBe(51);
+  await act(async () => {
+    app.testAllNodes();
+    app.testAllNodes();
+  });
+  expect(batch).toHaveBeenCalledOnce();
+  expect(app.snapshot.nodes.every((node) => !node.delay && !node.testState)).toBe(true);
+  const progress: (changes: NodeTestChange[]) => void = batch.mock.calls[0][1];
+  await act(async () => progress([{ name: 'JP', index: 0, delay: 77, testState: 'tested' }]));
+  const firstResult = app.snapshot.nodes;
+  await act(async () =>
+    progress([
+      { name: 'JP', index: 0, testState: 'testing' },
+      { name: 'JP', index: 0, delay: 39, testState: 'tested' }
+    ])
+  );
+  expect(app.snapshot.nodes).toBe(firstResult);
+  expect(app.snapshot.nodes[0].delay).toBe(77);
+  const next = { ...old, subscriptionRevision: 123, activeSubscriptionId: 'second' };
+  await act(async () => replace(next));
+  await act(async () => {
+    progress([{ name: 'JP', index: 0, delay: 97, testState: 'tested' }]);
+    all.resolve({ ...old, nodes: [{ name: 'JP', delay: 7 }] });
+  });
+  expect(app.snapshot.nodes).toEqual(next.nodes);
+  expect(app.testingAllNodes).toBe(false);
+  expect(cancelOperation).toHaveBeenCalledWith(batch.mock.calls[0][0].requestId);
+  await act(async () => app.testNode('HK'));
+  await act(async () => root?.unmount());
+  root = undefined;
+  expect(cancelOperation).toHaveBeenCalledTimes(3);
+  expect(cancelOperation).toHaveBeenLastCalledWith(single.mock.calls[2][1].requestId);
+});
+
+it('preserves completed probes across delayed snapshots without refreshing or replaying old actions after a stop', async () => {
+  vi.useFakeTimers();
+  const dispose: Array<() => void> = [];
+  const start = createRegisteredRendererSnapshot();
+  const old: AppSnapshot = {
+    ...start,
+    currentNode: 'JP',
+    nodeHealth: { ...start.nodeHealth, nodeName: 'JP' },
+    nodesRevision: 10,
+    nodes: [{ name: 'JP', delay: 40, testState: 'tested' }, { name: 'HK' }]
+  };
+  const lateRead = deferred<AppSnapshot>();
+  const lateFavorite = deferred<AppSnapshot>();
+  const selection = deferred<AppSnapshot>();
+  const staleFavorite = deferred<AppSnapshot>();
+  const batch = deferred<AppSnapshot>();
+  const single = deferred<NodeDelayResult>();
+  const call = vi
+    .fn()
+    .mockResolvedValueOnce(old)
+    .mockReturnValueOnce(single.promise)
+    .mockResolvedValueOnce({ ...old, nodes: [] })
+    .mockReturnValueOnce(lateRead.promise)
+    .mockReturnValueOnce(batch.promise)
+    .mockReturnValueOnce(lateFavorite.promise)
+    .mockReturnValueOnce(selection.promise)
+    .mockReturnValueOnce(staleFavorite.promise)
+    .mockResolvedValueOnce({ ...old, nodesRevision: undefined, status: 'stopped', nodes: [] });
+  const api = liveBusiness(call, dispose);
+  Object.defineProperty(window, 'youyu', { configurable: true, value: api });
+  let app!: AppController;
+  function Probe() {
+    app = useAppController();
+    return null;
+  }
+  try {
+    root = createRoot(document.createElement('div'));
+    await act(async () => root?.render(<Probe />));
+    await act(async () => {
+      app.testNode('JP');
+      await api.getSnapshot();
+    });
+    expect(app.snapshot.nodes[0].testState).toBe('testing');
+    await act(async () => {
+      void api.getSnapshot();
+      single.resolve({ name: 'JP', delay: 14, testState: 'tested' });
+    });
+    expect(app.snapshot.nodes[0].delay).toBe(14);
+    await act(async () => lateRead.resolve({ ...old, nodes: [] }));
+    expect(app.snapshot.nodes[0].delay).toBe(14);
+    expect(app.snapshot.nodeHealth.delay).toBe(14);
+    expect(old.nodes[0].delay).toBe(40);
+    await act(async () => {
+      app.testAllNodes();
+      void app.toggleFavoriteNode('HK');
+      batch.resolve({
+        ...old,
+        nodesRevision: 13,
+        nodes: [
+          { name: 'JP', testState: 'failed' },
+          { name: 'HK', testState: 'tested', delay: 23 }
+        ]
+      });
+    });
+    expect(app.snapshot.nodes[1].delay).toBe(23);
+    await act(async () =>
+      lateFavorite.resolve({
+        ...old,
+        nodesRevision: 12,
+        nodes: [old.nodes[0], { name: 'HK', favorite: true }]
+      })
+    );
+    expect(app.snapshot.nodes[0].delay).toBeUndefined();
+    expect(app.snapshot.nodeHealth.delayStatus).toBe('failed');
+    expect(app.snapshot.nodes[1]).toMatchObject({ delay: 23, favorite: true });
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(call).toHaveBeenCalledTimes(6);
+    await act(async () => {
+      void app.selectNode('HK');
+      void app.toggleFavoriteNode('JP');
+      await api.stop();
+    });
+    await act(async () => {
+      staleFavorite.resolve(old);
+      selection.resolve({ ...old, currentNode: 'HK' });
+    });
+    expect(app.snapshot.status).toBe('stopped');
+    expect(app.snapshot.nodes).toEqual([]);
+    expect(app.switchingNode).toBe('');
+  } finally {
+    dispose.forEach((off) => off());
+    vi.useRealTimers();
+  }
 });

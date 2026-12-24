@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { RuntimeStats } from '../../shared/ipc';
-import type { RateSample } from '../components/HomeNetworkOverview';
 
-export type ThroughputBuffer = { samples: RateSample[] };
+export const RATE_WINDOW_MS = 60_000;
+export const RATE_GAP_MS = 3500;
+export type RateSample = { at: number; down: number; up: number; breakBefore?: boolean };
+export type ThroughputBuffer = { samples: RateSample[]; counters?: RuntimeStats };
 
 export function nextRateSample(prev: RuntimeStats, next: RuntimeStats): RateSample | undefined {
   const at = next.sampledAt;
@@ -10,7 +12,7 @@ export function nextRateSample(prev: RuntimeStats, next: RuntimeStats): RateSamp
   const elapsed = at - prev.sampledAt;
   const down = next.downloadTotal - prev.downloadTotal;
   const up = next.uploadTotal - prev.uploadTotal;
-  if (elapsed < 200 || elapsed > 3500 || down < 0 || up < 0) return;
+  if (elapsed < 200 || elapsed > RATE_GAP_MS || down < 0 || up < 0 || !Number.isFinite(down + up)) return;
   return { at, down: (down * 1000) / elapsed, up: (up * 1000) / elapsed };
 }
 
@@ -22,47 +24,66 @@ export function useThroughput(running: boolean, buffer?: ThroughputBuffer) {
       setChart({ samples: [], now: 0 });
       return;
     }
-    let active = true;
     let epoch = 0;
     let timer: number | undefined;
-    let prev: RuntimeStats | undefined;
     let history = buffer?.samples ?? [];
-    const publish = (now: number, point?: RateSample) => {
-      history = history.filter((sample) => sample.at > now - 60000 && sample.at <= now);
+    let counters = buffer?.counters;
+    const publish = (point?: RateSample) => {
+      const now = Date.now();
+      history = history.filter((sample) => sample.at > now - RATE_WINDOW_MS && sample.at <= now);
       if (point) history.push(point);
-      if (buffer) buffer.samples = history;
-      setChart({ samples: history, now });
-    };
-    const poll = async (token: number) => {
-      if (!active || document.hidden || token !== epoch) return;
-      try {
-        const next = await read();
-        if (!active || document.hidden || token !== epoch) return;
-        const point = prev && nextRateSample(prev, next);
-        if (prev && (next.downloadTotal < prev.downloadTotal || next.uploadTotal < prev.uploadTotal)) history = [];
-        prev = next;
-        publish(next.sampledAt ?? Date.now(), point);
-      } catch {
-        if (!active || token !== epoch) return;
-        prev = undefined;
-        publish(Date.now());
+      if (buffer) {
+        buffer.samples = history;
+        buffer.counters = counters;
       }
-      if (active && !document.hidden && token === epoch) timer = window.setTimeout(() => void poll(token), 1000);
+      const samples = history;
+      setChart((current) => (samples.length || current.samples.length ? { samples, now } : current));
     };
     const resume = () => {
-      window.clearTimeout(timer);
-      prev = undefined;
-      epoch++;
-      if (!document.hidden) {
-        publish(Date.now());
-        void poll(epoch);
-      }
+      window.clearInterval(timer);
+      const token = ++epoch;
+      if (document.hidden) return;
+      let pending = false;
+      let prev: RuntimeStats | undefined;
+      let gap = true;
+      const poll = async () => {
+        if (pending) {
+          publish();
+          return;
+        }
+        pending = true;
+        let next: RuntimeStats | undefined;
+        try {
+          next = await read();
+        } catch {
+          next = undefined;
+        }
+        pending = false;
+        if (token !== epoch || document.hidden) return;
+        const now = Date.now();
+        if (!next?.sampledAt || next.sampledAt > now || now - next.sampledAt > RATE_GAP_MS) {
+          prev = undefined;
+          publish();
+          return;
+        }
+        if (counters && (next.downloadTotal < counters.downloadTotal || next.uploadTotal < counters.uploadTotal)) {
+          history = [];
+        }
+        const point = prev && nextRateSample(prev, next);
+        if (point && gap && history.length) point.breakBefore = true;
+        gap = !point;
+        prev = counters = next;
+        publish(point);
+      };
+      publish();
+      void poll();
+      timer = window.setInterval(poll, 1000);
     };
     document.addEventListener('visibilitychange', resume);
     resume();
     return () => {
-      active = false;
-      window.clearTimeout(timer);
+      epoch++;
+      window.clearInterval(timer);
       document.removeEventListener('visibilitychange', resume);
     };
   }, [running, buffer]);

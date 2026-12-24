@@ -14,7 +14,8 @@ import (
 
 func TestSharedGroupMembers(t *testing.T) {
 	groups := map[string]mihomoProxyItem{
-		"small": {Type: "Selector", All: []string{"a", "a", "DIRECT", "剩余流量：20G"}},
+		"empty": {Type: "URLTest"},
+		"small": {Type: "Selector", All: []string{"empty", "a", "a", "DIRECT", "剩余流量：20G"}},
 		"large": {Type: "Selector", All: []string{"b", "small", "自动选择", "c"}},
 		"自动选择":  {Type: "URLTest", All: []string{"small", "d", "自动选择"}},
 		"other": {Type: "Selector", All: []string{"small", "d", "REJECT"}},
@@ -52,6 +53,50 @@ func TestCatalogRowsStayImmutable(t *testing.T) {
 	}
 	if testing[0].TestState != "testing" || canceled[0].TestState != "" || canceled[0].Delay != 42 || failed[0].TestState != "failed" || failed[0].Delay != 0 {
 		t.Fatal("transient progress leaked or new delay lost")
+	}
+}
+
+func TestLiveRepeatedNodeNames(t *testing.T) {
+	t.Parallel()
+	const sub = `proxies:
+  - {name: HK, type: direct}
+  - {name: HK, type: direct}
+  - {name: "HK (节点)", type: direct}
+proxy-groups:
+  - {name: 节点选择, type: select, proxies: [HK, HK, "HK (节点)"]}
+rules: ["MATCH,节点选择"]`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sub" {
+			fmt.Fprint(w, sub)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+	s, _ := realCore(t, server.URL)
+	s.mihomo.customDelayTargets = []string{server.URL + "/probe"}
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile = server.URL+"/sub", "subscription"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	snap := callSnapshot(t, s, "start", "[]")
+	if len(snap.Nodes) != 3 {
+		t.Fatal("lost duplicate", snap.Nodes)
+	}
+	const alias = "HK (节点 2)"
+	selected := callSnapshot(t, s, "selectNode", `["HK (节点 2)"]`)
+	if selected.CurrentNode != alias {
+		t.Fatal("wrong selected duplicate", selected.Nodes)
+	}
+	if _, err := s.testNode(t.Context(), alias, nil); err != nil {
+		t.Fatal(err)
+	}
+	after := callSnapshot(t, s, "getSnapshot", "[]")
+	for _, node := range after.Nodes {
+		if (node.Name == alias) != (node.TestState == "tested" && node.Delay > 0) {
+			t.Fatal("ambiguous probe", after.Nodes)
+		}
 	}
 }
 

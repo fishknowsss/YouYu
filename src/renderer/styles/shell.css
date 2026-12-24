@@ -376,7 +376,7 @@ a:focus-visible,
 .workspace-header h1 {
   margin: 0;
   color: var(--ink);
-  font-size: 25px;
+  font-size: 16px;
   line-height: 1.08;
   letter-spacing: 0;
 }
@@ -431,25 +431,10 @@ a:focus-visible,
   background: var(--accent-strong);
 }
 
-.section-label,
 .status-badge {
   display: inline-flex;
   align-items: center;
-  width: fit-content;
-  min-height: 26px;
   padding: 0 10px;
-  border-radius: var(--radius-full);
-}
-
-.section-label {
-  color: var(--accent);
-  background: var(--accent-soft);
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-bold);
-  line-height: var(--line-height-caption);
-}
-
-.status-badge {
   width: var(--header-action-width);
   height: var(--header-action-height);
   min-height: var(--header-action-height);
@@ -464,9 +449,7 @@ a:focus-visible,
 
 .nav-list button,
 .node-mode-toggle button,
-.mode-strip button,
-.dashboard-panel-heading span,
-.runtime-metric .label {
+.mode-strip button {
   white-space: nowrap;
 }
 
@@ -529,7 +512,7 @@ a:focus-visible,
 .renderer-snapshot-state h1 {
   margin: 0;
   color: var(--ink);
-  font-size: 22px;
+  font-size: 16px;
 }
 
 .renderer-snapshot-state p {
@@ -562,7 +545,7 @@ a:focus-visible,
 }
 
 .renderer-error-state h1 {
-  font-size: 22px;
+  font-size: 16px;
 }
 
 .renderer-error-state p {
@@ -623,76 +606,3 @@ a:focus-visible,
 }
 
 /* Shared compact custom rule chip (Connections + Settings NetworkTab) */
-.user-rule-chip {
-  flex: none;
-  max-width: 240px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 5px 0 4px;
-  border: 1px solid var(--mac-btn-border, var(--line));
-  border-radius: var(--radius-pill);
-  background: var(--panel);
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-}
-
-.user-rule-action {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 16px;
-  padding: 0 5px;
-  border-radius: 4px;
-  font-style: normal;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-}
-
-.user-rule-chip.is-direct .user-rule-action {
-  color: var(--success);
-  background: #e8f6ef;
-}
-
-.user-rule-chip.is-proxy .user-rule-action {
-  color: var(--accent-strong);
-  background: var(--accent-soft);
-}
-
-.user-rule-chip.is-reject .user-rule-action {
-  color: var(--danger);
-  background: #fdeef3;
-}
-
-.user-rule-value {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.user-rule-remove {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.user-rule-remove:hover:not(:disabled) {
-  color: var(--danger);
-  background: var(--danger-soft);
-}

@@ -1,5 +1,4 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, type ComponentType } from 'react';
-import { getEffectiveSubscriptionSourceKey } from '../shared/subscription';
 import { AppShell, type PageKey, type UsageMode } from './components/AppShell';
 import { UserNoticeBanner } from './components/UserNoticeBanner';
 import { BandwidthResults } from './desktop/NodeBandwidth';
@@ -10,7 +9,7 @@ import { Connections } from './pages/Connections';
 import { Home } from './pages/Home';
 import { NodeSelect } from './pages/NodeSelect';
 import { Settings } from './pages/Settings';
-import { TestPage } from './pages/TestPage';
+import { TestPage, useConnectivityCacheLifecycle } from './pages/TestPage';
 
 const PetPreviewPage = lazy(async () => {
   const module = await import('./pages/PetPreviewPage');
@@ -30,6 +29,7 @@ export function App({
   initialThroughput
 }: { Titlebar?: ComponentType<TitlebarProps>; demo?: boolean; initialThroughput?: RateSample[] } = {}) {
   const controller = useAppController({ demo });
+  useConnectivityCacheLifecycle(controller.snapshot);
   const running = controller.snapshot.status === 'running';
   const throughput = useMemo(
     () => (running ? { samples: demo ? (initialThroughput ?? []) : [] } : undefined),
@@ -95,33 +95,30 @@ export function App({
         onAdvancedUnlock={controller.handleAdvancedUnlockClick}
         onCloudRequest={demo || controller.busy ? undefined : controller.openCloud}
       >
-        {controller.page === 'home' && (
-          <Home
-            throughput={throughput}
-            usageMode={controller.usageMode}
-            snapshot={controller.snapshot}
-            busy={controller.busy}
-            operationKind={controller.operationKind}
-            busyLabel={controller.busyLabel}
-            message={controller.message}
-            onQuickStart={controller.quickStart}
-            onStart={controller.start}
-            onStop={controller.stop}
-            onRepair={controller.repair}
-            onModeChange={controller.setMode}
-            onStrategyChange={controller.selectStrategy}
-            onOpenNodes={controller.openNodes}
-            onOpenConnections={controller.openConnections}
-            onOpenSubscription={controller.openSubscription}
-            onUsageModeChange={controller.changeUsageMode}
-            onCheckUpdate={controller.checkForUpdates}
-            onInstallUpdate={controller.installUpdate}
-          />
-        )}
-        <BandwidthResults
-          revision={controller.snapshot.subscriptionRevision}
-          source={getEffectiveSubscriptionSourceKey(controller.snapshot)}
-        >
+        <BandwidthResults snapshot={controller.snapshot}>
+          {controller.page === 'home' && (
+            <Home
+              throughput={throughput}
+              usageMode={controller.usageMode}
+              snapshot={controller.snapshot}
+              busy={controller.busy}
+              operationKind={controller.operationKind}
+              busyLabel={controller.busyLabel}
+              message={controller.message}
+              onQuickStart={controller.quickStart}
+              onStart={controller.start}
+              onStop={controller.stop}
+              onRepair={controller.repair}
+              onModeChange={controller.setMode}
+              onStrategyChange={controller.selectStrategy}
+              onOpenNodes={controller.openNodes}
+              onOpenConnections={controller.openConnections}
+              onOpenSubscription={controller.openSubscription}
+              onUsageModeChange={controller.changeUsageMode}
+              onCheckUpdate={controller.checkForUpdates}
+              onInstallUpdate={controller.installUpdate}
+            />
+          )}
           {controller.page === 'nodes' && (
             <NodeSelect
               snapshot={controller.snapshot}
@@ -139,15 +136,15 @@ export function App({
               onCancelRefresh={controller.cancelRefresh}
             />
           )}
+          {controller.page === 'connections' && (
+            <Connections
+              snapshot={controller.snapshot}
+              onAddUserRule={controller.addUserRule}
+              onRemoveUserRule={controller.removeUserRule}
+            />
+          )}
+          {controller.page === 'test' && <TestPage snapshot={controller.snapshot} />}
         </BandwidthResults>
-        {controller.page === 'connections' && (
-          <Connections
-            snapshot={controller.snapshot}
-            onAddUserRule={controller.addUserRule}
-            onRemoveUserRule={controller.removeUserRule}
-          />
-        )}
-        {controller.page === 'test' && <TestPage snapshot={controller.snapshot} />}
         {controller.page === 'petPreview' && (
           <Suspense
             fallback={

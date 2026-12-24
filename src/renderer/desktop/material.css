@@ -110,7 +110,7 @@ html:is(.youyu-desktop, .youyu-desktop-notice) {
   --font-size-body-small: 12px;
   --font-size-body: 14px;
   --font-size-action: 14px;
-  --font-size-title-small: 17px;
+  --font-size-title-small: 16px;
   --font-weight-bold: 600;
   color-scheme: light;
   accent-color: var(--accent);
@@ -208,7 +208,7 @@ html[data-platform='windows']:is(.youyu-desktop, .youyu-desktop-notice) {
   letter-spacing: -0.01em;
 }
 :is(.youyu-desktop, .youyu-desktop-notice) .user-notice-copy p {
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
   color: var(--ink-soft);
 }

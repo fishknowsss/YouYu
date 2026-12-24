@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import React, { act } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
@@ -190,7 +190,8 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
     );
     expect(container.textContent).toContain('主线路订阅');
     expect(container.textContent).toContain('自建备用节点');
-    expect(container.textContent).toContain('42.5GB / 100GB');
+    expect(container.textContent).toContain('剩余 57.5GB / 100GB');
+    expect(container.querySelector<HTMLElement>('.subscription-quota-bar > span')?.style.width).toBe('57%');
 
     const activateSecondary = container.querySelector<HTMLButtonElement>('button[aria-label="启用 自建备用节点"]');
     await act(async () => activateSecondary?.click());

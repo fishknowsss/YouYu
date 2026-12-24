@@ -10,6 +10,7 @@ import (
 
 	"github.com/metacubex/chi/render"
 	"github.com/metacubex/http"
+	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
@@ -23,12 +24,25 @@ type desktopGroupState struct {
 
 func desktopDelay(proxy C.Proxy, limit uint16) uint16 {
 	history := proxy.DelayHistory()
-	for i := len(history) - 1; i >= 0; i-- {
-		if d := history[i].Delay; d > 0 && d < limit {
-			return d
-		}
+	if len(history) == 0 {
+		return 0
+	}
+	if d := history[len(history)-1].Delay; d < limit {
+		return d
 	}
 	return 0
+}
+
+// URLTest records health even for a manual probe. Use the same outbound
+// with isolated history so a partial batch cannot steer live URLTest groups.
+func desktopProbeProxy(proxy C.Proxy, version string) C.Proxy {
+	if _, group := proxy.Adapter().(outboundgroup.ProxyGroup); group {
+		return nil
+	}
+	if version != "" && version != strconv.FormatUint(desktopProviderVersion(tunnel.ReadDesktopRoutes().Providers), 10) {
+		return nil
+	}
+	return adapter.NewProxy(proxy.Adapter())
 }
 
 // Within a loaded configuration the provider set is fixed and setProxies

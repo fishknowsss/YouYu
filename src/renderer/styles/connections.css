@@ -12,8 +12,29 @@
   gap: 6px;
 }
 
+.connections-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.connections-summary > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.connections-summary > span:not(:first-child) {
+  width: 82px;
+  flex: none;
+}
+
 .connections-search {
-  width: 176px;
+  width: 166px;
   min-width: 0;
   height: 32px;
   padding: 0 10px;
@@ -21,7 +42,7 @@
   border-radius: var(--radius-control, 8px);
   color: var(--ink);
   background: var(--panel);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .connections-search::placeholder {
@@ -71,12 +92,12 @@
 }
 
 .connections-workspace .connections-close-all {
-  width: auto;
+  width: 80px;
   height: 32px;
   min-height: 32px;
   padding: 0 12px;
   border-radius: var(--radius-control, 8px);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--mac-danger-btn-color, var(--danger));
   background: var(--mac-danger-btn-bg, var(--danger-soft));
   border: 1px solid var(--mac-danger-btn-border, transparent);
@@ -114,7 +135,7 @@
   position: relative;
   isolation: isolate;
   display: inline-grid;
-  grid-template-columns: repeat(var(--tab-count), minmax(116px, 1fr));
+  grid-template-columns: repeat(var(--tab-count), 132px);
   align-items: center;
   height: 32px;
   padding: 2px;
@@ -154,7 +175,7 @@
   border-radius: var(--radius-pill, 6px);
   background: transparent;
   color: var(--ink-soft);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -175,7 +196,7 @@
 }
 
 .connections-subtab-count {
-  min-width: 18px;
+  min-width: 40px;
   height: 16px;
   display: inline-flex;
   align-items: center;
@@ -255,7 +276,7 @@
   border-radius: var(--radius-control, 8px);
   background: var(--panel);
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   box-shadow: var(--mac-track-shadow, none);
 }
@@ -334,7 +355,7 @@
   min-height: 32px;
   padding: 0 14px;
   border-radius: var(--radius-control, 8px);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1;
 }
@@ -421,7 +442,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 18px;
   user-select: text;
@@ -515,28 +536,29 @@
 }
 
 .connections-table .col-rule {
-  width: 94px;
+  width: 90px;
 }
 
 .connections-table .col-exit {
   width: 108px;
+  padding-inline: 3px;
 }
 
 .connections-table .col-rate {
-  width: 66px;
+  width: 94px;
 }
 
 .connections-table .col-traffic {
-  width: 80px;
+  width: 84px;
 }
 
 .connections-table .col-duration {
-  width: 58px;
-  text-align: right;
+  width: 76px;
+  text-align: center;
 }
 
 .connections-table .col-action {
-  width: 124px;
+  width: 116px;
   text-align: right;
 }
 
@@ -584,7 +606,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 16px;
 }
@@ -601,38 +623,41 @@
 }
 
 .conn-rule-cell,
+.conn-rate-cell,
 .conn-traffic-cell {
   min-width: 0;
   display: grid;
   gap: 1px;
 }
 
-.conn-rule-payload,
-.conn-traffic-down {
+.conn-rule-cell > span,
+.conn-rate-cell > span,
+.conn-traffic-cell > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--ink-soft);
   font-size: 12px;
   font-weight: 500;
   line-height: 15px;
 }
 
-.conn-rule-kind,
-.conn-traffic-up {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.conn-rule-kind {
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 13px;
 }
 
+.conn-traffic-down {
+  color: var(--pro-down-ink);
+}
+
+.conn-traffic-up {
+  color: var(--pro-up-ink);
+}
+
+.conn-proto,
 .conn-duration-text {
   display: block;
+  line-height: 15px;
   min-width: 0;
   white-space: nowrap;
   color: var(--muted);
@@ -646,7 +671,7 @@
   max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
-  padding: 2px 7px;
+  padding: 2px 5px;
   border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
   border-radius: var(--radius-full, 999px);
   background: var(--accent-soft);
@@ -668,36 +693,10 @@
   border-color: var(--line);
 }
 
-.conn-rate-cell {
-  min-width: 0;
-  display: grid;
-  gap: 1px;
-}
-
 .conn-proto {
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 13px;
-}
-
-.conn-rate-value {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 15px;
-}
-
-.conn-rate-value.is-live {
-  color: var(--success);
+  color: var(--ink);
   font-weight: 600;
 }
 
@@ -705,13 +704,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 2px;
 }
 
 .conn-rule-actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
 }
 
 .conn-rule-btn,
@@ -829,7 +828,7 @@
 
 .connections-empty span {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -838,7 +837,7 @@
   height: 30px;
   padding: 0 12px;
   border-radius: var(--radius-control, 8px);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .visually-hidden {

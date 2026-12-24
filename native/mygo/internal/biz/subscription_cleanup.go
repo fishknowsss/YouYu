@@ -2,6 +2,7 @@ package biz
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -11,108 +12,261 @@ import (
 	"strings"
 )
 
+var rawSubscription = regexp.MustCompile("^subscription-cache-[a-f0-9]{64}[.]yaml$")
 var generatedProvider = regexp.MustCompile("^provider-[a-f0-9]{64}[.]txt$")
+var scopedProvider = regexp.MustCompile("^youyu-[a-f0-9]{64}[.](yaml|mrs|txt)$")
 
-// Called under opMu only after the new settings and live routes have committed.
-func (s *Service) reconcileSubscriptionFiles(before, after AppSettings) {
-	if err := s.mihomo.pruneSubscriptions(before, after); err != nil {
-		s.logs.Append("旧订阅缓存未能完全清理")
+type cleanupMode uint8
+
+const (
+	cleanupCommitted cleanupMode = iota
+	preserveRollback
+	cleanupAtLaunch
+)
+
+// A previous process may have exited between committing the source list
+// and removing the discarded credentials. Only sweep after all owners are known.
+func (s *Service) recoverSubscriptionStorage(st AppSettings) {
+	cloud := s.cloud.Load()
+	snap := cloud.active()
+	if cloud != nil && !snap.Ready {
+		return
+	}
+	s.reconcileUserinfoCacheLocked(st, snap)
+	if err := s.mihomo.pruneSubscriptionFiles(AppSettings{}, withCloudConfig(st, snap), cleanupAtLaunch); err != nil {
+		s.logs.Append("旧订阅缓存未能完全清理，将重试")
 	}
 }
 
-func subscriptionFiles(st AppSettings) map[string]bool {
-	files := make(map[string]bool)
-	for _, url := range []string{st.LocalSubscriptionURL, st.RemoteSubscriptionURL} {
-		if strings.TrimSpace(url) != "" {
-			files[subscriptionCacheName(url)] = true
+// Only a completed settings transaction decides which sources are still owned.
+func (s *Service) reconcileSubscriptionFiles(before, after AppSettings) {
+	if err := s.mihomo.pruneSubscriptions(before, after); err != nil {
+		s.logs.Append("旧订阅缓存未能完全清理，将重试")
+	}
+}
+
+func (s *Service) retrySubscriptionCleanup() {
+	if s.mihomo.pendingRemoval != nil {
+		if st, err := s.CurrentSettings(); err == nil {
+			s.reconcileSubscriptionFiles(AppSettings{}, st)
 		}
 	}
+}
+
+func (s *Service) discardSubscriptionCandidate(candidate AppSettings, mode cleanupMode) {
+	if saved, err := s.CurrentSettings(); err == nil {
+		if err = s.mihomo.pruneSubscriptionFiles(candidate, saved, mode); err != nil {
+			s.logs.Append("未生效的订阅缓存暂未清理，将重试")
+		}
+	}
+}
+
+func (s *Service) reloadSubscription(ctx context.Context, st AppSettings, remote *RemoteControlConfig, source subscriptionSource, commit func() error, response *subscriptionResponse) error {
+	if err := s.mihomo.reloadWithResponse(ctx, st, remote, source, commit, response); err != nil {
+		s.discardSubscriptionCandidate(st, preserveRollback)
+		if s.mihomo.uncertainConfig {
+			return errors.Join(err, s.stopLocked(context.Background()))
+		}
+		return err
+	}
+	return nil
+}
+
+func subscriptionFiles(st AppSettings) map[string]string {
+	files := make(map[string]string)
+	add := func(address string) {
+		if address = strings.TrimSpace(address); address != "" {
+			files[subscriptionCacheName(address)] = address
+		}
+	}
+	add(st.LocalSubscriptionURL)
+	add(st.RemoteSubscriptionURL)
 	for _, p := range st.Subscriptions {
 		if p.Kind == "manual" {
-			files[fmt.Sprintf("provider-%x.txt", sha256.Sum256([]byte(strings.TrimSpace(p.NodeLinks))))] = true
-		} else if p.URL != "" {
-			files[subscriptionCacheName(p.URL)] = true
+			files[fmt.Sprintf("provider-%x.txt", sha256.Sum256([]byte(strings.TrimSpace(p.NodeLinks))))] = ""
+		} else {
+			add(p.URL)
 		}
 	}
 	return files
 }
 
 func (m *MihomoProcess) pruneSubscriptions(before, after AppSettings) error {
-	remove, keep := subscriptionFiles(before), subscriptionFiles(after)
+	return m.pruneSubscriptionFiles(before, after, cleanupCommitted)
+}
+
+// Called under opMu. Never unlink an active rollback image, including when
+// the response to the rollback request was lost and the active image is unknown.
+func (m *MihomoProcess) pruneSubscriptionFiles(before, after AppSettings, mode cleanupMode) error {
+	keep := subscriptionFiles(after)
+	remove := m.pendingRemoval
+	if remove == nil {
+		remove = make(map[string]bool)
+	}
+	for name, address := range subscriptionFiles(before) {
+		if address != "" {
+			remove[name] = true
+		}
+	}
 	for name := range keep {
 		delete(remove, name)
 	}
-	if len(remove) == 0 {
+	m.pendingRemoval = remove
+	m.mu.Lock()
+	live, stopping, loaded := m.cmd != nil, m.stopping, m.loadedSubURL
+	if !live {
+		m.uncertainConfig = false
+	}
+	if !live && mode != preserveRollback {
+		remove["config.yaml"] = true
+	}
+	if live && (stopping || m.uncertainConfig || remove[subscriptionCacheName(loaded)]) {
+		m.mu.Unlock()
 		return nil
 	}
+	if rec := m.acceptedConfig; rec != nil && remove[filepath.Base(rec.cachePath)] {
+		m.acceptedConfig = nil
+	}
+	if remove[filepath.Base(m.lastFetchPath)] {
+		m.lastFetchPath = ""
+	}
+	if meta := m.lastAcceptedMeta; meta != nil && remove[subscriptionCacheName(meta.sourceKey)] {
+		m.lastAcceptedMeta = nil
+	}
+	m.mu.Unlock()
+
 	dir := m.workDir()
 	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
+		m.pendingRemoval = nil
 		return nil
 	}
 	if err != nil || !info.IsDir() {
 		return errors.New("订阅缓存目录不可用")
 	}
-	entries, err := os.ReadDir(dir)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	var live []byte
-	if m.IsRunning() {
-		live, err = regularFile(filepath.Join(dir, "config.yaml"), maxSubscriptionBody)
-		if err != nil {
-			return err
-		}
-		delete(remove, subscriptionCacheName(m.LoadedSubscriptionURL()))
-	} else {
-		remove["config.yaml"] = true
+	defer root.Close()
+	var current []byte
+	needConfig := live || mode == preserveRollback
+	if needConfig {
+		delete(remove, "config.yaml")
 	}
 
-	// Providers are derived from either manual links or a raw URL cache.
-	// Keep shared content, including a provider referenced by the running core.
-	providers := make(map[int64]bool)
-	for _, entry := range entries {
-		name := entry.Name()
-		if !generatedProvider.MatchString(name) || !entry.Type().IsRegular() {
-			continue
-		}
-		if keep[name] || bytes.Contains(live, []byte(name)) {
-			delete(remove, name)
-			continue
-		}
-		stat, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		providers[stat.Size()] = true
-		remove[name] = true
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if len(providers) == 0 || !keep[name] || !strings.HasPrefix(name, "subscription-cache-") {
-			continue
-		}
-		stat, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if !providers[stat.Size()] || !stat.Mode().IsRegular() {
-			continue
-		}
-		data, err := regularFile(filepath.Join(dir, name), maxSubscriptionBody)
-		if err != nil {
-			return err
-		}
-		delete(remove, fmt.Sprintf("provider-%x.txt", sha256.Sum256(data)))
-	}
-
+	derived := make(map[string]bool)
+	sizes := make(map[int64]bool)
 	var failures error
-	for _, entry := range entries {
-		if remove[entry.Name()] && entry.Type().IsRegular() {
-			if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-				failures = errors.Join(failures, err)
+	var scoped bool
+	for _, sub := range []string{".", "providers", "rule-providers"} {
+		stat, e := root.Lstat(sub)
+		if errors.Is(e, os.ErrNotExist) || e == nil && !stat.IsDir() {
+			continue
+		}
+		if e != nil {
+			failures = errors.Join(failures, e)
+			continue
+		}
+		folder, e := root.Open(sub)
+		if e != nil {
+			failures = errors.Join(failures, e)
+			continue
+		}
+		entries, e := folder.ReadDir(-1)
+		folder.Close()
+		if e != nil {
+			failures = errors.Join(failures, e)
+			continue
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if !entry.Type().IsRegular() {
+				continue
+			}
+			if mode == cleanupAtLaunch && !live && sub == "." && rawSubscription.MatchString(name) {
+				if _, owned := keep[name]; !owned {
+					remove[name] = true
+				}
+				continue
+			}
+			if (sub == "." && !generatedProvider.MatchString(name)) ||
+				(sub != "." && !scopedProvider.MatchString(name)) || (sub == "providers" && !strings.HasSuffix(name, ".yaml")) {
+				continue
+			}
+			if needConfig {
+				current, err = regularFile(filepath.Join(dir, "config.yaml"), maxSubscriptionBody)
+				if err != nil && (live || !errors.Is(err, os.ErrNotExist)) {
+					return err
+				}
+				needConfig = false
+			}
+			path := filepath.Join(sub, name)
+			if _, ok := keep[path]; ok || bytes.Contains(current, []byte(name)) {
+				delete(remove, path)
+				continue
+			}
+			if sub == "." {
+				info, e := entry.Info()
+				if e != nil {
+					failures = errors.Join(failures, e)
+					continue
+				}
+				sizes[info.Size()] = true
+			} else {
+				scoped = true
+			}
+			derived[path] = true
+		}
+	}
+
+	// A saved URL can supply the same node list as a manual profile. Scoped
+	// paths are computed by the renderer, never taken from untrusted YAML.
+	for name, source := range keep {
+		if len(derived) == 0 || source == "" {
+			continue
+		}
+		stat, e := root.Lstat(name)
+		if errors.Is(e, os.ErrNotExist) || e == nil && (!stat.Mode().IsRegular() || !scoped && !sizes[stat.Size()]) {
+			continue
+		}
+		raw, e := regularFile(filepath.Join(dir, name), maxSubscriptionBody)
+		if e != nil {
+			failures = errors.Join(failures, e)
+			clear(derived)
+			break
+		}
+		delete(derived, fmt.Sprintf("provider-%x.txt", sha256.Sum256(raw)))
+		if scoped {
+			cfg := parseSubscription(raw)
+			scopeProxyProviders(cfg, source, "")
+			scopeRuleProviders(cfg, source)
+			for _, key := range []string{"proxy-providers", "rule-providers"} {
+				providers, _ := cfg[key].(map[string]any)
+				for _, value := range providers {
+					provider, _ := value.(map[string]any)
+					delete(derived, filepath.Clean(stringField(provider["path"])))
+				}
 			}
 		}
+	}
+
+	for path := range remove {
+		derived[path] = true
+	}
+	for path := range derived {
+		stat, e := root.Lstat(path)
+		if e == nil && stat.Mode().IsRegular() {
+			e = root.Remove(path)
+		}
+		if e != nil && !errors.Is(e, os.ErrNotExist) {
+			failures = errors.Join(failures, e)
+		} else {
+			delete(remove, path)
+		}
+	}
+	if failures == nil {
+		m.pendingRemoval = nil
 	}
 	return failures
 }

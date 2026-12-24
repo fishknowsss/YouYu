@@ -133,3 +133,168 @@ func TestLiveRepair(t *testing.T) {
 	}
 	t.Log("subscription refreshed in place, unavailable controller replaced offline, relaunch resumed once, failed stop repaired without reacquiring proxy")
 }
+
+type restartNetwork struct {
+	*repairTestNetwork
+	fingerprint string
+	ownerLost   bool
+}
+
+func (p *restartNetwork) proxyFingerprint(context.Context) (string, error) { return p.fingerprint, nil }
+
+func (p *restartNetwork) verifyOwnedProxy(context.Context, string, int) error {
+	if p.ownerLost {
+		return errors.New("用户已更改代理")
+	}
+	return nil
+}
+
+func TestLiveStopIntentSurvivesUpdateAndRecovery(t *testing.T) {
+	t.Parallel()
+	s, f := localDelivery(t)
+	p := &restartNetwork{repairTestNetwork: &repairTestNetwork{privateNetwork: testPlatform()}, fingerprint: "initial"}
+	s.platform, s.opts.Platform = p, p
+	t.Cleanup(func() { p.failRestore.Store(false) })
+	callSnapshot(t, s, "saveSettings", `[{"autoConnectOnLaunch":true},"advanced-save"]`)
+	callSnapshot(t, s, "saveSettings", `[{"mode":"rule","strategy":"auto","selectedNode":null},"easy-start"]`)
+	f.checkLocal(t, s)
+	ctx := t.Context()
+	p.failRestore.Store(true)
+	if _, err := s.Dispatch(ctx, "stop", nil); err == nil || !s.mihomo.IsRunning() || s.isRunning() || s.MixedPort() != 0 {
+		t.Fatal("failed stop must retain the listener only for restoration", err)
+	}
+	for _, tc := range []struct{ method, args string }{
+		{"start", "[]"}, {"selectNode", `["first"]`}, {"saveSettings", `[{"customMixedPort":23556},"advanced-save"]`},
+		{"saveSettings", `[{"allowLan":true},"advanced-save"]`}, {"saveSettings", `[{},"easy-start"]`},
+		{"updateSubscription", `[null,"start"]`}, {"prepareUpdate", `["2.3.7"]`},
+	} {
+		if _, err := s.Dispatch(ctx, tc.method, []byte(tc.args)); err == nil {
+			t.Fatalf("%s accepted during recovery", tc.method)
+		}
+	}
+	for _, method := range []string{"prepareSleep", "resumeNetwork", "cancelUpdate"} {
+		if _, err := s.Dispatch(ctx, method, nil); err != nil {
+			t.Fatal(method, err)
+		}
+	}
+	if err := s.AutoConnect(ctx); err != nil || s.isRunning() || p.claims.Load() != 1 {
+		t.Fatal("reacquired while recovering", err)
+	}
+	p.failRestore.Store(false)
+	if snap := callSnapshot(t, s, "stop", "[]"); snap.Status != "stopped" || snap.Diagnostics.LastError != "" || s.mihomo.IsRunning() {
+		t.Fatal("retry failed", snap.Diagnostics.LastError)
+	}
+	if err := s.prepareUpdate(ctx, "2.3.7"); err != nil {
+		t.Fatal(err)
+	}
+	s = reopenDelivery(t, s)
+	if err := s.ResumeAfterRestart(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AutoConnect(ctx); err != nil || s.isRunning() {
+		t.Fatal("stopped update reconnected", err)
+	}
+	callSnapshot(t, s, "start", "[]")
+	f.checkLocal(t, s)
+	for _, changedBefore := range []bool{false, true} {
+		p.ownerLost = changedBefore
+		if err := s.prepareUpdate(ctx, "2.3.7"); err != nil {
+			t.Fatal(err)
+		}
+		p.fingerprint = "changed"
+		err := s.cancelUpdate(ctx)
+		if (!changedBefore && err == nil) || s.isRunning() {
+			t.Fatal("overwrote a manual proxy change on cancel", err)
+		}
+		p.ownerLost = false
+		callSnapshot(t, s, "start", "[]")
+	}
+	if err := s.CloseForRepair(); err != nil {
+		t.Fatal(err)
+	}
+	p.fingerprint = "new proxy after quit"
+	s = reopenDelivery(t, s)
+	if err := s.ResumeAfterRestart(ctx); err == nil || s.isRunning() {
+		t.Fatal("overwrote a manual proxy change after relaunch", err)
+	}
+}
+
+func TestTunnelCompensationRetry(t *testing.T) {
+	s, _ := subscriptionService(t, "https://example.invalid/list")
+	fail := true
+	s.opts.TunnelCall = func(ctx context.Context, op string, _ TunnelTarget) error {
+		if op == "start" || fail || ctx.Err() != nil {
+			return errors.New("helper interrupted")
+		}
+		return nil
+	}
+	if err := s.changeTunnel(t.Context(), true); err == nil || !s.tunnelActive || s.checkMutation() == nil {
+		t.Fatal("lost uncertain tunnel after compensation failure")
+	}
+	fail = false
+	if snap := callSnapshot(t, s, "stop", "[]"); snap.Status != "stopped" || s.tunnelActive || s.checkMutation() != nil {
+		t.Fatal("could not stop pending tunnel")
+	}
+}
+
+func TestLiveFailedCancelThenManualStop(t *testing.T) {
+	t.Parallel()
+	s, _ := localDelivery(t)
+	callSnapshot(t, s, "start", "[]")
+	if err := s.prepareUpdate(t.Context(), "2.3.7"); err != nil {
+		t.Fatal(err)
+	}
+	path := s.resumeFile
+	s.resumeFile = t.TempDir()
+	if err := os.WriteFile(s.resumeFile+"/busy", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.cancelUpdate(t.Context()); err == nil || s.isRunning() {
+		t.Fatal("could not remove journal but resumed", err)
+	}
+	s.resumeFile = path
+	callSnapshot(t, s, "stop", "[]")
+	if err := s.cancelUpdate(t.Context()); err != nil || s.isRunning() {
+		t.Fatal("cancellation forgot later stop", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("stale update intent after explicit stop", err)
+	}
+	s = reopenDelivery(t, s)
+	if err := s.ResumeAfterRestart(t.Context()); err != nil || s.isRunning() {
+		t.Fatal("restored a canceled update", err)
+	}
+}
+
+type changedDuringRestart struct {
+	*restartNetwork
+	attempts int
+}
+
+func (p *changedDuringRestart) resumeSystemProxy(ctx context.Context, path string, port int) error {
+	p.attempts++
+	p.fingerprint = "changed by user"
+	if ctx.Value(proxyFingerprintKey{}) != p.fingerprint {
+		return errors.New("用户已更改代理")
+	}
+	return p.EnableSystemProxy(ctx, path, port)
+}
+
+func TestLivePortRestartRespectsManualChange(t *testing.T) {
+	t.Parallel()
+	s, _ := localDelivery(t)
+	p := &changedDuringRestart{restartNetwork: &restartNetwork{repairTestNetwork: &repairTestNetwork{privateNetwork: testPlatform()}, fingerprint: "original"}}
+	s.platform, s.opts.Platform = p, p
+	callSnapshot(t, s, "start", "[]")
+	ports, err := AllocateDistinctRuntimePorts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []byte(fmt.Sprintf(`[{"customMixedPort":%d},"advanced-save"]`, ports.MixedPort))
+	if _, err := s.Dispatch(t.Context(), "saveSettings", args); err == nil || p.attempts != 1 || p.claims.Load() != 1 || s.isRunning() || s.mihomo.IsRunning() {
+		t.Fatal("port restart or rollback reclaimed changed settings", err, p.attempts, p.claims.Load())
+	}
+	if st, err := s.CurrentSettings(); err != nil || st.CustomMixedPort == ports.MixedPort {
+		t.Fatal("port change was committed", err)
+	}
+}

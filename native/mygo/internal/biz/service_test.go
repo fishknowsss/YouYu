@@ -503,7 +503,7 @@ func TestServiceSnapshotRateAndNetworkOverviewLifecycle(t *testing.T) {
 	svc.status = "running"
 	svc.lastNode = "日本 01"
 	svc.lastRuntime = RuntimeStats{UploadTotal: 10240, DownloadTotal: 20480, UploadPerSecond: 100, DownloadPerSecond: 200}
-	svc.lastRuntimeAt = time.Now().Add(-2 * time.Second)
+	svc.lastRuntime.SampledAt = time.Now().Add(-2 * time.Second).UnixMilli()
 	svc.lastNetwork = NetworkOverview{PublicIP: "203.0.113.10", Region: "日本", Colo: "NRT"}
 	svc.stateMu.Unlock()
 
@@ -516,6 +516,15 @@ func TestServiceSnapshotRateAndNetworkOverviewLifecycle(t *testing.T) {
 	}
 	if snap.Network.PublicIP != "203.0.113.10" || snap.Network.Region != "日本" || snap.Network.Colo != "NRT" {
 		t.Fatalf("expected running snapshot network overview, got %+v", snap.Network)
+	}
+
+	svc.stateMu.Lock()
+	svc.lastRuntime = snap.Runtime
+	svc.lastRuntime.SampledAt -= 1000
+	svc.stateMu.Unlock()
+	idle, err := svc.ReadSnapshot(t.Context())
+	if err != nil || idle.Runtime.UploadPerSecond != 0 || idle.Runtime.DownloadPerSecond != 0 {
+		t.Fatal("idle counters replayed an old rate", err, idle.Runtime)
 	}
 
 	// Active node switch clears stale network overview.

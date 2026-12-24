@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -117,9 +118,9 @@ func TestTunnelServiceConfigOwnershipAndWatchdog(t *testing.T) {
 	}
 
 	// 1. Validate --check-config emits pure fixed relay with dns-hijack and loopback nameserver.
-	cfgRaw := string(run(daemon, "--check-config"))
+	cfgRaw := run(daemon, "--check-config")
 	var parsed map[string]any
-	if err := yaml.Unmarshal([]byte(cfgRaw), &parsed); err != nil {
+	if err := yaml.Unmarshal(cfgRaw, &parsed); err != nil {
 		t.Fatalf("invalid relay yaml: %v\n%s", err, cfgRaw)
 	}
 	if parsed["allow-lan"] != false || parsed["find-process-mode"] != "off" || parsed["geo-auto-update"] != false {
@@ -130,11 +131,14 @@ func TestTunnelServiceConfigOwnershipAndWatchdog(t *testing.T) {
 			t.Fatalf("unexpected key %s in privileged relay config", forbidden)
 		}
 	}
-	if !strings.Contains(cfgRaw, `dns-hijack: ["any:53", "tcp://any:53"]`) ||
-		!strings.Contains(cfgRaw, `nameserver: ["udp://127.0.0.1:12346"]`) ||
-		!strings.Contains(cfgRaw, `server: 127.0.0.1, port: 12345, udp: true`) ||
-		!strings.Contains(cfgRaw, "MATCH,Local") {
-		t.Fatalf("relay config missing expected dns-hijack or fixed route:\n%s", cfgRaw)
+	tun, _ := parsed["tun"].(map[string]any)
+	dns, _ := parsed["dns"].(map[string]any)
+	proxy := map[string]any{"name": "Local", "type": "socks5", "server": "127.0.0.1", "port": 12345, "udp": true}
+	if parsed["external-controller-unix"] != "control.sock" ||
+		!reflect.DeepEqual(tun["dns-hijack"], []any{"any:53", "tcp://any:53"}) ||
+		!reflect.DeepEqual(dns["nameserver"], []any{"udp://127.0.0.1:12346"}) ||
+		!reflect.DeepEqual(parsed["proxies"], []any{proxy}) || !reflect.DeepEqual(parsed["rules"], []any{"MATCH,Local"}) {
+		t.Fatalf("unsafe relay controller, DNS or outbound:\n%s", cfgRaw)
 	}
 
 	// 2. Validate --check-target enforces direct parent, AllowLan wildcard on mixedPort, and loopback-only dnsPort.

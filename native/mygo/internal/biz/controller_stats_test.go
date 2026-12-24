@@ -1,6 +1,8 @@
 package biz
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/pem"
 	"fmt"
@@ -10,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -102,17 +105,25 @@ func TestLiveSessionStats(t *testing.T) {
 	if err := m.ctrlRequest(ctx, http.MethodGet, "/connections", nil, &full); err != nil {
 		t.Fatal(err)
 	}
+	started := time.Now().UnixMilli()
 	stats, err := m.readStats(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(full.Connections) != 4 || stats.ActiveConnections != 4 || len(stats.Waiting) != 0 || stats.UploadTotal <= 0 || stats.DownloadTotal <= 0 ||
-		stats.UploadTotal != full.UploadTotal || stats.DownloadTotal != full.DownloadTotal || m.sampledNode(ctx, stats.Selected) != "Local" {
+		stats.UploadTotal != full.UploadTotal || stats.DownloadTotal != full.DownloadTotal || m.sampledNode(stats.Selected) != "Local" {
 		t.Fatalf("summary mismatch %+v vs %+v", stats, full.RuntimeStats)
 	}
-	totals, err := m.readStats(ctx, false)
-	if err != nil || totals.RuntimeStats != stats.RuntimeStats || totals.Selected != nil || totals.Waiting != nil {
-		t.Fatal("ordinary totals differ from sample", err)
+	var totals controllerStats
+	if err := m.ctrlRequest(ctx, http.MethodGet, "/connections/summary", nil, &totals); err != nil {
+		t.Fatal(err)
+	}
+	if stats.SampledAt < started || totals.SampledAt < stats.SampledAt || totals.SampledAt > time.Now().UnixMilli() {
+		t.Fatal("invalid controller clock", stats.SampledAt, totals.SampledAt)
+	}
+	totals.SampledAt = stats.SampledAt
+	if totals.RuntimeStats != stats.RuntimeStats || totals.Selected != nil || totals.Waiting != nil {
+		t.Fatal("ordinary totals differ from sample", totals.RuntimeStats, stats.RuntimeStats)
 	}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, "loc=JP\n")
@@ -133,6 +144,85 @@ func TestLiveSessionStats(t *testing.T) {
 	}
 	if result.code != 200 || result.body != "loc=JP\n" || result.route.Rule != "IPCIDR" || result.route.RulePayload != "127.0.0.0/8" || !slices.Equal(result.route.Chains, []string{"DIRECT"}) {
 		t.Fatalf("TLS route not identified: %+v", result)
+	}
+}
+
+func TestLiveSessionPreview(t *testing.T) {
+	const n = 32
+	m, meter := activeSessions(t, n)
+	for _, path := range []string{"/connections/preview", "/connections/desktop"} {
+		resp, err := m.httpClient.Get(fmt.Sprintf("http://127.0.0.1:%d%s", m.Ports().ControllerPort, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatal("unauthenticated response", path, resp.StatusCode)
+		}
+	}
+	meter.bytes.Store(0)
+	full, err := m.ReadConnections(t.Context())
+	if err != nil || full.TotalCount != n || len(full.Connections) != n {
+		t.Fatal("incomplete details", full.TotalCount, len(full.Connections), err)
+	}
+	detailBytes := meter.bytes.Swap(0)
+	preview, err := m.readConnections(t.Context(), true)
+	if err != nil || preview.TotalCount != n || len(preview.Connections) != 24 ||
+		preview.UploadTotal != full.UploadTotal || preview.DownloadTotal != full.DownloadTotal {
+		t.Fatal("invalid preview", preview.TotalCount, len(preview.Connections), err)
+	}
+	t.Logf("%d live connections: controller bodies preview=%d B detail=%d B", n, meter.bytes.Load(), detailBytes)
+	slices.SortFunc(full.Connections, func(a, b ActiveConnection) int {
+		return cmp.Or(cmp.Compare(b.Upload+b.Download, a.Upload+a.Download), cmp.Compare(a.ID, b.ID))
+	})
+	for i, got := range preview.Connections {
+		want := full.Connections[i]
+		if want.Host != "127.0.0.1" || want.SourceIP != "127.0.0.1" || want.Network != "tcp" ||
+			want.Type == "" || want.Start == "" || want.DestinationPort == "" || !slices.Equal(want.Chains, []string{"DIRECT"}) {
+			t.Fatal("incomplete connection", want)
+		}
+		want.Start, want.Type, want.DestinationIP, want.SourceIP = "", "", "", ""
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("different connection at %d: %+v vs %+v", i, got, want)
+		}
+	}
+}
+
+func TestConnectionViewBounds(t *testing.T) {
+	var missing atomic.Bool
+	ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
+		switch r.URL.Path {
+		case "/connections/preview":
+			w.Header().Set("YouYu-Connection-Rows", "24")
+			if missing.Load() {
+				fmt.Fprint(w, `{"totalCount":0}`)
+			} else {
+				fmt.Fprint(w, `{"totalCount":5000,"connections":[]}`)
+			}
+		case "/connections/desktop":
+			fmt.Fprint(w, `{"totalCount":0,"connections":[]}`)
+			block := bytes.Repeat([]byte(" "), 64<<10)
+			for range 129 {
+				if _, err := w.Write(block); err != nil {
+					break
+				}
+			}
+		default:
+			t.Errorf("unexpected endpoint: %s", r.URL)
+		}
+		return true
+	})
+	svc := cloudTestService(t, t.TempDir(), "")
+	attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
+	if _, err := svc.Dispatch(t.Context(), "getConnections", []byte(`["preview"]`)); err == nil {
+		t.Fatal("accepted truncated preview")
+	}
+	missing.Store(true)
+	if _, err := svc.mihomo.readConnections(t.Context(), true); err == nil {
+		t.Fatal("preallocation masked the missing connections field")
+	}
+	if _, err := svc.mihomo.ReadConnections(t.Context()); err == nil {
+		t.Fatal("missing controller body limit")
 	}
 }
 
@@ -162,7 +252,7 @@ func sessionRead(ctx context.Context, m *MihomoProcess, sample bool) (RuntimeSta
 	stats, err := m.readStats(ctx, sample)
 	var node string
 	if sample && err == nil {
-		node = m.sampledNode(ctx, stats.Selected)
+		node = m.sampledNode(stats.Selected)
 	}
 	return stats.RuntimeStats, node, err
 }

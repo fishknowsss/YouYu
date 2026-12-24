@@ -3,6 +3,7 @@ import { DesktopMaterial } from '../desktop/Material';
 import type { AppSnapshot } from '../../shared/ipc';
 import { hasActiveSubscriptionSource, validSubscriptionURL } from '../../shared/subscription';
 import { updatePresentation } from '../desktop/updatePresentation';
+import { UpdateDetail, UpdateProgress } from '../desktop/UpdateControl';
 import { BrandMark } from '../components/BrandMark';
 import { powerAction } from '../desktop/PowerButton';
 import type { OperationKind } from '../actionMessages';
@@ -240,22 +241,17 @@ function EasyUpdateNotice({
   onCheckUpdate?: () => void;
   onInstallUpdate: () => void;
 }) {
-  const { visible, active, ready, failed, installing, downloading, verifying, progress, label, text, transfer } =
-    updatePresentation(snapshot.update, busy, operationKind);
+  const state = updatePresentation(snapshot.update, busy, operationKind);
+  const { visible, active, ready, failed, installing, label, text } = state;
   if (!visible) return null;
-  const noticeClass = installing
-    ? 'is-installing'
-    : downloading
-      ? 'is-downloading'
-      : active
-        ? 'is-checking'
-        : ready
-          ? 'is-ready'
-          : 'is-failed';
+  const status =
+    state.full && !snapshot.update.message
+      ? ['正在下载', state.version, !state.indeterminate && state.progress + '%'].filter(Boolean).join(' ')
+      : text;
 
   return (
     <aside
-      className={`easy-update-notice ${noticeClass}`}
+      className="easy-update-notice"
       role="status"
       aria-live="polite"
       aria-atomic="true"
@@ -264,17 +260,15 @@ function EasyUpdateNotice({
     >
       <DesktopMaterial kind="floating" />
       <div className="easy-update-copy">
-        <span>软件更新</span>
-        <strong>{text}</strong>
+        <div>
+          <span>软件更新</span>
+          <UpdateDetail state={state} />
+        </div>
+        <div>
+          <strong title={text}>{status}</strong>
+          <UpdateProgress state={state} />
+        </div>
       </div>
-      {downloading && (
-        <>
-          <div className={`easy-update-progress ${verifying ? 'is-verifying' : ''}`} aria-hidden="true">
-            <span style={{ width: `${progress}%` }} />
-          </div>
-          <span className="easy-update-transfer">{transfer}</span>
-        </>
-      )}
       <div className="easy-update-action">
         {active && <span className="update-activity-spinner" aria-hidden="true" />}
         {failed && !active ? (

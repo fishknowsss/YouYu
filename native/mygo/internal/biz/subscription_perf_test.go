@@ -155,8 +155,8 @@ func TestLiveEasyStart(t *testing.T) {
 	s.platform = original
 	snap := callSnapshot(t, s, "saveSettings", args)
 	stored, readErr = NewSettingsStore(s.opts.DataDir).Read()
-	if readErr != nil || stored.Mode != "rule" || stored.Strategy != "auto" || stored.SelectedNode != "" {
-		t.Fatal("successful start did not commit settings", readErr)
+	if readErr != nil || stored.Mode != "global" || stored.Strategy != "manual" || stored.SelectedNode != "local" || snap.Mode != stored.Mode || snap.Strategy != stored.Strategy {
+		t.Fatal("compact start replaced the manual route", readErr)
 	}
 	if snap.Status != "running" || snap.CurrentNode != "local" || snap.Features.SubscriptionRefreshIntervalHours != 0 || gets.Load() != 1 {
 		t.Fatal("easy start did not supply final state", snap.Status, snap.CurrentNode, gets.Load())

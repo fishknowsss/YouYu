@@ -576,7 +576,22 @@ func TestDelayTestTargetAndTimeoutPropagateToProbes(t *testing.T) {
 	attachMockRunningCore(t, svc, ctrl, "https://sub.example/test")
 
 	// 1. Single node test on startup settings: cloudflare + 3000ms.
-	callSnapshot(t, svc, "testNode", `["JP-01"]`)
+	testSingle := func(name string) {
+		t.Helper()
+		raw, err := svc.Dispatch(t.Context(), "testNode", json.RawMessage(fmt.Sprintf(`[%q,{"requestId":"single"}]`, name)))
+		var result NodeDelayResult
+		if err != nil || json.Unmarshal(raw, &result) != nil || result.Name != name || result.Delay != 45 || result.TestState != "tested" || len(raw) > 128 {
+			t.Fatalf("unexpected single result: %s %v", raw, err)
+		}
+	}
+	testSingle("JP-01")
+	mu.Lock()
+	reads := len(recordedCatalogMaxDelays)
+	mu.Unlock()
+	if reads != 0 {
+		t.Fatalf("single delay re-read node catalog %d times", reads)
+	}
+	callSnapshot(t, svc, "getSnapshot", "[]")
 	mu.Lock()
 	reqs := slices.Clone(recordedDelayReqs)
 	maxDelays := slices.Clone(recordedCatalogMaxDelays)
@@ -628,7 +643,7 @@ func TestDelayTestTargetAndTimeoutPropagateToProbes(t *testing.T) {
 			t.Fatalf("selectBestAutoNode did not use timeout 1500: %+v", q)
 		}
 	}
-	callSnapshot(t, svc, "testNode", `["HK-01"]`)
+	testSingle("HK-01")
 	mu.Lock()
 	reqs = slices.Clone(recordedDelayReqs)
 	mu.Unlock()

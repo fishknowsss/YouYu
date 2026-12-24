@@ -73,7 +73,8 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 	)
 	nodeListUnavailable := false
 	if running {
-		view, proxyErr := s.mihomo.nodeView(ctx, read, groups, true)
+		started := time.Now()
+		view, proxyErr := s.mihomo.nodeView(ctx, read, groups, true, s.opts.OnNodeTests != nil)
 		if proxyErr == errCatalogChanged {
 			return AppSnapshot{}, proxyErr
 		}
@@ -87,17 +88,18 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		}
 		if view.usage != nil {
 			rtStats = *view.usage
-		} else {
-			totals, _ := s.mihomo.readStats(ctx, false)
+			s.tracker.observeUsage(started, rtStats, view.usageNode)
+		} else if totals, err := s.mihomo.readStats(ctx, false); err == nil {
 			rtStats = totals.RuntimeStats
+			s.tracker.observeUsage(started, rtStats, "")
 		}
 		s.stateMu.Lock()
-		if !s.lastRuntimeAt.IsZero() {
-			if elapsed := time.Since(s.lastRuntimeAt); elapsed <= 15*time.Second {
-				durMs := elapsed.Milliseconds()
+		if s.lastRuntime.SampledAt > 0 {
+			durMs := rtStats.SampledAt - s.lastRuntime.SampledAt
+			if durMs >= 0 && durMs <= 15000 {
 				upDelta := rtStats.UploadTotal - s.lastRuntime.UploadTotal
 				downDelta := rtStats.DownloadTotal - s.lastRuntime.DownloadTotal
-				if durMs >= 200 && (upDelta > 0 || downDelta > 0) {
+				if durMs >= 200 {
 					if upDelta >= 0 {
 						rtStats.UploadPerSecond = upDelta * 1000 / durMs
 					}
@@ -184,31 +186,26 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		}
 		configUpdatedAt = remoteSnap.Config.UpdatedAt
 	}
-	var subscriptionUserinfo *SubscriptionUserinfo
-	if settings.RemoteSubscriptionURL != "" {
-		subscriptionUserinfo = s.userinfoCache.Get(settings.RemoteSubscriptionURL)
-	} else if activeSub := settings.ActiveSubscription(); activeSub != nil {
-		if activeSub.Kind == "url" {
-			subscriptionUserinfo = s.userinfoCache.Get(activeSub.URL)
-			if subscriptionUserinfo == nil {
-				subscriptionUserinfo = cloneUserinfo(activeSub.Userinfo)
-			}
-		}
-	} else if u := strings.TrimSpace(settings.SubscriptionURL); u != "" {
-		subscriptionUserinfo = s.userinfoCache.Get(u)
-	}
 	var openAtLogin *bool
 	if s.opts.GetOpenAtLogin != nil {
 		enabled := s.opts.GetOpenAtLogin()
 		openAtLogin = &enabled
 	}
-	subscriptions := cloneSubscriptionProfiles(settings.Subscriptions)
-	for i := range subscriptions {
-		if subscriptions[i].Kind == "url" && subscriptions[i].Userinfo == nil {
-			if cached := s.userinfoCache.Get(subscriptions[i].URL); cached != nil {
-				subscriptions[i].Userinfo = cached
-			}
+	subscriptions := settings.Subscriptions
+	var subscriptionUserinfo *SubscriptionUserinfo
+	for i, p := range subscriptions {
+		if p.Kind != "url" {
+			continue
 		}
+		if cached := s.userinfoCache.Get(p.URL); cached != nil {
+			subscriptions[i].Userinfo = cached
+		}
+		if p.ID == settings.ActiveSubscriptionID {
+			subscriptionUserinfo = cloneUserinfo(subscriptions[i].Userinfo)
+		}
+	}
+	if settings.RemoteSubscriptionURL != "" || settings.ActiveSubscriptionID == "" {
+		subscriptionUserinfo = s.userinfoCache.Get(settings.SubscriptionURL)
 	}
 	favoriteNodes := slices.Clone(settings.FavoriteNodes)
 	if favoriteNodes == nil {
@@ -272,6 +269,14 @@ func (s *Service) withOperation(parent context.Context, req *OperationRequest) (
 		id = newUUID()
 	}
 	s.opsMu.Lock()
+	if expires, ok := s.earlyCancels[id]; ok {
+		delete(s.earlyCancels, id)
+		if time.Now().Before(expires) {
+			cancel()
+			s.opsMu.Unlock()
+			return ctx, cancel
+		}
+	}
 	if prev, ok := s.activeOps[id]; ok {
 		(*prev)()
 	}
@@ -304,14 +309,32 @@ func (s *Service) cancelAllOps() {
 		delete(s.activeOps, id)
 	}
 	s.opsMu.Unlock()
-	s.cancelNodeTests()
 }
 
 func (s *Service) CancelOperation(requestID string) bool {
+	requestID = strings.TrimSpace(requestID)
 	s.opsMu.Lock()
 	cancel, ok := s.activeOps[requestID]
 	if ok {
 		delete(s.activeOps, requestID)
+	} else if requestID != "" && len(requestID) <= 128 {
+		// MyGo dispatches calls on separate goroutines. A cancel may arrive before registration.
+		now := time.Now()
+		if s.earlyCancels == nil {
+			s.earlyCancels = make(map[string]time.Time)
+		}
+		oldest := ""
+		for id, expires := range s.earlyCancels {
+			if !now.Before(expires) {
+				delete(s.earlyCancels, id)
+			} else if oldest == "" || expires.Before(s.earlyCancels[oldest]) {
+				oldest = id
+			}
+		}
+		if len(s.earlyCancels) >= 64 {
+			delete(s.earlyCancels, oldest)
+		}
+		s.earlyCancels[requestID] = now.Add(30 * time.Second)
 	}
 	s.opsMu.Unlock()
 	if ok {
@@ -350,10 +373,18 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 	}
 
 	s.stateMu.Lock()
-	installing := s.installing
+	installing, recovering := s.installing, s.recoveryNeeded
 	s.stateMu.Unlock()
 	if installing && method != "getSnapshot" && method != "cancelUpdate" && method != "resumeNetwork" {
 		return nil, errors.New("应用正在更新")
+	}
+
+	if recovering && !(method == "setCloudEnabled" && len(args) == 1 && string(args[0]) == "false") {
+		switch method {
+		case "stop", "repair", "toggleFavoriteNode", "setOpenAtLogin", "getSnapshot", "getThroughput", "exportDiagnostics", "prepareSleep", "resumeNetwork", "cancelOperation", "cancelNodeTests", "cancelUpdate":
+		default:
+			return nil, errors.New("请先重试恢复系统网络")
+		}
 	}
 
 	var result any
@@ -397,11 +428,22 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		}
 
 	case "stop":
+		s.stopRequested.Store(true)
 		s.cancelAllOps()
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
 		s.opMu.Lock()
+		s.stopRequested.Store(true)
 		err = s.stopLocked(opCtx)
+		if s.restartPending || s.updateResume != nil {
+			if s.updateResume != nil {
+				s.updateResume.StayStopped = true
+			}
+			if clearErr := s.clearRestartRecord(); clearErr != nil {
+				s.requireRecovery()
+				err = errors.Join(err, clearErr)
+			}
+		}
 		s.opMu.Unlock()
 		if err == nil {
 			result, err = s.ReadSnapshot(opCtx)
@@ -490,22 +532,23 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 
 	case "testNode":
 		var name string
-		if len(args) > 0 {
-			_ = json.Unmarshal(args[0], &name)
+		if len(args) == 0 || json.Unmarshal(args[0], &name) != nil || strings.TrimSpace(name) == "" {
+			return nil, errors.New("节点名称无效")
 		}
-		_, err = s.mihomo.TestNodeDelay(ctx, name, 0)
-		if err == nil {
-			result, err = s.ReadSnapshot(ctx)
-		}
+		return s.testNode(ctx, name, parseReq(1))
 
 	case "testAllNodes":
-		err = s.runNodeTests(ctx, parseReq(0))
-		if err == nil || errors.Is(err, context.Canceled) {
-			result, err = s.ReadSnapshot(ctx)
+		if err = s.runNodeTests(ctx, parseReq(0)); err != nil && !errors.Is(err, context.Canceled) {
+			return nil, err
 		}
+		result, err = s.ReadSnapshot(ctx)
 
 	case "cancelNodeTests":
-		s.cancelNodeTests()
+		s.opMu.Lock()
+		if batch := s.nodeTests[""]; batch != nil {
+			batch.cancel()
+		}
+		s.opMu.Unlock()
 		result, err = s.ReadSnapshot(ctx)
 
 	case "testNodeBandwidth":
@@ -517,7 +560,12 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		if len(args) > 1 {
 			_ = json.Unmarshal(args[1], &duration)
 		}
-		result = s.mihomo.TestNodeBandwidth(ctx, name, duration)
+		opCtx, done := s.withOperation(ctx, parseReq(2))
+		defer done()
+		if !s.isRunning() {
+			return NodeBandwidthResult{NodeName: name, Error: "先启动代理"}, nil
+		}
+		result = s.mihomo.TestNodeBandwidth(opCtx, name, duration)
 
 	case "testConnectivity":
 		var key string
@@ -546,9 +594,13 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		if !s.isRunning() {
 			return RuntimeStats{}, nil
 		}
+		started := time.Now()
 		stats, readErr := s.mihomo.readStats(ctx, false)
-		stats.SampledAt = time.Now().UnixMilli()
-		return stats.RuntimeStats, readErr
+		if readErr != nil {
+			return RuntimeStats{}, readErr
+		}
+		s.tracker.observeUsage(started, stats.RuntimeStats, "")
+		return stats.RuntimeStats, nil
 
 	case "getConnections":
 		result, err = s.mihomo.readConnections(ctx, len(args) == 1 && stringArg(args[0]) == "preview")
@@ -688,7 +740,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 	}
 
 	if err != nil {
-		if !errors.Is(err, context.Canceled) {
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, errDelayBusy) {
 			s.recordError(err)
 		}
 		return nil, err
@@ -797,17 +849,15 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 	defer s.opMu.Unlock()
 	s.cancelAutomaticLocked()
 
-	s.stateMu.Lock()
-	recovering := s.recoveryNeeded
-	s.stateMu.Unlock()
-	if recovering && (reset || in.SystemProxyEnabled != nil || in.TUNEnabled != nil || intent == "easy-start") {
-		return AppSnapshot{}, errors.New("请先重试恢复系统网络")
+	if err := s.checkMutation(); err != nil {
+		return AppSnapshot{}, err
+	}
+	if intent == "easy-start" {
+		// Older compact windows sent their default route along with the address.
+		in.Mode, in.Strategy, in.SelectedNode = nil, nil, NullableString{}
 	}
 	if !reset && in.RemoteSubscriptionURL.Set {
 		return AppSnapshot{}, errors.New("请在云服务中同步订阅")
-	}
-	if s.closing.Load() {
-		return AppSnapshot{}, errors.New("应用正在退出")
 	}
 	c := s.cloud.Load()
 	var snap ActiveRemoteConfigSnapshot
@@ -892,19 +942,29 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		if err = s.stopLocked(ctx); err == nil {
 			err = commit()
 		}
-		if err != nil && !s.isRunning() && ctx.Err() == nil && !s.closing.Load() {
+		if err != nil && !s.isRunning() && ctx.Err() == nil && s.checkMutation() == nil {
 			err = errors.Join(err, s.startLocked(ctx))
 		}
 	case wasRunning && customPortChanged:
+		if prev.SystemProxyEnabled && updated.SystemProxyEnabled {
+			if err := s.verifyOwnedProxy(ctx); err != nil {
+				return AppSnapshot{}, err
+			}
+		}
 		source := currentSubscription
 		if subChanged && updated.ManualNodeLinks() == "" {
 			source = refreshSubscription
 		}
 		if err = s.stopLocked(ctx); err == nil {
+			if prev.SystemProxyEnabled {
+				if ctx, err = s.guardProxy(ctx); err != nil {
+					return AppSnapshot{}, err
+				}
+			}
 			err = s.startCandidateLocked(ctx, source, &next, true)
 		}
-		if err != nil && !s.isRunning() && ctx.Err() == nil && !s.closing.Load() {
-			rollbackCtx, done := context.WithTimeout(context.Background(), 10*time.Second)
+		if err != nil && !s.isRunning() && ctx.Err() == nil && s.checkMutation() == nil {
+			rollbackCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer done()
 			err = errors.Join(err, s.startFromLocked(rollbackCtx, currentSubscription))
 		}
@@ -921,7 +981,7 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 				return AppSnapshot{}, err
 			}
 		}
-		err = s.mihomo.reloadWithResponse(ctx, updated, snap.Config, source, func() error {
+		err = s.reloadSubscription(ctx, updated, snap.Config, source, func() error {
 			if tunChanged && updated.TUNEnabled {
 				if e := s.changeTunnel(ctx, true); e != nil {
 					return e
@@ -959,7 +1019,7 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		}, response)
 		if err == nil {
 			s.recordAcceptedSubscriptionMetadata(updated)
-		} else if tunChanged && !updated.TUNEnabled {
+		} else if tunChanged && !updated.TUNEnabled && s.isRunning() {
 			err = errors.Join(err, s.stopLocked(context.Background()))
 		}
 	case wasRunning:
@@ -1020,6 +1080,7 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		return AppSnapshot{}, err
 	}
 	if prev.DelayTestTarget != next.DelayTestTarget || prev.DelayTestTimeoutMs != next.DelayTestTimeoutMs {
+		s.cancelDelayTestsLocked()
 		s.mihomo.ConfigureDelayTest(next.DelayTestTarget, next.DelayTestTimeoutMs)
 	}
 	if subChanged || in.SubscriptionURL != nil {
@@ -1044,48 +1105,64 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 }
 
 func (s *Service) prepareUpdate(ctx context.Context, targetVersion string) error {
-	s.stateMu.Lock()
-	s.installing = true
-	s.stateMu.Unlock()
+	if err := s.checkMutation(); err != nil {
+		return err
+	}
 	s.cancelAllOps()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-
-	wasRunning := s.isRunning()
-	s.stateMu.Lock()
-	s.resumeOnFailure = wasRunning
-	s.stateMu.Unlock()
-	if err := s.stopLocked(ctx); err != nil {
-		s.stateMu.Lock()
-		s.installing = false
-		s.resumeOnFailure = false
-		s.stateMu.Unlock()
+	if err := s.checkMutation(); err != nil {
 		return err
 	}
-	if wasRunning {
-		if err := writeJSONAtomic(s.resumeFile, map[string]string{"version": targetVersion, "previous": s.opts.AppVersion}); err != nil {
-			s.stateMu.Lock()
-			s.installing = false
-			s.resumeOnFailure = false
-			s.stateMu.Unlock()
-			return errors.Join(errors.New("无法保存更新前的连接状态"), s.startLocked(ctx))
-		}
+	resume := s.canResume(ctx)
+	s.stateMu.Lock()
+	s.installing = true
+	s.stateMu.Unlock()
+	if err := s.stopLocked(ctx); err != nil {
+		s.setInstallingDone()
+		s.recordError(err)
+		return err
 	}
+	r := s.restartDecision(ctx, targetVersion, false, resume)
+	// A stopped update also needs a record to suppress launch autoconnect.
+	if err := writeJSONAtomic(s.resumeFile, r); err != nil {
+		s.setInstallingDone()
+		return errors.Join(errors.New("无法保存更新前的连接状态"), s.resumeLocked(ctx, &r))
+	}
+	s.updateResume = &r
 	s.mihomo.releaseCore()
 	return nil
 }
 
+func (s *Service) setInstallingDone() {
+	s.stateMu.Lock()
+	s.installing = false
+	s.stateMu.Unlock()
+}
+
 func (s *Service) cancelUpdate(ctx context.Context) error {
-	_ = os.Remove(s.resumeFile)
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-	s.stateMu.Lock()
-	resume := s.resumeOnFailure
-	s.installing = false
-	s.resumeOnFailure = false
-	s.stateMu.Unlock()
-	if resume {
-		return s.startLocked(ctx)
+	r := s.updateResume
+	if r == nil {
+		return nil
 	}
+	s.setInstallingDone()
+	if err := s.clearRestartRecord(); err != nil {
+		return err
+	}
+	if err := s.resumeLocked(ctx, r); err != nil {
+		s.recordError(err)
+		s.notifyDesktop()
+		return err
+	}
+	return nil
+}
+
+func (s *Service) clearRestartRecord() error {
+	if err := os.Remove(s.resumeFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.New("无法清除更新前的连接状态")
+	}
+	s.updateResume = nil
 	return nil
 }

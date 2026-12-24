@@ -92,7 +92,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--accent-strong);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 18px;
 }
@@ -127,7 +127,7 @@
   height: 100%;
   display: grid;
   grid-template-rows: minmax(0, 1fr) var(--settings-control-height);
-  gap: 10px;
+  gap: 8px;
 }
 
 .settings-subscription-tab {
@@ -145,26 +145,6 @@
   max-height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-
-.settings-network-tab {
-  --settings-row-height: 44px;
-}
-
-.settings-network-tab .settings-item-row {
-  padding-block: 4px;
-}
-
-.settings-network-tab .settings-item-copy {
-  gap: 1px;
-}
-
-.settings-network-tab .settings-item-copy strong {
-  line-height: 17px;
-}
-
-.settings-network-tab .settings-item-copy > span {
-  line-height: 15px;
 }
 
 .settings-group,
@@ -212,26 +192,28 @@
   overflow: hidden;
 }
 
-.settings-item-row {
+.settings-item-row,
+.cloud-account-row {
   min-width: 0;
   min-height: var(--settings-row-height);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 6px var(--settings-row-padding-x);
-  border-bottom: 1px solid color-mix(in oklab, var(--line) 76%, transparent);
+  padding: 4px var(--settings-row-padding-x);
 }
 
-.settings-item-row:last-child {
-  border-bottom: 0;
+.settings-item-row:not(:last-child),
+.cloud-account-row:not(:last-child) {
+  box-shadow: inset 0 -1px color-mix(in oklab, var(--line) 76%, transparent);
 }
 
 .settings-item-copy {
   min-width: 0;
   flex: 1 1 auto;
   display: grid;
-  gap: 2px;
+  grid-template-rows: 18px 20px;
+  align-items: center;
 }
 
 .settings-item-copy strong {
@@ -306,14 +288,17 @@
 }
 
 /* Inline LAN share address + copy */
-.settings-lan-inline {
-  display: inline-flex !important;
+.settings-item-copy > .settings-lan-inline {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  overflow: visible !important;
+  overflow: visible;
 }
 
 .settings-lan-inline code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 1px 6px;
   border: 1px solid var(--line);
   border-radius: var(--radius-pill, 6px);
@@ -337,6 +322,8 @@
 }
 
 .settings-inline-copy {
+  flex: none;
+  width: 54px;
   height: 20px;
   padding: 0 7px;
   border: 1px solid var(--mac-btn-border, var(--line-strong));
@@ -365,6 +352,7 @@
 }
 
 .settings-port-input-group {
+  order: -1;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -378,7 +366,7 @@
   border-radius: var(--radius-control, 8px);
   background: var(--panel);
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   font-feature-settings: 'tnum' 1;
@@ -396,7 +384,7 @@
   min-height: var(--settings-inline-control-height);
   padding: 0 12px;
   border-radius: var(--radius-control, 8px);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -489,7 +477,7 @@
 
 .subscription-list-head > span {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
@@ -797,7 +785,7 @@
   min-height: var(--settings-inline-control-height);
   padding: 0 13px;
   border-radius: var(--radius-control, 8px);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -845,7 +833,7 @@
 
 .settings-diagnostics-title {
   color: var(--ink-soft);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 16px;
 }
@@ -853,7 +841,7 @@
 .settings-action-status {
   min-width: 0;
   color: var(--accent-strong);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 16px;
   overflow: hidden;
@@ -889,7 +877,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -933,6 +921,7 @@
 
 .settings-action-reset {
   flex: none;
+  width: 102px;
   min-width: 102px;
   padding: 0 11px;
   color: var(--ink-soft);
@@ -983,7 +972,7 @@
 .settings-confirm-title {
   margin: 0;
   color: var(--ink);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   line-height: 20px;
 }
@@ -991,7 +980,7 @@
 .settings-confirm-body {
   margin: 0;
   color: var(--ink-soft);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1.55;
 }
@@ -1032,23 +1021,17 @@
 }
 
 .update-copy {
-  position: relative;
   min-width: 0;
   height: var(--settings-control-height);
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
   padding: 0 12px;
   border: 1px solid var(--mac-track-border, var(--line));
   border-radius: var(--radius-control, 8px);
   background: var(--mac-track-bg, var(--accent-tint));
   box-shadow: var(--mac-track-shadow, none);
   overflow: clip;
-  transition: padding-bottom 160ms var(--ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
-}
-
-.update-row.has-progress .update-copy {
-  padding-bottom: 5px;
 }
 
 .update-copy-label {
@@ -1061,9 +1044,10 @@
 }
 
 .update-copy strong {
+  flex: 1;
   min-width: 0;
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 16px;
   font-variant-numeric: tabular-nums;
@@ -1074,8 +1058,9 @@
 }
 
 .update-copy-meta {
-  flex: none;
-  margin-inline-start: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--muted);
   font-size: 12px;
   font-style: normal;
@@ -1094,13 +1079,10 @@
   color: var(--danger);
 }
 
-/* Embedded recessed pill progress bar inside .update-copy */
 .update-progress-track {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 3px;
-  height: 3px;
+  flex: none;
+  width: clamp(66px, 16%, 118px);
+  height: 5px;
   border-radius: var(--radius-full, 999px);
   background: color-mix(in oklab, var(--accent) 16%, var(--line));
   overflow: clip;
@@ -1208,7 +1190,7 @@
 .cloud-subview-head h2 {
   margin: 0;
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 18px;
 }
@@ -1222,7 +1204,7 @@
 .cloud-optin-card p {
   margin: 0;
   color: var(--ink-soft);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.55;
 }
 
@@ -1258,7 +1240,7 @@
   height: var(--settings-inline-control-height);
   min-height: var(--settings-inline-control-height);
   border-radius: var(--radius-control, 8px);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -1268,20 +1250,6 @@
 
 .cloud-account {
   margin: 0;
-}
-
-.cloud-account-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  min-height: var(--settings-row-height);
-  padding: 6px var(--settings-row-padding-x);
-  border-bottom: 1px solid color-mix(in oklab, var(--line) 76%, transparent);
-}
-
-.cloud-account-row:last-child {
-  border-bottom: 0;
 }
 
 .cloud-account-row dt {
@@ -1325,7 +1293,7 @@
   border-radius: var(--radius-card, 12px);
   background: var(--surface-raised);
   color: var(--ink-soft);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
 }
 
@@ -1360,7 +1328,7 @@
   display: flex;
   align-items: center;
   color: var(--ink-soft);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 16px;
   overflow: hidden;
@@ -1527,7 +1495,7 @@
   border-radius: var(--radius-pill, 6px);
   background: transparent;
   color: var(--ink-soft);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;

@@ -58,7 +58,7 @@ func (s *Service) repair(ctx context.Context) (AppSnapshot, error) {
 
 func (s *Service) repairSession(ctx context.Context, issue string, tunnel bool) error {
 	if issue != "dns" {
-		if err := s.refreshOwnedProxy(ctx); err != nil {
+		if err := s.verifyOwnedProxy(ctx); err != nil {
 			return err
 		}
 	}
@@ -80,7 +80,7 @@ func (s *Service) repairSession(ctx context.Context, issue string, tunnel bool) 
 	// A DNS-only refresh normally touches no OS settings. Before any
 	// fallback restart, make sure the active endpoint is still ours.
 	if issue == "dns" && !tunnel {
-		if err := s.refreshOwnedProxy(ctx); err != nil {
+		if err := s.verifyOwnedProxy(ctx); err != nil {
 			return err
 		}
 	}
@@ -94,12 +94,11 @@ func (s *Service) repairSession(ctx context.Context, issue string, tunnel bool) 
 		return errors.New("系统隧道已停止，请重新连接")
 	}
 	s.logs.Append("代理内核无法响应，正在从本机订阅恢复")
-	return s.startFromLocked(ctx, currentSubscription)
+	r := s.restartDecision(ctx, s.opts.AppVersion, true, true)
+	return s.resumeLocked(ctx, &r)
 }
 
-// Only explicit repairs ask WinINET to refresh. Uplink notifications and
-// ordinary startup do not need a registry audit.
-func (s *Service) refreshOwnedProxy(ctx context.Context) error {
+func (s *Service) verifyOwnedProxy(ctx context.Context) error {
 	if !s.systemProxyEnabled() {
 		return nil
 	}
@@ -108,22 +107,15 @@ func (s *Service) refreshOwnedProxy(ctx context.Context) error {
 	}); ok {
 		return platform.verifyOwnedProxy(ctx, s.proxyRec, s.mihomo.Ports().MixedPort)
 	}
-	if platform, ok := s.platform.(interface {
-		RefreshSystemProxy(context.Context, int) error
-	}); ok {
-		return platform.RefreshSystemProxy(ctx, s.mihomo.Ports().MixedPort)
-	}
-	return s.rebindProxy(ctx)
+	return nil
 }
 
 // Called only by the native tray. A normal quit never creates a resume file.
-// A pending stop, a changed system proxy or a privileged tunnel require a
-// fresh user decision after the app restarts.
 func (s *Service) CloseForRepair() error { return s.closeService(true) }
 
-func (s *Service) repairCanResume() bool {
+func (s *Service) canResume(ctx context.Context) bool {
 	s.stateMu.Lock()
 	blocked := s.recoveryNeeded || s.installing || s.tunnelActive || s.sleeping
 	s.stateMu.Unlock()
-	return !blocked && s.isRunning() && s.refreshOwnedProxy(context.Background()) == nil
+	return !blocked && s.isRunning() && s.verifyOwnedProxy(ctx) == nil
 }

@@ -322,7 +322,7 @@ func (p *trackingDarwinPlatform) RebindSystemProxy(context.Context, string, int)
 	p.rebindCalls.Add(1)
 	return nil
 }
-func (p *trackingDarwinPlatform) RefreshSystemProxy(context.Context, int) error {
+func (p *trackingDarwinPlatform) verifyOwnedProxy(context.Context, string, int) error {
 	p.refreshCalls.Add(1)
 	return nil
 }
@@ -409,12 +409,12 @@ func TestSystemProxyEnabledToggleAndDarwinTUNOnlyAvoidsRedundantCalls(t *testing
 	svc.systemProxyActive = false
 	svc.stateMu.Unlock()
 
-	// rebindProxy, refreshOwnedProxy, wake health check, and repair must NOT touch SystemConfiguration.
+	// rebindProxy, verifyOwnedProxy, wake health check, and repair must NOT touch SystemConfiguration.
 	if err := svc.rebindProxy(context.Background()); err != nil {
 		t.Fatalf("rebindProxy failed: %v", err)
 	}
-	if err := svc.refreshOwnedProxy(context.Background()); err != nil {
-		t.Fatalf("refreshOwnedProxy failed: %v", err)
+	if err := svc.verifyOwnedProxy(context.Background()); err != nil {
+		t.Fatalf("verifyOwnedProxy failed: %v", err)
 	}
 	svc.checkNetworkHealth(context.Background(), true)
 	if _, err := svc.repair(context.Background()); err != nil {
@@ -433,8 +433,8 @@ func TestSystemProxyEnabledToggleAndDarwinTUNOnlyAvoidsRedundantCalls(t *testing
 	if err := svc.rebindProxy(context.Background()); err != nil || plat.rebindCalls.Load() != 1 {
 		t.Fatalf("rebindProxy with SystemProxyEnabled=true failed: err=%v calls=%d", err, plat.rebindCalls.Load())
 	}
-	if err := svc.refreshOwnedProxy(context.Background()); err != nil || plat.refreshCalls.Load() != 1 {
-		t.Fatalf("refreshOwnedProxy with SystemProxyEnabled=true failed: err=%v calls=%d", err, plat.refreshCalls.Load())
+	if err := svc.verifyOwnedProxy(context.Background()); err != nil || plat.refreshCalls.Load() != 1 {
+		t.Fatalf("verifyOwnedProxy with SystemProxyEnabled=true failed: err=%v calls=%d", err, plat.refreshCalls.Load())
 	}
 
 	snap = callSnapshot(t, svc, "saveSettings", `[{"systemProxyEnabled":false},"advanced-save"]`)

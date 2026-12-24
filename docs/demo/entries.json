@@ -20,23 +20,23 @@
     "src": "../src/renderer/assets/youyu-icon.png"
   },
   "../src/renderer/pages/PetPreviewPage.tsx": {
-    "file": "assets/PetPreviewPage-CsInjZ-L.js",
+    "file": "assets/PetPreviewPage-DoYkvDB2.js",
     "name": "PetPreviewPage",
     "src": "../src/renderer/pages/PetPreviewPage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-md25gS4K.js",
-      "_pet-sprite-BI4sm22-.js",
-      "_index-j_IsJH-D.js",
+      "_pet-sprite-CRVa0Urk.js",
+      "_index-BXDeF-SE.js",
       "_motion-B2VsXHYC.js"
     ]
   },
-  "_index-BTaT00Ca.css": {
-    "file": "assets/index-BTaT00Ca.css",
-    "src": "_index-BTaT00Ca.css"
+  "_index-BQG9DfFF.css": {
+    "file": "assets/index-BQG9DfFF.css",
+    "src": "_index-BQG9DfFF.css"
   },
-  "_index-j_IsJH-D.js": {
-    "file": "assets/index-j_IsJH-D.js",
+  "_index-BXDeF-SE.js": {
+    "file": "assets/index-BXDeF-SE.js",
     "name": "index",
     "imports": [
       "_react-md25gS4K.js"
@@ -45,7 +45,7 @@
       "../src/renderer/pages/PetPreviewPage.tsx"
     ],
     "css": [
-      "assets/index-BTaT00Ca.css"
+      "assets/index-BQG9DfFF.css"
     ],
     "assets": [
       "assets/youyu-icon-BcIhgbtb.png",
@@ -60,36 +60,36 @@
       "_react-md25gS4K.js"
     ]
   },
-  "_pet-sprite-BI4sm22-.js": {
-    "file": "assets/pet-sprite-BI4sm22-.js",
+  "_pet-sprite-Bl7JwGQu.css": {
+    "file": "assets/pet-sprite-Bl7JwGQu.css",
+    "src": "_pet-sprite-Bl7JwGQu.css"
+  },
+  "_pet-sprite-CRVa0Urk.js": {
+    "file": "assets/pet-sprite-CRVa0Urk.js",
     "name": "pet-sprite",
     "imports": [
       "_react-md25gS4K.js"
     ],
     "css": [
-      "assets/pet-sprite-Bp53Rr1W.css"
+      "assets/pet-sprite-Bl7JwGQu.css"
     ],
     "assets": [
       "assets/main-spritesheet-BsdxAAmx.webp",
       "assets/extra-spritesheet-BsDP_gbH.webp"
     ]
   },
-  "_pet-sprite-Bp53Rr1W.css": {
-    "file": "assets/pet-sprite-Bp53Rr1W.css",
-    "src": "_pet-sprite-Bp53Rr1W.css"
-  },
   "_react-md25gS4K.js": {
     "file": "assets/react-md25gS4K.js",
     "name": "react"
   },
   "pet.tsx": {
-    "file": "assets/pet-D3Ue8t0E.js",
+    "file": "assets/pet-YGA6xESx.js",
     "name": "pet",
     "src": "pet.tsx",
     "isEntry": true,
     "imports": [
       "_react-md25gS4K.js",
-      "_pet-sprite-BI4sm22-.js",
+      "_pet-sprite-CRVa0Urk.js",
       "_motion-B2VsXHYC.js"
     ]
   }

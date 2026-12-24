@@ -3,14 +3,13 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { formatConnectionTarget, isDirectConnection, resolveConnectionExit } from '../../src/renderer/utils/connection';
 import { createDevYouYuApi } from '../../site/demo-api';
 import {
   Connections,
   deriveRuleInputForConnection,
   filterConnections,
   formatConnectionDuration,
-  isDirectConnection,
-  resolveConnectionExit,
   validateUserRuleInput
 } from '../../src/renderer/pages/Connections';
 import type { ActiveConnection, ConnectionsSnapshot } from '../../src/shared/ipc';
@@ -124,6 +123,11 @@ describe('Connections helpers', () => {
     expect(filterConnections(rows, 'direct', '')).toHaveLength(1);
     expect(filterConnections(rows, 'all', 'safari')).toHaveLength(1);
     expect(filterConnections(rows, 'all', '日本')).toHaveLength(1);
+    expect(filterConnections(rows, 'all', '域名后缀')).toEqual([rows[0]]);
+    expect(filterConnections(rows, 'all', '直连')).toEqual([rows[1]]);
+    expect(formatConnectionTarget({ host: '', destinationIP: '2001:db8::2', destinationPort: '443' })).toBe(
+      '[2001:db8::2]:443'
+    );
   });
 
   it('derives domain-suffix rules before process-name rules and skips raw IP hosts', () => {
@@ -210,6 +214,147 @@ describe('Connections page polling and actions', () => {
     root = undefined;
     await act(async () => vi.advanceTimersByTimeAsync(10_000));
     expect(getConnections).toHaveBeenCalledTimes(3);
+  });
+
+  it('samples counters per identity and resets rates on gaps, regressions, errors and reused connection IDs', async () => {
+    vi.useFakeTimers();
+    const snapshot = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const base = (await createDevYouYuApi({ preset: 'readme' }).getConnections()).connections[0];
+    const responses = [
+      [10, 0, 0],
+      [11, 600, 1474560],
+      [12, 1200, 2949120],
+      [13, 1800, 4423680],
+      [14, 10, 20],
+      [15, 610, 30],
+      [1, 1210, 40],
+      [2, 1810, 50],
+      [3, 2410, 60],
+      [4, 3010, 70]
+    ];
+    let index = 0;
+    const getConnections = vi.fn(async (): Promise<ConnectionsSnapshot> => {
+      const [n, upload, download] = responses[index];
+      const start = index < 2 ? base.start : '2026-08-02T10:00:00Z';
+      if (index++ === 8) throw new Error('读取失败');
+      return { uploadTotal: n * 120, downloadTotal: n * 240, connections: [{ ...base, start, upload, download }] };
+    });
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { getConnections } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const tick = () => act(async () => vi.advanceTimersByTimeAsync(1200));
+    const speed = () => container.querySelector('.conn-rate-cell')?.textContent;
+    await act(async () => root?.render(<Connections snapshot={snapshot} />));
+    expect(speed()).toBe('↓ —↑ —');
+    await tick();
+    expect(speed()).toBe('↓ 1.2MB/s↑ 500B/s');
+    expect(container.querySelector('.connections-summary')?.textContent).toContain('↓ 200B/s↑ 100B/s');
+    await tick();
+    expect(speed()).toBe('↓ —↑ —');
+    await tick();
+    expect(speed()).toBe('↓ 1.2MB/s↑ 500B/s');
+    await tick();
+    expect(speed()).toBe('↓ —↑ —');
+    await tick();
+    expect(speed()).toBe('↓ 8B/s↑ 500B/s');
+    await tick();
+    expect(speed()).toBe('↓ —↑ —');
+    vi.setSystemTime(Date.now() + 60000);
+    await tick();
+    expect(speed()).toBe('↓ —↑ —');
+    await tick();
+    expect(container.querySelector('.connection-row')).toBeNull();
+    expect(container.textContent).toContain('读取连接失败');
+    await tick();
+    expect(speed()).toBe('↓ —↑ —');
+    expect(container.textContent).not.toContain('读取连接失败');
+  });
+
+  it('coalesces resume and remount reads and discards stale responses across sessions', async () => {
+    vi.useFakeTimers();
+    const api = createDevYouYuApi({ preset: 'readme' });
+    const snapshot = await api.getSnapshot();
+    const stale = await api.getConnections();
+    let finish!: (value: ConnectionsSnapshot) => void;
+    const getConnections = vi
+      .fn()
+      .mockReturnValueOnce(
+        new Promise<ConnectionsSnapshot>((resolve) => {
+          finish = resolve;
+        })
+      )
+      .mockResolvedValue({ connections: [], uploadTotal: 0, downloadTotal: 0 });
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { getConnections } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const render = (revision: number) =>
+      act(async () =>
+        root?.render(
+          <React.StrictMode>
+            <Connections snapshot={{ ...snapshot, subscriptionRevision: revision }} />
+          </React.StrictMode>
+        )
+      );
+    await render(1);
+    await act(async () => setDocumentHidden(true));
+    await act(async () => setDocumentHidden(false));
+    await act(async () => root?.render(null));
+    await render(2);
+    expect(getConnections).toHaveBeenCalledTimes(1);
+    await act(async () => finish(stale));
+    expect(getConnections).toHaveBeenCalledTimes(2);
+    expect(container.querySelectorAll('.connection-row')).toHaveLength(0);
+    await act(async () => vi.advanceTimersByTimeAsync(1200));
+    expect(getConnections).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(getConnections).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      window.dispatchEvent(new Event('pageshow'));
+    });
+    expect(getConnections).toHaveBeenCalledTimes(4);
+  });
+
+  it('stably orders traffic ties, guards pointer releases and restores failed mutations', async () => {
+    const api = createDevYouYuApi({ preset: 'readme' });
+    const snapshot = await api.getSnapshot();
+    const base = (await api.getConnections()).connections[0];
+    const closeConnection = vi.fn(async () => false);
+    const add = vi.fn(async () => false);
+    const connections = ['c', 'a', 'b'].map((id) => ({
+      ...base,
+      id,
+      host: id + '.example.com',
+      download: id === 'b' ? 500 : 100,
+      upload: 10
+    }));
+    const getConnections = vi.fn(async () => ({ connections, uploadTotal: 30, downloadTotal: 700 }));
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { getConnections, closeConnection } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<Connections snapshot={snapshot} onAddUserRule={add} />));
+    const rows = () =>
+      [...container.querySelectorAll<HTMLElement>('.connection-row')].map((row) => row.dataset.connectionId);
+    expect(rows()).toEqual(['b', 'a', 'c']);
+    const close = [...container.querySelectorAll<HTMLButtonElement>('.conn-close-btn')];
+    await act(async () => {
+      close[0].dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      close[1].dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    });
+    expect(closeConnection).not.toHaveBeenCalled();
+    await act(async () => close[0].click());
+    expect(closeConnection).toHaveBeenCalledExactlyOnceWith('b');
+    expect(rows()).toEqual(['b', 'a', 'c']);
+    expect(container.querySelector('.connections-top-status')?.classList.contains('is-error')).toBe(true);
+    await act(async () => container.querySelector<HTMLButtonElement>('.conn-rule-btn')!.click());
+    expect(add).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain('保存规则失败');
+    expect(container.textContent).not.toContain('已设直连');
   });
 
   it('filters connections and supports single close and close-all', async () => {
@@ -423,10 +568,11 @@ describe('Connections page polling and actions', () => {
     expect(initialRows.length).toBeLessThan(total);
     expect(container.querySelectorAll('tbody tr.connections-spacer').length).toBeGreaterThan(0);
     expect(initialRows[0].querySelector('.conn-target-cell strong')?.getAttribute('title')).toBe(
-      'very-long-service-subdomain-0.example.com:443'
+      'very-long-service-subdomain-159.example.com:443'
     );
 
-    // Scroll deep into the list and verify window shifts cleanly
+    const pinned = initialRows[0].querySelector<HTMLButtonElement>('.conn-close-btn')!;
+    await act(async () => pinned.focus());
     Object.defineProperty(wrap, 'clientHeight', { configurable: true, value: 440 });
     Object.defineProperty(wrap, 'scrollTop', { configurable: true, value: 44 * 100 });
     await act(async () => {
@@ -436,8 +582,11 @@ describe('Connections page polling and actions', () => {
     const scrolledIds = [...container.querySelectorAll<HTMLTableRowElement>('tbody tr.connection-row')].map(
       (tr) => tr.dataset.connectionId
     );
-    expect(scrolledIds).toContain('conn-100');
-    expect(scrolledIds).not.toContain('conn-0');
+    expect(scrolledIds).toContain('conn-59');
+    expect(scrolledIds).not.toContain('conn-158');
+    expect(document.activeElement).toBe(pinned);
+    await act(async () => pinned.blur());
+    expect(container.querySelector('[data-connection-id="conn-159"]')).toBeNull();
   });
 
   it('supports one-click custom rule creation from connection rows and rule chip deletion', async () => {

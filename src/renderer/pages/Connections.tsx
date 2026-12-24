@@ -1,4 +1,20 @@
-import { useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  formatConnectionTarget,
+  formatConnectionRule,
+  isDirectConnection,
+  resolveConnectionExit
+} from '../utils/connection';
+import {
+  memo,
+  useDeferredValue,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode
+} from 'react';
 import type {
   ActiveConnection,
   AppSnapshot,
@@ -7,10 +23,12 @@ import type {
   UserRuleInput,
   UserRuleType
 } from '../../shared/ipc';
+import { getEffectiveSubscriptionSourceKey } from '../../shared/subscription';
+import { connectionRates, useConnections } from '../hooks/useConnections';
 import { getActionErrorMessage } from '../appActions';
 import { NodeNameWithFlag } from '../components/FlagIcon';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
-import { formatBytes } from '../desktop/updatePresentation';
+import { formatBytes, formatTransferRate } from '../desktop/updatePresentation';
 
 export type ConnectionFilter = 'all' | 'proxy' | 'direct';
 export type ConnectionsSubTab = 'active' | 'rules';
@@ -38,7 +56,9 @@ const quickRuleActions: ReadonlyArray<{ action: UserRuleAction; label: string }>
   { action: 'REJECT', label: '拦截' }
 ];
 
-function ConnectionActionIcon({ kind }: { kind: UserRuleAction | 'CLOSE' }) {
+const ExitName = memo(NodeNameWithFlag);
+
+const ConnectionActionIcon = memo(function ConnectionActionIcon({ kind }: { kind: UserRuleAction | 'CLOSE' }) {
   return (
     <svg
       className="conn-action-icon"
@@ -74,21 +94,8 @@ function ConnectionActionIcon({ kind }: { kind: UserRuleAction | 'CLOSE' }) {
       {kind === 'CLOSE' && <path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8" />}
     </svg>
   );
-}
+});
 
-type ConnectionRate = {
-  uploadPerSecond: number;
-  downloadPerSecond: number;
-};
-
-type PollBaseline = {
-  at: number;
-  uploadTotal: number;
-  downloadTotal: number;
-  byId: Map<string, { upload: number; download: number }>;
-};
-
-const POLL_INTERVAL_MS = 1200;
 export const CONNECTIONS_WINDOW_THRESHOLD = 60;
 const CONNECTION_ROW_HEIGHT = 44;
 const CONNECTIONS_OVERSCAN = 8;
@@ -99,22 +106,6 @@ const filterOptions: ReadonlyArray<{ key: ConnectionFilter; label: string }> = [
   { key: 'proxy', label: '代理' },
   { key: 'direct', label: '直连' }
 ];
-
-const groupLikeNames = new Set([
-  '自动节点',
-  '自动选择',
-  '节点选择',
-  '故障转移',
-  '负载均衡',
-  'AI',
-  '开发平台',
-  'Telegram',
-  'Discord',
-  '国际媒体',
-  'PROXY',
-  'GLOBAL',
-  'FINAL'
-]);
 
 function isIpLiteral(value: string): boolean {
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) return true;
@@ -204,50 +195,28 @@ export function formatUserRuleAction(action: UserRuleAction): string {
   return '代理';
 }
 
-function findMatchingUserRule(
-  rules: UserRule[],
-  target: Pick<UserRuleInput, 'type' | 'value'> | null
-): UserRule | undefined {
-  if (!target) return undefined;
-  const normalized = target.type === 'PROCESS-NAME' ? target.value : target.value.toLowerCase();
-  return rules.find(
-    (rule) =>
-      rule.type === target.type &&
-      (rule.type === 'PROCESS-NAME' ? rule.value === normalized : rule.value.toLowerCase() === normalized)
-  );
+function matchKey(target: Pick<UserRuleInput, 'type' | 'value'>): string {
+  return target.type + ':' + (target.type === 'PROCESS-NAME' ? target.value : target.value.toLowerCase());
 }
 
-export function isDirectConnection(conn: Pick<ActiveConnection, 'chains' | 'rule'>): boolean {
-  if (!conn.chains || conn.chains.length === 0) {
-    return conn.rule.trim().toUpperCase() === 'DIRECT';
-  }
-  return conn.chains.some((item) => /^(DIRECT|直连)$/i.test(item.trim()));
-}
+const ruleNames: Record<string, string> = {
+  MATCH: '默认',
+  DOMAIN: '精确域名',
+  DOMAINSUFFIX: '域名后缀',
+  DOMAINKEYWORD: '域名关键词',
+  DOMAINREGEX: '域名正则',
+  IPCIDR: 'IP 网段',
+  IPCIDR6: 'IPv6 网段',
+  RULESET: '规则集',
+  PROCESSNAME: '进程名',
+  PROCESSPATH: '进程路径',
+  NETWORK: '网络类型',
+  DSTPORT: '目标端口',
+  SRCPORT: '来源端口'
+};
 
-export function resolveConnectionExit(chains: string[]): { exit: string; fullChain: string } {
-  const clean = (chains ?? []).map((item) => item.trim()).filter(Boolean);
-  if (clean.length === 0) return { exit: 'DIRECT', fullChain: 'DIRECT' };
-  if (clean.length === 1) return { exit: clean[0], fullChain: clean[0] };
-  const firstIsGroup = groupLikeNames.has(clean[0]);
-  const lastIsGroup = groupLikeNames.has(clean[clean.length - 1]);
-  if (firstIsGroup && !lastIsGroup) {
-    return { exit: clean[clean.length - 1], fullChain: clean.join(' → ') };
-  }
-  return { exit: clean[0], fullChain: clean.slice().reverse().join(' → ') };
-}
-
-export function formatConnectionTarget(
-  conn: Pick<ActiveConnection, 'host' | 'destinationIP' | 'destinationPort'>
-): string {
-  const host = conn.host.trim() || conn.destinationIP?.trim() || '未知目标';
-  return conn.destinationPort ? `${host}:${conn.destinationPort}` : host;
-}
-
-export function formatConnectionRule(conn: Pick<ActiveConnection, 'rule' | 'rulePayload'>): string {
-  const rule = conn.rule.trim();
-  const payload = conn.rulePayload?.trim();
-  if (!rule) return '—';
-  return payload ? `${rule} · ${payload}` : rule;
+function ruleKind(rule: string) {
+  return ruleNames[rule.replace(/[-_]/g, '').toUpperCase()] || rule || '—';
 }
 
 export function formatConnectionDuration(start: string, nowMs: number): string {
@@ -259,6 +228,7 @@ export function formatConnectionDuration(start: string, nowMs: number): string {
   const seconds = elapsedSec % 60;
   if (minutes < 60) return `${minutes}m ${String(seconds).padStart(2, '0')}s`;
   const hours = Math.floor(minutes / 60);
+  if (hours >= 100) return `${Math.floor(hours / 24)}d ${hours % 24}h`;
   const remMinutes = minutes % 60;
   return `${hours}h ${String(remMinutes).padStart(2, '0')}m`;
 }
@@ -268,46 +238,67 @@ export function filterConnections(
   filter: ConnectionFilter,
   query: string
 ): ActiveConnection[] {
-  const q = query.trim().toLocaleLowerCase();
+  const q = query.trim().toLowerCase();
+  if (!q && filter === 'all') return connections;
+  const matches = (value?: string) => value?.toLowerCase().includes(q);
+  const multiple = q.includes(' ');
+  const displayQuery = /[\u0080-\uffff]/.test(q);
   return connections.filter((conn) => {
-    const direct = isDirectConnection(conn);
-    if (filter === 'direct' && !direct) return false;
-    if (filter === 'proxy' && direct) return false;
-    if (!q) return true;
-    const haystack = [
-      conn.host,
-      conn.destinationIP ?? '',
-      conn.destinationPort,
-      conn.process ?? '',
-      conn.rule,
-      conn.rulePayload ?? '',
-      ...(conn.chains ?? [])
-    ]
-      .join(' ')
-      .toLocaleLowerCase();
-    return haystack.includes(q);
+    if (filter !== 'all' && (filter === 'direct') !== isDirectConnection(conn)) return false;
+    return (
+      !q ||
+      matches(conn.host) ||
+      matches(conn.process) ||
+      matches(conn.rule) ||
+      matches(conn.rulePayload) ||
+      matches(conn.destinationIP) ||
+      matches(conn.destinationPort) ||
+      matches(conn.network) ||
+      matches(conn.sourceIP) ||
+      conn.chains?.some(matches) ||
+      (displayQuery && (matches(ruleKind(conn.rule)) || (q === '直连' && isDirectConnection(conn)))) ||
+      (multiple &&
+        matches(
+          [
+            conn.host,
+            conn.destinationIP,
+            conn.destinationPort,
+            conn.process,
+            conn.rule,
+            conn.rulePayload,
+            ...(conn.chains ?? [])
+          ].join(' ')
+        ))
+    );
   });
 }
 
-function formatCompactRate(bytesPerSecond: number): string {
-  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond < 1) return '0B/s';
-  return `${formatBytes(Math.round(bytesPerSecond))}/s`;
-}
+export const Connections = memo(ConnectionsView, (prev, next) => {
+  const a = prev.snapshot,
+    b = next.snapshot;
+  return (
+    a.status === b.status &&
+    a.runtime.activeConnections === b.runtime.activeConnections &&
+    a.userRules === b.userRules &&
+    a.subscriptionRevision === b.subscriptionRevision &&
+    a.activeSubscriptionId === b.activeSubscriptionId &&
+    a.network?.mixedPort === b.network?.mixedPort &&
+    getEffectiveSubscriptionSourceKey(a) === getEffectiveSubscriptionSourceKey(b) &&
+    prev.onAddUserRule === next.onAddUserRule &&
+    prev.onRemoveUserRule === next.onRemoveUserRule
+  );
+});
 
-export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: ConnectionsProps) {
+function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: ConnectionsProps) {
   const running = snapshot.status === 'running';
   const tabIdPrefix = useId();
   const ruleErrorId = useId();
   const [activeSubTab, setActiveSubTab] = useState<ConnectionsSubTab>('active');
-  const [connections, setConnections] = useState<ActiveConnection[]>([]);
-  const [totalRate, setTotalRate] = useState<ConnectionRate>({ uploadPerSecond: 0, downloadPerSecond: 0 });
-  const [rowRates, setRowRates] = useState<Record<string, ConnectionRate>>({});
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const { frame, error: pollError, closingAll, close } = useConnections(snapshot, activeSubTab === 'active');
+  const connections = frame.rows;
   const [search, setSearch] = useState('');
   const [ruleSearch, setRuleSearch] = useState('');
   const [filter, setFilter] = useState<ConnectionFilter>('all');
-  const [closingAll, setClosingAll] = useState(false);
-  const [closingIds, setClosingIds] = useState<Set<string>>(() => new Set());
   const [ruleBusyKeys, setRuleBusyKeys] = useState<Set<string>>(() => new Set());
   const [removingRuleIds, setRemovingRuleIds] = useState<Set<string>>(() => new Set());
   const [localRules, setLocalRules] = useState<UserRule[] | null>(null);
@@ -325,17 +316,22 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
   }));
   const deferredQuery = useDeferredValue(search);
   const deferredRuleQuery = useDeferredValue(ruleSearch);
-  const baselineRef = useRef<PollBaseline | undefined>(undefined);
-  const mutationEpochRef = useRef(0);
-  const closingIdsRef = useRef<Set<string>>(new Set());
-  const closingAllRef = useRef(false);
-  const statusToneRef = useRef<'info' | 'error'>('error');
+  const pressedButton = useRef<HTMLButtonElement | null>(null);
+  const pendingRules = useRef(new Set<string>());
   const statusTimerRef = useRef<number | undefined>(undefined);
   const tableWrapRef = useRef<HTMLDivElement>(null);
   const ruleInputRef = useRef<HTMLInputElement>(null);
 
   const userRules = useMemo(() => localRules ?? snapshot.userRules ?? [], [localRules, snapshot.userRules]);
   const activeTabIndex = activeSubTab === 'rules' ? 1 : 0;
+  const matchedRules = useMemo(() => {
+    const matches = new Map<string, UserRule>();
+    for (const rule of userRules) {
+      const key = matchKey(rule);
+      if (!matches.has(key)) matches.set(key, rule);
+    }
+    return matches;
+  }, [userRules]);
 
   useEffect(() => {
     setLocalRules(null);
@@ -345,7 +341,6 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
 
   function flashStatus(text: string, tone: 'info' | 'error') {
     window.clearTimeout(statusTimerRef.current);
-    statusToneRef.current = tone;
     setStatusTone(tone);
     setStatusMessage(text);
     if (tone === 'info' && text) {
@@ -354,128 +349,8 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
   }
 
   useEffect(() => {
-    if (!running) {
-      mutationEpochRef.current += 1;
-      closingIdsRef.current.clear();
-      closingAllRef.current = false;
-      baselineRef.current = undefined;
-      setConnections([]);
-      setRowRates({});
-      setTotalRate({ uploadPerSecond: 0, downloadPerSecond: 0 });
-      setStatusMessage('');
-      return;
-    }
-    if (activeSubTab !== 'active') {
-      return;
-    }
-
-    let active = true;
-    let timer: number | undefined;
-    let inFlight = false;
-
-    const clearTimer = () => {
-      if (timer !== undefined) {
-        window.clearTimeout(timer);
-        timer = undefined;
-      }
-    };
-
-    const scheduleNext = () => {
-      clearTimer();
-      if (!active || document.hidden) return;
-      timer = window.setTimeout(() => {
-        timer = undefined;
-        void pollOnce();
-      }, POLL_INTERVAL_MS);
-    };
-
-    const pollOnce = async () => {
-      if (!active || document.hidden || inFlight) return;
-      if (closingAllRef.current) {
-        scheduleNext();
-        return;
-      }
-      const api = window.youyu;
-      if (!api?.getConnections) return;
-      const pollEpoch = mutationEpochRef.current;
-      inFlight = true;
-      try {
-        const result = await api.getConnections();
-        if (!active || document.hidden || pollEpoch !== mutationEpochRef.current || closingAllRef.current) return;
-        const sampledAt = Date.now();
-        const rawList = Array.isArray(result?.connections) ? result.connections : [];
-        const list = closingIdsRef.current.size
-          ? rawList.filter((item) => !closingIdsRef.current.has(item.id))
-          : rawList;
-        const prev = baselineRef.current;
-        const nextRowRates: Record<string, ConnectionRate> = {};
-        let nextUpRate = 0;
-        let nextDownRate = 0;
-
-        if (prev) {
-          const dtSec = (sampledAt - prev.at) / 1000;
-          if (dtSec >= 0.2 && dtSec <= 15) {
-            let sumUp = 0;
-            let sumDown = 0;
-            for (const conn of list) {
-              const prior = prev.byId.get(conn.id);
-              if (prior) {
-                const up = Math.max(0, (conn.upload - prior.upload) / dtSec);
-                const down = Math.max(0, (conn.download - prior.download) / dtSec);
-                nextRowRates[conn.id] = { uploadPerSecond: up, downloadPerSecond: down };
-                sumUp += up;
-                sumDown += down;
-              }
-            }
-            const totalUpDelta = result.uploadTotal - prev.uploadTotal;
-            const totalDownDelta = result.downloadTotal - prev.downloadTotal;
-            nextUpRate = totalUpDelta >= 0 ? Math.max(sumUp, totalUpDelta / dtSec) : sumUp;
-            nextDownRate = totalDownDelta >= 0 ? Math.max(sumDown, totalDownDelta / dtSec) : sumDown;
-          }
-        }
-
-        const nextById = new Map<string, { upload: number; download: number }>();
-        for (const conn of list) {
-          nextById.set(conn.id, { upload: conn.upload, download: conn.download });
-        }
-        baselineRef.current = {
-          at: sampledAt,
-          uploadTotal: result.uploadTotal ?? 0,
-          downloadTotal: result.downloadTotal ?? 0,
-          byId: nextById
-        };
-        setNowMs(sampledAt);
-        setConnections(list);
-        setRowRates(nextRowRates);
-        setTotalRate({ uploadPerSecond: nextUpRate, downloadPerSecond: nextDownRate });
-        if (statusToneRef.current === 'error') setStatusMessage('');
-      } catch (error) {
-        if (!active || pollEpoch !== mutationEpochRef.current) return;
-        flashStatus(getActionErrorMessage(error), 'error');
-      } finally {
-        inFlight = false;
-        if (active && !document.hidden) scheduleNext();
-      }
-    };
-
-    const handleVisibility = () => {
-      if (document.hidden) {
-        clearTimer();
-      } else {
-        void pollOnce();
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibility);
-    if (!document.hidden) void pollOnce();
-
-    return () => {
-      active = false;
-      mutationEpochRef.current += 1;
-      clearTimer();
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, [running, activeSubTab]);
+    if (!running) setStatusMessage('');
+  }, [running]);
 
   const visibleConnections = useMemo(
     () => filterConnections(connections, filter, deferredQuery),
@@ -503,14 +378,10 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
     if (activeSubTab !== 'active' || !windowed) return;
     const wrap = tableWrapRef.current;
     if (!wrap) return;
-    const total = visibleConnections.length;
     const update = () => {
       const viewportHeight = wrap.clientHeight > 0 ? wrap.clientHeight : DEFAULT_CONNECTIONS_VIEWPORT_HEIGHT;
       const start = Math.max(0, Math.floor(wrap.scrollTop / CONNECTION_ROW_HEIGHT) - CONNECTIONS_OVERSCAN);
-      const end = Math.min(
-        total,
-        Math.ceil((wrap.scrollTop + viewportHeight) / CONNECTION_ROW_HEIGHT) + CONNECTIONS_OVERSCAN
-      );
+      const end = Math.ceil((wrap.scrollTop + viewportHeight) / CONNECTION_ROW_HEIGHT) + CONNECTIONS_OVERSCAN;
       setWindowRange((last) => (last.start === start && last.end === end ? last : { start, end }));
     };
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : undefined;
@@ -521,7 +392,20 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
       observer?.disconnect();
       wrap.removeEventListener('scroll', update);
     };
-  }, [activeSubTab, windowed, visibleConnections.length]);
+  }, [activeSubTab, windowed]);
+
+  useLayoutEffect(() => {
+    const wrap = tableWrapRef.current;
+    if (wrap?.scrollTop) {
+      wrap.scrollTop = 0;
+      setWindowRange({
+        start: 0,
+        end:
+          Math.ceil((wrap.clientHeight || DEFAULT_CONNECTIONS_VIEWPORT_HEIGHT) / CONNECTION_ROW_HEIGHT) +
+          CONNECTIONS_OVERSCAN
+      });
+    }
+  }, [filter, deferredQuery]);
 
   function handleSubTabKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     const tabButtons = event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="tab"]');
@@ -565,74 +449,35 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
     if (nextAction) setRuleAction(nextAction);
   }
 
-  async function handleCloseOne(id: string) {
-    const api = window.youyu;
-    if (!api?.closeConnection || closingIdsRef.current.has(id)) return;
-    mutationEpochRef.current += 1;
-    closingIdsRef.current.add(id);
-    setClosingIds((prev) => new Set(prev).add(id));
-    setConnections((prev) => prev.filter((item) => item.id !== id));
-    baselineRef.current?.byId.delete(id);
-    try {
-      await api.closeConnection(id);
-      mutationEpochRef.current += 1;
-    } catch (error) {
-      flashStatus(getActionErrorMessage(error), 'error');
-    } finally {
-      closingIdsRef.current.delete(id);
-      setClosingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      });
-    }
-  }
-
-  async function handleCloseAll() {
-    const api = window.youyu;
-    if (!api?.closeConnections || closingAllRef.current || !running) return;
-    mutationEpochRef.current += 1;
-    closingAllRef.current = true;
-    setClosingAll(true);
+  async function handleClose(id?: string) {
     setStatusMessage('');
     try {
-      await api.closeConnections();
-      mutationEpochRef.current += 1;
-      closingIdsRef.current.clear();
-      setConnections([]);
-      setRowRates({});
-      setTotalRate({ uploadPerSecond: 0, downloadPerSecond: 0 });
-      baselineRef.current = undefined;
+      await close(id);
     } catch (error) {
       flashStatus(getActionErrorMessage(error), 'error');
-    } finally {
-      closingAllRef.current = false;
-      setClosingAll(false);
     }
   }
 
-  async function handleQuickRule(conn: ActiveConnection, action: UserRuleAction) {
-    const input = deriveRuleInputForConnection(conn, action);
-    if (!input) return;
-    const key = `${conn.id}:${action}`;
-    if (ruleBusyKeys.has(key)) return;
-    setRuleBusyKeys((prev) => new Set(prev).add(key));
+  async function saveRule(input: UserRuleInput) {
+    if (onAddUserRule) return onAddUserRule(input);
+    const next = await window.youyu?.addUserRule(input);
+    if (next?.userRules) setLocalRules(next.userRules);
+    return Boolean(next);
+  }
+
+  async function handleQuickRule(input: UserRuleInput) {
+    const key = matchKey(input);
+    if (pendingRules.current.has(key)) return;
+    pendingRules.current.add(key);
+    setRuleBusyKeys(new Set(pendingRules.current));
     try {
-      if (onAddUserRule) {
-        await onAddUserRule(input);
-      } else {
-        const next = await window.youyu?.addUserRule(input);
-        if (next?.userRules) setLocalRules(next.userRules);
-      }
-      flashStatus(`已设${formatUserRuleAction(action)}：${input.value}`, 'info');
+      if (await saveRule(input)) flashStatus(`已设${formatUserRuleAction(input.action)} ${input.value}`, 'info');
+      else flashStatus('保存规则失败，请稍后重试', 'error');
     } catch (error) {
       flashStatus(getActionErrorMessage(error), 'error');
     } finally {
-      setRuleBusyKeys((prev) => {
-        const next = new Set(prev);
-        next.delete(key);
-        return next;
-      });
+      pendingRules.current.delete(key);
+      setRuleBusyKeys(new Set(pendingRules.current));
     }
   }
 
@@ -648,17 +493,9 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
     setRuleFormError('');
     setRuleSubmitting(true);
     try {
-      const ok = onAddUserRule
-        ? await onAddUserRule(validated.input)
-        : Boolean(
-            await window.youyu?.addUserRule(validated.input).then((next) => {
-              if (next?.userRules) setLocalRules(next.userRules);
-              return next;
-            })
-          );
-      if (ok) {
+      if (await saveRule(validated.input)) {
         setRuleValue('');
-        flashStatus(`已设${formatUserRuleAction(validated.input.action)}：${validated.input.value}`, 'info');
+        flashStatus(`已设${formatUserRuleAction(validated.input.action)} ${validated.input.value}`, 'info');
       } else {
         setRuleFormError('保存规则失败，请稍后重试');
       }
@@ -674,12 +511,13 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
     setRemovingRuleIds((prev) => new Set(prev).add(rule.id));
     try {
       if (onRemoveUserRule) {
-        await onRemoveUserRule(rule.id);
+        if (!(await onRemoveUserRule(rule.id))) throw new Error('删除规则失败，请稍后重试');
       } else {
         const next = await window.youyu?.removeUserRule(rule.id);
-        if (next?.userRules) setLocalRules(next.userRules);
+        if (!next?.userRules) throw new Error('删除规则失败，请稍后重试');
+        setLocalRules(next.userRules);
       }
-      flashStatus(`已删除规则：${rule.value}`, 'info');
+      flashStatus(`已删除规则 ${rule.value}`, 'info');
     } catch (error) {
       flashStatus(getActionErrorMessage(error), 'error');
     } finally {
@@ -696,15 +534,14 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
     const ruleText = formatConnectionRule(conn);
     const { exit, fullChain } = resolveConnectionExit(conn.chains);
     const direct = isDirectConnection(conn);
-    const rate = rowRates[conn.id];
-    const hasRate = Boolean(rate && (rate.downloadPerSecond >= 1 || rate.uploadPerSecond >= 1));
+    const rate = connectionRates(frame, conn);
     const protocol = (conn.network || conn.type || 'tcp').toUpperCase();
-    const rateText = hasRate
-      ? `↓${formatCompactRate(rate.downloadPerSecond)} ↑${formatCompactRate(rate.uploadPerSecond)}`
-      : '空闲';
-    const durationText = formatConnectionDuration(conn.start, nowMs);
+    const durationText = formatConnectionDuration(conn.start, frame.at);
     const rulePreview = deriveRuleInputForConnection(conn, 'DIRECT');
-    const matchedRule = findMatchingUserRule(userRules, rulePreview);
+    const ruleKey = rulePreview ? matchKey(rulePreview) : '';
+    const matchedRule = matchedRules.get(ruleKey);
+    const download = formatBytes(conn.download);
+    const upload = formatBytes(conn.upload);
     return (
       <tr key={conn.id} className="connection-row" data-connection-id={conn.id} aria-rowindex={index + 2}>
         <td className="col-target">
@@ -722,34 +559,36 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
             {conn.rulePayload?.trim() ? (
               <>
                 <span className="conn-rule-payload">{conn.rulePayload.trim()}</span>
-                <span className="conn-rule-kind">{conn.rule.trim()}</span>
+                <span className="conn-rule-kind">{ruleKind(conn.rule.trim())}</span>
               </>
             ) : (
-              <span className="conn-rule-payload">{conn.rule.trim() || '—'}</span>
+              <span className="conn-rule-payload">{ruleKind(conn.rule.trim())}</span>
             )}
           </div>
         </td>
         <td className="col-exit">
           <span className={`conn-exit-pill${direct ? ' is-direct' : ''}`} title={fullChain}>
-            <NodeNameWithFlag name={exit} size="sm" />
+            <ExitName name={direct ? '直连' : exit} size="sm" />
           </span>
         </td>
         <td className="col-rate">
-          <div className="conn-rate-cell" title={`${protocol} · ${rateText}`}>
-            <span className="conn-proto">{protocol}</span>
-            <span className={`conn-rate-value${hasRate ? ' is-live' : ''}`}>{rateText}</span>
+          <div className="conn-rate-cell">
+            <span className="conn-rate-value conn-traffic-down">
+              ↓ {rate ? formatTransferRate(rate.download) : '—'}
+            </span>
+            <span className="conn-rate-value conn-traffic-up">↑ {rate ? formatTransferRate(rate.upload) : '—'}</span>
           </div>
         </td>
         <td className="col-traffic">
-          <div
-            className="conn-traffic-cell"
-            title={`下载 ${formatBytes(conn.download)} / 上传 ${formatBytes(conn.upload)}`}
-          >
-            <span className="conn-traffic-down">↓ {formatBytes(conn.download)}</span>
-            <span className="conn-traffic-up">↑ {formatBytes(conn.upload)}</span>
+          <div className="conn-traffic-cell" title={`下载 ${download} / 上传 ${upload}`}>
+            <span className="conn-traffic-down">↓ {download}</span>
+            <span className="conn-traffic-up">↑ {upload}</span>
           </div>
         </td>
         <td className="col-duration">
+          <span className="conn-proto" title={protocol}>
+            {protocol}
+          </span>
           <span className="conn-duration-text" title={durationText}>
             {durationText}
           </span>
@@ -768,8 +607,8 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
                       aria-label={`将 ${rulePreview.value} 设为${label}`}
                       aria-pressed={isActive}
                       title={isActive ? `当前规则：${label}` : `设为${label}`}
-                      disabled={ruleBusyKeys.has(`${conn.id}:${action}`)}
-                      onClick={() => void handleQuickRule(conn, action)}
+                      disabled={closingAll || ruleBusyKeys.has(ruleKey)}
+                      onClick={() => void handleQuickRule({ ...rulePreview, action })}
                     >
                       <ConnectionActionIcon kind={action} />
                     </button>
@@ -782,8 +621,8 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
               className="conn-close-btn"
               aria-label={`断开 ${target}`}
               title="断开连接"
-              disabled={closingIds.has(conn.id)}
-              onClick={() => void handleCloseOne(conn.id)}
+              disabled={closingAll}
+              onClick={() => void handleClose(conn.id)}
             >
               <ConnectionActionIcon kind="CLOSE" />
             </button>
@@ -798,16 +637,11 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
       return visibleConnections.map((conn, index) => renderConnectionRow(conn, index));
     }
     const total = visibleConnections.length;
-    const start = Math.min(windowRange.start, Math.max(0, total - 1));
+    const start = Math.min(windowRange.start, Math.max(0, total - (windowRange.end - windowRange.start)));
     const end = Math.min(total, Math.max(windowRange.end, start + 1));
-    const mounted = new Set<number>();
-    for (let i = start; i < end; i += 1) mounted.add(i);
-    if (focusedIndex >= 0 && focusedIndex < total) mounted.add(focusedIndex);
-    const sorted = [...mounted].sort((a, b) => a - b);
-
     const nodes: ReactNode[] = [];
     let cursor = 0;
-    for (const index of sorted) {
+    function addRow(index: number) {
       if (index > cursor) {
         nodes.push(
           <tr key={`spacer-${cursor}`} className="connections-spacer" aria-hidden="true">
@@ -818,6 +652,9 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
       nodes.push(renderConnectionRow(visibleConnections[index], index));
       cursor = index + 1;
     }
+    if (focusedIndex >= 0 && focusedIndex < start) addRow(focusedIndex);
+    for (let index = start; index < end; index++) addRow(index);
+    if (focusedIndex >= end) addRow(focusedIndex);
     if (cursor < total) {
       nodes.push(
         <tr key={`spacer-tail-${cursor}`} className="connections-spacer" aria-hidden="true">
@@ -829,11 +666,17 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
   }
 
   const hasFilters = Boolean(search.trim()) || filter !== 'all';
-  const activeCountCopy = !running
-    ? '代理未启动'
-    : hasFilters
-      ? `显示 ${visibleConnections.length} / ${connections.length} 条 · ↓${formatCompactRate(totalRate.downloadPerSecond)} ↑${formatCompactRate(totalRate.uploadPerSecond)}`
-      : `活动 ${connections.length} 条 · ↓${formatCompactRate(totalRate.downloadPerSecond)} ↑${formatCompactRate(totalRate.uploadPerSecond)}`;
+  const activeCountCopy = !running ? (
+    '代理未启动'
+  ) : (
+    <span className="connections-summary">
+      <span>
+        {hasFilters ? `显示 ${visibleConnections.length}/${connections.length} 条` : `活动 ${connections.length} 条`}
+      </span>
+      <span className="conn-traffic-down">↓ {frame.rates ? formatTransferRate(frame.rates.download) : '—'}</span>
+      <span className="conn-traffic-up">↑ {frame.rates ? formatTransferRate(frame.rates.upload) : '—'}</span>
+    </span>
+  );
   const rulesCountCopy =
     userRules.length > 0
       ? ruleSearch.trim()
@@ -876,7 +719,7 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
                 type="button"
                 className="secondary-button connections-close-all"
                 disabled={!running || closingAll || connections.length === 0}
-                onClick={() => void handleCloseAll()}
+                onClick={() => void handleClose()}
               >
                 {closingAll ? '断开中' : '全部断开'}
               </button>
@@ -911,7 +754,14 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
             <span className="connections-subtabs-thumb" aria-hidden="true" />
             {subTabOptions.map((tab) => {
               const selected = activeSubTab === tab.key;
-              const badgeCount = tab.key === 'active' ? (running ? connections.length : 0) : userRules.length;
+              const badgeCount =
+                tab.key === 'active'
+                  ? running
+                    ? activeSubTab === 'active'
+                      ? connections.length
+                      : snapshot.runtime.activeConnections
+                    : 0
+                  : userRules.length;
               return (
                 <button
                   key={tab.key}
@@ -930,14 +780,14 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
               );
             })}
           </div>
-          {statusMessage && (
+          {(pollError || statusMessage) && (
             <span
-              className={`connections-top-status${statusTone === 'error' ? ' is-error' : ''}`}
+              className={`connections-top-status${pollError || statusTone === 'error' ? ' is-error' : ''}`}
               role="status"
               aria-live="polite"
               aria-atomic="true"
             >
-              {statusMessage}
+              {pollError || statusMessage}
             </span>
           )}
         </div>
@@ -956,8 +806,8 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
               </div>
             ) : connections.length === 0 ? (
               <div className="empty connections-empty">
-                <p>暂无活动连接</p>
-                <span>有网络请求经过代理时会在此实时显示</span>
+                <p>{pollError ? '读取连接失败' : '暂无活动连接'}</p>
+                <span>{pollError ? '将自动重试' : '有网络请求经过代理时会在此实时显示'}</span>
               </div>
             ) : visibleConnections.length === 0 ? (
               <div className="empty connections-empty">
@@ -980,6 +830,20 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
                 tabIndex={0}
                 role="region"
                 aria-label="活动连接列表"
+                onPointerDownCapture={(event) => {
+                  pressedButton.current = (event.target as Element).closest('button');
+                }}
+                onPointerCancel={() => {
+                  pressedButton.current = null;
+                }}
+                onClickCapture={(event) => {
+                  const button = (event.target as Element).closest('button');
+                  if (event.detail && button && pressedButton.current !== button) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                  }
+                  pressedButton.current = null;
+                }}
                 onFocusCapture={(event) => {
                   const id = event.target.closest<HTMLElement>('[data-connection-id]')?.dataset.connectionId;
                   setFocusedId(id);
@@ -1002,13 +866,13 @@ export function Connections({ snapshot, onAddUserRule, onRemoveUserRule }: Conne
                         出口
                       </th>
                       <th scope="col" className="col-rate">
-                        协议 / 速率
+                        速率
                       </th>
                       <th scope="col" className="col-traffic">
                         流量
                       </th>
                       <th scope="col" className="col-duration">
-                        时长
+                        协议 / 时长
                       </th>
                       <th scope="col" className="col-action">
                         <span className="visually-hidden">操作</span>

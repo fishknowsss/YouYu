@@ -76,7 +76,11 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 		if op(0) {
 			return nil
 		}
-	case "selectNode", "testNode", "toggleFavoriteNode":
+	case "testNode":
+		if len(a) > 0 && boundedText(a[0], 256, true) && op(1) {
+			return nil
+		}
+	case "selectNode", "toggleFavoriteNode":
 		if name() {
 			return nil
 		}
@@ -85,7 +89,8 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 			return nil
 		}
 	case "testNodeBandwidth":
-		if name() || len(a) == 2 && boundedText(a[0], 256, true) && oneOf(string(a[1]), "3", "4", "5") {
+		if len(a) > 0 && (string(a[0]) == "null" || boundedText(a[0], 256, true)) &&
+			(len(a) == 1 || oneOf(string(a[1]), "3", "4", "5", "null") && op(2)) {
 			return nil
 		}
 	case "testConnectivity":

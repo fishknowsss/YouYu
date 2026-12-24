@@ -3,6 +3,11 @@
 package route
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +19,143 @@ import (
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
+
+const connectionPreviewLimit = 24
+
+type desktopConnection struct {
+	ID              string  `json:"id"`
+	Host            string  `json:"host"`
+	DestinationIP   string  `json:"destinationIP,omitempty"`
+	DestinationPort string  `json:"destinationPort"`
+	SourceIP        string  `json:"sourceIP,omitempty"`
+	Network         string  `json:"network"`
+	Type            string  `json:"type,omitempty"`
+	Process         string  `json:"process,omitempty"`
+	Rule            string  `json:"rule"`
+	RulePayload     string  `json:"rulePayload,omitempty"`
+	Chains          C.Chain `json:"chains"`
+	Upload          int64   `json:"upload"`
+	Download        int64   `json:"download"`
+	Start           string  `json:"start"`
+}
+
+type desktopConnections struct {
+	TotalCount int                 `json:"totalCount"`
+	Upload     int64               `json:"uploadTotal"`
+	Download   int64               `json:"downloadTotal"`
+	Rows       []desktopConnection `json:"connections"`
+}
+
+type measuredConnection struct {
+	info     *statistic.TrackerInfo
+	up, down int64
+}
+
+func (c measuredConnection) before(other measuredConnection) bool {
+	total := uint64(c.up) + uint64(c.down)
+	if n := uint64(other.up) + uint64(other.down); total != n {
+		return total > n
+	}
+	return bytes.Compare(c.info.UUID[:], other.info.UUID[:]) < 0
+}
+
+func (c measuredConnection) row(preview bool) desktopConnection {
+	info := c.info
+	row := desktopConnection{
+		ID: info.UUID.String(), Chains: info.Chain, Upload: c.up, Download: c.down,
+		Rule: strings.TrimSpace(info.Rule), RulePayload: strings.TrimSpace(info.RulePayload),
+	}
+	if row.Chains == nil {
+		row.Chains = C.Chain{}
+	}
+	if !preview {
+		row.Start = info.Start.Format(time.RFC3339Nano)
+	}
+	md := info.Metadata
+	if md == nil {
+		return row
+	}
+	row.Network = md.NetWork.String()
+	row.DestinationPort = strconv.Itoa(int(md.DstPort))
+	row.Host = strings.TrimSpace(md.Host)
+	if md.DstIP.IsValid() && (!preview || row.Host == "") {
+		ip := md.DstIP.String()
+		if !preview {
+			row.DestinationIP = ip
+		}
+		if row.Host == "" {
+			row.Host = ip
+		}
+	}
+	row.Process = strings.TrimSpace(md.Process)
+	if row.Process == "" {
+		if path := strings.TrimSpace(md.ProcessPath); path != "" {
+			row.Process = filepath.Base(path)
+		}
+	}
+	if !preview {
+		row.Type = md.Type.String()
+		if md.SrcIP.IsValid() {
+			row.SourceIP = md.SrcIP.String()
+		}
+	}
+	return row
+}
+
+func readDesktopConnections(ctx context.Context, manager *statistic.Manager, preview bool) desktopConnections {
+	capacity := connectionPreviewLimit
+	if !preview {
+		capacity = manager.ActiveCount()
+	}
+	result := desktopConnections{Rows: make([]desktopConnection, 0, capacity)}
+	top := make([]measuredConnection, 0, connectionPreviewLimit)
+	manager.Range(func(t statistic.Tracker) bool {
+		if result.TotalCount%64 == 0 && ctx.Err() != nil {
+			return false
+		}
+		result.TotalCount++
+		info := t.Info()
+		c := measuredConnection{info, info.UploadTotal.Load(), info.DownloadTotal.Load()}
+		if !preview {
+			result.Rows = append(result.Rows, c.row(false))
+			return true
+		}
+		// Freeze both counters once. Only the winners need addresses, names or formatted UUIDs.
+		if len(top) == cap(top) && !c.before(top[len(top)-1]) {
+			return true
+		}
+		i := sort.Search(len(top), func(i int) bool { return c.before(top[i]) })
+		if len(top) < cap(top) {
+			top = top[:len(top)+1]
+		}
+		copy(top[i+1:], top[i:])
+		top[i] = c
+		return true
+	})
+	for _, c := range top {
+		result.Rows = append(result.Rows, c.row(true))
+	}
+	result.Upload, result.Download = manager.Total()
+	return result
+}
+
+func desktopConnectionHandler(preview bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		result := readDesktopConnections(r.Context(), statistic.DefaultManager, preview)
+		if r.Context().Err() != nil {
+			return
+		}
+		body, err := json.Marshal(result)
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		w.Header().Set("YouYu-Connection-Rows", strconv.Itoa(len(result.Rows)))
+		_, _ = w.Write(body)
+	}
+}
 
 type waitingConnection struct {
 	ID       string    `json:"id"`
@@ -29,6 +171,7 @@ type waitingConnection struct {
 }
 
 type connectionSummary struct {
+	SampledAt   int64               `json:"sampledAt"`
 	Release     *releaseTransfer    `json:"release,omitempty"`
 	FailedGroup string              `json:"failedGroup,omitempty"`
 	FailedAt    int64               `json:"failedAt,omitempty"`
@@ -60,7 +203,12 @@ func (s *connectionSummary) observeRelease(md *C.Metadata, chain C.Chain, start 
 // The desktop needs only the count for its UI. Its periodic traffic sample
 // also observes established TCP streams still waiting for a first reply.
 func getConnectionSummary(w http.ResponseWriter, r *http.Request) {
-	render.JSON(w, r, readDesktopUsage(r.URL.Query().Get("sample") == "1"))
+	sample := r.URL.Query().Get("sample")
+	result := readDesktopUsage(sample == "1")
+	if sample == "final" {
+		result.readSelection()
+	}
+	render.JSON(w, r, result)
 }
 
 // On some systems the originating PID is unavailable even for local
@@ -82,6 +230,7 @@ func readDesktopUsage(sample bool) connectionSummary {
 	if !sample {
 		result.Active = manager.ActiveCount()
 		result.Upload, result.Download = manager.Total()
+		result.SampledAt = time.Now().UnixMilli()
 		return result
 	}
 	manager.Range(func(t statistic.Tracker) bool {
@@ -102,7 +251,13 @@ func readDesktopUsage(sample bool) connectionSummary {
 		return true
 	})
 	result.Upload, result.Download = manager.Total()
+	result.SampledAt = time.Now().UnixMilli()
 	result.FailedGroup, result.FailedAt = tunnel.RecentDialFailure()
+	result.readSelection()
+	return result
+}
+
+func (result *connectionSummary) readSelection() {
 	groups := tunnel.ReadDesktopRoutes().Groups
 	result.Selected = make(map[string]string, len(groups))
 	for name, proxy := range groups {
@@ -110,7 +265,6 @@ func readDesktopUsage(sample bool) connectionSummary {
 			result.Selected[name] = group.Now()
 		}
 	}
-	return result
 }
 
 // Resolve just the route used by the desktop's own loopback HTTP probe. The

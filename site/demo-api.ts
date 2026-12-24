@@ -77,6 +77,7 @@ export function createDevYouYuApi(
   let ruleSeq = 1;
   let demoConnections: ActiveConnection[] = [];
 
+  let activeBatch: string | undefined;
   let snapshot: AppSnapshot = {
     status: 'stopped',
     currentNode: '自动节点',
@@ -187,6 +188,12 @@ export function createDevYouYuApi(
   }
 
   function publish(next: Partial<AppSnapshot>): AppSnapshot {
+    if (
+      (next.status && next.status !== 'running') ||
+      (next.activeSubscriptionId && next.activeSubscriptionId !== snapshot.activeSubscriptionId) ||
+      (next.subscriptionUrl !== undefined && next.subscriptionUrl !== snapshot.subscriptionUrl)
+    )
+      activeBatch = undefined;
     snapshot = {
       ...snapshot,
       ...next
@@ -384,48 +391,53 @@ export function createDevYouYuApi(
     async setMode(mode: MihomoMode) {
       return publish({ mode });
     },
-    async testNodeBandwidth(nodeName: string) {
+    async testNodeBandwidth(target, duration = 4) {
+      const nodeName = target ?? snapshot.currentNode;
       await new Promise((resolve) => setTimeout(resolve, 480));
       const mbps = demoBandwidthByNode[nodeName] ?? 134.6;
       return {
         nodeName,
-        bytes: Math.round(mbps * 125000 * 4),
-        durationMs: 4000,
+        bytes: Math.min(10_000_000, Math.round(mbps * 125000 * duration)),
+        durationMs: Math.min(duration * 1000, Math.round(80_000 / mbps)),
         bytesPerSecond: mbps * 125000,
         mbps
       };
     },
     async testNode(name) {
-      return publish({
-        nodes: snapshot.nodes.map((node) =>
-          node.name === name ? { ...node, delay: Math.max(68, node.delay ?? 120) } : node
-        ),
-        nodeHealth:
-          snapshot.currentNode === name
-            ? createDevNodeHealth(name, Math.max(68, snapshot.nodes.find((node) => node.name === name)?.delay ?? 120))
-            : snapshot.nodeHealth
-      });
+      const delay = Math.max(68, snapshot.nodes.find((node) => node.name === name)?.delay ?? 120);
+      snapshot.nodes = snapshot.nodes.map((node) =>
+        node.name === name ? { ...node, delay, testState: 'tested' } : node
+      );
+      if (snapshot.currentNode === name) snapshot.nodeHealth = createDevNodeHealth(name, delay);
+      return { name, delay, testState: 'tested' };
     },
-    async testAllNodes(_request, onProgress) {
-      const nextNodes = withNodes(snapshot.currentNode).map((node, index) => ({
-        ...node,
-        delay: 78 + index * 17,
-        testState: 'tested' as const
-      }));
+    async testAllNodes(request, onProgress) {
+      const id = (activeBatch = request?.requestId ?? 'demo');
+      const targets = snapshot.nodes.flatMap((node, index) =>
+        node.name === '自动节点' ? [] : [{ index, name: node.name, delay: 78 + index * 17 }]
+      );
       if (onProgress && options.liveTraffic) {
-        onProgress(nextNodes.map((node, index) => ({ index, name: node.name, testState: 'testing' as const })));
-        for (let index = 0; index < nextNodes.length; index += 1) {
+        onProgress(targets.map(({ index, name }) => ({ index, name, testState: 'testing' })));
+        for (const target of targets) {
           await new Promise((resolve) => setTimeout(resolve, 65));
-          const node = nextNodes[index];
-          onProgress([{ index, name: node.name, delay: node.delay, testState: 'tested' }]);
+          if (id !== activeBatch) return structuredClone(snapshot);
+          onProgress([{ ...target, testState: 'tested' }]);
         }
       }
+      activeBatch = undefined;
+      const delays = new Map(targets.map(({ name, delay }) => [name, delay]));
       return publish({
-        nodes: nextNodes,
-        nodeHealth: createDevNodeHealth(snapshot.currentNode, 78)
+        nodes: snapshot.nodes.map((node) =>
+          delays.has(node.name) ? { ...node, delay: delays.get(node.name), testState: 'tested' } : node
+        ),
+        nodeHealth: createDevNodeHealth(
+          snapshot.currentNode,
+          delays.get(snapshot.currentNode) ?? snapshot.nodeHealth.delay
+        )
       });
     },
     async cancelNodeTests() {
+      activeBatch = undefined;
       return structuredClone(snapshot);
     },
     async testConnectivity(key) {
@@ -709,8 +721,10 @@ export function createDevYouYuApi(
         exportedCount: snapshot.diagnostics.logCount ?? snapshot.diagnostics.logs.length
       };
     },
-    async cancelOperation() {
-      return false;
+    async cancelOperation(id) {
+      if (activeBatch !== id) return false;
+      activeBatch = undefined;
+      return true;
     },
     async checkForUpdates() {
       return publish({

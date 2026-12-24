@@ -55,6 +55,9 @@ func verifyCoreRecovery(check func(string, string) error, until func(string) err
 	if err := check("save local source", fmt.Sprintf(`const s=await window.youyu.saveSettings({subscriptionUrl:%q,ruleProfile:"subscription"},"advanced-save");return !!s.subscriptionUrl&&!s.cloudEnabled;`, checkSubscription)); err != nil {
 		return err
 	}
+	if err := until(`return !document.querySelector(".easy-onboarding-card") && document.querySelector(".easy-power-button")?.ariaLabel==="一键连接";`); err != nil {
+		return fmt.Errorf("local source was not rendered: %w", err)
+	}
 	const start = `const b=document.querySelector(".easy-power-button"); if(b.disabled)return false;b.click();return true;`
 	const running = `return document.querySelector('.easy-power-button')?.dataset.connectionPhase==='running'`
 	if err := verifyCanceledSubscription(check, until, start,
@@ -109,13 +112,13 @@ func verifyCoreRecovery(check func(string, string) error, until func(string) err
 	}
 	const draft = `const input=document.querySelector(".settings-subscription-field input");const saveBtn=document.querySelector('.subscription-editor button[type="submit"]');const cancelBtn=document.querySelector('.subscription-editor-actions .secondary-button');`
 	if err := verifyCanceledSubscription(check, until, draft+`
-		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,input.value+"?replace=1");
+		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,input.value.replace("127.0.0.1","example.com")+"?replace=1");
 		input.dispatchEvent(new Event("input",{bubbles:true}));
 		await Promise.resolve();saveBtn.click();return true;`,
 		draft+`if(cancelBtn?.textContent!=="取消保存")return false;cancelBtn.click();return true;`,
 		draft+`if(saveBtn?.disabled || cancelBtn?.textContent!=="取消" || !input.value.endsWith("?replace=1"))return false;
 		const state=await window.youyu.getSnapshot();
-		return state.status==="running" && state.subscriptionUrl+"?replace=1"===input.value && document.querySelector(".settings-top-status")?.textContent==="已取消";`); err != nil {
+		return state.status==="running" && state.subscriptionUrl.replace("127.0.0.1","example.com")+"?replace=1"===input.value && document.querySelector(".settings-top-status")?.textContent==="已取消";`); err != nil {
 		return fmt.Errorf("cancel settings replacement: %w", err)
 	}
 	fmt.Println("Canceled subscription replacement and retained both the active session and the edited address")
@@ -224,8 +227,9 @@ b.focus();b.click();return true;`); err != nil {
 		if err := check("scroll to middle", `
 const list=document.querySelector(".node-list"), button=list.querySelector(".node-main");
 button.focus({preventScroll:true});
+await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
 list.scrollTop=list.scrollHeight/2;
-return document.activeElement===button;`); err != nil {
+return document.activeElement===button && list.scrollTop>0;`); err != nil {
 			return err
 		}
 		if err := until(`
@@ -233,7 +237,8 @@ const list=document.querySelector(".node-list"), middle=list.querySelector('[ari
 if(!middle?.textContent.includes("Local 2048") || !document.activeElement?.textContent.includes("Live Direct")) return false;
 const rect=list.getBoundingClientRect(), row=middle.getBoundingClientRect();
 return row.top>=rect.top-2 && row.bottom<=rect.bottom && list.querySelectorAll(".node").length<64;`); err != nil {
-			return fmt.Errorf("middle row or focus lost: %w", err)
+			state, _ := nativeEval(desktop.main, `const list=document.querySelector(".node-list"), row=list.querySelector('[aria-posinset="2049"] .node-main');return {focused:document.activeElement?.textContent.slice(0,30),scroll:list.scrollTop,height:list.scrollHeight,rect:list.getBoundingClientRect().toJSON(),row:row?.getBoundingClientRect().toJSON(),name:row?.textContent,count:list.querySelectorAll(".node").length}`)
+			return fmt.Errorf("middle row or focus lost: %w %+v", err, state)
 		}
 	}
 	if err := check("probe isolated reject node", fmt.Sprintf(`
@@ -311,12 +316,37 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 	if err := until(`return !!document.querySelector('.node-auto-button:enabled');`); err != nil {
 		return fmt.Errorf("missing automatic route control on nodes: %w", err)
 	}
+	beforeAuto := delayRequests.Load()
 	if err := check("automatic route", `const b=document.querySelector(".node-auto-button");if(!b||b.getAttribute("aria-pressed")!=="false")return false;b.click();return true;`); err != nil {
 		return err
 	}
 	if err := until(`return !!document.querySelector('.node-auto-button[aria-pressed="true"]:not(:disabled)');`); err != nil {
 		return fmt.Errorf("automatic choice not reflected on nodes: %w", err)
 	}
+	if n := delayRequests.Load() - beforeAuto; n == 0 || n > 12 {
+		return fmt.Errorf("unexpected delay probes for first viable batch: %d", n)
+	}
+	fmt.Printf("Automatic route: %d loopback probes for %d nodes\n", delayRequests.Load()-beforeAuto, fixtureNodeCount())
+	start := delayRequests.Load()
+	holdDelaysAfter.Store(start + 4)
+	defer holdDelaysAfter.Store(0)
+	if err := check("probe one node", `document.querySelector('[aria-posinset="3"] .node-delay-btn').click(); return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !!document.querySelector('[aria-posinset="3"] .node-delay-btn.is-testing') &&
+		!!document.querySelector('[aria-posinset="2"] .node-main:enabled') &&
+		!!document.querySelector('[aria-posinset="4"] .node-delay-btn:enabled') &&
+		!!document.querySelector('.node-filter:enabled') && !document.querySelector('.nav-list').closest('[inert]');`); err != nil {
+		return fmt.Errorf("single delay locked unrelated controls: %w", err)
+	}
+	if err := until(`return !!document.querySelector('[aria-posinset="3"] .node-delay-btn.is-good .node-metric-value')`); err != nil {
+		return fmt.Errorf("single delay did not settle: %w", err)
+	}
+	if n := delayRequests.Load() - start; n != 4 {
+		return fmt.Errorf("single node expected two targets with two unified-delay requests each, got %d", n)
+	}
+	holdDelaysAfter.Store(0)
+	fmt.Println("Single delay: one node, two targets, four local requests, other controls available")
 	if err := check("return to home after automatic route", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="首页").click();return true;`); err != nil {
 		return err
 	}
@@ -326,10 +356,6 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 	if err := check("regional fallback is informative", `const d=document.querySelector('.diagnostics-status');return d?.textContent.includes('已切换到其他地区')&&!d.querySelector('.diagnostics-repair,.diagnostics-error');`); err != nil {
 		return err
 	}
-	if n := delayRequests.Load(); n == 0 || n > 12 {
-		return fmt.Errorf("unexpected delay probes for first viable batch: %d", n)
-	}
-	fmt.Printf("Automatic route: %d loopback probes for %d nodes\n", delayRequests.Load(), fixtureNodeCount())
 	return nil
 }
 

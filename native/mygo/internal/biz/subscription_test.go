@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -316,5 +317,26 @@ func TestHTTPTimeoutBudgetsStayBounded(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
 		t.Fatalf("requestJSONWithFallback exceeded caller budget: %v", elapsed)
+	}
+}
+
+func TestSubscriptionAddressContract(t *testing.T) {
+	raw, err := os.ReadFile("testdata/subscription-addresses.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var addresses struct{ Valid, Invalid []string }
+	if err = json.Unmarshal(raw, &addresses); err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range addresses.Valid {
+		if err := validateSubscriptionAddress(address, false); err != nil {
+			t.Errorf("rejected %q: %v", address, err)
+		}
+	}
+	for _, address := range addresses.Invalid {
+		if err := validateSubscriptionAddress(address, false); err == nil {
+			t.Errorf("accepted %q", address)
+		}
 	}
 }

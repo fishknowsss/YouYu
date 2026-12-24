@@ -8,7 +8,7 @@ type NodeListProps = {
   nodes: ProxyNode[];
   layout?: NodeLayout;
   selectionBusy: boolean;
-  testingBusy: boolean;
+  testingBusy: boolean | 'batch';
   switchingNode?: string;
   emptyText?: string;
   onSelect: (name: string) => void;
@@ -165,7 +165,10 @@ function WindowedNodes({
         if (!event.currentTarget.contains(event.relatedTarget)) setFocus(undefined);
       }}
     >
-      {items}
+      {/* Keep the scroll extent stable while WebKit removes the old spacer before inserting the new one. */}
+      <div role="presentation" className="node-window-content" style={{ height: totalRows * pitch - NODE_GAP }}>
+        {items}
+      </div>
     </div>
   );
 }
@@ -176,7 +179,7 @@ type NodeRowProps = ProxyNode & {
   fastest: boolean;
   switching: boolean;
   selectionDisabled: boolean;
-  testingBusy: boolean;
+  testingBusy: NodeListProps['testingBusy'];
   onSelect: NodeListProps['onSelect'];
   onTestNode: NodeListProps['onTestNode'];
   onToggleFavorite?: NodeListProps['onToggleFavorite'];
@@ -200,9 +203,10 @@ const NodeRow = memo(function NodeRow({
 }: NodeRowProps) {
   const node = { name, active, favorite, delay, testState };
   const showFavoriteSlot = Boolean(onToggleFavorite);
-  const canFavorite = showFavoriteSlot && !isStrategyGroupNode(node);
+  const group = isStrategyGroupNode(node);
+  const canFavorite = showFavoriteSlot && !group;
   const className = ['node', active ? 'active' : '', switching ? 'switching' : ''].filter(Boolean).join(' ');
-  const delayState = getDelayButtonState(node);
+  const delayState = getDelayButtonState(node, testingBusy === 'batch');
   const delayClassName = [
     'node-test',
     'node-metric-btn',
@@ -259,60 +263,62 @@ const NodeRow = memo(function NodeRow({
           </span>
         </button>
       </div>
-      <div className="mac-node-actions">
-        <button
-          type="button"
-          className={delayClassName}
-          disabled={testingBusy || switching}
-          aria-label={delayState.ariaLabel}
-          aria-busy={delayState.testing || undefined}
-          title={delayState.title}
-          onClick={() => onTestNode(name)}
-        >
-          {delayState.testing ? (
-            <svg
-              className="node-metric-icon node-metric-spinner"
-              viewBox="0 0 16 16"
-              width="14"
-              height="14"
-              fill="none"
-              aria-hidden="true"
-            >
-              <circle cx="8" cy="8" r="5.2" stroke="currentColor" strokeWidth="1.5" opacity="0.24" />
-              <path d="M8 2.8a5.2 5.2 0 0 1 5.2 5.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          ) : (
-            <svg
-              className="node-metric-icon"
-              viewBox="0 0 16 16"
-              width="14"
-              height="14"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M9.1 2 4 8.7h3.9L6.9 14 12 7.3H8.1L9.1 2Z" />
-            </svg>
-          )}
-          {delayState.reading && <span className="node-metric-value">{delayState.reading}</span>}
-        </button>
-        <NodeBandwidth nodeName={name} disabled={testingBusy || switching} />
-      </div>
+      {!group && (
+        <div className="mac-node-actions">
+          <button
+            type="button"
+            className={delayClassName}
+            disabled={testingBusy === 'batch' || (!delayState.testing && (testingBusy || switching))}
+            aria-label={delayState.ariaLabel}
+            aria-busy={delayState.testing || undefined}
+            title={delayState.title}
+            onClick={() => onTestNode(name)}
+          >
+            {delayState.testing ? (
+              <svg
+                className="node-metric-icon node-metric-spinner"
+                viewBox="0 0 16 16"
+                width="14"
+                height="14"
+                fill="none"
+                aria-hidden="true"
+              >
+                <circle cx="8" cy="8" r="5.2" stroke="currentColor" strokeWidth="1.5" opacity="0.24" />
+                <path d="M8 2.8a5.2 5.2 0 0 1 5.2 5.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            ) : (
+              <svg
+                className="node-metric-icon"
+                viewBox="0 0 16 16"
+                width="14"
+                height="14"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M2 5h12m-3-3 3 3-3 3M14 11H2m3 3-3-3 3-3" />
+              </svg>
+            )}
+            <span className="node-metric-value">{delayState.reading || '测延迟'}</span>
+          </button>
+          <NodeBandwidth nodeName={name} disabled={Boolean(testingBusy) || switching} />
+        </div>
+      )}
     </div>
   );
 });
 
-function getDelayButtonState(node: ProxyNode) {
+function getDelayButtonState(node: ProxyNode, batch: boolean) {
   if (node.testState === 'testing') {
     return {
       testing: true,
-      reading: '',
+      reading: batch ? '测试中' : '取消',
       tone: 'is-testing',
-      title: '测试延迟',
-      ariaLabel: `正在测试 ${node.name} 延迟`
+      title: batch ? '正在测速' : '取消测速',
+      ariaLabel: batch ? `正在测试 ${node.name} 延迟` : `取消测试 ${node.name} 延迟`
     };
   }
   if (node.testState === 'failed') {
@@ -324,7 +330,7 @@ function getDelayButtonState(node: ProxyNode) {
       ariaLabel: `测试 ${node.name} 延迟，不可用`
     };
   }
-  if (typeof node.delay === 'number') {
+  if (typeof node.delay === 'number' && node.delay > 0) {
     const reading = `${node.delay}ms`;
     const tone = node.delay <= 120 ? 'is-good' : node.delay <= 260 ? 'is-ok' : 'is-bad';
     return {

@@ -199,9 +199,6 @@ button {
   width: 21px;
   height: 21px;
 }
-.sidebar-note {
-  display: none;
-}
 
 .main-shell {
   min-width: 0;
@@ -604,9 +601,6 @@ button {
 .quota-line strong {
   font-variant-numeric: tabular-nums;
 }
-.quota-action {
-  margin-top: 2px;
-}
 
 .ranking-list,
 .distribution-list {
@@ -629,11 +623,6 @@ button {
   color: var(--purple-deep);
   font-size: 12px;
   font-weight: 760;
-}
-.rank-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .bar-track {
   height: 9px;
@@ -1710,8 +1699,7 @@ dialog::backdrop {
     height: 40px;
   }
   .brand-copy,
-  .nav-item span,
-  .sidebar-note {
+  .nav-item span {
     display: none;
   }
   .nav-item {

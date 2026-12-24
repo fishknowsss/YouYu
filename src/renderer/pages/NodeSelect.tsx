@@ -1,3 +1,4 @@
+import { CurrentBandwidth } from '../desktop/NodeBandwidth';
 import { memo, useDeferredValue, useMemo, useState } from 'react';
 import type { AppSnapshot, StrategyKey } from '../../shared/ipc';
 import { hasActiveSubscriptionSource } from '../../shared/subscription';
@@ -72,11 +73,9 @@ function NodeSelectView({
   const testProgress = useMemo(() => {
     if (!testingAll) return null;
     const targets = snapshot.nodes.filter((node) => !isStrategyGroupNode(node));
-    const total = targets.length || snapshot.nodes.length;
+    const total = targets.length;
     if (total === 0) return null;
-    const completed = (targets.length ? targets : snapshot.nodes).filter(
-      (node) => node.testState === 'tested' || node.testState === 'failed'
-    ).length;
+    const completed = targets.filter((node) => node.testState === 'tested' || node.testState === 'failed').length;
     return { completed, total, ratio: Math.min(1, completed / total) };
   }, [testingAll, snapshot.nodes]);
 
@@ -103,6 +102,7 @@ function NodeSelectView({
       ? '没有匹配的节点'
       : subscriptionEmptyText;
   const showAutoButton = Boolean(onStrategyChange) && snapshot.nodes.length > 0;
+  const testingSingle = !testingAll && snapshot.nodes.some((node) => node.testState === 'testing');
   const isAutoStrategy = snapshot.strategy === 'auto';
   const showSubbar = regionTabs.length > 0 || testProgress !== null || showAutoButton;
   const inlineNotice = message.trim() || (snapshot.nodeListUnavailable && nodes.length ? '节点列表暂未更新' : '');
@@ -128,7 +128,11 @@ function NodeSelectView({
               className="wide-button"
               disabled={
                 !testingAll &&
-                (busy || snapshot.nodeListUnavailable || (snapshot.status === 'running' && !snapshot.nodes.length))
+                (busy ||
+                  snapshot.nodeListUnavailable ||
+                  snapshot.status !== 'running' ||
+                  !snapshot.nodes.some((node) => !isStrategyGroupNode(node)) ||
+                  testingSingle)
               }
               onClick={testingAll ? onCancelTestAll : onTestAll}
             >
@@ -136,7 +140,7 @@ function NodeSelectView({
             </button>
             <button
               className="secondary-button"
-              disabled={busy && !onCancelRefresh}
+              disabled={snapshot.status === 'failed' || (busy && !onCancelRefresh)}
               onClick={onCancelRefresh ?? onRefresh}
             >
               {onCancelRefresh
@@ -176,16 +180,17 @@ function NodeSelectView({
                     已测 {testProgress.completed}/{testProgress.total}
                   </span>
                   <span className="node-test-track" aria-hidden="true">
-                    <span style={{ transform: `scaleX(${Math.max(0.06, testProgress.ratio)})` }} />
+                    <span style={{ transform: `scaleX(${testProgress.ratio})` }} />
                   </span>
                 </div>
               )}
+              <CurrentBandwidth snapshot={snapshot} />
               {showAutoButton && (
                 <button
                   type="button"
                   className={`node-auto-button${isAutoStrategy ? ' active' : ''}`}
                   aria-pressed={isAutoStrategy}
-                  disabled={Boolean(snapshot.nodeListUnavailable) || (busy && !testingAll)}
+                  disabled={Boolean(snapshot.nodeListUnavailable) || busy || testingAll || testingSingle}
                   onClick={() => onStrategyChange?.('auto')}
                 >
                   自动节点
@@ -198,7 +203,9 @@ function NodeSelectView({
           nodes={nodes}
           layout={nodeLayout}
           selectionBusy={Boolean(snapshot.nodeListUnavailable) || (busy && !testingAll)}
-          testingBusy={Boolean(snapshot.nodeListUnavailable) || busy}
+          testingBusy={
+            testingAll ? 'batch' : Boolean(snapshot.nodeListUnavailable) || snapshot.status !== 'running' || busy
+          }
           switchingNode={switchingNode}
           emptyText={emptyText}
           onSelect={onSelect}

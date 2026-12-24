@@ -108,7 +108,7 @@ func TestCodexRecheckAndControllerDNS(t *testing.T) {
 		seen = append(seen, r.Method+" "+r.URL.Path)
 		mu.Unlock()
 		if r.URL.RequestURI() == "/connections/summary?sample=1" {
-			_ = json.NewEncoder(w).Encode(map[string]any{"waiting": []RuntimeConnectionStats{c}})
+			_ = json.NewEncoder(w).Encode(controllerStats{Waiting: []RuntimeConnectionStats{c}})
 			return
 		}
 		if r.URL.Path == "/cache/dns/flush" {

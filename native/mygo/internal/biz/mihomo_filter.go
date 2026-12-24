@@ -343,26 +343,17 @@ func stringSliceField(v any) []string {
 }
 
 func sanitizeNoticeNodes(cfg map[string]any) {
-	blocked := map[string]bool{}
-	validNames := map[string]bool{}
 	rawProxies, hasProxies := cfg["proxies"].([]any)
+	validNames := make(map[string]bool, len(rawProxies))
 	if hasProxies {
-		var filtered []any
+		filtered := make([]any, 0, len(rawProxies))
 		for _, item := range rawProxies {
-			m, ok := item.(map[string]any)
-			if !ok {
-				continue
+			proxy, _ := item.(map[string]any)
+			name, _ := proxy["name"].(string)
+			if !IsBlockedSelectableNodeName(name) {
+				validNames[name] = true
+				filtered = append(filtered, item)
 			}
-			name, _ := m["name"].(string)
-			if name == "" {
-				continue
-			}
-			if IsBlockedSelectableNodeName(name) {
-				blocked[name] = true
-				continue
-			}
-			validNames[name] = true
-			filtered = append(filtered, m)
 		}
 		cfg["proxies"] = filtered
 	}
@@ -391,21 +382,14 @@ func sanitizeNoticeNodes(cfg map[string]any) {
 			}
 			continue
 		}
-		var kept []any
+		kept := arr[:0]
 		for _, p := range arr {
-			s, ok := p.(string)
-			if !ok {
+			name, ok := p.(string)
+			if !ok || validNames[name] || groupNames[name] || builtInProxyNames[name] {
 				kept = append(kept, p)
-				continue
-			}
-			if groupNames[s] || builtInProxyNames[s] {
-				kept = append(kept, s)
-				continue
-			}
-			if !blocked[s] && !IsBlockedSelectableNodeName(s) && validNames[s] {
-				kept = append(kept, s)
 			}
 		}
+		clear(arr[len(kept):])
 		if len(kept) == 0 {
 			if hasDynamic {
 				delete(m, "proxies")

@@ -1,22 +1,19 @@
 // @vitest-environment jsdom
 
-import React, { act } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
 import { emptyActionMessage } from '../../src/renderer/actionMessages';
-import {
-  computeChartCeiling,
-  formatAxisRate,
-  HomeNetworkOverview
-} from '../../src/renderer/components/HomeNetworkOverview';
+import { computeChartCeiling, HomeNetworkOverview } from '../../src/renderer/components/HomeNetworkOverview';
 import {
   computeAdaptiveViewBox,
   GLOBAL_VIEW_BOX,
   projectGeo,
   WorldRouteMap
 } from '../../src/renderer/components/WorldRouteMap';
-import { nextRateSample } from '../../src/renderer/hooks/useThroughput';
+import { nextRateSample, type ThroughputBuffer } from '../../src/renderer/hooks/useThroughput';
+import { formatBytes, formatTransferRate } from '../../src/renderer/desktop/updatePresentation';
 import { EasyHome } from '../../src/renderer/pages/EasyHome';
 import { validSubscriptionURL } from '../../src/shared/subscription';
 import { PowerButton } from '../../src/renderer/desktop/PowerButton';
@@ -26,7 +23,7 @@ import {
   formatSubscriptionInfo,
   inferSubscriptionCycleDays
 } from '../../src/renderer/utils/subscriptionInfo';
-import type { ActiveConnection, AppSnapshot } from '../../src/shared/ipc';
+import type { ActiveConnection, AppSnapshot, RuntimeStats } from '../../src/shared/ipc';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -254,8 +251,10 @@ describe('WorldRouteMap adaptive zoom and proportional markers', () => {
     expect(idleBox).toEqual(GLOBAL_VIEW_BOX);
 
     const hkBox = computeAdaptiveViewBox(origin, hk, { x: 256, y: 112 }, true, 2.0);
-    expect(hkBox.w).toBeGreaterThanOrEqual(210);
-    expect(hkBox.w).toBeLessThan(320);
+    const pixelsPerUnit = 182 / hkBox.h;
+    expect((hk.y - origin.y) * pixelsPerUnit).toBeGreaterThan(74);
+    expect((origin.y - hkBox.y) * pixelsPerUnit).toBeGreaterThan(34);
+    expect((hkBox.y + hkBox.h - hk.y) * pixelsPerUnit).toBeGreaterThan(54);
     expect(origin.x).toBeGreaterThanOrEqual(hkBox.x);
     expect(origin.x).toBeLessThanOrEqual(hkBox.x + hkBox.w);
     expect(hk.y).toBeGreaterThanOrEqual(hkBox.y);
@@ -270,6 +269,103 @@ describe('WorldRouteMap adaptive zoom and proportional markers', () => {
     expect(deBox.w).toBeGreaterThan(hkBox.w);
     expect(deBox.w).toBeLessThan(GLOBAL_VIEW_BOX.w);
     expect(de.x).toBeGreaterThanOrEqual(deBox.x);
+  });
+
+  it('keeps codes visible and the badge independent of region, with no invented route for unknown exits', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const base = await createBaseSnapshot({
+      status: 'running',
+      currentNode: '日本 01',
+      mode: 'rule',
+      strategy: 'manual',
+      nodeHealth: {
+        nodeName: '日本 01',
+        delayStatus: 'measured',
+        delay: 62,
+        availability: { status: 'measured', tone: 'success', totalCount: 15 }
+      }
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const render = async (region: string, colo?: string, mode: AppSnapshot['mode'] = 'rule') => {
+      await act(async () =>
+        root?.render(<WorldRouteMap phase="running" snapshot={{ ...base, network: { region, colo }, mode }} />)
+      );
+    };
+    for (const [region, code] of [
+      ['中国香港', 'HKG'],
+      ['日本', 'JPN'],
+      ['中国', 'CHN'],
+      ['美国', 'USA'],
+      ['阿根廷', 'ARG'],
+      ['芬兰', 'FIN'],
+      ['新西兰', 'NZL'],
+      ['中国台湾', 'TWN']
+    ]) {
+      await render(region, 'NRT');
+      expect(container.querySelector('.route-pin-origin text')?.textContent).toBe('CHN');
+      expect(container.querySelector('.route-pin-dest text')?.textContent, region).toBe(code);
+      expect(container.querySelector('.world-map-svg')?.getAttribute('aria-label')).toContain('固定参考起点');
+      const badge = container.querySelector('.world-map-badge')!;
+      expect(badge.textContent).toBe('62 ms优秀');
+      expect(badge.querySelector('[aria-label="可用度 优秀"]')).toBeTruthy();
+      expect(badge.querySelector('svg')).toBeNull();
+      expect(container.querySelector('.world-map-plane')).toBeNull();
+    }
+    await render('未知地区', 'NRT');
+    expect(container.querySelector('.route-map-flow')).toBeNull();
+    expect(container.querySelector('.route-pin-dest')).toBeNull();
+    await render('', undefined, 'direct');
+    expect(container.querySelector('.route-pin-dest')).toBeNull();
+  });
+
+  it('interrupts an in-flight zoom and stops the plane on backgrounding', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const frames = new Map<number, FrameRequestCallback>();
+    let id = 0;
+    vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => {
+      frames.set(++id, f);
+      return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (n: number) => frames.delete(n));
+    const tick = async (t: number) =>
+      act(async () => {
+        const pending = Array.from(frames.values());
+        frames.clear();
+        pending.forEach((f) => f(t));
+      });
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const base = await createBaseSnapshot({ status: 'running', mode: 'rule', strategy: 'manual' });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const render = async (region: string) =>
+      act(async () => root?.render(<WorldRouteMap phase="running" snapshot={{ ...base, network: { region } }} />));
+    try {
+      await render('美国');
+      await render('日本');
+      await tick(0);
+      await tick(110);
+      const svg = container.querySelector('.world-map-svg') as SVGSVGElement;
+      const intermediate = parseViewBox(svg);
+      await render('德国');
+      await tick(120);
+      expect(parseViewBox(svg)).toEqual(intermediate);
+      await tick(620);
+      expect(container.querySelector('.route-pin-dest text')?.textContent).toBe('DEU');
+      expect(container.querySelector('.world-map-plane')).toBeTruthy();
+      await render('日本');
+      hidden.mockReturnValue(true);
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(frames.size).toBe(0);
+      expect(container.querySelector('.world-map-plane')).toBeNull();
+      expect(container.querySelector('.route-pin-dest text')?.textContent).toBe('JPN');
+    } finally {
+      hidden.mockRestore();
+    }
   });
 
   it('switches viewBox cleanly between East Asia, US corridor, and global panorama with proportional pin radii under reduced motion', async () => {
@@ -328,61 +424,144 @@ describe('WorldRouteMap adaptive zoom and proportional markers', () => {
   });
 });
 
-describe('HomeNetworkOverview numeric throughput axes', () => {
-  it('computes clean rounded chart ceilings and axis labels', () => {
-    expect(computeChartCeiling(0)).toBe(100 * 1024);
-    expect(formatAxisRate(0)).toBe('0');
-    expect(formatAxisRate(computeChartCeiling(6.2 * 1024 ** 2))).toBe('8 MB/s');
-    expect(formatAxisRate(computeChartCeiling(6.2 * 1024 ** 2) / 2)).toBe('4 MB/s');
-    expect(formatAxisRate(computeChartCeiling(11.4 * 1024 ** 2))).toBe('12 MB/s');
-    expect(formatAxisRate(computeChartCeiling(420 * 1024))).toBe('500 KB/s');
-  });
+describe('HomeNetworkOverview live throughput', () => {
+  const runtime = { activeConnections: 1, uploadTotal: 0, downloadTotal: 0, downloadPerSecond: 789 };
+  const reading = (downloadTotal: number) => ({ ...runtime, sampledAt: Date.now(), downloadTotal });
 
-  it('renders Y-axis 100%/50%/0 ticks, horizontal reference lines, and X-axis time ticks without duplicate connections button', async () => {
-    const snapshot = await createBaseSnapshot({
-      status: 'running',
-      runtime: {
-        activeConnections: 9,
-        downloadTotal: 1024 ** 2,
-        uploadTotal: 512 * 1024,
-        downloadPerSecond: 6.2 * 1024 ** 2,
-        uploadPerSecond: 1.1 * 1024 ** 2
-      }
-    });
+  async function mount(getThroughput: () => Promise<RuntimeStats>) {
+    vi.useFakeTimers();
+    const snapshot = await createBaseSnapshot({ status: 'running', runtime });
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { getThroughput } });
+    const throughput: ThroughputBuffer = { samples: [] };
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
+    const home = <ProHome {...createProHomeProps(snapshot, { throughput })} />;
+    await act(async () => root?.render(home));
+    return {
+      home,
+      throughput,
+      down: () => container.querySelector('.is-down .telemetry-rate-value')?.textContent,
+      peak: () => container.querySelector('.telemetry-scale')?.textContent,
+      line: () => container.querySelector('.sparkline-down')?.getAttribute('d')
+    };
+  }
 
+  async function advance(ms: number) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  it('rounds byte rates, shares a compact axis unit and places samples by elapsed time', async () => {
+    expect(formatBytes(339.32135728)).toBe('339B');
+    expect(formatTransferRate(1023.8)).toBe('1.0KB/s');
+    expect(formatTransferRate(6.2 * 1024 ** 2)).toBe('6.2MB/s');
+    expect(formatBytes(3 * 1024 ** 4)).toBe('3.0TB');
+    expect(computeChartCeiling(6.2 * 1024 ** 2)).toBe(8 * 1024 ** 2);
+    expect(computeChartCeiling(11.4 * 1024 ** 2)).toBe(12 * 1024 ** 2);
+    expect(computeChartCeiling(420 * 1024)).toBe(500 * 1024);
+    const snapshot = await createBaseSnapshot({ status: 'running', runtime });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
     await act(async () =>
       root?.render(
         <HomeNetworkOverview
           snapshot={snapshot}
           phase="running"
           rateHistory={[
-            { at: 1000, down: 3.1 * 1024 ** 2, up: 400 * 1024 },
-            { at: 2000, down: 6.2 * 1024 ** 2, up: 1.1 * 1024 ** 2 }
+            { at: 1000, down: 180, up: 24 },
+            { at: 31000, down: 339.32135728, up: 1.57 }
           ]}
         />
       )
     );
+    const text = (selector: string) => [...container.querySelectorAll(selector)].map((el) => el.textContent);
+    expect(text('.telemetry-rate-value')).toEqual(['339B/s', '2B/s']);
+    expect(text('.telemetry-scale')).toEqual(['峰值 339B/s']);
+    expect(text('.telemetry-y-tick')).toEqual(['400', '200', '0']);
+    expect(text('.telemetry-unit')).toEqual(['B/s']);
+    expect(text('.telemetry-rate-label')).toEqual(['下行', '上行']);
+    const width = parseViewBox(container.querySelector('.telemetry-chart')).w;
+    const path = container.querySelector('.sparkline-down')!.getAttribute('d')!;
+    const starts = [...path.matchAll(/M([\d.]+)/g)].map((match) => Number(match[1]));
+    expect(starts).toEqual([width / 2, width]);
+  });
 
-    expect(container.querySelector('.sparkline-down')?.getAttribute('d')).toMatch(/^M 236 [\d.]+ L 240 /);
-    const yTickEls = [...container.querySelectorAll<HTMLElement>('.telemetry-y-tick')];
-    expect(yTickEls.map((el) => el.textContent)).toEqual(['8 MB/s', '4 MB/s', '0']);
-    // Y ticks align explicitly to top/mid/baseline SVG guide positions
-    expect(yTickEls.map((el) => el.style.top)).toEqual(['7.89%', '50%', '92.11%']);
+  it('expires failed reads after 60 seconds without resurrecting the snapshot speed', async () => {
+    let bytes = 0;
+    const read = vi.fn(async () => reading((bytes += 500)));
+    const { down, peak, line } = await mount(read);
+    await advance(1000);
+    expect(down()).toBe('500B/s');
+    read.mockRejectedValue(new Error('offline'));
+    await advance(4000);
+    expect(down()).toBe('0B/s');
+    expect(peak()).toBe('峰值 500B/s');
+    await advance(56000);
+    expect([down(), peak(), line()]).toEqual(['0B/s', '峰值 0B/s', undefined]);
+    read.mockImplementation(async () => reading((bytes += 32)));
+    await advance(2000);
+    expect(down()).toBe('32B/s');
+  });
 
-    const xTickEls = [...container.querySelectorAll<HTMLElement>('.telemetry-x-axis .telemetry-x-tick')];
-    expect(xTickEls.map((el) => el.textContent)).toEqual(['-60s', '-30s', '现在']);
-    expect(xTickEls.map((el) => el.classList[1])).toEqual(['is-start', 'is-mid', 'is-end']);
+  it('preserves short outages as gaps, keeps a measured zero and detects a reset across page changes', async () => {
+    let bytes = 0;
+    const read = vi.fn(async () => reading((bytes += 42)));
+    const { home, throughput, down, line } = await mount(read);
+    await advance(1000);
+    read.mockRejectedValueOnce(new Error('offline'));
+    await advance(3000);
+    expect(line()?.match(/M/g)).toHaveLength(2);
+    read.mockImplementation(async () => reading(bytes));
+    await advance(1000);
+    expect(throughput.samples.at(-1)?.down).toBe(0);
+    await act(async () => root?.render(null));
+    const before = read.mock.calls.length;
+    await advance(5000);
+    expect(read).toHaveBeenCalledTimes(before);
+    bytes = 1;
+    await act(async () => root?.render(home));
+    expect(throughput.samples).toEqual([]);
+    expect(down()).toBe('0B/s');
+    expect(line()).toBeUndefined();
+  });
 
-    const legendItems = [...container.querySelectorAll('.network-telemetry-legend .legend-item')].map((el) =>
-      el.textContent?.trim()
+  it('ages stalled reads without overlap and ignores a response from before suspension', async () => {
+    let finish!: (stats: RuntimeStats) => void;
+    const read = vi.fn<() => Promise<RuntimeStats>>().mockImplementation(async () => reading(1200));
+    const { down, peak, throughput } = await mount(read);
+    read.mockResolvedValueOnce({ ...reading(1800), sampledAt: Date.now() + 1000 });
+    await advance(1000);
+    expect(down()).toBe('600B/s');
+    read.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
     );
-    expect(legendItems).toEqual(['下行', '上行']);
-
-    expect(container.querySelectorAll('.telemetry-chart line')).toHaveLength(3);
-    expect(container.querySelector('.telemetry-connections-button')).toBeNull();
+    await advance(5000);
+    expect(down()).toBe('0B/s');
+    expect(read).toHaveBeenCalledTimes(3);
+    const hidden = vi.spyOn(document, 'hidden', 'get');
+    try {
+      hidden.mockReturnValue(true);
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await advance(60000);
+      expect(read).toHaveBeenCalledTimes(3);
+      hidden.mockReturnValue(false);
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await act(async () => finish(reading(500000)));
+      expect(throughput.counters?.downloadTotal).toBe(1200);
+      expect(peak()).toBe('峰值 0B/s');
+    } finally {
+      hidden.mockRestore();
+    }
   });
 });
 
@@ -532,7 +711,7 @@ describe('ProHome 2D traffic visualization, reversed subscription budget bar, an
     });
   });
 
-  it('renders 2D today/total traffic visualization with dual-color SVG bars and directional percentages', async () => {
+  it('draws proportional rings with independently rounded totals, directional shares and tiny nonzero values', async () => {
     const withTraffic = await createBaseSnapshot();
     const container = document.createElement('div');
     document.body.append(container);
@@ -547,17 +726,32 @@ describe('ProHome 2D traffic visualization, reversed subscription budget bar, an
     expect(todayRow.textContent).toContain('9.8GB');
     expect(todayRow.textContent).toContain('↓ 8.6GB');
     expect(todayRow.textContent).toContain('↑ 1.2GB');
-    expect(todayRow.textContent).toContain('88% / 12%');
-    expect(todayRow.querySelector('.traffic-viz-bar .traffic-viz-down')).toBeTruthy();
-    expect(todayRow.querySelector('.traffic-viz-bar .traffic-viz-up')).toBeTruthy();
+    function shares(row: HTMLElement) {
+      return [...row.querySelectorAll('.traffic-viz-ratio')].map((item) => item.textContent);
+    }
+    expect(shares(todayRow)).toEqual(['88%', '12%']);
+    for (const [i, expected] of [8.6 / 9.8, 86.7 / 99.1].entries()) {
+      const arcs = [...rows[i].querySelectorAll('svg circle[stroke-dasharray]')].map((el) =>
+        Number.parseFloat(el.getAttribute('stroke-dasharray')!)
+      );
+      expect(arcs).toHaveLength(2);
+      expect(arcs[0] / (arcs[0] + arcs[1])).toBeCloseTo(expected, 6);
+    }
 
     const totalRow = rows[1];
     expect(totalRow.textContent).toContain('99.1GB');
     expect(totalRow.textContent).toContain('↓ 86.7GB');
     expect(totalRow.textContent).toContain('↑ 12.4GB');
-    expect(totalRow.textContent).toContain('87% / 13%');
+    expect(shares(totalRow)).toEqual(['87%', '13%']);
+    const tiny = {
+      ...withTraffic,
+      traffic: { ...withTraffic.traffic, todayDownload: 1, todayUpload: 50000, totalDownload: 100, totalUpload: 0 }
+    };
+    await act(async () => root?.render(<ProHome {...createProHomeProps(tiny)} />));
+    expect(shares(todayRow)).toEqual(['<1%', '>99%']);
+    expect(shares(totalRow)).toEqual(['100%', '0%']);
+    expect(totalRow.querySelectorAll('svg circle[stroke-dasharray]')).toHaveLength(1);
 
-    // Zero traffic state renders quiet empty track without colored bars
     const emptyTraffic = await createBaseSnapshot({
       traffic: {
         ...withTraffic.traffic,

@@ -169,6 +169,7 @@ if (cachedSource) {
         '^TestYouYu',
         './hub/route',
         './tunnel',
+        './tunnel/statistic',
         './config'
       ],
       { cwd: join(work, 'mihomo'), stdio: 'inherit', env: { ...process.env, CGO_ENABLED: '0' } }

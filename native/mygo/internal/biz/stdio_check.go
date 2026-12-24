@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http/httptest"
+	"net/netip"
 	"sync"
 )
 
@@ -19,6 +20,15 @@ func init() {
 // The acceptance executable exercises the real core and TLS path without
 // contacting third-party diagnostics. Production has no endpoint override.
 func WindowProbeFixture(server *httptest.Server, delayURL string) func() {
+	// httptest's certificate also covers example.com. Exercise public URL
+	// validation in the WebView without allowing DNS or off-machine traffic.
+	oldLookup := subscriptionLookupNetIP
+	subscriptionLookupNetIP = func(_ context.Context, _, host string) ([]netip.Addr, error) {
+		if host != "example.com" {
+			return nil, errBlockedSubscriptionAddress
+		}
+		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+	}
 	old := connectivityServices
 	current := append([]connectivityServiceDef(nil), old...)
 	for i := range current {
@@ -27,7 +37,9 @@ func WindowProbeFixture(server *httptest.Server, delayURL string) func() {
 	connectivityServices = current
 	oldDelays := delayTargets
 	delayTargets = []string{delayURL + "/first", delayURL + "/second"}
-	return func() { connectivityServices = old; delayTargets = oldDelays }
+	return func() {
+		connectivityServices, delayTargets, subscriptionLookupNetIP = old, oldDelays, oldLookup
+	}
 }
 
 // ServeStdio exposes the Go native Service over stdin/stdout JSON-RPC lines,

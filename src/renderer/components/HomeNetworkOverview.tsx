@@ -1,288 +1,179 @@
-import { useId } from 'react';
+import { memo, useId } from 'react';
 import type { AppSnapshot } from '../../shared/ipc';
-import { formatBytes } from '../desktop/updatePresentation';
+import { CurrentBandwidth } from '../desktop/NodeBandwidth';
+import { byteScale, formatTransferRate } from '../desktop/updatePresentation';
+import {
+  RATE_GAP_MS,
+  RATE_WINDOW_MS,
+  useThroughput,
+  type ThroughputBuffer,
+  type RateSample
+} from '../hooks/useThroughput';
 import { WorldRouteMap } from './WorldRouteMap';
 
+export type { RateSample };
 export type RoutePhase = 'starting' | 'running' | 'switching' | 'stopping' | 'stopped' | 'failed';
-export type RateSample = { at: number; down: number; up: number };
 
-const DEFAULT_IDLE_CEILING = 100 * 1024;
 const NICE_STEPS = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
 
-function formatRate(bytesPerSecond = 0): string {
-  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '0B/s';
-  return `${formatBytes(bytesPerSecond)}/s`;
-}
-
-function trimAxisDecimal(value: number): string {
-  const fixed = value >= 100 ? value.toFixed(0) : value.toFixed(1);
-  return fixed.endsWith('.0') ? fixed.slice(0, -2) : fixed;
-}
-
-export function computeChartCeiling(rawPeak: number): number {
-  if (!Number.isFinite(rawPeak) || rawPeak <= 0) return DEFAULT_IDLE_CEILING;
-  const clamped = Math.max(1024, rawPeak);
-  const unit = clamped >= 1024 ** 3 ? 1024 ** 3 : clamped >= 1024 ** 2 ? 1024 ** 2 : clamped >= 1024 ? 1024 : 1;
-  const value = clamped / unit;
+export function computeChartCeiling(peak: number): number {
+  if (!Number.isFinite(peak) || peak <= 0) return 100 * 1024;
+  const { size } = byteScale(peak);
+  const value = Math.max(peak / size, 1);
   const magnitude = 10 ** Math.floor(Math.log10(value));
-  const normalized = value / magnitude;
-  const step = NICE_STEPS.find((candidate) => candidate >= normalized - 1e-9) ?? 10;
-  return step * magnitude * unit;
-}
-
-export function formatAxisRate(bytesPerSecond: number): string {
-  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '0';
-  if (bytesPerSecond < 1024) return `${Math.round(bytesPerSecond)} B/s`;
-  if (bytesPerSecond < 1024 ** 2) return `${trimAxisDecimal(bytesPerSecond / 1024)} KB/s`;
-  if (bytesPerSecond < 1024 ** 3) return `${trimAxisDecimal(bytesPerSecond / 1024 ** 2)} MB/s`;
-  return `${trimAxisDecimal(bytesPerSecond / 1024 ** 3)} GB/s`;
-}
-
-function buildSmoothCurvePath(points: Array<{ x: number; y: number }>): string {
-  if (points.length === 0) return '';
-  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
-  if (points.length === 2) {
-    return `M ${points[0].x} ${points[0].y} L ${points[1].x} ${points[1].y}`;
-  }
-  const segments = [`M ${points[0].x} ${points[0].y}`];
-  for (let i = 1; i < points.length - 1; i += 1) {
-    const midX = Number(((points[i].x + points[i + 1].x) / 2).toFixed(1));
-    const midY = Number(((points[i].y + points[i + 1].y) / 2).toFixed(1));
-    segments.push(`Q ${points[i].x} ${points[i].y} ${midX} ${midY}`);
-  }
-  const last = points[points.length - 1];
-  segments.push(`L ${last.x} ${last.y}`);
-  return segments.join(' ');
+  const step = NICE_STEPS.find((candidate) => candidate * magnitude >= value) ?? 10;
+  const top = Math.min(step * magnitude, 1024);
+  return size === 1 ? Math.ceil(top / 2) * 2 : top * size;
 }
 
 export function HomeNetworkOverview({
   snapshot,
   phase,
+  buffer,
   rateHistory,
-  now = rateHistory.at(-1)?.at ?? 0
+  now = rateHistory?.at(-1)?.at
 }: {
   snapshot: AppSnapshot;
   phase: RoutePhase;
-  rateHistory: RateSample[];
+  buffer?: ThroughputBuffer;
+  rateHistory?: RateSample[];
   now?: number;
-  onOpenConnections?: () => void;
 }) {
-  const uid = useId().replace(/:/g, '');
   const running = snapshot.status === 'running';
-  const last = rateHistory.at(-1);
-  const latest = last && now - last.at <= 3500 ? last : undefined;
-  const downRate = running ? (latest?.down ?? (last ? 0 : (snapshot.runtime?.downloadPerSecond ?? 0))) : 0;
-  const upRate = running ? (latest?.up ?? (last ? 0 : (snapshot.runtime?.uploadPerSecond ?? 0))) : 0;
-  const peakRate = running
-    ? Math.max(downRate, upRate, ...rateHistory.map((sample) => Math.max(sample.down, sample.up)))
-    : 0;
+  const live = useThroughput(running && rateHistory === undefined, buffer);
+  const samples = running ? (rateHistory ?? live.samples) : [];
+  now ??= live.now;
+  const last = samples.at(-1);
+  const latest = last && now - last.at <= RATE_GAP_MS ? last : undefined;
+  const peak = samples.reduce((max, sample) => Math.max(max, sample.down, sample.up), 0);
 
   return (
     <section className="home-overview-grid" aria-label="网络概览">
       <WorldRouteMap snapshot={snapshot} phase={phase} />
-
       <div className="network-info-panel telemetry-panel">
         <div className="telemetry-header">
-          <div className="telemetry-title-group">
-            <span className="panel-kicker">实时吞吐</span>
-            <span className="network-telemetry-legend" aria-hidden="true">
-              <span className="legend-item">
-                <i className="legend-tick is-down" />
-                下行
-              </span>
-              <span className="legend-item">
-                <i className="legend-tick is-up" />
-                上行
-              </span>
-            </span>
-          </div>
-          <span className="telemetry-scale">{peakRate > 0 ? `峰值 ${formatRate(peakRate)}` : '60 秒'}</span>
+          <span className="panel-kicker">实时吞吐</span>
+          <span className="telemetry-scale">峰值 {formatTransferRate(peak)}</span>
+          <CurrentBandwidth snapshot={snapshot} />
         </div>
 
-        <ThroughputChart now={now} samples={rateHistory} peakRate={peakRate} uid={uid} />
+        <ThroughputChart now={now} samples={samples} peak={peak} />
 
         <div className="telemetry-rates" aria-label="实时速率">
-          <div className="telemetry-rate-item is-down">
-            <span className="telemetry-rate-label">
-              <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
-                <path
-                  d="M6 2.2v7.6M3.2 7l2.8 2.8L8.8 7"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-              下行
-            </span>
-            <strong className="telemetry-rate-value">{formatRate(downRate)}</strong>
-          </div>
-          <div className="telemetry-rate-item is-up">
-            <span className="telemetry-rate-label">
-              <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
-                <path
-                  d="M6 9.8V2.2M3.2 5L6 2.2 8.8 5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-              上行
-            </span>
-            <strong className="telemetry-rate-value">{formatRate(upRate)}</strong>
-          </div>
+          {(['down', 'up'] as const).map((direction) => (
+            <div key={direction} className={`telemetry-rate-item is-${direction}`}>
+              <span className="telemetry-rate-label">
+                <svg viewBox="0 0 12 12" width="13" height="13" aria-hidden="true">
+                  <path
+                    d="M6 1.5v9M2.5 7l3.5 3.5L9.5 7"
+                    transform={direction === 'up' ? 'rotate(180 6 6)' : undefined}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                {direction === 'down' ? '下行' : '上行'}
+              </span>
+              <strong className="telemetry-rate-value">{formatTransferRate(latest?.[direction])}</strong>
+            </div>
+          ))}
         </div>
       </div>
     </section>
   );
 }
 
-function ThroughputChart({
+const WIDTH = 240;
+const HEIGHT = 100;
+const PAD = 8;
+const BASE = HEIGHT - PAD;
+
+function seriesPaths(samples: RateSample[], now: number, ceiling: number, direction: 'up' | 'down') {
+  let line = '';
+  let area = '';
+  let start = 0;
+  let prevX = 0;
+  let prevY = 0;
+  const close = () => `${line}L${prevX} ${BASE}H${start}Z`;
+  let lines = '';
+  for (let i = 0; i < samples.length; i++) {
+    const sample = samples[i];
+    const x = Math.round(WIDTH * (1 - (now - sample.at) / RATE_WINDOW_MS) * 10) / 10;
+    const y = Math.round((BASE - (sample[direction] / ceiling) * (BASE - PAD)) * 10) / 10;
+    if (!i || sample.breakBefore || sample.at - samples[i - 1].at > RATE_GAP_MS) {
+      if (line) {
+        area += close();
+        lines += line;
+      }
+      start = x;
+      line = `M${x} ${y}h0`;
+    } else {
+      const mid = Math.round((prevX + x) * 5) / 10;
+      line += `C${mid} ${prevY} ${mid} ${y} ${x} ${y}`;
+    }
+    prevX = x;
+    prevY = y;
+  }
+  return { line: lines + line, area: area + close(), x: prevX, y: prevY };
+}
+
+const ThroughputChart = memo(function ThroughputChart({
   samples,
-  peakRate,
-  uid,
+  peak,
   now
 }: {
   now: number;
   samples: RateSample[];
-  peakRate: number;
-  uid: string;
+  peak: number;
 }) {
-  const width = 240;
-  const height = 76;
-  const padTop = 6;
-  const padBottom = 6;
-  const baseline = height - padBottom;
-  const plotHeight = baseline - padTop;
-  const midY = Number((padTop + plotHeight * 0.5).toFixed(1));
-  const topPct = Number(((padTop / height) * 100).toFixed(2));
-  const midPct = Number(((midY / height) * 100).toFixed(2));
-  const botPct = Number(((baseline / height) * 100).toFixed(2));
-  const hasTraffic = peakRate > 0 && samples.length > 0;
-  const ceiling = computeChartCeiling(peakRate);
-  const maxLabel = formatAxisRate(ceiling);
-  const midLabel = formatAxisRate(ceiling / 2);
-
-  let downLine = '';
-  let downArea = '';
-  let upLine = '';
-  let upArea = '';
-  let lastDownPercent: number | undefined;
-
-  if (hasTraffic) {
-    const toX = (at: number) => Number((width * Math.max(0, 1 - (now - at) / 60000)).toFixed(1));
-    const toY = (value: number) => {
-      const ratio = Math.max(0, Math.min(1, value / ceiling));
-      return Number((baseline - ratio * plotHeight).toFixed(1));
-    };
-
-    const segments: RateSample[][] = [];
-    for (const sample of samples) {
-      const tail = segments.at(-1);
-      if (!tail || sample.at - tail[tail.length - 1].at > 3500) segments.push([sample]);
-      else tail.push(sample);
-    }
-    for (const segment of segments) {
-      const down = buildSmoothCurvePath(segment.map((p) => ({ x: toX(p.at), y: toY(p.down) })));
-      const up = buildSmoothCurvePath(segment.map((p) => ({ x: toX(p.at), y: toY(p.up) })));
-      const close =
-        ' L ' +
-        toX(segment[segment.length - 1].at) +
-        ' ' +
-        baseline +
-        ' L ' +
-        toX(segment[0].at) +
-        ' ' +
-        baseline +
-        ' Z ';
-      downLine += down + ' ';
-      upLine += up + ' ';
-      downArea += down + close;
-      upArea += up + close;
-    }
-    const last = samples[samples.length - 1];
-    if (now - last.at < 200) lastDownPercent = Number(((toY(last.down) / height) * 100).toFixed(2));
-  }
-
+  const uid = useId();
+  const ceiling = computeChartCeiling(peak);
+  const { unit, size } = byteScale(ceiling);
+  const top = ceiling / size;
   return (
-    <div className="telemetry-chart-frame" aria-label={`吞吐量走势，刻度 0 至 ${maxLabel}`}>
+    <div className="telemetry-chart-frame" role="img" aria-label={`最近 60 秒吞吐量，刻度 0 至 ${top} ${unit}/s`}>
       <div className="telemetry-y-axis" aria-hidden="true">
-        <span className="telemetry-y-tick" style={{ top: `${topPct}%` }}>
-          {maxLabel}
-        </span>
-        <span className="telemetry-y-tick" style={{ top: `${midPct}%` }}>
-          {midLabel}
-        </span>
-        <span className="telemetry-y-tick" style={{ top: `${botPct}%` }}>
-          0
-        </span>
+        {[PAD, HEIGHT / 2, BASE].map((y, i) => (
+          <span className="telemetry-y-tick" key={y} style={{ top: `${y}%` }}>
+            {top * (1 - i / 2)}
+          </span>
+        ))}
       </div>
-
-      <div className="telemetry-plot-area">
-        <svg
-          className="network-sparkline telemetry-chart"
-          viewBox={`0 0 ${width} ${height}`}
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          {hasTraffic && (
-            <defs>
-              <linearGradient id={`${uid}-down-area`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" className="sparkline-fill-top" />
-                <stop offset="100%" className="sparkline-fill-bottom" />
-              </linearGradient>
-              <linearGradient id={`${uid}-up-area`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" className="sparkline-up-fill-top" />
-                <stop offset="100%" className="sparkline-up-fill-bottom" />
-              </linearGradient>
-            </defs>
-          )}
-          <line
-            className="sparkline-guide is-top"
-            x1="0"
-            y1={padTop}
-            x2={width}
-            y2={padTop}
-            vectorEffect="non-scaling-stroke"
-          />
-          <line
-            className="sparkline-guide is-mid"
-            x1="0"
-            y1={midY}
-            x2={width}
-            y2={midY}
-            vectorEffect="non-scaling-stroke"
-          />
-          <line
-            className="sparkline-baseline"
-            x1="0"
-            y1={baseline}
-            x2={width}
-            y2={baseline}
-            vectorEffect="non-scaling-stroke"
-          />
-          {hasTraffic && (
-            <>
-              <path className="sparkline-up-area" d={upArea} fill={`url(#${uid}-up-area)`} />
-              <path className="sparkline-area" d={downArea} fill={`url(#${uid}-down-area)`} />
-              <path className="sparkline-up" d={upLine} vectorEffect="non-scaling-stroke" />
-              <path className="sparkline-down" d={downLine} vectorEffect="non-scaling-stroke" />
-            </>
-          )}
-        </svg>
-        {lastDownPercent !== undefined && (
-          <span className="telemetry-tip-dot" style={{ top: `${lastDownPercent}%` }} aria-hidden="true" />
-        )}
-      </div>
-
+      <svg className="telemetry-chart" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
+        <path
+          className="sparkline-guide"
+          d={`M0 ${PAD}H${WIDTH} M0 50H${WIDTH} M60 ${PAD}V${BASE} M120 ${PAD}V${BASE} M180 ${PAD}V${BASE}`}
+        />
+        <path className="sparkline-baseline" d={`M0 ${BASE}H${WIDTH}`} />
+        {peak > 0 &&
+          (['down', 'up'] as const).map((direction) => {
+            const { area, line, x, y } = seriesPaths(samples, now, ceiling, direction);
+            const id = `${uid}-${direction}`;
+            return (
+              <g className={`is-${direction}`} key={direction}>
+                <defs>
+                  <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="currentColor" stopOpacity="0.2" />
+                    <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+                  </linearGradient>
+                </defs>
+                <path d={area} fill={`url(#${id})`} />
+                <path className={`sparkline-line sparkline-${direction}`} d={line} />
+                {y < BASE && <circle className="sparkline-tip" cx={x} cy={y} r="2.5" />}
+              </g>
+            );
+          })}
+      </svg>
+      <span className="telemetry-unit" aria-hidden="true">
+        {unit}/s
+      </span>
       <div className="telemetry-x-axis" aria-hidden="true">
-        <span className="telemetry-x-tick is-start">-60s</span>
-        <span className="telemetry-x-tick is-mid">-30s</span>
-        <span className="telemetry-x-tick is-end">现在</span>
+        <span>60 秒前</span>
+        <span>30 秒前</span>
+        <span>现在</span>
       </div>
     </div>
   );
-}
+});

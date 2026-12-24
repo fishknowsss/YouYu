@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -86,32 +87,134 @@ rules: ["MATCH,节点选择"]
 		t.Fatalf("failed request %+v, attempts %d", res, attempts.Load())
 	}
 	expectLocal()
-	done := make(chan NodeBandwidthResult, 1)
-	go func() { done <- m.TestNodeBandwidth(ctx, "东京 A", 5) }()
-	select {
-	case <-started:
-	case res := <-done:
-		t.Fatal("probe never reached chosen node", res)
-	case <-time.After(3 * time.Second):
-		t.Fatal("probe stalled")
-	}
-	expectLocal()
-	if res := m.TestNodeBandwidth(ctx, "东京 A", 3); res.Error != "已有节点在测速" {
-		t.Fatal("second download started")
-	}
-	m.resetNodes()
-	select {
-	case res := <-done:
-		if res.Error != "测速已取消" {
-			t.Fatal(res)
+	for _, current := range []bool{false, true} {
+		raw := `["东京 A",5,{"requestId":"probe-named"}]`
+		if current {
+			if snap := callSnapshot(t, svc, "selectNode", `["东京 A"]`); snap.CurrentNode != "东京 A" {
+				t.Fatal("unexpected route", snap.CurrentNode)
+			}
+			raw = `[null,null,{"requestId":"probe-current"}]`
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("cancellation stalled")
+		args, err := ParseWindowRequest("testNodeBandwidth", json.RawMessage(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan NodeBandwidthResult, 1)
+		go func() {
+			res, err := svc.Execute(ctx, "testNodeBandwidth", args)
+			if err != nil {
+				t.Error(err)
+				done <- NodeBandwidthResult{}
+				return
+			}
+			done <- res.(NodeBandwidthResult)
+		}()
+		select {
+		case <-started:
+		case res := <-done:
+			t.Fatal("probe never reached chosen node", res)
+		case <-time.After(3 * time.Second):
+			t.Fatal("probe stalled")
+		}
+		if !current {
+			expectLocal()
+		}
+		if res := m.TestNodeBandwidth(ctx, "东京 A", 3); res.Error != "已有节点在测速" {
+			t.Fatal("second download started")
+		}
+		at := time.Now()
+		if current {
+			if !svc.CancelOperation("probe-current") {
+				t.Fatal("missing cancellable operation")
+			}
+		} else {
+			m.resetNodes()
+		}
+		select {
+		case res := <-done:
+			if res.Error != "测速已取消" {
+				t.Fatal(res)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("cancellation stalled")
+		}
+		select {
+		case <-closed:
+		case <-time.After(2 * time.Second):
+			t.Fatal("TLS connection still open")
+		}
+		t.Logf("current=%t canceled and disconnected in %s", current, time.Since(at))
+		if !current {
+			expectLocal()
+		}
 	}
-	select {
-	case <-closed:
-	case <-time.After(2 * time.Second):
-		t.Fatal("TLS connection still open")
+	if attempts.Load() != 3 {
+		t.Fatal("unexpected download count", attempts.Load())
 	}
-	expectLocal()
+}
+
+func TestBandwidthRouteAndRate(t *testing.T) {
+	paths := make(chan string, 5)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.URL.Path == "/proxies" {
+			fmt.Fprintf(w, `{"providerVersion":3,"providers":[{"name":"source","nodes":["A","B"]}],
+				"groups":{%q:{"all":["balance"],"now":"balance"},"balance":{"all":["A","B"]}}}`, SelectorName)
+			return
+		}
+		if r.Method != "POST" {
+			t.Error("unexpected route mutation", r.Method, r.URL)
+			http.Error(w, "unexpected", 400)
+			return
+		}
+		paths <- r.URL.Path + "?" + r.URL.RawQuery
+		switch r.URL.Path {
+		case "/proxies/DIRECT/bandwidth":
+			fmt.Fprint(w, `{"nodeName":"DIRECT","bytes":104096,"sampleBytes":100000,"durationMs":2000,"setupMs":100}`)
+		case "/proxies/invalid/bandwidth":
+			fmt.Fprint(w, `{"nodeName":"invalid","bytes":10000001,"sampleBytes":9999999,"durationMs":2000}`)
+		default:
+			fmt.Fprint(w, `{"nodeName":"B","bytes":10000000,"sampleBytes":9999000,"durationMs":249.975,"setupMs":1024}`)
+		}
+	}))
+	defer server.Close()
+	svc := cloudTestService(t, t.TempDir(), "")
+	attachMockRunningCore(t, svc, server, "https://sub.invalid")
+	m := svc.mihomo
+	m.cacheMu.Lock()
+	m.hasProviders = true
+	m.cacheMu.Unlock()
+	for _, tc := range []struct{ mode, name, path string }{
+		{"rule", "", "/proxies/" + SelectorName},
+		{"global", "", "/proxies/GLOBAL"},
+		{"direct", "B", "/providers/proxies/source/B"},
+		{"direct", "", "/proxies/DIRECT"},
+		{"rule", "invalid", "/proxies/invalid"},
+	} {
+		m.mu.Lock()
+		m.liveMode = tc.mode
+		m.mu.Unlock()
+		result := m.TestNodeBandwidth(t.Context(), tc.name, 0)
+		select {
+		case path := <-paths:
+			if path != tc.path+"/bandwidth?seconds=4" {
+				t.Fatal("wrong outbound", path)
+			}
+		default:
+			t.Fatal("missing request", tc)
+		}
+		switch {
+		case tc.name == "invalid":
+			if result.Error == "" || result.Mbps != 0 {
+				t.Fatal("over-budget response accepted", result)
+			}
+		case tc.mode == "direct" && tc.name == "":
+			if result.NodeName != "DIRECT" || result.Mbps != 0.4 || result.ShortSample {
+				t.Fatal("invalid direct sample", result)
+			}
+		default:
+			if result.Error != "" || result.NodeName != "B" || result.Mbps != 320 || result.BytesPerSecond != 40_000_000 || result.SetupMs != 1024 || !result.ShortSample {
+				t.Fatal("setup or buffered bytes affected rate", result)
+			}
+		}
+	}
 }

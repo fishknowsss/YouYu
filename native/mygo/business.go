@@ -73,22 +73,8 @@ func (s *Business) start() error {
 				_ = ConnectivityUpdated.Emit(w, progress)
 			}
 		},
-		GetOpenAtLogin: func() bool {
-			if verifyWindow {
-				return false
-			}
-			return mygo.App.OpenAtLogin()
-		},
-		SetOpenAtLogin: func(enabled bool) error {
-			if verifyWindow {
-				return nil
-			}
-			if msg := applyLoginItemChange(enabled, mygo.App.SetOpenAtLogin); msg != "" {
-				return errors.New(msg)
-			}
-			desktop.action(desktop.refreshLoginItem)
-			return nil
-		},
+		GetOpenAtLogin: desktop.loginEnabled.Load,
+		SetOpenAtLogin: desktop.setLoginItem,
 		OnSettingsChanged: func(st biz.AppSettings) {
 			desktop.action(func() { desktop.applySettingsChangedLocked(st) })
 			desktop.scheduleTrayRefresh()

@@ -14,7 +14,6 @@ import { createOperationRequest } from './operationRequest';
 type OperationApi<Snapshot> = {
   getSnapshot: () => Promise<Snapshot>;
   cancelOperation: (requestId: string) => Promise<boolean>;
-  cancelNodeTests: () => Promise<unknown>;
 };
 
 export type OperationAction<Api, Snapshot> = (api: Api, request?: OperationRequest) => Promise<Snapshot>;
@@ -27,7 +26,6 @@ export type OperationOptions<Api> = {
   messageSink?: (value: ActionMessage) => void;
   cancellable?: boolean;
   recoverSnapshotOnError?: boolean;
-  cancelNodeTestsOnDispose?: boolean;
   clearMessage?: boolean;
   repairable?: boolean;
   onTimeout?: (api: Api) => void;
@@ -55,7 +53,6 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
 ) {
   const activeRequests = new Map<string, Api>();
   const canceledRequests = new Set<string>();
-  const activeNodeTestApis = new Set<Api>();
   const activeTasks = new Set<AbortController>();
   // A stop or opt-out may take over before the request it cancels settles.
   let currentTask: AbortController | undefined;
@@ -87,14 +84,6 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
     activeTasks.delete(controller);
   }
 
-  function trackNodeTests(api: Api): void {
-    activeNodeTestApis.add(api);
-  }
-
-  function untrackNodeTests(api: Api): void {
-    activeNodeTestApis.delete(api);
-  }
-
   async function run(
     action: OperationAction<Api, Snapshot>,
     doneMessage: ActionMessage | string | ((next: Snapshot) => ActionMessage | string),
@@ -108,7 +97,6 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
       messageSink,
       cancellable = false,
       recoverSnapshotOnError = true,
-      cancelNodeTestsOnDispose = false,
       clearMessage = true,
       repairable,
       onTimeout
@@ -127,7 +115,6 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
     const isCurrent = () => currentTask === taskController && dependencies.snapshotStore.isMounted();
     trackTask(taskController);
     if (request) trackRequest(api, request);
-    if (cancelNodeTestsOnDispose) trackNodeTests(api);
     const snapshotGeneration = dependencies.snapshotStore.getGeneration();
     dependencies.setBusy(true);
     dependencies.setOperationKind?.(kind);
@@ -171,7 +158,6 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
     } finally {
       untrackTask(taskController);
       untrackRequest(request);
-      if (cancelNodeTestsOnDispose) untrackNodeTests(api);
       if (isCurrent()) {
         currentTask = undefined;
         dependencies.setBusy(false);
@@ -191,10 +177,6 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
       void cancelOperationOnce(api, { requestId });
     }
     activeRequests.clear();
-    for (const api of activeNodeTestApis) {
-      void api.cancelNodeTests().catch(() => undefined);
-    }
-    activeNodeTestApis.clear();
   }
 
   return {
@@ -204,14 +186,11 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
     untrackRequest,
     trackTask,
     untrackTask,
-    trackNodeTests,
-    untrackNodeTests,
     dispose,
     getTrackingCounts: () => ({
       tasks: activeTasks.size,
       requests: activeRequests.size,
-      canceledRequests: canceledRequests.size,
-      nodeTests: activeNodeTestApis.size
+      canceledRequests: canceledRequests.size
     })
   };
 }

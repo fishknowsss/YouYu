@@ -27,7 +27,7 @@ func (s *Service) triggerScheduleReset() {
 func (s *Service) canScheduleRefresh() bool {
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
-	return s.status == "running" && !s.sleeping && !s.installing && !s.closing.Load() && s.mihomo.IsRunning()
+	return s.status == "running" && !s.recoveryNeeded && !s.sleeping && !s.installing && !s.closing.Load() && s.mihomo.IsRunning()
 }
 
 func (s *Service) refreshScheduled() {
@@ -113,6 +113,9 @@ func (s *Service) fetchSubscriptionLocked(parent context.Context, address string
 }
 
 func (s *Service) refreshLoadedSubscriptionLocked(ctx context.Context) error {
+	if err := s.checkMutation(); err != nil {
+		return err
+	}
 	settings, err := s.settings.Read()
 	if err != nil {
 		return err
@@ -148,7 +151,7 @@ func (s *Service) refreshLoadedSubscriptionLocked(ctx context.Context) error {
 			}
 		}
 	}
-	if err = s.mihomo.reloadWithResponse(ctx, settings, snap.Config, refreshSubscription, nil, response); err != nil {
+	if err = s.reloadSubscription(ctx, settings, snap.Config, refreshSubscription, nil, response); err != nil {
 		return err
 	}
 	s.recordAcceptedSubscriptionMetadata(settings)
@@ -161,8 +164,8 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 	defer s.opMu.Unlock()
 	s.cancelAutomaticLocked()
 
-	if s.closing.Load() {
-		return AppSnapshot{}, errors.New("应用正在退出")
+	if err := s.checkMutation(); err != nil {
+		return AppSnapshot{}, err
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
@@ -313,7 +316,7 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 		if updated.ManualNodeLinks() != "" {
 			source = currentSubscription
 		}
-		err = s.mihomo.reloadWithResponse(ctx, updated, snap.Config, source, commit, response)
+		err = s.reloadSubscription(ctx, updated, snap.Config, source, commit, response)
 		if err != nil {
 			return AppSnapshot{}, err
 		}
@@ -339,8 +342,8 @@ func (s *Service) selectSubscriptionProfile(ctx context.Context, id string) (App
 	defer s.opMu.Unlock()
 	s.cancelAutomaticLocked()
 
-	if s.closing.Load() {
-		return AppSnapshot{}, errors.New("应用正在退出")
+	if err := s.checkMutation(); err != nil {
+		return AppSnapshot{}, err
 	}
 	id = strings.TrimSpace(id)
 	c := s.cloud.Load()
@@ -413,7 +416,7 @@ func (s *Service) selectSubscriptionProfile(ctx context.Context, id string) (App
 		if updated.ManualNodeLinks() != "" {
 			source = currentSubscription
 		}
-		err = s.mihomo.reloadWithResponse(ctx, updated, snap.Config, source, commit, response)
+		err = s.reloadSubscription(ctx, updated, snap.Config, source, commit, response)
 		if err != nil {
 			return AppSnapshot{}, err
 		}
@@ -435,8 +438,8 @@ func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (App
 	defer s.opMu.Unlock()
 	s.cancelAutomaticLocked()
 
-	if s.closing.Load() {
-		return AppSnapshot{}, errors.New("应用正在退出")
+	if err := s.checkMutation(); err != nil {
+		return AppSnapshot{}, err
 	}
 	id = strings.TrimSpace(id)
 	c := s.cloud.Load()
@@ -515,14 +518,10 @@ func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (App
 	commit := func() error { return s.settings.save(next) }
 	switch {
 	case wasRunning && subChanged && !updated.HasActiveSource():
-		err := s.stopLocked(ctx)
-		if err == nil {
-			err = commit()
+		if err := s.stopLocked(ctx); err != nil {
+			return AppSnapshot{}, err
 		}
-		if err != nil && !s.isRunning() && ctx.Err() == nil && !s.closing.Load() {
-			err = errors.Join(err, s.startLocked(ctx))
-		}
-		if err != nil {
+		if err := commit(); err != nil {
 			return AppSnapshot{}, err
 		}
 		s.reconcileSubscriptionFiles(prev, updated)
@@ -540,10 +539,10 @@ func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (App
 			if updated.ManualNodeLinks() != "" {
 				source = currentSubscription
 			}
-			err = s.mihomo.reloadWithResponse(ctx, updated, snap.Config, source, commit, response)
+			err = s.reloadSubscription(ctx, updated, snap.Config, source, commit, response)
 		}
 		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) || s.checkMutation() != nil {
 				return AppSnapshot{}, err
 			}
 			if stopErr := s.stopLocked(context.Background()); stopErr != nil {

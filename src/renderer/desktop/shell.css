@@ -13,7 +13,7 @@ html.youyu-desktop,
 html.youyu-desktop body {
   background-color: var(--mac-chrome);
 }
-.youyu-desktop :is(input, textarea, .diagnostics-log, .network-info-cell .is-mono, .test-ip, .test-detail-strip strong),
+.youyu-desktop :is(input, textarea, .diagnostics-log, .test-ip, .test-detail-strip strong),
 :is(.youyu-desktop, .youyu-desktop-notice) .user-notice-copy p {
   user-select: text;
   -webkit-user-select: text;
@@ -117,7 +117,7 @@ html.youyu-desktop {
 }
 .youyu-desktop .workspace-header-copy p {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink-soft);
   line-height: 20px;
@@ -152,7 +152,7 @@ html.youyu-desktop {
   height: 28px;
   min-height: 28px;
   padding: 0 11px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1;
 }
@@ -228,7 +228,7 @@ html.youyu-desktop {
   height: 32px;
 }
 .youyu-desktop .route-test-row .test-service-name {
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 17px;
 }
 .youyu-desktop .route-test-row .test-category {
@@ -425,17 +425,7 @@ html.youyu-desktop {
   background: var(--panel);
   box-shadow: var(--mac-card-shadow);
 }
-.youyu-desktop
-  :is(
-    .node,
-    .wide-button,
-    .power-button,
-    .secondary-button,
-    .settings-panel .field input,
-    .network-route-toggle,
-    .network-status-item,
-    .update-row
-  ) {
+.youyu-desktop :is(.node, .wide-button, .power-button, .secondary-button, .settings-panel .field input, .update-row) {
   border-radius: var(--mac-control-radius);
 }
 .youyu-desktop .node {
@@ -527,29 +517,6 @@ html.youyu-desktop {
 .youyu-desktop .test-retry:disabled {
   opacity: 0.5;
   cursor: default;
-}
-.youyu-desktop .node-health-metric {
-  border: 1px solid var(--mac-track-border);
-  background: var(--mac-track-bg);
-  box-shadow: var(--mac-track-shadow);
-  border-radius: var(--mac-control-radius);
-}
-.youyu-desktop .node-health-metric strong {
-  color: var(--ink-soft);
-}
-.youyu-desktop .node-health-metric.is-success strong {
-  color: var(--success);
-}
-.youyu-desktop .runtime-metric {
-  border: 1px solid var(--mac-track-border);
-  background: var(--mac-track-bg);
-  box-shadow: var(--mac-track-shadow);
-}
-.youyu-desktop .runtime-metric .label {
-  color: var(--muted);
-}
-.youyu-desktop .runtime-metric strong {
-  color: var(--ink);
 }
 .youyu-desktop .status-badge {
   border: 1px solid var(--mac-track-border);
@@ -875,7 +842,7 @@ html.youyu-desktop {
   height: 32px;
 }
 .youyu-desktop .mac-seg-option {
-  font-size: 12.5px !important;
+  font-size: 13px !important;
 }
 .youyu-desktop .settings-panel .field > span {
   font-size: var(--font-size-caption);
@@ -1357,15 +1324,6 @@ html.youyu-desktop {
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-}
-
-.youyu-desktop .runtime-metric-grid {
-  overflow: clip;
-  align-items: stretch;
-}
-.youyu-desktop .runtime-metric strong {
-  font-variant-numeric: tabular-nums;
-  font-weight: 650;
 }
 .youyu-desktop .diagnostics-log {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;

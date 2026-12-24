@@ -64,12 +64,14 @@ func lockLegacyProfile(base string) (func(), error) {
 }
 
 type windowsPlatformAdapter struct {
-	proxyKey string
-	notify   func() error
+	proxyKey            string
+	restoredFingerprint string
+	notify              func() error
+	writeProxy          func(registry.Key, string, proxyValue) error
 }
 
 func NewDefaultPlatformAdapter(string) PlatformAdapter {
-	return &windowsPlatformAdapter{proxyKey: `Software\Microsoft\Windows\CurrentVersion\Internet Settings`, notify: notifyWinINET}
+	return &windowsPlatformAdapter{proxyKey: `Software\Microsoft\Windows\CurrentVersion\Internet Settings`, notify: notifyWinINET, writeProxy: writeProxyValue}
 }
 
 func (*windowsPlatformAdapter) PlatformName() string { return "win32" }

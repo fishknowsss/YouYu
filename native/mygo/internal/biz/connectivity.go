@@ -107,20 +107,6 @@ func formatRegionCode(code string) string {
 	return code
 }
 
-func TestConnectivityService(ctx context.Context, mihomo *MihomoProcess, key string) (ConnectivityResult, error) {
-	svc, ok := findConnectivityService(key)
-	if !ok {
-		return ConnectivityResult{}, fmt.Errorf("unknown connectivity service: %s", key)
-	}
-	ctx, _, done := mihomo.probeSession(ctx)
-	defer done()
-	probe, err := mihomo.newConnectivityProbe()
-	if err != nil {
-		return ConnectivityResult{}, err
-	}
-	return probe.test(ctx, svc)
-}
-
 func (p *connectivityProbe) test(ctx context.Context, svc connectivityServiceDef) (ConnectivityResult, error) {
 	checkedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	attempts := 1
@@ -197,8 +183,7 @@ func (s *Service) connectivityBatch(parent context.Context, req *OperationReques
 	if err != nil {
 		return nil, err
 	}
-	scope := m.LoadedSubscriptionURL()
-	started, _ := m.GetCurrentNode(ctx)
+	origin := m.connectivityOrigin(ctx, generation)
 	results := make([]ConnectivityResult, len(connectivityServices))
 	run := func(i int) {
 		if ctx.Err() != nil {
@@ -235,49 +220,85 @@ func (s *Service) connectivityBatch(parent context.Context, req *OperationReques
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	// Never persist the test or exit metadata under a node that became active mid-batch.
-	if started != "" && scope != "" {
-		node, err := m.GetCurrentNode(ctx)
-		if err == nil && node == started && scope == m.LoadedSubscriptionURL() {
-			m.cacheMu.Lock()
-			current := m.generation == generation
-			m.cacheMu.Unlock()
-			if current && ctx.Err() == nil {
-				notify := false
-				if best, ok := selectNetworkOverviewResult(results); ok && s.rememberConnectivity(best) {
-					notify = true
-				}
-				if err := s.health.SaveAvailability(scope, node, results); err != nil {
-					s.logs.Append("无法保存本次节点测试结果")
-				} else {
-					notify = true
-				}
-				if notify {
-					s.notifyDesktop()
-				}
-			}
-		}
-	}
+	s.saveConnectivity(ctx, origin, results, true)
 	return results, ctx.Err()
 }
 
 func (s *Service) testConnectivity(parent context.Context, key string) (ConnectivityResult, error) {
+	service, ok := findConnectivityService(key)
+	if !ok {
+		return ConnectivityResult{}, fmt.Errorf("unknown connectivity service: %s", key)
+	}
 	m := s.mihomo
 	ctx, generation, done := m.probeSession(parent)
 	defer done()
-	started, _ := m.GetCurrentNode(ctx)
-	result, err := TestConnectivityService(ctx, m, key)
-	if err != nil || ctx.Err() != nil || !s.isRunning() {
-		return result, err
+	probe, err := m.newConnectivityProbe()
+	if err != nil {
+		return ConnectivityResult{}, err
 	}
-	node, nerr := m.GetCurrentNode(ctx)
+	var origin connectivityOrigin
+	if service.Kind == "trace" {
+		origin = m.connectivityOrigin(ctx, generation)
+	}
+	result, err := probe.test(ctx, service)
+	if err != nil {
+		return ConnectivityResult{}, err
+	}
+	if service.Kind == "trace" {
+		s.saveConnectivity(ctx, origin, []ConnectivityResult{result}, false)
+	}
+	return result, ctx.Err()
+}
+
+type connectivityOrigin struct {
+	scope, node string
+	generation  uint64
+}
+
+func (m *MihomoProcess) connectivityOrigin(ctx context.Context, generation uint64) connectivityOrigin {
+	scope := m.LoadedSubscriptionURL()
+	node, err := m.GetCurrentNode(ctx)
+	if err != nil {
+		return connectivityOrigin{}
+	}
+	return connectivityOrigin{scope, node, generation}
+}
+
+func (s *Service) saveConnectivity(ctx context.Context, origin connectivityOrigin, results []ConnectivityResult, batch bool) {
+	if ctx.Err() != nil || origin.scope == "" || origin.node == "" {
+		return
+	}
+	// Serialize only the final local check and commit with manual switches.
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	m := s.mihomo
+	if ctx.Err() != nil || !s.isRunning() || m.LoadedSubscriptionURL() != origin.scope {
+		return
+	}
+	check, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	node, err := m.GetCurrentNode(check)
+	if err != nil || node != origin.node {
+		return
+	}
 	m.cacheMu.Lock()
-	sameGen := m.generation == generation
+	current := m.generation == origin.generation
 	m.cacheMu.Unlock()
-	if nerr == nil && sameGen && (started == "" || node == started) && s.rememberConnectivity(result) {
+	if !current || ctx.Err() != nil {
+		return
+	}
+	best, ok := selectNetworkOverviewResult(results)
+	notify := ok && s.rememberConnectivity(best)
+	if batch {
+		if err := s.health.SaveAvailability(origin.scope, node, results); err != nil {
+			s.logs.Append("无法保存本次节点测试结果")
+		} else {
+			notify = true
+		}
+	}
+	if notify {
 		s.notifyDesktop()
 	}
-	return result, nil
 }
 
 func selectNetworkOverviewResult(results []ConnectivityResult) (ConnectivityResult, bool) {

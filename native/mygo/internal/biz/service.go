@@ -68,24 +68,25 @@ type Service struct {
 	tunnelActive        bool
 	systemProxyActive   bool
 	installing          bool
-	resumeOnFailure     bool
+	updateResume        *restartRecord // guarded by opMu
+	stopRequested       atomic.Bool
 	closing             atomic.Bool
 	lastError           string
 	errorCount          int
 	subRevision         int
 	sleeping            bool
-	lastRuntime     RuntimeStats
-	lastRuntimeAt   time.Time
-	lastTunHealthAt time.Time
-	lastNetwork     NetworkOverview
-	userinfoCache   *subscriptionUserinfoStore
+	lastRuntime         RuntimeStats
+	lastTunHealthAt     time.Time
+	lastNetwork         NetworkOverview
+	userinfoCache       *subscriptionUserinfoStore
+	cleanupAfterInstall bool
 
-	opsMu       sync.Mutex
-	startCancel context.CancelFunc
-	optInCancel context.CancelFunc // cancels only an unpublished session transition
-	activeOps   map[string]*context.CancelFunc
-	nodeTestMu  sync.Mutex
-	nodeCancel  *context.CancelFunc
+	opsMu        sync.Mutex
+	startCancel  context.CancelFunc
+	optInCancel  context.CancelFunc // cancels only an unpublished session transition
+	activeOps    map[string]*context.CancelFunc
+	earlyCancels map[string]time.Time
+	nodeTests    map[string]*nodeTestRun // opMu, empty key denotes the batch
 
 	subscriptionCancel *context.CancelFunc // only while fetching outside opMu
 	autoCancel         *context.CancelFunc // guarded by opMu
@@ -123,21 +124,21 @@ func NewService(opts Options) (*Service, error) {
 		settingsStore.SetDeferUpgrade(true)
 	}
 	s := &Service{
-		opts:       opts,
-		platform:   platform,
-		proxyRec:   filepath.Join(opts.DataDir, "proxy-ownership.plist"),
-		resumeFile: filepath.Join(opts.DataDir, "resume-update.json"),
-		settings:   settingsStore,
-		traffic:    &TrafficStore{filePath: filepath.Join(opts.DataDir, "local-usage.json"), localOnly: true},
+		opts:          opts,
+		platform:      platform,
+		proxyRec:      filepath.Join(opts.DataDir, "proxy-ownership.plist"),
+		resumeFile:    filepath.Join(opts.DataDir, "resume-update.json"),
+		settings:      settingsStore,
+		traffic:       &TrafficStore{filePath: filepath.Join(opts.DataDir, "local-usage.json"), localOnly: true},
 		health:        NewNodeHealthStore(opts.DataDir),
 		userinfoCache: newSubscriptionUserinfoStore(opts.DataDir),
 		logs:          NewDiagnosticLogBuffer(),
-		status:     "stopped",
-		activeOps:  map[string]*context.CancelFunc{},
-		changes:    make(chan struct{}, 1),
-		samples:    make(chan RuntimeStats, 1),
-		schedStop:  make(chan struct{}),
-		schedReset: make(chan struct{}, 1),
+		status:        "stopped",
+		activeOps:     map[string]*context.CancelFunc{},
+		changes:       make(chan struct{}, 1),
+		samples:       make(chan RuntimeStats, 1),
+		schedStop:     make(chan struct{}),
+		schedReset:    make(chan struct{}, 1),
 	}
 	record, resumeErr := s.readRestartRecord()
 	s.restartPending = record != nil || resumeErr != nil
@@ -160,7 +161,9 @@ func NewService(opts Options) (*Service, error) {
 		s.logs.Append("已从备份恢复本机流量")
 	}
 	if recoveryErr != nil {
+		s.systemProxyActive = true
 		s.recoveryNeeded = true
+		s.stopRequested.Store(true)
 		s.recordError(recoveryErr)
 	}
 	s.mihomo = NewMihomoProcess(
@@ -190,13 +193,33 @@ func NewService(opts Options) (*Service, error) {
 		},
 	)
 	s.mihomo.expectedHash = opts.MihomoSHA256
+	knownCloud := s.loadCloudPreference()
 	if st, err := s.settings.Read(); err == nil {
 		s.mihomo.ConfigureDelayTest(st.DelayTestTarget, st.DelayTestTimeoutMs)
+		if s.userinfoCache.restoreProfiles(st.Subscriptions) {
+			s.settings.mu.Lock()
+			err = s.settings.storeUpgradeLocked(st)
+			s.settings.mu.Unlock()
+			if err != nil {
+				s.logs.Append("订阅信息暂未保存")
+			}
+		}
+		if opts.DeferSettingsUpgrade {
+			s.cleanupAfterInstall = knownCloud
+		} else if knownCloud {
+			s.recoverSubscriptionStorage(st)
+		} else if s.userinfoCache.Flush() != nil {
+			s.logs.Append("套餐信息暂未保存，将重试")
+		}
 	}
 	s.tracker = NewTrafficTracker(s.recordTraffic, s.mihomo, func(line string) { s.logs.Append(line) })
 	s.tracker.onSample = s.publishSample
+	s.mihomo.beforeReload = s.tracker.beforeNodeChange("")
+	s.mihomo.beforeModeChange = s.tracker.beforeModeChange
 
-	s.loadCloudPreference()
+	if c := s.cloud.Load(); c != nil {
+		s.startCloudTasks(c)
+	}
 	go s.runSubscriptionScheduler()
 
 	return s, nil
@@ -208,14 +231,28 @@ func (s *Service) ConfirmInstallation() error {
 	if s == nil || s.settings == nil {
 		return nil
 	}
-	return s.settings.ConfirmUpgrade()
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if err := s.settings.ConfirmUpgrade(); err != nil {
+		return err
+	}
+	if s.cleanupAfterInstall {
+		s.cleanupAfterInstall = false
+		if st, err := s.settings.Read(); err == nil {
+			s.recoverSubscriptionStorage(st)
+		}
+	}
+	return nil
 }
 
+type proxyFingerprintKey struct{}
+
 type restartRecord struct {
-	Version     string `json:"version"`
-	Previous    string `json:"previous"`
-	Repair      bool   `json:"repair"`
-	StayStopped bool   `json:"stayStopped"`
+	ProxyFingerprint string `json:"proxyFingerprint,omitempty"`
+	Version          string `json:"version"`
+	Previous         string `json:"previous"`
+	Repair           bool   `json:"repair"`
+	StayStopped      bool   `json:"stayStopped"`
 }
 
 func (s *Service) readRestartRecord() (*restartRecord, error) {
@@ -248,25 +285,64 @@ func (s *Service) ResumeAfterRestart(ctx context.Context) error {
 	if err = os.Remove(s.resumeFile); err != nil {
 		return err
 	}
-	if r.StayStopped || s.isRunning() {
-		return nil
-	}
 	defer s.notifyDesktop()
-	st, err := s.settings.Read()
-	if err == nil && st.TUNEnabled {
-		err = errors.New("请手动连接，以确认 TUN 权限")
-	}
-	if err == nil {
-		if r.Repair {
-			err = s.startFromLocked(ctx, currentSubscription)
-		} else {
-			err = s.startLocked(ctx)
-		}
-	}
-	if err != nil {
+	if err = s.resumeLocked(ctx, r); err != nil {
 		s.recordError(err)
 	}
 	return err
+}
+
+func (s *Service) resumeLocked(ctx context.Context, r *restartRecord) error {
+	if r == nil || r.StayStopped || s.stopRequested.Load() || s.isRunning() {
+		return nil
+	}
+	if err := s.checkMutation(); err != nil {
+		return err
+	}
+	st, err := s.settings.Read()
+	if err != nil {
+		return err
+	}
+	if st.TUNEnabled {
+		return errors.New("请手动连接，以确认 TUN 权限")
+	}
+	if st.SystemProxyEnabled {
+		ctx = context.WithValue(ctx, proxyFingerprintKey{}, r.ProxyFingerprint)
+	}
+	if r.Repair {
+		return s.startFromLocked(ctx, currentSubscription)
+	}
+	return s.startLocked(ctx)
+}
+
+type proxyFingerprintReader interface {
+	proxyFingerprint(context.Context) (string, error)
+}
+
+func (s *Service) guardProxy(ctx context.Context) (context.Context, error) {
+	reader, ok := s.platform.(proxyFingerprintReader)
+	if !ok {
+		return ctx, nil
+	}
+	current, err := reader.proxyFingerprint(ctx)
+	expected, guarded := ctx.Value(proxyFingerprintKey{}).(string)
+	if err != nil || current == "" || guarded && current != expected {
+		return ctx, errors.New("系统代理已变化或无法核实，请手动连接")
+	}
+	return context.WithValue(ctx, proxyFingerprintKey{}, current), nil
+}
+
+func (s *Service) restartDecision(ctx context.Context, version string, repair, resume bool) restartRecord {
+	r := restartRecord{Version: version, Previous: s.opts.AppVersion, Repair: repair, StayStopped: !resume || s.stopRequested.Load()}
+	if reader, ok := s.platform.(proxyFingerprintReader); ok && !r.StayStopped && s.systemProxyEnabled() {
+		var err error
+		r.ProxyFingerprint, err = reader.proxyFingerprint(ctx)
+		if err != nil || r.ProxyFingerprint == "" {
+			r.StayStopped = true
+			s.logs.Append("无法核实原代理，重启后请手动连接")
+		}
+	}
+	return r
 }
 
 // Collapse state changes while the desktop is busy. The native shell reads
@@ -279,7 +355,6 @@ func (s *Service) Samples() <-chan RuntimeStats    { return s.samples }
 func (s *Service) publishSample(stats controllerStats, node string) {
 	s.stateMu.Lock()
 	s.lastRuntime = stats.RuntimeStats
-	s.lastRuntimeAt = time.Now()
 	changed := node != "" && node != s.lastNode
 	if changed {
 		s.lastNode = node
@@ -342,7 +417,11 @@ func (s *Service) recordAcceptedSubscriptionMetadata(effective AppSettings) {
 	if meta == nil || meta.sourceKey == "" {
 		return
 	}
-	if err := s.userinfoCache.Set(meta.sourceKey, meta.userinfo); err != nil {
+	if meta.fetched {
+		s.reconcileSubscriptionFiles(effective, effective)
+	}
+	stamp, err := s.userinfoCache.Set(meta.sourceKey, meta.userinfo, meta.at)
+	if err != nil {
 		s.logs.Append("套餐信息暂未保存，将重试")
 	}
 	if remote := strings.TrimSpace(effective.RemoteSubscriptionURL); remote != "" && meta.sourceKey == remote {
@@ -351,6 +430,9 @@ func (s *Service) recordAcceptedSubscriptionMetadata(effective AppSettings) {
 	st, err := s.settings.Read()
 	if err != nil {
 		return
+	}
+	if meta.userinfo == nil {
+		meta.userinfo = s.userinfoCache.Get(meta.sourceKey)
 	}
 	changed := false
 	for i := range st.Subscriptions {
@@ -368,12 +450,9 @@ func (s *Service) recordAcceptedSubscriptionMetadata(effective AppSettings) {
 			st.Subscriptions[i].NodeCount = meta.nodeCount
 			changed = true
 		}
-		if meta.fetched || st.Subscriptions[i].UpdatedAt == "" {
-			ts := formatISOMillis(meta.at)
-			if st.Subscriptions[i].UpdatedAt != ts {
-				st.Subscriptions[i].UpdatedAt = ts
-				changed = true
-			}
+		if (meta.fetched || p.UpdatedAt == "") && p.UpdatedAt != stamp {
+			st.Subscriptions[i].UpdatedAt = stamp
+			changed = true
 		}
 	}
 	if changed && s.settings.save(st) != nil {
@@ -490,7 +569,7 @@ func (s *Service) flushTraffic() error {
 		err = errors.New("流量记录暂未保存")
 	}
 	if s.userinfoCache.Flush() != nil {
-		err = errors.Join(err, errors.New("套餐信息暂未保存"))
+		s.logs.Append("套餐信息暂未保存，将在下次刷新时重试")
 	}
 	return err
 }
@@ -506,13 +585,19 @@ func (s *Service) closeService(repair bool) error {
 	s.cancelAllOps()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-	resume := repair && s.repairCanResume()
+	resume := repair && s.canResume(context.Background())
 	err := s.stopLocked(context.Background())
 	if err == nil {
 		err = s.flushTraffic()
 	}
+	s.stateMu.Lock()
+	installing := s.installing
+	s.stateMu.Unlock()
+	if err == nil && !installing && s.updateResume != nil {
+		err = s.clearRestartRecord()
+	}
 	if err == nil && repair {
-		if writeJSONAtomic(s.resumeFile, restartRecord{Version: s.opts.AppVersion, Repair: true, StayStopped: !resume}) != nil {
+		if writeJSONAtomic(s.resumeFile, s.restartDecision(context.Background(), s.opts.AppVersion, true, resume)) != nil {
 			err = errors.New("无法保存连接状态，已停止代理")
 		}
 	}
@@ -563,7 +648,21 @@ func (s *Service) clearLastError() {
 func (s *Service) isRunning() bool {
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
-	return s.status == "running" && s.mihomo.IsRunning()
+	return s.status == "running" && !s.recoveryNeeded && s.mihomo.IsRunning()
+}
+
+func (s *Service) checkMutation() error {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	switch {
+	case s.closing.Load():
+		return errors.New("应用正在退出")
+	case s.installing:
+		return errors.New("应用正在更新")
+	case s.recoveryNeeded:
+		return errors.New("请先重试恢复系统网络")
+	}
+	return nil
 }
 
 // MixedPort is used by the native tray. The controller port and credentials
@@ -599,6 +698,12 @@ func (s *Service) hasProxyOwnershipRecord() bool {
 }
 
 func (s *Service) enableSystemProxy(ctx context.Context, port int, interactive bool) error {
+	if !interactive && ctx.Value(proxyFingerprintKey{}) == nil {
+		var err error
+		if ctx, err = s.guardProxy(ctx); err != nil {
+			return err
+		}
+	}
 	enable := s.platform.EnableSystemProxy
 	if p, ok := s.platform.(interface {
 		resumeSystemProxy(context.Context, string, int) error
@@ -630,6 +735,7 @@ func (s *Service) restorePreviousProxy() error {
 }
 
 func (s *Service) requireRecovery() {
+	s.stopRequested.Store(true)
 	s.stateMu.Lock()
 	s.recoveryNeeded = true
 	s.stateMu.Unlock()
@@ -638,6 +744,9 @@ func (s *Service) requireRecovery() {
 
 func (s *Service) disableSystemProxy(ctx context.Context) error {
 	if err := s.platform.RestoreSystemProxy(ctx, s.proxyRec); err != nil {
+		s.stateMu.Lock()
+		s.systemProxyActive = true
+		s.stateMu.Unlock()
 		s.requireRecovery()
 		return err
 	}
@@ -662,7 +771,9 @@ func (s *Service) restoreNetworkState(ctx context.Context, forceProxyRestore boo
 	s.stateMu.Unlock()
 	var tunnelErr error
 	if active {
-		tunnelErr = s.opts.TunnelCall(ctx, "stop", TunnelTarget{})
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		tunnelErr = s.opts.TunnelCall(stopCtx, "stop", TunnelTarget{})
+		cancel()
 		if tunnelErr == nil {
 			s.stateMu.Lock()
 			s.tunnelActive = false
@@ -671,7 +782,9 @@ func (s *Service) restoreNetworkState(ctx context.Context, forceProxyRestore boo
 	}
 	var proxyErr error
 	if forceProxyRestore || proxyActive || s.hasProxyOwnershipRecord() {
-		proxyErr = s.platform.RestoreSystemProxy(ctx, s.proxyRec)
+		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		proxyErr = s.platform.RestoreSystemProxy(restoreCtx, s.proxyRec)
+		cancel()
 		if proxyErr == nil {
 			s.stateMu.Lock()
 			s.systemProxyActive = false
@@ -685,7 +798,7 @@ func (s *Service) restoreNetworkState(ctx context.Context, forceProxyRestore boo
 func (s *Service) AutoConnect(ctx context.Context) error {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-	if s.restartPending || s.closing.Load() || s.isRunning() {
+	if s.restartPending || s.stopRequested.Load() || s.checkMutation() != nil || s.isRunning() {
 		return nil
 	}
 	st, err := s.CurrentSettings()
@@ -723,18 +836,16 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 		s.startCancel = nil
 		s.opsMu.Unlock()
 	}()
-	if s.closing.Load() {
-		return errors.New("应用正在退出")
+	if err := s.checkMutation(); err != nil {
+		return err
 	}
 	s.stateMu.Lock()
-	installing := s.installing
-	recNeeded := s.recoveryNeeded
+	stale := s.status == "running" && !s.mihomo.IsRunning()
 	s.stateMu.Unlock()
-	if installing {
-		return errors.New("应用正在更新")
-	}
-	if recNeeded {
-		return errors.New("请先重试恢复系统网络")
+	if stale {
+		if err := s.stopLocked(ctx); err != nil {
+			return err
+		}
 	}
 	c := s.cloud.Load()
 	ctx, cancel := c.bind(ctx)
@@ -777,6 +888,12 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 		settings = current
 	}
 	settings = withCloudConfig(settings, remoteSnap)
+	if !interactive && settings.SystemProxyEnabled {
+		var err error
+		if ctx, err = s.guardProxy(ctx); err != nil {
+			return err
+		}
+	}
 	// Only a foreground connection may renew the boot-scoped Mac grant.
 	// Repair, wake and update recovery must never display a password dialog.
 	if interactive && settings.TUNEnabled && s.platform.PlatformName() == "darwin" {
@@ -786,8 +903,15 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 	}
 	ports, err := s.mihomo.start(ctx, settings, remoteSnap.Config, source)
 	if err != nil {
+		s.discardSubscriptionCandidate(settings, preserveRollback)
 		return err
 	}
+	admitted := false
+	defer func() {
+		if !admitted {
+			s.discardSubscriptionCandidate(settings, cleanupCommitted)
+		}
+	}()
 	if err = ctx.Err(); err != nil {
 		return errors.Join(err, s.stopLocked(context.Background()))
 	}
@@ -800,7 +924,7 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 		return errors.Join(err, s.stopLocked(context.Background()))
 	}
 	if settings.SystemProxyEnabled {
-		if err = s.enableSystemProxy(ctx, ports.MixedPort, interactive); err == nil {
+		if err = s.enableSystemProxy(ctx, ports.MixedPort, interactive && ctx.Value(proxyFingerprintKey{}) == nil); err == nil {
 			err = ctx.Err()
 		}
 	} else if s.hasProxyOwnershipRecord() {
@@ -818,8 +942,12 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 	}
 	s.stateMu.Lock()
 	s.status = "running"
+	if interactive {
+		s.stopRequested.Store(false)
+	}
 	s.lastError = ""
 	s.stateMu.Unlock()
+	admitted = true
 	s.recordAcceptedSubscriptionMetadata(settings)
 	if draft != nil {
 		s.notifySettingsChanged(*draft)
@@ -851,6 +979,23 @@ func (s *Service) changeTunnel(ctx context.Context, enable bool) error {
 
 func (s *Service) applyTunnel(ctx context.Context, op string, enable bool) error {
 	if err := s.opts.TunnelCall(ctx, op, s.mihomo.tunnelTarget()); err != nil {
+		if enable {
+			// The helper may have applied the request before the acknowledgement was lost.
+			rollback, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			if undo := s.opts.TunnelCall(rollback, "stop", TunnelTarget{}); undo == nil {
+				s.stateMu.Lock()
+				s.tunnelActive = false
+				s.stateMu.Unlock()
+				return err
+			} else {
+				err = errors.Join(err, undo)
+			}
+		}
+		s.stateMu.Lock()
+		s.tunnelActive = true
+		s.stateMu.Unlock()
+		s.requireRecovery()
 		return err
 	}
 	s.stateMu.Lock()
@@ -861,19 +1006,22 @@ func (s *Service) applyTunnel(ctx context.Context, op string, enable bool) error
 }
 
 func (s *Service) stopLocked(ctx context.Context) error {
-	s.cancelAutomaticLocked()
+	s.cancelDelayTestsLocked()
+	s.stopNetworkWatch()
 	defer s.notifyDesktop()
+	s.stateMu.Lock()
+	retry, previous := s.recoveryNeeded, s.lastError
+	s.status = "stopped"
+	s.stateMu.Unlock()
 	if err := s.restoreSessionNetwork(ctx); err != nil {
-		s.stateMu.Lock()
-		s.recoveryNeeded = true
-		s.stateMu.Unlock()
+		s.requireRecovery()
 		return err
 	}
-	s.stopNetworkWatch()
-	s.tracker.CancelInFlight()
-	if s.mihomo.IsRunning() {
-		if err := s.tracker.finalSample(); err != nil {
+	if err := s.tracker.finalSample(); err != nil {
+		if s.mihomo.IsRunning() {
 			s.recordError(errors.New("停止前未能读取最后一段流量，本次统计可能不完整"))
+		} else {
+			s.logs.Append("代理内核已退出，流量仅统计到最后一次读数")
 		}
 	}
 	s.tracker.Stop()
@@ -881,12 +1029,19 @@ func (s *Service) stopLocked(ctx context.Context) error {
 		s.recordError(err)
 	}
 	err := s.mihomo.Stop()
+	if err == nil {
+		s.retrySubscriptionCleanup()
+	}
 	s.stateMu.Lock()
 	s.recoveryNeeded = err != nil
-	if err == nil {
-		s.status = "stopped"
+	if err != nil {
+		s.stopRequested.Store(true)
+	} else {
+		if retry && previous == s.lastError {
+			s.lastError = ""
+		}
+		s.lastNode = ""
 		s.lastRuntime = RuntimeStats{}
-		s.lastRuntimeAt = time.Time{}
 		s.lastTunHealthAt = time.Time{}
 		s.lastNetwork = NetworkOverview{}
 	}

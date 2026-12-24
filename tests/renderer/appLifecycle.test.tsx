@@ -603,7 +603,7 @@ describe('App renderer lifecycle', () => {
     expect(vi.getTimerCount()).toBe(baselineTimerCount);
   });
 
-  it('cancels the quick-start request and node testing when unmounted', async () => {
+  it('cancels only the pending quick-start request when unmounted', async () => {
     vi.useFakeTimers();
     const snapshot = { ...createRegisteredRendererSnapshot(), status: 'stopped' as const };
     let saveRequest: OperationRequest | undefined;
@@ -642,7 +642,7 @@ describe('App renderer lifecycle', () => {
 
     expect(cancelOperation).toHaveBeenCalledOnce();
     expect(cancelOperation).toHaveBeenCalledWith(saveRequest?.requestId);
-    expect(cancelNodeTests).toHaveBeenCalledOnce();
+    expect(cancelNodeTests).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(baselineTimerCount);
   });
 

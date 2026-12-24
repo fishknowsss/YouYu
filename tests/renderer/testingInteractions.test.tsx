@@ -1,15 +1,19 @@
 // @vitest-environment jsdom
 
-import React, { act } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
 import { testPetApi } from './helpers/petApi';
 import { PetApp } from '../../site/PetApp';
-import { BandwidthResults, NodeBandwidth } from '../../src/renderer/desktop/NodeBandwidth';
+import { BandwidthResults, CurrentBandwidth, NodeBandwidth } from '../../src/renderer/desktop/NodeBandwidth';
 import { NodeSelect } from '../../src/renderer/pages/NodeSelect';
 import { PetPreviewPage } from '../../src/renderer/pages/PetPreviewPage';
-import { resetConnectivityCacheForTests, TestPage } from '../../src/renderer/pages/TestPage';
+import {
+  resetConnectivityCacheForTests,
+  TestPage,
+  useConnectivityCacheLifecycle
+} from '../../src/renderer/pages/TestPage';
 import type { AppSnapshot, ConnectivityResult, ConnectivityServiceKey, OperationRequest } from '../../src/shared/ipc';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -26,6 +30,8 @@ afterEach(async () => {
 
 describe('testing interactions', () => {
   it('preserves bandwidth while filtering, renders icon-first Mbps readings, and discards late replies', async () => {
+    const snapshot = await createRunningSnapshot();
+    const cancelOperation = vi.fn(async (_id: string) => true);
     const pending = deferred<{ mbps: number }>();
     const probe = vi
       .fn()
@@ -33,14 +39,17 @@ describe('testing interactions', () => {
       .mockReturnValueOnce(pending.promise)
       .mockResolvedValueOnce({ mbps: 196.4 })
       .mockResolvedValueOnce({ error: '代理未启动' });
-    Object.defineProperty(window, 'youyu', { configurable: true, value: { testNodeBandwidth: probe } });
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: { testNodeBandwidth: probe, cancelOperation }
+    });
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
     const show = (revision: number, visible = true) =>
       act(async () =>
         root?.render(
-          <BandwidthResults revision={revision}>
+          <BandwidthResults snapshot={{ ...snapshot, subscriptionRevision: revision }}>
             {visible && <NodeBandwidth nodeName="节点 A" disabled={false} />}
             <NodeBandwidth nodeName="节点 B" disabled={false} />
           </BandwidthResults>
@@ -49,27 +58,30 @@ describe('testing interactions', () => {
     const button = () => container.querySelector<HTMLButtonElement>('button')!;
     await show(1);
     expect(button().type).toBe('button');
-    expect(button().title).toBe('测试带宽');
+    expect(button().title).toMatch(/^测试带宽，最多下载 10 MB 正文/);
     expect(button().getAttribute('aria-label')).toBe('测试 节点 A 带宽');
     expect(button().querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
-    expect(button().textContent).toBe('');
+    expect(button().textContent).toBe('测带宽');
 
     await act(async () => button().click());
     expect(button().textContent).toBe('21.0 Mbps');
     expect(button().getAttribute('aria-label')).toBe('测试 节点 A 带宽，当前 21.0 Mbps');
     await show(1, false);
-    expect(button().textContent).toBe('');
+    expect(button().textContent).toBe('测带宽');
     expect(button().getAttribute('aria-label')).toBe('测试 节点 B 带宽');
     await show(1);
     expect(button().textContent).toBe('21.0 Mbps');
     await act(async () => button().click());
-    expect(button().disabled).toBe(true);
+    expect(button().disabled).toBe(false);
+    expect(button().title).toContain('取消');
+    expect(container.querySelectorAll('button')[1].disabled).toBe(true);
     expect(button().getAttribute('aria-busy')).toBe('true');
     expect(button().classList.contains('is-testing')).toBe(true);
     await show(2);
+    expect(cancelOperation).toHaveBeenCalledExactlyOnceWith(probe.mock.calls[1][2].requestId);
     expect(button().disabled).toBe(false);
     await act(async () => pending.resolve({ mbps: 32 }));
-    expect(button().textContent).toBe('');
+    expect(button().textContent).toBe('测带宽');
 
     await act(async () => button().click());
     expect(button().textContent).toBe('196 Mbps');
@@ -81,7 +93,151 @@ describe('testing interactions', () => {
     expect(button().title).toContain('代理未启动');
 
     expect(probe).toHaveBeenCalledTimes(4);
-    expect(probe).toHaveBeenCalledWith('节点 A', 4);
+    expect(probe).toHaveBeenCalledWith('节点 A', 4, expect.objectContaining({ requestId: expect.any(String) }));
+  });
+
+  it('shares outbound results and one cancellable operation across pages without guessing an automatic route', async () => {
+    const base = await createRunningSnapshot();
+    const automatic: AppSnapshot = { ...base, strategy: 'load-balance', mode: 'rule' };
+    const pending = deferred<{ nodeName: string; mbps: number; shortSample: boolean }>();
+    const cancelled = deferred<{ nodeName: string; mbps: number }>();
+    const probe = vi
+      .fn()
+      .mockReturnValueOnce(pending.promise)
+      .mockReturnValueOnce(cancelled.promise)
+      .mockResolvedValueOnce({ nodeName: 'DIRECT', mbps: 0.04 });
+    const cancelOperation = vi.fn(async (_id: string) => true);
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: { testNodeBandwidth: probe, cancelOperation }
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const show = (snapshot: AppSnapshot, testPage = false) =>
+      act(async () =>
+        root?.render(
+          <BandwidthResults snapshot={snapshot}>
+            {testPage ? (
+              <TestPage snapshot={snapshot} />
+            ) : (
+              <>
+                <CurrentBandwidth snapshot={snapshot} />
+                {base.nodes.map((node) => (
+                  <NodeBandwidth key={node.name} nodeName={node.name} disabled={false} />
+                ))}
+              </>
+            )}
+          </BandwidthResults>
+        )
+      );
+    const current = () => container.querySelector<HTMLButtonElement>('.current-bandwidth')!;
+    const row = (index: number) => container.querySelectorAll<HTMLButtonElement>('.node-bw-btn')[index];
+    await show(automatic, true);
+    await act(async () => {
+      current().click();
+      current().click();
+    });
+    expect(probe).toHaveBeenCalledExactlyOnceWith(null, 4, expect.objectContaining({ requestId: expect.any(String) }));
+    await show(automatic);
+    expect(current().getAttribute('aria-busy')).toBe('true');
+    expect(row(0).getAttribute('aria-busy')).toBeNull();
+    expect(row(1).disabled).toBe(true);
+    await act(async () => pending.resolve({ nodeName: '香港 01', mbps: 1030, shortSample: true }));
+    expect(current().textContent).toBe('1.0 Gbps');
+    expect(current().title).toContain('香港 01');
+    expect(current().title).toContain('采样较短');
+    expect(row(0).textContent).toBe('测带宽');
+    expect(row(1).textContent).toBe('1.0 Gbps');
+    await show(automatic, true);
+    expect(current().textContent).toBe('1.0 Gbps');
+    await show({ ...automatic, strategy: 'auto' });
+    expect(current().textContent).toBe('测带宽');
+    expect(row(1).textContent).toBe('1.0 Gbps');
+    await act(async () => row(0).click());
+    await show({ ...automatic, strategy: 'auto' }, true);
+    expect(current().title).toContain('日本 01');
+    await act(async () => {
+      current().click();
+      current().click();
+    });
+    expect(cancelOperation).toHaveBeenCalledExactlyOnceWith(probe.mock.calls[1][2].requestId);
+    await act(async () => cancelled.resolve({ nodeName: '日本 01', mbps: 50 }));
+    await show({ ...automatic, mode: 'direct' });
+    expect(row(0).textContent).toBe('测带宽');
+    await act(async () => current().click());
+    expect(current().textContent).toBe('<0.1 Mbps');
+    expect(current().getAttribute('aria-label')).toContain('直连');
+    expect(row(1).textContent).toBe('1.0 Gbps');
+    await show({ ...automatic, activeSubscriptionId: 'different' });
+    expect(row(1).textContent).toBe('测带宽');
+    expect(current().textContent).toBe('测带宽');
+  });
+
+  it('keeps named readings when selecting another node and replaces stale manual-route results on failure', async () => {
+    const base: AppSnapshot = { ...(await createRunningSnapshot()), strategy: 'manual', mode: 'rule' };
+    const probe = vi
+      .fn()
+      .mockResolvedValueOnce({ nodeName: '日本 01', mbps: 47 })
+      .mockRejectedValueOnce(new Error('连接失败'))
+      .mockResolvedValueOnce({ nodeName: '日本 01', mbps: 22 });
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { testNodeBandwidth: probe } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const show = (currentNode: string) =>
+      act(async () => {
+        const snapshot = { ...base, currentNode };
+        root?.render(
+          <BandwidthResults snapshot={snapshot}>
+            <CurrentBandwidth snapshot={snapshot} />
+            <NodeBandwidth nodeName="日本 01" disabled={false} />
+          </BandwidthResults>
+        );
+      });
+    await show('日本 01');
+    const current = container.querySelector<HTMLButtonElement>('.current-bandwidth')!;
+    const row = container.querySelector<HTMLButtonElement>('.node-bw-btn')!;
+    await act(async () => row.click());
+    expect(current.textContent).toBe('47.0 Mbps');
+    await show('香港 01');
+    expect(current.textContent).toBe('测带宽');
+    expect(row.textContent).toBe('47.0 Mbps');
+    await show('日本 01');
+    expect(current.textContent).toBe('47.0 Mbps');
+    await act(async () => current.click());
+    expect(current.textContent).toBe('失败');
+    expect(row.textContent).toBe('失败');
+    await act(async () => row.click());
+    expect(current.textContent).toBe('22.0 Mbps');
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(current.textContent).toBe('测带宽');
+    expect(row.textContent).toBe('测带宽');
+  });
+
+  it('cancels and forgets an isolated node probe on row replacement without a provider', async () => {
+    const pending = deferred<{ mbps: number }>();
+    const probe = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ mbps: 3.2 });
+    const cancelOperation = vi.fn(async (_id: string) => true);
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: { testNodeBandwidth: probe, cancelOperation }
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const show = (name: string) => act(async () => root?.render(<NodeBandwidth nodeName={name} disabled={false} />));
+    await show('A');
+    const button = container.querySelector<HTMLButtonElement>('button')!;
+    await act(async () => button.click());
+    await show('B');
+    expect(cancelOperation).toHaveBeenCalledExactlyOnceWith(probe.mock.calls[0][2].requestId);
+    await act(async () => button.click());
+    expect(button.textContent).toBe('3.2 Mbps');
+    await act(async () => pending.resolve({ mbps: 20 }));
+    expect(button.textContent).toBe('3.2 Mbps');
   });
 
   it('exposes the connectivity grid with table semantics, dash untested cells, and borderless refresh icon buttons', async () => {
@@ -349,7 +505,11 @@ describe('testing interactions', () => {
     });
     Object.defineProperty(window, 'youyu', {
       configurable: true,
-      value: { testConnectivity, cancelOperation: vi.fn(async () => true) } as unknown as NonNullable<Window['youyu']>
+      value: {
+        testConnectivity,
+        testAllConnectivity: vi.fn(async () => []),
+        cancelOperation: vi.fn(async () => true)
+      } as unknown as NonNullable<Window['youyu']>
     });
     const container = document.createElement('div');
     document.body.append(container);
@@ -369,7 +529,8 @@ describe('testing interactions', () => {
     expect(findServiceRow(container, 'ChatGPT')?.querySelector('.test-status')?.textContent).toBe('测试中');
     expect(steamRetry?.classList.contains('is-spinning')).toBe(true);
     expect(steamRetry?.getAttribute('aria-busy')).toBe('true');
-    expect(steamRetry?.getAttribute('aria-label')).toBe('正在测试 Steam');
+    expect(steamRetry?.getAttribute('aria-label')).toBe('取消测试 Steam');
+    expect(steamRetry?.disabled).toBe(false);
     expect(chatGptRetry?.classList.contains('is-spinning')).toBe(true);
     expect(findButton(container, '测全部')?.disabled).toBe(true);
 
@@ -393,7 +554,175 @@ describe('testing interactions', () => {
     expect(findButton(container, '测全部')?.disabled).toBe(false);
   });
 
-  it('renders TestPage without the removed rule query bar and exposes all 15 connectivity rows', async () => {
+  it('drops old progress and duplicate replies when a new batch starts and isolates cancelled single probes', async () => {
+    const snapshot = await createRunningSnapshot();
+    const lateSingle = deferred<ConnectivityResult>();
+    const firstBatch = deferred<ConnectivityResult[]>();
+    const secondBatch = deferred<ConnectivityResult[]>();
+    const testConnectivity = vi
+      .fn()
+      .mockReturnValueOnce(lateSingle.promise)
+      .mockResolvedValueOnce(createConnectivityResult('steam', 'Steam', 21));
+    const testAllConnectivity = vi
+      .fn()
+      .mockReturnValueOnce(firstBatch.promise)
+      .mockReturnValueOnce(secondBatch.promise);
+    const cancelOperation = vi.fn(async (_id: string) => true);
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: { testConnectivity, testAllConnectivity, cancelOperation }
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<TestPage snapshot={snapshot} />));
+    const steam = findServiceRetryButton(container, 'Steam')!;
+    const all = findButton(container, '测全部')!;
+    const steamTiming = () => findServiceRow(container, 'Steam')?.querySelector('.test-number')?.textContent;
+    const progress = () => container.querySelector('.test-progress')?.textContent;
+    await act(async () => {
+      steam.click();
+      steam.click();
+      all.click();
+    });
+    expect(testConnectivity).toHaveBeenCalledOnce();
+    expect(testAllConnectivity).not.toHaveBeenCalled();
+    await act(async () => steam.click());
+    expect(cancelOperation).toHaveBeenCalledExactlyOnceWith(testConnectivity.mock.calls[0][1].requestId);
+    await act(async () => steam.click());
+    await act(async () => lateSingle.resolve(createConnectivityResult('steam', 'Steam', 600)));
+    expect(steamTiming()).toBe('21 ms');
+    await act(async () => {
+      all.click();
+      all.click();
+      steam.click();
+    });
+    expect(testAllConnectivity).toHaveBeenCalledOnce();
+    expect(testConnectivity).toHaveBeenCalledTimes(2);
+    expect(progress()).toBe('已测 0/15');
+    expect(steamTiming()).toBe('-');
+    expect(findButton(container, '复制摘要')?.disabled).toBe(true);
+    const publish1 = testAllConnectivity.mock.calls[0][1];
+    await act(async () => publish1(createConnectivityResult('steam', 'Steam', 12)));
+    expect(progress()).toBe('已测 1/15');
+    await act(async () => all.click());
+    expect(steamTiming()).toBe('12 ms');
+    await act(async () => all.click());
+    expect(progress()).toBe('已测 0/15');
+    const publish2 = testAllConnectivity.mock.calls[1][1];
+    await act(async () => {
+      publish2(createConnectivityResult('steam', 'Steam', 55));
+      publish2(createConnectivityResult('steam', 'Steam', 56));
+      publish1(createConnectivityResult('chatgpt', 'ChatGPT', 66));
+      firstBatch.resolve([createConnectivityResult('steam', 'Steam', 12)]);
+    });
+    expect(progress()).toBe('已测 1/15');
+    expect(steamTiming()).toBe('55 ms');
+    await act(async () =>
+      secondBatch.resolve([
+        createConnectivityResult('steam', 'Steam', 57),
+        createConnectivityResult('chatgpt', 'ChatGPT', 99)
+      ])
+    );
+    expect(steamTiming()).toBe('55 ms');
+    expect(findServiceRow(container, 'ChatGPT')?.querySelector('.test-number')?.textContent).toBe('99 ms');
+    expect(container.querySelectorAll('.test-status.testing')).toHaveLength(0);
+    expect(all.disabled).toBe(false);
+  });
+
+  it('cancels in-flight sites when suspended, changing routes or leaving the page, with no late results', async () => {
+    const base = await createRunningSnapshot();
+    const pending = deferred<ConnectivityResult>();
+    const testConnectivity = vi.fn().mockReturnValue(pending.promise);
+    const cancelOperation = vi.fn(async (_id: string) => true);
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { testConnectivity, cancelOperation } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const show = (snapshot: AppSnapshot) => act(async () => root?.render(<TestPage snapshot={snapshot} />));
+    const start = () => act(async () => findServiceRetryButton(container, 'Steam')!.click());
+    await show(base);
+    await start();
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    await start();
+    await show({ ...base, currentNode: '香港 01' });
+    await start();
+    await act(async () => root?.render(null));
+    expect(cancelOperation.mock.calls.map((args) => args[0])).toEqual(
+      testConnectivity.mock.calls.map((args) => args[1].requestId)
+    );
+    await act(async () => pending.resolve(createConnectivityResult('steam', 'Steam', 100)));
+    await show(base);
+    expect(container.querySelectorAll('.test-status.untested')).toHaveLength(15);
+  });
+
+  it('preserves finished sites across pages but clears them on off-page suspension or source changes', async () => {
+    const base = await createRunningSnapshot();
+    const testConnectivity = vi.fn(async () => createConnectivityResult('steam', 'Steam', 91));
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { testConnectivity } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    function Workspace({ snapshot, visible }: { snapshot: AppSnapshot; visible: boolean }) {
+      useConnectivityCacheLifecycle(snapshot);
+      return visible ? <TestPage snapshot={snapshot} /> : null;
+    }
+    const show = (visible: boolean, snapshot = base) =>
+      act(async () => root?.render(<Workspace visible={visible} snapshot={snapshot} />));
+    const measure = () => act(async () => findServiceRetryButton(container, 'Steam')!.click());
+    const steam = () => findServiceRow(container, 'Steam')?.querySelector('.test-number')?.textContent;
+    await show(true);
+    await measure();
+    await show(false);
+    await show(true);
+    expect(steam()).toBe('91 ms');
+    await show(false);
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    await show(true);
+    expect(steam()).toBe('-');
+    await measure();
+    await show(false, { ...base, subscriptionUrl: 'https://example.com/new' });
+    await show(true);
+    expect(steam()).toBe('-');
+  });
+
+  it('can cancel a single delay probe during a switch without starting another probe', async () => {
+    const snapshot = await createRunningSnapshot();
+    snapshot.nodes = [{ name: 'A', testState: 'testing' }, { name: 'B' }];
+    const onTestNode = vi.fn();
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const noop = () => undefined;
+    await act(async () =>
+      root?.render(
+        <NodeSelect
+          snapshot={snapshot}
+          busy
+          testingAll={false}
+          switchingNode="A"
+          message=""
+          onSelect={noop}
+          onTestNode={onTestNode}
+          onTestAll={noop}
+          onCancelTestAll={noop}
+          onRefresh={noop}
+        />
+      )
+    );
+    const cancel = container.querySelector<HTMLButtonElement>('[aria-label="取消测试 A 延迟"]');
+    expect(cancel?.disabled).toBe(false);
+    await act(async () =>
+      container.querySelectorAll<HTMLButtonElement>('.node-test').forEach((button) => button.click())
+    );
+    expect(onTestNode).toHaveBeenCalledExactlyOnceWith('A');
+  });
+
+  it('exposes all 15 connectivity rows and an individual retry action for each site', async () => {
     const snapshot = await createRunningSnapshot();
     const container = document.createElement('div');
     document.body.append(container);
@@ -401,11 +730,9 @@ describe('testing interactions', () => {
 
     await act(async () => root?.render(<TestPage snapshot={snapshot} />));
 
-    expect(container.querySelector('.test-rule-query')).toBeNull();
-    expect(container.querySelector('input[aria-label="规则查询"]')).toBeNull();
-    const panelChildren = [...(container.querySelector('.test-panel')?.children ?? [])].map((el) => el.className);
-    expect(panelChildren).toEqual(['test-overview-bar', 'route-test-table', 'test-detail-strip']);
-    expect(container.querySelectorAll('.route-test-row')).toHaveLength(15);
+    const rows = [...container.querySelectorAll('.route-test-row')];
+    expect(rows).toHaveLength(15);
+    expect(rows.every((row) => row.querySelector('button.test-retry[aria-label]'))).toBe(true);
   });
 
   it('renders NodeSelect without policy group tabs and selects concrete nodes directly', async () => {

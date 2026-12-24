@@ -2,28 +2,33 @@ package biz
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 )
 
 type TrafficTracker struct {
-	flushMu      sync.Mutex
-	cancelMu     sync.Mutex
-	sampleCtx    context.Context
-	sampleCancel context.CancelFunc
-	record       func(int64, int64, string, int64, time.Time)
-	onSample     func(controllerStats, string)
-	mihomo       *MihomoProcess
-	onLog        func(string)
-	stopCh       chan struct{}
-	lastUpload   int64
-	lastDownload int64
-	lastSampleAt time.Time
-	uploadRate   int64
-	downloadRate int64
-	skipAccount  bool
-	recovery     codexRecovery
-	recheck      *time.Timer
+	flushMu         sync.Mutex
+	stateMu         sync.Mutex
+	observedAt      time.Time
+	unknownBoundary time.Time
+	observed        RuntimeStats
+	observedNode    string
+	sampleCtx       context.Context
+	sampleCancel    context.CancelFunc
+	record          func(int64, int64, string, int64, time.Time)
+	onSample        func(controllerStats, string)
+	mihomo          *MihomoProcess
+	onLog           func(string)
+	stopCh          chan struct{}
+	lastUpload      int64
+	lastDownload    int64
+	lastSampleAt    time.Time
+	uploadRate      int64
+	downloadRate    int64
+	skipAccount     bool
+	recovery        codexRecovery
+	recheck         *time.Timer
 }
 
 func NewTrafficTracker(record func(int64, int64, string, int64, time.Time), mihomo *MihomoProcess, onLog func(string)) *TrafficTracker {
@@ -43,10 +48,10 @@ func (t *TrafficTracker) Start() {
 	stopCh := make(chan struct{})
 	sampleCtx, sampleCancel := context.WithCancel(context.Background())
 	t.stopCh = stopCh
-	t.cancelMu.Lock()
+	t.stateMu.Lock()
 	t.sampleCtx = sampleCtx
 	t.sampleCancel = sampleCancel
-	t.cancelMu.Unlock()
+	t.stateMu.Unlock()
 	t.lastUpload, t.lastDownload = 0, 0
 	t.lastSampleAt = time.Now()
 	go func() {
@@ -69,10 +74,10 @@ func (t *TrafficTracker) Start() {
 }
 
 func (t *TrafficTracker) CancelInFlight() {
-	t.cancelMu.Lock()
+	t.stateMu.Lock()
 	cancel := t.sampleCancel
 	t.sampleCancel = nil
-	t.cancelMu.Unlock()
+	t.stateMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
@@ -83,13 +88,16 @@ func (t *TrafficTracker) Stop() {
 
 	t.flushMu.Lock()
 	defer t.flushMu.Unlock()
-	t.cancelMu.Lock()
+	t.stateMu.Lock()
 	if t.sampleCancel != nil {
 		t.sampleCancel()
 		t.sampleCancel = nil
 	}
 	t.sampleCtx = nil
-	t.cancelMu.Unlock()
+	t.observedAt, t.observedNode = time.Time{}, ""
+	t.unknownBoundary = time.Time{}
+	t.observed = RuntimeStats{}
+	t.stateMu.Unlock()
 	if t.stopCh != nil {
 		close(t.stopCh)
 		t.stopCh = nil
@@ -121,15 +129,46 @@ func (t *TrafficTracker) Flush(ctx context.Context) error {
 	return t.sample(ctx)
 }
 
+// Keep a fallback without making the UI wait for a periodic sample or
+// writing every chart tick. The request start rejects late responses from
+// before a node change, an account handoff, or a previous core.
+func (t *TrafficTracker) observeUsage(started time.Time, stats RuntimeStats, node string) {
+	t.stateMu.Lock()
+	defer t.stateMu.Unlock()
+	if started.After(t.observedAt) && stats.UploadTotal >= 0 && stats.DownloadTotal >= 0 {
+		t.observedAt, t.observed, t.observedNode = started, stats, node
+	}
+}
+
 func (t *TrafficTracker) finalSample() error {
-	var err error
-	for range 2 {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		err = t.Flush(ctx)
-		cancel()
-		if err == nil || !t.mihomo.IsRunning() {
+	t.CancelInFlight()
+	t.flushMu.Lock()
+	defer t.flushMu.Unlock()
+	if t.stopCh == nil {
+		return nil
+	}
+	// One deadline allows a slow valid response and a retry on fast failure.
+	// Never initiate route recovery or scan waiting connections during stop.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := errors.New("代理内核已退出")
+	for _, query := range []string{"?sample=final", ""} {
+		if !t.mihomo.IsRunning() || ctx.Err() != nil {
 			break
 		}
+		var stats controllerStats
+		stats, err = t.mihomo.readSummary(ctx, query)
+		if err == nil {
+			at := time.Now()
+			t.addSample(stats.RuntimeStats, t.mihomo.sampledNode(stats.Selected), at)
+			return nil
+		}
+	}
+	t.stateMu.Lock()
+	at, stats, node := t.observedAt, t.observed, t.observedNode
+	t.stateMu.Unlock()
+	if at.After(t.lastSampleAt) && stats.UploadTotal >= t.lastUpload && stats.DownloadTotal >= t.lastDownload {
+		t.addSample(stats, node, at)
 	}
 	return err
 }
@@ -142,7 +181,7 @@ func (t *TrafficTracker) sample(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	node := t.mihomo.sampledNode(ctx, stats.Selected)
+	node := t.mihomo.sampledNode(stats.Selected)
 	now := time.Now()
 	t.addSample(stats.RuntimeStats, node, now)
 	stats.UploadPerSecond = t.uploadRate
@@ -154,22 +193,63 @@ func (t *TrafficTracker) sample(ctx context.Context) error {
 	return nil
 }
 
+// A mode switch needs counters only, with no scan for stalled streams.
+// If a concurrent read or slow controller prevents a clean boundary,
+// retain every byte but do not assign the mixed interval to either node.
+func (t *TrafficTracker) beforeModeChange(ctx context.Context) {
+	if t.flushMu.TryLock() {
+		defer t.flushMu.Unlock()
+		if t.stopCh == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
+		defer cancel()
+		if stats, err := t.mihomo.readSummary(ctx, "?sample=final"); err == nil {
+			t.addSample(stats.RuntimeStats, t.mihomo.sampledNode(stats.Selected), time.Now())
+			return
+		}
+	}
+	t.markUnknownBoundary()
+}
+
+func (t *TrafficTracker) markUnknownBoundary() {
+	t.stateMu.Lock()
+	t.unknownBoundary = time.Now()
+	t.stateMu.Unlock()
+}
+
 func (t *TrafficTracker) beforeNodeChange(target string) selectionSample {
-	return func(at time.Time, groups map[string]mihomoProxyItem, stats RuntimeStats) {
-		sel, _ := findCurrentSelector(groups)
-		current := resolveCurrentNode(groups, sel)
-		if current == "" || current == target {
+	return func(at time.Time, groups map[string]mihomoProxyItem, stats *RuntimeStats) {
+		current := t.mihomo.groupUsageNode(groups)
+		if current != "" && current == target {
+			return
+		}
+		if stats == nil {
+			t.markUnknownBoundary()
 			return
 		}
 		t.flushMu.Lock()
 		defer t.flushMu.Unlock()
 		if t.stopCh != nil && !at.Before(t.lastSampleAt) {
-			t.addSample(stats, current, at)
+			t.addSample(*stats, current, at)
 		}
 	}
 }
 
 func (t *TrafficTracker) addSample(stats RuntimeStats, node string, now time.Time) {
+	// Map the controller clock onto this process's monotonic clock. Keep
+	// the request ordering guard separate so a late reply cannot rewind it.
+	if stats.SampledAt > 0 {
+		now = now.Add(time.UnixMilli(stats.SampledAt).Sub(now))
+		if now.Before(t.lastSampleAt) {
+			now = t.lastSampleAt
+		}
+	}
+	t.stateMu.Lock()
+	if t.lastSampleAt.Before(t.unknownBoundary) {
+		node = ""
+	}
+	t.stateMu.Unlock()
 	var upDelta, downDelta, durMs int64
 	if !t.lastSampleAt.IsZero() {
 		if stats.UploadTotal >= t.lastUpload {

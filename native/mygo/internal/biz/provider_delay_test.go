@@ -2,11 +2,13 @@ package biz
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,12 +16,18 @@ import (
 
 type probeCount struct {
 	http.RoundTripper
-	calls atomic.Int64
+	calls, catalogs atomic.Int64
+	paths           *sync.Map
 }
 
 func (p *probeCount) RoundTrip(r *http.Request) (*http.Response, error) {
 	if strings.HasSuffix(r.URL.Path, "/delay") || strings.HasSuffix(r.URL.Path, "/healthcheck") {
 		p.calls.Add(1)
+		if p.paths != nil {
+			p.paths.Store(r.URL.Path, true)
+		}
+	} else if r.URL.Path == "/proxies" {
+		p.catalogs.Add(1)
 	}
 	return p.RoundTripper.RoundTrip(r)
 }
@@ -80,6 +88,198 @@ rules: ["MATCH,节点选择"]
 	}
 }
 
+func TestLiveManualDelayRequestScope(t *testing.T) {
+	t.Parallel()
+	var one, two atomic.Int64
+	s, nodes, calls, _ := liveProvider(t, 8, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead {
+			t.Errorf("unexpected probe %s", r.Method)
+		}
+		switch r.URL.Path {
+		case "/one":
+			one.Add(1)
+		case "/two":
+			two.Add(1)
+		default:
+			t.Errorf("unexpected target %s", r.URL.Path)
+		}
+		time.Sleep(2 * time.Millisecond)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	calls.paths = &sync.Map{}
+	check := func(eligible []ProxyNode, targets int64) {
+		t.Helper()
+		n, a, b := calls.calls.Swap(0), one.Swap(0), two.Swap(0)
+		t.Logf("%d nodes × %d targets: %d controller probes, loopback HEAD %d + %d", len(eligible), targets, n, a, b)
+		if n != int64(len(eligible))*targets || a != int64(len(eligible))*2 || b != (targets-1)*a {
+			t.Fatal("wrong request count")
+		}
+		for _, node := range eligible {
+			path := "/providers/proxies/本地/" + node.Name + "/healthcheck"
+			if _, ok := calls.paths.LoadAndDelete(path); !ok {
+				t.Fatal("missing probe", path)
+			}
+		}
+		calls.paths.Range(func(k, v any) bool { t.Error("unexpected probe", k); return true })
+	}
+	single := func(targets int64) {
+		t.Helper()
+		before := calls.catalogs.Load()
+		raw, err := s.Dispatch(t.Context(), "testNode", []byte(`["香港 003",{"requestId":"one"}]`))
+		var result NodeDelayResult
+		if err != nil || json.Unmarshal(raw, &result) != nil || result.Name != nodes[3].Name || result.TestState != "tested" || result.Delay <= 0 || calls.catalogs.Load() != before {
+			t.Fatal("single test failed or read the full catalog", string(raw), err)
+		}
+		check(nodes[3:4], targets)
+	}
+	single(2)
+	snap := callSnapshot(t, s, "saveSettings", `[{"delayTestTarget":"gstatic"},"advanced-save"]`)
+	if snap.Nodes[3].Delay != 0 || snap.Nodes[3].TestState != "" {
+		t.Fatal("manual history persisted in live group after target change", snap.Nodes[3])
+	}
+	single(1)
+	snap = callSnapshot(t, s, "testAllNodes", `[{"requestId":"batch"}]`)
+	check(nodes, 1)
+	for _, n := range snap.Nodes {
+		if n.TestState != "tested" || n.Delay <= 0 {
+			t.Fatal("missing final measurement", n)
+		}
+	}
+}
+
+func TestLiveSingleDelayDoesNotBlockOtherActions(t *testing.T) {
+	t.Parallel()
+	var hold atomic.Bool
+	hold.Store(true)
+	entered, closed := make(chan struct{}, 8), make(chan struct{}, 8)
+	s, _, calls, _ := liveProvider(t, 4, func(w http.ResponseWriter, r *http.Request) {
+		if hold.Load() {
+			entered <- struct{}{}
+			<-r.Context().Done()
+			closed <- struct{}{}
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Dispatch(t.Context(), "testNode", []byte(`["香港 001",{"requestId":"first"}]`))
+		done <- err
+	}()
+	wait := func(ch <-chan struct{}) {
+		t.Helper()
+		for range 2 {
+			select {
+			case <-ch:
+			case <-time.After(time.Second):
+				t.Fatal("timed out waiting for active probe")
+			}
+		}
+	}
+	wait(entered)
+	hold.Store(false)
+	if _, err := s.Dispatch(t.Context(), "testNode", []byte(`["香港 001"]`)); !errors.Is(err, errDelayBusy) {
+		t.Fatal("accepted duplicate", err)
+	}
+	if _, err := s.Dispatch(t.Context(), "testAllNodes", []byte("[]")); !errors.Is(err, errDelayBusy) {
+		t.Fatal("accepted batch", err)
+	}
+	favorites := callSnapshot(t, s, "toggleFavoriteNode", `["香港 003"]`)
+	if len(favorites.FavoriteNodes) != 1 || favorites.FavoriteNodes[0] != "香港 003" || favorites.Nodes[1].TestState != "testing" {
+		t.Fatal("favorite blocked during delay test", favorites.FavoriteNodes, favorites.Nodes)
+	}
+	if second, err := s.testNode(t.Context(), "香港 002", &OperationRequest{RequestID: "second"}); err != nil || second.TestState != "tested" {
+		t.Fatal("distinct probe blocked", second, err)
+	}
+	if !s.CancelOperation("first") || !errors.Is(<-done, context.Canceled) {
+		t.Fatal("active single not canceled")
+	}
+	wait(closed)
+	got := callSnapshot(t, s, "getSnapshot", "[]")
+	if calls.calls.Load() != 4 || got.Nodes[1].TestState != "" || got.Nodes[1].Delay != 0 || got.Nodes[2].TestState != "tested" {
+		t.Fatal("late completion polluted results", got.Nodes, calls.calls.Load())
+	}
+}
+
+func TestCancelQueuedDelayBeforeServiceUnlocks(t *testing.T) {
+	s := &Service{activeOps: make(map[string]*context.CancelFunc)}
+	s.opMu.Lock()
+	result := make(chan error, 1)
+	go func() {
+		_, _, err := s.beginNodeTest(t.Context(), "JP", &OperationRequest{RequestID: "queued"})
+		result <- err
+	}()
+	deadline := time.Now().Add(time.Second)
+	for {
+		s.opsMu.Lock()
+		ready := s.activeOps["queued"] != nil
+		s.opsMu.Unlock()
+		if ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			s.opMu.Unlock()
+			<-result
+			t.Fatal("queued request was not cancellable")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	canceled := s.CancelOperation("queued")
+	s.opMu.Unlock()
+	if err := <-result; !canceled || !errors.Is(err, context.Canceled) || len(s.nodeTests) != 0 {
+		t.Fatal("queued probe started after cancellation", err)
+	}
+}
+
+func TestCanceledBatchDiscardsPartialProgress(t *testing.T) {
+	ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
+		switch r.URL.Path {
+		case "/proxies/JP-01/delay":
+			fmt.Fprint(w, `{"delay":12}`)
+		case "/proxies/HK-01/delay":
+			<-r.Context().Done()
+		default:
+			return false
+		}
+		return true
+	})
+	s := cloudTestService(t, t.TempDir(), "")
+	attachMockRunningCore(t, s, ctrl, "https://sub.example/test")
+	progress := make(chan NodeTestProgress, 4)
+	s.opts.OnNodeTests = func(_ context.Context, p NodeTestProgress) { progress <- p }
+	done := make(chan error, 1)
+	go func() { done <- s.runNodeTests(t.Context(), &OperationRequest{RequestID: "partial"}) }()
+	pending := map[string]NodeTestChange{}
+	timeout := time.After(2 * time.Second)
+	for pending["JP-01"].Delay != 12 || pending["HK-01"].TestState != "testing" {
+		select {
+		case p := <-progress:
+			if p.RequestID != "partial" {
+				t.Fatal("wrong progress", p)
+			}
+			for _, n := range p.Changes {
+				pending[n.Name] = n
+			}
+		case <-timeout:
+			t.Fatal("missing progress", pending)
+		}
+	}
+	during := callSnapshot(t, s, "toggleFavoriteNode", `["JP-01"]`)
+	if len(during.FavoriteNodes) != 1 || during.Nodes[0].Delay != 40 || during.Nodes[1].Delay != 50 || during.Nodes[1].TestState != "" {
+		t.Fatal("in-flight measurements leaked into a streamed snapshot", during.Nodes)
+	}
+	if _, err := s.testNode(t.Context(), "JP-01", nil); !errors.Is(err, errDelayBusy) {
+		t.Fatal("single test joined batch", err)
+	}
+	if err := s.runNodeTests(t.Context(), nil); !errors.Is(err, errDelayBusy) {
+		t.Fatal("duplicate batch accepted", err)
+	}
+	canceled := callSnapshot(t, s, "cancelNodeTests", "[]")
+	if err := <-done; !errors.Is(err, context.Canceled) || canceled.Nodes[0].Delay != 40 || canceled.Nodes[1].Delay != 50 || canceled.Nodes[0].TestState != "" || canceled.Nodes[1].TestState != "" {
+		t.Fatal("partial batch escaped", err, canceled.Nodes)
+	}
+}
+
 func TestLiveProviderDelay(t *testing.T) {
 	t.Parallel()
 	var blocked atomic.Bool
@@ -108,10 +308,8 @@ func TestLiveProviderDelay(t *testing.T) {
 		t.Fatal("completed measurement did not invalidate visible rows")
 	}
 	blocked.Store(true)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- m.testAllNodes(ctx, nodes, nil) }()
+	go func() { done <- s.runNodeTests(t.Context(), &OperationRequest{RequestID: "batch"}) }()
 	deadline := time.After(2 * time.Second)
 	for range delayTestConcurrency * len(delayTargets) {
 		select {
@@ -120,10 +318,13 @@ func TestLiveProviderDelay(t *testing.T) {
 			t.Fatal("no local probe")
 		}
 	}
-	if pending := callSnapshot(t, s, "getSnapshot", "[]"); pending.NodesRevision != 0 {
-		t.Fatal("pending probes marked as reusable")
+	pending := callSnapshot(t, s, "getSnapshot", "[]")
+	if pending.NodesRevision != 0 || pending.Nodes[0].Delay != 0 || pending.Nodes[0].TestState != "testing" {
+		t.Fatal("pending batch inherited previous measurements", pending.Nodes[0])
 	}
-	cancel()
+	if !s.CancelOperation("batch") {
+		t.Fatal("missing batch operation")
+	}
 	select {
 	case err := <-done:
 		if !errors.Is(err, context.Canceled) {

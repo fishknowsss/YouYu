@@ -237,7 +237,9 @@ export function formatSubscriptionInfo(
 }
 
 export function formatSubscriptionCompactText(summary: SubscriptionInfoSummary): string {
-  return [summary.usageText, summary.expireText].filter(Boolean).join(' · ');
+  return [summary.remainingQuotaText && `剩余 ${summary.remainingQuotaText}`, summary.expireText]
+    .filter(Boolean)
+    .join('，');
 }
 
 function trimDecimal(value: number): string {

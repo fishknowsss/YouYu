@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -341,6 +342,7 @@ func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[strin
 		merged["proxy-groups"] = mergeGroupsByName(merged["proxy-groups"], policyGroups)
 		merged["rules"] = buildRuleSetRules(proxyTarget, in.RemoteConfig, in.AdBlockEnabled, in.UserRules...)
 	} else {
+		proxyTarget = disambiguateInlineProxyCollisions(merged, nil, proxyTarget)
 		sanitizeSubRules(merged, removedRuleProviders)
 		merged["rules"] = buildRulesForFullSubscription(merged["rules"], proxyTarget, in.RemoteConfig, removedRuleProviders, in.UserRules...)
 	}
@@ -368,20 +370,7 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 			}
 		}
 	}
-	usedNames := make(map[string]bool, len(rawProxies)+len(reservedGroups))
-	for k := range reservedGroups {
-		usedNames[k] = true
-	}
-	for k := range builtInProxyNames {
-		usedNames[k] = true
-	}
-	for _, item := range rawProxies {
-		if m, ok := item.(map[string]any); ok {
-			if name, _ := m["name"].(string); name != "" {
-				usedNames[name] = true
-			}
-		}
-	}
+	namesInUse := reserveNodeNames(rawProxies, reservedGroups)
 	var validProxies []any
 	var names []string
 	for _, item := range rawProxies {
@@ -391,15 +380,10 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 		}
 		name, _ := m["name"].(string)
 		if name != "" && strings.TrimSpace(name) == name && !IsBlockedSelectableNodeName(name) {
-			if reservedGroups[name] {
-				renamed := uniqueDisambiguatedProxyName(name, usedNames)
-				cloned := make(map[string]any, len(m))
-				for k, v := range m {
-					cloned[k] = v
-				}
-				cloned["name"] = renamed
-				m = cloned
-				name = renamed
+			if unique := namesInUse.claim(name, reservedGroups[name]); unique != name {
+				m = maps.Clone(m)
+				name = unique
+				m["name"] = unique
 			}
 			validProxies = append(validProxies, m)
 			names = append(names, name)
@@ -581,111 +565,107 @@ func stringField(v any) string {
 	return s
 }
 
-func uniqueDisambiguatedProxyName(base string, used map[string]bool) string {
-	candidate := base + " (节点)"
-	if !used[candidate] {
-		used[candidate] = true
-		return candidate
+// Reserve even later labels before allocating suffixes. A duplicate must
+// never take over a distinct node already named “X (节点)” in the source.
+type nodeNames map[string]int
+
+func reserveNodeNames(proxies []any, groups map[string]bool) nodeNames {
+	used := make(nodeNames, len(proxies)+len(groups))
+	for name := range groups {
+		used[name] = 0
 	}
-	for n := 2; ; n++ {
-		candidate = fmt.Sprintf("%s (节点 %d)", base, n)
-		if !used[candidate] {
-			used[candidate] = true
-			return candidate
+	for _, raw := range proxies {
+		if proxy, ok := raw.(map[string]any); ok {
+			used[stringField(proxy["name"])] = 0
+		}
+	}
+	return used
+}
+
+func (used nodeNames) claim(name string, reserved bool) string {
+	if used[name] == 0 && !reserved {
+		used[name] = 1
+		return name
+	}
+	for n := max(1, used[name]); ; n++ {
+		next := name + " (节点)"
+		if n > 1 {
+			next = fmt.Sprintf("%s (节点 %d)", name, n)
+		}
+		if _, taken := used[next]; !taken {
+			used[name], used[next] = n+1, 1
+			return next
 		}
 	}
 }
 
 func disambiguateInlineProxyCollisions(cfg map[string]any, addedGroups []any, proxyTarget string) string {
-	rawProxies, ok := cfg["proxies"].([]any)
-	if !ok || len(rawProxies) == 0 {
+	proxies, _ := cfg["proxies"].([]any)
+	if len(proxies) == 0 {
 		return proxyTarget
 	}
-	existingGroups := map[string]bool{}
-	if groups, ok := cfg["proxy-groups"].([]any); ok {
-		for _, g := range groups {
-			if m, ok := g.(map[string]any); ok {
-				if name, _ := m["name"].(string); name != "" {
-					existingGroups[name] = true
-				}
+	groups, _ := cfg["proxy-groups"].([]any)
+	reserved := map[string]bool{}
+	for _, list := range [][]any{groups, addedGroups} {
+		for _, raw := range list {
+			if group, ok := raw.(map[string]any); ok {
+				reserved[stringField(group["name"])] = true
 			}
 		}
 	}
-	addedNames := map[string]bool{}
-	for _, g := range addedGroups {
-		if m, ok := g.(map[string]any); ok {
-			if name, _ := m["name"].(string); name != "" && !existingGroups[name] {
-				addedNames[name] = true
-			}
-		}
-	}
-	if len(addedNames) == 0 {
-		return proxyTarget
-	}
-	used := make(map[string]bool, len(rawProxies)+len(existingGroups)+len(addedNames))
-	for k := range existingGroups {
-		used[k] = true
-	}
-	for k := range addedNames {
-		used[k] = true
-	}
-	for k := range builtInProxyNames {
-		used[k] = true
-	}
-	for _, item := range rawProxies {
-		if m, ok := item.(map[string]any); ok {
-			if name, _ := m["name"].(string); name != "" {
-				used[name] = true
-			}
-		}
-	}
-	renames := map[string]string{}
-	for _, item := range rawProxies {
-		m, ok := item.(map[string]any)
+	used := reserveNodeNames(proxies, reserved)
+	renames := map[string][]string{}
+	for _, raw := range proxies {
+		proxy, ok := raw.(map[string]any)
 		if !ok {
 			continue
 		}
-		name, _ := m["name"].(string)
-		if name == "" || !addedNames[name] {
+		name := stringField(proxy["name"])
+		if name == "" {
 			continue
 		}
-		renamed := uniqueDisambiguatedProxyName(name, used)
-		m["name"] = renamed
-		renames[name] = renamed
+		unique := used.claim(name, reserved[name])
+		if unique == name {
+			continue
+		}
+		proxy["name"] = unique
+		if !reserved[name] && len(renames[name]) == 0 {
+			renames[name] = []string{name}
+		}
+		renames[name] = append(renames[name], unique)
 	}
 	if len(renames) == 0 {
 		return proxyTarget
 	}
-	if groups, ok := cfg["proxy-groups"].([]any); ok {
-		for _, g := range groups {
-			m, ok := g.(map[string]any)
-			if !ok {
-				continue
-			}
-			switch arr := m["proxies"].(type) {
-			case []any:
-				for i, v := range arr {
-					if s, ok := v.(string); ok && !existingGroups[s] {
-						if renamed, hit := renames[s]; hit {
-							arr[i] = renamed
-						}
-					}
-				}
-			case []string:
-				for i, s := range arr {
-					if !existingGroups[s] {
-						if renamed, hit := renames[s]; hit {
-							arr[i] = renamed
-						}
-					}
-				}
-			}
+	// An existing group reference must continue to select that group.
+	for _, raw := range groups {
+		if group, ok := raw.(map[string]any); ok {
+			delete(renames, stringField(group["name"]))
 		}
 	}
-	if !existingGroups[proxyTarget] {
-		if renamed, hit := renames[proxyTarget]; hit {
-			return renamed
+	for _, raw := range groups {
+		group, ok := raw.(map[string]any)
+		if !ok {
+			continue
 		}
+		refs := stringSliceField(group["proxies"])
+		if len(refs) == 0 {
+			continue
+		}
+		expanded := make([]string, 0, len(refs))
+		seen := map[string]bool{}
+		for _, name := range refs {
+			if aliases, ok := renames[name]; !ok {
+				expanded = append(expanded, name)
+			} else if !seen[name] {
+				expanded = append(expanded, aliases...)
+				seen[name] = true
+			}
+		}
+		group["proxies"] = expanded
+	}
+	if aliases := renames[proxyTarget]; len(aliases) > 0 {
+		return aliases[0]
 	}
 	return proxyTarget
 }

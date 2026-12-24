@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -124,5 +125,108 @@ func TestLiveConnectivityCancel(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(s.opts.DataDir, "node-health.json")); !errors.Is(err, os.ErrNotExist) || requests.Load() != 1 {
 		t.Fatal("incomplete batch committed or issued more than one request", err, requests.Load())
+	}
+}
+
+func TestConnectivityOriginAndFinalCancellation(t *testing.T) {
+	const scope = "https://example.invalid/sub"
+	for _, batch := range []bool{false, true} {
+		for _, scenario := range []string{"stable", "failed-first-read", "switch", "replace", "cancel"} {
+			t.Run(fmt.Sprintf("batch=%v/%s", batch, scenario), func(t *testing.T) {
+				s := cloudTestService(t, t.TempDir(), "")
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var reads atomic.Int32
+				ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
+					switch r.URL.Path {
+					case "/group":
+						n := reads.Add(1)
+						if n == 1 && scenario == "failed-first-read" {
+							w.WriteHeader(http.StatusServiceUnavailable)
+							return true
+						}
+						if n == 2 && scenario == "switch" {
+							fmt.Fprintf(w, `{"proxies":[{"name":%q,"type":"Selector","now":"HK-01","all":["JP-01","HK-01"]}]}`, SelectorName)
+							return true
+						}
+						if n == 2 && scenario == "cancel" {
+							cancel()
+						}
+					case "/connections/route":
+						fmt.Fprint(w, `{"chains":["JP-01"]}`)
+						return true
+					case "/trace":
+						if scenario == "replace" {
+							s.mihomo.mu.Lock()
+							s.mihomo.loadedSubURL = scope + "/other"
+							s.mihomo.mu.Unlock()
+						}
+						fmt.Fprint(w, "ip=203.0.113.1\nloc=JP\ncolo=NRT\n")
+						return true
+					}
+					return false
+				})
+				attachMockRunningCore(t, s, ctrl, scope)
+				s.mihomo.mu.Lock()
+				s.mihomo.ports.MixedPort = ctrl.Listener.Addr().(*net.TCPAddr).Port
+				s.mihomo.mu.Unlock()
+				old := connectivityServices
+				connectivityServices = []connectivityServiceDef{{Key: "cloudflare", ProbeURL: ctrl.URL + "/trace", Kind: "trace"}}
+				t.Cleanup(func() { connectivityServices = old })
+
+				var results []ConnectivityResult
+				var err error
+				if batch {
+					results, err = s.connectivityBatch(ctx, nil)
+				} else {
+					var r ConnectivityResult
+					r, err = s.testConnectivity(ctx, "cloudflare")
+					results = []ConnectivityResult{r}
+				}
+				if scenario == "cancel" {
+					if !errors.Is(err, context.Canceled) {
+						t.Fatal("final cancellation swallowed", err)
+					}
+				} else if err != nil || len(results) != 1 || results[0].IP != "203.0.113.1" {
+					t.Fatal(results, err)
+				}
+				s.stateMu.Lock()
+				ip := s.lastNetwork.PublicIP
+				s.stateMu.Unlock()
+				if (ip != "") != (scenario == "stable") {
+					t.Fatal("wrong exit saved", ip)
+				}
+				health := s.health.Snapshot(scope, "JP-01", true, nil)
+				if (health.Availability.Status == "measured") != (batch && scenario == "stable") {
+					t.Fatal("wrong availability saved", health.Availability)
+				}
+			})
+		}
+	}
+}
+
+func TestCancelBeforeRegistration(t *testing.T) {
+	s := &Service{activeOps: make(map[string]*context.CancelFunc)}
+	for i := range 80 {
+		s.CancelOperation(fmt.Sprintf("test-%d", i))
+	}
+	if len(s.earlyCancels) > 64 {
+		t.Fatal("unbounded pending cancellations")
+	}
+	req := &OperationRequest{RequestID: "test-79"}
+	ctx, done := s.withOperation(t.Context(), req)
+	doneEarly := ctx.Err()
+	done()
+	if !errors.Is(doneEarly, context.Canceled) || len(s.activeOps) != 0 {
+		t.Fatalf("early cancel lost: %v", doneEarly)
+	}
+	s.CancelOperation("expired")
+	s.earlyCancels["expired"] = time.Now().Add(-time.Second)
+	for _, id := range []string{req.RequestID, "expired", "other"} {
+		ctx, done := s.withOperation(t.Context(), &OperationRequest{RequestID: id})
+		if ctx.Err() != nil || !s.CancelOperation(id) || ctx.Err() != context.Canceled {
+			t.Fatalf("stale or unrelated cancellation for %s", id)
+		}
+		done()
 	}
 }

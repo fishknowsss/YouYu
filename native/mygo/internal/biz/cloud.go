@@ -34,25 +34,25 @@ type cloudSession struct {
 	switching   bool                // protected by TrafficTracker.flushMu
 }
 
-func (s *Service) loadCloudPreference() {
+func (s *Service) loadCloudPreference() bool {
 	data, err := os.ReadFile(filepath.Join(s.opts.DataDir, "cloud.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		return
+		return true
 	}
 	var pref cloudPreference
 	if err != nil || json.Unmarshal(data, &pref) != nil || pref.Version != 1 {
 		s.logs.Append("云服务偏好无法读取，已使用本机设置")
-		return
+		return false
 	}
 	if pref.Enabled {
 		session, err := s.newCloudSession()
 		if err != nil {
 			s.recordBackgroundLog("恢复云服务", err)
-			return
+			return false
 		}
 		s.cloud.Store(session)
-		s.startCloudTasks(session)
 	}
+	return true
 }
 
 func validateSubscription(raw *string) error {
@@ -197,6 +197,7 @@ func (s *Service) setCloudEnabled(ctx context.Context, enabled bool) error {
 	s.clearLastError()
 	if local, err := s.settings.Read(); err == nil {
 		s.reconcileUserinfoCacheLocked(local, ActiveRemoteConfigSnapshot{})
+		defer s.reconcileSubscriptionFiles(withCloudConfig(local, before), local)
 	}
 	s.bumpSubscriptionRevision()
 	// Never keep managed routes after consent is revoked.
@@ -371,6 +372,7 @@ func (s *Service) registerLocked(ctx context.Context, c *cloudSession, in Traffi
 	if err != nil {
 		if local, readErr := s.settings.Read(); readErr == nil {
 			s.reconcileUserinfoCacheLocked(local, c.active())
+			defer s.reconcileSubscriptionFiles(withCloudConfig(local, previous), withCloudConfig(local, c.active()))
 		}
 		s.recordBackgroundLog("后台远程配置同步", err)
 		current := c.active()
@@ -629,7 +631,7 @@ func (s *Service) routeCloudLocked(ctx context.Context, before, after ActiveRemo
 					return context.Canceled
 				}
 			}
-			if err = s.mihomo.reloadWithResponse(ctx, target, after.Config, source, commit, response); err != nil {
+			if err = s.reloadSubscription(ctx, target, after.Config, source, commit, response); err != nil {
 				return err
 			}
 			s.recordAcceptedSubscriptionMetadata(target)

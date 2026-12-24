@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import React, { act } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
@@ -52,7 +52,7 @@ describe('subscription userinfo formatting', () => {
       usageText: '90GB / 100GB',
       expireText: '剩余 5 天'
     });
-    expect(formatSubscriptionCompactText(active!)).toBe('90GB / 100GB · 剩余 5 天');
+    expect(formatSubscriptionCompactText(active!)).toBe('剩余 10GB / 100GB，剩余 5 天');
 
     const expired = formatSubscriptionInfo({ expire: Math.floor(now / 1000) - 60 }, now);
     expect(expired).toMatchObject({ expired: true, expireText: '已过期' });
@@ -120,14 +120,14 @@ describe('sidebar nav icons and node controls', () => {
     ]);
     expect(sortNodes(nodes, 'delay').map((n) => n.name)).toEqual([
       '自动节点',
-      '美国 01',
-      '日本 01',
       '香港 01',
-      '新加坡 01'
+      '新加坡 01',
+      '美国 01',
+      '日本 01'
     ]);
 
     const tabs = buildRegionTabs(nodes);
-    expect(tabs[0]).toEqual({ key: 'all', label: '全部', count: 5 });
+    expect(tabs[0]).toEqual({ key: 'all', label: '全部', count: 4 });
     expect(tabs[1]).toEqual({ key: 'favorites', label: '已收藏', count: 2 });
   });
 
@@ -208,12 +208,12 @@ describe('sidebar nav icons and node controls', () => {
     expect(delayBtn.type).toBe('button');
     expect(bwBtn.type).toBe('button');
     expect(delayBtn.title).toBe('测试延迟');
-    expect(bwBtn.title).toBe('测试带宽');
+    expect(bwBtn.title).toMatch(/^测试带宽.*10 MB/);
     expect(delayBtn.getAttribute('aria-label')).toMatch(/^测试 新加坡 01 延迟，当前 \d+ms$/);
     expect(bwBtn.getAttribute('aria-label')).toBe('测试 新加坡 01 带宽');
     expect(delayBtn.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
     expect(bwBtn.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
-    expect(bwBtn.textContent).toBe('');
+    expect(bwBtn.textContent).toBe('测带宽');
 
     // Clicking the delay reading inside the delay button triggers single-node latency test without selecting node
     const delayValue = delayBtn.querySelector<HTMLElement>('.node-metric-value')!;

@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -22,7 +21,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"sort"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,18 +30,14 @@ import (
 )
 
 const (
-	mihomoUserAgent         = "Clash Verge/2.3.2"
-	maxSubscriptionBody     = 8 * 1024 * 1024
-	delayTestTimeoutMs      = 2000
-	delayTestConcurrency    = 6
-	bandwidthTestDefaultSec = 4
+	mihomoUserAgent      = "Clash Verge/2.3.2"
+	maxSubscriptionBody  = 8 * 1024 * 1024
+	delayTestTimeoutMs   = 2000
+	delayTestConcurrency = 6
 )
 
 var (
-	delayTargets = []string{
-		"https://www.gstatic.com/generate_204",
-		"https://cp.cloudflare.com/generate_204",
-	}
+	delayTargets           = []string{secureHealthCheckURL, secureCloudflareHealthCheckURL}
 	effectiveCurrentGroups = []string{"Final", "GLOBAL"}
 	strategyTargetSet      = map[string]bool{
 		"自动节点": true, legacyAutoTarget: true, "故障转移": true, "负载均衡": true,
@@ -363,6 +357,8 @@ type MihomoProcess struct {
 	platform         PlatformAdapter
 	logLine          func(string)
 	onUnexpectedExit func(string)
+	beforeReload     selectionSample
+	beforeModeChange func(context.Context)
 	routeHint        chan struct{}
 
 	cmd              *exec.Cmd
@@ -376,22 +372,25 @@ type MihomoProcess struct {
 	lastFetchedAt    time.Time
 	acceptedConfig   *acceptedConfig
 	lastAcceptedMeta *subscriptionAcceptedMeta
+	pendingRemoval   map[string]bool // opMu
+	uncertainConfig  bool            // opMu
 	loadedInterface  string
 	httpClient       *http.Client
 
-	cacheMu        sync.Mutex
-	generation     uint64
-	replacing      chan struct{}
-	hasProviders   bool
-	probeContext   context.Context
-	cancelProbes   context.CancelFunc
-	cancelDownload context.CancelFunc
-	catalog        *nodeCatalog
-	nodeRevision   uint64
-	failover       routeRecovery
-	delayCache     map[string]nodeDelay
-	pendingDelays  map[string]context.Context
-	providerCache  map[string]string
+	cacheMu            sync.Mutex
+	generation         uint64
+	replacing          chan struct{}
+	hasProviders       bool
+	probeContext       context.Context
+	cancelProbes       context.CancelFunc
+	cancelDownload     context.CancelFunc
+	catalog            *nodeCatalog
+	nodeRevision       uint64
+	failover           routeRecovery
+	delayCache         map[string]nodeDelay
+	pendingDelays      map[string]context.Context
+	batch              *delayBatch
+	providerCache      map[string]string
 	delayTarget        string
 	delayTimeoutMs     int
 	customDelayTargets []string
@@ -429,8 +428,13 @@ func (m *MihomoProcess) ConfigureDelayTest(target string, timeoutMs int) {
 		timeoutMs = defaultDelayTestTimeoutMs
 	}
 	m.cacheMu.Lock()
-	m.delayTarget = target
-	m.delayTimeoutMs = timeoutMs
+	if m.delayTarget != target || m.delayTimeoutMs != timeoutMs {
+		m.delayTarget, m.delayTimeoutMs = target, timeoutMs
+		m.batch, m.catalog = nil, nil
+		clear(m.delayCache)
+		clear(m.pendingDelays)
+		m.nodeRevision++
+	}
 	m.cacheMu.Unlock()
 }
 
@@ -972,15 +976,26 @@ func (m *MihomoProcess) controller(ctx context.Context, client *http.Client, met
 		return nil
 	}
 	const limit = 8 << 20
+	if resp.ContentLength > limit {
+		return errors.New("内核响应过大")
+	}
 	data := controllerBuffers.Get().(*bytes.Buffer)
+	if resp.ContentLength > 0 {
+		data.Grow(int(resp.ContentLength) + bytes.MinRead)
+	}
 	_, err = data.ReadFrom(io.LimitReader(resp.Body, limit+1))
 	if err == nil {
 		if data.Len() > limit {
 			return errors.New("内核响应过大")
 		}
-		err = json.Unmarshal(data.Bytes(), out)
+		if decode, ok := out.(func([]byte, http.Header) error); ok {
+			err = decode(data.Bytes(), resp.Header)
+		} else {
+			err = json.Unmarshal(data.Bytes(), out)
+		}
 	}
 	if data.Cap() <= 512<<10 {
+		clear(data.Bytes())
 		data.Reset()
 		controllerBuffers.Put(data)
 	}
@@ -1044,8 +1059,8 @@ func (g *groupMembers) visit(names []string) {
 		if stamp < 0 || stamp == g.pass {
 			continue
 		}
-		item := g.groups[name]
-		if stamp == 0 && (builtInProxyNames[name] || item.releaseSelector(name) || len(item.All) == 0 && (strategyTargetSet[name] || IsBlockedSelectableNodeName(name))) {
+		item, isGroup := g.groups[name]
+		if stamp == 0 && (builtInProxyNames[name] || item.releaseSelector(name) || len(item.All) == 0 && (isGroup || strategyTargetSet[name] || IsBlockedSelectableNodeName(name))) {
 			g.seen[name] = -1
 			continue
 		}
@@ -1148,7 +1163,7 @@ func firstSelectableNode(proxies map[string]mihomoProxyItem, names []string, see
 		if seen[name] || builtInProxyNames[name] || proxies[name].releaseSelector(name) {
 			continue
 		}
-		if item := proxies[name]; len(item.All) > 0 {
+		if item, group := proxies[name]; group {
 			seen[name] = true
 			if n := firstSelectableNode(proxies, item.All, seen); n != "" {
 				return n
@@ -1165,8 +1180,8 @@ func resolveProxyNode(proxies map[string]mihomoProxyItem, name string, visited m
 		return name
 	}
 	item, ok := proxies[name]
-	if !ok || len(item.All) == 0 {
-		if builtInProxyNames[name] || IsBlockedSelectableNodeName(name) {
+	if !ok {
+		if builtInProxyNames[name] || strategyTargetSet[name] || IsBlockedSelectableNodeName(name) {
 			return ""
 		}
 		return name
@@ -1214,8 +1229,8 @@ func latestDelayFromItem(item mihomoProxyItem, maxDelay int) int {
 	if item.Delay > 0 && item.Delay < maxDelay {
 		return item.Delay
 	}
-	for i := len(item.History) - 1; i >= 0; i-- {
-		d := item.History[i].Delay
+	if n := len(item.History); n > 0 {
+		d := item.History[n-1].Delay
 		if d > 0 && d < maxDelay {
 			return d
 		}
@@ -1307,32 +1322,73 @@ type controllerStats struct {
 }
 
 func (m *MihomoProcess) readStats(ctx context.Context, sample bool) (controllerStats, error) {
-	path := "/connections/summary"
 	if sample {
-		path += "?sample=1"
+		return m.readSummary(ctx, "?sample=1")
 	}
-	var result controllerStats
-	err := m.ctrlRequest(ctx, http.MethodGet, path, nil, &result)
-	return result, err
+	return m.readSummary(ctx, "")
 }
 
-func (m *MihomoProcess) sampledNode(ctx context.Context, selected map[string]string) string {
-	name := SelectorName
-	if _, ok := selected[name]; !ok {
-		name = ""
-		for _, candidate := range effectiveCurrentGroups {
-			if _, ok := selected[candidate]; ok {
-				name = candidate
-				break
+func (m *MihomoProcess) readSummary(ctx context.Context, query string) (controllerStats, error) {
+	var result controllerStats
+	result.UploadTotal, result.DownloadTotal = -1, -1
+	started := time.Now()
+	if err := m.ctrlRequest(ctx, http.MethodGet, "/connections/summary"+query, nil, &result); err != nil {
+		return controllerStats{}, err
+	}
+	if !result.finishRead(started) {
+		return controllerStats{}, errors.New("内核流量计数缺失")
+	}
+	return result, nil
+}
+
+func (rt *RuntimeStats) finishRead(started time.Time) bool {
+	if rt.UploadTotal < 0 || rt.DownloadTotal < 0 {
+		return false
+	}
+	// Older summaries have no clock. A wall clock correction during the
+	// round trip must not move the accounting baseline into the future.
+	finished := time.Now()
+	if rt.SampledAt < started.UnixMilli() || rt.SampledAt > finished.UnixMilli() {
+		rt.SampledAt = started.Add(finished.Sub(started) / 2).UnixMilli()
+	}
+	return true
+}
+
+func (m *MihomoProcess) sampledNode(selected map[string]string) string {
+	return m.usageNode(len(selected), func(n string) (string, bool) { child, ok := selected[n]; return child, ok })
+}
+
+func (m *MihomoProcess) groupUsageNode(groups map[string]mihomoProxyItem) string {
+	return m.usageNode(len(groups), func(n string) (string, bool) { item, ok := groups[n]; return item.Now, ok })
+}
+
+// A chooser can display its first available row when a group has no
+// current child. That row is not evidence that it carried any traffic.
+func (m *MihomoProcess) usageNode(depth int, child func(string) (string, bool)) string {
+	m.mu.Lock()
+	mode := m.liveMode
+	m.mu.Unlock()
+	root := SelectorName
+	switch mode {
+	case "direct":
+		return ""
+	case "global":
+		root = "GLOBAL"
+	default:
+		if _, ok := child(root); !ok {
+			for _, candidate := range effectiveCurrentGroups {
+				if _, ok := child(candidate); ok {
+					root = candidate
+					break
+				}
 			}
 		}
 	}
-	current := followSelection(name, len(selected), func(n string) (string, bool) { child, ok := selected[n]; return child, ok })
-	if current != "" {
-		return current
+	name := followSelection(root, depth, child)
+	if name == "DIRECT" || strategyTargetSet[name] {
+		return ""
 	}
-	current, _ = m.fullCurrentNode(ctx)
-	return current
+	return name
 }
 
 // Follow only names read together, never the last displayed selection.
@@ -1356,6 +1412,12 @@ func followSelection(name string, depthLimit int, child func(string) (string, bo
 func (m *MihomoProcess) SetMode(ctx context.Context, mode string) error {
 	if mode != "rule" && mode != "global" && mode != "direct" {
 		return errors.New("无效的代理模式")
+	}
+	m.mu.Lock()
+	changed := mode != m.liveMode
+	m.mu.Unlock()
+	if changed && m.beforeModeChange != nil {
+		m.beforeModeChange(ctx)
 	}
 	if err := m.ctrlRequest(ctx, http.MethodPatch, "/configs", map[string]string{"mode": mode}, nil); err != nil {
 		return err
@@ -1383,100 +1445,36 @@ func (m *MihomoProcess) readConnections(ctx context.Context, preview bool) (Conn
 	if !m.IsRunning() {
 		return empty, nil
 	}
-	var raw struct {
-		UploadTotal   int64 `json:"uploadTotal"`
-		DownloadTotal int64 `json:"downloadTotal"`
-		Connections   []struct {
-			ID       string `json:"id"`
-			Metadata struct {
-				Network         string `json:"network"`
-				Type            string `json:"type"`
-				SourceIP        string `json:"sourceIP"`
-				DestinationIP   string `json:"destinationIP"`
-				DestinationPort string `json:"destinationPort"`
-				Host            string `json:"host"`
-				Process         string `json:"process"`
-				ProcessPath     string `json:"processPath"`
-			} `json:"metadata"`
-			Upload      int64    `json:"upload"`
-			Download    int64    `json:"download"`
-			Start       string   `json:"start"`
-			Chains      []string `json:"chains"`
-			Rule        string   `json:"rule"`
-			RulePayload string   `json:"rulePayload"`
-		} `json:"connections"`
+	path := "/connections/desktop"
+	if preview {
+		path = "/connections/preview"
 	}
-	if err := m.ctrlRequest(ctx, http.MethodGet, "/connections", nil, &raw); err != nil {
+	result := ConnectionsSnapshot{TotalCount: -1}
+	decode := func(data []byte, header http.Header) error {
+		rows, _ := strconv.Atoi(header.Get("YouYu-Connection-Rows"))
+		if rows > 0 {
+			capacity := min(rows, 16_384)
+			if preview {
+				capacity = min(capacity, 24)
+			}
+			result.Connections = make([]ActiveConnection, 0, capacity)
+		}
+		if err := json.Unmarshal(data, &result); err != nil {
+			return err
+		}
+		count := result.TotalCount
+		if preview {
+			count = min(count, 24)
+		}
+		if result.Connections == nil || len(result.Connections) != count || (rows > 0 && rows != count) {
+			return errors.New("内核连接列表不完整")
+		}
+		return nil
+	}
+	if err := m.ctrlRequest(ctx, http.MethodGet, path, nil, decode); err != nil {
 		return empty, err
 	}
-	count := len(raw.Connections)
-	var top []int
-	if preview {
-		count = min(count, 24)
-		top = make([]int, 0, count)
-		for i := range raw.Connections {
-			c := &raw.Connections[i]
-			at := sort.Search(len(top), func(j int) bool {
-				prev := &raw.Connections[top[j]]
-				return prev.Upload+prev.Download < c.Upload+c.Download
-			})
-			if at < count {
-				if len(top) < count {
-					top = append(top, 0)
-				}
-				copy(top[at+1:], top[at:])
-				top[at] = i
-			}
-		}
-	}
-	conns := make([]ActiveConnection, 0, count)
-	for i := range count {
-		if preview {
-			i = top[i]
-		}
-		c := raw.Connections[i]
-		if preview {
-			c.Metadata.Type, c.Metadata.SourceIP, c.Start = "", "", ""
-		}
-		host := strings.TrimSpace(c.Metadata.Host)
-		destIP := strings.TrimSpace(c.Metadata.DestinationIP)
-		if host == "" {
-			host = destIP
-		}
-		proc := strings.TrimSpace(c.Metadata.Process)
-		if proc == "" && strings.TrimSpace(c.Metadata.ProcessPath) != "" {
-			proc = filepath.Base(strings.TrimSpace(c.Metadata.ProcessPath))
-		}
-		if preview {
-			destIP = ""
-		}
-		chains := c.Chains
-		if chains == nil {
-			chains = []string{}
-		}
-		conns = append(conns, ActiveConnection{
-			ID:              strings.TrimSpace(c.ID),
-			Host:            host,
-			DestinationIP:   destIP,
-			DestinationPort: strings.TrimSpace(c.Metadata.DestinationPort),
-			SourceIP:        strings.TrimSpace(c.Metadata.SourceIP),
-			Network:         strings.ToLower(strings.TrimSpace(c.Metadata.Network)),
-			Type:            strings.TrimSpace(c.Metadata.Type),
-			Process:         proc,
-			Rule:            strings.TrimSpace(c.Rule),
-			RulePayload:     strings.TrimSpace(c.RulePayload),
-			Chains:          chains,
-			Upload:          c.Upload,
-			Download:        c.Download,
-			Start:           strings.TrimSpace(c.Start),
-		})
-	}
-	return ConnectionsSnapshot{
-		TotalCount:    len(raw.Connections),
-		UploadTotal:   raw.UploadTotal,
-		DownloadTotal: raw.DownloadTotal,
-		Connections:   conns,
-	}, nil
+	return result, nil
 }
 
 func isDirectOrBuiltInChain(chains []string) bool {
@@ -1607,23 +1605,31 @@ func (m *MihomoProcess) TestNodeDelay(parent context.Context, name string, timeo
 	if timeoutMs <= 0 {
 		timeoutMs = configuredTimeout
 	}
-	return m.measureDelay(ctx, generation, name, timeoutMs, targets)
+	m.cacheMu.Lock()
+	valid := m.catalog == nil && !m.hasProviders || m.catalog != nil && slices.ContainsFunc(m.catalog.rows, func(node ProxyNode) bool { return node.Name == name })
+	m.cacheMu.Unlock()
+	if !valid || builtInProxyNames[name] || strategyTargetSet[name] || IsBlockedSelectableNodeName(name) {
+		return nil, errors.New("节点列表已更新，请重新选择")
+	}
+	return m.measureDelay(ctx, generation, name, timeoutMs, targets, true)
 }
 
-func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, name string, timeoutMs int, targets []string) (*int, error) {
-	if timeoutMs <= 0 {
-		_, timeoutMs = m.delayTestConfig()
-	}
-	if len(targets) == 0 {
-		targets, _ = m.delayTestConfig()
-	}
+func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, name string, timeoutMs int, targets []string, manual bool) (*int, error) {
 	m.cacheMu.Lock()
 	if m.generation != generation || ctx.Err() != nil {
 		m.cacheMu.Unlock()
 		return nil, context.Canceled
 	}
+	if active := m.pendingDelays[name]; active != nil && active.Err() == nil {
+		m.cacheMu.Unlock()
+		return nil, errDelayBusy
+	}
 	m.pendingDelays[name] = ctx
 	provider := m.providerCache[name]
+	var providerVersion uint64
+	if m.catalog != nil {
+		providerVersion = m.catalog.providerVersion
+	}
 	m.cacheMu.Unlock()
 
 	path := proxyResource(name, provider)
@@ -1632,7 +1638,14 @@ func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, nam
 	} else {
 		path += "/delay"
 	}
-	path += "?timeout=" + strconv.Itoa(timeoutMs) + "&url="
+	path += "?timeout=" + strconv.Itoa(timeoutMs)
+	if manual {
+		path += "&view=youyu"
+		if providerVersion != 0 {
+			path += "&ifProviders=" + strconv.FormatUint(providerVersion, 10)
+		}
+	}
+	path += "&url="
 	client := m.httpClient
 	if need := time.Duration(timeoutMs)*time.Millisecond + 2*time.Second; need > client.Timeout {
 		client = &http.Client{
@@ -1642,11 +1655,15 @@ func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, nam
 		}
 	}
 	results := make([]int, len(targets))
+	var obsolete atomic.Bool
 	var wg sync.WaitGroup
 	probe := func(i int) {
 		var res struct{ Delay int }
-		if err := m.controller(ctx, client, http.MethodGet, path+url.QueryEscape(targets[i]), nil, &res); err == nil && res.Delay > 0 && res.Delay < timeoutMs {
+		err := m.controller(ctx, client, http.MethodGet, path+url.QueryEscape(targets[i]), nil, &res)
+		if err == nil && res.Delay > 0 && res.Delay < timeoutMs {
 			results[i] = res.Delay
+		} else if err == controllerStatus(http.StatusConflict) || err == controllerStatus(http.StatusNotFound) {
+			obsolete.Store(true)
 		}
 	}
 	for i := range targets {
@@ -1670,6 +1687,9 @@ func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, nam
 		return nil, context.Canceled
 	}
 	delete(m.pendingDelays, name)
+	if obsolete.Load() {
+		return nil, context.Canceled
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1677,8 +1697,12 @@ func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, nam
 	if successes != 0 {
 		measured.ms = (sum + successes/2) / successes
 	}
-	m.delayCache[name] = measured
-	m.nodeRevision++
+	if m.batch != nil && m.batch.ctx == ctx {
+		m.batch.results[name] = measured
+	} else {
+		m.delayCache[name] = measured
+		m.nodeRevision++
+	}
 	if successes == 0 {
 		return nil, nil
 	}
@@ -1710,57 +1734,4 @@ func (m *MihomoProcess) pickBest(nodes []ProxyNode) string {
 		}
 	}
 	return best
-}
-
-// The controller dials the requested outbound directly. Never change routing,
-// close connections or try to restore a user's selection after a probe.
-func (m *MihomoProcess) TestNodeBandwidth(ctx context.Context, name string, seconds int) NodeBandwidthResult {
-	result := NodeBandwidthResult{NodeName: name}
-	if !m.IsRunning() {
-		result.Error = "先启动代理"
-		return result
-	}
-	if seconds < 3 || seconds > 5 {
-		seconds = bandwidthTestDefaultSec
-	}
-	m.cacheMu.Lock()
-	if m.replacing != nil {
-		m.cacheMu.Unlock()
-		result.Error = "正在更新订阅"
-		return result
-	}
-	if m.cancelDownload != nil {
-		m.cacheMu.Unlock()
-		result.Error = "已有节点在测速"
-		return result
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	m.cancelDownload = cancel
-	generation, provider := m.generation, m.providerCache[name]
-	m.cacheMu.Unlock()
-	defer cancel()
-
-	path := proxyResource(name, provider)
-	// The default 5s controller timeout would cut short a full 5s download.
-	client := &http.Client{Transport: m.httpClient.Transport, CheckRedirect: m.httpClient.CheckRedirect, Timeout: time.Duration(seconds+1) * time.Second}
-	var sample struct{ Bytes, DurationMs int64 }
-	err := m.controller(ctx, client, http.MethodPost, fmt.Sprintf("%s/bandwidth?seconds=%d", path, seconds), nil, &sample)
-	m.cacheMu.Lock()
-	current := generation == m.generation
-	if current {
-		m.cancelDownload = nil
-	}
-	m.cacheMu.Unlock()
-	switch {
-	case !current || ctx.Err() != nil:
-		result.Error = "测速已取消"
-	case err != nil || sample.Bytes <= 0 || sample.DurationMs <= 0:
-		result.Error = "无法测得下载速度"
-	default:
-		result.Bytes = sample.Bytes
-		result.DurationMs = sample.DurationMs
-		result.BytesPerSecond = float64(sample.Bytes) * 1000 / float64(sample.DurationMs)
-		result.Mbps = math.Round(result.BytesPerSecond*8/10000) / 100
-	}
-	return result
 }

@@ -122,8 +122,8 @@ func newMockController(t *testing.T, extra func(w http.ResponseWriter, r *http.R
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodDelete && r.URL.Path == "/connections":
 			w.WriteHeader(http.StatusNoContent)
-		case r.Method == http.MethodGet && r.URL.Path == "/connections":
-			_ = json.NewEncoder(w).Encode(map[string]any{"uploadTotal": 0, "downloadTotal": 0, "connections": []any{}})
+		case r.Method == http.MethodGet && r.URL.Path == "/connections/desktop":
+			_ = json.NewEncoder(w).Encode(map[string]any{"totalCount": 0, "uploadTotal": 0, "downloadTotal": 0, "connections": []any{}})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}

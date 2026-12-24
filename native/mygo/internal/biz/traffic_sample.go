@@ -14,25 +14,14 @@ import (
 // or replay a sample onto another base after a crash or a rollback.
 func (s *TrafficStore) samplePath() string { return s.filePath + ".delta" }
 
-func (s *TrafficStore) readBase() ([]byte, error) {
-	data, err := regularFile(s.filePath, 32<<20)
-	if errors.Is(err, os.ErrNotExist) {
-		if _, e := os.Lstat(s.samplePath()); !errors.Is(e, os.ErrNotExist) {
-			return nil, errors.New("流量账本缺失，已保留增量")
-		}
-	}
-	return data, err
+func (f *trafficFile) validSampleIDs() bool {
+	return (f.SampleID == "" || journalIDPattern.MatchString(f.SampleID)) &&
+		(f.MergedSampleID == "" || f.MergedSampleID != f.SampleID && journalIDPattern.MatchString(f.MergedSampleID))
 }
 
 func (s *TrafficStore) loadSample() error {
 	f := s.cached
-	if f.SampleID == "" && !s.localOnly {
-		return nil
-	}
 	bad := errors.New("流量增量异常，已保留原件")
-	if f.SampleID != "" && !journalIDPattern.MatchString(f.SampleID) {
-		return bad
-	}
 	data, err := regularFile(s.samplePath(), 16<<10)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

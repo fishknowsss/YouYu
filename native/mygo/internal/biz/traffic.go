@@ -170,18 +170,23 @@ type TrafficStore struct {
 // accounts must never cause a replacement identity to be registered.
 func openTrafficAccount(dir string, platform PlatformAdapter) (*TrafficStore, error) {
 	s := &TrafficStore{filePath: filepath.Join(dir, "traffic.json"), platform: platform}
-	data, err := s.readBase()
+	data, err := regularFile(s.filePath, 32<<20)
 	var f trafficFile
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		f.DeviceSeed = newUUID()
 	case err != nil:
 		return nil, errors.New("无法读取云服务数据")
-	case json.Unmarshal(data, &f) != nil || f.Version != 4 || validateLedger(&f) != nil ||
+	case json.Unmarshal(data, &f) != nil || f.Version != 4 || validateLedger(&f) != nil || !f.validSampleIDs() ||
 		(strings.TrimSpace(f.DeviceSeed) != "") == (len(f.ProtectedDevice) > 0):
 		return nil, errors.New("云服务数据异常，已保留原文件")
 	}
 	create := len(f.ProtectedDevice) == 0
+	if create {
+		if _, err := os.Lstat(s.samplePath()); !errors.Is(err, os.ErrNotExist) {
+			return nil, errors.New("云服务账本与流量增量不匹配，已保留原件")
+		}
+	}
 	key, err := platform.ReadSecretKey(dir, create)
 	if err != nil {
 		return nil, err
@@ -585,16 +590,18 @@ func (s *TrafficStore) MarkReported(reportID string, upload, download int64, tot
 			f.ServerTodayUpload = &du
 			f.ServerTodayDownload = &dd
 			f.ServerTodayDate = totals.Date
-			if baseDate == totals.Date && baseLU != nil && baseLD != nil {
-				lu, ld := *baseLU, *baseLD
-				f.ServerTodayLocalUpload = &lu
-				f.ServerTodayLocalDownload = &ld
-			} else {
-				day := f.Daily[totals.Date]
-				lu, ld := day.Upload, day.Download
-				f.ServerTodayLocalUpload = &lu
-				f.ServerTodayLocalDownload = &ld
+			day := f.Daily[totals.Date]
+			lu, ld := day.Upload, day.Download
+			switch {
+			case baseDate == totals.Date && baseLU != nil && baseLD != nil:
+				lu, ld = *baseLU, *baseLD
+			case baseDate != "" && baseDate < totals.Date:
+				// The server accepted yesterday's batch after midnight. No bytes
+				// sampled today could have been in that frozen batch.
+				lu, ld = 0, 0
 			}
+			f.ServerTodayLocalUpload = &lu
+			f.ServerTodayLocalDownload = &ld
 		}
 	}
 	return s.writeLocked(f)

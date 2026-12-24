@@ -12,7 +12,7 @@
 }
 
 .advanced-workspace .workspace-header h1 {
-  font-size: 25px;
+  font-size: 16px;
 }
 
 .home-board {
@@ -94,7 +94,7 @@
   border-radius: 8px;
   color: var(--ink);
   background: var(--surface);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .easy-onboarding-card input::placeholder {
@@ -119,7 +119,7 @@
   height: 34px;
   min-height: 34px;
   padding: 0 12px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .easy-notice-stack {
@@ -135,40 +135,36 @@
 
 .easy-update-notice {
   width: 100%;
-  min-height: 56px;
+  height: 56px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: 'copy action';
+  grid-template-columns: minmax(0, 1fr) 92px;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   border: 1px solid rgb(216 209 225);
   border-radius: 8px;
   padding: 9px 10px;
   background: rgb(255 255 255 / 96%);
-  box-shadow: none;
   pointer-events: auto;
   animation: easy-update-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.easy-update-notice.is-downloading {
-  grid-template-areas:
-    'copy action'
-    'progress progress'
-    'transfer transfer';
-}
-
-.easy-update-notice.is-ready {
-  border-color: rgb(216 209 225);
-}
-
 .easy-update-copy {
-  grid-area: copy;
   min-width: 0;
   display: grid;
-  gap: 4px;
+  gap: 2px;
 }
 
-.easy-update-copy span {
+.easy-update-copy > div {
+  min-width: 0;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: space-between;
+}
+
+.easy-update-copy > div > span {
+  flex: none;
   color: var(--muted);
   font-size: var(--font-size-caption);
   font-weight: var(--font-weight-bold);
@@ -180,14 +176,17 @@
   color: var(--ink);
   font-size: 13px;
   font-weight: var(--font-weight-bold);
-  line-height: 1.2;
+  line-height: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.easy-update-copy .update-progress-track {
+  width: 48px;
+}
+
 .easy-update-action {
-  grid-area: action;
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
@@ -198,7 +197,7 @@
 .easy-update-action > button {
   width: 70px;
   height: 34px;
-  padding: 0 10px;
+  padding: 0 6px;
 }
 
 .easy-error-notice {
@@ -276,61 +275,6 @@
   font-size: var(--font-size-body-small);
   font-weight: var(--font-weight-bold);
   line-height: var(--line-height-body-small);
-}
-
-.easy-update-progress {
-  grid-area: progress;
-  height: 6px;
-  border-radius: 999px;
-  background: rgb(230 234 239);
-  overflow: hidden;
-  box-shadow: inset 0 0 0 1px rgb(15 23 42 / 6%);
-}
-
-.easy-update-progress span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, rgb(143 88 215 / 42%), rgb(143 88 215 / 86%));
-  transition: width 180ms ease;
-}
-
-.easy-update-transfer {
-  grid-area: transfer;
-  min-width: 0;
-  color: var(--muted);
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-bold);
-  line-height: var(--line-height-caption);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.easy-update-progress.is-verifying span,
-.update-progress.is-verifying span {
-  width: 100% !important;
-  background:
-    linear-gradient(90deg, rgb(143 88 215 / 42%), rgb(143 88 215 / 86%)),
-    linear-gradient(110deg, transparent 0 34%, rgb(255 255 255 / 46%) 48%, transparent 62% 100%);
-  background-size:
-    100% 100%,
-    180% 100%;
-  animation: update-progress-verify 1200ms ease-in-out infinite;
-}
-
-@keyframes update-progress-verify {
-  from {
-    background-position:
-      0 0,
-      140% 0;
-  }
-
-  to {
-    background-position:
-      0 0,
-      -40% 0;
-  }
 }
 
 @keyframes easy-update-in {
@@ -635,12 +579,7 @@
   opacity: 1;
 }
 
-/* ProHome v2.3.5 layout, enlarged segmented control, axis precision, 2D traffic viz, and fixed-height budget plan. */
 .home-board.advanced-board {
-  --pro-down: #2b739c;
-  --pro-down-ink: #226084;
-  --pro-up: #b87122;
-  --pro-up-ink: #945611;
   --sub-success-bar: #2d8664;
   --sub-success-ink: #1a6b4b;
   --sub-success-pill-bg: #e7f4ee;
@@ -659,10 +598,6 @@
 }
 
 :where([data-theme='dark']) .home-board.advanced-board {
-  --pro-down: #6bb2df;
-  --pro-down-ink: #82c1e8;
-  --pro-up: #dca55b;
-  --pro-up-ink: #e5b776;
   --sub-success-bar: #5eb894;
   --sub-success-ink: #8fd6b8;
   --sub-success-pill-bg: #1f372e;
@@ -687,7 +622,7 @@
 .advanced-board .pro-control-bar .pro-node-trigger {
   height: 38px;
   padding: 0 10px 0 8px;
-  font-size: 15.5px;
+  font-size: 16px;
 }
 
 .advanced-board .pro-control-bar .connection-actions {
@@ -720,200 +655,6 @@
   gap: 6px;
 }
 
-/* Row 2: Compact WorldRouteMap + Precision-axis Telemetry */
-.advanced-board .world-map-panel .world-map-overlay-top {
-  inset-block-start: 8px;
-  inset-inline: 8px;
-}
-
-.advanced-board .world-map-panel .world-map-overlay-bottom {
-  inset-block-end: 8px;
-  inset-inline: 8px;
-}
-
-.advanced-board .world-map-panel .world-map-badge {
-  padding: 3px 8px;
-  font-size: 12px;
-  line-height: 15px;
-}
-
-.advanced-board .world-map-panel .world-map-chip {
-  padding: 2.5px 7px;
-  font-size: 12px;
-  line-height: 14px;
-}
-
-.advanced-board .telemetry-panel {
-  grid-template-rows: auto minmax(68px, 1fr) auto;
-  gap: 6px;
-  padding: 10px 13px 9px;
-}
-
-.advanced-board .telemetry-panel .network-telemetry-legend {
-  gap: 8px;
-}
-
-.advanced-board .telemetry-panel .legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.advanced-board .telemetry-panel .legend-tick {
-  width: 7px;
-  height: 2.5px;
-  border-radius: var(--radius-full, 999px);
-}
-
-.advanced-board .telemetry-panel .legend-tick.is-down {
-  background: var(--pro-down);
-}
-
-.advanced-board .telemetry-panel .legend-tick.is-up {
-  background: var(--pro-up);
-}
-
-.advanced-board .telemetry-panel .telemetry-chart-frame {
-  min-height: 68px;
-  grid-template-columns: 67px minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) 14px;
-  column-gap: 8px;
-  row-gap: 3px;
-}
-
-.advanced-board .telemetry-panel .telemetry-y-axis {
-  position: relative;
-  display: block;
-  width: 67px;
-  min-width: 67px;
-  padding: 0;
-}
-
-.advanced-board .telemetry-panel .telemetry-y-tick {
-  position: absolute;
-  inset-inline-end: 0;
-  transform: translateY(-50%);
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-  text-align: right;
-  white-space: nowrap;
-}
-
-.advanced-board .telemetry-panel .telemetry-plot-area {
-  overflow: visible;
-}
-
-.advanced-board .telemetry-panel .sparkline-guide {
-  stroke: var(--line-strong);
-  stroke-width: 0.75;
-  stroke-dasharray: 2.5 3;
-  opacity: 0.48;
-}
-
-.advanced-board .telemetry-panel .sparkline-guide.is-top {
-  opacity: 0.38;
-}
-
-.advanced-board .telemetry-panel .sparkline-baseline {
-  stroke: var(--line-strong);
-  stroke-width: 1;
-  opacity: 0.85;
-}
-
-.advanced-board .telemetry-panel .sparkline-fill-top {
-  stop-color: var(--pro-down);
-  stop-opacity: 0.2;
-}
-
-.advanced-board .telemetry-panel .sparkline-fill-bottom {
-  stop-color: var(--pro-down);
-  stop-opacity: 0;
-}
-
-.advanced-board .telemetry-panel .sparkline-up-fill-top {
-  stop-color: var(--pro-up);
-  stop-opacity: 0.16;
-}
-
-.advanced-board .telemetry-panel .sparkline-up-fill-bottom {
-  stop-color: var(--pro-up);
-  stop-opacity: 0;
-}
-
-.advanced-board .telemetry-panel .sparkline-down {
-  stroke: var(--pro-down);
-  stroke-width: 1.75;
-}
-
-.advanced-board .telemetry-panel .sparkline-up {
-  stroke: var(--pro-up);
-  stroke-width: 1.4;
-  opacity: 0.92;
-}
-
-.advanced-board .telemetry-panel .telemetry-tip-dot {
-  right: -2.5px;
-  width: 5px;
-  height: 5px;
-  background: var(--pro-down);
-  transform: translate(0, -50%);
-}
-
-.advanced-board .telemetry-panel .telemetry-x-axis {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  height: 14px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 14px;
-}
-
-.advanced-board .telemetry-panel .telemetry-x-tick.is-start {
-  text-align: left;
-}
-
-.advanced-board .telemetry-panel .telemetry-x-tick.is-mid {
-  text-align: center;
-}
-
-.advanced-board .telemetry-panel .telemetry-x-tick.is-end {
-  text-align: right;
-}
-
-.advanced-board .telemetry-panel .telemetry-rates {
-  gap: 8px;
-  padding-top: 7px;
-}
-
-.advanced-board .telemetry-panel .telemetry-rate-item {
-  gap: 1px;
-}
-
-.advanced-board .telemetry-panel .telemetry-rate-item.is-down .telemetry-rate-label svg {
-  color: var(--pro-down);
-}
-
-.advanced-board .telemetry-panel .telemetry-rate-item.is-up .telemetry-rate-label svg {
-  color: var(--pro-up);
-}
-
-.advanced-board .telemetry-panel .telemetry-rate-value {
-  font-size: 14.5px;
-  line-height: 19px;
-}
-
-/* Row 3: 2D Traffic Visualization + Frequent Nodes + Fixed-Height Subscription Plan */
 .advanced-board .runtime-panel {
   grid-template-rows: minmax(0, 1fr) 74px;
   overflow: hidden;
@@ -972,111 +713,90 @@
   background: var(--pro-up);
 }
 
-.advanced-board .runtime-panel .traffic-viz-rows {
+.traffic-viz-rows {
   display: grid;
-  align-content: center;
-  gap: 11px;
-}
-
-.advanced-board .runtime-panel .traffic-viz-row {
-  min-width: 0;
-  display: grid;
-  gap: 5px;
-}
-
-.advanced-board .runtime-panel .traffic-viz-meta {
-  min-width: 0;
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.advanced-board .runtime-panel .traffic-viz-scope-group {
-  min-width: 0;
-  display: inline-flex;
-  align-items: baseline;
-  gap: 7px;
-}
-
-.advanced-board .runtime-panel .traffic-viz-scope {
-  flex: none;
-  display: inline-flex;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
   align-items: center;
-  justify-content: center;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--radius-pill, 6px);
-  background: var(--surface-raised);
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
+  container-type: inline-size;
 }
 
-.advanced-board .runtime-panel .traffic-viz-total {
-  color: var(--ink);
-  font-size: 13.5px;
-  font-weight: var(--font-weight-bold);
-  font-variant-numeric: tabular-nums;
-  line-height: 18px;
+.traffic-viz-row {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 17px;
   white-space: nowrap;
 }
 
-.advanced-board .runtime-panel .traffic-viz-values {
-  min-width: 0;
-  display: inline-flex;
-  align-items: baseline;
-  gap: 9px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+.traffic-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
 }
 
-.advanced-board .runtime-panel .traffic-viz-value {
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 16px;
+.traffic-ring svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
 }
 
-.advanced-board .runtime-panel .traffic-viz-value.is-down {
+.traffic-viz-track {
+  stroke: var(--line);
+}
+
+.traffic-viz-down {
+  stroke: var(--pro-down);
+}
+
+.traffic-viz-up {
+  stroke: var(--pro-up);
+}
+
+.traffic-readings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: 2px;
+}
+
+.traffic-readings strong {
+  grid-column: 1 / -1;
+  font-size: 16px;
+  line-height: 20px;
+  margin-bottom: 1px;
+}
+
+.traffic-viz-value.is-down {
   color: var(--pro-down-ink);
 }
 
-.advanced-board .runtime-panel .traffic-viz-value.is-up {
+.traffic-viz-value.is-up {
   color: var(--pro-up-ink);
 }
 
-.advanced-board .runtime-panel .traffic-viz-ratio {
+.traffic-viz-ratio {
+  text-align: right;
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 15px;
 }
 
-.advanced-board .runtime-panel .traffic-viz-bar-shell {
-  width: 100%;
-  height: 8px;
-  border-radius: var(--radius-full, 999px);
-  overflow: clip;
-  background: var(--mac-track-bg, var(--surface-raised));
-}
+@container (width < 360px) {
+  .traffic-viz-row {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
 
-.advanced-board .runtime-panel .traffic-viz-bar {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
+  .traffic-ring {
+    width: 54px;
+  }
 
-.advanced-board .runtime-panel .traffic-viz-track {
-  fill: var(--mac-track-bg, var(--surface-raised));
-}
-
-.advanced-board .runtime-panel .traffic-viz-down {
-  fill: var(--pro-down);
-}
-
-.advanced-board .runtime-panel .traffic-viz-up {
-  fill: var(--pro-up);
+  .traffic-readings {
+    width: 118px;
+  }
 }
 
 .advanced-board .runtime-panel .runtime-nodes-list {
@@ -1171,7 +891,7 @@
   border-radius: 0;
   background: transparent;
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 18px;
   padding: 0;
@@ -1267,16 +987,12 @@
 }
 
 @media (forced-colors: active) {
-  .advanced-board .runtime-panel .traffic-viz-bar-shell {
-    border: 1px solid CanvasText;
+  .traffic-viz-down {
+    stroke: Highlight;
   }
 
-  .advanced-board .runtime-panel .traffic-viz-down {
-    fill: Highlight;
-  }
-
-  .advanced-board .runtime-panel .traffic-viz-up {
-    fill: CanvasText;
+  .traffic-viz-up {
+    stroke: CanvasText;
   }
 
   .advanced-board .runtime-panel .runtime-subscription-progress {

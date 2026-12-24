@@ -2,7 +2,6 @@
 :where([data-theme='dark']).youyu-desktop
   :is(
     .brand-text strong,
-    .section-label,
     .update-activity-spinner,
     .test-status.testing,
     .test-retry,
@@ -153,9 +152,6 @@
 :where([data-theme='dark']).youyu-desktop .easy-error-notice {
   border-color: #825168;
 }
-:where([data-theme='dark']).youyu-desktop :is(.update-progress, .easy-update-progress) {
-  background: var(--accent-soft);
-}
 :where([data-theme='dark']).youyu-desktop .field input::placeholder,
 :where([data-theme='dark']).youyu-desktop .easy-onboarding-card input::placeholder {
   color: var(--muted);
@@ -169,25 +165,8 @@
 :where([data-theme='dark']).youyu-desktop .advanced-board.is-failed .connection-card {
   border-color: #825168;
 }
-:where([data-theme='dark']).youyu-desktop .route-map-matrix circle {
-  fill: color-mix(in oklab, var(--accent-strong) 28%, var(--line-strong));
-  opacity: 0.62;
-}
-:where([data-theme='dark']).youyu-desktop .route-grad-start,
-:where([data-theme='dark']).youyu-desktop .sparkline-fill-top,
-:where([data-theme='dark']).youyu-desktop .sparkline-fill-bottom {
+:where([data-theme='dark']).youyu-desktop .route-grad-start {
   stop-color: var(--accent-strong);
-}
-:where([data-theme='dark']).youyu-desktop .sparkline-down {
-  stroke: var(--accent-strong);
-}
-:where([data-theme='dark']).youyu-desktop .sparkline-tip,
-:where([data-theme='dark']).youyu-desktop .legend-tick.is-down {
-  fill: var(--accent-strong);
-  background: var(--accent-strong);
-}
-:where([data-theme='dark']).youyu-desktop .runtime-share-down {
-  background: color-mix(in oklab, var(--accent-strong) 82%, var(--panel));
 }
 
 :where([data-theme='dark']).youyu-desktop .connection-row:hover td {
@@ -196,18 +175,6 @@
 :where([data-theme='dark']).youyu-desktop .conn-exit-pill.is-direct {
   background: var(--mac-track-bg);
   border-color: var(--line);
-}
-:where([data-theme='dark']).youyu-desktop .user-rule-chip.is-direct .user-rule-action {
-  color: var(--success);
-  background: #1f3b30;
-}
-:where([data-theme='dark']).youyu-desktop .user-rule-chip.is-proxy .user-rule-action {
-  color: var(--accent-strong);
-  background: var(--accent-soft);
-}
-:where([data-theme='dark']).youyu-desktop .user-rule-chip.is-reject .user-rule-action {
-  color: var(--danger);
-  background: var(--danger-soft);
 }
 :where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-direct.is-active,
 :where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-direct:hover:not(:disabled) {

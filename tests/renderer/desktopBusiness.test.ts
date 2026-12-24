@@ -121,6 +121,28 @@ describe('desktop business API', () => {
     expect(call).toHaveBeenCalledTimes(2);
   });
 
+  it('receives tray changes during a long batch and ignores its reply after scoped cancellation', async () => {
+    const running = deferred();
+    let changed!: () => void;
+    const call = vi.fn().mockReturnValueOnce(running.promise).mockResolvedValueOnce({ traffic: {}, status: 'stopped' });
+    const api = liveBusiness(call, dispose, (notify) => {
+      changed = notify;
+      return vi.fn();
+    });
+    const receive = vi.fn();
+    api.onSnapshotUpdated(receive);
+    const done = api.testAllNodes({ requestId: 'nodes-1234' });
+    changed();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(receive).toHaveBeenCalledExactlyOnceWith({ traffic: {}, status: 'stopped' });
+    await api.cancelOperation('nodes-1234');
+    running.resolve({ traffic: {}, status: 'running' });
+    await done;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(receive).toHaveBeenCalledTimes(1);
+    expect(call).toHaveBeenCalledTimes(3);
+  });
+
   it('keeps manual selection when the node batch returns after a switch', async () => {
     const running = deferred();
     const call = vi

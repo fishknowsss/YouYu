@@ -117,6 +117,7 @@ func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
 		d.action(func() { d.restoreWindowMode(w, normal) })
 	})
 	w.OnRestore(func() { d.action(func() { d.restoreWindowMode(w, mygo.Rectangle{}) }) })
+	w.OnFocus(func() { d.action(d.refreshLoginItem) })
 	d.mainReady = false
 	d.mainGen++
 	return w

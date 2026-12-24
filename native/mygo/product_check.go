@@ -618,7 +618,8 @@ func checkProductWindow() error {
 		})
 		return err == nil && ready
 	}); err != nil {
-		return fmt.Errorf("initial window did not report first paint: %w", err)
+		state, _ := nativeEval(w, `return {ready:document.readyState,timing:window.__youyuStartup?.(),errors:window.__youyuSmokeErrors,visibility:document.visibilityState};`)
+		return fmt.Errorf("initial window did not report first paint: %w %+v", err, state)
 	}
 	if runtime.GOOS == "darwin" && os.Getenv("YOUYU_VERIFY_EXPANDED") == "1" {
 		w.Show()

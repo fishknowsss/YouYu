@@ -88,7 +88,7 @@ type ActiveConnection struct {
 }
 
 type ConnectionsSnapshot struct {
-	TotalCount int `json:"totalCount,omitempty"`
+	TotalCount    int                `json:"totalCount,omitempty"`
 	UploadTotal   int64              `json:"uploadTotal"`
 	DownloadTotal int64              `json:"downloadTotal"`
 	Connections   []ActiveConnection `json:"connections"`
@@ -410,7 +410,16 @@ type ConnectivityResult struct {
 	Error        string              `json:"error,omitempty"`
 }
 
+type NodeDelayResult struct {
+	Name      string `json:"name"`
+	Delay     int    `json:"delay,omitzero"`
+	TestState string `json:"testState"`
+}
+
 type NodeBandwidthResult struct {
+	SetupMs        int64   `json:"setupMs,omitempty"`
+	SampleBytes    int64   `json:"sampleBytes,omitempty"`
+	ShortSample    bool    `json:"shortSample,omitempty"`
 	NodeName       string  `json:"nodeName"`
 	Bytes          int64   `json:"bytes"`
 	DurationMs     int64   `json:"durationMs"`
