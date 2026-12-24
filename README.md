@@ -46,8 +46,8 @@
 <!-- published -->
 | 平台 | 高速下载 | GitHub 备用 / 说明 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [下载 YouYu 2.2.3](https://dl.fishknowsss.com/v2.2.3/YouYu-2.2.3-x64.exe) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.2.3/YouYu-2.2.3-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.2.3) |
-| macOS 14+ Apple Silicon | [下载 YouYu 2.2.3](https://dl.fishknowsss.com/v2.2.3/YouYu-2.2.3-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.2.3/YouYu-2.2.3-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.2.3) |
+| Windows 10 / 11 x64 | [下载 YouYu 2.3.0](https://dl.fishknowsss.com/v2.3.0/YouYu-2.3.0-x64.exe) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.3.0/YouYu-2.3.0-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.3.0) |
+| macOS 14+ Apple Silicon | [下载 YouYu 2.3.0](https://dl.fishknowsss.com/v2.3.0/YouYu-2.3.0-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.3.0/YouYu-2.3.0-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.3.0) |
 <!-- /published -->
 
 Mac 版适用于 Apple Silicon（ARM64），打开 DMG 后拖入“应用程序”。未做 Apple 公证，macOS 15+ 首次打开若提示无法验证或已损坏，可在「系统设置 → 隐私与安全性」点击“仍要打开”，或在终端运行：
