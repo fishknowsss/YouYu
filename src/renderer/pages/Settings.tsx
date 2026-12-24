@@ -74,7 +74,7 @@ function SettingsView({
   onTabChange,
   onRepair,
   onSave,
-  onResetSettings: _onResetSettings,
+  onResetSettings,
   onCancelSave,
   onExportDiagnostics,
   onCheckUpdate,
@@ -83,7 +83,7 @@ function SettingsView({
   onSaveSubscriptionProfile,
   onSelectSubscriptionProfile,
   onDeleteSubscriptionProfile,
-  onRemoveUserRule,
+  onRemoveUserRule: _onRemoveUserRule,
   onEnableCloud = noopAsyncBool,
   onUseLocalCloud = noopAsyncVoid,
   onRegisterCloud = noopAsyncBool,
@@ -190,6 +190,7 @@ function SettingsView({
               busy={busy}
               operationKind={operationKind}
               onSave={onSave}
+              onResetSettings={onResetSettings}
               onSetOpenAtLogin={onSetOpenAtLogin}
               onCheckUpdate={onCheckUpdate}
               onInstallUpdate={onInstallUpdate}
@@ -219,7 +220,6 @@ function SettingsView({
               onSave={onSave}
               onRepair={onRepair}
               onExportDiagnostics={onExportDiagnostics}
-              onRemoveUserRule={onRemoveUserRule}
             />
           )}
           {currentTab === 'cloud' && cloudVisible && (

@@ -1,3 +1,4 @@
+import { useEffect, useId, useRef } from 'react';
 import type {
   AppSettingsInput,
   AppSnapshot,
@@ -15,6 +16,7 @@ type GeneralTabProps = {
   busy: boolean;
   operationKind?: OperationKind;
   onSave: (settings: AppSettingsInput) => void;
+  onResetSettings?: () => void;
   onSetOpenAtLogin?: (enabled: boolean) => void;
   onCheckUpdate: () => void;
   onInstallUpdate: () => void;
@@ -37,19 +39,64 @@ export function GeneralTab({
   busy,
   operationKind,
   onSave,
+  onResetSettings,
   onSetOpenAtLogin,
   onCheckUpdate,
   onInstallUpdate
 }: GeneralTabProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const resetTitleId = useId();
+  const resetDescId = useId();
+
+  useEffect(() => {
+    // React's autoFocus runs only on mount; mirror the HTML attribute so native showModal()
+    // focuses the safe cancel button every time the modal opens.
+    cancelButtonRef.current?.setAttribute('autofocus', '');
+  }, []);
+
   const isDarwin = typeof document !== 'undefined' && document.documentElement.dataset.platform === 'darwin';
   const closeBehaviorOptions: ReadonlyArray<{ value: CloseBehavior; label: string }> = [
     { value: 'tray', label: isDarwin ? '隐藏到菜单栏' : '最小化到托盘' },
     { value: 'quit', label: '退出应用' }
   ];
+  const desktopPetEnabled = snapshot.features.desktopPetEnabled ?? true;
+  const resetting = busy && operationKind === 'reset-settings';
 
   function handleThemeChange(next: ThemePreference) {
     setThemePreference(next);
     onSave({ themePreference: next });
+  }
+
+  function openResetDialog() {
+    if (busy || !onResetSettings) return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    dialog.returnValue = '';
+    if (typeof dialog.showModal === 'function') {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute('open', '');
+      cancelButtonRef.current?.focus();
+    }
+  }
+
+  function closeDialogFallback(event: React.MouseEvent<HTMLButtonElement>, choice: 'cancel' | 'confirm') {
+    const dialog = dialogRef.current;
+    if (!dialog || typeof dialog.close === 'function') return;
+    event.preventDefault();
+    dialog.returnValue = choice;
+    dialog.removeAttribute('open');
+    dialog.dispatchEvent(new Event('close'));
+  }
+
+  function handleDialogClose() {
+    const dialog = dialogRef.current;
+    const choice = dialog?.returnValue ?? '';
+    if (dialog) dialog.returnValue = '';
+    if (choice === 'confirm') {
+      onResetSettings?.();
+    }
   }
 
   return (
@@ -81,6 +128,21 @@ export function GeneralTab({
               checked={Boolean(snapshot.features.autoConnectOnLaunch)}
               disabled={busy}
               onChange={(next) => onSave({ autoConnectOnLaunch: next })}
+            />
+          </div>
+        </div>
+
+        <div className="settings-item-row">
+          <div className="settings-item-copy">
+            <strong>桌面宠物</strong>
+            <span>默认在桌面显示有鱼桌宠</span>
+          </div>
+          <div className="settings-item-control">
+            <SettingsSwitch
+              label="桌面宠物"
+              checked={desktopPetEnabled}
+              disabled={busy}
+              onChange={(next) => onSave({ desktopPetEnabled: next })}
             />
           </div>
         </div>
@@ -150,7 +212,50 @@ export function GeneralTab({
           onCheckUpdate={onCheckUpdate}
           onInstallUpdate={onInstallUpdate}
         />
+        <button
+          type="button"
+          className="secondary-button settings-footer-action settings-action-reset"
+          disabled={busy || !onResetSettings}
+          onClick={openResetDialog}
+        >
+          {resetting ? '恢复中' : '恢复推荐默认'}
+        </button>
       </div>
+
+      <dialog
+        ref={dialogRef}
+        className="settings-confirm-dialog"
+        aria-labelledby={resetTitleId}
+        aria-describedby={resetDescId}
+        onClose={handleDialogClose}
+      >
+        <h1 id={resetTitleId} className="settings-confirm-title">
+          恢复推荐默认设置
+        </h1>
+        <p id={resetDescId} className="settings-confirm-body">
+          将常规、外观、网络与桌宠设置恢复为推荐默认值（桌宠恢复默认开启），不会清空订阅、收藏节点、流量记录与云端绑定。
+        </p>
+        <form method="dialog" className="settings-confirm-actions">
+          <button
+            ref={cancelButtonRef}
+            type="submit"
+            value="cancel"
+            autoFocus
+            className="secondary-button is-compact"
+            onClick={(event) => closeDialogFallback(event, 'cancel')}
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            value="confirm"
+            className="secondary-button is-compact settings-confirm-danger"
+            onClick={(event) => closeDialogFallback(event, 'confirm')}
+          >
+            确认恢复
+          </button>
+        </form>
+      </dialog>
     </div>
   );
 }

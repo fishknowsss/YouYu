@@ -106,6 +106,12 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
     await act(async () => loginSwitch?.click());
     expect(onSetOpenAtLogin).toHaveBeenCalledWith(true);
 
+    // 桌面宠物 defaults to enabled and saves toggle changes
+    const petSwitch = container.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="桌面宠物"]')!;
+    expect(petSwitch.getAttribute('aria-checked')).toBe('true');
+    await act(async () => petSwitch.click());
+    expect(onSave).toHaveBeenCalledWith({ desktopPetEnabled: false });
+
     // Switch theme to dark updates document dataset immediately and saves
     const darkOption = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
       (btn) => btn.textContent === '深色'
@@ -629,9 +635,9 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
     expect(container.textContent).toContain('仅智能规则模式生效');
   });
 
-  it('lists and deletes custom user rules in NetworkTab and keeps cloud-managed button compact', async () => {
+  it('removes duplicate custom rules from NetworkTab, exposes delay test target/timeout controls, and keeps cloud-managed button compact', async () => {
     const base = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
-    const onRemoveUserRule = vi.fn(async () => true);
+    const onSave = vi.fn();
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -644,8 +650,8 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
           busy={false}
           message={emptyActionMessage}
           onRepair={vi.fn()}
-          onSave={vi.fn()}
-          onRemoveUserRule={onRemoveUserRule}
+          onSave={onSave}
+          onRemoveUserRule={vi.fn(async () => true)}
           onExportDiagnostics={vi.fn()}
           onCheckUpdate={vi.fn()}
           onInstallUpdate={vi.fn()}
@@ -653,12 +659,28 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
       )
     );
 
-    expect(container.textContent).toContain('自定义规则');
-    expect(container.textContent).toContain('internal.corp');
-    const removeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="删除规则 internal.corp"]');
-    expect(removeBtn).toBeTruthy();
-    await act(async () => removeBtn?.click());
-    expect(onRemoveUserRule).toHaveBeenCalledExactlyOnceWith('demo-rule-seed-1');
+    // Duplicate custom rules block is completely removed from NetworkTab
+    expect(container.textContent).not.toContain('自定义规则');
+    expect(container.textContent).not.toContain('internal.corp');
+    expect(container.querySelector('button[aria-label="删除规则 internal.corp"]')).toBeNull();
+
+    // Delay test target & timeout controls reflect snapshot and call onSave
+    const targetGroup = container.querySelector<HTMLElement>('[role="radiogroup"][aria-label="测速目标"]')!;
+    const timeoutGroup = container.querySelector<HTMLElement>('[role="radiogroup"][aria-label="测速超时"]')!;
+    expect(targetGroup).toBeTruthy();
+    expect(timeoutGroup).toBeTruthy();
+
+    const cloudflareRadio = [...targetGroup.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
+      (btn) => btn.textContent === 'Cloudflare'
+    )!;
+    await act(async () => cloudflareRadio.click());
+    expect(onSave).toHaveBeenCalledWith({ delayTestTarget: 'cloudflare' });
+
+    const timeout3sRadio = [...timeoutGroup.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
+      (btn) => btn.textContent === '3s'
+    )!;
+    await act(async () => timeout3sRadio.click());
+    expect(onSave).toHaveBeenCalledWith({ delayTestTimeoutMs: 3000 });
 
     // Cloud-managed SubscriptionTab keeps 前往云服务 compact
     await act(async () =>
@@ -681,6 +703,88 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
       (btn) => btn.textContent === '前往云服务'
     );
     expect(cloudBtn?.classList.contains('is-compact')).toBe(true);
+  });
+
+  it('confirms reset-to-defaults using a native modal dialog with safe cancel focus and showModal fallback', async () => {
+    const base = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const onResetSettings = vi.fn();
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () =>
+      root?.render(
+        <Settings
+          snapshot={base}
+          activeTab="general"
+          busy={false}
+          message={emptyActionMessage}
+          onRepair={vi.fn()}
+          onSave={vi.fn()}
+          onResetSettings={onResetSettings}
+          onExportDiagnostics={vi.fn()}
+          onCheckUpdate={vi.fn()}
+          onInstallUpdate={vi.fn()}
+        />
+      )
+    );
+
+    const dialog = container.querySelector<HTMLDialogElement>('dialog.settings-confirm-dialog')!;
+    expect(dialog).toBeTruthy();
+    expect(dialog.hasAttribute('open')).toBe(false);
+    expect(dialog.getAttribute('role')).toBeNull();
+    expect(dialog.getAttribute('aria-modal')).toBeNull();
+    expect(dialog.getAttribute('aria-labelledby')).toBeTruthy();
+    expect(dialog.getAttribute('aria-describedby')).toBeTruthy();
+    expect(dialog.textContent).toContain(
+      '将常规、外观、网络与桌宠设置恢复为推荐默认值（桌宠恢复默认开启），不会清空订阅、收藏节点、流量记录与云端绑定'
+    );
+
+    const triggerBtn = container.querySelector<HTMLButtonElement>('button.settings-action-reset')!;
+    const cancelBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent === '取消'
+    )!;
+    const confirmBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent === '确认恢复'
+    )!;
+    expect(cancelBtn.hasAttribute('autofocus')).toBe(true);
+
+    // Fallback path (jsdom without showModal): opens modal, focuses safe cancel button, cancel does not reset
+    await act(async () => triggerBtn.click());
+    expect(dialog.hasAttribute('open')).toBe(true);
+    expect(document.activeElement).toBe(cancelBtn);
+
+    await act(async () => cancelBtn.click());
+    expect(dialog.hasAttribute('open')).toBe(false);
+    expect(onResetSettings).not.toHaveBeenCalled();
+
+    // Confirm path invokes onResetSettings once and resets returnValue
+    await act(async () => triggerBtn.click());
+    await act(async () => confirmBtn.click());
+    expect(dialog.hasAttribute('open')).toBe(false);
+    expect(dialog.returnValue).toBe('');
+    expect(onResetSettings).toHaveBeenCalledTimes(1);
+
+    // Native showModal/close path: Esc-style close with empty returnValue must not trigger reset
+    const showModalSpy = vi.fn(() => {
+      dialog.setAttribute('open', '');
+    });
+    const closeSpy = vi.fn((val?: string) => {
+      if (val !== undefined) dialog.returnValue = val;
+      dialog.removeAttribute('open');
+      dialog.dispatchEvent(new Event('close'));
+    });
+    dialog.showModal = showModalSpy;
+    dialog.close = closeSpy;
+
+    await act(async () => triggerBtn.click());
+    expect(showModalSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      dialog.removeAttribute('open');
+      dialog.dispatchEvent(new Event('close'));
+    });
+    expect(onResetSettings).toHaveBeenCalledTimes(1);
   });
 
   it('wires tab aria-controls to tabpanel and renders unified CloudTab footer across opt-in and account views', async () => {

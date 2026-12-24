@@ -10,7 +10,8 @@ import {
   filterConnections,
   formatConnectionDuration,
   isDirectConnection,
-  resolveConnectionExit
+  resolveConnectionExit,
+  validateUserRuleInput
 } from '../../src/renderer/pages/Connections';
 import type { ActiveConnection, ConnectionsSnapshot } from '../../src/shared/ipc';
 
@@ -40,9 +41,48 @@ describe('Connections helpers', () => {
       exit: '日本 01',
       fullChain: '节点选择 → 自动选择 → 日本 01'
     });
+    expect(resolveConnectionExit(['日本 01', '自动节点', '节点选择'])).toEqual({
+      exit: '日本 01',
+      fullChain: '节点选择 → 自动节点 → 日本 01'
+    });
+    expect(resolveConnectionExit(['自动节点', '新加坡 01'])).toEqual({
+      exit: '新加坡 01',
+      fullChain: '自动节点 → 新加坡 01'
+    });
     expect(resolveConnectionExit(['节点选择', '香港 01'])).toEqual({
       exit: '香港 01',
       fullChain: '节点选择 → 香港 01'
+    });
+  });
+
+  it('validates and normalizes manual custom rule inputs across all supported types', () => {
+    expect(validateUserRuleInput({ type: 'DOMAIN-SUFFIX', value: ' *.Example.COM. ', action: 'DIRECT' })).toEqual({
+      ok: true,
+      input: { type: 'DOMAIN-SUFFIX', value: 'example.com', action: 'DIRECT' }
+    });
+    expect(validateUserRuleInput({ type: 'DOMAIN', value: 'API.GitHub.com.', action: 'PROXY' })).toEqual({
+      ok: true,
+      input: { type: 'DOMAIN', value: 'api.github.com', action: 'PROXY' }
+    });
+    expect(validateUserRuleInput({ type: 'PROCESS-NAME', value: ' Steam.exe ', action: 'REJECT' })).toEqual({
+      ok: true,
+      input: { type: 'PROCESS-NAME', value: 'Steam.exe', action: 'REJECT' }
+    });
+
+    expect(validateUserRuleInput({ type: 'DOMAIN-SUFFIX', value: '   ', action: 'DIRECT' })).toMatchObject({
+      ok: false
+    });
+    expect(validateUserRuleInput({ type: 'DOMAIN-SUFFIX', value: 'bad domain.com', action: 'DIRECT' })).toMatchObject({
+      ok: false
+    });
+    expect(validateUserRuleInput({ type: 'DOMAIN', value: '1.1.1.1', action: 'DIRECT' })).toMatchObject({
+      ok: false
+    });
+    expect(validateUserRuleInput({ type: 'DOMAIN-SUFFIX', value: 'a.com,b.com', action: 'DIRECT' })).toMatchObject({
+      ok: false
+    });
+    expect(validateUserRuleInput({ type: 'PROCESS-NAME', value: '/usr/bin/curl', action: 'PROXY' })).toMatchObject({
+      ok: false
     });
   });
 
@@ -482,10 +522,140 @@ describe('Connections page polling and actions', () => {
       action: 'DIRECT'
     });
 
-    // Existing seed custom rule from readme preset can be removed cleanly
+    // Switch to 自定义规则 sub-tab to manage and delete existing seed custom rule
+    const rulesTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((tab) =>
+      tab.textContent?.includes('自定义规则')
+    )!;
+    await act(async () => rulesTab.click());
+    expect(rulesTab.getAttribute('aria-selected')).toBe('true');
+
     const removeSeedBtn = container.querySelector<HTMLButtonElement>('button[aria-label="删除规则 internal.corp"]');
     expect(removeSeedBtn).toBeTruthy();
     await act(async () => removeSeedBtn?.click());
     expect(onRemoveUserRule).toHaveBeenCalledWith('demo-rule-seed-1');
+  });
+
+  it('supports accessible dual sub-tabs, custom rule creation/validation/deletion, and empty-state guidance', async () => {
+    vi.useFakeTimers();
+    setDocumentHidden(false);
+    const snapshot = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const getConnections = vi.fn(async (): Promise<ConnectionsSnapshot> => ({
+      uploadTotal: 0,
+      downloadTotal: 0,
+      connections: []
+    }));
+    const onAddUserRule = vi.fn(async () => true);
+    const onRemoveUserRule = vi.fn(async () => true);
+
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { getConnections } });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    const renderWithRules = (rules = snapshot.userRules) =>
+      act(async () =>
+        root?.render(
+          <Connections
+            snapshot={{ ...snapshot, userRules: rules }}
+            onAddUserRule={onAddUserRule}
+            onRemoveUserRule={onRemoveUserRule}
+          />
+        )
+      );
+
+    await renderWithRules([]);
+
+    const tablist = container.querySelector<HTMLElement>('[role="tablist"]')!;
+    const tabs = [...tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs).toHaveLength(2);
+    expect(tabs[0].textContent).toContain('活动连接');
+    expect(tabs[1].textContent).toContain('自定义规则');
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+    expect(tabs[1].getAttribute('aria-selected')).toBe('false');
+
+    const initialPanel = container.querySelector<HTMLElement>('[role="tabpanel"]')!;
+    expect(tabs[0].getAttribute('aria-controls')).toBe(initialPanel.id);
+    expect(initialPanel.getAttribute('aria-labelledby')).toBe(tabs[0].id);
+    expect(getConnections).toHaveBeenCalledTimes(1);
+
+    // ArrowRight switches focus and selection to 自定义规则 and pauses polling
+    tabs[0].focus();
+    await act(async () => {
+      tabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tabs[1]);
+
+    const rulesPanel = container.querySelector<HTMLElement>('[role="tabpanel"]')!;
+    expect(tabs[1].getAttribute('aria-controls')).toBe(rulesPanel.id);
+    expect(rulesPanel.getAttribute('aria-labelledby')).toBe(tabs[1].id);
+
+    await act(async () => vi.advanceTimersByTimeAsync(3600));
+    expect(getConnections).toHaveBeenCalledTimes(1);
+
+    // Empty state explains next steps and offers a button back to 活动连接
+    expect(container.textContent).toContain('暂无自定义规则');
+    expect(container.textContent).toContain('查看活动连接');
+
+    // Validation error on invalid domain
+    const typeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="规则类型"]')!;
+    const valueInput = container.querySelector<HTMLInputElement>('input[aria-label="规则匹配值"]')!;
+    const submitBtn = container.querySelector<HTMLButtonElement>('button.connections-rule-submit')!;
+    const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    const selectSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+
+    await act(async () => {
+      inputSetter?.call(valueInput, '192.168.1.1');
+      valueInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => submitBtn.click());
+    expect(onAddUserRule).not.toHaveBeenCalled();
+    expect(valueInput.getAttribute('aria-invalid')).toBe('true');
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('不支持 IP');
+
+    // Valid PROCESS-NAME rule with REJECT action
+    const rejectRadio = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
+      (btn) => btn.textContent === '拦截'
+    )!;
+    await act(async () => {
+      selectSetter?.call(typeSelect, 'PROCESS-NAME');
+      typeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      inputSetter?.call(valueInput, 'AdApp.exe');
+      valueInput.dispatchEvent(new Event('input', { bubbles: true }));
+      rejectRadio.click();
+    });
+    expect(rejectRadio.getAttribute('aria-checked')).toBe('true');
+
+    await act(async () => submitBtn.click());
+    expect(onAddUserRule).toHaveBeenCalledWith({
+      type: 'PROCESS-NAME',
+      value: 'AdApp.exe',
+      action: 'REJECT'
+    });
+    expect(valueInput.value).toBe('');
+
+    // Render with populated rules list and test display + deletion
+    await renderWithRules([
+      { id: 'r-proc', type: 'PROCESS-NAME', value: 'AdApp.exe', action: 'REJECT' },
+      { id: 'r-exact', type: 'DOMAIN', value: 'api.example.com', action: 'PROXY' }
+    ]);
+    expect(container.textContent).toContain('进程名');
+    expect(container.textContent).toContain('PROCESS-NAME');
+    expect(container.textContent).toContain('AdApp.exe');
+    expect(container.textContent).toContain('精确域名');
+    expect(container.textContent).toContain('api.example.com');
+
+    const deleteExactBtn = container.querySelector<HTMLButtonElement>('button[aria-label="删除规则 api.example.com"]')!;
+    await act(async () => deleteExactBtn.click());
+    expect(onRemoveUserRule).toHaveBeenCalledExactlyOnceWith('r-exact');
+
+    // ArrowLeft navigates back to 活动连接 and resumes polling
+    tabs[1].focus();
+    await act(async () => {
+      tabs[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+    expect(getConnections).toHaveBeenCalledTimes(2);
   });
 });

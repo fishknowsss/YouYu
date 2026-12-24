@@ -4,13 +4,13 @@
   --settings-footer-height: 52px;
   --settings-footer-row-height: 34px;
   --settings-action-width: 112px;
-  --settings-control-width: 236px;
+  --settings-control-width: 248px;
   --settings-row-height: 48px;
   --settings-row-padding-x: 14px;
   align-self: stretch;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
   min-height: 0;
   height: 100%;
@@ -147,8 +147,27 @@
   overscroll-behavior: contain;
 }
 
+.settings-network-tab {
+  --settings-row-height: 44px;
+}
+
+.settings-network-tab .settings-item-row {
+  padding-block: 4px;
+}
+
+.settings-network-tab .settings-item-copy {
+  gap: 1px;
+}
+
+.settings-network-tab .settings-item-copy strong {
+  line-height: 17px;
+}
+
+.settings-network-tab .settings-item-copy > span {
+  line-height: 15px;
+}
+
 .settings-group,
-.settings-rules-chips,
 .subscription-editor,
 .cloud-tab-main {
   scrollbar-width: thin;
@@ -157,14 +176,12 @@
 
 @supports not (scrollbar-color: auto) {
   .settings-group,
-  .settings-rules-chips,
   .subscription-editor,
   .cloud-tab-main {
     scrollbar-width: auto;
   }
 
   .settings-group::-webkit-scrollbar,
-  .settings-rules-chips::-webkit-scrollbar,
   .subscription-editor::-webkit-scrollbar,
   .cloud-tab-main::-webkit-scrollbar {
     width: 8px;
@@ -172,14 +189,12 @@
   }
 
   .settings-group::-webkit-scrollbar-track,
-  .settings-rules-chips::-webkit-scrollbar-track,
   .subscription-editor::-webkit-scrollbar-track,
   .cloud-tab-main::-webkit-scrollbar-track {
     background: transparent;
   }
 
   .settings-group::-webkit-scrollbar-thumb,
-  .settings-rules-chips::-webkit-scrollbar-thumb,
   .subscription-editor::-webkit-scrollbar-thumb,
   .cloud-tab-main::-webkit-scrollbar-thumb {
     border: 2px solid transparent;
@@ -210,45 +225,6 @@
 
 .settings-item-row:last-child {
   border-bottom: 0;
-}
-
-.settings-rules-row {
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: center;
-  gap: 6px;
-}
-
-.settings-rules-row.has-rules {
-  padding-top: 8px;
-  padding-bottom: 8px;
-}
-
-.settings-rules-head {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.settings-rules-count {
-  flex: none;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 16px;
-  font-variant-numeric: tabular-nums;
-}
-
-.settings-rules-chips {
-  min-width: 0;
-  max-height: 54px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 .settings-item-copy {
@@ -949,6 +925,100 @@
   align-self: end;
   min-width: 0;
   height: var(--settings-control-height);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-action-reset {
+  flex: none;
+  min-width: 102px;
+  padding: 0 11px;
+  color: var(--ink-soft);
+}
+
+.settings-action-reset:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+/* Native confirmation modal dialog for resetting settings */
+.settings-confirm-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+.settings-confirm-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgb(20 16 30 / 34%);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+:where([data-theme='dark']) .settings-confirm-dialog::backdrop {
+  background: rgb(8 7 12 / 56%);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .settings-confirm-dialog::backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+.settings-confirm-dialog[open] {
+  width: min(404px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  margin: auto;
+  padding: 18px 20px 16px;
+  border: 1px solid var(--mac-btn-border, var(--line-strong));
+  border-radius: var(--radius-panel, 16px);
+  background: var(--mac-floating-surface, var(--panel));
+  color: var(--ink);
+  box-shadow: var(--mac-floating-shadow, 0 14px 36px rgb(20 16 30 / 18%));
+  display: grid;
+  gap: 10px;
+}
+
+.settings-confirm-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.settings-confirm-body {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.55;
+}
+
+.settings-confirm-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.settings-confirm-actions button {
+  min-width: 78px;
+}
+
+.settings-confirm-dialog .settings-confirm-actions .settings-confirm-danger {
+  color: var(--mac-danger-btn-color, var(--danger));
+  background: var(--mac-danger-btn-bg, var(--danger-soft));
+  border: 1px solid var(--mac-danger-btn-border, color-mix(in srgb, var(--danger) 36%, var(--line)));
+  box-shadow: var(--mac-danger-btn-shadow, none);
+}
+
+.settings-confirm-dialog .settings-confirm-actions .settings-confirm-danger:hover:not(:disabled) {
+  color: var(--mac-danger-btn-color, var(--danger));
+  background: var(--mac-danger-btn-bg-hover, var(--danger-soft-hover));
+  border-color: var(--danger);
 }
 
 .update-row {
@@ -1452,7 +1522,7 @@
   z-index: 1;
   height: 100%;
   min-width: 0;
-  padding: 0 8px;
+  padding: 0 6px;
   border: 0;
   border-radius: var(--radius-pill, 6px);
   background: transparent;

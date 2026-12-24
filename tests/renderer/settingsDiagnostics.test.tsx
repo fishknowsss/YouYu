@@ -87,6 +87,38 @@ describe('settings diagnostic export', () => {
     const generalHtml = renderSettings('', createSnapshot(37), 'general');
     expect(generalHtml).toContain('class="secondary-button settings-footer-action settings-action-update"');
     expect(generalHtml).toContain('>检查更新</button>');
+    expect(generalHtml).toContain('class="secondary-button settings-footer-action settings-action-reset"');
+    expect(generalHtml).toContain('>恢复推荐默认</button>');
+    expect(generalHtml).toContain('桌面宠物');
+    expect(generalHtml).toContain('<dialog class="settings-confirm-dialog"');
+    expect(generalHtml).not.toContain('role="dialog"');
+    expect(generalHtml).not.toContain('aria-modal');
+
+    expect(html).toContain('测速目标');
+    expect(html).toContain('测速超时');
+    expect(html).not.toContain('自定义规则');
+  });
+
+  it('shows a disabled in-progress reset action on general settings', () => {
+    const html = renderToStaticMarkup(
+      <Settings
+        snapshot={createSnapshot(0)}
+        activeTab="general"
+        busy
+        operationKind="reset-settings"
+        message={emptyActionMessage}
+        onRepair={vi.fn()}
+        onSave={vi.fn()}
+        onResetSettings={vi.fn()}
+        onExportDiagnostics={vi.fn()}
+        onCheckUpdate={vi.fn()}
+        onInstallUpdate={vi.fn()}
+      />
+    );
+
+    expect(html).toMatch(
+      /<button type="button" class="secondary-button settings-footer-action settings-action-reset" disabled="">恢复中<\/button>/
+    );
   });
 
   it('shows a disabled in-progress export action', () => {
