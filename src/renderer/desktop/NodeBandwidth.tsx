@@ -139,9 +139,10 @@ export function BandwidthResults({ snapshot, children }: { snapshot: AppSnapshot
 }
 
 function formatMbps(mbps: number) {
-  if (mbps >= 1000) return (mbps / 1000).toFixed(1) + ' Gbps';
-  if (mbps >= 100) return Math.round(mbps) + ' Mbps';
-  return mbps >= 0.1 ? mbps.toFixed(1) + ' Mbps' : '<0.1 Mbps';
+  if (mbps < 0.1) return '<0.1 Mbps';
+  const gigabit = Math.round(mbps) >= 1000;
+  const value = gigabit ? mbps / 1000 : mbps;
+  return value.toFixed(Math.round(value) >= 100 ? 0 : 1) + (gigabit ? ' Gbps' : ' Mbps');
 }
 
 function Elapsed({ started }: { started: number }) {
@@ -184,13 +185,13 @@ function BandwidthIcon({ testing }: { testing: boolean }) {
   );
 }
 
-export function CurrentBandwidth({ snapshot }: { snapshot: AppSnapshot }) {
+export function CurrentBandwidth({ snapshot, iconOnly }: { snapshot: AppSnapshot; iconOnly?: boolean }) {
   const results = useContext(BandwidthContext);
-  const button = <NodeBandwidth nodeName={null} disabled={snapshot.status !== 'running'} />;
+  const button = <NodeBandwidth nodeName={null} disabled={snapshot.status !== 'running'} iconOnly={iconOnly} />;
   return results ? button : <BandwidthResults snapshot={snapshot}>{button}</BandwidthResults>;
 }
 
-type ButtonProps = { nodeName: Target; disabled: boolean };
+type ButtonProps = { nodeName: Target; disabled: boolean; iconOnly?: boolean };
 
 export function NodeBandwidth(props: ButtonProps) {
   const context = useContext(BandwidthContext);
@@ -208,6 +209,7 @@ const budget = '最多下载 10 MB 正文，建连和 TLS 另有开销';
 function BandwidthButton({
   nodeName,
   disabled,
+  iconOnly,
   store,
   currentNode
 }: ButtonProps & { store: BandwidthStore; currentNode: Target }) {
@@ -237,7 +239,19 @@ function BandwidthButton({
     label += `，当前 ${reading}` + (current ? '，' + route : '');
   }
   const unavailable = disabled || !!task || typeof window === 'undefined' || !window.youyu?.testNodeBandwidth;
-  return (
+  const value = testing ? (
+    task.stopping ? (
+      '取消中'
+    ) : (
+      <>
+        {!iconOnly && '取消 '}
+        <Elapsed started={task.started} />
+      </>
+    )
+  ) : (
+    reading
+  );
+  const button = (
     <button
       type="button"
       className={[
@@ -254,17 +268,14 @@ function BandwidthButton({
       onClick={() => (testing ? store.cancel() : void store.start(nodeName, currentNode))}
     >
       <BandwidthIcon testing={testing} />
-      {testing ? (
-        task.stopping ? (
-          '取消中'
-        ) : (
-          <>
-            取消 <Elapsed started={task.started} />
-          </>
-        )
-      ) : (
-        <span className="node-metric-value">{reading || '测带宽'}</span>
-      )}
+      {!iconOnly && <span className="node-metric-value">{value || '测带宽'}</span>}
     </button>
+  );
+  if (!iconOnly) return button;
+  return (
+    <span className="bandwidth-indicator">
+      <span role="status">{value}</span>
+      {button}
+    </span>
   );
 }

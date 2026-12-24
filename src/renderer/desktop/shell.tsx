@@ -64,11 +64,46 @@ export function installDesktopShell(mode: UsageMode, scale: number, resize: Desk
   root.style.setProperty('--mac-professional-scale', String(scale));
   root.dataset.youyuMode = mode;
   if (mode === 'advanced') fitProfessionalLayout(scale);
-  window.addEventListener('resize', () => {
+  const fit = () => {
     if (root.dataset.youyuMode === 'advanced' && !('youyuResizing' in root.dataset)) {
       fitProfessionalLayout(scale);
     }
+  };
+  let paint = 0;
+  let fallback = 0;
+  const cancel = () => {
+    cancelAnimationFrame(paint);
+    clearTimeout(fallback);
+  };
+  const reveal = () => {
+    cancel();
+    fit();
+    delete root.dataset.youyuViewport;
+  };
+  window.addEventListener('resize', () => {
+    fit();
+    if (root.dataset.youyuViewport === 'out') root.dataset.youyuViewport = 'moving';
   });
+  document.addEventListener('visibilitychange', reveal);
+  return (target: { width: number; height: number } | null) => {
+    cancel();
+    if (document.hidden || reducedMotion()) return reveal();
+    // AppKit reports the start of a Space change. WebView2 can already
+    // be at the destination by the time the native notification arrives.
+    const matches = () =>
+      target && Math.abs(innerWidth - target.width) <= 1 && Math.abs(innerHeight - target.height) <= 1;
+    if (matches() && !root.dataset.youyuViewport) return fit();
+    root.dataset.youyuViewport = target ? 'moving' : 'out';
+    fallback = window.setTimeout(reveal, target ? 350 : 1200);
+    if (!target) return;
+    let stable = 0;
+    const settle = () => {
+      stable = matches() ? stable + 1 : 0;
+      if (stable >= 2) reveal();
+      else paint = requestAnimationFrame(settle);
+    };
+    paint = requestAnimationFrame(settle);
+  };
 }
 
 export function setDesktopUsageMode(mode: unknown, apply: () => void) {

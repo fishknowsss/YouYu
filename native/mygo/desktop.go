@@ -119,6 +119,8 @@ type Desktop struct {
 	lastMonitor          int64
 	mode                 string
 	modeBeforeExpand     string
+	modeFrameInterrupted bool
+	viewportPending      func() bool
 	frame                *frameMotion
 	mainReady            bool
 	mainShowPending      bool

@@ -299,6 +299,12 @@ type RuntimeConnectionStats struct {
 	Metadata *RuntimeConnectionMetadata `json:"metadata,omitempty"`
 }
 
+type RateSample struct {
+	At   int64 `json:"at"`
+	Down int64 `json:"down"`
+	Up   int64 `json:"up"`
+}
+
 type RuntimeStats struct {
 	SampledAt         int64 `json:"sampledAt,omitempty"`
 	ActiveConnections int   `json:"activeConnections"`

@@ -211,6 +211,17 @@ b.click();return true;`); err != nil {
 	if err := until(`return ` + ready + ` && document.querySelector('.node.active .node-main')?.textContent.includes('Live Direct')`); err != nil {
 		return fmt.Errorf("live node catalogue: %w", err)
 	}
+	if err := until(`
+const tabs=document.querySelector(".node-region-tabs");
+if(!tabs || tabs.scrollWidth>tabs.clientWidth+1) return false;
+const group=tabs.getBoundingClientRect();
+return [...tabs.querySelectorAll("button")].every(b=>{
+ const r=b.getBoundingClientRect();
+ return r.left>=group.left-1 && r.right<=group.right+1 && b.scrollWidth<=b.clientWidth+1 && b.scrollHeight<=b.clientHeight+1;
+});`); err != nil {
+		sizes, _ := nativeEval(desktop.main, `return [...document.querySelectorAll('.node-region-tabs,.node-region-tabs button')].map(e=>[e.clientWidth,e.scrollWidth,e.clientHeight,e.scrollHeight,e.getBoundingClientRect().left])`)
+		return fmt.Errorf("region filter viewport did not fit: %w (%v)", err, sizes)
+	}
 	if err := check("route selection", `
 const b=document.querySelectorAll('.node-main')[1];
 if(b.disabled||!b.textContent.includes("Local 001")) return false;

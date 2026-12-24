@@ -1,4 +1,3 @@
-import { CurrentBandwidth } from '../desktop/NodeBandwidth';
 import { memo, useDeferredValue, useMemo, useState } from 'react';
 import type { AppSnapshot, StrategyKey } from '../../shared/ipc';
 import { hasActiveSubscriptionSource } from '../../shared/subscription';
@@ -184,7 +183,6 @@ function NodeSelectView({
                   </span>
                 </div>
               )}
-              <CurrentBandwidth snapshot={snapshot} />
               {showAutoButton && (
                 <button
                   type="button"

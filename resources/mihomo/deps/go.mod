@@ -146,3 +146,10 @@ require (
 
 // for https://github.com/golang/protobuf/issues/1704
 replace google.golang.org/protobuf => github.com/metacubex/protobuf-go v0.0.0-20260306035419-7ceee0674686
+
+// Constrain test-only edges without overriding future upstream upgrades.
+replace (
+	github.com/cilium/ebpf v0.12.3 => github.com/cilium/ebpf v0.22.0
+	github.com/yuin/goldmark v1.4.13 => github.com/yuin/goldmark v1.8.8
+	google.golang.org/grpc v1.64.1 => google.golang.org/grpc v1.86.0
+)

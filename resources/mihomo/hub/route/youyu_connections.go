@@ -171,15 +171,16 @@ type waitingConnection struct {
 }
 
 type connectionSummary struct {
-	SampledAt   int64               `json:"sampledAt"`
-	Release     *releaseTransfer    `json:"release,omitempty"`
-	FailedGroup string              `json:"failedGroup,omitempty"`
-	FailedAt    int64               `json:"failedAt,omitempty"`
-	Upload      int64               `json:"uploadTotal"`
-	Download    int64               `json:"downloadTotal"`
-	Active      int                 `json:"activeConnections"`
-	Waiting     []waitingConnection `json:"waiting,omitempty"`
-	Selected    map[string]string   `json:"selected,omitempty"`
+	Rates       []statistic.RateSample `json:"rates,omitempty"`
+	SampledAt   int64                  `json:"sampledAt"`
+	Release     *releaseTransfer       `json:"release,omitempty"`
+	FailedGroup string                 `json:"failedGroup,omitempty"`
+	FailedAt    int64                  `json:"failedAt,omitempty"`
+	Upload      int64                  `json:"uploadTotal"`
+	Download    int64                  `json:"downloadTotal"`
+	Active      int                    `json:"activeConnections"`
+	Waiting     []waitingConnection    `json:"waiting,omitempty"`
+	Selected    map[string]string      `json:"selected,omitempty"`
 }
 
 // Keep only the newest transfer on the managed release route. Never send
@@ -205,7 +206,10 @@ func (s *connectionSummary) observeRelease(md *C.Metadata, chain C.Chain, start 
 func getConnectionSummary(w http.ResponseWriter, r *http.Request) {
 	sample := r.URL.Query().Get("sample")
 	result := readDesktopUsage(sample == "1")
-	if sample == "final" {
+	switch sample {
+	case "rates":
+		result.Rates = statistic.DefaultManager.RecentRates(result.SampledAt)
+	case "final":
 		result.readSelection()
 	}
 	render.JSON(w, r, result)

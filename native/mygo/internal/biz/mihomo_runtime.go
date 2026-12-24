@@ -1315,6 +1315,7 @@ func (m *MihomoProcess) fullCurrentNode(ctx context.Context) (string, error) {
 // response. Keep it out of UI snapshots and never fetch the global socket list.
 type controllerStats struct {
 	RuntimeStats
+	Rates       []RateSample             `json:"rates"`
 	Release     *releaseTransfer         `json:"release"`
 	FailedGroup string                   `json:"failedGroup"`
 	FailedAt    int64                    `json:"failedAt"`

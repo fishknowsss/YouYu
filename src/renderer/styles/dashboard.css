@@ -884,11 +884,8 @@
   margin-left: auto;
   font-size: 14px;
   line-height: 20px;
-  color: var(--pro-down-ink);
-}
-
-.telemetry-rate-item.is-up .telemetry-rate-value {
-  color: var(--pro-up-ink);
+  font-weight: 600;
+  color: var(--ink);
 }
 
 @media (forced-colors: active) {
@@ -1886,7 +1883,6 @@
 .node-subbar {
   min-width: 0;
   display: flex;
-  align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
@@ -1902,7 +1898,9 @@
 
 .node-auto-button {
   flex: none;
-  height: 26px;
+  align-self: stretch;
+  margin-block: 1px;
+  min-height: 26px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2013,6 +2011,23 @@
   border-radius: var(--radius-full, 999px);
   background: var(--accent-soft);
   overflow: hidden;
+}
+
+@container node-panel (width < 1024px) {
+  .node-region-tabs:has(> :nth-child(6)) > button {
+    flex-direction: column;
+    justify-content: center;
+    width: clamp(50px, 7cqi, 72px);
+    height: 34px;
+    padding: 0;
+    gap: 2px;
+  }
+
+  .node-test-progress {
+    flex-direction: column;
+    gap: 3px;
+    line-height: 14px;
+  }
 }
 
 .node-test-track > span {

@@ -122,7 +122,7 @@ func TestLiveSessionStats(t *testing.T) {
 		t.Fatal("invalid controller clock", stats.SampledAt, totals.SampledAt)
 	}
 	totals.SampledAt = stats.SampledAt
-	if totals.RuntimeStats != stats.RuntimeStats || totals.Selected != nil || totals.Waiting != nil {
+	if totals.RuntimeStats != stats.RuntimeStats || totals.Selected != nil || totals.Waiting != nil || totals.Rates != nil || stats.Rates != nil {
 		t.Fatal("ordinary totals differ from sample", totals.RuntimeStats, stats.RuntimeStats)
 	}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -144,6 +144,31 @@ func TestLiveSessionStats(t *testing.T) {
 	}
 	if result.code != 200 || result.body != "loc=JP\n" || result.route.Rule != "IPCIDR" || result.route.RulePayload != "127.0.0.0/8" || !slices.Equal(result.route.Chains, []string{"DIRECT"}) {
 		t.Fatalf("TLS route not identified: %+v", result)
+	}
+}
+
+func TestLiveBackgroundRates(t *testing.T) {
+	t.Parallel()
+	m, _ := activeSessions(t, 1)
+	// No UI reads between establishing the connection and the first two ticks.
+	time.Sleep(2100 * time.Millisecond)
+	deadline := time.Now().Add(4 * time.Second)
+	for {
+		stats, err := m.readSummary(t.Context(), "?sample=rates")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(stats.Rates) >= 2 {
+			first, last := stats.Rates[0], stats.Rates[len(stats.Rates)-1]
+			if first.At >= last.At || last.At > stats.SampledAt || stats.Selected != nil || stats.Waiting != nil {
+				t.Fatal("expected chronological history without route or connection details", stats.Rates)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("missing background history", stats.Rates)
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
 }
 

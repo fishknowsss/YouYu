@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
 import { testPetApi } from './helpers/petApi';
 import { PetApp } from '../../site/PetApp';
+import { HomeNetworkOverview } from '../../src/renderer/components/HomeNetworkOverview';
 import { BandwidthResults, CurrentBandwidth, NodeBandwidth } from '../../src/renderer/desktop/NodeBandwidth';
 import { NodeSelect } from '../../src/renderer/pages/NodeSelect';
 import { PetPreviewPage } from '../../src/renderer/pages/PetPreviewPage';
@@ -105,7 +106,9 @@ describe('testing interactions', () => {
       .fn()
       .mockReturnValueOnce(pending.promise)
       .mockReturnValueOnce(cancelled.promise)
-      .mockResolvedValueOnce({ nodeName: 'DIRECT', mbps: 0.04 });
+      .mockResolvedValueOnce({ nodeName: 'DIRECT', mbps: 0.04 })
+      .mockResolvedValueOnce({ nodeName: 'DIRECT', mbps: 123499 })
+      .mockRejectedValueOnce(new Error('测速超时'));
     const cancelOperation = vi.fn(async (_id: string) => true);
     Object.defineProperty(window, 'youyu', {
       configurable: true,
@@ -122,7 +125,7 @@ describe('testing interactions', () => {
               <TestPage snapshot={snapshot} />
             ) : (
               <>
-                <CurrentBandwidth snapshot={snapshot} />
+                <HomeNetworkOverview snapshot={snapshot} phase="running" rateHistory={[]} />
                 {base.nodes.map((node) => (
                   <NodeBandwidth key={node.name} nodeName={node.name} disabled={false} />
                 ))}
@@ -132,6 +135,7 @@ describe('testing interactions', () => {
         )
       );
     const current = () => container.querySelector<HTMLButtonElement>('.current-bandwidth')!;
+    const result = () => container.querySelector('.telemetry-header [role="status"]')?.textContent;
     const row = (index: number) => container.querySelectorAll<HTMLButtonElement>('.node-bw-btn')[index];
     await show(automatic, true);
     await act(async () => {
@@ -141,10 +145,15 @@ describe('testing interactions', () => {
     expect(probe).toHaveBeenCalledExactlyOnceWith(null, 4, expect.objectContaining({ requestId: expect.any(String) }));
     await show(automatic);
     expect(current().getAttribute('aria-busy')).toBe('true');
+    expect(current().getAttribute('aria-label')).toContain('取消');
+    expect(current().textContent).toBe('');
+    expect(current().querySelector('svg')).toBeTruthy();
+    expect(result()).toMatch(/s$/);
     expect(row(0).getAttribute('aria-busy')).toBeNull();
     expect(row(1).disabled).toBe(true);
     await act(async () => pending.resolve({ nodeName: '香港 01', mbps: 1030, shortSample: true }));
-    expect(current().textContent).toBe('1.0 Gbps');
+    expect(current().textContent).toBe('');
+    expect(result()).toBe('1.0 Gbps');
     expect(current().title).toContain('香港 01');
     expect(current().title).toContain('采样较短');
     expect(row(0).textContent).toBe('测带宽');
@@ -152,7 +161,9 @@ describe('testing interactions', () => {
     await show(automatic, true);
     expect(current().textContent).toBe('1.0 Gbps');
     await show({ ...automatic, strategy: 'auto' });
-    expect(current().textContent).toBe('测带宽');
+    expect(current().getAttribute('aria-label')).toBe('测试 当前线路 带宽');
+    expect(current().textContent).toBe('');
+    expect(result()).toBe('');
     expect(row(1).textContent).toBe('1.0 Gbps');
     await act(async () => row(0).click());
     await show({ ...automatic, strategy: 'auto' }, true);
@@ -162,16 +173,26 @@ describe('testing interactions', () => {
       current().click();
     });
     expect(cancelOperation).toHaveBeenCalledExactlyOnceWith(probe.mock.calls[1][2].requestId);
+    await show({ ...automatic, strategy: 'auto' });
+    expect(current().disabled).toBe(true);
+    expect(result()).toBe('取消中');
     await act(async () => cancelled.resolve({ nodeName: '日本 01', mbps: 50 }));
     await show({ ...automatic, mode: 'direct' });
     expect(row(0).textContent).toBe('测带宽');
     await act(async () => current().click());
-    expect(current().textContent).toBe('<0.1 Mbps');
+    expect(result()).toBe('<0.1 Mbps');
     expect(current().getAttribute('aria-label')).toContain('直连');
+    await act(async () => current().click());
+    expect(result()).toBe('123 Gbps');
+    await act(async () => current().click());
+    expect(result()).toBe('失败');
+    expect(current().title).toContain('测速超时');
     expect(row(1).textContent).toBe('1.0 Gbps');
     await show({ ...automatic, activeSubscriptionId: 'different' });
     expect(row(1).textContent).toBe('测带宽');
-    expect(current().textContent).toBe('测带宽');
+    expect(current().getAttribute('aria-label')).toBe('测试 当前线路 带宽');
+    expect(current().textContent).toBe('');
+    expect(result()).toBe('');
   });
 
   it('keeps named readings when selecting another node and replaces stale manual-route results on failure', async () => {

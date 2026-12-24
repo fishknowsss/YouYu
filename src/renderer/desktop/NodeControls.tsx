@@ -19,7 +19,6 @@ const regionMatchers: Array<{ key: string; label: string; pattern: RegExp }> = [
   { key: 'jp', label: '日本', pattern: /日本|japan|tokyo|osaka|🇯🇵|\bjp\b|jp[-_\s\d]/i },
   { key: 'sg', label: '新加坡', pattern: /新加坡|狮城|singapore|🇸🇬|\bsg\b|sg[-_\s\d]/i },
   { key: 'us', label: '美国', pattern: /美国|美國|america|los\s*angeles|san\s*jose|seattle|🇺🇸|\busa?\b|us[-_\s\d]/i },
-  { key: 'kr', label: '韩国', pattern: /韩国|韓國|korea|seoul|🇰🇷|\bkr\b|kr[-_\s\d]/i },
   {
     key: 'eu',
     label: '欧洲',

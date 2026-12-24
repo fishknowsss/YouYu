@@ -12,7 +12,6 @@ import {
   projectGeo,
   WorldRouteMap
 } from '../../src/renderer/components/WorldRouteMap';
-import { nextRateSample, type ThroughputBuffer } from '../../src/renderer/hooks/useThroughput';
 import { formatBytes, formatTransferRate } from '../../src/renderer/desktop/updatePresentation';
 import { EasyHome } from '../../src/renderer/pages/EasyHome';
 import { validSubscriptionURL } from '../../src/shared/subscription';
@@ -23,7 +22,7 @@ import {
   formatSubscriptionInfo,
   inferSubscriptionCycleDays
 } from '../../src/renderer/utils/subscriptionInfo';
-import type { ActiveConnection, AppSnapshot, RuntimeStats } from '../../src/shared/ipc';
+import type { ActiveConnection, AppSnapshot, RateSample } from '../../src/shared/ipc';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -149,14 +148,6 @@ describe('ProHome top control bar and PowerButton transitions', () => {
     for (const value of ['http://example.org/sub', 'https://', 'https://user@example.org', 'https://example.org/#a']) {
       expect(validSubscriptionURL(value)).toBe(false);
     }
-  });
-
-  it('calculates elapsed rates without bridging sleep or a counter reset', () => {
-    const prev = { activeConnections: 0, downloadTotal: 100, uploadTotal: 100, sampledAt: 500 };
-    const next = { ...prev, downloadTotal: 400, uploadTotal: 250, sampledAt: 2000 };
-    expect(nextRateSample(prev, next)).toEqual({ at: 2000, down: 200, up: 100 });
-    expect(nextRateSample(prev, { ...next, sampledAt: 50000 })).toBeUndefined();
-    expect(nextRateSample(prev, { ...next, uploadTotal: 1 })).toBeUndefined();
   });
 
   it('animates PowerButton through starting -> just-connected micro-feedback -> steady running, and handles cancel & stopping', async () => {
@@ -426,21 +417,19 @@ describe('WorldRouteMap adaptive zoom and proportional markers', () => {
 
 describe('HomeNetworkOverview live throughput', () => {
   const runtime = { activeConnections: 1, uploadTotal: 0, downloadTotal: 0, downloadPerSecond: 789 };
-  const reading = (downloadTotal: number) => ({ ...runtime, sampledAt: Date.now(), downloadTotal });
+  const reading = (down: number, secondsAgo = 0): RateSample => ({ at: Date.now() - secondsAgo * 1000, down, up: 0 });
 
-  async function mount(getThroughput: () => Promise<RuntimeStats>) {
+  async function mount(getThroughput: () => Promise<RateSample[]>) {
     vi.useFakeTimers();
     const snapshot = await createBaseSnapshot({ status: 'running', runtime });
     Object.defineProperty(window, 'youyu', { configurable: true, value: { getThroughput } });
-    const throughput: ThroughputBuffer = { samples: [] };
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    const home = <ProHome {...createProHomeProps(snapshot, { throughput })} />;
+    const home = <ProHome {...createProHomeProps(snapshot)} />;
     await act(async () => root?.render(home));
     return {
       home,
-      throughput,
       down: () => container.querySelector('.is-down .telemetry-rate-value')?.textContent,
       peak: () => container.querySelector('.telemetry-scale')?.textContent,
       line: () => container.querySelector('.sparkline-down')?.getAttribute('d')
@@ -457,6 +446,8 @@ describe('HomeNetworkOverview live throughput', () => {
     expect(formatBytes(339.32135728)).toBe('339B');
     expect(formatTransferRate(1023.8)).toBe('1.0KB/s');
     expect(formatTransferRate(6.2 * 1024 ** 2)).toBe('6.2MB/s');
+    expect(formatTransferRate(999.99 * 1024 ** 2)).toBe('1000MB/s');
+    expect(formatTransferRate(1023.8 * 1024 ** 2)).toBe('1.0GB/s');
     expect(formatBytes(3 * 1024 ** 4)).toBe('3.0TB');
     expect(computeChartCeiling(6.2 * 1024 ** 2)).toBe(8 * 1024 ** 2);
     expect(computeChartCeiling(11.4 * 1024 ** 2)).toBe(12 * 1024 ** 2);
@@ -490,10 +481,8 @@ describe('HomeNetworkOverview live throughput', () => {
   });
 
   it('expires failed reads after 60 seconds without resurrecting the snapshot speed', async () => {
-    let bytes = 0;
-    const read = vi.fn(async () => reading((bytes += 500)));
+    const read = vi.fn(async () => [reading(500)]);
     const { down, peak, line } = await mount(read);
-    await advance(1000);
     expect(down()).toBe('500B/s');
     read.mockRejectedValue(new Error('offline'));
     await advance(4000);
@@ -501,39 +490,45 @@ describe('HomeNetworkOverview live throughput', () => {
     expect(peak()).toBe('峰值 500B/s');
     await advance(56000);
     expect([down(), peak(), line()]).toEqual(['0B/s', '峰值 0B/s', undefined]);
-    read.mockImplementation(async () => reading((bytes += 32)));
-    await advance(2000);
+    read.mockImplementation(async () => [reading(32)]);
+    await advance(1000);
     expect(down()).toBe('32B/s');
   });
 
-  it('preserves short outages as gaps, keeps a measured zero and detects a reset across page changes', async () => {
-    let bytes = 0;
-    const read = vi.fn(async () => reading((bytes += 42)));
-    const { home, throughput, down, line } = await mount(read);
-    await advance(1000);
-    read.mockRejectedValueOnce(new Error('offline'));
-    await advance(3000);
-    expect(line()?.match(/M/g)).toHaveLength(2);
-    read.mockImplementation(async () => reading(bytes));
-    await advance(1000);
-    expect(throughput.samples.at(-1)?.down).toBe(0);
+  it('restores measured history on remount, including zeroes, without filling an actual sleep gap', async () => {
+    const read = vi.fn(async () => [reading(42)]);
+    const { home, down, peak, line } = await mount(read);
     await act(async () => root?.render(null));
-    const before = read.mock.calls.length;
-    await advance(5000);
-    expect(read).toHaveBeenCalledTimes(before);
-    bytes = 1;
+    await advance(9000);
+    expect(read).toHaveBeenCalledTimes(1);
+    read.mockResolvedValueOnce([reading(42, 9), reading(56, 8), reading(93, 2), reading(40, 1), reading(0)]);
     await act(async () => root?.render(home));
-    expect(throughput.samples).toEqual([]);
     expect(down()).toBe('0B/s');
+    expect(peak()).toBe('峰值 93B/s');
+    expect(line()?.match(/M/g)).toHaveLength(2);
+    expect(line()?.match(/C/g)).toHaveLength(3);
+    read.mockResolvedValueOnce([]);
+    await advance(1000);
     expect(line()).toBeUndefined();
+    expect(peak()).toBe('峰值 0B/s');
+  });
+
+  it('repairs a transient controller failure from the core’s continuous samples', async () => {
+    const read = vi.fn(async () => [reading(42)]);
+    const { down, line } = await mount(read);
+    read.mockRejectedValueOnce(new Error('offline'));
+    await advance(1000);
+    read.mockResolvedValueOnce([reading(42, 2), reading(120, 1), reading(65)]);
+    await advance(1000);
+    expect(down()).toBe('65B/s');
+    expect(line()?.match(/M/g)).toHaveLength(1);
+    expect(line()?.match(/C/g)).toHaveLength(2);
   });
 
   it('ages stalled reads without overlap and ignores a response from before suspension', async () => {
-    let finish!: (stats: RuntimeStats) => void;
-    const read = vi.fn<() => Promise<RuntimeStats>>().mockImplementation(async () => reading(1200));
-    const { down, peak, throughput } = await mount(read);
-    read.mockResolvedValueOnce({ ...reading(1800), sampledAt: Date.now() + 1000 });
-    await advance(1000);
+    let finish!: (stats: RateSample[]) => void;
+    const read = vi.fn(async () => [reading(600)]);
+    const { down, peak, line } = await mount(read);
     expect(down()).toBe('600B/s');
     read.mockImplementationOnce(
       () =>
@@ -543,7 +538,7 @@ describe('HomeNetworkOverview live throughput', () => {
     );
     await advance(5000);
     expect(down()).toBe('0B/s');
-    expect(read).toHaveBeenCalledTimes(3);
+    expect(read).toHaveBeenCalledTimes(2);
     const hidden = vi.spyOn(document, 'hidden', 'get');
     try {
       hidden.mockReturnValue(true);
@@ -551,14 +546,16 @@ describe('HomeNetworkOverview live throughput', () => {
         document.dispatchEvent(new Event('visibilitychange'));
       });
       await advance(60000);
-      expect(read).toHaveBeenCalledTimes(3);
+      expect(read).toHaveBeenCalledTimes(2);
       hidden.mockReturnValue(false);
+      read.mockImplementationOnce(async () => Array.from({ length: 60 }, (_, i) => reading(10 + i, 59 - i)));
       await act(async () => {
         document.dispatchEvent(new Event('visibilitychange'));
       });
-      await act(async () => finish(reading(500000)));
-      expect(throughput.counters?.downloadTotal).toBe(1200);
-      expect(peak()).toBe('峰值 0B/s');
+      await act(async () => finish([reading(500000)]));
+      expect(line()?.match(/C/g)).toHaveLength(59);
+      expect(peak()).toBe('峰值 69B/s');
+      expect(down()).toBe('69B/s');
     } finally {
       hidden.mockRestore();
     }

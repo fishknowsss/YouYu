@@ -760,22 +760,28 @@
 
 .traffic-readings {
   display: grid;
+  font-weight: 500;
   grid-template-columns: minmax(0, 1fr) auto;
   row-gap: 2px;
 }
 
 .traffic-readings strong {
   grid-column: 1 / -1;
-  font-size: 16px;
+  font-size: var(--font-size-body);
+  font-weight: 600;
   line-height: 20px;
   margin-bottom: 1px;
 }
 
-.traffic-viz-value.is-down {
+.traffic-viz-value {
+  color: var(--ink-soft);
+}
+
+.traffic-viz-value.is-down > span {
   color: var(--pro-down-ink);
 }
 
-.traffic-viz-value.is-up {
+.traffic-viz-value.is-up > span {
   color: var(--pro-up-ink);
 }
 

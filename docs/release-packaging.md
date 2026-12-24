@@ -23,6 +23,7 @@
 
 - 使用完整的 `npm audit` 和 `npm audit signatures` 检查锁文件及当前平台的包签名。桌面与官网会打包部分开发依赖，判断用户影响还需核对实际产物。
 - 核对 [内核依赖锁](../resources/mihomo/SOURCE.md) 和桌面 Go 模块。用 `govulncheck` 分别检查 `native/mygo` 和内核对应源码归档中的 `mihomo` 目录。内核采用 `CGO_ENABLED=0`、`-tags=with_gvisor` 和主程序目标 `.`，覆盖 darwin/arm64 和 windows/amd64。记录数据库日期，结合 `go version -m` 核对产物。裁剪符号的二进制可能只能报告模块级结果，用同版本源码复核调用范围。
+- 另查源码包的 `mihomo/test` 独立模块。纯测试包的源码扫描可能遗漏测试依赖，需用 `go test -mod=readonly -tags=integration -c -o <临时文件> .` 编译并对产物运行 `govulncheck -mode=binary`，核对实际包含 Moby 客户端。三个 Go 模块分别用 `go list -mod=readonly -m -json all` 按替换后的版本核对完整依赖图。
 
 ## 发版步骤
 1. 更新 `package.json`、`package-lock.json`、`site/published.json`、`CHANGELOG.md`、`LOG.md`，执行 `npm run site:build`（界面有视觉变更时再执行 `npm run site:screenshots` 刷新 14 张明/暗截图与社交封面）与本地检查后推送 `main`（可同时推送 `vX.Y.Z` 标签让 `Validate` 与干净 `Build Desktop` 并行，或等 `Validate` 通过后再推标签）。

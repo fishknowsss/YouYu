@@ -11,6 +11,20 @@ import (
 	"github.com/egoist/mygo"
 )
 
+// A nil viewport precedes a native transition. A size is the final client
+// area in DIPs, including any mode change made while the window was expanded.
+type mainViewport struct {
+	Width  int `json:"width"`
+	Height int `json:"height"`
+}
+
+var viewportChanged = mygo.NewEvent[*mainViewport]("youyu:viewport")
+
+func sendMainViewport(w *mygo.Window) {
+	b := w.ContentBounds()
+	_ = viewportChanged.Emit(w, &mainViewport{Width: b.Width, Height: b.Height})
+}
+
 type springAxis struct{ position, velocity float64 }
 
 func (s springAxis) step(target, dt float64) springAxis {
@@ -98,7 +112,12 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 		d.mode = mode
 		// The OS owns both the expanded frame and its saved normal bounds.
 		// Wait for the latter before sizing or changing minimum constraints.
-		if w.IsFullScreen() || w.IsMaximized() {
+		var expanded bool
+		mygo.RunOnMain(func() { expanded = d.viewportPending() || w.IsFullScreen() || w.IsMaximized() })
+		if expanded {
+			if d.frame != nil {
+				d.modeFrameInterrupted = true
+			}
 			if d.modeBeforeExpand == "" {
 				d.modeBeforeExpand = previous
 			}
@@ -129,7 +148,7 @@ func (d *Desktop) restoreWindowMode(w *mygo.Window, normal mygo.Rectangle) {
 	}
 	previous := d.modeBeforeExpand
 	d.modeBeforeExpand = ""
-	if previous != d.mode {
+	if previous != d.mode || d.modeFrameInterrupted {
 		d.applyWindowMode(w, previous, false, normal)
 	}
 }
@@ -140,9 +159,11 @@ func (d *Desktop) applyWindowMode(w *mygo.Window, previous string, animated bool
 		normal = current
 	}
 	old := d.frame
-	if old == nil && previous == "advanced" && d.mode == "easy" {
+	// An interrupted spring leaves an intermediate frame, never a saved size.
+	if old == nil && !d.modeFrameInterrupted && previous == "advanced" && d.mode == "easy" {
 		d.advancedBounds = normal
 	}
+	d.modeFrameInterrupted = false
 	width, height := d.mainModeSize(d.mode)
 	screen := chooseDisplay(mygo.Screen.Displays(), windowMonitor(w), "", current)
 	target := centeredFrame(normal, width, height, screen.WorkArea)
@@ -193,7 +214,24 @@ func (d *Desktop) tickMainFrame(now time.Time) {
 	}
 	b, settled := d.frame.step(now)
 	if d.frame.frame != b {
-		d.main.SetContentBounds(b)
+		// Check ownership and write on the same UI turn. If the OS took
+		// over mid-spring, only finish sizing once normal bounds return.
+		w := d.main
+		var expanded bool
+		mygo.RunOnMain(func() {
+			expanded = d.viewportPending() || w.IsFullScreen() || w.IsMaximized()
+			if !expanded {
+				w.SetContentBounds(b)
+			}
+		})
+		if expanded {
+			d.modeBeforeExpand = d.mode
+			d.modeFrameInterrupted = true
+			d.frame.done <- true
+			d.frame = nil
+			setMainTrafficLightsAlpha(w, 1, false)
+			return
+		}
 		d.frame.frame = b
 	}
 	if settled {

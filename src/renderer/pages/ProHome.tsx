@@ -309,7 +309,7 @@ export function ProHome(props: ProHomeProps) {
           </div>
         </div>
 
-        <HomeNetworkOverview snapshot={props.snapshot} phase={routePhase} buffer={props.throughput} />
+        <HomeNetworkOverview snapshot={props.snapshot} phase={routePhase} />
 
         <section
           className={`panel runtime-panel${subscriptionSummary ? ' has-subscription' : ' is-subscription-summary'}`}
@@ -794,9 +794,13 @@ function TrafficRing({
       </div>
       <div className="traffic-readings">
         <strong>{totalText}</strong>
-        <span className="traffic-viz-value is-down">↓ {downText}</span>
+        <span className="traffic-viz-value is-down">
+          <span>↓</span> {downText}
+        </span>
         <span className="traffic-viz-ratio">{downShare}</span>
-        <span className="traffic-viz-value is-up">↑ {upText}</span>
+        <span className="traffic-viz-value is-up">
+          <span>↑</span> {upText}
+        </span>
         <span className="traffic-viz-ratio">{upShare}</span>
       </div>
     </div>

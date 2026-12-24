@@ -465,10 +465,14 @@ func syncMainWindowDPI(w *mygo.Window, minContentW, minContentH int) {
 	})
 }
 
-func onMainWindowUnexpanded(w *mygo.Window, restore func(mygo.Rectangle)) {
+func watchMainViewport(w *mygo.Window, restore func(mygo.Rectangle)) func() bool {
+	expanded := func() { sendMainViewport(w) }
+	w.OnMaximize(expanded)
+	w.OnEnterFullScreen(expanded)
 	usePlacement := func() { restore(mygo.Rectangle{}) }
 	w.OnLeaveFullScreen(usePlacement)
 	w.OnUnmaximize(usePlacement)
+	return func() bool { return false }
 }
 
 func setMainMinimumContentSize(w *mygo.Window, width, height int) {

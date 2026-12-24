@@ -592,15 +592,18 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 
 	case "getThroughput":
 		if !s.isRunning() {
-			return RuntimeStats{}, nil
+			return []RateSample{}, nil
 		}
 		order := s.mihomo.usageSequence.Add(1)
-		stats, readErr := s.mihomo.readStats(ctx, false)
+		stats, readErr := s.mihomo.readSummary(ctx, "?sample=rates")
 		if readErr != nil {
-			return RuntimeStats{}, readErr
+			return nil, readErr
 		}
 		s.tracker.observeUsage(order, stats.RuntimeStats, "")
-		return stats.RuntimeStats, nil
+		if stats.Rates == nil {
+			return []RateSample{}, nil
+		}
+		return stats.Rates, nil
 
 	case "getConnections":
 		result, err = s.mihomo.readConnections(ctx, len(args) == 1 && stringArg(args[0]) == "preview")

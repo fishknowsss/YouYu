@@ -1,17 +1,10 @@
 import { memo, useId } from 'react';
-import type { AppSnapshot } from '../../shared/ipc';
+import type { AppSnapshot, RateSample } from '../../shared/ipc';
 import { CurrentBandwidth } from '../desktop/NodeBandwidth';
 import { byteScale, formatTransferRate } from '../desktop/updatePresentation';
-import {
-  RATE_GAP_MS,
-  RATE_WINDOW_MS,
-  useThroughput,
-  type ThroughputBuffer,
-  type RateSample
-} from '../hooks/useThroughput';
+import { RATE_GAP_MS, RATE_WINDOW_MS, useThroughput } from '../hooks/useThroughput';
 import { WorldRouteMap } from './WorldRouteMap';
 
-export type { RateSample };
 export type RoutePhase = 'starting' | 'running' | 'switching' | 'stopping' | 'stopped' | 'failed';
 
 const NICE_STEPS = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
@@ -29,18 +22,16 @@ export function computeChartCeiling(peak: number): number {
 export function HomeNetworkOverview({
   snapshot,
   phase,
-  buffer,
   rateHistory,
   now = rateHistory?.at(-1)?.at
 }: {
   snapshot: AppSnapshot;
   phase: RoutePhase;
-  buffer?: ThroughputBuffer;
   rateHistory?: RateSample[];
   now?: number;
 }) {
   const running = snapshot.status === 'running';
-  const live = useThroughput(running && rateHistory === undefined, buffer);
+  const live = useThroughput(running && rateHistory === undefined);
   const samples = running ? (rateHistory ?? live.samples) : [];
   now ??= live.now;
   const last = samples.at(-1);
@@ -54,7 +45,7 @@ export function HomeNetworkOverview({
         <div className="telemetry-header">
           <span className="panel-kicker">实时吞吐</span>
           <span className="telemetry-scale">峰值 {formatTransferRate(peak)}</span>
-          <CurrentBandwidth snapshot={snapshot} />
+          <CurrentBandwidth snapshot={snapshot} iconOnly />
         </div>
 
         <ThroughputChart now={now} samples={samples} peak={peak} />
@@ -102,7 +93,7 @@ function seriesPaths(samples: RateSample[], now: number, ceiling: number, direct
     const sample = samples[i];
     const x = Math.round(WIDTH * (1 - (now - sample.at) / RATE_WINDOW_MS) * 10) / 10;
     const y = Math.round((BASE - (sample[direction] / ceiling) * (BASE - PAD)) * 10) / 10;
-    if (!i || sample.breakBefore || sample.at - samples[i - 1].at > RATE_GAP_MS) {
+    if (!i || sample.at - samples[i - 1].at > RATE_GAP_MS) {
       if (line) {
         area += close();
         lines += line;

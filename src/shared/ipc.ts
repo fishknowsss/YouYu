@@ -140,6 +140,8 @@ export type StrategyGroup = {
   delay?: number;
 };
 
+export type RateSample = { at: number; down: number; up: number };
+
 export type RuntimeStats = {
   sampledAt?: number;
   activeConnections: number;
@@ -452,7 +454,7 @@ export type YouYuApi = {
     onProgress?: (result: ConnectivityResult) => void
   ) => Promise<ConnectivityResult[]>;
   closeConnections: () => Promise<AppSnapshot>;
-  getThroughput: () => Promise<RuntimeStats>;
+  getThroughput: () => Promise<RateSample[]>;
   getConnections: (view?: 'preview') => Promise<ConnectionsSnapshot>;
   closeConnection: (id: string) => Promise<boolean>;
   toggleFavoriteNode: (name: string) => Promise<AppSnapshot>;

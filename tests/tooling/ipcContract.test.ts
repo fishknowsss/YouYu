@@ -215,6 +215,7 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
       'CurrentNodeHealth',
       'StrategyGroup',
       'RuntimeStats',
+      'RateSample',
       'NetworkOverview',
       'TrafficIdentity',
       'UserNotice',

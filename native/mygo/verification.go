@@ -141,7 +141,11 @@ addEventListener('unhandledrejection', e => window.__youyuSmokeErrors.push(Strin
     painted.observe(shell,{attributes:true,attributeFilter:['data-youyu-painted']});
   });
   mounted.observe(document,{childList:true,subtree:true});
-  window.__youyuStartup = () => JSON.stringify({...stages,now:now(),hidden:document.hidden});
+  window.__youyuStartup = opened => {
+    const navigation = performance.getEntriesByType('navigation')[0];
+    const origin = opened && performance.timeOrigin ? Math.round(performance.timeOrigin - opened) : undefined;
+    return JSON.stringify({...stages,origin,response:Math.round(navigation?.responseEnd || 0),now:now(),hidden:document.hidden});
+  };
 })();`
 
 func screenshot(w *mygo.Window, name string) error {

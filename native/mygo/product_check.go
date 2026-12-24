@@ -95,11 +95,15 @@ func configureWindowFixture() (string, func(), error) {
 			w.Header().Set("Content-Type", "text/yaml")
 			count := fixtureNodeCount()
 			names := []string{"Live Direct"}
+			// Leave Japan absent to exercise automatic regional fallback.
+			regions := []string{"香港", "台湾", "新加坡", "美国", "英国", "韩国"}
 			fmt.Fprintln(w, "proxies:\n  - {name: Live Direct, type: direct}")
 			for i := 1; i < count; i++ {
 				name, kind := fmt.Sprintf("Local %03d", i), "direct"
 				if i == count-1 {
 					kind = "reject"
+				} else if i > 3 {
+					name += " " + regions[i%len(regions)]
 				}
 				names = append(names, name)
 				fmt.Fprintf(w, "  - {name: %s, type: %s}\n", name, kind)
@@ -404,11 +408,11 @@ func verifyHibernateCycles() error {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
-			v, evalErr := w.Page().EvalContext(ctx, `(() => {
+			v, evalErr := w.Page().EvalContext(ctx, fmt.Sprintf(`(() => {
 				if (!document.querySelector('.advanced-shell, .easy-power-button')) return 'missing shell';
 				if (document.querySelector('.mac-mode-button:focus-visible')) return 'unexpected focus';
-				return window.__youyuSmokeErrors.length === 0 ? 'ready '+window.__youyuStartup() : 'renderer error';
-			})()`)
+				return window.__youyuSmokeErrors.length === 0 ? 'ready '+window.__youyuStartup(%d) : 'renderer error';
+			})()`, started.UnixMilli()))
 			phase, _ = v.(string)
 			if evalErr != nil {
 				phase = "evaluation failed"
@@ -500,6 +504,20 @@ func checkExpandedModes(w *mygo.Window, check func(string, string) error, until 
 		w.Show()
 		w.Focus()
 	}
+	viewport := func(b mygo.Rectangle) error {
+		// The Windows client rectangle rounds physical pixels to DIPs.
+		tolerance := 0
+		if runtime.GOOS == "windows" {
+			tolerance = 1
+		}
+		return until(fmt.Sprintf(`
+			const root = document.getElementById('root');
+			const surface = document.querySelector('.main-surface').getBoundingClientRect();
+			return Math.abs(innerWidth-%d)<=%d && Math.abs(innerHeight-%d)<=%d &&
+				Math.abs(surface.right-innerWidth)<=1 && Math.abs(surface.bottom-innerHeight)<=1 &&
+				!document.documentElement.dataset.youyuViewport && Number(getComputedStyle(root).opacity)>=0.99 &&
+				getComputedStyle(root).pointerEvents !== 'none';`, b.Width, tolerance, b.Height, tolerance))
+	}
 	original := w.ContentBounds()
 	for _, mode := range []string{"easy", "advanced"} {
 		var entered, left atomic.Bool
@@ -519,10 +537,8 @@ func checkExpandedModes(w *mygo.Window, check func(string, string) error, until 
 			return fmt.Errorf("expand before %s: %+v event=%t full=%t maximized=%t: %w", mode, w.ContentBounds(), entered.Load(), w.IsFullScreen(), w.IsMaximized(), err)
 		}
 		expanded := w.ContentBounds()
-		if runtime.GOOS == "darwin" {
-			if err := until(fmt.Sprintf("return innerWidth===%d && innerHeight===%d;", expanded.Width, expanded.Height)); err != nil {
-				return fmt.Errorf("expanded viewport did not match %+v: %w", expanded, err)
-			}
+		if err := viewport(expanded); err != nil {
+			return fmt.Errorf("expanded viewport did not match %+v: %w", expanded, err)
 		}
 		if err := check("change expanded mode", `document.querySelector(".mac-mode-button").click();return true;`); err != nil {
 			return err
@@ -560,6 +576,9 @@ func checkExpandedModes(w *mygo.Window, check func(string, string) error, until 
 			minW, minH := readMainMinSize(w)
 			return fmt.Errorf("restore %s: original %+v expanded %+v now %+v min %dx%d saved %+v left=%t pending=%q: %w",
 				mode, original, expanded, w.ContentBounds(), minW, minH, saved, left.Load(), pending, err)
+		}
+		if err := viewport(w.ContentBounds()); err != nil {
+			return fmt.Errorf("restored viewport did not match %+v: %w", w.ContentBounds(), err)
 		}
 		if err := checkInitialSize(w, mode); err != nil {
 			return err

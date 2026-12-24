@@ -6,6 +6,7 @@ import type {
   ConnectivityServiceKey,
   MihomoMode,
   ProxyNode,
+  RateSample,
   StrategyKey,
   SubscriptionProfile,
   SubscriptionUserinfo,
@@ -71,7 +72,20 @@ export function createDevYouYuApi(
   const patchListeners = new Set<(patch: AppSnapshotPatch) => void>();
   let liveTimer: ReturnType<typeof setInterval> | undefined;
   let liveTick = 0;
-  const startedAt = Date.now();
+  const demoNow = Date.now();
+  let rates: RateSample[] =
+    options.preset === 'readme'
+      ? Array.from({ length: 60 }, (_, i) => {
+          const seconds = 59 - i;
+          return {
+            at: demoNow - seconds * 1000,
+            down:
+              (8.6 + 1.1 * Math.sin(seconds / 2) + 2.6 * Math.sin(seconds / 5) + 0.5 * Math.sin(seconds * 2)) *
+              1024 ** 2,
+            up: (420 + 160 * Math.sin(seconds * 0.8)) * 1024
+          };
+        })
+      : [];
   let connectionTick = 0;
   let profileSeq = 1;
   let ruleSeq = 1;
@@ -260,6 +274,7 @@ export function createDevYouYuApi(
   }
 
   function stoppedState(): Partial<AppSnapshot> {
+    rates = [];
     demoConnections = [];
     return {
       status: 'stopped',
@@ -311,6 +326,7 @@ export function createDevYouYuApi(
         downloadTotal: snapshot.runtime.downloadTotal + downPerSecond
       }
     };
+    rates = [...rates.slice(-59), { at: Date.now(), down: downPerSecond, up: upPerSecond }];
     const patch: AppSnapshotPatch = { runtime: structuredClone(snapshot.runtime) };
     patchListeners.forEach((listener) => listener(patch));
   }
@@ -447,15 +463,12 @@ export function createDevYouYuApi(
       return devConnectivity.map((service) => createDevConnectivityResult(service.key));
     },
     async getThroughput() {
-      const sampledAt = Date.now();
-      const runtime = snapshot.runtime;
-      const elapsed = options.liveTraffic || snapshot.status !== 'running' ? 0 : (sampledAt - startedAt) / 1000;
-      return {
-        ...runtime,
-        sampledAt,
-        downloadTotal: runtime.downloadTotal + Math.round((runtime.downloadPerSecond ?? 0) * elapsed),
-        uploadTotal: runtime.uploadTotal + Math.round((runtime.uploadPerSecond ?? 0) * elapsed)
-      };
+      if (snapshot.status !== 'running') return [];
+      if (!options.liveTraffic) {
+        const { downloadPerSecond, uploadPerSecond } = snapshot.runtime;
+        rates = [...rates.slice(-59), { at: Date.now(), down: downloadPerSecond ?? 0, up: uploadPerSecond ?? 0 }];
+      }
+      return structuredClone(rates);
     },
     async getConnections(view) {
       if (snapshot.status !== 'running') {

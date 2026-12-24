@@ -14,7 +14,7 @@ export function formatBytes(bytes: number) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0B';
   const { unit, size } = byteScale(bytes);
   const amount = bytes / size;
-  const value = amount.toFixed(size === 1 || amount >= 1000 ? 0 : 1);
+  const value = amount.toFixed(size === 1 || Math.round(amount) >= 1000 ? 0 : 1);
   return value + unit;
 }
 

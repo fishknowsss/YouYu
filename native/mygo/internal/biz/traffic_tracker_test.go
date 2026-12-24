@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -91,6 +92,9 @@ func TestUsageControllerClock(t *testing.T) {
 	var samples atomic.Int32
 	var at atomic.Int64
 	ctrl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RequestURI() != "/connections/summary?sample=rates" {
+			t.Errorf("unexpected throughput request %s", r.URL)
+		}
 		stamp := time.Now().UnixMilli()
 		at.Store(stamp)
 		const totals = `"uploadTotal":100,"downloadTotal":500`
@@ -98,7 +102,7 @@ func TestUsageControllerClock(t *testing.T) {
 		case 1:
 			// The controller read the counters before the response stalled.
 			time.Sleep(120 * time.Millisecond)
-			fmt.Fprintf(w, `{%s,"sampledAt":%d}`, totals, stamp)
+			fmt.Fprintf(w, `{%s,"sampledAt":%d,"rates":[{"at":%d,"down":32,"up":1}]}`, totals, stamp, stamp-500)
 		case 2:
 			fmt.Fprintf(w, `{%s}`, totals)
 		default:
@@ -108,13 +112,25 @@ func TestUsageControllerClock(t *testing.T) {
 	defer ctrl.Close()
 	svc := cloudTestService(t, t.TempDir(), "")
 	attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
+	svc.tracker.Start()
+	defer svc.tracker.Stop()
 	read := func() int64 {
 		t.Helper()
 		out, err := svc.Execute(t.Context(), "getThroughput", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return out.(RuntimeStats).SampledAt
+		rates := out.([]RateSample)
+		var want []RateSample
+		if samples.Load() == 1 {
+			want = []RateSample{{At: at.Load() - 500, Down: 32, Up: 1}}
+		}
+		if rates == nil || !slices.Equal(rates, want) {
+			t.Fatal("history and accounting counters must stay separate", rates)
+		}
+		svc.tracker.stateMu.Lock()
+		defer svc.tracker.stateMu.Unlock()
+		return svc.tracker.observed.SampledAt
 	}
 	if first := read(); first != at.Load() {
 		t.Fatal("throughput timestamp was replaced on delivery", first, at.Load())

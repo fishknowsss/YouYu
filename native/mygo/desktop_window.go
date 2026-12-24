@@ -113,8 +113,14 @@ func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
 	d.setWindowRole(w, "main")
 	d.attachWindowGuards(w, "main")
 	d.modeBeforeExpand = ""
-	onMainWindowUnexpanded(w, func(normal mygo.Rectangle) {
-		d.action(func() { d.restoreWindowMode(w, normal) })
+	d.modeFrameInterrupted = false
+	d.viewportPending = watchMainViewport(w, func(normal mygo.Rectangle) {
+		d.action(func() {
+			if d.main == w {
+				d.restoreWindowMode(w, normal)
+				sendMainViewport(w)
+			}
+		})
 	})
 	w.OnRestore(func() { d.action(func() { d.restoreWindowMode(w, mygo.Rectangle{}) }) })
 	w.OnFocus(func() { d.action(d.refreshLoginItem) })
@@ -153,7 +159,7 @@ func (d *Desktop) currentPetBounds() mygo.Rectangle {
 }
 
 func (d *Desktop) rememberMainBounds() {
-	if d.frame != nil || d.main.IsMinimized() || d.main.IsFullScreen() || d.main.IsMaximized() {
+	if d.frame != nil || d.modeBeforeExpand != "" || d.main.IsMinimized() || d.main.IsFullScreen() || d.main.IsMaximized() {
 		return
 	}
 	d.lastMainBounds = d.main.ContentBounds()

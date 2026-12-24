@@ -125,7 +125,7 @@ try {
   writeFileSync(join(workSrc, 'listener/parse.go'), parseListenerGo);
 
   const moduleSha256 = {};
-  for (const name of ['go.mod', 'go.sum']) {
+  for (const name of manifest.dependencyFiles) {
     const contents = readFileSync(join(root, 'resources/mihomo/deps', name));
     moduleSha256[name] = createHash('sha256').update(contents).digest('hex');
     writeFileSync(join(workSrc, name), contents);
@@ -146,6 +146,50 @@ try {
       code = code.replace(anchor, () => replacement);
     }
     writeFileSync(file, code);
+  }
+  // Keep upstream integration cases available without Docker or network
+  // side effects during discovery. The SDK adapter uses local image IDs.
+  for (const suite of ['clash', 'dns', 'hysteria', 'snell', 'ss', 'trojan', 'vless', 'vmess']) {
+    const name = 'test/' + suite + '_test.go';
+    patchSource(name, ['package main\n', '//go:build integration\n\npackage main\n']);
+    if (suite !== 'clash' && suite !== 'dns')
+      patchSource(name, ['github.com/docker/docker/api/types/container', 'github.com/moby/moby/api/types/container']);
+  }
+  patchSource(
+    'test/clash_test.go',
+    [/\t"github.com\/docker\/docker\/api\/types"[\s\S]*?"github.com\/docker\/go-connections\/nat"\n/, ''],
+    [/const \(\n\tImageShadowsocks[\s\S]*?\n\)\n\n/, ''],
+    [/\tdefaultExposedPorts = nat.PortSet[\s\S]*?\n\tisDarwin =/, '\tisDarwin ='],
+    [/\n\n\tc, err := client.NewClientWithOpts[\s\S]*?\n}\n\nvar clean =/, '\n}\n\nvar clean =']
+  );
+  patchSource(
+    'test/Makefile',
+    ['go test -p', 'go test -tags integration -p'],
+    ['go test -benchmem', 'go test -tags integration -benchmem']
+  );
+  patchSource('test/README.md', [
+    '## Mihomo testing suit',
+    [
+      '## Mihomo testing suit',
+      '',
+      'YouYu: go test . uses only a loopback Docker API fixture. make test and make benchmark opt into the original integration suite, which needs an isolated Linux or macOS Docker environment and external DNS.',
+      'No images are pulled. Preload reviewed images and set MIHOMO_IMAGE_<NAME> to each local sha256 image ID. Names: SHADOWSOCKS, SHADOWSOCKS_RUST, VMESS, VMESS_LATEST, VLESS, TROJAN, TROJAN_GO, SNELL, XRAY, HYSTERIA.',
+      'The pinned core supports Trojan over TLS and VLESS Vision in place of the retired XTLS Direct fixtures.'
+    ].join('\n')
+  ]);
+  patchSource(
+    'test/trojan_test.go',
+    ['TestMihomo_TrojanXTLS', 'TestMihomo_TrojanXrayTLS'],
+    ['\t\tFlow:           "xtls-rprx-direct",\n\t\tFlowShow:       true,\n', '']
+  );
+  patchSource('test/vless_test.go', ['xtls-rprx-direct', 'xtls-rprx-vision']);
+  for (const protocol of ['trojan', 'vless']) {
+    patchSource(
+      'test/config/' + protocol + '-xtls.json',
+      ['"security": "xtls"', '"security": "tls"'],
+      ['"xtlsSettings"', '"tlsSettings"'],
+      protocol === 'trojan' ? [/ +"flow": "xtls-rprx-direct",\n/, ''] : ['xtls-rprx-direct', 'xtls-rprx-vision']
+    );
   }
   const boot = '\n\tif err := hub.Parse(configBytes, options...); err != nil {';
   patchSource(
@@ -239,10 +283,18 @@ try {
     rangeManager,
     'func (m *Manager) ActiveCount() int { return m.connections.Size() }\n\n' + rangeManager
   ]);
-  patchSource('tunnel/statistic/manager.go', [
-    'for range ticker.C {',
-    'adjust := m.desktopMemoryController()\n\tfor range ticker.C {\n\t\tadjust()'
-  ]);
+  patchSource(
+    'tunnel/statistic/manager.go',
+    ['type Manager struct {', 'type Manager struct {\n\trates rateHistory'],
+    [
+      'func (m *Manager) ResetStatistic() {',
+      'func (m *Manager) ResetStatistic() {\n\tm.rates.Lock()\n\tdefer m.rates.Unlock()\n\tm.rates.at, m.rates.count, m.rates.next = 0, 0, 0'
+    ],
+    [
+      'for range ticker.C {',
+      'adjust := m.desktopMemoryController()\n\tm.sampleRates(time.Now().UnixMilli())\n\tfor range ticker.C {\n\t\tm.sampleRates(time.Now().UnixMilli())\n\t\tadjust()'
+    ]
+  );
   const outboundRoutes = 'r.Post("/bandwidth", measureBandwidth)\n\t\tr.Post("/region", measureRegion)';
   for (const [file, anchor, extra] of [
     ['proxies.go', 'r.Get("/delay", getProxyDelay)', '\t' + outboundRoutes],
@@ -267,6 +319,7 @@ try {
     'Upstream ' + manifest.repositoryUrl + ' at ' + manifest.tagCommit,
     'Original SHA256 ' + srcInfo.sha256,
     'Use the included go.mod and go.sum from resources/mihomo/deps for both platforms. Go 1.27.5 or newer is required.',
+    'The separate test/ module uses pinned Moby SDK dependencies and local image IDs. See test/README.md.',
     'YouYu retains all client outbounds and enables gVisor. Only the following server listeners are removed.',
     'Inbound: ' + prunedInbounds.map(([key]) => key).join(', '),
     'YouYu managed stdin: main.go returns 78 on parse errors and ignores SIGHUP to prevent replay of old data.',
@@ -277,7 +330,7 @@ try {
     'URL tests follow request cancellation in hub/route/proxies.go and adapter/adapter.go.',
     'YouYu adds POST /bandwidth and /region beside the proxy delay routes in hub/route/proxies.go and provider.go.',
     'YouYu adds summary, single-route, top-24 preview and desktop detail reads in hub/route/connections.go and youyu_connections.go.',
-    'tunnel/youyu_routes.go indexes groups on UpdateProxies. tunnel/statistic/manager.go exposes the active map count and adjusts the managed memory target on its existing tick.',
+    'tunnel/youyu_routes.go indexes groups on UpdateProxies. tunnel/statistic/manager.go exposes the active map count, samples 60 seconds of local rates and adjusts the managed memory target on its existing tick.',
     'tunnel/tunnel.go records final TCP group failures using tunnel/youyu_health.go. A fixed hint wakes the desktop on a burst. No destination is retained.',
     'In strict mode the desktop also resolves process names for OpenAI TCP sessions after routing, for stalled handshake recovery.',
     'Source and local TLS tests are in hub/route/youyu_bandwidth*.go.',

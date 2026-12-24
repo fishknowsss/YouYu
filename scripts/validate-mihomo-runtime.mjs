@@ -31,7 +31,7 @@ assert.match(info.versionOutput, /Use tags: with_gvisor$/);
 assert.equal(createHash('sha256').update(member('YouYu-build.mjs')).digest('hex'), info.recipeSha256);
 assert.deepEqual(JSON.parse(member('YouYu-manifest.json')), manifest);
 const deps = join(root, 'resources/mihomo/deps');
-for (const name of ['go.mod', 'go.sum'])
+for (const name of manifest.dependencyFiles)
   assert.deepEqual(member(name), readFileSync(join(deps, name)), '内核源码包依赖不一致: ' + name);
 const lock = JSON.parse(run('go', ['mod', 'edit', '-json', join(deps, 'go.mod')]));
 const sums = new Set(readFileSync(join(deps, 'go.sum'), 'utf8').trim().split(/\r?\n/));
@@ -39,6 +39,7 @@ const linked = JSON.parse(run('go', ['version', '-m', '-json', core]));
 assert.equal(linked.Main.Path, lock.Module.Path);
 assert.ok(linked.Deps.length > 0);
 for (const dep of linked.Deps) {
+  assert.doesNotMatch(dep.Path, /^github\.com\/(?:moby\/moby|docker\/docker)(?:\/|$)/, 'Docker SDK 仅供独立测试使用');
   const expected = lock.Require.find((entry) => entry.Path === dep.Path);
   assert.equal(dep.Version, expected?.Version, '内核依赖版本不符: ' + dep.Path);
   const replacement = lock.Replace?.find(
@@ -172,11 +173,19 @@ console.log(
   info.correspondingSourceSha256
 );
 
-// A runtime hit replaces compilation, not the loopback tests in the build recipe.
-if (cachedSource) {
-  const work = mkdtempSync(join(tmpdir(), 'youyu-mihomo-tests-'));
-  try {
-    execFileSync('tar', ['-xzf', source, '-C', work]);
+const work = mkdtempSync(join(tmpdir(), 'youyu-mihomo-tests-'));
+try {
+  execFileSync('tar', ['-xzf', source, '-C', work]);
+  const testDir = join(work, 'mihomo', 'test');
+  const options = { cwd: testDir, stdio: 'inherit', env: { ...process.env, CGO_ENABLED: '0', GOWORK: 'off' } };
+  execFileSync('go', ['test', '-mod=readonly', '-count=1', '.'], options);
+  execFileSync(
+    'go',
+    ['test', '-mod=readonly', '-tags=integration', '-c', '-o', join(work, 'integration.test'), '.'],
+    options
+  );
+  // A runtime hit still needs the loopback tests normally run during compilation.
+  if (cachedSource)
     execFileSync(
       'go',
       [
@@ -195,7 +204,6 @@ if (cachedSource) {
       ],
       { cwd: join(work, 'mihomo'), stdio: 'inherit', env: { ...process.env, CGO_ENABLED: '0' } }
     );
-  } finally {
-    rmSync(work, { recursive: true, force: true });
-  }
+} finally {
+  rmSync(work, { recursive: true, force: true });
 }

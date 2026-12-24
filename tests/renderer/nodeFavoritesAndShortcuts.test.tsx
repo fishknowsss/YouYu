@@ -135,7 +135,11 @@ describe('sidebar nav icons and node controls', () => {
     const baseSnapshot = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
     const snapshot = {
       ...baseSnapshot,
-      nodes: baseSnapshot.nodes.map((node) => (node.name === '自动选择' ? { ...node, name: '自动节点' } : node))
+      nodes: [
+        ...baseSnapshot.nodes.map((node) => (node.name === '自动选择' ? { ...node, name: '自动节点' } : node)),
+        { name: '韩国 首尔 01' },
+        { name: '澳大利亚 01' }
+      ]
     };
     const onSelect = vi.fn();
     const onStrategyChange = vi.fn();
@@ -251,6 +255,15 @@ describe('sidebar nav icons and node controls', () => {
     await act(async () => favTab?.click());
     expect(container.querySelectorAll('.node')).toHaveLength(2);
     expect(container.querySelectorAll('.node-favorite.is-favorite')).toHaveLength(2);
+
+    expect(container.querySelector('.current-bandwidth')).toBeNull();
+    const other = [...container.querySelectorAll<HTMLButtonElement>('.node-region-tabs button')].find((tab) =>
+      tab.textContent?.startsWith('其他')
+    );
+    await act(async () => other?.click());
+    expect(container.querySelectorAll('.node')).toHaveLength(2);
+    expect(container.querySelector('.node-list')?.textContent).toContain('韩国 首尔 01');
+    expect(resolveNodeFlagCode('韩国 首尔 01')).toBe('KR');
   });
 
   it('recognizes active manual node profiles in NodeSelect instead of showing 先保存订阅', async () => {

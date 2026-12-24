@@ -121,6 +121,8 @@ jobs:
             resources/mihomo/manifest.json
             resources/mihomo/deps/go.mod
             resources/mihomo/deps/go.sum
+            resources/mihomo/deps/test/go.mod
+            resources/mihomo/deps/test/go.sum
       - name: Install dependencies
         shell: bash
         run: |
@@ -133,7 +135,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: native/mygo/.cache/runtime
-          key: mihomo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('resources/mihomo/manifest.json', 'resources/mihomo/**/*.go', 'resources/mihomo/deps/go.*', 'native/mygo/product/build-mihomo-lean.mjs', 'native/mygo/cmd/mihomosource/**', 'native/mygo/go.mod', 'native/mygo/go.sum') }}
+          key: mihomo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('resources/mihomo/manifest.json', 'resources/mihomo/**/*.go', 'resources/mihomo/deps/**', 'native/mygo/product/build-mihomo-lean.mjs', 'native/mygo/cmd/mihomosource/**', 'native/mygo/go.mod', 'native/mygo/go.sum') }}
       - run: npm run build:core
         if: steps.runtime.outputs.cache-hit != 'true'
         env:

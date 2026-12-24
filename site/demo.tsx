@@ -139,20 +139,10 @@ window.youyu = new Proxy(api, {
   }
 });
 
-const demoNow = Date.now();
-const demoRates = Array.from({ length: 60 }, (_, i) => {
-  const seconds = 59 - i;
-  return {
-    at: demoNow - seconds * 1000,
-    down: (8.6 + 1.1 * Math.sin(seconds / 2) + 2.6 * Math.sin(seconds / 5) + 0.5 * Math.sin(seconds * 2)) * 1024 ** 2,
-    up: (420 + 160 * Math.sin(seconds * 0.8)) * 1024
-  };
-});
-
 const root = createRoot(document.getElementById('root')!);
 root.render(
   <RendererErrorBoundary>
-    <App Titlebar={DemoMacTitlebar} demo initialThroughput={demoRates} />
+    <App Titlebar={DemoMacTitlebar} demo />
   </RendererErrorBoundary>
 );
 

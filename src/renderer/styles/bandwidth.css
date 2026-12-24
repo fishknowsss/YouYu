@@ -15,6 +15,20 @@ button.current-bandwidth.secondary-button {
   white-space: nowrap;
 }
 
+.bandwidth-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-soft);
+  font-weight: 500;
+}
+
+.bandwidth-indicator button.current-bandwidth {
+  width: 30px;
+  min-width: 30px;
+  padding: 0;
+}
+
 .youyu-desktop .test-workspace button.current-bandwidth {
   height: 28px;
   min-height: 28px;

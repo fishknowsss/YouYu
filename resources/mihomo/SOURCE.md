@@ -6,6 +6,8 @@ YouYu 从该提交构建客户端专用版本。两端都使用 `with_gvisor` �
 
 本地认证控制器按需返回前 24 条活动连接，详情接口保留全部展示字段，采样时间取自内核读取计数器的时刻。桌面主内核复用每秒统计时钟调整 Go 内存软上限。不足 128 条连接时沿用 48 MiB，从 128 条起每满 128 条增加 13 MiB，最高 768 MiB，连接减少后自动回落。该值是垃圾回收目标，不会提前分配对应内存。独立 TUN 中继不参与调整。
 
+同一秒级统计时钟在内核内存中保留最近 60 秒的上下行速率，按实际采样间隔计算。仅主窗首页通过认证控制器请求这段历史。窗口隐藏、切页、休眠销毁后不需要后台 IPC，系统睡眠期间的缺失值不补画。重置计数器或重新启动内核时丢弃旧样本。该缓冲不包含节点、目的地址或连接详情，不参与流量记账与上报。
+
 现有流量采样只对下载专组内发往 `release-assets.githubusercontent.com` 的 TCP 连接额外汇总最近一次传输的节点、开始时间和已下载字节数。该摘要只供本机主程序判断后续下载是否需要换路，不含链接、进程或连接标识，不发送给页面。
 
 在 macOS 上，[主进程退出处理](youyu_parent_darwin.go)通过独立的匿名管道感知主程序异常退出，让受管内核结束。正常停止仍由主程序先还原代理。配置校验和 TUN 中继不使用此管道。
@@ -15,6 +17,10 @@ YouYu 从该提交构建客户端专用版本。两端都使用 `with_gvisor` �
 使用 Go 1.27.5 或更高版本，在仓库根目录安装开发依赖后运行 `npm run build:core` 和 `npm run validate:mihomo`。核验包含上游压缩包、实际裁剪后的对应源码包、构建脚本、许可证和当前平台内核。已安装的程序不需要在启动时下载内核。
 
 解包固定上游提交后，双端统一使用 [go.mod](deps/go.mod) 和 [go.sum](deps/go.sum) 覆盖上游依赖清单。更新时在实际裁剪后的源码目录执行指定版本的 `go get`、`go mod tidy` 和 `go mod verify`，将核验过的两份文件同步到 `deps/`。构建和回环测试使用 `-mod=readonly`。本机缓存、双端 CI 及对应源码包校验都覆盖这两份文件。`npm run validate:mihomo` 还会从可执行文件读取实际链接的模块，核对版本、替换关系和摘要。
+
+源码包的 `mihomo/test` 是独立模块。构建同时写入 [测试依赖锁和 Docker 适配器](deps/test/)，纳入缓存和源码包校验。普通 `go test .` 只访问回环模拟服务，`validate:mihomo` 另行编译带 `integration` 标签的协议测试。Docker SDK 不链接进内核。更新依赖时也需在归档解包后的这个子目录单独检查依赖图、替换规则、`go mod tidy -diff` 和 `go mod verify`。
+
+需要运行上游协议集成测试或基准时，按解包后的 `test/README.md` 在隔离环境准备经审核的本地镜像，将 `MIHOMO_IMAGE_<NAME>` 设为相应的 `sha256` 镜像 ID，再显式执行 `make test` 或 `make benchmark`。这些测试需要 Docker 和外部 DNS，不自动拉取镜像。已失效的 XTLS Direct 用例按当前内核支持范围改为 Trojan 经 Xray TLS 和 VLESS Vision。
 
 2.x 的公开 Release 须随附 `YouYu-<应用版本>-Mihomo-v1.19.28-source.tar.gz`。归档来自实际编译的目录，包含裁剪后的源码、实际使用的 go.mod 和 go.sum、构建说明 YouYu-build.txt、构建脚本及锁定清单。解压后可按说明在 mihomo 目录中重建。用于分发的内核若经过系统代码签名，最终文件摘要须以分发清单为准。`Mihomo-source.json` 保留签名前的构建记录。
 

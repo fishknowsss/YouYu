@@ -17,6 +17,7 @@
     "file": "LICENSE-GPL-3.0.txt",
     "sourceNoticeFile": "SOURCE.md"
   },
+  "dependencyFiles": ["go.mod", "go.sum", "test/go.mod", "test/go.sum", "test/docker_test.go", "test/youyu_docker_test.go"],
   "controllerSources": [
     "youyu_parent_darwin.go",
     "config/youyu_policy.go",
@@ -25,6 +26,8 @@
     "tunnel/youyu_health.go",
     "tunnel/youyu_health_test.go",
     "tunnel/youyu_routes.go",
+    "tunnel/statistic/youyu_rates.go",
+    "tunnel/statistic/youyu_rates_test.go",
     "tunnel/statistic/youyu_memory.go",
     "tunnel/statistic/youyu_memory_test.go",
     "hub/route/youyu_connections.go",
