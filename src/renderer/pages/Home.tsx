@@ -5,6 +5,7 @@ import { EasyHome } from './EasyHome';
 import { ProHome } from './ProHome';
 
 export type HomeProps = {
+  throughput?: import('../hooks/useThroughput').ThroughputBuffer;
   usageMode: UsageMode;
   snapshot: AppSnapshot;
   busy: boolean;

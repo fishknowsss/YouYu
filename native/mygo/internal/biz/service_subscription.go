@@ -318,6 +318,7 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 			return AppSnapshot{}, err
 		}
 		s.recordAcceptedSubscriptionMetadata(updated)
+		s.reconcileSubscriptionFiles(prev, updated)
 		s.reconcileUserinfoCacheLocked(next, snap)
 		s.clearNetworkOverview()
 		s.bumpSubscriptionRevision()
@@ -325,6 +326,7 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 		if err = commit(); err != nil {
 			return AppSnapshot{}, err
 		}
+		s.reconcileSubscriptionFiles(prev, updated)
 		s.reconcileUserinfoCacheLocked(next, snap)
 	}
 	s.notifyDesktop()
@@ -523,6 +525,7 @@ func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (App
 		if err != nil {
 			return AppSnapshot{}, err
 		}
+		s.reconcileSubscriptionFiles(prev, updated)
 		s.reconcileUserinfoCacheLocked(next, snap)
 		s.bumpSubscriptionRevision()
 	case wasRunning && subChanged:
@@ -549,6 +552,7 @@ func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (App
 			if commitErr := commit(); commitErr != nil {
 				return AppSnapshot{}, errors.Join(err, commitErr)
 			}
+			s.reconcileSubscriptionFiles(prev, updated)
 			s.reconcileUserinfoCacheLocked(next, snap)
 			s.clearNetworkOverview()
 			s.bumpSubscriptionRevision()
@@ -557,6 +561,7 @@ func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (App
 			return AppSnapshot{}, fmt.Errorf("已删除订阅，切换至下一订阅失败，代理已停止：%w", err)
 		}
 		s.recordAcceptedSubscriptionMetadata(updated)
+		s.reconcileSubscriptionFiles(prev, updated)
 		s.reconcileUserinfoCacheLocked(next, snap)
 		s.clearNetworkOverview()
 		s.bumpSubscriptionRevision()
@@ -564,6 +569,7 @@ func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (App
 		if err := commit(); err != nil {
 			return AppSnapshot{}, err
 		}
+		s.reconcileSubscriptionFiles(prev, updated)
 		s.reconcileUserinfoCacheLocked(next, snap)
 	}
 	s.notifyDesktop()

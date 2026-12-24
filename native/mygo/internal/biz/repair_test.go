@@ -119,6 +119,13 @@ func TestLiveRepair(t *testing.T) {
 	if _, err = again.Dispatch(t.Context(), "stop", []byte("[]")); err == nil || !again.mihomo.IsRunning() {
 		t.Fatal("stopped a still-owned listener")
 	}
+	again.checkNetworkHealth(t.Context(), true)
+	if p.claims.Load() != 3 || !again.mihomo.IsRunning() {
+		t.Fatal("wake changed network ownership during pending restore")
+	}
+	if _, err = again.Dispatch(t.Context(), "start", []byte("[]")); err == nil {
+		t.Fatal("restarted over a failed restore")
+	}
 	p.failRestore.Store(false)
 	if snap = callSnapshot(t, again, "repair", "[]"); snap.Status != "stopped" || again.isRunning() || p.claims.Load() != 3 {
 		t.Fatal("repair reconnected against a prior stop")

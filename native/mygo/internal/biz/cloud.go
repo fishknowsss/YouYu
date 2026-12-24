@@ -533,6 +533,7 @@ func (s *Service) acceptCloudLocked(ctx context.Context, c *cloudSession, before
 	if beforeSub != afterSub {
 		if local, readErr := s.settings.Read(); readErr == nil {
 			s.reconcileUserinfoCacheLocked(local, after)
+			s.reconcileSubscriptionFiles(withCloudConfig(local, before), withCloudConfig(local, after))
 		}
 	}
 	if mode == cloudManual || !sameRoutes(before.Config, after.Config) {

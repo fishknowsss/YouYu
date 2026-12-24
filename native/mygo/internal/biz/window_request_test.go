@@ -16,6 +16,8 @@ func TestWindowRequestBoundary(t *testing.T) {
 		{"setMode", `["rule"]`, []string{`["manual"]`, `["direct",null]`}},
 		{"testNode", `["东京 1"]`, []string{`[" "]`, `["\u0000a"]`, `[{"name":"text"}]`}},
 		{"toggleFavoriteNode", `["东京 1"]`, []string{`[" "]`, `["\u0000a"]`, `[]`}},
+		{"getThroughput", `[]`, []string{`[null]`, `[true]`}},
+		{"getConnections", `["preview"]`, []string{`["preview","preview"]`}},
 		{"getConnections", `[]`, []string{`[null]`, `["x"]`}},
 		{"closeConnection", `["conn-1234:abcd"]`, []string{`[""]`, `["../all"]`, `["a b"]`, `["a/b"]`, `[123]`}},
 		{"setOpenAtLogin", `[true]`, []string{`["true"]`, `[1]`, `[null]`, `[]`}},

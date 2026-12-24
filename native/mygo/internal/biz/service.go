@@ -44,10 +44,11 @@ type Options struct {
 }
 
 type Service struct {
-	opts       Options
-	platform   PlatformAdapter
-	proxyRec   string
-	resumeFile string
+	opts           Options
+	platform       PlatformAdapter
+	proxyRec       string
+	resumeFile     string
+	restartPending bool
 
 	settings *SettingsStore
 	traffic  *TrafficStore
@@ -138,6 +139,8 @@ func NewService(opts Options) (*Service, error) {
 		schedStop:  make(chan struct{}),
 		schedReset: make(chan struct{}, 1),
 	}
+	record, resumeErr := s.readRestartRecord()
+	s.restartPending = record != nil || resumeErr != nil
 	binary := "mihomo"
 	if runtime.GOOS == "windows" {
 		binary = "mihomo.exe"
@@ -208,6 +211,28 @@ func (s *Service) ConfirmInstallation() error {
 	return s.settings.ConfirmUpgrade()
 }
 
+type restartRecord struct {
+	Version     string `json:"version"`
+	Previous    string `json:"previous"`
+	Repair      bool   `json:"repair"`
+	StayStopped bool   `json:"stayStopped"`
+}
+
+func (s *Service) readRestartRecord() (*restartRecord, error) {
+	raw, err := regularFile(s.resumeFile, 4096)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var r restartRecord
+	if json.Unmarshal(raw, &r) != nil || r.Version == "" || r.Version != s.opts.AppVersion && r.Previous != s.opts.AppVersion {
+		return nil, nil
+	}
+	return &r, nil
+}
+
 // An unsuccessful replacement must leave the resume record for the previous
 // build. Run only after the desktop has acknowledged a usable main window.
 func (s *Service) ResumeAfterRestart(ctx context.Context) error {
@@ -216,25 +241,14 @@ func (s *Service) ResumeAfterRestart(ctx context.Context) error {
 	if s.closing.Load() {
 		return nil
 	}
-	raw, err := regularFile(s.resumeFile, 4096)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
+	r, err := s.readRestartRecord()
+	if err != nil || r == nil {
 		return err
-	}
-	var r struct {
-		Version  string `json:"version"`
-		Previous string `json:"previous"`
-		Repair   bool   `json:"repair"`
-	}
-	if json.Unmarshal(raw, &r) != nil || r.Version == "" || r.Version != s.opts.AppVersion && r.Previous != s.opts.AppVersion {
-		return nil
 	}
 	if err = os.Remove(s.resumeFile); err != nil {
 		return err
 	}
-	if s.isRunning() {
+	if r.StayStopped || s.isRunning() {
 		return nil
 	}
 	defer s.notifyDesktop()
@@ -328,14 +342,11 @@ func (s *Service) recordAcceptedSubscriptionMetadata(effective AppSettings) {
 	if meta == nil || meta.sourceKey == "" {
 		return
 	}
-	if remote := strings.TrimSpace(effective.RemoteSubscriptionURL); remote != "" && meta.sourceKey == remote {
-		if meta.userinfo != nil {
-			_ = s.userinfoCache.Set(remote, meta.userinfo)
-		}
-		return
+	if err := s.userinfoCache.Set(meta.sourceKey, meta.userinfo); err != nil {
+		s.logs.Append("套餐信息暂未保存，将重试")
 	}
-	if meta.userinfo != nil && !strings.HasPrefix(meta.sourceKey, "manual:") {
-		_ = s.userinfoCache.Set(meta.sourceKey, meta.userinfo)
+	if remote := strings.TrimSpace(effective.RemoteSubscriptionURL); remote != "" && meta.sourceKey == remote {
+		return
 	}
 	st, err := s.settings.Read()
 	if err != nil {
@@ -365,8 +376,8 @@ func (s *Service) recordAcceptedSubscriptionMetadata(effective AppSettings) {
 			}
 		}
 	}
-	if changed {
-		_ = s.settings.save(st)
+	if changed && s.settings.save(st) != nil {
+		s.logs.Append("订阅信息暂未保存")
 	}
 }
 
@@ -385,7 +396,9 @@ func (s *Service) reconcileUserinfoCacheLocked(local AppSettings, cloudSnap Acti
 			sources = append(sources, u)
 		}
 	}
-	_ = s.userinfoCache.RetainOnly(sources...)
+	if s.userinfoCache.RetainOnly(sources...) != nil {
+		s.logs.Append("套餐缓存暂未清理，将重试")
+	}
 }
 
 func (s *Service) switchCloseTargets(groups map[string]mihomoProxyItem, prevNode string) []string {
@@ -474,9 +487,12 @@ func (s *Service) flushTraffic() error {
 		err = errors.Join(err, c.account.Flush())
 	}
 	if err != nil {
-		return errors.New("流量记录暂未保存")
+		err = errors.New("流量记录暂未保存")
 	}
-	return nil
+	if s.userinfoCache.Flush() != nil {
+		err = errors.Join(err, errors.New("套餐信息暂未保存"))
+	}
+	return err
 }
 
 func (s *Service) Close() error { return s.closeService(false) }
@@ -495,8 +511,8 @@ func (s *Service) closeService(repair bool) error {
 	if err == nil {
 		err = s.flushTraffic()
 	}
-	if err == nil && resume {
-		if writeJSONAtomic(s.resumeFile, map[string]any{"version": s.opts.AppVersion, "repair": true}) != nil {
+	if err == nil && repair {
+		if writeJSONAtomic(s.resumeFile, restartRecord{Version: s.opts.AppVersion, Repair: true, StayStopped: !resume}) != nil {
 			err = errors.New("无法保存连接状态，已停止代理")
 		}
 	}
@@ -590,7 +606,12 @@ func (s *Service) enableSystemProxy(ctx context.Context, port int, interactive b
 		enable = p.resumeSystemProxy
 	}
 	if err := enable(ctx, s.proxyRec, port); err != nil {
-		return err
+		if !s.hasProxyOwnershipRecord() {
+			return err
+		}
+		restore, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		return errors.Join(err, s.disableSystemProxy(restore))
 	}
 	s.stateMu.Lock()
 	s.systemProxyActive = true
@@ -598,8 +619,26 @@ func (s *Service) enableSystemProxy(ctx context.Context, port int, interactive b
 	return nil
 }
 
+func (s *Service) restorePreviousProxy() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	err := s.enableSystemProxy(ctx, s.mihomo.Ports().MixedPort, false)
+	if err != nil {
+		s.requireRecovery()
+	}
+	return err
+}
+
+func (s *Service) requireRecovery() {
+	s.stateMu.Lock()
+	s.recoveryNeeded = true
+	s.stateMu.Unlock()
+	s.notifyDesktop()
+}
+
 func (s *Service) disableSystemProxy(ctx context.Context) error {
 	if err := s.platform.RestoreSystemProxy(ctx, s.proxyRec); err != nil {
+		s.requireRecovery()
 		return err
 	}
 	s.stateMu.Lock()
@@ -642,6 +681,25 @@ func (s *Service) restoreNetworkState(ctx context.Context, forceProxyRestore boo
 	return errors.Join(tunnelErr, proxyErr)
 }
 
+// AutoConnect runs once per ordinary launch. Repair and update own their restart decision.
+func (s *Service) AutoConnect(ctx context.Context) error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if s.restartPending || s.closing.Load() || s.isRunning() {
+		return nil
+	}
+	st, err := s.CurrentSettings()
+	if err != nil || !st.AutoConnectOnLaunch || !st.HasActiveSource() {
+		return err
+	}
+	err = s.startLocked(ctx)
+	if err != nil && !errors.Is(err, context.Canceled) {
+		s.recordError(err)
+		s.notifyDesktop()
+	}
+	return err
+}
+
 func (s *Service) startLocked(ctx context.Context) error {
 	return s.startFromLocked(ctx, startupSubscription)
 }
@@ -650,9 +708,7 @@ func (s *Service) startFromLocked(ctx context.Context, source subscriptionSource
 	return s.startCandidateLocked(ctx, source, nil, false)
 }
 
-// Easy start proposes a URL, mode and strategy together. Keep that draft out
-// of both the settings cache and the profile until the listener, tunnel and
-// system proxy have all accepted it.
+// Commit the draft only after the listener, tunnel and system proxy accept it.
 func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionSource, draft *AppSettings, interactive bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -678,9 +734,7 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 		return errors.New("应用正在更新")
 	}
 	if recNeeded {
-		if err := s.stopLocked(ctx); err != nil {
-			return err
-		}
+		return errors.New("请先重试恢复系统网络")
 	}
 	c := s.cloud.Load()
 	ctx, cancel := c.bind(ctx)
@@ -738,7 +792,7 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 		return errors.Join(err, s.stopLocked(context.Background()))
 	}
 	if settings.TUNEnabled {
-		if err := s.changeTunnel(ctx, true); err != nil {
+		if err := s.startTunnel(ctx, interactive); err != nil {
 			return errors.Join(err, s.stopLocked(context.Background()))
 		}
 	}
@@ -780,12 +834,22 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 	return nil
 }
 
-// Only an explicit start or settings change may ask for authorization.
+func (s *Service) startTunnel(ctx context.Context, interactive bool) error {
+	if !interactive && s.platform.PlatformName() == "win32" {
+		return s.applyTunnel(ctx, "resume", true)
+	}
+	return s.changeTunnel(ctx, true)
+}
+
 func (s *Service) changeTunnel(ctx context.Context, enable bool) error {
 	op := "stop"
 	if enable {
 		op = "start"
 	}
+	return s.applyTunnel(ctx, op, enable)
+}
+
+func (s *Service) applyTunnel(ctx context.Context, op string, enable bool) error {
 	if err := s.opts.TunnelCall(ctx, op, s.mihomo.tunnelTarget()); err != nil {
 		return err
 	}
@@ -808,9 +872,9 @@ func (s *Service) stopLocked(ctx context.Context) error {
 	s.stopNetworkWatch()
 	s.tracker.CancelInFlight()
 	if s.mihomo.IsRunning() {
-		flushCtx, cancelFlush := context.WithTimeout(ctx, 2*time.Second)
-		_ = s.tracker.Flush(flushCtx)
-		cancelFlush()
+		if err := s.tracker.finalSample(); err != nil {
+			s.recordError(errors.New("停止前未能读取最后一段流量，本次统计可能不完整"))
+		}
 	}
 	s.tracker.Stop()
 	if err := s.flushTraffic(); err != nil {

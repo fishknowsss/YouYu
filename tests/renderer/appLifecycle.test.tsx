@@ -607,8 +607,7 @@ describe('App renderer lifecycle', () => {
     vi.useFakeTimers();
     const snapshot = { ...createRegisteredRendererSnapshot(), status: 'stopped' as const };
     let saveRequest: OperationRequest | undefined;
-    const saveSettings = vi.fn((_: unknown, intent: string, request?: OperationRequest) => {
-      expect(intent).toBe('easy-start');
+    const start = vi.fn((request?: OperationRequest) => {
       saveRequest = request;
       return new Promise<AppSnapshot>(() => undefined);
     });
@@ -619,7 +618,7 @@ describe('App renderer lifecycle', () => {
       value: {
         getSnapshot: vi.fn(async () => snapshot),
         onSnapshotUpdated: vi.fn(() => vi.fn()),
-        saveSettings,
+        start,
         cancelOperation,
         cancelNodeTests
       } as unknown as NonNullable<Window['youyu']>
@@ -634,8 +633,8 @@ describe('App renderer lifecycle', () => {
       container.querySelector<HTMLButtonElement>('.easy-power-button')?.click();
       await Promise.resolve();
     });
-    expect(saveSettings).toHaveBeenCalledOnce();
-    expect(saveSettings.mock.calls[0]?.[0]).not.toHaveProperty('ruleProfile');
+    expect(start).toHaveBeenCalledOnce();
+    expect(start.mock.calls[0]?.[0]).toEqual({ requestId: expect.any(String) });
     expect(vi.getTimerCount()).toBe(baselineTimerCount + 1);
 
     await act(async () => root?.unmount());

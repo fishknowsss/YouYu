@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { DesktopMaterial } from '../desktop/Material';
 import type { AppSnapshot } from '../../shared/ipc';
-import { hasActiveSubscriptionSource } from '../../shared/subscription';
+import { hasActiveSubscriptionSource, validSubscriptionURL } from '../../shared/subscription';
 import { updatePresentation } from '../desktop/updatePresentation';
 import { BrandMark } from '../components/BrandMark';
 import { powerAction } from '../desktop/PowerButton';
@@ -13,7 +13,7 @@ const easyConnectionLabels: Record<ConnectionPhase, string> = {
   running: '已连接',
   stopping: '正在关闭',
   stopped: '未连接',
-  failed: '连接失败'
+  failed: '待恢复网络'
 };
 
 export function EasyHome(props: HomeProps) {
@@ -26,10 +26,13 @@ export function EasyHome(props: HomeProps) {
   const starting = props.busy && props.operationKind === 'start' && !running;
   const stopping = props.busy && props.operationKind === 'stop';
   const hasSource = hasActiveSubscriptionSource(props.snapshot);
-  const showOnboarding = !hasSource && !running && !props.snapshot.cloudEnabled;
+  const showOnboarding = !hasSource && !failed && !running && !props.snapshot.cloudEnabled;
   const action = powerAction(props.snapshot.status, props.busy, props.operationKind);
-  const primaryLabel =
-    action === 'cancel'
+  const primaryLabel = failed
+    ? stopping
+      ? '恢复中'
+      : '重试恢复'
+    : action === 'cancel'
       ? '取消连接'
       : action === 'stop'
         ? '停止使用'
@@ -38,7 +41,7 @@ export function EasyHome(props: HomeProps) {
           : props.busyLabel || '处理中';
   const connectionPhase: ConnectionPhase = starting
     ? 'starting'
-    : stopping && running
+    : stopping && (running || failed)
       ? 'stopping'
       : failed
         ? 'failed'
@@ -72,8 +75,8 @@ export function EasyHome(props: HomeProps) {
       urlInputRef.current?.focus();
       return;
     }
-    if (!/^https?:\/\/\S+$/i.test(trimmed)) {
-      setOnboardingError('请填写有效的订阅地址');
+    if (!validSubscriptionURL(trimmed)) {
+      setOnboardingError('请填写有效的 HTTPS 订阅地址');
       urlInputRef.current?.focus();
       return;
     }
@@ -82,7 +85,7 @@ export function EasyHome(props: HomeProps) {
   }
 
   function handlePrimaryAction() {
-    if (action === 'stop' || action === 'cancel') {
+    if (action === 'stop' || action === 'recover' || action === 'cancel') {
       props.onStop();
       return;
     }
@@ -90,7 +93,7 @@ export function EasyHome(props: HomeProps) {
       submitOnboardingUrl();
       return;
     }
-    props.onQuickStart(props.snapshot.subscriptionUrl);
+    props.onStart();
   }
 
   function handleOnboardingSubmit(event: React.FormEvent) {

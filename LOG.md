@@ -1,6 +1,14 @@
 # YouYu 开发与交接
 
-> 仅保留最近版本记录（2.2.3 及以后）。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.2 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
+> 仅保留最近版本记录（2.3.0 及以后）。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
+
+# 2026-12-24，2.3.6 连接恢复、订阅清理与首页采样
+
+- 以 `f5c89b3` 为基线。简洁视图已有订阅走普通启动，首次添加才提交地址。恢复未完成时两种视图和托盘均重试停止。后台启动与修复重启按同一操作锁执行，Windows 静默恢复只复用已认证的现有会话。
+- macOS 记录原本停用的代理地址写回中间态和等待应用的偏好。仅明确拒绝权限时走备用路径，写入前重读并保留手动改动，修复前只读核对归属。系统代理部分接管失败时用独立超时回退。
+- 套餐缓存失败保留待写状态，关闭时重试。订阅编辑和删除在提交成功后清理旧源文件，保留共享来源与运行中配置。停机末次流量采样有两次独立机会。
+- 首页可见时按秒读取累计量，按实际时间显示最近 60 秒。持久化统计仍按原周期。5,000 条模拟连接的首页预览返回 24 条和总数，跨窗口数据从 592,849 降至 2,925 字节。Go 端仍须读取内核完整连接列表。
+- 本地通过类型、格式、静态检查、Go 双构建标签测试、362 项 Vitest、126 项 Worker、竞态、打包内容、Windows amd64 三个测试包交叉编译与 vet、官网构建、14 张截图与仓库检查。隔离实窗通过设置迁移、启动取消、转发回滚、明暗外观与 10 轮休眠，末次独立休眠平均 148ms。未操作日常系统代理、登录项、已安装应用，未触发真实提权。
 
 # 2026-12-24，CI 提速分支验证
 
@@ -40,18 +48,3 @@
 - **专业视图首页深度重构**：顶栏精简为当前节点/模式/启停三块并去除 `.power-dot` 与状态胶囊，补齐启动/自动启动平滑加载与连接成功微反馈；`WorldRouteMap.tsx` 升级为基于本地锚点与出口坐标的自适应 `viewBox` 平滑缩放并降低中段高度占比；实时吞吐补齐定宽 Y 轴标尺与 `-60s/-30s/现在` X 轴；升级订阅套餐可视化通栏（无数据时零留白收起）与 `最常`/`最长` 节点使用；活动连接与诊断改为原位上弹毛玻璃覆盖层（零重排、支持点击外部与 `Esc` 收起），修复 `@media (max-width: 720px)` 在桌面缩放窗下的误触问题。
 - **节点、连接、测试与设置精细对齐**：节点页移除策略组栏、搜索框左置、无框左置收藏星、悬浮轻提示 `.node-inline-toast` 与副栏 `自动选点`；连接页 4 项操作升级为统一 `16×16` 描边 SVG 图标按钮；测试页移除规则查询栏回归纯粹 15 站点单屏测试；`UpdateControl.tsx` 下载进度与速率内嵌左侧容器底槽（右侧按钮 `0.0px` 位移），4 个设置分页全量对齐零多余滚动。
 - **本地全量验证**：`typecheck`、`lint`、`format:check`、`vet`、`npm test`（Vitest 41 文件 351 用例 + Go 全包）、`test:worker`（126/126）、Windows amd64 交叉编译/vet、`test:race`、`test:payload`、`YOUYU_VERIFY_APPEARANCE=1 test:window`（明暗 12 页实窗验收）、`test:hibernate`（10 轮平均 155ms）、`site:build`、`site:screenshots` 与 `validate:repo` 全部通过。
-
-# 2026-12-24，2.2.3 正式发布完成
-
-`v2.2.3` 指向 `e377b48797b549ddf35186a8e6a22d29aa62cbc9`，主干 Validate `51426928181`（`checks` 52s、`windows-cleanup` 1m37s、`desktop (windows-latest)` 4m54s、`desktop (macos-15)` 5m18s）、Build Desktop `51428035094`（macOS 2m35s、Windows 3m25s、Ed25519 签名封存 14s）与 Publish GitHub Release `51428923216`（24s）均一次通过。
-
-线上 `v2.2.3` 固定 7 项公开资产（Windows EXE `30,472,192` 字节、Mac DMG `19,296,909` 字节、Mac 更新归档 `23,986,785` 字节、两份 Ed25519 更新描述、Mihomo `v1.19.28` 对应源码 `1,064,993` 字节与 `SHA256SUMS.txt`）已通过云端与本机 `release:verify`、`release:archive`（保留 2.2.1、2.2.2、2.2.3 与 1.x 回退档，同步 `docs/mac/latest-mac-arm64.json`）及 `release:verify:remote` 核验，`https://youyu.fishknowsss.com/`（含 14 张 `v2.2.3` 截图与哈希防缓存）与 `https://dl.fishknowsss.com/` 边缘缓存已同步就绪。
-
-# 2026-12-24，2.2.3 Windows 高分屏图标、原生主题、代理绕过与双机规范收口
-
-在 Windows 11 x64 本机（`ac16fc8`）与 macOS 主开发机协同完成全链路审查、修复与发布准备：
-
-- **高 DPI 多尺寸原生图标与身份标识**：以 1254px 主图经预乘 Lanczos-3 重制 `icon-windows.ico`（11 档 DPI 帧：`16–256`、无裁边阴影与 macOS 框底）；`native_chrome_windows.go` 启动及跨屏 DPI 变更时通过 `LoadImageW` + `WM_SETICON` 按 `GetSystemMetricsForDpi` 加载 1:1 大小图标，托盘按 `SM_CXSMICON` 预乘缩放并缓存去重；`main.go` 与 `shortcut_windows.go` 对齐进程与快捷方式 `AppUserModelID`（`studio.youyu.proxy`）；`ui_shared_windows.go` 在 `WM_DPICHANGED` 同步刷新安装器图标与建议矩形。
-- **原生主题、标题栏与浮窗体验**：`native_chrome_windows.go` / `desktop.go` 同步调用 `mygo.Theme.SetSource` 并同时监听 `mygo.Theme.OnUpdated`，修复浅/深色切换后 Windows 原生标题栏按钮失步及自定义颜色模式不同步；`main.go` 对齐 `TitleBarHeight = 52`，`shell.css` 将简洁视图切换胶囊左置避让窗口控制区，`material.css` 补全 `Segoe UI Variable` / `Microsoft YaHei UI` 字体栈；`desktop_window.go` 为 Windows 通知窗启用 `Panel: true`（`WS_EX_TOOLWINDOW`），`fullscreen_windows.go` 跳过自有通知窗与零面积幽灵窗。
-- **代理绕过、虚拟网卡、规则与安装器加固**：`proxy_windows.go` 清除硬编码公网国内域名 `ProxyOverride`，仅保留本地/局域网回环绕过；`service_network.go` / `network_windows.go` 过滤 Hyper-V/WSL/Docker/VMware/Tailscale 等虚拟与隧道网卡并降权非物理接口；`Connections.tsx` 排除 `mihomo`/`mihomo.exe` 一键生成进程规则；`install.go` / `rename_windows.go` 用 `samePath` 与重试删除修复 8.3 短路径 `%TEMP%` 清理失败；`tunwin/client_windows.go` 将提权工作目录移至安装目录父级。
-- **双端工具链、规范同步与全量验证**：补齐 `.gitattributes`（LF）与 `sync-site-release.mjs` 换行归一化、`desktop.mjs` 陈旧缓存内核校验、`relay_windows_test.go` 非提权守卫，并在 `AGENTS.md` / `docs/release-packaging.md` 固化跨端提交 `site:build` 门禁与双机发布分工；Windows 11 与 macOS 主开发机均全量通过前端/跨层单测、Go 全包（含活核与竞态）、实窗与休眠校验、交叉编译及 `site:build` / `site:screenshots` 刷新。

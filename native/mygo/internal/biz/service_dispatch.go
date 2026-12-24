@@ -542,8 +542,16 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 			result, err = s.ReadSnapshot(ctx)
 		}
 
+	case "getThroughput":
+		if !s.isRunning() {
+			return RuntimeStats{}, nil
+		}
+		stats, readErr := s.mihomo.readStats(ctx, false)
+		stats.SampledAt = time.Now().UnixMilli()
+		return stats.RuntimeStats, readErr
+
 	case "getConnections":
-		result, err = s.mihomo.ReadConnections(ctx)
+		result, err = s.mihomo.readConnections(ctx, len(args) == 1 && stringArg(args[0]) == "preview")
 
 	case "closeConnection":
 		var id string
@@ -789,6 +797,12 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 	defer s.opMu.Unlock()
 	s.cancelAutomaticLocked()
 
+	s.stateMu.Lock()
+	recovering := s.recoveryNeeded
+	s.stateMu.Unlock()
+	if recovering && (reset || in.SystemProxyEnabled != nil || in.TUNEnabled != nil || intent == "easy-start") {
+		return AppSnapshot{}, errors.New("请先重试恢复系统网络")
+	}
 	if !reset && in.RemoteSubscriptionURL.Set {
 		return AppSnapshot{}, errors.New("请在云服务中同步订阅")
 	}
@@ -933,7 +947,7 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 					if updated.SystemProxyEnabled {
 						rb = errors.Join(rb, s.disableSystemProxy(context.Background()))
 					} else {
-						rb = errors.Join(rb, s.enableSystemProxy(context.Background(), s.mihomo.Ports().MixedPort, false))
+						rb = s.restorePreviousProxy()
 					}
 				}
 				if tunChanged && updated.TUNEnabled {
@@ -985,7 +999,7 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 			defer done()
 			if proxyApplied {
 				if prev.SystemProxyEnabled {
-					err = errors.Join(err, s.enableSystemProxy(rollback, s.mihomo.Ports().MixedPort, false))
+					err = errors.Join(err, s.restorePreviousProxy())
 				} else {
 					err = errors.Join(err, s.disableSystemProxy(rollback))
 				}
@@ -1009,6 +1023,7 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		s.mihomo.ConfigureDelayTest(next.DelayTestTarget, next.DelayTestTimeoutMs)
 	}
 	if subChanged || in.SubscriptionURL != nil {
+		s.reconcileSubscriptionFiles(prev, updated)
 		s.reconcileUserinfoCacheLocked(next, snap)
 	}
 	if wasRunning && (subChanged || ruleChanged || tunChanged || allowLanChanged || customPortChanged || prev.Mode != updated.Mode || prev.Strategy != updated.Strategy || prev.SelectedNode != updated.SelectedNode) {

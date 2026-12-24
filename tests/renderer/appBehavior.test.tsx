@@ -91,14 +91,17 @@ describe('renderer action behavior', () => {
 
   async function runQuickStart(save: () => Promise<AppSnapshot>) {
     const stopped = { ...createRegisteredRendererSnapshot(), status: 'stopped' as const };
+    stopped.mode = 'global';
+    stopped.strategy = 'manual';
+    stopped.currentNode = '东京 1';
     stopped.features.tunEnabled = true;
     stopped.features.subscriptionRefreshIntervalHours = 0;
     const api = {
       getSnapshot: vi.fn(async () => stopped),
       onSnapshotUpdated: vi.fn(() => vi.fn()),
-      saveSettings: vi.fn(save),
+      saveSettings: vi.fn(),
       repair: vi.fn(),
-      start: vi.fn(),
+      start: vi.fn(save),
       cancelOperation: vi.fn(async () => true),
       cancelNodeTests: vi.fn(async () => stopped),
       testAllNodes: vi.fn(),
@@ -122,19 +125,15 @@ describe('renderer action behavior', () => {
     expect(api.cancelOperation).toHaveBeenCalledOnce();
     await act(async () => pending.resolve({ ...createRegisteredRendererSnapshot(), status: 'stopped' }));
     expect(api.getSnapshot).toHaveBeenCalledOnce();
-    expect(api.start).not.toHaveBeenCalled();
+    expect(api.start).toHaveBeenCalledOnce();
     expect(api.repair).not.toHaveBeenCalled();
   });
 
-  it('uses the running result from easy-start without another snapshot, start or batch of tests', async () => {
+  it('reconnects from easy view without replacing saved mode or manual selection', async () => {
     const { api, button } = await runQuickStart(async () => createRegisteredRendererSnapshot());
     expect(api.getSnapshot).toHaveBeenCalledOnce();
-    expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith(
-      { mode: 'rule', strategy: 'auto', selectedNode: null },
-      'easy-start',
-      expect.objectContaining({ requestId: expect.any(String) })
-    );
-    expect(api.start).not.toHaveBeenCalled();
+    expect(api.saveSettings).not.toHaveBeenCalled();
+    expect(api.start).toHaveBeenCalledOnce();
     expect(api.testAllNodes).not.toHaveBeenCalled();
     expect(api.selectBestAutoNode).not.toHaveBeenCalled();
     expect(button.dataset.connectionPhase).toBe('running');
@@ -144,9 +143,9 @@ describe('renderer action behavior', () => {
     const { api } = await runQuickStart(async () => {
       throw new Error('operation replaced');
     });
-    expect(api.saveSettings).toHaveBeenCalledOnce();
+    expect(api.saveSettings).not.toHaveBeenCalled();
     expect(api.repair).not.toHaveBeenCalled();
-    expect(api.start).not.toHaveBeenCalled();
+    expect(api.start).toHaveBeenCalledOnce();
   });
 
   it('keeps registration single-flight across rapid duplicate submissions', async () => {
@@ -934,7 +933,7 @@ describe('easy home connection feedback', () => {
     ['running', 'running', false, undefined, '已连接'],
     ['stopping', 'running', true, 'stop', '正在关闭'],
     ['stopped', 'stopped', false, undefined, '未连接'],
-    ['failed', 'failed', false, undefined, '连接失败']
+    ['failed', 'failed', false, undefined, '待恢复网络']
   ])('renders the %s state as an atomic polite status', (_phase, status, busy, operationKind, label) => {
     const snapshot = createRegisteredRendererSnapshot();
     snapshot.status = status;
@@ -1143,7 +1142,7 @@ describe('advanced home diagnostics', () => {
     expect(log.lastElementChild?.textContent).toBe('重复日志');
   });
 
-  it('uses a short status label when startup fails', async () => {
+  it('identifies pending network recovery and offers a retry', async () => {
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -1186,7 +1185,8 @@ describe('advanced home diagnostics', () => {
       )
     );
 
-    expect(container.querySelector('.status-badge')?.textContent).toBe('异常');
+    expect(container.querySelector('.status-badge')?.textContent).toBe('待恢复网络');
+    expect(container.querySelector('.power-button')?.textContent).toContain('重试恢复');
   });
 
   it('routes cloud tab sync errors and success to the cloud status line', async () => {

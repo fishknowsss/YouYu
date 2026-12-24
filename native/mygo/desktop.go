@@ -421,7 +421,13 @@ func (d *Desktop) autoConnectOnStartup() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, err := service.call(ctx, "start"); err != nil {
+	service.mu.Lock()
+	engine := service.engine
+	service.mu.Unlock()
+	if engine == nil {
+		return
+	}
+	if err := engine.AutoConnect(ctx); err != nil {
 		if !d.stopping.Load() && !service.closing.Load() {
 			log.Printf("auto-connect on launch: %s", biz.RedactDiagnosticText(err.Error()))
 		}
@@ -571,7 +577,7 @@ func (d *Desktop) load() error {
 		defer func() { d.setNativeNotice(engine.ActiveNotice()) }()
 	}
 	if d.main == nil && !verifyWindow {
-		startUpdateScheduler()
+		firstDesktop.Do(func() { go finishDesktopMount(true) })
 	}
 	if d.main != nil {
 		if err := d.loadMain(); err != nil {

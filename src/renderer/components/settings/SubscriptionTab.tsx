@@ -1,3 +1,4 @@
+import { validSubscriptionURL } from '../../../shared/subscription';
 import { useEffect, useRef, useState } from 'react';
 import type {
   AppSettingsInput,
@@ -142,8 +143,8 @@ export function SubscriptionTab({
     const shouldActivate = !editor.id || !hasMatchedActiveProfile || editor.id === activeProfileId;
     if (editor.kind === 'url') {
       const url = editor.url.trim();
-      if (!/^https?:\/\/\S+$/i.test(url)) {
-        setValidationError('请填写有效的订阅地址');
+      if (!validSubscriptionURL(url)) {
+        setValidationError('请填写有效的 HTTPS 订阅地址');
         return;
       }
       setValidationError('');

@@ -4,7 +4,7 @@ import { formatBytes } from '../desktop/updatePresentation';
 import { WorldRouteMap } from './WorldRouteMap';
 
 export type RoutePhase = 'starting' | 'running' | 'switching' | 'stopping' | 'stopped' | 'failed';
-export type RateSample = { down: number; up: number };
+export type RateSample = { at: number; down: number; up: number };
 
 const DEFAULT_IDLE_CEILING = 100 * 1024;
 const NICE_STEPS = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
@@ -58,21 +58,24 @@ function buildSmoothCurvePath(points: Array<{ x: number; y: number }>): string {
 export function HomeNetworkOverview({
   snapshot,
   phase,
-  rateHistory
+  rateHistory,
+  now = rateHistory.at(-1)?.at ?? 0
 }: {
   snapshot: AppSnapshot;
   phase: RoutePhase;
   rateHistory: RateSample[];
+  now?: number;
   onOpenConnections?: () => void;
 }) {
   const uid = useId().replace(/:/g, '');
   const running = snapshot.status === 'running';
-  const downRate = running ? (snapshot.runtime?.downloadPerSecond ?? 0) : 0;
-  const upRate = running ? (snapshot.runtime?.uploadPerSecond ?? 0) : 0;
-  const peakRate =
-    running && rateHistory.length > 0
-      ? Math.max(0, ...rateHistory.map((sample) => Math.max(sample.down, sample.up)))
-      : 0;
+  const last = rateHistory.at(-1);
+  const latest = last && now - last.at <= 3500 ? last : undefined;
+  const downRate = running ? (latest?.down ?? (last ? 0 : (snapshot.runtime?.downloadPerSecond ?? 0))) : 0;
+  const upRate = running ? (latest?.up ?? (last ? 0 : (snapshot.runtime?.uploadPerSecond ?? 0))) : 0;
+  const peakRate = running
+    ? Math.max(downRate, upRate, ...rateHistory.map((sample) => Math.max(sample.down, sample.up)))
+    : 0;
 
   return (
     <section className="home-overview-grid" aria-label="网络概览">
@@ -96,7 +99,7 @@ export function HomeNetworkOverview({
           <span className="telemetry-scale">{peakRate > 0 ? `峰值 ${formatRate(peakRate)}` : '60 秒'}</span>
         </div>
 
-        <ThroughputChart samples={rateHistory} running={running} uid={uid} />
+        <ThroughputChart now={now} samples={rateHistory} peakRate={peakRate} uid={uid} />
 
         <div className="telemetry-rates" aria-label="实时速率">
           <div className="telemetry-rate-item is-down">
@@ -137,7 +140,17 @@ export function HomeNetworkOverview({
   );
 }
 
-function ThroughputChart({ samples, running, uid }: { samples: RateSample[]; running: boolean; uid: string }) {
+function ThroughputChart({
+  samples,
+  peakRate,
+  uid,
+  now
+}: {
+  now: number;
+  samples: RateSample[];
+  peakRate: number;
+  uid: string;
+}) {
   const width = 240;
   const height = 76;
   const padTop = 6;
@@ -148,9 +161,8 @@ function ThroughputChart({ samples, running, uid }: { samples: RateSample[]; run
   const topPct = Number(((padTop / height) * 100).toFixed(2));
   const midPct = Number(((midY / height) * 100).toFixed(2));
   const botPct = Number(((baseline / height) * 100).toFixed(2));
-  const hasTraffic = running && samples.some((sample) => sample.down > 0 || sample.up > 0);
-  const rawPeak = hasTraffic ? Math.max(0, ...samples.map((sample) => Math.max(sample.down, sample.up))) : 0;
-  const ceiling = computeChartCeiling(rawPeak);
+  const hasTraffic = peakRate > 0 && samples.length > 0;
+  const ceiling = computeChartCeiling(peakRate);
   const maxLabel = formatAxisRate(ceiling);
   const midLabel = formatAxisRate(ceiling / 2);
 
@@ -161,28 +173,38 @@ function ThroughputChart({ samples, running, uid }: { samples: RateSample[]; run
   let lastDownPercent: number | undefined;
 
   if (hasTraffic) {
-    const series = samples.length === 1 ? [samples[0], samples[0]] : samples.slice(-60);
-    const stepX = width / Math.max(1, series.length - 1);
+    const toX = (at: number) => Number((width * Math.max(0, 1 - (now - at) / 60000)).toFixed(1));
     const toY = (value: number) => {
       const ratio = Math.max(0, Math.min(1, value / ceiling));
       return Number((baseline - ratio * plotHeight).toFixed(1));
     };
 
-    const downPts = series.map((sample, index) => ({
-      x: Number((index * stepX).toFixed(1)),
-      y: toY(sample.down)
-    }));
-    const upPts = series.map((sample, index) => ({
-      x: Number((index * stepX).toFixed(1)),
-      y: toY(sample.up)
-    }));
-
-    downLine = buildSmoothCurvePath(downPts);
-    downArea = `${downLine} L ${width} ${baseline} L 0 ${baseline} Z`;
-    upLine = buildSmoothCurvePath(upPts);
-    upArea = `${upLine} L ${width} ${baseline} L 0 ${baseline} Z`;
-    const lastDown = downPts[downPts.length - 1];
-    lastDownPercent = Number(((lastDown.y / height) * 100).toFixed(2));
+    const segments: RateSample[][] = [];
+    for (const sample of samples) {
+      const tail = segments.at(-1);
+      if (!tail || sample.at - tail[tail.length - 1].at > 3500) segments.push([sample]);
+      else tail.push(sample);
+    }
+    for (const segment of segments) {
+      const down = buildSmoothCurvePath(segment.map((p) => ({ x: toX(p.at), y: toY(p.down) })));
+      const up = buildSmoothCurvePath(segment.map((p) => ({ x: toX(p.at), y: toY(p.up) })));
+      const close =
+        ' L ' +
+        toX(segment[segment.length - 1].at) +
+        ' ' +
+        baseline +
+        ' L ' +
+        toX(segment[0].at) +
+        ' ' +
+        baseline +
+        ' Z ';
+      downLine += down + ' ';
+      upLine += up + ' ';
+      downArea += down + close;
+      upArea += up + close;
+    }
+    const last = samples[samples.length - 1];
+    if (now - last.at < 200) lastDownPercent = Number(((toY(last.down) / height) * 100).toFixed(2));
   }
 
   return (

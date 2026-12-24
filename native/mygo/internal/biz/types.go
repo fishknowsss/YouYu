@@ -88,6 +88,7 @@ type ActiveConnection struct {
 }
 
 type ConnectionsSnapshot struct {
+	TotalCount int `json:"totalCount,omitempty"`
 	UploadTotal   int64              `json:"uploadTotal"`
 	DownloadTotal int64              `json:"downloadTotal"`
 	Connections   []ActiveConnection `json:"connections"`
@@ -299,6 +300,7 @@ type RuntimeConnectionStats struct {
 }
 
 type RuntimeStats struct {
+	SampledAt         int64 `json:"sampledAt,omitempty"`
 	ActiveConnections int   `json:"activeConnections"`
 	UploadTotal       int64 `json:"uploadTotal"`
 	DownloadTotal     int64 `json:"downloadTotal"`

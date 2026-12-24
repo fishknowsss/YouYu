@@ -87,17 +87,26 @@ func serviceDisplayName(_ service: SCNetworkService) -> String {
   return ((SCNetworkServiceGetName(service) as String?) ?? "")
     .trimmingCharacters(in: .whitespacesAndNewlines)
 }
+let networksetupDenied: Int32 = -2
+
 func runSystemNetworksetup(_ args: [String]) -> Int32 {
   let process = Process()
   process.executableURL = URL(fileURLWithPath: networksetupPath)
   process.arguments = args
-  process.environment = ["PATH": "/usr/sbin:/usr/bin:/bin:/sbin"]
+  process.environment = ["PATH": "/usr/sbin:/usr/bin:/bin:/sbin", "LC_ALL": "C"]
   process.standardInput = FileHandle.nullDevice
-  process.standardOutput = FileHandle.nullDevice
-  process.standardError = FileHandle.nullDevice
+  let output = Pipe()
+  process.standardOutput = output
+  process.standardError = output
   do {
     try process.run()
+    let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).lowercased()
     process.waitUntilExit()
+    if ["permission denied", "not authorized", "administrator privileges", "admin privileges",
+        "must be run as root", "authorization failed", "requires admin", "access denied",
+        "must be an administrator", "not permitted"].contains(where: text.contains) {
+      return networksetupDenied
+    }
     return process.terminationStatus
   } catch {
     return -1
@@ -343,6 +352,43 @@ final class ProxyAuthorization: ProxyPreferenceAuthorizer {
   }
 }
 
+func verifyOwnedProxy(_ port: Int, journal: URL, fixture: IsolatedPreferences? = nil) throws {
+  let records = try readJournal(journal)
+  let primary = try fixture.map { [$0.service] } ?? primaryServiceIDs()
+  let error = "系统代理已更改，请停止后重新连接"
+  guard !records.isEmpty, Set(records.keys) == Set(primary),
+    let prefs = SCPreferencesCreate(nil, "YouYu" as CFString, fixture?.file.path as CFString?)
+  else { throw PlatformError.message(error) }
+  SCPreferencesSynchronize(prefs)
+  let expected = proxyFields(port)
+  for (id, entry) in records {
+    guard entry["pending"] == nil, entry["pendingOff"] == nil, entry["applyPending"] == nil,
+      NSDictionary(dictionary: entry["applied"] ?? [:]).isEqual(to: expected),
+      let service = SCNetworkServiceCopy(prefs, id as CFString), SCNetworkServiceGetEnabled(service),
+      let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies),
+      SCNetworkProtocolGetEnabled(proto),
+      let actual = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings,
+      matchesExpectedProxyState(actual, expected)
+    else { throw PlatformError.message(error) }
+  }
+}
+
+// A saved but disabled endpoint requires two commands. Only a journaled
+// intermediate endpoint can be switched off after interruption.
+func restoreTarget(_ current: ServiceSettings, _ entry: [String: ServiceSettings]) -> ServiceSettings {
+  let before = entry["before"] ?? [:]
+  var applied = entry["applied"] ?? [:]
+  for kind in ["HTTP", "HTTPS", "SOCKS"] where entry["pendingOff"]?[kind] != nil {
+    if !isProxyEnabled(before[kind + "Enable"]) && isProxyEnabled(current[kind + "Enable"])
+      && matches(current[kind + "Proxy"], before[kind + "Proxy"])
+      && matches(current[kind + "Port"], before[kind + "Port"]) {
+      applied[kind + "Proxy"] = before[kind + "Proxy"]
+      applied[kind + "Port"] = before[kind + "Port"]
+    }
+  }
+  return restoreFields(current, before, applied)
+}
+
 func proxySession(journal: URL) {
   let authorization = ProxyAuthorization()
   while let command = readLine() {
@@ -352,11 +398,15 @@ func proxySession(journal: URL) {
         if command == "restore" {
           try changeProxy(nil, journalURL: journal, authorization: authorization, interactive: false)
         } else {
-          guard parts.count == 2, ["enable", "resume", "rebind"].contains(parts[0]),
+          guard parts.count == 2, ["enable", "resume", "rebind", "verify"].contains(parts[0]),
             let port = Int(parts[1]), (1...65535).contains(port)
           else { throw PlatformError.message("无效的系统代理操作") }
-          try changeProxy(port, journalURL: journal, rebind: parts[0] == "rebind",
-            authorization: authorization, interactive: parts[0] == "enable")
+          if parts[0] == "verify" {
+            try verifyOwnedProxy(port, journal: journal)
+          } else {
+            try changeProxy(port, journalURL: journal, rebind: parts[0] == "rebind",
+              authorization: authorization, interactive: parts[0] == "enable")
+          }
         }
         print("ok")
       } catch PlatformError.message(let message) {
@@ -378,7 +428,9 @@ func changeProxy(
   let fm = FileManager.default
   if port == nil && !fm.fileExists(atPath: journalURL.path) { return }
   let saved: Journal = (port == nil || rebind) ? try readJournal(journalURL) : [:]
-  let interrupted = saved.values.contains { $0["pending"] != nil }
+  let needsApply = saved.values.contains { $0["applyPending"] != nil }
+  let interrupted = needsApply || saved.values.contains { $0["pending"] != nil || $0["pendingOff"] != nil }
+  var staged = saved
   if rebind, let port {
     let expected = proxyFields(port)
     try require(saved.values.allSatisfy {
@@ -413,6 +465,7 @@ func changeProxy(
       let before = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings ?? [:]
       if var owned = saved[id] {
         if !name.isEmpty { owned["meta"] = ["serviceName": name] }
+        owned.removeValue(forKey: "applyPending")
         if owned.removeValue(forKey: "pending") != nil {
           // The handoff was interrupted. Reapply only groups still at their
           // pre-handoff values, preserving any edits made in the meantime.
@@ -438,7 +491,7 @@ func changeProxy(
     }
     try require(!journal.isEmpty, "当前网络没有可设置的代理服务")
     // Both sides of the handoff remain recoverable until the commit succeeds.
-    var staged = saved.merging(journal) { old, _ in old }
+    staged = saved.merging(journal) { old, _ in old }
     if rebind {
       for id in journal.keys where saved[id] == nil { staged[id]?["pending"] = [:] }
     }
@@ -446,13 +499,12 @@ func changeProxy(
   }
   for (id, entry) in saved where journal[id] == nil {
     guard let service = SCNetworkServiceCopy(readPrefs, id as CFString),
-      let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies),
-      let before = entry["before"], let applied = entry["applied"]
-    else { continue }
+      let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies)
+    else { throw PlatformError.message("原网络服务暂不可用，已保留恢复记录") }
     var name = serviceDisplayName(service)
     if name.isEmpty { name = savedServiceName(entry) }
     let current = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings ?? [:]
-    let restored = restoreFields(current, before, applied)
+    let restored = restoreTarget(current, entry)
     if !NSDictionary(dictionary: current).isEqual(to: restored) {
       plan.append(ProxyPlanItem(serviceID: id, serviceName: name, current: current, target: restored))
     }
@@ -464,36 +516,42 @@ func changeProxy(
       try writeJournal(journal, to: journalURL)
     }
   }
-  if plan.isEmpty {
+  if plan.isEmpty && !needsApply {
     try finishJournal()
     return
   }
 
   let preferNetworksetup = useNetworksetup ?? (fixture == nil)
   var anyNetworksetupMutated = false
-  if preferNetworksetup {
-    let canTargetAll = plan.allSatisfy { hasUniqueServiceName(services, $0.serviceName) }
-    if canTargetAll {
-      let commands = plan.flatMap { networksetupCommands(for: $0) }
-      var allSucceeded = true
-      for cmd in commands {
-        if networksetup(cmd) == 0 {
-          anyNetworksetupMutated = true
-        } else {
-          allSucceeded = false
-          break
+  if preferNetworksetup && !needsApply {
+    try require(plan.allSatisfy { hasUniqueServiceName(services, $0.serviceName) },
+      "网络服务名不唯一或已变化，已保留恢复记录")
+    let setters = ["-setwebproxy": "HTTP", "-setsecurewebproxy": "HTTPS", "-setsocksfirewallproxy": "SOCKS"]
+    var denied = false
+    commandLoop: for item in plan {
+      for cmd in networksetupCommands(for: item) {
+        if let kind = setters[cmd[0]], !isProxyEnabled(item.target[kind + "Enable"]) {
+          var groups = staged[item.serviceID]?["pendingOff"] ?? [:]
+          groups[kind] = 1
+          staged[item.serviceID]?["pendingOff"] = groups
+          try writeJournal(staged, to: journalURL)
         }
+        let result = networksetup(cmd)
+        if result == networksetupDenied {
+          denied = true
+          break commandLoop
+        }
+        try require(result == 0, "系统代理命令失败，已保留恢复记录")
+        anyNetworksetupMutated = true
       }
-      if allSucceeded {
-        try require(verifyNetworksetupReadback(readPrefs, plan), "系统代理回读不一致")
-        try finishJournal()
-        return
-      }
+    }
+    if !denied {
+      try require(verifyNetworksetupReadback(readPrefs, plan), "系统代理回读不一致")
+      try finishJournal()
+      return
     }
   }
 
-  // Fallback to SCPreferences when networksetup fails (e.g. non-admin user) or
-  // in isolated SCPreferences fixture tests. Only explicit enable may prompt.
   let allowInteractive = (port != nil) && interactive && !rebind
   func rollbackUnappliedJournal() {
     guard !anyNetworksetupMutated else { return }
@@ -536,19 +594,32 @@ func changeProxy(
   for item in plan {
     guard let service = SCNetworkServiceCopy(prefs, item.serviceID as CFString),
       let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies)
-    else { continue }
-    try require(SCNetworkProtocolSetConfiguration(proto, item.target as CFDictionary), "无法更新网络服务")
-    appliedChanges.append((proto, item.target))
+    else { throw PlatformError.message("网络服务已变化，已保留恢复记录") }
+    let live = SCNetworkProtocolGetConfiguration(proto) as? ServiceSettings ?? [:]
+    let target: ServiceSettings
+    if journal[item.serviceID] == nil, let entry = staged[item.serviceID] {
+      target = restoreTarget(live, entry)
+    } else {
+      // Only change groups still at their pre-authorization values.
+      target = restoreFields(live, item.target, item.current)
+      try require(matchesExpectedProxyState(target, item.target), "授权期间系统代理已更改，请重新连接")
+    }
+    if NSDictionary(dictionary: live).isEqual(to: target) { continue }
+    try require(SCNetworkProtocolSetConfiguration(proto, target as CFDictionary), "无法更新网络服务")
+    appliedChanges.append((proto, target))
   }
   if let fixture {
     try fixture.commit(prefs)
   } else {
     if !appliedChanges.isEmpty {
+      for id in staged.keys { staged[id]?["applyPending"] = [:] }
+      try writeJournal(staged, to: journalURL)
       try require(SCPreferencesCommitChanges(prefs), "无法写入系统代理，请检查网络设置权限")
     }
     // Commit can have persisted the desired values before Apply failed.
     // A retry must still apply them before retiring the journal.
     try require(SCPreferencesApplyChanges(prefs), "系统代理设置尚未生效")
+    if port != nil && !rebind { try writeJournal(journal, to: journalURL) }
   }
   SCPreferencesSynchronize(prefs)
   for (proto, expected) in appliedChanges {
@@ -734,7 +805,7 @@ func verifyNetworksetupTransaction() throws {
   var forceNetworksetupFail = false
   let mockNetworksetup: NetworksetupRunner = { args in
     recordedCommands.append(args)
-    if forceNetworksetupFail { return 14 }
+    if forceNetworksetupFail { return networksetupDenied }
     guard args.count >= 3,
       let raw = try? Data(contentsOf: file),
       var root = (try? PropertyListSerialization.propertyList(from: raw, format: nil)) as? [String: Any],
@@ -806,6 +877,8 @@ func verifyNetworksetupTransaction() throws {
       && savedJournal[wifiID]?["before"]?["ProxyAutoConfigURLString"] as? String == "https://pac.example/proxy.pac",
     "账本未保存服务名或 PAC URL")
 
+  try verifyOwnedProxy(19283, journal: journal, fixture: wifiFixture)
+
   // 2. Manual user edit to HTTPS must survive rebind and restore.
   SCPreferencesSynchronize(p)
   var editedWifi = SCNetworkProtocolGetConfiguration(wifiProto) as? ServiceSettings ?? [:]
@@ -813,6 +886,10 @@ func verifyNetworksetupTransaction() throws {
   editedWifi["HTTPSPort"] = 8443
   try require(SCNetworkProtocolSetConfiguration(wifiProto, editedWifi as CFDictionary), "无法模拟用户手动修改")
   try wifiFixture.commit(p)
+  do {
+    try verifyOwnedProxy(19283, journal: journal, fixture: wifiFixture)
+    throw PlatformError.message("错误认领手动修改的服务")
+  } catch PlatformError.message(let msg) where msg.contains("系统代理已更改") {}
 
   recordedCommands.removeAll()
   try changeProxy(
@@ -884,7 +961,38 @@ func verifyNetworksetupTransaction() throws {
       && (ethRestored["HTTPPort"] as? NSNumber)?.intValue == 8888,
     "Ethernet 原禁用代理字段未保留")
 
-  // 4. Graceful degradation when networksetup returns non-zero:
+  try changeProxy(19284, journalURL: journal, fixture: ethFixture, authorization: auth,
+    useNetworksetup: true, networksetup: mockNetworksetup)
+  do {
+    try changeProxy(nil, journalURL: journal, fixture: ethFixture, authorization: auth,
+      useNetworksetup: true, networksetup: { args in
+        args[0] == "-setwebproxystate" ? 1 : mockNetworksetup(args)
+      })
+    throw PlatformError.message("恢复中断却返回成功")
+  } catch PlatformError.message(let msg) where msg.contains("命令失败") {}
+  try require(auth.calls.isEmpty && fm.fileExists(atPath: journal.path), "非权限错误不应请求授权或丢失记录")
+  try changeProxy(nil, journalURL: journal, fixture: ethFixture, authorization: auth,
+    useNetworksetup: true, networksetup: mockNetworksetup)
+  SCPreferencesSynchronize(p)
+  let retried = SCNetworkProtocolGetConfiguration(ethProto) as? ServiceSettings ?? [:]
+  try require(!isProxyEnabled(retried["HTTPEnable"]) && retried["HTTPProxy"] as? String == "saved-off.example",
+    "未恢复中断前的停用状态")
+
+  // A change between the networksetup failure and the preferences lock is user-owned.
+  try changeProxy(19284, journalURL: journal, fixture: ethFixture, authorization: auth,
+    useNetworksetup: true, networksetup: mockNetworksetup)
+  try changeProxy(nil, journalURL: journal, fixture: ethFixture, authorization: auth,
+    interactive: false, useNetworksetup: true, networksetup: { _ in
+      let changed = mockNetworksetup(["-setsecurewebproxy", ethName, "manual.example", "9000"])
+      return changed == 0 ? networksetupDenied : 1
+    })
+  SCPreferencesSynchronize(p)
+  let concurrent = SCNetworkProtocolGetConfiguration(ethProto) as? ServiceSettings ?? [:]
+  try require(concurrent["HTTPSProxy"] as? String == "manual.example"
+    && !isProxyEnabled(concurrent["HTTPEnable"]) && auth.calls == [false],
+    "降级恢复覆盖了授权期间的用户更改")
+
+  // 4. Fall back only on permission denial:
   //    - enable allows interactive: true
   //    - rebind / resume / restore MUST force interactive: false (never prompt on quit!)
   forceNetworksetupFail = true

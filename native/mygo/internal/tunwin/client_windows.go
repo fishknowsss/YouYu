@@ -47,6 +47,8 @@ func (c *Controller) Call(ctx context.Context, op string, target biz.TunnelTarge
 	case "authorize":
 		// Defer any UAC request until the local core is ready.
 		return ctx.Err()
+	case "resume":
+		return c.startLocked(ctx, target, nil)
 	case "start":
 		return c.startLocked(ctx, target, launchSession)
 	default:
@@ -127,6 +129,9 @@ func (c *Controller) startLocked(ctx context.Context, target biz.TunnelTarget, l
 		}
 	}
 
+	if launch == nil {
+		return errors.New("请手动连接，以确认 TUN 权限")
+	}
 	server, id, err := createPipe()
 	if err != nil {
 		return errors.New("无法创建 TUN 会话")

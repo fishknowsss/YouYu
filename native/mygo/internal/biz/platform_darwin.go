@@ -181,6 +181,10 @@ func (p *darwinPlatformAdapter) runAction(ctx context.Context, op, recordPath st
 	return errors.New("系统代理会话已中断，请重试")
 }
 
+func (p *darwinPlatformAdapter) verifyOwnedProxy(ctx context.Context, recordPath string, mixedPort int) error {
+	return p.runAction(ctx, "verify", recordPath, mixedPort)
+}
+
 func (p *darwinPlatformAdapter) resumeSystemProxy(ctx context.Context, recordPath string, mixedPort int) error {
 	return p.runAction(ctx, "resume", recordPath, mixedPort)
 }

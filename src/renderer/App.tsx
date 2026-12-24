@@ -1,9 +1,10 @@
-import { lazy, Suspense, useEffect, useRef, type ComponentType } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, type ComponentType } from 'react';
 import { getEffectiveSubscriptionSourceKey } from '../shared/subscription';
 import { AppShell, type PageKey, type UsageMode } from './components/AppShell';
 import { UserNoticeBanner } from './components/UserNoticeBanner';
 import { BandwidthResults } from './desktop/NodeBandwidth';
 import { DesktopTitlebar } from './desktop/shell';
+import type { RateSample } from './components/HomeNetworkOverview';
 import { useAppController } from './hooks/useAppController';
 import { Connections } from './pages/Connections';
 import { Home } from './pages/Home';
@@ -25,9 +26,15 @@ type TitlebarProps = {
 
 export function App({
   Titlebar = DesktopTitlebar,
-  demo = false
-}: { Titlebar?: ComponentType<TitlebarProps>; demo?: boolean } = {}) {
+  demo = false,
+  initialThroughput
+}: { Titlebar?: ComponentType<TitlebarProps>; demo?: boolean; initialThroughput?: RateSample[] } = {}) {
   const controller = useAppController({ demo });
+  const running = controller.snapshot.status === 'running';
+  const throughput = useMemo(
+    () => (running ? { samples: demo ? (initialThroughput ?? []) : [] } : undefined),
+    [running, demo, initialThroughput]
+  );
   const cloudActive = Boolean(controller.snapshot.cloudEnabled && controller.snapshot.trafficIdentity);
 
   useEffect(() => {
@@ -90,6 +97,7 @@ export function App({
       >
         {controller.page === 'home' && (
           <Home
+            throughput={throughput}
             usageMode={controller.usageMode}
             snapshot={controller.snapshot}
             busy={controller.busy}

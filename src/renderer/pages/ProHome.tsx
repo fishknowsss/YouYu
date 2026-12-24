@@ -1,9 +1,11 @@
+import { getActiveSubscription } from '../../shared/subscription';
 import { DesktopMaterial } from '../desktop/Material';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ActiveConnection, AppSnapshot, MihomoMode } from '../../shared/ipc';
 import { formatBytes } from '../desktop/updatePresentation';
 import { NodeNameWithFlag } from '../components/FlagIcon';
-import { HomeNetworkOverview, type RateSample, type RoutePhase } from '../components/HomeNetworkOverview';
+import { useThroughput } from '../hooks/useThroughput';
+import { HomeNetworkOverview, type RoutePhase } from '../components/HomeNetworkOverview';
 import { PowerButton } from '../desktop/PowerButton';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { toDiagnosticActionMessage } from '../actionMessages';
@@ -18,7 +20,6 @@ export type ProHomeProps = HomeProps & {
 type UtilityPopoverKind = 'connections' | 'diagnostics' | null;
 
 const CONNECTIONS_PREVIEW_POLL_MS = 1500;
-const CONNECTIONS_PREVIEW_LIMIT = 24;
 
 const modeOptions: Array<{ key: MihomoMode; label: string }> = [
   { key: 'rule', label: '规则' },
@@ -91,11 +92,10 @@ type SubscriptionFallbackInput = Pick<
 >;
 
 function summarizeSubscriptionFallback(snapshot: SubscriptionFallbackInput) {
-  const subscriptions = snapshot.subscriptions ?? [];
   const nodes = snapshot.nodes ?? [];
   const favoriteNodes = snapshot.favoriteNodes ?? [];
   const subscriptionUrl = snapshot.subscriptionUrl ?? '';
-  const activeProfile = subscriptions.find((item) => item.id === snapshot.activeSubscriptionId);
+  const activeProfile = getActiveSubscription(snapshot);
   const selectableNodes = nodes.filter((node) => !groupLikeChainNames.has(node.name));
   const nodeCount = selectableNodes.length > 0 ? selectableNodes.length : (activeProfile?.nodeCount ?? 0);
   const hasUrl = Boolean(subscriptionUrl.trim() || snapshot.remoteSubscriptionUrl?.trim());
@@ -104,7 +104,7 @@ function summarizeSubscriptionFallback(snapshot: SubscriptionFallbackInput) {
   let sourceLabel = '未配置订阅';
   if (activeProfile) {
     sourceLabel = activeProfile.name;
-  } else if (snapshot.cloudEnabled && snapshot.remoteSubscriptionUrl?.trim()) {
+  } else if (snapshot.remoteSubscriptionUrl?.trim()) {
     sourceLabel = '托管订阅';
   } else if (subscriptionUrl.trim()) {
     sourceLabel = '当前订阅';
@@ -178,7 +178,7 @@ export function ProHome(props: ProHomeProps) {
     [subscriptions, activeSubscriptionId, nodes, subscriptionUrl, remoteSubscriptionUrl, cloudEnabled, favoriteNodes]
   );
   const subscriptionTone = subscriptionSummary?.budget.tone;
-  const rateHistory = useRateHistory(props.snapshot);
+  const { samples: rateHistory, now: chartTime } = useThroughput(running, props.throughput);
 
   const [activePopover, setActivePopover] = useState<UtilityPopoverKind>(null);
   const utilityBarRef = useRef<HTMLDivElement>(null);
@@ -206,15 +206,14 @@ export function ProHome(props: ProHomeProps) {
 
   const {
     connections: previewConnections,
+    count: previewCount,
     loading: previewLoading,
     error: previewError
   } = useConnectionsPreview(connectionsOpen, running);
 
   const snapshotConnectionsCount = running ? (props.snapshot.runtime?.activeConnections ?? 0) : 0;
   const displayConnectionsCount =
-    connectionsOpen && running && !previewLoading && !previewError
-      ? previewConnections.length
-      : snapshotConnectionsCount;
+    connectionsOpen && running && !previewLoading && !previewError ? previewCount : snapshotConnectionsCount;
 
   useEffect(() => {
     const diagnosticsLog = diagnosticsLogRef.current;
@@ -278,13 +277,6 @@ export function ProHome(props: ProHomeProps) {
     followingDiagnosticsTailRef.current = true;
     setFollowingDiagnosticsTail(true);
   }
-
-  const visiblePreviewConnections = useMemo(() => {
-    if (previewConnections.length <= 1) return previewConnections;
-    return [...previewConnections]
-      .sort((a, b) => b.download + b.upload - (a.download + a.upload))
-      .slice(0, CONNECTIONS_PREVIEW_LIMIT);
-  }, [previewConnections]);
 
   return (
     <div className="workspace advanced-workspace">
@@ -370,7 +362,7 @@ export function ProHome(props: ProHomeProps) {
           </div>
         </div>
 
-        <HomeNetworkOverview snapshot={props.snapshot} phase={routePhase} rateHistory={rateHistory} />
+        <HomeNetworkOverview snapshot={props.snapshot} phase={routePhase} rateHistory={rateHistory} now={chartTime} />
 
         <section
           className={`panel runtime-panel${subscriptionSummary ? ' has-subscription' : ' is-subscription-summary'}`}
@@ -693,14 +685,14 @@ export function ProHome(props: ProHomeProps) {
               <div className="pro-popover-empty">
                 <p>正在加载连接…</p>
               </div>
-            ) : visiblePreviewConnections.length === 0 ? (
+            ) : previewConnections.length === 0 ? (
               <div className="pro-popover-empty">
                 <p>暂无活动连接</p>
                 <span>有网络请求经过代理时会在此实时显示</span>
               </div>
             ) : (
               <div className="pro-connections-list" role="list" aria-label="活动连接预览">
-                {visiblePreviewConnections.map((conn) => {
+                {previewConnections.map((conn) => {
                   const target = formatPreviewTarget(conn);
                   const ruleLabel = formatPreviewRule(conn);
                   const exit = resolvePreviewExit(conn.chains);
@@ -869,6 +861,7 @@ function TrafficComparisonRow({
 
 function useConnectionsPreview(open: boolean, running: boolean) {
   const [connections, setConnections] = useState<ActiveConnection[]>([]);
+  const [count, setCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -909,9 +902,10 @@ function useConnectionsPreview(open: boolean, running: boolean) {
       }
       inFlight = true;
       try {
-        const result = await api.getConnections();
+        const result = await api.getConnections('preview');
         if (!active) return;
-        setConnections(Array.isArray(result?.connections) ? result.connections : []);
+        setConnections(result.connections);
+        setCount(result.totalCount ?? result.connections.length);
         setError('');
       } catch (err) {
         if (!active) return;
@@ -944,29 +938,7 @@ function useConnectionsPreview(open: boolean, running: boolean) {
     };
   }, [open, running]);
 
-  return { connections, loading, error };
-}
-
-function useRateHistory(snapshot: AppSnapshot): RateSample[] {
-  const running = snapshot.status === 'running';
-  const down = Math.max(0, snapshot.runtime?.downloadPerSecond ?? 0);
-  const up = Math.max(0, snapshot.runtime?.uploadPerSecond ?? 0);
-  const downTotal = snapshot.runtime?.downloadTotal ?? 0;
-  const upTotal = snapshot.runtime?.uploadTotal ?? 0;
-  const [history, setHistory] = useState<RateSample[]>(() => (running && (down > 0 || up > 0) ? [{ down, up }] : []));
-
-  useEffect(() => {
-    if (!running) {
-      setHistory((prev) => (prev.length === 0 ? prev : []));
-      return;
-    }
-    setHistory((prev) => {
-      if (prev.length === 0 && down === 0 && up === 0) return prev;
-      return [...prev.slice(-59), { down, up }];
-    });
-  }, [running, down, up, downTotal, upTotal]);
-
-  return history;
+  return { connections, count, loading, error };
 }
 
 function getAdvancedConnectionPhase(props: HomeProps, running: boolean, failed: boolean): ConnectionPhase {
@@ -979,7 +951,7 @@ function getAdvancedConnectionPhase(props: HomeProps, running: boolean, failed: 
 
 function getStatusLabel(status: AppSnapshot['status']): string {
   if (status === 'running') return '运行中';
-  if (status === 'failed') return '异常';
+  if (status === 'failed') return '待恢复网络';
   return '已停止';
 }
 

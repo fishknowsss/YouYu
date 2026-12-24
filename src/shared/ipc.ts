@@ -71,6 +71,7 @@ export type ActiveConnection = {
 };
 
 export type ConnectionsSnapshot = {
+  totalCount?: number;
   uploadTotal: number;
   downloadTotal: number;
   connections: ActiveConnection[];
@@ -140,6 +141,7 @@ export type StrategyGroup = {
 };
 
 export type RuntimeStats = {
+  sampledAt?: number;
   activeConnections: number;
   uploadTotal: number;
   downloadTotal: number;
@@ -437,7 +439,8 @@ export type YouYuApi = {
     onProgress?: (result: ConnectivityResult) => void
   ) => Promise<ConnectivityResult[]>;
   closeConnections: () => Promise<AppSnapshot>;
-  getConnections: () => Promise<ConnectionsSnapshot>;
+  getThroughput: () => Promise<RuntimeStats>;
+  getConnections: (view?: 'preview') => Promise<ConnectionsSnapshot>;
   closeConnection: (id: string) => Promise<boolean>;
   toggleFavoriteNode: (name: string) => Promise<AppSnapshot>;
   addUserRule: (input: UserRuleInput) => Promise<AppSnapshot>;
@@ -494,6 +497,7 @@ export const businessOperations = {
   cancelNodeTests: 'snapshot',
   testNodeBandwidth: 'result',
   closeConnections: 'snapshot',
+  getThroughput: 'result',
   getConnections: 'result',
   closeConnection: 'result',
   toggleFavoriteNode: 'snapshot',

@@ -122,6 +122,9 @@ func TestTunnelPipeBoundary(t *testing.T) {
 	if err := c.Call(ctx, "authorize", first); err != nil || c.process != 0 || c.pipe != 0 {
 		t.Fatal("preflight must accept the current token without starting a session", err)
 	}
+	if err := c.Call(ctx, "resume", first); err == nil || c.process != 0 || c.pipe != 0 {
+		t.Fatal("background resume without a verified helper must fail before launch", err)
+	}
 	if err := c.start(ctx, first, launch); err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +177,7 @@ func TestTunnelPipeBoundary(t *testing.T) {
 	}
 
 	// Second start with new ports reuses the exact same helper process (zero extra UAC).
-	if err := c.start(ctx, second, launch); err != nil {
+	if err := c.Call(ctx, "resume", second); err != nil {
 		t.Fatal(err)
 	}
 	if launches != 1 {

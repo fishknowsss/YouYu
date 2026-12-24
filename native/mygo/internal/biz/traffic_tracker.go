@@ -121,6 +121,19 @@ func (t *TrafficTracker) Flush(ctx context.Context) error {
 	return t.sample(ctx)
 }
 
+func (t *TrafficTracker) finalSample() error {
+	var err error
+	for range 2 {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		err = t.Flush(ctx)
+		cancel()
+		if err == nil || !t.mihomo.IsRunning() {
+			break
+		}
+	}
+	return err
+}
+
 func (t *TrafficTracker) sample(ctx context.Context) error {
 	if t.stopCh == nil || !t.mihomo.IsRunning() {
 		return nil

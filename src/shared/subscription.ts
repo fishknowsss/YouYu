@@ -33,3 +33,13 @@ export function getEffectiveSubscriptionSourceKey(snapshot: SubscriptionSourceSn
   }
   return snapshot.subscriptionUrl.trim();
 }
+
+export function validSubscriptionURL(value: string): boolean {
+  if (!/^https:\/\/\S+$/i.test(value) || new TextEncoder().encode(value).length > 8192) return false;
+  try {
+    const url = new URL(value);
+    return Boolean(url.hostname && !url.username && !url.password && !url.hash);
+  } catch {
+    return false;
+  }
+}

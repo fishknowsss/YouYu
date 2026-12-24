@@ -307,7 +307,10 @@ func (p *trackingDarwinPlatform) SystemProxyURL(context.Context) (string, error)
 func (p *trackingDarwinPlatform) EnableSystemProxy(_ context.Context, recordPath string, _ int) error {
 	p.enableCalls.Add(1)
 	if p.failEnable.Load() {
-		return errors.New("模拟系统代理授权被取消")
+		if err := os.WriteFile(recordPath, []byte("partial"), 0600); err != nil {
+			return err
+		}
+		return errors.New("模拟写入一部分后失败")
 	}
 	return os.WriteFile(recordPath, []byte("owned"), 0600)
 }
@@ -443,6 +446,9 @@ func TestSystemProxyEnabledToggleAndDarwinTUNOnlyAvoidsRedundantCalls(t *testing
 	plat.failEnable.Store(true)
 	if _, err := svc.Dispatch(context.Background(), "saveSettings", []byte(`[{"systemProxyEnabled":true},"advanced-save"]`)); err == nil {
 		t.Fatal("expected failed EnableSystemProxy to reject saveSettings")
+	}
+	if svc.hasProxyOwnershipRecord() {
+		t.Fatal("partial takeover not rolled back")
 	}
 	plat.failEnable.Store(false)
 	if st, _ := svc.CurrentSettings(); st.SystemProxyEnabled {

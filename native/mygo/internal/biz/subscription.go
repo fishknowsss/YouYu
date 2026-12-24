@@ -73,6 +73,7 @@ type persistedUserinfoCache struct {
 type subscriptionUserinfoStore struct {
 	mu       sync.Mutex
 	filePath string
+	dirty    bool
 	entries  map[string]*SubscriptionUserinfo
 }
 
@@ -129,11 +130,11 @@ func (s *subscriptionUserinfoStore) Set(source string, info *SubscriptionUserinf
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if userinfoEqual(s.entries[key], info) {
-		return nil
+	if !userinfoEqual(s.entries[key], info) {
+		s.entries[key] = cloneUserinfo(info)
+		s.dirty = true
 	}
-	s.entries[key] = cloneUserinfo(info)
-	return s.persistLocked()
+	return s.flushLocked()
 }
 
 func (s *subscriptionUserinfoStore) RetainOnly(sources ...string) error {
@@ -148,17 +149,33 @@ func (s *subscriptionUserinfoStore) RetainOnly(sources ...string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	changed := false
 	for k := range s.entries {
 		if !keep[k] {
 			delete(s.entries, k)
-			changed = true
+			s.dirty = true
 		}
 	}
-	if !changed {
+	return s.flushLocked()
+}
+
+func (s *subscriptionUserinfoStore) Flush() error {
+	if s == nil {
 		return nil
 	}
-	return s.persistLocked()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.flushLocked()
+}
+
+func (s *subscriptionUserinfoStore) flushLocked() error {
+	if !s.dirty {
+		return nil
+	}
+	if err := s.persistLocked(); err != nil {
+		return err
+	}
+	s.dirty = false
+	return nil
 }
 
 func (s *subscriptionUserinfoStore) persistLocked() error {

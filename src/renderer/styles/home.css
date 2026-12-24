@@ -733,13 +733,13 @@
 
 .advanced-board .world-map-panel .world-map-badge {
   padding: 3px 8px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 15px;
 }
 
 .advanced-board .world-map-panel .world-map-chip {
   padding: 2.5px 7px;
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 14px;
 }
 
@@ -758,7 +758,7 @@
   align-items: center;
   gap: 4px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -780,7 +780,7 @@
 
 .advanced-board .telemetry-panel .telemetry-chart-frame {
   min-height: 68px;
-  grid-template-columns: 52px minmax(0, 1fr);
+  grid-template-columns: 67px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) 14px;
   column-gap: 8px;
   row-gap: 3px;
@@ -789,8 +789,8 @@
 .advanced-board .telemetry-panel .telemetry-y-axis {
   position: relative;
   display: block;
-  width: 52px;
-  min-width: 52px;
+  width: 67px;
+  min-width: 67px;
   padding: 0;
 }
 
@@ -799,7 +799,7 @@
   inset-inline-end: 0;
   transform: translateY(-50%);
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -873,7 +873,7 @@
   align-items: center;
   height: 14px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 14px;
@@ -951,7 +951,7 @@
   align-items: center;
   gap: 4px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -1009,7 +1009,7 @@
   border-radius: var(--radius-pill, 6px);
   background: var(--surface-raised);
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
 }
@@ -1033,7 +1033,7 @@
 }
 
 .advanced-board .runtime-panel .traffic-viz-value {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 16px;
 }
@@ -1048,7 +1048,7 @@
 
 .advanced-board .runtime-panel .traffic-viz-ratio {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 15px;
 }
@@ -1151,7 +1151,7 @@
   border-radius: var(--radius-pill, 6px);
   background: var(--sub-budget-pill-bg);
   color: var(--sub-budget-ink);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -1191,7 +1191,7 @@
 .advanced-board .runtime-panel .runtime-subscription-daily,
 .advanced-board .runtime-panel .runtime-subscription-meta {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 16px;
@@ -1200,7 +1200,7 @@
 
 .advanced-board .runtime-panel .runtime-subscription-percent {
   color: var(--ink-soft);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: var(--font-weight-bold);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1258,7 +1258,7 @@
   margin: 0;
   min-width: 0;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 16px;
   overflow: hidden;

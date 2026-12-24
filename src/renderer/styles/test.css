@@ -92,7 +92,7 @@
   border-radius: var(--radius-pill, 6px);
   background: transparent;
   color: var(--ink-soft);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -105,7 +105,7 @@
 
 .test-filter-tabs > button small {
   color: var(--danger);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }

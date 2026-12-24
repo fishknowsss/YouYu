@@ -547,7 +547,7 @@ describe('NodeList virtualization and EasyHome zero-subscription onboarding', ()
     });
     await act(async () => submitBtn.click());
     expect(onQuickStart).not.toHaveBeenCalled();
-    expect(container.querySelector('.easy-onboarding-error')?.textContent).toContain('请填写有效的订阅地址');
+    expect(container.querySelector('.easy-onboarding-error')?.textContent).toContain('请填写有效的 HTTPS 订阅地址');
 
     // Valid URL triggers direct save-and-connect via onQuickStart
     await act(async () => {

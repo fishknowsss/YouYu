@@ -312,7 +312,7 @@ func (s *Service) checkNetworkHealth(ctx context.Context, afterWake bool) {
 
 func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) error {
 	s.stateMu.Lock()
-	installing := s.installing
+	installing, recovering := s.installing, s.recoveryNeeded
 	tunActive := s.tunnelActive
 	sleeping := s.sleeping
 	if afterWake {
@@ -322,7 +322,7 @@ func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) 
 	if afterWake && sleeping {
 		s.triggerScheduleReset()
 	}
-	if installing || sleeping && !afterWake || s.closing.Load() || !s.isRunning() {
+	if recovering || installing || sleeping && !afterWake || s.closing.Load() || !s.isRunning() {
 		return nil
 	}
 	var err error

@@ -326,9 +326,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
         (api, request) =>
           api.saveSettings(
             {
-              mode: 'rule',
-              strategy: 'auto',
-              selectedNode: null,
               ...(next === current || !next ? {} : { subscriptionUrl: next })
             },
             'easy-start',
@@ -569,9 +566,10 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
       kind: 'start',
       workingMessage: '启动中',
       timeoutLabel: '启动',
-      cancellable: true
+      cancellable: true,
+      cancelNodeTestsOnDispose: usageMode === 'easy'
     });
-  }, [openSubscription, runAction, snapshotStore]);
+  }, [openSubscription, runAction, snapshotStore, usageMode]);
 
   const connectLocally = useCallback(async () => {
     // The user explicitly opts out here. Never start from a stale snapshot

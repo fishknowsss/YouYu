@@ -6,7 +6,7 @@ import { DesktopMaterial } from './Material';
 const CONNECTED_FEEDBACK_MS = 900;
 
 export function powerAction(status: AppStatus, busy: boolean, operationKind?: OperationKind) {
-  if (!busy) return status === 'running' ? 'stop' : 'start';
+  if (!busy) return status === 'failed' ? 'recover' : status === 'running' ? 'stop' : 'start';
   if (operationKind === 'start') return status === 'running' ? 'stop' : 'cancel';
   if (
     status === 'running' &&
@@ -34,7 +34,7 @@ export function PowerButton({
   const running = status === 'running';
   const action = powerAction(status, busy, operationKind);
   const starting = busy && operationKind === 'start' && !running;
-  const stopping = busy && operationKind === 'stop' && running;
+  const stopping = busy && operationKind === 'stop' && status !== 'stopped';
   const pending = starting || stopping;
   const phase = starting ? 'starting' : stopping ? 'stopping' : running ? 'running' : 'stopped';
 
@@ -56,15 +56,19 @@ export function PowerButton({
 
   const showConnectedFeedback = running && !stopping && justConnected;
   const label =
-    action === 'cancel'
-      ? '取消连接'
-      : stopping
-        ? '停止中'
-        : showConnectedFeedback
-          ? '已连接'
-          : running
-            ? '停止代理'
-            : '启动代理';
+    status === 'failed'
+      ? stopping
+        ? '恢复中'
+        : '重试恢复'
+      : action === 'cancel'
+        ? '取消连接'
+        : stopping
+          ? '停止中'
+          : showConnectedFeedback
+            ? '已连接'
+            : running
+              ? '停止代理'
+              : '启动代理';
 
   return (
     <button

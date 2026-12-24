@@ -204,7 +204,7 @@ html.youyu-desktop {
   height: 24px;
   min-height: 24px;
   padding-block: 0;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .youyu-desktop .route-test-body {
   min-height: 0;
@@ -233,13 +233,13 @@ html.youyu-desktop {
 }
 .youyu-desktop .route-test-row .test-category {
   height: 18px;
-  font-size: 10.5px;
+  font-size: 12px;
   padding: 0 6px;
   line-height: 16px;
 }
 .youyu-desktop .route-test-row .test-status {
   height: 18px;
-  font-size: 11px;
+  font-size: 12px;
   padding: 0 6px;
   line-height: 16px;
 }
@@ -259,7 +259,7 @@ html.youyu-desktop {
   gap: 1px;
 }
 .youyu-desktop .test-detail-strip span {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 14px;
 }
 .youyu-desktop .test-detail-strip strong {
@@ -510,7 +510,7 @@ html.youyu-desktop {
   border-radius: var(--mac-inner-radius);
   background: var(--mac-btn-bg);
   color: var(--accent-strong);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   font-weight: 600;
   cursor: pointer;
@@ -713,7 +713,7 @@ html.youyu-desktop {
   border: 1px solid color-mix(in srgb, var(--success) 34%, transparent);
   background: color-mix(in srgb, var(--success) 13%, transparent);
   color: var(--success);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   flex: none;
@@ -846,7 +846,7 @@ html.youyu-desktop {
   color: var(--accent-strong);
 }
 .youyu-desktop .mac-pet-hint {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 13px;
   color: var(--muted);
@@ -1354,7 +1354,7 @@ html.youyu-desktop {
   border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
   background: color-mix(in srgb, var(--accent) 4%, transparent);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
@@ -1369,7 +1369,7 @@ html.youyu-desktop {
 }
 .youyu-desktop .diagnostics-log {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 450;
   font-variant-numeric: tabular-nums;
 }

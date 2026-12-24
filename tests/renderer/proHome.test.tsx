@@ -16,6 +16,9 @@ import {
   projectGeo,
   WorldRouteMap
 } from '../../src/renderer/components/WorldRouteMap';
+import { nextRateSample } from '../../src/renderer/hooks/useThroughput';
+import { EasyHome } from '../../src/renderer/pages/EasyHome';
+import { validSubscriptionURL } from '../../src/shared/subscription';
 import { PowerButton } from '../../src/renderer/desktop/PowerButton';
 import { ProHome, type ProHomeProps } from '../../src/renderer/pages/ProHome';
 import {
@@ -120,6 +123,43 @@ describe('ProHome top control bar and PowerButton transitions', () => {
     expect(onModeChange).not.toHaveBeenCalled();
     await act(async () => modeButtons[2].click());
     expect(onModeChange).toHaveBeenCalledWith('direct');
+  });
+
+  it('retries a failed restore in either view even after removing the last source', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const snapshot = await createBaseSnapshot({
+      status: 'failed',
+      subscriptions: [],
+      subscriptionUrl: '',
+      remoteSubscriptionUrl: undefined
+    });
+    const props = createProHomeProps(snapshot);
+    const onStop = vi.fn();
+    const onStart = vi.fn();
+    for (const View of [EasyHome, ProHome]) {
+      await act(async () => root?.render(<View {...props} onStart={onStart} onStop={onStop} />));
+      expect(container.querySelector('form')).toBeNull();
+      await act(async () => container.querySelector<HTMLButtonElement>('.power-button, .easy-power-button')!.click());
+    }
+    expect(onStop).toHaveBeenCalledTimes(2);
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it('accepts only a complete HTTPS subscription address without credentials or fragments', () => {
+    expect(validSubscriptionURL('https://example.org/sub?key=123')).toBe(true);
+    for (const value of ['http://example.org/sub', 'https://', 'https://user@example.org', 'https://example.org/#a']) {
+      expect(validSubscriptionURL(value)).toBe(false);
+    }
+  });
+
+  it('calculates elapsed rates without bridging sleep or a counter reset', () => {
+    const prev = { activeConnections: 0, downloadTotal: 100, uploadTotal: 100, sampledAt: 500 };
+    const next = { ...prev, downloadTotal: 400, uploadTotal: 250, sampledAt: 2000 };
+    expect(nextRateSample(prev, next)).toEqual({ at: 2000, down: 200, up: 100 });
+    expect(nextRateSample(prev, { ...next, sampledAt: 50000 })).toBeUndefined();
+    expect(nextRateSample(prev, { ...next, uploadTotal: 1 })).toBeUndefined();
   });
 
   it('animates PowerButton through starting -> just-connected micro-feedback -> steady running, and handles cancel & stopping', async () => {
@@ -319,13 +359,14 @@ describe('HomeNetworkOverview numeric throughput axes', () => {
           snapshot={snapshot}
           phase="running"
           rateHistory={[
-            { down: 3.1 * 1024 ** 2, up: 400 * 1024 },
-            { down: 6.2 * 1024 ** 2, up: 1.1 * 1024 ** 2 }
+            { at: 1000, down: 3.1 * 1024 ** 2, up: 400 * 1024 },
+            { at: 2000, down: 6.2 * 1024 ** 2, up: 1.1 * 1024 ** 2 }
           ]}
         />
       )
     );
 
+    expect(container.querySelector('.sparkline-down')?.getAttribute('d')).toMatch(/^M 236 [\d.]+ L 240 /);
     const yTickEls = [...container.querySelectorAll<HTMLElement>('.telemetry-y-tick')];
     expect(yTickEls.map((el) => el.textContent)).toEqual(['8 MB/s', '4 MB/s', '0']);
     // Y ticks align explicitly to top/mid/baseline SVG guide positions
@@ -612,6 +653,11 @@ describe('ProHome 2D traffic visualization, reversed subscription budget bar, an
     expect(container.querySelector('.runtime-subscription')?.textContent).toContain('自建备用节点');
     expect(container.querySelector('.runtime-subscription')?.textContent).toContain('共 2 个节点');
 
+    const remoteSnap = { ...manualSnap, cloudEnabled: true, remoteSubscriptionUrl: 'https://example.org/remote' };
+    await act(async () => root?.render(<ProHome {...createProHomeProps(remoteSnap)} />));
+    expect(container.querySelector('.runtime-subscription')?.textContent).not.toContain('自建备用节点');
+    expect(container.querySelector('.runtime-subscription-status')?.textContent).toBe('无流量配额');
+
     // No subscription configured at all -> calm 未配置 summary in same fixed slot
     const unconfiguredSnap = await createBaseSnapshot({
       subscriptionUserinfo: undefined,
@@ -716,6 +762,7 @@ describe('ProHome in-place upward popovers for Active Connections and Diagnostic
     expect(connPopover.hidden).toBe(false);
     expect(connTrigger.getAttribute('aria-expanded')).toBe('true');
     expect(getConnections).toHaveBeenCalledTimes(1);
+    expect(getConnections).toHaveBeenCalledWith('preview');
     expect(connPopover.textContent).toContain('api.github.com:443');
     expect(connPopover.textContent).toContain('日本 01');
     expect(connPopover.textContent).toContain('bilibili.com:443');

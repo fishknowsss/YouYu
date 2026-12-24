@@ -71,6 +71,7 @@ export function createDevYouYuApi(
   const patchListeners = new Set<(patch: AppSnapshotPatch) => void>();
   let liveTimer: ReturnType<typeof setInterval> | undefined;
   let liveTick = 0;
+  const startedAt = Date.now();
   let connectionTick = 0;
   let profileSeq = 1;
   let ruleSeq = 1;
@@ -309,7 +310,7 @@ export function createDevYouYuApi(
 
   function ensureLiveTraffic() {
     if (!options.liveTraffic || liveTimer || patchListeners.size === 0) return;
-    liveTimer = setInterval(emitDemoTrafficTick, 1800);
+    liveTimer = setInterval(emitDemoTrafficTick, 1000);
   }
 
   return {
@@ -433,7 +434,18 @@ export function createDevYouYuApi(
     async testAllConnectivity() {
       return devConnectivity.map((service) => createDevConnectivityResult(service.key));
     },
-    async getConnections() {
+    async getThroughput() {
+      const sampledAt = Date.now();
+      const runtime = snapshot.runtime;
+      const elapsed = options.liveTraffic || snapshot.status !== 'running' ? 0 : (sampledAt - startedAt) / 1000;
+      return {
+        ...runtime,
+        sampledAt,
+        downloadTotal: runtime.downloadTotal + Math.round((runtime.downloadPerSecond ?? 0) * elapsed),
+        uploadTotal: runtime.uploadTotal + Math.round((runtime.uploadPerSecond ?? 0) * elapsed)
+      };
+    },
+    async getConnections(view) {
       if (snapshot.status !== 'running') {
         return { uploadTotal: 0, downloadTotal: 0, connections: [] };
       }
@@ -453,7 +465,11 @@ export function createDevYouYuApi(
       return structuredClone({
         uploadTotal,
         downloadTotal,
-        connections: demoConnections
+        totalCount: demoConnections.length,
+        connections:
+          view === 'preview'
+            ? [...demoConnections].sort((a, b) => b.download + b.upload - a.download - a.upload).slice(0, 24)
+            : demoConnections
       });
     },
     async closeConnection(id: string) {

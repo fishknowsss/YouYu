@@ -104,6 +104,11 @@ func (s *Service) refreshOwnedProxy(ctx context.Context) error {
 		return nil
 	}
 	if platform, ok := s.platform.(interface {
+		verifyOwnedProxy(context.Context, string, int) error
+	}); ok {
+		return platform.verifyOwnedProxy(ctx, s.proxyRec, s.mihomo.Ports().MixedPort)
+	}
+	if platform, ok := s.platform.(interface {
 		RefreshSystemProxy(context.Context, int) error
 	}); ok {
 		return platform.RefreshSystemProxy(ctx, s.mihomo.Ports().MixedPort)

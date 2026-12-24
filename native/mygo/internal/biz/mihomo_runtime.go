@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"slices"
 	"strconv"
 	"strings"
@@ -1369,6 +1370,10 @@ func (m *MihomoProcess) CloseConnections(ctx context.Context) error {
 }
 
 func (m *MihomoProcess) ReadConnections(ctx context.Context) (ConnectionsSnapshot, error) {
+	return m.readConnections(ctx, false)
+}
+
+func (m *MihomoProcess) readConnections(ctx context.Context, preview bool) (ConnectionsSnapshot, error) {
 	empty := ConnectionsSnapshot{Connections: []ActiveConnection{}}
 	if !m.IsRunning() {
 		return empty, nil
@@ -1399,8 +1404,35 @@ func (m *MihomoProcess) ReadConnections(ctx context.Context) (ConnectionsSnapsho
 	if err := m.ctrlRequest(ctx, http.MethodGet, "/connections", nil, &raw); err != nil {
 		return empty, err
 	}
-	conns := make([]ActiveConnection, 0, len(raw.Connections))
-	for _, c := range raw.Connections {
+	count := len(raw.Connections)
+	var top []int
+	if preview {
+		count = min(count, 24)
+		top = make([]int, 0, count)
+		for i := range raw.Connections {
+			c := &raw.Connections[i]
+			at := sort.Search(len(top), func(j int) bool {
+				prev := &raw.Connections[top[j]]
+				return prev.Upload+prev.Download < c.Upload+c.Download
+			})
+			if at < count {
+				if len(top) < count {
+					top = append(top, 0)
+				}
+				copy(top[at+1:], top[at:])
+				top[at] = i
+			}
+		}
+	}
+	conns := make([]ActiveConnection, 0, count)
+	for i := range count {
+		if preview {
+			i = top[i]
+		}
+		c := raw.Connections[i]
+		if preview {
+			c.Metadata.Type, c.Metadata.SourceIP, c.Start = "", "", ""
+		}
 		host := strings.TrimSpace(c.Metadata.Host)
 		destIP := strings.TrimSpace(c.Metadata.DestinationIP)
 		if host == "" {
@@ -1410,8 +1442,13 @@ func (m *MihomoProcess) ReadConnections(ctx context.Context) (ConnectionsSnapsho
 		if proc == "" && strings.TrimSpace(c.Metadata.ProcessPath) != "" {
 			proc = filepath.Base(strings.TrimSpace(c.Metadata.ProcessPath))
 		}
-		chains := make([]string, len(c.Chains))
-		copy(chains, c.Chains)
+		if preview {
+			destIP = ""
+		}
+		chains := c.Chains
+		if chains == nil {
+			chains = []string{}
+		}
 		conns = append(conns, ActiveConnection{
 			ID:              strings.TrimSpace(c.ID),
 			Host:            host,
@@ -1430,6 +1467,7 @@ func (m *MihomoProcess) ReadConnections(ctx context.Context) (ConnectionsSnapsho
 		})
 	}
 	return ConnectionsSnapshot{
+		TotalCount:    len(raw.Connections),
 		UploadTotal:   raw.UploadTotal,
 		DownloadTotal: raw.DownloadTotal,
 		Connections:   conns,

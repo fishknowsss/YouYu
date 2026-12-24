@@ -59,7 +59,11 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 	}
 	name := func() bool { return len(a) == 1 && boundedText(a[0], 256, true) }
 	switch method {
-	case "getSnapshot", "getConnections", "wakeRemoteConfig", "cancelNodeTests", "closeConnections", "exportDiagnostics", "checkForUpdates", "installUpdate":
+	case "getConnections":
+		if len(a) == 0 || len(a) == 1 && stringArg(a[0]) == "preview" {
+			return nil
+		}
+	case "getSnapshot", "getThroughput", "wakeRemoteConfig", "cancelNodeTests", "closeConnections", "exportDiagnostics", "checkForUpdates", "installUpdate":
 		if len(a) == 0 {
 			return nil
 		}
