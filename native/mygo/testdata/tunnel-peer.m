@@ -77,18 +77,28 @@ static BOOL probe(NSString *host, NSString *service, BOOL testStart) {
 }
 
 static BOOL testCallStateTimeoutRace(void) {
-  YYTunnelCallState *state = [YYTunnelCallState new];
+  // A delayed waiter can lose to a scheduled reply even with a shorter timeout.
+  YYTunnelCallState *expired = [YYTunnelCallState new];
+  NSString *message = [expired waitWithTimeoutNanoseconds:10 * NSEC_PER_MSEC
+                                          timeoutMessage:@"timeout"];
+  if (![message isEqual:@"timeout"]) return NO;
+
+  YYTunnelCallState *racing = [YYTunnelCallState new];
+  dispatch_group_t replies = dispatch_group_create();
   dispatch_queue_t q = dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0);
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_MSEC), q, ^{
-    [state finishWithMessage:@"late-reply"];
+  __block BOOL replyWon = NO;
+  __block BOOL lateAccepted = YES;
+  dispatch_group_async(replies, q, ^{
+    replyWon = [racing finishWithMessage:@"reply"];
+    lateAccepted = [expired finishWithMessage:@"late-reply"];
   });
-  NSString *msg = [state waitWithTimeoutNanoseconds:10 * NSEC_PER_MSEC
-                                     timeoutMessage:@"timeout"];
-  if (![msg isEqual:@"timeout"]) return NO;
-  // Wait past late-reply delivery to prove concurrent ARC write causes no crash or mutation.
-  usleep(60000);
-  if ([state finishWithMessage:@"duplicate"]) return NO;
-  return YES;
+  NSString *result = [racing waitWithTimeoutNanoseconds:0 timeoutMessage:@"timeout"];
+  if (dispatch_group_wait(replies, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) != 0)
+    return NO;
+  if (lateAccepted || [expired finishWithMessage:@"duplicate"] ||
+      [racing finishWithMessage:@"duplicate"]) return NO;
+  return [[expired waitWithTimeoutNanoseconds:0 timeoutMessage:@"changed"] isEqual:@"timeout"] &&
+         [result isEqual:(replyWon ? @"reply" : @"timeout")];
 }
 
 static BOOL testCloseInterruptsBlockedCall(void) {
