@@ -16,6 +16,7 @@
     "test:install": "node scripts/desktop.mjs install",
     "test:payload": "node scripts/desktop.mjs payload",
     "test:window": "node scripts/desktop.mjs check",
+    "test:window:ci": "node scripts/desktop.mjs check --ci",
     "test:hibernate": "node scripts/desktop.mjs hibernate",
     "test:product": "node scripts/desktop.mjs product",
     "test:coverage": "vitest run --config scripts/vitest.config.ts --coverage && node scripts/desktop.mjs coverage",

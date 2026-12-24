@@ -271,6 +271,32 @@ func hibernateCheckWindows() error {
 	return nil
 }
 
+// WebKit reports document-relative time. A hosted Mac can spend much of
+// the native deadline launching the WebContent process before that clock starts.
+type reopenTiming struct {
+	Shell, Frame, Painted, Now int
+	Hidden                     *bool
+}
+
+func readReopenTiming(timing string) reopenTiming {
+	var doc reopenTiming
+	if json.Unmarshal([]byte(timing), &doc) != nil || doc.Hidden == nil || *doc.Hidden {
+		return reopenTiming{}
+	}
+	return doc
+}
+
+func (doc reopenTiming) paintedInTime() bool {
+	return doc.Painted > 0 && doc.Painted <= doc.Now && doc.Painted < 3000
+}
+
+func (doc reopenTiming) canConfirm() bool {
+	// WebKit signals readiness after two animation frames. The first
+	// permits a bounded wait but cannot satisfy the final check.
+	return doc.Now < 3000 && (doc.paintedInTime() ||
+		doc.Painted == 0 && doc.Shell > 0 && doc.Shell <= doc.Frame && doc.Frame <= doc.Now)
+}
+
 func verifyHibernateCycles() error {
 	const cycles = 10
 	if runtime.GOOS == "windows" {
@@ -349,10 +375,16 @@ func verifyHibernateCycles() error {
 		created := time.Since(started)
 		var phase string
 		var painted time.Duration
-		if err := nativeUntil(func() bool {
+		reopened := desktop.mainWindow()
+		var confirmBy time.Time
+		ready := func() bool {
 			w := desktop.mainWindow()
 			if w == nil {
 				phase = "no window"
+				return false
+			}
+			if w != reopened {
+				phase = "window replaced"
 				return false
 			}
 			if !w.IsVisible() {
@@ -366,20 +398,32 @@ func verifyHibernateCycles() error {
 			if painted == 0 {
 				painted = time.Since(started)
 			}
-			v, evalErr := nativeEval(w, `
+			timeout := 15 * time.Second
+			if !confirmBy.IsZero() {
+				timeout = time.Until(confirmBy)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			v, evalErr := w.Page().EvalContext(ctx, `(() => {
 				if (!document.querySelector('.advanced-shell, .easy-power-button')) return 'missing shell';
 				if (document.querySelector('.mac-mode-button:focus-visible')) return 'unexpected focus';
-				return window.__youyuSmokeErrors.length === 0 ? 'ready '+window.__youyuStartup() : 'renderer error';`)
+				return window.__youyuSmokeErrors.length === 0 ? 'ready '+window.__youyuStartup() : 'renderer error';
+			})()`)
 			phase, _ = v.(string)
 			if evalErr != nil {
 				phase = "evaluation failed"
 			}
 			timing, ok := strings.CutPrefix(phase, "ready ")
+			if ok && !confirmBy.IsZero() && !readReopenTiming(timing).paintedInTime() {
+				phase = "missing or late document paint"
+				return false
+			}
 			if ok {
 				fmt.Printf("Document %d (ms): %s\n", i+1, timing)
 			}
 			return ok
-		}); err != nil {
+		}
+		if err := nativeUntil(ready); err != nil {
 			var timing string
 			if w := desktop.mainWindow(); w != nil {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -387,7 +431,17 @@ func verifyHibernateCycles() error {
 				cancel()
 				timing, _ = state.(string)
 			}
-			return fmt.Errorf("cycle %d reopen failed: %s, created %v, visible at full opacity %v, document (ms) %s: %w", i+1, phase, created, painted, timing, err)
+			if runtime.GOOS == "darwin" && os.Getenv("GITHUB_ACTIONS") == "true" &&
+				phase == "waiting for first paint" && readReopenTiming(timing).canConfirm() {
+				fmt.Printf("Reopen %d: confirming native opacity after slow WebKit launch, document (ms) %s\n", i+1, timing)
+				confirmBy = started.Add(5 * time.Second)
+				if remaining := time.Until(confirmBy); remaining > 0 {
+					err = nativeUntilFor(remaining, ready)
+				}
+			}
+			if err != nil {
+				return fmt.Errorf("cycle %d reopen failed: %s, created %v, visible at full opacity %v, document (ms) %s: %w", i+1, phase, created, painted, timing, err)
+			}
 		}
 		elapsed := time.Since(started)
 		fmt.Printf("Reopen %d: created=%dms visible=%dms checked=%dms\n", i+1, created.Milliseconds(), painted.Milliseconds(), elapsed.Milliseconds())

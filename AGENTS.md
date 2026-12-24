@@ -34,6 +34,7 @@
 ## Agent 开工与交接规范（Codex / 本地 Agent）
 - **开工必读**：先读 `AGENTS.md` → `LOG.md`（确认最新架构决策与已知边界）→ 涉及构建发版时再读 `docs/release-packaging.md`；随后检查 `git status` 与 `git log --max-count=5 --oneline`，基于最新 `main` 切 `fix/*` 或 `feature/*` 分支开发。
 - **跨层改动顺序**：凡涉及前后端新增配置或 RPC，先同步 `src/shared/ipc.ts`、`native/mygo/internal/biz/types.go`、`window_request.go`、`settings.go` 与 `site/demo-api.ts`，先过 `tests/tooling/ipcContract.test.ts` 再改页面或业务细节。
+- **实窗预检**：改动前端、设置或迁移逻辑后，先运行 `npm run test:window:ci`。本机从当前源码构建，跑设置与迁移用例，并与 Validate 共用 `YOUYU_VERIFY_DELIVERY=1`、`YOUYU_VERIFY_HIBERNATE=1`、`YOUYU_VERIFY_EXPANDED=1`，会聚焦窗口及切换全屏。依赖和内核已就绪时目标 30 秒内完成。此入口不替代双端竞态、产品、外观或分发门禁。
 - **提交前必跑门禁**：
   - 基础必检：`npm run typecheck && npm run lint && npm run format:check && npm run vet && npm test && npm run test:worker` + Windows amd64 交叉编译测试与 vet（`cd native/mygo && GOOS=windows GOARCH=amd64 go test -c ./internal/biz && GOOS=windows GOARCH=amd64 go test -c . && rm -f biz.test.exe mygo.test.exe && GOOS=windows GOARCH=amd64 go vet ./...`）。
   - 涉及 `src/renderer/**`、`src/shared/**` 或 `site/**`：必须跑 `npm run site:build`（有视觉变化再跑 `npm run site:screenshots`）与 `npm run validate:repo`，确保 `docs/demo/` 与生成页和提交一致。

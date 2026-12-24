@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
-import { verifiedRuntime } from '../native/mygo/product/runtime.mjs';
+import { sha256, verifiedRuntime } from '../native/mygo/product/runtime.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const native = join(root, 'native/mygo');
@@ -9,6 +9,13 @@ const product = join(native, 'product');
 const win = process.platform === 'win32' && process.arch === 'x64';
 const mac = process.platform === 'darwin' && process.arch === 'arm64';
 const action = process.argv[2];
+const ciWindow = action === 'check' && process.argv.includes('--ci');
+if (ciWindow) {
+  if (process.env.GITHUB_ACTIONS !== 'true') delete process.env.YOUYU_USE_BUILT;
+  process.env.YOUYU_VERIFY_HIBERNATE = '1';
+  process.env.YOUYU_VERIFY_DELIVERY = '1';
+  process.env.YOUYU_VERIFY_EXPANDED = '1';
+}
 const built = process.env.YOUYU_USE_BUILT === '1';
 const hibernate = action === 'hibernate' || process.env.YOUYU_VERIFY_HIBERNATE === '1';
 if (!win && !mac) throw new Error('需要 Windows x64 或 Apple Silicon Mac');
@@ -61,6 +68,8 @@ switch (action) {
     break;
   case 'check':
   case 'hibernate':
+    if (ciWindow && process.env.GITHUB_ACTIONS !== 'true')
+      go('test', '-count=1', '-run', 'Migrat|LegacyHiddenPet|Settings', './internal/biz');
     if (win) script('windows', action);
     else {
       script('package', '--check');
@@ -100,26 +109,25 @@ switch (action) {
     if ((action === 'product' && !built) || action === 'race') build();
     if (action === 'race') process.env.YOUYU_ART_ROOT = join(resources, 'web');
     const cachedCore = join(resources, win ? 'mihomo.exe' : 'mihomo');
-    if (existsSync(cachedCore)) {
-      const runtimeDir = join(native, '.cache/runtime');
-      const hasLeanArtifacts =
-        existsSync(join(runtimeDir, win ? 'mihomo-lean.exe' : 'mihomo-lean')) &&
-        existsSync(join(runtimeDir, 'mihomo-lean.json')) &&
-        existsSync(join(runtimeDir, 'mihomo-source.tar.gz')) &&
-        existsSync(join(resources, 'YouYu.json'));
+    if (action === 'race' || existsSync(cachedCore)) {
       let coreFresh = false;
-      if (hasLeanArtifacts) {
-        try {
-          const expected = verifiedRuntime().binarySha256;
-          const recorded = JSON.parse(readFileSync(join(resources, 'YouYu.json'), 'utf8')).coreSha256;
-          coreFresh = Boolean(expected) && recorded === expected;
-        } catch {
-          coreFresh = false;
-        }
+      try {
+        const expected = verifiedRuntime(false);
+        const recorded = JSON.parse(readFileSync(join(resources, 'YouYu.json'), 'utf8'));
+        // Ad hoc signing changes the packaged Mach-O digest.
+        const original = JSON.parse(readFileSync(join(resources, 'Mihomo-source.json'), 'utf8'));
+        coreFresh =
+          original.binarySha256 === expected.binarySha256 &&
+          recorded.sourceSha256 === expected.correspondingSourceSha256 &&
+          recorded.coreSha256 === sha256(cachedCore) &&
+          (mac || recorded.coreSha256 === expected.binarySha256);
+      } catch (error) {
+        if (action === 'race') throw error;
       }
       if (coreFresh) {
         process.env.YOUYU_MIHOMO_DIR = resources;
       } else {
+        if (action === 'race') throw new Error('竞态检查必须使用本次打包的已验证内核');
         console.warn(
           '[youyu] 跳过过期缓存内核（与当前内核源码或 manifest 不符）；如需运行含活核单测，请先执行 npm run build:core && npm run build'
         );
