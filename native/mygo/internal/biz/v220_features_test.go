@@ -1,7 +1,6 @@
 package biz
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -207,151 +206,57 @@ func TestUserRulesNormalizationPriorityAndOfflinePersistence(t *testing.T) {
 	}
 }
 
-func TestOfflineMatchRuleDiagnostics(t *testing.T) {
+func TestLegacySettingsWithRemovedGroupSelectionsLoadsCleanly(t *testing.T) {
 	dataDir := t.TempDir()
+	legacyJSON := `{
+  "settingsVersion": 6,
+  "subscriptionUrl": "https://sub.example.invalid/profile.yaml",
+  "controllerSecret": "0123456789abcdef0123456789abcdef",
+  "mode": "rule",
+  "strategy": "manual",
+  "ruleProfile": "ruleset",
+  "selectedNode": "JP-01",
+  "adBlockEnabled": false,
+  "favoriteNodes": ["JP-01", "US-01"],
+  "userRules": [
+    {"id": "rule-1", "type": "DOMAIN-SUFFIX", "value": "example.org", "action": "DIRECT"}
+  ],
+  "policyGroupSelections": {"AI": "US-01", "国际媒体": "DIRECT"},
+  "groupSelections": {"AI": "Node A"}
+}`
+	if err := os.WriteFile(filepath.Join(dataDir, "settings.json"), []byte(legacyJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	store := NewSettingsStore(dataDir)
+	loaded, err := store.Read()
+	if err != nil {
+		t.Fatalf("legacy settings.json with removed group selection keys failed to load: %v", err)
+	}
+	if loaded.SubscriptionURL != "https://sub.example.invalid/profile.yaml" ||
+		loaded.Mode != "rule" ||
+		loaded.Strategy != "manual" ||
+		loaded.RuleProfile != "ruleset" ||
+		loaded.SelectedNode != "JP-01" ||
+		loaded.AdBlockEnabled != false ||
+		!slices.Equal(loaded.FavoriteNodes, []string{"JP-01", "US-01"}) ||
+		len(loaded.UserRules) != 1 || loaded.UserRules[0].Value != "example.org" {
+		t.Fatalf("legacy settings fields were not preserved cleanly: %+v", loaded)
+	}
+
 	svc, err := NewService(Options{DataDir: dataDir, ResourcesDir: t.TempDir(), Platform: testPlatform()})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("NewService failed with legacy settings.json: %v", err)
 	}
 	t.Cleanup(func() { _ = svc.Close() })
 
-	callMatch := func(query string) RuleMatchResult {
-		t.Helper()
-		rawArg, _ := json.Marshal([]string{query})
-		out, err := svc.Dispatch(t.Context(), "matchRule", rawArg)
-		if err != nil {
-			t.Fatalf("matchRule(%q) failed: %v", query, err)
-		}
-		var res RuleMatchResult
-		if err := json.Unmarshal(out, &res); err != nil {
-			t.Fatal(err)
-		}
-		return res
-	}
-
-	// Default: rule mode, ruleset profile, adBlock=true.
-	rOpenAI := callMatch("https://API.OpenAI.COM:443/v1/chat?model=gpt")
-	if rOpenAI.Query != "api.openai.com" || !rOpenAI.Matched || rOpenAI.RuleType != "RULE-SET" || rOpenAI.RulePayload != "OpenAI" || rOpenAI.Target != "AI" || rOpenAI.Source != "ruleset" || rOpenAI.Mode != "rule" {
-		t.Fatalf("unexpected OpenAI match: %+v", rOpenAI)
-	}
-	rAd := callMatch("pagead2.googlesyndication.com")
-	if rAd.Target != "REJECT" || rAd.ExitNode != "REJECT" || rAd.RulePayload != "Advertising" {
-		t.Fatalf("expected Advertising REJECT: %+v", rAd)
-	}
-	rLan := callMatch("192.168.1.25")
-	if rLan.Target != "DIRECT" || rLan.ExitNode != "DIRECT" || rLan.RuleType != "IP-CIDR" {
-		t.Fatalf("expected LAN IP direct: %+v", rLan)
-	}
-	rIPv6 := callMatch("[2001:4860:4860::8888]:443")
-	if rIPv6.Query != "2001:4860:4860::8888" || rIPv6.RulePayload != "Google-IP" || rIPv6.Target != SelectorName {
-		t.Fatalf("expected Google IPv6 match: %+v", rIPv6)
-	}
-	rTGIP := callMatch("149.154.167.50")
-	if rTGIP.RulePayload != "Telegram-IP" || rTGIP.Target != "Telegram" {
-		t.Fatalf("expected Telegram-IP match: %+v", rTGIP)
-	}
-	rCN := callMatch("www.bilibili.com")
-	if rCN.RulePayload != "China" || rCN.Target != "DIRECT" || rCN.ExitNode != "DIRECT" {
-		t.Fatalf("expected China DIRECT match: %+v", rCN)
-	}
-	rFallback := callMatch("unknown-service-xyz.example")
-	if rFallback.RuleType != "MATCH" || rFallback.Source != "fallback" || rFallback.Target != SelectorName {
-		t.Fatalf("expected MATCH fallback: %+v", rFallback)
-	}
-
-	// Custom policy group selection is reflected in offline exitNode.
-	callSnapshot(t, svc, "selectGroupNode", `["AI","US-01"]`)
-	rAICustom := callMatch("claude.ai")
-	if rAICustom.Target != "AI" || rAICustom.ExitNode != "US-01" {
-		t.Fatalf("expected custom AI group exitNode US-01, got %+v", rAICustom)
-	}
-
-	// User custom rule overrides ruleset.
-	callSnapshot(t, svc, "addUserRule", `[{"type":"DOMAIN-SUFFIX","value":"openai.com","action":"DIRECT"}]`)
-	rOverride := callMatch("api.openai.com")
-	if rOverride.Source != "user" || rOverride.RuleType != "DOMAIN-SUFFIX" || rOverride.Target != "DIRECT" || rOverride.ExitNode != "DIRECT" {
-		t.Fatalf("expected user rule override: %+v", rOverride)
-	}
-
-	// AdBlock off skips Advertising ruleset.
-	callSnapshot(t, svc, "saveSettings", `[{"adBlockEnabled":false},"advanced-save"]`)
-	rAdOff := callMatch("doubleclick.net")
-	if rAdOff.Target == "REJECT" {
-		t.Fatalf("expected adBlock=false to stop rejecting doubleclick.net: %+v", rAdOff)
-	}
-
-	// Direct & Global mode short-circuit.
-	callSnapshot(t, svc, "setMode", `["direct"]`)
-	rDirect := callMatch("github.com")
-	if rDirect.Source != "mode" || rDirect.Mode != "direct" || rDirect.Target != "DIRECT" || rDirect.ExitNode != "DIRECT" {
-		t.Fatalf("unexpected direct mode match: %+v", rDirect)
-	}
-	callSnapshot(t, svc, "setMode", `["global"]`)
-	rGlobal := callMatch("www.baidu.com")
-	if rGlobal.Source != "mode" || rGlobal.Mode != "global" || rGlobal.Target != "GLOBAL" {
-		t.Fatalf("unexpected global mode match: %+v", rGlobal)
-	}
-
-	// Subscription mode reads cached YAML rules and inline rule-providers offline.
-	subURL := "https://sub.example.invalid/profile.yaml"
-	subYAML := `
-proxies:
-  - { name: "JP-01", type: direct }
-proxy-groups:
-  - { name: "主组", type: select, proxies: ["JP-01"] }
-rule-providers:
-  corp:
-    type: inline
-    behavior: domain
-    payload:
-      - "+.corp.internal"
-rules:
-  - RULE-SET,corp,DIRECT
-  - DOMAIN-KEYWORD,specialkw,REJECT
-  - MATCH,主组
-`
-	workDir := svc.mihomo.workDir()
-	if err := os.MkdirAll(workDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(workDir, subscriptionCacheName(subURL)), []byte(subYAML), 0600); err != nil {
-		t.Fatal(err)
-	}
-	st, err := svc.settings.Read()
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Mode = "rule"
-	st.RuleProfile = "subscription"
-	st.LocalSubscriptionURL = subURL
-	st.SubscriptionURL = subURL
-	if err := svc.settings.save(st); err != nil {
-		t.Fatal(err)
-	}
-	snapSub := callSnapshot(t, svc, "getSnapshot", "[]")
-	if len(snapSub.PolicyGroups) != 0 {
-		t.Fatalf("subscription mode must expose empty policyGroups, got %+v", snapSub.PolicyGroups)
-	}
-	if _, err := svc.Dispatch(t.Context(), "selectGroupNode", []byte(`["AI","JP-01"]`)); err == nil {
-		t.Fatal("selectGroupNode must fail in subscription mode")
-	}
-
-	rCorp := callMatch("git.corp.internal")
-	if rCorp.Source != "subscription" || rCorp.RuleType != "RULE-SET" || rCorp.RulePayload != "corp" || rCorp.Target != "DIRECT" {
-		t.Fatalf("expected inline rule-provider match in subscription mode: %+v", rCorp)
-	}
-	rKW := callMatch("foo-specialkw-bar.example")
-	if rKW.Source != "subscription" || rKW.RuleType != "DOMAIN-KEYWORD" || rKW.Target != "REJECT" {
-		t.Fatalf("expected subscription DOMAIN-KEYWORD match: %+v", rKW)
-	}
-	// User rule still wins in subscription mode!
-	rUserInSub := callMatch("api.openai.com")
-	if rUserInSub.Source != "user" || rUserInSub.Target != "DIRECT" {
-		t.Fatalf("user rule must win in subscription mode: %+v", rUserInSub)
+	snap := callSnapshot(t, svc, "getSnapshot", "[]")
+	if snap.RuleProfile != "ruleset" || snap.Features.AdBlockEnabled != false || len(snap.UserRules) != 1 {
+		t.Fatalf("snapshot mismatch after loading legacy settings.json: %+v", snap)
 	}
 }
 
-func TestLiveUserRulesHotReloadAndPolicyGroupSwitching(t *testing.T) {
+func TestLiveUserRulesHotReload(t *testing.T) {
 	// Serve minimal valid .mrs files on loopback so real Mihomo loads ruleset mode 100% offline.
 	mrsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -422,65 +327,13 @@ func TestLiveUserRulesHotReloadAndPolicyGroupSwitching(t *testing.T) {
 		t.Fatalf("unexpected live nodes: %v", nodeNames)
 	}
 
-	// Verify exact 5 fine-grained policy groups with concise options (not node list).
-	if len(started.PolicyGroups) != 5 {
-		t.Fatalf("expected 5 fine-grained policy groups, got %d: %+v", len(started.PolicyGroups), started.PolicyGroups)
-	}
-	groupByName := func(snap AppSnapshot, name string) PolicyGroupView {
-		for _, g := range snap.PolicyGroups {
-			if g.Name == name {
-				return g
-			}
-		}
-		t.Fatalf("policy group %q missing from snapshot", name)
-		return PolicyGroupView{}
-	}
-	ai0 := groupByName(started, "AI")
-	if ai0.DefaultTarget != SelectorName || ai0.Current != SelectorName || ai0.IsCustom || ai0.ResolvedNode != "JP-01" || !slices.Equal(ai0.Options, []string{SelectorName, "DIRECT"}) {
-		t.Fatalf("unexpected initial AI policy group: %+v", ai0)
-	}
-
-	// 1. Switch AI -> US-01 and 国际媒体 -> DIRECT.
-	afterAI := callSnapshot(t, svc, "selectGroupNode", `["AI","US-01"]`)
-	ai1 := groupByName(afterAI, "AI")
-	if ai1.Current != "US-01" || !ai1.IsCustom || ai1.ResolvedNode != "US-01" {
-		t.Fatalf("AI switch not applied: %+v", ai1)
-	}
-	afterMedia := callSnapshot(t, svc, "selectGroupNode", `["国际媒体","DIRECT"]`)
-	media1 := groupByName(afterMedia, "国际媒体")
-	if media1.Current != "DIRECT" || !media1.IsCustom || media1.ResolvedNode != "DIRECT" {
-		t.Fatalf("国际媒体 DIRECT switch not applied: %+v", media1)
-	}
-
-	// 2. Switch main group -> 新加坡 01 🎞 must NOT overwrite AI or 国际媒体, while Telegram follows main group.
+	// Switch main group -> 新加坡 01 🎞.
 	afterMain := callSnapshot(t, svc, "selectNode", `["新加坡 01 🎞"]`)
 	if afterMain.CurrentNode != "新加坡 01 🎞" {
 		t.Fatalf("main node switch failed: %q", afterMain.CurrentNode)
 	}
-	if g := groupByName(afterMain, "AI"); g.Current != "US-01" || !g.IsCustom || g.ResolvedNode != "US-01" {
-		t.Fatalf("main switch overwrote custom AI group: %+v", g)
-	}
-	if g := groupByName(afterMain, "国际媒体"); g.Current != "DIRECT" || !g.IsCustom || g.ResolvedNode != "DIRECT" {
-		t.Fatalf("main switch overwrote custom 国际媒体 group: %+v", g)
-	}
-	if g := groupByName(afterMain, "Telegram"); g.Current != SelectorName || g.IsCustom || g.ResolvedNode != "新加坡 01 🎞" {
-		t.Fatalf("default Telegram group did not follow main switch: %+v", g)
-	}
 
-	// Live matchRule reflects custom AI exitNode = US-01.
-	rawMatch, err := svc.Dispatch(t.Context(), "matchRule", []byte(`["chatgpt.com"]`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var matchRes RuleMatchResult
-	if err := json.Unmarshal(rawMatch, &matchRes); err != nil {
-		t.Fatal(err)
-	}
-	if matchRes.Target != "AI" || matchRes.ExitNode != "US-01" {
-		t.Fatalf("live matchRule did not resolve custom AI exitNode: %+v", matchRes)
-	}
-
-	// 3. Add and remove user rule live: hot reloads without closing unrelated connections, AND preserves custom policy groups!
+	// Add and remove user rule live: hot reloads without closing unrelated connections.
 	deleteConnCalls.Store(0)
 	afterAddRule := callSnapshot(t, svc, "addUserRule", `[{"type":"DOMAIN-SUFFIX","value":"custom-live.example","action":"DIRECT"}]`)
 	if deleteConnCalls.Load() != 0 {
@@ -503,13 +356,6 @@ func TestLiveUserRulesHotReloadAndPolicyGroupSwitching(t *testing.T) {
 	if len(liveRules.Rules) == 0 || liveRules.Rules[0].Type != "DomainSuffix" && liveRules.Rules[0].Type != "DOMAIN-SUFFIX" || liveRules.Rules[0].Payload != "custom-live.example" || liveRules.Rules[0].Proxy != "DIRECT" {
 		t.Fatalf("live Mihomo rules[0] did not reflect user rule: %+v", liveRules.Rules[:min(3, len(liveRules.Rules))])
 	}
-	// Policy groups survived hot reload!
-	if g := groupByName(afterAddRule, "AI"); g.Current != "US-01" || !g.IsCustom {
-		t.Fatalf("hot reload lost custom AI group: %+v", g)
-	}
-	if g := groupByName(afterAddRule, "国际媒体"); g.Current != "DIRECT" || !g.IsCustom {
-		t.Fatalf("hot reload lost custom 国际媒体 group: %+v", g)
-	}
 
 	// Remove user rule live without closing connections.
 	ruleID := afterAddRule.UserRules[0].ID
@@ -521,32 +367,6 @@ func TestLiveUserRulesHotReloadAndPolicyGroupSwitching(t *testing.T) {
 	if len(afterRemoveRule.UserRules) != 0 {
 		t.Fatalf("user rule still present after remove: %+v", afterRemoveRule.UserRules)
 	}
-
-	// 4. Full stop + restart restores persisted policy group selections.
-	callSnapshot(t, svc, "stop", "[]")
-	restarted := callSnapshot(t, svc, "start", "[]")
-	if g := groupByName(restarted, "AI"); g.Current != "US-01" || !g.IsCustom || g.ResolvedNode != "US-01" {
-		t.Fatalf("restart did not restore custom AI group: %+v", g)
-	}
-	if g := groupByName(restarted, "国际媒体"); g.Current != "DIRECT" || !g.IsCustom || g.ResolvedNode != "DIRECT" {
-		t.Fatalf("restart did not restore custom 国际媒体 group: %+v", g)
-	}
-
-	// 5. Reset AI back to follow main group via empty string "".
-	afterReset := callSnapshot(t, svc, "selectGroupNode", `["AI",""]`)
-	if g := groupByName(afterReset, "AI"); g.Current != SelectorName || g.IsCustom || g.ResolvedNode != "新加坡 01 🎞" {
-		t.Fatalf("resetting AI with empty string failed: %+v", g)
-	}
-	savedSettings, err := svc.settings.Read()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, stillSaved := savedSettings.PolicyGroupSelections["AI"]; stillSaved {
-		t.Fatalf("reset AI still present in PolicyGroupSelections: %+v", savedSettings.PolicyGroupSelections)
-	}
-	if savedSettings.PolicyGroupSelections["国际媒体"] != "DIRECT" {
-		t.Fatalf("unrelated group selection lost: %+v", savedSettings.PolicyGroupSelections)
-	}
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -555,49 +375,27 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
 
-func TestRuleMatchNeverTouchesNetwork(t *testing.T) {
-	// Ensure matchRule works instantaneously even with no subscription and canceled-free offline context.
-	svc, err := NewService(Options{DataDir: t.TempDir(), ResourcesDir: t.TempDir(), Platform: testPlatform()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = svc.Close() })
-
-	res, err := svc.matchRule(context.Background(), "github.com")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Target != "开发平台" || res.RulePayload != "GitHub" || res.Source != "ruleset" {
-		t.Fatalf("unexpected GitHub match: %+v", res)
-	}
-}
-
-func TestMockRuntimeUserRulesHotReloadAndPolicyGroupIsolation(t *testing.T) {
+func TestMockRuntimeUserRulesHotReload(t *testing.T) {
 	// Always-on runtime test using an isolated loopback mock controller.
-	// Exercises: policy group switching, selective group connection close,
-	// main node switching NOT overwriting custom policy groups, ?state=1 fast
-	// snapshot resolution, live matchRule exitNode, and addUserRule/removeUserRule
-	// hot reload with ZERO unrelated connection drops and automatic policy restoration.
+	// Exercises: addUserRule/removeUserRule hot reload with ZERO unrelated
+	// connection drops, live rule precedence, and preserving DIRECT built-in
+	// ruleset groups (苹果服务/微软服务) across manual node switches.
 	var mu sync.Mutex
 	selected := map[string]string{
 		SelectorName: "JP-01",
 		"自动选择":       "JP-01",
 		"GLOBAL":     SelectorName,
 		"AI":         SelectorName,
-		"开发平台":       SelectorName,
-		"Telegram":   SelectorName,
-		"Discord":    SelectorName,
-		"国际媒体":       SelectorName,
+		"苹果服务":       "DIRECT",
+		"微软服务":       "DIRECT",
 	}
 	allMap := map[string][]string{
 		SelectorName: {"自动选择", "JP-01", "US-01", "新加坡 01 🎞"},
 		"自动选择":       {"JP-01", "US-01", "新加坡 01 🎞"},
 		"GLOBAL":     {SelectorName},
-		"AI":         {SelectorName, "自动选择", "DIRECT", "JP-01", "US-01", "新加坡 01 🎞"},
-		"开发平台":       {SelectorName, "自动选择", "DIRECT", "JP-01", "US-01", "新加坡 01 🎞"},
-		"Telegram":   {SelectorName, "自动选择", "DIRECT", "JP-01", "US-01", "新加坡 01 🎞"},
-		"Discord":    {SelectorName, "自动选择", "DIRECT", "JP-01", "US-01", "新加坡 01 🎞"},
-		"国际媒体":       {SelectorName, "自动选择", "DIRECT", "JP-01", "US-01", "新加坡 01 🎞"},
+		"AI":         {SelectorName, "自动选择", "DIRECT"},
+		"苹果服务":       {"DIRECT", SelectorName, "自动选择"},
+		"微软服务":       {"DIRECT", SelectorName, "自动选择"},
 	}
 	var closedConnIDs []string
 	var closedAllConns atomic.Int32
@@ -719,85 +517,27 @@ proxies:
 		t.Fatal(err)
 	}
 
-	groupByName := func(snap AppSnapshot, name string) PolicyGroupView {
-		for _, g := range snap.PolicyGroups {
-			if g.Name == name {
-				return g
-			}
-		}
-		t.Fatalf("missing policy group %q", name)
-		return PolicyGroupView{}
-	}
-
-	// Prime catalog (full read), then verify fast ?state=1 read too.
+	// Prime catalog and switch main node -> 新加坡 01 🎞; built-in DIRECT groups must stay DIRECT.
 	snapInit := callSnapshot(t, svc, "getSnapshot", "[]")
-	if len(snapInit.PolicyGroups) != 5 || groupByName(snapInit, "AI").ResolvedNode != "JP-01" {
-		t.Fatalf("initial snapshot policy groups mismatch: %+v", snapInit.PolicyGroups)
+	if snapInit.CurrentNode != "JP-01" {
+		t.Fatalf("expected initial node JP-01, got %q", snapInit.CurrentNode)
 	}
-
-	// Switch AI -> US-01: should only close conn-ai, NOT conn-tg!
-	afterAI := callSnapshot(t, svc, "selectGroupNode", `["AI","US-01"]`)
-	if g := groupByName(afterAI, "AI"); g.Current != "US-01" || !g.IsCustom || g.ResolvedNode != "US-01" {
-		t.Fatalf("AI switch mismatch: %+v", g)
-	}
-	mu.Lock()
-	if !slices.Equal(closedConnIDs, []string{"conn-ai"}) || closedAllConns.Load() != 0 {
-		t.Fatalf("expected only conn-ai closed, got ids=%v all=%d", closedConnIDs, closedAllConns.Load())
-	}
-	closedConnIDs = nil
-	mu.Unlock()
-
-	// Switch 国际媒体 -> DIRECT.
-	afterMedia := callSnapshot(t, svc, "selectGroupNode", `["国际媒体","DIRECT"]`)
-	if g := groupByName(afterMedia, "国际媒体"); g.Current != "DIRECT" || !g.IsCustom || g.ResolvedNode != "DIRECT" {
-		t.Fatalf("国际媒体 switch mismatch: %+v", g)
-	}
-
-	// Fast ?state=1 getSnapshot accurately preserves custom groups & resolvedNode.
-	snapFast := callSnapshot(t, svc, "getSnapshot", "[]")
-	if g := groupByName(snapFast, "AI"); g.Current != "US-01" || !g.IsCustom || g.ResolvedNode != "US-01" {
-		t.Fatalf("?state=1 snapshot lost AI state: %+v", g)
-	}
-	if g := groupByName(snapFast, "国际媒体"); g.Current != "DIRECT" || !g.IsCustom || g.ResolvedNode != "DIRECT" {
-		t.Fatalf("?state=1 snapshot lost 国际媒体 state: %+v", g)
-	}
-
-	// Switching main node -> 新加坡 01 🎞 must NOT touch AI or 国际媒体!
 	afterMain := callSnapshot(t, svc, "selectNode", `["新加坡 01 🎞"]`)
 	if afterMain.CurrentNode != "新加坡 01 🎞" {
 		t.Fatalf("main node not switched: %q", afterMain.CurrentNode)
 	}
-	if g := groupByName(afterMain, "AI"); g.Current != "US-01" || g.ResolvedNode != "US-01" {
-		t.Fatalf("selectNode overwrote custom AI: %+v", g)
-	}
-	if g := groupByName(afterMain, "国际媒体"); g.Current != "DIRECT" || g.ResolvedNode != "DIRECT" {
-		t.Fatalf("selectNode overwrote custom 国际媒体: %+v", g)
-	}
-	if g := groupByName(afterMain, "Telegram"); g.Current != SelectorName || g.IsCustom || g.ResolvedNode != "新加坡 01 🎞" {
-		t.Fatalf("Telegram did not follow new main node: %+v", g)
-	}
-
-	// Live matchRule resolves AI -> US-01 and Telegram -> 新加坡 01 🎞.
-	rawMatch, err := svc.Dispatch(t.Context(), "matchRule", []byte(`["api.openai.com"]`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mRes RuleMatchResult
-	if err := json.Unmarshal(rawMatch, &mRes); err != nil {
-		t.Fatal(err)
-	}
-	if mRes.Target != "AI" || mRes.ExitNode != "US-01" {
-		t.Fatalf("live matchRule wrong exitNode for AI: %+v", mRes)
-	}
-
-	// addUserRule hot reloads via PUT /configs?force=true, closes ZERO connections,
-	// places user rule at top of rendered payload, AND restores AI=US-01 & 国际媒体=DIRECT!
 	mu.Lock()
+	appleNow, msNow := selected["苹果服务"], selected["微软服务"]
 	closedConnIDs = nil
 	reloadPayloads = nil
 	mu.Unlock()
+	if appleNow != "DIRECT" || msNow != "DIRECT" {
+		t.Fatalf("selectNode overwrote built-in DIRECT ruleset groups: 苹果服务=%q 微软服务=%q", appleNow, msNow)
+	}
 	closedAllConns.Store(0)
 
+	// addUserRule hot reloads via PUT /configs?force=true, closes ZERO connections,
+	// and places user rule at top of rendered payload.
 	afterAdd := callSnapshot(t, svc, "addUserRule", `[{"type":"DOMAIN-SUFFIX","value":"custom-hot.example","action":"DIRECT"}]`)
 	mu.Lock()
 	gotClosed := slices.Clone(closedConnIDs)
@@ -817,11 +557,8 @@ proxies:
 	if len(reloadedRules) == 0 || reloadedRules[0] != "DOMAIN-SUFFIX,custom-hot.example,DIRECT" {
 		t.Fatalf("hot-reloaded rules[0] mismatch: %v", reloadedRules[:min(3, len(reloadedRules))])
 	}
-	if g := groupByName(afterAdd, "AI"); g.Current != "US-01" || !g.IsCustom || g.ResolvedNode != "US-01" {
-		t.Fatalf("hot reload failed to restore AI=US-01: %+v", g)
-	}
-	if g := groupByName(afterAdd, "国际媒体"); g.Current != "DIRECT" || !g.IsCustom || g.ResolvedNode != "DIRECT" {
-		t.Fatalf("hot reload failed to restore 国际媒体=DIRECT: %+v", g)
+	if afterAdd.CurrentNode != "新加坡 01 🎞" {
+		t.Fatalf("hot reload failed to restore selected node: %q", afterAdd.CurrentNode)
 	}
 
 	// removeUserRule hot reloads without closing connections and drops the rule.
@@ -835,19 +572,5 @@ proxies:
 	}
 	if len(afterRemove.UserRules) != 0 {
 		t.Fatalf("user rule remained after remove: %+v", afterRemove.UserRules)
-	}
-
-	// Reset AI via empty string restores default follow-main behavior.
-	afterReset := callSnapshot(t, svc, "selectGroupNode", `["AI",""]`)
-	if g := groupByName(afterReset, "AI"); g.Current != SelectorName || g.IsCustom || g.ResolvedNode != "新加坡 01 🎞" {
-		t.Fatalf("AI reset failed: %+v", g)
-	}
-
-	// Verify policyGroupNoticeExcludeFilter never excludes built-in selector/strategy names.
-	pgExclude := regexp.MustCompile(policyGroupNoticeExcludeFilter)
-	for _, safe := range []string{SelectorName, "自动选择", "故障转移", "负载均衡", "DIRECT", "香港 TG 专线 01", "新加坡 01 🎞"} {
-		if pgExclude.MatchString(safe) {
-			t.Fatalf("policyGroupNoticeExcludeFilter matched safe entry %q", safe)
-		}
 	}
 }

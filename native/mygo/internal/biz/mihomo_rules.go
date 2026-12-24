@@ -372,25 +372,27 @@ func buildRuleProviders(downloadProxy string, fallbackNames map[string]bool, adB
 func buildPolicyGroups(proxyTarget string, baseRefs []string) []any {
 	base := dedupeStrings(append(append([]string{proxyTarget}, baseRefs...), "DIRECT"))
 	directFirst := dedupeStrings(append([]string{"DIRECT", proxyTarget}, baseRefs...))
-	selectable := func(name string) map[string]any {
-		return map[string]any{
-			"name":           name,
-			"type":           "select",
-			"proxies":        base,
-			"include-all":    true,
-			"exclude-filter": policyGroupNoticeExcludeFilter,
-		}
-	}
 	return []any{
-		selectable("AI"),
-		selectable("Telegram"),
-		selectable("Discord"),
-		selectable("开发平台"),
+		map[string]any{"name": "AI", "type": "select", "proxies": base},
+		map[string]any{"name": "Telegram", "type": "select", "proxies": base},
+		map[string]any{"name": "Discord", "type": "select", "proxies": base},
+		map[string]any{"name": "开发平台", "type": "select", "proxies": base},
 		map[string]any{"name": "验证码", "type": "select", "proxies": base},
-		selectable("国际媒体"),
+		map[string]any{"name": "国际媒体", "type": "select", "proxies": base},
 		map[string]any{"name": "苹果服务", "type": "select", "proxies": directFirst},
 		map[string]any{"name": "微软服务", "type": "select", "proxies": directFirst},
 	}
+}
+
+var builtInRuleGroupSet = map[string]bool{
+	"AI":       true,
+	"开发平台":     true,
+	"Telegram": true,
+	"Discord":  true,
+	"国际媒体":     true,
+	"验证码":      true,
+	"苹果服务":     true,
+	"微软服务":     true,
 }
 
 // Follow the existing target by default. A slow release download may change

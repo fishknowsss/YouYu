@@ -735,7 +735,6 @@ function createRegisteredRendererSnapshot(): AppSnapshot {
     subscriptions: [],
     favoriteNodes: [],
     userRules: [],
-    policyGroups: [],
     openAtLogin: false,
     update: {
       currentVersion: '1.6.5',

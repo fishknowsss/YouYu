@@ -337,7 +337,7 @@ func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[strin
 			policyGroups = buildPolicyGroups(proxyTarget, baseRefs)
 		}
 		merged["rule-providers"] = buildRuleProviders(proxyTarget, in.RuleFallbackNames, in.AdBlockEnabled)
-		merged["proxy-groups"] = mergePolicyGroups(merged["proxy-groups"], policyGroups, proxyTarget)
+		merged["proxy-groups"] = mergeGroupsByName(merged["proxy-groups"], policyGroups)
 		merged["rules"] = buildRuleSetRules(proxyTarget, in.RemoteConfig, in.AdBlockEnabled, in.UserRules...)
 	} else {
 		sanitizeSubRules(merged, removedRuleProviders)
@@ -781,34 +781,6 @@ func pickExistingBaseRefs(rawGroups any) []string {
 		}
 	}
 	return out
-}
-
-func mergePolicyGroups(existing any, added []any, proxyTarget string) []any {
-	arr, ok := existing.([]any)
-	if !ok {
-		return added
-	}
-	override := make(map[string]any, len(added))
-	for _, g := range added {
-		if m, ok := g.(map[string]any); ok {
-			if name, _ := m["name"].(string); isFineGrainedPolicyGroup(name) && name != proxyTarget {
-				override[name] = g
-			}
-		}
-	}
-	if len(override) == 0 {
-		return mergeGroupsByName(existing, added)
-	}
-	filtered := make([]any, 0, len(arr))
-	for _, g := range arr {
-		if m, ok := g.(map[string]any); ok {
-			if name, _ := m["name"].(string); override[name] != nil {
-				continue
-			}
-		}
-		filtered = append(filtered, g)
-	}
-	return mergeGroupsByName(filtered, added)
 }
 
 func mergeGroupsByName(existing any, added []any) []any {

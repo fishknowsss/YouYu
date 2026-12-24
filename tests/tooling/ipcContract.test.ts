@@ -208,8 +208,6 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
       'SubscriptionProfileInput',
       'UserRule',
       'UserRuleInput',
-      'RuleMatchResult',
-      'PolicyGroupView',
       'ActiveConnection',
       'ConnectionsSnapshot',
       'ProxyNode',

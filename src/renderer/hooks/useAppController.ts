@@ -93,7 +93,6 @@ const emptySnapshot: AppSnapshot = {
   subscriptions: [],
   favoriteNodes: [],
   userRules: [],
-  policyGroups: [],
   openAtLogin: false,
   update: {
     currentVersion: '0.0.0',
@@ -464,54 +463,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
       }
     },
     [commitSnapshot, snapshotStore]
-  );
-
-  const selectGroupNode = useCallback(
-    async (group: string, node: string) => {
-      const api = window.youyu;
-      if (!api?.selectGroupNode) {
-        setMessage(createErrorMessage('核心接口未加载'));
-        return;
-      }
-      if (switchingNodeRef.current) return;
-
-      const selectionGeneration = ++nodeSelectionGenerationRef.current;
-      const taskController = new AbortController();
-      operationRunner.trackTask(taskController);
-      switchingNodeRef.current = `${group}:${node || 'default'}`;
-      setSwitchingNode(node || group);
-      setMessage(emptyActionMessage);
-      try {
-        const next = await withTimeout(
-          api.selectGroupNode(group, node),
-          actionTimeoutMs,
-          '切换策略组',
-          undefined,
-          taskController.signal
-        );
-        if (!snapshotStore.isMounted() || selectionGeneration !== nodeSelectionGenerationRef.current) return;
-        commitSnapshot(next);
-        setMessage(createSuccessMessage(node ? `${group} 已切至 ${node}` : `${group} 已恢复跟随主组`));
-      } catch (error) {
-        if (
-          !snapshotStore.isMounted() ||
-          taskController.signal.aborted ||
-          selectionGeneration !== nodeSelectionGenerationRef.current
-        )
-          return;
-        const next = await api.getSnapshot().catch(() => snapshotStore.getSnapshot());
-        if (!snapshotStore.isMounted() || selectionGeneration !== nodeSelectionGenerationRef.current) return;
-        commitSnapshot(next);
-        setMessage(toActionMessageFromError(error));
-      } finally {
-        operationRunner.untrackTask(taskController);
-        if (selectionGeneration === nodeSelectionGenerationRef.current) {
-          switchingNodeRef.current = '';
-          if (snapshotStore.isMounted()) setSwitchingNode('');
-        }
-      }
-    },
-    [commitSnapshot, operationRunner, snapshotStore]
   );
 
   const addUserRule = useCallback(
@@ -911,7 +862,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     openNodes: pageActions.openNodes,
     openConnections,
     selectNode,
-    selectGroupNode,
     toggleFavoriteNode,
     addUserRule,
     removeUserRule,

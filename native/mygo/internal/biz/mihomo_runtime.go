@@ -760,23 +760,18 @@ func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings
 }
 
 func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettings, candidate *configurationCandidate) error {
-	if !candidate.managed || settings.Strategy != "auto" {
-		err := m.applySelection(ctx, settings, nil)
-		if errors.Is(err, errNodeMissing) && ctx.Err() == nil {
-			// Preserve the saved preference in case the node reappears.
-			err = m.selectStrategy(ctx, "auto", nil)
-			if err == nil && m.logLine != nil {
-				m.logLine("原节点不可用，已使用订阅默认节点")
-			}
-		}
-		if err != nil {
-			return err
+	if candidate.managed && settings.Strategy == "auto" {
+		return nil // Already the default of the freshly created groups.
+	}
+	err := m.applySelection(ctx, settings, nil)
+	if errors.Is(err, errNodeMissing) && ctx.Err() == nil {
+		// Preserve the saved preference in case the node reappears.
+		err = m.selectStrategy(ctx, "auto", nil)
+		if err == nil && m.logLine != nil {
+			m.logLine("原节点不可用，已使用订阅默认节点")
 		}
 	}
-	if settings.RuleProfile == "ruleset" && len(settings.PolicyGroupSelections) > 0 {
-		return m.restorePolicyGroupSelections(ctx, settings.PolicyGroupSelections)
-	}
-	return nil
+	return err
 }
 
 func (m *MihomoProcess) mihomoEnv() []string {
@@ -1048,7 +1043,7 @@ func (g *groupMembers) selectorExcluding(excluded map[string]bool) (string, miho
 		var bestName string
 		var bestScore int
 		for name, item := range proxies {
-			if excluded[name] || (skipManaged && managedPolicyGroupSet[name]) || len(item.All) == 0 || builtInProxyNames[name] || item.releaseSelector(name) {
+			if excluded[name] || (skipManaged && builtInRuleGroupSet[name]) || len(item.All) == 0 || builtInProxyNames[name] || item.releaseSelector(name) {
 				continue
 			}
 			nodes := g.collect(item.All)

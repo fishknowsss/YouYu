@@ -43,21 +43,6 @@ describe('renderer page render keys', () => {
         subscriptionUserinfo: { upload: 10, download: 20, total: 100 }
       })
     ).toBe(false);
-    expect(
-      same({
-        ...snapshot,
-        policyGroups: [
-          {
-            name: 'AI',
-            current: '日本 01',
-            defaultTarget: '节点选择',
-            isCustom: true,
-            resolvedNode: '日本 01',
-            options: ['节点选择', 'DIRECT']
-          }
-        ]
-      })
-    ).toBe(false);
   });
 
   it('ignores traffic-only snapshots on settings but tracks settings, diagnostics and updates', async () => {

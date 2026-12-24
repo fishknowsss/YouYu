@@ -30,7 +30,7 @@ func resolveSelectionStepsForGroup(proxies map[string]mihomoProxyItem, group, ta
 	findPath = func(names []string, visited map[string]bool) []string {
 		for _, n := range names {
 			item, ok := proxies[n]
-			if !ok || len(item.All) == 0 || builtInProxyNames[n] || item.releaseSelector(n) || managedPolicyGroupSet[n] || visited[n] {
+			if !ok || len(item.All) == 0 || builtInProxyNames[n] || item.releaseSelector(n) || builtInRuleGroupSet[n] || visited[n] {
 				continue
 			}
 			for _, child := range item.All {
@@ -93,7 +93,7 @@ func nodeSelectionSteps(groups map[string]mihomoProxyItem, root, name string) ([
 	}
 	for _, group := range slices.Sorted(maps.Keys(groups)) {
 		item := groups[group]
-		if chosen[group] || len(item.All) == 0 || builtInProxyNames[group] || item.releaseSelector(group) || managedPolicyGroupSet[group] || item.automatic() {
+		if chosen[group] || len(item.All) == 0 || builtInProxyNames[group] || item.releaseSelector(group) || builtInRuleGroupSet[group] || item.automatic() {
 			continue
 		}
 		// GLOBAL can follow the primary selector instead of persisting the
@@ -259,13 +259,13 @@ func defaultSelection(groups map[string]mihomoProxyItem, root string) []selectio
 	if root == "GLOBAL" {
 		for _, name := range item.All {
 			group := groups[name]
-			if len(group.All) != 0 && name != root && !group.releaseSelector(name) && !managedPolicyGroupSet[name] && group.Now != "" && !builtInProxyNames[group.Now] {
+			if len(group.All) != 0 && name != root && !group.releaseSelector(name) && !builtInRuleGroupSet[name] && group.Now != "" && !builtInProxyNames[group.Now] {
 				return []selectionStep{{group: root, name: name, required: true}}
 			}
 		}
 	}
 	for _, name := range item.All {
-		if !builtInProxyNames[name] && !groups[name].releaseSelector(name) && !managedPolicyGroupSet[name] && name != root && !IsBlockedSelectableNodeName(name) {
+		if !builtInProxyNames[name] && !groups[name].releaseSelector(name) && !builtInRuleGroupSet[name] && name != root && !IsBlockedSelectableNodeName(name) {
 			return []selectionStep{{group: root, name: name, required: true}}
 		}
 	}

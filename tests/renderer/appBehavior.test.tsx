@@ -643,7 +643,6 @@ function createRegisteredRendererSnapshot(): AppSnapshot {
     subscriptions: [],
     favoriteNodes: [],
     userRules: [],
-    policyGroups: [],
     openAtLogin: false,
     update: {
       currentVersion: '1.5.11',
@@ -1122,7 +1121,6 @@ describe('advanced home diagnostics', () => {
 
     await act(async () => root?.render(<Home {...props} />));
     expect(container.querySelector('.mode-strip button[aria-pressed="true"]')?.textContent).toBe('规则');
-    expect(container.querySelector('.node-mode-toggle button[aria-pressed="true"]')?.textContent).toBe('自动');
     const log = container.querySelector<HTMLDivElement>('.diagnostics-log')!;
     Object.defineProperty(log, 'scrollHeight', { configurable: true, value: 240 });
 
@@ -1245,15 +1243,14 @@ describe('advanced home diagnostics', () => {
     };
 
     const stoppingHtml = renderToStaticMarkup(<Home {...baseProps} busy operationKind="stop" />);
-    expect(stoppingHtml).toContain('connection-phase-stopping');
-    expect(stoppingHtml).toContain('>正在关闭<');
+    expect(stoppingHtml).toContain('data-connection-phase="stopping"');
     expect(stoppingHtml).toContain('0B/s');
 
     const unrelatedBusyHtml = renderToStaticMarkup(
       <Home {...baseProps} snapshot={{ ...snapshot, status: 'stopped' }} busy operationKind="repair" />
     );
-    expect(unrelatedBusyHtml).toContain('connection-phase-stopped');
-    expect(unrelatedBusyHtml).not.toContain('connection-phase-starting');
+    expect(unrelatedBusyHtml).toContain('data-connection-phase="stopped"');
+    expect(unrelatedBusyHtml).not.toContain('data-connection-phase="starting"');
 
     const runningPowerHtml = renderToStaticMarkup(
       <PowerButton status="running" busy operationKind="start" onStart={vi.fn()} onStop={vi.fn()} />

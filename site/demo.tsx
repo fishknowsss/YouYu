@@ -60,8 +60,6 @@ const operations: Record<string, string> = {
   toggleFavoriteNode: 'favorite',
   addUserRule: 'rules',
   removeUserRule: 'rules',
-  matchRule: 'test',
-  selectGroupNode: 'select',
   saveSubscriptionProfile: 'subscription',
   selectSubscriptionProfile: 'subscription',
   deleteSubscriptionProfile: 'subscription',

@@ -131,14 +131,6 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 		if len(a) == 1 && boundedText(a[0], 80, true) && profileIDPattern.MatchString(stringArg(a[0])) {
 			return nil
 		}
-	case "matchRule":
-		if len(a) == 1 && boundedText(a[0], 512, true) {
-			return nil
-		}
-	case "selectGroupNode":
-		if len(a) == 2 && boundedText(a[0], 64, true) && oneOf(stringArg(a[0]), "AI", "开发平台", "Telegram", "Discord", "国际媒体") && boundedText(a[1], 256, false) {
-			return nil
-		}
 	case "registerTrafficIdentity":
 		if len(a) == 1 && validRegistration(a[0]) {
 			return nil

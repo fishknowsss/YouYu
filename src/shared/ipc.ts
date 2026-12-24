@@ -24,26 +24,6 @@ export type UserRuleInput = {
   action: UserRuleAction;
 };
 
-export type RuleMatchResult = {
-  query: string;
-  matched: boolean;
-  ruleType: string;
-  rulePayload?: string;
-  target: string;
-  exitNode?: string;
-  source?: 'user' | 'ruleset' | 'subscription' | 'mode' | 'fallback';
-  mode: MihomoMode;
-};
-
-export type PolicyGroupView = {
-  name: string;
-  current: string;
-  defaultTarget: string;
-  isCustom: boolean;
-  resolvedNode?: string;
-  options: string[];
-};
-
 export type SubscriptionUserinfo = {
   upload?: number;
   download?: number;
@@ -407,7 +387,6 @@ export type AppSnapshot = {
   subscriptionUserinfo?: SubscriptionUserinfo;
   favoriteNodes: string[];
   userRules: UserRule[];
-  policyGroups: PolicyGroupView[];
   openAtLogin?: boolean;
   update: AppUpdateSnapshot;
   diagnostics: AppDiagnostics;
@@ -458,8 +437,6 @@ export type YouYuApi = {
   toggleFavoriteNode: (name: string) => Promise<AppSnapshot>;
   addUserRule: (input: UserRuleInput) => Promise<AppSnapshot>;
   removeUserRule: (id: string) => Promise<AppSnapshot>;
-  matchRule: (query: string) => Promise<RuleMatchResult>;
-  selectGroupNode: (group: string, node: string) => Promise<AppSnapshot>;
   saveSubscriptionProfile: (input: SubscriptionProfileInput, request?: OperationRequest) => Promise<AppSnapshot>;
   selectSubscriptionProfile: (id: string, request?: OperationRequest) => Promise<AppSnapshot>;
   deleteSubscriptionProfile: (id: string) => Promise<AppSnapshot>;
@@ -515,8 +492,6 @@ export const businessOperations = {
   toggleFavoriteNode: 'snapshot',
   addUserRule: 'snapshot',
   removeUserRule: 'snapshot',
-  matchRule: 'result',
-  selectGroupNode: 'snapshot',
   saveSubscriptionProfile: 'snapshot',
   selectSubscriptionProfile: 'snapshot',
   deleteSubscriptionProfile: 'snapshot',

@@ -39,16 +39,6 @@ func TestWindowRequestBoundary(t *testing.T) {
 			`[{"type":"DOMAIN","value":"example.com"}]`,
 		}},
 		{"removeUserRule", `["rule-abc123"]`, []string{`[""]`, `["../bad"]`, `["rule 1"]`, `["rule-abc123",null]`}},
-		{"matchRule", `["https://api.openai.com/v1/models"]`, []string{`[""]`, `["   "]`, `["a\u0000b"]`, `[]`, `["a","b"]`}},
-		{"selectGroupNode", `["AI","US-01"]`, []string{
-			`["未知分组","US-01"]`,
-			`["验证码","US-01"]`,
-			`["AI"]`,
-			`["AI",null]`,
-			`["AI","bad\u0000node"]`,
-			`["AI","US-01","extra"]`,
-		}},
-		{"selectGroupNode", `["国际媒体",""]`, []string{`["",""]`}},
 		{"testNodeBandwidth", `["东京 1",4]`, []string{`["x",10]`, `["x",3.5]`, `["x","4"]`}},
 		{"saveSettings", `[{"systemProxyEnabled":false,"adBlockEnabled":false,"tunEnabled":false,"allowLan":true,"customMixedPort":7890,"closeConnectionsOnNodeSwitch":false,"autoConnectOnLaunch":true,"closeBehavior":"quit","menuBarDisplay":"speed","themePreference":"dark","subscriptionRefreshIntervalHours":12},"advanced-save",null]`, []string{
 			`[{"remoteSubscriptionUrl":"x"},"advanced-save"]`,
@@ -94,7 +84,7 @@ func TestWindowRequestBoundary(t *testing.T) {
 	if _, err := ParseWindowRequest("saveSubscriptionProfile", []byte(`[{"name":"批量节点","kind":"manual","nodeLinks":"`+bigLinks+`"}]`)); err != nil {
 		t.Fatalf("large multiline manual links rejected: %v", err)
 	}
-	for _, m := range []string{"prepareSleep", "prepareUpdate", "cancelUpdate", "resumeNetwork", "publishNotice", "notAnAPI"} {
+	for _, m := range []string{"prepareSleep", "prepareUpdate", "cancelUpdate", "resumeNetwork", "publishNotice", "matchRule", "selectGroupNode", "notAnAPI"} {
 		if _, err := ParseWindowRequest(m, []byte("[]")); err == nil {
 			t.Errorf("renderer reached %s", m)
 		}

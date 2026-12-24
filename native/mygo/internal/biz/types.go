@@ -67,26 +67,6 @@ type UserRuleInput struct {
 	Action string `json:"action"`
 }
 
-type RuleMatchResult struct {
-	Query       string `json:"query"`
-	Matched     bool   `json:"matched"`
-	RuleType    string `json:"ruleType"`
-	RulePayload string `json:"rulePayload,omitempty"`
-	Target      string `json:"target"`
-	ExitNode    string `json:"exitNode,omitempty"`
-	Source      string `json:"source,omitempty"` // "user" | "ruleset" | "subscription" | "mode" | "fallback"
-	Mode        string `json:"mode"`             // "rule" | "global" | "direct"
-}
-
-type PolicyGroupView struct {
-	Name          string   `json:"name"`
-	Current       string   `json:"current"`
-	DefaultTarget string   `json:"defaultTarget"`
-	IsCustom      bool     `json:"isCustom"`
-	ResolvedNode  string   `json:"resolvedNode,omitempty"`
-	Options       []string `json:"options"`
-}
-
 type ActiveConnection struct {
 	ID              string   `json:"id"`
 	Host            string   `json:"host"`
@@ -125,7 +105,6 @@ type AppSettings struct {
 	ActiveSubscriptionID  string                `json:"activeSubscriptionId,omitempty"`
 	FavoriteNodes         []string              `json:"favoriteNodes,omitempty"`
 	UserRules             []UserRule            `json:"userRules,omitempty"`
-	PolicyGroupSelections map[string]string     `json:"policyGroupSelections,omitempty"`
 	ControllerSecret      string                `json:"controllerSecret"`
 	Mode                  string                `json:"mode"`
 	Strategy              string                `json:"strategy"`
@@ -493,7 +472,6 @@ type AppSnapshot struct {
 	SubscriptionUserinfo  *SubscriptionUserinfo  `json:"subscriptionUserinfo,omitempty"`
 	FavoriteNodes         []string               `json:"favoriteNodes"`
 	UserRules             []UserRule             `json:"userRules"`
-	PolicyGroups          []PolicyGroupView      `json:"policyGroups"`
 	OpenAtLogin           *bool                  `json:"openAtLogin,omitempty"`
 	Update                AppUpdateSnapshot      `json:"update"`
 	Diagnostics           AppDiagnostics         `json:"diagnostics"`
