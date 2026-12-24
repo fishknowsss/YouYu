@@ -2442,6 +2442,7 @@
     if (!notice || notice.enabled === false) return '—';
     const expires = dateValue(notice.expiresAt);
     if (!Number.isFinite(expires) || expires <= Date.now()) return '—';
+    if (notice.acknowledgedCount == null) return '—';
     return (nonNegativeNumber(notice.acknowledgedCount) || 0) + '/' + (nonNegativeNumber(notice.deviceCount) || 0);
   }
 
@@ -2671,11 +2672,27 @@
     const userId = state.activeUserId;
     const sequence = state.userLoadSequence;
     const revision = ++noticeRefresh;
-    const noticeData = /** @type {UserNoticeResponse} */ (
-      await api('/api/admin/users/' + encodeURIComponent(userId) + '/notice')
+    const noticeData = /** @type {UserNoticeResponse | undefined} */ (
+      await api('/api/admin/users/' + encodeURIComponent(userId) + '/notice').catch((error) => {
+        if (revision !== noticeRefresh || session !== sessionSequence || !isCurrentUserContext(userId, sequence))
+          return;
+        throw error;
+      })
     );
-    if (revision !== noticeRefresh || session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
+    if (
+      !noticeData ||
+      revision !== noticeRefresh ||
+      session !== sessionSequence ||
+      !isCurrentUserContext(userId, sequence)
+    )
+      return;
     if (!receiptsOnly && !hasDraft(noticeForm)) renderUserNotice(noticeData.notice || null);
+    applyNoticeReceipts(noticeData);
+  }
+
+  /** @param {UserNoticeResponse} noticeData */
+  function applyNoticeReceipts(noticeData) {
+    const userId = state.activeUserId;
     const user = state.users.find((user) => user.id === userId);
     if (user) {
       user.notice = noticeData.notice
@@ -3025,14 +3042,7 @@
       })
     });
     if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
-    state.noticeRequestId = '';
-    renderUserNotice(/** @type {UserNoticeSummary | null} */ (asRecord(response.notice)));
-    await loadUsers();
-    if (session !== sessionSequence) return;
-    renderUsers();
-    if (!isCurrentUserContext(userId, sequence)) return;
-    await refreshActiveUserNotice();
-    if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
+    applyNoticeChange(response, false);
     setStatus('定向通知已保存并重新计时');
     showToast('定向通知已保存并重新计时');
   }
@@ -3042,17 +3052,23 @@
     const session = sessionSequence;
     const userId = state.activeUserId;
     const sequence = state.userLoadSequence;
-    await api('/api/admin/users/' + encodeURIComponent(userId) + '/notice/reset', { method: 'POST' });
+    const response = await api('/api/admin/users/' + encodeURIComponent(userId) + '/notice/reset', { method: 'POST' });
     if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
-    state.noticeRequestId = '';
-    await loadUsers();
-    if (session !== sessionSequence) return;
-    renderUsers();
-    if (!isCurrentUserContext(userId, sequence)) return;
-    await refreshActiveUserNotice();
-    if (session !== sessionSequence || !isCurrentUserContext(userId, sequence)) return;
+    applyNoticeChange(response, hasDraft(noticeForm));
     setStatus('定向通知已停用');
     showToast('定向通知已停用');
+  }
+
+  /** @param {Record<string, unknown>} response @param {boolean} keepDraft */
+  function applyNoticeChange(response, keepDraft) {
+    state.noticeRequestId = '';
+    const notice = /** @type {UserNoticeSummary | null} */ (asRecord(response.notice));
+    if (!keepDraft) renderUserNotice(notice);
+    applyNoticeReceipts({ notice });
+    noticeReceiptSummary.textContent = '更新中';
+    void refreshActiveUserNotice(true).catch(() => {
+      noticeReceiptSummary.textContent = '暂未更新，请刷新回执';
+    });
   }
 
   function renderConfigDistribution() {

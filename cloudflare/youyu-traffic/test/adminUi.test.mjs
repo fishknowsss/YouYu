@@ -994,7 +994,10 @@ test('a delayed receipt refresh cannot resurrect an old notice after sending ano
     expiresAt: new Date(Date.now() + 600000).toISOString()
   };
   write.resolve(createJsonResponse({ notice }));
-  await waitFor(() => fresh.signal);
+  await waitFor(() => fresh.signal && !get('saveUserNotice').disabled);
+  assert.equal(get('clearUserNotice').hidden, false);
+  assert.equal(get('clearUserNotice').disabled, false);
+  assert.equal(get('userNoticeForm').inert, false);
   fresh.resolve(createJsonResponse({ notice, acknowledgedCount: 1, deviceCount: 2 }));
   await waitFor(() => get('noticeReceiptSummary').textContent === '1/2');
   stale.resolve(createJsonResponse({ notice: null }));
