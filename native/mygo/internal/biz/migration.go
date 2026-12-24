@@ -286,11 +286,13 @@ func (m *migrationRecord) importSubscription(base, stage, address string) error 
 func (m *migrationRecord) importSettings(base, stage string) error {
 	var settings AppSettings
 	var oldScope string
+	var hasExplicitPetEnabled bool
 	haveSettings, err := m.read(base, settingsFileName, func(data []byte) error {
 		p, v, err := decodeSettings(data)
 		if err != nil {
 			return err
 		}
+		hasExplicitPetEnabled = p.DesktopPetEnabled != nil
 		settings = fromPersisted(p, v)
 		if remote := strings.TrimSpace(p.RemoteSubscriptionURL); remote == "" || remote == settings.LocalSubscriptionURL {
 			oldScope = settings.LocalSubscriptionURL
@@ -299,16 +301,6 @@ func (m *migrationRecord) importSettings(base, stage string) error {
 	})
 	if err != nil {
 		return err
-	}
-	if haveSettings {
-		// Each application generation uses its own local controller credentials.
-		settings.ControllerSecret = randomHex(24)
-		if err := m.importSubscription(base, stage, settings.LocalSubscriptionURL); err != nil {
-			return err
-		}
-		if err := NewSettingsStore(stage).writeLocked(settings); err != nil {
-			return err
-		}
 	}
 	var pet *PetPreferences
 	havePosition, err := m.read(base, petFileName, func(data []byte) error {
@@ -322,6 +314,19 @@ func (m *migrationRecord) importSettings(base, stage string) error {
 		pet = &PetPreferences{Hidden: true}
 	} else if !havePosition && settings.PetWindow != nil {
 		pet = &PetPreferences{X: settings.PetWindow.X, Y: settings.PetWindow.Y}
+	}
+	if haveSettings {
+		if !hasExplicitPetEnabled && pet != nil && pet.Hidden {
+			settings.DesktopPetEnabled = false
+		}
+		// Each application generation uses its own local controller credentials.
+		settings.ControllerSecret = randomHex(24)
+		if err := m.importSubscription(base, stage, settings.LocalSubscriptionURL); err != nil {
+			return err
+		}
+		if err := NewSettingsStore(stage).writeLocked(settings); err != nil {
+			return err
+		}
 	}
 	if pet != nil {
 		if err := writeJSONAtomic(filepath.Join(stage, petFileName), pet); err != nil {

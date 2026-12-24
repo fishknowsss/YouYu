@@ -826,4 +826,24 @@ func TestLegacyHiddenPetMigratesToDesktopPetDisabled(t *testing.T) {
 	if err != nil || !fresh.DesktopPetEnabled {
 		t.Fatalf("expected fresh profile desktopPetEnabled=true, got %+v err=%v", fresh, err)
 	}
+
+	// PrepareProfile migration from legacy root -> v2 must preserve pet-position.json Hidden=true.
+	migBase := t.TempDir()
+	if err := os.WriteFile(filepath.Join(migBase, settingsFileName), []byte(`{"settingsVersion":6,"mode":"rule","subscriptionUrl":"","ruleProfile":"subscription"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(migBase, petFileName), []byte(`{"Hidden":true,"X":100,"Y":100}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	v2Dir, err := PrepareProfile(t.Context(), migBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrated, err := NewSettingsStore(v2Dir).Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if migrated.DesktopPetEnabled {
+		t.Fatalf("PrepareProfile lost legacy Hidden=true pet state: %+v", migrated.FeatureSettings)
+	}
 }
