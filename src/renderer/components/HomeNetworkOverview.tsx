@@ -83,8 +83,14 @@ export function HomeNetworkOverview({
           <div className="telemetry-title-group">
             <span className="panel-kicker">实时吞吐</span>
             <span className="network-telemetry-legend" aria-hidden="true">
-              <i className="legend-tick is-down" />
-              <i className="legend-tick is-up" />
+              <span className="legend-item">
+                <i className="legend-tick is-down" />
+                下行
+              </span>
+              <span className="legend-item">
+                <i className="legend-tick is-up" />
+                上行
+              </span>
             </span>
           </div>
           <span className="telemetry-scale">{peakRate > 0 ? `峰值 ${formatRate(peakRate)}` : '60 秒'}</span>
@@ -133,11 +139,15 @@ export function HomeNetworkOverview({
 
 function ThroughputChart({ samples, running, uid }: { samples: RateSample[]; running: boolean; uid: string }) {
   const width = 240;
-  const height = 82;
-  const padTop = 5;
-  const baseline = height - 4;
+  const height = 76;
+  const padTop = 6;
+  const padBottom = 6;
+  const baseline = height - padBottom;
   const plotHeight = baseline - padTop;
   const midY = Number((padTop + plotHeight * 0.5).toFixed(1));
+  const topPct = Number(((padTop / height) * 100).toFixed(2));
+  const midPct = Number(((midY / height) * 100).toFixed(2));
+  const botPct = Number(((baseline / height) * 100).toFixed(2));
   const hasTraffic = running && samples.some((sample) => sample.down > 0 || sample.up > 0);
   const rawPeak = hasTraffic ? Math.max(0, ...samples.map((sample) => Math.max(sample.down, sample.up))) : 0;
   const ceiling = computeChartCeiling(rawPeak);
@@ -178,9 +188,15 @@ function ThroughputChart({ samples, running, uid }: { samples: RateSample[]; run
   return (
     <div className="telemetry-chart-frame" aria-label={`吞吐量走势，刻度 0 至 ${maxLabel}`}>
       <div className="telemetry-y-axis" aria-hidden="true">
-        <span className="telemetry-y-tick">{maxLabel}</span>
-        <span className="telemetry-y-tick">{midLabel}</span>
-        <span className="telemetry-y-tick">0</span>
+        <span className="telemetry-y-tick" style={{ top: `${topPct}%` }}>
+          {maxLabel}
+        </span>
+        <span className="telemetry-y-tick" style={{ top: `${midPct}%` }}>
+          {midLabel}
+        </span>
+        <span className="telemetry-y-tick" style={{ top: `${botPct}%` }}>
+          0
+        </span>
       </div>
 
       <div className="telemetry-plot-area">
@@ -241,9 +257,9 @@ function ThroughputChart({ samples, running, uid }: { samples: RateSample[]; run
       </div>
 
       <div className="telemetry-x-axis" aria-hidden="true">
-        <span>-60s</span>
-        <span>-30s</span>
-        <span>现在</span>
+        <span className="telemetry-x-tick is-start">-60s</span>
+        <span className="telemetry-x-tick is-mid">-30s</span>
+        <span className="telemetry-x-tick is-end">现在</span>
       </div>
     </div>
   );

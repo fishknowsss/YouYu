@@ -8,7 +8,7 @@ import { PowerButton } from '../desktop/PowerButton';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { toDiagnosticActionMessage } from '../actionMessages';
 import { toVisibleDiagnosticText } from '../../shared/userFacingCopy';
-import { formatSubscriptionCompactText, formatSubscriptionInfo } from '../utils/subscriptionInfo';
+import { formatSubscriptionInfo } from '../utils/subscriptionInfo';
 import type { ConnectionPhase, HomeProps } from './Home';
 
 export type ProHomeProps = HomeProps & {
@@ -26,7 +26,107 @@ const modeOptions: Array<{ key: MihomoMode; label: string }> = [
   { key: 'direct', label: '直连' }
 ];
 
-const groupLikeChainNames = new Set(['自动选择', '节点选择', '故障转移', '负载均衡', 'PROXY', 'GLOBAL', 'FINAL']);
+const groupLikeChainNames = new Set([
+  '自动节点',
+  '自动选择',
+  '节点选择',
+  '故障转移',
+  '负载均衡',
+  'PROXY',
+  'GLOBAL',
+  'FINAL'
+]);
+
+const TRAFFIC_BAR_WIDTH = 200;
+const TRAFFIC_BAR_GAP = 3;
+const TRAFFIC_BAR_MIN_SEG = 6;
+
+type TrafficSplitGeometry = {
+  total: number;
+  downPercent: number;
+  upPercent: number;
+  downWidth: number;
+  upX: number;
+  upWidth: number;
+};
+
+function computeTrafficSplit(download: number, upload: number): TrafficSplitGeometry {
+  const safeDown = Number.isFinite(download) && download > 0 ? download : 0;
+  const safeUp = Number.isFinite(upload) && upload > 0 ? upload : 0;
+  const total = safeDown + safeUp;
+  if (total <= 0) {
+    return { total: 0, downPercent: 0, upPercent: 0, downWidth: 0, upX: TRAFFIC_BAR_WIDTH, upWidth: 0 };
+  }
+  const downPercent = Math.round((safeDown / total) * 100);
+  const upPercent = 100 - downPercent;
+  if (safeDown > 0 && safeUp > 0) {
+    const usable = TRAFFIC_BAR_WIDTH - TRAFFIC_BAR_GAP;
+    const rawDown = (safeDown / total) * usable;
+    const downWidth = Number(Math.max(TRAFFIC_BAR_MIN_SEG, Math.min(usable - TRAFFIC_BAR_MIN_SEG, rawDown)).toFixed(1));
+    const upWidth = Number((usable - downWidth).toFixed(1));
+    return {
+      total,
+      downPercent,
+      upPercent,
+      downWidth,
+      upX: Number((downWidth + TRAFFIC_BAR_GAP).toFixed(1)),
+      upWidth
+    };
+  }
+  if (safeDown > 0) {
+    return { total, downPercent: 100, upPercent: 0, downWidth: TRAFFIC_BAR_WIDTH, upX: TRAFFIC_BAR_WIDTH, upWidth: 0 };
+  }
+  return { total, downPercent: 0, upPercent: 100, downWidth: 0, upX: 0, upWidth: TRAFFIC_BAR_WIDTH };
+}
+
+type SubscriptionFallbackInput = Pick<
+  AppSnapshot,
+  | 'subscriptions'
+  | 'activeSubscriptionId'
+  | 'nodes'
+  | 'subscriptionUrl'
+  | 'remoteSubscriptionUrl'
+  | 'cloudEnabled'
+  | 'favoriteNodes'
+>;
+
+function summarizeSubscriptionFallback(snapshot: SubscriptionFallbackInput) {
+  const subscriptions = snapshot.subscriptions ?? [];
+  const nodes = snapshot.nodes ?? [];
+  const favoriteNodes = snapshot.favoriteNodes ?? [];
+  const subscriptionUrl = snapshot.subscriptionUrl ?? '';
+  const activeProfile = subscriptions.find((item) => item.id === snapshot.activeSubscriptionId);
+  const selectableNodes = nodes.filter((node) => !groupLikeChainNames.has(node.name));
+  const nodeCount = selectableNodes.length > 0 ? selectableNodes.length : (activeProfile?.nodeCount ?? 0);
+  const hasUrl = Boolean(subscriptionUrl.trim() || snapshot.remoteSubscriptionUrl?.trim());
+  const hasSource = Boolean(activeProfile || hasUrl);
+
+  let sourceLabel = '未配置订阅';
+  if (activeProfile) {
+    sourceLabel = activeProfile.name;
+  } else if (snapshot.cloudEnabled && snapshot.remoteSubscriptionUrl?.trim()) {
+    sourceLabel = '托管订阅';
+  } else if (subscriptionUrl.trim()) {
+    sourceLabel = '当前订阅';
+  }
+
+  let statusLabel = '未配置';
+  let detailText = '尚未添加订阅，前往设置添加订阅链接或手动节点';
+  if (activeProfile?.kind === 'manual') {
+    statusLabel = '手动节点';
+    detailText = '使用自定义节点列表，无远程套餐流量信息';
+  } else if (hasSource) {
+    statusLabel = '无流量配额';
+    detailText = '当前订阅未提供套餐配额，代理连接与节点切换不受影响';
+  }
+
+  const metaParts: string[] = [];
+  if (nodeCount > 0) metaParts.push(`共 ${nodeCount} 个节点`);
+  if (favoriteNodes.length > 0) metaParts.push(`收藏 ${favoriteNodes.length}`);
+  const metaText = metaParts.length > 0 ? metaParts.join(' · ') : hasSource ? '待刷新节点' : '暂无节点';
+
+  return { hasSource, sourceLabel, statusLabel, detailText, metaText };
+}
 
 export function ProHome(props: ProHomeProps) {
   const popoverUid = useId().replace(/:/g, '');
@@ -47,20 +147,37 @@ export function ProHome(props: ProHomeProps) {
   const longestUsedNode = props.snapshot.traffic.nodeUsage.longestUsed;
   const todayUpload = props.snapshot.traffic.todayUpload;
   const todayDownload = props.snapshot.traffic.todayDownload;
-  const todayTotal = todayUpload + todayDownload;
+  const totalUpload = props.snapshot.traffic.totalUpload;
+  const totalDownload = props.snapshot.traffic.totalDownload;
+  const todaySplit = useMemo(() => computeTrafficSplit(todayDownload, todayUpload), [todayDownload, todayUpload]);
+  const totalSplit = useMemo(() => computeTrafficSplit(totalDownload, totalUpload), [totalDownload, totalUpload]);
   const subscriptionSummary = useMemo(
     () => formatSubscriptionInfo(props.snapshot.subscriptionUserinfo),
     [props.snapshot.subscriptionUserinfo]
   );
-  const subscriptionTone = subscriptionSummary
-    ? subscriptionSummary.expired || subscriptionSummary.exhausted || (subscriptionSummary.percent ?? 0) >= 95
-      ? 'danger'
-      : subscriptionSummary.expiringSoon || subscriptionSummary.nearLimit
-        ? 'warning'
-        : undefined
-    : undefined;
-  const uploadShare =
-    todayTotal > 0 ? Math.max(todayUpload > 0 ? 4 : 0, Math.min(96, (todayUpload / todayTotal) * 100)) : 0;
+  const {
+    subscriptions,
+    activeSubscriptionId,
+    nodes,
+    subscriptionUrl,
+    remoteSubscriptionUrl,
+    cloudEnabled,
+    favoriteNodes
+  } = props.snapshot;
+  const subscriptionFallback = useMemo(
+    () =>
+      summarizeSubscriptionFallback({
+        subscriptions,
+        activeSubscriptionId,
+        nodes,
+        subscriptionUrl,
+        remoteSubscriptionUrl,
+        cloudEnabled,
+        favoriteNodes
+      }),
+    [subscriptions, activeSubscriptionId, nodes, subscriptionUrl, remoteSubscriptionUrl, cloudEnabled, favoriteNodes]
+  );
+  const subscriptionTone = subscriptionSummary?.budget.tone;
   const rateHistory = useRateHistory(props.snapshot);
 
   const [activePopover, setActivePopover] = useState<UtilityPopoverKind>(null);
@@ -225,7 +342,7 @@ export function ProHome(props: ProHomeProps) {
           </div>
 
           <div className="connection-actions">
-            <div className="mode-strip" aria-label="代理模式">
+            <div className="mode-strip" role="group" aria-label="代理模式">
               <DesktopMaterial kind="selection" />
               {modeOptions.map((mode) => (
                 <button
@@ -256,44 +373,37 @@ export function ProHome(props: ProHomeProps) {
         <HomeNetworkOverview snapshot={props.snapshot} phase={routePhase} rateHistory={rateHistory} />
 
         <section
-          className={`panel runtime-panel${subscriptionSummary ? ' has-subscription' : ''}`}
+          className={`panel runtime-panel${subscriptionSummary ? ' has-subscription' : ' is-subscription-summary'}`}
           aria-label="流量与常用节点"
         >
           <div className="runtime-main-grid">
             <div className="runtime-traffic-section">
               <div className="runtime-section-head">
                 <h2>流量统计</h2>
-                {todayTotal > 0 && <span className="runtime-today-total">今日 {formatBytes(todayTotal)}</span>}
-              </div>
-              <div className="runtime-traffic-strip">
-                <div className="traffic-stat is-down">
-                  <span>今日下载</span>
-                  <strong>{formatBytes(todayDownload)}</strong>
-                </div>
-                <div className="traffic-stat is-up">
-                  <span>今日上传</span>
-                  <strong>{formatBytes(todayUpload)}</strong>
-                </div>
-                <div className="traffic-stat">
-                  <span>累计下载</span>
-                  <strong>{formatBytes(props.snapshot.traffic.totalDownload)}</strong>
-                </div>
-                <div className="traffic-stat">
-                  <span>累计上传</span>
-                  <strong>{formatBytes(props.snapshot.traffic.totalUpload)}</strong>
+                <div className="traffic-viz-legend" aria-hidden="true">
+                  <span className="traffic-viz-legend-item is-down">
+                    <i className="traffic-viz-swatch" />
+                    下载
+                  </span>
+                  <span className="traffic-viz-legend-item is-up">
+                    <i className="traffic-viz-swatch" />
+                    上传
+                  </span>
                 </div>
               </div>
-              <div
-                className={`runtime-share-bar ${todayTotal > 0 ? 'has-data' : ''}`}
-                role="presentation"
-                aria-hidden="true"
-              >
-                {todayTotal > 0 && (
-                  <>
-                    <span className="runtime-share-down" style={{ width: `${100 - uploadShare}%` }} />
-                    <span className="runtime-share-up" style={{ width: `${uploadShare}%` }} />
-                  </>
-                )}
+              <div className="traffic-viz-rows">
+                <TrafficComparisonRow
+                  scopeLabel="今日"
+                  download={todayDownload}
+                  upload={todayUpload}
+                  split={todaySplit}
+                />
+                <TrafficComparisonRow
+                  scopeLabel="累计"
+                  download={totalDownload}
+                  upload={totalUpload}
+                  split={totalSplit}
+                />
               </div>
             </div>
 
@@ -332,58 +442,95 @@ export function ProHome(props: ProHomeProps) {
             </div>
           </div>
 
-          {subscriptionSummary && (
-            <div
-              className={`runtime-subscription${subscriptionTone ? ` is-${subscriptionTone}` : ''}`}
-              aria-label="订阅套餐"
-            >
-              <div className="runtime-subscription-head">
-                <div className="runtime-subscription-left">
-                  <span className="runtime-subscription-title">订阅套餐</span>
-                  {subscriptionSummary.usageText && (
-                    <span
-                      className={`subscription-quota-inline${subscriptionTone ? ` is-${subscriptionTone}` : ''}`}
-                      title={`套餐 ${formatSubscriptionCompactText(subscriptionSummary)}`}
-                    >
-                      {subscriptionSummary.usageText}
+          <div
+            className={`runtime-subscription${subscriptionTone ? ` is-${subscriptionTone}` : ' is-summary'}`}
+            data-subscription-state={subscriptionSummary ? 'quota' : 'summary'}
+            data-budget-tone={subscriptionTone}
+            aria-label="订阅套餐"
+          >
+            {subscriptionSummary ? (
+              <>
+                <div className="runtime-subscription-head">
+                  <div className="runtime-subscription-left">
+                    <span className="runtime-subscription-title">订阅套餐</span>
+                    <span className={`runtime-subscription-status is-${subscriptionSummary.budget.tone}`}>
+                      {subscriptionSummary.budget.statusLabel}
                     </span>
-                  )}
-                  {subscriptionSummary.remainingText && (
-                    <span className="runtime-subscription-remaining">剩余 {subscriptionSummary.remainingText}</span>
+                    {subscriptionSummary.remainingQuotaText ? (
+                      <span
+                        className={`subscription-quota-inline is-${subscriptionSummary.budget.tone}`}
+                        title={
+                          subscriptionSummary.usageText
+                            ? `剩余 ${subscriptionSummary.remainingQuotaText} · 已用 ${subscriptionSummary.usageText}`
+                            : `剩余 ${subscriptionSummary.remainingQuotaText}`
+                        }
+                      >
+                        剩余 {subscriptionSummary.remainingQuotaText}
+                      </span>
+                    ) : (
+                      <span className="runtime-subscription-source">
+                        {subscriptionFallback.hasSource ? subscriptionFallback.sourceLabel : '按期订阅'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="runtime-subscription-right">
+                    {subscriptionSummary.budget.dailyAllowanceText &&
+                      !subscriptionSummary.expired &&
+                      !subscriptionSummary.exhausted && (
+                        <span className="runtime-subscription-daily">
+                          日均 {subscriptionSummary.budget.dailyAllowanceText}
+                        </span>
+                      )}
+                    {subscriptionSummary.remainingPercent !== undefined && (
+                      <span className="runtime-subscription-percent">剩余 {subscriptionSummary.remainingPercent}%</span>
+                    )}
+                    {subscriptionSummary.expireText && (
+                      <span
+                        className={`runtime-subscription-expire${subscriptionSummary.expired ? ' is-danger' : subscriptionSummary.expiringSoon ? ' is-warning' : ''}`}
+                      >
+                        {subscriptionSummary.expireText}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="runtime-subscription-foot">
+                  {subscriptionSummary.remainingPercent !== undefined ? (
+                    <progress
+                      className="runtime-subscription-progress"
+                      max={100}
+                      value={subscriptionSummary.remainingPercent}
+                      aria-label="订阅剩余流量比例"
+                      aria-valuetext={`剩余 ${subscriptionSummary.remainingQuotaText ?? ''}（${subscriptionSummary.remainingPercent}%），状态${subscriptionSummary.budget.statusLabel}`}
+                    />
+                  ) : (
+                    <p className="runtime-subscription-summary-line">
+                      未提供流量配额 · {subscriptionFallback.metaText}
+                    </p>
                   )}
                 </div>
-                <div className="runtime-subscription-right">
-                  {subscriptionSummary.percent !== undefined && (
-                    <span className="runtime-subscription-percent">{subscriptionSummary.percent}%</span>
-                  )}
-                  {subscriptionSummary.expireText && (
-                    <span
-                      className={`runtime-subscription-expire${subscriptionSummary.expired ? ' is-danger' : subscriptionSummary.expiringSoon ? ' is-warning' : ''}`}
-                    >
-                      {subscriptionSummary.expireText}
-                    </span>
-                  )}
+              </>
+            ) : (
+              <>
+                <div className="runtime-subscription-head">
+                  <div className="runtime-subscription-left">
+                    <span className="runtime-subscription-title">订阅套餐</span>
+                    <span className="runtime-subscription-status is-neutral">{subscriptionFallback.statusLabel}</span>
+                    {subscriptionFallback.hasSource && (
+                      <span className="runtime-subscription-source" title={subscriptionFallback.sourceLabel}>
+                        {subscriptionFallback.sourceLabel}
+                      </span>
+                    )}
+                  </div>
+                  <div className="runtime-subscription-right">
+                    <span className="runtime-subscription-meta">{subscriptionFallback.metaText}</span>
+                  </div>
                 </div>
-              </div>
-              {subscriptionSummary.percent !== undefined && (
-                <div
-                  className="runtime-subscription-track"
-                  role="progressbar"
-                  aria-label="订阅流量已用比例"
-                  aria-valuenow={subscriptionSummary.percent}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                >
-                  <span
-                    className="runtime-subscription-fill"
-                    style={{
-                      width: `${Math.max(subscriptionSummary.usedBytes > 0 ? 2 : 0, subscriptionSummary.percent)}%`
-                    }}
-                  />
+                <div className="runtime-subscription-foot">
+                  <p className="runtime-subscription-summary-line">{subscriptionFallback.detailText}</p>
                 </div>
-              )}
-            </div>
-          )}
+              </>
+            )}
+          </div>
         </section>
 
         <div className="panel pro-utility-bar" ref={utilityBarRef} role="toolbar" aria-label="快捷抽屉">
@@ -659,6 +806,63 @@ export function ProHome(props: ProHomeProps) {
           </div>
         </div>
       </section>
+    </div>
+  );
+}
+
+function TrafficComparisonRow({
+  scopeLabel,
+  download,
+  upload,
+  split
+}: {
+  scopeLabel: '今日' | '累计';
+  download: number;
+  upload: number;
+  split: TrafficSplitGeometry;
+}) {
+  const hasData = split.total > 0;
+  const downText = formatBytes(download);
+  const upText = formatBytes(upload);
+  const totalText = formatBytes(split.total);
+  const ariaSummary = hasData
+    ? `${scopeLabel}流量 ${totalText}，下载 ${downText}（${split.downPercent}%），上传 ${upText}（${split.upPercent}%）`
+    : `${scopeLabel}暂无流量`;
+
+  return (
+    <div
+      className={`traffic-viz-row${hasData ? ' has-data' : ''}`}
+      data-traffic-scope={scopeLabel}
+      aria-label={ariaSummary}
+    >
+      <div className="traffic-viz-meta">
+        <div className="traffic-viz-scope-group">
+          <span className="traffic-viz-scope">{scopeLabel}</span>
+          <strong className="traffic-viz-total">{totalText}</strong>
+        </div>
+        <div className="traffic-viz-values">
+          <span className="traffic-viz-value is-down" title={`${scopeLabel}下载 ${downText}`}>
+            ↓ {downText}
+          </span>
+          <span className="traffic-viz-value is-up" title={`${scopeLabel}上传 ${upText}`}>
+            ↑ {upText}
+          </span>
+          <span className="traffic-viz-ratio" aria-hidden="true">
+            {hasData ? `${split.downPercent}% / ${split.upPercent}%` : '—'}
+          </span>
+        </div>
+      </div>
+      <div className="traffic-viz-bar-shell" aria-hidden="true">
+        <svg className="traffic-viz-bar" viewBox={`0 0 ${TRAFFIC_BAR_WIDTH} 8`} preserveAspectRatio="none">
+          <rect className="traffic-viz-track" x="0" y="0" width={TRAFFIC_BAR_WIDTH} height="8" rx="2" />
+          {split.downWidth > 0 && (
+            <rect className="traffic-viz-down" x="0" y="0" width={split.downWidth} height="8" rx="2" />
+          )}
+          {split.upWidth > 0 && (
+            <rect className="traffic-viz-up" x={split.upX} y="0" width={split.upWidth} height="8" rx="2" />
+          )}
+        </svg>
+      </div>
     </div>
   );
 }
