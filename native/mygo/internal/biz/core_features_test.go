@@ -352,32 +352,6 @@ func TestParseSubscriptionUserinfoAndPersistence(t *testing.T) {
 	if len(snap.Subscriptions) != 1 || snap.Subscriptions[0].NodeCount != 2 || snap.Subscriptions[0].UpdatedAt == "" {
 		t.Fatalf("profile metadata not persisted: %+v", snap.Subscriptions)
 	}
-
-	// Cloud-managed subscription persists userinfo in subscription-userinfo.json without polluting local settings.json.
-	remoteURL := "https://cloud.invalid/managed"
-	svc.mihomo.mu.Lock()
-	svc.mihomo.lastAcceptedMeta = &subscriptionAcceptedMeta{
-		sourceKey: remoteURL,
-		userinfo:  u1,
-		fetched:   true,
-		at:        time.Now(),
-	}
-	svc.mihomo.mu.Unlock()
-	cloudEffective := st
-	cloudEffective.RemoteSubscriptionURL = remoteURL
-	svc.recordAcceptedSubscriptionMetadata(cloudEffective)
-	cachedRemote := svc.userinfoCache.Get(remoteURL)
-	if cachedRemote == nil || cachedRemote.Total == nil || *cachedRemote.Total != 1048576 {
-		t.Fatalf("cloud userinfo not recorded in cache: %+v", cachedRemote)
-	}
-	reloadedRemote := newSubscriptionUserinfoStore(svc.opts.DataDir).Get(remoteURL)
-	if reloadedRemote == nil || reloadedRemote.Total == nil || *reloadedRemote.Total != 1048576 {
-		t.Fatalf("cloud userinfo not persisted on disk: %+v", reloadedRemote)
-	}
-	localAfter, _ := NewSettingsStore(svc.opts.DataDir).Read()
-	if localAfter.Subscriptions[0].URL != subURL || *localAfter.Subscriptions[0].Userinfo.Total != 1000 {
-		t.Fatal("cloud userinfo overwrote local profile")
-	}
 }
 
 func TestReadConnectionsCloseGroupConnectionsAndSwitchPolicy(t *testing.T) {

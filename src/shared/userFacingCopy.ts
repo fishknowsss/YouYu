@@ -16,11 +16,7 @@ export type OperationKind =
   | 'reset-settings'
   | 'export-diagnostics'
   | 'update-check'
-  | 'update-install'
-  | 'register-cloud'
-  | 'toggle-cloud'
-  | 'save-cloud-config'
-  | 'sync-cloud';
+  | 'update-install';
 
 export type ActionMessageTone = 'neutral' | 'success' | 'error';
 
@@ -66,7 +62,7 @@ export function createNoticeMessage(text: string): ActionMessage {
   return createActionMessage(text, 'neutral', { notice: true });
 }
 
-export function createErrorMessage(text: string, repairable = text !== cloudConnectionHelp): ActionMessage {
+export function createErrorMessage(text: string, repairable = true): ActionMessage {
   return createActionMessage(text, 'error', { repairable });
 }
 
@@ -75,14 +71,14 @@ export function toActionMessageFromError(error: unknown): ActionMessage {
     return createActionMessage('已取消', 'neutral', { transient: true });
   }
   const text = getActionErrorMessage(error);
-  return createErrorMessage(text, text !== cloudConnectionHelp);
+  return createErrorMessage(text);
 }
 
 export function toDiagnosticActionMessage(raw: string): ActionMessage | undefined {
   const visible = toUserFacingDiagnostic(raw);
   if (!visible) return undefined;
   if (isActionNoticeMessage(visible)) return createNoticeMessage(visible);
-  return createErrorMessage(visible, visible !== cloudConnectionHelp);
+  return createErrorMessage(visible);
 }
 
 export function getActionErrorMessage(error: unknown): string {
@@ -98,52 +94,16 @@ export function getActionErrorMessage(error: unknown): string {
   return formatActionErrorMessage(message);
 }
 
-export const cloudConnectionHelp = '云端配置不可用。在专业视图左下角连点版本号 7 次，可停用云服务后连接。';
-
 export function formatActionErrorMessage(message: string): string {
   if (message.includes('operation timed out')) return '操作超时';
   if (isExpectedOperationCancellation(message)) return '已取消';
-  if (message.includes('云端配置不可用') && message.includes('停用云服务')) return cloudConnectionHelp;
-  if (message.includes('云服务启用失败'))
-    return message.includes('订阅') ? '云端订阅加载失败，未启用云服务' : '云服务启用失败，请重试';
   if (message.includes('missing subscription url')) return '先填写订阅地址';
   if (message.includes('无法确认节点出口地区')) return '无法确认节点出口地区';
   if (message.includes('no usable proxy node') || message.includes('no proxy nodes')) return '没有可用节点';
   if (/没有可用的.+节点/.test(message) || message.includes('没有可用节点'))
     return message.includes('没有可用的') ? message : '没有可用节点';
   if (message.includes('核心接口未加载')) return '核心接口未加载';
-  if (message.includes('traffic endpoint not configured')) return '先配置后台地址';
-  if (message.includes('traffic identity required')) return '先完成登记';
-  if (
-    message.includes('remote config sync required') ||
-    message.includes('请先同步云端配置') ||
-    message.includes('云端配置尚未同步')
-  ) {
-    return '请先同步云端配置';
-  }
-  if (
-    message.includes('managed config editing forbidden') ||
-    message.includes('remote config update failed: 403') ||
-    message.includes('未获配置修改权限')
-  ) {
-    return '此账号未获配置修改权限';
-  }
-  if (message.includes('missing traffic user name')) return '先填写姓名';
-  if (message.includes('missing traffic passphrase')) return '先填写口令';
-  if (message.includes('traffic activation failed: 403')) return '口令不对';
-  if (message.includes('traffic activation failed: 429')) return '请求太频繁';
-  if (message.includes('traffic activation failed: 5')) return '后台暂时不可用';
-  if (message.includes('remote config failed: 401') || message.includes('traffic report failed: 401'))
-    return '请重新登记';
-  if (
-    message.includes('signature required') ||
-    message.includes('invalid signature') ||
-    message.includes('stale signature')
-  ) {
-    return '请重新登记';
-  }
-  if (message.includes('traffic request timed out')) return '连接后台超时';
-  if (message.includes('fetch failed') || message.includes('Failed to fetch')) return '连接后台失败';
+  if (message.includes('fetch failed') || message.includes('Failed to fetch')) return '网络连接失败';
   if (message.includes('update not downloaded')) return '更新还没准备好';
   if (message.includes('downloaded update version is unavailable')) return '更新版本无效';
   if (

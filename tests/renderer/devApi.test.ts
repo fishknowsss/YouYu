@@ -64,27 +64,23 @@ describe('createDevYouYuApi', () => {
 
     await expect(api.start()).resolves.toMatchObject({ status: 'running' });
     const next = await api.updateSubscription();
-    expect(next.trafficIdentity).toBeUndefined();
-    expect(next.cloudEnabled).toBeFalsy();
     expect(next.subscriptionUrl).toBe('https://example.com/sub');
   });
 
-  it('provides a safe and repeatable README screenshot preset', async () => {
-    const api = createDevYouYuApi({ preset: 'readme' });
+  it('provides a safe and repeatable README screenshot preset with non-stale live throughput', async () => {
+    const api = createDevYouYuApi({ preset: 'readme', liveTraffic: true });
     const snapshot = await api.getSnapshot();
     const connectivity = await api.testAllConnectivity();
+    const throughput = await api.getThroughput();
 
     expect(snapshot).toMatchObject({
       status: 'running',
       currentNode: '日本 01',
-      subscriptionUrl: 'https://example.com/sub/demo-profile',
-      cloudEnabled: false,
-      traffic: { totalSource: 'local' }
+      subscriptionUrl: 'https://example.com/sub/demo-profile'
     });
-    expect(snapshot.trafficIdentity).toBeUndefined();
-    await expect(api.registerTrafficIdentity({ name: '测试', passphrase: 'pass' })).rejects.toThrow(
-      '演示环境不提供云服务'
-    );
+    expect(throughput.length).toBeGreaterThan(0);
+    expect(Date.now() - throughput[throughput.length - 1].at).toBeLessThanOrEqual(1500);
+    expect(throughput[throughput.length - 1].down).toBeGreaterThan(0);
     expect(connectivity).toHaveLength(15);
     for (const result of connectivity) {
       expect(result.ip).toMatch(/^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/);
@@ -104,13 +100,6 @@ describe('createDevYouYuApi', () => {
       percent: 18,
       message: '线路不稳定，已自动切换重试'
     });
-
-    const notice = await createDevYouYuApi({ preset: 'readme', noticeTone: 'warning' }).getSnapshot();
-    expect(notice.userNotice).toMatchObject({
-      revision: 1,
-      tone: 'warning'
-    });
-    expect(Date.parse(notice.userNotice?.expiresAt ?? '')).toBeGreaterThan(Date.now());
   });
 
   it('keeps network overview synchronized across start, node switch, stop and repair', async () => {

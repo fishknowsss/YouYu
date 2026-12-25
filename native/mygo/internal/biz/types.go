@@ -101,24 +101,23 @@ type PetWindowPosition struct {
 
 type AppSettings struct {
 	FeatureSettings
-	SettingsVersion       int                   `json:"settingsVersion"`
-	SubscriptionURL       string                `json:"subscriptionUrl"`
-	LocalSubscriptionURL  string                `json:"-"`
-	RemoteSubscriptionURL string                `json:"remoteSubscriptionUrl,omitempty"`
-	Subscriptions         []SubscriptionProfile `json:"subscriptions,omitempty"`
-	ActiveSubscriptionID  string                `json:"activeSubscriptionId,omitempty"`
-	FavoriteNodes         []string              `json:"favoriteNodes,omitempty"`
-	UserRules             []UserRule            `json:"userRules,omitempty"`
-	ControllerSecret      string                `json:"controllerSecret"`
-	Mode                  string                `json:"mode"`
-	Strategy              string                `json:"strategy"`
-	RuleProfile           string                `json:"ruleProfile"`
-	SelectedNode          string                `json:"selectedNode"`
-	PetWindow             *PetWindowPosition    `json:"petWindow,omitempty"`
+	SettingsVersion      int                   `json:"settingsVersion"`
+	SubscriptionURL      string                `json:"subscriptionUrl"`
+	LocalSubscriptionURL string                `json:"-"`
+	Subscriptions        []SubscriptionProfile `json:"subscriptions,omitempty"`
+	ActiveSubscriptionID string                `json:"activeSubscriptionId,omitempty"`
+	FavoriteNodes        []string              `json:"favoriteNodes,omitempty"`
+	UserRules            []UserRule            `json:"userRules,omitempty"`
+	ControllerSecret     string                `json:"controllerSecret"`
+	Mode                 string                `json:"mode"`
+	Strategy             string                `json:"strategy"`
+	RuleProfile          string                `json:"ruleProfile"`
+	SelectedNode         string                `json:"selectedNode"`
+	PetWindow            *PetWindowPosition    `json:"petWindow,omitempty"`
 }
 
 func (s AppSettings) ActiveSubscription() *SubscriptionProfile {
-	if s.RemoteSubscriptionURL != "" || s.ActiveSubscriptionID == "" {
+	if s.ActiveSubscriptionID == "" {
 		return nil
 	}
 	for i := range s.Subscriptions {
@@ -144,9 +143,6 @@ func (s AppSettings) HasActiveSource() bool {
 }
 
 func (s AppSettings) EffectiveSourceKey() string {
-	if remote := strings.TrimSpace(s.RemoteSubscriptionURL); remote != "" {
-		return remote
-	}
 	if active := s.ActiveSubscription(); active != nil && active.Kind == "manual" && strings.TrimSpace(active.NodeLinks) != "" {
 		return "manual:" + active.ID
 	}
@@ -154,9 +150,6 @@ func (s AppSettings) EffectiveSourceKey() string {
 }
 
 func (s AppSettings) EffectiveSourceFingerprint() string {
-	if remote := strings.TrimSpace(s.RemoteSubscriptionURL); remote != "" {
-		return "url:" + remote
-	}
 	if active := s.ActiveSubscription(); active != nil && active.Kind == "manual" && strings.TrimSpace(active.NodeLinks) != "" {
 		sum := sha256.Sum256([]byte(strings.TrimSpace(active.NodeLinks)))
 		return "manual:" + active.ID + ":" + hex.EncodeToString(sum[:])
@@ -219,7 +212,6 @@ type AppSettingsInput struct {
 	DelayTestTarget                  *string        `json:"delayTestTarget,omitempty"`
 	DelayTestTimeoutMs               *int           `json:"delayTestTimeoutMs,omitempty"`
 	SubscriptionURL                  *string        `json:"subscriptionUrl,omitempty"`
-	RemoteSubscriptionURL            NullableString `json:"remoteSubscriptionUrl,omitempty"`
 	Mode                             *string        `json:"mode,omitempty"`
 	Strategy                         *string        `json:"strategy,omitempty"`
 	RuleProfile                      *string        `json:"ruleProfile,omitempty"`
@@ -309,24 +301,6 @@ type NetworkOverview struct {
 	LANAddresses []string `json:"lanAddresses,omitempty"`
 }
 
-type TrafficIdentity struct {
-	UserID             string `json:"userId"`
-	DeviceID           string `json:"deviceId"`
-	Name               string `json:"name"`
-	DeviceName         string `json:"deviceName,omitempty"`
-	RegisteredAt       string `json:"registeredAt"`
-	LastReportedAt     string `json:"lastReportedAt,omitempty"`
-	VerificationStatus string `json:"verificationStatus,omitempty"`
-}
-
-type UserNotice struct {
-	Revision  int64  `json:"revision"`
-	Message   string `json:"message"`
-	Tone      string `json:"tone"`
-	ExpiresAt string `json:"expiresAt"`
-	UpdatedAt string `json:"updatedAt"`
-}
-
 type TrafficNodeUsageSummary struct {
 	Name       string `json:"name"`
 	Upload     int64  `json:"upload"`
@@ -341,19 +315,12 @@ type TrafficNodeUsageStats struct {
 }
 
 type PersistentTrafficStats struct {
-	TotalUpload     int64                 `json:"totalUpload"`
-	TotalDownload   int64                 `json:"totalDownload"`
-	TodayUpload     int64                 `json:"todayUpload"`
-	TodayDownload   int64                 `json:"todayDownload"`
-	PendingUpload   int64                 `json:"pendingUpload"`
-	PendingDownload int64                 `json:"pendingDownload"`
-	TotalSource     string                `json:"totalSource,omitempty"`
-	ServerSyncedAt  string                `json:"serverSyncedAt,omitempty"`
-	NodeUsage       TrafficNodeUsageStats `json:"nodeUsage"`
-	LastUpdatedAt   string                `json:"lastUpdatedAt,omitempty"`
-	LastReportedAt  string                `json:"lastReportedAt,omitempty"`
-	ReportStatus    string                `json:"reportStatus"`
-	ReportError     string                `json:"reportError,omitempty"`
+	TotalUpload   int64                 `json:"totalUpload"`
+	TotalDownload int64                 `json:"totalDownload"`
+	TodayUpload   int64                 `json:"todayUpload"`
+	TodayDownload int64                 `json:"todayDownload"`
+	NodeUsage     TrafficNodeUsageStats `json:"nodeUsage"`
+	LastUpdatedAt string                `json:"lastUpdatedAt,omitempty"`
 }
 
 type RemoteControlConfig struct {
@@ -449,57 +416,36 @@ type NodeSelectionNotice struct {
 }
 
 type AppSnapshot struct {
-	NodeListUnavailable   bool                   `json:"nodeListUnavailable,omitzero"`
-	CloudRuleProfile      string                 `json:"cloudRuleProfile,omitempty"`
-	CloudEnabled          bool                   `json:"cloudEnabled"`
-	Status                string                 `json:"status"`
-	CurrentNode           string                 `json:"currentNode"`
-	Nodes                 []ProxyNode            `json:"nodes"`
-	ChangeRevision        uint64                 `json:"changeRevision"`
-	NodesRevision         uint64                 `json:"nodesRevision,omitzero"`
-	NodeHealth            CurrentNodeHealth      `json:"nodeHealth"`
-	Strategies            []StrategyGroup        `json:"strategies"`
-	Mode                  string                 `json:"mode"`
-	Strategy              string                 `json:"strategy"`
-	RuleProfile           string                 `json:"ruleProfile"`
-	ConfigSource          string                 `json:"configSource,omitempty"`
-	CanEditManagedConfig  bool                   `json:"canEditManagedConfig"`
-	RemoteConfigReady     bool                   `json:"remoteConfigReady"`
-	ConfigUpdatedAt       string                 `json:"configUpdatedAt,omitempty"`
-	Features              FeatureSettings        `json:"features"`
-	Runtime               RuntimeStats           `json:"runtime"`
-	Network               NetworkOverview        `json:"network,omitempty"`
-	Traffic               PersistentTrafficStats `json:"traffic"`
-	TrafficIdentity       *TrafficIdentity       `json:"trafficIdentity,omitempty"`
-	RegistrationDraft     *RegistrationDraft     `json:"registrationDraft,omitempty"`
-	UserNotice            *UserNotice            `json:"userNotice,omitempty"`
-	NodeSelectionNotice   *NodeSelectionNotice   `json:"nodeSelectionNotice,omitempty"`
-	SubscriptionURL       string                 `json:"subscriptionUrl"`
-	RemoteSubscriptionURL string                 `json:"remoteSubscriptionUrl,omitempty"`
-	SubscriptionRevision  int                    `json:"subscriptionRevision"`
-	Subscriptions         []SubscriptionProfile  `json:"subscriptions"`
-	ActiveSubscriptionID  string                 `json:"activeSubscriptionId,omitempty"`
-	SubscriptionUserinfo  *SubscriptionUserinfo  `json:"subscriptionUserinfo,omitempty"`
-	FavoriteNodes         []string               `json:"favoriteNodes"`
-	UserRules             []UserRule             `json:"userRules"`
-	OpenAtLogin           *bool                  `json:"openAtLogin,omitempty"`
-	Update                AppUpdateSnapshot      `json:"update"`
-	Diagnostics           AppDiagnostics         `json:"diagnostics"`
+	NodeListUnavailable  bool                   `json:"nodeListUnavailable,omitzero"`
+	Status               string                 `json:"status"`
+	CurrentNode          string                 `json:"currentNode"`
+	Nodes                []ProxyNode            `json:"nodes"`
+	ChangeRevision       uint64                 `json:"changeRevision"`
+	NodesRevision        uint64                 `json:"nodesRevision,omitzero"`
+	NodeHealth           CurrentNodeHealth      `json:"nodeHealth"`
+	Strategies           []StrategyGroup        `json:"strategies"`
+	Mode                 string                 `json:"mode"`
+	Strategy             string                 `json:"strategy"`
+	RuleProfile          string                 `json:"ruleProfile"`
+	Features             FeatureSettings        `json:"features"`
+	Runtime              RuntimeStats           `json:"runtime"`
+	Network              NetworkOverview        `json:"network,omitempty"`
+	Traffic              PersistentTrafficStats `json:"traffic"`
+	NodeSelectionNotice  *NodeSelectionNotice   `json:"nodeSelectionNotice,omitempty"`
+	SubscriptionURL      string                 `json:"subscriptionUrl"`
+	SubscriptionRevision int                    `json:"subscriptionRevision"`
+	Subscriptions        []SubscriptionProfile  `json:"subscriptions"`
+	ActiveSubscriptionID string                 `json:"activeSubscriptionId,omitempty"`
+	SubscriptionUserinfo *SubscriptionUserinfo  `json:"subscriptionUserinfo,omitempty"`
+	FavoriteNodes        []string               `json:"favoriteNodes"`
+	UserRules            []UserRule             `json:"userRules"`
+	OpenAtLogin          *bool                  `json:"openAtLogin,omitempty"`
+	Update               AppUpdateSnapshot      `json:"update"`
+	Diagnostics          AppDiagnostics         `json:"diagnostics"`
 }
 
 type OperationRequest struct {
 	RequestID string `json:"requestId"`
-}
-
-// The UI can resume an old registration, but never receives stored secrets.
-type RegistrationDraft struct {
-	Name       string `json:"name"`
-	DeviceName string `json:"deviceName,omitempty"`
-}
-type TrafficRegistrationInput struct {
-	DeviceName string `json:"deviceName,omitempty"`
-	Name       string `json:"name"`
-	Passphrase string `json:"passphrase"`
 }
 
 type DiagnosticExportPayload struct {

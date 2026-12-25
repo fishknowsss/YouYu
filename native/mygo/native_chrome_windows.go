@@ -504,7 +504,6 @@ func setMainMinimumContentSize(w *mygo.Window, width, height int) {
 }
 
 func setMainTrafficLightsAlpha(_ *mygo.Window, _ float64, _ bool) {}
-func raiseNoticeAbovePet(_ *mygo.Window)                          {}
 func configureTrayMonospacedDigits()                              {}
 
 func windowMonitor(w *mygo.Window) int64 {

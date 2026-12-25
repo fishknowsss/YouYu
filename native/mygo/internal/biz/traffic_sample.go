@@ -35,9 +35,7 @@ func (s *TrafficStore) loadSample() error {
 	}
 	if delta.ID != f.SampleID || delta.RecordedAt.IsZero() ||
 		delta.Upload < 0 || delta.Download < 0 || delta.Duration < 0 || len(delta.NodeName) > 1024 ||
-		delta.Upload > math.MaxInt64-f.TotalUpload || delta.Download > math.MaxInt64-f.TotalDownload ||
-		(!s.localOnly && (f.Identity == nil || f.Identity.VerificationStatus == "pending" ||
-			delta.Upload > math.MaxInt64-f.PendingUpload || delta.Download > math.MaxInt64-f.PendingDownload)) {
+		delta.Upload > math.MaxInt64-f.TotalUpload || delta.Download > math.MaxInt64-f.TotalDownload {
 		return bad
 	}
 	day := f.Daily[BeijingDateKey(delta.RecordedAt)]
@@ -46,7 +44,7 @@ func (s *TrafficStore) loadSample() error {
 		(delta.NodeName != "" && (delta.Duration > math.MaxInt64-nu.DurationMs || delta.Upload > math.MaxInt64-nu.Upload || delta.Download > math.MaxInt64-nu.Download)) {
 		return bad
 	}
-	applyTraffic(f, !s.localOnly, delta.Upload, delta.Download, delta.NodeName, delta.Duration, delta.RecordedAt)
+	applyTraffic(f, delta.Upload, delta.Download, delta.NodeName, delta.Duration, delta.RecordedAt)
 	s.sample = &delta
 	s.lastCheckpoint = delta.RecordedAt
 	s.dirty = true

@@ -11,9 +11,7 @@ export function measurementScope(s: AppSnapshot) {
     s.subscriptionRevision,
     s.network?.mixedPort,
     s.features.delayTestTarget,
-    s.features.delayTestTimeoutMs,
-    s.trafficIdentity?.userId,
-    s.trafficIdentity?.deviceId
+    s.features.delayTestTimeoutMs
   ]);
 }
 

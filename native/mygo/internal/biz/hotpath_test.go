@@ -30,9 +30,9 @@ func BenchmarkUsageSummary(b *testing.B) {
 	at := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
 	store := &TrafficStore{localOnly: true, cached: normalizeLedger(&trafficFile{})}
 	for i := range 4096 {
-		applyTraffic(store.cached, false, int64(i+1), 0, fmt.Sprintf("local-%d", i), int64(4096-i), at)
+		applyTraffic(store.cached, int64(i+1), 0, fmt.Sprintf("local-%d", i), int64(4096-i), at)
 	}
-	_, stats := store.Snapshot(at)
+	stats := store.Snapshot(at)
 	if stats.NodeUsage.MostUsed.Name != "local-4095" || stats.NodeUsage.LongestUsed.Name != "local-0" {
 		b.Fatal("wrong ranking")
 	}
@@ -52,7 +52,7 @@ func TestUsageRankings(t *testing.T) {
 	nodes["D"] = trafficNodeUsage{Download: 90, DurationMs: 500}
 	check := func(most, longest string) {
 		t.Helper()
-		_, stats := store.Snapshot(at)
+		stats := store.Snapshot(at)
 		a, b := stats.NodeUsage.MostUsed, stats.NodeUsage.LongestUsed
 		if a == nil || b == nil || a.Name != most || b.Name != longest {
 			t.Fatalf("wrong leaders %v %v, want %s %s", a, b, most, longest)
@@ -73,22 +73,6 @@ func TestUsageRankings(t *testing.T) {
 	}
 	check("D", "D")
 	check("D", "D")
-
-	account := testAccount(t, t.TempDir())
-	for _, user := range []string{"first", "next"} {
-		if _, err := account.ActivateIdentity(TrafficIdentity{UserID: user, DeviceID: user}, ActivationTotals{Date: BeijingDateKey(at)}, at); err != nil {
-			t.Fatal(err)
-		}
-		if user == "first" {
-			if err := account.AddTraffic(0, 0, "private", 1000, at); err != nil {
-				t.Fatal(err)
-			}
-		}
-		_, snap := account.Snapshot(at)
-		if (snap.NodeUsage.LongestUsed != nil) != (user == "first") {
-			t.Fatal("usage summary crossed account boundary")
-		}
-	}
 }
 
 func BenchmarkIdleLedger(b *testing.B) {
@@ -109,7 +93,7 @@ func BenchmarkIdleLedger(b *testing.B) {
 	}
 }
 
-func TestIdleLedgerCoalescesOnlyDuration(t *testing.T) {
+func TestTrafficCoalescesSmallSamplesTo60sAndFlushesOnLargeOrExplicitFlush(t *testing.T) {
 	dir := t.TempDir()
 	store := &TrafficStore{localOnly: true, filePath: filepath.Join(dir, "local-usage.json")}
 	if err := store.loadLocal(); err != nil {
@@ -137,25 +121,38 @@ func TestIdleLedgerCoalescesOnlyDuration(t *testing.T) {
 		}
 		return info
 	}
+	// First sample establishes the 60s window; 5 more small samples stay coalesced.
 	add(5)
-	first := disk(5, 10000)
+	if _, err := os.Stat(store.filePath); !os.IsNotExist(err) {
+		t.Fatal("small first sample flushed immediately")
+	}
 	for range 5 {
 		add(0)
 	}
-	if !os.SameFile(first, disk(5, 10000)) {
-		t.Fatal("idle ledger was rewritten")
+	if _, err := os.Stat(store.filePath); !os.IsNotExist(err) {
+		t.Fatal("samples under 60s flushed prematurely")
 	}
+	// +60s triggers coalesced checkpoint.
 	add(0)
-	disk(5, 70000)
-	add(0)
+	first := disk(5, 70000)
+	// Next small byte delta stays coalesced within the new 60s window.
 	add(2)
-	disk(7, 90000)
+	if !os.SameFile(first, disk(5, 70000)) {
+		t.Fatal("small delta under 60s rewrote disk checkpoint")
+	}
+	// >10 MiB single delta flushes immediately.
+	const big = (10 << 20) + 1
+	add(big)
+	afterBig := disk(7+big, 90000)
+	if os.SameFile(first, afterBig) {
+		t.Fatal(">10MiB delta did not flush immediately")
+	}
 	add(0)
 	if err := store.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	last := disk(7, 100000)
-	if err := store.Flush(); err != nil || !os.SameFile(last, disk(7, 100000)) {
+	last := disk(7+big, 100000)
+	if err := store.Flush(); err != nil || !os.SameFile(last, disk(7+big, 100000)) {
 		t.Fatal("clean checkpoint rewritten")
 	}
 }
@@ -205,7 +202,7 @@ func TestSettingsCacheDetachedAndCommitOnly(t *testing.T) {
 func historicalTraffic(t testing.TB, s *TrafficStore, now time.Time) {
 	t.Helper()
 	for i := range 400 {
-		applyTraffic(s.cached, !s.localOnly, 512, 4096, fmt.Sprintf("节点 %03d", i%256), 10000, now.AddDate(0, 0, -i))
+		applyTraffic(s.cached, 512, 4096, fmt.Sprintf("节点 %03d", i%256), 10000, now.AddDate(0, 0, -i))
 	}
 	if err := s.writeLocked(s.cached); err != nil {
 		t.Fatal(err)

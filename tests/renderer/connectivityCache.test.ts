@@ -15,18 +15,12 @@ describe('connectivity test cache context', () => {
     expect(getConnectivityTestServiceKeysForTests()).toHaveLength(15);
     expect(getConnectivityTestServiceKeysForTests()).not.toContain('github');
   });
-  it('does not share same-name node results across subscriptions or registrations', async () => {
+  it('does not share same-name node results across subscriptions', async () => {
     const snapshot = await createDevYouYuApi().getSnapshot();
     const base = {
       ...snapshot,
       currentNode: '自动选择',
-      subscriptionUrl: 'https://example.com/a',
-      trafficIdentity: {
-        userId: 'user-a',
-        deviceId: 'device-a',
-        name: '测试',
-        registeredAt: '2026-07-11T00:00:00.000Z'
-      }
+      subscriptionUrl: 'https://example.com/a'
     };
 
     expect(getConnectivityCacheKey({ ...base, subscriptionUrl: 'https://example.com/b' })).not.toBe(
@@ -45,12 +39,6 @@ describe('connectivity test cache context', () => {
         activeSubscriptionId: 'manual-b'
       })
     );
-    expect(
-      getConnectivityCacheKey({
-        ...base,
-        trafficIdentity: { ...base.trafficIdentity, deviceId: 'device-b' }
-      })
-    ).not.toBe(getConnectivityCacheKey(base));
   });
 
   it('invalidates results when routing configuration or node roster changes', async () => {

@@ -167,7 +167,10 @@ describe('createOperationRunner', () => {
   it('discards a superseded result and keeps the current operation kind in charge', async () => {
     const api: Api = { getSnapshot: vi.fn(), cancelOperation: vi.fn() };
     const { runner, commits, busy, operationKinds, busyLabels, messages } = createHarness(api);
-    const older = runner.run(async () => ({ value: 'enabled' }), 'synced', { kind: 'sync-cloud', cancellable: true });
+    const older = runner.run(async () => ({ value: 'enabled' }), 'updated', {
+      kind: 'update-subscription',
+      cancellable: true
+    });
     const newer = runner.run(async () => ({ value: 'disabled' }), 'disabled', {
       kind: 'stop',
       workingMessage: 'stopping'
@@ -176,7 +179,7 @@ describe('createOperationRunner', () => {
     expect(await newer).toBe(true);
     expect(commits).toEqual([{ value: 'disabled' }]);
     expect(busy).toEqual([true, true, false]);
-    expect(operationKinds).toEqual(['sync-cloud', 'stop', undefined]);
+    expect(operationKinds).toEqual(['update-subscription', 'stop', undefined]);
     expect(busyLabels).toEqual(['', 'stopping', '']);
     expect(messages).toEqual([emptyActionMessage, emptyActionMessage, createSuccessMessage('disabled')]);
     expect(runner.getTrackingCounts()).toEqual({ tasks: 0, requests: 0, canceledRequests: 0 });
@@ -191,15 +194,15 @@ describe('createOperationRunner', () => {
     const sink = vi.fn();
 
     await expect(
-      runner.run(async () => Promise.reject(new Error('无法连接远端配置')), '', {
-        kind: 'sync-cloud',
+      runner.run(async () => Promise.reject(new Error('无法连接订阅服务')), '', {
+        kind: 'update-subscription',
         messageSink: sink
       })
     ).resolves.toBe(false);
 
     expect(snapshotStore.getSnapshot()).toEqual({ value: 'recovered' });
     expect(messages).toEqual([]);
-    expect(sink.mock.calls).toEqual([[emptyActionMessage], [createErrorMessage('无法连接远端配置')]]);
+    expect(sink.mock.calls).toEqual([[emptyActionMessage], [createErrorMessage('无法连接订阅服务')]]);
 
     sink.mockClear();
     await expect(

@@ -198,7 +198,7 @@ func (m *migrationRecord) readLegacyUsage(base string) (*trafficFile, []byte, er
 		if applied[strings.ToLower(entry.ID)] {
 			continue
 		}
-		applyTraffic(&ledger, ledger.Identity != nil, entry.Upload, entry.Download, entry.NodeName, entry.Duration, entry.RecordedAt)
+		applyTraffic(&ledger, entry.Upload, entry.Download, entry.NodeName, entry.Duration, entry.RecordedAt)
 		ledger.AppliedJournalIDs = append(ledger.AppliedJournalIDs, entry.ID)
 		m.JournalEntries++
 	}
@@ -213,47 +213,14 @@ func (m *migrationRecord) importUsage(base, stage string) error {
 	if err != nil || ledger == nil {
 		return err
 	}
-	ledger.AppliedJournalIDs = []string{}
-	ledger.LegacyBatch = legacyRemainder(ledger)
-	// Offline statistics retain only measured local usage. Credentials, cloud
-	// totals, pending reports and server messages never enter this ledger.
+	// Offline statistics retain only measured local usage. Original v1
+	// traffic.json stays untouched on disk.
 	local := normalizeLedger(&trafficFile{
 		TotalUpload: ledger.TotalUpload, TotalDownload: ledger.TotalDownload,
 		Daily: ledger.Daily, NodeUsage: ledger.NodeUsage, LastUpdatedAt: ledger.LastUpdatedAt,
 	})
-	if _, err := writeLocalCheckpoint(filepath.Join(stage, "local-usage.json"), local); err != nil {
-		return err
-	}
-	if ledger.DeviceSeed == "" {
-		return nil
-	}
-	cloudDir := filepath.Join(stage, "cloud")
-	if err = writeJSONAtomic(filepath.Join(cloudDir, "traffic.json"), ledger); err != nil {
-		return err
-	}
-	if ledger.Identity == nil {
-		return nil
-	}
-	var cache remoteConfigCache
-	ok, err := m.read(base, remoteConfigFileName, func(data []byte) error {
-		var c remoteConfigCache
-		if err := json.Unmarshal(data, &c); err != nil {
-			return err
-		}
-		if c.SchemaVersion != 1 {
-			return errors.New("云端缓存版本无效")
-		}
-		cache = c
-		return nil
-	})
-	// An untrusted or missing cache can be refetched after explicit opt-in.
-	if err == nil && ok && cache.Identity.UserID == ledger.Identity.UserID && cache.Identity.DeviceID == ledger.Identity.DeviceID {
-		if err := m.importSubscription(base, stage, cache.Config.SubscriptionURL); err != nil {
-			return err
-		}
-		return writeJSONAtomic(filepath.Join(cloudDir, remoteConfigFileName), cache)
-	}
-	return nil
+	_, err = writeLocalCheckpoint(filepath.Join(stage, "local-usage.json"), local)
+	return err
 }
 
 // Copy only a bounded, recognizable cache for the URL explicitly owned by the
@@ -286,6 +253,7 @@ func (m *migrationRecord) importSubscription(base, stage, address string) error 
 func (m *migrationRecord) importSettings(base, stage string) error {
 	var settings AppSettings
 	var oldScope string
+	var legacyRemoteSub string
 	var hasExplicitPetEnabled bool
 	haveSettings, err := m.read(base, settingsFileName, func(data []byte) error {
 		p, v, err := decodeSettings(data)
@@ -294,13 +262,31 @@ func (m *migrationRecord) importSettings(base, stage string) error {
 		}
 		hasExplicitPetEnabled = p.DesktopPetEnabled != nil
 		settings = fromPersisted(p, v)
-		if remote := strings.TrimSpace(p.RemoteSubscriptionURL); remote == "" || remote == settings.LocalSubscriptionURL {
+		legacyRemoteSub = strings.TrimSpace(p.RemoteSubscriptionURL)
+		if legacyRemoteSub == "" || legacyRemoteSub == settings.LocalSubscriptionURL {
 			oldScope = settings.LocalSubscriptionURL
 		}
 		return nil
 	})
 	if err != nil {
 		return err
+	}
+	// Strategy B for v1 upgrades: rescue a previously cloud-managed subscription
+	// URL as an ordinary local subscription profile without touching v1 files.
+	v1CloudURL, v1CloudRule := readLegacyV1RemoteConfig(base)
+	rescueURL := v1CloudURL
+	if rescueURL == "" && validateExternalURL(legacyRemoteSub) == nil {
+		rescueURL = legacyRemoteSub
+	}
+	if rescueURL != "" {
+		if !haveSettings {
+			settings = defaultSettings()
+			haveSettings = true
+		}
+		next, changed := copyCloudSubscriptionToLocal(settings, rescueURL, v1CloudRule, !settings.HasActiveSource() || v1CloudURL != "", nil)
+		if changed {
+			settings = next
+		}
 	}
 	var pet *PetPreferences
 	havePosition, err := m.read(base, petFileName, func(data []byte) error {

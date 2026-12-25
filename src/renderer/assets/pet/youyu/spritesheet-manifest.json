@@ -13,8 +13,8 @@
   },
   "atlases": {
     "main": {
-      "file": "main-spritesheet.png",
-      "webp": "main-spritesheet.png",
+      "file": "main-spritesheet.webp",
+      "webp": "main-spritesheet.webp",
       "rows": {
         "idle": {
           "row": 0,
@@ -199,8 +199,8 @@
       }
     },
     "extra": {
-      "file": "extra-spritesheet.png",
-      "webp": "extra-spritesheet.png",
+      "file": "extra-spritesheet.webp",
+      "webp": "extra-spritesheet.webp",
       "rows": {
         "edgePeek": {
           "row": 0,

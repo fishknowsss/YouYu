@@ -496,11 +496,8 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 		return AppSnapshot{}, errDelayBusy
 	}
 	failed := choice.failed
-	cloud := s.cloud.Load()
-	policy := ResolveNodeSelectionPolicy(cloud.active().Config)
-	bound, unbind := cloud.bind(parent)
-	defer unbind()
-	scoped, generation, release := s.mihomo.probeSession(bound)
+	policy := ResolveNodeSelectionPolicy(nil)
+	scoped, generation, release := s.mihomo.probeSession(parent)
 	defer release()
 	ctx, cancel := context.WithCancel(scoped)
 	defer cancel()
@@ -530,7 +527,7 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 	s.mihomo.cacheMu.Lock()
 	current := generation == s.mihomo.generation
 	s.mihomo.cacheMu.Unlock()
-	if !current || !s.isRunning() || s.closing.Load() || s.cloud.Load() != cloud || ResolveNodeSelectionPolicy(cloud.active().Config) != policy {
+	if !current || !s.isRunning() || s.closing.Load() {
 		return AppSnapshot{}, context.Canceled
 	}
 	if err != nil {

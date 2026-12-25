@@ -31,15 +31,14 @@ afterEach(async () => {
   setThemePreference('system');
 });
 
-describe('Settings tabs, dynamic Cloud tab, and controls', () => {
-  it('defaults to 3 tabs, hides Cloud until 7 version clicks, and hides it again on cancel or disable', async () => {
+describe('Settings tabs and controls', () => {
+  it('always shows the 3 local tabs and never opens a retired cloud tab on repeated version clicks', async () => {
     const devApi = createDevYouYuApi({ preset: 'readme' });
     const base = await devApi.getSnapshot();
     const api = {
       ...devApi,
       getSnapshot: vi.fn(async () => base),
-      onSnapshotUpdated: vi.fn(() => () => undefined),
-      setCloudEnabled: vi.fn(async (enabled: boolean) => ({ ...base, cloudEnabled: enabled }))
+      onSnapshotUpdated: vi.fn(() => () => undefined)
     };
     window.history.replaceState({}, '', '/?mode=advanced&page=settings');
     Object.defineProperty(window, 'youyu', { configurable: true, value: api });
@@ -54,22 +53,13 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
 
     expect(tabLabels()).toEqual(['常规', '订阅', '网络与高级']);
 
-    // 7 clicks on version chip dynamically reveals and selects 云服务 tab
-    const versionChip = container.querySelector<HTMLButtonElement>('.version-chip')!;
+    const versionChip = container.querySelector<HTMLElement>('.version-chip')!;
     await act(async () => {
       for (let i = 0; i < 7; i += 1) versionChip.click();
     });
-    expect(tabLabels()).toEqual(['常规', '订阅', '网络与高级', '云服务']);
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('云服务');
-    expect(container.querySelector('dialog')).toBeNull();
-
-    // Cancel returns to 常规 and hides 云服务 tab
-    const cancelBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent === '取消'
-    );
-    await act(async () => cancelBtn?.click());
     expect(tabLabels()).toEqual(['常规', '订阅', '网络与高级']);
     expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('常规');
+    expect(container.querySelector('.settings-cloud-tab')).toBeNull();
   });
 
   it('supports keyboard tab navigation and platform-specific General controls', async () => {
@@ -682,28 +672,6 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
     )!;
     await act(async () => timeout3sRadio.click());
     expect(onSave).toHaveBeenCalledWith({ delayTestTimeoutMs: 3000 });
-
-    // Cloud-managed SubscriptionTab keeps 前往云服务 compact
-    await act(async () =>
-      root?.render(
-        <Settings
-          snapshot={{ ...base, cloudEnabled: true, remoteSubscriptionUrl: base.subscriptionUrl }}
-          activeTab="subscription"
-          showCloudTab
-          busy={false}
-          message={emptyActionMessage}
-          onRepair={vi.fn()}
-          onSave={vi.fn()}
-          onExportDiagnostics={vi.fn()}
-          onCheckUpdate={vi.fn()}
-          onInstallUpdate={vi.fn()}
-        />
-      )
-    );
-    const cloudBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (btn) => btn.textContent === '前往云服务'
-    );
-    expect(cloudBtn?.classList.contains('is-compact')).toBe(true);
   });
 
   it('confirms reset-to-defaults using a native modal dialog with safe cancel focus and showModal fallback', async () => {
@@ -738,7 +706,7 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
     expect(dialog.getAttribute('aria-labelledby')).toBeTruthy();
     expect(dialog.getAttribute('aria-describedby')).toBeTruthy();
     expect(dialog.textContent).toContain(
-      '将常规、外观、网络与桌宠设置恢复为推荐默认值（桌宠恢复默认开启），不会清空订阅、收藏节点、流量记录与云端绑定'
+      '将常规、外观、网络与桌宠设置恢复为推荐默认值（桌宠恢复默认开启），不会清空订阅、收藏节点与流量记录'
     );
 
     const triggerBtn = container.querySelector<HTMLButtonElement>('button.settings-action-reset')!;
@@ -788,22 +756,19 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
     expect(onResetSettings).toHaveBeenCalledTimes(1);
   });
 
-  it('wires tab aria-controls to tabpanel and renders unified CloudTab footer across opt-in and account views', async () => {
+  it('wires tab aria-controls to tabpanel across the three local settings tabs', async () => {
     const base = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
 
-    // Opt-in state: cloud unlocked but not yet enabled -> unified footer holds 取消 / 启用
     await act(async () =>
       root?.render(
         <Settings
-          snapshot={{ ...base, cloudEnabled: false }}
-          activeTab="cloud"
-          showCloudTab
+          snapshot={base}
+          activeTab="subscription"
           busy={false}
           message={emptyActionMessage}
-          onCancelCloud={vi.fn()}
           onRepair={vi.fn()}
           onSave={vi.fn()}
           onExportDiagnostics={vi.fn()}
@@ -813,44 +778,11 @@ describe('Settings tabs, dynamic Cloud tab, and controls', () => {
       )
     );
 
+    const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['常规', '订阅', '网络与高级']);
     const activeTabBtn = container.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')!;
     const tabPanel = container.querySelector<HTMLElement>('[role="tabpanel"]')!;
     expect(activeTabBtn.getAttribute('aria-controls')).toBe(tabPanel.id);
     expect(tabPanel.getAttribute('aria-labelledby')).toBe(activeTabBtn.id);
-    expect(container.querySelector('.cloud-tab-main .cloud-optin-card')).not.toBeNull();
-    const optinFooterButtons = [...container.querySelectorAll('.cloud-tab-footer button')].map((b) => b.textContent);
-    expect(optinFooterButtons).toEqual(['取消', '启用']);
-
-    // Account summary state -> unified footer holds 停用 / 切换用户 / 同步
-    await act(async () =>
-      root?.render(
-        <Settings
-          snapshot={{
-            ...base,
-            cloudEnabled: true,
-            remoteConfigReady: true,
-            trafficIdentity: {
-              userId: 'u1',
-              deviceId: 'd1',
-              name: '测试账号',
-              deviceName: 'MacBook',
-              registeredAt: '2026-01-01T00:00:00Z'
-            }
-          }}
-          activeTab="cloud"
-          showCloudTab
-          busy={false}
-          message={emptyActionMessage}
-          onRepair={vi.fn()}
-          onSave={vi.fn()}
-          onExportDiagnostics={vi.fn()}
-          onCheckUpdate={vi.fn()}
-          onInstallUpdate={vi.fn()}
-        />
-      )
-    );
-    expect(container.querySelector('.cloud-tab-main .cloud-account')).not.toBeNull();
-    const summaryFooterButtons = [...container.querySelectorAll('.cloud-tab-footer button')].map((b) => b.textContent);
-    expect(summaryFooterButtons).toEqual(['停用', '切换用户', '同步']);
   });
 });

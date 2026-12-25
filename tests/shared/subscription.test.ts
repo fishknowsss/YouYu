@@ -7,19 +7,10 @@ import {
 } from '../../src/shared/subscription';
 
 describe('shared subscription source semantics', () => {
-  it('recognizes local url, remote url, and active manual node links aligned with Go HasActiveSource()', () => {
+  it('recognizes local url and active manual node links aligned with Go HasActiveSource()', () => {
     expect(
       hasActiveSubscriptionSource({
         subscriptionUrl: 'https://example.com/sub',
-        subscriptions: [],
-        activeSubscriptionId: ''
-      })
-    ).toBe(true);
-
-    expect(
-      hasActiveSubscriptionSource({
-        subscriptionUrl: '',
-        remoteSubscriptionUrl: 'https://cloud.example.com/sub',
         subscriptions: [],
         activeSubscriptionId: ''
       })
@@ -33,6 +24,7 @@ describe('shared subscription source semantics', () => {
       activeSubscriptionId: 'manual-1'
     };
     expect(hasActiveSubscriptionSource(manualSnapshot)).toBe(true);
+    expect(getActiveSubscription(manualSnapshot)?.id).toBe('manual-1');
     expect(getManualNodeLinks(manualSnapshot)).toBe('vless://demo@example.com:443#JP');
     expect(getEffectiveSubscriptionSourceKey(manualSnapshot)).toBe('manual:manual-1');
   });
@@ -63,19 +55,5 @@ describe('shared subscription source semantics', () => {
         activeSubscriptionId: 'missing-id'
       })
     ).toBe(false);
-  });
-
-  it('gives remoteSubscriptionUrl precedence over local activeSubscriptionId', () => {
-    const snapshot = {
-      subscriptionUrl: '',
-      remoteSubscriptionUrl: 'https://cloud.example.com/sub',
-      subscriptions: [
-        { id: 'manual-1', name: '自建节点', kind: 'manual' as const, nodeLinks: 'vless://demo@example.com:443#JP' }
-      ],
-      activeSubscriptionId: 'manual-1'
-    };
-    expect(getActiveSubscription(snapshot)).toBeUndefined();
-    expect(getManualNodeLinks(snapshot)).toBe('');
-    expect(getEffectiveSubscriptionSourceKey(snapshot)).toBe('https://cloud.example.com/sub');
   });
 });

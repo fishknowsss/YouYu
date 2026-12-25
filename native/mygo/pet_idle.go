@@ -24,7 +24,6 @@ func (d *Desktop) tickDock(now time.Time) {
 		r.X += int(math.Round(float64(fall.to.X-r.X) * eased))
 		r.Y += int(math.Round(float64(fall.to.Y-r.Y) * eased))
 		d.pet.SetBounds(r)
-		d.layoutNotice()
 		if progress >= 1 {
 			d.drop = nil
 			d.setState("bottomDizzy")

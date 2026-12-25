@@ -41,13 +41,11 @@ export function liveBusiness(
   // A completed action already includes the new state. Only request another
   // snapshot for changes outside the main window or while reading an old one.
   async function invoke(name: keyof BusinessApi, args: unknown[]) {
-    // Keep notice acknowledgement out of the main snapshot token stream so it
-    // never bumps latest/snapshotGeneration or drops an in-flight start/repair.
     if (name === 'cancelOperation') {
       probes.delete(args[0] as string);
       if (args[0] === nodeRequest) nodeRequest = undefined;
     }
-    if (businessOperations[name] === 'result' || name === 'acknowledgeUserNotice') return call(name, args);
+    if (businessOperations[name] === 'result') return call(name, args);
     if (name === 'cancelNodeTests') nodeRequest = undefined;
     const token = ++latest;
     const revision = change;

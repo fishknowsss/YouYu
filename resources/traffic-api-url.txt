@@ -1,1 +1,1 @@
-https://youyu-api.fishknowsss.com
+# Cloud service retired on 2026-12-26. Retained as an empty placeholder only for 2.3.x updater layout compatibility.

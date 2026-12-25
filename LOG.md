@@ -2,6 +2,12 @@
 
 > 仅保留最近版本记录（2.3.8 及以后）。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-26，云服务 4A 停服去云与 Phase 0 止血
+
+- 完成线上 `youyu_traffic` D1（21 表、46 用户、76 设备、599 条日用量共 1,266,984,664,985 字节、6 条异常）100% 离线归档（`.sql`/`.sqlite`/`.json` + 零外部依赖离线 HTML），存放在仓库外私密目录；经人工确认后下线线上 `youyu-traffic` Worker 及其 6 小时清理 Cron（保留远端 D1 冷备），并将云服务代码归档冻结至 `docs/archive/cloudflare-youyu-traffic/`（停用部署流水线，保留无 URL 注释占位的 `resources/traffic-api-url.txt` 兼容旧版更新器清点）。
+- 客户端全链路去云（移除 6 项云 RPC、原生通知窗、设置云服务页签与 7 次连点入口），并实现策略 B 平滑兼容：首次升级自动将旧 `cloud/remote-config.json` 或 `settings.json` 中的云端订阅复制保存为普通本机订阅（`原云端订阅`，幂等不复活），静默忽略旧云字段，磁盘原 `traffic.json` 与 `cloud/traffic.json` 只读不动，全量本机统计走 `local-usage.json`。
+- Phase 0 轻量止血：`TrafficStore.AddTraffic` 从每 10 秒强制刷盘改为 60 秒合并刷盘（保留单次增量 >10 MiB、切节点、切模式、跨日、休眠、停止与退出立即落盘）；修复 `NodeControls.tsx` 地区正则前词边界及 `DE` 误判（新增边界单测）；核实无引用后删除 `src/renderer/assets/pet/youyu/` 下 2 份冗余 PNG 精灵图（约 3 MB）并校准 `pet.json`/`spritesheet-manifest.json` 为 `.webp`；修复 `site/demo-api.ts` 实时速率过期导致的 `0B/s` 穿帮与连接页 900px 宽下搜索框占位符截断，重建演示站点与 14 张双主题截图。
+
 # 2026-12-25，2.3.10 正式发布
 
 - `v2.3.10` 指向 `a814e39804a7ffdb0731852202209ad8eb48ca72`。本地 12 项无缓存检查、Mac 竞态、包体、产品与安装回退通过。分支 Validate 51800604811 和主干 Validate 51801278960 均首轮 8 项通过，Build Desktop 51801283621 与 Publish GitHub Release 51802074277 通过。

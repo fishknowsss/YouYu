@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, type ComponentType } from 'react';
 import { AppShell, type PageKey, type UsageMode } from './components/AppShell';
-import { UserNoticeBanner } from './components/UserNoticeBanner';
 import { BandwidthResults } from './desktop/NodeBandwidth';
 import { DesktopTitlebar } from './desktop/shell';
 import { useAppController } from './hooks/useAppController';
@@ -28,21 +27,6 @@ export function App({
 }: { Titlebar?: ComponentType<TitlebarProps>; demo?: boolean } = {}) {
   const controller = useAppController({ demo });
   useConnectivityCacheLifecycle(controller.snapshot);
-  const cloudActive = Boolean(controller.snapshot.cloudEnabled && controller.snapshot.trafficIdentity);
-
-  useEffect(() => {
-    if (!cloudActive) return;
-    const wakeRemoteConfig = () => {
-      const api = window.youyu;
-      if (api) void api.wakeRemoteConfig().catch(() => undefined);
-    };
-    window.addEventListener('online', wakeRemoteConfig);
-    window.addEventListener('focus', wakeRemoteConfig);
-    return () => {
-      window.removeEventListener('online', wakeRemoteConfig);
-      window.removeEventListener('focus', wakeRemoteConfig);
-    };
-  }, [cloudActive]);
 
   if (controller.snapshotState === 'loading') {
     return <RendererSnapshotState title="正在读取状态" />;
@@ -86,7 +70,6 @@ export function App({
         inert={controller.blockingOverlay}
         onPageChange={controller.setPage}
         onAdvancedUnlock={controller.handleAdvancedUnlockClick}
-        onCloudRequest={demo || controller.busy ? undefined : controller.openCloud}
       >
         <BandwidthResults snapshot={controller.snapshot}>
           {controller.page === 'home' && (
@@ -155,9 +138,7 @@ export function App({
             operationKind={controller.operationKind}
             busyLabel={controller.busyLabel}
             message={controller.settingsMessage}
-            cloudMessage={controller.cloudMessage}
             activeTab={controller.settingsTab}
-            showCloudTab={controller.showCloudTab}
             subscriptionFocusNonce={controller.subscriptionFocusNonce}
             subscriptionFocusKind={controller.subscriptionFocusKind}
             onTabChange={controller.setSettingsTab}
@@ -173,20 +154,9 @@ export function App({
             onSelectSubscriptionProfile={controller.selectSubscriptionProfile}
             onDeleteSubscriptionProfile={controller.deleteSubscriptionProfile}
             onRemoveUserRule={controller.removeSettingsUserRule}
-            onEnableCloud={controller.setCloudEnabled}
-            onUseLocalCloud={controller.connectLocally}
-            onRegisterCloud={controller.registerTrafficIdentity}
-            onSaveCloudConfig={controller.saveCloudConfig}
-            onSyncCloud={controller.syncRemoteConfig}
-            onCancelCloud={controller.cancelCloud}
           />
         )}
       </AppShell>
-      <UserNoticeBanner
-        notice={controller.snapshot.userNotice}
-        onAcknowledge={controller.acknowledgeUserNotice}
-        variant="main"
-      />
       {controller.blockingOverlay && <BusyOverlay label="修复中" />}
     </>
   );

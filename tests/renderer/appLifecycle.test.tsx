@@ -49,16 +49,10 @@ describe('App renderer lifecycle', () => {
     await act(async () =>
       resolve({
         ...snapshot,
-        userNotice: {
-          revision: 4,
-          message: 'late',
-          tone: 'info',
-          updatedAt: new Date().toISOString(),
-          expiresAt: '2099-01-01T00:00:00.000Z'
-        }
+        currentNode: '迟到的节点'
       })
     );
-    expect(document.querySelector('.user-notice-banner')).toBeNull();
+    expect(document.body.textContent).not.toContain('迟到的节点');
   });
 
   it('never revives an interrupted download through an older snapshot or progress event', async () => {
@@ -177,57 +171,13 @@ describe('App renderer lifecycle', () => {
     expect(getSnapshot).toHaveBeenCalledTimes(1);
   });
 
-  it('offers the desktop notice action from the main window', async () => {
-    const snapshot = {
-      ...createRegisteredRendererSnapshot(),
-      userNotice: {
-        revision: 7,
-        tone: 'warning' as const,
-        message: '请确认维护通知',
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-        updatedAt: new Date().toISOString()
-      }
-    };
-    const acknowledgeUserNotice = vi.fn(async () => ({ ...snapshot, userNotice: undefined }));
-    Object.defineProperty(window, 'youyu', {
-      configurable: true,
-      value: {
-        getSnapshot: vi.fn(async () => snapshot),
-        acknowledgeUserNotice,
-        onSnapshotUpdated: vi.fn(() => vi.fn())
-      } as unknown as NonNullable<Window['youyu']>
-    });
-
-    const container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
-    await act(async () => root?.render(<App />));
-
-    const layer = container.querySelector('.user-notice-layer.main');
-    expect(layer?.textContent).toContain('请确认维护通知');
-    const confirm = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (button) => button.textContent === '知道了'
-    );
-    await act(async () => confirm?.click());
-
-    expect(acknowledgeUserNotice).toHaveBeenCalledWith(7);
-    expect(container.querySelector('.user-notice-banner')).toBeNull();
-  });
-
-  it('keeps repair overlay inert and shortcuts paused while allowing concurrent notice acknowledgement without preempting repair', async () => {
+  it('keeps repair overlay inert and shortcuts paused while repair is active', async () => {
     document.documentElement.dataset.platform = 'darwin';
     window.history.replaceState({}, '', '/?mode=advanced&page=settings&tab=network');
     const baseSnapshot = {
       ...createRegisteredRendererSnapshot(),
       status: 'failed' as const,
-      diagnostics: { logs: ['异常'], logCount: 1, issueKind: 'dns' as const },
-      userNotice: {
-        revision: 9,
-        tone: 'info' as const,
-        message: '维护公告',
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-        updatedAt: new Date().toISOString()
-      }
+      diagnostics: { logs: ['异常'], logCount: 1, issueKind: 'dns' as const }
     };
     let resolveRepair!: (value: AppSnapshot) => void;
     const repair = vi.fn(
@@ -236,7 +186,6 @@ describe('App renderer lifecycle', () => {
           resolveRepair = resolve;
         })
     );
-    const acknowledgeUserNotice = vi.fn(async () => ({ ...baseSnapshot, userNotice: undefined }));
     const updateSubscription = vi.fn(async () => baseSnapshot);
     Object.defineProperty(window, 'youyu', {
       configurable: true,
@@ -244,7 +193,6 @@ describe('App renderer lifecycle', () => {
         getSnapshot: vi.fn(async () => baseSnapshot),
         onSnapshotUpdated: vi.fn(() => vi.fn()),
         repair,
-        acknowledgeUserNotice,
         updateSubscription,
         cancelOperation: vi.fn(async () => true)
       } as unknown as NonNullable<Window['youyu']>
@@ -294,23 +242,11 @@ describe('App renderer lifecycle', () => {
     expect(container.querySelector('.settings-workspace')).not.toBeNull();
     expect(updateSubscription).not.toHaveBeenCalled();
 
-    // Acknowledging the z-index:30 user notice during repair must NOT preempt repair or hide the overlay
-    const confirmNotice = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent === '知道了'
-    );
-    await act(async () => confirmNotice?.click());
-    expect(acknowledgeUserNotice).toHaveBeenCalledWith(9);
-    expect(container.querySelector('.user-notice-banner')).toBeNull();
-    expect(container.querySelector('.busy-overlay')).not.toBeNull();
-    expect(container.querySelector('.app-shell')?.hasAttribute('inert')).toBe(true);
-    expect(container.querySelector('.mac-titlebar')?.hasAttribute('inert')).toBe(true);
-
     // Resolving repair commits its snapshot, shows 已修复, and releases inert & overlay
     await act(async () => {
       resolveRepair({
         ...baseSnapshot,
         status: 'running',
-        userNotice: undefined,
         diagnostics: { logs: ['已恢复'], logCount: 1 }
       });
       await Promise.resolve();
@@ -320,75 +256,6 @@ describe('App renderer lifecycle', () => {
     expect(container.querySelector('.mac-titlebar')?.hasAttribute('inert')).toBe(false);
     expect(container.querySelector('.mac-titlebar')?.getAttribute('aria-hidden')).toBeNull();
     expect(container.textContent).toContain('已修复');
-  });
-
-  it('does not overwrite a newer userNotice when an older acknowledgeUserNotice settles late', async () => {
-    const baseSnapshot = {
-      ...createRegisteredRendererSnapshot(),
-      userNotice: {
-        revision: 9,
-        message: '旧通知',
-        tone: 'info' as const,
-        expiresAt: '2099-01-01T00:00:00.000Z',
-        updatedAt: '2026-04-12T00:00:00.000Z'
-      }
-    };
-    let resolveAck!: (value: AppSnapshot) => void;
-    let pushSnapshot!: (value: AppSnapshot) => void;
-    Object.defineProperty(window, 'youyu', {
-      configurable: true,
-      value: {
-        getSnapshot: vi.fn(async () => baseSnapshot),
-        onSnapshotUpdated: vi.fn((listener: (value: AppSnapshot) => void) => {
-          pushSnapshot = listener;
-          return vi.fn();
-        }),
-        acknowledgeUserNotice: vi.fn(
-          () =>
-            new Promise<AppSnapshot>((resolve) => {
-              resolveAck = resolve;
-            })
-        )
-      } as unknown as NonNullable<Window['youyu']>
-    });
-
-    const container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
-    await act(async () => root?.render(<App />));
-
-    const confirmBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => b.textContent === '知道了'
-    );
-    await act(async () => {
-      confirmBtn?.click();
-    });
-
-    // Newer notice revision 10 arrives before old ack for revision 9 settles.
-    await act(async () => {
-      pushSnapshot({
-        ...baseSnapshot,
-        userNotice: {
-          revision: 10,
-          message: '新通知',
-          tone: 'warning' as const,
-          expiresAt: '2099-01-01T00:00:00.000Z',
-          updatedAt: '2026-04-12T00:01:00.000Z'
-        }
-      });
-    });
-    expect(container.textContent).toContain('新通知');
-
-    // Old ack settles with userNotice: undefined -> revision guard must keep revision 10 visible.
-    await act(async () => {
-      resolveAck({ ...baseSnapshot, userNotice: undefined });
-      await Promise.resolve();
-    });
-    expect(container.textContent).toContain('新通知');
-    await act(async () => container.querySelector<HTMLButtonElement>('.user-notice-confirm')?.click());
-    await act(async () => pushSnapshot({ ...baseSnapshot, userNotice: undefined }));
-    await act(async () => resolveAck({ ...baseSnapshot, userNotice: { ...baseSnapshot.userNotice, revision: 11 } }));
-    expect(container.querySelector('.user-notice-banner')).toBeNull();
   });
 
   it('marks the desktop Titlebar inert while a blocking overlay is active', async () => {
@@ -855,16 +722,7 @@ function createRegisteredRendererSnapshot(): AppSnapshot {
       totalDownload: 0,
       todayUpload: 0,
       todayDownload: 0,
-      pendingUpload: 0,
-      pendingDownload: 0,
-      nodeUsage: {},
-      reportStatus: 'idle'
-    },
-    trafficIdentity: {
-      userId: 'user-1',
-      deviceId: 'device-1',
-      name: '测试用户',
-      registeredAt: '2026-07-15T00:00:00.000Z'
+      nodeUsage: {}
     },
     subscriptionUrl: 'https://example.com/subscription',
     subscriptionRevision: 1,

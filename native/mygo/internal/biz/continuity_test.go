@@ -101,7 +101,7 @@ func TestSubscriptionRemovalRespectsSharedSourcesAndLiveConfig(t *testing.T) {
 	previous := AppSettings{LocalSubscriptionURL: old, Subscriptions: []SubscriptionProfile{
 		{Kind: "url", URL: old}, {Kind: "url", URL: next}, {Kind: "manual", NodeLinks: link},
 	}}
-	current := AppSettings{LocalSubscriptionURL: next, RemoteSubscriptionURL: old}
+	current := AppSettings{LocalSubscriptionURL: next, Subscriptions: []SubscriptionProfile{{Kind: "url", URL: old}}}
 	for name, body := range map[string]string{
 		subscriptionCacheName(old): "old", subscriptionCacheName(next): link, provider: link, "config.yaml": provider, "provider-not-managed.txt": "untouched",
 	} {

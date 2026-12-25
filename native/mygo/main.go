@@ -52,7 +52,7 @@ var verification struct {
 	run         func()
 	cleanup     func()
 	platform    func(string) biz.PlatformAdapter
-	fixture     func() (string, func(), error)
+	fixture     func() (func(), error)
 	interaction func(string) error
 	probe       string
 }

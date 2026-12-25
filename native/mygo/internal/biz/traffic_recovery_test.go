@@ -38,12 +38,15 @@ func TestLocalLedgerRecovery(t *testing.T) {
 			if err := s.loadLocal(); err != nil {
 				t.Fatal(err)
 			}
-			at := time.Date(2026, 12, 15, 23, 58, 0, 0, beijingZone)
+			at := time.Date(2026, 12, 15, 23, 57, 0, 0, beijingZone)
 			large := strings.HasSuffix(kind, "delta")
 			if large {
 				historicalTraffic(t, s, at)
 			}
-			if err := s.AddTraffic(37, 49, "current", 1500, at); err != nil {
+			if err := s.AddTraffic(20, 30, "current", 1000, at); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.AddTraffic(17, 19, "current", 500, at.Add(time.Minute)); err != nil {
 				t.Fatal(err)
 			}
 			wantUp, wantDown := s.cached.TotalUpload, s.cached.TotalDownload
@@ -97,7 +100,10 @@ func TestLocalLedgerRecovery(t *testing.T) {
 			if err := s.loadLocal(); err != nil || s.cached.TotalUpload != wantUp || s.cached.TotalDownload != wantDown || s.cached.NodeUsage["current"].DurationMs != 1500 {
 				t.Fatal("merged delta charged twice on recovery", err)
 			}
-			if err := s.AddTraffic(3, 7, "next", 90, at.Add(3*time.Minute)); err != nil {
+			if err := s.AddTraffic(3, 7, "next", 90, at.Add(4*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Flush(); err != nil {
 				t.Fatal(err)
 			}
 			s = localLedger(dir)
@@ -116,6 +122,9 @@ func TestLocalLedgerCreatesIndependentBackups(t *testing.T) {
 	}
 	for range 2 {
 		if err := s.AddTraffic(1, 2, "a", 3, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Flush(); err != nil {
 			t.Fatal(err)
 		}
 		backup := s.filePath + ".bak"
@@ -172,6 +181,9 @@ func TestLocalLedgerRejectsUnsafeRecovery(t *testing.T) {
 				if err := s.AddTraffic(11, 13, "a", 100, time.Now()); err != nil {
 					t.Fatal(err)
 				}
+				if err := s.Flush(); err != nil {
+					t.Fatal(err)
+				}
 				for _, name := range []string{path, path + ".bak"} {
 					if err := os.Rename(name, name+".held"); err != nil {
 						t.Fatal(err)
@@ -211,7 +223,10 @@ func TestLocalLedgerInterruptedMirror(t *testing.T) {
 		}
 		at := time.Now()
 		historicalTraffic(t, s, at)
-		if err := s.AddTraffic(7, 11, "A", 15, at); err != nil {
+		if err := s.AddTraffic(3, 5, "A", 7, at); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.AddTraffic(4, 6, "A", 8, at.Add(time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 		mirror := s.filePath + ".bak"
@@ -221,7 +236,7 @@ func TestLocalLedgerInterruptedMirror(t *testing.T) {
 		if err := os.Mkdir(mirror, 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.AddTraffic(13, 17, "B", 19, at); err == nil {
+		if err := s.AddTraffic(13, 17, "B", 19, at.Add(time.Minute)); err == nil {
 			t.Fatal("mirror error hidden")
 		}
 		readLedgerFile(t, s.samplePath())
@@ -274,7 +289,7 @@ func TestLiveLocalUsageRecovery(t *testing.T) {
 		}
 		s = reopenDelivery(t, s)
 		snap := callSnapshot(t, s, "getSnapshot", "[]")
-		if !s.traffic.localRestored || snap.Traffic.TotalUpload != 37 || snap.Traffic.TotalDownload != 49 || snap.CloudEnabled || snap.TrafficIdentity != nil {
+		if !s.traffic.localRestored || snap.Traffic.TotalUpload != 37 || snap.Traffic.TotalDownload != 49 {
 			t.Fatal("incorrect offline traffic after reopening")
 		}
 	}

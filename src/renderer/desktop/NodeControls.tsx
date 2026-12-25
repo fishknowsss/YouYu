@@ -13,16 +13,23 @@ export type NodeRegionTab = {
 const SORT_STORAGE_KEY = 'youyu:mac:node-sort';
 const LAYOUT_STORAGE_KEY = 'youyu:node-layout';
 
-const regionMatchers: Array<{ key: string; label: string; pattern: RegExp }> = [
-  { key: 'hk', label: '香港', pattern: /香港|hong\s*kong|🇭🇰|\bhk\b|hk[-_\s\d]/i },
-  { key: 'tw', label: '台湾', pattern: /台湾|台灣|taiwan|🇹🇼|\btw\b|tw[-_\s\d]/i },
-  { key: 'jp', label: '日本', pattern: /日本|japan|tokyo|osaka|🇯🇵|\bjp\b|jp[-_\s\d]/i },
-  { key: 'sg', label: '新加坡', pattern: /新加坡|狮城|singapore|🇸🇬|\bsg\b|sg[-_\s\d]/i },
-  { key: 'us', label: '美国', pattern: /美国|美國|america|los\s*angeles|san\s*jose|seattle|🇺🇸|\busa?\b|us[-_\s\d]/i },
+const regionMatchers: Array<{ key: string; label: string; patterns: RegExp[] }> = [
+  { key: 'hk', label: '香港', patterns: [/香港|hong\s*kong|🇭🇰|(?<![a-z])hk(?![a-z])/i] },
+  { key: 'tw', label: '台湾', patterns: [/台湾|台灣|taiwan|🇹🇼|(?<![a-z])tw(?![a-z])/i] },
+  { key: 'jp', label: '日本', patterns: [/日本|japan|tokyo|osaka|🇯🇵|(?<![a-z])jp(?![a-z])/i] },
+  { key: 'sg', label: '新加坡', patterns: [/新加坡|狮城|singapore|🇸🇬|(?<![a-z])sg(?![a-z])/i] },
+  {
+    key: 'us',
+    label: '美国',
+    patterns: [/美国|美國|america|los\s*angeles|san\s*jose|seattle|🇺🇸|(?<![a-z])usa?(?![a-z])/i]
+  },
   {
     key: 'eu',
     label: '欧洲',
-    pattern: /英国|德國|德国|法国|荷兰|欧洲|london|frankfurt|paris|🇬🇧|🇩🇪|🇫🇷|🇳🇱|\b(?:uk|gb|de|fr|nl|eu)\b/i
+    patterns: [
+      /英国|德國|德国|法国|荷兰|欧洲|london|frankfurt|paris|🇬🇧|🇩🇪|🇫🇷|🇳🇱|(?<![a-z])(?:uk|gb|fr|nl|eu)(?![a-z])|(?<![a-z])de(?:[-_\d]|\s+\d)/i,
+      /(?<![A-Za-z])DE(?![A-Za-z])/
+    ]
   }
 ];
 
@@ -78,7 +85,7 @@ export function isStrategyGroupNode(node: Pick<ProxyNode, 'name'>): boolean {
 export function extractNodeRegion(name: string): { key: string; label: string } | null {
   if (isStrategyGroupNode({ name })) return null;
   for (const matcher of regionMatchers) {
-    if (matcher.pattern.test(name)) return { key: matcher.key, label: matcher.label };
+    if (matcher.patterns.some((pattern) => pattern.test(name))) return { key: matcher.key, label: matcher.label };
   }
   return { key: 'other', label: '其他' };
 }

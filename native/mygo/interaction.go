@@ -70,7 +70,6 @@ button{position:absolute;left:255px;top:144px;width:190px;height:212px;border:2p
 		desktop.drag = nil
 		desktop.setState("idle")
 		desktop.pet.SetPosition(b.X+255, b.Y+144)
-		desktop.notice.Hide()
 		desktop.pet.ShowInactive()
 		return DesktopReply{}, p.record()
 	})

@@ -24,13 +24,10 @@ applyTheme(
 );
 document.documentElement.dataset.youyuMode = params.get('mode') === 'easy' ? 'easy' : 'advanced';
 
-// Clean macOS showcase snapshot: remove test warning notice and allow interactive rule slider.
+// Clean macOS showcase snapshot for interactive demo.
 function sanitizeDemoSnapshot(snapshot: AppSnapshot): AppSnapshot {
   return {
     ...snapshot,
-    userNotice: undefined,
-    remoteConfigReady: false,
-    canEditManagedConfig: true,
     update: {
       ...snapshot.update,
       currentVersion: __YOUYU_APP_VERSION__,

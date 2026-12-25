@@ -28,9 +28,9 @@ func TestStartupMessage(t *testing.T) {
 
 func TestDesktopPermissions(t *testing.T) {
 	want := map[string][]string{
-		"main":    {"role", "notice", "acknowledge", "mainReady", "hideMain"},
+		"main":    {"role", "mainReady", "hideMain"},
 		"pet":     {}, // no web page or IPC on the native overlay
-		"notice":  {"role", "notice", "acknowledge"},
+		"notice":  {},
 		"unknown": {},
 	}
 	ops := []string{"role", "wave", "startDrag", "stopDrag", "passthrough", "showMain", "hideMain", "petState", "notice", "acknowledge", "publishNotice", "hitRegion", "petMenu", "start", "installUpdate", "garbage", "mainReady"}
@@ -91,15 +91,13 @@ func TestDesktopHibernateConfigAndRoleConcurrency(t *testing.T) {
 	if got := d.hibernateGrace(); got != 1500*time.Millisecond {
 		t.Fatalf("clamped hibernateGrace = %v, want 1.5s", got)
 	}
-	w1, w2 := new(mygo.Window), new(mygo.Window)
+	w1 := new(mygo.Window)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for i := 0; i < 200; i++ {
 			d.setWindowRole(w1, "main")
-			d.setWindowRole(w2, "notice")
 			d.clearWindowRole(w1, "main")
-			d.clearWindowRole(w2, "notice")
 		}
 	}()
 	for i := 0; i < 200; i++ {
@@ -107,7 +105,6 @@ func TestDesktopHibernateConfigAndRoleConcurrency(t *testing.T) {
 		_ = d.isMainWindow(w1)
 		_ = d.mainWindow()
 		_ = d.petWindow()
-		_ = d.noticeWindow()
 	}
 	<-done
 }
@@ -169,13 +166,8 @@ func TestWindowsGeometryCompatibility(t *testing.T) {
 	if err = json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
 	}
-	if len(cases.Notices) != 27 || len(cases.Displays) != 12 {
+	if len(cases.Displays) != 12 {
 		t.Fatal("incomplete geometry data")
-	}
-	for _, f := range cases.Notices {
-		if got := noticeBounds(f.Pet, f.Area); got != f.Expected {
-			t.Errorf("notice %+v, want %+v", got, f.Expected)
-		}
 	}
 	displayCases := []struct {
 		name string
@@ -410,15 +402,6 @@ func TestBuildProductTrayItems(t *testing.T) {
 	}
 	if slices.ContainsFunc(items, func(it *mygo.MenuItem) bool { return it.Label == "网络修复…" }) != (runtime.GOOS == "windows") {
 		t.Fatal("platform-specific network repair missing or misplaced")
-	}
-}
-
-func TestMacNoticeBoundsBottomRight(t *testing.T) {
-	area := mygo.Rectangle{X: 0, Y: 25, Width: 1512, Height: 920}
-	got := macNoticeBounds(area)
-	want := mygo.Rectangle{X: 1512 - 336 - 16, Y: 25 + 920 - 188 - 16, Width: 336, Height: 188}
-	if got != want {
-		t.Fatalf("macNoticeBounds = %+v, want %+v", got, want)
 	}
 }
 

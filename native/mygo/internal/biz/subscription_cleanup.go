@@ -27,13 +27,8 @@ const (
 // A previous process may have exited between committing the source list
 // and removing the discarded credentials. Only sweep after all owners are known.
 func (s *Service) recoverSubscriptionStorage(st AppSettings) {
-	cloud := s.cloud.Load()
-	snap := cloud.active()
-	if cloud != nil && !snap.Ready {
-		return
-	}
-	s.reconcileUserinfoCacheLocked(st, snap)
-	if err := s.mihomo.pruneSubscriptionFiles(AppSettings{}, withCloudConfig(st, snap), cleanupAtLaunch); err != nil {
+	s.reconcileUserinfoCacheLocked(st)
+	if err := s.mihomo.pruneSubscriptionFiles(AppSettings{}, st, cleanupAtLaunch); err != nil {
 		s.logs.Append("旧订阅缓存未能完全清理，将重试")
 	}
 }
@@ -80,7 +75,6 @@ func subscriptionFiles(st AppSettings) map[string]string {
 		}
 	}
 	add(st.LocalSubscriptionURL)
-	add(st.RemoteSubscriptionURL)
 	for _, p := range st.Subscriptions {
 		if p.Kind == "manual" {
 			files[fmt.Sprintf("provider-%x.txt", sha256.Sum256([]byte(strings.TrimSpace(p.NodeLinks))))] = ""

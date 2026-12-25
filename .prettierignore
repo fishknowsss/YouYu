@@ -8,7 +8,7 @@ release
 release-archive
 resources/generated
 resources/mihomo
-cloudflare/youyu-traffic/.wrangler
+docs/archive/cloudflare-youyu-traffic
 cloudflare/*/worker-configuration.d.ts
 .wrangler
 .playwright-cli

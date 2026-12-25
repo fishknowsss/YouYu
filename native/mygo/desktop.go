@@ -9,7 +9,6 @@ import (
 	"os"
 	"runtime"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,19 +17,13 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
-type UserNotice = biz.UserNotice
-type NoticeSnapshot struct {
-	UserNotice *UserNotice `json:"userNotice,omitempty"`
-}
 type DesktopInput struct {
-	Value    bool  `json:"value"`
-	Revision int64 `json:"revision"`
+	Value bool `json:"value"`
 }
 type DesktopReply struct {
-	Mode              string         `json:"mode,omitempty"`
-	ProfessionalScale float64        `json:"professionalScale,omitempty"`
-	Role              string         `json:"role"`
-	Snapshot          NoticeSnapshot `json:"snapshot"`
+	Mode              string  `json:"mode,omitempty"`
+	ProfessionalScale float64 `json:"professionalScale,omitempty"`
+	Role              string  `json:"role"`
 }
 
 type usagePatch struct {
@@ -40,7 +33,6 @@ type usagePatch struct {
 
 var SnapshotChanged = mygo.NewEvent[uint64]("youyu:changed")
 var UsageUpdated = mygo.NewEvent[usagePatch]("youyu:usage")
-var NoticeUpdated = mygo.NewEvent[NoticeSnapshot]("youyu:notice")
 var ShortcutTriggered = mygo.NewEvent[string]("youyu:shortcut")
 
 const trayClickDebounce = 260 * time.Millisecond
@@ -64,7 +56,7 @@ type stateStep struct {
 // thread stays free to service those calls.
 type Desktop struct {
 	rolesMu              sync.RWMutex
-	main, notice         *mygo.Window
+	main                 *mygo.Window
 	pet                  *petWindow
 	petSettings          biz.PetSettings
 	petPreference        biz.PetPreferences
@@ -105,9 +97,6 @@ type Desktop struct {
 	petBounds            mygo.Rectangle
 	petDisplay           mygo.Display
 	petNearCursor        bool
-	noticeReady          bool
-	noticeSnapshot       NoticeSnapshot
-	noticeExpiry         time.Time
 	steps                []stateStep
 	lastCursorCheck      time.Time
 	dockSince, nextBlink time.Time
@@ -129,7 +118,6 @@ type Desktop struct {
 	mainProbe            *time.Timer
 	mainLoadExpired      bool
 	lastMainRecovery     time.Time
-	lastNoticeRecovery   time.Time
 	settingsPending      bool
 	shortcutPending      string
 	mainHibernateAt      time.Time
@@ -173,24 +161,14 @@ func (d *Desktop) petWindow() *petWindow {
 	return w
 }
 
-func (d *Desktop) noticeWindow() *mygo.Window {
-	d.rolesMu.RLock()
-	w := d.notice
-	d.rolesMu.RUnlock()
-	return w
-}
-
 func (d *Desktop) setWindowRole(w *mygo.Window, role string) {
 	d.rolesMu.Lock()
 	if d.roles == nil {
 		d.roles = make(map[*mygo.Window]string)
 	}
 	d.roles[w] = role
-	switch role {
-	case "main":
+	if role == "main" {
 		d.main = w
-	case "notice":
-		d.notice = w
 	}
 	d.rolesMu.Unlock()
 }
@@ -201,15 +179,8 @@ func (d *Desktop) clearWindowRole(w *mygo.Window, role string) {
 	}
 	d.rolesMu.Lock()
 	delete(d.roles, w)
-	switch role {
-	case "main":
-		if d.main == w {
-			d.main = nil
-		}
-	case "notice":
-		if d.notice == w {
-			d.notice = nil
-		}
+	if role == "main" && d.main == w {
+		d.main = nil
 	}
 	d.rolesMu.Unlock()
 }
@@ -233,11 +204,7 @@ func (d *Desktop) hibernateGrace() time.Duration {
 
 func allowedDesktop(role, op string) bool {
 	switch op {
-	case "role":
-		return role == "main" || role == "notice"
-	case "notice", "acknowledge":
-		return role == "main" || role == "notice"
-	case "mainReady", "hideMain":
+	case "role", "mainReady", "hideMain":
 		return role == "main"
 	}
 	return false
@@ -249,26 +216,6 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 	if w == nil || mygo.CallerPage(ctx) != w.Page() || !allowedDesktop(role, op) {
 		return DesktopReply{}, fmt.Errorf("desktop permission denied: %s for %s", op, role)
 	}
-	if op == "acknowledge" {
-		if input.Revision < 1 {
-			return DesktopReply{}, errors.New("通知版本无效")
-		}
-		value, err := service.call(ctx, "acknowledgeUserNotice", input.Revision)
-		if err != nil {
-			return DesktopReply{}, err
-		}
-		snapshot, ok := value.(biz.AppSnapshot)
-		if !ok {
-			return DesktopReply{}, errors.New("无法读取通知")
-		}
-		return d.perform(ctx, func() (DesktopReply, error) {
-			if current := d.noticeSnapshot.UserNotice; current != nil && current.Revision == input.Revision {
-				// The cloud operation already notified the main window.
-				d.setNativeNotice(snapshot.UserNotice)
-			}
-			return DesktopReply{Role: role, Snapshot: d.noticeSnapshot}, nil
-		})
-	}
 	return d.perform(ctx, func() (DesktopReply, error) {
 		if op == "mainReady" && d.main == w {
 			d.rendererReady(input.Value)
@@ -278,8 +225,6 @@ func (d *Desktop) Invoke(ctx context.Context, op string, input DesktopInput) (De
 		reply := DesktopReply{Role: role}
 		if role == "main" {
 			reply.Mode, reply.ProfessionalScale = d.mode, d.mainMetrics.ZoomFactor
-		} else {
-			reply.Snapshot = d.noticeSnapshot
 		}
 		return reply, nil
 	})
@@ -412,7 +357,7 @@ func shouldAutoConnectOnLaunch(st biz.AppSettings) bool {
 	if !st.AutoConnectOnLaunch {
 		return false
 	}
-	return st.HasActiveSource() || strings.TrimSpace(st.RemoteSubscriptionURL) != ""
+	return st.HasActiveSource()
 }
 
 func (d *Desktop) autoConnectOnStartup() {
@@ -493,9 +438,6 @@ func initDesktop(d *Desktop) error {
 	if d.petVisible || !d.lazyAuxiliaryAtStartup() {
 		d.createPetWindowLocked()
 	}
-	if !d.lazyAuxiliaryAtStartup() {
-		d.createNoticeWindowLocked()
-	}
 	d.trayRefresh = make(chan struct{}, 1)
 	menuBarDisplay := ""
 	if hasInitialSettings {
@@ -569,12 +511,6 @@ func (d *Desktop) loadMain() error {
 }
 
 func (d *Desktop) load() error {
-	service.mu.Lock()
-	engine := service.engine
-	service.mu.Unlock()
-	if engine != nil {
-		defer func() { d.setNativeNotice(engine.ActiveNotice()) }()
-	}
 	if d.main == nil && !verifyWindow {
 		firstDesktop.Do(func() { go finishDesktopMount(true) })
 	}
@@ -584,11 +520,6 @@ func (d *Desktop) load() error {
 		}
 		if !verifyWindow {
 			d.watchRenderer(false)
-		}
-	}
-	if d.notice != nil {
-		if err := d.notice.Page().LoadURL(desktopPageURL("native=1&view=notice")); err != nil {
-			return err
 		}
 	}
 	if !verifyWindow && !acceptingInstallation {
@@ -669,9 +600,6 @@ func (d *Desktop) run() {
 		if len(d.steps) > 0 {
 			interval = min(interval, time.Until(d.steps[0].until))
 		}
-		if d.noticeSnapshot.UserNotice != nil {
-			interval = min(interval, time.Until(d.noticeExpiry))
-		}
 		var alarm <-chan time.Time
 		if interval != idle {
 			timer.Reset(max(0, interval))
@@ -693,7 +621,7 @@ func (d *Desktop) run() {
 			d.lastRuntime = stats
 			d.updateTrayTitleLocked(formatMenuBarTitle(d.renderedTray, stats))
 			if !d.screenLocked && d.main != nil && d.mainReady && d.main.IsVisible() && !d.main.IsMinimized() {
-				_, usage := engine.Usage()
+				usage := engine.Usage()
 				d.updateTrayUsage(usage.TodayUpload, usage.TodayDownload)
 				_ = UsageUpdated.Emit(d.main, usagePatch{Traffic: usage, Runtime: stats})
 			} else {
@@ -702,7 +630,6 @@ func (d *Desktop) run() {
 		case <-changes:
 			d.pendingTray.Store(nil)
 			d.notifySnapshot(engine.ChangeRevision())
-			d.setNativeNotice(engine.ActiveNotice())
 			d.scheduleTrayRefresh()
 		case req := <-d.requests:
 			if d.stopping.Load() {
@@ -734,10 +661,6 @@ func (d *Desktop) tick(now time.Time) {
 	if len(d.steps) > 0 && !now.Before(d.steps[0].until) {
 		d.setState(d.steps[0].state)
 		d.steps = d.steps[1:]
-	}
-	if d.noticeSnapshot.UserNotice != nil && !now.Before(d.noticeExpiry) {
-		d.noticeSnapshot = NoticeSnapshot{}
-		d.publishNotice()
 	}
 	if d.drag != nil && d.pet != nil {
 		d.movePet(now, d.pet.surface.pointer())

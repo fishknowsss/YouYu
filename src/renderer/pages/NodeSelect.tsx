@@ -247,7 +247,6 @@ export function sameNodeView(prev: AppSnapshot, next: AppSnapshot): boolean {
     prev.strategy !== next.strategy ||
     prev.currentNode !== next.currentNode ||
     prev.subscriptionUrl !== next.subscriptionUrl ||
-    prev.remoteSubscriptionUrl !== next.remoteSubscriptionUrl ||
     prev.activeSubscriptionId !== next.activeSubscriptionId ||
     hasActiveSubscriptionSource(prev) !== hasActiveSubscriptionSource(next) ||
     prev.subscriptionRevision !== next.subscriptionRevision ||

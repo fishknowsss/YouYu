@@ -109,11 +109,27 @@ func randomHex(nBytes int) string {
 }
 
 type SettingsStore struct {
-	mu           sync.Mutex
-	filePath     string
-	current      *AppSettings
-	deferUpgrade bool
-	pendingSave  bool
+	mu                 sync.Mutex
+	filePath           string
+	current            *AppSettings
+	deferUpgrade       bool
+	pendingSave        bool
+	legacyRemoteSubURL string
+}
+
+func (s *SettingsStore) consumeLegacyRemoteSubscriptionURL() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.legacyRemoteSubURL
+	s.legacyRemoteSubURL = ""
+	return v
+}
+
+func validateSubscription(raw *string) error {
+	if raw == nil || strings.TrimSpace(*raw) == "" {
+		return nil
+	}
+	return validateExternalURL(*raw)
 }
 
 func NewSettingsStore(baseDir string) *SettingsStore {
@@ -431,7 +447,6 @@ func settingsEqual(a, b AppSettings) bool {
 		a.SettingsVersion != b.SettingsVersion ||
 		a.SubscriptionURL != b.SubscriptionURL ||
 		a.LocalSubscriptionURL != b.LocalSubscriptionURL ||
-		a.RemoteSubscriptionURL != b.RemoteSubscriptionURL ||
 		a.ActiveSubscriptionID != b.ActiveSubscriptionID ||
 		a.ControllerSecret != b.ControllerSecret ||
 		a.Mode != b.Mode ||
@@ -494,10 +509,13 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 		disabled := false
 		p.DesktopPetEnabled = &disabled
 	}
+	if legacyRemote := strings.TrimSpace(p.RemoteSubscriptionURL); legacyRemote != "" {
+		s.legacyRemoteSubURL = legacyRemote
+	}
 	normalized := fromPersisted(p, origVer)
 	needsSave := origVer != normalized.SettingsVersion ||
 		strings.TrimSpace(p.SubscriptionURL) != normalized.LocalSubscriptionURL ||
-		strings.TrimSpace(p.RemoteSubscriptionURL) != normalized.RemoteSubscriptionURL ||
+		strings.TrimSpace(p.RemoteSubscriptionURL) != "" ||
 		p.ControllerSecret != normalized.ControllerSecret ||
 		p.Strategy != normalized.Strategy ||
 		p.RuleProfile != normalized.RuleProfile ||
@@ -562,20 +580,19 @@ func fromPersisted(p persistedSettings, origVer int) AppSettings {
 		desktopPetEnabled = *p.DesktopPetEnabled
 	}
 	loaded := AppSettings{
-		SettingsVersion:       p.SettingsVersion,
-		SubscriptionURL:       p.SubscriptionURL,
-		LocalSubscriptionURL:  strings.TrimSpace(p.SubscriptionURL),
-		RemoteSubscriptionURL: strings.TrimSpace(p.RemoteSubscriptionURL),
-		Subscriptions:         p.Subscriptions,
-		ActiveSubscriptionID:  strings.TrimSpace(p.ActiveSubscriptionID),
-		FavoriteNodes:         p.FavoriteNodes,
-		UserRules:             p.UserRules,
-		ControllerSecret:      p.ControllerSecret,
-		Mode:                  p.Mode,
-		Strategy:              p.Strategy,
-		RuleProfile:           p.RuleProfile,
-		SelectedNode:          strings.TrimSpace(p.SelectedNode),
-		PetWindow:             p.PetWindow,
+		SettingsVersion:      p.SettingsVersion,
+		SubscriptionURL:      p.SubscriptionURL,
+		LocalSubscriptionURL: strings.TrimSpace(p.SubscriptionURL),
+		Subscriptions:        p.Subscriptions,
+		ActiveSubscriptionID: strings.TrimSpace(p.ActiveSubscriptionID),
+		FavoriteNodes:        p.FavoriteNodes,
+		UserRules:            p.UserRules,
+		ControllerSecret:     p.ControllerSecret,
+		Mode:                 p.Mode,
+		Strategy:             p.Strategy,
+		RuleProfile:          p.RuleProfile,
+		SelectedNode:         strings.TrimSpace(p.SelectedNode),
+		PetWindow:            p.PetWindow,
 		FeatureSettings: FeatureSettings{
 			SystemProxyEnabled:               systemProxyEnabled,
 			AdBlockEnabled:                   adBlockEnabled,
@@ -639,7 +656,6 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 	p := persistedSettings{
 		SettingsVersion:                  v.SettingsVersion,
 		SubscriptionURL:                  v.LocalSubscriptionURL,
-		RemoteSubscriptionURL:            v.RemoteSubscriptionURL,
 		Subscriptions:                    v.Subscriptions,
 		ActiveSubscriptionID:             v.ActiveSubscriptionID,
 		FavoriteNodes:                    v.FavoriteNodes,
@@ -709,11 +725,13 @@ func defaultSettings() AppSettings {
 	}, currentSettingsVersion)
 }
 
-func resetPreferenceInput(preserveRuleProfile bool) AppSettingsInput {
+func resetPreferenceInput() AppSettingsInput {
 	def := defaultFeatureSettings()
 	mode := "rule"
-	in := AppSettingsInput{
+	ruleProfile := "ruleset"
+	return AppSettingsInput{
 		Mode:                             &mode,
+		RuleProfile:                      &ruleProfile,
 		SystemProxyEnabled:               &def.SystemProxyEnabled,
 		AdBlockEnabled:                   &def.AdBlockEnabled,
 		TUNEnabled:                       &def.TUNEnabled,
@@ -729,11 +747,6 @@ func resetPreferenceInput(preserveRuleProfile bool) AppSettingsInput {
 		DelayTestTarget:                  &def.DelayTestTarget,
 		DelayTestTimeoutMs:               &def.DelayTestTimeoutMs,
 	}
-	if !preserveRuleProfile {
-		ruleProfile := "ruleset"
-		in.RuleProfile = &ruleProfile
-	}
-	return in
 }
 
 func normalizeFavoriteNodes(items []string) []string {
@@ -859,7 +872,6 @@ func normalizeSubscriptionProfiles(in []SubscriptionProfile, localSub, activeID 
 
 func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 	localSub := strings.TrimSpace(v.LocalSubscriptionURL)
-	remoteSub := strings.TrimSpace(v.RemoteSubscriptionURL)
 	secret := v.ControllerSecret
 	if len(secret) < 16 {
 		secret = randomHex(16)
@@ -873,9 +885,7 @@ func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 		strategy = "auto"
 	}
 	ruleProfile := v.RuleProfile
-	if remoteSub != "" && origVersion >= 0 && origVersion < remoteRuleOwnershipMigrationVer {
-		ruleProfile = "ruleset"
-	} else if origVersion < 0 && ruleProfile == "smart" {
+	if origVersion < 0 && ruleProfile == "smart" {
 		ruleProfile = "subscription"
 	} else if ruleProfile != "ruleset" && ruleProfile != "subscription" {
 		ruleProfile = "ruleset"
@@ -910,12 +920,11 @@ func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 	}
 	subs, activeID, syncedURL := normalizeSubscriptionProfiles(v.Subscriptions, localSub, strings.TrimSpace(v.ActiveSubscriptionID))
 	return AppSettings{
-		SettingsVersion:       currentSettingsVersion,
-		SubscriptionURL:       syncedURL,
-		LocalSubscriptionURL:  syncedURL,
-		RemoteSubscriptionURL: "",
-		Subscriptions:         subs,
-		ActiveSubscriptionID:  activeID,
+		SettingsVersion:      currentSettingsVersion,
+		SubscriptionURL:      syncedURL,
+		LocalSubscriptionURL: syncedURL,
+		Subscriptions:        subs,
+		ActiveSubscriptionID: activeID,
 		FavoriteNodes:         normalizeFavoriteNodes(v.FavoriteNodes),
 		UserRules:             normalizeUserRules(v.UserRules),
 		ControllerSecret:      secret,

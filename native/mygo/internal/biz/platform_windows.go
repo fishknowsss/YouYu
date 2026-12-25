@@ -40,6 +40,8 @@ func isRetryableRenameError(err error) bool {
 		errors.Is(err, os.ErrPermission)
 }
 
+var errLegacyBusy = errors.New("请先在旧版中关闭代理并退出，再启动新版")
+
 // The Windows 1.x single-instance lock is scoped to the user data directory.
 // Create only a transient file we own. Never truncate, delete or follow a
 // pre-existing lock. Holding a stale file read-only also excludes a new writer.

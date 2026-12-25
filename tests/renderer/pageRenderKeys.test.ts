@@ -96,12 +96,6 @@ describe('renderer page render keys', () => {
     expect(
       getSettingsRenderKey({
         ...snapshot,
-        cloudEnabled: !snapshot.cloudEnabled
-      })
-    ).not.toBe(baseKey);
-    expect(
-      getSettingsRenderKey({
-        ...snapshot,
         openAtLogin: !snapshot.openAtLogin
       })
     ).not.toBe(baseKey);
@@ -139,17 +133,6 @@ describe('renderer page render keys', () => {
       getSettingsRenderKey({
         ...snapshot,
         network: { ...snapshot.network, mixedPort: 7890, lanAddresses: ['192.168.1.24'] }
-      })
-    ).not.toBe(baseKey);
-    expect(
-      getSettingsRenderKey({
-        ...snapshot,
-        trafficIdentity: {
-          userId: 'user-1',
-          deviceId: 'device-1',
-          name: '测试用户',
-          registeredAt: '2026-08-11T00:00:00.000Z'
-        }
       })
     ).not.toBe(baseKey);
     expect(

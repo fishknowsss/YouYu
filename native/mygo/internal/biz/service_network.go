@@ -224,12 +224,10 @@ func (s *Service) rebindLocked(ctx context.Context) error {
 	defer s.notifyDesktop()
 	settings, err := s.settings.Read()
 	if err == nil && settings.TUNEnabled {
-		snap := s.cloud.Load().active()
-		target := withCloudConfig(settings, snap)
-		if target.EffectiveSourceKey() != s.mihomo.LoadedSubscriptionURL() {
+		if settings.EffectiveSourceKey() != s.mihomo.LoadedSubscriptionURL() {
 			err = errors.New("订阅已变化，请先刷新")
 		} else {
-			err = s.reloadSubscription(opCtx, target, snap.Config, currentSubscription, nil, nil)
+			err = s.reloadSubscription(opCtx, settings, nil, currentSubscription, nil, nil)
 		}
 	}
 	if err == nil && settings.SystemProxyEnabled {

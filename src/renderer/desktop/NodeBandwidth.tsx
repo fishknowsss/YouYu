@@ -127,8 +127,6 @@ export function BandwidthResults({ snapshot, children }: { snapshot: AppSnapshot
       getEffectiveSubscriptionSourceKey(snapshot),
       snapshot.activeSubscriptionId,
       snapshot.subscriptionRevision,
-      snapshot.trafficIdentity?.userId,
-      snapshot.trafficIdentity?.deviceId,
       snapshot.features.tunEnabled
     ])
   );

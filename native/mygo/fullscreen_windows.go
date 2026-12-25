@@ -28,9 +28,9 @@ type monitorInfo struct {
 	Flags        uint32
 }
 type coveringWindow struct {
-	pet, notice, shell, monitor uintptr
-	bounds                      physicalRect
-	covered                     bool
+	pet, shell, monitor uintptr
+	bounds              physicalRect
+	covered             bool
 }
 
 func coversDisplay(frame, screen physicalRect) bool {
@@ -53,11 +53,7 @@ func fullscreenOnPetDisplay(pet uintptr) bool {
 		return false
 	}
 	shell, _, _ := getShellWindow.Call()
-	var notice uintptr
-	if nw := desktop.noticeWindow(); nw != nil {
-		notice = nw.NativeHandle()
-	}
-	probe := coveringWindow{pet: pet, notice: notice, shell: shell, monitor: monitor, bounds: info.Bounds}
+	probe := coveringWindow{pet: pet, shell: shell, monitor: monitor, bounds: info.Bounds}
 	// EnumWindows returns zero on our intentional early exit.
 	_ = windows.EnumWindows(inspectCoveringWindow, unsafe.Pointer(&probe))
 	return probe.covered
@@ -84,7 +80,7 @@ func (p *coveringWindow) consider(hwnd windows.HWND) bool {
 		cloaked             = 14
 	)
 	h := uintptr(hwnd)
-	if h == p.pet || h == p.notice || h == p.shell || !windows.IsWindowVisible(hwnd) {
+	if h == p.pet || h == p.shell || !windows.IsWindowVisible(hwnd) {
 		return false
 	}
 	if minimized, _, _ := isIconic.Call(h); minimized != 0 {

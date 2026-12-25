@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { liveBusiness } from '../../src/renderer/desktop/business';
-import { businessOperations, toDesktopNoticeSnapshot } from '../../src/shared/ipc';
+import { businessOperations } from '../../src/shared/ipc';
 import type { ConnectivityProgress, NodeTestProgress } from '../../src/shared/ipc';
 
 function deferred() {
@@ -239,30 +239,6 @@ describe('desktop business API', () => {
     });
   });
 
-  it('keeps acknowledgeUserNotice out of snapshot stream so concurrent repair/start is never dropped', async () => {
-    const slowRepair = deferred();
-    const call = vi.fn((name: string) => {
-      if (name === 'repair') return slowRepair.promise;
-      if (name === 'acknowledgeUserNotice')
-        return Promise.resolve({ traffic: {}, status: 'failed', userNotice: undefined });
-      return Promise.resolve({ traffic: {}, status: 'running' });
-    });
-    const api = liveBusiness(call, dispose);
-    const receive = vi.fn();
-    api.onSnapshotUpdated(receive);
-
-    const repairing = api.repair();
-    const acked = await api.acknowledgeUserNotice(9);
-    expect(acked).toEqual({ traffic: {}, status: 'failed', userNotice: undefined });
-    // Notice ack must not broadcast to snapshot listeners (which would bump snapshotGeneration).
-    expect(receive).not.toHaveBeenCalled();
-
-    slowRepair.resolve({ traffic: {}, status: 'running', userNotice: undefined });
-    await repairing;
-    expect(receive).toHaveBeenCalledOnce();
-    expect(receive).toHaveBeenCalledWith({ traffic: {}, status: 'running', userNotice: undefined });
-  });
-
   it('exposes classified main operations and keeps native and auxiliary controls separate', async () => {
     const call = vi.fn(async () => ({ mbps: 21 }));
     const api = liveBusiness(call, dispose);
@@ -274,13 +250,13 @@ describe('desktop business API', () => {
       'resumeNetwork',
       'startPetDrag',
       'reopenService',
-      'publishNotice'
+      'publishNotice',
+      'setCloudEnabled',
+      'registerTrafficIdentity'
     ])
       expect(api).not.toHaveProperty(method);
     await expect(api.testNodeBandwidth('日本 1', 4)).resolves.toEqual({ mbps: 21 });
     expect(call).toHaveBeenCalledWith('testNodeBandwidth', ['日本 1', 4]);
-    const snapshot = { userNotice: undefined, subscriptionUrl: 'secret', traffic: {}, deviceKey: 'private' };
-    expect(Object.keys(toDesktopNoticeSnapshot(snapshot))).toEqual(['userNotice']);
   });
 
   it('delivers the newest snapshot, ignores stale replies and detaches on navigation', async () => {

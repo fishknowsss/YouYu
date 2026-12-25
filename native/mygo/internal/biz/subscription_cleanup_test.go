@@ -306,24 +306,12 @@ func TestSubscriptionCleanupWaitsForKnownOwnersAndInstallation(t *testing.T) {
 	if _, err := newSubscriptionUserinfoStore(dir).Set(source, &SubscriptionUserinfo{Total: new(int64(12))}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	pref := filepath.Join(dir, "cloud.json")
-	if err := os.WriteFile(pref, []byte("unreadable"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	check := func(keep bool) {
 		t.Helper()
 		_, err := os.Stat(path)
 		if keep && err != nil || !keep && !os.IsNotExist(err) || (newSubscriptionUserinfoStore(dir).Get(source) != nil) != keep {
 			t.Fatal("wrong cleanup decision", keep, err)
 		}
-	}
-	unknown := cloudTestService(t, dir, "")
-	if err := unknown.Close(); err != nil {
-		t.Fatal(err)
-	}
-	check(true)
-	if err := os.Remove(pref); err != nil {
-		t.Fatal(err)
 	}
 	s, err := NewService(Options{DataDir: dir, Platform: testPlatform(), DeferSettingsUpgrade: true})
 	if err != nil {

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  cloudConnectionHelp,
   createErrorMessage,
   createNoticeMessage,
   createSuccessMessage,
@@ -26,11 +25,6 @@ describe('user-facing copy', () => {
       tone: 'error',
       repairable: true
     });
-    expect(createErrorMessage(cloudConnectionHelp)).toEqual({
-      text: cloudConnectionHelp,
-      tone: 'error',
-      repairable: false
-    });
   });
 
   it('maps expected cancellations to non-error neutral messages and real errors to error messages', () => {
@@ -48,11 +42,6 @@ describe('user-facing copy', () => {
       text: '先填写订阅地址',
       tone: 'error',
       repairable: true
-    });
-    expect(toActionMessageFromError(new Error(cloudConnectionHelp))).toEqual({
-      text: cloudConnectionHelp,
-      tone: 'error',
-      repairable: false
     });
     expect(toDiagnosticActionMessage('日本节点均不可用，已自动切换至美国节点')).toEqual({
       text: '日本节点均不可用，已自动切换至美国节点',
@@ -78,7 +67,7 @@ describe('user-facing copy', () => {
   });
 
   it('keeps already-Chinese messages and strips English tails from lastError', () => {
-    expect(toUserFacingDiagnostic('请先同步云端配置')).toBe('请先同步云端配置');
+    expect(toUserFacingDiagnostic('请先填写订阅地址')).toBe('请先填写订阅地址');
     expect(toUserFacingDiagnostic('启动失败: mihomo controller not ready on 127.0.0.1:9090')).toBe('启动失败');
     expect(
       toUserFacingDiagnostic(

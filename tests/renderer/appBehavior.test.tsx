@@ -6,7 +6,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/renderer/App';
 import {
-  createActionMessage,
   createNoticeMessage,
   createSuccessMessage,
   emptyActionMessage,
@@ -14,8 +13,6 @@ import {
 } from '../../src/renderer/actionMessages';
 import { getActionErrorMessage, withTimeout } from '../../src/renderer/appActions';
 import type { AppSnapshot, NodeTestChange, NodeDelayResult } from '../../src/shared/ipc';
-import { CloudTab } from '../../src/renderer/components/settings/CloudTab';
-import { CloudConfigForm } from '../../src/renderer/desktop/CloudForms';
 import { PowerButton } from '../../src/renderer/desktop/PowerButton';
 import { AppShell } from '../../src/renderer/components/AppShell';
 import { type AppController, useAppController } from '../../src/renderer/hooks/useAppController';
@@ -85,8 +82,6 @@ describe('renderer action behavior', () => {
 
     expect(getActionErrorMessage(timeoutError)).toBe('修复超时');
     expect(getActionErrorMessage(new Error('operation timed out'))).toBe('操作超时');
-    expect(getActionErrorMessage(new Error('remote config sync required'))).toBe('请先同步云端配置');
-    expect(getActionErrorMessage(new Error('remote config update failed: 403'))).toBe('此账号未获配置修改权限');
   });
 
   async function runQuickStart(save: () => Promise<AppSnapshot>) {
@@ -146,161 +141,6 @@ describe('renderer action behavior', () => {
     expect(api.saveSettings).not.toHaveBeenCalled();
     expect(api.repair).not.toHaveBeenCalled();
     expect(api.start).toHaveBeenCalledOnce();
-  });
-
-  it('keeps registration single-flight across rapid duplicate submissions', async () => {
-    const snapshot = createRegisteredRendererSnapshot();
-    const firstRegistration = deferred<AppSnapshot>();
-    const registerTrafficIdentity = vi
-      .fn()
-      .mockImplementationOnce(() => firstRegistration.promise)
-      .mockResolvedValueOnce(snapshot);
-    const api = {
-      getSnapshot: vi.fn(async () => snapshot),
-      registerTrafficIdentity,
-      onSnapshotUpdated: vi.fn(() => () => undefined),
-      cancelOperation: vi.fn(async () => undefined)
-    } as unknown as NonNullable<Window['youyu']>;
-    Object.defineProperty(window, 'youyu', { configurable: true, value: api });
-    const container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
-    let controller: AppController | undefined;
-
-    function RegistrationControllerProbe() {
-      controller = useAppController();
-      return <output data-busy={String(controller.busy)}>{controller.busyLabel}</output>;
-    }
-
-    await act(async () => root?.render(<RegistrationControllerProbe />));
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    let firstSubmission: Promise<boolean> | undefined;
-    await act(async () => {
-      firstSubmission = controller?.registerTrafficIdentity({ name: 'Alice', passphrase: 'secret' });
-      await controller?.registerTrafficIdentity({ name: 'Alice', passphrase: 'secret' });
-      await Promise.resolve();
-    });
-
-    expect(registerTrafficIdentity).toHaveBeenCalledOnce();
-    expect(container.querySelector('output')?.getAttribute('data-busy')).toBe('true');
-    expect(container.querySelector('output')?.textContent).toBe('登记中');
-
-    await act(async () => {
-      firstRegistration.resolve(snapshot);
-      await firstSubmission;
-    });
-    expect(container.querySelector('output')?.getAttribute('data-busy')).toBe('false');
-
-    await act(async () => {
-      await controller?.registerTrafficIdentity({ name: 'Alice', passphrase: 'secret' });
-    });
-    expect(registerTrafficIdentity).toHaveBeenCalledTimes(2);
-  });
-
-  it('connects locally only after an explicit, successful opt-out with no usable policy', async () => {
-    const state: AppSnapshot = { ...createRegisteredRendererSnapshot(), status: 'stopped', remoteConfigReady: false };
-    const local = { ...state, cloudEnabled: false, trafficIdentity: undefined };
-    const api = {
-      getSnapshot: vi.fn(async () => state),
-      onSnapshotUpdated: vi.fn(() => () => undefined),
-      setCloudEnabled: vi.fn(async () => local).mockRejectedValueOnce(new Error('无法保存云服务偏好')),
-      start: vi.fn(async () => ({ ...local, status: 'running' as const }))
-    };
-    window.history.replaceState({}, '', '/?mode=advanced&page=settings');
-    Object.defineProperty(window, 'youyu', { configurable: true, value: api });
-    const container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
-    await act(async () => root?.render(<App />));
-    expect(container.textContent).not.toContain('本机连接');
-    await act(async () => clickVersionEntry(container.querySelector<HTMLButtonElement>('.version-chip')));
-    expect(container.querySelector('.cloud-local-choice')?.textContent).toContain('停用云服务');
-    expect(api.setCloudEnabled).not.toHaveBeenCalled();
-    await act(async () => findAction(container, '本机连接').click());
-    expect(api.start).not.toHaveBeenCalled();
-    expect(container.querySelector('.cloud-status')?.textContent).toContain('无法保存');
-    await act(async () => findAction(container, '本机连接').click());
-    expect(api.setCloudEnabled).toHaveBeenLastCalledWith(false);
-    expect(api.start).toHaveBeenCalledOnce();
-    expect(container.querySelector('.settings-cloud-tab')).toBeNull();
-  });
-
-  it('allows opt-out during a slow sync and retains the newer pending state', async () => {
-    const snapshot = createRegisteredRendererSnapshot();
-    const sync = deferred<AppSnapshot>();
-    const disable = deferred<AppSnapshot>();
-    const api = {
-      getSnapshot: vi.fn(async () => snapshot),
-      syncRemoteConfig: vi.fn(() => sync.promise),
-      setCloudEnabled: vi.fn(() => disable.promise),
-      onSnapshotUpdated: vi.fn(() => () => undefined),
-      cancelOperation: vi.fn(async () => true)
-    };
-    window.history.replaceState({}, '', '/?mode=advanced&page=settings');
-    Object.defineProperty(window, 'youyu', { configurable: true, value: api });
-    const container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
-    await act(async () => root?.render(<App />));
-    await act(async () => clickVersionEntry(container.querySelector<HTMLButtonElement>('.version-chip')));
-    const cloudTab = container.querySelector<HTMLElement>('.settings-cloud-tab');
-    expect(cloudTab).toBeTruthy();
-    const cloudAction = (label: string) => findAction(cloudTab!, label);
-    await act(async () => cloudAction('同步').click());
-    expect(cloudAction('同步').disabled).toBe(true);
-    expect(cloudAction('切换用户').disabled).toBe(true);
-    expect(cloudAction('停用').disabled).toBe(false);
-    await act(async () => cloudAction('停用').click());
-    expect(api.setCloudEnabled).toHaveBeenCalledWith(false);
-    expect(cloudAction('停用').disabled).toBe(true);
-    await act(async () => sync.reject(new Error('取消同步')));
-    expect(container.querySelector('.cloud-status')?.textContent).toBe('停用中');
-    expect(cloudAction('停用').disabled).toBe(true);
-    expect(api.getSnapshot).toHaveBeenCalledOnce();
-    await act(async () => disable.resolve({ ...snapshot, cloudEnabled: false }));
-    expect(container.querySelector('.settings-cloud-tab')).toBeNull();
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('常规');
-  });
-
-  it('keeps the successful sync message out of the home diagnostics panel', async () => {
-    vi.useFakeTimers();
-    window.history.replaceState({}, '', '/?mode=advanced&page=settings');
-    const snapshot = createRegisteredRendererSnapshot();
-    snapshot.remoteConfigReady = true;
-    const api = {
-      getSnapshot: vi.fn(async () => snapshot),
-      syncRemoteConfig: vi.fn(async () => snapshot),
-      onSnapshotUpdated: vi.fn(() => () => undefined),
-      cancelOperation: vi.fn(async () => undefined)
-    } as unknown as NonNullable<Window['youyu']>;
-    Object.defineProperty(window, 'youyu', { configurable: true, value: api });
-    const container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
-
-    await act(async () => root?.render(<App />));
-    await act(async () => Promise.resolve());
-    await act(async () => clickVersionEntry(container.querySelector<HTMLButtonElement>('.version-chip')));
-    const syncButton = findAction(container.querySelector<HTMLElement>('.settings-cloud-tab')!, '同步');
-    await act(async () => syncButton.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    expect(api.syncRemoteConfig).toHaveBeenCalledOnce();
-    expect(container.querySelector('.cloud-status')?.textContent).toBe('已同步');
-
-    await act(async () => {
-      const homeButton = [...container.querySelectorAll('.nav-list button')].find(
-        (button) => button.textContent === '首页'
-      );
-      homeButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-    expect(container.querySelector('.diagnostics-status')?.textContent ?? '').not.toContain('已同步');
-
-    await act(async () => vi.advanceTimersByTimeAsync(4000));
-
-    expect(container.querySelector('.diagnostics-status')?.textContent ?? '').not.toContain('已同步');
   });
 
   it.each([
@@ -437,111 +277,6 @@ describe('renderer action behavior', () => {
     expect(container.querySelector('.easy-shell')).toBeNull();
   });
 
-  it('navigates directly to the unified cloud settings tab after seven version clicks', async () => {
-    window.history.replaceState({}, '', '/?mode=advanced&page=home');
-    const snapshot = createRegisteredRendererSnapshot();
-    const api = {
-      getSnapshot: vi.fn(async () => snapshot),
-      onSnapshotUpdated: vi.fn(() => () => undefined),
-      cancelOperation: vi.fn(async () => undefined)
-    } as unknown as NonNullable<Window['youyu']>;
-    Object.defineProperty(window, 'youyu', { configurable: true, value: api });
-    const container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
-
-    await act(async () => root?.render(<App />));
-    await act(async () => Promise.resolve());
-    const versionEntry = container.querySelector<HTMLButtonElement>('.version-chip');
-    expect(versionEntry).toBeTruthy();
-
-    await act(async () => clickVersionEntry(versionEntry));
-
-    expect(container.querySelector('dialog')).toBeNull();
-    expect(container.querySelector('.settings-workspace')).toBeTruthy();
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('云服务');
-    expect(container.querySelector('.settings-cloud-tab')?.textContent).toContain('测试用户');
-    expect(container.querySelector('.app-shell')?.hasAttribute('inert')).toBe(false);
-  });
-
-  it('offers a pending registration only after opt-in and prompts for the passphrase', async () => {
-    window.history.replaceState({}, '', '/?mode=advanced');
-    const snapshot = {
-      ...createRegisteredRendererSnapshot(),
-      cloudEnabled: true,
-      trafficIdentity: undefined,
-      registrationDraft: { name: '旧用户', deviceName: '旧设备' }
-    };
-    const registerTrafficIdentity = vi.fn();
-    Object.defineProperty(window, 'youyu', {
-      configurable: true,
-      value: { getSnapshot: async () => snapshot, onSnapshotUpdated: () => () => {}, registerTrafficIdentity }
-    });
-    const container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
-    await act(async () => root?.render(<App />));
-    await act(async () => clickVersionEntry(container.querySelector<HTMLButtonElement>('.version-chip')));
-    expect(container.querySelector<HTMLInputElement>('input[name=name]')?.value).toBe('旧用户');
-    expect(container.querySelector<HTMLInputElement>('input[name=device-name]')?.value).toBe('旧设备');
-    const password = container.querySelector<HTMLInputElement>('input[name=registration-passphrase]');
-    expect(password?.value).toBe('');
-    expect(document.activeElement).toBe(password);
-    expect(registerTrafficIdentity).not.toHaveBeenCalled();
-  });
-
-  it('keeps the cloud user switch open and marks a rejected switch as an error', async () => {
-    window.history.replaceState({}, '', '/?mode=advanced&page=settings');
-    const snapshot = createRegisteredRendererSnapshot();
-    const registerTrafficIdentity = vi.fn(async () => {
-      throw new Error('traffic activation failed: 403');
-    });
-    const api = {
-      getSnapshot: vi.fn(async () => snapshot),
-      onSnapshotUpdated: vi.fn(() => () => undefined),
-      cancelOperation: vi.fn(async () => undefined),
-      registerTrafficIdentity
-    } as unknown as NonNullable<Window['youyu']>;
-    Object.defineProperty(window, 'youyu', { configurable: true, value: api });
-    const container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
-
-    await act(async () => root?.render(<App />));
-    await act(async () => Promise.resolve());
-    await act(async () => clickVersionEntry(container.querySelector<HTMLButtonElement>('.version-chip')));
-
-    await act(async () => findAction(container, '切换用户').click());
-    const username = container.querySelector<HTMLInputElement>('input[name="name"]')!;
-    expect(username.value).toBe('');
-    expect(document.activeElement).toBe(username);
-    await act(async () => setControlledInputValue(username, '其他用户'));
-    const passphrase = container.querySelector<HTMLInputElement>('input[name="registration-passphrase"]')!;
-    await act(async () => {
-      setControlledInputValue(passphrase, 'wrong-passphrase');
-    });
-    const switchButton = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (button) => button.textContent === '切换'
-    );
-    expect(switchButton?.disabled).toBe(false);
-
-    await act(async () => {
-      switchButton?.click();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    expect(registerTrafficIdentity).toHaveBeenCalledOnce();
-    expect(container.querySelector('.settings-cloud-tab')).toBeTruthy();
-    const status = container.querySelector('.cloud-status');
-    expect(status?.classList.contains('is-error')).toBe(true);
-    expect(status?.textContent).toContain('口令不对');
-    expect(username.value).toBe('其他用户');
-    await act(async () => findAction(container, '取消').click());
-    expect(container.querySelector('.cloud-account')?.textContent).toContain('测试用户');
-    expect(container.querySelector('input[name="registration-passphrase"]')).toBeNull();
-  });
-
   it('follows new diagnostics only while the reader remains at the bottom', async () => {
     window.history.replaceState({}, '', '/?mode=advanced');
     const snapshot = createRegisteredRendererSnapshot();
@@ -593,7 +328,6 @@ describe('renderer action behavior', () => {
 
 function createRegisteredRendererSnapshot(): AppSnapshot {
   return {
-    cloudEnabled: true,
     status: 'running',
     currentNode: '自动选择',
     nodes: [],
@@ -630,16 +364,7 @@ function createRegisteredRendererSnapshot(): AppSnapshot {
       totalDownload: 0,
       todayUpload: 0,
       todayDownload: 0,
-      pendingUpload: 0,
-      pendingDownload: 0,
-      nodeUsage: {},
-      reportStatus: 'idle'
-    },
-    trafficIdentity: {
-      userId: 'user-1',
-      deviceId: 'device-1',
-      name: '测试用户',
-      registeredAt: '2026-07-15T00:00:00.000Z'
+      nodeUsage: {}
     },
     subscriptionUrl: 'https://example.com/subscription',
     subscriptions: [],
@@ -666,144 +391,8 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function setControlledInputValue(input: HTMLInputElement, value: string): void {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-  setter?.call(input, value);
-  input.dispatchEvent(new Event('input', { bubbles: true }));
-}
-
-function clickVersionEntry(entry: HTMLButtonElement | null | undefined): void {
-  for (let count = 0; count < 7; count += 1) entry?.click();
-}
-
-describe('optional cloud settings tab', () => {
-  const props = () => ({
-    busy: false,
-    message: emptyActionMessage,
-    snapshot: { ...createRegisteredRendererSnapshot(), trafficIdentity: undefined },
-    onRegister: vi.fn(async () => true),
-    onEnable: vi.fn(async () => true),
-    onUseLocal: vi.fn(async () => undefined),
-    onSaveConfig: vi.fn(async () => true),
-    onSync: vi.fn(async () => true),
-    onCancel: vi.fn()
-  });
-  it('exposes no account, sync action or form before opting in', () => {
-    const p = props();
-    const html = renderToStaticMarkup(
-      <CloudTab {...p} snapshot={{ ...createRegisteredRendererSnapshot(), cloudEnabled: false }} />
-    );
-    expect(html).toContain('>启用</button>');
-    expect(html).not.toContain('测试用户');
-    expect(html).not.toContain('>同步</button>');
-    expect(html).not.toContain('<form');
-  });
-  it('provides a labelled form with name, optional device and password after opting in', async () => {
-    const p = props();
-    const container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
-    await act(async () => root?.render(<CloudTab {...p} />));
-    expect(container.querySelector('dialog')).toBeNull();
-    expect(container.querySelectorAll('input[required]')).toHaveLength(2);
-    expect(container.querySelector<HTMLInputElement>('[name="device-name"]')?.maxLength).toBe(80);
-    expect(container.querySelector<HTMLInputElement>('[name="registration-passphrase"]')?.maxLength).toBe(512);
-    expect(container.querySelector('[type="password"]')?.getAttribute('autocomplete')).toBe('off');
-    const name = container.querySelector<HTMLInputElement>('[name="name"]')!;
-    expect(document.activeElement).toBe(name);
-    await act(async () => setControlledInputValue(name, '测试'));
-    expect(findAction(container, '登记').disabled).toBe(true);
-    await act(async () =>
-      setControlledInputValue(container.querySelector<HTMLInputElement>('[type="password"]')!, 'test')
-    );
-    expect(findAction(container, '登记').disabled).toBe(false);
-    await act(async () => findAction(container, '登记').click());
-    expect(p.onRegister).toHaveBeenCalledWith({ name: '测试', passphrase: 'test', deviceName: undefined });
-    expect(name.value).toBe('');
-  });
-  it('keeps progress in an atomic live region and prevents duplicate actions', () => {
-    const p = props();
-    const html = renderToStaticMarkup(<CloudTab {...p} busy message={createActionMessage('登记中', 'neutral')} />);
-    expect(html).toContain('aria-busy="true"');
-    expect(html).toContain('aria-live="polite" aria-atomic="true">登记中');
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>登记<\/button>/);
-  });
-
-  it('recognizes active manual node subscriptions in CloudTab local fallback choice', () => {
-    const p = props();
-    const manualSnapshot: AppSnapshot = {
-      ...createRegisteredRendererSnapshot(),
-      status: 'stopped',
-      remoteConfigReady: false,
-      subscriptionUrl: '',
-      activeSubscriptionId: 'manual-1',
-      subscriptions: [
-        { id: 'manual-1', name: '自建节点', kind: 'manual', nodeLinks: 'vless://demo@example.com:443#JP' }
-      ]
-    };
-    const html = renderToStaticMarkup(<CloudTab {...p} snapshot={manualSnapshot} />);
-    expect(html).toContain('使用本机订阅将停用云服务。');
-    expect(html).toContain('>本机连接</button>');
-  });
-
-  it('refreshes CloudConfigForm on remote sync when clean, and protects unsaved drafts when dirty', async () => {
-    const base: AppSnapshot = {
-      ...createRegisteredRendererSnapshot(),
-      remoteConfigReady: true,
-      canEditManagedConfig: true,
-      remoteSubscriptionUrl: 'https://cloud.example.com/v1',
-      cloudRuleProfile: 'ruleset',
-      configUpdatedAt: '2026-08-01T00:00:00.000Z'
-    };
-    const onSave = vi.fn(async () => true);
-    const container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
-
-    await act(async () =>
-      root?.render(<CloudConfigForm snapshot={base} busy={false} onSave={onSave} onBack={vi.fn()} />)
-    );
-    const urlInput = container.querySelector<HTMLInputElement>('input[name="cloud-subscription"]')!;
-    expect(urlInput.value).toBe('https://cloud.example.com/v1');
-
-    // Clean form updates automatically when remote sync arrives
-    await act(async () =>
-      root?.render(
-        <CloudConfigForm
-          snapshot={{
-            ...base,
-            remoteSubscriptionUrl: 'https://cloud.example.com/v2',
-            cloudRuleProfile: 'subscription',
-            configUpdatedAt: '2026-08-01T00:05:00.000Z'
-          }}
-          busy={false}
-          onSave={onSave}
-          onBack={vi.fn()}
-        />
-      )
-    );
-    expect(urlInput.value).toBe('https://cloud.example.com/v2');
-
-    // Once user edits draft, another remote sync must NOT overwrite the draft
-    await act(async () => setControlledInputValue(urlInput, 'https://cloud.example.com/draft'));
-    await act(async () =>
-      root?.render(
-        <CloudConfigForm
-          snapshot={{
-            ...base,
-            remoteSubscriptionUrl: 'https://cloud.example.com/v3',
-            configUpdatedAt: '2026-08-01T00:10:00.000Z'
-          }}
-          busy={false}
-          onSave={onSave}
-          onBack={vi.fn()}
-        />
-      )
-    );
-    expect(urlInput.value).toBe('https://cloud.example.com/draft');
-  });
-
-  it('keeps the background inert when the cloud dialog is modal', async () => {
+describe('app shell navigation and inert state', () => {
+  it('keeps the background inert when an overlay is modal', async () => {
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -837,27 +426,22 @@ describe('optional cloud settings tab', () => {
     expect(currentItems[0]?.textContent).toBe('设置');
   });
 
-  it('uses the advanced version chip as the sole cloud entry', async () => {
-    const onCloudRequest = vi.fn();
+  it('renders the advanced version chip as a static label without cloud entry', async () => {
     const container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
     await act(async () =>
       root?.render(
-        <AppShell page="settings" usageMode="advanced" onPageChange={() => undefined} onCloudRequest={onCloudRequest}>
+        <AppShell page="settings" usageMode="advanced" onPageChange={() => undefined}>
           <main>设置内容</main>
         </AppShell>
       )
     );
 
-    const entry = container.querySelector<HTMLButtonElement>('.version-chip');
-    expect(entry?.tagName).toBe('BUTTON');
+    const entry = container.querySelector<HTMLElement>('.version-chip');
+    expect(entry?.tagName).toBe('SPAN');
     expect(entry?.getAttribute('aria-label')).toContain('当前版本 v');
     expect(entry?.getAttribute('aria-label')).not.toContain('重新登记');
-    for (let count = 0; count < 6; count += 1) entry?.click();
-    expect(onCloudRequest).not.toHaveBeenCalled();
-    entry?.click();
-    expect(onCloudRequest).toHaveBeenCalledOnce();
   });
 });
 
@@ -1189,37 +773,6 @@ describe('advanced home diagnostics', () => {
 
     expect(container.querySelector('.status-badge')?.textContent).toBe('待恢复网络');
     expect(container.querySelector('.power-button')?.textContent).toContain('重试恢复');
-  });
-
-  it('routes cloud tab sync errors and success to the cloud status line', async () => {
-    const snapshot = createRegisteredRendererSnapshot();
-    const syncRemoteConfig = vi
-      .fn()
-      .mockRejectedValueOnce(new Error('无法连接远端配置'))
-      .mockResolvedValueOnce(snapshot);
-    const api = {
-      getSnapshot: vi.fn(async () => snapshot),
-      syncRemoteConfig,
-      onSnapshotUpdated: vi.fn(() => () => undefined),
-      cancelOperation: vi.fn(async () => true)
-    };
-    window.history.replaceState({}, '', '/?mode=advanced&page=settings&tab=cloud');
-    Object.defineProperty(window, 'youyu', { configurable: true, value: api });
-    const container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
-    await act(async () => root?.render(<App />));
-
-    const syncButton = findAction(container.querySelector<HTMLElement>('.settings-cloud-tab')!, '同步');
-    await act(async () => syncButton.click());
-    const errorStatus = container.querySelector('.cloud-status');
-    expect(errorStatus?.classList.contains('is-error')).toBe(true);
-    expect(errorStatus?.textContent).toContain('无法连接远端配置');
-
-    await act(async () => syncButton.click());
-    const okStatus = container.querySelector('.cloud-status');
-    expect(okStatus?.classList.contains('is-error')).toBe(false);
-    expect(okStatus?.textContent).toContain('已同步');
   });
 
   it('keeps advanced home connection phases, power button state, and demo titlebar labels consistent', () => {

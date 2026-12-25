@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -52,7 +51,7 @@ func verifyCoreRecovery(check func(string, string) error, until func(string) err
 	if err := until(`return !document.documentElement.dataset.youyuTransition && !!document.querySelector(".easy-power-button")`); err != nil {
 		return err
 	}
-	if err := check("save local source", fmt.Sprintf(`const s=await window.youyu.saveSettings({subscriptionUrl:%q,ruleProfile:"subscription"},"advanced-save");return !!s.subscriptionUrl&&!s.cloudEnabled;`, checkSubscription)); err != nil {
+	if err := check("save local source", fmt.Sprintf(`const s=await window.youyu.saveSettings({subscriptionUrl:%q,ruleProfile:"subscription"},"advanced-save");return !!s.subscriptionUrl;`, checkSubscription)); err != nil {
 		return err
 	}
 	if err := until(`return !document.querySelector(".easy-onboarding-card") && document.querySelector(".easy-power-button")?.ariaLabel==="一键连接";`); err != nil {
@@ -139,7 +138,7 @@ func verifyCoreRecovery(check func(string, string) error, until func(string) err
 		}
 		fmt.Println("Native light and dark window appearance passed")
 	}
-	if err := check("stop after recovery", `const s=await window.youyu.stop();return s.status==="stopped" && !!s.subscriptionUrl && !s.cloudEnabled;`); err != nil {
+	if err := check("stop after recovery", `const s=await window.youyu.stop();return s.status==="stopped" && !!s.subscriptionUrl;`); err != nil {
 		return err
 	}
 	fmt.Println("Recovered the real core from the main window and opened settings through the native menu action")
@@ -263,7 +262,7 @@ b.scrollIntoView({block:"nearest"});b.focus();b.click();return true;`, count-1))
 	}
 	if err := check("preserved active route", `
 const s=await window.youyu.getSnapshot();
-return s.currentNode==="Local 001" && !s.cloudEnabled && document.querySelectorAll(".node.active").length===1 && document.querySelectorAll(".node-main")[1].getAttribute("aria-pressed")==="true";`); err != nil {
+return s.currentNode==="Local 001" && document.querySelectorAll(".node.active").length===1 && document.querySelectorAll(".node-main")[1].getAttribute("aria-pressed")==="true";`); err != nil {
 		return err
 	}
 	if count > 256 {
@@ -370,64 +369,6 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 	return nil
 }
 
-func checkManagedConfig(check func(string, string) error, until func(string) error, capture func(string) error) error {
-	if err := check("switch user", `Array.from(document.querySelectorAll(".cloud-actions button")).find(b=>b.textContent==="切换用户").click();return true;`); err != nil {
-		return err
-	}
-	if err := until(`return document.activeElement?.matches('.registration-form input[name="name"]:not([readonly])');`); err != nil {
-		return err
-	}
-	if err := capture("switch"); err != nil {
-		return err
-	}
-	if err := check("cancel switch", `document.querySelector(".registration-form .secondary-button").click();return true;`); err != nil {
-		return err
-	}
-	if err := until(`return !!document.querySelector(".cloud-account");`); err != nil {
-		return err
-	}
-	if err := check("device entry", `document.querySelector('[aria-label="管理本机设备"]').click();return true;`); err != nil {
-		return err
-	}
-	if err := until(`return document.querySelector('[name="device-name"]')?.value==='隔离测试机' && document.querySelector('[name="name"]').readOnly;`); err != nil {
-		return err
-	}
-	if err := capture("device"); err != nil {
-		return err
-	}
-	if err := check("cancel device edit", `document.querySelector(".registration-form .secondary-button").click();return true;`); err != nil {
-		return err
-	}
-	if err := until(`return !!document.querySelector(".cloud-account");`); err != nil {
-		return err
-	}
-	if err := check("config entry", `const b=Array.from(document.querySelectorAll(".cloud-account button")).find(b=>b.textContent==="编辑");b.click();return true;`); err != nil {
-		return err
-	}
-	if err := until(`return !!document.querySelector(".cloud-config input");`); err != nil {
-		return err
-	}
-	if err := capture("config"); err != nil {
-		return err
-	}
-	if err := check("edit cloud subscription", `const field=document.querySelector(".cloud-config input");
-Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'https://subscription.invalid/verified');
-field.dispatchEvent(new Event('input',{bubbles:true}));document.querySelectorAll(".cloud-config .mac-seg-option")[1].click();return true;`); err != nil {
-		return err
-	}
-	if err := until(`return !!document.querySelector(".cloud-config button[type=submit]:enabled");`); err != nil {
-		return err
-	}
-	if err := check("save managed", `document.querySelector(".cloud-config button[type=submit]").click();return true;`); err != nil {
-		return err
-	}
-	if err := until(`if(!document.querySelector(".cloud-account")) return false;
-const s=await window.youyu.getSnapshot();return s.remoteSubscriptionUrl==="https://subscription.invalid/verified"&&s.ruleProfile==='subscription';`); err != nil {
-		return fmt.Errorf("cloud settings not applied: %w", err)
-	}
-	return nil
-}
-
 // Sorting by latency moves a row twice during a probe.
 const fixtureRows = `const row = id => document.querySelector('.node-name-text[title="Local '+id+'"]')?.closest('.node');`
 
@@ -469,8 +410,8 @@ Array.from(document.querySelectorAll(".node .node-delay-btn .node-metric-value")
 	return check("return from node tests", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="首页").click();return true;`)
 }
 
-// Exercise the WebView bridge and the controls that actually present opt-in
-// errors and local consent. Both the proxy and the origin belong to this run.
+// Exercise the WebView bridge and local subscription rollback & forwarding.
+// Both the proxy and the origin belong to this run.
 func checkDeliveryWindow(check func(string, string) error, until func(string) error) error {
 	root := strings.TrimSuffix(checkSubscription, "/sub")
 	service.mu.Lock()
@@ -497,7 +438,7 @@ func checkDeliveryWindow(check func(string, string) error, until func(string) er
 		return nil
 	}
 
-	if err := check("baseline settings", `const s=await window.youyu.saveSettings({mode:"global",strategy:"manual",selectedNode:"Local 001"},"advanced-save");return s.status==="stopped"&&s.mode==="global"&&s.strategy==="manual"&&!s.cloudEnabled;`); err != nil {
+	if err := check("baseline settings", `const s=await window.youyu.saveSettings({mode:"global",strategy:"manual",selectedNode:"Local 001"},"advanced-save");return s.status==="stopped"&&s.mode==="global"&&s.strategy==="manual";`); err != nil {
 		return err
 	}
 	if err := check("compact delivery", `document.querySelector(".mac-mode-button").click();return true;`); err != nil {
@@ -513,7 +454,7 @@ func checkDeliveryWindow(check func(string, string) error, until func(string) er
 			return err
 		}
 	}
-	const running = `const s=await window.youyu.getSnapshot();return s.status==="running"&&!s.cloudEnabled&&s.currentNode==="Local 001"&&s.mode==="global"&&s.strategy==="manual";`
+	const running = `const s=await window.youyu.getSnapshot();return s.status==="running"&&s.currentNode==="Local 001"&&s.mode==="global"&&s.strategy==="manual";`
 	if err := check("restart original", `await window.youyu.start();`+running); err != nil {
 		return err
 	}
@@ -543,121 +484,5 @@ func checkDeliveryWindow(check func(string, string) error, until func(string) er
 	if err := until(`return !document.documentElement.dataset.youyuTransition && !!document.querySelector(".version-chip");`); err != nil {
 		return err
 	}
-
-	open := func() error {
-		if err := check("cloud entry", `const b=document.querySelector(".version-chip");for(let i=0;i<7;i++)b.click();return true;`); err != nil {
-			return err
-		}
-		return until(`return !!document.querySelector(".settings-cloud-tab");`)
-	}
-	closePanel := func() error {
-		if err := check("close opt-in", `const cancel=document.querySelector(".cloud-optin-actions .secondary-button:enabled"); if(cancel){cancel.click();return true;} Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="首页").click();return true;`); err != nil {
-			return err
-		}
-		return until(`return !document.querySelector(".settings-cloud-tab");`)
-	}
-	enable := func() error {
-		if err := open(); err != nil {
-			return err
-		}
-		return check("enable cloud", `const b=document.querySelector(".settings-cloud-tab .wide-button:enabled");if(b?.textContent!=="启用")return false;b.click();return true;`)
-	}
-	for _, suffix := range []string{"/missing", "/bad"} {
-		if err := check("store policy "+suffix, fmt.Sprintf(`const api=window.youyu;
-			await api.stop();await api.setCloudEnabled(true);
-			const policy=await api.saveCloudConfig({subscriptionUrl:%q,ruleProfile:"subscription"});
-			if(!policy.remoteConfigReady||policy.remoteSubscriptionUrl!==%q)return false;
-			await api.setCloudEnabled(false);await api.start();`, root+suffix, root+suffix)+running); err != nil {
-			return err
-		}
-		prior = engine.TestProxyURL()
-		if err := enable(); err != nil {
-			return err
-		}
-		if err := until(`const panel=document.querySelector(".settings-cloud-tab");
-			const msg=panel?.querySelector(".cloud-status")?.textContent||"";
-			return msg.includes("云服务")&&msg.includes("失败")&&!panel.textContent.includes("已同步")&&panel.querySelector(".wide-button:enabled")?.textContent==="启用";`); err != nil {
-			msg, _ := nativeEval(desktop.main, `return document.querySelector(".cloud-status")?.textContent;`)
-			return fmt.Errorf("opt-in failure %s hidden (%v): %w", suffix, msg, err)
-		}
-		if err := check("authorization after failed opt-in", running); err != nil {
-			return err
-		}
-		if err := forward(prior); err != nil {
-			return err
-		}
-		if err := closePanel(); err != nil {
-			return err
-		}
-	}
-	fmt.Println("Delivery: cached 503 and invalid subscriptions showed opt-in failure, no synced state or lost forwarding")
-
-	if err := check("stop local connection", `return (await window.youyu.stop()).status==="stopped";`); err != nil {
-		return err
-	}
-	// This directory is created by initProduct for -verify-window. Retain
-	// the detached cache and the actual account, just as after a cache loss.
-	cache := filepath.Join(dataDir, "cloud", "remote-config.json")
-	if err := os.Rename(cache, cache+".held"); err != nil {
-		return err
-	}
-	policyUnavailable.Store(true)
-	defer policyUnavailable.Store(false)
-	if err := enable(); err != nil {
-		return err
-	}
-	const choice = `const b=document.querySelector(".cloud-local-choice button:enabled");
-		const panel=document.querySelector(".settings-panel");
-		return b?.textContent==="本机连接" && !!panel && b.getBoundingClientRect().bottom<=panel.getBoundingClientRect().bottom+1 &&
-			document.querySelector(".cloud-local-choice")?.textContent.includes("停用云服务") &&
-			!document.querySelector(".settings-cloud-tab").textContent.includes("已同步");`
-	if err := until(choice); err != nil {
-		return fmt.Errorf("no explicit local choice: %w", err)
-	}
-	if err := closePanel(); err != nil {
-		return err
-	}
-	if err := check("go to home", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="首页").click();return true;`); err != nil {
-		return err
-	}
-	if err := until(`return document.querySelector(".power-button")?.textContent==="启动代理";`); err != nil {
-		return err
-	}
-	if err := check("try managed connection", `document.querySelector(".power-button").click();return true;`); err != nil {
-		return err
-	}
-	if err := until(`const el=document.querySelector("[data-cloud-choice]");return el?.textContent.includes("7 次")&&el.textContent.includes("停用云服务")&&!el.querySelector("button");`); err != nil {
-		msg, _ := nativeEval(desktop.main, `return document.querySelector(".diagnostics-status p")?.textContent;`)
-		return fmt.Errorf("missing instructions after policy failure (%v): %w", msg, err)
-	}
-	if err := check("no silent route", `const s=await window.youyu.getSnapshot();return s.status!=="running"&&s.cloudEnabled&&!!s.trafficIdentity&&!s.remoteConfigReady;`); err != nil {
-		return err
-	}
-	calls := failedPolicies.Load()
-	if calls == 0 || engine.TestProxyURL() != "" {
-		return fmt.Errorf("managed policy bypassed")
-	}
-	if err := open(); err != nil {
-		return err
-	}
-	if err := until(choice); err != nil {
-		return fmt.Errorf("no local choice after 503: %w", err)
-	}
-	if err := check("choose local connection", `document.querySelector(".cloud-local-choice button").click();return true;`); err != nil {
-		return err
-	}
-	if err := until(`return !document.querySelector(".settings-cloud-tab")&&!!document.querySelector(".power-button.running");`); err != nil {
-		return fmt.Errorf("local start not visible: %w", err)
-	}
-	if err := check("local choice preserved settings", running); err != nil {
-		return err
-	}
-	if err := forward(""); err != nil {
-		return err
-	}
-	if failedPolicies.Load() != calls {
-		return fmt.Errorf("cloud request after opt-out")
-	}
-	fmt.Println("Delivery: policy 503 blocked managed start. Visible instructions, seven clicks and explicit local choice restored forwarding")
 	return check("stop local connection", `return (await window.youyu.stop()).status==="stopped";`)
 }

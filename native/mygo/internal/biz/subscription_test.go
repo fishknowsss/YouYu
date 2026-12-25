@@ -296,28 +296,6 @@ func TestHTTPTimeoutBudgetsStayBounded(t *testing.T) {
 	if subscriptionTotalBudget >= 15*time.Second || subscriptionDirectSplitBudget >= subscriptionTotalBudget {
 		t.Fatalf("subscription budgets inverted: total=%v direct=%v", subscriptionTotalBudget, subscriptionDirectSplitBudget)
 	}
-	if cloudDirectSplitBudget >= cloudRequestBudget || cloudRequestBudget > 15*time.Second {
-		t.Fatalf("cloud budgets inverted: total=%v direct=%v", cloudRequestBudget, cloudDirectSplitBudget)
-	}
-
-	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-r.Context().Done():
-		case <-time.After(5 * time.Second):
-		}
-	}))
-	defer slow.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	_, _, err := requestJSONWithFallback(ctx, testCloudTransport(t), http.MethodGet, slow.URL+"/slow", "", nil, "", 1024)
-	if err == nil {
-		t.Fatal("expected deadline error on slow server")
-	}
-	if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
-		t.Fatalf("requestJSONWithFallback exceeded caller budget: %v", elapsed)
-	}
 }
 
 func TestSubscriptionAddressContract(t *testing.T) {

@@ -20,19 +20,23 @@
     "src": "../src/renderer/assets/youyu-icon.png"
   },
   "../src/renderer/pages/PetPreviewPage.tsx": {
-    "file": "assets/PetPreviewPage-B_uIym42.js",
+    "file": "assets/PetPreviewPage-CxM7kVoA.js",
     "name": "PetPreviewPage",
     "src": "../src/renderer/pages/PetPreviewPage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-md25gS4K.js",
-      "_pet-sprite-CRVa0Urk.js",
-      "_index-BTBmFs3X.js",
+      "_pet-sprite-DDNMwAxq.js",
+      "_index-RzPkmNDy.js",
       "_motion-B2VsXHYC.js"
     ]
   },
-  "_index-BTBmFs3X.js": {
-    "file": "assets/index-BTBmFs3X.js",
+  "_index-BIScSODx.css": {
+    "file": "assets/index-BIScSODx.css",
+    "src": "_index-BIScSODx.css"
+  },
+  "_index-RzPkmNDy.js": {
+    "file": "assets/index-RzPkmNDy.js",
     "name": "index",
     "imports": [
       "_react-md25gS4K.js"
@@ -41,17 +45,13 @@
       "../src/renderer/pages/PetPreviewPage.tsx"
     ],
     "css": [
-      "assets/index-CvbrT8hK.css"
+      "assets/index-BIScSODx.css"
     ],
     "assets": [
       "assets/youyu-icon-BcIhgbtb.png",
       "assets/youyu-icon-Bj1kyXHr.png",
       "assets/InterVariable-DiVDrmQJ.woff2"
     ]
-  },
-  "_index-CvbrT8hK.css": {
-    "file": "assets/index-CvbrT8hK.css",
-    "src": "_index-CvbrT8hK.css"
   },
   "_motion-B2VsXHYC.js": {
     "file": "assets/motion-B2VsXHYC.js",
@@ -64,8 +64,8 @@
     "file": "assets/pet-sprite-Bl7JwGQu.css",
     "src": "_pet-sprite-Bl7JwGQu.css"
   },
-  "_pet-sprite-CRVa0Urk.js": {
-    "file": "assets/pet-sprite-CRVa0Urk.js",
+  "_pet-sprite-DDNMwAxq.js": {
+    "file": "assets/pet-sprite-DDNMwAxq.js",
     "name": "pet-sprite",
     "imports": [
       "_react-md25gS4K.js"
@@ -83,13 +83,13 @@
     "name": "react"
   },
   "pet.tsx": {
-    "file": "assets/pet-YGA6xESx.js",
+    "file": "assets/pet-Cdd-XEAt.js",
     "name": "pet",
     "src": "pet.tsx",
     "isEntry": true,
     "imports": [
       "_react-md25gS4K.js",
-      "_pet-sprite-CRVa0Urk.js",
+      "_pet-sprite-DDNMwAxq.js",
       "_motion-B2VsXHYC.js"
     ]
   }

@@ -299,21 +299,6 @@ func setMainTrafficLightsAlpha(w *mygo.Window, alpha float64, animated bool) {
 	})
 }
 
-// raiseNoticeAbovePet places the notice window slightly above standard floating
-// windows (NSFloatingWindowLevel = 3) so bottom-right notices always stay legible
-// even when the desktop pet is parked in the same corner.
-func raiseNoticeAbovePet(w *mygo.Window) {
-	if w == nil {
-		return
-	}
-	initMacObjc()
-	mygo.RunOnMain(func() {
-		win := objc.ID(w.NativeHandle())
-		setWebResponder(win)
-		win.Send(selSetLevel, int64(5))
-	})
-}
-
 func macAppearanceName(pref string) string {
 	switch strings.ToLower(strings.TrimSpace(pref)) {
 	case "light":

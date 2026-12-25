@@ -21,6 +21,7 @@ type TrafficTracker struct {
 	sampleCancel    context.CancelFunc
 	record          func(int64, int64, string, int64, time.Time)
 	onSample        func(controllerStats, string)
+	onBoundaryFlush func()
 	mihomo          *MihomoProcess
 	stopCh          chan struct{}
 	lastUpload      int64
@@ -28,7 +29,6 @@ type TrafficTracker struct {
 	lastSampleAt    time.Time
 	uploadRate      int64
 	downloadRate    int64
-	skipAccount     bool
 }
 
 func NewTrafficTracker(record func(int64, int64, string, int64, time.Time), mihomo *MihomoProcess) *TrafficTracker {
@@ -106,16 +106,6 @@ func (t *TrafficTracker) Stop() {
 	t.lastUpload, t.lastDownload = 0, 0
 	t.uploadRate, t.downloadRate = 0, 0
 	t.lastSampleAt = time.Time{}
-	t.skipAccount = false
-}
-
-func (t *TrafficTracker) cutover(ctx context.Context, commit func() error) error {
-	t.flushMu.Lock()
-	defer t.flushMu.Unlock()
-	if err := t.sample(ctx); err != nil {
-		return err
-	}
-	return commit()
 }
 
 func (t *TrafficTracker) Flush(ctx context.Context) error {
@@ -206,10 +196,16 @@ func (t *TrafficTracker) beforeModeChange(ctx context.Context) {
 		defer cancel()
 		if stats, err := t.mihomo.readSummary(ctx, "?sample=final"); err == nil {
 			t.addSample(stats.RuntimeStats, t.mihomo.sampledNode(stats.Selected), time.Now())
+			if t.onBoundaryFlush != nil {
+				t.onBoundaryFlush()
+			}
 			return
 		}
 	}
 	t.markUnknownBoundary()
+	if t.onBoundaryFlush != nil {
+		t.onBoundaryFlush()
+	}
 }
 
 func (t *TrafficTracker) markUnknownBoundary() {
@@ -226,12 +222,18 @@ func (t *TrafficTracker) beforeNodeChange(target string) selectionSample {
 		}
 		if stats == nil {
 			t.markUnknownBoundary()
+			if t.onBoundaryFlush != nil {
+				t.onBoundaryFlush()
+			}
 			return
 		}
 		t.flushMu.Lock()
 		defer t.flushMu.Unlock()
 		if t.stopCh != nil && order > t.appliedOrder {
 			t.addSample(*stats, current, time.Now())
+			if t.onBoundaryFlush != nil {
+				t.onBoundaryFlush()
+			}
 		}
 	}
 }
@@ -279,5 +281,4 @@ func (t *TrafficTracker) addSample(stats RuntimeStats, node string, now time.Tim
 		t.uploadRate = 0
 		t.downloadRate = 0
 	}
-	t.skipAccount = false
 }

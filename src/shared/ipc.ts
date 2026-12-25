@@ -161,24 +161,6 @@ export type NetworkOverview = {
   lanAddresses?: string[];
 };
 
-export type TrafficIdentity = {
-  userId: string;
-  deviceId: string;
-  name: string;
-  deviceName?: string;
-  registeredAt: string;
-  lastReportedAt?: string;
-  verificationStatus?: 'verified' | 'pending';
-};
-
-export type UserNotice = {
-  revision: number;
-  message: string;
-  tone: 'info' | 'warning';
-  expiresAt: string;
-  updatedAt: string;
-};
-
 export type TrafficNodeUsageSummary = {
   name: string;
   upload: number;
@@ -197,15 +179,8 @@ export type PersistentTrafficStats = {
   totalDownload: number;
   todayUpload: number;
   todayDownload: number;
-  pendingUpload: number;
-  pendingDownload: number;
-  totalSource?: 'local' | 'server';
-  serverSyncedAt?: string;
   nodeUsage: TrafficNodeUsageStats;
   lastUpdatedAt?: string;
-  lastReportedAt?: string;
-  reportStatus: 'idle' | 'synced' | 'pending' | 'failed' | 'not-configured';
-  reportError?: string;
 };
 
 export type ConnectivityServiceKey =
@@ -339,17 +314,6 @@ export type AppSettingsInput = Partial<WritableFeatureSettings> & {
   selectedNode?: string | null;
 };
 
-export type CloudConfigInput = {
-  subscriptionUrl?: string;
-  ruleProfile?: RuleProfile;
-};
-
-export type TrafficRegistrationInput = {
-  deviceName?: string;
-  name: string;
-  passphrase: string;
-};
-
 export type OperationRequest = {
   requestId: string;
 };
@@ -362,8 +326,6 @@ export type NodeTestProgress = OperationRequest & { changes: NodeTestChange[] };
 export type ConnectivityProgress = OperationRequest & { result: ConnectivityResult };
 
 export type AppSnapshot = {
-  cloudEnabled?: boolean;
-  cloudRuleProfile?: RuleProfile;
   status: AppStatus;
   currentNode: string;
   nodes: ProxyNode[];
@@ -375,23 +337,15 @@ export type AppSnapshot = {
   mode: MihomoMode;
   strategy: StrategyKey;
   ruleProfile: RuleProfile;
-  configSource?: 'local' | 'global' | 'user';
-  canEditManagedConfig?: boolean;
-  remoteConfigReady?: boolean;
-  configUpdatedAt?: string;
   features: FeatureSettings;
   runtime: RuntimeStats;
   network?: NetworkOverview;
   traffic: PersistentTrafficStats;
-  trafficIdentity?: TrafficIdentity;
-  registrationDraft?: Pick<TrafficRegistrationInput, 'name' | 'deviceName'>;
-  userNotice?: UserNotice;
   nodeSelectionNotice?: {
     id: number;
     message: string;
   };
   subscriptionUrl: string;
-  remoteSubscriptionUrl?: string;
   subscriptionRevision?: number;
   subscriptions: SubscriptionProfile[];
   activeSubscriptionId?: string;
@@ -404,14 +358,6 @@ export type AppSnapshot = {
 };
 
 export type AppSnapshotPatch = Partial<Pick<AppSnapshot, 'traffic' | 'runtime' | 'update'>>;
-
-export type DesktopNoticeSnapshot = {
-  userNotice?: UserNotice;
-};
-
-export function toDesktopNoticeSnapshot(snapshot: Pick<AppSnapshot, 'userNotice'>): DesktopNoticeSnapshot {
-  return { userNotice: snapshot.userNotice };
-}
 
 export type NodeDelayResult = {
   name: string;
@@ -473,25 +419,11 @@ export type YouYuApi = {
     request?: OperationRequest
   ) => Promise<AppSnapshot>;
   resetSettings: (request?: OperationRequest) => Promise<AppSnapshot>;
-  setCloudEnabled: (enabled: boolean) => Promise<AppSnapshot>;
-  saveCloudConfig: (config: CloudConfigInput, request?: OperationRequest) => Promise<AppSnapshot>;
-  registerTrafficIdentity: (input: TrafficRegistrationInput) => Promise<AppSnapshot>;
-  acknowledgeUserNotice: (revision: number) => Promise<AppSnapshot>;
-  wakeRemoteConfig: () => Promise<void>;
-  syncRemoteConfig: (request?: OperationRequest) => Promise<AppSnapshot>;
   exportDiagnostics: () => Promise<DiagnosticExportResult>;
   cancelOperation: (requestId: string) => Promise<boolean>;
   checkForUpdates: () => Promise<AppSnapshot>;
   installUpdate: () => Promise<AppSnapshot>;
 };
-
-export type DesktopNoticeApi = {
-  getSnapshot: () => Promise<DesktopNoticeSnapshot>;
-  onSnapshotUpdated: (listener: (snapshot: DesktopNoticeSnapshot) => void) => () => void;
-  acknowledgeUserNotice: (revision: number) => Promise<DesktopNoticeSnapshot>;
-};
-
-export type RendererWindowApi = YouYuApi | DesktopNoticeApi;
 
 export type BusinessApi = Omit<YouYuApi, 'onSnapshotUpdated' | 'onSnapshotPatch'>;
 
@@ -527,12 +459,6 @@ export const businessOperations = {
   testConnectivity: 'result',
   testAllConnectivity: 'result',
   repair: 'snapshot',
-  registerTrafficIdentity: 'snapshot',
-  setCloudEnabled: 'snapshot',
-  acknowledgeUserNotice: 'snapshot',
-  wakeRemoteConfig: 'result',
-  syncRemoteConfig: 'snapshot',
-  saveCloudConfig: 'snapshot',
   exportDiagnostics: 'result',
   checkForUpdates: 'snapshot',
   installUpdate: 'snapshot'

@@ -25,7 +25,6 @@ type TunnelTarget struct {
 type TunnelFunc func(context.Context, string, TunnelTarget) error
 
 type Options struct {
-	DeviceKey            func() string
 	ResourcesDir         string
 	MihomoSHA256         string
 	DataDir              string
@@ -37,7 +36,6 @@ type Options struct {
 	GetOpenAtLogin       func() bool
 	SetOpenAtLogin       func(bool) error
 	OnSettingsChanged    func(AppSettings)
-	Endpoint             string
 	TunnelCall           TunnelFunc
 	Platform             PlatformAdapter
 	DeferSettingsUpgrade bool
@@ -50,42 +48,39 @@ type Service struct {
 	resumeFile     string
 	restartPending bool
 
-	settings *SettingsStore
-	traffic  *TrafficStore
-	cloud    atomic.Pointer[cloudSession]
-	// A failed local write must never resurrect a revoked cloud session.
-	optOutPending  bool          // guarded by opMu
-	unsavedAccount *TrafficStore // local retry only, guarded by opMu
-	health         *NodeHealthStore
-	logs           *DiagnosticLogBuffer
-	mihomo         *MihomoProcess
-	tracker        *TrafficTracker
-
-	opMu                sync.Mutex // serializes lifecycle, settings, switch & wake mutations
-	stateMu             sync.Mutex
-	status              string // "stopped" | "running" | "failed"
-	recoveryNeeded      bool
-	tunnelActive        bool
-	systemProxyActive   bool
-	installing          bool
-	updateResume        *restartRecord // guarded by opMu
-	discardRestart      bool           // retry journal removal under opMu
-	stopRequested       atomic.Bool
-	pendingStops        int // protected by stateMu while stop waits for opMu
-	closing             atomic.Bool
-	lastError           string
-	errorCount          int
-	subRevision         int
-	sleeping            bool
-	lastRuntime         RuntimeStats
-	lastTunHealthAt     time.Time
-	lastNetwork         NetworkOverview
-	userinfoCache       *subscriptionUserinfoStore
+	settings            *SettingsStore
+	traffic             *TrafficStore
+	health              *NodeHealthStore
+	logs                *DiagnosticLogBuffer
+	mihomo              *MihomoProcess
+	tracker             *TrafficTracker
+	pendingCloudMarker  bool
+	pendingCloudCopied  bool
 	cleanupAfterInstall bool
+
+	opMu              sync.Mutex // serializes lifecycle, settings, switch & wake mutations
+	stateMu           sync.Mutex
+	status            string // "stopped" | "running" | "failed"
+	recoveryNeeded    bool
+	tunnelActive      bool
+	systemProxyActive bool
+	installing        bool
+	updateResume      *restartRecord // guarded by opMu
+	discardRestart    bool           // retry journal removal under opMu
+	stopRequested     atomic.Bool
+	pendingStops      int // protected by stateMu while stop waits for opMu
+	closing           atomic.Bool
+	lastError         string
+	errorCount        int
+	subRevision       int
+	sleeping          bool
+	lastRuntime       RuntimeStats
+	lastTunHealthAt   time.Time
+	lastNetwork       NetworkOverview
+	userinfoCache     *subscriptionUserinfoStore
 
 	opsMu        sync.Mutex
 	startCancel  context.CancelFunc
-	optInCancel  context.CancelFunc // cancels only an unpublished session transition
 	activeOps    map[string]*context.CancelFunc
 	earlyCancels map[string]time.Time
 	nodeTests    map[string]*nodeTestRun // opMu, empty key denotes the batch
@@ -196,8 +191,8 @@ func NewService(opts Options) (*Service, error) {
 		},
 	)
 	s.mihomo.expectedHash = opts.MihomoSHA256
-	knownCloud := s.loadCloudPreference()
 	if st, err := s.settings.Read(); err == nil {
+		st, _ = s.migrateLegacyCloudSubscription(st)
 		s.mihomo.ConfigureDelayTest(st.DelayTestTarget, st.DelayTestTimeoutMs)
 		if s.userinfoCache.restoreProfiles(st.Subscriptions) {
 			s.settings.mu.Lock()
@@ -208,21 +203,21 @@ func NewService(opts Options) (*Service, error) {
 			}
 		}
 		if opts.DeferSettingsUpgrade {
-			s.cleanupAfterInstall = knownCloud
-		} else if knownCloud {
+			s.cleanupAfterInstall = true
+		} else {
 			s.recoverSubscriptionStorage(st)
-		} else if s.userinfoCache.Flush() != nil {
-			s.logs.Append("套餐信息暂未保存，将重试")
 		}
 	}
 	s.tracker = NewTrafficTracker(s.recordTraffic, s.mihomo)
 	s.tracker.onSample = s.publishSample
+	s.tracker.onBoundaryFlush = func() {
+		if err := s.flushTraffic(); err != nil {
+			s.recordError(err)
+		}
+	}
 	s.mihomo.beforeReload = s.tracker.beforeNodeChange("")
 	s.mihomo.beforeModeChange = s.tracker.beforeModeChange
 
-	if c := s.cloud.Load(); c != nil {
-		s.startCloudTasks(c)
-	}
 	go s.runSubscriptionScheduler()
 
 	return s, nil
@@ -238,6 +233,11 @@ func (s *Service) ConfirmInstallation() error {
 	defer s.opMu.Unlock()
 	if err := s.settings.ConfirmUpgrade(); err != nil {
 		return err
+	}
+	if s.pendingCloudMarker {
+		s.pendingCloudMarker = false
+		s.writeCloudMigrationMarker(s.pendingCloudCopied)
+		s.pendingCloudCopied = false
 	}
 	if s.cleanupAfterInstall {
 		s.cleanupAfterInstall = false
@@ -406,11 +406,20 @@ func (s *Service) clearNetworkOverview() {
 }
 
 func (s *Service) CurrentSettings() (AppSettings, error) {
-	st, err := s.settings.Read()
-	if err != nil {
-		return AppSettings{}, err
+	return s.settings.Read()
+}
+
+func (s *Service) bumpSubscriptionRevision() {
+	s.triggerScheduleReset()
+	s.stateMu.Lock()
+	s.subRevision++
+	s.stateMu.Unlock()
+}
+
+func (s *Service) recordTraffic(up, down int64, node string, ms int64, now time.Time) {
+	if err := s.traffic.AddTraffic(up, down, node, ms, now); err != nil {
+		s.recordError(errors.New("本机流量暂未保存"))
 	}
-	return withCloudConfig(st, s.cloud.Load().active()), nil
 }
 
 func (s *Service) notifySettingsChanged(st AppSettings) {
@@ -430,9 +439,6 @@ func (s *Service) recordAcceptedSubscriptionMetadata(effective AppSettings) {
 	stamp, err := s.userinfoCache.Set(meta.sourceKey, meta.userinfo, meta.at)
 	if err != nil {
 		s.logs.Append("套餐信息暂未保存，将重试")
-	}
-	if remote := strings.TrimSpace(effective.RemoteSubscriptionURL); remote != "" && meta.sourceKey == remote {
-		return
 	}
 	st, err := s.settings.Read()
 	if err != nil {
@@ -467,8 +473,8 @@ func (s *Service) recordAcceptedSubscriptionMetadata(effective AppSettings) {
 	}
 }
 
-func (s *Service) reconcileUserinfoCacheLocked(local AppSettings, cloudSnap ActiveRemoteConfigSnapshot) {
-	sources := make([]string, 0, len(local.Subscriptions)+2)
+func (s *Service) reconcileUserinfoCacheLocked(local AppSettings) {
+	sources := make([]string, 0, len(local.Subscriptions)+1)
 	for _, p := range local.Subscriptions {
 		if p.Kind == "url" && strings.TrimSpace(p.URL) != "" {
 			sources = append(sources, p.URL)
@@ -476,11 +482,6 @@ func (s *Service) reconcileUserinfoCacheLocked(local AppSettings, cloudSnap Acti
 	}
 	if u := strings.TrimSpace(local.LocalSubscriptionURL); u != "" {
 		sources = append(sources, u)
-	}
-	if cloudSnap.Config != nil {
-		if u := strings.TrimSpace(cloudSnap.Config.SubscriptionURL); u != "" {
-			sources = append(sources, u)
-		}
 	}
 	if s.userinfoCache.RetainOnly(sources...) != nil {
 		s.logs.Append("套餐缓存暂未清理，将重试")
@@ -529,29 +530,13 @@ func (s *Service) rememberConnectivity(result ConnectivityResult) bool {
 	return changed
 }
 
-func (s *Service) Usage() (*TrafficIdentity, PersistentTrafficStats) {
-	id, stats, _ := s.usage(s.cloud.Load(), true)
-	return id, stats
+func (s *Service) Usage() PersistentTrafficStats {
+	return s.traffic.snapshot(time.Now(), true)
 }
+
 func (s *Service) TodayUsage() (int64, int64) {
-	_, stats, _ := s.usage(s.cloud.Load(), false)
+	stats := s.traffic.snapshot(time.Now(), false)
 	return stats.TodayUpload, stats.TodayDownload
-}
-func (s *Service) usage(c *cloudSession, includeNodes bool) (*TrafficIdentity, PersistentTrafficStats, *RegistrationDraft) {
-	now := time.Now()
-	var draft *RegistrationDraft
-	if c != nil {
-		if id, stats := c.account.snapshot(now, includeNodes); id != nil {
-			if id.VerificationStatus != "pending" {
-				return id, stats, nil
-			}
-			if includeNodes && id.Name != "" {
-				draft = &RegistrationDraft{Name: id.Name, DeviceName: id.DeviceName}
-			}
-		}
-	}
-	_, local := s.traffic.snapshot(now, includeNodes)
-	return nil, local, draft
 }
 
 func (s *Service) ChangeRevision() uint64 { return s.changeRevision.Load() }
@@ -563,18 +548,9 @@ func (s *Service) notifyDesktop() {
 	default:
 	}
 }
-func (s *Service) ActiveNotice() *UserNotice {
-	if c := s.cloud.Load(); c != nil && c.ctx.Err() == nil && !s.closing.Load() {
-		return c.remote.ActiveNotice(time.Now())
-	}
-	return nil
-}
 
 func (s *Service) flushTraffic() error {
-	err := errors.Join(s.traffic.Flush(), s.saveOptOutLocked())
-	if c := s.cloud.Load(); c != nil {
-		err = errors.Join(err, c.account.Flush())
-	}
+	err := s.traffic.Flush()
 	if err != nil {
 		err = errors.New("流量记录暂未保存")
 	}
@@ -621,9 +597,6 @@ func (s *Service) closeService(repair bool) error {
 	}
 	s.mihomo.releaseCore()
 	close(s.schedStop)
-	if c := s.cloud.Load(); c != nil {
-		c.cancel()
-	}
 	return nil
 }
 
@@ -858,22 +831,6 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 			return err
 		}
 	}
-	c := s.cloud.Load()
-	ctx, cancel := c.bind(ctx)
-	defer cancel()
-	remoteSnap := c.active()
-	if remoteSnap.Binding != "" && !remoteSnap.Ready {
-		if err := s.syncCloudLocked(ctx, c, cloudTransition); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return errors.Join(errCloudNeedsChoice, err)
-		}
-		remoteSnap = c.active()
-		if !remoteSnap.Ready {
-			return errCloudNeedsChoice
-		}
-	}
 	if s.isRunning() {
 		return nil
 	}
@@ -898,7 +855,6 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 		}
 		settings = current
 	}
-	settings = withCloudConfig(settings, remoteSnap)
 	if !interactive && settings.SystemProxyEnabled {
 		var err error
 		if ctx, err = s.guardProxy(ctx); err != nil {
@@ -912,7 +868,7 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 			return err
 		}
 	}
-	ports, err := s.mihomo.start(ctx, settings, remoteSnap.Config, source)
+	ports, err := s.mihomo.start(ctx, settings, nil, source)
 	if err != nil {
 		s.discardSubscriptionCandidate(settings, preserveRollback)
 		return err

@@ -217,8 +217,6 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
       'RuntimeStats',
       'RateSample',
       'NetworkOverview',
-      'TrafficIdentity',
-      'UserNotice',
       'TrafficNodeUsageSummary',
       'TrafficNodeUsageStats',
       'PersistentTrafficStats',
@@ -228,8 +226,7 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
       'NodeBandwidthResult',
       'AppDiagnostics',
       'AppSnapshot',
-      'OperationRequest',
-      'TrafficRegistrationInput'
+      'OperationRequest'
     ];
 
     for (const name of mirroredTypes) {
@@ -247,58 +244,36 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
     }
   });
 
-  it('keeps writable settings, cloud config, subscription, and registration keys aligned across Go and TS', () => {
-    const cloudBody = extractGoFunctionBody(goWindowRequest, 'cloudField');
+  it('keeps writable settings, subscription, and user rule keys aligned across Go and TS', () => {
     const localBody = extractGoFunctionBody(goWindowRequest, 'localField');
     const subProfileBody = extractGoFunctionBody(goWindowRequest, 'validSubscriptionProfileInput');
     const userRuleBody = extractGoFunctionBody(goWindowRequest, 'validUserRuleInput');
-    const regBody = extractGoFunctionBody(goWindowRequest, 'validRegistration');
 
-    const goCloudKeys = extractTopLevelSwitchCaseStrings(cloudBody, 'k');
-    const goLocalOnlyKeys = extractTopLevelSwitchCaseStrings(localBody, 'k');
-    const goAllowedSettingsKeys = localBody.includes('cloudField(')
-      ? [...new Set([...goLocalOnlyKeys, ...goCloudKeys])].sort()
-      : goLocalOnlyKeys;
-
-    const tsCloudKeys = tsIpc.getTypePropertyNames('CloudConfigInput');
+    const goAllowedSettingsKeys = extractTopLevelSwitchCaseStrings(localBody, 'k');
     const tsSettingsKeys = tsIpc.getTypePropertyNames('AppSettingsInput');
-    const goSettingsStructKeys = new Set(extractGoStructJsonFields(goTypes, 'AppSettingsInput'));
+    const goSettingsStructKeys = extractGoStructJsonFields(goTypes, 'AppSettingsInput');
 
-    expect(goCloudKeys, 'cloudField allowlist must match TS CloudConfigInput').toEqual(tsCloudKeys);
     expect(goAllowedSettingsKeys, 'localField allowlist must match TS AppSettingsInput').toEqual(tsSettingsKeys);
-
-    for (const key of goAllowedSettingsKeys) {
-      expect(goSettingsStructKeys.has(key), `window_request key "${key}" missing in Go AppSettingsInput`).toBe(true);
-    }
-
-    // Every writable key exposed by Go AppSettingsInput except internal-only
-    // remoteSubscriptionUrl must be accepted by window_request.go.
-    const internalOnlySettingsKeys = new Set(['remoteSubscriptionUrl']);
-    const expectedWindowKeys = [...goSettingsStructKeys].filter((k) => !internalOnlySettingsKeys.has(k)).sort();
     expect(goAllowedSettingsKeys, 'Go AppSettingsInput public keys must match window_request allowlist').toEqual(
-      expectedWindowKeys
+      goSettingsStructKeys
     );
 
     expect(extractTopLevelSwitchCaseStrings(subProfileBody, 'k')).toEqual(
       tsIpc.getTypePropertyNames('SubscriptionProfileInput')
     );
     expect(extractTopLevelSwitchCaseStrings(userRuleBody, 'k')).toEqual(tsIpc.getTypePropertyNames('UserRuleInput'));
-    expect(extractTopLevelSwitchCaseStrings(regBody, 'k')).toEqual(
-      tsIpc.getTypePropertyNames('TrafficRegistrationInput')
-    );
   });
 
   it('keeps window_request enum values aligned with TS literal unions', () => {
     const validateBody = extractGoFunctionBody(goWindowRequest, 'validateWindowArgs');
     const localBody = extractGoFunctionBody(goWindowRequest, 'localField');
-    const cloudBody = extractGoFunctionBody(goWindowRequest, 'cloudField');
     const userRuleBody = extractGoFunctionBody(goWindowRequest, 'validUserRuleInput');
 
     expect(extractOneOfArgsInCase(validateBody, 'setMode')).toEqual(tsIpc.getUnionLiteralStrings('MihomoMode'));
     expect(extractOneOfArgsInCase(localBody, 'mode')).toEqual(tsIpc.getUnionLiteralStrings('MihomoMode'));
     expect(extractOneOfArgsInCase(validateBody, 'selectStrategy')).toEqual(tsIpc.getUnionLiteralStrings('StrategyKey'));
     expect(extractOneOfArgsInCase(localBody, 'strategy')).toEqual(tsIpc.getUnionLiteralStrings('StrategyKey'));
-    expect(extractOneOfArgsInCase(cloudBody, 'ruleProfile')).toEqual(tsIpc.getUnionLiteralStrings('RuleProfile'));
+    expect(extractOneOfArgsInCase(localBody, 'ruleProfile')).toEqual(tsIpc.getUnionLiteralStrings('RuleProfile'));
     expect(extractOneOfArgsInCase(localBody, 'closeBehavior')).toEqual(tsIpc.getUnionLiteralStrings('CloseBehavior'));
     expect(extractOneOfArgsInCase(localBody, 'menuBarDisplay')).toEqual(tsIpc.getUnionLiteralStrings('MenuBarDisplay'));
     expect(extractOneOfArgsInCase(localBody, 'themePreference')).toEqual(

@@ -72,12 +72,8 @@ func TestWindowRequestBoundary(t *testing.T) {
 			`[{},"bad-intent"]`,
 		}},
 		{"resetSettings", `[{"requestId":"op-12345678"}]`, []string{`["all"]`, `[{"requestId":"short"}]`, `[null,null]`}},
-		{"saveCloudConfig", `[{"subscriptionUrl":"","ruleProfile":"subscription"}]`, []string{`[{"tunEnabled":true}]`, `[{}]`}},
 		{"testAllConnectivity", `[{"requestId":"op-12345678"}]`, []string{`[{"requestId":"x"}]`, `["https://example.invalid"]`}},
 		{"testConnectivity", `["pixverse"]`, []string{`["http://localhost"]`, `["invalid"]`}},
-		{"registerTrafficIdentity", `[{"name":"测试","passphrase":"demo","deviceName":"笔记本"}]`, []string{`[{"name":"X"}]`, `[{"name":"demo","passphrase":"x","deviceKey":"fake"}]`}},
-		{"setCloudEnabled", `[false]`, []string{`["false"]`, `[0]`, `[null]`}},
-		{"acknowledgeUserNotice", `[2]`, []string{`[-1]`, `[0]`, `[9007199254740992]`}},
 		{"getSnapshot", `[]`, []string{`[null]`, `null`, `{}`, `[` + strings.Repeat(" ", maxWindowRequestBytes) + `]`}},
 	} {
 		if _, err := ParseWindowRequest(tc.method, []byte(tc.valid)); err != nil {
@@ -94,7 +90,7 @@ func TestWindowRequestBoundary(t *testing.T) {
 	if _, err := ParseWindowRequest("saveSubscriptionProfile", []byte(`[{"name":"批量节点","kind":"manual","nodeLinks":"`+bigLinks+`"}]`)); err != nil {
 		t.Fatalf("large multiline manual links rejected: %v", err)
 	}
-	for _, m := range []string{"prepareSleep", "prepareUpdate", "cancelUpdate", "resumeNetwork", "publishNotice", "matchRule", "selectGroupNode", "notAnAPI"} {
+	for _, m := range []string{"prepareSleep", "prepareUpdate", "cancelUpdate", "resumeNetwork", "publishNotice", "matchRule", "selectGroupNode", "setCloudEnabled", "saveCloudConfig", "registerTrafficIdentity", "acknowledgeUserNotice", "wakeRemoteConfig", "syncRemoteConfig", "notAnAPI"} {
 		if _, err := ParseWindowRequest(m, []byte("[]")); err == nil {
 			t.Errorf("renderer reached %s", m)
 		}

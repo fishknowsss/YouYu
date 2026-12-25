@@ -18,6 +18,7 @@ export default tseslint.config(
       'team-builds/**',
       'local-subscription-builds/**',
       'coverage/**',
+      'docs/archive/cloudflare-youyu-traffic/**',
       'docs/demo/**',
       '.playwright-cli/**',
       'output/**',

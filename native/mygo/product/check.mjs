@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { createHash, createHmac } from 'node:crypto';
 import { once } from 'node:events';
 import { constants, existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -21,7 +20,6 @@ const calls = new Map();
 let sequence = 0,
   child,
   exited,
-  accountSeed,
   origin,
   subUrl,
   proxyPort;
@@ -30,12 +28,9 @@ let received = 0,
   tunnelFailed = false,
   tunnelOwned = false;
 const tunnelSteps = [];
-const totals = { totalUpload: 0, totalDownload: 0, todayUpload: 0, todayDownload: 0, date: '2026-12-03' };
 const subscription =
   'proxies:\n  - {name: Loopback A, type: direct}\n  - {name: Loopback B, type: direct}\nproxy-groups:\n  - {name: 节点选择, type: select, proxies: [Loopback A, Loopback B]}\nrules:\n  - MATCH,节点选择\n';
 let providerNode = 'Loopback Fresh B';
-let managedURL;
-let configVersion = 1;
 const local = httpServer((req, res) => {
   if (req.url === '/provider') {
     res.end(`proxies:\n- {name: ${providerNode}, type: direct}\n`);
@@ -48,7 +43,7 @@ const local = httpServer((req, res) => {
   received++;
   res.end('YouYu loopback');
 });
-let cloud, networkEvents;
+let httpsFixture, networkEvents;
 const ownershipFile = join(profile, 'proxy-ownership.plist');
 const readConfig = async () => JSON.parse(await readFile(join(profile, 'mihomo/config.yaml'), 'utf8'));
 const enableLog = join(profile, 'proxy-ownership.plist.events');
@@ -249,11 +244,9 @@ esac
   local.listen(0, '127.0.0.1');
   await once(local, 'listening');
   subUrl = 'http://127.0.0.1:' + local.address().port + '/sub';
-  cloud = httpsServer(
+  httpsFixture = httpsServer(
     { key: await readFile(join(dir, 'key.pem')), cert: await readFile(join(dir, 'cert.pem')) },
     async (req, res) => {
-      let raw = '';
-      for await (const chunk of req) raw += chunk;
       if (req.url === '/subscription-provider') {
         const base = 'http://127.0.0.1:' + local.address().port;
         res.end(`proxy-providers:
@@ -273,60 +266,18 @@ rules:
         res.end(subscription);
         return;
       }
-      const payload = raw ? JSON.parse(raw) : {};
-      if (req.url === '/api/activate') {
-        assert.equal(payload.name, '本机验收');
-        accountSeed = payload.deviceSeed;
-        res.end(
-          JSON.stringify({ name: payload.name, userId: 'fixture-user', deviceId: 'fixture-device', traffic: totals })
-        );
-        return;
-      }
-      const parts = [req.method, req.url, req.headers['x-youyu-timestamp']];
-      if (req.headers['x-youyu-request-id']) parts.push(req.headers['x-youyu-request-id']);
-      parts.push(createHash('sha256').update(raw).digest('hex'));
-      assert.equal(
-        req.headers['x-youyu-signature'],
-        createHmac('sha256', accountSeed).update(parts.join('\n')).digest('hex')
-      );
-      if (req.url.startsWith('/api/config')) {
-        if (req.method === 'POST' && typeof payload.subscriptionUrl === 'string') {
-          managedURL = payload.subscriptionUrl;
-          configVersion++;
-        }
-        res.end(
-          JSON.stringify({
-            config: {
-              version: configVersion,
-              enabled: true,
-              ruleProfile: 'subscription',
-              canEditManagedConfig: true,
-              configSource: 'user',
-              subscriptionUrl: managedURL ?? origin + '/sub',
-              directRules: [],
-              proxyRules: []
-            }
-          })
-        );
-      } else if (req.url === '/api/traffic/report') res.end(JSON.stringify({ ok: true, traffic: totals }));
-      else {
-        res.statusCode = 404;
-        res.end();
-      }
+      res.statusCode = 404;
+      res.end();
     }
   );
-  cloud.listen(0, '127.0.0.1');
-  await once(cloud, 'listening');
-  origin = 'https://127.0.0.1:' + cloud.address().port;
-  await writeFile(join(dir, 'traffic-api-url.txt'), origin);
+  httpsFixture.listen(0, '127.0.0.1');
+  await once(httpsFixture, 'listening');
+  origin = 'https://127.0.0.1:' + httpsFixture.address().port;
   await start();
   assert.equal((await call('getSnapshot')).status, 'stopped');
   await assert.rejects(call('start'), /订阅/);
-  await assert.rejects(call('registerTrafficIdentity', { name: '验收', passphrase: 'disabled' }), /云服务未启用/);
-  await call('setCloudEnabled', true);
-  const registered = await call('registerTrafficIdentity', { name: '本机验收', passphrase: 'local-test-only' });
-  assert.equal(registered.trafficIdentity.name, '本机验收');
-  assert.equal(registered.remoteConfigReady, true);
+  await assert.rejects(call('setCloudEnabled', true), /不可用/);
+  await call('saveSettings', { subscriptionUrl: origin + '/sub', ruleProfile: 'subscription' }, 'advanced-save');
   let state = await call('start');
   assert.equal(state.status, 'running');
   assert(state.nodes.some((n) => n.name === 'Loopback B'));
@@ -451,32 +402,20 @@ rules:
   await start();
   state = await call('getSnapshot');
   assert.equal(state.status, 'stopped');
-  assert.equal(state.trafficIdentity.name, '本机验收');
+  assert.equal(state.subscriptionUrl, origin + '/sub');
   assert.equal(state.mode, 'direct');
 
-  // Install a different managed subscription while an old provider cache exists.
+  // Install a different subscription while an old provider cache exists.
   await mkdir(join(profile, 'mihomo/providers'), { recursive: true });
   await writeFile(join(profile, 'mihomo/providers/airport.yaml'), 'proxies:\n- {name: Stale A, type: direct}\n');
   state = await call('start');
   const beforeSubscription = state.subscriptionRevision;
-  await assert.rejects(
-    call('saveSettings', { subscriptionUrl: origin + '/subscription-provider' }, 'advanced-save'),
-    /云服务/
-  );
-  state = await call('saveCloudConfig', { subscriptionUrl: origin + '/subscription-provider' });
+  state = await call('saveSettings', { subscriptionUrl: origin + '/subscription-provider' }, 'advanced-save');
   assert.deepEqual(
     state.nodes.map((node) => node.name),
     ['Loopback Fresh B']
   );
   assert(state.subscriptionRevision > beforeSubscription);
-  providerNode = 'Loopback Sync C';
-  const beforeSync = state.subscriptionRevision;
-  state = await call('syncRemoteConfig');
-  assert.deepEqual(
-    state.nodes.map((node) => node.name),
-    ['Loopback Sync C']
-  );
-  assert(state.subscriptionRevision > beforeSync);
   providerNode = 'Loopback Refresh D';
   const beforeUpdate = state.subscriptionRevision;
   state = await call('updateSubscription');
@@ -486,9 +425,9 @@ rules:
   );
   assert(state.subscriptionRevision > beforeUpdate);
   await stop();
-  console.log('订阅回归通过：旧缓存隔离，保存 B、Loopback Sync C、Loopback Refresh D。');
+  console.log('订阅回归通过：旧缓存隔离，保存 B、Loopback Refresh D。');
   console.log(
-    '产品服务验收通过：真实登记协议与 HMAC、订阅同步、Mihomo 启停、选节点、代理转发、切网及唤醒恢复、诊断和重开。系统事件与网络写入使用隔离替身。'
+    '产品服务验收通过：纯本机运行、Mihomo 启停、选节点、代理转发、切网及唤醒恢复、诊断和重开。系统事件与网络写入使用隔离替身。'
   );
 } catch (error) {
   console.error((await readFile(join(dir, 'validation.log'), 'utf8').catch(() => '')).slice(-1500));
@@ -497,6 +436,6 @@ rules:
   await stop();
   await networkEvents?.close();
   local.close();
-  cloud?.close();
+  httpsFixture?.close();
   await rm(dir, { recursive: true, force: true });
 }

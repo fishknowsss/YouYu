@@ -100,7 +100,6 @@ func (s *Service) recoverRelease(x releaseTransfer, failedAt int64) {
 	busy := s.installing || s.sleeping
 	s.stateMu.Unlock()
 	st, err := s.settings.Read()
-	st = withCloudConfig(st, s.cloud.Load().active())
 	if busy || err != nil || st.Mode != "rule" || st.Strategy != "auto" || st.RuleProfile != "ruleset" {
 		return
 	}

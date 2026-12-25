@@ -65,7 +65,6 @@ export function createDevYouYuApi(
   options: {
     preset?: 'readme';
     updateStatus?: 'installing' | 'rerouting';
-    noticeTone?: 'info' | 'warning';
     liveTraffic?: boolean;
   } = {}
 ): YouYuApi {
@@ -132,10 +131,7 @@ export function createDevYouYuApi(
       totalDownload: 0,
       todayUpload: 0,
       todayDownload: 0,
-      pendingUpload: 0,
-      pendingDownload: 0,
-      nodeUsage: {},
-      reportStatus: 'idle'
+      nodeUsage: {}
     },
     subscriptionUrl: '',
     subscriptionRevision: 0,
@@ -143,7 +139,6 @@ export function createDevYouYuApi(
     favoriteNodes: [],
     userRules: [],
     openAtLogin: false,
-    cloudEnabled: false,
     update: {
       currentVersion: __YOUYU_APP_VERSION__,
       buildChannel: 'standard',
@@ -177,18 +172,6 @@ export function createDevYouYuApi(
       totalBytes: 100 * 1024 * 1024,
       bytesPerSecond: 2.9 * 1024 * 1024,
       message: '线路不稳定，已自动切换重试'
-    };
-  }
-  if (options.noticeTone) {
-    snapshot.userNotice = {
-      revision: 1,
-      tone: options.noticeTone,
-      message:
-        options.noticeTone === 'warning'
-          ? '演示警告：请在维护完成后重新检查网络状态。'
-          : '演示通知：后台可向指定用户发送一条纯文本提醒。',
-      expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
-      updatedAt: new Date().toISOString()
     };
   }
 
@@ -225,10 +208,6 @@ export function createDevYouYuApi(
     if (!hasSubscriptionSource()) {
       throw new Error('missing subscription url');
     }
-  }
-
-  function cloudUnavailable(): Promise<never> {
-    return Promise.reject(new Error('演示环境不提供云服务'));
   }
 
   const demoNetworkNodes = [
@@ -464,9 +443,18 @@ export function createDevYouYuApi(
     },
     async getThroughput() {
       if (snapshot.status !== 'running') return [];
+      const now = Date.now();
       if (!options.liveTraffic) {
         const { downloadPerSecond, uploadPerSecond } = snapshot.runtime;
-        rates = [...rates.slice(-59), { at: Date.now(), down: downloadPerSecond ?? 0, up: uploadPerSecond ?? 0 }];
+        rates = [...rates.slice(-59), { at: now, down: downloadPerSecond ?? 0, up: uploadPerSecond ?? 0 }];
+      } else if (rates.length === 0) {
+        const { downloadPerSecond, uploadPerSecond } = snapshot.runtime;
+        rates = [{ at: now, down: downloadPerSecond ?? 0, up: uploadPerSecond ?? 0 }];
+      } else {
+        const gap = now - rates[rates.length - 1].at;
+        if (gap > 1500) {
+          rates = rates.map((sample) => ({ ...sample, at: sample.at + gap }));
+        }
       }
       return structuredClone(rates);
     },
@@ -716,18 +704,6 @@ export function createDevYouYuApi(
         network: demoNetworkFor(snapshot.currentNode, snapshot.status === 'running', nextFeatures)
       });
     },
-    saveCloudConfig: cloudUnavailable,
-    setCloudEnabled: cloudUnavailable,
-    registerTrafficIdentity: cloudUnavailable,
-    async acknowledgeUserNotice(revision) {
-      if (!Number.isSafeInteger(revision) || revision <= 0) throw new Error('invalid user notice revision');
-      if (snapshot.userNotice?.revision !== revision) return snapshot;
-      return publish({ userNotice: undefined });
-    },
-    async wakeRemoteConfig() {
-      return undefined;
-    },
-    syncRemoteConfig: cloudUnavailable,
     async exportDiagnostics() {
       return {
         canceled: false,
@@ -983,9 +959,6 @@ function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
       totalDownload: Math.round(86.7 * gib),
       todayUpload: Math.round(1.2 * gib),
       todayDownload: Math.round(8.6 * gib),
-      pendingUpload: 0,
-      pendingDownload: 0,
-      totalSource: 'local',
       nodeUsage: {
         mostUsed: {
           name: '日本 01',
@@ -1002,8 +975,7 @@ function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
           lastUsedAt: checkedAt
         }
       },
-      lastUpdatedAt: checkedAt,
-      reportStatus: 'idle'
+      lastUpdatedAt: checkedAt
     },
     subscriptionUrl: 'https://example.com/sub/demo-profile',
     subscriptionRevision: 1,

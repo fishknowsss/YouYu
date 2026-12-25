@@ -233,7 +233,7 @@ export function GeneralTab({
           恢复推荐默认设置
         </h1>
         <p id={resetDescId} className="settings-confirm-body">
-          将常规、外观、网络与桌宠设置恢复为推荐默认值（桌宠恢复默认开启），不会清空订阅、收藏节点、流量记录与云端绑定。
+          将常规、外观、网络与桌宠设置恢复为推荐默认值（桌宠恢复默认开启），不会清空订阅、收藏节点与流量记录。
         </p>
         <form method="dialog" className="settings-confirm-actions">
           <button

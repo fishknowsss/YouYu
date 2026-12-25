@@ -301,13 +301,7 @@ func (s *Service) applyUserRulesLocked(ctx context.Context, next AppSettings) er
 	}
 	commit := func() error { return s.settings.save(next) }
 	if s.isRunning() {
-		c := s.cloud.Load()
-		snap := c.active()
-		effective := withCloudConfig(next, snap)
-		var cancel context.CancelFunc
-		ctx, cancel = c.bind(ctx)
-		defer cancel()
-		if err := s.reloadSubscription(ctx, effective, snap.Config, currentSubscription, commit, nil); err != nil {
+		if err := s.reloadSubscription(ctx, next, nil, currentSubscription, commit, nil); err != nil {
 			return err
 		}
 	} else {

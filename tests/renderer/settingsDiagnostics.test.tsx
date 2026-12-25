@@ -18,51 +18,9 @@ describe('settings diagnostic export', () => {
     expect(html).not.toMatch(/管理员|重启|重新打开/);
   });
 
-  it('renders cloud-managed fields as read-only when the account lacks permission', () => {
-    const snapshot = createSnapshot(0);
-    snapshot.cloudEnabled = true;
-    snapshot.trafficIdentity = {
-      userId: 'user-1',
-      deviceId: 'device-1',
-      name: '测试用户',
-      registeredAt: '2026-08-11T00:00:00.000Z'
-    };
-    snapshot.configSource = 'global';
-    snapshot.remoteSubscriptionUrl = snapshot.subscriptionUrl;
-    snapshot.remoteConfigReady = true;
-    snapshot.cloudRuleProfile = 'subscription';
-    snapshot.canEditManagedConfig = false;
-
-    const html = renderSettings('', snapshot, 'subscription');
-
-    expect(html).toContain('当前订阅由云端托管');
-    expect(html).toContain('跟随全局，只读');
-    expect(html).toContain('前往云服务');
-    expect(html).toContain('规则来源（只读）');
-    const editable = renderSettings('', { ...snapshot, canEditManagedConfig: true }, 'subscription');
-    expect(editable).toContain('跟随全局，请在云服务中编辑');
-    expect(editable).toContain('规则来源（云端管理）');
-    expect(editable).not.toContain('>同步</button>');
-  });
-
-  it('keeps the local subscription editable if a registered user has no cloud configuration', () => {
-    const snapshot = createSnapshot(0);
-    snapshot.trafficIdentity = {
-      userId: 'user-1',
-      deviceId: 'device-1',
-      name: '测试用户',
-      registeredAt: '2026-08-11T00:00:00.000Z'
-    };
-    snapshot.remoteConfigReady = false;
-
-    const html = renderSettings('', snapshot, 'subscription');
-    expect(html).not.toContain('当前订阅由云端托管');
-    expect(html).toContain('新增订阅');
-    expect(html).not.toContain('>同步</button>');
-  });
-
-  it('has no embedded source or external sync button in default local state', () => {
+  it('has no cloud tab, embedded source, or sync button in settings', () => {
     const html = renderSettings('', createSnapshot(0), 'subscription');
+    expect(html).toContain('新增订阅');
     expect(html).not.toContain('内置');
     expect(html).not.toContain('>同步</button>');
     expect(html).not.toContain('>云服务</button>');
@@ -189,28 +147,6 @@ describe('settings diagnostic export', () => {
     expect(html).not.toContain('class="settings-action-status is-error"');
   });
 
-  it.each([
-    ['global', '跟随全局'],
-    ['user', '单独配置'],
-    ['local', '仅本机']
-  ] as const)('only permits changes to local fields outside the cloud module: %s', (configSource, label) => {
-    const snapshot = createSnapshot(0);
-    snapshot.configSource = configSource;
-    snapshot.remoteSubscriptionUrl = configSource === 'local' ? undefined : snapshot.subscriptionUrl;
-    const html = renderSettings('', snapshot, 'subscription');
-
-    const managed = configSource !== 'local';
-    if (managed) {
-      expect(html).toContain('当前订阅由云端托管');
-      expect(html).toContain(`${label}，只读`);
-      expect(html).not.toContain('新增订阅');
-    } else {
-      expect(html).not.toContain('当前订阅由云端托管');
-      expect(html).toContain('新增订阅');
-    }
-    expect(html).not.toContain('>同步</button>');
-  });
-
   it.each(['net::ERR_NAME_NOT_RESOLVED', 'fetch failed (ENOTFOUND)'])(
     'shows a concise GitHub connection failure for update transport error: %s',
     (message) => {
@@ -315,10 +251,7 @@ function createSnapshot(logCount: number): AppSnapshot {
       totalDownload: 0,
       todayUpload: 0,
       todayDownload: 0,
-      pendingUpload: 0,
-      pendingDownload: 0,
-      nodeUsage: {},
-      reportStatus: 'idle'
+      nodeUsage: {}
     },
     subscriptionUrl: 'https://example.com/subscription',
     subscriptions: [],

@@ -44,13 +44,8 @@ func checkLiveNetwork() {
 		}
 		mygo.App.Quit()
 	}()
-	if _, err := call("setCloudEnabled", true); err != nil {
-		fmt.Println("LIVE enable-failed")
-		return
-	}
-	_, err := call("registerTrafficIdentity", map[string]string{"name": "本机验收", "passphrase": "local-only"})
-	if err != nil {
-		fmt.Println("LIVE registration-failed")
+	if _, err := call("saveSettings", map[string]any{"subscriptionUrl": checkSubscription, "ruleProfile": "subscription"}, "advanced-save"); err != nil {
+		fmt.Println("LIVE subscription-failed")
 		return
 	}
 	fmt.Printf("LIVE ready registration=%d profile=%s\n", initialRegistration, dataDir)
@@ -67,6 +62,7 @@ func checkLiveNetwork() {
 				return
 			}
 			var value any
+			var err error
 			switch line {
 			case "remove-test-registration":
 				// Explicit rollback of a previous acceptance session. The app holds

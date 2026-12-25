@@ -27,7 +27,7 @@ export function EasyHome(props: HomeProps) {
   const starting = props.busy && props.operationKind === 'start' && !running;
   const stopping = props.busy && props.operationKind === 'stop';
   const hasSource = hasActiveSubscriptionSource(props.snapshot);
-  const showOnboarding = !hasSource && !failed && !running && !props.snapshot.cloudEnabled;
+  const showOnboarding = !hasSource && !failed && !running;
   const action = powerAction(props.snapshot.status, props.busy, props.operationKind);
   const primaryLabel = failed
     ? stopping
@@ -176,13 +176,7 @@ export function EasyHome(props: HomeProps) {
             </aside>
           )}
           {props.message.tone === 'error' && props.message.text && (
-            <aside
-              className="easy-error-notice"
-              data-cloud-choice={props.message.repairable === false || undefined}
-              data-youyu-floating=""
-              role="alert"
-              aria-atomic="true"
-            >
+            <aside className="easy-error-notice" data-youyu-floating="" role="alert" aria-atomic="true">
               <DesktopMaterial kind="floating" />
               <strong>{props.message.text}</strong>
               {props.message.repairable !== false && (

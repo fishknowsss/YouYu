@@ -128,8 +128,7 @@ describe('ProHome top control bar and PowerButton transitions', () => {
     const snapshot = await createBaseSnapshot({
       status: 'failed',
       subscriptions: [],
-      subscriptionUrl: '',
-      remoteSubscriptionUrl: undefined
+      subscriptionUrl: ''
     });
     const props = createProHomeProps(snapshot);
     const onStop = vi.fn();
@@ -844,16 +843,10 @@ describe('ProHome 2D traffic visualization, reversed subscription budget bar, an
     expect(container.querySelector('.runtime-subscription')?.textContent).toContain('自建备用节点');
     expect(container.querySelector('.runtime-subscription')?.textContent).toContain('共 2 个节点');
 
-    const remoteSnap = { ...manualSnap, cloudEnabled: true, remoteSubscriptionUrl: 'https://example.org/remote' };
-    await act(async () => root?.render(<ProHome {...createProHomeProps(remoteSnap)} />));
-    expect(container.querySelector('.runtime-subscription')?.textContent).not.toContain('自建备用节点');
-    expect(container.querySelector('.runtime-subscription-status')?.textContent).toBe('无流量配额');
-
     // No subscription configured at all -> calm 未配置 summary in same fixed slot
     const unconfiguredSnap = await createBaseSnapshot({
       subscriptionUserinfo: undefined,
       subscriptionUrl: '',
-      remoteSubscriptionUrl: undefined,
       subscriptions: [],
       activeSubscriptionId: undefined,
       nodes: [],

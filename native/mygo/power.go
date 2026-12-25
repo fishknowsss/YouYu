@@ -86,7 +86,6 @@ func (d *Desktop) setScreenLocked(locked bool) {
 			w.nextFrame, w.nextAmbient = time.Time{}, time.Time{}
 			w.Hide()
 		}
-		d.hideNoticeLocked()
 		return
 	}
 	if w := d.pet; w != nil && d.petVisible && d.petReady {
@@ -101,7 +100,6 @@ func (d *Desktop) setScreenLocked(locked bool) {
 			}
 		}
 	}
-	d.publishNotice()
 	if d.main != nil && d.mainReady && d.main.IsVisible() && !d.main.IsMinimized() {
 		_ = SnapshotChanged.Emit(d.main, 0)
 	}

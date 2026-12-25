@@ -339,9 +339,6 @@ func TestShouldAutoConnectOnLaunch(t *testing.T) {
 	}) {
 		t.Fatal("should auto-connect with active manual subscription")
 	}
-	if !shouldAutoConnectOnLaunch(biz.AppSettings{AutoConnectOnLaunch: true, RemoteSubscriptionURL: "https://remote.example/sub"}) {
-		t.Fatal("should auto-connect with remote subscription")
-	}
 }
 
 func TestTrayUpdateFeedbackDoesNotMisreportBusyStates(t *testing.T) {

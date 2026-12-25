@@ -73,7 +73,6 @@ func checkPanelPet() error {
 		mygo.RunOnMain(func() {
 			panel.Send(objc.RegisterName("contentView")).Send(objc.RegisterName("accessibilityPerformPress"))
 		})
-		d.setNativeNotice(&UserNotice{Revision: 1, Tone: "info", Message: "本机测试", ExpiresAt: time.Now().Add(time.Minute).Format(time.RFC3339)})
 		return DesktopReply{}, nil
 	})
 	if err != nil {
@@ -89,14 +88,7 @@ func checkPanelPet() error {
 	}); err != nil {
 		return fmt.Errorf("AppKit accessibility press: %w", err)
 	}
-	want := macNoticeBounds(primary.WorkArea)
-	if err := nativeUntil(func() bool {
-		n := desktop.noticeWindow()
-		return n != nil && n.IsVisible() && n.Bounds() == want
-	}); err != nil {
-		return fmt.Errorf("notice not at primary screen bottom right: %w", err)
-	}
 	mygo.RunOnMain(func() { interactionProbe.window.Destroy() })
-	fmt.Printf("AppKit pet: transparent pixels, body, accessible press, drag/cancel/drop across %d display(s), notice %+v passed\n", len(displays), want)
+	fmt.Printf("AppKit pet: transparent pixels, body, accessible press, drag/cancel/drop across %d display(s) passed\n", len(displays))
 	return nil
 }

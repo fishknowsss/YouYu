@@ -163,29 +163,10 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 	s.stateMu.Lock()
 	s.lastNode = currentNode
 	s.stateMu.Unlock()
-	c := s.cloud.Load()
-	id, trafficStats, draft := s.usage(c, true)
-	var notice *UserNotice
-	var remoteSnap ActiveRemoteConfigSnapshot
-	if id != nil {
-		var cache *remoteConfigCache
-		remoteSnap, cache = c.remote.forIdentity(&remoteConfigIdentity{UserID: id.UserID, DeviceID: id.DeviceID})
-		notice = cache.notice(time.Now())
-	}
+	trafficStats := s.traffic.snapshot(time.Now(), true)
 	update := AppUpdateSnapshot{CurrentVersion: s.opts.AppVersion, BuildChannel: "standard", UpdateChannel: UpdateChannel(), Status: "idle"}
 	if s.opts.Update != nil {
 		update = s.opts.Update()
-	}
-	settings = withCloudConfig(settings, remoteSnap)
-	ruleProfile := settings.RuleProfile
-	configSource := "local"
-	var configUpdatedAt, cloudRuleProfile string
-	if remoteSnap.Config != nil {
-		cloudRuleProfile = remoteSnap.Config.RuleProfile
-		if remoteSnap.Config.ConfigSource != "" {
-			configSource = remoteSnap.Config.ConfigSource
-		}
-		configUpdatedAt = remoteSnap.Config.UpdatedAt
 	}
 	var openAtLogin *bool
 	if s.opts.GetOpenAtLogin != nil {
@@ -205,7 +186,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 			subscriptionUserinfo = cloneUserinfo(subscriptions[i].Userinfo)
 		}
 	}
-	if settings.RemoteSubscriptionURL != "" || settings.ActiveSubscriptionID == "" {
+	if settings.ActiveSubscriptionID == "" {
 		subscriptionUserinfo = s.userinfoCache.Get(settings.SubscriptionURL)
 	}
 	favoriteNodes := slices.Clone(settings.FavoriteNodes)
@@ -215,40 +196,30 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 	userRules := cloneUserRules(settings.UserRules)
 	logLines, logCount, dropped := s.logs.snapshot(DiagnosticSnapshotLogLimit, false)
 	return AppSnapshot{
-		Status:                status,
-		CloudEnabled:          c != nil,
-		CloudRuleProfile:      cloudRuleProfile,
-		NodeListUnavailable:   nodeListUnavailable,
-		CurrentNode:           currentNode,
-		Nodes:                 nodes,
-		ChangeRevision:        changeRevision,
-		NodesRevision:         nodesRevision,
-		NodeHealth:            s.health.Snapshot(s.mihomo.LoadedSubscriptionURL(), currentNode, running, nodes),
-		Strategies:            strategies,
-		Mode:                  settings.Mode,
-		Strategy:              activeStrategy,
-		RuleProfile:           ruleProfile,
-		ConfigSource:          configSource,
-		CanEditManagedConfig:  remoteSnap.CanEditManagedConfig,
-		RemoteConfigReady:     remoteSnap.Ready,
-		ConfigUpdatedAt:       configUpdatedAt,
-		Features:              settings.FeatureSettings,
-		Runtime:               rtStats,
-		Network:               network,
-		Traffic:               trafficStats,
-		TrafficIdentity:       id,
-		RegistrationDraft:     draft,
-		UserNotice:            notice,
-		SubscriptionURL:       settings.SubscriptionURL,
-		RemoteSubscriptionURL: settings.RemoteSubscriptionURL,
-		SubscriptionRevision:  subRev,
-		Subscriptions:         subscriptions,
-		ActiveSubscriptionID:  settings.ActiveSubscriptionID,
-		SubscriptionUserinfo:  subscriptionUserinfo,
-		FavoriteNodes:         favoriteNodes,
-		UserRules:             userRules,
-		OpenAtLogin:           openAtLogin,
-		Update:                update,
+		Status:               status,
+		NodeListUnavailable:  nodeListUnavailable,
+		CurrentNode:          currentNode,
+		Nodes:                nodes,
+		ChangeRevision:       changeRevision,
+		NodesRevision:        nodesRevision,
+		NodeHealth:           s.health.Snapshot(s.mihomo.LoadedSubscriptionURL(), currentNode, running, nodes),
+		Strategies:           strategies,
+		Mode:                 settings.Mode,
+		Strategy:             activeStrategy,
+		RuleProfile:          settings.RuleProfile,
+		Features:             settings.FeatureSettings,
+		Runtime:              rtStats,
+		Network:              network,
+		Traffic:              trafficStats,
+		SubscriptionURL:      settings.SubscriptionURL,
+		SubscriptionRevision: subRev,
+		Subscriptions:        subscriptions,
+		ActiveSubscriptionID: settings.ActiveSubscriptionID,
+		SubscriptionUserinfo: subscriptionUserinfo,
+		FavoriteNodes:        favoriteNodes,
+		UserRules:            userRules,
+		OpenAtLogin:          openAtLogin,
+		Update:               update,
 		Diagnostics: AppDiagnostics{
 			LastError:       lastErr,
 			ErrorCount:      errCount,
@@ -298,9 +269,6 @@ func (s *Service) cancelAllOps() {
 	s.opsMu.Lock()
 	if s.startCancel != nil {
 		s.startCancel()
-	}
-	if s.optInCancel != nil {
-		s.optInCancel()
 	}
 	if s.watchStop != nil {
 		s.watchStop()
@@ -386,7 +354,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		return nil, errors.New("应用正在更新")
 	}
 
-	if recovering && !(method == "setCloudEnabled" && len(args) == 1 && string(args[0]) == "false") {
+	if recovering {
 		switch method {
 		case "stop", "repair", "toggleFavoriteNode", "setOpenAtLogin", "getSnapshot", "getThroughput", "exportDiagnostics", "prepareSleep", "resumeNetwork", "cancelOperation", "cancelNodeTests", "cancelUpdate":
 		default:
@@ -449,24 +417,6 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
 		result, err = s.repair(opCtx)
-
-	case "setCloudEnabled", "saveCloudConfig", "registerTrafficIdentity", "acknowledgeUserNotice", "wakeRemoteConfig", "syncRemoteConfig":
-		if method != "setCloudEnabled" {
-			idx := 0
-			if method == "saveCloudConfig" {
-				idx = 1
-			}
-			opCtx, done := s.withOperation(ctx, parseReq(idx))
-			defer done()
-			ctx = opCtx
-		}
-		err = s.cloudAction(ctx, method, args)
-		if method == "wakeRemoteConfig" {
-			return nil, err
-		}
-		if err == nil {
-			result, err = s.ReadSnapshot(ctx)
-		}
 
 	case "saveSettings":
 		if len(args) < 1 {
@@ -885,62 +835,51 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		// Older compact windows sent their default route along with the address.
 		in.Mode, in.Strategy, in.SelectedNode = nil, nil, NullableString{}
 	}
-	if !reset && in.RemoteSubscriptionURL.Set {
-		return AppSnapshot{}, errors.New("请在云服务中同步订阅")
-	}
-	c := s.cloud.Load()
-	var snap ActiveRemoteConfigSnapshot
-	var prev, next, updated AppSettings
+	var prev, next AppSettings
 	var change settingsChanges
 	plan := func() error {
 		before, err := s.settings.Read()
 		if err != nil {
 			return err
 		}
-		snap = c.active()
 		effectiveInput := in
 		if reset {
-			preserveRuleProfile := snap.Config != nil && snap.Config.RuleProfile != ""
-			effectiveInput = resetPreferenceInput(preserveRuleProfile)
-		} else if cfg := snap.Config; cfg != nil && ((cfg.SubscriptionURL != "" && in.SubscriptionURL != nil) || (cfg.RuleProfile != "" && in.RuleProfile != nil)) {
-			return errors.New("请在云服务中修改云端配置")
+			effectiveInput = resetPreferenceInput()
 		}
 		if next, err = applySettings(before, effectiveInput); err != nil {
 			return err
 		}
-		prev, updated = withCloudConfig(before, snap), withCloudConfig(next, snap)
-		change = compareSettings(&prev, &updated)
+		prev = before
+		change = compareSettings(&prev, &next)
 		return ctx.Err()
 	}
 	if err := plan(); err != nil {
 		return AppSnapshot{}, err
 	}
-	if intent == "easy-start" && !updated.HasActiveSource() {
+	if intent == "easy-start" && !next.HasActiveSource() {
 		return AppSnapshot{}, errors.New("请先配置订阅地址")
 	}
 	wasRunning := s.isRunning()
-	if updated.CustomMixedPort > 0 && (!wasRunning && (change.port || change.lan || intent == "easy-start") || wasRunning && change.port && updated.CustomMixedPort != s.mihomo.Ports().MixedPort) {
-		if err := checkMixedPortAvailable(updated.CustomMixedPort, updated.AllowLan); err != nil {
+	if next.CustomMixedPort > 0 && (!wasRunning && (change.port || change.lan || intent == "easy-start") || wasRunning && change.port && next.CustomMixedPort != s.mihomo.Ports().MixedPort) {
+		if err := checkMixedPortAvailable(next.CustomMixedPort, next.AllowLan); err != nil {
 			return AppSnapshot{}, err
 		}
 	}
 	var response *subscriptionResponse
 	var err error
-	if wasRunning && !change.port && change.source && updated.ManualNodeLinks() == "" && updated.SubscriptionURL != "" {
-		first, address := prev.EffectiveSourceFingerprint(), updated.SubscriptionURL
-		fetchCtx, done := c.bind(ctx)
-		response, err = s.fetchSubscriptionLocked(fetchCtx, address)
-		done()
+	if wasRunning && !change.port && change.source && next.ManualNodeLinks() == "" && next.SubscriptionURL != "" {
+		first, address := prev.EffectiveSourceFingerprint(), next.SubscriptionURL
+		response, err = s.fetchSubscriptionLocked(ctx, address)
 		if err != nil {
 			return AppSnapshot{}, err
 		}
-		if !s.isRunning() || s.cloud.Load() != c || s.closing.Load() {
+		if !s.isRunning() || s.closing.Load() {
 			return AppSnapshot{}, context.Canceled
 		}
 		if err = plan(); err != nil {
 			return AppSnapshot{}, err
 		}
-		if prev.EffectiveSourceFingerprint() != first || updated.SubscriptionURL != address {
+		if prev.EffectiveSourceFingerprint() != first || next.SubscriptionURL != address {
 			return AppSnapshot{}, context.Canceled
 		}
 		s.cancelAutomaticLocked()
@@ -955,11 +894,11 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		return s.settings.save(next)
 	}
 	source := currentSubscription
-	if change.source && updated.ManualNodeLinks() == "" {
+	if change.source && next.ManualNodeLinks() == "" {
 		source = refreshSubscription
 	}
 	switch {
-	case wasRunning && !updated.HasActiveSource():
+	case wasRunning && !next.HasActiveSource():
 		if err = s.stopLocked(ctx); err == nil {
 			err = commit()
 		}
@@ -967,7 +906,7 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 			err = errors.Join(err, s.startLocked(ctx))
 		}
 	case wasRunning && change.port:
-		if prev.SystemProxyEnabled && updated.SystemProxyEnabled {
+		if prev.SystemProxyEnabled && next.SystemProxyEnabled {
 			if err := s.verifyOwnedProxy(ctx); err != nil {
 				return AppSnapshot{}, err
 			}
@@ -986,11 +925,8 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 			err = errors.Join(err, s.startFromLocked(rollbackCtx, currentSubscription))
 		}
 	case wasRunning && (change.needsReload()):
-		var cancel context.CancelFunc
-		ctx, cancel = c.bind(ctx)
-		defer cancel()
 		if change.tunnel {
-			if updated.TUNEnabled {
+			if next.TUNEnabled {
 				err = s.opts.TunnelCall(ctx, "authorize", TunnelTarget{})
 			} else {
 				err = s.changeTunnel(ctx, false)
@@ -999,21 +935,21 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 				return AppSnapshot{}, err
 			}
 		}
-		err = s.reloadSubscription(ctx, updated, snap.Config, source, func() error {
-			if change.tunnel && updated.TUNEnabled {
+		err = s.reloadSubscription(ctx, next, nil, source, func() error {
+			if change.tunnel && next.TUNEnabled {
 				if e := s.changeTunnel(ctx, true); e != nil {
 					return e
 				}
 			}
 			if change.proxy {
 				var e error
-				if updated.SystemProxyEnabled {
+				if next.SystemProxyEnabled {
 					e = s.enableSystemProxy(ctx, s.mihomo.Ports().MixedPort, true)
 				} else {
 					e = s.disableSystemProxy(ctx)
 				}
 				if e != nil {
-					if change.tunnel && updated.TUNEnabled {
+					if change.tunnel && next.TUNEnabled {
 						return errors.Join(e, s.changeTunnel(context.Background(), false))
 					}
 					return e
@@ -1022,13 +958,13 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 			if e := commit(); e != nil {
 				var rb error
 				if change.proxy {
-					if updated.SystemProxyEnabled {
+					if next.SystemProxyEnabled {
 						rb = errors.Join(rb, s.disableSystemProxy(context.Background()))
 					} else {
 						rb = s.restorePreviousProxy()
 					}
 				}
-				if change.tunnel && updated.TUNEnabled {
+				if change.tunnel && next.TUNEnabled {
 					rb = errors.Join(rb, s.changeTunnel(context.Background(), false))
 				}
 				return errors.Join(e, rb)
@@ -1036,8 +972,8 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 			return nil
 		}, response)
 		if err == nil {
-			s.recordAcceptedSubscriptionMetadata(updated)
-		} else if change.tunnel && !updated.TUNEnabled && s.isRunning() {
+			s.recordAcceptedSubscriptionMetadata(next)
+		} else if change.tunnel && !next.TUNEnabled && s.isRunning() {
 			err = errors.Join(err, s.stopLocked(context.Background()))
 		}
 	case wasRunning:
@@ -1045,18 +981,18 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		prevNode := s.lastNode
 		s.stateMu.Unlock()
 		if change.mode {
-			err = s.mihomo.SetMode(ctx, updated.Mode)
+			err = s.mihomo.SetMode(ctx, next.Mode)
 		}
 		if err == nil && change.selection {
-			target := StrategyTargets[updated.Strategy]
-			if updated.Strategy == "manual" {
-				target = updated.SelectedNode
+			target := StrategyTargets[next.Strategy]
+			if next.Strategy == "manual" {
+				target = next.SelectedNode
 			}
-			err = s.mihomo.applySelection(ctx, updated, s.tracker.beforeNodeChange(target))
+			err = s.mihomo.applySelection(ctx, next, s.tracker.beforeNodeChange(target))
 		}
 		proxyApplied := false
 		if err == nil && change.proxy {
-			if updated.SystemProxyEnabled {
+			if next.SystemProxyEnabled {
 				err = s.enableSystemProxy(ctx, s.mihomo.Ports().MixedPort, true)
 			} else {
 				err = s.disableSystemProxy(ctx)
@@ -1066,7 +1002,7 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		if err == nil {
 			err = commit()
 		}
-		if err == nil && change.selection && updated.CloseConnectionsOnNodeSwitch {
+		if err == nil && change.selection && next.CloseConnectionsOnNodeSwitch {
 			_ = s.mihomo.CloseGroupConnections(ctx, s.switchCloseTargets(nil, prevNode)...)
 			_ = s.mihomo.FlushDNSCache(ctx)
 		}
@@ -1100,15 +1036,15 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		s.mihomo.ConfigureDelayTest(next.DelayTestTarget, next.DelayTestTimeoutMs)
 	}
 	if change.source || in.SubscriptionURL != nil {
-		s.reconcileSubscriptionFiles(prev, updated)
-		s.reconcileUserinfoCacheLocked(next, snap)
+		s.reconcileSubscriptionFiles(prev, next)
+		s.reconcileUserinfoCacheLocked(next)
 	}
 	if wasRunning && (change.networkChanged()) {
 		s.clearNetworkOverview()
 	}
 	if change.source {
 		s.bumpSubscriptionRevision()
-	} else if prev.SubscriptionRefreshIntervalHours != updated.SubscriptionRefreshIntervalHours {
+	} else if prev.SubscriptionRefreshIntervalHours != next.SubscriptionRefreshIntervalHours {
 		s.triggerScheduleReset()
 	}
 	if prev.MenuBarDisplay != next.MenuBarDisplay || prev.ThemePreference != next.ThemePreference ||

@@ -120,8 +120,7 @@
 }
 
 .settings-general-tab,
-.settings-network-tab,
-.settings-cloud-tab {
+.settings-network-tab {
   min-width: 0;
   min-height: 0;
   height: 100%;
@@ -148,35 +147,30 @@
 }
 
 .settings-group,
-.subscription-editor,
-.cloud-tab-main {
+.subscription-editor {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb, #c9b7df) transparent;
 }
 
 @supports not (scrollbar-color: auto) {
   .settings-group,
-  .subscription-editor,
-  .cloud-tab-main {
+  .subscription-editor {
     scrollbar-width: auto;
   }
 
   .settings-group::-webkit-scrollbar,
-  .subscription-editor::-webkit-scrollbar,
-  .cloud-tab-main::-webkit-scrollbar {
+  .subscription-editor::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
 
   .settings-group::-webkit-scrollbar-track,
-  .subscription-editor::-webkit-scrollbar-track,
-  .cloud-tab-main::-webkit-scrollbar-track {
+  .subscription-editor::-webkit-scrollbar-track {
     background: transparent;
   }
 
   .settings-group::-webkit-scrollbar-thumb,
-  .subscription-editor::-webkit-scrollbar-thumb,
-  .cloud-tab-main::-webkit-scrollbar-thumb {
+  .subscription-editor::-webkit-scrollbar-thumb {
     border: 2px solid transparent;
     border-radius: var(--radius-full, 999px);
     background: var(--scrollbar-thumb, #c9b7df);
@@ -192,8 +186,7 @@
   overflow: hidden;
 }
 
-.settings-item-row,
-.cloud-account-row {
+.settings-item-row {
   min-width: 0;
   min-height: var(--settings-row-height);
   display: flex;
@@ -203,8 +196,7 @@
   padding: 4px var(--settings-row-padding-x);
 }
 
-.settings-item-row:not(:last-child),
-.cloud-account-row:not(:last-child) {
+.settings-item-row:not(:last-child) {
   box-shadow: inset 0 -1px color-mix(in oklab, var(--line) 76%, transparent);
 }
 
@@ -1174,178 +1166,6 @@
   width: 13px;
   height: 13px;
   color: currentColor;
-}
-
-/* Cloud Tab (flat native layout aligned to 4-tab skeleton) */
-.cloud-tab-main {
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.cloud-subview-head h2 {
-  margin: 0;
-  color: var(--ink);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 18px;
-}
-
-.cloud-optin-card {
-  display: grid;
-  gap: 8px;
-  padding: 14px var(--settings-row-padding-x);
-}
-
-.cloud-optin-card p {
-  margin: 0;
-  color: var(--ink-soft);
-  font-size: 13px;
-  line-height: 1.55;
-}
-
-.cloud-form-card {
-  padding: 14px var(--settings-row-padding-x);
-}
-
-.cloud-form-card .registration-form {
-  display: grid;
-  gap: 10px;
-}
-
-.cloud-form-card .field {
-  gap: 4px;
-}
-
-.cloud-form-card .field input {
-  height: var(--settings-control-height);
-  padding: 0 11px;
-  border-radius: var(--radius-control, 8px);
-  font-size: 13px;
-}
-
-.cloud-form-card .registration-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 2px;
-}
-
-.cloud-form-card .registration-actions button {
-  min-width: 84px;
-  height: var(--settings-inline-control-height);
-  min-height: var(--settings-inline-control-height);
-  border-radius: var(--radius-control, 8px);
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.cloud-form-card .registration-actions .wide-button {
-  font-weight: 600;
-}
-
-.cloud-account {
-  margin: 0;
-}
-
-.cloud-account-row dt {
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 18px;
-}
-
-.cloud-account-row dd {
-  margin: 0;
-  color: var(--ink-soft);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 18px;
-  text-align: end;
-  overflow-wrap: anywhere;
-}
-
-.cloud-account .cloud-detail {
-  border: 0;
-  padding: 0;
-  margin: 0;
-  background: none;
-  color: var(--accent-strong);
-  font: inherit;
-  cursor: pointer;
-}
-
-.cloud-account .cloud-detail:hover:not(:disabled) {
-  text-decoration: underline;
-}
-
-.cloud-local-choice {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px var(--settings-row-padding-x);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card, 12px);
-  background: var(--surface-raised);
-  color: var(--ink-soft);
-  font-size: 13px;
-  line-height: 18px;
-}
-
-.cloud-tab-footer {
-  align-self: end;
-  min-width: 0;
-  height: var(--settings-control-height);
-  min-height: var(--settings-control-height);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-}
-
-.cloud-optin-actions,
-.cloud-actions {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.cloud-optin-actions button,
-.cloud-actions button {
-  min-width: 84px;
-}
-
-.cloud-status {
-  min-width: 0;
-  height: var(--settings-control-height);
-  display: flex;
-  align-items: center;
-  color: var(--ink-soft);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 16px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cloud-status:not(:empty) {
-  padding: 0 12px;
-  border: 1px solid var(--mac-track-border, var(--line));
-  border-radius: var(--radius-control, 8px);
-  background: var(--mac-track-bg, var(--accent-tint));
-  box-shadow: var(--mac-track-shadow, none);
-}
-
-.cloud-status.is-error {
-  color: var(--danger);
 }
 
 /* Shared form / utility styles */

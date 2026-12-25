@@ -91,7 +91,7 @@ if (!noCache) eslintArgs.push('--cache', '--cache-location', join(cacheDir, 'esl
 const prettierArgs = ['--check', '.'];
 if (!noCache) prettierArgs.push('--cache', '--cache-location', join(cacheDir, 'prettiercache'));
 
-const workerTests = ['cloudflare/youyu-traffic/test', 'cloudflare/youyu-download/test'].flatMap((dir) =>
+const workerTests = ['cloudflare/youyu-download/test'].flatMap((dir) =>
   readdirSync(join(root, dir))
     .filter((name) => name.endsWith('.test.mjs'))
     .sort()
@@ -133,40 +133,20 @@ if (corePreflight) {
     () => runTask('lint', bin('eslint'), eslintArgs),
     () => runTask('typecheck', bin('tsc'), tscArgs),
     () => runTask('format:check', bin('prettier'), prettierArgs),
-    () =>
-      runTask('test:worker', process.execPath, [
-        '--import',
-        'tsx',
-        '--import',
-        './cloudflare/youyu-traffic/test/textModuleHook.mjs',
-        '--test',
-        ...workerTests
-      ]),
-    () => runTask('typecheck:worker:traffic', bin('tsc'), ['-p', 'cloudflare/youyu-traffic/tsconfig.json']),
-    () => runTask('typecheck:worker:admin', bin('tsc'), ['-p', 'cloudflare/youyu-traffic/tsconfig.admin.json']),
+    () => runTask('test:worker', process.execPath, ['--import', 'tsx', '--test', ...workerTests]),
     () => runTask('typecheck:worker:download', bin('tsc'), ['-p', 'cloudflare/youyu-download/tsconfig.json'])
   );
 
   if (ciChecks) {
-    taskFactories.push(
-      () =>
-        runTask('build:worker:traffic', bin('wrangler'), [
-          'deploy',
-          '--config',
-          'cloudflare/youyu-traffic/wrangler.toml',
-          '--dry-run',
-          '--outdir',
-          'out/worker'
-        ]),
-      () =>
-        runTask('build:worker:download', bin('wrangler'), [
-          'deploy',
-          '--config',
-          'cloudflare/youyu-download/wrangler.toml',
-          '--dry-run',
-          '--outdir',
-          'out/worker-download'
-        ])
+    taskFactories.push(() =>
+      runTask('build:worker:download', bin('wrangler'), [
+        'deploy',
+        '--config',
+        'cloudflare/youyu-download/wrangler.toml',
+        '--dry-run',
+        '--outdir',
+        'out/worker-download'
+      ])
     );
   } else {
     taskFactories.push(

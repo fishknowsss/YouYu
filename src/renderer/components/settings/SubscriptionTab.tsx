@@ -42,7 +42,6 @@ type SubscriptionTabProps = {
   onSaveProfile?: (input: SubscriptionProfileInput) => Promise<boolean>;
   onSelectProfile?: (id: string) => void;
   onDeleteProfile?: (id: string) => void;
-  onOpenCloudTab?: () => void;
 };
 
 export function SubscriptionTab({
@@ -55,11 +54,8 @@ export function SubscriptionTab({
   onCancelSave,
   onSaveProfile,
   onSelectProfile,
-  onDeleteProfile,
-  onOpenCloudTab
+  onDeleteProfile
 }: SubscriptionTabProps) {
-  const managedConfigLocked = Boolean(snapshot.remoteSubscriptionUrl);
-  const ruleLocked = Boolean(snapshot.cloudRuleProfile);
   const [editor, setEditor] = useState<SubscriptionEditorState | null>(null);
   const [validationError, setValidationError] = useState('');
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
@@ -70,7 +66,7 @@ export function SubscriptionTab({
   const hasStoredProfiles = Boolean(snapshot.subscriptions && snapshot.subscriptions.length > 0);
   const profiles: SubscriptionProfile[] = hasStoredProfiles
     ? snapshot.subscriptions
-    : !managedConfigLocked && snapshot.subscriptionUrl.trim()
+    : snapshot.subscriptionUrl.trim()
       ? [
           {
             id: snapshot.activeSubscriptionId || 'legacy-local',
@@ -96,12 +92,12 @@ export function SubscriptionTab({
   }, [confirmingDeleteId]);
 
   useEffect(() => {
-    if (!focusNonce || focusNonce === handledFocusNonce.current || managedConfigLocked) return;
+    if (!focusNonce || focusNonce === handledFocusNonce.current) return;
     handledFocusNonce.current = focusNonce;
     setValidationError('');
     setPendingDeleteId(null);
     setEditor((current) => current ?? { kind: focusKind, name: '', url: '', nodeLinks: '' });
-  }, [focusKind, focusNonce, managedConfigLocked]);
+  }, [focusKind, focusNonce]);
 
   useEffect(() => {
     if (editorOpenKey) {
@@ -182,27 +178,9 @@ export function SubscriptionTab({
     }
   }
 
-  const ruleLabel = ruleLocked
-    ? snapshot.canEditManagedConfig && snapshot.remoteConfigReady
-      ? '规则来源（云端管理）'
-      : '规则来源（只读）'
-    : '规则来源';
-
   return (
     <div className="settings-tab-stack settings-subscription-tab">
-      {managedConfigLocked ? (
-        <div className="settings-managed-banner">
-          <div className="settings-managed-copy">
-            <strong>当前订阅由云端托管</strong>
-            <span>{formatManagedSourceDetail(snapshot)}</span>
-          </div>
-          {onOpenCloudTab && (
-            <button type="button" className="secondary-button is-compact" disabled={busy} onClick={onOpenCloudTab}>
-              前往云服务
-            </button>
-          )}
-        </div>
-      ) : editor ? (
+      {editor ? (
         <form className="subscription-editor" onSubmit={(event) => void submitEditor(event)}>
           <div className="subscription-editor-head">
             <strong>{editor.id ? '编辑订阅' : '新增订阅'}</strong>
@@ -473,26 +451,15 @@ export function SubscriptionTab({
           onChange={(next) => onSave({ subscriptionRefreshIntervalHours: next })}
         />
         <SettingsSegmented<RuleProfile>
-          label={ruleLabel}
+          label="规则来源"
           value={snapshot.ruleProfile}
           options={ruleProfileOptions}
-          disabled={busy || ruleLocked}
+          disabled={busy}
           onChange={(next) => onSave({ ruleProfile: next })}
         />
       </div>
     </div>
   );
-}
-
-function formatConfigSource(source: AppSnapshot['configSource']): string {
-  if (source === 'user') return '单独配置';
-  if (source === 'global') return '跟随全局';
-  return '仅本机';
-}
-
-function formatManagedSourceDetail(snapshot: AppSnapshot): string {
-  const source = formatConfigSource(snapshot.configSource);
-  return source + (snapshot.canEditManagedConfig && snapshot.remoteConfigReady ? '，请在云服务中编辑' : '，只读');
 }
 
 function formatUrlHost(raw: string): string {

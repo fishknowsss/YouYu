@@ -5,22 +5,21 @@ import {
   createSuccessMessage,
   toActionMessageFromError
 } from '../../src/renderer/actionMessages';
-import { cloudConnectionHelp } from '../../src/shared/userFacingCopy';
 
 describe('renderer structured action messages', () => {
   it('marks explicit errors as tone=error regardless of Chinese phrasing', () => {
-    for (const text of ['操作失败', '证书异常', '端口被占用', '请重新登记']) {
+    for (const text of ['操作失败', '证书异常', '端口被占用', '无法连接网络']) {
       expect(createErrorMessage(text)).toEqual({ text, tone: 'error', repairable: true });
     }
-    expect(createErrorMessage(cloudConnectionHelp)).toEqual({
-      text: cloudConnectionHelp,
+    expect(createErrorMessage('仅提示错误', false)).toEqual({
+      text: '仅提示错误',
       tone: 'error',
       repairable: false
     });
   });
 
   it('keeps success confirmations, cancellations, and fallback notices out of error tone', () => {
-    for (const text of ['已同步', '已保存', '已修复', '已停止']) {
+    for (const text of ['已更新', '已保存', '已修复', '已停止']) {
       expect(createSuccessMessage(text)).toEqual({ text, tone: 'success', transient: true });
     }
     expect(toActionMessageFromError(new Error('operation canceled'))).toEqual({

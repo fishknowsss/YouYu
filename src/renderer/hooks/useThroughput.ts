@@ -19,7 +19,7 @@ export function useThroughput(running: boolean) {
     const publish = (rates?: RateSample[]) => {
       const now = Date.now();
       setChart((current) => {
-        const samples = (rates ?? current.samples).filter((s) => s.at > now - RATE_WINDOW_MS && s.at <= now);
+        const samples = (rates ?? current.samples).filter((s) => s.at > now - RATE_WINDOW_MS && s.at <= now + 500);
         return samples.length ? { samples, now } : empty;
       });
     };

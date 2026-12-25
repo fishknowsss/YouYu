@@ -1,21 +1,14 @@
 import { memo, useId, useState } from 'react';
-import type {
-  AppSettingsInput,
-  AppSnapshot,
-  CloudConfigInput,
-  SubscriptionProfileInput,
-  TrafficRegistrationInput
-} from '../../shared/ipc';
-import { createActionMessage, emptyActionMessage, type ActionMessage, type OperationKind } from '../actionMessages';
+import type { AppSettingsInput, AppSnapshot, SubscriptionProfileInput } from '../../shared/ipc';
+import type { ActionMessage, OperationKind } from '../actionMessages';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
-import { CloudTab } from '../components/settings/CloudTab';
 import { GeneralTab } from '../components/settings/GeneralTab';
 import { NetworkTab } from '../components/settings/NetworkTab';
 import { ruleProfileOptions, SubscriptionTab } from '../components/settings/SubscriptionTab';
 
 export { ruleProfileOptions };
 
-export type SettingsTabKey = 'general' | 'subscription' | 'network' | 'cloud';
+export type SettingsTabKey = 'general' | 'subscription' | 'network';
 
 export type SettingsProps = {
   snapshot: AppSnapshot;
@@ -23,9 +16,7 @@ export type SettingsProps = {
   operationKind?: OperationKind;
   busyLabel?: string;
   message: ActionMessage;
-  cloudMessage?: ActionMessage;
   activeTab?: SettingsTabKey;
-  showCloudTab?: boolean;
   subscriptionFocusNonce?: number;
   subscriptionFocusKind?: 'url' | 'manual';
   onTabChange?: (tab: SettingsTabKey) => void;
@@ -41,22 +32,13 @@ export type SettingsProps = {
   onSelectSubscriptionProfile?: (id: string) => void;
   onDeleteSubscriptionProfile?: (id: string) => void;
   onRemoveUserRule?: (id: string) => void | Promise<boolean>;
-  onEnableCloud?: (enabled: boolean) => Promise<boolean>;
-  onUseLocalCloud?: () => Promise<void>;
-  onRegisterCloud?: (input: TrafficRegistrationInput) => Promise<boolean>;
-  onSaveCloudConfig?: (input: CloudConfigInput) => Promise<boolean>;
-  onSyncCloud?: () => Promise<boolean>;
-  onCancelCloud?: () => void;
 };
 
-const baseTabs: ReadonlyArray<{ key: SettingsTabKey; label: string }> = [
+const tabs: ReadonlyArray<{ key: SettingsTabKey; label: string }> = [
   { key: 'general', label: '常规' },
   { key: 'subscription', label: '订阅' },
   { key: 'network', label: '网络与高级' }
 ];
-
-const noopAsyncBool = async () => false;
-const noopAsyncVoid = async () => undefined;
 
 export const Settings = memo(SettingsView, areSettingsPropsEqual);
 
@@ -64,11 +46,8 @@ function SettingsView({
   snapshot,
   busy,
   operationKind,
-  busyLabel = '',
   message,
-  cloudMessage = emptyActionMessage,
   activeTab,
-  showCloudTab,
   subscriptionFocusNonce = 0,
   subscriptionFocusKind = 'url',
   onTabChange,
@@ -83,21 +62,12 @@ function SettingsView({
   onSaveSubscriptionProfile,
   onSelectSubscriptionProfile,
   onDeleteSubscriptionProfile,
-  onRemoveUserRule: _onRemoveUserRule,
-  onEnableCloud = noopAsyncBool,
-  onUseLocalCloud = noopAsyncVoid,
-  onRegisterCloud = noopAsyncBool,
-  onSaveCloudConfig = noopAsyncBool,
-  onSyncCloud = noopAsyncBool,
-  onCancelCloud
+  onRemoveUserRule: _onRemoveUserRule
 }: SettingsProps) {
   const [uncontrolledTab, setUncontrolledTab] = useState<SettingsTabKey>('general');
   const tabIdPrefix = useId();
 
-  const cloudVisible = Boolean(showCloudTab || snapshot.cloudEnabled);
-  const tabs = cloudVisible ? [...baseTabs, { key: 'cloud' as const, label: '云服务' }] : baseTabs;
-  const requestedTab = activeTab ?? uncontrolledTab;
-  const currentTab: SettingsTabKey = requestedTab === 'cloud' && !cloudVisible ? 'general' : requestedTab;
+  const currentTab: SettingsTabKey = activeTab ?? uncontrolledTab;
   const activeIndex = Math.max(
     0,
     tabs.findIndex((tab) => tab.key === currentTab)
@@ -126,7 +96,7 @@ function SettingsView({
     if (target && target.key !== currentTab) selectTab(target.key);
   }
 
-  const showTopStatus = currentTab !== 'network' && currentTab !== 'cloud' && Boolean(message.text);
+  const showTopStatus = currentTab !== 'network' && Boolean(message.text);
   const topStatusIsError = message.tone === 'error';
 
   return (
@@ -208,7 +178,6 @@ function SettingsView({
               onSaveProfile={onSaveSubscriptionProfile}
               onSelectProfile={onSelectSubscriptionProfile}
               onDeleteProfile={onDeleteSubscriptionProfile}
-              onOpenCloudTab={cloudVisible ? () => selectTab('cloud') : undefined}
             />
           )}
           {currentTab === 'network' && (
@@ -220,19 +189,6 @@ function SettingsView({
               onSave={onSave}
               onRepair={onRepair}
               onExportDiagnostics={onExportDiagnostics}
-            />
-          )}
-          {currentTab === 'cloud' && cloudVisible && (
-            <CloudTab
-              snapshot={snapshot}
-              busy={busy}
-              message={busy && busyLabel ? createActionMessage(busyLabel, 'neutral') : cloudMessage}
-              onEnable={onEnableCloud}
-              onUseLocal={onUseLocalCloud}
-              onRegister={onRegisterCloud}
-              onSaveConfig={onSaveCloudConfig}
-              onSync={onSyncCloud}
-              onCancel={onCancelCloud}
             />
           )}
         </div>
@@ -258,9 +214,7 @@ function areSettingsPropsEqual(previous: SettingsProps, next: SettingsProps): bo
     previous.operationKind === next.operationKind &&
     previous.busyLabel === next.busyLabel &&
     sameActionMessage(previous.message, next.message) &&
-    sameActionMessage(previous.cloudMessage, next.cloudMessage) &&
     previous.activeTab === next.activeTab &&
-    previous.showCloudTab === next.showCloudTab &&
     previous.subscriptionFocusNonce === next.subscriptionFocusNonce &&
     previous.subscriptionFocusKind === next.subscriptionFocusKind &&
     previous.onTabChange === next.onTabChange &&
@@ -276,12 +230,6 @@ function areSettingsPropsEqual(previous: SettingsProps, next: SettingsProps): bo
     previous.onSelectSubscriptionProfile === next.onSelectSubscriptionProfile &&
     previous.onDeleteSubscriptionProfile === next.onDeleteSubscriptionProfile &&
     previous.onRemoveUserRule === next.onRemoveUserRule &&
-    previous.onEnableCloud === next.onEnableCloud &&
-    previous.onUseLocalCloud === next.onUseLocalCloud &&
-    previous.onRegisterCloud === next.onRegisterCloud &&
-    previous.onSaveCloudConfig === next.onSaveCloudConfig &&
-    previous.onSyncCloud === next.onSyncCloud &&
-    previous.onCancelCloud === next.onCancelCloud &&
     getSettingsRenderKey(previous.snapshot) === getSettingsRenderKey(next.snapshot)
   );
 }
@@ -289,25 +237,13 @@ function areSettingsPropsEqual(previous: SettingsProps, next: SettingsProps): bo
 export function getSettingsRenderKey(snapshot: AppSnapshot): string {
   return JSON.stringify({
     status: snapshot.status,
-    cloudEnabled: snapshot.cloudEnabled,
     openAtLogin: snapshot.openAtLogin,
     subscriptionUrl: snapshot.subscriptionUrl,
-    remoteSubscriptionUrl: snapshot.remoteSubscriptionUrl ?? '',
     activeSubscriptionId: snapshot.activeSubscriptionId ?? '',
     subscriptions: snapshot.subscriptions ?? [],
     userRules: snapshot.userRules ?? [],
     subscriptionUserinfo: snapshot.subscriptionUserinfo ?? null,
     ruleProfile: snapshot.ruleProfile,
-    cloudRuleProfile: snapshot.cloudRuleProfile,
-    configSource: snapshot.configSource ?? 'local',
-    configUpdatedAt: snapshot.configUpdatedAt ?? '',
-    canEditManagedConfig: snapshot.canEditManagedConfig,
-    remoteConfigReady: snapshot.remoteConfigReady,
-    trafficIdentity: snapshot.trafficIdentity
-      ? `${snapshot.trafficIdentity.userId}:${snapshot.trafficIdentity.deviceId}:${snapshot.trafficIdentity.deviceName ?? ''}`
-      : '',
-    registrationDraft: snapshot.registrationDraft ?? null,
-    hasPendingTraffic: snapshot.traffic.pendingUpload + snapshot.traffic.pendingDownload > 0,
     network: {
       mixedPort: snapshot.network?.mixedPort ?? 0,
       lanAddresses: snapshot.network?.lanAddresses ?? []

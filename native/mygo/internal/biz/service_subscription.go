@@ -120,11 +120,6 @@ func (s *Service) refreshLoadedSubscriptionLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	c := s.cloud.Load()
-	ctx, cancel := c.bind(ctx)
-	defer cancel()
-	snap := c.active()
-	settings = withCloudConfig(settings, snap)
 	var response *subscriptionResponse
 	if s.isRunning() {
 		loaded := s.mihomo.LoadedSubscriptionURL()
@@ -137,21 +132,19 @@ func (s *Service) refreshLoadedSubscriptionLocked(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if !s.isRunning() || s.cloud.Load() != c || s.closing.Load() {
+			if !s.isRunning() || s.closing.Load() {
 				return context.Canceled
 			}
 			settings, err = s.settings.Read()
 			if err != nil {
 				return err
 			}
-			snap = c.active()
-			settings = withCloudConfig(settings, snap)
 			if settings.EffectiveSourceKey() != loaded {
 				return context.Canceled
 			}
 		}
 	}
-	if err = s.reloadSubscription(ctx, settings, snap.Config, refreshSubscription, nil, response); err != nil {
+	if err = s.reloadSubscription(ctx, settings, nil, refreshSubscription, nil, response); err != nil {
 		return err
 	}
 	s.recordAcceptedSubscriptionMetadata(settings)
@@ -193,9 +186,7 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 		return AppSnapshot{}, errors.New("订阅类型无效")
 	}
 
-	c := s.cloud.Load()
-	var snap ActiveRemoteConfigSnapshot
-	var prev, next, updated AppSettings
+	var prev, next AppSettings
 	origID := strings.TrimSpace(in.ID)
 	newID := ""
 	if origID == "" {
@@ -206,7 +197,6 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 		if err != nil {
 			return err
 		}
-		snap = c.active()
 		next = cloneSettings(before)
 		profileID := origID
 		targetIdx := -1
@@ -276,7 +266,7 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 			}
 		}
 		next = normalizeSettings(next, currentSettingsVersion)
-		prev, updated = withCloudConfig(before, snap), withCloudConfig(next, snap)
+		prev = before
 		return ctx.Err()
 	}
 	if err := plan(); err != nil {
@@ -284,24 +274,22 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 	}
 
 	wasRunning := s.isRunning()
-	subChanged := prev.EffectiveSourceFingerprint() != updated.EffectiveSourceFingerprint()
+	subChanged := prev.EffectiveSourceFingerprint() != next.EffectiveSourceFingerprint()
 	var response *subscriptionResponse
 	var err error
-	if wasRunning && subChanged && updated.ManualNodeLinks() == "" && updated.SubscriptionURL != "" {
-		firstFP, address := prev.EffectiveSourceFingerprint(), updated.SubscriptionURL
-		fetchCtx, done := c.bind(ctx)
-		response, err = s.fetchSubscriptionLocked(fetchCtx, address)
-		done()
+	if wasRunning && subChanged && next.ManualNodeLinks() == "" && next.SubscriptionURL != "" {
+		firstFP, address := prev.EffectiveSourceFingerprint(), next.SubscriptionURL
+		response, err = s.fetchSubscriptionLocked(ctx, address)
 		if err != nil {
 			return AppSnapshot{}, err
 		}
-		if !s.isRunning() || s.cloud.Load() != c || s.closing.Load() {
+		if !s.isRunning() || s.closing.Load() {
 			return AppSnapshot{}, context.Canceled
 		}
 		if err = plan(); err != nil {
 			return AppSnapshot{}, err
 		}
-		if prev.EffectiveSourceFingerprint() != firstFP || updated.SubscriptionURL != address {
+		if prev.EffectiveSourceFingerprint() != firstFP || next.SubscriptionURL != address {
 			return AppSnapshot{}, context.Canceled
 		}
 		s.cancelAutomaticLocked()
@@ -309,28 +297,25 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 
 	commit := func() error { return s.settings.save(next) }
 	if wasRunning && subChanged {
-		var cancel context.CancelFunc
-		ctx, cancel = c.bind(ctx)
-		defer cancel()
 		source := refreshSubscription
-		if updated.ManualNodeLinks() != "" {
+		if next.ManualNodeLinks() != "" {
 			source = currentSubscription
 		}
-		err = s.reloadSubscription(ctx, updated, snap.Config, source, commit, response)
+		err = s.reloadSubscription(ctx, next, nil, source, commit, response)
 		if err != nil {
 			return AppSnapshot{}, err
 		}
-		s.recordAcceptedSubscriptionMetadata(updated)
-		s.reconcileSubscriptionFiles(prev, updated)
-		s.reconcileUserinfoCacheLocked(next, snap)
+		s.recordAcceptedSubscriptionMetadata(next)
+		s.reconcileSubscriptionFiles(prev, next)
+		s.reconcileUserinfoCacheLocked(next)
 		s.clearNetworkOverview()
 		s.bumpSubscriptionRevision()
 	} else {
 		if err = commit(); err != nil {
 			return AppSnapshot{}, err
 		}
-		s.reconcileSubscriptionFiles(prev, updated)
-		s.reconcileUserinfoCacheLocked(next, snap)
+		s.reconcileSubscriptionFiles(prev, next)
+		s.reconcileUserinfoCacheLocked(next)
 	}
 	s.notifyDesktop()
 	s.notifySettingsChanged(next)
@@ -346,17 +331,11 @@ func (s *Service) selectSubscriptionProfile(ctx context.Context, id string) (App
 		return AppSnapshot{}, err
 	}
 	id = strings.TrimSpace(id)
-	c := s.cloud.Load()
-	var snap ActiveRemoteConfigSnapshot
-	var prev, next, updated AppSettings
+	var prev, next AppSettings
 	plan := func() error {
 		before, err := s.settings.Read()
 		if err != nil {
 			return err
-		}
-		snap = c.active()
-		if cfg := snap.Config; cfg != nil && cfg.SubscriptionURL != "" {
-			return errors.New("请在云服务中修改云端配置")
 		}
 		next = cloneSettings(before)
 		found := -1
@@ -376,7 +355,7 @@ func (s *Service) selectSubscriptionProfile(ctx context.Context, id string) (App
 			next.LocalSubscriptionURL = ""
 		}
 		next = normalizeSettings(next, currentSettingsVersion)
-		prev, updated = withCloudConfig(before, snap), withCloudConfig(next, snap)
+		prev = before
 		return ctx.Err()
 	}
 	if err := plan(); err != nil {
@@ -384,24 +363,22 @@ func (s *Service) selectSubscriptionProfile(ctx context.Context, id string) (App
 	}
 
 	wasRunning := s.isRunning()
-	subChanged := prev.EffectiveSourceFingerprint() != updated.EffectiveSourceFingerprint()
+	subChanged := prev.EffectiveSourceFingerprint() != next.EffectiveSourceFingerprint()
 	var response *subscriptionResponse
 	var err error
-	if wasRunning && subChanged && updated.ManualNodeLinks() == "" && updated.SubscriptionURL != "" {
-		firstFP, address := prev.EffectiveSourceFingerprint(), updated.SubscriptionURL
-		fetchCtx, done := c.bind(ctx)
-		response, err = s.fetchSubscriptionLocked(fetchCtx, address)
-		done()
+	if wasRunning && subChanged && next.ManualNodeLinks() == "" && next.SubscriptionURL != "" {
+		firstFP, address := prev.EffectiveSourceFingerprint(), next.SubscriptionURL
+		response, err = s.fetchSubscriptionLocked(ctx, address)
 		if err != nil {
 			return AppSnapshot{}, err
 		}
-		if !s.isRunning() || s.cloud.Load() != c || s.closing.Load() {
+		if !s.isRunning() || s.closing.Load() {
 			return AppSnapshot{}, context.Canceled
 		}
 		if err = plan(); err != nil {
 			return AppSnapshot{}, err
 		}
-		if prev.EffectiveSourceFingerprint() != firstFP || updated.SubscriptionURL != address {
+		if prev.EffectiveSourceFingerprint() != firstFP || next.SubscriptionURL != address {
 			return AppSnapshot{}, context.Canceled
 		}
 		s.cancelAutomaticLocked()
@@ -409,18 +386,15 @@ func (s *Service) selectSubscriptionProfile(ctx context.Context, id string) (App
 
 	commit := func() error { return s.settings.save(next) }
 	if wasRunning && subChanged {
-		var cancel context.CancelFunc
-		ctx, cancel = c.bind(ctx)
-		defer cancel()
 		source := refreshSubscription
-		if updated.ManualNodeLinks() != "" {
+		if next.ManualNodeLinks() != "" {
 			source = currentSubscription
 		}
-		err = s.reloadSubscription(ctx, updated, snap.Config, source, commit, response)
+		err = s.reloadSubscription(ctx, next, nil, source, commit, response)
 		if err != nil {
 			return AppSnapshot{}, err
 		}
-		s.recordAcceptedSubscriptionMetadata(updated)
+		s.recordAcceptedSubscriptionMetadata(next)
 		s.clearNetworkOverview()
 		s.bumpSubscriptionRevision()
 	} else {
@@ -442,15 +416,12 @@ func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (App
 		return AppSnapshot{}, err
 	}
 	id = strings.TrimSpace(id)
-	c := s.cloud.Load()
-	var snap ActiveRemoteConfigSnapshot
-	var prev, next, updated AppSettings
+	var prev, next AppSettings
 	plan := func() error {
 		before, err := s.settings.Read()
 		if err != nil {
 			return err
 		}
-		snap = c.active()
 		next = cloneSettings(before)
 		idx := -1
 		for i := range next.Subscriptions {
@@ -477,7 +448,7 @@ func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (App
 			}
 		}
 		next = normalizeSettings(next, currentSettingsVersion)
-		prev, updated = withCloudConfig(before, snap), withCloudConfig(next, snap)
+		prev = before
 		return ctx.Err()
 	}
 	if err := plan(); err != nil {
@@ -485,61 +456,56 @@ func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (App
 	}
 
 	wasRunning := s.isRunning()
-	subChanged := prev.EffectiveSourceFingerprint() != updated.EffectiveSourceFingerprint()
+	subChanged := prev.EffectiveSourceFingerprint() != next.EffectiveSourceFingerprint()
 	var response *subscriptionResponse
 	var fetchErr error
-	if wasRunning && subChanged && updated.HasActiveSource() && updated.ManualNodeLinks() == "" && updated.SubscriptionURL != "" {
-		cache := filepath.Join(s.mihomo.workDir(), subscriptionCacheName(updated.EffectiveSourceKey()))
+	if wasRunning && subChanged && next.HasActiveSource() && next.ManualNodeLinks() == "" && next.SubscriptionURL != "" {
+		cache := filepath.Join(s.mihomo.workDir(), subscriptionCacheName(next.EffectiveSourceKey()))
 		if _, cacheErr := regularFile(cache, maxSubscriptionBody); cacheErr != nil {
-			firstFP, address := prev.EffectiveSourceFingerprint(), updated.SubscriptionURL
-			fetchCtx, done := c.bind(ctx)
-			response, fetchErr = s.fetchSubscriptionLocked(fetchCtx, address)
-			done()
+			firstFP, address := prev.EffectiveSourceFingerprint(), next.SubscriptionURL
+			response, fetchErr = s.fetchSubscriptionLocked(ctx, address)
 			if err := ctx.Err(); err != nil {
 				return AppSnapshot{}, err
 			}
 			if errors.Is(fetchErr, context.Canceled) {
 				return AppSnapshot{}, context.Canceled
 			}
-			if !s.isRunning() || s.cloud.Load() != c || s.closing.Load() {
+			if !s.isRunning() || s.closing.Load() {
 				return AppSnapshot{}, context.Canceled
 			}
 			if err := plan(); err != nil {
 				return AppSnapshot{}, err
 			}
-			if prev.EffectiveSourceFingerprint() != firstFP || updated.SubscriptionURL != address {
+			if prev.EffectiveSourceFingerprint() != firstFP || next.SubscriptionURL != address {
 				return AppSnapshot{}, context.Canceled
 			}
 			s.cancelAutomaticLocked()
-			subChanged = prev.EffectiveSourceFingerprint() != updated.EffectiveSourceFingerprint()
+			subChanged = prev.EffectiveSourceFingerprint() != next.EffectiveSourceFingerprint()
 		}
 	}
 
 	commit := func() error { return s.settings.save(next) }
 	switch {
-	case wasRunning && subChanged && !updated.HasActiveSource():
+	case wasRunning && subChanged && !next.HasActiveSource():
 		if err := s.stopLocked(ctx); err != nil {
 			return AppSnapshot{}, err
 		}
 		if err := commit(); err != nil {
 			return AppSnapshot{}, err
 		}
-		s.reconcileSubscriptionFiles(prev, updated)
-		s.reconcileUserinfoCacheLocked(next, snap)
+		s.reconcileSubscriptionFiles(prev, next)
+		s.reconcileUserinfoCacheLocked(next)
 		s.bumpSubscriptionRevision()
 	case wasRunning && subChanged:
 		var err error
 		if fetchErr != nil {
 			err = fetchErr
 		} else {
-			var cancel context.CancelFunc
-			ctx, cancel = c.bind(ctx)
-			defer cancel()
 			source := preferSavedSubscription
-			if updated.ManualNodeLinks() != "" {
+			if next.ManualNodeLinks() != "" {
 				source = currentSubscription
 			}
-			err = s.reloadSubscription(ctx, updated, snap.Config, source, commit, response)
+			err = s.reloadSubscription(ctx, next, nil, source, commit, response)
 		}
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, context.Canceled) || s.checkMutation() != nil {
@@ -551,25 +517,25 @@ func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (App
 			if commitErr := commit(); commitErr != nil {
 				return AppSnapshot{}, errors.Join(err, commitErr)
 			}
-			s.reconcileSubscriptionFiles(prev, updated)
-			s.reconcileUserinfoCacheLocked(next, snap)
+			s.reconcileSubscriptionFiles(prev, next)
+			s.reconcileUserinfoCacheLocked(next)
 			s.clearNetworkOverview()
 			s.bumpSubscriptionRevision()
 			s.notifyDesktop()
 			s.notifySettingsChanged(next)
 			return AppSnapshot{}, fmt.Errorf("已删除订阅，切换至下一订阅失败，代理已停止：%w", err)
 		}
-		s.recordAcceptedSubscriptionMetadata(updated)
-		s.reconcileSubscriptionFiles(prev, updated)
-		s.reconcileUserinfoCacheLocked(next, snap)
+		s.recordAcceptedSubscriptionMetadata(next)
+		s.reconcileSubscriptionFiles(prev, next)
+		s.reconcileUserinfoCacheLocked(next)
 		s.clearNetworkOverview()
 		s.bumpSubscriptionRevision()
 	default:
 		if err := commit(); err != nil {
 			return AppSnapshot{}, err
 		}
-		s.reconcileSubscriptionFiles(prev, updated)
-		s.reconcileUserinfoCacheLocked(next, snap)
+		s.reconcileSubscriptionFiles(prev, next)
+		s.reconcileUserinfoCacheLocked(next)
 	}
 	s.notifyDesktop()
 	s.notifySettingsChanged(next)

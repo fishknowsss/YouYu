@@ -35,13 +35,7 @@ const modeOptions: Array<{ key: MihomoMode; label: string }> = [
 
 type SubscriptionFallbackInput = Pick<
   AppSnapshot,
-  | 'subscriptions'
-  | 'activeSubscriptionId'
-  | 'nodes'
-  | 'subscriptionUrl'
-  | 'remoteSubscriptionUrl'
-  | 'cloudEnabled'
-  | 'favoriteNodes'
+  'subscriptions' | 'activeSubscriptionId' | 'nodes' | 'subscriptionUrl' | 'favoriteNodes'
 >;
 
 function summarizeSubscriptionFallback(snapshot: SubscriptionFallbackInput) {
@@ -51,14 +45,12 @@ function summarizeSubscriptionFallback(snapshot: SubscriptionFallbackInput) {
   const activeProfile = getActiveSubscription(snapshot);
   const selectableNodes = nodes.filter((node) => !isStrategyGroupNode(node));
   const nodeCount = selectableNodes.length > 0 ? selectableNodes.length : (activeProfile?.nodeCount ?? 0);
-  const hasUrl = Boolean(subscriptionUrl.trim() || snapshot.remoteSubscriptionUrl?.trim());
+  const hasUrl = Boolean(subscriptionUrl.trim());
   const hasSource = Boolean(activeProfile || hasUrl);
 
   let sourceLabel = '未配置订阅';
   if (activeProfile) {
     sourceLabel = activeProfile.name;
-  } else if (snapshot.remoteSubscriptionUrl?.trim()) {
-    sourceLabel = '托管订阅';
   } else if (subscriptionUrl.trim()) {
     sourceLabel = '当前订阅';
   }
@@ -103,15 +95,7 @@ export function ProHome(props: ProHomeProps) {
     () => formatSubscriptionInfo(props.snapshot.subscriptionUserinfo),
     [props.snapshot.subscriptionUserinfo]
   );
-  const {
-    subscriptions,
-    activeSubscriptionId,
-    nodes,
-    subscriptionUrl,
-    remoteSubscriptionUrl,
-    cloudEnabled,
-    favoriteNodes
-  } = props.snapshot;
+  const { subscriptions, activeSubscriptionId, nodes, subscriptionUrl, favoriteNodes } = props.snapshot;
   const subscriptionFallback = useMemo(
     () =>
       summarizeSubscriptionFallback({
@@ -119,11 +103,9 @@ export function ProHome(props: ProHomeProps) {
         activeSubscriptionId,
         nodes,
         subscriptionUrl,
-        remoteSubscriptionUrl,
-        cloudEnabled,
         favoriteNodes
       }),
-    [subscriptions, activeSubscriptionId, nodes, subscriptionUrl, remoteSubscriptionUrl, cloudEnabled, favoriteNodes]
+    [subscriptions, activeSubscriptionId, nodes, subscriptionUrl, favoriteNodes]
   );
   const subscriptionTone = subscriptionSummary?.budget.tone;
 
@@ -705,11 +687,7 @@ export function ProHome(props: ProHomeProps) {
 
           <div className="pro-popover-body popover-sheet-body pro-diagnostics-body">
             {diagnosticMessage && (
-              <div
-                className="diagnostics-status"
-                data-cloud-choice={diagnosticMessage.repairable === false || undefined}
-                aria-live="polite"
-              >
+              <div className="diagnostics-status" aria-live="polite">
                 <p className={diagnosticMessage.tone === 'error' ? 'diagnostics-error' : ''}>
                   {diagnosticMessage.text}
                 </p>

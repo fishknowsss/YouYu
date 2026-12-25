@@ -71,10 +71,6 @@ func (d *Desktop) attachWindowGuards(w *mygo.Window, role string) {
 					if d.main == w {
 						d.hideMainAfterCloseLocked(requested)
 					}
-				case "notice":
-					if d.notice == w {
-						d.hideNoticeLocked()
-					}
 				default:
 					w.Hide()
 				}
@@ -126,26 +122,6 @@ func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
 	w.OnFocus(func() { d.action(d.refreshLoginItem) })
 	d.mainReady = false
 	d.mainGen++
-	return w
-}
-
-func (d *Desktop) createNoticeWindowLocked() *mygo.Window {
-	w := mygo.NewWindow(mygo.WindowOptions{Title: "YouYu 通知", Width: 336, Height: 188, Hidden: true,
-		UseContentSize: true, Frameless: true, Transparent: true, AlwaysOnTop: true, SkipTaskbar: true,
-		Panel: runtime.GOOS == "windows", DisableShadow: true,
-		DisableResize: true, DisableMaximize: true, DisableFullScreen: true, Page: mygo.PageOptions{PreloadScript: verification.probe}})
-	d.setWindowRole(w, "notice")
-	d.attachWindowGuards(w, "notice")
-	raiseNoticeAbovePet(w)
-	d.noticeReady = false
-	w.Page().OnDOMReady(func() {
-		d.action(func() {
-			if d.notice == w {
-				d.noticeReady = true
-				d.publishNotice()
-			}
-		})
-	})
 	return w
 }
 
@@ -249,9 +225,6 @@ func (d *Desktop) setPetVisibleLocked(visible, persistPosition, syncSetting bool
 			d.closePet()
 			go debug.FreeOSMemory()
 		}
-		if d.notice != nil {
-			d.layoutNotice()
-		}
 		if persistPosition {
 			d.savePosition()
 		}
@@ -273,24 +246,12 @@ func (d *Desktop) setPetVisibleLocked(visible, persistPosition, syncSetting bool
 			d.pet.ShowInactive()
 		}
 	}
-	d.layoutNotice()
 	if persistPosition {
 		d.savePosition()
 	}
 	if syncSetting && before != d.petVisible {
 		d.queueDesktopPetSettingSync(true)
 	}
-}
-
-func (d *Desktop) hideNoticeLocked() {
-	if d.notice == nil {
-		return
-	}
-	if d.canHibernateWindows() && d.noticeSnapshot.UserNotice == nil {
-		d.retireNotice()
-		return
-	}
-	d.notice.Hide()
 }
 
 func (d *Desktop) presentMainLocked() {
@@ -345,57 +306,4 @@ func (d *Desktop) showMain() {
 	}
 	d.presentMainLocked()
 	d.scheduleTrayRefresh()
-}
-
-func (d *Desktop) setNativeNotice(n *UserNotice) {
-	if n != nil {
-		expiry, err := time.Parse(time.RFC3339Nano, n.ExpiresAt)
-		if err != nil || !expiry.After(time.Now()) || n.Revision <= 0 || n.Message == "" || len(n.Message) > 4096 || (n.Tone != "info" && n.Tone != "warning") {
-			n = nil
-		} else {
-			d.noticeExpiry = expiry
-		}
-	}
-	if current := d.noticeSnapshot.UserNotice; current == n || current != nil && n != nil && *current == *n {
-		return
-	}
-	d.noticeSnapshot = NoticeSnapshot{n}
-	d.publishNotice()
-}
-
-func (d *Desktop) publishNotice() {
-	if d.screenLocked && d.noticeSnapshot.UserNotice != nil {
-		return
-	}
-	if d.noticeSnapshot.UserNotice != nil && d.notice == nil {
-		w := d.createNoticeWindowLocked()
-		if err := w.Page().LoadURL(desktopPageURL("native=1&view=notice")); err != nil {
-			d.retireNotice()
-			log.Print("加载通知窗口失败")
-		}
-		return
-	}
-	if d.notice != nil {
-		if err := NoticeUpdated.Emit(d.notice, d.noticeSnapshot); err != nil && !d.stopping.Load() {
-			log.Print(err)
-		}
-	}
-	d.layoutNotice()
-}
-
-func (d *Desktop) layoutNotice() {
-	if d.screenLocked || d.noticeSnapshot.UserNotice == nil || !d.noticeReady || d.notice == nil || d.fullscreen.suppressed {
-		d.hideNoticeLocked()
-		return
-	}
-	if runtime.GOOS == "windows" && d.petVisible && d.pet != nil {
-		positionWindow(d.notice, noticeBounds(d.currentPetBounds(), d.petDisplay.WorkArea), d.petDisplay.ScaleFactor)
-	} else {
-		primary := mygo.Screen.PrimaryDisplay()
-		positionWindow(d.notice, macNoticeBounds(primary.WorkArea), primary.ScaleFactor)
-	}
-	raiseNoticeAbovePet(d.notice)
-	if !d.notice.IsVisible() {
-		d.notice.ShowInactive()
-	}
 }

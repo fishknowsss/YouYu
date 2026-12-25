@@ -201,7 +201,6 @@ func (d *Desktop) refreshPetDisplay() {
 	if changed || before != w.reduced {
 		d.playPet(d.state, time.Now())
 	}
-	d.layoutNotice()
 }
 
 func (d *Desktop) playPet(name string, now time.Time) {

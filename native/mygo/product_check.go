@@ -36,8 +36,8 @@ func fixtureNodeCount() int {
 }
 
 // The native acceptance window uses real stores and renderer actions in an
-// ephemeral account. Its TLS endpoints and diagnostics are loopback-only.
-func configureWindowFixture() (string, func(), error) {
+// ephemeral profile. Its TLS endpoints and diagnostics are loopback-only.
+func configureWindowFixture() (func(), error) {
 	if verifyDelivery() {
 		// Business.start creates a fresh, isolated profile before calling us.
 		// Missing or truncated, the main file must recover before the first view.
@@ -50,16 +50,14 @@ func configureWindowFixture() (string, func(), error) {
 				continue
 			}
 			if err := os.WriteFile(filepath.Join(dataDir, "local-usage.json"+suffix), []byte(data), 0600); err != nil {
-				return "", nil, err
+				return nil, err
 			}
 		}
 	}
 	var server *httptest.Server
-	var fixtureMu sync.Mutex
 	gate := make(chan struct{})
 	releaseProbe = sync.OnceFunc(func() { close(gate) })
 	probeRequests.Store(0)
-	cfg := map[string]any{"version": 1, "enabled": true, "canEditManagedConfig": true, "directRules": []string{}, "proxyRules": []string{}}
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasPrefix(r.URL.Path, "/probe/") {
@@ -79,8 +77,6 @@ func configureWindowFixture() (string, func(), error) {
 			return
 		}
 		switch r.URL.Path {
-		case "/api/activate":
-			fmt.Fprintf(w, `{"name":"本机验收","userId":"window-user","deviceId":"window-device","traffic":{"totalUpload":0,"totalDownload":0,"todayUpload":0,"todayDownload":0,"date":"%s"}}`, time.Now().Format("2006-01-02"))
 		case "/missing":
 			w.WriteHeader(http.StatusServiceUnavailable)
 		case "/bad":
@@ -113,41 +109,6 @@ func configureWindowFixture() (string, func(), error) {
 			}
 			fmt.Fprintf(w, "proxy-groups:\n  - {name: 节点选择, type: select, proxies: [%s]}\nrules:\n  - MATCH,节点选择\n", strings.Join(names, ", "))
 			return
-		case "/api/config":
-			if policyUnavailable.Load() {
-				failedPolicies.Add(1)
-				w.WriteHeader(http.StatusServiceUnavailable)
-				return
-			}
-			if liveNetworkCheck {
-				fmt.Fprintf(w, `{"config":{"version":1,"enabled":true,"ruleProfile":"subscription","subscriptionUrl":"%s/sub","directRules":[],"proxyRules":[]}}`, server.URL)
-				return
-			}
-			if r.Method == http.MethodGet && pauseSync.Load() {
-				pendingSync.Add(1)
-				defer pendingSync.Add(-1)
-				<-r.Context().Done()
-				return
-			}
-			fixtureMu.Lock()
-			defer fixtureMu.Unlock()
-			if r.Method == http.MethodPost {
-				var body struct {
-					SubscriptionURL string
-					RuleProfile     string
-				}
-				if json.NewDecoder(r.Body).Decode(&body) != nil {
-					http.Error(w, "bad request", 400)
-					return
-				}
-				if body.SubscriptionURL != "" {
-					cfg["subscriptionUrl"] = body.SubscriptionURL
-				}
-				if body.RuleProfile != "" {
-					cfg["ruleProfile"] = body.RuleProfile
-				}
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"config": cfg, "notice": UserNotice{Revision: 1, Message: "本机测试", Tone: "info", UpdatedAt: time.Now().UTC().Format(time.RFC3339), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -155,7 +116,7 @@ func configureWindowFixture() (string, func(), error) {
 	path := filepath.Join(dataDir, "fixture.pem")
 	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
 		server.Close()
-		return "", nil, err
+		return nil, err
 	}
 	prevCA, hadCA := os.LookupEnv("SSL_CERT_FILE")
 	_ = os.Setenv("SSL_CERT_FILE", path)
@@ -191,12 +152,11 @@ func configureWindowFixture() (string, func(), error) {
 	}
 	checkSubscription = server.URL + "/sub"
 	checkDestination = delayServer.URL + "/delivery"
-	return server.URL, cleanup, nil
+	return cleanup, nil
 }
 
 var checkSubscription, checkDestination string
-var policyUnavailable atomic.Bool
-var sameRequests, failedPolicies atomic.Int32
+var sameRequests atomic.Int32
 
 func verifyDelivery() bool {
 	mode := os.Getenv("YOUYU_VERIFY_DELIVERY")
@@ -204,8 +164,8 @@ func verifyDelivery() bool {
 }
 
 var releaseProbe func()
-var probeRequests, delayRequests, pendingSync, holdDelaysAfter atomic.Int32
-var pauseSync, pauseSubscription atomic.Bool
+var probeRequests, delayRequests, holdDelaysAfter atomic.Int32
+var pauseSubscription atomic.Bool
 var pendingSubscription atomic.Int32
 
 func verifyProductWindow() {
@@ -233,7 +193,7 @@ func verifyProductWindow() {
 			return
 		}
 	}
-	fmt.Println("MyGo native checks passed: local startup, role isolation, mode switch, optional cloud, five pages, updates and keyboard focus")
+	fmt.Println("MyGo native checks passed: local startup, role isolation, mode switch, six pages, updates and keyboard focus")
 	mygo.App.Quit()
 }
 func checkProductMotion(reportPath string) error {
@@ -263,7 +223,6 @@ func hibernateCheckWindows() error {
 	desktop.hibernateArmed.Store(true)
 	_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
 		desktop.hidePetLocked(false)
-		desktop.hideNoticeLocked()
 		desktop.hideMainLocked()
 		return DesktopReply{}, nil
 	})
@@ -271,9 +230,9 @@ func hibernateCheckWindows() error {
 		return err
 	}
 	if err := nativeUntil(func() bool {
-		return desktop.mainWindow() == nil && desktop.petWindow() == nil && desktop.noticeWindow() == nil
+		return desktop.mainWindow() == nil && desktop.petWindow() == nil
 	}); err != nil {
-		return fmt.Errorf("windows did not hibernate: main=%v pet=%v notice=%v", desktop.mainWindow() != nil, desktop.petWindow() != nil, desktop.noticeWindow() != nil)
+		return fmt.Errorf("windows did not hibernate: main=%v pet=%v", desktop.mainWindow() != nil, desktop.petWindow() != nil)
 	}
 	return nil
 }
@@ -673,14 +632,8 @@ func checkProductWindow() error {
 		}
 		return nil
 	}
-	if err := check("first launch", `const s=await window.youyu.getSnapshot();return s.status==='stopped'&&!s.trafficIdentity&&!s.subscriptionUrl&&s.nodes.length===0&&!s.cloudEnabled&&!document.querySelector('.registration-form,.version-chip,.cloud-panel')&&document.querySelector('.easy-power-button').getBoundingClientRect().bottom<=innerHeight && window.__youyuSmokeErrors.length===0;`); err != nil {
+	if err := check("first launch", `const s=await window.youyu.getSnapshot();return s.status==='stopped'&&!s.subscriptionUrl&&s.nodes.length===0&&!document.querySelector('.registration-form,.version-chip,.cloud-panel')&&document.querySelector('.easy-power-button').getBoundingClientRect().bottom<=innerHeight && window.__youyuSmokeErrors.length===0;`); err != nil {
 		return err
-	}
-	if other := desktop.notice; other != nil {
-		v, err := nativeEval(other, `try{await window.mygo.call('Business.Invoke','getSnapshot',[],0);return false}catch{return true}`)
-		if err != nil || v != true {
-			return fmt.Errorf("window permission: %v %v", v, err)
-		}
 	}
 	// A fully occluded WKWebView sets document.hidden and suspends updates.
 	// Keep this disposable UI visible even when it shrinks to compact mode.
@@ -739,26 +692,6 @@ func checkProductWindow() error {
 		fmt.Printf("Window metrics: %+v, content %+v, frame %+v\n", info, w.ContentBounds(), w.Bounds())
 	}
 	capture := func(name string) error {
-		// Check actual WebKit/WebView2 layout even when no PNGs are requested.
-		// All six short fixture states fit the supported desktop viewport.
-		switch name {
-		case "cloud", "register", "account", "device", "switch", "config":
-			result, err := nativeEval(w, `
-				const main = document.querySelector('.main-surface');
-				const panel = document.querySelector('.settings-panel');
-				const tab = document.querySelector('.settings-cloud-tab');
-				if (!main || !panel || !tab) return 'missing cloud tab';
-				const dx = panel.scrollWidth - panel.clientWidth;
-				const dy = panel.scrollHeight - panel.clientHeight;
-				const m = main.getBoundingClientRect();
-				const box = panel.getBoundingClientRect();
-				if (dx > 1 || dy > 2 || box.left < m.left - 1 || box.top < m.top - 1 || box.right > m.right + 1 || box.bottom > m.bottom + 1)
-					return [innerWidth, innerHeight, dx, dy].join(',');
-				return 'ok';`)
-			if err != nil || result != "ok" {
-				return fmt.Errorf("%s cloud tab layout (width,height,overflow x,y): %v %v", name, result, err)
-			}
-		}
 		if os.Getenv("YOUYU_VERIFY_CAPTURE") != "1" {
 			return nil
 		}
@@ -822,98 +755,14 @@ func checkProductWindow() error {
 	if err := capture("home"); err != nil {
 		return err
 	}
-	if err := check("private entry", `const b=document.querySelector(".version-chip");b.focus();for(let i=0;i<6;i++)b.click();if(document.querySelector(".settings-cloud-tab"))return false;b.click();return true;`); err != nil {
+	if err := check("no retired cloud entry", `const b=document.querySelector(".version-chip");if(!b)return false;for(let i=0;i<7;i++)b.click();return !document.querySelector(".settings-cloud-tab") && !document.querySelector(".registration-form");`); err != nil {
 		return err
 	}
-	if err := until(`return !!document.querySelector(".settings-cloud-tab");`); err != nil {
-		return fmt.Errorf("cloud tab did not open: %w", err)
-	}
-	if err := check("unified cloud tab", `const tab=document.querySelector('.settings-cloud-tab');
-        return !!tab && !document.querySelector('dialog') &&
-            !tab.querySelector('form') && !Array.from(document.querySelectorAll('.settings-panel button')).some(b=>b.textContent==="同步");`); err != nil {
+	if err := check("reject retired cloud RPC", `try{await window.mygo.call("Business.Invoke","setCloudEnabled",[true],0);return false}catch{return true}`); err != nil {
 		return err
 	}
-	if err := capture("cloud"); err != nil {
+	if err := check("reject unknown desktop op", `try{await window.mygo.call("Desktop.Invoke","publishNotice",{});return false}catch{return true}`); err != nil {
 		return err
-	}
-	if err := check("opt in", `const b=document.querySelector(".settings-cloud-tab .wide-button"); if (b?.textContent!=="启用") return false; b.click();return true;`); err != nil {
-		return err
-	}
-	if err := until(`return document.activeElement===document.querySelector('.registration-form input[name="name"]') && !!document.activeElement;`); err != nil {
-		return err
-	}
-	if err := capture("register"); err != nil {
-		return err
-	}
-	if err := check("submit form", `
-const change=(name,value)=>{const field=document.querySelector('input[name="'+name+'"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,value);field.dispatchEvent(new Event('input',{bubbles:true}));};
-change('name','本机验收');change('device-name','隔离测试机'); change('registration-passphrase','local-test-only');
-await new Promise(r=>setTimeout(r,20));document.querySelector('button[type="submit"]').click();return true;`); err != nil {
-		return err
-	}
-	if err := until(`return !!document.querySelector('.cloud-account');`); err != nil {
-		return fmt.Errorf("activation did not show the cloud account")
-	}
-	if err := check("registered snapshot", `const s=await window.youyu.getSnapshot();return s.trafficIdentity.name==='本机验收'&&s.trafficIdentity.deviceName==='隔离测试机'&&s.remoteConfigReady===true&&s.status==='stopped';`); err != nil {
-		return err
-	}
-	if err := nativeUntil(func() bool {
-		notice := desktop.noticeWindow()
-		if notice == nil {
-			return false
-		}
-		v, err := nativeEval(notice, `return document.querySelector(".desktop-notice-root")?.textContent.includes("本机测试")`)
-		return err == nil && v == true
-	}); err != nil {
-		return fmt.Errorf("native cloud notice missing: %w", err)
-	}
-	if err := check("reject renderer-authored notice", `try{await window.mygo.call("Desktop.Invoke","publishNotice",{});return false}catch{return true}`); err != nil {
-		return err
-	}
-	if err := capture("account"); err != nil {
-		return err
-	}
-	if err := check("sync in cloud panel", `const b=document.querySelector(".cloud-actions .wide-button");if (b?.textContent!=="同步")return false; b.click();return true;`); err != nil {
-		return err
-	}
-	if err := until(`return document.querySelector(".cloud-status")?.textContent==="已同步";`); err != nil {
-		return fmt.Errorf("manual sync failed: %w", err)
-	}
-	{
-		if err := checkManagedConfig(check, until, capture); err != nil {
-			return err
-		}
-		pauseSync.Store(true)
-		if err := check("slow sync", `const b=document.querySelector(".cloud-actions .wide-button:enabled");b.click();return true;`); err != nil {
-			return err
-		}
-		if err := nativeUntil(func() bool { return pendingSync.Load() > 0 }); err != nil {
-			return fmt.Errorf("sync did not reach loopback: %w", err)
-		}
-		if err := check("disable during sync", `const b=document.querySelector(".cloud-actions button");
-if (b.disabled || b.textContent!=="停用" || !document.querySelector(".cloud-actions .wide-button:disabled")) return false;
-b.click();return true;`); err != nil {
-			return err
-		}
-		if err := until(`const s=await window.youyu.getSnapshot();return !s.cloudEnabled&&!s.trafficIdentity&&!s.userNotice&&!s.remoteSubscriptionUrl&&!document.querySelector(".settings-cloud-tab")&&!!document.querySelector(".settings-general-tab")`); err != nil {
-			return fmt.Errorf("did not restore local profile: %w", err)
-		}
-		pauseSync.Store(false)
-		if err := nativeUntil(func() bool { return pendingSync.Load() == 0 }); err != nil {
-			return fmt.Errorf("sync request remained open: %w", err)
-		}
-	}
-	{
-		if err := nativeUntil(func() bool {
-			notice := desktop.noticeWindow()
-			if notice == nil {
-				return true
-			}
-			v, err := nativeEval(notice, `return !document.querySelector(".desktop-notice-root")?.textContent.includes("本机测试")`)
-			return err == nil && v == true && !notice.IsVisible()
-		}); err != nil {
-			return fmt.Errorf("disabled notice persisted: %w", err)
-		}
 	}
 	for _, label := range []string{"节点", "连接", "测试", "桌宠", "设置"} {
 		title := label

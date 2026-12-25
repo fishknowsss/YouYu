@@ -698,7 +698,7 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
                 type="search"
                 className="connections-search"
                 aria-label="筛选连接"
-                placeholder="域名 / 规则 / 节点 / 进程"
+                placeholder="域名/规则/节点/进程"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />

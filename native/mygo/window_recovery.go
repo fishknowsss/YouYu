@@ -102,39 +102,19 @@ func (d *Desktop) retireMain() {
 	d.pendingSnapshot = nil
 	d.mainHibernateAt = time.Time{}
 	d.mainGen++
-	if d.notice == nil {
-		captureBrowserShutdown()
-	}
-	old.Destroy()
-}
-
-func (d *Desktop) retireNotice() {
-	old := d.notice
-	d.clearWindowRole(old, "notice")
-	d.noticeReady = false
-	if d.main == nil {
-		captureBrowserShutdown()
-	}
+	captureBrowserShutdown()
 	old.Destroy()
 }
 
 // Keep the business service, tray and native pet alive. A lost browser
-// invalidates both WebViews. An individual lost renderer can reload in place.
+// invalidates the WebView. An individual lost renderer can reload in place.
 func (d *Desktop) recoverWindow(source *mygo.Window, browser bool) {
-	if d.stopping.Load() || source == nil || (source != d.main && source != d.notice) {
+	if d.stopping.Load() || source == nil || source != d.main {
 		return
 	}
 	now := time.Now()
-	if d.notice != nil && (source == d.notice || browser) {
-		d.retireNotice()
-		if d.noticeSnapshot.UserNotice != nil && now.Before(d.noticeExpiry) && now.Sub(d.lastNoticeRecovery) > 10*time.Second {
-			d.lastNoticeRecovery = now
-			// Release both invalid controls before creating a replacement.
-			defer d.publishNotice()
-		}
-	}
 	w := d.main
-	if w == nil || source != w && !browser {
+	if w == nil {
 		return
 	}
 	if f := d.frame; f != nil {

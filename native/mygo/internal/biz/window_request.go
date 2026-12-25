@@ -63,7 +63,7 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 		if len(a) == 0 || len(a) == 1 && stringArg(a[0]) == "preview" {
 			return nil
 		}
-	case "getSnapshot", "getThroughput", "wakeRemoteConfig", "cancelNodeTests", "closeConnections", "exportDiagnostics", "checkForUpdates", "installUpdate":
+	case "getSnapshot", "getThroughput", "cancelNodeTests", "closeConnections", "exportDiagnostics", "checkForUpdates", "installUpdate":
 		if len(a) == 0 {
 			return nil
 		}
@@ -72,7 +72,7 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 			a = a[:1]
 		}
 		fallthrough
-	case "start", "stop", "repair", "selectBestAutoNode", "testAllNodes", "testAllConnectivity", "syncRemoteConfig", "resetSettings":
+	case "start", "stop", "repair", "selectBestAutoNode", "testAllNodes", "testAllConnectivity", "resetSettings":
 		if op(0) {
 			return nil
 		}
@@ -111,12 +111,7 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 		if name() && operationID.MatchString(stringArg(a[0])) {
 			return nil
 		}
-	case "acknowledgeUserNotice":
-		var rev int64
-		if len(a) == 1 && json.Unmarshal(a[0], &rev) == nil && rev > 0 && rev <= 1<<53-1 {
-			return nil
-		}
-	case "setCloudEnabled", "setOpenAtLogin":
+	case "setOpenAtLogin":
 		if len(a) == 1 && oneOf(string(a[0]), "true", "false") {
 			return nil
 		}
@@ -138,14 +133,6 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 		}
 	case "removeUserRule":
 		if len(a) == 1 && boundedText(a[0], 80, true) && profileIDPattern.MatchString(stringArg(a[0])) {
-			return nil
-		}
-	case "registerTrafficIdentity":
-		if len(a) == 1 && validRegistration(a[0]) {
-			return nil
-		}
-	case "saveCloudConfig":
-		if len(a) >= 1 && op(1) && checkFields(a[0], cloudField) > 0 {
 			return nil
 		}
 	case "saveSettings":
@@ -281,34 +268,6 @@ func validUserRuleInput(raw json.RawMessage) bool {
 	return err == nil
 }
 
-func validRegistration(raw json.RawMessage) bool {
-	var name, pass bool
-	count := checkFields(raw, func(k string, v json.RawMessage) bool {
-		switch k {
-		case "name":
-			name = boundedText(v, 80, true)
-			return name
-		case "passphrase":
-			pass = boundedText(v, 512, true)
-			return pass
-		case "deviceName":
-			return boundedText(v, 80, false)
-		}
-		return false
-	})
-	return count >= 2 && name && pass
-}
-
-func cloudField(k string, v json.RawMessage) bool {
-	switch k {
-	case "subscriptionUrl":
-		return boundedText(v, 8192, false)
-	case "ruleProfile":
-		return len(v) > 0 && v[0] == '"' && oneOf(stringArg(v), "ruleset", "subscription")
-	}
-	return false
-}
-
 func validJSONCustomPort(v json.RawMessage) bool {
 	if len(v) == 0 || v[0] < '0' || v[0] > '9' {
 		return false
@@ -341,6 +300,10 @@ func localField(k string, v json.RawMessage) bool {
 		return len(v) > 0 && v[0] == '"' && oneOf(stringArg(v), "manual", "auto", "fallback", "load-balance", "direct")
 	case "selectedNode":
 		return string(v) == "null" || boundedText(v, 256, false)
+	case "subscriptionUrl":
+		return boundedText(v, 8192, false)
+	case "ruleProfile":
+		return len(v) > 0 && v[0] == '"' && oneOf(stringArg(v), "ruleset", "subscription")
 	}
-	return cloudField(k, v)
+	return false
 }

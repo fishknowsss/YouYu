@@ -52,17 +52,7 @@ export function useConnectivityCacheLifecycle(snapshot: AppSnapshot) {
       window.removeEventListener('pagehide', clear);
       clear();
     };
-  }, [
-    snapshot.status,
-    snapshot.subscriptionUrl,
-    snapshot.remoteSubscriptionUrl,
-    snapshot.subscriptionRevision,
-    snapshot.activeSubscriptionId,
-    snapshot.cloudEnabled,
-    snapshot.trafficIdentity?.userId,
-    snapshot.trafficIdentity?.deviceId,
-    snapshot.trafficIdentity?.registeredAt
-  ]);
+  }, [snapshot.status, snapshot.subscriptionUrl, snapshot.subscriptionRevision, snapshot.activeSubscriptionId]);
 }
 
 export const TestPage = memo(TestPageView, areTestPagePropsEqual);
@@ -494,15 +484,10 @@ export function getConnectivityCacheKey(snapshot: AppSnapshot): string {
     JSON.stringify({
       status: snapshot.status,
       port: snapshot.network?.mixedPort,
-      cloud: snapshot.cloudEnabled,
       userRules: snapshot.userRules,
       subscription: snapshot.subscriptionUrl.trim(),
       activeSubscriptionId: snapshot.activeSubscriptionId?.trim() ?? '',
       subscriptionRevision: snapshot.subscriptionRevision ?? 0,
-      remoteSubscription: snapshot.remoteSubscriptionUrl?.trim() ?? '',
-      identity: snapshot.trafficIdentity
-        ? [snapshot.trafficIdentity.userId, snapshot.trafficIdentity.deviceId, snapshot.trafficIdentity.registeredAt]
-        : [],
       node: snapshot.currentNode || '未连接',
       mode: snapshot.mode,
       strategy: snapshot.strategy,

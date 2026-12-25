@@ -2,9 +2,6 @@ package biz
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -217,62 +214,25 @@ rules:
 	}
 }
 
-func TestDeviceAuthHeadersMatchProtocol(t *testing.T) {
-	now := time.UnixMilli(1700000000000)
-	secret := "seed-secret-123"
-	body := `{"ok":true}`
-	headers := CreateDeviceAuthHeaders("POST", "https://api.example.com/api/config?a=1", body, secret, "req-42", now)
-	if headers["x-youyu-timestamp"] != "1700000000000" || headers["x-youyu-request-id"] != "req-42" {
-		t.Fatalf("unexpected headers: %+v", headers)
+func TestTrafficStoreBeijingDayRollover(t *testing.T) {
+	store := &TrafficStore{localOnly: true, filePath: filepath.Join(t.TempDir(), "local-usage.json")}
+	if err := store.loadLocal(); err != nil {
+		t.Fatal(err)
 	}
-	sum := sha256.Sum256([]byte(body))
-	canonical := "POST\n/api/config?a=1\n1700000000000\nreq-42\n" + hex.EncodeToString(sum[:])
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(canonical))
-	want := hex.EncodeToString(mac.Sum(nil))
-	if headers["x-youyu-signature"] != want {
-		t.Fatalf("signature mismatch: got %s, want %s", headers["x-youyu-signature"], want)
-	}
-}
-
-func TestTrafficStoreBeijingDayRolloverAndServerBaseline(t *testing.T) {
-	store := testAccount(t, t.TempDir())
 	// 2026-12-08 16:30 UTC == 2026-12-09 00:30 Asia/Shanghai
 	t1 := time.Date(2026, 12, 8, 16, 30, 0, 0, time.UTC)
 	if BeijingDateKey(t1) != "2026-12-09" {
 		t.Fatalf("BeijingDateKey = %s, want 2026-12-09", BeijingDateKey(t1))
 	}
-	_, err := store.ActivateIdentity(TrafficIdentity{UserID: "u1", DeviceID: "d1", Name: "测试"}, ActivationTotals{
-		TotalUpload: 100, TotalDownload: 200, TodayUpload: 10, TodayDownload: 20, Date: "2026-12-09",
-	}, t1)
-	if err != nil {
+	if err := store.AddTraffic(50, 75, "JP-01", 5000, t1); err != nil {
 		t.Fatal(err)
 	}
-	store.AddTraffic(50, 75, "JP-01", 5000, t1)
-	id, stats := store.Snapshot(t1)
-	if id == nil || id.Name != "测试" || stats.TotalUpload != 150 || stats.TotalDownload != 275 || stats.TodayUpload != 60 || stats.TodayDownload != 95 {
-		t.Fatalf("unexpected traffic snapshot: id=%+v stats=%+v", id, stats)
+	stats := store.Snapshot(t1)
+	if stats.TotalUpload != 50 || stats.TotalDownload != 75 || stats.TodayUpload != 50 || stats.TodayDownload != 75 {
+		t.Fatalf("unexpected traffic snapshot: stats=%+v", stats)
 	}
 	if stats.NodeUsage.MostUsed == nil || stats.NodeUsage.MostUsed.Name != "JP-01" {
 		t.Fatalf("missing node usage summary: %+v", stats.NodeUsage)
-	}
-}
-
-func TestNoticeValidationSecurityBoundary(t *testing.T) {
-	future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
-	valid := normalizeUserNotice(&UserNotice{Revision: 1, Message: "维护通知", Tone: "info", ExpiresAt: future})
-	if valid == nil || valid.Message != "维护通知" {
-		t.Fatalf("valid notice rejected: %+v", valid)
-	}
-	tooLong := strings.Repeat("字", 501)
-	if normalizeUserNotice(&UserNotice{Revision: 2, Message: tooLong, Tone: "info", ExpiresAt: future}) != nil {
-		t.Fatal("over-500-rune notice was accepted")
-	}
-	if normalizeUserNotice(&UserNotice{Revision: 3, Message: "hi\x00cmd", Tone: "info", ExpiresAt: future}) != nil {
-		t.Fatal("control char notice was accepted")
-	}
-	if normalizeUserNotice(&UserNotice{Revision: 4, Message: "hi", Tone: "exec", ExpiresAt: future}) != nil {
-		t.Fatal("invalid tone notice was accepted")
 	}
 }
 
@@ -324,98 +284,19 @@ func TestCrossNICAndNetworkEventParsing(t *testing.T) {
 	}
 }
 
-func TestNormalizeISOMillisFixesNanosecondTimestamps(t *testing.T) {
+func TestFormatISOMillis(t *testing.T) {
 	now := time.Date(2026, 12, 10, 10, 35, 13, 123456789, time.UTC)
 	if got := formatISOMillis(now); got != "2026-12-10T10:35:13.123Z" {
 		t.Fatalf("formatISOMillis = %q, want millisecond ISO", got)
 	}
-	if got := normalizeISOMillis("2026-12-10T10:35:13.987654321Z", now); got != "2026-12-10T10:35:13.987Z" {
-		t.Fatalf("normalizeISOMillis(nano) = %q", got)
-	}
-	if got := normalizeISOMillis("invalid", now); got != "2026-12-10T10:35:13.123Z" {
-		t.Fatalf("normalizeISOMillis(invalid) = %q", got)
-	}
 }
 
-func TestSilentBackgroundErrorsDoNotTripLastErrorAndRetryEOF(t *testing.T) {
-	// 1. Verify requestJSONWithFallback transparently retries a transient first-attempt EOF.
-	var attempts int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		attempts++
-		if attempts == 1 {
-			if hj, ok := w.(http.Hijacker); ok {
-				if conn, _, err := hj.Hijack(); err == nil {
-					_ = conn.Close()
-					return
-				}
-			}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
-	defer srv.Close()
-
-	status, body, err := requestJSONWithFallback(context.Background(), testCloudTransport(t), http.MethodGet, srv.URL+"/ping", "", nil, "", 1024)
-	if err != nil || status != 200 || !strings.Contains(string(body), `"ok":true`) {
-		t.Fatalf("expected transient EOF retry to succeed, got status=%d body=%q err=%v attempts=%d", status, string(body), err, attempts)
+func TestFormatBackgroundNetworkError(t *testing.T) {
+	if got := formatBackgroundNetworkError("监听网络变化", context.DeadlineExceeded); !strings.Contains(got, "超时") {
+		t.Fatalf("unexpected timeout format: %q", got)
 	}
-	if attempts != 2 {
-		t.Fatalf("expected 2 attempts on first-attempt EOF, got %d", attempts)
-	}
-
-	// 2. Verify silent wakeRemoteConfig failures log concisely without setting Diagnostics.LastError.
-	closedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	closedURL := closedSrv.URL
-	closedSrv.Close()
-
-	dir := t.TempDir()
-	resDir := t.TempDir()
-	svc, err := NewService(Options{
-		Platform: testPlatform(), ResourcesDir: resDir,
-		DataDir:    dir,
-		AppVersion: "1.8.21",
-		Endpoint:   closedURL,
-	})
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
-	}
-	defer svc.Close()
-	svc.clearLastError()
-
-	callSnapshot(t, svc, "setCloudEnabled", "[true]")
-	if _, err := svc.cloud.Load().account.ActivateIdentity(TrafficIdentity{
-		UserID:             "u1",
-		DeviceID:           "d1",
-		Name:               "测试",
-		VerificationStatus: "verified",
-	}, ActivationTotals{}, time.Now()); err != nil {
-		t.Fatalf("ActivateIdentity: %v", err)
-	}
-
-	if _, err := svc.Dispatch(context.Background(), "wakeRemoteConfig", []byte("[]")); err != nil {
-		t.Fatalf("wakeRemoteConfig returned error: %v", err)
-	}
-	snap, err := svc.ReadSnapshot(context.Background())
-	if err != nil {
-		t.Fatalf("ReadSnapshot: %v", err)
-	}
-	if snap.Diagnostics.LastError != "" {
-		t.Fatalf("silent wakeRemoteConfig must not set LastError, got %q", snap.Diagnostics.LastError)
-	}
-	if len(snap.Diagnostics.Logs) == 0 || !strings.Contains(snap.Diagnostics.Logs[len(snap.Diagnostics.Logs)-1], "后台远程配置同步") {
-		t.Fatalf("expected friendly Chinese background log entry, got %v", snap.Diagnostics.Logs)
-	}
-
-	// 3. Explicit user-initiated syncRemoteConfig failure MUST still set LastError.
-	if _, err := svc.Dispatch(context.Background(), "syncRemoteConfig", []byte("[]")); err == nil {
-		t.Fatal("expected explicit syncRemoteConfig to return error on unreachable endpoint")
-	}
-	snap2, err := svc.ReadSnapshot(context.Background())
-	if err != nil {
-		t.Fatalf("ReadSnapshot after syncRemoteConfig: %v", err)
-	}
-	if snap2.Diagnostics.LastError == "" {
-		t.Fatal("expected explicit user syncRemoteConfig failure to set LastError")
+	if got := formatBackgroundNetworkError("监听网络变化", os.ErrClosed); !strings.Contains(got, "连接中断") {
+		t.Fatalf("unexpected closed format: %q", got)
 	}
 }
 

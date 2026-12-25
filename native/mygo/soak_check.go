@@ -24,7 +24,7 @@ func checkConnectedIdle(duration time.Duration) error {
 	}); err != nil {
 		return err
 	}
-	v, err := nativeEval(w, fmt.Sprintf(`const s=await window.youyu.saveSettings({subscriptionUrl:%q,ruleProfile:"subscription",mode:"rule",strategy:"auto",selectedNode:null},"easy-start");return s.status==="running" && !s.cloudEnabled;`, checkSubscription))
+	v, err := nativeEval(w, fmt.Sprintf(`const s=await window.youyu.saveSettings({subscriptionUrl:%q,ruleProfile:"subscription",mode:"rule",strategy:"auto",selectedNode:null},"easy-start");return s.status==="running";`, checkSubscription))
 	if err != nil || v != true {
 		return fmt.Errorf("connect for soak: %v (%v)", v, err)
 	}
@@ -49,7 +49,7 @@ func checkConnectedIdle(duration time.Duration) error {
 	defer tick.Stop()
 	var requests int64
 	for {
-		if desktop.mainWindow() != nil || desktop.petWindow() != nil || desktop.noticeWindow() != nil || engine.MixedPort() != port {
+		if desktop.mainWindow() != nil || desktop.petWindow() != nil || engine.MixedPort() != port {
 			return fmt.Errorf("unexpected window or listener change")
 		}
 		resp, err := client.Get(sink.URL)
@@ -75,8 +75,8 @@ func checkConnectedIdle(duration time.Duration) error {
 	if _, err = service.call(context.Background(), "stop"); err != nil {
 		return err
 	}
-	id, stats := engine.Usage()
-	if id != nil || engine.MixedPort() != 0 || stats.TotalDownload < requests*int64(len(body)) {
+	stats := engine.Usage()
+	if engine.MixedPort() != 0 || stats.TotalDownload < requests*int64(len(body)) {
 		return fmt.Errorf("unexpected local accounting or shutdown after %d responses, bytes=%d", requests, stats.TotalDownload)
 	}
 	fmt.Printf("SOAK finished in %v requests=%d down=%d up=%d\n", time.Since(start).Round(time.Second), requests, stats.TotalDownload, stats.TotalUpload)

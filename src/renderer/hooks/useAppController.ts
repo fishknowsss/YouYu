@@ -3,12 +3,10 @@ import type { Dispatch, SetStateAction } from 'react';
 import type {
   AppSettingsInput,
   AppSnapshot,
-  CloudConfigInput,
   MihomoMode,
   StrategyKey,
   SubscriptionProfileInput,
   ThemePreference,
-  TrafficRegistrationInput,
   UserRuleInput
 } from '../../shared/ipc';
 import { useNodeTests } from './useNodeTests';
@@ -84,10 +82,7 @@ const emptySnapshot: AppSnapshot = {
     totalDownload: 0,
     todayUpload: 0,
     todayDownload: 0,
-    pendingUpload: 0,
-    pendingDownload: 0,
-    nodeUsage: {},
-    reportStatus: 'idle'
+    nodeUsage: {}
   },
   subscriptionUrl: '',
   subscriptionRevision: 0,
@@ -116,7 +111,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const [page, setPageState] = useState<PageKey>(readInitialPage);
   const [usageMode, setUsageMode] = useState<UsageMode>(readUsageMode);
   const [settingsTab, setSettingsTab] = useState<SettingsTabKey>(readInitialSettingsTab);
-  const [cloudTabRevealed, setCloudTabRevealed] = useState(false);
   const [subscriptionFocusNonce, setSubscriptionFocusNonce] = useState(0);
   const [subscriptionFocusKind, setSubscriptionFocusKind] = useState<'url' | 'manual'>('url');
   const [snapshot, setSnapshot] = useState<AppSnapshot>(emptySnapshot);
@@ -127,8 +121,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const [settingsMessage, setSettingsMessage] = useState<ActionMessage>(emptyActionMessage);
   const [switchingNode, setSwitchingNode] = useState('');
   const [snapshotState, setSnapshotState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [cloudMessage, setCloudMessage] = useState<ActionMessage>(emptyActionMessage);
-  const registerPending = useRef(false);
   const lastThemePreferenceRef = useRef<ThemePreference | undefined>(undefined);
   const snapshotStore = useMemo(
     () =>
@@ -164,18 +156,12 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     [snapshotStore]
   );
 
-  const setPage = useCallback(
-    (nextPage: PageKey) => {
-      setPageState(nextPage);
-      if (nextPage !== 'settings') {
-        setSubscriptionFocusNonce(0);
-        if (!snapshotStore.getSnapshot().cloudEnabled) {
-          setCloudTabRevealed(false);
-        }
-      }
-    },
-    [snapshotStore]
-  );
+  const setPage = useCallback((nextPage: PageKey) => {
+    setPageState(nextPage);
+    if (nextPage !== 'settings') {
+      setSubscriptionFocusNonce(0);
+    }
+  }, []);
 
   useEffect(() => {
     snapshotStore.mount();
@@ -195,45 +181,9 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
         easyMode: 'easy',
         advancedMode: 'advanced',
         setPage,
-        setUsageMode,
-        setMessage,
-        setCloudPanelOpen: setCloudTabRevealed
+        setUsageMode
       }),
     [setPage]
-  );
-
-  const registerTrafficIdentity = useCallback(
-    async (input: TrafficRegistrationInput) => {
-      if (registerPending.current) return false;
-      registerPending.current = true;
-      try {
-        return await runAction((api) => api.registerTrafficIdentity(input), '已登记', {
-          kind: 'register-cloud',
-          workingMessage: '登记中',
-          timeoutLabel: '登记',
-          messageSink: setCloudMessage
-        });
-      } finally {
-        registerPending.current = false;
-      }
-    },
-    [runAction]
-  );
-
-  const setCloudEnabled = useCallback(
-    async (enabled: boolean) => {
-      const ok = await runAction((api) => api.setCloudEnabled(enabled), '', {
-        kind: 'toggle-cloud',
-        workingMessage: enabled ? '启用中' : '停用中',
-        messageSink: setCloudMessage
-      });
-      if (ok && !enabled && snapshotStore.isMounted()) {
-        setCloudTabRevealed(false);
-        setSettingsTab('general');
-      }
-      return ok;
-    },
-    [runAction, snapshotStore]
   );
 
   const loadInitialSnapshot = useCallback(
@@ -303,7 +253,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   useEffect(() => () => operationRunner.dispose(), [operationRunner]);
 
   useEffect(() => scheduleTransientMessageClear(message, setMessage), [message]);
-  useEffect(() => scheduleTransientMessageClear(cloudMessage, setCloudMessage), [cloudMessage]);
   useEffect(() => scheduleTransientMessageClear(settingsMessage, setSettingsMessage), [settingsMessage]);
 
   const openConnections = useCallback(() => {
@@ -483,19 +432,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     }
   }, [operationRunner]);
 
-  const openCloud = useCallback(() => {
-    setCloudMessage(emptyActionMessage);
-    setCloudTabRevealed(true);
-    setSettingsTab('cloud');
-    setPageState('settings');
-  }, []);
-
-  const cancelCloud = useCallback(() => {
-    setCloudMessage(emptyActionMessage);
-    setCloudTabRevealed(false);
-    setSettingsTab('general');
-  }, []);
-
   const start = useCallback(() => {
     if (!hasActiveSubscriptionSource(snapshotStore.getSnapshot())) return openSubscription();
     void runAction((api, request) => api.start(request), '已启动', {
@@ -505,14 +441,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
       cancellable: true
     });
   }, [openSubscription, runAction, snapshotStore]);
-
-  const connectLocally = useCallback(async () => {
-    // The user explicitly opts out here. Never start from a stale snapshot
-    // if disabling the account or persisting the preference failed.
-    if (!(await setCloudEnabled(false)) || !snapshotStore.isMounted()) return;
-    setPage('home');
-    start();
-  }, [setCloudEnabled, setPage, snapshotStore, start]);
 
   const stop = useCallback(
     () =>
@@ -677,60 +605,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     [runAction]
   );
 
-  const saveCloudConfig = useCallback(
-    (settings: CloudConfigInput) =>
-      runAction((api, request) => api.saveCloudConfig(settings, request), '已保存', {
-        kind: 'save-cloud-config',
-        workingMessage: '保存中',
-        timeoutLabel: '保存',
-        messageSink: setCloudMessage,
-        cancellable: true
-      }),
-    [runAction]
-  );
-
-  const syncRemoteConfig = useCallback(
-    () =>
-      runAction((api, request) => api.syncRemoteConfig(request), '已同步', {
-        kind: 'sync-cloud',
-        workingMessage: '同步中',
-        timeoutLabel: '同步',
-        messageSink: setCloudMessage,
-        cancellable: true
-      }),
-    [runAction]
-  );
-
-  // Kept outside single-slot operationRunner so acknowledging the z-index:30
-  // notice never preempts an active start/repair operation or drops its result.
-  const acknowledgeUserNotice = useCallback(
-    async (revision: number): Promise<boolean> => {
-      const api = window.youyu;
-      if (!api) return false;
-      const task = operationRunner.beginTask();
-      try {
-        const next = await withTimeout(
-          api.acknowledgeUserNotice(revision),
-          actionTimeoutMs,
-          '确认信息',
-          undefined,
-          task.signal
-        );
-        if (!task.isCurrent()) return false;
-        const currentNotice = snapshotStore.getSnapshot().userNotice;
-        if (currentNotice?.revision !== revision) return true;
-        if (next.userNotice && next.userNotice.revision <= revision) return false;
-        snapshotStore.patch({ userNotice: next.userNotice });
-        return true;
-      } catch {
-        return false;
-      } finally {
-        task.finish();
-      }
-    },
-    [operationRunner, snapshotStore]
-  );
-
   const blockingOverlay = busy && operationKind === 'repair';
 
   useAppShortcuts({
@@ -749,7 +623,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     usageMode,
     settingsTab,
     setSettingsTab,
-    showCloudTab: Boolean(snapshot.cloudEnabled || cloudTabRevealed),
     subscriptionFocusNonce,
     subscriptionFocusKind,
     snapshot: nodes === snapshot.nodes ? snapshot : { ...snapshot, nodes },
@@ -764,17 +637,9 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     snapshotLoaded: snapshotState === 'ready',
     snapshotState,
     retrySnapshot,
-    cloudMessage,
-    setCloudEnabled,
-    connectLocally,
-    saveCloudConfig,
     changeUsageMode: pageActions.changeUsageMode,
     handleAdvancedUnlockClick: pageActions.handleAdvancedUnlockClick,
-    openCloud,
     openSubscription,
-    cancelCloud,
-    registerTrafficIdentity,
-    acknowledgeUserNotice,
     quickStart,
     start,
     stop,
@@ -802,7 +667,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     saveSubscriptionProfile,
     selectSubscriptionProfile,
     deleteSubscriptionProfile,
-    syncRemoteConfig,
     checkForUpdates: updateActions.checkForUpdates,
     installUpdate: updateActions.installUpdate,
     installSettingsUpdate: updateActions.installSettingsUpdate,
@@ -837,6 +701,6 @@ function readInitialPage(): PageKey {
 
 function readInitialSettingsTab(): SettingsTabKey {
   const tab = new URLSearchParams(window.location.search).get('tab');
-  if (tab === 'subscription' || tab === 'network' || tab === 'cloud') return tab;
+  if (tab === 'subscription' || tab === 'network') return tab;
   return 'general';
 }

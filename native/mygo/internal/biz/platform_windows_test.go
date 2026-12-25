@@ -39,47 +39,6 @@ func testWindowsPlatform(t *testing.T) (*windowsPlatformAdapter, registry.Key) {
 	return &windowsPlatformAdapter{proxyKey: path, notify: func() error { return nil }, writeProxy: writeProxyValue}, k
 }
 
-func TestWindowsDeviceSeedAtRest(t *testing.T) {
-	p, _ := testWindowsPlatform(t)
-	dir := t.TempDir()
-	seed := newUUID()
-	saveFixture(t, dir, "traffic.json", trafficFile{Version: 4, DeviceSeed: seed, Identity: &TrafficIdentity{Name: "A", UserID: "pending:" + seed, DeviceID: "pending:" + seed, VerificationStatus: "pending"}})
-	account, err := openTrafficAccount(dir, p)
-	if err != nil || account.GetDeviceSeed() != seed {
-		t.Fatal("legacy identity lost", err)
-	}
-	protected := readFixture(t, dir, "traffic.json")
-	if bytes.Contains(protected, []byte(seed)) || len(account.cached.ProtectedDevice) == 0 {
-		t.Fatal("unprotected identity")
-	}
-	reopened, err := openTrafficAccount(dir, p)
-	if err != nil || reopened.GetDeviceSeed() != seed {
-		t.Fatal("failed to reopen ledger", err)
-	}
-	if _, err = reopened.ActivateIdentity(TrafficIdentity{Name: "A", DeviceID: "d", UserID: "u"}, ActivationTotals{}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if err = reopened.AddTraffic(23, 31, "example", 1000, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(reopened.cached.ProtectedDevice, account.cached.ProtectedDevice) {
-		t.Fatal("new encryption work on a sample")
-	}
-	before := readFixture(t, dir, "traffic.json")
-	if bytes.Contains(before, []byte(seed)) {
-		t.Fatal("sample persisted raw seed")
-	}
-	if err = os.Rename(filepath.Join(dir, "device-key.json"), filepath.Join(dir, "unavailable")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = openTrafficAccount(dir, p); err == nil {
-		t.Fatal("unexpected key recovery")
-	}
-	if _, err = os.Stat(filepath.Join(dir, "device-key.json")); !os.IsNotExist(err) || !bytes.Equal(before, readFixture(t, dir, "traffic.json")) {
-		t.Fatal("replaced an offline account or key")
-	}
-}
-
 func TestWindowsCredentialBoundToProfile(t *testing.T) {
 	p, _ := testWindowsPlatform(t)
 	dir := t.TempDir()
@@ -490,8 +449,8 @@ rules:
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
-	initial := callSnapshot(t, s, "updateSubscription", "[]")
-	if subscriptions.Load() != 1 || s.isRunning() || initial.CloudEnabled {
+	_ = callSnapshot(t, s, "updateSubscription", "[]")
+	if subscriptions.Load() != 1 || s.isRunning() {
 		t.Fatal("offline refresh changed local state")
 	}
 	if _, err = os.Stat(s.proxyRec); !os.IsNotExist(err) {
@@ -764,7 +723,7 @@ func TestWindowsCoreHandleLifetime(t *testing.T) {
 func TestWindowsLegacyProfileAccess(t *testing.T) {
 	base := t.TempDir()
 	lock := filepath.Join(base, "lockfile")
-	legacy := trafficFile{Version: 4, DeviceSeed: newUUID(), Identity: &TrafficIdentity{UserID: "account", DeviceID: "device"}, TotalUpload: 20, TotalDownload: 10, PendingUpload: 7, PendingDownload: 3}
+	legacy := trafficFile{Version: 4, DeviceSeed: newUUID(), Identity: &legacyTrafficIdentity{UserID: "account", DeviceID: "device"}, TotalUpload: 20, TotalDownload: 10, PendingUpload: 7, PendingDownload: 3}
 	saveFixture(t, base, "traffic.json", legacy)
 	before := readFixture(t, base, "traffic.json")
 	hold := func(run func()) {
@@ -789,29 +748,22 @@ func TestWindowsLegacyProfileAccess(t *testing.T) {
 			t.Fatal("partially migrated a live profile")
 		}
 	})
-	store := migrateFixture(t, base)
+	dir, err := PrepareProfile(t.Context(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
 	hold(func() {
 		// An already isolated v2 starts without opening or waiting on v1.
 		if _, err := PrepareProfile(t.Context(), base); err != nil {
 			t.Fatal(err)
 		}
-		report, _, _, err := store.GetOrCreatePendingReport(time.Now())
-		if report != nil || !errors.Is(err, errLegacyBusy) {
-			t.Fatal("expected a busy ledger", err)
-		}
 		if !bytes.Equal(before, readFixture(t, base, "traffic.json")) {
 			t.Fatal("legacy data changed")
 		}
 	})
-	if err := os.WriteFile(lock, []byte("stale"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	report, _, _, err := store.GetOrCreatePendingReport(time.Now())
-	if err != nil || report == nil || report.Upload != 7 || report.Download != 3 {
-		t.Fatal("pending traffic lost after legacy exit", err)
-	}
-	if string(readFixture(t, base, "lockfile")) != "stale" {
-		t.Fatal("deleted or modified a pre-existing file")
+	local := &TrafficStore{localOnly: true, filePath: filepath.Join(dir, "local-usage.json")}
+	if err := local.loadLocal(); err != nil || local.cached.TotalUpload != 20 || local.cached.TotalDownload != 10 {
+		t.Fatalf("local-usage.json migration failed: err=%v cached=%+v", err, local.cached)
 	}
 }
 

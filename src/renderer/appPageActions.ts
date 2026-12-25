@@ -1,5 +1,5 @@
-import { emptyActionMessage, type ActionMessage } from './actionMessages';
 import { setDesktopUsageMode } from './desktop/shell';
+
 type PageActionDependencies<Page, UsageMode> = {
   homePage: Page;
   nodesPage: Page;
@@ -7,8 +7,6 @@ type PageActionDependencies<Page, UsageMode> = {
   advancedMode: UsageMode;
   setPage: (page: Page) => void;
   setUsageMode: (mode: UsageMode) => void;
-  setMessage: (message: ActionMessage) => void;
-  setCloudPanelOpen: (open: boolean) => void;
 };
 
 export function createPageActions<Page, UsageMode>(dependencies: PageActionDependencies<Page, UsageMode>) {
@@ -29,12 +27,6 @@ export function createPageActions<Page, UsageMode>(dependencies: PageActionDepen
       advancedUnlockClicks += 1;
       if (advancedUnlockClicks >= 7) changeUsageMode(dependencies.advancedMode);
     },
-    openNodes: () => dependencies.setPage(dependencies.nodesPage),
-    openCloudPanel(beforeOpen?: () => void) {
-      dependencies.setMessage(emptyActionMessage);
-      beforeOpen?.();
-      dependencies.setCloudPanelOpen(true);
-    },
-    closeCloudPanel: () => dependencies.setCloudPanelOpen(false)
+    openNodes: () => dependencies.setPage(dependencies.nodesPage)
   };
 }

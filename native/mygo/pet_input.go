@@ -58,7 +58,6 @@ func (d *Desktop) handlePetInput(event petInput) {
 			} else {
 				d.setState(state)
 			}
-			d.layoutNotice()
 			d.rememberPet()
 		} else if drag.lifted {
 			d.landPet(now, true)
@@ -193,8 +192,5 @@ func (d *Desktop) placePet(b mygo.Rectangle, display mygo.Display, now time.Time
 		mygo.RunOnMain(func() { w.surface.move(b, w.dpi) })
 	} else if w.bounds != b {
 		w.SetBounds(b)
-	} else {
-		return
 	}
-	d.layoutNotice()
 }

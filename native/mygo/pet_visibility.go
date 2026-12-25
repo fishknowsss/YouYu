@@ -50,5 +50,4 @@ func (d *Desktop) updateFullscreen(now time.Time) {
 			d.pet.ShowInactive()
 		}
 	}
-	d.layoutNotice()
 }

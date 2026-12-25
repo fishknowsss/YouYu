@@ -34,27 +34,20 @@ type Business struct {
 func (s *Business) start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	endpoint := ""
 	var platform biz.PlatformAdapter
 	finishFixture := func() {}
 	if verifyWindow {
-		ep, finish, err := verification.fixture()
+		finish, err := verification.fixture()
 		if err != nil {
 			return err
 		}
-		endpoint = ep
 		if !liveNetworkCheck {
 			platform = verification.platform(resourceDir)
 		}
 		finishFixture = finish
 	}
-	var deviceKey func() string
-	if !verifyWindow {
-		deviceKey = legacyDeviceKey
-	}
 	engine, err := biz.NewService(biz.Options{
 		Platform:     platform,
-		DeviceKey:    deviceKey,
 		ResourcesDir: resourceDir,
 		MihomoSHA256: mihomoDigest,
 		DataDir:      dataDir,
@@ -79,7 +72,6 @@ func (s *Business) start() error {
 			desktop.action(func() { desktop.applySettingsChangedLocked(st) })
 			desktop.scheduleTrayRefresh()
 		},
-		Endpoint:             endpoint,
 		TunnelCall:           nativeTunnel,
 		DeferSettingsUpgrade: acceptingInstallation,
 	})
