@@ -217,12 +217,7 @@ func (s *WebViewSession) CaptureBrowsers() error {
 	}
 	s.reap()
 	err := s.capture(0)
-	if len(s.browsers) != 0 {
-		if s.fallback != nil {
-			s.fallback.Stop()
-		}
-		s.fallback = time.AfterFunc(5*time.Second, s.ReapBrowsers)
-	}
+	s.scheduleReap(5 * time.Second)
 	return err
 }
 
@@ -262,12 +257,23 @@ func (s *WebViewSession) capture(reused int64) error {
 	return first
 }
 
-// A late exit notification may belong to a previous window. Only a
-// signalled handle releases its own identity, never a replacement browser.
-func (s *WebViewSession) ReapBrowsers() {
+func (s *WebViewSession) scheduleReap(delay time.Duration) {
+	if s.finished || len(s.browsers) == 0 {
+		return
+	}
+	if s.fallback == nil {
+		s.fallback = time.AfterFunc(delay, s.reapRemaining)
+	} else {
+		s.fallback.Reset(delay)
+	}
+}
+
+func (s *WebViewSession) reapRemaining() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reap()
+	// A delayed child may exit after the deadline without another COM event.
+	s.scheduleReap(30 * time.Second)
 }
 
 func (s *WebViewSession) BrowsersReleased() bool {
@@ -283,10 +289,8 @@ func (s *WebViewSession) BrowserExited(pid uint32) {
 		return
 	}
 	s.reap()
-	if len(s.browsers) > 0 {
-		// Crash reporting can outlive its parent. Only a signalled handle is retired.
-		time.AfterFunc(100*time.Millisecond, s.ReapBrowsers)
-	}
+	// Crash reporting can outlive its parent. Only a signalled handle is retired.
+	s.scheduleReap(100 * time.Millisecond)
 }
 
 func (s *WebViewSession) reap() {

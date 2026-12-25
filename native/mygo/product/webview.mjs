@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, copyFileSync, cpSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 // MyGo exposes only the HWND. Compile two extra methods against its pinned
@@ -11,7 +10,11 @@ export function withBrowserEvents(build) {
   const module = 'github.com/egoist/mygo';
   const source = go('list', '-m', '-f', '{{.Dir}}', module);
   if (!source) throw new Error('未找到 MyGo 源码');
-  const stage = mkdtempSync(join(tmpdir(), 'youyu-mygo-'));
+  // Go records the replacement path in the executable even with -trimpath.
+  const relative = './.cache/mygo-browser-events';
+  const stage = join(cwd, relative);
+  mkdirSync(join(cwd, '.cache'), { recursive: true });
+  mkdirSync(stage);
   try {
     const copy = join(stage, 'mygo');
     const modfile = join(stage, 'build.mod');
@@ -25,7 +28,7 @@ export function withBrowserEvents(build) {
     }
     copyFileSync(join(cwd, 'go.mod'), modfile);
     copyFileSync(join(cwd, 'go.sum'), join(stage, 'build.sum'));
-    go('mod', 'edit', '-modfile=' + modfile, '-replace=' + module + '=' + copy);
+    go('mod', 'edit', '-modfile=' + modfile, '-replace=' + module + '=' + relative + '/mygo');
     return build('-modfile=' + modfile);
   } finally {
     rmSync(stage, { recursive: true, force: true });

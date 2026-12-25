@@ -460,11 +460,19 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	}
 	if login {
 		testWindow(t, pid, false)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		duplicate := exec.CommandContext(ctx, exe, loginArg)
+		duplicate.Dir = dist
+		err = duplicate.Run()
+		cancel()
+		if err != nil {
+			t.Fatal("duplicate background launch", err)
+		}
 		idle := sampleIdle(t, productID, "login, pet disabled", 3*time.Second)
 		if idle.web != 0 || idle.count != 1 {
 			t.Errorf("login eagerly started %d child processes including %d WebView processes", idle.count-1, idle.web)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		ctx, cancel = context.WithTimeout(t.Context(), 8*time.Second)
 		defer cancel()
 		started = time.Now()
 		first := exec.CommandContext(ctx, exe)

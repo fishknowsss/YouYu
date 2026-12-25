@@ -131,3 +131,24 @@ func TestInstanceDoesNotReplaceUnrelatedFile(t *testing.T) {
 		t.Fatal("changed existing file", err)
 	}
 }
+
+func TestInstallationCannotActivateExistingInstance(t *testing.T) {
+	dir, socket := instanceFixture(t)
+	var calls atomic.Int32
+	s, err := openInstance(dir, socket, []string{}, func([]string) bool { calls.Add(1); return true })
+	if err != nil || s == nil {
+		t.Fatal("cannot start isolated instance", err)
+	}
+	defer s.close()
+	close(s.ready)
+	previous := acceptingInstallation
+	defer func() { acceptingInstallation = previous }()
+	acceptingInstallation = true
+	next, err := openInstance(dir, socket, []string{}, nil)
+	if next != nil {
+		next.close()
+	}
+	if next != nil || err == nil || calls.Load() != 0 {
+		t.Fatal("installer requires its own ready handshake", err, calls.Load())
+	}
+}

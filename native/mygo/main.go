@@ -9,7 +9,6 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
-	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -87,7 +86,7 @@ func main() {
 		var err error
 		instance, err = startInstance()
 		if err != nil {
-			if !quitOnly && !verifyWindow && !acceptingInstallation && !backgroundRequest(os.Args[1:]) && !slices.Contains(os.Args[1:], "--mygo-opened-at-login") {
+			if !quitOnly && !verifyWindow && !acceptingInstallation && !backgroundRequest(os.Args[1:]) && !mygo.App.WasOpenedAtLogin() {
 				reportStartupError(err)
 			}
 			os.Exit(1)

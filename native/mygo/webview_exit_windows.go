@@ -4,7 +4,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -107,7 +106,7 @@ func leaveInstalledWorkingDir() {
 func prepareWebViewSession() error {
 	s, err := install.BeginWebViewSession(verifyWindow && !liveNetworkCheck)
 	if err != nil {
-		if !acceptingInstallation && !verifyWindow && !backgroundRequest(os.Args[1:]) && !slices.Contains(os.Args[1:], "--mygo-opened-at-login") {
+		if !acceptingInstallation && !verifyWindow && !backgroundRequest(os.Args[1:]) && !mygo.App.WasOpenedAtLogin() {
 			showStartupError(startupMessage(err))
 		}
 		return err

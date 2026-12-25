@@ -122,7 +122,14 @@ func TestWebViewWaitIsBounded(t *testing.T) {
 
 func TestBrowserExitDoesNotRetireLiveDescendants(t *testing.T) {
 	s := &WebViewSession{browsers: make(map[uint32]browserProcess)}
-	defer func() { s.mu.Lock(); defer s.mu.Unlock(); s.closeBrowsers() }()
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.fallback != nil {
+			s.fallback.Stop()
+		}
+		s.closeBrowsers()
+	}()
 	for _, pid := range []uint32{1, 2, 3} {
 		h, err := windows.CreateEvent(nil, 1, 0, nil)
 		if err != nil {
@@ -144,15 +151,15 @@ func TestBrowserExitDoesNotRetireLiveDescendants(t *testing.T) {
 		t.Fatal("live child and replacement incorrectly retired")
 	}
 	signal(2)
-	s.ReapBrowsers()
+	s.reapRemaining()
 	s.BrowserExited(1)
 	if s.BrowsersReleased() {
 		t.Fatal("late event released new browser")
 	}
 	signal(3)
 	s.BrowserExited(3)
-	if !s.BrowsersReleased() {
-		t.Fatal("leaked handle after exit")
+	if !s.BrowsersReleased() || s.fallback != nil {
+		t.Fatal("leaked handle or timer after exit")
 	}
 }
 

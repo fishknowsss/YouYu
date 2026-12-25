@@ -39,6 +39,7 @@ type instanceRequest struct {
 
 type instanceServer struct {
 	listener *net.UnixListener
+	socket   os.FileInfo
 	lock     *os.File
 	ready    chan struct{}
 	done     chan struct{}
@@ -49,7 +50,11 @@ type instanceServer struct {
 
 func (s *instanceServer) close() {
 	close(s.done)
+	path := s.listener.Addr().String()
 	s.listener.Close()
+	if current, err := os.Lstat(path); err == nil && s.socket != nil && os.SameFile(s.socket, current) {
+		_ = os.Remove(path)
+	}
 	s.lock.Close()
 }
 
@@ -171,6 +176,9 @@ func openInstance(dir, socket string, args []string, handle func([]string) bool)
 	}
 	if !owner {
 		f.Close()
+		if acceptingInstallation {
+			return nil, errInstanceUnconfirmed
+		}
 		return nil, deliverToInstance(socket, instanceRequest{rand.Text(), args}, 3*time.Second)
 	}
 	if info, e := os.Lstat(socket); e == nil {
@@ -182,12 +190,16 @@ func openInstance(dir, socket string, args []string, handle func([]string) bool)
 		// An older application has no file lock. Never unlink its live socket.
 		if conn, e := net.DialTimeout("unix", socket, time.Second); e == nil {
 			defer f.Close()
+			if acceptingInstallation {
+				conn.Close()
+				return nil, errInstanceUnconfirmed
+			}
 			return nil, exchangeInstance(conn, instanceRequest{rand.Text(), args}, time.Now().Add(time.Second))
 		} else if !staleInstanceSocket(e) {
 			f.Close()
 			return nil, e
 		}
-		if current, e := os.Lstat(socket); e == nil && !os.SameFile(current, info) {
+		if current, e := os.Lstat(socket); e != nil || !os.SameFile(current, info) {
 			f.Close()
 			return nil, errInstanceUnconfirmed
 		}
@@ -201,8 +213,11 @@ func openInstance(dir, socket string, args []string, handle func([]string) bool)
 		f.Close()
 		return nil, err
 	}
+	// A previous launcher can still replace the path. Never unlink its endpoint.
+	ln.SetUnlinkOnClose(false)
+	identity, _ := os.Lstat(socket)
 	s := &instanceServer{
-		listener: ln, lock: f, ready: make(chan struct{}), done: make(chan struct{}),
+		listener: ln, socket: identity, lock: f, ready: make(chan struct{}), done: make(chan struct{}),
 		handle: handle, accepted: make(map[string]time.Time),
 	}
 	go s.accept()
@@ -214,7 +229,12 @@ func startInstance() (*instanceServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := openInstance(filepath.Join(cache, "YouYu"), instanceSocket(), os.Args[1:], func(args []string) bool {
+	// MyGo consumes the login flag before main. Preserve that intent across handoff.
+	args := os.Args[1:]
+	if mygo.App.WasOpenedAtLogin() {
+		args = append(slices.Clone(args), "--mygo-opened-at-login")
+	}
+	s, err := openInstance(filepath.Join(cache, "YouYu"), instanceSocket(), args, func(args []string) bool {
 		if desktop.stopping.Load() {
 			return false
 		}
