@@ -790,6 +790,64 @@ describe('testing interactions', () => {
     await act(async () => sgBtn?.click());
     expect(onSelect).toHaveBeenCalledExactlyOnceWith('新加坡 01');
   });
+
+  it('renders unstable dual-source node delay as warning state and excludes YouTube 送中 from available count', async () => {
+    const base = await createRunningSnapshot();
+    const snapshot: AppSnapshot = {
+      ...base,
+      nodes: [
+        { name: '日本 01', active: true, delay: 48, unstable: true, testState: 'tested' },
+        { name: '香港 01', delay: 90, testState: 'tested' }
+      ]
+    };
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () =>
+      root?.render(
+        <NodeSelect
+          snapshot={snapshot}
+          busy={false}
+          message=""
+          testingAll={false}
+          onSelect={() => undefined}
+          onTestNode={() => undefined}
+          onTestAll={() => undefined}
+          onCancelTestAll={() => undefined}
+          onRefresh={() => undefined}
+        />
+      )
+    );
+    const unstableBtn = [...container.querySelectorAll<HTMLElement>('.node')]
+      .find((row) => row.textContent?.includes('日本 01'))
+      ?.querySelector<HTMLButtonElement>('.node-delay-btn');
+    expect(unstableBtn?.textContent).toBe('~48ms');
+    expect(unstableBtn?.classList.contains('is-unstable')).toBe(true);
+    expect(unstableBtn?.classList.contains('is-ok')).toBe(true);
+    expect(unstableBtn?.classList.contains('is-good')).toBe(false);
+
+    const testConnectivity = vi.fn(async (): Promise<ConnectivityResult> => ({
+      key: 'youtube',
+      name: 'YouTube',
+      url: 'https://www.youtube.com/premium',
+      category: 'global',
+      status: 'blocked',
+      statusText: '已送中',
+      reachability: 'blocked',
+      region: '中国',
+      httpCode: 200,
+      timings: { totalMs: 145 }
+    }));
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { testConnectivity } });
+    await act(async () => root?.render(<TestPage snapshot={snapshot} />));
+    await act(async () => findServiceRetryButton(container, 'YouTube')?.click());
+    const ytRow = findServiceRow(container, 'YouTube');
+    expect(ytRow?.querySelector('.test-status')?.textContent).toBe('已送中');
+    expect(ytRow?.querySelector('.test-region')?.textContent).toBe('中国');
+    expect(container.querySelector('.test-summary-item.available strong')?.textContent).toBe('0');
+    expect(container.querySelector('.test-summary-item.failed strong')?.textContent).toBe('1');
+  });
 });
 
 async function createRunningSnapshot(): Promise<AppSnapshot> {

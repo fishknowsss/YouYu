@@ -55,10 +55,70 @@ func TestYouYuDialFailures(t *testing.T) {
 		if g != "节点选择" || at != now.UnixMilli() {
 			t.Fatalf("shared leaf failures did not aggregate: group=%q at=%d", g, at)
 		}
-		// Success on any group pointing to JP-01 clears the failure slot.
+		// Single success clears burst state but retains failure history in the
+		// sliding window; 3 consecutive successes fully recover and clear the slot.
+		now = now.Add(time.Second)
 		observeDesktopDial(aiGroup, nil)
-		if g, at := RecentDialFailure(); g != "" || at != 0 {
-			t.Fatalf("success on shared leaf did not clear failure: %q %d", g, at)
+		if desktopFailures.Load() == nil {
+			t.Fatal("single success unexpectedly wiped sliding-window history")
+		}
+		now = now.Add(time.Second)
+		observeDesktopDial(aiGroup, nil)
+		now = now.Add(time.Second)
+		observeDesktopDial(aiGroup, nil)
+		if g, at := RecentDialFailure(); g != "" || at != 0 || desktopFailures.Load() != nil {
+			t.Fatalf("3 consecutive successes did not recover leaf: group=%q at=%d", g, at)
+		}
+	})
+
+	t.Run("intermittentJitterDetectedBySlidingWindow", func(t *testing.T) {
+		origNow := desktopHealthNow
+		t.Cleanup(func() {
+			desktopHealthNow = origNow
+			desktopFailures.Store(nil)
+		})
+		now := time.Unix(1700000200, 0)
+		desktopHealthNow = func() time.Time { return now }
+		desktopFailures.Store(nil)
+
+		flaky := &stubDesktopProxy{name: "HK-Flaky", typ: C.Shadowsocks}
+		primary := &stubDesktopProxy{name: "节点选择", typ: C.Selector, next: flaky}
+		dialErr := errors.New("tls handshake timeout")
+
+		// Interleaved failures and successes never hit 3 consecutive failures,
+		// yet 4/7 (~57%) failures within 60s must trigger sliding-window degradation.
+		pattern := []bool{true, false, true, false, true, false, true}
+		for i, failed := range pattern {
+			if failed {
+				observeDesktopDial(primary, dialErr)
+			} else {
+				observeDesktopDial(primary, nil)
+			}
+			if i < len(pattern)-1 {
+				if h := RecentDialHealth(); h.At != 0 {
+					t.Fatalf("triggered too early at step %d: %+v", i, h)
+				}
+			}
+			now = now.Add(2 * time.Second)
+		}
+		h := RecentDialHealth()
+		if h.Group != "节点选择" || h.At == 0 || h.Burst || h.RecentFails != 4 || h.RecentTotal != 7 {
+			t.Fatalf("intermittent jitter not detected: %+v", h)
+		}
+
+		// A single success does not silence ongoing jitter.
+		observeDesktopDial(primary, nil)
+		if h2 := RecentDialHealth(); h2.At == 0 {
+			t.Fatalf("single success prematurely cleared sliding-window jitter: %+v", h2)
+		}
+
+		// Three consecutive successes recover the leaf cleanly.
+		now = now.Add(time.Second)
+		observeDesktopDial(primary, nil)
+		now = now.Add(time.Second)
+		observeDesktopDial(primary, nil)
+		if h3 := RecentDialHealth(); h3.At != 0 || desktopFailures.Load() != nil {
+			t.Fatalf("3 consecutive successes did not clear jitter: %+v", h3)
 		}
 	})
 

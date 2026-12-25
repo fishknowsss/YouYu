@@ -4,10 +4,20 @@
     .brand-text strong,
     .update-activity-spinner,
     .test-status.testing,
-    .test-retry,
+    .test-retry.is-spinning,
     .easy-connection-feedback.is-starting,
     .easy-connection-feedback.is-running
   ) {
+  color: var(--accent-strong);
+}
+:where([data-theme='dark']).youyu-desktop .test-retry {
+  color: color-mix(in oklab, var(--muted) 72%, var(--panel));
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+:where([data-theme='dark']).youyu-desktop .test-retry:hover:not(:disabled),
+:where([data-theme='dark']).youyu-desktop .test-retry:focus-visible {
   color: var(--accent-strong);
 }
 :where([data-theme='dark']).youyu-desktop .settings-action-update .update-activity-spinner {

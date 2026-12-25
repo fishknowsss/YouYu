@@ -16,6 +16,10 @@ func isAddrFamilyUnsupported(err error) bool {
 	return errors.Is(err, syscall.EAFNOSUPPORT) || errors.Is(err, syscall.EPROTONOSUPPORT)
 }
 
+func isPortRetryableError(err error) bool {
+	return errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EACCES)
+}
+
 func ownsRuntimePorts(uint32, RuntimePorts) bool { return false }
 
 func ownsRuntimePortsWithLAN(uint32, RuntimePorts, bool) bool { return false }

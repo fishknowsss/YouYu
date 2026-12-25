@@ -163,6 +163,9 @@ type connectionSummary struct {
 	Release     *releaseTransfer       `json:"release,omitempty"`
 	FailedGroup string                 `json:"failedGroup,omitempty"`
 	FailedAt    int64                  `json:"failedAt,omitempty"`
+	FailedCount int                    `json:"failedCount,omitempty"`
+	FailedTotal int                    `json:"failedTotal,omitempty"`
+	FailedBurst bool                   `json:"failedBurst,omitempty"`
 	Upload      int64                  `json:"uploadTotal"`
 	Download    int64                  `json:"downloadTotal"`
 	Active      int                    `json:"activeConnections"`
@@ -218,7 +221,12 @@ func readDesktopUsage(sample bool) connectionSummary {
 	})
 	result.Upload, result.Download = manager.Total()
 	result.SampledAt = time.Now().UnixMilli()
-	result.FailedGroup, result.FailedAt = tunnel.RecentDialFailure()
+	health := tunnel.RecentDialHealth()
+	result.FailedGroup = health.Group
+	result.FailedAt = health.At
+	result.FailedCount = health.RecentFails
+	result.FailedTotal = health.RecentTotal
+	result.FailedBurst = health.Burst
 	result.readSelection()
 	return result
 }

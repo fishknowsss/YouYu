@@ -2,6 +2,13 @@
 
 > 仅保留最近版本记录（2.3.8 及以后）。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-26，测试页 15 项升级、重测图标减噪、运行期健康感知与端口选段
+
+- 测试页严格维持 15 项（删 `hcaptcha`/`recaptcha`/`microsoftStore`/`steamCloud`，留 `tco`，新增 `GitHub`、`Google AI API` HTTP/2 探测、`Google 搜索` 防风控与 `YouTube` 512KB 流式解析归属地/已送中）；修正 `classifyHTTPProbe` 不再将 `403` 或 `cf-mitigated: challenge` 归为可用，`ChatGPT`/`Claude` 补齐禁区（`CN/HK/MO/RU/BY/KP/IR/SY/CU`）与业务端点复核，`Gemini` 补齐地区受限判定。
+- 清除 `.youyu-desktop .test-retry` 遗留卡片框、背景填充与阴影，双主题保留柔和纯图标（≥ 3:1 非文本对比度，hover/`:focus-visible`/旋转态清晰提亮）。
+- 节点双源测速保留 1/2 失败的 `unstable` 警告态（`~XXms` / `XX ms 抖动`，不评为最快），`autoBatch` 对首批候选增加异源复核；内核 `tunnel/youyu_health.go` 升级为 60 秒滑动窗口失败计数/失败率感知（连续 3 次成功或换健康叶子恢复），手动节点不擅自切线但在首页状态与诊断栏温和提示「当前线路抖动/超时偏高」；自动端口分配与自定义端口引导偏向 `10240–32000` 并完全兼容已有 `1024–65535` 端口。
+- 验证：重建客户端内核通过 `validate:mihomo`，全量 `check:local`（10/10）、`test:race`、`test:payload`、`test:window:ci`（10 轮休眠）、明暗外观实窗验收及隔离 `-business-stdio` 15 项公网实测通过，同步重建官网演示与截图。
+
 # 2026-12-26，云服务 4A 停服去云与 Phase 0 止血
 
 - 完成线上 `youyu_traffic` D1（21 表、46 用户、76 设备、599 条日用量共 1,266,984,664,985 字节、6 条异常）100% 离线归档（`.sql`/`.sqlite`/`.json` + 零外部依赖离线 HTML），存放在仓库外私密目录；经人工确认后下线线上 `youyu-traffic` Worker 及其 6 小时清理 Cron（保留远端 D1 冷备），并将云服务代码归档冻结至 `docs/archive/cloudflare-youyu-traffic/`（停用部署流水线，保留无 URL 注释占位的 `resources/traffic-api-url.txt` 兼容旧版更新器清点）。

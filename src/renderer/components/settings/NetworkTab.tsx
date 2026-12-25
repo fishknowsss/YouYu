@@ -45,7 +45,7 @@ export function NetworkTab({
   const savedPort = snapshot.features.customMixedPort ?? 0;
   const savedPortMode: PortMode = savedPort > 0 ? 'custom' : 'auto';
   const [portMode, setPortMode] = useState<PortMode>(savedPortMode);
-  const [portDraft, setPortDraft] = useState(savedPort > 0 ? String(savedPort) : '7890');
+  const [portDraft, setPortDraft] = useState(savedPort > 0 ? String(savedPort) : '17890');
   const [portDirty, setPortDirty] = useState(false);
   const [portError, setPortError] = useState('');
   const [copiedEndpoint, setCopiedEndpoint] = useState('');
@@ -276,11 +276,15 @@ export function NetworkTab({
               </span>
             ) : (
               <span>
-                {running && mixedPort
-                  ? `当前监听端口 :${mixedPort}`
-                  : savedPort > 0
-                    ? `固定端口 :${savedPort}`
-                    : '自动分配可用本地端口'}
+                {portMode === 'custom'
+                  ? running && mixedPort
+                    ? `当前监听 :${mixedPort}（推荐 10240–32000）`
+                    : savedPort > 0
+                      ? `固定端口 :${savedPort}（推荐 10240–32000）`
+                      : '推荐 10240–32000，兼容 1024–65535'
+                  : running && mixedPort
+                    ? `当前监听端口 :${mixedPort}`
+                    : '优先在 10240–32000 自动分配'}
               </span>
             )}
           </div>
@@ -306,7 +310,7 @@ export function NetworkTab({
                   value={portDraft}
                   disabled={busy}
                   maxLength={5}
-                  placeholder="7890"
+                  placeholder="17890"
                   onChange={(event) => {
                     const nextValue = event.target.value;
                     setPortError('');

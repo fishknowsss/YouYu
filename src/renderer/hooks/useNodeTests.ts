@@ -53,7 +53,7 @@ function createTests(store: Store, scope: string, report: (value: ActionMessage)
     const task = { ...request, controller: new AbortController() };
     active.set(name, task);
     const rows = new Map(view.rows);
-    if (name) rows.set(name, { testState: 'testing', delay: undefined });
+    if (name) rows.set(name, { testState: 'testing', delay: undefined, unstable: undefined });
     publish(rows);
     const timeout = () => void api.cancelOperation(request.requestId).catch(() => false);
     try {
@@ -70,7 +70,7 @@ function createTests(store: Store, scope: string, report: (value: ActionMessage)
           const previous = (next ?? view.rows).get(item.name);
           if (previous && (previous.testState !== 'testing' || item.testState === 'testing')) continue;
           next ??= new Map(view.rows);
-          next.set(item.name, { testState: item.testState, delay: item.delay });
+          next.set(item.name, { testState: item.testState, delay: item.delay, unstable: item.unstable });
         }
         if (next) publish(next);
       };
@@ -129,7 +129,8 @@ export function useNodeTests(snapshot: AppSnapshot, store: Store, report: (value
     return snapshot.nodes.map((node) => {
       const result = view.rows.get(node.name);
       if (result) return { ...node, ...result };
-      if (view.batch && !isStrategyGroupNode(node)) return { ...node, delay: undefined, testState: undefined };
+      if (view.batch && !isStrategyGroupNode(node))
+        return { ...node, delay: undefined, unstable: undefined, testState: undefined };
       return node;
     });
   }, [snapshot.nodes, view]);

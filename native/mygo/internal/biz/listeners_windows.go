@@ -180,6 +180,10 @@ func isAddrFamilyUnsupported(err error) bool {
 	return errors.Is(err, windows.WSAEAFNOSUPPORT) || errors.Is(err, windows.WSAEPROTONOSUPPORT)
 }
 
+func isPortRetryableError(err error) bool {
+	return errors.Is(err, windows.WSAEADDRINUSE) || errors.Is(err, windows.WSAEACCES)
+}
+
 // MIB_TCP6ROW_OWNER_PID (14 uint32s) and MIB_UDP6ROW_OWNER_PID (7 uint32s).
 func ownsIPv6WildcardListener(pid uint32, udp bool, port int) bool {
 	if pid == 0 || port < 1024 || port > 65535 {

@@ -162,7 +162,12 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 	}
 	s.stateMu.Lock()
 	s.lastNode = currentNode
+	routeWarnNode, routeWarnText := s.routeWarningNode, s.routeWarningText
 	s.stateMu.Unlock()
+	nodeHealth := s.health.Snapshot(s.mihomo.LoadedSubscriptionURL(), currentNode, running, nodes)
+	if running && settings.Mode != "direct" && activeStrategy != "direct" && routeWarnNode == currentNode && routeWarnText != "" {
+		nodeHealth.RouteWarning = routeWarnText
+	}
 	trafficStats := s.traffic.snapshot(time.Now(), true)
 	update := AppUpdateSnapshot{CurrentVersion: s.opts.AppVersion, BuildChannel: "standard", UpdateChannel: UpdateChannel(), Status: "idle"}
 	if s.opts.Update != nil {
@@ -202,7 +207,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		Nodes:                nodes,
 		ChangeRevision:       changeRevision,
 		NodesRevision:        nodesRevision,
-		NodeHealth:           s.health.Snapshot(s.mihomo.LoadedSubscriptionURL(), currentNode, running, nodes),
+		NodeHealth:           nodeHealth,
 		Strategies:           strategies,
 		Mode:                 settings.Mode,
 		Strategy:             activeStrategy,

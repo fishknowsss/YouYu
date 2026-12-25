@@ -101,6 +101,35 @@ func IsNodeInPreferredRegion(name, region string) bool {
 	return false
 }
 
+const (
+	preferredPortMin = 10240
+	preferredPortMax = 32000
+)
+
+func isAvoidedAutoPort(port int) bool {
+	switch port {
+	case 10808, 10809, 10810, 11434, 15672, 20170, 20171, 20172, 27017:
+		return true
+	default:
+		return false
+	}
+}
+
+func isPreferredAutoPort(port int) bool {
+	return port >= preferredPortMin && port <= preferredPortMax && !isAvoidedAutoPort(port)
+}
+
+func randomPreferredPort(exclude []int) int {
+	span := preferredPortMax - preferredPortMin + 1
+	for range 32 {
+		p := preferredPortMin + rand.IntN(span)
+		if !isAvoidedAutoPort(p) && !slices.Contains(exclude, p) {
+			return p
+		}
+	}
+	return preferredPortMin + rand.IntN(span)
+}
+
 func AllocateDistinctRuntimePorts() (RuntimePorts, error) {
 	return allocateRuntimePorts(runtime.GOOS == "windows", listenRuntimePort, listenRuntimePort)
 }
@@ -211,12 +240,20 @@ func AllocateRuntimePorts(customMixedPort int, allowLan bool) (RuntimePorts, err
 		return port, nil
 	}
 	var ctrlPort, dnsPort int
+	used := []int{customMixedPort}
 	for attempts := 0; ctrlPort == 0; attempts++ {
 		if attempts >= 32 {
 			return RuntimePorts{}, errors.New("本地端口被占用")
 		}
-		if p, err := reserve("tcp4", 0); err == nil {
+		hint := randomPreferredPort(used)
+		if attempts >= 16 {
+			hint = 0
+		}
+		if p, err := reserve("tcp4", hint); err == nil {
 			ctrlPort = p
+			used = append(used, p)
+		} else if hint == 0 || !isPortRetryableError(err) {
+			return RuntimePorts{}, err
 		}
 	}
 	primary, other := "tcp4", "udp4"
@@ -226,15 +263,22 @@ func AllocateRuntimePorts(customMixedPort int, allowLan bool) (RuntimePorts, err
 		if attempts >= 32 {
 			return RuntimePorts{}, errors.New("本地端口被占用")
 		}
-		hint := 0
-		if alternate && conflicts%4 >= 2 {
-			hint = 49152 + rand.IntN(16384)
+		hint := randomPreferredPort(used)
+		if conflicts >= 8 && (!alternate || conflicts%4 < 2) {
+			hint = 0
 		}
 		p, err := reserve(primary, hint)
-		if err == nil {
-			_, err = reserve(other, p)
-		}
 		if err != nil {
+			if hint == 0 || !isPortRetryableError(err) {
+				return RuntimePorts{}, err
+			}
+			conflicts++
+			if alternate {
+				primary, other = other, primary
+			}
+			continue
+		}
+		if _, err = reserve(other, p); err != nil {
 			conflicts++
 			if alternate {
 				primary, other = other, primary
@@ -272,26 +316,34 @@ func allocateRuntimePorts(alternate bool, choose, match runtimePortBinder) (Runt
 		// Mixed and DNS need the same number on both transports. The
 		// controller always needs just TCP, regardless of the last conflict.
 		paired := len(ports) != 1
-		network, hint := "tcp4", 0
+		network := "tcp4"
 		if paired {
 			network = primary
-			// On Windows both automatic ranges can be busy on the opposite
-			// transport. Interleave two dynamic-range candidates after each
-			// pair of conflicts, within the same 32-candidate budget.
-			if alternate && conflicts%4 >= 2 {
-				hint = 49152 + rand.IntN(16384)
-			}
+		}
+		// Prefer 10240-32000 to stay clear of OS ephemeral / Hyper-V ranges
+		// and mainstream dev/proxy ports. Fall back to OS assignment (0)
+		// only after repeated conflicts in the preferred range.
+		hint := randomPreferredPort(ports)
+		if conflicts >= 8 && (!alternate || conflicts%4 < 2) {
+			hint = 0
 		}
 		port, err := reserve(choose, network, hint)
-		if err != nil && hint == 0 {
-			return RuntimePorts{}, err
+		if err != nil {
+			if hint == 0 || !isPortRetryableError(err) {
+				return RuntimePorts{}, err
+			}
+			conflicts++
+			if alternate && paired {
+				primary, other = other, primary
+			}
+			continue
 		}
-		if err == nil && paired {
+		if paired {
 			_, err = reserve(match, other, port)
 		}
 		if err != nil {
 			conflicts++
-			if alternate {
+			if alternate && paired {
 				primary, other = other, primary
 			}
 			continue
@@ -618,7 +670,7 @@ func allocateStartupPorts(customMixedPort int, allowLan bool) (RuntimePorts, err
 func (m *MihomoProcess) lastAutoPort() int {
 	data, err := regularFile(filepath.Join(m.workDir(), "auto-port"), 5)
 	n, parseErr := strconv.Atoi(string(data))
-	if err != nil || parseErr != nil || !validCustomPort(n) {
+	if err != nil || parseErr != nil || !isPreferredAutoPort(n) {
 		return 0
 	}
 	return n
@@ -1340,6 +1392,9 @@ type controllerStats struct {
 	Release     *releaseTransfer  `json:"release"`
 	FailedGroup string            `json:"failedGroup"`
 	FailedAt    int64             `json:"failedAt"`
+	FailedCount int               `json:"failedCount"`
+	FailedTotal int               `json:"failedTotal"`
+	FailedBurst bool              `json:"failedBurst"`
 	Selected    map[string]string `json:"selected"`
 }
 
@@ -1597,7 +1652,12 @@ type nodeDelay struct {
 	region    string
 	ms        int
 	successes int
+	targets   int
 	checkedAt int64
+}
+
+func (d nodeDelay) unstable() bool {
+	return d.successes > 0 && d.targets > 1 && d.successes < d.targets
 }
 
 // A batch belongs to the current subscription. Resetting it cancels both
@@ -1621,6 +1681,11 @@ func (m *MihomoProcess) probeSession(parent context.Context) (context.Context, u
 }
 
 func (m *MihomoProcess) TestNodeDelay(parent context.Context, name string, timeoutMs int) (*int, error) {
+	delay, _, err := m.TestNodeDelayDetail(parent, name, timeoutMs)
+	return delay, err
+}
+
+func (m *MihomoProcess) TestNodeDelayDetail(parent context.Context, name string, timeoutMs int) (*int, bool, error) {
 	ctx, generation, done := m.probeSession(parent)
 	defer done()
 	targets, configuredTimeout := m.delayTestConfig()
@@ -1631,20 +1696,25 @@ func (m *MihomoProcess) TestNodeDelay(parent context.Context, name string, timeo
 	valid := m.catalog == nil && !m.hasProviders || m.catalog != nil && slices.ContainsFunc(m.catalog.rows, func(node ProxyNode) bool { return node.Name == name })
 	m.cacheMu.Unlock()
 	if !valid || builtInProxyNames[name] || strategyTargetSet[name] || IsBlockedSelectableNodeName(name) {
-		return nil, errors.New("节点列表已更新，请重新选择")
+		return nil, false, errors.New("节点列表已更新，请重新选择")
 	}
-	return m.measureDelay(ctx, generation, name, timeoutMs, targets, true)
+	return m.measureDelayDetail(ctx, generation, name, timeoutMs, targets, true)
 }
 
 func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, name string, timeoutMs int, targets []string, manual bool) (*int, error) {
+	delay, _, err := m.measureDelayDetail(ctx, generation, name, timeoutMs, targets, manual)
+	return delay, err
+}
+
+func (m *MihomoProcess) measureDelayDetail(ctx context.Context, generation uint64, name string, timeoutMs int, targets []string, manual bool) (*int, bool, error) {
 	m.cacheMu.Lock()
 	if m.generation != generation || ctx.Err() != nil {
 		m.cacheMu.Unlock()
-		return nil, context.Canceled
+		return nil, false, context.Canceled
 	}
 	if active := m.pendingDelays[name]; active != nil && active.Err() == nil {
 		m.cacheMu.Unlock()
-		return nil, errDelayBusy
+		return nil, false, errDelayBusy
 	}
 	m.pendingDelays[name] = ctx
 	provider := m.providerCache[name]
@@ -1706,16 +1776,16 @@ func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, nam
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
 	if m.generation != generation || m.pendingDelays[name] != ctx {
-		return nil, context.Canceled
+		return nil, false, context.Canceled
 	}
 	delete(m.pendingDelays, name)
 	if obsolete.Load() {
-		return nil, context.Canceled
+		return nil, false, context.Canceled
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	measured := nodeDelay{successes: successes, checkedAt: time.Now().UnixNano()}
+	measured := nodeDelay{successes: successes, targets: len(targets), checkedAt: time.Now().UnixNano()}
 	if successes != 0 {
 		measured.ms = (sum + successes/2) / successes
 	}
@@ -1726,9 +1796,72 @@ func (m *MihomoProcess) measureDelay(ctx context.Context, generation uint64, nam
 		m.nodeRevision++
 	}
 	if successes == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
-	return &measured.ms, nil
+	return &measured.ms, measured.unstable(), nil
+}
+
+// confirmNodeDelay runs a lightweight second-target verification for an
+// autoBatch candidate that passed a single initial probe.
+func (m *MihomoProcess) confirmNodeDelay(ctx context.Context, generation uint64, name string, timeoutMs int, target string) (confirmed bool, err error) {
+	m.cacheMu.Lock()
+	if m.generation != generation || ctx.Err() != nil {
+		m.cacheMu.Unlock()
+		return false, context.Canceled
+	}
+	if active := m.pendingDelays[name]; active != nil && active.Err() == nil {
+		m.cacheMu.Unlock()
+		return false, errDelayBusy
+	}
+	prev := m.delayCache[name]
+	m.pendingDelays[name] = ctx
+	provider := m.providerCache[name]
+	m.cacheMu.Unlock()
+
+	path := proxyResource(name, provider)
+	if provider != "" {
+		path += "/healthcheck"
+	} else {
+		path += "/delay"
+	}
+	path += "?timeout=" + strconv.Itoa(timeoutMs) + "&url=" + url.QueryEscape(target)
+	client := m.httpClient
+	if need := time.Duration(timeoutMs)*time.Millisecond + 2*time.Second; need > client.Timeout {
+		client = &http.Client{
+			Transport:     m.httpClient.Transport,
+			CheckRedirect: m.httpClient.CheckRedirect,
+			Timeout:       need,
+		}
+	}
+	var res struct{ Delay int }
+	reqErr := m.controller(ctx, client, http.MethodGet, path, nil, &res)
+
+	m.cacheMu.Lock()
+	defer m.cacheMu.Unlock()
+	if m.generation != generation || m.pendingDelays[name] != ctx {
+		return false, context.Canceled
+	}
+	delete(m.pendingDelays, name)
+	if reqErr == controllerStatus(http.StatusConflict) || reqErr == controllerStatus(http.StatusNotFound) {
+		return false, context.Canceled
+	}
+	if ctxErr := ctx.Err(); errors.Is(ctxErr, context.Canceled) {
+		return false, ctxErr
+	}
+	if prev.ms <= 0 || prev.successes <= 0 {
+		return false, nil
+	}
+	next := prev
+	next.checkedAt = time.Now().UnixNano()
+	next.targets = max(prev.targets+1, 2)
+	if ctx.Err() == nil && reqErr == nil && res.Delay > 0 && res.Delay < timeoutMs {
+		next.successes = prev.successes + 1
+		next.ms = (prev.ms*prev.successes + res.Delay + next.successes/2) / next.successes
+		confirmed = true
+	}
+	m.delayCache[name] = next
+	m.nodeRevision++
+	return confirmed, nil
 }
 
 func proxyResource(name, provider string) string {

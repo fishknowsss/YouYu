@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -40,7 +41,7 @@ func TestLiveAutomaticChoice(t *testing.T) {
 	}
 	first := calls.calls.Load()
 	again := callSnapshot(t, s, "selectBestAutoNode", "[]")
-	if first != int64(delayTestConcurrency) || requests.Load() != first*2 || calls.calls.Load() != first || again.CurrentNode != result.CurrentNode {
+	if first < int64(delayTestConcurrency) || first > int64(delayTestConcurrency+autoBatchConfirmLimit) || requests.Load() != first*2 || calls.calls.Load() != first || again.CurrentNode != result.CurrentNode {
 		t.Fatal("auto reprobed healthy nodes or changed the selection", first, calls.calls.Load(), again.CurrentNode)
 	}
 	// A misleading name cannot override a strict exit requirement.
@@ -82,6 +83,65 @@ func TestLiveAutomaticChoice(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("manual selection held up by probe")
+	}
+}
+
+func TestAutoBatchRejectsFlakyAndExposesUnstable(t *testing.T) {
+	t.Parallel()
+	// Flaky node passes target /a quickly (5ms) but fails /b; Stable node passes both (25ms).
+	ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, "/delay") {
+			return false
+		}
+		target := r.URL.Query().Get("url")
+		switch {
+		case strings.Contains(r.URL.Path, "Flaky"):
+			if strings.HasSuffix(target, "/a") {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"delay":5}`))
+			} else {
+				w.WriteHeader(http.StatusGatewayTimeout)
+			}
+			return true
+		case strings.Contains(r.URL.Path, "Stable"):
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"delay":25}`))
+			return true
+		}
+		return false
+	})
+	m := &MihomoProcess{
+		httpClient:         ctrl.Client(),
+		delayCache:         map[string]nodeDelay{},
+		providerCache:      map[string]string{},
+		pendingDelays:      map[string]context.Context{},
+		customDelayTargets: []string{"http://probe.invalid/a", "http://probe.invalid/b"},
+	}
+	m.ConfigureDelayTest("auto", 1500)
+	m.ports = RuntimePorts{ControllerPort: ctrl.Listener.Addr().(*net.TCPAddr).Port}
+	m.catalog = &nodeCatalog{
+		rows: []ProxyNode{{Name: "Flaky"}, {Name: "Stable"}},
+	}
+
+	// Dual-source manual test on Flaky retains its delay and marks Unstable=true.
+	ms, unstable, err := m.TestNodeDelayDetail(t.Context(), "Flaky", 1500)
+	if err != nil || ms == nil || *ms != 5 || !unstable {
+		t.Fatalf("expected 1/2 delay probe to expose unstable=true: ms=%v unstable=%v err=%v", ms, unstable, err)
+	}
+	rows := m.catalogRows(m.catalog, 1, "Flaky")
+	if !rows[0].Unstable || rows[0].Delay != 5 || rows[0].TestState != "tested" {
+		t.Fatalf("catalogRows did not preserve unstable state: %+v", rows[0])
+	}
+	health := NewNodeHealthStore(t.TempDir()).Snapshot("https://sub.invalid", "Flaky", true, rows)
+	if health.DelayStatus != "measured" || health.Delay != 5 || !health.DelayUnstable {
+		t.Fatalf("CurrentNodeHealth did not reflect DelayUnstable: %+v", health)
+	}
+
+	// Reset cache and run chooseFrom: lightweight confirmation must reject Flaky and select Stable.
+	clear(m.delayCache)
+	chosen, err := m.chooseFrom(t.Context(), []ProxyNode{{Name: "Flaky"}, {Name: "Stable"}})
+	if err != nil || chosen != "Stable" {
+		t.Fatalf("autoBatch failed to reject flaky node: chosen=%q err=%v cache=%+v", chosen, err, m.delayCache)
 	}
 }
 

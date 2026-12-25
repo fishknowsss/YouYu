@@ -9,15 +9,46 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 )
 
-const desktopFailureSlots = 4
+const (
+	desktopFailureSlots   = 4
+	desktopEventCap       = 16
+	desktopHealthWindow   = 60 * time.Second
+	desktopBurstWindow    = 30 * time.Second
+	desktopBurstFresh     = 15 * time.Second
+	desktopJitterFresh    = 15 * time.Second
+	desktopBurstFailures  = 3
+	desktopJitterMinFail  = 4
+	desktopJitterMinTotal = 6
+	desktopJitterFailPct  = 40
+	desktopRecoverStreak  = 3
+)
 
-// Aggregate completed TCP dial failures by resolved leaf outbound across a
-// small fixed slot ring so multiple policy groups sharing one dead leaf do not
-// clear each other's burst count. Success on the hot path stays an atomic read.
+type dialEvent struct {
+	at     time.Time
+	failed bool
+}
+
+// DesktopDialHealth summarizes either a short hard failure burst or an
+// elevated sliding-window failure rate on the active leaf outbound.
+type DesktopDialHealth struct {
+	Group       string
+	At          int64
+	RecentFails int
+	RecentTotal int
+	Burst       bool
+}
+
+// Aggregate completed TCP dial outcomes by resolved leaf outbound across a
+// small fixed slot ring so multiple policy groups sharing one degraded leaf
+// accumulate together. Steady-state healthy traffic stays a single atomic load.
 type failedSlot struct {
-	leaf  string
-	group string
-	at    [3]time.Time
+	leaf          string
+	group         string
+	events        [desktopEventCap]dialEvent
+	count         int
+	consecutiveOK int
+	lastFailAt    time.Time
+	lastEventAt   time.Time
 }
 
 type failedDials struct {
@@ -67,21 +98,36 @@ func observeDesktopDial(proxy C.Proxy, err error) {
 		var next *failedDials
 		var signal bool
 		if err == nil {
-			if old == nil {
+			if old == nil || !old.matchesLeafOrGroup(leaf, group) {
 				return
 			}
 			var copied failedDials
-			removed := false
+			changed := false
 			for i := 0; i < old.n; i++ {
 				slot := old.slots[i]
-				if slot.leaf == leaf || slot.group == group {
-					removed = true
+				if slot.leaf != leaf && slot.group == group {
+					// The policy group switched to a different healthy leaf.
+					changed = true
+					continue
+				}
+				if slot.leaf == leaf {
+					slot.record(now, false)
+					changed = true
+					if slot.consecutiveOK >= desktopRecoverStreak || !slot.hasFailureInWindow(now) {
+						continue
+					}
+					copied.slots[copied.n] = slot
+					copied.n++
+					continue
+				}
+				if now.Sub(slot.lastEventAt) > desktopHealthWindow {
+					changed = true
 					continue
 				}
 				copied.slots[copied.n] = slot
 				copied.n++
 			}
-			if !removed {
+			if !changed {
 				return
 			}
 			if copied.n > 0 {
@@ -90,24 +136,35 @@ func observeDesktopDial(proxy C.Proxy, err error) {
 		} else {
 			var copied failedDials
 			if old != nil {
-				copied = *old
+				for i := 0; i < old.n; i++ {
+					slot := old.slots[i]
+					if slot.leaf == leaf || now.Sub(slot.lastEventAt) <= desktopHealthWindow {
+						copied.slots[copied.n] = slot
+						copied.n++
+					}
+				}
 			}
 			idx := copied.findLeaf(leaf)
-			wasRecent := idx >= 0 && copied.slots[idx].recent(now)
+			var wasActive, wasBurst bool
 			if idx >= 0 {
+				wasActive, wasBurst, _, _ = copied.slots[idx].evaluate(now)
 				slot := &copied.slots[idx]
 				slot.group = group
-				slot.at[0], slot.at[1], slot.at[2] = slot.at[1], slot.at[2], now
-				signal = slot.recent(now) && !wasRecent
+				slot.record(now, true)
 			} else {
-				target := copied.allocateSlot(now)
-				copied.slots[target] = failedSlot{leaf: leaf, group: group, at: [3]time.Time{{}, {}, now}}
+				target := copied.allocateSlot()
+				slot := &copied.slots[target]
+				*slot = failedSlot{leaf: leaf, group: group}
+				slot.record(now, true)
+				idx = target
 			}
+			nowActive, nowBurst, _, _ := copied.slots[idx].evaluate(now)
+			signal = (nowActive && !wasActive) || (nowBurst && !wasBurst)
 			next = &copied
 		}
 		if desktopFailures.CompareAndSwap(old, next) {
-			// Signal only the leading edge of a burst. No destination, group,
-			// decision or configuration is sent over the process pipe.
+			// Signal only the leading edge of a burst or jitter threshold.
+			// No destination, group, decision or configuration is sent over stdout.
 			if signal && os.Getenv("YOUYU_MANAGED_STDIN") == "1" {
 				_, _ = os.Stdout.WriteString("YouYu route check\n")
 			}
@@ -115,6 +172,15 @@ func observeDesktopDial(proxy C.Proxy, err error) {
 		}
 		old = desktopFailures.Load()
 	}
+}
+
+func (f *failedDials) matchesLeafOrGroup(leaf, group string) bool {
+	for i := 0; i < f.n; i++ {
+		if f.slots[i].leaf == leaf || f.slots[i].group == group {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *failedDials) findLeaf(leaf string) int {
@@ -126,7 +192,7 @@ func (f *failedDials) findLeaf(leaf string) int {
 	return -1
 }
 
-func (f *failedDials) allocateSlot(now time.Time) int {
+func (f *failedDials) allocateSlot() int {
 	if f.n < desktopFailureSlots {
 		idx := f.n
 		f.n++
@@ -134,36 +200,134 @@ func (f *failedDials) allocateSlot(now time.Time) int {
 	}
 	oldest := 0
 	for i := 1; i < f.n; i++ {
-		if f.slots[i].at[2].Before(f.slots[oldest].at[2]) {
+		if f.slots[i].lastEventAt.Before(f.slots[oldest].lastEventAt) {
 			oldest = i
 		}
 	}
 	return oldest
 }
 
-func (s *failedSlot) recent(now time.Time) bool {
-	return !s.at[0].IsZero() && s.at[2].Sub(s.at[0]) <= 30*time.Second && now.Sub(s.at[2]) <= 15*time.Second
+func (s *failedSlot) record(now time.Time, failed bool) {
+	// Drop events outside the sliding window before inserting the new sample.
+	keep := 0
+	for i := 0; i < s.count; i++ {
+		if now.Sub(s.events[i].at) <= desktopHealthWindow {
+			s.events[keep] = s.events[i]
+			keep++
+		}
+	}
+	s.count = keep
+	if s.count == desktopEventCap {
+		copy(s.events[:], s.events[1:])
+		s.count--
+	}
+	s.events[s.count] = dialEvent{at: now, failed: failed}
+	s.count++
+	s.lastEventAt = now
+	if failed {
+		s.lastFailAt = now
+		s.consecutiveOK = 0
+	} else {
+		s.consecutiveOK++
+	}
 }
 
-// RecentDialFailure is an advisory signal for the desktop, never permission
-// to replace a selected route. A later success on the same leaf clears it.
-func RecentDialFailure() (string, int64) {
+func (s *failedSlot) hasFailureInWindow(now time.Time) bool {
+	for i := s.count - 1; i >= 0; i-- {
+		if now.Sub(s.events[i].at) > desktopHealthWindow {
+			break
+		}
+		if s.events[i].failed {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *failedSlot) evaluate(now time.Time) (active bool, burst bool, fails int, total int) {
+	if s.count == 0 || s.lastFailAt.IsZero() {
+		return false, false, 0, 0
+	}
+	var latestFailAt, thirdFailAt time.Time
+	tailConsecFail := 0
+	tailConsecOK := 0
+	countingTailFail := true
+	countingTailOK := true
+	for i := s.count - 1; i >= 0; i-- {
+		ev := s.events[i]
+		if now.Sub(ev.at) > desktopHealthWindow {
+			break
+		}
+		total++
+		if ev.failed {
+			fails++
+			if latestFailAt.IsZero() {
+				latestFailAt = ev.at
+			}
+			countingTailOK = false
+			if countingTailFail {
+				tailConsecFail++
+				if tailConsecFail == desktopBurstFailures {
+					thirdFailAt = ev.at
+				}
+			}
+		} else {
+			countingTailFail = false
+			if countingTailOK {
+				tailConsecOK++
+			}
+		}
+	}
+	if latestFailAt.IsZero() {
+		return false, false, fails, total
+	}
+	if tailConsecFail >= desktopBurstFailures &&
+		!thirdFailAt.IsZero() &&
+		latestFailAt.Sub(thirdFailAt) <= desktopBurstWindow &&
+		now.Sub(latestFailAt) <= desktopBurstFresh {
+		return true, true, fails, total
+	}
+	if tailConsecOK < desktopRecoverStreak &&
+		fails >= desktopJitterMinFail &&
+		total >= desktopJitterMinTotal &&
+		fails*100 >= total*desktopJitterFailPct &&
+		now.Sub(latestFailAt) <= desktopJitterFresh {
+		return true, false, fails, total
+	}
+	return false, false, fails, total
+}
+
+// RecentDialHealth is an advisory signal for the desktop, never permission
+// to replace a manually pinned route.
+func RecentDialHealth() DesktopDialHealth {
 	f := desktopFailures.Load()
 	if f == nil {
-		return "", 0
+		return DesktopDialHealth{}
 	}
 	now := desktopHealthNow()
-	bestIdx := -1
+	var best DesktopDialHealth
 	for i := 0; i < f.n; i++ {
-		if !f.slots[i].recent(now) {
+		slot := &f.slots[i]
+		active, burst, fails, total := slot.evaluate(now)
+		if !active {
 			continue
 		}
-		if bestIdx < 0 || f.slots[i].at[2].After(f.slots[bestIdx].at[2]) {
-			bestIdx = i
+		cand := DesktopDialHealth{
+			Group:       slot.group,
+			At:          slot.lastFailAt.UnixMilli(),
+			RecentFails: fails,
+			RecentTotal: total,
+			Burst:       burst,
+		}
+		if best.At == 0 || (cand.Burst && !best.Burst) || (cand.Burst == best.Burst && cand.At > best.At) {
+			best = cand
 		}
 	}
-	if bestIdx < 0 {
-		return "", 0
-	}
-	return f.slots[bestIdx].group, f.slots[bestIdx].at[2].UnixMilli()
+	return best
+}
+
+// RecentDialFailure retains the original two-value accessor for compatibility.
+func RecentDialFailure() (string, int64) {
+	h := RecentDialHealth()
+	return h.Group, h.At
 }

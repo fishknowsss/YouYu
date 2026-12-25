@@ -150,14 +150,14 @@
   min-width: 0;
   display: grid;
   grid-template-columns:
-    minmax(88px, 1.08fr)
-    50px
-    56px
-    minmax(98px, 1fr)
+    minmax(92px, 1.08fr)
+    48px
+    68px
+    minmax(94px, 1fr)
     66px
-    64px
-    minmax(106px, 1.15fr)
-    36px;
+    62px
+    minmax(100px, 1.12fr)
+    28px;
   align-items: center;
   gap: 8px;
 }
@@ -369,11 +369,14 @@
 }
 
 .test-status {
-  width: 50px;
+  width: auto;
+  min-width: 50px;
   height: 20px;
+  padding: 0 7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  white-space: nowrap;
   border-radius: var(--radius-full, 999px);
   font-size: var(--font-size-caption);
   font-weight: var(--font-weight-bold);
@@ -418,14 +421,18 @@
 button.test-retry {
   width: 24px;
   height: 24px;
+  min-width: 24px;
+  min-height: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   border: 0;
   border-radius: var(--radius-pill, 6px);
-  color: var(--muted);
+  color: color-mix(in oklab, var(--muted) 74%, var(--panel));
   background: transparent;
+  box-shadow: none;
+  cursor: pointer;
   transition:
     background 130ms ease,
     color 130ms ease,
@@ -434,14 +441,16 @@ button.test-retry {
 
 .test-retry:hover:not(:disabled) {
   color: var(--accent-strong);
-  background: var(--accent-tint);
+  background: transparent;
 }
 
 .test-retry:active:not(:disabled) {
-  background: var(--accent-soft);
+  color: var(--accent);
+  background: transparent;
 }
 
 .test-retry:focus-visible {
+  color: var(--accent-strong);
   outline: 1px solid var(--mac-focus-ring, rgb(30 22 42 / 24%));
   outline-offset: -1px;
   background: var(--mac-focus-fill, color-mix(in oklab, var(--ink) 5%, transparent));
@@ -449,6 +458,7 @@ button.test-retry {
 
 .test-retry:disabled {
   opacity: 0.36;
+  cursor: default;
 }
 
 .test-retry.is-spinning {

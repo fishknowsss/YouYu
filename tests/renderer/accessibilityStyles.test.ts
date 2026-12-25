@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 
 const tokensSource = readFileSync(new URL('../../src/renderer/styles/tokens.css', import.meta.url), 'utf8');
 const materialSource = readFileSync(new URL('../../src/renderer/desktop/material.css', import.meta.url), 'utf8');
+const shellCssSource = readFileSync(new URL('../../src/renderer/desktop/shell.css', import.meta.url), 'utf8');
+const darkCssSource = readFileSync(new URL('../../src/renderer/desktop/dark.css', import.meta.url), 'utf8');
 const testCssSource = readFileSync(new URL('../../src/renderer/styles/test.css', import.meta.url), 'utf8');
 const rendererDir = fileURLToPath(new URL('../../src/renderer', import.meta.url));
 const demoMacCssPath = fileURLToPath(new URL('../../site/demo-mac.css', import.meta.url));
@@ -187,6 +189,37 @@ describe('renderer accessibility styles', () => {
     );
     expect(contrastRatio(lightEffective, token(lightDesktopTokens, '--panel'))).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(darkEffective, token(darkDesktopTokens, '--panel'))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('keeps desktop .test-retry borderless and icon-only with subdued >= 3:1 contrast in light and dark themes', () => {
+    const shellRoot = postcss.parse(shellCssSource);
+    const desktopRetryDecls = new Map<string, string>();
+    shellRoot.walkRules((rule) => {
+      if (rule.selector.trim() === '.youyu-desktop .test-retry') {
+        rule.walkDecls((decl) => {
+          desktopRetryDecls.set(decl.prop.toLowerCase(), decl.value.trim());
+        });
+      }
+    });
+    expect(desktopRetryDecls.get('border')).toBe('0');
+    expect(desktopRetryDecls.get('background')).toBe('transparent');
+    expect(desktopRetryDecls.get('box-shadow')).toBe('none');
+
+    const darkRoot = postcss.parse(darkCssSource);
+    let darkRetryColor: string | undefined;
+    darkRoot.walkRules((rule) => {
+      if (rule.selector.trim() === ":where([data-theme='dark']).youyu-desktop .test-retry") {
+        rule.walkDecls((decl) => {
+          if (decl.prop.toLowerCase() === 'color') darkRetryColor = decl.value.trim();
+        });
+      }
+    });
+    expect(darkRetryColor).toContain('oklab');
+
+    const lightSoftIcon = blendOver(token(lightDesktopTokens, '--muted'), token(lightDesktopTokens, '--panel'), 0.74);
+    const darkSoftIcon = blendOver(token(darkDesktopTokens, '--muted'), token(darkDesktopTokens, '--panel'), 0.72);
+    expect(contrastRatio(lightSoftIcon, token(lightDesktopTokens, '--panel'))).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(darkSoftIcon, token(darkDesktopTokens, '--panel'))).toBeGreaterThanOrEqual(3);
   });
 
   it.each([

@@ -11,9 +11,13 @@ import {
 describe('connectivity test cache context', () => {
   beforeEach(resetConnectivityCacheForTests);
 
-  it('uses the same 15-site catalog without GitHub on the test page', () => {
-    expect(getConnectivityTestServiceKeysForTests()).toHaveLength(15);
-    expect(getConnectivityTestServiceKeysForTests()).not.toContain('github');
+  it('uses the upgraded 15-site catalog with GitHub, Google AI API, Google Search, YouTube and t.co', () => {
+    const keys = getConnectivityTestServiceKeysForTests();
+    expect(keys).toHaveLength(15);
+    expect(keys).toEqual(expect.arrayContaining(['github', 'googleAiApi', 'googleSearch', 'youtube', 'tco']));
+    for (const removed of ['steamCloud', 'microsoftStore', 'recaptcha', 'hcaptcha']) {
+      expect(keys).not.toContain(removed);
+    }
   });
   it('does not share same-name node results across subscriptions', async () => {
     const snapshot = await createDevYouYuApi().getSnapshot();

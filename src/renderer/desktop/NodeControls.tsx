@@ -127,9 +127,9 @@ function nodeGroupRank(node: ProxyNode): number {
 
 function delayRank(node: ProxyNode): number {
   if (isStrategyGroupNode(node)) return -1;
-  if (node.testState === 'failed') return 2;
-  if (typeof node.delay === 'number' && node.delay > 0) return 0;
-  return 1;
+  if (node.testState === 'failed') return 3;
+  if (typeof node.delay === 'number' && node.delay > 0) return node.unstable ? 1 : 0;
+  return 2;
 }
 
 export function sortNodes(nodes: ProxyNode[], sort: NodeSort): ProxyNode[] {
@@ -140,7 +140,7 @@ export function sortNodes(nodes: ProxyNode[], sort: NodeSort): ProxyNode[] {
     if (sort !== 'delay') return nodeGroupRank(a) - nodeGroupRank(b);
     const rank = delayRank(a);
     const diff = rank - delayRank(b);
-    if (diff || rank !== 0) return diff;
+    if (diff || (rank !== 0 && rank !== 1)) return diff;
     return (a.delay ?? 0) - (b.delay ?? 0);
   });
 }
@@ -150,7 +150,8 @@ export function findFastestNodeName(nodes: ProxyNode[]): string | undefined {
   let bestName: string | undefined;
   let bestDelay = Number.POSITIVE_INFINITY;
   for (const node of nodes) {
-    if (isStrategyGroupNode(node) || node.testState === 'failed' || node.testState === 'testing') continue;
+    if (isStrategyGroupNode(node) || node.testState === 'failed' || node.testState === 'testing' || node.unstable)
+      continue;
     if (typeof node.delay !== 'number' || node.delay <= 0) continue;
     validCount += 1;
     if (node.delay < bestDelay) {

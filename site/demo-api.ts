@@ -34,19 +34,19 @@ const baseNodes: ProxyNode[] = [
 const sampleTimings: Record<ConnectivityServiceKey, { totalMs: number; ip?: string; region?: string }> = {
   steam: { totalMs: 142, ip: '192.0.2.10', region: '演示区域' },
   steamNetwork: { totalMs: 166, ip: '192.0.2.10', region: '演示区域' },
-  steamCloud: { totalMs: 184, ip: '192.0.2.10', region: '演示区域' },
   chatgpt: { totalMs: 286, ip: '198.51.100.24', region: '演示区域' },
   claude: { totalMs: 312, ip: '198.51.100.24', region: '演示区域' },
   gemini: { totalMs: 248, ip: '198.51.100.24', region: '演示区域' },
+  googleAiApi: { totalMs: 194, ip: '198.51.100.24', region: '演示区域' },
   flow: { totalMs: 338, ip: '198.51.100.24', region: '演示区域' },
-  tco: { totalMs: 428, ip: '198.51.100.24', region: '演示区域' },
-  microsoftStore: { totalMs: 232, ip: '203.0.113.18', region: '演示区域' },
+  github: { totalMs: 184, ip: '203.0.113.18', region: '演示区域' },
+  youtube: { totalMs: 218, ip: '192.0.2.42', region: '演示区域' },
   discord: { totalMs: 266, ip: '203.0.113.18', region: '演示区域' },
   turnstile: { totalMs: 188, ip: '203.0.113.18', region: '演示区域' },
-  recaptcha: { totalMs: 246, ip: '192.0.2.42', region: '演示区域' },
-  hcaptcha: { totalMs: 221, ip: '192.0.2.42', region: '演示区域' },
+  googleSearch: { totalMs: 224, ip: '192.0.2.42', region: '演示区域' },
   google: { totalMs: 168, ip: '192.0.2.42', region: '演示区域' },
-  cloudflare: { totalMs: 198, ip: '203.0.113.18', region: '演示区域' }
+  cloudflare: { totalMs: 198, ip: '203.0.113.18', region: '演示区域' },
+  tco: { totalMs: 428, ip: '198.51.100.24', region: '演示区域' }
 };
 const devConnectivity = connectivityServices.map((service) => ({ ...service, ...sampleTimings[service.key] }));
 
@@ -225,7 +225,7 @@ export function createDevYouYuApi(
     featuresOverride: AppSnapshot['features'] = snapshot.features
   ) {
     const dnsMode = featuresOverride.dnsEnhanced ? '增强 DNS' : '系统 DNS';
-    const mixedPort = running ? featuresOverride.customMixedPort || 7890 : undefined;
+    const mixedPort = running ? featuresOverride.customMixedPort || 17890 : undefined;
     const lanAddresses = running && featuresOverride.allowLan ? ['192.168.1.24'] : undefined;
     if (!running || nodeName === '直连') {
       return {

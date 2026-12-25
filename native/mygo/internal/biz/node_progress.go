@@ -15,6 +15,7 @@ type NodeTestChange struct {
 	Name      string `json:"name"`
 	TestState string `json:"testState"`
 	Delay     int    `json:"delay,omitzero"`
+	Unstable  bool   `json:"unstable,omitzero"`
 }
 
 type NodeTestProgress struct {
@@ -94,13 +95,13 @@ func (s *Service) testNode(parent context.Context, name string, req *OperationRe
 		return NodeDelayResult{}, err
 	}
 	defer done()
-	delay, err := s.mihomo.TestNodeDelay(ctx, name, 0)
+	delay, unstable, err := s.mihomo.TestNodeDelayDetail(ctx, name, 0)
 	if err != nil {
 		return NodeDelayResult{}, err
 	}
 	result := NodeDelayResult{Name: name, TestState: "failed"}
 	if delay != nil {
-		result.Delay, result.TestState = *delay, "tested"
+		result.Delay, result.Unstable, result.TestState = *delay, unstable, "tested"
 	}
 	return result, nil
 }
@@ -167,7 +168,7 @@ func (m *MihomoProcess) testAllNodes(parent context.Context, nodes []ProxyNode, 
 				if events != nil {
 					events <- NodeTestChange{Index: i, Name: name, TestState: "testing"}
 				}
-				ms, err := m.measureDelay(ctx, generation, name, timeoutMs, targets, true)
+				ms, unstable, err := m.measureDelayDetail(ctx, generation, name, timeoutMs, targets, true)
 				if err != nil {
 					cancel()
 					return
@@ -175,7 +176,7 @@ func (m *MihomoProcess) testAllNodes(parent context.Context, nodes []ProxyNode, 
 				if events != nil {
 					change := NodeTestChange{Index: i, Name: name, TestState: "failed"}
 					if ms != nil {
-						change.Delay, change.TestState = *ms, "tested"
+						change.Delay, change.Unstable, change.TestState = *ms, unstable, "tested"
 					}
 					events <- change
 				}

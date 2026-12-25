@@ -128,7 +128,9 @@ export function ProHome(props: ProHomeProps) {
         ? toDiagnosticActionMessage(props.snapshot.diagnostics.lastError)
         : undefined;
   const errorCount = props.snapshot.diagnostics.errorCount ?? 0;
+  const routeWarning = running ? props.snapshot.nodeHealth?.routeWarning?.trim() : '';
   const hasDiagnosticIssue = failed || errorCount > 0 || Boolean(diagnosticMessage);
+  const hasRouteWarning = !hasDiagnosticIssue && Boolean(routeWarning);
 
   const connectionsOpen = activePopover === 'connections';
   const diagnosticsOpen = activePopover === 'diagnostics';
@@ -492,7 +494,7 @@ export function ProHome(props: ProHomeProps) {
           <button
             ref={diagnosticsTriggerRef}
             type="button"
-            className={`pro-utility-trigger is-diagnostics${diagnosticsOpen ? ' is-active' : ''}${hasDiagnosticIssue ? ' has-issue' : ''}`}
+            className={`pro-utility-trigger is-diagnostics${diagnosticsOpen ? ' is-active' : ''}${hasDiagnosticIssue ? ' has-issue' : hasRouteWarning ? ' has-warning' : ''}`}
             aria-expanded={diagnosticsOpen}
             aria-controls={diagnosticsPopoverId}
             aria-haspopup="dialog"
@@ -510,12 +512,14 @@ export function ProHome(props: ProHomeProps) {
                 />
               </svg>
               <span className="pro-utility-title">诊断</span>
-              <span className={`diagnostics-brief${hasDiagnosticIssue ? ' is-issue' : ''}`}>
+              <span
+                className={`diagnostics-brief${hasDiagnosticIssue ? ' is-issue' : hasRouteWarning ? ' is-warning' : ''}`}
+              >
                 {diagnosticMessage
                   ? diagnosticMessage.text
                   : errorCount > 0
                     ? `最近发现 ${errorCount} 条异常`
-                    : '运行正常'}
+                    : routeWarning || '运行正常'}
               </span>
             </span>
             <span className="pro-utility-right">

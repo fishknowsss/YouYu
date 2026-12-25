@@ -329,11 +329,18 @@ function formatTakeoverMode(snapshot: AppSnapshot): string {
 function formatDelayBadge(
   health: CurrentNodeHealth | undefined,
   running: boolean
-): { text: string; tone: 'success' | 'warning' | 'danger' | 'testing' } | null {
+): { text: string; tone: 'success' | 'warning' | 'danger' | 'testing'; title?: string } | null {
   if (!running || !health) return null;
   if (health.delayStatus === 'testing') return { text: '测速中', tone: 'testing' };
   if (health.delayStatus === 'failed') return { text: '延迟异常', tone: 'danger' };
   if (health.delayStatus !== 'measured' || !health.delay) return null;
+  if (health.delayUnstable) {
+    return {
+      text: `${health.delay} ms 抖动`,
+      tone: 'warning',
+      title: '双源测速中有一路超时，线路可能存在抖动'
+    };
+  }
   const tone = health.delay <= 120 ? 'success' : health.delay <= 260 ? 'warning' : 'danger';
   return { text: `${health.delay} ms`, tone };
 }
@@ -364,6 +371,7 @@ export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phas
         : 'corridor';
   const delayBadge = formatDelayBadge(snapshot.nodeHealth, running);
   const availabilityBadge = formatAvailabilityBadge(snapshot.nodeHealth, running);
+  const routeWarning = running ? snapshot.nodeHealth?.routeWarning?.trim() : '';
   const takeover = formatTakeoverMode(snapshot);
   const dnsMode = running ? snapshot.network?.dnsMode : undefined;
   const publicIP = running ? snapshot.network?.publicIP : undefined;
@@ -372,10 +380,15 @@ export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phas
     <div className={`route-map-panel world-map-panel is-${phase}`} data-route-phase={phase} data-zoom-mode={zoomMode}>
       <RouteCanvas phase={phase} exit={exit} />
       <div className="world-map-overlay-top">
-        {(delayBadge || availabilityBadge) && (
+        {(delayBadge || availabilityBadge || routeWarning) && (
           <div className="world-map-badge">
             {delayBadge && (
-              <span className={`world-map-badge-delay world-map-latency is-${delayBadge.tone}`}>{delayBadge.text}</span>
+              <span
+                className={`world-map-badge-delay world-map-latency is-${delayBadge.tone}`}
+                title={delayBadge.title}
+              >
+                {delayBadge.text}
+              </span>
             )}
             {availabilityBadge && (
               <span
@@ -383,6 +396,11 @@ export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phas
                 aria-label={`可用度 ${availabilityBadge.label}`}
               >
                 {availabilityBadge.label}
+              </span>
+            )}
+            {routeWarning && (
+              <span className="world-map-badge-delay is-warning" title={routeWarning} aria-label={routeWarning}>
+                线路抖动
               </span>
             )}
           </div>

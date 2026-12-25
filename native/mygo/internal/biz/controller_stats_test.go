@@ -138,7 +138,7 @@ func TestLiveSessionStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := probe.runHTTPProbe(ctx, server.URL, true)
+	result, err := probe.runHTTPProbe(ctx, server.URL, probeOptions{captureBody: true, strictLimit: true, maxBytes: defaultTraceBodyLimit})
 	if err != nil {
 		t.Fatal(err)
 	}

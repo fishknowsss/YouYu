@@ -192,6 +192,7 @@ const NodeRow = memo(function NodeRow({
   active,
   favorite,
   delay,
+  unstable,
   testState,
   fastest,
   switching,
@@ -201,7 +202,7 @@ const NodeRow = memo(function NodeRow({
   onTestNode,
   onToggleFavorite
 }: NodeRowProps) {
-  const node = { name, active, favorite, delay, testState };
+  const node = { name, active, favorite, delay, unstable, testState };
   const showFavoriteSlot = Boolean(onToggleFavorite);
   const group = isStrategyGroupNode(node);
   const canFavorite = showFavoriteSlot && !group;
@@ -212,6 +213,7 @@ const NodeRow = memo(function NodeRow({
     'node-metric-btn',
     'node-delay-btn',
     delayState.tone,
+    delayState.unstable ? 'is-unstable' : '',
     delayState.reading ? 'has-reading' : ''
   ]
     .filter(Boolean)
@@ -286,6 +288,22 @@ const NodeRow = memo(function NodeRow({
                 <circle cx="8" cy="8" r="5.2" stroke="currentColor" strokeWidth="1.5" opacity="0.24" />
                 <path d="M8 2.8a5.2 5.2 0 0 1 5.2 5.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
               </svg>
+            ) : delayState.unstable ? (
+              <svg
+                className="node-metric-icon"
+                viewBox="0 0 16 16"
+                width="14"
+                height="14"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M8 2.4 13.8 12.8H2.2L8 2.4Z" />
+                <path d="M8 6.4v2.9M8 11.2h.01" />
+              </svg>
             ) : (
               <svg
                 className="node-metric-icon"
@@ -315,6 +333,7 @@ function getDelayButtonState(node: ProxyNode, batch: boolean) {
   if (node.testState === 'testing') {
     return {
       testing: true,
+      unstable: false,
       reading: batch ? '测试中' : '取消',
       tone: 'is-testing',
       title: batch ? '正在测速' : '取消测速',
@@ -324,6 +343,7 @@ function getDelayButtonState(node: ProxyNode, batch: boolean) {
   if (node.testState === 'failed') {
     return {
       testing: false,
+      unstable: false,
       reading: '不可用',
       tone: 'is-failed',
       title: '测试延迟',
@@ -331,10 +351,22 @@ function getDelayButtonState(node: ProxyNode, batch: boolean) {
     };
   }
   if (typeof node.delay === 'number' && node.delay > 0) {
+    if (node.unstable) {
+      const reading = `~${node.delay}ms`;
+      return {
+        testing: false,
+        unstable: true,
+        reading,
+        tone: 'is-ok',
+        title: '部分测速源超时，线路可能抖动，点击重测',
+        ariaLabel: `测试 ${node.name} 延迟，当前 ${node.delay}ms，部分测速源失败可能不稳定`
+      };
+    }
     const reading = `${node.delay}ms`;
     const tone = node.delay <= 120 ? 'is-good' : node.delay <= 260 ? 'is-ok' : 'is-bad';
     return {
       testing: false,
+      unstable: false,
       reading,
       tone,
       title: '测试延迟',
@@ -343,6 +375,7 @@ function getDelayButtonState(node: ProxyNode, batch: boolean) {
   }
   return {
     testing: false,
+    unstable: false,
     reading: '',
     tone: '',
     title: '测试延迟',

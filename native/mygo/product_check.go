@@ -58,7 +58,7 @@ func configureWindowFixture() (func(), error) {
 	gate := make(chan struct{})
 	releaseProbe = sync.OnceFunc(func() { close(gate) })
 	probeRequests.Store(0)
-	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasPrefix(r.URL.Path, "/probe/") {
 			probeRequests.Add(1)
@@ -113,6 +113,8 @@ func configureWindowFixture() (func(), error) {
 			http.NotFound(w, r)
 		}
 	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
 	path := filepath.Join(dataDir, "fixture.pem")
 	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
 		server.Close()

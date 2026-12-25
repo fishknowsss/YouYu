@@ -77,6 +77,8 @@ type Service struct {
 	lastRuntime       RuntimeStats
 	lastTunHealthAt   time.Time
 	lastNetwork       NetworkOverview
+	routeWarningNode  string
+	routeWarningText  string
 	userinfoCache     *subscriptionUserinfoStore
 
 	opsMu        sync.Mutex
@@ -357,9 +359,12 @@ func (s *Service) restartDecision(ctx context.Context, version string, repair, r
 func (s *Service) DesktopChanges() <-chan struct{} { return s.changes }
 func (s *Service) Samples() <-chan RuntimeStats    { return s.samples }
 
+const routeJitterWarningText = "当前线路抖动/超时偏高"
+
 // The tracker already reads counters and the active selector. Reuse that
 // sample, dropping connection metadata before it can reach a window.
 func (s *Service) publishSample(stats controllerStats, node string) {
+	routeIssue := stats.FailedAt != 0 && stats.FailedGroup != releaseGroup && stats.failedRoute(node)
 	s.stateMu.Lock()
 	s.lastRuntime = stats.RuntimeStats
 	changed := node != "" && node != s.lastNode
@@ -367,14 +372,20 @@ func (s *Service) publishSample(stats controllerStats, node string) {
 		s.lastNode = node
 		s.lastNetwork = NetworkOverview{}
 	}
+	nextWarnNode, nextWarnText := "", ""
+	if routeIssue {
+		nextWarnNode, nextWarnText = node, routeJitterWarningText
+	}
+	warnChanged := s.routeWarningNode != nextWarnNode || s.routeWarningText != nextWarnText
+	s.routeWarningNode, s.routeWarningText = nextWarnNode, nextWarnText
 	s.stateMu.Unlock()
-	if changed {
+	if changed || warnChanged {
 		s.notifyDesktop()
 	}
 	if stats.FailedAt != 0 && stats.FailedGroup == releaseGroup {
 		go s.recoverReleaseDial(stats, node)
-	} else if stats.FailedAt != 0 && stats.failedRoute(node) {
-		go s.recoverFailedRoute(node, stats.FailedAt)
+	} else if routeIssue {
+		go s.recoverFailedRoute(node, stats.FailedAt, !stats.FailedBurst)
 	} else if x := stats.Release; x != nil && s.mihomo.slowRelease(*x, time.Now()) {
 		go s.recoverRelease(*x, 0)
 	}
@@ -402,6 +413,8 @@ func networkOverviewFrom(result ConnectivityResult) (NetworkOverview, bool) {
 func (s *Service) clearNetworkOverview() {
 	s.stateMu.Lock()
 	s.lastNetwork = NetworkOverview{}
+	s.routeWarningNode = ""
+	s.routeWarningText = ""
 	s.stateMu.Unlock()
 }
 
@@ -979,6 +992,8 @@ func (s *Service) stopLocked(ctx context.Context) error {
 	s.stateMu.Lock()
 	retry, previous := s.recoveryNeeded, s.lastError
 	s.status = "stopped"
+	s.routeWarningNode = ""
+	s.routeWarningText = ""
 	s.stateMu.Unlock()
 	var journalErr error
 	if s.discardRestart {

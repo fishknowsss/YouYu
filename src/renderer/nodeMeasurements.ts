@@ -1,7 +1,7 @@
 import type { AppSnapshot, ProxyNode } from '../shared/ipc';
 import { getEffectiveSubscriptionSourceKey } from '../shared/subscription';
 
-export type Measurement = Pick<ProxyNode, 'testState' | 'delay'>;
+export type Measurement = Pick<ProxyNode, 'testState' | 'delay' | 'unstable'>;
 
 export function measurementScope(s: AppSnapshot) {
   return JSON.stringify([
@@ -31,9 +31,14 @@ export function measurementPatch(s: AppSnapshot, results: Map<string, Measuremen
     const result = results.get(node.name);
     if (!result) continue;
     if (node.name === s.currentNode) measured = result;
-    if (result.testState === node.testState && result.delay === node.delay) continue;
+    if (
+      result.testState === node.testState &&
+      result.delay === node.delay &&
+      Boolean(result.unstable) === Boolean(node.unstable)
+    )
+      continue;
     nodes ??= s.nodes.slice();
-    nodes[i] = { ...node, testState: result.testState, delay: result.delay };
+    nodes[i] = { ...node, testState: result.testState, delay: result.delay, unstable: result.unstable };
   }
   const patch: Partial<AppSnapshot> = {};
   if (nodes) patch.nodes = nodes;
@@ -41,6 +46,7 @@ export function measurementPatch(s: AppSnapshot, results: Map<string, Measuremen
     patch.nodeHealth = {
       ...s.nodeHealth,
       delay: measured.delay,
+      delayUnstable: measured.delay ? Boolean(measured.unstable) || undefined : undefined,
       delayStatus: measured.delay ? 'measured' : 'failed',
       delayCheckedAt: new Date().toISOString()
     };

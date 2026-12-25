@@ -247,6 +247,7 @@ type ProxyNode struct {
 	Delay     int    `json:"delay,omitzero"`
 	Active    bool   `json:"active,omitzero"`
 	Favorite  bool   `json:"favorite,omitzero"`
+	Unstable  bool   `json:"unstable,omitzero"`
 	TestState string `json:"testState,omitempty"`
 }
 
@@ -263,7 +264,9 @@ type CurrentNodeHealth struct {
 	NodeName       string                   `json:"nodeName"`
 	DelayStatus    string                   `json:"delayStatus"`
 	Delay          int                      `json:"delay,omitzero"`
+	DelayUnstable  bool                     `json:"delayUnstable,omitzero"`
 	DelayCheckedAt string                   `json:"delayCheckedAt,omitempty"`
+	RouteWarning   string                   `json:"routeWarning,omitempty"`
 	Availability   NodeAvailabilitySnapshot `json:"availability"`
 }
 
@@ -371,6 +374,7 @@ type ConnectivityResult struct {
 type NodeDelayResult struct {
 	Name      string `json:"name"`
 	Delay     int    `json:"delay,omitzero"`
+	Unstable  bool   `json:"unstable,omitzero"`
 	TestState string `json:"testState"`
 }
 

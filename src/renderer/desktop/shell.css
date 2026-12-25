@@ -259,7 +259,7 @@ html.youyu-desktop {
 .youyu-desktop .route-test-row .test-retry-cell {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: center;
   height: 100%;
 }
 .youyu-desktop .test-detail-strip {
@@ -506,29 +506,35 @@ html.youyu-desktop {
   font-weight: 600;
 }
 .youyu-desktop .test-retry {
-  min-width: 44px;
-  height: 18px;
-  padding: 0 8px;
-  border: 1px solid var(--mac-btn-border);
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0;
+  border: 0;
   border-radius: var(--mac-inner-radius);
-  background: var(--mac-btn-bg);
-  color: var(--accent-strong);
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 600;
+  background: transparent;
+  color: color-mix(in oklab, var(--muted) 74%, var(--panel));
+  box-shadow: none;
   cursor: pointer;
-  box-shadow: var(--mac-btn-shadow);
   transition:
+    color 120ms ease,
     background 120ms ease,
-    border-color 120ms ease,
-    box-shadow 120ms ease;
+    opacity 120ms ease;
 }
 .youyu-desktop .test-retry:hover:not(:disabled) {
-  background: var(--mac-btn-bg-hover);
-  border-color: var(--mac-btn-border-hover);
+  background: transparent;
+  color: var(--accent-strong);
+}
+.youyu-desktop .test-retry:focus-visible {
+  color: var(--accent-strong);
+  background: var(--mac-focus-fill);
+}
+.youyu-desktop .test-retry.is-spinning {
+  color: var(--accent-strong);
+  opacity: 1;
 }
 .youyu-desktop .test-retry:disabled {
-  opacity: 0.5;
+  opacity: 0.36;
   cursor: default;
 }
 .youyu-desktop .status-badge {

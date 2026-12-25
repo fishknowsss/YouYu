@@ -535,6 +535,57 @@ func TestRouteRecoveryPolicy(t *testing.T) {
 	}
 }
 
+func TestManualNodeJitterWarningWithoutAutoSwitch(t *testing.T) {
+	s := cloudTestService(t, t.TempDir(), "")
+	ctrl := newMockController(t, nil)
+	attachMockRunningCore(t, s, ctrl, "https://example.invalid/sub")
+	st, err := s.settings.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Strategy = "manual"
+	st.SelectedNode = "JP-01"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	s.stateMu.Lock()
+	s.lastNode = "JP-01"
+	s.stateMu.Unlock()
+
+	now := time.Now().UnixMilli()
+	s.publishSample(controllerStats{
+		FailedGroup: SelectorName,
+		FailedAt:    now,
+		FailedCount: 4,
+		FailedTotal: 6,
+		FailedBurst: false,
+		Selected:    map[string]string{SelectorName: "JP-01"},
+	}, "JP-01")
+
+	snap, err := s.ReadSnapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.CurrentNode != "JP-01" || snap.Strategy != "manual" {
+		t.Fatalf("manual node unexpectedly switched: node=%q strategy=%q", snap.CurrentNode, snap.Strategy)
+	}
+	if snap.NodeHealth.RouteWarning != routeJitterWarningText {
+		t.Fatalf("expected gentle route warning on manual node, got %+v", snap.NodeHealth)
+	}
+
+	// Recovery clears the warning cleanly.
+	s.publishSample(controllerStats{
+		Selected: map[string]string{SelectorName: "JP-01"},
+	}, "JP-01")
+	snap, err = s.ReadSnapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.NodeHealth.RouteWarning != "" {
+		t.Fatalf("route warning did not clear after recovery: %+v", snap.NodeHealth)
+	}
+}
+
 func TestLiveNodeTrafficBoundary(t *testing.T) {
 	t.Parallel()
 	subscription, names := localSubscription(2)

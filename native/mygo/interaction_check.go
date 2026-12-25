@@ -307,7 +307,7 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 		return fmt.Errorf("missing test progress event: %w", err)
 	}
 	releaseProbe()
-	if err := until(`const rows=Array.from(document.querySelectorAll(".route-test-body .test-status"),x=>x.textContent);return rows.filter(x=>x==="可用").length===14&&rows.filter(x=>x==="受限").length===1;`); err != nil {
+	if err := until(`const rows=Array.from(document.querySelectorAll(".route-test-body .test-status"),x=>x.textContent);return rows.filter(x=>x==="可用").length===14&&rows.filter(x=>x==="地区受限").length===1;`); err != nil {
 		return fmt.Errorf("connectivity batch: %w", err)
 	}
 	if err := check("return to live home", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="首页").click();return true;`); err != nil {
@@ -316,10 +316,10 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 	if err := until(`return !!document.querySelector('[aria-label="可用度 优秀"]');`); err != nil {
 		return fmt.Errorf("no availability on home: %w", err)
 	}
-	if n := probeRequests.Load(); n != 15 {
-		return fmt.Errorf("expected 15 loopback requests, got %d", n)
+	if n := probeRequests.Load(); n != 17 {
+		return fmt.Errorf("expected 17 loopback requests (15 sites + 2 AI business checks), got %d", n)
 	}
-	fmt.Println("Single batch: 15 local TLS probes, streamed rows, home availability updated")
+	fmt.Println("Single batch: 15 local TLS probes (with HTTP/2 + 2 AI business checks), streamed rows, home availability updated")
 	if err := check("open nodes for automatic route", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="节点").click();return true;`); err != nil {
 		return err
 	}
@@ -333,7 +333,7 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 	if err := until(`return !!document.querySelector('.node-auto-button[aria-pressed="true"]:not(:disabled)');`); err != nil {
 		return fmt.Errorf("automatic choice not reflected on nodes: %w", err)
 	}
-	if n := delayRequests.Load() - beforeAuto; n == 0 || n > 12 {
+	if n := delayRequests.Load() - beforeAuto; n == 0 || n > 18 {
 		return fmt.Errorf("unexpected delay probes for first viable batch: %d", n)
 	}
 	fmt.Printf("Automatic route: %d loopback probes for %d nodes\n", delayRequests.Load()-beforeAuto, fixtureNodeCount())

@@ -72,6 +72,10 @@ func isAddrFamilyUnsupported(err error) bool {
 	return errors.Is(err, syscall.EAFNOSUPPORT) || errors.Is(err, syscall.EPROTONOSUPPORT)
 }
 
+func isPortRetryableError(err error) bool {
+	return errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EACCES)
+}
+
 func ownsRuntimePorts(pid uint32, p RuntimePorts) bool {
 	return ownsRuntimePortsWithLAN(pid, p, false)
 }

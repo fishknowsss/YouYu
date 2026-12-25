@@ -262,6 +262,7 @@ export function sameNodeView(prev: AppSnapshot, next: AppSnapshot): boolean {
       a !== b &&
       (a.name !== b.name ||
         a.delay !== b.delay ||
+        Boolean(a.unstable) !== Boolean(b.unstable) ||
         a.active !== b.active ||
         Boolean(a.favorite) !== Boolean(b.favorite) ||
         a.testState !== b.testState)

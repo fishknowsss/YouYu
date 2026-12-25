@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -252,6 +253,20 @@ func TestDiagnosticsRedactionAndCoalescing(t *testing.T) {
 }
 
 func TestConnectivityClassificationAndTrace(t *testing.T) {
+	if got := ConnectivityServiceCount(); got != 15 {
+		t.Fatalf("expected strictly 15 connectivity services, got %d", got)
+	}
+	for _, keep := range []string{"github", "googleAiApi", "googleSearch", "youtube", "tco"} {
+		if _, ok := findConnectivityService(keep); !ok {
+			t.Fatalf("expected connectivity service %q to be registered", keep)
+		}
+	}
+	for _, removed := range []string{"steamCloud", "microsoftStore", "recaptcha", "hcaptcha"} {
+		if _, ok := findConnectivityService(removed); ok {
+			t.Fatalf("expected removed connectivity service %q to be absent", removed)
+		}
+	}
+
 	trace := ParseTraceData("ip=1.2.3.4\nloc=JP\ncolo=NRT\n")
 	if trace.IP != "1.2.3.4" || trace.Loc != "JP" || trace.Colo != "NRT" || formatRegionCode(trace.Loc) != "日本" {
 		t.Fatalf("unexpected trace parse: %+v", trace)
@@ -260,8 +275,123 @@ func TestConnectivityClassificationAndTrace(t *testing.T) {
 	if st != "blocked" || reach != "blocked" || text != "地区受限" {
 		t.Fatalf("unexpected flow classification: %s %s %s", st, reach, text)
 	}
-	if _, ok := findConnectivityService("tco"); !ok {
-		t.Fatal("expected t.co short-link probe service to be registered")
+	// 403 and Cloudflare challenges must never be classified as available.
+	if st, _, _ := classifyHTTPProbe("discord", 403, "https://discord.com"); st != "blocked" {
+		t.Fatalf("expected HTTP 403 to be blocked, got %q", st)
+	}
+	cfHeaders := http.Header{"Cf-Mitigated": []string{"challenge"}}
+	if st, _, text, _ := classifyHTTPResponse("chatgpt", probeResponse{code: 403, headers: cfHeaders}); st != "blocked" || text != "需验证" {
+		t.Fatalf("expected Cloudflare challenge to be blocked/需验证, got %s/%s", st, text)
+	}
+	// Gemini unsupported region detection (redirect and body).
+	if st, _, text, _ := classifyGeminiResponse(probeResponse{code: 200, finalURL: "https://gemini.google.com/faq"}); st != "blocked" || text != "地区受限" {
+		t.Fatalf("expected Gemini FAQ redirect to be blocked/地区受限, got %s/%s", st, text)
+	}
+	if st, _, text, _ := classifyGeminiResponse(probeResponse{code: 200, finalURL: "https://gemini.google.com/app", body: "Gemini isn't currently supported in your country"}); st != "blocked" || text != "地区受限" {
+		t.Fatalf("expected Gemini body restriction to be blocked/地区受限, got %s/%s", st, text)
+	}
+	// Google Search anti-bot/risk control detection.
+	if st, _, text, _ := classifyGoogleSearchResponse(probeResponse{code: 429, finalURL: "https://www.google.com/search?q=test"}); st != "blocked" || text != "风控受限" {
+		t.Fatalf("expected Google Search 429 to be blocked/风控受限, got %s/%s", st, text)
+	}
+	if st, _, text, _ := classifyGoogleSearchResponse(probeResponse{code: 200, finalURL: "https://www.google.com/sorry/index?continue=..."}); st != "blocked" || text != "风控受限" {
+		t.Fatalf("expected Google Search /sorry/ to be blocked/风控受限, got %s/%s", st, text)
+	}
+	// Google AI API HTTP/2 negotiation, region block, and generic 403 discrimination.
+	if st, _, text, _ := classifyGoogleAIAPIResponse(probeResponse{
+		code: 403, tlsUsed: true, proto: "HTTP/2.0", protoMajor: 2, negotiatedProto: "h2",
+		body: `{"error":{"code":403,"message":"Method doesn't allow unregistered callers","status":"PERMISSION_DENIED"}}`,
+	}); st != "available" || text != "可用" {
+		t.Fatalf("expected Google AI API over H2 with auth error to be available, got %s/%s", st, text)
+	}
+	if st, _, text, _ := classifyGoogleAIAPIResponse(probeResponse{
+		code: 403, tlsUsed: true, proto: "HTTP/1.1", protoMajor: 1,
+		body: `{"error":{"code":403,"message":"Method doesn't allow unregistered callers","status":"PERMISSION_DENIED"}}`,
+	}); st != "blocked" || text != "无 H2" {
+		t.Fatalf("expected Google AI API over HTTP/1.1 to fail H2 check, got %s/%s", st, text)
+	}
+	if st, _, text, _ := classifyGoogleAIAPIResponse(probeResponse{
+		code: 400, tlsUsed: true, proto: "HTTP/2.0", protoMajor: 2, negotiatedProto: "h2",
+		body: `{"error":{"code":400,"message":"User location is not supported for the API use.","status":"FAILED_PRECONDITION"}}`,
+	}); st != "blocked" || text != "地区受限" {
+		t.Fatalf("expected Google AI API unsupported location to be blocked/地区受限, got %s/%s", st, text)
+	}
+	if st, _, _, _ := classifyGoogleAIAPIResponse(probeResponse{
+		code: 403, tlsUsed: true, proto: "HTTP/2.0", protoMajor: 2, negotiatedProto: "h2",
+		body: `<html><body>Access denied by proxy</body></html>`,
+	}); st != "blocked" {
+		t.Fatalf("expected generic WAF 403 on Google AI API to be blocked, got %s", st)
+	}
+	// YouTube GL extraction (>64KB streaming) and CN / unsupported / available verdicts.
+	padding := strings.Repeat("x", 96*1024)
+	cnData, err := readProbeBody(strings.NewReader(padding+`"INNERTUBE_CONTEXT_GL":"CN"`+strings.Repeat("y", 256*1024)), youtubeProbeBodyLimit, false, shouldStopYouTubeRead)
+	if err != nil || len(cnData) >= 200*1024 {
+		t.Fatalf("expected YouTube streaming reader to stop early after CN marker, len=%d err=%v", len(cnData), err)
+	}
+	if st, _, text, _, region := classifyYouTubeResponse(probeResponse{code: 200, body: string(cnData)}); st != "blocked" || text != "已送中" || region != "中国" {
+		t.Fatalf("expected YouTube CN to be blocked/已送中/中国, got %s/%s/%s", st, text, region)
+	}
+	if st, _, text, _, region := classifyYouTubeResponse(probeResponse{code: 200, body: padding + `"GL":"JP" Try it free`}); st != "available" || text != "可用" || region != "日本" {
+		t.Fatalf("expected YouTube JP to be available/可用/日本, got %s/%s/%s", st, text, region)
+	}
+	if st, _, text, _, region := classifyYouTubeResponse(probeResponse{code: 200, body: `"INNERTUBE_CONTEXT_GL":"RU" YouTube Premium is not available in your country`}); st != "blocked" || text != "地区受限" || region != "俄罗斯" {
+		t.Fatalf("expected YouTube RU to be blocked/地区受限/俄罗斯, got %s/%s/%s", st, text, region)
+	}
+}
+
+func TestConnectivityAITraceAndGoogleAIH2EndToEnd(t *testing.T) {
+	var traceLoc, checkMode string
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/trace":
+			fmt.Fprintf(w, "ip=198.51.100.9\nloc=%s\ncolo=HKG\n", traceLoc)
+		case "/check":
+			switch checkMode {
+			case "challenge":
+				w.Header().Set("Cf-Mitigated", "challenge")
+				w.WriteHeader(http.StatusForbidden)
+			case "forbidden":
+				w.WriteHeader(http.StatusForbidden)
+			case "ok":
+				w.WriteHeader(http.StatusOK)
+				fmt.Fprint(w, `{}`)
+			}
+		}
+	}))
+	t.Cleanup(backend.Close)
+
+	probe := &connectivityProbe{
+		core:   &MihomoProcess{},
+		client: backend.Client(),
+	}
+	svc := connectivityServiceDef{
+		Key: "chatgpt", Name: "ChatGPT", URL: backend.URL,
+		ProbeURL: backend.URL + "/trace", CheckURL: backend.URL + "/check",
+		Category: "ai", Kind: "aiTrace",
+	}
+
+	traceLoc, checkMode = "HK", "ok"
+	res, err := probe.test(t.Context(), svc)
+	if err != nil || res.Status != "blocked" || res.StatusText != "地区受限" || res.Region != "中国香港" || res.IP != "198.51.100.9" {
+		t.Fatalf("HK trace should be blocked/地区受限 with region: %+v err=%v", res, err)
+	}
+
+	traceLoc, checkMode = "JP", "challenge"
+	res, err = probe.test(t.Context(), svc)
+	if err != nil || res.Status != "blocked" || res.StatusText != "需验证" || res.Region != "日本" {
+		t.Fatalf("JP + CF challenge should be blocked/需验证: %+v err=%v", res, err)
+	}
+
+	traceLoc, checkMode = "US", "forbidden"
+	res, err = probe.test(t.Context(), svc)
+	if err != nil || res.Status != "blocked" || res.StatusText != "受限" || res.Region != "美国" {
+		t.Fatalf("US + 403 should be blocked/受限: %+v err=%v", res, err)
+	}
+
+	traceLoc, checkMode = "US", "ok"
+	res, err = probe.test(t.Context(), svc)
+	if err != nil || res.Status != "available" || res.StatusText != "可用" || res.Region != "美国" {
+		t.Fatalf("US + 200 should be available/可用: %+v err=%v", res, err)
 	}
 }
 

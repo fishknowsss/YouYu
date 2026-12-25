@@ -108,6 +108,7 @@ export type ProxyNode = {
   delay?: number;
   active?: boolean;
   favorite?: boolean;
+  unstable?: boolean;
   testState?: 'testing' | 'tested' | 'failed';
 };
 
@@ -127,7 +128,9 @@ export type CurrentNodeHealth = {
   nodeName: string;
   delayStatus: NodeMetricStatus;
   delay?: number;
+  delayUnstable?: boolean;
   delayCheckedAt?: string;
+  routeWarning?: string;
   availability: NodeAvailabilitySnapshot;
 };
 
@@ -186,19 +189,19 @@ export type PersistentTrafficStats = {
 export type ConnectivityServiceKey =
   | 'steam'
   | 'steamNetwork'
-  | 'steamCloud'
   | 'chatgpt'
   | 'claude'
   | 'gemini'
+  | 'googleAiApi'
   | 'flow'
-  | 'tco'
-  | 'microsoftStore'
+  | 'github'
+  | 'youtube'
   | 'discord'
   | 'turnstile'
-  | 'recaptcha'
-  | 'hcaptcha'
+  | 'googleSearch'
   | 'google'
-  | 'cloudflare';
+  | 'cloudflare'
+  | 'tco';
 
 export type ConnectivityStatus = 'untested' | 'available' | 'blocked' | 'timeout' | 'failed';
 export type ConnectivityReachability = 'ok' | 'guarded' | 'blocked' | 'unknown';
@@ -318,7 +321,7 @@ export type OperationRequest = {
   requestId: string;
 };
 
-export type NodeTestChange = Pick<ProxyNode, 'name' | 'delay'> & {
+export type NodeTestChange = Pick<ProxyNode, 'name' | 'delay' | 'unstable'> & {
   index: number;
   testState: NonNullable<ProxyNode['testState']>;
 };
@@ -362,6 +365,7 @@ export type AppSnapshotPatch = Partial<Pick<AppSnapshot, 'traffic' | 'runtime' |
 export type NodeDelayResult = {
   name: string;
   delay?: number;
+  unstable?: boolean;
   testState: 'tested' | 'failed';
 };
 

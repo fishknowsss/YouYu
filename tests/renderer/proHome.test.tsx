@@ -308,6 +308,27 @@ describe('WorldRouteMap adaptive zoom and proportional markers', () => {
     expect(container.querySelector('.route-pin-dest')).toBeNull();
     await render('', undefined, 'direct');
     expect(container.querySelector('.route-pin-dest')).toBeNull();
+
+    await act(async () =>
+      root?.render(
+        <WorldRouteMap
+          phase="running"
+          snapshot={{
+            ...base,
+            nodeHealth: {
+              ...base.nodeHealth,
+              delay: 72,
+              delayUnstable: true,
+              routeWarning: '当前线路抖动/超时偏高'
+            }
+          }}
+        />
+      )
+    );
+    const warningBadge = container.querySelector('.world-map-badge')!;
+    expect(warningBadge.textContent).toContain('72 ms 抖动');
+    expect(warningBadge.textContent).toContain('线路抖动');
+    expect(warningBadge.querySelectorAll('.is-warning').length).toBeGreaterThanOrEqual(2);
   });
 
   it('interrupts an in-flight zoom and stops the plane on backgrounding', async () => {

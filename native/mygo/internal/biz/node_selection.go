@@ -417,44 +417,116 @@ func (m *MihomoProcess) chooseFrom(ctx context.Context, nodes []ProxyNode) (stri
 	scoped, generation, release := m.probeSession(ctx)
 	defer release()
 	targets, timeoutMs := m.delayTestConfig()
+	var fallback string
 	for turn := range targets {
 		for batch := range slices.Chunk(nodes, delayTestConcurrency) {
 			if err := scoped.Err(); err != nil {
 				return "", err
 			}
-			m.autoBatch(scoped, generation, batch, turn, targets, timeoutMs)
+			confirmed, secondTargetDown := m.autoBatch(scoped, generation, batch, turn, targets, timeoutMs)
 			if err := scoped.Err(); err != nil {
 				return "", err
 			}
-			if best := m.pickBest(batch); best != "" {
+			best := m.pickBest(batch)
+			if best == "" {
+				continue
+			}
+			if confirmed || secondTargetDown {
 				return best, nil
 			}
+			if fallback == "" {
+				fallback = best
+			}
+		}
+		if fallback != "" {
+			return fallback, nil
 		}
 	}
-	return "", nil
+	return fallback, nil
 }
 
-// Spread the first pass across endpoints. A second pass is only needed
-// when no node could reach its first target. Once an outbound works,
-// compare peers that finish soon instead of waiting for the slowest.
-func (m *MihomoProcess) autoBatch(parent context.Context, generation uint64, batch []ProxyNode, turn int, targets []string, timeoutMs int) {
+const autoBatchConfirmLimit = 3
+
+type autoCandidate struct {
+	name        string
+	ms          int
+	targetIndex int
+}
+
+// Spread the first pass across endpoints, then run a lightweight confirmation
+// pass on the fastest passing candidates to reject intermittent TLS timeouts
+// that succeeded only by chance on one endpoint.
+func (m *MihomoProcess) autoBatch(parent context.Context, generation uint64, batch []ProxyNode, turn int, targets []string, timeoutMs int) (confirmedAny bool, secondTargetDown bool) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	done := make(chan bool, len(batch))
+	done := make(chan autoCandidate, len(batch))
 	for i, node := range batch {
 		index := (i + turn) % len(targets)
 		go func() {
 			delay, _ := m.measureDelay(ctx, generation, node.Name, timeoutMs, targets[index:index+1], false)
-			done <- delay != nil
+			cand := autoCandidate{name: node.Name, targetIndex: index}
+			if delay != nil {
+				cand.ms = *delay
+			}
+			done <- cand
 		}()
 	}
 	var grace *time.Timer
+	passed := make([]autoCandidate, 0, len(batch))
 	for range batch {
-		if ok := <-done; ok && grace == nil {
-			grace = time.AfterFunc(80*time.Millisecond, cancel)
-			defer grace.Stop()
+		cand := <-done
+		if cand.ms > 0 {
+			passed = append(passed, cand)
+			if grace == nil {
+				grace = time.AfterFunc(80*time.Millisecond, cancel)
+				defer grace.Stop()
+			}
 		}
 	}
+	if len(passed) == 0 || parent.Err() != nil {
+		return false, false
+	}
+	slices.SortStableFunc(passed, func(a, b autoCandidate) int { return a.ms - b.ms })
+	if len(passed) > autoBatchConfirmLimit {
+		passed = passed[:autoBatchConfirmLimit]
+	}
+
+	confirmBudget := time.Duration(min(timeoutMs, max(500, passed[0].ms*4))) * time.Millisecond
+	confirmCtx, confirmCancel := context.WithTimeout(parent, confirmBudget)
+	defer confirmCancel()
+	type confirmOutcome struct {
+		targetIdx int
+		ok        bool
+	}
+	outcomes := make(chan confirmOutcome, len(passed))
+	for _, cand := range passed {
+		nextIdx := cand.targetIndex
+		if len(targets) > 1 {
+			nextIdx = (cand.targetIndex + 1) % len(targets)
+		}
+		go func() {
+			ok, _ := m.confirmNodeDelay(confirmCtx, generation, cand.name, timeoutMs, targets[nextIdx])
+			outcomes <- confirmOutcome{targetIdx: nextIdx, ok: ok}
+		}()
+	}
+	var confirmGrace *time.Timer
+	failedTargets := make(map[int]int)
+	for range passed {
+		out := <-outcomes
+		if out.ok {
+			confirmedAny = true
+			if confirmGrace == nil {
+				confirmGrace = time.AfterFunc(80*time.Millisecond, confirmCancel)
+				defer confirmGrace.Stop()
+			}
+		} else {
+			failedTargets[out.targetIdx]++
+		}
+	}
+	if !confirmedAny && len(targets) > 1 && len(passed) >= 2 && len(failedTargets) == 1 {
+		secondTargetDown = true
+	}
+	return confirmedAny, secondTargetDown
 }
 
 // Only the active automatic choice can commit. The lifecycle lock is
@@ -484,6 +556,7 @@ func (s *Service) selectAutomatic(parent context.Context) (AppSnapshot, error) {
 
 type automaticChoice struct {
 	failed   string
+	jitter   bool
 	download string
 	avoid    map[string]bool
 }
@@ -508,7 +581,11 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 	var err error
 	var reachable *int
 	if failed != "" {
-		reachable, err = s.mihomo.TestNodeDelay(ctx, failed, 0)
+		var unstable bool
+		reachable, unstable, err = s.mihomo.TestNodeDelayDetail(ctx, failed, 0)
+		if choice.jitter && unstable {
+			reachable = nil
+		}
 	}
 	if choice.download != "" {
 		err = s.mihomo.limitReleaseCandidates(ctx, choice.download, choice.avoid)

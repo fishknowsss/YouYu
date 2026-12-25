@@ -1151,6 +1151,15 @@
   background: var(--danger-soft);
 }
 
+.pro-utility-trigger.has-warning {
+  background: color-mix(in oklab, var(--warning) 9%, transparent);
+}
+
+.pro-utility-trigger.has-warning:hover,
+.pro-utility-trigger.has-warning.is-active {
+  background: color-mix(in oklab, var(--warning) 14%, transparent);
+}
+
 .pro-utility-trigger:focus-visible {
   outline: 1px solid var(--mac-focus-ring, rgb(30 22 42 / 24%));
   outline-offset: -1px;
@@ -1191,6 +1200,10 @@
   color: var(--danger);
 }
 
+.pro-utility-trigger.has-warning .pro-utility-icon {
+  color: var(--warning);
+}
+
 .pro-utility-title {
   flex: none;
   color: var(--ink);
@@ -1213,6 +1226,11 @@
 
 .diagnostics-brief.is-issue {
   color: var(--danger);
+  font-weight: 600;
+}
+
+.diagnostics-brief.is-warning {
+  color: var(--warning);
   font-weight: 600;
 }
 

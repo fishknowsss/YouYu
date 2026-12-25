@@ -34,7 +34,11 @@ describe('createDevYouYuApi', () => {
     expect(selected.nodes.find((node) => node.name === '日本 01')?.active).toBe(true);
     const connectivity = await api.testAllConnectivity();
     expect(connectivity).toHaveLength(15);
-    expect(connectivity.map((result) => result.key)).not.toContain('github');
+    const keys = connectivity.map((result) => result.key);
+    expect(keys).toEqual(expect.arrayContaining(['github', 'googleAiApi', 'googleSearch', 'youtube', 'tco']));
+    for (const removed of ['steamCloud', 'microsoftStore', 'recaptcha', 'hcaptcha']) {
+      expect(keys).not.toContain(removed);
+    }
     await expect(api.cancelOperation('dev-operation')).resolves.toBe(false);
   });
 

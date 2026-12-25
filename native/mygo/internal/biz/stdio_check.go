@@ -33,6 +33,9 @@ func WindowProbeFixture(server *httptest.Server, delayURL string) func() {
 	current := append([]connectivityServiceDef(nil), old...)
 	for i := range current {
 		current[i].ProbeURL = server.URL + "/probe/" + current[i].Key
+		if current[i].CheckURL != "" {
+			current[i].CheckURL = server.URL + "/probe/" + current[i].Key + "/check"
+		}
 	}
 	connectivityServices = current
 	oldDelays := delayTargets

@@ -15,11 +15,23 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+)
+
+const (
+	connectivityUserAgent   = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	defaultTraceBodyLimit   = 64 * 1024
+	geminiProbeBodyLimit    = 256 * 1024
+	youtubeProbeBodyLimit   = 512 * 1024
+	googleAiProbeBodyLimit  = 16 * 1024
+	standardCheckBodyLimit  = 64 * 1024
+	streamReadChunkSize     = 16 * 1024
 )
 
 type connectivityServiceDef struct {
@@ -27,8 +39,9 @@ type connectivityServiceDef struct {
 	Name     string
 	URL      string
 	ProbeURL string
+	CheckURL string
 	Category string
-	Kind     string // "trace" | "http" | "flow"
+	Kind     string // "trace" | "aiTrace" | "http" | "flow" | "gemini" | "googleAiApi" | "googleSearch" | "youtube"
 }
 
 // The native probe queue, React page and website demo use the same order.
@@ -46,14 +59,34 @@ var connectivityServices = func() []connectivityServiceDef {
 
 // Retain the standalone Windows diagnostic without adding a site to Mac's
 // 15-row dashboard or visiting it as part of a normal batch.
-var pixverseService = connectivityServiceDef{"pixverse", "PixVerse", "https://app.pixverse.ai", "https://app.pixverse.ai", "ai", "http"}
+var pixverseService = connectivityServiceDef{
+	Key: "pixverse", Name: "PixVerse", URL: "https://app.pixverse.ai", ProbeURL: "https://app.pixverse.ai", Category: "ai", Kind: "http",
+}
+
+var aiBlockedRegions = map[string]bool{
+	"CN": true, "HK": true, "MO": true, "RU": true,
+	"BY": true, "KP": true, "IR": true, "SY": true, "CU": true,
+}
+
+var youtubeUnsupportedRegions = map[string]bool{
+	"CN": true, "RU": true, "BY": true, "KP": true, "IR": true, "SY": true, "CU": true,
+}
+
+var (
+	ytInnerTubeGLRe = regexp.MustCompile(`\\?"INNERTUBE_CONTEXT_GL\\?"\s*:\s*\\?"([A-Za-z]{2})\\?"`)
+	ytShortGLRe     = regexp.MustCompile(`\\?"GL\\?"\s*:\s*\\?"([A-Za-z]{2})\\?"`)
+	ytCountryCodeRe = regexp.MustCompile(`\\?"countryCode\\?"\s*:\s*\\?"([A-Za-z]{2})\\?"`)
+)
 
 var regionDisplayNames = map[string]string{
-	"JP": "日本", "HK": "中国香港", "TW": "中国台湾", "SG": "新加坡", "US": "美国", "KR": "韩国",
-	"GB": "英国", "DE": "德国", "FR": "法国", "NL": "荷兰", "CA": "加拿大", "AU": "澳大利亚",
+	"JP": "日本", "HK": "中国香港", "MO": "中国澳门", "TW": "中国台湾", "SG": "新加坡", "US": "美国", "KR": "韩国",
+	"GB": "英国", "DE": "德国", "FR": "法国", "NL": "荷兰", "CA": "加拿大", "AU": "澳大利亚", "NZ": "新西兰",
 	"CN": "中国", "IN": "印度", "MY": "马来西亚", "TH": "泰国", "VN": "越南", "PH": "菲律宾",
-	"ID": "印度尼西亚", "TR": "土耳其", "BR": "巴西", "AR": "阿根廷", "RU": "俄罗斯", "UA": "乌克兰",
-	"SE": "瑞典", "CH": "瑞士", "IT": "意大利", "ES": "西班牙", "PL": "波兰", "FI": "芬兰",
+	"ID": "印度尼西亚", "TR": "土耳其", "BR": "巴西", "AR": "阿根廷", "MX": "墨西哥", "CL": "智利", "CO": "哥伦比亚",
+	"RU": "俄罗斯", "BY": "白俄罗斯", "UA": "乌克兰", "KP": "朝鲜", "IR": "伊朗", "SY": "叙利亚", "CU": "古巴",
+	"SE": "瑞典", "NO": "挪威", "DK": "丹麦", "CH": "瑞士", "AT": "奥地利", "BE": "比利时", "IE": "爱尔兰",
+	"IT": "意大利", "ES": "西班牙", "PT": "葡萄牙", "PL": "波兰", "CZ": "捷克", "RO": "罗马尼亚", "FI": "芬兰",
+	"IL": "以色列", "AE": "阿联酋", "ZA": "南非",
 }
 
 func ConnectivityServiceCount() int { return len(connectivityServices) }
@@ -113,13 +146,14 @@ func (p *connectivityProbe) test(ctx context.Context, svc connectivityServiceDef
 	if svc.steam() {
 		attempts = 2
 	}
+	opts := probeOptionsForService(svc)
 	var response probeResponse
 	var probeErr error
 	for i := 0; i < attempts; i++ {
 		if ctx.Err() != nil {
 			return ConnectivityResult{}, ctx.Err()
 		}
-		response, probeErr = p.runHTTPProbe(ctx, svc.ProbeURL, svc.Kind == "trace")
+		response, probeErr = p.runHTTPProbe(ctx, svc.ProbeURL, opts)
 		if probeErr == nil {
 			break
 		}
@@ -128,24 +162,23 @@ func (p *connectivityProbe) test(ctx context.Context, svc connectivityServiceDef
 		if ctx.Err() != nil {
 			return ConnectivityResult{}, ctx.Err()
 		}
-		msg := formatProbeError(probeErr)
-		isTimeout := strings.Contains(msg, "超时") || strings.Contains(strings.ToLower(probeErr.Error()), "timeout")
-		status, text := "failed", "失败"
-		if isTimeout {
-			status, text = "timeout", "超时"
-		}
-		return ConnectivityResult{
-			Key: svc.Key, Name: svc.Name, URL: svc.URL, Category: svc.Category,
-			Status: status, StatusText: text, Reachability: "unknown", CheckedAt: checkedAt, Error: msg,
-		}, nil
+		return failedConnectivityResult(svc, checkedAt, probeErr, TraceData{}, ""), nil
 	}
 
-	status, reachability, statusText := classifyHTTPProbe(svc.Key, response.code, response.finalURL)
 	var trace TraceData
 	var region string
-	if svc.Kind == "trace" {
+	if svc.hasTrace() {
 		trace = ParseTraceData(response.body)
 		region = formatRegionCode(trace.Loc)
+	}
+
+	if svc.Kind == "aiTrace" {
+		return p.finishAITraceProbe(ctx, svc, checkedAt, response, trace, region)
+	}
+
+	status, reachability, statusText, detailErr, extraRegion := classifyServiceProbe(svc, response)
+	if extraRegion != "" {
+		region = extraRegion
 	}
 	return ConnectivityResult{
 		Key:          svc.Key,
@@ -165,7 +198,98 @@ func (p *connectivityProbe) test(ctx context.Context, svc connectivityServiceDef
 		Rule:         response.route.Rule,
 		RulePayload:  response.route.RulePayload,
 		Chains:       response.route.Chains,
+		Error:        detailErr,
 	}, nil
+}
+
+func failedConnectivityResult(svc connectivityServiceDef, checkedAt string, probeErr error, trace TraceData, region string) ConnectivityResult {
+	msg := formatProbeError(probeErr)
+	isTimeout := strings.Contains(msg, "超时") || strings.Contains(strings.ToLower(probeErr.Error()), "timeout")
+	status, text := "failed", "失败"
+	if isTimeout {
+		status, text = "timeout", "超时"
+	}
+	return ConnectivityResult{
+		Key: svc.Key, Name: svc.Name, URL: svc.URL, Category: svc.Category,
+		Status: status, StatusText: text, Reachability: "unknown", CheckedAt: checkedAt,
+		Region: region, IP: trace.IP, Colo: trace.Colo, Error: msg,
+	}
+}
+
+func (p *connectivityProbe) finishAITraceProbe(
+	ctx context.Context,
+	svc connectivityServiceDef,
+	checkedAt string,
+	traceResp probeResponse,
+	trace TraceData,
+	region string,
+) (ConnectivityResult, error) {
+	status, reachability, statusText, detailErr := classifyHTTPResponse(svc.Key, traceResp)
+	finalResp := traceResp
+
+	if status == "available" {
+		loc := strings.ToUpper(strings.TrimSpace(trace.Loc))
+		if aiBlockedRegions[loc] {
+			label := region
+			if label == "" {
+				label = loc
+			}
+			status, reachability, statusText = "blocked", "blocked", "地区受限"
+			detailErr = fmt.Sprintf("出口地区（%s）不在服务支持范围", label)
+		} else if shouldRunSecondaryCheck(svc) {
+			checkResp, checkErr := p.runHTTPProbe(ctx, svc.CheckURL, probeOptions{
+				captureBody: true,
+				maxBytes:    standardCheckBodyLimit,
+				acceptLang:  "en-US,en;q=0.9",
+			})
+			if checkErr != nil {
+				if ctx.Err() != nil {
+					return ConnectivityResult{}, ctx.Err()
+				}
+				res := failedConnectivityResult(svc, checkedAt, checkErr, trace, region)
+				res.Rule, res.RulePayload, res.Chains = traceResp.route.Rule, traceResp.route.RulePayload, traceResp.route.Chains
+				return res, nil
+			}
+			finalResp = checkResp
+			if len(finalResp.route.Chains) == 0 && len(traceResp.route.Chains) > 0 {
+				finalResp.route = traceResp.route
+			}
+			status, reachability, statusText, detailErr = classifyAIBusinessResponse(svc.Key, checkResp)
+		}
+	}
+
+	return ConnectivityResult{
+		Key:          svc.Key,
+		Name:         svc.Name,
+		URL:          svc.URL,
+		Category:     svc.Category,
+		Status:       status,
+		StatusText:   statusText,
+		Reachability: reachability,
+		CheckedAt:    checkedAt,
+		HTTPCode:     &finalResp.code,
+		FinalURL:     finalResp.finalURL,
+		Region:       region,
+		IP:           trace.IP,
+		Colo:         trace.Colo,
+		Timings:      finalResp.timings,
+		Rule:         finalResp.route.Rule,
+		RulePayload:  finalResp.route.RulePayload,
+		Chains:       finalResp.route.Chains,
+		Error:        detailErr,
+	}, nil
+}
+
+func shouldRunSecondaryCheck(svc connectivityServiceDef) bool {
+	if strings.TrimSpace(svc.CheckURL) == "" {
+		return false
+	}
+	if isLoopbackURL(svc.CheckURL) {
+		return true
+	}
+	probeU, err1 := url.Parse(svc.ProbeURL)
+	baseU, err2 := url.Parse(svc.URL)
+	return err1 == nil && err2 == nil && strings.EqualFold(probeU.Hostname(), baseU.Hostname())
 }
 
 type ConnectivityProgress struct {
@@ -237,14 +361,14 @@ func (s *Service) testConnectivity(parent context.Context, key string) (Connecti
 		return ConnectivityResult{}, err
 	}
 	var origin connectivityOrigin
-	if service.Kind == "trace" {
+	if service.hasTrace() {
 		origin = m.connectivityOrigin(ctx, generation)
 	}
 	result, err := probe.test(ctx, service)
 	if err != nil {
 		return ConnectivityResult{}, err
 	}
-	if service.Kind == "trace" {
+	if service.hasTrace() {
 		s.saveConnectivity(ctx, origin, []ConnectivityResult{result}, false)
 	}
 	return result, ctx.Err()
@@ -320,8 +444,9 @@ func selectNetworkOverviewResult(results []ConnectivityResult) (ConnectivityResu
 }
 
 type connectivityProbe struct {
-	core   *MihomoProcess
-	client *http.Client
+	core     *MihomoProcess
+	proxyURL string
+	client   *http.Client
 }
 
 func (m *MihomoProcess) newConnectivityProbe() (*connectivityProbe, error) {
@@ -329,15 +454,20 @@ func (m *MihomoProcess) newConnectivityProbe() (*connectivityProbe, error) {
 	if port <= 0 {
 		return nil, errors.New("请先启动代理")
 	}
-	client, err := newProxiedHTTPClient(fmt.Sprintf("http://127.0.0.1:%d", port), 20*time.Second)
+	proxyAddr := fmt.Sprintf("http://127.0.0.1:%d", port)
+	client, err := newProxiedHTTPClient(proxyAddr, 20*time.Second)
 	if err != nil {
 		return nil, err
 	}
-	return &connectivityProbe{core: m, client: client}, nil
+	return &connectivityProbe{core: m, proxyURL: proxyAddr, client: client}, nil
 }
 
 func (s connectivityServiceDef) steam() bool {
-	return s.Key == "steam" || s.Key == "steamNetwork" || s.Key == "steamCloud"
+	return s.Key == "steam" || s.Key == "steamNetwork"
+}
+
+func (s connectivityServiceDef) hasTrace() bool {
+	return s.Kind == "trace" || s.Kind == "aiTrace"
 }
 
 type probeRoute struct {
@@ -345,11 +475,52 @@ type probeRoute struct {
 	Chains            []string
 }
 
+type probeOptions struct {
+	captureBody bool
+	strictLimit bool
+	maxBytes    int
+	forceH2     bool
+	acceptLang  string
+	stopWhen    func([]byte) bool
+}
+
 type probeResponse struct {
-	code           int
-	body, finalURL string
-	timings        ConnectivityTimings
-	route          probeRoute
+	code            int
+	body, finalURL  string
+	headers         http.Header
+	proto           string
+	protoMajor      int
+	tlsUsed         bool
+	negotiatedProto string
+	timings         ConnectivityTimings
+	route           probeRoute
+}
+
+func probeOptionsForService(svc connectivityServiceDef) probeOptions {
+	switch svc.Kind {
+	case "trace", "aiTrace":
+		return probeOptions{captureBody: true, strictLimit: true, maxBytes: defaultTraceBodyLimit}
+	case "googleAiApi":
+		return probeOptions{captureBody: true, maxBytes: googleAiProbeBodyLimit, forceH2: true}
+	case "googleSearch":
+		return probeOptions{captureBody: true, maxBytes: standardCheckBodyLimit, acceptLang: "en-US,en;q=0.9"}
+	case "gemini":
+		return probeOptions{
+			captureBody: true,
+			maxBytes:    geminiProbeBodyLimit,
+			acceptLang:  "en-US,en;q=0.9",
+			stopWhen:    func(data []byte) bool { return hasGeminiUnsupportedBody(string(data)) },
+		}
+	case "youtube":
+		return probeOptions{
+			captureBody: true,
+			maxBytes:    youtubeProbeBodyLimit,
+			acceptLang:  "en-US,en;q=0.9",
+			stopWhen:    shouldStopYouTubeRead,
+		}
+	default:
+		return probeOptions{captureBody: true, maxBytes: 8 * 1024}
+	}
 }
 
 // Read the route before sending the first HTTPS request. Even a fast 204
@@ -365,7 +536,7 @@ func (m *MihomoProcess) probeRoute(ctx context.Context, port int) probeRoute {
 	return info
 }
 
-func (p *connectivityProbe) runHTTPProbe(ctx context.Context, probeURL string, captureBody bool) (probeResponse, error) {
+func (p *connectivityProbe) runHTTPProbe(ctx context.Context, probeURL string, opts probeOptions) (probeResponse, error) {
 	started := time.Now()
 	var connectDone, tlsDone, firstByte time.Time
 	var lookup sync.Once
@@ -399,26 +570,42 @@ func (p *connectivityProbe) runHTTPProbe(ctx context.Context, probeURL string, c
 			}
 		},
 	}
+	client := p.client
+	if opts.forceH2 {
+		u, err := url.Parse(p.proxyURL)
+		if err != nil {
+			return probeResponse{}, err
+		}
+		tr := newHTTPTransport(http.ProxyURL(u))
+		tr.DisableKeepAlives = false
+		tr.ForceAttemptHTTP2 = true
+		defer tr.CloseIdleConnections()
+		client = &http.Client{Timeout: 20 * time.Second, Transport: tr}
+	}
 	reqCtx := httptrace.WithClientTrace(ctx, trace)
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, probeURL, nil)
 	if err != nil {
 		return probeResponse{}, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 YouYu Connectivity Check")
-	resp, err := p.client.Do(req)
+	req.Header.Set("User-Agent", connectivityUserAgent)
+	if opts.acceptLang != "" {
+		req.Header.Set("Accept-Language", opts.acceptLang)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return probeResponse{}, err
 	}
 	defer resp.Body.Close()
 
 	var bodyStr string
-	if captureBody {
-		data, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024+1))
+	if opts.captureBody {
+		maxBytes := opts.maxBytes
+		if maxBytes <= 0 {
+			maxBytes = defaultTraceBodyLimit
+		}
+		data, err := readProbeBody(resp.Body, maxBytes, opts.strictLimit, opts.stopWhen)
 		if err != nil {
 			return probeResponse{}, err
-		}
-		if len(data) > 64*1024 {
-			return probeResponse{}, errors.New("connectivity trace response too large")
 		}
 		bodyStr = string(data)
 	} else {
@@ -450,32 +637,325 @@ func (p *connectivityProbe) runHTTPProbe(ctx context.Context, probeURL string, c
 	if resp.Request != nil && resp.Request.URL != nil {
 		finalURL = resp.Request.URL.String()
 	}
-	return probeResponse{code: resp.StatusCode, finalURL: finalURL, body: bodyStr, timings: timings, route: route}, nil
+	tlsUsed := resp.TLS != nil
+	negotiatedProto := ""
+	if resp.TLS != nil {
+		negotiatedProto = resp.TLS.NegotiatedProtocol
+	}
+	return probeResponse{
+		code:            resp.StatusCode,
+		finalURL:        finalURL,
+		body:            bodyStr,
+		headers:         resp.Header.Clone(),
+		proto:           resp.Proto,
+		protoMajor:      resp.ProtoMajor,
+		tlsUsed:         tlsUsed,
+		negotiatedProto: negotiatedProto,
+		timings:         timings,
+		route:           route,
+	}, nil
+}
+
+func readProbeBody(r io.Reader, maxBytes int, strictLimit bool, stopWhen func([]byte) bool) ([]byte, error) {
+	if strictLimit {
+		data, err := io.ReadAll(io.LimitReader(r, int64(maxBytes)+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > maxBytes {
+			return nil, errors.New("connectivity trace response too large")
+		}
+		return data, nil
+	}
+	buf := make([]byte, 0, min(maxBytes, streamReadChunkSize))
+	chunk := make([]byte, streamReadChunkSize)
+	for len(buf) < maxBytes {
+		remain := maxBytes - len(buf)
+		n, err := r.Read(chunk[:min(len(chunk), remain)])
+		if n > 0 {
+			buf = append(buf, chunk[:n]...)
+			if stopWhen != nil && stopWhen(buf) {
+				break
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			if len(buf) > 0 {
+				return buf, nil
+			}
+			return nil, err
+		}
+	}
+	return buf, nil
+}
+
+func isCloudflareChallenge(headers http.Header, code int, body string) bool {
+	if headers != nil && strings.Contains(strings.ToLower(headers.Get("Cf-Mitigated")), "challenge") {
+		return true
+	}
+	if code != http.StatusForbidden && code != http.StatusServiceUnavailable {
+		return false
+	}
+	low := strings.ToLower(body)
+	return strings.Contains(low, "/cdn-cgi/challenge-platform/") ||
+		strings.Contains(low, "cf-challenge") ||
+		(strings.Contains(low, "just a moment...") && strings.Contains(low, "cloudflare"))
 }
 
 func classifyHTTPProbe(key string, code int, finalURL string) (status, reachability, statusText string) {
-	if key == "flow" && strings.Contains(finalURL, "/unsupported-country") {
-		return "blocked", "blocked", "地区受限"
+	status, reachability, statusText, _ = classifyHTTPResponse(key, probeResponse{code: code, finalURL: finalURL})
+	return status, reachability, statusText
+}
+
+func classifyHTTPResponse(key string, resp probeResponse) (status, reachability, statusText, detailErr string) {
+	lowURL := strings.ToLower(resp.finalURL)
+	if key == "flow" && strings.Contains(lowURL, "/unsupported-country") {
+		return "blocked", "blocked", "地区受限", "Flow 在当前地区不可用"
 	}
-	if code == 0 {
-		return "failed", "unknown", "失败"
+	if key == "gemini" && isGeminiUnsupportedURL(resp.finalURL) {
+		return "blocked", "blocked", "地区受限", "Gemini 在当前地区不可用"
 	}
-	if key == "steamCloud" && code == 404 {
-		return "available", "ok", "可用"
+	if key == "googleSearch" && (resp.code == http.StatusTooManyRequests || strings.Contains(lowURL, "/sorry/")) {
+		return "blocked", "guarded", "风控受限", "触发 Google 搜索人机验证或 429 限流"
 	}
-	if code == 403 {
-		return "available", "guarded", "可达"
+	if isCloudflareChallenge(resp.headers, resp.code, resp.body) {
+		return "blocked", "guarded", "需验证", "触发 Cloudflare 人机验证"
 	}
-	if (code >= 200 && code < 400) || code == 401 {
-		return "available", "ok", "可用"
+	if resp.code == 0 {
+		return "failed", "unknown", "失败", ""
 	}
-	if code == 451 {
-		return "blocked", "blocked", "受限"
+	if resp.code == http.StatusForbidden {
+		return "blocked", "guarded", "受限", "HTTP 403 访问受限"
 	}
-	if code >= 500 {
-		return "failed", "unknown", "失败"
+	if resp.code == http.StatusTooManyRequests {
+		return "blocked", "guarded", "风控受限", "HTTP 429 请求过于频繁"
 	}
-	return "blocked", "unknown", "受限"
+	if resp.code == http.StatusUnavailableForLegalReasons {
+		return "blocked", "blocked", "地区受限", "HTTP 451 地区受限"
+	}
+	if (resp.code >= 200 && resp.code < 400) || resp.code == http.StatusUnauthorized {
+		return "available", "ok", "可用", ""
+	}
+	if resp.code >= 500 {
+		return "failed", "unknown", "失败", fmt.Sprintf("HTTP %d 服务端异常", resp.code)
+	}
+	return "blocked", "unknown", "受限", fmt.Sprintf("HTTP %d 访问异常", resp.code)
+}
+
+func classifyServiceProbe(svc connectivityServiceDef, resp probeResponse) (status, reachability, statusText, detailErr, region string) {
+	switch svc.Kind {
+	case "googleAiApi":
+		status, reachability, statusText, detailErr = classifyGoogleAIAPIResponse(resp)
+		return status, reachability, statusText, detailErr, ""
+	case "googleSearch":
+		status, reachability, statusText, detailErr = classifyGoogleSearchResponse(resp)
+		return status, reachability, statusText, detailErr, ""
+	case "gemini":
+		status, reachability, statusText, detailErr = classifyGeminiResponse(resp)
+		return status, reachability, statusText, detailErr, ""
+	case "youtube":
+		return classifyYouTubeResponse(resp)
+	default:
+		status, reachability, statusText, detailErr = classifyHTTPResponse(svc.Key, resp)
+		return status, reachability, statusText, detailErr, ""
+	}
+}
+
+func classifyAIBusinessResponse(key string, resp probeResponse) (status, reachability, statusText, detailErr string) {
+	if isCloudflareChallenge(resp.headers, resp.code, resp.body) {
+		return "blocked", "guarded", "需验证", "触发 Cloudflare 人机验证"
+	}
+	lowURL := strings.ToLower(resp.finalURL)
+	lowBody := strings.ToLower(resp.body)
+	if strings.Contains(lowURL, "/unavailable") ||
+		strings.Contains(lowURL, "unsupported") ||
+		strings.Contains(lowBody, "unsupported_country") ||
+		strings.Contains(lowBody, "unsupported-country") ||
+		strings.Contains(lowBody, "not available in your country") ||
+		strings.Contains(lowBody, "not available in your region") ||
+		strings.Contains(lowBody, "services are not available in your country") ||
+		strings.Contains(lowBody, "app unavailable") {
+		return "blocked", "blocked", "地区受限", "业务端点提示当前地区不可用"
+	}
+	return classifyHTTPResponse(key, resp)
+}
+
+func classifyGoogleAIAPIResponse(resp probeResponse) (status, reachability, statusText, detailErr string) {
+	lowBody := strings.ToLower(resp.body)
+	if strings.Contains(lowBody, "user location is not supported") ||
+		strings.Contains(lowBody, "not available in your country") ||
+		strings.Contains(lowBody, "country is not supported") ||
+		strings.Contains(lowBody, "region is not supported") ||
+		(strings.Contains(lowBody, "failed_precondition") &&
+			(strings.Contains(lowBody, "location") || strings.Contains(lowBody, "country") || strings.Contains(lowBody, "region"))) {
+		return "blocked", "blocked", "地区受限", "Google AI API 在当前地区不可用"
+	}
+	if isCloudflareChallenge(resp.headers, resp.code, resp.body) {
+		return "blocked", "guarded", "需验证", "触发 Cloudflare 人机验证"
+	}
+	if resp.code == http.StatusTooManyRequests {
+		return "blocked", "guarded", "风控受限", "HTTP 429 触发限流"
+	}
+	if resp.code == http.StatusUnavailableForLegalReasons {
+		return "blocked", "blocked", "地区受限", "HTTP 451 地区受限"
+	}
+	if resp.code >= 500 {
+		return "failed", "unknown", "失败", fmt.Sprintf("HTTP %d 服务端异常", resp.code)
+	}
+	if resp.tlsUsed && resp.protoMajor < 2 && resp.negotiatedProto != "h2" {
+		proto := resp.proto
+		if proto == "" {
+			proto = "HTTP/1.1"
+		}
+		return "blocked", "guarded", "无 H2", fmt.Sprintf("TLS 未协商 HTTP/2（仅 %s），AI/IDE gRPC 可能超时", proto)
+	}
+	if (resp.code >= 200 && resp.code < 400) || resp.code == http.StatusUnauthorized {
+		return "available", "ok", "可用", ""
+	}
+	if (resp.code == http.StatusBadRequest || resp.code == http.StatusForbidden) && isGoogleAIAPIAuthBody(lowBody) {
+		return "available", "ok", "可用", ""
+	}
+	return classifyHTTPResponse("googleAiApi", resp)
+}
+
+func isGoogleAIAPIAuthBody(lowBody string) bool {
+	return strings.Contains(lowBody, "unregistered callers") ||
+		strings.Contains(lowBody, "api key") ||
+		strings.Contains(lowBody, "api_key") ||
+		strings.Contains(lowBody, "permission_denied") ||
+		strings.Contains(lowBody, "unauthenticated") ||
+		strings.Contains(lowBody, "invalid_argument")
+}
+
+func classifyGoogleSearchResponse(resp probeResponse) (status, reachability, statusText, detailErr string) {
+	lowURL := strings.ToLower(resp.finalURL)
+	lowBody := strings.ToLower(resp.body)
+	if resp.code == http.StatusTooManyRequests ||
+		strings.Contains(lowURL, "/sorry/") ||
+		strings.Contains(lowBody, "unusual traffic from your computer network") ||
+		strings.Contains(lowBody, "our systems have detected unusual traffic") ||
+		strings.Contains(lowBody, "/sorry/index") {
+		return "blocked", "guarded", "风控受限", "触发 Google 搜索人机验证或 429 限流"
+	}
+	return classifyHTTPResponse("googleSearch", resp)
+}
+
+func isGeminiUnsupportedURL(raw string) bool {
+	low := strings.ToLower(raw)
+	return strings.Contains(low, "/unsupported") ||
+		strings.Contains(low, "/unavailable") ||
+		strings.Contains(low, "/faq") ||
+		strings.Contains(low, "support.google.com/gemini")
+}
+
+func hasGeminiUnsupportedBody(body string) bool {
+	low := strings.ToLower(body)
+	for _, marker := range []string{
+		"isn't currently supported in your country",
+		"is not currently supported in your country",
+		"not currently supported in your country",
+		"gemini isn't available in your country",
+		"gemini is not available in your country",
+		"not available in your country",
+		"unsupported-country",
+		"unsupported_country",
+		"country_not_supported",
+		"region_not_supported",
+		"您所在的国家/地区目前不支持",
+		"暂不支持您所在的国家",
+		"目前在您所在的国家/地区不可用",
+	} {
+		if strings.Contains(low, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func classifyGeminiResponse(resp probeResponse) (status, reachability, statusText, detailErr string) {
+	if isGeminiUnsupportedURL(resp.finalURL) || hasGeminiUnsupportedBody(resp.body) {
+		return "blocked", "blocked", "地区受限", "Gemini 在当前地区不可用"
+	}
+	return classifyHTTPResponse("gemini", resp)
+}
+
+func parseYouTubePremiumMarkers(body string) (gl string, unavailable bool, available bool) {
+	for _, re := range []*regexp.Regexp{ytInnerTubeGLRe, ytShortGLRe, ytCountryCodeRe} {
+		if m := re.FindStringSubmatch(body); len(m) == 2 {
+			gl = strings.ToUpper(m[1])
+			break
+		}
+	}
+	low := strings.ToLower(body)
+	for _, marker := range []string{
+		"youtube premium is not available in your country",
+		"youtube premium isn't available in your country",
+		"this offer is not available in your country",
+		"is not available in your country",
+		"isn't available in your country",
+		"youtube premium 目前在您所在的国家",
+		"在您所在的国家/地区不可用",
+		"在您所在的国家或地区不可用",
+	} {
+		if strings.Contains(low, marker) {
+			unavailable = true
+			break
+		}
+	}
+	if !unavailable {
+		for _, marker := range []string{
+			"try it free",
+			"get youtube premium",
+			"family plan",
+			"individual plan",
+			"student plan",
+			"1-month free",
+		} {
+			if strings.Contains(low, marker) {
+				available = true
+				break
+			}
+		}
+	}
+	return gl, unavailable, available
+}
+
+func shouldStopYouTubeRead(data []byte) bool {
+	gl, unavailable, available := parseYouTubePremiumMarkers(string(data))
+	if gl == "CN" {
+		return true
+	}
+	return gl != "" && (unavailable || available)
+}
+
+func extractURLQueryGL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	gl := strings.ToUpper(strings.TrimSpace(u.Query().Get("gl")))
+	if len(gl) == 2 && gl[0] >= 'A' && gl[0] <= 'Z' && gl[1] >= 'A' && gl[1] <= 'Z' {
+		return gl
+	}
+	return ""
+}
+
+func classifyYouTubeResponse(resp probeResponse) (status, reachability, statusText, detailErr, region string) {
+	gl, unavailable, _ := parseYouTubePremiumMarkers(resp.body)
+	if gl == "" {
+		gl = extractURLQueryGL(resp.finalURL)
+	}
+	region = formatRegionCode(gl)
+	if gl == "CN" {
+		return "blocked", "blocked", "已送中", "YouTube 识别出口为中国大陆（送中）", region
+	}
+	if unavailable || youtubeUnsupportedRegions[gl] {
+		return "blocked", "blocked", "地区受限", "YouTube Premium 在当前识别地区不可用", region
+	}
+	status, reachability, statusText, detailErr = classifyHTTPResponse("youtube", resp)
+	return status, reachability, statusText, detailErr, region
 }
 
 func formatProbeError(err error) string {
@@ -601,6 +1081,7 @@ func (s *NodeHealthStore) Snapshot(scope, nodeName string, running bool, nodes [
 		case n.Delay > 0:
 			out.DelayStatus = "measured"
 			out.Delay = n.Delay
+			out.DelayUnstable = n.Unstable
 		}
 		if n.checkedAt != 0 {
 			out.DelayCheckedAt = time.Unix(0, n.checkedAt).UTC().Format(time.RFC3339Nano)

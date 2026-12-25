@@ -308,14 +308,16 @@ func (m *MihomoProcess) catalogRows(c *nodeCatalog, revision uint64, current str
 			continue
 		}
 		if inBatch {
-			node.Delay, node.checkedAt, node.TestState = 0, 0, ""
+			node.Delay, node.checkedAt, node.Unstable, node.TestState = 0, 0, false, ""
 		}
 		if measured, ok := measurements[node.Name]; ok {
 			node.Delay = measured.ms
 			node.checkedAt = measured.checkedAt
+			node.Unstable = measured.unstable()
 			node.TestState = "tested"
 			if measured.ms == 0 {
 				node.TestState = "failed"
+				node.Unstable = false
 			}
 		}
 		if revision == 0 {

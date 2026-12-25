@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractNodeRegion } from '../../src/renderer/desktop/NodeControls';
+import { extractNodeRegion, findFastestNodeName, sortNodes } from '../../src/renderer/desktop/NodeControls';
 
 describe('extractNodeRegion word-boundary matching', () => {
   it('avoids false positives on English words containing region substrings', () => {
@@ -53,5 +53,16 @@ describe('extractNodeRegion word-boundary matching', () => {
     for (const [name, expectedKey] of cases) {
       expect(extractNodeRegion(name)?.key, `failed to match "${name}"`).toBe(expectedKey);
     }
+  });
+
+  it('ranks stable nodes ahead of unstable nodes and excludes unstable nodes from fastest badge', () => {
+    const nodes = [
+      { name: 'Flaky', delay: 30, unstable: true, testState: 'tested' as const },
+      { name: 'StableSlow', delay: 120, testState: 'tested' as const },
+      { name: 'StableFast', delay: 65, testState: 'tested' as const },
+      { name: 'Dead', testState: 'failed' as const }
+    ];
+    expect(sortNodes(nodes, 'delay').map((n) => n.name)).toEqual(['StableFast', 'StableSlow', 'Flaky', 'Dead']);
+    expect(findFastestNodeName(nodes)).toBe('StableFast');
   });
 });

@@ -102,7 +102,7 @@ func TestWindowsRuntimePortsNoPartialHandoff(t *testing.T) {
 	}
 	ports, err := allocateRuntimePorts(true, func(network string, port int) (io.Closer, int, error) {
 		if paired {
-			if network != "tcp4" || port != 0 {
+			if network != "tcp4" {
 				t.Fatal("expected a TCP controller")
 			}
 			return nil, 0, windows.WSAENOBUFS

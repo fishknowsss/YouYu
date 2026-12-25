@@ -84,7 +84,7 @@ func (s *Service) recoverReleaseDial(stats controllerStats, node string) {
 	since := m.failover.downloads.since
 	m.cacheMu.Unlock()
 	if stats.FailedAt > since && stats.failedRoute(node) {
-		s.recoverFailedRoute(node, stats.FailedAt)
+		s.recoverFailedRoute(node, stats.FailedAt, !stats.FailedBurst)
 	}
 }
 
@@ -230,7 +230,7 @@ func (m *MihomoProcess) markFailed(generation uint64, node string) {
 // An explicit action always wins. A broken site must not move the user:
 // first try the active proxy itself. Background failover changes new dials
 // only, without persisting a manual choice or closing healthy streams.
-func (s *Service) recoverFailedRoute(node string, at int64) {
+func (s *Service) recoverFailedRoute(node string, at int64, jitter ...bool) {
 	if !s.opMu.TryLock() {
 		return
 	}
@@ -254,5 +254,5 @@ func (s *Service) recoverFailedRoute(node string, at int64) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
 	defer cancel()
-	_, _ = s.runAutomaticLocked(ctx, automaticChoice{failed: node, avoid: avoid})
+	_, _ = s.runAutomaticLocked(ctx, automaticChoice{failed: node, jitter: len(jitter) > 0 && jitter[0], avoid: avoid})
 }
