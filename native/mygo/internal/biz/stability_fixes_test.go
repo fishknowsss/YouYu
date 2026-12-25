@@ -173,7 +173,7 @@ func TestSaveSubscriptionProfileWhileRunningCreatesOnce(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("saveSubscriptionProfile did not start fetch")
 	}
-	// Perform an unrelated non-activating profile add while opMu is unlocked during fetch.
+	// Perform an unrelated non-activating profile add while lifecycleMu is unlocked during fetch.
 	callSnapshot(t, svc, "saveSubscriptionProfile", `[{"name":"手工备用","kind":"manual","nodeLinks":"socks5://127.0.0.1:1#M1","activate":false}]`)
 	close(releaseFetch)
 
@@ -238,7 +238,7 @@ func TestDeleteSubscriptionProfileUnlockedFetchAndDegradeError(t *testing.T) {
 		t.Fatal("deleteSubscriptionProfile did not fetch fallback subscription")
 	}
 
-	// opMu must be released while fetching the fallback subscription.
+	// lifecycleMu must be released while fetching the fallback subscription.
 	modeDone := make(chan error, 1)
 	go func() {
 		_, err := svc.Dispatch(context.Background(), "setMode", []byte(`["global"]`))
@@ -250,7 +250,7 @@ func TestDeleteSubscriptionProfileUnlockedFetchAndDegradeError(t *testing.T) {
 			t.Fatalf("setMode failed while delete fetch unlocked: %v", err)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("deleteSubscriptionProfile held opMu across network fetch")
+		t.Fatal("deleteSubscriptionProfile held lifecycleMu across network fetch")
 	}
 
 	close(releaseFetch)
@@ -739,8 +739,8 @@ func TestMacTUNGetsnapshotTryLockThrottleAndCancelNoLastError(t *testing.T) {
 	svc.tunnelActive = true
 	svc.stateMu.Unlock()
 
-	// 1. Holding opMu must not block getSnapshot (TryLock skips health check).
-	svc.opMu.Lock()
+	// 1. Holding lifecycleMu must not block getSnapshot (TryLock skips health check).
+	svc.lifecycleMu.Lock()
 	snapDone := make(chan error, 1)
 	go func() {
 		_, err := svc.Execute(context.Background(), "getSnapshot", nil)
@@ -749,16 +749,16 @@ func TestMacTUNGetsnapshotTryLockThrottleAndCancelNoLastError(t *testing.T) {
 	select {
 	case err := <-snapDone:
 		if err != nil {
-			svc.opMu.Unlock()
-			t.Fatalf("getSnapshot failed while opMu held: %v", err)
+			svc.lifecycleMu.Unlock()
+			t.Fatalf("getSnapshot failed while lifecycleMu held: %v", err)
 		}
 	case <-time.After(time.Second):
-		svc.opMu.Unlock()
-		t.Fatal("getSnapshot blocked waiting for opMu")
+		svc.lifecycleMu.Unlock()
+		t.Fatal("getSnapshot blocked waiting for lifecycleMu")
 	}
-	svc.opMu.Unlock()
+	svc.lifecycleMu.Unlock()
 	if tunStatusCalls.Load() != 0 {
-		t.Fatalf("TunnelCall ran despite opMu held: %d", tunStatusCalls.Load())
+		t.Fatalf("TunnelCall ran despite lifecycleMu held: %d", tunStatusCalls.Load())
 	}
 
 	// 2. Rapid repeated getSnapshot calls are throttled.
@@ -772,9 +772,9 @@ func TestMacTUNGetsnapshotTryLockThrottleAndCancelNoLastError(t *testing.T) {
 	// 3. Canceled checkNetworkHealthLocked must not record LastError or stop core.
 	cctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	svc.opMu.Lock()
+	svc.lifecycleMu.Lock()
 	_ = svc.checkNetworkHealthLocked(cctx, false)
-	svc.opMu.Unlock()
+	svc.lifecycleMu.Unlock()
 	svc.stateMu.Lock()
 	lastErr := svc.lastError
 	svc.stateMu.Unlock()
@@ -847,9 +847,9 @@ func TestCancelAllOpsInterruptsWatchStopAndRebindLocked(t *testing.T) {
 
 	rebindDone := make(chan error, 1)
 	go func() {
-		svc.opMu.Lock()
+		svc.lifecycleMu.Lock()
 		err := svc.rebindLocked(context.Background())
-		svc.opMu.Unlock()
+		svc.lifecycleMu.Unlock()
 		rebindDone <- err
 	}()
 	select {
@@ -1254,9 +1254,9 @@ func TestStopLockedCancelsInFlightSampleAndTryCheckTunnelHealthIsCancelable(t *t
 	}
 	stopDone := make(chan error, 1)
 	go func() {
-		svc.opMu.Lock()
+		svc.lifecycleMu.Lock()
 		err := svc.stopLocked(context.Background())
-		svc.opMu.Unlock()
+		svc.lifecycleMu.Unlock()
 		stopDone <- err
 	}()
 	select {

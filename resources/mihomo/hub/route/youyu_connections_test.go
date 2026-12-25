@@ -2,13 +2,17 @@
 package route
 
 import (
+	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"net/netip"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"testing"
 	"time"
 
+	"github.com/metacubex/http"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
@@ -36,11 +40,16 @@ func TestYouYuRelease(t *testing.T) {
 
 type desktopTestTracker struct {
 	statistic.Tracker
-	info statistic.TrackerInfo
+	info   statistic.TrackerInfo
+	closed bool
 }
 
 func (t *desktopTestTracker) ID() string                   { return t.info.UUID.String() }
 func (t *desktopTestTracker) Info() *statistic.TrackerInfo { return &t.info }
+func (t *desktopTestTracker) Close() error {
+	t.closed = true
+	return nil
+}
 
 func TestYouYuConnections(t *testing.T) {
 	const n = 5000
@@ -85,6 +94,121 @@ func TestYouYuConnections(t *testing.T) {
 		if full.DestinationIP != row.Host || full.SourceIP != "127.0.0.1" || full.DestinationPort != "443" ||
 			full.Type != "HTTPS" || full.Network != "tcp" || full.Start != start.Format(time.RFC3339Nano) {
 			t.Fatal("lost details", full)
+		}
+	}
+}
+
+type testResponseWriter struct {
+	header http.Header
+	body   bytes.Buffer
+	status int
+}
+
+func (w *testResponseWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+	return w.header
+}
+
+func (w *testResponseWriter) WriteHeader(code int) { w.status = code }
+
+func (w *testResponseWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.body.Write(p)
+}
+
+func TestYouYuConnectionsDeleteByGroup(t *testing.T) {
+	var manager statistic.Manager
+	makeTracker := func(id uint64, chain C.Chain) *desktopTestTracker {
+		tr := &desktopTestTracker{}
+		binary.BigEndian.PutUint64(tr.info.UUID[8:], id)
+		tr.info.Chain = chain
+		manager.Join(tr)
+		return tr
+	}
+	proxyMatch := makeTracker(1, C.Chain{"JP 01", "自动节点", "节点选择", "AI"})
+	otherGroup := makeTracker(2, C.Chain{"SG 02", "自定义出口"})
+	directOnly := makeTracker(3, C.Chain{"DIRECT"})
+	directViaGroup := makeTracker(4, C.Chain{"DIRECT", "节点选择"})
+	rejectViaGroup := makeTracker(5, C.Chain{"REJECT", "节点选择"})
+	all := []*desktopTestTracker{proxyMatch, otherGroup, directOnly, directViaGroup, rejectViaGroup}
+
+	handler := deleteConnectionsByGroupHandler(&manager)
+
+	for _, badURL := range []string{"/group", "/group?group=", "/group?group=%20%20"} {
+		req, err := http.NewRequest(http.MethodDelete, badURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := &testResponseWriter{}
+		handler.ServeHTTP(w, req)
+		if w.status != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d, want 400", badURL, w.status)
+		}
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, "/group?group="+url.QueryEscape("节点选择"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &testResponseWriter{}
+	handler.ServeHTTP(w, req)
+	if w.status != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", w.status, w.body.String())
+	}
+	var resp struct {
+		Closed int `json:"closed"`
+	}
+	if err := json.Unmarshal(w.body.Bytes(), &resp); err != nil || resp.Closed != 1 {
+		t.Fatalf("unexpected response: body=%s err=%v", w.body.String(), err)
+	}
+	if !proxyMatch.closed || otherGroup.closed || directOnly.closed || directViaGroup.closed || rejectViaGroup.closed {
+		t.Fatalf("unexpected closed flags: proxy=%v other=%v direct=%v directGroup=%v rejectGroup=%v",
+			proxyMatch.closed, otherGroup.closed, directOnly.closed, directViaGroup.closed, rejectViaGroup.closed)
+	}
+
+	for _, tr := range all {
+		tr.closed = false
+	}
+	multiURL := "/group?group=" + url.QueryEscape("节点选择") + "&group=" + url.QueryEscape("自定义出口")
+	req, err = http.NewRequest(http.MethodDelete, multiURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w = &testResponseWriter{}
+	handler.ServeHTTP(w, req)
+	if w.status != http.StatusOK {
+		t.Fatalf("multi status = %d, want 200", w.status)
+	}
+	if err := json.Unmarshal(w.body.Bytes(), &resp); err != nil || resp.Closed != 2 {
+		t.Fatalf("unexpected multi response: body=%s err=%v", w.body.String(), err)
+	}
+	if !proxyMatch.closed || !otherGroup.closed || directOnly.closed || directViaGroup.closed || rejectViaGroup.closed {
+		t.Fatalf("unexpected multi closed flags: proxy=%v other=%v direct=%v directGroup=%v rejectGroup=%v",
+			proxyMatch.closed, otherGroup.closed, directOnly.closed, directViaGroup.closed, rejectViaGroup.closed)
+	}
+
+	for _, tr := range all {
+		tr.closed = false
+	}
+	req, err = http.NewRequest(http.MethodDelete, "/group?group=DIRECT", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w = &testResponseWriter{}
+	handler.ServeHTTP(w, req)
+	if w.status != http.StatusOK {
+		t.Fatalf("DIRECT status = %d, want 200", w.status)
+	}
+	if err := json.Unmarshal(w.body.Bytes(), &resp); err != nil || resp.Closed != 0 {
+		t.Fatalf("unexpected DIRECT response: body=%s err=%v", w.body.String(), err)
+	}
+	for _, tr := range all {
+		if tr.closed {
+			t.Fatal("DIRECT target unexpectedly closed a connection")
 		}
 	}
 }

@@ -213,8 +213,8 @@ func (s *Service) addUserRule(ctx context.Context, in UserRuleInput) (AppSnapsho
 		return AppSnapshot{}, err
 	}
 
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	if s.closing.Load() {
 		return AppSnapshot{}, errors.New("应用正在退出")
 	}
@@ -270,8 +270,8 @@ func (s *Service) removeUserRule(ctx context.Context, id string) (AppSnapshot, e
 		return AppSnapshot{}, errors.New("规则标识无效")
 	}
 
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	if s.closing.Load() {
 		return AppSnapshot{}, errors.New("应用正在退出")
 	}
@@ -299,7 +299,18 @@ func (s *Service) applyUserRulesLocked(ctx context.Context, next AppSettings) er
 	if err := s.checkMutation(); err != nil {
 		return err
 	}
-	commit := func() error { return s.settings.save(next) }
+	rules := cloneUserRules(next.UserRules)
+	commit := func() error {
+		_, updated, err := s.commitLocalSettings(func(cur AppSettings) (AppSettings, error) {
+			merged := cloneSettings(cur)
+			merged.UserRules = cloneUserRules(rules)
+			return normalizeSettings(merged, currentSettingsVersion), nil
+		}, nil)
+		if err == nil {
+			next = updated
+		}
+		return err
+	}
 	if s.isRunning() {
 		if err := s.reloadSubscription(ctx, next, nil, currentSubscription, commit, nil); err != nil {
 			return err

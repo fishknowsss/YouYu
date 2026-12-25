@@ -393,8 +393,8 @@ func (s *Service) saveConnectivity(ctx context.Context, origin connectivityOrigi
 		return
 	}
 	// Serialize only the final local check and commit with manual switches.
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	m := s.mihomo
 	if ctx.Err() != nil || !s.isRunning() || m.LoadedSubscriptionURL() != origin.scope {
 		return
@@ -470,11 +470,6 @@ func (s connectivityServiceDef) hasTrace() bool {
 	return s.Kind == "trace" || s.Kind == "aiTrace"
 }
 
-type probeRoute struct {
-	Rule, RulePayload string
-	Chains            []string
-}
-
 type probeOptions struct {
 	captureBody bool
 	strictLimit bool
@@ -521,19 +516,6 @@ func probeOptionsForService(svc connectivityServiceDef) probeOptions {
 	default:
 		return probeOptions{captureBody: true, maxBytes: 8 * 1024}
 	}
-}
-
-// Read the route before sending the first HTTPS request. Even a fast 204
-// can close the tunnel by the time we've returned from client.Do. The
-// controller round trip must not inflate the displayed network timings.
-func (m *MihomoProcess) probeRoute(ctx context.Context, port int) probeRoute {
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	var info probeRoute
-	if err := m.ctrlRequest(ctx, http.MethodGet, fmt.Sprintf("/connections/route?port=%d", port), nil, &info); err != nil {
-		return probeRoute{}
-	}
-	return info
 }
 
 func (p *connectivityProbe) runHTTPProbe(ctx context.Context, probeURL string, opts probeOptions) (probeResponse, error) {

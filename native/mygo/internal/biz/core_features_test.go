@@ -370,6 +370,8 @@ func TestReadConnectionsCloseGroupConnectionsAndSwitchPolicy(t *testing.T) {
 				{ID: "conn-direct-apple", Upload: 20, Download: 30, Start: "2026-12-21T10:00:02Z", Chains: []string{"DIRECT", "苹果服务"}, Rule: "RuleSet", RulePayload: "Apple", Network: "tcp", DestinationPort: "443", Host: "apple.com"},
 				{ID: "conn-other-group", Upload: 10, Download: 10, Start: "2026-12-21T10:00:03Z", Chains: []string{"SG 02", "自定义出口"}, Rule: "MATCH", Network: "udp", DestinationIP: "8.8.8.8", Host: "8.8.8.8", DestinationPort: "53"},
 			}})
+		case r.Method == http.MethodDelete && r.URL.Path == "/connections/group":
+			w.WriteHeader(http.StatusNotFound)
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/connections/"):
 			mu.Lock()
 			closedIDs = append(closedIDs, strings.TrimPrefix(r.URL.Path, "/connections/"))

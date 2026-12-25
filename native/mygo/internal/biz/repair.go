@@ -8,8 +8,8 @@ import (
 // A repair is serialized with settings changes, sleep, stop and update. An
 // unfinished stop always wins over the earlier intent to be connected.
 func (s *Service) repair(ctx context.Context) (AppSnapshot, error) {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return AppSnapshot{}, err
 	}

@@ -532,17 +532,27 @@ func (m *MihomoProcess) autoBatch(parent context.Context, generation uint64, bat
 // Only the active automatic choice can commit. The lifecycle lock is
 // released for all network probes so stop, manual selection and configuration
 // replacement can cancel the old work immediately.
-func (s *Service) cancelAutomaticLocked() {
-	if s.autoCancel != nil {
-		(*s.autoCancel)()
-		s.autoCancel = nil
+func (s *Service) cancelAutomatic() {
+	s.opsMu.Lock()
+	cancel := s.autoCancel
+	s.autoCancel = nil
+	s.opsMu.Unlock()
+	if cancel != nil {
+		(*cancel)()
 	}
 }
 
+func (s *Service) hasAutoCancel() bool {
+	s.opsMu.Lock()
+	active := s.autoCancel != nil
+	s.opsMu.Unlock()
+	return active
+}
+
 func (s *Service) selectAutomatic(parent context.Context) (AppSnapshot, error) {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
-	s.cancelAutomaticLocked()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	s.cancelAutomatic()
 	if err := parent.Err(); err != nil {
 		return AppSnapshot{}, err
 	}
@@ -565,17 +575,20 @@ type automaticChoice struct {
 // Both explicit and passive choices must still own the same operation,
 // subscription and policy when they reacquire it.
 func (s *Service) runAutomaticLocked(parent context.Context, choice automaticChoice) (AppSnapshot, error) {
-	if s.hasNodeTestsLocked() {
-		return AppSnapshot{}, errDelayBusy
-	}
 	failed := choice.failed
 	policy := ResolveNodeSelectionPolicy(nil)
 	scoped, generation, release := s.mihomo.probeSession(parent)
 	defer release()
 	ctx, cancel := context.WithCancel(scoped)
 	defer cancel()
+	s.opsMu.Lock()
+	if s.hasNodeTestsOpsLocked() {
+		s.opsMu.Unlock()
+		return AppSnapshot{}, errDelayBusy
+	}
 	s.autoCancel = &cancel
-	s.opMu.Unlock()
+	s.opsMu.Unlock()
+	s.lifecycleMu.Unlock()
 
 	var name, notice string
 	var err error
@@ -593,11 +606,16 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 	if reachable == nil && err == nil {
 		name, notice, err = s.mihomo.chooseAutomatic(ctx, policy, choice.avoid)
 	}
-	s.opMu.Lock()
-	if s.autoCancel != &cancel {
+	s.lifecycleMu.Lock()
+	s.opsMu.Lock()
+	owned := s.autoCancel == &cancel
+	if owned {
+		s.autoCancel = nil
+	}
+	s.opsMu.Unlock()
+	if !owned {
 		return AppSnapshot{}, context.Canceled
 	}
-	s.autoCancel = nil
 	if ctx.Err() != nil {
 		return AppSnapshot{}, ctx.Err()
 	}
@@ -629,7 +647,9 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 			return nil
 		}
 		strategy := "auto"
+		s.prefsMu.Lock()
 		st, err := s.settings.Update(AppSettingsInput{Strategy: &strategy, SelectedNode: NullableString{Set: true}})
+		s.prefsMu.Unlock()
 		if err == nil {
 			updatedSettings = st
 		}

@@ -400,9 +400,9 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 	case "start":
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
-		s.opMu.Lock()
+		s.lifecycleMu.Lock()
 		err = s.startCandidateLocked(opCtx, startupSubscription, nil, true)
-		s.opMu.Unlock()
+		s.lifecycleMu.Unlock()
 		if err == nil {
 			result, err = s.ReadSnapshot(opCtx)
 		}
@@ -411,9 +411,9 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		s.cancelAllOps()
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
-		s.opMu.Lock()
+		s.lifecycleMu.Lock()
 		err = s.stopByUserLocked(opCtx)
-		s.opMu.Unlock()
+		s.lifecycleMu.Unlock()
 		if err == nil {
 			result, err = s.ReadSnapshot(opCtx)
 		}
@@ -495,11 +495,15 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		result, err = s.ReadSnapshot(ctx)
 
 	case "cancelNodeTests":
-		s.opMu.Lock()
+		s.opsMu.Lock()
+		var cancelBatch func()
 		if batch := s.nodeTests[""]; batch != nil {
-			batch.cancel()
+			cancelBatch = batch.cancel
 		}
-		s.opMu.Unlock()
+		s.opsMu.Unlock()
+		if cancelBatch != nil {
+			cancelBatch()
+		}
 		result, err = s.ReadSnapshot(ctx)
 
 	case "testNodeBandwidth":
@@ -644,7 +648,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 	case "updateSubscription":
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
-		s.opMu.Lock()
+		s.lifecycleMu.Lock()
 		switch {
 		case opCtx.Err() != nil:
 			err = opCtx.Err()
@@ -653,7 +657,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		default:
 			err = s.refreshLoadedSubscriptionLocked(opCtx)
 		}
-		s.opMu.Unlock()
+		s.lifecycleMu.Unlock()
 		if err == nil {
 			result, err = s.ReadSnapshot(opCtx)
 		}
@@ -710,13 +714,14 @@ func (s *Service) toggleFavoriteNode(ctx context.Context, name string) (AppSnaps
 	if name == "" {
 		return AppSnapshot{}, errors.New("节点名称无效")
 	}
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.prefsMu.Lock()
 	if s.closing.Load() {
+		s.prefsMu.Unlock()
 		return AppSnapshot{}, errors.New("应用正在退出")
 	}
 	st, err := s.settings.Read()
 	if err != nil {
+		s.prefsMu.Unlock()
 		return AppSnapshot{}, err
 	}
 	next := cloneSettings(st)
@@ -725,39 +730,45 @@ func (s *Service) toggleFavoriteNode(ctx context.Context, name string) (AppSnaps
 		next.FavoriteNodes = append(next.FavoriteNodes[:idx], next.FavoriteNodes[idx+1:]...)
 	} else {
 		if len(next.FavoriteNodes) >= maxFavoriteNodes {
+			s.prefsMu.Unlock()
 			return AppSnapshot{}, errors.New("收藏节点数量已达上限")
 		}
 		next.FavoriteNodes = append(next.FavoriteNodes, name)
 	}
 	if err := s.settings.save(next); err != nil {
+		s.prefsMu.Unlock()
 		return AppSnapshot{}, err
 	}
 	s.mihomo.bumpNodeRevision()
 	s.notifyDesktop()
 	s.notifySettingsChanged(next)
+	s.prefsMu.Unlock()
 	return s.ReadSnapshot(ctx)
 }
 
 func (s *Service) setOpenAtLogin(ctx context.Context, enabled bool) (AppSnapshot, error) {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.prefsMu.Lock()
 	if s.closing.Load() {
+		s.prefsMu.Unlock()
 		return AppSnapshot{}, errors.New("应用正在退出")
 	}
 	if s.opts.SetOpenAtLogin == nil {
+		s.prefsMu.Unlock()
 		return AppSnapshot{}, errors.New("当前环境不支持开机自启动设置")
 	}
 	if err := s.opts.SetOpenAtLogin(enabled); err != nil {
+		s.prefsMu.Unlock()
 		return AppSnapshot{}, err
 	}
 	s.notifyDesktop()
+	s.prefsMu.Unlock()
 	return s.ReadSnapshot(ctx)
 }
 
 func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, error) {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
-	s.cancelAutomaticLocked()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	s.cancelAutomatic()
 	if err := s.startCandidateLocked(ctx, startupSubscription, nil, true); err != nil {
 		return AppSnapshot{}, err
 	}
@@ -767,10 +778,12 @@ func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, err
 	var updatedSettings AppSettings
 	groups, changed, err := s.mihomo.selectNode(ctx, name, s.tracker.beforeNodeChange(name), func() error {
 		strat := "manual"
+		s.prefsMu.Lock()
 		st, err := s.settings.Update(AppSettingsInput{
 			SelectedNode: NullableString{Set: true, Valid: true, Value: name},
 			Strategy:     &strat,
 		})
+		s.prefsMu.Unlock()
 		if err == nil {
 			updatedSettings = st
 		}
@@ -798,40 +811,196 @@ func (s *Service) resetSettings(ctx context.Context) (AppSnapshot, error) {
 	return s.applySettingsMutation(ctx, AppSettingsInput{}, "", true)
 }
 
-type settingsChanges struct {
-	source, tunnel, rules, adBlock, proxy, lan, port, mode, selection bool
+type settingsDiff struct {
+	source          bool
+	subURLInput     bool
+	tunnel          bool
+	rules           bool
+	adBlock         bool
+	proxy           bool
+	lan             bool
+	port            bool
+	mode            bool
+	selection       bool
+	delayTest       bool
+	refreshInterval bool
+	desktopUI       bool
 }
 
-// Subscription fetches release opMu. Recompute from the latest effective
-// settings on each plan, while only the local draft is written to disk.
-func compareSettings(before, after *AppSettings) settingsChanges {
-	return settingsChanges{
-		source:    before.EffectiveSourceFingerprint() != after.EffectiveSourceFingerprint(),
-		tunnel:    before.TUNEnabled != after.TUNEnabled,
-		rules:     before.RuleProfile != after.RuleProfile,
-		adBlock:   before.AdBlockEnabled != after.AdBlockEnabled && (before.RuleProfile == "ruleset" || after.RuleProfile == "ruleset"),
-		proxy:     before.SystemProxyEnabled != after.SystemProxyEnabled,
-		lan:       before.AllowLan != after.AllowLan,
-		port:      before.CustomMixedPort != after.CustomMixedPort,
-		mode:      before.Mode != after.Mode,
-		selection: before.Strategy != after.Strategy || before.SelectedNode != after.SelectedNode,
+// Subscription fetches release lifecycleMu. Compute all mutation flags once
+// per plan from the latest effective settings.
+func compareSettings(before, after *AppSettings, subURLInput bool) settingsDiff {
+	return settingsDiff{
+		source:          before.EffectiveSourceFingerprint() != after.EffectiveSourceFingerprint(),
+		subURLInput:     subURLInput,
+		tunnel:          before.TUNEnabled != after.TUNEnabled,
+		rules:           before.RuleProfile != after.RuleProfile,
+		adBlock:         before.AdBlockEnabled != after.AdBlockEnabled && (before.RuleProfile == "ruleset" || after.RuleProfile == "ruleset"),
+		proxy:           before.SystemProxyEnabled != after.SystemProxyEnabled,
+		lan:             before.AllowLan != after.AllowLan,
+		port:            before.CustomMixedPort != after.CustomMixedPort,
+		mode:            before.Mode != after.Mode,
+		selection:       before.Strategy != after.Strategy || before.SelectedNode != after.SelectedNode,
+		delayTest:       before.DelayTestTarget != after.DelayTestTarget || before.DelayTestTimeoutMs != after.DelayTestTimeoutMs,
+		refreshInterval: before.SubscriptionRefreshIntervalHours != after.SubscriptionRefreshIntervalHours,
+		desktopUI: before.MenuBarDisplay != after.MenuBarDisplay ||
+			before.ThemePreference != after.ThemePreference ||
+			before.CloseBehavior != after.CloseBehavior ||
+			before.DesktopPetEnabled != after.DesktopPetEnabled,
 	}
 }
 
-func (c settingsChanges) needsReload() bool {
-	return c.source || c.rules || c.adBlock || c.tunnel || c.lan
-}
-func (c settingsChanges) networkChanged() bool {
-	return c.source || c.rules || c.tunnel || c.lan || c.port || c.mode || c.selection
+func (d settingsDiff) needsReload() bool {
+	return d.source || d.rules || d.adBlock || d.tunnel || d.lan
 }
 
-func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput, intent string, reset bool) (AppSnapshot, error) {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+func (d settingsDiff) networkChanged() bool {
+	return d.source || d.rules || d.tunnel || d.lan || d.port || d.mode || d.selection
+}
+
+func (d settingsDiff) shouldNotifyDesktop() bool {
+	return d.desktopUI || d.lan || d.port || d.proxy || d.adBlock
+}
+
+func (d settingsDiff) shouldCancelSubscription() bool {
+	return d.subURLInput || d.needsReload() || d.port
+}
+
+type settingsAction uint8
+
+const (
+	settingsActionCommitOnly settingsAction = iota
+	settingsActionEasyStart
+	settingsActionStopNoSource
+	settingsActionRestartPort
+	settingsActionReload
+	settingsActionHotUpdate
+)
+
+type settingsPlan struct {
+	prev       AppSettings
+	next       AppSettings
+	diff       settingsDiff
+	action     settingsAction
+	wasRunning bool
+	source     subscriptionSource
+}
+
+func buildSettingsPlan(prev, next AppSettings, in AppSettingsInput, intent string, wasRunning bool) settingsPlan {
+	diff := compareSettings(&prev, &next, in.SubscriptionURL != nil)
+	source := currentSubscription
+	if diff.source && next.ManualNodeLinks() == "" {
+		source = refreshSubscription
+	}
+	action := settingsActionCommitOnly
+	switch {
+	case wasRunning && !next.HasActiveSource():
+		action = settingsActionStopNoSource
+	case wasRunning && diff.port:
+		action = settingsActionRestartPort
+	case wasRunning && diff.needsReload():
+		action = settingsActionReload
+	case wasRunning:
+		action = settingsActionHotUpdate
+	case intent == "easy-start":
+		action = settingsActionEasyStart
+	}
+	return settingsPlan{
+		prev:       prev,
+		next:       next,
+		diff:       diff,
+		action:     action,
+		wasRunning: wasRunning,
+		source:     source,
+	}
+}
+
+func isPureLocalPreferenceInput(in AppSettingsInput, intent string) bool {
+	if intent == "easy-start" {
+		return false
+	}
+	return in.SubscriptionURL == nil &&
+		in.Mode == nil &&
+		in.Strategy == nil &&
+		!in.SelectedNode.Set &&
+		in.RuleProfile == nil &&
+		in.SystemProxyEnabled == nil &&
+		in.AdBlockEnabled == nil &&
+		in.TUNEnabled == nil &&
+		in.AllowLan == nil &&
+		in.CustomMixedPort == nil
+}
+
+type rollbackStack struct {
+	steps []func(context.Context) error
+}
+
+func (r *rollbackStack) push(fn func(context.Context) error) {
+	r.steps = append(r.steps, fn)
+}
+
+func (r *rollbackStack) run(ctx context.Context) error {
+	var err error
+	for i := len(r.steps) - 1; i >= 0; i-- {
+		err = errors.Join(err, r.steps[i](ctx))
+	}
+	return err
+}
+
+func (s *Service) applyPureLocalPreferences(ctx context.Context, in AppSettingsInput) (AppSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return AppSnapshot{}, err
 	}
-	s.cancelAutomaticLocked()
+	s.prefsMu.Lock()
+	if err := s.checkMutation(); err != nil {
+		s.prefsMu.Unlock()
+		return AppSnapshot{}, err
+	}
+	prev, err := s.settings.Read()
+	if err != nil {
+		s.prefsMu.Unlock()
+		return AppSnapshot{}, err
+	}
+	next, err := applySettings(prev, in)
+	if err != nil {
+		s.prefsMu.Unlock()
+		return AppSnapshot{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		s.prefsMu.Unlock()
+		return AppSnapshot{}, err
+	}
+	if err := s.settings.save(next); err != nil {
+		s.prefsMu.Unlock()
+		return AppSnapshot{}, err
+	}
+	diff := compareSettings(&prev, &next, false)
+	if diff.delayTest {
+		s.cancelDelayTests()
+		s.mihomo.ConfigureDelayTest(next.DelayTestTarget, next.DelayTestTimeoutMs)
+	}
+	if diff.refreshInterval {
+		s.signalScheduleReset()
+	}
+	if diff.shouldNotifyDesktop() {
+		s.notifyDesktop()
+	}
+	s.notifySettingsChanged(next)
+	s.prefsMu.Unlock()
+	return s.ReadSnapshot(ctx)
+}
+
+func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput, intent string, reset bool) (AppSnapshot, error) {
+	if !reset && isPureLocalPreferenceInput(in, intent) {
+		return s.applyPureLocalPreferences(ctx, in)
+	}
+
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return AppSnapshot{}, err
+	}
+	s.cancelAutomatic()
 
 	if err := s.checkMutation(); err != nil {
 		return AppSnapshot{}, err
@@ -840,40 +1009,40 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		// Older compact windows sent their default route along with the address.
 		in.Mode, in.Strategy, in.SelectedNode = nil, nil, NullableString{}
 	}
-	var prev, next AppSettings
-	var change settingsChanges
-	plan := func() error {
+	effectiveInput := in
+	if reset {
+		effectiveInput = resetPreferenceInput()
+	}
+
+	var plan settingsPlan
+	recomputePlan := func() error {
 		before, err := s.settings.Read()
 		if err != nil {
 			return err
 		}
-		effectiveInput := in
-		if reset {
-			effectiveInput = resetPreferenceInput()
-		}
-		if next, err = applySettings(before, effectiveInput); err != nil {
+		after, err := applySettings(before, effectiveInput)
+		if err != nil {
 			return err
 		}
-		prev = before
-		change = compareSettings(&prev, &next)
+		plan = buildSettingsPlan(before, after, in, intent, s.isRunning())
 		return ctx.Err()
 	}
-	if err := plan(); err != nil {
+	if err := recomputePlan(); err != nil {
 		return AppSnapshot{}, err
 	}
-	if intent == "easy-start" && !next.HasActiveSource() {
+	if intent == "easy-start" && !plan.next.HasActiveSource() {
 		return AppSnapshot{}, errors.New("请先配置订阅地址")
 	}
-	wasRunning := s.isRunning()
-	if next.CustomMixedPort > 0 && (!wasRunning && (change.port || change.lan || intent == "easy-start") || wasRunning && change.port && next.CustomMixedPort != s.mihomo.Ports().MixedPort) {
-		if err := checkMixedPortAvailable(next.CustomMixedPort, next.AllowLan); err != nil {
+	if plan.next.CustomMixedPort > 0 && (!plan.wasRunning && (plan.diff.port || plan.diff.lan || intent == "easy-start") || plan.wasRunning && plan.diff.port && plan.next.CustomMixedPort != s.mihomo.Ports().MixedPort) {
+		if err := checkMixedPortAvailable(plan.next.CustomMixedPort, plan.next.AllowLan); err != nil {
 			return AppSnapshot{}, err
 		}
 	}
+
 	var response *subscriptionResponse
 	var err error
-	if wasRunning && !change.port && change.source && next.ManualNodeLinks() == "" && next.SubscriptionURL != "" {
-		first, address := prev.EffectiveSourceFingerprint(), next.SubscriptionURL
+	if plan.wasRunning && !plan.diff.port && plan.diff.source && plan.next.ManualNodeLinks() == "" && plan.next.SubscriptionURL != "" {
+		first, address := plan.prev.EffectiveSourceFingerprint(), plan.next.SubscriptionURL
 		response, err = s.fetchSubscriptionLocked(ctx, address)
 		if err != nil {
 			return AppSnapshot{}, err
@@ -881,184 +1050,191 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		if !s.isRunning() || s.closing.Load() {
 			return AppSnapshot{}, context.Canceled
 		}
-		if err = plan(); err != nil {
+		if err = recomputePlan(); err != nil {
 			return AppSnapshot{}, err
 		}
-		if prev.EffectiveSourceFingerprint() != first || next.SubscriptionURL != address {
+		if plan.prev.EffectiveSourceFingerprint() != first || plan.next.SubscriptionURL != address {
 			return AppSnapshot{}, context.Canceled
 		}
-		s.cancelAutomaticLocked()
+		s.cancelAutomatic()
 	}
-	if response == nil && (in.SubscriptionURL != nil || change.needsReload() || change.port) {
+	if response == nil && plan.diff.shouldCancelSubscription() {
 		s.cancelSubscriptionLocked()
 	}
+
 	commit := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return s.settings.save(next)
+		_, updated, err := s.commitLocalSettings(
+			func(cur AppSettings) (AppSettings, error) {
+				return applySettings(cur, effectiveInput)
+			},
+			s.applyDelayTestConfigIfChanged,
+		)
+		if err == nil {
+			plan.next = updated
+		}
+		return err
 	}
-	source := currentSubscription
-	if change.source && next.ManualNodeLinks() == "" {
-		source = refreshSubscription
+
+	if err = s.executeSettingsPlanLocked(ctx, &plan, response, commit); err != nil {
+		return AppSnapshot{}, err
 	}
-	switch {
-	case wasRunning && !next.HasActiveSource():
-		if err = s.stopLocked(ctx); err == nil {
+
+	if plan.diff.source || plan.diff.subURLInput {
+		s.reconcileSubscriptionFiles(plan.prev, plan.next)
+		s.reconcileUserinfoCacheLocked(plan.next)
+	}
+	if plan.wasRunning && plan.diff.networkChanged() {
+		s.clearNetworkOverview()
+	}
+	if plan.diff.source {
+		s.bumpSubscriptionRevision()
+	} else if plan.diff.refreshInterval {
+		s.triggerScheduleResetLocked()
+	}
+	if plan.diff.shouldNotifyDesktop() {
+		s.notifyDesktop()
+	}
+	s.notifySettingsChanged(plan.next)
+	return s.ReadSnapshot(ctx)
+}
+
+func (s *Service) executeSettingsPlanLocked(ctx context.Context, plan *settingsPlan, response *subscriptionResponse, commit func() error) error {
+	switch plan.action {
+	case settingsActionStopNoSource:
+		err := s.stopLocked(ctx)
+		if err == nil {
 			err = commit()
 		}
 		if err != nil && !s.isRunning() && ctx.Err() == nil && s.checkMutation() == nil {
 			err = errors.Join(err, s.startLocked(ctx))
 		}
-	case wasRunning && change.port:
-		if prev.SystemProxyEnabled && next.SystemProxyEnabled {
+		return err
+
+	case settingsActionRestartPort:
+		if plan.prev.SystemProxyEnabled && plan.next.SystemProxyEnabled {
 			if err := s.verifyOwnedProxy(ctx); err != nil {
-				return AppSnapshot{}, err
+				return err
 			}
 		}
-		if err = s.stopLocked(ctx); err == nil {
-			if prev.SystemProxyEnabled {
+		err := s.stopLocked(ctx)
+		if err == nil {
+			if plan.prev.SystemProxyEnabled {
 				if ctx, err = s.guardProxy(ctx); err != nil {
-					return AppSnapshot{}, err
+					return err
 				}
 			}
-			err = s.startCandidateLocked(ctx, source, &next, true)
+			err = s.startCandidateWithCommitLocked(ctx, plan.source, &plan.next, commit, true)
 		}
 		if err != nil && !s.isRunning() && ctx.Err() == nil && s.checkMutation() == nil {
 			rollbackCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer done()
 			err = errors.Join(err, s.startFromLocked(rollbackCtx, currentSubscription))
 		}
-	case wasRunning && (change.needsReload()):
-		if change.tunnel {
-			if next.TUNEnabled {
+		return err
+
+	case settingsActionReload:
+		if plan.diff.tunnel {
+			var err error
+			if plan.next.TUNEnabled {
 				err = s.opts.TunnelCall(ctx, "authorize", TunnelTarget{})
 			} else {
 				err = s.changeTunnel(ctx, false)
 			}
 			if err != nil {
-				return AppSnapshot{}, err
+				return err
 			}
 		}
-		err = s.reloadSubscription(ctx, next, nil, source, func() error {
-			if change.tunnel && next.TUNEnabled {
+		err := s.reloadSubscription(ctx, plan.next, nil, plan.source, func() error {
+			var undo rollbackStack
+			if plan.diff.tunnel && plan.next.TUNEnabled {
 				if e := s.changeTunnel(ctx, true); e != nil {
 					return e
 				}
+				undo.push(func(rbCtx context.Context) error { return s.changeTunnel(rbCtx, false) })
 			}
-			if change.proxy {
+			if plan.diff.proxy {
 				var e error
-				if next.SystemProxyEnabled {
+				if plan.next.SystemProxyEnabled {
 					e = s.enableSystemProxy(ctx, s.mihomo.Ports().MixedPort, true)
 				} else {
 					e = s.disableSystemProxy(ctx)
 				}
 				if e != nil {
-					if change.tunnel && next.TUNEnabled {
-						return errors.Join(e, s.changeTunnel(context.Background(), false))
-					}
-					return e
+					return errors.Join(e, undo.run(context.Background()))
+				}
+				if plan.next.SystemProxyEnabled {
+					undo.push(func(rbCtx context.Context) error { return s.disableSystemProxy(rbCtx) })
+				} else {
+					undo.push(func(context.Context) error { return s.restorePreviousProxy() })
 				}
 			}
 			if e := commit(); e != nil {
-				var rb error
-				if change.proxy {
-					if next.SystemProxyEnabled {
-						rb = errors.Join(rb, s.disableSystemProxy(context.Background()))
-					} else {
-						rb = s.restorePreviousProxy()
-					}
-				}
-				if change.tunnel && next.TUNEnabled {
-					rb = errors.Join(rb, s.changeTunnel(context.Background(), false))
-				}
-				return errors.Join(e, rb)
+				return errors.Join(e, undo.run(context.Background()))
 			}
 			return nil
 		}, response)
 		if err == nil {
-			s.recordAcceptedSubscriptionMetadata(next)
-		} else if change.tunnel && !next.TUNEnabled && s.isRunning() {
+			s.recordAcceptedSubscriptionMetadata(plan.next)
+		} else if plan.diff.tunnel && !plan.next.TUNEnabled && s.isRunning() {
 			err = errors.Join(err, s.stopLocked(context.Background()))
 		}
-	case wasRunning:
+		return err
+
+	case settingsActionHotUpdate:
 		s.stateMu.Lock()
 		prevNode := s.lastNode
 		s.stateMu.Unlock()
-		if change.mode {
-			err = s.mihomo.SetMode(ctx, next.Mode)
+		var undo rollbackStack
+		var err error
+		if plan.diff.mode {
+			undo.push(func(rbCtx context.Context) error { return s.mihomo.SetMode(rbCtx, plan.prev.Mode) })
+			err = s.mihomo.SetMode(ctx, plan.next.Mode)
 		}
-		if err == nil && change.selection {
-			target := StrategyTargets[next.Strategy]
-			if next.Strategy == "manual" {
-				target = next.SelectedNode
+		if err == nil && plan.diff.selection {
+			target := StrategyTargets[plan.next.Strategy]
+			if plan.next.Strategy == "manual" {
+				target = plan.next.SelectedNode
 			}
-			err = s.mihomo.applySelection(ctx, next, s.tracker.beforeNodeChange(target))
+			undo.push(func(rbCtx context.Context) error { return s.mihomo.applySelection(rbCtx, plan.prev, nil) })
+			err = s.mihomo.applySelection(ctx, plan.next, s.tracker.beforeNodeChange(target))
 		}
-		proxyApplied := false
-		if err == nil && change.proxy {
-			if next.SystemProxyEnabled {
+		if err == nil && plan.diff.proxy {
+			if plan.next.SystemProxyEnabled {
 				err = s.enableSystemProxy(ctx, s.mihomo.Ports().MixedPort, true)
 			} else {
 				err = s.disableSystemProxy(ctx)
 			}
-			proxyApplied = err == nil
+			if err == nil {
+				if plan.prev.SystemProxyEnabled {
+					undo.push(func(context.Context) error { return s.restorePreviousProxy() })
+				} else {
+					undo.push(func(rbCtx context.Context) error { return s.disableSystemProxy(rbCtx) })
+				}
+			}
 		}
 		if err == nil {
 			err = commit()
 		}
-		if err == nil && change.selection && next.CloseConnectionsOnNodeSwitch {
+		if err == nil && plan.diff.selection && plan.next.CloseConnectionsOnNodeSwitch {
 			_ = s.mihomo.CloseGroupConnections(ctx, s.switchCloseTargets(nil, prevNode)...)
 			_ = s.mihomo.FlushDNSCache(ctx)
 		}
 		if err != nil {
-			rollback, done := context.WithTimeout(context.Background(), 5*time.Second)
+			rollbackCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
 			defer done()
-			if proxyApplied {
-				if prev.SystemProxyEnabled {
-					err = errors.Join(err, s.restorePreviousProxy())
-				} else {
-					err = errors.Join(err, s.disableSystemProxy(rollback))
-				}
-			}
-			if change.mode {
-				err = errors.Join(err, s.mihomo.SetMode(rollback, prev.Mode))
-			}
-			if change.selection {
-				err = errors.Join(err, s.mihomo.applySelection(rollback, prev, nil))
-			}
+			err = errors.Join(err, undo.run(rollbackCtx))
 		}
-	case intent == "easy-start":
-		err = s.startCandidateLocked(ctx, startupSubscription, &next, true)
+		return err
+
+	case settingsActionEasyStart:
+		return s.startCandidateWithCommitLocked(ctx, startupSubscription, &plan.next, commit, true)
+
 	default:
-		err = commit()
+		return commit()
 	}
-	if err != nil {
-		return AppSnapshot{}, err
-	}
-	if prev.DelayTestTarget != next.DelayTestTarget || prev.DelayTestTimeoutMs != next.DelayTestTimeoutMs {
-		s.cancelDelayTestsLocked()
-		s.mihomo.ConfigureDelayTest(next.DelayTestTarget, next.DelayTestTimeoutMs)
-	}
-	if change.source || in.SubscriptionURL != nil {
-		s.reconcileSubscriptionFiles(prev, next)
-		s.reconcileUserinfoCacheLocked(next)
-	}
-	if wasRunning && (change.networkChanged()) {
-		s.clearNetworkOverview()
-	}
-	if change.source {
-		s.bumpSubscriptionRevision()
-	} else if prev.SubscriptionRefreshIntervalHours != next.SubscriptionRefreshIntervalHours {
-		s.triggerScheduleReset()
-	}
-	if prev.MenuBarDisplay != next.MenuBarDisplay || prev.ThemePreference != next.ThemePreference ||
-		prev.CloseBehavior != next.CloseBehavior || prev.DesktopPetEnabled != next.DesktopPetEnabled ||
-		change.lan || change.port || change.proxy || change.adBlock {
-		s.notifyDesktop()
-	}
-	s.notifySettingsChanged(next)
-	return s.ReadSnapshot(ctx)
 }
 
 func (s *Service) stopByUserLocked(ctx context.Context) error {
@@ -1085,8 +1261,8 @@ func (s *Service) prepareUpdate(ctx context.Context, targetVersion string) error
 		return err
 	}
 	s.cancelAllOps()
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	if err := s.checkMutation(); err != nil {
 		return err
 	}
@@ -1123,8 +1299,8 @@ func (s *Service) setInstallingDone() {
 }
 
 func (s *Service) cancelUpdate(ctx context.Context) error {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	r := s.updateResume
 	if r == nil {
 		return nil

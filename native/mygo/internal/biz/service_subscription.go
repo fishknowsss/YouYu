@@ -16,12 +16,16 @@ func (s *Service) cancelSubscriptionLocked() {
 	}
 }
 
-func (s *Service) triggerScheduleReset() {
-	s.cancelSubscriptionLocked()
+func (s *Service) signalScheduleReset() {
 	select {
 	case s.schedReset <- struct{}{}:
 	default:
 	}
+}
+
+func (s *Service) triggerScheduleResetLocked() {
+	s.cancelSubscriptionLocked()
+	s.signalScheduleReset()
 }
 
 func (s *Service) canScheduleRefresh() bool {
@@ -31,8 +35,8 @@ func (s *Service) canScheduleRefresh() bool {
 }
 
 func (s *Service) refreshScheduled() {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	select {
 	case <-s.schedReset:
 		return
@@ -94,7 +98,7 @@ func (s *Service) fetchSubscriptionLocked(parent context.Context, address string
 	if receipt != nil && receipt.cachePath != filepath.Join(s.mihomo.workDir(), subscriptionCacheName(address)) {
 		receipt = nil
 	}
-	s.opMu.Unlock()
+	s.lifecycleMu.Unlock()
 	proxyURL := s.proxyURL()
 	if proxyURL == "" {
 		if reader, ok := s.platform.(systemProxyReader); ok {
@@ -102,7 +106,7 @@ func (s *Service) fetchSubscriptionLocked(parent context.Context, address string
 		}
 	}
 	response, err := fetchSubscription(ctx, address, receipt, proxyURL)
-	s.opMu.Lock()
+	s.lifecycleMu.Lock()
 	if s.subscriptionCancel == &cancel {
 		s.subscriptionCancel = nil
 	}
@@ -152,10 +156,24 @@ func (s *Service) refreshLoadedSubscriptionLocked(ctx context.Context) error {
 	return nil
 }
 
+func (s *Service) commitSubscriptionSettings(target AppSettings) (AppSettings, error) {
+	subs := cloneSubscriptionProfiles(target.Subscriptions)
+	activeID := target.ActiveSubscriptionID
+	localURL := target.LocalSubscriptionURL
+	_, updated, err := s.commitLocalSettings(func(cur AppSettings) (AppSettings, error) {
+		merged := cloneSettings(cur)
+		merged.Subscriptions = cloneSubscriptionProfiles(subs)
+		merged.ActiveSubscriptionID = activeID
+		merged.LocalSubscriptionURL = localURL
+		return normalizeSettings(merged, currentSettingsVersion), nil
+	}, nil)
+	return updated, err
+}
+
 func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionProfileInput) (AppSnapshot, error) {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
-	s.cancelAutomaticLocked()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	s.cancelAutomatic()
 
 	if err := s.checkMutation(); err != nil {
 		return AppSnapshot{}, err
@@ -292,10 +310,16 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 		if prev.EffectiveSourceFingerprint() != firstFP || next.SubscriptionURL != address {
 			return AppSnapshot{}, context.Canceled
 		}
-		s.cancelAutomaticLocked()
+		s.cancelAutomatic()
 	}
 
-	commit := func() error { return s.settings.save(next) }
+	commit := func() error {
+		updated, err := s.commitSubscriptionSettings(next)
+		if err == nil {
+			next = updated
+		}
+		return err
+	}
 	if wasRunning && subChanged {
 		source := refreshSubscription
 		if next.ManualNodeLinks() != "" {
@@ -323,9 +347,9 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 }
 
 func (s *Service) selectSubscriptionProfile(ctx context.Context, id string) (AppSnapshot, error) {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
-	s.cancelAutomaticLocked()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	s.cancelAutomatic()
 
 	if err := s.checkMutation(); err != nil {
 		return AppSnapshot{}, err
@@ -381,10 +405,16 @@ func (s *Service) selectSubscriptionProfile(ctx context.Context, id string) (App
 		if prev.EffectiveSourceFingerprint() != firstFP || next.SubscriptionURL != address {
 			return AppSnapshot{}, context.Canceled
 		}
-		s.cancelAutomaticLocked()
+		s.cancelAutomatic()
 	}
 
-	commit := func() error { return s.settings.save(next) }
+	commit := func() error {
+		updated, err := s.commitSubscriptionSettings(next)
+		if err == nil {
+			next = updated
+		}
+		return err
+	}
 	if wasRunning && subChanged {
 		source := refreshSubscription
 		if next.ManualNodeLinks() != "" {
@@ -408,9 +438,9 @@ func (s *Service) selectSubscriptionProfile(ctx context.Context, id string) (App
 }
 
 func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (AppSnapshot, error) {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
-	s.cancelAutomaticLocked()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	s.cancelAutomatic()
 
 	if err := s.checkMutation(); err != nil {
 		return AppSnapshot{}, err
@@ -479,12 +509,18 @@ func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (App
 			if prev.EffectiveSourceFingerprint() != firstFP || next.SubscriptionURL != address {
 				return AppSnapshot{}, context.Canceled
 			}
-			s.cancelAutomaticLocked()
+			s.cancelAutomatic()
 			subChanged = prev.EffectiveSourceFingerprint() != next.EffectiveSourceFingerprint()
 		}
 	}
 
-	commit := func() error { return s.settings.save(next) }
+	commit := func() error {
+		updated, err := s.commitSubscriptionSettings(next)
+		if err == nil {
+			next = updated
+		}
+		return err
+	}
 	switch {
 	case wasRunning && subChanged && !next.HasActiveSource():
 		if err := s.stopLocked(ctx); err != nil {

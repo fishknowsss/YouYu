@@ -30,7 +30,7 @@ type nodeTestRun struct {
 	cancel func()
 }
 
-func (s *Service) hasNodeTestsLocked() bool {
+func (s *Service) hasNodeTestsOpsLocked() bool {
 	for name, run := range s.nodeTests {
 		if run.ctx.Err() != nil {
 			delete(s.nodeTests, name)
@@ -39,30 +39,39 @@ func (s *Service) hasNodeTestsLocked() bool {
 	return len(s.nodeTests) > 0
 }
 
-func (s *Service) cancelDelayTestsLocked() {
-	s.cancelAutomaticLocked()
+func (s *Service) cancelDelayTests() {
+	var cancels []func()
+	s.opsMu.Lock()
+	if s.autoCancel != nil {
+		cancels = append(cancels, *s.autoCancel)
+		s.autoCancel = nil
+	}
 	for _, run := range s.nodeTests {
-		run.cancel()
+		cancels = append(cancels, run.cancel)
 	}
 	clear(s.nodeTests)
+	s.opsMu.Unlock()
+	for _, fn := range cancels {
+		fn()
+	}
 }
 
-// Register before releasing opMu, then never hold it across a probe.
+// Register before releasing lifecycleMu, then never hold it across a probe.
 func (s *Service) beginNodeTest(parent context.Context, name string, req *OperationRequest) (context.Context, func(), error) {
 	ctx, cancel := s.withOperation(parent, req)
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	if err := s.registerNodeTest(ctx, name, cancel); err != nil {
 		cancel()
 		return nil, nil, err
 	}
 	return ctx, func() {
 		cancel()
-		s.opMu.Lock()
+		s.opsMu.Lock()
 		if run := s.nodeTests[name]; run != nil && run.ctx == ctx {
 			delete(s.nodeTests, name)
 		}
-		s.opMu.Unlock()
+		s.opsMu.Unlock()
 	}, nil
 }
 
@@ -79,7 +88,9 @@ func (s *Service) registerNodeTest(ctx context.Context, name string, cancel func
 	if sleeping || !s.isRunning() {
 		return errors.New("请先连接代理")
 	}
-	if s.autoCancel != nil || s.hasNodeTestsLocked() && (name == "" || s.nodeTests[""] != nil || s.nodeTests[name] != nil || len(s.nodeTests) >= delayTestConcurrency) {
+	s.opsMu.Lock()
+	defer s.opsMu.Unlock()
+	if s.autoCancel != nil || s.hasNodeTestsOpsLocked() && (name == "" || s.nodeTests[""] != nil || s.nodeTests[name] != nil || len(s.nodeTests) >= delayTestConcurrency) {
 		return errDelayBusy
 	}
 	if s.nodeTests == nil {

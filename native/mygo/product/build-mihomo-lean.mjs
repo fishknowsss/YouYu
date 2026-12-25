@@ -298,7 +298,7 @@ try {
     [
       'connections.go',
       'r.Get("/", getConnections)',
-      'r.Get("/summary", getConnectionSummary)\n\tr.Get("/route", getProbeRoute)\n\tr.Get("/preview", desktopConnectionHandler(true))\n\tr.Get("/desktop", desktopConnectionHandler(false))'
+      'r.Get("/summary", getConnectionSummary)\n\tr.Get("/route", getProbeRoute)\n\tr.Get("/preview", desktopConnectionHandler(true))\n\tr.Get("/desktop", desktopConnectionHandler(false))\n\tr.Delete("/group", deleteConnectionsByGroup)'
     ]
   ]) {
     patchSource('hub/route/' + file, [anchor, anchor + '\n\t' + extra]);
@@ -325,7 +325,7 @@ try {
     'YouYu adds compact group, node and versioned HTTP provider views in hub/route/youyu_catalog.go.',
     'URL tests follow request cancellation in hub/route/proxies.go and adapter/adapter.go.',
     'YouYu adds POST /bandwidth and /region beside the proxy delay routes in hub/route/proxies.go and provider.go.',
-    'YouYu adds summary, single-route, top-24 preview and desktop detail reads in hub/route/connections.go and youyu_connections.go.',
+    'YouYu adds summary, single-route, top-24 preview, desktop detail reads and DELETE /connections/group in hub/route/connections.go and youyu_connections.go.',
     'tunnel/youyu_routes.go indexes groups on UpdateProxies. tunnel/statistic/manager.go exposes the active map count, samples 60 seconds of local rates and adjusts the managed memory target on its existing tick.',
     'tunnel/tunnel.go records final TCP group failures using tunnel/youyu_health.go. A fixed hint wakes the desktop on a burst. No destination is retained.',
     'Source and local TLS tests are in hub/route/youyu_bandwidth*.go.',
@@ -356,7 +356,7 @@ try {
       '-mod=readonly',
       '-trimpath',
       '-run',
-      '^TestYouYu(Bandwidth|ExitRegion|Policy|Release|WireGuard|DialFailures|Connections|Memory)$',
+      '^TestYouYu(Bandwidth|ExitRegion|Policy|Release|WireGuard|DialFailures|Connections.*|Memory)$',
       './hub/route',
       './tunnel',
       './tunnel/statistic',

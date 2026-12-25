@@ -89,7 +89,7 @@ func (m *MihomoProcess) pruneSubscriptions(before, after AppSettings) error {
 	return m.pruneSubscriptionFiles(before, after, cleanupCommitted)
 }
 
-// Called under opMu. Never unlink an active rollback image, including when
+// Called under lifecycleMu. Never unlink an active rollback image, including when
 // the response to the rollback request was lost and the active image is unknown.
 func (m *MihomoProcess) pruneSubscriptionFiles(before, after AppSettings, mode cleanupMode) error {
 	keep := subscriptionFiles(after)

@@ -129,9 +129,9 @@ func TestLiveSubscriptionDraftFailureRefreshAndRollback(t *testing.T) {
 	}
 	body.Store(bad)
 	refused := errors.New("settings unavailable")
-	s.opMu.Lock()
+	s.lifecycleMu.Lock()
 	err = s.reloadSubscription(t.Context(), st, nil, refreshSubscription, func() error { return refused }, nil)
-	s.opMu.Unlock()
+	s.lifecycleMu.Unlock()
 	if !errors.Is(err, refused) || !s.isRunning() {
 		t.Fatal("rejected transaction failed to roll back", err)
 	}
@@ -370,8 +370,8 @@ func TestQuotaSnapshotsDuringRefresh(t *testing.T) {
 	}
 	at := time.Now()
 	accept := func(total int64) {
-		s.opMu.Lock()
-		defer s.opMu.Unlock()
+		s.lifecycleMu.Lock()
+		defer s.lifecycleMu.Unlock()
 		s.mihomo.mu.Lock()
 		s.mihomo.lastAcceptedMeta = &subscriptionAcceptedMeta{sourceKey: source, userinfo: &SubscriptionUserinfo{Total: &total}, fetched: true, at: at}
 		s.mihomo.mu.Unlock()

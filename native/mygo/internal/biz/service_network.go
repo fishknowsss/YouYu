@@ -158,8 +158,8 @@ func (s *Service) networkEvents(ctx context.Context) func(string) {
 			applied = line
 			return
 		}
-		s.opMu.Lock()
-		defer s.opMu.Unlock()
+		s.lifecycleMu.Lock()
+		defer s.lifecycleMu.Unlock()
 		if ctx.Err() != nil || s.closing.Load() || !s.isRunning() {
 			return
 		}
@@ -218,7 +218,7 @@ func (s *Service) rebindProxy(ctx context.Context) error {
 func (s *Service) rebindLocked(ctx context.Context) error {
 	opCtx, done := s.withOperation(ctx, nil)
 	defer done()
-	s.cancelAutomaticLocked()
+	s.cancelAutomatic()
 	s.mihomo.resetNodes()
 	s.clearNetworkOverview()
 	defer s.notifyDesktop()
@@ -255,16 +255,16 @@ func (s *Service) stopNetworkWatch() {
 }
 
 func (s *Service) prepareSleep(ctx context.Context) {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	s.stateMu.Lock()
 	s.sleeping = true
 	s.stateMu.Unlock()
-	s.cancelDelayTestsLocked()
+	s.cancelDelayTests()
 	s.mihomo.cacheMu.Lock()
 	s.mihomo.cancelMeasurementsLocked()
 	s.mihomo.cacheMu.Unlock()
-	s.triggerScheduleReset()
+	s.triggerScheduleResetLocked()
 	if s.isRunning() {
 		if err := errors.Join(s.tracker.Flush(ctx), s.flushTraffic()); err != nil {
 			s.recordError(errors.New("休眠前无法保存流量记录"))
@@ -290,10 +290,10 @@ func (s *Service) tryCheckTunnelHealth(ctx context.Context) {
 	if !due || !s.isRunning() {
 		return
 	}
-	if !s.opMu.TryLock() {
+	if !s.lifecycleMu.TryLock() {
 		return
 	}
-	defer s.opMu.Unlock()
+	defer s.lifecycleMu.Unlock()
 	s.stateMu.Lock()
 	if !s.lastTunHealthAt.IsZero() && time.Since(s.lastTunHealthAt) < tunnelHealthCheckInterval {
 		s.stateMu.Unlock()
@@ -307,8 +307,8 @@ func (s *Service) tryCheckTunnelHealth(ctx context.Context) {
 }
 
 func (s *Service) checkNetworkHealth(ctx context.Context, afterWake bool) {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	s.checkNetworkHealthLocked(ctx, afterWake)
 }
 
@@ -322,14 +322,14 @@ func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) 
 	}
 	s.stateMu.Unlock()
 	if afterWake && sleeping {
-		s.triggerScheduleReset()
+		s.triggerScheduleResetLocked()
 	}
 	if recovering || installing || sleeping && !afterWake || s.closing.Load() || !s.isRunning() {
 		return nil
 	}
 	var err error
 	if afterWake {
-		s.cancelAutomaticLocked()
+		s.cancelAutomatic()
 		s.mihomo.resetNodes()
 		if err = s.mihomo.FlushDNSCache(ctx); err != nil && ctx.Err() == nil {
 			_, err = s.mihomo.readStats(ctx, false)

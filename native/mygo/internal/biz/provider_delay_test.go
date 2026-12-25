@@ -203,7 +203,7 @@ func TestLiveSingleDelayDoesNotBlockOtherActions(t *testing.T) {
 
 func TestCancelQueuedDelayBeforeServiceUnlocks(t *testing.T) {
 	s := &Service{activeOps: make(map[string]*context.CancelFunc)}
-	s.opMu.Lock()
+	s.lifecycleMu.Lock()
 	result := make(chan error, 1)
 	go func() {
 		_, _, err := s.beginNodeTest(t.Context(), "JP", &OperationRequest{RequestID: "queued"})
@@ -218,14 +218,14 @@ func TestCancelQueuedDelayBeforeServiceUnlocks(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			s.opMu.Unlock()
+			s.lifecycleMu.Unlock()
 			<-result
 			t.Fatal("queued request was not cancellable")
 		}
 		time.Sleep(time.Millisecond)
 	}
 	canceled := s.CancelOperation("queued")
-	s.opMu.Unlock()
+	s.lifecycleMu.Unlock()
 	if err := <-result; !canceled || !errors.Is(err, context.Canceled) || len(s.nodeTests) != 0 {
 		t.Fatal("queued probe started after cancellation", err)
 	}

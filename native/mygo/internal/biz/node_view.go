@@ -50,7 +50,7 @@ func (m *MihomoProcess) readableCatalog(ctx context.Context) (catalogRead, error
 	}
 }
 
-// Service.opMu serializes writers. Cancel old probes before touching the
+// Service.lifecycleMu serializes writers. Cancel old probes before touching the
 // live route but retain the last committed measurements if the swap fails.
 func (m *MihomoProcess) beginReplacement() {
 	m.cacheMu.Lock()

@@ -553,9 +553,9 @@ func TestServiceSnapshotRateAndNetworkOverviewLifecycle(t *testing.T) {
 	svc.mihomo.cmd = nil
 	svc.mihomo.ports = RuntimePorts{}
 	svc.mihomo.mu.Unlock()
-	svc.opMu.Lock()
+	svc.lifecycleMu.Lock()
 	_ = svc.stopLocked(context.Background())
-	svc.opMu.Unlock()
+	svc.lifecycleMu.Unlock()
 
 	stopped, err := svc.ReadSnapshot(context.Background())
 	if err != nil {

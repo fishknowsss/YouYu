@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -358,11 +357,11 @@ func TestBuildProductTrayItems(t *testing.T) {
 		"登录时启动",
 		"检查更新…",
 		"设置…",
+		"网络修复…",
+		"---",
+		"打开界面",
+		"退出 YouYu",
 	}
-	if runtime.GOOS == "windows" {
-		wantLabels = append(wantLabels, "网络修复…")
-	}
-	wantLabels = append(wantLabels, "---", "打开界面", "退出 YouYu")
 	if !slices.Equal(labels, wantLabels) {
 		t.Fatalf("tray menu order = %v, want %v", labels, wantLabels)
 	}
@@ -400,8 +399,8 @@ func TestBuildProductTrayItems(t *testing.T) {
 	if !nodeMenu[3].Checked || nodeMenu[3].Label != "香港 01 · 42 ms · 最快" || nodeMenu[4].Label != "日本 01 · 120 ms" {
 		t.Fatal("missing checked node, fastest marker or measured delay")
 	}
-	if slices.ContainsFunc(items, func(it *mygo.MenuItem) bool { return it.Label == "网络修复…" }) != (runtime.GOOS == "windows") {
-		t.Fatal("platform-specific network repair missing or misplaced")
+	if !slices.ContainsFunc(items, func(it *mygo.MenuItem) bool { return it.Label == "网络修复…" }) {
+		t.Fatal("network repair action missing from main tray menu")
 	}
 }
 

@@ -468,9 +468,9 @@ func TestSystemProxyEnabledToggleAndDarwinTUNOnlyAvoidsRedundantCalls(t *testing
 	svc.mihomo.cmd = nil
 	svc.mihomo.ports = RuntimePorts{}
 	svc.mihomo.mu.Unlock()
-	svc.opMu.Lock()
+	svc.lifecycleMu.Lock()
 	err = svc.stopLocked(context.Background())
-	svc.opMu.Unlock()
+	svc.lifecycleMu.Unlock()
 	if err != nil {
 		t.Fatalf("stopLocked in TUN-only mode failed: %v", err)
 	}
@@ -529,9 +529,9 @@ func TestTUNOnlySubscriptionFallbackPrefersLocalMihomoProxy(t *testing.T) {
 		svc.mihomo.mu.Unlock()
 	})
 
-	svc.opMu.Lock()
+	svc.lifecycleMu.Lock()
 	_, _ = svc.fetchSubscriptionLocked(context.Background(), "https://sub.example.com/list")
-	svc.opMu.Unlock()
+	svc.lifecycleMu.Unlock()
 
 	if localProxyHits.Load() == 0 {
 		t.Fatal("TUN-only subscription fetch did not fall back to local running Mihomo proxy")

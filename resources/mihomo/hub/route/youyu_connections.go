@@ -266,3 +266,68 @@ func getProbeRoute(w http.ResponseWriter, r *http.Request) {
 	})
 	render.JSON(w, r, result)
 }
+
+func isDirectOrBuiltInChain(chain C.Chain) bool {
+	if len(chain) == 0 {
+		return true
+	}
+	for _, item := range chain {
+		switch strings.ToUpper(strings.TrimSpace(item)) {
+		case "DIRECT", "REJECT", "REJECT-DROP", "COMPATIBLE", "PASS":
+			return true
+		}
+	}
+	return false
+}
+
+func closeConnectionsByGroup(manager *statistic.Manager, groups []string) int {
+	targets := make(map[string]bool, len(groups))
+	for _, g := range groups {
+		if trimmed := strings.TrimSpace(g); trimmed != "" && !strings.EqualFold(trimmed, "DIRECT") {
+			targets[trimmed] = true
+		}
+	}
+	if len(targets) == 0 {
+		return 0
+	}
+	var matched []statistic.Tracker
+	manager.Range(func(t statistic.Tracker) bool {
+		info := t.Info()
+		if info == nil || isDirectOrBuiltInChain(info.Chain) {
+			return true
+		}
+		for _, item := range info.Chain {
+			if targets[item] {
+				matched = append(matched, t)
+				break
+			}
+		}
+		return true
+	})
+	for _, t := range matched {
+		_ = t.Close()
+	}
+	return len(matched)
+}
+
+func deleteConnectionsByGroupHandler(manager *statistic.Manager) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var groups []string
+		for _, raw := range r.URL.Query()["group"] {
+			if trimmed := strings.TrimSpace(raw); trimmed != "" {
+				groups = append(groups, trimmed)
+			}
+		}
+		if len(groups) == 0 {
+			render.Status(r, http.StatusBadRequest)
+			render.JSON(w, r, ErrBadRequest)
+			return
+		}
+		closed := closeConnectionsByGroup(manager, groups)
+		render.JSON(w, r, render.M{"closed": closed})
+	}
+}
+
+func deleteConnectionsByGroup(w http.ResponseWriter, r *http.Request) {
+	deleteConnectionsByGroupHandler(statistic.DefaultManager)(w, r)
+}

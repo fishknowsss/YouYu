@@ -58,17 +58,18 @@ type Service struct {
 	pendingCloudCopied  bool
 	cleanupAfterInstall bool
 
-	opMu              sync.Mutex // serializes lifecycle, settings, switch & wake mutations
+	lifecycleMu       sync.Mutex // serializes core, proxy, network, subscription, routing, repair, start/stop & reload
+	prefsMu           sync.Mutex // serializes pure local preference writes; lock order: lifecycleMu -> prefsMu
 	stateMu           sync.Mutex
 	status            string // "stopped" | "running" | "failed"
 	recoveryNeeded    bool
 	tunnelActive      bool
 	systemProxyActive bool
 	installing        bool
-	updateResume      *restartRecord // guarded by opMu
-	discardRestart    bool           // retry journal removal under opMu
+	updateResume      *restartRecord // guarded by lifecycleMu
+	discardRestart    bool           // retry journal removal under lifecycleMu
 	stopRequested     atomic.Bool
-	pendingStops      int // protected by stateMu while stop waits for opMu
+	pendingStops      int // protected by stateMu while stop waits for lifecycleMu
 	closing           atomic.Bool
 	lastError         string
 	errorCount        int
@@ -85,10 +86,10 @@ type Service struct {
 	startCancel  context.CancelFunc
 	activeOps    map[string]*context.CancelFunc
 	earlyCancels map[string]time.Time
-	nodeTests    map[string]*nodeTestRun // opMu, empty key denotes the batch
+	nodeTests    map[string]*nodeTestRun // guarded by opsMu; empty key denotes the batch
 
-	subscriptionCancel *context.CancelFunc // only while fetching outside opMu
-	autoCancel         *context.CancelFunc // guarded by opMu
+	subscriptionCancel *context.CancelFunc // only while fetching outside lifecycleMu
+	autoCancel         *context.CancelFunc // guarded by opsMu
 	selectionNoticeID  int
 	watchStop          context.CancelFunc // protected by opsMu
 	closeMu            sync.Mutex
@@ -173,8 +174,8 @@ func NewService(opts Options) (*Service, error) {
 		func(line string) { s.logs.Append(line) },
 		func(reason string) {
 			go func() {
-				s.opMu.Lock()
-				defer s.opMu.Unlock()
+				s.lifecycleMu.Lock()
+				defer s.lifecycleMu.Unlock()
 				// A stale exit notification must not stop a replacement core.
 				if s.closing.Load() || s.mihomo.IsRunning() {
 					return
@@ -231,9 +232,12 @@ func (s *Service) ConfirmInstallation() error {
 	if s == nil || s.settings == nil {
 		return nil
 	}
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
-	if err := s.settings.ConfirmUpgrade(); err != nil {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	s.prefsMu.Lock()
+	err := s.settings.ConfirmUpgrade()
+	s.prefsMu.Unlock()
+	if err != nil {
 		return err
 	}
 	if s.pendingCloudMarker {
@@ -278,8 +282,8 @@ func (s *Service) readRestartRecord() (*restartRecord, error) {
 // An unsuccessful replacement must leave the resume record for the previous
 // build. Run only after the desktop has acknowledged a usable main window.
 func (s *Service) ResumeAfterRestart(ctx context.Context) error {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	// A late mount must never consume the outgoing installer's handoff.
 	if s.closing.Load() || !s.restartPending || s.updateResume != nil || s.discardRestart {
 		return nil
@@ -423,10 +427,39 @@ func (s *Service) CurrentSettings() (AppSettings, error) {
 }
 
 func (s *Service) bumpSubscriptionRevision() {
-	s.triggerScheduleReset()
+	s.triggerScheduleResetLocked()
 	s.stateMu.Lock()
 	s.subRevision++
 	s.stateMu.Unlock()
+}
+
+// commitLocalSettings serializes settings read-modify-write under prefsMu.
+// Callers holding lifecycleMu must always keep lock order lifecycleMu -> prefsMu.
+func (s *Service) commitLocalSettings(mutate func(AppSettings) (AppSettings, error), afterSave func(before, after AppSettings)) (AppSettings, AppSettings, error) {
+	s.prefsMu.Lock()
+	defer s.prefsMu.Unlock()
+	before, err := s.settings.Read()
+	if err != nil {
+		return AppSettings{}, AppSettings{}, err
+	}
+	after, err := mutate(before)
+	if err != nil {
+		return AppSettings{}, AppSettings{}, err
+	}
+	if err := s.settings.save(after); err != nil {
+		return AppSettings{}, AppSettings{}, err
+	}
+	if afterSave != nil {
+		afterSave(before, after)
+	}
+	return before, after, nil
+}
+
+func (s *Service) applyDelayTestConfigIfChanged(before, after AppSettings) {
+	if before.DelayTestTarget != after.DelayTestTarget || before.DelayTestTimeoutMs != after.DelayTestTimeoutMs {
+		s.cancelDelayTests()
+		s.mihomo.ConfigureDelayTest(after.DelayTestTarget, after.DelayTestTimeoutMs)
+	}
 }
 
 func (s *Service) recordTraffic(up, down int64, node string, ms int64, now time.Time) {
@@ -453,12 +486,14 @@ func (s *Service) recordAcceptedSubscriptionMetadata(effective AppSettings) {
 	if err != nil {
 		s.logs.Append("套餐信息暂未保存，将重试")
 	}
+	if meta.userinfo == nil {
+		meta.userinfo = s.userinfoCache.Get(meta.sourceKey)
+	}
+	s.prefsMu.Lock()
+	defer s.prefsMu.Unlock()
 	st, err := s.settings.Read()
 	if err != nil {
 		return
-	}
-	if meta.userinfo == nil {
-		meta.userinfo = s.userinfoCache.Get(meta.sourceKey)
 	}
 	changed := false
 	for i := range st.Subscriptions {
@@ -582,8 +617,11 @@ func (s *Service) closeService(repair bool) error {
 		return nil
 	}
 	s.cancelAllOps()
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	// Drain any pure-local preference write that entered before closing was observed.
+	s.prefsMu.Lock()
+	s.prefsMu.Unlock()
 	resume := repair && s.canResume(context.Background())
 	err := s.stopLocked(context.Background())
 	if err == nil {
@@ -793,8 +831,8 @@ func (s *Service) restoreNetworkState(ctx context.Context, forceProxyRestore boo
 
 // AutoConnect runs once per ordinary launch. Repair and update own their restart decision.
 func (s *Service) AutoConnect(ctx context.Context) error {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	if s.restartPending || s.stopRequested.Load() || s.checkMutation() != nil || s.isRunning() {
 		return nil
 	}
@@ -818,8 +856,12 @@ func (s *Service) startFromLocked(ctx context.Context, source subscriptionSource
 	return s.startCandidateLocked(ctx, source, nil, false)
 }
 
-// Commit the draft only after the listener, tunnel and system proxy accept it.
 func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionSource, draft *AppSettings, interactive bool) error {
+	return s.startCandidateWithCommitLocked(ctx, source, draft, nil, interactive)
+}
+
+// Commit the draft only after the listener, tunnel and system proxy accept it.
+func (s *Service) startCandidateWithCommitLocked(ctx context.Context, source subscriptionSource, draft *AppSettings, commit func() error, interactive bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -915,7 +957,13 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 		err = ctx.Err()
 	}
 	if err == nil && draft != nil {
-		err = s.settings.save(*draft)
+		if commit != nil {
+			err = commit()
+		} else {
+			s.prefsMu.Lock()
+			err = s.settings.save(*draft)
+			s.prefsMu.Unlock()
+		}
 	}
 	if err != nil {
 		return errors.Join(err, s.stopLocked(context.Background()))
@@ -929,7 +977,7 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 	s.stateMu.Unlock()
 	admitted = true
 	s.recordAcceptedSubscriptionMetadata(settings)
-	if draft != nil {
+	if draft != nil && commit == nil {
 		s.notifySettingsChanged(*draft)
 	}
 	s.startNetworkWatch()
@@ -937,7 +985,7 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 	if source == refreshSubscription {
 		s.bumpSubscriptionRevision()
 	} else {
-		s.triggerScheduleReset()
+		s.triggerScheduleResetLocked()
 	}
 	return nil
 }
@@ -986,7 +1034,7 @@ func (s *Service) applyTunnel(ctx context.Context, op string, enable bool) error
 }
 
 func (s *Service) stopLocked(ctx context.Context) error {
-	s.cancelDelayTestsLocked()
+	s.cancelDelayTests()
 	s.stopNetworkWatch()
 	defer s.notifyDesktop()
 	s.stateMu.Lock()
@@ -1033,6 +1081,6 @@ func (s *Service) stopLocked(ctx context.Context) error {
 		s.lastNetwork = NetworkOverview{}
 	}
 	s.stateMu.Unlock()
-	s.triggerScheduleReset()
+	s.triggerScheduleResetLocked()
 	return errors.Join(err, journalErr)
 }

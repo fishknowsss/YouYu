@@ -33,6 +33,22 @@ func TestTrayTUNCheckboxInMainMenu(t *testing.T) {
 	}
 }
 
+func TestTrayRepairActionInMainMenuOnly(t *testing.T) {
+	isRepair := func(item *mygo.MenuItem) bool { return item.Label == "网络修复…" }
+	v := traySnapshotView{Status: "running", Mode: "rule"}
+	items := buildProductTrayItems(&Desktop{}, v)
+	index := slices.IndexFunc(items, isRepair)
+	if index < 0 {
+		t.Fatal("main tray menu missing 网络修复… action")
+	}
+	if items[index].Click == nil {
+		t.Fatalf("main tray menu 网络修复… missing Click handler: %+v", items[index])
+	}
+	if slices.ContainsFunc(buildQuickMenu(&Desktop{}, v, true), isRepair) {
+		t.Fatal("pet quick menu must not include 网络修复… action")
+	}
+}
+
 func TestTrayIgnoresStaleDelaysAndKeepsNumberedRegions(t *testing.T) {
 	snap := biz.AppSnapshot{CurrentNode: "HK001", Nodes: []biz.ProxyNode{
 		{Name: "HK001", Delay: 1, TestState: "testing", Active: true},
@@ -44,8 +60,9 @@ func TestTrayIgnoresStaleDelaysAndKeepsNumberedRegions(t *testing.T) {
 	if view.CurrentDelay != 0 || view.FastestName != "us101" || len(view.Nodes) != len(snap.Nodes) {
 		t.Fatalf("stale delay affected current or fastest node: %+v", view)
 	}
+	regionOrder := biz.RegionGroups()
 	for i, n := range view.Nodes {
-		if region := trayRegionOrder[n.region].Key; region != []string{"hk", "us", "other"}[i/2] {
+		if region := regionOrder[n.region].Key; region != []string{"hk", "us", "other"}[i/2] {
 			t.Fatalf("unexpected region %s for %s", region, n.Name)
 		}
 	}
@@ -158,7 +175,7 @@ func TestTrayRetainsAllFavoritesAndRegionsBeyondLimit(t *testing.T) {
 		if n.Name == "香港 44" {
 			foundSelected = true
 		}
-		switch extractNodeRegion(n.Name).GroupKey {
+		switch biz.MatchNodeRegion(n.Name).Group {
 		case "hk":
 			hkCount++
 		case "jp":
@@ -429,10 +446,10 @@ func TestTrayRegionMatcherCaseSensitivityAndDedicatedLines(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		got := extractNodeRegion(tc.node)
-		if got.Code != tc.wantCode || got.GroupKey != tc.wantGroup {
-			t.Errorf("extractNodeRegion(%q) = {Code:%q, GroupKey:%q}, want {Code:%q, GroupKey:%q}",
-				tc.node, got.Code, got.GroupKey, tc.wantCode, tc.wantGroup)
+		got := biz.MatchNodeRegion(tc.node)
+		if got.MenuCode != tc.wantCode || got.Group != tc.wantGroup {
+			t.Errorf("MatchNodeRegion(%q) = {MenuCode:%q, Group:%q}, want {MenuCode:%q, Group:%q}",
+				tc.node, got.MenuCode, got.Group, tc.wantCode, tc.wantGroup)
 		}
 	}
 }

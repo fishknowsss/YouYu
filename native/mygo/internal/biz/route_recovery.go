@@ -89,11 +89,11 @@ func (s *Service) recoverReleaseDial(stats controllerStats, node string) {
 }
 
 func (s *Service) recoverRelease(x releaseTransfer, failedAt int64) {
-	if !s.opMu.TryLock() {
+	if !s.lifecycleMu.TryLock() {
 		return
 	}
-	defer s.opMu.Unlock()
-	if s.autoCancel != nil || s.closing.Load() || !s.isRunning() {
+	defer s.lifecycleMu.Unlock()
+	if s.hasAutoCancel() || s.closing.Load() || !s.isRunning() {
 		return
 	}
 	s.stateMu.Lock()
@@ -231,11 +231,11 @@ func (m *MihomoProcess) markFailed(generation uint64, node string) {
 // first try the active proxy itself. Background failover changes new dials
 // only, without persisting a manual choice or closing healthy streams.
 func (s *Service) recoverFailedRoute(node string, at int64, jitter ...bool) {
-	if !s.opMu.TryLock() {
+	if !s.lifecycleMu.TryLock() {
 		return
 	}
-	defer s.opMu.Unlock()
-	if s.autoCancel != nil || s.closing.Load() || !s.isRunning() {
+	defer s.lifecycleMu.Unlock()
+	if s.hasAutoCancel() || s.closing.Load() || !s.isRunning() {
 		return
 	}
 	s.stateMu.Lock()
