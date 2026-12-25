@@ -187,6 +187,26 @@ describe('desktop business API', () => {
     expect(call).toHaveBeenLastCalledWith('getSnapshot', []);
   });
 
+  it('keeps a required refresh when the earlier write settles just before a stale newer reply', async () => {
+    const newer = deferred();
+    const call = vi
+      .fn()
+      .mockResolvedValueOnce({ traffic: {}, favoriteNodes: ['A'] })
+      .mockReturnValueOnce(newer.promise)
+      .mockResolvedValue({ traffic: {}, favoriteNodes: ['A'] });
+    const api = liveBusiness(call, dispose);
+    const receive = vi.fn();
+    api.onSnapshotUpdated(receive);
+    const first = api.toggleFavoriteNode('A');
+    const second = api.selectNode('B');
+    await first;
+    newer.resolve({ traffic: {}, favoriteNodes: [] });
+    await second;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(receive.mock.lastCall?.[0].favoriteNodes).toEqual(['A']);
+    expect(call).toHaveBeenCalledTimes(3);
+  });
+
   it('marks dirty and refreshes when any non-getSnapshot write settles out of order', async () => {
     const slowWrite = deferred();
     const call = vi

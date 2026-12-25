@@ -102,7 +102,10 @@ export function liveBusiness(
       // Any write settling out of order may have mutated backend state after a
       // newer reply won; refresh once in-flight calls drain. Explicitly
       // canceled node-test batches clear nodeRequest and need no extra read.
-      if (token !== latest && name !== 'getSnapshot') dirty = true;
+      if (token !== latest && name !== 'getSnapshot') {
+        externalChange = ++change;
+        dirty = true;
+      }
       return value;
     } finally {
       inFlight.delete(pending);

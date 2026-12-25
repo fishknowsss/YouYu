@@ -2,6 +2,7 @@ export type AppSnapshotStore<Snapshot> = {
   mount: () => void;
   unmount: () => void;
   isMounted: () => boolean;
+  isCurrent: (source: Snapshot) => boolean;
   getSnapshot: () => Snapshot;
   getGeneration: () => number;
   commit: (next: Snapshot, expectedGeneration?: number) => boolean;
@@ -11,9 +12,11 @@ export type AppSnapshotStore<Snapshot> = {
 export function createAppSnapshotStore<Snapshot>(
   initialSnapshot: Snapshot,
   onCommit: (snapshot: Snapshot) => void,
-  onPatch = onCommit
+  onPatch = onCommit,
+  reconcile?: (current: Snapshot, next: Snapshot) => Snapshot
 ): AppSnapshotStore<Snapshot> {
   let snapshot = initialSnapshot;
+  let source = initialSnapshot;
   let generation = 0;
   let mounted = false;
 
@@ -21,8 +24,9 @@ export function createAppSnapshotStore<Snapshot>(
     if (!mounted) return false;
     if (expectedGeneration !== undefined && generation !== expectedGeneration) return false;
     generation += 1;
-    snapshot = next;
-    onCommit(next);
+    source = next;
+    snapshot = reconcile ? reconcile(snapshot, next) : next;
+    onCommit(snapshot);
     return true;
   }
 
@@ -34,12 +38,14 @@ export function createAppSnapshotStore<Snapshot>(
       mounted = false;
     },
     isMounted: () => mounted,
+    isCurrent: (next) => mounted && (source === next || snapshot === next),
     getSnapshot: () => snapshot,
     getGeneration: () => generation,
     commit,
     patch(patch) {
       if (!mounted) return;
-      snapshot = { ...snapshot, ...patch };
+      const next = { ...snapshot, ...patch };
+      snapshot = reconcile ? reconcile(snapshot, next) : next;
       onPatch(snapshot);
     }
   };

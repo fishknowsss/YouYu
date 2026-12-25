@@ -44,6 +44,7 @@ func updateState() desktopUpdateState {
 
 func setUpdate(state desktopUpdateState) {
 	updates.mu.Lock()
+	state.Revision = updates.state.Revision + 1
 	updates.state = state
 	updates.mu.Unlock()
 	select {
@@ -131,6 +132,24 @@ var (
 
 func manageUpdate(ctx context.Context, apply bool) error { return checkOrInstall(ctx, apply, false) }
 
+// Pair registration with closeForExit's cancellation under the same lock.
+// The caller holds updates.op until finish has released the cancel handle.
+func beginUpdateTask(parent context.Context) (context.Context, func(), error) {
+	updates.mu.Lock()
+	defer updates.mu.Unlock()
+	if core.quitPending.Load() || service.closing.Load() {
+		return nil, nil, errors.New("正在退出，请稍候")
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
+	updates.cancel = cancel
+	return ctx, func() {
+		cancel()
+		updates.mu.Lock()
+		updates.cancel = nil
+		updates.mu.Unlock()
+	}, nil
+}
+
 func checkOrInstall(ctx context.Context, apply, background bool) error {
 	if !updates.op.TryLock() {
 		return nil
@@ -176,11 +195,11 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 	}
 
 	if !apply {
-		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-		updates.mu.Lock()
-		updates.cancel = cancel
-		updates.mu.Unlock()
-		defer func() { cancel(); updates.mu.Lock(); updates.cancel = nil; updates.mu.Unlock() }()
+		checkCtx, finish, err := beginUpdateTask(ctx)
+		if err != nil {
+			return err
+		}
+		defer finish()
 
 		client := newUpdateClient(updatePublicKey, biz.UpdateChannel(), engine.MixedPort())
 		defer client.Close()
@@ -218,6 +237,11 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 		return fail("请先安装 YouYu，再使用自动更新")
 	}
 
+	// The window RPC may end during hibernation. Only the app owns installation.
+	bgCtx, finish, err := beginUpdateTask(context.Background())
+	if err != nil {
+		return err
+	}
 	offer := *updates.offer
 	r := offer.Release()
 	state.Status = "downloading"
@@ -228,40 +252,22 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 	state.Message = ""
 	setUpdate(state)
 
-	// Run download, staging, and update handoff on an app-scoped context
-	// independent of the calling window RPC so 1.5s window hibernation or
-	// frontend RPC timeouts cannot abort an active download.
-	bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	updates.mu.Lock()
-	updates.cancel = cancel
-	updates.mu.Unlock()
-
 	key, channel, mixedPort := updatePublicKey, biz.UpdateChannel(), engine.MixedPort()
 	handOff = true
-	go runInstallUpdate(bgCtx, cancel, key, channel, mixedPort, offer, state)
+	go runInstallUpdate(bgCtx, finish, key, channel, mixedPort, offer, state)
 	return nil
 }
 
-func runInstallUpdate(ctx context.Context, cancel context.CancelFunc, key, channel string, mixedPort int, offer update.Offer, state desktopUpdateState) {
-	opLocked := true
-	unlockOp := func() {
-		if opLocked {
-			opLocked = false
-			updates.op.Unlock()
+func runInstallUpdate(ctx context.Context, finish func(), key, channel string, mixedPort int, offer update.Offer, state desktopUpdateState) {
+	defer func() {
+		staged := updates.pending != nil
+		finish()
+		updates.op.Unlock()
+		// A synchronous quit hook may call closeForExit and take updates.op again.
+		if staged {
+			quitAppFn()
 		}
-	}
-	cancelCleared := false
-	clearCancel := func() {
-		if !cancelCleared {
-			cancelCleared = true
-			cancel()
-			updates.mu.Lock()
-			updates.cancel = nil
-			updates.mu.Unlock()
-		}
-	}
-	defer unlockOp()
-	defer clearCancel()
+	}()
 
 	fail := func(msg string) {
 		state.Status = "failed"
@@ -322,11 +328,6 @@ func runInstallUpdate(ctx context.Context, cancel context.CancelFunc, key, chann
 	state.Status = "installing"
 	state.Message = ""
 	setUpdate(state)
-	// Release updates.op before invoking quit so synchronous quit hooks or
-	// tests re-entering closeForExit() cannot self-deadlock.
-	clearCancel()
-	unlockOp()
-	quitAppFn()
 }
 
 // Cancel a download on user-initiated quit. Only the worker owning an already

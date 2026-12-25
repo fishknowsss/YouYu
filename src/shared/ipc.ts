@@ -292,6 +292,7 @@ export type AppUpdateFailureKind =
   'refresh-check-failed' | 'installer-launch-failed' | 'permission-denied' | 'download-failed';
 
 export type AppUpdateSnapshot = {
+  revision?: number;
   currentVersion: string;
   buildChannel: AppBuildChannel;
   updateChannel: string;

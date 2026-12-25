@@ -376,6 +376,11 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 
 	s.stateMu.Lock()
 	installing, recovering := s.installing, s.recoveryNeeded
+	if method == "stop" && !installing {
+		// Publish before an update can take ownership of the next launch.
+		s.pendingStops++
+		s.stopRequested.Store(true)
+	}
 	s.stateMu.Unlock()
 	if installing && method != "getSnapshot" && method != "cancelUpdate" && method != "resumeNetwork" {
 		return nil, errors.New("应用正在更新")
@@ -430,17 +435,11 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		}
 
 	case "stop":
-		s.stopRequested.Store(true)
 		s.cancelAllOps()
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
 		s.opMu.Lock()
-		s.stopRequested.Store(true)
-		if s.updateResume != nil {
-			s.updateResume.StayStopped = true
-		}
-		s.discardRestart = s.restartPending || s.updateResume != nil
-		err = s.stopLocked(opCtx)
+		err = s.stopByUserLocked(opCtx)
 		s.opMu.Unlock()
 		if err == nil {
 			result, err = s.ReadSnapshot(opCtx)
@@ -1104,7 +1103,26 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 	return s.ReadSnapshot(ctx)
 }
 
+func (s *Service) stopByUserLocked(ctx context.Context) error {
+	s.stateMu.Lock()
+	s.pendingStops--
+	installing := s.installing
+	s.stateMu.Unlock()
+	// prepareUpdate already stopped the core and recorded StayStopped.
+	if installing {
+		return nil
+	}
+	if s.updateResume != nil {
+		s.updateResume.StayStopped = true
+	}
+	s.discardRestart = s.restartPending || s.updateResume != nil
+	return s.stopLocked(ctx)
+}
+
 func (s *Service) prepareUpdate(ctx context.Context, targetVersion string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := s.checkMutation(); err != nil {
 		return err
 	}
@@ -1114,7 +1132,13 @@ func (s *Service) prepareUpdate(ctx context.Context, targetVersion string) error
 	if err := s.checkMutation(); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	resume := s.canResume(ctx)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.stateMu.Lock()
 	s.installing = true
 	s.stateMu.Unlock()

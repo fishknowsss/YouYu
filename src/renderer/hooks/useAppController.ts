@@ -139,7 +139,9 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
           setSnapshot(next);
           setSnapshotState('ready');
         },
-        setSnapshot
+        setSnapshot,
+        (current, next) =>
+          (current.update.revision ?? 0) > (next.update.revision ?? 0) ? { ...next, update: current.update } : next
       ),
     []
   );
@@ -363,7 +365,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
       const accept = (next: AppSnapshot) =>
         !taskController.signal.aborted &&
         snapshotStore.isMounted() &&
-        (snapshotStore.getSnapshot() === next || commitSnapshot(next, generation));
+        (snapshotStore.isCurrent(next) || commitSnapshot(next, generation));
       operationRunner.trackTask(taskController);
       switchingNodeRef.current = name;
       setSwitchingNode(name);
@@ -448,7 +450,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
       const generation = snapshotStore.getGeneration();
       try {
         const next = await api.removeUserRule(id);
-        if (snapshotStore.isMounted() && (snapshotStore.getSnapshot() === next || commitSnapshot(next, generation))) {
+        if (snapshotStore.isMounted() && (snapshotStore.isCurrent(next) || commitSnapshot(next, generation))) {
           setSettingsMessage(createSuccessMessage('已删除规则'));
         }
         return true;

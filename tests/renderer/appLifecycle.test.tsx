@@ -22,6 +22,39 @@ afterEach(async () => {
 });
 
 describe('App renderer lifecycle', () => {
+  it('never revives an interrupted download through an older snapshot or progress event', async () => {
+    const snapshot = createRegisteredRendererSnapshot();
+    const progress = { ...snapshot.update, status: 'downloading' as const, revision: 2 };
+    const failed = { ...snapshot.update, status: 'failed' as const, revision: 3 };
+    let patch!: (patch: Partial<AppSnapshot>) => void;
+    let full!: (snapshot: AppSnapshot) => void;
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: {
+        getSnapshot: async () => snapshot,
+        onSnapshotUpdated: (listener: typeof full) => {
+          full = listener;
+          return () => {};
+        },
+        onSnapshotPatch: (listener: typeof patch) => {
+          patch = listener;
+          return () => {};
+        }
+      }
+    });
+    window.history.replaceState({}, '', '/?mode=advanced&page=settings&tab=general');
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => root?.render(<App />));
+    await act(async () => patch({ update: failed }));
+    const assertRetry = () =>
+      expect.soft(document.querySelector<HTMLButtonElement>('.settings-action-update')?.disabled).toBe(false);
+    await act(async () => full({ ...snapshot, update: progress }));
+    assertRetry();
+    await act(async () => full({ ...snapshot, update: failed }));
+    await act(async () => patch({ update: progress }));
+    assertRetry();
+  });
+
   it('waits for a full snapshot across progress events, errors and retry', async () => {
     const snapshot = createRegisteredRendererSnapshot();
     let reject!: (err: Error) => void;

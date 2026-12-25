@@ -329,3 +329,90 @@ func TestLiveRetryStopJournal(t *testing.T) {
 		t.Fatal("reconnected after repaired stop", err)
 	}
 }
+
+func TestLiveRestartRecordOwnership(t *testing.T) {
+	t.Parallel()
+	s, _ := localDelivery(t)
+	ctx := t.Context()
+	callSnapshot(t, s, "start", "[]")
+	if err := s.prepareUpdate(ctx, "2.3.7"); err != nil {
+		t.Fatal(err)
+	}
+	// A late first-window callback belongs to the old launch.
+	if err := s.ResumeAfterRestart(ctx); err != nil {
+		t.Error("late mount consumed outgoing restart", err)
+	}
+	if r, err := s.readRestartRecord(); err != nil || r == nil || r.StayStopped {
+		t.Fatal("outgoing record lost", err)
+	}
+	s = reopenDelivery(t, s)
+	if err := s.ResumeAfterRestart(ctx); err != nil || !s.isRunning() {
+		t.Fatal("incoming record not restored", err)
+	}
+	if err := s.prepareUpdate(ctx, "2.3.8"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResumeAfterRestart(ctx); err != nil {
+		t.Error("duplicate mount consumed new restart", err)
+	}
+	if err := s.cancelUpdate(ctx); err != nil || !s.isRunning() {
+		t.Fatal("cancel did not restore connection", err)
+	}
+}
+
+func TestLiveCanceledUpdateKeepsConnection(t *testing.T) {
+	t.Parallel()
+	s, _ := localDelivery(t)
+	callSnapshot(t, s, "start", "[]")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.prepareUpdate(ctx, "2.3.7"); !errors.Is(err, context.Canceled) || !s.isRunning() || s.updateResume != nil || s.installing {
+		t.Fatal("canceled update changed running connection", err)
+	}
+}
+
+type updateGate struct {
+	*restartNetwork
+	checking, proceed chan struct{}
+}
+
+func (p *updateGate) verifyOwnedProxy(ctx context.Context, _ string, _ int) error {
+	close(p.checking)
+	select {
+	case <-p.proceed:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestLiveStopWhileCheckingUpdateOwnership(t *testing.T) {
+	t.Parallel()
+	s, _ := localDelivery(t)
+	gate := &updateGate{restartNetwork: &restartNetwork{repairTestNetwork: &repairTestNetwork{privateNetwork: testPlatform()}, fingerprint: "local"}, checking: make(chan struct{}), proceed: make(chan struct{})}
+	s.platform, s.opts.Platform = gate, gate
+	callSnapshot(t, s, "saveSettings", `[{"autoConnectOnLaunch":true},"advanced-save"]`)
+	callSnapshot(t, s, "start", "[]")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	prepared := make(chan error, 1)
+	go func() { prepared <- s.prepareUpdate(ctx, "2.3.7") }()
+	select {
+	case <-gate.checking:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	stopped := make(chan error, 1)
+	go func() { _, err := s.Execute(ctx, "stop", nil); stopped <- err }()
+	for !s.stopRequested.Load() && ctx.Err() == nil {
+		time.Sleep(time.Millisecond)
+	}
+	close(gate.proceed)
+	if err := errors.Join(<-prepared, <-stopped, ctx.Err()); err != nil {
+		t.Fatal(err)
+	}
+	s = reopenDelivery(t, s)
+	if err := s.AutoConnect(ctx); err != nil || s.isRunning() {
+		t.Fatal("launch ignored the concurrent stop", err)
+	}
+}

@@ -430,6 +430,7 @@ type AppDiagnostics struct {
 }
 
 type AppUpdateSnapshot struct {
+	Revision         uint64  `json:"revision"`
 	CurrentVersion   string  `json:"currentVersion"`
 	BuildChannel     string  `json:"buildChannel"`
 	UpdateChannel    string  `json:"updateChannel"`

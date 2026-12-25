@@ -551,3 +551,19 @@ func TestInterruptedDownloadAfterRejectedExit(t *testing.T) {
 		t.Fatal("retry failed", err)
 	}
 }
+
+func TestQuitBeforeUpdateCancellationRegistration(t *testing.T) {
+	resetUpdatesTestState(t)
+	productVersion = "2.1.0"
+	service.engine = makeIsolatedEngine(t)
+	updatePublicKey, updates.offer = makeSignedTestOffer(t, "2.1.2", 8192)
+	setUpdate(desktopUpdateState{Status: "available", AvailableVersion: "2.1.2"})
+	canApplyUpdateFn = func() bool { core.quitPending.Store(true); return true }
+	newUpdateClient = func(_, _ string, _ int) updateClient {
+		t.Error("started download after quit")
+		return &fakeUpdateClient{}
+	}
+	if err := manageUpdate(t.Context(), true); err == nil || updateState().Status != "available" {
+		t.Error("quit missed the cancel handle", err)
+	}
+}

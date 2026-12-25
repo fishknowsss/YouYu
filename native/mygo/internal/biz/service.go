@@ -69,8 +69,9 @@ type Service struct {
 	systemProxyActive   bool
 	installing          bool
 	updateResume        *restartRecord // guarded by opMu
-	discardRestart      bool           // manual stop owns the journal until removal succeeds, guarded by opMu
+	discardRestart      bool           // retry journal removal under opMu
 	stopRequested       atomic.Bool
+	pendingStops        int // protected by stateMu while stop waits for opMu
 	closing             atomic.Bool
 	lastError           string
 	errorCount          int
@@ -277,7 +278,8 @@ func (s *Service) readRestartRecord() (*restartRecord, error) {
 func (s *Service) ResumeAfterRestart(ctx context.Context) error {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-	if s.closing.Load() {
+	// A late mount must never consume the outgoing installer's handoff.
+	if s.closing.Load() || !s.restartPending || s.updateResume != nil || s.discardRestart {
 		return nil
 	}
 	r, err := s.readRestartRecord()
@@ -285,6 +287,9 @@ func (s *Service) ResumeAfterRestart(ctx context.Context) error {
 		return err
 	}
 	if err = os.Remove(s.resumeFile); err != nil {
+		s.discardRestart = true
+		s.recordError(errors.New("无法清除更新前的连接状态"))
+		s.notifyDesktop()
 		return err
 	}
 	defer s.notifyDesktop()
@@ -948,7 +953,7 @@ func (s *Service) startCandidateLocked(ctx context.Context, source subscriptionS
 	}
 	s.stateMu.Lock()
 	s.status = "running"
-	if interactive {
+	if interactive && s.pendingStops == 0 {
 		s.stopRequested.Store(false)
 	}
 	s.lastError = ""
