@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
@@ -106,6 +108,17 @@ func TestMacDistribution(t *testing.T) {
 	}
 	if err := install.Launch(t.Context(), entry, version); err != nil {
 		t.Fatal("disk image app", err)
+	}
+	for i := range 3 {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		started := time.Now()
+		err := exec.CommandContext(ctx, entry).Run()
+		cancel()
+		if err != nil {
+			quitTestApp(t, "studio.youyu.mac", entry)
+			t.Fatal("isolated second launch", err)
+		}
+		t.Logf("Mac second launch %d confirmed in %dms", i+1, time.Since(started).Milliseconds())
 	}
 	quitTestApp(t, "studio.youyu.mac", entry)
 	prior, err := os.Stat(entry)

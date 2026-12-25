@@ -19,7 +19,7 @@ const scenes = [
   { slug: 'nodes', mode: 'advanced', page: 'nodes' },
   { slug: 'connections', mode: 'advanced', page: 'connections' },
   { slug: 'test', mode: 'advanced', page: 'test' },
-  { slug: 'pet', mode: 'advanced', page: 'petPreview' },
+  { slug: 'pet', mode: 'advanced', page: 'petPreview', ready: '.pet-preview-card' },
   { slug: 'settings', mode: 'advanced', page: 'settings' }
 ];
 const themes = ['light', 'dark'];
@@ -221,8 +221,8 @@ class CdpClient {
   }
 }
 
-async function waitForDemoReady(cdp, mode) {
-  const expectedShell = mode === 'easy' ? '.easy-shell' : '.advanced-shell';
+async function waitForDemoReady(cdp, { mode, ready }) {
+  const expectedShell = ready ?? (mode === 'easy' ? '.easy-shell' : '.advanced-shell');
   const expression = `(async () => {
     const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
@@ -354,7 +354,7 @@ async function run() {
             const loaded = pageCdp.once('Page.loadEventFired');
             await pageCdp.send('Page.navigate', { url });
             await loaded;
-            await waitForDemoReady(pageCdp, job.scene.mode);
+            await waitForDemoReady(pageCdp, job.scene);
 
             const shot = await pageCdp.send('Page.captureScreenshot', { format: 'png' });
             const pngPath = join(workDir, `${job.scene.slug}-${job.theme}.png`);

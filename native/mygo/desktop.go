@@ -8,7 +8,6 @@ import (
 	"log"
 	"os"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,7 +16,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
-	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
 )
 
 type UserNotice = biz.UserNotice
@@ -125,6 +123,7 @@ type Desktop struct {
 	viewportPending      func() bool
 	frame                *frameMotion
 	mainReady            bool
+	pendingSnapshot      *uint64
 	mainShowPending      bool
 	mainPassive          bool
 	mainProbe            *time.Timer
@@ -542,17 +541,9 @@ func initDesktop(d *Desktop) error {
 			})
 		}
 	})
-	mygo.App.OnSecondInstance(func(args []string, _ string) {
-		if slices.Contains(args, install.QuitArgument) {
-			quitAppFn()
-			return
-		}
-		if !backgroundRequest(args) {
-			d.action(d.showMain)
-		}
-	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		if core.beforeQuit(e) {
+			captureBrowserShutdown()
 			d.shutdown()
 		}
 	})
@@ -617,6 +608,21 @@ func (d *Desktop) shutdown() {
 		d.tray.Destroy()
 	}
 }
+func (d *Desktop) notifySnapshot(revision uint64) {
+	if d.main == nil {
+		return
+	}
+	if d.mainReady {
+		_ = SnapshotChanged.Emit(d.main, revision)
+		return
+	}
+	// A tray change (zero) requires a read even if the initial snapshot
+	// already covers every numbered service change.
+	if d.pendingSnapshot == nil || *d.pendingSnapshot != 0 {
+		d.pendingSnapshot = new(revision)
+	}
+}
+
 func (d *Desktop) run() {
 	defer close(d.done)
 	defer d.closePet()
@@ -695,9 +701,7 @@ func (d *Desktop) run() {
 			}
 		case <-changes:
 			d.pendingTray.Store(nil)
-			if d.main != nil && d.mainReady {
-				_ = SnapshotChanged.Emit(d.main, engine.ChangeRevision())
-			}
+			d.notifySnapshot(engine.ChangeRevision())
 			d.setNativeNotice(engine.ActiveNotice())
 			d.scheduleTrayRefresh()
 		case req := <-d.requests:

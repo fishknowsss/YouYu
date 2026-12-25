@@ -4,9 +4,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -106,7 +106,7 @@ func leaveInstalledWorkingDir() {
 func prepareWebViewSession() error {
 	s, err := install.BeginWebViewSession(verifyWindow && !liveNetworkCheck)
 	if err != nil {
-		if !acceptingInstallation && !verifyWindow && !backgroundRequest(os.Args[1:]) && !slices.Contains(os.Args[1:], "--mygo-opened-at-login") {
+		if !acceptingInstallation && !verifyWindow && !backgroundRequest(os.Args[1:]) && !mygo.App.WasOpenedAtLogin() {
 			showStartupError(startupMessage(err))
 		}
 		return err
@@ -123,7 +123,7 @@ func prepareWebViewSession() error {
 
 func init() {
 	// MyGo invokes OnQuit handlers in registration order, before relaunch.
-	// Register before RequestSingleInstanceLock releases its socket.
+	// Keep the instance lock until the profile is safe to hand off.
 	mygo.App.OnQuit(func() {
 		if webViewSession == nil {
 			return
@@ -142,4 +142,26 @@ func init() {
 			}
 		}
 	})
+}
+
+var browserExits atomic.Uint64
+
+func watchBrowserShutdown() {
+	observer, ok := any(mygo.App).(interface{ WatchBrowserExit(func(uint32)) func() })
+	if !ok {
+		return
+	}
+	off := observer.WatchBrowserExit(func(pid uint32) {
+		browserExits.Add(1)
+		webViewSession.BrowserExited(pid)
+	})
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { off() })
+}
+
+func captureBrowserShutdown() {
+	if webViewSession != nil {
+		if err := webViewSession.CaptureBrowsers(); err != nil {
+			log.Printf("WebView2 capture: %v", err)
+		}
+	}
 }

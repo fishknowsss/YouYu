@@ -534,12 +534,21 @@ func TestInterruptedDownloadAfterRejectedExit(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("download did not start")
 	}
+	d := &Desktop{requests: make(chan desktopRequest, 2)}
+	server := &instanceServer{handle: d.handleInstance, accepted: make(map[string]time.Time)}
+	wake := instanceRequest{"wake", []string{}}
 	core.quitPending.Store(true)
+	if server.deliver(wake) || len(d.requests) != 0 {
+		t.Error("acknowledged a wake while the owner was exiting")
+	}
 	err = closeForExit()
 	if err == nil || err.Error() != "simulated restore failure" {
 		t.Fatalf("unexpected result %v", err)
 	}
 	core.quitPending.Store(false)
+	if !server.deliver(wake) || !server.deliver(wake) || len(d.requests) != 1 {
+		t.Error("wake not delivered exactly once after failed shutdown")
+	}
 	if !updates.op.TryLock() {
 		t.Fatal("worker still running")
 	}

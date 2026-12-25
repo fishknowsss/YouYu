@@ -314,7 +314,11 @@ func verifyHibernateCycles() error {
 			return fmt.Errorf("local WebView2 storage unavailable before hibernation: %v", err)
 		}
 	}
+	released := observeWindowRelease(desktop.mainWindow())
 	if err := hibernateCheckWindows(); err != nil {
+		return err
+	}
+	if err := released(); err != nil {
 		return err
 	}
 	time.Sleep(800 * time.Millisecond)
@@ -516,6 +520,9 @@ func verifyHibernateCycles() error {
 				return fmt.Errorf("cycle %d lost WebView2 storage: %v", i+1, err)
 			}
 		}
+		if i == cycles-1 {
+			released = observeWindowRelease(reopened)
+		}
 		_, err = desktop.perform(context.Background(), func() (DesktopReply, error) {
 			if desktop.mainProbe != nil || !desktop.mainReady {
 				return DesktopReply{}, errors.New("window did not release its readiness probe")
@@ -529,6 +536,9 @@ func verifyHibernateCycles() error {
 		if err := nativeUntil(func() bool { return desktop.mainWindow() == nil }); err != nil {
 			return fmt.Errorf("cycle %d did not re-hibernate: %w", i+1, err)
 		}
+	}
+	if err := released(); err != nil {
+		return err
 	}
 	fmt.Printf("Hibernate passed: %d cycles, avg_reopen_ms=%d, max_reopen_ms=%d\n",
 		cycles, (totalReopen / cycles).Milliseconds(), maxReopen.Milliseconds())
@@ -691,6 +701,25 @@ func checkProductWindow() error {
 	}); err != nil {
 		state, _ := nativeEval(w, `return {ready:document.readyState,timing:window.__youyuStartup?.(),errors:window.__youyuSmokeErrors,visibility:document.visibilityState};`)
 		return fmt.Errorf("initial window did not report first paint: %w %+v", err, state)
+	}
+	// Hold the paint acknowledgement while a tray change races the initial read.
+	if err := check("subscribe during paint", `window.__paintChanges=[];window.__offPaint=window.mygo.on('youyu:changed',v=>window.__paintChanges.push(v));return true;`); err != nil {
+		return err
+	}
+	if _, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
+		desktop.mainReady = false
+		desktop.notifySnapshot(0)
+		desktop.notifySnapshot(1)
+		desktop.rendererReady(true)
+		return DesktopReply{}, nil
+	}); err != nil {
+		return err
+	}
+	if err := until(`return window.__paintChanges.includes(0);`); err != nil {
+		return fmt.Errorf("lost snapshot change before first paint: %w", err)
+	}
+	if err := check("coalesce changes during paint", `window.__offPaint();const changes=window.__paintChanges;delete window.__offPaint;delete window.__paintChanges;return changes.length===1&&changes[0]===0;`); err != nil {
+		return err
 	}
 	if runtime.GOOS == "darwin" && os.Getenv("YOUYU_VERIFY_EXPANDED") == "1" {
 		w.Show()

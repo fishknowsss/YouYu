@@ -99,6 +99,14 @@ func TestMacInstallLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// HOME alone does not isolate the application socket. Keep it short enough
+	// that neither the current launch nor a rollback can fall back to /tmp.
+	runtimeDir, err := os.MkdirTemp("/tmp", "yy-update-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(runtimeDir)
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 	installed := filepath.Join(root, "YouYu.app")
 	entry := filepath.Join(installed, bundle.EntryPoint(bundle.Mac))
 	self, err := os.Executable()

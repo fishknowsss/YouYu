@@ -81,10 +81,24 @@ func main() {
 	}
 	configureProcessIdentity()
 	quitOnly := len(os.Args) == 2 && os.Args[1] == install.QuitArgument && verification.parse == nil
-	if (!verifyWindow || liveNetworkCheck) && !mygo.App.RequestSingleInstanceLock() {
-		return
+	var instance *instanceServer
+	if !verifyWindow || liveNetworkCheck {
+		var err error
+		instance, err = startInstance()
+		if err != nil {
+			if !quitOnly && !verifyWindow && !acceptingInstallation && !backgroundRequest(os.Args[1:]) && !mygo.App.WasOpenedAtLogin() {
+				reportStartupError(err)
+			}
+			os.Exit(1)
+		}
+		if instance == nil {
+			return
+		}
 	}
 	if quitOnly {
+		if instance != nil {
+			instance.close()
+		}
 		return
 	}
 	if err := prepareWebViewSession(); err != nil {
@@ -100,15 +114,7 @@ func main() {
 		if verifyWindow {
 			log.Fatal(err)
 		}
-		message := startupMessage(err)
-		mygo.App.WhenReady(func() {
-			go func() {
-				_, _ = mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "YouYu", Message: message, Buttons: []string{"关闭"}})
-				mygo.App.Quit()
-			}()
-		})
-		_ = mygo.App.Run()
-		cleanupNativeWindowsBeforeExit()
+		reportStartupError(err)
 		os.Exit(1)
 	}
 	if verifyWindow {
@@ -119,6 +125,7 @@ func main() {
 	mygo.Bind(desktop)
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.WhenReady(func() {
+		watchBrowserShutdown()
 		go func() {
 			err := initDesktop(desktop)
 			if err == nil {
@@ -127,6 +134,9 @@ func main() {
 			if err != nil {
 				fail(err)
 				return
+			}
+			if instance != nil {
+				close(instance.ready)
 			}
 			if verifyWindow {
 				verification.run()
@@ -144,6 +154,18 @@ func main() {
 		}
 		os.Exit(1)
 	}
+}
+
+func reportStartupError(err error) {
+	message := startupMessage(err)
+	mygo.App.WhenReady(func() {
+		go func() {
+			_, _ = mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "YouYu", Message: message, Buttons: []string{"关闭"}})
+			mygo.App.Quit()
+		}()
+	})
+	_ = mygo.App.Run()
+	cleanupNativeWindowsBeforeExit()
 }
 
 func startupMessage(err error) string {

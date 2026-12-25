@@ -84,6 +84,10 @@ func (d *Desktop) rendererReady(mounted bool) {
 		}
 	}
 	if mounted {
+		if pending := d.pendingSnapshot; pending != nil {
+			d.pendingSnapshot = nil
+			d.notifySnapshot(*pending)
+		}
 		d.deliverSettings()
 	}
 	desktopMounted(mounted)
@@ -95,8 +99,12 @@ func (d *Desktop) retireMain() {
 	old := d.main
 	d.clearWindowRole(old, "main")
 	d.mainReady, d.mainShowPending, d.mainPassive = false, false, false
+	d.pendingSnapshot = nil
 	d.mainHibernateAt = time.Time{}
 	d.mainGen++
+	if d.notice == nil {
+		captureBrowserShutdown()
+	}
 	old.Destroy()
 }
 
@@ -104,6 +112,9 @@ func (d *Desktop) retireNotice() {
 	old := d.notice
 	d.clearWindowRole(old, "notice")
 	d.noticeReady = false
+	if d.main == nil {
+		captureBrowserShutdown()
+	}
 	old.Destroy()
 }
 
@@ -152,6 +163,7 @@ func (d *Desktop) recoverWindow(source *mygo.Window, browser bool) {
 		return
 	}
 	d.mainReady = false
+	d.pendingSnapshot = nil
 	d.mainGen++
 	w.Page().Reload()
 	d.watchRenderer(false)

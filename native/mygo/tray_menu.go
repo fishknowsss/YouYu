@@ -850,9 +850,7 @@ func (d *Desktop) syncLoginItem() {
 	if runtime.GOOS == "windows" && d.tray != nil {
 		d.tray.SetMenu(d.menu)
 	}
-	if d.main != nil && d.mainReady {
-		_ = SnapshotChanged.Emit(d.main, 0)
-	}
+	d.notifySnapshot(0)
 }
 
 func (d *Desktop) setLoginItem(wanted bool) error {
@@ -967,11 +965,7 @@ func (d *Desktop) updateTrayUsage(up, down int64) {
 
 func (d *Desktop) runTrayCall(method string, args ...any) {
 	result, err := service.call(context.Background(), method, args...)
-	d.action(func() {
-		if d.main != nil && d.mainReady {
-			_ = SnapshotChanged.Emit(d.main, 0)
-		}
-	})
+	d.action(func() { d.notifySnapshot(0) })
 	if _, refreshed := result.(biz.AppSnapshot); !refreshed || err != nil {
 		d.pendingTray.Store(nil)
 		d.scheduleTrayRefresh()
