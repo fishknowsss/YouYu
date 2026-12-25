@@ -466,6 +466,10 @@ func trayModeItems(d *Desktop, mode string) []*mygo.MenuItem {
 }
 
 func trayNodeItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
+	return nodeMenuItems(d, v, nil)
+}
+
+func nodeMenuItems(d *Desktop, v traySnapshotView, details map[*mygo.MenuItem]string) []*mygo.MenuItem {
 	if len(v.Nodes) == 0 {
 		return nil
 	}
@@ -479,7 +483,7 @@ func trayNodeItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 	}
 	items := []*mygo.MenuItem{
 		{Label: "自动节点", Type: mygo.MenuItemRadio, Checked: v.Strategy != "manual", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("selectBestAutoNode") }},
-		{Label: "全部测速", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("testAllNodes") }},
+		{ID: "test", Label: "全部测速", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("testAllNodes") }},
 		mygo.Separator(),
 	}
 	buildItems := func(list []trayNodeView, showStar bool) ([]*mygo.MenuItem, bool) {
@@ -490,11 +494,15 @@ func trayNodeItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 			if showStar && n.Favorite {
 				label = "★ " + label
 			}
+			var parts []string
 			if n.Delay > 0 {
-				label += fmt.Sprintf(" · %d ms", n.Delay)
+				parts = append(parts, fmt.Sprintf("%d ms", n.Delay))
 			}
 			if n.Name == v.FastestName {
-				label += " · 最快"
+				parts = append(parts, "最快")
+			}
+			if details == nil && len(parts) > 0 {
+				label += " · " + strings.Join(parts, " · ")
 			}
 			name := n.Name
 			checked := v.Strategy == "manual" && (n.Active || n.Name == v.CurrentNode)
@@ -503,6 +511,9 @@ func trayNodeItems(d *Desktop, v traySnapshotView) []*mygo.MenuItem {
 				Type:    mygo.MenuItemRadio,
 				Checked: checked,
 				Click:   func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("selectNode", name) },
+			}
+			if details != nil && len(parts) > 0 {
+				details[item] = strings.Join(parts, "  ")
 			}
 			if checked {
 				hasChecked = true
@@ -569,20 +580,27 @@ func buildQuickMenu(d *Desktop, v traySnapshotView, pet bool) []*mygo.MenuItem {
 			items = append(items, &mygo.MenuItem{ID: "usage", Label: detail, Disabled: true})
 		}
 	}
+	return append(append(items, mygo.Separator()), quickMenuActions(d, v, pet, false)...)
+}
+
+func quickMenuActions(d *Desktop, v traySnapshotView, pet, lazyNodes bool) []*mygo.MenuItem {
+	running := v.Status == "running"
 	label, op := "启动代理", "start"
 	if running {
 		label, op = "停止代理", "stop"
 	} else if v.Status == "failed" {
 		label, op = "重试恢复", "stop"
 	}
-	items = append(items, mygo.Separator(), &mygo.MenuItem{Label: label, Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall(op) }})
-	if running && v.Mode != "direct" {
-		if nodes := trayNodeItems(d, v); len(nodes) > 0 {
-			items = append(items, &mygo.MenuItem{Label: "切换节点", Submenu: nodes})
+	items := []*mygo.MenuItem{{ID: "power", Label: label, Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall(op) }}}
+	if running && v.Mode != "direct" && len(v.Nodes) > 0 {
+		entry := &mygo.MenuItem{ID: "nodes", Label: "切换节点"}
+		if !lazyNodes {
+			entry.Submenu = trayNodeItems(d, v)
 		}
+		items = append(items, entry)
 	}
 	if !pet || running {
-		items = append(items, &mygo.MenuItem{Label: "代理模式", Submenu: trayModeItems(d, v.Mode)})
+		items = append(items, &mygo.MenuItem{ID: "mode", Label: "代理模式", Submenu: trayModeItems(d, v.Mode)})
 	}
 	if !pet {
 		nextTUN := !v.TUN
@@ -596,8 +614,8 @@ func buildQuickMenu(d *Desktop, v traySnapshotView, pet bool) []*mygo.MenuItem {
 			},
 		})
 	}
-	open := &mygo.MenuItem{Label: "打开界面", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.showMain) }}
-	hide := &mygo.MenuItem{Label: "隐藏桌宠", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(func() { d.hidePetLocked(true) }) }}
+	open := &mygo.MenuItem{ID: "open", Label: "打开界面", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(d.showMain) }}
+	hide := &mygo.MenuItem{ID: "hide", Label: "隐藏桌宠", Click: func(*mygo.MenuItem, *mygo.Window) { d.action(func() { d.hidePetLocked(true) }) }}
 	if pet {
 		return append(items, mygo.Separator(), open, hide)
 	}

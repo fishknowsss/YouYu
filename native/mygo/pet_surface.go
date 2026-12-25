@@ -17,6 +17,7 @@ import (
 // touches the native surface and forwards its low-frequency input events.
 type petWindow struct {
 	surface                       petSurface
+	quick                         *mygo.Window // UI thread only
 	bounds                        mygo.Rectangle
 	dpi                           float64
 	art                           *pet.Art
@@ -42,7 +43,9 @@ func petEvent(op string) {
 		return
 	}
 	event := petInput{owner: w, op: op}
-	if op == "startDrag" || op == "stopDrag" {
+	if op == "petMenu" {
+		event.cursor = mygo.Screen.CursorScreenPoint()
+	} else if op == "startDrag" || op == "stopDrag" {
 		event.cursor = w.surface.pointer()
 	}
 	select {
@@ -130,7 +133,7 @@ func (w *petWindow) SetBounds(b mygo.Rectangle) {
 	mygo.RunOnMain(func() { w.surface.move(b, w.dpi) })
 }
 func (w *petWindow) ShowInactive() { mygo.RunOnMain(func() { w.surface.show(true) }) }
-func (w *petWindow) Hide()         { mygo.RunOnMain(func() { w.surface.show(false) }) }
+func (w *petWindow) Hide()         { mygo.RunOnMain(func() { w.closeMenu(); w.surface.show(false) }) }
 func (w *petWindow) SetIgnoreMouseEvents(ignore bool) {
 	mygo.RunOnMain(func() { w.surface.ignore(ignore) })
 }
@@ -147,6 +150,7 @@ func (d *Desktop) closePet() {
 	mygo.RunOnMain(func() {
 		if shownPet == w {
 			shownPet = nil
+			w.closeMenu()
 			w.surface.close()
 		}
 	})
@@ -157,35 +161,45 @@ func (d *Desktop) closePet() {
 }
 
 func (d *Desktop) refreshPetDisplay() {
-	w := d.pet
 	screens := mygo.Screen.Displays()
-	if len(screens) == 0 {
+	available := petScreens(screens)
+	if len(available) == 0 {
 		return
 	}
-	b := d.currentPetBounds()
-	display := chooseDisplay(screens, d.petDisplay.ID, d.petDisplay.Label, b)
-	d.petDisplay = display
-	d.petBounds = clampPet(b, display.WorkArea)
+	dragInterrupted := d.drag != nil
+	if d.drag != nil {
+		d.drag.screens = screens
+		for _, screen := range available {
+			if screen.ID == d.petDisplay.ID && screen.WorkArea == d.petDisplay.WorkArea && screen.ScaleFactor == d.petDisplay.ScaleFactor {
+				return
+			}
+		}
+		d.drag = nil
+	}
+	screen, b, temporary := locatePet(available, d.petPreference)
+	changed := dragInterrupted || screen.ID != d.petDisplay.ID || screen.WorkArea != d.petDisplay.WorkArea || screen.ScaleFactor != d.petDisplay.ScaleFactor || temporary != d.petTemporary
+	d.petDisplay, d.petTemporary = screen.Display, temporary
+	w := d.pet
+	if changed {
+		d.petBounds = b
+		d.resetDock()
+		d.steps = nil
+		d.state = petHome(b, screen.WorkArea)
+	}
 	if w == nil {
 		return
 	}
-	if d.drag != nil {
-		d.drag.screens = screens
-	}
 	before := w.reduced
-	scaleChanged := w.dpi != display.ScaleFactor
-	if scaleChanged || w.bounds != d.petBounds {
-		w.dpi = display.ScaleFactor
-		w.bounds = d.petBounds
-		mygo.RunOnMain(func() { w.surface.move(w.bounds, w.dpi) })
-	}
-	mygo.RunOnMain(func() { w.reduced = w.surface.reducedMotion() })
-	if before != w.reduced || scaleChanged {
-		if d.drag != nil {
-			w.nextFrame = time.Now()
-		} else {
-			d.playPet(d.state, time.Now())
+	mygo.RunOnMain(func() {
+		if changed {
+			w.closeMenu()
+			w.dpi, w.bounds = screen.ScaleFactor, b
+			w.surface.move(b, w.dpi)
 		}
+		w.reduced = w.surface.reducedMotion()
+	})
+	if changed || before != w.reduced {
+		d.playPet(d.state, time.Now())
 	}
 	d.layoutNotice()
 }

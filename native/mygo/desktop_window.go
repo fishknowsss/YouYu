@@ -234,6 +234,7 @@ func (d *Desktop) setPetVisibleLocked(visible, persistPosition, syncSetting bool
 		}
 	}()
 	if !visible {
+		d.cancelPetDrag()
 		d.petVisible = false
 		d.fullscreen = fullscreenGuard{}
 		d.steps = nil

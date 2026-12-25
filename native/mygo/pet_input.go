@@ -59,7 +59,7 @@ func (d *Desktop) handlePetInput(event petInput) {
 				d.setState(state)
 			}
 			d.layoutNotice()
-			d.savePosition()
+			d.rememberPet()
 		} else if drag.lifted {
 			d.landPet(now, true)
 		} else {
@@ -78,9 +78,8 @@ func (d *Desktop) handlePetInput(event petInput) {
 		w.focus = event.op == "focus"
 		w.nextFrame = now
 	case "petMenu":
-		if d.menu != nil {
-			menu := mygo.NewMenu(buildQuickMenu(d, d.renderedTray, true))
-			go menu.Popup(nil)
+		if d.menu != nil && d.drag == nil {
+			d.openPetMenu(event.cursor)
 		}
 	case "hide":
 		d.hidePetLocked(true)

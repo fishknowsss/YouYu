@@ -10,10 +10,15 @@ import (
 const petFileName = "pet-position.json"
 
 type PetPreferences struct {
-	X       int    `json:"X"`
-	Y       int    `json:"Y"`
-	Hidden  bool   `json:"Hidden,omitempty"`
-	Display string `json:"Display,omitempty"`
+	X          int    `json:"X"`
+	Y          int    `json:"Y"`
+	Hidden     bool   `json:"Hidden,omitempty"`
+	Display    string `json:"Display,omitempty"`
+	ScreenKey  string `json:"ScreenKey,omitempty"`
+	WorkX      int    `json:"WorkX,omitempty"`
+	WorkY      int    `json:"WorkY,omitempty"`
+	WorkWidth  int    `json:"WorkWidth,omitempty"`
+	WorkHeight int    `json:"WorkHeight,omitempty"`
 }
 
 // The desktop loop owns this file. A hidden pet needs no loaded artwork

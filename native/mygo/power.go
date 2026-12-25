@@ -90,6 +90,7 @@ func (d *Desktop) setScreenLocked(locked bool) {
 		return
 	}
 	if w := d.pet; w != nil && d.petVisible && d.petReady {
+		d.refreshPetDisplay()
 		now := time.Now()
 		d.fullscreen.next = time.Time{}
 		d.updateFullscreen(now)

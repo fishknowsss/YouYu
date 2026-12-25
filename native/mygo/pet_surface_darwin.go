@@ -3,8 +3,10 @@
 package main
 
 /*
-#cgo LDFLAGS: -framework AppKit -framework CoreGraphics
+#cgo LDFLAGS: -framework AppKit -framework CoreGraphics -framework ColorSync
 #include <stdint.h>
+void YYPetMenuCorners(uintptr_t handle);
+void YYPetDisplayID(uint32_t display, char *out, int size);
 uintptr_t YYPetOpen(int x, int y, int width, int height);
 void YYPetClose(uintptr_t handle);
 void YYPetShow(uintptr_t handle, int visible);
@@ -24,6 +26,12 @@ import (
 )
 
 const surfaceOrder = pet.RGBA
+
+func petDeviceID(display mygo.Display) string {
+	var id [37]C.char
+	C.YYPetDisplayID(C.uint32_t(display.ID), &id[0], C.int(len(id)))
+	return C.GoString(&id[0])
+}
 
 // The panel owns a copy of its last frame. AppKit never retains a Go pointer.
 type petSurface struct{ handle uintptr }
@@ -80,4 +88,9 @@ func YYPetInput(handle C.uintptr_t, op *C.char) {
 	if shownPet != nil && shownPet.surface.handle == uintptr(handle) {
 		petEvent(C.GoString(op))
 	}
+}
+
+func configurePetMenu(menu *mygo.Window, theme string) {
+	applyNativeWindowAppearance(menu, theme)
+	C.YYPetMenuCorners(C.uintptr_t(menu.NativeHandle()))
 }

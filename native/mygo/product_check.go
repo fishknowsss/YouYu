@@ -3,16 +3,19 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -339,9 +342,55 @@ func verifyHibernateCycles() error {
 		}); err != nil {
 			return fmt.Errorf("pet %d surface missing: %w", i, err)
 		}
+		var menu *mygo.Window
+		started := time.Now()
+		_, err = desktop.perform(context.Background(), func() (DesktopReply, error) {
+			saved := desktop.renderedTray
+			if i%2 == 1 {
+				name := "香港 HK-05 超长节点名 ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 精品线路"
+				desktop.renderedTray = traySnapshotView{Status: "running", Mode: "rule", TUN: true, CurrentNode: name, CurrentDelay: 1293, Nodes: []trayNodeView{{Name: name, Delay: 1293}}}
+			}
+			desktop.handlePetInput(petInput{op: "petMenu", owner: window})
+			desktop.renderedTray = saved
+			mygo.RunOnMain(func() { menu = window.quick })
+			return DesktopReply{}, nil
+		})
+		if err != nil || menu == nil || menu.Page() != nil || menu.NativeHandle() == 0 || !menu.IsVisible() || desktop.mainWindow() != nil {
+			return fmt.Errorf("pet menu %d did not open as an isolated native panel: %v", i, err)
+		}
+		// A frame at the old size may still be presented just after a native resize.
+		var width, height int
+		if err := nativeUntil(func() bool {
+			bounds := menu.Bounds()
+			if i%2 == 1 && bounds.Height <= 265 {
+				return false
+			}
+			raw, e := menu.CapturePage()
+			if e != nil {
+				return false
+			}
+			img, e := png.Decode(bytes.NewReader(raw))
+			if e != nil {
+				return false
+			}
+			width, height = img.Bounds().Dx(), img.Bounds().Dy()
+			return width >= petMenuWidth-1 && height >= 120 && abs(width*bounds.Height-height*bounds.Width) <= 3*max(width, height)
+		}); err != nil {
+			return fmt.Errorf("menu frame %dx%d did not settle at %v: %w", width, height, menu.Bounds(), err)
+		}
+		fmt.Printf("Pet menu %d %dx%d, open and capture %s, focused=%t\n", i, width, height, time.Since(started), menu.IsFocused())
+		if i == 2 && menu.IsFocused() {
+			menu.Hide()
+			if err := nativeUntil(menu.IsDestroyed); err != nil {
+				return errors.New("menu retained on loss of focus")
+			}
+		}
 		_, err = desktop.perform(context.Background(), func() (DesktopReply, error) {
 			if i == 0 {
 				desktop.setScreenLocked(true)
+				if !menu.IsDestroyed() {
+					return DesktopReply{}, errors.New("locked screen retained menu")
+				}
 				if !window.nextFrame.IsZero() || !window.nextAmbient.IsZero() || desktop.drawPet(time.Now()) {
 					return DesktopReply{}, errors.New("locked screen retained active playback")
 				}
@@ -358,6 +407,9 @@ func verifyHibernateCycles() error {
 		})
 		if err != nil {
 			return err
+		}
+		if !menu.IsDestroyed() || menu.NativeHandle() != 0 || slices.Contains(mygo.Windows(), menu) {
+			return fmt.Errorf("pet menu %d retained after hide", i)
 		}
 	}
 	fmt.Println("Pet native and sprite release passed: 4 cycles")

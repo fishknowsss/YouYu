@@ -1,7 +1,9 @@
 //go:build darwin
 
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <ColorSync/ColorSync.h>
 
 extern void YYPetInput(uintptr_t handle, char *op);
 
@@ -36,6 +38,10 @@ static void emitPet(NSWindow *panel, char *op) {
                    fraction:1.0 respectFlipped:YES hints:nil];
 }
 - (void)mouseDown:(NSEvent *)event {
+    if (event.modifierFlags & NSEventModifierFlagControl) {
+        emitPet(self.window, "petMenu");
+        return;
+    }
     [self.window makeFirstResponder:self];
     emitPet(self.window, event.clickCount >= 2 ? "showMain" : "startDrag");
 }
@@ -60,6 +66,10 @@ static void emitPet(NSWindow *panel, char *op) {
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSAccessibilityRole)accessibilityRole { return NSAccessibilityButtonRole; }
 - (NSString *)accessibilityLabel { return @"YouYu 桌宠"; }
+- (BOOL)accessibilityPerformShowMenu {
+    emitPet(self.window, "petMenu");
+    return YES;
+}
 - (BOOL)accessibilityPerformPress {
     emitPet(self.window, "wave");
     return YES;
@@ -149,4 +159,24 @@ int YYPetPresent(uintptr_t handle, const void *rgba, int width, int height) {
         view.needsDisplay = YES;
         return view.sprite != nil;
     }
+}
+
+void YYPetDisplayID(uint32_t display, char *out, int size) {
+    CFUUIDRef uuid = CGDisplayCreateUUIDFromDisplayID(display);
+    if (!uuid) return;
+    CFStringRef value = CFUUIDCreateString(NULL, uuid);
+    if (value) {
+        CFStringGetCString(value, out, size, kCFStringEncodingUTF8);
+        CFRelease(value);
+    }
+    CFRelease(uuid);
+}
+
+void YYPetMenuCorners(uintptr_t handle) {
+    NSWindow *panel = (__bridge NSWindow *)(void *)handle;
+    NSView *view = panel.contentView;
+    view.wantsLayer = YES;
+    view.layer.cornerRadius = 16;
+    view.layer.masksToBounds = YES;
+    [panel invalidateShadow];
 }

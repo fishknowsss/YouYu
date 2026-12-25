@@ -69,6 +69,8 @@ type Desktop struct {
 	main, notice         *mygo.Window
 	pet                  *petWindow
 	petSettings          biz.PetSettings
+	petPreference        biz.PetPreferences
+	petTemporary         bool
 	petEvents            chan petInput
 	roles                map[*mygo.Window]string
 	requests             chan desktopRequest
@@ -469,16 +471,26 @@ func initDesktop(d *Desktop) error {
 	}
 	configureMacMenu()
 	b := mygo.Rectangle{X: a.X + a.Width - 190, Y: a.Y + a.Height - 212, Width: 190, Height: 212}
-	if prefs, readErr := d.petSettings.Load(dataDir); readErr != nil {
+	prefs, readErr := d.petSettings.Load(dataDir)
+	d.petPreference = petPreference(newPetScreen(primary), b)
+	if readErr != nil {
 		d.petVisible = false
 		log.Print("桌宠偏好读取失败，已保留原件并暂时关闭桌宠")
 	} else if prefs != nil {
-		b.X, b.Y = prefs.X, prefs.Y
-		d.petDisplay = chooseDisplay(screens, 0, prefs.Display, b)
-		b = clampPet(b, d.petDisplay.WorkArea)
+		d.petPreference = *prefs
+		if available := petScreens(screens); len(available) > 0 {
+			screen, placed, temporary := locatePet(available, *prefs)
+			d.petDisplay, b, d.petTemporary = screen.Display, placed, temporary
+			if !temporary && (prefs.WorkWidth == 0 || prefs.WorkHeight == 0 || prefs.ScreenKey == "") {
+				d.petPreference = petPreference(screen, b)
+			}
+		}
 	}
 	d.petBounds = b
 	d.state = petHome(b, d.petDisplay.WorkArea)
+	if readErr == nil && !verifyWindow && (prefs != nil || d.petVisible) {
+		d.savePosition()
+	}
 	if d.petVisible || !d.lazyAuxiliaryAtStartup() {
 		d.createPetWindowLocked()
 	}
@@ -762,11 +774,8 @@ func (d *Desktop) savePosition() {
 	if verification.interaction != nil {
 		return
 	}
-	b := d.currentPetBounds()
-	prefs := biz.PetPreferences{X: b.X, Y: b.Y, Hidden: !d.petVisible}
-	if runtime.GOOS == "windows" {
-		prefs.Display = d.petDisplay.Label
-	}
+	prefs := d.petPreference
+	prefs.Hidden = !d.petVisible
 	if err := d.petSettings.Save(prefs); err != nil {
 		log.Print("桌宠偏好保存失败，" + biz.RedactDiagnosticText(err.Error()))
 	}

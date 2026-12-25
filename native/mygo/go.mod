@@ -11,6 +11,9 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 )
 
-require golang.org/x/text v0.45.0 // indirect
+require (
+	github.com/go-text/typesetting v0.3.5 // indirect
+	golang.org/x/text v0.45.0 // indirect
+)
 
 tool github.com/egoist/mygo/cmd/mygo

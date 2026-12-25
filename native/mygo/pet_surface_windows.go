@@ -280,3 +280,8 @@ func defaultPetProc(hwnd uintptr, msg uint32, key, info uintptr) uintptr {
 	result, _, _ := petDefProc.Call(hwnd, uintptr(msg), key, info)
 	return result
 }
+
+func configurePetMenu(menu *mygo.Window, theme string) {
+	applyWindowCornerPreference(menu.NativeHandle())
+	applyImmersiveDarkMode(menu.NativeHandle(), resolveNativeDarkMode(theme, readWindowsAppsUseLightTheme))
+}
