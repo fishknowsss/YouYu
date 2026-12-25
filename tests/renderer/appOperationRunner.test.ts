@@ -39,6 +39,79 @@ function createHarness(api?: Api) {
 }
 
 describe('createOperationRunner', () => {
+  it.each(['old-first', 'new-first'] as const)(
+    'keeps task ownership and cancels each request once, %s',
+    async (order) => {
+      const api: Api = { getSnapshot: vi.fn(), cancelOperation: vi.fn(async () => true) };
+      const { runner, busy, commits } = createHarness(api);
+      const pending = (value: string) => {
+        let finish!: () => void;
+        const result = runner.run(
+          () =>
+            new Promise<Snapshot>((done) => {
+              finish = () => done({ value });
+            }),
+          '',
+          { kind: 'save-subscription', cancellable: true }
+        );
+        return {
+          finish: async () => {
+            finish();
+            return result;
+          }
+        };
+      };
+      const old = pending('old');
+      expect(runner.cancelCurrent('save-subscription')).toBe(true);
+      expect(runner.cancelCurrent('save-subscription')).toBe(false);
+      const next = pending('next');
+      expect(runner.cancelCurrent('update-subscription')).toBe(false);
+      const notice = runner.beginTask();
+      notice.finish();
+      expect(busy.at(-1)).toBe(true);
+      if (order === 'old-first') {
+        expect(await old.finish()).toBe(false);
+        expect(busy.at(-1)).toBe(true);
+        expect(await next.finish()).toBe(true);
+      } else {
+        expect(await next.finish()).toBe(true);
+        expect(busy.at(-1)).toBe(false);
+        expect(await old.finish()).toBe(false);
+      }
+      expect(api.cancelOperation).toHaveBeenCalledExactlyOnceWith('request-1');
+      expect(commits).toEqual([{ value: 'next' }]);
+      expect(busy).toEqual([true, true, false]);
+      expect(runner.getTrackingCounts()).toEqual({ tasks: 0, requests: 0, canceledRequests: 0 });
+    }
+  );
+
+  it.each(['cancel', 'recover'])('leaves busy even when %s never settles', async (blocked) => {
+    vi.useFakeTimers();
+    try {
+      const api: Api = {
+        getSnapshot: vi.fn(() =>
+          blocked === 'recover' ? new Promise<Snapshot>(() => {}) : Promise.resolve({ value: 'recovered' })
+        ),
+        cancelOperation: vi.fn(() => (blocked === 'cancel' ? new Promise<boolean>(() => {}) : Promise.resolve(true)))
+      };
+      const { runner, busy, messages } = createHarness(api);
+      const work = runner.run(() => new Promise<Snapshot>(() => {}), '', {
+        kind: 'start',
+        cancellable: true,
+        timeoutMs: 100
+      });
+      await vi.advanceTimersByTimeAsync(11000);
+      expect(busy.at(-1)).toBe(false);
+      await expect(work).resolves.toBe(false);
+      expect(messages.at(-1)?.tone).toBe('error');
+      expect(api.cancelOperation).toHaveBeenCalledOnce();
+      expect(runner.getTrackingCounts()).toEqual({ tasks: 0, requests: 0, canceledRequests: 0 });
+      await expect(runner.run(async () => ({ value: 'fresh' }), 'done')).resolves.toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('fails closed before mutating busy state when the preload API is unavailable', async () => {
     const { runner, busy, operationKinds, messages } = createHarness();
 

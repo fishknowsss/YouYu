@@ -309,6 +309,30 @@ describe('desktop business API', () => {
     expect(call).toHaveBeenCalledTimes(3);
   });
 
+  it('restores live changes after retry succeeds while the first read is still stalled', async () => {
+    const first = deferred();
+    const call = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ traffic: {}, status: 'stopped', changeRevision: 1 })
+      .mockResolvedValueOnce({ traffic: {}, status: 'running', changeRevision: 2 });
+    let changed!: (revision: number) => void;
+    const api = liveBusiness(call, dispose, (listener) => {
+      changed = listener;
+      return () => {};
+    });
+    const receive = vi.fn();
+    api.onSnapshotUpdated(receive);
+    const stalled = api.getSnapshot();
+    await api.getSnapshot();
+    changed(2);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(receive.mock.lastCall?.[0].status).toBe('running');
+    first.resolve({ traffic: {}, status: 'stopped', changeRevision: 0 });
+    await stalled;
+    expect(receive).toHaveBeenCalledTimes(2);
+  });
+
   it('delivers a pending snapshot even if cancellation completes first', async () => {
     const read = deferred();
     const call = vi.fn((name: string) => (name === 'getSnapshot' ? read.promise : Promise.resolve(true)));

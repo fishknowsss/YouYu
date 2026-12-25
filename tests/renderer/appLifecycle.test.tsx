@@ -22,6 +22,45 @@ afterEach(async () => {
 });
 
 describe('App renderer lifecycle', () => {
+  it('offers a retry if the first read stalls and ignores its late result', async () => {
+    vi.useFakeTimers();
+    let resolve!: (snapshot: AppSnapshot) => void;
+    const snapshot = createRegisteredRendererSnapshot();
+    const getSnapshot = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            resolve = done;
+          })
+      )
+      .mockResolvedValue(snapshot);
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: { getSnapshot, onSnapshotUpdated: () => () => {} }
+    });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => root?.render(<App />));
+    await act(async () => vi.advanceTimersByTimeAsync(120000).then(() => {}));
+    const retry = document.querySelector<HTMLButtonElement>('.renderer-snapshot-actions button');
+    expect(retry).not.toBeNull();
+    await act(async () => retry?.click());
+    expect(document.querySelector('.app-shell')).not.toBeNull();
+    await act(async () =>
+      resolve({
+        ...snapshot,
+        userNotice: {
+          revision: 4,
+          message: 'late',
+          tone: 'info',
+          updatedAt: new Date().toISOString(),
+          expiresAt: '2099-01-01T00:00:00.000Z'
+        }
+      })
+    );
+    expect(document.querySelector('.user-notice-banner')).toBeNull();
+  });
+
   it('never revives an interrupted download through an older snapshot or progress event', async () => {
     const snapshot = createRegisteredRendererSnapshot();
     const progress = { ...snapshot.update, status: 'downloading' as const, revision: 2 };
@@ -346,6 +385,10 @@ describe('App renderer lifecycle', () => {
       await Promise.resolve();
     });
     expect(container.textContent).toContain('新通知');
+    await act(async () => container.querySelector<HTMLButtonElement>('.user-notice-confirm')?.click());
+    await act(async () => pushSnapshot({ ...baseSnapshot, userNotice: undefined }));
+    await act(async () => resolveAck({ ...baseSnapshot, userNotice: { ...baseSnapshot.userNotice, revision: 11 } }));
+    expect(container.querySelector('.user-notice-banner')).toBeNull();
   });
 
   it('marks the desktop Titlebar inert while a blocking overlay is active', async () => {

@@ -371,7 +371,7 @@ return true;`); err != nil {
 	return nil
 }
 
-// Send fixture events only. The updater never checks a feed or stages a package.
+// Use the same state for progress events and concurrent snapshot reads. No feed or package is involved.
 func checkUpdateLayout(d *Desktop, theme string) error {
 	const measure = `
 const rect=s=>document.querySelector('.settings-panel '+s).getBoundingClientRect();
@@ -384,14 +384,12 @@ return JSON.stringify([copy.top,copy.height,text.left,text.top,button.top,button
 	if err != nil {
 		return err
 	}
-	defer updateEvent.Emit(d.main, updateState())
+	defer setUpdate(updateState())
 	for _, state := range []desktopUpdateState{
 		{Status: "checking"},
 		{Status: "downloading", AvailableVersion: productVersion, Percent: 50, Transferred: 12 << 20, Total: 24 << 20},
 	} {
-		if err := updateEvent.Emit(d.main, state); err != nil {
-			return err
-		}
+		setUpdate(state)
 		if err := nativeUntil(func() bool {
 			v, err := nativeEval(d.main, fmt.Sprintf(`
 const bar=document.querySelector('.update-copy [role="progressbar"]');
@@ -399,6 +397,9 @@ return !!bar && (bar.getAttribute('aria-valuenow')==='50')===%t;`, state.Status 
 			return err == nil && v == true
 		}); err != nil {
 			return fmt.Errorf("update presentation %s: %w", state.Status, err)
+		}
+		if status, err := nativeEval(d.main, `return (await window.youyu.getSnapshot()).update.status;`); err != nil || status != state.Status {
+			return fmt.Errorf("update event %s disagrees with snapshot %v: %v", state.Status, status, err)
 		}
 		if err := settlePresentation(d); err != nil {
 			return err

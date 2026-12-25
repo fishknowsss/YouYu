@@ -5,7 +5,6 @@ import type {
   AppSnapshot,
   CloudConfigInput,
   MihomoMode,
-  OperationRequest,
   StrategyKey,
   SubscriptionProfileInput,
   ThemePreference,
@@ -250,17 +249,26 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
       }
       if (snapshotStore.isMounted()) setSnapshotState('loading');
       const generation = snapshotStore.getGeneration();
+      const task = operationRunner.beginTask();
+      let read: Promise<AppSnapshot> | undefined;
       try {
-        const next = await (initialSnapshotPromiseRef.current ??= api.getSnapshot());
-        commitSnapshot(next, generation);
+        read = initialSnapshotPromiseRef.current ??= api.getSnapshot();
+        const next = await withTimeout(read, actionTimeoutMs, '读取状态', undefined, task.signal);
+        if (task.isCurrent() && initialSnapshotPromiseRef.current === read) commitSnapshot(next, generation);
       } catch {
-        if (snapshotStore.isMounted() && snapshotStore.getGeneration() === generation) setSnapshotState('error');
+        if (
+          task.isCurrent() &&
+          initialSnapshotPromiseRef.current === read &&
+          snapshotStore.getGeneration() === generation
+        )
+          setSnapshotState('error');
       } finally {
-        // Share the initial read during mount, then release the old node list and identity.
-        initialSnapshotPromiseRef.current = undefined;
+        if (!task.signal.aborted && initialSnapshotPromiseRef.current === read)
+          initialSnapshotPromiseRef.current = undefined;
+        task.finish();
       }
     },
-    [commitSnapshot, snapshotStore]
+    [commitSnapshot, snapshotStore, operationRunner]
   );
 
   useEffect(() => {
@@ -361,23 +369,14 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
       if (switchingNodeRef.current) return;
 
       const generation = snapshotStore.getGeneration();
-      const taskController = new AbortController();
+      const task = operationRunner.beginTask();
       const accept = (next: AppSnapshot) =>
-        !taskController.signal.aborted &&
-        snapshotStore.isMounted() &&
-        (snapshotStore.isCurrent(next) || commitSnapshot(next, generation));
-      operationRunner.trackTask(taskController);
+        task.isCurrent() && (snapshotStore.isCurrent(next) || commitSnapshot(next, generation));
       switchingNodeRef.current = name;
       setSwitchingNode(name);
       setMessage(emptyActionMessage);
       try {
-        const next = await withTimeout(
-          api.selectNode(name),
-          actionTimeoutMs,
-          '切换节点',
-          undefined,
-          taskController.signal
-        );
+        const next = await withTimeout(api.selectNode(name), actionTimeoutMs, '切换节点', undefined, task.signal);
         if (!accept(next)) return;
         const activeNode = next.nodes.find((node) => node.active)?.name || next.currentNode;
         const selected = activeNode === name || next.currentNode === name;
@@ -389,13 +388,12 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
               : createErrorMessage('切换失败')
         );
       } catch (error) {
-        if (!snapshotStore.isMounted() || taskController.signal.aborted || generation !== snapshotStore.getGeneration())
-          return;
-        const next = await api.getSnapshot().catch(() => snapshotStore.getSnapshot());
-        if (!accept(next)) return;
+        if (!snapshotStore.isMounted() || task.signal.aborted || generation !== snapshotStore.getGeneration()) return;
+        const next = await task.recover(api);
+        if (!task.isCurrent() || (next ? !accept(next) : generation !== snapshotStore.getGeneration())) return;
         setMessage(toActionMessageFromError(error));
       } finally {
-        operationRunner.untrackTask(taskController);
+        task.finish();
         switchingNodeRef.current = '';
         if (snapshotStore.isMounted()) setSwitchingNode('');
       }
@@ -469,36 +467,21 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
       return;
     }
 
-    const taskController = new AbortController();
-    operationRunner.trackTask(taskController);
-    setBusy(true);
-    setOperationKind('export-diagnostics');
-    setBusyLabel('导出中');
+    const task = operationRunner.beginTask({ kind: 'export-diagnostics', workingMessage: '导出中' });
     setSettingsMessage(emptyActionMessage);
     try {
-      const result = await withTimeout(
-        api.exportDiagnostics(),
-        actionTimeoutMs,
-        '导出',
-        undefined,
-        taskController.signal
-      );
-      if (snapshotStore.isMounted() && !result.canceled) setSettingsMessage(createSuccessMessage('已导出'));
+      const result = await withTimeout(api.exportDiagnostics(), actionTimeoutMs, '导出', undefined, task.signal);
+      if (task.isCurrent() && !result.canceled) setSettingsMessage(createSuccessMessage('已导出'));
     } catch (error) {
-      if (snapshotStore.isMounted() && !taskController.signal.aborted) {
+      if (task.isCurrent()) {
         setSettingsMessage(
           error instanceof ActionTimeoutError ? toActionMessageFromError(error) : createErrorMessage('导出失败')
         );
       }
     } finally {
-      operationRunner.untrackTask(taskController);
-      if (snapshotStore.isMounted()) {
-        setBusy(false);
-        setOperationKind(undefined);
-        setBusyLabel('');
-      }
+      task.finish();
     }
-  }, [operationRunner, snapshotStore]);
+  }, [operationRunner]);
 
   const openCloud = useCallback(() => {
     setCloudMessage(emptyActionMessage);
@@ -577,23 +560,12 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     [runAction]
   );
 
-  const subscriptionRequest = useRef<OperationRequest | undefined>(undefined);
-  const trackSubscription = useCallback((request: OperationRequest | undefined, work: Promise<AppSnapshot>) => {
-    subscriptionRequest.current = request;
-    return work.finally(() => {
-      if (subscriptionRequest.current === request) subscriptionRequest.current = undefined;
-    });
-  }, []);
-
   const updateSubscription = useCallback(() => {
     const current = snapshotStore.getSnapshot();
     if (!hasActiveSubscriptionSource(current)) return openSubscription();
     const connect = current.status !== 'running';
     void runAction(
-      (api, request) =>
-        connect
-          ? api.updateSubscription(request, 'start')
-          : trackSubscription(request, api.updateSubscription(request)),
+      (api, request) => (connect ? api.updateSubscription(request, 'start') : api.updateSubscription(request)),
       '已更新',
       {
         kind: connect ? 'start' : 'update-subscription',
@@ -602,15 +574,14 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
         cancellable: true
       }
     );
-  }, [runAction, snapshotStore, openSubscription, trackSubscription]);
+  }, [runAction, snapshotStore, openSubscription]);
 
   const cancelSubscription = useCallback(() => {
-    if (window.youyu && subscriptionRequest.current) {
+    if (operationRunner.cancelCurrent(operationKind)) {
       setOperationKind('cancel-operation');
       setBusyLabel('取消中');
-      void operationRunner.cancelOperationOnce(window.youyu, subscriptionRequest.current);
     }
-  }, [operationRunner]);
+  }, [operationRunner, operationKind]);
 
   const settingsRepair = useCallback(
     () =>
@@ -629,27 +600,20 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     (settings: AppSettingsInput) => {
       const replace = !!settings.subscriptionUrl && snapshotStore.getSnapshot().status === 'running';
       const preview = settings.themePreference ? ++themePreview.current : undefined;
-      const saved = runAction(
-        (api, request) => {
-          const save = api.saveSettings(settings, 'advanced-save', request);
-          return replace ? trackSubscription(request, save) : save;
-        },
-        '已保存',
-        {
-          kind: replace ? 'save-subscription' : 'save-settings',
-          workingMessage: replace ? '保存订阅中' : '保存中',
-          timeoutLabel: '保存',
-          messageSink: setSettingsMessage,
-          cancellable: true
-        }
-      );
+      const saved = runAction((api, request) => api.saveSettings(settings, 'advanced-save', request), '已保存', {
+        kind: replace ? 'save-subscription' : 'save-settings',
+        workingMessage: replace ? '保存订阅中' : '保存中',
+        timeoutLabel: '保存',
+        messageSink: setSettingsMessage,
+        cancellable: true
+      });
       if (preview !== undefined)
         void saved.then((ok) => {
           if (!ok && snapshotStore.isMounted() && themePreview.current === preview)
             setThemePreference(snapshotStore.getSnapshot().features.themePreference ?? 'system');
         });
     },
-    [runAction, snapshotStore, trackSubscription]
+    [runAction, snapshotStore]
   );
 
   const resetSettings = useCallback(
@@ -679,35 +643,27 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     (input: SubscriptionProfileInput) => {
       const replace = input.kind === 'url' && snapshotStore.getSnapshot().status === 'running';
       const urlSave = input.kind === 'url';
-      return runAction(
-        (api, request) => trackSubscription(request, api.saveSubscriptionProfile(input, request)),
-        '已保存',
-        {
-          kind: urlSave ? 'save-subscription' : 'save-settings',
-          workingMessage: replace ? '保存订阅中' : '保存中',
-          timeoutLabel: '保存订阅',
-          messageSink: setSettingsMessage,
-          cancellable: true
-        }
-      );
+      return runAction((api, request) => api.saveSubscriptionProfile(input, request), '已保存', {
+        kind: urlSave ? 'save-subscription' : 'save-settings',
+        workingMessage: replace ? '保存订阅中' : '保存中',
+        timeoutLabel: '保存订阅',
+        messageSink: setSettingsMessage,
+        cancellable: true
+      });
     },
-    [runAction, snapshotStore, trackSubscription]
+    [runAction, snapshotStore]
   );
 
   const selectSubscriptionProfile = useCallback(
     (id: string) =>
-      void runAction(
-        (api, request) => trackSubscription(request, api.selectSubscriptionProfile(id, request)),
-        '已切换',
-        {
-          kind: 'switch-subscription',
-          workingMessage: '切换中',
-          timeoutLabel: '切换订阅',
-          messageSink: setSettingsMessage,
-          cancellable: true
-        }
-      ),
-    [runAction, trackSubscription]
+      void runAction((api, request) => api.selectSubscriptionProfile(id, request), '已切换', {
+        kind: 'switch-subscription',
+        workingMessage: '切换中',
+        timeoutLabel: '切换订阅',
+        messageSink: setSettingsMessage,
+        cancellable: true
+      }),
+    [runAction]
   );
 
   const deleteSubscriptionProfile = useCallback(
@@ -751,27 +707,25 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     async (revision: number): Promise<boolean> => {
       const api = window.youyu;
       if (!api) return false;
-      const taskController = new AbortController();
-      operationRunner.trackTask(taskController);
+      const task = operationRunner.beginTask();
       try {
         const next = await withTimeout(
           api.acknowledgeUserNotice(revision),
           actionTimeoutMs,
           '确认信息',
           undefined,
-          taskController.signal
+          task.signal
         );
-        if (!snapshotStore.isMounted() || taskController.signal.aborted) return false;
+        if (!task.isCurrent()) return false;
         const currentNotice = snapshotStore.getSnapshot().userNotice;
-        if (currentNotice && currentNotice.revision > revision) {
-          if (!next.userNotice || next.userNotice.revision <= currentNotice.revision) return true;
-        }
+        if (currentNotice?.revision !== revision) return true;
+        if (next.userNotice && next.userNotice.revision <= revision) return false;
         snapshotStore.patch({ userNotice: next.userNotice });
         return true;
       } catch {
         return false;
       } finally {
-        operationRunner.untrackTask(taskController);
+        task.finish();
       }
     },
     [operationRunner, snapshotStore]

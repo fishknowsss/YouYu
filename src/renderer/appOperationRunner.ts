@@ -11,6 +11,8 @@ import { ActionTimeoutError, withTimeout } from './appActions';
 import type { AppSnapshotStore } from './appSnapshotStore';
 import { createOperationRequest } from './operationRequest';
 
+const recoveryTimeoutMs = 4000;
+
 type OperationApi<Snapshot> = {
   getSnapshot: () => Promise<Snapshot>;
   cancelOperation: (requestId: string) => Promise<boolean>;
@@ -55,18 +57,21 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
   const canceledRequests = new Set<string>();
   const activeTasks = new Set<AbortController>();
   // A stop or opt-out may take over before the request it cancels settles.
-  let currentTask: AbortController | undefined;
+  let currentTask: { controller: AbortController; kind?: OperationKind; request?: OperationRequest } | undefined;
   const makeRequest = dependencies.createRequest ?? createOperationRequest;
   const formatError = dependencies.formatError ?? toActionMessageFromError;
 
   async function cancelOperationOnce(api: Api, request?: OperationRequest): Promise<boolean> {
     if (!request || canceledRequests.has(request.requestId)) return false;
     canceledRequests.add(request.requestId);
-    return api.cancelOperation(request.requestId).catch(() => false);
+    try {
+      return await withTimeout(api.cancelOperation(request.requestId), recoveryTimeoutMs, '取消');
+    } catch {
+      return false;
+    }
   }
 
-  function trackRequest(api: Api, request: OperationRequest, previous?: OperationRequest): void {
-    if (previous) activeRequests.delete(previous.requestId);
+  function trackRequest(api: Api, request: OperationRequest): void {
     activeRequests.set(request.requestId, api);
   }
 
@@ -82,6 +87,52 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
 
   function untrackTask(controller: AbortController): void {
     activeTasks.delete(controller);
+  }
+
+  function beginTask(busy?: { kind?: OperationKind; workingMessage: string; request?: OperationRequest }) {
+    const controller = new AbortController();
+    trackTask(controller);
+    if (busy) {
+      currentTask = { controller, kind: busy.kind, request: busy.request };
+      dependencies.setBusy(true);
+      dependencies.setOperationKind?.(busy.kind);
+      dependencies.setBusyLabel(busy.workingMessage);
+    }
+    const isCurrent = () =>
+      dependencies.snapshotStore.isMounted() &&
+      !controller.signal.aborted &&
+      (!busy || currentTask?.controller === controller);
+    return {
+      signal: controller.signal,
+      isCurrent,
+      async recover(api: Api) {
+        try {
+          return await withTimeout(api.getSnapshot(), recoveryTimeoutMs, '重新读取状态', undefined, controller.signal);
+        } catch {
+          return undefined;
+        }
+      },
+      finish() {
+        untrackTask(controller);
+        untrackRequest(busy?.request);
+        if (busy && currentTask?.controller === controller) {
+          currentTask = undefined;
+          if (!dependencies.snapshotStore.isMounted()) return;
+          dependencies.setBusy(false);
+          dependencies.setOperationKind?.(undefined);
+          dependencies.setBusyLabel('');
+        }
+      }
+    };
+  }
+
+  function cancelCurrent(kind: OperationKind | undefined) {
+    const request = currentTask?.request;
+    if (!request || currentTask?.kind !== kind || canceledRequests.has(request.requestId)) return false;
+    const api = activeRequests.get(request.requestId);
+    if (!api) return false;
+    void cancelOperationOnce(api, request);
+    return true;
   }
 
   async function run(
@@ -110,15 +161,9 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
     }
 
     const request = cancellable ? makeRequest() : undefined;
-    const taskController = new AbortController();
-    currentTask = taskController;
-    const isCurrent = () => currentTask === taskController && dependencies.snapshotStore.isMounted();
-    trackTask(taskController);
+    const task = beginTask({ kind, workingMessage, request });
     if (request) trackRequest(api, request);
     const snapshotGeneration = dependencies.snapshotStore.getGeneration();
-    dependencies.setBusy(true);
-    dependencies.setOperationKind?.(kind);
-    dependencies.setBusyLabel(workingMessage);
     if (clearMessage) {
       if (messageSink) messageSink(emptyActionMessage);
       else dependencies.setMessage(emptyActionMessage);
@@ -129,9 +174,9 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
         timeoutMs,
         timeoutLabel,
         () => onTimeout?.(api),
-        taskController.signal
+        task.signal
       );
-      if (!isCurrent()) return false;
+      if (!task.isCurrent()) return false;
       dependencies.snapshotStore.commit(next, snapshotGeneration);
       const rawMessage = typeof doneMessage === 'function' ? doneMessage(next) : doneMessage;
       const message = normalizeDoneMessage(rawMessage);
@@ -139,15 +184,15 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
       else dependencies.setMessage(message);
       return true;
     } catch (error) {
-      if (!dependencies.snapshotStore.isMounted() || taskController.signal.aborted) return false;
+      if (!dependencies.snapshotStore.isMounted() || task.signal.aborted) return false;
       if (error instanceof ActionTimeoutError && request) {
         await cancelOperationOnce(api, request);
       }
-      if (!isCurrent()) return false;
+      if (!task.isCurrent()) return false;
       if (recoverSnapshotOnError) {
-        const next = await api.getSnapshot().catch(() => dependencies.snapshotStore.getSnapshot());
-        if (!isCurrent()) return false;
-        dependencies.snapshotStore.commit(next, snapshotGeneration);
+        const next = await task.recover(api);
+        if (!task.isCurrent()) return false;
+        if (next !== undefined) dependencies.snapshotStore.commit(next, snapshotGeneration);
       }
       const rawError = formatError(error);
       const errorMessage =
@@ -156,14 +201,7 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
       else dependencies.setMessage(errorMessage);
       return false;
     } finally {
-      untrackTask(taskController);
-      untrackRequest(request);
-      if (isCurrent()) {
-        currentTask = undefined;
-        dependencies.setBusy(false);
-        dependencies.setOperationKind?.(undefined);
-        dependencies.setBusyLabel('');
-      }
+      task.finish();
     }
   }
 
@@ -181,11 +219,10 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
 
   return {
     run,
-    cancelOperationOnce,
+    cancelCurrent,
+    beginTask,
     trackRequest,
-    untrackRequest,
     trackTask,
-    untrackTask,
     dispose,
     getTrackingCounts: () => ({
       tasks: activeTasks.size,

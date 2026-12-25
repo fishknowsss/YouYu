@@ -84,6 +84,9 @@ export function liveBusiness(
         return value;
       }
       if (value && typeof value === 'object' && 'traffic' in value && token === latest && active) {
+        // Superseded calls cannot publish again. A stalled one must not block
+        // changes after a successful retry; late writes still request a refresh.
+        if (!batch) inFlight.clear();
         scope = nextScope;
         nodeList = value.nodesRevision
           ? { revision: value.nodesRevision, currentNode: value.currentNode, nodes: value.nodes }

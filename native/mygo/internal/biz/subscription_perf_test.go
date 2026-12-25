@@ -646,3 +646,29 @@ func BenchmarkLiveUnchangedList(b *testing.B) {
 		})
 	}
 }
+
+func TestLiveCanceledSettingsBeforeCommit(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"proxy", "reload"} {
+		t.Run(name, func(t *testing.T) {
+			s, f := localDelivery(t)
+			callSnapshot(t, s, "saveSettings", `[{"systemProxyEnabled":false},"advanced-save"]`)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			p := &canceledClaim{PlatformAdapter: s.platform, cancel: cancel}
+			s.platform = p
+			callSnapshot(t, s, "start", "[]")
+			extra := ""
+			if name == "reload" {
+				extra = `,"subscriptionUrl":"` + f.server.URL + `/same"`
+			}
+			args := `[{"systemProxyEnabled":true` + extra + `},"advanced-save"]`
+			_, err := s.Dispatch(ctx, "saveSettings", []byte(args))
+			st, readErr := NewSettingsStore(s.opts.DataDir).Read()
+			if !errors.Is(err, context.Canceled) || readErr != nil || st.SystemProxyEnabled || st.LocalSubscriptionURL != f.server.URL+"/good" || !p.restored || s.systemProxyActive {
+				t.Errorf("canceled save: err=%v read=%v proxy=%t wrongSource=%t restored=%t active=%t", err, readErr, st.SystemProxyEnabled, st.LocalSubscriptionURL != f.server.URL+"/good", p.restored, s.systemProxyActive)
+			}
+			f.checkLocal(t, s)
+		})
+	}
+}

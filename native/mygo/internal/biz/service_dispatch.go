@@ -843,9 +843,39 @@ func (s *Service) resetSettings(ctx context.Context) (AppSnapshot, error) {
 	return s.applySettingsMutation(ctx, AppSettingsInput{}, "", true)
 }
 
+type settingsChanges struct {
+	source, tunnel, rules, adBlock, proxy, lan, port, mode, selection bool
+}
+
+// Subscription fetches release opMu. Recompute from the latest effective
+// settings on each plan, while only the local draft is written to disk.
+func compareSettings(before, after *AppSettings) settingsChanges {
+	return settingsChanges{
+		source:    before.EffectiveSourceFingerprint() != after.EffectiveSourceFingerprint(),
+		tunnel:    before.TUNEnabled != after.TUNEnabled,
+		rules:     before.RuleProfile != after.RuleProfile,
+		adBlock:   before.AdBlockEnabled != after.AdBlockEnabled && (before.RuleProfile == "ruleset" || after.RuleProfile == "ruleset"),
+		proxy:     before.SystemProxyEnabled != after.SystemProxyEnabled,
+		lan:       before.AllowLan != after.AllowLan,
+		port:      before.CustomMixedPort != after.CustomMixedPort,
+		mode:      before.Mode != after.Mode,
+		selection: before.Strategy != after.Strategy || before.SelectedNode != after.SelectedNode,
+	}
+}
+
+func (c settingsChanges) needsReload() bool {
+	return c.source || c.rules || c.adBlock || c.tunnel || c.lan
+}
+func (c settingsChanges) networkChanged() bool {
+	return c.source || c.rules || c.tunnel || c.lan || c.port || c.mode || c.selection
+}
+
 func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput, intent string, reset bool) (AppSnapshot, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return AppSnapshot{}, err
+	}
 	s.cancelAutomaticLocked()
 
 	if err := s.checkMutation(); err != nil {
@@ -861,6 +891,7 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 	c := s.cloud.Load()
 	var snap ActiveRemoteConfigSnapshot
 	var prev, next, updated AppSettings
+	var change settingsChanges
 	plan := func() error {
 		before, err := s.settings.Read()
 		if err != nil {
@@ -878,6 +909,7 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 			return err
 		}
 		prev, updated = withCloudConfig(before, snap), withCloudConfig(next, snap)
+		change = compareSettings(&prev, &updated)
 		return ctx.Err()
 	}
 	if err := plan(); err != nil {
@@ -887,21 +919,14 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		return AppSnapshot{}, errors.New("请先配置订阅地址")
 	}
 	wasRunning := s.isRunning()
-	subChanged := prev.EffectiveSourceFingerprint() != updated.EffectiveSourceFingerprint()
-	tunChanged := prev.TUNEnabled != updated.TUNEnabled
-	ruleChanged := prev.RuleProfile != updated.RuleProfile
-	adBlockChanged := prev.AdBlockEnabled != updated.AdBlockEnabled && (prev.RuleProfile == "ruleset" || updated.RuleProfile == "ruleset")
-	sysProxyChanged := prev.SystemProxyEnabled != updated.SystemProxyEnabled
-	allowLanChanged := prev.AllowLan != updated.AllowLan
-	customPortChanged := prev.CustomMixedPort != updated.CustomMixedPort
-	if updated.CustomMixedPort > 0 && (!wasRunning && (customPortChanged || allowLanChanged || intent == "easy-start") || wasRunning && customPortChanged && updated.CustomMixedPort != s.mihomo.Ports().MixedPort) {
+	if updated.CustomMixedPort > 0 && (!wasRunning && (change.port || change.lan || intent == "easy-start") || wasRunning && change.port && updated.CustomMixedPort != s.mihomo.Ports().MixedPort) {
 		if err := checkMixedPortAvailable(updated.CustomMixedPort, updated.AllowLan); err != nil {
 			return AppSnapshot{}, err
 		}
 	}
 	var response *subscriptionResponse
 	var err error
-	if wasRunning && !customPortChanged && subChanged && updated.ManualNodeLinks() == "" && updated.SubscriptionURL != "" {
+	if wasRunning && !change.port && change.source && updated.ManualNodeLinks() == "" && updated.SubscriptionURL != "" {
 		first, address := prev.EffectiveSourceFingerprint(), updated.SubscriptionURL
 		fetchCtx, done := c.bind(ctx)
 		response, err = s.fetchSubscriptionLocked(fetchCtx, address)
@@ -919,18 +944,20 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 			return AppSnapshot{}, context.Canceled
 		}
 		s.cancelAutomaticLocked()
-		subChanged = prev.EffectiveSourceFingerprint() != updated.EffectiveSourceFingerprint()
-		tunChanged = prev.TUNEnabled != updated.TUNEnabled
-		ruleChanged = prev.RuleProfile != updated.RuleProfile
-		adBlockChanged = prev.AdBlockEnabled != updated.AdBlockEnabled && (prev.RuleProfile == "ruleset" || updated.RuleProfile == "ruleset")
-		sysProxyChanged = prev.SystemProxyEnabled != updated.SystemProxyEnabled
-		allowLanChanged = prev.AllowLan != updated.AllowLan
-		customPortChanged = prev.CustomMixedPort != updated.CustomMixedPort
 	}
-	if response == nil && (in.SubscriptionURL != nil || tunChanged || ruleChanged || adBlockChanged || allowLanChanged || customPortChanged) {
+	if response == nil && (in.SubscriptionURL != nil || change.needsReload() || change.port) {
 		s.cancelSubscriptionLocked()
 	}
-	commit := func() error { return s.settings.save(next) }
+	commit := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return s.settings.save(next)
+	}
+	source := currentSubscription
+	if change.source && updated.ManualNodeLinks() == "" {
+		source = refreshSubscription
+	}
 	switch {
 	case wasRunning && !updated.HasActiveSource():
 		if err = s.stopLocked(ctx); err == nil {
@@ -939,15 +966,11 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		if err != nil && !s.isRunning() && ctx.Err() == nil && s.checkMutation() == nil {
 			err = errors.Join(err, s.startLocked(ctx))
 		}
-	case wasRunning && customPortChanged:
+	case wasRunning && change.port:
 		if prev.SystemProxyEnabled && updated.SystemProxyEnabled {
 			if err := s.verifyOwnedProxy(ctx); err != nil {
 				return AppSnapshot{}, err
 			}
-		}
-		source := currentSubscription
-		if subChanged && updated.ManualNodeLinks() == "" {
-			source = refreshSubscription
 		}
 		if err = s.stopLocked(ctx); err == nil {
 			if prev.SystemProxyEnabled {
@@ -962,15 +985,11 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 			defer done()
 			err = errors.Join(err, s.startFromLocked(rollbackCtx, currentSubscription))
 		}
-	case wasRunning && (subChanged || ruleChanged || adBlockChanged || tunChanged || allowLanChanged):
+	case wasRunning && (change.needsReload()):
 		var cancel context.CancelFunc
 		ctx, cancel = c.bind(ctx)
 		defer cancel()
-		source := currentSubscription
-		if subChanged && updated.ManualNodeLinks() == "" {
-			source = refreshSubscription
-		}
-		if tunChanged {
+		if change.tunnel {
 			if updated.TUNEnabled {
 				err = s.opts.TunnelCall(ctx, "authorize", TunnelTarget{})
 			} else {
@@ -981,12 +1000,12 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 			}
 		}
 		err = s.reloadSubscription(ctx, updated, snap.Config, source, func() error {
-			if tunChanged && updated.TUNEnabled {
+			if change.tunnel && updated.TUNEnabled {
 				if e := s.changeTunnel(ctx, true); e != nil {
 					return e
 				}
 			}
-			if sysProxyChanged {
+			if change.proxy {
 				var e error
 				if updated.SystemProxyEnabled {
 					e = s.enableSystemProxy(ctx, s.mihomo.Ports().MixedPort, true)
@@ -994,7 +1013,7 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 					e = s.disableSystemProxy(ctx)
 				}
 				if e != nil {
-					if tunChanged && updated.TUNEnabled {
+					if change.tunnel && updated.TUNEnabled {
 						return errors.Join(e, s.changeTunnel(context.Background(), false))
 					}
 					return e
@@ -1002,14 +1021,14 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 			}
 			if e := commit(); e != nil {
 				var rb error
-				if sysProxyChanged {
+				if change.proxy {
 					if updated.SystemProxyEnabled {
 						rb = errors.Join(rb, s.disableSystemProxy(context.Background()))
 					} else {
 						rb = s.restorePreviousProxy()
 					}
 				}
-				if tunChanged && updated.TUNEnabled {
+				if change.tunnel && updated.TUNEnabled {
 					rb = errors.Join(rb, s.changeTunnel(context.Background(), false))
 				}
 				return errors.Join(e, rb)
@@ -1018,19 +1037,17 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		}, response)
 		if err == nil {
 			s.recordAcceptedSubscriptionMetadata(updated)
-		} else if tunChanged && !updated.TUNEnabled && s.isRunning() {
+		} else if change.tunnel && !updated.TUNEnabled && s.isRunning() {
 			err = errors.Join(err, s.stopLocked(context.Background()))
 		}
 	case wasRunning:
-		modeChanged := prev.Mode != updated.Mode
-		selectionChanged := prev.Strategy != updated.Strategy || prev.SelectedNode != updated.SelectedNode
 		s.stateMu.Lock()
 		prevNode := s.lastNode
 		s.stateMu.Unlock()
-		if modeChanged {
+		if change.mode {
 			err = s.mihomo.SetMode(ctx, updated.Mode)
 		}
-		if err == nil && selectionChanged {
+		if err == nil && change.selection {
 			target := StrategyTargets[updated.Strategy]
 			if updated.Strategy == "manual" {
 				target = updated.SelectedNode
@@ -1038,7 +1055,7 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 			err = s.mihomo.applySelection(ctx, updated, s.tracker.beforeNodeChange(target))
 		}
 		proxyApplied := false
-		if err == nil && sysProxyChanged {
+		if err == nil && change.proxy {
 			if updated.SystemProxyEnabled {
 				err = s.enableSystemProxy(ctx, s.mihomo.Ports().MixedPort, true)
 			} else {
@@ -1049,7 +1066,7 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		if err == nil {
 			err = commit()
 		}
-		if err == nil && selectionChanged && updated.CloseConnectionsOnNodeSwitch {
+		if err == nil && change.selection && updated.CloseConnectionsOnNodeSwitch {
 			_ = s.mihomo.CloseGroupConnections(ctx, s.switchCloseTargets(nil, prevNode)...)
 			_ = s.mihomo.FlushDNSCache(ctx)
 		}
@@ -1063,10 +1080,10 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 					err = errors.Join(err, s.disableSystemProxy(rollback))
 				}
 			}
-			if modeChanged {
+			if change.mode {
 				err = errors.Join(err, s.mihomo.SetMode(rollback, prev.Mode))
 			}
-			if selectionChanged {
+			if change.selection {
 				err = errors.Join(err, s.mihomo.applySelection(rollback, prev, nil))
 			}
 		}
@@ -1082,21 +1099,21 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		s.cancelDelayTestsLocked()
 		s.mihomo.ConfigureDelayTest(next.DelayTestTarget, next.DelayTestTimeoutMs)
 	}
-	if subChanged || in.SubscriptionURL != nil {
+	if change.source || in.SubscriptionURL != nil {
 		s.reconcileSubscriptionFiles(prev, updated)
 		s.reconcileUserinfoCacheLocked(next, snap)
 	}
-	if wasRunning && (subChanged || ruleChanged || tunChanged || allowLanChanged || customPortChanged || prev.Mode != updated.Mode || prev.Strategy != updated.Strategy || prev.SelectedNode != updated.SelectedNode) {
+	if wasRunning && (change.networkChanged()) {
 		s.clearNetworkOverview()
 	}
-	if subChanged {
+	if change.source {
 		s.bumpSubscriptionRevision()
 	} else if prev.SubscriptionRefreshIntervalHours != updated.SubscriptionRefreshIntervalHours {
 		s.triggerScheduleReset()
 	}
 	if prev.MenuBarDisplay != next.MenuBarDisplay || prev.ThemePreference != next.ThemePreference ||
 		prev.CloseBehavior != next.CloseBehavior || prev.DesktopPetEnabled != next.DesktopPetEnabled ||
-		allowLanChanged || customPortChanged || sysProxyChanged || adBlockChanged {
+		change.lan || change.port || change.proxy || change.adBlock {
 		s.notifyDesktop()
 	}
 	s.notifySettingsChanged(next)
