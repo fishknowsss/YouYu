@@ -33,7 +33,7 @@ func TestWebViewSessionGuardsProfile(t *testing.T) {
 	}
 
 	// A stale record can refer to an unrelated process after PID reuse.
-	stale := *s
+	stale := WebViewSession{pid: s.pid, born: s.born}
 	stale.born -= int64(time.Second)
 	name := filepath.Join(filepath.Dir(s.marker), stale.name())
 	if err = os.Mkdir(name, 0700); err != nil {
@@ -117,5 +117,69 @@ func TestWebViewWaitIsBounded(t *testing.T) {
 	}
 	if err := waitWebViewProcess(h, time.Time{}); !errors.Is(err, ErrWebViewBusy) {
 		t.Fatal(err)
+	}
+}
+
+func TestBrowserExitDoesNotRetireLiveDescendants(t *testing.T) {
+	s := &WebViewSession{browsers: make(map[uint32]browserProcess)}
+	defer func() { s.mu.Lock(); defer s.mu.Unlock(); s.closeBrowsers() }()
+	for _, pid := range []uint32{1, 2, 3} {
+		h, err := windows.CreateEvent(nil, 1, 0, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.browsers[pid] = browserProcess{handle: h}
+	}
+	signal := func(pid uint32) {
+		t.Helper()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := windows.SetEvent(s.browsers[pid].handle); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signal(1)
+	s.BrowserExited(1)
+	if s.BrowsersReleased() {
+		t.Fatal("live child and replacement incorrectly retired")
+	}
+	signal(2)
+	s.ReapBrowsers()
+	s.BrowserExited(1)
+	if s.BrowsersReleased() {
+		t.Fatal("late event released new browser")
+	}
+	signal(3)
+	s.BrowserExited(3)
+	if !s.BrowsersReleased() {
+		t.Fatal("leaked handle after exit")
+	}
+}
+
+func TestWebViewTimeoutPreservesChildIdentity(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	s, err := BeginWebViewSession(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, s.pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.browsers = map[uint32]browserProcess{s.pid: {handle: h, born: s.born}}
+	if err = s.Finish(time.Now()); !errors.Is(err, ErrWebViewBusy) {
+		t.Fatal("live child was released", err)
+	}
+	if err = s.checkSavedBrowsers(time.Time{}); !errors.Is(err, ErrWebViewBusy) {
+		t.Fatal("lost live child after timeout", err)
+	}
+	// A later process can reuse the ID, but not its creation stamp.
+	old := filepath.Join(s.marker, s.name())
+	stale := WebViewSession{pid: s.pid, born: s.born + 1}
+	if err = os.Rename(old, filepath.Join(s.marker, stale.name())); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.checkSavedBrowsers(time.Time{}); err != nil {
+		t.Fatal("unrelated process blocked recovery", err)
 	}
 }

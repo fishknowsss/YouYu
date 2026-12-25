@@ -8,7 +8,6 @@ import (
 	"log"
 	"os"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,7 +16,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
-	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
 )
 
 type UserNotice = biz.UserNotice
@@ -542,17 +540,9 @@ func initDesktop(d *Desktop) error {
 			})
 		}
 	})
-	mygo.App.OnSecondInstance(func(args []string, _ string) {
-		if slices.Contains(args, install.QuitArgument) {
-			quitAppFn()
-			return
-		}
-		if !backgroundRequest(args) {
-			d.action(d.showMain)
-		}
-	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		if core.beforeQuit(e) {
+			captureBrowserShutdown()
 			d.shutdown()
 		}
 	})

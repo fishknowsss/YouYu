@@ -97,6 +97,9 @@ func (d *Desktop) retireMain() {
 	d.mainReady, d.mainShowPending, d.mainPassive = false, false, false
 	d.mainHibernateAt = time.Time{}
 	d.mainGen++
+	if d.notice == nil {
+		captureBrowserShutdown()
+	}
 	old.Destroy()
 }
 
@@ -104,6 +107,9 @@ func (d *Desktop) retireNotice() {
 	old := d.notice
 	d.clearWindowRole(old, "notice")
 	d.noticeReady = false
+	if d.main == nil {
+		captureBrowserShutdown()
+	}
 	old.Destroy()
 }
 

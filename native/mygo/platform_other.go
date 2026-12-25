@@ -35,3 +35,6 @@ func nativeTunnel(ctx context.Context, op string, target biz.TunnelTarget) error
 	}
 	return tunnelCallContext(ctx, op, target)
 }
+
+func watchBrowserShutdown()   {}
+func captureBrowserShutdown() {}

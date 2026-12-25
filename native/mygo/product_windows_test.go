@@ -138,6 +138,10 @@ type treeStats struct {
 
 func measureTree(t *testing.T, root sampledProcess) treeStats {
 	t.Helper()
+	return measureTrackedTree(t, root, nil)
+}
+func measureTrackedTree(t *testing.T, root sampledProcess, known map[sampledProcess]bool) treeStats {
+	t.Helper()
 	// Capture ancestry and counters together. Reopening a PID after enumeration
 	// can sample a different process, including a protected system process.
 	var used uint32
@@ -168,7 +172,7 @@ func measureTree(t *testing.T, root sampledProcess) treeStats {
 			}
 			buf = buf[next:]
 		}
-		stats, err := summarizeTree(root, rows)
+		stats, err := summarizeTrackedTree(root, rows, known)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,7 +182,7 @@ func measureTree(t *testing.T, root sampledProcess) treeStats {
 	return treeStats{}
 }
 
-func summarizeTree(root sampledProcess, rows []*windows.SYSTEM_PROCESS_INFORMATION) (treeStats, error) {
+func summarizeTrackedTree(root sampledProcess, rows []*windows.SYSTEM_PROCESS_INFORMATION, known map[sampledProcess]bool) (treeStats, error) {
 	children := make(map[uintptr][]*windows.SYSTEM_PROCESS_INFORMATION)
 	var pending []*windows.SYSTEM_PROCESS_INFORMATION
 	for _, row := range rows {
@@ -190,6 +194,15 @@ func summarizeTree(root sampledProcess, rows []*windows.SYSTEM_PROCESS_INFORMATI
 	}
 	if len(pending) == 0 {
 		return treeStats{}, errors.New("product exited")
+	}
+	// Follow identities captured before WM_CLOSE even if the parent
+	// disappeared. Creation time prevents attributing a reused PID.
+	if known != nil {
+		for _, row := range rows {
+			if known[sampledProcess{row.UniqueProcessID, row.CreateTime}] {
+				pending = append(pending, row)
+			}
+		}
 	}
 	stats := treeStats{cpu: make(map[sampledProcess]uint64)}
 	for len(pending) > 0 {
@@ -208,6 +221,9 @@ func summarizeTree(root sampledProcess, rows []*windows.SYSTEM_PROCESS_INFORMATI
 		switch name := strings.ToLower(row.ImageName.String()); name {
 		case "msedgewebview2.exe":
 			stats.web++
+			if known != nil {
+				known[id] = true
+			}
 		case "node.exe", "electron.exe", "mihomo.exe":
 			return treeStats{}, fmt.Errorf("unexpected idle child: %s", name)
 		}
@@ -232,11 +248,20 @@ func TestWindowsProductProcessIdentity(t *testing.T) {
 		{UniqueProcessID: 4, InheritedFromUniqueProcessID: 3, CreateTime: 30},
 		{UniqueProcessID: 5, InheritedFromUniqueProcessID: 2, CreateTime: 20, WorkingSetSize: 42},
 	}
-	stats, err := summarizeTree(sampledProcess{1, 10}, rows)
+	known := map[sampledProcess]bool{}
+	stats, err := summarizeTrackedTree(sampledProcess{1, 10}, rows, known)
 	if err != nil || stats.count != 3 || stats.web != 1 || stats.resident != 42 || stats.cpu[sampledProcess{2, 20}] != 500 {
 		t.Fatalf("unexpected product tree: %+v, %v", stats, err)
 	}
-	if _, err := summarizeTree(sampledProcess{1, 9}, rows); err == nil {
+	rows[1].InheritedFromUniqueProcessID = 42
+	if stats, err = summarizeTrackedTree(sampledProcess{1, 10}, rows, known); err != nil || stats.web != 1 {
+		t.Fatal("lost live orphan")
+	}
+	rows[1].CreateTime++
+	if stats, err = summarizeTrackedTree(sampledProcess{1, 10}, rows, known); err != nil || stats.web != 0 {
+		t.Fatal("reused orphan PID")
+	}
+	if _, err := summarizeTrackedTree(sampledProcess{1, 9}, rows, known); err == nil {
 		t.Fatal("accepted a different product with a reused PID")
 	}
 }
@@ -498,6 +523,8 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	}
 	closeWindow := func(w visibleWindow) {
 		t.Helper()
+		known := make(map[sampledProcess]bool)
+		measureTrackedTree(t, productID, known)
 		// Include dispatch and hiding in the same budget as the installer.
 		start := time.Now()
 		deadline := start.Add(5 * time.Second)
@@ -515,9 +542,14 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 				destroyed = true
 				t.Logf("main native window destroyed in %dms", time.Since(start).Milliseconds())
 			}
-			tree := measureTree(t, productID)
+			tree := measureTrackedTree(t, productID, known)
 			if time.Now().After(deadline) {
-				t.Fatalf("5s from WM_CLOSE exceeded: hidden after %dms, destroyed=%v, WebView processes remaining=%d private commit=%.1fMiB", hiddenAt.Milliseconds(), destroyed, tree.web, float64(tree.private)/1048576)
+				t.Errorf("5s from WM_CLOSE exceeded: hidden after %dms, destroyed=%v, WebView processes remaining=%d private commit=%.1fMiB", hiddenAt.Milliseconds(), destroyed, tree.web, float64(tree.private)/1048576)
+				for end := start.Add(12 * time.Second); tree.web > 0 && time.Now().Before(end); {
+					time.Sleep(100 * time.Millisecond)
+					tree = measureTrackedTree(t, productID, known)
+				}
+				t.Fatalf("post-deadline observation at %dms: web=%d", time.Since(start).Milliseconds(), tree.web)
 			}
 			if destroyed && tree.web == 0 {
 				t.Logf("last WebView released in %dms from WM_CLOSE (hidden after %dms)", time.Since(start).Milliseconds(), hiddenAt.Milliseconds())
@@ -552,18 +584,22 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	if hidden.web != 0 {
 		t.Error("WebView child processes retained after last window destroyed")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	before := time.Now()
-	second := exec.CommandContext(ctx, exe)
-	second.Dir = dist
-	if err = second.Run(); err != nil {
-		t.Fatal(fmt.Errorf("activate running instance: %w", err))
+	for cycle := range 3 {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+
+		before := time.Now()
+		second := exec.CommandContext(ctx, exe)
+		second.Dir = dist
+		err = second.Run()
+		cancel()
+		if err != nil {
+			t.Fatal(fmt.Errorf("activate running instance: %w", err))
+		}
+		restored := testWindow(t, pid, true)
+		t.Logf("second-instance activation=%dms frame=%dx%d cycle=%d", time.Since(before).Milliseconds(), restored.width, restored.height, cycle+1)
+		if restored.width != window.width || restored.height != window.height {
+			t.Fatal("window changed size on reopen")
+		}
+		closeWindow(restored)
 	}
-	restored := testWindow(t, pid, true)
-	t.Logf("second-instance activation=%dms frame=%dx%d", time.Since(before).Milliseconds(), restored.width, restored.height)
-	if restored.width != window.width || restored.height != window.height {
-		t.Fatal("window changed size on reopen")
-	}
-	closeWindow(restored)
 }

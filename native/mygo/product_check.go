@@ -314,7 +314,11 @@ func verifyHibernateCycles() error {
 			return fmt.Errorf("local WebView2 storage unavailable before hibernation: %v", err)
 		}
 	}
+	released := observeWindowRelease(desktop.mainWindow())
 	if err := hibernateCheckWindows(); err != nil {
+		return err
+	}
+	if err := released(); err != nil {
 		return err
 	}
 	time.Sleep(800 * time.Millisecond)
@@ -516,6 +520,9 @@ func verifyHibernateCycles() error {
 				return fmt.Errorf("cycle %d lost WebView2 storage: %v", i+1, err)
 			}
 		}
+		if i == cycles-1 {
+			released = observeWindowRelease(reopened)
+		}
 		_, err = desktop.perform(context.Background(), func() (DesktopReply, error) {
 			if desktop.mainProbe != nil || !desktop.mainReady {
 				return DesktopReply{}, errors.New("window did not release its readiness probe")
@@ -529,6 +536,9 @@ func verifyHibernateCycles() error {
 		if err := nativeUntil(func() bool { return desktop.mainWindow() == nil }); err != nil {
 			return fmt.Errorf("cycle %d did not re-hibernate: %w", i+1, err)
 		}
+	}
+	if err := released(); err != nil {
+		return err
 	}
 	fmt.Printf("Hibernate passed: %d cycles, avg_reopen_ms=%d, max_reopen_ms=%d\n",
 		cycles, (totalReopen / cycles).Milliseconds(), maxReopen.Milliseconds())

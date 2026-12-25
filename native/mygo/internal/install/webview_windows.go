@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -18,12 +18,16 @@ var ErrWebViewBusy = errors.New("上次运行的 YouYu 仍在使用窗口数据�
 // its single-instance lock. A crash or a stalled write must not require a
 // successful disk write during shutdown to keep the next user out.
 type WebViewSession struct {
-	pid    uint32
-	born   int64
-	marker string
+	pid      uint32
+	born     int64
+	marker   string
+	mu       sync.Mutex
+	browsers map[uint32]browserProcess
+	fallback *time.Timer
+	finished bool
 }
 
-func (s WebViewSession) name() string {
+func (s *WebViewSession) name() string {
 	return fmt.Sprintf("%d-%d", s.pid, s.born)
 }
 
@@ -155,6 +159,7 @@ func checkWebViewOwners(dir, own string, browserDeadline time.Time) error {
 		if _, err := fmt.Sscanf(entry.Name(), "%d-%d", &s.pid, &s.born); err != nil || s.pid == 0 || s.born <= 0 || s.name() != entry.Name() || !entry.IsDir() {
 			return errors.New("无法确认窗口数据的使用状态")
 		}
+		s.marker = filepath.Join(dir, entry.Name())
 		if err := s.checkReleased(browserDeadline); err != nil {
 			return err
 		}
@@ -166,7 +171,7 @@ func checkWebViewOwners(dir, own string, browserDeadline time.Time) error {
 	return nil
 }
 
-func (s WebViewSession) checkReleased(browserDeadline time.Time) error {
+func (s *WebViewSession) checkReleased(browserDeadline time.Time) error {
 	var reused int64
 	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, s.pid)
 	if err == nil {
@@ -187,55 +192,191 @@ func (s WebViewSession) checkReleased(browserDeadline time.Time) error {
 	}
 	// The old host may be gone while its browser or grandchildren are still
 	// flushing Preferences / crashpad state.
-	return s.waitBrowsers(browserDeadline, reused)
-}
-
-// Finish has one deadline across all browsers. Leave ownership in place on
-// timeout or lookup failure. A later attempt rechecks actual process liveness.
-func (s WebViewSession) Finish(deadline time.Time) error {
-	if err := s.waitBrowsers(deadline, 0); err != nil {
+	defer s.closeBrowsers()
+	if err := s.capture(reused); err != nil {
 		return err
 	}
-	if s.marker == "" {
-		return nil
+	if err := s.checkSavedBrowsers(browserDeadline); err != nil {
+		return err
 	}
-	return os.Remove(s.marker)
+	return s.waitBrowsers(browserDeadline)
 }
 
-func (s WebViewSession) waitBrowsers(deadline time.Time, reused int64) error {
+type browserProcess struct {
+	handle windows.Handle
+	born   int64
+}
+
+// Capture before closing the last controller. A surviving grandchild no
+// longer appears in a walk from the host once its parent has exited.
+func (s *WebViewSession) CaptureBrowsers() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.finished {
+		return nil
+	}
+	s.reap()
+	err := s.capture(0)
+	if len(s.browsers) != 0 {
+		if s.fallback != nil {
+			s.fallback.Stop()
+		}
+		s.fallback = time.AfterFunc(5*time.Second, s.ReapBrowsers)
+	}
+	return err
+}
+
+func (s *WebViewSession) capture(reused int64) error {
 	nodes, err := snapshotProcessNodes()
 	if err != nil {
 		return err
 	}
-	// Walk the full msedgewebview2.exe descendant tree (browser + GPU/renderer/crashpad grandchildren).
+	var first error
 	for _, pid := range collectDescendantPIDs(s.pid, 0, nodes, isWebViewExeName) {
-		if err := s.waitBrowserDescendant(pid, deadline, reused); err != nil {
+		if _, held := s.browsers[pid]; held {
+			continue
+		}
+		h, path, e := processHandle(pid)
+		if errors.Is(e, windows.ERROR_INVALID_PARAMETER) {
+			continue
+		}
+		if e != nil {
+			if first == nil {
+				first = e
+			}
+			continue
+		}
+		born, e := processBirth(h)
+		if e != nil || !isWebViewExeName(filepath.Base(path)) || born < s.born || (reused != 0 && born >= reused) {
+			windows.CloseHandle(h)
+			if first == nil {
+				first = e
+			}
+			continue
+		}
+		if s.browsers == nil {
+			s.browsers = make(map[uint32]browserProcess)
+		}
+		s.browsers[pid] = browserProcess{h, born}
+	}
+	return first
+}
+
+// A late exit notification may belong to a previous window. Only a
+// signalled handle releases its own identity, never a replacement browser.
+func (s *WebViewSession) ReapBrowsers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reap()
+}
+
+func (s *WebViewSession) BrowsersReleased() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.browsers) == 0
+}
+
+func (s *WebViewSession) BrowserExited(pid uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, held := s.browsers[pid]; !held || s.finished {
+		return
+	}
+	s.reap()
+	if len(s.browsers) > 0 {
+		// Crash reporting can outlive its parent. Only a signalled handle is retired.
+		time.AfterFunc(100*time.Millisecond, s.ReapBrowsers)
+	}
+}
+
+func (s *WebViewSession) reap() {
+	for pid, p := range s.browsers {
+		if waitWebViewProcess(p.handle, time.Time{}) == nil {
+			windows.CloseHandle(p.handle)
+			delete(s.browsers, pid)
+		}
+	}
+	if len(s.browsers) == 0 && s.fallback != nil {
+		s.fallback.Stop()
+		s.fallback = nil
+	}
+}
+
+func (s *WebViewSession) closeBrowsers() {
+	for pid, p := range s.browsers {
+		windows.CloseHandle(p.handle)
+		delete(s.browsers, pid)
+	}
+}
+
+func (s *WebViewSession) waitBrowsers(deadline time.Time) error {
+	for _, p := range s.browsers {
+		if err := waitWebViewProcess(p.handle, deadline); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s WebViewSession) waitBrowserDescendant(pid uint32, deadline time.Time, reused int64) error {
-	h, path, err := processHandle(pid)
-	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
-		return nil
+// Finish runs after the message loop has stopped. COM callbacks cannot
+// progress here. Wait on the handles with one shared deadline instead.
+func (s *WebViewSession) Finish(deadline time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.finished = true
+	if s.fallback != nil {
+		s.fallback.Stop()
 	}
+	defer s.closeBrowsers()
+	err := s.capture(0)
+	if waitErr := s.waitBrowsers(deadline); waitErr != nil {
+		s.reap()
+		if s.marker != "" {
+			for pid, p := range s.browsers {
+				name := fmt.Sprintf("%d-%d", pid, p.born)
+				if e := os.Mkdir(filepath.Join(s.marker, name), 0700); e != nil {
+					return errors.Join(waitErr, e)
+				}
+			}
+		}
+		return waitErr
+	}
+	if err != nil || s.marker == "" {
+		return err
+	}
+	return os.Remove(s.marker)
+}
+
+// Only a timed-out shutdown leaves child identities on disk.
+func (s *WebViewSession) checkSavedBrowsers(deadline time.Time) error {
+	entries, err := os.ReadDir(s.marker)
 	if err != nil {
 		return err
 	}
-	defer windows.CloseHandle(h)
-	if !strings.EqualFold(filepath.Base(path), "msedgewebview2.exe") {
-		return nil
+	for _, entry := range entries {
+		var pid uint32
+		var born int64
+		if _, err := fmt.Sscanf(entry.Name(), "%d-%d", &pid, &born); err != nil || !entry.IsDir() || pid == 0 || born < s.born || entry.Name() != fmt.Sprintf("%d-%d", pid, born) {
+			return ErrWebViewBusy
+		}
+		h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+		if err == nil {
+			birth, e := processBirth(h)
+			if e == nil && birth == born {
+				e = waitWebViewProcess(h, deadline)
+			}
+			windows.CloseHandle(h)
+			if e != nil {
+				return e
+			}
+		} else if !errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+			return err
+		}
+		if err := os.Remove(filepath.Join(s.marker, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
-	born, err := processBirth(h)
-	if err != nil {
-		return err
-	}
-	if born < s.born || (reused != 0 && born >= reused) {
-		return nil
-	}
-	return waitWebViewProcess(h, deadline)
+	return nil
 }
 
 func waitWebViewProcess(h windows.Handle, deadline time.Time) error {

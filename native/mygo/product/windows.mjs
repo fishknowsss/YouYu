@@ -4,6 +4,7 @@ import {
   verifyUnsignedTargets
 } from '../../../scripts/windows-signing.mjs';
 import { desktopFiles, publicKey, sourceAsset } from '../../../scripts/desktop-release.mjs';
+import { withBrowserEvents } from './webview.mjs';
 import { buildSetup, withResource } from './win-resource.mjs';
 import { execFileSync } from 'node:child_process';
 import { buildDesktopWeb, recordProduct, stageRuntime, verifyProduct } from './runtime.mjs';
@@ -52,10 +53,22 @@ const flags = [
 if (release) flags.push('-X', 'main.updatePublicKey=' + publicKey);
 if (!verify) flags.push('-H=windowsgui');
 withResource(version, () =>
-  run(
-    'go',
-    ['build', ...(verify ? ['-tags', 'youyucheck'] : []), '-trimpath', '-ldflags', flags.join(' '), '-o', exe, '.'],
-    { env: { ...process.env, CGO_ENABLED: '0' } }
+  withBrowserEvents((modfile) =>
+    run(
+      'go',
+      [
+        'build',
+        modfile,
+        ...(verify ? ['-tags', 'youyucheck'] : []),
+        '-trimpath',
+        '-ldflags',
+        flags.join(' '),
+        '-o',
+        exe,
+        '.'
+      ],
+      { env: { ...process.env, CGO_ENABLED: '0' } }
+    )
   )
 );
 if (release) {
