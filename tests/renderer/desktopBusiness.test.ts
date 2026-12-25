@@ -26,6 +26,30 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe('desktop business API', () => {
+  it('refreshes only changes newer than the snapshot captured by an action', async () => {
+    const pending = deferred();
+    let changed!: (revision: number) => void;
+    const call = vi
+      .fn()
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValue({ traffic: {}, status: 'running', changeRevision: 3 });
+    const api = liveBusiness(call, dispose, (listener) => {
+      changed = listener;
+      return () => {};
+    });
+    const receive = vi.fn();
+    api.onSnapshotUpdated(receive);
+    const action = api.stop();
+    changed(1);
+    changed(2);
+    changed(3);
+    pending.resolve({ traffic: {}, status: 'stopped', changeRevision: 1 });
+    await action;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(receive.mock.lastCall?.[0].status).toBe('running');
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
   it('reuses only the list acknowledged by that request, even if a new list arrives first', async () => {
     const late = deferred();
     const rows = [{ name: 'A', active: true }, { name: 'B' }, { name: 'C' }];

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -478,4 +479,75 @@ func TestDesktopMountedConfirmsSettingsUpgradeOnlyAfterInstallAck(t *testing.T) 
 			t.Fatalf("settings.json was not upgraded to v7 after confirmation: %s", string(got))
 		}
 	})
+}
+
+type exitRestorePlatform struct {
+	biz.PlatformAdapter
+	fail bool
+}
+
+func (*exitRestorePlatform) PlatformName() string { return "darwin" }
+func (p *exitRestorePlatform) RestoreSystemProxy(context.Context, string) error {
+	if p.fail {
+		return errors.New("simulated restore failure")
+	}
+	return nil
+}
+
+func TestInterruptedDownloadAfterRejectedExit(t *testing.T) {
+	resetUpdatesTestState(t)
+	platform := &exitRestorePlatform{}
+	dir := t.TempDir()
+	engine, err := biz.NewService(biz.Options{ResourcesDir: t.TempDir(), DataDir: dir, Platform: platform, AppVersion: "2.1.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { platform.fail = false; _ = engine.Close() })
+	service.mu.Lock()
+	service.engine = engine
+	service.mu.Unlock()
+	file := "proxy-ownership.plist"
+	if runtime.GOOS == "windows" {
+		file = "system-proxy-ownership.json"
+	}
+	if err := os.WriteFile(filepath.Join(dir, file), []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	platform.fail = true
+	productVersion = "2.1.0"
+	updatePublicKey, updates.offer = makeSignedTestOffer(t, "2.1.2", 8192)
+	canApplyUpdateFn = func() bool { return true }
+	setUpdate(desktopUpdateState{Status: "available", AvailableVersion: "2.1.2"})
+	started := make(chan struct{})
+	newUpdateClient = func(_, _ string, _ int) updateClient {
+		return &fakeUpdateClient{downloadFn: func(ctx context.Context, _ update.Offer, _ func(int64, int64)) (*update.File, error) {
+			close(started)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}
+	}
+	if err = manageUpdate(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("download did not start")
+	}
+	core.quitPending.Store(true)
+	err = closeForExit()
+	if err == nil || err.Error() != "simulated restore failure" {
+		t.Fatalf("unexpected result %v", err)
+	}
+	core.quitPending.Store(false)
+	if !updates.op.TryLock() {
+		t.Fatal("worker still running")
+	}
+	updates.op.Unlock()
+	if state := updateState(); state.Status != "failed" || service.closing.Load() || updates.pending != nil || updates.cancel != nil {
+		t.Fatal("interrupted download cannot retry", state)
+	}
+	if err := manageUpdate(t.Context(), false); err != nil || updateState().Status != "not-available" {
+		t.Fatal("retry failed", err)
+	}
 }

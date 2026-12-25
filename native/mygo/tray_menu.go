@@ -851,7 +851,7 @@ func (d *Desktop) syncLoginItem() {
 		d.tray.SetMenu(d.menu)
 	}
 	if d.main != nil && d.mainReady {
-		_ = SnapshotChanged.Emit(d.main, true)
+		_ = SnapshotChanged.Emit(d.main, 0)
 	}
 }
 
@@ -969,7 +969,7 @@ func (d *Desktop) runTrayCall(method string, args ...any) {
 	result, err := service.call(context.Background(), method, args...)
 	d.action(func() {
 		if d.main != nil && d.mainReady {
-			_ = SnapshotChanged.Emit(d.main, true)
+			_ = SnapshotChanged.Emit(d.main, 0)
 		}
 	})
 	if _, refreshed := result.(biz.AppSnapshot); !refreshed || err != nil {

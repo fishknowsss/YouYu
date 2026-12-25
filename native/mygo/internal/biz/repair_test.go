@@ -298,3 +298,34 @@ func TestLivePortRestartRespectsManualChange(t *testing.T) {
 		t.Fatal("port change was committed", err)
 	}
 }
+
+func TestLiveRetryStopJournal(t *testing.T) {
+	t.Parallel()
+	s, _ := localDelivery(t)
+	ctx := t.Context()
+	callSnapshot(t, s, "start", "[]")
+	if err := s.prepareUpdate(ctx, "2.3.7"); err != nil {
+		t.Fatal(err)
+	}
+	s = reopenDelivery(t, s)
+	// A non-empty directory fails removal even on Windows and as root.
+	path := s.resumeFile
+	s.resumeFile = t.TempDir()
+	if err := os.WriteFile(s.resumeFile+"/busy", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Dispatch(ctx, "stop", nil); err == nil || !s.recoveryNeeded {
+		t.Fatal("stop lost failed cleanup", err)
+	}
+	if _, err := s.Dispatch(ctx, "repair", nil); err == nil || !s.recoveryNeeded {
+		t.Error("repair declared success with blocked record", err)
+	}
+	s.resumeFile = path
+	if snap := callSnapshot(t, s, "repair", "[]"); snap.Status != "stopped" || s.recoveryNeeded {
+		t.Fatal("could not finish stop")
+	}
+	s = reopenDelivery(t, s)
+	if err := s.ResumeAfterRestart(ctx); err != nil || s.isRunning() {
+		t.Fatal("reconnected after repaired stop", err)
+	}
+}

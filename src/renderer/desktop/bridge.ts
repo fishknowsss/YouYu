@@ -151,7 +151,7 @@ export async function installNativeBridge(): Promise<ComponentType> {
     const business = liveBusiness(
       (name, args, revision = 0) => native.call<unknown>('Business.Invoke', name, args, revision),
       disposers,
-      (changed) => native.on<boolean>('youyu:changed', changed),
+      (changed) => native.on<number>('youyu:changed', changed),
       (listener) => native.on<ConnectivityProgress>('youyu:connectivity', listener),
       (listener) => native.on<NodeTestProgress>('youyu:node-tests', listener)
     );

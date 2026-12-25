@@ -454,6 +454,7 @@ type AppSnapshot struct {
 	Status                string                 `json:"status"`
 	CurrentNode           string                 `json:"currentNode"`
 	Nodes                 []ProxyNode            `json:"nodes"`
+	ChangeRevision        uint64                 `json:"changeRevision"`
 	NodesRevision         uint64                 `json:"nodesRevision,omitzero"`
 	NodeHealth            CurrentNodeHealth      `json:"nodeHealth"`
 	Strategies            []StrategyGroup        `json:"strategies"`

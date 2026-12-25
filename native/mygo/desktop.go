@@ -40,7 +40,7 @@ type usagePatch struct {
 	Runtime biz.RuntimeStats           `json:"runtime"`
 }
 
-var SnapshotChanged = mygo.NewEvent[bool]("youyu:changed")
+var SnapshotChanged = mygo.NewEvent[uint64]("youyu:changed")
 var UsageUpdated = mygo.NewEvent[usagePatch]("youyu:usage")
 var NoticeUpdated = mygo.NewEvent[NoticeSnapshot]("youyu:notice")
 var ShortcutTriggered = mygo.NewEvent[string]("youyu:shortcut")
@@ -696,7 +696,7 @@ func (d *Desktop) run() {
 		case <-changes:
 			d.pendingTray.Store(nil)
 			if d.main != nil && d.mainReady {
-				_ = SnapshotChanged.Emit(d.main, true)
+				_ = SnapshotChanged.Emit(d.main, engine.ChangeRevision())
 			}
 			d.setNativeNotice(engine.ActiveNotice())
 			d.scheduleTrayRefresh()

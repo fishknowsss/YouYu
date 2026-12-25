@@ -133,10 +133,14 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const lastThemePreferenceRef = useRef<ThemePreference | undefined>(undefined);
   const snapshotStore = useMemo(
     () =>
-      createAppSnapshotStore(emptySnapshot, (next) => {
-        setSnapshot(next);
-        setSnapshotState('ready');
-      }),
+      createAppSnapshotStore(
+        emptySnapshot,
+        (next) => {
+          setSnapshot(next);
+          setSnapshotState('ready');
+        },
+        setSnapshot
+      ),
     []
   );
   const initialSnapshotPromiseRef = useRef<Promise<AppSnapshot> | undefined>(undefined);
@@ -618,10 +622,12 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     [runAction]
   );
 
+  const themePreview = useRef(0);
   const saveSettings = useCallback(
     (settings: AppSettingsInput) => {
       const replace = !!settings.subscriptionUrl && snapshotStore.getSnapshot().status === 'running';
-      void runAction(
+      const preview = settings.themePreference ? ++themePreview.current : undefined;
+      const saved = runAction(
         (api, request) => {
           const save = api.saveSettings(settings, 'advanced-save', request);
           return replace ? trackSubscription(request, save) : save;
@@ -635,6 +641,11 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
           cancellable: true
         }
       );
+      if (preview !== undefined)
+        void saved.then((ok) => {
+          if (!ok && snapshotStore.isMounted() && themePreview.current === preview)
+            setThemePreference(snapshotStore.getSnapshot().features.themePreference ?? 'system');
+        });
     },
     [runAction, snapshotStore, trackSubscription]
   );

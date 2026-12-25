@@ -69,6 +69,7 @@ type Service struct {
 	systemProxyActive   bool
 	installing          bool
 	updateResume        *restartRecord // guarded by opMu
+	discardRestart      bool           // manual stop owns the journal until removal succeeds, guarded by opMu
 	stopRequested       atomic.Bool
 	closing             atomic.Bool
 	lastError           string
@@ -94,11 +95,12 @@ type Service struct {
 	watchStop          context.CancelFunc // protected by opsMu
 	closeMu            sync.Mutex
 
-	changes    chan struct{}
-	samples    chan RuntimeStats
-	lastNode   string // protected by stateMu
-	schedStop  chan struct{}
-	schedReset chan struct{}
+	changeRevision atomic.Uint64
+	changes        chan struct{}
+	samples        chan RuntimeStats
+	lastNode       string // protected by stateMu
+	schedStop      chan struct{}
+	schedReset     chan struct{}
 }
 
 func UpdateChannel() string {
@@ -547,7 +549,10 @@ func (s *Service) usage(c *cloudSession, includeNodes bool) (*TrafficIdentity, P
 	return nil, local, draft
 }
 
+func (s *Service) ChangeRevision() uint64 { return s.changeRevision.Load() }
+
 func (s *Service) notifyDesktop() {
+	s.changeRevision.Add(1)
 	select {
 	case s.changes <- struct{}{}:
 	default:
@@ -1014,9 +1019,13 @@ func (s *Service) stopLocked(ctx context.Context) error {
 	retry, previous := s.recoveryNeeded, s.lastError
 	s.status = "stopped"
 	s.stateMu.Unlock()
+	var journalErr error
+	if s.discardRestart {
+		journalErr = s.clearRestartRecord()
+	}
 	if err := s.restoreSessionNetwork(ctx); err != nil {
 		s.requireRecovery()
-		return err
+		return errors.Join(err, journalErr)
 	}
 	if err := s.tracker.finalSample(); err != nil {
 		if s.mihomo.IsRunning() {
@@ -1034,11 +1043,12 @@ func (s *Service) stopLocked(ctx context.Context) error {
 		s.retrySubscriptionCleanup()
 	}
 	s.stateMu.Lock()
-	s.recoveryNeeded = err != nil
-	if err != nil {
+	s.recoveryNeeded = err != nil || journalErr != nil
+	if s.recoveryNeeded {
 		s.stopRequested.Store(true)
-	} else {
-		if retry && previous == s.lastError {
+	}
+	if err == nil {
+		if retry && journalErr == nil && previous == s.lastError {
 			s.lastError = ""
 		}
 		s.lastNode = ""
@@ -1048,5 +1058,5 @@ func (s *Service) stopLocked(ctx context.Context) error {
 	}
 	s.stateMu.Unlock()
 	s.triggerScheduleReset()
-	return err
+	return errors.Join(err, journalErr)
 }

@@ -345,6 +345,9 @@ func closeForExit() error {
 	}
 	err := service.close(core.relaunch.Load())
 	if updates.pending == nil {
+		if err != nil && updateState().Status == "downloading" {
+			setUpdate(desktopUpdateState{Status: "failed", Message: "更新已中断，请重试"})
+		}
 		return err
 	}
 	worker, file := updates.pending, updates.file

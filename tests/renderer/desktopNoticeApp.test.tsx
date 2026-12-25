@@ -19,6 +19,46 @@ afterEach(async () => {
 });
 
 describe('DesktopNoticeApp', () => {
+  it.each(['failure', 'success'] as const)(
+    'ignores late initial reads and old acknowledgement %s after a push',
+    async (result) => {
+      let push!: (snapshot: DesktopNoticeSnapshot) => void;
+      let read!: (snapshot: DesktopNoticeSnapshot) => void;
+      let ack!: (snapshot: DesktopNoticeSnapshot | undefined) => void;
+      const first = createSnapshot('info', '第一条');
+      const second = createSnapshot('warning', '第二条');
+      Object.defineProperty(window, 'youyu', {
+        configurable: true,
+        value: {
+          getSnapshot: () =>
+            new Promise((done) => {
+              read = done;
+            }),
+          acknowledgeUserNotice: () =>
+            new Promise((done) => {
+              ack = done;
+            }),
+          onSnapshotUpdated: (listener: typeof push) => {
+            push = listener;
+            return () => {};
+          }
+        }
+      });
+      const container = document.body.appendChild(document.createElement('div'));
+      root = createRoot(container);
+      await act(async () => root?.render(<DesktopNoticeApp />));
+      await act(async () => push(first));
+      await act(async () => findButton(container, '知道了')?.click());
+      await act(async () => push(second));
+      await act(async () => ack(result === 'success' ? {} : undefined));
+      expect.soft(container.querySelector('.user-notice-error')).toBeNull();
+      expect.soft(container.textContent).toContain('第二条');
+      await act(async () => push({}));
+      await act(async () => read(first));
+      expect(container.querySelector('.user-notice-banner')).toBeNull();
+    }
+  );
+
   it('loads once, follows main-process snapshots, and acknowledges from the desktop card', async () => {
     const initial = createSnapshot('info', '初始通知');
     const updated = createSnapshot('warning', '已更新的通知');

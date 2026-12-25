@@ -10,7 +10,8 @@ export type AppSnapshotStore<Snapshot> = {
 
 export function createAppSnapshotStore<Snapshot>(
   initialSnapshot: Snapshot,
-  onCommit: (snapshot: Snapshot) => void
+  onCommit: (snapshot: Snapshot) => void,
+  onPatch = onCommit
 ): AppSnapshotStore<Snapshot> {
   let snapshot = initialSnapshot;
   let generation = 0;
@@ -39,7 +40,7 @@ export function createAppSnapshotStore<Snapshot>(
     patch(patch) {
       if (!mounted) return;
       snapshot = { ...snapshot, ...patch };
-      onCommit(snapshot);
+      onPatch(snapshot);
     }
   };
 }

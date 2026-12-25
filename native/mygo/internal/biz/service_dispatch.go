@@ -57,6 +57,7 @@ func rememberedCurrentNode(settings AppSettings) string {
 }
 
 func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[string]mihomoProxyItem) (AppSnapshot, error) {
+	changeRevision := s.ChangeRevision()
 	settings, err := s.settings.Read()
 	if err != nil {
 		return AppSnapshot{}, err
@@ -220,6 +221,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		NodeListUnavailable:   nodeListUnavailable,
 		CurrentNode:           currentNode,
 		Nodes:                 nodes,
+		ChangeRevision:        changeRevision,
 		NodesRevision:         nodesRevision,
 		NodeHealth:            s.health.Snapshot(s.mihomo.LoadedSubscriptionURL(), currentNode, running, nodes),
 		Strategies:            strategies,
@@ -434,16 +436,11 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		defer done()
 		s.opMu.Lock()
 		s.stopRequested.Store(true)
-		err = s.stopLocked(opCtx)
-		if s.restartPending || s.updateResume != nil {
-			if s.updateResume != nil {
-				s.updateResume.StayStopped = true
-			}
-			if clearErr := s.clearRestartRecord(); clearErr != nil {
-				s.requireRecovery()
-				err = errors.Join(err, clearErr)
-			}
+		if s.updateResume != nil {
+			s.updateResume.StayStopped = true
 		}
+		s.discardRestart = s.restartPending || s.updateResume != nil
+		err = s.stopLocked(opCtx)
 		s.opMu.Unlock()
 		if err == nil {
 			result, err = s.ReadSnapshot(opCtx)
@@ -1167,5 +1164,6 @@ func (s *Service) clearRestartRecord() error {
 		return errors.New("无法清除更新前的连接状态")
 	}
 	s.updateResume = nil
+	s.discardRestart = false
 	return nil
 }

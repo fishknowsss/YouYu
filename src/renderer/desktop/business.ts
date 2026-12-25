@@ -14,7 +14,7 @@ type PendingSnapshot = { source?: string; readings?: Map<string, Measurement> };
 export function liveBusiness(
   call: (name: string, args: unknown[], revision?: number) => Promise<unknown>,
   dispose: Array<() => void>,
-  subscribe?: (changed: () => void) => () => void,
+  subscribe?: (changed: (revision?: number) => void) => () => void,
   subscribeProbe?: (listener: (progress: ConnectivityProgress) => void) => () => void,
   subscribeNodeTests?: (listener: (progress: NodeTestProgress) => void) => () => void
 ) {
@@ -25,6 +25,9 @@ export function liveBusiness(
   let active = true;
   let timer: number | undefined;
   let change = 0;
+  let nativeRevision = 0;
+  let coveredRevision = 0;
+  let externalChange = 0;
   let scope: string | undefined;
   const probes = new Set<string>();
   const inFlight = new Set<PendingSnapshot>();
@@ -85,7 +88,12 @@ export function liveBusiness(
         nodeList = value.nodesRevision
           ? { revision: value.nodesRevision, currentNode: value.currentNode, nodes: value.nodes }
           : undefined;
-        if (revision === change || name !== 'getSnapshot') {
+        coveredRevision = value.changeRevision ?? 0;
+        if (
+          nativeRevision <= coveredRevision &&
+          externalChange <= revision &&
+          (revision === change || name !== 'getSnapshot')
+        ) {
           dirty = false;
           clearRefresh();
         }
@@ -125,7 +133,15 @@ export function liveBusiness(
     if (document.hidden) clearRefresh();
     else changed(150);
   };
-  const unsubscribe = subscribe?.(() => changed());
+  const unsubscribe = subscribe?.((revision) => {
+    // Zero marks an external tray or power change outside the service counter.
+    if (revision === 0) externalChange = change + 1;
+    if (revision) {
+      if (revision <= coveredRevision) return;
+      nativeRevision = Math.max(nativeRevision, revision);
+    }
+    changed();
+  });
   document.addEventListener('visibilitychange', onVisibilityChange);
   dispose.push(() => {
     active = false;

@@ -22,6 +22,64 @@ afterEach(async () => {
 });
 
 describe('App renderer lifecycle', () => {
+  it('waits for a full snapshot across progress events, errors and retry', async () => {
+    const snapshot = createRegisteredRendererSnapshot();
+    let reject!: (err: Error) => void;
+    let patch!: (patch: Partial<AppSnapshot>) => void;
+    const getSnapshot = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, fail) => {
+            reject = fail;
+          })
+      )
+      .mockResolvedValue(snapshot);
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: {
+        getSnapshot,
+        onSnapshotUpdated: () => () => {},
+        onSnapshotPatch: (listener: typeof patch) => {
+          patch = listener;
+          return () => {};
+        }
+      }
+    });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => root?.render(<App />));
+    await act(async () => patch({ update: { ...snapshot.update, status: 'downloading' } }));
+    expect.soft(document.body.textContent).toContain('正在读取状态');
+    await act(async () => reject(new Error('unavailable')));
+    await act(async () => patch({ update: { ...snapshot.update, status: 'failed' } }));
+    const retry = document.querySelector<HTMLButtonElement>('.renderer-snapshot-actions button');
+    expect(retry).not.toBeNull();
+    await act(async () => retry?.click());
+    expect(getSnapshot).toHaveBeenCalledTimes(2);
+    expect(document.querySelector('.app-shell')).not.toBeNull();
+  });
+
+  it('rolls a failed theme preview back to the saved preference', async () => {
+    window.history.replaceState({}, '', '/?mode=advanced&page=settings&tab=general');
+    const snapshot = createRegisteredRendererSnapshot();
+    snapshot.features.themePreference = 'light';
+    const saveSettings = vi.fn().mockRejectedValue(new Error('write failed'));
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: {
+        getSnapshot: async () => snapshot,
+        onSnapshotUpdated: () => () => {},
+        saveSettings
+      }
+    });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => root?.render(<App />));
+    const button = [...document.querySelectorAll('button')].find((b) => b.textContent === '深色');
+    await act(async () => button?.click());
+    expect(saveSettings).toHaveBeenCalledOnce();
+    expect(document.documentElement.dataset.theme).toBe('light');
+  });
+
   it('fetches the initial snapshot once under React StrictMode', async () => {
     const snapshot = createRegisteredRendererSnapshot();
     const getSnapshot = vi.fn(async () => snapshot);

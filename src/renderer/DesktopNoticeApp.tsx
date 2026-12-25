@@ -20,7 +20,7 @@ export function DesktopNoticeApp() {
       void api
         .getSnapshot()
         .then((next) => {
-          if (mounted.current) setSnapshot(next);
+          if (mounted.current) setSnapshot((current) => current ?? next);
         })
         .catch(() => undefined);
     }
@@ -38,8 +38,9 @@ export function DesktopNoticeApp() {
     if (!api) return false;
     const next = await api.acknowledgeUserNotice(revision);
     if (!next) return false;
-    setSnapshot(next);
-    return true;
+    if (!mounted.current) return false;
+    setSnapshot((current) => (current?.userNotice?.revision === revision ? next : current));
+    return next.userNotice?.revision !== revision;
   }
 
   return (

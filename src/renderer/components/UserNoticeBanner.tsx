@@ -4,25 +4,22 @@ import type { UserNotice } from '../../shared/ipc';
 
 const maximumTimerDelayMs = 2_147_000_000;
 
-export function UserNoticeBanner({
-  notice,
-  onAcknowledge,
-  variant = 'desktop'
-}: {
+type NoticeProps = {
   notice?: UserNotice;
   onAcknowledge: (revision: number) => boolean | Promise<boolean>;
   variant?: 'desktop' | 'main';
-}) {
+};
+
+export function UserNoticeBanner(props: NoticeProps) {
+  return props.notice ? <NoticeCard key={props.notice.revision} {...props} notice={props.notice} /> : null;
+}
+
+function NoticeCard({ notice, onAcknowledge, variant = 'desktop' }: NoticeProps & { notice: UserNotice }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [currentTime, setCurrentTime] = useState(Date.now);
 
   useEffect(() => {
-    setSubmitting(false);
-    setError('');
-  }, [notice?.revision]);
-  useEffect(() => {
-    if (!notice) return;
     const expiresAt = Date.parse(notice.expiresAt);
     if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -40,8 +37,8 @@ export function UserNoticeBanner({
     };
   }, [notice]);
 
-  const expiresAt = notice ? Date.parse(notice.expiresAt) : Number.NaN;
-  if (!notice || !Number.isFinite(expiresAt) || expiresAt <= currentTime) return null;
+  const expiresAt = Date.parse(notice.expiresAt);
+  if (!Number.isFinite(expiresAt) || expiresAt <= currentTime) return null;
   const revision = notice.revision;
 
   async function acknowledge() {

@@ -103,6 +103,6 @@ func (d *Desktop) setScreenLocked(locked bool) {
 	}
 	d.publishNotice()
 	if d.main != nil && d.mainReady && d.main.IsVisible() && !d.main.IsMinimized() {
-		_ = SnapshotChanged.Emit(d.main, true)
+		_ = SnapshotChanged.Emit(d.main, 0)
 	}
 }
