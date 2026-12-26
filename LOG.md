@@ -2,6 +2,13 @@
 
 > 仅保留最近版本记录（2.3.8 及以后）。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-26，架构治理、地区单一事实源、CSS 瘦身与顶部对齐排版
+
+- 仿照 `connectivity.json` 抽取地区单一事实源 `native/mygo/internal/biz/region-catalog.json`，由 Go `region_catalog.go` 与前端 `src/shared/regionCatalog.ts` 统一驱动后端选点、托盘菜单、前端 `NodeControls`/`FlagIcon` 与 `site/demo-api.ts`（统一 8 分组顺序并消除 4 处正则漂移），同步补齐 macOS 菜单栏「网络修复…」入口与 Windows 对称。
+- Go 后端与内核治理：将 `Service.opMu` 拆为 `lifecycleMu` 与 `prefsMu`（严格锁序 `lifecycleMu → prefsMu`，纯本地偏好不阻塞于启停/拉订阅）；拆分 `mihomo_runtime.go`（`mihomo_ports.go` / `mihomo_controller.go` / `mihomo_groups.go` / `mihomo_delay.go`）并将 `applySettingsMutation` 重构为单次 Diff Plan → 执行阶段 → LIFO 回滚栈；在 `resources/mihomo/hub/route/youyu_connections.go` 新增内核端点 `DELETE /connections/group`（Go 侧单次关闭并保留 404/405 优雅回退）；收口 `mihomo_filter.go` 过宽英文黑名单，不再误杀独立 `official`/`address`/`reset`。
+- 前端排版、CSS 瘦身与组件拆分：桌宠 6×4 与设置面板统一仅顶边上延对齐首页、底边锁死不动（原生 WKWebView 1800×1200 明暗 6 页底边 0px 偏差、设置「常规」「网络与高级」零滚动）；合并清理双层 CSS 叠压（10,106 → 5,460 行，-46.0%，生产包 `index.css` 194.3 KB → 109.25 KB，`!important` 40 → 0，`backdrop-filter` 21 → 4，`oklch` = 0，新增第 53 条跨内核供应商伪元素 PostCSS 防回归断言）；拆分 `useAppController.ts` / `Connections.tsx` / `ProHome.tsx` 并修复 `exportDiagnostics`/`selectNode` 竞态、`useThroughput` +500ms 时钟裕量与 `useConnections` 超时保留快照。
+- 验证：重建客户端内核通过 `validate:mihomo`，全量 `check:local`（10/10，含 42 文件 373 用例、Go 全包、Windows amd64 交叉编译、`site:build` 与 `validate:repo`）、`test:race`、`test:payload`、`test:window:ci`、`YOUYU_VERIFY_APPEARANCE=1 YOUYU_USE_BUILT=1 npm run test:window`、`YOUYU_USE_BUILT=1 npm run test:hibernate`（10 轮休眠均值 162ms）全通过，同步重建 `docs/demo/` 与 14 张双主题截图。
+
 # 2026-12-26，测试页 15 项升级、重测图标减噪、运行期健康感知与端口选段
 
 - 测试页严格维持 15 项（删 `hcaptcha`/`recaptcha`/`microsoftStore`/`steamCloud`，留 `tco`，新增 `GitHub`、`Google AI API` HTTP/2 探测、`Google 搜索` 防风控与 `YouTube` 512KB 流式解析归属地/已送中）；修正 `classifyHTTPProbe` 不再将 `403` 或 `cf-mitigated: challenge` 归为可用，`ChatGPT`/`Claude` 补齐禁区（`CN/HK/MO/RU/BY/KP/IR/SY/CU`）与业务端点复核，`Gemini` 补齐地区受限判定。
