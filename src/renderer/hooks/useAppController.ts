@@ -15,6 +15,7 @@ import type { PageKey, UsageMode } from '../components/AppShell';
 import type { SettingsTabKey } from '../pages/Settings';
 import { useAppShortcuts } from './useAppShortcuts';
 import { useAppSnapshotStore, useAppSnapshotSync } from './useAppSnapshot';
+import { usePreferenceChanges } from './usePreferenceChanges';
 import { useProxyActions } from './useProxyActions';
 import { useSettingsActions } from './useSettingsActions';
 
@@ -36,7 +37,9 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const [message, setMessage] = useState<ActionMessage>(emptyActionMessage);
   const [settingsMessage, setSettingsMessage] = useState<ActionMessage>(emptyActionMessage);
 
-  const { snapshot, snapshotState, setSnapshotState, snapshotStore, commitSnapshot } = useAppSnapshotStore();
+  const { snapshot, snapshotState, setSnapshotState, snapshotStore, commitSnapshot } = useAppSnapshotStore(
+    page === 'home' && usageMode === 'advanced' ? 'all' : page === 'connections' ? 'count' : 'none'
+  );
   const operationRunner = useMemo(
     () =>
       createOperationRunner<AppSnapshot, AppApi>({
@@ -75,7 +78,9 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     [setPage]
   );
 
+  const preferences = usePreferenceChanges(operationRunner, snapshotStore, setSettingsMessage, setMessage);
   const { retrySnapshot } = useAppSnapshotSync({
+    pendingTheme: preferences.pending?.themePreference,
     demo,
     timeoutMs: actionTimeoutMs,
     snapshot,
@@ -238,7 +243,8 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     repairing,
     canceling,
     dismissRepair,
-    setMode: proxyActions.setMode,
+    setMode: preferences.setMode,
+    pendingPreferences: preferences.pending,
     selectStrategy: proxyActions.selectStrategy,
     openNodes: pageActions.openNodes,
     openConnections,
@@ -258,9 +264,9 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
           ? settingsActions.cancelSubscription
           : undefined,
     cancelSave: operationKind === 'save-subscription' ? settingsActions.cancelSubscription : undefined,
-    saveSettings: settingsActions.saveSettings,
+    saveSettings: preferences.saveSettings,
     resetSettings: settingsActions.resetSettings,
-    setOpenAtLogin: settingsActions.setOpenAtLogin,
+    setOpenAtLogin: preferences.setOpenAtLogin,
     saveSubscriptionProfile: settingsActions.saveSubscriptionProfile,
     selectSubscriptionProfile: settingsActions.selectSubscriptionProfile,
     deleteSubscriptionProfile: settingsActions.deleteSubscriptionProfile,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type { AppSnapshot, ThemePreference } from '../../shared/ipc';
 import { emptyActionMessage, type ActionMessage } from '../actionMessages';
@@ -79,23 +79,46 @@ export const emptySnapshot: AppSnapshot = {
   }
 };
 
-export function useAppSnapshotStore() {
-  const [snapshot, setSnapshot] = useState<AppSnapshot>(emptySnapshot);
+export function useAppSnapshotStore(usage: 'all' | 'count' | 'none') {
   const [snapshotState, setSnapshotState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const snapshotStore = useMemo(
-    () =>
-      createAppSnapshotStore(
-        emptySnapshot,
-        (next) => {
-          setSnapshot(next);
-          setSnapshotState('ready');
-        },
-        setSnapshot,
-        (current, next) =>
-          (current.update.revision ?? 0) > (next.update.revision ?? 0) ? { ...next, update: current.update } : next
-      ),
-    []
+  const { snapshotStore, listeners } = useMemo(() => {
+    const listeners = new Set<(patch?: Partial<AppSnapshot>) => void>();
+    const snapshotStore = createAppSnapshotStore(
+      emptySnapshot,
+      () => {
+        setSnapshotState('ready');
+        listeners.forEach((notify) => notify());
+      },
+      (_, patch) => listeners.forEach((notify) => notify(patch)),
+      (current, next) =>
+        (current.update.revision ?? 0) > (next.update.revision ?? 0) ? { ...next, update: current.update } : next
+    );
+    return { snapshotStore, listeners };
+  }, []);
+  // Always retain live counters. Only wake a view that actually displays them.
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      let count = snapshotStore.getSnapshot().runtime.activeConnections;
+      const listener = (patch?: Partial<AppSnapshot>) => {
+        const next = snapshotStore.getSnapshot().runtime.activeConnections;
+        const changed = next !== count;
+        count = next;
+        if (
+          !patch ||
+          usage === 'all' ||
+          (usage === 'count' && changed) ||
+          Object.keys(patch).some((key) => key !== 'runtime' && key !== 'traffic')
+        )
+          notify();
+      };
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    [listeners, snapshotStore, usage]
   );
+  const snapshot = useSyncExternalStore(subscribe, snapshotStore.getSnapshot, snapshotStore.getSnapshot);
   const commitSnapshot = useCallback(
     (next: AppSnapshot, expectedGeneration?: number): boolean => snapshotStore.commit(next, expectedGeneration),
     [snapshotStore]
@@ -111,6 +134,7 @@ export function useAppSnapshotStore() {
 
 export function useAppSnapshotSync({
   demo,
+  pendingTheme,
   timeoutMs,
   snapshot,
   snapshotState,
@@ -121,6 +145,7 @@ export function useAppSnapshotSync({
   setSettingsMessage
 }: {
   demo: boolean;
+  pendingTheme?: ThemePreference;
   timeoutMs: number;
   snapshot: AppSnapshot;
   snapshotState: 'loading' | 'ready' | 'error';
@@ -183,9 +208,9 @@ export function useAppSnapshotSync({
     };
   }, [commitSnapshot, snapshotStore]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (snapshotState !== 'ready') return;
-    const nextPref = snapshot.features.themePreference ?? 'system';
+    const nextPref = pendingTheme ?? snapshot.features.themePreference ?? 'system';
     if (lastThemePreferenceRef.current === undefined) {
       lastThemePreferenceRef.current = nextPref;
       if (!demo) setThemePreference(nextPref);
@@ -195,7 +220,7 @@ export function useAppSnapshotSync({
       lastThemePreferenceRef.current = nextPref;
       setThemePreference(nextPref);
     }
-  }, [demo, snapshot.features.themePreference, snapshotState]);
+  }, [demo, pendingTheme, snapshot.features.themePreference, snapshotState]);
 
   return { retrySnapshot };
 }

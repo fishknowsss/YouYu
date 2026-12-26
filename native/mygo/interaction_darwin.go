@@ -6,13 +6,103 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/ebitengine/purego/objc"
 	"github.com/egoist/mygo"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 )
 
-func init() { checkPetInput = checkPanelPet }
+func init() {
+	checkPetInput = checkPanelPet
+}
+
+func checkNativeWindowControls(w *mygo.Window) error {
+	var behavior uintptr
+	var zoomVisible bool
+	var zoomActions, fullScreenActions int
+	var enabled bool
+	mygo.RunOnMain(func() {
+		sel := objc.RegisterName
+		win := objc.ID(w.NativeHandle())
+		behavior = uintptr(win.Send(sel("collectionBehavior")))
+		zoom := win.Send(sel("standardWindowButton:"), 2)
+		zoomVisible = zoom != 0 && zoom.Send(sel("isHidden")) == 0
+		app := objc.ID(objc.GetClass("NSApplication")).Send(sel("sharedApplication"))
+		var walk func(objc.ID)
+		walk = func(menu objc.ID) {
+			for i, n := 0, int(menu.Send(sel("numberOfItems"))); i < n; i++ {
+				item := menu.Send(sel("itemAtIndex:"), i)
+				if sub := item.Send(sel("submenu")); sub != 0 {
+					walk(sub)
+				}
+				switch objc.SEL(item.Send(sel("action"))) {
+				case sel("performZoom:"):
+					zoomActions++
+				case sel("toggleFullScreen:"):
+					fullScreenActions++
+				default:
+					continue
+				}
+				enabled = enabled || item.Send(sel("isEnabled")) != 0
+			}
+		}
+		walk(app.Send(sel("mainMenu")))
+		win.Send(sel("performZoom:"), 0)
+	})
+	const blocked = macFullScreenNone | macDisallowTiling
+	if behavior&blocked != blocked || !zoomVisible || w.IsMaximizable() || enabled || zoomActions == 0 || fullScreenActions == 0 {
+		return fmt.Errorf("unexpected zoom or full screen: flags=%#x zoomVisible=%t zoomEnabled=%t menu zoom=%d fullscreen=%d enabled=%t", behavior, zoomVisible, w.IsMaximizable(), zoomActions, fullScreenActions, enabled)
+	}
+	return nil
+}
+
+func checkPlatformLayout(_ *mygo.Window) error {
+	_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
+		d := &Desktop{tray: desktop.tray, renderedTray: traySnapshotView{Status: "running", MenuBarDisplay: "speed", Mode: "rule", CurrentNode: "香港 01"}}
+		defer func() {
+			d.renderedTray = desktop.renderedTray
+			d.trayRates = desktop.trayRates
+			d.syncTrayDisplayLocked()
+		}()
+		original := d.tray.Bounds().Width
+		width := 0
+		for i, sample := range []biz.RuntimeStats{{}, {DownloadPerSecond: 13212058, UploadPerSecond: 876544}, {DownloadPerSecond: 999 * 1024, UploadPerSecond: 2 << 30}} {
+			d.trayRates = sample
+			d.syncTrayDisplayLocked()
+			if d.trayDisplay.down == "" || d.trayDisplay.region != "" {
+				return DesktopReply{}, errors.New("speed image missing")
+			}
+			if os.Getenv("YOUYU_VERIFY_CAPTURE") == "1" {
+				if err := os.WriteFile(fmt.Sprintf(".cache/speed-%d.png", i), menuBarSpeedIcon(d.trayDisplay.down, d.trayDisplay.up), 0644); err != nil {
+					return DesktopReply{}, err
+				}
+			}
+			if err := nativeUntil(func() bool { return d.tray.Bounds().Width > original }); err != nil {
+				return DesktopReply{}, fmt.Errorf("status item did not grow: %d -> %d", original, d.tray.Bounds().Width)
+			}
+			if n := d.tray.Bounds().Width; n-original > 42 || width != 0 && width != n {
+				return DesktopReply{}, fmt.Errorf("unstable status item: %d -> %d", width, n)
+			} else {
+				width = n
+			}
+		}
+		d.renderedTray.MenuBarDisplay = "region"
+		d.syncTrayDisplayLocked()
+		if err := nativeUntil(func() bool { n := d.tray.Bounds().Width; return n > original && n < width }); err != nil {
+			return DesktopReply{}, fmt.Errorf("failed to restore region item: %d", d.tray.Bounds().Width)
+		}
+		d.renderedTray.MenuBarDisplay = "icon"
+		d.syncTrayDisplayLocked()
+		if err := nativeUntil(func() bool { return d.tray.Bounds().Width == original }); err != nil {
+			return DesktopReply{}, errors.New("failed to restore plain status item")
+		}
+		fmt.Printf("Native menu bar width: icon %d pt, two rates %d pt, region and icon restored\n", original, width)
+		return DesktopReply{}, nil
+	})
+	return err
+}
 
 // Exercise the actual AppKit panel and the shared drag handlers. Only points
 // inside this fixture are supplied. Never move the pointer or post global input.

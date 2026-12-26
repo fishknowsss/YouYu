@@ -105,13 +105,14 @@ export function GeneralTab({
         <div className="settings-item-row">
           <div className="settings-item-copy">
             <strong>开机自启</strong>
-            <span>登录系统后自动启动有鱼</span>
+            <span>登录系统后自动启动</span>
           </div>
           <div className="settings-item-control">
             <SettingsSwitch
               label="开机自启"
               checked={Boolean(snapshot.openAtLogin)}
-              disabled={busy || !onSetOpenAtLogin}
+              field="openAtLogin"
+              disabled={!onSetOpenAtLogin}
               onChange={(next) => onSetOpenAtLogin?.(next)}
             />
           </div>
@@ -126,7 +127,7 @@ export function GeneralTab({
             <SettingsSwitch
               label="启动时自动连接"
               checked={Boolean(snapshot.features.autoConnectOnLaunch)}
-              disabled={busy}
+              field="autoConnectOnLaunch"
               onChange={(next) => onSave({ autoConnectOnLaunch: next })}
             />
           </div>
@@ -135,13 +136,13 @@ export function GeneralTab({
         <div className="settings-item-row">
           <div className="settings-item-copy">
             <strong>桌面宠物</strong>
-            <span>默认在桌面显示有鱼桌宠</span>
+            <span>默认在桌面显示桌宠</span>
           </div>
           <div className="settings-item-control">
             <SettingsSwitch
               label="桌面宠物"
               checked={desktopPetEnabled}
-              disabled={busy}
+              field="desktopPetEnabled"
               onChange={(next) => onSave({ desktopPetEnabled: next })}
             />
           </div>
@@ -159,7 +160,7 @@ export function GeneralTab({
               toneOverride="neutral"
               value={snapshot.features.closeBehavior ?? 'tray'}
               options={closeBehaviorOptions}
-              disabled={busy}
+              field="closeBehavior"
               onChange={(next) => onSave({ closeBehavior: next })}
             />
           </div>
@@ -178,7 +179,7 @@ export function GeneralTab({
                 toneOverride="neutral"
                 value={snapshot.features.menuBarDisplay ?? 'icon'}
                 options={menuBarOptions}
-                disabled={busy}
+                field="menuBarDisplay"
                 onChange={(next) => onSave({ menuBarDisplay: next })}
               />
             </div>
@@ -197,7 +198,7 @@ export function GeneralTab({
               toneOverride="purple"
               value={snapshot.features.themePreference ?? 'system'}
               options={themeOptions}
-              disabled={busy}
+              field="themePreference"
               onChange={handleThemeChange}
             />
           </div>

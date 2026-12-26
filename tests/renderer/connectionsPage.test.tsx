@@ -200,14 +200,18 @@ describe('Connections page polling and actions', () => {
     expect(container.textContent).toContain('api.github.com:443');
     expect(container.textContent).toContain('Chrome');
 
+    const row = container.querySelector('.connection-row');
+    expect(row).toBeTruthy();
     // Hidden -> immediately stops polling
     await act(async () => setDocumentHidden(true));
     await act(async () => vi.advanceTimersByTimeAsync(10_000));
     expect(getConnections).toHaveBeenCalledTimes(2);
 
+    expect(container.querySelector('.connection-row')).toBe(row);
     // Visible again -> resumes immediately
     await act(async () => setDocumentHidden(false));
     expect(getConnections).toHaveBeenCalledTimes(3);
+    expect(container.querySelector('.connection-row')).toBe(row);
 
     // Unmount -> stops all timers
     await act(async () => root?.unmount());
@@ -249,7 +253,8 @@ describe('Connections page polling and actions', () => {
     expect(speed()).toBe('↓ —↑ —');
     await tick();
     expect(speed()).toBe('↓ 1.2MB/s↑ 500B/s');
-    expect(container.querySelector('.connections-summary')?.textContent).toContain('↓ 200B/s↑ 100B/s');
+    expect(container.querySelector('.connections-top-bar')?.textContent).not.toContain('B/s');
+    expect(container.querySelector('.connections-top-bar .connections-search')).not.toBeNull();
     await tick();
     expect(speed()).toBe('↓ —↑ —');
     await tick();
@@ -266,10 +271,10 @@ describe('Connections page polling and actions', () => {
     await tick();
     expect(container.querySelectorAll('.connection-row')).toHaveLength(1);
     expect(speed()).toBe('↓ —↑ —');
-    expect(container.querySelector('.connections-top-status')?.textContent).toContain('已保留上次结果');
+    expect(container.querySelector('.connections-status')?.textContent).toContain('已保留上次结果');
     await tick();
     expect(speed()).toBe('↓ —↑ —');
-    expect(container.querySelector('.connections-top-status')).toBeNull();
+    expect(container.querySelector('.connections-status')).toBeNull();
   });
 
   it('coalesces resume and remount reads and discards stale responses across sessions', async () => {
@@ -320,6 +325,29 @@ describe('Connections page polling and actions', () => {
     expect(getConnections).toHaveBeenCalledTimes(4);
   });
 
+  it('resumes after a stalled read outlives its page without briefly reporting an empty list', async () => {
+    vi.useFakeTimers();
+    setDocumentHidden(false);
+    const api = createDevYouYuApi({ preset: 'readme' });
+    const snapshot = await api.getSnapshot();
+    const getConnections = vi
+      .fn()
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValue(await api.getConnections());
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { getConnections } });
+    const container = document.body.appendChild(document.createElement('div'));
+    root = createRoot(container);
+    const render = () => act(async () => root?.render(<Connections snapshot={snapshot} />));
+    await render();
+    await act(async () => root?.render(null));
+    await render();
+    expect(container.textContent).not.toContain('暂无活动连接');
+    expect(getConnections).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(3600));
+    expect(getConnections).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('.connection-row')).not.toBeNull();
+  });
+
   it('stably orders traffic ties, guards pointer releases and restores failed mutations', async () => {
     const api = createDevYouYuApi({ preset: 'readme' });
     const snapshot = await api.getSnapshot();
@@ -351,7 +379,7 @@ describe('Connections page polling and actions', () => {
     await act(async () => close[0].click());
     expect(closeConnection).toHaveBeenCalledExactlyOnceWith('b');
     expect(rows()).toEqual(['b', 'a', 'c']);
-    expect(container.querySelector('.connections-top-status')?.classList.contains('is-error')).toBe(true);
+    expect(container.querySelector('.connections-status')?.classList.contains('is-error')).toBe(true);
     await act(async () => container.querySelector<HTMLButtonElement>('.conn-rule-btn')!.click());
     expect(add).toHaveBeenCalledOnce();
     expect(container.textContent).toContain('保存规则失败');
@@ -413,6 +441,7 @@ describe('Connections page polling and actions', () => {
     await act(async () => directBtn?.click());
     expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
     expect(container.textContent).toContain('www.baidu.com:443');
+    expect(container.querySelector('[aria-selected=true] .connections-subtab-count')?.textContent).toBe('1/2');
 
     // Search miss shows empty state with clear button
     const search = container.querySelector<HTMLInputElement>('.connections-search')!;
@@ -849,14 +878,14 @@ describe('Connections page polling and actions', () => {
 
     // Existing row stays rendered (no white-screen wipe) with a gentle non-error hint
     expect(container.querySelectorAll('.connection-row')).toHaveLength(1);
-    const status = container.querySelector('.connections-top-status');
+    const status = container.querySelector('.connections-status');
     expect(status?.textContent).toContain('刷新超时，已保留上次结果');
     expect(status?.classList.contains('is-error')).toBe(false);
 
     // Next poll recovers and clears notice
     await act(async () => vi.advanceTimersByTimeAsync(1200));
     expect(container.querySelectorAll('.connection-row')).toHaveLength(1);
-    expect(container.querySelector('.connections-top-status')).toBeNull();
+    expect(container.querySelector('.connections-status')).toBeNull();
 
     // Stopping proxy clears the preserved snapshot back to stopped empty state
     await act(async () => root?.render(<Connections snapshot={{ ...snapshot, status: 'stopped' }} />));
@@ -878,6 +907,6 @@ describe('Connections page polling and actions', () => {
     await act(async () => root?.render(<Connections snapshot={snapshot} />));
     expect(container.querySelectorAll('.connection-row')).toHaveLength(0);
     expect(container.textContent).toContain('读取连接失败');
-    expect(container.querySelector('.connections-top-status')?.classList.contains('is-error')).toBe(true);
+    expect(container.querySelector('.connections-status')?.classList.contains('is-error')).toBe(true);
   });
 });

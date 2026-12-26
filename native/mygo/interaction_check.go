@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -42,6 +43,9 @@ return b.left>=0 && b.right<=innerWidth-inset && (window.mygo.platform!=="win32"
 	}
 	return until(`return !document.documentElement.dataset.youyuTransition && !!document.querySelector(".easy-power-button") && !document.querySelector("dialog");`)
 }
+
+//go:embed preferences-check.js
+var preferencesCheck string
 
 func verifyCoreRecovery(check func(string, string) error, until func(string) error) error {
 	if liveNetworkCheck {
@@ -95,6 +99,10 @@ func verifyCoreRecovery(check func(string, string) error, until func(string) err
 	if err := until(`return !document.documentElement.dataset.youyuTransition && !!document.querySelector(".advanced-shell .settings-panel")`); err != nil {
 		return fmt.Errorf("native settings event: %w", err)
 	}
+	if err := check("preference feedback", preferencesCheck); err != nil {
+		return err
+	}
+	fmt.Println("Native settings stayed steady over live traffic, rapid edits, reversal and readback")
 	if err := check("open subscription editor", `
 		Array.from(document.querySelectorAll('.settings-tabs button[role="tab"]')).find(b=>b.textContent.trim()==="订阅").click();
 		return true;`); err != nil {
@@ -256,14 +264,18 @@ return [...tabs.querySelectorAll("button")].every(b=>{
 	if err := check("route selection", `
 const b=document.querySelectorAll('.node-main')[1];
 if(b.disabled||!b.textContent.includes("Local 001")) return false;
-const obs=new MutationObserver(()=>{if(b.getAttribute("aria-pressed")==="true"&&!b.disabled){obs.disconnect();performance.measure("switched","nodes-switch")}});
+const obs=new MutationObserver(()=>{if(b.getAttribute("aria-pressed")==="true"&&!b.disabled&&!b.hasAttribute("aria-busy")){obs.disconnect();performance.measure("switched","nodes-switch")}});
 obs.observe(b,{attributes:true});
 performance.mark("nodes-switch");
-b.focus();b.click();return true;`); err != nil {
+b.focus();
+if(document.activeElement!==b)return "node could not receive focus";
+b.addEventListener('blur',()=>performance.mark('lostNodeFocus'),{once:true});
+b.click();return true;`); err != nil {
 		return err
 	}
-	if err := until(`const b=document.querySelectorAll('.node-main')[1]; return b?.getAttribute("aria-pressed")==="true" && !b.disabled && !b.closest(".switching")`); err != nil {
-		return fmt.Errorf("UI did not settle on new route: %w", err)
+	if err := until(`const b=document.querySelectorAll('.node-main')[1]; return b?.getAttribute("aria-pressed")==="true" && document.activeElement===b && !b.disabled && !b.closest(".switching") && !performance.getEntriesByName('lostNodeFocus').length`); err != nil {
+		state, _ := nativeEval(desktop.main, `const b=document.querySelectorAll('.node-main')[1];return {focused:document.activeElement?.className, name:b?.textContent, disabled:b?.disabled, pressed:b?.getAttribute('aria-pressed'), lost:performance.getEntriesByName('lostNodeFocus').length}`)
+		return fmt.Errorf("UI did not settle on new route: %w (%v)", err, state)
 	}
 	if count > 256 {
 		if err := check("scroll to middle", `
@@ -397,10 +409,17 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 		return fmt.Errorf("missing automatic route control on nodes: %w", err)
 	}
 	beforeAuto := delayRequests.Load()
-	if err := check("automatic route", `const b=document.querySelector(".node-auto-button");if(!b||b.getAttribute("aria-pressed")!=="false")return false;b.click();return true;`); err != nil {
+	if err := check("automatic route", `
+		const b=document.querySelector(".node-auto-button");
+		if(!b||b.getAttribute("aria-pressed")!=="false")return false;
+		b.focus();b.click();
+		await new Promise(requestAnimationFrame);
+		return b.getAttribute("aria-pressed")==="true" && document.activeElement===b;`); err != nil {
 		return err
 	}
-	if err := until(`return !!document.querySelector('.node-auto-button[aria-pressed="true"]:not(:disabled)');`); err != nil {
+	if err := until(`
+		const b=document.querySelector('.node-auto-button[aria-pressed="true"]:not(:disabled,[aria-busy="true"],[aria-disabled="true"])');
+		return !!b && document.activeElement===b && (await window.youyu.getSnapshot()).strategy==="auto";`); err != nil {
 		return fmt.Errorf("automatic choice not reflected on nodes: %w", err)
 	}
 	if n := delayRequests.Load() - beforeAuto; n == 0 || n > 18 {
@@ -529,6 +548,32 @@ func checkDeliveryWindow(check func(string, string) error, until func(string) er
 		return err
 	}
 	prior := engine.TestProxyURL()
+	if runtime.GOOS == "darwin" {
+		if err := check("enable live menu rates", `const s=await window.youyu.saveSettings({menuBarDisplay:"speed"},"advanced-save");return s.features.menuBarDisplay==="speed";`); err != nil {
+			return err
+		}
+		waitForRate := func(active bool) error {
+			return nativeUntil(func() bool {
+				var ok bool
+				_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
+					r := desktop.trayRates
+					ok = desktop.trayDisplay.down != "" && desktop.trayDisplay.region == "" && r.SampledAt > 0 && (r.UploadPerSecond > 0 && r.DownloadPerSecond > 0) == active
+					return DesktopReply{}, nil
+				})
+				return err == nil && ok
+			})
+		}
+		if err := waitForRate(false); err != nil {
+			return fmt.Errorf("no menu baseline: %w", err)
+		}
+		if err := forward(prior); err != nil {
+			return err
+		}
+		if err := waitForRate(true); err != nil {
+			return fmt.Errorf("no menu rates for loopback traffic: %w", err)
+		}
+		fmt.Println("Live menu rates received both directions from local forwarding")
+	}
 	if err := forward(prior); err != nil {
 		return err
 	}

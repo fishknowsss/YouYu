@@ -49,7 +49,7 @@ type ActiveConnectionsViewProps = {
   filter: ConnectionFilter;
   deferredQuery: string;
   matchedRules: Map<string, UserRule>;
-  ruleBusyKeys: Set<string>;
+  ruleChanges: Map<string, UserRuleInput['action']>;
   onClearFilters: () => void;
   onQuickRule: (input: UserRuleInput) => void;
   onCloseConnection: (id: string) => void;
@@ -64,7 +64,7 @@ export function ActiveConnectionsView({
   filter,
   deferredQuery,
   matchedRules,
-  ruleBusyKeys,
+  ruleChanges,
   onClearFilters,
   onQuickRule,
   onCloseConnection
@@ -173,7 +173,8 @@ export function ActiveConnectionsView({
     );
   }
 
-  if (connections.length === 0) {
+  const loading = !frame.at && !pollError;
+  if (!loading && connections.length === 0) {
     return (
       <div className="empty connections-empty">
         <p>{pollError ? '读取连接失败' : '暂无活动连接'}</p>
@@ -182,7 +183,7 @@ export function ActiveConnectionsView({
     );
   }
 
-  if (visibleConnections.length === 0) {
+  if (!loading && visibleConnections.length === 0) {
     return (
       <div className="empty connections-empty">
         <p>没有匹配的连接</p>
@@ -205,6 +206,7 @@ export function ActiveConnectionsView({
     const rulePreview = deriveRuleInputForConnection(conn, 'DIRECT');
     const ruleKey = rulePreview ? ruleMatchKey(rulePreview) : '';
     const matchedRule = matchedRules.get(ruleKey);
+    const applying = ruleChanges.get(ruleKey);
     const download = formatBytes(conn.download);
     const upload = formatBytes(conn.upload);
     return (
@@ -274,7 +276,7 @@ export function ActiveConnectionsView({
             {rulePreview && (
               <div className="conn-rule-actions" role="group" aria-label={`为 ${rulePreview.value} 添加规则`}>
                 {quickRuleActions.map(({ action, label }) => {
-                  const isActive = matchedRule?.action === action;
+                  const isActive = (applying ?? matchedRule?.action) === action;
                   return (
                     <button
                       key={action}
@@ -283,7 +285,9 @@ export function ActiveConnectionsView({
                       aria-label={`将 ${rulePreview.value} 设为${label}`}
                       aria-pressed={isActive}
                       title={isActive ? `当前规则：${label}` : `设为${label}`}
-                      disabled={closingAll || ruleBusyKeys.has(ruleKey)}
+                      aria-busy={applying === action || undefined}
+                      aria-disabled={!!applying || undefined}
+                      disabled={closingAll}
                       onClick={() => onQuickRule({ ...rulePreview, action })}
                     >
                       <ConnectionActionIcon kind={action} />
@@ -367,6 +371,7 @@ export function ActiveConnectionsView({
         tabIndex={0}
         role="region"
         aria-label="活动连接列表"
+        aria-busy={loading || undefined}
         onPointerDownCapture={(event) => {
           pressedButton.current = (event.target as Element).closest('button');
         }}

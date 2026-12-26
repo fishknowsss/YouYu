@@ -21,6 +21,7 @@ type NodeSelectProps = {
   message: string;
   testingAll: boolean;
   switchingNode?: string;
+  selectingAuto?: boolean;
   onSelect: (name: string) => void;
   onStrategyChange?: (strategy: StrategyKey) => void;
   onTestNode: (name: string) => void;
@@ -39,6 +40,7 @@ function NodeSelectView({
   message,
   testingAll,
   switchingNode,
+  selectingAuto,
   onSelect,
   onStrategyChange,
   onTestNode,
@@ -101,9 +103,11 @@ function NodeSelectView({
     : (query || activeRegion !== 'all') && snapshot.nodes.length
       ? '没有匹配的节点'
       : subscriptionEmptyText;
-  const showAutoButton = Boolean(onStrategyChange) && snapshot.nodes.some((node) => !isStrategyGroupNode(node));
+  const hasNodes = snapshot.nodes.some((node) => !isStrategyGroupNode(node));
+  const showAutoButton = Boolean(onStrategyChange) && hasNodes;
+  const canTest = snapshot.status === 'running' && !snapshot.nodeListUnavailable && hasNodes;
   const testingSingle = !testingAll && snapshot.nodes.some((node) => node.testState === 'testing');
-  const isAutoStrategy = snapshot.strategy === 'auto';
+  const isAutoStrategy = selectingAuto || snapshot.strategy === 'auto';
   const autoStrategyInfo = snapshot.strategies?.find((s) => s.key === 'auto');
   const autoActiveTarget = autoStrategyInfo?.now || (isAutoStrategy ? snapshot.currentNode : '');
   const autoButtonTitle =
@@ -114,7 +118,10 @@ function NodeSelectView({
   const inlineNotice = message.trim() || (snapshot.nodeListUnavailable && nodes.length ? '节点列表暂未更新' : '');
 
   return (
-    <div className="workspace fill-space nodes-workspace">
+    <div
+      className="workspace fill-space nodes-workspace"
+      data-working={canTest && (busy || testingAll || testingSingle || switchingNode) ? '' : undefined}
+    >
       <WorkspaceHeader
         title="节点"
         description={exitDescription}
@@ -132,20 +139,14 @@ function NodeSelectView({
             <NodeLayoutToggle layout={nodeLayout} onChange={setNodeLayout} />
             <button
               className="wide-button"
-              disabled={
-                !testingAll &&
-                (busy ||
-                  snapshot.nodeListUnavailable ||
-                  snapshot.status !== 'running' ||
-                  !snapshot.nodes.some((node) => !isStrategyGroupNode(node)) ||
-                  testingSingle)
-              }
+              disabled={!testingAll && (busy || !canTest || testingSingle)}
               onClick={testingAll ? onCancelTestAll : onTestAll}
             >
               {testingAll ? '停止' : '全部测速'}
             </button>
             <button
               className="secondary-button"
+              data-waiting={busy && snapshot.status !== 'failed' ? '' : undefined}
               disabled={snapshot.status === 'failed' || (busy && !onCancelRefresh)}
               onClick={onCancelRefresh ?? onRefresh}
             >
@@ -194,9 +195,15 @@ function NodeSelectView({
                   type="button"
                   className={`node-auto-button${isAutoStrategy ? ' active' : ''}`}
                   aria-pressed={isAutoStrategy}
+                  aria-busy={selectingAuto || undefined}
                   title={autoButtonTitle}
-                  disabled={Boolean(snapshot.nodeListUnavailable) || busy || testingAll || testingSingle}
-                  onClick={() => onStrategyChange?.('auto')}
+                  aria-disabled={selectingAuto || undefined}
+                  disabled={
+                    Boolean(snapshot.nodeListUnavailable) || (busy && !selectingAuto) || testingAll || testingSingle
+                  }
+                  onClick={() => {
+                    if (!selectingAuto) onStrategyChange?.('auto');
+                  }}
                 >
                   自动节点
                 </button>
@@ -235,6 +242,7 @@ function areNodeSelectPropsEqual(previous: NodeSelectProps, next: NodeSelectProp
     previous.message === next.message &&
     previous.testingAll === next.testingAll &&
     previous.switchingNode === next.switchingNode &&
+    previous.selectingAuto === next.selectingAuto &&
     previous.onSelect === next.onSelect &&
     previous.onStrategyChange === next.onStrategyChange &&
     previous.onTestNode === next.onTestNode &&

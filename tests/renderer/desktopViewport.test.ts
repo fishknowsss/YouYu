@@ -2,45 +2,32 @@
 import { expect, it, vi } from 'vitest';
 import { installDesktopShell } from '../../src/renderer/desktop/shell';
 
-it('reveals only the latest native viewport after two matching paints and recovers when a transition is canceled', () => {
-  vi.useFakeTimers();
-  let reduced = false;
-  vi.stubGlobal('matchMedia', () => ({ matches: reduced }));
+it('fits the professional surface immediately through snap, reverse, restore and a hidden resize', () => {
   const root = document.documentElement;
   const resize = (width: number, height: number) => {
     vi.stubGlobal('innerWidth', width);
     vi.stubGlobal('innerHeight', height);
     window.dispatchEvent(new Event('resize'));
   };
-  const viewport = installDesktopShell('advanced', 1, async () => true);
+  const fit = () => Number(root.style.getPropertyValue('--mac-professional-scale'));
+  const move = vi.fn(async () => true);
+  installDesktopShell('advanced', 1, move);
   try {
     resize(900, 600);
-    viewport(null);
-    viewport({ width: 1440, height: 900 });
-    vi.advanceTimersToNextFrame();
-    vi.advanceTimersToNextFrame();
-    expect(root.dataset.youyuViewport).toBeTruthy();
-    resize(1440, 900);
-    vi.advanceTimersToNextFrame();
-    expect(root.dataset.youyuViewport).toBeTruthy();
-    viewport(null);
-    viewport({ width: 750, height: 500 });
-    vi.advanceTimersToNextFrame();
-    expect(root.dataset.youyuViewport).toBeTruthy();
-    resize(750, 500);
-    vi.advanceTimersToNextFrame();
-    vi.advanceTimersToNextFrame();
-    expect(root.dataset.youyuViewport).toBeUndefined();
-    expect(Number(root.style.getPropertyValue('--mac-professional-scale'))).toBeCloseTo(750 / 900);
-    viewport(null);
-    vi.runAllTimers();
-    expect(root.dataset.youyuViewport).toBeUndefined();
-    reduced = true;
-    viewport(null);
-    expect(root.dataset.youyuViewport).toBeUndefined();
-    expect(vi.getTimerCount()).toBe(0);
+    expect(fit()).toBe(1);
+    resize(512, 720);
+    expect(fit()).toBeCloseTo(512 / 900);
+    resize(960, 1040);
+    expect(fit()).toBe(1);
+    resize(768, 500);
+    expect(fit()).toBeCloseTo(500 / 600);
+    vi.stubGlobal('innerWidth', 900);
+    vi.stubGlobal('innerHeight', 600);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(fit()).toBe(1);
+    expect(move).not.toHaveBeenCalled();
   } finally {
-    vi.useRealTimers();
     vi.unstubAllGlobals();
+    root.style.removeProperty('--mac-professional-scale');
   }
 });

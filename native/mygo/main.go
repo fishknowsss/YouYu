@@ -212,7 +212,13 @@ func calculate(d display) (metrics, error) {
 	}, nil
 }
 func nativeMetrics(d mygo.Display) (metrics, error) {
-	return calculate(display{size{d.Bounds.Width, d.Bounds.Height}, size{d.WorkArea.Width, d.WorkArea.Height}})
+	m, err := calculate(display{size{d.Bounds.Width, d.Bounds.Height}, size{d.WorkArea.Width, d.WorkArea.Height}})
+	if runtime.GOOS == "windows" {
+		// Both modes must fit the same Snap zone. Keep 900x600 as the default,
+		// but allow the professional surface to scale into narrower work areas.
+		m.MinWidth, m.MinHeight = min(m.Width, 380), min(m.Height, 420)
+	}
+	return m, err
 }
 
 func newMainWindow(m metrics) *mygo.Window {
@@ -220,6 +226,7 @@ func newMainWindow(m metrics) *mygo.Window {
 	// at native zoom so switching modes never multiplies the two scales.
 	options := mygo.WindowOptions{
 		Title: "YouYu", Width: m.Width, Height: m.Height, Hidden: true,
+		DisableFullScreen: true, DisableMaximize: true,
 		MinWidth: m.MinWidth, MinHeight: m.MinHeight, UseContentSize: true,
 		TitleBarStyle: mygo.TitleBarHidden, BackgroundColor: "light-dark(#f5f0fb, #1e1a25)",
 		Page: mygo.PageOptions{ZoomFactor: 1, PreloadScript: verification.probe},

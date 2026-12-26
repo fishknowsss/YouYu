@@ -7,7 +7,8 @@ let preference: ThemePreference = 'system';
 function syncColorSchemeMeta(nextPreference: ThemePreference) {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
   if (!meta) return;
-  meta.content = nextPreference === 'system' ? 'light dark' : nextPreference;
+  const content = nextPreference === 'system' ? 'light dark' : nextPreference;
+  if (meta.content !== content) meta.content = content;
 }
 
 function resolveSystemTheme(): Theme {
@@ -15,7 +16,8 @@ function resolveSystemTheme(): Theme {
 }
 
 export function applyTheme(next: Theme) {
-  document.documentElement.dataset.theme = next;
+  const { dataset } = document.documentElement;
+  if (dataset.theme !== next) dataset.theme = next;
 }
 
 export function setThemePreference(next: ThemePreference) {

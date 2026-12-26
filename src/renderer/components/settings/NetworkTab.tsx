@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import type { AppSettingsInput, AppSnapshot } from '../../../shared/ipc';
 import type { ActionMessage, OperationKind } from '../../actionMessages';
-import { SettingsSwitch } from '../../desktop/SettingsControls';
+import { SettingsControlState, SettingsSwitch } from '../../desktop/SettingsControls';
 import { buildTerminalProxyCommand, copyTextToClipboard, formatCopyAnnouncement } from '../../utils/dialogLightDismiss';
 import { AdvancedNetworkDialog } from './AdvancedNetworkDialog';
 import { KernelToolsDialog } from './KernelToolsDialog';
@@ -25,6 +25,7 @@ export function NetworkTab({
   onRepair,
   onExportDiagnostics
 }: NetworkTabProps) {
+  const { locked, pending } = useContext(SettingsControlState);
   const savedPort = snapshot.features.customMixedPort ?? 0;
   const [copiedEndpoint, setCopiedEndpoint] = useState('');
   const [terminalCopyText, setTerminalCopyText] = useState('');
@@ -96,7 +97,7 @@ export function NetworkTab({
             <SettingsSwitch
               label="系统代理"
               checked={systemProxyEnabled}
-              disabled={busy}
+              field="systemProxyEnabled"
               onChange={(next) => onSave({ systemProxyEnabled: next })}
             />
           </div>
@@ -111,7 +112,7 @@ export function NetworkTab({
             <SettingsSwitch
               label="TUN 模式"
               checked={tunEnabled}
-              disabled={busy}
+              field="tunEnabled"
               onChange={(next) => onSave({ tunEnabled: next })}
             />
           </div>
@@ -126,7 +127,7 @@ export function NetworkTab({
             <SettingsSwitch
               label="IPv6 支持"
               checked={ipv6Enabled}
-              disabled={busy}
+              field="ipv6Enabled"
               onChange={(next) => onSave({ ipv6Enabled: next })}
             />
           </div>
@@ -145,7 +146,7 @@ export function NetworkTab({
             <SettingsSwitch
               label="增强 DNS"
               checked={dnsEnhanced}
-              disabled={busy}
+              field="dnsEnhanced"
               onChange={(next) => onSave({ dnsEnhanced: next })}
             />
           </div>
@@ -160,7 +161,7 @@ export function NetworkTab({
             <SettingsSwitch
               label="广告与追踪拦截"
               checked={adBlockEnabled}
-              disabled={busy}
+              field="adBlockEnabled"
               onChange={(next) => onSave({ adBlockEnabled: next })}
             />
           </div>
@@ -195,7 +196,7 @@ export function NetworkTab({
             <SettingsSwitch
               label="局域网共享"
               checked={snapshot.features.allowLan}
-              disabled={busy}
+              field="allowLan"
               onChange={(next) => onSave({ allowLan: next })}
             />
           </div>
@@ -235,7 +236,7 @@ export function NetworkTab({
             <SettingsSwitch
               label="切节点断开旧连接"
               checked={snapshot.features.closeConnectionsOnNodeSwitch ?? true}
-              disabled={busy}
+              field="closeConnectionsOnNodeSwitch"
               onChange={(next) => onSave({ closeConnectionsOnNodeSwitch: next })}
             />
           </div>
@@ -263,7 +264,7 @@ export function NetworkTab({
           <button
             type="button"
             className="secondary-button settings-footer-action settings-action-advanced"
-            disabled={busy}
+            disabled={locked}
             onClick={() => setAdvancedOpen(true)}
           >
             高级网络
@@ -271,7 +272,7 @@ export function NetworkTab({
           <button
             type="button"
             className="secondary-button settings-footer-action settings-action-tools"
-            disabled={busy}
+            disabled={locked}
             onClick={() => setToolsOpen(true)}
           >
             日志与规则
@@ -299,7 +300,7 @@ export function NetworkTab({
         open={advancedOpen}
         message={message}
         snapshot={snapshot}
-        busy={busy}
+        busy={locked || pending?.customMixedPort !== undefined}
         onSave={onSave}
         onClose={() => setAdvancedOpen(false)}
       />

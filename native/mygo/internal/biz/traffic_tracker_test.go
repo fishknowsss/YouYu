@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -247,5 +248,49 @@ func TestTrafficObservationOrderAcrossResetAndRestart(t *testing.T) {
 	tracker.finalSample()
 	if total != 19 {
 		t.Fatal("reused stale counters after reset", total)
+	}
+}
+
+func TestLiveRatesDoNotSampleOrRecordUsage(t *testing.T) {
+	t.Parallel()
+	ctrl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RequestURI() != "/connections/summary" {
+			t.Errorf("unexpected display request %s", r.URL)
+		}
+		fmt.Fprint(w, `{"uploadTotal":170,"downloadTotal":260}`)
+	}))
+	defer ctrl.Close()
+	svc := cloudTestService(t, t.TempDir(), "")
+	attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	rates := svc.LiveRates(ctx)
+	if first := <-rates; first.SampledAt <= 0 || first.UploadPerSecond != 0 || first.DownloadPerSecond != 0 {
+		t.Fatalf("bad baseline %+v", first)
+	}
+	cancel()
+	select {
+	case _, ok := <-rates:
+		if ok {
+			t.Fatal("menu rates still active after cancellation")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("menu rate worker did not stop")
+	}
+	if up, down := svc.TodayUsage(); up != 0 || down != 0 {
+		t.Fatalf("display modified usage %d/%d", up, down)
+	}
+}
+
+func TestLiveRateBoundaries(t *testing.T) {
+	initial := RuntimeStats{UploadTotal: 700, DownloadTotal: 240, SampledAt: 1000}
+	next := RuntimeStats{UploadTotal: 800, DownloadTotal: 640, SampledAt: 3000}
+	if r := transferRates(initial, next); r.UploadPerSecond != 50 || r.DownloadPerSecond != 200 {
+		t.Fatalf("bad delta: %+v", r)
+	}
+	for _, before := range []RuntimeStats{{}, {SampledAt: 3100}, {SampledAt: 1000, DownloadTotal: 700}, {SampledAt: 1000, UploadTotal: 900}} {
+		if r := transferRates(before, next); r.UploadPerSecond != 0 || r.DownloadPerSecond != 0 {
+			t.Fatalf("stale rate %+v", r)
+		}
 	}
 }

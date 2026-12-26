@@ -11,20 +11,6 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// A nil viewport precedes a native transition. A size is the final client
-// area in DIPs, including any mode change made while the window was expanded.
-type mainViewport struct {
-	Width  int `json:"width"`
-	Height int `json:"height"`
-}
-
-var viewportChanged = mygo.NewEvent[*mainViewport]("youyu:viewport")
-
-func sendMainViewport(w *mygo.Window) {
-	b := w.ContentBounds()
-	_ = viewportChanged.Emit(w, &mainViewport{Width: b.Width, Height: b.Height})
-}
-
 type springAxis struct{ position, velocity float64 }
 
 func (s springAxis) step(target, dt float64) springAxis {
@@ -110,22 +96,12 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 		}
 		previous := d.mode
 		d.mode = mode
-		// The OS owns both the expanded frame and its saved normal bounds.
-		// Wait for the latter before sizing or changing minimum constraints.
-		var expanded bool
-		mygo.RunOnMain(func() { expanded = d.viewportPending() || w.IsFullScreen() || w.IsMaximized() })
-		if expanded {
-			if d.frame != nil {
-				d.modeFrameInterrupted = true
-			}
-			if d.modeBeforeExpand == "" {
-				d.modeBeforeExpand = previous
-			}
+		if mainWindowSnapped(w) {
+			// Changing the frame would detach the window from its Snap group.
 			d.frame = nil
-			setMainTrafficLightsAlpha(w, 1, false)
+			d.finishMode(mode, w.ContentBounds())
 		} else {
-			d.modeBeforeExpand = ""
-			done = d.applyWindowMode(w, previous, animated, mygo.Rectangle{})
+			done = d.applyWindowMode(w, previous, animated)
 		}
 		return DesktopReply{}, nil
 	})
@@ -142,31 +118,16 @@ func (d *Desktop) ResizeMain(ctx context.Context, mode string, animated bool) (b
 	}
 }
 
-func (d *Desktop) restoreWindowMode(w *mygo.Window, normal mygo.Rectangle) {
-	if d.main != w || d.modeBeforeExpand == "" || w.IsFullScreen() || w.IsMaximized() || w.IsMinimized() {
-		return
-	}
-	previous := d.modeBeforeExpand
-	d.modeBeforeExpand = ""
-	if previous != d.mode || d.modeFrameInterrupted {
-		d.applyWindowMode(w, previous, false, normal)
-	}
-}
-
-func (d *Desktop) applyWindowMode(w *mygo.Window, previous string, animated bool, normal mygo.Rectangle) chan bool {
+func (d *Desktop) applyWindowMode(w *mygo.Window, previous string, animated bool) chan bool {
 	current := w.ContentBounds()
-	if normal.Width == 0 {
-		normal = current
-	}
 	old := d.frame
 	// An interrupted spring leaves an intermediate frame, never a saved size.
-	if old == nil && !d.modeFrameInterrupted && previous == "advanced" && d.mode == "easy" {
-		d.advancedBounds = normal
+	if old == nil && previous == "advanced" && d.mode == "easy" {
+		d.advancedBounds = current
 	}
-	d.modeFrameInterrupted = false
 	width, height := d.mainModeSize(d.mode)
 	screen := chooseDisplay(mygo.Screen.Displays(), windowMonitor(w), "", current)
-	target := centeredFrame(normal, width, height, screen.WorkArea)
+	target := centeredFrame(current, width, height, screen.WorkArea)
 	setMainMinimumContentSize(w, min(340, target.Width), min(360, target.Height))
 	if !animated || current == target || !w.IsVisible() || w.IsMinimized() {
 		setMainTrafficLightsAlpha(w, 1, false)
@@ -193,7 +154,7 @@ func (d *Desktop) finishMode(mode string, target mygo.Rectangle) {
 	if d.main == nil {
 		return
 	}
-	minW, minH := target.Width, target.Height
+	minW, minH := min(380, target.Width), min(420, target.Height)
 	if mode == "advanced" {
 		minW, minH = min(d.mainMetrics.MinWidth, target.Width), min(d.mainMetrics.MinHeight, target.Height)
 	}
@@ -214,22 +175,19 @@ func (d *Desktop) tickMainFrame(now time.Time) {
 	}
 	b, settled := d.frame.step(now)
 	if d.frame.frame != b {
-		// Check ownership and write on the same UI turn. If the OS took
-		// over mid-spring, only finish sizing once normal bounds return.
+		// A user can snap the window in the middle of the spring.
 		w := d.main
-		var expanded bool
+		var snapped bool
 		mygo.RunOnMain(func() {
-			expanded = d.viewportPending() || w.IsFullScreen() || w.IsMaximized()
-			if !expanded {
+			snapped = mainWindowSnapped(w)
+			if !snapped {
 				w.SetContentBounds(b)
 			}
 		})
-		if expanded {
-			d.modeBeforeExpand = d.mode
-			d.modeFrameInterrupted = true
+		if snapped {
+			d.finishMode(d.mode, w.ContentBounds())
 			d.frame.done <- true
 			d.frame = nil
-			setMainTrafficLightsAlpha(w, 1, false)
 			return
 		}
 		d.frame.frame = b
@@ -271,8 +229,8 @@ func macMenuItems() []*mygo.MenuItem {
 		}},
 		{Label: "窗口", Submenu: []*mygo.MenuItem{
 			{Label: "最小化", Role: mygo.RoleMinimize},
-			{Label: "缩放", Role: mygo.RoleZoom},
-			{Label: "切换全屏", Role: mygo.RoleToggleFullScreen},
+			{Label: "填充", Role: mygo.RoleZoom, Disabled: true},
+			{Label: "进入全屏幕", Role: mygo.RoleToggleFullScreen, Disabled: true},
 			{Label: "关闭窗口", Accelerator: "Cmd+W", Click: func(*mygo.MenuItem, *mygo.Window) { desktop.action(desktop.closeOrHideMainLocked) }},
 			mygo.Separator(),
 			{Label: "前置所有窗口", Role: mygo.RoleFront},

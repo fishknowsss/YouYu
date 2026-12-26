@@ -1,6 +1,8 @@
 import { memo, useId, useState } from 'react';
 import type { AppSettingsInput, AppSnapshot, SubscriptionProfileInput } from '../../shared/ipc';
 import type { ActionMessage, OperationKind } from '../actionMessages';
+import { SettingsControlState } from '../desktop/SettingsControls';
+import type { Preferences } from '../hooks/usePreferenceChanges';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { GeneralTab } from '../components/settings/GeneralTab';
 import { NetworkTab } from '../components/settings/NetworkTab';
@@ -12,6 +14,7 @@ export type SettingsTabKey = 'general' | 'subscription' | 'network';
 
 export type SettingsProps = {
   snapshot: AppSnapshot;
+  pending?: Preferences;
   busy: boolean;
   operationKind?: OperationKind;
   busyLabel?: string;
@@ -43,7 +46,8 @@ const tabs: ReadonlyArray<{ key: SettingsTabKey; label: string }> = [
 export const Settings = memo(SettingsView, areSettingsPropsEqual);
 
 function SettingsView({
-  snapshot,
+  snapshot: saved,
+  pending,
   busy,
   operationKind,
   message,
@@ -67,6 +71,16 @@ function SettingsView({
   const [uncontrolledTab, setUncontrolledTab] = useState<SettingsTabKey>('general');
   const tabIdPrefix = useId();
 
+  // The port editor owns its draft and must reconcile it with the actual listener.
+  const { openAtLogin, ruleProfile, mode: _mode, customMixedPort: _port, ...features } = pending ?? {};
+  const snapshot = pending
+    ? {
+        ...saved,
+        features: { ...saved.features, ...features },
+        ruleProfile: ruleProfile ?? saved.ruleProfile,
+        openAtLogin: openAtLogin ?? saved.openAtLogin
+      }
+    : saved;
   const currentTab: SettingsTabKey = activeTab ?? uncontrolledTab;
   const activeIndex = Math.max(
     0,
@@ -99,8 +113,8 @@ function SettingsView({
   const showTopStatus = currentTab !== 'network' && Boolean(message.text);
   const topStatusIsError = message.tone === 'error';
 
-  return (
-    <div className="workspace settings-workspace">
+  const content = (
+    <div className="workspace settings-workspace" data-applying={pending ? '' : undefined}>
       <WorkspaceHeader title="设置" description="应用与代理配置" />
       <section className="panel settings-panel">
         <div className="settings-top-bar">
@@ -195,6 +209,11 @@ function SettingsView({
       </section>
     </div>
   );
+  return (
+    <SettingsControlState.Provider value={{ pending, locked: busy && !pending }}>
+      {content}
+    </SettingsControlState.Provider>
+  );
 }
 
 function sameActionMessage(a?: ActionMessage, b?: ActionMessage): boolean {
@@ -203,6 +222,7 @@ function sameActionMessage(a?: ActionMessage, b?: ActionMessage): boolean {
   return (
     a.text === b.text &&
     a.tone === b.tone &&
+    a.detail === b.detail &&
     Boolean(a.repairable) === Boolean(b.repairable) &&
     Boolean(a.notice) === Boolean(b.notice)
   );
@@ -210,6 +230,7 @@ function sameActionMessage(a?: ActionMessage, b?: ActionMessage): boolean {
 
 function areSettingsPropsEqual(previous: SettingsProps, next: SettingsProps): boolean {
   return (
+    previous.pending === next.pending &&
     previous.busy === next.busy &&
     previous.operationKind === next.operationKind &&
     previous.busyLabel === next.busyLabel &&
@@ -269,6 +290,7 @@ export function getSettingsRenderKey(snapshot: AppSnapshot): string {
       delayTestTimeoutMs: snapshot.features.delayTestTimeoutMs
     },
     diagnostics: {
+      hasError: Boolean(snapshot.diagnostics.lastError),
       issueKind: snapshot.diagnostics.issueKind ?? '',
       errorCount: snapshot.diagnostics.errorCount ?? 0
     },

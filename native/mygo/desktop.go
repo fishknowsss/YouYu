@@ -70,10 +70,11 @@ type Desktop struct {
 	tray                 *mygo.Tray
 	menu                 *mygo.Menu
 	renderedTray         traySnapshotView
-	trayTitle            string
+	trayDisplay          menuBarDisplay
 	trayIconState        uint8 // 0=unset, 1=disconnected, 2=connected
 	trayIconSize         int
-	lastRuntime          biz.RuntimeStats
+	trayRates            biz.RuntimeStats
+	trayTooltip          string
 	lastTrayClick        time.Time
 	pendingTray          atomic.Pointer[trayRefresh]
 	trayRefresh          chan struct{}
@@ -102,14 +103,12 @@ type Desktop struct {
 	dockSince, nextBlink time.Time
 	dockSide             string
 	drop                 *petDrop
+	mainTheme            string
 	mainMetrics          metrics
 	advancedBounds       mygo.Rectangle
 	lastMainBounds       mygo.Rectangle
 	lastMonitor          int64
 	mode                 string
-	modeBeforeExpand     string
-	modeFrameInterrupted bool
-	viewportPending      func() bool
 	frame                *frameMotion
 	mainReady            bool
 	pendingSnapshot      *uint64
@@ -334,12 +333,13 @@ func initialPetVisible(st biz.AppSettings, hasSettings bool, lazyStartup bool) b
 }
 
 func (d *Desktop) applySettingsChangedLocked(st biz.AppSettings) {
-	if d.main != nil {
-		applyNativeWindowAppearance(d.main, st.ThemePreference)
+	if d.main != nil && d.mainTheme != st.ThemePreference {
+		d.mainTheme = st.ThemePreference
+		applyNativeWindowAppearance(d.main, d.mainTheme)
 	}
 	if st.MenuBarDisplay != d.renderedTray.MenuBarDisplay {
 		d.renderedTray.MenuBarDisplay = st.MenuBarDisplay
-		d.syncTrayTitleLocked()
+		d.syncTrayDisplayLocked()
 	}
 	if verifyWindow {
 		return
@@ -459,7 +459,6 @@ func initDesktop(d *Desktop) error {
 	}
 	d.trayIconState = 1
 	d.trayIconSize = initialIconSize
-	configureTrayMonospacedDigits()
 	if runtime.GOOS == "windows" {
 		syncSystemAppearance := func() {
 			d.action(func() {
@@ -493,7 +492,7 @@ func initDesktop(d *Desktop) error {
 	mygo.Screen.OnDisplaysChanged(func() {
 		d.action(func() {
 			d.refreshPetDisplay()
-			d.syncTrayIconLocked(d.renderedTray.Status == "running", false)
+			d.syncTrayDisplayLocked()
 		})
 	})
 	go d.run()
@@ -566,9 +565,26 @@ func (d *Desktop) run() {
 		changes = engine.DesktopChanges()
 		samples = engine.Samples()
 	}
+	var rates <-chan biz.RuntimeStats
+	var stopRates context.CancelFunc
+	defer func() {
+		if stopRates != nil {
+			stopRates()
+		}
+	}()
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
+		active := engine != nil && runtime.GOOS == "darwin" && !d.screenLocked && d.renderedTray.Status == "running" && d.renderedTray.MenuBarDisplay == "speed"
+		if active && rates == nil {
+			ctx, cancel := context.WithCancel(context.Background())
+			stopRates = cancel
+			rates = engine.LiveRates(ctx)
+		} else if !active && rates != nil {
+			stopRates()
+			rates, stopRates = nil, nil
+			d.trayRates = biz.RuntimeStats{}
+		}
 		const idle = time.Duration(1<<63 - 1)
 		interval := idle
 		if !d.screenLocked && d.petVisible && d.petReady && d.pet != nil {
@@ -617,9 +633,10 @@ func (d *Desktop) run() {
 			if d.main != nil && !d.stopping.Load() {
 				_ = updateEvent.Emit(d.main, updateState())
 			}
+		case rate := <-rates:
+			d.trayRates = rate
+			d.syncTrayDisplayLocked()
 		case stats := <-samples:
-			d.lastRuntime = stats
-			d.updateTrayTitleLocked(formatMenuBarTitle(d.renderedTray, stats))
 			if !d.screenLocked && d.main != nil && d.mainReady && d.main.IsVisible() && !d.main.IsMinimized() {
 				usage := engine.Usage()
 				d.updateTrayUsage(usage.TodayUpload, usage.TodayDownload)

@@ -149,7 +149,10 @@ describe('renderer action behavior', () => {
   ])('keeps the $done settings message out of the home diagnostics panel', async ({ tab, action, done }) => {
     window.history.replaceState({}, '', '/?mode=advanced&page=settings');
     const snapshot = createRegisteredRendererSnapshot();
-    const saveSettings = vi.fn(async (_settings?: unknown, _intent?: unknown) => snapshot);
+    const saveSettings = vi.fn(async (_settings?: unknown, _intent?: unknown) => ({
+      ...snapshot,
+      features: { ...snapshot.features, autoConnectOnLaunch: true }
+    }));
     const repair = vi.fn(async () => snapshot);
     const api = {
       getSnapshot: vi.fn(async () => snapshot),
@@ -174,11 +177,16 @@ describe('renderer action behavior', () => {
       const toggle = container.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="启动时自动连接"]');
       expect(toggle).toBeTruthy();
       await act(async () => toggle?.click());
+      expect(toggle?.getAttribute('aria-checked')).toBe('true');
+      expect(container.querySelector('.settings-top-status')).toBeNull();
+      expect(container.textContent).not.toContain(done);
+      await act(async () => findAction(container, '网络').click());
+      expect(container.querySelector('.settings-action-status')).toBeNull();
     } else {
       const actionButton = findAction(container, action);
       await act(async () => actionButton.click());
+      expect(container.textContent).toContain(done);
     }
-    expect(container.textContent).toContain(done);
 
     await act(async () => {
       const homeButton = [...container.querySelectorAll('.nav-list button')].find(
@@ -193,6 +201,123 @@ describe('renderer action behavior', () => {
       expect(saveSettings.mock.calls[0]?.[0]).toEqual({ autoConnectOnLaunch: true });
       expect(saveSettings.mock.calls[0]?.[1]).toBe('advanced-save');
     }
+  });
+
+  it('keeps newer edits over late state, reports a failed field and commits the next edit', async () => {
+    window.history.replaceState({}, '', '/?mode=advanced&page=settings');
+    let current = createRegisteredRendererSnapshot();
+    const first = deferred<AppSnapshot>();
+    const second = deferred<AppSnapshot>();
+    const saveSettings = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockImplementation(async (input) => ({ ...current, features: { ...current.features, ...input } }));
+    let publish!: (s: AppSnapshot) => void;
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: {
+        getSnapshot: async () => current,
+        saveSettings,
+        onSnapshotUpdated: (handler: typeof publish) => {
+          publish = handler;
+          return () => {};
+        }
+      }
+    });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => root?.render(<App />));
+    const [, connect, pet] = document.querySelectorAll<HTMLButtonElement>('[role=switch]');
+    const click = (button: HTMLButtonElement) => act(async () => button.click());
+    const states = () => [connect, pet].map((b) => b.getAttribute('aria-checked'));
+    await click(connect);
+    expect(states()).toEqual(['true', 'true']);
+    await click(pet);
+    await click(connect);
+    await click(connect);
+    await click(connect);
+    expect(saveSettings).toHaveBeenCalledOnce();
+    expect(states()).toEqual(['false', 'false']);
+    current = { ...current, features: { ...current.features, autoConnectOnLaunch: true } };
+    await act(async () => publish(current));
+    expect(states()).toEqual(['false', 'false']);
+    await act(async () => first.resolve(current));
+    expect(states()).toEqual(['false', 'false']);
+    await act(async () => second.reject(new Error('无法调整桌宠')));
+    expect(states()).toEqual(['false', 'true']);
+    expect(document.querySelector('.settings-top-status.is-error')).toBeTruthy();
+    expect(saveSettings.mock.calls.map(([input]) => input)).toEqual([
+      { autoConnectOnLaunch: true },
+      { desktopPetEnabled: false },
+      { autoConnectOnLaunch: false }
+    ]);
+    expect(document.querySelector('[aria-busy=true]')).toBeNull();
+  });
+
+  it('keeps the advanced controls live while a rejected automatic port change restores the actual port', async () => {
+    window.history.replaceState({}, '', '/?mode=advanced&page=settings&tab=network');
+    const saved = createRegisteredRendererSnapshot();
+    saved.features.customMixedPort = 7890;
+    const first = deferred<AppSnapshot>();
+    const saveSettings = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockImplementation(async (input) => ({
+        ...saved,
+        features: { ...saved.features, ...input }
+      }));
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: { getSnapshot: async () => saved, saveSettings, onSnapshotUpdated: () => () => {} }
+    });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => root?.render(<App />));
+    await act(async () => findAction(document.body, '高级网络').click());
+    const mode = document.querySelector<HTMLButtonElement>('.settings-port-mode [role=radio]')!;
+    const sniff = document.querySelector<HTMLButtonElement>('[aria-label="流量嗅探"]')!;
+    mode.focus();
+    await act(async () => mode.click());
+    expect(mode.getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(mode);
+    await act(async () => sniff.click());
+    const next = !saved.features.snifferEnabled;
+    expect(sniff.getAttribute('aria-checked')).toBe(String(next));
+    expect(saveSettings).toHaveBeenCalledOnce();
+    await act(async () => first.reject(new Error('端口切换失败')));
+    expect(saveSettings.mock.calls.map(([input]) => input)).toEqual([{ customMixedPort: 0 }, { snifferEnabled: next }]);
+    expect(document.querySelector<HTMLInputElement>('.settings-port-input')?.value).toBe('7890');
+    expect(document.querySelector('.advanced-network-dialog [role=alert]')).toBeTruthy();
+    expect(sniff.getAttribute('aria-checked')).toBe(String(next));
+  });
+
+  it('keeps the latest mode selected across earlier replies and exposes a failed switch', async () => {
+    window.history.replaceState({}, '', '/?mode=advanced');
+    const current = createRegisteredRendererSnapshot();
+    const first = deferred<AppSnapshot>();
+    const second = deferred<AppSnapshot>();
+    const setMode = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const applied = { ...current, mode: 'global' as const };
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: {
+        getSnapshot: vi.fn().mockResolvedValueOnce(current).mockResolvedValue(applied),
+        setMode,
+        onSnapshotUpdated: () => () => {}
+      }
+    });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => root?.render(<App />));
+    const [, globalMode, direct] = document.querySelectorAll<HTMLButtonElement>('.mode-strip button');
+    await act(async () => globalMode.click());
+    expect(globalMode.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => direct.click());
+    expect(direct.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => first.resolve(applied));
+    expect(direct.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => second.reject(new Error('模式切换失败')));
+    expect(globalMode.getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector('.pro-utility-trigger.has-issue')).toBeTruthy();
+    expect(setMode.mock.calls).toEqual([['global'], ['direct']]);
   });
 
   it('exports diagnostics through the preload API and reports completion only after a saved file', async () => {

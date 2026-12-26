@@ -36,10 +36,9 @@ export async function installNativeBridge(): Promise<ComponentType> {
 
   const { App, installDesktopShell, liveBusiness } = await import('./mainWindow');
   const Window: ComponentType = App;
-  const onViewport = installDesktopShell(mode, professionalScale, (next, animated) =>
+  installDesktopShell(mode, professionalScale, (next, animated) =>
     native.call<boolean>('Desktop.ResizeMain', next, animated)
   );
-  disposers.push(native.on('youyu:viewport', onViewport));
   let failureReported = false;
   const root = document.getElementById('root')!;
   let pendingIcon: HTMLImageElement | undefined;

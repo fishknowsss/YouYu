@@ -604,6 +604,9 @@
 .node.active .node-metric-btn {
   background: var(--mac-active-node-bw-bg, var(--mac-btn-bg, var(--panel)));
 }
+.nodes-workspace[data-working]
+  :is(.header-actions .wide-button, .node-auto-button, .node-delay-btn, .node-bw-btn.has-reading):disabled,
+:is(.nodes-workspace, .test-workspace) button[data-waiting]:disabled,
 .node-metric-btn.is-testing:disabled {
   opacity: 1;
 }

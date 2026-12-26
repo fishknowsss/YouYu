@@ -4,6 +4,7 @@ import React from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useAppController } from '../../src/renderer/hooks/useAppController';
 import { App } from '../../src/renderer/App';
 import type { AppSnapshot, OperationRequest } from '../../src/shared/ipc';
 
@@ -53,6 +54,40 @@ describe('App renderer lifecycle', () => {
       })
     );
     expect(document.body.textContent).not.toContain('迟到的节点');
+  });
+
+  it('retains traffic while settings stay idle and renders the latest sample on return home', async () => {
+    const snapshot = createRegisteredRendererSnapshot();
+    let patch!: (patch: Partial<AppSnapshot>) => void;
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: {
+        getSnapshot: async () => snapshot,
+        onSnapshotUpdated: () => () => {},
+        onSnapshotPatch: (listener: typeof patch) => {
+          patch = listener;
+          return () => {};
+        }
+      }
+    });
+    const rendered = vi.fn();
+    function Screen() {
+      const app = useAppController();
+      rendered(app.page, app.snapshot.runtime.downloadPerSecond);
+      return <button onClick={() => app.setPage('home')}>首页</button>;
+    }
+    window.history.replaceState({}, '', '/?mode=advanced&page=settings');
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => root?.render(<Screen />));
+    rendered.mockClear();
+    const sample = (speed: number) => patch({ runtime: { ...snapshot.runtime, downloadPerSecond: speed } });
+    await act(async () => sample(100));
+    await act(async () => sample(200));
+    expect(rendered).not.toHaveBeenCalled();
+    await act(async () => document.querySelector('button')?.click());
+    expect(rendered).toHaveBeenLastCalledWith('home', 200);
+    await act(async () => sample(300));
+    expect(rendered).toHaveBeenLastCalledWith('home', 300);
   });
 
   it('never revives an interrupted download through an older snapshot or progress event', async () => {

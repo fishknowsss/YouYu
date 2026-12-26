@@ -3,14 +3,80 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"net/http"
+	"net/url"
+	"time"
 
 	"github.com/egoist/mygo"
 )
 
+// Keep ten independent loopback streams open while the two appearances are captured.
+func openConnectionRows(ctx context.Context) error {
+	service.mu.Lock()
+	engine := service.engine
+	service.mu.Unlock()
+	proxy, err := url.Parse(engine.TestProxyURL())
+	if err != nil || proxy.Hostname() != "127.0.0.1" || proxy.Port() == "" {
+		return fmt.Errorf("missing local fixture proxy")
+	}
+	target, err := url.Parse(checkDestination)
+	if err != nil || target.Hostname() != "127.0.0.1" {
+		return fmt.Errorf("missing local fixture destination")
+	}
+	target.Path = "/open"
+	client := http.Client{Timeout: 35 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true, ResponseHeaderTimeout: 3 * time.Second}}
+	for range 10 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+		if err != nil {
+			return err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return fmt.Errorf("open connection returned %s", resp.Status)
+		}
+		context.AfterFunc(ctx, func() { resp.Body.Close() })
+	}
+	return nil
+}
+
+func checkConnectionRows(w *mygo.Window) error {
+	var metrics any
+	err := nativeUntil(func() bool {
+		value, err := nativeEval(w, `const rows=document.querySelectorAll('.connection-row');
+   const wrap=document.querySelector('.connections-table-wrap');
+   if (!wrap || rows.length<10) return 'rows='+rows.length;
+   const bottom=rows[9].getBoundingClientRect().bottom;
+   const edge=wrap.getBoundingClientRect().bottom;
+   if (bottom>edge+0.5 || wrap.scrollWidth>wrap.clientWidth+1) return {bottom,edge,width:wrap.clientWidth,scroll:wrap.scrollWidth};
+   return true;`)
+		if err != nil {
+			metrics = err
+			return false
+		}
+		metrics = value
+		return value == true
+	})
+	if err != nil {
+		return fmt.Errorf("active connection rows do not fit: %v: %w", metrics, err)
+	}
+	fmt.Println("Ten live loopback rows fit in the native window")
+	return nil
+}
+
 // App-local overrides exercise real WebView media queries without changing the
 // user's system appearance. The focused check calls this only in its own app.
 func checkDesktopAppearance(d *Desktop) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := openConnectionRows(ctx); err != nil {
+		return err
+	}
 	original := mygo.Theme.Source()
 	defer mygo.Theme.SetSource(original)
 	for _, source := range []mygo.ThemeSource{mygo.ThemeLight, mygo.ThemeDark} {
@@ -77,6 +143,9 @@ return true;`, dark))
 					return err
 				}
 				if pair[0] == "连接" {
+					if err := checkConnectionRows(d.main); err != nil {
+						return err
+					}
 					if _, err := nativeEval(d.main, `
 const ws=document.querySelector('.connections-workspace');
 if(!ws) throw new Error('Missing connections workspace');
@@ -366,6 +435,9 @@ return true;`); err != nil {
 				return err
 			}
 		} else if label == "连接" {
+			if err := checkConnectionRows(d.main); err != nil {
+				return err
+			}
 			if err := screenshot(d.main, "appearance-dark-connections"); err != nil {
 				return err
 			}

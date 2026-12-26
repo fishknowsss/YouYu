@@ -1,7 +1,7 @@
 /* Web showcase presentation layer for the native macOS desktop demo. */
 html.youyu-desktop {
-  --mygo-titlebar-height: 44px;
-  --mac-titlebar-height: 44px;
+  --mygo-titlebar-height: 52px;
+  --mac-titlebar-height: 52px;
   --mygo-titlebar-inset-left: 72px;
   --mac-professional-scale: 1;
   width: 100%;
@@ -48,7 +48,7 @@ html.youyu-desktop #root {
 
 .youyu-desktop .mac-demo-lights {
   position: absolute;
-  left: 16px;
+  left: 24px;
   top: 50%;
   transform: translateY(-50%);
   display: inline-flex;
@@ -74,7 +74,12 @@ html.youyu-desktop #root {
 }
 
 .youyu-desktop .mac-demo-lights i:nth-child(3) {
-  background: #28c840;
+  background: rgb(0 0 0 / 12%);
+  border-color: rgb(0 0 0 / 6%);
+}
+
+html.youyu-desktop[data-theme='dark'] .mac-demo-lights i:nth-child(3) {
+  background: rgb(255 255 255 / 18%);
 }
 
 .youyu-desktop .mac-demo-title-icon {

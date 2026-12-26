@@ -12,6 +12,7 @@ export type OperationKind =
   | 'switch-subscription'
   | 'delete-subscription'
   | 'cancel-operation'
+  | 'apply-preference'
   | 'save-settings'
   | 'reset-settings'
   | 'export-diagnostics'

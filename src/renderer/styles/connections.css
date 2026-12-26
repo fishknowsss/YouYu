@@ -1,32 +1,23 @@
-.connections-workspace .workspace-header {
-  min-height: 36px;
+.connections-workspace {
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
 }
-.connections-workspace .header-actions {
-  height: 34px;
+.connections-tools {
+  display: flex;
+  justify-self: end;
+  align-items: center;
   gap: 6px;
+  min-width: 0;
 }
-.connections-workspace .connections-close-all {
-  width: 80px;
+.connections-tools > button {
   height: 32px;
   padding: 0 12px;
   font-size: 13px;
-}
-.connections-workspace .connections-rule-test-btn {
-  height: 32px;
-  padding: 0 12px;
-  font-size: 13px;
-}
-.connections-summary {
-  gap: 6px;
-  max-width: 100%;
-  white-space: nowrap;
-  font-size: 12px;
-}
-.connections-summary > span:not(:first-child) {
-  width: 82px;
   flex: none;
 }
-
+.connections-tools .connections-close-all {
+  width: 80px;
+}
 .connections-search,
 .connections-rule-select,
 .connections-rule-input {
@@ -34,7 +25,10 @@
   padding: 0 10px;
 }
 .connections-search {
-  width: 196px;
+  width: clamp(170px, 22vw, 240px);
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 400;
   border-color: var(--line-strong);
 }
 .connections-rule-select,
@@ -65,7 +59,7 @@
 .connections-rule-action-opt.is-direct.is-selected {
   color: var(--success);
 }
-:is(.connections-rule-action-opt.is-reject.is-selected, .connections-top-status.is-error, .connections-rule-error) {
+:is(.connections-rule-action-opt.is-reject.is-selected, .connections-status.is-error, .connections-rule-error) {
   color: var(--danger);
 }
 
@@ -73,6 +67,7 @@
   --conn-proxy-border: color-mix(in oklab, var(--accent) 30%, var(--line));
   --conn-reject-border: color-mix(in oklab, var(--danger) 32%, var(--line));
   padding: 0;
+  gap: 0;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   font-size: 12px;
@@ -83,9 +78,11 @@
   --conn-reject-border: rgb(239 162 189 / 30%);
 }
 .connections-top-bar {
-  min-height: 48px;
-  gap: 12px;
-  padding: 8px 12px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--surface-raised);
 }
@@ -95,7 +92,7 @@
   position: relative;
   isolation: isolate;
   display: inline-grid;
-  grid-template-columns: repeat(var(--tab-count), 132px);
+  grid-template-columns: repeat(var(--tab-count), 119px);
   align-items: center;
   height: 32px;
   padding: 2px;
@@ -115,7 +112,7 @@
   z-index: 1;
   height: 100%;
   gap: 6px;
-  padding: 0 12px;
+  padding: 0 5px;
   border-radius: var(--radius-pill);
   color: var(--ink-soft);
   font-size: 13px;
@@ -127,15 +124,17 @@
   color: var(--ink);
 }
 .connections-subtab-btn[aria-selected='true'],
-.connections-top-status {
+.connections-status {
   color: var(--accent-strong);
 }
 .connections-subtab-btn:focus-visible {
   background: var(--mac-focus-fill, transparent);
 }
 .connections-subtab-count {
-  min-width: 40px;
-  height: 16px;
+  min-width: 26px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  height: 18px;
   padding: 0 5px;
   border: 1px solid var(--line);
   border-radius: var(--radius-full);
@@ -148,7 +147,21 @@
   border-color: var(--conn-proxy-border);
   color: var(--accent-strong);
 }
-.connections-top-status,
+.connections-panel > .connections-status {
+  padding: 5px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+.connections-top-bar:has(.connections-rule-test-btn) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.connections-top-bar:has(.connections-rule-test-btn) .connections-tools {
+  grid-column: 3;
+}
+.connections-top-bar:has(.connections-rule-test-btn) .connections-status {
+  grid-area: 1 / 2;
+}
+.connections-status,
 .connections-rule-error {
   line-height: 16px;
 }
@@ -259,6 +272,11 @@
   inset-block-start: 0;
   z-index: 2;
 }
+.connections-table th,
+.conn-target-cell strong,
+.rule-value-text {
+  font-weight: 600;
+}
 .connections-table th {
   height: 30px;
   padding: 0 6px;
@@ -318,20 +336,20 @@
   padding-inline-end: 10px;
 }
 .connections-table .col-rule {
-  width: 90px;
+  width: 76px;
 }
 .connections-table .col-exit {
-  width: 108px;
+  width: 128px;
   padding-inline: 3px;
 }
 .connections-table .col-rate {
-  width: 94px;
+  width: 90px;
 }
 .connections-table .col-traffic {
-  width: 84px;
+  width: 80px;
 }
 .connections-table .col-duration {
-  width: 76px;
+  width: 72px;
   text-align: center;
 }
 .connections-table .col-action {
@@ -434,8 +452,8 @@
   border-radius: 4px;
   background: color-mix(in oklab, var(--accent) 14%, var(--panel));
   color: var(--accent-strong);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   line-height: 1.2;
 }
 .conn-exit-pill.is-direct {

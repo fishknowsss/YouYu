@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"log"
 	"math"
 	"strings"
 	"sync"
@@ -331,10 +332,9 @@ func applyImmersiveDarkMode(hwnd uintptr, dark bool) {
 }
 
 func applyNativeWindowAppearance(w *mygo.Window, pref string) {
-	if !verifyWindow {
-		// Sync MyGo's theme source so hidden-titlebar caption buttons, native
-		// tray menus, and window background brushes match the user's choice.
-		mygo.Theme.SetSource(themeSourceForPreference(pref))
+	// SetSource repaints every WebView even when the source is unchanged.
+	if source := themeSourceForPreference(pref); !verifyWindow && mygo.Theme.Source() != source {
+		mygo.Theme.SetSource(source)
 	}
 	if w == nil {
 		return
@@ -348,6 +348,42 @@ func applyNativeWindowAppearance(w *mygo.Window, pref string) {
 	})
 }
 
+var (
+	isWindowArranged     = desktopUser32.NewProc("IsWindowArranged")
+	mainComctl           = windows.NewLazySystemDLL("comctl32.dll")
+	setWindowSubclass    = mainComctl.NewProc("SetWindowSubclass")
+	defSubclassProc      = mainComctl.NewProc("DefSubclassProc")
+	removeWindowSubclass = mainComctl.NewProc("RemoveWindowSubclass")
+	mainSubclass         = windows.NewCallback(mainWindowProc)
+)
+
+func mainWindowSnapped(w *mygo.Window) bool {
+	if isWindowArranged.Find() != nil {
+		return false
+	}
+	arranged, _, _ := isWindowArranged.Call(w.NativeHandle())
+	return arranged != 0
+}
+
+// Removing WS_MAXIMIZEBOX disables the caption button and Win+Up, but
+// DefWindowProc still honors a direct SC_MAXIMIZE. Keep the sizing frame.
+func mainWindowProc(hwnd uintptr, msg uint32, wp, lp, id, data uintptr) uintptr {
+	const (
+		wmSysCommand      = 0x0112
+		scMaximize        = 0xf030
+		wmNCLButtonDblClk = 0x00a3
+		htCaption         = 2
+	)
+	if (msg == wmSysCommand && wp&0xfff0 == scMaximize) || (msg == wmNCLButtonDblClk && wp == htCaption) {
+		return 0
+	}
+	if msg == 0x0082 {
+		removeWindowSubclass.Call(hwnd, data, id)
+	} // WM_NCDESTROY
+	result, _, _ := defSubclassProc.Call(hwnd, uintptr(msg), wp, lp)
+	return result
+}
+
 func configureMainChrome(w *mygo.Window) {
 	if w == nil {
 		return
@@ -358,6 +394,9 @@ func configureMainChrome(w *mygo.Window) {
 			return
 		}
 		hwnd := w.NativeHandle()
+		if ok, _, err := setWindowSubclass.Call(hwnd, mainSubclass, 1, mainSubclass); ok == 0 {
+			log.Printf("main window command filter: %v", err)
+		}
 		dpi := windowDPI(hwnd)
 		applyWindowCornerPreference(hwnd)
 		applyMainWindowIcons(hwnd, dpi)
@@ -452,7 +491,7 @@ func syncMainWindowDPI(w *mygo.Window, minContentW, minContentH int) {
 			return
 		}
 		applyMainWindowIcons(w.NativeHandle(), dpi)
-		if !w.IsVisible() || w.IsMinimized() || w.IsMaximized() || w.IsFullScreen() {
+		if !w.IsVisible() || w.IsMinimized() || mainWindowSnapped(w) {
 			return
 		}
 		content := w.ContentBounds()
@@ -463,16 +502,6 @@ func syncMainWindowDPI(w *mygo.Window, minContentW, minContentH int) {
 			applyMin()
 		}
 	})
-}
-
-func watchMainViewport(w *mygo.Window, restore func(mygo.Rectangle)) func() bool {
-	expanded := func() { sendMainViewport(w) }
-	w.OnMaximize(expanded)
-	w.OnEnterFullScreen(expanded)
-	usePlacement := func() { restore(mygo.Rectangle{}) }
-	w.OnLeaveFullScreen(usePlacement)
-	w.OnUnmaximize(usePlacement)
-	return func() bool { return false }
 }
 
 func setMainMinimumContentSize(w *mygo.Window, width, height int) {
@@ -504,7 +533,6 @@ func setMainMinimumContentSize(w *mygo.Window, width, height int) {
 }
 
 func setMainTrafficLightsAlpha(_ *mygo.Window, _ float64, _ bool) {}
-func configureTrayMonospacedDigits()                              {}
 
 func windowMonitor(w *mygo.Window) int64 {
 	monitor, _, _ := monitorFromWindow.Call(w.NativeHandle(), 2)
@@ -525,3 +553,5 @@ func positionWindow(w *mygo.Window, b mygo.Rectangle, scale float64) {
 		setWindowPos.Call(w.NativeHandle(), 0, px(b.X), px(b.Y), px(b.Width), px(b.Height), 0x14) // keep z order and focus
 	})
 }
+
+func menuBarSpeedIcon(down, up string) []byte { return nil }

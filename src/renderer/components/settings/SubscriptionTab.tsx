@@ -1,5 +1,5 @@
 import { classifySubscriptionURL, validLocalSubscriptionURL, validSubscriptionURL } from '../../../shared/subscription';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import type {
   AppSettingsInput,
   AppSnapshot,
@@ -8,7 +8,7 @@ import type {
   SubscriptionProfileInput
 } from '../../../shared/ipc';
 import type { OperationKind } from '../../actionMessages';
-import { SettingsSegmented } from '../../desktop/SettingsControls';
+import { SettingsControlState, SettingsSegmented } from '../../desktop/SettingsControls';
 import { formatSubscriptionCompactText, formatSubscriptionInfo } from '../../utils/subscriptionInfo';
 
 export const ruleProfileOptions = [
@@ -62,6 +62,7 @@ export function SubscriptionTab({
   onSelectProfile,
   onDeleteProfile
 }: SubscriptionTabProps) {
+  const { locked } = useContext(SettingsControlState);
   const [editor, setEditor] = useState<SubscriptionEditorState | null>(null);
   const [validationError, setValidationError] = useState('');
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
@@ -280,7 +281,7 @@ export function SubscriptionTab({
                 type="button"
                 className={editor.kind === 'url' ? 'active' : undefined}
                 aria-pressed={editor.kind === 'url'}
-                disabled={busy}
+                disabled={locked}
                 onClick={() => {
                   setValidationError('');
                   setEditor({ ...editor, kind: 'url' });
@@ -292,7 +293,7 @@ export function SubscriptionTab({
                 type="button"
                 className={editor.kind === 'manual' ? 'active' : undefined}
                 aria-pressed={editor.kind === 'manual'}
-                disabled={busy}
+                disabled={locked}
                 onClick={() => {
                   setValidationError('');
                   setEditor({ ...editor, kind: 'manual' });
@@ -304,7 +305,7 @@ export function SubscriptionTab({
                 type="button"
                 className={editor.kind === 'yaml' ? 'active' : undefined}
                 aria-pressed={editor.kind === 'yaml'}
-                disabled={busy}
+                disabled={locked}
                 onClick={() => {
                   setValidationError('');
                   setEditor({ ...editor, kind: 'yaml' });
@@ -332,7 +333,7 @@ export function SubscriptionTab({
                       : '例如：自建节点'
                 }
                 value={editor.name}
-                disabled={busy}
+                disabled={locked}
                 onChange={(event) => {
                   setValidationError('');
                   setEditor({ ...editor, name: event.target.value });
@@ -351,7 +352,7 @@ export function SubscriptionTab({
                     spellCheck={false}
                     placeholder="https://... 或本机/局域网订阅地址"
                     value={editor.url}
-                    disabled={busy}
+                    disabled={locked}
                     onChange={(event) => {
                       const nextUrl = event.target.value;
                       setValidationError('');
@@ -368,7 +369,7 @@ export function SubscriptionTab({
                     <input
                       type="checkbox"
                       checked={editor.allowLocal}
-                      disabled={busy}
+                      disabled={locked}
                       onChange={(event) => {
                         setValidationError('');
                         setEditor({ ...editor, allowLocal: event.target.checked });
@@ -388,13 +389,13 @@ export function SubscriptionTab({
                     accept=".yaml,.yml,text/yaml,text/plain"
                     className="visually-hidden"
                     aria-label="选择本地 YAML 配置文件"
-                    disabled={busy}
+                    disabled={locked}
                     onChange={(event) => void handleYamlFileSelected(event)}
                   />
                   <button
                     type="button"
                     className="secondary-button is-compact"
-                    disabled={busy}
+                    disabled={locked}
                     onClick={() => yamlFileInputRef.current?.click()}
                   >
                     {editor.yamlFileName || editor.hasExistingYaml ? '重新选择 YAML 文件' : '选择本地 YAML 文件'}
@@ -417,7 +418,7 @@ export function SubscriptionTab({
                   spellCheck={false}
                   placeholder="每行一条，支持 ss://、vmess://、vless://、trojan://、hysteria2://"
                   value={editor.nodeLinks}
-                  disabled={busy}
+                  disabled={locked}
                   onChange={(event) => {
                     setValidationError('');
                     setEditor({ ...editor, nodeLinks: event.target.value });
@@ -435,7 +436,7 @@ export function SubscriptionTab({
               <button
                 type="button"
                 className="secondary-button"
-                disabled={busy && !onCancelSave}
+                disabled={locked && !onCancelSave}
                 onClick={onCancelSave ?? closeEditor}
               >
                 {onCancelSave ? '取消保存' : '取消'}
@@ -456,7 +457,7 @@ export function SubscriptionTab({
               <button
                 type="button"
                 className="secondary-button is-compact"
-                disabled={busy}
+                disabled={locked}
                 onClick={() => openNewEditor('yaml')}
               >
                 导入 YAML
@@ -464,7 +465,7 @@ export function SubscriptionTab({
               <button
                 type="button"
                 className="secondary-button is-compact"
-                disabled={busy}
+                disabled={locked}
                 onClick={() => openNewEditor('manual')}
               >
                 粘贴节点
@@ -472,7 +473,7 @@ export function SubscriptionTab({
               <button
                 type="button"
                 className="wide-button is-compact"
-                disabled={busy}
+                disabled={locked}
                 onClick={() => openNewEditor('url')}
               >
                 新增订阅
@@ -548,7 +549,7 @@ export function SubscriptionTab({
                             ref={cancelDeleteButtonRef}
                             type="button"
                             className="secondary-button is-tiny"
-                            disabled={busy}
+                            disabled={locked}
                             onClick={() => setPendingDeleteId(null)}
                           >
                             取消
@@ -585,7 +586,7 @@ export function SubscriptionTab({
                           <button
                             type="button"
                             className="secondary-button is-tiny"
-                            disabled={busy}
+                            disabled={locked}
                             aria-label={`编辑 ${profile.name}`}
                             onClick={() => openEditEditor(profile)}
                           >
@@ -595,7 +596,7 @@ export function SubscriptionTab({
                             <button
                               type="button"
                               className="secondary-button is-tiny is-danger-subtle"
-                              disabled={busy}
+                              disabled={locked}
                               aria-label={`删除 ${profile.name}`}
                               onClick={() => setPendingDeleteId(profile.id)}
                             >
@@ -618,14 +619,14 @@ export function SubscriptionTab({
           label="后台刷新"
           value={snapshot.features.subscriptionRefreshIntervalHours}
           options={refreshIntervalOptions}
-          disabled={busy}
+          field="subscriptionRefreshIntervalHours"
           onChange={(next) => onSave({ subscriptionRefreshIntervalHours: next })}
         />
         <SettingsSegmented<RuleProfile>
           label="规则来源"
           value={snapshot.ruleProfile}
           options={ruleProfileOptions}
-          disabled={busy}
+          field="ruleProfile"
           onChange={(next) => onSave({ ruleProfile: next })}
         />
       </div>

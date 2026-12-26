@@ -96,7 +96,8 @@ func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
 		m.MinWidth, m.MinHeight = min(m.Width, m.MinWidth), min(m.Height, m.MinHeight)
 	}
 	w := newMainWindow(m)
-	applyNativeWindowAppearance(w, currentThemePreference())
+	d.mainTheme = currentThemePreference()
+	applyNativeWindowAppearance(w, d.mainTheme)
 	if last.Width > 0 {
 		target := centeredFrame(last, m.Width, m.Height, area)
 		positionBeforeRestore(w, screen, target)
@@ -108,17 +109,6 @@ func (d *Desktop) createMainWindowLocked(screen mygo.Display) *mygo.Window {
 	syncMainWindowDPI(w, m.MinWidth, m.MinHeight)
 	d.setWindowRole(w, "main")
 	d.attachWindowGuards(w, "main")
-	d.modeBeforeExpand = ""
-	d.modeFrameInterrupted = false
-	d.viewportPending = watchMainViewport(w, func(normal mygo.Rectangle) {
-		d.action(func() {
-			if d.main == w {
-				d.restoreWindowMode(w, normal)
-				sendMainViewport(w)
-			}
-		})
-	})
-	w.OnRestore(func() { d.action(func() { d.restoreWindowMode(w, mygo.Rectangle{}) }) })
 	w.OnFocus(func() { d.action(d.refreshLoginItem) })
 	d.mainReady = false
 	d.mainGen++
@@ -135,7 +125,7 @@ func (d *Desktop) currentPetBounds() mygo.Rectangle {
 }
 
 func (d *Desktop) rememberMainBounds() {
-	if d.frame != nil || d.modeBeforeExpand != "" || d.main.IsMinimized() || d.main.IsFullScreen() || d.main.IsMaximized() {
+	if d.frame != nil || d.main.IsMinimized() || mainWindowSnapped(d.main) {
 		return
 	}
 	d.lastMainBounds = d.main.ContentBounds()

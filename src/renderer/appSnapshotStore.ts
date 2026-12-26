@@ -12,7 +12,7 @@ export type AppSnapshotStore<Snapshot> = {
 export function createAppSnapshotStore<Snapshot>(
   initialSnapshot: Snapshot,
   onCommit: (snapshot: Snapshot) => void,
-  onPatch = onCommit,
+  onPatch: (snapshot: Snapshot, patch: Partial<Snapshot>) => void = onCommit,
   reconcile?: (current: Snapshot, next: Snapshot) => Snapshot
 ): AppSnapshotStore<Snapshot> {
   let snapshot = initialSnapshot;
@@ -46,7 +46,7 @@ export function createAppSnapshotStore<Snapshot>(
       if (!mounted) return;
       const next = { ...snapshot, ...patch };
       snapshot = reconcile ? reconcile(snapshot, next) : next;
-      onPatch(snapshot);
+      onPatch(snapshot, patch);
     }
   };
 }

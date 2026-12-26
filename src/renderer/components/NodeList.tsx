@@ -250,9 +250,13 @@ const NodeRow = memo(function NodeRow({
         <button
           type="button"
           className="node-main"
-          disabled={selectionDisabled}
+          disabled={selectionDisabled && !switching}
+          aria-disabled={switching || undefined}
+          aria-busy={switching || undefined}
           aria-pressed={active}
-          onClick={() => onSelect(name)}
+          onClick={() => {
+            if (!selectionDisabled) onSelect(name);
+          }}
         >
           <span className="node-name">
             <NodeNameWithFlag name={name} size="sm" className="node-name-flag" textClassName="node-name-text" />

@@ -82,6 +82,7 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
   const [runs] = useState(() => new Map<RunKey, Run>());
   const proxyReady = snapshot.status === 'running';
   const allRows = useMemo(() => services.map((service) => results[service.key]), [results]);
+  const busySingle = !busyAll && allRows.some((row) => row.testing);
   const rows = filterTestRows(allRows, categoryFilter, busyAll);
   const active = rows.find((row) => row.key === activeKey) ?? rows[0] ?? results[activeKey];
   const summary = useMemo(() => getSummary(allRows), [allRows]);
@@ -257,14 +258,10 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
             <button
               type="button"
               className="wide-button"
-              disabled={
-                !window.youyu?.testAllConnectivity ||
-                !proxyReady ||
-                batch === 'stopping' ||
-                (!busyAll && allRows.some((row) => row.testing))
-              }
+              disabled={!window.youyu?.testAllConnectivity || !proxyReady || batch === 'stopping' || busySingle}
               onClick={() => void (busyAll ? stop('all') : test('all'))}
               aria-pressed={busyAll}
+              data-waiting={busySingle || undefined}
               title={busyAll ? '停止站点测试' : `测试全部 ${services.length} 个站点`}
             >
               {batch === 'stopping' ? '停止中' : busyAll ? '停止' : '测全部'}

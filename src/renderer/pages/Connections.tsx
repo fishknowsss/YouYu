@@ -2,7 +2,6 @@ import { memo, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef,
 import type { AppSnapshot, UserRule, UserRuleInput } from '../../shared/ipc';
 import { getEffectiveSubscriptionSourceKey } from '../../shared/subscription';
 import { getActionErrorMessage } from '../appActions';
-import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { ActiveConnectionsView, CONNECTIONS_WINDOW_THRESHOLD } from '../components/connections/ActiveConnectionsView';
 import { CustomRulesView } from '../components/connections/CustomRulesView';
 import { KernelToolsDialog } from '../components/settings/KernelToolsDialog';
@@ -19,7 +18,6 @@ import {
   type ConnectionFilter,
   type ConnectionsSubTab
 } from '../components/connections/connectionRules';
-import { formatTransferRate } from '../desktop/updatePresentation';
 import { useConnections } from '../hooks/useConnections';
 
 export {
@@ -71,7 +69,7 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
   const [search, setSearch] = useState('');
   const [ruleSearch, setRuleSearch] = useState('');
   const [filter, setFilter] = useState<ConnectionFilter>('all');
-  const [ruleBusyKeys, setRuleBusyKeys] = useState<Set<string>>(() => new Set());
+  const [ruleChanges, setRuleChanges] = useState(new Map<string, UserRuleInput['action']>());
   const [removingRuleIds, setRemovingRuleIds] = useState<Set<string>>(() => new Set());
   const [localRules, setLocalRules] = useState<UserRule[] | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
@@ -79,7 +77,7 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
   const [ruleTesterOpen, setRuleTesterOpen] = useState(false);
   const deferredQuery = useDeferredValue(search);
   const deferredRuleQuery = useDeferredValue(ruleSearch);
-  const pendingRules = useRef(new Set<string>());
+  const pendingRules = useRef(new Map<string, UserRuleInput['action']>());
   const statusTimerRef = useRef<number | undefined>(undefined);
 
   const userRules = useMemo(() => localRules ?? snapshot.userRules ?? [], [localRules, snapshot.userRules]);
@@ -168,16 +166,16 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
   async function handleQuickRule(input: UserRuleInput) {
     const key = ruleMatchKey(input);
     if (pendingRules.current.has(key)) return;
-    pendingRules.current.add(key);
-    setRuleBusyKeys(new Set(pendingRules.current));
+    pendingRules.current.set(key, input.action);
+    setRuleChanges(new Map(pendingRules.current));
     try {
-      if (await saveRule(input)) flashStatus(`已设${formatUserRuleAction(input.action)} ${input.value}`, 'info');
-      else flashStatus('保存规则失败，请稍后重试', 'error');
+      setStatusMessage('');
+      if (!(await saveRule(input))) flashStatus('保存规则失败，请稍后重试', 'error');
     } catch (error) {
       flashStatus(getActionErrorMessage(error), 'error');
     } finally {
       pendingRules.current.delete(key);
-      setRuleBusyKeys(new Set(pendingRules.current));
+      setRuleChanges(new Map(pendingRules.current));
     }
   }
 
@@ -204,91 +202,28 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
     }
   }
 
-  const hasFilters = Boolean(search.trim()) || filter !== 'all';
-  const activeCountCopy = !running ? (
-    '代理未启动'
-  ) : (
-    <span className="connections-summary">
-      <span>
-        {hasFilters ? `显示 ${visibleConnections.length}/${connections.length} 条` : `活动 ${connections.length} 条`}
-      </span>
-      <span className="conn-traffic-down">↓ {frame.rates ? formatTransferRate(frame.rates.download) : '—'}</span>
-      <span className="conn-traffic-up">↑ {frame.rates ? formatTransferRate(frame.rates.upload) : '—'}</span>
+  const activeCount = !running ? 0 : frame.at ? connections.length : snapshot.runtime.activeConnections;
+  const hasFilters = Boolean(deferredQuery.trim()) || filter !== 'all';
+  const statusText = pollError || pollNotice || statusMessage;
+  const statusIsError = Boolean(pollError || (!pollNotice && statusMessage && statusTone === 'error'));
+
+  const status = statusText && (
+    <span
+      className={`connections-status${statusIsError ? ' is-error' : ''}`}
+      role="status"
+      title={statusText}
+      aria-live="polite"
+      aria-atomic="true"
+    >
+      {statusText}
     </span>
   );
-  const rulesCountCopy =
-    userRules.length > 0
-      ? ruleSearch.trim()
-        ? `显示 ${visibleRules.length} / ${userRules.length} 条自定义规则`
-        : `共 ${userRules.length} 条自定义规则，优先生效`
-      : '按域名或进程定向分流，优先级高于默认规则';
-  const topStatusText = pollError || pollNotice || statusMessage;
-  const topStatusIsError = Boolean(pollError || (!pollNotice && statusMessage && statusTone === 'error'));
 
   return (
     <section className="workspace connections-workspace" aria-label="连接">
-      <WorkspaceHeader
-        title="连接"
-        description={activeSubTab === 'active' ? activeCountCopy : rulesCountCopy}
-        actions={
-          activeSubTab === 'active' ? (
-            <>
-              <input
-                type="search"
-                className="connections-search"
-                aria-label="筛选连接"
-                placeholder="域名/规则/节点/进程"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-              <div className="connections-filter-tabs" role="group" aria-label="连接去向筛选">
-                {filterOptions.map((item) => (
-                  <button
-                    key={item.key}
-                    type="button"
-                    className={filter === item.key ? 'active' : undefined}
-                    aria-pressed={filter === item.key}
-                    onClick={() => setFilter(item.key)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                className="secondary-button connections-close-all"
-                disabled={!running || closingAll || connections.length === 0}
-                onClick={() => void handleClose()}
-              >
-                {closingAll ? '断开中' : '全部断开'}
-              </button>
-            </>
-          ) : (
-            <>
-              {userRules.length > 0 && (
-                <input
-                  type="search"
-                  className="connections-search"
-                  aria-label="筛选规则"
-                  placeholder="搜索域名、网段或进程"
-                  value={ruleSearch}
-                  onChange={(event) => setRuleSearch(event.target.value)}
-                />
-              )}
-              <button
-                type="button"
-                className="secondary-button connections-rule-test-btn"
-                onClick={() => setRuleTesterOpen(true)}
-              >
-                规则测试
-              </button>
-            </>
-          )
-        }
-      />
-
       <section className="panel list-panel connections-panel">
-        <div className="connections-top-bar">
+        <header className="workspace-header connections-top-bar">
+          <h1 className="visually-hidden">连接</h1>
           <div
             className="connections-subtabs"
             role="tablist"
@@ -304,14 +239,12 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
             <span className="connections-subtabs-thumb" aria-hidden="true" />
             {subTabOptions.map((tab) => {
               const selected = activeSubTab === tab.key;
-              const badgeCount =
-                tab.key === 'active'
-                  ? running
-                    ? activeSubTab === 'active'
-                      ? connections.length
-                      : snapshot.runtime.activeConnections
-                    : 0
-                  : userRules.length;
+              const active = tab.key === 'active';
+              const total = active ? activeCount : userRules.length;
+              const filtered = active ? hasFilters && frame.at > 0 : Boolean(deferredRuleQuery.trim());
+              const matches = active ? visibleConnections.length : visibleRules.length;
+              const count = filtered ? `${matches}/${total}` : String(total);
+              const description = filtered ? `显示 ${matches} 条，共 ${total} 条` : `共 ${total} 条`;
               return (
                 <button
                   key={tab.key}
@@ -322,25 +255,74 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
                   aria-controls={`${tabIdPrefix}-panel-${tab.key}`}
                   tabIndex={selected ? 0 : -1}
                   className="connections-subtab-btn"
+                  title={active ? undefined : '自定义规则优先于默认规则'}
                   onClick={() => setActiveSubTab(tab.key)}
                 >
                   <span>{tab.label}</span>
-                  <span className="connections-subtab-count">{badgeCount}</span>
+                  <span className="connections-subtab-count" title={description} aria-label={description}>
+                    {filtered && count.length > 6 ? matches : count}
+                  </span>
                 </button>
               );
             })}
           </div>
-          {topStatusText && (
-            <span
-              className={`connections-top-status${topStatusIsError ? ' is-error' : ''}`}
-              role="status"
-              aria-live="polite"
-              aria-atomic="true"
-            >
-              {topStatusText}
-            </span>
-          )}
-        </div>
+          <div className="connections-tools">
+            {activeSubTab === 'active' ? (
+              <>
+                <input
+                  type="search"
+                  className="connections-search"
+                  aria-label="筛选连接"
+                  placeholder="域名、规则、节点或进程"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+                <div className="connections-filter-tabs" role="group" aria-label="连接去向筛选">
+                  {filterOptions.map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      className={filter === item.key ? 'active' : undefined}
+                      aria-pressed={filter === item.key}
+                      onClick={() => setFilter(item.key)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="secondary-button connections-close-all"
+                  disabled={!running || closingAll || connections.length === 0}
+                  onClick={() => void handleClose()}
+                >
+                  {closingAll ? '断开中' : '全部断开'}
+                </button>
+              </>
+            ) : (
+              <>
+                {userRules.length > 0 && (
+                  <input
+                    type="search"
+                    className="connections-search"
+                    aria-label="筛选规则"
+                    placeholder="搜索域名、网段或进程"
+                    value={ruleSearch}
+                    onChange={(event) => setRuleSearch(event.target.value)}
+                  />
+                )}
+                <button
+                  type="button"
+                  className="secondary-button connections-rule-test-btn"
+                  onClick={() => setRuleTesterOpen(true)}
+                >
+                  规则测试
+                </button>
+              </>
+            )}
+          </div>
+          {activeSubTab === 'rules' && status}
+        </header>
 
         <div
           id={`${tabIdPrefix}-panel-${activeSubTab}`}
@@ -358,7 +340,7 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
               filter={filter}
               deferredQuery={deferredQuery}
               matchedRules={matchedRules}
-              ruleBusyKeys={ruleBusyKeys}
+              ruleChanges={ruleChanges}
               onClearFilters={() => {
                 setSearch('');
                 setFilter('all');
@@ -379,6 +361,7 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
             />
           )}
         </div>
+        {activeSubTab === 'active' && status}
       </section>
       <KernelToolsDialog
         open={ruleTesterOpen}

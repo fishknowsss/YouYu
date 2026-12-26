@@ -1005,10 +1005,15 @@ describe('ProHome in-place upward popovers for Active Connections and Diagnostic
     expect(connPopover.textContent).toContain('bilibili.com:443');
     expect(connPopover.textContent).toContain('新加坡 01');
 
+    const list = connPopover.querySelector('.pro-connections-list');
+    getConnections.mockRejectedValueOnce(new Error('连接刷新超时'));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1550);
     });
     expect(getConnections).toHaveBeenCalledTimes(2);
+    expect(connPopover.querySelector('.pro-connections-list')).toBe(list);
+    expect(connPopover.textContent).toContain('api.github.com:443');
+    expect(connPopover.textContent).toContain('刷新失败');
 
     // Opening Diagnostics closes Active Connections and stops connections polling
     await act(async () => diagTrigger.click());

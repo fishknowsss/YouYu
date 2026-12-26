@@ -174,6 +174,12 @@ for (const [index, title] of [
   [0, '控制台']
 ]) {
   window.__youyuFrameProbeStep = 'navigation-' + title;
+  if (index === 4) {
+    const hover = await record(160, readNavigation, () => navButtons[index].focus());
+    output.petFocus = cadence(hover);
+    if (document.activeElement !== navButtons[index] || hover.some((row) => row.active !== 3 || !row.visible))
+      findings.push('pet preview focus changed the active page');
+  }
   const rows = await record(320, readNavigation, () => navButtons[index].click());
   const first = rows[0],
     last = rows.at(-1);
@@ -211,9 +217,14 @@ const noOverflow = (selector) => {
   return element.scrollHeight <= element.clientHeight + 2 && element.scrollWidth <= element.clientWidth + 2;
 };
 if (
-  !['.connection-card', '.route-map-panel', '.network-info-panel', '.runtime-panel', '.diagnostics-panel'].every(
-    fits
-  ) ||
+  ![
+    '.connection-card',
+    '.route-map-panel',
+    '.network-info-panel',
+    '.runtime-panel',
+    '.pro-utility-bar',
+    '.pro-utility-trigger.is-diagnostics'
+  ].every(fits) ||
   ![
     '.advanced-board',
     '.route-map-panel',
@@ -259,6 +270,9 @@ const tabLabels = settingsTabs.slice(0, 3).map((tab) => tab.textContent.trim());
 if (tabLabels.join(',') !== '常规,订阅,网络') {
   findings.push('unexpected settings tabs: ' + tabLabels.join(','));
 } else {
+  settingsTabs[0].click();
+  await frame();
+  await frame();
   if (
     !['.settings-panel', '.settings-tabs', '.settings-general-tab', '.settings-update-footer'].every(fits) ||
     !['.settings-panel', '.settings-tab-body'].every(noOverflow)

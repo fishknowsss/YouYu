@@ -5,6 +5,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
+	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/egoist/mygo"
@@ -86,5 +89,118 @@ func checkLayeredPet() error {
 	}
 	fmt.Println("Native pet: transparent corner to underlay, body to sprite, Enter and double click passed")
 	mygo.RunOnMain(func() { p.window.Destroy() })
+	return nil
+}
+
+func checkNativeWindowControls(w *mygo.Window) error {
+	const (
+		wmSysCommand      = 0x0112
+		scMaximize        = 0xf030
+		wmNCLButtonDblClk = 0x00a3
+		htCaption         = 2
+	)
+	if w.IsMaximizable() || w.IsMaximized() || w.IsFullScreen() {
+		return fmt.Errorf("unexpected Windows maximize or full screen state")
+	}
+	sendMessageW.Call(w.NativeHandle(), wmSysCommand, scMaximize, 0)
+	sendMessageW.Call(w.NativeHandle(), wmNCLButtonDblClk, htCaption, 0)
+	return nil
+}
+
+func checkPlatformLayout(w *mygo.Window) error {
+	original := w.ContentBounds()
+	area := mygo.Screen.DisplayMatching(original).WorkArea
+	var expanded atomic.Bool
+	defer w.OnMaximize(func() { expanded.Store(true) })()
+	defer w.OnEnterFullScreen(func() { expanded.Store(true) })()
+	matches := func(actual, want mygo.Rectangle) bool {
+		return abs(actual.X-want.X) <= 1 && abs(actual.Y-want.Y) <= 1 && abs(actual.Width-want.Width) <= 1 && abs(actual.Height-want.Height) <= 1
+	}
+	fit := func() bool {
+		b := w.ContentBounds()
+		ok, err := nativeEval(w, fmt.Sprintf(`const surface=document.querySelector('.advanced-shell .main-surface')?.getBoundingClientRect();
+  return !!surface && !document.fullscreenElement && !document.documentElement.dataset.youyuTransition &&
+   Math.abs(innerWidth-%d)<=1 && Math.abs(innerHeight-%d)<=1 &&
+   Math.abs(surface.right-innerWidth)<=1 && Math.abs(surface.bottom-innerHeight)<=1 &&
+   Number(getComputedStyle(document.getElementById('root')).opacity)>=.99;`, b.Width, b.Height))
+		return err == nil && ok == true
+	}
+	narrow := original
+	narrow.Width = max(380, min(original.Width-32, area.Width/2))
+	for _, bounds := range []mygo.Rectangle{narrow, original} {
+		w.SetContentBounds(bounds)
+		if err := nativeUntil(func() bool { return matches(w.ContentBounds(), bounds) && fit() }); err != nil {
+			return fmt.Errorf("Windows resize to %+v: got %+v: %w", bounds, w.ContentBounds(), err)
+		}
+	}
+	fmt.Printf("Windows professional resize %d -> %d -> %d passed\n", original.Width, narrow.Width, original.Width)
+	// Only a disposable GitHub-hosted desktop exercises the real shell hotkeys.
+	if os.Getenv("YOUYU_VERIFY_WIN_SNAP") != "1" {
+		return nil
+	}
+	if os.Getenv("GITHUB_ACTIONS") != "true" || !verifyWindow || liveNetworkCheck {
+		return fmt.Errorf("Windows snap requires an isolated hosted desktop")
+	}
+	foreground := desktopUser32.NewProc("GetForegroundWindow")
+	key := desktopUser32.NewProc("keybd_event")
+	press := func(code uintptr, win bool) error {
+		w.Focus()
+		if err := nativeUntil(func() bool { hwnd, _, _ := foreground.Call(); return hwnd == w.NativeHandle() }); err != nil {
+			return fmt.Errorf("test window lacks focus: %w", err)
+		}
+		if win {
+			key.Call(0x5b, 0, 1, 0)
+		}
+		key.Call(code, 0, 1, 0)
+		key.Call(code, 0, 3, 0)
+		if win {
+			key.Call(0x5b, 0, 3, 0)
+		}
+		time.Sleep(350 * time.Millisecond)
+		return nil
+	}
+	for _, code := range []uintptr{0x7a, 0x26} { // F11, Win+Up
+		if err := press(code, code == 0x26); err != nil {
+			return err
+		}
+		if expanded.Load() || w.IsFullScreen() || w.IsMaximized() || !matches(w.ContentBounds(), original) || !fit() {
+			return fmt.Errorf("expanded after key %#x: %+v", code, w.ContentBounds())
+		}
+	}
+	const left, right = 0x25, 0x27
+	for _, side := range []uintptr{left, right} {
+		if err := press(side, true); err != nil {
+			return err
+		}
+		if err := nativeUntil(func() bool {
+			b := w.ContentBounds()
+			edge := b.X - area.X
+			if side == right {
+				edge = b.X + b.Width - area.X - area.Width
+			}
+			return mainWindowSnapped(w) && abs(edge) <= 16 && abs(b.Width-area.Width/2) <= 16 && fit()
+		}); err != nil {
+			return fmt.Errorf("Win+%#x snap: work=%+v content=%+v arranged=%t: %w", side, area, w.ContentBounds(), mainWindowSnapped(w), err)
+		}
+		snapped := w.ContentBounds()
+		for _, mode := range []string{"easy", "advanced"} {
+			if _, err := nativeEval(w, `document.querySelector('.mac-mode-button').click();return true;`); err != nil {
+				return err
+			}
+			if err := nativeUntil(func() bool {
+				ready, err := nativeEval(w, fmt.Sprintf(`return !document.documentElement.dataset.youyuTransition && document.documentElement.dataset.youyuMode===%q;`, mode))
+				return err == nil && ready == true
+			}); err != nil || !mainWindowSnapped(w) || !matches(w.ContentBounds(), snapped) {
+				return fmt.Errorf("lost snap changing to %s: %+v -> %+v (%v)", mode, snapped, w.ContentBounds(), err)
+			}
+		}
+		if err := press(left+right-side, true); err != nil {
+			return err
+		}
+		if err := nativeUntil(func() bool { return !mainWindowSnapped(w) && matches(w.ContentBounds(), original) && fit() }); err != nil || expanded.Load() {
+			return fmt.Errorf("restore after Win+%#x: %+v -> %+v (%v)", side, original, w.ContentBounds(), err)
+		}
+		fmt.Printf("Windows snap key %#x, bounds %+v: both modes and restore passed\n", side, snapped)
+	}
 	return nil
 }

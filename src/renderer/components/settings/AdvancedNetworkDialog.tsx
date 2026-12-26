@@ -119,6 +119,7 @@ export function AdvancedNetworkDialog({ open, snapshot, busy, message, onSave, o
   }
 
   function applyCustomPort() {
+    if (busy) return;
     const trimmed = portDraft.trim();
     if (!/^\d+$/.test(trimmed)) {
       setPortError('请输入 1024–65535 的端口');
@@ -201,6 +202,7 @@ export function AdvancedNetworkDialog({ open, snapshot, busy, message, onSave, o
                     toneOverride="neutral"
                     value={portMode}
                     options={portModeOptions}
+                    field="customMixedPort"
                     disabled={busy}
                     onChange={handlePortModeChange}
                   />
@@ -254,7 +256,7 @@ export function AdvancedNetworkDialog({ open, snapshot, busy, message, onSave, o
                   toneOverride="neutral"
                   value={delayTestTarget}
                   options={delayTestTargetOptions}
-                  disabled={busy}
+                  field="delayTestTarget"
                   onChange={(next) => onSave({ delayTestTarget: next })}
                 />
               </div>
@@ -272,7 +274,7 @@ export function AdvancedNetworkDialog({ open, snapshot, busy, message, onSave, o
                   toneOverride="neutral"
                   value={delayTestTimeoutMs}
                   options={delayTestTimeoutOptions}
-                  disabled={busy}
+                  field="delayTestTimeoutMs"
                   onChange={(next) => onSave({ delayTestTimeoutMs: next })}
                 />
               </div>
@@ -286,7 +288,7 @@ export function AdvancedNetworkDialog({ open, snapshot, busy, message, onSave, o
                 <SettingsSwitch
                   label="流量嗅探"
                   checked={snifferEnabled}
-                  disabled={busy}
+                  field="snifferEnabled"
                   onChange={(next) => onSave({ snifferEnabled: next })}
                 />
               </div>
@@ -301,7 +303,8 @@ export function AdvancedNetworkDialog({ open, snapshot, busy, message, onSave, o
                 <SettingsSwitch
                   label="系统 DNS 回退"
                   checked={dnsSystemFallback}
-                  disabled={busy || !dnsEnhanced}
+                  field="dnsSystemFallback"
+                  disabled={!dnsEnhanced}
                   onChange={(next) => onSave({ dnsSystemFallback: next })}
                 />
               </div>
@@ -309,6 +312,11 @@ export function AdvancedNetworkDialog({ open, snapshot, busy, message, onSave, o
           </div>
 
           <form method="dialog" className="settings-confirm-actions">
+            {message.tone === 'error' && (
+              <span className="settings-action-status is-error" role="alert" title={message.detail || message.text}>
+                {message.text}
+              </span>
+            )}
             <button type="submit" value="close" className="secondary-button is-compact" onClick={onClose}>
               完成
             </button>

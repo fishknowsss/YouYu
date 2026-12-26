@@ -210,50 +210,34 @@ func TestMenuBarTitleFormatting(t *testing.T) {
 		MenuBarDisplay: "speed",
 	}
 
-	// Non-darwin platforms always emit an empty menu bar title.
-	if got := formatMenuBarTitleForOS("windows", running, biz.RuntimeStats{DownloadPerSecond: 2 * 1024 * 1024}); got != "" {
-		t.Fatalf("windows menu bar title = %q, want empty", got)
-	}
-
-	// Speed mode cases on darwin: fixed 4-slot figure-space width prevents menu bar jitter.
-	speedCases := []struct {
-		name  string
-		stats biz.RuntimeStats
-		want  string
+	for _, tc := range []struct {
+		down, up         int64
+		wantDown, wantUp string
 	}{
-		{name: "idle zero", stats: biz.RuntimeStats{}, want: "↓\u2007\u20070K"},
-		{name: "sub-kb trickle", stats: biz.RuntimeStats{UploadPerSecond: 512, DownloadPerSecond: 900}, want: "↓\u2007\u20070K"},
-		{name: "single digit kb", stats: biz.RuntimeStats{DownloadPerSecond: 8 * 1024}, want: "↓\u2007\u20078K"},
-		{name: "kilobytes down", stats: biz.RuntimeStats{UploadPerSecond: 32 * 1024, DownloadPerSecond: 240 * 1024}, want: "↓240K"},
-		{name: "upload only", stats: biz.RuntimeStats{UploadPerSecond: 64 * 1024, DownloadPerSecond: 0}, want: "↑\u200764K"},
-		{name: "kb to mb boundary", stats: biz.RuntimeStats{DownloadPerSecond: 1000 * 1024}, want: "↓1.0M"},
-		{name: "megabytes down", stats: biz.RuntimeStats{DownloadPerSecond: 1258291}, want: "↓1.2M"},
-		{name: "mb rounding boundary", stats: biz.RuntimeStats{DownloadPerSecond: 10440000}, want: "↓\u200710M"},
-		{name: "high megabytes down", stats: biz.RuntimeStats{DownloadPerSecond: 15 * 1024 * 1024}, want: "↓\u200715M"},
-		{name: "gigabytes down", stats: biz.RuntimeStats{DownloadPerSecond: 1288490188}, want: "↓1.2G"},
-		{name: "high gigabytes down", stats: biz.RuntimeStats{DownloadPerSecond: 12 * 1024 * 1024 * 1024}, want: "↓\u200712G"},
-		{name: "negative clamped", stats: biz.RuntimeStats{UploadPerSecond: -50, DownloadPerSecond: -100}, want: "↓\u2007\u20070K"},
-	}
-	for _, tc := range speedCases {
-		got := formatMenuBarTitleForOS("darwin", running, tc.stats)
-		if got != tc.want {
-			t.Errorf("speed %s = %q, want %q", tc.name, got, tc.want)
-		}
-		if len([]rune(got)) != 5 {
-			t.Errorf("speed %s = %q has %d runes, want fixed 5 runes", tc.name, got, len([]rune(got)))
+		{0, -50, "0.0K", "0.0K"},
+		{512, 900, "512B", "900B"},
+		{0, 64 * 1024, "0.0K", "64.0K"},
+		{240 * 1024, 8 * 1024, "240K", "8.0K"},
+		{999 * 1024, 1000 * 1024, "999K", "1.0M"},
+		{1258291, 10440000, "1.2M", "10.0M"},
+		{15 * 1024 * 1024, 1288490188, "15.0M", "1.2G"},
+		{12 * 1024 * 1024 * 1024, 1<<63 - 1, "12.0G", "8.0E"},
+	} {
+		stats := biz.RuntimeStats{DownloadPerSecond: tc.down, UploadPerSecond: tc.up}
+		if got := menuBarContent("darwin", running, stats); got != (menuBarDisplay{down: tc.wantDown, up: tc.wantUp}) {
+			t.Errorf("rates %d/%d = %+v, want %s/%s", tc.down, tc.up, got, tc.wantDown, tc.wantUp)
 		}
 	}
-
-	// Stopped or icon mode always returns empty string.
-	stopped := running
+	stopped, iconMode := running, running
 	stopped.Status = "stopped"
-	if got := formatMenuBarTitleForOS("darwin", stopped, biz.RuntimeStats{DownloadPerSecond: 1024 * 1024}); got != "" {
-		t.Fatalf("stopped speed title = %q, want empty", got)
-	}
-	iconMode := running
 	iconMode.MenuBarDisplay = "icon"
-	if got := formatMenuBarTitleForOS("darwin", iconMode, biz.RuntimeStats{DownloadPerSecond: 1024 * 1024}); got != "" {
-		t.Fatalf("icon mode title = %q, want empty", got)
+	for _, tc := range []struct {
+		os   string
+		view traySnapshotView
+	}{{"windows", running}, {"darwin", stopped}, {"darwin", iconMode}} {
+		if got := menuBarContent(tc.os, tc.view, biz.RuntimeStats{DownloadPerSecond: 1024}); got != (menuBarDisplay{}) {
+			t.Errorf("%s %s %s should use plain icon, got %+v", tc.os, tc.view.Status, tc.view.MenuBarDisplay, got)
+		}
 	}
 
 	// Region mode cases on darwin.
@@ -281,7 +265,7 @@ func TestMenuBarTitleFormatting(t *testing.T) {
 		{name: "no false match", view: traySnapshotView{Status: "running", Mode: "rule", MenuBarDisplay: "region", CurrentNode: "Dedicated Auto Main"}, expect: ""},
 	}
 	for _, tc := range regionCases {
-		if got := formatMenuBarTitleForOS("darwin", tc.view, biz.RuntimeStats{}); got != tc.expect {
+		if got := menuBarContent("darwin", tc.view, biz.RuntimeStats{}).region; got != tc.expect {
 			t.Errorf("region %s = %q, want %q", tc.name, got, tc.expect)
 		}
 	}

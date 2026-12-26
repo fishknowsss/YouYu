@@ -1,5 +1,6 @@
 import { DesktopMaterial } from '../desktop/Material';
 import { NavIcon } from '../desktop/NavIcon';
+import { preparePetPreview } from '../pet/atlas';
 import type { ReactNode } from 'react';
 import { BrandMark } from './BrandMark';
 
@@ -50,6 +51,8 @@ export function AppShell({ page, usageMode, inert = false, children, onPageChang
                 key={item.key}
                 className={page === item.key ? 'active' : ''}
                 aria-current={page === item.key ? 'page' : undefined}
+                onPointerEnter={item.key === 'petPreview' ? preparePetPreview : undefined}
+                onFocus={item.key === 'petPreview' ? preparePetPreview : undefined}
                 onClick={() => onPageChange(item.key)}
               >
                 <NavIcon page={item.key} />

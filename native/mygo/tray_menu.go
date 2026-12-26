@@ -56,77 +56,45 @@ func resolveExitRegionCode(v traySnapshotView) string {
 	return biz.RegionCodeFromNetwork(v.NetworkRegion, v.NetworkColo)
 }
 
-const (
-	menuBarFigureSpace = "\u2007"
-	menuBarSpeedWidth  = 4
-)
-
-func padMenuBarSpeed(s string) string {
-	if len(s) >= menuBarSpeedWidth {
-		return s
-	}
-	return strings.Repeat(menuBarFigureSpace, menuBarSpeedWidth-len(s)) + s
+type menuBarDisplay struct {
+	region, down, up string
 }
 
 func formatCompactSpeed(bps int64) string {
-	if bps < 0 {
-		bps = 0
+	if bps <= 0 {
+		return "0.0K"
 	}
-	const (
-		kb = 1024
-		mb = 1024 * kb
-		gb = 1024 * mb
-	)
-	switch {
-	case bps >= 999*mb+mb/2:
-		g := float64(bps) / float64(gb)
-		if g >= 9.95 {
-			return padMenuBarSpeed(fmt.Sprintf("%.0fG", g))
+	const units = "BKMGTPE"
+	value := float64(bps)
+	i := 0
+	for value >= 999.5 && i+1 < len(units) {
+		value /= 1024
+		i++
+	}
+	if i > 0 && value < 99.95 {
+		return fmt.Sprintf("%.1f%c", value, units[i])
+	}
+	return fmt.Sprintf("%.0f%c", value, units[i])
+}
+
+func fullSpeedLabel(rate string) string {
+	unit := rate[len(rate)-1:]
+	if unit != "B" {
+		unit += "B"
+	}
+	return rate[:len(rate)-1] + " " + unit + "/s"
+}
+
+func menuBarContent(goos string, v traySnapshotView, stats biz.RuntimeStats) menuBarDisplay {
+	if goos == "darwin" && v.Status == "running" {
+		switch v.MenuBarDisplay {
+		case "speed":
+			return menuBarDisplay{down: formatCompactSpeed(stats.DownloadPerSecond), up: formatCompactSpeed(stats.UploadPerSecond)}
+		case "region":
+			return menuBarDisplay{region: resolveExitRegionCode(v)}
 		}
-		return padMenuBarSpeed(fmt.Sprintf("%.1fG", g))
-	case bps >= 999*kb+kb/2:
-		m := float64(bps) / float64(mb)
-		if m >= 9.95 {
-			return padMenuBarSpeed(fmt.Sprintf("%.0fM", m))
-		}
-		return padMenuBarSpeed(fmt.Sprintf("%.1fM", m))
-	case bps >= kb:
-		return padMenuBarSpeed(fmt.Sprintf("%.0fK", float64(bps)/float64(kb)))
-	default:
-		return padMenuBarSpeed("0K")
 	}
-}
-
-func formatMenuBarSpeed(up, down int64) string {
-	if up < 0 {
-		up = 0
-	}
-	if down < 0 {
-		down = 0
-	}
-	const kb = 1024
-	if down < kb && up >= kb {
-		return "↑" + formatCompactSpeed(up)
-	}
-	return "↓" + formatCompactSpeed(down)
-}
-
-func formatMenuBarTitleForOS(goos string, v traySnapshotView, stats biz.RuntimeStats) string {
-	if goos != "darwin" || v.Status != "running" {
-		return ""
-	}
-	switch v.MenuBarDisplay {
-	case "speed":
-		return formatMenuBarSpeed(stats.UploadPerSecond, stats.DownloadPerSecond)
-	case "region":
-		return resolveExitRegionCode(v)
-	default:
-		return ""
-	}
-}
-
-func formatMenuBarTitle(v traySnapshotView, stats biz.RuntimeStats) string {
-	return formatMenuBarTitleForOS(runtime.GOOS, v, stats)
+	return menuBarDisplay{}
 }
 
 func formatTrayBytes(bytes int64) string {
@@ -712,7 +680,7 @@ func (d *Desktop) applyTraySnapshot(previous *traySnapshotView) {
 				d.renderedTray.NetworkColo = view.NetworkColo
 				d.syncTrayTUNCheckLocked(view.TUN)
 				d.updateTrayUsage(view.Traffic.TodayUpload, view.Traffic.TodayDownload)
-				d.syncTrayTitleLocked()
+				d.syncTrayDisplayLocked()
 			} else {
 				d.setTrayMenu(view)
 			}
@@ -783,21 +751,36 @@ func (d *Desktop) changeLoginItem(wanted bool) {
 	}()
 }
 
-func (d *Desktop) updateTrayTitleLocked(title string) {
-	if d.tray == nil || d.trayTitle == title {
+func (d *Desktop) syncTrayDisplayLocked() {
+	if d.tray == nil {
 		return
 	}
-	d.trayTitle = title
-	d.tray.SetTitle(title)
-}
-
-func (d *Desktop) syncTrayTitleLocked() {
-	stats := d.lastRuntime
-	if d.renderedTray.Status != "running" {
-		stats = biz.RuntimeStats{}
-		d.lastRuntime = stats
+	v := d.renderedTray
+	next := menuBarContent(runtime.GOOS, v, d.trayRates)
+	if next.down == "" {
+		d.trayRates = biz.RuntimeStats{}
+		d.syncTrayIconLocked(v.Status == "running")
+	} else if d.trayDisplay != next {
+		icon := menuBarSpeedIcon(next.down, next.up)
+		if len(icon) > 0 && d.tray.SetIcon(icon, true) == nil {
+			d.trayIconState = 0
+		} else {
+			d.syncTrayIconLocked(true)
+			next.region = "↓" + next.down + " ↑" + next.up
+		}
 	}
-	d.updateTrayTitleLocked(formatMenuBarTitle(d.renderedTray, stats))
+	if d.trayDisplay.region != next.region {
+		d.tray.SetTitle(next.region)
+	}
+	d.trayDisplay = next
+	tip := formatTrayTooltip(v)
+	if next.down != "" {
+		tip += "\n下载 " + fullSpeedLabel(next.down) + "　上传 " + fullSpeedLabel(next.up)
+	}
+	if tip != d.trayTooltip {
+		d.tray.SetToolTip(tip)
+		d.trayTooltip = tip
+	}
 }
 
 func (d *Desktop) syncTrayTUNCheckLocked(enabled bool) {
@@ -814,7 +797,7 @@ func (d *Desktop) syncTrayTUNCheckLocked(enabled bool) {
 	}
 }
 
-func (d *Desktop) syncTrayIconLocked(connected bool, force bool) {
+func (d *Desktop) syncTrayIconLocked(connected bool) {
 	if d.tray == nil {
 		return
 	}
@@ -823,7 +806,7 @@ func (d *Desktop) syncTrayIconLocked(connected bool, force bool) {
 		wantState = 2
 	}
 	wantSize := windowsTrayIconTargetSize()
-	if !force && d.trayIconState == wantState && d.trayIconSize == wantSize {
+	if d.trayIconState == wantState && d.trayIconSize == wantSize {
 		return
 	}
 	icon, size := trayIconWithSize(connected)
@@ -836,9 +819,7 @@ func (d *Desktop) setTrayMenu(view traySnapshotView) {
 	d.renderedTray = view
 	d.menu = mygo.NewMenu(buildProductTrayItems(d, view))
 	d.tray.SetMenu(d.menu)
-	d.syncTrayIconLocked(view.Status == "running", false)
-	d.tray.SetToolTip(formatTrayTooltip(view))
-	d.syncTrayTitleLocked()
+	d.syncTrayDisplayLocked()
 }
 
 func (d *Desktop) updateTrayUsage(up, down int64) {

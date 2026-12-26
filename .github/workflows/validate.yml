@@ -189,6 +189,7 @@ jobs:
         if: matrix.lane == 'window'
         run: npm run test:window:ci
         env:
+          YOUYU_VERIFY_WIN_SNAP: '1'
           YOUYU_USE_BUILT: '1'
       - name: Windows product smoke
         if: matrix.lane == 'window' && runner.os == 'Windows'

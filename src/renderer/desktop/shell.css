@@ -334,17 +334,6 @@ html.youyu-desktop {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .youyu-desktop #root {
-    transition: opacity 120ms ease-out;
-  }
-  .youyu-desktop[data-youyu-viewport] #root {
-    opacity: 0;
-    pointer-events: none;
-    transition-duration: 0s;
-  }
-  .youyu-desktop[data-youyu-viewport='out'] #root {
-    transition-duration: 75ms;
-  }
   .youyu-desktop .nav-list > .mac-material {
     transition: transform 220ms var(--ease-spring);
   }

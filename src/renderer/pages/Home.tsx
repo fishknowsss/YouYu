@@ -8,6 +8,7 @@ export type HomeProps = {
   usageMode: UsageMode;
   snapshot: AppSnapshot;
   busy: boolean;
+  pendingMode?: MihomoMode;
   operationKind?: OperationKind;
   busyLabel?: string;
   message: ActionMessage;

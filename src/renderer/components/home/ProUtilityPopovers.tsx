@@ -45,19 +45,20 @@ function useConnectionsPreview(open: boolean, snapshot: AppSnapshot) {
         setPreview({ connections, count: totalCount, loading: false, error: '' });
       } catch (error) {
         if (epoch !== token) return;
-        setPreview({
-          ...emptyPreview,
+        setPreview((current) => ({
+          ...current,
+          loading: false,
           error: error instanceof Error && error.message ? error.message : '连接列表获取失败'
-        });
+        }));
       }
       if (!document.hidden) timer = window.setTimeout(() => void poll(token), CONNECTIONS_PREVIEW_POLL_MS);
     };
     const refresh = () => {
       window.clearTimeout(timer);
       epoch++;
-      setPreview(document.hidden ? emptyPreview : { ...emptyPreview, loading: true });
       if (!document.hidden) void poll(epoch);
     };
+    setPreview({ ...emptyPreview, loading: true });
     refresh();
     document.addEventListener('visibilitychange', refresh);
     return () => {
@@ -121,7 +122,9 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
 
   const snapshotConnectionsCount = running ? (snapshot.runtime?.activeConnections ?? 0) : 0;
   const displayConnectionsCount =
-    connectionsOpen && running && !previewLoading && !previewError ? previewCount : snapshotConnectionsCount;
+    connectionsOpen && running && !previewLoading && (!previewError || previewConnections.length > 0)
+      ? previewCount
+      : snapshotConnectionsCount;
 
   useEffect(() => {
     const diagnosticsLog = diagnosticsLogRef.current;
@@ -299,7 +302,13 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
         <div className="pro-popover-header">
           <div className="pro-popover-heading">
             <h3>活动连接</h3>
-            <span className="pro-popover-meta">{running ? `${displayConnectionsCount} 条` : '代理未启动'}</span>
+            <span className="pro-popover-meta">
+              {!running
+                ? '代理未启动'
+                : previewError && previewConnections.length
+                  ? '刷新失败，保留上次结果'
+                  : `${displayConnectionsCount} 条`}
+            </span>
           </div>
           <div className="pro-popover-actions">
             {onOpenConnections && (
@@ -333,7 +342,7 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
               <p>代理未启动</p>
               <span>启动代理后可实时查看当前活动连接</span>
             </div>
-          ) : previewError ? (
+          ) : previewError && !previewConnections.length ? (
             <div className="pro-popover-empty is-error">
               <p>无法读取连接列表</p>
               <span>{previewError}</span>

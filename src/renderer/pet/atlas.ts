@@ -10,6 +10,20 @@ export type PetAnimation = ReturnType<typeof getPetFrames> & { imageUrl: string 
 const animations = new Map<DesktopPetState, PetAnimation>();
 const atlasUrls = { main: mainAtlasUrl, extra: extraAtlasUrl };
 
+let previewPrepared = false;
+export function preparePetPreview() {
+  if (previewPrepared || !Image.prototype.decode) return;
+  previewPrepared = true;
+  for (const url of Object.values(atlasUrls)) {
+    const image = new Image();
+    image.decoding = 'async';
+    image.src = url;
+    void image.decode().catch(() => {
+      previewPrepared = false;
+    });
+  }
+}
+
 export function getPetAnimation(state: DesktopPetState): PetAnimation {
   const current = animations.get(state);
   if (current) return current;

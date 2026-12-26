@@ -1,4 +1,7 @@
-import { useId } from 'react';
+import { createContext, useContext, useId } from 'react';
+import type { Preferences } from '../hooks/usePreferenceChanges';
+
+export const SettingsControlState = createContext<{ pending?: Preferences; locked: boolean }>({ locked: false });
 
 function navigateOptions(event: React.KeyboardEvent<HTMLDivElement>, index: number, choose: (next: number) => void) {
   const group = event.currentTarget;
@@ -30,7 +33,8 @@ type SettingsSegmentedProps<T extends string | number> = {
   label: string;
   value: T;
   options: readonly SegmentedOption<T>[];
-  disabled: boolean;
+  field?: keyof Preferences;
+  disabled?: boolean;
   onChange: (value: T) => void;
   inline?: boolean;
   toneOverride?: 'purple' | 'indigo' | 'emerald' | 'neutral';
@@ -40,23 +44,29 @@ export function SettingsSegmented<T extends string | number>({
   label,
   value,
   options,
-  disabled,
+  field,
+  disabled: unavailable,
   onChange,
   inline = false,
   toneOverride
 }: SettingsSegmentedProps<T>) {
   const labelId = useId();
+  const { pending, locked } = useContext(SettingsControlState);
+  const disabled = locked || unavailable;
+  const applying = field && pending?.[field] !== undefined;
   const activeIndex = Math.max(
     0,
     options.findIndex((option) => option.value === value)
   );
   const isRefresh = options.length > 2;
-  const tone = disabled ? 'locked' : (toneOverride ?? (isRefresh ? (value === 0 ? 'neutral' : 'indigo') : 'purple'));
+  const tone =
+    disabled && !pending ? 'locked' : (toneOverride ?? (isRefresh ? (value === 0 ? 'neutral' : 'indigo') : 'purple'));
 
   const control = (
     <div
       className={`mac-seg-control is-tone-${tone}${inline ? ' is-inline' : ''}${disabled ? ' is-disabled' : ''}`}
       role="radiogroup"
+      aria-busy={applying || undefined}
       aria-labelledby={inline ? undefined : labelId}
       aria-label={inline ? label : undefined}
       aria-disabled={disabled || undefined}
@@ -78,7 +88,7 @@ export function SettingsSegmented<T extends string | number>({
             role="radio"
             aria-checked={active}
             className={`mac-seg-option${active ? ' is-active' : ''}`}
-            disabled={disabled}
+            disabled={disabled && !applying}
             tabIndex={active ? 0 : -1}
             onClick={() => {
               if (!disabled && !active) onChange(option.value);
@@ -104,15 +114,19 @@ export function SettingsSegmented<T extends string | number>({
 type SettingsSwitchProps = {
   label: string;
   checked: boolean;
-  disabled: boolean;
+  field?: keyof Preferences;
+  disabled?: boolean;
   onChange: (checked: boolean) => void;
 };
 
-export function SettingsSwitch({ label, checked, disabled, onChange }: SettingsSwitchProps) {
+export function SettingsSwitch({ label, field, checked, disabled: unavailable, onChange }: SettingsSwitchProps) {
+  const { pending, locked } = useContext(SettingsControlState);
+  const disabled = locked || unavailable;
   return (
     <button
       type="button"
       role="switch"
+      aria-busy={(field && pending?.[field] !== undefined) || undefined}
       aria-checked={checked}
       aria-label={label}
       className={`settings-switch${checked ? ' is-on' : ''}`}

@@ -127,6 +127,15 @@ func configureWindowFixture() (func(), error) {
 	_ = os.Setenv("SSL_CERT_FILE", path)
 	delayRequests.Store(0)
 	delayServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/open" {
+			fmt.Fprintln(w, "local window fixture")
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+			case <-time.After(40 * time.Second):
+			}
+			return
+		}
 		if r.URL.Path == "/delivery" {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -485,6 +494,11 @@ func verifyHibernateCycles() error {
 			}
 		}
 		if i == cycles-1 {
+			if os.Getenv("YOUYU_VERIFY_EXPANDED") == "1" {
+				if err := checkWindowControls(reopened); err != nil {
+					return fmt.Errorf("recreated main window: %w", err)
+				}
+			}
 			released = observeWindowRelease(reopened)
 		}
 		_, err = desktop.perform(context.Background(), func() (DesktopReply, error) {
@@ -514,107 +528,36 @@ func checkInitialSize(w *mygo.Window, mode string) error {
 	width, height := readMainMinSize(w)
 	wantWidth, wantHeight := desktop.mainModeSize(mode)
 	area := mygo.Screen.DisplayMatching(content).WorkArea
-	if abs(width-frame.Width) > 1 || abs(height-frame.Height) > 1 || abs(content.Width-min(wantWidth, area.Width)) > 1 || abs(content.Height-min(wantHeight, area.Height)) > 1 {
+	minW, minH := frame.Width, frame.Height
+	if runtime.GOOS == "windows" && mode == "advanced" {
+		minW = frame.Width - content.Width + min(380, content.Width)
+		minH = frame.Height - content.Height + min(420, content.Height)
+	}
+	if abs(width-minW) > 1 || abs(height-minH) > 1 || abs(content.Width-min(wantWidth, area.Width)) > 1 || abs(content.Height-min(wantHeight, area.Height)) > 1 {
 		return fmt.Errorf("%s: content %+v, frame %+v, minimum %dx%d", mode, content, frame, width, height)
 	}
 	fmt.Printf("%s content=%dx%d frame=%dx%d minimum=%dx%d\n", mode, content.Width, content.Height, frame.Width, frame.Height, width, height)
 	return nil
 }
 
-// Full screen can switch macOS Spaces. Only exercise it on an explicitly
-// selected test desktop. Wait for native transitions, not just style flags.
-func checkExpandedModes(w *mygo.Window, check func(string, string) error, until func(string) error) error {
-	if runtime.GOOS == "darwin" {
-		w.SetAlwaysOnTop(false)
-		defer w.SetAlwaysOnTop(true)
-		w.Show()
-		w.Focus()
+func checkWindowControls(w *mygo.Window) error {
+	before, zoomed := w.ContentBounds(), w.IsMaximized()
+	if err := checkNativeWindowControls(w); err != nil {
+		return err
 	}
-	viewport := func(b mygo.Rectangle) error {
-		// The Windows client rectangle rounds physical pixels to DIPs.
-		tolerance := 0
-		if runtime.GOOS == "windows" {
-			tolerance = 1
-		}
-		return until(fmt.Sprintf(`
-			const root = document.getElementById('root');
-			const surface = document.querySelector('.main-surface').getBoundingClientRect();
-			return Math.abs(innerWidth-%d)<=%d && Math.abs(innerHeight-%d)<=%d &&
-				Math.abs(surface.right-innerWidth)<=1 && Math.abs(surface.bottom-innerHeight)<=1 &&
-				!document.documentElement.dataset.youyuViewport && Number(getComputedStyle(root).opacity)>=0.99 &&
-				getComputedStyle(root).pointerEvents !== 'none';`, b.Width, tolerance, b.Height, tolerance))
+	if !w.IsMovable() || !w.IsMinimizable() || !w.IsClosable() || !w.IsResizable() {
+		return errors.New("standard window controls disabled")
 	}
-	original := w.ContentBounds()
-	for _, mode := range []string{"easy", "advanced"} {
-		var entered, left atomic.Bool
-		full := mode == "easy"
-		if full {
-			defer w.OnEnterFullScreen(func() { entered.Store(true) })()
-			defer w.OnLeaveFullScreen(func() { left.Store(true) })()
-			w.SetFullScreen(true)
-		} else {
-			defer w.OnMaximize(func() { entered.Store(true) })()
-			defer w.OnUnmaximize(func() { left.Store(true) })()
-			w.Maximize()
-		}
-		if err := nativeUntil(func() bool {
-			return entered.Load() && (full && w.IsFullScreen() || !full && w.IsMaximized())
-		}); err != nil {
-			return fmt.Errorf("expand before %s: %+v event=%t full=%t maximized=%t: %w", mode, w.ContentBounds(), entered.Load(), w.IsFullScreen(), w.IsMaximized(), err)
-		}
-		expanded := w.ContentBounds()
-		if err := viewport(expanded); err != nil {
-			return fmt.Errorf("expanded viewport did not match %+v: %w", expanded, err)
-		}
-		if err := check("change expanded mode", `document.querySelector(".mac-mode-button").click();return true;`); err != nil {
-			return err
-		}
-		if err := until(fmt.Sprintf(`return !document.documentElement.dataset.youyuTransition && document.documentElement.dataset.youyuMode===%q;`, mode)); err != nil || w.ContentBounds() != expanded {
-			return fmt.Errorf("expanded %s changed size or did not settle: %v, %+v -> %+v", mode, err, expanded, w.ContentBounds())
-		}
-		if full {
-			w.SetFullScreen(false)
-		} else {
-			w.Unmaximize()
-		}
-		width, height := original.Width, original.Height
-		if mode == "easy" {
-			width, height = desktop.mainModeSize("easy")
-		}
-		if err := nativeUntil(func() bool {
-			if !left.Load() {
-				return false
-			}
-			var restored bool
-			_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
-				b := w.ContentBounds()
-				restored = desktop.modeBeforeExpand == "" && abs(b.Width-width) <= 1 && abs(b.Height-height) <= 1
-				return DesktopReply{}, nil
-			})
-			return err == nil && restored
-		}); err != nil {
-			var saved mygo.Rectangle
-			var pending string
-			_, _ = desktop.perform(context.Background(), func() (DesktopReply, error) {
-				saved, pending = desktop.advancedBounds, desktop.modeBeforeExpand
-				return DesktopReply{}, nil
-			})
-			minW, minH := readMainMinSize(w)
-			return fmt.Errorf("restore %s: original %+v expanded %+v now %+v min %dx%d saved %+v left=%t pending=%q: %w",
-				mode, original, expanded, w.ContentBounds(), minW, minH, saved, left.Load(), pending, err)
-		}
-		if err := viewport(w.ContentBounds()); err != nil {
-			return fmt.Errorf("restored viewport did not match %+v: %w", w.ContentBounds(), err)
-		}
-		if err := checkInitialSize(w, mode); err != nil {
-			return err
-		}
+	ok, err := nativeEval(w, `const bar=document.querySelector('.mac-titlebar');
+ if(!bar||getComputedStyle(bar).getPropertyValue('--app-region').trim()!=='drag')return false;
+ const click=new MouseEvent('mousedown',{detail:2,button:0,bubbles:true,cancelable:true});
+ if(bar.dispatchEvent(click))return false;
+ await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+ return true;`)
+	if err != nil || ok != true || w.ContentBounds() != before || w.IsMaximized() != zoomed || w.IsFullScreen() || w.IsMaximizable() {
+		return fmt.Errorf("titlebar zoom guard: drag=%v %v, bounds %+v -> %+v", ok, err, before, w.ContentBounds())
 	}
-	b := w.ContentBounds()
-	if abs(b.X-original.X) > 1 || abs(b.Y-original.Y) > 1 || abs(b.Width-original.Width) > 1 || abs(b.Height-original.Height) > 1 {
-		return fmt.Errorf("lost professional bounds: %+v -> %+v", original, b)
-	}
-	fmt.Println("Native mode changes survived full screen and maximization")
+	fmt.Printf("Native maximize and full screen disabled, double-click retained %dx%d\n", before.Width, before.Height)
 	return nil
 }
 
@@ -689,6 +632,11 @@ func checkProductWindow() error {
 			return err
 		}
 	}
+	if os.Getenv("YOUYU_VERIFY_EXPANDED") == "1" {
+		if err := checkWindowControls(w); err != nil {
+			return err
+		}
+	}
 	if os.Getenv("YOUYU_VERIFY_CAPTURE") == "1" {
 		info, err := nativeEval(w, `return {platform:window.mygo.platform,platformAttribute:document.documentElement.dataset.platform,right:getComputedStyle(document.documentElement).getPropertyValue("--mygo-titlebar-inset-right"),mode:document.querySelector(".mac-mode-button").getBoundingClientRect().x,width:innerWidth,height:innerHeight,dpr:devicePixelRatio};`)
 		if err != nil {
@@ -731,7 +679,10 @@ func checkProductWindow() error {
 		return err
 	}
 	if os.Getenv("YOUYU_VERIFY_EXPANDED") == "1" {
-		if err := checkExpandedModes(w, check, until); err != nil {
+		if err := checkWindowControls(w); err != nil {
+			return err
+		}
+		if err := checkPlatformLayout(w); err != nil {
 			return err
 		}
 	}

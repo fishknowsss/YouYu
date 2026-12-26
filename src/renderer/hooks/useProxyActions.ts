@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import type { AppSnapshot, MihomoMode, StrategyKey, UserRuleInput } from '../../shared/ipc';
+import type { AppSnapshot, StrategyKey, UserRuleInput } from '../../shared/ipc';
 import { hasActiveSubscriptionSource } from '../../shared/subscription';
 import {
   createErrorMessage,
@@ -100,7 +100,7 @@ export function useProxyActions({
         const selected = activeNode === name || next.currentNode === name;
         setMessage(
           selected
-            ? createSuccessMessage('已切换')
+            ? emptyActionMessage
             : activeNode
               ? createSuccessMessage(`已切至${activeNode}`)
               : createErrorMessage('切换失败')
@@ -184,11 +184,6 @@ export function useProxyActions({
     [runAction]
   );
 
-  const setMode = useCallback(
-    (mode: MihomoMode) => void runAction((api) => api.setMode(mode), '模式已切换', { kind: 'switch-mode' }),
-    [runAction]
-  );
-
   const selectStrategy = useCallback(
     (strategy: StrategyKey) =>
       void (strategy === 'auto'
@@ -197,7 +192,7 @@ export function useProxyActions({
             (next) =>
               next.nodeSelectionNotice?.message
                 ? createNoticeMessage(next.nodeSelectionNotice.message)
-                : createSuccessMessage('已切换'),
+                : emptyActionMessage,
             {
               kind: 'switch-strategy',
               workingMessage: '选择中',
@@ -216,7 +211,6 @@ export function useProxyActions({
     quickStart,
     start,
     stop,
-    setMode,
     selectStrategy,
     selectNode,
     toggleFavoriteNode,

@@ -377,6 +377,7 @@ describe('testing interactions', () => {
     expect(nodeButton?.getAttribute('aria-pressed')).toBe('true');
     expect(nodeButton?.textContent).toContain('当前');
     expect(container.querySelectorAll('.node-main[aria-pressed="true"]')).toHaveLength(1);
+    nodeButton?.focus();
     await act(async () => nodeButton?.click());
     expect(onSelect).toHaveBeenCalledWith('日本 01');
     expect(container.querySelector<HTMLButtonElement>('.node-test')?.disabled).toBe(true);
@@ -397,9 +398,16 @@ describe('testing interactions', () => {
         />
       )
     );
-    expect([...container.querySelectorAll<HTMLButtonElement>('.node-main')].every((button) => button.disabled)).toBe(
-      true
-    );
+    expect(document.activeElement).toBe(nodeButton);
+    expect(nodeButton?.getAttribute('aria-busy')).toBe('true');
+    expect(nodeButton?.getAttribute('aria-disabled')).toBe('true');
+    await act(async () => {
+      for (const button of container.querySelectorAll<HTMLButtonElement>('.node-main')) {
+        if (button !== nodeButton) expect(button.disabled).toBe(true);
+        button.click();
+      }
+    });
+    expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
   it('exposes the selected connectivity row to assistive technology', async () => {

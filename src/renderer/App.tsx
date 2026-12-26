@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, type ComponentType } from 'react';
+import { useEffect, useRef, type ComponentType } from 'react';
 import { AppShell, type PageKey, type UsageMode } from './components/AppShell';
 import { BandwidthResults } from './desktop/NodeBandwidth';
 import { DesktopTitlebar } from './desktop/shell';
@@ -8,11 +8,7 @@ import { Home } from './pages/Home';
 import { NodeSelect } from './pages/NodeSelect';
 import { Settings } from './pages/Settings';
 import { TestPage, useConnectivityCacheLifecycle } from './pages/TestPage';
-
-const PetPreviewPage = lazy(async () => {
-  const module = await import('./pages/PetPreviewPage');
-  return { default: module.PetPreviewPage };
-});
+import { PetPreviewPage } from './pages/PetPreviewPage';
 
 type TitlebarProps = {
   usageMode: UsageMode;
@@ -74,6 +70,7 @@ export function App({
         <BandwidthResults snapshot={controller.snapshot}>
           {controller.page === 'home' && (
             <Home
+              pendingMode={controller.pendingPreferences?.mode}
               usageMode={controller.usageMode}
               snapshot={controller.snapshot}
               busy={controller.busy}
@@ -101,6 +98,7 @@ export function App({
               message={controller.message.text}
               testingAll={controller.testingAllNodes}
               switchingNode={controller.switchingNode}
+              selectingAuto={controller.operationKind === 'switch-strategy'}
               onSelect={controller.selectNode}
               onStrategyChange={controller.selectStrategy}
               onToggleFavorite={controller.toggleFavoriteNode}
@@ -120,19 +118,10 @@ export function App({
           )}
           {controller.page === 'test' && <TestPage snapshot={controller.snapshot} />}
         </BandwidthResults>
-        {controller.page === 'petPreview' && (
-          <Suspense
-            fallback={
-              <div className="page-loading" role="status">
-                加载中
-              </div>
-            }
-          >
-            <PetPreviewPage />
-          </Suspense>
-        )}
+        {controller.page === 'petPreview' && <PetPreviewPage />}
         {controller.page === 'settings' && (
           <Settings
+            pending={controller.pendingPreferences}
             snapshot={controller.snapshot}
             busy={controller.busy}
             operationKind={controller.operationKind}

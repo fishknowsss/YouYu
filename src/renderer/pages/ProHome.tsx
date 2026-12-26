@@ -19,6 +19,8 @@ const modeOptions: Array<{ key: MihomoMode; label: string }> = [
 ];
 
 export function ProHome(props: ProHomeProps) {
+  const selectedMode = props.pendingMode ?? props.snapshot.mode;
+  const modeLocked = props.busy && props.operationKind !== 'switch-mode' && props.operationKind !== 'apply-preference';
   const running = props.snapshot.status === 'running';
   const failed = props.snapshot.status === 'failed';
   const advancedPhase = getAdvancedConnectionPhase(props, running, failed);
@@ -86,17 +88,17 @@ export function ProHome(props: ProHomeProps) {
           </div>
 
           <div className="connection-actions">
-            <div className="mode-strip" role="group" aria-label="代理模式">
+            <div className="mode-strip" role="group" aria-label="代理模式" aria-busy={!!props.pendingMode || undefined}>
               <DesktopMaterial kind="selection" />
               {modeOptions.map((mode) => (
                 <button
                   key={mode.key}
                   type="button"
-                  className={props.snapshot.mode === mode.key ? 'active' : ''}
-                  aria-pressed={props.snapshot.mode === mode.key}
-                  aria-disabled={props.busy || undefined}
+                  className={selectedMode === mode.key ? 'active' : ''}
+                  aria-pressed={selectedMode === mode.key}
+                  aria-disabled={modeLocked || undefined}
                   onClick={() => {
-                    if (!props.busy && props.snapshot.mode !== mode.key) props.onModeChange(mode.key);
+                    if (!modeLocked && selectedMode !== mode.key) props.onModeChange(mode.key);
                   }}
                 >
                   {mode.label}

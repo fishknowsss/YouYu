@@ -15,7 +15,6 @@ export type ConnectionsFrame = {
   previous?: Map<string, ActiveConnection>;
   seconds: number;
   totals: Rates;
-  rates?: Rates;
 };
 
 const empty: ConnectionsFrame = { at: 0, rows: [], seconds: 0, totals: { upload: 0, download: 0 } };
@@ -34,12 +33,16 @@ function ratesSince(next: Rates, previous: Rates, seconds: number): Rates | unde
 function measure(result: ConnectionsSnapshot, at: number, previous?: ConnectionsFrame): ConnectionsFrame {
   const totals = { upload: result.uploadTotal, download: result.downloadTotal };
   const elapsed = previous ? at - previous.at : 0;
-  const rates =
-    previous && elapsed >= 200 && elapsed <= maxGapMs ? ratesSince(totals, previous.totals, elapsed / 1000) : undefined;
+  const continuous =
+    previous &&
+    elapsed >= 200 &&
+    elapsed <= maxGapMs &&
+    totals.download >= previous.totals.download &&
+    totals.upload >= previous.totals.upload;
   const rows = result.connections.slice().sort(compareTraffic);
-  const frame: ConnectionsFrame = { at, rows, totals, rates, seconds: elapsed / 1000 };
+  const frame: ConnectionsFrame = { at, rows, totals, seconds: elapsed / 1000 };
   // Only materialize rates for rows mounted by the virtual list.
-  if (rates && previous) {
+  if (continuous) {
     const lookup = new Map<string, ActiveConnection>();
     for (const row of previous.rows) lookup.set(row.id, row);
     frame.previous = lookup;
@@ -85,7 +88,7 @@ export function useConnections(snapshot: AppSnapshot, active: boolean) {
     function handleTransientFailure(message: string, isTimeout: boolean) {
       session.previous = undefined;
       if (session.hasSnapshot) {
-        setFrame((prev) => (prev.previous || prev.rates ? { ...prev, previous: undefined, rates: undefined } : prev));
+        setFrame((prev) => (prev.previous ? { ...prev, previous: undefined } : prev));
         setError('');
         setNotice(isTimeout ? '刷新超时，已保留上次结果' : `${message}，已保留上次结果`);
       } else {
@@ -161,16 +164,19 @@ export function useConnections(snapshot: AppSnapshot, active: boolean) {
       requests.set(api, inflight);
     }
 
-    function suspend() {
+    function suspend(event?: Event) {
       hidden = true;
       session.epoch++;
       session.previous = undefined;
-      session.hasSnapshot = false;
-      setFrame(empty);
-      setNotice('');
+      if (event?.type === 'pagehide') {
+        session.hasSnapshot = false;
+        setFrame(empty);
+        setNotice('');
+      } else {
+        setFrame((prev) => (prev.previous ? { ...prev, previous: undefined } : prev));
+      }
       window.clearTimeout(timer);
-      window.clearTimeout(timeoutTimer);
-      timeoutTimer = undefined;
+      // Keep the current read's deadline so it cannot stall polling on resume.
     }
     function visibility() {
       if (document.hidden) suspend();
@@ -186,7 +192,7 @@ export function useConnections(snapshot: AppSnapshot, active: boolean) {
     return () => {
       current.current = undefined;
       window.clearTimeout(timer);
-      window.clearTimeout(timeoutTimer);
+      // Other sessions share the in-flight read. Its deadline must outlive this view.
       document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('pagehide', suspend);
       window.removeEventListener('pageshow', visibility);
@@ -223,7 +229,7 @@ export function useConnections(snapshot: AppSnapshot, active: boolean) {
         session.previous = undefined;
         session.hasSnapshot = false;
         session.closing.clear();
-        setFrame(empty);
+        setFrame({ ...empty, at: Date.now() });
         setNotice('');
       }
     } catch (cause) {

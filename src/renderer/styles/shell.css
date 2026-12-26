@@ -123,8 +123,7 @@ textarea {
   .nodes-workspace .workspace-header-copy p,
   .node-inline-toast,
   .node-name-text,
-  .connections-summary > span:first-child,
-  .connections-top-status,
+  .connections-status,
   .rule-value-text,
   .conn-target-cell strong,
   .conn-process,
@@ -160,7 +159,6 @@ textarea {
   .subscription-editor-head,
   .subscription-editor-footer,
   .subscription-item,
-  .connections-top-bar,
   .test-summary-item
 ) {
   min-width: 0;
@@ -247,7 +245,6 @@ textarea {
   .node-current-mark,
   .node-switching-mark,
   .mac-node-fastest-mark,
-  .connections-summary,
   .conn-exit-pill,
   .conn-row-actions,
   .conn-rule-actions,
@@ -322,7 +319,6 @@ textarea {
   .easy-connection-feedback,
   .easy-connection-visual,
   .traffic-ring,
-  .page-loading,
   .empty,
   .route-test-empty
 ) {

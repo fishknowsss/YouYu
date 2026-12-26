@@ -1,6 +1,6 @@
-import { useCallback, useRef } from 'react';
+import { useCallback } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import type { AppSettingsInput, AppSnapshot, SubscriptionProfileInput } from '../../shared/ipc';
+import type { AppSnapshot, SubscriptionProfileInput } from '../../shared/ipc';
 import { hasActiveSubscriptionSource } from '../../shared/subscription';
 import {
   createErrorMessage,
@@ -12,7 +12,6 @@ import {
 import { ActionTimeoutError } from '../appActions';
 import type { OperationRunner } from '../appOperationRunner';
 import type { AppSnapshotStore } from '../appSnapshotStore';
-import { setThemePreference } from '../desktop/appearance';
 
 type AppApi = NonNullable<Window['youyu']>;
 
@@ -36,7 +35,6 @@ export function useSettingsActions({
   openSubscription: (kind?: 'url' | 'manual') => void;
 }) {
   const runAction = operationRunner.run;
-  const themePreview = useRef(0);
 
   const removeSettingsUserRule = useCallback(
     async (id: string): Promise<boolean> => {
@@ -95,26 +93,6 @@ export function useSettingsActions({
     }
   }, [operationKind, operationRunner, setBusyLabel, setOperationKind]);
 
-  const saveSettings = useCallback(
-    (settings: AppSettingsInput) => {
-      const replace = !!settings.subscriptionUrl && snapshotStore.getSnapshot().status === 'running';
-      const preview = settings.themePreference ? ++themePreview.current : undefined;
-      const saved = runAction((api, request) => api.saveSettings(settings, 'advanced-save', request), '已保存', {
-        kind: replace ? 'save-subscription' : 'save-settings',
-        workingMessage: replace ? '保存订阅中' : '保存中',
-        timeoutLabel: '保存',
-        messageSink: setSettingsMessage,
-        cancellable: true
-      });
-      if (preview !== undefined)
-        void saved.then((ok) => {
-          if (!ok && snapshotStore.isMounted() && themePreview.current === preview)
-            setThemePreference(snapshotStore.getSnapshot().features.themePreference ?? 'system');
-        });
-    },
-    [runAction, setSettingsMessage, snapshotStore]
-  );
-
   const resetSettings = useCallback(
     () =>
       void runAction((api, request) => api.resetSettings(request), '已恢复推荐默认设置', {
@@ -127,22 +105,11 @@ export function useSettingsActions({
     [runAction, setSettingsMessage]
   );
 
-  const setOpenAtLogin = useCallback(
-    (enabled: boolean) =>
-      void runAction((api) => api.setOpenAtLogin(enabled), '已保存', {
-        kind: 'save-settings',
-        workingMessage: '保存中',
-        timeoutLabel: '开机自启',
-        messageSink: setSettingsMessage
-      }),
-    [runAction, setSettingsMessage]
-  );
-
   const saveSubscriptionProfile = useCallback(
     (input: SubscriptionProfileInput) => {
       const replace = input.kind === 'url' && snapshotStore.getSnapshot().status === 'running';
       const urlSave = input.kind === 'url';
-      return runAction((api, request) => api.saveSubscriptionProfile(input, request), '已保存', {
+      return runAction((api, request) => api.saveSubscriptionProfile(input, request), '', {
         kind: urlSave ? 'save-subscription' : 'save-settings',
         workingMessage: replace ? '保存订阅中' : '保存中',
         timeoutLabel: '保存订阅',
@@ -181,9 +148,7 @@ export function useSettingsActions({
     exportDiagnostics,
     updateSubscription,
     cancelSubscription,
-    saveSettings,
     resetSettings,
-    setOpenAtLogin,
     saveSubscriptionProfile,
     selectSubscriptionProfile,
     deleteSubscriptionProfile

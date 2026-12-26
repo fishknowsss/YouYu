@@ -34,7 +34,7 @@
 ## Agent 开工与交接规范（Codex / 本地 Agent）
 - **开工必读**：先读 `AGENTS.md` → `LOG.md`（确认最新架构决策与已知边界）→ 涉及构建发版时再读 `docs/release-packaging.md`；随后检查 `git status` 与 `git log --max-count=5 --oneline`，基于最新 `main` 切 `fix/*` 或 `feature/*` 分支开发。
 - **跨层改动顺序**：凡涉及前后端新增配置或 RPC，先同步 `src/shared/ipc.ts`、`native/mygo/internal/biz/types.go`、`window_request.go`、`settings.go` 与 `site/demo-api.ts`，先过 `tests/tooling/ipcContract.test.ts` 再改页面或业务细节。
-- **实窗预检**：改动前端、设置或迁移逻辑后，先运行 `npm run test:window:ci`。本机从当前源码构建，跑设置与迁移用例，并与 Validate 共用 `YOUYU_VERIFY_DELIVERY=1`、`YOUYU_VERIFY_HIBERNATE=1`、`YOUYU_VERIFY_EXPANDED=1`，会聚焦窗口及切换全屏。依赖和内核已就绪时目标 30 秒内完成。此入口不替代双端竞态、产品、外观或分发门禁。
+- **实窗预检**：改动前端、设置或迁移逻辑后，先运行 `npm run test:window:ci`。本机从当前源码构建，跑设置与迁移用例，并与 Validate 共用 `YOUYU_VERIFY_DELIVERY=1`、`YOUYU_VERIFY_HIBERNATE=1`、`YOUYU_VERIFY_EXPANDED=1`，会聚焦验收窗口。两端检查全屏、最大化及顶栏双击已禁用，不进入全屏空间。Windows 另验手动调整大小，仅在一次性托管 Windows 中用系统快捷键验证左右贴靠和恢复。依赖和内核已就绪时目标 30 秒内完成。此入口不替代双端竞态、产品、外观或分发门禁。
 - **提交前必跑门禁**：
   - 快速并行门禁：`npm run check:fast`（并行执行类型、lint、格式、vet、Vitest、Go 测试、Worker 检查与 Windows amd64 交叉编译测试/vet；带 `--full` 或 `npm run check:local` 另含 `site:build` 与 `validate:repo`）。
   - 基础必检（完整无缓存等价入口）：`npm run typecheck && npm run lint && npm run format:check && npm run vet && npm test && npm run test:worker` + Windows amd64 交叉编译测试与 vet（`cd native/mygo && GOOS=windows GOARCH=amd64 go test -c ./internal/biz && GOOS=windows GOARCH=amd64 go test -c . && rm -f biz.test.exe mygo.test.exe && GOOS=windows GOARCH=amd64 go vet ./...`）。
