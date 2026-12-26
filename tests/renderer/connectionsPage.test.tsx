@@ -264,11 +264,12 @@ describe('Connections page polling and actions', () => {
     await tick();
     expect(speed()).toBe('↓ —↑ —');
     await tick();
-    expect(container.querySelector('.connection-row')).toBeNull();
-    expect(container.textContent).toContain('读取连接失败');
+    expect(container.querySelectorAll('.connection-row')).toHaveLength(1);
+    expect(speed()).toBe('↓ —↑ —');
+    expect(container.querySelector('.connections-top-status')?.textContent).toContain('已保留上次结果');
     await tick();
     expect(speed()).toBe('↓ —↑ —');
-    expect(container.textContent).not.toContain('读取连接失败');
+    expect(container.querySelector('.connections-top-status')).toBeNull();
   });
 
   it('coalesces resume and remount reads and discards stale responses across sessions', async () => {
@@ -806,5 +807,77 @@ describe('Connections page polling and actions', () => {
     });
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
     expect(getConnections).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves previous connections with a gentle notice on poll timeout while running, and clears when stopped', async () => {
+    vi.useFakeTimers();
+    setDocumentHidden(false);
+    const snapshot = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const row: ActiveConnection = {
+      id: 'persist-1',
+      host: 'docs.example.com',
+      destinationPort: '443',
+      network: 'tcp',
+      process: 'Chrome',
+      rule: 'DOMAIN-SUFFIX',
+      rulePayload: 'example.com',
+      chains: ['日本 01', '节点选择'],
+      upload: 512,
+      download: 2048,
+      start: new Date(Date.now() - 5000).toISOString()
+    };
+
+    const getConnections = vi
+      .fn()
+      .mockResolvedValueOnce({ uploadTotal: 512, downloadTotal: 2048, connections: [row] })
+      .mockReturnValueOnce(new Promise<ConnectionsSnapshot>(() => undefined))
+      .mockResolvedValueOnce({ uploadTotal: 1024, downloadTotal: 4096, connections: [row] });
+
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { getConnections } });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => root?.render(<Connections snapshot={snapshot} />));
+    expect(container.querySelectorAll('.connection-row')).toHaveLength(1);
+    expect(container.textContent).toContain('docs.example.com:443');
+
+    // Trigger second poll and let it exceed CONNECTIONS_POLL_TIMEOUT_MS (3600ms)
+    await act(async () => vi.advanceTimersByTimeAsync(1200));
+    await act(async () => vi.advanceTimersByTimeAsync(3600));
+
+    // Existing row stays rendered (no white-screen wipe) with a gentle non-error hint
+    expect(container.querySelectorAll('.connection-row')).toHaveLength(1);
+    const status = container.querySelector('.connections-top-status');
+    expect(status?.textContent).toContain('刷新超时，已保留上次结果');
+    expect(status?.classList.contains('is-error')).toBe(false);
+
+    // Next poll recovers and clears notice
+    await act(async () => vi.advanceTimersByTimeAsync(1200));
+    expect(container.querySelectorAll('.connection-row')).toHaveLength(1);
+    expect(container.querySelector('.connections-top-status')).toBeNull();
+
+    // Stopping proxy clears the preserved snapshot back to stopped empty state
+    await act(async () => root?.render(<Connections snapshot={{ ...snapshot, status: 'stopped' }} />));
+    expect(container.querySelectorAll('.connection-row')).toHaveLength(0);
+    expect(container.textContent).toContain('代理未启动');
+  });
+
+  it('shows empty error state when the very first connections fetch fails with no prior snapshot', async () => {
+    vi.useFakeTimers();
+    setDocumentHidden(false);
+    const snapshot = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    const getConnections = vi.fn().mockRejectedValueOnce(new Error('核心未响应'));
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { getConnections } });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => root?.render(<Connections snapshot={snapshot} />));
+    expect(container.querySelectorAll('.connection-row')).toHaveLength(0);
+    expect(container.textContent).toContain('读取连接失败');
+    expect(container.querySelector('.connections-top-status')?.classList.contains('is-error')).toBe(true);
   });
 });

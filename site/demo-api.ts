@@ -15,6 +15,7 @@ import type {
   YouYuApi
 } from '../src/shared/ipc';
 import { connectivityServices } from '../src/shared/connectivity';
+import { matchRegion, type RegionGroupKey } from '../src/shared/regionCatalog';
 import { updateInstallingMessage } from '../src/shared/updateProgress';
 
 declare const __YOUYU_APP_VERSION__: string;
@@ -210,14 +211,14 @@ export function createDevYouYuApi(
     }
   }
 
-  const demoNetworkNodes = [
-    { match: ['新加坡', 'sg'], publicIP: '198.51.100.18', region: '新加坡', colo: 'SIN' },
-    { match: ['美国', 'us'], publicIP: '192.0.2.42', region: '美国', colo: 'SJC' },
-    { match: ['英国', '德国', '法国', '欧洲', 'uk', 'eu'], publicIP: '192.0.2.76', region: '英国', colo: 'LHR' },
-    { match: ['台湾', 'tw'], publicIP: '198.51.100.56', region: '中国台湾', colo: 'TPE' },
-    { match: ['韩国', 'kr'], publicIP: '203.0.113.64', region: '韩国', colo: 'ICN' },
-    { match: ['香港', 'hk'], publicIP: '203.0.113.88', region: '中国香港', colo: 'HKG' }
-  ];
+  const demoNetworkByGroup: Partial<Record<RegionGroupKey, { publicIP: string; region: string; colo: string }>> = {
+    sg: { publicIP: '198.51.100.18', region: '新加坡', colo: 'SIN' },
+    us: { publicIP: '192.0.2.42', region: '美国', colo: 'SJC' },
+    eu: { publicIP: '192.0.2.76', region: '英国', colo: 'LHR' },
+    tw: { publicIP: '198.51.100.56', region: '中国台湾', colo: 'TPE' },
+    kr: { publicIP: '203.0.113.64', region: '韩国', colo: 'ICN' },
+    hk: { publicIP: '203.0.113.88', region: '中国香港', colo: 'HKG' }
+  };
 
   function demoNetworkFor(
     nodeName: string,
@@ -235,8 +236,8 @@ export function createDevYouYuApi(
         lanAddresses
       };
     }
-    const lower = nodeName.toLowerCase();
-    const exit = demoNetworkNodes.find(({ match }) => match.some((token) => lower.includes(token))) ?? {
+    const matched = matchRegion(nodeName);
+    const exit = (matched ? demoNetworkByGroup[matched.group] : undefined) ?? {
       publicIP: '203.0.113.24',
       region: '日本',
       colo: 'Tokyo'

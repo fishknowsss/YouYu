@@ -2,16 +2,7 @@
   --font-sans:
     'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI',
     system-ui, sans-serif;
-  --font-size-caption: 12px;
-  --line-height-caption: 16px;
-  --font-size-body-small: 13px;
-  --line-height-body-small: 18px;
-  --font-size-body: 14px;
-  --line-height-body: 20px;
-  --font-size-action: 14px;
-  --line-height-action: 20px;
-  --font-size-title-small: 16px;
-  --line-height-title-small: 22px;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
   --font-weight-bold: 700;
   --radius-panel: 16px;
   --radius-card: 12px;
@@ -31,7 +22,6 @@
   --accent-soft: #efe9fa;
   --accent-tint: #faf7ff;
   --interactive-hover: #efe4fb;
-  --interactive-hover-strong: #e7d8f7;
   --panel: #ffffff;
   --surface: #f6f2fb;
   --surface-raised: #fbf9fe;
@@ -42,14 +32,9 @@
   --danger: #9b3d60;
   --danger-soft: #fbe8ef;
   --danger-soft-hover: #f6d5e1;
-  --accent-secondary: #e5d4f3;
-  --accent-secondary-hover: #d8c4ef;
   --scrollbar-thumb: #8c829e;
   --scrollbar-thumb-hover: #706684;
-  --workspace-header-height: 56px;
-  --workspace-content-gap: 12px;
   --header-action-height: 40px;
-  --header-action-width: 112px;
   --header-action-gap: 8px;
   --route-test-scrollbar-gutter: 10px;
   color: var(--ink);
@@ -63,18 +48,15 @@
     'tnum' 1,
     'cv05' 1;
 }
-
 [data-theme='dark'] {
   --pro-down: #62acff;
   --pro-up: #41d6b5;
   --pro-down-ink: #81bcff;
   --pro-up-ink: #62dec2;
 }
-
 html[data-platform='windows'] {
   --font-sans: 'Inter', 'YouYuSansSC', 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
 }
-
 @property --ring-angle {
   syntax: '<angle>';
   inherits: false;

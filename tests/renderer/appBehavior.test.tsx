@@ -1020,3 +1020,106 @@ it('preserves completed probes across delayed snapshots without refreshing or re
     vi.useRealTimers();
   }
 });
+
+it('prevents selectNode and exportDiagnostics from racing with stop, repair, or deleteSubscriptionProfile', async () => {
+  const initial: AppSnapshot = {
+    ...createRegisteredRendererSnapshot(),
+    status: 'running',
+    currentNode: 'JP',
+    nodes: [
+      { name: 'JP', active: true },
+      { name: 'HK', active: false }
+    ],
+    subscriptions: [{ id: 'sub-1', name: '主力订阅', kind: 'url', url: 'https://example.com/sub' }],
+    activeSubscriptionId: 'sub-1'
+  };
+  const selectPending = deferred<AppSnapshot>();
+  const stopPending = deferred<AppSnapshot>();
+  const deletePending = deferred<AppSnapshot>();
+  const exportPending = deferred<{ canceled: boolean; exportedCount?: number }>();
+  const selectNode = vi.fn(() => selectPending.promise);
+  const stop = vi.fn(() => stopPending.promise);
+  const deleteSubscriptionProfile = vi.fn(() => deletePending.promise);
+  const exportDiagnostics = vi.fn(() => exportPending.promise);
+
+  Object.defineProperty(window, 'youyu', {
+    configurable: true,
+    value: {
+      getSnapshot: vi.fn(async () => initial),
+      onSnapshotUpdated: vi.fn(() => () => undefined),
+      selectNode,
+      stop,
+      deleteSubscriptionProfile,
+      exportDiagnostics,
+      cancelOperation: vi.fn(async () => true)
+    }
+  });
+
+  let app!: AppController;
+  function Probe() {
+    app = useAppController();
+    return null;
+  }
+  root = createRoot(document.createElement('div'));
+  await act(async () => root?.render(<Probe />));
+
+  // 1. selectNode starts first, then stop begins -> selectNode is aborted before it can bump generation or overwrite stop
+  await act(async () => {
+    void app.selectNode('HK');
+    app.stop();
+  });
+  expect(app.busy).toBe(true);
+  expect(app.operationKind).toBe('stop');
+  expect(app.switchingNode).toBe('');
+
+  // Stale selectNode resolves BEFORE stop resolves -> must be discarded so stop still commits cleanly
+  await act(async () => {
+    selectPending.resolve({ ...initial, status: 'running', currentNode: 'HK' });
+    await Promise.resolve();
+  });
+  await act(async () => {
+    stopPending.resolve({ ...initial, status: 'stopped', nodes: [] });
+    await Promise.resolve();
+  });
+  expect(app.snapshot.status).toBe('stopped');
+  expect(app.snapshot.nodes).toEqual([]);
+  expect(app.busy).toBe(false);
+
+  // 2. While deleteSubscriptionProfile is active, concurrent selectNode and exportDiagnostics are rejected without mutating state
+  await act(async () => {
+    app.deleteSubscriptionProfile('sub-1');
+  });
+  expect(app.busy).toBe(true);
+  expect(app.operationKind).toBe('delete-subscription');
+
+  await act(async () => {
+    await app.selectNode('HK');
+    await app.exportDiagnostics();
+  });
+  expect(selectNode).toHaveBeenCalledTimes(1);
+  expect(exportDiagnostics).not.toHaveBeenCalled();
+
+  await act(async () => {
+    deletePending.resolve({ ...initial, status: 'stopped', subscriptions: [], activeSubscriptionId: undefined });
+    await Promise.resolve();
+  });
+  expect(app.busy).toBe(false);
+  expect(app.snapshot.subscriptions).toEqual([]);
+
+  // 3. exportDiagnostics runs cleanly through operationRunner when idle and sets busy/operationKind
+  await act(async () => {
+    void app.exportDiagnostics();
+  });
+  expect(exportDiagnostics).toHaveBeenCalledOnce();
+  expect(app.busy).toBe(true);
+  expect(app.operationKind).toBe('export-diagnostics');
+  expect(app.busyLabel).toBe('导出中');
+
+  await act(async () => {
+    exportPending.resolve({ canceled: false, exportedCount: 4 });
+    await Promise.resolve();
+  });
+  expect(app.busy).toBe(false);
+  expect(app.operationKind).toBeUndefined();
+  expect(app.settingsMessage.text).toBe('已导出');
+});

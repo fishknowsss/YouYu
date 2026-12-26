@@ -1,105 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import type {
-  AppSettingsInput,
-  AppSnapshot,
-  MihomoMode,
-  StrategyKey,
-  SubscriptionProfileInput,
-  ThemePreference,
-  UserRuleInput
-} from '../../shared/ipc';
-import { useNodeTests } from './useNodeTests';
+import type { AppSnapshot } from '../../shared/ipc';
 import { hasActiveSubscriptionSource } from '../../shared/subscription';
-import {
-  createErrorMessage,
-  createNoticeMessage,
-  createSuccessMessage,
-  emptyActionMessage,
-  toActionMessageFromError,
-  type ActionMessage,
-  type OperationKind
-} from '../actionMessages';
-import { ActionTimeoutError, withTimeout } from '../appActions';
+import { emptyActionMessage, type ActionMessage, type OperationKind } from '../actionMessages';
 import { createOperationRunner } from '../appOperationRunner';
 import { createPageActions } from '../appPageActions';
-import { createAppSnapshotStore } from '../appSnapshotStore';
 import { createUpdateActions } from '../appUpdateActions';
 import type { PageKey, UsageMode } from '../components/AppShell';
-import { setThemePreference } from '../desktop/appearance';
 import type { SettingsTabKey } from '../pages/Settings';
 import { useAppShortcuts } from './useAppShortcuts';
-
-const emptySnapshot: AppSnapshot = {
-  status: 'stopped',
-  currentNode: '自动节点',
-  nodes: [],
-  nodeHealth: {
-    nodeName: '自动节点',
-    delayStatus: 'untested',
-    availability: {
-      status: 'untested',
-      totalCount: 15
-    }
-  },
-  strategies: [
-    { key: 'auto', label: '自动节点', target: '自动节点', active: true },
-    { key: 'fallback', label: '故障转移', target: '故障转移', active: false },
-    { key: 'load-balance', label: '均衡', target: '负载均衡', active: false },
-    { key: 'direct', label: '直连', target: 'DIRECT', active: false }
-  ],
-  mode: 'rule',
-  strategy: 'auto',
-  ruleProfile: 'ruleset',
-  features: {
-    systemProxyEnabled: true,
-    adBlockEnabled: true,
-    dnsEnhanced: true,
-    snifferEnabled: true,
-    tunEnabled: false,
-    strictRouteEnabled: true,
-    allowLan: false,
-    customMixedPort: 0,
-    closeConnectionsOnNodeSwitch: true,
-    autoConnectOnLaunch: false,
-    desktopPetEnabled: true,
-    closeBehavior: 'tray',
-    menuBarDisplay: 'icon',
-    themePreference: 'system',
-    subscriptionRefreshIntervalHours: 12,
-    delayTestTarget: 'auto',
-    delayTestTimeoutMs: 2000
-  },
-  runtime: {
-    activeConnections: 0,
-    uploadTotal: 0,
-    downloadTotal: 0,
-    uploadPerSecond: 0,
-    downloadPerSecond: 0
-  },
-  traffic: {
-    totalUpload: 0,
-    totalDownload: 0,
-    todayUpload: 0,
-    todayDownload: 0,
-    nodeUsage: {}
-  },
-  subscriptionUrl: '',
-  subscriptionRevision: 0,
-  subscriptions: [],
-  favoriteNodes: [],
-  userRules: [],
-  openAtLogin: false,
-  update: {
-    currentVersion: '0.0.0',
-    buildChannel: 'standard',
-    updateChannel: 'latest',
-    status: 'idle'
-  },
-  diagnostics: {
-    logs: []
-  }
-};
+import { useAppSnapshotStore, useAppSnapshotSync } from './useAppSnapshot';
+import { useProxyActions } from './useProxyActions';
+import { useSettingsActions } from './useSettingsActions';
 
 const actionTimeoutMs = 120000;
 
@@ -113,31 +25,13 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
   const [settingsTab, setSettingsTab] = useState<SettingsTabKey>(readInitialSettingsTab);
   const [subscriptionFocusNonce, setSubscriptionFocusNonce] = useState(0);
   const [subscriptionFocusKind, setSubscriptionFocusKind] = useState<'url' | 'manual'>('url');
-  const [snapshot, setSnapshot] = useState<AppSnapshot>(emptySnapshot);
   const [busy, setBusy] = useState(false);
   const [operationKind, setOperationKind] = useState<OperationKind | undefined>(undefined);
   const [busyLabel, setBusyLabel] = useState('');
   const [message, setMessage] = useState<ActionMessage>(emptyActionMessage);
   const [settingsMessage, setSettingsMessage] = useState<ActionMessage>(emptyActionMessage);
-  const [switchingNode, setSwitchingNode] = useState('');
-  const [snapshotState, setSnapshotState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const lastThemePreferenceRef = useRef<ThemePreference | undefined>(undefined);
-  const snapshotStore = useMemo(
-    () =>
-      createAppSnapshotStore(
-        emptySnapshot,
-        (next) => {
-          setSnapshot(next);
-          setSnapshotState('ready');
-        },
-        setSnapshot,
-        (current, next) =>
-          (current.update.revision ?? 0) > (next.update.revision ?? 0) ? { ...next, update: current.update } : next
-      ),
-    []
-  );
-  const initialSnapshotPromiseRef = useRef<Promise<AppSnapshot> | undefined>(undefined);
-  const switchingNodeRef = useRef('');
+
+  const { snapshot, snapshotState, setSnapshotState, snapshotStore, commitSnapshot } = useAppSnapshotStore();
   const operationRunner = useMemo(
     () =>
       createOperationRunner<AppSnapshot, AppApi>({
@@ -151,10 +45,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
       }),
     [snapshotStore]
   );
-  const commitSnapshot = useCallback(
-    (next: AppSnapshot, expectedGeneration?: number): boolean => snapshotStore.commit(next, expectedGeneration),
-    [snapshotStore]
-  );
 
   const setPage = useCallback((nextPage: PageKey) => {
     setPageState(nextPage);
@@ -163,15 +53,9 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     }
   }, []);
 
-  useEffect(() => {
-    snapshotStore.mount();
-    return () => snapshotStore.unmount();
-  }, [snapshotStore]);
-
-  const runAction = operationRunner.run;
   const updateActions = useMemo(
-    () => createUpdateActions<AppApi, AppSnapshot>({ run: runAction, setSettingsMessage }),
-    [runAction]
+    () => createUpdateActions<AppApi, AppSnapshot>({ run: operationRunner.run, setSettingsMessage }),
+    [operationRunner.run]
   );
   const pageActions = useMemo(
     () =>
@@ -186,72 +70,19 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     [setPage]
   );
 
-  const loadInitialSnapshot = useCallback(
-    async (retry = false) => {
-      const api = window.youyu;
-      if (!api) {
-        if (snapshotStore.isMounted()) setSnapshotState('error');
-        return;
-      }
-      if (retry) {
-        setSettingsMessage(emptyActionMessage);
-        initialSnapshotPromiseRef.current = undefined;
-      }
-      if (snapshotStore.isMounted()) setSnapshotState('loading');
-      const generation = snapshotStore.getGeneration();
-      const task = operationRunner.beginTask();
-      let read: Promise<AppSnapshot> | undefined;
-      try {
-        read = initialSnapshotPromiseRef.current ??= api.getSnapshot();
-        const next = await withTimeout(read, actionTimeoutMs, '读取状态', undefined, task.signal);
-        if (task.isCurrent() && initialSnapshotPromiseRef.current === read) commitSnapshot(next, generation);
-      } catch {
-        if (
-          task.isCurrent() &&
-          initialSnapshotPromiseRef.current === read &&
-          snapshotStore.getGeneration() === generation
-        )
-          setSnapshotState('error');
-      } finally {
-        if (!task.signal.aborted && initialSnapshotPromiseRef.current === read)
-          initialSnapshotPromiseRef.current = undefined;
-        task.finish();
-      }
-    },
-    [commitSnapshot, snapshotStore, operationRunner]
-  );
-
-  useEffect(() => {
-    void loadInitialSnapshot();
-  }, [loadInitialSnapshot]);
-
-  const retrySnapshot = useCallback(() => void loadInitialSnapshot(true), [loadInitialSnapshot]);
-
-  useEffect(() => {
-    const dispose = window.youyu?.onSnapshotUpdated((next) => commitSnapshot(next));
-    const disposePatch = window.youyu?.onSnapshotPatch?.(snapshotStore.patch);
-    return () => {
-      dispose?.();
-      disposePatch?.();
-    };
-  }, [commitSnapshot, snapshotStore]);
-
-  useEffect(() => {
-    if (snapshotState !== 'ready') return;
-    const nextPref = snapshot.features.themePreference ?? 'system';
-    if (lastThemePreferenceRef.current === undefined) {
-      lastThemePreferenceRef.current = nextPref;
-      if (!demo) setThemePreference(nextPref);
-      return;
-    }
-    if (lastThemePreferenceRef.current !== nextPref) {
-      lastThemePreferenceRef.current = nextPref;
-      setThemePreference(nextPref);
-    }
-  }, [demo, snapshot.features.themePreference, snapshotState]);
+  const { retrySnapshot } = useAppSnapshotSync({
+    demo,
+    timeoutMs: actionTimeoutMs,
+    snapshot,
+    snapshotState,
+    setSnapshotState,
+    snapshotStore,
+    commitSnapshot,
+    beginTask: operationRunner.beginTask,
+    setSettingsMessage
+  });
 
   useEffect(() => () => operationRunner.dispose(), [operationRunner]);
-
   useEffect(() => scheduleTransientMessageClear(message, setMessage), [message]);
   useEffect(() => scheduleTransientMessageClear(settingsMessage, setSettingsMessage), [settingsMessage]);
 
@@ -269,341 +100,26 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     [pageActions]
   );
 
-  const quickStart = useCallback(
-    async (subscriptionUrl: string) => {
-      if (!snapshotStore.isMounted()) return;
-      const snap = snapshotStore.getSnapshot();
-      const current = snap.subscriptionUrl.trim();
-      const next = subscriptionUrl.trim() || current;
-      if (!next && !hasActiveSubscriptionSource(snap)) {
-        openSubscription();
-        return;
-      }
-      // The Go easy-start transaction already starts the core and returns
-      // the live snapshot. Preserve the user's TUN and refresh preferences.
-      await runAction(
-        (api, request) =>
-          api.saveSettings(
-            {
-              ...(next === current || !next ? {} : { subscriptionUrl: next })
-            },
-            'easy-start',
-            request
-          ),
-        '已启动',
-        {
-          kind: 'start',
-          workingMessage: '启动中',
-          timeoutLabel: '启动',
-          cancellable: true
-        }
-      );
-    },
-    [runAction, openSubscription, snapshotStore]
-  );
-
-  const { testNode, testAllNodes, cancelNodeTests, testingAllNodes, nodes } = useNodeTests(
+  const proxyActions = useProxyActions({
     snapshot,
     snapshotStore,
-    setMessage
-  );
+    commitSnapshot,
+    operationRunner,
+    timeoutMs: actionTimeoutMs,
+    setMessage,
+    openSubscription
+  });
 
-  const selectNode = useCallback(
-    async (name: string) => {
-      const api = window.youyu;
-      if (!api) {
-        setMessage(createErrorMessage('核心接口未加载'));
-        return;
-      }
-      if (switchingNodeRef.current) return;
-
-      const generation = snapshotStore.getGeneration();
-      const task = operationRunner.beginTask();
-      const accept = (next: AppSnapshot) =>
-        task.isCurrent() && (snapshotStore.isCurrent(next) || commitSnapshot(next, generation));
-      switchingNodeRef.current = name;
-      setSwitchingNode(name);
-      setMessage(emptyActionMessage);
-      try {
-        const next = await withTimeout(api.selectNode(name), actionTimeoutMs, '切换节点', undefined, task.signal);
-        if (!accept(next)) return;
-        const activeNode = next.nodes.find((node) => node.active)?.name || next.currentNode;
-        const selected = activeNode === name || next.currentNode === name;
-        setMessage(
-          selected
-            ? createSuccessMessage('已切换')
-            : activeNode
-              ? createSuccessMessage(`已切至${activeNode}`)
-              : createErrorMessage('切换失败')
-        );
-      } catch (error) {
-        if (!snapshotStore.isMounted() || task.signal.aborted || generation !== snapshotStore.getGeneration()) return;
-        const next = await task.recover(api);
-        if (!task.isCurrent() || (next ? !accept(next) : generation !== snapshotStore.getGeneration())) return;
-        setMessage(toActionMessageFromError(error));
-      } finally {
-        task.finish();
-        switchingNodeRef.current = '';
-        if (snapshotStore.isMounted()) setSwitchingNode('');
-      }
-    },
-    [commitSnapshot, operationRunner, snapshotStore]
-  );
-
-  const toggleFavoriteNode = useCallback(
-    async (name: string) => {
-      const api = window.youyu;
-      if (!api?.toggleFavoriteNode) return;
-      const generation = snapshotStore.getGeneration();
-      try {
-        commitSnapshot(await api.toggleFavoriteNode(name), generation);
-      } catch (error) {
-        if (snapshotStore.isMounted() && snapshotStore.getGeneration() === generation)
-          setMessage(toActionMessageFromError(error));
-      }
-    },
-    [commitSnapshot, snapshotStore]
-  );
-
-  const addUserRule = useCallback(
-    async (input: UserRuleInput): Promise<boolean> => {
-      const api = window.youyu;
-      if (!api?.addUserRule) return false;
-      const generation = snapshotStore.getGeneration();
-      commitSnapshot(await api.addUserRule(input), generation);
-      return true;
-    },
-    [commitSnapshot, snapshotStore]
-  );
-
-  const removeUserRule = useCallback(
-    async (id: string): Promise<boolean> => {
-      const api = window.youyu;
-      if (!api?.removeUserRule) return false;
-      const generation = snapshotStore.getGeneration();
-      commitSnapshot(await api.removeUserRule(id), generation);
-      return true;
-    },
-    [commitSnapshot, snapshotStore]
-  );
-
-  const removeSettingsUserRule = useCallback(
-    async (id: string): Promise<boolean> => {
-      const api = window.youyu;
-      if (!api?.removeUserRule) {
-        setSettingsMessage(createErrorMessage('核心接口未加载'));
-        return false;
-      }
-      const generation = snapshotStore.getGeneration();
-      try {
-        const next = await api.removeUserRule(id);
-        if (snapshotStore.isMounted() && (snapshotStore.isCurrent(next) || commitSnapshot(next, generation))) {
-          setSettingsMessage(createSuccessMessage('已删除规则'));
-        }
-        return true;
-      } catch (error) {
-        if (snapshotStore.isMounted()) setSettingsMessage(toActionMessageFromError(error));
-        return false;
-      }
-    },
-    [commitSnapshot, snapshotStore]
-  );
-
-  const exportDiagnostics = useCallback(async () => {
-    const api = window.youyu;
-    if (!api) {
-      setSettingsMessage(createErrorMessage('核心接口未加载'));
-      return;
-    }
-
-    const task = operationRunner.beginTask({ kind: 'export-diagnostics', workingMessage: '导出中' });
-    setSettingsMessage(emptyActionMessage);
-    try {
-      const result = await withTimeout(api.exportDiagnostics(), actionTimeoutMs, '导出', undefined, task.signal);
-      if (task.isCurrent() && !result.canceled) setSettingsMessage(createSuccessMessage('已导出'));
-    } catch (error) {
-      if (task.isCurrent()) {
-        setSettingsMessage(
-          error instanceof ActionTimeoutError ? toActionMessageFromError(error) : createErrorMessage('导出失败')
-        );
-      }
-    } finally {
-      task.finish();
-    }
-  }, [operationRunner]);
-
-  const start = useCallback(() => {
-    if (!hasActiveSubscriptionSource(snapshotStore.getSnapshot())) return openSubscription();
-    void runAction((api, request) => api.start(request), '已启动', {
-      kind: 'start',
-      workingMessage: '启动中',
-      timeoutLabel: '启动',
-      cancellable: true
-    });
-  }, [openSubscription, runAction, snapshotStore]);
-
-  const stop = useCallback(
-    () =>
-      void runAction((api) => api.stop(), '已停止', {
-        kind: 'stop',
-        workingMessage: '停止中',
-        timeoutLabel: '停止'
-      }),
-    [runAction]
-  );
-
-  const repair = useCallback(
-    () =>
-      void runAction((api, request) => api.repair(request), '已修复', {
-        kind: 'repair',
-        workingMessage: '修复中',
-        timeoutLabel: '修复',
-        cancellable: true
-      }),
-    [runAction]
-  );
-
-  const setMode = useCallback(
-    (mode: MihomoMode) => void runAction((api) => api.setMode(mode), '模式已切换', { kind: 'switch-mode' }),
-    [runAction]
-  );
-
-  const selectStrategy = useCallback(
-    (strategy: StrategyKey) =>
-      void (strategy === 'auto'
-        ? runAction(
-            (api, request) => api.selectBestAutoNode(request),
-            (next) =>
-              next.nodeSelectionNotice?.message
-                ? createNoticeMessage(next.nodeSelectionNotice.message)
-                : createSuccessMessage('已切换'),
-            {
-              kind: 'switch-strategy',
-              workingMessage: '选择中',
-              timeoutLabel: '切换',
-              cancellable: true
-            }
-          )
-        : runAction((api) => api.selectStrategy(strategy), '已切换', { kind: 'switch-strategy' })),
-    [runAction]
-  );
-
-  const updateSubscription = useCallback(() => {
-    const current = snapshotStore.getSnapshot();
-    if (!hasActiveSubscriptionSource(current)) return openSubscription();
-    const connect = current.status !== 'running';
-    void runAction(
-      (api, request) => (connect ? api.updateSubscription(request, 'start') : api.updateSubscription(request)),
-      '已更新',
-      {
-        kind: connect ? 'start' : 'update-subscription',
-        workingMessage: connect ? '启动中' : '更新中',
-        timeoutLabel: '更新',
-        cancellable: true
-      }
-    );
-  }, [runAction, snapshotStore, openSubscription]);
-
-  const cancelSubscription = useCallback(() => {
-    if (operationRunner.cancelCurrent(operationKind)) {
-      setOperationKind('cancel-operation');
-      setBusyLabel('取消中');
-    }
-  }, [operationRunner, operationKind]);
-
-  const settingsRepair = useCallback(
-    () =>
-      void runAction((api, request) => api.repair(request), '已修复', {
-        kind: 'repair',
-        workingMessage: '修复中',
-        timeoutLabel: '修复',
-        messageSink: setSettingsMessage,
-        cancellable: true
-      }),
-    [runAction]
-  );
-
-  const themePreview = useRef(0);
-  const saveSettings = useCallback(
-    (settings: AppSettingsInput) => {
-      const replace = !!settings.subscriptionUrl && snapshotStore.getSnapshot().status === 'running';
-      const preview = settings.themePreference ? ++themePreview.current : undefined;
-      const saved = runAction((api, request) => api.saveSettings(settings, 'advanced-save', request), '已保存', {
-        kind: replace ? 'save-subscription' : 'save-settings',
-        workingMessage: replace ? '保存订阅中' : '保存中',
-        timeoutLabel: '保存',
-        messageSink: setSettingsMessage,
-        cancellable: true
-      });
-      if (preview !== undefined)
-        void saved.then((ok) => {
-          if (!ok && snapshotStore.isMounted() && themePreview.current === preview)
-            setThemePreference(snapshotStore.getSnapshot().features.themePreference ?? 'system');
-        });
-    },
-    [runAction, snapshotStore]
-  );
-
-  const resetSettings = useCallback(
-    () =>
-      void runAction((api, request) => api.resetSettings(request), '已恢复推荐默认设置', {
-        kind: 'reset-settings',
-        workingMessage: '恢复中',
-        timeoutLabel: '恢复默认设置',
-        messageSink: setSettingsMessage,
-        cancellable: true
-      }),
-    [runAction]
-  );
-
-  const setOpenAtLogin = useCallback(
-    (enabled: boolean) =>
-      void runAction((api) => api.setOpenAtLogin(enabled), '已保存', {
-        kind: 'save-settings',
-        workingMessage: '保存中',
-        timeoutLabel: '开机自启',
-        messageSink: setSettingsMessage
-      }),
-    [runAction]
-  );
-
-  const saveSubscriptionProfile = useCallback(
-    (input: SubscriptionProfileInput) => {
-      const replace = input.kind === 'url' && snapshotStore.getSnapshot().status === 'running';
-      const urlSave = input.kind === 'url';
-      return runAction((api, request) => api.saveSubscriptionProfile(input, request), '已保存', {
-        kind: urlSave ? 'save-subscription' : 'save-settings',
-        workingMessage: replace ? '保存订阅中' : '保存中',
-        timeoutLabel: '保存订阅',
-        messageSink: setSettingsMessage,
-        cancellable: true
-      });
-    },
-    [runAction, snapshotStore]
-  );
-
-  const selectSubscriptionProfile = useCallback(
-    (id: string) =>
-      void runAction((api, request) => api.selectSubscriptionProfile(id, request), '已切换', {
-        kind: 'switch-subscription',
-        workingMessage: '切换中',
-        timeoutLabel: '切换订阅',
-        messageSink: setSettingsMessage,
-        cancellable: true
-      }),
-    [runAction]
-  );
-
-  const deleteSubscriptionProfile = useCallback(
-    (id: string) =>
-      void runAction((api) => api.deleteSubscriptionProfile(id), '已删除', {
-        kind: 'delete-subscription',
-        workingMessage: '删除中',
-        timeoutLabel: '删除订阅',
-        messageSink: setSettingsMessage
-      }),
-    [runAction]
-  );
+  const settingsActions = useSettingsActions({
+    snapshotStore,
+    commitSnapshot,
+    operationRunner,
+    operationKind,
+    setOperationKind,
+    setBusyLabel,
+    setSettingsMessage,
+    openSubscription
+  });
 
   const blockingOverlay = busy && operationKind === 'repair';
 
@@ -614,7 +130,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     canRefreshSubscription: hasActiveSubscriptionSource(snapshot),
     onPageChange: setPage,
     onUsageModeChange: pageActions.changeUsageMode,
-    onRefreshSubscription: updateSubscription
+    onRefreshSubscription: settingsActions.updateSubscription
   });
 
   return {
@@ -625,52 +141,56 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     setSettingsTab,
     subscriptionFocusNonce,
     subscriptionFocusKind,
-    snapshot: nodes === snapshot.nodes ? snapshot : { ...snapshot, nodes },
+    snapshot: proxyActions.nodes === snapshot.nodes ? snapshot : { ...snapshot, nodes: proxyActions.nodes },
     busy,
     operationKind,
     blockingOverlay,
     busyLabel,
     message,
     settingsMessage,
-    testingAllNodes,
-    switchingNode,
+    testingAllNodes: proxyActions.testingAllNodes,
+    switchingNode: proxyActions.switchingNode,
     snapshotLoaded: snapshotState === 'ready',
     snapshotState,
     retrySnapshot,
     changeUsageMode: pageActions.changeUsageMode,
     handleAdvancedUnlockClick: pageActions.handleAdvancedUnlockClick,
     openSubscription,
-    quickStart,
-    start,
-    stop,
-    repair,
-    setMode,
-    selectStrategy,
+    quickStart: proxyActions.quickStart,
+    start: proxyActions.start,
+    stop: proxyActions.stop,
+    repair: proxyActions.repair,
+    setMode: proxyActions.setMode,
+    selectStrategy: proxyActions.selectStrategy,
     openNodes: pageActions.openNodes,
     openConnections,
-    selectNode,
-    toggleFavoriteNode,
-    addUserRule,
-    removeUserRule,
-    removeSettingsUserRule,
-    testNode,
-    testAllNodes,
-    cancelNodeTests,
-    updateSubscription,
+    selectNode: proxyActions.selectNode,
+    toggleFavoriteNode: proxyActions.toggleFavoriteNode,
+    addUserRule: proxyActions.addUserRule,
+    removeUserRule: proxyActions.removeUserRule,
+    removeSettingsUserRule: settingsActions.removeSettingsUserRule,
+    testNode: proxyActions.testNode,
+    testAllNodes: proxyActions.testAllNodes,
+    cancelNodeTests: proxyActions.cancelNodeTests,
+    updateSubscription: settingsActions.updateSubscription,
     cancelRefresh:
-      operationKind === 'start' ? stop : operationKind === 'update-subscription' ? cancelSubscription : undefined,
-    cancelSave: operationKind === 'save-subscription' ? cancelSubscription : undefined,
-    settingsRepair,
-    saveSettings,
-    resetSettings,
-    setOpenAtLogin,
-    saveSubscriptionProfile,
-    selectSubscriptionProfile,
-    deleteSubscriptionProfile,
+      operationKind === 'start'
+        ? proxyActions.stop
+        : operationKind === 'update-subscription'
+          ? settingsActions.cancelSubscription
+          : undefined,
+    cancelSave: operationKind === 'save-subscription' ? settingsActions.cancelSubscription : undefined,
+    settingsRepair: settingsActions.settingsRepair,
+    saveSettings: settingsActions.saveSettings,
+    resetSettings: settingsActions.resetSettings,
+    setOpenAtLogin: settingsActions.setOpenAtLogin,
+    saveSubscriptionProfile: settingsActions.saveSubscriptionProfile,
+    selectSubscriptionProfile: settingsActions.selectSubscriptionProfile,
+    deleteSubscriptionProfile: settingsActions.deleteSubscriptionProfile,
     checkForUpdates: updateActions.checkForUpdates,
     installUpdate: updateActions.installUpdate,
     installSettingsUpdate: updateActions.installSettingsUpdate,
-    exportDiagnostics
+    exportDiagnostics: settingsActions.exportDiagnostics
   };
 }
 

@@ -252,4 +252,55 @@ describe('createOperationRunner', () => {
     expect(controller.signal.aborted).toBe(true);
     expect(runner.getTrackingCounts()).toEqual({ tasks: 0, requests: 0, canceledRequests: 1 });
   });
+
+  it('coordinates runTask and aborts subordinate tasks when a foreground operation begins', async () => {
+    const api: Api = {
+      getSnapshot: vi.fn(async () => ({ value: 'recovered' })),
+      cancelOperation: vi.fn(async () => true)
+    };
+    const { runner, busy, operationKinds, busyLabels, messages } = createHarness(api);
+
+    const subordinate = runner.beginSubordinateTask();
+    expect(subordinate).toBeDefined();
+    expect(subordinate?.isCurrent()).toBe(true);
+    expect(runner.isBusy()).toBe(false);
+
+    let finishStop!: () => void;
+    const stopWork = runner.run(
+      () =>
+        new Promise<Snapshot>((resolve) => {
+          finishStop = () => resolve({ value: 'stopped' });
+        }),
+      '已停止',
+      { kind: 'stop', workingMessage: '停止中' }
+    );
+
+    expect(runner.isBusy()).toBe(true);
+    expect(subordinate?.signal.aborted).toBe(true);
+    expect(subordinate?.isCurrent()).toBe(false);
+    expect(runner.beginSubordinateTask()).toBeUndefined();
+    expect(await runner.runTask(async () => 'ignored', { kind: 'export-diagnostics' })).toBe(false);
+
+    subordinate?.finish();
+    finishStop();
+    await expect(stopWork).resolves.toBe(true);
+    expect(runner.isBusy()).toBe(false);
+
+    const sink = vi.fn();
+    await expect(
+      runner.runTask(async () => ({ exported: true }), {
+        kind: 'export-diagnostics',
+        workingMessage: '导出中',
+        messageSink: sink,
+        onSuccess: (res) => (res.exported ? '已导出' : undefined)
+      })
+    ).resolves.toBe(true);
+
+    expect(busy).toEqual([true, false, true, false]);
+    expect(operationKinds).toEqual(['stop', undefined, 'export-diagnostics', undefined]);
+    expect(busyLabels).toEqual(['停止中', '', '导出中', '']);
+    expect(messages).toEqual([emptyActionMessage, createSuccessMessage('已停止')]);
+    expect(sink.mock.calls).toEqual([[emptyActionMessage], [createSuccessMessage('已导出')]]);
+    expect(runner.getTrackingCounts()).toEqual({ tasks: 0, requests: 0, canceledRequests: 0 });
+  });
 });

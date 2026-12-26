@@ -33,6 +33,18 @@ export type OperationOptions<Api> = {
   onTimeout?: (api: Api) => void;
 };
 
+export type TaskOptions<Result> = {
+  kind?: OperationKind;
+  workingMessage?: string;
+  timeoutMs?: number;
+  timeoutLabel?: string;
+  messageSink?: (value: ActionMessage) => void;
+  clearMessage?: boolean;
+  supersede?: boolean;
+  onSuccess?: (result: Result) => ActionMessage | string | undefined;
+  onError?: (error: unknown) => ActionMessage;
+};
+
 type OperationRunnerDependencies<Snapshot, Api> = {
   getApi: () => Api | undefined;
   snapshotStore: AppSnapshotStore<Snapshot>;
@@ -45,6 +57,10 @@ type OperationRunnerDependencies<Snapshot, Api> = {
   defaultTimeoutMs: number;
 };
 
+export type OperationRunner<Snapshot, Api extends OperationApi<Snapshot>> = ReturnType<
+  typeof createOperationRunner<Snapshot, Api>
+>;
+
 function normalizeDoneMessage(value: ActionMessage | string): ActionMessage {
   if (typeof value === 'string') return value ? createSuccessMessage(value) : emptyActionMessage;
   return value;
@@ -56,6 +72,7 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
   const activeRequests = new Map<string, Api>();
   const canceledRequests = new Set<string>();
   const activeTasks = new Set<AbortController>();
+  const subordinateTasks = new Set<AbortController>();
   // A stop or opt-out may take over before the request it cancels settles.
   let currentTask: { controller: AbortController; kind?: OperationKind; request?: OperationRequest } | undefined;
   const makeRequest = dependencies.createRequest ?? createOperationRequest;
@@ -89,10 +106,18 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
     activeTasks.delete(controller);
   }
 
+  function abortSubordinateTasks(): void {
+    for (const controller of subordinateTasks) {
+      controller.abort(new Error('operation superseded'));
+    }
+    subordinateTasks.clear();
+  }
+
   function beginTask(busy?: { kind?: OperationKind; workingMessage: string; request?: OperationRequest }) {
     const controller = new AbortController();
     trackTask(controller);
     if (busy) {
+      abortSubordinateTasks();
       currentTask = { controller, kind: busy.kind, request: busy.request };
       dependencies.setBusy(true);
       dependencies.setOperationKind?.(busy.kind);
@@ -122,6 +147,30 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
           dependencies.setOperationKind?.(undefined);
           dependencies.setBusyLabel('');
         }
+      }
+    };
+  }
+
+  function beginSubordinateTask() {
+    if (currentTask) return undefined;
+    const controller = new AbortController();
+    trackTask(controller);
+    subordinateTasks.add(controller);
+    const isCurrent = () =>
+      dependencies.snapshotStore.isMounted() && !controller.signal.aborted && currentTask === undefined;
+    return {
+      signal: controller.signal,
+      isCurrent,
+      async recover(api: Api) {
+        try {
+          return await withTimeout(api.getSnapshot(), recoveryTimeoutMs, '重新读取状态', undefined, controller.signal);
+        } catch {
+          return undefined;
+        }
+      },
+      finish() {
+        subordinateTasks.delete(controller);
+        untrackTask(controller);
       }
     };
   }
@@ -205,8 +254,49 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
     }
   }
 
+  async function runTask<Result>(
+    action: (api: Api, signal: AbortSignal) => Promise<Result>,
+    options: TaskOptions<Result> = {}
+  ): Promise<boolean> {
+    const {
+      kind,
+      workingMessage = '',
+      timeoutMs = dependencies.defaultTimeoutMs,
+      timeoutLabel = workingMessage.replace(/中$/, '') || '操作',
+      messageSink,
+      clearMessage = true,
+      supersede = false,
+      onSuccess,
+      onError
+    } = options;
+    const sink = messageSink ?? dependencies.setMessage;
+    const api = dependencies.getApi();
+    if (!api) {
+      sink(createErrorMessage('核心接口未加载'));
+      return false;
+    }
+    if (currentTask && !supersede) return false;
+
+    const task = beginTask({ kind, workingMessage });
+    if (clearMessage) sink(emptyActionMessage);
+    try {
+      const result = await withTimeout(action(api, task.signal), timeoutMs, timeoutLabel, undefined, task.signal);
+      if (!task.isCurrent()) return false;
+      const done = onSuccess?.(result);
+      if (done !== undefined) sink(normalizeDoneMessage(done));
+      return true;
+    } catch (error) {
+      if (!dependencies.snapshotStore.isMounted() || task.signal.aborted || !task.isCurrent()) return false;
+      sink(onError ? onError(error) : formatError(error));
+      return false;
+    } finally {
+      task.finish();
+    }
+  }
+
   function dispose(): void {
     currentTask = undefined;
+    subordinateTasks.clear();
     for (const controller of activeTasks) {
       controller.abort(new Error('operation canceled'));
     }
@@ -219,8 +309,11 @@ export function createOperationRunner<Snapshot, Api extends OperationApi<Snapsho
 
   return {
     run,
+    runTask,
+    isBusy: () => currentTask !== undefined,
     cancelCurrent,
     beginTask,
+    beginSubordinateTask,
     trackRequest,
     trackTask,
     dispose,

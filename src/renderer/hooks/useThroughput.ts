@@ -3,15 +3,30 @@ import type { RateSample } from '../../shared/ipc';
 
 export const RATE_WINDOW_MS = 60_000;
 export const RATE_GAP_MS = 3500;
+export const RATE_CLOCK_SKEW_MS = 500;
 
-const empty = { samples: [] as RateSample[], now: 0 };
+type ThroughputState = {
+  samples: RateSample[];
+  now: number;
+};
+
+const empty: ThroughputState = { samples: [], now: 0 };
+
+function sameSamples(a: RateSample[], b: RateSample[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].at !== b[i].at || a[i].down !== b[i].down || a[i].up !== b[i].up) return false;
+  }
+  return true;
+}
 
 export function useThroughput(running: boolean) {
-  const [chart, setChart] = useState(empty);
+  const [chart, setChart] = useState<ThroughputState>(empty);
   useEffect(() => {
     const read = window.youyu?.getThroughput;
     if (!running || !read) {
-      setChart(empty);
+      setChart((current) => (current === empty ? current : empty));
       return;
     }
     let epoch = 0;
@@ -19,8 +34,12 @@ export function useThroughput(running: boolean) {
     const publish = (rates?: RateSample[]) => {
       const now = Date.now();
       setChart((current) => {
-        const samples = (rates ?? current.samples).filter((s) => s.at > now - RATE_WINDOW_MS && s.at <= now + 500);
-        return samples.length ? { samples, now } : empty;
+        const source = rates ?? current.samples;
+        const samples = source.filter((s) => s.at > now - RATE_WINDOW_MS && s.at <= now + RATE_CLOCK_SKEW_MS);
+        if (!samples.length) return current === empty ? current : empty;
+        const effectiveNow = samples.reduce((max, s) => (s.at > max ? s.at : max), now);
+        if (current.now === effectiveNow && sameSamples(current.samples, samples)) return current;
+        return { samples, now: effectiveNow };
       });
     };
     const resume = () => {
