@@ -138,25 +138,39 @@ func checkPlatformLayout(w *mygo.Window) error {
 	if os.Getenv("YOUYU_VERIFY_WIN_SNAP") != "1" {
 		return nil
 	}
-	if os.Getenv("GITHUB_ACTIONS") != "true" || !verifyWindow || liveNetworkCheck {
+	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || !verifyWindow || liveNetworkCheck {
 		return fmt.Errorf("Windows snap requires an isolated hosted desktop")
 	}
 	foreground := desktopUser32.NewProc("GetForegroundWindow")
 	key := desktopUser32.NewProc("keybd_event")
+	scanCode := desktopUser32.NewProc("MapVirtualKeyW")
+	hwnd := w.NativeHandle()
+	focused := func() bool { active, _, _ := foreground.Call(); return active == hwnd }
 	press := func(code uintptr, win bool) error {
-		w.Focus()
-		if err := nativeUntil(func() bool { hwnd, _, _ := foreground.Call(); return hwnd == w.NativeHandle() }); err != nil {
-			return fmt.Errorf("test window lacks focus: %w", err)
+		if !focused() {
+			w.Focus()
+			if err := nativeUntil(focused); err != nil {
+				return fmt.Errorf("test window lacks focus: %w", err)
+			}
 		}
+		// Deliver the modifier and arrow separately. Back-to-back synthetic
+		// press/release events can miss the shell's restore command.
+		const hold = 80 * time.Millisecond
+		scan, _, _ := scanCode.Call(code, 0)
+		var flags uintptr
 		if win {
-			key.Call(0x5b, 0, 1, 0)
+			flags = 1 // Extended keys: Windows and the navigation arrows.
+			key.Call(0x5b, 0x5b, flags, 0)
+			time.Sleep(hold)
 		}
-		key.Call(code, 0, 1, 0)
-		key.Call(code, 0, 3, 0)
+		key.Call(code, scan, flags, 0)
+		time.Sleep(hold)
+		key.Call(code, scan, flags|2, 0)
 		if win {
-			key.Call(0x5b, 0, 3, 0)
+			time.Sleep(hold)
+			key.Call(0x5b, 0x5b, flags|2, 0)
 		}
-		time.Sleep(350 * time.Millisecond)
+		time.Sleep(700 * time.Millisecond)
 		return nil
 	}
 	for _, code := range []uintptr{0x7a, 0x26} { // F11, Win+Up
@@ -168,6 +182,29 @@ func checkPlatformLayout(w *mygo.Window) error {
 		}
 	}
 	const left, right = 0x25, 0x27
+	if !focused() {
+		return fmt.Errorf("test window lost focus before interactive resizing")
+	}
+	// Start the system right-border sizing loop and adjust it through the keyboard.
+	const wmSysCommand, sizeRight = 0x0112, 0xf002
+	if ok, _, err := desktopUser32.NewProc("PostMessageW").Call(hwnd, wmSysCommand, sizeRight, 0); ok == 0 {
+		return fmt.Errorf("start interactive resize: %w", err)
+	}
+	time.Sleep(350 * time.Millisecond)
+	if err := press(left, false); err != nil {
+		return err
+	}
+	if err := press(0x0d, false); err != nil {
+		return err
+	}
+	if err := nativeUntil(func() bool { return w.ContentBounds().Width < original.Width && fit() }); err != nil {
+		return fmt.Errorf("manual size failed %v: %w", w.ContentBounds(), err)
+	}
+	fmt.Printf("Interactive right border resize %+v -> %+v passed\n", original, w.ContentBounds())
+	w.SetContentBounds(original)
+	if err := nativeUntil(func() bool { return matches(w.ContentBounds(), original) && fit() }); err != nil {
+		return err
+	}
 	for _, side := range []uintptr{left, right} {
 		if err := press(side, true); err != nil {
 			return err
