@@ -2,11 +2,12 @@
 
 > 仅保留最近版本记录（2.3.9 及以后）。[2.3.8](docs/archive/LOG-2.3.8.md) 已归档。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
-# 2026-12-26，2.4.0 发版准备与官网日志按次版本收敛
+# 2026-12-26，2.4.0 正式发布与官网日志按次版本收敛
 
-- 升版至 `2.4.0`（同步 `package.json`、`package-lock.json`、`site/published.json`、`CHANGELOG.md`、`README.md` 与 `docs/`），并将 `2.3.8` 归档至 `docs/archive/LOG-2.3.8.md`。
-- 改造官网 `#changelog` 渲染逻辑（`scripts/site-pages.mjs`、`docs/assets/site.css`、`docs/assets/pages.js`）：按 `2.X` 次版本分组，将同一 `2.X.*` 补丁改动统一收敛折叠在 `v2.X.0` 条目下（支持 `#v2.3.10` 等补丁锚点自动展开所属次版本组并滚动定位），显著缩短官网页面长度；同步补齐 `tests/tooling/publication.test.mjs` 次版本分组契约断言。
-- 完整无缓存本地门禁（`validate:mihomo`、静态检查、Vitest 43 文件 378 用例、Go 全包、Worker、Windows amd64 交叉编译测试/vet、`test:race`、`test:payload`、`YOUYU_VERIFY_APPEARANCE=1 YOUYU_USE_BUILT=1 npm run test:window`、`YOUYU_USE_BUILT=1 npm run test:hibernate` 10 轮均值 164ms）与 14 张双主题实景截图验收全通过。
+- `v2.4.0` 指向 `1aa08c54b57921d855126db80a233b05af73b8f4`（同步 `package.json`、`package-lock.json`、`site/published.json`、`CHANGELOG.md`、`README.md` 与 `docs/`，`2.3.8` 已归档至 `docs/archive/LOG-2.3.8.md`）。主干本地全量无缓存门禁（10/10，含 43 文件 378 Vitest 用例、Go 全包、Windows amd64 交叉编译、`test:race`、`test:payload`、`YOUYU_VERIFY_APPEARANCE=1 YOUYU_USE_BUILT=1 npm run test:window`、`YOUYU_USE_BUILT=1 npm run test:hibernate` 10 轮均值 164ms）全通过。
+- 改造官网 `#changelog` 渲染逻辑（`scripts/site-pages.mjs`、`docs/assets/site.css`、`docs/assets/pages.js`）：按 `2.X` 次版本分组，将同一 `2.X.*` 补丁改动收敛折叠在 `v2.X.0` 条目下（支持 `#v2.3.10` 等补丁锚点自动展开所属组并滚动定位），同步修正 `scripts/capture-site-screenshots.mjs` 中 `social-cover.png` 等待场景 WebP 编码落盘后再采集的时序，重建并人工核验 14 张双主题截图与 `social-cover.png`。
+- 双端主干 Validate `51955926655`（8 项首轮通过）、Build Desktop `51955930350`（双端无缓存构建、安装包与回退校验及 Ed25519 签名封存）与 Publish GitHub Release `51956648839` 全部通过。
+- 7 项正式资产已回下载、验签并归档至 `release-archive/2.4.0`（保留 `2.3.9` 至 `2.4.0`，清理 `2.3.8`），同步 `docs/mac/latest-mac-arm64.json`；本机 `release:verify:remote` 核验 GitHub Release 与边缘加速源 `dl.fishknowsss.com` 全部 7 项资产与双端更新描述一致；`site:deploy:cf` 部署官网 `youyu.fishknowsss.com`（版本 `a90c4d2f-2434-4614-b89e-34d909a3d477`），已清理本机临时构建残留，未换装本机应用。
 
 # 2026-12-26，2A 全自动「AI 避坑」分流与小白/极客双轨体验精修
 
