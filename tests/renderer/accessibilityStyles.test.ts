@@ -331,6 +331,28 @@ describe('renderer accessibility styles', () => {
 
     expect(violations).toEqual([]);
   });
+
+  it('forbids combining incompatible vendor pseudo-elements in the same selector list', () => {
+    const cssFiles = [...collectCssFiles(rendererDir), demoMacCssPath];
+    expect(cssFiles.length).toBeGreaterThan(0);
+    const violations: string[] = [];
+
+    for (const filePath of cssFiles) {
+      const source = readFileSync(filePath, 'utf8');
+      const root = postcss.parse(source);
+      root.walkRules((rule) => {
+        const vendors = new Set<string>();
+        for (const match of rule.selector.matchAll(/::-(webkit|moz|ms)-/gi)) {
+          vendors.add(match[1].toLowerCase());
+        }
+        if (vendors.size > 1) {
+          violations.push(`${filePath}: ${rule.selector} mixes vendor pseudo-elements (${[...vendors].join(', ')})`);
+        }
+      });
+    }
+
+    expect(violations).toEqual([]);
+  });
 });
 
 function parseBlockTokens(source: string, matchSelector: (selector: string) => boolean): Record<string, string> {

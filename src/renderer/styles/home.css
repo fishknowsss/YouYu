@@ -893,7 +893,11 @@
   background: transparent;
   border-radius: var(--radius-full);
 }
-.runtime-subscription-progress::-webkit-progress-value,
+.runtime-subscription-progress::-webkit-progress-value {
+  background: var(--sub-bar);
+  border-radius: var(--radius-full);
+  transition: inline-size 240ms var(--ease-spring);
+}
 .runtime-subscription-progress::-moz-progress-bar {
   background: var(--sub-bar);
   border-radius: var(--radius-full);
@@ -1017,9 +1021,12 @@
   flex: none;
   gap: 6px;
 }
-.pro-popover-link {
+.pro-popover-actions .pro-popover-link {
   height: 26px;
   padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
 }
 .pro-popover-close {
   width: 26px;
@@ -1119,11 +1126,14 @@
   color: var(--danger);
   font-weight: var(--font-weight-bold);
 }
-.diagnostics-repair {
+.pro-popover-actions .diagnostics-repair {
   min-width: 68px;
   height: 26px;
   padding: 0 10px;
   border-radius: var(--radius-control);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
 }
 .diagnostics-log {
   max-height: 184px;
