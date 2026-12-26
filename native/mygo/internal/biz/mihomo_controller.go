@@ -174,6 +174,14 @@ func (m *MihomoProcess) SetMode(ctx context.Context, mode string) error {
 	return nil
 }
 
+func (m *MihomoProcess) SetLogLevel(ctx context.Context, level string) error {
+	norm := normalizeKernelLogLevel(level)
+	if !m.IsRunning() {
+		return nil
+	}
+	return m.ctrlRequest(ctx, http.MethodPatch, "/configs", map[string]string{"log-level": norm}, nil)
+}
+
 func (m *MihomoProcess) CloseConnection(ctx context.Context, id string) error {
 	return m.ctrlRequest(ctx, http.MethodDelete, "/connections/"+url.PathEscape(id), nil, nil)
 }

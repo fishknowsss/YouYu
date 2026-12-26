@@ -7,6 +7,9 @@ const groupLikeNames = new Set([
   '故障转移',
   '负载均衡',
   'AI',
+  'AI 自动避坑',
+  '苹果服务',
+  '微软服务',
   '开发平台',
   'Telegram',
   'Discord',
@@ -15,6 +18,10 @@ const groupLikeNames = new Set([
   'GLOBAL',
   'FINAL'
 ]);
+
+export function isAIAutoAvoidanceConnection(conn: Pick<ActiveConnection, 'chains'>): boolean {
+  return Boolean(conn.chains?.some((item) => item.trim() === 'AI 自动避坑'));
+}
 
 export function isDirectConnection(conn: Pick<ActiveConnection, 'chains' | 'rule'>): boolean {
   if (!conn.chains || conn.chains.length === 0) {

@@ -22,10 +22,16 @@ export type ActionMessageTone = 'neutral' | 'success' | 'error';
 
 export type ActionMessage = {
   text: string;
+  detail?: string;
   tone: ActionMessageTone;
   repairable?: boolean;
   notice?: boolean;
   transient?: boolean;
+};
+
+export type ParsedActionError = {
+  title: string;
+  detail?: string;
 };
 
 export const emptyActionMessage: ActionMessage = { text: '', tone: 'neutral' };
@@ -42,11 +48,12 @@ export function isActionNoticeMessage(message: string): boolean {
 export function createActionMessage(
   text: string,
   tone: ActionMessageTone = 'neutral',
-  options?: { repairable?: boolean; notice?: boolean; transient?: boolean }
+  options?: { detail?: string; repairable?: boolean; notice?: boolean; transient?: boolean }
 ): ActionMessage {
   if (!text) return emptyActionMessage;
   return {
     text,
+    ...(options?.detail ? { detail: options.detail } : {}),
     tone,
     ...(options?.repairable !== undefined ? { repairable: options.repairable } : {}),
     ...(options?.notice ? { notice: true } : {}),
@@ -62,23 +69,88 @@ export function createNoticeMessage(text: string): ActionMessage {
   return createActionMessage(text, 'neutral', { notice: true });
 }
 
-export function createErrorMessage(text: string, repairable = true): ActionMessage {
-  return createActionMessage(text, 'error', { repairable });
+export function createErrorMessage(text: string, repairable = true, detail?: string): ActionMessage {
+  return createActionMessage(text, 'error', { repairable, detail });
 }
 
 export function toActionMessageFromError(error: unknown): ActionMessage {
   if (isExpectedOperationCancellation(error)) {
     return createActionMessage('已取消', 'neutral', { transient: true });
   }
-  const text = getActionErrorMessage(error);
-  return createErrorMessage(text);
+  const parsed = parseActionError(error);
+  return createErrorMessage(parsed.title, true, parsed.detail);
 }
 
 export function toDiagnosticActionMessage(raw: string): ActionMessage | undefined {
   const visible = toUserFacingDiagnostic(raw);
   if (!visible) return undefined;
   if (isActionNoticeMessage(visible)) return createNoticeMessage(visible);
-  return createErrorMessage(visible);
+  const cleaned = toVisibleDiagnosticText(raw).replace(/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}\s*/, '');
+  const detail = formatActionErrorDetail(cleaned);
+  return createErrorMessage(visible, true, detail);
+}
+
+export function parseActionError(error: unknown): ParsedActionError {
+  if (error && typeof error === 'object' && 'operation' in error) {
+    const name = (error as { name?: string }).name;
+    const operation = (error as { operation?: unknown }).operation;
+    if (name === 'ActionTimeoutError' && typeof operation === 'string' && operation.trim()) {
+      return {
+        title: `${operation}超时`,
+        detail: '请求等待时间过长，请检查网络连接或重试'
+      };
+    }
+  }
+
+  const message = error instanceof Error ? error.message : String(error);
+  const title = formatActionErrorMessage(message);
+  const detail = formatActionErrorDetail(message);
+  return detail ? { title, detail } : { title };
+}
+
+export function formatActionErrorDetail(message: string): string | undefined {
+  const trimmed = message.trim();
+  if (!trimmed || isExpectedOperationCancellation(trimmed)) return undefined;
+
+  const httpStatus = trimmed.match(/HTTP\s+(\d{3})/i)?.[1];
+  if (httpStatus === '401' || httpStatus === '403') {
+    return `订阅返回 HTTP ${httpStatus}，链接可能已过期或被停用，请前往「设置 → 订阅」核对或更换`;
+  }
+  if (httpStatus === '404') {
+    return '订阅地址返回 HTTP 404，请确认链接是否复制完整';
+  }
+  if (httpStatus && Number(httpStatus) >= 500) {
+    return `订阅服务返回 HTTP ${httpStatus}，服务端暂时异常，请稍后重试`;
+  }
+  if (trimmed.includes('已被占用') || /EADDRINUSE/i.test(trimmed)) {
+    return '本地监听端口与其他程序冲突，可在「设置 → 网络与高级」改用自动端口或更换端口号';
+  }
+  if (/(?:x509|certificate|tls handshake|tls:)/i.test(trimmed)) {
+    return 'HTTPS 证书校验失败，请检查系统时间是否准确，或确认网络未被中间人拦截';
+  }
+  if (/(?:ENOTFOUND|EAI_AGAIN|ERR_NAME_NOT_RESOLVED|no such host|无法解析订阅域名)/i.test(trimmed)) {
+    return '域名解析失败，请检查网络连通性；企业内网或海外环境可在「高级网络」开启系统 DNS 回退';
+  }
+  if (trimmed.includes('不允许访问本机或内网地址')) {
+    return '默认仅允许公网 HTTPS 订阅；若为本机或局域网自托管订阅，请在「设置 → 订阅」勾选允许本地地址后保存';
+  }
+  if (trimmed.includes('订阅配置校验失败') || trimmed.includes('订阅内容无效')) {
+    return '订阅内容无法被代理内核解析，请确认链接返回有效 Clash YAML 或节点列表';
+  }
+  const mihomoApiCode = trimmed.match(/mihomo api failed:\s*(\d{3})/i)?.[1];
+  if (mihomoApiCode) {
+    return `内核控制接口返回 ${mihomoApiCode}，可点击「修复」或在「日志与规则」查看内核日志`;
+  }
+  if (trimmed.includes('mihomo controller')) {
+    return '本地内核控制器未就绪，请检查安全软件拦截或点击「修复」重新拉起内核';
+  }
+  if (/(?:i\/o timeout|context deadline exceeded)/i.test(trimmed)) {
+    return '网络连接超时，请检查当前网络状态或切换可用节点后重试';
+  }
+  if (/(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|connection refused|connection reset)/i.test(trimmed)) {
+    return '与目标服务连接中断，请检查网络状态后重试';
+  }
+  return undefined;
 }
 
 export function getActionErrorMessage(error: unknown): string {

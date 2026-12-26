@@ -60,6 +60,31 @@
   padding: 0 10px;
   background: var(--surface);
 }
+.easy-onboarding-input-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.easy-clipboard-btn {
+  height: 36px;
+  padding: 0 9px;
+  border: 1px solid var(--mac-btn-border, var(--line-strong));
+  border-radius: var(--radius-control);
+  background: var(--mac-btn-bg, var(--surface-raised));
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    background 130ms ease,
+    color 130ms ease;
+}
+.easy-clipboard-btn:hover:not(:disabled) {
+  background: var(--mac-btn-bg-hover, var(--interactive-hover));
+  border-color: var(--mac-btn-border-hover, var(--line-strong));
+  color: var(--ink);
+}
 .easy-onboarding-error {
   color: var(--danger);
   font-size: 12px;
@@ -108,6 +133,18 @@
   gap: 9px;
   border-color: #f1cbd9;
   color: var(--danger);
+}
+.easy-error-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.easy-error-detail {
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  overflow-wrap: anywhere;
 }
 .easy-error-notice button {
   min-height: 34px;
@@ -292,6 +329,69 @@
   .easy-connection-feedback.is-running .easy-status-check,
   .easy-connection-feedback.is-stopped .easy-status-off
 ) {
+  opacity: 1;
+}
+.easy-status-capsule {
+  position: absolute;
+  inset: calc(50% + 132px) auto auto 50%;
+  z-index: 3;
+  max-width: min(324px, calc(100vw - 40px));
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 11px;
+  border: 1px solid var(--mac-track-border, var(--line));
+  border-radius: var(--radius-full);
+  background: var(--mac-floating-surface, var(--panel));
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+  user-select: none;
+}
+.easy-status-node {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  color: var(--ink);
+}
+.easy-status-sep {
+  flex: none;
+  color: var(--muted);
+}
+.easy-status-delay {
+  flex: none;
+  color: var(--success);
+}
+.easy-status-mode {
+  flex: none;
+  color: var(--muted);
+  font-weight: 500;
+}
+.easy-hover-hint {
+  position: absolute;
+  inset: calc(50% + 134px) auto auto 50%;
+  z-index: 2;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  transition: opacity 150ms ease;
+}
+.easy-board.is-running .easy-hover-hint {
+  inset-block-start: calc(50% + 166px);
+}
+.easy-hover-hint.is-visible {
   opacity: 1;
 }
 
@@ -1111,20 +1211,29 @@
   gap: 8px;
 }
 .diagnostics-status {
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
   padding: 7px 10px;
   border: 1px solid color-mix(in oklab, var(--danger) 28%, var(--line));
   border-radius: var(--radius-control);
   background: var(--danger-soft);
 }
 .diagnostics-status p {
-  flex: 1;
+  width: 100%;
   color: var(--ink-soft);
   line-height: 1.4;
 }
 .diagnostics-status p.diagnostics-error {
   color: var(--danger);
   font-weight: var(--font-weight-bold);
+}
+.diagnostics-error-detail {
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 .pro-popover-actions .diagnostics-repair {
   min-width: 68px;

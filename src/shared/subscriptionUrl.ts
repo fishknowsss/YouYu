@@ -67,3 +67,44 @@ export function validSubscriptionURL(value: string): boolean {
     return false;
   }
 }
+
+export function validLocalSubscriptionURL(value: string): boolean {
+  if (
+    !value ||
+    value.length > 8192 ||
+    textEncoder.encode(value).length > 8192 ||
+    /[\s\p{Cc}#\\]|%(?![\da-f]{2})/iu.test(value)
+  ) {
+    return false;
+  }
+  const authority = /^https?:\/\/([^/?]+)/i.exec(value)?.[1];
+  if (!authority || /[@%]|:$/.test(authority) || /:\d{6,}$/.test(authority)) return false;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
+    if (url.port === '0') return false;
+    const host = url.hostname.replace(/\.$/, '');
+    if (!host || host.length > 253) return false;
+    if (host.startsWith('[')) {
+      const inner = host.slice(1, -1);
+      return inner !== '::' && !/^ff/i.test(inner);
+    }
+    if (/^\d+(?:\.\d+){3}$/.test(host)) {
+      const [a] = host.split('.').map(Number);
+      return a !== 0 && a < 224;
+    }
+    return host.split('.').every((label) => domainLabel.test(label));
+  } catch {
+    return false;
+  }
+}
+
+export type SubscriptionURLKind = 'public-https' | 'local-or-http' | 'invalid';
+
+export function classifySubscriptionURL(value: string): SubscriptionURLKind {
+  const trimmed = value.trim();
+  if (!trimmed) return 'invalid';
+  if (validSubscriptionURL(trimmed)) return 'public-https';
+  if (validLocalSubscriptionURL(trimmed)) return 'local-or-http';
+  return 'invalid';
+}

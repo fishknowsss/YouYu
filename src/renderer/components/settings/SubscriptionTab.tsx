@@ -1,4 +1,4 @@
-import { validSubscriptionURL } from '../../../shared/subscription';
+import { classifySubscriptionURL, validLocalSubscriptionURL, validSubscriptionURL } from '../../../shared/subscription';
 import { useEffect, useRef, useState } from 'react';
 import type {
   AppSettingsInput,
@@ -23,12 +23,18 @@ const refreshIntervalOptions = [
   { value: 24, label: '24h' }
 ] as const;
 
+type SubscriptionEditorKind = 'url' | 'manual' | 'yaml';
+
 type SubscriptionEditorState = {
   id?: string;
-  kind: 'url' | 'manual';
+  kind: SubscriptionEditorKind;
   name: string;
   url: string;
+  allowLocal: boolean;
   nodeLinks: string;
+  yamlContent: string;
+  yamlFileName: string;
+  hasExistingYaml?: boolean;
 };
 
 type SubscriptionTabProps = {
@@ -60,6 +66,7 @@ export function SubscriptionTab({
   const [validationError, setValidationError] = useState('');
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const primaryFieldRef = useRef<HTMLInputElement>(null);
+  const yamlFileInputRef = useRef<HTMLInputElement>(null);
   const cancelDeleteButtonRef = useRef<HTMLButtonElement>(null);
   const handledFocusNonce = useRef(0);
 
@@ -96,7 +103,18 @@ export function SubscriptionTab({
     handledFocusNonce.current = focusNonce;
     setValidationError('');
     setPendingDeleteId(null);
-    setEditor((current) => current ?? { kind: focusKind, name: '', url: '', nodeLinks: '' });
+    setEditor(
+      (current) =>
+        current ?? {
+          kind: focusKind,
+          name: '',
+          url: '',
+          allowLocal: false,
+          nodeLinks: '',
+          yamlContent: '',
+          yamlFileName: ''
+        }
+    );
   }, [focusKind, focusNonce]);
 
   useEffect(() => {
@@ -105,10 +123,18 @@ export function SubscriptionTab({
     }
   }, [editorOpenKey]);
 
-  function openNewEditor(kind: 'url' | 'manual' = 'url') {
+  function openNewEditor(kind: SubscriptionEditorKind = 'url') {
     setValidationError('');
     setPendingDeleteId(null);
-    setEditor({ kind, name: '', url: '', nodeLinks: '' });
+    setEditor({
+      kind,
+      name: '',
+      url: '',
+      allowLocal: false,
+      nodeLinks: '',
+      yamlContent: '',
+      yamlFileName: ''
+    });
   }
 
   function openEditEditor(profile: SubscriptionProfile) {
@@ -119,13 +145,44 @@ export function SubscriptionTab({
       kind: profile.kind,
       name: profile.name,
       url: profile.url ?? '',
-      nodeLinks: profile.nodeLinks ?? ''
+      allowLocal: Boolean(profile.allowLocal),
+      nodeLinks: profile.nodeLinks ?? '',
+      yamlContent: '',
+      yamlFileName: '',
+      hasExistingYaml: profile.kind === 'yaml'
     });
   }
 
   function closeEditor() {
     setValidationError('');
     setEditor(null);
+  }
+
+  async function handleYamlFileSelected(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !editor) return;
+    if (file.size > 1_500_000) {
+      setValidationError('YAML 配置文件大小不能超过 1.5 MB');
+      return;
+    }
+    try {
+      const content = await file.text();
+      if (!content.trim()) {
+        setValidationError('所选 YAML 文件为空');
+        return;
+      }
+      const inferredName = file.name.replace(/\.(ya?ml|txt)$/i, '').slice(0, 60);
+      setValidationError('');
+      setEditor({
+        ...editor,
+        name: editor.name.trim() ? editor.name : inferredName || '本地配置',
+        yamlContent: content,
+        yamlFileName: file.name
+      });
+    } catch {
+      setValidationError('无法读取所选 YAML 文件');
+    }
   }
 
   async function submitEditor(event: React.FormEvent) {
@@ -139,7 +196,17 @@ export function SubscriptionTab({
     const shouldActivate = !editor.id || !hasMatchedActiveProfile || editor.id === activeProfileId;
     if (editor.kind === 'url') {
       const url = editor.url.trim();
-      if (!validSubscriptionURL(url)) {
+      const urlKind = classifySubscriptionURL(url);
+      if (urlKind === 'invalid') {
+        setValidationError('请填写有效的订阅地址');
+        return;
+      }
+      if (urlKind === 'local-or-http') {
+        if (!editor.allowLocal || !validLocalSubscriptionURL(url)) {
+          setValidationError('本地/内网或 HTTP 订阅需勾选下方确认框后方可保存');
+          return;
+        }
+      } else if (!validSubscriptionURL(url)) {
         setValidationError('请填写有效的 HTTPS 订阅地址');
         return;
       }
@@ -150,12 +217,33 @@ export function SubscriptionTab({
           name,
           kind: 'url',
           url,
+          allowLocal: urlKind === 'local-or-http' ? true : undefined,
           activate: shouldActivate
         });
         if (ok) setEditor(null);
       } else {
         onSave({ subscriptionUrl: url });
         setEditor(null);
+      }
+      return;
+    }
+
+    if (editor.kind === 'yaml') {
+      const yamlContent = editor.yamlContent.trim();
+      if (!yamlContent && !editor.hasExistingYaml) {
+        setValidationError('请选择本地 Clash YAML 配置文件');
+        return;
+      }
+      setValidationError('');
+      if (onSaveProfile) {
+        const ok = await onSaveProfile({
+          id: editor.id,
+          name,
+          kind: 'yaml',
+          ...(yamlContent ? { yamlContent } : {}),
+          activate: shouldActivate
+        });
+        if (ok) setEditor(null);
       }
       return;
     }
@@ -177,6 +265,9 @@ export function SubscriptionTab({
       if (ok) setEditor(null);
     }
   }
+
+  const editorUrlKind = editor?.kind === 'url' ? classifySubscriptionURL(editor.url) : 'invalid';
+  const showLocalConfirm = editor?.kind === 'url' && (editorUrlKind === 'local-or-http' || editor.allowLocal);
 
   return (
     <div className="settings-tab-stack settings-subscription-tab">
@@ -209,6 +300,18 @@ export function SubscriptionTab({
               >
                 粘贴节点
               </button>
+              <button
+                type="button"
+                className={editor.kind === 'yaml' ? 'active' : undefined}
+                aria-pressed={editor.kind === 'yaml'}
+                disabled={busy}
+                onClick={() => {
+                  setValidationError('');
+                  setEditor({ ...editor, kind: 'yaml' });
+                }}
+              >
+                本地 YAML
+              </button>
             </div>
           </div>
 
@@ -221,7 +324,13 @@ export function SubscriptionTab({
                 type="text"
                 autoComplete="off"
                 maxLength={60}
-                placeholder={editor.kind === 'url' ? '例如：主力订阅' : '例如：自建节点'}
+                placeholder={
+                  editor.kind === 'url'
+                    ? '例如：主力订阅'
+                    : editor.kind === 'yaml'
+                      ? '例如：本地 Clash 配置'
+                      : '例如：自建节点'
+                }
                 value={editor.name}
                 disabled={busy}
                 onChange={(event) => {
@@ -232,22 +341,73 @@ export function SubscriptionTab({
             </label>
 
             {editor.kind === 'url' ? (
-              <label className="field settings-subscription-field">
-                <span>订阅地址</span>
-                <input
-                  name="subscription-url"
-                  type="text"
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="https://..."
-                  value={editor.url}
-                  disabled={busy}
-                  onChange={(event) => {
-                    setValidationError('');
-                    setEditor({ ...editor, url: event.target.value });
-                  }}
-                />
-              </label>
+              <>
+                <label className="field settings-subscription-field">
+                  <span>订阅地址</span>
+                  <input
+                    name="subscription-url"
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="https://... 或本机/局域网订阅地址"
+                    value={editor.url}
+                    disabled={busy}
+                    onChange={(event) => {
+                      const nextUrl = event.target.value;
+                      setValidationError('');
+                      setEditor({
+                        ...editor,
+                        url: nextUrl,
+                        allowLocal: classifySubscriptionURL(nextUrl) === 'public-https' ? false : editor.allowLocal
+                      });
+                    }}
+                  />
+                </label>
+                {showLocalConfirm && (
+                  <label className="subscription-local-confirm">
+                    <input
+                      type="checkbox"
+                      checked={editor.allowLocal}
+                      disabled={busy}
+                      onChange={(event) => {
+                        setValidationError('');
+                        setEditor({ ...editor, allowLocal: event.target.checked });
+                      }}
+                    />
+                    <span>确认允许访问本机 / 局域网 / HTTP 订阅地址（仅用于受信任的本地或自托管服务）</span>
+                  </label>
+                )}
+              </>
+            ) : editor.kind === 'yaml' ? (
+              <div className="field settings-subscription-field">
+                <span>Clash / Mihomo 配置文件</span>
+                <div className="subscription-yaml-picker">
+                  <input
+                    ref={yamlFileInputRef}
+                    type="file"
+                    accept=".yaml,.yml,text/yaml,text/plain"
+                    className="visually-hidden"
+                    aria-label="选择本地 YAML 配置文件"
+                    disabled={busy}
+                    onChange={(event) => void handleYamlFileSelected(event)}
+                  />
+                  <button
+                    type="button"
+                    className="secondary-button is-compact"
+                    disabled={busy}
+                    onClick={() => yamlFileInputRef.current?.click()}
+                  >
+                    {editor.yamlFileName || editor.hasExistingYaml ? '重新选择 YAML 文件' : '选择本地 YAML 文件'}
+                  </button>
+                  <span className="subscription-yaml-meta">
+                    {editor.yamlFileName
+                      ? `已载入：${editor.yamlFileName}（${Math.max(1, Math.round(editor.yamlContent.length / 1024))} KB）`
+                      : editor.hasExistingYaml
+                        ? '已保留现有本地 YAML 配置，不重新选择可直接修改名称'
+                        : '支持标准 Clash / Mihomo .yaml / .yml 文件，离线导入零网络请求'}
+                  </span>
+                </div>
+              </div>
             ) : (
               <label className="field settings-subscription-field">
                 <span>节点链接</span>
@@ -293,6 +453,14 @@ export function SubscriptionTab({
           <div className="subscription-list-head">
             <span>订阅配置（{profiles.length}）</span>
             <div className="subscription-list-head-actions">
+              <button
+                type="button"
+                className="secondary-button is-compact"
+                disabled={busy}
+                onClick={() => openNewEditor('yaml')}
+              >
+                导入 YAML
+              </button>
               <button
                 type="button"
                 className="secondary-button is-compact"
@@ -344,7 +512,10 @@ export function SubscriptionTab({
                     <div className="subscription-item-main">
                       <div className="subscription-item-title">
                         <strong title={profile.name}>{profile.name}</strong>
-                        <span className="subscription-kind-tag">{profile.kind === 'manual' ? '节点' : '订阅'}</span>
+                        <span className="subscription-kind-tag">
+                          {profile.kind === 'manual' ? '节点' : profile.kind === 'yaml' ? 'YAML' : '订阅'}
+                        </span>
+                        {profile.allowLocal && <span className="subscription-kind-tag">本地/HTTP</span>}
                         {isActive && <span className="subscription-active-tag">当前</span>}
                       </div>
                       <div className="subscription-item-meta">

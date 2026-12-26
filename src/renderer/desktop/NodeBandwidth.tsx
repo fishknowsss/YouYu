@@ -249,13 +249,15 @@ function BandwidthButton({
   ) : (
     reading
   );
+  const showText = current ? !iconOnly : Boolean(testing || reading);
   const button = (
     <button
       type="button"
       className={[
         current ? 'secondary-button current-bandwidth' : 'mac-node-bw node-metric-btn node-bw-btn',
         tone,
-        (testing || reading) && 'has-reading'
+        (testing || reading) && 'has-reading',
+        !current && !showText && 'is-icon-compact'
       ]
         .filter(Boolean)
         .join(' ')}
@@ -266,7 +268,7 @@ function BandwidthButton({
       onClick={() => (testing ? store.cancel() : void store.start(nodeName, currentNode))}
     >
       <BandwidthIcon testing={testing} />
-      {!iconOnly && <span className="node-metric-value">{value || '测带宽'}</span>}
+      {showText && <span className="node-metric-value">{value || '测带宽'}</span>}
     </button>
   );
   if (!iconOnly) return button;

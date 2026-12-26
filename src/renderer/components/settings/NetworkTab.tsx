@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { AppSettingsInput, AppSnapshot, DelayTestTarget, DelayTestTimeoutMs } from '../../../shared/ipc';
 import type { ActionMessage, OperationKind } from '../../actionMessages';
 import { SettingsSegmented, SettingsSwitch } from '../../desktop/SettingsControls';
+import { buildTerminalProxyCommand, copyTextToClipboard, formatCopyAnnouncement } from '../../utils/dialogLightDismiss';
+import { AdvancedNetworkDialog } from './AdvancedNetworkDialog';
+import { KernelToolsDialog } from './KernelToolsDialog';
 
 type NetworkTabProps = {
   snapshot: AppSnapshot;
@@ -49,7 +52,11 @@ export function NetworkTab({
   const [portDirty, setPortDirty] = useState(false);
   const [portError, setPortError] = useState('');
   const [copiedEndpoint, setCopiedEndpoint] = useState('');
+  const [terminalCopyText, setTerminalCopyText] = useState('');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const copyTimerRef = useRef<number | undefined>(undefined);
+  const terminalCopyTimerRef = useRef<number | undefined>(undefined);
   const pendingSavedPortRef = useRef<number | undefined>(undefined);
   const pendingSawBusyRef = useRef(false);
   const prevBusyRef = useRef(busy);
@@ -99,7 +106,12 @@ export function NetworkTab({
     }
   }, [savedPort, savedPortMode, busy, message, portDirty]);
 
-  useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
+  useEffect(() => {
+    return () => {
+      window.clearTimeout(copyTimerRef.current);
+      window.clearTimeout(terminalCopyTimerRef.current);
+    };
+  }, []);
 
   const repairing = busy && operationKind === 'repair';
   const exporting = busy && operationKind === 'export-diagnostics';
@@ -160,16 +172,22 @@ export function NetworkTab({
   }
 
   async function copyEndpoint(endpoint: string) {
-    if (!navigator.clipboard?.writeText) return;
-    try {
-      await navigator.clipboard.writeText(endpoint);
-      setCopiedEndpoint(endpoint);
-      window.clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = window.setTimeout(() => setCopiedEndpoint(''), 1600);
-    } catch {
-      // Clipboard unavailable in restricted environment.
-    }
+    const ok = await copyTextToClipboard(endpoint);
+    if (!ok) return;
+    setCopiedEndpoint(endpoint);
+    window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopiedEndpoint(''), 1600);
   }
+
+  async function copyTerminalCommand(port: number) {
+    const cmd = buildTerminalProxyCommand(port);
+    const ok = await copyTextToClipboard(cmd);
+    setTerminalCopyText(formatCopyAnnouncement(ok, '已复制命令', '复制失败'));
+    window.clearTimeout(terminalCopyTimerRef.current);
+    terminalCopyTimerRef.current = window.setTimeout(() => setTerminalCopyText(''), 2000);
+  }
+
+  const commandPort = running && mixedPort ? mixedPort : savedPort > 0 ? savedPort : 0;
 
   const primaryLanEndpoint = lanEndpoints[0];
   const systemProxyEnabled = snapshot.features.systemProxyEnabled;
@@ -275,16 +293,33 @@ export function NetworkTab({
                 {portError}
               </span>
             ) : (
-              <span>
-                {portMode === 'custom'
-                  ? running && mixedPort
-                    ? `当前监听 :${mixedPort}（推荐 10240–32000）`
-                    : savedPort > 0
-                      ? `固定端口 :${savedPort}（推荐 10240–32000）`
-                      : '推荐 10240–32000，兼容 1024–65535'
-                  : running && mixedPort
-                    ? `当前监听端口 :${mixedPort}`
-                    : '优先在 10240–32000 自动分配'}
+              <span className="settings-lan-inline">
+                <span>
+                  {portMode === 'custom'
+                    ? running && mixedPort
+                      ? `当前 :${mixedPort}`
+                      : savedPort > 0
+                        ? `固定 :${savedPort}`
+                        : '推荐 10240–32000'
+                    : running && mixedPort
+                      ? `当前 :${mixedPort}`
+                      : '优先在 10240–32000 自动分配'}
+                </span>
+                {commandPort > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      className="settings-inline-copy settings-inline-terminal-copy"
+                      title={`复制终端代理环境变量命令（端口 ${commandPort}）`}
+                      onClick={() => void copyTerminalCommand(commandPort)}
+                    >
+                      {terminalCopyText ? terminalCopyText.trim() : '复制终端命令'}
+                    </button>
+                    <span className="visually-hidden" role="status" aria-live="polite">
+                      {terminalCopyText}
+                    </span>
+                  </>
+                )}
               </span>
             )}
           </div>
@@ -390,7 +425,13 @@ export function NetworkTab({
       </div>
 
       <div className="settings-diagnostics-bar">
-        <div className="settings-diagnostics-summary" role="status" aria-live="polite" aria-atomic="true">
+        <div
+          className="settings-diagnostics-summary"
+          title={message.detail || undefined}
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
           {actionStatus ? (
             <span className={`settings-action-status${actionStatusIsError ? ' is-error' : ''}`}>{actionStatus}</span>
           ) : (
@@ -399,6 +440,22 @@ export function NetworkTab({
           <span className="diagnostic-error-count">错误 {snapshot.diagnostics.errorCount ?? 0} 条</span>
         </div>
         <div className="settings-diagnostics-actions">
+          <button
+            type="button"
+            className="secondary-button settings-footer-action settings-action-advanced"
+            disabled={busy}
+            onClick={() => setAdvancedOpen(true)}
+          >
+            高级网络
+          </button>
+          <button
+            type="button"
+            className="secondary-button settings-footer-action settings-action-tools"
+            disabled={busy}
+            onClick={() => setToolsOpen(true)}
+          >
+            日志与规则
+          </button>
           <button
             type="button"
             className="secondary-button settings-footer-action settings-action-repair"
@@ -417,6 +474,15 @@ export function NetworkTab({
           </button>
         </div>
       </div>
+
+      <AdvancedNetworkDialog
+        open={advancedOpen}
+        snapshot={snapshot}
+        busy={busy}
+        onSave={onSave}
+        onClose={() => setAdvancedOpen(false)}
+      />
+      <KernelToolsDialog open={toolsOpen} initialTab="logs" snapshot={snapshot} onClose={() => setToolsOpen(false)} />
     </div>
   );
 }

@@ -13,7 +13,9 @@ type FeatureSettings struct {
 	SystemProxyEnabled               bool   `json:"systemProxyEnabled"`
 	AdBlockEnabled                   bool   `json:"adBlockEnabled"`
 	DNSEnhanced                      bool   `json:"dnsEnhanced"`
+	DNSSystemFallback                bool   `json:"dnsSystemFallback"`
 	SnifferEnabled                   bool   `json:"snifferEnabled"`
+	IPv6Enabled                      bool   `json:"ipv6Enabled"`
 	TUNEnabled                       bool   `json:"tunEnabled"`
 	StrictRouteEnabled               bool   `json:"strictRouteEnabled"`
 	AllowLan                         bool   `json:"allowLan"`
@@ -37,28 +39,32 @@ type SubscriptionUserinfo struct {
 }
 
 type SubscriptionProfile struct {
-	ID        string                `json:"id"`
-	Name      string                `json:"name"`
-	Kind      string                `json:"kind"` // "url" | "manual"
-	URL       string                `json:"url,omitempty"`
-	NodeLinks string                `json:"nodeLinks,omitempty"`
-	Userinfo  *SubscriptionUserinfo `json:"userinfo,omitempty"`
-	UpdatedAt string                `json:"updatedAt,omitempty"`
-	NodeCount int                   `json:"nodeCount,omitempty"`
+	ID          string                `json:"id"`
+	Name        string                `json:"name"`
+	Kind        string                `json:"kind"` // "url" | "manual" | "yaml"
+	URL         string                `json:"url,omitempty"`
+	AllowLocal  bool                  `json:"allowLocal,omitempty"`
+	NodeLinks   string                `json:"nodeLinks,omitempty"`
+	ContentHash string                `json:"contentHash,omitempty"`
+	Userinfo    *SubscriptionUserinfo `json:"userinfo,omitempty"`
+	UpdatedAt   string                `json:"updatedAt,omitempty"`
+	NodeCount   int                   `json:"nodeCount,omitempty"`
 }
 
 type SubscriptionProfileInput struct {
-	ID        string `json:"id,omitempty"`
-	Name      string `json:"name"`
-	Kind      string `json:"kind"`
-	URL       string `json:"url,omitempty"`
-	NodeLinks string `json:"nodeLinks,omitempty"`
-	Activate  bool   `json:"activate,omitempty"`
+	ID          string `json:"id,omitempty"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	URL         string `json:"url,omitempty"`
+	AllowLocal  bool   `json:"allowLocal,omitempty"`
+	NodeLinks   string `json:"nodeLinks,omitempty"`
+	YamlContent string `json:"yamlContent,omitempty"`
+	Activate    bool   `json:"activate,omitempty"`
 }
 
 type UserRule struct {
 	ID        string `json:"id"`
-	Type      string `json:"type"` // "DOMAIN" | "DOMAIN-SUFFIX" | "PROCESS-NAME"
+	Type      string `json:"type"` // "DOMAIN" | "DOMAIN-SUFFIX" | "DOMAIN-KEYWORD" | "IP-CIDR" | "PROCESS-NAME" | "PROCESS-PATH"
 	Value     string `json:"value"`
 	Action    string `json:"action"` // "DIRECT" | "PROXY" | "REJECT"
 	CreatedAt string `json:"createdAt,omitempty"`
@@ -138,21 +144,50 @@ func (s AppSettings) ManualNodeLinks() string {
 	return strings.TrimSpace(active.NodeLinks)
 }
 
+func (s AppSettings) LocalYAMLID() string {
+	active := s.ActiveSubscription()
+	if active == nil || active.Kind != "yaml" {
+		return ""
+	}
+	return strings.TrimSpace(active.ID)
+}
+
+func (s AppSettings) ActiveAllowLocal() bool {
+	active := s.ActiveSubscription()
+	return active != nil && active.Kind == "url" && active.AllowLocal
+}
+
 func (s AppSettings) HasActiveSource() bool {
-	return strings.TrimSpace(s.SubscriptionURL) != "" || s.ManualNodeLinks() != ""
+	return strings.TrimSpace(s.SubscriptionURL) != "" || s.ManualNodeLinks() != "" || s.LocalYAMLID() != ""
 }
 
 func (s AppSettings) EffectiveSourceKey() string {
-	if active := s.ActiveSubscription(); active != nil && active.Kind == "manual" && strings.TrimSpace(active.NodeLinks) != "" {
-		return "manual:" + active.ID
+	if active := s.ActiveSubscription(); active != nil {
+		if active.Kind == "manual" && strings.TrimSpace(active.NodeLinks) != "" {
+			return "manual:" + active.ID
+		}
+		if active.Kind == "yaml" && strings.TrimSpace(active.ID) != "" {
+			return "yaml:" + active.ID
+		}
 	}
 	return strings.TrimSpace(s.SubscriptionURL)
 }
 
 func (s AppSettings) EffectiveSourceFingerprint() string {
-	if active := s.ActiveSubscription(); active != nil && active.Kind == "manual" && strings.TrimSpace(active.NodeLinks) != "" {
-		sum := sha256.Sum256([]byte(strings.TrimSpace(active.NodeLinks)))
-		return "manual:" + active.ID + ":" + hex.EncodeToString(sum[:])
+	if active := s.ActiveSubscription(); active != nil {
+		if active.Kind == "manual" && strings.TrimSpace(active.NodeLinks) != "" {
+			sum := sha256.Sum256([]byte(strings.TrimSpace(active.NodeLinks)))
+			return "manual:" + active.ID + ":" + hex.EncodeToString(sum[:])
+		}
+		if active.Kind == "yaml" && strings.TrimSpace(active.ID) != "" {
+			return "yaml:" + active.ID + ":" + strings.TrimSpace(active.ContentHash)
+		}
+		if active.Kind == "url" && strings.TrimSpace(active.URL) != "" {
+			if active.AllowLocal {
+				return "url:local:" + strings.TrimSpace(active.URL)
+			}
+			return "url:" + strings.TrimSpace(active.URL)
+		}
 	}
 	if u := strings.TrimSpace(s.SubscriptionURL); u != "" {
 		return "url:" + u
@@ -199,6 +234,10 @@ func cloneSubscriptionProfiles(in []SubscriptionProfile) []SubscriptionProfile {
 type AppSettingsInput struct {
 	SystemProxyEnabled               *bool          `json:"systemProxyEnabled,omitempty"`
 	AdBlockEnabled                   *bool          `json:"adBlockEnabled,omitempty"`
+	DNSEnhanced                      *bool          `json:"dnsEnhanced,omitempty"`
+	DNSSystemFallback                *bool          `json:"dnsSystemFallback,omitempty"`
+	SnifferEnabled                   *bool          `json:"snifferEnabled,omitempty"`
+	IPv6Enabled                      *bool          `json:"ipv6Enabled,omitempty"`
 	TUNEnabled                       *bool          `json:"tunEnabled,omitempty"`
 	AllowLan                         *bool          `json:"allowLan,omitempty"`
 	CustomMixedPort                  *int           `json:"customMixedPort,omitempty"`
@@ -455,6 +494,38 @@ type OperationRequest struct {
 type DiagnosticExportPayload struct {
 	Text  string `json:"text"`
 	Count int    `json:"count"`
+}
+
+type KernelLogEntry struct {
+	Seq     uint64 `json:"seq"`
+	At      string `json:"at"`
+	Level   string `json:"level"`
+	Message string `json:"message"`
+}
+
+type KernelLogsSnapshot struct {
+	Level   string           `json:"level"`
+	Entries []KernelLogEntry `json:"entries"`
+}
+
+type RuleMatchInput struct {
+	Target      string `json:"target"`
+	Process     string `json:"process,omitempty"`
+	ProcessPath string `json:"processPath,omitempty"`
+}
+
+type RuleMatchResult struct {
+	Target       string   `json:"target"`
+	Mode         string   `json:"mode"`
+	RuleProfile  string   `json:"ruleProfile"`
+	Matched      bool     `json:"matched"`
+	RuleType     string   `json:"ruleType"`
+	RulePayload  string   `json:"rulePayload,omitempty"`
+	Policy       string   `json:"policy"`
+	ResolvedNode string   `json:"resolvedNode,omitempty"`
+	Chain        []string `json:"chain"`
+	Source       string   `json:"source"`
+	Note         string   `json:"note,omitempty"`
 }
 
 type RuntimePorts struct {

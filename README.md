@@ -10,8 +10,8 @@
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/mac/easy-light.webp" alt="浅色简洁视图，点击中央按钮启动代理"><br><b>简洁视图</b>　用一个按钮完成连接与停止。</td>
-<td width="50%"><img src="docs/screenshots/mac/easy-dark.webp" alt="深色简洁视图，点击中央按钮启动代理"><br><b>简洁视图</b>　深色外观跟随系统切换。</td>
+<td width="50%"><img src="docs/screenshots/mac/easy-light.webp" alt="浅色简洁视图，点击中央按钮启动代理"><br><b>简洁视图</b>　首启直填订阅或一键识别剪贴板，已连接态轻量展示当前出口与延迟。</td>
+<td width="50%"><img src="docs/screenshots/mac/easy-dark.webp" alt="深色简洁视图，点击中央按钮启动代理"><br><b>简洁视图</b>　深色外观跟随系统切换，悬停轻提示启停操作。</td>
 </tr>
 <tr>
 <td width="50%"><img src="docs/screenshots/mac/home-light.webp" alt="浅色专业视图首页，显示连接路径、出口网络、代理模式、实时流量和诊断"><br><b>首页</b>　连接路径、出口网络、流量与诊断一屏呈现。</td>
@@ -22,8 +22,8 @@
 <td width="50%"><img src="docs/screenshots/mac/nodes-dark.webp" alt="深色节点列表，按延迟排序并支持星标收藏与测速"><br><b>节点</b>　保留当前选择，快速比较线路与套餐流量。</td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/screenshots/mac/connections-light.webp" alt="浅色实时连接页，显示活动连接、命中规则与出口节点"><br><b>连接</b>　按需查看实时连接、规则命中与速率，支持单条或全部断开。</td>
-<td width="50%"><img src="docs/screenshots/mac/connections-dark.webp" alt="深色实时连接页，显示活动连接、命中规则与出口节点"><br><b>连接</b>　切走或隐藏主窗自动停止轮询，零后台开销。</td>
+<td width="50%"><img src="docs/screenshots/mac/connections-light.webp" alt="浅色实时连接页，显示活动连接、命中规则与出口节点"><br><b>连接</b>　按列头排序、点击展开完整连接详情，直观查看 AI 自动避坑与 6 类自定义规则。</td>
+<td width="50%"><img src="docs/screenshots/mac/connections-dark.webp" alt="深色实时连接页，显示活动连接、命中规则与出口节点"><br><b>连接</b>　切走或隐藏主窗自动停止轮询，支持离线规则命中测试。</td>
 </tr>
 <tr>
 <td width="50%"><img src="docs/screenshots/mac/test-light.webp" alt="浅色连通性测试页面，列出目标网站和耗时"><br><b>测试</b>　检查出口、耗时和目标网站。</td>
@@ -34,8 +34,8 @@
 <td width="50%"><img src="docs/screenshots/mac/pet-dark.webp" alt="深色桌宠页面，展示小鱿鱼动作"><br><b>桌宠</b>　桌面陪伴与代理状态保持独立。</td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/screenshots/mac/settings-light.webp" alt="浅色设置页面，管理订阅、刷新和网络选项"><br><b>设置</b>　订阅、刷新、TUN 和云服务各自清晰。</td>
-<td width="50%"><img src="docs/screenshots/mac/settings-dark.webp" alt="深色设置页面，管理订阅、刷新和网络选项"><br><b>设置</b>　云服务按需开启，本地功能无需登记。</td>
+<td width="50%"><img src="docs/screenshots/mac/settings-light.webp" alt="浅色设置页面，管理订阅、刷新和网络选项"><br><b>设置</b>　支持多订阅、本地 YAML 导入、复制终端命令与高级网络选项。</td>
+<td width="50%"><img src="docs/screenshots/mac/settings-dark.webp" alt="深色设置页面，管理订阅、刷新和网络选项"><br><b>设置</b>　纯本机运行零遥测，内置实时内核日志与规则命中测试。</td>
 </tr>
 </table>
 
@@ -50,19 +50,27 @@
 | macOS 14+ Apple Silicon | [下载 YouYu 2.3.10](https://dl.fishknowsss.com/v2.3.10/YouYu-2.3.10-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.3.10/YouYu-2.3.10-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.3.10) |
 <!-- /published -->
 
-Mac 版适用于 Apple Silicon（ARM64），打开 DMG 后拖入“应用程序”。未做 Apple 公证，macOS 15+ 首次打开若提示无法验证或已损坏，可在「系统设置 → 隐私与安全性」点击“仍要打开”，或在终端运行：
+**macOS（Apple Silicon，macOS 14+）2 步安装与放行**（未做 Apple 公证）：
+
+1. 打开 DMG，将 `YouYu.app` 拖入「应用程序」。
+2. 首次打开若系统提示无法验证或已损坏，前往「系统设置 → 隐私与安全性」点击「仍要打开」，或在终端运行：
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/YouYu.app
 ```
 
-Windows 版适用于 Intel 或 AMD 的 x86-64 电脑，运行 EXE 安装到当前用户目录；安装包无商业代码签名，若 SmartScreen 提示未知发布者，选择“更多信息 → 仍要运行”即可。后续版本可在软件内更新。
+**Windows（10 / 11 x64）2 步安装与放行**（无商业代码签名）：
+
+1. 运行安装程序（安装到当前用户目录，无需提前配置运行环境）。
+2. 若 Windows Defender SmartScreen 提示未知发布者，点击「更多信息 → 仍要运行」即可继续。
+
+每个正式版本均随附 `SHA256SUMS.txt` 与 Ed25519 签名更新清单，后续版本可在软件内验证后直接更新。
 
 ## 第一次连接
 
-1. 在窗口顶部切到专业视图，打开“设置”，粘贴订阅地址并保存。
-2. 回到首页，选择“规则”，点“启动代理”。如果系统请求修改网络配置，请核对发起应用。Mac 的 TUN 另需授权。
-3. 访问不顺时，到“节点”里点“全部测速”，换个节点，再到“测试”里检查目标网站。需要获取最新节点时，点“更新订阅”。
+1. 首次启动默认进入**简洁视图**：直接粘贴 HTTPS 订阅地址（或点「识别剪贴板」自动读取），点「保存并连接」即可启动；也可点「粘贴节点」导入单节点链接。需要多订阅、本机/局域网订阅或导入本地 Clash YAML 配置时，切到专业视图进入「设置 → 订阅」。
+2. 连接后默认使用智能规则与全自动「AI 避坑」分流（主节点位于香港等 AI 受限区时自动从非受限节点择优承接 AI 流量）。如果系统请求修改网络配置，请核对发起应用；Mac 开启 TUN 另需授权。
+3. 访问不顺时，在「节点」页点「全部测速」换选线路或切换顶部「自动节点」，在「连接」页查看命中规则与 AI 避坑实际出口，或在「测试」页检查目标网站。开发者可在「设置 → 网络与高级」复制终端代理命令、调整高级网络开关，或打开「日志与规则」离线验证规则命中。
 
 关闭窗口后，代理可以继续运行。用菜单栏或系统托盘切换节点、启停代理或隐藏桌宠。双击小鱿鱼可打开主窗口。
 
@@ -83,11 +91,11 @@ Mac 在本次开机内复用同一版本的已授权服务，重启系统或更�
 </details>
 
 <details>
-<summary>本机设置和云端配置有什么区别？</summary>
+<summary>纯本机运行与全自动「AI 避坑」是如何工作的？</summary>
 
-默认无需登记，订阅保存在本机。需要使用云服务时，在专业视图左下角连续点击版本号 7 次，打开云服务面板。启用后可管理身份和设备、同步订阅与配置、上报用量并接收通知。
+YouYu 纯本机运行，零账号登记、零云端上报、零遥测，所有订阅、自定义规则与流量统计仅保存在本机数据目录中。
 
-云端提供的订阅和规则在设置页只读。获得编辑权限后，在“云服务”中打开“云端配置”修改。停用后恢复本机设置，保留原身份和待报用量，停用期间的用量只记在本机。软件更新独立工作。
+智能规则模式默认对 OpenAI / Claude / Gemini 启用全自动「AI 避坑」：当主出口位于香港、澳门、中国大陆、俄罗斯等 AI 受限地区时，自动从当前订阅的非受限节点中择优最快节点承接 AI 流量；主节点本身位于可用地区时则直接复用主节点，零手动配置。可在「连接」页实时查看 AI 流量实际命中的出口节点，也可在「日志与规则」里离线验证任意域名的命中策略链。
 
 </details>
 
@@ -95,7 +103,7 @@ Mac 在本次开机内复用同一版本的已授权服务，重启系统或更�
 <summary>如何理解测速和用量</summary>
 
 - 节点旁的往返箭头只测该节点。默认探测两个目标，内核会为每个目标再次发起请求，测量复用连接时的响应时间。配置单个目标后只探测该目标。全部测速覆盖当前订阅的可用候选节点，切换筛选不会缩小批次。停止后保留上一轮完整结果。
-- “测试”页检查网站能否通过当前线路访问。单独重试只检查所选网站。自动选点会优先复用近期成绩，必要时分批探测。后台健康检查不下载带宽样本。
+- “测试”页检查网站能否通过当前线路访问。单独重试只检查所选网站。自动节点会优先复用近期成绩，必要时分批探测。后台健康检查不下载带宽样本。
 - “测带宽”通过选定的 Mihomo 出站向 Cloudflare 发起一次 HTTPS 下载，不切换节点或关闭其他连接。首页和测试页测当前策略实际选中的出站，节点行可指定其他节点。默认总时限 4 秒，最多下载 10 MB 正文。速率用首块之后的有效字节和经过时间换算，单位为 Mbps。建连、TLS 和首块等待占用时间预算，不算入有效测速时长。
 - 单连接结果受当时的拥塞、出口到 Cloudflare 的路径及服务器负载影响。高速线路可能很快耗尽样本，慢速线路可能来不及取得有效数据。结果只代表本次下载，测速会与其他应用共享带宽。
 - 测试内容和连接开销会计入内核总流量，套餐扣费以服务商为准。节点历史按采样时可确认的线路归类，直连和无法确定具体出站的均衡组只计总量，指定其他节点测速不会单独拆账。地图起点是固定的区域示意，不能用来判断设备位置。
@@ -106,7 +114,7 @@ Mac 在本次开机内复用同一版本的已授权服务，重启系统或更�
 <summary>连接、订阅刷新与故障排查</summary>
 
 - 本次运行内重连可复用刚更新的订阅。首次连接会尝试获取新内容，失败时保留上次可用副本。正在连接时可再次点击电源键取消。已连接时取消订阅更新会保留现有连接。
-- 自动选择优先使用最近一分钟测得的可用结果，必要时分批测速。手选节点会取消自动选择。使用内置规则和自动选点时，GitHub 发布文件持续下载缓慢，后续下载连接可尝试同组其他可用节点。原连接会继续传输。
+- 自动节点优先使用最近一分钟测得的可用结果，必要时分批测速。手选节点会取消自动选择。使用内置规则和自动节点时，GitHub 发布文件持续下载缓慢，后续下载连接可尝试同组其他可用节点。原连接会继续传输。
 - 在设置中点击“修复”可检查当前连接。仍有问题时请导出诊断，检查并移除个人信息后再反馈。安全漏洞请按[安全策略](.github/SECURITY.md)私下报告。
 
 </details>
@@ -148,10 +156,10 @@ npm run build
 | `npm run test:hibernate` | 主窗休眠、唤回和桌宠释放 |
 | `npm run test:product` | Windows 正式入口与进程树采样，Mac 业务协议、内核、临时签名更新及回退 |
 | `npm run typecheck`、`npm run lint`、`npm run vet` | 类型、脚本和 Go 静态检查 |
-| `npm run test:worker`、`npm run typecheck:worker` | 可选云服务的本地测试 |
+| `npm run test:worker`、`npm run typecheck:worker` | 边缘下载代理与官网 Worker 本地测试 |
 | `npm run site:build`、`npm run validate:repo` | 生成官网与演示，核对已发布版本、接口清单及仓库 |
 
-原生应用和构建脚本位于 [native/mygo](native/mygo)，业务代码位于 [internal/biz](native/mygo/internal/biz)，共享前端位于 [src](src)。[site](site) 只包含官网模板和无真实用户数据的演示。Cloudflare Workers 独立维护在 [cloudflare/](cloudflare)：[cloudflare/youyu-traffic](cloudflare/youyu-traffic) 为可选云服务与管理后台，[cloudflare/youyu-download](cloudflare/youyu-download) 为安装包、更新描述与规则集边缘下载代理（`dl.fishknowsss.com`），[cloudflare/youyu-site](cloudflare/youyu-site) 为主官网静态资源部署配置（`youyu.fishknowsss.com`）。
+原生应用和构建脚本位于 [native/mygo](native/mygo)，业务代码位于 [internal/biz](native/mygo/internal/biz)，共享前端位于 [src](src)。[site](site) 只包含官网模板和无真实用户数据的演示。Cloudflare Workers 独立维护在 [cloudflare/](cloudflare)：[cloudflare/youyu-download](cloudflare/youyu-download) 为安装包、更新描述与规则集边缘下载代理（`dl.fishknowsss.com`），[cloudflare/youyu-site](cloudflare/youyu-site) 为主官网静态资源部署配置（`youyu.fishknowsss.com`）。
 
 维护时阅读 [工程约定](AGENTS.md)、[进度与交接](LOG.md) 和 [发布检查清单](docs/release-packaging.md)。请先脱敏诊断内容，不要公开订阅、身份凭据和私人数据。安全问题按 [SECURITY.md](.github/SECURITY.md) 处理。
 

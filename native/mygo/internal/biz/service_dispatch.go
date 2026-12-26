@@ -639,6 +639,40 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		defer done()
 		result, err = s.removeUserRule(opCtx, id)
 
+	case "getKernelLogs":
+		var afterSeq uint64
+		if len(args) == 1 && len(args[0]) > 0 && string(args[0]) != "null" {
+			if err = json.Unmarshal(args[0], &afterSeq); err != nil {
+				return nil, errors.New("日志序号无效")
+			}
+		}
+		result = s.kernelLogs.Snapshot(afterSeq)
+
+	case "setKernelLogLevel":
+		var level string
+		if len(args) != 1 || json.Unmarshal(args[0], &level) != nil {
+			return nil, errors.New("日志级别无效")
+		}
+		norm := normalizeKernelLogLevel(level)
+		s.mihomo.mu.Lock()
+		s.mihomo.logLevel = norm
+		s.mihomo.mu.Unlock()
+		if err = s.mihomo.SetLogLevel(ctx, norm); err == nil {
+			result = s.kernelLogs.SetLevel(norm)
+		}
+
+	case "testRuleMatch":
+		if len(args) != 1 {
+			return nil, errors.New("缺少规则测试参数")
+		}
+		var in RuleMatchInput
+		if err = json.Unmarshal(args[0], &in); err != nil {
+			return nil, errors.New("规则测试参数无效")
+		}
+		opCtx, done := s.withOperation(ctx, nil)
+		defer done()
+		result, err = s.testRuleMatch(opCtx, in)
+
 	case "setOpenAtLogin":
 		if len(args) != 1 || (string(args[0]) != "true" && string(args[0]) != "false") {
 			return nil, errors.New("开机自启动参数无效")
@@ -792,10 +826,15 @@ func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, err
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-	if changed {
+	aiChanged, _ := s.mihomo.syncAIRoute(ctx, groups, name)
+	if changed || aiChanged {
 		s.clearNetworkOverview()
 		if updatedSettings.CloseConnectionsOnNodeSwitch {
-			_ = s.mihomo.CloseGroupConnections(ctx, s.switchCloseTargets(groups, prevNode)...)
+			targets := s.switchCloseTargets(groups, prevNode)
+			if aiChanged {
+				targets = append(targets, aiGroupName)
+			}
+			_ = s.mihomo.CloseGroupConnections(ctx, targets...)
 			_ = s.mihomo.FlushDNSCache(ctx)
 		}
 	}
@@ -817,6 +856,7 @@ type settingsDiff struct {
 	tunnel          bool
 	rules           bool
 	adBlock         bool
+	networkCore     bool
 	proxy           bool
 	lan             bool
 	port            bool
@@ -831,11 +871,15 @@ type settingsDiff struct {
 // per plan from the latest effective settings.
 func compareSettings(before, after *AppSettings, subURLInput bool) settingsDiff {
 	return settingsDiff{
-		source:          before.EffectiveSourceFingerprint() != after.EffectiveSourceFingerprint(),
-		subURLInput:     subURLInput,
-		tunnel:          before.TUNEnabled != after.TUNEnabled,
-		rules:           before.RuleProfile != after.RuleProfile,
-		adBlock:         before.AdBlockEnabled != after.AdBlockEnabled && (before.RuleProfile == "ruleset" || after.RuleProfile == "ruleset"),
+		source:      before.EffectiveSourceFingerprint() != after.EffectiveSourceFingerprint(),
+		subURLInput: subURLInput,
+		tunnel:      before.TUNEnabled != after.TUNEnabled,
+		rules:       before.RuleProfile != after.RuleProfile,
+		adBlock:     before.AdBlockEnabled != after.AdBlockEnabled && (before.RuleProfile == "ruleset" || after.RuleProfile == "ruleset"),
+		networkCore: before.DNSEnhanced != after.DNSEnhanced ||
+			before.DNSSystemFallback != after.DNSSystemFallback ||
+			before.SnifferEnabled != after.SnifferEnabled ||
+			before.IPv6Enabled != after.IPv6Enabled,
 		proxy:           before.SystemProxyEnabled != after.SystemProxyEnabled,
 		lan:             before.AllowLan != after.AllowLan,
 		port:            before.CustomMixedPort != after.CustomMixedPort,
@@ -851,15 +895,15 @@ func compareSettings(before, after *AppSettings, subURLInput bool) settingsDiff 
 }
 
 func (d settingsDiff) needsReload() bool {
-	return d.source || d.rules || d.adBlock || d.tunnel || d.lan
+	return d.source || d.rules || d.adBlock || d.networkCore || d.tunnel || d.lan
 }
 
 func (d settingsDiff) networkChanged() bool {
-	return d.source || d.rules || d.tunnel || d.lan || d.port || d.mode || d.selection
+	return d.source || d.rules || d.networkCore || d.tunnel || d.lan || d.port || d.mode || d.selection
 }
 
 func (d settingsDiff) shouldNotifyDesktop() bool {
-	return d.desktopUI || d.lan || d.port || d.proxy || d.adBlock
+	return d.desktopUI || d.lan || d.port || d.proxy || d.adBlock || d.networkCore
 }
 
 func (d settingsDiff) shouldCancelSubscription() bool {
@@ -926,6 +970,10 @@ func isPureLocalPreferenceInput(in AppSettingsInput, intent string) bool {
 		in.RuleProfile == nil &&
 		in.SystemProxyEnabled == nil &&
 		in.AdBlockEnabled == nil &&
+		in.DNSEnhanced == nil &&
+		in.DNSSystemFallback == nil &&
+		in.SnifferEnabled == nil &&
+		in.IPv6Enabled == nil &&
 		in.TUNEnabled == nil &&
 		in.AllowLan == nil &&
 		in.CustomMixedPort == nil
@@ -1041,9 +1089,9 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 
 	var response *subscriptionResponse
 	var err error
-	if plan.wasRunning && !plan.diff.port && plan.diff.source && plan.next.ManualNodeLinks() == "" && plan.next.SubscriptionURL != "" {
+	if plan.wasRunning && !plan.diff.port && plan.diff.source && plan.next.ManualNodeLinks() == "" && plan.next.LocalYAMLID() == "" && plan.next.SubscriptionURL != "" {
 		first, address := plan.prev.EffectiveSourceFingerprint(), plan.next.SubscriptionURL
-		response, err = s.fetchSubscriptionLocked(ctx, address)
+		response, err = s.fetchSubscriptionLocked(ctx, address, plan.next.ActiveAllowLocal())
 		if err != nil {
 			return AppSnapshot{}, err
 		}
@@ -1218,9 +1266,16 @@ func (s *Service) executeSettingsPlanLocked(ctx context.Context, plan *settingsP
 		if err == nil {
 			err = commit()
 		}
-		if err == nil && plan.diff.selection && plan.next.CloseConnectionsOnNodeSwitch {
-			_ = s.mihomo.CloseGroupConnections(ctx, s.switchCloseTargets(nil, prevNode)...)
-			_ = s.mihomo.FlushDNSCache(ctx)
+		if err == nil && plan.diff.selection {
+			aiChanged, _ := s.mihomo.syncAIRoute(ctx, nil, "")
+			if plan.next.CloseConnectionsOnNodeSwitch {
+				targets := s.switchCloseTargets(nil, prevNode)
+				if aiChanged {
+					targets = append(targets, aiGroupName)
+				}
+				_ = s.mihomo.CloseGroupConnections(ctx, targets...)
+				_ = s.mihomo.FlushDNSCache(ctx)
+			}
 		}
 		if err != nil {
 			rollbackCtx, done := context.WithTimeout(context.Background(), 5*time.Second)

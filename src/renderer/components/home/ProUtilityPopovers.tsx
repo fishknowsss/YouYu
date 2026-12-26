@@ -11,6 +11,7 @@ import {
   resolveConnectionExit
 } from '../../utils/connection';
 import { NodeNameWithFlag } from '../FlagIcon';
+import { KernelToolsDialog } from '../settings/KernelToolsDialog';
 
 type UtilityPopoverKind = 'connections' | 'diagnostics' | null;
 
@@ -85,6 +86,7 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
   const failed = snapshot.status === 'failed';
 
   const [activePopover, setActivePopover] = useState<UtilityPopoverKind>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const utilityBarRef = useRef<HTMLDivElement>(null);
   const connectionsPopoverRef = useRef<HTMLDivElement>(null);
   const diagnosticsPopoverRef = useRef<HTMLDivElement>(null);
@@ -396,6 +398,16 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
             <span className={`diagnostic-error-count${errorCount > 0 ? ' is-issue' : ''}`}>错误 {errorCount} 条</span>
           </div>
           <div className="pro-popover-actions">
+            <button
+              type="button"
+              className="secondary-button pro-popover-link"
+              onClick={() => {
+                setActivePopover(null);
+                setToolsOpen(true);
+              }}
+            >
+              日志与规则
+            </button>
             {diagnosticMessage?.repairable !== false && (
               <button type="button" className="secondary-button diagnostics-repair" disabled={busy} onClick={onRepair}>
                 一键修复
@@ -418,6 +430,7 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
           {diagnosticMessage && (
             <div className="diagnostics-status" aria-live="polite">
               <p className={diagnosticMessage.tone === 'error' ? 'diagnostics-error' : ''}>{diagnosticMessage.text}</p>
+              {diagnosticMessage.detail && <span className="diagnostics-error-detail">{diagnosticMessage.detail}</span>}
             </div>
           )}
           <div className="diagnostics-log" ref={diagnosticsLogRef} onScroll={updateDiagnosticsTailState}>
@@ -434,6 +447,8 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
           )}
         </div>
       </div>
+
+      <KernelToolsDialog open={toolsOpen} initialTab="logs" snapshot={snapshot} onClose={() => setToolsOpen(false)} />
     </>
   );
 }

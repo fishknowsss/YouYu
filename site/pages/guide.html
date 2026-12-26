@@ -4,23 +4,28 @@
     <article id="start">
       <h3>第一次连接</h3>
       <ol>
-        <li>打开专业视图，进入“设置 → 订阅”。</li>
         <li>
-          新增 URL 订阅，或直接粘贴
-          <code>ss://</code>、<code>vmess://</code>、<code>vless://</code>、<code>trojan://</code>、<code
-            >hysteria2://</code
-          >
-          单节点链接并保存。YouYu 不提供订阅。
+          首次启动默认进入<strong>简洁视图</strong>：直接粘贴 HTTPS
+          订阅地址（或点「识别剪贴板」自动读取），点「保存并连接」即可开始使用；也可点「粘贴节点」快速导入单节点链接。
         </li>
-        <li>回到首页，点“启动代理”。显示已连接后即可使用。</li>
+        <li>
+          需要多订阅、本机/局域网订阅或导入本地 Clash YAML 文件时，切到专业视图进入「设置 → 订阅」管理。YouYu
+          不提供订阅。
+        </li>
+        <li>
+          连接后默认使用智能规则与全自动「AI 避坑」分流（主节点位于香港等 AI 受限区时自动择优可用节点承接 AI 流量）。
+        </li>
       </ol>
       <p>{{start}}</p>
     </article>
     <article id="modes">
       <h3>视图、连接与快捷键</h3>
-      <p>{{modeSwitch}}简洁视图保留一键启停与状态，专业视图提供节点收藏、实时连接查看、连通性测试与分栏设置。</p>
       <p>
-        日常使用选“规则”，按访问目标分流；在“连接”分栏可按需查看实时命中规则与出口节点并一键断开。支持
+        {{modeSwitch}}简洁视图保留一键启停、已连接出口状态胶囊与悬停轻提示，专业视图提供节点收藏、实时连接排查、连通性测试与分栏设置。
+      </p>
+      <p>
+        在「连接」分栏可按列头排序、点击任意长域名展开完整连接详情（含目标
+        IP、策略链与一键复制），并支持按域名、关键词、网段或进程路径配置自定义规则。支持
         <code>Cmd/Ctrl+,</code> 打开设置、<code>Cmd/Ctrl+W</code> 隐藏窗口、<code>Cmd/Ctrl+R</code> 刷新订阅、<code
           >Cmd/Ctrl+1–6</code
         >
@@ -30,13 +35,21 @@
     </article>
     <article id="nodes">
       <h3>某个网站打不开？</h3>
-      <p>连接后到“测试”检查对应站点，点开结果查看耗时、出口和实际线路。节点延迟低，也可能无法访问某个站点。</p>
-      <p>在“节点”里点“全部测速”，按延迟排序，换一个节点后再测。也可以回首页点“自动”。</p>
+      <p>连接后到「测试」检查对应站点，点开结果查看耗时、出口和实际线路。节点延迟低，也可能无法访问某个站点。</p>
+      <p>
+        在「节点」页点「全部测速」按延迟排序换选线路，或点击顶部「自动节点」自动择优；AI 流量会自动避开受限地区节点。
+      </p>
     </article>
     <article id="network">
-      <h3>代理和网络修复</h3>
-      <p>需要接管不使用系统代理的应用时，在设置中开启 TUN，首次使用按系统提示完成授权。</p>
-      <p>{{repairGuide}}</p>
+      <h3>代理、终端命令与高级网络</h3>
+      <p>
+        在「设置 → 网络与高级」可一键复制带 <code>NO_PROXY</code> 的终端代理命令；需要接管不走系统代理的应用时可开启
+        TUN（首次按系统提示授权）。
+      </p>
+      <p>
+        点击底栏「高级网络」可按需开关 IPv6、Fake-IP 逃生开关、Sniffer 与系统 DNS
+        回退；点「日志与规则」可离线测试任意域名规则命中或查看实时内核日志。{{repairGuide}}
+      </p>
       <p>需要帮助时，导出诊断并在 <a href="https://github.com/fishknowsss/YouYu/issues">GitHub 反馈问题</a>。</p>
     </article>
     <article id="pet">
@@ -51,8 +64,8 @@
       <h3>更新、放行与回退</h3>
       <p>在设置中检查更新。{{updateGuide}}</p>
       <p>
-        macOS 15+ 首次打开若被拦截，可在「系统设置 → 隐私与安全性」放行，或运行
-        <code>xattr -dr com.apple.quarantine /Applications/YouYu.app</code>。
+        因未做商业代码签名与公证：macOS 首次被拦截时，在「系统设置 →
+        隐私与安全性」点「仍要打开」或在终端执行放行命令；Windows 遇 SmartScreen 提示时，点「更多信息 → 仍要运行」即可。
       </p>
       <a href="https://github.com/fishknowsss/YouYu#upgrade">备份和回退说明 ↗</a>
     </article>

@@ -177,8 +177,10 @@ type persistedSettings struct {
 	PetWindow                        *PetWindowPosition    `json:"petWindow,omitempty"`
 	SystemProxyEnabled               *bool                 `json:"systemProxyEnabled,omitempty"`
 	AdBlockEnabled                   *bool                 `json:"adBlockEnabled,omitempty"`
-	DNSEnhanced                      bool                  `json:"dnsEnhanced"`
-	SnifferEnabled                   bool                  `json:"snifferEnabled"`
+	DNSEnhanced                      *bool                 `json:"dnsEnhanced,omitempty"`
+	DNSSystemFallback                bool                  `json:"dnsSystemFallback,omitempty"`
+	SnifferEnabled                   *bool                 `json:"snifferEnabled,omitempty"`
+	IPv6Enabled                      bool                  `json:"ipv6Enabled,omitempty"`
 	TUNEnabled                       bool                  `json:"tunEnabled"`
 	StrictRouteEnabled               bool                  `json:"strictRouteEnabled"`
 	AllowLan                         bool                  `json:"allowLan"`
@@ -303,6 +305,18 @@ func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
 	}
 	if in.AdBlockEnabled != nil {
 		cur.AdBlockEnabled = *in.AdBlockEnabled
+	}
+	if in.DNSEnhanced != nil {
+		cur.DNSEnhanced = *in.DNSEnhanced
+	}
+	if in.DNSSystemFallback != nil {
+		cur.DNSSystemFallback = *in.DNSSystemFallback
+	}
+	if in.SnifferEnabled != nil {
+		cur.SnifferEnabled = *in.SnifferEnabled
+	}
+	if in.IPv6Enabled != nil {
+		cur.IPv6Enabled = *in.IPv6Enabled
 	}
 	if in.TUNEnabled != nil {
 		cur.TUNEnabled = *in.TUNEnabled
@@ -433,7 +447,8 @@ func profilesEqual(a, b []SubscriptionProfile) bool {
 	}
 	for i := range a {
 		if a[i].ID != b[i].ID || a[i].Name != b[i].Name || a[i].Kind != b[i].Kind ||
-			a[i].URL != b[i].URL || a[i].NodeLinks != b[i].NodeLinks ||
+			a[i].URL != b[i].URL || a[i].AllowLocal != b[i].AllowLocal ||
+			a[i].NodeLinks != b[i].NodeLinks || a[i].ContentHash != b[i].ContentHash ||
 			a[i].UpdatedAt != b[i].UpdatedAt || a[i].NodeCount != b[i].NodeCount ||
 			!userinfoEqual(a[i].Userinfo, b[i].Userinfo) {
 			return false
@@ -527,7 +542,7 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 		p.DelayTestTarget != normalized.DelayTestTarget ||
 		p.DelayTestTimeoutMs != normalized.DelayTestTimeoutMs ||
 		p.ActiveSubscriptionID != normalized.ActiveSubscriptionID || !profilesEqual(p.Subscriptions, normalized.Subscriptions) ||
-		p.SystemProxyEnabled == nil || p.AdBlockEnabled == nil || !p.DNSEnhanced || !p.SnifferEnabled || !p.StrictRouteEnabled
+		p.SystemProxyEnabled == nil || p.AdBlockEnabled == nil || p.DNSEnhanced == nil || p.SnifferEnabled == nil || !p.StrictRouteEnabled
 	if needsSave {
 		if err := s.storeUpgradeLocked(normalized); err != nil {
 			return AppSettings{}, err
@@ -571,6 +586,14 @@ func fromPersisted(p persistedSettings, origVer int) AppSettings {
 	if p.AdBlockEnabled != nil {
 		adBlockEnabled = *p.AdBlockEnabled
 	}
+	dnsEnhanced := true
+	if p.DNSEnhanced != nil {
+		dnsEnhanced = *p.DNSEnhanced
+	}
+	snifferEnabled := true
+	if p.SnifferEnabled != nil {
+		snifferEnabled = *p.SnifferEnabled
+	}
 	closeOnSwitch := true
 	if p.CloseConnectionsOnNodeSwitch != nil {
 		closeOnSwitch = *p.CloseConnectionsOnNodeSwitch
@@ -596,8 +619,10 @@ func fromPersisted(p persistedSettings, origVer int) AppSettings {
 		FeatureSettings: FeatureSettings{
 			SystemProxyEnabled:               systemProxyEnabled,
 			AdBlockEnabled:                   adBlockEnabled,
-			DNSEnhanced:                      p.DNSEnhanced,
-			SnifferEnabled:                   p.SnifferEnabled,
+			DNSEnhanced:                      dnsEnhanced,
+			DNSSystemFallback:                p.DNSSystemFallback,
+			SnifferEnabled:                   snifferEnabled,
+			IPv6Enabled:                      p.IPv6Enabled,
 			TUNEnabled:                       p.TUNEnabled,
 			StrictRouteEnabled:               p.StrictRouteEnabled,
 			AllowLan:                         p.AllowLan,
@@ -651,6 +676,8 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 	}
 	systemProxyEnabled := v.SystemProxyEnabled
 	adBlockEnabled := v.AdBlockEnabled
+	dnsEnhanced := v.DNSEnhanced
+	snifferEnabled := v.SnifferEnabled
 	closeOnSwitch := v.CloseConnectionsOnNodeSwitch
 	desktopPetEnabled := v.DesktopPetEnabled
 	p := persistedSettings{
@@ -668,8 +695,10 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 		PetWindow:                        v.PetWindow,
 		SystemProxyEnabled:               &systemProxyEnabled,
 		AdBlockEnabled:                   &adBlockEnabled,
-		DNSEnhanced:                      v.DNSEnhanced,
-		SnifferEnabled:                   v.SnifferEnabled,
+		DNSEnhanced:                      &dnsEnhanced,
+		DNSSystemFallback:                v.DNSSystemFallback,
+		SnifferEnabled:                   &snifferEnabled,
+		IPv6Enabled:                      v.IPv6Enabled,
 		TUNEnabled:                       v.TUNEnabled,
 		StrictRouteEnabled:               v.StrictRouteEnabled,
 		AllowLan:                         v.AllowLan,
@@ -698,7 +727,9 @@ func defaultFeatureSettings() FeatureSettings {
 		SystemProxyEnabled:               true,
 		AdBlockEnabled:                   true,
 		DNSEnhanced:                      true,
+		DNSSystemFallback:                false,
 		SnifferEnabled:                   true,
+		IPv6Enabled:                      false,
 		TUNEnabled:                       false,
 		StrictRouteEnabled:               true,
 		AllowLan:                         false,
@@ -734,6 +765,10 @@ func resetPreferenceInput() AppSettingsInput {
 		RuleProfile:                      &ruleProfile,
 		SystemProxyEnabled:               &def.SystemProxyEnabled,
 		AdBlockEnabled:                   &def.AdBlockEnabled,
+		DNSEnhanced:                      &def.DNSEnhanced,
+		DNSSystemFallback:                &def.DNSSystemFallback,
+		SnifferEnabled:                   &def.SnifferEnabled,
+		IPv6Enabled:                      &def.IPv6Enabled,
 		TUNEnabled:                       &def.TUNEnabled,
 		AllowLan:                         &def.AllowLan,
 		CustomMixedPort:                  &def.CustomMixedPort,
@@ -794,13 +829,14 @@ func normalizeSubscriptionProfiles(in []SubscriptionProfile, localSub, activeID 
 			}
 			seen[id] = true
 			subs = append(subs, SubscriptionProfile{
-				ID:        id,
-				Name:      name,
-				Kind:      "url",
-				URL:       u,
-				Userinfo:  cloneUserinfo(raw.Userinfo),
-				UpdatedAt: strings.TrimSpace(raw.UpdatedAt),
-				NodeCount: max(0, raw.NodeCount),
+				ID:         id,
+				Name:       name,
+				Kind:       "url",
+				URL:        u,
+				AllowLocal: raw.AllowLocal,
+				Userinfo:   cloneUserinfo(raw.Userinfo),
+				UpdatedAt:  strings.TrimSpace(raw.UpdatedAt),
+				NodeCount:  max(0, raw.NodeCount),
 			})
 		case "manual":
 			links := strings.TrimSpace(raw.NodeLinks)
@@ -815,6 +851,20 @@ func normalizeSubscriptionProfiles(in []SubscriptionProfile, localSub, activeID 
 				NodeLinks: links,
 				UpdatedAt: strings.TrimSpace(raw.UpdatedAt),
 				NodeCount: max(0, raw.NodeCount),
+			})
+		case "yaml":
+			hash := strings.TrimSpace(raw.ContentHash)
+			if hash == "" {
+				continue
+			}
+			seen[id] = true
+			subs = append(subs, SubscriptionProfile{
+				ID:          id,
+				Name:        name,
+				Kind:        "yaml",
+				ContentHash: hash,
+				UpdatedAt:   strings.TrimSpace(raw.UpdatedAt),
+				NodeCount:   max(0, raw.NodeCount),
 			})
 		}
 	}
@@ -845,7 +895,7 @@ func normalizeSubscriptionProfiles(in []SubscriptionProfile, localSub, activeID 
 				subs[activeIdx].replaceURL(localSub)
 			}
 			return subs, subs[activeIdx].ID, subs[activeIdx].URL
-		case "manual":
+		case "manual", "yaml":
 			return subs, subs[activeIdx].ID, ""
 		}
 	}
@@ -936,8 +986,10 @@ func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 		FeatureSettings: FeatureSettings{
 			SystemProxyEnabled:               v.SystemProxyEnabled,
 			AdBlockEnabled:                   v.AdBlockEnabled,
-			DNSEnhanced:                      true,
-			SnifferEnabled:                   true,
+			DNSEnhanced:                      v.DNSEnhanced,
+			DNSSystemFallback:                v.DNSSystemFallback,
+			SnifferEnabled:                   v.SnifferEnabled,
+			IPv6Enabled:                      v.IPv6Enabled,
 			TUNEnabled:                       v.TUNEnabled,
 			StrictRouteEnabled:               true,
 			AllowLan:                         v.AllowLan,

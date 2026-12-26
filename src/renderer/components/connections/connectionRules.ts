@@ -12,7 +12,10 @@ export const subTabOptions: ReadonlyArray<{ key: ConnectionsSubTab; label: strin
 export const ruleTypeOptions: ReadonlyArray<{ value: UserRuleType; label: string; placeholder: string }> = [
   { value: 'DOMAIN-SUFFIX', label: '域名后缀', placeholder: '例如 example.com' },
   { value: 'DOMAIN', label: '精确域名', placeholder: '例如 api.example.com' },
-  { value: 'PROCESS-NAME', label: '进程名', placeholder: '例如 Chrome 或 Steam.exe' }
+  { value: 'DOMAIN-KEYWORD', label: '域名关键词', placeholder: '例如 openai 或 internal' },
+  { value: 'IP-CIDR', label: 'IP 网段', placeholder: '例如 10.0.0.0/8 或 1.1.1.1' },
+  { value: 'PROCESS-NAME', label: '进程名', placeholder: '例如 Chrome 或 Steam.exe' },
+  { value: 'PROCESS-PATH', label: '进程路径', placeholder: '例如 /Applications/App.app/Contents/MacOS/App' }
 ];
 
 export const quickRuleActions: ReadonlyArray<{ action: UserRuleAction; label: string }> = [
@@ -44,10 +47,53 @@ function isValidRuleDomain(host: string): boolean {
   return true;
 }
 
+function isValidIPv4(value: string): boolean {
+  const parts = value.split('.');
+  if (parts.length !== 4) return false;
+  return parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) >= 0 && Number(part) <= 255);
+}
+
+function isValidIPv6(value: string): boolean {
+  if (!value.includes(':') || /[^0-9a-f:.]/i.test(value)) return false;
+  try {
+    new URL(`http://[${value}]/`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeIpCidr(value: string): string | null {
+  const slash = value.indexOf('/');
+  if (slash >= 0) {
+    const ip = value.slice(0, slash);
+    const maskText = value.slice(slash + 1);
+    if (!/^\d{1,3}$/.test(maskText)) return null;
+    const mask = Number(maskText);
+    if (isValidIPv4(ip) && mask >= 0 && mask <= 32) return `${ip}/${mask}`;
+    if (isValidIPv6(ip) && mask >= 0 && mask <= 128) return `${ip.toLowerCase()}/${mask}`;
+    return null;
+  }
+  if (isValidIPv4(value)) return `${value}/32`;
+  if (isValidIPv6(value)) return `${value.toLowerCase()}/128`;
+  return null;
+}
+
 export function formatUserRuleType(type: UserRuleType): string {
-  if (type === 'DOMAIN') return '精确域名';
-  if (type === 'PROCESS-NAME') return '进程名';
-  return '域名后缀';
+  switch (type) {
+    case 'DOMAIN':
+      return '精确域名';
+    case 'DOMAIN-KEYWORD':
+      return '域名关键词';
+    case 'IP-CIDR':
+      return 'IP 网段';
+    case 'PROCESS-NAME':
+      return '进程名';
+    case 'PROCESS-PATH':
+      return '进程路径';
+    default:
+      return '域名后缀';
+  }
 }
 
 function hasControlChar(value: string): boolean {
@@ -63,7 +109,11 @@ export function validateUserRuleInput(
 ): { ok: true; input: UserRuleInput } | { ok: false; error: string } {
   const trimmed = input.value.trim();
   if (!trimmed) {
-    return { ok: false, error: input.type === 'PROCESS-NAME' ? '请输入进程名' : '请输入域名' };
+    if (input.type === 'PROCESS-NAME') return { ok: false, error: '请输入进程名' };
+    if (input.type === 'PROCESS-PATH') return { ok: false, error: '请输入进程路径' };
+    if (input.type === 'IP-CIDR') return { ok: false, error: '请输入 IP 或 CIDR 网段' };
+    if (input.type === 'DOMAIN-KEYWORD') return { ok: false, error: '请输入域名关键词' };
+    return { ok: false, error: '请输入域名' };
   }
   if (trimmed.length > 256 || hasControlChar(trimmed)) {
     return { ok: false, error: '规则匹配内容无效' };
@@ -76,6 +126,28 @@ export function validateUserRuleInput(
       return { ok: false, error: '进程名不能包含路径分隔符' };
     }
     return { ok: true, input: { type: input.type, value: trimmed, action: input.action } };
+  }
+  if (input.type === 'PROCESS-PATH') {
+    if (!/[/\\]/.test(trimmed)) {
+      return { ok: false, error: '请输入包含路径分隔符的完整进程路径' };
+    }
+    return { ok: true, input: { type: input.type, value: trimmed, action: input.action } };
+  }
+  if (input.type === 'IP-CIDR') {
+    if (/\s/.test(trimmed)) {
+      return { ok: false, error: 'IP 网段不能包含空格' };
+    }
+    const normalized = normalizeIpCidr(trimmed);
+    if (!normalized) {
+      return { ok: false, error: '请输入有效的 IP 或 CIDR 网段' };
+    }
+    return { ok: true, input: { type: input.type, value: normalized, action: input.action } };
+  }
+  if (input.type === 'DOMAIN-KEYWORD') {
+    if (/\s/.test(trimmed)) {
+      return { ok: false, error: '域名关键词不能包含空格' };
+    }
+    return { ok: true, input: { type: input.type, value: trimmed.toLowerCase(), action: input.action } };
   }
   if (/\s/.test(trimmed)) {
     return { ok: false, error: '域名不能包含空格' };
@@ -116,7 +188,11 @@ export function formatUserRuleAction(action: UserRuleAction): string {
 }
 
 export function ruleMatchKey(target: Pick<UserRuleInput, 'type' | 'value'>): string {
-  return target.type + ':' + (target.type === 'PROCESS-NAME' ? target.value : target.value.toLowerCase());
+  return (
+    target.type +
+    ':' +
+    (target.type === 'PROCESS-NAME' || target.type === 'PROCESS-PATH' ? target.value : target.value.toLowerCase())
+  );
 }
 
 const ruleNames: Record<string, string> = {

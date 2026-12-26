@@ -96,6 +96,7 @@ type MihomoProcess struct {
 	secret           string
 	loadedSubURL     string
 	liveMode         string
+	logLevel         string
 	lastFetchPath    string
 	lastFetchedAt    time.Time
 	acceptedConfig   *acceptedConfig
@@ -520,6 +521,7 @@ func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings
 
 func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettings, candidate *configurationCandidate) error {
 	if candidate.managed && settings.Strategy == "auto" {
+		_, _ = m.syncAIRoute(ctx, nil, "")
 		return nil // Already the default of the freshly created groups.
 	}
 	err := m.applySelection(ctx, settings, nil)
@@ -529,6 +531,9 @@ func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettin
 		if err == nil && m.logLine != nil {
 			m.logLine("原节点不可用，已使用自动节点")
 		}
+	}
+	if err == nil {
+		_, _ = m.syncAIRoute(ctx, nil, "")
 	}
 	return err
 }

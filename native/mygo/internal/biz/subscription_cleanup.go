@@ -76,9 +76,12 @@ func subscriptionFiles(st AppSettings) map[string]string {
 	}
 	add(st.LocalSubscriptionURL)
 	for _, p := range st.Subscriptions {
-		if p.Kind == "manual" {
+		switch p.Kind {
+		case "manual":
 			files[fmt.Sprintf("provider-%x.txt", sha256.Sum256([]byte(strings.TrimSpace(p.NodeLinks))))] = ""
-		} else {
+		case "yaml":
+			add("yaml:" + p.ID)
+		default:
 			add(p.URL)
 		}
 	}

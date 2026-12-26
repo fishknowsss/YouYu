@@ -230,7 +230,9 @@ function createSnapshot(logCount: number): AppSnapshot {
     features: {
       systemProxyEnabled: true,
       dnsEnhanced: true,
+      dnsSystemFallback: false,
       snifferEnabled: true,
+      ipv6Enabled: false,
       tunEnabled: false,
       strictRouteEnabled: true,
       allowLan: false,

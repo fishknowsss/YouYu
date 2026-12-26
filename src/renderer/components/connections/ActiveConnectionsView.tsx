@@ -1,13 +1,15 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ActiveConnection, UserRule, UserRuleInput } from '../../../shared/ipc';
 import { formatBytes, formatTransferRate } from '../../desktop/updatePresentation';
 import { connectionRates, type ConnectionsFrame } from '../../hooks/useConnections';
 import {
   formatConnectionRule,
   formatConnectionTarget,
+  isAIAutoAvoidanceConnection,
   isDirectConnection,
   resolveConnectionExit
 } from '../../utils/connection';
+import { copyTextToClipboard, formatCopyAnnouncement, useModalDialog } from '../../utils/dialogLightDismiss';
 import { NodeNameWithFlag } from '../FlagIcon';
 import { ConnectionActionIcon } from './ConnectionActionIcon';
 import {
@@ -25,6 +27,18 @@ const CONNECTIONS_OVERSCAN = 8;
 const DEFAULT_CONNECTIONS_VIEWPORT_HEIGHT = 440;
 
 const ExitName = memo(NodeNameWithFlag);
+const textCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+type SortKey = 'target' | 'rate' | 'traffic' | 'duration';
+type SortDirection = 'ascending' | 'descending';
+type SortState = { key: SortKey; direction: SortDirection } | null;
+
+const sortColumnLabels: Record<SortKey, string> = {
+  target: '目标',
+  rate: '速率',
+  traffic: '流量',
+  duration: '时长'
+};
 
 type ActiveConnectionsViewProps = {
   running: boolean;
@@ -57,6 +71,9 @@ export function ActiveConnectionsView({
 }: ActiveConnectionsViewProps) {
   const connections = frame.rows;
   const [focusedId, setFocusedId] = useState<string>();
+  const [sortState, setSortState] = useState<SortState>(null);
+  const [sortAnnouncement, setSortAnnouncement] = useState('');
+  const [selectedConn, setSelectedConn] = useState<ActiveConnection | null>(null);
   const [windowRange, setWindowRange] = useState(() => ({
     start: 0,
     end: Math.ceil(DEFAULT_CONNECTIONS_VIEWPORT_HEIGHT / CONNECTION_ROW_HEIGHT) + 2 * CONNECTIONS_OVERSCAN
@@ -64,10 +81,54 @@ export function ActiveConnectionsView({
   const pressedButton = useRef<HTMLButtonElement | null>(null);
   const tableWrapRef = useRef<HTMLDivElement>(null);
 
-  const windowed = visibleConnections.length > CONNECTIONS_WINDOW_THRESHOLD;
+  const sortedConnections = useMemo(() => {
+    if (!sortState) return visibleConnections;
+    const factor = sortState.direction === 'ascending' ? 1 : -1;
+    const sorted = visibleConnections.slice();
+    sorted.sort((a, b) => {
+      switch (sortState.key) {
+        case 'target':
+          return factor * textCollator.compare(formatConnectionTarget(a), formatConnectionTarget(b));
+        case 'rate': {
+          const ra = connectionRates(frame, a);
+          const rb = connectionRates(frame, b);
+          const va = ra ? ra.download + ra.upload : -1;
+          const vb = rb ? rb.download + rb.upload : -1;
+          return factor * (va - vb);
+        }
+        case 'traffic':
+          return factor * (a.download + a.upload - (b.download + b.upload));
+        case 'duration': {
+          const sa = Date.parse(a.start);
+          const sb = Date.parse(b.start);
+          const da = Number.isFinite(sa) ? frame.at - sa : -1;
+          const db = Number.isFinite(sb) ? frame.at - sb : -1;
+          return factor * (da - db);
+        }
+      }
+    });
+    return sorted;
+  }, [visibleConnections, sortState, frame]);
+
+  const liveSelectedConn = useMemo(() => {
+    if (!selectedConn) return null;
+    return connections.find((item) => item.id === selectedConn.id) ?? selectedConn;
+  }, [connections, selectedConn]);
+
+  function toggleSort(key: SortKey) {
+    setSortState((prev) => {
+      const nextDirection: SortDirection =
+        prev?.key === key && prev.direction === 'ascending' ? 'descending' : 'ascending';
+      const dirLabel = nextDirection === 'ascending' ? '升序' : '降序';
+      setSortAnnouncement(`已按${sortColumnLabels[key]}${dirLabel}排列，共 ${visibleConnections.length} 条`);
+      return { key, direction: nextDirection };
+    });
+  }
+
+  const windowed = sortedConnections.length > CONNECTIONS_WINDOW_THRESHOLD;
   const focusedIndex = useMemo(
-    () => (focusedId ? visibleConnections.findIndex((item) => item.id === focusedId) : -1),
-    [visibleConnections, focusedId]
+    () => (focusedId ? sortedConnections.findIndex((item) => item.id === focusedId) : -1),
+    [sortedConnections, focusedId]
   );
 
   useLayoutEffect(() => {
@@ -137,6 +198,7 @@ export function ActiveConnectionsView({
     const ruleText = formatConnectionRule(conn);
     const { exit, fullChain } = resolveConnectionExit(conn.chains);
     const direct = isDirectConnection(conn);
+    const aiAuto = isAIAutoAvoidanceConnection(conn);
     const rate = connectionRates(frame, conn);
     const protocol = (conn.network || conn.type || 'tcp').toUpperCase();
     const durationText = formatConnectionDuration(conn.start, frame.at);
@@ -149,7 +211,14 @@ export function ActiveConnectionsView({
       <tr key={conn.id} className="connection-row" data-connection-id={conn.id} aria-rowindex={index + 2}>
         <td className="col-target">
           <div className="conn-target-cell">
-            <strong title={target}>{target}</strong>
+            <button
+              type="button"
+              className="conn-target-trigger"
+              aria-label={`查看 ${target} 连接详情`}
+              onClick={() => setSelectedConn(conn)}
+            >
+              <strong title={target}>{target}</strong>
+            </button>
             {conn.process && (
               <span className="conn-process" title={conn.process}>
                 {conn.process}
@@ -170,7 +239,11 @@ export function ActiveConnectionsView({
           </div>
         </td>
         <td className="col-exit">
-          <span className={`conn-exit-pill${direct ? ' is-direct' : ''}`} title={fullChain}>
+          <span
+            className={`conn-exit-pill${direct ? ' is-direct' : ''}${aiAuto ? ' is-ai-auto' : ''}`}
+            title={aiAuto ? `AI 自动避坑：${fullChain}` : fullChain}
+          >
+            {aiAuto && <span className="conn-ai-badge">AI避坑</span>}
             <ExitName name={direct ? '直连' : exit} size="sm" />
           </span>
         </td>
@@ -237,9 +310,9 @@ export function ActiveConnectionsView({
 
   function renderTableBody(): ReactNode {
     if (!windowed) {
-      return visibleConnections.map((conn, index) => renderConnectionRow(conn, index));
+      return sortedConnections.map((conn, index) => renderConnectionRow(conn, index));
     }
-    const total = visibleConnections.length;
+    const total = sortedConnections.length;
     const start = Math.min(windowRange.start, Math.max(0, total - (windowRange.end - windowRange.start)));
     const end = Math.min(total, Math.max(windowRange.end, start + 1));
     const nodes: ReactNode[] = [];
@@ -252,7 +325,7 @@ export function ActiveConnectionsView({
           </tr>
         );
       }
-      nodes.push(renderConnectionRow(visibleConnections[index], index));
+      nodes.push(renderConnectionRow(sortedConnections[index], index));
       cursor = index + 1;
     }
     if (focusedIndex >= 0 && focusedIndex < start) addRow(focusedIndex);
@@ -268,64 +341,274 @@ export function ActiveConnectionsView({
     return nodes;
   }
 
+  function renderSortableHeader(key: SortKey, label: string, className: string) {
+    const ariaSort = sortState?.key === key ? sortState.direction : undefined;
+    return (
+      <th scope="col" className={className} aria-sort={ariaSort}>
+        <button type="button" className="conn-sort-btn" aria-description="Sortable" onClick={() => toggleSort(key)}>
+          <span>{label}</span>
+          <svg className="conn-sort-icon" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
+            <path d="M6 2.5 9 6H3l3-3.5Z" className="conn-sort-up" />
+            <path d="M6 9.5 3 6h6l-3 3.5Z" className="conn-sort-down" />
+          </svg>
+        </button>
+      </th>
+    );
+  }
+
   return (
-    <div
-      ref={tableWrapRef}
-      className={`connections-table-wrap${windowed ? ' is-windowed' : ''}`}
-      tabIndex={0}
-      role="region"
-      aria-label="活动连接列表"
-      onPointerDownCapture={(event) => {
-        pressedButton.current = (event.target as Element).closest('button');
-      }}
-      onPointerCancel={() => {
-        pressedButton.current = null;
-      }}
-      onClickCapture={(event) => {
-        const button = (event.target as Element).closest('button');
-        if (event.detail && button && pressedButton.current !== button) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
-        pressedButton.current = null;
-      }}
-      onFocusCapture={(event) => {
-        const id = event.target.closest<HTMLElement>('[data-connection-id]')?.dataset.connectionId;
-        setFocusedId(id);
-      }}
-      onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(undefined);
-      }}
+    <>
+      <div className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
+        {sortAnnouncement}
+      </div>
+      <div
+        ref={tableWrapRef}
+        className={`connections-table-wrap${windowed ? ' is-windowed' : ''}`}
+        tabIndex={0}
+        role="region"
+        aria-label="活动连接列表"
+        onPointerDownCapture={(event) => {
+          pressedButton.current = (event.target as Element).closest('button');
+        }}
+        onPointerCancel={() => {
+          pressedButton.current = null;
+        }}
+        onClickCapture={(event) => {
+          const button = (event.target as Element).closest('button');
+          if (event.detail && button && pressedButton.current !== button) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+          pressedButton.current = null;
+        }}
+        onFocusCapture={(event) => {
+          const id = event.target.closest<HTMLElement>('[data-connection-id]')?.dataset.connectionId;
+          setFocusedId(id);
+        }}
+        onBlurCapture={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(undefined);
+        }}
+      >
+        <table className="connections-table" aria-rowcount={sortedConnections.length + 1}>
+          <caption className="visually-hidden">活动连接列表</caption>
+          <thead>
+            <tr aria-rowindex={1}>
+              {renderSortableHeader('target', '目标', 'col-target')}
+              <th scope="col" className="col-rule">
+                规则
+              </th>
+              <th scope="col" className="col-exit">
+                出口
+              </th>
+              {renderSortableHeader('rate', '速率', 'col-rate')}
+              {renderSortableHeader('traffic', '流量', 'col-traffic')}
+              {renderSortableHeader('duration', '协议 / 时长', 'col-duration')}
+              <th scope="col" className="col-action">
+                <span className="visually-hidden">操作</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>{renderTableBody()}</tbody>
+        </table>
+      </div>
+      <ConnectionDetailDialog
+        conn={liveSelectedConn}
+        frame={frame}
+        closingAll={closingAll}
+        onQuickRule={onQuickRule}
+        onCloseConnection={(id) => {
+          onCloseConnection(id);
+          setSelectedConn(null);
+        }}
+        onDismiss={() => setSelectedConn(null)}
+      />
+    </>
+  );
+}
+
+function ConnectionDetailDialog({
+  conn,
+  frame,
+  closingAll,
+  onQuickRule,
+  onCloseConnection,
+  onDismiss
+}: {
+  conn: ActiveConnection | null;
+  frame: ConnectionsFrame;
+  closingAll: boolean;
+  onQuickRule: (input: UserRuleInput) => void;
+  onCloseConnection: (id: string) => void;
+  onDismiss: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const [copyNote, setCopyNote] = useState('');
+  const copyTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
+
+  const handleDismiss = useCallback(() => {
+    setCopyNote('');
+    onDismiss();
+  }, [onDismiss]);
+
+  useModalDialog(dialogRef, Boolean(conn), handleDismiss);
+
+  const target = conn ? formatConnectionTarget(conn) : '';
+  const fullTarget = conn
+    ? conn.destinationPort
+      ? `${conn.host?.trim() || conn.destinationIP?.trim() || '未知目标'}:${conn.destinationPort}`
+      : target
+    : '';
+  const { exit, fullChain } = conn ? resolveConnectionExit(conn.chains) : { exit: '', fullChain: '' };
+  const aiAuto = conn ? isAIAutoAvoidanceConnection(conn) : false;
+  const ruleText = conn ? formatConnectionRule(conn) : '';
+  const rate = conn ? connectionRates(frame, conn) : undefined;
+  const rulePreview = conn ? deriveRuleInputForConnection(conn, 'DIRECT') : null;
+
+  async function handleCopy(label: string, value: string) {
+    const ok = await copyTextToClipboard(value);
+    setCopyNote(formatCopyAnnouncement(ok, `已复制${label}`, '复制失败'));
+    window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopyNote(''), 2000);
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="settings-modal-dialog conn-detail-dialog"
+      aria-labelledby={titleId}
+      {...({ closedby: 'any' } as Record<string, string>)}
     >
-      <table className="connections-table" aria-rowcount={visibleConnections.length + 1}>
-        <caption className="visually-hidden">活动连接列表</caption>
-        <thead>
-          <tr aria-rowindex={1}>
-            <th scope="col" className="col-target">
-              目标
-            </th>
-            <th scope="col" className="col-rule">
-              规则
-            </th>
-            <th scope="col" className="col-exit">
-              出口
-            </th>
-            <th scope="col" className="col-rate">
-              速率
-            </th>
-            <th scope="col" className="col-traffic">
-              流量
-            </th>
-            <th scope="col" className="col-duration">
-              协议 / 时长
-            </th>
-            <th scope="col" className="col-action">
-              <span className="visually-hidden">操作</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>{renderTableBody()}</tbody>
-      </table>
-    </div>
+      {conn && (
+        <>
+          <div className="settings-modal-head">
+            <div>
+              <h1 id={titleId} className="settings-confirm-title">
+                连接详情
+              </h1>
+              <p className="settings-modal-subtitle">
+                {(conn.network || conn.type || 'tcp').toUpperCase()}
+                {conn.type ? ` · ${conn.type}` : ''} · 已持续 {formatConnectionDuration(conn.start, frame.at)}
+              </p>
+            </div>
+            <button type="button" className="pro-popover-close" aria-label="关闭连接详情" onClick={handleDismiss}>
+              <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+                <path d="M3 3l6 6M9 3L3 9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </button>
+          </div>
+
+          <dl className="conn-detail-grid">
+            <div className="conn-detail-row">
+              <dt>完整目标</dt>
+              <dd>
+                <code className="conn-detail-code">{fullTarget}</code>
+                <button
+                  type="button"
+                  className="settings-inline-copy"
+                  onClick={() => void handleCopy('目标地址', conn.host || fullTarget)}
+                >
+                  复制
+                </button>
+              </dd>
+            </div>
+            {conn.destinationIP && (
+              <div className="conn-detail-row">
+                <dt>目标 IP</dt>
+                <dd>
+                  <code className="conn-detail-code">{conn.destinationIP}</code>
+                  <button
+                    type="button"
+                    className="settings-inline-copy"
+                    onClick={() => void handleCopy('目标 IP', conn.destinationIP!)}
+                  >
+                    复制
+                  </button>
+                </dd>
+              </div>
+            )}
+            {conn.sourceIP && (
+              <div className="conn-detail-row">
+                <dt>来源地址</dt>
+                <dd>
+                  <code className="conn-detail-code">{conn.sourceIP}</code>
+                </dd>
+              </div>
+            )}
+            {conn.process && (
+              <div className="conn-detail-row">
+                <dt>来源进程</dt>
+                <dd>
+                  <span>{conn.process}</span>
+                </dd>
+              </div>
+            )}
+            <div className="conn-detail-row">
+              <dt>命中规则</dt>
+              <dd>
+                <span>{ruleText}</span>
+              </dd>
+            </div>
+            <div className="conn-detail-row">
+              <dt>策略链</dt>
+              <dd>
+                <span className="conn-detail-chain">{fullChain}</span>
+                {aiAuto && <span className="conn-ai-badge">AI 避坑 → {exit}</span>}
+              </dd>
+            </div>
+            <div className="conn-detail-row">
+              <dt>流量 / 速率</dt>
+              <dd>
+                <span>
+                  ↓ {formatBytes(conn.download)} / ↑ {formatBytes(conn.upload)}
+                  {rate ? `（↓ ${formatTransferRate(rate.download)} · ↑ ${formatTransferRate(rate.upload)}）` : ''}
+                </span>
+              </dd>
+            </div>
+          </dl>
+
+          <div className="conn-detail-footer">
+            <span className="conn-detail-copy-status" role="status" aria-live="polite">
+              {copyNote}
+            </span>
+            <div className="conn-detail-actions">
+              <button
+                type="button"
+                className="secondary-button is-tiny"
+                onClick={() =>
+                  void handleCopy(
+                    '连接摘要',
+                    `目标: ${target}\n目标 IP: ${conn.destinationIP || '—'}\n进程: ${conn.process || '—'}\n规则: ${ruleText}\n策略链: ${fullChain}`
+                  )
+                }
+              >
+                复制全部
+              </button>
+              {rulePreview &&
+                quickRuleActions.map(({ action, label }) => (
+                  <button
+                    key={action}
+                    type="button"
+                    className="secondary-button is-tiny"
+                    onClick={() => onQuickRule({ ...rulePreview, action })}
+                  >
+                    设为{label}
+                  </button>
+                ))}
+              <button
+                type="button"
+                className="secondary-button is-tiny is-danger-subtle"
+                disabled={closingAll}
+                onClick={() => onCloseConnection(conn.id)}
+              >
+                断开
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </dialog>
   );
 }

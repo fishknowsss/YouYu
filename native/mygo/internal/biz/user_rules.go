@@ -19,8 +19,14 @@ func normalizeUserRuleType(raw string) (string, error) {
 		return "DOMAIN", nil
 	case "DOMAIN-SUFFIX":
 		return "DOMAIN-SUFFIX", nil
+	case "DOMAIN-KEYWORD":
+		return "DOMAIN-KEYWORD", nil
+	case "IP-CIDR":
+		return "IP-CIDR", nil
 	case "PROCESS-NAME":
 		return "PROCESS-NAME", nil
+	case "PROCESS-PATH":
+		return "PROCESS-PATH", nil
 	default:
 		return "", errors.New("规则类型无效")
 	}
@@ -90,9 +96,38 @@ func normalizeUserRuleValue(ruleType, raw string) (string, error) {
 			return "", errors.New("请输入有效的域名")
 		}
 		return v, nil
+	case "DOMAIN-KEYWORD":
+		if strings.IndexFunc(trimmed, unicode.IsSpace) >= 0 {
+			return "", errors.New("域名关键词不能包含空格")
+		}
+		return strings.ToLower(trimmed), nil
+	case "IP-CIDR":
+		if strings.IndexFunc(trimmed, unicode.IsSpace) >= 0 {
+			return "", errors.New("IP 网段不能包含空格")
+		}
+		if prefix, err := netip.ParsePrefix(trimmed); err == nil {
+			if prefix.Addr().Is4In6() {
+				return "", errors.New("请输入有效的 IP 或 CIDR 网段")
+			}
+			return prefix.Masked().String(), nil
+		}
+		if addr, err := netip.ParseAddr(trimmed); err == nil {
+			unmapped := addr.Unmap()
+			bits := 32
+			if unmapped.Is6() {
+				bits = 128
+			}
+			return netip.PrefixFrom(unmapped, bits).String(), nil
+		}
+		return "", errors.New("请输入有效的 IP 或 CIDR 网段")
 	case "PROCESS-NAME":
 		if strings.ContainsAny(trimmed, `/\:`) {
 			return "", errors.New("进程名不能包含路径分隔符")
+		}
+		return trimmed, nil
+	case "PROCESS-PATH":
+		if !strings.ContainsAny(trimmed, `/\`) {
+			return "", errors.New("请输入包含路径分隔符的完整进程路径")
 		}
 		return trimmed, nil
 	default:
@@ -192,6 +227,18 @@ func buildUserRuleLines(rules []UserRule, proxyTarget string) []string {
 		}
 		val, err := normalizeUserRuleValue(typ, r.Value)
 		if err != nil {
+			continue
+		}
+		if typ == "IP-CIDR" {
+			prefix, err := netip.ParsePrefix(val)
+			if err != nil {
+				continue
+			}
+			ruleKind := "IP-CIDR"
+			if prefix.Addr().Is6() {
+				ruleKind = "IP-CIDR6"
+			}
+			out = append(out, ruleKind+","+val+","+userRuleTarget(action, proxyTarget)+",no-resolve")
 			continue
 		}
 		out = append(out, typ+","+val+","+userRuleTarget(action, proxyTarget))

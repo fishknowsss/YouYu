@@ -274,6 +274,11 @@
   border-color: var(--mac-btn-border-hover, var(--accent));
   background: var(--mac-btn-bg-hover, var(--accent-soft));
 }
+.settings-inline-terminal-copy {
+  width: auto;
+  padding: 0 8px;
+  white-space: nowrap;
+}
 
 .settings-port-controls {
   gap: 8px;
@@ -472,6 +477,42 @@
   line-height: 1.45;
   resize: none;
 }
+.subscription-local-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in oklab, var(--warning) 35%, var(--line));
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--warning) 8%, var(--panel));
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  cursor: pointer;
+}
+.subscription-local-confirm input[type='checkbox'] {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  flex: none;
+  accent-color: var(--accent);
+}
+.subscription-yaml-picker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.subscription-yaml-meta {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
 .subscription-editor-actions button {
   min-width: 76px;
   padding: 0 13px;
@@ -524,21 +565,26 @@
 .update-action-group {
   flex: none;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 6px;
 }
 .settings-footer-action {
   height: var(--settings-control-height);
-  padding: 0 12px;
+  padding: 0 10px;
   font-size: 13px;
   font-weight: 500;
   line-height: 1;
 }
+.settings-panel :is(.settings-action-advanced, .settings-action-tools) {
+  width: auto;
+  padding: 0 10px;
+}
 .settings-panel .settings-action-repair {
-  width: 72px;
+  min-width: 58px;
+  width: auto;
   padding: 0 10px;
 }
 .settings-panel .settings-action-export {
-  width: 88px;
+  width: 78px;
   padding: 0 10px;
   color: var(--ink);
 }
@@ -632,14 +678,266 @@
   color: currentColor;
 }
 
-/* Native confirmation dialog, overlays & shared form field */
-.settings-confirm-dialog:modal {
+/* Native confirmation dialog, modal sheets, overlays & shared form field */
+.settings-confirm-dialog:modal,
+.settings-modal-dialog:modal {
   overscroll-behavior: contain;
 }
-.settings-confirm-dialog::backdrop {
+.settings-confirm-dialog::backdrop,
+.settings-modal-dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
   background: rgb(20 16 30 / 38%);
+}
+.settings-modal-dialog[open] {
+  width: min(520px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 48px);
+  margin: auto;
+  padding: 16px 18px;
+  border: 1px solid var(--mac-btn-border, var(--line-strong));
+  border-radius: var(--radius-panel);
+  background: var(--mac-floating-surface, var(--panel));
+  color: var(--ink);
+  box-shadow: var(--mac-floating-shadow, 0 14px 36px rgb(20 16 30 / 18%));
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  overflow: hidden;
+}
+.kernel-tools-dialog[open] {
+  width: min(640px, calc(100vw - 32px));
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.settings-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.settings-modal-subtitle {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.settings-modal-list {
+  display: grid;
+  align-content: start;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.settings-modal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 14px;
+}
+.settings-modal-row:not(:last-child) {
+  border-bottom: 1px solid color-mix(in oklab, var(--line) 76%, transparent);
+}
+.settings-modal-row .settings-item-copy {
+  grid-template-rows: auto auto;
+  gap: 2px;
+}
+.settings-modal-row .settings-item-copy > span {
+  white-space: normal;
+  line-height: 1.4;
+}
+.kernel-tools-head-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.kernel-tools-tabs,
+.kernel-logs-levels {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--mac-track-border, var(--line));
+  border-radius: var(--radius-control);
+  background: var(--mac-track-bg, var(--surface-raised));
+}
+.kernel-tools-tabs > button,
+.kernel-logs-levels > button {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.kernel-tools-tabs > button.active,
+.kernel-logs-levels > button.active {
+  border-color: var(--mac-btn-border, var(--line-strong));
+  background: var(--mac-btn-bg, var(--panel));
+  color: var(--accent-strong);
+  box-shadow: var(--mac-btn-shadow, none);
+}
+.kernel-tools-body {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 10px;
+  overflow: hidden;
+}
+.rule-matcher-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 144px auto;
+  align-items: center;
+  gap: 8px;
+}
+.rule-matcher-form input {
+  height: 32px;
+  padding: 0 10px;
+}
+.rule-matcher-error {
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 600;
+}
+.rule-matcher-result {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+}
+.rule-matcher-result-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.rule-matcher-result-row > span:first-child {
+  color: var(--muted);
+  font-weight: 600;
+}
+.rule-matcher-result-row code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rule-matcher-result-row strong em {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--panel);
+  color: var(--muted);
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 600;
+}
+.rule-matcher-chain {
+  font-weight: 600;
+  color: var(--accent-strong);
+  overflow-wrap: anywhere;
+}
+.rule-matcher-note {
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.rule-matcher-placeholder {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.rule-matcher-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kernel-logs-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.kernel-logs-filter {
+  flex: 1 1 140px;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+.kernel-logs-status-line {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.kernel-logs-viewer {
+  min-height: 220px;
+  max-height: 300px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  display: grid;
+  align-content: start;
+  gap: 3px;
+}
+.kernel-logs-empty {
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+}
+.kernel-log-line {
+  display: grid;
+  grid-template-columns: 58px 54px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px;
+}
+.kernel-log-time {
+  color: var(--muted);
+}
+.kernel-log-lvl {
+  font-weight: 700;
+}
+.kernel-log-line.is-error .kernel-log-lvl {
+  color: var(--danger);
+}
+.kernel-log-line.is-warning .kernel-log-lvl {
+  color: var(--warning);
+}
+.kernel-log-line.is-info .kernel-log-lvl {
+  color: var(--accent-strong);
+}
+.kernel-log-line.is-debug .kernel-log-lvl {
+  color: var(--muted);
+}
+.kernel-log-msg {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .settings-confirm-dialog[open] {
   width: min(404px, calc(100vw - 32px));
@@ -749,7 +1047,7 @@
   & .update-progress-fill {
     background: var(--accent-strong);
   }
-  & .settings-confirm-dialog::backdrop {
+  & :is(.settings-confirm-dialog, .settings-modal-dialog)::backdrop {
     background: rgb(8 7 12 / 60%);
   }
 }

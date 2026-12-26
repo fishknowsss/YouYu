@@ -9,7 +9,8 @@ export type CloseBehavior = 'tray' | 'quit';
 export type MenuBarDisplay = 'icon' | 'speed' | 'region';
 export type DelayTestTarget = 'auto' | 'gstatic' | 'cloudflare';
 export type DelayTestTimeoutMs = 1500 | 2000 | 3000 | 5000;
-export type UserRuleType = 'DOMAIN' | 'DOMAIN-SUFFIX' | 'PROCESS-NAME';
+export type KernelLogLevel = 'warning' | 'info' | 'debug';
+export type UserRuleType = 'DOMAIN' | 'DOMAIN-SUFFIX' | 'DOMAIN-KEYWORD' | 'IP-CIDR' | 'PROCESS-NAME' | 'PROCESS-PATH';
 export type UserRuleAction = 'DIRECT' | 'PROXY' | 'REJECT';
 
 export type UserRule = {
@@ -36,9 +37,11 @@ export type SubscriptionUserinfo = {
 export type SubscriptionProfile = {
   id: string;
   name: string;
-  kind: 'url' | 'manual';
+  kind: 'url' | 'manual' | 'yaml';
   url?: string;
+  allowLocal?: boolean;
   nodeLinks?: string;
+  contentHash?: string;
   userinfo?: SubscriptionUserinfo;
   updatedAt?: string;
   nodeCount?: number;
@@ -47,9 +50,11 @@ export type SubscriptionProfile = {
 export type SubscriptionProfileInput = {
   id?: string;
   name: string;
-  kind: 'url' | 'manual';
+  kind: 'url' | 'manual' | 'yaml';
   url?: string;
+  allowLocal?: boolean;
   nodeLinks?: string;
+  yamlContent?: string;
   activate?: boolean;
 };
 
@@ -261,6 +266,38 @@ export type DiagnosticExportResult = {
   exportedCount: number;
 };
 
+export type KernelLogEntry = {
+  seq: number;
+  at: string;
+  level: string;
+  message: string;
+};
+
+export type KernelLogsSnapshot = {
+  level: KernelLogLevel;
+  entries: KernelLogEntry[];
+};
+
+export type RuleMatchInput = {
+  target: string;
+  process?: string;
+  processPath?: string;
+};
+
+export type RuleMatchResult = {
+  target: string;
+  mode: MihomoMode;
+  ruleProfile: RuleProfile;
+  matched: boolean;
+  ruleType: string;
+  rulePayload?: string;
+  policy: string;
+  resolvedNode?: string;
+  chain: string[];
+  source: 'user' | 'builtin' | 'ruleset' | 'subscription' | 'mode';
+  note?: string;
+};
+
 export type AppUpdateStatus =
   'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'not-available' | 'failed';
 
@@ -291,7 +328,9 @@ export type FeatureSettings = {
   systemProxyEnabled: boolean;
   adBlockEnabled?: boolean;
   dnsEnhanced: boolean;
+  dnsSystemFallback: boolean;
   snifferEnabled: boolean;
+  ipv6Enabled: boolean;
   tunEnabled: boolean;
   strictRouteEnabled: boolean;
   allowLan: boolean;
@@ -307,7 +346,7 @@ export type FeatureSettings = {
   delayTestTimeoutMs: DelayTestTimeoutMs;
 };
 
-export type WritableFeatureSettings = Omit<FeatureSettings, 'dnsEnhanced' | 'snifferEnabled' | 'strictRouteEnabled'>;
+export type WritableFeatureSettings = Omit<FeatureSettings, 'strictRouteEnabled'>;
 
 export type AppSettingsInput = Partial<WritableFeatureSettings> & {
   subscriptionUrl?: string;
@@ -412,6 +451,9 @@ export type YouYuApi = {
   toggleFavoriteNode: (name: string) => Promise<AppSnapshot>;
   addUserRule: (input: UserRuleInput) => Promise<AppSnapshot>;
   removeUserRule: (id: string) => Promise<AppSnapshot>;
+  getKernelLogs: (afterSeq?: number) => Promise<KernelLogsSnapshot>;
+  setKernelLogLevel: (level: KernelLogLevel) => Promise<KernelLogLevel>;
+  testRuleMatch: (input: RuleMatchInput) => Promise<RuleMatchResult>;
   saveSubscriptionProfile: (input: SubscriptionProfileInput, request?: OperationRequest) => Promise<AppSnapshot>;
   selectSubscriptionProfile: (id: string, request?: OperationRequest) => Promise<AppSnapshot>;
   deleteSubscriptionProfile: (id: string) => Promise<AppSnapshot>;
@@ -456,6 +498,9 @@ export const businessOperations = {
   toggleFavoriteNode: 'snapshot',
   addUserRule: 'snapshot',
   removeUserRule: 'snapshot',
+  getKernelLogs: 'result',
+  setKernelLogLevel: 'result',
+  testRuleMatch: 'result',
   saveSubscriptionProfile: 'snapshot',
   selectSubscriptionProfile: 'snapshot',
   deleteSubscriptionProfile: 'snapshot',

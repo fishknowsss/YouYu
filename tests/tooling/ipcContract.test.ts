@@ -226,7 +226,11 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
       'NodeBandwidthResult',
       'AppDiagnostics',
       'AppSnapshot',
-      'OperationRequest'
+      'OperationRequest',
+      'KernelLogEntry',
+      'KernelLogsSnapshot',
+      'RuleMatchInput',
+      'RuleMatchResult'
     ];
 
     for (const name of mirroredTypes) {
@@ -287,5 +291,8 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
     );
     expect(extractOneOfArgsInCase(userRuleBody, 'type')).toEqual(tsIpc.getUnionLiteralStrings('UserRuleType'));
     expect(extractOneOfArgsInCase(userRuleBody, 'action')).toEqual(tsIpc.getUnionLiteralStrings('UserRuleAction'));
+    expect(extractOneOfArgsInCase(validateBody, 'setKernelLogLevel')).toEqual(
+      tsIpc.getUnionLiteralStrings('KernelLogLevel')
+    );
   });
 });

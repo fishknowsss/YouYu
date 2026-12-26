@@ -52,6 +52,7 @@ type Service struct {
 	traffic             *TrafficStore
 	health              *NodeHealthStore
 	logs                *DiagnosticLogBuffer
+	kernelLogs          *KernelLogBuffer
 	mihomo              *MihomoProcess
 	tracker             *TrafficTracker
 	pendingCloudMarker  bool
@@ -134,6 +135,7 @@ func NewService(opts Options) (*Service, error) {
 		health:        NewNodeHealthStore(opts.DataDir),
 		userinfoCache: newSubscriptionUserinfoStore(opts.DataDir),
 		logs:          NewDiagnosticLogBuffer(),
+		kernelLogs:    NewKernelLogBuffer(),
 		status:        "stopped",
 		activeOps:     map[string]*context.CancelFunc{},
 		changes:       make(chan struct{}, 1),
@@ -171,7 +173,10 @@ func NewService(opts Options) (*Service, error) {
 		filepath.Join(opts.ResourcesDir, binary),
 		opts.DataDir,
 		platform,
-		func(line string) { s.logs.Append(line) },
+		func(line string) {
+			s.logs.Append(line)
+			s.kernelLogs.Append(line)
+		},
 		func(reason string) {
 			go func() {
 				s.lifecycleMu.Lock()
@@ -386,6 +391,16 @@ func (s *Service) publishSample(stats controllerStats, node string) {
 	if changed || warnChanged {
 		s.notifyDesktop()
 	}
+	if changed {
+		if aiNow, hasAI := stats.Selected[aiGroupName]; hasAI {
+			if _, hasFallback := stats.Selected[aiFallbackGroupName]; hasFallback {
+				wantFallback := node != "" && !strings.EqualFold(node, "DIRECT") && IsAIRestrictedNode(node)
+				if wantFallback != (aiNow == aiFallbackGroupName) {
+					go s.syncAIRouteAsync(node)
+				}
+			}
+		}
+	}
 	if stats.FailedAt != 0 && stats.FailedGroup == releaseGroup {
 		go s.recoverReleaseDial(stats, node)
 	} else if routeIssue {
@@ -420,6 +435,15 @@ func (s *Service) clearNetworkOverview() {
 	s.routeWarningNode = ""
 	s.routeWarningText = ""
 	s.stateMu.Unlock()
+}
+
+func (s *Service) syncAIRouteAsync(node string) {
+	if s.closing.Load() || !s.isRunning() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, _ = s.mihomo.syncAIRoute(ctx, nil, node)
 }
 
 func (s *Service) CurrentSettings() (AppSettings, error) {

@@ -76,9 +76,9 @@ func TestMRSRulesetsAdBlockToggleAndFakeIPFilter(t *testing.T) {
 		t.Fatal("adBlockEnabled=false unexpectedly included RULE-SET,Advertising,REJECT")
 	}
 	for _, ipRule := range []string{
-		"RULE-SET,Telegram-IP,Telegram,no-resolve",
+		"RULE-SET,Telegram-IP," + SelectorName + ",no-resolve",
 		"RULE-SET,Google-IP," + SelectorName + ",no-resolve",
-		"RULE-SET,Netflix-IP,国际媒体,no-resolve",
+		"RULE-SET,Netflix-IP," + SelectorName + ",no-resolve",
 		"RULE-SET,China-IP,DIRECT,no-resolve",
 	} {
 		if !slices.Contains(rulesOn, ipRule) {
@@ -95,7 +95,7 @@ func TestMRSRulesetsAdBlockToggleAndFakeIPFilter(t *testing.T) {
 		"DOMAIN-SUFFIX,msftconnecttest.com,DIRECT",
 		"RULE-SET,Advertising,REJECT",
 		"RULE-SET,OpenAI,AI",
-		"RULE-SET,Telegram-IP,Telegram,no-resolve",
+		"RULE-SET,Telegram-IP," + SelectorName + ",no-resolve",
 		"RULE-SET,China,DIRECT",
 		"RULE-SET,China-IP,DIRECT,no-resolve",
 		"RULE-SET,Proxy," + SelectorName,
@@ -108,7 +108,7 @@ func TestMRSRulesetsAdBlockToggleAndFakeIPFilter(t *testing.T) {
 		}
 	}
 
-	dns := buildDNSConfig(1053)
+	dns := buildDNSConfig(1053, false, false)
 	fakeFilter := stringSliceField(dns["fake-ip-filter"])
 	for _, want := range []string{
 		"+.lan", "+.local", "+.home.arpa",
@@ -530,7 +530,7 @@ func TestTUNOnlySubscriptionFallbackPrefersLocalMihomoProxy(t *testing.T) {
 	})
 
 	svc.lifecycleMu.Lock()
-	_, _ = svc.fetchSubscriptionLocked(context.Background(), "https://sub.example.com/list")
+	_, _ = svc.fetchSubscriptionLocked(context.Background(), "https://sub.example.com/list", false)
 	svc.lifecycleMu.Unlock()
 
 	if localProxyHits.Load() == 0 {

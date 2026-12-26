@@ -34,6 +34,13 @@ var (
 	zstdFrameMagic         = [4]byte{0x28, 0xB5, 0x2F, 0xFD}
 )
 
+var aiCoreDomains = []string{
+	"openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com",
+	"anthropic.com", "claude.ai", "gemini.google.com", "aistudio.google.com",
+	"generativelanguage.googleapis.com", "labs.google", "flow.google.com",
+	"perplexity.ai", "poe.com", "pixverse.ai",
+}
+
 var criticalProxyDomains = []string{
 	"openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com",
 	"anthropic.com", "claude.ai", "gemini.google.com", "aistudio.google.com",
@@ -369,30 +376,31 @@ func buildRuleProviders(downloadProxy string, fallbackNames map[string]bool, adB
 	return out
 }
 
-func buildPolicyGroups(proxyTarget string, baseRefs []string) []any {
-	base := dedupeStrings(append(append([]string{proxyTarget}, baseRefs...), "DIRECT"))
+func buildPolicyGroups(proxyTarget string, baseRefs []string, aiFallback map[string]any) []any {
+	aiProxies := []string{proxyTarget}
+	if aiFallback != nil {
+		aiProxies = append(aiProxies, aiFallbackGroupName)
+	}
+	aiProxies = dedupeStrings(append(append(aiProxies, baseRefs...), "DIRECT"))
 	directFirst := dedupeStrings(append([]string{"DIRECT", proxyTarget}, baseRefs...))
-	return []any{
-		map[string]any{"name": "AI", "type": "select", "proxies": base},
-		map[string]any{"name": "Telegram", "type": "select", "proxies": base},
-		map[string]any{"name": "Discord", "type": "select", "proxies": base},
-		map[string]any{"name": "开发平台", "type": "select", "proxies": base},
-		map[string]any{"name": "验证码", "type": "select", "proxies": base},
-		map[string]any{"name": "国际媒体", "type": "select", "proxies": base},
+	groups := []any{
+		map[string]any{"name": aiGroupName, "type": "select", "proxies": aiProxies},
+	}
+	if aiFallback != nil {
+		groups = append(groups, aiFallback)
+	}
+	groups = append(groups,
 		map[string]any{"name": "苹果服务", "type": "select", "proxies": directFirst},
 		map[string]any{"name": "微软服务", "type": "select", "proxies": directFirst},
-	}
+	)
+	return groups
 }
 
 var builtInRuleGroupSet = map[string]bool{
-	"AI":       true,
-	"开发平台":     true,
-	"Telegram": true,
-	"Discord":  true,
-	"国际媒体":     true,
-	"验证码":      true,
-	"苹果服务":     true,
-	"微软服务":     true,
+	aiGroupName:         true,
+	aiFallbackGroupName: true,
+	"苹果服务":              true,
+	"微软服务":              true,
 }
 
 // Follow the existing target by default. A slow release download may change
@@ -520,26 +528,31 @@ func buildRuleSetRules(proxy string, in MihomoConfigInput, targets map[string]st
 	if in.AdBlockEnabled {
 		out = append(out, "RULE-SET,Advertising,REJECT")
 	}
-	// 5. Fine-grained policy groups.
-	ai, telegram, media := target("AI"), target("Telegram"), target("国际媒体")
+	// 5. Managed rulesets: AI auto-avoidance group, Apple/Microsoft direct-first, others direct to main proxy.
+	ai := target(aiGroupName)
 	out = append(out,
 		"RULE-SET,OpenAI,"+ai,
 		"RULE-SET,Claude,"+ai,
 		"RULE-SET,Gemini,"+ai,
-		"RULE-SET,Telegram,"+telegram,
-		"RULE-SET,Telegram-IP,"+telegram+",no-resolve",
-		"RULE-SET,Discord,"+target("Discord"),
-		"RULE-SET,GitHub,"+target("开发平台"),
 	)
-	captchaSet := make(map[string]bool, len(captchaPolicyDomains))
-	for _, d := range captchaPolicyDomains {
-		captchaSet[d] = true
-		out = append(out, "DOMAIN-SUFFIX,"+d+","+target("验证码"))
+	aiDomainSet := make(map[string]bool, len(aiCoreDomains))
+	for _, d := range aiCoreDomains {
+		aiDomainSet[d] = true
+		out = append(out, "DOMAIN-SUFFIX,"+d+","+ai)
 	}
 	out = append(out,
-		"RULE-SET,YouTube,"+media,
-		"RULE-SET,Netflix,"+media,
-		"RULE-SET,Netflix-IP,"+media+",no-resolve",
+		"RULE-SET,Telegram,"+proxy,
+		"RULE-SET,Telegram-IP,"+proxy+",no-resolve",
+		"RULE-SET,Discord,"+proxy,
+		"RULE-SET,GitHub,"+proxy,
+	)
+	for _, d := range captchaPolicyDomains {
+		out = append(out, "DOMAIN-SUFFIX,"+d+","+proxy)
+	}
+	out = append(out,
+		"RULE-SET,YouTube,"+proxy,
+		"RULE-SET,Netflix,"+proxy,
+		"RULE-SET,Netflix-IP,"+proxy+",no-resolve",
 		"RULE-SET,Steam,"+proxy,
 		"RULE-SET,Google,"+proxy,
 		"RULE-SET,Google-IP,"+proxy+",no-resolve",
@@ -547,12 +560,14 @@ func buildRuleSetRules(proxy string, in MihomoConfigInput, targets map[string]st
 		"RULE-SET,Microsoft,"+target("微软服务"),
 	)
 	for _, d := range criticalProxyDomains {
-		if !captchaSet[d] {
+		if !aiDomainSet[d] {
 			out = append(out, "DOMAIN-SUFFIX,"+d+","+proxy)
 		}
 	}
 	for _, d := range aiFlowDomains {
-		out = append(out, "DOMAIN-SUFFIX,"+d+","+proxy)
+		if !aiDomainSet[d] {
+			out = append(out, "DOMAIN-SUFFIX,"+d+","+proxy)
+		}
 	}
 	for _, d := range steamAccelDomains {
 		out = append(out, "DOMAIN-SUFFIX,"+d+","+proxy)

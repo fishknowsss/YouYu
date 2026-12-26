@@ -280,11 +280,52 @@
               <svg aria-hidden="true"><use href="#mac" /></svg>macOS
             </h3>
             <strong>macOS 14+ · Apple Silicon</strong>
-            <p>
-              ARM64 原生应用。打开磁盘映像，拖入“应用程序”。未做 Apple 公证，macOS 15+
-              首次打开若提示无法验证或已损坏，可在「系统设置 → 隐私与安全性」点击“仍要打开”，或在终端执行
-              <code>xattr -dr com.apple.quarantine /Applications/YouYu.app</code>。
-            </p>
+            <p>ARM64 原生应用，未做 Apple 公证。2 步即可完成安装与放行：</p>
+            <ol class="allow-steps">
+              <li>打开 DMG，将 <code>YouYu.app</code> 拖入「应用程序」。</li>
+              <li>
+                首次若提示无法验证或已损坏，在「系统设置 → 隐私与安全性」点
+                <span class="allow-step-pill">仍要打开</span>，或在终端执行下方放行命令：
+              </li>
+            </ol>
+            <div class="install-cmd">
+              <pre><code id="mac-xattr-cmd">xattr -dr com.apple.quarantine /Applications/YouYu.app</code></pre>
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="mac-xattr-cmd">
+                  <svg class="copy-icon-copy" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                    <rect
+                      x="5"
+                      y="5"
+                      width="8.5"
+                      height="8.5"
+                      rx="1.5"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.4"
+                    />
+                    <path
+                      d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.4"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                  <svg class="copy-icon-check" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                    <path
+                      d="m3.5 8.5 3 3 6-6.5"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                  <span>复制命令</span>
+                </button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+            </div>
             <a class="button" href="{{macDownload}}">下载 macOS 版</a>
             <p>
               <a class="story-link" href="{{macFile}}">GitHub 备用源</a> ·
@@ -296,10 +337,25 @@
               <svg aria-hidden="true"><use href="#win" /></svg>Windows
             </h3>
             <strong>Windows 10 / 11 · x64</strong>
-            <p>
-              适用于 Intel 和 AMD 64 位电脑。安装包无商业代码签名，若 Windows Defender 提示未知发布者，点击“更多信息 →
-              仍要运行”即可安装。
-            </p>
+            <p>适用于 Intel 与 AMD 64 位电脑，无商业代码签名。2 步即可完成安装与放行：</p>
+            <ol class="allow-steps">
+              <li>运行安装程序（安装到当前用户目录，内置 Mihomo 与桌宠）。</li>
+              <li>
+                若 SmartScreen 提示未知发布者，点击蓝色提示框中的
+                <span class="allow-step-pill">更多信息</span> → <span class="allow-step-pill">仍要运行</span> 即可继续。
+              </li>
+            </ol>
+            <div class="allow-visual" aria-label="Windows SmartScreen 两步放行示意">
+              <div class="allow-visual-step">
+                <span class="allow-step-num">1</span>
+                <span>点「更多信息」展开未知发布者说明</span>
+              </div>
+              <span class="allow-visual-arrow" aria-hidden="true">→</span>
+              <div class="allow-visual-step">
+                <span class="allow-step-num">2</span>
+                <span>点「仍要运行」继续安装 YouYu</span>
+              </div>
+            </div>
             <a class="button windows" href="{{winDownload}}">下载 Windows 版</a>
             <p>
               <a class="story-link" href="{{winFile}}">GitHub 备用源</a> ·
@@ -307,7 +363,12 @@
             </p>
           </article>
         </div>
-        <p class="checks">需要从旧版本迁移？<a href="#update">查看升级方式</a></p>
+        <p class="checks">
+          每次发布附带 <code>SHA256SUMS.txt</code> 与 Ed25519 更新签名校验，代码全开源可审计。需要从旧版本迁移？<a
+            href="#update"
+            >查看升级方式</a
+          >
+        </p>
       </section>
       <!-- guide -->
       <section id="changelog" class="section page-width">

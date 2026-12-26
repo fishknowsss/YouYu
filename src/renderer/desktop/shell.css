@@ -242,7 +242,14 @@ html.youyu-desktop {
   &[data-youyu-transition]
     .easy-shell
     .main-surface
-    :not(.easy-power-button, .easy-connection-feedback, .easy-onboarding-card, .easy-notice-stack),
+    :not(
+      .easy-power-button,
+      .easy-connection-feedback,
+      .easy-status-capsule,
+      .easy-hover-hint,
+      .easy-onboarding-card,
+      .easy-notice-stack
+    ),
   &[data-youyu-transition] .easy-shell .main-surface *::before,
   &[data-youyu-transition] .easy-shell .main-surface *::after {
     animation: none;
@@ -262,19 +269,39 @@ html.youyu-desktop {
   }
   &:is([data-youyu-transition='out'], [data-youyu-transition='handoff'], [data-youyu-resizing])
     .easy-shell
-    :is(.easy-power-button, .easy-connection-feedback, .easy-onboarding-card, .easy-notice-stack) {
+    :is(
+      .easy-power-button,
+      .easy-connection-feedback,
+      .easy-status-capsule,
+      .easy-hover-hint,
+      .easy-onboarding-card,
+      .easy-notice-stack
+    ) {
     opacity: 0;
     pointer-events: none;
     will-change: opacity;
   }
   &:is([data-youyu-transition], [data-youyu-resizing])
     .easy-shell
-    :is(.easy-power-button, .easy-connection-feedback, .easy-onboarding-card, .easy-notice-stack) {
+    :is(
+      .easy-power-button,
+      .easy-connection-feedback,
+      .easy-status-capsule,
+      .easy-hover-hint,
+      .easy-onboarding-card,
+      .easy-notice-stack
+    ) {
     transition: opacity 180ms var(--ease-spring);
   }
   &[data-youyu-transition='in']
     .easy-shell
-    :is(.easy-power-button, .easy-connection-feedback, .easy-onboarding-card, .easy-notice-stack) {
+    :is(
+      .easy-power-button,
+      .easy-connection-feedback,
+      .easy-status-capsule,
+      .easy-onboarding-card,
+      .easy-notice-stack
+    ) {
     opacity: 1;
   }
   & :is(.nav-list > button, .node-main, .route-test-row, .settings-tab-btn, .mac-seg-option):focus-visible {

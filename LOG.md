@@ -2,6 +2,13 @@
 
 > 仅保留最近版本记录（2.3.8 及以后）。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-26，2A 全自动「AI 避坑」分流与小白/极客双轨体验精修
+
+- 落地 2A 智能分流：从 `mihomo_rules.go` 裁掉 `Telegram / Discord / 开发平台 / 验证码 / 国际媒体` 5 个无选点意义的空壳策略组（规则直走主出口），保留 `苹果服务 / 微软服务` 默认 `DIRECT`；新增 `ai_routing.go` 实现零配置全自动「AI 避坑」——主节点位于受限区（`CN/HK/MO/RU/BY/KP/IR/SY/CU`）时，自动将 `AI` 切至隐藏 `url-test` 组「AI 自动避坑」择优非受限最快节点，主节点在可用区时直接复用主节点；连接页与离线规则测试器透明展示 AI 实际命中节点。
+- 小白与极客双轨精修（严格保持 900×600 单屏零滚动，新增高级项全部收敛至内联轻控件与原生 `<dialog>` + `showModal()`）：简洁视图新增已连接状态胶囊（出口/延迟/模式）、悬停轻提示与首启一键识别剪贴板；节点页去除重复「自动节点」列表行并收敛每行「测带宽」为轻量纯图标；连接页升级 4 枚高辨识度操作图标、可排序列头（`aria-sort` + `Intl.Collator`）与点击长域名展开原生详情弹层；错误提示在 `userFacingCopy.ts` 两层化（短标题 + 可行动原因与下一步）。
+- 补齐极客高频能力：监听端口行提供跨平台「复制终端命令」（含 `NO_PROXY=127.0.0.1,localhost,::1`）；「高级网络」弹层开放 IPv6、增强 DNS（Fake-IP 逃生开关）、Sniffer 与系统 DNS 回退；自定义规则扩展至 6 类（补齐 `DOMAIN-KEYWORD`/`IP-CIDR`/`PROCESS-PATH`）并新增「日志与规则」原生弹层（实时脱敏内核日志环缓与离线规则命中测试）；区分远程与本机主动录入 SSRF 边界，支持显式勾选确认导入本地/LAN/HTTP 订阅及本地 Clash YAML 离线导入；同步更新 `README.md`、`site/pages/guide.html`、`site/pages/index.html`（未签名 2 步放行说明与 macOS `xattr` 一键复制按钮）并重建 `docs/` 演示与 14 张双主题截图。
+- 验证：`npm run check:local`（10/10，含 43 文件 378 Vitest 用例、Go 全包、Windows amd64 交叉编译、`site:build` 与 `validate:repo`）、`npm run test:window:ci`（含 10 轮休眠均值 163ms）、`YOUYU_VERIFY_APPEARANCE=1 npm run test:window`（双主题实窗零滚动与行高对齐）、`npm run test:race` 与 `npm run test:payload` 全通过。
+
 # 2026-12-26，架构治理、地区单一事实源、CSS 瘦身与顶部对齐排版
 
 - 仿照 `connectivity.json` 抽取地区单一事实源 `native/mygo/internal/biz/region-catalog.json`，由 Go `region_catalog.go` 与前端 `src/shared/regionCatalog.ts` 统一驱动后端选点、托盘菜单、前端 `NodeControls`/`FlagIcon` 与 `site/demo-api.ts`（统一 8 分组顺序并消除 4 处正则漂移），同步补齐 macOS 菜单栏「网络修复…」入口与 Windows 对称。

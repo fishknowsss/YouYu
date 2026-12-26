@@ -58,8 +58,9 @@ function NodeSelectView({
 
   const nodes = useMemo(() => {
     const visible = snapshot.nodes.filter((node) => {
+      if (isStrategyGroupNode(node)) return false;
       if (activeRegion === 'favorites') {
-        if (!node.favorite || isStrategyGroupNode(node)) return false;
+        if (!node.favorite) return false;
       } else if (activeRegion !== 'all' && extractNodeRegion(node.name)?.key !== activeRegion) {
         return false;
       }
@@ -100,9 +101,15 @@ function NodeSelectView({
     : (query || activeRegion !== 'all') && snapshot.nodes.length
       ? '没有匹配的节点'
       : subscriptionEmptyText;
-  const showAutoButton = Boolean(onStrategyChange) && snapshot.nodes.length > 0;
+  const showAutoButton = Boolean(onStrategyChange) && snapshot.nodes.some((node) => !isStrategyGroupNode(node));
   const testingSingle = !testingAll && snapshot.nodes.some((node) => node.testState === 'testing');
   const isAutoStrategy = snapshot.strategy === 'auto';
+  const autoStrategyInfo = snapshot.strategies?.find((s) => s.key === 'auto');
+  const autoActiveTarget = autoStrategyInfo?.now || (isAutoStrategy ? snapshot.currentNode : '');
+  const autoButtonTitle =
+    isAutoStrategy && snapshot.status === 'running' && autoActiveTarget && autoActiveTarget !== '自动节点'
+      ? `自动节点 · 当前：${autoActiveTarget}${autoStrategyInfo?.delay ? ` (${autoStrategyInfo.delay}ms)` : ''}`
+      : '按延迟自动选择可用节点';
   const showSubbar = regionTabs.length > 0 || testProgress !== null || showAutoButton;
   const inlineNotice = message.trim() || (snapshot.nodeListUnavailable && nodes.length ? '节点列表暂未更新' : '');
 
@@ -188,6 +195,7 @@ function NodeSelectView({
                   type="button"
                   className={`node-auto-button${isAutoStrategy ? ' active' : ''}`}
                   aria-pressed={isAutoStrategy}
+                  title={autoButtonTitle}
                   disabled={Boolean(snapshot.nodeListUnavailable) || busy || testingAll || testingSingle}
                   onClick={() => onStrategyChange?.('auto')}
                 >

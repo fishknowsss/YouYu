@@ -435,6 +435,78 @@ func validateSubscriptionAddress(address string, allowLoopback bool) error {
 	}
 }
 
+func validateLocalSubscriptionAddress(address string) error {
+	if strings.IndexFunc(address, unicode.IsControl) >= 0 {
+		return errors.New("请填写有效的 HTTP 或 HTTPS 订阅地址")
+	}
+	address = strings.TrimSpace(address)
+	if address == "" || len(address) > 8192 || strings.ContainsAny(address, "#\\") ||
+		strings.IndexFunc(address, unicode.IsSpace) >= 0 {
+		return errors.New("请填写有效的 HTTP 或 HTTPS 订阅地址")
+	}
+	_, raw, _ := strings.Cut(address, "://")
+	if end := strings.IndexAny(raw, "/?"); end >= 0 {
+		raw = raw[:end]
+	}
+	u, err := url.Parse(address)
+	if err != nil || strings.Contains(raw, "%") || u.Hostname() == "" || u.User != nil || strings.HasSuffix(u.Host, ":") ||
+		strings.HasPrefix(u.Host, "[") != strings.Contains(u.Hostname(), ":") {
+		return errors.New("请填写有效的 HTTP 或 HTTPS 订阅地址")
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || len(port) > 5 || n == 0 {
+			return errors.New("请填写有效的 HTTP 或 HTTPS 订阅地址")
+		}
+	}
+	if _, err = url.PathUnescape(u.RawQuery); err != nil {
+		return errors.New("请填写有效的 HTTP 或 HTTPS 订阅地址")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return errors.New("请填写有效的 HTTP 或 HTTPS 订阅地址")
+	}
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() {
+			return errors.New("订阅地址主机无效")
+		}
+		return nil
+	}
+	asciiHost, err := idna.Lookup.ToASCII(host)
+	asciiHost = strings.TrimSuffix(asciiHost, ".")
+	if err != nil || asciiHost == "" || len(asciiHost) > 253 {
+		return errors.New("订阅地址主机无效")
+	}
+	for part := range strings.SplitSeq(asciiHost, ".") {
+		if len(part) == 0 || len(part) > 63 {
+			return errors.New("订阅地址主机无效")
+		}
+	}
+	return nil
+}
+
+func localSubscriptionRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("订阅重定向过多")
+	}
+	if len(via) > 0 {
+		orig := via[0].URL
+		if strings.EqualFold(orig.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+			return errInvalidSubscriptionRedirect
+		}
+	}
+	if err := validateLocalSubscriptionAddress(req.URL.String()); err != nil {
+		return errInvalidSubscriptionRedirect
+	}
+	req.Header.Del("Referer")
+	req.Header.Del("If-None-Match")
+	req.Header.Del("Authorization")
+	req.Header.Del("Cookie")
+	req.Header.Del("Proxy-Authorization")
+	return nil
+}
+
 func safeSubscriptionDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -598,17 +670,25 @@ const (
 // still available. Retain them for this request only, including across a
 // concurrent mode change which requires rendering the same bytes again.
 func fetchSubscription(ctx context.Context, address string, receipt *acceptedConfig, proxyURL string) (*subscriptionResponse, error) {
-	if err := validateExternalURL(address); err != nil {
+	return fetchSubscriptionWithPolicy(ctx, address, receipt, proxyURL, false)
+}
+
+func fetchSubscriptionWithPolicy(ctx context.Context, address string, receipt *acceptedConfig, proxyURL string, allowLocal bool) (*subscriptionResponse, error) {
+	if allowLocal {
+		if err := validateLocalSubscriptionAddress(address); err != nil {
+			return nil, err
+		}
+	} else if err := validateExternalURL(address); err != nil {
 		return nil, err
 	}
 	if receipt == nil || receipt.etag == "" {
-		return downloadSubscription(ctx, address, "", proxyURL)
+		return downloadSubscriptionWithPolicy(ctx, address, "", proxyURL, allowLocal)
 	}
 	saved, err := regularFile(receipt.cachePath, maxSubscriptionBody)
 	if err != nil || sha256.Sum256(saved) != receipt.content {
-		return downloadSubscription(ctx, address, "", proxyURL)
+		return downloadSubscriptionWithPolicy(ctx, address, "", proxyURL, allowLocal)
 	}
-	response, err := downloadSubscription(ctx, address, receipt.etag, proxyURL)
+	response, err := downloadSubscriptionWithPolicy(ctx, address, receipt.etag, proxyURL, allowLocal)
 	if err != nil {
 		return nil, err
 	}
@@ -642,11 +722,19 @@ func readProviderBody(resp *http.Response, limit int64) ([]byte, error) {
 }
 
 func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*subscriptionResponse, error) {
+	return downloadSubscriptionWithPolicy(ctx, address, tag, proxyURL, false)
+}
+
+func downloadSubscriptionWithPolicy(ctx context.Context, address, tag, proxyURL string, allowLocal bool) (*subscriptionResponse, error) {
 	parsedAddr, parseErr := url.Parse(strings.TrimSpace(address))
 	if parseErr != nil || parsedAddr.Hostname() == "" || parsedAddr.User != nil {
 		return nil, errors.New("订阅地址无效")
 	}
-	if !isAllowedSubscriptionHostname(parsedAddr.Hostname(), allowLoopbackInTests) {
+	if allowLocal {
+		if err := validateLocalSubscriptionAddress(address); err != nil {
+			return nil, err
+		}
+	} else if !isAllowedSubscriptionHostname(parsedAddr.Hostname(), allowLoopbackInTests) {
 		return nil, errBlockedSubscriptionAddress
 	}
 
@@ -655,11 +743,15 @@ func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*
 
 	doFetch := func(attemptCtx context.Context, proxy func(*http.Request) (*url.URL, error)) (*subscriptionResponse, error) {
 		transport := newHTTPTransport(proxy)
-		if proxy == nil {
+		if proxy == nil && !allowLocal {
 			transport.DialContext = safeSubscriptionDialContext
 		}
 		defer transport.CloseIdleConnections()
-		client := &http.Client{Transport: transport, CheckRedirect: subscriptionRedirect}
+		checkRedirect := subscriptionRedirect
+		if allowLocal {
+			checkRedirect = localSubscriptionRedirect
+		}
+		client := &http.Client{Transport: transport, CheckRedirect: checkRedirect}
 		req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, address, nil)
 		if err != nil {
 			return nil, errors.New("订阅地址无效")
@@ -703,7 +795,7 @@ func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*
 	}
 
 	var fallbackProxy func(*http.Request) (*url.URL, error)
-	if proxyURL != "" {
+	if proxyURL != "" && (!allowLocal || isAllowedSubscriptionHostname(parsedAddr.Hostname(), false)) {
 		if u, parseErr := url.Parse(proxyURL); parseErr == nil {
 			fallbackProxy = http.ProxyURL(u)
 		}
@@ -723,8 +815,10 @@ func downloadSubscription(ctx context.Context, address, tag, proxyURL string) (*
 		}
 		return response, err
 	}
-	if policyErr := validateFallbackProxyTarget(parsedAddr); policyErr != nil {
-		return nil, policyErr
+	if !allowLocal {
+		if policyErr := validateFallbackProxyTarget(parsedAddr); policyErr != nil {
+			return nil, policyErr
+		}
 	}
 	if fallback, fallbackErr := doFetch(totalCtx, fallbackProxy); fallbackErr == nil {
 		return fallback, nil
@@ -745,14 +839,21 @@ func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings
 
 func (m *MihomoProcess) prepareConfigurationWithAllocator(ctx context.Context, st AppSettings, remote *RemoteControlConfig, ports RuntimePorts, allocatePorts func() (RuntimePorts, error), source subscriptionSource, previous []byte, response *subscriptionResponse) (*configurationCandidate, error) {
 	manualLinks := st.ManualNodeLinks()
+	localYAMLID := st.LocalYAMLID()
 	isManual := manualLinks != ""
+	isLocalYAML := localYAMLID != ""
+	allowLocal := st.ActiveAllowLocal()
 	address := strings.TrimSpace(st.SubscriptionURL)
 	sourceKey := st.EffectiveSourceKey()
-	if !isManual {
+	if !isManual && !isLocalYAML {
 		if address == "" {
 			return nil, errors.New("请先配置订阅地址")
 		}
-		if err := validateSubscription(&address); err != nil {
+		if allowLocal {
+			if err := validateLocalSubscriptionAddress(address); err != nil {
+				return nil, err
+			}
+		} else if err := validateSubscription(&address); err != nil {
 			return nil, err
 		}
 	}
@@ -782,17 +883,21 @@ func (m *MihomoProcess) prepareConfigurationWithAllocator(ctx context.Context, s
 			return nil, err
 		}
 	}
+	m.mu.Lock()
+	logLevel := m.logLevel
+	m.mu.Unlock()
 	cache := filepath.Join(work, subscriptionCacheName(sourceKey))
 	base := MihomoConfigInput{
-		SubscriptionURL: sourceKey, Secret: st.ControllerSecret, Mode: st.Mode, RuleProfile: st.RuleProfile,
-		AdBlockEnabled: st.AdBlockEnabled, DNSEnhanced: st.DNSEnhanced, SnifferEnabled: st.SnifferEnabled, TUNEnabled: st.TUNEnabled, AllowLan: st.AllowLan,
+		SubscriptionURL: sourceKey, Secret: st.ControllerSecret, Mode: st.Mode, LogLevel: logLevel, RuleProfile: st.RuleProfile,
+		AdBlockEnabled: st.AdBlockEnabled, DNSEnhanced: st.DNSEnhanced, DNSSystemFallback: st.DNSSystemFallback,
+		SnifferEnabled: st.SnifferEnabled, IPv6Enabled: st.IPv6Enabled, TUNEnabled: st.TUNEnabled, AllowLan: st.AllowLan,
 		RemoteConfig: remote, UserRules: st.UserRules, Ports: ports, PhysicalInterface: iface,
 	}
-	// Mode is controlled independently through PATCH. Selection and cloud
+	// Mode and log level are controlled independently through PATCH. Selection and cloud
 	// metadata do not change the rule payload either. A fresh launch always
 	// generates new runtime options including listener ports and mode.
 	key := base
-	key.Mode, key.Ports = "", RuntimePorts{}
+	key.Mode, key.LogLevel, key.Ports = "", "", RuntimePorts{}
 	if remote != nil {
 		key.RemoteConfig = &RemoteControlConfig{DirectRules: remote.DirectRules, ProxyRules: remote.ProxyRules}
 	}
@@ -895,6 +1000,16 @@ func (m *MihomoProcess) prepareConfigurationWithAllocator(ctx context.Context, s
 		candidate.nodeCount = count
 		return candidate, nil
 	}
+	if isLocalYAML {
+		if response != nil && len(response.body) > 0 {
+			return build(response.body, false)
+		}
+		saved, readErr := regularFile(cache, maxSubscriptionBody)
+		if readErr != nil {
+			return nil, errors.New("本地 YAML 订阅文件缺失，请重新导入")
+		}
+		return build(saved, true)
+	}
 	if source == startupSubscription && m.subscriptionFresh(cache, st.SubscriptionRefreshIntervalHours) {
 		if saved, e := regularFile(cache, maxSubscriptionBody); e == nil {
 			if c, e := build(saved, true); e == nil {
@@ -916,7 +1031,7 @@ func (m *MihomoProcess) prepareConfigurationWithAllocator(ctx context.Context, s
 		if source == refreshSubscription && matching {
 			conditional = receipt
 		}
-		response, err = fetchSubscription(ctx, address, conditional, resolveFallbackProxyURL())
+		response, err = fetchSubscriptionWithPolicy(ctx, address, conditional, resolveFallbackProxyURL(), allowLocal)
 	}
 	var data []byte
 	if err == nil {

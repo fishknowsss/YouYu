@@ -11,6 +11,11 @@
   padding: 0 12px;
   font-size: 13px;
 }
+.connections-workspace .connections-rule-test-btn {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+}
 .connections-summary {
   gap: 6px;
   max-width: 100%;
@@ -170,7 +175,7 @@
   background: var(--panel);
 }
 .connections-rule-form-row {
-  grid-template-columns: 102px minmax(0, 1fr) auto auto;
+  grid-template-columns: 114px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
 }
@@ -263,6 +268,49 @@
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
+.connections-table th:has(> .conn-sort-btn) {
+  padding: 0;
+}
+.connections-table th:first-child:has(> .conn-sort-btn) {
+  padding-inline-start: 6px;
+}
+.conn-sort-btn {
+  width: 100%;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  color: inherit;
+  font-weight: inherit;
+  text-align: left;
+  transition:
+    color 130ms ease,
+    background 130ms ease;
+}
+.col-duration .conn-sort-btn {
+  justify-content: center;
+}
+.conn-sort-btn:hover {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--accent) 6%, transparent);
+}
+.conn-sort-icon {
+  flex: none;
+  fill: currentColor;
+  opacity: 0.36;
+}
+.connections-table th[aria-sort] .conn-sort-btn {
+  color: var(--accent-strong);
+}
+.connections-table th[aria-sort] .conn-sort-icon {
+  opacity: 1;
+}
+.connections-table th[aria-sort='ascending'] .conn-sort-down,
+.connections-table th[aria-sort='descending'] .conn-sort-up {
+  opacity: 0.24;
+}
 .connections-table :is(th, td):first-child {
   padding-inline-start: 12px;
 }
@@ -316,6 +364,20 @@
 :is(.conn-target-cell, .conn-rule-cell, .conn-rate-cell, .conn-traffic-cell, .conn-rule-actions) {
   gap: 1px;
 }
+.conn-target-trigger {
+  max-width: 100%;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+  color: var(--ink);
+  text-align: left;
+}
+.conn-target-trigger:hover strong {
+  color: var(--accent-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .conn-target-cell strong {
   font-size: 13px;
   line-height: 16px;
@@ -351,6 +413,7 @@
 }
 .conn-exit-pill {
   max-width: 100%;
+  gap: 4px;
   overflow: hidden;
   white-space: nowrap;
   padding: 2px 5px;
@@ -360,6 +423,20 @@
   color: var(--accent-strong);
   line-height: 16px;
   vertical-align: middle;
+}
+.conn-exit-pill.is-ai-auto {
+  border-color: color-mix(in oklab, var(--accent) 36%, var(--line));
+}
+.conn-ai-badge {
+  flex: none;
+  padding: 1px 4px;
+  border: 1px solid color-mix(in oklab, var(--accent) 30%, transparent);
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--accent) 14%, var(--panel));
+  color: var(--accent-strong);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
 }
 .conn-exit-pill.is-direct {
   border-color: var(--line);
@@ -405,6 +482,74 @@
   height: 30px;
   padding: 0 12px;
   font-size: 13px;
+}
+.conn-detail-dialog[open] {
+  width: min(504px, calc(100vw - 32px));
+}
+.conn-detail-grid {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.conn-detail-row {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
+.conn-detail-row dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.conn-detail-row dd {
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.conn-detail-code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.conn-detail-chain {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.conn-detail-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+.conn-detail-copy-status {
+  color: var(--accent-strong);
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 16px;
+}
+.conn-detail-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
 }
 @media (forced-colors: active) {
   .connections-subtab-btn[aria-selected='true'],

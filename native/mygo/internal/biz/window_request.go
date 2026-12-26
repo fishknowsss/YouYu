@@ -19,15 +19,21 @@ var (
 )
 
 const (
-	maxWindowRequestBytes = 256 << 10
-	maxManualLinksRunes   = 200 << 10
+	maxWindowRequestBytes       = 256 << 10
+	maxSubscriptionRequestBytes = 2 << 20
+	maxManualLinksRunes         = 200 << 10
+	maxYamlContentRunes         = 1536 << 10
 )
 
 var errWindowArgs = errors.New("请求参数无效")
 
 // ParseWindowRequest keeps the same bounded arguments for validation and execution.
 func ParseWindowRequest(method string, arguments json.RawMessage) ([]json.RawMessage, error) {
-	if len(method) > 48 || len(arguments) > maxWindowRequestBytes || len(arguments) < 2 || arguments[0] != '[' || !utf8.Valid(arguments) {
+	maxBytes := maxWindowRequestBytes
+	if method == "saveSubscriptionProfile" {
+		maxBytes = maxSubscriptionRequestBytes
+	}
+	if len(method) > 48 || len(arguments) > maxBytes || len(arguments) < 2 || arguments[0] != '[' || !utf8.Valid(arguments) {
 		return nil, errWindowArgs
 	}
 	var a []json.RawMessage
@@ -135,6 +141,18 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 		if len(a) == 1 && boundedText(a[0], 80, true) && profileIDPattern.MatchString(stringArg(a[0])) {
 			return nil
 		}
+	case "getKernelLogs":
+		if len(a) == 0 || (len(a) == 1 && (string(a[0]) == "null" || validJSONNonNegativeUint64(a[0]))) {
+			return nil
+		}
+	case "setKernelLogLevel":
+		if name() && oneOf(stringArg(a[0]), "warning", "info", "debug") {
+			return nil
+		}
+	case "testRuleMatch":
+		if len(a) == 1 && validRuleMatchInput(a[0]) {
+			return nil
+		}
 	case "saveSettings":
 		if len(a) >= 2 && op(2) && oneOf(stringArg(a[1]), "advanced-save", "easy-start") && checkFields(a[0], localField) >= 0 {
 			return nil
@@ -219,12 +237,16 @@ func validSubscriptionProfileInput(raw json.RawMessage) bool {
 			hasName = boundedText(v, 80, true)
 			return hasName
 		case "kind":
-			hasKind = len(v) > 0 && v[0] == '"' && oneOf(stringArg(v), "url", "manual")
+			hasKind = len(v) > 0 && v[0] == '"' && oneOf(stringArg(v), "url", "manual", "yaml")
 			return hasKind
 		case "url":
 			return boundedText(v, 8192, false)
+		case "allowLocal":
+			return oneOf(string(v), "true", "false")
 		case "nodeLinks":
 			return boundedMultilineText(v, maxManualLinksRunes)
+		case "yamlContent":
+			return boundedMultilineText(v, maxYamlContentRunes)
 		case "activate":
 			return oneOf(string(v), "true", "false")
 		}
@@ -243,7 +265,7 @@ func validUserRuleInput(raw json.RawMessage) bool {
 				return false
 			}
 			ruleType = stringArg(v)
-			hasType = oneOf(ruleType, "DOMAIN", "DOMAIN-SUFFIX", "PROCESS-NAME")
+			hasType = oneOf(ruleType, "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "PROCESS-NAME", "PROCESS-PATH")
 			return hasType
 		case "value":
 			if !boundedText(v, 256, true) {
@@ -268,6 +290,31 @@ func validUserRuleInput(raw json.RawMessage) bool {
 	return err == nil
 }
 
+func validRuleMatchInput(raw json.RawMessage) bool {
+	var hasTarget bool
+	count := checkFields(raw, func(k string, v json.RawMessage) bool {
+		switch k {
+		case "target":
+			hasTarget = boundedText(v, 2048, true)
+			return hasTarget
+		case "process":
+			return boundedText(v, 256, false)
+		case "processPath":
+			return boundedText(v, 512, false)
+		}
+		return false
+	})
+	return count >= 1 && hasTarget
+}
+
+func validJSONNonNegativeUint64(v json.RawMessage) bool {
+	if len(v) == 0 || v[0] < '0' || v[0] > '9' {
+		return false
+	}
+	var n uint64
+	return json.Unmarshal(v, &n) == nil
+}
+
 func validJSONCustomPort(v json.RawMessage) bool {
 	if len(v) == 0 || v[0] < '0' || v[0] > '9' {
 		return false
@@ -278,7 +325,7 @@ func validJSONCustomPort(v json.RawMessage) bool {
 
 func localField(k string, v json.RawMessage) bool {
 	switch k {
-	case "systemProxyEnabled", "adBlockEnabled", "allowLan", "tunEnabled", "closeConnectionsOnNodeSwitch", "autoConnectOnLaunch", "desktopPetEnabled":
+	case "systemProxyEnabled", "adBlockEnabled", "dnsEnhanced", "dnsSystemFallback", "snifferEnabled", "ipv6Enabled", "allowLan", "tunEnabled", "closeConnectionsOnNodeSwitch", "autoConnectOnLaunch", "desktopPetEnabled":
 		return oneOf(string(v), "true", "false")
 	case "customMixedPort":
 		return validJSONCustomPort(v)

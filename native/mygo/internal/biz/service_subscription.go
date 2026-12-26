@@ -2,8 +2,11 @@ package biz
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -89,7 +92,7 @@ func (s *Service) runSubscriptionScheduler() {
 	}
 }
 
-func (s *Service) fetchSubscriptionLocked(parent context.Context, address string) (*subscriptionResponse, error) {
+func (s *Service) fetchSubscriptionLocked(parent context.Context, address string, allowLocal bool) (*subscriptionResponse, error) {
 	s.cancelSubscriptionLocked()
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -105,7 +108,7 @@ func (s *Service) fetchSubscriptionLocked(parent context.Context, address string
 			proxyURL, _ = reader.SystemProxyURL(ctx)
 		}
 	}
-	response, err := fetchSubscription(ctx, address, receipt, proxyURL)
+	response, err := fetchSubscriptionWithPolicy(ctx, address, receipt, proxyURL, allowLocal)
 	s.lifecycleMu.Lock()
 	if s.subscriptionCancel == &cancel {
 		s.subscriptionCancel = nil
@@ -131,8 +134,8 @@ func (s *Service) refreshLoadedSubscriptionLocked(ctx context.Context) error {
 		if loaded == "" || sourceKey != loaded {
 			return errors.New("订阅已变化，请先刷新")
 		}
-		if settings.ManualNodeLinks() == "" {
-			response, err = s.fetchSubscriptionLocked(ctx, settings.SubscriptionURL)
+		if settings.ManualNodeLinks() == "" && settings.LocalYAMLID() == "" {
+			response, err = s.fetchSubscriptionLocked(ctx, settings.SubscriptionURL, settings.ActiveAllowLocal())
 			if err != nil {
 				return err
 			}
@@ -183,22 +186,47 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 		return AppSnapshot{}, errors.New("请填写订阅名称")
 	}
 	kind := strings.TrimSpace(in.Kind)
-	var cleanURL, cleanLinks string
-	var manualCount int
+	var cleanURL, cleanLinks, yamlHash string
+	var yamlBytes []byte
+	var nodeCount int
 	switch kind {
 	case "url":
 		cleanURL = strings.TrimSpace(in.URL)
 		if cleanURL == "" {
+			if in.AllowLocal {
+				return AppSnapshot{}, errors.New("请填写有效的 HTTP 或 HTTPS 订阅地址")
+			}
 			return AppSnapshot{}, errors.New("请填写有效的 HTTPS 订阅地址")
 		}
-		if err := validateSubscription(&cleanURL); err != nil {
+		if in.AllowLocal {
+			if err := validateLocalSubscriptionAddress(cleanURL); err != nil {
+				return AppSnapshot{}, err
+			}
+		} else if err := validateSubscription(&cleanURL); err != nil {
 			return AppSnapshot{}, err
 		}
 	case "manual":
 		var err error
-		cleanLinks, manualCount, err = NormalizeNodeLinks(in.NodeLinks)
+		cleanLinks, nodeCount, err = NormalizeNodeLinks(in.NodeLinks)
 		if err != nil {
 			return AppSnapshot{}, err
+		}
+	case "yaml":
+		rawYAML := strings.TrimSpace(in.YamlContent)
+		if rawYAML != "" {
+			if len(rawYAML) > maxSubscriptionBody {
+				return AppSnapshot{}, errors.New("订阅文件内容过大")
+			}
+			parsed := parseSubscription([]byte(rawYAML))
+			if parsed == nil {
+				return AppSnapshot{}, errors.New("YAML 配置无效或缺少可用节点")
+			}
+			yamlBytes = []byte(rawYAML)
+			sum := sha256.Sum256(yamlBytes)
+			yamlHash = hex.EncodeToString(sum[:])
+			nodeCount = countParsedNodes(parsed)
+		} else if strings.TrimSpace(in.ID) == "" {
+			return AppSnapshot{}, errors.New("请选择有效的本地 YAML 配置文件")
 		}
 	default:
 		return AppSnapshot{}, errors.New("订阅类型无效")
@@ -248,11 +276,13 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 			profileID = newID
 		}
 		profile := SubscriptionProfile{
-			ID:        profileID,
-			Name:      name,
-			Kind:      kind,
-			URL:       cleanURL,
-			NodeLinks: cleanLinks,
+			ID:          profileID,
+			Name:        name,
+			Kind:        kind,
+			URL:         cleanURL,
+			AllowLocal:  kind == "url" && in.AllowLocal,
+			NodeLinks:   cleanLinks,
+			ContentHash: yamlHash,
 		}
 		if targetIdx >= 0 {
 			existing := next.Subscriptions[targetIdx]
@@ -262,13 +292,26 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 				profile.NodeCount = existing.NodeCount
 			}
 			if kind == "manual" {
-				profile.NodeCount = manualCount
+				profile.NodeCount = nodeCount
 				profile.UpdatedAt = formatISOMillis(time.Now())
+			}
+			if kind == "yaml" {
+				if len(yamlBytes) > 0 {
+					profile.NodeCount = nodeCount
+					profile.UpdatedAt = formatISOMillis(time.Now())
+				} else {
+					if existing.Kind != "yaml" || existing.ContentHash == "" {
+						return errors.New("请选择有效的本地 YAML 配置文件")
+					}
+					profile.ContentHash = existing.ContentHash
+					profile.NodeCount = existing.NodeCount
+					profile.UpdatedAt = existing.UpdatedAt
+				}
 			}
 			next.Subscriptions[targetIdx] = profile
 		} else {
-			if kind == "manual" {
-				profile.NodeCount = manualCount
+			if kind == "manual" || kind == "yaml" {
+				profile.NodeCount = nodeCount
 				profile.UpdatedAt = formatISOMillis(time.Now())
 			}
 			next.Subscriptions = append(next.Subscriptions, profile)
@@ -291,13 +334,20 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 		return AppSnapshot{}, err
 	}
 
+	savedProfileID := origID
+	if savedProfileID == "" {
+		savedProfileID = newID
+	}
 	wasRunning := s.isRunning()
 	subChanged := prev.EffectiveSourceFingerprint() != next.EffectiveSourceFingerprint()
 	var response *subscriptionResponse
 	var err error
-	if wasRunning && subChanged && next.ManualNodeLinks() == "" && next.SubscriptionURL != "" {
+	if kind == "yaml" && len(yamlBytes) > 0 && next.ActiveSubscriptionID == savedProfileID {
+		response = &subscriptionResponse{body: yamlBytes}
+	}
+	if wasRunning && subChanged && next.ManualNodeLinks() == "" && next.LocalYAMLID() == "" && next.SubscriptionURL != "" {
 		firstFP, address := prev.EffectiveSourceFingerprint(), next.SubscriptionURL
-		response, err = s.fetchSubscriptionLocked(ctx, address)
+		response, err = s.fetchSubscriptionLocked(ctx, address, next.ActiveAllowLocal())
 		if err != nil {
 			return AppSnapshot{}, err
 		}
@@ -314,6 +364,15 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 	}
 
 	commit := func() error {
+		if kind == "yaml" && len(yamlBytes) > 0 && !(wasRunning && subChanged && next.ActiveSubscriptionID == savedProfileID) {
+			yamlPath := filepath.Join(s.mihomo.workDir(), subscriptionCacheName("yaml:"+savedProfileID))
+			if err := os.MkdirAll(s.mihomo.workDir(), 0700); err != nil {
+				return err
+			}
+			if err := writeFileAtomic(yamlPath, yamlBytes); err != nil {
+				return err
+			}
+		}
 		updated, err := s.commitSubscriptionSettings(next)
 		if err == nil {
 			next = updated
@@ -322,7 +381,7 @@ func (s *Service) saveSubscriptionProfile(ctx context.Context, in SubscriptionPr
 	}
 	if wasRunning && subChanged {
 		source := refreshSubscription
-		if next.ManualNodeLinks() != "" {
+		if next.ManualNodeLinks() != "" || next.LocalYAMLID() != "" {
 			source = currentSubscription
 		}
 		err = s.reloadSubscription(ctx, next, nil, source, commit, response)
@@ -390,9 +449,9 @@ func (s *Service) selectSubscriptionProfile(ctx context.Context, id string) (App
 	subChanged := prev.EffectiveSourceFingerprint() != next.EffectiveSourceFingerprint()
 	var response *subscriptionResponse
 	var err error
-	if wasRunning && subChanged && next.ManualNodeLinks() == "" && next.SubscriptionURL != "" {
+	if wasRunning && subChanged && next.ManualNodeLinks() == "" && next.LocalYAMLID() == "" && next.SubscriptionURL != "" {
 		firstFP, address := prev.EffectiveSourceFingerprint(), next.SubscriptionURL
-		response, err = s.fetchSubscriptionLocked(ctx, address)
+		response, err = s.fetchSubscriptionLocked(ctx, address, next.ActiveAllowLocal())
 		if err != nil {
 			return AppSnapshot{}, err
 		}
@@ -417,7 +476,7 @@ func (s *Service) selectSubscriptionProfile(ctx context.Context, id string) (App
 	}
 	if wasRunning && subChanged {
 		source := refreshSubscription
-		if next.ManualNodeLinks() != "" {
+		if next.ManualNodeLinks() != "" || next.LocalYAMLID() != "" {
 			source = currentSubscription
 		}
 		err = s.reloadSubscription(ctx, next, nil, source, commit, response)
@@ -489,11 +548,11 @@ func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (App
 	subChanged := prev.EffectiveSourceFingerprint() != next.EffectiveSourceFingerprint()
 	var response *subscriptionResponse
 	var fetchErr error
-	if wasRunning && subChanged && next.HasActiveSource() && next.ManualNodeLinks() == "" && next.SubscriptionURL != "" {
+	if wasRunning && subChanged && next.HasActiveSource() && next.ManualNodeLinks() == "" && next.LocalYAMLID() == "" && next.SubscriptionURL != "" {
 		cache := filepath.Join(s.mihomo.workDir(), subscriptionCacheName(next.EffectiveSourceKey()))
 		if _, cacheErr := regularFile(cache, maxSubscriptionBody); cacheErr != nil {
 			firstFP, address := prev.EffectiveSourceFingerprint(), next.SubscriptionURL
-			response, fetchErr = s.fetchSubscriptionLocked(ctx, address)
+			response, fetchErr = s.fetchSubscriptionLocked(ctx, address, next.ActiveAllowLocal())
 			if err := ctx.Err(); err != nil {
 				return AppSnapshot{}, err
 			}
@@ -538,7 +597,7 @@ func (s *Service) deleteSubscriptionProfile(ctx context.Context, id string) (App
 			err = fetchErr
 		} else {
 			source := preferSavedSubscription
-			if next.ManualNodeLinks() != "" {
+			if next.ManualNodeLinks() != "" || next.LocalYAMLID() != "" {
 				source = currentSubscription
 			}
 			err = s.reloadSubscription(ctx, next, nil, source, commit, response)

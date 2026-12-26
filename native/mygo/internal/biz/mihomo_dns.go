@@ -19,6 +19,11 @@ var (
 		"https://1.1.1.1/dns-query#RULES",
 		"https://8.8.8.8/dns-query#RULES",
 	}
+	fallbackDoHResolvers = []string{
+		"https://1.1.1.1/dns-query",
+		"https://8.8.8.8/dns-query",
+		"system",
+	}
 	codexDNSDomains = []string{"openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com"}
 
 	windowsIfaceRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} _().#-]{0,126}$`)
@@ -46,7 +51,7 @@ func applyTUNConfig(cfg map[string]any, in MihomoConfigInput) {
 	cfg["interface-name"] = in.PhysicalInterface
 }
 
-func buildDNSConfig(dnsPort int) map[string]any {
+func buildDNSConfig(dnsPort int, ipv6Enabled, systemFallback bool) map[string]any {
 	fakeIPFilter := []string{
 		// Single-label hostnames, LAN, mDNS & local router portals
 		"*",
@@ -89,23 +94,40 @@ func buildDNSConfig(dnsPort int) map[string]any {
 	for _, d := range append(append([]string(nil), steamAccelDomains...), codexDNSDomains...) {
 		nsPolicy["+."+d] = append([]string(nil), stableProxyDoH...)
 	}
-	return map[string]any{
+	nameservers := append([]string(nil), ipDirectDoHResolvers...)
+	directNameservers := append([]string(nil), ipDirectDoHResolvers...)
+	proxyServerNameservers := append([]string(nil), ipDirectDoHResolvers...)
+	if systemFallback {
+		// Prioritize system DNS for direct/intranet domains and keep it as fallback for overseas/campus networks.
+		directNameservers = append([]string{"system"}, directNameservers...)
+		nameservers = append(nameservers, "system")
+		proxyServerNameservers = append(proxyServerNameservers, "system")
+	}
+	cfg := map[string]any{
 		"enable":                          true,
 		"listen":                          fmt.Sprintf("127.0.0.1:%d", dnsPort),
-		"ipv6":                            false,
+		"ipv6":                            ipv6Enabled,
 		"cache-algorithm":                 "arc",
 		"prefer-h3":                       false,
 		"enhanced-mode":                   "fake-ip",
 		"fake-ip-range":                   "198.18.0.1/16",
 		"fake-ip-filter":                  dedupeStrings(fakeIPFilter),
 		"default-nameserver":              append([]string(nil), defaultBootstrapDNS...),
-		"nameserver":                      append([]string(nil), ipDirectDoHResolvers...),
+		"nameserver":                      nameservers,
 		"nameserver-policy":               nsPolicy,
-		"direct-nameserver":               append([]string(nil), ipDirectDoHResolvers...),
-		"proxy-server-nameserver":         append([]string(nil), ipDirectDoHResolvers...),
+		"direct-nameserver":               directNameservers,
+		"proxy-server-nameserver":         proxyServerNameservers,
 		"direct-nameserver-follow-policy": false,
 		"respect-rules":                   true,
 	}
+	if systemFallback {
+		cfg["fallback"] = append([]string(nil), fallbackDoHResolvers...)
+		cfg["fallback-filter"] = map[string]any{
+			"geoip":  false,
+			"ipcidr": []string{"240.0.0.0/4", "0.0.0.0/32"},
+		}
+	}
+	return cfg
 }
 
 func buildSnifferConfig() map[string]any {

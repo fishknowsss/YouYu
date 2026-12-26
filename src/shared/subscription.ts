@@ -17,8 +17,13 @@ export function getManualNodeLinks(snapshot: SubscriptionSourceSnapshot): string
   return active.nodeLinks?.trim() ?? '';
 }
 
+export function hasLocalYamlSubscription(snapshot: SubscriptionSourceSnapshot): boolean {
+  const active = getActiveSubscription(snapshot);
+  return Boolean(active && active.kind === 'yaml' && active.id.trim());
+}
+
 export function hasActiveSubscriptionSource(snapshot: SubscriptionSourceSnapshot): boolean {
-  return Boolean(snapshot.subscriptionUrl.trim() || getManualNodeLinks(snapshot));
+  return Boolean(snapshot.subscriptionUrl.trim() || getManualNodeLinks(snapshot) || hasLocalYamlSubscription(snapshot));
 }
 
 export function getEffectiveSubscriptionSourceKey(snapshot: SubscriptionSourceSnapshot): string {
@@ -26,7 +31,15 @@ export function getEffectiveSubscriptionSourceKey(snapshot: SubscriptionSourceSn
   if (active && active.kind === 'manual' && active.nodeLinks?.trim()) {
     return `manual:${active.id}`;
   }
+  if (active && active.kind === 'yaml' && active.id.trim()) {
+    return `yaml:${active.id}`;
+  }
   return snapshot.subscriptionUrl.trim();
 }
 
-export { validSubscriptionURL } from './subscriptionUrl';
+export {
+  classifySubscriptionURL,
+  validLocalSubscriptionURL,
+  validSubscriptionURL,
+  type SubscriptionURLKind
+} from './subscriptionUrl';

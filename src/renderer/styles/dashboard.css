@@ -622,6 +622,35 @@
 .node-metric-btn.is-testing:disabled {
   opacity: 1;
 }
+.node-metric-btn.node-bw-btn.is-icon-compact {
+  width: 32px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  opacity: 0.76;
+}
+.node-list.is-grid .node-metric-btn.node-bw-btn.is-icon-compact {
+  width: 28px;
+}
+.node:is(:hover, :focus-within, .active) .node-metric-btn.node-bw-btn.is-icon-compact,
+.node-metric-btn.node-bw-btn.is-icon-compact:is(:hover, :focus-visible) {
+  opacity: 1;
+  border-color: var(--mac-btn-border, var(--line));
+  background: var(--mac-btn-bg, var(--panel));
+  color: var(--ink-soft);
+}
+.node-metric-btn.node-bw-btn.is-icon-compact:hover:not(:disabled) {
+  border-color: var(--mac-btn-border-hover, var(--line-strong));
+  background: var(--mac-btn-bg-hover, var(--interactive-hover));
+  color: var(--ink);
+}
+@media (hover: none) {
+  .node-metric-btn.node-bw-btn.is-icon-compact {
+    opacity: 0.85;
+  }
+}
 .empty {
   min-height: 0;
   height: 100%;

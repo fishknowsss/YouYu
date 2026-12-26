@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react';
 import { DesktopMaterial } from '../desktop/Material';
-import type { AppSnapshot } from '../../shared/ipc';
-import { hasActiveSubscriptionSource, validSubscriptionURL } from '../../shared/subscription';
+import type { AppSnapshot, MihomoMode } from '../../shared/ipc';
+import { classifySubscriptionURL, hasActiveSubscriptionSource, validSubscriptionURL } from '../../shared/subscription';
 import { updatePresentation } from '../desktop/updatePresentation';
 import { UpdateDetail, UpdateProgress } from '../desktop/UpdateControl';
 import { BrandMark } from '../components/BrandMark';
+import { NodeNameWithFlag } from '../components/FlagIcon';
 import { powerAction } from '../desktop/PowerButton';
 import type { OperationKind } from '../actionMessages';
 import type { ConnectionPhase, HomeProps } from './Home';
@@ -17,9 +18,19 @@ const easyConnectionLabels: Record<ConnectionPhase, string> = {
   failed: '待恢复网络'
 };
 
+const easyModeLabels: Record<MihomoMode, string> = {
+  rule: '规则',
+  global: '全局',
+  direct: '直连'
+};
+
+const nodeLinkSchemePattern =
+  /^(?:ss|ssr|vmess|vless|trojan|hysteria|hysteria2|hy2|tuic|socks5|socks5h|wireguard|anytls):\/\//i;
+
 export function EasyHome(props: HomeProps) {
   const [urlDraft, setUrlDraft] = useState('');
   const [onboardingError, setOnboardingError] = useState('');
+  const [powerHovered, setPowerHovered] = useState(false);
   const urlInputRef = useRef<HTMLInputElement>(null);
 
   const running = props.snapshot.status === 'running';
@@ -29,6 +40,13 @@ export function EasyHome(props: HomeProps) {
   const hasSource = hasActiveSubscriptionSource(props.snapshot);
   const showOnboarding = !hasSource && !failed && !running;
   const action = powerAction(props.snapshot.status, props.busy, props.operationKind);
+  const currentNode = props.snapshot.currentNode?.trim() || '自动节点';
+  const currentDelay =
+    props.snapshot.nodeHealth?.delayStatus === 'measured' && typeof props.snapshot.nodeHealth.delay === 'number'
+      ? props.snapshot.nodeHealth.delay
+      : props.snapshot.nodes.find((node) => node.active || node.name === currentNode)?.delay;
+  const modeLabel = easyModeLabels[props.snapshot.mode] ?? '规则';
+  const hoverHint = running ? '点击断开' : !showOnboarding && !failed && !starting && !stopping ? '点击连接' : '';
   const primaryLabel = failed
     ? stopping
       ? '恢复中'
@@ -77,12 +95,59 @@ export function EasyHome(props: HomeProps) {
       return;
     }
     if (!validSubscriptionURL(trimmed)) {
-      setOnboardingError('请填写有效的 HTTPS 订阅地址');
+      if (classifySubscriptionURL(trimmed) === 'local-or-http') {
+        setOnboardingError('本地/内网或 HTTP 订阅需在「设置 → 订阅」确认后保存');
+      } else {
+        setOnboardingError('请填写有效的 HTTPS 订阅地址');
+      }
       urlInputRef.current?.focus();
       return;
     }
     setOnboardingError('');
     props.onQuickStart(trimmed);
+  }
+
+  async function handleReadClipboard() {
+    if (props.busy) return;
+    if (!navigator.clipboard?.readText) {
+      setOnboardingError('当前环境不支持读取剪贴板，请直接粘贴');
+      urlInputRef.current?.focus();
+      return;
+    }
+    try {
+      const raw = (await navigator.clipboard.readText()).trim();
+      if (!raw) {
+        setOnboardingError('剪贴板为空');
+        urlInputRef.current?.focus();
+        return;
+      }
+      const firstLine =
+        raw
+          .split(/\r?\n/)
+          .find((line) => line.trim())
+          ?.trim() ?? '';
+      if (validSubscriptionURL(firstLine)) {
+        setUrlDraft(firstLine);
+        setOnboardingError('');
+        props.onQuickStart(firstLine);
+        return;
+      }
+      if (classifySubscriptionURL(firstLine) === 'local-or-http') {
+        setUrlDraft(firstLine);
+        setOnboardingError('检测到本地/内网或 HTTP 订阅，请前往「设置 → 订阅」确认后保存');
+        return;
+      }
+      if (nodeLinkSchemePattern.test(firstLine)) {
+        setOnboardingError('');
+        props.onOpenSubscription?.('manual');
+        return;
+      }
+      setOnboardingError('剪贴板中未识别到有效订阅地址或节点链接');
+      urlInputRef.current?.focus();
+    } catch {
+      setOnboardingError('无法读取剪贴板，请手动粘贴到输入框');
+      urlInputRef.current?.focus();
+    }
   }
 
   function handlePrimaryAction() {
@@ -110,9 +175,14 @@ export function EasyHome(props: HomeProps) {
           <button
             className={powerButtonClassName}
             data-connection-phase={connectionPhase}
-            disabled={!action}
-            onClick={handlePrimaryAction}
             aria-label={primaryLabel}
+            disabled={!action}
+            title={hoverHint || primaryLabel}
+            onClick={handlePrimaryAction}
+            onPointerEnter={() => setPowerHovered(true)}
+            onPointerLeave={() => setPowerHovered(false)}
+            onFocus={() => setPowerHovered(true)}
+            onBlur={() => setPowerHovered(false)}
           >
             <span className="startup-mark">
               <BrandMark size="lg" />
@@ -121,22 +191,34 @@ export function EasyHome(props: HomeProps) {
           {showOnboarding ? (
             <form className="easy-onboarding-card" onSubmit={handleOnboardingSubmit} noValidate>
               <p className="easy-onboarding-title">添加订阅后即可连接</p>
-              <input
-                ref={urlInputRef}
-                name="easy-subscription-url"
-                type="url"
-                inputMode="url"
-                autoComplete="off"
-                spellCheck={false}
-                aria-label="订阅地址"
-                placeholder="粘贴订阅地址 https://..."
-                value={urlDraft}
-                disabled={props.busy}
-                onChange={(event) => {
-                  setOnboardingError('');
-                  setUrlDraft(event.target.value);
-                }}
-              />
+              <div className="easy-onboarding-input-row">
+                <input
+                  ref={urlInputRef}
+                  name="easy-subscription-url"
+                  type="url"
+                  inputMode="url"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label="订阅地址"
+                  placeholder="粘贴订阅地址 https://..."
+                  value={urlDraft}
+                  disabled={props.busy}
+                  onChange={(event) => {
+                    setOnboardingError('');
+                    setUrlDraft(event.target.value);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="easy-clipboard-btn"
+                  disabled={props.busy}
+                  title="读取剪贴板中的订阅或节点链接"
+                  aria-label="读取剪贴板订阅"
+                  onClick={() => void handleReadClipboard()}
+                >
+                  识别剪贴板
+                </button>
+              </div>
               {onboardingError && (
                 <p className="easy-onboarding-error" role="alert">
                   {onboardingError}
@@ -159,7 +241,36 @@ export function EasyHome(props: HomeProps) {
               </div>
             </form>
           ) : (
-            <EasyConnectionFeedback phase={connectionPhase} />
+            <>
+              <EasyConnectionFeedback phase={connectionPhase} />
+              {running && (
+                <div
+                  className="easy-status-capsule"
+                  role="status"
+                  aria-live="polite"
+                  aria-label={`当前出口 ${currentNode}${currentDelay ? `，延迟 ${currentDelay} 毫秒` : ''}，${modeLabel}模式`}
+                >
+                  <span className="easy-status-node">
+                    <NodeNameWithFlag name={currentNode} size="sm" />
+                  </span>
+                  {typeof currentDelay === 'number' && currentDelay > 0 && (
+                    <>
+                      <span className="easy-status-sep" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="easy-status-delay">{currentDelay}ms</span>
+                    </>
+                  )}
+                  <span className="easy-status-sep" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="easy-status-mode">{modeLabel}</span>
+                </div>
+              )}
+              <span className={`easy-hover-hint${powerHovered && hoverHint ? ' is-visible' : ''}`} aria-hidden="true">
+                {hoverHint}
+              </span>
+            </>
           )}
         </div>
         <div className="easy-notice-stack">
@@ -178,7 +289,10 @@ export function EasyHome(props: HomeProps) {
           {props.message.tone === 'error' && props.message.text && (
             <aside className="easy-error-notice" data-youyu-floating="" role="alert" aria-atomic="true">
               <DesktopMaterial kind="floating" />
-              <strong>{props.message.text}</strong>
+              <div className="easy-error-copy">
+                <strong>{props.message.text}</strong>
+                {props.message.detail && <span className="easy-error-detail">{props.message.detail}</span>}
+              </div>
               {props.message.repairable !== false && (
                 <button disabled={props.busy} onClick={props.onRepair}>
                   修复

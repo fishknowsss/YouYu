@@ -17,15 +17,16 @@ export const ConnectionActionIcon = memo(function ConnectionActionIcon({ kind }:
     >
       {kind === 'DIRECT' && (
         <>
-          <path d="M2.5 8h10.5" />
-          <path d="M9.2 4.3 13 8l-3.8 3.7" />
+          <circle cx="3.2" cy="8" r="1.5" fill="currentColor" stroke="none" />
+          <path d="M5 8h8.2" />
+          <path d="M10.1 4.8 13.3 8l-3.2 3.2" />
         </>
       )}
       {kind === 'PROXY' && (
         <>
-          <path d="M8 1.8 13.5 4v3.8c0 3.3-2.3 5.7-5.5 6.5-3.2-.8-5.5-3.2-5.5-6.5V4L8 1.8Z" />
-          <path d="M5.6 8h4.6" />
-          <path d="M8.4 6.1 10.3 8 8.4 9.9" />
+          <circle cx="8" cy="8" r="5.6" />
+          <ellipse cx="8" cy="8" rx="2.5" ry="5.6" />
+          <path d="M2.6 8h10.8" />
         </>
       )}
       {kind === 'REJECT' && (

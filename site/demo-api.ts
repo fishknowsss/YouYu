@@ -4,9 +4,13 @@ import type {
   AppSnapshotPatch,
   ConnectivityResult,
   ConnectivityServiceKey,
+  KernelLogEntry,
+  KernelLogLevel,
   MihomoMode,
   ProxyNode,
   RateSample,
+  RuleMatchInput,
+  RuleMatchResult,
   StrategyKey,
   SubscriptionProfile,
   SubscriptionUserinfo,
@@ -21,7 +25,6 @@ import { updateInstallingMessage } from '../src/shared/updateProgress';
 declare const __YOUYU_APP_VERSION__: string;
 
 const baseNodes: ProxyNode[] = [
-  { name: '自动节点', delay: 92 },
   { name: '香港 01', delay: 118 },
   { name: '🇭🇰 香港 02 🎞', delay: 151 },
   { name: '日本 01', delay: 96 },
@@ -31,6 +34,13 @@ const baseNodes: ProxyNode[] = [
   { name: '美国 01', delay: 184 },
   { name: '英国 01', delay: 228 }
 ];
+
+const demoAIRestrictedCodes = new Set(['CN', 'HK', 'MO', 'RU']);
+
+function isDemoAIRestricted(nodeName: string): boolean {
+  const matched = matchRegion(nodeName);
+  return Boolean(matched && demoAIRestrictedCodes.has(matched.code));
+}
 
 const sampleTimings: Record<ConnectivityServiceKey, { totalMs: number; ip?: string; region?: string }> = {
   steam: { totalMs: 142, ip: '192.0.2.10', region: '演示区域' },
@@ -90,6 +100,18 @@ export function createDevYouYuApi(
   let profileSeq = 1;
   let ruleSeq = 1;
   let demoConnections: ActiveConnection[] = [];
+  let demoLogLevel: KernelLogLevel = 'warning';
+  let demoLogSeq = 3;
+  const demoKernelLogs: KernelLogEntry[] = [
+    { seq: 1, at: '13:26:08', level: 'info', message: 'mihomo runtime ready (127.0.0.1:7890)' },
+    { seq: 2, at: '13:26:11', level: 'info', message: 'AI 自动避坑已就绪，非受限最快节点：日本 01 (96ms)' },
+    {
+      seq: 3,
+      at: '13:26:12',
+      level: 'info',
+      message: '[TCP] 127.0.0.1 --> chatgpt.com:443 match RuleSet/OpenAI using AI[日本 01]'
+    }
+  ];
 
   let activeBatch: string | undefined;
   let snapshot: AppSnapshot = {
@@ -105,7 +127,9 @@ export function createDevYouYuApi(
       systemProxyEnabled: true,
       adBlockEnabled: true,
       dnsEnhanced: true,
+      dnsSystemFallback: false,
       snifferEnabled: true,
+      ipv6Enabled: false,
       tunEnabled: false,
       strictRouteEnabled: true,
       allowLan: false,
@@ -202,7 +226,7 @@ export function createDevYouYuApi(
   function hasSubscriptionSource(): boolean {
     if (snapshot.subscriptionUrl.trim()) return true;
     const active = snapshot.subscriptions.find((item) => item.id === snapshot.activeSubscriptionId);
-    return Boolean(active?.url?.trim() || active?.nodeLinks?.trim());
+    return Boolean(active?.url?.trim() || active?.nodeLinks?.trim() || active?.kind === 'yaml');
   }
 
   function requireSubscription() {
@@ -346,9 +370,17 @@ export function createDevYouYuApi(
     },
     async selectNode(name) {
       if (snapshot.status === 'running') {
-        demoConnections = demoConnections.map((conn) =>
-          conn.chains[0] === 'DIRECT' ? conn : { ...conn, chains: [name, '节点选择'] }
-        );
+        const restricted = isDemoAIRestricted(name);
+        demoConnections = demoConnections.map((conn) => {
+          if (conn.chains[0] === 'DIRECT') return conn;
+          if (conn.rulePayload === 'OpenAI' || conn.host.includes('chatgpt.com')) {
+            return {
+              ...conn,
+              chains: restricted ? ['日本 01', 'AI 自动避坑', 'AI'] : [name, '节点选择', 'AI']
+            };
+          }
+          return { ...conn, chains: [name, '节点选择'] };
+        });
       }
       return publish({
         strategy: 'manual',
@@ -525,11 +557,13 @@ export function createDevYouYuApi(
     async addUserRule(input: UserRuleInput) {
       const value = input.value.trim();
       if (!value) throw new Error('规则内容不能为空');
-      const normalized = input.type === 'PROCESS-NAME' ? value : value.toLowerCase();
+      const normalized = input.type === 'PROCESS-NAME' || input.type === 'PROCESS-PATH' ? value : value.toLowerCase();
       const existing = snapshot.userRules.find(
         (rule) =>
           rule.type === input.type &&
-          (rule.type === 'PROCESS-NAME' ? rule.value === normalized : rule.value.toLowerCase() === normalized)
+          (rule.type === 'PROCESS-NAME' || rule.type === 'PROCESS-PATH'
+            ? rule.value === normalized
+            : rule.value.toLowerCase() === normalized)
       );
       const nextRule: UserRule = existing
         ? { ...existing, action: input.action }
@@ -549,15 +583,146 @@ export function createDevYouYuApi(
       const userRules = snapshot.userRules.filter((rule) => rule.id !== id);
       return publish({ userRules });
     },
+    async getKernelLogs(afterSeq = 0) {
+      return structuredClone({
+        level: demoLogLevel,
+        entries: demoKernelLogs.filter((entry) => entry.seq > (afterSeq ?? 0))
+      });
+    },
+    async setKernelLogLevel(level: KernelLogLevel) {
+      demoLogLevel = level;
+      demoLogSeq += 1;
+      demoKernelLogs.push({
+        seq: demoLogSeq,
+        at: new Date().toTimeString().slice(0, 8),
+        level: 'info',
+        message: `log-level switched to ${level}`
+      });
+      return demoLogLevel;
+    },
+    async testRuleMatch(input: RuleMatchInput): Promise<RuleMatchResult> {
+      const raw =
+        input.target
+          .trim()
+          .toLowerCase()
+          .replace(/^https?:\/\//, '')
+          .split(/[/:]/)[0] || input.target.trim();
+      const mainNode = snapshot.currentNode || '日本 01';
+      if (snapshot.mode === 'direct') {
+        return {
+          target: raw,
+          mode: snapshot.mode,
+          ruleProfile: snapshot.ruleProfile,
+          matched: true,
+          ruleType: 'MODE',
+          policy: 'DIRECT',
+          resolvedNode: 'DIRECT',
+          chain: ['DIRECT'],
+          source: 'mode',
+          note: '当前为直连模式，全部流量直接出站'
+        };
+      }
+      if (snapshot.mode === 'global') {
+        return {
+          target: raw,
+          mode: snapshot.mode,
+          ruleProfile: snapshot.ruleProfile,
+          matched: true,
+          ruleType: 'MODE',
+          policy: 'GLOBAL',
+          resolvedNode: mainNode,
+          chain: ['GLOBAL', mainNode],
+          source: 'mode',
+          note: '当前为全局模式，全部流量走主出口'
+        };
+      }
+      for (const rule of snapshot.userRules) {
+        const hit =
+          (rule.type === 'DOMAIN' && raw === rule.value.toLowerCase()) ||
+          (rule.type === 'DOMAIN-SUFFIX' &&
+            (raw === rule.value.toLowerCase() || raw.endsWith('.' + rule.value.toLowerCase()))) ||
+          (rule.type === 'DOMAIN-KEYWORD' && raw.includes(rule.value.toLowerCase())) ||
+          (rule.type === 'PROCESS-NAME' && input.process?.toLowerCase() === rule.value.toLowerCase()) ||
+          (rule.type === 'PROCESS-PATH' && input.processPath?.toLowerCase() === rule.value.toLowerCase());
+        if (hit) {
+          const policy = rule.action === 'PROXY' ? '节点选择' : rule.action;
+          return {
+            target: raw,
+            mode: snapshot.mode,
+            ruleProfile: snapshot.ruleProfile,
+            matched: true,
+            ruleType: rule.type,
+            rulePayload: rule.value,
+            policy,
+            resolvedNode: rule.action === 'PROXY' ? mainNode : rule.action,
+            chain: rule.action === 'PROXY' ? ['节点选择', mainNode] : [rule.action],
+            source: 'user'
+          };
+        }
+      }
+      if (/(?:openai\.com|chatgpt\.com|claude\.ai|anthropic\.com|gemini\.google\.com)$/.test(raw)) {
+        const restricted = isDemoAIRestricted(mainNode);
+        return {
+          target: raw,
+          mode: snapshot.mode,
+          ruleProfile: snapshot.ruleProfile,
+          matched: true,
+          ruleType: 'RULE-SET',
+          rulePayload:
+            raw.includes('claude') || raw.includes('anthropic')
+              ? 'Claude'
+              : raw.includes('gemini')
+                ? 'Gemini'
+                : 'OpenAI',
+          policy: 'AI',
+          resolvedNode: restricted ? '日本 01' : mainNode,
+          chain: restricted ? ['AI', 'AI 自动避坑', '日本 01'] : ['AI', '节点选择', mainNode],
+          source: 'ruleset',
+          note: restricted
+            ? '主节点位于 AI 受限区，已自动经「AI 自动避坑」切至非受限最快节点'
+            : '主节点位于 AI 可用区，AI 流量直接复用主节点'
+        };
+      }
+      if (/(?:\.cn|baidu\.com|qq\.com|bilibili\.com|taobao\.com)$/.test(raw)) {
+        return {
+          target: raw,
+          mode: snapshot.mode,
+          ruleProfile: snapshot.ruleProfile,
+          matched: true,
+          ruleType: 'RULE-SET',
+          rulePayload: 'China',
+          policy: 'DIRECT',
+          resolvedNode: 'DIRECT',
+          chain: ['DIRECT'],
+          source: 'ruleset'
+        };
+      }
+      return {
+        target: raw,
+        mode: snapshot.mode,
+        ruleProfile: snapshot.ruleProfile,
+        matched: true,
+        ruleType: 'MATCH',
+        policy: '节点选择',
+        resolvedNode: mainNode,
+        chain: ['节点选择', mainNode],
+        source: 'builtin'
+      };
+    },
     async saveSubscriptionProfile(input) {
       const name = input.name.trim();
       if (!name) throw new Error('请填写订阅名称');
       if (input.kind === 'url') {
         const url = input.url?.trim() ?? '';
-        if (!/^https?:\/\/\S+$/i.test(url)) throw new Error('请填写有效的 HTTPS 订阅地址');
-      } else {
+        if (!/^https?:\/\/\S+$/i.test(url)) {
+          throw new Error(input.allowLocal ? '请填写有效的 HTTP 或 HTTPS 订阅地址' : '请填写有效的 HTTPS 订阅地址');
+        }
+      } else if (input.kind === 'manual') {
         const links = input.nodeLinks?.trim() ?? '';
         if (!links) throw new Error('请粘贴至少一条节点链接');
+      } else if (input.kind === 'yaml') {
+        const yamlText = input.yamlContent?.trim() ?? '';
+        if (!yamlText && !input.id) throw new Error('请选择有效的本地 YAML 配置文件');
       }
       const id = input.id?.trim() || `demo-sub-${profileSeq++}`;
       const existing = snapshot.subscriptions.find((item) => item.id === id);
@@ -567,13 +732,15 @@ export function createDevYouYuApi(
               .split(/\r?\n/)
               .map((line) => line.trim())
               .filter(Boolean).length
-          : (existing?.nodeCount ?? baseNodes.length - 1);
+          : (existing?.nodeCount ?? baseNodes.length);
       const profile: SubscriptionProfile = {
         id,
         name,
         kind: input.kind,
         url: input.kind === 'url' ? input.url?.trim() : undefined,
+        allowLocal: input.kind === 'url' && Boolean(input.allowLocal) ? true : undefined,
         nodeLinks: input.kind === 'manual' ? input.nodeLinks?.trim() : undefined,
+        contentHash: input.kind === 'yaml' ? existing?.contentHash || `demo-yaml-${profileSeq}` : undefined,
         nodeCount,
         userinfo: existing?.userinfo,
         updatedAt: new Date().toISOString()
@@ -646,8 +813,10 @@ export function createDevYouYuApi(
         ...snapshot.features,
         systemProxyEnabled: settings.systemProxyEnabled ?? snapshot.features.systemProxyEnabled,
         adBlockEnabled: settings.adBlockEnabled ?? snapshot.features.adBlockEnabled ?? true,
-        dnsEnhanced: true,
-        snifferEnabled: true,
+        dnsEnhanced: settings.dnsEnhanced ?? snapshot.features.dnsEnhanced,
+        dnsSystemFallback: settings.dnsSystemFallback ?? snapshot.features.dnsSystemFallback,
+        snifferEnabled: settings.snifferEnabled ?? snapshot.features.snifferEnabled,
+        ipv6Enabled: settings.ipv6Enabled ?? snapshot.features.ipv6Enabled,
         tunEnabled: settings.tunEnabled ?? snapshot.features.tunEnabled,
         strictRouteEnabled: true,
         allowLan: settings.allowLan ?? snapshot.features.allowLan,
@@ -683,7 +852,9 @@ export function createDevYouYuApi(
         systemProxyEnabled: true,
         adBlockEnabled: true,
         dnsEnhanced: true,
+        dnsSystemFallback: false,
         snifferEnabled: true,
+        ipv6Enabled: false,
         tunEnabled: false,
         strictRouteEnabled: true,
         allowLan: false,
@@ -758,9 +929,9 @@ function createDemoConnections(exitNode: string): ActiveConnection[] {
       destinationPort: '443',
       network: 'tcp',
       process: 'Chrome',
-      rule: 'DOMAIN-SUFFIX',
-      rulePayload: 'chatgpt.com',
-      chains: [proxyNode, '节点选择'],
+      rule: 'RULE-SET',
+      rulePayload: 'OpenAI',
+      chains: isDemoAIRestricted(proxyNode) ? ['日本 01', 'AI 自动避坑', 'AI'] : [proxyNode, '节点选择', 'AI'],
       upload: 216 * 1024,
       download: 2.3 * 1024 * 1024,
       start: new Date(now - 94_000).toISOString()
@@ -772,9 +943,9 @@ function createDemoConnections(exitNode: string): ActiveConnection[] {
       destinationPort: '443',
       network: 'tcp',
       process: 'Steam',
-      rule: 'DOMAIN-SUFFIX',
-      rulePayload: 'steampowered.com',
-      chains: ['🇹🇼 台湾 01 🎞', '国际媒体'],
+      rule: 'RULE-SET',
+      rulePayload: 'Steam',
+      chains: [proxyNode, '节点选择'],
       upload: 152 * 1024,
       download: 11.4 * 1024 * 1024,
       start: new Date(now - 640_000).toISOString()
@@ -988,7 +1159,7 @@ function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
         name: '主线路订阅',
         kind: 'url',
         url: 'https://example.com/sub/demo-profile',
-        nodeCount: baseNodes.length - 1,
+        nodeCount: baseNodes.length,
         userinfo: demoUserinfo,
         updatedAt: checkedAt
       },

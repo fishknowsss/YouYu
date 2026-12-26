@@ -584,20 +584,20 @@ rules:
 	iAdBlock := idx("RULE-SET,Advertising,REJECT")
 	iOpenAIRuleSet := idx("RULE-SET,OpenAI,AI")
 	iRelease := idx("DOMAIN,release-assets.githubusercontent.com," + releaseGroup)
-	iGitHubRuleSet := idx("RULE-SET,GitHub,开发平台")
-	iFallbackOpenAI := idx("DOMAIN-SUFFIX,openai.com,主力出口")
+	iGitHubRuleSet := idx("RULE-SET,GitHub,主力出口")
+	iFallbackGitHub := idx("DOMAIN-SUFFIX,github.com,主力出口")
 	iChina := idx("RULE-SET,China,DIRECT")
 	iChinaIP := idx("RULE-SET,China-IP,DIRECT,no-resolve")
 	iProxy := idx("RULE-SET,Proxy,主力出口")
 	iMatch := idx("MATCH,主力出口")
 
-	if iCustomDirect < 0 || iLocal < 0 || iRFC1918 < 0 || iMSDirect < 0 || iAppleDirect < 0 || iAdBlock < 0 || iOpenAIRuleSet < 0 || iRelease < 0 || iGitHubRuleSet < 0 || iFallbackOpenAI < 0 || iChina < 0 || iChinaIP < 0 || iProxy < 0 || iMatch < 0 {
+	if iCustomDirect < 0 || iLocal < 0 || iRFC1918 < 0 || iMSDirect < 0 || iAppleDirect < 0 || iAdBlock < 0 || iOpenAIRuleSet < 0 || iRelease < 0 || iGitHubRuleSet < 0 || iFallbackGitHub < 0 || iChina < 0 || iChinaIP < 0 || iProxy < 0 || iMatch < 0 {
 		t.Fatalf("missing expected rules: custom=%d local=%d rfc1918=%d ms=%d apple=%d ad=%d openaiRS=%d rel=%d ghRS=%d fb=%d china=%d chinaIP=%d proxy=%d match=%d",
-			iCustomDirect, iLocal, iRFC1918, iMSDirect, iAppleDirect, iAdBlock, iOpenAIRuleSet, iRelease, iGitHubRuleSet, iFallbackOpenAI, iChina, iChinaIP, iProxy, iMatch)
+			iCustomDirect, iLocal, iRFC1918, iMSDirect, iAppleDirect, iAdBlock, iOpenAIRuleSet, iRelease, iGitHubRuleSet, iFallbackGitHub, iChina, iChinaIP, iProxy, iMatch)
 	}
-	if !(iCustomDirect < iLocal && iLocal < iRFC1918 && iRFC1918 < iMSDirect && iMSDirect < iAppleDirect && iAppleDirect < iAdBlock && iAdBlock < iOpenAIRuleSet && iOpenAIRuleSet < iRelease && iRelease < iGitHubRuleSet && iGitHubRuleSet < iFallbackOpenAI && iFallbackOpenAI < iChina && iChina < iChinaIP && iChinaIP < iProxy && iProxy < iMatch) {
+	if !(iCustomDirect < iLocal && iLocal < iRFC1918 && iRFC1918 < iMSDirect && iMSDirect < iAppleDirect && iAppleDirect < iAdBlock && iAdBlock < iOpenAIRuleSet && iOpenAIRuleSet < iRelease && iRelease < iGitHubRuleSet && iGitHubRuleSet < iFallbackGitHub && iFallbackGitHub < iChina && iChina < iChinaIP && iChinaIP < iProxy && iProxy < iMatch) {
 		t.Fatalf("unexpected ruleset precedence order: custom=%d local=%d rfc1918=%d ms=%d apple=%d ad=%d openaiRS=%d rel=%d ghRS=%d fb=%d china=%d chinaIP=%d proxy=%d match=%d",
-			iCustomDirect, iLocal, iRFC1918, iMSDirect, iAppleDirect, iAdBlock, iOpenAIRuleSet, iRelease, iGitHubRuleSet, iFallbackOpenAI, iChina, iChinaIP, iProxy, iMatch)
+			iCustomDirect, iLocal, iRFC1918, iMSDirect, iAppleDirect, iAdBlock, iOpenAIRuleSet, iRelease, iGitHubRuleSet, iFallbackGitHub, iChina, iChinaIP, iProxy, iMatch)
 	}
 
 	// Verify proxies: notice node & pure carrier placeholder dropped, real carrier+transit & word-boundary nodes kept, colliding "AI" disambiguated.
@@ -1327,9 +1327,9 @@ func TestRuleProvidersUseDisambiguatedTargetAndSubRulesSanitized(t *testing.T) {
 	//    rule-providers must reference the disambiguated target name.
 	yamlRuleset := `
 proxies:
-  - { name: "开发平台", type: ss, server: 1.2.3.4, port: 443, cipher: aes-128-gcm, password: p }
+  - { name: "苹果服务", type: ss, server: 1.2.3.4, port: 443, cipher: aes-128-gcm, password: p }
 rules:
-  - MATCH,开发平台
+  - MATCH,苹果服务
 `
 	parsed := parseSubscription([]byte(yamlRuleset))
 	if parsed == nil {
@@ -1345,8 +1345,8 @@ rules:
 	rps, _ := out["rule-providers"].(map[string]any)
 	china, _ := rps["China"].(map[string]any)
 	gotProxy, _ := china["proxy"].(string)
-	if gotProxy != "开发平台 (节点)" {
-		t.Fatalf("rule-providers proxy used pre-disambiguation target %q, want %q", gotProxy, "开发平台 (节点)")
+	if gotProxy != "苹果服务 (节点)" {
+		t.Fatalf("rule-providers proxy used pre-disambiguation target %q, want %q", gotProxy, "苹果服务 (节点)")
 	}
 
 	// 2. In subscription mode, sub-rules referencing a stripped type:file rule-provider are cleaned.

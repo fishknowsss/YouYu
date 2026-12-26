@@ -658,11 +658,16 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-	if changed {
+	aiChanged, _ := s.mihomo.syncAIRoute(ctx, groups, name)
+	if changed || aiChanged {
 		s.clearNetworkOverview()
 		if failed == "" {
 			if updatedSettings.CloseConnectionsOnNodeSwitch {
-				_ = s.mihomo.CloseGroupConnections(ctx, s.switchCloseTargets(groups, prevNode)...)
+				targets := s.switchCloseTargets(groups, prevNode)
+				if aiChanged {
+					targets = append(targets, aiGroupName)
+				}
+				_ = s.mihomo.CloseGroupConnections(ctx, targets...)
 				_ = s.mihomo.FlushDNSCache(ctx)
 			}
 		} else {

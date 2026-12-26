@@ -5,6 +5,7 @@ import { getActionErrorMessage } from '../appActions';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { ActiveConnectionsView, CONNECTIONS_WINDOW_THRESHOLD } from '../components/connections/ActiveConnectionsView';
 import { CustomRulesView } from '../components/connections/CustomRulesView';
+import { KernelToolsDialog } from '../components/settings/KernelToolsDialog';
 import {
   deriveRuleInputForConnection,
   filterConnections,
@@ -75,6 +76,7 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
   const [localRules, setLocalRules] = useState<UserRule[] | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
   const [statusTone, setStatusTone] = useState<'info' | 'error'>('error');
+  const [ruleTesterOpen, setRuleTesterOpen] = useState(false);
   const deferredQuery = useDeferredValue(search);
   const deferredRuleQuery = useDeferredValue(ruleSearch);
   const pendingRules = useRef(new Set<string>());
@@ -261,16 +263,27 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
                 {closingAll ? '断开中' : '全部断开'}
               </button>
             </>
-          ) : userRules.length > 0 ? (
-            <input
-              type="search"
-              className="connections-search"
-              aria-label="筛选规则"
-              placeholder="搜索域名或进程"
-              value={ruleSearch}
-              onChange={(event) => setRuleSearch(event.target.value)}
-            />
-          ) : undefined
+          ) : (
+            <>
+              {userRules.length > 0 && (
+                <input
+                  type="search"
+                  className="connections-search"
+                  aria-label="筛选规则"
+                  placeholder="搜索域名、网段或进程"
+                  value={ruleSearch}
+                  onChange={(event) => setRuleSearch(event.target.value)}
+                />
+              )}
+              <button
+                type="button"
+                className="secondary-button connections-rule-test-btn"
+                onClick={() => setRuleTesterOpen(true)}
+              >
+                规则测试
+              </button>
+            </>
+          )
         }
       />
 
@@ -367,6 +380,12 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
           )}
         </div>
       </section>
+      <KernelToolsDialog
+        open={ruleTesterOpen}
+        initialTab="rules"
+        snapshot={snapshot}
+        onClose={() => setRuleTesterOpen(false)}
+      />
     </section>
   );
 }
