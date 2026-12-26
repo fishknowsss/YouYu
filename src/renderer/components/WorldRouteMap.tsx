@@ -2,6 +2,7 @@ import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { AppSnapshot, CurrentNodeHealth } from '../../shared/ipc';
 import type { RoutePhase } from './HomeNetworkOverview';
 import { resolveMapExit, type GeoPoint } from './routeGeography';
+import { copyTextToClipboard, formatCopyAnnouncement, useModalDialog } from '../utils/dialogLightDismiss';
 import { LAND_PATH, LAND_SCALE } from './worldLand';
 
 const MAP_WIDTH = 640;
@@ -356,6 +357,98 @@ function formatAvailabilityBadge(
   return { label: '优秀', tone: 'success' };
 }
 
+function ExitDetails({ snapshot, switching }: { snapshot: AppSnapshot; switching: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [copy, setCopy] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  useModalDialog(dialog, open, () => setOpen(false));
+  const network = snapshot.network;
+  const direct = snapshot.mode === 'direct' || snapshot.strategy === 'direct' || snapshot.currentNode === 'DIRECT';
+  const ip = direct || switching ? undefined : network?.publicIP;
+  const family = ip?.includes(':') ? 'IPv6' : 'IPv4';
+  const label = direct ? '直连' : switching || network?.checkingExit ? '检测出口中' : '出口未识别';
+  const address = ip && ip.length > 17 ? `${ip.slice(0, 8)}…${ip.slice(-7)}` : ip;
+  const takeover = formatTakeoverMode(snapshot);
+  const dnsMode = network?.dnsMode;
+  useEffect(() => {
+    setCopy('');
+  }, [ip, open]);
+  return (
+    <>
+      <button
+        type="button"
+        className="world-map-chip world-map-ip"
+        title={ip ? `出口 ${family} ${ip}` : label}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        {ip ? `${family} ${address}` : label}
+      </button>
+      <button
+        type="button"
+        className="world-map-chip world-map-takeover"
+        title="查看出口和 DNS"
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        {takeover}
+        {dnsMode && <span>{dnsMode}</span>}
+      </button>
+      <dialog
+        className="settings-confirm-dialog exit-dialog"
+        ref={dialog}
+        aria-labelledby={title}
+        {...({ closedby: 'any' } as Record<string, string>)}
+      >
+        {open && (
+          <>
+            <h2 id={title} className="settings-confirm-title">
+              出口与 DNS
+            </h2>
+            <div className="settings-confirm-body">
+              {ip ? (
+                <>
+                  Cloudflare 检测到的 {family}
+                  <code>{ip}</code>
+                </>
+              ) : direct ? (
+                '直连模式不检测出口'
+              ) : network?.checkingExit || switching ? (
+                label
+              ) : (
+                '本次未识别出口，可在测试页重测 Cloudflare'
+              )}
+            </div>
+            <div className="settings-confirm-body">
+              <div>DNS 模式 {dnsMode}</div>
+              {network?.dnsEndpoint && <div>本地监听 {network.dnsEndpoint}</div>}
+              <div>
+                上游配置{' '}
+                {snapshot.features.dnsSystemFallback ? '加密 DNS，直连优先使用系统 DNS' : '加密 DNS，按域名分流'}
+              </div>
+            </div>
+            <div className="settings-confirm-actions">
+              {ip && (
+                <button
+                  type="button"
+                  className="secondary-button is-compact"
+                  onClick={async () => setCopy(formatCopyAnnouncement(await copyTextToClipboard(ip)))}
+                >
+                  {copy || '复制 IP'}
+                </button>
+              )}
+              <button type="button" className="secondary-button is-compact" onClick={() => setOpen(false)}>
+                完成
+              </button>
+            </div>
+          </>
+        )}
+      </dialog>
+    </>
+  );
+}
+
 export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phase: RoutePhase }) {
   const running = snapshot.status === 'running';
   const direct = snapshot.mode === 'direct' || snapshot.strategy === 'direct';
@@ -372,9 +465,6 @@ export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phas
   const delayBadge = formatDelayBadge(snapshot.nodeHealth, running);
   const availabilityBadge = formatAvailabilityBadge(snapshot.nodeHealth, running);
   const routeWarning = running ? snapshot.nodeHealth?.routeWarning?.trim() : '';
-  const takeover = formatTakeoverMode(snapshot);
-  const dnsMode = running ? snapshot.network?.dnsMode : undefined;
-  const publicIP = running ? snapshot.network?.publicIP : undefined;
   const note = phase === 'failed' ? '线路不可达' : running && !exit ? '出口待识别' : '';
   return (
     <div className={`route-map-panel world-map-panel is-${phase}`} data-route-phase={phase} data-zoom-mode={zoomMode}>
@@ -410,17 +500,11 @@ export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phas
         </span>
       </div>
       <div className="world-map-overlay-bottom">
-        {publicIP ? (
-          <span className="world-map-chip world-map-ip is-mono" title={`出口 IP ${publicIP}`}>
-            {publicIP}
-          </span>
+        {running ? (
+          <ExitDetails snapshot={snapshot} switching={phase === 'switching'} />
         ) : (
-          <span />
+          <span className="world-map-chip world-map-takeover">{formatTakeoverMode(snapshot)}</span>
         )}
-        <span className="world-map-chip world-map-takeover" title={[takeover, dnsMode].filter(Boolean).join('  ')}>
-          {takeover}
-          {dnsMode && <span>{dnsMode}</span>}
-        </span>
       </div>
     </div>
   );

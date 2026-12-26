@@ -48,6 +48,7 @@ func (s *Business) start() error {
 	}
 	engine, err := biz.NewService(biz.Options{
 		Platform:     platform,
+		ProbeExit:    !liveNetworkCheck,
 		ResourcesDir: resourceDir,
 		MihomoSHA256: mihomoDigest,
 		DataDir:      dataDir,
@@ -141,6 +142,12 @@ func (s *Business) Invoke(ctx context.Context, method string, arguments json.Raw
 			return nil, err
 		}
 		method = "getSnapshot"
+	}
+	// Tests belong to the active connection, even when the window hibernates.
+	// Explicit cancellation and service shutdown still own the operations.
+	switch method {
+	case "testNode", "testAllNodes", "testNodeBandwidth", "testConnectivity", "testAllConnectivity":
+		ctx = context.WithoutCancel(ctx)
 	}
 	value, err := s.execute(ctx, method, args)
 	if err != nil {

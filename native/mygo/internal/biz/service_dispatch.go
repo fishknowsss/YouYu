@@ -120,10 +120,25 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		rtStats = RuntimeStats{}
 		currentNode = rememberedCurrentNode(settings)
 	}
+	activeStrategy := settings.Strategy
+	for _, st := range strategies {
+		if st.Active {
+			activeStrategy = st.Key
+			break
+		}
+	}
 	var network NetworkOverview
 	if running {
 		s.stateMu.Lock()
-		network = s.lastNetwork
+		if settings.Mode == "direct" || activeStrategy == "direct" || strings.EqualFold(currentNode, "DIRECT") {
+			s.resetExitLocked()
+		} else {
+			if !nodeListUnavailable && currentNode != "" {
+				s.observeExitLocked(currentNode)
+			}
+			network = s.lastNetwork
+			network.CheckingExit = s.exitCancel != nil && network.PublicIP == ""
+		}
 		s.stateMu.Unlock()
 	}
 	if settings.FeatureSettings.DNSEnhanced {
@@ -151,13 +166,6 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		nodes = slices.Clone(nodes)
 		for i := range nodes {
 			nodes[i].Favorite = favSet[nodes[i].Name]
-		}
-	}
-	activeStrategy := settings.Strategy
-	for _, st := range strategies {
-		if st.Active {
-			activeStrategy = st.Key
-			break
 		}
 	}
 	s.stateMu.Lock()
@@ -315,6 +323,7 @@ func (s *Service) CancelOperation(requestID string) bool {
 	if ok {
 		(*cancel)()
 	}
+	s.tests.cancel(requestID)
 	return ok
 }
 
@@ -483,15 +492,33 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		}
 		result, err = s.saveSettings(ctx, AppSettingsInput{Mode: &mode}, "")
 
+	case "getTestSession":
+		if len(args) != 1 {
+			return nil, errWindowArgs
+		}
+		return s.testSession(stringArg(args[0])), nil
+
 	case "testNode":
 		var name string
 		if len(args) == 0 || json.Unmarshal(args[0], &name) != nil || strings.TrimSpace(name) == "" {
 			return nil, errors.New("节点名称无效")
 		}
-		return s.testNode(ctx, name, parseReq(1))
+		req := parseReq(1)
+		taskCtx, finish, e := s.tests.start(ctx, "delays", name, req)
+		if e != nil {
+			return nil, e
+		}
+		defer finish()
+		return s.testNode(taskCtx, name, req)
 
 	case "testAllNodes":
-		if err = s.runNodeTests(ctx, parseReq(0)); err != nil && !errors.Is(err, context.Canceled) {
+		req := parseReq(0)
+		taskCtx, finish, e := s.tests.start(ctx, "delays", "", req)
+		if e != nil {
+			return nil, e
+		}
+		defer finish()
+		if err = s.runNodeTests(taskCtx, req); err != nil && !errors.Is(err, context.Canceled) {
 			return nil, err
 		}
 		result, err = s.ReadSnapshot(ctx)
@@ -517,25 +544,46 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		if len(args) > 1 {
 			_ = json.Unmarshal(args[1], &duration)
 		}
-		opCtx, done := s.withOperation(ctx, parseReq(2))
+		req := parseReq(2)
+		taskCtx, finish, e := s.tests.start(ctx, "bandwidth", name, req)
+		if e != nil {
+			return nil, e
+		}
+		defer finish()
+		opCtx, done := s.withOperation(taskCtx, req)
 		defer done()
 		if !s.isRunning() {
 			return NodeBandwidthResult{NodeName: name, Error: "先启动代理"}, nil
 		}
 		result = s.mihomo.TestNodeBandwidth(opCtx, name, duration)
+		s.tests.save(opCtx, req, result)
 
 	case "testConnectivity":
 		var key string
 		if len(args) > 0 {
 			_ = json.Unmarshal(args[0], &key)
 		}
-		opCtx, done := s.withOperation(ctx, parseReq(1))
+		req := parseReq(1)
+		taskCtx, finish, e := s.tests.start(ctx, "sites", key, req)
+		if e != nil {
+			return nil, e
+		}
+		defer finish()
+		opCtx, done := s.withOperation(taskCtx, req)
 		defer done()
 		result, err = s.testConnectivity(opCtx, key)
+		if err == nil {
+			s.tests.save(opCtx, req, result)
+		}
 
 	case "testAllConnectivity":
 		req := parseReq(0)
-		opCtx, done := s.withOperation(ctx, req)
+		taskCtx, finish, e := s.tests.start(ctx, "sites", "", req)
+		if e != nil {
+			return nil, e
+		}
+		defer finish()
+		opCtx, done := s.withOperation(taskCtx, req)
 		defer done()
 		result, err = s.connectivityBatch(opCtx, req)
 

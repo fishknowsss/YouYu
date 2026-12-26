@@ -46,8 +46,8 @@
 <!-- published -->
 | 平台 | 高速下载 | GitHub 备用 / 说明 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [下载 YouYu 2.4.1](https://dl.fishknowsss.com/v2.4.1/YouYu-2.4.1-x64.exe) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.4.1/YouYu-2.4.1-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.1) |
-| macOS 14+ Apple Silicon | [下载 YouYu 2.4.1](https://dl.fishknowsss.com/v2.4.1/YouYu-2.4.1-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.4.1/YouYu-2.4.1-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.1) |
+| Windows 10 / 11 x64 | [下载 YouYu 2.4.2](https://dl.fishknowsss.com/v2.4.2/YouYu-2.4.2-x64.exe) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.4.2/YouYu-2.4.2-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.2) |
+| macOS 14+ Apple Silicon | [下载 YouYu 2.4.2](https://dl.fishknowsss.com/v2.4.2/YouYu-2.4.2-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.4.2/YouYu-2.4.2-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.2) |
 <!-- /published -->
 
 **macOS（Apple Silicon，macOS 14+）2 步安装与放行**（未做 Apple 公证）：
@@ -102,6 +102,7 @@ YouYu 纯本机运行，零账号登记、零云端上报、零遥测，所有�
 <details>
 <summary>如何理解测速和用量</summary>
 
+- 测试期间可切换页面、切换应用或关闭到托盘，重开能看到进度和结果。切换节点会清除上一条线路的网站结果。断开或切换订阅后清空本轮测试，退出应用会停止任务。
 - 节点旁的往返箭头只测该节点。默认探测两个目标，内核会为每个目标再次发起请求，测量复用连接时的响应时间。配置单个目标后只探测该目标。全部测速覆盖当前订阅的可用候选节点，切换筛选不会缩小批次。停止后保留上一轮完整结果。
 - “测试”页检查网站能否通过当前线路访问。单独重试只检查所选网站。自动节点会优先复用近期成绩，必要时分批探测。后台健康检查不下载带宽样本。
 - “测带宽”通过选定的 Mihomo 出站向 Cloudflare 发起一次 HTTPS 下载，不切换节点或关闭其他连接。首页和测试页测当前策略实际选中的出站，节点行可指定其他节点。默认总时限 4 秒，最多下载 10 MB 正文。速率用首块之后的有效字节和经过时间换算，单位为 Mbps。建连、TLS 和首块等待占用时间预算，不算入有效测速时长。
@@ -113,6 +114,8 @@ YouYu 纯本机运行，零账号登记、零云端上报、零遥测，所有�
 <details>
 <summary>连接、订阅刷新与故障排查</summary>
 
+- 公网 HTTPS 订阅的域名只解析到虚拟地址时，优先尝试可用的本地代理。若无代理或代理无法连接，会向内置加密 DNS 查询域名，不发送订阅路径、参数或密钥。仅连接通过公网地址检查的解析结果，并验证原域名的证书。
+- 连接或切换节点后，YouYu 会通过代理向 Cloudflare 发起一次出口检测。首页显示这次请求使用的 IPv4 或 IPv6，其他网站可能走不同线路。直连模式不自动检测。DNS 详情显示配置，实际解析服务随域名和规则而变。
 - 本次运行内重连可复用刚更新的订阅。首次连接会尝试获取新内容，失败时保留上次可用副本。正在连接时可再次点击电源键取消。已连接时取消订阅更新会保留现有连接。
 - 自动节点优先使用最近一分钟测得的可用结果，必要时分批测速。手选节点会取消自动选择。使用内置规则和自动节点时，GitHub 发布文件持续下载缓慢，后续下载连接可尝试同组其他可用节点。原连接会继续传输。
 - 在设置中点击“修复”可检查当前连接。仍有问题时请导出诊断，检查并移除个人信息后再反馈。安全漏洞请按[安全策略](.github/SECURITY.md)私下报告。

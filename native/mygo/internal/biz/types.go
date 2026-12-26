@@ -334,6 +334,7 @@ type RuntimeStats struct {
 }
 
 type NetworkOverview struct {
+	CheckingExit bool     `json:"checkingExit,omitempty"`
 	PublicIP     string   `json:"publicIP,omitempty"`
 	Region       string   `json:"region,omitempty"`
 	Colo         string   `json:"colo,omitempty"`
@@ -427,6 +428,19 @@ type NodeBandwidthResult struct {
 	BytesPerSecond float64 `json:"bytesPerSecond"`
 	Mbps           float64 `json:"mbps"`
 	Error          string  `json:"error,omitempty"`
+}
+
+type TestTask struct {
+	RequestID string `json:"requestId"`
+	Target    string `json:"target"`
+	StartedAt int64  `json:"startedAt"`
+}
+
+type TestSession struct {
+	Running   []TestTask                     `json:"running,omitempty"`
+	Sites     []ConnectivityResult           `json:"sites,omitempty"`
+	Bandwidth map[string]NodeBandwidthResult `json:"bandwidth,omitempty"`
+	Delays    []NodeDelayResult              `json:"delays,omitempty"`
 }
 
 type RepairProgress struct {

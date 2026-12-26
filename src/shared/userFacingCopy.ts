@@ -131,6 +131,12 @@ export function formatActionErrorDetail(message: string): string | undefined {
   if (/(?:ENOTFOUND|EAI_AGAIN|ERR_NAME_NOT_RESOLVED|no such host|无法解析订阅域名)/i.test(trimmed)) {
     return '域名解析失败，请检查网络连通性；企业内网或海外环境可在「高级网络」开启系统 DNS 回退';
   }
+  if (trimmed.includes('订阅域名仅返回虚拟地址')) {
+    return '请暂停其他代理的 TUN 或增强 DNS 后重试，公网订阅无需开放内网访问';
+  }
+  if (trimmed.includes('订阅域名指向非公网地址')) {
+    return '请检查网络和 DNS 设置，确认订阅域名能解析到公网地址';
+  }
   if (trimmed.includes('不允许访问本机或内网地址')) {
     return '默认仅允许公网 HTTPS 订阅；若为本机或局域网自托管订阅，请在「设置 → 订阅」勾选允许本地地址后保存';
   }

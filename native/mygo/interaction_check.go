@@ -3,10 +3,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -324,6 +326,11 @@ field.dispatchEvent(new Event('input',{bubbles:true}));return true;`, text))
 
 func verifyConnectivityInteraction(check func(string, string) error, until func(string) error) error {
 	defer releaseProbe()
+	// The fixture bypasses the proxy for loopback. Never show this IP as a proxied exit.
+	if err := until(`const s=await window.youyu.getSnapshot();return !s.network?.checkingExit && !s.network?.publicIP;`); err != nil || probeRequests.Load() == 0 {
+		return fmt.Errorf("automatic direct trace leaked or missing: %v, requests=%d", err, probeRequests.Load())
+	}
+	beforeBatch := probeRequests.Load()
 	if err := check("open tests", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="测试").click();return true;`); err != nil {
 		return err
 	}
@@ -336,6 +343,39 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 	if err := until(`const status=document.querySelectorAll(".route-test-body .test-status");return status[0]?.textContent==="可用"&&status[1]?.textContent==="测试中";`); err != nil {
 		return fmt.Errorf("missing test progress event: %w", err)
 	}
+	if err := check("leave active batch", `document.querySelector('.nav-list button').click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`return !!document.querySelector('.world-map-panel');`); err != nil {
+		return err
+	}
+	if os.Getenv("YOUYU_VERIFY_HIBERNATE") == "1" {
+		if err := hibernateCheckWindows(); err != nil {
+			return err
+		}
+		if _, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
+			desktop.showMain()
+			if desktop.main == nil {
+				return DesktopReply{}, fmt.Errorf("window did not reopen during test")
+			}
+			if runtime.GOOS == "darwin" {
+				desktop.main.SetAlwaysOnTop(true)
+			}
+			return DesktopReply{}, nil
+		}); err != nil {
+			return err
+		}
+	}
+	if err := until(`return !!document.querySelector('.nav-list button') && !document.documentElement.dataset.youyuTransition;`); err != nil {
+		return fmt.Errorf("workspace unavailable during batch: %w", err)
+	}
+	if err := check("return to active batch", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="测试").click();return true;`); err != nil {
+		return err
+	}
+	if err := until(`const rows=document.querySelectorAll(".route-test-body .test-status");return rows[0]?.textContent==="可用" && rows[1]?.textContent==="测试中" && document.querySelector(".test-workspace button.wide-button")?.textContent==="停止";`); err != nil {
+		return fmt.Errorf("test did not resume after navigating away: %w", err)
+	}
+	fmt.Println("Active connectivity session recovered after leaving the test page, hibernate=" + os.Getenv("YOUYU_VERIFY_HIBERNATE"))
 	releaseProbe()
 	if err := until(`const rows=Array.from(document.querySelectorAll(".route-test-body .test-status"),x=>x.textContent);return rows.filter(x=>x==="可用").length===14&&rows.filter(x=>x==="地区受限").length===1;`); err != nil {
 		return fmt.Errorf("connectivity batch: %w", err)
@@ -346,7 +386,7 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 	if err := until(`return !!document.querySelector('[aria-label="可用度 优秀"]');`); err != nil {
 		return fmt.Errorf("no availability on home: %w", err)
 	}
-	if n := probeRequests.Load(); n != 17 {
+	if n := probeRequests.Load() - beforeBatch; n != 17 {
 		return fmt.Errorf("expected 17 loopback requests (15 sites + 2 AI business checks), got %d", n)
 	}
 	fmt.Println("Single batch: 15 local TLS probes (with HTTP/2 + 2 AI business checks), streamed rows, home availability updated")

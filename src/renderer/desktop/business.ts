@@ -191,8 +191,7 @@ export function liveBusiness(
       request &&
       onProgress &&
       subscribeNodeTests?.((event) => {
-        if (active && !document.hidden && nodeRequest === request.requestId && event.requestId === nodeRequest)
-          onProgress(event.changes);
+        if (active && nodeRequest === request.requestId && event.requestId === nodeRequest) onProgress(event.changes);
       });
     try {
       return (await invoke('testAllNodes', request ? [request] : [])) as AppSnapshot;

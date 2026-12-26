@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -38,6 +39,7 @@ type Options struct {
 	OnSettingsChanged    func(AppSettings)
 	TunnelCall           TunnelFunc
 	Platform             PlatformAdapter
+	ProbeExit            bool
 	DeferSettingsUpgrade bool
 }
 
@@ -55,6 +57,7 @@ type Service struct {
 	kernelLogs          *KernelLogBuffer
 	mihomo              *MihomoProcess
 	tracker             *TrafficTracker
+	tests               sessionTests
 	pendingCloudMarker  bool
 	pendingCloudCopied  bool
 	cleanupAfterInstall bool
@@ -81,6 +84,9 @@ type Service struct {
 	lastRuntime       RuntimeStats
 	lastTunHealthAt   time.Time
 	lastNetwork       NetworkOverview
+	exitNode          string
+	exitCancel        context.CancelFunc
+	exitContext       context.Context
 	routeWarningNode  string
 	routeWarningText  string
 	userinfoCache     *subscriptionUserinfoStore
@@ -381,7 +387,7 @@ func (s *Service) publishSample(stats controllerStats, node string) {
 	changed := node != "" && node != s.lastNode
 	if changed {
 		s.lastNode = node
-		s.lastNetwork = NetworkOverview{}
+		s.resetExitLocked()
 	}
 	nextWarnNode, nextWarnText := "", ""
 	if routeIssue {
@@ -390,6 +396,9 @@ func (s *Service) publishSample(stats controllerStats, node string) {
 	warnChanged := s.routeWarningNode != nextWarnNode || s.routeWarningText != nextWarnText
 	s.routeWarningNode, s.routeWarningText = nextWarnNode, nextWarnText
 	s.stateMu.Unlock()
+	if changed {
+		s.tests.reset(false)
+	}
 	if changed || warnChanged {
 		s.notifyDesktop()
 	}
@@ -417,23 +426,31 @@ func (s *Service) publishSample(stats controllerStats, node string) {
 }
 
 func networkOverviewFrom(result ConnectivityResult) (NetworkOverview, bool) {
-	if result.Status != "available" || (len(result.Chains) > 0 && strings.EqualFold(strings.TrimSpace(result.Chains[0]), "DIRECT")) {
+	// An AI site's route can intentionally differ from the main exit.
+	if (result.Key != "cloudflare" && result.Key != "ip") || result.Status != "available" || len(result.Chains) == 0 {
+		return NetworkOverview{}, false
+	}
+	for _, hop := range result.Chains {
+		if strings.EqualFold(strings.TrimSpace(hop), "DIRECT") {
+			return NetworkOverview{}, false
+		}
+	}
+	ip, err := netip.ParseAddr(strings.TrimSpace(result.IP))
+	if err != nil || ip.Zone() != "" || isNonPublicAddr(ip) {
 		return NetworkOverview{}, false
 	}
 	next := NetworkOverview{
-		PublicIP: strings.TrimSpace(result.IP),
+		PublicIP: ip.Unmap().String(),
 		Region:   strings.TrimSpace(result.Region),
 		Colo:     strings.TrimSpace(result.Colo),
-	}
-	if next.PublicIP == "" && next.Region == "" {
-		return NetworkOverview{}, false
 	}
 	return next, true
 }
 
 func (s *Service) clearNetworkOverview() {
+	s.tests.reset(false)
 	s.stateMu.Lock()
-	s.lastNetwork = NetworkOverview{}
+	s.resetExitLocked()
 	s.routeWarningNode = ""
 	s.routeWarningText = ""
 	s.stateMu.Unlock()
@@ -453,6 +470,7 @@ func (s *Service) CurrentSettings() (AppSettings, error) {
 }
 
 func (s *Service) bumpSubscriptionRevision() {
+	s.tests.reset(true)
 	s.triggerScheduleResetLocked()
 	s.stateMu.Lock()
 	s.subRevision++
@@ -1074,6 +1092,7 @@ func (s *Service) applyTunnel(ctx context.Context, op string, enable bool) error
 }
 
 func (s *Service) stopLocked(ctx context.Context) error {
+	s.tests.reset(true)
 	s.cancelDelayTests()
 	s.stopNetworkWatch()
 	defer s.notifyDesktop()
@@ -1118,7 +1137,7 @@ func (s *Service) stopLocked(ctx context.Context) error {
 		s.lastNode = ""
 		s.lastRuntime = RuntimeStats{}
 		s.lastTunHealthAt = time.Time{}
-		s.lastNetwork = NetworkOverview{}
+		s.resetExitLocked()
 	}
 	s.stateMu.Unlock()
 	s.triggerScheduleResetLocked()

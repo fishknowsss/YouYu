@@ -30,6 +30,55 @@ afterEach(async () => {
 });
 
 describe('testing interactions', () => {
+  it('restores an active site batch and named bandwidth from the desktop after the window is replaced', async () => {
+    const snapshot = await createRunningSnapshot();
+    const cancelOperation = vi.fn(async (_id: string) => true);
+    const testAllConnectivity = vi.fn(() => new Promise<ConnectivityResult[]>(() => {}));
+    let active = false;
+    const getTestSession = vi.fn(async (kind: string) =>
+      kind === 'bandwidth'
+        ? { bandwidth: { '日本 01': { nodeName: '日本 01', mbps: 23 } } }
+        : active
+          ? {
+              running: [{ requestId: 'recovered', target: '', startedAt: Date.now() }],
+              sites: [createConnectivityResult('steam', 'Steam', 83)]
+            }
+          : {}
+    );
+    Object.defineProperty(window, 'youyu', {
+      configurable: true,
+      value: { getTestSession, testAllConnectivity, cancelOperation, testNodeBandwidth: vi.fn() }
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const show = () =>
+      act(async () =>
+        root?.render(
+          <BandwidthResults snapshot={snapshot}>
+            <TestPage snapshot={snapshot} />
+            <NodeBandwidth nodeName="日本 01" disabled={false} />
+          </BandwidthResults>
+        )
+      );
+    await show();
+    await act(async () => container.querySelector<HTMLButtonElement>('.test-workspace .wide-button')!.click());
+    active = true;
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+      root?.render(null);
+    });
+    expect(cancelOperation).not.toHaveBeenCalled();
+    await show();
+    expect(container.querySelector('.node-bw-btn')?.textContent).toContain('23.0 Mbps');
+    expect(findServiceRow(container, 'Steam')?.querySelector('.test-number')?.textContent).toBe('83 ms');
+    const stop = container.querySelector<HTMLButtonElement>('.test-workspace .wide-button')!;
+    expect(stop.textContent).toBe('停止');
+    await act(async () => stop.click());
+    expect(cancelOperation).toHaveBeenCalledWith('recovered');
+    expect(testAllConnectivity).toHaveBeenCalledOnce();
+  });
+
   it('preserves bandwidth while filtering, renders icon-first Mbps readings, and discards late replies', async () => {
     const snapshot = await createRunningSnapshot();
     const cancelOperation = vi.fn(async (_id: string) => true);

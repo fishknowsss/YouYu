@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import type { AppSnapshot, NodeTestChange, OperationRequest } from '../../shared/ipc';
+import type { AppSnapshot, NodeTestChange, OperationRequest, TestSession } from '../../shared/ipc';
 import { completedMeasurements, measurementPatch, measurementScope, type Measurement } from '../nodeMeasurements';
 import type { AppSnapshotStore } from '../appSnapshotStore';
+import { followTestSession } from '../testSession';
 import { createOperationRequest } from '../operationRequest';
 import { isStrategyGroupNode } from '../desktop/NodeControls';
 import { withTimeout } from '../appActions';
 import { createSuccessMessage, toActionMessageFromError, type ActionMessage } from '../actionMessages';
 
 type Store = AppSnapshotStore<AppSnapshot>;
-type Test = OperationRequest & { controller: AbortController };
+type Test = OperationRequest & { controller: AbortController; restored?: boolean };
 
 function createTests(store: Store, scope: string, report: (value: ActionMessage) => void) {
   const active = new Map<string, Test>();
@@ -104,6 +105,31 @@ function createTests(store: Store, scope: string, report: (value: ActionMessage)
       cancel('');
       report(createSuccessMessage('已停止'));
     },
+    restore(state: TestSession) {
+      const before = [...active.values()].some((t) => t.restored);
+      const rows = new Map(view.rows);
+      for (const [name, t] of active) {
+        if (!t.restored) continue;
+        active.delete(name);
+        if (!name) rows.clear();
+        else rows.delete(name);
+      }
+      let following = false;
+      for (const task of state.running ?? []) {
+        if (active.has(task.target)) continue;
+        following = true;
+        active.set(task.target, { requestId: task.requestId, controller: new AbortController(), restored: true });
+        if (task.target) rows.set(task.target, { testState: 'testing' });
+        else for (const item of state.delays ?? []) rows.set(item.name, item);
+      }
+      if (before || following) publish(rows);
+      if (before && !following) void window.youyu?.getSnapshot().catch(() => {});
+      return following;
+    },
+    detach() {
+      for (const task of active.values()) task.controller.abort();
+      active.clear();
+    },
     cancelAll
   };
 }
@@ -113,15 +139,14 @@ export function useNodeTests(snapshot: AppSnapshot, store: Store, report: (value
   const tests = useMemo(() => createTests(store, scope, report), [scope, store, report]);
   const view = useSyncExternalStore(tests.subscribe, tests.get, tests.get);
   useEffect(() => {
-    const hide = () => {
-      if (document.hidden) tests.cancelAll();
-    };
-    document.addEventListener('visibilitychange', hide);
-    window.addEventListener('pagehide', tests.cancelAll);
+    const detach = followTestSession('delays', tests.restore);
+    if (!detach) window.addEventListener('pagehide', tests.cancelAll);
     return () => {
-      document.removeEventListener('visibilitychange', hide);
       window.removeEventListener('pagehide', tests.cancelAll);
-      tests.cancelAll();
+      if (detach) {
+        detach();
+        tests.detach();
+      } else tests.cancelAll();
     };
   }, [tests]);
   const nodes = useMemo(() => {

@@ -63,6 +63,9 @@ func configureWindowFixture() (func(), error) {
 		if strings.HasPrefix(r.URL.Path, "/probe/") {
 			probeRequests.Add(1)
 			switch r.URL.Path {
+			case "/probe/cloudflare":
+				fmt.Fprint(w, "ip=2001:db8:1234:5678:9abc:def0:1234:abcd\nloc=JP\ncolo=NRT\n")
+				return
 			case "/probe/steamNetwork":
 				select {
 				case <-gate:
@@ -618,7 +621,7 @@ func checkExpandedModes(w *mygo.Window, check func(string, string) error, until 
 func checkProductWindow() error {
 	w := desktop.main
 	until := func(body string) error {
-		return nativeUntil(func() bool { v, e := nativeEval(w, body); return e == nil && v == true })
+		return nativeUntil(func() bool { v, e := nativeEval(desktop.mainWindow(), body); return e == nil && v == true })
 	}
 	if err := nativeUntilFor(12*time.Second, func() bool {
 		v, e := nativeEval(w, `return !!document.querySelector('.easy-power-button') && !!window.youyu && document.documentElement.classList.contains('youyu-desktop');`)
@@ -628,7 +631,7 @@ func checkProductWindow() error {
 		return fmt.Errorf("local home did not load: %v (%v)", state, e)
 	}
 	check := func(label, body string) error {
-		v, e := nativeEval(w, body)
+		v, e := nativeEval(desktop.mainWindow(), body)
 		if e != nil || v != true {
 			return fmt.Errorf("%s: %v %v", label, v, e)
 		}

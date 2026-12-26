@@ -160,6 +160,7 @@ export type RuntimeStats = {
 };
 
 export type NetworkOverview = {
+  checkingExit?: boolean;
   publicIP?: string;
   region?: string;
   colo?: string;
@@ -428,7 +429,21 @@ export type NodeBandwidthResult = {
   error?: string;
 };
 
+export type TestTask = {
+  requestId: string;
+  target: string;
+  startedAt: number;
+};
+
+export type TestSession = {
+  running?: TestTask[];
+  sites?: ConnectivityResult[];
+  bandwidth?: Record<string, NodeBandwidthResult>;
+  delays?: NodeDelayResult[];
+};
+
 export type YouYuApi = {
+  getTestSession: (kind: 'sites' | 'bandwidth' | 'delays') => Promise<TestSession>;
   getSnapshot: () => Promise<AppSnapshot>;
   onSnapshotUpdated: (listener: (snapshot: AppSnapshot) => void) => () => void;
   onSnapshotPatch?: (listener: (patch: AppSnapshotPatch) => void) => () => void;
@@ -488,6 +503,7 @@ export const businessOperations = {
   start: 'snapshot',
   stop: 'snapshot',
   getSnapshot: 'snapshot',
+  getTestSession: 'result',
   cancelOperation: 'result',
   saveSettings: 'snapshot',
   resetSettings: 'snapshot',

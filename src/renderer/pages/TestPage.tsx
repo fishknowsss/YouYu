@@ -10,6 +10,7 @@ import { connectivityServices as services } from '../../shared/connectivity';
 import { NodeNameWithFlag } from '../components/FlagIcon';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { CurrentBandwidth } from '../desktop/NodeBandwidth';
+import { followTestSession } from '../testSession';
 import { createOperationRequest } from '../operationRequest';
 
 type TestPageProps = {
@@ -23,7 +24,7 @@ type TestRow = ConnectivityResult & {
 
 type TestResults = Record<ConnectivityServiceKey, TestRow>;
 type RunKey = ConnectivityServiceKey | 'all';
-type Run = { id: string; stopping: boolean };
+type Run = { id: string; stopping: boolean; restored?: boolean };
 type TestCategoryFilter = 'all' | 'ai' | 'special' | 'global' | 'issues';
 
 const maxCacheEntries = 12;
@@ -42,17 +43,20 @@ export function useConnectivityCacheLifecycle(snapshot: AppSnapshot) {
     function clear() {
       connectivityCache.clear();
     }
-    function onVisibility() {
-      if (document.hidden) clear();
-    }
-    document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', clear);
     return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', clear);
       clear();
     };
-  }, [snapshot.status, snapshot.subscriptionUrl, snapshot.subscriptionRevision, snapshot.activeSubscriptionId]);
+  }, [
+    snapshot.status,
+    snapshot.subscriptionUrl,
+    snapshot.subscriptionRevision,
+    snapshot.activeSubscriptionId,
+    snapshot.currentNode,
+    snapshot.mode,
+    snapshot.strategy
+  ]);
 }
 
 export const TestPage = memo(TestPageView, areTestPagePropsEqual);
@@ -100,19 +104,48 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
       setBatch('idle');
       setCopied(false);
     }
-    function onVisibility() {
-      if (document.hidden) suspend();
-    }
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pagehide', suspend);
+    const detach =
+      proxyReady &&
+      followTestSession('sites', (state) => {
+        const owned = new Set<RunKey>();
+        for (const [key, run] of runs) {
+          if (run.restored) runs.delete(key);
+          else owned.add(key);
+        }
+        if (owned.has('all')) return false;
+        const next = createInitialResults();
+        for (const task of state.running ?? []) {
+          const key = (task.target || 'all') as RunKey;
+          if (owned.has(key)) continue;
+          runs.set(key, { id: task.requestId, stopping: false, restored: true });
+          if (key === 'all') {
+            for (const row of Object.values(next)) row.testing = true;
+          } else if (next[key]) next[key].testing = true;
+        }
+        for (const row of state.sites ?? []) if (next[row.key]) next[row.key] = row;
+        const current = getCachedResults(cacheKey);
+        for (const key of owned) if (key !== 'all') next[key] = current[key];
+        if (state.sites || state.running || Object.values(current).some((row) => row.testing)) {
+          setCachedResults(cacheKey, next);
+          setResults(next);
+          setBatch(runs.has('all') ? 'testing' : 'idle');
+        }
+        return Array.from(runs.values()).some((run) => run.restored);
+      });
+    if (!detach) window.addEventListener('pagehide', suspend);
     return () => {
       activeRef.current = false;
-      document.removeEventListener('visibilitychange', onVisibility);
+      if (detach) {
+        detach();
+        clearTimeout(copyTimerRef.current);
+        runs.clear();
+        return;
+      }
       window.removeEventListener('pagehide', suspend);
       discard();
       setCachedResults(cacheKey, finishPending(getCachedResults(cacheKey), 'all'));
     };
-  }, [cacheKey, runs]);
+  }, [cacheKey, runs, proxyReady]);
 
   function commitResults(next: TestResults) {
     setCachedResults(cacheKey, next);

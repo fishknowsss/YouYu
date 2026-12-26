@@ -4,18 +4,20 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode
 } from 'react';
-import type { AppSnapshot, NodeBandwidthResult } from '../../shared/ipc';
+import type { AppSnapshot, NodeBandwidthResult, TestSession } from '../../shared/ipc';
 import { getEffectiveSubscriptionSourceKey } from '../../shared/subscription';
+import { followTestSession } from '../testSession';
 import { createOperationRequest } from '../operationRequest';
 import '../styles/bandwidth.css';
 
 type Target = string | null;
 type Reading = Pick<NodeBandwidthResult, 'nodeName' | 'shortSample' | 'error'> & { mbps?: number };
-type Probe = { id: string; target: Target; started: number; stopping: boolean };
+type Probe = { id: string; target: Target; started: number; stopping: boolean; restored?: boolean };
 
 function createResults() {
   const entries = new Map<Target, Reading>();
@@ -90,8 +92,27 @@ function createResults() {
       entries.delete(null);
       notify();
     },
-    reset() {
-      cancel();
+    restore(state: TestSession) {
+      if (active && !active.restored) return false;
+      const task = state.running?.[0];
+      if (!active && !task && !state.bandwidth) return false;
+      const stopping = active?.stopping ?? false;
+      active = task
+        ? {
+            id: task.requestId,
+            target: task.target || null,
+            started: performance.now() - Math.max(0, Date.now() - task.startedAt),
+            stopping,
+            restored: true
+          }
+        : undefined;
+      entries.clear();
+      for (const [key, reading] of Object.entries(state.bandwidth ?? {})) entries.set(key || null, reading);
+      notify();
+      return !!task;
+    },
+    reset(detach = false) {
+      if (!detach) cancel();
       active = undefined;
       entries.clear();
       notify();
@@ -102,19 +123,17 @@ function createResults() {
 type BandwidthStore = ReturnType<typeof createResults>;
 const BandwidthContext = createContext<{ store: BandwidthStore; currentNode: Target } | null>(null);
 
-function useBandwidthLifecycle(store: BandwidthStore, scope: string) {
+function useBandwidthLifecycle(store: BandwidthStore, scope: string, shared = false) {
   useLayoutEffect(() => {
-    const onHidden = () => {
-      if (document.hidden) store.reset();
-    };
-    document.addEventListener('visibilitychange', onHidden);
-    window.addEventListener('pagehide', store.reset);
+    const detach = shared && followTestSession('bandwidth', store.restore);
+    const reset = () => store.reset();
+    if (!detach) window.addEventListener('pagehide', reset);
     return () => {
-      document.removeEventListener('visibilitychange', onHidden);
-      window.removeEventListener('pagehide', store.reset);
-      store.reset();
+      if (detach) detach();
+      window.removeEventListener('pagehide', reset);
+      store.reset(Boolean(detach));
     };
-  }, [scope, store]);
+  }, [scope, store, shared]);
 }
 
 export function BandwidthResults({ snapshot, children }: { snapshot: AppSnapshot; children: ReactNode }) {
@@ -128,9 +147,15 @@ export function BandwidthResults({ snapshot, children }: { snapshot: AppSnapshot
       snapshot.activeSubscriptionId,
       snapshot.subscriptionRevision,
       snapshot.features.tunEnabled
-    ])
+    ]),
+    true
   );
-  useLayoutEffect(() => store.clearRoute, [store, snapshot.currentNode, snapshot.strategy, snapshot.mode]);
+  const route = JSON.stringify([snapshot.currentNode, snapshot.strategy, snapshot.mode]);
+  const lastRoute = useRef(route);
+  useLayoutEffect(() => {
+    if (route !== lastRoute.current) store.clearRoute();
+    lastRoute.current = route;
+  }, [route, store]);
   const currentNode = snapshot.strategy === 'manual' && snapshot.mode !== 'direct' ? snapshot.currentNode : null;
   const context = useMemo(() => ({ store, currentNode }), [store, currentNode]);
   return <BandwidthContext.Provider value={context}>{children}</BandwidthContext.Provider>;

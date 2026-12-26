@@ -253,14 +253,18 @@ describe('2A AI routing & dual-track UX refinements', () => {
     expect(writeText).toHaveBeenCalledOnce();
     expect(writeText.mock.calls[0][0]).toContain('NO_PROXY');
 
-    // Open AdvancedNetworkDialog and toggle IPv6
+    const ipv6Switch = container.querySelector<HTMLButtonElement>('.settings-group button[aria-label="IPv6 支持"]')!;
+    await act(async () => ipv6Switch.click());
+    expect(onSave).toHaveBeenCalledWith({ ipv6Enabled: true });
+    const dnsSwitch = container.querySelector<HTMLButtonElement>('.settings-group button[aria-label="增强 DNS"]')!;
+    await act(async () => dnsSwitch.click());
+    expect(onSave).toHaveBeenCalledWith({ dnsEnhanced: !snapshot.features.dnsEnhanced });
     const advBtn = container.querySelector<HTMLButtonElement>('.settings-action-advanced')!;
     await act(async () => advBtn.click());
     const advDialog = container.querySelector<HTMLDialogElement>('dialog.advanced-network-dialog')!;
     expect(advDialog.hasAttribute('open')).toBe(true);
-    const ipv6Switch = advDialog.querySelector<HTMLButtonElement>('button[aria-label="IPv6 支持"]')!;
-    await act(async () => ipv6Switch.click());
-    expect(onSave).toHaveBeenCalledWith({ ipv6Enabled: true });
+    expect(advDialog.querySelector('[aria-label="监听端口模式"]')).toBeTruthy();
+    await act(async () => advDialog.querySelector<HTMLButtonElement>('.pro-popover-close')!.click());
 
     // Open KernelToolsDialog, switch to rule matcher tab, and submit test
     const toolsBtn = container.querySelector<HTMLButtonElement>('.settings-action-tools')!;

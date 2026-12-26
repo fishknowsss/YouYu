@@ -367,6 +367,7 @@ func (s *Service) applyUserRulesLocked(ctx context.Context, next AppSettings) er
 			return err
 		}
 	}
+	s.clearNetworkOverview()
 	s.notifyDesktop()
 	s.notifySettingsChanged(next)
 	return nil

@@ -509,18 +509,21 @@ func localSubscriptionRedirect(req *http.Request, via []*http.Request) error {
 }
 
 func safeSubscriptionDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return dialSubscription(ctx, network, addr, false)
+}
+
+func dialSubscription(ctx context.Context, network, addr string, resolveVirtual bool) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, errors.New("订阅地址无效")
 	}
 	allowLoopback := allowLoopbackInTests
-	dialer := &net.Dialer{Timeout: 8 * time.Second}
 
 	if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
 		if !isAllowedSubscriptionAddr(ip, allowLoopback) {
 			return nil, errBlockedSubscriptionAddress
 		}
-		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+		return subscriptionDialIP(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
 	}
 	if !isAllowedSubscriptionHostname(host, allowLoopback) {
 		return nil, errBlockedSubscriptionAddress
@@ -542,14 +545,27 @@ func safeSubscriptionDialContext(ctx context.Context, network, addr string) (net
 	}
 	allowed := make([]netip.Addr, 0, len(addrs))
 	for _, a := range addrs {
+		if a.Zone() == "" && prefixBenchmark4.Contains(a.Unmap()) {
+			continue
+		}
 		if !isAllowedSubscriptionAddr(a, allowLoopback) {
 			return nil, errResolvedNonPublicAddress
 		}
 		allowed = append(allowed, a.Unmap())
 	}
+	// Keep the original URL, TLS server name and Host. Never dial the virtual address.
+	if len(allowed) == 0 {
+		if !resolveVirtual {
+			return nil, errResolvedFakeIP
+		}
+		allowed, err = lookupSubscriptionPublicIPs(ctx, ipNet, host)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var lastErr error
 	for _, ip := range allowed {
-		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		conn, dialErr := subscriptionDialIP(ctx, network, net.JoinHostPort(ip.String(), port))
 		if dialErr == nil {
 			return conn, nil
 		}
@@ -742,10 +758,17 @@ func downloadSubscriptionWithPolicy(ctx context.Context, address, tag, proxyURL 
 	totalCtx, cancelTotal := context.WithTimeout(ctx, subscriptionTotalBudget)
 	defer cancelTotal()
 
-	doFetch := func(attemptCtx context.Context, proxy func(*http.Request) (*url.URL, error)) (*subscriptionResponse, error) {
+	doFetch := func(attemptCtx context.Context, proxy func(*http.Request) (*url.URL, error), resolveVirtual bool) (*subscriptionResponse, error) {
 		transport := newHTTPTransport(proxy)
 		if proxy == nil && !allowLocal {
-			transport.DialContext = safeSubscriptionDialContext
+			transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				// net/http can detach dial cancellation from the request.
+				dialCtx, cancel := context.WithCancel(ctx)
+				stop := context.AfterFunc(attemptCtx, cancel)
+				defer stop()
+				defer cancel()
+				return dialSubscription(dialCtx, network, addr, resolveVirtual)
+			}
 		}
 		defer transport.CloseIdleConnections()
 		checkRedirect := subscriptionRedirect
@@ -766,16 +789,13 @@ func downloadSubscriptionWithPolicy(ctx context.Context, address, tag, proxyURL 
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			if errors.Is(err, errBlockedSubscriptionAddress) {
-				return nil, errBlockedSubscriptionAddress
+			// url.Error can contain the subscription secret.
+			for _, reason := range []error{errVirtualDNSUnavailable, errResolvedFakeIP, errResolvedNonPublicAddress, errBlockedSubscriptionAddress, errInvalidSubscriptionRedirect} {
+				if errors.Is(err, reason) {
+					return nil, reason
+				}
 			}
-			if errors.Is(err, errResolvedNonPublicAddress) {
-				return nil, errResolvedNonPublicAddress
-			}
-			if errors.Is(err, errInvalidSubscriptionRedirect) {
-				return nil, errInvalidSubscriptionRedirect
-			}
-			return nil, errors.New("无法连接订阅服务")
+			return nil, errSubscriptionConnect
 		}
 		defer resp.Body.Close()
 		userinfo := parseSubscriptionUserinfo(resp.Header.Get("Subscription-Userinfo"))
@@ -809,29 +829,33 @@ func downloadSubscriptionWithPolicy(ctx context.Context, address, tag, proxyURL 
 		defer cancelDirect()
 	}
 
-	response, err := doFetch(directCtx, nil)
-	if err == nil || errors.Is(err, errBlockedSubscriptionAddress) || errors.Is(err, errInvalidSubscriptionRedirect) || fallbackProxy == nil || ctx.Err() != nil || totalCtx.Err() != nil {
-		if errors.Is(err, errResolvedNonPublicAddress) {
-			return nil, errBlockedSubscriptionAddress
-		}
-		return response, err
+	canResolveVirtual := !allowLocal && parsedAddr.Scheme == "https"
+	response, err := doFetch(directCtx, nil, canResolveVirtual && fallbackProxy == nil)
+	if err == nil || errors.Is(err, errBlockedSubscriptionAddress) || errors.Is(err, errInvalidSubscriptionRedirect) || fallbackProxy == nil || totalCtx.Err() != nil {
+		return response, subscriptionFetchError(ctx, err)
 	}
 	if !allowLocal {
 		if policyErr := validateFallbackProxyTarget(parsedAddr); policyErr != nil {
 			return nil, policyErr
 		}
 	}
-	if fallback, fallbackErr := doFetch(totalCtx, fallbackProxy); fallbackErr == nil {
-		return fallback, nil
-	} else if ctx.Err() != nil {
-		return nil, ctx.Err()
-	} else if errors.Is(fallbackErr, errBlockedSubscriptionAddress) || errors.Is(fallbackErr, errInvalidSubscriptionRedirect) {
-		return nil, fallbackErr
+	// Prefer a working local tunnel. A nonresponsive proxy must leave time
+	// for independent resolution, without extending the overall deadline.
+	proxyCtx := totalCtx
+	if errors.Is(err, errResolvedFakeIP) {
+		var cancel context.CancelFunc
+		proxyCtx, cancel = context.WithTimeout(totalCtx, 4*time.Second)
+		defer cancel()
 	}
-	if errors.Is(err, errResolvedNonPublicAddress) {
-		return nil, errBlockedSubscriptionAddress
+	fallback, fallbackErr := doFetch(proxyCtx, fallbackProxy, false)
+	if fallbackErr == nil || errors.Is(fallbackErr, errBlockedSubscriptionAddress) || errors.Is(fallbackErr, errInvalidSubscriptionRedirect) ||
+		(errors.Is(err, errResolvedNonPublicAddress) && !errors.Is(fallbackErr, errSubscriptionConnect)) {
+		return fallback, subscriptionFetchError(ctx, fallbackErr)
 	}
-	return response, err
+	if canResolveVirtual && errors.Is(err, errResolvedFakeIP) && totalCtx.Err() == nil {
+		response, err = doFetch(totalCtx, nil, true)
+	}
+	return response, subscriptionFetchError(ctx, err)
 }
 
 func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings, remote *RemoteControlConfig, ports RuntimePorts, source subscriptionSource, previous []byte, response *subscriptionResponse) (*configurationCandidate, error) {

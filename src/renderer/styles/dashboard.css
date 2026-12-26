@@ -344,16 +344,8 @@
   gap: 4px;
   padding: 0 7px;
 }
-.node-region-tabs > button small {
-  color: var(--muted);
-  font-size: 12px;
-}
 :is(.node-auto-button, .node-region-tabs > button):hover:not(:disabled, .active) {
   color: var(--ink);
-}
-.node-region-tabs > button.active small {
-  color: inherit;
-  opacity: 0.85;
 }
 .node-test-progress {
   flex: none;
@@ -380,13 +372,6 @@
   transition: transform 180ms var(--ease-spring);
 }
 @container node-panel (width < 1024px) {
-  .node-region-tabs:has(> :nth-child(6)) > button {
-    flex-direction: column;
-    width: clamp(50px, 7cqi, 72px);
-    height: 34px;
-    padding: 0;
-    gap: 2px;
-  }
   .node-test-progress {
     flex-direction: column;
     gap: 3px;

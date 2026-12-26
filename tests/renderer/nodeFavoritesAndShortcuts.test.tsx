@@ -259,7 +259,7 @@ describe('sidebar nav icons and node controls', () => {
     expect(container.querySelector('.current-bandwidth')).toBeNull();
     const regionTabs = [...container.querySelectorAll<HTMLButtonElement>('.node-region-tabs button')];
     const krTab = regionTabs.find((tab) => tab.textContent?.startsWith('韩国'));
-    expect(krTab).toBeTruthy();
+    expect(krTab?.textContent).toBe('韩国');
     await act(async () => krTab?.click());
     expect(container.querySelectorAll('.node')).toHaveLength(1);
     expect(container.querySelector('.node-list')?.textContent).toContain('韩国 首尔 01');

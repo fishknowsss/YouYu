@@ -231,6 +231,38 @@ describe('ProHome top control bar and PowerButton transitions', () => {
 });
 
 describe('WorldRouteMap adaptive zoom and proportional markers', () => {
+  it('keeps long exits compact, copies the full address and separates DNS from the exit', async () => {
+    const publicIP = '2001:db8:1234:5678:9abc:def0:1234:abcd';
+    const base = await createBaseSnapshot({
+      status: 'running',
+      mode: 'rule',
+      strategy: 'manual',
+      network: { publicIP, dnsMode: '增强 DNS', dnsEndpoint: '127.0.0.1:11053' }
+    });
+    const writeText = vi.fn(async (_value: string) => {});
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const render = async (snapshot: AppSnapshot) =>
+      act(async () => root?.render(<WorldRouteMap snapshot={snapshot} phase="running" />));
+    await render(base);
+    const button = container.querySelector<HTMLButtonElement>('.world-map-ip')!;
+    expect(button.textContent).toContain('IPv6');
+    expect(button.textContent).not.toContain(publicIP);
+    await act(async () => button.click());
+    const dialog = container.querySelector('dialog[open]')!;
+    expect(dialog.textContent).toContain(base.network!.dnsEndpoint);
+    expect(dialog.textContent).toContain(publicIP);
+    await act(async () => dialog.querySelector<HTMLButtonElement>('button')!.click());
+    expect(writeText).toHaveBeenCalledWith(publicIP);
+    await render({ ...base, network: { publicIP: '203.0.113.14' } });
+    expect(button.textContent).toBe('IPv4 203.0.113.14');
+    await render({ ...base, mode: 'direct' });
+    expect(container.textContent).not.toContain(publicIP);
+    expect(button.textContent).toBe('直连');
+  });
+
   it('computes global panorama when idle, regional zoom for nearby Asia hops, and corridor zoom for trans-continental hops', () => {
     const origin = projectGeo({ lon: 115.6, lat: 32.2 });
     const hk = projectGeo({ lon: 114.17, lat: 22.32 });

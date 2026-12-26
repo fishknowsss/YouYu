@@ -173,8 +173,7 @@ function NodeSelectView({
                     aria-pressed={activeRegion === tab.key}
                     onClick={() => setRegionKey(tab.key)}
                   >
-                    <span>{tab.label}</span>
-                    <small>{tab.count}</small>
+                    {tab.label}
                   </button>
                 ))}
               </div>

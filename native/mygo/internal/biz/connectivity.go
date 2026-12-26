@@ -25,13 +25,13 @@ import (
 )
 
 const (
-	connectivityUserAgent   = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-	defaultTraceBodyLimit   = 64 * 1024
-	geminiProbeBodyLimit    = 256 * 1024
-	youtubeProbeBodyLimit   = 512 * 1024
-	googleAiProbeBodyLimit  = 16 * 1024
-	standardCheckBodyLimit  = 64 * 1024
-	streamReadChunkSize     = 16 * 1024
+	connectivityUserAgent  = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	defaultTraceBodyLimit  = 64 * 1024
+	geminiProbeBodyLimit   = 256 * 1024
+	youtubeProbeBodyLimit  = 512 * 1024
+	googleAiProbeBodyLimit = 16 * 1024
+	standardCheckBodyLimit = 64 * 1024
+	streamReadChunkSize    = 16 * 1024
 )
 
 type connectivityServiceDef struct {
@@ -318,6 +318,7 @@ func (s *Service) connectivityBatch(parent context.Context, req *OperationReques
 			return
 		}
 		results[i] = r
+		s.tests.save(ctx, req, r)
 		if req != nil && s.opts.OnConnectivity != nil {
 			s.opts.OnConnectivity(ctx, ConnectivityProgress{RequestID: req.RequestID, Result: r})
 		}
@@ -348,11 +349,56 @@ func (s *Service) connectivityBatch(parent context.Context, req *OperationReques
 	return results, ctx.Err()
 }
 
+func (s *Service) resetExitLocked() {
+	if s.exitCancel != nil {
+		s.exitCancel()
+	}
+	s.exitNode, s.exitCancel, s.exitContext = "", nil, nil
+	s.lastNetwork = NetworkOverview{}
+}
+
+// Coalesce rapid selections. Remember a failed attempt too, so snapshot
+// polling cannot trigger repeated third-party requests.
+func (s *Service) observeExitLocked(node string) {
+	if !s.opts.ProbeExit || s.exitNode == node || s.status != "running" || s.sleeping || s.closing.Load() || s.stopRequested.Load() {
+		return
+	}
+	s.resetExitLocked()
+	service, ok := findConnectivityService("cloudflare")
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	s.exitNode, s.exitCancel, s.exitContext = node, cancel, ctx
+	go func() {
+		defer cancel()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(350 * time.Millisecond):
+		}
+		_, _ = s.probeConnectivity(ctx, service, node)
+		s.stateMu.Lock()
+		current := s.exitContext == ctx
+		if current {
+			s.exitCancel, s.exitContext = nil, nil
+		}
+		s.stateMu.Unlock()
+		if current {
+			s.notifyDesktop()
+		}
+	}()
+}
+
 func (s *Service) testConnectivity(parent context.Context, key string) (ConnectivityResult, error) {
 	service, ok := findConnectivityService(key)
 	if !ok {
 		return ConnectivityResult{}, fmt.Errorf("unknown connectivity service: %s", key)
 	}
+	return s.probeConnectivity(parent, service, "")
+}
+
+func (s *Service) probeConnectivity(parent context.Context, service connectivityServiceDef, expectedNode string) (ConnectivityResult, error) {
 	m := s.mihomo
 	ctx, generation, done := m.probeSession(parent)
 	defer done()
@@ -363,6 +409,12 @@ func (s *Service) testConnectivity(parent context.Context, key string) (Connecti
 	var origin connectivityOrigin
 	if service.hasTrace() {
 		origin = m.connectivityOrigin(ctx, generation)
+		if expectedNode != "" {
+			if origin.node != expectedNode {
+				return ConnectivityResult{}, context.Canceled
+			}
+			probe.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		}
 	}
 	result, err := probe.test(ctx, service)
 	if err != nil {

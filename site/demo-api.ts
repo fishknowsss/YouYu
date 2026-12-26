@@ -249,7 +249,7 @@ export function createDevYouYuApi(
     running: boolean,
     featuresOverride: AppSnapshot['features'] = snapshot.features
   ) {
-    const dnsMode = featuresOverride.dnsEnhanced ? '增强 DNS' : '系统 DNS';
+    const dnsMode = featuresOverride.dnsEnhanced ? '增强 DNS' : '真实 IP';
     const mixedPort = running ? featuresOverride.customMixedPort || 17890 : undefined;
     const lanAddresses = running && featuresOverride.allowLan ? ['192.168.1.24'] : undefined;
     if (!running || nodeName === '直连') {
@@ -267,6 +267,7 @@ export function createDevYouYuApi(
       colo: 'Tokyo'
     };
     return {
+      checkingExit: false,
       publicIP: exit.publicIP,
       region: exit.region,
       colo: exit.colo,
@@ -364,6 +365,9 @@ export function createDevYouYuApi(
     },
     async stop() {
       return publish(stoppedState());
+    },
+    async getTestSession() {
+      return {};
     },
     async getRepairProgress() {
       return { stage: '检查本机配置', checks: [] };

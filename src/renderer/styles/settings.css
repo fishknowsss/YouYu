@@ -709,6 +709,9 @@
   gap: 12px;
   overflow: hidden;
 }
+.advanced-network-dialog[open] {
+  width: min(570px, calc(100vw - 32px));
+}
 .kernel-tools-dialog[open] {
   width: min(640px, calc(100vw - 32px));
   grid-template-rows: auto minmax(0, 1fr);

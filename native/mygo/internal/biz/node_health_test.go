@@ -230,3 +230,70 @@ func TestCancelBeforeRegistration(t *testing.T) {
 		done()
 	}
 }
+
+func TestExitObservationIsSingleAndScoped(t *testing.T) {
+	s := cloudTestService(t, t.TempDir(), "")
+	s.opts.ProbeExit = true
+	var calls atomic.Int32
+	first := make(chan struct{})
+	ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
+		switch r.URL.Path {
+		case "/connections/route":
+			fmt.Fprint(w, `{"chains":["JP-01","节点选择"]}`)
+		case "/exit":
+			if calls.Add(1) == 1 {
+				close(first)
+				select {
+				case <-r.Context().Done():
+				case <-time.After(3 * time.Second):
+				}
+				fmt.Fprint(w, "ip=203.0.113.1\nloc=DE\n")
+				return true
+			}
+			fmt.Fprint(w, "ip=2001:db8::42\nloc=JP\ncolo=NRT\n")
+		default:
+			return false
+		}
+		return true
+	})
+	attachMockRunningCore(t, s, ctrl, "https://example.invalid/sub")
+	s.mihomo.mu.Lock()
+	s.mihomo.ports.MixedPort = ctrl.Listener.Addr().(*net.TCPAddr).Port
+	s.mihomo.mu.Unlock()
+	old := connectivityServices
+	connectivityServices = []connectivityServiceDef{{Key: "cloudflare", ProbeURL: ctrl.URL + "/exit", Kind: "trace"}}
+	t.Cleanup(func() { s.clearNetworkOverview(); connectivityServices = old })
+	observe := func(name string) { s.stateMu.Lock(); defer s.stateMu.Unlock(); s.observeExitLocked(name) }
+	observe("JP-01")
+	select {
+	case <-first:
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing first trace")
+	}
+	observe("HK-01")
+	observe("JP-01")
+	for range 10 {
+		observe("JP-01")
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for {
+		s.stateMu.Lock()
+		done, overview := s.exitCancel == nil, s.lastNetwork
+		s.stateMu.Unlock()
+		if done {
+			if calls.Load() != 2 || overview.PublicIP != "2001:db8::42" || overview.Region != "日本" {
+				t.Fatal(calls.Load(), overview)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("exit observation did not complete")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for _, key := range []string{"chatgpt", "gemini"} {
+		if s.rememberConnectivity(ConnectivityResult{Key: key, Status: "available", IP: "198.51.100.42", Chains: []string{"HK-01"}}) {
+			t.Fatal("service-specific route replaced exit")
+		}
+	}
+}

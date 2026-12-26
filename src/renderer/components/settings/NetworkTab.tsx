@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AppSettingsInput, AppSnapshot, DelayTestTarget, DelayTestTimeoutMs } from '../../../shared/ipc';
+import type { AppSettingsInput, AppSnapshot } from '../../../shared/ipc';
 import type { ActionMessage, OperationKind } from '../../actionMessages';
-import { SettingsSegmented, SettingsSwitch } from '../../desktop/SettingsControls';
+import { SettingsSwitch } from '../../desktop/SettingsControls';
 import { buildTerminalProxyCommand, copyTextToClipboard, formatCopyAnnouncement } from '../../utils/dialogLightDismiss';
 import { AdvancedNetworkDialog } from './AdvancedNetworkDialog';
 import { KernelToolsDialog } from './KernelToolsDialog';
@@ -16,26 +16,6 @@ type NetworkTabProps = {
   onExportDiagnostics: () => void;
 };
 
-type PortMode = 'auto' | 'custom';
-
-const portModeOptions: ReadonlyArray<{ value: PortMode; label: string }> = [
-  { value: 'auto', label: '自动' },
-  { value: 'custom', label: '自定义' }
-];
-
-const delayTestTargetOptions: ReadonlyArray<{ value: DelayTestTarget; label: string }> = [
-  { value: 'auto', label: '双源均衡' },
-  { value: 'gstatic', label: 'Google' },
-  { value: 'cloudflare', label: 'Cloudflare' }
-];
-
-const delayTestTimeoutOptions: ReadonlyArray<{ value: DelayTestTimeoutMs; label: string }> = [
-  { value: 1500, label: '1.5s' },
-  { value: 2000, label: '2s' },
-  { value: 3000, label: '3s' },
-  { value: 5000, label: '5s' }
-];
-
 export function NetworkTab({
   snapshot,
   busy,
@@ -46,66 +26,12 @@ export function NetworkTab({
   onExportDiagnostics
 }: NetworkTabProps) {
   const savedPort = snapshot.features.customMixedPort ?? 0;
-  const savedPortMode: PortMode = savedPort > 0 ? 'custom' : 'auto';
-  const [portMode, setPortMode] = useState<PortMode>(savedPortMode);
-  const [portDraft, setPortDraft] = useState(savedPort > 0 ? String(savedPort) : '17890');
-  const [portDirty, setPortDirty] = useState(false);
-  const [portError, setPortError] = useState('');
   const [copiedEndpoint, setCopiedEndpoint] = useState('');
   const [terminalCopyText, setTerminalCopyText] = useState('');
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const copyTimerRef = useRef<number | undefined>(undefined);
   const terminalCopyTimerRef = useRef<number | undefined>(undefined);
-  const pendingSavedPortRef = useRef<number | undefined>(undefined);
-  const pendingSawBusyRef = useRef(false);
-  const prevBusyRef = useRef(busy);
-  const prevSavedPortRef = useRef(savedPort);
-  const prevMessageRef = useRef(message);
-
-  useEffect(() => {
-    const savedPortChanged = prevSavedPortRef.current !== savedPort;
-    const busyEnded = prevBusyRef.current && !busy;
-    const newErrorMessage = prevMessageRef.current !== message && message.tone === 'error' && Boolean(message.text);
-    prevSavedPortRef.current = savedPort;
-    prevBusyRef.current = busy;
-    prevMessageRef.current = message;
-
-    const pending = pendingSavedPortRef.current;
-    if (pending !== undefined) {
-      if (savedPort === pending) {
-        pendingSavedPortRef.current = undefined;
-        pendingSawBusyRef.current = false;
-        setPortDirty(false);
-        setPortMode(savedPortMode);
-        if (savedPort > 0) setPortDraft(String(savedPort));
-        setPortError('');
-        return;
-      }
-      if (busy) {
-        pendingSawBusyRef.current = true;
-        return;
-      }
-      if ((busyEnded && pendingSawBusyRef.current) || newErrorMessage) {
-        pendingSavedPortRef.current = undefined;
-        pendingSawBusyRef.current = false;
-        if (pending === 0) {
-          setPortDirty(false);
-          setPortMode(savedPortMode);
-          if (savedPort > 0) setPortDraft(String(savedPort));
-          setPortError('');
-        }
-      }
-      return;
-    }
-
-    if (savedPortChanged && !portDirty) {
-      setPortMode(savedPortMode);
-      if (savedPort > 0) setPortDraft(String(savedPort));
-      setPortError('');
-    }
-  }, [savedPort, savedPortMode, busy, message, portDirty]);
-
   useEffect(() => {
     return () => {
       window.clearTimeout(copyTimerRef.current);
@@ -125,51 +51,6 @@ export function NetworkTab({
   const lanAddresses = snapshot.network?.lanAddresses ?? [];
   const lanEndpoints =
     snapshot.features.allowLan && running && mixedPort ? lanAddresses.map((ip) => `${ip}:${mixedPort}`) : [];
-
-  function handlePortModeChange(next: PortMode) {
-    setPortMode(next);
-    setPortError('');
-    if (next === 'auto') {
-      if (savedPort !== 0) {
-        pendingSavedPortRef.current = 0;
-        pendingSawBusyRef.current = false;
-        setPortDirty(true);
-        onSave({ customMixedPort: 0 });
-      } else {
-        pendingSavedPortRef.current = undefined;
-        pendingSawBusyRef.current = false;
-        setPortDirty(false);
-      }
-      return;
-    }
-    pendingSavedPortRef.current = undefined;
-    pendingSawBusyRef.current = false;
-    setPortDirty(savedPort === 0 || portDraft.trim() !== String(savedPort));
-  }
-
-  function applyCustomPort() {
-    const trimmed = portDraft.trim();
-    if (!/^\d+$/.test(trimmed)) {
-      setPortError('请输入 1024–65535 的端口');
-      return;
-    }
-    const parsed = Number(trimmed);
-    if (!Number.isSafeInteger(parsed) || parsed < 1024 || parsed > 65535) {
-      setPortError('端口范围为 1024–65535');
-      return;
-    }
-    setPortError('');
-    if (parsed === savedPort) {
-      pendingSavedPortRef.current = undefined;
-      pendingSawBusyRef.current = false;
-      setPortDirty(false);
-    } else {
-      pendingSavedPortRef.current = parsed;
-      pendingSawBusyRef.current = false;
-      setPortDirty(true);
-    }
-    onSave({ customMixedPort: parsed });
-  }
 
   async function copyEndpoint(endpoint: string) {
     const ok = await copyTextToClipboard(endpoint);
@@ -192,9 +73,10 @@ export function NetworkTab({
   const primaryLanEndpoint = lanEndpoints[0];
   const systemProxyEnabled = snapshot.features.systemProxyEnabled;
   const tunEnabled = snapshot.features.tunEnabled;
+  const ipv6Enabled = Boolean(snapshot.features.ipv6Enabled);
+  const dnsEnhanced = snapshot.features.dnsEnhanced;
+  const tunWarning = tunEnabled && !dnsEnhanced;
   const adBlockEnabled = snapshot.features.adBlockEnabled ?? true;
-  const delayTestTarget = snapshot.features.delayTestTarget ?? 'auto';
-  const delayTestTimeoutMs = snapshot.features.delayTestTimeoutMs ?? 2000;
   const systemProxyHint = systemProxyEnabled
     ? '自动写入系统代理，关闭后可仅用 TUN 或本地端口'
     : tunEnabled
@@ -231,6 +113,40 @@ export function NetworkTab({
               checked={tunEnabled}
               disabled={busy}
               onChange={(next) => onSave({ tunEnabled: next })}
+            />
+          </div>
+        </div>
+
+        <div className="settings-item-row">
+          <div className="settings-item-copy">
+            <strong>IPv6 支持</strong>
+            <span>解析并转发 IPv6 流量，适用于双栈网络</span>
+          </div>
+          <div className="settings-item-control">
+            <SettingsSwitch
+              label="IPv6 支持"
+              checked={ipv6Enabled}
+              disabled={busy}
+              onChange={(next) => onSave({ ipv6Enabled: next })}
+            />
+          </div>
+        </div>
+
+        <div className="settings-item-row">
+          <div className="settings-item-copy">
+            <strong>增强 DNS</strong>
+            <span>
+              {tunWarning
+                ? '已改用真实 IP，TUN 模式下部分域名分流可能受影响'
+                : '与 VPN 或游戏冲突时，可关闭并改用真实 IP'}
+            </span>
+          </div>
+          <div className="settings-item-control">
+            <SettingsSwitch
+              label="增强 DNS"
+              checked={dnsEnhanced}
+              disabled={busy}
+              onChange={(next) => onSave({ dnsEnhanced: next })}
             />
           </div>
         </div>
@@ -287,88 +203,26 @@ export function NetworkTab({
 
         <div className="settings-item-row">
           <div className="settings-item-copy">
-            <strong>监听端口</strong>
-            {portError ? (
-              <span className="is-error" role="alert">
-                {portError}
-              </span>
-            ) : (
-              <span className="settings-lan-inline">
-                <span>
-                  {portMode === 'custom'
-                    ? running && mixedPort
-                      ? `当前 :${mixedPort}`
-                      : savedPort > 0
-                        ? `固定 :${savedPort}`
-                        : '推荐 10240–32000'
-                    : running && mixedPort
-                      ? `当前 :${mixedPort}`
-                      : '优先在 10240–32000 自动分配'}
-                </span>
-                {commandPort > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      className="settings-inline-copy settings-inline-terminal-copy"
-                      title={`复制终端代理环境变量命令（端口 ${commandPort}）`}
-                      onClick={() => void copyTerminalCommand(commandPort)}
-                    >
-                      {terminalCopyText ? terminalCopyText.trim() : '复制终端命令'}
-                    </button>
-                    <span className="visually-hidden" role="status" aria-live="polite">
-                      {terminalCopyText}
-                    </span>
-                  </>
-                )}
-              </span>
-            )}
+            <strong>本地代理</strong>
+            <span>
+              {commandPort
+                ? `${running ? '当前' : '固定'}端口 ${commandPort}`
+                : '连接后自动分配端口，可在高级网络中修改'}
+            </span>
           </div>
-          <div className="settings-item-control settings-port-controls">
-            <div className="settings-port-mode">
-              <SettingsSegmented<PortMode>
-                label="监听端口模式"
-                inline
-                toneOverride="neutral"
-                value={portMode}
-                options={portModeOptions}
-                disabled={busy}
-                onChange={handlePortModeChange}
-              />
-            </div>
-            {portMode === 'custom' && (
-              <div className="settings-port-input-group">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  aria-label="自定义端口"
-                  className="settings-port-input"
-                  value={portDraft}
-                  disabled={busy}
-                  maxLength={5}
-                  placeholder="17890"
-                  onChange={(event) => {
-                    const nextValue = event.target.value;
-                    setPortError('');
-                    setPortDraft(nextValue);
-                    setPortDirty(savedPort === 0 || nextValue.trim() !== String(savedPort));
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      applyCustomPort();
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="wide-button is-compact"
-                  disabled={busy || !portDraft.trim()}
-                  onClick={applyCustomPort}
-                >
-                  应用
-                </button>
-              </div>
-            )}
+          <div className="settings-item-control">
+            <button
+              type="button"
+              className="secondary-button is-compact settings-inline-terminal-copy"
+              disabled={!commandPort}
+              title={commandPort ? `复制终端代理环境变量命令（端口 ${commandPort}）` : '连接后可复制终端命令'}
+              onClick={() => void copyTerminalCommand(commandPort)}
+            >
+              {terminalCopyText.trim() || '复制终端命令'}
+            </button>
+            <span className="visually-hidden" role="status" aria-live="polite">
+              {terminalCopyText}
+            </span>
           </div>
         </div>
 
@@ -383,42 +237,6 @@ export function NetworkTab({
               checked={snapshot.features.closeConnectionsOnNodeSwitch ?? true}
               disabled={busy}
               onChange={(next) => onSave({ closeConnectionsOnNodeSwitch: next })}
-            />
-          </div>
-        </div>
-
-        <div className="settings-item-row">
-          <div className="settings-item-copy">
-            <strong>测速目标</strong>
-            <span>节点延迟测速使用的探测地址</span>
-          </div>
-          <div className="settings-item-control is-wide">
-            <SettingsSegmented<DelayTestTarget>
-              label="测速目标"
-              inline
-              toneOverride="neutral"
-              value={delayTestTarget}
-              options={delayTestTargetOptions}
-              disabled={busy}
-              onChange={(next) => onSave({ delayTestTarget: next })}
-            />
-          </div>
-        </div>
-
-        <div className="settings-item-row">
-          <div className="settings-item-copy">
-            <strong>测速超时</strong>
-            <span>单次节点测速等待上限</span>
-          </div>
-          <div className="settings-item-control is-wide">
-            <SettingsSegmented<DelayTestTimeoutMs>
-              label="测速超时"
-              inline
-              toneOverride="neutral"
-              value={delayTestTimeoutMs}
-              options={delayTestTimeoutOptions}
-              disabled={busy}
-              onChange={(next) => onSave({ delayTestTimeoutMs: next })}
             />
           </div>
         </div>
@@ -479,6 +297,7 @@ export function NetworkTab({
 
       <AdvancedNetworkDialog
         open={advancedOpen}
+        message={message}
         snapshot={snapshot}
         busy={busy}
         onSave={onSave}

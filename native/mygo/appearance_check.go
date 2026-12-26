@@ -173,7 +173,7 @@ return true;`); err != nil {
 					if _, err := nativeEval(d.main, `
 const tabs=Array.from(document.querySelectorAll('.settings-tabs button[role="tab"]'));
 const labels=tabs.map(t=>t.textContent.trim());
-if(labels.join(',')!=='常规,订阅,网络与高级') throw new Error('Unexpected default settings tabs: '+labels.join(','));
+if(labels.join(',')!=='常规,订阅,网络') throw new Error('Unexpected default settings tabs: '+labels.join(','));
 if([...document.querySelectorAll('.settings-panel button')].some(b=>b.textContent.trim()==='同步')) throw new Error('Sync outside cloud module');
 let rowHeight;
 const checkFit=(name)=>{
@@ -200,9 +200,9 @@ const ucEl=document.querySelector('.settings-panel .update-copy');
 if(ucEl && ucEl.textContent.includes('当前版本')) throw new Error('Update row should not repeat version number: '+ucEl.textContent);
 tabs[2].click();
 await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-checkFit('网络与高级');
-if(!document.querySelector('.settings-network-tab [role="switch"][aria-label="TUN 模式"]')) throw new Error('Missing TUN switch in 网络与高级');
-if(document.querySelector('.settings-rules-row')) throw new Error('Duplicate custom rules row still present in 网络与高级');
+checkFit('网络');
+if(!document.querySelector('.settings-network-tab [role="switch"][aria-label="TUN 模式"]')) throw new Error('Missing TUN switch in 网络');
+if(document.querySelector('.settings-rules-row')) throw new Error('Duplicate custom rules row still present in 网络');
 return true;`); err != nil {
 						return fmt.Errorf("settings page lint: %w", err)
 					}
@@ -210,6 +210,23 @@ return true;`); err != nil {
 						return err
 					}
 					if err := screenshot(d.main, "appearance-light-settings-network"); err != nil {
+						return err
+					}
+					if _, err := nativeEval(d.main, `
+document.querySelector('.settings-action-advanced').click();
+await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+const modal=document.querySelector('.advanced-network-dialog:modal');
+[...modal.querySelectorAll('[role=radio]')].find(b=>b.textContent==="自定义").click();
+await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+const list=modal.querySelector('.settings-modal-list');
+if(!modal.querySelector('.settings-port-input') || !modal.querySelector('[aria-label="测速目标"]') || list.scrollWidth>list.clientWidth+1 || list.scrollHeight>list.clientHeight+1) throw new Error('Advanced network options overflow');
+return true;`); err != nil {
+						return err
+					}
+					if err := screenshot(d.main, "appearance-advanced-network"); err != nil {
+						return err
+					}
+					if _, err := nativeEval(d.main, `document.querySelector('.advanced-network-dialog .pro-popover-close').click();return true;`); err != nil {
 						return err
 					}
 					if _, err := nativeEval(d.main, `

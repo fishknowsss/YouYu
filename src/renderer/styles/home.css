@@ -647,6 +647,25 @@
 }
 .world-map-ip {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.world-map-takeover {
+  margin-inline-start: auto;
+  flex: none;
+}
+button.world-map-chip:hover {
+  border-color: var(--accent);
+}
+.exit-dialog {
+  white-space: normal;
+  pointer-events: auto;
+}
+.exit-dialog code {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .telemetry-panel {

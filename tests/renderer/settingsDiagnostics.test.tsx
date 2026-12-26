@@ -51,8 +51,10 @@ describe('settings diagnostic export', () => {
     expect(generalHtml).not.toContain('role="dialog"');
     expect(generalHtml).not.toContain('aria-modal');
 
-    expect(html).toContain('测速目标');
-    expect(html).toContain('测速超时');
+    expect(html).toContain('IPv6 支持');
+    expect(html).toContain('增强 DNS');
+    expect(html).not.toContain('测速目标');
+    expect(html).not.toContain('测速超时');
     expect(html).not.toContain('自定义规则');
   });
 

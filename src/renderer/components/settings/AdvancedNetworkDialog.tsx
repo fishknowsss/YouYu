@@ -1,26 +1,150 @@
-import { useId, useRef } from 'react';
-import type { AppSettingsInput, AppSnapshot } from '../../../shared/ipc';
-import { SettingsSwitch } from '../../desktop/SettingsControls';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { AppSettingsInput, AppSnapshot, DelayTestTarget, DelayTestTimeoutMs } from '../../../shared/ipc';
+import type { ActionMessage } from '../../actionMessages';
+import { SettingsSegmented, SettingsSwitch } from '../../desktop/SettingsControls';
 import { useModalDialog } from '../../utils/dialogLightDismiss';
 
 type AdvancedNetworkDialogProps = {
   open: boolean;
   snapshot: AppSnapshot;
   busy: boolean;
+  message: ActionMessage;
   onSave: (settings: AppSettingsInput) => void;
   onClose: () => void;
 };
 
-export function AdvancedNetworkDialog({ open, snapshot, busy, onSave, onClose }: AdvancedNetworkDialogProps) {
+type PortMode = 'auto' | 'custom';
+
+const portModeOptions: ReadonlyArray<{ value: PortMode; label: string }> = [
+  { value: 'auto', label: '自动' },
+  { value: 'custom', label: '自定义' }
+];
+
+const delayTestTargetOptions: ReadonlyArray<{ value: DelayTestTarget; label: string }> = [
+  { value: 'auto', label: '双源均衡' },
+  { value: 'gstatic', label: 'Google' },
+  { value: 'cloudflare', label: 'Cloudflare' }
+];
+
+const delayTestTimeoutOptions: ReadonlyArray<{ value: DelayTestTimeoutMs; label: string }> = [
+  { value: 1500, label: '1.5s' },
+  { value: 2000, label: '2s' },
+  { value: 3000, label: '3s' },
+  { value: 5000, label: '5s' }
+];
+
+export function AdvancedNetworkDialog({ open, snapshot, busy, message, onSave, onClose }: AdvancedNetworkDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useModalDialog(dialogRef, open, onClose);
 
-  const ipv6Enabled = Boolean(snapshot.features.ipv6Enabled);
+  const running = snapshot.status === 'running';
+  const mixedPort = snapshot.network?.mixedPort;
+  const savedPort = snapshot.features.customMixedPort ?? 0;
+  const savedPortMode: PortMode = savedPort > 0 ? 'custom' : 'auto';
+  const [portMode, setPortMode] = useState<PortMode>(savedPortMode);
+  const [portDraft, setPortDraft] = useState(savedPort > 0 ? String(savedPort) : '17890');
+  const [portDirty, setPortDirty] = useState(false);
+  const [portError, setPortError] = useState('');
+  const pendingSavedPortRef = useRef<number | undefined>(undefined);
+  const pendingSawBusyRef = useRef(false);
+  const prevBusyRef = useRef(busy);
+  const prevSavedPortRef = useRef(savedPort);
+  const prevMessageRef = useRef(message);
+
+  useEffect(() => {
+    const savedPortChanged = prevSavedPortRef.current !== savedPort;
+    const busyEnded = prevBusyRef.current && !busy;
+    const newErrorMessage = prevMessageRef.current !== message && message.tone === 'error' && Boolean(message.text);
+    prevSavedPortRef.current = savedPort;
+    prevBusyRef.current = busy;
+    prevMessageRef.current = message;
+
+    const pending = pendingSavedPortRef.current;
+    if (pending !== undefined) {
+      if (savedPort === pending) {
+        pendingSavedPortRef.current = undefined;
+        pendingSawBusyRef.current = false;
+        setPortDirty(false);
+        setPortMode(savedPortMode);
+        if (savedPort > 0) setPortDraft(String(savedPort));
+        setPortError('');
+        return;
+      }
+      if (busy) {
+        pendingSawBusyRef.current = true;
+        return;
+      }
+      if ((busyEnded && pendingSawBusyRef.current) || newErrorMessage) {
+        pendingSavedPortRef.current = undefined;
+        pendingSawBusyRef.current = false;
+        if (pending === 0) {
+          setPortDirty(false);
+          setPortMode(savedPortMode);
+          if (savedPort > 0) setPortDraft(String(savedPort));
+          setPortError('');
+        }
+      }
+      return;
+    }
+
+    if (savedPortChanged && !portDirty) {
+      setPortMode(savedPortMode);
+      if (savedPort > 0) setPortDraft(String(savedPort));
+      setPortError('');
+    }
+  }, [savedPort, savedPortMode, busy, message, portDirty]);
+
+  const delayTestTarget = snapshot.features.delayTestTarget ?? 'auto';
+  const delayTestTimeoutMs = snapshot.features.delayTestTimeoutMs ?? 2000;
+  function handlePortModeChange(next: PortMode) {
+    setPortMode(next);
+    setPortError('');
+    if (next === 'auto') {
+      if (savedPort !== 0) {
+        pendingSavedPortRef.current = 0;
+        pendingSawBusyRef.current = false;
+        setPortDirty(true);
+        onSave({ customMixedPort: 0 });
+      } else {
+        pendingSavedPortRef.current = undefined;
+        pendingSawBusyRef.current = false;
+        setPortDirty(false);
+      }
+      return;
+    }
+    pendingSavedPortRef.current = undefined;
+    pendingSawBusyRef.current = false;
+    setPortDirty(savedPort === 0 || portDraft.trim() !== String(savedPort));
+  }
+
+  function applyCustomPort() {
+    const trimmed = portDraft.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      setPortError('请输入 1024–65535 的端口');
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isSafeInteger(parsed) || parsed < 1024 || parsed > 65535) {
+      setPortError('端口范围为 1024–65535');
+      return;
+    }
+    setPortError('');
+    if (parsed === savedPort) {
+      pendingSavedPortRef.current = undefined;
+      pendingSawBusyRef.current = false;
+      setPortDirty(false);
+    } else {
+      pendingSavedPortRef.current = parsed;
+      pendingSawBusyRef.current = false;
+      setPortDirty(true);
+    }
+    onSave({ customMixedPort: parsed });
+  }
+
   const dnsEnhanced = snapshot.features.dnsEnhanced;
   const snifferEnabled = snapshot.features.snifferEnabled;
   const dnsSystemFallback = Boolean(snapshot.features.dnsSystemFallback);
-  const tunWarning = snapshot.features.tunEnabled && !dnsEnhanced;
 
   return (
     <dialog
@@ -36,7 +160,7 @@ export function AdvancedNetworkDialog({ open, snapshot, busy, onSave, onClose }:
               <h1 id={titleId} className="settings-confirm-title">
                 高级网络选项
               </h1>
-              <p className="settings-modal-subtitle">连接时更改选项会自动重新加载配置</p>
+              <p className="settings-modal-subtitle">更改端口可能短暂中断连接，自定义端口需点「应用」</p>
             </div>
             <button type="button" className="pro-popover-close" aria-label="关闭高级网络选项" onClick={onClose}>
               <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
@@ -48,46 +172,119 @@ export function AdvancedNetworkDialog({ open, snapshot, busy, onSave, onClose }:
           <div className="settings-modal-list">
             <div className="settings-modal-row">
               <div className="settings-item-copy">
-                <strong>IPv6 支持</strong>
-                <span>解析并转发 IPv6 流量，适用于双栈网络</span>
+                <strong>监听端口</strong>
+                {portError ? (
+                  <span className="is-error" role="alert">
+                    {portError}
+                  </span>
+                ) : (
+                  <span className="settings-lan-inline">
+                    <span>
+                      {portMode === 'custom'
+                        ? running && mixedPort
+                          ? `当前 :${mixedPort}`
+                          : savedPort > 0
+                            ? `固定 :${savedPort}`
+                            : '推荐 10240–32000'
+                        : running && mixedPort
+                          ? `当前 :${mixedPort}`
+                          : '自动分配可用端口'}
+                    </span>
+                  </span>
+                )}
               </div>
-              <div className="settings-item-control">
-                <SettingsSwitch
-                  label="IPv6 支持"
-                  checked={ipv6Enabled}
+              <div className="settings-item-control settings-port-controls">
+                <div className="settings-port-mode">
+                  <SettingsSegmented<PortMode>
+                    label="监听端口模式"
+                    inline
+                    toneOverride="neutral"
+                    value={portMode}
+                    options={portModeOptions}
+                    disabled={busy}
+                    onChange={handlePortModeChange}
+                  />
+                </div>
+                {portMode === 'custom' && (
+                  <div className="settings-port-input-group">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      aria-label="自定义端口"
+                      className="settings-port-input"
+                      value={portDraft}
+                      disabled={busy}
+                      maxLength={5}
+                      placeholder="17890"
+                      onChange={(event) => {
+                        const nextValue = event.target.value;
+                        setPortError('');
+                        setPortDraft(nextValue);
+                        setPortDirty(savedPort === 0 || nextValue.trim() !== String(savedPort));
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          applyCustomPort();
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="wide-button is-compact"
+                      disabled={busy || !portDraft.trim()}
+                      onClick={applyCustomPort}
+                    >
+                      应用
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="settings-modal-row">
+              <div className="settings-item-copy">
+                <strong>测速目标</strong>
+                <span>节点延迟测速使用的探测地址</span>
+              </div>
+              <div className="settings-item-control is-wide">
+                <SettingsSegmented<DelayTestTarget>
+                  label="测速目标"
+                  inline
+                  toneOverride="neutral"
+                  value={delayTestTarget}
+                  options={delayTestTargetOptions}
                   disabled={busy}
-                  onChange={(next) => onSave({ ipv6Enabled: next })}
+                  onChange={(next) => onSave({ delayTestTarget: next })}
                 />
               </div>
             </div>
 
             <div className="settings-modal-row">
               <div className="settings-item-copy">
-                <strong>增强 DNS（Fake-IP）</strong>
-                <span>
-                  {tunWarning
-                    ? '已改用真实 IP，TUN 模式下部分域名分流可能受影响'
-                    : '与 VPN 或游戏冲突时，可关闭并改用真实 IP'}
-                </span>
+                <strong>测速超时</strong>
+                <span>单次节点测速等待上限</span>
               </div>
-              <div className="settings-item-control">
-                <SettingsSwitch
-                  label="增强 DNS（Fake-IP）"
-                  checked={dnsEnhanced}
+              <div className="settings-item-control is-wide">
+                <SettingsSegmented<DelayTestTimeoutMs>
+                  label="测速超时"
+                  inline
+                  toneOverride="neutral"
+                  value={delayTestTimeoutMs}
+                  options={delayTestTimeoutOptions}
                   disabled={busy}
-                  onChange={(next) => onSave({ dnsEnhanced: next })}
+                  onChange={(next) => onSave({ delayTestTimeoutMs: next })}
                 />
               </div>
             </div>
-
             <div className="settings-modal-row">
               <div className="settings-item-copy">
-                <strong>流量嗅探（Sniffer）</strong>
+                <strong>流量嗅探</strong>
                 <span>识别连接域名，帮助分流和 AI 自动避坑</span>
               </div>
               <div className="settings-item-control">
                 <SettingsSwitch
-                  label="流量嗅探（Sniffer）"
+                  label="流量嗅探"
                   checked={snifferEnabled}
                   disabled={busy}
                   onChange={(next) => onSave({ snifferEnabled: next })}
@@ -98,7 +295,7 @@ export function AdvancedNetworkDialog({ open, snapshot, busy, onSave, onClose }:
             <div className="settings-modal-row">
               <div className="settings-item-copy">
                 <strong>系统 DNS 回退</strong>
-                <span>直连时优先使用系统 DNS，兼容校园网和企业内网</span>
+                <span>{dnsEnhanced ? '直连时优先使用系统 DNS，兼容校园网和企业内网' : '开启增强 DNS 后可调整'}</span>
               </div>
               <div className="settings-item-control">
                 <SettingsSwitch

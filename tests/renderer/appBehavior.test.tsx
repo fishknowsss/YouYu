@@ -145,7 +145,7 @@ describe('renderer action behavior', () => {
 
   it.each([
     { tab: '常规', action: 'switch', done: '已保存' },
-    { tab: '网络与高级', action: '修复', done: '已修复' }
+    { tab: '网络', action: '修复', done: '已修复' }
   ])('keeps the $done settings message out of the home diagnostics panel', async ({ tab, action, done }) => {
     window.history.replaceState({}, '', '/?mode=advanced&page=settings');
     const snapshot = createRegisteredRendererSnapshot();
@@ -956,7 +956,11 @@ it('preserves completed probes across delayed snapshots without refreshing or re
     .mockReturnValueOnce(selection.promise)
     .mockReturnValueOnce(staleFavorite.promise)
     .mockResolvedValueOnce({ ...old, nodesRevision: undefined, status: 'stopped', nodes: [] });
-  const api = liveBusiness(call, dispose);
+  const sessionRead = vi.fn(async () => ({}));
+  const api = liveBusiness(
+    (name, ...args) => (name === 'getTestSession' ? sessionRead() : call(name, ...args)),
+    dispose
+  );
   Object.defineProperty(window, 'youyu', { configurable: true, value: api });
   let app!: AppController;
   function Probe() {
@@ -1005,6 +1009,7 @@ it('preserves completed probes across delayed snapshots without refreshing or re
     expect(app.snapshot.nodes[1]).toMatchObject({ delay: 23, favorite: true });
     await act(async () => vi.advanceTimersByTimeAsync(500));
     expect(call).toHaveBeenCalledTimes(6);
+    expect(sessionRead).toHaveBeenCalled();
     await act(async () => {
       void app.selectNode('HK');
       void app.toggleFavoriteNode('JP');

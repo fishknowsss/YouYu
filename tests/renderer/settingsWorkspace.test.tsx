@@ -14,6 +14,12 @@ import type { AppSnapshot } from '../../src/shared/ipc';
 
 let root: Root | undefined;
 
+async function openAdvanced(container: HTMLElement) {
+  const button = container.querySelector<HTMLButtonElement>('.settings-action-advanced')!;
+  await act(async () => button.click());
+  expect(container.querySelector('.advanced-network-dialog[open]')).toBeTruthy();
+}
+
 function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
   const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(input, value);
@@ -51,13 +57,13 @@ describe('Settings tabs and controls', () => {
     const tabLabels = () =>
       [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].map((btn) => btn.textContent);
 
-    expect(tabLabels()).toEqual(['常规', '订阅', '网络与高级']);
+    expect(tabLabels()).toEqual(['常规', '订阅', '网络']);
 
     const versionChip = container.querySelector<HTMLElement>('.version-chip')!;
     await act(async () => {
       for (let i = 0; i < 7; i += 1) versionChip.click();
     });
-    expect(tabLabels()).toEqual(['常规', '订阅', '网络与高级']);
+    expect(tabLabels()).toEqual(['常规', '订阅', '网络']);
     expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('常规');
     expect(container.querySelector('.settings-cloud-tab')).toBeNull();
   });
@@ -234,6 +240,7 @@ describe('Settings tabs and controls', () => {
     await act(async () => copyBtn?.click());
     expect(writeText).toHaveBeenCalledWith('192.168.1.24:7890');
 
+    await openAdvanced(container);
     const customPortRadio = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
       (btn) => btn.textContent === '自定义'
     );
@@ -417,6 +424,7 @@ describe('Settings tabs and controls', () => {
       );
 
     await renderNet(base);
+    await openAdvanced(container);
     const customRadio = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
       (btn) => btn.textContent === '自定义'
     );
@@ -463,6 +471,7 @@ describe('Settings tabs and controls', () => {
       );
 
     await renderNet(savedCustom);
+    await openAdvanced(container);
     const portInput = container.querySelector<HTMLInputElement>('input[aria-label="自定义端口"]')!;
     await act(async () => setInputValue(portInput, '9099'));
 
@@ -514,6 +523,7 @@ describe('Settings tabs and controls', () => {
       );
 
     await renderNet(savedCustom);
+    await openAdvanced(container);
     const autoRadio = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
       (btn) => btn.textContent === '自动'
     )!;
@@ -593,6 +603,7 @@ describe('Settings tabs and controls', () => {
       );
 
     await renderNet(base);
+    await openAdvanced(container);
     const sysProxySwitch = container.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="系统代理"]')!;
     const adBlockSwitch = container.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="广告与追踪拦截"]'
@@ -655,6 +666,7 @@ describe('Settings tabs and controls', () => {
     expect(container.textContent).not.toContain('internal.corp');
     expect(container.querySelector('button[aria-label="删除规则 internal.corp"]')).toBeNull();
 
+    await openAdvanced(container);
     // Delay test target & timeout controls reflect snapshot and call onSave
     const targetGroup = container.querySelector<HTMLElement>('[role="radiogroup"][aria-label="测速目标"]')!;
     const timeoutGroup = container.querySelector<HTMLElement>('[role="radiogroup"][aria-label="测速超时"]')!;
@@ -779,7 +791,7 @@ describe('Settings tabs and controls', () => {
     );
 
     const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['常规', '订阅', '网络与高级']);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['常规', '订阅', '网络']);
     const activeTabBtn = container.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')!;
     const tabPanel = container.querySelector<HTMLElement>('[role="tabpanel"]')!;
     expect(activeTabBtn.getAttribute('aria-controls')).toBe(tabPanel.id);

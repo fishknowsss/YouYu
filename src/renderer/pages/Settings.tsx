@@ -37,7 +37,7 @@ export type SettingsProps = {
 const tabs: ReadonlyArray<{ key: SettingsTabKey; label: string }> = [
   { key: 'general', label: '常规' },
   { key: 'subscription', label: '订阅' },
-  { key: 'network', label: '网络与高级' }
+  { key: 'network', label: '网络' }
 ];
 
 export const Settings = memo(SettingsView, areSettingsPropsEqual);

@@ -256,7 +256,7 @@ await frame();
 await frame();
 const settingsTabs = [...document.querySelectorAll('.settings-tabs button[role="tab"]')];
 const tabLabels = settingsTabs.slice(0, 3).map((tab) => tab.textContent.trim());
-if (tabLabels.join(',') !== '常规,订阅,网络与高级') {
+if (tabLabels.join(',') !== '常规,订阅,网络') {
   findings.push('unexpected settings tabs: ' + tabLabels.join(','));
 } else {
   if (
