@@ -5,9 +5,11 @@ import { getActionErrorMessage } from '../appActions';
 
 const intervalMs = 1200;
 const maxGapMs = intervalMs * 3;
+export const CONNECTIONS_POLL_TIMEOUT_MS = maxGapMs;
+
 type Rates = { upload: number; download: number };
 const requests = new WeakMap<YouYuApi, Promise<void>>();
-type Frame = {
+export type ConnectionsFrame = {
   at: number;
   rows: ActiveConnection[];
   previous?: Map<string, ActiveConnection>;
@@ -16,7 +18,7 @@ type Frame = {
   rates?: Rates;
 };
 
-const empty: Frame = { at: 0, rows: [], seconds: 0, totals: { upload: 0, download: 0 } };
+const empty: ConnectionsFrame = { at: 0, rows: [], seconds: 0, totals: { upload: 0, download: 0 } };
 
 function compareTraffic(a: ActiveConnection, b: ActiveConnection) {
   return b.upload + b.download - (a.upload + a.download) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -29,13 +31,13 @@ function ratesSince(next: Rates, previous: Rates, seconds: number): Rates | unde
   return { download: down / seconds, upload: up / seconds };
 }
 
-function measure(result: ConnectionsSnapshot, at: number, previous?: Frame): Frame {
+function measure(result: ConnectionsSnapshot, at: number, previous?: ConnectionsFrame): ConnectionsFrame {
   const totals = { upload: result.uploadTotal, download: result.downloadTotal };
   const elapsed = previous ? at - previous.at : 0;
   const rates =
     previous && elapsed >= 200 && elapsed <= maxGapMs ? ratesSince(totals, previous.totals, elapsed / 1000) : undefined;
   const rows = result.connections.slice().sort(compareTraffic);
-  const frame: Frame = { at, rows, totals, rates, seconds: elapsed / 1000 };
+  const frame: ConnectionsFrame = { at, rows, totals, rates, seconds: elapsed / 1000 };
   // Only materialize rates for rows mounted by the virtual list.
   if (rates && previous) {
     const lookup = new Map<string, ActiveConnection>();
@@ -45,7 +47,7 @@ function measure(result: ConnectionsSnapshot, at: number, previous?: Frame): Fra
   return frame;
 }
 
-export function connectionRates(frame: Frame, connection: ActiveConnection) {
+export function connectionRates(frame: ConnectionsFrame, connection: ActiveConnection) {
   const prior = frame.previous?.get(connection.id);
   return prior && prior.start === connection.start ? ratesSince(connection, prior, frame.seconds) : undefined;
 }
@@ -54,7 +56,8 @@ type Session = {
   epoch: number;
   closing: Set<string>;
   closingAll: boolean;
-  previous?: Frame;
+  previous?: ConnectionsFrame;
+  hasSnapshot: boolean;
 };
 
 export function useConnections(snapshot: AppSnapshot, active: boolean) {
@@ -62,6 +65,7 @@ export function useConnections(snapshot: AppSnapshot, active: boolean) {
   const source = getEffectiveSubscriptionSourceKey(snapshot);
   const [frame, setFrame] = useState(empty);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [closingAll, setClosingAll] = useState(false);
   const current = useRef<Session | undefined>(undefined);
 
@@ -69,36 +73,64 @@ export function useConnections(snapshot: AppSnapshot, active: boolean) {
     setFrame(empty);
     setClosingAll(false);
     setError('');
+    setNotice('');
     if (!running || !active) return;
-    const session: Session = { epoch: 0, closing: new Set(), closingAll: false };
+    const session: Session = { epoch: 0, closing: new Set(), closingAll: false, hasSnapshot: false };
     current.current = session;
     let hidden = document.hidden;
     let waiting = false;
     let timer: number | undefined;
+    let timeoutTimer: number | undefined;
+
+    function handleTransientFailure(message: string, isTimeout: boolean) {
+      session.previous = undefined;
+      if (session.hasSnapshot) {
+        setFrame((prev) => (prev.previous || prev.rates ? { ...prev, previous: undefined, rates: undefined } : prev));
+        setError('');
+        setNotice(isTimeout ? '刷新超时，已保留上次结果' : `${message}，已保留上次结果`);
+      } else {
+        setFrame(empty);
+        setNotice('');
+        setError(message);
+      }
+    }
 
     async function read(api: YouYuApi) {
       const epoch = session.epoch;
       const valid = () => current.current === session && session.epoch === epoch && !hidden;
       const start = Date.now();
+      let timedOut = false;
       try {
-        const result = await api.getConnections();
+        const result = await Promise.race([
+          api.getConnections(),
+          new Promise<never>((_resolve, reject) => {
+            timeoutTimer = window.setTimeout(() => {
+              timedOut = true;
+              reject(new Error('connections poll timed out'));
+            }, CONNECTIONS_POLL_TIMEOUT_MS);
+          })
+        ]);
+        window.clearTimeout(timeoutTimer);
+        timeoutTimer = undefined;
         if (!valid()) return;
         const end = Date.now();
         if (end < start || end - start > maxGapMs) {
-          session.previous = undefined;
-          setFrame(empty);
+          handleTransientFailure('连接列表刷新超时', true);
           return;
         }
         // Estimate the counter sample time separately from the response delivery.
         const sample = measure(result, (start + end) / 2, session.previous);
         session.previous = sample;
+        session.hasSnapshot = sample.rows.length > 0;
         setFrame(sample);
         setError('');
+        setNotice('');
       } catch (cause) {
+        window.clearTimeout(timeoutTimer);
+        timeoutTimer = undefined;
         if (!valid()) return;
-        session.previous = undefined;
-        setFrame(empty);
-        setError(getActionErrorMessage(cause));
+        const message = timedOut ? '连接列表刷新超时' : getActionErrorMessage(cause);
+        handleTransientFailure(message, timedOut);
       }
     }
 
@@ -122,21 +154,23 @@ export function useConnections(snapshot: AppSnapshot, active: boolean) {
         return;
       }
       if (session.closing.size || session.closingAll) return schedule();
-      requests.set(
-        api,
-        read(api).finally(() => {
-          requests.delete(api);
-          schedule();
-        })
-      );
+      const inflight = read(api).finally(() => {
+        if (requests.get(api) === inflight) requests.delete(api);
+        schedule();
+      });
+      requests.set(api, inflight);
     }
 
     function suspend() {
       hidden = true;
       session.epoch++;
       session.previous = undefined;
+      session.hasSnapshot = false;
       setFrame(empty);
+      setNotice('');
       window.clearTimeout(timer);
+      window.clearTimeout(timeoutTimer);
+      timeoutTimer = undefined;
     }
     function visibility() {
       if (document.hidden) suspend();
@@ -152,6 +186,7 @@ export function useConnections(snapshot: AppSnapshot, active: boolean) {
     return () => {
       current.current = undefined;
       window.clearTimeout(timer);
+      window.clearTimeout(timeoutTimer);
       document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('pagehide', suspend);
       window.removeEventListener('pageshow', visibility);
@@ -172,6 +207,8 @@ export function useConnections(snapshot: AppSnapshot, active: boolean) {
     session.epoch++;
     if (id) {
       session.closing.add(id);
+      const remaining = frame.rows.filter((row) => row.id !== id);
+      session.hasSnapshot = remaining.length > 0;
       setFrame((prev) => ({ ...prev, rows: prev.rows.filter((row) => row.id !== id) }));
     } else {
       session.closingAll = true;
@@ -184,15 +221,19 @@ export function useConnections(snapshot: AppSnapshot, active: boolean) {
         await api.closeConnections();
         if (current.current !== session) return;
         session.previous = undefined;
+        session.hasSnapshot = false;
         session.closing.clear();
         setFrame(empty);
+        setNotice('');
       }
     } catch (cause) {
       if (current.current !== session || (id && !session.closing.has(id))) return;
       if (id) {
         const removed = frame.rows.find((row) => row.id === id);
-        if (removed)
+        if (removed) {
+          session.hasSnapshot = true;
           setFrame((prev) => (prev === empty ? prev : { ...prev, rows: [...prev.rows, removed].sort(compareTraffic) }));
+        }
       }
       throw cause;
     } finally {
@@ -204,5 +245,5 @@ export function useConnections(snapshot: AppSnapshot, active: boolean) {
     }
   }
 
-  return { frame, error, closingAll, close };
+  return { frame, error, notice, closingAll, close };
 }

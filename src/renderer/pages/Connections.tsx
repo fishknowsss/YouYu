@@ -1,277 +1,43 @@
-import {
-  formatConnectionTarget,
-  formatConnectionRule,
-  isDirectConnection,
-  resolveConnectionExit
-} from '../utils/connection';
-import {
-  memo,
-  useDeferredValue,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode
-} from 'react';
-import type {
-  ActiveConnection,
-  AppSnapshot,
-  UserRule,
-  UserRuleAction,
-  UserRuleInput,
-  UserRuleType
-} from '../../shared/ipc';
+import { memo, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { AppSnapshot, UserRule, UserRuleInput } from '../../shared/ipc';
 import { getEffectiveSubscriptionSourceKey } from '../../shared/subscription';
-import { connectionRates, useConnections } from '../hooks/useConnections';
 import { getActionErrorMessage } from '../appActions';
-import { NodeNameWithFlag } from '../components/FlagIcon';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
-import { formatBytes, formatTransferRate } from '../desktop/updatePresentation';
+import { ActiveConnectionsView, CONNECTIONS_WINDOW_THRESHOLD } from '../components/connections/ActiveConnectionsView';
+import { CustomRulesView } from '../components/connections/CustomRulesView';
+import {
+  deriveRuleInputForConnection,
+  filterConnections,
+  filterOptions,
+  formatConnectionDuration,
+  formatUserRuleAction,
+  formatUserRuleType,
+  ruleMatchKey,
+  subTabOptions,
+  validateUserRuleInput,
+  type ConnectionFilter,
+  type ConnectionsSubTab
+} from '../components/connections/connectionRules';
+import { formatTransferRate } from '../desktop/updatePresentation';
+import { useConnections } from '../hooks/useConnections';
 
-export type ConnectionFilter = 'all' | 'proxy' | 'direct';
-export type ConnectionsSubTab = 'active' | 'rules';
+export {
+  CONNECTIONS_WINDOW_THRESHOLD,
+  deriveRuleInputForConnection,
+  filterConnections,
+  formatConnectionDuration,
+  formatUserRuleAction,
+  formatUserRuleType,
+  validateUserRuleInput,
+  type ConnectionFilter,
+  type ConnectionsSubTab
+};
 
 type ConnectionsProps = {
   snapshot: AppSnapshot;
   onAddUserRule?: (input: UserRuleInput) => Promise<boolean>;
   onRemoveUserRule?: (id: string) => Promise<boolean>;
 };
-
-const subTabOptions: ReadonlyArray<{ key: ConnectionsSubTab; label: string }> = [
-  { key: 'active', label: '活动连接' },
-  { key: 'rules', label: '自定义规则' }
-];
-
-const ruleTypeOptions: ReadonlyArray<{ value: UserRuleType; label: string; placeholder: string }> = [
-  { value: 'DOMAIN-SUFFIX', label: '域名后缀', placeholder: '例如 example.com' },
-  { value: 'DOMAIN', label: '精确域名', placeholder: '例如 api.example.com' },
-  { value: 'PROCESS-NAME', label: '进程名', placeholder: '例如 Chrome 或 Steam.exe' }
-];
-
-const quickRuleActions: ReadonlyArray<{ action: UserRuleAction; label: string }> = [
-  { action: 'DIRECT', label: '直连' },
-  { action: 'PROXY', label: '代理' },
-  { action: 'REJECT', label: '拦截' }
-];
-
-const ExitName = memo(NodeNameWithFlag);
-
-const ConnectionActionIcon = memo(function ConnectionActionIcon({ kind }: { kind: UserRuleAction | 'CLOSE' }) {
-  return (
-    <svg
-      className="conn-action-icon"
-      viewBox="0 0 16 16"
-      width="14"
-      height="14"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {kind === 'DIRECT' && (
-        <>
-          <path d="M2.5 8h10.5" />
-          <path d="M9.2 4.3 13 8l-3.8 3.7" />
-        </>
-      )}
-      {kind === 'PROXY' && (
-        <>
-          <path d="M8 1.8 13.5 4v3.8c0 3.3-2.3 5.7-5.5 6.5-3.2-.8-5.5-3.2-5.5-6.5V4L8 1.8Z" />
-          <path d="M5.6 8h4.6" />
-          <path d="M8.4 6.1 10.3 8 8.4 9.9" />
-        </>
-      )}
-      {kind === 'REJECT' && (
-        <>
-          <circle cx="8" cy="8" r="5.5" />
-          <path d="M4.2 4.2 11.8 11.8" />
-        </>
-      )}
-      {kind === 'CLOSE' && <path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8" />}
-    </svg>
-  );
-});
-
-export const CONNECTIONS_WINDOW_THRESHOLD = 60;
-const CONNECTION_ROW_HEIGHT = 44;
-const CONNECTIONS_OVERSCAN = 8;
-const DEFAULT_CONNECTIONS_VIEWPORT_HEIGHT = 440;
-
-const filterOptions: ReadonlyArray<{ key: ConnectionFilter; label: string }> = [
-  { key: 'all', label: '全部' },
-  { key: 'proxy', label: '代理' },
-  { key: 'direct', label: '直连' }
-];
-
-function isIpLiteral(value: string): boolean {
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) return true;
-  return value.includes(':');
-}
-
-function isValidRuleDomain(host: string): boolean {
-  if (!host || host.length > 253 || host.startsWith('.') || host.endsWith('.') || isIpLiteral(host)) {
-    return false;
-  }
-  const labels = host.split('.');
-  for (const label of labels) {
-    if (!label || label.length > 63 || label.startsWith('-') || label.endsWith('-')) return false;
-    if (!/^[a-z0-9_-]+$/.test(label)) return false;
-  }
-  return true;
-}
-
-export function formatUserRuleType(type: UserRuleType): string {
-  if (type === 'DOMAIN') return '精确域名';
-  if (type === 'PROCESS-NAME') return '进程名';
-  return '域名后缀';
-}
-
-function hasControlChar(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
-  }
-  return false;
-}
-
-export function validateUserRuleInput(
-  input: UserRuleInput
-): { ok: true; input: UserRuleInput } | { ok: false; error: string } {
-  const trimmed = input.value.trim();
-  if (!trimmed) {
-    return { ok: false, error: input.type === 'PROCESS-NAME' ? '请输入进程名' : '请输入域名' };
-  }
-  if (trimmed.length > 256 || hasControlChar(trimmed)) {
-    return { ok: false, error: '规则匹配内容无效' };
-  }
-  if (/[,;]/.test(trimmed)) {
-    return { ok: false, error: '规则匹配内容不能包含逗号或分号' };
-  }
-  if (input.type === 'PROCESS-NAME') {
-    if (/[/\\:]/.test(trimmed)) {
-      return { ok: false, error: '进程名不能包含路径分隔符' };
-    }
-    return { ok: true, input: { type: input.type, value: trimmed, action: input.action } };
-  }
-  if (/\s/.test(trimmed)) {
-    return { ok: false, error: '域名不能包含空格' };
-  }
-  let normalized = trimmed.toLowerCase();
-  if (input.type === 'DOMAIN-SUFFIX') {
-    normalized = normalized.replace(/^\*\./, '').replace(/^\.+/, '');
-  }
-  normalized = normalized.replace(/\.+$/, '');
-  if (!isValidRuleDomain(normalized)) {
-    return { ok: false, error: isIpLiteral(normalized) ? '请输入有效的域名（不支持 IP 地址）' : '请输入有效的域名' };
-  }
-  return { ok: true, input: { type: input.type, value: normalized, action: input.action } };
-}
-
-export function deriveRuleInputForConnection(
-  conn: Pick<ActiveConnection, 'host' | 'destinationIP' | 'process'>,
-  action: UserRuleAction
-): UserRuleInput | null {
-  const rawHost = conn.host?.trim().replace(/\.+$/, '');
-  if (rawHost && !isIpLiteral(rawHost)) {
-    const lower = rawHost.toLowerCase();
-    const parts = lower.split('.');
-    const value = parts.length >= 3 && parts[0] === 'www' ? parts.slice(1).join('.') : lower;
-    return { type: 'DOMAIN-SUFFIX', value, action };
-  }
-  const processName = conn.process?.trim();
-  if (processName && !/^mihomo(?:\.exe)?$/i.test(processName)) {
-    return { type: 'PROCESS-NAME', value: processName, action };
-  }
-  return null;
-}
-
-export function formatUserRuleAction(action: UserRuleAction): string {
-  if (action === 'DIRECT') return '直连';
-  if (action === 'REJECT') return '拦截';
-  return '代理';
-}
-
-function matchKey(target: Pick<UserRuleInput, 'type' | 'value'>): string {
-  return target.type + ':' + (target.type === 'PROCESS-NAME' ? target.value : target.value.toLowerCase());
-}
-
-const ruleNames: Record<string, string> = {
-  MATCH: '默认',
-  DOMAIN: '精确域名',
-  DOMAINSUFFIX: '域名后缀',
-  DOMAINKEYWORD: '域名关键词',
-  DOMAINREGEX: '域名正则',
-  IPCIDR: 'IP 网段',
-  IPCIDR6: 'IPv6 网段',
-  RULESET: '规则集',
-  PROCESSNAME: '进程名',
-  PROCESSPATH: '进程路径',
-  NETWORK: '网络类型',
-  DSTPORT: '目标端口',
-  SRCPORT: '来源端口'
-};
-
-function ruleKind(rule: string) {
-  return ruleNames[rule.replace(/[-_]/g, '').toUpperCase()] || rule || '—';
-}
-
-export function formatConnectionDuration(start: string, nowMs: number): string {
-  const startedAt = Date.parse(start);
-  if (!Number.isFinite(startedAt)) return '—';
-  const elapsedSec = Math.max(0, Math.floor((nowMs - startedAt) / 1000));
-  if (elapsedSec < 60) return `${elapsedSec}s`;
-  const minutes = Math.floor(elapsedSec / 60);
-  const seconds = elapsedSec % 60;
-  if (minutes < 60) return `${minutes}m ${String(seconds).padStart(2, '0')}s`;
-  const hours = Math.floor(minutes / 60);
-  if (hours >= 100) return `${Math.floor(hours / 24)}d ${hours % 24}h`;
-  const remMinutes = minutes % 60;
-  return `${hours}h ${String(remMinutes).padStart(2, '0')}m`;
-}
-
-export function filterConnections(
-  connections: ActiveConnection[],
-  filter: ConnectionFilter,
-  query: string
-): ActiveConnection[] {
-  const q = query.trim().toLowerCase();
-  if (!q && filter === 'all') return connections;
-  const matches = (value?: string) => value?.toLowerCase().includes(q);
-  const multiple = q.includes(' ');
-  const displayQuery = /[\u0080-\uffff]/.test(q);
-  return connections.filter((conn) => {
-    if (filter !== 'all' && (filter === 'direct') !== isDirectConnection(conn)) return false;
-    return (
-      !q ||
-      matches(conn.host) ||
-      matches(conn.process) ||
-      matches(conn.rule) ||
-      matches(conn.rulePayload) ||
-      matches(conn.destinationIP) ||
-      matches(conn.destinationPort) ||
-      matches(conn.network) ||
-      matches(conn.sourceIP) ||
-      conn.chains?.some(matches) ||
-      (displayQuery && (matches(ruleKind(conn.rule)) || (q === '直连' && isDirectConnection(conn)))) ||
-      (multiple &&
-        matches(
-          [
-            conn.host,
-            conn.destinationIP,
-            conn.destinationPort,
-            conn.process,
-            conn.rule,
-            conn.rulePayload,
-            ...(conn.chains ?? [])
-          ].join(' ')
-        ))
-    );
-  });
-}
 
 export const Connections = memo(ConnectionsView, (prev, next) => {
   const a = prev.snapshot,
@@ -292,9 +58,14 @@ export const Connections = memo(ConnectionsView, (prev, next) => {
 function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: ConnectionsProps) {
   const running = snapshot.status === 'running';
   const tabIdPrefix = useId();
-  const ruleErrorId = useId();
   const [activeSubTab, setActiveSubTab] = useState<ConnectionsSubTab>('active');
-  const { frame, error: pollError, closingAll, close } = useConnections(snapshot, activeSubTab === 'active');
+  const {
+    frame,
+    error: pollError,
+    notice: pollNotice,
+    closingAll,
+    close
+  } = useConnections(snapshot, activeSubTab === 'active');
   const connections = frame.rows;
   const [search, setSearch] = useState('');
   const [ruleSearch, setRuleSearch] = useState('');
@@ -302,32 +73,19 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
   const [ruleBusyKeys, setRuleBusyKeys] = useState<Set<string>>(() => new Set());
   const [removingRuleIds, setRemovingRuleIds] = useState<Set<string>>(() => new Set());
   const [localRules, setLocalRules] = useState<UserRule[] | null>(null);
-  const [ruleType, setRuleType] = useState<UserRuleType>('DOMAIN-SUFFIX');
-  const [ruleValue, setRuleValue] = useState('');
-  const [ruleAction, setRuleAction] = useState<UserRuleAction>('DIRECT');
-  const [ruleSubmitting, setRuleSubmitting] = useState(false);
-  const [ruleFormError, setRuleFormError] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
   const [statusTone, setStatusTone] = useState<'info' | 'error'>('error');
-  const [focusedId, setFocusedId] = useState<string>();
-  const [windowRange, setWindowRange] = useState(() => ({
-    start: 0,
-    end: Math.ceil(DEFAULT_CONNECTIONS_VIEWPORT_HEIGHT / CONNECTION_ROW_HEIGHT) + 2 * CONNECTIONS_OVERSCAN
-  }));
   const deferredQuery = useDeferredValue(search);
   const deferredRuleQuery = useDeferredValue(ruleSearch);
-  const pressedButton = useRef<HTMLButtonElement | null>(null);
   const pendingRules = useRef(new Set<string>());
   const statusTimerRef = useRef<number | undefined>(undefined);
-  const tableWrapRef = useRef<HTMLDivElement>(null);
-  const ruleInputRef = useRef<HTMLInputElement>(null);
 
   const userRules = useMemo(() => localRules ?? snapshot.userRules ?? [], [localRules, snapshot.userRules]);
   const activeTabIndex = activeSubTab === 'rules' ? 1 : 0;
   const matchedRules = useMemo(() => {
     const matches = new Map<string, UserRule>();
     for (const rule of userRules) {
-      const key = matchKey(rule);
+      const key = ruleMatchKey(rule);
       if (!matches.has(key)) matches.set(key, rule);
     }
     return matches;
@@ -339,14 +97,14 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
 
   useEffect(() => () => window.clearTimeout(statusTimerRef.current), []);
 
-  function flashStatus(text: string, tone: 'info' | 'error') {
+  const flashStatus = useCallback((text: string, tone: 'info' | 'error') => {
     window.clearTimeout(statusTimerRef.current);
     setStatusTone(tone);
     setStatusMessage(text);
     if (tone === 'info' && text) {
       statusTimerRef.current = window.setTimeout(() => setStatusMessage(''), 2600);
     }
-  }
+  }, []);
 
   useEffect(() => {
     if (!running) setStatusMessage('');
@@ -368,45 +126,6 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
     );
   }, [userRules, deferredRuleQuery]);
 
-  const windowed = visibleConnections.length > CONNECTIONS_WINDOW_THRESHOLD;
-  const focusedIndex = useMemo(
-    () => (focusedId ? visibleConnections.findIndex((item) => item.id === focusedId) : -1),
-    [visibleConnections, focusedId]
-  );
-
-  useLayoutEffect(() => {
-    if (activeSubTab !== 'active' || !windowed) return;
-    const wrap = tableWrapRef.current;
-    if (!wrap) return;
-    const update = () => {
-      const viewportHeight = wrap.clientHeight > 0 ? wrap.clientHeight : DEFAULT_CONNECTIONS_VIEWPORT_HEIGHT;
-      const start = Math.max(0, Math.floor(wrap.scrollTop / CONNECTION_ROW_HEIGHT) - CONNECTIONS_OVERSCAN);
-      const end = Math.ceil((wrap.scrollTop + viewportHeight) / CONNECTION_ROW_HEIGHT) + CONNECTIONS_OVERSCAN;
-      setWindowRange((last) => (last.start === start && last.end === end ? last : { start, end }));
-    };
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : undefined;
-    observer?.observe(wrap);
-    wrap.addEventListener('scroll', update, { passive: true });
-    update();
-    return () => {
-      observer?.disconnect();
-      wrap.removeEventListener('scroll', update);
-    };
-  }, [activeSubTab, windowed]);
-
-  useLayoutEffect(() => {
-    const wrap = tableWrapRef.current;
-    if (wrap?.scrollTop) {
-      wrap.scrollTop = 0;
-      setWindowRange({
-        start: 0,
-        end:
-          Math.ceil((wrap.clientHeight || DEFAULT_CONNECTIONS_VIEWPORT_HEIGHT) / CONNECTION_ROW_HEIGHT) +
-          CONNECTIONS_OVERSCAN
-      });
-    }
-  }, [filter, deferredQuery]);
-
   function handleSubTabKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     const tabButtons = event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="tab"]');
     if (!tabButtons.length) return;
@@ -425,30 +144,6 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
     if (target && target.key !== activeSubTab) setActiveSubTab(target.key);
   }
 
-  function handleRuleActionKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    const radios = event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]');
-    if (!radios.length) return;
-    const currentIndex = Math.max(
-      0,
-      quickRuleActions.findIndex((item) => item.action === ruleAction)
-    );
-    const last = radios.length - 1;
-    const keyMap: Record<string, number> = {
-      ArrowLeft: currentIndex === 0 ? last : currentIndex - 1,
-      ArrowUp: currentIndex === 0 ? last : currentIndex - 1,
-      ArrowRight: currentIndex === last ? 0 : currentIndex + 1,
-      ArrowDown: currentIndex === last ? 0 : currentIndex + 1,
-      Home: 0,
-      End: last
-    };
-    const nextIndex = keyMap[event.key];
-    if (typeof nextIndex !== 'number') return;
-    event.preventDefault();
-    radios[nextIndex].focus();
-    const nextAction = quickRuleActions[nextIndex]?.action;
-    if (nextAction) setRuleAction(nextAction);
-  }
-
   async function handleClose(id?: string) {
     setStatusMessage('');
     try {
@@ -458,15 +153,18 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
     }
   }
 
-  async function saveRule(input: UserRuleInput) {
-    if (onAddUserRule) return onAddUserRule(input);
-    const next = await window.youyu?.addUserRule(input);
-    if (next?.userRules) setLocalRules(next.userRules);
-    return Boolean(next);
-  }
+  const saveRule = useCallback(
+    async (input: UserRuleInput) => {
+      if (onAddUserRule) return onAddUserRule(input);
+      const next = await window.youyu?.addUserRule(input);
+      if (next?.userRules) setLocalRules(next.userRules);
+      return Boolean(next);
+    },
+    [onAddUserRule]
+  );
 
   async function handleQuickRule(input: UserRuleInput) {
-    const key = matchKey(input);
+    const key = ruleMatchKey(input);
     if (pendingRules.current.has(key)) return;
     pendingRules.current.add(key);
     setRuleBusyKeys(new Set(pendingRules.current));
@@ -478,31 +176,6 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
     } finally {
       pendingRules.current.delete(key);
       setRuleBusyKeys(new Set(pendingRules.current));
-    }
-  }
-
-  async function handleAddRuleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (ruleSubmitting) return;
-    const validated = validateUserRuleInput({ type: ruleType, value: ruleValue, action: ruleAction });
-    if (!validated.ok) {
-      setRuleFormError(validated.error);
-      ruleInputRef.current?.focus();
-      return;
-    }
-    setRuleFormError('');
-    setRuleSubmitting(true);
-    try {
-      if (await saveRule(validated.input)) {
-        setRuleValue('');
-        flashStatus(`已设${formatUserRuleAction(validated.input.action)} ${validated.input.value}`, 'info');
-      } else {
-        setRuleFormError('保存规则失败，请稍后重试');
-      }
-    } catch (error) {
-      setRuleFormError(getActionErrorMessage(error));
-    } finally {
-      setRuleSubmitting(false);
     }
   }
 
@@ -529,142 +202,6 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
     }
   }
 
-  function renderConnectionRow(conn: ActiveConnection, index: number): ReactNode {
-    const target = formatConnectionTarget(conn);
-    const ruleText = formatConnectionRule(conn);
-    const { exit, fullChain } = resolveConnectionExit(conn.chains);
-    const direct = isDirectConnection(conn);
-    const rate = connectionRates(frame, conn);
-    const protocol = (conn.network || conn.type || 'tcp').toUpperCase();
-    const durationText = formatConnectionDuration(conn.start, frame.at);
-    const rulePreview = deriveRuleInputForConnection(conn, 'DIRECT');
-    const ruleKey = rulePreview ? matchKey(rulePreview) : '';
-    const matchedRule = matchedRules.get(ruleKey);
-    const download = formatBytes(conn.download);
-    const upload = formatBytes(conn.upload);
-    return (
-      <tr key={conn.id} className="connection-row" data-connection-id={conn.id} aria-rowindex={index + 2}>
-        <td className="col-target">
-          <div className="conn-target-cell">
-            <strong title={target}>{target}</strong>
-            {conn.process && (
-              <span className="conn-process" title={conn.process}>
-                {conn.process}
-              </span>
-            )}
-          </div>
-        </td>
-        <td className="col-rule">
-          <div className="conn-rule-cell" title={ruleText}>
-            {conn.rulePayload?.trim() ? (
-              <>
-                <span className="conn-rule-payload">{conn.rulePayload.trim()}</span>
-                <span className="conn-rule-kind">{ruleKind(conn.rule.trim())}</span>
-              </>
-            ) : (
-              <span className="conn-rule-payload">{ruleKind(conn.rule.trim())}</span>
-            )}
-          </div>
-        </td>
-        <td className="col-exit">
-          <span className={`conn-exit-pill${direct ? ' is-direct' : ''}`} title={fullChain}>
-            <ExitName name={direct ? '直连' : exit} size="sm" />
-          </span>
-        </td>
-        <td className="col-rate">
-          <div className="conn-rate-cell">
-            <span className="conn-rate-value conn-traffic-down">
-              ↓ {rate ? formatTransferRate(rate.download) : '—'}
-            </span>
-            <span className="conn-rate-value conn-traffic-up">↑ {rate ? formatTransferRate(rate.upload) : '—'}</span>
-          </div>
-        </td>
-        <td className="col-traffic">
-          <div className="conn-traffic-cell" title={`下载 ${download} / 上传 ${upload}`}>
-            <span className="conn-traffic-down">↓ {download}</span>
-            <span className="conn-traffic-up">↑ {upload}</span>
-          </div>
-        </td>
-        <td className="col-duration">
-          <span className="conn-proto" title={protocol}>
-            {protocol}
-          </span>
-          <span className="conn-duration-text" title={durationText}>
-            {durationText}
-          </span>
-        </td>
-        <td className="col-action">
-          <div className="conn-row-actions">
-            {rulePreview && (
-              <div className="conn-rule-actions" role="group" aria-label={`为 ${rulePreview.value} 添加规则`}>
-                {quickRuleActions.map(({ action, label }) => {
-                  const isActive = matchedRule?.action === action;
-                  return (
-                    <button
-                      key={action}
-                      type="button"
-                      className={`conn-rule-btn is-${action.toLowerCase()}${isActive ? ' is-active' : ''}`}
-                      aria-label={`将 ${rulePreview.value} 设为${label}`}
-                      aria-pressed={isActive}
-                      title={isActive ? `当前规则：${label}` : `设为${label}`}
-                      disabled={closingAll || ruleBusyKeys.has(ruleKey)}
-                      onClick={() => void handleQuickRule({ ...rulePreview, action })}
-                    >
-                      <ConnectionActionIcon kind={action} />
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            <button
-              type="button"
-              className="conn-close-btn"
-              aria-label={`断开 ${target}`}
-              title="断开连接"
-              disabled={closingAll}
-              onClick={() => void handleClose(conn.id)}
-            >
-              <ConnectionActionIcon kind="CLOSE" />
-            </button>
-          </div>
-        </td>
-      </tr>
-    );
-  }
-
-  function renderTableBody(): ReactNode {
-    if (!windowed) {
-      return visibleConnections.map((conn, index) => renderConnectionRow(conn, index));
-    }
-    const total = visibleConnections.length;
-    const start = Math.min(windowRange.start, Math.max(0, total - (windowRange.end - windowRange.start)));
-    const end = Math.min(total, Math.max(windowRange.end, start + 1));
-    const nodes: ReactNode[] = [];
-    let cursor = 0;
-    function addRow(index: number) {
-      if (index > cursor) {
-        nodes.push(
-          <tr key={`spacer-${cursor}`} className="connections-spacer" aria-hidden="true">
-            <td colSpan={7} style={{ height: `${(index - cursor) * CONNECTION_ROW_HEIGHT}px` }} />
-          </tr>
-        );
-      }
-      nodes.push(renderConnectionRow(visibleConnections[index], index));
-      cursor = index + 1;
-    }
-    if (focusedIndex >= 0 && focusedIndex < start) addRow(focusedIndex);
-    for (let index = start; index < end; index++) addRow(index);
-    if (focusedIndex >= end) addRow(focusedIndex);
-    if (cursor < total) {
-      nodes.push(
-        <tr key={`spacer-tail-${cursor}`} className="connections-spacer" aria-hidden="true">
-          <td colSpan={7} style={{ height: `${(total - cursor) * CONNECTION_ROW_HEIGHT}px` }} />
-        </tr>
-      );
-    }
-    return nodes;
-  }
-
   const hasFilters = Boolean(search.trim()) || filter !== 'all';
   const activeCountCopy = !running ? (
     '代理未启动'
@@ -683,8 +220,8 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
         ? `显示 ${visibleRules.length} / ${userRules.length} 条自定义规则`
         : `共 ${userRules.length} 条自定义规则，优先生效`
       : '按域名或进程定向分流，优先级高于默认规则';
-  const currentRulePlaceholder =
-    ruleTypeOptions.find((option) => option.value === ruleType)?.placeholder ?? '例如 example.com';
+  const topStatusText = pollError || pollNotice || statusMessage;
+  const topStatusIsError = Boolean(pollError || (!pollNotice && statusMessage && statusTone === 'error'));
 
   return (
     <section className="workspace connections-workspace" aria-label="连接">
@@ -780,14 +317,14 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
               );
             })}
           </div>
-          {(pollError || statusMessage) && (
+          {topStatusText && (
             <span
-              className={`connections-top-status${pollError || statusTone === 'error' ? ' is-error' : ''}`}
+              className={`connections-top-status${topStatusIsError ? ' is-error' : ''}`}
               role="status"
               aria-live="polite"
               aria-atomic="true"
             >
-              {pollError || statusMessage}
+              {topStatusText}
             </span>
           )}
         </div>
@@ -799,251 +336,34 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
           aria-labelledby={`${tabIdPrefix}-tab-${activeSubTab}`}
         >
           {activeSubTab === 'active' ? (
-            !running ? (
-              <div className="empty connections-empty">
-                <p>代理未启动</p>
-                <span>前往首页启动代理后，可实时查看与管理活动连接</span>
-              </div>
-            ) : connections.length === 0 ? (
-              <div className="empty connections-empty">
-                <p>{pollError ? '读取连接失败' : '暂无活动连接'}</p>
-                <span>{pollError ? '将自动重试' : '有网络请求经过代理时会在此实时显示'}</span>
-              </div>
-            ) : visibleConnections.length === 0 ? (
-              <div className="empty connections-empty">
-                <p>没有匹配的连接</p>
-                <button
-                  type="button"
-                  className="secondary-button connections-clear-filter"
-                  onClick={() => {
-                    setSearch('');
-                    setFilter('all');
-                  }}
-                >
-                  清除筛选
-                </button>
-              </div>
-            ) : (
-              <div
-                ref={tableWrapRef}
-                className={`connections-table-wrap${windowed ? ' is-windowed' : ''}`}
-                tabIndex={0}
-                role="region"
-                aria-label="活动连接列表"
-                onPointerDownCapture={(event) => {
-                  pressedButton.current = (event.target as Element).closest('button');
-                }}
-                onPointerCancel={() => {
-                  pressedButton.current = null;
-                }}
-                onClickCapture={(event) => {
-                  const button = (event.target as Element).closest('button');
-                  if (event.detail && button && pressedButton.current !== button) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                  }
-                  pressedButton.current = null;
-                }}
-                onFocusCapture={(event) => {
-                  const id = event.target.closest<HTMLElement>('[data-connection-id]')?.dataset.connectionId;
-                  setFocusedId(id);
-                }}
-                onBlurCapture={(event) => {
-                  if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(undefined);
-                }}
-              >
-                <table className="connections-table" aria-rowcount={visibleConnections.length + 1}>
-                  <caption className="visually-hidden">活动连接列表</caption>
-                  <thead>
-                    <tr aria-rowindex={1}>
-                      <th scope="col" className="col-target">
-                        目标
-                      </th>
-                      <th scope="col" className="col-rule">
-                        规则
-                      </th>
-                      <th scope="col" className="col-exit">
-                        出口
-                      </th>
-                      <th scope="col" className="col-rate">
-                        速率
-                      </th>
-                      <th scope="col" className="col-traffic">
-                        流量
-                      </th>
-                      <th scope="col" className="col-duration">
-                        协议 / 时长
-                      </th>
-                      <th scope="col" className="col-action">
-                        <span className="visually-hidden">操作</span>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>{renderTableBody()}</tbody>
-                </table>
-              </div>
-            )
+            <ActiveConnectionsView
+              running={running}
+              frame={frame}
+              visibleConnections={visibleConnections}
+              pollError={pollError}
+              closingAll={closingAll}
+              filter={filter}
+              deferredQuery={deferredQuery}
+              matchedRules={matchedRules}
+              ruleBusyKeys={ruleBusyKeys}
+              onClearFilters={() => {
+                setSearch('');
+                setFilter('all');
+              }}
+              onQuickRule={(input) => void handleQuickRule(input)}
+              onCloseConnection={(id) => void handleClose(id)}
+            />
           ) : (
-            <div className="connections-rules-view">
-              <form
-                className="connections-rule-composer"
-                onSubmit={(event) => void handleAddRuleSubmit(event)}
-                noValidate
-              >
-                <div className="connections-rule-form-row">
-                  <select
-                    className="connections-rule-select"
-                    aria-label="规则类型"
-                    value={ruleType}
-                    disabled={ruleSubmitting}
-                    onChange={(event) => {
-                      setRuleType(event.target.value as UserRuleType);
-                      if (ruleFormError) setRuleFormError('');
-                    }}
-                  >
-                    {ruleTypeOptions.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    ref={ruleInputRef}
-                    type="text"
-                    className="connections-rule-input"
-                    aria-label="规则匹配值"
-                    aria-invalid={ruleFormError ? true : undefined}
-                    aria-describedby={ruleFormError ? ruleErrorId : undefined}
-                    placeholder={currentRulePlaceholder}
-                    value={ruleValue}
-                    disabled={ruleSubmitting}
-                    onChange={(event) => {
-                      setRuleValue(event.target.value);
-                      if (ruleFormError) setRuleFormError('');
-                    }}
-                  />
-                  <div
-                    className="connections-rule-action-picker"
-                    role="radiogroup"
-                    aria-label="规则动作"
-                    onKeyDown={handleRuleActionKeyDown}
-                  >
-                    {quickRuleActions.map(({ action, label }) => {
-                      const checked = ruleAction === action;
-                      return (
-                        <button
-                          key={action}
-                          type="button"
-                          role="radio"
-                          aria-checked={checked}
-                          tabIndex={checked ? 0 : -1}
-                          className={`connections-rule-action-opt is-${action.toLowerCase()}${checked ? ' is-selected' : ''}`}
-                          disabled={ruleSubmitting}
-                          onClick={() => setRuleAction(action)}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <button type="submit" className="wide-button connections-rule-submit" disabled={ruleSubmitting}>
-                    {ruleSubmitting ? '添加中' : '添加'}
-                  </button>
-                </div>
-                {ruleFormError && (
-                  <p id={ruleErrorId} className="connections-rule-error" role="alert">
-                    {ruleFormError}
-                  </p>
-                )}
-              </form>
-
-              {userRules.length === 0 ? (
-                <div className="empty connections-empty">
-                  <p>暂无自定义规则</p>
-                  <span>可在上方手动添加域名或进程规则，或切换到「活动连接」一键设置</span>
-                  <button
-                    type="button"
-                    className="secondary-button connections-clear-filter"
-                    onClick={() => setActiveSubTab('active')}
-                  >
-                    查看活动连接
-                  </button>
-                </div>
-              ) : visibleRules.length === 0 ? (
-                <div className="empty connections-empty">
-                  <p>没有匹配的规则</p>
-                  <button
-                    type="button"
-                    className="secondary-button connections-clear-filter"
-                    onClick={() => setRuleSearch('')}
-                  >
-                    清除筛选
-                  </button>
-                </div>
-              ) : (
-                <div
-                  className="connections-table-wrap connections-rules-table-wrap"
-                  tabIndex={0}
-                  role="region"
-                  aria-label="自定义规则列表"
-                >
-                  <table className="connections-table connections-rules-table">
-                    <caption className="visually-hidden">自定义规则列表</caption>
-                    <thead>
-                      <tr>
-                        <th scope="col" className="col-rule-action">
-                          动作
-                        </th>
-                        <th scope="col" className="col-rule-type">
-                          规则类型
-                        </th>
-                        <th scope="col" className="col-rule-value">
-                          匹配值
-                        </th>
-                        <th scope="col" className="col-rule-remove">
-                          <span className="visually-hidden">操作</span>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visibleRules.map((rule) => (
-                        <tr key={rule.id} className="connection-row connections-rule-row">
-                          <td className="col-rule-action">
-                            <span className={`rule-action-badge is-${rule.action.toLowerCase()}`}>
-                              {formatUserRuleAction(rule.action)}
-                            </span>
-                          </td>
-                          <td className="col-rule-type">
-                            <div className="conn-rule-cell" title={rule.type}>
-                              <span className="conn-rule-payload">{formatUserRuleType(rule.type)}</span>
-                              <span className="conn-rule-kind">{rule.type}</span>
-                            </div>
-                          </td>
-                          <td className="col-rule-value">
-                            <strong className="rule-value-text" title={rule.value}>
-                              {rule.value}
-                            </strong>
-                          </td>
-                          <td className="col-rule-remove">
-                            <button
-                              type="button"
-                              className="conn-rule-delete-btn"
-                              aria-label={`删除规则 ${rule.value}`}
-                              title="删除规则"
-                              disabled={removingRuleIds.has(rule.id)}
-                              onClick={() => void handleRemoveRule(rule)}
-                            >
-                              <ConnectionActionIcon kind="CLOSE" />
-                              <span>删除</span>
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
+            <CustomRulesView
+              userRules={userRules}
+              visibleRules={visibleRules}
+              onSaveRule={saveRule}
+              onRemoveRule={handleRemoveRule}
+              removingRuleIds={removingRuleIds}
+              onFlashStatus={flashStatus}
+              onClearRuleSearch={() => setRuleSearch('')}
+              onShowActiveTab={() => setActiveSubTab('active')}
+            />
           )}
         </div>
       </section>

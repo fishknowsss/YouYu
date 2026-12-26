@@ -1048,4 +1048,33 @@ describe('ProHome in-place upward popovers for Active Connections and Diagnostic
     expect(connPopover.hidden).toBe(true);
     expect(document.activeElement).toBe(connTrigger);
   });
+
+  it('retains slightly future-skewed throughput samples within +500ms without overflowing chart bounds and drops far-future outliers', async () => {
+    vi.useFakeTimers();
+    const baseNow = Date.parse('2026-12-26T00:00:00.000Z');
+    vi.setSystemTime(baseNow);
+    const snapshot = await createBaseSnapshot({ status: 'running' });
+    const getThroughput = vi.fn(async (): Promise<RateSample[]> => [
+      { at: baseNow - 1000, down: 400, up: 100 },
+      { at: baseNow + 350, down: 920, up: 150 },
+      { at: baseNow + 1500, down: 999999, up: 0 }
+    ]);
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { getThroughput } });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => root?.render(<ProHome {...createProHomeProps(snapshot)} />));
+
+    // +350ms sample is retained (not silently dropped), while +1500ms outlier is discarded
+    expect(container.querySelector('.is-down .telemetry-rate-value')?.textContent).toBe('920B/s');
+    expect(container.querySelector('.telemetry-scale')?.textContent).toBe('峰值 920B/s');
+
+    // Effective chart x coordinate stays clamped within viewBox width (<= 240)
+    const width = parseViewBox(container.querySelector('.telemetry-chart')).w;
+    const tipX = Number(container.querySelector('.is-down .sparkline-tip')?.getAttribute('cx'));
+    expect(tipX).toBeLessThanOrEqual(width);
+    expect(tipX).toBeGreaterThan(width - 2);
+  });
 });

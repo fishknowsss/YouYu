@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { extractNodeRegion, findFastestNodeName, sortNodes } from '../../src/renderer/desktop/NodeControls';
+import {
+  FLAG_REGION_LABELS,
+  resolveNodeFlagCode,
+  stripRegionalFlagEmojis
+} from '../../src/renderer/components/FlagIcon';
+import {
+  buildRegionTabs,
+  extractNodeRegion,
+  findFastestNodeName,
+  sortNodes
+} from '../../src/renderer/desktop/NodeControls';
+import { matchRegion, matchRegionByAirport, regionEntries, regionGroups } from '../../src/shared/regionCatalog';
 
 describe('extractNodeRegion word-boundary matching', () => {
   it('avoids false positives on English words containing region substrings', () => {
@@ -13,45 +24,101 @@ describe('extractNodeRegion word-boundary matching', () => {
       'focus-01',
       'code-1',
       'node-1',
+      'Casa de Papel',
       'Rio de Janeiro',
-      'Tour de France',
       'hkt 1',
       'user 1',
-      'objp 1'
+      'objp 1',
+      'login-01',
+      'got-01',
+      'mad-01',
+      'del-01'
     ];
     for (const name of nonRegionNames) {
       expect(extractNodeRegion(name), `unexpected region match for "${name}"`).toEqual({
         key: 'other',
         label: '其他'
       });
+      expect(resolveNodeFlagCode(name), `unexpected flag match for "${name}"`).toBeNull();
     }
   });
 
-  it('matches standard regional codes with CJK prefixes, digits, or separators', () => {
-    const cases: Array<[string, string]> = [
-      ['HK01', 'hk'],
-      ['node_hk_1', 'hk'],
-      ['专线HK02', 'hk'],
-      ['TW-01', 'tw'],
-      ['台湾 01', 'tw'],
-      ['tw02', 'tw'],
-      ['专线JP02', 'jp'],
-      ['jp-01', 'jp'],
-      ['SG01', 'sg'],
-      ['sg_01', 'sg'],
-      ['US 01', 'us'],
-      ['USA-01', 'us'],
-      ['us02', 'us'],
-      ['DE-01', 'eu'],
-      ['DE 01', 'eu'],
-      ['de01', 'eu'],
-      ['de 01', 'eu'],
-      ['专线DE', 'eu'],
-      ['UK-01', 'eu'],
-      ['Frankfurt 01', 'eu']
+  it('matches standard regional codes, transit prefixes, airport codes, and flag emojis', () => {
+    const cases: Array<[string, string, string | null]> = [
+      ['HK01', 'hk', 'HK'],
+      ['node_hk_1', 'hk', 'HK'],
+      ['专线HK02', 'hk', 'HK'],
+      ['深港 IPLC 01', 'hk', 'HK'],
+      ['中国香港 01', 'hk', 'HK'],
+      ['HKG-01', 'hk', 'HK'],
+      ['TW-01', 'tw', 'TW'],
+      ['台湾 01', 'tw', 'TW'],
+      ['tw02', 'tw', 'TW'],
+      ['TPE-01', 'tw', 'TW'],
+      ['专线JP02', 'jp', 'JP'],
+      ['jp-01', 'jp', 'JP'],
+      ['沪日 BGP 01', 'jp', 'JP'],
+      ['NRT-01', 'jp', 'JP'],
+      ['SG01', 'sg', 'SG'],
+      ['sg_01', 'sg', 'SG'],
+      ['狮城 01', 'sg', 'SG'],
+      ['SIN-01', 'sg', 'SG'],
+      ['US 01', 'us', 'US'],
+      ['USA-01', 'us', 'US'],
+      ['us02', 'us', 'US'],
+      ['美西 01', 'us', 'US'],
+      ['SJC-01', 'us', 'US'],
+      ['沪韩 01', 'kr', 'KR'],
+      ['ICN-01', 'kr', 'KR'],
+      ['DE-01', 'eu', 'DE'],
+      ['DE 01', 'eu', 'DE'],
+      ['de01', 'eu', 'DE'],
+      ['de 01', 'eu', 'DE'],
+      ['专线DE', 'eu', 'DE'],
+      ['UK-01', 'eu', 'GB'],
+      ['🇺🇰 London', 'eu', 'GB'],
+      ['🏴󠁧󠁢󠁥󠁮󠁧󠁿 01', 'eu', 'GB'],
+      ['Frankfurt 01', 'eu', 'DE'],
+      ['Tour de France', 'eu', 'FR'],
+      ['MAD-01', 'eu', 'ES'],
+      ['🇪🇺 欧洲 01', 'eu', null],
+      ['印度尼西亚 01', 'other', 'ID'],
+      ['印度 01', 'other', 'IN'],
+      ['DEL-01', 'other', 'IN'],
+      ['澳大利亚 01', 'other', 'AU'],
+      ['中国大陆 北京 01', 'other', 'CN']
     ];
-    for (const [name, expectedKey] of cases) {
-      expect(extractNodeRegion(name)?.key, `failed to match "${name}"`).toBe(expectedKey);
+    for (const [name, expectedKey, expectedFlag] of cases) {
+      expect(extractNodeRegion(name)?.key, `failed group match for "${name}"`).toBe(expectedKey);
+      expect(resolveNodeFlagCode(name), `failed flag match for "${name}"`).toBe(expectedFlag);
+    }
+    expect(stripRegionalFlagEmojis('🇭🇰 香港 01')).toBe('香港 01');
+  });
+
+  it('keeps catalog group order, airport lookup, and flag labels consistent across frontend modules', () => {
+    expect(regionGroups.map((group) => group.key)).toEqual(['hk', 'tw', 'jp', 'sg', 'us', 'kr', 'eu', 'other']);
+    const tabs = buildRegionTabs([
+      { name: '澳大利亚 01' },
+      { name: '德国 01' },
+      { name: '韩国 01' },
+      { name: '美国 01' },
+      { name: '新加坡 01' },
+      { name: '日本 01' },
+      { name: '台湾 01' },
+      { name: '香港 01' }
+    ]);
+    expect(tabs.map((tab) => tab.key)).toEqual(['all', 'hk', 'tw', 'jp', 'sg', 'us', 'kr', 'eu', 'other']);
+
+    expect(matchRegionByAirport('HKG')?.code).toBe('HK');
+    expect(matchRegionByAirport('LHR')?.code).toBe('GB');
+    expect(matchRegionByAirport('MFM')?.code).toBe('MO');
+    expect(matchRegion('未连接')).toBeNull();
+    expect(matchRegion('节点选择')).toBeNull();
+
+    const flagEntries = regionEntries.filter((entry) => entry.hasFlag !== false);
+    expect(Object.keys(FLAG_REGION_LABELS)).toHaveLength(flagEntries.length);
+    for (const entry of flagEntries) {
+      expect(FLAG_REGION_LABELS[entry.code as keyof typeof FLAG_REGION_LABELS]).toBe(entry.label);
     }
   });
 

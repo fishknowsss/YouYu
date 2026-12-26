@@ -1,206 +1,51 @@
-/* Main window overrides follow the native shell. */
-:where([data-theme='dark']).youyu-desktop
-  :is(
-    .brand-text strong,
-    .update-activity-spinner,
-    .test-status.testing,
-    .test-retry.is-spinning,
-    .easy-connection-feedback.is-starting,
-    .easy-connection-feedback.is-running
-  ) {
-  color: var(--accent-strong);
-}
 :where([data-theme='dark']).youyu-desktop .test-retry {
   color: color-mix(in oklab, var(--muted) 72%, var(--panel));
   background: transparent;
   border: 0;
   box-shadow: none;
 }
-:where([data-theme='dark']).youyu-desktop .test-retry:hover:not(:disabled),
-:where([data-theme='dark']).youyu-desktop .test-retry:focus-visible {
-  color: var(--accent-strong);
-}
-:where([data-theme='dark']).youyu-desktop .settings-action-update .update-activity-spinner {
-  color: currentColor;
-}
-:where([data-theme='dark']).youyu-desktop .node:not(.active) .node-test {
-  color: var(--accent-strong);
-}
-
-:where([data-theme='dark']).youyu-desktop .easy-error-notice button {
-  background: #9b3d60;
-}
-
-/* Incumbent pages have a few literal white surfaces and status fills. */
-:where([data-theme='dark']).youyu-desktop
-  :is(.test-summary-item, .route-test-table, .test-detail-strip, .diagnostics-tail-button, .pet-preview-card) {
-  background: var(--panel);
-  border-color: var(--line);
-}
-:where([data-theme='dark']).youyu-desktop .node {
-  background: var(--panel);
-}
-:where([data-theme='dark']).youyu-desktop .node:hover {
-  background: var(--accent-tint);
-  border-color: var(--line-strong);
-}
-:where([data-theme='dark']).youyu-desktop .node.switching {
-  background: var(--accent-soft);
-  border-color: var(--line-strong);
-}
-:where([data-theme='dark']).youyu-desktop .node.active.switching {
-  background: #3f3157;
-}
-:where([data-theme='dark']).youyu-desktop .node-test-track {
-  background: var(--accent-soft);
-}
-:where([data-theme='dark']).youyu-desktop .node-test-track > span {
-  background: var(--accent-strong);
-}
-:where([data-theme='dark']).youyu-desktop .delay {
-  background: var(--accent-tint);
-}
-:where([data-theme='dark']).youyu-desktop .route-test-row:hover {
-  background: rgb(255 255 255 / 3.5%);
-}
-:where([data-theme='dark']).youyu-desktop .route-test-row.active {
-  background: rgb(143 88 215 / 16%);
-}
-:where([data-theme='dark']).youyu-desktop .route-test-row.active .test-service-name {
-  color: var(--accent-strong);
-}
-:where([data-theme='dark']).youyu-desktop .diagnostics-log span {
-  color: var(--ink-soft);
-}
-:where([data-theme='dark']).youyu-desktop .route-test-row {
-  border-bottom-color: var(--line);
-}
-:where([data-theme='dark']).youyu-desktop .nav-list > button:not(.active) {
-  background: transparent;
-  border-color: transparent;
-  color: var(--ink-soft);
-}
-:where([data-theme='dark']).youyu-desktop .nav-list > button:not(.active):hover {
-  background: rgb(255 255 255 / 6.5%);
-  border-color: transparent;
-  color: var(--ink);
-}
-:where([data-theme='dark']).youyu-desktop .version-chip {
-  border-color: color-mix(in oklab, var(--accent-strong) 24%, var(--line));
-  background: rgb(255 255 255 / 3%);
-}
-:where([data-theme='dark']).youyu-desktop .status-badge {
-  background: var(--mac-track-bg);
-  border-color: var(--mac-track-border);
-  color: var(--ink-soft);
-}
-:where([data-theme='dark']).youyu-desktop .status-badge.running {
-  background: #1f3b30;
-  border-color: #346250;
-  color: var(--success);
-}
-:where([data-theme='dark']).youyu-desktop .status-badge.failed {
-  background: var(--danger-soft);
-  border-color: #7c425c;
-  color: var(--danger);
-}
-:where([data-theme='dark']).youyu-desktop .easy-update-state {
-  background: var(--accent-soft);
-}
-:where([data-theme='dark']).youyu-desktop .test-status.available {
-  background: #244638;
-}
-:where([data-theme='dark']).youyu-desktop :is(.test-status.blocked, .test-status.failed) {
-  background: var(--danger-soft);
-}
-:where([data-theme='dark']).youyu-desktop .pet-preview-card.active {
-  border-color: var(--mac-active-node-border);
-  background: var(--mac-active-node-bg);
-}
-:where([data-theme='dark']).youyu-desktop:not([data-youyu-transition])
-  .easy-power-button:not(:disabled):hover
-  .startup-mark {
-  --fish-light: 1.06;
-  --fish-opacity: 1;
-}
-:where([data-theme='dark']).youyu-desktop:not([data-youyu-transition])
-  .easy-power-button[data-connection-phase='stopped']:not(:disabled):hover
-  .startup-mark {
-  --fish-gray: 0.28;
-  --fish-light: var(--mac-idle-fish-hover);
-  --fish-opacity: 0.96;
-}
-:where([data-theme='dark']).youyu-desktop:not([data-youyu-transition]) .mac-mode-button:hover::before {
-  opacity: 0.16;
-}
-
-:where([data-theme='dark']).youyu-desktop .test-category {
-  color: #a7c4ff;
-  border-color: #42577c;
-  background: #2b3951;
-}
-:where([data-theme='dark']).youyu-desktop .test-category.domestic {
-  color: var(--success);
-  border-color: #3d6655;
-  background: #293e35;
-}
-:where([data-theme='dark']).youyu-desktop .test-category.ai {
-  color: var(--accent-strong);
-  border-color: #64517c;
-  background: var(--accent-soft);
-}
-:where([data-theme='dark']).youyu-desktop .test-category.special {
-  color: #f0bf90;
-  border-color: #78583d;
-  background: #49372c;
-}
-
-:where([data-theme='dark']).youyu-desktop :is(.easy-update-notice, .easy-info-notice, .easy-error-notice) {
-  border-color: var(--line-strong);
-  box-shadow: var(--mac-floating-shadow);
-}
-:where([data-theme='dark']).youyu-desktop .easy-error-notice {
-  border-color: #825168;
-}
-:where([data-theme='dark']).youyu-desktop .field input::placeholder,
-:where([data-theme='dark']).youyu-desktop .easy-onboarding-card input::placeholder {
-  color: var(--muted);
-}
-:where([data-theme='dark']).youyu-desktop .busy-overlay {
-  background: rgb(25 22 33 / 78%);
-}
-:where([data-theme='dark']).youyu-desktop .advanced-board.is-running .connection-card {
-  border-color: #3d6655;
-}
-:where([data-theme='dark']).youyu-desktop .advanced-board.is-failed .connection-card {
-  border-color: #825168;
-}
-:where([data-theme='dark']).youyu-desktop .route-grad-start {
-  stop-color: var(--accent-strong);
-}
-
-:where([data-theme='dark']).youyu-desktop .connection-row:hover td {
-  background: rgb(255 255 255 / 3.5%);
-}
-:where([data-theme='dark']).youyu-desktop .conn-exit-pill.is-direct {
-  background: var(--mac-track-bg);
-  border-color: var(--line);
-}
-:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-direct.is-active,
-:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-direct:hover:not(:disabled) {
-  color: var(--success);
-  background: #1f3b30;
-  border-color: #346250;
-}
-:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-proxy.is-active,
-:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-proxy:hover:not(:disabled) {
-  color: var(--accent-strong);
-  background: var(--accent-soft);
-  border-color: rgb(203 166 255 / 32%);
-}
-:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-reject.is-active,
-:where([data-theme='dark']).youyu-desktop .conn-rule-btn.is-reject:hover:not(:disabled) {
-  color: var(--danger);
-  background: var(--danger-soft);
-  border-color: rgb(239 162 189 / 32%);
+:where([data-theme='dark']).youyu-desktop {
+  & :is(.update-activity-spinner, .easy-connection-feedback:is(.is-starting, .is-running)) {
+    color: var(--accent-strong);
+  }
+  & .test-retry:is(:hover:not(:disabled), :focus-visible) {
+    color: var(--accent-strong);
+  }
+  & .settings-action-update .update-activity-spinner {
+    color: currentColor;
+  }
+  & .nav-list > button:not(.active):hover {
+    background: rgb(255 255 255 / 6.5%);
+    color: var(--ink);
+  }
+  & .version-chip {
+    border-color: color-mix(in oklab, var(--accent-strong) 24%, var(--line));
+    background: rgb(255 255 255 / 3%);
+  }
+  & .easy-update-state {
+    background: var(--accent-soft);
+  }
+  & .easy-error-notice {
+    border-color: #825168;
+    & button {
+      background: #9b3d60;
+    }
+  }
+  & .busy-overlay {
+    background: rgb(25 22 33 / 84%);
+  }
+  &:not([data-youyu-transition]) {
+    & .easy-power-button:not(:disabled):hover .startup-mark {
+      --fish-light: 1.06;
+      --fish-opacity: 1;
+    }
+    & .easy-power-button[data-connection-phase='stopped']:not(:disabled):hover .startup-mark {
+      --fish-gray: 0.28;
+      --fish-light: var(--mac-idle-fish-hover);
+      --fish-opacity: 0.96;
+    }
+    & .mac-mode-button:hover::before {
+      opacity: 0.16;
+    }
+  }
 }
