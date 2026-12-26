@@ -337,12 +337,17 @@ textarea {
   .subscription-list,
   .subscription-editor,
   .node-list,
-  .connections-table-wrap
+  .connections-table-wrap,
+  .route-test-body.is-filtered
 ) {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+textarea {
+  scrollbar-width: thin;
 }
 :where(.renderer-snapshot-state, .renderer-error-state, .pro-popover-empty, .subscription-empty, .connections-empty) {
   display: grid;

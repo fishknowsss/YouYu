@@ -1,6 +1,6 @@
 import 'virtual:youyu-platform-fonts';
-import '../styles/home.css';
 import '../styles/dashboard.css';
+import '../styles/home.css';
 import '../styles/connections.css';
 import '../styles/settings.css';
 import '../styles/test.css';
