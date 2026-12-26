@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -220,5 +221,44 @@ func TestTrafficModeSwitchFlushesImmediatelyToDisk(t *testing.T) {
 	}
 	if reloaded.cached.TotalUpload == 0 || reloaded.cached.TotalDownload == 0 {
 		t.Fatalf("mode switch did not immediately flush local-usage.json: %+v", reloaded.cached)
+	}
+}
+
+func TestFullLocalSubscriptionListRetriesCloudMigration(t *testing.T) {
+	dir := t.TempDir()
+	st := defaultSettings()
+	for i := range maxSubscriptionProfiles {
+		st.Subscriptions = append(st.Subscriptions, SubscriptionProfile{ID: fmt.Sprintf("sub-%d", i), Name: fmt.Sprintf("Local %d", i), Kind: "url", URL: fmt.Sprintf("https://local.example/%d", i)})
+	}
+	st.ActiveSubscriptionID = st.Subscriptions[0].ID
+	st.LocalSubscriptionURL = st.Subscriptions[0].URL
+	if err := NewSettingsStore(dir).save(st); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "cloud"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSONAtomic(filepath.Join(dir, legacyCloudPrefFile), legacyCloudPreference{Version: 1, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	const url = "https://legacy.example/list"
+	if err := writeJSONAtomic(filepath.Join(dir, "cloud", legacyRemoteConfigFile), legacyRemoteConfigCache{SchemaVersion: 1, Config: RemoteControlConfig{Enabled: true, Version: 3, SubscriptionURL: url}}); err != nil {
+		t.Fatal(err)
+	}
+	s := cloudTestService(t, dir, "")
+	if s.hasCloudMigrationMarker() {
+		t.Fatal("premature completion")
+	}
+	st.Subscriptions = st.Subscriptions[:len(st.Subscriptions)-1]
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again := cloudTestService(t, dir, "")
+	snap := callSnapshot(t, again, "getSnapshot", "[]")
+	if snap.SubscriptionURL != url || len(snap.Subscriptions) != maxSubscriptionProfiles || !again.hasCloudMigrationMarker() {
+		t.Fatal("migration was not retried")
 	}
 }

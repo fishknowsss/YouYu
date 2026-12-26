@@ -223,7 +223,7 @@ export function NetworkTab({
         <div className="settings-item-row">
           <div className="settings-item-copy">
             <strong>TUN 模式</strong>
-            <span>通过虚拟网卡接管系统全部流量</span>
+            <span>通过虚拟网卡接管流量，Mac 首次使用需授权安装服务</span>
           </div>
           <div className="settings-item-control">
             <SettingsSwitch
@@ -437,7 +437,9 @@ export function NetworkTab({
           ) : (
             <span className="settings-diagnostics-title">维护与诊断</span>
           )}
-          <span className="diagnostic-error-count">错误 {snapshot.diagnostics.errorCount ?? 0} 条</span>
+          <span className="diagnostic-error-count">
+            {snapshot.diagnostics.lastError ? '错误' : '历史错误'} {snapshot.diagnostics.errorCount ?? 0} 条
+          </span>
         </div>
         <div className="settings-diagnostics-actions">
           <button

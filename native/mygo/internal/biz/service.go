@@ -74,6 +74,8 @@ type Service struct {
 	closing           atomic.Bool
 	lastError         string
 	errorCount        int
+	repairState       RepairProgress
+	repairActive      atomic.Bool
 	subRevision       int
 	sleeping          bool
 	lastRuntime       RuntimeStats
@@ -940,13 +942,6 @@ func (s *Service) startCandidateWithCommitLocked(ctx context.Context, source sub
 			return err
 		}
 	}
-	// Only a foreground connection may renew the boot-scoped Mac grant.
-	// Repair, wake and update recovery must never display a password dialog.
-	if interactive && settings.TUNEnabled && s.platform.PlatformName() == "darwin" {
-		if err := s.opts.TunnelCall(ctx, "authorize", TunnelTarget{}); err != nil {
-			return err
-		}
-	}
 	ports, err := s.mihomo.start(ctx, settings, nil, source)
 	if err != nil {
 		s.discardSubscriptionCandidate(settings, preserveRollback)
@@ -962,6 +957,12 @@ func (s *Service) startCandidateWithCommitLocked(ctx context.Context, source sub
 		return errors.Join(err, s.stopLocked(context.Background()))
 	}
 	if settings.TUNEnabled {
+		// No permission prompt for a rejected subscription or failed listener.
+		if interactive && s.platform.PlatformName() == "darwin" {
+			if err := s.opts.TunnelCall(ctx, "authorize", TunnelTarget{}); err != nil {
+				return errors.Join(err, s.stopLocked(context.Background()))
+			}
+		}
 		if err := s.startTunnel(ctx, interactive); err != nil {
 			return errors.Join(err, s.stopLocked(context.Background()))
 		}
@@ -1012,6 +1013,21 @@ func (s *Service) startCandidateWithCommitLocked(ctx context.Context, source sub
 		s.triggerScheduleResetLocked()
 	}
 	return nil
+}
+
+// UninstallTunnel is only exposed by the native macOS menu.
+func (s *Service) UninstallTunnel(ctx context.Context) error {
+	if !s.lifecycleMu.TryLock() {
+		return errors.New("请等待当前操作结束")
+	}
+	defer s.lifecycleMu.Unlock()
+	if err := s.checkMutation(); err != nil {
+		return err
+	}
+	if s.platform.PlatformName() != "darwin" || s.isRunning() || s.mihomo.IsRunning() {
+		return errors.New("请先断开代理")
+	}
+	return s.opts.TunnelCall(ctx, "uninstall", TunnelTarget{})
 }
 
 func (s *Service) startTunnel(ctx context.Context, interactive bool) error {

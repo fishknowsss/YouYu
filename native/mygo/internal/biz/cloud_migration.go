@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -181,6 +182,10 @@ func (s *Service) migrateLegacyCloudSubscription(st AppSettings) (AppSettings, b
 	if candidateURL != "" {
 		var changed bool
 		next, changed = copyCloudSubscriptionToLocal(st, candidateURL, ruleProfile, activate, s.userinfoCache.Get(candidateURL))
+		if !changed && !slices.ContainsFunc(st.Subscriptions, func(p SubscriptionProfile) bool { return p.Kind == "url" && p.URL == candidateURL }) {
+			s.logs.Append("订阅已满，保留原云端订阅，下次启动重试")
+			return st, false
+		}
 		if changed {
 			copied = true
 			s.settings.mu.Lock()

@@ -247,10 +247,37 @@ func fetchRulesetMRS(ctx context.Context, rawURL string, timeout time.Duration, 
 	return fetchRulesetMRSWithClient(ctx, client, rawURL, timeout, proxyFunc != nil)
 }
 
-// Pre-warm missing .mrs ruleset files before Mihomo starts using a shared pooled
-// HTTP/2 transport, a bounded total timeout budget, and an edge circuit breaker.
-// Never performs real internet requests inside `go test` unless loopback test
-// servers are injected.
+func validRuleFile(path string) bool {
+	info, e := os.Lstat(path)
+	if e != nil || !info.Mode().IsRegular() || info.Size() < 12 || info.Size() > ruleProviderSizeLimitBytes {
+		return false
+	}
+	f, e := os.Open(path)
+	if e != nil {
+		return false
+	}
+	defer f.Close()
+	var h [12]byte
+	_, e = io.ReadFull(f, h[:])
+	return e == nil && isValidRulesetMRS(h[:])
+}
+
+func (m *MihomoProcess) repairRulesets(ctx context.Context, ad bool, proxy string) error {
+	m.prefetchMissingRulesets(ctx, proxy, ad)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	for _, r := range ruleSetDefs {
+		if !ad && r.Name == "Advertising" {
+			continue
+		}
+		if !validRuleFile(filepath.Join(m.workDir(), "rulesets", r.Name+".mrs")) {
+			return errors.New("智能规则集暂不可用，请检查网络后重试")
+		}
+	}
+	return nil
+}
+
 func (m *MihomoProcess) prefetchMissingRulesets(ctx context.Context, proxyURL string, adBlockEnabled bool) map[string]bool {
 	edgeBase := strings.TrimRight(ruleEdgeBaseURL, "/")
 	fallbackBase := strings.TrimRight(ruleFallbackBaseURL, "/")
@@ -263,8 +290,7 @@ func (m *MihomoProcess) prefetchMissingRulesets(ctx context.Context, proxyURL st
 		if !adBlockEnabled && def.Name == "Advertising" {
 			continue
 		}
-		info, err := os.Stat(filepath.Join(dir, def.Name+".mrs"))
-		if err != nil || !info.Mode().IsRegular() || info.Size() < 12 {
+		if !validRuleFile(filepath.Join(dir, def.Name+".mrs")) {
 			missing = append(missing, def)
 		}
 	}

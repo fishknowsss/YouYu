@@ -33,7 +33,7 @@ func TestTunnelGrantReuse(t *testing.T) {
 	}
 	load := func() (bool, error) {
 		queries++
-		return tunnelServiceState(t.Context(), strings.Repeat("0", 40))
+		return installed, nil
 	}
 	request := func() error {
 		requests++
@@ -354,16 +354,16 @@ func testTunnelStaging(t *testing.T, payload []byte) {
 	}
 	// Run only the nonprivileged staging part, with a private destination.
 	// No launchctl, system paths or administrator request can enter this test.
-	_, script, ok := strings.Cut(script, "/bin/mkdir -m 700")
+	_, script, ok := strings.Cut(script, "# stage begin")
 	if !ok {
 		t.Fatal("missing staging")
 	}
-	script, _, ok = strings.Cut(script, "/bin/launchctl bootstrap")
+	script, _, ok = strings.Cut(script, "# stage end")
 	if !ok || strings.Contains(script, "launchctl") || strings.Contains(script, "/private/var") {
 		t.Fatal("unsafe staging fixture")
 	}
 	dir := t.TempDir()
-	script = "set -eu\numask 077\nlabel=" + tunnelLabel(host) + "\ndir=$PWD/$label\n/bin/mkdir -m 700" + script + "trap - EXIT\n"
+	script = "set -eu\numask 077\nlabel=" + tunnelLabel(host) + "\ndir=$PWD/$label\ndest=$dir\n/bin/mkdir -m 700 $dir\ntrap '/bin/rm -f $dir/service $dir/service.plist $dir/hosts; /bin/rmdir $dir' EXIT\n" + script + "trap - EXIT\n"
 	run := func(src string) error {
 		// Test the real stdin transport without passing a command on argv.
 		head, _, ok := strings.Cut(requestTunnel, "do shell script")

@@ -28,6 +28,11 @@ const (
 // and removing the discarded credentials. Only sweep after all owners are known.
 func (s *Service) recoverSubscriptionStorage(st AppSettings) {
 	s.reconcileUserinfoCacheLocked(st)
+	if !s.hasCloudMigrationMarker() {
+		if active, source, _, _ := readLegacyCloudState(s.opts.DataDir); active && source != "" {
+			return
+		}
+	}
 	if err := s.mihomo.pruneSubscriptionFiles(AppSettings{}, st, cleanupAtLaunch); err != nil {
 		s.logs.Append("旧订阅缓存未能完全清理，将重试")
 	}

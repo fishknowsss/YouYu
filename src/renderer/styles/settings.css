@@ -12,7 +12,7 @@
   height: 100%;
   padding: 16px 20px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 16px;
 }
 :is(
@@ -36,6 +36,9 @@
 ) {
   font-size: 13px;
   line-height: 18px;
+}
+:where(.settings-panel, .settings-modal-dialog, .advanced-board) strong {
+  font-weight: 600;
 }
 .settings-top-bar {
   min-height: var(--settings-control-height);
@@ -196,6 +199,7 @@
   align-items: center;
 }
 .settings-item-copy > span {
+  font-weight: 400;
   color: var(--muted);
   font-weight: 500;
 }
@@ -973,28 +977,44 @@
 .settings-confirm-actions button {
   min-width: 78px;
 }
-.busy-overlay {
-  position: fixed;
-  inset: 30px 0 0;
-  z-index: 20;
-  display: grid;
-  place-items: center;
-  align-content: center;
-  gap: 12px;
-  color: var(--accent-strong);
-  background: rgb(246 242 251 / 84%);
+.repair-dialog[open] {
+  width: min(368px, calc(100vw - 32px));
+  max-height: calc(100dvh - 112px);
   -webkit-app-region: no-drag;
+  overflow-wrap: anywhere;
 }
-.busy-overlay:focus {
+.repair-dialog:focus {
   outline: none;
 }
-.busy-overlay span {
-  font-size: 14px;
-  font-weight: var(--font-weight-bold);
+.repair-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.repair-heading h1 {
+  margin: 0;
+}
+.repair-checks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+.repair-checks li + li {
+  margin-top: 4px;
+}
+.repair-dialog button {
+  min-width: 78px;
+  min-height: 32px;
 }
 .busy-spinner {
-  width: 38px;
-  height: 38px;
+  flex: none;
+  width: 24px;
+  height: 24px;
   border-radius: var(--radius-full);
   background: conic-gradient(
     from var(--ring-angle),

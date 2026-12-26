@@ -482,3 +482,30 @@ func TestDeadAndHangingLocalProxyFallbackToDirect(t *testing.T) {
 	}
 	defer f2.Remove()
 }
+
+func TestSignedTunnelSuccessor(t *testing.T) {
+	pub, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := base64.StdEncoding.EncodeToString(pub)
+	r := Release{Version: "2.4.2", Target: bundle.Mac, Size: 4, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("test"))), TunnelHost: strings.Repeat("a", 40), TunnelHelper: strings.Repeat("b", 40)}
+	r.URL = releases + "/download/v" + r.Version + "/" + r.Filename()
+	r.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(private, r.signedBytes()))
+	if r.TunnelSuccessor(key, r.TunnelHelper) != "" {
+		t.Fatal("unsigned grant")
+	}
+	msg := fmt.Appendf(nil, "YouYu TUN grant v1\n%s\n%s\n%s\n", r.SHA256, r.TunnelHost, r.TunnelHelper)
+	r.TunnelSignature = base64.StdEncoding.EncodeToString(ed25519.Sign(private, msg))
+	if r.TunnelSuccessor(key, r.TunnelHelper) != r.TunnelHost || r.TunnelSuccessor(key, strings.Repeat("c", 40)) != "" {
+		t.Fatal("wrong helper binding")
+	}
+	for _, field := range []*string{&r.TunnelHost, &r.Signature, &r.SHA256, &r.TunnelSignature} {
+		prev := *field
+		*field = strings.Repeat("d", len(prev))
+		if r.TunnelSuccessor(key, r.TunnelHelper) != "" {
+			t.Fatal("altered grant accepted")
+		}
+		*field = prev
+	}
+}

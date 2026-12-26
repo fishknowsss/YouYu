@@ -468,7 +468,7 @@ func findFirstUsableInlineProxy(cfg map[string]any) string {
 	for _, p := range proxies {
 		if m, ok := p.(map[string]any); ok {
 			name, _ := m["name"].(string)
-			if name != "" && strings.TrimSpace(name) == name && !IsBlockedSelectableNodeName(name) {
+			if !IsBlockedSelectableNodeName(name) {
 				return name
 			}
 		}

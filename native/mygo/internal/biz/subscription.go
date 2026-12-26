@@ -52,6 +52,7 @@ type configurationCandidate struct {
 	userinfo          *SubscriptionUserinfo
 	nodeCount         int
 	checked           *acceptedConfig
+	retryInput        *MihomoConfigInput
 }
 
 type subscriptionAcceptedMeta struct {
@@ -1121,8 +1122,18 @@ func (m *MihomoProcess) renderCandidate(ctx context.Context, input MihomoConfigI
 	c.config = config
 	c.hasProviders = input.ProviderFile != "" || len(providers) > 0
 	c.managed = parsed["proxy-groups"] == nil && parsed["rules"] == nil
+	if input.RuleProfile == "ruleset" && (!c.managed || c.hasProviders) && bytes.Contains(config, []byte(aiFallbackGroupName)) {
+		c.retryInput = &input
+	}
 	if staging {
-		return m.validateConfiguration(ctx, c, input.ProviderFile)
+		err = m.validateConfiguration(ctx, c, input.ProviderFile)
+		if errors.Is(err, errRejectedConfig) && ctx.Err() == nil && c.removeAIBackup() {
+			err = m.validateConfiguration(ctx, c, input.ProviderFile)
+			if err == nil {
+				m.logAIBackupDisabled()
+			}
+		}
+		return err
 	}
 	c.checked.rendered = sha256.Sum256(config)
 	c.checked.hasProviders, c.checked.managed = c.hasProviders, c.managed
@@ -1138,6 +1149,31 @@ func (m *MihomoProcess) renderCandidate(ctx context.Context, input MihomoConfigI
 		return writeFileAtomic(filepath.Join(m.workDir(), input.ProviderFile), c.subscription)
 	}
 	return nil
+}
+
+// Retry only the optional group after a definite parse refusal. Always render
+// from the original bytes so provider paths, names and user rules survive.
+func (c *configurationCandidate) removeAIBackup() bool {
+	if c.retryInput == nil {
+		return false
+	}
+	in := *c.retryInput
+	c.retryInput = nil
+	in.withoutAIBackup = true
+	config, _, err := renderConfig(in, parseSubscription(c.subscription))
+	if err != nil || bytes.Equal(config, c.config) {
+		return false
+	}
+	c.config = config
+	c.checked.rendered = sha256.Sum256(config)
+	c.checked.policyEnd = 0
+	return true
+}
+
+func (m *MihomoProcess) logAIBackupDisabled() {
+	if m.logLine != nil {
+		m.logLine("AI 备用组不可用，AI 流量暂时跟随主节点")
+	}
 }
 
 func (m *MihomoProcess) validateConfiguration(ctx context.Context, c *configurationCandidate, provider string) error {
@@ -1328,6 +1364,12 @@ func (m *MihomoProcess) reloadWithResponse(ctx context.Context, st AppSettings, 
 	m.beginReplacement()
 	defer m.endReplacement()
 	err = reload(ctx, candidate.config)
+	if errors.Is(err, controllerStatus(http.StatusBadRequest)) && ctx.Err() == nil && candidate.removeAIBackup() {
+		err = reload(ctx, candidate.config)
+		if err == nil {
+			m.logAIBackupDisabled()
+		}
+	}
 	if errors.Is(err, controllerStatus(http.StatusBadRequest)) {
 		return errRejectedConfig
 	}

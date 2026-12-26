@@ -95,18 +95,6 @@ export function useSettingsActions({
     }
   }, [operationKind, operationRunner, setBusyLabel, setOperationKind]);
 
-  const settingsRepair = useCallback(
-    () =>
-      void runAction((api, request) => api.repair(request), '已修复', {
-        kind: 'repair',
-        workingMessage: '修复中',
-        timeoutLabel: '修复',
-        messageSink: setSettingsMessage,
-        cancellable: true
-      }),
-    [runAction, setSettingsMessage]
-  );
-
   const saveSettings = useCallback(
     (settings: AppSettingsInput) => {
       const replace = !!settings.subscriptionUrl && snapshotStore.getSnapshot().status === 'running';
@@ -193,7 +181,6 @@ export function useSettingsActions({
     exportDiagnostics,
     updateSubscription,
     cancelSubscription,
-    settingsRepair,
     saveSettings,
     resetSettings,
     setOpenAtLogin,

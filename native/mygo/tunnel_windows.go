@@ -35,6 +35,8 @@ func runPlatformHelper(args []string) bool {
 	return false
 }
 
+func tunnelRegistration() int { return -1 }
+
 func nativeTunnel(ctx context.Context, op string, target biz.TunnelTarget) error {
 	if verifyWindow && op != "stop" {
 		return errors.New("验收窗口不会请求系统提权")

@@ -286,6 +286,26 @@ return true;`); err != nil {
 	if err := screenshot(d.main, "appearance-dark-settings-network"); err != nil {
 		return err
 	}
+	if _, err := nativeEval(d.main, `
+document.querySelector('.settings-action-advanced').click();
+await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+const dialog=document.querySelector('.advanced-network-dialog:modal');
+if(!dialog || dialog.scrollWidth>dialog.clientWidth+1) throw new Error('Network dialog does not fit');
+for (const title of document.querySelectorAll('.settings-item-copy strong')) {
+ if(+getComputedStyle(title).fontWeight>650) throw new Error('Excessive weight: '+title.textContent);
+}
+return true;`); err != nil {
+		return err
+	}
+	if err := settlePresentation(d); err != nil {
+		return err
+	}
+	if err := screenshot(d.main, "appearance-dark-advanced-network"); err != nil {
+		return err
+	}
+	if _, err := nativeEval(d.main, `document.querySelector('.advanced-network-dialog .pro-popover-close').click();return true;`); err != nil {
+		return err
+	}
 	if _, err := nativeEval(d.main, `document.querySelectorAll('.settings-tabs button[role="tab"]')[1].click();return true;`); err != nil {
 		return err
 	}

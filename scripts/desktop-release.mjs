@@ -30,10 +30,15 @@ function canonical({ version, target, url, size, sha256 }) {
   return Buffer.from(['YouYu Desktop Update v2', version, target, url, String(size), sha256, ''].join('\n'));
 }
 
-export function processFeeds({ version, digests, signingKey, publicKey: key = publicKey }) {
+export function processFeeds({ version, digests, signingKey, tunnel, publicKey: key = publicKey }) {
   const pub = keyFromBase64(key);
   if (signingKey && (signingKey.asymmetricKeyType !== 'ed25519' || !pub.equals(createPublicKey(signingKey))))
     throw new Error('私钥和内置更新公钥不匹配');
+  const grant = ({ sha256, tunnelHost, tunnelHelper }) => {
+    if (![tunnelHost, tunnelHelper].every((x) => typeof x === 'string' && /^[a-f0-9]{40}$/.test(x)))
+      throw new Error('TUN 身份无效');
+    return Buffer.from(['YouYu TUN grant v1', sha256, tunnelHost, tunnelHelper, ''].join('\n'));
+  };
   const output = new Map();
   for (const { target, url, file, feed } of desktopFiles(version).files) {
     const { size, sha256 } = digests.get(file);
@@ -44,6 +49,11 @@ export function processFeeds({ version, digests, signingKey, publicKey: key = pu
     if (signingKey) {
       metadata.metadataSignature = sign(null, bytes, signingKey).toString('base64');
       if (legacy) {
+        if (tunnel) {
+          metadata.tunnelHost = tunnel.host;
+          metadata.tunnelHelper = tunnel.helper;
+          metadata.tunnelSignature = sign(null, grant(metadata), signingKey).toString('base64');
+        }
         metadata.signed = true;
         metadata.signature = sign(null, legacy, signingKey).toString('base64');
       }
@@ -57,6 +67,9 @@ export function processFeeds({ version, digests, signingKey, publicKey: key = pu
       if (
         Object.entries(metadata).some(([name, value]) => actual?.[name] !== value) ||
         !valid(bytes, actual.metadataSignature) ||
+        (legacy &&
+          ('tunnelHost' in actual || 'tunnelSignature' in actual || 'tunnelHelper' in actual) &&
+          !valid(grant(actual), actual.tunnelSignature)) ||
         (legacy && (actual.signed !== true || !valid(legacy, actual.signature)))
       )
         throw new Error('更新描述或签名与文件不符 ' + feed);

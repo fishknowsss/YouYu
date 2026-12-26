@@ -141,6 +141,36 @@ func verifyCoreRecovery(check func(string, string) error, until func(string) err
 	if err := check("stop after recovery", `const s=await window.youyu.stop();return s.status==="stopped" && !!s.subscriptionUrl;`); err != nil {
 		return err
 	}
+	desktop.openSettingsFromMenu()
+	if err := until(`return !!document.querySelector('.advanced-shell .settings-panel') && !document.documentElement.dataset.youyuTransition`); err != nil {
+		return err
+	}
+	if err := check("open network repair", `
+ document.querySelectorAll('.settings-tabs [role=tab]')[2].click();
+ await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+ document.querySelector('.settings-action-repair').click();
+ return true;`); err != nil {
+		return err
+	}
+	if err := until(`const dialog=document.querySelector('.repair-result:modal'); return !!dialog && dialog.querySelectorAll('li').length>=3 && !dialog.textContent.includes('已启动代理') && !!document.querySelector('.mac-titlebar[inert]');`); err != nil {
+		return fmt.Errorf("repair result not visible: %w", err)
+	}
+	if os.Getenv("YOUYU_VERIFY_APPEARANCE") == "1" {
+		if err := screenshot(desktop.main, "appearance-repair-result"); err != nil {
+			return err
+		}
+	}
+	if err := check("repair leaves proxy disconnected", `
+ const result=document.querySelector('.repair-result');
+ const box=result.getBoundingClientRect();
+ const bar=document.querySelector('.mac-titlebar').getBoundingClientRect();
+ if(box.top<bar.bottom||box.bottom>innerHeight||box.left<0||box.right>innerWidth)return false;
+ result.querySelector('button').click();
+ const s=await window.youyu.getSnapshot();
+ return s.status==='stopped'&&!document.querySelector('.repair-dialog,.mac-titlebar[inert]');`); err != nil {
+		return err
+	}
+	fmt.Println("Verified repair results, modal isolation, titlebar clearance and stopped session")
 	fmt.Println("Recovered the real core from the main window and opened settings through the native menu action")
 	return verifySubscriptionControls(check, until)
 }

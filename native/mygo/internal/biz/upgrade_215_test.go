@@ -424,8 +424,9 @@ func TestSystemProxyEnabledToggleAndDarwinTUNOnlyAvoidsRedundantCalls(t *testing
 		t.Fatalf("verifyOwnedProxy failed: %v", err)
 	}
 	svc.checkNetworkHealth(context.Background(), true)
-	if _, err := svc.repair(context.Background()); err != nil {
-		t.Fatalf("repair failed: %v", err)
+	// The simulated session has no signed core. Repair must detect this without touching system proxies.
+	if _, err := svc.repair(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "内核") {
+		t.Fatalf("repair did not detect missing core: %v", err)
 	}
 	if plat.enableCalls.Load() != 0 || plat.resumeCalls.Load() != 0 || plat.rebindCalls.Load() != 0 || plat.refreshCalls.Load() != 0 || plat.restoreCalls.Load() != 0 {
 		t.Fatalf("macOS TUN-only touched system proxy: enable=%d resume=%d rebind=%d refresh=%d restore=%d",

@@ -506,7 +506,35 @@ func quickMenuActions(d *Desktop, v traySnapshotView, pet, lazyNodes bool) []*my
 		&mygo.MenuItem{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCheckUpdate() }},
 		&mygo.MenuItem{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { d.openSettingsFromMenu() }},
 		&mygo.MenuItem{ID: "repair", Label: "网络修复…", Click: func(*mygo.MenuItem, *mygo.Window) { go d.repairFromTray() }})
+	if runtime.GOOS == "darwin" && !running {
+		items = append(items, &mygo.MenuItem{ID: "remove-tun", Label: "卸载 TUN 服务…", Click: func(*mygo.MenuItem, *mygo.Window) { go uninstallTunnelFromTray() }})
+	}
 	return append(items, mygo.Separator(), open, &mygo.MenuItem{Label: "退出 YouYu", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }})
+}
+
+func uninstallTunnelFromTray() {
+	if !core.repairDialog.CompareAndSwap(false, true) {
+		return
+	}
+	defer core.repairDialog.Store(false)
+	service.mu.Lock()
+	engine := service.engine
+	service.mu.Unlock()
+	if engine == nil {
+		return
+	}
+	message := "未检测到已注册的 TUN 服务"
+	if tunnelRegistration() != 0 {
+		reply, err := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Title: "YouYu", Message: "卸载本机的 TUN 辅助服务？", Detail: "所有账户下次使用 TUN 时都需要重新授权。订阅和设置将保留。", Buttons: []string{"取消", "卸载"}, DefaultButton: 0, CancelButton: 0})
+		if err != nil || reply.Button != 1 || core.quitPending.Load() {
+			return
+		}
+		message = "TUN 服务已卸载"
+		if err := engine.UninstallTunnel(context.Background()); err != nil {
+			message = err.Error()
+		}
+	}
+	_, _ = mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageInfo, Title: "YouYu", Message: message, Buttons: []string{"好"}})
 }
 
 func (d *Desktop) repairFromTray() {
@@ -840,6 +868,10 @@ func (d *Desktop) updateTrayUsage(up, down int64) {
 func (d *Desktop) runTrayCall(method string, args ...any) {
 	result, err := service.call(context.Background(), method, args...)
 	d.action(func() { d.notifySnapshot(0) })
+	if snap, ok := result.(biz.AppSnapshot); ok && method == "repair" && err == nil && snap.Diagnostics.Repair != nil {
+		r := snap.Diagnostics.Repair
+		_, _ = mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageInfo, Title: "网络修复", Message: r.Summary, Detail: strings.Join(r.Checks, "\n"), Buttons: []string{"好"}})
+	}
 	if _, refreshed := result.(biz.AppSnapshot); !refreshed || err != nil {
 		d.pendingTray.Store(nil)
 		d.scheduleTrayRefresh()

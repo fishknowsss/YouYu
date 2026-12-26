@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { desktopFiles } from '../../../scripts/desktop-release.mjs';
@@ -32,4 +32,15 @@ run('/usr/bin/codesign', '--sign', '-', '--timestamp=none', dmg);
 run('/usr/bin/codesign', '--verify', '--strict', dmg);
 run('/usr/bin/codesign', '--verify', '--deep', '--strict', app);
 verifyProduct(app, version, archive);
-copyFileSync(join(app, 'Contents/Resources/YouYu.json'), join(target, 'YouYu.json'));
+const cdhash = (path) => {
+  const info = spawnSync('/usr/bin/codesign', ['-d', '--verbose=4', path], { encoding: 'utf8' });
+  const hash = info.stderr?.match(/^CDHash=([a-f0-9]{40})$/m)?.[1];
+  if (info.status || !hash) throw new Error('无法核验 TUN 签名');
+  return hash;
+};
+const receipt = JSON.parse(readFileSync(join(app, 'Contents/Resources/YouYu.json'), 'utf8'));
+receipt.tunnel = {
+  host: cdhash(app),
+  helper: cdhash(join(app, 'Contents/Library/LaunchServices/studio.youyu.mac.tunnel'))
+};
+writeFileSync(join(target, 'YouYu.json'), JSON.stringify(receipt) + '\n');

@@ -37,12 +37,15 @@ const (
 )
 
 type Release struct {
-	Target    string `json:"target"`
-	Version   string `json:"version"`
-	URL       string `json:"url"`
-	Size      int64  `json:"size"`
-	SHA256    string `json:"sha256"`
-	Signature string `json:"metadataSignature"`
+	Target          string `json:"target"`
+	Version         string `json:"version"`
+	URL             string `json:"url"`
+	Size            int64  `json:"size"`
+	SHA256          string `json:"sha256"`
+	Signature       string `json:"metadataSignature"`
+	TunnelHost      string `json:"tunnelHost,omitempty"`
+	TunnelHelper    string `json:"tunnelHelper,omitempty"`
+	TunnelSignature string `json:"tunnelSignature,omitempty"`
 }
 
 func (r Release) Filename() string {
@@ -69,6 +72,22 @@ func (r Release) Authentic(key string, target string) bool {
 	}
 	sig, err := base64.StdEncoding.DecodeString(r.Signature)
 	return err == nil && ed25519.Verify(pub, r.signedBytes(), sig)
+}
+
+func (r Release) TunnelSuccessor(key, helper string) string {
+	if !r.Authentic(key, bundle.Mac) || len(helper) != 40 || r.TunnelHelper != helper || len(r.TunnelHost) != 40 {
+		return ""
+	}
+	if _, err := hex.DecodeString(helper + r.TunnelHost); err != nil {
+		return ""
+	}
+	pub, _ := base64.StdEncoding.DecodeString(key)
+	sig, err := base64.StdEncoding.DecodeString(r.TunnelSignature)
+	msg := fmt.Appendf(nil, "YouYu TUN grant v1\n%s\n%s\n%s\n", r.SHA256, r.TunnelHost, helper)
+	if err != nil || !ed25519.Verify(pub, msg, sig) {
+		return ""
+	}
+	return r.TunnelHost
 }
 
 type Client struct {

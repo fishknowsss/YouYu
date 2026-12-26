@@ -89,6 +89,7 @@ type MihomoConfigInput struct {
 	Ports                  RuntimePorts
 	PhysicalInterface      string // required when TUNEnabled == true
 	RuleFallbackNames      map[string]bool
+	withoutAIBackup        bool
 }
 
 func BuildMihomoConfig(in MihomoConfigInput) (string, error) {
@@ -285,8 +286,12 @@ func buildRuntimeOptions(in MihomoConfigInput) mihomoRuntimeOptions {
 	if in.AllowLan {
 		opts.BindAddress = "*"
 	}
-	if in.DNSEnhanced {
-		opts.DNS = buildDNSConfig(dnsPort, in.IPv6Enabled, in.DNSSystemFallback)
+	// Both admission and the privileged TUN relay require the loopback DNS listener.
+	opts.DNS = buildDNSConfig(dnsPort, in.IPv6Enabled, in.DNSSystemFallback)
+	if !in.DNSEnhanced {
+		opts.DNS["enhanced-mode"] = "redir-host"
+		delete(opts.DNS, "fake-ip-range")
+		delete(opts.DNS, "fake-ip-filter")
 	}
 	if in.SnifferEnabled {
 		opts.Sniffer = buildSnifferConfig()
@@ -337,22 +342,21 @@ func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[strin
 
 	if in.RuleProfile == "ruleset" {
 		baseRefs := pickExistingBaseRefs(merged["proxy-groups"])
-		aiUsable := collectAIUsableNodeNames(extractInlineProxyNames(merged))
-		var aiProviders []string
-		if len(aiUsable) == 0 && len(extractInlineProxyNames(merged)) == 0 {
-			aiProviders = extractProxyProviderNames(merged)
+		reserved := buildPolicyGroups(proxyTarget, baseRefs, map[string]any{"name": aiFallbackGroupName})
+		proxyTarget = disambiguateInlineProxyCollisions(merged, reserved, proxyTarget)
+		names := extractInlineProxyNames(merged)
+		var providers []string
+		if len(names) == 0 {
+			providers = extractProxyProviderNames(merged)
 		}
-		aiFallback := buildAIFallbackGroup(aiUsable, aiProviders)
-		policyGroups := buildPolicyGroups(proxyTarget, baseRefs, aiFallback)
-		if nextTarget := disambiguateInlineProxyCollisions(merged, policyGroups, proxyTarget); nextTarget != proxyTarget {
-			proxyTarget = nextTarget
-			aiUsable = collectAIUsableNodeNames(extractInlineProxyNames(merged))
-			if len(aiUsable) == 0 && len(extractInlineProxyNames(merged)) == 0 {
-				aiProviders = extractProxyProviderNames(merged)
+		groupsIn, _ := merged["proxy-groups"].([]any)
+		for _, raw := range groupsIn {
+			g, _ := raw.(map[string]any)
+			if g["name"] == aiGroupName || g["name"] == aiFallbackGroupName {
+				in.withoutAIBackup = true
 			}
-			aiFallback = buildAIFallbackGroup(aiUsable, aiProviders)
-			policyGroups = buildPolicyGroups(proxyTarget, baseRefs, aiFallback)
 		}
+		policyGroups := buildPolicyGroups(proxyTarget, baseRefs, in.aiBackup(names, providers))
 		merged["rule-providers"] = buildRuleProviders(proxyTarget, in.RuleFallbackNames, in.AdBlockEnabled)
 		groups, targets := mergePolicyGroups(merged["proxy-groups"], policyGroups)
 		merged["proxy-groups"] = groups
@@ -363,6 +367,13 @@ func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[strin
 		merged["rules"] = buildRulesForFullSubscription(merged["rules"], proxyTarget, in.RemoteConfig, removedRuleProviders, in.UserRules...)
 	}
 	return merged
+}
+
+func (in MihomoConfigInput) aiBackup(names, providers []string) map[string]any {
+	if in.withoutAIBackup {
+		return nil
+	}
+	return buildAIFallbackGroup(collectAIUsableNodeNames(names), providers)
 }
 
 func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[string]any {
@@ -395,7 +406,7 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 			continue
 		}
 		name, _ := m["name"].(string)
-		if name != "" && strings.TrimSpace(name) == name && !IsBlockedSelectableNodeName(name) {
+		if !IsBlockedSelectableNodeName(name) {
 			if unique := namesInUse.claim(name, reservedGroups[name]); unique != name {
 				m = maps.Clone(m)
 				name = unique
@@ -412,7 +423,7 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 	groups := buildInlineProxyGroups(names)
 	if in.RuleProfile == "ruleset" {
 		cfg["rule-providers"] = buildRuleProviders(SelectorName, in.RuleFallbackNames, in.AdBlockEnabled)
-		aiFallback := buildAIFallbackGroup(collectAIUsableNodeNames(names), nil)
+		aiFallback := in.aiBackup(names, nil)
 		groups = append(groups, buildPolicyGroups(SelectorName, []string{StrategyTargets["auto"], StrategyTargets["fallback"], StrategyTargets["load-balance"]}, aiFallback)...)
 		cfg["rules"] = buildRuleSetRules(SelectorName, in, nil)
 	} else {
@@ -446,7 +457,7 @@ func buildFallbackProviderMap(in MihomoConfigInput) map[string]any {
 	groups := buildProviderProxyGroups()
 	if in.RuleProfile == "ruleset" {
 		cfg["rule-providers"] = buildRuleProviders(SelectorName, in.RuleFallbackNames, in.AdBlockEnabled)
-		aiFallback := buildAIFallbackGroup(nil, []string{"airport"})
+		aiFallback := in.aiBackup(nil, []string{"airport"})
 		groups = append(groups, buildPolicyGroups(SelectorName, []string{StrategyTargets["auto"], StrategyTargets["fallback"], StrategyTargets["load-balance"]}, aiFallback)...)
 		cfg["rules"] = buildRuleSetRules(SelectorName, in, nil)
 	} else {

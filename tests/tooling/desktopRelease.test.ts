@@ -38,7 +38,8 @@ it('binds one Windows installer and one Mac app to a single release and keeps v1
     }
     const expectedSource = await combine({ directory: root, releaseDir, version });
     const options = { releaseDir, version, publicKey };
-    const seal = { ...options, expectedSource, signingKey: key.privateKey };
+    const tunnel = { host: 'a'.repeat(40), helper: 'b'.repeat(40) };
+    const seal = { ...options, expectedSource, signingKey: key.privateKey, tunnel };
     await expect(createReleaseSha256Manifest({ ...seal, expectedSource: 'a'.repeat(64) })).rejects.toThrow('源码不符');
     await expect(
       createReleaseSha256Manifest({ ...seal, publicKey: Buffer.alloc(32).toString('base64') })
@@ -61,7 +62,13 @@ it('binds one Windows installer and one Mac app to a single release and keeps v1
       expect(verify(null, Buffer.from(payload), key.publicKey, Buffer.from(feed.metadataSignature, 'base64'))).toBe(
         true
       );
-      if (name === mac) expect(verify(null, digest, key.publicKey, Buffer.from(feed.signature, 'base64'))).toBe(true);
+      if (name === mac) {
+        expect(verify(null, digest, key.publicKey, Buffer.from(feed.signature, 'base64'))).toBe(true);
+        const grant = Buffer.from(
+          ['YouYu TUN grant v1', digest.toString('hex'), tunnel.host, tunnel.helper, ''].join('\n')
+        );
+        expect(verify(null, grant, key.publicKey, Buffer.from(feed.tunnelSignature, 'base64'))).toBe(true);
+      } else expect(feed.tunnelSignature).toBeUndefined();
     }
     const assets = await Promise.all(
       names.map(async (name) => ({
@@ -99,6 +106,8 @@ it('binds one Windows installer and one Mac app to a single release and keeps v1
     await rm(extra);
     const feedFile = join(releaseDir, 'latest-mac-arm64.json');
     const changed = JSON.parse(await readFile(feedFile, 'utf8'));
+    await writeFile(feedFile, JSON.stringify({ ...changed, tunnelHost: 'c'.repeat(40) }));
+    await expect(createReleaseSha256Manifest(options)).rejects.toThrow('签名');
     changed.target = 'windows-x64';
     await writeFile(feedFile, JSON.stringify(changed));
     await expect(createReleaseSha256Manifest(options)).rejects.toThrow('签名');

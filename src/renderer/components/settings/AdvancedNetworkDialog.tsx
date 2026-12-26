@@ -36,7 +36,7 @@ export function AdvancedNetworkDialog({ open, snapshot, busy, onSave, onClose }:
               <h1 id={titleId} className="settings-confirm-title">
                 高级网络选项
               </h1>
-              <p className="settings-modal-subtitle">修改后若代理运行中将自动无感热重载内核配置</p>
+              <p className="settings-modal-subtitle">连接时更改选项会自动重新加载配置</p>
             </div>
             <button type="button" className="pro-popover-close" aria-label="关闭高级网络选项" onClick={onClose}>
               <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
@@ -49,7 +49,7 @@ export function AdvancedNetworkDialog({ open, snapshot, busy, onSave, onClose }:
             <div className="settings-modal-row">
               <div className="settings-item-copy">
                 <strong>IPv6 支持</strong>
-                <span>允许内核与 DNS 解析并转发 IPv6 流量（适配教育网与双栈线路）</span>
+                <span>解析并转发 IPv6 流量，适用于双栈网络</span>
               </div>
               <div className="settings-item-control">
                 <SettingsSwitch
@@ -66,8 +66,8 @@ export function AdvancedNetworkDialog({ open, snapshot, busy, onSave, onClose }:
                 <strong>增强 DNS（Fake-IP）</strong>
                 <span>
                   {tunWarning
-                    ? '已关闭：TUN 模式下可能影响域名分流准确度'
-                    : '默认开启；与企业 VPN、Tailscale 或部分游戏冲突时可关闭作为逃生开关'}
+                    ? '已改用真实 IP，TUN 模式下部分域名分流可能受影响'
+                    : '与 VPN 或游戏冲突时，可关闭并改用真实 IP'}
                 </span>
               </div>
               <div className="settings-item-control">
@@ -83,7 +83,7 @@ export function AdvancedNetworkDialog({ open, snapshot, busy, onSave, onClose }:
             <div className="settings-modal-row">
               <div className="settings-item-copy">
                 <strong>流量嗅探（Sniffer）</strong>
-                <span>从 HTTP / TLS / QUIC 握手中还原真实域名，提升分流与 AI 避坑精度</span>
+                <span>识别连接域名，帮助分流和 AI 自动避坑</span>
               </div>
               <div className="settings-item-control">
                 <SettingsSwitch
@@ -98,7 +98,7 @@ export function AdvancedNetworkDialog({ open, snapshot, busy, onSave, onClose }:
             <div className="settings-modal-row">
               <div className="settings-item-copy">
                 <strong>系统 DNS 回退</strong>
-                <span>直连优先兼容系统 DNS 并增加海外 DoH 回退，适配企业内网私有域名与校园网</span>
+                <span>直连时优先使用系统 DNS，兼容校园网和企业内网</span>
               </div>
               <div className="settings-item-control">
                 <SettingsSwitch

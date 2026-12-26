@@ -224,6 +224,7 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
       'ConnectivityResult',
       'NodeDelayResult',
       'NodeBandwidthResult',
+      'RepairProgress',
       'AppDiagnostics',
       'AppSnapshot',
       'OperationRequest',

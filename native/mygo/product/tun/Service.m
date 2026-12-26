@@ -457,6 +457,17 @@ static BOOL isConsoleUser(uid_t uid) {
   return console != 0 && console != (uid_t)-1 && uid == console;
 }
 
+static NSString *const grantsPath = @"/Library/PrivilegedHelperTools/studio.youyu.mac.tunnel.v3/hosts";
+
+static NSArray<NSString *> *authorizedHosts(void) {
+  NSString *data = [NSString stringWithContentsOfFile:grantsPath encoding:NSASCIIStringEncoding error:nil];
+  NSArray *hosts = [[data stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsSeparatedByString:@"\n"];
+  if (hosts.count < 1 || hosts.count > 2) return nil;
+  for (NSString *host in hosts)
+    if (!YYRequirement(YYHost, host)) return nil;
+  return hosts;
+}
+
 @interface Session : NSObject <YYTunnel>
 @property(nonatomic) pid_t child;
 @property(nonatomic) pid_t peer;
@@ -473,6 +484,7 @@ static BOOL isConsoleUser(uid_t uid) {
 @property(nonatomic, strong) dispatch_source_t livenessTimer;
 @property(nonatomic, copy) void (^onPeerGone)(void);
 @property(nonatomic) BOOL closed;
+@property(nonatomic) BOOL rotateGrant;
 - (void)startPeerWatch;
 - (void)invalidate;
 @end
@@ -655,6 +667,26 @@ static BOOL isConsoleUser(uid_t uid) {
     [[NSFileManager defaultManager] removeItemAtPath:self.directory error:nil];
     self.directory = nil;
   }
+}
+// Only the already authenticated updater calls this after verifying the signed
+// release and its separate host grant. Keep one predecessor for rollback.
+- (void)approveSuccessor:(NSString *)hash reply:(void (^)(NSString *))reply {
+  dispatch_async(self.queue, ^{
+    NSString *current = authorizedHosts().lastObject;
+    if (self.closed || self.child > 0 || !isConsoleUser(self.peerUid) || !current ||
+        ![hash isKindOfClass:NSString.class] || !YYRequirement(YYHost, hash)) {
+      reply(@"无法接续 TUN 授权");
+      return;
+    }
+    NSString *next = [NSString stringWithFormat:@"%@\n%@\n", current, hash];
+    if (![next writeToFile:grantsPath atomically:YES encoding:NSASCIIStringEncoding error:nil] ||
+        chmod(grantsPath.fileSystemRepresentation, 0644) != 0) {
+      reply(@"无法保存 TUN 授权");
+      return;
+    }
+    self.rotateGrant = YES;
+    reply(@"");
+  });
 }
 - (void)probe:(void (^)(NSString *))reply {
   dispatch_async(self.queue, ^{
@@ -881,6 +913,7 @@ static BOOL isConsoleUser(uid_t uid) {
     @synchronized(self) {
       if (self.owner == weakPeer) {
         self.owner = nil;
+        if (self.activeSession.rotateGrant) _exit(0); // launchd reloads the exact requirements on demand.
         self.activeSession = nil;
       }
     }
@@ -967,10 +1000,12 @@ int main(int argc, const char *argv[]) {
       printf("triggered\n");
       return 0;
     }
-    if (geteuid() != 0 || argc != 2) return 1;
-    NSString *hash = [NSString stringWithUTF8String:argv[1]];
-    NSString *requirement = YYRequirement(YYHost, hash);
-    if (!requirement) return 1;
+    if (geteuid() != 0 || argc != 1) return 1;
+    NSMutableArray *checks = [NSMutableArray array];
+    for (NSString *hash in authorizedHosts())
+      [checks addObject:[NSString stringWithFormat:@"(%@)", YYRequirement(YYHost, hash)]];
+    if (!checks.count) return 1;
+    NSString *requirement = [checks componentsJoinedByString:@" or "];
     umask(0077);
     __attribute__((objc_precise_lifetime)) Listener *delegate = [Listener new];
     signal(SIGTERM, SIG_IGN);
@@ -983,7 +1018,7 @@ int main(int argc, const char *argv[]) {
     });
     dispatch_resume(termSource);
     NSXPCListener *listener =
-        [[NSXPCListener alloc] initWithMachServiceName:[YYService stringByAppendingFormat:@".v2.%@", hash]];
+        [[NSXPCListener alloc] initWithMachServiceName:[YYService stringByAppendingString:@".v3"]];
     delegate.hostRequirement = requirement;
     [listener setConnectionCodeSigningRequirement:requirement];
     listener.delegate = delegate;

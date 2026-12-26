@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import type { AppSnapshot } from '../../shared/ipc';
+import type { AppSnapshot, RepairProgress } from '../../shared/ipc';
 import { hasActiveSubscriptionSource } from '../../shared/subscription';
-import { emptyActionMessage, type ActionMessage, type OperationKind } from '../actionMessages';
+import {
+  emptyActionMessage,
+  toDiagnosticActionMessage,
+  type ActionMessage,
+  type OperationKind
+} from '../actionMessages';
 import { createOperationRunner } from '../appOperationRunner';
 import { createPageActions } from '../appPageActions';
 import { createUpdateActions } from '../appUpdateActions';
@@ -121,7 +126,76 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     openSubscription
   });
 
-  const blockingOverlay = busy && operationKind === 'repair';
+  const [report, setReport] = useState<RepairProgress>();
+  const [canceling, setCanceling] = useState(false);
+  const repairing = busy && operationKind === 'repair';
+  const blockingOverlay = repairing || !!report?.summary;
+  const repair = useCallback(() => {
+    if (operationRunner.isBusy()) return;
+    setCanceling(false);
+    let id: string | undefined;
+    const sink = page === 'settings' ? setSettingsMessage : setMessage;
+    void operationRunner.run(
+      (api, request) => {
+        id = request?.requestId;
+        setReport({ requestId: id, stage: '检查代理状态', checks: [] });
+        return api.repair(request);
+      },
+      (next) => {
+        const result = next.diagnostics.repair;
+        const error = next.diagnostics.lastError;
+        setReport(result);
+        return error ? (toDiagnosticActionMessage(error) ?? '仍有问题待处理') : result?.summary || '已修复';
+      },
+      {
+        kind: 'repair',
+        workingMessage: '修复中',
+        timeoutLabel: '修复',
+        cancellable: true,
+        messageSink: (msg) => {
+          sink(msg);
+          if (msg.text && msg.tone === 'error') {
+            const summary = msg.text;
+            setReport((prev) =>
+              prev?.requestId === id ? { ...prev, requestId: id, checks: prev?.checks ?? [], summary } : prev
+            );
+            void window.youyu
+              ?.getRepairProgress?.()
+              .then((latest) => {
+                if (latest.requestId === id)
+                  setReport((prev) => (prev?.requestId === id ? { ...latest, summary } : prev));
+              })
+              .catch(() => {});
+          }
+        }
+      }
+    );
+  }, [operationRunner, page]);
+  const requestId = report?.requestId;
+  useEffect(() => {
+    if (!requestId || !repairing || !window.youyu?.getRepairProgress) return;
+    let live = true;
+    let timer: number;
+    const poll = async () => {
+      try {
+        const next = await window.youyu?.getRepairProgress();
+        if (live && next?.requestId === requestId)
+          setReport((prev) => (prev?.requestId === requestId && !prev.summary ? next : prev));
+      } catch {
+        /* The final operation response is authoritative. */
+      }
+      if (live) timer = window.setTimeout(poll, 250);
+    };
+    timer = window.setTimeout(poll, 150);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [requestId, repairing]);
+  const dismissRepair = () => {
+    if (!repairing) setReport(undefined);
+    else if (operationRunner.cancelCurrent('repair')) setCanceling(true);
+  };
 
   useAppShortcuts({
     usageMode,
@@ -159,7 +233,11 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     quickStart: proxyActions.quickStart,
     start: proxyActions.start,
     stop: proxyActions.stop,
-    repair: proxyActions.repair,
+    repair,
+    report,
+    repairing,
+    canceling,
+    dismissRepair,
     setMode: proxyActions.setMode,
     selectStrategy: proxyActions.selectStrategy,
     openNodes: pageActions.openNodes,
@@ -180,7 +258,6 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
           ? settingsActions.cancelSubscription
           : undefined,
     cancelSave: operationKind === 'save-subscription' ? settingsActions.cancelSubscription : undefined,
-    settingsRepair: settingsActions.settingsRepair,
     saveSettings: settingsActions.saveSettings,
     resetSettings: settingsActions.resetSettings,
     setOpenAtLogin: settingsActions.setOpenAtLogin,

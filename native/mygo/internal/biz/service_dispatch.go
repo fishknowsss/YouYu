@@ -45,7 +45,7 @@ func (s *Service) snapshotStatus() (status, lastErr string, errorCount, revision
 
 func rememberedCurrentNode(settings AppSettings) string {
 	if settings.Strategy == "manual" {
-		if selected := strings.TrimSpace(settings.SelectedNode); selected != "" {
+		if selected := nodeIdentity(settings.SelectedNode); selected != "" {
 			return selected
 		}
 		return StrategyTargets["auto"]
@@ -129,7 +129,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 	if settings.FeatureSettings.DNSEnhanced {
 		network.DNSMode = "增强 DNS"
 	} else {
-		network.DNSMode = "系统 DNS"
+		network.DNSMode = "真实 IP"
 	}
 	if running {
 		ports := s.mihomo.Ports()
@@ -361,7 +361,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 
 	if recovering {
 		switch method {
-		case "stop", "repair", "toggleFavoriteNode", "setOpenAtLogin", "getSnapshot", "getThroughput", "exportDiagnostics", "prepareSleep", "resumeNetwork", "cancelOperation", "cancelNodeTests", "cancelUpdate":
+		case "stop", "getRepairProgress", "repair", "toggleFavoriteNode", "setOpenAtLogin", "getSnapshot", "getThroughput", "exportDiagnostics", "prepareSleep", "resumeNetwork", "cancelOperation", "cancelNodeTests", "cancelUpdate":
 		default:
 			return nil, errors.New("请先重试恢复系统网络")
 		}
@@ -418,10 +418,12 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 			result, err = s.ReadSnapshot(opCtx)
 		}
 
+	case "getRepairProgress":
+		result = s.repairProgress()
 	case "repair":
 		opCtx, done := s.withOperation(ctx, parseReq(0))
 		defer done()
-		result, err = s.repair(opCtx)
+		result, err = s.repair(opCtx, parseReq(0))
 
 	case "saveSettings":
 		if len(args) < 1 {
@@ -744,8 +746,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 }
 
 func (s *Service) toggleFavoriteNode(ctx context.Context, name string) (AppSnapshot, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
+	if strings.TrimSpace(name) == "" {
 		return AppSnapshot{}, errors.New("节点名称无效")
 	}
 	s.prefsMu.Lock()

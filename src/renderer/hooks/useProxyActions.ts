@@ -184,17 +184,6 @@ export function useProxyActions({
     [runAction]
   );
 
-  const repair = useCallback(
-    () =>
-      void runAction((api, request) => api.repair(request), '已修复', {
-        kind: 'repair',
-        workingMessage: '修复中',
-        timeoutLabel: '修复',
-        cancellable: true
-      }),
-    [runAction]
-  );
-
   const setMode = useCallback(
     (mode: MihomoMode) => void runAction((api) => api.setMode(mode), '模式已切换', { kind: 'switch-mode' }),
     [runAction]
@@ -227,7 +216,6 @@ export function useProxyActions({
     quickStart,
     start,
     stop,
-    repair,
     setMode,
     selectStrategy,
     selectNode,

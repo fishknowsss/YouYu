@@ -50,7 +50,11 @@ func validCodeHash(s string) bool {
 	return err == nil && s == strings.ToLower(s)
 }
 
-func tunnelLabel(host string) string { return tunnelName + ".v2." + host }
+const tunnelID = tunnelName + ".v3"
+const tunnelHome = "/Library/PrivilegedHelperTools/" + tunnelID
+const tunnelPlist = "/Library/LaunchDaemons/" + tunnelID + ".plist"
+
+func tunnelLabel(_ string) string { return tunnelID }
 
 // Keep the helper out of the command line. macOS owns the authorization UI.
 // Only code from this build is sent; no app paths, settings or URLs enter the shell.
@@ -58,51 +62,123 @@ const requestTunnel = `use framework "Foundation"
 use scripting additions
 set payload to current application's NSFileHandle's fileHandleWithStandardInput()'s readDataToEndOfFile()
 set scriptText to (current application's NSString's alloc()'s initWithData:payload encoding:4) as text
-do shell script scriptText with administrator privileges with prompt "YouYu 需要授权本次开机期间的 TUN 服务。"`
+do shell script scriptText with administrator privileges with prompt "YouYu 需要安装或更新 TUN 辅助服务。安装后可跨重启使用，可从菜单栏卸载。"`
 
 func tunnelScript(host string, helper []byte, digest string) (string, error) {
 	sum := sha256.Sum256(helper)
 	if !validCodeHash(host) || len(helper) == 0 || len(helper) > 256*1024 || hex.EncodeToString(sum[:]) != digest {
 		return "", errors.New("TUN 服务校验失败，请重新安装 YouYu")
 	}
-	// launchd receives a root-owned, boot-scoped copy. The service never
-	// executes code from the app directory, including after an app update.
-	return `set -eu
-umask 077
-cd /private/var/run
-label=` + tunnelLabel(host) + `
-if /bin/launchctl print "system/$label" >/dev/null 2>&1; then
-  exit 0
-else
-  [ "$?" -eq 113 ] || exit 1
-fi
-dir="/private/var/run/$label"
-if [ -d "$dir" ]; then
-  [ ! -L "$dir" ] && [ "$(/usr/bin/stat -f '%u:%Lp' "$dir")" = '0:700' ] || exit 1
-  /bin/rm -f "$dir/service" "$dir/service.plist"
-  /bin/rmdir "$dir"
-fi
-/bin/mkdir -m 700 "$dir"
-trap '/bin/rm -f "$dir/service" "$dir/service.plist"; /bin/rmdir "$dir"' EXIT
+	return tunnelPaths + `
+dir=$(/usr/bin/mktemp -d "$base/.youyu.XXXXXXXX")
+trap '/bin/rm -f "$dir/service" "$dir/service.plist" "$dir/hosts"; /bin/rmdir "$dir"' EXIT
+# stage begin
 /usr/bin/base64 -D >"$dir/service" <<'YY_END'
 ` + base64.StdEncoding.EncodeToString(helper) + `
 YY_END
 digest=$(/usr/bin/openssl dgst -sha256 -r "$dir/service")
 [ "${digest%% *}" = "` + digest + `" ]
-/bin/chmod 500 "$dir/service"
+/bin/chmod 755 "$dir/service"
 /usr/bin/codesign --verify --strict "$dir/service"
+echo "` + host + `" >"$dir/hosts"
 /bin/cat >"$dir/service.plist" <<YY_END
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>Label</key><string>$label</string>
-<key>ProgramArguments</key><array><string>$dir/service</string><string>` + host + `</string></array>
+<key>ProgramArguments</key><array><string>$dest/service</string></array>
 <key>MachServices</key><dict><key>$label</key><true/></dict>
+<key>ThrottleInterval</key><integer>1</integer>
 <key>ProcessType</key><string>Interactive</string>
 </dict></plist>
 YY_END
-/bin/launchctl bootstrap system "$dir/service.plist"
+/bin/chmod 644 "$dir/service.plist" "$dir/hosts"
+/usr/bin/plutil -lint "$dir/service.plist"
+# stage end
+/bin/chmod 755 "$dir"
+[ "$loaded" = 0 ] || /bin/launchctl bootout "system/$label"
+rollback() {
+  if [ -e "$dest.old" ]; then
+    [ ! -e "$dest" ] || /bin/mv "$dest" "$dir"
+    /bin/mv "$dest.old" "$dest"
+  elif [ ! -e "$dir" ]; then
+    /bin/mv "$dest" "$dir"
+  fi
+  if [ -f "$plist.old" ]; then
+    /bin/mv -f "$plist.old" "$plist"
+    [ "$loaded" = 0 ] || /bin/launchctl bootstrap system "$plist"
+  elif [ ! -f "$dir/service.plist" ]; then
+    /bin/rm -f "$plist"
+  fi
+  /bin/rm -f "$dir/service" "$dir/service.plist" "$dir/hosts"
+  /bin/rmdir "$dir"
+}
+trap rollback EXIT
+[ ! -f "$plist" ] || /bin/mv "$plist" "$plist.old"
+[ ! -d "$dest" ] || /bin/mv "$dest" "$dest.old"
+/bin/mv "$dir" "$dest"
+/bin/mv "$dest/service.plist" "$plist"
+/bin/launchctl bootstrap system "$plist"
 trap - EXIT
+/bin/rm -f "$plist.old"
+if [ -d "$dest.old" ]; then
+  /bin/rm -f "$dest.old/service" "$dest.old/hosts"
+  /bin/rmdir "$dest.old"
+fi
 `, nil
+}
+
+const tunnelPaths = `set -eu
+umask 077
+label=` + tunnelID + `
+base=/Library/PrivilegedHelperTools
+dest="$base/$label"
+plist="/Library/LaunchDaemons/$label.plist"
+[ -e "$base" ] || /bin/mkdir -m 755 "$base"
+for d in "$base" /Library/LaunchDaemons "$dest"; do
+  [ ! -L "$d" ] || exit 1
+  if [ -e "$d" ]; then
+    [ -d "$d" ] && [ "$(/usr/bin/stat -f '%u:%Lp' "$d")" = '0:755' ] || exit 1
+  fi
+done
+for f in "$dest.old" "$plist.old" "$plist"; do
+  [ ! -L "$f" ] || exit 1
+done
+[ ! -e "$dest.old" ] && [ ! -e "$plist.old" ] || exit 1
+[ ! -e "$plist" ] || [ -f "$plist" ] || exit 1
+loaded=1
+if /bin/launchctl print "system/$label" >/dev/null 2>&1; then
+  loaded=1
+else
+  [ "$?" -eq 113 ] || exit 1
+  loaded=0
+fi
+`
+
+// Never reinstall on a transient XPC failure. Only a confirmed mismatch
+// between the installed build and this foreground client requires consent.
+func tunnelCompatible(ctx context.Context, host string) (bool, error) {
+	loaded, err := tunnelServiceState(ctx, host)
+	if err != nil || !loaded {
+		return loaded, err
+	}
+	installed, err := os.ReadFile(tunnelHome + "/service")
+	if err != nil {
+		return false, errors.New("无法确认 TUN 服务版本")
+	}
+	sum := sha256.Sum256(installed)
+	if hex.EncodeToString(sum[:]) != tunnelHelperDigest {
+		return false, nil
+	}
+	data, err := os.ReadFile(tunnelHome + "/hosts")
+	if err != nil {
+		return false, errors.New("无法确认 TUN 服务授权")
+	}
+	for _, h := range strings.Fields(string(data)) {
+		if host == h {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func tunnelServiceState(ctx context.Context, host string) (bool, error) {
@@ -169,21 +245,18 @@ func tunnelCheckCleanup(host string) string {
 	if !validCodeHash(host) {
 		return "exit 1"
 	}
-	return `set -eu
-label=` + tunnelLabel(host) + `
-/bin/launchctl bootout "system/$label"
-dir="/private/var/run/$label"
-[ ! -L "$dir" ] && [ "$(/usr/bin/stat -f '%u:%Lp' "$dir")" = '0:700' ] || exit 1
-/bin/rm -f "$dir/service" "$dir/service.plist"
-/bin/rmdir "$dir"
+	return tunnelPaths + `
+[ "$loaded" = 0 ] || /bin/launchctl bootout "system/$label"
+/bin/rm -f "$plist" "$dest/service" "$dest/hosts"
+[ ! -d "$dest" ] || /bin/rmdir "$dest"
 `
 }
 
 func requestTunnelRegistration(ctx context.Context, host string, remove bool) error {
 	var script string
 	if remove {
-		if !liveNetworkCheck {
-			return errors.New("仅允许清理隔离验收服务")
+		if verifyWindow && !liveNetworkCheck {
+			return errors.New("验收窗口不能卸载 TUN 服务")
 		}
 		script = tunnelCheckCleanup(host)
 	} else {
@@ -207,7 +280,11 @@ func requestTunnelRegistration(ctx context.Context, host string, remove bool) er
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	command := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", requestTunnel)
+	prompt := requestTunnel
+	if remove {
+		prompt = strings.Replace(prompt, "安装或更新 TUN 辅助服务。安装后可跨重启使用，可从菜单栏卸载。", "卸载本机 TUN 辅助服务。", 1)
+	}
+	command := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", prompt)
 	command.Stdin = strings.NewReader(script)
 	command.Dir = "/"
 	command.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin"}
@@ -228,6 +305,22 @@ func requestTunnelRegistration(ctx context.Context, host string, remove bool) er
 	return nil
 }
 
+func trustNextHost(next string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	host := hostHash()
+	if ok, err := tunnelCompatible(ctx, host); !ok || err != nil {
+		return
+	}
+	defer closeTunnel()
+	for range 2 {
+		if tunnelRPC(ctx, host, "successor:"+next, biz.TunnelTarget{}) == nil {
+			return
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}
+
 func tunnelCall(op string, target biz.TunnelTarget) error {
 	return tunnelCallContext(context.Background(), op, target)
 }
@@ -246,11 +339,16 @@ func tunnelCallContext(ctx context.Context, op string, target biz.TunnelTarget) 
 		}
 		return ensureTunnelService(ctx,
 			func() error { return tunnelRPC(ctx, host, "probe", biz.TunnelTarget{}) },
-			func() (bool, error) { return tunnelServiceState(ctx, host) },
+			func() (bool, error) { return tunnelCompatible(ctx, host) },
 			func() error { return requestTunnelRegistration(ctx, host, false) })
 	case "unregister-check":
+		if !liveNetworkCheck {
+			return errors.New("仅允许清理隔离验收服务")
+		}
+		fallthrough
+	case "uninstall":
 		return requestTunnelRegistration(ctx, host, true)
-	case "start", "status", "stop":
+	case "probe", "start", "status", "stop":
 	default:
 		return errors.New("不支持的 TUN 操作")
 	}

@@ -142,7 +142,7 @@ export function App({
             subscriptionFocusNonce={controller.subscriptionFocusNonce}
             subscriptionFocusKind={controller.subscriptionFocusKind}
             onTabChange={controller.setSettingsTab}
-            onRepair={controller.settingsRepair}
+            onRepair={controller.repair}
             onSave={controller.saveSettings}
             onResetSettings={controller.resetSettings}
             onCancelSave={controller.cancelSave}
@@ -157,35 +157,55 @@ export function App({
           />
         )}
       </AppShell>
-      {controller.blockingOverlay && <BusyOverlay label="修复中" />}
+      {controller.blockingOverlay && <RepairDialog controller={controller} />}
     </>
   );
 }
 
-function BusyOverlay({ label }: { label: string }) {
-  const overlayRef = useRef<HTMLDivElement>(null);
-
+function RepairDialog({ controller }: { controller: ReturnType<typeof useAppController> }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const { repairing, canceling, report, dismissRepair } = controller;
+  const title = repairing ? (canceling ? '正在取消' : report?.stage || '修复中') : report?.summary;
   useEffect(() => {
+    const dialog = ref.current!;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    overlayRef.current?.focus();
+    dialog.showModal?.();
+    dialog.focus();
     return () => {
+      dialog.close?.();
       if (previous?.isConnected) previous.focus();
     };
   }, []);
-
   return (
-    <div
-      ref={overlayRef}
-      className="busy-overlay"
+    <dialog
+      ref={ref}
+      className={`settings-modal-dialog repair-dialog ${repairing ? 'busy-overlay' : 'repair-result'}`}
       role="dialog"
       aria-modal="true"
-      aria-live="polite"
-      aria-label={label}
+      aria-labelledby="repair-title"
       tabIndex={-1}
+      onCancel={(e) => {
+        e.preventDefault();
+        dismissRepair();
+      }}
     >
-      <div className="busy-spinner" aria-hidden="true" />
-      <span>{label}</span>
-    </div>
+      <div className="repair-heading" role="status">
+        {repairing && <div className="busy-spinner" aria-hidden="true" />}
+        <h1 id="repair-title" className="settings-confirm-title">
+          {title}
+        </h1>
+      </div>
+      <ul className="repair-checks">
+        {report?.checks.map((text, i) => (
+          <li key={i}>{text}</li>
+        ))}
+      </ul>
+      <div className="settings-confirm-actions">
+        <button type="button" className="secondary-button" disabled={repairing && canceling} onClick={dismissRepair}>
+          {repairing ? '取消' : '完成'}
+        </button>
+      </div>
+    </dialog>
   );
 }
 

@@ -48,9 +48,8 @@ func IsAIRestrictedNode(name string) bool {
 func collectAIUsableNodeNames(names []string) []string {
 	var preferred, unlabeled []string
 	seen := make(map[string]bool, len(names))
-	for _, raw := range names {
-		name := strings.TrimSpace(raw)
-		if name == "" || seen[name] || builtInProxyNames[name] || strategyTargetSet[name] || builtInRuleGroupSet[name] || IsBlockedSelectableNodeName(name) {
+	for _, name := range names {
+		if strings.TrimSpace(name) == "" || seen[name] || builtInProxyNames[name] || strategyTargetSet[name] || builtInRuleGroupSet[name] || IsBlockedSelectableNodeName(name) {
 			continue
 		}
 		seen[name] = true
@@ -77,7 +76,7 @@ func extractInlineProxyNames(cfg map[string]any) []string {
 	names := make([]string, 0, len(rawProxies))
 	for _, item := range rawProxies {
 		if m, ok := item.(map[string]any); ok {
-			if name := strings.TrimSpace(stringField(m["name"])); name != "" && !IsBlockedSelectableNodeName(name) {
+			if name := stringField(m["name"]); name != "" && !IsBlockedSelectableNodeName(name) {
 				names = append(names, name)
 			}
 		}
@@ -93,7 +92,7 @@ func extractProxyProviderNames(cfg map[string]any) []string {
 	names := make([]string, 0, len(providers))
 	for name := range providers {
 		if trimmed := strings.TrimSpace(name); trimmed != "" {
-			names = append(names, trimmed)
+			names = append(names, name)
 		}
 	}
 	slices.Sort(names)
@@ -150,7 +149,7 @@ func (m *MihomoProcess) syncAIRoute(ctx context.Context, groups map[string]mihom
 	if !hasAI || len(aiGroup.All) == 0 || !slices.Contains(aiGroup.All, aiFallbackGroupName) {
 		return false, nil
 	}
-	if _, hasFallback := groups[aiFallbackGroupName]; !hasFallback {
+	if fallback, ok := groups[aiFallbackGroupName]; !ok || !fallback.Hidden || !strings.EqualFold(fallback.Type, "URLTest") {
 		return false, nil
 	}
 	primaryTarget := aiGroup.All[0]

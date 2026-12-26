@@ -69,7 +69,7 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 		if len(a) == 0 || len(a) == 1 && stringArg(a[0]) == "preview" {
 			return nil
 		}
-	case "getSnapshot", "getThroughput", "cancelNodeTests", "closeConnections", "exportDiagnostics", "checkForUpdates", "installUpdate":
+	case "getRepairProgress", "getSnapshot", "getThroughput", "cancelNodeTests", "closeConnections", "exportDiagnostics", "checkForUpdates", "installUpdate":
 		if len(a) == 0 {
 			return nil
 		}

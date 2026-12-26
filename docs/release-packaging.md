@@ -36,7 +36,7 @@
 5. 提交同步后的 `docs/mac/latest-mac-arm64.json` 与 `LOG.md` 并推送，运行 `npm run site:deploy:cf` 同步 `https://youyu.fishknowsss.com/`。
 6. 下载加速源 `https://dl.fishknowsss.com/` 由 `cloudflare/youyu-download` 边缘缓存代理按白名单映射 GitHub Release 与 `/latest/` 更新描述，发版后自动生效。
 
-每次发版核对线上 `youyu-traffic` 与目标提交的差异，包含共享校验模块和管理后台资源。第 5 步只更新静态官网。云服务有差异时按 [Worker 发布流程](../cloudflare/youyu-traffic/README.md#production-deployment) 独立验证、部署和记录线上版本。发布主机可使用已授权的本机 Wrangler。
+原流量服务已归档停用，无须部署。Mac 打包时将已签名应用及辅助服务的 CDHash 写入外部构建记录，签署时另签与更新包摘要绑定的 TUN 接续授权。旧客户端仍可按原格式验证更新。变更辅助服务时应在一次性托管 Mac 上验证首次注册、重新载入、转发和清理。
 
 ## 兼容边界
 - `2.0.x` 支持应用内直接升级；macOS `1.8.21` 通过 `docs/mac/latest-mac-arm64.json` 直接升级；Windows `1.x` 首次升级通过新 EXE 安装器完成并自动备份旧目录。

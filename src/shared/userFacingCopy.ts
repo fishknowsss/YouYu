@@ -134,7 +134,9 @@ export function formatActionErrorDetail(message: string): string | undefined {
   if (trimmed.includes('不允许访问本机或内网地址')) {
     return '默认仅允许公网 HTTPS 订阅；若为本机或局域网自托管订阅，请在「设置 → 订阅」勾选允许本地地址后保存';
   }
-  if (trimmed.includes('订阅配置校验失败') || trimmed.includes('订阅内容无效')) {
+  if (trimmed.includes('读取订阅失败')) return '订阅下载中断，请检查网络后重试。已保存的订阅不会被覆盖';
+  if (trimmed.includes('订阅配置校验失败')) return '内核无法加载生成的配置，请点击「修复」重新校验订阅和规则';
+  if (trimmed.includes('订阅内容无效')) {
     return '订阅内容无法被代理内核解析，请确认链接返回有效 Clash YAML 或节点列表';
   }
   const mihomoApiCode = trimmed.match(/mihomo api failed:\s*(\d{3})/i)?.[1];

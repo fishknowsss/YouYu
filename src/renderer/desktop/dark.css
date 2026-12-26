@@ -31,8 +31,8 @@
       background: #9b3d60;
     }
   }
-  & .busy-overlay {
-    background: rgb(25 22 33 / 84%);
+  & .repair-dialog::backdrop {
+    background: rgb(12 10 18 / 58%);
   }
   &:not([data-youyu-transition]) {
     & .easy-power-button:not(:disabled):hover .startup-mark {

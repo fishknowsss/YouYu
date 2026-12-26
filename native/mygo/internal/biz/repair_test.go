@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -31,6 +34,10 @@ func TestLiveRepair(t *testing.T) {
 	var requests atomic.Int32
 	finish := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/probe" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if r.URL.Path == "/stream" {
 			fmt.Fprint(w, "before")
 			w.(http.Flusher).Flush()
@@ -55,6 +62,9 @@ func TestLiveRepair(t *testing.T) {
 	}
 	callSnapshot(t, s, "start", "[]")
 	m := s.mihomo
+	m.cacheMu.Lock()
+	m.customDelayTargets = []string{server.URL + "/probe"}
+	m.cacheMu.Unlock()
 	before := m.tunnelTarget()
 	proxy, _ := url.Parse(s.proxyURL())
 	client := http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}, Timeout: 5 * time.Second}
@@ -431,5 +441,83 @@ func TestLiveStopWhileCheckingUpdateOwnership(t *testing.T) {
 	s = reopenDelivery(t, s)
 	if err := s.AutoConnect(ctx); err != nil || s.isRunning() {
 		t.Fatal("launch ignored the concurrent stop", err)
+	}
+}
+
+func TestLiveUpgradeSubscriptionAndRepair(t *testing.T) {
+	t.Parallel()
+	var unauthorized atomic.Bool
+	const body = `proxies:
+  - {name: " Japan Osaka ", type: direct}
+  - {name: "香港", type: direct}
+proxy-groups:
+  - {name: 节点选择, type: select, proxies: [" Japan Osaka ", "香港"]}
+rules: ["MATCH,节点选择"]
+`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if unauthorized.Load() {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, body)
+	}))
+	defer srv.Close()
+	s, platform := realCore(t, srv.URL)
+	seedLocalRulesets(t, s)
+	st := defaultSettings()
+	st.LocalSubscriptionURL = srv.URL
+	st.RuleProfile = "ruleset"
+	st.DNSEnhanced = false
+	st.SystemProxyEnabled = false
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	callSnapshot(t, s, "updateSubscription", "[]")
+	snap := callSnapshot(t, s, "start", "[]")
+	target := s.mihomo.tunnelTarget()
+	if snap.Features.DNSEnhanced || !OwnsTunnelTarget(target) {
+		t.Fatalf("missing real DNS listener: %+v", target)
+	}
+	cfg, err := os.ReadFile(filepath.Join(s.mihomo.workDir(), "config.yaml"))
+	if err != nil || !bytes.Contains(cfg, []byte(aiFallbackGroupName)) {
+		t.Fatal("AI fallback missing", err)
+	}
+	for _, enhanced := range []bool{true, false} {
+		snap = callSnapshot(t, s, "saveSettings", fmt.Sprintf(`[{"dnsEnhanced":%t},"advanced-save"]`, enhanced))
+		if snap.Features.DNSEnhanced != enhanced || s.mihomo.tunnelTarget() != target || !OwnsTunnelTarget(target) {
+			t.Fatal("hot switch lost listeners")
+		}
+	}
+	callSnapshot(t, s, "selectNode", `[" Japan Osaka "]`)
+	callSnapshot(t, s, "toggleFavoriteNode", `[" Japan Osaka "]`)
+	stopped := callSnapshot(t, s, "stop", "[]")
+	if stopped.CurrentNode != " Japan Osaka " || len(stopped.FavoriteNodes) != 1 || stopped.FavoriteNodes[0] != " Japan Osaka " {
+		t.Fatalf("lost exact identity %q %+v", stopped.CurrentNode, stopped.FavoriteNodes)
+	}
+	restarted := callSnapshot(t, s, "start", "[]")
+	if restarted.CurrentNode != " Japan Osaka " {
+		t.Fatalf("lost selection on restart %q", restarted.CurrentNode)
+	}
+	callSnapshot(t, s, "stop", "[]")
+	unauthorized.Store(true)
+	s.recordError(errors.New("订阅请求失败 HTTP 401"))
+	if ClassifyDiagnosticIssue("订阅请求失败 HTTP 401") != "subscription" {
+		t.Fatal("wrong classification")
+	}
+	if _, err = s.Dispatch(t.Context(), "repair", []byte(`[{"requestId":"repair-401"}]`)); err == nil || !strings.Contains(err.Error(), "401") {
+		t.Fatal("repair masked refusal", err)
+	}
+	r := s.repairProgress()
+	if s.isRunning() || platform.claims.Load() != 0 || r.RequestID != "repair-401" || !strings.Contains(r.Summary, "401") || !strings.Contains(strings.Join(r.Checks, " "), "未覆盖缓存") {
+		t.Fatalf("unexpected repair: %+v", r)
+	}
+	cache, err := os.ReadFile(filepath.Join(s.mihomo.workDir(), subscriptionCacheName(srv.URL)))
+	if err != nil || string(cache) != body {
+		t.Fatal("lost last accepted subscription", err)
+	}
+	unauthorized.Store(false)
+	snap = callSnapshot(t, s, "repair", "[]")
+	if snap.Status == "running" || snap.Diagnostics.LastError != "" || snap.Diagnostics.Repair == nil || snap.Diagnostics.ErrorCount == 0 {
+		t.Fatalf("did not separate history and active error: %+v", snap.Diagnostics)
 	}
 }

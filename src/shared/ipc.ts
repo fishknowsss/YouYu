@@ -240,7 +240,15 @@ export type ConnectivityResult = {
   error?: string;
 };
 
+export type RepairProgress = {
+  requestId?: string;
+  stage?: string;
+  checks: string[];
+  summary?: string;
+};
+
 export type AppDiagnostics = {
+  repair?: RepairProgress;
   lastError?: string;
   logs: string[];
   logCount?: number;
@@ -426,6 +434,7 @@ export type YouYuApi = {
   onSnapshotPatch?: (listener: (patch: AppSnapshotPatch) => void) => () => void;
   start: (request?: OperationRequest) => Promise<AppSnapshot>;
   stop: (request?: OperationRequest) => Promise<AppSnapshot>;
+  getRepairProgress: () => Promise<RepairProgress>;
   repair: (request?: OperationRequest) => Promise<AppSnapshot>;
   selectNode: (name: string) => Promise<AppSnapshot>;
   selectBestAutoNode: (request?: OperationRequest) => Promise<AppSnapshot>;
@@ -507,6 +516,7 @@ export const businessOperations = {
   setOpenAtLogin: 'snapshot',
   testConnectivity: 'result',
   testAllConnectivity: 'result',
+  getRepairProgress: 'result',
   repair: 'snapshot',
   exportDiagnostics: 'result',
   checkForUpdates: 'snapshot',

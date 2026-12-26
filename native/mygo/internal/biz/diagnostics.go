@@ -415,6 +415,8 @@ func ClassifyDiagnosticIssue(msg string) string {
 		return ""
 	}
 	switch {
+	case strings.Contains(v, "订阅") || strings.Contains(v, "规则集"):
+		return "subscription"
 	case containsAny(v, "access is denied", "access denied", "permission denied", "eacces", "eperm", "elevation", "administrator", "拒绝访问", "权限", "管理员", "授权"):
 		return "permission"
 	case containsAny(v, "system proxy", "系统代理", "代理设置", "网络服务"):

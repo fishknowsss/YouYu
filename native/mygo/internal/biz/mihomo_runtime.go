@@ -330,7 +330,17 @@ func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteC
 	if err = m.Stop(); err != nil {
 		return RuntimePorts{}, err
 	}
-	result, err := m.launch(ctx, settings, candidate.ports, candidate)
+	launch := func(c *configurationCandidate) (RuntimePorts, error) {
+		ports, e := m.launch(ctx, settings, c.ports, c)
+		if errors.Is(e, errRejectedConfig) && ctx.Err() == nil && c.removeAIBackup() {
+			ports, e = m.launch(ctx, settings, c.ports, c)
+			if e == nil {
+				m.logAIBackupDisabled()
+			}
+		}
+		return ports, e
+	}
+	result, err := launch(candidate)
 	// Only a definite parse refusal is eligible for fallback. Do not retry
 	// a cancelled operation, an ownership conflict or a process failure.
 	if !errors.Is(err, errRejectedConfig) || source != startupSubscription || candidate.cached || ctx.Err() != nil {
@@ -343,7 +353,7 @@ func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteC
 		}
 		return RuntimePorts{}, err
 	}
-	result, err = m.launch(ctx, settings, saved.ports, saved)
+	result, err = launch(saved)
 	if err == nil && m.logLine != nil {
 		m.logLine("订阅配置无效，已加载上次验证通过的订阅")
 	}

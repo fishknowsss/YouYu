@@ -295,7 +295,7 @@ func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
 	}
 	if in.SelectedNode.Set {
 		if in.SelectedNode.Valid {
-			cur.SelectedNode = strings.TrimSpace(in.SelectedNode.Value)
+			cur.SelectedNode = nodeIdentity(in.SelectedNode.Value)
 		} else {
 			cur.SelectedNode = ""
 		}
@@ -614,7 +614,7 @@ func fromPersisted(p persistedSettings, origVer int) AppSettings {
 		Mode:                 p.Mode,
 		Strategy:             p.Strategy,
 		RuleProfile:          p.RuleProfile,
-		SelectedNode:         strings.TrimSpace(p.SelectedNode),
+		SelectedNode:         nodeIdentity(p.SelectedNode),
 		PetWindow:            p.PetWindow,
 		FeatureSettings: FeatureSettings{
 			SystemProxyEnabled:               systemProxyEnabled,
@@ -784,6 +784,14 @@ func resetPreferenceInput() AppSettingsInput {
 	}
 }
 
+// The kernel resolves exact YAML names, including surrounding whitespace.
+func nodeIdentity(name string) string {
+	if strings.TrimSpace(name) == "" {
+		return ""
+	}
+	return name
+}
+
 func normalizeFavoriteNodes(items []string) []string {
 	if len(items) == 0 {
 		return []string{}
@@ -791,7 +799,7 @@ func normalizeFavoriteNodes(items []string) []string {
 	seen := make(map[string]bool, len(items))
 	out := make([]string, 0, len(items))
 	for _, raw := range items {
-		name := strings.TrimSpace(raw)
+		name := nodeIdentity(raw)
 		if name == "" || seen[name] {
 			continue
 		}
@@ -975,14 +983,14 @@ func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 		LocalSubscriptionURL: syncedURL,
 		Subscriptions:        subs,
 		ActiveSubscriptionID: activeID,
-		FavoriteNodes:         normalizeFavoriteNodes(v.FavoriteNodes),
-		UserRules:             normalizeUserRules(v.UserRules),
-		ControllerSecret:      secret,
-		Mode:                  mode,
-		Strategy:              strategy,
-		RuleProfile:           ruleProfile,
-		SelectedNode:          strings.TrimSpace(v.SelectedNode),
-		PetWindow:             v.PetWindow,
+		FavoriteNodes:        normalizeFavoriteNodes(v.FavoriteNodes),
+		UserRules:            normalizeUserRules(v.UserRules),
+		ControllerSecret:     secret,
+		Mode:                 mode,
+		Strategy:             strategy,
+		RuleProfile:          ruleProfile,
+		SelectedNode:         nodeIdentity(v.SelectedNode),
+		PetWindow:            v.PetWindow,
 		FeatureSettings: FeatureSettings{
 			SystemProxyEnabled:               v.SystemProxyEnabled,
 			AdBlockEnabled:                   v.AdBlockEnabled,

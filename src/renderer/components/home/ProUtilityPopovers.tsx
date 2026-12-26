@@ -106,7 +106,7 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
         : undefined;
   const errorCount = snapshot.diagnostics.errorCount ?? 0;
   const routeWarning = running ? snapshot.nodeHealth?.routeWarning?.trim() : '';
-  const hasDiagnosticIssue = failed || errorCount > 0 || Boolean(diagnosticMessage);
+  const hasDiagnosticIssue = failed || Boolean(diagnosticMessage);
   const hasRouteWarning = !hasDiagnosticIssue && Boolean(routeWarning);
 
   const connectionsOpen = activePopover === 'connections';
@@ -259,15 +259,13 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
             <span
               className={`diagnostics-brief${hasDiagnosticIssue ? ' is-issue' : hasRouteWarning ? ' is-warning' : ''}`}
             >
-              {diagnosticMessage
-                ? diagnosticMessage.text
-                : errorCount > 0
-                  ? `最近发现 ${errorCount} 条异常`
-                  : routeWarning || '运行正常'}
+              {diagnosticMessage ? diagnosticMessage.text : routeWarning || (failed ? '连接失败' : '运行正常')}
             </span>
           </span>
           <span className="pro-utility-right">
-            <span className={`diagnostic-error-count${errorCount > 0 ? ' is-issue' : ''}`}>错误 {errorCount} 条</span>
+            <span className={`diagnostic-error-count${hasDiagnosticIssue && errorCount > 0 ? ' is-issue' : ''}`}>
+              {hasDiagnosticIssue ? '错误' : '历史错误'} {errorCount} 条
+            </span>
             <svg
               className={`pro-utility-chevron${diagnosticsOpen ? ' is-open' : ''}`}
               viewBox="0 0 12 12"
@@ -395,7 +393,9 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
         <div className="pro-popover-header">
           <div className="pro-popover-heading">
             <h3>诊断</h3>
-            <span className={`diagnostic-error-count${errorCount > 0 ? ' is-issue' : ''}`}>错误 {errorCount} 条</span>
+            <span className={`diagnostic-error-count${hasDiagnosticIssue && errorCount > 0 ? ' is-issue' : ''}`}>
+              {hasDiagnosticIssue ? '错误' : '历史错误'} {errorCount} 条
+            </span>
           </div>
           <div className="pro-popover-actions">
             <button

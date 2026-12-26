@@ -61,6 +61,55 @@ func hostedTunnelScript(t *testing.T, exe string) (string, string) {
 
 // Test-only caller. Never built into either GUI. The workflow signs this test
 // binary inside a disposable copy, retaining the distribution helper and core.
+func TestHostedGrantProbe(t *testing.T) {
+	want := os.Getenv("YOUYU_TEST_GRANT")
+	if want == "" {
+		return
+	}
+	defer closeTunnel()
+	if validCodeHash(hostHash()) && (tunnelCall("probe", biz.TunnelTarget{}) == nil) == (want == "trusted") {
+		return
+	}
+	t.Fatal("unexpected grant decision", want)
+}
+
+func checkHostedSuccessor(t *testing.T, exe, host string) {
+	t.Helper()
+	root := t.TempDir()
+	copyApp := filepath.Join(root, "YouYu.app")
+	source := filepath.Dir(filepath.Dir(filepath.Dir(exe)))
+	run := func(file string, args ...string) string {
+		out, err := exec.CommandContext(t.Context(), file, args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v %.200s", file, err, out)
+		}
+		return string(out)
+	}
+	run("/usr/bin/ditto", source, copyApp)
+	run("/usr/bin/plutil", "-insert", "YouYuTestBuild", "-string", "successor", filepath.Join(copyApp, "Contents/Info.plist"))
+	run("/usr/bin/codesign", "--force", "--sign", "-", "--options", "runtime", "--timestamp=none", copyApp)
+	_, rest, _ := strings.Cut(run("/usr/bin/codesign", "-dv", "--verbose=4", copyApp), "CDHash=")
+	successor, _, _ := strings.Cut(rest, "\n")
+	if !validCodeHash(successor) || successor == host {
+		t.Fatal("invalid successor")
+	}
+	probe := func(want string) {
+		c := exec.CommandContext(t.Context(), filepath.Join(copyApp, "Contents/MacOS/YouYu"), "-test.run=^TestHostedGrantProbe$")
+		c.Env = append(os.Environ(), "YOUYU_TEST_GRANT="+want)
+		if out, e := c.CombinedOutput(); e != nil {
+			t.Fatalf("successor %s: %v %.240s", want, e, out)
+		}
+	}
+	closeTunnel()
+	probe("untrusted")
+	trustNextHost(successor)
+	if ok, e := tunnelCompatible(t.Context(), successor); !ok || e != nil {
+		t.Fatal("grant not persisted", e)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	probe("trusted")
+}
+
 func TestHostedMacTunnel(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("GITHUB_REPOSITORY") != "fishknowsss/YouYu" ||
 		os.Getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" || os.Getenv("GITHUB_REF") != "refs/heads/main" ||
@@ -201,6 +250,12 @@ rules:
 	for i := range 3 {
 		if i == 2 {
 			closeTunnel()
+			if err := elevated("/bin/launchctl bootout system/" + tunnelID + " && /bin/launchctl bootstrap system " + tunnelPlist); err != nil {
+				t.Fatal("persistent registration", err)
+			}
+			if ok, e := tunnelCompatible(t.Context(), host); !ok || e != nil {
+				t.Fatal("lost grant on reload", e)
+			}
 		}
 		authorize()
 		if err = tunnelCall("start", target); err != nil {
@@ -218,7 +273,8 @@ rules:
 			t.Fatal("tunnel stop or route restoration failed", err)
 		}
 	}
-	t.Log("one service grant, three tunnel starts including XPC reconnect, relay and cleanup verified")
+	checkHostedSuccessor(t, exe, host)
+	t.Log("one grant, three starts, launchd reload, relay and CDHash rotation verified")
 }
 
 func verifyTunnelRelay(t *testing.T, ip string) {

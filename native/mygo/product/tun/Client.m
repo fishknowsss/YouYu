@@ -107,7 +107,8 @@ const char *YYTunnelCall(const char *operation, int mixedPort, int dnsPort,
     BOOL isStop = [op isEqual:@"stop"];
     BOOL isStatus = [op isEqual:@"status"];
     BOOL isProbe = [op isEqual:@"probe"];
-    if (!isStart && !isStop && !isStatus && !isProbe) {
+    BOOL isUpdate = [op hasPrefix:@"successor:"];
+    if (!isStart && !isStop && !isStatus && !isProbe && !isUpdate) {
       return strdup("不支持的 TUN 操作");
     }
 
@@ -217,6 +218,8 @@ const char *YYTunnelCall(const char *operation, int mixedPort, int dnsPort,
            childPid:childPid
        livenessPipe:pipeReadHandle
               reply:reply];
+    } else if (isUpdate) {
+      [remote approveSuccessor:[op substringFromIndex:10] reply:reply];
     } else if (isProbe) {
       [remote probe:reply];
     } else if (isStatus) {
@@ -225,7 +228,7 @@ const char *YYTunnelCall(const char *operation, int mixedPort, int dnsPort,
       [remote stop:reply];
     }
 
-    NSString *message = [state waitWithTimeoutNanoseconds:(isProbe ? 2ULL : 20ULL) * NSEC_PER_SEC
+    NSString *message = [state waitWithTimeoutNanoseconds:((isProbe || isUpdate) ? 2ULL : 20ULL) * NSEC_PER_SEC
                                            timeoutMessage:@"TUN 服务响应超时"];
 
     NSXPCConnection *toInvalidate = nil;

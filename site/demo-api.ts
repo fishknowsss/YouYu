@@ -365,8 +365,12 @@ export function createDevYouYuApi(
     async stop() {
       return publish(stoppedState());
     },
-    async repair() {
-      return publish(stoppedState());
+    async getRepairProgress() {
+      return { stage: '检查本机配置', checks: [] };
+    },
+    async repair(request) {
+      const repair = { requestId: request?.requestId, summary: '检查完成', checks: ['演示配置正常'] };
+      return publish({ ...stoppedState(), diagnostics: { logs: [], repair } });
     },
     async selectNode(name) {
       if (snapshot.status === 'running') {

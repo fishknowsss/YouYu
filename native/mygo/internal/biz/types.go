@@ -429,14 +429,22 @@ type NodeBandwidthResult struct {
 	Error          string  `json:"error,omitempty"`
 }
 
+type RepairProgress struct {
+	RequestID string   `json:"requestId,omitempty"`
+	Stage     string   `json:"stage,omitempty"`
+	Checks    []string `json:"checks"`
+	Summary   string   `json:"summary,omitempty"`
+}
+
 type AppDiagnostics struct {
-	LastError       string   `json:"lastError,omitempty"`
-	ErrorCount      int      `json:"errorCount"`
-	Logs            []string `json:"logs"`
-	LogCount        int      `json:"logCount"`
-	LogCapacity     int      `json:"logCapacity"`
-	DroppedLogCount int      `json:"droppedLogCount"`
-	IssueKind       string   `json:"issueKind,omitempty"`
+	Repair          *RepairProgress `json:"repair,omitempty"`
+	LastError       string          `json:"lastError,omitempty"`
+	ErrorCount      int             `json:"errorCount"`
+	Logs            []string        `json:"logs"`
+	LogCount        int             `json:"logCount"`
+	LogCapacity     int             `json:"logCapacity"`
+	DroppedLogCount int             `json:"droppedLogCount"`
+	IssueKind       string          `json:"issueKind,omitempty"`
 }
 
 type AppUpdateSnapshot struct {

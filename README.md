@@ -46,8 +46,8 @@
 <!-- published -->
 | 平台 | 高速下载 | GitHub 备用 / 说明 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [下载 YouYu 2.4.0](https://dl.fishknowsss.com/v2.4.0/YouYu-2.4.0-x64.exe) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.4.0/YouYu-2.4.0-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.0) |
-| macOS 14+ Apple Silicon | [下载 YouYu 2.4.0](https://dl.fishknowsss.com/v2.4.0/YouYu-2.4.0-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.4.0/YouYu-2.4.0-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.0) |
+| Windows 10 / 11 x64 | [下载 YouYu 2.4.1](https://dl.fishknowsss.com/v2.4.1/YouYu-2.4.1-x64.exe) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.4.1/YouYu-2.4.1-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.1) |
+| macOS 14+ Apple Silicon | [下载 YouYu 2.4.1](https://dl.fishknowsss.com/v2.4.1/YouYu-2.4.1-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.4.1/YouYu-2.4.1-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.1) |
 <!-- /published -->
 
 **macOS（Apple Silicon，macOS 14+）2 步安装与放行**（未做 Apple 公证）：
@@ -86,7 +86,7 @@ YouYu 会优先复用上次的自动端口，不会因等待首包而断开连�
 <details>
 <summary>TUN 需要每次授权吗？</summary>
 
-Mac 在本次开机内复用同一版本的已授权服务，重启系统或更换构建后需要重新确认。Windows 在同一次 YouYu 运行期间复用通过身份校验的辅助进程。两端都不保存管理员密码。仅使用系统代理时无需开启 TUN。
+Mac 首次开启 TUN 需要管理员确认安装系统辅助服务。重启后按需唤起。自 2.4.1 起，通过应用内签名更新且辅助服务兼容时会接续授权。手动换包、服务或内核变化、身份无法确认时可能需要重新授权。断开代理后可在菜单栏选择「卸载 TUN 服务…」，删除应用前建议先卸载服务。Windows 在同一次 YouYu 运行期间复用通过身份校验的辅助进程。两端都不保存管理员密码。仅使用系统代理时无需开启 TUN。
 
 </details>
 
