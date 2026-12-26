@@ -62,25 +62,55 @@ export async function renderSitePages(template) {
     ...changelog.matchAll(/^## \[([\d.]+)\] - (\d{4}-\d{2}-\d{2})\r?\n([\s\S]*?)(?=^## |$(?![\s\S]))/gm)
   ];
   if (releases[0]?.[1] !== published.windows) throw new Error('稳定版本与 CHANGELOG.md 不一致');
-  // Keep the public page about supported channels. Older release details
-  // and their download variants remain in the linked complete changelog.
-  const history = releases
-    .filter(([, tag]) => tag.split('.')[0] === published.windows.split('.')[0])
-    .map(([, tag, date, body], i) => {
-      const groups = [...body.matchAll(/^### (.+)\r?\n([\s\S]*?)(?=^### |$(?![\s\S]))/gm)].filter(
-        (group) => group[1].trim() !== '验证'
-      );
-      const notes = groups
-        .map(([, heading, text]) => {
-          const items = text
-            .split(/\r?\n/)
-            .filter((line) => line.startsWith('- '))
-            .map((line) => '<li>' + inline(line.slice(2)) + '</li>')
-            .join('');
-          return items ? '<h3>' + escape(heading.trim()) + '</h3><ul>' + items + '</ul>' : '';
+  // Keep the public page about supported channels, collapsing patch releases
+  // under each minor series (e.g. 2.3.x under v2.3.0) to keep the page compact.
+  const renderNotes = (body, headingTag) =>
+    [...body.matchAll(/^### (.+)\r?\n([\s\S]*?)(?=^### |$(?![\s\S]))/gm)]
+      .filter((group) => group[1].trim() !== '验证')
+      .map(([, heading, text]) => {
+        const items = text
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith('- '))
+          .map((line) => '<li>' + inline(line.slice(2)) + '</li>')
+          .join('');
+        return items ? `<${headingTag}>${escape(heading.trim())}</${headingTag}><ul>${items}</ul>` : '';
+      })
+      .join('');
+
+  const seriesOrder = [];
+  const seriesMap = new Map();
+  for (const [, tag, date, body] of releases) {
+    const parts = tag.split('.');
+    if (parts[0] !== published.windows.split('.')[0]) continue;
+    const base = `${parts[0]}.${parts[1]}.0`;
+    if (!seriesMap.has(base)) {
+      seriesMap.set(base, []);
+      seriesOrder.push(base);
+    }
+    seriesMap.get(base).push({ tag, date, body });
+  }
+
+  const history = seriesOrder
+    .map((base, i) => {
+      const items = seriesMap.get(base);
+      const openAttr = i === 0 ? ' open' : '';
+      if (items.length === 1) {
+        const { tag, date, body } = items[0];
+        const notes = renderNotes(body, 'h3');
+        return `<details id="v${tag}" class="changelog-group"${openAttr}><summary><span class="changelog-series-title">v${tag}</span><time>${date}</time></summary><div class="changelog-body">${notes}<a class="changelog-release-link" href="${repository}/releases/tag/v${tag}">GitHub Release ↗</a></div></details>`;
+      }
+      const latest = items[0];
+      const earliest = items[items.length - 1];
+      const dateLabel = earliest.date === latest.date ? latest.date : `${earliest.date} – ${latest.date}`;
+      const metaLabel = `${earliest.tag} – ${latest.tag} · ${items.length} 个版本`;
+      const children = items
+        .map(({ tag, date, body }) => {
+          const idAttr = tag === base ? '' : ` id="v${tag}"`;
+          const notes = renderNotes(body, 'h4');
+          return `<article${idAttr} class="changelog-release"><header class="changelog-release-head"><h3 class="changelog-release-title">v${tag}</h3><time>${date}</time><a class="changelog-release-link" href="${repository}/releases/tag/v${tag}">GitHub Release ↗</a></header>${notes}</article>`;
         })
         .join('');
-      return `<details id="v${tag}"${i === 0 ? ' open' : ''}><summary>v${tag} <time>${date}</time></summary><div>${notes}<a href="${repository}/releases/tag/v${tag}">GitHub Release ↗</a></div></details>`;
+      return `<details id="v${base}" class="changelog-group"${openAttr}><summary><span class="changelog-series-title">v${base}</span><span class="changelog-series-meta">${metaLabel}</span><time>${dateLabel}</time></summary><div class="changelog-body">${children}</div></details>`;
     })
     .join('\n');
   const releaseDate = releases[0]?.[2];

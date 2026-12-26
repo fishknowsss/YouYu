@@ -315,7 +315,6 @@ async function run() {
     for (const theme of themes) {
       for (const scene of scenes) jobs.push({ kind: 'scene', theme, scene });
     }
-    jobs.push({ kind: 'cover' });
 
     const pageWorkers = Math.min(6, Math.max(2, availableParallelism()), jobs.length);
     const limitEncode = createLimiter(Math.max(2, availableParallelism()));
@@ -328,69 +327,40 @@ async function run() {
       try {
         await pageCdp.send('Page.enable');
         await pageCdp.send('Runtime.enable');
-        let lastMetrics = '';
+        await pageCdp.send('Emulation.setDeviceMetricsOverride', {
+          width: 900,
+          height: 600,
+          deviceScaleFactor: 2,
+          mobile: false
+        });
         let lastTheme = '';
 
         while (queue.length > 0) {
           const job = queue.shift();
           if (!job) break;
-          if (job.kind === 'scene') {
-            if (lastTheme !== job.theme) {
-              await pageCdp.send('Emulation.setEmulatedMedia', {
-                features: [{ name: 'prefers-color-scheme', value: job.theme }]
-              });
-              lastTheme = job.theme;
-            }
-            if (lastMetrics !== 'scene') {
-              await pageCdp.send('Emulation.setDeviceMetricsOverride', {
-                width: 900,
-                height: 600,
-                deviceScaleFactor: 2,
-                mobile: false
-              });
-              lastMetrics = 'scene';
-            }
-            const url = `http://127.0.0.1:${port}/demo/index.html?mode=${job.scene.mode}&page=${job.scene.page}&theme=${job.theme}`;
-            const loaded = pageCdp.once('Page.loadEventFired');
-            await pageCdp.send('Page.navigate', { url });
-            await loaded;
-            await waitForDemoReady(pageCdp, job.scene);
-
-            const shot = await pageCdp.send('Page.captureScreenshot', { format: 'png' });
-            const pngPath = join(workDir, `${job.scene.slug}-${job.theme}.png`);
-            const webpPath = join(screenshotsDir, `${job.scene.slug}-${job.theme}.webp`);
-            await writeFile(pngPath, Buffer.from(shot.data, 'base64'));
-            const label = `docs/screenshots/mac/${job.scene.slug}-${job.theme}.webp`;
-            encodePromises.push(
-              limitEncode(async () => {
-                await encodeWebp(encoder, pngPath, webpPath);
-                console.log(`captured ${label}`);
-              })
-            );
-          } else {
-            if (lastTheme !== 'light') {
-              await pageCdp.send('Emulation.setEmulatedMedia', {
-                features: [{ name: 'prefers-color-scheme', value: 'light' }]
-              });
-              lastTheme = 'light';
-            }
-            if (lastMetrics !== 'cover') {
-              await pageCdp.send('Emulation.setDeviceMetricsOverride', {
-                width: 1200,
-                height: 630,
-                deviceScaleFactor: 1,
-                mobile: false
-              });
-              lastMetrics = 'cover';
-            }
-            const coverLoaded = pageCdp.once('Page.loadEventFired');
-            await pageCdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/assets/social-cover.svg` });
-            await coverLoaded;
-            await waitForSvgReady(pageCdp);
-            const coverShot = await pageCdp.send('Page.captureScreenshot', { format: 'png' });
-            await writeFile(socialCoverPng, Buffer.from(coverShot.data, 'base64'));
-            console.log('captured docs/assets/social-cover.png');
+          if (lastTheme !== job.theme) {
+            await pageCdp.send('Emulation.setEmulatedMedia', {
+              features: [{ name: 'prefers-color-scheme', value: job.theme }]
+            });
+            lastTheme = job.theme;
           }
+          const url = `http://127.0.0.1:${port}/demo/index.html?mode=${job.scene.mode}&page=${job.scene.page}&theme=${job.theme}`;
+          const loaded = pageCdp.once('Page.loadEventFired');
+          await pageCdp.send('Page.navigate', { url });
+          await loaded;
+          await waitForDemoReady(pageCdp, job.scene);
+
+          const shot = await pageCdp.send('Page.captureScreenshot', { format: 'png' });
+          const pngPath = join(workDir, `${job.scene.slug}-${job.theme}.png`);
+          const webpPath = join(screenshotsDir, `${job.scene.slug}-${job.theme}.webp`);
+          await writeFile(pngPath, Buffer.from(shot.data, 'base64'));
+          const label = `docs/screenshots/mac/${job.scene.slug}-${job.theme}.webp`;
+          encodePromises.push(
+            limitEncode(async () => {
+              await encodeWebp(encoder, pngPath, webpPath);
+              console.log(`captured ${label}`);
+            })
+          );
         }
       } finally {
         pageCdp.close();
@@ -400,6 +370,34 @@ async function run() {
 
     await Promise.all(Array.from({ length: pageWorkers }, runWorker));
     await Promise.all(encodePromises);
+
+    // social-cover.svg embeds ../screenshots/mac/home-light.webp, so capture it
+    // only after all scene WebP files have finished encoding to disk.
+    const { targetId: coverTargetId } = await browserCdp.send('Target.createTarget', { url: 'about:blank' });
+    const coverCdp = await CdpClient.connect(`ws://${debugOrigin}/devtools/page/${coverTargetId}`);
+    try {
+      await coverCdp.send('Page.enable');
+      await coverCdp.send('Runtime.enable');
+      await coverCdp.send('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-color-scheme', value: 'light' }]
+      });
+      await coverCdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 1200,
+        height: 630,
+        deviceScaleFactor: 1,
+        mobile: false
+      });
+      const coverLoaded = coverCdp.once('Page.loadEventFired');
+      await coverCdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/assets/social-cover.svg` });
+      await coverLoaded;
+      await waitForSvgReady(coverCdp);
+      const coverShot = await coverCdp.send('Page.captureScreenshot', { format: 'png' });
+      await writeFile(socialCoverPng, Buffer.from(coverShot.data, 'base64'));
+      console.log('captured docs/assets/social-cover.png');
+    } finally {
+      coverCdp.close();
+      await browserCdp.send('Target.closeTarget', { targetId: coverTargetId }).catch(() => {});
+    }
   } finally {
     browserCdp?.close();
     if (child.exitCode === null) {

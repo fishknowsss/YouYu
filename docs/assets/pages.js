@@ -35,8 +35,16 @@
     });
   media.addEventListener('change', () => apply(choice === 'system'));
   function openRelease() {
-    const target = document.getElementById(location.hash.slice(1));
-    if (target instanceof HTMLDetailsElement) target.open = true;
+    const id = location.hash.slice(1);
+    if (!id) return;
+    const target = document.getElementById(id);
+    if (!target) return;
+    const group = target.closest('details');
+    if (group instanceof HTMLDetailsElement) {
+      const wasClosed = !group.open;
+      group.open = true;
+      if (wasClosed && target !== group) target.scrollIntoView();
+    }
   }
   openRelease();
   addEventListener('hashchange', openRelease);

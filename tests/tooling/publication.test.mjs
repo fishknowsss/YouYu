@@ -67,7 +67,7 @@ describe('release publication', () => {
     }
   });
 
-  it('renders 2.x changelog sections without verification blocks and derives sitemap lastmod from CHANGELOG.md', async () => {
+  it('groups 2.x changelog sections by minor series without verification blocks and derives sitemap lastmod from CHANGELOG.md', async () => {
     const pages = await renderSitePages(readFileSync('site/pages/index.html', 'utf8'));
     const html = pages.get('index.html') ?? '';
     const sitemap = pages.get('sitemap.xml') ?? '';
@@ -75,15 +75,21 @@ describe('release publication', () => {
     const releaseMatches = [...changelog.matchAll(/^## \[([\d.]+)\] - (\d{4}-\d{2}-\d{2})/gm)];
     const major = published.windows.split('.')[0];
     const expectedTags = releaseMatches.map(([, tag]) => tag).filter((tag) => tag.split('.')[0] === major);
+    const expectedSeries = [...new Set(expectedTags.map((tag) => `${tag.split('.').slice(0, 2).join('.')}.0`))];
+    const latestSeries = expectedSeries[0];
     const latestDate = releaseMatches[0]?.[2];
 
     expect(expectedTags.length).toBeGreaterThan(0);
-    expect(html).toContain(`<details id="v${published.windows}" open>`);
+    const detailsMatches = [...html.matchAll(/<details id="v([\d.]+)" class="changelog-group"( open)?>/g)];
+    expect(detailsMatches.map((m) => m[1])).toEqual(expectedSeries);
+    expect(detailsMatches[0]?.[1]).toBe(latestSeries);
+    expect(detailsMatches[0]?.[2]).toBe(' open');
+    expect(detailsMatches.slice(1).every((m) => !m[2])).toBe(true);
     for (const tag of expectedTags) {
-      expect(html).toContain(`<details id="v${tag}"`);
+      expect(html.match(new RegExp(`id="v${tag.replaceAll('.', '\\.')}"`, 'g'))).toHaveLength(1);
       expect(html).toContain(`/releases/tag/v${tag}"`);
     }
-    expect(html).not.toMatch(/<h3>验证<\/h3>/);
+    expect(html).not.toMatch(/<h[34]>验证<\/h[34]>/);
     expect(sitemap).toContain(`<lastmod>${latestDate}</lastmod>`);
   });
 });
