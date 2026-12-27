@@ -33,21 +33,17 @@ delete process.env.GH_TOKEN;
 if (!CORE_ARTIFACT || !GITHUB_RUN_ID || !GH_TOKEN) throw new Error('缺少当前运行的内核信息');
 await prepare(process.argv[2]);
 
-const endpoint =
-  'repos/' +
-  GITHUB_REPOSITORY +
-  '/actions/runs/' +
-  GITHUB_RUN_ID +
-  '/artifacts?name=' +
-  encodeURIComponent(CORE_ARTIFACT);
-for (const deadline = Date.now() + 12 * 60_000; ;) {
-  const { artifacts } = JSON.parse(
-    execFileSync('gh', ['api', endpoint], {
+const run = `repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}`;
+const api = (path) =>
+  JSON.parse(
+    execFileSync('gh', ['api', run + path], {
       env: { ...process.env, GH_TOKEN },
       encoding: 'utf8',
       timeout: 30_000
     })
   );
+for (let poll = 0; poll < 90; poll++) {
+  const { artifacts } = api('/artifacts?name=' + encodeURIComponent(CORE_ARTIFACT));
   if (artifacts.length) {
     const [item] = artifacts;
     if (
@@ -60,8 +56,13 @@ for (const deadline = Date.now() + 12 * 60_000; ;) {
       throw new Error('内核产物身份或摘要不符');
     appendFileSync(GITHUB_OUTPUT, 'artifact=' + item.id + '\n');
     console.log('Verified runtime artifact', item.id, item.name, item.digest);
-    break;
+    process.exit(0);
   }
-  if (Date.now() >= deadline) throw new Error('未收到本次运行的已校验内核，请查看对应平台的 runtime 任务');
+  if (poll % 5 === 0) {
+    const { jobs } = api('/attempts/' + process.env.GITHUB_RUN_ATTEMPT + '/jobs');
+    const producer = jobs.find((job) => job.name === process.env.RUNTIME_JOB);
+    if (producer?.conclusion && producer.conclusion !== 'success') break;
+  }
   await sleep(8000);
 }
+throw new Error('未收到本次运行的已校验内核，请查看对应平台的 runtime 任务');

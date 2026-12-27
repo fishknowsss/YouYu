@@ -129,7 +129,7 @@ jobs:
       GOTOOLCHAIN: local
       CORE_ARTIFACT: mihomo-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ matrix.os }}
       GOTELEMETRY: 'off'
-      GOFLAGS: -trimpath
+      GOFLAGS: -trimpath -count=1
       YOUYU_FULL_CHECK: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -162,7 +162,7 @@ jobs:
         run: |
           go -C native/mygo mod download &
           modules=$!
-          npm ci --prefer-offline --no-audit --no-fund
+          npm ci --prefer-offline --no-audit --no-fund ${{ runner.os == 'Windows' && '--foreground-scripts' || '' }}
           wait "$modules"
       - name: Restore validated Mihomo runtime
         id: runtime
@@ -171,17 +171,14 @@ jobs:
         with:
           path: native/mygo/.cache/runtime
           key: mihomo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('resources/mihomo/manifest.json', 'resources/mihomo/**/*.go', 'resources/mihomo/deps/**', 'native/mygo/product/build-mihomo-lean.mjs', 'native/mygo/cmd/mihomosource/**', 'native/mygo/go.mod', 'native/mygo/go.sum') }}
-      - name: Build and verify the platform runtime
-        if: matrix.lane == 'runtime' && steps.runtime.outputs.cache-hit != 'true'
-        shell: bash
+      - run: npm run build:core
+        if: &producer matrix.lane == 'runtime' && steps.runtime.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          npm run build:core
-          unset GH_TOKEN
-          node scripts/validate-mihomo-runtime.mjs --binary-only
+      - run: node scripts/validate-mihomo-runtime.mjs --binary-only
+        if: *producer
       - name: Share the runtime with this run
-        if: matrix.lane == 'runtime' && steps.runtime.outputs.cache-hit != 'true'
+        if: *producer
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: ${{ env.CORE_ARTIFACT }}
@@ -197,6 +194,7 @@ jobs:
         id: shared
         env:
           GH_TOKEN: ${{ github.token }}
+          RUNTIME_JOB: desktop (${{ matrix.os }}, runtime)
         run: node scripts/prepare-ci-runtime.mjs ${{ matrix.lane }}
       - name: Download the verified platform runtime
         if: steps.shared.outputs.artifact != ''

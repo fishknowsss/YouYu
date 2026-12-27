@@ -792,11 +792,11 @@ function createRegisteredRendererSnapshot(): AppSnapshot {
   };
 }
 
-// Real timers exercise Vitest's hook and test deadlines, including the old 5 s limit.
+// Real timers exercise Vitest's hook and test deadlines, including the default 10 s and 5 s limits.
 if (process.platform === 'win32' || process.env.YOUYU_VERIFY_COLD === '1') {
   describe('cold renderer with a slow desktop bridge', () => {
     const getSnapshot = vi.fn(async () => {
-      await new Promise((done) => setTimeout(done, 5500));
+      await new Promise((done) => setTimeout(done, getSnapshot.mock.calls.length === 1 ? 10500 : 5500));
       return createRegisteredRendererSnapshot();
     });
 
