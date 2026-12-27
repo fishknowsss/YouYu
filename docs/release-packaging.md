@@ -17,6 +17,7 @@
 - `Build Desktop`（push `v*.*.*` 触发）：`ready` 核对 tag 与 `main` 提交一致后，双端干净 `build` 与无密钥 `validate-gate`（等待同提交 `Validate` 在 `main` 通过）并行运行；仅两者全绿后 `assemble` 才进入 `desktop-update` 环境使用 `YOUYU_UPDATE_PRIVATE_KEY` 签署更新描述并封存 `release/`。
 - `Publish GitHub Release`（手动 dispatch）：下载同次签名产物 → `release:verify` → 创建并公开 Release → `release:verify:remote`。
 - GitHub Environment 策略：`mac-arm64`、`windows-x64`、`desktop-update` 匹配 `v2.*` 标签；`desktop-release` 匹配 `main` 与 `v2.*` 标签。
+- 手动触发 `Validate` 时固定执行双端全量验证。Mac 窗口任务依次补验明暗外观、独立休眠、4096 节点及完整产品检查（含原产品服务用例和临时安装回退）。单项失败继续收集后续结果，整项仍失败。
 - `Check Mac TUN`：仅在需要真实提权验证 macOS XPC/TUN 路由时从 `main` 手动触发一次性托管 Mac。
 
 ## 依赖审查

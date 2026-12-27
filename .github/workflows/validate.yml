@@ -201,8 +201,19 @@ jobs:
           YOUYU_USE_BUILT: '1'
           YOUYU_SAMPLE_PET: '1'
       - name: Mac product service checks
-        if: matrix.lane == 'window' && runner.os == 'macOS'
+        if: matrix.lane == 'window' && runner.os == 'macOS' && github.event_name != 'workflow_dispatch'
         run: node native/mygo/product/check.mjs
+      - name: Mac appearance, hibernation, large list and product checks
+        if: matrix.lane == 'window' && runner.os == 'macOS' && github.event_name == 'workflow_dispatch'
+        env:
+          YOUYU_USE_BUILT: '1'
+        run: |
+          failed=0
+          YOUYU_VERIFY_APPEARANCE=1 npm run test:window || failed=1
+          npm run test:hibernate || failed=1
+          YOUYU_VERIFY_LARGE_NODES=1 npm run test:window || failed=1
+          npm run test:product || failed=1
+          exit "$failed"
 
       # --- lane: dist ---
       - name: Build release package

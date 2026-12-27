@@ -151,7 +151,7 @@ func (s *Service) repair(ctx context.Context, request *OperationRequest) (snap A
 			}
 		}
 		if !running {
-			if _, err = allocateStartupPorts(st.CustomMixedPort, st.AllowLan); err != nil {
+			if _, err = AllocateRuntimePorts(st.CustomMixedPort, st.AllowLan); err != nil {
 				return
 			}
 			s.repairStep("", "监听端口可用，未启动代理")

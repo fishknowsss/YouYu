@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 )
 
 const (
@@ -41,7 +42,7 @@ func randomPreferredPort(exclude []int) int {
 }
 
 func AllocateDistinctRuntimePorts() (RuntimePorts, error) {
-	return allocateRuntimePorts(runtime.GOOS == "windows", listenRuntimePort, listenRuntimePort)
+	return AllocateRuntimePorts(0, false)
 }
 
 func listenRuntimePortOn(ip net.IP, network string, port int) (io.Closer, int, error) {
@@ -183,9 +184,49 @@ func allocatePortSlots(slots []portSlot, used []int, alternate bool, choose, mat
 	return assigned, nil
 }
 
+// Probes close before the child binds. Keep other launches in the same
+// process from probing these ports until ownership and authentication finish.
+type startPortLease [3]int
+
+var launching = struct {
+	sync.Mutex
+	active map[*startPortLease]struct{}
+}{active: make(map[*startPortLease]struct{})}
+
+func (lease *startPortLease) release() {
+	launching.Lock()
+	delete(launching.active, lease)
+	launching.Unlock()
+}
+
+func (lease *startPortLease) allocate(custom int, lan bool) (RuntimePorts, error) {
+	launching.Lock()
+	defer launching.Unlock()
+	delete(launching.active, lease)
+	var used []int
+	for pending := range launching.active {
+		used = append(used, pending[:]...)
+	}
+	ports, err := allocateStartupPorts(custom, lan, used...)
+	if err == nil {
+		*lease = startPortLease{ports.MixedPort, ports.ControllerPort, ports.DNSPort}
+		launching.active[lease] = struct{}{}
+	}
+	return ports, err
+}
+
 func AllocateRuntimePorts(customMixedPort int, allowLan bool) (RuntimePorts, error) {
+	var lease startPortLease
+	defer lease.release()
+	return lease.allocate(customMixedPort, allowLan)
+}
+
+func allocateAvailablePorts(customMixedPort int, allowLan bool, used ...int) (RuntimePorts, error) {
 	if customMixedPort == 0 {
-		return AllocateDistinctRuntimePorts()
+		return allocateRuntimePorts(runtime.GOOS == "windows", listenRuntimePort, listenRuntimePort, used...)
+	}
+	if slices.Contains(used, customMixedPort) {
+		return RuntimePorts{}, fmt.Errorf("端口 %d 已被占用，请更换其他端口", customMixedPort)
 	}
 	if err := checkMixedPortAvailable(customMixedPort, allowLan); err != nil {
 		return RuntimePorts{}, err
@@ -207,7 +248,7 @@ func AllocateRuntimePorts(customMixedPort int, allowLan bool) (RuntimePorts, err
 
 	ports, err := allocatePortSlots(
 		[]portSlot{{paired: false}, {paired: true}},
-		[]int{customMixedPort},
+		append(used, customMixedPort),
 		runtime.GOOS == "windows",
 		listenRuntimePort,
 		listenRuntimePort,
@@ -218,10 +259,10 @@ func AllocateRuntimePorts(customMixedPort int, allowLan bool) (RuntimePorts, err
 	return RuntimePorts{MixedPort: customMixedPort, ControllerPort: ports[0], DNSPort: ports[1]}, nil
 }
 
-func allocateRuntimePorts(alternate bool, choose, match runtimePortBinder) (RuntimePorts, error) {
+func allocateRuntimePorts(alternate bool, choose, match runtimePortBinder, used ...int) (RuntimePorts, error) {
 	ports, err := allocatePortSlots(
 		[]portSlot{{paired: true}, {paired: false}, {paired: true}},
-		nil,
+		used,
 		alternate,
 		choose,
 		match,

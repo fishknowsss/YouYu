@@ -244,7 +244,7 @@ func TestAllocateRuntimePortsRunsAfterRulesetPreheat(t *testing.T) {
 	ruleEdgeBaseURL = edgeSrv.URL
 	ruleFallbackBaseURL = ""
 	sentinelErr := errors.New("stop-after-port-alloc")
-	allocateRuntimePortsFn = func(customMixedPort int, allowLan bool) (RuntimePorts, error) {
+	allocateRuntimePortsFn = func(customMixedPort int, allowLan bool, used ...int) (RuntimePorts, error) {
 		record("allocate-ports")
 		return RuntimePorts{}, sentinelErr
 	}

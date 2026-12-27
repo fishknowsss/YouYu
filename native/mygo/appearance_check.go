@@ -53,7 +53,9 @@ func checkConnectionRows(w *mygo.Window) error {
    if (!wrap || rows.length<10) return 'rows='+rows.length;
    const bottom=rows[9].getBoundingClientRect().bottom;
    const edge=wrap.getBoundingClientRect().bottom;
-   if (bottom>edge+0.5 || wrap.scrollWidth>wrap.clientWidth+1) return {bottom,edge,width:wrap.clientWidth,scroll:wrap.scrollWidth};
+   if (bottom>edge+0.5 || wrap.scrollWidth>wrap.clientWidth+1) return {bottom,edge,width:wrap.clientWidth,scroll:wrap.scrollWidth,
+     header:wrap.querySelector('thead')?.getBoundingClientRect().height,top:wrap.getBoundingClientRect().top,
+     heights:Array.from(rows).slice(0,10).map(row=>row.getBoundingClientRect().height)};
    return true;`)
 		if err != nil {
 			metrics = err

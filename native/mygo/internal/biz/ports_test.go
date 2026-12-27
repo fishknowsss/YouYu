@@ -143,3 +143,34 @@ func TestLiveProxyPortReuseAndConflict(t *testing.T) {
 		t.Fatal("ignored explicit conflict", err)
 	}
 }
+
+func TestOverlappingLaunchesReserveAllListenersUntilAdmission(t *testing.T) {
+	var first, second startPortLease
+	defer first.release()
+	defer second.release()
+	ports, err := first.allocate(0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, port := range first {
+		if _, err := AllocateRuntimePorts(port, false); err == nil {
+			t.Fatalf("repair could probe pending port %d", port)
+		}
+		if _, err := second.allocate(port, false); err == nil {
+			t.Fatalf("launch could probe pending port %d", port)
+		}
+	}
+	if _, err := second.allocate(0, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, port := range second {
+		if slices.Contains(first[:], port) {
+			t.Fatal("startup overlap", port)
+		}
+	}
+	first.release()
+	again, err := second.allocate(ports.DNSPort, false)
+	if err != nil || again.MixedPort != ports.DNSPort {
+		t.Fatal("abandoned port not released", err)
+	}
+}

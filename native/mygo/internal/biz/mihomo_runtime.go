@@ -291,11 +291,11 @@ var (
 	errCoreIntegrity       = errors.New("内核校验失败，请重新安装")
 	errRejectedConfig      = errors.New("订阅配置校验失败")
 	errEarlyExit           = errors.New("代理内核启动后提前退出")
-	allocateRuntimePortsFn = AllocateRuntimePorts
+	allocateRuntimePortsFn = allocateAvailablePorts
 )
 
-func allocateStartupPorts(customMixedPort int, allowLan bool) (RuntimePorts, error) {
-	ports, err := allocateRuntimePortsFn(customMixedPort, allowLan)
+func allocateStartupPorts(customMixedPort int, allowLan bool, used ...int) (RuntimePorts, error) {
+	ports, err := allocateRuntimePortsFn(customMixedPort, allowLan, used...)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "端口 ") || strings.HasPrefix(err.Error(), "自定义端口") {
 			return RuntimePorts{}, err
@@ -316,17 +316,19 @@ func (m *MihomoProcess) lastAutoPort() int {
 
 func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, source subscriptionSource) (RuntimePorts, error) {
 	m.ConfigureDelayTest(settings.DelayTestTarget, settings.DelayTestTimeoutMs)
+	var lease startPortLease
+	defer lease.release()
 	allocatePorts := func() (RuntimePorts, error) {
 		// Long-lived HTTP clients may cache their original proxy URL. Only
 		// the public mixed port is sticky, and never at the expense of a bind check.
 		if settings.CustomMixedPort == 0 {
 			if hint := m.lastAutoPort(); hint != 0 {
-				if ports, err := allocateStartupPorts(hint, settings.AllowLan); err == nil {
+				if ports, err := lease.allocate(hint, settings.AllowLan); err == nil {
 					return ports, nil
 				}
 			}
 		}
-		return allocateStartupPorts(settings.CustomMixedPort, settings.AllowLan)
+		return lease.allocate(settings.CustomMixedPort, settings.AllowLan)
 	}
 	// Defer runtime port allocation until after subscription fetch and ruleset preheat
 	// so freshly probed ports are bound by Mihomo immediately with minimal race window.
