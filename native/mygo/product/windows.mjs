@@ -32,7 +32,6 @@ if (release) {
   mkdirSync(output);
 }
 mkdirSync(res, { recursive: true });
-await buildDesktopWeb(res, verify, release);
 const runtime = stageRuntime(res);
 const digest = recordProduct(res, version, runtime);
 const flags = [
@@ -52,25 +51,30 @@ const flags = [
 ];
 if (release) flags.push('-X', 'main.updatePublicKey=' + publicKey);
 if (!verify) flags.push('-H=windowsgui');
-withResource(version, () =>
-  withBrowserEvents((modfile) =>
-    run(
-      'go',
-      [
-        'build',
-        modfile,
-        ...(verify ? ['-tags', 'youyucheck'] : []),
-        '-trimpath',
-        '-ldflags',
-        flags.join(' '),
-        '-o',
-        exe,
-        '.'
-      ],
-      { env: { ...process.env, CGO_ENABLED: '0' } }
+const web = buildDesktopWeb(res, verify, release);
+try {
+  withResource(version, () =>
+    withBrowserEvents((modfile) =>
+      run(
+        'go',
+        [
+          'build',
+          modfile,
+          ...(verify ? ['-tags', 'youyucheck'] : []),
+          '-trimpath',
+          '-ldflags',
+          flags.join(' '),
+          '-o',
+          exe,
+          '.'
+        ],
+        { env: { ...process.env, CGO_ENABLED: '0' } }
+      )
     )
-  )
-);
+  );
+} finally {
+  await web;
+}
 if (release) {
   buildSetup(dist, version, setup);
   const targets = createWindowsSigningTargets(dist, setup);

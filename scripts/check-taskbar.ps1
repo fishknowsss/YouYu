@@ -26,16 +26,25 @@ function Get-TaskbarOwner {
 function Test-TaskButtons([bool]$mainVisible) {
     $bar = [System.Windows.Automation.AutomationElement]::FromHandle([Shell]::FindWindow('Shell_TrayWnd', $null))
     $nodes = $bar.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-    $list = $nodes | Where-Object { $_.Current.ClassName -in 'MSTaskListWClass','MSTaskSwWClass','Taskbar.TaskList' } | Select-Object -First 1
-    if (!$list) {
-        $classes = $nodes | ForEach-Object { $_.Current.ClassName } | Sort-Object -Unique
-        throw "Task list unavailable ($classes)"
+    $items = @($nodes | Where-Object { $_.Current.ClassName -like '*TaskListButton*' })
+    if (!$items.Count) {
+        $list = $nodes | Where-Object { $_.Current.ClassName -in 'MSTaskListWClass','MSTaskSwWClass','Taskbar.TaskList' } | Select-Object -First 1
+        if (!$list) { throw "Task list unavailable ($($nodes.Current.ClassName | Sort-Object -Unique))" }
+        $items = $list.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
     }
-    $items = $list.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-    $buttons = @($items | Where-Object { $_.Current.Name -match 'YouYu' })
-    return ($buttons.Count -eq [int]$mainVisible)
+    $buttons = @($items | Where-Object { $_.Current.Name -match '^YouYu\b' })
+    if ($buttons.Count -ne [int]$mainVisible) {
+        $details = $items | ForEach-Object { "$($_.Current.ClassName)=$($_.Current.Name)" }
+        throw "Expected $([int]$mainVisible) YouYu task buttons, found $($buttons.Count) ($details)"
+    }
+    return $true
 }
 
+# Some runner images start the interactive session without a shell.
+if ([Shell]::FindWindow('Shell_TrayWnd', $null) -eq [IntPtr]::Zero) {
+    Write-Host 'Starting Explorer for the disposable desktop'
+    Start-Process "$env:SystemRoot\explorer.exe"
+}
 $env:YOUYU_TASKBAR_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
 [void](New-Item -Type Directory -Path $env:YOUYU_TASKBAR_DIR)
 $job = Start-Process node -ArgumentList 'scripts/desktop.mjs','product' -NoNewWindow -PassThru
@@ -46,7 +55,8 @@ foreach ($phase in 'main','pet') {
     }
     if ($phase -eq 'main') {
         $old = Get-TaskbarOwner
-        if (!$old -or !(Test-TaskButtons $true)) { throw 'Missing main-window task button before Explorer restart' }
+        if (!$old) { throw 'No Explorer taskbar in this session' }
+        [void](Test-TaskButtons $true)
         Stop-Process -InputObject $old -ErrorAction Stop
         if (!$old.WaitForExit(5000)) { throw 'Explorer did not exit' }
         Start-Sleep -Seconds 2

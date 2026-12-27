@@ -110,7 +110,8 @@ const taskFactories = [];
 const desktop = (action, extra) => () =>
   runTask(action, process.execPath, ['scripts/desktop.mjs', action], { env: extra });
 if (ciCore) {
-  taskFactories.push(desktop('race', { YOUYU_USE_BUILT: '1', YOUYU_TEST_VERBOSE: '1' }), desktop('payload'));
+  const built = { YOUYU_USE_BUILT: '1', YOUYU_TEST_VERBOSE: '1' };
+  taskFactories.push(desktop('ci-race', built), desktop('payload'));
   if (win) {
     taskFactories.push(() =>
       runTask(
@@ -121,6 +122,13 @@ if (ciCore) {
       )
     );
   } else taskFactories.push(desktop('mac-install'));
+  taskFactories.push(desktop('ci-tagged', built));
+  if (!win)
+    taskFactories.push(() =>
+      runTask('networksetup', join(native, '.cache/mac/YouYu.app/Contents/Resources/youyu-platform'), [
+        'verify-networksetup'
+      ])
+    );
 } else if (ciDist) {
   const token = env.GH_TOKEN;
   delete env.GH_TOKEN;

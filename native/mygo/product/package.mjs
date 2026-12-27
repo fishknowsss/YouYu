@@ -58,7 +58,6 @@ try {
   };
   const builtApp = join(here, '.cache/mac/YouYu.app');
   if (reuse) command('codesign', ['--verify', '--deep', '--strict', builtApp]);
-  await buildDesktopWeb(res, verify, release);
   const runtime = stageRuntime(res);
   const built = join(builtApp, 'Contents/Resources');
   if (reuse) copyFileSync(join(built, 'youyu-platform'), join(res, 'youyu-platform'));
@@ -231,27 +230,32 @@ try {
     '-X',
     'main.tunnelHelperCDHash=' + cdhash(daemon)
   );
-  command(
-    'go',
-    [
-      'build',
-      ...(verify ? ['-tags', 'youyucheck'] : []),
-      '-trimpath',
-      '-ldflags',
-      flags.join(' ') + ' -extldflags=-mmacosx-version-min=14.0',
-      '-o',
-      join(mac, 'YouYu'),
-      '.'
-    ],
-    {
-      env: {
-        ...process.env,
-        MACOSX_DEPLOYMENT_TARGET: '14.0',
-        CGO_CFLAGS: (process.env.CGO_CFLAGS || '-O2 -g') + ' -mmacosx-version-min=14.0',
-        CGO_LDFLAGS: (process.env.CGO_LDFLAGS || '-O2 -g') + ' -mmacosx-version-min=14.0'
+  const web = buildDesktopWeb(res, verify, release);
+  try {
+    command(
+      'go',
+      [
+        'build',
+        ...(verify ? ['-tags', 'youyucheck'] : []),
+        '-trimpath',
+        '-ldflags',
+        flags.join(' ') + ' -extldflags=-mmacosx-version-min=14.0',
+        '-o',
+        join(mac, 'YouYu'),
+        '.'
+      ],
+      {
+        env: {
+          ...process.env,
+          MACOSX_DEPLOYMENT_TARGET: '14.0',
+          CGO_CFLAGS: (process.env.CGO_CFLAGS || '-O2 -g') + ' -mmacosx-version-min=14.0',
+          CGO_LDFLAGS: (process.env.CGO_LDFLAGS || '-O2 -g') + ' -mmacosx-version-min=14.0'
+        }
       }
-    }
-  );
+    );
+  } finally {
+    await web;
+  }
   command('codesign', ['--force', '--options', 'runtime', '--sign', identity, timestamp, app]);
   command('/usr/bin/codesign', ['--verify', '-R=identifier "studio.youyu.mac" and cdhash H"' + cdhash(app) + '"', app]);
   command('codesign', ['--verify', '--deep', '--strict', app]);
