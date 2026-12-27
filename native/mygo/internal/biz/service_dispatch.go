@@ -91,7 +91,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 			exits = view.exits
 		}
 		if proxyErr != nil {
-			nodes = []ProxyNode{}
+			nodes = s.mihomo.unavailableRows(read)
 			nodeListUnavailable = true
 			strategies = DefaultStrategies(settings.Strategy)
 			currentNode = rememberedCurrentNode(settings)

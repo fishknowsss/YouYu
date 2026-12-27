@@ -76,8 +76,8 @@ jobs:
       - name: Test Download Worker
         run: node --import tsx --test cloudflare/youyu-download/test/download.test.mjs
 
-      - name: Typecheck Download Worker
-        run: npx --no-install tsc -p cloudflare/youyu-download/tsconfig.json
+      - name: Typecheck Workers
+        run: npm run typecheck:worker
 
       - name: Lint Download Worker
         run: npx --no-install eslint --config scripts/eslint.config.js cloudflare/youyu-download --max-warnings 0

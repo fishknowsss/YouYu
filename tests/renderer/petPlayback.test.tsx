@@ -7,7 +7,7 @@ import { PetSprite } from '../../src/renderer/components/PetSprite';
 import { testPetApi } from './helpers/petApi';
 import { PetApp } from '../../site/PetApp';
 import { PetPreviewPage } from '../../src/renderer/pages/PetPreviewPage';
-import { getPetAnimation } from '../../src/renderer/pet/atlas';
+import { getPetAnimation, petStates } from '../../src/renderer/pet/atlas';
 
 let host: HTMLDivElement;
 let root: Root;
@@ -44,16 +44,31 @@ it('plays the original non-contiguous frames without re-rendering React for each
   );
   for (const x of [0, 1, 5, 1, 0, 1, 5, 1]) {
     expect(position()).toBeCloseTo(-width * x);
-    act(() => vi.advanceTimersByTime(250));
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
   }
   expect(commits).toHaveBeenCalledTimes(1);
   act(() => root.render(<PetSprite state="wave" animated scale={1} />));
-  act(() => vi.advanceTimersByTime(850));
+  act(() => {
+    vi.advanceTimersByTime(850);
+  });
   expect(position()).toBe(-5 * width);
   expect(vi.getTimerCount()).toBe(0);
   act(() => root.render(<PetSprite state="liftHold" animated scale={1} />));
   expect(position()).toBe(-width);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('offers one preview per state and only animates the current choice', () => {
+  act(() => root.render(<PetPreviewPage />));
+  const controls = host.querySelectorAll('button');
+  expect(controls).toHaveLength(petStates.length);
+  for (const choice of controls) {
+    act(() => choice.click());
+    expect(host.querySelectorAll('[aria-pressed="true"]')).toHaveLength(1);
+    expect(host.querySelector('.pet-sprite:not(.pet-sprite-static)')?.closest('button')).toBe(choice);
+  }
 });
 
 it.each([
@@ -67,7 +82,9 @@ it.each([
     expect(host.querySelectorAll('.pet-sprite:not(.pet-sprite-static)')).toHaveLength(1);
     const activeTimers = vi.getTimerCount();
     expect(activeTimers).toBe(Component === PetApp ? 2 : 1);
-    act(() => vi.advanceTimersByTime(250));
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
     expect(position()).toBeLessThan(0);
     hidden.mockReturnValue(true);
     act(() => {

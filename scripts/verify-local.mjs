@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { availableParallelism, tmpdir } from 'node:os';
+import { runPool } from './check-pool.mjs';
+import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
@@ -100,19 +101,6 @@ const workerTests = ['cloudflare/youyu-download/test', 'cloudflare/youyu-site/te
 
 const startedAll = performance.now();
 
-async function runPool(factories, limit) {
-  const queue = [...factories];
-  const out = [];
-  const workers = Array.from({ length: Math.min(limit, queue.length) }, async () => {
-    while (queue.length > 0) {
-      const next = queue.shift();
-      if (next) out.push(await next());
-    }
-  });
-  await Promise.all(workers);
-  return out;
-}
-
 const taskFactories = [];
 if (corePreflight) {
   taskFactories.push(
@@ -129,12 +117,18 @@ if (corePreflight) {
   }
 } else {
   taskFactories.push(
-    () => runTask('vitest', bin('vitest'), ['run', '--config', 'scripts/vitest.config.ts']),
+    () =>
+      runTask('vitest', bin('vitest'), [
+        'run',
+        '--config',
+        'scripts/vitest.config.ts',
+        ...(ciChecks ? ['--maxWorkers=2'] : [])
+      ]),
     () => runTask('lint', bin('eslint'), eslintArgs),
     () => runTask('typecheck', bin('tsc'), tscArgs),
     () => runTask('format:check', bin('prettier'), prettierArgs),
     () => runTask('test:worker', process.execPath, ['--import', 'tsx', '--test', ...workerTests]),
-    () => runTask('typecheck:worker:download', bin('tsc'), ['-p', 'cloudflare/youyu-download/tsconfig.json'])
+    () => runTask('typecheck:worker', bin('tsc'), ['-p', 'cloudflare/tsconfig.json'])
   );
 
   if (ciChecks) {
@@ -170,8 +164,7 @@ if (corePreflight) {
   }
 }
 
-const maxParallel = ciChecks ? Math.max(2, Math.min(3, availableParallelism())) : Math.max(2, availableParallelism());
-const results = await runPool(taskFactories, maxParallel);
+const results = await runPool(taskFactories, ciChecks || corePreflight);
 const totalMs = performance.now() - startedAll;
 
 for (const item of results.sort((a, b) => b.ms - a.ms)) {

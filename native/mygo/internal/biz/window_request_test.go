@@ -1,9 +1,77 @@
 package biz
 
 import (
+	"encoding/json"
+	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestWindowPreferenceRoundTrip(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/preferences.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	s := cloudTestService(t, dir, "")
+	callSnapshot(t, s, "saveSubscriptionProfile", `[{"name":"fixture","kind":"url","url":"https://example.invalid/sub","activate":true}]`)
+	callSnapshot(t, s, "toggleFavoriteNode", `[" Japan Osaka "]`)
+	callSnapshot(t, s, "toggleFavoriteNode", `["Japan Osaka"]`)
+	callSnapshot(t, s, "saveSettings", `[{"selectedNode":" Japan Osaka ","strategy":"manual"},"advanced-save"]`)
+
+	want := defaultFeatureSettings()
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
+	original, changed := reflect.ValueOf(defaultFeatureSettings()), reflect.ValueOf(want)
+	for i := range changed.NumField() {
+		field := changed.Type().Field(i)
+		key, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if key == "strictRouteEnabled" {
+			continue
+		}
+		if changed.Field(i).Equal(original.Field(i)) {
+			t.Errorf("missing non-default sample for %s", key)
+		}
+		bad, err := json.Marshal([]any{map[string]any{key: nil}, "advanced-save"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ParseWindowRequest("saveSettings", bad); err == nil {
+			t.Errorf("accepted null for %s", key)
+		}
+	}
+
+	args, err := ParseWindowRequest("saveSettings", []byte("["+string(raw)+`,"advanced-save"]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Execute(t.Context(), "saveSettings", args); err != nil {
+		t.Fatal(err)
+	}
+	check := func(stage string, expected FeatureSettings) {
+		t.Helper()
+		snap := callSnapshot(t, s, "getSnapshot", "[]")
+		fresh, err := NewSettingsStore(dir).Read()
+		if err != nil || fresh.FeatureSettings != expected || snap.Features != expected {
+			t.Fatalf("%s: want %+v, snapshot %+v, disk %+v, error %v", stage, expected, snap.Features, fresh.FeatureSettings, err)
+		}
+		if !slices.Equal(fresh.FavoriteNodes, []string{" Japan Osaka ", "Japan Osaka"}) {
+			t.Fatalf("%s merged distinct favorites: %q", stage, fresh.FavoriteNodes)
+		}
+		if fresh.SelectedNode != " Japan Osaka " || fresh.Strategy != "manual" {
+			t.Fatalf("%s lost exact selection: %q %q", stage, fresh.SelectedNode, fresh.Strategy)
+		}
+	}
+	check("save", want)
+	callSnapshot(t, s, "resetSettings", "[]")
+	// AI routing belongs to the active subscription, alongside manual selection.
+	reset := defaultFeatureSettings()
+	reset.AIExit, reset.AINode = want.AIExit, want.AINode
+	check("reset", reset)
+}
 
 func TestWindowRequestBoundary(t *testing.T) {
 	for _, tc := range []struct {

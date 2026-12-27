@@ -11,7 +11,7 @@ import (
 )
 
 func TestWindowsInstallerFrame(t *testing.T) {
-	gz, err := gzip.NewReader(bytes.NewReader(buildSyntheticBundleArchive(t, Windows, "2.5.0", nil)))
+	gz, err := gzip.NewReader(bytes.NewReader(buildSyntheticBundleArchive(t, Windows, "2.4.10", nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestWindowsInstallerFrame(t *testing.T) {
 	if err != nil || !found || !bytes.Equal(result, raw) {
 		t.Fatal("frame", err)
 	}
-	if err = Extract(t.Context(), bytes.NewReader(frame), t.TempDir(), Windows, "2.5.0"); err != nil {
+	if err = Extract(t.Context(), bytes.NewReader(frame), t.TempDir(), Windows, "2.4.10"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err = WindowsPayload(append(image, frame...)); err == nil {
@@ -54,7 +54,7 @@ func TestWindowsInstallerFrame(t *testing.T) {
 		case "forged-length":
 			binary.LittleEndian.PutUint32(data[windowsHeader-8:], 0xffffffff)
 		}
-		if Extract(t.Context(), bytes.NewReader(data), t.TempDir(), Windows, "2.5.0") == nil {
+		if Extract(t.Context(), bytes.NewReader(data), t.TempDir(), Windows, "2.4.10") == nil {
 			t.Fatal("accepted " + mode)
 		}
 	}

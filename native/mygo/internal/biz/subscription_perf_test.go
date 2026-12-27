@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -92,6 +93,16 @@ func TestLiveBootAdmission(t *testing.T) {
 	good, err := os.ReadFile(config)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A new launch can change ports and credentials, but not the accepted routing policy.
+	var online, recovered map[string]any
+	if json.Unmarshal(active, &online) != nil || json.Unmarshal(good, &recovered) != nil {
+		t.Fatal("cannot compare the accepted and recovered configurations")
+	}
+	for _, key := range []string{"proxies", "proxy-groups", "rules"} {
+		if online[key] == nil || !reflect.DeepEqual(online[key], recovered[key]) {
+			t.Errorf("cached fallback changed %s", key)
+		}
 	}
 	st.LocalSubscriptionURL = server.URL + "/new"
 	if err = s.settings.save(st); err != nil {

@@ -12,7 +12,7 @@ const repository = 'fishknowsss/YouYu';
 const maxRaw = 264 * 1024 * 1024;
 const maxFull = 128 * 1024 * 1024;
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const legacyPatch = (target, version) => target === 'mac-arm64' || validBaseVersion(version, '2.5.0');
+const legacyPatch = (target, version) => target === 'mac-arm64' || validBaseVersion(version, '2.4.10');
 
 function checkBases(version, bases) {
   if (

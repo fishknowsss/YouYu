@@ -123,7 +123,7 @@ function launchHeadlessChrome(chromePath, userDataDir) {
       '--disable-default-apps',
       '--disable-extensions',
       '--disable-sync',
-      '--hide-scrollbars',
+      ...(process.argv.includes('--check') ? [] : ['--hide-scrollbars']),
       '--mute-audio',
       '--no-first-run',
       '--no-default-browser-check',
@@ -296,10 +296,11 @@ async function run() {
     throw new Error('缺少 docs/demo/index.html，请先运行 npm run site:build。');
   }
   const chromePath = findChromeBinary();
-  const encoder = findWebpEncoder();
+  const check = process.argv.includes('--check');
+  const encoder = check ? null : findWebpEncoder();
   const workDir = await mkdtemp(join(tmpdir(), 'youyu-site-shots-'));
   const userDataDir = join(workDir, 'profile');
-  await mkdir(screenshotsDir, { recursive: true });
+  if (!check) await mkdir(screenshotsDir, { recursive: true });
   await mkdir(userDataDir, { recursive: true });
 
   const { server, port } = await startStaticServer(docsDir);
@@ -310,6 +311,18 @@ async function run() {
     const browserWsUrl = await wsUrlPromise;
     const debugOrigin = new URL(browserWsUrl).host;
     browserCdp = await CdpClient.connect(browserWsUrl);
+
+    if (check) {
+      const { checkSite } = await import('./check-site.mjs');
+      const { targetId } = await browserCdp.send('Target.createTarget', { url: 'about:blank' });
+      const cdp = await CdpClient.connect(`ws://${debugOrigin}/devtools/page/${targetId}`);
+      try {
+        await checkSite(cdp, `http://127.0.0.1:${port}`, waitForDemoReady);
+      } finally {
+        cdp.close();
+      }
+      return;
+    }
 
     const jobs = [];
     for (const theme of themes) {
@@ -403,7 +416,7 @@ async function run() {
     if (child.exitCode === null) {
       const exited = new Promise((resolveExit) => {
         child.once('exit', resolveExit);
-        setTimeout(resolveExit, 2000);
+        setTimeout(resolveExit, 2000).unref();
       });
       child.kill('SIGTERM');
       await exited;

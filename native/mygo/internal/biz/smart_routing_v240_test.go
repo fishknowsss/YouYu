@@ -384,3 +384,103 @@ func TestLocalSubscriptionSSRFBoundaryAndLocalYAMLImport(t *testing.T) {
 		t.Fatalf("local YAML profile was not activated: active=%q want=%q", snap.ActiveSubscriptionID, snap.Subscriptions[1].ID)
 	}
 }
+
+func TestGeneratedRoutingReferences(t *testing.T) {
+	const nodes = `proxies: [{name: " 日本 01 ", type: direct}, {name: "日本 01", type: direct}]`
+	const providers = `proxy-providers:
+  " provider ": {type: http, url: "https://example.invalid/p.yaml"}
+`
+	for _, tc := range []struct {
+		name, body       string
+		inline, provider bool
+	}{
+		{"nodes", nodes, true, false},
+		{"provider", providers + `proxy-groups: [{name: 主线路, type: select, use: [" provider "]}]
+rules: ["MATCH,主线路"]`, false, true},
+		{"mixed-with-collisions", nodes + "\n" + providers + `proxy-groups:
+  - {name: 主线路, type: select, proxies: [" 日本 01 ", "日本 01"], use: [" provider "]}
+  - {name: AI, type: select, proxies: [REJECT]}
+  - {name: AI 自动避坑, type: select, proxies: [REJECT]}
+rules: ["MATCH,主线路"]`, true, true},
+	} {
+		for _, profile := range []string{"ruleset", "subscription"} {
+			t.Run(tc.name+"/"+profile, func(t *testing.T) {
+				text, err := BuildMihomoConfig(MihomoConfigInput{
+					SubscriptionURL: "https://example.invalid/list", SubscriptionConfigText: tc.body,
+					RuleProfile: profile, Ports: RuntimePorts{DNSPort: 11053},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				type group struct {
+					Name         string
+					Proxies, Use []string
+					Hidden       bool
+				}
+				var cfg struct {
+					Groups    []group        `yaml:"proxy-groups"`
+					Providers map[string]any `yaml:"proxy-providers"`
+					Proxies   []group
+					Rules     []string
+					DNS       map[string]any
+				}
+				if err := yaml.Unmarshal([]byte(text), &cfg); err != nil {
+					t.Fatal(err)
+				}
+				if cfg.DNS["enable"] != true || cfg.DNS["listen"] != "127.0.0.1:11053" || cfg.DNS["enhanced-mode"] != "redir-host" || cfg.DNS["fake-ip-range"] != nil {
+					t.Fatal("real-IP mode lost its loopback DNS listener or retained fake IPs")
+				}
+				byName := map[string]group{"DIRECT": {}, "REJECT": {}}
+				for _, g := range append(cfg.Proxies, cfg.Groups...) {
+					if _, exists := byName[g.Name]; exists || g.Name == "" {
+						t.Fatalf("ambiguous name %q", g.Name)
+					}
+					byName[g.Name] = g
+				}
+				for _, g := range cfg.Groups {
+					for _, name := range g.Proxies {
+						if _, exists := byName[name]; !exists || name == g.Name {
+							t.Errorf("%q references missing or recursive target %q", g.Name, name)
+						}
+					}
+					for _, name := range g.Use {
+						if _, ok := cfg.Providers[name]; !ok {
+							t.Errorf("%q references missing provider %q", g.Name, name)
+						}
+					}
+				}
+				if tc.inline && (byName[" 日本 01 "].Name == "" || byName["日本 01"].Name == "") {
+					t.Error("distinct names collapsed during import")
+				}
+				if tc.provider && cfg.Providers[" provider "] == nil {
+					t.Error("provider lost its original name")
+				}
+				if profile != "ruleset" {
+					return
+				}
+				i := slices.IndexFunc(cfg.Rules, func(r string) bool { return strings.HasPrefix(r, "RULE-SET,OpenAI,") })
+				if i < 0 {
+					t.Fatal("no AI route")
+				}
+				ai := byName[strings.TrimPrefix(cfg.Rules[i], "RULE-SET,OpenAI,")]
+				if !ai.Hidden {
+					t.Fatalf("AI rule captured by imported group: %+v", ai)
+				}
+				for _, target := range ai.Proxies {
+					backup := byName[target]
+					if !backup.Hidden {
+						continue
+					}
+					if tc.inline && (!slices.Contains(backup.Proxies, " 日本 01 ") || !slices.Contains(backup.Proxies, "日本 01")) {
+						continue
+					}
+					if tc.provider && !slices.Contains(backup.Use, " provider ") {
+						continue
+					}
+					return
+				}
+				t.Fatalf("no managed fallback preserves original identities for %+v", ai)
+			})
+		}
+	}
+}

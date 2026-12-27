@@ -711,6 +711,30 @@ func checkProductWindow() error {
 	if err := capture("home"); err != nil {
 		return err
 	}
+	const alignedHeader = `
+const header=document.querySelector(".main-surface .workspace-header");
+if(!header) return false;
+const box=header.getBoundingClientRect();
+const origin=box.top-document.querySelector(".main-surface").getBoundingClientRect().top;
+window.__headerOrigin ??= origin;
+if(Math.abs(window.__headerOrigin-origin)>1)return false;
+const actions=header.querySelector('.header-actions, [role=tablist]');
+if(!actions || !actions.offsetHeight)return true;
+const r=actions.getBoundingClientRect();
+return r.top>=0 && r.bottom<=innerHeight && r.left>=0 && r.right<=innerWidth+1 &&
+  [...actions.querySelectorAll('button')].every(b=>!b.offsetHeight || b.scrollHeight<=b.clientHeight+1);`
+	if err := check("home header", alignedHeader); err != nil {
+		return err
+	}
+	if err := check("version label fits sidebar", `
+const chip=document.querySelector(".version-chip");
+if(!chip?.textContent.trim())return false;
+const range=document.createRange();
+range.selectNodeContents(chip);
+const text=range.getBoundingClientRect(), box=chip.getBoundingClientRect();
+return text.width>0 && text.left>=box.left-1 && text.right<=box.right+1 && chip.scrollWidth<=chip.clientWidth+1;`); err != nil {
+		return err
+	}
 	if err := check("no retired cloud entry", `const b=document.querySelector(".version-chip");if(!b)return false;for(let i=0;i<7;i++)b.click();return !document.querySelector(".settings-cloud-tab") && !document.querySelector(".registration-form");`); err != nil {
 		return err
 	}
@@ -730,6 +754,25 @@ func checkProductWindow() error {
 		}
 		if err := until(fmt.Sprintf(`return document.querySelector('.main-surface .workspace-header h1')?.textContent===%q;`, title)); err != nil {
 			return fmt.Errorf("failed to route to %s", label)
+		}
+		if err := until(alignedHeader); err != nil {
+			return fmt.Errorf("%s header alignment or clipped controls: %w", label, err)
+		}
+		if label == "节点" || label == "测试" {
+			if err := until(`
+await document.fonts.ready;
+const offsets=[];
+for(const b of document.querySelectorAll('.main-surface .header-actions button')){
+  if(!b.offsetHeight || !/[一-鿿]/.test(b.textContent) || b.childElementCount)continue;
+  const box=b.getBoundingClientRect(), range=document.createRange();
+  range.selectNodeContents(b);
+  const text=range.getBoundingClientRect();
+  if(text.height<=0 || text.top<box.top-1 || text.bottom>box.bottom+1)return false;
+  offsets.push((text.top+text.bottom-box.top-box.bottom)/2);
+}
+return offsets.length>=2 && Math.max(...offsets)-Math.min(...offsets)<=1;`); err != nil {
+				return fmt.Errorf("%s text baselines differ between adjacent actions: %w", label, err)
+			}
 		}
 		if err := capture(label); err != nil {
 			return err

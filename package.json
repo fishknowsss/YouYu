@@ -1,6 +1,6 @@
 {
   "name": "youyu",
-  "version": "2.5.0",
+  "version": "2.4.10",
   "private": true,
   "author": "Fishknowsss",
   "license": "GPL-3.0-only",
@@ -30,7 +30,7 @@
     "check:fast": "node scripts/verify-local.mjs",
     "check:local": "node scripts/verify-local.mjs --full",
     "test:worker": "node --import tsx --test cloudflare/youyu-download/test/*.test.mjs cloudflare/youyu-site/test/*.test.mjs",
-    "typecheck:worker": "tsc -p cloudflare/youyu-download/tsconfig.json",
+    "typecheck:worker": "tsc -p cloudflare/tsconfig.json",
     "build:worker": "wrangler deploy --config cloudflare/youyu-download/wrangler.toml --dry-run --outdir out/worker-download",
     "site:sync": "node scripts/sync-site-release.mjs",
     "site:check": "node scripts/sync-site-release.mjs --check",

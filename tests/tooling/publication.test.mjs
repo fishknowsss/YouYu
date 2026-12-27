@@ -6,6 +6,23 @@ import { JSDOM } from 'jsdom';
 import { publishedDownloads, readmeDownloads, published } from '../../scripts/publication.mjs';
 
 describe('release publication', () => {
+  it('serves a multi-size browser icon at the root of the published site', () => {
+    const icon = readFileSync('docs/favicon.ico');
+    expect(icon.readUInt32LE(0)).toBe(0x00010000);
+    const count = icon.readUInt16LE(4);
+    const sizes = new Set();
+    for (let i = 0; i < count; i++) {
+      const entry = 6 + 16 * i;
+      const length = icon.readUInt32LE(entry + 8);
+      const start = icon.readUInt32LE(entry + 12);
+      expect(start).toBeGreaterThanOrEqual(6 + 16 * count);
+      expect(length).toBeGreaterThan(0);
+      expect(start + length).toBeLessThanOrEqual(icon.length);
+      sizes.add(icon[entry] || 256);
+    }
+    expect(sizes.size).toBeGreaterThan(1);
+  });
+
   it('resolves unified 2.x release URLs and rejects invalid version shapes', () => {
     const legacy = publishedDownloads({ windows: '1.8.7', macos: '1.8.21' });
     expect(legacy.winFile).toMatch(/\/v1\.8\.7\/YouYu-1\.8\.7-x64\.exe$/);
