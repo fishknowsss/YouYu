@@ -410,6 +410,17 @@ func driveRealUninstall(t *testing.T, cmd *exec.Cmd, mode string, staging func()
 			}
 			if len(left) == 0 && time.Since(exited) > 150*time.Millisecond {
 				if mode != "cancel" {
+					// Removing the directory precedes the CMD process exit signal.
+					// Require both within the original shared deadline.
+					remaining := time.Until(exited.Add(5 * time.Second))
+					status, e := windows.WaitForMultipleObjects([]windows.Handle{worker, shell}, true, uint32(max(0, remaining.Milliseconds())))
+					if e != nil || status != windows.WAIT_OBJECT_0 || time.Since(exited) > 5*time.Second {
+						recordTail(t, "late child", staged, shell, worker, exited)
+						t.Fatalf("cleanup wait failed status=%d err=%v", status, e)
+					}
+					if len(staging()) != 0 {
+						t.Fatal("residue returned after shell exit")
+					}
 					recordTail(t, "clean", staged, shell, worker, exited)
 					for _, h := range []windows.Handle{shell, worker} {
 						var code uint32
