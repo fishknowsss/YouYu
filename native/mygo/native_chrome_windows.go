@@ -555,3 +555,28 @@ func positionWindow(w *mygo.Window, b mygo.Rectangle, scale float64) {
 }
 
 func menuBarSpeedIcon(down, up string) []byte { return nil }
+
+// Show and the first focus must not be separate messages. TrackPopupMenu
+// pumps the same queue and a late activation dismisses the user's menu.
+func presentMainWindow(w *mygo.Window) {
+	mygo.RunOnMain(func() {
+		var ui windows.GUIThreadInfo
+		ui.Size = uint32(unsafe.Sizeof(ui))
+		if windows.GetGUIThreadInfo(windows.GetCurrentThreadId(), &ui) == nil && ui.MenuOwner != 0 {
+			if !w.IsVisible() {
+				w.ShowInactive()
+			}
+			return
+		}
+		if w.IsMinimized() {
+			w.Restore()
+		}
+		// Windows Show already activates the HWND and WM_SETFOCUS forwards
+		// keyboard focus to WebView2. Re-focus an already visible window only.
+		if w.IsVisible() {
+			w.Focus()
+		} else {
+			w.Show()
+		}
+	})
+}

@@ -232,3 +232,11 @@ func positionBeforeRestore(*mygo.Window, mygo.Display, mygo.Rectangle) {}
 func positionWindow(w *mygo.Window, b mygo.Rectangle, _ float64)       { w.SetBounds(b) }
 
 func mainWindowSnapped(*mygo.Window) bool { return false }
+
+func presentMainWindow(w *mygo.Window) {
+	if w.IsMinimized() {
+		w.Restore()
+	}
+	w.Show()
+	w.Focus()
+}

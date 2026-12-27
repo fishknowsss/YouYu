@@ -22,10 +22,13 @@ import (
 
 const (
 	CleanupArgument = "--finish-uninstall"
-	cleanupPrefix   = ".youyu-uninstall-"
+	retiredHelper   = "cleanup.tmp"
+	// Only this helper can publish retiredHelper. Never unlink a file still at
+	// the launch name or a collision that prevented the handle-based rename.
+	unsafeCleanup = 2
 	// START must wait even for the GUI subsystem build. Only a freshly generated
 	// ASCII leaf reaches CMD. The working directory itself is never expanded.
-	cleanupLine = `cmd.exe /d /q /e:on /v:off /s /c "start "" /b /wait .\cleanup.exe ` + CleanupArgument + ` & (for /l %i in (1,1,8) do if exist .\cleanup.exe if not exist .\cleanup.exe\ del .\cleanup.exe) & cd .. && rd .\%YOUYU_STAGE%"`
+	cleanupLine = `cmd.exe /d /q /e:on /v:off /s /c "start "" /b /wait .\cleanup.exe ` + CleanupArgument + ` & (for /l %i in (1,1,8) do if not errorlevel 2 if not exist .\cleanup.exe if exist .\` + retiredHelper + ` if not exist .\` + retiredHelper + `\ del .\` + retiredHelper + `) & cd .. && rd .\%YOUYU_STAGE%"`
 )
 
 var errCleanupIdentity = errors.New("无法确认卸载文件归属，已停止清理")
@@ -152,18 +155,39 @@ func copyCleanupHelper(owner, helper string) (guard *os.File, failure error) {
 	return lock, nil
 }
 
-func discardHelper(path string, created os.FileInfo) {
-	if info, e := os.Lstat(path); e == nil && !isReparsePoint(path, info) && os.SameFile(created, info) {
-		_ = removeFileWithRetry(path)
+func openVerifiedHelper(path string, created os.FileInfo) (*os.File, error) {
+	f, err := openCleanupFile(path, windows.FILE_READ_ATTRIBUTES|windows.DELETE, windows.FILE_SHARE_READ)
+	if err != nil {
+		return nil, err
 	}
+	if info, e := f.Stat(); e != nil || !os.SameFile(created, info) {
+		f.Close()
+		return nil, errCleanupIdentity
+	}
+	return f, nil
+}
+
+func discardHelper(path string, created os.FileInfo) {
+	_ = retryCleanup(time.Now().Add(4*time.Second), func() error {
+		f, err := openVerifiedHelper(path, created)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		return unlinkCleanupFile(f)
+	})
 }
 
 func pinCleanupStage(stage string) (windows.Handle, error) {
+	return openCleanupStage(stage, 0)
+}
+
+func openCleanupStage(stage string, access uint32) (windows.Handle, error) {
 	ptr, err := windows.UTF16PtrFromString(stage)
 	if err != nil {
 		return 0, err
 	}
-	h, err := windows.CreateFile(ptr, windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	h, err := windows.CreateFile(ptr, windows.FILE_READ_ATTRIBUTES|access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return 0, err
 	}
@@ -173,6 +197,61 @@ func pinCleanupStage(stage string) (windows.Handle, error) {
 		return 0, errCleanupIdentity
 	}
 	return h, nil
+}
+
+// Both old and new helpers are exact copies of the installed executable.
+// Keep unmatched versions, uncommitted YouYu.exe images and unknown files.
+func sweepRetiredHelper(stage, reference string) {
+	if !validCleanupStage(stage) {
+		return
+	}
+	pin, err := openCleanupStage(stage, windows.DELETE|windows.FILE_LIST_DIRECTORY)
+	if err != nil {
+		return
+	}
+	dir := os.NewFile(uintptr(pin), stage)
+	defer dir.Close()
+	entries, err := dir.ReadDir(2)
+	if (err != nil && !errors.Is(err, io.EOF)) || len(entries) > 1 {
+		return
+	}
+	if len(entries) == 1 {
+		name := entries[0].Name()
+		if name != "cleanup.exe" && name != retiredHelper {
+			return
+		}
+		if !dropKnownHelper(filepath.Join(stage, name), reference) {
+			return
+		}
+	}
+	remove := byte(1)
+	_ = windows.SetFileInformationByHandle(pin, windows.FileDispositionInfo, &remove, 1)
+}
+
+func dropKnownHelper(path, reference string) bool {
+	src, err := openCleanupFile(reference, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE)
+	if err != nil {
+		return false
+	}
+	defer src.Close()
+	f, err := openCleanupFile(path, windows.GENERIC_READ|windows.DELETE, windows.FILE_SHARE_READ)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	a, e := src.Stat()
+	b, ee := f.Stat()
+	if e != nil || ee != nil || a.Size() == 0 || a.Size() != b.Size() || a.Size() > 256<<20 || os.SameFile(a, b) {
+		return false
+	}
+	ah, bh := sha256.New(), sha256.New()
+	if _, err = io.Copy(ah, src); err != nil {
+		return false
+	}
+	if _, err = io.Copy(bh, f); err != nil || !bytes.Equal(ah.Sum(nil), bh.Sum(nil)) {
+		return false
+	}
+	return unlinkCleanupFile(f) == nil
 }
 
 type cleanupJob struct {
@@ -322,40 +401,148 @@ func checkStagedImage(file *os.File, path string, access uint32) (*os.File, erro
 	return f, nil
 }
 
-func deleteStagedImage(original *os.File, path string) error {
-	for until := time.Now().Add(4 * time.Second); ; {
-		f, err := checkStagedImage(original, path, windows.DELETE)
-		if err == nil {
-			remove := byte(1)
-			err = windows.SetFileInformationByHandle(windows.Handle(f.Fd()), windows.FileDispositionInfo, &remove, 1)
-			f.Close()
-		}
-		if err == nil || !isTransientLock(err) || time.Now().After(until) {
+func retryCleanup(deadline time.Time, try func() error) error {
+	for delay := 25 * time.Millisecond; ; delay = min(2*delay, 200*time.Millisecond) {
+		err := try()
+		if err == nil || !isTransientLock(err) {
 			return err
 		}
-		time.Sleep(150 * time.Millisecond)
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return err
+		}
+		time.Sleep(min(delay, remaining))
 	}
 }
 
-// FinishUninstall accepts no caller-supplied target. Pin the running owner's
-// file ID before the rename and remove only that same ID through its handle.
-func FinishUninstall() error {
+// Remove the verified name even when a reader still holds a share-delete
+// handle. Older filesystems defer removal until their last reader closes.
+func unlinkCleanupFile(file *os.File) error {
+	h := windows.Handle(file.Fd())
+	flags := uint32(windows.FILE_DISPOSITION_DELETE | windows.FILE_DISPOSITION_POSIX_SEMANTICS)
+	err := windows.SetFileInformationByHandle(h, windows.FileDispositionInfoEx, (*byte)(unsafe.Pointer(&flags)), 4)
+	switch err {
+	case windows.ERROR_INVALID_PARAMETER, windows.ERROR_NOT_SUPPORTED, windows.ERROR_INVALID_FUNCTION:
+		remove := byte(1)
+		return windows.SetFileInformationByHandle(h, windows.FileDispositionInfo, &remove, 1)
+	}
+	return err
+}
+
+func deleteStagedImage(original *os.File, path string, deadline time.Time) error {
+	err := retryCleanup(deadline, func() error {
+		f, err := checkStagedImage(original, path, windows.DELETE)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		return unlinkCleanupFile(f)
+	})
+	if err = errors.Join(err, original.Close()); err != nil {
+		return err
+	}
+	return retryCleanup(deadline, func() error {
+		_, e := os.Lstat(path)
+		if os.IsNotExist(e) {
+			return nil
+		}
+		if e == nil {
+			return windows.ERROR_SHARING_VIOLATION
+		}
+		return e
+	})
+}
+
+// Rename this still-mapped image relative to the pinned private directory,
+// with ReplaceIfExists=false. Keep the handle exclusive against writes and
+// renames until the helper returns to its exit stub.
+func retireHelper(pin windows.Handle, self string, created os.FileInfo, deadline time.Time) (*os.File, error) {
+	var held *os.File
+	err := retryCleanup(deadline, func() error {
+		f, err := openVerifiedHelper(self, created)
+		if err != nil {
+			return err
+		}
+		var rename struct {
+			replace uint32
+			root    windows.Handle
+			size    uint32
+			name    [len(retiredHelper) + 1]uint16
+		}
+		rename.root = pin
+		rename.size = uint32(2 * len(retiredHelper))
+		for i := range retiredHelper {
+			rename.name[i] = uint16(retiredHelper[i])
+		}
+		var status windows.IO_STATUS_BLOCK
+		err = windows.NtSetInformationFile(windows.Handle(f.Fd()), &status, (*byte)(unsafe.Pointer(&rename)), uint32(unsafe.Sizeof(rename)), windows.FileRenameInformation)
+		if err != nil {
+			f.Close()
+			if nt, ok := err.(windows.NTStatus); ok {
+				return nt.Errno()
+			}
+			return err
+		}
+		held = f
+		return nil
+	})
+	return held, err
+}
+
+// Exit code 1 still permits CMD to retire the helper after an aborted handoff.
+// A higher code forbids all shell cleanup, including on a name collision.
+func FinishUninstall() int {
 	self, err := os.Executable()
 	stage := filepath.Dir(self)
 	if err != nil || filepath.Base(self) != "cleanup.exe" || !validCleanupStage(stage) || filepath.Base(stage) != os.Getenv("YOUYU_STAGE") {
-		return errCleanupIdentity
+		return unsafeCleanup
+	}
+	pin, err := pinCleanupStage(stage)
+	if err != nil {
+		return unsafeCleanup
+	}
+	defer windows.CloseHandle(pin)
+	guard, err := openCleanupFile(self, windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ)
+	if err != nil {
+		return unsafeCleanup
+	}
+	created, err := guard.Stat()
+	if err != nil {
+		guard.Close()
+		return unsafeCleanup
 	}
 	pid, err := strconv.ParseUint(os.Getenv("YOUYU_OWNER"), 10, 32)
 	if err != nil {
-		return errCleanupIdentity
+		guard.Close()
+		return unsafeCleanup
 	}
 	owner, original, err := cleanupOwner(uint32(pid), filepath.Join(filepath.Dir(stage), "YouYu", "YouYu.exe"))
 	if err != nil {
-		return err
+		guard.Close()
+		return unsafeCleanup
 	}
-	defer windows.CloseHandle(owner)
-	defer original.Close()
 	image := filepath.Join(stage, "YouYu.exe")
+	outcome := waitForCleanupOwner(owner, original, image)
+	windows.CloseHandle(owner)
+	deadline := time.Now().Add(4 * time.Second)
+	if outcome == nil {
+		outcome = deleteStagedImage(original, image, deadline)
+	} else {
+		original.Close()
+	}
+	guard.Close()
+	held, err := retireHelper(pin, self, created, deadline)
+	if err != nil {
+		return unsafeCleanup
+	}
+	defer held.Close()
+	if outcome != nil {
+		return 1
+	}
+	return 0
+}
+
+func waitForCleanupOwner(owner windows.Handle, original *os.File, image string) error {
 	input := bufio.NewScanner(io.LimitReader(os.Stdin, 64))
 	exchange := func(signal, request string) bool {
 		_, err := io.WriteString(os.Stdout, signal+"\n")
@@ -372,11 +559,11 @@ func FinishUninstall() error {
 	if !exchange("verified", "apply") {
 		return errCleanupIdentity
 	}
-	if _, err = io.WriteString(os.Stdout, "accepted\n"); err != nil {
+	if _, err := io.WriteString(os.Stdout, "accepted\n"); err != nil {
 		return err
 	}
 	if status, e := windows.WaitForSingleObject(owner, 15000); e != nil || status != windows.WAIT_OBJECT_0 {
 		return errors.New("卸载程序尚未退出")
 	}
-	return deleteStagedImage(original, image)
+	return nil
 }

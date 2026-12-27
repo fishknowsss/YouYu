@@ -209,6 +209,29 @@ func TestLegacyLoginTaskXMLAndIgnorableShellMeta(t *testing.T) {
 }
 
 func TestCloseRunningGracefulAndLegacyFallback(t *testing.T) {
+	t.Run("slow modern shutdown keeps message loop", func(t *testing.T) {
+		start := time.Now()
+		now := start
+		busy := errors.New("browser draining")
+		err := closeRunningWithHooks(context.Background(), closeRunningHooks{
+			installedVersion: "2.4.11",
+			now:              func() time.Time { return now },
+			sleep:            func(d time.Duration) { now = now.Add(d) },
+			inspect:          func() (runningAppSummary, error) { return runningAppSummary{NormalPIDs: []uint32{101}}, nil },
+			sendQuitSignal:   func(context.Context) error { return nil },
+			legacyFallback:   func([]uint32) { t.Fatal("unexpected WM_QUIT during shutdown") },
+			checkIdle: func() error {
+				if now.Sub(start) < 6*time.Second {
+					return busy
+				}
+				return nil
+			},
+		})
+		if err != nil || now.Sub(start) < 6*time.Second {
+			t.Fatal("did not finish orderly shutdown", err)
+		}
+	})
+
 	// 1. Modern v2.1.1+ instance honors --quit-for-setup and exits (with its TUN helper)
 	//    during the grace window without invoking legacy WM_CLOSE/WM_QUIT fallback.
 	t.Run("graceful-v2.1.1+", func(t *testing.T) {

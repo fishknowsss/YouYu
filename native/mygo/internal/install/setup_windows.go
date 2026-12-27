@@ -175,10 +175,12 @@ func (w windowsLocation) closeRunning(ctx context.Context) error {
 	defer closeTrackedProcesses(descendants)
 
 	tracker := newExitDeadlockTracker()
+	product, _ := bundle.ReadProduct(w.dir, bundle.Windows)
 	err := closeRunningWithHooks(ctx, closeRunningHooks{
-		inspect:     w.inspectRunningApp,
-		checkIdle:   w.idle,
-		waitWebView: waitWebViewIdleBrief,
+		installedVersion: product.Version,
+		inspect:          w.inspectRunningApp,
+		checkIdle:        w.idle,
+		waitWebView:      waitWebViewIdleBrief,
 		reapDeadlocked: func(pids []uint32, initial bool) int {
 			if initial {
 				return tracker.reapWithConfirm(w.exe(), pids)

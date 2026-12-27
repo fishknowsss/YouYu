@@ -5,6 +5,7 @@ package route
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"path/filepath"
@@ -195,7 +196,8 @@ func (d *desktopCursor) sample(ctx context.Context, m *statistic.Manager, base s
 	if ctx.Err() != nil {
 		return result
 	}
-	id := "conn-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	// Two samples can share a clock tick. A missed reply must invalidate its base.
+	id := "conn-" + rand.Text()
 	d.id, d.known = id, next
 	result.Cursor = id
 	if d.expire != nil {

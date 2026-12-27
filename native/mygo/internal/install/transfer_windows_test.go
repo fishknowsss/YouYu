@@ -33,10 +33,7 @@ type contentFixture struct {
 
 func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && os.Args[1] == CleanupArgument {
-		if FinishUninstall() != nil {
-			os.Exit(1)
-		}
-		os.Exit(0)
+		os.Exit(FinishUninstall())
 	}
 	key := os.Getenv(transferKey)
 	if key == "" {
