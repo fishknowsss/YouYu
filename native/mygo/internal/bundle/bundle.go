@@ -238,6 +238,17 @@ func (v *inventory) finish(files fs.FS, target, version string) (Product, error)
 }
 
 func scanLayout(files fs.FS, target, version string) (Product, error) {
+	return walkLayout(files, target, version, false, nil)
+}
+
+func shellMetadata(target, name string) bool {
+	if target == Mac {
+		return name == ".DS_Store"
+	}
+	return strings.EqualFold(name, "desktop.ini") || strings.EqualFold(name, "thumbs.db")
+}
+
+func walkLayout(files fs.FS, target, version string, ignoreShell bool, visit func(string, int64) error) (Product, error) {
 	var product Product
 	layout := list(target)
 	seen := make(map[string]bool)
@@ -267,11 +278,20 @@ func scanLayout(files fs.FS, target, version string) (Product, error) {
 		if err != nil {
 			return err
 		}
+		if ignoreShell && info.Mode().IsRegular() && shellMetadata(target, e.Name()) {
+			return nil
+		}
 		if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxFile || total+info.Size() > maxExpanded {
 			return errors.New("安装文件类型或大小异常")
 		}
 		total += info.Size()
-		return layout.accept(n)
+		if err := layout.accept(n); err != nil {
+			return err
+		}
+		if visit != nil {
+			return visit(n, info.Size())
+		}
+		return nil
 	})
 	if err != nil {
 		return product, err

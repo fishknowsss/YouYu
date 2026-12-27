@@ -6,6 +6,7 @@ export function createReleaseSha256Manifest(options: {
   version: string;
   signingKey?: import('node:crypto').KeyObject;
   expectedSource?: string;
+  deltas?: Map<string, { from: string; size: number; sha256: string }>;
 }): Promise<{ manifestPath: string; assetCount: number }>;
 export function verifyReleaseSha256Manifest(options: {
   releaseDir: string;

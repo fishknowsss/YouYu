@@ -46,8 +46,8 @@
 <!-- published -->
 | 平台 | 主下载 | 备用下载 / 说明 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [下载 YouYu 2.4.6（GitHub）](https://github.com/fishknowsss/YouYu/releases/download/v2.4.6/YouYu-2.4.6-x64.exe) | [加速源](https://dl.fishknowsss.com/v2.4.6/YouYu-2.4.6-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.6) |
-| macOS 14+ Apple Silicon | [下载 YouYu 2.4.6](https://dl.fishknowsss.com/v2.4.6/YouYu-2.4.6-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.4.6/YouYu-2.4.6-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.6) |
+| Windows 10 / 11 x64 | [下载 YouYu 2.4.7（GitHub）](https://github.com/fishknowsss/YouYu/releases/download/v2.4.7/YouYu-2.4.7-x64.exe) | [加速源](https://dl.fishknowsss.com/v2.4.7/YouYu-2.4.7-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.7) |
+| macOS 14+ Apple Silicon | [下载 YouYu 2.4.7](https://dl.fishknowsss.com/v2.4.7/YouYu-2.4.7-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.4.7/YouYu-2.4.7-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.7) |
 <!-- /published -->
 
 **macOS（Apple Silicon，macOS 14+）2 步安装与放行**（未做 Apple 公证）：
@@ -64,7 +64,8 @@ xattr -dr com.apple.quarantine /Applications/YouYu.app
 1. 运行安装程序（安装到当前用户目录，无需提前配置运行环境）。
 2. 若 Windows Defender SmartScreen 提示未知发布者，点击「更多信息 → 仍要运行」即可继续。
 
-每个正式版本均随附 `SHA256SUMS.txt` 与 Ed25519 签名更新清单，后续版本可在软件内验证后直接更新。从 2.4.6 起，应用内更新遇到下载缓慢或停顿时会自动尝试备用来源，下载中断后会在本次更新中尝试从断点继续。更新不会自动开启代理。
+每个正式版本均随附 `SHA256SUMS.txt` 与 Ed25519 签名更新清单，后续版本可在软件内验证后直接更新。
+从 2.4.7 起，更新遇到慢速会持续比较下载来源，中断后可在七天内点「继续」接着下载。相邻版本有可用增量包时只下载差异，校验完整安装包后再安装。增量不可用时自动回退完整包。更新不会自动开启代理，重启应用后也不会自行安装。
 
 ## 第一次连接
 

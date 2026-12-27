@@ -28,13 +28,14 @@ const (
 	defaultCheckTotalTimeout     = 20 * time.Second
 	defaultMirrorCheckTimeout    = 5 * time.Second
 	defaultProxyCheckTimeout     = 6 * time.Second
-	defaultMirrorDownloadTimeout = 8 * time.Second
-	defaultProxyDownloadTimeout  = 4 * time.Second
+	defaultMirrorDownloadTimeout = 15 * time.Second
+	defaultProxyDownloadTimeout  = 8 * time.Second
 	defaultDownloadStallTimeout  = 15 * time.Second
 	defaultFallbackDelay         = 1200 * time.Millisecond
 )
 
 type Release struct {
+	Delta           *Delta `json:"delta,omitempty"`
 	Target          string `json:"target"`
 	Version         string `json:"version"`
 	URL             string `json:"url"`
@@ -89,16 +90,17 @@ func (r Release) TunnelSuccessor(key, helper string) string {
 }
 
 type Client struct {
-	publicKey, target     string
-	http                  *http.Client
-	direct                *http.Client
-	checkTimeout          time.Duration
-	mirrorCheckTimeout    time.Duration
-	proxyCheckTimeout     time.Duration
-	mirrorDownloadTimeout time.Duration
-	proxyDownloadTimeout  time.Duration
-	stallTimeout          time.Duration
-	fallbackDelay         time.Duration
+	publicKey, target               string
+	current, installedDir, cacheDir string
+	http                            *http.Client
+	direct                          *http.Client
+	checkTimeout                    time.Duration
+	mirrorCheckTimeout              time.Duration
+	proxyCheckTimeout               time.Duration
+	mirrorDownloadTimeout           time.Duration
+	proxyDownloadTimeout            time.Duration
+	stallTimeout                    time.Duration
+	fallbackDelay                   time.Duration
 }
 
 func newTransport(proxy func(*http.Request) (*url.URL, error)) *http.Transport {
@@ -246,6 +248,12 @@ func VerifyOffer(r Release, key, target, current string) (*Offer, error) {
 	if !bundle.Newer(r.Version, current) {
 		return nil, nil
 	}
+	if !r.validDelta(key, current) {
+		r.Delta = nil
+	} else {
+		copy := *r.Delta
+		r.Delta = &copy
+	}
 	return &Offer{release: r}, nil
 }
 
@@ -256,17 +264,25 @@ func (c *Client) checkOnce(ctx context.Context, client *http.Client, addr, curre
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, 16385))
-	var r Release
+	var feed struct {
+		Release
+		Patch json.RawMessage `json:"delta"`
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, errors.New("更新信息读取失败")
 	}
-	if len(body) > 16384 || json.Unmarshal(body, &r) != nil {
+	if len(body) > 16384 || json.Unmarshal(body, &feed) != nil {
 		return nil, errors.New("更新信息签名无效")
 	}
-	return VerifyOffer(r, c.publicKey, c.target, current)
+	// An optional, malformed delta must never hide a valid full update.
+	var patch Delta
+	if json.Unmarshal(feed.Patch, &patch) == nil {
+		feed.Release.Delta = &patch
+	}
+	return VerifyOffer(feed.Release, c.publicKey, c.target, current)
 }
 
 func (c *Client) Check(ctx context.Context, current string) (*Offer, error) {

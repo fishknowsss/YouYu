@@ -1,0 +1,267 @@
+package update
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/delta"
+)
+
+type Delta struct {
+	From      string `json:"from"`
+	Size      int64  `json:"size"`
+	SHA256    string `json:"sha256"`
+	Signature string `json:"signature"`
+}
+
+// Separate from the v2 signature so every existing client can still authenticate the full package.
+func (r Release) deltaBytes() []byte {
+	p := r.Delta
+	return fmt.Appendf(nil, "YouYu Desktop Delta v1\n%s\n%s\n%s\n%s\n%d\n%s\n", p.From, r.Version, r.Target, r.SHA256, p.Size, p.SHA256)
+}
+
+func (r Release) validDelta(key, current string) bool {
+	p := r.Delta
+	if p == nil || !bundle.DesktopVersion(current) || p.From != current || !bundle.Newer(r.Version, current) ||
+		p.Size < 1 || p.Size > 16<<20 || p.Size*4 > r.Size*3 || !bundle.Digest(p.SHA256) {
+		return false
+	}
+	pub, err := base64.StdEncoding.DecodeString(key)
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return false
+	}
+	sig, err := base64.StdEncoding.DecodeString(p.Signature)
+	return err == nil && ed25519.Verify(pub, r.deltaBytes(), sig)
+}
+
+func (r Release) patchURLs() [2]string {
+	path := "/updates/" + r.Delta.SHA256 + ".yyd"
+	return [2]string{"https://youyu.fishknowsss.com" + path, "https://fishknowsss.github.io/YouYu" + path}
+}
+
+// Only the desktop host supplies installation and cache paths. Neither comes from metadata or IPC.
+func (c *Client) ForInstallation(current, dir, cache string) *Client {
+	c.current, c.installedDir, c.cacheDir = current, dir, cache
+	return c
+}
+
+func (c *Client) CanResume(offer Offer) bool {
+	r := offer.release
+	if c.cacheDir == "" || !r.Authentic(c.publicKey, c.target) {
+		return false
+	}
+	if hasPartial(c.cacheDir, r) {
+		return true
+	}
+	return c.installedDir != "" && r.validDelta(c.publicKey, c.current) && hasPartial(c.cacheDir, Release{Size: r.Delta.Size, SHA256: r.Delta.SHA256})
+}
+
+func (c *Client) Download(ctx context.Context, offer Offer, progress func(int64, int64)) (*File, error) {
+	r := offer.release
+	if !r.Authentic(c.publicKey, c.target) || c.current != "" && (!bundle.ValidVersion(c.current) || !bundle.Newer(r.Version, c.current)) {
+		return nil, errors.New("没有可用的更新")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "YouYu-update-")
+	if err != nil {
+		return nil, errors.New("无法创建更新目录")
+	}
+	dest := &File{Path: filepath.Join(dir, r.Filename()), dir: dir}
+	keep := false
+	defer func() {
+		if !keep {
+			_ = dest.Remove()
+		}
+	}()
+	if c.installedDir != "" && r.validDelta(c.publicKey, c.current) && !hasPartial(c.cacheDir, r) {
+		// A broken mirror or unusable base must leave time to fetch the signed full package.
+		patchCtx, stop := withSubBudget(ctx, 5*time.Minute, true)
+		err = c.tryDelta(patchCtx, r, dest, progress)
+		stop()
+		if err == nil && ctx.Err() == nil {
+			keep = true
+			return dest, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if errors.Is(err, errResumeBusy) {
+			return nil, err
+		}
+		if progress != nil {
+			progress(0, r.Size)
+		}
+		if err := os.Remove(dest.Path); err != nil && !os.IsNotExist(err) {
+			return nil, errWrite
+		}
+	}
+	urls := [2]string{downloadMirror + "/v" + r.Version + "/" + r.Filename(), r.URL}
+	if err = c.transfer(ctx, r, urls, dest.Path, progress); err != nil {
+		return nil, err
+	}
+	keep = true
+	return dest, nil
+}
+
+func (c *Client) tryDelta(ctx context.Context, r Release, dest *File, progress func(int64, int64)) error {
+	p := r.Delta
+	patch := filepath.Join(dest.dir, "update.yyd")
+	defer os.Remove(patch)
+	asset := Release{Target: r.Target, Version: r.Version, Size: p.Size, SHA256: p.SHA256}
+	if err := c.transfer(ctx, asset, r.patchURLs(), patch, progress); err != nil {
+		return err
+	}
+	if err := delta.Apply(ctx, r.Target, p.From, c.installedDir, patch, dest.Path, r.Size); err != nil {
+		return err
+	}
+	return verifyFile(ctx, dest.Path, r)
+}
+
+func verifyFile(ctx context.Context, path string, r Release) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() || st.Size() != r.Size {
+		return errDamaged
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, r.Size+1))
+	if err != nil || n != r.Size || hex.EncodeToString(h.Sum(nil)) != r.SHA256 {
+		return errDamaged
+	}
+	return ctx.Err()
+}
+
+// A checkpoint is only a prefix. Its contents are never trusted as proof of completion.
+func (d *downloadSink) restore(ctx context.Context) error {
+	n, err := d.f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	if n > d.release.Size {
+		return d.reset()
+	}
+	if _, err = d.f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	for d.written < n {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		count, err := io.CopyN(d.digest, d.f, min(1<<20, n-d.written))
+		if err != nil {
+			return err
+		}
+		d.written += count
+	}
+	if n == d.release.Size && hex.EncodeToString(d.digest.Sum(nil)) != d.release.SHA256 {
+		return d.reset()
+	}
+	if d.report != nil && n < d.release.Size {
+		d.last, d.reported = time.Now(), n
+		d.report(n, d.release.Size)
+	}
+	return nil
+}
+
+func (c *Client) transfer(ctx context.Context, r Release, urls [2]string, dest string, progress func(int64, int64)) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	d := &downloadSink{digest: sha256.New(), release: r, report: progress}
+	var partial *partialFile
+	if c.cacheDir != "" {
+		var err error
+		partial, err = openResume(ctx, c.cacheDir, r)
+		if errors.Is(err, errResumeBusy) {
+			return err
+		}
+		if ctx.Err() != nil && partial == nil {
+			return ctx.Err()
+		}
+	}
+	if partial != nil {
+		defer partial.close(true)
+		d.f = partial.file
+		if err := d.restore(ctx); err != nil {
+			_ = partial.close(ctx.Err() != nil)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			partial = nil
+			d.digest.Reset()
+			d.written = 0
+		}
+	}
+	if partial == nil {
+		f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return errWrite
+		}
+		d.f = f
+	}
+	var err error
+	if d.written < r.Size {
+		err = c.fetch(ctx, d, urls)
+	}
+	if partial == nil {
+		if closeErr := d.f.Close(); closeErr != nil && err == nil {
+			err = errWrite
+		}
+	} else if err != nil || ctx.Err() != nil {
+		_ = partial.close(!errors.Is(err, errDamaged) && d.written > 0)
+	} else {
+		if err = partial.finish(dest); err != nil {
+			return errWrite
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	if progress != nil {
+		progress(r.Size, r.Size)
+	}
+	return nil
+}
+
+func (c *Client) fetch(ctx context.Context, d *downloadSink, urls [2]string) error {
+	budget := probeBudget{left: min(maxProbeWaste, max(3*sampleBytes, d.release.Size/10))}
+	if c.direct == nil {
+		return c.downloadPair(ctx, c.http, d, urls, &budget)
+	}
+	proxy, stop := withSubBudget(ctx, 5*time.Minute, true)
+	proxyBudget := budget
+	err := c.downloadPair(proxy, c.http, d, urls, &proxyBudget)
+	stop()
+	if err != nil && err != errWrite && ctx.Err() == nil {
+		prefix := d.written
+		err = c.downloadPair(ctx, c.direct, d, urls, &budget)
+		// Direct access can be unavailable even when the proxy is making
+		// slow progress. Give that working path a final chance to finish.
+		if err != nil && err != errWrite && prefix > 0 && d.written == prefix && ctx.Err() == nil {
+			return c.downloadPair(ctx, c.http, d, urls, &proxyBudget)
+		}
+	}
+	return err
+}

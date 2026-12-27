@@ -1,6 +1,6 @@
 {
   "name": "youyu",
-  "version": "2.4.6",
+  "version": "2.4.7",
   "private": true,
   "author": "Fishknowsss",
   "license": "GPL-3.0-only",
@@ -39,6 +39,7 @@
     "site:deploy:cf": "wrangler deploy --config cloudflare/youyu-site/wrangler.toml",
     "dist:desktop": "node scripts/desktop.mjs release",
     "release:verify": "node scripts/release-sha256-manifest.mjs --verify",
+    "test:update:archive": "node scripts/check-update-deltas.mjs",
     "release:archive": "node scripts/archive-release.mjs",
     "release:network:preflight": "node scripts/verify-remote-release.mjs --preflight",
     "release:verify:remote": "node scripts/verify-remote-release.mjs",

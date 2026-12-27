@@ -322,6 +322,7 @@ export async function verifyRemoteRelease({
   version = packageJson.version,
   root = process.cwd(),
   archive = false,
+  site = false,
   dependencies = {}
 } = {}) {
   assertVersion(version);
@@ -386,6 +387,22 @@ export async function verifyRemoteRelease({
         retryIntervalMs,
         retryTimeoutMs
       });
+    }
+    // Publishing the seven release assets precedes the website rollout.
+    if (site && !legacyRelease(version)) {
+      for (const feed of edgeLatestFeeds) {
+        const { delta } = JSON.parse(await readFile(join(remoteDirectory, feed), 'utf8'));
+        if (!delta) continue;
+        const file = delta.sha256 + '.yyd';
+        for (const [i, origin] of ['https://youyu.fishknowsss.com', 'https://fishknowsss.github.io/YouYu'].entries()) {
+          const path = join(temporaryDirectory, i + '-' + file);
+          await downloadAsset(origin + '/updates/' + file, path, delta.size);
+          const bytes = await readFile(path);
+          if (bytes.length !== delta.size || createHash('sha256').update(bytes).digest('hex') !== delta.sha256)
+            throw new Error('Delta mismatch: ' + origin + '/' + file);
+          console.log('Verified', origin, feed, delta.from, '→', version, delta.size);
+        }
+      }
     }
     if (legacyRelease(version))
       for (const name of expectedChannelAssets) {
@@ -613,7 +630,11 @@ async function run() {
   }
   const versionIndex = process.argv.indexOf('--version');
   const version = versionIndex >= 0 ? process.argv[versionIndex + 1] : packageJson.version;
-  await verifyRemoteRelease({ version, archive: process.argv.includes('--archive') });
+  await verifyRemoteRelease({
+    version,
+    archive: process.argv.includes('--archive'),
+    site: process.argv.includes('--site')
+  });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await run();

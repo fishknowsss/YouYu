@@ -85,11 +85,12 @@ export function updatePresentation(update: AppUpdateSnapshot, busy: boolean, ope
     label = confirming ? '确认中' : '检查中';
     progressValueText = text;
   } else if (ready) {
-    label = '安装';
+    const resume = update.status === 'available' && update.canResume;
+    label = resume ? '继续' : '安装';
     text =
       update.status === 'available'
         ? version
-          ? '可更新至 ' + version
+          ? (resume ? '可继续更新至 ' : '可更新至 ') + version
           : '发现更新'
         : formatUpdateUserMessage(update) || '已下载 ' + (version || '新版本');
   } else if (failed) {

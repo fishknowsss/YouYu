@@ -88,5 +88,6 @@ export function verifyRemoteRelease(options?: {
   version?: string;
   root?: string;
   archive?: boolean;
+  site?: boolean;
   dependencies?: RemoteReleaseVerificationDependencies;
 }): Promise<{ version: string; assetCount: number; manifestAssetCount: number }>;

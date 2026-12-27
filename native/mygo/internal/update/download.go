@@ -2,7 +2,6 @@ package update
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -10,13 +9,16 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 )
 
 const (
 	sampleBytes        = 192 << 10
+	readBytes          = 32 << 10
+	maxProbes          = 6
+	maxProbeWaste      = 2 << 20
+	proxySlowWindows   = 7
 	slowBytesPerSecond = 1 << 20
 )
 
@@ -25,6 +27,7 @@ var (
 	errDownloadTimeout = errors.New("下载更新超时，请稍后重试")
 	errWrite           = errors.New("无法写入更新目录")
 	errInterrupted     = errors.New("更新下载中断，请重试")
+	errProxySlow       = errors.New("代理下载持续低速")
 )
 
 // File owns a private temporary directory until handed to the installer.
@@ -91,7 +94,7 @@ func (s *stream) events() <-chan chunk {
 
 // Each body has its own cancellation. The coordinator alone writes the file,
 // advances its hash and reports progress, including when two sources overlap.
-func (c *Client) startStream(ctx context.Context, wg *sync.WaitGroup, client *http.Client, index int, addr string, offset, total int64) *stream {
+func (c *Client) startStream(ctx context.Context, wg *sync.WaitGroup, client *http.Client, index int, addr string, offset, total int64, probe bool) *stream {
 	ctx, cancel := context.WithCancel(ctx)
 	s := &stream{index, cancel, make(chan chunk)}
 	wg.Go(func() {
@@ -103,7 +106,7 @@ func (c *Client) startStream(ctx context.Context, wg *sync.WaitGroup, client *ht
 		}
 		timer := time.AfterFunc(min(timeout, c.stallTimeout), cancel)
 		defer timer.Stop()
-		err := s.read(ctx, client, addr, offset, total, func() { timer.Reset(c.stallTimeout) })
+		err := s.read(ctx, client, addr, offset, total, probe, func() { timer.Reset(c.stallTimeout) })
 		select {
 		case s.chunks <- chunk{err: err}:
 		case <-ctx.Done():
@@ -112,7 +115,7 @@ func (c *Client) startStream(ctx context.Context, wg *sync.WaitGroup, client *ht
 	return s
 }
 
-func (s *stream) read(ctx context.Context, client *http.Client, addr string, offset, total int64, touch func()) error {
+func (s *stream) read(ctx context.Context, client *http.Client, addr string, offset, total int64, probe bool, touch func()) error {
 	res, err := doGet(ctx, client, addr, offset)
 	if err != nil {
 		return err
@@ -123,6 +126,11 @@ func (s *stream) read(ctx context.Context, client *http.Client, addr string, off
 			return errDamaged
 		}
 	} else {
+		// An ignored Range may restart a failed transfer, but must never
+		// replace a working prefix during a speculative comparison.
+		if probe && offset != 0 {
+			return errDamaged
+		}
 		offset = 0
 	}
 	encoding := res.Header.Get("Content-Encoding")
@@ -139,7 +147,7 @@ func (s *stream) read(ctx context.Context, client *http.Client, addr string, off
 		}
 	}
 	// An unbuffered send hands off one buffer while the next read fills the other.
-	var buffers [2][32 << 10]byte
+	var buffers [2][readBytes]byte
 	for i := 0; ; i++ {
 		buf := buffers[i%2][:]
 		n, readErr := res.Body.Read(buf)
@@ -158,27 +166,84 @@ func (s *stream) read(ctx context.Context, client *http.Client, addr string, off
 	}
 }
 
-// A sample is useful only if the initial source is stalling or would take
-// several more seconds. A fast or nearly finished download stays single-source.
 type rateWindow struct {
 	start, lastByte time.Time
 	offset          int64
+	behind          int
 }
 
-func (w *rateWindow) slow(now time.Time, d *downloadSink, delay time.Duration) bool {
-	if d.written >= d.release.Size {
+func missesDeadline(now, deadline time.Time, remaining, rate float64) bool {
+	return !deadline.IsZero() && remaining > 1.25*rate*deadline.Sub(now).Seconds()
+}
+
+// Sample entire windows, including quiet intervals. Repeatedly missing the
+// remaining proxy budget calls for recovery, not a single slow TCP ramp-up.
+func (w *rateWindow) slow(now time.Time, d *downloadSink, delay time.Duration, proxyDeadline time.Time) bool {
+	remaining := float64(d.release.Size - d.written)
+	if remaining <= 0 {
 		return false
-	}
-	if now.Sub(w.lastByte) >= delay {
-		return true
 	}
 	elapsed := now.Sub(w.start)
+	idle := now.Sub(w.lastByte) >= delay
 	if elapsed < 2*delay {
+		return idle
+	}
+	rate := float64(max(0, d.written-w.offset)) / elapsed.Seconds()
+	w.start, w.offset = now, d.written
+	slow := rate < slowBytesPerSecond && remaining > 4*rate
+	if slow && missesDeadline(now, proxyDeadline, remaining, rate) {
+		w.behind++
+	} else {
+		w.behind = 0
+	}
+	return idle || slow
+}
+
+// One budget per path, shared across recovery attempts. Account for up to
+// one final partial sample and one buffer in flight in each reader.
+type probeBudget struct {
+	last               time.Time
+	left, spent, limit int64
+	attempts, misses   int
+}
+
+func (p *probeBudget) begin(now time.Time, delay time.Duration, stalled bool) bool {
+	cooldown := delay * (4 << min(p.misses, 4))
+	if stalled {
+		cooldown = 2 * delay
+	}
+	if p.attempts >= maxProbes || p.left < sampleBytes+2*readBytes || now.Sub(p.last) < cooldown {
 		return false
 	}
-	rate := float64(d.written-w.offset) / elapsed.Seconds()
-	w.start, w.offset = now, d.written
-	return rate < slowBytesPerSecond && float64(d.release.Size-d.written) > rate*4
+	p.last = now
+	p.attempts++
+	p.left -= 2 * readBytes
+	// Keep enough for later comparisons even on small delta transfers.
+	p.spent, p.limit = 0, max(sampleBytes, p.left/3)
+	return true
+}
+
+func (p *probeBudget) spend(n int) bool {
+	p.left -= int64(n)
+	p.spent += int64(n)
+	return p.spent < p.limit
+}
+
+func (p *probeBudget) overdue(now, deadline time.Time, delay time.Duration, remaining int64) bool {
+	elapsed := now.Sub(p.last)
+	if elapsed < proxySlowWindows*delay {
+		return false
+	}
+	return missesDeadline(now, deadline, float64(remaining), float64(p.spent)/elapsed.Seconds())
+}
+
+func (p *probeBudget) finish(won bool) {
+	p.last = time.Now()
+	if won {
+		p.misses = 0
+	} else {
+		p.misses++
+	}
 }
 
 // The second connection may spend longer on DNS/TLS but transfer much faster.
@@ -196,7 +261,7 @@ func (p *comparison) compare(part chunk, written, total int64) (chunk, bool) {
 	}
 	end := part.offset + int64(len(part.data))
 	if p.data == nil {
-		p.data = make([]byte, 0, sampleBytes+(32<<10))
+		p.data = make([]byte, 0, sampleBytes+readBytes)
 	}
 	if len(p.data) == 0 {
 		p.offset = part.offset
@@ -253,51 +318,80 @@ func (d *downloadSink) consume(part chunk) error {
 	return nil
 }
 
-func (c *Client) receive(ctx context.Context, client *http.Client, d *downloadSink, urls [2]string, index int, probe bool) (int, error) {
+func (c *Client) receive(ctx context.Context, client *http.Client, d *downloadSink, urls [2]string, index int, budget *probeBudget) (int, error) {
 	var wg sync.WaitGroup
 	ctx, cancel := context.WithCancel(ctx)
 	defer func() { cancel(); wg.Wait() }()
-	start := func(i int) *stream {
-		return c.startStream(ctx, &wg, client, i, urls[i], d.written, d.release.Size)
+	start := func(i int, probe bool) *stream {
+		return c.startStream(ctx, &wg, client, i, urls[i], d.written, d.release.Size, probe)
 	}
-	active := start(index)
-	var trial comparison
+	active := start(index, false)
 	var spare *stream
-	now := time.Now()
-	window := rateWindow{now, now, d.written}
-	var tick <-chan time.Time
-	if probe {
-		ticker := time.NewTicker(max(time.Millisecond, c.fallbackDelay/4))
-		defer ticker.Stop()
-		tick = ticker.C
+	var trial comparison
+	var proxyDeadline time.Time
+	if c.direct != nil && client == c.http {
+		proxyDeadline, _ = ctx.Deadline()
 	}
+	var window rateWindow
+	resetWindow := func() {
+		now := time.Now()
+		window = rateWindow{start: now, lastByte: now, offset: d.written}
+	}
+	resetWindow()
+	reject := func() {
+		spare.cancel()
+		spare = nil
+		budget.finish(false)
+	}
+	promote := func() {
+		active.cancel()
+		active, spare = spare, nil
+		budget.finish(true)
+		resetWindow()
+	}
+	delay := max(c.fallbackDelay, time.Millisecond)
+	ticker := time.NewTicker(max(time.Millisecond, delay/4))
+	defer ticker.Stop()
 	for {
 		var part chunk
 		var ok bool
 		select {
 		case <-ctx.Done():
 			return active.index, ctx.Err()
-		case now := <-tick:
-			if window.slow(now, d, c.fallbackDelay) {
-				tick = nil
-				spare = start(1 - index)
+		case now := <-ticker.C:
+			slow := window.slow(now, d, delay, proxyDeadline)
+			if slow && window.behind >= proxySlowWindows && budget.attempts > 0 {
+				if spare == nil || budget.overdue(now, proxyDeadline, delay, d.release.Size-d.written) {
+					return active.index, errProxySlow
+				}
+			}
+			if spare != nil {
+				if now.Sub(budget.last) >= 2*c.stallTimeout {
+					reject()
+				}
+				continue
+			}
+			if slow && budget.begin(now, delay, now.Sub(window.lastByte) >= delay) {
+				trial = comparison{data: trial.data[:0]}
+				spare = start(1-active.index, true)
 			}
 			continue
 		case part, ok = <-spare.events():
-			if ok {
-				var decided bool
-				part, decided = trial.compare(part, d.written, d.release.Size)
-				if !decided {
-					continue
-				}
-			}
-			if !ok || part.data == nil {
-				spare.cancel()
-				spare = nil
+			if !ok || part.err != nil {
+				reject()
 				continue
 			}
-			active.cancel()
-			active, spare = spare, nil
+			canContinue := budget.spend(len(part.data))
+			var decided bool
+			part, decided = trial.compare(part, d.written, d.release.Size)
+			if !decided && canContinue {
+				continue
+			}
+			if part.data == nil {
+				reject()
+				continue
+			}
+			promote()
 		case part, ok = <-active.events():
 		}
 		if ctx.Err() != nil {
@@ -307,10 +401,10 @@ func (c *Client) receive(ctx context.Context, client *http.Client, d *downloadSi
 			part.err = context.DeadlineExceeded
 		}
 		err := d.consume(part)
-		// An in-flight alternative can continue immediately when the first
-		// connection drops, even if its sample is not yet complete.
+		// If the current stream dies mid-comparison, keep the alternative
+		// and its partial sample rather than paying for another handshake.
 		if spare != nil && (err == errDownloadTimeout || err == errInterrupted) {
-			active, spare = spare, nil
+			promote()
 			if len(trial.data) > 0 {
 				if err := d.consume(chunk{offset: trial.offset, data: trial.data}); err != nil {
 					return active.index, err
@@ -325,9 +419,8 @@ func (c *Client) receive(ctx context.Context, client *http.Client, d *downloadSi
 	}
 }
 
-func (c *Client) downloadPair(ctx context.Context, client *http.Client, d *downloadSink) error {
+func (c *Client) downloadPair(ctx context.Context, client *http.Client, d *downloadSink, urls [2]string, budget *probeBudget) error {
 	r := d.release
-	urls := [2]string{downloadMirror + "/v" + r.Version + "/" + r.Filename(), r.URL}
 	index := 0
 	var failed [2]bool
 	var err error
@@ -337,7 +430,10 @@ func (c *Client) downloadPair(ctx context.Context, client *http.Client, d *downl
 		}
 		before := d.written
 		var source int
-		source, err = c.receive(ctx, client, d, urls, index, attempt == 0)
+		source, err = c.receive(ctx, client, d, urls, index, budget)
+		if err == errProxySlow {
+			return errDownloadTimeout
+		}
 		if err == nil || err == errWrite || ctx.Err() != nil {
 			return err
 		}
@@ -366,59 +462,4 @@ func (c *Client) downloadPair(ctx context.Context, client *http.Client, d *downl
 		}
 	}
 	return err
-}
-
-// Download accepts only a verified offer. Staging cannot begin until the exact
-// signed length and full-file digest have been checked, even after resuming.
-func (c *Client) Download(ctx context.Context, offer Offer, progress func(int64, int64)) (*File, error) {
-	r := offer.release
-	if !r.Authentic(c.publicKey, c.target) {
-		return nil, errors.New("没有可用的更新")
-	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	dir, err := os.MkdirTemp("", "YouYu-update-")
-	if err != nil {
-		return nil, errors.New("无法创建更新目录")
-	}
-	dest := &File{Path: filepath.Join(dir, r.Filename()), dir: dir}
-	keep := false
-	defer func() {
-		if !keep {
-			_ = dest.Remove()
-		}
-	}()
-	f, err := os.OpenFile(dest.Path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return nil, errWrite
-	}
-	d := &downloadSink{f: f, digest: sha256.New(), release: r, report: progress}
-	if c.direct == nil {
-		err = c.downloadPair(ctx, c.http, d)
-	} else {
-		// Keep the proxy first, but reserve time for direct recovery if both
-		// proxied routes deliver too little data to finish before the deadline.
-		proxy, stop := withSubBudget(ctx, 5*time.Minute, true)
-		err = c.downloadPair(proxy, c.http, d)
-		stop()
-		if err != nil && err != errWrite && ctx.Err() == nil {
-			err = c.downloadPair(ctx, c.direct, d)
-		}
-	}
-	closeErr := f.Close()
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if err != nil {
-		return nil, err
-	}
-	if closeErr != nil {
-		return nil, errWrite
-	}
-	if progress != nil {
-		progress(r.Size, r.Size)
-	}
-	keep = true
-	return dest, nil
 }

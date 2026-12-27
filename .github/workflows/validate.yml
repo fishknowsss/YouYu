@@ -2,6 +2,11 @@ name: Validate
 
 on:
   workflow_dispatch:
+    inputs:
+      retain_delta:
+        description: Keep unsigned delta samples for a one-day transport test
+        type: boolean
+        default: false
   pull_request:
   push:
     branches: [main]
@@ -238,3 +243,31 @@ jobs:
       - name: Verify Mac tunnel caller identity
         if: matrix.lane == 'dist' && runner.os == 'macOS'
         run: bash scripts/prepare-mac-tunnel-test.sh
+      - name: Rehearse incremental updates from the latest signed release
+        id: delta
+        if: matrix.lane == 'dist' && github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [ "$previous" = "v$(node -p "require('./package.json').version")" ]; then
+            echo "The checked version is already the current release."
+            exit 0
+          fi
+          target=windows-x64
+          if [ "$RUNNER_OS" = macOS ]; then target=mac-arm64; fi
+          YOUYU_DELTA_FROM="${previous#v}" node scripts/update-deltas.mjs "$target"
+          if [ "${{ inputs.retain_delta }}" = true ]; then
+            mv "out/desktop/$target/update.yyd" "$target-sample.yyd"
+            echo "sample=$target-sample.yyd" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Keep requested test sample for network checks
+        if: steps.delta.outputs.sample != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          path: ${{ steps.delta.outputs.sample }}
+          if-no-files-found: error
+          archive: false
+          retention-days: 1

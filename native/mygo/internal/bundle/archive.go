@@ -35,19 +35,25 @@ func PackLevel(dir, target, version string, level int, w io.Writer) (err error) 
 	if err != nil {
 		return err
 	}
-	tw := tar.NewWriter(gz)
-	defer func() { err = errors.Join(err, tw.Close(), gz.Close()) }()
-	return fs.WalkDir(root.FS(), ".", func(n string, e fs.DirEntry, err error) error {
-		if err != nil || e.IsDir() {
-			return err
-		}
-		info, err := e.Info()
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return errors.New("意外的安装文件类型")
-		}
+	defer func() { err = errors.Join(err, gz.Close()) }()
+	return writeTar(root, target, version, false, gz)
+}
+
+// InstalledTar reproduces the build's canonical byte stream from the installed
+// product only. Never include user data or parse an executable in the updater.
+func InstalledTar(dir, target, version string, w io.Writer) error {
+	root, err := openBundle(dir, target)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return writeTar(root, target, version, true, w)
+}
+
+func writeTar(root *os.Root, target, version string, ignoreShell bool, w io.Writer) (err error) {
+	tw := tar.NewWriter(w)
+	defer func() { err = errors.Join(err, tw.Close()) }()
+	_, err = walkLayout(root.FS(), target, version, ignoreShell, func(n string, size int64) error {
 		name := n
 		if target == Mac {
 			name = "YouYu.app/" + n
@@ -56,7 +62,7 @@ func PackLevel(dir, target, version string, level int, w io.Writer) (err error) 
 		if executable(target, n) {
 			mode = 0755
 		}
-		if err = tw.WriteHeader(&tar.Header{Name: name, Size: info.Size(), Mode: mode, Typeflag: tar.TypeReg}); err != nil {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Size: size, Mode: mode, Typeflag: tar.TypeReg}); err != nil {
 			return err
 		}
 		f, err := root.Open(n)
@@ -67,6 +73,7 @@ func PackLevel(dir, target, version string, level int, w io.Writer) (err error) 
 		_, err = io.Copy(tw, f)
 		return err
 	})
+	return err
 }
 
 // Extract accepts an empty, private staging directory. The caller owns it and

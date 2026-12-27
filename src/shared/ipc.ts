@@ -334,6 +334,7 @@ export type AppUpdateSnapshot = {
   availableVersion?: string;
   downloadedVersion?: string;
   percent?: number;
+  canResume?: boolean;
   downloadPhase?: AppUpdateDownloadPhase;
   transferredBytes?: number;
   totalBytes?: number;

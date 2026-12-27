@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { syncSiteDeltas } from './update-deltas.mjs';
 import { listAssets, releaseSha256ManifestName, verifyReleaseSha256Manifest } from './release-sha256-manifest.mjs';
 
 export async function syncLegacyMacFeed(releaseDir, targetPath, releasedAt = new Date().toISOString()) {
@@ -139,6 +140,12 @@ async function run() {
     releaseDir,
     archiveRoot: join(root, 'release-archive'),
     version: packageJson.version
+  });
+  await syncSiteDeltas({
+    version: packageJson.version,
+    releaseDir: result.archiveDirectory,
+    archiveRoot: join(root, 'release-archive'),
+    directory: join(root, 'docs/updates')
   });
   await syncLegacyMacFeed(releaseDir, join(root, 'docs/mac/latest-mac-arm64.json'));
   console.log(

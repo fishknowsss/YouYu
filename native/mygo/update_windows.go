@@ -11,6 +11,14 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/update"
 )
 
+func currentApp() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Dir(exe), nil
+}
+
 func canApplyUpdate() bool       { return install.IsInstalled() }
 func confirmInstallation() error { return install.ConfirmWindows(productVersion) }
 

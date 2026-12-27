@@ -27,3 +27,8 @@
 
 /*.html
   Cache-Control: public, max-age=300, must-revalidate
+
+/updates/*
+  Cache-Control: public, max-age=31536000, immutable
+  Content-Type: application/octet-stream
+  X-Content-Type-Options: nosniff

@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs';
 import { copyFile, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { preparedDeltas } from './update-deltas.mjs';
 import { desktopFiles, processFeeds, sourceAsset } from './desktop-release.mjs';
 
 export const releaseSha256ManifestName = 'SHA256SUMS.txt';
@@ -64,7 +65,7 @@ async function digestFile(releaseDir, name) {
 }
 
 // Read each payload once. The same digest feeds the desktop signatures and SHA256SUMS.
-async function processManifest({ releaseDir, version, publicKey, signingKey, expectedSource, tunnel }, create) {
+async function processManifest({ releaseDir, version, publicKey, signingKey, expectedSource, tunnel, deltas }, create) {
   const signing = Boolean(signingKey);
   if (signing && (!create || legacyRelease(version))) throw new Error('只能签署新桌面版');
   const expected = await listAssets(releaseDir, version, signing);
@@ -93,7 +94,7 @@ async function processManifest({ releaseDir, version, publicKey, signingKey, exp
   if (!legacyRelease(version)) {
     if (expectedSource && digests.get(sourceAsset(version)).sha256 !== expectedSource)
       throw new Error('构建记录与对应源码不符');
-    const feeds = processFeeds({ version, digests, signingKey, publicKey, tunnel });
+    const feeds = processFeeds({ version, digests, signingKey, publicKey, tunnel, deltas });
     for (const [name, data] of feeds) {
       await writeFile(join(releaseDir, name), data, { flag: 'wx' });
       digests.set(name, { sha256: createHash('sha256').update(data).digest('hex') });
@@ -157,7 +158,10 @@ async function run() {
     const expectedSource = await combine({ directory: resolve('out/desktop'), version, releaseDir });
     const { tunnel } = JSON.parse(await readFile(resolve('out/desktop/mac-arm64/YouYu.json'), 'utf8'));
     if (!tunnel) throw new Error('缺少 TUN 构建记录');
-    result = await createReleaseSha256Manifest({ releaseDir, version, signingKey, expectedSource, tunnel });
+    const deltas = process.argv.includes('--deltas')
+      ? await preparedDeltas(resolve('out/desktop'), version)
+      : undefined;
+    result = await createReleaseSha256Manifest({ releaseDir, version, signingKey, expectedSource, tunnel, deltas });
   } else result = await verifyReleaseSha256Manifest({ releaseDir, version });
   console.log(basename(result.manifestPath) + ': ' + result.assetCount + ' assets');
 }

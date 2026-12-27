@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -120,6 +122,7 @@ func startUpdateScheduler() {
 }
 
 type updateClient interface {
+	CanResume(update.Offer) bool
 	Check(ctx context.Context, current string) (*update.Offer, error)
 	Download(ctx context.Context, offer update.Offer, progress func(int64, int64)) (*update.File, error)
 	Close()
@@ -127,7 +130,12 @@ type updateClient interface {
 
 var (
 	newUpdateClient = func(key, target string, port int) updateClient {
-		return update.New(key, target, port)
+		dir, _ := currentApp()
+		var cache string
+		if root, err := os.UserCacheDir(); err == nil && filepath.IsAbs(root) {
+			cache = filepath.Join(root, "YouYu", "updates-v1")
+		}
+		return update.New(key, target, port).ForInstallation(productVersion, dir, cache)
 	}
 	canApplyUpdateFn      = canApplyUpdate
 	confirmInstallationFn = confirmInstallation
@@ -241,6 +249,7 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 		} else {
 			state.Status = "available"
 			state.AvailableVersion = offer.Release().Version
+			state.CanResume = client.CanResume(*offer)
 		}
 		setUpdate(state)
 		return nil
@@ -263,6 +272,9 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 	state.Status = "downloading"
 	state.AvailableVersion = r.Version
 	state.Total = r.Size
+	state.DownloadPhase = "downloading"
+	state.CanResume = false
+	state.BytesPerSecond = 0
 	state.Transferred = 0
 	state.Percent = 0
 	state.Message = ""
@@ -272,6 +284,37 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 	handOff = true
 	go runInstallUpdate(bgCtx, finish, key, channel, mixedPort, offer, state)
 	return nil
+}
+
+// The first sample can be a restored prefix. Only measure subsequent
+// network bytes, and start a new interval on full-package fallback.
+type transferMeter struct {
+	at           time.Time
+	start, total int64
+}
+
+func (m *transferMeter) apply(state *desktopUpdateState, n, total, full int64, now time.Time) {
+	if total <= 0 {
+		return
+	}
+	if m.total != total {
+		state.BytesPerSecond = 0
+		if m.total != 0 && total == full {
+			state.DownloadPhase = "full-download"
+		} else {
+			state.DownloadPhase = "downloading"
+		}
+		*m = transferMeter{now, n, total}
+	} else if elapsed := now.Sub(m.at); elapsed >= time.Second {
+		state.BytesPerSecond = float64(max(0, n-m.start)) / elapsed.Seconds()
+		m.start, m.at = n, now
+	}
+	state.Transferred, state.Total = n, total
+	state.Percent = float64(n) * 100 / float64(total)
+	if n == total {
+		state.DownloadPhase = "verifying"
+		state.BytesPerSecond = 0
+	}
 }
 
 func runInstallUpdate(ctx context.Context, finish func(), key, channel string, mixedPort int, offer update.Offer, state desktopUpdateState) {
@@ -295,11 +338,9 @@ func runInstallUpdate(ctx context.Context, finish func(), key, channel string, m
 	client := newUpdateClient(key, channel, mixedPort)
 	defer client.Close()
 
+	var meter transferMeter
 	file, err := client.Download(ctx, offer, func(n, total int64) {
-		state.Transferred = n
-		if total > 0 {
-			state.Percent = float64(n) * 100 / float64(total)
-		}
+		meter.apply(&state, n, total, r.Size, time.Now())
 		setUpdate(state)
 	})
 	if err != nil {

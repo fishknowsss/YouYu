@@ -48,6 +48,8 @@ func (f *fakeUpdateClient) Download(ctx context.Context, offer update.Offer, pro
 	return nil, errors.New("not configured")
 }
 
+func (f *fakeUpdateClient) CanResume(update.Offer) bool { return false }
+
 func (f *fakeUpdateClient) Close() {}
 
 func makeSignedTestOffer(t *testing.T, version string, size int64) (string, *update.Offer) {
@@ -580,5 +582,27 @@ func TestQuitBeforeUpdateCancellationRegistration(t *testing.T) {
 func TestInstallTimeoutAllowsSteadySlowDownloads(t *testing.T) {
 	if installTimeout(4096) != 5*time.Minute || installTimeout(34<<20) < 12*time.Minute || installTimeout(128<<20) > 15*time.Minute {
 		t.Fatal("update time budget should scale with payload size and remain bounded")
+	}
+}
+
+func TestRestoredPrefixDoesNotInflateTransferRate(t *testing.T) {
+	var m transferMeter
+	var st desktopUpdateState
+	now := time.Now()
+	m.apply(&st, 5000, 10000, 50000, now)
+	if st.BytesPerSecond != 0 || st.Percent != 50 {
+		t.Fatal(st)
+	}
+	m.apply(&st, 6000, 10000, 50000, now.Add(time.Second))
+	if st.BytesPerSecond != 1000 {
+		t.Fatal(st)
+	}
+	m.apply(&st, 10000, 10000, 50000, now.Add(2*time.Second))
+	if st.DownloadPhase != "verifying" || st.BytesPerSecond != 0 {
+		t.Fatal(st)
+	}
+	m.apply(&st, 500, 50000, 50000, now.Add(3*time.Second))
+	if st.DownloadPhase != "full-download" || st.Percent != 1 || st.BytesPerSecond != 0 {
+		t.Fatal(st)
 	}
 }

@@ -115,3 +115,102 @@ it('binds one Windows installer and one Mac app to a single release and keeps v1
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it('binds optional delta metadata to a verified release without changing the v2 signature', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'youyu-sign-delta-'));
+  const root = join(tmp, 'release');
+  await mkdir(root);
+  try {
+    const { privateKey, publicKey: key } = generateKeyPairSync('ed25519');
+    const publicKey = key.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64');
+    const version = '2.4.7',
+      from = '2.4.6';
+    const full = 'YouYu-2.4.7-x64.exe';
+    const files = [
+      full,
+      'YouYu-2.4.7-arm64.dmg',
+      'YouYu-2.4.7-arm64-update.tar.gz',
+      'YouYu-2.4.7-Mihomo-v' + manifest.version + '-source.tar.gz'
+    ];
+    for (const f of files) await writeFile(join(root, f), f);
+    const patch = Buffer.from('patch');
+    const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
+    const deltas = new Map([['windows-x64', { from, size: patch.length, sha256: sha(patch) }]]);
+    const options = { releaseDir: root, version, publicKey };
+    await createReleaseSha256Manifest({ ...options, signingKey: privateKey, deltas });
+    const filename = 'latest-windows-x64.json',
+      path = join(root, filename);
+    const feed = JSON.parse(await readFile(path, 'utf8'));
+    const signed = [
+      'YouYu Desktop Delta v1',
+      from,
+      version,
+      'windows-x64',
+      sha(full),
+      patch.length,
+      sha(patch),
+      ''
+    ].join('\n');
+    expect(verify(null, Buffer.from(signed), key, Buffer.from(feed.delta.signature, 'base64'))).toBe(true);
+    await verifyReleaseSha256Manifest(options);
+    const hits: string[] = [];
+    const assets = await Promise.all(
+      (await readdir(root)).map(async (name) => ({
+        name,
+        size: (await stat(join(root, name))).size,
+        browser_download_url: 'https://github.com/fishknowsss/YouYu/releases/download/v' + version + '/' + name
+      }))
+    );
+    await verifyRemoteRelease({
+      root: tmp,
+      version,
+      site: true,
+      archive: false,
+      dependencies: {
+        publicKey,
+        preflightReleaseCdn: async () => ({
+          httpCode: 206,
+          bytes: 12345,
+          bytesPerSecond: 999999,
+          route: 'fixture',
+          assetName: full
+        }),
+        downloadGitHubApiFile: async (_, dest) =>
+          writeFile(dest, JSON.stringify({ assets, tag_name: 'v' + version, draft: false, prerelease: false })),
+        downloadEdgeFile: async (url, dest) => copyFile(join(root, basename(new URL(url).pathname)), dest),
+        downloadLargeFile: async (url, dest) => {
+          if (url.endsWith('.yyd')) {
+            hits.push(url);
+            await writeFile(dest, patch);
+          } else await copyFile(join(root, basename(url)), dest);
+        }
+      }
+    });
+    expect(hits).toEqual(
+      ['https://youyu.fishknowsss.com', 'https://fishknowsss.github.io/YouYu'].map(
+        (x) => x + '/updates/' + sha(patch) + '.yyd'
+      )
+    );
+    const manifestPath = join(root, 'SHA256SUMS.txt');
+    const before = await readFile(manifestPath, 'utf8');
+    for (const change of [
+      { from: '2.4.4' },
+      { size: 3 },
+      { sha256: sha(full) },
+      { signature: feed.metadataSignature }
+    ]) {
+      const body = JSON.stringify({ ...feed, delta: { ...feed.delta, ...change } });
+      await writeFile(path, body);
+      await writeFile(
+        manifestPath,
+        before
+          .split('\n')
+          .map((line) => (line.endsWith('  ' + filename) ? sha(body) + '  ' + filename : line))
+          .join('\n')
+      );
+      await expect(verifyReleaseSha256Manifest(options)).rejects.toThrow(/签名|无效/);
+    }
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

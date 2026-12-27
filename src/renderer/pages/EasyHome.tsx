@@ -390,7 +390,7 @@ function EasyUpdateNotice({
           </button>
         ) : ready ? (
           <button className="wide-button" disabled={busy} onClick={onInstallUpdate}>
-            安装
+            {label}
           </button>
         ) : (
           <span className="easy-update-state">{installing ? '即将重启' : label}</span>

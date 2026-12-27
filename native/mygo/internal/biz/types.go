@@ -498,6 +498,9 @@ type AppUpdateSnapshot struct {
 	Percent          float64 `json:"percent,omitzero"`
 	Transferred      int64   `json:"transferredBytes,omitzero"`
 	Total            int64   `json:"totalBytes,omitzero"`
+	CanResume        bool    `json:"canResume,omitempty"`
+	DownloadPhase    string  `json:"downloadPhase,omitempty"`
+	BytesPerSecond   float64 `json:"bytesPerSecond,omitzero"`
 	CheckedAt        string  `json:"checkedAt,omitempty"`
 	Message          string  `json:"message,omitempty"`
 }

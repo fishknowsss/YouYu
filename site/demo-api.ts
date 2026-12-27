@@ -78,7 +78,7 @@ const demoBandwidthByNode: Record<string, number> = {
 export function createDevYouYuApi(
   options: {
     preset?: 'readme';
-    updateStatus?: 'installing' | 'rerouting';
+    updateStatus?: 'installing' | 'rerouting' | 'resume';
     liveTraffic?: boolean;
   } = {}
 ): YouYuApi {
@@ -190,7 +190,14 @@ export function createDevYouYuApi(
     snapshot = createReadmePreviewSnapshot(snapshot);
     demoConnections = createDemoConnections(snapshot.currentNode);
   }
-  if (options.updateStatus === 'installing') {
+  if (options.updateStatus === 'resume') {
+    snapshot.update = {
+      ...snapshot.update,
+      status: 'available',
+      availableVersion: __YOUYU_APP_VERSION__,
+      canResume: true
+    };
+  } else if (options.updateStatus === 'installing') {
     snapshot.update = {
       ...snapshot.update,
       status: 'installing',

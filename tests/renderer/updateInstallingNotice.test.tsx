@@ -40,6 +40,22 @@ describe('silent update installation notice', () => {
     }
   );
 
+  it.each([EasyInstallGapHarness, SettingsInstallGapHarness])(
+    'keeps interrupted downloads user-initiated and resumable on %s',
+    async (Surface) => {
+      const container = document.createElement('div');
+      document.body.append(container);
+      root = createRoot(container);
+      const snapshot = await createDevYouYuApi({ updateStatus: 'resume' }).getSnapshot();
+      await act(async () => root?.render(<Surface snapshot={snapshot} />));
+      expect(container.textContent).toContain('可继续更新至');
+      const button = findButton(container, '继续');
+      expect(button?.disabled).toBe(false);
+      await act(async () => button?.click());
+      expect(container.textContent).toContain('正在确认最新版');
+    }
+  );
+
   it('transitions smoothly from fast async installUpdate RPC through downloading patches to installing and native Go failures', async () => {
     const base = await createDevYouYuApi().getSnapshot();
     const initial: AppSnapshot = {

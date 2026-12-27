@@ -30,7 +30,49 @@ function canonical({ version, target, url, size, sha256 }) {
   return Buffer.from(['YouYu Desktop Update v2', version, target, url, String(size), sha256, ''].join('\n'));
 }
 
-export function processFeeds({ version, digests, signingKey, tunnel, publicKey: key = publicKey }) {
+// This signature is independent of v2 metadata and binds a patch to one
+// installed version and one authenticated output on a single platform.
+export function validBaseVersion(from, version) {
+  if (typeof from !== 'string' || !/^[1-9]\d{0,4}\.(?:0|[1-9]\d{0,4})\.(?:0|[1-9]\d{0,4})$/.test(from)) return false;
+  const parts = from.split('.').map(Number);
+  if (parts[0] < 2 || parts.some((n) => n > 65535)) return false;
+  const next = version.split('.').map(Number);
+  const diff = parts.findIndex((n, i) => n !== next[i]);
+  return diff >= 0 && parts[diff] < next[diff];
+}
+
+function deltaBytes({ version, target, sha256 }, delta) {
+  if (
+    !delta ||
+    !validBaseVersion(delta.from, version) ||
+    !Number.isSafeInteger(delta.size) ||
+    delta.size < 1 ||
+    delta.size > 16 * 1024 * 1024 ||
+    typeof delta.sha256 !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(delta.sha256)
+  )
+    throw new Error('增量更新描述无效');
+  return Buffer.from(
+    ['YouYu Desktop Delta v1', delta.from, version, target, sha256, delta.size, delta.sha256, ''].join('\n')
+  );
+}
+
+export function verifyBase(metadata, target, from, digest, key = publicKey) {
+  const url = desktopFiles(from).files.find((f) => f.target === target)?.url;
+  if (
+    !url ||
+    metadata?.url !== url ||
+    metadata.version !== from ||
+    metadata.target !== target ||
+    metadata.size !== digest.size ||
+    metadata.sha256 !== digest.sha256 ||
+    !verify(null, canonical(metadata), keyFromBase64(key), Buffer.from(metadata.metadataSignature, 'base64'))
+  ) {
+    throw new Error('旧版安装包验签失败');
+  }
+}
+
+export function processFeeds({ version, digests, signingKey, tunnel, publicKey: key = publicKey, deltas }) {
   const pub = keyFromBase64(key);
   if (signingKey && (signingKey.asymmetricKeyType !== 'ed25519' || !pub.equals(createPublicKey(signingKey))))
     throw new Error('私钥和内置更新公钥不匹配');
@@ -48,6 +90,14 @@ export function processFeeds({ version, digests, signingKey, tunnel, publicKey: 
     const legacy = target === 'mac-arm64' ? Buffer.from(sha256, 'hex') : null;
     if (signingKey) {
       metadata.metadataSignature = sign(null, bytes, signingKey).toString('base64');
+      const patch = deltas?.get(target);
+      if (patch) {
+        if (patch.size * 4 > size * 3) throw new Error('增量更新包过大');
+        metadata.delta = {
+          ...patch,
+          signature: sign(null, deltaBytes(metadata, patch), signingKey).toString('base64')
+        };
+      }
       if (legacy) {
         if (tunnel) {
           metadata.tunnelHost = tunnel.host;
@@ -67,6 +117,8 @@ export function processFeeds({ version, digests, signingKey, tunnel, publicKey: 
       if (
         Object.entries(metadata).some(([name, value]) => actual?.[name] !== value) ||
         !valid(bytes, actual.metadataSignature) ||
+        ('delta' in actual &&
+          (!valid(deltaBytes(metadata, actual.delta), actual.delta.signature) || actual.delta.size * 4 > size * 3)) ||
         (legacy &&
           ('tunnelHost' in actual || 'tunnelSignature' in actual || 'tunnelHelper' in actual) &&
           !valid(grant(actual), actual.tunnelSignature)) ||
