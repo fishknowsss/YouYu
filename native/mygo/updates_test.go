@@ -576,3 +576,9 @@ func TestQuitBeforeUpdateCancellationRegistration(t *testing.T) {
 		t.Error("quit missed the cancel handle", err)
 	}
 }
+
+func TestInstallTimeoutAllowsSteadySlowDownloads(t *testing.T) {
+	if installTimeout(4096) != 5*time.Minute || installTimeout(34<<20) < 12*time.Minute || installTimeout(128<<20) > 15*time.Minute {
+		t.Fatal("update time budget should scale with payload size and remain bounded")
+	}
+}

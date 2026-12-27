@@ -141,15 +141,22 @@ var (
 
 func manageUpdate(ctx context.Context, apply bool) error { return checkOrInstall(ctx, apply, false) }
 
+// Allow a slow but progressing connection (48 KiB/s) to finish. The downloader
+// separately detects idle connections, and quit still cancels the task.
+func installTimeout(size int64) time.Duration {
+	transfer := time.Duration(size/(48<<10)) * time.Second
+	return min(15*time.Minute, max(5*time.Minute, transfer+30*time.Second))
+}
+
 // Pair registration with closeForExit's cancellation under the same lock.
 // The caller holds updates.op until finish has released the cancel handle.
-func beginUpdateTask(parent context.Context) (context.Context, func(), error) {
+func beginUpdateTask(parent context.Context, timeout time.Duration) (context.Context, func(), error) {
 	updates.mu.Lock()
 	defer updates.mu.Unlock()
 	if core.quitPending.Load() || service.closing.Load() {
 		return nil, nil, errors.New("正在退出，请稍候")
 	}
-	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	updates.cancel = cancel
 	return ctx, func() {
 		cancel()
@@ -204,7 +211,7 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 	}
 
 	if !apply {
-		checkCtx, finish, err := beginUpdateTask(ctx)
+		checkCtx, finish, err := beginUpdateTask(ctx, 5*time.Minute)
 		if err != nil {
 			return err
 		}
@@ -247,12 +254,12 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 	}
 
 	// The window RPC may end during hibernation. Only the app owns installation.
-	bgCtx, finish, err := beginUpdateTask(context.Background())
+	offer := *updates.offer
+	r := offer.Release()
+	bgCtx, finish, err := beginUpdateTask(context.Background(), installTimeout(r.Size))
 	if err != nil {
 		return err
 	}
-	offer := *updates.offer
-	r := offer.Release()
 	state.Status = "downloading"
 	state.AvailableVersion = r.Version
 	state.Total = r.Size

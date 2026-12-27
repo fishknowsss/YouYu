@@ -5,7 +5,6 @@ package update
 import (
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -15,8 +14,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -31,9 +28,10 @@ const (
 	defaultCheckTotalTimeout     = 20 * time.Second
 	defaultMirrorCheckTimeout    = 5 * time.Second
 	defaultProxyCheckTimeout     = 6 * time.Second
-	defaultMirrorDownloadTimeout = 90 * time.Second
-	defaultProxyDownloadTimeout  = 150 * time.Second
+	defaultMirrorDownloadTimeout = 8 * time.Second
+	defaultProxyDownloadTimeout  = 4 * time.Second
 	defaultDownloadStallTimeout  = 15 * time.Second
+	defaultFallbackDelay         = 1200 * time.Millisecond
 )
 
 type Release struct {
@@ -100,6 +98,7 @@ type Client struct {
 	mirrorDownloadTimeout time.Duration
 	proxyDownloadTimeout  time.Duration
 	stallTimeout          time.Duration
+	fallbackDelay         time.Duration
 }
 
 func newTransport(proxy func(*http.Request) (*url.URL, error)) *http.Transport {
@@ -126,6 +125,7 @@ func New(key, target string, port int) *Client {
 		mirrorDownloadTimeout: defaultMirrorDownloadTimeout,
 		proxyDownloadTimeout:  defaultProxyDownloadTimeout,
 		stallTimeout:          defaultDownloadStallTimeout,
+		fallbackDelay:         defaultFallbackDelay,
 	}
 	if port > 0 && port <= 65535 {
 		proxyURL := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", port)}
@@ -175,21 +175,6 @@ func (c *Client) checkRoutes(mirrorURL, originURL string) []routeAttempt {
 	}
 }
 
-func (c *Client) downloadRoutes(mirrorURL, originURL string) []routeAttempt {
-	if c.direct != nil {
-		return []routeAttempt{
-			{client: c.http, url: mirrorURL, budget: c.mirrorDownloadTimeout},
-			{client: c.http, url: originURL, budget: c.proxyDownloadTimeout},
-			{client: c.direct, url: mirrorURL, budget: c.mirrorDownloadTimeout},
-			{client: c.direct, url: originURL, budget: 0},
-		}
-	}
-	return []routeAttempt{
-		{client: c.http, url: mirrorURL, budget: c.mirrorDownloadTimeout},
-		{client: c.http, url: originURL, budget: 0},
-	}
-}
-
 func withSubBudget(parent context.Context, capDuration time.Duration, hasNext bool) (context.Context, context.CancelFunc) {
 	if !hasNext && capDuration <= 0 {
 		return context.WithCancel(parent)
@@ -219,12 +204,15 @@ func withSubBudget(parent context.Context, capDuration time.Duration, hasNext bo
 	return context.WithCancel(parent)
 }
 
-func doGet(ctx context.Context, client *http.Client, addr string) (*http.Response, error) {
+func doGet(ctx context.Context, client *http.Client, addr string, offset int64) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
 	if err != nil {
 		return nil, errors.New("更新地址无效")
 	}
 	req.Header.Set("User-Agent", "YouYu Desktop")
+	if offset > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -232,7 +220,11 @@ func doGet(ctx context.Context, client *http.Client, addr string) (*http.Respons
 		}
 		return nil, errors.New("无法连接更新服务")
 	}
-	if res.StatusCode != http.StatusOK {
+	if offset > 0 && res.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		res.Body.Close()
+		return nil, errDamaged
+	}
+	if res.StatusCode != http.StatusOK && !(offset > 0 && res.StatusCode == http.StatusPartialContent) {
 		res.Body.Close()
 		return nil, errors.New("更新文件暂不可用")
 	}
@@ -258,7 +250,7 @@ func VerifyOffer(r Release, key, target, current string) (*Offer, error) {
 }
 
 func (c *Client) checkOnce(ctx context.Context, client *http.Client, addr, current string) (*Offer, error) {
-	res, err := doGet(ctx, client, addr)
+	res, err := doGet(ctx, client, addr, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -290,169 +282,63 @@ func (c *Client) Check(ctx context.Context, current string) (*Offer, error) {
 	feed := "latest-" + c.target + ".json"
 	routes := c.checkRoutes(downloadMirror+"/latest/"+feed, releases+"/latest/download/"+feed)
 	var lastErr error
-	for i, rt := range routes {
+	for len(routes) > 0 {
+		offer, err := c.checkPair(ctx, current, routes)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		attemptCtx, attemptCancel := withSubBudget(ctx, rt.budget, i < len(routes)-1)
-		offer, err := c.checkOnce(attemptCtx, rt.client, rt.url, current)
-		attemptCancel()
 		if err == nil {
 			return offer, nil
 		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			err = errors.New("连接更新服务超时")
-		}
 		lastErr = err
+		routes = routes[2:]
 	}
-	if lastErr == nil {
-		return nil, errors.New("无法连接更新服务")
+	if errors.Is(lastErr, context.DeadlineExceeded) {
+		lastErr = errors.New("连接更新服务超时")
 	}
 	return nil, lastErr
 }
 
-type progressWriter struct {
-	total, written int64
-	last           time.Time
-	report         func(int64, int64)
-}
-
-func (p *progressWriter) Write(b []byte) (int, error) {
-	p.written += int64(len(b))
-	if p.report != nil && p.written <= p.total && (p.written == p.total || time.Since(p.last) >= 150*time.Millisecond) {
-		p.last = time.Now()
-		p.report(p.written, p.total)
+// Only race sources on the same path. A live proxy gets both attempts before direct fallback.
+func (c *Client) checkPair(parent context.Context, current string, routes []routeAttempt) (*Offer, error) {
+	type result struct {
+		offer *Offer
+		err   error
 	}
-	return len(b), nil
-}
-
-type stallReader struct {
-	r       io.Reader
-	timeout time.Duration
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	timer   *time.Timer
-	stopped bool
-}
-
-func newStallReader(r io.Reader, timeout time.Duration, cancel context.CancelFunc) *stallReader {
-	sr := &stallReader{r: r, timeout: timeout, cancel: cancel}
-	if timeout > 0 && cancel != nil {
-		sr.timer = time.AfterFunc(timeout, cancel)
+	results := make(chan result, 2)
+	ctx, cancel := context.WithCancel(parent)
+	var wg sync.WaitGroup
+	defer func() { cancel(); wg.Wait() }()
+	start := func(i int) {
+		rt := routes[i]
+		wg.Go(func() {
+			attempt, stop := withSubBudget(ctx, rt.budget, i+1 < len(routes))
+			defer stop()
+			offer, err := c.checkOnce(attempt, rt.client, rt.url, current)
+			results <- result{offer, err}
+		})
 	}
-	return sr
-}
-
-func (s *stallReader) Read(p []byte) (int, error) {
-	n, err := s.r.Read(p)
-	if n > 0 && s.timer != nil {
-		s.mu.Lock()
-		if !s.stopped {
-			s.timer.Reset(s.timeout)
-		}
-		s.mu.Unlock()
-	}
-	return n, err
-}
-
-func (s *stallReader) Stop() {
-	if s.timer == nil {
-		return
-	}
-	s.mu.Lock()
-	s.stopped = true
-	s.timer.Stop()
-	s.mu.Unlock()
-}
-
-// File owns a private temporary directory until handed to the installer.
-type File struct {
-	Path string
-	dir  string
-}
-
-func (f *File) Remove() error { return os.RemoveAll(f.dir) }
-
-func (c *Client) downloadOnce(ctx context.Context, attemptCancel context.CancelFunc, client *http.Client, addr string, r Release, progress func(int64, int64)) (file *File, reported bool, err error) {
-	res, err := doGet(ctx, client, addr)
-	if err != nil {
-		return nil, false, err
-	}
-	defer res.Body.Close()
-	bad := errors.New("更新文件不完整或已损坏")
-	if res.ContentLength >= 0 && res.ContentLength != r.Size {
-		return nil, false, bad
-	}
-	dir, err := os.MkdirTemp("", "YouYu-update-")
-	if err != nil {
-		return nil, false, errors.New("无法创建更新目录")
-	}
-	dest := &File{Path: filepath.Join(dir, r.Filename()), dir: dir}
-	defer func() {
-		if err != nil {
-			_ = dest.Remove()
-		}
-	}()
-	f, err := os.OpenFile(dest.Path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return nil, false, errors.New("无法写入更新目录")
-	}
-	h := sha256.New()
-	wrappedProgress := func(n, total int64) {
-		reported = true
-		if progress != nil {
-			progress(n, total)
-		}
-	}
-	counter := progressWriter{total: r.Size, report: wrappedProgress}
-	sr := newStallReader(res.Body, c.stallTimeout, attemptCancel)
-	defer sr.Stop()
-	n, copyErr := io.Copy(io.MultiWriter(f, h, &counter), io.LimitReader(sr, r.Size+1))
-	writeErr := errors.Join(copyErr, f.Close())
-	if ctx.Err() != nil {
-		return nil, reported, ctx.Err()
-	}
-	if writeErr != nil || n != r.Size || hex.EncodeToString(h.Sum(nil)) != r.SHA256 {
-		return nil, reported, bad
-	}
-	return dest, reported, nil
-}
-
-// Download consumes an authenticated release returned by Check. The digest is
-// computed in the same pass as the write, before touching the active service.
-func (c *Client) Download(ctx context.Context, offer Offer, progress func(int64, int64)) (*File, error) {
-	r := offer.release
-	if r.Target != c.target || r.Size < 1 {
-		return nil, errors.New("没有可用的更新")
-	}
-	routes := c.downloadRoutes(downloadMirror+"/v"+r.Version+"/"+r.Filename(), r.URL)
-	var lastErr error
-	for i, rt := range routes {
-		if ctx.Err() != nil {
+	start(0)
+	timer := time.NewTimer(c.fallbackDelay)
+	defer timer.Stop()
+	pending := 1
+	delay := timer.C
+	for {
+		select {
+		case <-ctx.Done():
 			return nil, ctx.Err()
+		case res := <-results:
+			pending--
+			if res.err == nil || pending == 0 && delay == nil {
+				return res.offer, res.err
+			}
+			if pending > 0 {
+				continue
+			}
+		case <-delay:
 		}
-		attemptCtx, attemptCancel := withSubBudget(ctx, rt.budget, i < len(routes)-1)
-		file, reported, err := c.downloadOnce(attemptCtx, attemptCancel, rt.client, rt.url, r, progress)
-		attemptCancel()
-		if err == nil {
-			return file, nil
-		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if reported && progress != nil && i < len(routes)-1 {
-			progress(0, r.Size)
-		}
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			err = errors.New("下载更新超时，请稍后重试")
-		}
-		lastErr = err
+		delay = nil
+		start(1)
+		pending++
 	}
-	if lastErr == nil {
-		return nil, errors.New("无法连接更新服务")
-	}
-	return nil, lastErr
 }
