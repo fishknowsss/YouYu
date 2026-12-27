@@ -220,7 +220,7 @@ const results = await runPool(taskFactories, ci);
 const totalMs = performance.now() - startedAll;
 
 for (const item of results.sort((a, b) => b.ms - a.ms)) {
-  if (item.ok && (ciCore || ciDist)) console.log(item.output.trim());
+  if (item.ok && (ciCore || ciDist || corePreflight)) console.log(item.output.trim());
   const icon = item.ok ? 'PASS' : 'FAIL';
   console.log(`${icon}  ${item.name.padEnd(26)} ${(item.ms / 1000).toFixed(2)}s`);
 }

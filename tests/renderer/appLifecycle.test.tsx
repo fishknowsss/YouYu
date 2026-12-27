@@ -3,7 +3,7 @@
 import React from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { useAppController } from '../../src/renderer/hooks/useAppController';
 import { App } from '../../src/renderer/App';
 import type { AppSnapshot, OperationRequest } from '../../src/shared/ipc';
@@ -790,4 +790,40 @@ function createRegisteredRendererSnapshot(): AppSnapshot {
     },
     diagnostics: { logs: ['运行正常'], logCount: 1 }
   };
+}
+
+// Real timers exercise Vitest's hook and test deadlines, including the old 5 s limit.
+if (process.platform === 'win32' || process.env.YOUYU_VERIFY_COLD === '1') {
+  describe('cold renderer with a slow desktop bridge', () => {
+    const getSnapshot = vi.fn(async () => {
+      await new Promise((done) => setTimeout(done, 5500));
+      return createRegisteredRendererSnapshot();
+    });
+
+    async function start() {
+      const container = document.body.appendChild(document.createElement('div'));
+      root = createRoot(container);
+      await act(async () => root?.render(<App />));
+      const pending = getSnapshot.mock.results.at(-1)?.value;
+      expect(pending).toBeDefined();
+      await act(async () => {
+        await pending;
+      });
+      expect(container.querySelector('.app-shell')).not.toBeNull();
+    }
+
+    beforeAll(async () => {
+      Object.defineProperty(window, 'youyu', {
+        configurable: true,
+        value: { getSnapshot, onSnapshotUpdated: () => () => {} }
+      });
+      await start();
+    });
+
+    it('mounts again after a slow first launch', async () => {
+      await act(async () => root?.unmount());
+      await start();
+      expect(getSnapshot).toHaveBeenCalledTimes(2);
+    });
+  });
 }

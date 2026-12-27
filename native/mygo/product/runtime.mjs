@@ -44,7 +44,7 @@ export function verifiedRuntime(buildIfMissing = true) {
   if (!(win && process.arch === 'x64') && !(process.platform === 'darwin' && process.arch === 'arm64'))
     throw new Error('需要 Windows x64 或 Apple Silicon Mac');
   if (!existsSync(bin) || !existsSync(meta) || !existsSync(sourceBundle)) {
-    if (!buildIfMissing) throw new Error('内核缓存不完整');
+    if (!buildIfMissing || process.env.GITHUB_WORKFLOW === 'Validate') throw new Error('内核缓存不完整');
     execFileSync(process.execPath, [recipe], { cwd: root, stdio: 'inherit', windowsHide: true });
   }
   const m = JSON.parse(readFileSync(meta, 'utf8'));

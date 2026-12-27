@@ -113,6 +113,9 @@ jobs:
 
   desktop:
     needs: plan
+    permissions:
+      actions: read
+      contents: read
     if: needs.plan.outputs.desktop == 'true'
     strategy:
       fail-fast: false
@@ -124,6 +127,7 @@ jobs:
     timeout-minutes: 60
     env:
       GOTOOLCHAIN: local
+      CORE_ARTIFACT: mihomo-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ matrix.os }}
       GOTELEMETRY: 'off'
       GOFLAGS: -trimpath
       YOUYU_FULL_CHECK: ${{ github.event_name == 'workflow_dispatch' }}
@@ -140,12 +144,19 @@ jobs:
         id: go
         with:
           go-version: '1.27.5'
-          cache: ${{ !inputs.cold }}
-          # Keep the Mihomo build graph and race compiler out of the window and dist caches.
+          cache: ${{ !inputs.cold && runner.os == 'macOS' }}
           cache-dependency-path: |
             native/mygo/go.mod
             native/mygo/go.sum
             ${{ matrix.lane == 'runtime' && 'resources/mihomo/deps/**' || matrix.lane != 'core' && 'native/mygo/product/runtime.mjs' || '' }}
+      - name: Windows Go compiler and module downloads
+        if: runner.os == 'Windows' && !inputs.cold
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/AppData/Local/go-build
+            ~/go/pkg/mod/cache/download
+          key: win-go-v1-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.lane == 'runtime' && 'runtime' || matrix.lane == 'core' && 'race' || 'desktop' }}-${{ hashFiles('native/mygo/go.mod', 'native/mygo/go.sum', matrix.lane == 'runtime' && 'resources/mihomo/deps/**' || 'native/mygo/go.sum') }}
       - name: Install dependencies
         shell: bash
         run: |
@@ -160,10 +171,41 @@ jobs:
         with:
           path: native/mygo/.cache/runtime
           key: mihomo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('resources/mihomo/manifest.json', 'resources/mihomo/**/*.go', 'resources/mihomo/deps/**', 'native/mygo/product/build-mihomo-lean.mjs', 'native/mygo/cmd/mihomosource/**', 'native/mygo/go.mod', 'native/mygo/go.sum') }}
-      - run: npm run build:core
-        if: steps.runtime.outputs.cache-hit != 'true'
+      - name: Build and verify the platform runtime
+        if: matrix.lane == 'runtime' && steps.runtime.outputs.cache-hit != 'true'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+        run: |
+          npm run build:core
+          unset GH_TOKEN
+          node scripts/validate-mihomo-runtime.mjs --binary-only
+      - name: Share the runtime with this run
+        if: matrix.lane == 'runtime' && steps.runtime.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ${{ env.CORE_ARTIFACT }}
+          path: |
+            native/mygo/.cache/runtime/mihomo-lean${{ runner.os == 'Windows' && '.exe' || '' }}
+            native/mygo/.cache/runtime/mihomo-lean.json
+            native/mygo/.cache/runtime/mihomo-source.tar.gz
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+      - name: Compile independent inputs and locate the current runtime
+        if: matrix.lane != 'runtime' && steps.runtime.outputs.cache-hit != 'true'
+        id: shared
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/prepare-ci-runtime.mjs ${{ matrix.lane }}
+      - name: Download the verified platform runtime
+        if: steps.shared.outputs.artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ steps.shared.outputs.artifact }}
+          path: native/mygo/.cache/runtime
+          merge-multiple: true
+          digest-mismatch: error
       - name: Vet, preflight and validate Mihomo
         if: matrix.lane == 'runtime'
         env:
@@ -192,7 +234,7 @@ jobs:
             native/mygo/.cache/build-cache/youyu-platform-*
             native/mygo/.cache/build-cache/AppIcon-*
             native/mygo/.cache/build-cache/tunnel-*
-          key: mac-tools-${{ runner.arch }}-${{ hashFiles('native/mygo/product/platform.swift', 'native/mygo/product/tun/**', 'native/mygo/assets/app-icon-mac.png', 'native/mygo/product/package.mjs', 'native/mygo/product/runtime.mjs', 'resources/mihomo/manifest.json') }}
+          key: mac-tools-${{ runner.arch }}-${{ hashFiles('native/mygo/product/platform.swift', 'native/mygo/product/platform-build.mjs', 'native/mygo/product/tun/**', 'native/mygo/assets/app-icon-mac.png', 'native/mygo/product/package.mjs', 'native/mygo/product/runtime.mjs', 'resources/mihomo/manifest.json') }}
 
       - name: Cold renderer startup on Windows
         if: matrix.lane == 'window' && runner.os == 'Windows'
