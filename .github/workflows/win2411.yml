@@ -1,5 +1,5 @@
 name: Test Windows 2411 in isolation
-run-name: Trace helper retirement and shell completion on disposable files
+run-name: Windows installer, live menu, protected profile and contention
 on:
   push:
     branches: [fix/lab2411]
@@ -13,6 +13,7 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, hold: helper }
+          - { os: windows-2022, hold: owner }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
@@ -25,7 +26,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: 8ce391945af01d2bad988f5cf73060afbb14b019
+          ref: ad8f3179d9f9231f9d2198059cfea0b39e1c9340
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
@@ -39,38 +40,76 @@ jobs:
         with:
           go-version: '1.27.5'
           cache-dependency-path: native/mygo/go.sum
-      - name: Compare shell status after the mapped owner exits
+      - name: Build native distribution from the pinned candidate
+        shell: cmd
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if not "%RUNNER_ENVIRONMENT%"=="github-hosted" exit /b 1
+          for /f %%G in ('git rev-parse HEAD') do if not "%%G"=="ad8f3179d9f9231f9d2198059cfea0b39e1c9340" exit /b 1
+          where tar
+          call npm ci --prefer-offline --no-fund --no-audit || exit /b 1
+          go -C native/mygo mod download || exit /b 1
+          call npm run build:core || exit /b 1
+          call npm run validate:mihomo || exit /b 1
+          call npm run dist:desktop || exit /b 1
+      - name: Exact distribution acceptance before supplemental tests
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\out\desktop\windows-x64\YouYu-2.4.11-x64.exe"
+          call npm run test:install
+      - name: Prepare restricted probes
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -eu
-          test "$RUNNER_ENVIRONMENT" = github-hosted
+          cp -R driver/.github/lab .github/
+          python3 -X utf8 .github/lab/probes.py
           cd native/mygo
-          go mod download
-          python3 -X utf8 - <<'PY'
-          from pathlib import Path
-          p=Path('internal/install/cleanup_windows_test.go')
-          s=p.read_text().replace('exited := time.Now()',r"""exited := time.Now()
-                      defer func(){out,_:=os.ReadFile(filepath.Join(root,"shell.trace"));t.Log("TRACE",string(out))}()""")
-          p.write_text(s)
-          p=Path('internal/install/cleanup_windows.go')
-          s=p.read_text().replace('cmd.Env = []string',r"""logfile,_:=os.Create(filepath.Join(filepath.Dir(stage),"shell.trace"))
-              cmd.Stderr=logfile
-              switch os.Getenv("VARIANT"){
-              case "trace":
-                  cmd.SysProcAttr.CmdLine=strings.ReplaceAll(cmd.SysProcAttr.CmdLine," & if errorlevel",` & echo returned >&2 & if errorlevel`)
-                  cmd.SysProcAttr.CmdLine=strings.ReplaceAll(cmd.SysProcAttr.CmdLine," & if exist .\\cleanup.exe",` & echo check-old >&2 & if exist .\cleanup.exe`)
-                  cmd.SysProcAttr.CmdLine=strings.ReplaceAll(cmd.SysProcAttr.CmdLine," & if exist .\\cleanup.tmp",` & echo check-new >&2 & if exist .\cleanup.tmp`)
-                  cmd.SysProcAttr.CmdLine=strings.ReplaceAll(cmd.SysProcAttr.CmdLine," & cd ..",` & echo del-finished >&2 & dir /b >&2 & cd ..`)
-              case "grouped":
-                  cmd.SysProcAttr.CmdLine=strings.Split(cleanupLine," & ")[0]+` & (if not errorlevel 2 if not exist .\cleanup.exe if exist .\cleanup.tmp if not exist .\cleanup.tmp\ del .\cleanup.tmp) & cd .. && rd .\%YOUYU_STAGE%"`
-              case "loop":
-                  cmd.SysProcAttr.CmdLine=strings.Split(cleanupLine," & ")[0]+` & (for /l %i in (1,1,8) do if not errorlevel 2 if not exist .\cleanup.exe if exist .\cleanup.tmp if not exist .\cleanup.tmp\ del .\cleanup.tmp) & cd .. && rd .\%YOUYU_STAGE%"`
-              }
-              cmd.Env = []string""")
-          p.write_text(s)
-          PY
-          go test -c -o "$RUNNER_TEMP/test.exe" ./internal/install
-          for v in trace grouped loop; do
-            echo "diagnostic mode $v"
-            VARIANT=$v "$RUNNER_TEMP/test.exe" -test.v -test.run '^TestRetiringMappedImage$/^commit$' || echo "recorded $v failure"
-          done
+          go build -o .cache/holder.exe ../../.github/lab/holder.go
+      - name: Test native cleanup and ownership under contention
+        if: ${{ !cancelled() }}
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
+          set "COUNT=1"
+          set "ONLY=^(TestRetiringMappedImage|TestCleanup.*|TestSweepOnlyRetiredHelpers|TestWebView.*|TestWindowsInstallLifecycleProbe)$"
+          cd native\mygo
+          go run ../../scripts/desktop-ci_windows.go install
+      - name: Real running GUI and settings uninstaller with a held file
+        if: ${{ !cancelled() }}
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
+          set "COUNT=1"
+          set "ONLY=^(TestRealUninstall)$"
+          cd native\mygo
+          go run ../../scripts/desktop-ci_windows.go install
+      - name: Immediate and settled tray, hide and quit
+        if: ${{ !cancelled() }}
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
+          set "COUNT=1"
+          set "ONLY=^(TestOrdinaryWindowsExit)$"
+          cd native\mygo
+          go run ../../scripts/desktop-ci_windows.go install
+      - name: Slow browser retaining test data
+        if: ${{ !cancelled() }}
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
+          set "COUNT=1"
+          set "ONLY=^(TestControlledProfile)$"
+          cd native\mygo
+          go run ../../scripts/desktop-ci_windows.go install
