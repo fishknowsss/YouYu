@@ -662,3 +662,32 @@ func TestTighteningPolicyCancelsBackgroundCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestInstallRejectsWithdrawnOffer(t *testing.T) {
+	for _, failure := range []error{nil, context.DeadlineExceeded} {
+		resetUpdatesTestState(t)
+		productVersion = "2.1.0"
+		service.engine = makeIsolatedEngine(t)
+		key, offer := makeSignedTestOffer(t, "2.1.2", 4096)
+		updatePublicKey = key
+		canApplyUpdateFn = func() bool { return true }
+		newUpdateClient = func(_, _ string, _ *biz.Service, _ bool) updateClient {
+			return &fakeUpdateClient{checkFn: func(context.Context, string) (*update.Offer, error) {
+				if offer != nil {
+					return offer, nil
+				}
+				return nil, failure
+			}}
+		}
+		if err := manageUpdate(t.Context(), false); err != nil || updateState().Status != "available" {
+			t.Fatal("missing initial offer", err)
+		}
+		offer = nil
+		if err := manageUpdate(t.Context(), false); err != nil {
+			t.Fatal(err)
+		}
+		if err := manageUpdate(t.Context(), true); err == nil {
+			t.Fatal("a superseded offer started downloading")
+		}
+	}
+}

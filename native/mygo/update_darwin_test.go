@@ -252,6 +252,9 @@ guard matches.count == 1, let app = matches.first, app.terminate() else { exit(1
 let until = Date().addingTimeInterval(5)
 while !app.isTerminated && Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
 if !app.isTerminated { exit(2) }
+if NSWorkspace.shared.runningApplications.contains(where: {
+    !$0.isTerminated && $0.executableURL?.resolvingSymlinksInPath() == target
+}) { exit(3) }
 `, identifier, entry)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("quit isolated app: %v %.300s", err, out)

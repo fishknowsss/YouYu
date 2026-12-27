@@ -93,6 +93,34 @@ switch (action) {
       run('/usr/bin/open', [app]);
     }
     break;
+  case 'mac-checks': {
+    if (!mac || !built || process.env.GITHUB_ACTIONS !== 'true') throw new Error('需要托管 Mac 窗口验收构建');
+    // test:window:ci just built and signed this exact check app in the same job.
+    const bundle = join(native, '.cache/mac-check/YouYu.app');
+    run('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
+    const verify = (flags) =>
+      run(join(bundle, 'Contents/MacOS/YouYu'), ['-verify-window'], {
+        timeout: 90000,
+        env: { ...process.env, YOUYU_MAIN_HIBERNATE_MS: '150', ...flags }
+      });
+    const checks = [() => verify({ YOUYU_VERIFY_APPEARANCE: '1' })];
+    if (process.env.YOUYU_FULL_CHECK === 'true') {
+      checks.push(
+        () => verify({ YOUYU_VERIFY_HIBERNATE: '1' }),
+        () => verify({ YOUYU_VERIFY_LARGE_NODES: '1' }),
+        () => run(process.execPath, [import.meta.filename, 'product'])
+      );
+    } else checks.push(() => script('check'));
+    for (const check of checks) {
+      try {
+        check();
+      } catch (error) {
+        console.error(error);
+        process.exitCode = 1;
+      }
+    }
+    break;
+  }
   case 'check':
   case 'hibernate':
     if (ciWindow && process.env.GITHUB_ACTIONS !== 'true')
@@ -111,6 +139,7 @@ switch (action) {
     }
     break;
   case 'vet':
+    go('run', '../../scripts/check-native-paths.go');
     go('vet', './...');
     go('vet', '-tags', 'youyucheck', './...');
     break;
@@ -188,12 +217,13 @@ switch (action) {
     }
     const opts = ['test', '-count=1'];
     if (action === 'race') opts.push('-race');
+    if (process.env.YOUYU_TEST_VERBOSE === '1') opts.push('-v');
     if (action === 'coverage' || (action === 'test' && process.env.YOUYU_TEST_COVERAGE === '1')) {
       mkdirSync(join(root, 'coverage'), { recursive: true });
       opts.push('-coverprofile=' + join(root, 'coverage/desktop.out'));
     }
     go(...opts, './...');
-    if (action === 'test') {
+    if (action === 'test' || action === 'race') {
       const { testPackages, buildOnlyPackages } = findYouyuCheckPackages();
       if (testPackages.length > 0) go('test', '-tags', 'youyucheck', '-count=1', ...testPackages);
       if (buildOnlyPackages.length > 0) go('build', '-tags', 'youyucheck', ...buildOnlyPackages);

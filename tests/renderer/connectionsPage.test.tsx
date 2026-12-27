@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatConnectionTarget, isDirectConnection, resolveConnectionExit } from '../../src/renderer/utils/connection';
 import { createDevYouYuApi } from '../../site/demo-api';
+import { quickScopes } from '../../src/renderer/components/connections/connectionRules';
 import {
   Connections,
   deriveRuleInputForConnection,
@@ -128,6 +129,27 @@ describe('Connections helpers', () => {
     expect(formatConnectionTarget({ host: '', destinationIP: '2001:db8::2', destinationPort: '443' })).toBe(
       '[2001:db8::2]:443'
     );
+  });
+
+  it('never offers a process-wide shortcut for the proxy core itself', () => {
+    const processRules = (process: string) =>
+      quickScopes(
+        {
+          id: 'c1',
+          host: 'www.example.org',
+          destinationPort: '443',
+          network: 'tcp',
+          process,
+          rule: 'MATCH',
+          chains: [],
+          upload: 0,
+          download: 0,
+          start: ''
+        },
+        'example.org'
+      ).filter(({ input }) => input.type === 'PROCESS-NAME');
+    for (const name of ['mihomo', 'MiHoMo.EXE']) expect(processRules(name)).toEqual([]);
+    expect(processRules('Browser.exe')).toMatchObject([{ input: { value: 'Browser.exe' } }]);
   });
 
   it('limits a shortcut to one host or destination address, regardless of process', () => {

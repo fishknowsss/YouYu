@@ -11,6 +11,7 @@ import (
 )
 
 func TestPortableBackup(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src := cloudTestService(t, dir, "")
 	defer src.Close()
@@ -93,6 +94,7 @@ func TestPortableBackup(t *testing.T) {
 }
 
 func TestBackupRestoreFailure(t *testing.T) {
+	t.Parallel()
 	s := cloudTestService(t, t.TempDir(), "")
 	defer s.Close()
 	st, _ := s.settings.Read()
@@ -126,6 +128,7 @@ func TestBackupRestoreFailure(t *testing.T) {
 }
 
 func TestRestorePointCommitAndInterruption(t *testing.T) {
+	t.Parallel()
 	s := cloudTestService(t, t.TempDir(), "")
 	before, _ := s.settings.Read()
 	target := cloneSettings(before)
@@ -186,6 +189,7 @@ func TestRestorePointCommitAndInterruption(t *testing.T) {
 }
 
 func TestBackupRemapsForeignSourceIDs(t *testing.T) {
+	t.Parallel()
 	s := cloudTestService(t, t.TempDir(), "")
 	initial, err := s.settings.Update(AppSettingsInput{SubscriptionURL: new("https://one.example/a")})
 	if err != nil {

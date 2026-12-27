@@ -45,6 +45,20 @@ func bindTestPortPair(t *testing.T, ip net.IP, exclude ...int) (int, func()) {
 	return 0, nil
 }
 
+func TestPortPairFixtureReservesBothProtocols(t *testing.T) {
+	ip := net.IPv4(127, 0, 0, 1)
+	port, release := bindTestPortPair(t, ip)
+	defer release()
+	if l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: ip, Port: port}); err == nil {
+		l.Close()
+		t.Fatal("fixture left TCP free")
+	}
+	if l, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip, Port: port}); err == nil {
+		l.Close()
+		t.Fatal("fixture left UDP free")
+	}
+}
+
 // Verify preferred 10240-32000 range selection, avoidance of mainstream ports,
 // OS fallback after sustained conflicts, and complete socket release.
 func TestRuntimePortsBothSequencesBlocked(t *testing.T) {

@@ -712,6 +712,25 @@ type darwinTestPlatform struct{ PlatformAdapter }
 
 func (darwinTestPlatform) PlatformName() string { return "darwin" }
 
+type windowsTestPlatform struct{ PlatformAdapter }
+
+func (windowsTestPlatform) PlatformName() string { return "win32" }
+
+func TestTunnelMonitorUsesAdapterPlatform(t *testing.T) {
+	for _, platform := range []PlatformAdapter{darwinTestPlatform{testPlatform()}, windowsTestPlatform{testPlatform()}} {
+		t.Run(platform.PlatformName(), func(t *testing.T) {
+			s := &Service{platform: platform, tunnelActive: true, status: "running"}
+			s.refreshTunnelMonitor()
+			watching := s.tunWatchStop != nil
+			s.sleeping = true
+			s.refreshTunnelMonitor()
+			if watching != (platform.PlatformName() == "darwin") || s.tunWatchStop != nil {
+				t.Fatalf("unexpected tunnel monitor: active=%t sleeping=%t", watching, s.tunWatchStop != nil)
+			}
+		})
+	}
+}
+
 func TestMacTUNMonitorIndependentOfSnapshotAndCancelable(t *testing.T) {
 	var tunStatusCalls atomic.Int32
 	ctrl := newMockController(t, nil)

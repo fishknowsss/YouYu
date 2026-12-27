@@ -504,6 +504,19 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	}
 	if pet {
 		companion := matchingWindow(t, pid, true, petOnly)
+		// Exercise shell recreation without restarting the runner's Explorer.
+		message, _, _ := user32Test.NewProc("RegisterWindowMessageW").Call(uintptr(unsafe.Pointer(windows.StringToUTF16Ptr("TaskbarCreated"))))
+		var result uintptr
+		ok, _, err := user32Test.NewProc("SendMessageTimeoutW").Call(uintptr(companion.hwnd), message, 0, 0, 2, 3000, uintptr(unsafe.Pointer(&result)))
+		if message == 0 || ok == 0 {
+			t.Fatal("taskbar recreation notification failed", err)
+		}
+		companion = matchingWindow(t, pid, true, petOnly)
+		style, _, _ := windowStyleTest.Call(uintptr(companion.hwnd), ^uintptr(19))
+		const toolWindow, appWindow = 0x80, 0x40000
+		if style&(toolWindow|appWindow) != toolWindow {
+			t.Fatalf("pet eligible for a taskbar preview: %#x", style)
+		}
 		t.Logf("main and pet visible=%dms pet=%dx%d", time.Since(started).Milliseconds(), companion.width, companion.height)
 	}
 	if window.width < 300 || window.height < 330 {
