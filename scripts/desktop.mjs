@@ -170,7 +170,11 @@ switch (action) {
   case 'race':
   case 'coverage':
   case 'product': {
-    if ((action === 'product' && !built) || action === 'race') build();
+    if (
+      (action === 'product' && !built) ||
+      (action === 'race' && !(built && process.env.GITHUB_WORKFLOW === 'Validate'))
+    )
+      build();
     if (action === 'race') process.env.YOUYU_ART_ROOT = join(resources, 'web');
     const cachedCore = join(resources, win ? 'mihomo.exe' : 'mihomo');
     if (action === 'race' || existsSync(cachedCore)) {

@@ -3,6 +3,10 @@ name: Validate
 on:
   workflow_dispatch:
     inputs:
+      cold:
+        description: Measure a full clean run without restoring or publishing caches
+        type: boolean
+        default: false
       retain_delta:
         description: Keep unsigned delta samples for a one-day transport test
         type: boolean
@@ -93,7 +97,8 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
-          cache: npm
+          package-manager-cache: false
+          cache: ${{ !inputs.cold && 'npm' || '' }}
       - run: npm ci --prefer-offline --no-audit --no-fund
       - run: npm audit
       - run: npm run site:build
@@ -114,6 +119,9 @@ jobs:
       matrix:
         os: [windows-latest, macos-15]
         lane: [core, window, dist, runtime]
+        include:
+          - os: windows-latest
+            lane: product
     name: desktop (${{ matrix.os }}, ${{ matrix.lane }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -129,11 +137,13 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
-          cache: npm
+          package-manager-cache: false
+          cache: ${{ !inputs.cold && 'npm' || '' }}
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         id: go
         with:
           go-version: '1.27.5'
+          cache: ${{ !inputs.cold }}
           # Keep the Mihomo build graph and race compiler out of the window and dist caches.
           cache-dependency-path: |
             native/mygo/go.mod
@@ -148,6 +158,7 @@ jobs:
           wait "$modules"
       - name: Restore validated Mihomo runtime
         id: runtime
+        if: ${{ !inputs.cold }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: native/mygo/.cache/runtime
@@ -163,7 +174,7 @@ jobs:
           YOUYU_TEST_CACHED_SOURCE: ${{ steps.runtime.outputs.cache-hit }}
         run: node scripts/verify-local.mjs --core-preflight
       - name: Save validated Mihomo runtime
-        if: matrix.lane == 'runtime' && steps.runtime.outputs.cache-hit != 'true'
+        if: matrix.lane == 'runtime' && !inputs.cold && steps.runtime.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: native/mygo/.cache/runtime
@@ -176,29 +187,25 @@ jobs:
           echo TMP=%RUNNER_TEMP%>>"%GITHUB_ENV%"
           echo TEMP=%RUNNER_TEMP%>>"%GITHUB_ENV%"
 
-      # --- lane: core ---
-      - run: npm run test:race
-        env:
-          YOUYU_TEST_VERBOSE: '1'
-        if: matrix.lane == 'core'
-      - run: npm run test:payload
-        if: matrix.lane == 'core'
-      - name: Windows native uninstall and fixed CMD cleanup
-        if: matrix.lane == 'core' && runner.os == 'Windows'
-        shell: cmd
-        run: |
-          set "YOUYU_CLEANUP_BOUNDARY=1"
-          go -C native/mygo test -count=1 -v -run "TestRetiringMappedImage|TestCleanup" ./internal/install
-      - name: Mac install lifecycle and temporary media
-        if: matrix.lane == 'core' && runner.os == 'macOS'
-        run: node scripts/desktop.mjs mac-install
+      - name: Restore Mac native intermediates
+        if: runner.os == 'macOS' && matrix.lane != 'runtime' && !inputs.cold
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            native/mygo/.cache/build-cache/youyu-platform-*
+            native/mygo/.cache/build-cache/AppIcon-*
+            native/mygo/.cache/build-cache/tunnel-*
+          key: mac-tools-${{ runner.arch }}-${{ hashFiles('native/mygo/product/platform.swift', 'native/mygo/product/tun/**', 'native/mygo/assets/app-icon-mac.png', 'native/mygo/product/package.mjs', 'native/mygo/product/runtime.mjs', 'resources/mihomo/manifest.json') }}
 
-      # --- lane: window ---
       - name: Cold renderer startup on Windows
         if: matrix.lane == 'window' && runner.os == 'Windows'
-        run: npx --no-install vitest run --config scripts/vitest.config.ts tests/renderer/appBehavior.test.tsx
-      - run: npm run build
-        if: matrix.lane == 'window'
+        run: npx --no-install vitest run --no-cache --config scripts/vitest.config.ts tests/renderer/appBehavior.test.tsx tests/renderer/appLifecycle.test.tsx
+      - name: Build from this checkout
+        if: matrix.lane != 'runtime'
+        run: node scripts/desktop.mjs ${{ matrix.lane == 'dist' && 'release' || 'build' }}
+      - name: Race, tagged tests, payload and native lifecycle
+        if: matrix.lane == 'core'
+        run: node scripts/verify-local.mjs --ci-core
       - name: Window, recovery and hibernation
         if: matrix.lane == 'window'
         run: npm run test:window:ci
@@ -206,9 +213,11 @@ jobs:
           YOUYU_VERIFY_WIN_SNAP: '1'
           YOUYU_USE_BUILT: '1'
       - name: Windows product smoke
-        if: matrix.lane == 'window' && runner.os == 'Windows'
-        run: npm run test:product
+        if: matrix.lane == 'product'
+        shell: powershell
+        run: ./scripts/check-taskbar.ps1
         env:
+          YOUYU_VERIFY_TASKBAR: '1'
           YOUYU_USE_BUILT: '1'
           YOUYU_SAMPLE_PET: '1'
       - name: Mac appearance and product checks
@@ -217,43 +226,23 @@ jobs:
           YOUYU_USE_BUILT: '1'
         run: node scripts/desktop.mjs mac-checks
 
-      # --- lane: dist ---
-      - name: Build release package
+      - name: Distribution, rollback, tunnel identity and pinned updates
         if: matrix.lane == 'dist'
-        run: npm run dist:desktop
-      - name: Verify packaged Windows installer and rollback
-        if: matrix.lane == 'dist' && runner.os == 'Windows'
-        shell: cmd
-        run: |
-          for /f %%V in ('node -p "require('./package.json').version"') do set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\out\desktop\windows-x64\YouYu-%%V-x64.exe"
-          if not exist "%YOUYU_TEST_SETUP%" exit /b 1
-          call npm run test:install
-      - name: Verify packaged Mac DMG and update rollback
-        if: matrix.lane == 'dist' && runner.os == 'macOS'
-        run: |
-          set -eu
-          export YOUYU_TEST_MAC_DIST="$GITHUB_WORKSPACE/out/desktop/mac-arm64"
-          export YOUYU_TEST_MAC_VERSION="$(node -p "require('./package.json').version")"
-          go -C native/mygo test -count=1 -v -run '^TestMacDistribution$' .
-      - name: Verify Mac tunnel caller identity
-        if: matrix.lane == 'dist' && runner.os == 'macOS'
-        run: bash scripts/prepare-mac-tunnel-test.sh
-      - name: Rehearse direct updates from all pinned releases
+        env:
+          GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
+          YOUYU_DELTA_BASES: ${{ needs.plan.outputs.bases }}
+        run: node scripts/verify-local.mjs --ci-dist
+      - name: Select requested sample
         id: delta
-        if: matrix.lane == 'dist' && github.event_name == 'workflow_dispatch'
+        if: matrix.lane == 'dist' && inputs.retain_delta
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          YOUYU_DELTA_BASES: ${{ needs.plan.outputs.bases }}
+          BASES: ${{ needs.plan.outputs.bases }}
         run: |
-          set -eu
           target=windows-x64
           if [ "$RUNNER_OS" = macOS ]; then target=mac-arm64; fi
-          node scripts/update-deltas.mjs "$target"
-          if [ "${{ inputs.retain_delta }}" = true ]; then
-            mv "out/desktop/$target/${YOUYU_DELTA_BASES%%,*}.yyd" "$target-sample.yyd"
-            echo "sample=$target-sample.yyd" >> "$GITHUB_OUTPUT"
-          fi
+          mv "out/desktop/$target/${BASES%%,*}.yyd" "$target-sample.yyd"
+          echo "sample=$target-sample.yyd" >> "$GITHUB_OUTPUT"
       - name: Keep requested test sample for network checks
         if: steps.delta.outputs.sample != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

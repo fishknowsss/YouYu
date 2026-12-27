@@ -217,6 +217,7 @@ func TestInstallUpdatePreconditionsAndAsyncLifecycle(t *testing.T) {
 	}
 	newUpdateClient = func(_, _ string, _ *biz.Service, _ bool) updateClient {
 		return &fakeUpdateClient{
+			checkFn: func(context.Context, string) (*update.Offer, error) { return offer, nil },
 			downloadFn: func(ctx context.Context, o update.Offer, progress func(int64, int64)) (*update.File, error) {
 				close(downloadStarted)
 				<-releaseDownload
@@ -368,6 +369,7 @@ func TestInstallUpdateSyncQuitReentryNoDeadlock(t *testing.T) {
 	}
 	newUpdateClient = func(_, _ string, _ *biz.Service, _ bool) updateClient {
 		return &fakeUpdateClient{
+			checkFn: func(context.Context, string) (*update.Offer, error) { return offer, nil },
 			downloadFn: func(_ context.Context, _ update.Offer, _ func(int64, int64)) (*update.File, error) {
 				return &update.File{Path: tmpFile}, nil
 			},
@@ -689,5 +691,52 @@ func TestInstallRejectsWithdrawnOffer(t *testing.T) {
 		if err := manageUpdate(t.Context(), true); err == nil {
 			t.Fatal("a superseded offer started downloading")
 		}
+	}
+}
+
+func TestInstallRechecksDownloadedReleaseBeforeStaging(t *testing.T) {
+	resetUpdatesTestState(t)
+	productVersion = "2.1.0"
+	key, offer := makeSignedTestOffer(t, "2.1.1", 4096)
+	updatePublicKey = key
+	_, newer := makeSignedTestOffer(t, "2.1.2", 4096)
+	_, replaced := makeSignedTestOffer(t, "2.1.1", 8192)
+	for _, tc := range []struct {
+		name      string
+		latest    *update.Offer
+		err       error
+		wantStage bool
+	}{
+		{"withdrawn", nil, nil, false},
+		{"newer", newer, nil, false},
+		{"replaced", replaced, nil, false},
+		{"offline", nil, context.DeadlineExceeded, false},
+		{"unchanged", offer, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			downloaded, checked, staged := false, false, false
+			client := &fakeUpdateClient{
+				downloadFn: func(context.Context, update.Offer, func(int64, int64)) (*update.File, error) {
+					downloaded = true
+					return &update.File{}, nil
+				},
+				checkFn: func(_ context.Context, current string) (*update.Offer, error) {
+					if !downloaded || current != productVersion || staged {
+						t.Error("wrong point for release confirmation")
+					}
+					checked = true
+					return tc.latest, tc.err
+				},
+			}
+			stageUpdateFn = func(context.Context, *update.File, update.Release) (*install.Pending, error) {
+				staged = true
+				return nil, errors.New("fixture stops before installation")
+			}
+			updates.op.Lock()
+			runInstallUpdate(t.Context(), func() {}, client, *offer, desktopUpdateState{Status: "downloading"})
+			if !checked || staged != tc.wantStage || updateState().Status != "failed" {
+				t.Fatalf("checked=%v staged=%v status=%s", checked, staged, updateState().Status)
+			}
+		})
 	}
 }
