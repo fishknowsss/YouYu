@@ -57,33 +57,20 @@ jobs:
           echo "bases=$bases" >> "$GITHUB_OUTPUT"
       - name: Determine validation scope
         id: scope
-        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "desktop=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base="${{ github.event.pull_request.base.sha }}"
-            files="$(git diff --no-renames --name-only "$base...$GITHUB_SHA")"
-          else
-            base="${{ github.event.before }}"
-            if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-              echo "desktop=true" >> "$GITHUB_OUTPUT"
-              exit 0
+          desktop=true
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch && -n "$BASE" ]] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            range="$BASE..$GITHUB_SHA"
+            if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then range="$BASE...$GITHUB_SHA"; fi
+            files="$(git diff --no-renames --name-only "$range")"
+            if [[ -n "$files" ]]; then
+              grep -Evq '^(docs/|site/|cloudflare/|[^/]+\.md$)' <<< "$files" || { test "$?" = 1 && desktop=false; }
             fi
-            files="$(git diff --no-renames --name-only "$base..$GITHUB_SHA")"
           fi
-          if [ -z "$files" ]; then
-            echo "desktop=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if grep -Evq '^(docs/|site/|cloudflare/|[^/]+\.md$)' <<< "$files"; then
-            echo "desktop=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "desktop=false" >> "$GITHUB_OUTPUT"
-          fi
+          echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
 
   checks:
     runs-on: ubuntu-latest
@@ -91,7 +78,8 @@ jobs:
     env:
       WRANGLER_SEND_METRICS: 'false'
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
@@ -121,25 +109,24 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-15]
-        lane: [core, window, product, dist, runtime]
+        lane: [runtime, core, dist, product, window]
     name: desktop (${{ matrix.os }}, ${{ matrix.lane }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
       GOTOOLCHAIN: local
+      LANE: ${{ matrix.lane }}
       CORE_ARTIFACT: mihomo-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ matrix.os }}
       GOTELEMETRY: 'off'
       GOFLAGS: -trimpath -count=1
       YOUYU_FULL_CHECK: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
+      - *checkout
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
           package-manager-cache: false
-          cache: ${{ !inputs.cold && 'npm' || '' }}
+          cache: ${{ !inputs.cold && matrix.lane != 'runtime' && 'npm' || '' }}
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         id: go
         with:
@@ -162,7 +149,7 @@ jobs:
         run: |
           go -C native/mygo mod download &
           modules=$!
-          npm ci --prefer-offline --no-audit --no-fund ${{ runner.os == 'Windows' && '--foreground-scripts' || '' }}
+          if [[ "$LANE" != runtime ]]; then npm ci --prefer-offline --no-audit --no-fund ${{ runner.os == 'Windows' && '--foreground-scripts' || '' }}; fi
           wait "$modules"
       - name: Restore validated Mihomo runtime
         id: runtime

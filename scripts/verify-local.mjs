@@ -155,16 +155,20 @@ if (ciCore) {
     );
   }
 } else if (corePreflight) {
+  const token = env.GH_TOKEN;
+  delete env.GH_TOKEN;
   taskFactories.push(
     () => runTask('vet', process.execPath, [join(root, 'scripts/desktop.mjs'), 'vet']),
     () => runTask('validate:mihomo', process.execPath, [join(root, 'scripts/desktop.mjs'), 'validate'])
   );
   if (process.env.YOUYU_TEST_CACHED_SOURCE === 'true') {
     taskFactories.push(() =>
-      runTask('release:network:preflight', process.execPath, [
-        join(root, 'scripts/verify-remote-release.mjs'),
-        '--preflight'
-      ])
+      runTask(
+        'release:network:preflight',
+        process.execPath,
+        [join(root, 'scripts/verify-remote-release.mjs'), '--preflight'],
+        { env: { GH_TOKEN: token } }
+      )
     );
   }
 } else {

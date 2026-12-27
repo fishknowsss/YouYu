@@ -4,7 +4,7 @@ import { mkdir, readFile, readdir, mkdtemp, rm, stat, writeFile } from 'node:fs/
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { parse as parseYaml } from 'yaml';
+import { createRequire } from 'node:module';
 import packageJson from '../package.json' with { type: 'json' };
 import { deltaFile } from './update-deltas.mjs';
 import { fixedPublicAssets, legacyRelease, verifyReleaseSha256Manifest } from './release-sha256-manifest.mjs';
@@ -99,7 +99,8 @@ export function validateReleaseAssetNames(release, expectedNames, expectedTag) {
 }
 
 export function validateChannelMetadata(name, source, version, expectedInstaller) {
-  const metadata = parseYaml(source);
+  // Runtime-only CI uses the network preflight without installing the desktop toolchain.
+  const metadata = createRequire(import.meta.url)('yaml').parse(source);
   if (!metadata || typeof metadata !== 'object') throw new Error(`${name} is not valid update metadata`);
   if (String(metadata.version) !== version) throw new Error(`${name} points to version ${String(metadata.version)}`);
   const installerName = resolveChannelInstallerName(name, version);
