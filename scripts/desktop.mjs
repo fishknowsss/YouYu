@@ -120,7 +120,7 @@ switch (action) {
     break;
   case 'mac-checks': {
     if (!mac || !built || process.env.GITHUB_ACTIONS !== 'true') throw new Error('需要托管 Mac 窗口验收构建');
-    // test:window:ci built and signed this exact check app in the same job.
+    script('package', '--check');
     run('/usr/bin/codesign', ['--verify', '--deep', '--strict', join(native, '.cache/mac-check/YouYu.app')]);
     const full = process.env.YOUYU_FULL_CHECK === 'true';
     const checks = [() => checkMacWindow({ YOUYU_VERIFY_APPEARANCE: '1', YOUYU_VERIFY_LARGE_NODES: full ? '1' : '0' })];
@@ -216,8 +216,6 @@ switch (action) {
     }
     const opts = ['test', '-count=1'];
     if (race) opts.push('-race');
-    // Let loopback tests wait for independent network deadlines concurrently.
-    if (action === 'ci-race') opts.push('-parallel=8');
     if (process.env.YOUYU_TEST_VERBOSE === '1') opts.push('-v');
     if (action === 'coverage' || (action === 'test' && process.env.YOUYU_TEST_COVERAGE === '1')) {
       mkdirSync(join(root, 'coverage'), { recursive: true });

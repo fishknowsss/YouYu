@@ -43,6 +43,7 @@ function findAction(container: HTMLElement, label: string) {
 afterEach(async () => {
   if (root) await act(async () => root?.unmount());
   root = undefined;
+  vi.restoreAllMocks();
   document.body.replaceChildren();
   Object.defineProperty(window, 'youyu', { configurable: true, value: undefined });
   window.history.replaceState({}, '', '/');
@@ -114,7 +115,9 @@ describe('renderer action behavior', () => {
 
   it('never starts a second operation if the window is closed during easy startup', async () => {
     const pending = deferred<AppSnapshot>();
+    const errors = vi.spyOn(console, 'error');
     const { api } = await runQuickStart(() => pending.promise);
+    expect(errors).not.toHaveBeenCalled();
     await act(async () => root?.unmount());
     root = undefined;
     expect(api.cancelOperation).toHaveBeenCalledOnce();

@@ -54,11 +54,16 @@ func (f *fakeUpdateClient) Close() {}
 
 func makeSignedTestOffer(t *testing.T, version string, size int64) (string, *update.Offer) {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(nil)
+	_, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := base64.StdEncoding.EncodeToString(pub)
+	return signTestOffer(t, priv, version, size, false)
+}
+
+func signTestOffer(t *testing.T, priv ed25519.PrivateKey, version string, size int64, patch bool) (string, *update.Offer) {
+	t.Helper()
+	key := base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey))
 	target := biz.UpdateChannel()
 	r := update.Release{
 		Target:  target,
@@ -69,8 +74,16 @@ func makeSignedTestOffer(t *testing.T, version string, size int64) (string, *upd
 	r.URL = "https://github.com/fishknowsss/YouYu/releases/download/v" + version + "/" + r.Filename()
 	msg := fmt.Appendf(nil, "YouYu Desktop Update v2\n%s\n%s\n%s\n%d\n%s\n", r.Version, r.Target, r.URL, r.Size, r.SHA256)
 	r.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, msg))
+	if patch {
+		d := update.ContentDelta{From: "2.1.0", Size: 512, ContentSize: 4096, Algorithm: "copy",
+			SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("transfer"))), ContentSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("content")))}
+		msg := fmt.Appendf(nil, "YouYu Desktop Content v1\n%s\n%s\n%s\n%s\n%d\n%s\n%d\n%s\n%s\n",
+			d.From, r.Version, r.Target, r.SHA256, d.Size, d.SHA256, d.ContentSize, d.ContentSHA256, d.Algorithm)
+		d.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, msg))
+		r.Deltas = []update.ContentDelta{d}
+	}
 	offer, err := update.VerifyOffer(r, key, target, "2.1.0")
-	if err != nil || offer == nil {
+	if err != nil || offer == nil || (patch && len(offer.Release().Deltas) != 1) {
 		t.Fatalf("VerifyOffer: %v", err)
 	}
 	return key, offer
@@ -697,45 +710,64 @@ func TestInstallRejectsWithdrawnOffer(t *testing.T) {
 func TestInstallRechecksDownloadedReleaseBeforeStaging(t *testing.T) {
 	resetUpdatesTestState(t)
 	productVersion = "2.1.0"
-	key, offer := makeSignedTestOffer(t, "2.1.1", 4096)
+	_, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, offer := signTestOffer(t, priv, "2.1.1", 4096, false)
 	updatePublicKey = key
-	_, newer := makeSignedTestOffer(t, "2.1.2", 4096)
-	_, replaced := makeSignedTestOffer(t, "2.1.1", 8192)
+	_, newer := signTestOffer(t, priv, "2.1.2", 4096, false)
+	_, replaced := signTestOffer(t, priv, "2.1.1", 8192, false)
+	_, patched := signTestOffer(t, priv, "2.1.1", 4096, true)
 	for _, tc := range []struct {
-		name      string
-		latest    *update.Offer
-		err       error
-		wantStage bool
+		name       string
+		initial    *update.Offer
+		latest     []*update.Offer
+		err        error
+		wantStages int
 	}{
-		{"withdrawn", nil, nil, false},
-		{"newer", newer, nil, false},
-		{"replaced", replaced, nil, false},
-		{"offline", nil, context.DeadlineExceeded, false},
-		{"unchanged", offer, nil, true},
+		{"withdrawn", offer, []*update.Offer{nil}, nil, 0},
+		{"newer", offer, []*update.Offer{newer}, nil, 0},
+		{"replaced", offer, []*update.Offer{replaced}, nil, 0},
+		{"offline", offer, []*update.Offer{nil}, context.DeadlineExceeded, 0},
+		{"unchanged", offer, []*update.Offer{offer}, nil, 1},
+		{"patch removed", patched, []*update.Offer{offer}, nil, 0},
+		{"withdrawn during fallback", patched, []*update.Offer{patched, nil}, nil, 1},
+		{"full fallback", patched, []*update.Offer{patched, offer}, nil, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			downloaded, checked, staged := false, false, false
+			var downloads, checks, stages int
 			client := &fakeUpdateClient{
-				downloadFn: func(context.Context, update.Offer, func(int64, int64)) (*update.File, error) {
-					downloaded = true
-					return &update.File{}, nil
+				downloadFn: func(_ context.Context, candidate update.Offer, _ func(int64, int64)) (*update.File, error) {
+					downloads++
+					file := &update.File{}
+					if deltas := candidate.Release().Deltas; len(deltas) > 0 {
+						if downloads != 1 {
+							t.Fatal("retried the rejected patch")
+						}
+						file.Content = &deltas[0]
+					}
+					return file, nil
 				},
 				checkFn: func(_ context.Context, current string) (*update.Offer, error) {
-					if !downloaded || current != productVersion || staged {
-						t.Error("wrong point for release confirmation")
+					if downloads != checks+1 || checks >= len(tc.latest) || current != productVersion || stages != checks {
+						t.Fatal("wrong point for release confirmation")
 					}
-					checked = true
-					return tc.latest, tc.err
+					checks++
+					return tc.latest[checks-1], tc.err
 				},
 			}
 			stageUpdateFn = func(context.Context, *update.File, update.Release) (*install.Pending, error) {
-				staged = true
+				stages++
+				if stages != checks {
+					t.Error("staged before confirmation")
+				}
 				return nil, errors.New("fixture stops before installation")
 			}
 			updates.op.Lock()
-			runInstallUpdate(t.Context(), func() {}, client, *offer, desktopUpdateState{Status: "downloading"})
-			if !checked || staged != tc.wantStage || updateState().Status != "failed" {
-				t.Fatalf("checked=%v staged=%v status=%s", checked, staged, updateState().Status)
+			runInstallUpdate(t.Context(), func() {}, client, *tc.initial, desktopUpdateState{Status: "downloading"})
+			if downloads != checks || checks != len(tc.latest) || stages != tc.wantStages || updateState().Status != "failed" {
+				t.Fatalf("downloads=%d checks=%d stages=%d status=%s", downloads, checks, stages, updateState().Status)
 			}
 		})
 	}

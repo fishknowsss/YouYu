@@ -118,10 +118,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-15]
-        lane: [core, window, dist, runtime]
-        include:
-          - os: windows-latest
-            lane: product
+        lane: [core, window, product, dist, runtime]
     name: desktop (${{ matrix.os }}, ${{ matrix.lane }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -213,7 +210,7 @@ jobs:
           YOUYU_VERIFY_WIN_SNAP: '1'
           YOUYU_USE_BUILT: '1'
       - name: Windows product smoke
-        if: matrix.lane == 'product'
+        if: matrix.lane == 'product' && runner.os == 'Windows'
         shell: powershell
         run: ./scripts/check-taskbar.ps1
         env:
@@ -221,7 +218,7 @@ jobs:
           YOUYU_USE_BUILT: '1'
           YOUYU_SAMPLE_PET: '1'
       - name: Mac appearance and product checks
-        if: matrix.lane == 'window' && runner.os == 'macOS'
+        if: matrix.lane == 'product' && runner.os == 'macOS'
         env:
           YOUYU_USE_BUILT: '1'
         run: node scripts/desktop.mjs mac-checks
