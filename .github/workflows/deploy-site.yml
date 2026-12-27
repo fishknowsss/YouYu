@@ -73,6 +73,11 @@ jobs:
       - name: Build website and demo
         run: npm run site:build
 
+      - name: Check Worker types and update delivery
+        run: |
+          npm run typecheck:worker
+          npm run test:worker
+
       - name: Validate repository hygiene and site sync
         run: npm run validate:repo
 

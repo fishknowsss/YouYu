@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import preferences from '../../native/mygo/testdata/preferences.json';
 
 const ROOT = resolve('.');
 const GO_TYPES_PATH = resolve(ROOT, 'native/mygo/internal/biz/types.go');
@@ -184,13 +185,31 @@ function loadTsIpcInspector() {
       .sort();
   }
 
-  return { getTypePropertyNames, getUnionLiteralStrings, getConstObjectKeys };
+  function checkPreferences() {
+    const decl = typeDecls.get('WritableFeatureSettings')!;
+    const writable = checker.getTypeAtLocation(decl);
+    expect(Object.keys(preferences).sort()).toEqual(getTypePropertyNames('WritableFeatureSettings'));
+    for (const [key, value] of Object.entries(preferences)) {
+      const field = checker.getTypeOfSymbolAtLocation(writable.getProperty(key)!, decl);
+      const sample =
+        typeof value === 'string'
+          ? checker.getStringLiteralType(value)
+          : typeof value === 'number'
+            ? checker.getNumberLiteralType(value)
+            : checker.getBooleanType();
+      expect(checker.isTypeAssignableTo(sample, field), `Invalid Go round-trip sample for ${key}`).toBe(true);
+    }
+  }
+
+  return { getTypePropertyNames, getUnionLiteralStrings, getConstObjectKeys, checkPreferences };
 }
 
 describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
   const goTypes = readFileSync(GO_TYPES_PATH, 'utf8');
   const goWindowRequest = readFileSync(GO_WINDOW_REQUEST_PATH, 'utf8');
   const tsIpc = loadTsIpcInspector();
+
+  it('exercises every writable feature with a typed non-default value in Go', tsIpc.checkPreferences);
 
   it('keeps window_request.go RPC method allowlist identical to TS businessOperations', () => {
     const validateBody = extractGoFunctionBody(goWindowRequest, 'validateWindowArgs');
@@ -282,6 +301,10 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
     const userRuleBody = extractGoFunctionBody(goWindowRequest, 'validUserRuleInput');
 
     expect(extractOneOfArgsInCase(validateBody, 'setMode')).toEqual(tsIpc.getUnionLiteralStrings('MihomoMode'));
+    expect(extractOneOfArgsInCase(validateBody, 'saveSettings')).toEqual(
+      tsIpc.getUnionLiteralStrings('SettingsSaveIntent')
+    );
+    expect(extractOneOfArgsInCase(localBody, 'aiExit')).toEqual(tsIpc.getUnionLiteralStrings('AIExit'));
     expect(extractOneOfArgsInCase(localBody, 'mode')).toEqual(tsIpc.getUnionLiteralStrings('MihomoMode'));
     expect(extractOneOfArgsInCase(validateBody, 'selectStrategy')).toEqual(tsIpc.getUnionLiteralStrings('StrategyKey'));
     expect(extractOneOfArgsInCase(localBody, 'strategy')).toEqual(tsIpc.getUnionLiteralStrings('StrategyKey'));

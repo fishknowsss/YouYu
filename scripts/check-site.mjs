@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+
+export async function checkSite(cdp, origin, waitForDemoReady) {
+  const send = (method, params) => cdp.send(method, params);
+  const evaluate = async (expression) => {
+    const { result, exceptionDetails } = await send('Runtime.evaluate', {
+      expression,
+      returnByValue: true,
+      awaitPromise: true
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || expression);
+    return result.value;
+  };
+  const wait = (expression) =>
+    evaluate(`(async () => {
+    const end = performance.now() + 5000;
+    while (!(${expression})) {
+      if (performance.now() > end) throw new Error(${JSON.stringify(expression)});
+      await new Promise(requestAnimationFrame);
+    }
+  })()`);
+  const visit = async (path) => {
+    const loaded = cdp.once('Page.loadEventFired');
+    await send('Page.navigate', { url: origin + path });
+    await loaded;
+  };
+  const mouse = (type, x, y, buttons = 0) =>
+    send('Input.dispatchMouseEvent', {
+      type,
+      x,
+      y,
+      buttons,
+      button: type === 'mouseMoved' ? 'none' : 'left',
+      clickCount: type === 'mouseMoved' ? 0 : 1
+    });
+  const key = async (key, windowsVirtualKeyCode) => {
+    for (const type of ['keyDown', 'keyUp'])
+      await send('Input.dispatchKeyEvent', {
+        type,
+        key,
+        code: key,
+        text: key === 'Enter' && type === 'keyDown' ? '\r' : '',
+        windowsVirtualKeyCode
+      });
+  };
+  await send('Page.enable');
+  await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 600, deviceScaleFactor: 1, mobile: false });
+  for (const theme of ['light', 'dark']) {
+    await visit('/demo/index.html?mode=advanced&page=home&theme=' + theme);
+    await waitForDemoReady(cdp, { mode: 'advanced' });
+    const active = 'document.querySelector(\'.nav-list [aria-current="page"]\')';
+    const { x, y, width, height } = await evaluate(active + '.getBoundingClientRect().toJSON()');
+    await mouse('mouseMoved', x + width / 2, y + height / 2);
+    await wait(active + '.matches(":hover")');
+    await evaluate(
+      `Promise.allSettled(${active}.getAnimations().filter(a=>Number.isFinite(a.effect.getComputedTiming().endTime)).map(a=>a.finished))`
+    );
+    const shot = await send('Page.captureScreenshot', { format: 'png', clip: { x, y, width, height, scale: 1 } });
+    const ratio = await evaluate(`(async()=>{
+      const img=new Image();
+      img.src="data:image/png;base64,${shot.data}";
+      await img.decode();
+      const ctx=document.createElement('canvas').getContext('2d');
+      ctx.canvas.width=img.width; ctx.canvas.height=img.height;
+      ctx.drawImage(img,0,0);
+      const l = (x,y) => {
+        const [r,g,b]=Array.from(ctx.getImageData(x,y,1,1).data, c=>c/255).map(c=>c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4);
+        return 0.05+r*0.2126+g*0.7152+b*0.0722;
+      };
+      const bg=l(Math.floor(img.width*0.85),Math.floor(img.height/2));
+      ctx.fillStyle=getComputedStyle(${active}).color;
+      ctx.fillRect(0,0,1,1);
+      return Math.max(bg/l(0,0),l(0,0)/bg);
+    })()`);
+    console.log(theme, 'sidebar hover contrast', ratio);
+    assert.ok(ratio >= 4.5);
+    await evaluate('document.querySelector(".pro-utility-trigger.is-connections").click()');
+    await wait('document.querySelector(".pro-popover-link")?.offsetWidth');
+    assert.ok(
+      await evaluate(`(() => {
+      const actions=document.querySelector('.pro-connections-popover .pro-popover-actions');
+      const [link,close]=[...actions.querySelectorAll('button')];
+      const r=link.getBoundingClientRect();
+      return Math.abs(r.height-close.getBoundingClientRect().height)<=1 && link.scrollWidth<=link.clientWidth+1 &&
+        document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===link;
+    })()`),
+      'popover action must fit and receive input'
+    );
+    await evaluate('document.querySelector(".pro-popover-link").click()');
+    await wait('document.querySelector(".connections-table-wrap")');
+    assert.equal(
+      await evaluate('getComputedStyle(document.querySelector(".connections-table-wrap")).scrollbarWidth'),
+      'thin'
+    );
+  }
+  await visit('/demo/index.html?mode=easy');
+  await waitForDemoReady(cdp, { mode: 'easy' });
+  await evaluate(`(async()=>{
+    const s=await window.youyu.getSnapshot();
+    for(const p of s.subscriptions) await window.youyu.deleteSubscriptionProfile(p.id);
+    document.querySelector('.easy-power-button').click();
+  })()`);
+  await wait('document.querySelector(".easy-clipboard-btn")?.offsetWidth');
+  if (process.env.RUNNER_ENVIRONMENT === 'github-hosted' && process.platform === 'linux') {
+    await send('Browser.grantPermissions', { origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+    await evaluate('navigator.clipboard.writeText("https://sub.invalid/test-only")');
+    const rect = await evaluate('document.querySelector(".easy-clipboard-btn").getBoundingClientRect().toJSON()');
+    for (const type of ['mousePressed', 'mouseReleased'])
+      await mouse(type, rect.x + rect.width / 2, rect.y + rect.height / 2, type === 'mousePressed' ? 1 : 0);
+    await wait('(await window.youyu.getSnapshot()).subscriptionUrl === "https://sub.invalid/test-only"');
+    console.log('Clipboard import passed in hosted Chromium');
+  }
+  await visit('/index.html#companion');
+  await wait('document.querySelector("[data-release-pet]")?.offsetWidth');
+  await evaluate('document.querySelector("[data-release-pet]").focus()');
+  await key('Enter', 13);
+  const pet = 'document.querySelector("#pet-layer")?.shadowRoot?.querySelector(".pet-hit-target")';
+  await wait(pet + '?.offsetWidth');
+  const box = () => evaluate(pet + '.getBoundingClientRect().toJSON()');
+  const before = await box();
+  const x = before.x + before.width / 2,
+    y = before.y + before.height / 2;
+  await mouse('mouseMoved', x, y);
+  await mouse('mousePressed', x, y, 1);
+  await mouse('mouseMoved', x - 65, y - 25, 1);
+  await wait(pet + '.getBoundingClientRect().x < ' + (before.x - 40));
+  await mouse('mouseReleased', x - 65, y - 25);
+  await key('Escape', 27);
+  await wait('!document.querySelector("#pet-layer") && document.activeElement.matches("[data-release-pet]")');
+  console.log('Site pet keyboard, drag and dismissal passed');
+}

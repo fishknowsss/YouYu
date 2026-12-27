@@ -1,5 +1,10 @@
 // The static asset binding can return 200 even for a byte range. Keep the
 // immutable original cached and stream just the requested bytes to the client.
+/**
+ * @param {ReadableStream<Uint8Array>} body
+ * @param {number} start
+ * @param {number} end
+ */
 function sliceBody(body, start, end) {
   const reader = body.getReader();
   let offset = 0;
@@ -25,7 +30,8 @@ function sliceBody(body, start, end) {
   });
 }
 
-export default {
+/** @satisfies {ExportedHandler<{ ASSETS: Fetcher }>} */
+const site = {
   async fetch(request, { ASSETS }) {
     const path = new URL(request.url).pathname;
     const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.get('range') ?? '');
@@ -61,3 +67,5 @@ export default {
     return new Response(sliceBody(asset.body, start, end), { status: 206, headers });
   }
 };
+
+export default site;

@@ -58,7 +58,17 @@ func checkNativeWindowControls(w *mygo.Window) error {
 	return nil
 }
 
-func checkPlatformLayout(_ *mygo.Window) error {
+func checkPlatformLayout(w *mygo.Window) error {
+	// Exercise the first native resize after AppKit has attached its toolbar.
+	before := w.ContentBounds()
+	target := before
+	target.Width++
+	w.SetContentBounds(target)
+	resized := w.ContentBounds()
+	w.SetContentBounds(before)
+	if resized.Height != before.Height || resized.Width != target.Width || w.ContentBounds() != before {
+		return fmt.Errorf("first resize changed toolbar compensation: %+v -> %+v -> %+v", before, resized, w.ContentBounds())
+	}
 	_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
 		d := &Desktop{tray: desktop.tray, renderedTray: traySnapshotView{Status: "running", MenuBarDisplay: "speed", Mode: "rule", CurrentNode: "香港 01"}}
 		defer func() {

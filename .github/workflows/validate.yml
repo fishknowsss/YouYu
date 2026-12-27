@@ -94,13 +94,15 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm audit
       - run: npm run site:build
       - run: npm run validate:repo
       - name: Check generated files against commit
         run: |
           git diff --exit-code
           node -e "if(require('node:child_process').execSync('git ls-files -o --exclude-standard').length)process.exit(1)"
+      - run: node scripts/capture-site-screenshots.mjs --check
       - name: Run static, Vitest and Worker checks in parallel
         run: node scripts/verify-local.mjs --ci-checks
 
@@ -110,19 +112,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            lane: core
-          - os: windows-latest
-            lane: window
-          - os: windows-latest
-            lane: dist
-          - os: macos-15
-            lane: core
-          - os: macos-15
-            lane: window
-          - os: macos-15
-            lane: dist
+        os: [windows-latest, macos-15]
+        lane: [core, window, dist, runtime]
     name: desktop (${{ matrix.os }}, ${{ matrix.lane }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -130,6 +121,7 @@ jobs:
       GOTOOLCHAIN: local
       GOTELEMETRY: 'off'
       GOFLAGS: -trimpath
+      YOUYU_FULL_CHECK: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -142,20 +134,17 @@ jobs:
         id: go
         with:
           go-version: '1.27.5'
+          # Keep the Mihomo build graph and race compiler out of the window and dist caches.
           cache-dependency-path: |
             native/mygo/go.mod
             native/mygo/go.sum
-            resources/mihomo/manifest.json
-            resources/mihomo/deps/go.mod
-            resources/mihomo/deps/go.sum
-            resources/mihomo/deps/test/go.mod
-            resources/mihomo/deps/test/go.sum
+            ${{ matrix.lane == 'runtime' && 'resources/mihomo/deps/**' || matrix.lane != 'core' && 'native/mygo/product/runtime.mjs' || '' }}
       - name: Install dependencies
         shell: bash
         run: |
           go -C native/mygo mod download &
           modules=$!
-          npm ci
+          npm ci --prefer-offline --no-audit --no-fund
           wait "$modules"
       - name: Restore validated Mihomo runtime
         id: runtime
@@ -168,19 +157,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Vet, preflight and validate Mihomo
-        if: matrix.lane == 'core'
+        if: matrix.lane == 'runtime'
         env:
           GH_TOKEN: ${{ github.token }}
           YOUYU_TEST_CACHED_SOURCE: ${{ steps.runtime.outputs.cache-hit }}
         run: node scripts/verify-local.mjs --core-preflight
       - name: Save validated Mihomo runtime
-        if: matrix.lane == 'core' && steps.runtime.outputs.cache-hit != 'true'
+        if: matrix.lane == 'runtime' && steps.runtime.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: native/mygo/.cache/runtime
           key: ${{ steps.runtime.outputs.cache-primary-key }}
       - name: Isolate Windows runner temp
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.lane != 'runtime'
         shell: cmd
         run: |
           if not exist "%RUNNER_TEMP%\" exit /b 1
@@ -189,6 +178,8 @@ jobs:
 
       # --- lane: core ---
       - run: npm run test:race
+        env:
+          YOUYU_TEST_VERBOSE: '1'
         if: matrix.lane == 'core'
       - run: npm run test:payload
         if: matrix.lane == 'core'
@@ -198,16 +189,14 @@ jobs:
         run: |
           set "YOUYU_CLEANUP_BOUNDARY=1"
           go -C native/mygo test -count=1 -v -run "TestRetiringMappedImage|TestCleanup" ./internal/install
-      - name: Mac install lifecycle
+      - name: Mac install lifecycle and temporary media
         if: matrix.lane == 'core' && runner.os == 'macOS'
-        run: |
-          set -eu
-          export YOUYU_TEST_APP_DIR="$GITHUB_WORKSPACE/native/mygo/.cache/mac/YouYu.app"
-          go -C native/mygo test -count=1 -v \
-            -ldflags '-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=studio.youyu.mac.updatecheck' \
-            -run '^TestMacInstallLifecycle$' .
+        run: node scripts/desktop.mjs mac-install
 
       # --- lane: window ---
+      - name: Cold renderer startup on Windows
+        if: matrix.lane == 'window' && runner.os == 'Windows'
+        run: npx --no-install vitest run --config scripts/vitest.config.ts tests/renderer/appBehavior.test.tsx
       - run: npm run build
         if: matrix.lane == 'window'
       - name: Window, recovery and hibernation
@@ -222,20 +211,11 @@ jobs:
         env:
           YOUYU_USE_BUILT: '1'
           YOUYU_SAMPLE_PET: '1'
-      - name: Mac product service checks
-        if: matrix.lane == 'window' && runner.os == 'macOS' && github.event_name != 'workflow_dispatch'
-        run: node native/mygo/product/check.mjs
-      - name: Mac appearance, hibernation, large list and product checks
-        if: matrix.lane == 'window' && runner.os == 'macOS' && github.event_name == 'workflow_dispatch'
+      - name: Mac appearance and product checks
+        if: matrix.lane == 'window' && runner.os == 'macOS'
         env:
           YOUYU_USE_BUILT: '1'
-        run: |
-          failed=0
-          YOUYU_VERIFY_APPEARANCE=1 npm run test:window || failed=1
-          npm run test:hibernate || failed=1
-          YOUYU_VERIFY_LARGE_NODES=1 npm run test:window || failed=1
-          npm run test:product || failed=1
-          exit "$failed"
+        run: node scripts/desktop.mjs mac-checks
 
       # --- lane: dist ---
       - name: Build release package

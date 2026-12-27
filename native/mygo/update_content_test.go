@@ -29,14 +29,14 @@ func TestUpdateWorkerAuthenticatesSelectedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := base64.StdEncoding.EncodeToString(public)
-	const version, current = "2.5.3", "2.5.0"
+	const version, current = "2.4.13", "2.4.10"
 	for _, target := range []string{bundle.Mac, bundle.Windows} {
 		r := update.Release{Target: target, Version: version, Size: 4096, SHA256: strings.Repeat("1", 64)}
 		r.URL = "https://github.com/fishknowsss/YouYu/releases/download/v" + version + "/" + r.Filename()
 		message := fmt.Appendf(nil, "YouYu Desktop Update v2\n%s\n%s\n%s\n%d\n%s\n", version, target, r.URL, r.Size, r.SHA256)
 		r.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(private, message))
 		p := signedContentFixture(r, current, strings.Repeat("2", 64), 8192, private)
-		r.Deltas = []update.ContentDelta{signedContentFixture(r, "2.5.2", p.ContentSHA256, p.ContentSize, private), p}
+		r.Deltas = []update.ContentDelta{signedContentFixture(r, "2.4.12", p.ContentSHA256, p.ContentSize, private), p}
 		full, content, err := verifyWorkerMetadata(workerMetadata(r, nil), target, current, key)
 		if err != nil || full.SHA256 != r.SHA256 || content != nil || len(full.Deltas) != 0 {
 			t.Fatal("full fallback misidentified", err)

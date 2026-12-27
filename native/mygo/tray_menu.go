@@ -640,6 +640,9 @@ func newTrayRefresh(snapshot biz.AppSnapshot) *trayRefresh {
 	view.LocalOnly = !view.TUN && !snapshot.Features.SystemProxyEnabled
 	view.Traffic.TodayUpload = snapshot.Traffic.TodayUpload
 	view.Traffic.TodayDownload = snapshot.Traffic.TodayDownload
+	if snapshot.NodeListUnavailable {
+		return &trayRefresh{view: view}
+	}
 	return &trayRefresh{view: view, nodes: snapshot.Nodes}
 }
 

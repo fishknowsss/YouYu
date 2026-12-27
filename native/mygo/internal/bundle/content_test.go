@@ -10,7 +10,7 @@ import (
 func TestContentAndFullShareArchiveBoundary(t *testing.T) {
 	t.Parallel()
 	for _, target := range []string{Windows, Mac} {
-		const version = "2.5.0"
+		const version = "2.4.10"
 		full := buildSyntheticBundleArchive(t, target, version, nil)
 		gz, err := gzip.NewReader(bytes.NewReader(full))
 		if err != nil {

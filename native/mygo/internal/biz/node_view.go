@@ -120,6 +120,20 @@ func (m *MihomoProcess) ListNodes(ctx context.Context) ([]ProxyNode, error) {
 	return view.nodes, err
 }
 
+// Never publish a live selection or a reusable revision for stale rows.
+func (m *MihomoProcess) unavailableRows(read catalogRead) []ProxyNode {
+	m.cacheMu.Lock()
+	defer m.cacheMu.Unlock()
+	if m.replacing != nil || m.generation != read.generation || m.catalog == nil || m.catalog != read.catalog {
+		return []ProxyNode{}
+	}
+	rows := slices.Clone(m.catalog.rows)
+	for i := range rows {
+		rows[i].Active = false
+	}
+	return rows
+}
+
 type nodeSnapshot struct {
 	exits      []ServiceExit
 	revision   uint64

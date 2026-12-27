@@ -27,10 +27,10 @@ func contentOffer(t *testing.T, full, patch []byte) (string, Release) {
 		t.Fatal(err)
 	}
 	sign := func(b []byte) string { return base64.StdEncoding.EncodeToString(ed25519.Sign(key, b)) }
-	r := Release{Target: bundle.Windows, Version: "2.5.3", SHA256: fmt.Sprintf("%x", sha256.Sum256(full)), Size: int64(len(full))}
+	r := Release{Target: bundle.Windows, Version: "2.4.13", SHA256: fmt.Sprintf("%x", sha256.Sum256(full)), Size: int64(len(full))}
 	r.URL = releases + "/download/v" + r.Version + "/" + r.Filename()
 	r.Signature = sign(r.signedBytes())
-	for _, from := range []string{"2.5.2", "2.5.1", "2.5.0"} {
+	for _, from := range []string{"2.4.12", "2.4.11", "2.4.10"} {
 		p := ContentDelta{From: from, Size: int64(len(patch)), SHA256: fmt.Sprintf("%x", sha256.Sum256(patch)), ContentSize: 64 << 20, ContentSHA256: strings.Repeat("c", 64), Algorithm: "add"}
 		p.Signature = sign(r.contentBytes(p))
 		r.Deltas = append(r.Deltas, p)
@@ -41,7 +41,7 @@ func contentOffer(t *testing.T, full, patch []byte) (string, Release) {
 func TestOnlyMatchingSignedContent(t *testing.T) {
 	full, patch := make([]byte, 4096), make([]byte, 512)
 	key, r := contentOffer(t, full, patch)
-	const from = "2.5.0"
+	const from = "2.4.10"
 	offer, err := VerifyOffer(r, key, r.Target, from)
 	if err != nil || len(offer.Release().Deltas) != 1 || offer.Release().Deltas[0] != r.Deltas[2] {
 		t.Fatal("wrong direct update", err)
@@ -140,7 +140,7 @@ func TestMethodTimingAndCheckpoints(t *testing.T) {
 		t.Fatal("stale restore time", err)
 	}
 	key, r := contentOffer(t, make([]byte, full), make([]byte, patch))
-	c := New(key, r.Target).ForInstallation("2.5.0", t.TempDir(), cache)
+	c := New(key, r.Target).ForInstallation("2.4.10", t.TempDir(), cache)
 	defer c.Close()
 	if c.patchFor(r).sample(cache) == nil {
 		t.Fatal("fresh plan")
@@ -176,7 +176,7 @@ func TestConfirmedFullOrResumePatch(t *testing.T) {
 			}
 			recordRestore(cache, 64<<20, 6*time.Second)
 			var resumed, attempt atomic.Bool
-			c := loopbackClient(t, key, r.Target, "2.5.0", t.TempDir(), cache, func(w http.ResponseWriter, q *http.Request) {
+			c := loopbackClient(t, key, r.Target, "2.4.10", t.TempDir(), cache, func(w http.ResponseWriter, q *http.Request) {
 				if strings.HasSuffix(q.URL.Path, ".yyd") {
 					if q.Header.Get("Range") != "" && requestOffset(t, q) >= methodBytes {
 						resumed.Store(true)

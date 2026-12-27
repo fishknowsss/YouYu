@@ -268,13 +268,14 @@ it('signs adjacent and direct patches independently and verifies both mirrors fo
 it('checks both builders against the pinned bases and the archive inside the actual release', async () => {
   const root = await mkdtemp(join(tmpdir(), 'youyu-delta-receipts-'));
   try {
-    const version = '2.5.0';
-    const bases = releaseBases(version, '2.4.10,2.4.9,2.4.8');
+    const version = '2.4.10';
+    const bases = releaseBases(version, '2.4.9,2.4.8,2.4.7');
+    expect(releaseBases('2.4.11', '2.4.10,2.4.9,2.4.8')).toEqual(['2.4.10', '2.4.9', '2.4.8']);
     for (const malformed of [
       undefined,
       '',
       '2.4.9,2.4.8',
-      '2.5.0,2.4.9,2.4.8',
+      '2.4.10,2.4.9,2.4.8',
       '2.4.9,2.4.10,2.4.8',
       '2.4.9,2.4.8,2.4.8',
       '2.4.9,2.4.8,../2.4.7'
@@ -291,14 +292,14 @@ it('checks both builders against the pinned bases and the archive inside the act
     const frame = Buffer.concat([marker, sizes, compressed]);
     const exe = Buffer.concat([Buffer.from('MZ'), marker, Buffer.alloc(14), frame, Buffer.from('stub')]);
     const win = join(root, 'windows-x64');
-    const winFile = join(win, 'YouYu-2.5.0-x64.exe');
+    const winFile = join(win, 'YouYu-2.4.10-x64.exe');
     const receipt = join(win, 'deltas.json');
     for (const target of ['windows-x64', 'mac-arm64']) {
       const mac = target === 'mac-arm64';
       const dir = join(root, target);
       await mkdir(dir);
       const full = mac ? gzipSync(raw) : exe;
-      await writeFile(mac ? join(dir, 'YouYu-2.5.0-arm64-update.tar.gz') : winFile, full);
+      await writeFile(mac ? join(dir, 'YouYu-2.4.10-arm64-update.tar.gz') : winFile, full);
       const legacy = Buffer.alloc(85);
       legacy.write('YYDELTA1');
       hash(full).copy(legacy, 40);

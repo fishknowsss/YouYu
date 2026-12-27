@@ -1,5 +1,6 @@
-import type { AppSnapshot } from '../../src/shared/ipc';
+import type { AppSnapshot, ProxyNode, WritableFeatureSettings } from '../../src/shared/ipc';
 import { describe, expect, it } from 'vitest';
+import preferences from '../../native/mygo/testdata/preferences.json';
 import { createDevYouYuApi } from '../../site/demo-api';
 import { sameNodeView } from '../../src/renderer/pages/NodeSelect';
 import { getSettingsRenderKey } from '../../src/renderer/pages/Settings';
@@ -25,24 +26,43 @@ describe('renderer page render keys', () => {
         nodes: [...snapshot.nodes, { name: '新增节点', delay: 80 }]
       })
     ).toBe(false);
-    expect(
-      sameNodeView(
-        { ...snapshot, nodes: [{ name: '日本 01', delay: 80, favorite: false }] },
-        { ...snapshot, nodes: [{ name: '日本 01', delay: 80, favorite: false }] }
-      )
-    ).toBe(true);
-    expect(
-      sameNodeView(
-        { ...snapshot, nodes: [{ name: '日本 01', delay: 80, favorite: false }] },
-        { ...snapshot, nodes: [{ name: '日本 01', delay: 80, favorite: true }] }
-      )
-    ).toBe(false);
+    const fields = {
+      name: '日本 02',
+      delay: 80,
+      delayCheckedAt: '2026-12-28T10:00:00Z',
+      bandwidthMbps: 42,
+      bandwidthCheckedAt: '2026-12-28T10:00:00Z',
+      active: true,
+      favorite: true,
+      unstable: true,
+      testState: 'testing'
+    } satisfies Required<ProxyNode>;
+    const node = { name: '日本 01', favorite: false };
+    const before = { ...snapshot, nodes: [node] };
+    expect(sameNodeView(before, { ...snapshot, nodes: [{ ...node }] })).toBe(true);
+    for (const [field, value] of Object.entries(fields)) {
+      const after = { ...snapshot, nodes: [{ ...node, [field]: value }] };
+      expect(sameNodeView(before, after), field).toBe(false);
+      expect(sameNodeView(after, before), field).toBe(false);
+    }
     expect(
       same({
         ...snapshot,
         subscriptionUserinfo: { upload: 10, download: 20, total: 100 }
       })
     ).toBe(true);
+  });
+
+  it('round-trips all writable preferences in the demo and refreshes each changed setting', async () => {
+    const api = createDevYouYuApi();
+    const snapshot = await api.getSnapshot();
+    const saved = await api.saveSettings(preferences as WritableFeatureSettings, 'advanced-save');
+    expect(saved.features).toMatchObject(preferences);
+    const baseKey = getSettingsRenderKey(snapshot);
+    for (const [key, value] of Object.entries(preferences)) {
+      const features = { ...snapshot.features, [key]: value };
+      expect(getSettingsRenderKey({ ...snapshot, features }), key).not.toBe(baseKey);
+    }
   });
 
   it('ignores traffic-only snapshots on settings but tracks settings, diagnostics and updates', async () => {
@@ -80,24 +100,6 @@ describe('renderer page render keys', () => {
     expect(
       getSettingsRenderKey({
         ...snapshot,
-        features: { ...snapshot.features, tunEnabled: !snapshot.features.tunEnabled }
-      })
-    ).not.toBe(baseKey);
-    expect(
-      getSettingsRenderKey({
-        ...snapshot,
-        features: { ...snapshot.features, systemProxyEnabled: !snapshot.features.systemProxyEnabled }
-      })
-    ).not.toBe(baseKey);
-    expect(
-      getSettingsRenderKey({
-        ...snapshot,
-        features: { ...snapshot.features, adBlockEnabled: false }
-      })
-    ).not.toBe(baseKey);
-    expect(
-      getSettingsRenderKey({
-        ...snapshot,
         update: { ...snapshot.update, status: 'checking' }
       })
     ).not.toBe(baseKey);
@@ -105,36 +107,6 @@ describe('renderer page render keys', () => {
       getSettingsRenderKey({
         ...snapshot,
         openAtLogin: !snapshot.openAtLogin
-      })
-    ).not.toBe(baseKey);
-    expect(
-      getSettingsRenderKey({
-        ...snapshot,
-        features: { ...snapshot.features, customMixedPort: 7891 }
-      })
-    ).not.toBe(baseKey);
-    expect(
-      getSettingsRenderKey({
-        ...snapshot,
-        features: { ...snapshot.features, themePreference: 'dark' }
-      })
-    ).not.toBe(baseKey);
-    expect(
-      getSettingsRenderKey({
-        ...snapshot,
-        features: { ...snapshot.features, desktopPetEnabled: false }
-      })
-    ).not.toBe(baseKey);
-    expect(
-      getSettingsRenderKey({
-        ...snapshot,
-        features: { ...snapshot.features, delayTestTarget: 'cloudflare' }
-      })
-    ).not.toBe(baseKey);
-    expect(
-      getSettingsRenderKey({
-        ...snapshot,
-        features: { ...snapshot.features, delayTestTimeoutMs: 5000 }
       })
     ).not.toBe(baseKey);
     expect(
