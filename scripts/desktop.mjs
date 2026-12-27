@@ -159,7 +159,7 @@ switch (action) {
       native,
       process.env.YOUYU_TEST_SETUP ? '.cache/windows-release' : '.cache/windows'
     );
-    go('test', '-count=1', '-v', '-run', '^TestWindowsInstallLifecycle$', './internal/install');
+    go('test', '-count=1', '-v', '-run', '^TestWindows(InstallLifecycle|StartupTray)$', './internal/install');
     break;
   case 'payload': {
     process.env.YOUYU_TEST_APP_DIR = win ? join(native, '.cache/windows') : app;
