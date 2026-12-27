@@ -157,6 +157,12 @@ func testUninstallRollback(t *testing.T, root string) {
 	meta := `{"schema":2,"name":"YouYu","version":"2.4.8","target":"windows-x64","coreSha256":"` + digest + `","sourceSha256":"` + digest + `"}`
 	must(os.WriteFile(filepath.Join(w.dir, "resources", "YouYu.json"), []byte(meta), 0600))
 	must(w.register("2.4.8"))
+	for _, link := range []string{w.link, w.desktopLink} {
+		target, e := shortcut(link, "")
+		if e != nil || !w.ownsShortcut(target) {
+			t.Fatal("literal shortcut target mismatch", e)
+		}
+	}
 	defer w.removeOwnedShortcut(w.desktopLink)
 	want, err := os.ReadFile(w.desktopLink)
 	must(err)

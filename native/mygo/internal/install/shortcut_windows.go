@@ -14,6 +14,7 @@ import (
 var (
 	createInstance   = windows.NewLazySystemDLL("ole32.dll").NewProc("CoCreateInstance")
 	propVariantClear = windows.NewLazySystemDLL("ole32.dll").NewProc("PropVariantClear")
+	parseDisplayName = windows.NewLazySystemDLL("shell32.dll").NewProc("SHParseDisplayName")
 	shChangeNotify   = windows.NewLazySystemDLL("shell32.dll").NewProc("SHChangeNotify")
 )
 
@@ -151,7 +152,19 @@ func shortcut(path, exe string) (string, error) {
 		return "", err
 	}
 	// IShellLinkW vtable: 7=SetDescription, 8=GetWorkingDirectory, 9=SetWorkingDirectory, 17=SetIconLocation, 20=SetPath.
-	hr, _, _ = syscall.SyscallN(link.methods[20], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(exeW)))
+	// SetPath can interpret a literal %NAME% in a directory as an environment
+	// variable. Bind the existing file by its shell item ID in that case.
+	if strings.Count(exe, "%") >= 2 {
+		var item unsafe.Pointer
+		hr, _, _ = parseDisplayName.Call(uintptr(unsafe.Pointer(exeW)), 0, uintptr(unsafe.Pointer(&item)), 0, 0)
+		if int32(hr) < 0 || item == nil {
+			return "", fail
+		}
+		defer windows.CoTaskMemFree(item)
+		hr, _, _ = syscall.SyscallN(link.methods[5], uintptr(unsafe.Pointer(link)), uintptr(item))
+	} else {
+		hr, _, _ = syscall.SyscallN(link.methods[20], uintptr(unsafe.Pointer(link)), uintptr(unsafe.Pointer(exeW)))
+	}
 	if int32(hr) < 0 {
 		return "", fail
 	}
