@@ -71,23 +71,44 @@ func menuQuit(t *testing.T, pid uint32) {
 		t.Fatal("unexpected command", s)
 	}
 	t.Logf("MENU verified %d/%d 退出 YouYu", n, n)
-	for _, key := range []uintptr{0x23, 0x0d} {
-		if ok, _, e := procPostMessageW.Call(uintptr(w.app), 0x100, key, 1); ok == 0 {
+	sendKey := func(key uintptr) {
+		if ok, _, e := procPostMessageW.Call(uintptr(w.menu), 0x100, key, 0); ok == 0 {
 			t.Fatal(e)
 		}
-		if key == 0x23 {
-			for end := time.Now().Add(time.Second); ; {
-				time.Sleep(10 * time.Millisecond)
-				state, _, _ := uiUser32.NewProc("GetMenuState").Call(m, n-1, 0x400)
-				if state != 0xffffffff && state&0x80 != 0 {
-					break
-				}
-				if time.Now().After(end) {
-					t.Fatal("not highlighted", state)
-				}
+	}
+	selected := func() int {
+		for i := uintptr(0); i < n; i++ {
+			state, _, _ := uiUser32.NewProc("GetMenuState").Call(m, i, 0x400)
+			if uint32(state) == 0xffffffff {
+				t.Fatal("menu unavailable")
+			}
+			if state&0x80 != 0 {
+				return int(i)
 			}
 		}
+		return -1
 	}
+	for steps := 0; steps <= int(n); steps++ {
+		prev := selected()
+		if prev == int(n)-1 {
+			t.Log("MENU highlighted 退出 YouYu")
+			sendKey(0x0d)
+			return
+		}
+		if prev == -1 {
+			sendKey(0x26)
+		} else {
+			sendKey(0x28)
+		}
+		for end := time.Now().Add(time.Second); selected() == prev; {
+			if time.Now().After(end) {
+				t.Fatal("no keyboard movement from", prev)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	t.Fatal("quit item not highlighted")
+
 }
 
 func TestOrdinaryWindowsExit(t *testing.T) {
@@ -135,7 +156,7 @@ func TestOrdinaryWindowsExit(t *testing.T) {
 							host := ownWindows{pid: pid}
 							windows.EnumWindows(knownWindow, unsafe.Pointer(&host))
 							if host.menu != 0 {
-								procPostMessageW.Call(uintptr(host.app), 0x100, 0x1b, 1)
+								procPostMessageW.Call(uintptr(host.menu), 0x100, 0x1b, 0)
 							}
 							exec.CommandContext(ctx, entry, QuitArgument).Run()
 							select {
