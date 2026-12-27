@@ -42,8 +42,8 @@ var (
 )
 
 func TestMRSRulesetsAdBlockToggleAndFakeIPFilter(t *testing.T) {
-	if len(ruleSetDefs) != 19 {
-		t.Fatalf("expected 19 MRS rulesets, got %d", len(ruleSetDefs))
+	if len(ruleSetDefs) != 21 {
+		t.Fatalf("expected 21 MRS rulesets, got %d", len(ruleSetDefs))
 	}
 	wantIPCIDR := map[string]bool{
 		"Telegram-IP": true,
@@ -108,7 +108,7 @@ func TestMRSRulesetsAdBlockToggleAndFakeIPFilter(t *testing.T) {
 		}
 	}
 
-	dns := buildDNSConfig(1053, false, false)
+	dns := buildDNSConfig(1053, false, false, true)
 	fakeFilter := stringSliceField(dns["fake-ip-filter"])
 	for _, want := range []string{
 		"+.lan", "+.local", "+.home.arpa",
@@ -129,7 +129,7 @@ func TestMRSRulesetsAdBlockToggleAndFakeIPFilter(t *testing.T) {
 }
 
 func TestRulesetPreheatPoolReuseCircuitBreakerAndTimeoutBudget(t *testing.T) {
-	// 1. Verify single pooled transport reuses connections across all 19 files.
+	// 1. Verify single pooled transport reuses connections across all files.
 	var newConns atomic.Int32
 	var edgeHits atomic.Int32
 	edgeSrv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -159,11 +159,11 @@ func TestRulesetPreheatPoolReuseCircuitBreakerAndTimeoutBudget(t *testing.T) {
 	if fb := m.prefetchMissingRulesets(context.Background(), "", true); len(fb) != 0 {
 		t.Fatalf("expected no fallback on healthy edge, got %+v", fb)
 	}
-	if edgeHits.Load() != 19 {
-		t.Fatalf("expected 19 edge fetches, got %d", edgeHits.Load())
+	if int(edgeHits.Load()) != len(ruleSetDefs) {
+		t.Fatalf("expected %d edge fetches, got %d", len(ruleSetDefs), edgeHits.Load())
 	}
 	if conns := newConns.Load(); conns > rulesetPrefetchConcurrency {
-		t.Fatalf("pooled transport opened %d connections for 19 files (concurrency=%d)", conns, rulesetPrefetchConcurrency)
+		t.Fatalf("pooled transport opened %d connections (concurrency=%d)", conns, rulesetPrefetchConcurrency)
 	}
 
 	// 2. Verify edge circuit breaker skips edge after consecutive failures and goes straight to fallback.
@@ -185,11 +185,10 @@ func TestRulesetPreheatPoolReuseCircuitBreakerAndTimeoutBudget(t *testing.T) {
 	ruleFallbackBaseURL = fastFallback.URL
 	m2 := NewMihomoProcess(filepath.Join(t.TempDir(), "mihomo"), t.TempDir(), testPlatform(), nil, nil)
 	fb2 := m2.prefetchMissingRulesets(context.Background(), "", true)
-	if len(fb2) != 19 || fallbackHits.Load() != 19 {
-		t.Fatalf("expected all 19 rulesets from fallback, got fb=%d fallbackHits=%d", len(fb2), fallbackHits.Load())
+	if len(fb2) != len(ruleSetDefs) || int(fallbackHits.Load()) != len(ruleSetDefs) {
+		t.Fatalf("expected all %d rulesets from fallback, got fb=%d fallbackHits=%d", len(ruleSetDefs), len(fb2), fallbackHits.Load())
 	}
-	// With concurrency 6 and failure limit 3, the breaker trips well before 19 edge requests.
-	if got := failEdgeHits.Load(); got < rulesetEdgeFailureLimit || got >= 19 {
+	if got := failEdgeHits.Load(); got < rulesetEdgeFailureLimit || int(got) >= len(ruleSetDefs) {
 		t.Fatalf("edge circuit breaker did not short-circuit: edgeHits=%d (limit=%d)", got, rulesetEdgeFailureLimit)
 	}
 

@@ -31,6 +31,10 @@ var offlineRuleSetDomainHints = map[string][]string{
 		"makersuite.google.com", "deepmind.com", "deepmind.google", "bard.google.com",
 		"labs.google", "flow.google.com", "notebooklm.google.com", "alkalimakersuite-pa.clients6.google.com",
 	},
+	"AI-Global": {
+		"cursor.com", "cursor.sh", "cursorapi.com", "githubcopilot.com", "copilot.microsoft.com",
+		"antigravity.google", "antigravity.google.com", "notebooklm.google", "grok.com",
+	},
 	"Telegram": {
 		"telegram.org", "t.me", "tdesktop.com", "telegra.ph", "telesco.pe", "telegram.me",
 	},
@@ -375,6 +379,16 @@ func (s *Service) testRuleMatch(ctx context.Context, in RuleMatchInput) (RuleMat
 		result.Note = "分流路径不代表服务可用性"
 		if !live {
 			result.Note = "备用出口取决于节点地区和实际可用候选"
+		}
+	}
+	mediaMatch := result.Source == "ruleset" && result.RulePayload == "Media" ||
+		result.Source == "builtin" && result.RuleType == "DOMAIN-SUFFIX" && slices.Contains(mediaCoreDomains, result.RulePayload)
+	if st.RuleProfile == "ruleset" && mediaMatch {
+		switch {
+		case MatchNodeRegion(result.ResolvedNode).Code == "JP":
+			result.Note = "当前仍走日本节点，请检查其他地区的可用节点"
+		case slices.Contains(result.Chain, mediaBackup):
+			result.Note = "日本主节点保持不变，此类网站使用其他地区的节点"
 		}
 	}
 	if uncertain != "" {

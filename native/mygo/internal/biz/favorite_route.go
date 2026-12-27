@@ -16,10 +16,7 @@ func (st AppSettings) automaticFavorites() bool {
 	return st.Strategy == "auto" && st.AutoFavoritesOnly
 }
 
-// A URLTest pin is only a hint: the core can leave that node when it
-// fails. A filtered selector cannot escape the allowlist, even during a
-// provider update before the app next observes membership.
-func addFavoritePolicy(cfg map[string]any, names []string, managed bool) error {
+func exactNodeFilter(names []string) string {
 	exact := make([]string, 0, len(names))
 	for _, name := range names {
 		if IsBlockedSelectableNodeName(name) || builtInProxyNames[name] || strategyTargetSet[name] {
@@ -29,12 +26,23 @@ func addFavoritePolicy(cfg map[string]any, names []string, managed bool) error {
 		exact = append(exact, strings.ReplaceAll(regexp.QuoteMeta(name), "\x60", `\x60`))
 	}
 	if len(exact) == 0 {
+		return ""
+	}
+	return `\A(?:` + strings.Join(exact, "|") + `)\z`
+}
+
+// A URLTest pin is only a hint: the core can leave that node when it
+// fails. A filtered selector cannot escape the allowlist, even during a
+// provider update before the app next observes membership.
+func addFavoritePolicy(cfg map[string]any, names []string, managed bool) error {
+	filter := exactNodeFilter(names)
+	if filter == "" {
 		return errNoFavorite
 	}
 	group := map[string]any{
 		"name": favoriteGroup, "hidden": true, "type": "select",
 		"include-all": true, "empty-fallback": "REJECT",
-		"filter": `\A(?:` + strings.Join(exact, "|") + `)\z`,
+		"filter": filter,
 	}
 	groups, _ := cfg["proxy-groups"].([]any)
 	if managed {

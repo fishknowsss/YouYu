@@ -156,7 +156,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		s.stateMu.Unlock()
 		if changed {
 			if !direct {
-				s.queueAIRoute()
+				s.queueServiceRoutes()
 			}
 			s.notifyDesktop()
 		}

@@ -551,7 +551,7 @@ func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings
 
 func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettings, candidate *configurationCandidate) error {
 	if candidate.managed && settings.Strategy == "auto" && !settings.AutoFavoritesOnly {
-		_, _ = m.syncAIRoute(ctx, nil, "", settings)
+		_, _ = m.syncServiceRoutes(ctx, nil, "", settings)
 		return nil // Already the default of the freshly created groups.
 	}
 	err := m.applySelection(ctx, settings, nil)
@@ -563,7 +563,7 @@ func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettin
 		}
 	}
 	if err == nil {
-		_, _ = m.syncAIRoute(ctx, nil, "", settings)
+		_, _ = m.syncServiceRoutes(ctx, nil, "", settings)
 	}
 	return err
 }

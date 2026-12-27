@@ -295,7 +295,7 @@ func buildRuntimeOptions(in MihomoConfigInput) mihomoRuntimeOptions {
 		opts.BindAddress = "*"
 	}
 	// Both admission and the privileged TUN relay require the loopback DNS listener.
-	opts.DNS = buildDNSConfig(dnsPort, in.IPv6Enabled, in.DNSSystemFallback)
+	opts.DNS = buildDNSConfig(dnsPort, in.IPv6Enabled, in.DNSSystemFallback, in.RuleProfile == "ruleset")
 	if !in.DNSEnhanced {
 		opts.DNS["enhanced-mode"] = "redir-host"
 		delete(opts.DNS, "fake-ip-range")
@@ -356,10 +356,8 @@ func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[strin
 		names := extractInlineProxyNames(merged)
 		providers := extractProxyProviderNames(merged)
 		policyGroups := buildPolicyGroups(proxyTarget, baseRefs, in.aiBackup(names, providers))
-		merged["rule-providers"] = buildRuleProviders(proxyTarget, in.RuleFallbackNames, in.AdBlockEnabled)
 		groups, targets := mergePolicyGroups(merged["proxy-groups"], policyGroups)
-		merged["proxy-groups"] = groups
-		merged["rules"] = buildRuleSetRules(proxyTarget, in, targets)
+		in.applySmartRules(merged, groups, proxyTarget, targets)
 	} else {
 		proxyTarget = disambiguateInlineProxyCollisions(merged, nil, proxyTarget)
 		sanitizeSubRules(merged, removedRuleProviders)
@@ -421,14 +419,13 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 	cfg := map[string]any{"proxies": validProxies}
 	groups := buildInlineProxyGroups(names)
 	if in.RuleProfile == "ruleset" {
-		cfg["rule-providers"] = buildRuleProviders(SelectorName, in.RuleFallbackNames, in.AdBlockEnabled)
 		aiFallback := in.aiBackup(names, nil)
 		groups = append(groups, buildPolicyGroups(SelectorName, []string{StrategyTargets["auto"], StrategyTargets["fallback"], StrategyTargets["load-balance"]}, aiFallback)...)
-		cfg["rules"] = buildRuleSetRules(SelectorName, in, nil)
+		in.applySmartRules(cfg, groups, SelectorName, nil)
 	} else {
+		cfg["proxy-groups"] = groups
 		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig, in.UserRules...)
 	}
-	cfg["proxy-groups"] = groups
 	return cfg
 }
 
@@ -455,14 +452,13 @@ func buildFallbackProviderMap(in MihomoConfigInput) map[string]any {
 	}
 	groups := buildProviderProxyGroups()
 	if in.RuleProfile == "ruleset" {
-		cfg["rule-providers"] = buildRuleProviders(SelectorName, in.RuleFallbackNames, in.AdBlockEnabled)
 		aiFallback := in.aiBackup(nil, []string{"airport"})
 		groups = append(groups, buildPolicyGroups(SelectorName, []string{StrategyTargets["auto"], StrategyTargets["fallback"], StrategyTargets["load-balance"]}, aiFallback)...)
-		cfg["rules"] = buildRuleSetRules(SelectorName, in, nil)
+		in.applySmartRules(cfg, groups, SelectorName, nil)
 	} else {
+		cfg["proxy-groups"] = groups
 		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig, in.UserRules...)
 	}
-	cfg["proxy-groups"] = groups
 	return cfg
 }
 

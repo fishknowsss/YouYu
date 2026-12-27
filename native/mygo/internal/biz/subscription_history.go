@@ -224,7 +224,7 @@ func (s *Service) providerChanged(identity, selected string, nodes []ProxyNode) 
 		return
 	}
 	s.invalidateNetwork(true)
-	s.queueAIRoute()
+	s.queueServiceRoutes()
 	defer s.notifyDesktop()
 	s.history.mu.Lock()
 	defer s.history.mu.Unlock()

@@ -51,7 +51,7 @@ func applyTUNConfig(cfg map[string]any, in MihomoConfigInput) {
 	cfg["interface-name"] = in.PhysicalInterface
 }
 
-func buildDNSConfig(dnsPort int, ipv6Enabled, systemFallback bool) map[string]any {
+func buildDNSConfig(dnsPort int, ipv6Enabled, systemFallback, smart bool) map[string]any {
 	fakeIPFilter := []string{
 		// Single-label hostnames, LAN, mDNS & local router portals
 		"*",
@@ -91,8 +91,17 @@ func buildDNSConfig(dnsPort int, ipv6Enabled, systemFallback bool) map[string]an
 	}
 
 	nsPolicy := map[string]any{}
-	for _, d := range append(append([]string(nil), steamAccelDomains...), codexDNSDomains...) {
-		nsPolicy["+."+d] = append([]string(nil), stableProxyDoH...)
+	domains := [][]string{steamAccelDomains, codexDNSDomains}
+	if smart {
+		// Only managed profiles define these providers. Keep #RULES so global
+		// and direct modes can change live without pinning a proxy for DNS.
+		nsPolicy["rule-set:Media,AI-Global,OpenAI,Claude,Gemini,GitHub,YouTube,Google"] = stableProxyDoH
+		domains = append(domains, mediaCoreDomains, aiCoreDomains, exitCheckHosts)
+	}
+	for _, list := range domains {
+		for _, d := range list {
+			nsPolicy["+."+d] = stableProxyDoH
+		}
 	}
 	nameservers := append([]string(nil), ipDirectDoHResolvers...)
 	directNameservers := append([]string(nil), ipDirectDoHResolvers...)

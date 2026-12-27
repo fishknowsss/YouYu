@@ -183,7 +183,7 @@ func aiTarget(groups map[string]mihomoProxyItem, node string, st AppSettings) (n
 
 // Region inference selects the route. A generic URL test is never treated
 // as verification of any particular service.
-func (m *MihomoProcess) syncAIRoute(ctx context.Context, groups map[string]mihomoProxyItem, currentNode string, st AppSettings) (bool, error) {
+func (m *MihomoProcess) syncServiceRoutes(ctx context.Context, groups map[string]mihomoProxyItem, currentNode string, st AppSettings) (bool, error) {
 	if st.RuleProfile == "subscription" || !m.IsRunning() {
 		return false, nil
 	}
@@ -194,17 +194,24 @@ func (m *MihomoProcess) syncAIRoute(ctx context.Context, groups map[string]mihom
 			return false, err
 		}
 	}
-	name, want := aiTarget(groups, currentNode, st)
-	item := groups[name]
-	if want == "" || item.Now == want {
-		return false, nil
+	var changed bool
+	var syncErr error
+	apply := func(name, want string) {
+		item := groups[name]
+		if want == "" || item.Now == want {
+			return
+		}
+		if err := m.setGroup(ctx, name, want); err != nil {
+			syncErr = errors.Join(syncErr, err)
+			return
+		}
+		item.Now = want
+		groups[name] = item
+		changed = true
 	}
-	if err := m.setGroup(ctx, name, want); err != nil {
-		return false, err
-	}
-	item.Now = want
-	groups[name] = item
-	return true, nil
+	apply(mediaSelector, mediaTarget(groups, currentNode))
+	apply(aiTarget(groups, currentNode, st))
+	return changed, syncErr
 }
 
 func serviceExits(groups map[string]mihomoProxyItem, catalog *nodeCatalog, current string) []ServiceExit {
@@ -218,6 +225,9 @@ func serviceExits(groups map[string]mihomoProxyItem, catalog *nodeCatalog, curre
 		}
 	}
 	add(catalog.aiSelector, "AI")
+	if groups[mediaSelector].Now == mediaBackup {
+		add(mediaSelector, "地区分流")
+	}
 	if catalog.release {
 		add(releaseGroup, "GitHub 下载")
 	}
@@ -246,7 +256,7 @@ func (s *Service) changeAIExitLocked(ctx context.Context, next AppSettings, undo
 	return s.mihomo.setGroup(ctx, name, want)
 }
 
-func (s *Service) needsAISync(selected map[string]string, node string) bool {
+func (s *Service) needsServiceSync(selected map[string]string, node string) bool {
 	if node == "" {
 		return false
 	}
@@ -255,16 +265,21 @@ func (s *Service) needsAISync(selected map[string]string, node string) bool {
 		name = aiSelectorAlias
 	}
 	current := selected[name]
-	if current == "" {
+	media := selected[mediaSelector]
+	if current == "" && media == "" {
 		return false
 	}
 	s.settings.mu.Lock()
-	var st FeatureSettings
-	if current := s.settings.current; current != nil && current.RuleProfile == "ruleset" {
-		st = current.FeatureSettings
+	if s.settings.current == nil || s.settings.current.RuleProfile != "ruleset" {
+		s.settings.mu.Unlock()
+		return false
 	}
+	st := s.settings.current.FeatureSettings
 	s.settings.mu.Unlock()
-	if st.AIExit == "" {
+	if media != "" && selected[mediaBackup] != "" && (media == mediaBackup) != useMediaBackup(node, selected[mediaBackup]) {
+		return true
+	}
+	if current == "" || st.AIExit == "" {
 		return false
 	}
 	if st.AIExit == "fixed" && st.AINode != "" {

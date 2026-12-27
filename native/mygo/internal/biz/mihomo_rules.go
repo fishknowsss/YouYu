@@ -36,6 +36,12 @@ var (
 	zstdFrameMagic         = [4]byte{0x28, 0xB5, 0x2F, 0xFD}
 )
 
+var exitCheckHosts = []string{
+	"www.cloudflare.com", "ipinfo.io", "api.ipify.org", "api64.ipify.org",
+	"ifconfig.me", "icanhazip.com", "ipleak.net", "www.ipleak.net",
+	"dnsleaktest.com", "www.dnsleaktest.com", "browserleaks.com",
+}
+
 var aiCoreDomains = []string{
 	"openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com",
 	"anthropic.com", "claude.ai", "gemini.google.com", "aistudio.google.com",
@@ -148,6 +154,8 @@ type ruleSetDef struct {
 
 var ruleSetDefs = []ruleSetDef{
 	{"Advertising", "geosite/category-ads-all.mrs", "domain"},
+	{"Media", "geosite/category-porn.mrs", "domain"},
+	{"AI-Global", "geosite/category-ai-!cn.mrs", "domain"},
 	{"OpenAI", "geosite/openai.mrs", "domain"},
 	{"Claude", "geosite/anthropic.mrs", "domain"},
 	{"Gemini", "geosite/google-gemini.mrs", "domain"},
@@ -437,6 +445,7 @@ func buildPolicyGroups(proxyTarget string, baseRefs []string, aiFallback map[str
 }
 
 var builtInRuleGroupSet = map[string]bool{
+	mediaSelector: true, mediaBackup: true,
 	aiGroupName:         true,
 	aiFallbackGroupName: true,
 	aiSelectorAlias:     true, aiFallbackAlias: true,
@@ -546,6 +555,23 @@ func buildPriorityProxyRules(target string) []string {
 	return dedupeStrings(out)
 }
 
+func (in MihomoConfigInput) applySmartRules(cfg map[string]any, groups []any, proxy string, targets map[string]string) {
+	cfg["rule-providers"] = buildRuleProviders(proxy, in.RuleFallbackNames, in.AdBlockEnabled)
+	if backup := mediaBackupGroup(cfg, groups, in.FavoriteNodes); backup != nil {
+		groups = append(groups, backup, map[string]any{
+			"name": mediaSelector, "type": "select", "hidden": true,
+			"proxies": []string{proxy, mediaBackup},
+		})
+	} else {
+		if targets == nil {
+			targets = make(map[string]string)
+		}
+		targets[mediaSelector] = proxy
+	}
+	cfg["proxy-groups"] = groups
+	cfg["rules"] = buildRuleSetRules(proxy, in, targets)
+}
+
 func buildRuleSetRules(proxy string, in MihomoConfigInput, targets map[string]string) []string {
 	target := func(name string) string {
 		if route := targets[name]; route != "" {
@@ -569,19 +595,33 @@ func buildRuleSetRules(proxy string, in MihomoConfigInput, targets map[string]st
 	if in.AdBlockEnabled {
 		out = append(out, "RULE-SET,Advertising,REJECT")
 	}
-	// 5. Managed rulesets: AI auto-avoidance group, Apple/Microsoft direct-first, others direct to main proxy.
+	// Exit checks must reflect the main route, even if a service list overlaps.
+	for _, host := range exitCheckHosts {
+		out = append(out, "DOMAIN,"+host+","+proxy)
+	}
+	// Match specific services before their parent platforms.
 	ai := target(aiGroupName)
 	out = append(out,
 		"RULE-SET,OpenAI,"+ai,
 		"RULE-SET,Claude,"+ai,
 		"RULE-SET,Gemini,"+ai,
+		"RULE-SET,AI-Global,"+ai,
 	)
 	aiDomainSet := make(map[string]bool, len(aiCoreDomains))
 	for _, d := range aiCoreDomains {
 		aiDomainSet[d] = true
 		out = append(out, "DOMAIN-SUFFIX,"+d+","+ai)
 	}
+	// The category also includes stores that should keep a Japanese exit.
+	for _, d := range japanStoreDomains {
+		out = append(out, "DOMAIN-SUFFIX,"+d+","+proxy)
+	}
+	media := target(mediaSelector)
+	for _, d := range mediaCoreDomains {
+		out = append(out, "DOMAIN-SUFFIX,"+d+","+media)
+	}
 	out = append(out,
+		"RULE-SET,Media,"+media,
 		"RULE-SET,Telegram,"+proxy,
 		"RULE-SET,Telegram-IP,"+proxy+",no-resolve",
 		"RULE-SET,Discord,"+proxy,

@@ -74,8 +74,8 @@
         "廈臺"
       ],
       "names": ["taiwan", "taipei", "taichung", "kaohsiung"],
-      "airports": ["TPE", "KHH", "RMQ"],
-      "nameTokens": ["tpe", "khh", "rmq", "twn"],
+      "airports": ["TPE", "KHH", "RMQ", "TSA"],
+      "nameTokens": ["tpe", "khh", "rmq", "tsa", "twn"],
       "codes": ["tw"]
     },
     {
@@ -116,9 +116,9 @@
         "蘇日",
         "中日"
       ],
-      "names": ["japan", "tokyo", "osaka", "nagoya", "fukuoka", "saitama"],
-      "airports": ["NRT", "HND", "KIX", "NGO", "FUK", "OKA", "TYO", "OSA"],
-      "nameTokens": ["nrt", "hnd", "kix", "ngo", "fuk", "tyo", "osa", "jpn"],
+      "names": ["japan", "tokyo", "osaka", "nagoya", "fukuoka", "saitama", "sapporo"],
+      "airports": ["NRT", "HND", "KIX", "CTS", "NGO", "FUK", "OKA", "TYO", "OSA"],
+      "nameTokens": ["nrt", "hnd", "kix", "cts", "ngo", "fuk", "tyo", "osa", "jpn"],
       "codes": ["jp"]
     },
     {
@@ -128,8 +128,8 @@
       "preferredKey": "sg",
       "cjk": ["新加坡", "狮城", "獅城", "深新", "广新", "廣新", "沪新", "滬新", "京新"],
       "names": ["singapore"],
-      "airports": ["SIN"],
-      "nameTokens": ["sin", "sgp"],
+      "airports": ["SIN", "XSP"],
+      "nameTokens": ["sin", "xsp", "sgp"],
       "codes": ["sg"]
     },
     {

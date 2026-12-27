@@ -2,6 +2,13 @@
 
 > 仅保留最近版本记录（2.4.8 及以后）。[2.4.7](docs/archive/LOG-2.4.7.md) 已归档。[2.4.6](docs/archive/LOG-2.4.6.md) 已归档。[2.4.5](docs/archive/LOG-2.4.5.md) 已归档。[2.4.3](docs/archive/LOG-2.4.3.md) 已归档。[2.4.2](docs/archive/LOG-2.4.2.md) 已归档。[2.4.1](docs/archive/LOG-2.4.1.md) 已归档。[2.4.0](docs/archive/LOG-2.4.0.md) 已归档。[2.3.10](docs/archive/LOG-2.3.10.md) 已归档。[2.3.9](docs/archive/LOG-2.3.9.md) 已归档。[2.3.8](docs/archive/LOG-2.3.8.md) 已归档。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-28，智能规则的地区分流（未发布）
+
+- 基于 `7e7d627`。历史检索未找到 JMComic 或 Hanime 的内置专用规则。`0a52a9d` 在 2.1.5 移除了 [GlobalMedia](https://github.com/blackmatrix7/ios_rule_script/blob/a75313d36b049b8aca5b26beffafb1b0ec8c564d/rule/Clash/GlobalMedia/GlobalMedia_Classical.yaml)，旧表包含部分同类站点，未列出这两个主域名。2.3.0 移除了手动分组选点，2.4.0 移除的「国际媒体」当时只接 YouTube 和 Netflix。无法据此认定某次提交删除了日本绕行。
+- 参考 [Perfect-Rules](https://github.com/n0de-sudo/Perfect-Rules/blob/04a2304f5581684f3362083803193b2e4a38f3d5/Clash/Clash_mi.js) 的地区识别、服务优先级、主线路检测和分类 DNS。沿用本地 Mihomo、已有加密解析和规则下载机制，不加载远端脚本。新增 Media 与 AI-Global 两份规则，发布前需同步下载 Worker 白名单。
+- 智能规则下，日本主节点保持不变，分类命中的连接共用其他地区的代理，保留自定义规则、广告拦截、收藏限制及日本商店例外。原版回环复现两个示例都走日本，修复后加载六份公开规则文件，分别从手选和自动节点启动，各做 46 次回环转发，核对分类、镜像、AI 指定出口、检测网站及切换。动态订阅初测错排 TSA-08 CN2，修正后与 JP、CTS、直连和未知地区对照通过。未访问用户订阅或验证公网站点是否放行。
+- 本机通过九项无缓存检查、内核校验、竞态、载荷、综合实窗、明暗外观、独立休眠、官网构建、仓库校验和下载 Worker 试构建。Windows 仅交叉编译与 vet。未合并、部署或发版。
+
 # 2026-12-28，2.4.10 正式发布
 
 - 标签 `v2.4.10` 与主干发布提交均为 `87e90e34b5d677f8dec08ba6bf8a7e0bd151016f`。候选 Validate 52172527744、主干 Validate 52173064630 各十项通过。一次性托管 Mac 的 Check Mac TUN 52173591970 通过。Build Desktop 52173866633 双端干净构建、安装回退、六份直达补丁重放与隔离签名通过。Publish GitHub Release 52175759812 公开七项资产。
