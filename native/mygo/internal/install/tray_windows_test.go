@@ -142,10 +142,39 @@ func TestWindowsStartupTray(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	send(0x23) // End
+	// The Win32 menu loop navigates with arrows. The pointer can already
+	// be over an item, so verify the selection before sending Return.
+	selected := func() int {
+		t.Helper()
+		if w.popup != popup || !windows.IsWindowVisible(popup) {
+			t.Fatal("startup dismissed the menu during navigation")
+		}
+		for i := uintptr(0); i < count; i++ {
+			state, _, _ := uiUser32.NewProc("GetMenuState").Call(menu, i, byPosition)
+			if uint32(state) == 0xffffffff {
+				t.Fatal("lost menu handle")
+			}
+			if state&0x80 != 0 {
+				return int(i)
+			}
+		}
+		return -1
+	}
+	last := -2
 	await(time.Second, "highlighted Quit", func() bool {
-		state, _, _ := uiUser32.NewProc("GetMenuState").Call(menu, count-1, byPosition)
-		return uint32(state) != 0xffffffff && state&0x80 != 0 && w.popup == popup && windows.IsWindowVisible(popup)
+		index := selected()
+		if index == int(count)-1 {
+			return true
+		}
+		if index != last {
+			last = index
+			if index < 0 {
+				send(0x26)
+			} else {
+				send(0x28)
+			}
+		}
+		return false
 	})
 	start := time.Now()
 	send(vkReturn)

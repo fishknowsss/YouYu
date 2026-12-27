@@ -28,7 +28,7 @@ const (
 	unsafeCleanup = 2
 	// START must wait even for the GUI subsystem build. Only a freshly generated
 	// ASCII leaf reaches CMD. The working directory itself is never expanded.
-	cleanupLine = `cmd.exe /d /q /e:on /v:off /s /c "start "" /b /wait .\cleanup.exe ` + CleanupArgument + ` & if errorlevel 2 exit /b 2 & if exist .\cleanup.exe exit /b 2 & if exist .\` + retiredHelper + ` if not exist .\` + retiredHelper + `\ del .\` + retiredHelper + ` & cd .. && rd .\%YOUYU_STAGE%"`
+	cleanupLine = `cmd.exe /d /q /e:on /v:off /s /c "start "" /b /wait .\cleanup.exe ` + CleanupArgument + ` & (for /l %i in (1,1,8) do if not errorlevel 2 if not exist .\cleanup.exe if exist .\` + retiredHelper + ` if not exist .\` + retiredHelper + `\ del .\` + retiredHelper + `) & cd .. && rd .\%YOUYU_STAGE%"`
 )
 
 var errCleanupIdentity = errors.New("无法确认卸载文件归属，已停止清理")
