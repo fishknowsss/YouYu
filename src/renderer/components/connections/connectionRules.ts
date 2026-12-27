@@ -167,18 +167,50 @@ export function deriveRuleInputForConnection(
   conn: Pick<ActiveConnection, 'host' | 'destinationIP' | 'process'>,
   action: UserRuleAction
 ): UserRuleInput | null {
-  const rawHost = conn.host?.trim().replace(/\.+$/, '');
-  if (rawHost && !isIpLiteral(rawHost)) {
-    const lower = rawHost.toLowerCase();
-    const parts = lower.split('.');
-    const value = parts.length >= 3 && parts[0] === 'www' ? parts.slice(1).join('.') : lower;
-    return { type: 'DOMAIN-SUFFIX', value, action };
+  const host = conn.host.trim().toLowerCase().replace(/\.+$/, '');
+  if (isValidRuleDomain(host)) return { type: 'DOMAIN', value: host, action };
+  const ip = normalizeIpCidr((conn.destinationIP || host).trim().replace(/^\[|\]$/g, ''));
+  return ip ? { type: 'IP-CIDR', value: ip, action } : null;
+}
+
+export function ruleScope(input: UserRuleInput) {
+  switch (input.type) {
+    case 'DOMAIN':
+      return '仅 ' + input.value;
+    case 'DOMAIN-SUFFIX':
+      return input.value + ' 及其所有子域';
+    case 'PROCESS-NAME':
+      return '所有名为 ' + input.value + ' 的进程';
+    case 'IP-CIDR':
+      return '仅目标 IP ' + input.value.split('/')[0];
+    default:
+      return input.value;
   }
-  const processName = conn.process?.trim();
-  if (processName && !/^mihomo(?:\.exe)?$/i.test(processName)) {
-    return { type: 'PROCESS-NAME', value: processName, action };
+}
+
+export function quickScopes(conn: ActiveConnection, root: string) {
+  const list: { label: string; input: UserRuleInput }[] = [];
+  const add = (label: string, type: UserRuleType, value: string) => {
+    const result = validateUserRuleInput({ type, value, action: 'DIRECT' });
+    if (result.ok) list.push({ label, input: result.input });
+  };
+  const initial = deriveRuleInputForConnection(conn, 'DIRECT');
+  if (initial?.type === 'DOMAIN') {
+    add('精确域名', 'DOMAIN', initial.value);
+    add('域名后缀', 'DOMAIN-SUFFIX', initial.value);
+    if (root && initial.value.endsWith('.' + root)) add('根域名及子域', 'DOMAIN-SUFFIX', root);
   }
-  return null;
+  if (initial?.type === 'IP-CIDR') add('目标 IP', 'IP-CIDR', initial.value);
+  else if (conn.destinationIP) add('目标 IP', 'IP-CIDR', conn.destinationIP);
+  if (conn.process && !/^mihomo(?:\.exe)?$/i.test(conn.process)) add('整个应用', 'PROCESS-NAME', conn.process);
+  return list;
+}
+
+export function sortByMeasure<T>(rows: readonly T[], measure: (row: T) => number, factor: number): T[] {
+  return rows
+    .map((row) => ({ row, key: measure(row) }))
+    .sort((a, b) => factor * (a.key - b.key))
+    .map((item) => item.row);
 }
 
 export function formatUserRuleAction(action: UserRuleAction): string {
@@ -188,11 +220,7 @@ export function formatUserRuleAction(action: UserRuleAction): string {
 }
 
 export function ruleMatchKey(target: Pick<UserRuleInput, 'type' | 'value'>): string {
-  return (
-    target.type +
-    ':' +
-    (target.type === 'PROCESS-NAME' || target.type === 'PROCESS-PATH' ? target.value : target.value.toLowerCase())
-  );
+  return target.type + ':' + target.value.toLowerCase();
 }
 
 const ruleNames: Record<string, string> = {

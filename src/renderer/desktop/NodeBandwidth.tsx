@@ -10,8 +10,8 @@ import {
   type ReactNode
 } from 'react';
 import type { AppSnapshot, NodeBandwidthResult, TestSession } from '../../shared/ipc';
-import { getEffectiveSubscriptionSourceKey } from '../../shared/subscription';
-import { followTestSession } from '../testSession';
+import { nodeScope, routeScope } from '../nodeMeasurements';
+import { followTestSession, type TestEpochs } from '../testSession';
 import { createOperationRequest } from '../operationRequest';
 import '../styles/bandwidth.css';
 
@@ -61,11 +61,11 @@ function createResults() {
       // Only the controller can tell which outbound handled a balanced request.
       if (target === null) {
         entries.set(null, reading);
-        if (!reading.nodeName && currentNode && reading.error) entries.set(currentNode, reading);
-        if (reading.nodeName && reading.nodeName !== 'DIRECT') entries.set(reading.nodeName, reading);
-      } else {
-        entries.set(target, reading);
-        if (target === currentNode) entries.delete(null);
+      }
+      if (reading.nodeName && reading.nodeName !== 'DIRECT' && (target !== null || !reading.error)) {
+        entries.set(reading.nodeName, reading);
+        if (target !== null && (entries.get(null)?.nodeName === reading.nodeName || reading.nodeName === currentNode))
+          entries.delete(null);
       }
     }
     active = undefined;
@@ -95,8 +95,8 @@ function createResults() {
     restore(state: TestSession) {
       if (active && !active.restored) return false;
       const task = state.running?.[0];
-      if (!active && !task && !state.bandwidth) return false;
-      const stopping = active?.stopping ?? false;
+      if (!active && !task && !state.bandwidth && !entries.size) return false;
+      const stopping = active?.id === task?.requestId && Boolean(active?.stopping);
       active = task
         ? {
             id: task.requestId,
@@ -123,34 +123,27 @@ function createResults() {
 type BandwidthStore = ReturnType<typeof createResults>;
 const BandwidthContext = createContext<{ store: BandwidthStore; currentNode: Target } | null>(null);
 
-function useBandwidthLifecycle(store: BandwidthStore, scope: string, shared = false) {
+function useBandwidthLifecycle(store: BandwidthStore, scope: string, epochs?: TestEpochs) {
+  const shared = epochs !== undefined;
+  const { testEpoch, routeEpoch } = epochs ?? {};
   useLayoutEffect(() => {
-    const detach = shared && followTestSession('bandwidth', store.restore);
     const reset = () => store.reset();
+    const detach = shared && !!window.youyu?.getTestSession;
     if (!detach) window.addEventListener('pagehide', reset);
     return () => {
-      if (detach) detach();
       window.removeEventListener('pagehide', reset);
-      store.reset(Boolean(detach));
+      store.reset(detach);
     };
   }, [scope, store, shared]);
+  useLayoutEffect(() => {
+    if (shared) return followTestSession('bandwidth', store.restore, { testEpoch, routeEpoch }, store.version);
+  }, [scope, store, shared, testEpoch, routeEpoch]);
 }
 
 export function BandwidthResults({ snapshot, children }: { snapshot: AppSnapshot; children: ReactNode }) {
   const [store] = useState(createResults);
-  useBandwidthLifecycle(
-    store,
-    JSON.stringify([
-      snapshot.status,
-      snapshot.network?.mixedPort,
-      getEffectiveSubscriptionSourceKey(snapshot),
-      snapshot.activeSubscriptionId,
-      snapshot.subscriptionRevision,
-      snapshot.features.tunEnabled
-    ]),
-    true
-  );
-  const route = JSON.stringify([snapshot.currentNode, snapshot.strategy, snapshot.mode]);
+  useBandwidthLifecycle(store, nodeScope(snapshot), snapshot.status === 'running' ? snapshot : undefined);
+  const route = routeScope(snapshot);
   const lastRoute = useRef(route);
   useLayoutEffect(() => {
     if (route !== lastRoute.current) store.clearRoute();
@@ -214,7 +207,12 @@ export function CurrentBandwidth({ snapshot, iconOnly }: { snapshot: AppSnapshot
   return results ? button : <BandwidthResults snapshot={snapshot}>{button}</BandwidthResults>;
 }
 
-type ButtonProps = { nodeName: Target; disabled: boolean; iconOnly?: boolean };
+type ButtonProps = {
+  nodeName: Target;
+  disabled: boolean;
+  iconOnly?: boolean;
+  historical?: { mbps: number; time: string };
+};
 
 export function NodeBandwidth(props: ButtonProps) {
   const context = useContext(BandwidthContext);
@@ -233,12 +231,18 @@ function BandwidthButton({
   nodeName,
   disabled,
   iconOnly,
+  historical,
   store,
   currentNode
 }: ButtonProps & { store: BandwidthStore; currentNode: Target }) {
   useSyncExternalStore(store.subscribe, store.version, store.version);
   const task = store.task();
-  const entry = store.read(nodeName) ?? (nodeName === null ? store.read(currentNode) : undefined);
+  const currentError = nodeName && nodeName === currentNode ? store.read(null) : undefined;
+  const entry: Reading | undefined = historical
+    ? { nodeName: nodeName ?? '', mbps: historical.mbps }
+    : currentError?.error && !currentError.nodeName
+      ? currentError
+      : (store.read(nodeName) ?? (nodeName === null ? store.read(currentNode) : undefined));
   const current = nodeName === null;
   const testing = !!task && (current || nodeName === task.target || (task.target === null && nodeName === currentNode));
   let title = current ? '测试当前线路下载带宽' : '测试带宽';
@@ -261,6 +265,7 @@ function BandwidthButton({
     title = [route, reading, entry.shortSample && '采样较短，仅供参考', '点击重测'].filter(Boolean).join('，');
     label += `，当前 ${reading}` + (current ? '，' + route : '');
   }
+  if (historical) title = `历史带宽 ${reading}，${historical.time}`;
   const unavailable = disabled || !!task || typeof window === 'undefined' || !window.youyu?.testNodeBandwidth;
   const value = testing ? (
     task.stopping ? (
@@ -287,13 +292,25 @@ function BandwidthButton({
         .filter(Boolean)
         .join(' ')}
       disabled={testing ? task.stopping : unavailable}
-      aria-label={label}
+      aria-label={historical ? `${nodeName} ${title}` : label}
       aria-busy={testing || undefined}
-      title={testing ? title : title + '，' + budget}
+      title={testing || historical ? title : title + '，' + budget}
       onClick={() => (testing ? store.cancel() : void store.start(nodeName, currentNode))}
     >
       <BandwidthIcon testing={testing} />
-      {showText && <span className="node-metric-value">{value || '测带宽'}</span>}
+      {showText && (
+        <span className="node-metric-value">
+          {!current && !testing && entry?.mbps ? (
+            <>
+              {reading.slice(0, -4)}
+              <span className="node-metric-unit">{reading.slice(-4)}</span>
+            </>
+          ) : (
+            value || '测带宽'
+          )}
+        </span>
+      )}
+      {historical && <span className="node-metric-time">{historical.time}</span>}
     </button>
   );
   if (!iconOnly) return button;

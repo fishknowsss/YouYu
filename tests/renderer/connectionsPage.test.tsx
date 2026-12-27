@@ -130,25 +130,28 @@ describe('Connections helpers', () => {
     );
   });
 
-  it('derives domain-suffix rules before process-name rules and skips raw IP hosts', () => {
+  it('limits a shortcut to one host or destination address, regardless of process', () => {
     expect(deriveRuleInputForConnection({ host: 'www.baidu.com', process: 'Safari' }, 'DIRECT')).toEqual({
-      type: 'DOMAIN-SUFFIX',
-      value: 'baidu.com',
+      type: 'DOMAIN',
+      value: 'www.baidu.com',
       action: 'DIRECT'
     });
     expect(deriveRuleInputForConnection({ host: 'api.github.com', process: 'Chrome' }, 'PROXY')).toEqual({
-      type: 'DOMAIN-SUFFIX',
+      type: 'DOMAIN',
       value: 'api.github.com',
       action: 'PROXY'
     });
-    expect(deriveRuleInputForConnection({ host: '8.8.8.8', process: 'Steam.exe' }, 'REJECT')).toEqual({
-      type: 'PROCESS-NAME',
-      value: 'Steam.exe',
-      action: 'REJECT'
-    });
-    expect(deriveRuleInputForConnection({ host: '8.8.8.8', process: 'mihomo.exe' }, 'REJECT')).toBeNull();
-    expect(deriveRuleInputForConnection({ host: '8.8.8.8', process: 'mihomo' }, 'DIRECT')).toBeNull();
-    expect(deriveRuleInputForConnection({ host: '1.1.1.1' }, 'DIRECT')).toBeNull();
+    for (const process of ['Steam.exe', 'mihomo.exe', undefined]) {
+      expect(deriveRuleInputForConnection({ host: '8.8.8.8', process }, 'REJECT')).toEqual({
+        type: 'IP-CIDR',
+        value: '8.8.8.8/32',
+        action: 'REJECT'
+      });
+    }
+    expect(deriveRuleInputForConnection({ host: '', destinationIP: '2001:db8::1' }, 'DIRECT')?.value).toBe(
+      '2001:db8::1/128'
+    );
+    expect(deriveRuleInputForConnection({ host: '', process: 'Safari' }, 'DIRECT')).toBeNull();
   });
 });
 
@@ -352,7 +355,7 @@ describe('Connections page polling and actions', () => {
     const api = createDevYouYuApi({ preset: 'readme' });
     const snapshot = await api.getSnapshot();
     const base = (await api.getConnections()).connections[0];
-    const closeConnection = vi.fn(async () => false);
+    const closeConnection = vi.fn(async () => false).mockRejectedValueOnce(new Error('未能断开'));
     const add = vi.fn(async () => false);
     const connections = ['c', 'a', 'b'].map((id) => ({
       ...base,
@@ -384,6 +387,8 @@ describe('Connections page polling and actions', () => {
     expect(add).toHaveBeenCalledOnce();
     expect(container.textContent).toContain('保存规则失败');
     expect(container.textContent).not.toContain('已设直连');
+    await act(async () => container.querySelector<HTMLButtonElement>('.conn-close-btn')!.click());
+    expect(rows()).toEqual(['a', 'c']);
   });
 
   it('filters connections and supports single close and close-all', async () => {
@@ -660,7 +665,7 @@ describe('Connections page polling and actions', () => {
             ...snapshot,
             userRules: [
               ...(snapshot.userRules ?? []),
-              { id: 'rule-proxy-openai', type: 'DOMAIN-SUFFIX', value: 'api.openai.com', action: 'PROXY' }
+              { id: 'rule-proxy-openai', type: 'DOMAIN', value: 'api.openai.com', action: 'PROXY' }
             ]
           }}
           onAddUserRule={onAddUserRule}
@@ -696,7 +701,7 @@ describe('Connections page polling and actions', () => {
 
     await act(async () => directRuleBtn?.click());
     expect(onAddUserRule).toHaveBeenCalledWith({
-      type: 'DOMAIN-SUFFIX',
+      type: 'DOMAIN',
       value: 'api.openai.com',
       action: 'DIRECT'
     });
@@ -909,4 +914,100 @@ describe('Connections page polling and actions', () => {
     expect(container.textContent).toContain('读取连接失败');
     expect(container.querySelector('.connections-status')?.classList.contains('is-error')).toBe(true);
   });
+});
+
+it('updates open detail with a delta, exposes narrow and broad ranges and removes a retired connection', async () => {
+  vi.useFakeTimers();
+  setDocumentHidden(false);
+  const demo = createDevYouYuApi({ preset: 'readme' });
+  const snapshot = await demo.getSnapshot();
+  const [a, b] = (await demo.getConnections()).connections;
+  const first = { ...a, host: 'cdn.a.example.co.uk' };
+  const getConnections = vi
+    .fn()
+    .mockResolvedValueOnce({ cursor: 'conn-001', connections: [first, b], uploadTotal: 10, downloadTotal: 20 })
+    .mockResolvedValueOnce({
+      cursor: 'conn-002',
+      basedOn: 'conn-001',
+      connections: [],
+      counters: [{ id: a.id, up: a.upload + 512, down: a.download + 1024 }],
+      totalCount: 1,
+      uploadTotal: 522,
+      downloadTotal: 1044
+    })
+    .mockResolvedValueOnce({ connections: [b], totalCount: 1, uploadTotal: 522, downloadTotal: 1044 });
+  const getRuleDomain = vi.fn(async () => 'example.co.uk');
+  const closeConnection = vi.fn();
+  Object.defineProperty(window, 'youyu', {
+    configurable: true,
+    value: { getConnections, getRuleDomain, closeConnection }
+  });
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root?.render(<Connections snapshot={snapshot} />));
+  const action = container.querySelector<HTMLButtonElement>(
+    '.connection-row[data-connection-id="' + a.id + '"] .conn-rule-btn'
+  )!;
+  await act(async () => {
+    action.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  });
+  const choices = container.querySelector<HTMLSelectElement>('.conn-rule-scope select')!;
+  expect([...choices.options].map((item) => item.value)).toEqual([
+    'DOMAIN:cdn.a.example.co.uk',
+    'DOMAIN-SUFFIX:cdn.a.example.co.uk',
+    'DOMAIN-SUFFIX:example.co.uk',
+    'IP-CIDR:' + first.destinationIP + '/32',
+    'PROCESS-NAME:' + first.process?.toLowerCase()
+  ]);
+  await act(async () => vi.advanceTimersByTimeAsync(1200));
+  expect(getConnections).toHaveBeenLastCalledWith('conn-001');
+  expect(container.querySelectorAll('.connection-row')).toHaveLength(1);
+  expect(container.querySelector('.conn-detail-dialog[open]')).toBeTruthy();
+  await act(async () => vi.advanceTimersByTimeAsync(1200));
+  expect(container.querySelector('.conn-detail-dialog[open]')).toBeNull();
+  expect(container.textContent).not.toContain(first.host);
+  expect(closeConnection).not.toHaveBeenCalled();
+});
+
+it('restores an existing process rule on undo even when the observed casing differs', async () => {
+  const demo = createDevYouYuApi({ preset: 'readme' });
+  const snapshot = await demo.getSnapshot();
+  const [first] = (await demo.getConnections()).connections;
+  const original = { id: 'browser', type: 'PROCESS-NAME' as const, value: 'Chrome.exe', action: 'DIRECT' as const };
+  snapshot.userRules = [original];
+  const addUserRule = vi.fn(async (rule: typeof original) => ({ ...snapshot, userRules: [{ ...original, ...rule }] }));
+  const removeUserRule = vi.fn();
+  const getConnections = async () => ({
+    connections: [{ ...first, process: 'chrome.exe' }],
+    uploadTotal: 10,
+    downloadTotal: 20
+  });
+  Object.defineProperty(window, 'youyu', {
+    configurable: true,
+    value: { addUserRule, removeUserRule, getConnections }
+  });
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root?.render(<Connections snapshot={snapshot} />));
+  await act(async () => {
+    container
+      .querySelector('.conn-rule-btn')!
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  });
+  const select = container.querySelector<HTMLSelectElement>('.conn-rule-scope select')!;
+  await act(async () => {
+    select.value = 'PROCESS-NAME:chrome.exe';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await act(async () =>
+    [...container.querySelectorAll<HTMLButtonElement>('.conn-detail-actions button')]
+      .find((b) => b.textContent === '设为代理')!
+      .click()
+  );
+  expect(addUserRule).toHaveBeenCalledWith({ type: 'PROCESS-NAME', value: 'chrome.exe', action: 'PROXY' });
+  await act(async () => container.querySelector<HTMLButtonElement>('.connections-status button')!.click());
+  expect(addUserRule).toHaveBeenLastCalledWith({ type: 'PROCESS-NAME', value: 'Chrome.exe', action: 'DIRECT' });
+  expect(removeUserRule).not.toHaveBeenCalled();
 });

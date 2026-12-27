@@ -115,14 +115,13 @@ type SettingsStore struct {
 	deferUpgrade       bool
 	pendingSave        bool
 	legacyRemoteSubURL string
+	mirrorNeeded       bool
 }
 
-func (s *SettingsStore) consumeLegacyRemoteSubscriptionURL() string {
+func (s *SettingsStore) legacyRemoteURL() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v := s.legacyRemoteSubURL
-	s.legacyRemoteSubURL = ""
-	return v
+	return s.legacyRemoteSubURL
 }
 
 func validateSubscription(raw *string) error {
@@ -162,38 +161,44 @@ func (s *SettingsStore) ConfirmUpgrade() error {
 }
 
 type persistedSettings struct {
-	SettingsVersion                  int                   `json:"settingsVersion"`
-	SubscriptionURL                  string                `json:"subscriptionUrl"`
-	RemoteSubscriptionURL            string                `json:"remoteSubscriptionUrl,omitempty"`
-	Subscriptions                    []SubscriptionProfile `json:"subscriptions,omitempty"`
-	ActiveSubscriptionID             string                `json:"activeSubscriptionId,omitempty"`
-	FavoriteNodes                    []string              `json:"favoriteNodes,omitempty"`
-	UserRules                        []UserRule            `json:"userRules,omitempty"`
-	ControllerSecret                 string                `json:"controllerSecret"`
-	Mode                             string                `json:"mode"`
-	Strategy                         string                `json:"strategy"`
-	RuleProfile                      string                `json:"ruleProfile"`
-	SelectedNode                     string                `json:"selectedNode"`
-	PetWindow                        *PetWindowPosition    `json:"petWindow,omitempty"`
-	SystemProxyEnabled               *bool                 `json:"systemProxyEnabled,omitempty"`
-	AdBlockEnabled                   *bool                 `json:"adBlockEnabled,omitempty"`
-	DNSEnhanced                      *bool                 `json:"dnsEnhanced,omitempty"`
-	DNSSystemFallback                bool                  `json:"dnsSystemFallback,omitempty"`
-	SnifferEnabled                   *bool                 `json:"snifferEnabled,omitempty"`
-	IPv6Enabled                      bool                  `json:"ipv6Enabled,omitempty"`
-	TUNEnabled                       bool                  `json:"tunEnabled"`
-	StrictRouteEnabled               bool                  `json:"strictRouteEnabled"`
-	AllowLan                         bool                  `json:"allowLan"`
-	CustomMixedPort                  int                   `json:"customMixedPort,omitempty"`
-	CloseConnectionsOnNodeSwitch     *bool                 `json:"closeConnectionsOnNodeSwitch,omitempty"`
-	AutoConnectOnLaunch              bool                  `json:"autoConnectOnLaunch,omitempty"`
-	DesktopPetEnabled                *bool                 `json:"desktopPetEnabled,omitempty"`
-	CloseBehavior                    string                `json:"closeBehavior,omitempty"`
-	MenuBarDisplay                   string                `json:"menuBarDisplay,omitempty"`
-	ThemePreference                  string                `json:"themePreference,omitempty"`
-	SubscriptionRefreshIntervalHours int                   `json:"subscriptionRefreshIntervalHours"`
-	DelayTestTarget                  string                `json:"delayTestTarget,omitempty"`
-	DelayTestTimeoutMs               int                   `json:"delayTestTimeoutMs,omitempty"`
+	SubscriptionPreferences          map[string]SubscriptionPreference `json:"subscriptionPreferences,omitempty"`
+	AINode                           string                            `json:"aiNode,omitempty"`
+	AIExit                           string                            `json:"aiExit,omitempty"`
+	AutoFailover                     *bool                             `json:"autoFailover,omitempty"`
+	AutoFavoritesOnly                bool                              `json:"autoFavoritesOnly,omitempty"`
+	AutoRegion                       string                            `json:"autoRegion,omitempty"`
+	SettingsVersion                  int                               `json:"settingsVersion"`
+	SubscriptionURL                  string                            `json:"subscriptionUrl"`
+	RemoteSubscriptionURL            string                            `json:"remoteSubscriptionUrl,omitempty"`
+	Subscriptions                    []SubscriptionProfile             `json:"subscriptions,omitempty"`
+	ActiveSubscriptionID             string                            `json:"activeSubscriptionId,omitempty"`
+	FavoriteNodes                    []string                          `json:"favoriteNodes,omitempty"`
+	UserRules                        []UserRule                        `json:"userRules,omitempty"`
+	ControllerSecret                 string                            `json:"controllerSecret"`
+	Mode                             string                            `json:"mode"`
+	Strategy                         string                            `json:"strategy"`
+	RuleProfile                      string                            `json:"ruleProfile"`
+	SelectedNode                     string                            `json:"selectedNode"`
+	PetWindow                        *PetWindowPosition                `json:"petWindow,omitempty"`
+	SystemProxyEnabled               *bool                             `json:"systemProxyEnabled,omitempty"`
+	AdBlockEnabled                   *bool                             `json:"adBlockEnabled,omitempty"`
+	DNSEnhanced                      *bool                             `json:"dnsEnhanced,omitempty"`
+	DNSSystemFallback                bool                              `json:"dnsSystemFallback,omitempty"`
+	SnifferEnabled                   *bool                             `json:"snifferEnabled,omitempty"`
+	IPv6Enabled                      bool                              `json:"ipv6Enabled,omitempty"`
+	TUNEnabled                       bool                              `json:"tunEnabled"`
+	StrictRouteEnabled               bool                              `json:"strictRouteEnabled"`
+	AllowLan                         bool                              `json:"allowLan"`
+	CustomMixedPort                  int                               `json:"customMixedPort,omitempty"`
+	CloseConnectionsOnNodeSwitch     *bool                             `json:"closeConnectionsOnNodeSwitch,omitempty"`
+	AutoConnectOnLaunch              bool                              `json:"autoConnectOnLaunch,omitempty"`
+	DesktopPetEnabled                *bool                             `json:"desktopPetEnabled,omitempty"`
+	CloseBehavior                    string                            `json:"closeBehavior,omitempty"`
+	MenuBarDisplay                   string                            `json:"menuBarDisplay,omitempty"`
+	ThemePreference                  string                            `json:"themePreference,omitempty"`
+	SubscriptionRefreshIntervalHours int                               `json:"subscriptionRefreshIntervalHours"`
+	DelayTestTarget                  string                            `json:"delayTestTarget,omitempty"`
+	DelayTestTimeoutMs               int                               `json:"delayTestTimeoutMs,omitempty"`
 }
 
 func (s *SettingsStore) Read() (AppSettings, error) {
@@ -280,9 +285,11 @@ func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
 	}
 
 	if in.SubscriptionURL != nil {
+		before := cur
 		if err := applySubscriptionURL(&cur, strings.TrimSpace(*in.SubscriptionURL)); err != nil {
 			return AppSettings{}, err
 		}
+		switchSubscriptionPreferences(before, &cur)
 	}
 	if in.Mode != nil {
 		cur.Mode = *in.Mode
@@ -327,6 +334,21 @@ func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
 	if in.CustomMixedPort != nil {
 		cur.CustomMixedPort = *in.CustomMixedPort
 	}
+	if in.AutoRegion != nil {
+		cur.AutoRegion = *in.AutoRegion
+	}
+	if in.AutoFavoritesOnly != nil {
+		cur.AutoFavoritesOnly = *in.AutoFavoritesOnly
+	}
+	if in.AutoFailover != nil {
+		cur.AutoFailover = *in.AutoFailover
+	}
+	if in.AIExit != nil {
+		cur.AIExit = *in.AIExit
+	}
+	if in.AINode != nil {
+		cur.AINode = *in.AINode
+	}
 	if in.CloseConnectionsOnNodeSwitch != nil {
 		cur.CloseConnectionsOnNodeSwitch = *in.CloseConnectionsOnNodeSwitch
 	}
@@ -359,7 +381,7 @@ func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
 
 func (p *SubscriptionProfile) replaceURL(address string) {
 	if p.URL != address {
-		p.URL, p.Userinfo, p.NodeCount, p.UpdatedAt = address, nil, 0, ""
+		p.URL, p.Userinfo, p.NodeCount, p.UpdatedAt, p.ContentHash = address, nil, 0, "", ""
 	}
 }
 
@@ -419,6 +441,7 @@ func cloneSettings(v AppSettings) AppSettings {
 		v.PetWindow = &pet
 	}
 	v.Subscriptions = cloneSubscriptionProfiles(v.Subscriptions)
+	v.SubscriptionPreferences = cloneSubscriptionPreferences(v.SubscriptionPreferences)
 	if len(v.FavoriteNodes) == 0 {
 		v.FavoriteNodes = []string{}
 	} else {
@@ -478,6 +501,7 @@ func settingsEqual(a, b AppSettings) bool {
 	}
 	return slices.Equal(a.FavoriteNodes, b.FavoriteNodes) &&
 		profilesEqual(a.Subscriptions, b.Subscriptions) &&
+		equalSubscriptionPreferences(a.SubscriptionPreferences, b.SubscriptionPreferences) &&
 		userRulesEqual(a.UserRules, b.UserRules)
 }
 
@@ -501,9 +525,12 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 	if s.current != nil {
 		return cloneSettings(*s.current), nil
 	}
-	data, err := os.ReadFile(s.filePath)
+	p, origVer, recovered, err := s.readRecoverable()
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if err := preserveUnclaimedSubscriptions(filepath.Dir(s.filePath)); err != nil {
+				return AppSettings{}, err
+			}
 			def := defaultSettings()
 			if legacyPetHidden(filepath.Dir(s.filePath)) {
 				def.DesktopPetEnabled = false
@@ -515,20 +542,16 @@ func (s *SettingsStore) readLocked() (AppSettings, error) {
 		}
 		return AppSettings{}, err
 	}
-	p, origVer, err := decodeSettings(data)
-	if err != nil {
-		return AppSettings{}, err
-	}
 	missingPetEnabled := p.DesktopPetEnabled == nil
 	if missingPetEnabled && legacyPetHidden(filepath.Dir(s.filePath)) {
 		disabled := false
 		p.DesktopPetEnabled = &disabled
 	}
-	if legacyRemote := strings.TrimSpace(p.RemoteSubscriptionURL); legacyRemote != "" {
+	if legacyRemote := strings.TrimSpace(p.RemoteSubscriptionURL); legacyRemote != "" && validateExternalURL(legacyRemote) == nil {
 		s.legacyRemoteSubURL = legacyRemote
 	}
 	normalized := fromPersisted(p, origVer)
-	needsSave := origVer != normalized.SettingsVersion ||
+	needsSave := recovered || s.mirrorNeeded || origVer != normalized.SettingsVersion ||
 		strings.TrimSpace(p.SubscriptionURL) != normalized.LocalSubscriptionURL ||
 		strings.TrimSpace(p.RemoteSubscriptionURL) != "" ||
 		p.ControllerSecret != normalized.ControllerSecret ||
@@ -561,15 +584,28 @@ func decodeSettings(data []byte) (persistedSettings, int, error) {
 	if json.Unmarshal(data, &p) != nil || json.Unmarshal(data, &raw) != nil || raw == nil {
 		return p, 0, bad
 	}
+	if p.SettingsVersion > currentSettingsVersion || p.SettingsVersion < 0 {
+		return p, 0, errNewerProfile
+	}
 	_, hasVer := raw["settingsVersion"].(float64)
 	_, hasSub := raw["subscriptionUrl"].(string)
 	_, hasSecret := raw["controllerSecret"].(string)
 	_, hasSubs := raw["subscriptions"].([]any)
+	if _, present := raw["subscriptions"]; present {
+		if !hasSubs && raw["subscriptions"] != nil {
+			return p, 0, bad
+		}
+		seen := make(map[string]bool)
+		for _, profile := range p.Subscriptions {
+			id := strings.TrimSpace(profile.ID)
+			if id == "" || seen[id] || !(profile.Kind == "url" && strings.TrimSpace(profile.URL) != "" || profile.Kind == "manual" && strings.TrimSpace(profile.NodeLinks) != "" || profile.Kind == "yaml" && strings.TrimSpace(profile.ContentHash) != "") {
+				return p, 0, bad
+			}
+			seen[id] = true
+		}
+	}
 	if !hasVer && !hasSub && !hasSecret && !hasSubs {
 		return p, 0, bad
-	}
-	if p.SettingsVersion > currentSettingsVersion || p.SettingsVersion < 0 {
-		return p, 0, errNewerProfile
 	}
 	if !hasVer {
 		return p, -1, nil
@@ -603,19 +639,20 @@ func fromPersisted(p persistedSettings, origVer int) AppSettings {
 		desktopPetEnabled = *p.DesktopPetEnabled
 	}
 	loaded := AppSettings{
-		SettingsVersion:      p.SettingsVersion,
-		SubscriptionURL:      p.SubscriptionURL,
-		LocalSubscriptionURL: strings.TrimSpace(p.SubscriptionURL),
-		Subscriptions:        p.Subscriptions,
-		ActiveSubscriptionID: strings.TrimSpace(p.ActiveSubscriptionID),
-		FavoriteNodes:        p.FavoriteNodes,
-		UserRules:            p.UserRules,
-		ControllerSecret:     p.ControllerSecret,
-		Mode:                 p.Mode,
-		Strategy:             p.Strategy,
-		RuleProfile:          p.RuleProfile,
-		SelectedNode:         nodeIdentity(p.SelectedNode),
-		PetWindow:            p.PetWindow,
+		SettingsVersion:         p.SettingsVersion,
+		SubscriptionURL:         p.SubscriptionURL,
+		LocalSubscriptionURL:    strings.TrimSpace(p.SubscriptionURL),
+		Subscriptions:           p.Subscriptions,
+		SubscriptionPreferences: p.SubscriptionPreferences,
+		ActiveSubscriptionID:    strings.TrimSpace(p.ActiveSubscriptionID),
+		FavoriteNodes:           p.FavoriteNodes,
+		UserRules:               p.UserRules,
+		ControllerSecret:        p.ControllerSecret,
+		Mode:                    p.Mode,
+		Strategy:                p.Strategy,
+		RuleProfile:             p.RuleProfile,
+		SelectedNode:            nodeIdentity(p.SelectedNode),
+		PetWindow:               p.PetWindow,
 		FeatureSettings: FeatureSettings{
 			SystemProxyEnabled:               systemProxyEnabled,
 			AdBlockEnabled:                   adBlockEnabled,
@@ -627,6 +664,11 @@ func fromPersisted(p persistedSettings, origVer int) AppSettings {
 			StrictRouteEnabled:               p.StrictRouteEnabled,
 			AllowLan:                         p.AllowLan,
 			CustomMixedPort:                  p.CustomMixedPort,
+			AutoRegion:                       p.AutoRegion,
+			AutoFavoritesOnly:                p.AutoFavoritesOnly,
+			AutoFailover:                     p.AutoFailover == nil || *p.AutoFailover,
+			AIExit:                           p.AIExit,
+			AINode:                           p.AINode,
 			CloseConnectionsOnNodeSwitch:     closeOnSwitch,
 			AutoConnectOnLaunch:              p.AutoConnectOnLaunch,
 			DesktopPetEnabled:                desktopPetEnabled,
@@ -671,7 +713,7 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 		}
 	}
 	v.SubscriptionURL = v.LocalSubscriptionURL
-	if s.current != nil && !s.pendingSave && settingsEqual(*s.current, v) {
+	if s.current != nil && !s.pendingSave && !s.mirrorNeeded && settingsEqual(*s.current, v) {
 		return nil
 	}
 	systemProxyEnabled := v.SystemProxyEnabled
@@ -682,8 +724,10 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 	desktopPetEnabled := v.DesktopPetEnabled
 	p := persistedSettings{
 		SettingsVersion:                  v.SettingsVersion,
+		RemoteSubscriptionURL:            s.legacyRemoteSubURL,
 		SubscriptionURL:                  v.LocalSubscriptionURL,
 		Subscriptions:                    v.Subscriptions,
+		SubscriptionPreferences:          v.SubscriptionPreferences,
 		ActiveSubscriptionID:             v.ActiveSubscriptionID,
 		FavoriteNodes:                    v.FavoriteNodes,
 		UserRules:                        v.UserRules,
@@ -703,6 +747,11 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 		StrictRouteEnabled:               v.StrictRouteEnabled,
 		AllowLan:                         v.AllowLan,
 		CustomMixedPort:                  v.CustomMixedPort,
+		AutoRegion:                       v.AutoRegion,
+		AutoFavoritesOnly:                v.AutoFavoritesOnly,
+		AutoFailover:                     &v.AutoFailover,
+		AIExit:                           v.AIExit,
+		AINode:                           v.AINode,
 		CloseConnectionsOnNodeSwitch:     &closeOnSwitch,
 		AutoConnectOnLaunch:              v.AutoConnectOnLaunch,
 		DesktopPetEnabled:                &desktopPetEnabled,
@@ -713,9 +762,18 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 		DelayTestTarget:                  v.DelayTestTarget,
 		DelayTestTimeoutMs:               v.DelayTestTimeoutMs,
 	}
-	if err := writeJSONAtomic(s.filePath, p); err != nil {
+	data, err := json.Marshal(p)
+	if err != nil {
 		return err
 	}
+	data = append(data, '\n')
+	if len(data) > maxSettingsSize {
+		return errors.New("设置文件过大，原设置已保留")
+	}
+	if err = writeFileAtomic(s.filePath, data); err != nil {
+		return err
+	}
+	s.mirrorNeeded = copyCommitted(s.filePath, s.filePath+".recovery", data) != nil
 	stored := cloneSettings(v)
 	s.current = &stored
 	s.pendingSave = false
@@ -734,7 +792,9 @@ func defaultFeatureSettings() FeatureSettings {
 		StrictRouteEnabled:               true,
 		AllowLan:                         false,
 		CustomMixedPort:                  0,
-		CloseConnectionsOnNodeSwitch:     true,
+		CloseConnectionsOnNodeSwitch:     false,
+		AutoFailover:                     true,
+		AIExit:                           "auto",
 		AutoConnectOnLaunch:              false,
 		DesktopPetEnabled:                true,
 		CloseBehavior:                    "tray",
@@ -772,6 +832,9 @@ func resetPreferenceInput() AppSettingsInput {
 		TUNEnabled:                       &def.TUNEnabled,
 		AllowLan:                         &def.AllowLan,
 		CustomMixedPort:                  &def.CustomMixedPort,
+		AutoRegion:                       &def.AutoRegion,
+		AutoFavoritesOnly:                &def.AutoFavoritesOnly,
+		AutoFailover:                     &def.AutoFailover,
 		CloseConnectionsOnNodeSwitch:     &def.CloseConnectionsOnNodeSwitch,
 		AutoConnectOnLaunch:              &def.AutoConnectOnLaunch,
 		DesktopPetEnabled:                &def.DesktopPetEnabled,
@@ -837,14 +900,15 @@ func normalizeSubscriptionProfiles(in []SubscriptionProfile, localSub, activeID 
 			}
 			seen[id] = true
 			subs = append(subs, SubscriptionProfile{
-				ID:         id,
-				Name:       name,
-				Kind:       "url",
-				URL:        u,
-				AllowLocal: raw.AllowLocal,
-				Userinfo:   cloneUserinfo(raw.Userinfo),
-				UpdatedAt:  strings.TrimSpace(raw.UpdatedAt),
-				NodeCount:  max(0, raw.NodeCount),
+				ID:          id,
+				Name:        name,
+				Kind:        "url",
+				URL:         u,
+				AllowLocal:  raw.AllowLocal,
+				ContentHash: raw.ContentHash,
+				Userinfo:    cloneUserinfo(raw.Userinfo),
+				UpdatedAt:   strings.TrimSpace(raw.UpdatedAt),
+				NodeCount:   max(0, raw.NodeCount),
 			})
 		case "manual":
 			links := strings.TrimSpace(raw.NodeLinks)
@@ -968,6 +1032,15 @@ func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 	if themePref != "system" && themePref != "light" && themePref != "dark" {
 		themePref = "system"
 	}
+	if !oneOf(v.AIExit, "follow", "fixed") || v.AIExit == "fixed" && strings.TrimSpace(v.AINode) == "" {
+		v.AIExit = "auto"
+	}
+	if v.AIExit != "fixed" {
+		v.AINode = ""
+	}
+	if !validAutoRegion(v.AutoRegion) {
+		v.AutoRegion = ""
+	}
 	delayTarget := v.DelayTestTarget
 	if !validDelayTestTarget(delayTarget) {
 		delayTarget = defaultDelayTestTarget
@@ -978,19 +1051,20 @@ func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 	}
 	subs, activeID, syncedURL := normalizeSubscriptionProfiles(v.Subscriptions, localSub, strings.TrimSpace(v.ActiveSubscriptionID))
 	return AppSettings{
-		SettingsVersion:      currentSettingsVersion,
-		SubscriptionURL:      syncedURL,
-		LocalSubscriptionURL: syncedURL,
-		Subscriptions:        subs,
-		ActiveSubscriptionID: activeID,
-		FavoriteNodes:        normalizeFavoriteNodes(v.FavoriteNodes),
-		UserRules:            normalizeUserRules(v.UserRules),
-		ControllerSecret:     secret,
-		Mode:                 mode,
-		Strategy:             strategy,
-		RuleProfile:          ruleProfile,
-		SelectedNode:         nodeIdentity(v.SelectedNode),
-		PetWindow:            v.PetWindow,
+		SettingsVersion:         currentSettingsVersion,
+		SubscriptionURL:         syncedURL,
+		LocalSubscriptionURL:    syncedURL,
+		Subscriptions:           subs,
+		SubscriptionPreferences: v.SubscriptionPreferences,
+		ActiveSubscriptionID:    activeID,
+		FavoriteNodes:           normalizeFavoriteNodes(v.FavoriteNodes),
+		UserRules:               normalizeUserRules(v.UserRules),
+		ControllerSecret:        secret,
+		Mode:                    mode,
+		Strategy:                strategy,
+		RuleProfile:             ruleProfile,
+		SelectedNode:            nodeIdentity(v.SelectedNode),
+		PetWindow:               v.PetWindow,
 		FeatureSettings: FeatureSettings{
 			SystemProxyEnabled:               v.SystemProxyEnabled,
 			AdBlockEnabled:                   v.AdBlockEnabled,
@@ -1002,6 +1076,11 @@ func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 			StrictRouteEnabled:               true,
 			AllowLan:                         v.AllowLan,
 			CustomMixedPort:                  customPort,
+			AutoRegion:                       v.AutoRegion,
+			AutoFavoritesOnly:                v.AutoFavoritesOnly,
+			AutoFailover:                     v.AutoFailover,
+			AIExit:                           v.AIExit,
+			AINode:                           v.AINode,
 			CloseConnectionsOnNodeSwitch:     v.CloseConnectionsOnNodeSwitch,
 			AutoConnectOnLaunch:              v.AutoConnectOnLaunch,
 			DesktopPetEnabled:                v.DesktopPetEnabled,

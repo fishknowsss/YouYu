@@ -88,7 +88,7 @@ func TestLiveMacPortCollision(t *testing.T) {
 	}
 	ports.ControllerPort = occupied.Listener.Addr().(*net.TCPAddr).Port
 	m := s.mihomo
-	candidate, err := m.prepareConfiguration(t.Context(), st, nil, ports, startupSubscription, nil, nil)
+	candidate, err := m.prepareConfiguration(t.Context(), st, ports, startupSubscription, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

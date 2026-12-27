@@ -6,6 +6,8 @@ import { NodeNameWithFlag } from './FlagIcon';
 
 type NodeListProps = {
   nodes: ProxyNode[];
+  fastestCandidates?: ProxyNode[];
+  offline?: boolean;
   layout?: NodeLayout;
   selectionBusy: boolean;
   testingBusy: boolean | 'batch';
@@ -34,13 +36,15 @@ export function resolveGridColumns(containerWidth: number): number {
 
 export function NodeList(props: NodeListProps) {
   const { nodes, layout = 'list', emptyText = '先更新订阅' } = props;
-  const fastest = useMemo(() => findFastestNodeName(nodes), [nodes]);
+  const candidates = props.fastestCandidates ?? nodes;
+  const fastest = useMemo(() => findFastestNodeName(candidates), [candidates]);
   if (!nodes.length) return <div className="empty">{emptyText}</div>;
   const row = (node: ProxyNode, index: number) => (
     <NodeRow
       key={'node:' + node.name}
       {...node}
       fastest={node.name === fastest}
+      offline={props.offline}
       switching={props.switchingNode === node.name}
       selectionDisabled={props.selectionBusy || Boolean(props.switchingNode)}
       testingBusy={props.testingBusy}
@@ -177,6 +181,7 @@ type NodeRowProps = ProxyNode & {
   index: number;
   count: number;
   fastest: boolean;
+  offline?: boolean;
   switching: boolean;
   selectionDisabled: boolean;
   testingBusy: NodeListProps['testingBusy'];
@@ -195,6 +200,10 @@ const NodeRow = memo(function NodeRow({
   unstable,
   testState,
   fastest,
+  offline,
+  delayCheckedAt,
+  bandwidthCheckedAt,
+  bandwidthMbps,
   switching,
   selectionDisabled,
   testingBusy,
@@ -203,6 +212,8 @@ const NodeRow = memo(function NodeRow({
   onToggleFavorite
 }: NodeRowProps) {
   const node = { name, active, favorite, delay, unstable, testState };
+  const delayTime = offline && historyTime(delayCheckedAt);
+  const bandwidthTime = offline && historyTime(bandwidthCheckedAt);
   const showFavoriteSlot = Boolean(onToggleFavorite);
   const group = isStrategyGroupNode(node);
   const canFavorite = showFavoriteSlot && !group;
@@ -263,7 +274,7 @@ const NodeRow = memo(function NodeRow({
             {switching ? (
               <span className="node-switching-mark">切换中</span>
             ) : (
-              active && <span className="node-current-mark">当前</span>
+              active && <span className="node-current-mark">{offline ? '预选' : '当前'}</span>
             )}
             {fastest && <span className="mac-node-fastest-mark">最快</span>}
           </span>
@@ -275,9 +286,9 @@ const NodeRow = memo(function NodeRow({
             type="button"
             className={delayClassName}
             disabled={testingBusy === 'batch' || (!delayState.testing && (testingBusy || switching))}
-            aria-label={delayState.ariaLabel}
+            aria-label={delayTime ? `${name} 历史延迟 ${delayState.reading}，${delayTime}` : delayState.ariaLabel}
             aria-busy={delayState.testing || undefined}
-            title={delayState.title}
+            title={delayTime ? `历史延迟 ${delayState.reading}，${delayTime}` : delayState.title}
             onClick={() => onTestNode(name)}
           >
             {delayState.testing ? (
@@ -324,14 +335,38 @@ const NodeRow = memo(function NodeRow({
                 <path d="M2 5h12m-3-3 3 3-3 3M14 11H2m3 3-3-3 3-3" />
               </svg>
             )}
-            <span className="node-metric-value">{delayState.reading || '测延迟'}</span>
+            {delayState.reading && (
+              <span className="node-metric-value">
+                {delayState.reading.endsWith('ms') ? (
+                  <>
+                    {delayState.reading.slice(0, -2)}
+                    <span className="node-metric-unit">ms</span>
+                  </>
+                ) : (
+                  delayState.reading
+                )}
+              </span>
+            )}
+            {delayTime && <span className="node-metric-time">{delayTime}</span>}
           </button>
-          <NodeBandwidth nodeName={name} disabled={Boolean(testingBusy) || switching} />
+          <NodeBandwidth
+            nodeName={name}
+            disabled={Boolean(testingBusy) || switching}
+            historical={bandwidthTime && bandwidthMbps ? { mbps: bandwidthMbps, time: bandwidthTime } : undefined}
+          />
         </div>
       )}
     </div>
   );
 });
+
+function historyTime(value?: string) {
+  if (!value) return;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return;
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(date.getMonth() + 1)}/${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}
 
 function getDelayButtonState(node: ProxyNode, batch: boolean) {
   if (node.testState === 'testing') {

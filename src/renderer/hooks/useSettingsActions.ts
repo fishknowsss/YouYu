@@ -76,7 +76,18 @@ export function useSettingsActions({
     const connect = current.status !== 'running';
     void runAction(
       (api, request) => (connect ? api.updateSubscription(request, 'start') : api.updateSubscription(request)),
-      '已更新',
+      (next) => {
+        const diff = next.subscriptionDiff;
+        if (!diff || diff.updatedAt === current.subscriptionDiff?.updatedAt) return '已更新';
+        return (
+          '新增 ' +
+          diff.added.length +
+          ' 个，移除 ' +
+          diff.removed.length +
+          ' 个' +
+          (diff.previousNode !== diff.currentNode ? '，当前节点已变更' : '')
+        );
+      },
       {
         kind: connect ? 'start' : 'update-subscription',
         workingMessage: connect ? '启动中' : '更新中',
@@ -132,6 +143,18 @@ export function useSettingsActions({
     [runAction, setSettingsMessage]
   );
 
+  const restoreSubscription = useCallback(
+    (id: string) =>
+      void runAction((api, request) => api.restoreSubscription(id, request), '已恢复上版', {
+        kind: 'update-subscription',
+        workingMessage: '恢复中',
+        timeoutLabel: '恢复订阅',
+        cancellable: true,
+        messageSink: setSettingsMessage
+      }),
+    [runAction, setSettingsMessage]
+  );
+
   const deleteSubscriptionProfile = useCallback(
     (id: string) =>
       void runAction((api) => api.deleteSubscriptionProfile(id), '已删除', {
@@ -150,6 +173,7 @@ export function useSettingsActions({
     cancelSubscription,
     resetSettings,
     saveSubscriptionProfile,
+    restoreSubscription,
     selectSubscriptionProfile,
     deleteSubscriptionProfile
   };

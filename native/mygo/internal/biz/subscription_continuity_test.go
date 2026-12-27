@@ -1,0 +1,332 @@
+package biz
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestRecoverSettingsAndRetrySettingsOnlyCloudSource(t *testing.T) {
+	dir := t.TempDir()
+	const remote = "https://cloud.invalid/once"
+	p := persistedSettings{SettingsVersion: 7, RemoteSubscriptionURL: remote, ActiveSubscriptionID: "1", FavoriteNodes: []string{"favorite"}, SelectedNode: "favorite", Strategy: "manual", UserRules: []UserRule{{ID: "local", Type: "DOMAIN", Value: "example.org", Action: "DIRECT"}}}
+	for i := range maxSubscriptionProfiles {
+		p.Subscriptions = append(p.Subscriptions, SubscriptionProfile{ID: fmt.Sprint(i), Kind: "url", Name: "saved", URL: fmt.Sprintf("https://local.invalid/%d", i)})
+	}
+	path := filepath.Join(dir, settingsFileName)
+	if err := writeJSONAtomic(path, p); err != nil {
+		t.Fatal(err)
+	}
+	s := cloudTestService(t, dir, "")
+	if s.hasCloudMigrationMarker() {
+		t.Fatal("marked full migration done")
+	}
+	if _, err := s.deleteSubscriptionProfile(t.Context(), "0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	again := cloudTestService(t, dir, "")
+	snap := callSnapshot(t, again, "getSnapshot", "[]")
+	if !again.hasCloudMigrationMarker() || !slices.ContainsFunc(snap.Subscriptions, func(p SubscriptionProfile) bool { return p.URL == remote }) || snap.ActiveSubscriptionID != "1" {
+		t.Fatal("missing pending cloud source after recovery")
+	}
+	if err := again.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{truncated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := NewSettingsStore(dir).Read()
+	if err != nil || len(restored.Subscriptions) != maxSubscriptionProfiles || restored.SelectedNode != "favorite" || !slices.Equal(restored.FavoriteNodes, p.FavoriteNodes) || len(restored.UserRules) != 1 {
+		t.Fatal("lost selections or rules", err)
+	}
+	saved, _ := os.ReadFile(path)
+	if bytes.Contains(saved, []byte("remoteSubscriptionUrl")) {
+		t.Fatal("completed migration kept the legacy input")
+	}
+	damaged, _ := filepath.Glob(path + ".damaged-*")
+	if len(damaged) != 1 {
+		t.Fatal("missing damaged original")
+	}
+}
+
+func TestSubscriptionTransactionAndIsolation(t *testing.T) {
+	dir := t.TempDir()
+	s := cloudTestService(t, dir, "")
+	save := func(id, name string) AppSnapshot {
+		t.Helper()
+		snap, err := s.saveSubscriptionProfile(t.Context(), SubscriptionProfileInput{ID: id, Kind: "yaml", Name: name, YamlContent: "proxies: [{name: same, type: direct}]", Activate: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap
+	}
+	a := save("", "A").ActiveSubscriptionID
+	callSnapshot(t, s, "toggleFavoriteNode", `["same"]`)
+	callSnapshot(t, s, "saveSettings", `[{"strategy":"manual","selectedNode":"same","aiExit":"fixed","aiNode":"same","customMixedPort":43210},"advanced-save"]`)
+	st, _ := s.settings.Read()
+	path := s.settings.filePath
+	s.settings.filePath = dir
+	_, err := s.saveSubscriptionProfile(t.Context(), SubscriptionProfileInput{ID: a, Name: "replacement", Kind: "yaml", YamlContent: "proxies: [{name: replacement, type: direct}]"})
+	s.settings.filePath = path
+	if err == nil {
+		t.Fatal("ignored rejected preference write")
+	}
+	disk, _ := NewSettingsStore(dir).Read()
+	body, err := readSubscriptionYAML(dir, *disk.ActiveSubscription())
+	if err != nil || !settingsEqual(st, disk) || !bytes.Contains(body, []byte("same")) {
+		t.Fatal("failed settings commit replaced original", err)
+	}
+	s.recordTraffic(2, 3, "same", 100, time.Now())
+	b := save("", "B").ActiveSubscriptionID
+	second, _ := s.settings.Read()
+	if second.Strategy != "auto" || second.SelectedNode != "" || len(second.FavoriteNodes) > 0 || second.AIExit != "auto" || second.AINode != "" || second.CustomMixedPort != 43210 {
+		t.Fatal("preferences crossed profiles")
+	}
+	s.recordTraffic(20, 30, "same", 200, time.Now())
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = cloudTestService(t, dir, "")
+	resumed, err := s.selectSubscriptionProfile(t.Context(), a)
+	if err != nil || resumed.Strategy != "manual" || resumed.CurrentNode != "same" || len(resumed.FavoriteNodes) != 1 || resumed.Features.AINode != "same" || resumed.SubscriptionTraffic.TotalUpload != 2 || resumed.SubscriptionTraffic.NodeUsage.LongestUsed.DurationMs != 100 || resumed.Traffic.TotalUpload != 22 {
+		t.Fatal("wrong active profile state after restart", err)
+	}
+	if _, err = s.resetSettings(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.deleteSubscriptionProfile(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = s.settings.Read()
+	if len(st.SubscriptionPreferences) != 0 || len(st.FavoriteNodes) != 1 || st.AINode != "same" || s.traffic.cached.Subscriptions[b] != nil {
+		t.Fatal("deletion retained scoped state or reset erased history")
+	}
+	if _, err = os.Stat(subscriptionSourcePath(dir, *second.ActiveSubscription())); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("deleted original retained", err)
+	}
+}
+
+func TestLiveYAMLReimportOfflineAndRollback(t *testing.T) {
+	s, _ := realCore(t, "")
+	st := defaultSettings()
+	st.RuleProfile = "subscription"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	save := func(id, node string) string {
+		t.Helper()
+		body := fmt.Sprintf("proxies: [{name: %s, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [%s]}]\nrules: [\"MATCH,节点选择\"]", node, node)
+		snap, err := s.saveSubscriptionProfile(t.Context(), SubscriptionProfileInput{ID: id, Kind: "yaml", Name: "local", YamlContent: body, Activate: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap.ActiveSubscriptionID
+	}
+	id := save("", "first")
+	if snap := callSnapshot(t, s, "start", "[]"); snap.CurrentNode != "first" {
+		t.Fatal("initial selection", snap.CurrentNode)
+	}
+	s.rememberMeasurements(t.Context(), []NodeDelayResult{{Name: "first", TestState: "tested", Delay: 40}}, &NodeBandwidthResult{NodeName: "first", Mbps: 120})
+	snap := callSnapshot(t, s, "stop", "[]")
+	if len(snap.Nodes) != 1 || snap.Nodes[0].DelayCheckedAt == "" || snap.Nodes[0].BandwidthMbps != 120 {
+		t.Fatal("missing offline measurements", snap.Nodes)
+	}
+	pre := callSnapshot(t, s, "selectNode", `["first"]`)
+	if pre.Status != "stopped" || pre.CurrentNode != "first" || s.mihomo.IsRunning() {
+		t.Fatal("offline selection started the core")
+	}
+	save(id, "second")
+	snap = callSnapshot(t, s, "start", "[]")
+	diff := snap.SubscriptionDiff
+	if diff == nil || !diff.CanRestore || !slices.Equal(diff.Added, []string{"second"}) || !slices.Equal(diff.Removed, []string{"first"}) || diff.PreviousNode != "first" || diff.CurrentNode != "second" {
+		t.Fatal("wrong diff", diff)
+	}
+	before := s.mihomo.Ports()
+	restored := callSnapshot(t, s, "restoreSubscription", fmt.Sprintf("[%q]", id))
+	if restored.Status != "running" || restored.CurrentNode != "first" || before != s.mihomo.Ports() {
+		t.Fatal("lost selection or listeners on rollback")
+	}
+	callSnapshot(t, s, "stop", "[]")
+	if _, err := s.deleteSubscriptionProfile(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if files, _ := os.ReadDir(filepath.Join(s.opts.DataDir, "subscriptions")); len(files) != 0 {
+		t.Fatal("history artifacts after deletion", len(files))
+	}
+}
+
+func TestLivePendingLocalVersionAndOfflineChoice(t *testing.T) {
+	for _, kind := range []string{"yaml", "manual"} {
+		t.Run(kind, func(t *testing.T) {
+			s, _ := realCore(t, "")
+			st := defaultSettings()
+			st.RuleProfile = "subscription"
+			if err := s.settings.save(st); err != nil {
+				t.Fatal(err)
+			}
+			in := SubscriptionProfileInput{Name: "local", Kind: kind, Activate: true}
+			save := func(yaml, links string) AppSnapshot {
+				t.Helper()
+				in.YamlContent, in.NodeLinks = yaml, links
+				snap, err := s.saveSubscriptionProfile(t.Context(), in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				in.ID = snap.ActiveSubscriptionID
+				return snap
+			}
+			save("proxies: [{name: old, type: direct}]", "socks5://127.0.0.1:1#old")
+			callSnapshot(t, s, "start", "[]")
+			save(`proxies: [{name: first, type: direct}, {name: choice, type: direct}]
+proxy-groups: [{name: 节点选择, type: select, proxies: [first, choice]}]
+rules: ["MATCH,节点选择"]`, "socks5://127.0.0.1:1#first\nsocks5://127.0.0.1:2#choice")
+			s.rememberMeasurements(t.Context(), []NodeDelayResult{{Name: "choice", TestState: "tested", Delay: 47}}, nil)
+			callSnapshot(t, s, "stop", "[]")
+			callSnapshot(t, s, "selectNode", `["choice"]`)
+			check := func(snap AppSnapshot, pending bool) {
+				t.Helper()
+				d := snap.SubscriptionDiff
+				if d == nil || d.Pending != pending || !d.CanRestore || !pending && !slices.Equal(d.Removed, []string{"old"}) {
+					t.Fatal("wrong recovery target", d)
+				}
+				if snap.Status != "stopped" || snap.CurrentNode != "choice" || !slices.ContainsFunc(snap.Nodes, func(n ProxyNode) bool {
+					return n.Active && n.Name == "choice" && n.Delay == 47 && n.DelayCheckedAt != ""
+				}) {
+					t.Fatal("offline choice or dated measurements lost", snap.Status, snap.CurrentNode, snap.Nodes)
+				}
+			}
+			check(callSnapshot(t, s, "updateSubscription", "[]"), false)
+			check(save("proxies: [{name: bad, type: unsupported}]", "socks5://127.0.0.1:3#draft"), true)
+			if kind == "yaml" {
+				if _, err := s.Dispatch(t.Context(), "start", []byte("[]")); err == nil {
+					t.Fatal("invalid YAML unexpectedly loaded")
+				}
+			}
+			s.history.mu.Lock()
+			s.history.active = nil
+			s.history.mu.Unlock()
+			check(callSnapshot(t, s, "getSnapshot", "[]"), true)
+			snap := callSnapshot(t, s, "restoreSubscription", fmt.Sprintf("[%q]", in.ID))
+			check(snap, false)
+			if snap.Subscriptions[0].NodeCount != 2 {
+				t.Fatal("draft node count persisted")
+			}
+			snap = callSnapshot(t, s, "updateSubscription", `[{"requestId":"op-12345678"},"start"]`)
+			if snap.Status != "running" || snap.CurrentNode != "choice" {
+				t.Fatal("restored wrong version or lost offline selection", snap.Status, snap.CurrentNode)
+			}
+		})
+	}
+}
+
+func TestLiveUnchangedOfflineRefreshPreservesProviderCatalog(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/providers" {
+			fmt.Fprint(w, "proxies: [{name: remote, type: socks5, server: 127.0.0.1, port: 1}]")
+			return
+		}
+		fmt.Fprintf(w, `proxies: [{name: local, type: direct}]
+proxy-providers:
+  routes: {type: http, url: 'http://%s/providers'}
+proxy-groups: [{name: 节点选择, type: select, proxies: [local], use: [routes]}]
+rules: ["MATCH,节点选择"]`, r.Host)
+	}))
+	t.Cleanup(server.Close)
+	s, _ := realCore(t, server.URL)
+	st := defaultSettings()
+	st.RuleProfile, st.LocalSubscriptionURL = "subscription", server.URL
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	callSnapshot(t, s, "start", "[]")
+	s.rememberMeasurements(t.Context(), []NodeDelayResult{{Name: "remote", TestState: "tested", Delay: 57}}, nil)
+	callSnapshot(t, s, "stop", "[]")
+	callSnapshot(t, s, "selectNode", `["remote"]`)
+	snap := callSnapshot(t, s, "updateSubscription", "[]")
+	if snap.SubscriptionDiff != nil || snap.CurrentNode != "remote" || len(snap.Nodes) != 2 || !slices.ContainsFunc(snap.Nodes, func(n ProxyNode) bool {
+		return n.Active && n.Name == "remote" && n.Delay == 57 && n.DelayCheckedAt != ""
+	}) {
+		t.Fatal("offline validation replaced the provider catalog", snap.CurrentNode, snap.Nodes, snap.SubscriptionDiff)
+	}
+	if snap = callSnapshot(t, s, "start", "[]"); snap.CurrentNode != "remote" {
+		t.Fatal("lost offline provider choice", snap.CurrentNode)
+	}
+}
+
+func TestLiveURLRollbackRemainsOfflineUntilUpdate(t *testing.T) {
+	var version atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		v := version.Add(1)
+		fmt.Fprintf(w, "proxies: [{name: node-%d, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [node-%d]}]\nrules: [\"MATCH,节点选择\"]", v, v)
+	}))
+	defer server.Close()
+	s, _ := realCore(t, server.URL)
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile = server.URL, "subscription"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	a := callSnapshot(t, s, "start", "[]")
+	b := callSnapshot(t, s, "updateSubscription", "[]")
+	if b.CurrentNode == a.CurrentNode || b.SubscriptionDiff == nil {
+		t.Fatal("no update")
+	}
+	callSnapshot(t, s, "stop", "[]")
+	snap := callSnapshot(t, s, "restoreSubscription", fmt.Sprintf("[%q]", b.ActiveSubscriptionID))
+	if snap.Status != "stopped" || len(snap.Nodes) != 1 || snap.Nodes[0].Name != a.CurrentNode || version.Load() != 2 {
+		t.Fatal("offline rollback connected or fetched")
+	}
+	snap = callSnapshot(t, s, "start", "[]")
+	if snap.CurrentNode != a.CurrentNode || version.Load() != 2 {
+		t.Fatal("rolled-back source overwritten on start")
+	}
+	snap = callSnapshot(t, s, "updateSubscription", "[]")
+	if snap.CurrentNode != "node-3" {
+		t.Fatal("explicit refresh ignored", snap.CurrentNode)
+	}
+}
+
+func TestSubscriptionLedgerReplaysDeltaOncePerScope(t *testing.T) {
+	dir := t.TempDir()
+	store := localLedger(dir)
+	if err := store.loadLocal(); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	historicalTraffic(t, store, now)
+	for i := range 7 {
+		if err := store.addSubscriptionTraffic("A", 1, 2, "same", 1000, now.Add(time.Duration(i)*10*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store = localLedger(dir)
+	if err := store.loadLocal(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.addSubscriptionTraffic("B", 3, 4, "same", 500, now.Add(80*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	store = localLedger(dir)
+	if err := store.loadLocal(); err != nil {
+		t.Fatal(err)
+	}
+	_, a := store.profileSnapshot(now, "A")
+	_, b := store.profileSnapshot(now, "B")
+	if a.TotalUpload != 7 || b.TotalUpload != 3 || a.NodeUsage.LongestUsed.DurationMs != 7000 || b.NodeUsage.LongestUsed.DurationMs != 500 {
+		t.Fatal("mixed or double-applied subscription usage")
+	}
+}

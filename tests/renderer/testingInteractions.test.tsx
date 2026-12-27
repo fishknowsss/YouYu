@@ -79,6 +79,140 @@ describe('testing interactions', () => {
     expect(testAllConnectivity).toHaveBeenCalledOnce();
   });
 
+  it('clears site and bandwidth rows after a backend reset and ignores out-of-scope replies', async () => {
+    const snapshot = { ...(await createRunningSnapshot()), testEpoch: 2, routeEpoch: 5 };
+    const state = {
+      testEpoch: 2,
+      routeEpoch: 5,
+      sites: [createConnectivityResult('steam', 'Steam', 82)],
+      bandwidth: { '日本 01': { nodeName: '日本 01', mbps: 24 } }
+    };
+    let session: object = state;
+    Object.defineProperty(window, 'youyu', { configurable: true, value: { getTestSession: async () => session } });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const render = (value: AppSnapshot) =>
+      act(async () =>
+        root?.render(
+          <BandwidthResults snapshot={value}>
+            <TestPage snapshot={value} />
+            <NodeBandwidth nodeName="日本 01" disabled={false} />
+          </BandwidthResults>
+        )
+      );
+    const site = () => findServiceRow(container, 'Steam')?.querySelector('.test-number')?.textContent;
+    const speed = () => container.querySelector('.node-bw-btn')?.textContent;
+    await render(snapshot);
+    expect(site()).toBe('82 ms');
+    expect(speed()).toBe('24.0 Mbps');
+    session = { testEpoch: 2, routeEpoch: 5 };
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(site()).toBe('-');
+    expect(speed()).toBe('');
+    session = state;
+    await render({ ...snapshot, testEpoch: 3, routeEpoch: 6 });
+    expect(site()).toBe('-');
+    expect(speed()).toBe('');
+  });
+
+  it('freezes a combined region, favorites and search task while views and filters change', async () => {
+    const snapshot: AppSnapshot = {
+      ...(await createRunningSnapshot()),
+      nodes: [
+        { name: '日本 A', favorite: true, delay: 92 },
+        { name: '日本 B', favorite: true, delay: 99 },
+        { name: '日本 AC' },
+        { name: '香港 A', favorite: true }
+      ]
+    };
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const onTestAll = vi.fn();
+    const cancel = vi.fn();
+    const noop = () => {};
+    const render = (started = false) =>
+      act(async () =>
+        root?.render(
+          <NodeSelect
+            snapshot={
+              started
+                ? { ...snapshot, nodes: [{ ...snapshot.nodes[0], testState: 'testing' }, ...snapshot.nodes.slice(1)] }
+                : snapshot
+            }
+            testingAll={started ? { baseline: snapshot.nodes, targets: new Set(['日本 A']) } : false}
+            busy={false}
+            message=""
+            onSelect={noop}
+            onToggleFavorite={noop}
+            onTestNode={noop}
+            onTestAll={onTestAll}
+            onCancelTestAll={cancel}
+            onRefresh={noop}
+          />
+        )
+      );
+    await render();
+    await act(async () => findButton(container, '已收藏')?.click());
+    await act(async () => findButton(container, '日本')?.click());
+    await act(async () => {
+      const input = container.querySelector('input')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'A');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(container.querySelectorAll('.node')).toHaveLength(1);
+    const run = container.querySelector<HTMLButtonElement>('.wide-button')!;
+    expect(run.textContent).toBe('测速 1');
+    await act(async () => run.click());
+    expect(onTestAll).toHaveBeenCalledExactlyOnceWith(['日本 A']);
+    await render(true);
+    await act(async () => findButton(container, '香港')?.click());
+    expect(container.querySelector('.node-list')?.textContent).toContain('香港 A');
+    expect(container.querySelector('.node-test-progress')?.textContent).toBe('已测 0/1');
+    await act(async () => run.click());
+    expect(cancel).toHaveBeenCalledOnce();
+    await render();
+    await act(async () => container.querySelector<HTMLButtonElement>('.node-batch-all')?.click());
+    expect(onTestAll).toHaveBeenLastCalledWith();
+  });
+
+  it('shows dated offline readings and lets a stopped profile preselect without starting', async () => {
+    const api = createDevYouYuApi({ preset: 'readme' });
+    const snapshot = await api.stop();
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const next = vi.fn((name: string) => api.selectNode(name));
+    const start = vi.fn();
+    await act(async () =>
+      root?.render(
+        <NodeSelect
+          snapshot={snapshot}
+          testingAll={false}
+          busy={false}
+          message=""
+          onSelect={next}
+          onTestNode={vi.fn()}
+          onTestAll={vi.fn()}
+          onCancelTestAll={vi.fn()}
+          onRefresh={start}
+        />
+      )
+    );
+    expect(container.querySelector('.node-delay-btn .node-metric-time')?.textContent).toMatch(
+      /\d{2}\/\d{2} \d{2}:\d{2}/
+    );
+    expect(container.querySelector('.node-current-mark')?.textContent).toBe('预选');
+    await act(async () => container.querySelector<HTMLButtonElement>('.node-main:not([aria-pressed="true"])')?.click());
+    expect(next).toHaveBeenCalledOnce();
+    expect(start).not.toHaveBeenCalled();
+    expect((await api.getSnapshot()).status).toBe('stopped');
+    expect(container.querySelector('.node-batch-actions .wide-button:enabled')).toBeNull();
+  });
+
   it('preserves bandwidth while filtering, renders icon-first Mbps readings, and discards late replies', async () => {
     const snapshot = await createRunningSnapshot();
     const cancelOperation = vi.fn(async (_id: string) => true);

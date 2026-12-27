@@ -48,7 +48,7 @@ export function buildTerminalProxyCommand(port: number, platform?: string): stri
     platform ??
     (typeof document !== 'undefined' ? document.documentElement.dataset.platform : '') ??
     (typeof navigator !== 'undefined' ? navigator.platform : '');
-  const isWindows = /win/i.test(detected);
+  const isWindows = /^win(?:dows|32|64)?(?:\b|$)/i.test(detected.trim());
   if (isWindows) {
     return `$env:HTTP_PROXY="http://127.0.0.1:${port}"; $env:HTTPS_PROXY="http://127.0.0.1:${port}"; $env:ALL_PROXY="socks5://127.0.0.1:${port}"; $env:NO_PROXY="127.0.0.1,localhost,::1"`;
   }

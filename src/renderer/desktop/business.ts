@@ -76,8 +76,14 @@ export function liveBusiness(
       // any outstanding replies that could still replace it.
       if (batch && request && token !== latest && nextScope && nextScope === pending.source && nextScope === scope) {
         if (inFlight.size) {
-          const done = completedMeasurements(value.nodes);
-          for (const other of inFlight) if (other.source === nextScope) other.readings = done;
+          const done = completedMeasurements(
+            value.nodes,
+            Array.isArray(args[1]) ? new Set(args[1] as string[]) : undefined
+          );
+          for (const other of inFlight) {
+            if (other.source !== nextScope) continue;
+            other.readings = other.readings ? new Map([...other.readings, ...done]) : done;
+          }
         }
         return value;
       }
@@ -184,8 +190,7 @@ export function liveBusiness(
       if (id) probes.delete(id);
     }
   };
-  // Keep the callback in this window. Only the operation ID crosses the bridge.
-  api.testAllNodes = async (request, onProgress) => {
+  api.testAllNodes = async (request, onProgress, targets) => {
     nodeRequest = request?.requestId;
     const unsubscribeProgress =
       request &&
@@ -194,7 +199,7 @@ export function liveBusiness(
         if (active && nodeRequest === request.requestId && event.requestId === nodeRequest) onProgress(event.changes);
       });
     try {
-      return (await invoke('testAllNodes', request ? [request] : [])) as AppSnapshot;
+      return (await invoke('testAllNodes', targets ? [request, targets] : request ? [request] : [])) as AppSnapshot;
     } finally {
       if (nodeRequest === request?.requestId) nodeRequest = undefined;
       unsubscribeProgress?.();

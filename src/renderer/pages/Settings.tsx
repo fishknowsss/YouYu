@@ -20,6 +20,7 @@ export type SettingsProps = {
   busyLabel?: string;
   message: ActionMessage;
   activeTab?: SettingsTabKey;
+  takeNodeDraft?: () => string;
   subscriptionFocusNonce?: number;
   subscriptionFocusKind?: 'url' | 'manual';
   onTabChange?: (tab: SettingsTabKey) => void;
@@ -32,6 +33,7 @@ export type SettingsProps = {
   onInstallUpdate: () => void;
   onSetOpenAtLogin?: (enabled: boolean) => void;
   onSaveSubscriptionProfile?: (input: SubscriptionProfileInput) => Promise<boolean>;
+  onRestoreSubscription?: (id: string) => void;
   onSelectSubscriptionProfile?: (id: string) => void;
   onDeleteSubscriptionProfile?: (id: string) => void;
   onRemoveUserRule?: (id: string) => void | Promise<boolean>;
@@ -52,6 +54,7 @@ function SettingsView({
   operationKind,
   message,
   activeTab,
+  takeNodeDraft,
   subscriptionFocusNonce = 0,
   subscriptionFocusKind = 'url',
   onTabChange,
@@ -64,6 +67,7 @@ function SettingsView({
   onInstallUpdate,
   onSetOpenAtLogin,
   onSaveSubscriptionProfile,
+  onRestoreSubscription,
   onSelectSubscriptionProfile,
   onDeleteSubscriptionProfile,
   onRemoveUserRule: _onRemoveUserRule
@@ -185,11 +189,13 @@ function SettingsView({
               snapshot={snapshot}
               busy={busy}
               operationKind={operationKind}
+              takeNodeDraft={takeNodeDraft}
               focusNonce={subscriptionFocusNonce}
               focusKind={subscriptionFocusKind}
               onSave={onSave}
               onCancelSave={onCancelSave}
               onSaveProfile={onSaveSubscriptionProfile}
+              onRestoreProfile={onRestoreSubscription}
               onSelectProfile={onSelectSubscriptionProfile}
               onDeleteProfile={onDeleteSubscriptionProfile}
             />
@@ -236,6 +242,7 @@ function areSettingsPropsEqual(previous: SettingsProps, next: SettingsProps): bo
     previous.busyLabel === next.busyLabel &&
     sameActionMessage(previous.message, next.message) &&
     previous.activeTab === next.activeTab &&
+    previous.takeNodeDraft === next.takeNodeDraft &&
     previous.subscriptionFocusNonce === next.subscriptionFocusNonce &&
     previous.subscriptionFocusKind === next.subscriptionFocusKind &&
     previous.onTabChange === next.onTabChange &&
@@ -248,6 +255,7 @@ function areSettingsPropsEqual(previous: SettingsProps, next: SettingsProps): bo
     previous.onInstallUpdate === next.onInstallUpdate &&
     previous.onSetOpenAtLogin === next.onSetOpenAtLogin &&
     previous.onSaveSubscriptionProfile === next.onSaveSubscriptionProfile &&
+    previous.onRestoreSubscription === next.onRestoreSubscription &&
     previous.onSelectSubscriptionProfile === next.onSelectSubscriptionProfile &&
     previous.onDeleteSubscriptionProfile === next.onDeleteSubscriptionProfile &&
     previous.onRemoveUserRule === next.onRemoveUserRule &&
@@ -265,30 +273,21 @@ export function getSettingsRenderKey(snapshot: AppSnapshot): string {
     userRules: snapshot.userRules ?? [],
     subscriptionUserinfo: snapshot.subscriptionUserinfo ?? null,
     ruleProfile: snapshot.ruleProfile,
+    mode: snapshot.mode,
     network: {
       mixedPort: snapshot.network?.mixedPort ?? 0,
       lanAddresses: snapshot.network?.lanAddresses ?? []
     },
-    features: {
-      systemProxyEnabled: snapshot.features.systemProxyEnabled,
-      adBlockEnabled: snapshot.features.adBlockEnabled ?? true,
-      dnsEnhanced: snapshot.features.dnsEnhanced,
-      dnsSystemFallback: snapshot.features.dnsSystemFallback,
-      snifferEnabled: snapshot.features.snifferEnabled,
-      ipv6Enabled: snapshot.features.ipv6Enabled,
-      tunEnabled: snapshot.features.tunEnabled,
-      allowLan: snapshot.features.allowLan,
-      customMixedPort: snapshot.features.customMixedPort,
-      closeConnectionsOnNodeSwitch: snapshot.features.closeConnectionsOnNodeSwitch,
-      autoConnectOnLaunch: snapshot.features.autoConnectOnLaunch,
-      desktopPetEnabled: snapshot.features.desktopPetEnabled,
-      closeBehavior: snapshot.features.closeBehavior,
-      menuBarDisplay: snapshot.features.menuBarDisplay,
-      themePreference: snapshot.features.themePreference,
-      subscriptionRefreshIntervalHours: snapshot.features.subscriptionRefreshIntervalHours,
-      delayTestTarget: snapshot.features.delayTestTarget,
-      delayTestTimeoutMs: snapshot.features.delayTestTimeoutMs
-    },
+    features: snapshot.features,
+    nodesRevision: snapshot.nodesRevision,
+    currentNode: snapshot.currentNode,
+    strategy: snapshot.strategy,
+    exits: snapshot.network?.exits,
+    subscriptionRevision: snapshot.subscriptionRevision,
+    testEpoch: snapshot.testEpoch,
+    routeEpoch: snapshot.routeEpoch,
+    subscriptionDiff: snapshot.subscriptionDiff,
+    recordingUntil: snapshot.diagnostics.recordingUntil,
     diagnostics: {
       hasError: Boolean(snapshot.diagnostics.lastError),
       issueKind: snapshot.diagnostics.issueKind ?? '',

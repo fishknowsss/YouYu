@@ -34,16 +34,16 @@ type traySnapshotView struct {
 	revision                            uint64
 	Status, Mode, Strategy, CurrentNode string
 	CurrentDelay                        int
-	FastestName                         string
+	FastestName, DelayBatchID           string
 	MenuBarDisplay                      string
 	NetworkRegion, NetworkColo          string
-	OpenAtLogin, TUN                    bool
+	OpenAtLogin, TUN, LocalOnly         bool
 	Traffic                             struct{ TodayUpload, TodayDownload int64 }
 	Nodes                               []trayNodeView
 }
 
 func resolveExitRegionCode(v traySnapshotView) string {
-	if v.Status != "running" || v.Mode == "direct" {
+	if v.Status != "running" || (v.Mode == "direct" || v.Strategy == "direct" || v.CurrentNode == "DIRECT") {
 		return ""
 	}
 	node := strings.TrimSpace(v.CurrentNode)
@@ -132,7 +132,13 @@ func modeDisplayLabel(mode string) string {
 func formatTrayStatusLine(v traySnapshotView) string {
 	switch v.Status {
 	case "running":
-		if v.Mode == "direct" {
+		if v.LocalOnly {
+			if v.Mode == "direct" || v.Strategy == "direct" || v.CurrentNode == "DIRECT" {
+				return "仅本地端口（直连）"
+			}
+			return fmt.Sprintf("仅本地端口（%s） %s", modeDisplayLabel(v.Mode), v.CurrentNode)
+		}
+		if v.Mode == "direct" || v.Strategy == "direct" || v.CurrentNode == "DIRECT" {
 			return "已连接 · 直连模式"
 		}
 		node := strings.TrimSpace(v.CurrentNode)
@@ -159,7 +165,7 @@ func formatTrayDetailLine(v traySnapshotView) string {
 }
 
 func formatTrayTooltip(v traySnapshotView) string {
-	if v.Status == "failed" || v.Mode == "direct" {
+	if v.Status == "failed" || v.LocalOnly || (v.Mode == "direct" || v.Strategy == "direct" || v.CurrentNode == "DIRECT") {
 		return "YouYu · " + formatTrayStatusLine(v)
 	}
 	if v.Status == "running" {
@@ -244,7 +250,7 @@ func (r *trayRefresh) menuView() traySnapshotView {
 		if n.Name == v.CurrentNode || (selected.Name == "" && n.Active) {
 			selected, selectedKey = n, region
 		}
-		if n.Delay > 0 {
+		if n.Delay > 0 && !raw.Unstable {
 			count++
 			if best == 0 || n.Delay < best {
 				best = n.Delay
@@ -325,9 +331,14 @@ func nodeMenuItems(d *Desktop, v traySnapshotView, details map[*mygo.MenuItem]st
 		}
 		grouped[n.region] = insertOrderedTrayNode(grouped[n.region], n, 0)
 	}
+	test := &mygo.MenuItem{ID: "test", Label: "全部测速", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("testAllNodes") }}
+	if id := v.DelayBatchID; id != "" {
+		test.Label = "停止测速"
+		test.Click = func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("cancelOperation", id) }
+	}
 	items := []*mygo.MenuItem{
 		{Label: "自动节点", Type: mygo.MenuItemRadio, Checked: v.Strategy != "manual", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("selectBestAutoNode") }},
-		{ID: "test", Label: "全部测速", Click: func(*mygo.MenuItem, *mygo.Window) { go d.runTrayCall("testAllNodes") }},
+		test,
 		mygo.Separator(),
 	}
 	buildItems := func(list []trayNodeView, showStar bool) ([]*mygo.MenuItem, bool) {
@@ -608,14 +619,15 @@ func (d *Desktop) trayRefreshWorker() {
 // Compare only the fields that change menu structure or labels. Test progress
 // and usage have their own updates and never invalidate node menu items.
 func (v traySnapshotView) sameMenu(other traySnapshotView) bool {
-	return v.Status == other.Status && v.TUN == other.TUN && v.Mode == other.Mode && v.Strategy == other.Strategy &&
+	return v.Status == other.Status && v.LocalOnly == other.LocalOnly && v.TUN == other.TUN && v.Mode == other.Mode && v.Strategy == other.Strategy &&
 		v.CurrentNode == other.CurrentNode && v.OpenAtLogin == other.OpenAtLogin &&
-		v.CurrentDelay == other.CurrentDelay && v.FastestName == other.FastestName && slices.Equal(v.Nodes, other.Nodes)
+		v.DelayBatchID == other.DelayBatchID && v.CurrentDelay == other.CurrentDelay && v.FastestName == other.FastestName && slices.Equal(v.Nodes, other.Nodes)
 }
 
 func newTrayRefresh(snapshot biz.AppSnapshot) *trayRefresh {
 	view := traySnapshotView{
 		revision:       snapshot.NodesRevision,
+		DelayBatchID:   snapshot.DelayBatchID,
 		Status:         snapshot.Status,
 		Mode:           snapshot.Mode,
 		Strategy:       snapshot.Strategy,
@@ -625,6 +637,7 @@ func newTrayRefresh(snapshot biz.AppSnapshot) *trayRefresh {
 		NetworkColo:    snapshot.Network.Colo,
 	}
 	view.TUN = snapshot.Features.TUNEnabled
+	view.LocalOnly = !view.TUN && !snapshot.Features.SystemProxyEnabled
 	view.Traffic.TodayUpload = snapshot.Traffic.TodayUpload
 	view.Traffic.TodayDownload = snapshot.Traffic.TodayDownload
 	return &trayRefresh{view: view, nodes: snapshot.Nodes}

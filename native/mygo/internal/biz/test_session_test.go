@@ -32,11 +32,17 @@ func TestSessionOwnershipAndReset(t *testing.T) {
 		t.Fatal(sites, delays)
 	}
 	s.clearNetworkOverview()
+	if after := s.testSession("sites"); after.TestEpoch != sites.TestEpoch || after.RouteEpoch == sites.RouteEpoch {
+		t.Fatal("incorrect route invalidation", sites, after)
+	}
 	s.tests.save(site, req, ConnectivityResult{Key: "cloudflare"})
 	if site.Err() == nil || len(s.testSession("sites").Sites) != 0 || bw.Err() != nil || delay.Err() != nil || s.testSession("bandwidth").Bandwidth["JP-01"].Mbps != 21 {
 		t.Fatal("route change discarded node data or kept old sites")
 	}
 	s.bumpSubscriptionRevision()
+	if after := s.testSession("bandwidth"); after.TestEpoch == sites.TestEpoch || after.RouteEpoch == sites.RouteEpoch {
+		t.Fatal("incorrect source invalidation", sites, after)
+	}
 	if bw.Err() == nil || delay.Err() == nil || len(s.testSession("bandwidth").Bandwidth) != 0 || len(s.testSession("delays").Running) != 0 {
 		t.Fatal("subscription change kept stale measurements")
 	}

@@ -3,7 +3,6 @@ package biz
 import (
 	"context"
 	"errors"
-	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -14,16 +13,15 @@ import (
 var errNodeMissing = errors.New("mihomo node missing")
 
 type selectionStep struct {
-	group    string
-	name     string
-	required bool
+	group string
+	name  string
 }
 
 func resolveSelectionStepsForGroup(proxies map[string]mihomoProxyItem, group, target string) []selectionStep {
 	top := proxies[group].All
 	for _, n := range top {
 		if n == target {
-			return []selectionStep{{group: group, name: target, required: true}}
+			return []selectionStep{{group: group, name: target}}
 		}
 	}
 	var findPath func(names []string, visited map[string]bool) []string
@@ -49,11 +47,11 @@ func resolveSelectionStepsForGroup(proxies map[string]mihomoProxyItem, group, ta
 	if len(path) == 0 {
 		return nil
 	}
-	steps := []selectionStep{{group: path[len(path)-1], name: target, required: true}}
+	steps := []selectionStep{{group: path[len(path)-1], name: target}}
 	for i := len(path) - 2; i >= 0; i-- {
-		steps = append(steps, selectionStep{group: path[i], name: path[i+1], required: true})
+		steps = append(steps, selectionStep{group: path[i], name: path[i+1]})
 	}
-	steps = append(steps, selectionStep{group: group, name: path[0], required: true})
+	steps = append(steps, selectionStep{group: group, name: path[0]})
 	return steps
 }
 
@@ -91,7 +89,11 @@ func nodeSelectionSteps(groups map[string]mihomoProxyItem, root, name string) ([
 	for _, step := range steps {
 		chosen[step.group] = true
 	}
-	for _, group := range slices.Sorted(maps.Keys(groups)) {
+	// A service-specific selector sharing a leaf is not a main route.
+	for _, group := range effectiveCurrentGroups {
+		if group == "Final" && root == SelectorName {
+			continue
+		}
 		item := groups[group]
 		if chosen[group] || len(item.All) == 0 || builtInProxyNames[group] || item.releaseSelector(group) || builtInRuleGroupSet[group] || item.automatic() {
 			continue
@@ -99,7 +101,7 @@ func nodeSelectionSteps(groups map[string]mihomoProxyItem, root, name string) ([
 		// GLOBAL can follow the primary selector instead of persisting the
 		// same leaf again on every switch. Never create a path back to itself.
 		if group == "GLOBAL" && root != "GLOBAL" && slices.Contains(item.All, root) {
-			steps = append(steps, selectionStep{group: group, name: root, required: true})
+			steps = append(steps, selectionStep{group: group, name: root})
 			chosen[group] = true
 			continue
 		}
@@ -110,7 +112,6 @@ func nodeSelectionSteps(groups map[string]mihomoProxyItem, root, name string) ([
 			if chosen[step.group] || groups[step.group].automatic() {
 				continue
 			}
-			step.required = slices.Contains(effectiveCurrentGroups, step.group)
 			chosen[step.group] = true
 			steps = append(steps, step)
 		}
@@ -152,7 +153,7 @@ func (m *MihomoProcess) updateSelection(ctx context.Context, groups map[string]m
 	// Explicit selections and a new primary route supersede a temporary
 	// download choice. Restore its default as part of the same rollback.
 	if g := groups[releaseGroup]; g.releaseSelector(releaseGroup) && g.Now != g.All[0] {
-		steps = append(steps, selectionStep{group: releaseGroup, name: g.All[0], required: true})
+		steps = append(steps, selectionStep{group: releaseGroup, name: g.All[0]})
 	}
 	var undo []selectionStep
 	defer func() {
@@ -176,16 +177,14 @@ func (m *MihomoProcess) updateSelection(ctx context.Context, groups map[string]m
 		if previous == step.name {
 			continue
 		}
-		if e := m.setGroup(ctx, step.group, step.name); e != nil {
-			if step.required || ctx.Err() != nil {
-				return nil, false, e
-			}
-			continue
-		}
-		changed = true
+		// A lost response can mean the controller already changed the selector.
 		if previous != "" || item.automatic() {
 			undo = append(undo, selectionStep{group: step.group, name: previous})
 		}
+		if e := m.setGroup(ctx, step.group, step.name); e != nil {
+			return nil, false, e
+		}
+		changed = true
 	}
 	live = groups
 	if expected != "" {
@@ -260,13 +259,13 @@ func defaultSelection(groups map[string]mihomoProxyItem, root string) []selectio
 		for _, name := range item.All {
 			group := groups[name]
 			if len(group.All) != 0 && name != root && !group.releaseSelector(name) && !builtInRuleGroupSet[name] && group.Now != "" && !builtInProxyNames[group.Now] {
-				return []selectionStep{{group: root, name: name, required: true}}
+				return []selectionStep{{group: root, name: name}}
 			}
 		}
 	}
 	for _, name := range item.All {
 		if !builtInProxyNames[name] && !groups[name].releaseSelector(name) && !builtInRuleGroupSet[name] && name != root && !IsBlockedSelectableNodeName(name) {
-			return []selectionStep{{group: root, name: name, required: true}}
+			return []selectionStep{{group: root, name: name}}
 		}
 	}
 	return nil
@@ -293,10 +292,10 @@ func (m *MihomoProcess) selectStrategy(ctx context.Context, strategy string, sam
 	if len(steps) == 0 && strategy != "direct" {
 		steps = defaultSelection(groups, root)
 	} else if group := groups[target]; group.automatic() && group.Fixed != "" {
-		steps = append([]selectionStep{{group: target, required: true}}, steps...)
+		steps = append([]selectionStep{{group: target}}, steps...)
 	}
 	if root != "GLOBAL" && slices.Contains(groups["GLOBAL"].All, root) {
-		steps = append(steps, selectionStep{group: "GLOBAL", name: root, required: true})
+		steps = append(steps, selectionStep{group: "GLOBAL", name: root})
 	}
 	_, _, err = m.updateSelection(ctx, groups, steps, "", nil)
 	return err
@@ -313,7 +312,7 @@ func (m *MihomoProcess) chooseAutomatic(ctx context.Context, policy NodeSelectio
 	}
 	var preferred, others []ProxyNode
 	for _, node := range nodes {
-		if avoid[node.Name] {
+		if avoid[node.Name] || policy.excluded[node.Name] || policy.favorites != nil && !policy.favorites[node.Name] {
 			continue
 		}
 		if IsNodeInPreferredRegion(node.Name, policy.PreferredRegion) {
@@ -322,11 +321,14 @@ func (m *MihomoProcess) chooseAutomatic(ctx context.Context, policy NodeSelectio
 			others = append(others, node)
 		}
 	}
+	if len(preferred)+len(others) == 0 && policy.favorites != nil {
+		return "", "", errors.New("没有可用的收藏节点")
+	}
 	required := strings.ToUpper(policy.PreferredRegion)
 	label := regionDisplayNames[required]
 	strict := policy.RegionFallback == "strict" && label != ""
 	for len(preferred) > 0 {
-		name, err = m.chooseFrom(ctx, preferred)
+		name, err = m.chooseFrom(ctx, preferred, policy)
 		if err != nil {
 			return "", "", err
 		}
@@ -352,7 +354,7 @@ func (m *MihomoProcess) chooseAutomatic(ctx context.Context, policy NodeSelectio
 	if strict {
 		return "", "", errors.New("没有可用的" + label + "节点")
 	}
-	name, err = m.chooseFrom(ctx, others)
+	name, err = m.chooseFrom(ctx, others, policy)
 	if err != nil {
 		return "", "", err
 	}
@@ -393,27 +395,14 @@ func (m *MihomoProcess) exitRegion(ctx context.Context, name string) (string, er
 	return sample.region, nil
 }
 
-func (m *MihomoProcess) chooseFrom(ctx context.Context, nodes []ProxyNode) (string, error) {
+func (m *MihomoProcess) chooseFrom(ctx context.Context, nodes []ProxyNode, policy NodeSelectionPolicy) (string, error) {
 	if len(nodes) == 0 {
 		return "", nil
 	}
-	if best := m.pickBest(nodes); best != "" {
+	if best := m.pickBest(nodes, policy, false); best != "" {
 		return best, nil
 	}
-	slices.SortStableFunc(nodes, func(a, b ProxyNode) int {
-		// Use health history to order the first group, never to claim
-		// that an unknown or stale outbound was just tested.
-		if a.Delay == b.Delay {
-			return 0
-		}
-		if a.Delay == 0 {
-			return 1
-		}
-		if b.Delay == 0 {
-			return -1
-		}
-		return a.Delay - b.Delay
-	})
+	policy.order(nodes)
 	scoped, generation, release := m.probeSession(ctx)
 	defer release()
 	targets, timeoutMs := m.delayTestConfig()
@@ -427,14 +416,14 @@ func (m *MihomoProcess) chooseFrom(ctx context.Context, nodes []ProxyNode) (stri
 			if err := scoped.Err(); err != nil {
 				return "", err
 			}
-			best := m.pickBest(batch)
+			best := m.pickBest(batch, policy, !confirmed)
 			if best == "" {
 				continue
 			}
 			if confirmed || secondTargetDown {
 				return best, nil
 			}
-			if fallback == "" {
+			if fallback == "" && !policy.passive {
 				fallback = best
 			}
 		}
@@ -463,10 +452,17 @@ func (m *MihomoProcess) autoBatch(parent context.Context, generation uint64, bat
 	for i, node := range batch {
 		index := (i + turn) % len(targets)
 		go func() {
-			delay, _ := m.measureDelay(ctx, generation, node.Name, timeoutMs, targets[index:index+1], false)
+			delay, _ := m.measureDelay(ctx, generation, node.Name, timeoutMs, targets[index:index+1], true)
 			cand := autoCandidate{name: node.Name, targetIndex: index}
 			if delay != nil {
 				cand.ms = *delay
+				m.cacheMu.Lock()
+				if generation == m.generation {
+					d := m.delayCache[node.Name]
+					d.provisional = true
+					m.delayCache[node.Name] = d
+				}
+				m.cacheMu.Unlock()
 			}
 			done <- cand
 		}()
@@ -574,9 +570,20 @@ type automaticChoice struct {
 // The lifecycle lock is temporarily released for the network part only.
 // Both explicit and passive choices must still own the same operation,
 // subscription and policy when they reacquire it.
-func (s *Service) runAutomaticLocked(parent context.Context, choice automaticChoice) (AppSnapshot, error) {
+func (s *Service) runAutomaticLocked(parent context.Context, choice automaticChoice) (_ AppSnapshot, finalErr error) {
 	failed := choice.failed
-	policy := ResolveNodeSelectionPolicy(nil)
+	st, readErr := s.settings.Read()
+	if readErr != nil {
+		return AppSnapshot{}, readErr
+	}
+	policy := s.selectionPolicy(st)
+	policy.passive = failed != "" || choice.download != ""
+	trace := s.traceSelection(choice, policy)
+	defer func() {
+		if finalErr != nil && !errors.Is(finalErr, context.Canceled) && !errors.Is(finalErr, errDelayBusy) {
+			trace("恢复", "", "未能切换，已保留当前线路")
+		}
+	}()
 	scoped, generation, release := s.mihomo.probeSession(parent)
 	defer release()
 	ctx, cancel := context.WithCancel(scoped)
@@ -594,10 +601,24 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 	var err error
 	var reachable *int
 	if failed != "" {
-		var unstable bool
-		reachable, unstable, err = s.mihomo.TestNodeDelayDetail(ctx, failed, 0)
-		if choice.jitter && unstable {
-			reachable = nil
+		// One failing endpoint cannot establish a route outage.
+		targets, timeout := s.mihomo.delayTestConfig()
+		if len(targets) == 1 {
+			s.mihomo.cacheMu.Lock()
+			if len(s.mihomo.customDelayTargets) > 0 {
+				targets = slices.Clone(s.mihomo.customDelayTargets)
+			} else {
+				targets = slices.Clone(delayTargets)
+			}
+			s.mihomo.cacheMu.Unlock()
+		}
+		reachable, err = s.mihomo.measureDelay(ctx, generation, failed, timeout, targets, true)
+		if err == nil {
+			if reachable != nil {
+				trace("复测", failed, "当前出口复测通过，保留原线路")
+			} else {
+				trace("复测", failed, "当前出口复测失败，查找其他节点")
+			}
 		}
 	}
 	if choice.download != "" {
@@ -631,56 +652,70 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 	if reachable != nil {
 		return AppSnapshot{}, nil
 	}
+	settings, err := s.settings.Read()
+	if err != nil {
+		return AppSnapshot{}, err
+	}
+	if settings.AutoFavoritesOnly && !slices.Contains(settings.FavoriteNodes, name) {
+		return AppSnapshot{}, context.Canceled
+	}
+	trace("选点", name, "已根据近期连接和探测结果选择出口")
 	if choice.download != "" {
 		if err := s.mihomo.switchRelease(ctx, choice.download, name); err != nil {
 			return AppSnapshot{}, err
 		}
-		s.logs.Append("GitHub 下载持续较慢，后续下载已换用其他节点")
+		trace("恢复", name, "后续 GitHub 下载已换用其他节点")
+		s.tests.reset(false)
+		s.notifyDesktop()
 		return AppSnapshot{}, nil
 	}
-	s.stateMu.Lock()
-	prevNode := s.lastNode
-	s.stateMu.Unlock()
 	var updatedSettings AppSettings
-	groups, changed, err := s.mihomo.applyAutomatic(ctx, name, failed, s.tracker.beforeNodeChange(name), func() error {
-		if failed != "" {
+	commit := func() error {
+		if failed != "" && !settings.AutoFavoritesOnly {
 			return nil
 		}
 		strategy := "auto"
 		s.prefsMu.Lock()
-		st, err := s.settings.Update(AppSettingsInput{Strategy: &strategy, SelectedNode: NullableString{Set: true}})
+		st, err := s.settings.Update(AppSettingsInput{Strategy: &strategy, SelectedNode: NullableString{Set: true, Valid: settings.AutoFavoritesOnly, Value: name}})
 		s.prefsMu.Unlock()
 		if err == nil {
 			updatedSettings = st
 		}
 		return err
-	})
+	}
+	var groups map[string]mihomoProxyItem
+	var changed bool
+	if settings.AutoFavoritesOnly && settings.Strategy != "auto" {
+		next := settings
+		next.Strategy, next.SelectedNode = "auto", name
+		// Rebuilding the protected group retires the old probe generation.
+		ctx = parent
+		err = s.replaceFavoritePolicyLocked(ctx, settings, next, func(current string) error {
+			if current != name {
+				return errNoFavorite
+			}
+			return commit()
+		})
+		if err == nil {
+			s.clearNetworkOverview()
+		}
+	} else {
+		change, sample := s.beforeSwitch(ctx, name, failed == "" && settings.CloseConnectionsOnNodeSwitch)
+		groups, changed, err = s.mihomo.applyAutomatic(ctx, name, failed, settings.AutoFavoritesOnly, sample, commit)
+		if err == nil {
+			s.finishSwitch(ctx, change, groups, name, changed, failed != "", settings)
+		}
+	}
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-	aiChanged, _ := s.mihomo.syncAIRoute(ctx, groups, name)
-	if changed || aiChanged {
-		s.clearNetworkOverview()
-		if failed == "" {
-			if updatedSettings.CloseConnectionsOnNodeSwitch {
-				targets := s.switchCloseTargets(groups, prevNode)
-				if aiChanged {
-					targets = append(targets, aiGroupName)
-				}
-				_ = s.mihomo.CloseGroupConnections(ctx, targets...)
-				_ = s.mihomo.FlushDNSCache(ctx)
-			}
-		} else {
-			_ = s.mihomo.FlushDNSCache(ctx)
-		}
-	}
-	if failed == "" {
+	if failed == "" || settings.AutoFavoritesOnly {
 		s.notifySettingsChanged(updatedSettings)
 	}
 	if failed != "" {
 		if changed {
 			s.mihomo.markFailed(generation, failed)
-			s.logs.Append("节点连接失败，已自动切换")
+			trace("恢复", name, "节点连接失败，已核实新线路生效")
 			s.notifyDesktop()
 		}
 		return AppSnapshot{}, nil
@@ -695,7 +730,7 @@ func (s *Service) runAutomaticLocked(parent context.Context, choice automaticCho
 
 // Prefer the subscription's automatic group. For a selector-only subscription
 // the app chooses the leaf and still remembers automatic user intent.
-func (m *MihomoProcess) applyAutomatic(ctx context.Context, name, failed string, sample selectionSample, commit func() error) (map[string]mihomoProxyItem, bool, error) {
+func (m *MihomoProcess) applyAutomatic(ctx context.Context, name, failed string, favoritesOnly bool, sample selectionSample, commit func() error) (map[string]mihomoProxyItem, bool, error) {
 	groups, root, err := m.selectionGroups(ctx, sample)
 	if err != nil {
 		return nil, false, err
@@ -706,6 +741,13 @@ func (m *MihomoProcess) applyAutomatic(ctx context.Context, name, failed string,
 			return nil, false, context.Canceled
 		}
 	}
+	if favoritesOnly {
+		steps, err := favoriteSteps(groups, name)
+		if err != nil {
+			return nil, false, errNoFavorite
+		}
+		return m.updateSelection(ctx, groups, steps, name, commit)
+	}
 	var steps []selectionStep
 	for _, auto := range []string{StrategyTargets["auto"], legacyAutoTarget} {
 		via := resolveSelectionStepsForGroup(groups, root, auto)
@@ -713,7 +755,7 @@ func (m *MihomoProcess) applyAutomatic(ctx context.Context, name, failed string,
 		if len(cand) > 0 && (root == auto || len(via) > 0) {
 			steps = append(cand, via...)
 			if root != "GLOBAL" && slices.Contains(groups["GLOBAL"].All, root) {
-				steps = append(steps, selectionStep{group: "GLOBAL", name: root, required: true})
+				steps = append(steps, selectionStep{group: "GLOBAL", name: root})
 			}
 			break
 		}

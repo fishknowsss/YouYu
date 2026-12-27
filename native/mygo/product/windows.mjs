@@ -32,7 +32,7 @@ if (release) {
   mkdirSync(output);
 }
 mkdirSync(res, { recursive: true });
-buildDesktopWeb(res, verify, release);
+await buildDesktopWeb(res, verify, release);
 const runtime = stageRuntime(res);
 const digest = recordProduct(res, version, runtime);
 const flags = [

@@ -89,6 +89,7 @@ type MihomoConfigInput struct {
 	Ports                  RuntimePorts
 	PhysicalInterface      string // required when TUNEnabled == true
 	RuleFallbackNames      map[string]bool
+	FavoriteNodes          []string `json:"favoriteNodes,omitempty"`
 	withoutAIBackup        bool
 }
 
@@ -117,8 +118,10 @@ func renderConfig(in MihomoConfigInput, parsed map[string]any) ([]byte, int, err
 	}
 
 	var cfg map[string]any
+	managed := true
 	if parsed != nil {
 		cfg = buildSubscriptionMap(in, parsed)
+		managed = cfg == nil
 		if cfg == nil {
 			cfg = buildInlineSubscriptionMap(in, parsed)
 			if cfg == nil {
@@ -128,6 +131,11 @@ func renderConfig(in MihomoConfigInput, parsed map[string]any) ([]byte, int, err
 	}
 	if cfg == nil {
 		cfg = buildFallbackProviderMap(in)
+	}
+	if len(in.FavoriteNodes) != 0 {
+		if err := addFavoritePolicy(cfg, in.FavoriteNodes, managed); err != nil {
+			return nil, 0, err
+		}
 	}
 	if in.RuleProfile == "ruleset" {
 		addReleaseRoute(cfg)
@@ -343,19 +351,10 @@ func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[strin
 	if in.RuleProfile == "ruleset" {
 		baseRefs := pickExistingBaseRefs(merged["proxy-groups"])
 		reserved := buildPolicyGroups(proxyTarget, baseRefs, map[string]any{"name": aiFallbackGroupName})
+		reserved = append(reserved, map[string]any{"name": aiSelectorAlias}, map[string]any{"name": aiFallbackAlias})
 		proxyTarget = disambiguateInlineProxyCollisions(merged, reserved, proxyTarget)
 		names := extractInlineProxyNames(merged)
-		var providers []string
-		if len(names) == 0 {
-			providers = extractProxyProviderNames(merged)
-		}
-		groupsIn, _ := merged["proxy-groups"].([]any)
-		for _, raw := range groupsIn {
-			g, _ := raw.(map[string]any)
-			if g["name"] == aiGroupName || g["name"] == aiFallbackGroupName {
-				in.withoutAIBackup = true
-			}
-		}
+		providers := extractProxyProviderNames(merged)
 		policyGroups := buildPolicyGroups(proxyTarget, baseRefs, in.aiBackup(names, providers))
 		merged["rule-providers"] = buildRuleProviders(proxyTarget, in.RuleFallbackNames, in.AdBlockEnabled)
 		groups, targets := mergePolicyGroups(merged["proxy-groups"], policyGroups)
@@ -809,6 +808,35 @@ func mergePolicyGroups(existing any, policies []any) ([]any, map[string]string) 
 		merged = append(merged, raw)
 	}
 	targets := map[string]string{}
+	// Keep imported groups untouched. Point managed rules and references at
+	// our own groups when their display names have been taken.
+	for _, raw := range policies {
+		g := raw.(map[string]any)
+		switch g["name"] {
+		case aiGroupName:
+			if seen[aiGroupName] && !seen[aiSelectorAlias] {
+				g["name"] = aiSelectorAlias
+				targets[aiGroupName] = aiSelectorAlias
+			}
+			if seen[aiFallbackGroupName] {
+				proxies := g["proxies"].([]string)
+				for i, p := range proxies {
+					if p == aiFallbackGroupName {
+						if seen[aiFallbackAlias] {
+							g["proxies"] = append(proxies[:i], proxies[i+1:]...)
+						} else {
+							proxies[i] = aiFallbackAlias
+						}
+						break
+					}
+				}
+			}
+		case aiFallbackGroupName:
+			if seen[aiFallbackGroupName] && !seen[aiFallbackAlias] {
+				g["name"] = aiFallbackAlias
+			}
+		}
+	}
 	for _, raw := range policies {
 		policy := raw.(map[string]any)
 		name := policy["name"].(string)

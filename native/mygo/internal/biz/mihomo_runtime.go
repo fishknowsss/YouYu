@@ -79,6 +79,7 @@ type MihomoProcess struct {
 	mu               sync.Mutex
 	binaryPath       string
 	expectedHash     string
+	ruleDigests      map[string][32]byte
 	verifiedCore     *verifiedCore // owned by Service.lifecycleMu
 	userDataDir      string
 	platform         PlatformAdapter
@@ -87,6 +88,7 @@ type MihomoProcess struct {
 	usageSequence    atomic.Uint64
 	beforeReload     selectionSample
 	beforeModeChange func(context.Context)
+	onProviderChange func(string, string, []ProxyNode)
 	routeHint        chan struct{}
 
 	cmd              *exec.Cmd
@@ -95,6 +97,7 @@ type MihomoProcess struct {
 	ports            RuntimePorts
 	secret           string
 	loadedSubURL     string
+	loadedProfileID  string
 	liveMode         string
 	logLevel         string
 	lastFetchPath    string
@@ -106,7 +109,11 @@ type MihomoProcess struct {
 	loadedInterface  string
 	httpClient       *http.Client
 
-	cacheMu            sync.Mutex
+	cacheMu      sync.Mutex
+	lastDials    map[string]dialTotals
+	lastProvider string
+
+	networkSince       int64
 	generation         uint64
 	replacing          chan struct{}
 	hasProviders       bool
@@ -307,7 +314,7 @@ func (m *MihomoProcess) lastAutoPort() int {
 	return n
 }
 
-func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteCfg *RemoteControlConfig, source subscriptionSource) (RuntimePorts, error) {
+func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, source subscriptionSource) (RuntimePorts, error) {
 	m.ConfigureDelayTest(settings.DelayTestTarget, settings.DelayTestTimeoutMs)
 	allocatePorts := func() (RuntimePorts, error) {
 		// Long-lived HTTP clients may cache their original proxy URL. Only
@@ -323,7 +330,7 @@ func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteC
 	}
 	// Defer runtime port allocation until after subscription fetch and ruleset preheat
 	// so freshly probed ports are bound by Mihomo immediately with minimal race window.
-	candidate, err := m.prepareConfigurationWithAllocator(ctx, settings, remoteCfg, RuntimePorts{}, allocatePorts, source, nil, nil)
+	candidate, err := m.prepareConfigurationWithAllocator(ctx, settings, RuntimePorts{}, allocatePorts, source, nil, nil)
 	if err != nil {
 		return RuntimePorts{}, err
 	}
@@ -346,7 +353,7 @@ func (m *MihomoProcess) start(ctx context.Context, settings AppSettings, remoteC
 	if !errors.Is(err, errRejectedConfig) || source != startupSubscription || candidate.cached || ctx.Err() != nil {
 		return result, err
 	}
-	saved, e := m.prepareConfigurationWithAllocator(ctx, settings, remoteCfg, RuntimePorts{}, allocatePorts, currentSubscription, nil, nil)
+	saved, e := m.prepareConfigurationWithAllocator(ctx, settings, RuntimePorts{}, allocatePorts, currentSubscription, nil, nil)
 	if e != nil {
 		if ctx.Err() != nil {
 			return RuntimePorts{}, ctx.Err()
@@ -449,10 +456,16 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 			m.secret = ""
 			m.loadedInterface = ""
 			m.loadedSubURL = ""
+			m.loadedProfileID = ""
 		}
 		m.mu.Unlock()
 		if same {
-			m.resetNodes()
+			m.cacheMu.Lock()
+			m.lastDials = nil
+			m.lastProvider = ""
+			m.cancelMeasurementsLocked()
+			m.clearCatalogLocked()
+			m.cacheMu.Unlock()
 		}
 		m.httpClient.CloseIdleConnections()
 		close(done)
@@ -484,6 +497,7 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 		m.ports = ports
 		m.secret = settings.ControllerSecret
 		m.loadedSubURL = settings.EffectiveSourceKey()
+		m.loadedProfileID = settings.ActiveSubscriptionID
 		m.liveMode = settings.Mode
 		m.loadedInterface = candidate.physicalInterface
 	}
@@ -519,6 +533,10 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 }
 
 func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings, sample selectionSample) error {
+	if settings.automaticFavorites() {
+		_, _, err := m.restoreFavorite(ctx, settings, sample != nil, sample)
+		return err
+	}
 	if settings.Strategy == "manual" {
 		if settings.SelectedNode == "" {
 			return m.selectStrategy(ctx, "auto", sample)
@@ -530,8 +548,8 @@ func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings
 }
 
 func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettings, candidate *configurationCandidate) error {
-	if candidate.managed && settings.Strategy == "auto" {
-		_, _ = m.syncAIRoute(ctx, nil, "")
+	if candidate.managed && settings.Strategy == "auto" && !settings.AutoFavoritesOnly {
+		_, _ = m.syncAIRoute(ctx, nil, "", settings)
 		return nil // Already the default of the freshly created groups.
 	}
 	err := m.applySelection(ctx, settings, nil)
@@ -543,7 +561,7 @@ func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettin
 		}
 	}
 	if err == nil {
-		_, _ = m.syncAIRoute(ctx, nil, "")
+		_, _ = m.syncAIRoute(ctx, nil, "", settings)
 	}
 	return err
 }
@@ -576,6 +594,7 @@ func (m *MihomoProcess) Stop() error {
 		m.cmd = nil
 	}
 	m.loadedSubURL = ""
+	m.loadedProfileID = ""
 	m.loadedInterface = ""
 	m.mu.Unlock()
 	return nil

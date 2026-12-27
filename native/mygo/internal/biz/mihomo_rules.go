@@ -2,10 +2,12 @@ package biz
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -171,15 +173,6 @@ var supportedCustomRuleTypes = map[string]bool{
 	"IP-CIDR": true, "IP-CIDR6": true, "PROCESS-NAME": true, "PROCESS-PATH": true,
 }
 
-// MRS v1 files are zstd-compressed frames starting with RFC 8878 magic bytes.
-func isValidRulesetMRS(data []byte) bool {
-	return len(data) >= 12 &&
-		data[0] == zstdFrameMagic[0] &&
-		data[1] == zstdFrameMagic[1] &&
-		data[2] == zstdFrameMagic[2] &&
-		data[3] == zstdFrameMagic[3]
-}
-
 func newRulesetHTTPTransport(proxyFunc func(*http.Request) (*url.URL, error)) *http.Transport {
 	t := &http.Transport{
 		Proxy:               proxyFunc,
@@ -199,7 +192,7 @@ func newRulesetHTTPTransport(proxyFunc func(*http.Request) (*url.URL, error)) *h
 	return t
 }
 
-func fetchRulesetMRSWithClient(ctx context.Context, client *http.Client, rawURL string, timeout time.Duration, proxied bool) ([]byte, error) {
+func fetchRulesetMRSWithClient(ctx context.Context, client *http.Client, rawURL string, timeout time.Duration, proxied bool, behavior string) ([]byte, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if proxied {
@@ -226,7 +219,7 @@ func fetchRulesetMRSWithClient(ctx context.Context, client *http.Client, rawURL 
 		return nil, errors.New("ruleset fetch non-200")
 	}
 	body, err := readProviderBody(resp, rulesetPrefetchMaxBytes)
-	if err != nil || len(body) > rulesetPrefetchMaxBytes || !isValidRulesetMRS(body) {
+	if ok, _ := readMRS(body, behavior, "", netip.Addr{}); err != nil || len(body) > rulesetPrefetchMaxBytes || !ok {
 		return nil, errors.New("invalid ruleset mrs")
 	}
 	return body, nil
@@ -244,35 +237,57 @@ func fetchRulesetMRS(ctx context.Context, rawURL string, timeout time.Duration, 
 	transport := newRulesetHTTPTransport(proxyFunc)
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: subscriptionRedirect}
-	return fetchRulesetMRSWithClient(ctx, client, rawURL, timeout, proxyFunc != nil)
+	return fetchRulesetMRSWithClient(ctx, client, rawURL, timeout, proxyFunc != nil, "")
 }
 
-func validRuleFile(path string) bool {
-	info, e := os.Lstat(path)
-	if e != nil || !info.Mode().IsRegular() || info.Size() < 12 || info.Size() > ruleProviderSizeLimitBytes {
-		return false
+func (m *MihomoProcess) readRuleFile(def ruleSetDef) ([]byte, error) {
+	path := filepath.Join(m.workDir(), "rulesets", def.Name+".mrs")
+	data, err := regularFile(path, ruleProviderSizeLimitBytes)
+	if err != nil {
+		return nil, err
 	}
-	f, e := os.Open(path)
-	if e != nil {
-		return false
+	digest := sha256.Sum256(data)
+	m.mu.Lock()
+	cached := m.ruleDigests[def.Name] == digest
+	m.mu.Unlock()
+	if cached {
+		return data, nil
 	}
-	defer f.Close()
-	var h [12]byte
-	_, e = io.ReadFull(f, h[:])
-	return e == nil && isValidRulesetMRS(h[:])
+	if valid, _ := readMRS(data, def.Behavior, "", netip.Addr{}); !valid {
+		return nil, errors.New("规则文件损坏或类别错误")
+	}
+	m.mu.Lock()
+	if m.ruleDigests == nil {
+		m.ruleDigests = make(map[string][32]byte)
+	}
+	m.ruleDigests[def.Name] = digest
+	m.mu.Unlock()
+	return data, nil
 }
 
 func (m *MihomoProcess) repairRulesets(ctx context.Context, ad bool, proxy string) error {
-	m.prefetchMissingRulesets(ctx, proxy, ad)
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if err := m.verifyBinary(); err != nil {
+		return err
 	}
+	m.prefetchMissingRulesets(ctx, proxy, ad)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(m.workDir(), ".rules-check-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
 	for _, r := range ruleSetDefs {
 		if !ad && r.Name == "Advertising" {
 			continue
 		}
-		if !validRuleFile(filepath.Join(m.workDir(), "rulesets", r.Name+".mrs")) {
-			return errors.New("智能规则集暂不可用，请检查网络后重试")
+		data, err := m.readRuleFile(r)
+		if err != nil {
+			return errors.New(r.Name + " 规则暂不可用，请检查网络后重试")
+		}
+		if err = m.verifyRuleLoad(ctx, dir, r, data); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -290,7 +305,7 @@ func (m *MihomoProcess) prefetchMissingRulesets(ctx context.Context, proxyURL st
 		if !adBlockEnabled && def.Name == "Advertising" {
 			continue
 		}
-		if !validRuleFile(filepath.Join(dir, def.Name+".mrs")) {
+		if _, err := m.readRuleFile(def); err != nil {
 			missing = append(missing, def)
 		}
 	}
@@ -340,13 +355,12 @@ func (m *MihomoProcess) prefetchMissingRulesets(ctx context.Context, proxyURL st
 			target := filepath.Join(dir, r.Name+".mrs")
 			if edgeBase != "" && !edgeTripped.Load() {
 				edgeURL := edgeBase + "/" + r.Name + ".mrs"
-				body, err := fetchRulesetMRSWithClient(prefetchCtx, directClient, edgeURL, rulesetEdgeTimeout, false)
+				body, err := fetchRulesetMRSWithClient(prefetchCtx, directClient, edgeURL, rulesetEdgeTimeout, false, r.Behavior)
 				if errors.Is(err, errResolvedNonPublicAddress) && proxyClient != nil && prefetchCtx.Err() == nil {
-					body, err = fetchRulesetMRSWithClient(prefetchCtx, proxyClient, edgeURL, rulesetEdgeTimeout, true)
+					body, err = fetchRulesetMRSWithClient(prefetchCtx, proxyClient, edgeURL, rulesetEdgeTimeout, true, r.Behavior)
 				}
-				if err == nil {
+				if err == nil && writeFileAtomic(target, body) == nil {
 					edgeConsecFailures.Store(0)
-					_ = writeFileAtomic(target, body)
 					return
 				}
 				if prefetchCtx.Err() == nil && edgeConsecFailures.Add(1) >= rulesetEdgeFailureLimit {
@@ -357,10 +371,10 @@ func (m *MihomoProcess) prefetchMissingRulesets(ctx context.Context, proxyURL st
 				return
 			}
 			rawURL := fallbackBase + "/" + r.File
-			body, err := fetchRulesetMRSWithClient(prefetchCtx, directClient, rawURL, rulesetEdgeTimeout, false)
+			body, err := fetchRulesetMRSWithClient(prefetchCtx, directClient, rawURL, rulesetEdgeTimeout, false, r.Behavior)
 			if err != nil && proxyClient != nil && prefetchCtx.Err() == nil &&
 				!errors.Is(err, errBlockedSubscriptionAddress) && !errors.Is(err, errInvalidSubscriptionRedirect) {
-				body, err = fetchRulesetMRSWithClient(prefetchCtx, proxyClient, rawURL, rulesetFallbackTimeout, true)
+				body, err = fetchRulesetMRSWithClient(prefetchCtx, proxyClient, rawURL, rulesetFallbackTimeout, true, r.Behavior)
 			}
 			if err == nil && writeFileAtomic(target, body) == nil {
 				fallbackMu.Lock()
@@ -410,7 +424,7 @@ func buildPolicyGroups(proxyTarget string, baseRefs []string, aiFallback map[str
 	aiProxies = dedupeStrings(append(append(aiProxies, baseRefs...), "DIRECT"))
 	directFirst := dedupeStrings(append([]string{"DIRECT", proxyTarget}, baseRefs...))
 	groups := []any{
-		map[string]any{"name": aiGroupName, "type": "select", "proxies": aiProxies},
+		map[string]any{"name": aiGroupName, "type": "select", "hidden": true, "include-all": true, "proxies": aiProxies},
 	}
 	if aiFallback != nil {
 		groups = append(groups, aiFallback)
@@ -425,8 +439,9 @@ func buildPolicyGroups(proxyTarget string, baseRefs []string, aiFallback map[str
 var builtInRuleGroupSet = map[string]bool{
 	aiGroupName:         true,
 	aiFallbackGroupName: true,
-	"苹果服务":              true,
-	"微软服务":              true,
+	aiSelectorAlias:     true, aiFallbackAlias: true,
+	"苹果服务": true,
+	"微软服务": true,
 }
 
 // Follow the existing target by default. A slow release download may change

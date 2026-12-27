@@ -13,6 +13,7 @@ require (
 
 require (
 	github.com/go-text/typesetting v0.3.5 // indirect
+	github.com/klauspost/compress v1.20.2
 	golang.org/x/text v0.45.0 // indirect
 )
 

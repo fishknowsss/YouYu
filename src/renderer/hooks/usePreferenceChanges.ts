@@ -10,6 +10,16 @@ export type Preferences = Omit<AppSettingsInput, 'subscriptionUrl' | 'strategy' 
 type Sink = (message: ActionMessage) => void;
 type Edit = { field: keyof Preferences; input: Preferences };
 
+function pendingPreferences(edits: Edit[]) {
+  if (!edits.length) return;
+  const pending: Preferences = {};
+  for (const { field, input } of edits) {
+    Object.assign(pending, input);
+    if (field === 'aiExit') pending.aiNode = input.aiNode;
+  }
+  return pending;
+}
+
 export function usePreferenceChanges(
   runner: OperationRunner<AppSnapshot, NonNullable<Window['youyu']>>,
   store: AppSnapshotStore<AppSnapshot>,
@@ -22,12 +32,12 @@ export function usePreferenceChanges(
   const enqueue = useCallback(
     async (input: Preferences) => {
       const edits = queue.current;
-      const field = Object.keys(input)[0] as keyof Preferences;
+      const field = input.aiExit !== undefined ? 'aiExit' : (Object.keys(input)[0] as keyof Preferences);
       // Keep the in-flight write. Only the last unstarted choice for each control matters.
       const replaced = edits.findIndex((edit, i) => i > 0 && edit.field === field);
       if (replaced > 0) edits.splice(replaced, 1);
       edits.push({ field, input });
-      setPending((prev) => ({ ...prev, ...input }));
+      setPending(pendingPreferences(edits));
       (field === 'mode' ? homeMessage : settingsMessage)(emptyActionMessage);
       if (edits.length > 1) return;
 
@@ -54,14 +64,7 @@ export function usePreferenceChanges(
         );
         edits.shift();
         if (!store.isMounted()) break;
-        if (!edits.length) setPending(undefined);
-        else if (!edits.some((next) => next.field === edit.field)) {
-          setPending((prev) => {
-            const remaining = { ...prev };
-            delete remaining[edit.field];
-            return remaining;
-          });
-        }
+        setPending(pendingPreferences(edits));
       }
     },
     [runner, store, settingsMessage, homeMessage]
@@ -69,11 +72,13 @@ export function usePreferenceChanges(
 
   const saveSettings = useCallback(
     (input: AppSettingsInput) => {
+      const count = Object.keys(input).length;
+      const aiChoice = count === 2 && input.aiExit !== undefined && input.aiNode !== undefined;
       if (
         input.subscriptionUrl !== undefined ||
         input.strategy !== undefined ||
         input.selectedNode !== undefined ||
-        Object.keys(input).length !== 1
+        (count !== 1 && !aiChoice)
       ) {
         const replace = !!input.subscriptionUrl && store.getSnapshot().status === 'running';
         void runner.run((api, request) => api.saveSettings(input, 'advanced-save', request), '', {

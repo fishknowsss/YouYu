@@ -4,6 +4,8 @@
 package route
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"maps"
 	"slices"
 	"strconv"
@@ -131,6 +133,9 @@ func getDesktopCatalog(w http.ResponseWriter, r *http.Request) {
 		Nodes []string `json:"nodes"`
 	}
 	providers := make([]entry, 0, len(sources))
+	// Only the full catalog carries a provider-set digest. Never export
+	// upstream addresses or credentials to the desktop.
+	identity := sha256.New()
 	seen := make(map[string]bool)
 	for _, name := range slices.Sorted(maps.Keys(sources)) {
 		if name == "default" {
@@ -146,6 +151,7 @@ func getDesktopCatalog(w http.ResponseWriter, r *http.Request) {
 			if _, exists := proxies[key]; exists || seen[key] {
 				continue
 			}
+			identity.Write([]byte(name + "\x00" + key + "\x00" + proxy.Type().String() + "\x00" + proxy.Addr() + "\x00"))
 			names = append(names, key)
 			seen[key] = true
 			recordDelay(proxy)
@@ -153,6 +159,9 @@ func getDesktopCatalog(w http.ResponseWriter, r *http.Request) {
 		if len(names) != 0 {
 			providers = append(providers, entry{name, names})
 		}
+	}
+	if revision != 0 {
+		result["providerIdentity"] = hex.EncodeToString(identity.Sum(nil))
 	}
 	result["groups"], result["delays"], result["providers"] = groups, delays, providers
 	render.JSON(w, r, result)

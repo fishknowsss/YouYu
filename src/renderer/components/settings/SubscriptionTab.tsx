@@ -8,6 +8,7 @@ import type {
   SubscriptionProfileInput
 } from '../../../shared/ipc';
 import type { OperationKind } from '../../actionMessages';
+import { SubscriptionChanges } from './SubscriptionChanges';
 import { SettingsControlState, SettingsSegmented } from '../../desktop/SettingsControls';
 import { formatSubscriptionCompactText, formatSubscriptionInfo } from '../../utils/subscriptionInfo';
 
@@ -42,10 +43,12 @@ type SubscriptionTabProps = {
   busy: boolean;
   operationKind?: OperationKind;
   focusNonce?: number;
+  takeNodeDraft?: () => string;
   focusKind?: 'url' | 'manual';
   onSave: (settings: AppSettingsInput) => void;
   onCancelSave?: () => void;
   onSaveProfile?: (input: SubscriptionProfileInput) => Promise<boolean>;
+  onRestoreProfile?: (id: string) => void;
   onSelectProfile?: (id: string) => void;
   onDeleteProfile?: (id: string) => void;
 };
@@ -55,10 +58,12 @@ export function SubscriptionTab({
   busy,
   operationKind,
   focusNonce = 0,
+  takeNodeDraft,
   focusKind = 'url',
   onSave,
   onCancelSave,
   onSaveProfile,
+  onRestoreProfile,
   onSelectProfile,
   onDeleteProfile
 }: SubscriptionTabProps) {
@@ -102,21 +107,22 @@ export function SubscriptionTab({
   useEffect(() => {
     if (!focusNonce || focusNonce === handledFocusNonce.current) return;
     handledFocusNonce.current = focusNonce;
+    const links = takeNodeDraft?.() ?? '';
     setValidationError('');
     setPendingDeleteId(null);
     setEditor(
       (current) =>
-        current ?? {
+        (links ? null : current) ?? {
           kind: focusKind,
-          name: '',
+          name: links ? '剪贴板节点' : '',
           url: '',
           allowLocal: false,
-          nodeLinks: '',
+          nodeLinks: links,
           yamlContent: '',
           yamlFileName: ''
         }
     );
-  }, [focusKind, focusNonce]);
+  }, [focusKind, focusNonce, takeNodeDraft]);
 
   useEffect(() => {
     if (editorOpenKey) {
@@ -526,11 +532,7 @@ export function SubscriptionTab({
                         {infoText ? (
                           <span className={tone}>{infoText}</span>
                         ) : (
-                          profile.url && (
-                            <span className="subscription-item-url" title={profile.url}>
-                              {formatUrlHost(profile.url)}
-                            </span>
-                          )
+                          profile.url && <span className="subscription-item-url">{formatUrlHost(profile.url)}</span>
                         )}
                       </div>
                       {info?.remainingPercent !== undefined && (
@@ -569,6 +571,14 @@ export function SubscriptionTab({
                         </>
                       ) : (
                         <>
+                          {isActive && snapshot.subscriptionDiff && (
+                            <SubscriptionChanges
+                              key={`${snapshot.subscriptionDiff.updatedAt}-${!!snapshot.subscriptionDiff.pending}`}
+                              diff={snapshot.subscriptionDiff}
+                              busy={busy}
+                              onRestore={onRestoreProfile ? () => onRestoreProfile(profile.id) : undefined}
+                            />
+                          )}
                           {!isActive && onSelectProfile && profile.id !== 'legacy-local' && (
                             <button
                               type="button"
@@ -638,6 +648,6 @@ function formatUrlHost(raw: string): string {
   try {
     return new URL(raw).host;
   } catch {
-    return raw;
+    return '订阅地址';
   }
 }

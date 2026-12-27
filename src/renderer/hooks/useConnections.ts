@@ -13,6 +13,7 @@ export type ConnectionsFrame = {
   at: number;
   rows: ActiveConnection[];
   previous?: Map<string, ActiveConnection>;
+  cursor?: ConnectionsSnapshot['cursor'];
   seconds: number;
   totals: Rates;
 };
@@ -39,14 +40,25 @@ function measure(result: ConnectionsSnapshot, at: number, previous?: Connections
     elapsed <= maxGapMs &&
     totals.download >= previous.totals.download &&
     totals.upload >= previous.totals.upload;
-  const rows = result.connections.slice().sort(compareTraffic);
-  const frame: ConnectionsFrame = { at, rows, totals, seconds: elapsed / 1000 };
-  // Only materialize rates for rows mounted by the virtual list.
-  if (continuous) {
-    const lookup = new Map<string, ActiveConnection>();
+  const rows = result.connections.slice();
+  let lookup: Map<string, ActiveConnection> | undefined;
+  if (previous && (continuous || result.basedOn)) {
+    lookup = new Map();
     for (const row of previous.rows) lookup.set(row.id, row);
-    frame.previous = lookup;
   }
+  if (result.basedOn) {
+    if (!lookup || result.basedOn !== previous?.cursor) throw new Error('连接批次已变化');
+    for (const { id, up, down } of result.counters ?? []) {
+      const row = lookup.get(id);
+      if (!row) throw new Error('连接信息已失效');
+      rows.push(row.upload === up && row.download === down ? row : { ...row, upload: up, download: down });
+    }
+    if (rows.length !== result.totalCount) throw new Error('连接列表不完整');
+  }
+  rows.sort(compareTraffic);
+  const frame: ConnectionsFrame = { at, rows, totals, cursor: result.cursor, seconds: elapsed / 1000 };
+  // Only materialize rates for rows mounted by the virtual list.
+  if (continuous) frame.previous = lookup;
   return frame;
 }
 
@@ -105,7 +117,7 @@ export function useConnections(snapshot: AppSnapshot, active: boolean) {
       let timedOut = false;
       try {
         const result = await Promise.race([
-          api.getConnections(),
+          session.previous?.cursor ? api.getConnections(session.previous.cursor) : api.getConnections(),
           new Promise<never>((_resolve, reject) => {
             timeoutTimer = window.setTimeout(() => {
               timedOut = true;
@@ -210,6 +222,7 @@ export function useConnections(snapshot: AppSnapshot, active: boolean) {
     const session = current.current;
     const api = window.youyu;
     if (!session || !api || session.closingAll || (id && session.closing.has(id))) return;
+    if (id && (!frame.rows.some((row) => row.id === id) || notice)) return;
     session.epoch++;
     if (id) {
       session.closing.add(id);
@@ -222,7 +235,7 @@ export function useConnections(snapshot: AppSnapshot, active: boolean) {
     }
     try {
       if (id) {
-        if (!(await api.closeConnection(id))) throw new Error('连接已失效');
+        if (!(await api.closeConnection(id))) session.previous = undefined;
       } else {
         await api.closeConnections();
         if (current.current !== session) return;

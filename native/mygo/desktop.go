@@ -27,8 +27,10 @@ type DesktopReply struct {
 }
 
 type usagePatch struct {
-	Traffic biz.PersistentTrafficStats `json:"traffic"`
-	Runtime biz.RuntimeStats           `json:"runtime"`
+	ActiveSubscriptionID string                      `json:"activeSubscriptionId"`
+	SubscriptionTraffic  *biz.PersistentTrafficStats `json:"subscriptionTraffic,omitempty"`
+	Traffic              biz.PersistentTrafficStats  `json:"traffic"`
+	Runtime              biz.RuntimeStats            `json:"runtime"`
 }
 
 var SnapshotChanged = mygo.NewEvent[uint64]("youyu:changed")
@@ -638,9 +640,9 @@ func (d *Desktop) run() {
 			d.syncTrayDisplayLocked()
 		case stats := <-samples:
 			if !d.screenLocked && d.main != nil && d.mainReady && d.main.IsVisible() && !d.main.IsMinimized() {
-				usage := engine.Usage()
+				usage, scoped, id := engine.UsageBySubscription()
 				d.updateTrayUsage(usage.TodayUpload, usage.TodayDownload)
-				_ = UsageUpdated.Emit(d.main, usagePatch{Traffic: usage, Runtime: stats})
+				_ = UsageUpdated.Emit(d.main, usagePatch{Traffic: usage, SubscriptionTraffic: scoped, ActiveSubscriptionID: id, Runtime: stats})
 			} else {
 				d.updateTrayUsage(engine.TodayUsage())
 			}

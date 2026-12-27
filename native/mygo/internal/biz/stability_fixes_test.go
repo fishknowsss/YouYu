@@ -712,7 +712,7 @@ type darwinTestPlatform struct{ PlatformAdapter }
 
 func (darwinTestPlatform) PlatformName() string { return "darwin" }
 
-func TestMacTUNGetsnapshotTryLockThrottleAndCancelNoLastError(t *testing.T) {
+func TestMacTUNMonitorIndependentOfSnapshotAndCancelable(t *testing.T) {
 	var tunStatusCalls atomic.Int32
 	ctrl := newMockController(t, nil)
 	svc, err := NewService(Options{
@@ -761,12 +761,16 @@ func TestMacTUNGetsnapshotTryLockThrottleAndCancelNoLastError(t *testing.T) {
 		t.Fatalf("TunnelCall ran despite lifecycleMu held: %d", tunStatusCalls.Load())
 	}
 
-	// 2. Rapid repeated getSnapshot calls are throttled.
+	// 2. Only the tunnel monitor can initiate a health check.
 	callSnapshot(t, svc, "getSnapshot", "[]")
 	callSnapshot(t, svc, "getSnapshot", "[]")
 	callSnapshot(t, svc, "getSnapshot", "[]")
+	if tunStatusCalls.Load() != 0 {
+		t.Fatal("snapshot initiated a background check")
+	}
+	svc.tryCheckTunnelHealth(t.Context())
 	if tunStatusCalls.Load() != 1 {
-		t.Fatalf("expected 1 throttled tunnel status check, got %d", tunStatusCalls.Load())
+		t.Fatalf("expected 1 independent tunnel status check, got %d", tunStatusCalls.Load())
 	}
 
 	// 3. Canceled checkNetworkHealthLocked must not record LastError or stop core.

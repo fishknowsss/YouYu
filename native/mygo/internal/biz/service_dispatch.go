@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"runtime"
 	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 func (s *Service) ReadSnapshot(ctx context.Context) (AppSnapshot, error) {
@@ -66,21 +69,27 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 
 	running := status == "running" && s.mihomo.IsRunning()
 	var (
+		order         uint64
 		nodes         []ProxyNode
 		nodesRevision uint64
 		strategies    []StrategyGroup
 		rtStats       RuntimeStats
 		currentNode   string
+		exits         []ServiceExit
 	)
+	offlineNodes, subscriptionDiff := s.subscriptionView(settings, !running)
 	nodeListUnavailable := false
 	if running {
-		order := s.mihomo.usageSequence.Add(1)
+		order = s.mihomo.usageSequence.Add(1)
 		view, proxyErr := s.mihomo.nodeView(ctx, read, groups, true, s.opts.OnNodeTests != nil)
 		if proxyErr == errCatalogChanged {
 			return AppSnapshot{}, proxyErr
 		}
 		nodes, strategies, currentNode = view.nodes, view.strategies, view.current
 		nodesRevision = view.revision
+		if settings.Mode == "rule" && settings.RuleProfile == "ruleset" {
+			exits = view.exits
+		}
 		if proxyErr != nil {
 			nodes = []ProxyNode{}
 			nodeListUnavailable = true
@@ -115,7 +124,10 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		}
 		s.stateMu.Unlock()
 	} else {
-		nodes = []ProxyNode{}
+		nodes = offlineNodes
+		if nodes == nil {
+			nodes = []ProxyNode{}
+		}
 		strategies = DefaultStrategies(settings.Strategy)
 		rtStats = RuntimeStats{}
 		currentNode = rememberedCurrentNode(settings)
@@ -130,16 +142,24 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 	var network NetworkOverview
 	if running {
 		s.stateMu.Lock()
-		if settings.Mode == "direct" || activeStrategy == "direct" || strings.EqualFold(currentNode, "DIRECT") {
-			s.resetExitLocked()
-		} else {
-			if !nodeListUnavailable && currentNode != "" {
-				s.observeExitLocked(currentNode)
-			}
+		direct := settings.Mode == "direct" || activeStrategy == "direct" || strings.EqualFold(currentNode, "DIRECT")
+		if order < s.routeOrder && currentNode != s.lastNode && !nodeListUnavailable {
+			s.stateMu.Unlock()
+			return AppSnapshot{}, errCatalogChanged
+		}
+		changed := !nodeListUnavailable && s.observeRouteLocked(order, currentNode, direct)
+		if !direct {
 			network = s.lastNetwork
+			network.Exits = exits
 			network.CheckingExit = s.exitCancel != nil && network.PublicIP == ""
 		}
 		s.stateMu.Unlock()
+		if changed {
+			if !direct {
+				s.queueAIRoute()
+			}
+			s.notifyDesktop()
+		}
 	}
 	if settings.FeatureSettings.DNSEnhanced {
 		network.DNSMode = "增强 DNS"
@@ -169,14 +189,13 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		}
 	}
 	s.stateMu.Lock()
-	s.lastNode = currentNode
 	routeWarnNode, routeWarnText := s.routeWarningNode, s.routeWarningText
 	s.stateMu.Unlock()
-	nodeHealth := s.health.Snapshot(s.mihomo.LoadedSubscriptionURL(), currentNode, running, nodes)
+	nodeHealth := s.health.Snapshot(s.mihomo.availabilityScope(settings.ActiveSubscriptionID), currentNode, running && settings.Mode != "direct" && activeStrategy != "direct" && currentNode != "DIRECT", nodes)
 	if running && settings.Mode != "direct" && activeStrategy != "direct" && routeWarnNode == currentNode && routeWarnText != "" {
 		nodeHealth.RouteWarning = routeWarnText
 	}
-	trafficStats := s.traffic.snapshot(time.Now(), true)
+	trafficStats, subscriptionTraffic := s.traffic.profileSnapshot(time.Now(), settings.ActiveSubscriptionID)
 	update := AppUpdateSnapshot{CurrentVersion: s.opts.AppVersion, BuildChannel: "standard", UpdateChannel: UpdateChannel(), Status: "idle"}
 	if s.opts.Update != nil {
 		update = s.opts.Update()
@@ -207,6 +226,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		favoriteNodes = []string{}
 	}
 	userRules := cloneUserRules(settings.UserRules)
+	testEpoch, routeEpoch, batchID := s.tests.snapshot()
 	logLines, logCount, dropped := s.logs.snapshot(DiagnosticSnapshotLogLimit, false)
 	return AppSnapshot{
 		Status:               status,
@@ -214,6 +234,9 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		CurrentNode:          currentNode,
 		Nodes:                nodes,
 		ChangeRevision:       changeRevision,
+		TestEpoch:            testEpoch,
+		RouteEpoch:           routeEpoch,
+		DelayBatchID:         batchID,
 		NodesRevision:        nodesRevision,
 		NodeHealth:           nodeHealth,
 		Strategies:           strategies,
@@ -224,6 +247,8 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		Runtime:              rtStats,
 		Network:              network,
 		Traffic:              trafficStats,
+		SubscriptionTraffic:  subscriptionTraffic,
+		SubscriptionDiff:     subscriptionDiff,
 		SubscriptionURL:      settings.SubscriptionURL,
 		SubscriptionRevision: subRev,
 		Subscriptions:        subscriptions,
@@ -234,6 +259,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		OpenAtLogin:          openAtLogin,
 		Update:               update,
 		Diagnostics: AppDiagnostics{
+			RecordingUntil:  s.recording.until.Load(),
 			LastError:       lastErr,
 			ErrorCount:      errCount,
 			Logs:            logLines,
@@ -279,13 +305,14 @@ func (s *Service) withOperation(parent context.Context, req *OperationRequest) (
 }
 
 func (s *Service) cancelAllOps() {
+	s.stopNetworkWatch()
+	s.cancelPendingOps()
+}
+
+func (s *Service) cancelPendingOps() {
 	s.opsMu.Lock()
 	if s.startCancel != nil {
 		s.startCancel()
-	}
-	if s.watchStop != nil {
-		s.watchStop()
-		s.watchStop = nil
 	}
 	for id, cancel := range s.activeOps {
 		(*cancel)()
@@ -341,7 +368,11 @@ func (s *Service) Dispatch(ctx context.Context, method string, rawArgs json.RawM
 	return json.Marshal(value)
 }
 
-func (s *Service) Execute(ctx context.Context, method string, args []json.RawMessage) (any, error) {
+func (s *Service) Execute(ctx context.Context, method string, args []json.RawMessage) (value any, retErr error) {
+	ctx, finish := s.traceOperation(ctx, method)
+	if finish != nil {
+		defer func() { finish(retErr) }()
+	}
 	if s.closing.Load() {
 		return nil, errors.New("应用正在退出")
 	}
@@ -354,6 +385,13 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 			return &r
 		}
 		return nil
+	}
+
+	testRequest := func(idx int) *OperationRequest {
+		if req := parseReq(idx); req != nil {
+			return req
+		}
+		return &OperationRequest{RequestID: newUUID()}
 	}
 
 	s.stateMu.Lock()
@@ -370,7 +408,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 
 	if recovering {
 		switch method {
-		case "stop", "getRepairProgress", "repair", "toggleFavoriteNode", "setOpenAtLogin", "getSnapshot", "getThroughput", "exportDiagnostics", "prepareSleep", "resumeNetwork", "cancelOperation", "cancelNodeTests", "cancelUpdate":
+		case "stop", "getRepairProgress", "repair", "toggleFavoriteNode", "setOpenAtLogin", "getSnapshot", "getThroughput", "getRuntimeLogs", "getKernelLogs", "setKernelLogLevel", "recordDiagnostics", "exportDiagnostics", "prepareSleep", "resumeNetwork", "cancelOperation", "cancelNodeTests", "cancelUpdate":
 		default:
 			return nil, errors.New("请先重试恢复系统网络")
 		}
@@ -403,7 +441,6 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		return nil, err
 
 	case "getSnapshot":
-		s.tryCheckTunnelHealth(ctx)
 		result, err = s.ReadSnapshot(ctx)
 
 	case "start":
@@ -480,7 +517,9 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		if err = json.Unmarshal(args[0], &strat); err != nil {
 			return nil, errors.New("策略名称无效")
 		}
-		result, err = s.saveSettings(ctx, AppSettingsInput{Strategy: &strat}, "")
+		opCtx, done := s.withOperation(ctx, nil)
+		defer done()
+		result, err = s.saveSettings(opCtx, AppSettingsInput{Strategy: &strat}, "")
 
 	case "setMode":
 		if len(args) < 1 {
@@ -490,7 +529,9 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		if err = json.Unmarshal(args[0], &mode); err != nil {
 			return nil, errors.New("模式参数无效")
 		}
-		result, err = s.saveSettings(ctx, AppSettingsInput{Mode: &mode}, "")
+		opCtx, done := s.withOperation(ctx, nil)
+		defer done()
+		result, err = s.saveSettings(opCtx, AppSettingsInput{Mode: &mode}, "")
 
 	case "getTestSession":
 		if len(args) != 1 {
@@ -503,7 +544,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		if len(args) == 0 || json.Unmarshal(args[0], &name) != nil || strings.TrimSpace(name) == "" {
 			return nil, errors.New("节点名称无效")
 		}
-		req := parseReq(1)
+		req := testRequest(1)
 		taskCtx, finish, e := s.tests.start(ctx, "delays", name, req)
 		if e != nil {
 			return nil, e
@@ -512,13 +553,20 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		return s.testNode(taskCtx, name, req)
 
 	case "testAllNodes":
-		req := parseReq(0)
-		taskCtx, finish, e := s.tests.start(ctx, "delays", "", req)
+		req := testRequest(0)
+		var targets []string
+		if len(args) > 1 && (json.Unmarshal(args[1], &targets) != nil || len(targets) == 0) {
+			return nil, errWindowArgs
+		}
+		taskCtx, finish, e := s.tests.start(ctx, "delays", "", req, targets...)
 		if e != nil {
 			return nil, e
 		}
-		defer finish()
-		if err = s.runNodeTests(taskCtx, req); err != nil && !errors.Is(err, context.Canceled) {
+		s.notifyDesktop()
+		err = s.runNodeTests(taskCtx, req, targets...)
+		finish()
+		s.notifyDesktop()
+		if err != nil && !errors.Is(err, context.Canceled) {
 			return nil, err
 		}
 		result, err = s.ReadSnapshot(ctx)
@@ -544,7 +592,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		if len(args) > 1 {
 			_ = json.Unmarshal(args[1], &duration)
 		}
-		req := parseReq(2)
+		req := testRequest(2)
 		taskCtx, finish, e := s.tests.start(ctx, "bandwidth", name, req)
 		if e != nil {
 			return nil, e
@@ -555,15 +603,19 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		if !s.isRunning() {
 			return NodeBandwidthResult{NodeName: name, Error: "先启动代理"}, nil
 		}
-		result = s.mihomo.TestNodeBandwidth(opCtx, name, duration)
-		s.tests.save(opCtx, req, result)
+		reading := s.mihomo.TestNodeBandwidth(opCtx, name, duration)
+		s.tests.save(opCtx, req, reading)
+		if reading.Error == "" && reading.NodeName != "" && reading.NodeName != "DIRECT" {
+			s.rememberMeasurements(opCtx, nil, &reading)
+		}
+		result = reading
 
 	case "testConnectivity":
 		var key string
 		if len(args) > 0 {
 			_ = json.Unmarshal(args[0], &key)
 		}
-		req := parseReq(1)
+		req := testRequest(1)
 		taskCtx, finish, e := s.tests.start(ctx, "sites", key, req)
 		if e != nil {
 			return nil, e
@@ -577,7 +629,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		}
 
 	case "testAllConnectivity":
-		req := parseReq(0)
+		req := testRequest(0)
 		taskCtx, finish, e := s.tests.start(ctx, "sites", "", req)
 		if e != nil {
 			return nil, e
@@ -610,8 +662,28 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		}
 		return stats.Rates, nil
 
+	case "getRuleDomain":
+		if len(args) != 1 {
+			return nil, errWindowArgs
+		}
+		host := strings.ToLower(stringArg(args[0]))
+		if !isValidRuleDomain(host) {
+			return "", nil
+		}
+		root, _ := publicsuffix.EffectiveTLDPlusOne(host)
+		return root, nil
 	case "getConnections":
-		result, err = s.mihomo.readConnections(ctx, len(args) == 1 && stringArg(args[0]) == "preview")
+		var cursor string
+		if len(args) == 1 {
+			cursor = stringArg(args[0])
+		}
+		preview := cursor == "preview"
+		if preview {
+			cursor = ""
+		}
+		readCtx, cancel := context.WithTimeout(ctx, 3200*time.Millisecond)
+		defer cancel()
+		result, err = s.mihomo.connectionFrame(readCtx, preview, cursor)
 
 	case "closeConnection":
 		var id string
@@ -619,14 +691,16 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 			return nil, errors.New("连接标识无效")
 		}
 		id = strings.TrimSpace(id)
-		if !connectionIDPattern.MatchString(id) {
+		if !connectionIDPattern.MatchString(id) || id == "." || id == ".." {
 			return nil, errors.New("连接标识无效")
 		}
 		if !s.isRunning() {
 			result = false
 		} else {
 			err = s.mihomo.CloseConnection(ctx, id)
-			if err == nil {
+			if errors.Is(err, controllerStatus(http.StatusNotFound)) {
+				result, err = false, nil
+			} else if err == nil {
 				result = true
 			}
 		}
@@ -636,7 +710,9 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		if len(args) != 1 || json.Unmarshal(args[0], &name) != nil {
 			return nil, errors.New("节点名称无效")
 		}
-		result, err = s.toggleFavoriteNode(ctx, name)
+		opCtx, done := s.withOperation(ctx, nil)
+		defer done()
+		result, err = s.toggleFavoriteNode(opCtx, name)
 
 	case "saveSubscriptionProfile":
 		if len(args) < 1 {
@@ -650,23 +726,21 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		defer done()
 		result, err = s.saveSubscriptionProfile(opCtx, in)
 
-	case "selectSubscriptionProfile":
+	case "selectSubscriptionProfile", "restoreSubscription", "deleteSubscriptionProfile":
 		var id string
-		if len(args) < 1 || json.Unmarshal(args[0], &id) != nil {
+		if len(args) < 1 || len(args) > 2 || (method == "deleteSubscriptionProfile" && len(args) != 1) || json.Unmarshal(args[0], &id) != nil {
 			return nil, errors.New("订阅标识无效")
 		}
 		opCtx, done := s.withOperation(ctx, parseReq(1))
 		defer done()
-		result, err = s.selectSubscriptionProfile(opCtx, id)
-
-	case "deleteSubscriptionProfile":
-		var id string
-		if len(args) != 1 || json.Unmarshal(args[0], &id) != nil {
-			return nil, errors.New("订阅标识无效")
+		switch method {
+		case "selectSubscriptionProfile":
+			result, err = s.selectSubscriptionProfile(opCtx, id)
+		case "restoreSubscription":
+			result, err = s.restoreSubscription(opCtx, id)
+		default:
+			result, err = s.deleteSubscriptionProfile(opCtx, id)
 		}
-		opCtx, done := s.withOperation(ctx, nil)
-		defer done()
-		result, err = s.deleteSubscriptionProfile(opCtx, id)
 
 	case "addUserRule":
 		if len(args) != 1 {
@@ -689,6 +763,18 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		defer done()
 		result, err = s.removeUserRule(opCtx, id)
 
+	case "restoreBackup":
+		if len(args) != 1 {
+			return nil, errWindowArgs
+		}
+		result, err = s.restoreBackup(ctx, stringArg(args[0]))
+	case "getRuntimeLogs":
+		result = s.logs.journal.list()
+	case "recordDiagnostics":
+		if len(args) != 1 || !oneOf(string(args[0]), "true", "false") {
+			return nil, errWindowArgs
+		}
+		result, err = s.captureDiagnostics(ctx, string(args[0]) == "true")
 	case "getKernelLogs":
 		var afterSeq uint64
 		if len(args) == 1 && len(args[0]) > 0 && string(args[0]) != "null" {
@@ -703,14 +789,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		if len(args) != 1 || json.Unmarshal(args[0], &level) != nil {
 			return nil, errors.New("日志级别无效")
 		}
-		norm := normalizeKernelLogLevel(level)
-		s.mihomo.mu.Lock()
-		s.mihomo.logLevel = norm
-		s.mihomo.mu.Unlock()
-		if err = s.mihomo.SetLogLevel(ctx, norm); err == nil {
-			result = s.kernelLogs.SetLevel(norm)
-		}
-
+		result, err = s.changeLogLevel(ctx, level)
 	case "testRuleMatch":
 		if len(args) != 1 {
 			return nil, errors.New("缺少规则测试参数")
@@ -775,7 +854,7 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 			LogCapacity:     s.logs.Capacity(),
 			DroppedLogCount: dropped,
 		})
-		result = DiagnosticExportPayload{Text: text, Count: count}
+		result = DiagnosticExportPayload{Text: text + s.diagnosticDetails(ctx, features), Count: count}
 
 	default:
 		return nil, errors.New("此操作不可用")
@@ -807,6 +886,23 @@ func (s *Service) toggleFavoriteNode(ctx context.Context, name string) (AppSnaps
 		s.prefsMu.Unlock()
 		return AppSnapshot{}, err
 	}
+	if st.AutoFavoritesOnly {
+		// Removing the active favorite can change the route. Serialize this
+		// with starts and policy changes, keeping pure preferences independent.
+		s.prefsMu.Unlock()
+		s.lifecycleMu.Lock()
+		defer s.lifecycleMu.Unlock()
+		s.prefsMu.Lock()
+		before := st
+		st, err = s.settings.Read()
+		if err == nil && (s.closing.Load() || subscriptionChanged(before, st)) {
+			err = context.Canceled
+		}
+		if err != nil {
+			s.prefsMu.Unlock()
+			return AppSnapshot{}, err
+		}
+	}
 	next := cloneSettings(st)
 	idx := slices.Index(next.FavoriteNodes, name)
 	if idx >= 0 {
@@ -818,14 +914,42 @@ func (s *Service) toggleFavoriteNode(ctx context.Context, name string) (AppSnaps
 		}
 		next.FavoriteNodes = append(next.FavoriteNodes, name)
 	}
-	if err := s.settings.save(next); err != nil {
+	if next.automaticFavorites() && s.isRunning() {
 		s.prefsMu.Unlock()
+		if err := s.checkMutation(); err != nil {
+			return AppSnapshot{}, err
+		}
+		s.cancelAutomatic()
+		if len(next.FavoriteNodes) == 0 {
+			return AppSnapshot{}, errNoFavorite
+		}
+		if !slices.Contains(next.FavoriteNodes, next.SelectedNode) {
+			next.SelectedNode = ""
+		}
+		err = s.replaceFavoritePolicyLocked(ctx, st, next, func(leaf string) error {
+			_, updated, err := s.commitLocalSettings(func(current AppSettings) (AppSettings, error) {
+				current.FavoriteNodes = next.FavoriteNodes
+				current.SelectedNode = leaf
+				return current, ctx.Err()
+			}, nil)
+			if err == nil {
+				next = updated
+			}
+			return err
+		})
+		if err == nil {
+			s.clearNetworkOverview()
+		}
+	} else {
+		err = s.settings.save(next)
+		s.prefsMu.Unlock()
+	}
+	if err != nil {
 		return AppSnapshot{}, err
 	}
 	s.mihomo.bumpNodeRevision()
 	s.notifyDesktop()
 	s.notifySettingsChanged(next)
-	s.prefsMu.Unlock()
 	return s.ReadSnapshot(ctx)
 }
 
@@ -852,14 +976,16 @@ func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, err
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	s.cancelAutomatic()
-	if err := s.startCandidateLocked(ctx, startupSubscription, nil, true); err != nil {
+	if !s.isRunning() {
+		return s.preselectNode(ctx, name)
+	}
+	settings, err := s.settings.Read()
+	if err != nil {
 		return AppSnapshot{}, err
 	}
-	s.stateMu.Lock()
-	prevNode := s.lastNode
-	s.stateMu.Unlock()
+	change, sample := s.beforeSwitch(ctx, name, settings.CloseConnectionsOnNodeSwitch)
 	var updatedSettings AppSettings
-	groups, changed, err := s.mihomo.selectNode(ctx, name, s.tracker.beforeNodeChange(name), func() error {
+	groups, changed, err := s.mihomo.selectNode(ctx, name, sample, func() error {
 		strat := "manual"
 		s.prefsMu.Lock()
 		st, err := s.settings.Update(AppSettingsInput{
@@ -875,18 +1001,7 @@ func (s *Service) selectNode(ctx context.Context, name string) (AppSnapshot, err
 	if err != nil {
 		return AppSnapshot{}, err
 	}
-	aiChanged, _ := s.mihomo.syncAIRoute(ctx, groups, name)
-	if changed || aiChanged {
-		s.clearNetworkOverview()
-		if updatedSettings.CloseConnectionsOnNodeSwitch {
-			targets := s.switchCloseTargets(groups, prevNode)
-			if aiChanged {
-				targets = append(targets, aiGroupName)
-			}
-			_ = s.mihomo.CloseGroupConnections(ctx, targets...)
-			_ = s.mihomo.FlushDNSCache(ctx)
-		}
-	}
+	s.finishSwitch(ctx, change, groups, name, changed, false, updatedSettings)
 	s.notifySettingsChanged(updatedSettings)
 	return s.readSnapshot(ctx, groups)
 }
@@ -911,6 +1026,8 @@ type settingsDiff struct {
 	port            bool
 	mode            bool
 	selection       bool
+	favoritePolicy  bool
+	aiRoute         bool
 	delayTest       bool
 	refreshInterval bool
 	desktopUI       bool
@@ -920,7 +1037,7 @@ type settingsDiff struct {
 // per plan from the latest effective settings.
 func compareSettings(before, after *AppSettings, subURLInput bool) settingsDiff {
 	return settingsDiff{
-		source:      before.EffectiveSourceFingerprint() != after.EffectiveSourceFingerprint(),
+		source:      subscriptionChanged(*before, *after),
 		subURLInput: subURLInput,
 		tunnel:      before.TUNEnabled != after.TUNEnabled,
 		rules:       before.RuleProfile != after.RuleProfile,
@@ -929,11 +1046,15 @@ func compareSettings(before, after *AppSettings, subURLInput bool) settingsDiff 
 			before.DNSSystemFallback != after.DNSSystemFallback ||
 			before.SnifferEnabled != after.SnifferEnabled ||
 			before.IPv6Enabled != after.IPv6Enabled,
-		proxy:           before.SystemProxyEnabled != after.SystemProxyEnabled,
-		lan:             before.AllowLan != after.AllowLan,
-		port:            before.CustomMixedPort != after.CustomMixedPort,
-		mode:            before.Mode != after.Mode,
-		selection:       before.Strategy != after.Strategy || before.SelectedNode != after.SelectedNode,
+		proxy:     before.SystemProxyEnabled != after.SystemProxyEnabled,
+		lan:       before.AllowLan != after.AllowLan,
+		port:      before.CustomMixedPort != after.CustomMixedPort,
+		mode:      before.Mode != after.Mode,
+		aiRoute:   before.AIExit != after.AIExit || before.AINode != after.AINode,
+		selection: before.Strategy != after.Strategy || before.SelectedNode != after.SelectedNode,
+		favoritePolicy: before.automaticFavorites() != after.automaticFavorites() ||
+			after.automaticFavorites() && !slices.Equal(before.FavoriteNodes, after.FavoriteNodes) ||
+			before.AutoFavoritesOnly && !after.AutoFavoritesOnly,
 		delayTest:       before.DelayTestTarget != after.DelayTestTarget || before.DelayTestTimeoutMs != after.DelayTestTimeoutMs,
 		refreshInterval: before.SubscriptionRefreshIntervalHours != after.SubscriptionRefreshIntervalHours,
 		desktopUI: before.MenuBarDisplay != after.MenuBarDisplay ||
@@ -944,15 +1065,15 @@ func compareSettings(before, after *AppSettings, subURLInput bool) settingsDiff 
 }
 
 func (d settingsDiff) needsReload() bool {
-	return d.source || d.rules || d.adBlock || d.networkCore || d.tunnel || d.lan
+	return d.source || d.rules || d.adBlock || d.networkCore || d.tunnel || d.lan || d.favoritePolicy
 }
 
 func (d settingsDiff) networkChanged() bool {
-	return d.source || d.rules || d.networkCore || d.tunnel || d.lan || d.port || d.mode || d.selection
+	return d.needsReload() || d.port || d.proxy || d.mode || d.selection || d.aiRoute
 }
 
 func (d settingsDiff) shouldNotifyDesktop() bool {
-	return d.desktopUI || d.lan || d.port || d.proxy || d.adBlock || d.networkCore
+	return d.desktopUI || d.lan || d.port || d.proxy || d.aiRoute || d.adBlock || d.networkCore
 }
 
 func (d settingsDiff) shouldCancelSubscription() bool {
@@ -1013,6 +1134,7 @@ func isPureLocalPreferenceInput(in AppSettingsInput, intent string) bool {
 		return false
 	}
 	return in.SubscriptionURL == nil &&
+		in.AIExit == nil && in.AINode == nil && in.AutoRegion == nil && in.AutoFailover == nil && in.AutoFavoritesOnly == nil &&
 		in.Mode == nil &&
 		in.Strategy == nil &&
 		!in.SelectedNode.Set &&
@@ -1042,6 +1164,29 @@ func (r *rollbackStack) run(ctx context.Context) error {
 		err = errors.Join(err, r.steps[i](ctx))
 	}
 	return err
+}
+
+func (s *Service) changeProxyLocked(ctx context.Context, enable bool, undo *rollbackStack) error {
+	if enable {
+		if err := s.enableSystemProxy(ctx, s.mihomo.Ports().MixedPort, true); err != nil {
+			return err
+		}
+		undo.push(s.disableSystemProxy)
+		return nil
+	}
+	owned := s.verifyOwnedProxy(ctx) == nil
+	if err := s.disableSystemProxy(ctx); err != nil {
+		return err
+	}
+	if owned {
+		undo.push(func(context.Context) error { return s.restorePreviousProxy() })
+	} else {
+		undo.push(func(context.Context) error {
+			s.requireRecovery()
+			return errors.New("系统代理归属已变化，已保留当前设置")
+		})
+	}
+	return nil
 }
 
 func (s *Service) applyPureLocalPreferences(ctx context.Context, in AppSettingsInput) (AppSnapshot, error) {
@@ -1165,6 +1310,9 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		}
 		_, updated, err := s.commitLocalSettings(
 			func(cur AppSettings) (AppSettings, error) {
+				if plan.next.automaticFavorites() && !slices.Equal(cur.FavoriteNodes, plan.prev.FavoriteNodes) {
+					return AppSettings{}, context.Canceled
+				}
 				return applySettings(cur, effectiveInput)
 			},
 			s.applyDelayTestConfigIfChanged,
@@ -1183,8 +1331,11 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 		s.reconcileSubscriptionFiles(plan.prev, plan.next)
 		s.reconcileUserinfoCacheLocked(plan.next)
 	}
-	if plan.wasRunning && plan.diff.networkChanged() {
+	if plan.wasRunning && plan.diff.networkChanged() && !(plan.action == settingsActionHotUpdate && plan.diff.selection) {
 		s.clearNetworkOverview()
+		if !plan.diff.source && (plan.diff.networkCore || plan.diff.tunnel || plan.diff.lan) {
+			s.tests.reset(true)
+		}
 	}
 	if plan.diff.source {
 		s.bumpSubscriptionRevision()
@@ -1233,6 +1384,14 @@ func (s *Service) executeSettingsPlanLocked(ctx context.Context, plan *settingsP
 		return err
 
 	case settingsActionReload:
+		var change *routeSwitch
+		if plan.diff.favoritePolicy && !plan.diff.source && plan.next.CloseConnectionsOnNodeSwitch {
+			// Reload already samples the old selector before its first PUT.
+			// Reuse that read to freeze affected IDs under lifecycleMu.
+			before := s.mihomo.beforeReload
+			change, s.mihomo.beforeReload = s.beforeSwitch(ctx, "", true)
+			defer func() { s.mihomo.beforeReload = before }()
+		}
 		if plan.diff.tunnel {
 			var err error
 			if plan.next.TUNEnabled {
@@ -1244,7 +1403,7 @@ func (s *Service) executeSettingsPlanLocked(ctx context.Context, plan *settingsP
 				return err
 			}
 		}
-		err := s.reloadSubscription(ctx, plan.next, nil, plan.source, func() error {
+		err := s.reloadSubscription(ctx, plan.next, plan.source, func() error {
 			var undo rollbackStack
 			if plan.diff.tunnel && plan.next.TUNEnabled {
 				if e := s.changeTunnel(ctx, true); e != nil {
@@ -1253,19 +1412,8 @@ func (s *Service) executeSettingsPlanLocked(ctx context.Context, plan *settingsP
 				undo.push(func(rbCtx context.Context) error { return s.changeTunnel(rbCtx, false) })
 			}
 			if plan.diff.proxy {
-				var e error
-				if plan.next.SystemProxyEnabled {
-					e = s.enableSystemProxy(ctx, s.mihomo.Ports().MixedPort, true)
-				} else {
-					e = s.disableSystemProxy(ctx)
-				}
-				if e != nil {
+				if e := s.changeProxyLocked(ctx, plan.next.SystemProxyEnabled, &undo); e != nil {
 					return errors.Join(e, undo.run(context.Background()))
-				}
-				if plan.next.SystemProxyEnabled {
-					undo.push(func(rbCtx context.Context) error { return s.disableSystemProxy(rbCtx) })
-				} else {
-					undo.push(func(context.Context) error { return s.restorePreviousProxy() })
 				}
 			}
 			if e := commit(); e != nil {
@@ -1274,6 +1422,13 @@ func (s *Service) executeSettingsPlanLocked(ctx context.Context, plan *settingsP
 			return nil
 		}, response)
 		if err == nil {
+			if change != nil && change.before != nil {
+				if groups, e := s.mihomo.readGroups(ctx); e == nil {
+					s.finishSwitchConnections(ctx, change, groups, false)
+				} else {
+					s.recordBackgroundLog("核实新线路", e)
+				}
+			}
 			s.recordAcceptedSubscriptionMetadata(plan.next)
 		} else if plan.diff.tunnel && !plan.next.TUNEnabled && s.isRunning() {
 			err = errors.Join(err, s.stopLocked(context.Background()))
@@ -1281,9 +1436,7 @@ func (s *Service) executeSettingsPlanLocked(ctx context.Context, plan *settingsP
 		return err
 
 	case settingsActionHotUpdate:
-		s.stateMu.Lock()
-		prevNode := s.lastNode
-		s.stateMu.Unlock()
+		var change *routeSwitch
 		var undo rollbackStack
 		var err error
 		if plan.diff.mode {
@@ -1295,36 +1448,24 @@ func (s *Service) executeSettingsPlanLocked(ctx context.Context, plan *settingsP
 			if plan.next.Strategy == "manual" {
 				target = plan.next.SelectedNode
 			}
-			undo.push(func(rbCtx context.Context) error { return s.mihomo.applySelection(rbCtx, plan.prev, nil) })
-			err = s.mihomo.applySelection(ctx, plan.next, s.tracker.beforeNodeChange(target))
+			var sample selectionSample
+			change, sample = s.beforeSwitch(ctx, target, plan.next.CloseConnectionsOnNodeSwitch)
+			err = s.mihomo.applySelection(ctx, plan.next, sample)
+			if err == nil {
+				undo.push(func(rbCtx context.Context) error { return s.mihomo.applySelection(rbCtx, plan.prev, nil) })
+			}
+		}
+		if err == nil && plan.diff.aiRoute {
+			err = s.changeAIExitLocked(ctx, plan.next, &undo)
 		}
 		if err == nil && plan.diff.proxy {
-			if plan.next.SystemProxyEnabled {
-				err = s.enableSystemProxy(ctx, s.mihomo.Ports().MixedPort, true)
-			} else {
-				err = s.disableSystemProxy(ctx)
-			}
-			if err == nil {
-				if plan.prev.SystemProxyEnabled {
-					undo.push(func(context.Context) error { return s.restorePreviousProxy() })
-				} else {
-					undo.push(func(rbCtx context.Context) error { return s.disableSystemProxy(rbCtx) })
-				}
-			}
+			err = s.changeProxyLocked(ctx, plan.next.SystemProxyEnabled, &undo)
 		}
 		if err == nil {
 			err = commit()
 		}
 		if err == nil && plan.diff.selection {
-			aiChanged, _ := s.mihomo.syncAIRoute(ctx, nil, "")
-			if plan.next.CloseConnectionsOnNodeSwitch {
-				targets := s.switchCloseTargets(nil, prevNode)
-				if aiChanged {
-					targets = append(targets, aiGroupName)
-				}
-				_ = s.mihomo.CloseGroupConnections(ctx, targets...)
-				_ = s.mihomo.FlushDNSCache(ctx)
-			}
+			s.finishSwitch(ctx, change, nil, "", true, false, plan.next)
 		}
 		if err != nil {
 			rollbackCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1364,7 +1505,7 @@ func (s *Service) prepareUpdate(ctx context.Context, targetVersion string) error
 	if err := s.checkMutation(); err != nil {
 		return err
 	}
-	s.cancelAllOps()
+	s.cancelPendingOps()
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	if err := s.checkMutation(); err != nil {

@@ -20,11 +20,12 @@ const (
 var delayTargets = []string{secureHealthCheckURL, secureCloudflareHealthCheckURL}
 
 type nodeDelay struct {
-	region    string
-	ms        int
-	successes int
-	targets   int
-	checkedAt int64
+	provisional bool
+	region      string
+	ms          int
+	successes   int
+	targets     int
+	checkedAt   int64
 }
 
 func (d nodeDelay) unstable() bool {
@@ -233,6 +234,10 @@ func (m *MihomoProcess) confirmNodeDelay(ctx context.Context, generation uint64,
 	prev := m.delayCache[name]
 	m.pendingDelays[name] = ctx
 	provider := m.providerCache[name]
+	var version uint64
+	if m.catalog != nil {
+		version = m.catalog.providerVersion
+	}
 	m.cacheMu.Unlock()
 
 	path := proxyResource(name, provider)
@@ -241,7 +246,11 @@ func (m *MihomoProcess) confirmNodeDelay(ctx context.Context, generation uint64,
 	} else {
 		path += "/delay"
 	}
-	path += "?timeout=" + strconv.Itoa(timeoutMs) + "&url=" + url.QueryEscape(target)
+	path += "?view=youyu&timeout=" + strconv.Itoa(timeoutMs) + "&url=" + url.QueryEscape(target)
+	if version != 0 {
+		path += "&ifProviders=" + strconv.FormatUint(version, 10)
+	}
+
 	client := m.httpClient
 	if need := time.Duration(timeoutMs)*time.Millisecond + 2*time.Second; need > client.Timeout {
 		client = &http.Client{
@@ -273,6 +282,7 @@ func (m *MihomoProcess) confirmNodeDelay(ctx context.Context, generation uint64,
 	next.targets = max(prev.targets+1, 2)
 	if ctx.Err() == nil && reqErr == nil && res.Delay > 0 && res.Delay < timeoutMs {
 		next.successes = prev.successes + 1
+		next.provisional = false
 		next.ms = (prev.ms*prev.successes + res.Delay + next.successes/2) / next.successes
 		confirmed = true
 	}
@@ -288,22 +298,34 @@ func proxyResource(name, provider string) string {
 	return "/proxies/" + url.PathEscape(name)
 }
 
-func (m *MihomoProcess) pickBest(nodes []ProxyNode) string {
+func (m *MihomoProcess) pickBest(nodes []ProxyNode, policy NodeSelectionPolicy, fallback bool) string {
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
-	var best string
-	var successes, delay int
-	cutoff := time.Now().Add(-autoDelayAge).UnixNano()
+	var best, active string
+	var lowest, activeCost float64
+	now := time.Now()
+	cutoff := now.Add(-autoDelayAge).UnixNano()
 	for _, n := range nodes {
-		measured := m.delayCache[n.Name]
-		d := measured.ms
-		if d <= 0 || measured.checkedAt < cutoff {
+		d := m.delayCache[n.Name]
+		if d.ms <= 0 || d.checkedAt < cutoff || d.checkedAt > now.UnixNano() || (d.unstable() || d.provisional) && !fallback {
 			continue
 		}
-		count := measured.successes
-		if best == "" || count > successes || count == successes && d < delay {
-			best, successes, delay = n.Name, count, d
+		cost := float64(d.ms) + policy.adjustment(n.Name, now)
+		if d.successes == 1 && d.targets == 1 && m.delayTarget == "auto" {
+			cost += 40
 		}
+		if d.unstable() {
+			cost += 300
+		}
+		if n.Active && !d.unstable() && !d.provisional {
+			active, activeCost = n.Name, cost
+		}
+		if best == "" || cost < lowest {
+			best, lowest = n.Name, cost
+		}
+	}
+	if active != "" && activeCost <= lowest+max(8, lowest*0.1) {
+		return active
 	}
 	return best
 }

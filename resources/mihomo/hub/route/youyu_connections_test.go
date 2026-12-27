@@ -212,3 +212,68 @@ func TestYouYuConnectionsDeleteByGroup(t *testing.T) {
 		}
 	}
 }
+
+func TestYouYuConnectionsSwitchFreeze(t *testing.T) {
+	var manager statistic.Manager
+	join := func(id uint64, chain C.Chain) *desktopTestTracker {
+		tr := &desktopTestTracker{}
+		binary.BigEndian.PutUint64(tr.info.UUID[8:], id)
+		tr.info.Chain = chain
+		manager.Join(tr)
+		return tr
+	}
+	old := join(1, C.Chain{"A", "节点选择"})
+	direct := join(2, C.Chain{"DIRECT", "节点选择"})
+	snapshot := readSwitchConnections(t.Context(), &manager)
+	if snapshot["totalCount"] != 1 {
+		t.Fatal("captured unrelated session", snapshot)
+	}
+	newer := join(3, C.Chain{"B", "节点选择"})
+	body, err := json.Marshal([]string{old.info.UUID.String(), direct.info.UUID.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := http.NewRequest(http.MethodDelete, "/group?ids=1", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &testResponseWriter{}
+	deleteConnectionsByGroupHandler(&manager).ServeHTTP(w, r)
+	if w.status != http.StatusOK || !old.closed || direct.closed || newer.closed {
+		t.Fatal("switch affected replacement or direct connection", w.status, old.closed, direct.closed, newer.closed)
+	}
+}
+
+func TestYouYuCursor(t *testing.T) {
+	var m statistic.Manager
+	var c desktopCursor
+	add := func(i uint64) *desktopTestTracker {
+		tr := &desktopTestTracker{}
+		binary.BigEndian.PutUint64(tr.info.UUID[8:], i)
+		tr.info.Metadata = &C.Metadata{Host: "example.test"}
+		m.Join(tr)
+		return tr
+	}
+	for i := range 10000 {
+		add(uint64(i))
+	}
+	a := c.sample(t.Context(), &m, "")
+	if a.Cursor == "" || len(a.Rows) != 10000 {
+		t.Fatal("initial frame")
+	}
+	add(10000)
+	b := c.sample(t.Context(), &m, a.Cursor)
+	if b.BasedOn != a.Cursor || len(b.Counters) != 10000 || len(b.Rows) != 1 || b.TotalCount != 10001 {
+		t.Fatal("bad delta")
+	}
+	fresh := c.sample(t.Context(), &m, a.Cursor)
+	if fresh.BasedOn != "" || len(fresh.Rows) != 10001 {
+		t.Fatal("lost reply did not recover")
+	}
+	full, _ := json.Marshal(fresh)
+	delta, _ := json.Marshal(b)
+	if len(delta) >= len(full)/2 {
+		t.Fatal("metadata included in delta")
+	}
+	t.Logf("full=%d delta=%d", len(full), len(delta))
+}

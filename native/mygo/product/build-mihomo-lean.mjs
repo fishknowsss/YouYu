@@ -265,15 +265,48 @@ try {
       '\tstop := context.AfterFunc(ctx, func() { _ = instance.Close() })\n\tdefer stop()\n\treq, err := http.NewRequest(http.MethodHead, url, nil)'
     ]
   );
+  const dialStart = '\tremoteConn, err := retry(ctx, func(ctx context.Context) (remoteConn C.Conn, err error) {';
   const dialResult =
     '\t\tlogMetadataErr(metadata, rule, proxy, err)\n\t})\n\tif err != nil {\n\t\treturn\n\t}\n\tlogMetadata(metadata, rule, remoteConn)';
   const updateProxies = 'func UpdateProxies(newProxies map[string]C.Proxy, newProviders map[string]P.ProxyProvider) {';
   patchSource(
     'tunnel/tunnel.go',
-    [dialResult, dialResult.replace('\n\tif err', '\n\tobserveDesktopDial(proxy, err)\n\tif err')],
-    [updateProxies, updateProxies + '\n\tnextGroups := indexDesktopGroups(newProxies)\n\tdesktopFailures.Store(nil)'],
+    [dialStart, '\tdesktopDial := beginDesktopDial(proxy)\n' + dialStart],
+    [dialResult, dialResult.replace('\n\tif err', '\n\tdesktopDial.finish(proxy, remoteConn, err)\n\tif err')],
+    [
+      updateProxies,
+      updateProxies +
+        '\n\tnextGroups := indexDesktopGroups(newProxies)\n\tdesktopFailures.Store(nil)\n\tresetDesktopDials()'
+    ],
     ['\tproxies = newProxies', '\tproxies = newProxies\n\tdesktopGroups = nextGroups']
   );
+  patchSource(
+    'component/fakeip/pool.go',
+    ['ip := p.get(host)\n\tp.store.PutByHost(host, ip)\n\treturn ip', 'return p.get(host)'],
+    [
+      'if p.cycle || p.store.Exist(p.offset) {',
+      `if disk, ok := p.store.(*cachefileStore); ok {
+		if err := disk.cache.CommitMapping(host, p.offset, offsetKey, cycleKey, p.cycle); err != nil {
+			return netip.Addr{}
+		}
+		return p.offset
+	}
+	if p.cycle || p.store.Exist(p.offset) {`
+    ],
+    ['p.store.PutByIP(p.offset, host)', 'p.store.PutByIP(p.offset, host)\n\tp.store.PutByHost(host, p.offset)'],
+    ...['FlushFakeIP() error', 'StoreState()'].map((method) => {
+      const signature = 'func (p *Pool) ' + method + ' {';
+      return [signature, signature + '\n\tp.mux.Lock()\n\tdefer p.mux.Unlock()'];
+    })
+  );
+  for (const pool of ['fakePool', 'fakePool6']) {
+    const lookup = 'ip := ' + pool + '.Lookup(host)';
+    patchSource('dns/middleware.go', [
+      lookup,
+      lookup +
+        '\n\t\t\t\tif !ip.IsValid() {\n\t\t\t\t\tlog.Warnln("[DNS] fake IP cache commit failed")\n\t\t\t\t\treturn new(D.Msg).SetRcode(r, D.RcodeServerFailure), nil\n\t\t\t\t}'
+    ]);
+  }
   const rangeManager = 'func (m *Manager) Range(f func(c Tracker) bool) {';
   patchSource('tunnel/statistic/manager.go', [
     rangeManager,
@@ -327,7 +360,8 @@ try {
     'YouYu adds POST /bandwidth and /region beside the proxy delay routes in hub/route/proxies.go and provider.go.',
     'YouYu adds summary, single-route, top-24 preview, desktop detail reads and DELETE /connections/group in hub/route/connections.go and youyu_connections.go.',
     'tunnel/youyu_routes.go indexes groups on UpdateProxies. tunnel/statistic/manager.go exposes the active map count, samples 60 seconds of local rates and adjusts the managed memory target on its existing tick.',
-    'tunnel/tunnel.go records final TCP group failures using tunnel/youyu_health.go. A fixed hint wakes the desktop on a burst. No destination is retained.',
+    'tunnel/tunnel.go aggregates final TCP outcomes per outbound using tunnel/youyu_health.go. A fixed hint wakes the desktop on a burst. No destination is retained.',
+    'component/fakeip commits both directions and its allocation cursor in one durable transaction. DNS returns SERVFAIL if the commit fails.',
     'Source and local TLS tests are in hub/route/youyu_bandwidth*.go.',
     'adapter/outbound/wireguard.go brings the userspace device up synchronously before accepting the first packet.',
     'The client WireGuard round trip in config/youyu_wireguard_test.go uses only loopback sockets.',
@@ -356,7 +390,8 @@ try {
       '-mod=readonly',
       '-trimpath',
       '-run',
-      '^TestYouYu(Bandwidth|ExitRegion|Policy|Release|WireGuard|DialFailures|Connections.*|Memory)$',
+      '^TestYouYu',
+      './component/fakeip',
       './hub/route',
       './tunnel',
       './tunnel/statistic',

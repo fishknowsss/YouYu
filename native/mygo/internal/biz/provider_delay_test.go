@@ -138,6 +138,24 @@ func TestLiveManualDelayRequestScope(t *testing.T) {
 		t.Fatal("manual history persisted in live group after target change", snap.Nodes[3])
 	}
 	single(1)
+	for _, arguments := range []string{`[null,[]]`, `[null,["香港 002","香港 002"]]`, `[null,[""]]`} {
+		if _, err := ParseWindowRequest("testAllNodes", []byte(arguments)); err == nil {
+			t.Fatal("accepted invalid subset", arguments)
+		}
+	}
+	if _, err := s.Dispatch(t.Context(), "testAllNodes", []byte(`[null,["香港 002","旧节点"]]`)); !errors.Is(err, errCatalogChanged) {
+		t.Fatal("partial stale set accepted", err)
+	}
+	check(nil, 1)
+	subset := `[{"requestId":"batch-subset"},["香港 004","香港 002"]]`
+	if _, err := ParseWindowRequest("testAllNodes", []byte(subset)); err != nil {
+		t.Fatal(err)
+	}
+	snap = callSnapshot(t, s, "testAllNodes", subset)
+	check([]ProxyNode{nodes[2], nodes[4]}, 1)
+	if snap.Nodes[1].TestState != "" || snap.Nodes[2].TestState != "tested" || snap.Nodes[3].TestState != "tested" || snap.Nodes[4].TestState != "tested" {
+		t.Fatal("subset lost old readings or measured unrelated rows", snap.Nodes)
+	}
 	snap = callSnapshot(t, s, "testAllNodes", `[{"requestId":"batch"}]`)
 	check(nodes, 1)
 	for _, n := range snap.Nodes {
@@ -420,4 +438,43 @@ func BenchmarkLiveProvider(b *testing.B) {
 		}
 		b.ReportMetric(float64(calls.calls.Load())/float64(b.N), "calls/op")
 	})
+}
+
+func TestTrayBatchCanBeRestoredAndCanceledByID(t *testing.T) {
+	started := make(chan struct{}, 4)
+	ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, "/delay") {
+			return false
+		}
+		started <- struct{}{}
+		<-r.Context().Done()
+		return true
+	})
+	s := cloudTestService(t, t.TempDir(), "")
+	attachMockRunningCore(t, s, ctrl, "https://example.invalid/sub")
+	done := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	go func() { _, err := s.Dispatch(ctx, "testAllNodes", []byte("[]")); done <- err }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	session := s.testSession("delays")
+	snap := callSnapshot(t, s, "getSnapshot", "[]")
+	if len(session.Running) != 1 || !operationID.MatchString(snap.DelayBatchID) || session.Running[0].RequestID != snap.DelayBatchID || !s.CancelOperation(snap.DelayBatchID) {
+		t.Fatal(snap.DelayBatchID, session)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if len(s.testSession("delays").Running) != 0 || callSnapshot(t, s, "getSnapshot", "[]").DelayBatchID != "" {
+		t.Fatal("stale menu ID after cancellation")
+	}
 }

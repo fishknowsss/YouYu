@@ -10,6 +10,7 @@ import (
 	"image/draw"
 	"io/fs"
 	"math"
+	"sync"
 	"time"
 
 	xdraw "golang.org/x/image/draw"
@@ -72,32 +73,37 @@ func Open(ctx context.Context, web fs.FS, order PixelOrder) (*Art, error) {
 	if err != nil {
 		return nil, err
 	}
-	var meta struct {
-		Images map[string]string
-	}
-	if err = json.Unmarshal(data, &meta); err != nil {
+	a, err := newArt(data, order)
+	if err != nil {
 		return nil, err
 	}
-	sheets := make(map[string]image.Image, 2)
-	for _, key := range []string{"main", "extra"} {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		f, err := web.Open(meta.Images[key])
-		if err != nil {
-			return nil, err
-		}
-		img, err := webp.Decode(f)
-		f.Close()
-		if err != nil {
-			return nil, err
-		}
-		sheets[key] = img
+	var wg sync.WaitGroup
+	var images [2]image.Image
+	var errs [2]error
+	for i, key := range []string{"main", "extra"} {
+		wg.Go(func() {
+			if err := ctx.Err(); err != nil {
+				errs[i] = err
+				return
+			}
+			f, err := web.Open(a.Images[key])
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			defer f.Close()
+			images[i], errs[i] = webp.Decode(f)
+		})
 	}
-	return openWithSheets(ctx, data, sheets, order)
+	wg.Wait()
+	if err := errors.Join(errs[:]...); err != nil {
+		return nil, err
+	}
+	sheets := map[string]image.Image{"main": images[0], "extra": images[1]}
+	return a.initialize(ctx, sheets)
 }
 
-func openWithSheets(ctx context.Context, data []byte, sheets map[string]image.Image, order PixelOrder) (*Art, error) {
+func newArt(data []byte, order PixelOrder) (*Art, error) {
 	a := &Art{order: order}
 	a.glyph.ink.R, a.glyph.ink.G, a.glyph.ink.B = 111, 72, 168
 	if order == BGRA {
@@ -106,6 +112,10 @@ func openWithSheets(ctx context.Context, data []byte, sheets map[string]image.Im
 	if err := json.Unmarshal(data, &a.catalog); err != nil {
 		return nil, err
 	}
+	return a, nil
+}
+
+func (a *Art) initialize(ctx context.Context, sheets map[string]image.Image) (*Art, error) {
 	for _, key := range []string{"main", "extra"} {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -169,9 +179,8 @@ func (a *Art) Ambient(base string, turn int) (string, time.Duration) {
 	return item.State, time.Duration(item.DurationMS) * time.Millisecond
 }
 
-// Keep only referenced frames, sharing repeats and mirrored poses. Release
-// each full atlas before decoding the next one. All conversion and clipping
-// happens off the UI thread, so changing pose never converts an entire row.
+// Keep only referenced frames, sharing repeats and mirrored poses. Convert
+// and clip off the UI thread before the first pose becomes visible.
 func (a *Art) loadFrames(ctx context.Context, key string, sheet image.Image) error {
 	cache := make(map[image.Rectangle]*image.RGBA)
 	var scratch *image.RGBA
@@ -187,9 +196,6 @@ func (a *Art) loadFrames(ctx context.Context, key string, sheet image.Image) err
 			return errors.New("桌宠动作配置不可用")
 		}
 		frame := image.Rect(0, 0, w, h)
-		if scratch == nil || scratch.Rect != frame {
-			scratch = image.NewRGBA(frame)
-		}
 		for _, col := range s.FrameIndexes {
 			if col < 0 || col >= sheet.Bounds().Dx()/w {
 				return errors.New("桌宠帧超出图集")
@@ -197,8 +203,19 @@ func (a *Art) loadFrames(ctx context.Context, key string, sheet image.Image) err
 			src := frame.Add(image.Pt(col*w, s.Row*h))
 			img := cache[src]
 			if img == nil {
-				draw.Draw(scratch, frame, sheet, src.Min, draw.Src)
-				img = trimFrame(scratch, nil)
+				if raw, ok := sheet.(*image.NRGBA); ok {
+					r := alphaBounds(frame, raw.Pix[raw.PixOffset(src.Min.X, src.Min.Y):], raw.Stride)
+					if !r.Empty() {
+						img = image.NewRGBA(r)
+						draw.Draw(img, r, sheet, src.Min.Add(r.Min), draw.Src)
+					}
+				} else {
+					if scratch == nil || scratch.Rect != frame {
+						scratch = image.NewRGBA(frame)
+					}
+					draw.Draw(scratch, frame, sheet, src.Min, draw.Src)
+					img = trimFrame(scratch, nil)
+				}
 				if img == nil {
 					return errors.New("桌宠动作缺少画面")
 				}
@@ -217,11 +234,11 @@ func (a *Art) loadFrames(ctx context.Context, key string, sheet image.Image) err
 }
 
 // Preserve source coordinates and a one-pixel interpolation margin.
-func trimFrame(src, reuse *image.RGBA) *image.RGBA {
-	r := image.Rectangle{Min: src.Rect.Max}
-	for y := 0; y < src.Rect.Dy(); y++ {
-		row := src.Pix[y*src.Stride : (y+1)*src.Stride]
-		for x := 0; x < src.Rect.Dx(); x++ {
+func alphaBounds(bounds image.Rectangle, pix []byte, stride int) image.Rectangle {
+	r := image.Rectangle{Min: bounds.Max}
+	for y := 0; y < bounds.Dy(); y++ {
+		row := pix[y*stride : y*stride+4*bounds.Dx()]
+		for x := 0; x < bounds.Dx(); x++ {
 			if row[4*x+3] == 0 {
 				continue
 			}
@@ -232,9 +249,16 @@ func trimFrame(src, reuse *image.RGBA) *image.RGBA {
 		}
 	}
 	if r.Empty() {
+		return image.Rectangle{}
+	}
+	return r.Inset(-1).Intersect(bounds)
+}
+
+func trimFrame(src, reuse *image.RGBA) *image.RGBA {
+	r := alphaBounds(src.Rect, src.Pix, src.Stride)
+	if r.Empty() {
 		return nil
 	}
-	r = r.Inset(-1).Intersect(src.Rect)
 	if n := 4 * r.Dx() * r.Dy(); reuse == nil || cap(reuse.Pix) < n {
 		reuse = image.NewRGBA(r)
 	} else {

@@ -13,13 +13,16 @@ import (
 // resolves its current selection from live groups, never from cached rows.
 // Only access rows and their render key under cacheMu after publication.
 type nodeCatalog struct {
-	providerVersion uint64
-	selector, root  string
-	measured        time.Time
-	routes          map[string]mihomoProxyItem
-	rows            []ProxyNode
-	rowsRevision    uint64
-	activeName      string
+	providerVersion  uint64
+	providerIdentity string
+	selector, root   string
+	aiSelector       string
+	release          bool
+	measured         time.Time
+	routes           map[string]mihomoProxyItem
+	rows             []ProxyNode
+	rowsRevision     uint64
+	activeName       string
 }
 
 // Reading a config while its replacement is in the controller can combine a
@@ -56,6 +59,8 @@ func (m *MihomoProcess) beginReplacement() {
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
 	m.replacing = make(chan struct{})
+	m.lastProvider = ""
+	m.lastDials = nil
 	// Reapplying the previous payload after a failed swap also creates
 	// new providers. Their counters restart even though the URL is the same.
 	if m.hasProviders {
@@ -87,6 +92,7 @@ func (m *MihomoProcess) clearCatalogLocked() {
 
 func (m *MihomoProcess) cancelMeasurementsLocked() {
 	m.generation++
+
 	if m.cancelProbes != nil {
 		m.cancelProbes()
 		m.cancelProbes = nil
@@ -115,6 +121,7 @@ func (m *MihomoProcess) ListNodes(ctx context.Context) ([]ProxyNode, error) {
 }
 
 type nodeSnapshot struct {
+	exits      []ServiceExit
 	revision   uint64
 	nodes      []ProxyNode
 	strategies []StrategyGroup
@@ -242,6 +249,7 @@ func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups m
 		view.current = resolveCurrentNode(groups, groups[catalog.root])
 	}
 	_, timeoutMs := m.delayTestConfig()
+	view.exits = serviceExits(groups, catalog, view.current)
 	view.strategies = strategiesFromProxies(groups, groups[catalog.selector], timeoutMs)
 	m.cacheMu.Lock()
 	// A slow, older response must not replace membership published by a
@@ -250,8 +258,13 @@ func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups m
 		m.cacheMu.Unlock()
 		return nodeSnapshot{}, errCatalogChanged
 	}
+	var providerChanged bool
 	if refreshed != nil {
-		if m.catalog != nil && m.catalog.providerVersion != catalog.providerVersion {
+		// Manual refresh drops the catalog before updating the providers.
+		// Keep the previous identity across that gap, even on partial failure.
+		providerChanged = m.lastProvider != "" && m.lastProvider != catalog.providerIdentity
+		m.lastProvider = catalog.providerIdentity
+		if providerChanged || m.catalog != nil && m.catalog.providerVersion != catalog.providerVersion {
 			m.cancelMeasurementsLocked()
 			m.clearCatalogLocked()
 		}
@@ -281,6 +294,9 @@ func (m *MihomoProcess) nodeView(ctx context.Context, read catalogRead, groups m
 	}
 	view.nodes = m.catalogRows(catalog, revision, view.current)
 	m.cacheMu.Unlock()
+	if providerChanged && m.onProviderChange != nil {
+		m.onProviderChange(catalog.providerIdentity, view.current, view.nodes)
+	}
 	return view, nil
 }
 
@@ -307,10 +323,15 @@ func (m *MihomoProcess) catalogRows(c *nodeCatalog, revision uint64, current str
 		if same {
 			continue
 		}
+		values := measurements
 		if inBatch {
-			node.Delay, node.checkedAt, node.Unstable, node.TestState = 0, 0, false, ""
+			if m.batch.selected == nil || m.batch.selected[node.Name] {
+				node.Delay, node.checkedAt, node.Unstable, node.TestState = 0, 0, false, ""
+			} else {
+				values = m.delayCache
+			}
 		}
-		if measured, ok := measurements[node.Name]; ok {
+		if measured, ok := values[node.Name]; ok {
 			node.Delay = measured.ms
 			node.checkedAt = measured.checkedAt
 			node.Unstable = measured.unstable()
@@ -335,11 +356,12 @@ func (m *MihomoProcess) catalogRows(c *nodeCatalog, revision uint64, current str
 // Keep the controller response private to the native process. It contains no
 // provider URL, configuration or per-probe history for individual nodes.
 type desktopCatalog struct {
-	ProviderVersion uint64
-	Runtime         *RuntimeStats
-	Groups          map[string]mihomoProxyItem
-	Delays          map[string]int
-	Providers       []struct {
+	ProviderVersion  uint64
+	ProviderIdentity string
+	Runtime          *RuntimeStats
+	Groups           map[string]mihomoProxyItem
+	Delays           map[string]int
+	Providers        []struct {
 		Name  string
 		Nodes []string
 	}
@@ -388,9 +410,10 @@ func buildCatalog(live desktopCatalog) *nodeCatalog {
 			routes[name] = mihomoProxyItem{Type: item.Type, All: item.All, Hidden: item.Hidden}
 		}
 	}
-	return &nodeCatalog{
-		routes:          routes,
-		providerVersion: live.ProviderVersion, selector: selector, root: root,
+	ai, _ := managedAI(live.Groups)
+	return &nodeCatalog{aiSelector: ai, release: live.Groups[releaseGroup].releaseSelector(releaseGroup),
+		routes:           routes,
+		providerIdentity: live.ProviderIdentity, providerVersion: live.ProviderVersion, selector: selector, root: root,
 		rows: rows, measured: time.Now(),
 	}
 }

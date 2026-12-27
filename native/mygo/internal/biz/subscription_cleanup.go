@@ -27,12 +27,13 @@ const (
 // A previous process may have exited between committing the source list
 // and removing the discarded credentials. Only sweep after all owners are known.
 func (s *Service) recoverSubscriptionStorage(st AppSettings) {
-	s.reconcileUserinfoCacheLocked(st)
 	if !s.hasCloudMigrationMarker() {
-		if active, source, _, _ := readLegacyCloudState(s.opts.DataDir); active && source != "" {
+		if active, source, _, _ := readLegacyCloudState(s.opts.DataDir); active && source != "" || s.settings.legacyRemoteURL() != "" {
 			return
 		}
 	}
+	s.reconcileUserinfoCacheLocked(st)
+	s.pruneSubscriptionState(st)
 	if err := s.mihomo.pruneSubscriptionFiles(AppSettings{}, st, cleanupAtLaunch); err != nil {
 		s.logs.Append("旧订阅缓存未能完全清理，将重试")
 	}
@@ -40,8 +41,20 @@ func (s *Service) recoverSubscriptionStorage(st AppSettings) {
 
 // Only a completed settings transaction decides which sources are still owned.
 func (s *Service) reconcileSubscriptionFiles(before, after AppSettings) {
+	if len(before.Subscriptions) != 0 && !profilesEqual(before.Subscriptions, after.Subscriptions) {
+		s.pruneSubscriptionState(after)
+	}
 	if err := s.mihomo.pruneSubscriptions(before, after); err != nil {
 		s.logs.Append("旧订阅缓存未能完全清理，将重试")
+	}
+}
+
+func (s *Service) pruneSubscriptionState(st AppSettings) {
+	if err := s.cleanSubscriptionHistory(st); err != nil {
+		s.logs.Append("旧订阅版本未能完整清理，将重试")
+	}
+	if err := s.traffic.retainSubscriptions(st.Subscriptions); err != nil {
+		s.logs.Append("旧订阅流量未能完整清理，将重试")
 	}
 }
 
@@ -61,8 +74,8 @@ func (s *Service) discardSubscriptionCandidate(candidate AppSettings, mode clean
 	}
 }
 
-func (s *Service) reloadSubscription(ctx context.Context, st AppSettings, remote *RemoteControlConfig, source subscriptionSource, commit func() error, response *subscriptionResponse) error {
-	if err := s.mihomo.reloadWithResponse(ctx, st, remote, source, commit, response); err != nil {
+func (s *Service) reloadSubscription(ctx context.Context, st AppSettings, source subscriptionSource, commit func() error, response *subscriptionResponse) error {
+	if err := s.mihomo.reload(ctx, st, source, commit, response); err != nil {
 		s.discardSubscriptionCandidate(st, preserveRollback)
 		if s.mihomo.uncertainConfig {
 			return errors.Join(err, s.stopLocked(context.Background()))

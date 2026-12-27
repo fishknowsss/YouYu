@@ -359,7 +359,7 @@ func (s *Service) applyUserRulesLocked(ctx context.Context, next AppSettings) er
 		return err
 	}
 	if s.isRunning() {
-		if err := s.reloadSubscription(ctx, next, nil, currentSubscription, commit, nil); err != nil {
+		if err := s.reloadSubscription(ctx, next, currentSubscription, commit, nil); err != nil {
 			return err
 		}
 	} else {

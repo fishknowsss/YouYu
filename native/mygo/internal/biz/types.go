@@ -10,6 +10,11 @@ import (
 // persisted Application Support/YouYu JSON files stay 100% compatible.
 
 type FeatureSettings struct {
+	AutoRegion                       string `json:"autoRegion,omitempty"`
+	AutoFavoritesOnly                bool   `json:"autoFavoritesOnly,omitempty"`
+	AutoFailover                     bool   `json:"autoFailover"`
+	AIExit                           string `json:"aiExit,omitempty"`
+	AINode                           string `json:"aiNode,omitempty"`
 	SystemProxyEnabled               bool   `json:"systemProxyEnabled"`
 	AdBlockEnabled                   bool   `json:"adBlockEnabled"`
 	DNSEnhanced                      bool   `json:"dnsEnhanced"`
@@ -93,11 +98,19 @@ type ActiveConnection struct {
 	Start           string   `json:"start"`
 }
 
+type ConnectionCounters struct {
+	ID       string `json:"id"`
+	Upload   int64  `json:"up"`
+	Download int64  `json:"down"`
+}
 type ConnectionsSnapshot struct {
-	TotalCount    int                `json:"totalCount,omitempty"`
-	UploadTotal   int64              `json:"uploadTotal"`
-	DownloadTotal int64              `json:"downloadTotal"`
-	Connections   []ActiveConnection `json:"connections"`
+	Cursor        string               `json:"cursor,omitempty"`
+	BasedOn       string               `json:"basedOn,omitempty"`
+	Counters      []ConnectionCounters `json:"counters,omitempty"`
+	TotalCount    int                  `json:"totalCount,omitempty"`
+	UploadTotal   int64                `json:"uploadTotal"`
+	DownloadTotal int64                `json:"downloadTotal"`
+	Connections   []ActiveConnection   `json:"connections"`
 }
 
 type PetWindowPosition struct {
@@ -106,6 +119,7 @@ type PetWindowPosition struct {
 }
 
 type AppSettings struct {
+	SubscriptionPreferences map[string]SubscriptionPreference `json:"-"`
 	FeatureSettings
 	SettingsVersion      int                   `json:"settingsVersion"`
 	SubscriptionURL      string                `json:"subscriptionUrl"`
@@ -232,6 +246,11 @@ func cloneSubscriptionProfiles(in []SubscriptionProfile) []SubscriptionProfile {
 }
 
 type AppSettingsInput struct {
+	AINode                           *string        `json:"aiNode,omitempty"`
+	AIExit                           *string        `json:"aiExit,omitempty"`
+	AutoFailover                     *bool          `json:"autoFailover,omitempty"`
+	AutoFavoritesOnly                *bool          `json:"autoFavoritesOnly,omitempty"`
+	AutoRegion                       *string        `json:"autoRegion,omitempty"`
 	SystemProxyEnabled               *bool          `json:"systemProxyEnabled,omitempty"`
 	AdBlockEnabled                   *bool          `json:"adBlockEnabled,omitempty"`
 	DNSEnhanced                      *bool          `json:"dnsEnhanced,omitempty"`
@@ -281,13 +300,16 @@ func (n *NullableString) UnmarshalJSON(data []byte) error {
 }
 
 type ProxyNode struct {
-	checkedAt int64
-	Name      string `json:"name"`
-	Delay     int    `json:"delay,omitzero"`
-	Active    bool   `json:"active,omitzero"`
-	Favorite  bool   `json:"favorite,omitzero"`
-	Unstable  bool   `json:"unstable,omitzero"`
-	TestState string `json:"testState,omitempty"`
+	DelayCheckedAt     string  `json:"delayCheckedAt,omitempty"`
+	BandwidthMbps      float64 `json:"bandwidthMbps,omitempty"`
+	BandwidthCheckedAt string  `json:"bandwidthCheckedAt,omitempty"`
+	checkedAt          int64
+	Name               string `json:"name"`
+	Delay              int    `json:"delay,omitzero"`
+	Active             bool   `json:"active,omitzero"`
+	Favorite           bool   `json:"favorite,omitzero"`
+	Unstable           bool   `json:"unstable,omitzero"`
+	TestState          string `json:"testState,omitempty"`
 }
 
 type NodeAvailabilitySnapshot struct {
@@ -334,14 +356,15 @@ type RuntimeStats struct {
 }
 
 type NetworkOverview struct {
-	CheckingExit bool     `json:"checkingExit,omitempty"`
-	PublicIP     string   `json:"publicIP,omitempty"`
-	Region       string   `json:"region,omitempty"`
-	Colo         string   `json:"colo,omitempty"`
-	DNSMode      string   `json:"dnsMode,omitempty"`
-	DNSEndpoint  string   `json:"dnsEndpoint,omitempty"`
-	MixedPort    int      `json:"mixedPort,omitempty"`
-	LANAddresses []string `json:"lanAddresses,omitempty"`
+	Exits        []ServiceExit `json:"exits,omitempty"`
+	CheckingExit bool          `json:"checkingExit,omitempty"`
+	PublicIP     string        `json:"publicIP,omitempty"`
+	Region       string        `json:"region,omitempty"`
+	Colo         string        `json:"colo,omitempty"`
+	DNSMode      string        `json:"dnsMode,omitempty"`
+	DNSEndpoint  string        `json:"dnsEndpoint,omitempty"`
+	MixedPort    int           `json:"mixedPort,omitempty"`
+	LANAddresses []string      `json:"lanAddresses,omitempty"`
 }
 
 type TrafficNodeUsageSummary struct {
@@ -431,16 +454,19 @@ type NodeBandwidthResult struct {
 }
 
 type TestTask struct {
-	RequestID string `json:"requestId"`
-	Target    string `json:"target"`
-	StartedAt int64  `json:"startedAt"`
+	Targets   []string `json:"targets,omitempty"`
+	RequestID string   `json:"requestId"`
+	Target    string   `json:"target"`
+	StartedAt int64    `json:"startedAt"`
 }
 
 type TestSession struct {
-	Running   []TestTask                     `json:"running,omitempty"`
-	Sites     []ConnectivityResult           `json:"sites,omitempty"`
-	Bandwidth map[string]NodeBandwidthResult `json:"bandwidth,omitempty"`
-	Delays    []NodeDelayResult              `json:"delays,omitempty"`
+	TestEpoch  uint64                         `json:"testEpoch,omitempty"`
+	RouteEpoch uint64                         `json:"routeEpoch,omitempty"`
+	Running    []TestTask                     `json:"running,omitempty"`
+	Sites      []ConnectivityResult           `json:"sites,omitempty"`
+	Bandwidth  map[string]NodeBandwidthResult `json:"bandwidth,omitempty"`
+	Delays     []NodeDelayResult              `json:"delays,omitempty"`
 }
 
 type RepairProgress struct {
@@ -451,6 +477,7 @@ type RepairProgress struct {
 }
 
 type AppDiagnostics struct {
+	RecordingUntil  int64           `json:"recordingUntil,omitempty"`
 	Repair          *RepairProgress `json:"repair,omitempty"`
 	LastError       string          `json:"lastError,omitempty"`
 	ErrorCount      int             `json:"errorCount"`
@@ -481,32 +508,37 @@ type NodeSelectionNotice struct {
 }
 
 type AppSnapshot struct {
-	NodeListUnavailable  bool                   `json:"nodeListUnavailable,omitzero"`
-	Status               string                 `json:"status"`
-	CurrentNode          string                 `json:"currentNode"`
-	Nodes                []ProxyNode            `json:"nodes"`
-	ChangeRevision       uint64                 `json:"changeRevision"`
-	NodesRevision        uint64                 `json:"nodesRevision,omitzero"`
-	NodeHealth           CurrentNodeHealth      `json:"nodeHealth"`
-	Strategies           []StrategyGroup        `json:"strategies"`
-	Mode                 string                 `json:"mode"`
-	Strategy             string                 `json:"strategy"`
-	RuleProfile          string                 `json:"ruleProfile"`
-	Features             FeatureSettings        `json:"features"`
-	Runtime              RuntimeStats           `json:"runtime"`
-	Network              NetworkOverview        `json:"network,omitempty"`
-	Traffic              PersistentTrafficStats `json:"traffic"`
-	NodeSelectionNotice  *NodeSelectionNotice   `json:"nodeSelectionNotice,omitempty"`
-	SubscriptionURL      string                 `json:"subscriptionUrl"`
-	SubscriptionRevision int                    `json:"subscriptionRevision"`
-	Subscriptions        []SubscriptionProfile  `json:"subscriptions"`
-	ActiveSubscriptionID string                 `json:"activeSubscriptionId,omitempty"`
-	SubscriptionUserinfo *SubscriptionUserinfo  `json:"subscriptionUserinfo,omitempty"`
-	FavoriteNodes        []string               `json:"favoriteNodes"`
-	UserRules            []UserRule             `json:"userRules"`
-	OpenAtLogin          *bool                  `json:"openAtLogin,omitempty"`
-	Update               AppUpdateSnapshot      `json:"update"`
-	Diagnostics          AppDiagnostics         `json:"diagnostics"`
+	TestEpoch            uint64                  `json:"testEpoch,omitempty"`
+	RouteEpoch           uint64                  `json:"routeEpoch,omitempty"`
+	DelayBatchID         string                  `json:"delayBatchId,omitempty"`
+	SubscriptionDiff     *SubscriptionDiff       `json:"subscriptionDiff,omitempty"`
+	SubscriptionTraffic  *PersistentTrafficStats `json:"subscriptionTraffic,omitempty"`
+	NodeListUnavailable  bool                    `json:"nodeListUnavailable,omitzero"`
+	Status               string                  `json:"status"`
+	CurrentNode          string                  `json:"currentNode"`
+	Nodes                []ProxyNode             `json:"nodes"`
+	ChangeRevision       uint64                  `json:"changeRevision"`
+	NodesRevision        uint64                  `json:"nodesRevision,omitzero"`
+	NodeHealth           CurrentNodeHealth       `json:"nodeHealth"`
+	Strategies           []StrategyGroup         `json:"strategies"`
+	Mode                 string                  `json:"mode"`
+	Strategy             string                  `json:"strategy"`
+	RuleProfile          string                  `json:"ruleProfile"`
+	Features             FeatureSettings         `json:"features"`
+	Runtime              RuntimeStats            `json:"runtime"`
+	Network              NetworkOverview         `json:"network,omitempty"`
+	Traffic              PersistentTrafficStats  `json:"traffic"`
+	NodeSelectionNotice  *NodeSelectionNotice    `json:"nodeSelectionNotice,omitempty"`
+	SubscriptionURL      string                  `json:"subscriptionUrl"`
+	SubscriptionRevision int                     `json:"subscriptionRevision"`
+	Subscriptions        []SubscriptionProfile   `json:"subscriptions"`
+	ActiveSubscriptionID string                  `json:"activeSubscriptionId,omitempty"`
+	SubscriptionUserinfo *SubscriptionUserinfo   `json:"subscriptionUserinfo,omitempty"`
+	FavoriteNodes        []string                `json:"favoriteNodes"`
+	UserRules            []UserRule              `json:"userRules"`
+	OpenAtLogin          *bool                   `json:"openAtLogin,omitempty"`
+	Update               AppUpdateSnapshot       `json:"update"`
+	Diagnostics          AppDiagnostics          `json:"diagnostics"`
 }
 
 type OperationRequest struct {
@@ -537,6 +569,7 @@ type RuleMatchInput struct {
 }
 
 type RuleMatchResult struct {
+	Inferred     bool     `json:"inferred,omitempty"`
 	Target       string   `json:"target"`
 	Mode         string   `json:"mode"`
 	RuleProfile  string   `json:"ruleProfile"`
@@ -557,6 +590,59 @@ type RuntimePorts struct {
 }
 
 type NodeSelectionPolicy struct {
+	passive         bool
+	excluded        map[string]bool
+	favorites       map[string]bool
+	history         map[string]selectionHistory
+	since           int64
 	PreferredRegion string
 	RegionFallback  string
+}
+
+type SubscriptionPreference struct {
+	SelectedNode  string   `json:"selectedNode,omitempty"`
+	Strategy      string   `json:"strategy,omitempty"`
+	FavoriteNodes []string `json:"favoriteNodes,omitempty"`
+	AIExit        string   `json:"aiExit,omitempty"`
+	AINode        string   `json:"aiNode,omitempty"`
+}
+
+type SubscriptionDiff struct {
+	Added        []string `json:"added"`
+	Removed      []string `json:"removed"`
+	PreviousNode string   `json:"previousNode,omitempty"`
+	CurrentNode  string   `json:"currentNode,omitempty"`
+	UpdatedAt    string   `json:"updatedAt,omitempty"`
+	CanRestore   bool     `json:"canRestore"`
+	Pending      bool     `json:"pending,omitempty"`
+}
+
+type ServiceExit struct {
+	Service string `json:"service"`
+	Node    string `json:"node"`
+}
+
+type RuntimeEvent struct {
+	ID         string `json:"id"`
+	At         string `json:"at"`
+	Level      string `json:"level"`
+	Category   string `json:"category"`
+	Stage      string `json:"stage"`
+	Message    string `json:"message"`
+	Before     string `json:"before,omitempty"`
+	After      string `json:"after,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	Error      string `json:"error,omitempty"`
+	DurationMs int64  `json:"durationMs,omitempty"`
+	Attempt    int    `json:"attempt,omitempty"`
+	Outcome    string `json:"outcome,omitempty"`
+}
+
+type BackupPreview struct {
+	Token     string `json:"token,omitempty"`
+	CreatedAt string `json:"createdAt,omitempty"`
+	Profiles  int    `json:"profiles"`
+	Rules     int    `json:"rules"`
+	Favorites int    `json:"favorites"`
+	Canceled  bool   `json:"canceled"`
 }

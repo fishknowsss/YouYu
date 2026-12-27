@@ -256,7 +256,7 @@ if(!tabs || tabs.scrollWidth>tabs.clientWidth+1) return false;
 const group=tabs.getBoundingClientRect();
 return [...tabs.querySelectorAll("button")].every(b=>{
  const r=b.getBoundingClientRect();
- return r.left>=group.left-1 && r.right<=group.right+1 && b.scrollWidth<=b.clientWidth+1 && b.scrollHeight<=b.clientHeight+1;
+ return r.left>=group.left-1 && r.right<=group.right+1 && b.offsetHeight>=30 && b.offsetWidth>=52 && b.scrollWidth<=b.clientWidth+1 && b.scrollHeight<=b.clientHeight+1;
 });`); err != nil {
 		sizes, _ := nativeEval(desktop.main, `return [...document.querySelectorAll('.node-region-tabs,.node-region-tabs button')].map(e=>[e.clientWidth,e.scrollWidth,e.clientHeight,e.scrollHeight,e.getBoundingClientRect().left])`)
 		return fmt.Errorf("region filter viewport did not fit: %w (%v)", err, sizes)
@@ -309,6 +309,23 @@ const s=await window.youyu.getSnapshot();
 return s.currentNode==="Local 001" && document.querySelectorAll(".node.active").length===1 && document.querySelectorAll(".node-main")[1].getAttribute("aria-pressed")==="true";`); err != nil {
 		return err
 	}
+	if err := check("mixed measurements stay aligned in both views", `
+const settled=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+for(const layout of ["网格视图","列表视图"]){
+  document.querySelector('.node-layout-toggle button[aria-label="'+layout+'"]').click();
+  await settled();
+  const rows=[...document.querySelectorAll('.node-list .node')];
+  if(rows.length<2 || !rows.some(row=>row.querySelector('.node-bw-btn.is-failed')))return false;
+  const offsets=rows.map(row=>{
+    const d=row.querySelector('.node-delay-btn').getBoundingClientRect(), b=row.querySelector('.node-bw-btn').getBoundingClientRect();
+    if(d.right>b.left || b.right>row.getBoundingClientRect().right+1)throw Error("overlapping node measurements");
+    return [d.width,b.width,b.left-d.left];
+  });
+  if(offsets.some(values=>values.some((value,i)=>Math.abs(offsets[0][i]-value)>1)))return false;
+}
+return true;`); err != nil {
+		return err
+	}
 	if count > 256 {
 		filter := func(text string) error {
 			return check("filter large list", fmt.Sprintf(`const field=document.querySelector('.node-filter');
@@ -320,6 +337,20 @@ field.dispatchEvent(new Event('input',{bubbles:true}));return true;`, text))
 		}
 		if err := until(`return document.querySelectorAll(".node").length===1 && document.querySelector(".node-name")?.textContent.includes('Local 2048');`); err != nil {
 			return fmt.Errorf("filtered large list: %w", err)
+		}
+		start := delayRequests.Load()
+		if err := check("probe only the filtered node", `
+const b=document.querySelector('.node-batch-actions .wide-button:enabled');
+if(!b || b.textContent!=="测速 1" || !document.querySelector(".node-batch-all:enabled"))return false;
+b.focus(); b.click(); return true;`); err != nil {
+			return err
+		}
+		if err := until(`return !!document.querySelector(".node-delay-btn.has-reading:not(.is-testing,.is-failed)") &&
+document.activeElement===document.querySelector(".node-batch-actions .wide-button:enabled") && document.activeElement.textContent==="测速 1";`); err != nil {
+			return fmt.Errorf("filtered speed test did not settle with focus retained: %w", err)
+		}
+		if got := delayRequests.Load() - start; got != 4 {
+			return fmt.Errorf("filtered node should issue four loopback probes, got %d", got)
 		}
 		if err := filter(""); err != nil {
 			return err
@@ -341,6 +372,16 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 	// The fixture bypasses the proxy for loopback. Never show this IP as a proxied exit.
 	if err := until(`const s=await window.youyu.getSnapshot();return !s.network?.checkingExit && !s.network?.publicIP;`); err != nil || probeRequests.Load() == 0 {
 		return fmt.Errorf("automatic direct trace leaked or missing: %v, requests=%d", err, probeRequests.Load())
+	}
+	// A DIRECT sample does not belong to the selected node. Route the TLS
+	// fixture through its named local outbound for the positive health check.
+	if err := check("route the isolated test endpoint", `
+const s=await window.youyu.addUserRule({type:"IP-CIDR",value:"127.0.0.1/32",action:"PROXY"});
+return s.userRules.some(rule=>rule.value==="127.0.0.1/32"&&rule.action==="PROXY");`); err != nil {
+		return err
+	}
+	if err := until(`const s=await window.youyu.getSnapshot();return !s.network?.checkingExit && !!s.network?.publicIP;`); err != nil {
+		return fmt.Errorf("named loopback exit did not resolve: %w", err)
 	}
 	beforeBatch := probeRequests.Load()
 	if err := check("open tests", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="测试").click();return true;`); err != nil {
@@ -401,12 +442,26 @@ func verifyConnectivityInteraction(check func(string, string) error, until func(
 	if n := probeRequests.Load() - beforeBatch; n != 17 {
 		return fmt.Errorf("expected 17 loopback requests (15 sites + 2 AI business checks), got %d", n)
 	}
+	if err := check("remove temporary test rule", `
+const s=await window.youyu.getSnapshot();
+const rule=s.userRules.find(rule=>rule.value==="127.0.0.1/32"&&rule.action==="PROXY");
+if(!rule || s.nodeHealth.availability.totalCount!==15 || s.nodeHealth.availability.availableCount!==14)return false;
+return !(await window.youyu.removeUserRule(rule.id)).userRules.some(r=>r.id===rule.id);`); err != nil {
+		return err
+	}
 	fmt.Println("Single batch: 15 local TLS probes (with HTTP/2 + 2 AI business checks), streamed rows, home availability updated")
 	if err := check("open nodes for automatic route", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="节点").click();return true;`); err != nil {
 		return err
 	}
 	if err := until(`return !!document.querySelector('.node-auto-button:enabled');`); err != nil {
 		return fmt.Errorf("missing automatic route control on nodes: %w", err)
+	}
+	if err := check("automatic region default and fallback policy", `
+  const st = await window.youyu.getSnapshot();
+  if(st.features.autoRegion || st.features.autoFailover!==true) return false;
+  const saved=await window.youyu.saveSettings({autoRegion:'jp'},"advanced-save");
+  return saved.features.autoRegion==='jp';`); err != nil {
+		return err
 	}
 	beforeAuto := delayRequests.Load()
 	if err := check("automatic route", `
@@ -465,7 +520,7 @@ func verifyNodeProgress(check func(string, string) error, until func(string) err
 	if err := check("open node tests", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="节点").click();return true;`); err != nil {
 		return err
 	}
-	if err := until(`return !!document.querySelector(".node-list") && document.querySelector(".header-actions .wide-button:enabled")?.textContent==="全部测速";`); err != nil {
+	if err := until(`return !!document.querySelector(".node-list") && document.querySelector(".header-actions .wide-button:enabled")?.textContent==="全部测速 4096";`); err != nil {
 		return err
 	}
 	start := delayRequests.Load()
@@ -476,7 +531,8 @@ func verifyNodeProgress(check func(string, string) error, until func(string) err
 	if err := check("test all nodes", `document.querySelector(".header-actions .wide-button").click();return true;`); err != nil {
 		return err
 	}
-	if err := until(`return document.querySelector(".header-actions .wide-button")?.textContent==="停止" &&
+	if err := until(`return document.querySelector(".header-actions .wide-button")?.ariaLabel==="停止测速" &&
+document.querySelector(".node-test-progress")?.textContent.endsWith("/4096") &&
 Array.from(document.querySelectorAll(".node .node-delay-btn .node-metric-value")).some(d=>parseInt(d.textContent)>=40) &&
 !!document.querySelector(".node .node-delay-btn.is-testing");`); err != nil {
 		state, _ := nativeEval(desktop.main, `return {hidden:document.hidden, button:document.querySelector(".header-actions .wide-button")?.textContent,delays:Array.from(document.querySelectorAll(".node .node-delay-btn .node-metric-value")).slice(0,16).map(x=>x.textContent),errors:window.__youyuSmokeErrors.length};`)
@@ -488,10 +544,10 @@ Array.from(document.querySelectorAll(".node .node-delay-btn .node-metric-value")
 	if err := until(`return !document.querySelector(".node.switching") && document.querySelector(".node.active .node-name")?.textContent.includes("Local 002")`); err != nil {
 		return err
 	}
-	if err := check("cancel unfinished probes", `const b=document.querySelector(".header-actions .wide-button");if(b.textContent!=="停止")return false;b.click();return true;`); err != nil {
+	if err := check("cancel unfinished probes", `const b=document.querySelector(".header-actions .wide-button");if(b.ariaLabel!=="停止测速")return false;b.click();return true;`); err != nil {
 		return err
 	}
-	if err := until(`return document.querySelector(".header-actions .wide-button:enabled")?.textContent==="全部测速" &&
+	if err := until(`return document.querySelector(".header-actions .wide-button:enabled")?.textContent==="全部测速 4096" &&
 !document.querySelector(".node .node-delay-btn.is-testing") && document.querySelector(".node.active .node-name")?.textContent.includes("Local 002") && document.querySelector(".node-inline-toast")?.textContent==="已停止";`); err != nil {
 		return fmt.Errorf("cancel left stale selection or tests: %w", err)
 	}

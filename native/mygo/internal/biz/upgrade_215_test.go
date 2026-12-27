@@ -135,7 +135,7 @@ func TestRulesetPreheatPoolReuseCircuitBreakerAndTimeoutBudget(t *testing.T) {
 	edgeSrv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		edgeHits.Add(1)
 		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write(testMinimalDomainMRS)
+		_, _ = w.Write(fixtureMRS(r.URL.Path))
 	}))
 	edgeSrv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
 		if state == http.StateNew {
@@ -177,7 +177,7 @@ func TestRulesetPreheatPoolReuseCircuitBreakerAndTimeoutBudget(t *testing.T) {
 	fastFallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fallbackHits.Add(1)
 		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write(testMinimalDomainMRS)
+		_, _ = w.Write(fixtureMRS(r.URL.Path))
 	}))
 	defer fastFallback.Close()
 
@@ -230,7 +230,7 @@ func TestAllocateRuntimePortsRunsAfterRulesetPreheat(t *testing.T) {
 			record("preheat")
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write(testMinimalDomainMRS)
+		_, _ = w.Write(fixtureMRS(r.URL.Path))
 	}))
 	defer edgeSrv.Close()
 
@@ -269,7 +269,7 @@ func TestAllocateRuntimePortsRunsAfterRulesetPreheat(t *testing.T) {
 	st.LocalSubscriptionURL = st.SubscriptionURL
 	st.RuleProfile = "ruleset"
 
-	_, err := m.start(context.Background(), st, nil, startupSubscription)
+	_, err := m.start(context.Background(), st, startupSubscription)
 	if !errors.Is(err, sentinelErr) {
 		t.Fatalf("expected sentinel error from deferred port allocator, got %v", err)
 	}

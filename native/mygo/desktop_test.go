@@ -238,7 +238,7 @@ func TestWindowsGeometryCompatibility(t *testing.T) {
 }
 
 func TestTrayKeepsOnlyVisibleNodes(t *testing.T) {
-	snap := biz.AppSnapshot{Status: "running", CurrentNode: "已选"}
+	snap := biz.AppSnapshot{Status: "running", CurrentNode: "已选", Features: biz.FeatureSettings{SystemProxyEnabled: true}}
 	for i := range 64 {
 		snap.Nodes = append(snap.Nodes, biz.ProxyNode{Name: fmt.Sprintf("节点%d", i), Delay: 100})
 	}
@@ -553,5 +553,18 @@ func TestCloseOrHideMainRespectsQuitSetting(t *testing.T) {
 	d.closeOrHideMainLocked()
 	if quitCount != 1 {
 		t.Fatalf("expected hide without quit, quitCount=%d", quitCount)
+	}
+}
+
+func TestTrayLocalOnlyAndDirect(t *testing.T) {
+	snap := biz.AppSnapshot{Status: "running", Mode: "rule", CurrentNode: "测试节点", Strategy: "manual"}
+	menu := newTrayRefresh(snap).menuView()
+	if !strings.Contains(formatTrayTooltip(menu), "仅本地端口") {
+		t.Fatal("local port claimed system takeover")
+	}
+	snap.Strategy = "direct"
+	view := newTrayRefresh(snap).menuView()
+	if menu.sameMenu(view) || strings.Contains(formatTrayTooltip(view), "测试节点") {
+		t.Fatal("stale node in direct mode")
 	}
 }

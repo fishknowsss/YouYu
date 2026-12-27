@@ -30,7 +30,7 @@ var errWindowArgs = errors.New("请求参数无效")
 // ParseWindowRequest keeps the same bounded arguments for validation and execution.
 func ParseWindowRequest(method string, arguments json.RawMessage) ([]json.RawMessage, error) {
 	maxBytes := maxWindowRequestBytes
-	if method == "saveSubscriptionProfile" {
+	if method == "saveSubscriptionProfile" || method == "testAllNodes" {
 		maxBytes = maxSubscriptionRequestBytes
 	}
 	if len(method) > 48 || len(arguments) > maxBytes || len(arguments) < 2 || arguments[0] != '[' || !utf8.Valid(arguments) {
@@ -69,11 +69,18 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 		if len(a) == 1 && oneOf(stringArg(a[0]), "sites", "bandwidth", "delays") {
 			return nil
 		}
+	case "getRuleDomain":
+		if name() && isValidRuleDomain(stringArg(a[0])) {
+			return nil
+		}
 	case "getConnections":
+		if len(a) == 1 && operationID.MatchString(stringArg(a[0])) && strings.HasPrefix(stringArg(a[0]), "conn-") {
+			return nil
+		}
 		if len(a) == 0 || len(a) == 1 && stringArg(a[0]) == "preview" {
 			return nil
 		}
-	case "getRepairProgress", "getSnapshot", "getThroughput", "cancelNodeTests", "closeConnections", "exportDiagnostics", "checkForUpdates", "installUpdate":
+	case "getRuntimeLogs", "getRepairProgress", "getSnapshot", "getThroughput", "cancelNodeTests", "closeConnections", "exportDiagnostics", "checkForUpdates", "installUpdate":
 		if len(a) == 0 {
 			return nil
 		}
@@ -82,7 +89,26 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 			a = a[:1]
 		}
 		fallthrough
-	case "start", "stop", "repair", "selectBestAutoNode", "testAllNodes", "testAllConnectivity", "resetSettings":
+	case "start", "stop", "repair", "selectBestAutoNode", "testAllConnectivity", "resetSettings":
+		if op(0) {
+			return nil
+		}
+	case "testAllNodes":
+		if len(a) == 2 {
+			var names []json.RawMessage
+			if json.Unmarshal(a[1], &names) != nil || len(names) == 0 || len(names) > 50000 {
+				return errWindowArgs
+			}
+			seen := make(map[string]bool, len(names))
+			for _, raw := range names {
+				n := stringArg(raw)
+				if !boundedText(raw, 256, true) || seen[n] {
+					return errWindowArgs
+				}
+				seen[n] = true
+			}
+			a = a[:1]
+		}
 		if op(0) {
 			return nil
 		}
@@ -121,7 +147,20 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 		if name() && operationID.MatchString(stringArg(a[0])) {
 			return nil
 		}
-	case "setOpenAtLogin":
+	case "previewBackup":
+		if len(a) == 2 && oneOf(string(a[1]), "true", "false") {
+			a = a[:1]
+		}
+		fallthrough
+	case "exportBackup":
+		if len(a) == 1 && boundedText(a[0], 256, true) && utf8.RuneCountInString(stringArg(a[0])) >= 10 {
+			return nil
+		}
+	case "restoreBackup":
+		if len(a) == 1 && operationID.MatchString(stringArg(a[0])) {
+			return nil
+		}
+	case "recordDiagnostics", "setOpenAtLogin":
 		if len(a) == 1 && oneOf(string(a[0]), "true", "false") {
 			return nil
 		}
@@ -129,7 +168,7 @@ func validateWindowArgs(method string, a []json.RawMessage) error {
 		if len(a) >= 1 && op(1) && validSubscriptionProfileInput(a[0]) {
 			return nil
 		}
-	case "selectSubscriptionProfile":
+	case "selectSubscriptionProfile", "restoreSubscription":
 		if len(a) >= 1 && op(1) && boundedText(a[0], 80, true) && profileIDPattern.MatchString(stringArg(a[0])) {
 			return nil
 		}
@@ -329,7 +368,13 @@ func validJSONCustomPort(v json.RawMessage) bool {
 
 func localField(k string, v json.RawMessage) bool {
 	switch k {
-	case "systemProxyEnabled", "adBlockEnabled", "dnsEnhanced", "dnsSystemFallback", "snifferEnabled", "ipv6Enabled", "allowLan", "tunEnabled", "closeConnectionsOnNodeSwitch", "autoConnectOnLaunch", "desktopPetEnabled":
+	case "aiExit":
+		return oneOf(stringArg(v), "auto", "follow", "fixed")
+	case "aiNode":
+		return boundedText(v, 256, false)
+	case "autoRegion":
+		return boundedText(v, 64, false) && validAutoRegion(stringArg(v))
+	case "autoFavoritesOnly", "autoFailover", "systemProxyEnabled", "adBlockEnabled", "dnsEnhanced", "dnsSystemFallback", "snifferEnabled", "ipv6Enabled", "allowLan", "tunEnabled", "closeConnectionsOnNodeSwitch", "autoConnectOnLaunch", "desktopPetEnabled":
 		return oneOf(string(v), "true", "false")
 	case "customMixedPort":
 		return validJSONCustomPort(v)

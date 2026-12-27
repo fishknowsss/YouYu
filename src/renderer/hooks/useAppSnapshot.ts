@@ -38,7 +38,9 @@ export const emptySnapshot: AppSnapshot = {
     strictRouteEnabled: true,
     allowLan: false,
     customMixedPort: 0,
-    closeConnectionsOnNodeSwitch: true,
+    closeConnectionsOnNodeSwitch: false,
+    autoFailover: true,
+    aiExit: 'auto',
     autoConnectOnLaunch: false,
     desktopPetEnabled: true,
     closeBehavior: 'tray',
@@ -107,7 +109,7 @@ export function useAppSnapshotStore(usage: 'all' | 'count' | 'none') {
           !patch ||
           usage === 'all' ||
           (usage === 'count' && changed) ||
-          Object.keys(patch).some((key) => key !== 'runtime' && key !== 'traffic')
+          Object.keys(patch).some((key) => key !== 'runtime' && key !== 'traffic' && key !== 'subscriptionTraffic')
         )
           notify();
       };
@@ -201,7 +203,15 @@ export function useAppSnapshotSync({
 
   useEffect(() => {
     const dispose = window.youyu?.onSnapshotUpdated((next) => commitSnapshot(next));
-    const disposePatch = window.youyu?.onSnapshotPatch?.(snapshotStore.patch);
+    const disposePatch = window.youyu?.onSnapshotPatch?.(({ activeSubscriptionId, ...patch }) => {
+      const current = snapshotStore.getSnapshot();
+      if (
+        activeSubscriptionId !== undefined &&
+        ((current.activeSubscriptionId ?? '') !== activeSubscriptionId || current.status !== 'running')
+      )
+        return;
+      snapshotStore.patch(patch);
+    });
     return () => {
       dispose?.();
       disposePatch?.();

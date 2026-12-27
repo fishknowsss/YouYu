@@ -377,6 +377,10 @@ document.querySelector('.settings-action-advanced').click();
 await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
 const dialog=document.querySelector('.advanced-network-dialog:modal');
 if(!dialog || dialog.scrollWidth>dialog.clientWidth+1) throw new Error('Network dialog does not fit');
+dialog.querySelector('[aria-label="高级网络分组"] [role=radio]:last-of-type').click();
+await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+const list=dialog.querySelector('.settings-modal-list');
+if(!list.querySelector('[aria-label="AI 服务出口"]')||!list.querySelector('[aria-label="优先地区"]')||!list.querySelector('[aria-label="自动故障切换"]')||list.scrollWidth>list.clientWidth+1||list.scrollHeight>list.clientHeight+1) throw new Error('Routing preferences do not fit');
 for (const title of document.querySelectorAll('.settings-item-copy strong')) {
  if(+getComputedStyle(title).fontWeight>650) throw new Error('Excessive weight: '+title.textContent);
 }

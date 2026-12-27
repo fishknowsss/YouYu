@@ -5,7 +5,7 @@ import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { ProUtilityPopovers } from '../components/home/ProUtilityPopovers';
 import { RuntimePanel } from '../components/home/RuntimePanel';
 import { DesktopMaterial } from '../desktop/Material';
-import { PowerButton } from '../desktop/PowerButton';
+import { connectionLabel, isDirectMode, PowerButton } from '../desktop/PowerButton';
 import type { ConnectionPhase, HomeProps } from './Home';
 
 export type ProHomeProps = HomeProps & {
@@ -30,7 +30,9 @@ export function ProHome(props: ProHomeProps) {
     (props.operationKind === 'switch-strategy' || props.operationKind === 'switch-subscription')
       ? 'switching'
       : advancedPhase;
-  const statusLabel = getStatusLabel(props.snapshot.status);
+  const currentNode = isDirectMode(props.snapshot) ? '直连' : props.snapshot.currentNode;
+  const statusLabel =
+    running && connectionLabel(props.snapshot) === '仅本地端口' ? '仅本地端口' : getStatusLabel(props.snapshot.status);
 
   return (
     <div className="workspace advanced-workspace">
@@ -64,16 +66,11 @@ export function ProHome(props: ProHomeProps) {
             <button
               type="button"
               className="pro-node-trigger"
-              title={props.snapshot.currentNode}
-              aria-label={`当前节点 ${props.snapshot.currentNode}，切换节点`}
+              title={currentNode}
+              aria-label={`当前节点 ${currentNode}，切换节点`}
               onClick={props.onOpenNodes}
             >
-              <NodeNameWithFlag
-                name={props.snapshot.currentNode}
-                size="md"
-                className="pro-current-node-flag"
-                showFallback
-              />
+              <NodeNameWithFlag name={currentNode} size="md" className="pro-current-node-flag" showFallback />
               <svg className="pro-node-trigger-chevron" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
                 <path
                   d="M4.4 2.6L7.8 6L4.4 9.4"
@@ -107,6 +104,7 @@ export function ProHome(props: ProHomeProps) {
             </div>
 
             <PowerButton
+              runningLabel={connectionLabel(props.snapshot)}
               operationKind={props.operationKind}
               status={props.snapshot.status}
               busy={props.busy}

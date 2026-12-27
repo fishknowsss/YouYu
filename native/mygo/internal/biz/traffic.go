@@ -75,6 +75,7 @@ type storedPendingRegistration struct {
 }
 
 type trafficFile struct {
+	Subscriptions            map[string]*trafficFile     `json:"subscriptions,omitempty"`
 	Version                  int                         `json:"version"`
 	SampleID                 string                      `json:"sampleId,omitempty"`
 	MergedSampleID           string                      `json:"mergedSampleId,omitempty"`
@@ -206,6 +207,10 @@ func (s *TrafficStore) Flush() error {
 }
 
 func (s *TrafficStore) AddTraffic(uploadDelta, downloadDelta int64, nodeName string, durationMs int64, now time.Time) error {
+	return s.addSubscriptionTraffic("", uploadDelta, downloadDelta, nodeName, durationMs, now)
+}
+
+func (s *TrafficStore) addSubscriptionTraffic(id string, uploadDelta, downloadDelta int64, nodeName string, durationMs int64, now time.Time) error {
 	if uploadDelta < 0 {
 		uploadDelta = 0
 	}
@@ -221,9 +226,9 @@ func (s *TrafficStore) AddTraffic(uploadDelta, downloadDelta int64, nodeName str
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f := s.cached
-	applyTraffic(f, uploadDelta, downloadDelta, nodeName, durationMs, now)
+	applyUsageSample(f, id, uploadDelta, downloadDelta, nodeName, durationMs, now)
 	if f.SampleID != "" && !s.mergeRequired {
-		s.accumulateSample(uploadDelta, downloadDelta, nodeName, durationMs, now)
+		s.accumulateSample(id, uploadDelta, downloadDelta, nodeName, durationMs, now)
 	}
 	// Coalesce routine 10s samples to 60s disk checkpoints; flush immediately
 	// when a single sample exceeds 10 MiB, a node/day merge is required, or on
@@ -252,6 +257,44 @@ func (s *TrafficStore) AddTraffic(uploadDelta, downloadDelta int64, nodeName str
 	s.flushFailed = false
 	s.lastCheckpoint = now
 	return nil
+}
+
+func applyUsageSample(f *trafficFile, id string, up, down int64, node string, duration int64, at time.Time) {
+	applyTraffic(f, up, down, node, duration, at)
+	if id == "" {
+		return
+	}
+	if f.Subscriptions == nil {
+		f.Subscriptions = make(map[string]*trafficFile)
+	}
+	if f.Subscriptions[id] == nil {
+		f.Subscriptions[id] = normalizeLedger(&trafficFile{})
+	}
+	applyTraffic(f.Subscriptions[id], up, down, node, duration, at)
+}
+
+func (s *TrafficStore) retainSubscriptions(profiles []SubscriptionProfile) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.cached.Subscriptions) == 0 {
+		return nil
+	}
+	keep := make(map[string]bool, len(profiles))
+	for _, p := range profiles {
+		keep[p.ID] = true
+	}
+	changed := false
+	for id := range s.cached.Subscriptions {
+		if !keep[id] {
+			delete(s.cached.Subscriptions, id)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	s.dirty, s.mergeRequired = true, true
+	return s.writeLocked(s.cached)
 }
 
 func applyTraffic(f *trafficFile, uploadDelta, downloadDelta int64, nodeName string, durationMs int64, now time.Time) {
@@ -298,7 +341,23 @@ func (s *TrafficStore) Snapshot(now time.Time) PersistentTrafficStats {
 func (s *TrafficStore) snapshot(now time.Time, includeNodes bool) PersistentTrafficStats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.cached
+	return s.cached.summary(now, includeNodes)
+}
+
+func (s *TrafficStore) profileSnapshot(now time.Time, id string) (PersistentTrafficStats, *PersistentTrafficStats) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var scoped *PersistentTrafficStats
+	if id != "" {
+		scoped = &PersistentTrafficStats{}
+		if usage := s.cached.Subscriptions[id]; usage != nil {
+			*scoped = usage.summary(now, true)
+		}
+	}
+	return s.cached.summary(now, true), scoped
+}
+
+func (f *trafficFile) summary(now time.Time, includeNodes bool) PersistentTrafficStats {
 	todayKey := BeijingDateKey(now)
 	today := f.Daily[todayKey]
 	var nodes TrafficNodeUsageStats

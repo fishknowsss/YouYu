@@ -21,8 +21,11 @@ jobs:
       desktop: ${{ steps.scope.outputs.desktop }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        if: github.event_name != 'workflow_dispatch'
         with:
           fetch-depth: 0
+          sparse-checkout: /.github/workflows/validate.yml
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Determine validation scope
         id: scope
@@ -35,20 +38,20 @@ jobs:
           fi
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             base="${{ github.event.pull_request.base.sha }}"
-            files="$(git diff --name-only "$base...$GITHUB_SHA")"
+            files="$(git diff --no-renames --name-only "$base...$GITHUB_SHA")"
           else
             base="${{ github.event.before }}"
             if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
               echo "desktop=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            files="$(git diff --name-only "$base..$GITHUB_SHA")"
+            files="$(git diff --no-renames --name-only "$base..$GITHUB_SHA")"
           fi
           if [ -z "$files" ]; then
             echo "desktop=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if printf '%s\n' "$files" | grep -Evq '^(docs/|site/|cloudflare/|[^/]+\.md$)'; then
+          if grep -Evq '^(docs/|site/|cloudflare/|[^/]+\.md$)' <<< "$files"; then
             echo "desktop=true" >> "$GITHUB_OUTPUT"
           else
             echo "desktop=false" >> "$GITHUB_OUTPUT"

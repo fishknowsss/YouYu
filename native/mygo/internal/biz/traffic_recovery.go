@@ -29,15 +29,25 @@ func decodeLocalBase(data []byte) (*trafficFile, error) {
 		return nil, errLocalRecovery
 	}
 	f.TotalUpload, f.TotalDownload = *wire.Upload, *wire.Download
-	if validateLedger(f) != nil || f.DeviceSeed != "" || len(f.ProtectedDevice) != 0 || f.Identity != nil ||
+	if invalidLocalLedger(f) {
+		return nil, errLocalRecovery
+	}
+	for id, ledger := range f.Subscriptions {
+		if id == "" || ledger == nil || ledger.Version != 4 || len(ledger.Subscriptions) > 0 || ledger.SampleID != "" || ledger.MergedSampleID != "" || invalidLocalLedger(ledger) || ledger.TotalUpload > f.TotalUpload || ledger.TotalDownload > f.TotalDownload {
+			return nil, errLocalRecovery
+		}
+		normalizeLedger(ledger)
+	}
+	return normalizeLedger(f), nil
+}
+
+func invalidLocalLedger(f *trafficFile) bool {
+	return validateLedger(f) != nil || f.DeviceSeed != "" || len(f.ProtectedDevice) != 0 || f.Identity != nil ||
 		f.PendingReport != nil || f.PendingRegistration != nil || f.PendingUpload != 0 || f.PendingDownload != 0 || f.LegacyBatch != nil ||
 		f.ServerSyncedAt != "" || f.ServerTodayDate != "" || f.LastReportedAt != "" ||
 		len(f.AppliedJournalIDs) != 0 ||
 		f.ServerUserID != "" || f.ServerDeviceID != "" || f.ServerTotalUpload != nil || f.ServerTotalDownload != nil || f.ServerTodayUpload != nil || f.ServerTodayDownload != nil || f.ServerTodayLocalUpload != nil || f.ServerTodayLocalDownload != nil ||
-		!f.validSampleIDs() {
-		return nil, errLocalRecovery
-	}
-	return normalizeLedger(f), nil
+		!f.validSampleIDs()
 }
 
 // Written just once per profile. A lost pair of checkpoints must never be

@@ -128,7 +128,7 @@ func TestLiveRefreshExternalLists(t *testing.T) {
 	st.SubscriptionURL = st.LocalSubscriptionURL
 	st.SnifferEnabled = !st.SnifferEnabled
 	refused := errors.New("settings not writable")
-	if err = m.reload(t.Context(), st, nil, currentSubscription, func() error { return refused }); !errors.Is(err, refused) {
+	if err = m.reload(t.Context(), st, currentSubscription, func() error { return refused }, nil); !errors.Is(err, refused) {
 		t.Fatal(err)
 	}
 	for until := time.Now().Add(2 * time.Second); ; {

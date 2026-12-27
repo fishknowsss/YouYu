@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -125,17 +125,21 @@ export function hashPaths(extra, paths) {
 }
 
 function desktopWebCacheKey() {
-  const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   return hashPaths(
     {
-      schema: 1,
+      schema: 2,
+      node: process.version,
       platform: process.platform,
       arch: process.arch,
-      version,
       bundleWinFonts: process.platform === 'win32' || process.env.YOUYU_BUNDLE_WINDOWS_FONTS === '1'
     },
     [
       join(root, 'index.html'),
+      join(root, 'package.json'),
+      join(root, 'package-lock.json'),
+      join(root, 'tsconfig.json'),
+      join(here, 'internal/biz/connectivity.json'),
+      join(here, 'internal/biz/region-catalog.json'),
       join(here, 'tsconfig.json'),
       join(here, 'vite.config.ts'),
       join(root, 'scripts/renderer-csp.ts'),
@@ -145,9 +149,10 @@ function desktopWebCacheKey() {
   ).slice(0, 24);
 }
 
-export function buildDesktopWeb(resources, verify, release) {
+export async function buildDesktopWeb(resources, verify, release) {
   const dest = join(resources, 'web');
-  if (reuseValidationBuild(verify, release) || (verify && process.env.YOUYU_USE_BUILT === '1' && !existsSync(dest))) {
+  // Only Validate guarantees that the sibling build came from this checkout.
+  if (reuseValidationBuild(verify, release)) {
     const built = join(here, '.cache', win ? 'windows/resources' : 'mac/YouYu.app/Contents/Resources', 'web');
     cpSync(built, dest, { recursive: true, errorOnExist: true, force: false });
     return;
@@ -160,13 +165,35 @@ export function buildDesktopWeb(resources, verify, release) {
     return;
   }
   const run = (tool, ...args) =>
-    execFileSync(process.execPath, [join(root, 'node_modules', tool), ...args], {
-      cwd: here,
-      stdio: 'inherit',
-      windowsHide: true
+    new Promise((resolveRun, reject) => {
+      const child = spawn(process.execPath, [join(root, 'node_modules', tool), ...args], {
+        cwd: here,
+        stdio: 'inherit',
+        windowsHide: true
+      });
+      child.once('error', reject);
+      child.once('close', (code, signal) => {
+        if (code === 0) resolveRun();
+        else reject(new Error(`${tool} 失败（${signal || code}）`));
+      });
     });
-  run('typescript/bin/tsc', '-p', 'tsconfig.json');
-  run('vite/bin/vite.js', 'build', '--config', 'vite.config.ts', '--outDir', dest);
+  const tsArgs = ['-p', 'tsconfig.json'];
+  if (useCache && !release && process.env.GITHUB_ACTIONS !== 'true') {
+    tsArgs.push('--incremental', '--tsBuildInfoFile', join(buildCacheDir(), 'desktop.tsbuildinfo'));
+  }
+  const stage = mkdtempSync(join(resources, '.web-'));
+  try {
+    // Both children must exit before cleanup. Never publish a bundle that failed type checking.
+    const results = await Promise.allSettled([
+      run('typescript/bin/tsc', ...tsArgs),
+      run('vite/bin/vite.js', 'build', '--config', 'vite.config.ts', '--outDir', stage)
+    ]);
+    for (const result of results) if (result.status === 'rejected') throw result.reason;
+    rmSync(dest, { recursive: true, force: true });
+    renameSync(stage, dest);
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
   if (useCache) {
     const tmp = mkdtempSync(join(buildCacheDir(), '.web-tmp-'));
     try {

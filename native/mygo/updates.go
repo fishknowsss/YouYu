@@ -44,9 +44,18 @@ func updateState() desktopUpdateState {
 
 func setUpdate(state desktopUpdateState) {
 	updates.mu.Lock()
+	previous := updates.state.Status
 	state.Revision = updates.state.Revision + 1
 	updates.state = state
 	updates.mu.Unlock()
+	if previous != state.Status {
+		service.mu.Lock()
+		engine := service.engine
+		service.mu.Unlock()
+		if engine != nil {
+			engine.RecordUpdate(previous, state)
+		}
+	}
 	select {
 	case updateChanged <- struct{}{}:
 	default:

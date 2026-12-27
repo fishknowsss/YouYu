@@ -101,15 +101,62 @@ func testOrder(t testing.TB, order PixelOrder) *Art {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := openWithSheets(t.Context(), cached.data, cached.sheets, order)
+	a, err := newArt(cached.data, order)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.initialize(t.Context(), cached.sheets); err != nil {
 		t.Fatal(err)
 	}
 	return a
 }
+
+func BenchmarkOpenFirstFrame(b *testing.B) {
+	path := os.Getenv("YOUYU_ART_ROOT")
+	if path == "" {
+		b.Skip("requires a built desktop web directory")
+	}
+	web := os.DirFS(path)
+	b.ReportAllocs()
+	for b.Loop() {
+		a, err := Open(b.Context(), web, RGBA)
+		if err != nil {
+			b.Fatal(err)
+		}
+		a.Paint("idle", 0, 2, false, false)
+	}
+}
+
+func TestCroppedSheetMatchesFullConversion(t *testing.T) {
+	raw := image.NewNRGBA(image.Rect(0, 0, 28, 16))
+	raw.SetNRGBA(16, 9, color.NRGBA{R: 101, G: 8, B: 223, A: 128})
+	raw.SetNRGBA(23, 12, color.NRGBA{R: 54, G: 90, B: 167, A: 248})
+	pose := animation{Atlas: "main", Row: 1, FrameWidth: 14, FrameHeight: 8, FPS: 4, FrameIndexes: []int{1}}
+	load := func(sheet image.Image) *image.RGBA {
+		a := &Art{catalog: catalog{States: map[string]animation{"idle": pose}}}
+		if err := a.loadFrames(t.Context(), "main", sheet); err != nil {
+			t.Fatal(err)
+		}
+		return a.States["idle"].frames[0]
+	}
+	full := image.NewRGBA(raw.Rect)
+	draw.Draw(full, full.Rect, raw, raw.Rect.Min, draw.Src)
+	got, want := load(raw), load(full)
+	if got.Rect != want.Rect || !bytes.Equal(got.Pix, want.Pix) {
+		t.Fatalf("incorrect pixel bounds or alpha %v vs %v", got.Rect, want.Rect)
+	}
+}
+
 func TestAtlasPlayback(t *testing.T) {
 	t.Parallel()
-	a := testArt(t)
+	path := os.Getenv("YOUYU_ART_ROOT")
+	if path == "" {
+		t.Skip("requires a built desktop web directory")
+	}
+	a, err := Open(t.Context(), os.DirFS(path), RGBA)
+	if err != nil {
+		t.Fatal(err)
+	}
 	states := []string{"idle", "happy", "focusWait", "wave", "walkLeft", "walkRight", "drag", "liftHold", "jump", "fallRecover", "bottomDizzy", "bottomAngry", "edgeLeft", "edgeRight", "edgeLeftBlink", "edgeRightBlink", "edgeLeftSleep", "edgeRightSleep", "topSleep", "bottomSleep", "rewardObserve", "comfortSad", "annoyed", "sleepWake"}
 	if len(states) != len(a.States) {
 		t.Fatal("unexpected state count", len(a.States))

@@ -114,10 +114,24 @@ func (s *Service) testNode(parent context.Context, name string, req *OperationRe
 	if delay != nil {
 		result.Delay, result.Unstable, result.TestState = *delay, unstable, "tested"
 	}
-	return result, nil
+	s.rememberMeasurements(ctx, []NodeDelayResult{result}, nil)
+	s.notifyDesktop()
+	return result, ctx.Err()
 }
 
-func (s *Service) runNodeTests(parent context.Context, req *OperationRequest) error {
+func batchResults(results map[string]nodeDelay) []NodeDelayResult {
+	out := make([]NodeDelayResult, 0, len(results))
+	for name, r := range results {
+		state := "tested"
+		if r.ms == 0 {
+			state = "failed"
+		}
+		out = append(out, NodeDelayResult{Name: name, Delay: r.ms, Unstable: r.unstable(), TestState: state})
+	}
+	return out
+}
+
+func (s *Service) runNodeTests(parent context.Context, req *OperationRequest, targets ...string) error {
 	ctx, done, err := s.beginNodeTest(parent, "", req)
 	if err != nil {
 		return err
@@ -129,35 +143,68 @@ func (s *Service) runNodeTests(parent context.Context, req *OperationRequest) er
 			s.opts.OnNodeTests(ctx, NodeTestProgress{RequestID: req.RequestID, Changes: changes})
 		}
 	}
-	return s.mihomo.testAllNodes(ctx, nil, publish)
+	results, err := s.mihomo.measureBatch(ctx, nil, targets, publish)
+	if err != nil {
+		return err
+	}
+	s.rememberMeasurements(ctx, batchResults(results), nil)
+	return ctx.Err()
 }
 
 type delayBatch struct {
-	ctx     context.Context
-	results map[string]nodeDelay
+	ctx      context.Context
+	results  map[string]nodeDelay
+	selected map[string]bool
 }
 
 func (m *MihomoProcess) testAllNodes(parent context.Context, nodes []ProxyNode, publish func([]NodeTestChange)) error {
+	_, err := m.measureBatch(parent, nodes, nil, publish)
+	return err
+}
+
+func (m *MihomoProcess) measureBatch(parent context.Context, nodes []ProxyNode, requested []string, publish func([]NodeTestChange)) (map[string]nodeDelay, error) {
 	ctx, generation, done := m.probeSession(parent)
 	defer done()
 	if len(nodes) == 0 {
 		var err error
 		nodes, err = m.ListNodes(ctx)
 		if err != nil {
-			return err
+			return nil, err
 		}
+	}
+	var selected map[string]bool
+	var indexes []int
+	count := len(nodes)
+	if len(requested) != 0 {
+		selected = make(map[string]bool, len(requested))
+		for _, name := range requested {
+			selected[name] = true
+		}
+		indexes = make([]int, 0, len(requested))
+		for i, node := range nodes {
+			if selected[node.Name] {
+				indexes = append(indexes, i)
+			}
+		}
+		count = len(indexes)
+		if count != len(requested) {
+			return nil, errCatalogChanged
+		}
+	}
+	if count == 0 {
+		return nil, errors.New("没有可测速的节点")
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	batch := &delayBatch{ctx: ctx, results: make(map[string]nodeDelay, len(nodes))}
+	batch := &delayBatch{ctx: ctx, results: make(map[string]nodeDelay, count), selected: selected}
 	m.cacheMu.Lock()
 	if ctx.Err() != nil || generation != m.generation {
 		m.cacheMu.Unlock()
-		return context.Canceled
+		return nil, context.Canceled
 	}
 	if m.batch != nil && m.batch.ctx.Err() == nil {
 		m.cacheMu.Unlock()
-		return errDelayBusy
+		return nil, errDelayBusy
 	}
 	m.batch = batch
 	m.cacheMu.Unlock()
@@ -168,12 +215,15 @@ func (m *MihomoProcess) testAllNodes(parent context.Context, nodes []ProxyNode, 
 	}
 	var next atomic.Uint64
 	var wg sync.WaitGroup
-	for range min(delayTestConcurrency, len(nodes)) {
+	for range min(delayTestConcurrency, count) {
 		wg.Go(func() {
 			for ctx.Err() == nil {
 				i := int(next.Add(1)) - 1
-				if i >= len(nodes) {
+				if i >= count {
 					return
+				}
+				if indexes != nil {
+					i = indexes[i]
 				}
 				name := nodes[i].Name
 				if events != nil {
@@ -203,15 +253,15 @@ func (m *MihomoProcess) testAllNodes(parent context.Context, nodes []ProxyNode, 
 	m.cacheMu.Lock()
 	defer m.cacheMu.Unlock()
 	if m.batch != batch {
-		return context.Canceled
+		return nil, context.Canceled
 	}
 	m.batch = nil
 	if ctx.Err() != nil || m.generation != generation {
-		return context.Canceled
+		return nil, context.Canceled
 	}
 	maps.Copy(m.delayCache, batch.results)
 	m.nodeRevision++
-	return nil
+	return batch.results, nil
 }
 
 // Match the Windows progress cadence without re-reading the controller.

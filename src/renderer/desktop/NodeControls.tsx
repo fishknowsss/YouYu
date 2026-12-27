@@ -59,7 +59,7 @@ export function extractNodeRegion(name: string): { key: string; label: string } 
   return resolveRegionGroup(name);
 }
 
-export function buildRegionTabs(nodes: ProxyNode[]): NodeRegionTab[] {
+export function buildRegionTabs(nodes: ProxyNode[], regions?: Map<string, string>): NodeRegionTab[] {
   const counts = new Map<string, { label: string; count: number }>();
   let favoriteCount = 0;
   let total = 0;
@@ -69,6 +69,7 @@ export function buildRegionTabs(nodes: ProxyNode[]): NodeRegionTab[] {
     if (node.favorite) favoriteCount += 1;
     const region = extractNodeRegion(node.name);
     if (!region) continue;
+    regions?.set(node.name, region.key);
     const entry = counts.get(region.key);
     if (entry) entry.count += 1;
     else counts.set(region.key, { label: region.label, count: 1 });
@@ -104,13 +105,15 @@ export function sortNodes(nodes: ProxyNode[], sort: NodeSort): ProxyNode[] {
   if (nodes.length < 2) return nodes;
   const hasFavorite = nodes.some((node) => Boolean(node.favorite) && !isStrategyGroupNode(node));
   if (sort !== 'delay' && !hasFavorite) return nodes;
-  return nodes.slice().sort((a, b) => {
-    if (sort !== 'delay') return nodeGroupRank(a) - nodeGroupRank(b);
-    const rank = delayRank(a);
-    const diff = rank - delayRank(b);
-    if (diff || (rank !== 0 && rank !== 1)) return diff;
-    return (a.delay ?? 0) - (b.delay ?? 0);
-  });
+  const rank = sort === 'delay' ? delayRank : nodeGroupRank;
+  return nodes
+    .map((node) => ({ node, rank: rank(node) }))
+    .sort((a, b) => {
+      const diff = a.rank - b.rank;
+      if (diff || sort !== 'delay' || (a.rank !== 0 && a.rank !== 1)) return diff;
+      return (a.node.delay ?? 0) - (b.node.delay ?? 0);
+    })
+    .map(({ node }) => node);
 }
 
 export function findFastestNodeName(nodes: ProxyNode[]): string | undefined {

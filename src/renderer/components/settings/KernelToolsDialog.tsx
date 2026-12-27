@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { AppSnapshot, KernelLogEntry, KernelLogLevel, RuleMatchResult } from '../../../shared/ipc';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { AppSnapshot, KernelLogEntry, KernelLogLevel, RuleMatchResult, RuntimeEvent } from '../../../shared/ipc';
 import { getActionErrorMessage } from '../../appActions';
+import { nodeScope, routeScope } from '../../nodeMeasurements';
 import { copyTextToClipboard, formatCopyAnnouncement, useModalDialog } from '../../utils/dialogLightDismiss';
 
-export type KernelToolsTab = 'rules' | 'logs';
+export type KernelToolsTab = 'rules' | 'logs' | 'runtime';
 
 type KernelToolsDialogProps = {
   open: boolean;
@@ -18,6 +19,12 @@ const logLevels: ReadonlyArray<{ value: KernelLogLevel; label: string }> = [
   { value: 'debug', label: 'Debug' }
 ];
 
+const eventTime = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false
+});
 const sourceLabels: Record<RuleMatchResult['source'], string> = {
   user: '自定义规则',
   ruleset: '智能规则集',
@@ -25,6 +32,10 @@ const sourceLabels: Record<RuleMatchResult['source'], string> = {
   subscription: '订阅规则',
   mode: '代理模式'
 };
+
+export function ruleTestScope(snapshot: AppSnapshot) {
+  return nodeScope(snapshot) + routeScope(snapshot) + JSON.stringify(snapshot.network?.exits ?? []);
+}
 
 export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClose }: KernelToolsDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -38,9 +49,23 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
   const [ruleResult, setRuleResult] = useState<RuleMatchResult | null>(null);
   const [ruleError, setRuleError] = useState('');
 
+  const ruleRequest = useRef<symbol | undefined>(undefined);
+  const ruleScope = open && tab === 'rules' ? ruleTestScope(snapshot) : undefined;
+  useLayoutEffect(() => {
+    setRuleResult(null);
+    setRuleError('');
+    setTestingRule(false);
+    return () => {
+      ruleRequest.current = undefined;
+    };
+  }, [ruleScope, target, processInput]);
+
   // Live kernel logs state
   const [logLevel, setLogLevel] = useState<KernelLogLevel>('warning');
-  const [levelChangedInSession, setLevelChangedInSession] = useState(false);
+  const [runtime, setRuntime] = useState<RuntimeEvent[]>([]);
+  const [category, setCategory] = useState('');
+  const [severity, setSeverity] = useState('');
+  const [scroll, setScroll] = useState(true);
   const [logEntries, setLogEntries] = useState<KernelLogEntry[]>([]);
   const [logFilter, setLogFilter] = useState('');
   const [logPaused, setLogPaused] = useState(false);
@@ -49,6 +74,44 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
   const logBoxRef = useRef<HTMLDivElement>(null);
   const copyTimerRef = useRef<number | undefined>(undefined);
 
+  const levelQueue = useRef(Promise.resolve());
+  const levelGeneration = useRef(0);
+  const touched = useRef(false);
+  const resetLevel = useCallback(() => {
+    levelGeneration.current++;
+    if (!touched.current) return;
+    touched.current = false;
+    levelQueue.current = levelQueue.current
+      .then(async () => {
+        await window.youyu?.setKernelLogLevel?.('warning');
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (open && tab === 'logs') return resetLevel;
+  }, [open, tab, resetLevel]);
+  useEffect(() => {
+    if (!open || tab !== 'runtime' || logPaused) return;
+    let stale = false;
+    let timer: number | undefined;
+    async function refresh() {
+      try {
+        const items = await window.youyu?.getRuntimeLogs?.();
+        if (items && !stale) {
+          setRuntime(items);
+          setCopyStatus((previous) => (previous === '读取失败，正在重试' ? '' : previous));
+        }
+      } catch {
+        if (!stale) setCopyStatus('读取失败，正在重试');
+      }
+      if (!stale) timer = window.setTimeout(refresh, 2000);
+    }
+    void refresh();
+    return () => {
+      stale = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, tab, logPaused]);
   useEffect(() => {
     if (open) setTab(initialTab);
   }, [open, initialTab]);
@@ -56,13 +119,9 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
   useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
 
   const handleClose = useCallback(() => {
-    if (levelChangedInSession && logLevel !== 'warning') {
-      void window.youyu?.setKernelLogLevel?.('warning').catch(() => undefined);
-      setLogLevel('warning');
-      setLevelChangedInSession(false);
-    }
+    resetLevel();
     onClose();
-  }, [levelChangedInSession, logLevel, onClose]);
+  }, [resetLevel, onClose]);
 
   useModalDialog(dialogRef, open, handleClose);
 
@@ -96,29 +155,50 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
   }, [open, tab, logPaused]);
 
   const filteredLogs = useMemo(() => {
-    const q = logFilter.trim().toLowerCase();
-    if (!q) return logEntries;
-    return logEntries.filter((entry) => `${entry.at} ${entry.level} ${entry.message}`.toLowerCase().includes(q));
-  }, [logEntries, logFilter]);
-
+    const q = logFilter.toLowerCase().trim();
+    const items =
+      tab === 'runtime'
+        ? runtime.map((event) => ({
+            seq: event.id + event.at,
+            level: event.level,
+            at: eventTime.format(new Date(event.at)),
+            message: [event.category, event.stage, event.message, event.error].filter(Boolean).join(' '),
+            detail: event
+          }))
+        : logEntries.map((line) => ({ ...line, detail: undefined }));
+    return items.filter(
+      (entry) =>
+        (!severity || entry.level === severity) &&
+        (tab !== 'runtime' || !category || entry.detail?.category === category) &&
+        (!q || JSON.stringify(entry).toLowerCase().includes(q))
+    );
+  }, [category, severity, logFilter, runtime, logEntries, tab]);
   useEffect(() => {
-    if (!open || tab !== 'logs' || logPaused) return;
+    if (!open || tab === 'rules' || logPaused || !scroll) return;
     const el = logBoxRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [filteredLogs, open, tab, logPaused]);
-
-  async function handleLevelChange(next: KernelLogLevel) {
-    try {
-      const applied = (await window.youyu?.setKernelLogLevel?.(next)) ?? next;
-      setLogLevel(applied);
-      setLevelChangedInSession(applied !== 'warning');
-    } catch {
-      // Keep previous level if core is not ready.
-    }
+  }, [filteredLogs, open, tab, logPaused, scroll]);
+  function handleLevelChange(next: KernelLogLevel) {
+    const current = ++levelGeneration.current;
+    touched.current = true;
+    levelQueue.current = levelQueue.current
+      .then(async () => {
+        if (current !== levelGeneration.current) return;
+        const applied = await window.youyu?.setKernelLogLevel?.(next);
+        if (current === levelGeneration.current && applied) setLogLevel(applied);
+      })
+      .catch(() => {
+        if (current === levelGeneration.current) {
+          setCopyStatus('切换失败，已请求恢复默认级别');
+          resetLevel();
+        }
+      });
   }
-
   async function handleRuleTestSubmit(event: React.FormEvent) {
     event.preventDefault();
+    const request = Symbol();
+    ruleRequest.current = request;
+    setRuleResult(null);
     const cleanedTarget = target.trim();
     const cleanedProcess = processInput.trim();
     if (!cleanedTarget && !cleanedProcess) {
@@ -139,16 +219,21 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
         ...(cleanedProcess && !isPath ? { process: cleanedProcess } : {}),
         ...(cleanedProcess && isPath ? { processPath: cleanedProcess } : {})
       });
-      setRuleResult(res);
+      if (request === ruleRequest.current) setRuleResult(res);
     } catch (error) {
-      setRuleError(getActionErrorMessage(error));
+      if (request === ruleRequest.current) setRuleError(getActionErrorMessage(error));
     } finally {
-      setTestingRule(false);
+      if (request === ruleRequest.current) setTestingRule(false);
     }
   }
 
   async function handleCopyLogs() {
-    const text = filteredLogs.map((item) => `[${item.at}] [${item.level.toUpperCase()}] ${item.message}`).join('\n');
+    const text = filteredLogs
+      .map(
+        (item) =>
+          `[${item.at}] [${item.level.toUpperCase()}] ${item.message} ${item.detail ? describeEvent(item.detail) : ''}`
+      )
+      .join('\n');
     const ok = await copyTextToClipboard(text);
     setCopyStatus(formatCopyAnnouncement(ok, '已复制日志', '暂无可复制日志'));
     window.clearTimeout(copyTimerRef.current);
@@ -167,7 +252,7 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
           <div className="settings-modal-head">
             <div className="kernel-tools-head-left">
               <h1 id={titleId} className="settings-confirm-title">
-                规则测试与内核日志
+                日志与规则
               </h1>
               <div className="kernel-tools-tabs" role="tablist" aria-label="排障工具">
                 <button
@@ -186,7 +271,16 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
                   className={tab === 'logs' ? 'active' : undefined}
                   onClick={() => setTab('logs')}
                 >
-                  实时内核日志
+                  内核日志
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === 'runtime'}
+                  className={tab === 'runtime' ? 'active' : undefined}
+                  onClick={() => setTab('runtime')}
+                >
+                  运行日志
                 </button>
               </div>
             </div>
@@ -205,10 +299,7 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
                   aria-label="测试目标域名或 IP"
                   placeholder="输入域名、URL 或 IP（如 chatgpt.com、192.168.1.1）"
                   value={target}
-                  onChange={(event) => {
-                    setRuleError('');
-                    setTarget(event.target.value);
-                  }}
+                  onChange={(event) => setTarget(event.target.value)}
                 />
                 <input
                   type="text"
@@ -248,11 +339,12 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
                     <span>策略链</span>
                     <span className="rule-matcher-chain">{ruleResult.chain.join(' → ')}</span>
                   </div>
+                  {ruleResult.inferred && <p className="rule-matcher-note">推断结果，实际连接可能不同</p>}
                   {ruleResult.note && <p className="rule-matcher-note">{ruleResult.note}</p>}
                 </div>
               ) : (
                 <div className="rule-matcher-placeholder">
-                  <p>离线即时验证自定义规则、广告拦截与全自动「AI 避坑」的命中结果，不产生外部请求。</p>
+                  <p>按当前策略离线匹配。需要联网解析或缺少规则集时，结果会标明推断范围。</p>
                   <div className="rule-matcher-presets">
                     {['chatgpt.com', 'claude.ai', 'github.com', 'www.baidu.com'].map((sample) => (
                       <button
@@ -271,25 +363,53 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
           ) : (
             <div className="kernel-tools-body">
               <div className="kernel-logs-toolbar">
-                <div className="kernel-logs-levels" role="group" aria-label="日志级别">
-                  {logLevels.map((item) => (
-                    <button
-                      key={item.value}
-                      type="button"
-                      className={logLevel === item.value ? 'active' : undefined}
-                      aria-pressed={logLevel === item.value}
-                      disabled={snapshot.status !== 'running' && item.value !== 'warning'}
-                      onClick={() => void handleLevelChange(item.value)}
-                    >
-                      {item.label}
-                    </button>
+                {tab === 'logs' ? (
+                  <div className="kernel-logs-levels" role="group" aria-label="日志级别">
+                    {logLevels.map((item) => (
+                      <button
+                        key={item.value}
+                        type="button"
+                        className={logLevel === item.value ? 'active' : undefined}
+                        aria-pressed={logLevel === item.value}
+                        disabled={
+                          !!snapshot.diagnostics.recordingUntil ||
+                          (snapshot.status !== 'running' && item.value !== 'warning')
+                        }
+                        onClick={() => void handleLevelChange(item.value)}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <select
+                    className="route-select"
+                    aria-label="分类"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                  >
+                    <option value="">全部分类</option>
+                    {[...new Set(runtime.map((e) => e.category))].map((c) => (
+                      <option key={c}>{c}</option>
+                    ))}
+                  </select>
+                )}
+                <select
+                  className="route-select"
+                  aria-label="筛选级别"
+                  value={severity}
+                  onChange={(e) => setSeverity(e.target.value)}
+                >
+                  <option value="">所有级别</option>
+                  {['error', 'warning', 'info', 'debug'].map((l) => (
+                    <option key={l}>{l}</option>
                   ))}
-                </div>
+                </select>
                 <input
                   type="search"
                   className="kernel-logs-filter"
-                  aria-label="筛选内核日志"
-                  placeholder="过滤域名 / 规则 / 关键词"
+                  aria-label="搜索日志"
+                  placeholder="搜索日志"
                   value={logFilter}
                   onChange={(event) => setLogFilter(event.target.value)}
                 />
@@ -301,30 +421,57 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
                 >
                   {logPaused ? '继续' : '暂停'}
                 </button>
-                <button type="button" className="secondary-button is-tiny" onClick={() => setLogEntries([])}>
-                  清空
+                <button
+                  type="button"
+                  className="secondary-button is-tiny"
+                  aria-pressed={scroll}
+                  onClick={() => setScroll((v) => !v)}
+                >
+                  {scroll ? '跟随' : '定位'}
                 </button>
+                {tab === 'logs' && (
+                  <button type="button" className="secondary-button is-tiny" onClick={() => setLogEntries([])}>
+                    清空
+                  </button>
+                )}
                 <button type="button" className="secondary-button is-tiny" onClick={() => void handleCopyLogs()}>
                   复制
                 </button>
               </div>
               <div className="kernel-logs-status-line" role="status" aria-live="polite">
                 {copyStatus ||
-                  (snapshot.status !== 'running'
-                    ? '代理未启动，仅展示缓存日志'
-                    : `级别 ${logLevel.toUpperCase()} · 显示 ${filteredLogs.length} 条（关闭弹窗自动恢复 Warning）`)}
+                  (tab === 'runtime'
+                    ? '本机保留七天，最多 30 MB。显示最近 400 条。'
+                    : snapshot.diagnostics.recordingUntil
+                      ? '正在记录深度诊断'
+                      : snapshot.status !== 'running'
+                        ? '代理未启动，仅展示缓存日志'
+                        : `级别 ${logLevel.toUpperCase()}，显示 ${filteredLogs.length} 条（关闭弹窗自动恢复 Warning）`)}
               </div>
-              <div className="kernel-logs-viewer" ref={logBoxRef} tabIndex={0} role="region" aria-label="内核实时日志">
+              <div
+                className="kernel-logs-viewer"
+                ref={logBoxRef}
+                tabIndex={0}
+                role="region"
+                aria-label={tab === 'runtime' ? '运行日志' : '内核实时日志'}
+              >
                 {filteredLogs.length === 0 ? (
                   <p className="kernel-logs-empty">
-                    {logEntries.length === 0 ? '暂无新日志，切换到 Info 或 Debug 可观察实时路由匹配' : '没有匹配的日志'}
+                    {tab === 'runtime'
+                      ? '暂无匹配的运行日志'
+                      : logEntries.length === 0
+                        ? '暂无新日志，切换到 Info 或 Debug 可观察实时路由匹配'
+                        : '没有匹配的日志'}
                   </p>
                 ) : (
                   filteredLogs.map((entry) => (
                     <div key={entry.seq} className={`kernel-log-line is-${entry.level}`}>
                       <span className="kernel-log-time">{entry.at}</span>
                       <span className="kernel-log-lvl">{entry.level.toUpperCase()}</span>
-                      <span className="kernel-log-msg">{entry.message}</span>
+                      <details className="kernel-log-msg">
+                        <summary>{entry.message}</summary>
+                        <pre>{entry.detail ? describeEvent(entry.detail) : entry.message}</pre>
+                      </details>
                     </div>
                   ))
                 )}
@@ -335,4 +482,29 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
       )}
     </dialog>
   );
+}
+
+function stateLabel(state: string) {
+  const labels: Record<string, string> = {
+    stopped: '未连接',
+    starting: '连接中',
+    running: '已连接',
+    stopping: '断开中',
+    failed: '失败'
+  };
+  return labels[state] ?? state;
+}
+function describeEvent(e: RuntimeEvent) {
+  return [
+    new Date(e.at).toLocaleString(),
+    e.id,
+    e.before && `${stateLabel(e.before)} → ${stateLabel(e.after ?? '处理中')}`,
+    e.reason,
+    e.error,
+    e.durationMs && `${e.durationMs} ms`,
+    e.attempt && `第 ${e.attempt} 次`,
+    e.outcome
+  ]
+    .filter(Boolean)
+    .join('  ');
 }

@@ -65,7 +65,14 @@ func (m *MihomoProcess) controller(ctx context.Context, client *http.Client, met
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return nil
 	}
-	const limit = 8 << 20
+	limit := int64(8 << 20)
+	if path == "/connections/desktop" || strings.HasPrefix(path, "/connections/desktop?cursor=") {
+		// The compact endpoint declares exact row counts. Only a real large
+		// table earns additional space, and decoding verifies that declaration.
+		if rows, err := strconv.ParseInt(resp.Header.Get("YouYu-Connection-Rows"), 10, 32); err == nil && rows > 0 {
+			limit = max(limit, min(int64(64<<20), rows*2048))
+		}
+	}
 	if resp.ContentLength > limit {
 		return errors.New("内核响应过大")
 	}
@@ -75,10 +82,9 @@ func (m *MihomoProcess) controller(ctx context.Context, client *http.Client, met
 	}
 	_, err = data.ReadFrom(io.LimitReader(resp.Body, limit+1))
 	if err == nil {
-		if data.Len() > limit {
-			return errors.New("内核响应过大")
-		}
-		if decode, ok := out.(func([]byte, http.Header) error); ok {
+		if int64(data.Len()) > limit {
+			err = errors.New("内核响应过大")
+		} else if decode, ok := out.(func([]byte, http.Header) error); ok {
 			err = decode(data.Bytes(), resp.Header)
 		} else {
 			err = json.Unmarshal(data.Bytes(), out)
@@ -93,15 +99,19 @@ func (m *MihomoProcess) controller(ctx context.Context, client *http.Client, met
 }
 
 type controllerStats struct {
+	generation uint64
 	RuntimeStats
-	Rates       []RateSample      `json:"rates"`
-	Release     *releaseTransfer  `json:"release"`
-	FailedGroup string            `json:"failedGroup"`
-	FailedAt    int64             `json:"failedAt"`
-	FailedCount int               `json:"failedCount"`
-	FailedTotal int               `json:"failedTotal"`
-	FailedBurst bool              `json:"failedBurst"`
-	Selected    map[string]string `json:"selected"`
+	routeOrder  uint64
+	FailedLeaf  string                `json:"failedLeaf"`
+	Dials       map[string]dialTotals `json:"dials"`
+	Rates       []RateSample          `json:"rates"`
+	Release     *releaseTransfer      `json:"release"`
+	FailedGroup string                `json:"failedGroup"`
+	FailedAt    int64                 `json:"failedAt"`
+	FailedCount int                   `json:"failedCount"`
+	FailedTotal int                   `json:"failedTotal"`
+	FailedBurst bool                  `json:"failedBurst"`
+	Selected    map[string]string     `json:"selected"`
 }
 
 func (m *MihomoProcess) readStats(ctx context.Context, sample bool) (controllerStats, error) {
@@ -113,6 +123,11 @@ func (m *MihomoProcess) readStats(ctx context.Context, sample bool) (controllerS
 
 func (m *MihomoProcess) readSummary(ctx context.Context, query string) (controllerStats, error) {
 	var result controllerStats
+	if query == "?sample=1" || query == "?sample=final" {
+		m.cacheMu.Lock()
+		result.generation = m.generation
+		m.cacheMu.Unlock()
+	}
 	result.UploadTotal, result.DownloadTotal = -1, -1
 	started := time.Now()
 	if err := m.ctrlRequest(ctx, http.MethodGet, "/connections/summary"+query, nil, &result); err != nil {
@@ -195,6 +210,9 @@ func (m *MihomoProcess) ReadConnections(ctx context.Context) (ConnectionsSnapsho
 }
 
 func (m *MihomoProcess) readConnections(ctx context.Context, preview bool) (ConnectionsSnapshot, error) {
+	return m.connectionFrame(ctx, preview, "")
+}
+func (m *MihomoProcess) connectionFrame(ctx context.Context, preview bool, cursor string) (ConnectionsSnapshot, error) {
 	empty := ConnectionsSnapshot{Connections: []ActiveConnection{}}
 	if !m.IsRunning() {
 		return empty, nil
@@ -202,11 +220,13 @@ func (m *MihomoProcess) readConnections(ctx context.Context, preview bool) (Conn
 	path := "/connections/desktop"
 	if preview {
 		path = "/connections/preview"
+	} else if cursor != "" {
+		path += "?cursor=" + url.QueryEscape(cursor)
 	}
 	result := ConnectionsSnapshot{TotalCount: -1}
 	decode := func(data []byte, header http.Header) error {
 		rows, _ := strconv.Atoi(header.Get("YouYu-Connection-Rows"))
-		if rows > 0 {
+		if rows > 0 && cursor == "" {
 			capacity := min(rows, 16_384)
 			if preview {
 				capacity = min(capacity, 24)
@@ -220,7 +240,10 @@ func (m *MihomoProcess) readConnections(ctx context.Context, preview bool) (Conn
 		if preview {
 			count = min(count, 24)
 		}
-		if result.Connections == nil || len(result.Connections) != count || (rows > 0 && rows != count) {
+		if result.BasedOn != cursor && result.BasedOn != "" || (len(result.Counters) > 0 && result.BasedOn == "") {
+			return errors.New("连接增量已失效")
+		}
+		if result.Connections == nil || len(result.Connections)+len(result.Counters) != count || (rows > 0 && rows != count) {
 			return errors.New("内核连接列表不完整")
 		}
 		return nil

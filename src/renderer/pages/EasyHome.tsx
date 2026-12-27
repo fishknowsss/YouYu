@@ -1,12 +1,17 @@
 import { useRef, useState } from 'react';
 import { DesktopMaterial } from '../desktop/Material';
 import type { AppSnapshot, MihomoMode } from '../../shared/ipc';
-import { classifySubscriptionURL, hasActiveSubscriptionSource, validSubscriptionURL } from '../../shared/subscription';
+import {
+  classifySubscriptionURL,
+  hasActiveSubscriptionSource,
+  validSubscriptionURL,
+  clipboardNodeLinks
+} from '../../shared/subscription';
 import { updatePresentation } from '../desktop/updatePresentation';
 import { UpdateDetail, UpdateProgress } from '../desktop/UpdateControl';
 import { BrandMark } from '../components/BrandMark';
 import { NodeNameWithFlag } from '../components/FlagIcon';
-import { powerAction } from '../desktop/PowerButton';
+import { powerAction, connectionLabel, isDirectMode } from '../desktop/PowerButton';
 import type { OperationKind } from '../actionMessages';
 import type { ConnectionPhase, HomeProps } from './Home';
 
@@ -24,9 +29,6 @@ const easyModeLabels: Record<MihomoMode, string> = {
   direct: '直连'
 };
 
-const nodeLinkSchemePattern =
-  /^(?:ss|ssr|vmess|vless|trojan|hysteria|hysteria2|hy2|tuic|socks5|socks5h|wireguard|anytls):\/\//i;
-
 export function EasyHome(props: HomeProps) {
   const [urlDraft, setUrlDraft] = useState('');
   const [onboardingError, setOnboardingError] = useState('');
@@ -40,12 +42,19 @@ export function EasyHome(props: HomeProps) {
   const hasSource = hasActiveSubscriptionSource(props.snapshot);
   const showOnboarding = !hasSource && !failed && !running;
   const action = powerAction(props.snapshot.status, props.busy, props.operationKind);
-  const currentNode = props.snapshot.currentNode?.trim() || '自动节点';
-  const currentDelay =
-    props.snapshot.nodeHealth?.delayStatus === 'measured' && typeof props.snapshot.nodeHealth.delay === 'number'
+  const direct = isDirectMode(props.snapshot);
+  const currentNode = direct ? '直连' : props.snapshot.currentNode?.trim() || '自动节点';
+  const currentDelay = direct
+    ? undefined
+    : props.snapshot.nodeHealth?.delayStatus === 'measured' && typeof props.snapshot.nodeHealth.delay === 'number'
       ? props.snapshot.nodeHealth.delay
       : props.snapshot.nodes.find((node) => node.active || node.name === currentNode)?.delay;
-  const modeLabel = easyModeLabels[props.snapshot.mode] ?? '规则';
+  const modeLabel =
+    connectionLabel(props.snapshot) === '仅本地端口'
+      ? '仅本地端口'
+      : direct
+        ? '本机网络'
+        : (easyModeLabels[props.snapshot.mode] ?? '规则');
   const hoverHint = running ? '点击断开' : !showOnboarding && !failed && !starting && !stopping ? '点击连接' : '';
   const primaryLabel = failed
     ? stopping
@@ -137,9 +146,10 @@ export function EasyHome(props: HomeProps) {
         setOnboardingError('检测到本地/内网或 HTTP 订阅，请前往「设置 → 订阅」确认后保存');
         return;
       }
-      if (nodeLinkSchemePattern.test(firstLine)) {
+      const links = clipboardNodeLinks(raw);
+      if (links) {
         setOnboardingError('');
-        props.onOpenSubscription?.('manual');
+        props.onOpenSubscription?.('manual', links);
         return;
       }
       setOnboardingError('剪贴板中未识别到有效订阅地址或节点链接');
@@ -242,7 +252,7 @@ export function EasyHome(props: HomeProps) {
             </form>
           ) : (
             <>
-              <EasyConnectionFeedback phase={connectionPhase} />
+              <EasyConnectionFeedback phase={connectionPhase} label={connectionLabel(props.snapshot)} />
               {running && (
                 <div
                   className="easy-status-capsule"
@@ -255,15 +265,10 @@ export function EasyHome(props: HomeProps) {
                   </span>
                   {typeof currentDelay === 'number' && currentDelay > 0 && (
                     <>
-                      <span className="easy-status-sep" aria-hidden="true">
-                        ·
-                      </span>
                       <span className="easy-status-delay">{currentDelay}ms</span>
                     </>
                   )}
-                  <span className="easy-status-sep" aria-hidden="true">
-                    ·
-                  </span>
+
                   <span className="easy-status-mode">{modeLabel}</span>
                 </div>
               )}
@@ -313,7 +318,7 @@ export function EasyHome(props: HomeProps) {
   );
 }
 
-function EasyConnectionFeedback({ phase }: { phase: ConnectionPhase }) {
+function EasyConnectionFeedback({ phase, label }: { phase: ConnectionPhase; label: string }) {
   return (
     <span className={`easy-connection-feedback is-${phase}`} role="status" aria-live="polite" aria-atomic="true">
       <span className="easy-connection-visual" aria-hidden="true">
@@ -331,7 +336,7 @@ function EasyConnectionFeedback({ phase }: { phase: ConnectionPhase }) {
           <path className="easy-status-failure" d="m7 7 10 10M17 7 7 17" pathLength="1" />
         </svg>
       </span>
-      <span className="easy-connection-announcement">{easyConnectionLabels[phase]}</span>
+      <span className="easy-connection-announcement">{phase === 'running' ? label : easyConnectionLabels[phase]}</span>
     </span>
   );
 }

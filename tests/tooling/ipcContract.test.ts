@@ -202,6 +202,10 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
 
   it('keeps mirrored Go biz structs and TS IPC types field-for-field aligned', () => {
     const mirroredTypes = [
+      'ServiceExit',
+      'RuntimeEvent',
+      'BackupPreview',
+      'SubscriptionDiff',
       'FeatureSettings',
       'SubscriptionUserinfo',
       'SubscriptionProfile',
@@ -209,6 +213,7 @@ describe('Go biz <-> TypeScript IPC cross-layer contract', () => {
       'UserRule',
       'UserRuleInput',
       'ActiveConnection',
+      'ConnectionCounters',
       'ConnectionsSnapshot',
       'ProxyNode',
       'NodeAvailabilitySnapshot',

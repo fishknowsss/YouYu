@@ -3,6 +3,7 @@ import type { AppSnapshot, CurrentNodeHealth } from '../../shared/ipc';
 import type { RoutePhase } from './HomeNetworkOverview';
 import { resolveMapExit, type GeoPoint } from './routeGeography';
 import { copyTextToClipboard, formatCopyAnnouncement, useModalDialog } from '../utils/dialogLightDismiss';
+import { isDirectMode } from '../desktop/PowerButton';
 import { LAND_PATH, LAND_SCALE } from './worldLand';
 
 const MAP_WIDTH = 640;
@@ -177,7 +178,27 @@ function Pin({
 
 type Exit = NonNullable<ReturnType<typeof resolveMapExit>>;
 
-const RouteCanvas = memo(function RouteCanvas({ exit, phase }: { exit: Exit | null; phase: RoutePhase }) {
+type RouteLabel = { service: string; node: string; exit: Exit | null };
+const RouteCanvas = memo(function RouteCanvas({
+  exit,
+  phase,
+  lines
+}: {
+  exit: Exit | null;
+  phase: RoutePhase;
+  lines: RouteLabel[];
+}) {
+  const [pinned, setPinned] = useState(false);
+  const [hover, setHover] = useState(false);
+  const extras = useMemo(
+    () =>
+      lines.slice(1).flatMap((item) => {
+        if (!item.exit) return [];
+        const to = projectGeo(item.exit.point);
+        return [{ ...item, to, arc: buildArc(origin, to) }];
+      }),
+    [lines]
+  );
   const id = useId().replace(/:/g, '');
   const stage = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<StageSize>(DEFAULT_SIZE);
@@ -198,13 +219,24 @@ const RouteCanvas = memo(function RouteCanvas({ exit, phase }: { exit: Exit | nu
     const to = projectGeo(exit.point);
     return { to, arc: buildArc(origin, to) };
   }, [exit]);
-  const target = useMemo(
-    () =>
-      route
-        ? computeAdaptiveViewBox(origin, route.to, route.arc.edge, active, size.width / size.height, size.height)
-        : GLOBAL_VIEW_BOX,
-    [route, active, size]
-  );
+  const target = useMemo(() => {
+    if (!active || (!route && !extras.length)) return GLOBAL_VIEW_BOX;
+    const points = [
+      origin,
+      ...(route ? [route.to, route.arc.edge] : []),
+      ...extras.flatMap((item) => [item.to, item.arc.edge])
+    ];
+    const xs = points.map((p) => p.x),
+      ys = points.map((p) => p.y);
+    return computeAdaptiveViewBox(
+      { x: Math.min(...xs), y: Math.min(...ys) },
+      { x: Math.max(...xs), y: Math.max(...ys) },
+      origin,
+      true,
+      size.width / size.height,
+      size.height
+    );
+  }, [active, route, extras, size]);
   const box = useAnimatedViewBox(target, motion);
   const scale = Math.max(box.w / size.width, box.h / size.height);
   const visible = (p: ProjectedPoint) => {
@@ -214,7 +246,35 @@ const RouteCanvas = memo(function RouteCanvas({ exit, phase }: { exit: Exit | nu
   };
   const separated =
     route && (Math.abs(origin.x - route.to.x) > 36 * scale || Math.abs(origin.y - route.to.y) > 32 * scale);
-  const showExit = route && separated && visible(route.to) && visible(route.arc.edge);
+  const showExit = route && (separated || extras.length > 0) && visible(route.to) && visible(route.arc.edge);
+  const label = lines.map((line) => line.service + '  ' + line.node).join('，');
+  const occupied = [origin, ...(route ? [route.to] : [])];
+  const secondary = extras.map(({ to, arc, service, node, exit }, i) => {
+    const free = occupied.every(
+      (point) => Math.abs(point.x - to.x) > 37 * scale || Math.abs(point.y - to.y) > 33 * scale
+    );
+    occupied.push(to);
+    return (
+      <g key={node} className={'map-secondary route-' + i}>
+        <title>
+          {service} {node}
+        </title>
+        <path d={arc.d} vectorEffect="non-scaling-stroke" />
+        <circle cx={to.x} cy={to.y} r={3.6 * scale} />
+        {free && (
+          <text
+            className="route-pin-code"
+            textAnchor="middle"
+            transform={`translate(${to.x} ${to.y}) scale(${scale})`}
+            y="21"
+          >
+            {exit?.iso}
+          </text>
+        )}
+      </g>
+    );
+  });
+
   const flying = phase === 'running' && motion && box === target;
   const description = !active
     ? '全球线路示意'
@@ -264,6 +324,7 @@ const RouteCanvas = memo(function RouteCanvas({ exit, phase }: { exit: Exit | nu
             vectorEffect="non-scaling-stroke"
           />
         </g>
+        {active && secondary}
         {active && route && showExit && (
           <>
             <path className="route-map-track" d={route.arc.d} vectorEffect="non-scaling-stroke" />
@@ -312,8 +373,35 @@ const RouteCanvas = memo(function RouteCanvas({ exit, phase }: { exit: Exit | nu
           </>
         )}
         <Pin point={origin} code="CHN" scale={scale} originPin />
-        {exit && route && showExit && <Pin point={route.to} code={exit.iso} scale={scale} />}
+        {exit && route && showExit && <Pin point={route.to} code={separated ? exit.iso : ''} scale={scale} />}
       </svg>
+      {lines.length > 0 && (
+        <div className="route-legend" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+          <button
+            type="button"
+            className="world-map-chip"
+            aria-expanded={pinned || hover}
+            aria-label={label}
+            onClick={() => setPinned((v) => !v)}
+            onBlur={() => setPinned(false)}
+          >
+            {lines.length} 条线路
+          </button>
+          {(pinned || hover) && (
+            <div className="route-labels">
+              {lines.map(({ service, node, exit }, index) => (
+                <div key={service} className={'route-' + (index - 1)}>
+                  <span>{service}</span>
+                  <span>
+                    {node}
+                    {!exit ? '（地区未知）' : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 });
@@ -364,7 +452,7 @@ function ExitDetails({ snapshot, switching }: { snapshot: AppSnapshot; switching
   const title = useId();
   useModalDialog(dialog, open, () => setOpen(false));
   const network = snapshot.network;
-  const direct = snapshot.mode === 'direct' || snapshot.strategy === 'direct' || snapshot.currentNode === 'DIRECT';
+  const direct = isDirectMode(snapshot);
   const ip = direct || switching ? undefined : network?.publicIP;
   const family = ip?.includes(':') ? 'IPv6' : 'IPv4';
   const label = direct ? '直连' : switching || network?.checkingExit ? '检测出口中' : '出口未识别';
@@ -451,24 +539,36 @@ function ExitDetails({ snapshot, switching }: { snapshot: AppSnapshot; switching
 
 export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phase: RoutePhase }) {
   const running = snapshot.status === 'running';
-  const direct = snapshot.mode === 'direct' || snapshot.strategy === 'direct';
+  const direct = isDirectMode(snapshot);
   const region = running ? (snapshot.network?.region?.trim() ?? '') : '';
   const colo = running ? (snapshot.network?.colo?.trim() ?? '') : '';
   const node = direct ? '' : snapshot.currentNode;
-  const exit = useMemo(() => resolveMapExit(region, colo, node), [region, colo, node]);
+  const exit = useMemo(() => (direct ? null : resolveMapExit(region, colo, node)), [direct, region, colo, node]);
+  const extras = snapshot.mode === 'rule' && snapshot.ruleProfile === 'ruleset' ? snapshot.network?.exits : undefined;
+  const lines = useMemo(() => {
+    if (!running || direct || !node) return [];
+    const result: RouteLabel[] = [{ service: '主线路', node, exit }];
+    for (const item of extras ?? []) {
+      if (!item.node) continue;
+      const existing = result.find((line) => line.node === item.node);
+      if (existing) existing.service += '、' + item.service;
+      else if (result.length < 3) result.push({ ...item, exit: resolveMapExit('', '', item.node) });
+    }
+    return result;
+  }, [node, direct, running, exit, extras]);
   const zoomMode =
     !exit || phase === 'stopped'
       ? 'global'
       : Math.abs(projectGeo(exit.point).x - origin.x) < 95
         ? 'regional'
         : 'corridor';
-  const delayBadge = formatDelayBadge(snapshot.nodeHealth, running);
-  const availabilityBadge = formatAvailabilityBadge(snapshot.nodeHealth, running);
+  const delayBadge = formatDelayBadge(snapshot.nodeHealth, running && !direct);
+  const availabilityBadge = formatAvailabilityBadge(snapshot.nodeHealth, running && !direct);
   const routeWarning = running ? snapshot.nodeHealth?.routeWarning?.trim() : '';
-  const note = phase === 'failed' ? '线路不可达' : running && !exit ? '出口待识别' : '';
+  const note = phase === 'failed' ? '线路不可达' : running && !exit && !direct ? '出口待识别' : '';
   return (
     <div className={`route-map-panel world-map-panel is-${phase}`} data-route-phase={phase} data-zoom-mode={zoomMode}>
-      <RouteCanvas phase={phase} exit={exit} />
+      <RouteCanvas phase={phase} exit={exit} lines={lines} />
       <div className="world-map-overlay-top">
         {(delayBadge || availabilityBadge || routeWarning) && (
           <div className="world-map-badge">

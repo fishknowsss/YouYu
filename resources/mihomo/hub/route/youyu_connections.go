@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/metacubex/chi/render"
@@ -39,7 +41,16 @@ type desktopConnection struct {
 	Start           string  `json:"start"`
 }
 
+type desktopCounters struct {
+	ID       string `json:"id"`
+	Upload   int64  `json:"up"`
+	Download int64  `json:"down"`
+}
+
 type desktopConnections struct {
+	Cursor     string              `json:"cursor,omitempty"`
+	BasedOn    string              `json:"basedOn,omitempty"`
+	Counters   []desktopCounters   `json:"counters,omitempty"`
 	TotalCount int                 `json:"totalCount"`
 	Upload     int64               `json:"uploadTotal"`
 	Download   int64               `json:"downloadTotal"`
@@ -139,9 +150,81 @@ func readDesktopConnections(ctx context.Context, manager *statistic.Manager, pre
 	return result
 }
 
+// Only connection IDs survive a poll. Membership and counters are sampled
+// together, so a dropped reply or another reader always falls back to a keyframe.
+type desktopCursor struct {
+	mu     sync.Mutex
+	id     string
+	known  map[[16]byte]bool
+	expire *time.Timer
+}
+
+func (d *desktopCursor) sample(ctx context.Context, m *statistic.Manager, base string) desktopConnections {
+	n := m.ActiveCount()
+	if n < 256 || n > 100000 {
+		return readDesktopConnections(ctx, m, false)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	prev := d.known
+	if base == "" || base != d.id {
+		prev = nil
+	}
+	next := make(map[[16]byte]bool, n)
+	result := desktopConnections{Rows: make([]desktopConnection, 0, max(0, n-len(prev)))}
+	if prev != nil {
+		result.BasedOn = base
+		result.Counters = make([]desktopCounters, 0, len(prev))
+	}
+	m.Range(func(t statistic.Tracker) bool {
+		if result.TotalCount%64 == 0 && ctx.Err() != nil {
+			return false
+		}
+		info := t.Info()
+		next[info.UUID] = true
+		result.TotalCount++
+		up, down := info.UploadTotal.Load(), info.DownloadTotal.Load()
+		if prev[info.UUID] {
+			result.Counters = append(result.Counters, desktopCounters{info.UUID.String(), up, down})
+		} else {
+			result.Rows = append(result.Rows, (measuredConnection{info, up, down}).row(false))
+		}
+		return true
+	})
+	result.Upload, result.Download = m.Total()
+	if ctx.Err() != nil {
+		return result
+	}
+	id := "conn-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	d.id, d.known = id, next
+	result.Cursor = id
+	if d.expire != nil {
+		d.expire.Stop()
+	}
+	d.expire = time.AfterFunc(12*time.Second, func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.id == id {
+			d.id = ""
+			d.known = nil
+		}
+	})
+	return result
+}
+
 func desktopConnectionHandler(preview bool) http.HandlerFunc {
+	var cursor desktopCursor
 	return func(w http.ResponseWriter, r *http.Request) {
-		result := readDesktopConnections(r.Context(), statistic.DefaultManager, preview)
+		if !preview && r.URL.Query().Get("switch") == "1" {
+			render.JSON(w, r, readSwitchConnections(r.Context(), statistic.DefaultManager))
+			return
+		}
+		var result desktopConnections
+		if preview {
+			result = readDesktopConnections(r.Context(), statistic.DefaultManager, true)
+		} else {
+			result = cursor.sample(r.Context(), statistic.DefaultManager, r.URL.Query().Get("cursor"))
+		}
 		if r.Context().Err() != nil {
 			return
 		}
@@ -152,24 +235,26 @@ func desktopConnectionHandler(preview bool) http.HandlerFunc {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-		w.Header().Set("YouYu-Connection-Rows", strconv.Itoa(len(result.Rows)))
+		w.Header().Set("YouYu-Connection-Rows", strconv.Itoa(len(result.Rows)+len(result.Counters)))
 		_, _ = w.Write(body)
 	}
 }
 
 type connectionSummary struct {
-	Rates       []statistic.RateSample `json:"rates,omitempty"`
-	SampledAt   int64                  `json:"sampledAt"`
-	Release     *releaseTransfer       `json:"release,omitempty"`
-	FailedGroup string                 `json:"failedGroup,omitempty"`
-	FailedAt    int64                  `json:"failedAt,omitempty"`
-	FailedCount int                    `json:"failedCount,omitempty"`
-	FailedTotal int                    `json:"failedTotal,omitempty"`
-	FailedBurst bool                   `json:"failedBurst,omitempty"`
-	Upload      int64                  `json:"uploadTotal"`
-	Download    int64                  `json:"downloadTotal"`
-	Active      int                    `json:"activeConnections"`
-	Selected    map[string]string      `json:"selected,omitempty"`
+	Dials       map[string]tunnel.DesktopDialTotals `json:"dials,omitempty"`
+	FailedLeaf  string                              `json:"failedLeaf,omitempty"`
+	Rates       []statistic.RateSample              `json:"rates,omitempty"`
+	SampledAt   int64                               `json:"sampledAt"`
+	Release     *releaseTransfer                    `json:"release,omitempty"`
+	FailedGroup string                              `json:"failedGroup,omitempty"`
+	FailedAt    int64                               `json:"failedAt,omitempty"`
+	FailedCount int                                 `json:"failedCount,omitempty"`
+	FailedTotal int                                 `json:"failedTotal,omitempty"`
+	FailedBurst bool                                `json:"failedBurst,omitempty"`
+	Upload      int64                               `json:"uploadTotal"`
+	Download    int64                               `json:"downloadTotal"`
+	Active      int                                 `json:"activeConnections"`
+	Selected    map[string]string                   `json:"selected,omitempty"`
 }
 
 // Keep only the newest transfer on the managed release route. Never send
@@ -197,6 +282,7 @@ func getConnectionSummary(w http.ResponseWriter, r *http.Request) {
 	case "rates":
 		result.Rates = statistic.DefaultManager.RecentRates(result.SampledAt)
 	case "final":
+		result.Dials = tunnel.ReadDesktopDials()
 		result.readSelection()
 	}
 	render.JSON(w, r, result)
@@ -222,6 +308,8 @@ func readDesktopUsage(sample bool) connectionSummary {
 	result.Upload, result.Download = manager.Total()
 	result.SampledAt = time.Now().UnixMilli()
 	health := tunnel.RecentDialHealth()
+	result.Dials = tunnel.ReadDesktopDials()
+	result.FailedLeaf = health.Leaf
 	result.FailedGroup = health.Group
 	result.FailedAt = health.At
 	result.FailedCount = health.RecentFails
@@ -310,8 +398,55 @@ func closeConnectionsByGroup(manager *statistic.Manager, groups []string) int {
 	return len(matched)
 }
 
+// Capture identifiers before any selector changes. No addresses, counters or
+// other destination metadata cross the process boundary during a switch.
+func readSwitchConnections(ctx context.Context, manager *statistic.Manager) render.M {
+	type route struct {
+		ID     string  `json:"id"`
+		Chains C.Chain `json:"chains"`
+	}
+	rows := make([]route, 0, manager.ActiveCount())
+	manager.Range(func(t statistic.Tracker) bool {
+		info := t.Info()
+		if info != nil && len(info.Chain) > 1 && !isDirectOrBuiltInChain(info.Chain) {
+			rows = append(rows, route{info.UUID.String(), info.Chain})
+		}
+		return ctx.Err() == nil
+	})
+	return render.M{"connections": rows, "totalCount": len(rows)}
+}
+
+func closeSwitchConnections(manager *statistic.Manager, ids []string) int {
+	chosen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		chosen[id] = true
+	}
+	var matched []statistic.Tracker
+	manager.Range(func(t statistic.Tracker) bool {
+		info := t.Info()
+		if info != nil && chosen[info.UUID.String()] && !isDirectOrBuiltInChain(info.Chain) {
+			matched = append(matched, t)
+		}
+		return true
+	})
+	for _, t := range matched {
+		_ = t.Close()
+	}
+	return len(matched)
+}
+
 func deleteConnectionsByGroupHandler(manager *statistic.Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("ids") == "1" {
+			var ids []string
+			if r.Body == nil || json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&ids) != nil || len(ids) == 0 {
+				render.Status(r, http.StatusBadRequest)
+				render.JSON(w, r, ErrBadRequest)
+				return
+			}
+			render.JSON(w, r, render.M{"closed": closeSwitchConnections(manager, ids)})
+			return
+		}
 		var groups []string
 		for _, raw := range r.URL.Query()["group"] {
 			if trimmed := strings.TrimSpace(raw); trimmed != "" {

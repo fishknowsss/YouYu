@@ -137,6 +137,35 @@ func (s *Business) Invoke(ctx context.Context, method string, arguments json.Raw
 	if err != nil {
 		return nil, err
 	}
+	if method == "previewBackup" || method == "exportBackup" {
+		s.mu.Lock()
+		engine := s.engine
+		s.mu.Unlock()
+		if engine == nil {
+			return nil, errors.New("业务服务已关闭")
+		}
+		var password string
+		if json.Unmarshal(args[0], &password) != nil {
+			return nil, errors.New("密码无效")
+		}
+		if method == "exportBackup" {
+			path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: w, Title: "加密备份", DefaultPath: "YouYu.youyu"})
+			if err != nil || path == "" {
+				return false, err
+			}
+			err = engine.ExportBackup(ctx, password, path)
+			return err == nil, err
+		}
+		path := ""
+		if len(args) != 2 || string(args[1]) != "true" {
+			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: w, Title: "选择配置备份"})
+			if err != nil || len(paths) != 1 {
+				return biz.BackupPreview{Canceled: true}, err
+			}
+			path = paths[0]
+		}
+		return engine.PreviewBackup(ctx, password, path)
+	}
 	if method == "checkForUpdates" || method == "installUpdate" {
 		if err := manageUpdate(ctx, method == "installUpdate"); err != nil {
 			return nil, err

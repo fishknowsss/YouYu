@@ -2,7 +2,9 @@
 package tunnel
 
 import (
+	"maps"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -32,15 +34,15 @@ type dialEvent struct {
 // elevated sliding-window failure rate on the active leaf outbound.
 type DesktopDialHealth struct {
 	Group       string
+	Leaf        string
 	At          int64
 	RecentFails int
 	RecentTotal int
 	Burst       bool
 }
 
-// Aggregate completed TCP dial outcomes by resolved leaf outbound across a
-// small fixed slot ring so multiple policy groups sharing one degraded leaf
-// accumulate together. Steady-state healthy traffic stays a single atomic load.
+// Different policy groups sharing a degraded leaf contribute to the same
+// failure window, independent of the cumulative counters below.
 type failedSlot struct {
 	leaf          string
 	group         string
@@ -78,7 +80,104 @@ func resolveDesktopLeaf(proxy C.Proxy) string {
 	return cur.Name()
 }
 
-func observeDesktopDial(proxy C.Proxy, err error) {
+type DesktopDialTotals struct {
+	Success   int64
+	Failed    int64
+	Timeout   int64
+	ElapsedMS int64
+	SquaredMS int64
+	At        int64
+}
+
+var desktopDials struct {
+	sync.Mutex
+	byLeaf     map[string]DesktopDialTotals
+	generation atomic.Uint64
+}
+
+type desktopDial struct {
+	leaf       string
+	start      time.Time
+	generation uint64
+}
+
+func beginDesktopDial(proxy C.Proxy) desktopDial {
+	switch proxy.Type() {
+	case C.Selector, C.URLTest, C.Fallback:
+		return desktopDial{generation: desktopDials.generation.Load(), leaf: resolveDesktopLeaf(proxy), start: time.Now()}
+	}
+	return desktopDial{}
+}
+
+// Successful dials carry the true chain. Failed attempts have no connection;
+// if a selector changed during a dial, its attribution is ambiguous.
+func (d desktopDial) finish(proxy C.Proxy, conn C.Conn, err error) {
+	if d.leaf == "" || d.generation != desktopDials.generation.Load() {
+		return
+	}
+	leaf := d.leaf
+	if err == nil {
+		if conn == nil || len(conn.Chains()) == 0 {
+			return
+		}
+		leaf = conn.Chains()[0]
+	} else if leaf != resolveDesktopLeaf(proxy) {
+		return
+	}
+	switch leaf {
+	case "", "DIRECT", "REJECT", "PASS", "COMPATIBLE", "REJECT-DROP":
+		return
+	}
+	now := time.Now()
+	ms := min(60000, max(1, now.Sub(d.start).Milliseconds()))
+	desktopDials.Lock()
+	if d.generation != desktopDials.generation.Load() {
+		desktopDials.Unlock()
+		return
+	}
+	if desktopDials.byLeaf == nil {
+		desktopDials.byLeaf = make(map[string]DesktopDialTotals)
+	}
+	if _, ok := desktopDials.byLeaf[leaf]; !ok && len(desktopDials.byLeaf) >= 64 {
+		var oldest string
+		for name, sample := range desktopDials.byLeaf {
+			if oldest == "" || sample.At < desktopDials.byLeaf[oldest].At {
+				oldest = name
+			}
+		}
+		delete(desktopDials.byLeaf, oldest)
+	}
+	total := desktopDials.byLeaf[leaf]
+	if err == nil {
+		total.Success++
+		total.ElapsedMS += ms
+		total.SquaredMS += ms * ms
+	} else {
+		total.Failed++
+		if os.IsTimeout(err) {
+			total.Timeout++
+		}
+	}
+	total.At = now.UnixMilli()
+	desktopDials.byLeaf[leaf] = total
+	desktopDials.Unlock()
+	observeDialOutcome(proxy, leaf, err)
+}
+
+func resetDesktopDials() {
+	desktopDials.Lock()
+	desktopDials.generation.Add(1)
+	desktopDials.byLeaf = nil
+	desktopDials.Unlock()
+}
+
+func ReadDesktopDials() map[string]DesktopDialTotals {
+	desktopDials.Lock()
+	defer desktopDials.Unlock()
+	return maps.Clone(desktopDials.byLeaf)
+}
+
+func observeDialOutcome(proxy C.Proxy, leaf string, err error) {
 	old := desktopFailures.Load()
 	if err == nil && old == nil {
 		return
@@ -89,7 +188,6 @@ func observeDesktopDial(proxy C.Proxy, err error) {
 		return
 	}
 	group := proxy.Name()
-	leaf := resolveDesktopLeaf(proxy)
 	if leaf == "" {
 		leaf = group
 	}
@@ -314,6 +412,7 @@ func RecentDialHealth() DesktopDialHealth {
 		}
 		cand := DesktopDialHealth{
 			Group:       slot.group,
+			Leaf:        slot.leaf,
 			At:          slot.lastFailAt.UnixMilli(),
 			RecentFails: fails,
 			RecentTotal: total,

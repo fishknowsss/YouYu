@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import type { AppSnapshot } from '../../../shared/ipc';
 import { getActiveSubscription } from '../../../shared/subscription';
 import { isStrategyGroupNode } from '../../desktop/NodeControls';
@@ -130,9 +130,11 @@ function TrafficRing({
 }
 
 export function RuntimePanel({ snapshot }: { snapshot: AppSnapshot }) {
-  const mostUsedNode = snapshot.traffic.nodeUsage.mostUsed;
-  const longestUsedNode = snapshot.traffic.nodeUsage.longestUsed;
-  const { todayUpload, todayDownload, totalUpload, totalDownload } = snapshot.traffic;
+  const [all, setAll] = useState(false);
+  const traffic = !all && snapshot.subscriptionTraffic ? snapshot.subscriptionTraffic : snapshot.traffic;
+  const mostUsedNode = traffic.nodeUsage.mostUsed;
+  const longestUsedNode = traffic.nodeUsage.longestUsed;
+  const { todayUpload, todayDownload, totalUpload, totalDownload } = traffic;
   const subscriptionSummary = useMemo(
     () => formatSubscriptionInfo(snapshot.subscriptionUserinfo),
     [snapshot.subscriptionUserinfo]
@@ -160,6 +162,18 @@ export function RuntimePanel({ snapshot }: { snapshot: AppSnapshot }) {
         <div className="runtime-traffic-section">
           <div className="runtime-section-head">
             <h2>流量统计</h2>
+            {snapshot.subscriptionTraffic && (
+              <button
+                type="button"
+                className="secondary-button is-tiny"
+                aria-label="显示全部订阅的流量和节点使用情况"
+                aria-pressed={all}
+                title={all ? '切换到当前订阅' : '查看全部订阅和历史累计'}
+                onClick={() => setAll(!all)}
+              >
+                {all ? '全部历史' : '当前订阅'}
+              </button>
+            )}
             <div className="traffic-viz-legend" aria-hidden="true">
               <span className="traffic-viz-legend-item is-down">
                 <i className="traffic-viz-swatch" />

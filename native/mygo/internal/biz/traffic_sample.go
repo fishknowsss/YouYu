@@ -33,32 +33,37 @@ func (s *TrafficStore) loadSample() error {
 	if delta.ID == f.MergedSampleID {
 		return nil
 	}
-	if delta.ID != f.SampleID || delta.RecordedAt.IsZero() ||
+	if delta.ID != f.SampleID || delta.RecordedAt.IsZero() || len(delta.SubscriptionID) > 1024 ||
 		delta.Upload < 0 || delta.Download < 0 || delta.Duration < 0 || len(delta.NodeName) > 1024 ||
 		delta.Upload > math.MaxInt64-f.TotalUpload || delta.Download > math.MaxInt64-f.TotalDownload {
 		return bad
 	}
-	day := f.Daily[BeijingDateKey(delta.RecordedAt)]
-	nu := f.NodeUsage[delta.NodeName]
-	if delta.Upload > math.MaxInt64-day.Upload || delta.Download > math.MaxInt64-day.Download ||
-		(delta.NodeName != "" && (delta.Duration > math.MaxInt64-nu.DurationMs || delta.Upload > math.MaxInt64-nu.Upload || delta.Download > math.MaxInt64-nu.Download)) {
-		return bad
+	for _, base := range []*trafficFile{f, f.Subscriptions[delta.SubscriptionID]} {
+		if base == nil {
+			continue
+		}
+		day := base.Daily[BeijingDateKey(delta.RecordedAt)]
+		nu := base.NodeUsage[delta.NodeName]
+		if delta.Upload > math.MaxInt64-day.Upload || delta.Download > math.MaxInt64-day.Download ||
+			(delta.NodeName != "" && (delta.Duration > math.MaxInt64-nu.DurationMs || delta.Upload > math.MaxInt64-nu.Upload || delta.Download > math.MaxInt64-nu.Download)) {
+			return bad
+		}
 	}
-	applyTraffic(f, delta.Upload, delta.Download, delta.NodeName, delta.Duration, delta.RecordedAt)
+	applyUsageSample(f, delta.SubscriptionID, delta.Upload, delta.Download, delta.NodeName, delta.Duration, delta.RecordedAt)
 	s.sample = &delta
 	s.lastCheckpoint = delta.RecordedAt
 	s.dirty = true
 	return nil
 }
 
-func (s *TrafficStore) accumulateSample(up, down int64, node string, duration int64, now time.Time) {
-	if len(node) > 1024 {
+func (s *TrafficStore) accumulateSample(id string, up, down int64, node string, duration int64, now time.Time) {
+	if len(node) > 1024 || len(id) > 1024 {
 		s.mergeRequired = true
 		return
 	}
 	if s.sample == nil {
-		s.sample = &journalEntry{ID: s.cached.SampleID, NodeName: node}
-	} else if s.sample.NodeName != node || BeijingDateKey(s.sample.RecordedAt) != BeijingDateKey(now) {
+		s.sample = &journalEntry{ID: s.cached.SampleID, NodeName: node, SubscriptionID: id}
+	} else if s.sample.SubscriptionID != id || s.sample.NodeName != node || BeijingDateKey(s.sample.RecordedAt) != BeijingDateKey(now) {
 		// From here through the next successful checkpoint the in-memory
 		// totals include more than one bucket. Keep the prior delta on disk
 		// if that checkpoint fails, and retry with the full totals.

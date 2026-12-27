@@ -592,7 +592,7 @@ rules:
 	staged := before
 	staged.SubscriptionURL = target.URL + "/subscription?variant=other"
 	diskFailure := errors.New("settings storage unavailable")
-	if err = s.mihomo.reload(ctx, staged, nil, refreshSubscription, func() error { return diskFailure }); !errors.Is(err, diskFailure) {
+	if err = s.mihomo.reload(ctx, staged, refreshSubscription, func() error { return diskFailure }, nil); !errors.Is(err, diskFailure) {
 		t.Fatal("missed settings persistence failure", err)
 	}
 	if _, e := os.Stat(filepath.Join(s.mihomo.workDir(), subscriptionCacheName(staged.SubscriptionURL))); !errors.Is(e, os.ErrNotExist) {

@@ -48,6 +48,14 @@ describe('renderer page render keys', () => {
   it('ignores traffic-only snapshots on settings but tracks settings, diagnostics and updates', async () => {
     const snapshot = await createDevYouYuApi().getSnapshot();
     const baseKey = getSettingsRenderKey(snapshot);
+    for (const change of [
+      { routeEpoch: 9 },
+      { testEpoch: 11 },
+      { currentNode: '新节点' },
+      { subscriptionRevision: 99 }
+    ]) {
+      expect(getSettingsRenderKey({ ...snapshot, ...change })).not.toBe(baseKey);
+    }
 
     expect(
       getSettingsRenderKey({

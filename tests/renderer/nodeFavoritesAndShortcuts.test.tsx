@@ -261,6 +261,10 @@ describe('sidebar nav icons and node controls', () => {
     const krTab = regionTabs.find((tab) => tab.textContent?.startsWith('韩国'));
     expect(krTab?.textContent).toBe('韩国');
     await act(async () => krTab?.click());
+    expect(container.querySelectorAll('.node')).toHaveLength(0);
+    expect(favTab?.getAttribute('aria-pressed')).toBe('true');
+    expect(krTab?.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => favTab?.click());
     expect(container.querySelectorAll('.node')).toHaveLength(1);
     expect(container.querySelector('.node-list')?.textContent).toContain('韩国 首尔 01');
     expect(resolveNodeFlagCode('韩国 首尔 01')).toBe('KR');

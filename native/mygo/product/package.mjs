@@ -58,7 +58,7 @@ try {
   };
   const builtApp = join(here, '.cache/mac/YouYu.app');
   if (reuse) command('codesign', ['--verify', '--deep', '--strict', builtApp]);
-  buildDesktopWeb(res, verify, release);
+  await buildDesktopWeb(res, verify, release);
   const runtime = stageRuntime(res);
   const built = join(builtApp, 'Contents/Resources');
   if (reuse) copyFileSync(join(built, 'youyu-platform'), join(res, 'youyu-platform'));

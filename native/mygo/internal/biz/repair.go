@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
-	"slices"
+	"strings"
 	"time"
 )
 
@@ -23,6 +23,7 @@ func (s *Service) repairStep(stage, check string) {
 	s.repairState.Stage = stage
 	if check != "" {
 		s.repairState.Checks = append(s.repairState.Checks, check)
+		s.logs.journal.record(RuntimeEvent{ID: s.repairTrace, Category: "网络", Stage: "修复", Message: check})
 	}
 }
 
@@ -40,6 +41,10 @@ func (s *Service) repair(ctx context.Context, request *OperationRequest) (snap A
 	recovering, running, tunnel := s.recoveryNeeded, s.status == "running", s.tunnelActive
 	busy := s.installing || s.sleeping
 	previous, count := s.lastError, s.errorCount
+	s.repairTrace, _ = ctx.Value(eventContextKey{}).(string)
+	if s.repairTrace == "" {
+		s.repairTrace = randomHex(8)
+	}
 	s.repairState = RepairProgress{Stage: "检查代理状态"}
 	if request != nil {
 		s.repairState.RequestID = request.RequestID
@@ -50,6 +55,8 @@ func (s *Service) repair(ctx context.Context, request *OperationRequest) (snap A
 		return snap, errors.New("稍后再试")
 	}
 	issue := ClassifyDiagnosticIssue(previous)
+	rulesIssue := containsAny(strings.ToLower(previous), "规则集", "rule provider", "ruleset")
+	resolved := false
 	summary := "检查完成"
 	defer func() {
 		s.stateMu.Lock()
@@ -72,6 +79,7 @@ func (s *Service) repair(ctx context.Context, request *OperationRequest) (snap A
 			return
 		}
 		summary = "已完成断开"
+		resolved = issue == "system-proxy" || issue == "kernel"
 		s.repairStep("", "系统网络已恢复，保持未连接")
 	} else {
 		st, e := s.settings.Read()
@@ -83,6 +91,7 @@ func (s *Service) repair(ctx context.Context, request *OperationRequest) (snap A
 				return
 			}
 			s.repairStep("检查本机配置", "已检查系统代理残留")
+			resolved = issue == "system-proxy"
 		}
 		if !st.HasActiveSource() {
 			return snap, errors.New("请先添加订阅")
@@ -91,14 +100,14 @@ func (s *Service) repair(ctx context.Context, request *OperationRequest) (snap A
 			return
 		}
 		s.repairStep("检查订阅和规则", "内核文件校验通过")
-		if issue == "subscription" || !running && !s.hasLocalSource(st) {
+		if issue == "subscription" && !rulesIssue || !running && !s.hasLocalSource(st) {
 			if err = s.refreshLoadedSubscriptionLocked(ctx); err != nil {
 				if ctx.Err() != nil {
 					return snap, ctx.Err()
 				}
 				// Authentication failures must never be reported as a successful refresh.
 				if !running && st.ManualNodeLinks() == "" && st.LocalYAMLID() == "" && s.hasLocalSource(st) {
-					if _, e = s.mihomo.prepareConfiguration(ctx, st, nil, RuntimePorts{}, currentSubscription, nil, nil); e == nil {
+					if _, e = s.mihomo.prepareConfiguration(ctx, st, RuntimePorts{}, currentSubscription, nil, nil); e == nil {
 						s.repairStep("", "已验证上次保存的订阅，未覆盖缓存")
 					}
 				}
@@ -111,7 +120,7 @@ func (s *Service) repair(ctx context.Context, request *OperationRequest) (snap A
 			if readErr != nil {
 				return snap, readErr
 			}
-			if latest.EffectiveSourceKey() != st.EffectiveSourceKey() {
+			if subscriptionChanged(st, latest) {
 				return snap, context.Canceled
 			}
 			st = latest
@@ -120,18 +129,26 @@ func (s *Service) repair(ctx context.Context, request *OperationRequest) (snap A
 			s.stateMu.Unlock()
 			s.repairStep("检查运行环境", "当前订阅校验通过")
 			summary = "已重新验证订阅"
+			resolved = resolved || issue == "subscription" && !rulesIssue
 		} else if !running {
-			if _, err = s.mihomo.prepareConfiguration(ctx, st, nil, RuntimePorts{}, currentSubscription, nil, nil); err != nil {
+			if _, err = s.mihomo.prepareConfiguration(ctx, st, RuntimePorts{}, currentSubscription, nil, nil); err != nil {
 				return
 			}
-			s.repairStep("检查运行环境", "本机订阅和规则校验通过")
+			s.repairStep("检查运行环境", "本机订阅配置校验通过")
 		}
 		if st.RuleProfile == "ruleset" {
 			s.repairStep("检查智能规则", "")
 			if err = s.mihomo.repairRulesets(ctx, st.AdBlockEnabled, s.proxyURL()); err != nil {
 				return
 			}
-			s.repairStep("检查运行环境", "智能规则文件检查通过")
+			s.repairStep("检查运行环境", "内核已验证本机智能规则文件")
+			if rulesIssue {
+				if running {
+					s.repairStep("检查运行环境", "当前会话的规则集仍需重新连接后复核")
+				} else {
+					resolved = true
+				}
+			}
 		}
 		if !running {
 			if _, err = allocateStartupPorts(st.CustomMixedPort, st.AllowLan); err != nil {
@@ -149,7 +166,7 @@ func (s *Service) repair(ctx context.Context, request *OperationRequest) (snap A
 					s.repairStep("", "TUN 服务已就绪")
 				}
 			}
-			if previous != "" && issue != "subscription" && issue != "system-proxy" {
+			if previous != "" && !resolved {
 				summary = "本机检查完成"
 				s.repairStep("", "请连接后复测，原故障尚未确认恢复")
 			}
@@ -157,14 +174,17 @@ func (s *Service) repair(ctx context.Context, request *OperationRequest) (snap A
 			if err = s.repairSession(ctx, st, tunnel); err != nil {
 				return
 			}
-			summary = "连接复测通过"
+			summary = "本地端口访问测试通过"
+			resolved = resolved || issue == "kernel" || issue == "dns" || issue == "system-proxy" && st.SystemProxyEnabled
+			if issue == "network" {
+				s.repairStep("", "仅复测了通用测试地址，请重试原来失败的网站")
+			}
 		}
 	}
 	if err = ctx.Err(); err != nil {
 		return
 	}
 	s.stateMu.Lock()
-	resolved := recovering || issue == "subscription" || issue == "system-proxy" || running && slices.Contains([]string{"dns", "kernel", "network"}, issue)
 	if count == s.errorCount && previous == s.lastError && resolved {
 		s.lastError = ""
 	}
@@ -251,7 +271,7 @@ func (s *Service) repairSession(ctx context.Context, st AppSettings, tunnel bool
 	if err := s.testRepairRoute(ctx); err != nil {
 		return err
 	}
-	s.repairStep("", "已通过代理完成访问测试")
+	s.repairStep("", "已通过本地端口访问通用测试地址")
 	return nil
 }
 

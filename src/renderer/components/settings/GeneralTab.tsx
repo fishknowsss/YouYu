@@ -1,3 +1,4 @@
+import { ConfigBackup } from './ConfigBackup';
 import { useEffect, useId, useRef } from 'react';
 import type {
   AppSettingsInput,
@@ -213,6 +214,7 @@ export function GeneralTab({
           onCheckUpdate={onCheckUpdate}
           onInstallUpdate={onInstallUpdate}
         />
+        <ConfigBackup busy={busy} stopped={snapshot.status === 'stopped'} />
         <button
           type="button"
           className="secondary-button settings-footer-action settings-action-reset"

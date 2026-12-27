@@ -125,6 +125,7 @@ func copyCloudSubscriptionToLocal(st AppSettings, cloudURL, cloudRuleProfile str
 			next.RuleProfile = cloudRuleProfile
 		}
 	}
+	switchSubscriptionPreferences(st, &next)
 	next = normalizeSettings(next, currentSettingsVersion)
 	return next, !settingsEqual(st, next)
 }
@@ -154,7 +155,7 @@ func (s *Service) migrateLegacyCloudSubscription(st AppSettings) (AppSettings, b
 		return st, false
 	}
 	cloudActive, cloudURL, cloudRuleProfile, foundCloudFiles := readLegacyCloudState(s.opts.DataDir)
-	legacySettingsRemote := s.settings.consumeLegacyRemoteSubscriptionURL()
+	legacySettingsRemote := s.settings.legacyRemoteURL()
 	if legacySettingsRemote != "" && validateExternalURL(legacySettingsRemote) != nil {
 		legacySettingsRemote = ""
 	}
@@ -186,10 +187,15 @@ func (s *Service) migrateLegacyCloudSubscription(st AppSettings) (AppSettings, b
 			s.logs.Append("订阅已满，保留原云端订阅，下次启动重试")
 			return st, false
 		}
-		if changed {
-			copied = true
+		if changed || legacySettingsRemote != "" {
+			copied = changed
 			s.settings.mu.Lock()
+			s.settings.legacyRemoteSubURL = ""
+			s.settings.pendingSave = true
 			err := s.settings.storeUpgradeLocked(next)
+			if err != nil {
+				s.settings.legacyRemoteSubURL = legacySettingsRemote
+			}
 			s.settings.mu.Unlock()
 			if err != nil {
 				s.logs.Append("原云端订阅暂未保存，将在下次启动重试")

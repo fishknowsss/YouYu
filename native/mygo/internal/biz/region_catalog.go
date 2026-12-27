@@ -272,22 +272,16 @@ func MatchNodeRegion(name string) RegionMatch {
 	return RegionMatch{Group: "other"}
 }
 
-func ResolveNodeSelectionPolicy(cfg *RemoteControlConfig) NodeSelectionPolicy {
-	region := "jp"
-	fallback := "global"
-	if cfg != nil {
-		switch cfg.PreferredRegion {
-		case "auto", "jp", "hk", "tw", "sg", "us", "kr":
-			region = cfg.PreferredRegion
-		}
-		if cfg.RegionFallback == "strict" || cfg.RegionFallback == "global" {
-			fallback = cfg.RegionFallback
+func validAutoRegion(key string) bool {
+	if key == "" {
+		return true
+	}
+	for _, region := range regionByCode {
+		if region.PreferredKey == key {
+			return true
 		}
 	}
-	if region == "auto" {
-		fallback = "global"
-	}
-	return NodeSelectionPolicy{PreferredRegion: region, RegionFallback: fallback}
+	return false
 }
 
 func IsNodeInPreferredRegion(name, region string) bool {

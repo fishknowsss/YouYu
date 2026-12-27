@@ -3,22 +3,48 @@ import { getEffectiveSubscriptionSourceKey } from '../shared/subscription';
 
 export type Measurement = Pick<ProxyNode, 'testState' | 'delay' | 'unstable'>;
 
-export function measurementScope(s: AppSnapshot) {
+export function nodeScope(s: AppSnapshot) {
   return JSON.stringify([
     s.status,
     s.activeSubscriptionId,
     getEffectiveSubscriptionSourceKey(s),
     s.subscriptionRevision,
     s.network?.mixedPort,
-    s.features.delayTestTarget,
-    s.features.delayTestTimeoutMs
+    s.testEpoch ?? 0,
+    s.features.tunEnabled,
+    s.features.allowLan,
+    s.features.ipv6Enabled,
+    s.features.dnsEnhanced,
+    s.features.dnsSystemFallback,
+    s.features.snifferEnabled
   ]);
 }
 
-export function completedMeasurements(nodes: ProxyNode[]) {
+export function measurementScope(s: AppSnapshot) {
+  return JSON.stringify([nodeScope(s), s.features.delayTestTarget, s.features.delayTestTimeoutMs]);
+}
+
+export function routeScope(s: AppSnapshot) {
+  return JSON.stringify([
+    s.routeEpoch ?? 0,
+    s.currentNode,
+    s.mode,
+    s.strategy,
+    s.ruleProfile,
+    s.userRules,
+    s.features.systemProxyEnabled,
+    s.features.adBlockEnabled ?? true,
+    s.features.strictRouteEnabled,
+    s.features.aiExit,
+    s.features.aiNode
+  ]);
+}
+
+export function completedMeasurements(nodes: ProxyNode[], targets?: ReadonlySet<string>) {
   const done = new Map<string, Measurement>();
   for (const node of nodes) {
-    if (node.testState === 'tested' || node.testState === 'failed') done.set(node.name, node);
+    if ((!targets || targets.has(node.name)) && (node.testState === 'tested' || node.testState === 'failed'))
+      done.set(node.name, node);
   }
   return done;
 }

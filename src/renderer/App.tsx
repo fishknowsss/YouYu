@@ -128,6 +128,7 @@ export function App({
             busyLabel={controller.busyLabel}
             message={controller.settingsMessage}
             activeTab={controller.settingsTab}
+            takeNodeDraft={controller.takeNodeDraft}
             subscriptionFocusNonce={controller.subscriptionFocusNonce}
             subscriptionFocusKind={controller.subscriptionFocusKind}
             onTabChange={controller.setSettingsTab}
@@ -140,6 +141,7 @@ export function App({
             onExportDiagnostics={controller.exportDiagnostics}
             onSetOpenAtLogin={controller.setOpenAtLogin}
             onSaveSubscriptionProfile={controller.saveSubscriptionProfile}
+            onRestoreSubscription={controller.restoreSubscription}
             onSelectSubscriptionProfile={controller.selectSubscriptionProfile}
             onDeleteSubscriptionProfile={controller.deleteSubscriptionProfile}
             onRemoveUserRule={controller.removeSettingsUserRule}

@@ -197,6 +197,7 @@ try {
         '-trimpath',
         '-run',
         '^TestYouYu',
+        './component/fakeip',
         './hub/route',
         './tunnel',
         './tunnel/statistic',

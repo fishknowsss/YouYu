@@ -335,7 +335,18 @@ rules:
   assert.equal(routedConfig['interface-name'], 'en0');
   assert.notEqual(routedConfig.tun?.enable, true);
   assert.equal((await call('getSnapshot')).status, 'running');
-  assert(tunnelSteps.includes('start') && tunnelSteps.includes('status'));
+  // A lost tunnel must recover without another snapshot or wake event.
+  const beforeFailure = tunnelSteps.length;
+  tunnelOwned = false;
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline && (!tunnelOwned || tunnelSteps.at(-1) !== 'status')) await delay(25);
+  assert.equal(tunnelOwned, true);
+  assert.deepEqual(
+    tunnelSteps.slice(beforeFailure).filter((op) => op !== 'stop'),
+    ['status', 'start', 'status']
+  );
+  assert.equal(Number(await readFile(ownershipFile, 'utf8')), proxyPort);
+  console.log('后台 TUN 故障恢复通过，未读取快照或触发唤醒。');
 
   // Phase 4: Cross-NIC hot switch (Wi-Fi en0 -> USB Ethernet en9) while TUN is active.
   const authorizations = () => tunnelSteps.filter((op) => op === 'authorize').length;
@@ -430,6 +441,8 @@ rules:
     '产品服务验收通过：纯本机运行、Mihomo 启停、选节点、代理转发、切网及唤醒恢复、诊断和重开。系统事件与网络写入使用隔离替身。'
   );
 } catch (error) {
+  console.error(error);
+  if (child?.exitCode === null && tunnelOwned) await call('stop').catch(console.error);
   console.error((await readFile(join(dir, 'validation.log'), 'utf8').catch(() => '')).slice(-1500));
   throw error;
 } finally {

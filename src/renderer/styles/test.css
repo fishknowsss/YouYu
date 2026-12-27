@@ -59,6 +59,10 @@
   --pill-ok-bg: #244638;
   --pill-err-bg: var(--danger-soft);
 }
+.test-workspace .workspace-header-copy p {
+  min-width: 0;
+  overflow: hidden;
+}
 .test-header-node {
   gap: 6px;
   min-width: 0;
@@ -78,7 +82,7 @@
   gap: 8px;
 }
 .test-summary {
-  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.3fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1.65fr);
   gap: 6px;
 }
 .test-summary-item,
@@ -91,8 +95,9 @@
 }
 .test-summary-item {
   height: 28px;
-  gap: 6px;
-  padding: 0 9px;
+  gap: 4px;
+  padding: 0 6px;
+  white-space: nowrap;
 }
 :is(.test-summary-item, .test-detail-strip) span {
   color: var(--muted);

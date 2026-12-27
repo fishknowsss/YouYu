@@ -261,6 +261,10 @@ func strategiesFromProxies(proxies map[string]mihomoProxyItem, sel mihomoProxyIt
 				}
 			}
 			active = selected == tgt || selected == legacyAutoTarget
+			if selected == favoriteGroup && proxies[favoriteGroup].Hidden {
+				item = proxies[favoriteGroup]
+				active = true
+			}
 		}
 		out = append(out, StrategyGroup{
 			Key:    key,
@@ -317,23 +321,27 @@ func (m *MihomoProcess) fullCurrentNode(ctx context.Context) (string, error) {
 }
 
 func (m *MihomoProcess) sampledNode(selected map[string]string) string {
-	return m.usageNode(len(selected), func(n string) (string, bool) { child, ok := selected[n]; return child, ok })
+	return usageLeaf(m.sampledRoute(selected))
+}
+
+func (m *MihomoProcess) sampledRoute(selected map[string]string) string {
+	return m.selectedRoute(len(selected), func(n string) (string, bool) { child, ok := selected[n]; return child, ok })
 }
 
 func (m *MihomoProcess) groupUsageNode(groups map[string]mihomoProxyItem) string {
-	return m.usageNode(len(groups), func(n string) (string, bool) { item, ok := groups[n]; return item.Now, ok })
+	return usageLeaf(m.selectedRoute(len(groups), func(n string) (string, bool) { item, ok := groups[n]; return item.Now, ok }))
 }
 
 // A chooser can display its first available row when a group has no
 // current child. That row is not evidence that it carried any traffic.
-func (m *MihomoProcess) usageNode(depth int, child func(string) (string, bool)) string {
+func (m *MihomoProcess) selectedRoute(depth int, child func(string) (string, bool)) string {
 	m.mu.Lock()
 	mode := m.liveMode
 	m.mu.Unlock()
 	root := SelectorName
 	switch mode {
 	case "direct":
-		return ""
+		return "DIRECT"
 	case "global":
 		root = "GLOBAL"
 	default:
@@ -346,7 +354,10 @@ func (m *MihomoProcess) usageNode(depth int, child func(string) (string, bool)) 
 			}
 		}
 	}
-	name := followSelection(root, depth, child)
+	return followSelection(root, depth, child)
+}
+
+func usageLeaf(name string) string {
 	if name == "DIRECT" || strategyTargetSet[name] {
 		return ""
 	}

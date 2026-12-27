@@ -1,10 +1,9 @@
 import { memo, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { AppSnapshot, UserRule, UserRuleInput } from '../../shared/ipc';
-import { getEffectiveSubscriptionSourceKey } from '../../shared/subscription';
 import { getActionErrorMessage } from '../appActions';
 import { ActiveConnectionsView, CONNECTIONS_WINDOW_THRESHOLD } from '../components/connections/ActiveConnectionsView';
 import { CustomRulesView } from '../components/connections/CustomRulesView';
-import { KernelToolsDialog } from '../components/settings/KernelToolsDialog';
+import { KernelToolsDialog, ruleTestScope } from '../components/settings/KernelToolsDialog';
 import {
   deriveRuleInputForConnection,
   filterConnections,
@@ -13,6 +12,7 @@ import {
   formatUserRuleAction,
   formatUserRuleType,
   ruleMatchKey,
+  ruleScope,
   subTabOptions,
   validateUserRuleInput,
   type ConnectionFilter,
@@ -42,13 +42,9 @@ export const Connections = memo(ConnectionsView, (prev, next) => {
   const a = prev.snapshot,
     b = next.snapshot;
   return (
-    a.status === b.status &&
     a.runtime.activeConnections === b.runtime.activeConnections &&
     a.userRules === b.userRules &&
-    a.subscriptionRevision === b.subscriptionRevision &&
-    a.activeSubscriptionId === b.activeSubscriptionId &&
-    a.network?.mixedPort === b.network?.mixedPort &&
-    getEffectiveSubscriptionSourceKey(a) === getEffectiveSubscriptionSourceKey(b) &&
+    (a === b || ruleTestScope(a) === ruleTestScope(b)) &&
     prev.onAddUserRule === next.onAddUserRule &&
     prev.onRemoveUserRule === next.onRemoveUserRule
   );
@@ -72,6 +68,7 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
   const [ruleChanges, setRuleChanges] = useState(new Map<string, UserRuleInput['action']>());
   const [removingRuleIds, setRemovingRuleIds] = useState<Set<string>>(() => new Set());
   const [localRules, setLocalRules] = useState<UserRule[] | null>(null);
+  const [undo, setUndo] = useState<{ key: string; old?: UserRule; action: UserRuleInput['action'] }>();
   const [statusMessage, setStatusMessage] = useState('');
   const [statusTone, setStatusTone] = useState<'info' | 'error'>('error');
   const [ruleTesterOpen, setRuleTesterOpen] = useState(false);
@@ -99,10 +96,11 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
 
   const flashStatus = useCallback((text: string, tone: 'info' | 'error') => {
     window.clearTimeout(statusTimerRef.current);
+    setUndo(undefined);
     setStatusTone(tone);
     setStatusMessage(text);
     if (tone === 'info' && text) {
-      statusTimerRef.current = window.setTimeout(() => setStatusMessage(''), 2600);
+      statusTimerRef.current = window.setTimeout(() => setStatusMessage(''), 5000);
     }
   }, []);
 
@@ -165,12 +163,17 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
 
   async function handleQuickRule(input: UserRuleInput) {
     const key = ruleMatchKey(input);
-    if (pendingRules.current.has(key)) return;
+    const old = matchedRules.get(key);
+    if (pendingRules.current.has(key) || old?.action === input.action) return;
     pendingRules.current.set(key, input.action);
     setRuleChanges(new Map(pendingRules.current));
     try {
       setStatusMessage('');
       if (!(await saveRule(input))) flashStatus('保存规则失败，请稍后重试', 'error');
+      else {
+        flashStatus(`${ruleScope(input)} 已设为${formatUserRuleAction(input.action)}`, 'info');
+        setUndo({ key, old, action: input.action });
+      }
     } catch (error) {
       flashStatus(getActionErrorMessage(error), 'error');
     } finally {
@@ -202,6 +205,21 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
     }
   }
 
+  async function undoLast() {
+    if (!undo) return;
+    const current = matchedRules.get(undo.key);
+    if (!current || current.action !== undo.action) return;
+    setUndo(undefined);
+    if (!undo.old) return handleRemoveRule(current);
+    const { type, value, action } = undo.old;
+    try {
+      if (!(await saveRule({ type, value, action }))) throw new Error('撤销失败');
+      flashStatus('已恢复原规则', 'info');
+    } catch (error) {
+      flashStatus(getActionErrorMessage(error), 'error');
+    }
+  }
+
   const activeCount = !running ? 0 : frame.at ? connections.length : snapshot.runtime.activeConnections;
   const hasFilters = Boolean(deferredQuery.trim()) || filter !== 'all';
   const statusText = pollError || pollNotice || statusMessage;
@@ -216,6 +234,11 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
       aria-atomic="true"
     >
       {statusText}
+      {undo && !statusIsError && statusText === statusMessage && matchedRules.get(undo.key)?.action === undo.action && (
+        <button type="button" className="settings-inline-copy" onClick={() => void undoLast()}>
+          撤销
+        </button>
+      )}
     </span>
   );
 
@@ -332,11 +355,17 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
         >
           {activeSubTab === 'active' ? (
             <ActiveConnectionsView
+              key={JSON.stringify([
+                snapshot.activeSubscriptionId,
+                snapshot.subscriptionRevision,
+                snapshot.network?.mixedPort,
+                snapshot.status
+              ])}
               running={running}
               frame={frame}
               visibleConnections={visibleConnections}
               pollError={pollError}
-              closingAll={closingAll}
+              closingAll={closingAll || !!pollNotice}
               filter={filter}
               deferredQuery={deferredQuery}
               matchedRules={matchedRules}

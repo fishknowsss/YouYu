@@ -31,6 +31,7 @@ type diagnosticEntry struct {
 }
 
 type DiagnosticLogBuffer struct {
+	journal  *eventJournal
 	mu       sync.Mutex
 	capacity int
 	entries  []*diagnosticEntry
@@ -85,6 +86,9 @@ func (b *DiagnosticLogBuffer) AppendAt(input string, at time.Time) {
 			return
 		}
 		break
+	}
+	if b.journal != nil {
+		b.journal.record(RuntimeEvent{At: at.UTC().Format(time.RFC3339Nano), Level: parseKernelLogLevel(exportMsg), Category: eventCategory(exportMsg), Stage: "运行", Message: exportMsg})
 	}
 	var entry *diagnosticEntry
 	if len(b.entries) == b.capacity {
@@ -171,6 +175,12 @@ var (
 	reMihomoWarnLvl     = regexp.MustCompile(`(?i)level=(?:warning|error)`)
 	reMihomoDial        = regexp.MustCompile(`(?i)\[(TCP|UDP)\]\s+dial`)
 	reMihomoDest        = regexp.MustCompile(`-->\s+(\[[^\]]+\]|[^:\s]+)(?::\d+)?(?:\s|$)`)
+	reExportHost        = regexp.MustCompile(`(?i)\b(?:[a-z0-9_-]+\.)+[a-z][a-z0-9-]{1,62}\b`)
+	reExportSelector    = regexp.MustCompile(`(?i)(\busing\s+)[^\r\n]+|\bdial\s+[^"\r\n]*?\s+\(match\s+`)
+	reExportSource      = regexp.MustCompile(`(?i)(\[(?:tcp|udp)\]\s+(?:dial\s+)?)[^\r\n]*?(\s+-->|"?$)`)
+	reExportRuleInfo    = regexp.MustCompile(`(?i)(\bmatch\s+[a-z0-9_-]+\()[^\r\n]*?(\)\s+using\s+|"?$)`)
+	reExportProvider    = regexp.MustCompile(`(?i)(\b(?:start initial(?: compatible)?|(?:initial|parse) (?:proxy|rule)) provider\s+|\[provider\]\s+)[^\r\n]*?( (?:pull |read bundle file )?error:|'s content | not updated | extract successful |"?$)`)
+	reExportDNS         = regexp.MustCompile(`(?i)(\[dns\]\s+(?:resolve |cache hit |hijack |system dns update |truncated reply )?)[^\r\n]*?( error:|"?$)`)
 	reExportMihomoArrow = regexp.MustCompile(`(-->\s*)(?:\[[^\]]+\]|[^\s"'()]+)(?::\d+)?`)
 	reExportMatchRule   = regexp.MustCompile(`(?i)(\(match\s+(?:Domain(?:Suffix|Keyword|Wildcard|Regex)?|IPCIDR6?)/)[^)\s]+(\))`)
 	reExportNetIO       = regexp.MustCompile(`(?i)\b((?:read|write)\s+(?:tcp|udp)[46]?\s+)(?:\[[^\]]+\]|[^\s:]+):\d+->(?:\[[^\]]+\]|[^\s:]+):\d+`)
@@ -298,10 +308,33 @@ func RedactDiagnosticText(input string) string {
 
 func redactExportDiagnosticText(input string) string {
 	s := RedactDiagnosticText(input)
+	if strings.Contains(s, ".") {
+		s = reExportHost.ReplaceAllString(s, "[已隐藏域名]")
+	}
+	lower := strings.ToLower(s)
+	// Kernel fields may contain bare hostnames, process names, UIDs and
+	// arbitrary subscription labels that are not recognizable as addresses.
+	if strings.Contains(lower, "[tcp]") || strings.Contains(lower, "[udp]") {
+		s = reExportSource.ReplaceAllString(s, "${1}[已隐藏来源]${2}")
+		s = reExportRuleInfo.ReplaceAllString(s, "${1}[已隐藏规则]${2}")
+	}
+	if strings.Contains(lower, "provider") {
+		s = reExportProvider.ReplaceAllString(s, "${1}[已隐藏名称]${2}")
+	}
+	if strings.Contains(lower, "[dns]") {
+		s = reExportDNS.ReplaceAllString(s, "${1}[已隐藏查询]${2}")
+	}
+	if strings.Contains(lower, "using ") || strings.Contains(lower, "(match ") {
+		s = reExportSelector.ReplaceAllStringFunc(s, func(v string) string {
+			if strings.HasPrefix(strings.ToLower(v), "dial ") {
+				return "dial [已隐藏节点] (match "
+			}
+			return "using [已隐藏线路]"
+		})
+	}
 	if strings.Contains(s, "-->") {
 		s = reExportMihomoArrow.ReplaceAllString(s, "${1}[已隐藏目标]")
 	}
-	lower := strings.ToLower(s)
 	if strings.Contains(lower, "(match ") {
 		s = reExportMatchRule.ReplaceAllString(s, "${1}[已隐藏规则]${2}")
 		lower = strings.ToLower(s)

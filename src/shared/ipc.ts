@@ -75,7 +75,11 @@ export type ActiveConnection = {
   start: string;
 };
 
+export type ConnectionCounters = { id: string; up: number; down: number };
 export type ConnectionsSnapshot = {
+  cursor?: `conn-${string}`;
+  basedOn?: string;
+  counters?: ConnectionCounters[];
   totalCount?: number;
   uploadTotal: number;
   downloadTotal: number;
@@ -109,6 +113,9 @@ export type DesktopPetState =
   | 'rewardObserve';
 
 export type ProxyNode = {
+  delayCheckedAt?: string;
+  bandwidthMbps?: number;
+  bandwidthCheckedAt?: string;
   name: string;
   delay?: number;
   active?: boolean;
@@ -160,6 +167,7 @@ export type RuntimeStats = {
 };
 
 export type NetworkOverview = {
+  exits?: ServiceExit[];
   checkingExit?: boolean;
   publicIP?: string;
   region?: string;
@@ -249,6 +257,7 @@ export type RepairProgress = {
 };
 
 export type AppDiagnostics = {
+  recordingUntil?: number;
   repair?: RepairProgress;
   lastError?: string;
   logs: string[];
@@ -294,6 +303,7 @@ export type RuleMatchInput = {
 };
 
 export type RuleMatchResult = {
+  inferred?: boolean;
   target: string;
   mode: MihomoMode;
   ruleProfile: RuleProfile;
@@ -333,7 +343,13 @@ export type AppUpdateSnapshot = {
   failureKind?: AppUpdateFailureKind;
 };
 
+export type AIExit = 'auto' | 'follow' | 'fixed';
 export type FeatureSettings = {
+  autoRegion?: string;
+  autoFavoritesOnly?: boolean;
+  autoFailover?: boolean;
+  aiExit?: AIExit;
+  aiNode?: string;
   systemProxyEnabled: boolean;
   adBlockEnabled?: boolean;
   dnsEnhanced: boolean;
@@ -377,6 +393,11 @@ export type NodeTestProgress = OperationRequest & { changes: NodeTestChange[] };
 export type ConnectivityProgress = OperationRequest & { result: ConnectivityResult };
 
 export type AppSnapshot = {
+  testEpoch?: number;
+  routeEpoch?: number;
+  delayBatchId?: string;
+  subscriptionDiff?: SubscriptionDiff;
+  subscriptionTraffic?: PersistentTrafficStats;
   status: AppStatus;
   currentNode: string;
   nodes: ProxyNode[];
@@ -408,7 +429,9 @@ export type AppSnapshot = {
   diagnostics: AppDiagnostics;
 };
 
-export type AppSnapshotPatch = Partial<Pick<AppSnapshot, 'traffic' | 'runtime' | 'update'>>;
+export type AppSnapshotPatch = Partial<
+  Pick<AppSnapshot, 'traffic' | 'subscriptionTraffic' | 'activeSubscriptionId' | 'runtime' | 'update'>
+>;
 
 export type NodeDelayResult = {
   name: string;
@@ -430,12 +453,15 @@ export type NodeBandwidthResult = {
 };
 
 export type TestTask = {
+  targets?: string[];
   requestId: string;
   target: string;
   startedAt: number;
 };
 
 export type TestSession = {
+  testEpoch?: number;
+  routeEpoch?: number;
   running?: TestTask[];
   sites?: ConnectivityResult[];
   bandwidth?: Record<string, NodeBandwidthResult>;
@@ -443,6 +469,13 @@ export type TestSession = {
 };
 
 export type YouYuApi = {
+  restoreSubscription: (id: string, request?: OperationRequest) => Promise<AppSnapshot>;
+  getRuntimeLogs: () => Promise<RuntimeEvent[]>;
+  recordDiagnostics: (enabled: boolean) => Promise<number>;
+  exportBackup: (password: string) => Promise<boolean>;
+  previewBackup: (password: string, rollback?: boolean) => Promise<BackupPreview>;
+  restoreBackup: (token: string) => Promise<AppSnapshot>;
+
   getTestSession: (kind: 'sites' | 'bandwidth' | 'delays') => Promise<TestSession>;
   getSnapshot: () => Promise<AppSnapshot>;
   onSnapshotUpdated: (listener: (snapshot: AppSnapshot) => void) => () => void;
@@ -461,7 +494,11 @@ export type YouYuApi = {
     request?: OperationRequest
   ) => Promise<NodeBandwidthResult>;
   testNode: (name: string, request?: OperationRequest) => Promise<NodeDelayResult>;
-  testAllNodes: (request?: OperationRequest, onProgress?: (changes: NodeTestChange[]) => void) => Promise<AppSnapshot>;
+  testAllNodes: (
+    request?: OperationRequest,
+    onProgress?: (changes: NodeTestChange[]) => void,
+    targets?: string[]
+  ) => Promise<AppSnapshot>;
   cancelNodeTests: () => Promise<AppSnapshot>;
   testConnectivity: (key: ConnectivityServiceKey, request?: OperationRequest) => Promise<ConnectivityResult>;
   testAllConnectivity: (
@@ -470,7 +507,8 @@ export type YouYuApi = {
   ) => Promise<ConnectivityResult[]>;
   closeConnections: () => Promise<AppSnapshot>;
   getThroughput: () => Promise<RateSample[]>;
-  getConnections: (view?: 'preview') => Promise<ConnectionsSnapshot>;
+  getRuleDomain: (host: string) => Promise<string>;
+  getConnections: (view?: 'preview' | `conn-${string}`) => Promise<ConnectionsSnapshot>;
   closeConnection: (id: string) => Promise<boolean>;
   toggleFavoriteNode: (name: string) => Promise<AppSnapshot>;
   addUserRule: (input: UserRuleInput) => Promise<AppSnapshot>;
@@ -500,6 +538,13 @@ export type BusinessApi = Omit<YouYuApi, 'onSnapshotUpdated' | 'onSnapshotPatch'
 // Only methods returning a snapshot can supersede a state read. Keep the
 // reply kind tied to the public API so new operations can't silently block it.
 export const businessOperations = {
+  restoreSubscription: 'snapshot',
+  getRuntimeLogs: 'result',
+  recordDiagnostics: 'result',
+  exportBackup: 'result',
+  previewBackup: 'result',
+  restoreBackup: 'snapshot',
+
   start: 'snapshot',
   stop: 'snapshot',
   getSnapshot: 'snapshot',
@@ -519,6 +564,7 @@ export const businessOperations = {
   closeConnections: 'snapshot',
   getThroughput: 'result',
   getConnections: 'result',
+  getRuleDomain: 'result',
   closeConnection: 'result',
   toggleFavoriteNode: 'snapshot',
   addUserRule: 'snapshot',
@@ -539,4 +585,44 @@ export const businessOperations = {
   installUpdate: 'snapshot'
 } as const satisfies {
   [K in keyof BusinessApi]: Awaited<ReturnType<BusinessApi[K]>> extends AppSnapshot ? 'snapshot' : 'result';
+};
+
+export type SubscriptionDiff = {
+  added: string[];
+  removed: string[];
+  previousNode?: string;
+  currentNode?: string;
+  updatedAt?: string;
+  canRestore: boolean;
+  pending?: boolean;
+};
+
+export type ServiceExit = {
+  service: string;
+  node: string;
+};
+
+export type RuntimeEvent = {
+  id: string;
+  at: string;
+  level: string;
+  category: string;
+  stage: string;
+  message: string;
+  before?: string;
+  after?: string;
+  reason?: string;
+  error?: string;
+  durationMs?: number;
+  attempt?: number;
+  outcome?: string;
+};
+
+export type BackupPreview = {
+  token?: string;
+  createdAt?: string;
+  profiles: number;
+  rules: number;
+  favorites: number;
+  canceled: boolean;
 };

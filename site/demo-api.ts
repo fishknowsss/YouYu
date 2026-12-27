@@ -4,6 +4,8 @@ import type {
   AppSnapshotPatch,
   ConnectivityResult,
   ConnectivityServiceKey,
+  NodeBandwidthResult,
+  TestTask,
   KernelLogEntry,
   KernelLogLevel,
   MihomoMode,
@@ -18,6 +20,7 @@ import type {
   UserRuleInput,
   YouYuApi
 } from '../src/shared/ipc';
+import { measurementScope, nodeScope, routeScope } from '../src/renderer/nodeMeasurements';
 import { connectivityServices } from '../src/shared/connectivity';
 import { matchRegion, type RegionGroupKey } from '../src/shared/regionCatalog';
 import { updateInstallingMessage } from '../src/shared/updateProgress';
@@ -113,7 +116,10 @@ export function createDevYouYuApi(
     }
   ];
 
-  let activeBatch: string | undefined;
+  let activeBatch: TestTask | undefined;
+  let activeBandwidth: TestTask | undefined;
+  const siteResults = new Map<ConnectivityServiceKey, ConnectivityResult>();
+  const bandwidth = new Map<string, NodeBandwidthResult>();
   let snapshot: AppSnapshot = {
     status: 'stopped',
     currentNode: '自动节点',
@@ -134,7 +140,11 @@ export function createDevYouYuApi(
       strictRouteEnabled: true,
       allowLan: false,
       customMixedPort: 0,
-      closeConnectionsOnNodeSwitch: true,
+      closeConnectionsOnNodeSwitch: false,
+      autoFailover: true,
+      autoFavoritesOnly: false,
+      autoRegion: '',
+      aiExit: 'auto',
       autoConnectOnLaunch: false,
       desktopPetEnabled: true,
       closeBehavior: 'tray',
@@ -202,24 +212,33 @@ export function createDevYouYuApi(
 
   function withNodes(currentNode = snapshot.currentNode, favoriteNodes = snapshot.favoriteNodes): ProxyNode[] {
     const favorites = new Set(favoriteNodes);
-    return baseNodes.map((node) => ({
+    return (snapshot.nodes.length ? snapshot.nodes : baseNodes).map((node) => ({
       ...node,
       active: node.name === currentNode,
       favorite: favorites.has(node.name)
     }));
   }
 
+  const snapshots = new Set<(value: AppSnapshot) => void>();
+  function demoAI(name: string, features: AppSnapshot['features'] = snapshot.features) {
+    if (features.aiExit === 'fixed' && features.aiNode) return features.aiNode;
+    if (features.aiExit === 'follow') return name;
+    return isDemoAIRestricted(name) ? '日本 01' : name;
+  }
   function publish(next: Partial<AppSnapshot>): AppSnapshot {
-    if (
-      (next.status && next.status !== 'running') ||
-      (next.activeSubscriptionId && next.activeSubscriptionId !== snapshot.activeSubscriptionId) ||
-      (next.subscriptionUrl !== undefined && next.subscriptionUrl !== snapshot.subscriptionUrl)
-    )
-      activeBatch = undefined;
-    snapshot = {
-      ...snapshot,
-      ...next
-    };
+    const previous = snapshot;
+    snapshot = { ...snapshot, ...next };
+    if (measurementScope(previous) !== measurementScope(snapshot)) activeBatch = undefined;
+    const newNetwork = nodeScope(previous) !== nodeScope(snapshot);
+    if (newNetwork || routeScope(previous) !== routeScope(snapshot)) {
+      siteResults.clear();
+      if (newNetwork) {
+        bandwidth.clear();
+        snapshot.testEpoch = (previous.testEpoch ?? 0) + 1;
+      } else bandwidth.delete('');
+      if (newNetwork || !activeBandwidth?.target) activeBandwidth = undefined;
+      snapshot.routeEpoch = (previous.routeEpoch ?? 0) + 1;
+    }
     return structuredClone(snapshot);
   }
 
@@ -268,6 +287,10 @@ export function createDevYouYuApi(
     };
     return {
       checkingExit: false,
+      exits: [
+        { service: 'AI', node: demoAI(nodeName, featuresOverride) },
+        { service: 'GitHub 下载', node: '新加坡 01' }
+      ].filter((item) => item.node !== nodeName),
       publicIP: exit.publicIP,
       region: exit.region,
       colo: exit.colo,
@@ -283,7 +306,12 @@ export function createDevYouYuApi(
     demoConnections = [];
     return {
       status: 'stopped',
-      nodes: [],
+      nodes: snapshot.nodes.map((node) => ({
+        ...node,
+        delayCheckedAt: node.delayCheckedAt ?? (node.delay ? new Date().toISOString() : undefined),
+        bandwidthMbps: bandwidth.get(node.name)?.mbps ?? node.bandwidthMbps,
+        bandwidthCheckedAt: bandwidth.has(node.name) ? new Date().toISOString() : node.bandwidthCheckedAt
+      })),
       nodeHealth: createDevNodeHealth(snapshot.currentNode),
       runtime: {
         activeConnections: 0,
@@ -345,8 +373,11 @@ export function createDevYouYuApi(
     async getSnapshot() {
       return structuredClone(snapshot);
     },
-    onSnapshotUpdated() {
-      return () => undefined;
+    onSnapshotUpdated(listener) {
+      snapshots.add(listener);
+      return () => {
+        snapshots.delete(listener);
+      };
     },
     onSnapshotPatch(listener) {
       patchListeners.add(listener);
@@ -366,8 +397,15 @@ export function createDevYouYuApi(
     async stop() {
       return publish(stoppedState());
     },
-    async getTestSession() {
-      return {};
+    async getTestSession(kind) {
+      const task = kind === 'bandwidth' ? activeBandwidth : kind === 'delays' ? activeBatch : undefined;
+      return structuredClone({
+        testEpoch: snapshot.testEpoch,
+        routeEpoch: snapshot.routeEpoch,
+        running: task ? [task] : undefined,
+        sites: kind === 'sites' ? [...siteResults.values()] : undefined,
+        bandwidth: kind === 'bandwidth' ? Object.fromEntries(bandwidth) : undefined
+      });
     },
     async getRepairProgress() {
       return { stage: '检查本机配置', checks: [] };
@@ -378,13 +416,13 @@ export function createDevYouYuApi(
     },
     async selectNode(name) {
       if (snapshot.status === 'running') {
-        const restricted = isDemoAIRestricted(name);
+        const ai = demoAI(name);
         demoConnections = demoConnections.map((conn) => {
           if (conn.chains[0] === 'DIRECT') return conn;
           if (conn.rulePayload === 'OpenAI' || conn.host.includes('chatgpt.com')) {
             return {
               ...conn,
-              chains: restricted ? ['日本 01', 'AI 自动避坑', 'AI'] : [name, '节点选择', 'AI']
+              chains: ai !== name ? [ai, 'AI'] : [name, '节点选择', 'AI']
             };
           }
           return { ...conn, chains: [name, '节点选择'] };
@@ -427,17 +465,26 @@ export function createDevYouYuApi(
     async setMode(mode: MihomoMode) {
       return publish({ mode });
     },
-    async testNodeBandwidth(target, duration = 4) {
-      const nodeName = target ?? snapshot.currentNode;
+    async testNodeBandwidth(target, duration = 4, request) {
+      const task = { requestId: request?.requestId ?? 'demo-bw', target: target ?? '', startedAt: Date.now() };
+      if (activeBandwidth) throw new Error('已有节点在测速');
+      activeBandwidth = task;
+      const nodeName = target ?? (snapshot.mode === 'direct' ? 'DIRECT' : snapshot.currentNode);
       await new Promise((resolve) => setTimeout(resolve, 480));
+      if (activeBandwidth !== task) throw new Error('测速已取消');
+      activeBandwidth = undefined;
       const mbps = demoBandwidthByNode[nodeName] ?? 134.6;
-      return {
+      const result = {
         nodeName,
         bytes: Math.min(10_000_000, Math.round(mbps * 125000 * duration)),
         durationMs: Math.min(duration * 1000, Math.round(80_000 / mbps)),
         bytesPerSecond: mbps * 125000,
         mbps
       };
+      if (!target) bandwidth.set('', result);
+      else if (bandwidth.get('')?.nodeName === nodeName) bandwidth.delete('');
+      if (nodeName !== 'DIRECT') bandwidth.set(nodeName, result);
+      return result;
     },
     async testNode(name) {
       const delay = Math.max(68, snapshot.nodes.find((node) => node.name === name)?.delay ?? 120);
@@ -447,10 +494,18 @@ export function createDevYouYuApi(
       if (snapshot.currentNode === name) snapshot.nodeHealth = createDevNodeHealth(name, delay);
       return { name, delay, testState: 'tested' };
     },
-    async testAllNodes(request, onProgress) {
-      const id = (activeBatch = request?.requestId ?? 'demo');
+    async testAllNodes(request, onProgress, selected) {
+      const included = selected && new Set(selected);
+      const id = (activeBatch = {
+        requestId: request?.requestId ?? 'demo',
+        target: '',
+        targets: selected,
+        startedAt: Date.now()
+      });
       const targets = snapshot.nodes.flatMap((node, index) =>
-        node.name === '自动节点' ? [] : [{ index, name: node.name, delay: 78 + index * 17 }]
+        node.name === '自动节点' || (included && !included.has(node.name))
+          ? []
+          : [{ index, name: node.name, delay: 78 + index * 17 }]
       );
       if (onProgress && options.liveTraffic) {
         onProgress(targets.map(({ index, name }) => ({ index, name, testState: 'testing' })));
@@ -477,10 +532,14 @@ export function createDevYouYuApi(
       return structuredClone(snapshot);
     },
     async testConnectivity(key) {
-      return createDevConnectivityResult(key);
+      const result = createDevConnectivityResult(key);
+      siteResults.set(key, result);
+      return result;
     },
     async testAllConnectivity() {
-      return devConnectivity.map((service) => createDevConnectivityResult(service.key));
+      const results = devConnectivity.map((service) => createDevConnectivityResult(service.key));
+      for (const result of results) siteResults.set(result.key, result);
+      return results;
     },
     async getThroughput() {
       if (snapshot.status !== 'running') return [];
@@ -498,6 +557,9 @@ export function createDevYouYuApi(
         }
       }
       return structuredClone(rates);
+    },
+    async getRuleDomain(host) {
+      return host.split('.').slice(-2).join('.');
     },
     async getConnections(view) {
       if (snapshot.status !== 'running') {
@@ -567,14 +629,10 @@ export function createDevYouYuApi(
       if (!value) throw new Error('规则内容不能为空');
       const normalized = input.type === 'PROCESS-NAME' || input.type === 'PROCESS-PATH' ? value : value.toLowerCase();
       const existing = snapshot.userRules.find(
-        (rule) =>
-          rule.type === input.type &&
-          (rule.type === 'PROCESS-NAME' || rule.type === 'PROCESS-PATH'
-            ? rule.value === normalized
-            : rule.value.toLowerCase() === normalized)
+        (rule) => rule.type === input.type && rule.value.toLowerCase() === normalized.toLowerCase()
       );
       const nextRule: UserRule = existing
-        ? { ...existing, action: input.action }
+        ? { ...existing, value: normalized, action: input.action }
         : {
             id: `demo-rule-${ruleSeq++}`,
             type: input.type,
@@ -669,7 +727,7 @@ export function createDevYouYuApi(
         }
       }
       if (/(?:openai\.com|chatgpt\.com|claude\.ai|anthropic\.com|gemini\.google\.com)$/.test(raw)) {
-        const restricted = isDemoAIRestricted(mainNode);
+        const ai = demoAI(mainNode);
         return {
           target: raw,
           mode: snapshot.mode,
@@ -683,12 +741,10 @@ export function createDevYouYuApi(
                 ? 'Gemini'
                 : 'OpenAI',
           policy: 'AI',
-          resolvedNode: restricted ? '日本 01' : mainNode,
-          chain: restricted ? ['AI', 'AI 自动避坑', '日本 01'] : ['AI', '节点选择', mainNode],
+          resolvedNode: ai,
+          chain: ai !== mainNode ? ['AI', ai] : ['AI', '节点选择', mainNode],
           source: 'ruleset',
-          note: restricted
-            ? '主节点位于 AI 受限区，已自动经「AI 自动避坑」切至非受限最快节点'
-            : '主节点位于 AI 可用区，AI 流量直接复用主节点'
+          note: ai === mainNode ? 'AI 服务跟随主线路' : 'AI 服务使用独立出口'
         };
       }
       if (/(?:\.cn|baidu\.com|qq\.com|bilibili\.com|taobao\.com)$/.test(raw)) {
@@ -829,6 +885,11 @@ export function createDevYouYuApi(
         strictRouteEnabled: true,
         allowLan: settings.allowLan ?? snapshot.features.allowLan,
         customMixedPort: settings.customMixedPort ?? snapshot.features.customMixedPort,
+        autoRegion: settings.autoRegion ?? snapshot.features.autoRegion,
+        autoFavoritesOnly: settings.autoFavoritesOnly ?? snapshot.features.autoFavoritesOnly,
+        autoFailover: settings.autoFailover ?? snapshot.features.autoFailover,
+        aiExit: settings.aiExit ?? snapshot.features.aiExit,
+        aiNode: settings.aiExit && settings.aiExit !== 'fixed' ? '' : (settings.aiNode ?? snapshot.features.aiNode),
         closeConnectionsOnNodeSwitch:
           settings.closeConnectionsOnNodeSwitch ?? snapshot.features.closeConnectionsOnNodeSwitch,
         autoConnectOnLaunch: settings.autoConnectOnLaunch ?? snapshot.features.autoConnectOnLaunch,
@@ -867,7 +928,11 @@ export function createDevYouYuApi(
         strictRouteEnabled: true,
         allowLan: false,
         customMixedPort: 0,
-        closeConnectionsOnNodeSwitch: true,
+        closeConnectionsOnNodeSwitch: false,
+        autoFailover: true,
+        autoFavoritesOnly: false,
+        autoRegion: '',
+        aiExit: 'auto',
         autoConnectOnLaunch: false,
         desktopPetEnabled: true,
         closeBehavior: 'tray',
@@ -884,14 +949,51 @@ export function createDevYouYuApi(
         network: demoNetworkFor(snapshot.currentNode, snapshot.status === 'running', nextFeatures)
       });
     },
+    async restoreSubscription(id) {
+      if (id !== snapshot.activeSubscriptionId) throw new Error('订阅已切换，请重新查看变更');
+      return publish({ subscriptionDiff: undefined });
+    },
+    async getRuntimeLogs() {
+      return snapshot.diagnostics.logs.map((message, index) => ({
+        id: String(index),
+        at: new Date().toISOString(),
+        level: 'info',
+        category: '网络',
+        stage: '运行',
+        message
+      }));
+    },
+    async recordDiagnostics(enabled) {
+      const recordingUntil = enabled ? Date.now() + 300000 : 0;
+      const current = publish({ diagnostics: { ...snapshot.diagnostics, recordingUntil } });
+      snapshots.forEach((listener) => listener(current));
+      return recordingUntil;
+    },
+    async exportBackup() {
+      throw new Error('请在桌面应用中备份配置');
+    },
+    async previewBackup() {
+      throw new Error('请在桌面应用中选择真实备份');
+    },
+    async restoreBackup() {
+      throw new Error('请在桌面应用中恢复备份');
+    },
     async exportDiagnostics() {
+      if (snapshot.diagnostics.recordingUntil) {
+        const current = publish({ diagnostics: { ...snapshot.diagnostics, recordingUntil: 0 } });
+        snapshots.forEach((listener) => listener(current));
+      }
       return {
         canceled: false,
         exportedCount: snapshot.diagnostics.logCount ?? snapshot.diagnostics.logs.length
       };
     },
     async cancelOperation(id) {
-      if (activeBatch !== id) return false;
+      if (activeBandwidth?.requestId === id) {
+        activeBandwidth = undefined;
+        return true;
+      }
+      if (activeBatch?.requestId !== id) return false;
       activeBatch = undefined;
       return true;
     },
@@ -1127,6 +1229,7 @@ function createReadmePreviewSnapshot(base: AppSnapshot): AppSnapshot {
       downloadPerSecond: 8.6 * 1024 * 1024
     },
     network: {
+      exits: [{ service: 'GitHub 下载', node: '新加坡 01' }],
       publicIP: '203.0.113.24',
       region: '日本',
       colo: 'Tokyo',

@@ -26,12 +26,13 @@ type migrationRecord struct {
 }
 
 type journalEntry struct {
-	ID         string    `json:"id"`
-	Upload     int64     `json:"upload"`
-	Download   int64     `json:"download"`
-	RecordedAt time.Time `json:"recordedAt"`
-	NodeName   string    `json:"nodeName"`
-	Duration   int64     `json:"durationMs"`
+	SubscriptionID string    `json:"subscriptionId,omitempty"`
+	ID             string    `json:"id"`
+	Upload         int64     `json:"upload"`
+	Download       int64     `json:"download"`
+	RecordedAt     time.Time `json:"recordedAt"`
+	NodeName       string    `json:"nodeName"`
+	Duration       int64     `json:"durationMs"`
 }
 
 type trafficJournal struct {
@@ -310,7 +311,11 @@ func (m *migrationRecord) importSettings(base, stage string) error {
 		if err := m.importSubscription(base, stage, settings.LocalSubscriptionURL); err != nil {
 			return err
 		}
-		if err := NewSettingsStore(stage).writeLocked(settings); err != nil {
+		store := NewSettingsStore(stage)
+		if rescueURL != "" && len(settings.Subscriptions) >= maxSubscriptionProfiles {
+			store.legacyRemoteSubURL = rescueURL
+		}
+		if err := store.writeLocked(settings); err != nil {
 			return err
 		}
 	}

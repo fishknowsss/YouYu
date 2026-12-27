@@ -21,6 +21,7 @@ type TrafficTracker struct {
 	sampleCancel    context.CancelFunc
 	record          func(int64, int64, string, int64, time.Time)
 	onSample        func(controllerStats, string)
+	onDials         func(controllerStats)
 	onBoundaryFlush func()
 	mihomo          *MihomoProcess
 	stopCh          chan struct{}
@@ -151,6 +152,9 @@ func (t *TrafficTracker) finalSample() error {
 		stats, err = t.mihomo.readSummary(ctx, query)
 		if err == nil {
 			at := time.Now()
+			if t.onDials != nil {
+				t.onDials(stats)
+			}
 			t.addSample(stats.RuntimeStats, t.mihomo.sampledNode(stats.Selected), at)
 			return nil
 		}
@@ -168,17 +172,22 @@ func (t *TrafficTracker) sample(ctx context.Context) error {
 	if t.stopCh == nil || !t.mihomo.IsRunning() {
 		return nil
 	}
+	order := t.mihomo.usageSequence.Add(1)
 	stats, err := t.mihomo.readStats(ctx, true)
+	stats.routeOrder = order
 	if err != nil {
 		return err
 	}
-	node := t.mihomo.sampledNode(stats.Selected)
+	route := t.mihomo.sampledRoute(stats.Selected)
 	now := time.Now()
-	t.addSample(stats.RuntimeStats, node, now)
+	t.addSample(stats.RuntimeStats, usageLeaf(route), now)
 	stats.UploadPerSecond = t.uploadRate
 	stats.DownloadPerSecond = t.downloadRate
+	if t.onDials != nil {
+		t.onDials(stats)
+	}
 	if t.onSample != nil {
-		t.onSample(stats, node)
+		t.onSample(stats, route)
 	}
 	return nil
 }

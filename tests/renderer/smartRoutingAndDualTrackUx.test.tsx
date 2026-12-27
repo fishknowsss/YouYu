@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import type { AppSnapshot } from '../../src/shared/ipc';
+import { createAppSnapshotStore } from '../../src/renderer/appSnapshotStore';
+import { createOperationRunner } from '../../src/renderer/appOperationRunner';
+import { usePreferenceChanges } from '../../src/renderer/hooks/usePreferenceChanges';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDevYouYuApi } from '../../site/demo-api';
@@ -204,6 +208,8 @@ describe('2A AI routing & dual-track UX refinements', () => {
   });
 
   it('generates platform terminal commands with NO_PROXY and wires AdvancedNetworkDialog + KernelToolsDialog', async () => {
+    expect(buildTerminalProxyCommand(17890, 'darwin')).toBe(buildTerminalProxyCommand(17890, 'macos'));
+    expect(buildTerminalProxyCommand(17890, 'Win32')).toBe(buildTerminalProxyCommand(17890, 'windows'));
     expect(buildTerminalProxyCommand(17890, 'macos')).toContain('export http_proxy=http://127.0.0.1:17890');
     expect(buildTerminalProxyCommand(17890, 'macos')).toContain('NO_PROXY=127.0.0.1,localhost,::1');
     expect(buildTerminalProxyCommand(17890, 'windows')).toContain('$env:HTTP_PROXY="http://127.0.0.1:17890"');
@@ -283,6 +289,46 @@ describe('2A AI routing & dual-track UX refinements', () => {
     expect(toolsDialog.textContent).toContain('AI → AI 自动避坑 → 美国 01');
   });
 
+  it('restores the active local draft only after confirmation and resets confirmation when the version changes', async () => {
+    const snapshot = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
+    snapshot.status = 'stopped';
+    snapshot.activeSubscriptionId = 'local';
+    snapshot.subscriptions = [{ id: 'local', kind: 'yaml', name: 'local' }];
+    const onRestoreProfile = vi.fn();
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const render = (pending: boolean) =>
+      act(async () =>
+        root?.render(
+          <SubscriptionTab
+            snapshot={{ ...snapshot, subscriptionDiff: { added: [], removed: [], pending, canRestore: true } }}
+            busy={false}
+            onSave={vi.fn()}
+            onRestoreProfile={onRestoreProfile}
+          />
+        )
+      );
+    const click = async (label: string) => {
+      const btn = Array.from(container.querySelectorAll('button')).find((el) => el.textContent === label);
+      expect(btn).toBeDefined();
+      await act(async () => btn!.click());
+    };
+    await render(true);
+    await click('待验证');
+    await click('恢复上版');
+    expect(container.querySelector('dialog[open] [role=status]')).toBeTruthy();
+    await render(false);
+    expect(container.querySelector('dialog[open]')).toBeNull();
+    expect(onRestoreProfile).not.toHaveBeenCalled();
+    await render(true);
+    await click('待验证');
+    await click('恢复上版');
+    await click('确认恢复');
+    expect(onRestoreProfile).toHaveBeenCalledExactlyOnceWith('local');
+    expect(container.querySelector('dialog[open]')).toBeNull();
+  });
+
   it('requires explicit confirmation for local/HTTP URL subscriptions and supports local YAML mode', async () => {
     const devApi = createDevYouYuApi({ preset: 'readme' });
     const snapshot = await devApi.getSnapshot();
@@ -350,4 +396,118 @@ describe('2A AI routing & dual-track UX refinements', () => {
     expect(parsed.detail).toBeTruthy();
     expect(formatActionErrorDetail('HTTP 403 Forbidden')).toContain('403');
   });
+});
+
+it('discards rule replies after route, process and dialog changes without discarding traffic-only results', async () => {
+  const api = createDevYouYuApi({ preset: 'readme' });
+  const snapshot = await api.getSnapshot();
+  const first = await api.testRuleMatch({ target: 'chatgpt.com' });
+  let release!: () => void;
+  const testRuleMatch = vi.spyOn(api, 'testRuleMatch').mockResolvedValue({ ...first, chain: ['当前线路'] });
+  function delayNext() {
+    testRuleMatch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ ...first, chain: ['旧线路'] });
+        })
+    );
+  }
+  Object.defineProperty(window, 'youyu', { configurable: true, value: api });
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  const render = (patch: Partial<AppSnapshot> = {}) =>
+    act(async () => root?.render(<Connections snapshot={{ ...snapshot, ...patch }} />));
+  const click = (selector: string) => act(async () => container.querySelector<HTMLButtonElement>(selector)!.click());
+  const submit = () => click('.rule-matcher-form button[type=submit]');
+  const chain = () => container.querySelector('.rule-matcher-chain')?.textContent;
+  await render();
+  await act(async () => container.querySelectorAll<HTMLButtonElement>('button[role=tab]')[1].click());
+  await click('.connections-rule-test-btn');
+  await click('.rule-matcher-presets button');
+  await submit();
+  expect(chain()).toBe('当前线路');
+  await render({ runtime: { ...snapshot.runtime, uploadTotal: 1200 } });
+  expect(chain()).toBe('当前线路');
+  await render({ routeEpoch: 23 });
+  expect(chain()).toBeUndefined();
+  delayNext();
+  await submit();
+  await render({ routeEpoch: 24 });
+  await submit();
+  await act(async () => release());
+  expect(chain()).toBe('当前线路');
+  await act(async () => {
+    const process = container.querySelector<HTMLInputElement>('.rule-matcher-process')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(process, 'Chrome');
+    process.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(chain()).toBeUndefined();
+  delayNext();
+  await submit();
+  await click('[aria-label="关闭排障工具"]');
+  await click('.connections-rule-test-btn');
+  await act(async () => release());
+  expect(chain()).toBeUndefined();
+  await submit();
+  expect(chain()).toBe('当前线路');
+  await render({ routeEpoch: 24, currentNode: '新节点' });
+  expect(chain()).toBeUndefined();
+});
+
+it('serializes both AI exit fields with other edits and keeps the latest queued choice', async () => {
+  const api = createDevYouYuApi({ preset: 'readme' });
+  const snapshot = await api.getSnapshot();
+  const store = createAppSnapshotStore(snapshot, vi.fn());
+  store.mount();
+  const runner = createOperationRunner({
+    getApi: () => api,
+    snapshotStore: store,
+    setBusy: vi.fn(),
+    setBusyLabel: vi.fn(),
+    setMessage: vi.fn(),
+    defaultTimeoutMs: 2000
+  });
+  const sink = vi.fn();
+  let release!: () => void;
+  const save = vi.spyOn(api, 'saveSettings').mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = () => resolve(snapshot);
+      })
+  );
+  const container = document.createElement('div');
+  root = createRoot(container);
+  function Controls() {
+    const { saveSettings, pending } = usePreferenceChanges(runner, store, sink, sink);
+    return (
+      <>
+        <button
+          onClick={() => {
+            saveSettings({ autoFailover: false });
+            saveSettings({ aiExit: 'fixed', aiNode: '甲' });
+            saveSettings({ aiExit: 'follow' });
+            saveSettings({ aiNode: '乙', aiExit: 'fixed' });
+          }}
+        >
+          apply
+        </button>
+        <output>
+          {pending?.aiExit}
+          {pending?.aiNode}
+        </output>
+      </>
+    );
+  }
+  await act(async () => root?.render(<Controls />));
+  await act(async () => container.querySelector('button')!.click());
+  expect(save).toHaveBeenCalledOnce();
+  expect(container.querySelector('output')!.textContent).toBe('fixed乙');
+  await act(async () => release());
+  expect(save.mock.calls.map(([settings]) => settings)).toEqual([
+    { autoFailover: false },
+    { aiExit: 'fixed', aiNode: '乙' }
+  ]);
+  expect(container.querySelector('output')!.textContent).toBe('');
+  expect(store.getSnapshot().features.aiNode).toBe('乙');
 });

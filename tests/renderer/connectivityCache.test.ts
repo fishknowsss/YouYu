@@ -56,6 +56,13 @@ describe('connectivity test cache context', () => {
       })
     ).not.toBe(baseKey);
     expect(getConnectivityCacheKey({ ...snapshot, subscriptionRevision: 1 })).not.toBe(baseKey);
+    for (const key of ['dnsSystemFallback', 'ipv6Enabled'] as const) {
+      expect(
+        getConnectivityCacheKey({ ...snapshot, features: { ...snapshot.features, [key]: !snapshot.features[key] } })
+      ).not.toBe(baseKey);
+    }
+    expect(getConnectivityCacheKey({ ...snapshot, routeEpoch: 1 })).not.toBe(baseKey);
+    expect(getConnectivityCacheKey({ ...snapshot, testEpoch: 1 })).not.toBe(baseKey);
     expect(
       getConnectivityCacheKey({
         ...snapshot,

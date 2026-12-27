@@ -1507,3 +1507,68 @@ button.world-map-chip:hover {
     border: 1px solid CanvasText;
   }
 }
+.route-0 {
+  --route-color: var(--pro-up-ink);
+}
+.route-1 {
+  --route-color: var(--ink-soft);
+}
+.map-secondary path {
+  fill: none;
+  stroke: var(--route-color);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+}
+.map-secondary.route-1 path {
+  stroke-dasharray: 2 3;
+}
+.map-secondary circle {
+  fill: var(--route-color);
+  stroke: var(--map-ocean);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.route-legend {
+  position: absolute;
+  inset: auto auto 8px 8px;
+  z-index: 2;
+  font-size: 12px;
+}
+.route-legend button.world-map-chip {
+  max-width: none;
+  min-height: 24px;
+}
+.route-labels {
+  position: absolute;
+  inset: auto auto 100% 0;
+  max-width: min(315px, 66vw);
+  width: max-content;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  color: var(--ink);
+  box-shadow: var(--mac-floating-shadow);
+  line-height: 1.65;
+}
+.route-labels > div {
+  display: grid;
+  grid-template-columns: 10px max-content minmax(0, 1fr);
+  gap: 7px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+.route-labels > div::before {
+  content: '';
+  border-top: 1px solid var(--route-color, var(--accent-strong));
+  align-self: center;
+}
+.route-labels > div.route-0::before {
+  border-top-style: dashed;
+}
+.route-labels > div.route-1::before {
+  border-top-style: dotted;
+}
+.world-map-panel:has(.route-legend) .world-map-overlay-bottom {
+  inset-inline-start: 84px;
+}

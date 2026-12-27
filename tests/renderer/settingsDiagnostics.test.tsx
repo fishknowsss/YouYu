@@ -36,7 +36,7 @@ describe('settings diagnostic export', () => {
     expect(html).toContain(
       'class="secondary-button settings-footer-action settings-diagnostics-export settings-action-export"'
     );
-    expect(html).toContain('>导出日志</button>');
+    expect(html).toContain('>导出诊断</button>');
     expect(html).toContain('>修复</button>');
     expect(html).toContain('class="settings-action-status is-error"');
     expect(html).toContain('DNS 异常，点击修复');
@@ -117,7 +117,7 @@ describe('settings diagnostic export', () => {
 
     expect(html).toContain(longMessage);
     expect(html).not.toContain('200 条');
-    expect(html).toContain('>导出日志</button>');
+    expect(html).toContain('>导出诊断</button>');
   });
 
   it.each(['请重新登记', '没有可用节点', '自定义错误不依赖正则'])(

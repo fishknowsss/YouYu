@@ -34,6 +34,7 @@ func TestLiveAutomaticChoice(t *testing.T) {
 		t.Fatal("strict selection silently used another region", name, err)
 	}
 	callSnapshot(t, s, "selectNode", `["香港 023"]`)
+	callSnapshot(t, s, "saveSettings", `[{"autoRegion":"jp"}]`)
 	result := callSnapshot(t, s, "selectBestAutoNode", "[]")
 	stored, err := s.settings.Read()
 	if err != nil || stored.Strategy != "auto" || stored.SelectedNode != "" || result.Strategy != "auto" || result.NodeSelectionNotice == nil || result.CurrentNode == nodes[23].Name {
@@ -139,7 +140,7 @@ func TestAutoBatchRejectsFlakyAndExposesUnstable(t *testing.T) {
 
 	// Reset cache and run chooseFrom: lightweight confirmation must reject Flaky and select Stable.
 	clear(m.delayCache)
-	chosen, err := m.chooseFrom(t.Context(), []ProxyNode{{Name: "Flaky"}, {Name: "Stable"}})
+	chosen, err := m.chooseFrom(t.Context(), []ProxyNode{{Name: "Flaky"}, {Name: "Stable"}}, NodeSelectionPolicy{})
 	if err != nil || chosen != "Stable" {
 		t.Fatalf("autoBatch failed to reject flaky node: chosen=%q err=%v cache=%+v", chosen, err, m.delayCache)
 	}

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -162,7 +163,9 @@ func (p *connectivityProbe) test(ctx context.Context, svc connectivityServiceDef
 		if ctx.Err() != nil {
 			return ConnectivityResult{}, ctx.Err()
 		}
-		return failedConnectivityResult(svc, checkedAt, probeErr, TraceData{}, ""), nil
+		result := failedConnectivityResult(svc, checkedAt, probeErr, TraceData{}, "")
+		result.Rule, result.RulePayload, result.Chains = response.route.Rule, response.route.RulePayload, response.route.Chains
+		return result, nil
 	}
 
 	var trace TraceData
@@ -204,7 +207,7 @@ func (p *connectivityProbe) test(ctx context.Context, svc connectivityServiceDef
 
 func failedConnectivityResult(svc connectivityServiceDef, checkedAt string, probeErr error, trace TraceData, region string) ConnectivityResult {
 	msg := formatProbeError(probeErr)
-	isTimeout := strings.Contains(msg, "超时") || strings.Contains(strings.ToLower(probeErr.Error()), "timeout")
+	isTimeout := errors.Is(probeErr, context.DeadlineExceeded) || os.IsTimeout(probeErr) || strings.Contains(msg, "超时") || strings.Contains(strings.ToLower(probeErr.Error()), "timeout")
 	status, text := "failed", "失败"
 	if isTimeout {
 		status, text = "timeout", "超时"
@@ -229,14 +232,7 @@ func (p *connectivityProbe) finishAITraceProbe(
 
 	if status == "available" {
 		loc := strings.ToUpper(strings.TrimSpace(trace.Loc))
-		if aiBlockedRegions[loc] {
-			label := region
-			if label == "" {
-				label = loc
-			}
-			status, reachability, statusText = "blocked", "blocked", "地区受限"
-			detailErr = fmt.Sprintf("出口地区（%s）不在服务支持范围", label)
-		} else if shouldRunSecondaryCheck(svc) {
+		if shouldRunSecondaryCheck(svc) {
 			checkResp, checkErr := p.runHTTPProbe(ctx, svc.CheckURL, probeOptions{
 				captureBody: true,
 				maxBytes:    standardCheckBodyLimit,
@@ -246,15 +242,21 @@ func (p *connectivityProbe) finishAITraceProbe(
 				if ctx.Err() != nil {
 					return ConnectivityResult{}, ctx.Err()
 				}
-				res := failedConnectivityResult(svc, checkedAt, checkErr, trace, region)
-				res.Rule, res.RulePayload, res.Chains = traceResp.route.Rule, traceResp.route.RulePayload, traceResp.route.Chains
+				res := failedConnectivityResult(svc, checkedAt, checkErr, TraceData{}, "")
+				res.Rule, res.RulePayload, res.Chains = checkResp.route.Rule, checkResp.route.RulePayload, checkResp.route.Chains
 				return res, nil
 			}
 			finalResp = checkResp
-			if len(finalResp.route.Chains) == 0 && len(traceResp.route.Chains) > 0 {
-				finalResp.route = traceResp.route
+			if len(traceResp.route.Chains) > 0 && (len(checkResp.route.Chains) == 0 || traceResp.route.Chains[0] != checkResp.route.Chains[0]) {
+				trace, region, loc = TraceData{}, "", ""
 			}
 			status, reachability, statusText, detailErr = classifyAIBusinessResponse(svc.Key, checkResp)
+		} else {
+			statusText, reachability = "仅可达", "unknown"
+		}
+		if status == "available" && aiBlockedRegions[loc] {
+			status, reachability, statusText = "blocked", "unknown", "地区受限"
+			detailErr = fmt.Sprintf("探测可达，按出口地区（%s）推断可能受限，未验证登录后的服务", region)
 		}
 	}
 
@@ -463,10 +465,20 @@ func (s *Service) saveConnectivity(ctx context.Context, origin connectivityOrigi
 	if !current || ctx.Err() != nil {
 		return
 	}
-	best, ok := selectNetworkOverviewResult(results)
+	routed := routedConnectivity(results)
+	best, ok := selectNetworkOverviewResult(routed[node])
 	notify := ok && s.rememberConnectivity(best)
-	if batch {
-		if err := s.health.SaveAvailability(origin.scope, node, results); err != nil {
+	if batch && len(routed) > 0 {
+		settings, err := s.settings.Read()
+		if err != nil {
+			s.logs.Append("无法确认节点测试所属订阅")
+			return
+		}
+		scope := m.availabilityScope(settings.ActiveSubscriptionID)
+		if scope == "" {
+			return
+		}
+		if err := s.health.saveByNode(scope, routed); err != nil {
 			s.logs.Append("无法保存本次节点测试结果")
 		} else {
 			notify = true
@@ -475,6 +487,48 @@ func (s *Service) saveConnectivity(ctx context.Context, origin connectivityOrigi
 	if notify {
 		s.notifyDesktop()
 	}
+}
+
+// An unchanged profile URL or display name does not prove that a new
+// subscription document still points to the same outbound.
+func (m *MihomoProcess) availabilityScope(id string) string {
+	m.mu.Lock()
+	source, profile, receipt := m.loadedSubURL, m.loadedProfileID, m.acceptedConfig
+	m.mu.Unlock()
+	if source == "" || profile != "" && profile != id {
+		return ""
+	}
+	scope := healthScope(source, id)
+	if receipt == nil {
+		return scope
+	}
+	provider, known := m.providerIdentity()
+	if !known {
+		return ""
+	}
+	return scope + "\x00" + hex.EncodeToString(receipt.content[:]) + "\x00" + provider
+}
+
+func healthScope(source, id string) string {
+	if id == "" || source == "" {
+		return source
+	}
+	return source + "\x00" + id
+}
+
+func routedConnectivity(results []ConnectivityResult) map[string][]ConnectivityResult {
+	routed := make(map[string][]ConnectivityResult)
+	for _, result := range results {
+		if len(result.Chains) == 0 {
+			continue
+		}
+		name := result.Chains[0]
+		if name == "" || builtInProxyNames[name] || strategyTargetSet[name] || builtInRuleGroupSet[name] {
+			continue
+		}
+		routed[name] = append(routed[name], result)
+	}
+	return routed
 }
 
 func selectNetworkOverviewResult(results []ConnectivityResult) (ConnectivityResult, bool) {
@@ -573,34 +627,41 @@ func probeOptionsForService(svc connectivityServiceDef) probeOptions {
 func (p *connectivityProbe) runHTTPProbe(ctx context.Context, probeURL string, opts probeOptions) (probeResponse, error) {
 	started := time.Now()
 	var connectDone, tlsDone, firstByte time.Time
-	var lookup sync.Once
+	var traceMu sync.Mutex
 	var route probeRoute
 	var lookupDuration time.Duration
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	trace := &httptrace.ClientTrace{
 		GotConn: func(info httptrace.GotConnInfo) {
-			lookup.Do(func() {
-				if addr, ok := info.Conn.LocalAddr().(*net.TCPAddr); ok {
-					start := time.Now()
-					route = p.core.probeRoute(ctx, addr.Port)
-					lookupDuration = time.Since(start)
-				}
-			})
+			if addr, ok := info.Conn.LocalAddr().(*net.TCPAddr); ok {
+				start := time.Now()
+				hop := p.core.probeRoute(ctx, addr.Port)
+				traceMu.Lock()
+				route = hop
+				lookupDuration += time.Since(start)
+				traceMu.Unlock()
+			}
 		},
 		ConnectDone: func(_, _ string, _ error) {
+			traceMu.Lock()
+			defer traceMu.Unlock()
 			if connectDone.IsZero() {
 				connectDone = time.Now()
 			}
 		},
 		TLSHandshakeDone: func(_ tls.ConnectionState, _ error) {
+			traceMu.Lock()
+			defer traceMu.Unlock()
 			if tlsDone.IsZero() {
 				tlsDone = time.Now()
 			}
 		},
 		GotFirstResponseByte: func() {
+			traceMu.Lock()
+			defer traceMu.Unlock()
 			if firstByte.IsZero() {
-				firstByte = time.Now()
+				firstByte = time.Now().Add(-lookupDuration)
 			}
 		},
 	}
@@ -626,8 +687,12 @@ func (p *connectivityProbe) runHTTPProbe(ctx context.Context, probeURL string, o
 		req.Header.Set("Accept-Language", opts.acceptLang)
 	}
 	resp, err := client.Do(req)
+	traceMu.Lock()
+	hop, overhead := route, lookupDuration
+	connect, tlsAt, first := connectDone, tlsDone, firstByte
+	traceMu.Unlock()
 	if err != nil {
-		return probeResponse{}, err
+		return probeResponse{route: hop}, err
 	}
 	defer resp.Body.Close()
 
@@ -639,7 +704,7 @@ func (p *connectivityProbe) runHTTPProbe(ctx context.Context, probeURL string, o
 		}
 		data, err := readProbeBody(resp.Body, maxBytes, opts.strictLimit, opts.stopWhen)
 		if err != nil {
-			return probeResponse{}, err
+			return probeResponse{route: hop}, err
 		}
 		bodyStr = string(data)
 	} else {
@@ -657,16 +722,16 @@ func (p *connectivityProbe) runHTTPProbe(ctx context.Context, probeURL string, o
 		return &v
 	}
 	var timings ConnectivityTimings
-	if !connectDone.IsZero() {
-		timings.ConnectMs = msPtr(connectDone.Sub(started))
+	if !connect.IsZero() {
+		timings.ConnectMs = msPtr(connect.Sub(started))
 	}
-	if !tlsDone.IsZero() {
-		timings.TLSMs = msPtr(tlsDone.Sub(started))
+	if !tlsAt.IsZero() {
+		timings.TLSMs = msPtr(tlsAt.Sub(started))
 	}
-	if !firstByte.IsZero() {
-		timings.FirstByteMs = msPtr(firstByte.Sub(started) - lookupDuration)
+	if !first.IsZero() {
+		timings.FirstByteMs = msPtr(first.Sub(started))
 	}
-	timings.TotalMs = msPtr(total - lookupDuration)
+	timings.TotalMs = msPtr(total - overhead)
 	finalURL := probeURL
 	if resp.Request != nil && resp.Request.URL != nil {
 		finalURL = resp.Request.URL.String()
@@ -686,7 +751,7 @@ func (p *connectivityProbe) runHTTPProbe(ctx context.Context, probeURL string, o
 		tlsUsed:         tlsUsed,
 		negotiatedProto: negotiatedProto,
 		timings:         timings,
-		route:           route,
+		route:           hop,
 	}, nil
 }
 
@@ -1054,6 +1119,10 @@ func (s *NodeHealthStore) SaveAvailability(scope, nodeName string, results []Con
 	if nodeName == "" || scope == "" || len(results) == 0 {
 		return nil
 	}
+	return s.saveByNode(scope, map[string][]ConnectivityResult{nodeName: results})
+}
+
+func summarizeAvailability(nodeName string, results []ConnectivityResult, now time.Time) StoredNodeAvailability {
 	avail := 0
 	for _, r := range results {
 		if r.Status == "available" {
@@ -1068,8 +1137,10 @@ func (s *NodeHealthStore) SaveAvailability(scope, nodeName string, results []Con
 	} else if pct < 85 {
 		tone = "warning"
 	}
-	now := time.Now()
-	rec := StoredNodeAvailability{NodeName: nodeName, Date: now.Format("2006-01-02"), CheckedAt: now.UTC().Format(time.RFC3339Nano), AvailableCount: avail, TotalCount: total, Percent: pct, Tone: tone}
+	return StoredNodeAvailability{NodeName: nodeName, Date: now.Format("2006-01-02"), CheckedAt: now.UTC().Format(time.RFC3339Nano), AvailableCount: avail, TotalCount: total, Percent: pct, Tone: tone}
+}
+
+func (s *NodeHealthStore) saveByNode(scope string, results map[string][]ConnectivityResult) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// A later explicit test can recover from a transient read failure.
@@ -1081,17 +1152,16 @@ func (s *NodeHealthStore) SaveAvailability(scope, nodeName string, results []Con
 	if s.loadError != nil {
 		return s.loadError
 	}
-	key := availabilityKey(scope, nodeName)
-	old, exists := f.AvailabilityByNode[key]
-	f.AvailabilityByNode[key] = rec
-	if err := writeJSONAtomic(s.filePath, f); err != nil {
-		if exists {
-			f.AvailabilityByNode[key] = old
-		} else {
-			delete(f.AvailabilityByNode, key)
-		}
+	next := *f
+	next.AvailabilityByNode = maps.Clone(f.AvailabilityByNode)
+	now := time.Now()
+	for name, rows := range results {
+		next.AvailabilityByNode[availabilityKey(scope, name)] = summarizeAvailability(name, rows, now)
+	}
+	if err := writeJSONAtomic(s.filePath, &next); err != nil {
 		return err
 	}
+	s.file = &next
 	return nil
 }
 

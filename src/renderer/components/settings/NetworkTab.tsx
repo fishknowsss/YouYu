@@ -1,7 +1,8 @@
+import { DiagnosticExport } from './DiagnosticExport';
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { AppSettingsInput, AppSnapshot } from '../../../shared/ipc';
 import type { ActionMessage, OperationKind } from '../../actionMessages';
-import { SettingsControlState, SettingsSwitch } from '../../desktop/SettingsControls';
+import { SettingsControlState, SettingsSwitch, SettingsSegmented } from '../../desktop/SettingsControls';
 import { buildTerminalProxyCommand, copyTextToClipboard, formatCopyAnnouncement } from '../../utils/dialogLightDismiss';
 import { AdvancedNetworkDialog } from './AdvancedNetworkDialog';
 import { KernelToolsDialog } from './KernelToolsDialog';
@@ -229,15 +230,25 @@ export function NetworkTab({
 
         <div className="settings-item-row">
           <div className="settings-item-copy">
-            <strong>切节点断开旧连接</strong>
-            <span>避免长连接滞留旧节点</span>
+            <strong>节点切换</strong>
+            <span>
+              {snapshot.features.closeConnectionsOnNodeSwitch
+                ? '断开受影响的旧连接，其他连接保持不变'
+                : '已有连接保持原线路，新连接使用新节点'}
+            </span>
           </div>
           <div className="settings-item-control">
-            <SettingsSwitch
-              label="切节点断开旧连接"
-              checked={snapshot.features.closeConnectionsOnNodeSwitch ?? true}
+            <SettingsSegmented
+              label="节点切换"
               field="closeConnectionsOnNodeSwitch"
-              onChange={(next) => onSave({ closeConnectionsOnNodeSwitch: next })}
+              inline
+              toneOverride="neutral"
+              value={snapshot.features.closeConnectionsOnNodeSwitch ? 'immediate' : 'smooth'}
+              options={[
+                { value: 'smooth', label: '平滑切换' },
+                { value: 'immediate', label: '立即切换' }
+              ]}
+              onChange={(value) => onSave({ closeConnectionsOnNodeSwitch: value === 'immediate' })}
             />
           </div>
         </div>
@@ -285,14 +296,12 @@ export function NetworkTab({
           >
             {repairing ? '修复中' : '修复'}
           </button>
-          <button
-            type="button"
-            className="secondary-button settings-footer-action settings-diagnostics-export settings-action-export"
-            disabled={busy}
-            onClick={onExportDiagnostics}
-          >
-            {exporting ? '导出中' : '导出日志'}
-          </button>
+          <DiagnosticExport
+            busy={busy}
+            exporting={exporting}
+            until={snapshot.diagnostics.recordingUntil}
+            onExport={onExportDiagnostics}
+          />
         </div>
       </div>
 

@@ -2,6 +2,7 @@
 package tunnel
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -205,4 +206,37 @@ func TestYouYuDialFailures(t *testing.T) {
 			t.Fatalf("slot ring size out of bounds: %+v", f)
 		}
 	})
+}
+
+func observeDesktopDial(proxy C.Proxy, err error) {
+	observeDialOutcome(proxy, resolveDesktopLeaf(proxy), err)
+}
+
+type desktopTestConn struct {
+	C.Conn
+	route C.Chain
+}
+
+func (c desktopTestConn) Chains() C.Chain { return c.route }
+
+func TestYouYuDialCountersFollowRealExit(t *testing.T) {
+	resetDesktopDials()
+	t.Cleanup(func() { resetDesktopDials(); desktopFailures.Store(nil) })
+	a := &stubDesktopProxy{name: "A", typ: C.Http}
+	b := &stubDesktopProxy{name: "B", typ: C.Http}
+	sel := &stubDesktopProxy{name: "AI", typ: C.Selector, next: a}
+	d := beginDesktopDial(sel)
+	sel.next = b
+	d.finish(sel, desktopTestConn{route: C.Chain{"A", "AI"}}, nil)
+	d.finish(sel, nil, context.DeadlineExceeded)
+	beginDesktopDial(sel).finish(sel, nil, context.DeadlineExceeded)
+	totals := ReadDesktopDials()
+	if len(totals) != 2 || totals["A"].Success != 1 || totals["A"].Failed != 0 || totals["B"].Timeout != 1 || totals["B"].Failed != 1 {
+		t.Fatal("misattributed dial", totals)
+	}
+	resetDesktopDials()
+	d.finish(sel, desktopTestConn{route: C.Chain{"A", "AI"}}, nil)
+	if len(ReadDesktopDials()) != 0 {
+		t.Fatal("late dial crossed config replacement")
+	}
 }

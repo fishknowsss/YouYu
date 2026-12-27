@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +35,7 @@ const (
 	refreshSubscription
 	currentSubscription
 	preferSavedSubscription
+	restoreSubscription
 )
 
 // A running core parses a candidate before applying it. Only an accepted
@@ -56,11 +58,14 @@ type configurationCandidate struct {
 }
 
 type subscriptionAcceptedMeta struct {
-	sourceKey string
-	userinfo  *SubscriptionUserinfo
-	nodeCount int
-	fetched   bool
-	at        time.Time
+	body         []byte
+	hasProviders bool
+	hash         string
+	sourceKey    string
+	userinfo     *SubscriptionUserinfo
+	nodeCount    int
+	fetched      bool
+	at           time.Time
 }
 
 const subscriptionUserinfoCacheFile = "subscription-userinfo.json"
@@ -858,11 +863,11 @@ func downloadSubscriptionWithPolicy(ctx context.Context, address, tag, proxyURL 
 	return response, subscriptionFetchError(ctx, err)
 }
 
-func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings, remote *RemoteControlConfig, ports RuntimePorts, source subscriptionSource, previous []byte, response *subscriptionResponse) (*configurationCandidate, error) {
-	return m.prepareConfigurationWithAllocator(ctx, st, remote, ports, nil, source, previous, response)
+func (m *MihomoProcess) prepareConfiguration(ctx context.Context, st AppSettings, ports RuntimePorts, source subscriptionSource, previous []byte, response *subscriptionResponse) (*configurationCandidate, error) {
+	return m.prepareConfigurationWithAllocator(ctx, st, ports, nil, source, previous, response)
 }
 
-func (m *MihomoProcess) prepareConfigurationWithAllocator(ctx context.Context, st AppSettings, remote *RemoteControlConfig, ports RuntimePorts, allocatePorts func() (RuntimePorts, error), source subscriptionSource, previous []byte, response *subscriptionResponse) (*configurationCandidate, error) {
+func (m *MihomoProcess) prepareConfigurationWithAllocator(ctx context.Context, st AppSettings, ports RuntimePorts, allocatePorts func() (RuntimePorts, error), source subscriptionSource, previous []byte, response *subscriptionResponse) (*configurationCandidate, error) {
 	manualLinks := st.ManualNodeLinks()
 	localYAMLID := st.LocalYAMLID()
 	isManual := manualLinks != ""
@@ -912,20 +917,25 @@ func (m *MihomoProcess) prepareConfigurationWithAllocator(ctx context.Context, s
 	logLevel := m.logLevel
 	m.mu.Unlock()
 	cache := filepath.Join(work, subscriptionCacheName(sourceKey))
+	if isLocalYAML {
+		cache = subscriptionSourcePath(m.userDataDir, *st.ActiveSubscription())
+	}
 	base := MihomoConfigInput{
 		SubscriptionURL: sourceKey, Secret: st.ControllerSecret, Mode: st.Mode, LogLevel: logLevel, RuleProfile: st.RuleProfile,
 		AdBlockEnabled: st.AdBlockEnabled, DNSEnhanced: st.DNSEnhanced, DNSSystemFallback: st.DNSSystemFallback,
 		SnifferEnabled: st.SnifferEnabled, IPv6Enabled: st.IPv6Enabled, TUNEnabled: st.TUNEnabled, AllowLan: st.AllowLan,
-		RemoteConfig: remote, UserRules: st.UserRules, Ports: ports, PhysicalInterface: iface,
+		UserRules: st.UserRules, Ports: ports, PhysicalInterface: iface,
 	}
-	// Mode and log level are controlled independently through PATCH. Selection and cloud
-	// metadata do not change the rule payload either. A fresh launch always
-	// generates new runtime options including listener ports and mode.
+	if st.automaticFavorites() {
+		if len(st.FavoriteNodes) == 0 && !staging {
+			return nil, errNoFavorite
+		}
+		base.FavoriteNodes = st.FavoriteNodes
+	}
+	// The automatic favorite allowlist is part of the rendered policy.
+	// A selected leaf, mode and log level are still controller state.
 	key := base
 	key.Mode, key.LogLevel, key.Ports = "", "", RuntimePorts{}
-	if remote != nil {
-		key.RemoteConfig = &RemoteControlConfig{DirectRules: remote.DirectRules, ProxyRules: remote.ProxyRules}
-	}
 	params, err := json.Marshal(key)
 	if err != nil {
 		return nil, err
@@ -1026,12 +1036,16 @@ func (m *MihomoProcess) prepareConfigurationWithAllocator(ctx context.Context, s
 		return candidate, nil
 	}
 	if isLocalYAML {
-		if response != nil && len(response.body) > 0 {
-			return build(response.body, false)
-		}
-		saved, readErr := regularFile(cache, maxSubscriptionBody)
+		saved, readErr := readSubscriptionYAML(m.userDataDir, *st.ActiveSubscription())
 		if readErr != nil {
-			return nil, errors.New("本地 YAML 订阅文件缺失，请重新导入")
+			return nil, readErr
+		}
+		return build(saved, true)
+	}
+	if p := st.ActiveSubscription(); p != nil && p.Kind == "url" && p.ContentHash != "" && source != refreshSubscription && source != restoreSubscription {
+		saved, err := regularFile(subscriptionSourcePath(m.userDataDir, *p), maxSubscriptionBody)
+		if err != nil || subscriptionDigest(saved) != p.ContentHash {
+			return nil, errors.New("已恢复的订阅版本缺失，请重新刷新")
 		}
 		return build(saved, true)
 	}
@@ -1196,7 +1210,7 @@ func (c *configurationCandidate) removeAIBackup() bool {
 
 func (m *MihomoProcess) logAIBackupDisabled() {
 	if m.logLine != nil {
-		m.logLine("AI 备用组不可用，AI 流量暂时跟随主节点")
+		m.logLine("AI 备用组不可用，已按现有节点重新匹配出口")
 	}
 }
 
@@ -1293,9 +1307,10 @@ func (m *MihomoProcess) acceptSubscription(c *configurationCandidate, commit fun
 	if c.fetched {
 		m.lastFetchPath, m.lastFetchedAt = c.cachePath, time.Now()
 	}
-	if c.fetched || c.userinfo != nil || c.nodeCount > 0 {
+	if c.checked != nil && len(c.subscription) > 0 {
 		m.lastAcceptedMeta = &subscriptionAcceptedMeta{
 			sourceKey: c.sourceKey,
+			body:      c.subscription, hash: hex.EncodeToString(c.checked.content[:]), hasProviders: c.hasProviders,
 			userinfo:  cloneUserinfo(c.userinfo),
 			nodeCount: c.nodeCount,
 			fetched:   c.fetched,
@@ -1309,16 +1324,12 @@ func (m *MihomoProcess) acceptSubscription(c *configurationCandidate, commit fun
 // Reconfiguring while stopped validates and stages the exact bytes without acquiring
 // the system proxy. A running core consumes a validated payload in place so
 // the mixed port and OS proxy ownership survive an update.
-func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, remote *RemoteControlConfig, source subscriptionSource, commit func() error) error {
-	return m.reloadWithResponse(ctx, st, remote, source, commit, nil)
-}
-
-func (m *MihomoProcess) reloadWithResponse(ctx context.Context, st AppSettings, remote *RemoteControlConfig, source subscriptionSource, commit func() error, response *subscriptionResponse) error {
+func (m *MihomoProcess) reload(ctx context.Context, st AppSettings, source subscriptionSource, commit func() error, response *subscriptionResponse) error {
 	m.mu.Lock()
 	ports, liveMode := m.ports, m.liveMode
 	m.mu.Unlock()
 	live := ports.ControllerPort != 0
-	if !live && (commit != nil || source != refreshSubscription) {
+	if !live && source != restoreSubscription && (commit != nil || source != refreshSubscription) {
 		return errors.New("代理内核已退出")
 	}
 	file := filepath.Join(m.workDir(), "config.yaml")
@@ -1330,7 +1341,7 @@ func (m *MihomoProcess) reloadWithResponse(ctx context.Context, st AppSettings, 
 			return errors.New("无法保留当前配置")
 		}
 	}
-	candidate, err := m.prepareConfiguration(ctx, st, remote, ports, source, previous, response)
+	candidate, err := m.prepareConfiguration(ctx, st, ports, source, previous, response)
 	if err != nil {
 		return err
 	}
@@ -1338,13 +1349,26 @@ func (m *MihomoProcess) reloadWithResponse(ctx context.Context, st AppSettings, 
 		return err
 	}
 	if !live {
-		return m.acceptSubscription(candidate, nil)
+		return m.acceptSubscription(candidate, commit)
 	}
-	if bytes.Equal(previous, candidate.config) {
+	activateFavorites := st.automaticFavorites() && source == currentSubscription && commit != nil
+	if !activateFavorites && bytes.Equal(previous, candidate.config) && !m.profileChanged(st.ActiveSubscriptionID) {
 		// Refresh external provider lists even if the outer YAML is unchanged.
 		if source == refreshSubscription && candidate.hasProviders {
 			m.resetNodes()
-			if err = m.UpdateProviders(ctx); err != nil {
+			err = m.UpdateProviders(ctx)
+			// Provider PUTs can partially succeed or outlive cancellation.
+			// They have no controller rollback. Verify the live selector even on failure.
+			if st.automaticFavorites() {
+				verify, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+				_, _, routeErr := m.restoreFavorite(verify, st, false, nil)
+				done()
+				if routeErr != nil {
+					m.uncertainConfig = true
+					return errors.Join(err, routeErr)
+				}
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -1367,6 +1391,7 @@ func (m *MihomoProcess) reloadWithResponse(ctx context.Context, st AppSettings, 
 		nextSource := st.EffectiveSourceKey()
 		sourceChanged := m.loadedSubURL != nextSource
 		m.loadedSubURL = nextSource
+		m.loadedProfileID = st.ActiveSubscriptionID
 		m.mu.Unlock()
 		if sourceChanged {
 			m.resetNodes()
@@ -1398,6 +1423,13 @@ func (m *MihomoProcess) reloadWithResponse(ctx context.Context, st AppSettings, 
 		return errRejectedConfig
 	}
 	if err == nil {
+		if st.automaticFavorites() && !m.profileChanged(st.ActiveSubscriptionID) && (!activateFavorites || st.SelectedNode == "") {
+			if root, _, ok := findSelector(priorGroups); ok {
+				if prior := routeLeaf(priorGroups, root); slices.Contains(st.FavoriteNodes, prior) {
+					st.SelectedNode = prior
+				}
+			}
+		}
 		err = m.restoreSelection(ctx, st, candidate)
 	}
 	if err == nil {
@@ -1422,6 +1454,7 @@ func (m *MihomoProcess) reloadWithResponse(ctx context.Context, st AppSettings, 
 	m.uncertainConfig = false
 	m.mu.Lock()
 	m.loadedSubURL = st.EffectiveSourceKey()
+	m.loadedProfileID = st.ActiveSubscriptionID
 	m.loadedInterface = candidate.physicalInterface
 	m.liveMode = st.Mode
 	m.mu.Unlock()
@@ -1430,4 +1463,10 @@ func (m *MihomoProcess) reloadWithResponse(ctx context.Context, st AppSettings, 
 	m.clearCatalogLocked()
 	m.cacheMu.Unlock()
 	return nil
+}
+
+func (m *MihomoProcess) profileChanged(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.loadedProfileID != "" && m.loadedProfileID != id
 }

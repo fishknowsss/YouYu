@@ -186,7 +186,7 @@ export function useProxyActions({
 
   const selectStrategy = useCallback(
     (strategy: StrategyKey) =>
-      void (strategy === 'auto'
+      void (strategy === 'auto' && snapshotStore.getSnapshot().status === 'running'
         ? runAction(
             (api, request) => api.selectBestAutoNode(request),
             (next) =>
@@ -201,7 +201,7 @@ export function useProxyActions({
             }
           )
         : runAction((api) => api.selectStrategy(strategy), '已切换', { kind: 'switch-strategy' })),
-    [runAction]
+    [runAction, snapshotStore]
   );
 
   return {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type { AppSnapshot, RepairProgress } from '../../shared/ipc';
 import { hasActiveSubscriptionSource } from '../../shared/subscription';
@@ -100,8 +100,16 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     setPage('connections');
   }, [setPage]);
 
+  const nodeDraft = useRef('');
+  const takeNodeDraft = useCallback(() => {
+    const links = nodeDraft.current;
+    nodeDraft.current = '';
+    setSubscriptionFocusNonce(0);
+    return links;
+  }, []);
   const openSubscription = useCallback(
-    (kind: 'url' | 'manual' = 'url') => {
+    (kind: 'url' | 'manual' = 'url', links = '') => {
+      nodeDraft.current = links;
       setSettingsTab('subscription');
       setSubscriptionFocusKind(kind);
       setSubscriptionFocusNonce((count) => count + 1);
@@ -218,6 +226,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     usageMode,
     settingsTab,
     setSettingsTab,
+    takeNodeDraft,
     subscriptionFocusNonce,
     subscriptionFocusKind,
     snapshot: proxyActions.nodes === snapshot.nodes ? snapshot : { ...snapshot, nodes: proxyActions.nodes },
@@ -268,6 +277,7 @@ export function useAppController({ demo = false }: { demo?: boolean } = {}) {
     resetSettings: settingsActions.resetSettings,
     setOpenAtLogin: preferences.setOpenAtLogin,
     saveSubscriptionProfile: settingsActions.saveSubscriptionProfile,
+    restoreSubscription: settingsActions.restoreSubscription,
     selectSubscriptionProfile: settingsActions.selectSubscriptionProfile,
     deleteSubscriptionProfile: settingsActions.deleteSubscriptionProfile,
     checkForUpdates: updateActions.checkForUpdates,

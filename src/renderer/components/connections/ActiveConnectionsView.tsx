@@ -16,6 +16,9 @@ import {
   deriveRuleInputForConnection,
   formatConnectionDuration,
   quickRuleActions,
+  quickScopes,
+  ruleScope,
+  sortByMeasure,
   ruleKind,
   ruleMatchKey,
   type ConnectionFilter
@@ -84,37 +87,43 @@ export function ActiveConnectionsView({
   const sortedConnections = useMemo(() => {
     if (!sortState) return visibleConnections;
     const factor = sortState.direction === 'ascending' ? 1 : -1;
-    const sorted = visibleConnections.slice();
-    sorted.sort((a, b) => {
-      switch (sortState.key) {
-        case 'target':
-          return factor * textCollator.compare(formatConnectionTarget(a), formatConnectionTarget(b));
-        case 'rate': {
-          const ra = connectionRates(frame, a);
-          const rb = connectionRates(frame, b);
-          const va = ra ? ra.download + ra.upload : -1;
-          const vb = rb ? rb.download + rb.upload : -1;
-          return factor * (va - vb);
-        }
-        case 'traffic':
-          return factor * (a.download + a.upload - (b.download + b.upload));
-        case 'duration': {
-          const sa = Date.parse(a.start);
-          const sb = Date.parse(b.start);
-          const da = Number.isFinite(sa) ? frame.at - sa : -1;
-          const db = Number.isFinite(sb) ? frame.at - sb : -1;
-          return factor * (da - db);
-        }
-      }
-    });
-    return sorted;
+    switch (sortState.key) {
+      case 'duration':
+        return sortByMeasure(
+          visibleConnections,
+          (row) => {
+            const time = Date.parse(row.start);
+            return Number.isFinite(time) ? frame.at - time : -1;
+          },
+          factor
+        );
+      case 'rate':
+        return sortByMeasure(
+          visibleConnections,
+          (row) => {
+            const r = connectionRates(frame, row);
+            return r ? r.upload + r.download : -1;
+          },
+          factor
+        );
+      case 'traffic':
+        return visibleConnections.slice().sort((a, b) => factor * (a.download + a.upload - b.download - b.upload));
+      case 'target':
+        return visibleConnections
+          .map((row) => ({ row, target: formatConnectionTarget(row) }))
+          .sort((a, b) => factor * textCollator.compare(a.target, b.target))
+          .map((item) => item.row);
+    }
   }, [visibleConnections, sortState, frame]);
 
   const liveSelectedConn = useMemo(() => {
     if (!selectedConn) return null;
-    return connections.find((item) => item.id === selectedConn.id) ?? selectedConn;
+    return connections.find((item) => item.id === selectedConn.id && item.start === selectedConn.start) ?? null;
   }, [connections, selectedConn]);
 
+  useEffect(() => {
+    if (selectedConn && !liveSelectedConn) setSelectedConn(null);
+  }, [liveSelectedConn, selectedConn]);
   function toggleSort(key: SortKey) {
     setSortState((prev) => {
       const nextDirection: SortDirection =
@@ -217,6 +226,10 @@ export function ActiveConnectionsView({
               type="button"
               className="conn-target-trigger"
               aria-label={`查看 ${target} 连接详情`}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setSelectedConn(conn);
+              }}
               onClick={() => setSelectedConn(conn)}
             >
               <strong title={target}>{target}</strong>
@@ -284,7 +297,11 @@ export function ActiveConnectionsView({
                       className={`conn-rule-btn is-${action.toLowerCase()}${isActive ? ' is-active' : ''}`}
                       aria-label={`将 ${rulePreview.value} 设为${label}`}
                       aria-pressed={isActive}
-                      title={isActive ? `当前规则：${label}` : `设为${label}`}
+                      title={`${ruleScope(rulePreview)} 设为${label}，右键选择范围`}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        setSelectedConn(conn);
+                      }}
                       aria-busy={applying === action || undefined}
                       aria-disabled={!!applying || undefined}
                       disabled={closingAll}
@@ -470,7 +487,26 @@ function ConnectionDetailDialog({
   const aiAuto = conn ? isAIAutoAvoidanceConnection(conn) : false;
   const ruleText = conn ? formatConnectionRule(conn) : '';
   const rate = conn ? connectionRates(frame, conn) : undefined;
-  const rulePreview = conn ? deriveRuleInputForConnection(conn, 'DIRECT') : null;
+  const [root, setRoot] = useState('');
+  const [scope, setScope] = useState('');
+  const host = conn?.host?.trim().toLowerCase().replace(/\.+$/, '');
+  useEffect(() => {
+    let stale = false;
+    setRoot('');
+    setScope('');
+    if (host && !host.includes(':') && !/^[0-9.]+$/.test(host))
+      void window.youyu
+        ?.getRuleDomain?.(host)
+        .then((value) => {
+          if (!stale) setRoot(value);
+        })
+        .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [conn?.id, host]);
+  const choices = conn ? quickScopes(conn, root) : [];
+  const rulePreview = choices.find((item) => ruleMatchKey(item.input) === scope)?.input ?? choices[0]?.input;
 
   async function handleCopy(label: string, value: string) {
     const ok = await copyTextToClipboard(value);
@@ -572,6 +608,26 @@ function ConnectionDetailDialog({
                 </span>
               </dd>
             </div>
+            {rulePreview && (
+              <div className="conn-detail-row">
+                <dt>规则范围</dt>
+                <dd className="conn-rule-scope">
+                  <select
+                    aria-label="规则范围"
+                    className="route-select"
+                    value={ruleMatchKey(rulePreview)}
+                    onChange={(e) => setScope(e.target.value)}
+                  >
+                    {choices.map(({ label, input }) => (
+                      <option key={ruleMatchKey(input)} value={ruleMatchKey(input)}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                  <span>{ruleScope(rulePreview)}</span>
+                </dd>
+              </div>
+            )}
           </dl>
 
           <div className="conn-detail-footer">
@@ -597,7 +653,10 @@ function ConnectionDetailDialog({
                     key={action}
                     type="button"
                     className="secondary-button is-tiny"
-                    onClick={() => onQuickRule({ ...rulePreview, action })}
+                    onClick={() => {
+                      onQuickRule({ ...rulePreview, action });
+                      onDismiss();
+                    }}
                   >
                     设为{label}
                   </button>

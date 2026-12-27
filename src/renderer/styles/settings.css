@@ -928,7 +928,7 @@
   flex-wrap: wrap;
 }
 .kernel-logs-filter {
-  flex: 1 1 140px;
+  flex: 1 1 100px;
   height: 28px;
   padding: 0 9px;
   font-size: 12px;
@@ -1126,4 +1126,67 @@
     background: Highlight;
     forced-color-adjust: none;
   }
+}
+.settings-update-footer {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.backup-form {
+  display: grid;
+  gap: 12px;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.backup-form input,
+.route-select {
+  min-width: 0;
+  font: inherit;
+  font-size: 13px;
+  background: var(--surface-raised);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  padding: 5px 8px;
+  min-height: 30px;
+}
+.route-select {
+  max-width: min(45%, 230px);
+  text-overflow: ellipsis;
+}
+.kernel-logs-toolbar .route-select {
+  max-width: 130px;
+  font-size: 12px;
+}
+.kernel-log-msg summary {
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kernel-log-msg pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 5px 0;
+}
+.kernel-log-msg[open] summary {
+  white-space: normal;
+}
+.kernel-logs-viewer {
+  min-height: min(180px, 34dvh);
+}
+.kernel-logs-toolbar button[aria-pressed='true'] {
+  color: var(--accent-strong);
+  background: var(--accent-tint);
+}
+.advanced-network-dialog .settings-modal-head {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.advanced-network-dialog .settings-modal-head > .mac-seg-control {
+  width: 178px;
+  margin-inline-start: auto;
+}
+.advanced-network-dialog .settings-modal-head > div:first-child {
+  min-width: 0;
+  flex: 1 1 210px;
 }

@@ -66,11 +66,14 @@ func TestAutoNodeNamingAndLegacyAutoCompat(t *testing.T) {
 		t.Fatalf("legacy 自动选择 group not recognized: %+v", legacyStrats[0])
 	}
 
-	// switchCloseTargets includes both 自动节点 and 自动选择.
-	svc := &Service{}
-	closeTargets := svc.switchCloseTargets(legacyProxies, "JP-01")
-	if !slices.Contains(closeTargets, "自动节点") || !slices.Contains(closeTargets, "自动选择") {
-		t.Fatalf("switchCloseTargets missing auto targets: %v", closeTargets)
+	for _, auto := range []string{StrategyTargets["auto"], legacyAutoTarget} {
+		change := routeSwitch{before: map[string]mihomoProxyItem{
+			SelectorName: {Type: "Selector", Now: auto, All: []string{auto, "JP-01"}},
+			auto:         {Type: "URLTest", Now: "HK-01", All: []string{"HK-01"}},
+		}, sessions: []switchConnection{{"old", []string{"HK-01", auto, SelectorName}}, {"isolated", []string{"HK-01", auto}}}}
+		if ids := change.affectedIDs(map[string]mihomoProxyItem{SelectorName: {Now: "JP-01"}}); !slices.Equal(ids, []string{"old"}) {
+			t.Fatalf("%s affected %v", auto, ids)
+		}
 	}
 }
 

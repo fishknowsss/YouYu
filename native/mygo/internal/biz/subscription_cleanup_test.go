@@ -130,7 +130,7 @@ func TestLiveSubscriptionDraftFailureRefreshAndRollback(t *testing.T) {
 	body.Store(bad)
 	refused := errors.New("settings unavailable")
 	s.lifecycleMu.Lock()
-	err = s.reloadSubscription(t.Context(), st, nil, refreshSubscription, func() error { return refused }, nil)
+	err = s.reloadSubscription(t.Context(), st, refreshSubscription, func() error { return refused }, nil)
 	s.lifecycleMu.Unlock()
 	if !errors.Is(err, refused) || !s.isRunning() {
 		t.Fatal("rejected transaction failed to roll back", err)

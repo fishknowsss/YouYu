@@ -54,11 +54,17 @@ func TestTrayIgnoresStaleDelaysAndKeepsNumberedRegions(t *testing.T) {
 		{Name: "HK001", Delay: 1, TestState: "testing", Active: true},
 		{Name: "HK002", Delay: 2, TestState: "failed"},
 		{Name: "us101", Delay: 42}, {Name: "us102", Delay: 57},
-		{Name: "bonus101"}, {Name: "bonus102"},
+		{Name: "bonus101", Delay: 1, Unstable: true}, {Name: "bonus102"},
 	}}
 	view := newTrayRefresh(snap).menuView()
 	if view.CurrentDelay != 0 || view.FastestName != "us101" || len(view.Nodes) != len(snap.Nodes) {
 		t.Fatalf("stale delay affected current or fastest node: %+v", view)
+	}
+	view.Status = "running"
+	busy := view
+	busy.DelayBatchID = "tray-delay-test"
+	if view.sameMenu(busy) || nodeMenuItems(&Desktop{}, busy, nil)[1].Label != "停止测速" || nodeMenuItems(&Desktop{}, busy, map[*mygo.MenuItem]string{})[1].Label != "停止测速" {
+		t.Fatal("tray and pet must both expose the active batch")
 	}
 	regionOrder := biz.RegionGroups()
 	for i, n := range view.Nodes {

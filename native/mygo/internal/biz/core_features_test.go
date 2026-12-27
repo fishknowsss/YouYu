@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -24,10 +25,6 @@ import (
 )
 
 func TestRulesetEdgeMirrorAndFallback(t *testing.T) {
-	edgePayload := append([]byte{0x28, 0xb5, 0x2f, 0xfd}, []byte("edge-mrs-fixture-data")...)
-	fallbackPayload := append([]byte{0x28, 0xb5, 0x2f, 0xfd}, []byte("fallback-mrs-fixture")...)
-	proxyPayload := append([]byte{0x28, 0xb5, 0x2f, 0xfd}, []byte("via-proxy-mrs-fixture")...)
-
 	var edgeCalls, fallbackCalls atomic.Int32
 	edgeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		edgeCalls.Add(1)
@@ -40,7 +37,7 @@ func TestRulesetEdgeMirrorAndFallback(t *testing.T) {
 			_, _ = io.WriteString(w, "<html><body>blocked</body></html>")
 		default:
 			w.Header().Set("Content-Type", "application/octet-stream")
-			_, _ = w.Write(edgePayload)
+			_, _ = w.Write(fixtureMRS(r.URL.Path))
 		}
 	}))
 	defer edgeSrv.Close()
@@ -48,7 +45,7 @@ func TestRulesetEdgeMirrorAndFallback(t *testing.T) {
 	fallbackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fallbackCalls.Add(1)
 		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write(fallbackPayload)
+		_, _ = w.Write(testMinimalDomainMRS)
 	}))
 	defer fallbackSrv.Close()
 
@@ -72,11 +69,11 @@ func TestRulesetEdgeMirrorAndFallback(t *testing.T) {
 
 	// Verify atomic writes on disk contain expected MRS payloads.
 	openAIFile, err := os.ReadFile(filepath.Join(m.workDir(), "rulesets", "OpenAI.mrs"))
-	if err != nil || !strings.Contains(string(openAIFile), "fallback-mrs-fixture") {
+	if err != nil || !bytes.Equal(openAIFile, testMinimalDomainMRS) {
 		t.Fatalf("OpenAI fallback MRS missing: %q err=%v", string(openAIFile), err)
 	}
 	googleFile, err := os.ReadFile(filepath.Join(m.workDir(), "rulesets", "Google.mrs"))
-	if err != nil || !strings.Contains(string(googleFile), "edge-mrs-fixture") {
+	if err != nil || !bytes.Equal(googleFile, domainMRS) {
 		t.Fatalf("Google edge MRS missing: %q err=%v", string(googleFile), err)
 	}
 
@@ -118,7 +115,7 @@ func TestRulesetEdgeMirrorAndFallback(t *testing.T) {
 	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		proxyHits.Add(1)
 		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write(proxyPayload)
+		_, _ = w.Write(testMinimalDomainMRS)
 	}))
 	defer proxySrv.Close()
 
@@ -267,7 +264,7 @@ func TestMultiSubscriptionCRUDAndManualNodeLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	candidate, err := svc.mihomo.prepareConfiguration(context.Background(), st, nil, ports, startupSubscription, nil, nil)
+	candidate, err := svc.mihomo.prepareConfiguration(context.Background(), st, ports, startupSubscription, nil, nil)
 	if err != nil {
 		t.Fatalf("prepareConfiguration(manual) failed: %v", err)
 	}
@@ -358,6 +355,7 @@ func TestReadConnectionsCloseGroupConnectionsAndSwitchPolicy(t *testing.T) {
 	var mu sync.Mutex
 	var closedIDs []string
 	var flushedDNS int
+	selected := "JP 01"
 
 	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -383,13 +381,21 @@ func TestReadConnectionsCloseGroupConnectionsAndSwitchPolicy(t *testing.T) {
 			mu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodGet && r.URL.Path == "/proxies":
+			mu.Lock()
+			defer mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"Groups": map[string]any{
-					"节点选择": map[string]any{"type": "Selector", "now": "JP 01", "all": []string{"JP 01", "SG 02"}},
+					"节点选择": map[string]any{"type": "Selector", "now": selected, "all": []string{"JP 01", "SG 02", "DIRECT", "自动选择"}},
+					"自动选择": map[string]any{"type": "URLTest", "now": "SG 02", "all": []string{"JP 01", "SG 02"}},
 				},
 				"Delays": map[string]int{"JP 01": 30, "SG 02": 50},
 			})
 		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/proxies/"):
+			var step struct{ Name string }
+			_ = json.NewDecoder(r.Body).Decode(&step)
+			mu.Lock()
+			selected = step.Name
+			mu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodGet && r.URL.Path == "/connections/summary":
 			_ = json.NewEncoder(w).Encode(map[string]any{"uploadTotal": 1234, "downloadTotal": 5678, "activeConnections": 4})

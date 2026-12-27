@@ -10,6 +10,7 @@ import { connectivityServices as services } from '../../shared/connectivity';
 import { NodeNameWithFlag } from '../components/FlagIcon';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { CurrentBandwidth } from '../desktop/NodeBandwidth';
+import { nodeScope, routeScope } from '../nodeMeasurements';
 import { followTestSession } from '../testSession';
 import { createOperationRequest } from '../operationRequest';
 
@@ -39,6 +40,7 @@ const categoryFilters: Array<{ key: TestCategoryFilter; label: string }> = [
 ];
 
 export function useConnectivityCacheLifecycle(snapshot: AppSnapshot) {
+  const key = nodeScope(snapshot) + routeScope(snapshot);
   useLayoutEffect(() => {
     function clear() {
       connectivityCache.clear();
@@ -48,15 +50,7 @@ export function useConnectivityCacheLifecycle(snapshot: AppSnapshot) {
       window.removeEventListener('pagehide', clear);
       clear();
     };
-  }, [
-    snapshot.status,
-    snapshot.subscriptionUrl,
-    snapshot.subscriptionRevision,
-    snapshot.activeSubscriptionId,
-    snapshot.currentNode,
-    snapshot.mode,
-    snapshot.strategy
-  ]);
+  }, [key]);
 }
 
 export const TestPage = memo(TestPageView, areTestPagePropsEqual);
@@ -80,6 +74,7 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
   const activeRef = useRef(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [runs] = useState(() => new Map<RunKey, Run>());
+  const revision = useRef(0);
   const proxyReady = snapshot.status === 'running';
   const allRows = useMemo(() => services.map((service) => results[service.key]), [results]);
   const busySingle = !busyAll && allRows.some((row) => row.testing);
@@ -107,32 +102,35 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
     }
     const detach =
       proxyReady &&
-      followTestSession('sites', (state) => {
-        const owned = new Set<RunKey>();
-        for (const [key, run] of runs) {
-          if (run.restored) runs.delete(key);
-          else owned.add(key);
-        }
-        if (owned.has('all')) return false;
-        const next = createInitialResults();
-        for (const task of state.running ?? []) {
-          const key = (task.target || 'all') as RunKey;
-          if (owned.has(key)) continue;
-          runs.set(key, { id: task.requestId, stopping: false, restored: true });
-          if (key === 'all') {
-            for (const row of Object.values(next)) row.testing = true;
-          } else if (next[key]) next[key].testing = true;
-        }
-        for (const row of state.sites ?? []) if (next[row.key]) next[row.key] = row;
-        const current = getCachedResults(cacheKey);
-        for (const key of owned) if (key !== 'all') next[key] = current[key];
-        if (state.sites || state.running || Object.values(current).some((row) => row.testing)) {
+      followTestSession(
+        'sites',
+        (state) => {
+          const owned = new Set<RunKey>();
+          for (const [key, run] of runs) {
+            if (run.restored) runs.delete(key);
+            else owned.add(key);
+          }
+          if (owned.has('all')) return false;
+          const next = createInitialResults();
+          for (const task of state.running ?? []) {
+            const key = (task.target || 'all') as RunKey;
+            if (owned.has(key) || (key === 'all' && owned.size)) continue;
+            runs.set(key, { id: task.requestId, stopping: false, restored: true });
+            if (key === 'all') {
+              for (const row of Object.values(next)) row.testing = true;
+            } else if (next[key]) next[key].testing = true;
+          }
+          for (const row of state.sites ?? []) if (next[row.key]) next[row.key] = row;
+          const current = getCachedResults(cacheKey);
+          for (const key of owned) if (key !== 'all') next[key] = current[key];
           setCachedResults(cacheKey, next);
           setResults(next);
           setBatch(runs.has('all') ? 'testing' : 'idle');
-        }
-        return Array.from(runs.values()).some((run) => run.restored);
-      });
+          return Array.from(runs.values()).some((run) => run.restored);
+        },
+        { testEpoch: snapshot.testEpoch, routeEpoch: snapshot.routeEpoch },
+        () => revision.current
+      );
     if (!detach) window.addEventListener('pagehide', suspend);
     return () => {
       activeRef.current = false;
@@ -146,7 +144,7 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
       discard();
       setCachedResults(cacheKey, finishPending(getCachedResults(cacheKey), 'all'));
     };
-  }, [cacheKey, runs, proxyReady]);
+  }, [cacheKey, runs, proxyReady, snapshot.testEpoch, snapshot.routeEpoch]);
 
   function commitResults(next: TestResults) {
     setCachedResults(cacheKey, next);
@@ -159,6 +157,7 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
     if (!api || !proxyReady || runs.has('all') || (key === 'all' ? runs.size : runs.has(key))) return;
     const request = createOperationRequest();
     const run = { id: request.requestId, stopping: false };
+    revision.current++;
     runs.set(key, run);
     const ownsRequest = () => !run.stopping && runs.get(key) === run;
     if (key === 'all') {
@@ -188,6 +187,7 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
       failure = error;
     }
     if (!ownsRequest()) return;
+    revision.current++;
     runs.delete(key);
     if (key === 'all') setBatch('idle');
     commitResults(finishPending(getCachedResults(cacheKey), key, failure));
@@ -196,6 +196,7 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
   async function stop(key: RunKey) {
     const run = runs.get(key);
     if (!run || run.stopping) return;
+    revision.current++;
     run.stopping = true;
     if (key === 'all') setBatch('stopping');
     else {
@@ -204,6 +205,7 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
     }
     await window.youyu?.cancelOperation?.(run.id).catch(() => false);
     if (runs.get(key) !== run) return;
+    revision.current++;
     runs.delete(key);
     if (key === 'all') setBatch('idle');
     commitResults(finishPending(getCachedResults(cacheKey), key));
@@ -275,6 +277,8 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
           <div className="test-summary" aria-label="测试概览">
             <SummaryItem label="可用" value={summary.available} tone="available" />
             <SummaryItem label="受限" value={summary.blocked} tone="failed" />
+            <SummaryItem label="超时" value={summary.timeout} tone="failed" />
+            <SummaryItem label="失败" value={summary.failed} tone="failed" />
             <SummaryItem label="出口" value={summary.ipCount} />
             <SummaryItem label="平均" value={summary.averageMs ? `${summary.averageMs} ms` : '-'} />
           </div>
@@ -349,7 +353,7 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
                       role="cell"
                       aria-label={isUntested ? '未测' : undefined}
                     >
-                      {isUntested ? <span aria-hidden="true">-</span> : row.testing ? '测试中' : row.statusText}
+                      {isUntested ? <span aria-hidden="true">-</span> : row.testing ? '测试中' : statusText(row)}
                     </span>
                     <span
                       className={`test-ip${row.ip ? '' : ' is-empty'}`}
@@ -478,15 +482,19 @@ function filterTestRows(rows: TestRow[], filter: TestCategoryFilter, batch: bool
   return rows.filter((row) => (row.category ?? 'global') === filter);
 }
 
-function formatSummaryText(
-  nodeName: string,
-  rows: TestRow[],
-  summary: { available: number; blocked: number; ipCount: number; averageMs?: number }
-): string {
+function statusText(row: TestRow) {
+  return row.status === 'blocked' && row.reachability === 'unknown' && row.statusText === '地区受限'
+    ? '可能受限'
+    : row.statusText;
+}
+
+function formatSummaryText(nodeName: string, rows: TestRow[], summary: ReturnType<typeof getSummary>): string {
   const header = [
     `节点: ${nodeName}`,
     `可用 ${summary.available}/${rows.length}`,
     `受限 ${summary.blocked}`,
+    `超时 ${summary.timeout}`,
+    `失败 ${summary.failed}`,
     `出口 ${summary.ipCount}`,
     summary.averageMs ? `平均 ${summary.averageMs} ms` : ''
   ]
@@ -497,7 +505,7 @@ function formatSummaryText(
     .map((row) => {
       const ms = typeof row.timings.totalMs === 'number' && row.timings.totalMs > 0 ? `${row.timings.totalMs}ms` : '-';
       const ip = row.ip ? ` ${row.ip}${row.region ? `(${row.region})` : ''}` : '';
-      return `${row.name}: ${row.statusText} ${ms}${ip}${row.error ? ` [${row.error}]` : ''}`;
+      return `${row.name}: ${statusText(row)} ${ms}${ip}${row.error ? ` [${row.error}]` : ''}`;
     });
   return [header, ...lines].join('\n');
 }
@@ -510,29 +518,7 @@ export function getConnectivityCacheKey(snapshot: AppSnapshot): string {
     roster = JSON.stringify(snapshot.nodes.map((node) => node.name).sort());
     rosterKeys.set(snapshot.nodes, roster);
   }
-  return (
-    JSON.stringify({
-      status: snapshot.status,
-      port: snapshot.network?.mixedPort,
-      userRules: snapshot.userRules,
-      subscription: snapshot.subscriptionUrl.trim(),
-      activeSubscriptionId: snapshot.activeSubscriptionId?.trim() ?? '',
-      subscriptionRevision: snapshot.subscriptionRevision ?? 0,
-      node: snapshot.currentNode || '未连接',
-      mode: snapshot.mode,
-      strategy: snapshot.strategy,
-      ruleProfile: snapshot.ruleProfile,
-      routing: {
-        systemProxy: snapshot.features.systemProxyEnabled,
-        adBlock: snapshot.features.adBlockEnabled ?? true,
-        dns: snapshot.features.dnsEnhanced,
-        sniffer: snapshot.features.snifferEnabled,
-        tun: snapshot.features.tunEnabled,
-        strictRoute: snapshot.features.strictRouteEnabled,
-        allowLan: snapshot.features.allowLan
-      }
-    }) + roster
-  );
+  return nodeScope(snapshot) + routeScope(snapshot) + roster;
 }
 
 function getCachedActiveKey(cacheKey: string): ConnectivityServiceKey {
@@ -624,13 +610,15 @@ function finishPending(current: TestResults, key: RunKey, error?: unknown): Test
 }
 
 function createFailedResult(row: TestRow, error: unknown): TestRow {
+  const detail = error instanceof Error ? error.message : String(error);
+  const timeout = /超时|timeout|deadline exceeded/i.test(detail);
   return {
     ...row,
-    status: 'failed',
-    statusText: '失败',
+    status: timeout ? 'timeout' : 'failed',
+    statusText: timeout ? '超时' : '失败',
     checkedAt: new Date().toISOString(),
     testing: false,
-    error: error instanceof Error ? error.message : String(error)
+    error: detail
   };
 }
 
@@ -644,8 +632,9 @@ function getSummary(rows: TestRow[]) {
     : undefined;
   return {
     available: rows.filter((row) => row.status === 'available').length,
-    blocked: rows.filter((row) => row.status === 'blocked' || row.status === 'timeout' || row.status === 'failed')
-      .length,
+    blocked: rows.filter((row) => row.status === 'blocked').length,
+    timeout: rows.filter((row) => row.status === 'timeout').length,
+    failed: rows.filter((row) => row.status === 'failed').length,
     ipCount: new Set(rows.map((row) => row.ip).filter(Boolean)).size,
     averageMs
   };

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AppStatus } from '../../shared/ipc';
+import type { AppStatus, AppSnapshot } from '../../shared/ipc';
 import type { OperationKind } from '../actionMessages';
 import { DesktopMaterial } from './Material';
 
@@ -17,13 +17,25 @@ export function powerAction(status: AppStatus, busy: boolean, operationKind?: Op
     return 'stop';
 }
 
+export function connectionLabel(snapshot: AppSnapshot) {
+  if (!snapshot.features.systemProxyEnabled && !snapshot.features.tunEnabled) return '仅本地端口';
+  if (isDirectMode(snapshot)) return '直连模式';
+  return '已连接';
+}
+
+export function isDirectMode(snapshot: AppSnapshot) {
+  return snapshot.mode === 'direct' || snapshot.strategy === 'direct' || snapshot.currentNode === 'DIRECT';
+}
+
 export function PowerButton({
+  runningLabel = '已连接',
   status,
   busy,
   operationKind,
   onStart,
   onStop
 }: {
+  runningLabel?: string;
   status: AppStatus;
   busy: boolean;
   operationKind?: OperationKind;
@@ -64,7 +76,7 @@ export function PowerButton({
         : stopping
           ? '停止中'
           : showConnectedFeedback
-            ? '已连接'
+            ? runningLabel
             : running
               ? '停止代理'
               : '启动代理';
@@ -75,7 +87,7 @@ export function PowerButton({
       className={`power-button${running ? ' running' : ''}${starting ? ' starting' : ''}${stopping ? ' stopping' : ''}${showConnectedFeedback ? ' just-connected' : ''}`}
       data-connection-phase={phase}
       data-just-connected={showConnectedFeedback ? 'true' : undefined}
-      aria-label={showConnectedFeedback ? '已连接，点击停止代理' : undefined}
+      aria-label={showConnectedFeedback ? `${runningLabel}，点击停止代理` : undefined}
       aria-disabled={!action || undefined}
       aria-busy={pending || undefined}
       onClick={() => {

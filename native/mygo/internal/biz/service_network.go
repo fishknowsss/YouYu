@@ -172,7 +172,9 @@ func (s *Service) networkEvents(ctx context.Context) func(string) {
 		}
 		var err error
 		if line == applied {
-			err = s.checkNetworkHealthLocked(ctx, true)
+			healthCtx, done := s.withOperation(ctx, nil)
+			err = s.checkNetworkHealthLocked(healthCtx, true)
+			done()
 			s.notifyDesktop()
 		} else {
 			err = s.rebindLocked(ctx)
@@ -220,14 +222,14 @@ func (s *Service) rebindLocked(ctx context.Context) error {
 	defer done()
 	s.cancelAutomatic()
 	s.mihomo.resetNodes()
-	s.clearNetworkOverview()
+	s.invalidateNetwork(true)
 	defer s.notifyDesktop()
 	settings, err := s.settings.Read()
 	if err == nil && settings.TUNEnabled {
 		if settings.EffectiveSourceKey() != s.mihomo.LoadedSubscriptionURL() {
 			err = errors.New("订阅已变化，请先刷新")
 		} else {
-			err = s.reloadSubscription(opCtx, settings, nil, currentSubscription, nil, nil)
+			err = s.reloadSubscription(opCtx, settings, currentSubscription, nil, nil)
 		}
 	}
 	if err == nil && settings.SystemProxyEnabled {
@@ -239,9 +241,12 @@ func (s *Service) rebindLocked(ctx context.Context) error {
 		}
 		return err
 	}
-	_ = s.mihomo.FlushDNSCache(opCtx)
-	_ = s.mihomo.CloseConnections(opCtx)
-	return nil
+	// Existing TCP streams may still work when a second interface comes up.
+	// Let the kernel retain them; new dials use the refreshed resolver.
+	if err = s.mihomo.FlushDNSCache(opCtx); err != nil && opCtx.Err() == nil {
+		s.recordBackgroundLog("网络切换后刷新域名缓存", err)
+	}
+	return opCtx.Err()
 }
 
 func (s *Service) stopNetworkWatch() {
@@ -255,11 +260,14 @@ func (s *Service) stopNetworkWatch() {
 }
 
 func (s *Service) prepareSleep(ctx context.Context) {
+	s.cancelPendingOps()
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	s.stateMu.Lock()
 	s.sleeping = true
 	s.stateMu.Unlock()
+	s.refreshTunnelMonitor()
+	s.invalidateNetwork(true)
 	s.cancelDelayTests()
 	s.mihomo.cacheMu.Lock()
 	s.mihomo.cancelMeasurementsLocked()
@@ -276,31 +284,49 @@ func (s *Service) prepareSleep(ctx context.Context) {
 
 func (s *Service) OnTunnelExit() {
 	if !s.closing.Load() {
-		s.checkNetworkHealth(context.Background(), false)
+		ctx, done := s.withOperation(context.Background(), nil)
+		defer done()
+		s.checkNetworkHealth(ctx, false)
 	}
 }
 
-func (s *Service) tryCheckTunnelHealth(ctx context.Context) {
-	now := time.Now()
+// Called with lifecycleMu. The monitor belongs to an active macOS tunnel,
+// independent of the renderer, and does not wake an idle or sleeping client.
+func (s *Service) refreshTunnelMonitor() {
 	s.stateMu.Lock()
-	due := s.tunnelActive && !s.installing && !s.sleeping &&
-		s.platform.PlatformName() != "win32" &&
-		(s.lastTunHealthAt.IsZero() || now.Sub(s.lastTunHealthAt) >= tunnelHealthCheckInterval)
+	active := s.tunnelActive && s.status == "running" && !s.sleeping && !s.installing && !s.recoveryNeeded && !s.closing.Load() && s.platform.PlatformName() == "darwin"
 	s.stateMu.Unlock()
-	if !due || !s.isRunning() {
+	if !active {
+		if s.tunWatchStop != nil {
+			s.tunWatchStop()
+			s.tunWatchStop = nil
+		}
 		return
 	}
-	if !s.lifecycleMu.TryLock() {
+	if s.tunWatchStop != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.tunWatchStop = cancel
+	go func() {
+		ticker := time.NewTicker(tunnelHealthCheckInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.tryCheckTunnelHealth(ctx)
+			}
+		}
+	}()
+}
+
+func (s *Service) tryCheckTunnelHealth(ctx context.Context) {
+	if ctx.Err() != nil || !s.lifecycleMu.TryLock() {
 		return
 	}
 	defer s.lifecycleMu.Unlock()
-	s.stateMu.Lock()
-	if !s.lastTunHealthAt.IsZero() && time.Since(s.lastTunHealthAt) < tunnelHealthCheckInterval {
-		s.stateMu.Unlock()
-		return
-	}
-	s.lastTunHealthAt = time.Now()
-	s.stateMu.Unlock()
 	opCtx, done := s.withOperation(ctx, nil)
 	defer done()
 	_ = s.checkNetworkHealthLocked(opCtx, false)
@@ -323,14 +349,16 @@ func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) 
 	s.stateMu.Unlock()
 	if afterWake && sleeping {
 		s.triggerScheduleResetLocked()
+		s.refreshTunnelMonitor()
 	}
-	if recovering || installing || sleeping && !afterWake || s.closing.Load() || !s.isRunning() {
+	if ctx.Err() != nil || recovering || installing || sleeping && !afterWake || s.closing.Load() || !s.isRunning() {
 		return nil
 	}
 	var err error
 	if afterWake {
 		s.cancelAutomatic()
 		s.mihomo.resetNodes()
+		s.invalidateNetwork(true)
 		if err = s.mihomo.FlushDNSCache(ctx); err != nil && ctx.Err() == nil {
 			_, err = s.mihomo.readStats(ctx, false)
 		}
@@ -338,9 +366,20 @@ func (s *Service) checkNetworkHealthLocked(ctx context.Context, afterWake bool) 
 	if err == nil && tunActive {
 		err = s.opts.TunnelCall(ctx, "status", s.mihomo.tunnelTarget())
 		if err != nil && s.platform.PlatformName() == "darwin" && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
-			err = s.changeTunnel(ctx, true)
+			ctx = context.WithValue(ctx, eventContextKey{}, randomHex(8))
+			id, _ := ctx.Value(eventContextKey{}).(string)
+			s.logs.journal.record(RuntimeEvent{ID: id, Category: "TUN", Stage: "后台检查", Level: "error", Message: "隧道异常", Reason: "状态查询失败", Error: err.Error()})
+			s.recordBackgroundLog("系统隧道异常，尝试恢复", err)
+			if err = s.changeTunnel(ctx, true); err == nil {
+				err = s.opts.TunnelCall(ctx, "status", s.mihomo.tunnelTarget())
+			}
 			if err == nil {
+				s.logs.journal.record(RuntimeEvent{ID: id, Category: "TUN", Stage: "复查", Message: "隧道已恢复", Attempt: 1, Outcome: "成功"})
 				s.logs.Append("系统隧道已恢复")
+				s.notifyDesktop()
+			} else if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+				// A canceled helper request may already have stopped the tunnel.
+				return errors.Join(err, s.stopLocked(context.Background()))
 			}
 		}
 	}

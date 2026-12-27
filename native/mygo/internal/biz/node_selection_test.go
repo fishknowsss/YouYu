@@ -186,7 +186,7 @@ rules: ["MATCH,节点选择"]
 		}
 		return failure
 	}
-	if e := m.reload(t.Context(), candidate, nil, refreshSubscription, reject); !errors.Is(e, failure) {
+	if e := m.reload(t.Context(), candidate, refreshSubscription, reject, nil); !errors.Is(e, failure) {
 		t.Fatal("missing reload failure", e)
 	}
 	replaced.Store(false)

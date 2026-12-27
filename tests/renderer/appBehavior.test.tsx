@@ -337,7 +337,7 @@ describe('renderer action behavior', () => {
 
     await act(async () => root?.render(<App />));
     await act(async () => Promise.resolve());
-    const exportButton = findAction(container, '导出日志');
+    const exportButton = findAction(container, '导出诊断');
 
     await act(async () => {
       exportButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -1254,4 +1254,85 @@ it('prevents selectNode and exportDiagnostics from racing with stop, repair, or 
   expect(app.busy).toBe(false);
   expect(app.operationKind).toBeUndefined();
   expect(app.settingsMessage.text).toBe('已导出');
+});
+
+it.each([false, true])(
+  'carries a whole clipboard draft once and waits for confirmation (base64 %s)',
+  async (encoded) => {
+    window.history.replaceState({}, '', '/?mode=easy');
+    const links =
+      '# example\nsocks://test-token@127.0.0.1:12345#one\nvless://00000000-0000-0000-0000-000000000000@127.0.0.1:23456#two';
+    const state = {
+      ...createRegisteredRendererSnapshot(),
+      status: 'stopped' as const,
+      subscriptionUrl: '',
+      subscriptions: [],
+      activeSubscriptionId: undefined
+    };
+    const saveSubscriptionProfile = vi.fn(async () => ({
+      ...state,
+      subscriptions: [{ id: 'demo', kind: 'manual' as const, name: '剪贴板节点', nodeLinks: links }],
+      activeSubscriptionId: 'demo'
+    }));
+    const api = {
+      getSnapshot: async () => state,
+      onSnapshotUpdated: () => () => {},
+      saveSubscriptionProfile,
+      start: vi.fn()
+    };
+    Object.defineProperty(window, 'youyu', { configurable: true, value: api });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { readText: async () => (encoded ? btoa(links) : links) }
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    try {
+      await act(async () => root?.render(<App />));
+      await act(async () => findAction(container, '识别剪贴板').click());
+      expect(container.querySelector('textarea')?.value).toBe(links);
+      expect(saveSubscriptionProfile).not.toHaveBeenCalled();
+      const form = container.querySelector('form.subscription-editor')!;
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(saveSubscriptionProfile).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'manual', nodeLinks: links, activate: true }),
+        expect.anything()
+      );
+      expect(api.start).not.toHaveBeenCalled();
+      expect(container.querySelector('[title*="test-token"]')).toBeNull();
+      await act(async () => findAction(container, '常规').click());
+      await act(async () => findAction(container, '订阅').click());
+      expect(container.querySelector('.subscription-editor')).toBeNull();
+      expect(saveSubscriptionProfile).toHaveBeenCalledOnce();
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  }
+);
+
+it('never attributes direct traffic to the remembered proxy or implies local ports took over the system', async () => {
+  window.history.replaceState({}, '', '/?mode=easy');
+  const original = createRegisteredRendererSnapshot();
+  const snapshot = {
+    ...original,
+    status: 'running',
+    mode: 'direct',
+    currentNode: 'sensitive-node',
+    features: { ...original.features, tunEnabled: false, systemProxyEnabled: false },
+    nodeHealth: { ...original.nodeHealth, delayStatus: 'measured', delay: 123 }
+  };
+  Object.defineProperty(window, 'youyu', {
+    configurable: true,
+    value: { getSnapshot: async () => snapshot, onSnapshotUpdated: () => () => {} }
+  });
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root?.render(<App />));
+  expect(container.textContent).toContain('仅本地端口');
+  expect(container.textContent).toContain('直连');
+  expect(container.textContent).not.toMatch(/123ms|sensitive-node/);
 });

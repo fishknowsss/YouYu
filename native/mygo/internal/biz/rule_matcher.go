@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -196,10 +197,6 @@ func matchRuleLine(ruleLine, host string, addr netip.Addr, isIP bool, procName, 
 		if procPath != "" && strings.EqualFold(filepath.Clean(procPath), filepath.Clean(val)) {
 			return typ, val, tgt, true
 		}
-	case "RULE-SET":
-		if matchOfflineRuleSet(val, host, addr, isIP) {
-			return typ, val, tgt, true
-		}
 	}
 	return "", "", "", false
 }
@@ -215,6 +212,13 @@ func (s *Service) testRuleMatch(ctx context.Context, in RuleMatchInput) (RuleMat
 		return RuleMatchResult{}, errWindowArgs
 	}
 
+	read, err := s.mihomo.readableCatalog(ctx)
+	if err != nil {
+		return RuleMatchResult{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return RuleMatchResult{}, err
+	}
 	st, err := s.settings.Read()
 	if err != nil {
 		return RuleMatchResult{}, err
@@ -227,171 +231,158 @@ func (s *Service) testRuleMatch(ctx context.Context, in RuleMatchInput) (RuleMat
 		}
 	}
 
-	// Read live groups when running so policy chains show actual exit nodes
-	// including AI auto-avoidance selections.
-	var groups map[string]mihomoProxyItem
-	currentNode := rememberedCurrentNode(st)
-	if s.isRunning() {
-		if live, readErr := s.mihomo.readGroups(ctx); readErr == nil && len(live) > 0 {
-			groups = live
-			if sel, ok := findCurrentSelector(live); ok {
-				if resolved := resolveCurrentNode(live, sel); resolved != "" {
-					currentNode = resolved
-				}
-			}
-		}
-	}
-
-	resolveChain := func(policy string) ([]string, string, string) {
-		p := strings.TrimSpace(policy)
-		switch strings.ToUpper(p) {
-		case "DIRECT":
-			return []string{"DIRECT"}, "DIRECT", ""
-		case "REJECT", "REJECT-DROP":
-			return []string{"REJECT"}, "REJECT", ""
-		}
-		if len(groups) > 0 {
-			chain := []string{}
-			visited := map[string]bool{}
-			cur := p
-			for cur != "" && !visited[cur] && len(chain) < 8 {
-				visited[cur] = true
-				chain = append(chain, cur)
-				item, ok := groups[cur]
-				if !ok || len(item.All) == 0 {
-					break
-				}
-				next := item.Now
-				if next == "" {
-					next = firstSelectableNode(groups, item.All, map[string]bool{})
-				}
-				if next == "" || next == cur {
-					break
-				}
-				cur = next
-			}
-			resolved := ""
-			if len(chain) > 0 {
-				resolved = chain[len(chain)-1]
-			}
-			note := ""
-			if p == aiGroupName && slicesContains(chain, aiFallbackGroupName) {
-				note = "主节点位于 AI 受限区，已自动经「AI 自动避坑」切至非受限最快节点"
-			} else if p == aiGroupName && resolved != "" {
-				note = "主节点位于 AI 可用区，AI 流量直接复用主节点"
-			}
-			return chain, resolved, note
-		}
-		if p == aiGroupName {
-			if currentNode != "" && IsAIRestrictedNode(currentNode) {
-				return []string{aiGroupName, aiFallbackGroupName}, aiFallbackGroupName, "主节点位于 AI 受限区，启动后将自动经「AI 自动避坑」选用非受限最快节点"
-			}
-			return []string{aiGroupName, SelectorName, currentNode}, currentNode, "主节点位于 AI 可用区，AI 流量直接复用主节点"
-		}
-		if p == "苹果服务" || p == "微软服务" {
-			return []string{p, "DIRECT"}, "DIRECT", ""
-		}
-		if currentNode != "" && currentNode != p {
-			return []string{p, currentNode}, currentNode, ""
-		}
-		return []string{p}, p, ""
-	}
-
+	result := RuleMatchResult{Target: displayTarget, Mode: st.Mode, RuleProfile: st.RuleProfile}
+	running := s.isRunning()
 	if st.Mode == "direct" {
-		return RuleMatchResult{
-			Target:       displayTarget,
-			Mode:         st.Mode,
-			RuleProfile:  st.RuleProfile,
-			Matched:      true,
-			RuleType:     "MODE",
-			Policy:       "DIRECT",
-			ResolvedNode: "DIRECT",
-			Chain:        []string{"DIRECT"},
-			Source:       "mode",
-			Note:         "当前为直连模式，全部流量直接出站",
-		}, nil
+		result.Matched, result.RuleType, result.Source, result.Policy = true, "MODE", "mode", "DIRECT"
+		result.Chain, result.ResolvedNode = []string{"DIRECT"}, "DIRECT"
+		return result, nil
+	}
+	var cfg ruleConfiguration
+	approximate := false
+	if st.Mode == "rule" {
+		cfg, approximate, err = s.ruleConfiguration(st, running)
+		if err != nil {
+			return RuleMatchResult{}, err
+		}
+	}
+	var groups map[string]mihomoProxyItem
+	if running {
+		groups, _ = s.mihomo.readGroups(ctx)
+	}
+	live := len(groups) > 0
+	if !live {
+		nodes, _ := s.subscriptionView(st, true)
+		groups = cfg.offlineGroups(st, nodes)
+	}
+	uncertain := ""
+	if approximate {
+		uncertain = "本机订阅未完整加载"
 	}
 	if st.Mode == "global" {
-		chain, resolved, _ := resolveChain("GLOBAL")
-		if len(chain) == 0 {
-			chain = []string{"GLOBAL", currentNode}
-			resolved = currentNode
-		}
-		return RuleMatchResult{
-			Target:       displayTarget,
-			Mode:         st.Mode,
-			RuleProfile:  st.RuleProfile,
-			Matched:      true,
-			RuleType:     "MODE",
-			Policy:       "GLOBAL",
-			ResolvedNode: resolved,
-			Chain:        chain,
-			Source:       "mode",
-			Note:         "当前为全局模式，全部流量走主出口",
-		}, nil
-	}
-
-	userRuleCount := len(st.UserRules)
-	var rules []string
-	if st.RuleProfile == "ruleset" {
-		rules = buildRuleSetRules(SelectorName, MihomoConfigInput{
-			RuleProfile:    "ruleset",
-			AdBlockEnabled: st.AdBlockEnabled,
-			UserRules:      st.UserRules,
-		}, nil)
+		result.Matched, result.RuleType, result.Source, result.Policy = true, "MODE", "mode", "GLOBAL"
 	} else {
-		rules = buildManagedRules(SelectorName, nil, st.UserRules...)
+		query := ruleQuery{host: host, addr: addr, process: procName, path: procPath}
+		subscriptionStart := 0
+		if st.RuleProfile == "subscription" {
+			subscriptionStart = len(buildManagedRules(SelectorName, nil, st.UserRules...)) - 1
+		}
+		for i, line := range cfg.Rules {
+			if err := ctx.Err(); err != nil {
+				return RuleMatchResult{}, err
+			}
+			kind, payload, policy, hit := matchRuleLine(line, host, addr, isIP, procName, procPath)
+			if !hit {
+				t, rest, _ := strings.Cut(line, ",")
+				t = strings.ToUpper(strings.TrimSpace(t))
+				switch t {
+				case "RULE-SET":
+					name, params, _ := strings.Cut(rest, ",")
+					name = strings.TrimSpace(name)
+					target, flags, _ := strings.Cut(params, ",")
+					target = strings.TrimSpace(target)
+					provider, exists := cfg.Providers[name]
+					known := false
+					if exists {
+						hit, known = query.providerMatches(ctx, s.mihomo.workDir(), provider, strings.Contains(flags, "no-resolve"))
+					}
+					if !known {
+						if uncertain == "" {
+							uncertain = "部分规则集缺失、损坏或需要解析目标地址"
+						}
+						if st.RuleProfile == "ruleset" {
+							hit = matchOfflineRuleSet(name, host, addr, isIP)
+						}
+					}
+					kind, payload, policy = "RULE-SET", name, target
+				case "IP-CIDR", "IP-CIDR6":
+					if !isIP && !strings.Contains(rest, ",no-resolve") && uncertain == "" {
+						uncertain = "未进行在线域名解析"
+					}
+				case "PROCESS-NAME", "PROCESS-PATH":
+					if (t == "PROCESS-NAME" && procName == "" || t == "PROCESS-PATH" && procPath == "") && uncertain == "" {
+						uncertain = "未提供完整应用信息"
+					}
+				default:
+					if !supportedCustomRuleTypes[t] && uncertain == "" {
+						uncertain = "部分前置规则需要实际连接信息"
+					}
+				}
+			}
+			if !hit {
+				continue
+			}
+			result.Matched, result.RuleType, result.RulePayload, result.Policy = true, kind, payload, policy
+			result.Source = "builtin"
+			if i < len(st.UserRules) {
+				result.Source = "user"
+			} else if st.RuleProfile == "subscription" && i >= subscriptionStart {
+				result.Source = "subscription"
+			} else if kind == "RULE-SET" {
+				result.Source = "ruleset"
+			}
+			break
+		}
 	}
-
-	for idx, line := range rules {
-		rType, payload, policy, ok := matchRuleLine(line, host, addr, isIP, procName, procPath)
+	if err := ctx.Err(); err != nil {
+		return RuleMatchResult{}, err
+	}
+	after, err := s.mihomo.readableCatalog(ctx)
+	if err != nil {
+		return RuleMatchResult{}, err
+	}
+	latest, err := s.settings.Read()
+	if err != nil {
+		return RuleMatchResult{}, err
+	}
+	if after.generation != read.generation || s.isRunning() != running || subscriptionChanged(st, latest) || st.RuleProfile != latest.RuleProfile || st.Mode != latest.Mode || st.AdBlockEnabled != latest.AdBlockEnabled || !userRulesEqual(st.UserRules, latest.UserRules) || st.SelectedNode != latest.SelectedNode || st.Strategy != latest.Strategy || st.AIExit != latest.AIExit || st.AINode != latest.AINode {
+		return RuleMatchResult{}, context.Canceled
+	}
+	if !result.Matched {
+		result.Source = "builtin"
+		result.RuleType = "MATCH"
+		result.Policy = "DIRECT"
+		uncertain = "未命中可验证的规则"
+	}
+	current := result.Policy
+	result.Chain = []string{current}
+	for {
+		group, ok := groups[current]
 		if !ok {
-			continue
+			if current == "GLOBAL" && !live {
+				current = rememberedCurrentNode(st)
+				result.Chain = append(result.Chain, current)
+			}
+			result.ResolvedNode = current
+			break
 		}
-		source := "builtin"
-		if idx < userRuleCount {
-			source = "user"
-		} else if rType == "RULE-SET" {
-			source = "ruleset"
+		if !live && uncertain == "" {
+			uncertain = "出口按已保存的配置推断"
 		}
-		chain, resolved, note := resolveChain(policy)
-		if rType == "MATCH" && st.RuleProfile == "ruleset" && note == "" {
-			note = "离线模拟未命中静态快表，默认按兜底规则走主出口（实际以内核已加载的 .mrs 规则集为准）"
+		if group.Now == "" || slices.Contains(result.Chain, group.Now) || len(result.Chain) >= 32 {
+			if uncertain == "" {
+				uncertain = "动态策略没有固定出口"
+			}
+			break
 		}
-		return RuleMatchResult{
-			Target:       displayTarget,
-			Mode:         st.Mode,
-			RuleProfile:  st.RuleProfile,
-			Matched:      true,
-			RuleType:     rType,
-			RulePayload:  payload,
-			Policy:       policy,
-			ResolvedNode: resolved,
-			Chain:        chain,
-			Source:       source,
-			Note:         note,
-		}, nil
+		current = group.Now
+		result.Chain = append(result.Chain, current)
 	}
-
-	chain, resolved, _ := resolveChain(SelectorName)
-	return RuleMatchResult{
-		Target:       displayTarget,
-		Mode:         st.Mode,
-		RuleProfile:  st.RuleProfile,
-		Matched:      false,
-		RuleType:     "MATCH",
-		Policy:       SelectorName,
-		ResolvedNode: resolved,
-		Chain:        chain,
-		Source:       "builtin",
-	}, nil
-}
-
-func slicesContains(items []string, target string) bool {
-	for _, item := range items {
-		if item == target {
-			return true
+	if !live && st.Mode == "global" {
+		uncertain = "出口按已保存的配置推断"
+	}
+	if st.RuleProfile == "ruleset" && (result.Policy == aiGroupName || result.Policy == "YouYu AI") {
+		result.Note = "分流路径不代表服务可用性"
+		if !live {
+			result.Note = "备用出口取决于节点地区和实际可用候选"
 		}
 	}
-	return false
+	if uncertain != "" {
+		result.Inferred = true
+		if result.Note != "" {
+			uncertain += "，" + result.Note
+		}
+		result.Note = uncertain
+	}
+	return result, nil
 }

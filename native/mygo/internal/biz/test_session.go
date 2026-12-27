@@ -18,10 +18,11 @@ type trackedTest struct {
 // The desktop process outlives its WebView. Keep only this connection's
 // results in memory. Delay results already live in the core's node cache.
 type sessionTests struct {
-	mu        sync.Mutex
-	active    map[string]*trackedTest
-	sites     map[string]ConnectivityResult
-	bandwidth map[string]NodeBandwidthResult
+	mu                    sync.Mutex
+	testEpoch, routeEpoch uint64
+	active                map[string]*trackedTest
+	sites                 map[string]ConnectivityResult
+	bandwidth             map[string]NodeBandwidthResult
 }
 
 func (t *sessionTests) cancel(id string) {
@@ -31,6 +32,18 @@ func (t *sessionTests) cancel(id string) {
 		task.cancel()
 		delete(t.active, id)
 	}
+}
+
+func (t *sessionTests) snapshot() (testEpoch, routeEpoch uint64, batchID string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for id, task := range t.active {
+		if task.kind == "delays" && task.Target == "" && task.ctx.Err() == nil {
+			batchID = id
+			break
+		}
+	}
+	return t.testEpoch, t.routeEpoch, batchID
 }
 
 func (t *sessionTests) reset(all bool) {
@@ -43,14 +56,16 @@ func (t *sessionTests) reset(all bool) {
 		}
 	}
 	t.sites = nil
+	t.routeEpoch++
 	if all {
+		t.testEpoch++
 		t.bandwidth = nil
 	} else {
 		delete(t.bandwidth, "")
 	}
 }
 
-func (t *sessionTests) start(parent context.Context, kind, target string, req *OperationRequest) (context.Context, func(), error) {
+func (t *sessionTests) start(parent context.Context, kind, target string, req *OperationRequest, targets ...string) (context.Context, func(), error) {
 	if req == nil {
 		return parent, func() {}, nil
 	}
@@ -61,6 +76,9 @@ func (t *sessionTests) start(parent context.Context, kind, target string, req *O
 			continue
 		}
 		if task.RequestID == req.RequestID || task.kind == kind && (target == "" || task.Target == "" || task.Target == target || kind == "bandwidth") {
+			if kind == "delays" {
+				return nil, nil, errDelayBusy
+			}
 			return nil, nil, errors.New("已有测试正在进行")
 		}
 	}
@@ -82,7 +100,7 @@ func (t *sessionTests) start(parent context.Context, kind, target string, req *O
 		}
 	}
 	ctx, cancel := context.WithTimeout(parent, timeout)
-	run := &trackedTest{TestTask: TestTask{req.RequestID, target, time.Now().UnixMilli()}, kind: kind, ctx: ctx, cancel: cancel}
+	run := &trackedTest{TestTask: TestTask{Targets: targets, RequestID: req.RequestID, Target: target, StartedAt: time.Now().UnixMilli()}, kind: kind, ctx: ctx, cancel: cancel}
 	t.active[req.RequestID] = run
 	return ctx, func() {
 		cancel()
@@ -117,11 +135,12 @@ func (t *sessionTests) save(ctx context.Context, req *OperationRequest, result a
 		if t.bandwidth == nil {
 			t.bandwidth = make(map[string]NodeBandwidthResult)
 		}
-		if task.Target != "" && t.bandwidth[""].NodeName == task.Target {
+		if task.Target == "" {
+			t.bandwidth[""] = r
+		} else if current := t.bandwidth[""]; current.NodeName == r.NodeName || current.NodeName == "" && current.Error != "" {
 			delete(t.bandwidth, "")
 		}
-		t.bandwidth[task.Target] = r
-		if task.Target == "" && r.NodeName != "" && r.NodeName != "DIRECT" {
+		if r.NodeName != "" && r.NodeName != "DIRECT" && (task.Target != "" || r.Error == "") {
 			t.bandwidth[r.NodeName] = r
 		}
 	}
@@ -129,15 +148,21 @@ func (t *sessionTests) save(ctx context.Context, req *OperationRequest, result a
 
 func (s *Service) testSession(kind string) TestSession {
 	var out TestSession
-	if !s.isRunning() {
+	running := s.isRunning()
+	t := &s.tests
+	var batch context.Context
+	t.mu.Lock()
+	out.TestEpoch, out.RouteEpoch = t.testEpoch, t.routeEpoch
+	if !running {
+		t.mu.Unlock()
 		return out
 	}
-	t := &s.tests
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	for _, task := range t.active {
 		if task.kind == kind && task.ctx.Err() == nil {
 			out.Running = append(out.Running, task.TestTask)
+			if kind == "delays" && task.Target == "" {
+				batch = task.ctx
+			}
 		}
 	}
 	switch kind {
@@ -147,17 +172,13 @@ func (s *Service) testSession(kind string) TestSession {
 		}
 	case "bandwidth":
 		out.Bandwidth = maps.Clone(t.bandwidth)
-	case "delays":
+	}
+	t.mu.Unlock()
+	if batch != nil {
 		m := s.mihomo
 		m.cacheMu.Lock()
-		if m.batch != nil && m.batch.ctx.Err() == nil {
-			for name, r := range m.batch.results {
-				state := "tested"
-				if r.ms == 0 {
-					state = "failed"
-				}
-				out.Delays = append(out.Delays, NodeDelayResult{name, r.ms, r.unstable(), state})
-			}
+		if batch.Err() == nil && m.batch != nil && m.batch.ctx.Err() == nil {
+			out.Delays = batchResults(m.batch.results)
 		}
 		m.cacheMu.Unlock()
 	}

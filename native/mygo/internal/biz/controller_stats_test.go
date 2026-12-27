@@ -281,3 +281,40 @@ func sessionRead(ctx context.Context, m *MihomoProcess, sample bool) (RuntimeSta
 	}
 	return stats.RuntimeStats, node, err
 }
+
+func TestLargeConnectionFrameAndCounterDelta(t *testing.T) {
+	const count = 12000
+	ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
+		w.Header().Set("YouYu-Connection-Rows", "12000")
+		cursor := r.URL.Query().Get("cursor")
+		if cursor != "" {
+			fmt.Fprintf(w, `{"cursor":"conn-002","basedOn":"%s","totalCount":12000,"connections":[],"counters":[`, cursor)
+		} else {
+			fmt.Fprint(w, `{"cursor":"conn-001","totalCount":12000,"connections":[`)
+		}
+		name := string(bytes.Repeat([]byte("a"), 720))
+		for i := range count {
+			if i != 0 {
+				fmt.Fprint(w, ",")
+			}
+			if cursor == "" {
+				fmt.Fprintf(w, `{"id":"%d","chains":["%s"],"download":45}`, i, name)
+			} else {
+				fmt.Fprintf(w, `{"id":"%d","up":5,"down":80}`, i)
+			}
+		}
+		fmt.Fprint(w, "]}")
+		return true
+	})
+	svc := cloudTestService(t, t.TempDir(), "")
+	defer svc.Close()
+	attachMockRunningCore(t, svc, ctrl, "https://sub.invalid")
+	frame, err := svc.mihomo.ReadConnections(t.Context())
+	if err != nil || len(frame.Connections) != count || frame.Cursor != "conn-001" {
+		t.Fatal("large frame failed", err)
+	}
+	next, err := svc.mihomo.connectionFrame(t.Context(), false, frame.Cursor)
+	if err != nil || len(next.Counters) != count || next.Counters[100].Download != 80 || next.BasedOn != frame.Cursor {
+		t.Fatal("counter delta failed", err)
+	}
+}

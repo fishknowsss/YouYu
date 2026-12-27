@@ -154,6 +154,12 @@ func (d *Desktop) hideMainAfterCloseLocked(requested time.Time) {
 	d.rememberMainBounds()
 	d.mainShowPending = false
 	d.main.Hide()
+	service.mu.Lock()
+	engine := service.engine
+	service.mu.Unlock()
+	if engine != nil {
+		go engine.ReleaseWindowDiagnostics()
+	}
 	d.scheduleMainHibernate(requested)
 }
 

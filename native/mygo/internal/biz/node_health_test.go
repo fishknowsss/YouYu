@@ -3,6 +3,7 @@ package biz
 import (
 	"bytes"
 	"context"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -294,6 +295,71 @@ func TestExitObservationIsSingleAndScoped(t *testing.T) {
 	for _, key := range []string{"chatgpt", "gemini"} {
 		if s.rememberConnectivity(ConnectivityResult{Key: key, Status: "available", IP: "198.51.100.42", Chains: []string{"HK-01"}}) {
 			t.Fatal("service-specific route replaced exit")
+		}
+	}
+}
+
+func TestLiveRoutedAvailability(t *testing.T) {
+	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sub" {
+			fmt.Fprint(w, "proxies: [{name: Local, type: direct}]\nproxy-groups: [{name: 节点选择, type: select, proxies: [Local]}]\nrules: [\"MATCH,节点选择\"]\n")
+			return
+		}
+		fmt.Fprint(w, "ip=203.0.113.2\nloc=JP\n")
+	}))
+	t.Cleanup(backend.Close)
+	ca := filepath.Join(t.TempDir(), "loopback.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: backend.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSL_CERT_FILE", ca)
+	old := connectivityServices
+	connectivityServices = []connectivityServiceDef{{Key: "cloudflare", ProbeURL: backend.URL + "/trace", Kind: "trace"}}
+	t.Cleanup(func() { connectivityServices = old })
+	s, _ := realCore(t, backend.URL)
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.RuleProfile, st.Strategy, st.SelectedNode = backend.URL+"/sub", "subscription", "manual", "Local"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	callSnapshot(t, s, "start", "[]")
+	for _, name := range []string{"DIRECT", "Local"} {
+		if name != "DIRECT" {
+			callSnapshot(t, s, "addUserRule", `[{"type":"IP-CIDR","value":"127.0.0.1/32","action":"PROXY"}]`)
+		}
+		rows, err := s.connectivityBatch(t.Context(), nil)
+		if err != nil || len(rows) != 1 || len(rows[0].Chains) == 0 || rows[0].Chains[0] != name {
+			t.Fatal(name, rows, err)
+		}
+		snap := callSnapshot(t, s, "getSnapshot", "[]")
+		if (snap.Network.PublicIP != "") != (name == "Local") || (snap.NodeHealth.Availability.Status == "measured") != (name == "Local") {
+			t.Fatalf("wrong network and node scores for %s: %+v %+v", name, snap.Network, snap.NodeHealth)
+		}
+	}
+}
+
+func TestSplitSiteResultsByObservedExit(t *testing.T) {
+	results := []ConnectivityResult{
+		{Key: "steam", Chains: []string{"SG", "节点选择"}, Status: "available"},
+		{Key: "chatgpt", Chains: []string{"JP", "AI"}, Status: "blocked"},
+		{Key: "github", Chains: []string{"DIRECT"}, Status: "available"},
+		{Key: "flow", Status: "timeout"},
+	}
+	byNode := routedConnectivity(results)
+	if len(byNode) != 2 || len(byNode["SG"]) != 1 || len(byNode["JP"]) != 1 {
+		t.Fatal(byNode)
+	}
+	health := NewNodeHealthStore(t.TempDir())
+	if err := health.saveByNode(healthScope("url", "a"), byNode); err != nil {
+		t.Fatal(err)
+	}
+	for node, pct := range map[string]int{"SG": 100, "JP": 0} {
+		result := health.Snapshot(healthScope("url", "a"), node, true, nil)
+		if result.Availability.Percent == nil || *result.Availability.Percent != pct || result.Availability.TotalCount != 1 {
+			t.Fatal(result)
+		}
+		if health.Snapshot(healthScope("url", "b"), node, true, nil).Availability.Status != "untested" {
+			t.Fatal("cross-subscription leakage")
 		}
 	}
 }

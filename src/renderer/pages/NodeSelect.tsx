@@ -1,9 +1,9 @@
-import { memo, useDeferredValue, useMemo, useState } from 'react';
+import { memo, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AppSnapshot, StrategyKey } from '../../shared/ipc';
 import { hasActiveSubscriptionSource } from '../../shared/subscription';
 import {
   buildRegionTabs,
-  extractNodeRegion,
+  type NodeRegionTab,
   isStrategyGroupNode,
   NodeLayoutToggle,
   NodeSortToggle,
@@ -12,6 +12,7 @@ import {
   useNodeSort
 } from '../desktop/NodeControls';
 import { NodeNameWithFlag } from '../components/FlagIcon';
+import type { DelayBatch } from '../hooks/useNodeTests';
 import { NodeList } from '../components/NodeList';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 
@@ -19,13 +20,13 @@ type NodeSelectProps = {
   snapshot: AppSnapshot;
   busy: boolean;
   message: string;
-  testingAll: boolean;
+  testingAll: boolean | DelayBatch;
   switchingNode?: string;
   selectingAuto?: boolean;
   onSelect: (name: string) => void;
   onStrategyChange?: (strategy: StrategyKey) => void;
   onTestNode: (name: string) => void;
-  onTestAll: () => void;
+  onTestAll: (targets?: string[]) => void;
   onCancelTestAll: () => void;
   onRefresh: () => void;
   onCancelRefresh?: () => void;
@@ -38,7 +39,7 @@ function NodeSelectView({
   snapshot,
   busy,
   message,
-  testingAll,
+  testingAll: task,
   switchingNode,
   selectingAuto,
   onSelect,
@@ -53,45 +54,60 @@ function NodeSelectView({
   const [nodeSort, setNodeSort] = useNodeSort();
   const [nodeLayout, setNodeLayout] = useNodeLayout();
   const [regionKey, setRegionKey] = useState('all');
+  const [favorites, setFavorites] = useState(false);
   const [filter, setFilter] = useState('');
   const query = useDeferredValue(filter.trim().toLocaleLowerCase());
-  const regionTabs = useMemo(() => buildRegionTabs(snapshot.nodes), [snapshot.nodes]);
+  const testingAll = Boolean(task);
+  const batch = typeof task === 'object' ? task : undefined;
+  const baseline = batch?.baseline ?? snapshot.nodes;
+  const { regionTabs, regions, total } = useMemo(() => {
+    const regions = new Map<string, string>();
+    const regionTabs = buildRegionTabs(baseline, regions);
+    return { regionTabs, regions, total: regions.size };
+  }, [baseline]);
   const activeRegion = regionTabs.some((tab) => tab.key === regionKey) ? regionKey : 'all';
-
-  const nodes = useMemo(() => {
-    const visible = snapshot.nodes.filter((node) => {
-      if (isStrategyGroupNode(node)) return false;
-      if (activeRegion === 'favorites') {
-        if (!node.favorite) return false;
-      } else if (activeRegion !== 'all' && extractNodeRegion(node.name)?.key !== activeRegion) {
-        return false;
-      }
-      if (query && !node.name.toLocaleLowerCase().includes(query)) return false;
-      return true;
+  const favoritesOnly = favorites && regionTabs.some((tab) => tab.key === 'favorites');
+  const filtering = Boolean(query || activeRegion !== 'all' || favoritesOnly);
+  const ordered = useMemo(() => {
+    const visible = baseline.filter((node) => {
+      if (isStrategyGroupNode(node) || (favoritesOnly && !node.favorite)) return false;
+      if (activeRegion !== 'all' && regions.get(node.name) !== activeRegion) return false;
+      return !query || node.name.toLocaleLowerCase().includes(query);
     });
     return sortNodes(visible, nodeSort);
-  }, [snapshot.nodes, activeRegion, query, nodeSort]);
+  }, [baseline, favoritesOnly, activeRegion, regions, query, nodeSort]);
+
+  const nodes = useMemo(() => {
+    if (baseline === snapshot.nodes) return ordered;
+    const live = new Map(snapshot.nodes.map((node) => [node.name, node]));
+    return ordered.map((node) => live.get(node.name) ?? node);
+  }, [ordered, baseline, snapshot.nodes]);
 
   const testProgress = useMemo(() => {
     if (!testingAll) return null;
-    const targets = snapshot.nodes.filter((node) => !isStrategyGroupNode(node));
-    const total = targets.length;
-    if (total === 0) return null;
-    const completed = targets.filter((node) => node.testState === 'tested' || node.testState === 'failed').length;
-    return { completed, total, ratio: Math.min(1, completed / total) };
-  }, [testingAll, snapshot.nodes]);
+    const count = batch?.targets.size ?? total;
+    if (!count) return null;
+    let completed = 0;
+    for (const node of snapshot.nodes) {
+      if (batch ? !batch.targets.has(node.name) : isStrategyGroupNode(node)) continue;
+      if (node.testState === 'tested' || node.testState === 'failed') completed++;
+    }
+    return { completed, total: count };
+  }, [testingAll, batch, total, snapshot.nodes]);
 
-  const exitDescription =
-    snapshot.status !== 'running' ? (
-      '未连接'
-    ) : snapshot.nodeListUnavailable || !snapshot.currentNode ? (
-      '暂时无法读取出口'
-    ) : (
-      <span className="node-exit-summary">
-        <span>当前出口：</span>
-        <NodeNameWithFlag name={snapshot.currentNode} size="sm" />
-      </span>
-    );
+  const offline = snapshot.status === 'stopped' && total > 0;
+  const exitDescription = offline ? (
+    '离线预选，下次连接生效'
+  ) : snapshot.status !== 'running' ? (
+    '未连接'
+  ) : snapshot.nodeListUnavailable || !snapshot.currentNode ? (
+    '暂时无法读取出口'
+  ) : (
+    <span className="node-exit-summary">
+      <span>当前出口：</span>
+      <NodeNameWithFlag name={snapshot.currentNode} size="sm" />
+    </span>
+  );
   const hasSource = hasActiveSubscriptionSource(snapshot);
   const subscriptionEmptyText = hasSource
     ? snapshot.status === 'running'
@@ -100,21 +116,23 @@ function NodeSelectView({
     : '先保存订阅';
   const emptyText = snapshot.nodeListUnavailable
     ? '暂时无法读取节点'
-    : (query || activeRegion !== 'all') && snapshot.nodes.length
+    : filtering && snapshot.nodes.length
       ? '没有匹配的节点'
       : subscriptionEmptyText;
-  const hasNodes = snapshot.nodes.some((node) => !isStrategyGroupNode(node));
+  const hasNodes = total > 0;
   const showAutoButton = Boolean(onStrategyChange) && hasNodes;
   const canTest = snapshot.status === 'running' && !snapshot.nodeListUnavailable && hasNodes;
   const testingSingle = !testingAll && snapshot.nodes.some((node) => node.testState === 'testing');
   const isAutoStrategy = selectingAuto || snapshot.strategy === 'auto';
   const autoStrategyInfo = snapshot.strategies?.find((s) => s.key === 'auto');
   const autoActiveTarget = autoStrategyInfo?.now || (isAutoStrategy ? snapshot.currentNode : '');
-  const autoButtonTitle =
-    isAutoStrategy && snapshot.status === 'running' && autoActiveTarget && autoActiveTarget !== '自动节点'
-      ? `自动节点 · 当前：${autoActiveTarget}${autoStrategyInfo?.delay ? ` (${autoStrategyInfo.delay}ms)` : ''}`
-      : '按延迟自动选择可用节点';
-  const showSubbar = regionTabs.length > 0 || testProgress !== null || showAutoButton;
+  const autoButtonTitle = offline
+    ? '下次连接使用自动节点'
+    : isAutoStrategy && snapshot.status === 'running' && autoActiveTarget && autoActiveTarget !== '自动节点'
+      ? `当前自动节点 ${autoActiveTarget}${autoStrategyInfo?.delay ? ` (${autoStrategyInfo.delay}ms)` : ''}`
+      : '根据可用性和近期表现自动选择节点';
+  const showSubbar = regionTabs.length > 0 || showAutoButton;
+  const canStart = canTest && !busy && !testingSingle;
   const inlineNotice = message.trim() || (snapshot.nodeListUnavailable && nodes.length ? '节点列表暂未更新' : '');
 
   return (
@@ -137,13 +155,41 @@ function NodeSelectView({
             />
             <NodeSortToggle sort={nodeSort} onChange={setNodeSort} />
             <NodeLayoutToggle layout={nodeLayout} onChange={setNodeLayout} />
-            <button
-              className="wide-button"
-              disabled={!testingAll && (busy || !canTest || testingSingle)}
-              onClick={testingAll ? onCancelTestAll : onTestAll}
-            >
-              {testingAll ? '停止' : '全部测速'}
-            </button>
+            <div className="node-batch-actions">
+              <button
+                type="button"
+                className="wide-button"
+                disabled={!testingAll && (!canStart || !nodes.length || filter.trim().toLocaleLowerCase() !== query)}
+                aria-label={testingAll ? '停止测速' : `${filtering ? '筛选测速' : '全部测速'}，${nodes.length} 个节点`}
+                onClick={() =>
+                  testingAll ? onCancelTestAll() : onTestAll(filtering ? nodes.map((node) => node.name) : undefined)
+                }
+              >
+                {testProgress ? (
+                  <>
+                    停止
+                    <span className="node-test-progress" role="status" aria-live="polite">
+                      <span className="node-sr-only">已测 </span>
+                      {testProgress.completed}/{testProgress.total}
+                    </span>
+                  </>
+                ) : (
+                  `${filtering ? '测速' : '全部测速'} ${nodes.length}`
+                )}
+              </button>
+              {filtering && !testingAll && (
+                <button
+                  type="button"
+                  className="secondary-button node-batch-all"
+                  title={`全部测速，${total} 个节点`}
+                  aria-label={`全部测速，${total} 个节点`}
+                  disabled={!canStart}
+                  onClick={() => onTestAll()}
+                >
+                  全部
+                </button>
+              )}
+            </div>
             <button
               className="secondary-button"
               data-waiting={busy && snapshot.status !== 'failed' ? '' : undefined}
@@ -165,31 +211,20 @@ function NodeSelectView({
         {showSubbar && (
           <div className="node-subbar">
             {regionTabs.length > 0 && (
-              <div className="node-region-tabs" role="group" aria-label="按地区筛选">
-                {regionTabs.map((tab) => (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    className={activeRegion === tab.key ? 'active' : undefined}
-                    aria-pressed={activeRegion === tab.key}
-                    onClick={() => setRegionKey(tab.key)}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
+              <RegionStrip
+                tabs={regionTabs}
+                region={activeRegion}
+                favorites={favoritesOnly}
+                onSelect={(key) => {
+                  if (key === 'favorites') setFavorites(!favoritesOnly);
+                  else {
+                    setRegionKey(key);
+                    if (key === 'all') setFavorites(false);
+                  }
+                }}
+              />
             )}
             <div className="node-subbar-meta">
-              {testProgress && (
-                <div className="node-test-progress" role="status" aria-live="polite">
-                  <span>
-                    已测 {testProgress.completed}/{testProgress.total}
-                  </span>
-                  <span className="node-test-track" aria-hidden="true">
-                    <span style={{ transform: `scaleX(${testProgress.ratio})` }} />
-                  </span>
-                </div>
-              )}
               {showAutoButton && (
                 <button
                   type="button"
@@ -213,6 +248,8 @@ function NodeSelectView({
         )}
         <NodeList
           nodes={nodes}
+          offline={offline}
+          fastestCandidates={baseline}
           layout={nodeLayout}
           selectionBusy={Boolean(snapshot.nodeListUnavailable) || (busy && !testingAll)}
           testingBusy={
@@ -232,6 +269,94 @@ function NodeSelectView({
           )}
         </div>
       </section>
+    </div>
+  );
+}
+
+function RegionStrip({
+  tabs,
+  region,
+  favorites,
+  onSelect
+}: {
+  tabs: NodeRegionTab[];
+  region: string;
+  favorites: boolean;
+  onSelect: (key: string) => void;
+}) {
+  const strip = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ overflow: false, start: true, end: false });
+  useLayoutEffect(() => {
+    const list = strip.current;
+    const wrapper = list?.parentElement;
+    if (!list || !wrapper) return;
+    function update() {
+      if (!list || !wrapper) return;
+      const overflow = list.scrollWidth > wrapper.clientWidth + 1;
+      const start = list.scrollLeft < 1;
+      const end = list.scrollLeft + list.clientWidth >= list.scrollWidth - 1;
+      setEdges((old) =>
+        old.overflow === overflow && old.start === start && old.end === end ? old : { overflow, start, end }
+      );
+    }
+    update();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : undefined;
+    observer?.observe(wrapper);
+    observer?.observe(list);
+    list.addEventListener('scroll', update, { passive: true });
+    return () => {
+      observer?.disconnect();
+      list.removeEventListener('scroll', update);
+    };
+  }, [tabs]);
+  function arrow(left: boolean) {
+    return (
+      edges.overflow && (
+        <button
+          type="button"
+          className="node-region-step"
+          aria-label={left ? '向左查看更多地区' : '向右查看更多地区'}
+          disabled={left ? edges.start : edges.end}
+          onClick={() => strip.current?.scrollBy({ left: left ? -176 : 176 })}
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d={left ? 'M10 3 5 8l5 5' : 'm6 3 5 5-5 5'} />
+          </svg>
+        </button>
+      )
+    );
+  }
+  return (
+    <div className="node-region-strip">
+      {arrow(true)}
+      <div className="node-region-tabs" role="group" aria-label="按地区和收藏筛选" ref={strip}>
+        {tabs.map((tab) => {
+          const selected = tab.key === 'favorites' ? favorites : region === tab.key && !(favorites && region === 'all');
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              className={selected ? 'active' : undefined}
+              aria-pressed={selected}
+              title={tab.key === 'favorites' ? '只看收藏，可同时筛选地区' : tab.label}
+              onClick={() => onSelect(tab.key)}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+      {arrow(false)}
     </div>
   );
 }
@@ -277,6 +402,9 @@ export function sameNodeView(prev: AppSnapshot, next: AppSnapshot): boolean {
       a !== b &&
       (a.name !== b.name ||
         a.delay !== b.delay ||
+        a.delayCheckedAt !== b.delayCheckedAt ||
+        a.bandwidthMbps !== b.bandwidthMbps ||
+        a.bandwidthCheckedAt !== b.bandwidthCheckedAt ||
         Boolean(a.unstable) !== Boolean(b.unstable) ||
         a.active !== b.active ||
         Boolean(a.favorite) !== Boolean(b.favorite) ||

@@ -9,6 +9,9 @@ import (
 // A burst wakes the existing tracker between ten-second samples. Only
 // three final TCP failures on a group using our current leaf merit a probe.
 func (c controllerStats) failedRoute(node string) bool {
+	if c.FailedLeaf != "" && c.FailedLeaf != node {
+		return false
+	}
 	if node == "" || builtInProxyNames[node] || node == "DIRECT" || c.FailedGroup == "" {
 		return false
 	}
@@ -74,6 +77,9 @@ func (m *MihomoProcess) slowRelease(x releaseTransfer, now time.Time) bool {
 // points directly to a leaf. Keep normal recovery for a dead primary.
 func (s *Service) recoverReleaseDial(stats controllerStats, node string) {
 	target := stats.Selected[releaseGroup]
+	if stats.FailedLeaf != "" && stats.FailedLeaf != target && stats.FailedLeaf != node {
+		return
+	}
 	if _, followsGroup := stats.Selected[target]; !followsGroup {
 		s.recoverRelease(releaseTransfer{Node: target}, stats.FailedAt)
 		return
@@ -100,7 +106,7 @@ func (s *Service) recoverRelease(x releaseTransfer, failedAt int64) {
 	busy := s.installing || s.sleeping
 	s.stateMu.Unlock()
 	st, err := s.settings.Read()
-	if busy || err != nil || st.Mode != "rule" || st.Strategy != "auto" || st.RuleProfile != "ruleset" {
+	if busy || err != nil || st.Mode != "rule" || !st.AutoFailover || st.Strategy != "auto" || st.RuleProfile != "ruleset" {
 		return
 	}
 	m, now := s.mihomo, time.Now()
@@ -115,6 +121,8 @@ func (s *Service) recoverRelease(x releaseTransfer, failedAt int64) {
 		m.cacheMu.Unlock()
 		if failedAt > since && now.Sub(time.UnixMilli(failedAt)) <= 15*time.Second && m.switchRelease(ctx, x.Node, "") == nil {
 			s.logs.Append("GitHub 下载节点连接失败，已恢复原线路")
+			s.tests.reset(false)
+			s.notifyDesktop()
 		}
 		return
 	}
@@ -245,7 +253,7 @@ func (s *Service) recoverFailedRoute(node string, at int64, jitter ...bool) {
 		return
 	}
 	st, err := s.settings.Read()
-	if err != nil || st.Strategy != "auto" || st.Mode == "direct" {
+	if err != nil || !st.AutoFailover || st.Strategy != "auto" || st.Mode == "direct" {
 		return
 	}
 	avoid := s.mihomo.recoveryCandidates(node, at, time.Now())

@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 )
@@ -9,6 +10,8 @@ import (
 const (
 	aiGroupName         = "AI"
 	aiFallbackGroupName = "AI 自动避坑"
+	aiSelectorAlias     = "YouYu AI"
+	aiFallbackAlias     = "YouYu AI 自动避坑"
 )
 
 // Excludes restricted AI regions and notice nodes for provider-only subscriptions.
@@ -100,42 +103,88 @@ func extractProxyProviderNames(cfg map[string]any) []string {
 }
 
 func buildAIFallbackGroup(usableNodes []string, providerNames []string) map[string]any {
+	if len(usableNodes)+len(providerNames) == 0 {
+		return nil
+	}
+	group := map[string]any{
+		"name": aiFallbackGroupName, "type": "url-test", "hidden": true,
+		"url": secureHealthCheckURL, "expected-status": healthCheckExpectedStatus,
+		"interval": nodeHealthCheckIntervalSec, "tolerance": autoSelectToleranceMs, "lazy": true,
+	}
 	if len(usableNodes) > 0 {
-		return map[string]any{
-			"name":            aiFallbackGroupName,
-			"type":            "url-test",
-			"hidden":          true,
-			"proxies":         usableNodes,
-			"url":             secureHealthCheckURL,
-			"expected-status": healthCheckExpectedStatus,
-			"interval":        nodeHealthCheckIntervalSec,
-			"tolerance":       autoSelectToleranceMs,
-			"lazy":            true,
-		}
+		group["proxies"] = usableNodes
 	}
 	if len(providerNames) > 0 {
-		return map[string]any{
-			"name":            aiFallbackGroupName,
-			"type":            "url-test",
-			"hidden":          true,
-			"use":             providerNames,
-			"exclude-filter":  aiRestrictedExcludeFilter,
-			"url":             secureHealthCheckURL,
-			"expected-status": healthCheckExpectedStatus,
-			"interval":        nodeHealthCheckIntervalSec,
-			"tolerance":       autoSelectToleranceMs,
-			"lazy":            true,
-		}
+		group["use"] = providerNames
+		group["exclude-filter"] = aiRestrictedExcludeFilter
 	}
-	return nil
+	return group
 }
 
-// syncAIRoute aligns the built-in "AI" selector with the active main node:
-// when the main node sits in an AI-restricted region (HK/MO/CN/RU/etc.),
-// AI traffic is automatically routed through the hidden url-test group
-// "AI 自动避坑"; otherwise it reuses the main selector directly.
-func (m *MihomoProcess) syncAIRoute(ctx context.Context, groups map[string]mihomoProxyItem, currentNode string) (bool, error) {
-	if !m.IsRunning() {
+func managedAI(groups map[string]mihomoProxyItem) (selector, backup string) {
+	for _, name := range []string{aiSelectorAlias, aiGroupName} {
+		item := groups[name]
+		if !strings.EqualFold(item.Type, "Selector") || len(item.All) == 0 {
+			continue
+		}
+		for _, fallback := range []string{aiFallbackAlias, aiFallbackGroupName} {
+			f := groups[fallback]
+			if f.Hidden && strings.EqualFold(f.Type, "URLTest") && slices.Contains(item.All, fallback) {
+				return name, fallback
+			}
+		}
+		if item.Hidden {
+			return name, ""
+		}
+	}
+	return "", ""
+}
+
+func aiTarget(groups map[string]mihomoProxyItem, node string, st AppSettings) (name, target string) {
+	if st.RuleProfile == "subscription" {
+		return "", ""
+	}
+	selector, backup := managedAI(groups)
+	if selector == "" {
+		return "", ""
+	}
+	options := groups[selector].All
+	main := options[0]
+	if main == backup && len(options) > 1 {
+		main = options[1]
+	}
+	if st.AIExit == "follow" {
+		return selector, main
+	}
+	if st.AIExit == "fixed" && st.AINode != "" && !builtInProxyNames[st.AINode] && !IsBlockedSelectableNodeName(st.AINode) && slices.Contains(options, st.AINode) {
+		if _, group := groups[st.AINode]; !group {
+			return selector, st.AINode
+		}
+	}
+	if node == "" {
+		node = routeLeaf(groups, main)
+		if node == "" {
+			node = main
+		}
+	}
+	if IsAIRestrictedNode(node) {
+		if leaf := routeLeaf(groups, backup); backup != "" && leaf != "" && leaf != "DIRECT" && !IsAIRestrictedNode(leaf) {
+			return selector, backup
+		}
+		// A provider may reject or empty the optional URL-test group.
+		for _, candidate := range options {
+			if _, group := groups[candidate]; !group && !IsBlockedSelectableNodeName(candidate) && !builtInProxyNames[candidate] && MatchNodeRegion(candidate).Code != "" && !IsAIRestrictedNode(candidate) {
+				return selector, candidate
+			}
+		}
+	}
+	return selector, main
+}
+
+// Region inference selects the route. A generic URL test is never treated
+// as verification of any particular service.
+func (m *MihomoProcess) syncAIRoute(ctx context.Context, groups map[string]mihomoProxyItem, currentNode string, st AppSettings) (bool, error) {
+	if st.RuleProfile == "subscription" || !m.IsRunning() {
 		return false, nil
 	}
 	if len(groups) == 0 {
@@ -145,32 +194,92 @@ func (m *MihomoProcess) syncAIRoute(ctx context.Context, groups map[string]mihom
 			return false, err
 		}
 	}
-	aiGroup, hasAI := groups[aiGroupName]
-	if !hasAI || len(aiGroup.All) == 0 || !slices.Contains(aiGroup.All, aiFallbackGroupName) {
+	name, want := aiTarget(groups, currentNode, st)
+	item := groups[name]
+	if want == "" || item.Now == want {
 		return false, nil
 	}
-	if fallback, ok := groups[aiFallbackGroupName]; !ok || !fallback.Hidden || !strings.EqualFold(fallback.Type, "URLTest") {
-		return false, nil
-	}
-	primaryTarget := aiGroup.All[0]
-	if primaryTarget == aiFallbackGroupName && len(aiGroup.All) > 1 {
-		primaryTarget = aiGroup.All[1]
-	}
-	resolvedMain := strings.TrimSpace(currentNode)
-	if resolvedMain == "" {
-		if sel, ok := findCurrentSelector(groups); ok {
-			resolvedMain = resolveCurrentNode(groups, sel)
-		}
-	}
-	want := primaryTarget
-	if resolvedMain != "" && !strings.EqualFold(resolvedMain, "DIRECT") && IsAIRestrictedNode(resolvedMain) {
-		want = aiFallbackGroupName
-	}
-	if aiGroup.Now == want {
-		return false, nil
-	}
-	if err := m.setGroup(ctx, aiGroupName, want); err != nil {
+	if err := m.setGroup(ctx, name, want); err != nil {
 		return false, err
 	}
+	item.Now = want
+	groups[name] = item
 	return true, nil
+}
+
+func serviceExits(groups map[string]mihomoProxyItem, catalog *nodeCatalog, current string) []ServiceExit {
+	var exits []ServiceExit
+	add := func(name, service string) {
+		if name == "" {
+			return
+		}
+		if node := routeLeaf(groups, name); node != "" && node != current && !builtInProxyNames[node] {
+			exits = append(exits, ServiceExit{Service: service, Node: node})
+		}
+	}
+	add(catalog.aiSelector, "AI")
+	if catalog.release {
+		add(releaseGroup, "GitHub 下载")
+	}
+	return exits
+}
+
+// Explicit settings changes must restore the previous selector if the
+// controller or the settings commit fails.
+func (s *Service) changeAIExitLocked(ctx context.Context, next AppSettings, undo *rollbackStack) error {
+	if next.RuleProfile != "ruleset" {
+		return nil
+	}
+	groups, err := s.mihomo.readGroups(ctx)
+	if err != nil {
+		return err
+	}
+	name, want := aiTarget(groups, "", next)
+	if next.AIExit == "fixed" && want != next.AINode {
+		return errors.New("指定的 AI 节点不可用，请重新选择")
+	}
+	if want == "" || groups[name].Now == want {
+		return nil
+	}
+	previous := groups[name].Now
+	undo.push(func(rb context.Context) error { return s.mihomo.setGroup(rb, name, previous) })
+	return s.mihomo.setGroup(ctx, name, want)
+}
+
+func (s *Service) needsAISync(selected map[string]string, node string) bool {
+	if node == "" {
+		return false
+	}
+	name := aiGroupName
+	if selected[aiSelectorAlias] != "" {
+		name = aiSelectorAlias
+	}
+	current := selected[name]
+	if current == "" {
+		return false
+	}
+	s.settings.mu.Lock()
+	var st FeatureSettings
+	if current := s.settings.current; current != nil && current.RuleProfile == "ruleset" {
+		st = current.FeatureSettings
+	}
+	s.settings.mu.Unlock()
+	if st.AIExit == "" {
+		return false
+	}
+	if st.AIExit == "fixed" && st.AINode != "" {
+		if current == st.AINode {
+			return false
+		}
+		s.mihomo.cacheMu.Lock()
+		catalog := s.mihomo.catalog
+		available := catalog == nil || slices.ContainsFunc(catalog.rows, func(n ProxyNode) bool { return n.Name == st.AINode })
+		s.mihomo.cacheMu.Unlock()
+		if available {
+			return true
+		}
+	}
+	wantBackup := st.AIExit != "follow" && IsAIRestrictedNode(node)
+	viaBackup := current == aiFallbackGroupName || current == aiFallbackAlias
+	return wantBackup != viaBackup && (selected[aiFallbackGroupName] != "" || selected[aiFallbackAlias] != "")
 }
