@@ -276,3 +276,38 @@ func TestNoProxyBypassWhenBothSourcesAreActive(t *testing.T) {
 	c.direct = &http.Client{Transport: mirrorRoute{dest, srv.Client().Transport}}
 	requireDownload(t, c, desc, "verified body")
 }
+
+func TestResumeWhenOnlyOneSourceIsReachable(t *testing.T) {
+	body := strings.Repeat("resume", 64<<10)
+	key, desc := signedTestRelease(t, bundle.Windows, "2.4.5", body)
+	const cut = 96 << 10
+	for _, host := range []string{"mirror", "origin"} {
+		t.Run(host, func(t *testing.T) {
+			var live, offline atomic.Int32
+			working := func(w http.ResponseWriter, r *http.Request) {
+				if live.Add(1) == 1 {
+					w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+					_, _ = io.WriteString(w, body[:cut])
+					return
+				}
+				if r.Header.Get("Range") != fmt.Sprintf("bytes=%d-", cut) {
+					t.Error("expected resume", r.Header.Get("Range"))
+				}
+				serveSuffix(w, body, cut)
+			}
+			down := func(w http.ResponseWriter, r *http.Request) {
+				offline.Add(1)
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+			mirror, origin := working, down
+			if host == "origin" {
+				mirror, origin = down, working
+			}
+			c := testSources(t, key, mirror, origin)
+			requireDownload(t, c, desc, body)
+			if live.Load() != 2 || offline.Load() != 1 {
+				t.Fatal("unexpected attempts", live.Load(), offline.Load())
+			}
+		})
+	}
+}

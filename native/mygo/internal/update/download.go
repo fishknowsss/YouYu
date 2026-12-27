@@ -328,7 +328,8 @@ func (c *Client) receive(ctx context.Context, client *http.Client, d *downloadSi
 func (c *Client) downloadPair(ctx context.Context, client *http.Client, d *downloadSink) error {
 	r := d.release
 	urls := [2]string{downloadMirror + "/v" + r.Version + "/" + r.Filename(), r.URL}
-	index, lastFailed := 0, -1
+	index := 0
+	var failed [2]bool
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
 		if ctx.Err() != nil {
@@ -346,14 +347,23 @@ func (c *Client) downloadPair(ctx context.Context, client *http.Client, d *downl
 			}
 			// A bad prefix can invalidate a good suffix. Retry the last source cleanly.
 			if before > 0 || source != index {
-				index, lastFailed = source, source
+				index = source
 				continue
 			}
 		}
-		if d.written <= before && (source != index || attempt > 0 && index != lastFailed) {
-			break
+		// If only one host is reachable, use the remaining attempt to
+		// resume there. Do not repeat a pair that made no progress.
+		failed[source] = d.written <= before
+		if source != index && failed[source] {
+			failed[index] = true
 		}
-		index, lastFailed = 1-source, source
+		index = 1 - source
+		if failed[index] {
+			if failed[source] {
+				break
+			}
+			index = source
+		}
 	}
 	return err
 }
