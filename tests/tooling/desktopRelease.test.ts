@@ -178,6 +178,10 @@ it('binds optional delta metadata to a verified release without changing the v2 
         downloadGitHubApiFile: async (_, dest) =>
           writeFile(dest, JSON.stringify({ assets, tag_name: 'v' + version, draft: false, prerelease: false })),
         downloadEdgeFile: async (url, dest) => copyFile(join(root, basename(new URL(url).pathname)), dest),
+        verifyDeltaRange: async (url, _, expected) => {
+          expect(url).toBe(hits.at(-1));
+          expect(expected.equals(patch)).toBe(true);
+        },
         downloadLargeFile: async (url, dest) => {
           if (url.endsWith('.yyd')) {
             hits.push(url);
@@ -188,7 +192,7 @@ it('binds optional delta metadata to a verified release without changing the v2 
     });
     expect(hits).toEqual(
       ['https://youyu.fishknowsss.com', 'https://fishknowsss.github.io/YouYu'].map(
-        (x) => x + '/updates/' + sha(patch) + '.yyd'
+        (x) => x + '/updates/' + sha(patch) + '-' + patch.length + '.yyd'
       )
     );
     const manifestPath = join(root, 'SHA256SUMS.txt');

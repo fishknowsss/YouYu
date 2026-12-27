@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -88,6 +88,12 @@ export async function prepareDelta({ version, from, target, dir, archiveRoot, pu
   console.log('Verified delta', JSON.stringify({ target, from, version, patch, full: await digest(current) }));
 }
 
+export function deltaFile({ sha256, size }) {
+  if (!/^[a-f0-9]{64}$/.test(sha256) || !Number.isSafeInteger(size) || size < 1 || size > 16 * 1024 * 1024)
+    throw new Error('增量更新文件名无效');
+  return sha256 + '-' + size + '.yyd';
+}
+
 export async function preparedDeltas(directory, version) {
   const result = new Map();
   let previous;
@@ -107,15 +113,17 @@ export async function preparedDeltas(directory, version) {
 // Rebuild from signed release files. Only publish exact matches to the signed descriptors.
 export async function syncSiteDeltas({ version, releaseDir, archiveRoot, directory, publicKey }) {
   await mkdir(dirname(directory), { recursive: true });
-  const staging = await mkdtemp(directory + '-tmp-');
-  const backup = directory + '-old-' + randomUUID();
+  // Keep unverified files, the extracted application and rollback copy outside the served tree.
+  const work = await mkdtemp(join(dirname(dirname(resolve(directory))), '.youyu-updates-'));
+  const staging = join(work, 'verified');
+  const backup = join(work, 'previous');
   let saved = false;
   try {
+    await mkdir(staging);
     for (const { target, file, feed } of desktopFiles(version).files) {
       const { delta } = JSON.parse(await readFile(join(releaseDir, feed), 'utf8'));
       if (!delta) continue;
-      if (!/^[a-f0-9]{64}$/.test(delta.sha256)) throw new Error('增量更新摘要无效');
-      const output = join(staging, delta.sha256 + '.yyd');
+      const output = join(staging, deltaFile(delta));
       const patch = await makePatch({
         target,
         version,
@@ -129,7 +137,7 @@ export async function syncSiteDeltas({ version, releaseDir, archiveRoot, directo
     }
     try {
       const previous = await readdir(directory, { withFileTypes: true });
-      if (previous.some((f) => !f.isFile() || !/^[a-f0-9]{64}\.yyd$/.test(f.name)))
+      if (previous.some((f) => !f.isFile() || !/^[a-f0-9]{64}-[1-9]\d{0,7}\.yyd$/.test(f.name)))
         throw new Error('拒绝覆盖含其他文件的更新目录');
       await rename(directory, backup);
       saved = true;
@@ -139,12 +147,15 @@ export async function syncSiteDeltas({ version, releaseDir, archiveRoot, directo
     try {
       await rename(staging, directory);
     } catch (e) {
-      if (saved) await rename(backup, directory);
+      if (saved) {
+        await rename(backup, directory);
+        saved = false;
+      }
       throw e;
     }
-    if (saved) await rm(backup, { recursive: true });
+    saved = false;
   } finally {
-    await rm(staging, { recursive: true, force: true });
+    if (!saved) await rm(work, { recursive: true, force: true });
   }
 }
 

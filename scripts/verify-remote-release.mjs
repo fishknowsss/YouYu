@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import packageJson from '../package.json' with { type: 'json' };
+import { deltaFile } from './update-deltas.mjs';
 import { fixedPublicAssets, legacyRelease, verifyReleaseSha256Manifest } from './release-sha256-manifest.mjs';
 
 const repository = 'fishknowsss/YouYu';
@@ -330,6 +331,7 @@ export async function verifyRemoteRelease({
     preflightReleaseCdn: runPreflight = preflightReleaseCdn,
     downloadGitHubApiFile: downloadApiFile = downloadGitHubApiFile,
     downloadLargeFile: downloadAsset = downloadLargeFile,
+    verifyDeltaRange: checkRange = verifyDeltaRange,
     downloadEdgeFile: downloadEdge = downloadEdgeFile,
     sleep = defaultSleep,
     now = Date.now,
@@ -393,13 +395,14 @@ export async function verifyRemoteRelease({
       for (const feed of edgeLatestFeeds) {
         const { delta } = JSON.parse(await readFile(join(remoteDirectory, feed), 'utf8'));
         if (!delta) continue;
-        const file = delta.sha256 + '.yyd';
+        const file = deltaFile(delta);
         for (const [i, origin] of ['https://youyu.fishknowsss.com', 'https://fishknowsss.github.io/YouYu'].entries()) {
           const path = join(temporaryDirectory, i + '-' + file);
           await downloadAsset(origin + '/updates/' + file, path, delta.size);
           const bytes = await readFile(path);
           if (bytes.length !== delta.size || createHash('sha256').update(bytes).digest('hex') !== delta.sha256)
             throw new Error('Delta mismatch: ' + origin + '/' + file);
+          await checkRange(origin + '/updates/' + file, path + '.range', bytes);
           console.log('Verified', origin, feed, delta.from, '→', version, delta.size);
         }
       }
@@ -513,6 +516,39 @@ async function runGhApi(endpoint, environment = process.env) {
       resolvePromise({ stdout, stderr });
     });
   });
+}
+
+async function verifyDeltaRange(url, destination, expected) {
+  const total = expected.length;
+  const start = Math.max(0, total - Math.min(32768, Math.ceil(total / 2)));
+  const { stdout } = await runCurl(
+    [
+      '--silent',
+      '--show-error',
+      '--fail',
+      '--location',
+      '--retry',
+      '2',
+      '--max-time',
+      '35',
+      '--range',
+      start + '-',
+      '--max-filesize',
+      String(total - start),
+      '--output',
+      destination,
+      '--write-out',
+      '%{http_code} %header{content-range}',
+      url
+    ],
+    process.env,
+    true
+  );
+  if (
+    stdout.trim() !== '206 bytes ' + start + '-' + (total - 1) + '/' + total ||
+    !(await readFile(destination)).equals(expected.subarray(start))
+  )
+    throw new Error('Invalid update byte range: ' + url);
 }
 
 async function downloadLargeFile(url, destination, maximumBytes) {

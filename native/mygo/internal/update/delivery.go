@@ -44,8 +44,10 @@ func (r Release) validDelta(key, current string) bool {
 	return err == nil && ed25519.Verify(pub, r.deltaBytes(), sig)
 }
 
+func (p Delta) filename() string { return fmt.Sprintf("%s-%d.yyd", p.SHA256, p.Size) }
+
 func (r Release) patchURLs() [2]string {
-	path := "/updates/" + r.Delta.SHA256 + ".yyd"
+	path := "/updates/" + r.Delta.filename()
 	return [2]string{"https://youyu.fishknowsss.com" + path, "https://fishknowsss.github.io/YouYu" + path}
 }
 

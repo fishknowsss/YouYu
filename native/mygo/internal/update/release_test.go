@@ -71,7 +71,7 @@ func TestReleaseDelivery(t *testing.T) {
 				t.Fatal(err)
 			}
 			full := read("current/" + desc.Filename())
-			patch := read("updates/" + desc.Delta.SHA256 + ".yyd")
+			patch := read("updates/" + desc.Delta.filename())
 			cache := filepath.Join(t.TempDir(), "private")
 			var fullHits atomic.Int32
 			var offset int64
@@ -80,7 +80,7 @@ func TestReleaseDelivery(t *testing.T) {
 					switch {
 					case strings.HasSuffix(q.URL.Path, ".json"):
 						_, _ = w.Write(feed)
-					case strings.HasSuffix(q.URL.Path, "/"+desc.Delta.SHA256+".yyd"):
+					case strings.HasSuffix(q.URL.Path, "/"+desc.Delta.filename()):
 						if expected > 0 && q.Header.Get("Range") != fmt.Sprintf("bytes=%d-", expected) {
 							t.Error("incorrect range", q.Header.Get("Range"))
 						}

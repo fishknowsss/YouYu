@@ -26,6 +26,7 @@ var (
 	errDamaged         = errors.New("更新文件不完整或已损坏")
 	errDownloadTimeout = errors.New("下载更新超时，请稍后重试")
 	errWrite           = errors.New("无法写入更新目录")
+	errRangeIgnored    = errors.New("更新来源不支持断点续传")
 	errInterrupted     = errors.New("更新下载中断，请重试")
 	errProxySlow       = errors.New("代理下载持续低速")
 )
@@ -94,7 +95,7 @@ func (s *stream) events() <-chan chunk {
 
 // Each body has its own cancellation. The coordinator alone writes the file,
 // advances its hash and reports progress, including when two sources overlap.
-func (c *Client) startStream(ctx context.Context, wg *sync.WaitGroup, client *http.Client, index int, addr string, offset, total int64, probe bool) *stream {
+func (c *Client) startStream(ctx context.Context, wg *sync.WaitGroup, client *http.Client, index int, addr string, offset, total int64, requireRange bool) *stream {
 	ctx, cancel := context.WithCancel(ctx)
 	s := &stream{index, cancel, make(chan chunk)}
 	wg.Go(func() {
@@ -106,7 +107,7 @@ func (c *Client) startStream(ctx context.Context, wg *sync.WaitGroup, client *ht
 		}
 		timer := time.AfterFunc(min(timeout, c.stallTimeout), cancel)
 		defer timer.Stop()
-		err := s.read(ctx, client, addr, offset, total, probe, func() { timer.Reset(c.stallTimeout) })
+		err := s.read(ctx, client, addr, offset, total, requireRange, func() { timer.Reset(c.stallTimeout) })
 		select {
 		case s.chunks <- chunk{err: err}:
 		case <-ctx.Done():
@@ -115,7 +116,7 @@ func (c *Client) startStream(ctx context.Context, wg *sync.WaitGroup, client *ht
 	return s
 }
 
-func (s *stream) read(ctx context.Context, client *http.Client, addr string, offset, total int64, probe bool, touch func()) error {
+func (s *stream) read(ctx context.Context, client *http.Client, addr string, offset, total int64, requireRange bool, touch func()) error {
 	res, err := doGet(ctx, client, addr, offset)
 	if err != nil {
 		return err
@@ -126,10 +127,10 @@ func (s *stream) read(ctx context.Context, client *http.Client, addr string, off
 			return errDamaged
 		}
 	} else {
-		// An ignored Range may restart a failed transfer, but must never
-		// replace a working prefix during a speculative comparison.
-		if probe && offset != 0 {
-			return errDamaged
+		// Give the other source a chance to honor a checkpoint before
+		// accepting a complete restart. A probe must never discard a prefix.
+		if requireRange && offset != 0 {
+			return errRangeIgnored
 		}
 		offset = 0
 	}
@@ -291,6 +292,9 @@ func (d *downloadSink) consume(part chunk) error {
 		if errors.Is(part.err, context.Canceled) || errors.Is(part.err, context.DeadlineExceeded) {
 			return errDownloadTimeout
 		}
+		if part.err == errRangeIgnored {
+			return errRangeIgnored
+		}
 		if part.err == io.EOF && d.written == d.release.Size {
 			if hex.EncodeToString(d.digest.Sum(nil)) == d.release.SHA256 {
 				return nil
@@ -318,12 +322,12 @@ func (d *downloadSink) consume(part chunk) error {
 	return nil
 }
 
-func (c *Client) receive(ctx context.Context, client *http.Client, d *downloadSink, urls [2]string, index int, budget *probeBudget) (int, error) {
+func (c *Client) receive(ctx context.Context, client *http.Client, d *downloadSink, urls [2]string, index int, budget *probeBudget, preservePrefix bool) (int, error) {
 	var wg sync.WaitGroup
 	ctx, cancel := context.WithCancel(ctx)
 	defer func() { cancel(); wg.Wait() }()
 	start := func(i int, probe bool) *stream {
-		return c.startStream(ctx, &wg, client, i, urls[i], d.written, d.release.Size, probe)
+		return c.startStream(ctx, &wg, client, i, urls[i], d.written, d.release.Size, probe || preservePrefix)
 	}
 	active := start(index, false)
 	var spare *stream
@@ -403,7 +407,7 @@ func (c *Client) receive(ctx context.Context, client *http.Client, d *downloadSi
 		err := d.consume(part)
 		// If the current stream dies mid-comparison, keep the alternative
 		// and its partial sample rather than paying for another handshake.
-		if spare != nil && (err == errDownloadTimeout || err == errInterrupted) {
+		if spare != nil && (err == errDownloadTimeout || err == errInterrupted || err == errRangeIgnored) {
 			promote()
 			if len(trial.data) > 0 {
 				if err := d.consume(chunk{offset: trial.offset, data: trial.data}); err != nil {
@@ -430,7 +434,7 @@ func (c *Client) downloadPair(ctx context.Context, client *http.Client, d *downl
 		}
 		before := d.written
 		var source int
-		source, err = c.receive(ctx, client, d, urls, index, budget)
+		source, err = c.receive(ctx, client, d, urls, index, budget, attempt == 0)
 		if err == errProxySlow {
 			return errDownloadTimeout
 		}
@@ -449,7 +453,7 @@ func (c *Client) downloadPair(ctx context.Context, client *http.Client, d *downl
 		}
 		// If only one host is reachable, use the remaining attempt to
 		// resume there. Do not repeat a pair that made no progress.
-		failed[source] = d.written <= before
+		failed[source] = d.written <= before && err != errRangeIgnored
 		if source != index && failed[source] {
 			failed[index] = true
 		}

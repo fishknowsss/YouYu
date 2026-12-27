@@ -15,8 +15,8 @@
 - GitHub Release 始终只发布上列七项。构建前锁定上一正式版本。两个平台各自验证旧版描述和安装包，生成差异，再从旧安装目录还原并验证本次完整文件。超过 16 MiB 或完整包 75% 时不发布该平台的差异。无密钥构建与签名步骤保持隔离。
 - 签名任务保留原始完整包描述并追加可选的独立 Ed25519 签名，绑定起止版本、平台、完整包摘要、补丁长度与摘要。只有基底相符的新客户端尝试补丁。旧客户端忽略新增字段。仅更新同一安装包文件，原生安装、失败回退与 TUN 身份验证照常执行。
 - 手动 Validate 在双端分发检查后，从上一份正式签名包演练还原当前构建。在需要跨网络实测时勾选 `retain_delta`，仅暂存一天未签名的测试补丁。正式签名不读取这些样本。
-- `release:archive` 在本机从已核验的两版文件确定性重建 `docs/updates/<sha256>.yyd`，缺少上一版时回下载验签。与签名摘要不符即停止。该目录仅放当前签署的补丁，和旧版 Mac 描述、发布记录一起提交，让官网、GitHub Pages 都能服务。站点部署前若补丁缺失，客户端可用签名完整包。
-- 可执行 `npm run test:update:archive -- 2.4.5 2.4.6` 用本地两套完整归档和一次性密钥演练构建、签名、重建、回环中断续传与异常基底回退，不安装或发布。发布和站点部署后，执行 `npm run release:verify:remote -- --site` 再核验签署的两个补丁来源。
+- `release:archive` 在本机从已核验的两版文件确定性重建 `docs/updates/<sha256>-<size>.yyd`，缺少上一版时回下载验签。与签名摘要不符即停止。该目录仅放当前签署的补丁，和旧版 Mac 描述、发布记录一起提交，让官网、GitHub Pages 都能服务。站点部署前若补丁缺失，客户端可用签名完整包。
+- 可执行 `npm run test:update:archive -- 2.4.5 2.4.6` 用本地两套完整归档和一次性密钥演练构建、签名、重建、回环中断续传与异常基底回退，不安装或发布。发布和站点部署后，执行 `npm run release:verify:remote -- --site` 再核验签署的两个补丁来源，包含实际断点请求的 206、范围与内容。官网仅对补丁路径优先运行 Worker，静态绑定不返回文件长度时，按已签署文件名中的长度流式返回请求区间。
 
 ## CI 与环境
 - `Validate`（`plan` + 并行 `checks` + 双端 3 路并行原生验证 `core`/`window`/`dist`）：`ubuntu-latest` 并发跑静态检查/Vitest/官网/Worker，并按变更路径判定是否跳过原生桌面任务（仅改 `docs/`、`site/`、`cloudflare/` 或根目录 `*.md` 时跳过；凡含 `package.json` 或代码变更必跑全量双端）；双端各分 `core`（vet/内核校验/竞态/载荷/安装周期与 Windows PowerShell 边界）、`window`（实窗/休眠/产品验收）、`dist`（分发打包与安装/挂载回退及 Mac 隧道身份核验）三路并发。
@@ -42,7 +42,7 @@
    - `npm run release:verify`
    - `npm run release:archive`（保留当前及前两版 2.x 与历史 1.x 档案，同时默认同步 `docs/mac/latest-mac-arm64.json`）
    - `npm run release:verify:remote`
-5. 提交同步后的 `docs/mac/latest-mac-arm64.json`、`docs/updates/` 与 `LOG.md` 并推送，运行 `npm run site:deploy:cf` 同步 `https://youyu.fishknowsss.com/`。
+5. 提交同步后的 `docs/mac/latest-mac-arm64.json`、`docs/updates/` 与 `LOG.md` 并推送，运行 `npm run site:deploy:cf` 同步 `https://youyu.fishknowsss.com/`。等待 GitHub Pages 同步后运行 `npm run release:verify:remote -- --site`。
 6. 下载加速源 `https://dl.fishknowsss.com/` 由 `cloudflare/youyu-download` 边缘缓存代理按白名单映射 GitHub Release 与 `/latest/` 更新描述，发版后自动生效。
 
 原流量服务已归档停用，无须部署。Mac 打包时将已签名应用及辅助服务的 CDHash 写入外部构建记录，签署时另签与更新包摘要绑定的 TUN 接续授权。旧客户端仍可按原格式验证更新。变更辅助服务时应在一次性托管 Mac 上验证首次注册、重新载入、转发和清理。

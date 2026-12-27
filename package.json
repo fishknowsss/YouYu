@@ -29,7 +29,7 @@
     "format:check": "prettier --check .",
     "check:fast": "node scripts/verify-local.mjs",
     "check:local": "node scripts/verify-local.mjs --full",
-    "test:worker": "node --import tsx --test cloudflare/youyu-download/test/*.test.mjs",
+    "test:worker": "node --import tsx --test cloudflare/youyu-download/test/*.test.mjs cloudflare/youyu-site/test/*.test.mjs",
     "typecheck:worker": "tsc -p cloudflare/youyu-download/tsconfig.json",
     "build:worker": "wrangler deploy --config cloudflare/youyu-download/wrangler.toml --dry-run --outdir out/worker-download",
     "site:sync": "node scripts/sync-site-release.mjs",

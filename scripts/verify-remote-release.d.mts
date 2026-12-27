@@ -61,6 +61,7 @@ export type RemoteReleaseVerificationDependencies = {
   publicKey?: string;
   preflightReleaseCdn?: typeof preflightReleaseCdn;
   downloadGitHubApiFile?: (url: string, destination: string) => Promise<void>;
+  verifyDeltaRange?: (url: string, destination: string, expected: Buffer) => Promise<void>;
   downloadLargeFile?: (url: string, destination: string) => Promise<void>;
   downloadEdgeFile?: (url: string, destination: string, environment?: NodeJS.ProcessEnv) => Promise<void>;
   sleep?: (ms: number) => Promise<void>;

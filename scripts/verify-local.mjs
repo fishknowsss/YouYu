@@ -91,7 +91,7 @@ if (!noCache) eslintArgs.push('--cache', '--cache-location', join(cacheDir, 'esl
 const prettierArgs = ['--check', '.'];
 if (!noCache) prettierArgs.push('--cache', '--cache-location', join(cacheDir, 'prettiercache'));
 
-const workerTests = ['cloudflare/youyu-download/test'].flatMap((dir) =>
+const workerTests = ['cloudflare/youyu-download/test', 'cloudflare/youyu-site/test'].flatMap((dir) =>
   readdirSync(join(root, dir))
     .filter((name) => name.endsWith('.test.mjs'))
     .sort()
@@ -138,16 +138,17 @@ if (corePreflight) {
   );
 
   if (ciChecks) {
-    taskFactories.push(() =>
-      runTask('build:worker:download', bin('wrangler'), [
-        'deploy',
-        '--config',
-        'cloudflare/youyu-download/wrangler.toml',
-        '--dry-run',
-        '--outdir',
-        'out/worker-download'
-      ])
-    );
+    for (const name of ['download', 'site'])
+      taskFactories.push(() =>
+        runTask('build:worker:' + name, bin('wrangler'), [
+          'deploy',
+          '--config',
+          'cloudflare/youyu-' + name + '/wrangler.toml',
+          '--dry-run',
+          '--outdir',
+          'out/worker-' + name
+        ])
+      );
   } else {
     taskFactories.push(
       () => runTask('test:go', process.execPath, [join(root, 'scripts/desktop.mjs'), 'test']),

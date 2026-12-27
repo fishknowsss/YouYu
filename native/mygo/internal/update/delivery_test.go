@@ -181,3 +181,50 @@ func TestCanceledInstallResumesVerifiedPrefix(t *testing.T) {
 		t.Fatal("stale prefix after success")
 	}
 }
+
+func TestRestorePrefersRangeBeforeRestart(t *testing.T) {
+	body := strings.Repeat("range", 100000)
+	key, desc := signedTestRelease(t, bundle.Windows, "2.4.6", body)
+	for _, mode := range []string{"supported", "ignored", "offline"} {
+		t.Run(mode, func(t *testing.T) {
+			cache := filepath.Join(t.TempDir(), "private")
+			p, e := openResume(t.Context(), cache, desc)
+			if e != nil {
+				t.Fatal(e)
+			}
+			const offset = 131072
+			if _, e = p.file.WriteString(body[:offset]); e != nil {
+				t.Fatal(e)
+			}
+			if e = p.close(true); e != nil {
+				t.Fatal(e)
+			}
+			var calls atomic.Int32
+			handler := func(w http.ResponseWriter, q *http.Request) {
+				if q.Header.Get("Range") != "bytes=131072-" {
+					t.Error("lost the checkpoint")
+				}
+				if calls.Add(1) == 2 {
+					switch mode {
+					case "supported":
+						serveSuffix(w, body, offset)
+						return
+					case "offline":
+						w.WriteHeader(503)
+						return
+					}
+				}
+				_, _ = w.Write([]byte(body))
+			}
+			c := testSources(t, key, handler, handler).ForInstallation("2.4.5", "", cache)
+			requireDownload(t, c, desc, body)
+			want := int32(2)
+			if mode == "offline" {
+				want++
+			}
+			if calls.Load() != want {
+				t.Fatal("unexpected attempts", calls.Load())
+			}
+		})
+	}
+}
