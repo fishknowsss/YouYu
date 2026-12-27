@@ -84,6 +84,22 @@ func TestReleaseDelivery(t *testing.T) {
 						if expected > 0 && q.Header.Get("Range") != fmt.Sprintf("bytes=%d-", expected) {
 							t.Error("incorrect range", q.Header.Get("Range"))
 						}
+						// Even a sub-kilobyte patch must leave a real, incomplete
+						// checkpoint before cancellation. A single read can finish it.
+						if expected == 0 && base == installed {
+							w.Header().Set("Content-Length", fmt.Sprint(len(patch)))
+							_, _ = w.Write(patch[:min(32<<10, len(patch)/2)])
+							if err := http.NewResponseController(w).Flush(); err != nil {
+								t.Error(err)
+								return
+							}
+							select {
+							case <-q.Context().Done():
+							case <-time.After(10 * time.Second):
+								t.Error("client did not cancel the partial transfer")
+							}
+							return
+						}
 						http.ServeContent(w, q, "patch", time.Time{}, bytes.NewReader(patch))
 					case strings.HasSuffix(q.URL.Path, "/"+desc.Filename()):
 						fullHits.Add(1)
