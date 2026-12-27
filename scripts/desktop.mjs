@@ -35,6 +35,28 @@ const resources = win ? join(native, '.cache/windows/resources') : join(app, 'Co
 const build = () => (win ? script('windows', 'build') : script('package'));
 const go = (...args) => run('go', args);
 
+function checkMacWindow(flags) {
+  run(join(native, '.cache/mac-check/YouYu.app/Contents/MacOS/YouYu'), ['-verify-window'], {
+    timeout: 90000,
+    env: { ...process.env, YOUYU_MAIN_HIBERNATE_MS: '150', ...flags }
+  });
+}
+
+function testMacInstallation(full) {
+  if (!mac || !existsSync(macBin)) throw new Error('未找到本机 Mac 应用');
+  process.env.YOUYU_TEST_APP_DIR = app;
+  go(
+    'test',
+    '-count=1',
+    '-v',
+    '-ldflags',
+    '-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=studio.youyu.mac.updatecheck',
+    '-run',
+    full ? '^TestMac(InstallLifecycle|Distribution)$' : '^TestMacInstallLifecycle$',
+    '.'
+  );
+}
+
 function findYouyuCheckPackages() {
   const testDirs = new Set();
   const buildDirs = new Set();
@@ -93,24 +115,17 @@ switch (action) {
       run('/usr/bin/open', [app]);
     }
     break;
+  case 'mac-install':
+    testMacInstallation(process.env.YOUYU_FULL_CHECK === 'true');
+    break;
   case 'mac-checks': {
     if (!mac || !built || process.env.GITHUB_ACTIONS !== 'true') throw new Error('需要托管 Mac 窗口验收构建');
-    // test:window:ci just built and signed this exact check app in the same job.
-    const bundle = join(native, '.cache/mac-check/YouYu.app');
-    run('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
-    const verify = (flags) =>
-      run(join(bundle, 'Contents/MacOS/YouYu'), ['-verify-window'], {
-        timeout: 90000,
-        env: { ...process.env, YOUYU_MAIN_HIBERNATE_MS: '150', ...flags }
-      });
-    const checks = [() => verify({ YOUYU_VERIFY_APPEARANCE: '1' })];
-    if (process.env.YOUYU_FULL_CHECK === 'true') {
-      checks.push(
-        () => verify({ YOUYU_VERIFY_HIBERNATE: '1' }),
-        () => verify({ YOUYU_VERIFY_LARGE_NODES: '1' }),
-        () => run(process.execPath, [import.meta.filename, 'product'])
-      );
-    } else checks.push(() => script('check'));
+    // test:window:ci built and signed this exact check app in the same job.
+    run('/usr/bin/codesign', ['--verify', '--deep', '--strict', join(native, '.cache/mac-check/YouYu.app')]);
+    const full = process.env.YOUYU_FULL_CHECK === 'true';
+    const checks = [() => checkMacWindow({ YOUYU_VERIFY_APPEARANCE: '1', YOUYU_VERIFY_LARGE_NODES: full ? '1' : '0' })];
+    if (full) checks.push(() => checkMacWindow({ YOUYU_VERIFY_HIBERNATE: '1' }));
+    checks.push(() => script('check'));
     for (const check of checks) {
       try {
         check();
@@ -128,14 +143,7 @@ switch (action) {
     if (win) script('windows', action);
     else {
       script('package', '--check');
-      run(join(native, '.cache/mac-check/YouYu.app/Contents/MacOS/YouYu'), ['-verify-window'], {
-        timeout: 90000,
-        env: {
-          ...process.env,
-          YOUYU_VERIFY_HIBERNATE: hibernate ? '1' : '0',
-          YOUYU_MAIN_HIBERNATE_MS: '150'
-        }
-      });
+      checkMacWindow({ YOUYU_VERIFY_HIBERNATE: hibernate ? '1' : '0' });
     }
     break;
   case 'vet':
@@ -197,21 +205,7 @@ switch (action) {
         if (!existsSync(macBin)) throw new Error('未找到本机应用');
         if (!built) script('package', '--check');
         script('check');
-        process.env.YOUYU_TEST_APP_DIR = app;
-        const macTestFilter =
-          process.env.YOUYU_SKIP_TEMP_MAC_DIST === '1'
-            ? '^TestMacInstallLifecycle$'
-            : '^TestMac(InstallLifecycle|Distribution)$';
-        go(
-          'test',
-          '-count=1',
-          '-v',
-          '-ldflags',
-          '-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=studio.youyu.mac.updatecheck',
-          '-run',
-          macTestFilter,
-          '.'
-        );
+        testMacInstallation(process.env.YOUYU_SKIP_TEMP_MAC_DIST !== '1');
       }
       break;
     }

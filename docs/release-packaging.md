@@ -31,7 +31,7 @@
 - `Build Desktop`（push `v*.*.*` 触发）：`ready` 核对 tag 与 `main` 提交一致后，双端干净 `build` 与无密钥 `validate-gate`（等待同提交 `Validate` 在 `main` 通过）并行运行；仅两者全绿后 `assemble` 才进入 `desktop-update` 环境使用 `YOUYU_UPDATE_PRIVATE_KEY` 签署更新描述并封存 `release/`。
 - `Publish GitHub Release`（手动 dispatch）：下载同次签名产物 → `release:verify` → 创建并公开 Release → `release:verify:remote`。
 - GitHub Environment 策略：`mac-arm64`、`windows-x64`、`desktop-update` 匹配 `v2.*` 标签；`desktop-release` 匹配 `main` 与 `v2.*` 标签。
-- Mac 窗口任务只打包一次验收程序，核验签名后按场景启动独立进程。常规验证含明暗外观、产品服务和核心任务中的安装生命周期。手动验证另验独立休眠和 4096 节点，安装生命周期移至完整产品检查，与临时分发回退一起执行。单项失败仍收集后续场景结果，任一失败会使任务失败。
+- Mac 窗口任务只打包一次验收程序，核验签名后按场景启动独立进程。常规验证含明暗外观和产品服务。手动验证在 4096 节点下检查外观，另验独立休眠。核心任务从本次竞态测试所用的应用验证安装生命周期，手动验证还会从该应用创建临时分发包并检查回退。分发任务始终单独验收正式打包路径。单项失败仍收集后续场景结果，任一失败会使任务失败。
 - `Check Mac TUN`：仅在需要真实提权验证 macOS XPC/TUN 路由时从 `main` 手动触发一次性托管 Mac。
 
 ## Windows 卸载验收
