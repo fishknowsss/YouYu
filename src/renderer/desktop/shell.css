@@ -307,8 +307,34 @@ html.youyu-desktop {
   & :is(.nav-list > button, .node-main, .route-test-row, .settings-tab-btn, .mac-seg-option):focus-visible {
     background: var(--mac-focus-fill);
   }
-  & :is(.wide-button, .power-button, .mode-strip > button.active):focus-visible {
-    outline-color: rgb(255 255 255 / 55%);
+  &
+    :is(
+      .wide-button,
+      .power-button,
+      .mode-strip > button.active,
+      .mac-seg-control:is(.is-tone-purple, .is-tone-indigo, .is-tone-emerald) .is-active
+    ):focus-visible {
+    outline-color: white;
+    outline-offset: -3px;
+  }
+  & .settings-switch:focus-visible {
+    outline-color: var(--ink);
+    outline-offset: -2px;
+  }
+  & :is(input, select, textarea):focus-visible {
+    border-color: var(--mac-input-focus-border);
+  }
+  & :is(.wide-button, .power-button, .secondary-button, .node-auto-button) {
+    background-image: var(--mac-key-face);
+    transition:
+      box-shadow 140ms ease,
+      background-color 140ms ease,
+      border-color 140ms ease,
+      translate 120ms var(--ease-spring);
+    &:active:not(:disabled, [aria-disabled='true']) {
+      background-image: linear-gradient(rgb(20 16 30 / 9%), transparent);
+      box-shadow: var(--mac-key-press);
+    }
   }
 }
 
@@ -344,9 +370,12 @@ html.youyu-desktop {
   .youyu-desktop .mac-mode-button > span {
     transition: opacity 155ms ease-out;
   }
-  .youyu-desktop :is(.wide-button, .power-button):active:not(:disabled, [aria-disabled='true'], :focus-visible) {
-    transform: scale(0.99);
-    transition-duration: 85ms;
+  .youyu-desktop
+    :is(.wide-button, .power-button, .secondary-button, .node-auto-button):active:not(
+      :disabled,
+      [aria-disabled='true']
+    ) {
+    translate: 0 1px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

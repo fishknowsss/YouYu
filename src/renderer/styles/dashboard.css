@@ -225,9 +225,9 @@
   height: 34px;
 }
 .nodes-workspace .header-actions > button {
-  min-width: 82px;
+  width: 86px;
   height: 32px;
-  padding: 0 12px;
+  padding: 0 8px;
   font-size: 13px;
   line-height: 1;
 }
@@ -254,19 +254,15 @@
   padding: 0 10px;
   border-color: var(--line-strong);
 }
-:is(.mac-node-sort, .node-layout-toggle) {
-  height: var(--header-action-height);
+.mac-node-sort {
+  width: 110px;
 }
-:is(.mac-node-sort, .node-layout-toggle) > button {
-  height: calc(var(--header-action-height) - 8px);
-  padding: 0 10px;
-}
-:is(.mac-node-sort, .node-layout-toggle) > button:not(.active):hover {
-  background: color-mix(in oklab, var(--accent) 8%, transparent);
-}
-.node-layout-toggle > button {
-  width: 28px;
-  padding: 0;
+.node-layout-toggle {
+  width: 64px;
+  & > button {
+    display: grid;
+    place-items: center;
+  }
 }
 .node-layout-toggle svg {
   width: 14px;
@@ -379,6 +375,8 @@
   color: var(--ink);
 }
 .node-test-progress {
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
   font-weight: 600;
 }
@@ -408,9 +406,7 @@
 }
 
 .node-list {
-  --node-height: 60px;
-  --node-grid-height: 82px;
-  --node-gap: 8px;
+  --node-gap: 0px;
   display: grid;
   align-content: start;
   gap: var(--node-gap);
@@ -434,6 +430,7 @@
   pointer-events: none;
 }
 .node-list.is-grid {
+  --node-gap: 8px;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 264px), 1fr));
   &.windowed {
     grid-template-columns: minmax(0, 1fr);
@@ -442,7 +439,7 @@
     grid-template-columns: repeat(var(--node-grid-cols, 2), minmax(0, 1fr));
   }
   & .node {
-    height: var(--node-grid-height);
+    height: 82px;
     contain-intrinsic-block-size: auto 82px;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
@@ -481,14 +478,13 @@
 }
 
 .node {
-  height: var(--node-height);
+  height: 50px;
   content-visibility: auto;
-  contain-intrinsic-block-size: auto 60px;
+  contain-intrinsic-block-size: auto 50px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  padding: 7px;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--panel);
@@ -511,6 +507,25 @@
 }
 .node.active.switching {
   border-color: var(--mac-active-node-border, var(--accent-strong));
+}
+.node-list:not(.is-grid) .node {
+  position: relative;
+  padding: 2px 7px;
+  border-color: transparent;
+  box-shadow: none;
+  & .node-name {
+    font-size: 14px;
+    font-weight: 500;
+  }
+  &.active .node-name {
+    font-weight: 600;
+  }
+  &:not(:last-child, .active, .switching, :hover):not(:has(+ :is(.active, .switching, :hover)))::after {
+    content: '';
+    position: absolute;
+    inset: auto 8px 0 37px;
+    border-bottom: 1px solid var(--line);
+  }
 }
 .node-lead {
   grid-template-columns: minmax(0, 1fr);
@@ -658,10 +673,10 @@
 }
 @container node-panel (width < 440px) {
   .node-list:not(.is-grid) .node {
-    padding: 3px 5px;
-    gap: 2px;
+    padding: 1px 5px;
+    gap: 0;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 24px 26px;
+    grid-template-rows: 22px 24px;
   }
   .node-list:not(.is-grid) .node-main {
     min-height: 24px;
@@ -670,7 +685,7 @@
     justify-content: end;
   }
   .node-list:not(.is-grid) .node-metric-btn {
-    height: 26px;
+    height: 24px;
   }
 }
 

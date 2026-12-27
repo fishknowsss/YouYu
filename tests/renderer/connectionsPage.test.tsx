@@ -470,6 +470,16 @@ describe('Connections page polling and actions', () => {
     expect(container.textContent).toContain('www.baidu.com:443');
     expect(container.querySelector('[aria-selected=true] .connections-subtab-count')?.textContent).toBe('1/2');
 
+    const closeAllBtn = container.querySelector<HTMLButtonElement>('.connections-close-all')!;
+    await act(async () => closeAllBtn.click());
+    const dialog = container.querySelector<HTMLDialogElement>('.settings-confirm-dialog[open]')!;
+    expect(dialog.textContent).toContain('2 条连接');
+    expect(closeConnections).not.toHaveBeenCalled();
+    await act(async () => dialog.querySelector<HTMLButtonElement>('button')!.click());
+    expect(dialog.open).toBe(false);
+    expect(closeConnections).not.toHaveBeenCalled();
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
+
     // Search miss shows empty state with clear button
     const search = container.querySelector<HTMLInputElement>('.connections-search')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -491,8 +501,8 @@ describe('Connections page polling and actions', () => {
     expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
 
     // Close all
-    const closeAllBtn = container.querySelector<HTMLButtonElement>('.connections-close-all');
-    await act(async () => closeAllBtn?.click());
+    await act(async () => closeAllBtn.click());
+    await act(async () => dialog.querySelector<HTMLButtonElement>('.settings-confirm-danger')!.click());
     expect(closeConnections).toHaveBeenCalledOnce();
     expect(container.textContent).toContain('暂无活动连接');
   });
@@ -577,6 +587,7 @@ describe('Connections page polling and actions', () => {
     // Close all while poll #3 is in flight
     const closeAllBtn = container.querySelector<HTMLButtonElement>('.connections-close-all')!;
     await act(async () => closeAllBtn.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('dialog[open] .settings-confirm-danger')!.click());
     expect(container.textContent).toContain('暂无活动连接');
 
     // Resolve stale poll #3 -> must NOT repopulate closed rows
@@ -738,6 +749,10 @@ describe('Connections page polling and actions', () => {
     const removeSeedBtn = container.querySelector<HTMLButtonElement>('button[aria-label="删除规则 internal.corp"]');
     expect(removeSeedBtn).toBeTruthy();
     await act(async () => removeSeedBtn?.click());
+    expect(onRemoveUserRule).not.toHaveBeenCalled();
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[aria-label="确认删除规则 internal.corp"]')!.click()
+    );
     expect(onRemoveUserRule).toHaveBeenCalledWith('demo-rule-seed-1');
   });
 
@@ -854,6 +869,14 @@ describe('Connections page polling and actions', () => {
 
     const deleteExactBtn = container.querySelector<HTMLButtonElement>('button[aria-label="删除规则 api.example.com"]')!;
     await act(async () => deleteExactBtn.click());
+    expect(document.activeElement).toBe(deleteExactBtn);
+    await act(async () => valueInput.focus());
+    expect(container.querySelector('[aria-label="确认删除规则 api.example.com"]')).toBeNull();
+    expect(onRemoveUserRule).not.toHaveBeenCalled();
+    await act(async () => deleteExactBtn.click());
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[aria-label="确认删除规则 api.example.com"]')!.click()
+    );
     expect(onRemoveUserRule).toHaveBeenCalledExactlyOnceWith('r-exact');
 
     // ArrowLeft navigates back to 活动连接 and resumes polling

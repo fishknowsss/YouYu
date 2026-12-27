@@ -2,6 +2,13 @@
 
 > 仅保留最近版本记录（2.4.8 及以后）。[2.4.7](docs/archive/LOG-2.4.7.md) 已归档。[2.4.6](docs/archive/LOG-2.4.6.md) 已归档。[2.4.5](docs/archive/LOG-2.4.5.md) 已归档。[2.4.3](docs/archive/LOG-2.4.3.md) 已归档。[2.4.2](docs/archive/LOG-2.4.2.md) 已归档。[2.4.1](docs/archive/LOG-2.4.1.md) 已归档。[2.4.0](docs/archive/LOG-2.4.0.md) 已归档。[2.3.10](docs/archive/LOG-2.3.10.md) 已归档。[2.3.9](docs/archive/LOG-2.3.9.md) 已归档。[2.3.8](docs/archive/LOG-2.3.8.md) 已归档。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-28，桌面界面与操作反馈（未发布）
+
+- 基于 `d411214`。按 [Vibe Design Tips](https://vibedesign.tips/zh/) 033、028、020、015 的布局和交互建议，列表改用细线与选中底色，保留网格卡片。分段选择共用滑块与键盘导航。900×600 的示例窗口完整显示 6 → 8 个节点，规则校验时列表下移 22 → 0 px，简洁视图输入报错时保存按钮位置不变。
+- 4096 个模拟节点滚到第 2051 项，按像素保留位置会跳到第 2279 项或第 3418 项。改按首个完整可见项换算行号，900 和 1240 宽的两列与三列网格都能在首行看到该节点，切回后仍从第 2051 项开始。另测 42 项非虚拟列表往返。
+- 参考 001、004、009、027 的按压、圆角、确认和浮层建议。删除规则需原行确认，全部断开需在原生对话框确认并说明筛选范围，单条断开与快捷规则撤销沿用原行为。线路图例采用 002 的悬停延时与离开宽限，原生托盘级联菜单仍交由系统处理。
+- 同步主干后旧内核构建摘要不匹配，校验拦截。换用与当前构建脚本匹配的本地缓存并通过内核验证。无缓存十项、官网演示与截图、仓库检查、Mac 双主题 4096 节点综合实窗及十次休眠重开通过。Windows 完成交叉编译与 vet，Chromium 模拟 100% 至 200% 五档像素比与 Windows 字体布局，六页底边均为 584 px。Windows 原生实窗待验。
+
 # 2026-12-28，智能规则的地区分流（未发布）
 
 - 基于 `7e7d627`。历史检索未找到 JMComic 或 Hanime 的内置专用规则。`0a52a9d` 在 2.1.5 移除了 [GlobalMedia](https://github.com/blackmatrix7/ios_rule_script/blob/a75313d36b049b8aca5b26beffafb1b0ec8c564d/rule/Clash/GlobalMedia/GlobalMedia_Classical.yaml)，旧表包含部分同类站点，未列出这两个主域名。2.3.0 移除了手动分组选点，2.4.0 移除的「国际媒体」当时只接 YouTube 和 Netflix。无法据此认定某次提交删除了日本绕行。

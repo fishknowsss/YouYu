@@ -9,7 +9,7 @@ import type {
 } from '../../../shared/ipc';
 import type { OperationKind } from '../../actionMessages';
 import { SubscriptionChanges } from './SubscriptionChanges';
-import { SettingsControlState, SettingsSegmented } from '../../desktop/SettingsControls';
+import { SegmentedControl, SettingsControlState, SettingsSegmented } from '../../desktop/SettingsControls';
 import { formatSubscriptionCompactText, formatSubscriptionInfo } from '../../utils/subscriptionInfo';
 
 export const ruleProfileOptions = [
@@ -282,44 +282,21 @@ export function SubscriptionTab({
         <form className="subscription-editor" onSubmit={(event) => void submitEditor(event)}>
           <div className="subscription-editor-head">
             <strong>{editor.id ? '编辑订阅' : '新增订阅'}</strong>
-            <div className="subscription-kind-switch" role="group" aria-label="订阅来源类型">
-              <button
-                type="button"
-                className={editor.kind === 'url' ? 'active' : undefined}
-                aria-pressed={editor.kind === 'url'}
-                disabled={locked}
-                onClick={() => {
-                  setValidationError('');
-                  setEditor({ ...editor, kind: 'url' });
-                }}
-              >
-                URL 订阅
-              </button>
-              <button
-                type="button"
-                className={editor.kind === 'manual' ? 'active' : undefined}
-                aria-pressed={editor.kind === 'manual'}
-                disabled={locked}
-                onClick={() => {
-                  setValidationError('');
-                  setEditor({ ...editor, kind: 'manual' });
-                }}
-              >
-                粘贴节点
-              </button>
-              <button
-                type="button"
-                className={editor.kind === 'yaml' ? 'active' : undefined}
-                aria-pressed={editor.kind === 'yaml'}
-                disabled={locked}
-                onClick={() => {
-                  setValidationError('');
-                  setEditor({ ...editor, kind: 'yaml' });
-                }}
-              >
-                本地 YAML
-              </button>
-            </div>
+            <SegmentedControl<SubscriptionEditorKind>
+              className="subscription-kind-switch"
+              label="订阅来源类型"
+              value={editor.kind}
+              options={[
+                { value: 'url', label: 'URL 订阅' },
+                { value: 'manual', label: '粘贴节点' },
+                { value: 'yaml', label: '本地 YAML' }
+              ]}
+              disabled={locked}
+              onChange={(kind) => {
+                setValidationError('');
+                setEditor({ ...editor, kind });
+              }}
+            />
           </div>
 
           <div className="subscription-editor-fields">

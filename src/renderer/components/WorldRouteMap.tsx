@@ -188,8 +188,6 @@ const RouteCanvas = memo(function RouteCanvas({
   phase: RoutePhase;
   lines: RouteLabel[];
 }) {
-  const [pinned, setPinned] = useState(false);
-  const [hover, setHover] = useState(false);
   const extras = useMemo(
     () =>
       lines.slice(1).flatMap((item) => {
@@ -247,7 +245,6 @@ const RouteCanvas = memo(function RouteCanvas({
   const separated =
     route && (Math.abs(origin.x - route.to.x) > 36 * scale || Math.abs(origin.y - route.to.y) > 32 * scale);
   const showExit = route && (separated || extras.length > 0) && visible(route.to) && visible(route.arc.edge);
-  const label = lines.map((line) => line.service + '  ' + line.node).join('，');
   const occupied = [origin, ...(route ? [route.to] : [])];
   const secondary = extras.map(({ to, arc, service, node, exit }, i) => {
     const free = occupied.every(
@@ -375,36 +372,86 @@ const RouteCanvas = memo(function RouteCanvas({
         <Pin point={origin} code="CHN" scale={scale} originPin />
         {exit && route && showExit && <Pin point={route.to} code={separated ? exit.iso : ''} scale={scale} />}
       </svg>
-      {lines.length > 0 && (
-        <div className="route-legend" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
-          <button
-            type="button"
-            className="world-map-chip"
-            aria-expanded={pinned || hover}
-            aria-label={label}
-            onClick={() => setPinned((v) => !v)}
-            onBlur={() => setPinned(false)}
-          >
-            {lines.length} 条线路
-          </button>
-          {(pinned || hover) && (
-            <div className="route-labels">
-              {lines.map(({ service, node, exit }, index) => (
-                <div key={service} className={'route-' + (index - 1)}>
-                  <span>{service}</span>
-                  <span>
-                    {node}
-                    {!exit ? '（地区未知）' : ''}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      {lines.length > 0 && <RouteLegend lines={lines} />}
     </div>
   );
 });
+
+function RouteLegend({ lines }: { lines: RouteLabel[] }) {
+  const id = useId();
+  const [state, setState] = useState<'closed' | 'preview' | 'pinned'>('closed');
+  const timer = useRef<number>(undefined);
+  const legend = useRef<HTMLDivElement>(null);
+  const visible = state !== 'closed';
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (!visible) return;
+    function dismiss(event: PointerEvent) {
+      if (!legend.current?.contains(event.target as Node)) setState('closed');
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape') setState('closed');
+    }
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [visible]);
+
+  return (
+    <div
+      className="route-legend"
+      ref={legend}
+      onPointerEnter={(event) => {
+        if (event.pointerType === 'touch') return;
+        window.clearTimeout(timer.current);
+        if (!visible) timer.current = window.setTimeout(() => setState('preview'), 220);
+      }}
+      onPointerLeave={() => {
+        window.clearTimeout(timer.current);
+        if (state === 'preview') timer.current = window.setTimeout(() => setState('closed'), 360);
+      }}
+    >
+      <button
+        type="button"
+        className="world-map-chip"
+        aria-controls={id}
+        aria-expanded={visible}
+        aria-label={lines.map((line) => line.service + '  ' + line.node).join('，')}
+        onFocus={(event) => {
+          if (event.currentTarget.matches(':focus-visible')) {
+            window.clearTimeout(timer.current);
+            setState('preview');
+          }
+        }}
+        onClick={() => {
+          window.clearTimeout(timer.current);
+          setState(state === 'pinned' ? 'closed' : 'pinned');
+        }}
+        onBlur={() => {
+          window.clearTimeout(timer.current);
+          setState('closed');
+        }}
+      >
+        {lines.length} 条线路
+      </button>
+      <div className="route-labels" id={id} hidden={!visible} onMouseDown={(event) => event.preventDefault()}>
+        {lines.map(({ service, node, exit }, index) => (
+          <div key={service} className={'route-' + (index - 1)}>
+            <span>{service}</span>
+            <span>
+              {node}
+              {!exit ? '（地区未知）' : ''}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function formatTakeoverMode(snapshot: AppSnapshot): string {
   const tunEnabled = snapshot.features?.tunEnabled ?? false;

@@ -461,6 +461,7 @@
   gap: 6px;
 }
 .mode-strip {
+  border-radius: calc(var(--radius-pill) + 5px);
   height: 38px;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -494,6 +495,7 @@
   overflow: clip;
 }
 .world-map-panel {
+  container-type: size;
   position: relative;
   display: grid;
   --map-ocean: #f3f7fb;
@@ -1101,11 +1103,23 @@ button.world-map-chip:hover {
   border-radius: var(--radius-panel);
   box-shadow: var(--mac-floating-shadow, 0 12px 30px rgb(20 16 30 / 13%));
   overflow: hidden;
-  transform-origin: bottom center;
+  transform-origin: 29% bottom;
   transition:
     display 90ms,
     opacity 90ms ease-out;
   transition-behavior: allow-discrete;
+}
+.pro-connections-popover {
+  --preview-row-height: 40px;
+  --preview-gap: 2px;
+  --preview-padding: 7px;
+  height: calc(
+    40px + 2 * var(--preview-padding) + var(--preview-rows) * (var(--preview-row-height) + var(--preview-gap)) -
+      var(--preview-gap)
+  );
+}
+.pro-diagnostics-popover {
+  transform-origin: 79% bottom;
 }
 .pro-popover-sheet.has-issue {
   border-color: color-mix(in oklab, var(--danger) 42%, var(--line-strong));
@@ -1117,6 +1131,8 @@ button.world-map-chip:hover {
 .pro-popover-sheet[hidden] {
   display: none;
   opacity: 0;
+  pointer-events: none;
+  z-index: 11;
 }
 @starting-style {
   .pro-popover-sheet {
@@ -1176,15 +1192,22 @@ button.world-map-chip:hover {
   line-height: 17px;
 }
 
+.pro-connections-body {
+  padding-block: var(--preview-padding);
+}
+.pro-connections-body .pro-popover-empty {
+  min-height: 100%;
+}
 .pro-connections-list {
   display: grid;
-  gap: 2px;
+  gap: var(--preview-gap);
 }
 .pro-connection-item {
-  grid-template-columns: minmax(0, 1fr) minmax(88px, auto) auto;
+  grid-template-columns: minmax(0, 1fr) 148px 90px;
   align-items: center;
   gap: 10px;
-  padding: 4.5px 8px;
+  min-height: var(--preview-row-height);
+  padding-inline: 8px;
   border-radius: var(--radius-control);
   transition: background 120ms ease;
 }
@@ -1425,18 +1448,29 @@ button.world-map-chip:hover {
   }
   .pro-popover-sheet {
     transition:
-      display 220ms,
-      opacity 200ms ease-out,
-      transform 220ms var(--ease-spring);
+      display 200ms,
+      opacity 95ms ease-out,
+      transform 200ms var(--ease-spring);
     transition-behavior: allow-discrete;
   }
   .pro-popover-sheet[hidden] {
-    transform: translateY(8px) scale(0.99);
+    transform: translateY(6px) scale(0.99, 0.965);
+    transition-duration: 120ms;
+    transition-timing-function: ease-out;
+  }
+  .route-labels {
+    transition:
+      opacity 80ms ease-out,
+      transform 160ms var(--ease-spring);
   }
   @starting-style {
     .pro-popover-sheet {
       opacity: 0;
-      transform: translateY(10px) scale(0.985);
+      transform: translateY(6px) scale(0.99, 0.965);
+    }
+    .route-labels {
+      opacity: 0;
+      transform: translateY(3px) scale(0.98, 0.94);
     }
   }
 }
@@ -1541,6 +1575,11 @@ button.world-map-chip:hover {
 .route-labels {
   position: absolute;
   inset: auto auto 100% 0;
+  transform-origin: left bottom;
+  max-height: calc(100cqh - 44px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   max-width: min(315px, 66vw);
   width: max-content;
   padding: 8px 10px;
@@ -1553,7 +1592,7 @@ button.world-map-chip:hover {
 }
 .route-labels > div {
   display: grid;
-  grid-template-columns: 10px max-content minmax(0, 1fr);
+  grid-template-columns: 10px fit-content(112px) minmax(0, 1fr);
   gap: 7px;
   align-items: baseline;
   overflow-wrap: anywhere;

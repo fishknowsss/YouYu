@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import type { UserRule, UserRuleAction, UserRuleInput, UserRuleType } from '../../../shared/ipc';
 import { getActionErrorMessage } from '../../appActions';
+import { SegmentedControl } from '../../desktop/SettingsControls';
 import { ConnectionActionIcon } from './ConnectionActionIcon';
 import {
   formatUserRuleAction,
@@ -9,6 +10,17 @@ import {
   ruleTypeOptions,
   validateUserRuleInput
 } from './connectionRules';
+
+const ruleHints: Record<UserRuleType, string> = {
+  'DOMAIN-SUFFIX': '匹配这个域名及其所有子域名',
+  DOMAIN: '只匹配这个域名，不包含子域名',
+  'DOMAIN-KEYWORD': '匹配域名中包含此关键词的连接',
+  'IP-CIDR': '匹配单个 IP 地址或整个网段',
+  'PROCESS-NAME': '匹配所有同名进程，无需填写路径',
+  'PROCESS-PATH': '只匹配这个完整路径下的程序'
+};
+
+const ruleActions = quickRuleActions.map(({ action, label }) => ({ value: action, label }));
 
 type CustomRulesViewProps = {
   userRules: UserRule[];
@@ -31,7 +43,7 @@ export function CustomRulesView({
   onClearRuleSearch,
   onShowActiveTab
 }: CustomRulesViewProps) {
-  const ruleErrorId = useId();
+  const ruleHintId = useId();
   const [ruleType, setRuleType] = useState<UserRuleType>('DOMAIN-SUFFIX');
   const [ruleValue, setRuleValue] = useState('');
   const [ruleAction, setRuleAction] = useState<UserRuleAction>('DIRECT');
@@ -41,30 +53,6 @@ export function CustomRulesView({
 
   const currentRulePlaceholder =
     ruleTypeOptions.find((option) => option.value === ruleType)?.placeholder ?? '例如 example.com';
-
-  function handleRuleActionKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    const radios = event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]');
-    if (!radios.length) return;
-    const currentIndex = Math.max(
-      0,
-      quickRuleActions.findIndex((item) => item.action === ruleAction)
-    );
-    const last = radios.length - 1;
-    const keyMap: Record<string, number> = {
-      ArrowLeft: currentIndex === 0 ? last : currentIndex - 1,
-      ArrowUp: currentIndex === 0 ? last : currentIndex - 1,
-      ArrowRight: currentIndex === last ? 0 : currentIndex + 1,
-      ArrowDown: currentIndex === last ? 0 : currentIndex + 1,
-      Home: 0,
-      End: last
-    };
-    const nextIndex = keyMap[event.key];
-    if (typeof nextIndex !== 'number') return;
-    event.preventDefault();
-    radios[nextIndex].focus();
-    const nextAction = quickRuleActions[nextIndex]?.action;
-    if (nextAction) setRuleAction(nextAction);
-  }
 
   async function handleAddRuleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -117,7 +105,7 @@ export function CustomRulesView({
             className="connections-rule-input"
             aria-label="规则匹配值"
             aria-invalid={ruleFormError ? true : undefined}
-            aria-describedby={ruleFormError ? ruleErrorId : undefined}
+            aria-describedby={ruleHintId}
             placeholder={currentRulePlaceholder}
             value={ruleValue}
             disabled={ruleSubmitting}
@@ -126,39 +114,25 @@ export function CustomRulesView({
               if (ruleFormError) setRuleFormError('');
             }}
           />
-          <div
-            className="connections-rule-action-picker"
-            role="radiogroup"
-            aria-label="规则动作"
-            onKeyDown={handleRuleActionKeyDown}
-          >
-            {quickRuleActions.map(({ action, label }) => {
-              const checked = ruleAction === action;
-              return (
-                <button
-                  key={action}
-                  type="button"
-                  role="radio"
-                  aria-checked={checked}
-                  tabIndex={checked ? 0 : -1}
-                  className={`connections-rule-action-opt is-${action.toLowerCase()}${checked ? ' is-selected' : ''}`}
-                  disabled={ruleSubmitting}
-                  onClick={() => setRuleAction(action)}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
+          <SegmentedControl
+            className={`connections-rule-action-picker is-${ruleAction.toLowerCase()}`}
+            label="规则动作"
+            options={ruleActions}
+            value={ruleAction}
+            disabled={ruleSubmitting}
+            onChange={setRuleAction}
+          />
           <button type="submit" className="wide-button connections-rule-submit" disabled={ruleSubmitting}>
             {ruleSubmitting ? '添加中' : '添加'}
           </button>
         </div>
-        {ruleFormError && (
-          <p id={ruleErrorId} className="connections-rule-error" role="alert">
-            {ruleFormError}
-          </p>
-        )}
+        <p
+          id={ruleHintId}
+          className={ruleFormError ? 'connections-rule-error' : 'connections-rule-hint'}
+          role={ruleFormError ? 'alert' : undefined}
+        >
+          {ruleFormError || ruleHints[ruleType]}
+        </p>
       </form>
 
       {userRules.length === 0 ? (
@@ -221,23 +195,69 @@ export function CustomRulesView({
                     </strong>
                   </td>
                   <td className="col-rule-remove">
-                    <button
-                      type="button"
-                      className="conn-rule-delete-btn"
-                      aria-label={`删除规则 ${rule.value}`}
-                      title="删除规则"
-                      disabled={removingRuleIds.has(rule.id)}
-                      onClick={() => void onRemoveRule(rule)}
-                    >
-                      <ConnectionActionIcon kind="CLOSE" />
-                      <span>删除</span>
-                    </button>
+                    <RuleDelete rule={rule} removing={removingRuleIds.has(rule.id)} onRemove={onRemoveRule} />
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      )}
+    </div>
+  );
+}
+
+function RuleDelete({
+  rule,
+  removing,
+  onRemove
+}: {
+  rule: UserRule;
+  removing: boolean;
+  onRemove: CustomRulesViewProps['onRemoveRule'];
+}) {
+  const [confirming, setConfirming] = useState(false);
+
+  return (
+    <div
+      className="rule-delete-actions"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setConfirming(false);
+      }}
+    >
+      <button
+        type="button"
+        className={`conn-rule-delete-btn${confirming ? ' is-cancel' : ''}`}
+        aria-label={`${confirming ? '取消删除' : '删除'}规则 ${rule.value}`}
+        disabled={removing}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          setConfirming(!confirming);
+        }}
+      >
+        {confirming ? (
+          '取消'
+        ) : (
+          <>
+            <ConnectionActionIcon kind="CLOSE" />
+            <span>删除</span>
+          </>
+        )}
+      </button>
+      {confirming && (
+        <button
+          type="button"
+          aria-label={`确认删除规则 ${rule.value}`}
+          className="conn-rule-delete-btn is-confirming"
+          disabled={removing}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            setConfirming(false);
+            void onRemove(rule);
+          }}
+        >
+          确认删除
+        </button>
       )}
     </div>
   );

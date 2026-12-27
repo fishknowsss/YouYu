@@ -46,20 +46,12 @@
 
 .connections-filter-tabs,
 .connections-rule-action-picker {
-  height: 32px;
+  width: 144px;
 }
-.connections-filter-tabs > button,
-.connections-rule-action-opt {
-  height: 24px;
-  padding: 0 9px;
-}
-.connections-rule-action-opt {
-  padding: 0 10px;
-}
-.connections-rule-action-opt.is-direct.is-selected {
+.connections-rule-action-picker.is-direct .is-active {
   color: var(--success);
 }
-:is(.connections-rule-action-opt.is-reject.is-selected, .connections-status.is-error, .connections-rule-error) {
+:is(.connections-rule-action-picker.is-reject .is-active, .connections-status.is-error, .connections-rule-error) {
   color: var(--danger);
 }
 
@@ -92,7 +84,7 @@
   position: relative;
   isolation: isolate;
   display: inline-grid;
-  grid-template-columns: repeat(var(--tab-count), 119px);
+  grid-template-columns: repeat(var(--tab-count), 130px);
   align-items: center;
   height: 32px;
   padding: 2px;
@@ -111,9 +103,10 @@
   position: relative;
   z-index: 1;
   height: 100%;
-  gap: 6px;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
+  justify-content: flex-start;
+  gap: 5px;
+  padding: 0 2px 0 10px;
+  border-radius: calc(var(--radius-control) - 3px);
   color: var(--ink-soft);
   font-size: 13px;
   line-height: 1;
@@ -135,7 +128,7 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   height: 18px;
-  padding: 0 5px;
+  padding: 0 2px;
   border: 1px solid var(--line);
   border-radius: var(--radius-full);
   background: var(--surface-raised);
@@ -161,6 +154,16 @@
 .connections-top-bar:has(.connections-rule-test-btn) .connections-status {
   grid-area: 1 / 2;
 }
+.connections-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.connections-status > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .connections-status,
 .connections-rule-error {
   line-height: 16px;
@@ -181,8 +184,17 @@
 .connections-rules-view {
   grid-template-rows: auto minmax(0, 1fr);
 }
+.connections-rule-composer > p {
+  padding-inline-start: 122px;
+  overflow-wrap: anywhere;
+}
+.connections-rule-hint {
+  color: var(--muted);
+  font-weight: 500;
+  line-height: 16px;
+}
 .connections-rule-composer {
-  gap: 6px;
+  gap: 5px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
@@ -193,10 +205,9 @@
   gap: 8px;
 }
 .connections-rule-composer .connections-rule-submit {
-  width: auto;
-  min-width: 64px;
+  width: 72px;
   height: 32px;
-  padding: 0 14px;
+  padding: 0 8px;
   font-size: 13px;
   line-height: 1;
 }
@@ -208,7 +219,7 @@
   width: 148px;
 }
 .connections-rules-table .col-rule-remove {
-  width: 84px;
+  width: 148px;
   text-align: right;
 }
 .rule-action-badge {
@@ -234,7 +245,7 @@
 .rule-action-badge.is-reject,
 .conn-rule-btn.is-reject:is(:hover:not(:disabled), .is-active),
 .conn-close-btn:hover:not(:disabled),
-.conn-rule-delete-btn:hover:not(:disabled) {
+.conn-rule-delete-btn:hover:not(:disabled, .is-cancel) {
   color: var(--danger);
   background: var(--danger-soft);
   border-color: var(--conn-reject-border);
@@ -243,6 +254,24 @@
   display: block;
   font-size: 13px;
   line-height: 18px;
+}
+.rule-delete-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.conn-rule-delete-btn:not(.is-confirming) {
+  min-width: 58px;
+}
+.conn-rule-delete-btn.is-cancel {
+  color: var(--ink-soft);
+  background: var(--mac-btn-bg);
+  border-color: var(--mac-btn-border);
+}
+.conn-rule-delete-btn.is-confirming {
+  order: -1;
+  color: var(--mac-danger-btn-color);
+  background: var(--danger-soft);
 }
 .conn-rule-delete-btn {
   height: 26px;
@@ -307,6 +336,15 @@
     color 130ms ease,
     background 130ms ease;
 }
+:is(.col-rate, .col-traffic) .conn-sort-btn {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+}
+.conn-rate-cell,
+.conn-traffic-cell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .col-duration .conn-sort-btn {
   justify-content: center;
 }
@@ -343,13 +381,13 @@
   padding-inline: 3px;
 }
 .connections-table .col-rate {
-  width: 90px;
+  width: 88px;
 }
 .connections-table .col-traffic {
-  width: 80px;
+  width: 82px;
 }
 .connections-table .col-duration {
-  width: 72px;
+  width: 80px;
   text-align: center;
 }
 .connections-table .col-action {
@@ -483,6 +521,8 @@
 }
 
 .connections-empty {
+  border: 0;
+  background: var(--panel);
   height: 100%;
   gap: 6px;
   padding: 24px;
@@ -507,7 +547,9 @@
 .conn-detail-grid {
   margin: 0;
   display: grid;
-  gap: 6px;
+  background: var(--surface-raised);
+  border-radius: var(--radius-card);
+  padding-inline: 12px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -516,10 +558,10 @@
   grid-template-columns: 74px minmax(0, 1fr);
   align-items: baseline;
   gap: 10px;
-  padding: 6px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--surface-raised);
+  padding-block: 8px;
+}
+.conn-detail-row + .conn-detail-row {
+  border-top: 1px solid var(--line);
 }
 .conn-detail-row dt {
   color: var(--muted);
@@ -534,9 +576,17 @@
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
+  overflow-wrap: anywhere;
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
+}
+.conn-detail-row dd:has(.settings-inline-copy),
+.conn-detail-row .conn-rule-scope {
+  flex-wrap: nowrap;
+}
+.conn-detail-row .conn-rule-scope .route-select {
+  flex: none;
 }
 .conn-detail-code {
   font-family: var(--font-mono);
@@ -556,7 +606,17 @@
   flex-wrap: wrap;
   padding-top: 2px;
 }
+.connections-workspace .settings-confirm-actions button {
+  height: 32px;
+  font-size: 13px;
+}
+.conn-detail-actions .is-tiny {
+  padding-inline: 10px;
+  font-size: 13px;
+  height: 32px;
+}
 .conn-detail-copy-status {
+  min-width: 76px;
   color: var(--accent-strong);
   font-size: 12px;
   font-weight: 600;
@@ -569,9 +629,13 @@
   flex-wrap: wrap;
   margin-left: auto;
 }
+.conn-detail-actions .is-danger-subtle {
+  color: var(--mac-danger-btn-color);
+  border-color: var(--mac-danger-btn-border);
+  background-color: var(--mac-danger-btn-bg);
+}
 @media (forced-colors: active) {
-  .connections-subtab-btn[aria-selected='true'],
-  .connections-rule-action-opt.is-selected {
+  .connections-subtab-btn[aria-selected='true'] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

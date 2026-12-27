@@ -494,7 +494,7 @@ describe('NodeList virtualization and EasyHome zero-subscription onboarding', ()
     // Scroll grid down -> mounts middle rows cleanly
     Object.defineProperty(gridList, 'clientWidth', { configurable: true, value: 840 });
     Object.defineProperty(gridList, 'clientHeight', { configurable: true, value: 450 });
-    Object.defineProperty(gridList, 'scrollTop', { configurable: true, value: 90 * 30 });
+    Object.defineProperty(gridList, 'scrollTop', { configurable: true, writable: true, value: 90 * 30 });
     await act(async () => {
       gridList.dispatchEvent(new Event('scroll'));
     });
@@ -517,6 +517,7 @@ describe('NodeList virtualization and EasyHome zero-subscription onboarding', ()
     );
     const listEl = container.querySelector<HTMLDivElement>('.node-list')!;
     expect(listEl.classList.contains('is-grid')).toBe(false);
+    expect([...listEl.querySelectorAll('.node-name-text')].map((el) => el.textContent)).toContain(nodes[90].name);
     expect(listEl.classList.contains('windowed')).toBe(true);
     expect(container.querySelectorAll('.node').length).toBeLessThan(nodes.length);
   });

@@ -231,6 +231,41 @@ describe('ProHome top control bar and PowerButton transitions', () => {
 });
 
 describe('WorldRouteMap adaptive zoom and proportional markers', () => {
+  it('ignores pointer fly-bys and keeps the route legend open across brief slips and pinning', async () => {
+    vi.useFakeTimers();
+    const snapshot = await createBaseSnapshot({
+      status: 'running',
+      mode: 'rule',
+      strategy: 'manual',
+      currentNode: '日本 01'
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<WorldRouteMap snapshot={snapshot} phase="running" />));
+    const button = container.querySelector<HTMLButtonElement>('.route-legend button')!;
+    const move = async (type: string, ms: number) =>
+      act(async () => {
+        button.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    await move('pointerover', 40);
+    await move('pointerout', 400);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    await move('pointerover', 250);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    await move('pointerout', 150);
+    await move('pointerover', 400);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => button.click());
+    await move('pointerout', 500);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => {
+      document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    });
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('keeps long exits compact, copies the full address and separates DNS from the exit', async () => {
     const publicIP = '2001:db8:1234:5678:9abc:def0:1234:abcd';
     const base = await createBaseSnapshot({

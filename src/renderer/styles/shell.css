@@ -250,7 +250,6 @@ textarea {
   .conn-rule-actions,
   .test-header-node,
   .test-chain,
-  .test-filter-tabs > button,
   .bandwidth-indicator
 ) {
   display: inline-flex;
@@ -263,7 +262,6 @@ textarea {
   .node-current-mark,
   .node-switching-mark,
   .mac-node-fastest-mark,
-  .test-category,
   .test-status
 ) {
   height: 18px;
@@ -389,6 +387,22 @@ textarea {
   box-shadow: var(--mac-card-shadow, none);
   overflow: hidden;
 }
+@supports (corner-shape: superellipse(1.25)) {
+  :where(
+    .panel,
+    .connection-card,
+    .route-map-panel,
+    .network-info-panel,
+    .route-test-table,
+    .pet-preview-card,
+    .pro-popover-sheet,
+    .settings-modal-dialog,
+    .settings-confirm-dialog,
+    .node-list.is-grid .node
+  ) {
+    corner-shape: superellipse(1.25);
+  }
+}
 .panel {
   padding: 14px;
 }
@@ -397,60 +411,16 @@ textarea {
   line-height: 17px;
   font-weight: var(--font-weight-bold);
 }
-:where(
-  .mac-node-sort,
-  .node-layout-toggle,
-  .connections-filter-tabs,
-  .connections-rule-action-picker,
-  .connections-subtabs,
-  .test-filter-tabs,
-  .settings-tabs,
-  .mac-seg-control,
-  .subscription-kind-switch,
-  .mode-strip
-) {
+:where(.connections-subtabs, .settings-tabs, .mac-seg-control, .mode-strip) {
   border: 1px solid var(--mac-track-border, var(--line));
   border-radius: var(--radius-control);
   background: var(--mac-track-bg, var(--surface-raised));
   box-shadow: var(--mac-track-shadow, none);
 }
-:where(
-  .mac-node-sort,
-  .node-layout-toggle,
-  .connections-filter-tabs,
-  .connections-rule-action-picker,
-  .test-filter-tabs,
-  .subscription-kind-switch
-) {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  flex: none;
-  & > button {
-    border: 1px solid transparent;
-    border-radius: var(--radius-pill);
-    color: var(--ink-soft);
-    font-size: 12px;
-    font-weight: 600;
-    line-height: 1;
-    white-space: nowrap;
-    transition: color 130ms ease;
-    &:hover:not(.active, .is-selected, :disabled) {
-      color: var(--ink);
-    }
-    &:is(.active, .is-selected) {
-      background: var(--mac-btn-bg, var(--panel));
-      border-color: var(--mac-btn-border, var(--line-strong));
-      color: var(--accent-strong);
-      box-shadow: var(--mac-btn-shadow, none);
-    }
-  }
-}
 :where(.settings-tabs-thumb, .mac-seg-thumb, .connections-subtabs-thumb) {
   position: absolute;
   inset: 2px auto 2px 2px;
-  border-radius: var(--radius-pill);
+  border-radius: calc(var(--radius-control) - 3px);
   border: 1px solid var(--mac-btn-border, var(--line-strong));
   background: var(--mac-nav-pill-bg, var(--panel));
   box-shadow: var(--mac-nav-pill-shadow, none);

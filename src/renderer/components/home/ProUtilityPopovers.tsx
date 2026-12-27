@@ -87,6 +87,7 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
   const failed = snapshot.status === 'failed';
 
   const [activePopover, setActivePopover] = useState<UtilityPopoverKind>(null);
+  const [previewRows, setPreviewRows] = useState(3);
   const [toolsOpen, setToolsOpen] = useState(false);
   const utilityBarRef = useRef<HTMLDivElement>(null);
   const connectionsPopoverRef = useRef<HTMLDivElement>(null);
@@ -199,7 +200,10 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
           aria-expanded={connectionsOpen}
           aria-controls={connectionsPopoverId}
           aria-haspopup="dialog"
-          onClick={() => setActivePopover((prev) => (prev === 'connections' ? null : 'connections'))}
+          onClick={() => {
+            if (!connectionsOpen) setPreviewRows(Math.min(6, Math.max(3, snapshotConnectionsCount)));
+            setActivePopover(connectionsOpen ? null : 'connections');
+          }}
         >
           <span className="pro-utility-left">
             <svg className="pro-utility-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -213,7 +217,7 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
               />
             </svg>
             <span className="pro-utility-title">活动连接</span>
-            <span className="pro-utility-brief">{running ? `${displayConnectionsCount} 条活跃` : '未连接'}</span>
+            {!running && <span className="pro-utility-brief">未连接</span>}
           </span>
           <span className="pro-utility-right">
             <span className={`pro-utility-count${running && displayConnectionsCount > 0 ? ' is-live' : ''}`}>
@@ -293,10 +297,12 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
         id={connectionsPopoverId}
         ref={connectionsPopoverRef}
         className="pro-popover-sheet pro-connections-popover"
+        style={{ '--preview-rows': previewRows } as React.CSSProperties}
         data-youyu-floating=""
         role="dialog"
         aria-label="活动连接"
         hidden={!connectionsOpen}
+        inert={!connectionsOpen}
       >
         <DesktopMaterial kind="floating" />
         <div className="pro-popover-header">
@@ -397,6 +403,7 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
         role="dialog"
         aria-label="诊断"
         hidden={!diagnosticsOpen}
+        inert={!diagnosticsOpen}
       >
         <DesktopMaterial kind="floating" />
         <div className="pro-popover-header">
