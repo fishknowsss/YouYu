@@ -55,8 +55,15 @@ updated = updated
   .replace(/data-pet-src="[^"]*"/, `data-pet-src="demo/${petEntry}"`)
   .replace(/data-demo-src="[^"]+"/, `data-demo-src="demo/index.html?v=${demoDigest}"`);
 pages.set('index.html', updated);
-const allowedDownloads = new Set([published.macDownload, published.winDownload, published.macFile, published.winFile]);
-for (const file of [updated, pages.get('download.html')]) {
+const allowedDownloads = new Set([
+  published.macDownload,
+  published.winDownload,
+  published.macFile,
+  published.winMirror
+]);
+for (const name of ['index.html', 'download.html']) {
+  const file = pages.get(name);
+  if (!file) throw new Error('官网缺少下载页面 ' + name);
   const downloads = [
     ...file.matchAll(
       /href="((?:https:\/\/dl\.fishknowsss\.com\/|https:\/\/github\.com\/fishknowsss\/YouYu\/releases\/download\/)[^"]+)"/g
@@ -65,9 +72,11 @@ for (const file of [updated, pages.get('download.html')]) {
   if (
     !downloads.includes(published.winDownload) ||
     !downloads.includes(published.macDownload) ||
+    !downloads.includes(published.winMirror) ||
+    (name === 'index.html' && !downloads.includes(published.macFile)) ||
     downloads.some((url) => !allowedDownloads.has(url))
   )
-    throw new Error('官网应只展示当前版本的两个安装包链接');
+    throw new Error('官网安装包主备链接缺失或与当前发布版本不符');
 }
 if (
   !updated.includes('data-pet-src="demo/' + petEntry + '"') ||

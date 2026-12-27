@@ -44,9 +44,9 @@
 ## 下载与安装
 
 <!-- published -->
-| 平台 | 高速下载 | GitHub 备用 / 说明 |
+| 平台 | 主下载 | 备用下载 / 说明 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [下载 YouYu 2.4.5](https://dl.fishknowsss.com/v2.4.5/YouYu-2.4.5-x64.exe) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.4.5/YouYu-2.4.5-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.5) |
+| Windows 10 / 11 x64 | [下载 YouYu 2.4.5（GitHub）](https://github.com/fishknowsss/YouYu/releases/download/v2.4.5/YouYu-2.4.5-x64.exe) | [加速源](https://dl.fishknowsss.com/v2.4.5/YouYu-2.4.5-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.5) |
 | macOS 14+ Apple Silicon | [下载 YouYu 2.4.5](https://dl.fishknowsss.com/v2.4.5/YouYu-2.4.5-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.4.5/YouYu-2.4.5-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.5) |
 <!-- /published -->
 

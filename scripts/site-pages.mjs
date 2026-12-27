@@ -127,7 +127,7 @@ export async function renderSitePages(template) {
   for (const section of ['download', 'guide', 'changelog']) {
     const fallback =
       section === 'download'
-        ? `<a href="${published.macDownload}">macOS</a> <a href="${published.winDownload}">Windows</a>`
+        ? `<a href="${published.macDownload}">macOS</a> <a href="${published.winDownload}">Windows</a> <a href="${published.winMirror}">Windows 备用加速源</a>`
         : '';
     pages.set(
       section + '.html',

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { renderReleaseText, renderSitePages } from '../../scripts/site-pages.mjs';
 import { parse } from 'yaml';
+import { JSDOM } from 'jsdom';
 import { publishedDownloads, readmeDownloads, published } from '../../scripts/publication.mjs';
 
 describe('release publication', () => {
@@ -12,6 +13,8 @@ describe('release publication', () => {
 
     const next = publishedDownloads({ version: '2.1.0' });
     expect(next.winPage).toBe(next.macPage);
+    expect(next.winDownload).toBe('https://github.com/fishknowsss/YouYu/releases/download/v2.1.0/YouYu-2.1.0-x64.exe');
+    expect(next.winMirror).toBe('https://dl.fishknowsss.com/v2.1.0/YouYu-2.1.0-x64.exe');
     expect(next.macFile).toMatch(/\/v2\.1\.0\/YouYu-2\.1\.0-arm64\.dmg$/);
     expect(readmeDownloads(next)).not.toMatch(/mac-v|-no\.exe|-in\.exe/);
 
@@ -31,19 +34,22 @@ describe('release publication', () => {
       expect(renderReleaseText(readFileSync(file, 'utf8'), release)).not.toContain('{{');
     }
 
-    const allowed = new Set([published.macDownload, published.winDownload, published.macFile, published.winFile]);
-    for (const file of ['docs/index.html', 'docs/download.html']) {
-      const html = readFileSync(file, 'utf8');
-      const urls = [
-        ...html.matchAll(
-          /href="((?:https:\/\/dl\.fishknowsss\.com\/|https:\/\/github\.com\/fishknowsss\/YouYu\/releases\/download\/)[^"]+)"/g
-        )
-      ].map((m) => m[1]);
-      expect(urls).toContain(published.macDownload);
-      expect(urls).toContain(published.winDownload);
-      expect(urls.every((url) => allowed.has(url))).toBe(true);
-    }
     const indexHtml = readFileSync('docs/index.html', 'utf8');
+    const index = JSDOM.fragment(indexHtml);
+    const fallback = JSDOM.fragment(readFileSync('docs/download.html', 'utf8'));
+    const readme = readmeDownloads(release);
+    for (const [platform, extension, primary, secondary] of [
+      ['win', '.exe', published.winFile, published.winMirror],
+      ['mac', '.dmg', published.macDownload, published.macFile]
+    ]) {
+      const links = (root) =>
+        [...root.querySelectorAll(`a[href$="${extension}"]`)].map((link) => link.getAttribute('href'));
+      expect(index.querySelector(`[data-platform-cta="${platform}"]`).getAttribute('href')).toBe(primary);
+      expect(links(index.querySelector('#download'))).toEqual([primary, secondary]);
+      expect(links(fallback)).toEqual(platform === 'win' ? [primary, secondary] : [primary]);
+      expect(readme.indexOf(primary)).toBeGreaterThan(-1);
+      expect(readme.indexOf(secondary)).toBeGreaterThan(readme.indexOf(primary));
+    }
     const revMatch = indexHtml.match(/data-screenshots-v="([a-f0-9]{10})"/);
     expect(revMatch).not.toBeNull();
     const screenshotUrls = [...indexHtml.matchAll(/screenshots\/mac\/[A-Za-z0-9._-]+\.webp(?:\?v=[a-f0-9]+)?/g)].map(
