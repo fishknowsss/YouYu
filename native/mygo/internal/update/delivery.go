@@ -68,6 +68,17 @@ func (c *Client) CanResume(offer Offer) bool {
 	return c.installedDir != "" && r.validDelta(c.publicKey, c.current) && hasPartial(c.cacheDir, Release{Size: r.Delta.Size, SHA256: r.Delta.SHA256})
 }
 
+// Size the attempt for a steady 8 KiB/s with time to apply the patch.
+// A stalled or invalid response still fails early, and a quarter of the
+// original task budget remains available for a full download.
+func deltaTimeout(ctx context.Context, size int64) time.Duration {
+	budget := min(10*time.Minute, max(5*time.Minute, time.Duration(size)*time.Second/(8<<10)+30*time.Second))
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(deadline)*3/4)
+	}
+	return budget
+}
+
 func (c *Client) Download(ctx context.Context, offer Offer, progress func(int64, int64)) (*File, error) {
 	r := offer.release
 	if !r.Authentic(c.publicKey, c.target) || c.current != "" && (!bundle.ValidVersion(c.current) || !bundle.Newer(r.Version, c.current)) {
@@ -88,8 +99,7 @@ func (c *Client) Download(ctx context.Context, offer Offer, progress func(int64,
 		}
 	}()
 	if c.installedDir != "" && r.validDelta(c.publicKey, c.current) && !hasPartial(c.cacheDir, r) {
-		// A broken mirror or unusable base must leave time to fetch the signed full package.
-		patchCtx, stop := withSubBudget(ctx, 5*time.Minute, true)
+		patchCtx, stop := context.WithTimeout(ctx, deltaTimeout(ctx, r.Delta.Size))
 		err = c.tryDelta(patchCtx, r, dest, progress)
 		stop()
 		if err == nil && ctx.Err() == nil {

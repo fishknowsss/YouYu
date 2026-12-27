@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
 )
@@ -226,5 +227,27 @@ func TestRestorePrefersRangeBeforeRestart(t *testing.T) {
 				t.Fatal("unexpected attempts", calls.Load())
 			}
 		})
+	}
+}
+
+func TestPatchBudgetAllowsLowSpeedWithoutConsumingFallback(t *testing.T) {
+	for _, test := range []struct {
+		size      int64
+		remaining time.Duration
+	}{
+		{2300000, 9 * time.Minute},
+		{4400000, 12 * time.Minute},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), test.remaining)
+		budget := deltaTimeout(ctx, test.size)
+		cancel()
+		if budget < time.Duration(test.size)*time.Second/(10<<10)+30*time.Second || budget > test.remaining*3/4 {
+			t.Fatalf("%d bytes need a bounded transfer and fallback, got %s", test.size, budget)
+		}
+	}
+	short, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	if deltaTimeout(short, 16<<20) > 45*time.Second || deltaTimeout(context.Background(), 16<<20) > 10*time.Minute {
+		t.Fatal("patch consumed the full update budget")
 	}
 }
