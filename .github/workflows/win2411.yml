@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: ad8f3179d9f9231f9d2198059cfea0b39e1c9340
+          ref: 49fda5c35df97e08be2c9c0d204139f9cd046fa3
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
@@ -46,7 +46,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if not "%RUNNER_ENVIRONMENT%"=="github-hosted" exit /b 1
-          for /f %%G in ('git rev-parse HEAD') do if not "%%G"=="ad8f3179d9f9231f9d2198059cfea0b39e1c9340" exit /b 1
+          for /f %%G in ('git rev-parse HEAD') do if not "%%G"=="49fda5c35df97e08be2c9c0d204139f9cd046fa3" exit /b 1
           where tar
           call npm ci --prefer-offline --no-fund --no-audit || exit /b 1
           go -C native/mygo mod download || exit /b 1
