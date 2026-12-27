@@ -1,5 +1,5 @@
 name: Observe Windows exit and uninstall
-run-name: Observe real uninstall tail and controlled WebView2 release
+run-name: Exercise normal tray, window close and installer quit without an install fixture
 on:
   push:
     branches: [fix/win-exit-lab-2410]
@@ -12,15 +12,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, hold: helper }
-          - { os: windows-2022, hold: dir }
-          - { os: windows-latest, hold: owner }
-          - { os: windows-latest, hold: share }
+          - { os: windows-latest, version: 2.4.10 }
+          - { os: windows-2022, version: 2.4.10 }
+          - { os: windows-latest, version: 2.4.9 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
-      APP_VERSION: 2.4.10
-      REAL_CASE: ${{ matrix.hold }}
+      APP_VERSION: ${{ matrix.version }}
       GOTOOLCHAIN: local
       GOTELEMETRY: 'off'
       GOFLAGS: -trimpath
@@ -56,17 +54,6 @@ jobs:
           set "TMP=%RUNNER_TEMP%"
           set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows"
           set "COUNT=1"
-          set "ONLY=^TestRealUninstall$"
-          cd native\mygo
-          go run ../../scripts/desktop-ci_windows.go install
-      - name: Compare independent and deliberately shared WebView2 folders
-        if: ${{ !cancelled() && (matrix.hold == 'helper' || matrix.hold == 'dir') }}
-        shell: cmd
-        run: |
-          set "TEMP=%RUNNER_TEMP%"
-          set "TMP=%RUNNER_TEMP%"
-          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows"
-          set "COUNT=1"
-          set "ONLY=^TestControlledProfile$"
+          set "ONLY=^TestOrdinaryWindowsExit$"
           cd native\mygo
           go run ../../scripts/desktop-ci_windows.go install
