@@ -134,3 +134,25 @@ func TestPreviouslyFastDirectCanYieldToProxy(t *testing.T) {
 		t.Fatal("did not return to the proxy", direct.Load(), proxy.Load())
 	}
 }
+
+func TestEmptyProbeDoesNotDelayAlternateSource(t *testing.T) {
+	const delay = 1200 * time.Millisecond
+	start := time.Now()
+	budget := probeBudget{last: start, left: 3 * sampleBytes, noResponse: true, attempts: 1, misses: 1}
+	w := rateWindow{start: start, lastByte: start.Add(delay / 2)}
+	d := downloadSink{written: 64 << 10, release: Release{Size: 2 << 20}}
+	tick := start.Add(delay / 2)
+	if !w.slow(tick, &d, delay, budget.noResponse) || !budget.begin(tick, delay, false) {
+		t.Fatal("empty response blocked an available source")
+	}
+	budget.spend(sampleBytes)
+	budget.finish(false)
+	if budget.begin(budget.last.Add(delay), delay, false) {
+		t.Fatal("data-bearing rejection ignored cooldown")
+	}
+	w = rateWindow{start: start, lastByte: tick}
+	d.written = 1 << 20
+	if w.slow(tick, &d, delay, true) {
+		t.Fatal("recovered primary caused another probe")
+	}
+}

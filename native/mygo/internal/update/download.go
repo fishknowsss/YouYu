@@ -176,14 +176,14 @@ type rateWindow struct {
 
 // Include the handshake and idle intervals. Don't spend bandwidth on
 // another request when a healthy transfer will finish shortly.
-func (w *rateWindow) slow(now time.Time, d *downloadSink, delay time.Duration) bool {
+func (w *rateWindow) slow(now time.Time, d *downloadSink, delay time.Duration, retry bool) bool {
 	remaining := float64(d.release.Size - d.written)
 	if remaining <= 0 {
 		return false
 	}
 	idle := now.Sub(w.lastByte) >= delay
 	elapsed := now.Sub(w.start)
-	if elapsed < 2*delay {
+	if elapsed < 2*delay && (!retry || elapsed < delay/2) {
 		return idle
 	}
 	rate := float64(max(0, d.written-w.offset)) / elapsed.Seconds()
@@ -203,7 +203,11 @@ type probeBudget struct {
 
 func (p *probeBudget) begin(now time.Time, delay time.Duration, stalled bool) bool {
 	cooldown := delay * (4 << min(p.misses, 4))
-	if stalled || p.noResponse {
+	// A failed connection with no payload leaves room for a different
+	// source on the next slow sample, without spending a second full window.
+	if p.noResponse {
+		cooldown = delay / 2
+	} else if stalled {
 		cooldown = 2 * delay
 	}
 	if p.attempts >= maxProbes || p.left < sampleBytes+2*readBytes || now.Sub(p.last) < cooldown {
@@ -356,7 +360,7 @@ func (c *Client) receive(ctx context.Context, d *downloadSink, urls [2]string, i
 		case <-ctx.Done():
 			return active.index, ctx.Err()
 		case now := <-ticker.C:
-			slow := window.slow(now, d, delay)
+			slow := window.slow(now, d, delay, budget.noResponse)
 			// An early trickle shouldn't postpone a path comparison for a
 			// second full interval. Only spend this sample on a sizeable tail.
 			if !slow && c.direct != nil && budget.attempts == 0 && d.release.Size-d.written >= 1<<20 {
