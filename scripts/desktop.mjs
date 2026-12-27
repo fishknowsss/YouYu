@@ -120,7 +120,7 @@ switch (action) {
     break;
   case 'mac-checks': {
     if (!mac || !built || process.env.GITHUB_ACTIONS !== 'true') throw new Error('需要托管 Mac 窗口验收构建');
-    // test:window:ci built and signed this exact check app in the same job.
+    script('package', '--check');
     run('/usr/bin/codesign', ['--verify', '--deep', '--strict', join(native, '.cache/mac-check/YouYu.app')]);
     const full = process.env.YOUYU_FULL_CHECK === 'true';
     const checks = [() => checkMacWindow({ YOUYU_VERIFY_APPEARANCE: '1', YOUYU_VERIFY_LARGE_NODES: full ? '1' : '0' })];
@@ -166,14 +166,19 @@ switch (action) {
     go('test', '-v', '-count=1', './internal/bundle');
     break;
   }
+  case 'ci-race':
+  case 'ci-tagged':
   case 'test':
   case 'race':
   case 'coverage':
   case 'product': {
+    const split = action === 'ci-race' || action === 'ci-tagged';
+    if (split && !(built && process.env.GITHUB_WORKFLOW === 'Validate')) throw new Error('需要本次 Validate 构建');
     if ((action === 'product' && !built) || action === 'race') build();
-    if (action === 'race') process.env.YOUYU_ART_ROOT = join(resources, 'web');
+    const race = action === 'race' || split;
+    if (race) process.env.YOUYU_ART_ROOT = join(resources, 'web');
     const cachedCore = join(resources, win ? 'mihomo.exe' : 'mihomo');
-    if (action === 'race' || existsSync(cachedCore)) {
+    if (race || existsSync(cachedCore)) {
       let coreFresh = false;
       try {
         const expected = verifiedRuntime(false);
@@ -186,12 +191,12 @@ switch (action) {
           recorded.coreSha256 === sha256(cachedCore) &&
           (mac || recorded.coreSha256 === expected.binarySha256);
       } catch (error) {
-        if (action === 'race') throw error;
+        if (race) throw error;
       }
       if (coreFresh) {
         process.env.YOUYU_MIHOMO_DIR = resources;
       } else {
-        if (action === 'race') throw new Error('竞态检查必须使用本次打包的已验证内核');
+        if (race) throw new Error('竞态检查必须使用本次打包的已验证内核');
         console.warn(
           '[youyu] 跳过过期缓存内核（与当前内核源码或 manifest 不符）；如需运行含活核单测，请先执行 npm run build:core && npm run build'
         );
@@ -210,14 +215,14 @@ switch (action) {
       break;
     }
     const opts = ['test', '-count=1'];
-    if (action === 'race') opts.push('-race');
+    if (race) opts.push('-race');
     if (process.env.YOUYU_TEST_VERBOSE === '1') opts.push('-v');
     if (action === 'coverage' || (action === 'test' && process.env.YOUYU_TEST_COVERAGE === '1')) {
       mkdirSync(join(root, 'coverage'), { recursive: true });
       opts.push('-coverprofile=' + join(root, 'coverage/desktop.out'));
     }
-    go(...opts, './...');
-    if (action === 'test' || action === 'race') {
+    if (action !== 'ci-tagged') go(...opts, './...');
+    if (action === 'test' || action === 'race' || action === 'ci-tagged') {
       const { testPackages, buildOnlyPackages } = findYouyuCheckPackages();
       if (testPackages.length > 0) go('test', '-tags', 'youyucheck', '-count=1', ...testPackages);
       if (buildOnlyPackages.length > 0) go('build', '-tags', 'youyucheck', ...buildOnlyPackages);

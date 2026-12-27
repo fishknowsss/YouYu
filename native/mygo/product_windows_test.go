@@ -317,6 +317,29 @@ func TestWindowsProductProcess(t *testing.T) {
 		t.Run("pet", func(t *testing.T) { testWindowsProductProcess(t, "", true) })
 	}
 }
+
+func checkTaskbar(t *testing.T, phase string) {
+	t.Helper()
+	if os.Getenv("YOUYU_VERIFY_TASKBAR") != "1" {
+		return
+	}
+	dir := os.Getenv("YOUYU_TASKBAR_DIR")
+	if dir == "" {
+		t.Fatal("missing taskbar observer")
+	}
+	path := filepath.Join(dir, phase)
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(40 * time.Second); time.Now().Before(deadline); {
+		if _, err := os.Stat(path + ".ok"); err == nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("taskbar observer did not confirm %s", phase)
+}
+
 func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	login := loginArg != ""
 	if os.Getenv("YOUYU_RUN_PRODUCT") != "1" {
@@ -504,7 +527,7 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	}
 	if pet {
 		companion := matchingWindow(t, pid, true, petOnly)
-		// Exercise shell recreation without restarting the runner's Explorer.
+		// Keep the notification and native style assertions independent of Explorer.
 		message, _, _ := user32Test.NewProc("RegisterWindowMessageW").Call(uintptr(unsafe.Pointer(windows.StringToUTF16Ptr("TaskbarCreated"))))
 		var result uintptr
 		ok, _, err := user32Test.NewProc("SendMessageTimeoutW").Call(uintptr(companion.hwnd), message, 0, 0, 2, 3000, uintptr(unsafe.Pointer(&result)))
@@ -579,6 +602,9 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 			time.Sleep(min(100*time.Millisecond, time.Until(deadline)))
 		}
 	}
+	if pet {
+		checkTaskbar(t, "main")
+	}
 	closeWindow(window)
 	if login {
 		return
@@ -591,6 +617,8 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 		if idle.web != 0 || idle.count != 1 || companion.width < 180 || companion.height < 204 {
 			t.Fatal("native pet missing or retained a browser", idle.count, idle.web, companion.width, companion.height)
 		}
+		checkTaskbar(t, "pet")
+		matchingWindow(t, pid, true, petOnly)
 		if ok, _, err := postMessageTest.Call(uintptr(companion.hwnd), 0x0010, 0, 0); ok == 0 {
 			t.Fatal(err)
 		}

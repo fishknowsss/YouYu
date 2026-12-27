@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { runPool } from './check-pool.mjs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
+
+import { runPool } from './check-pool.mjs';
+import { desktopFiles } from './desktop-release.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const native = join(root, 'native/mygo');
@@ -10,7 +12,10 @@ const cacheDir = join(root, 'node_modules/.cache/youyu-check');
 const full = process.argv.includes('--full');
 const ciChecks = process.argv.includes('--ci-checks');
 const corePreflight = process.argv.includes('--core-preflight');
-const noCache = ciChecks || corePreflight || process.argv.includes('--no-cache');
+const ciCore = process.argv.includes('--ci-core');
+const ciDist = process.argv.includes('--ci-dist');
+const ci = ciChecks || corePreflight || ciCore || ciDist;
+const noCache = ci || process.argv.includes('--no-cache');
 const win = process.platform === 'win32';
 
 if (!noCache) mkdirSync(cacheDir, { recursive: true });
@@ -102,7 +107,54 @@ const workerTests = ['cloudflare/youyu-download/test', 'cloudflare/youyu-site/te
 const startedAll = performance.now();
 
 const taskFactories = [];
-if (corePreflight) {
+const desktop = (action, extra) => () =>
+  runTask(action, process.execPath, ['scripts/desktop.mjs', action], { env: extra });
+if (ciCore) {
+  const built = { YOUYU_USE_BUILT: '1', YOUYU_TEST_VERBOSE: '1' };
+  taskFactories.push(desktop('ci-race', built), desktop('payload'));
+  if (win) {
+    taskFactories.push(() =>
+      runTask(
+        'uninstall',
+        'go',
+        ['test', '-count=1', '-v', '-run', 'TestRetiringMappedImage|TestCleanup', './internal/install'],
+        { cwd: native, env: { YOUYU_CLEANUP_BOUNDARY: '1' } }
+      )
+    );
+  } else taskFactories.push(desktop('mac-install'));
+  taskFactories.push(desktop('ci-tagged', built));
+  if (!win)
+    taskFactories.push(() =>
+      runTask('networksetup', join(native, '.cache/mac/YouYu.app/Contents/Resources/youyu-platform'), [
+        'verify-networksetup'
+      ])
+    );
+} else if (ciDist) {
+  const token = env.GH_TOKEN;
+  delete env.GH_TOKEN;
+  const version = JSON.parse(readFileSync(join(root, 'package.json'))).version;
+  const target = win ? 'windows-x64' : 'mac-arm64';
+  const dir = join(root, 'out/desktop', target);
+  if (win) {
+    const setup = join(dir, desktopFiles(version).files.find((f) => f.target === target).file);
+    if (!existsSync(setup)) throw new Error('缺少待验收的 Windows 安装包');
+    taskFactories.push(desktop('install', { YOUYU_TEST_SETUP: setup }));
+  } else {
+    taskFactories.push(
+      () =>
+        runTask('dmg', 'go', ['test', '-count=1', '-v', '-run', '^TestMacDistribution$', '.'], {
+          cwd: native,
+          env: { YOUYU_TEST_MAC_DIST: dir, YOUYU_TEST_MAC_VERSION: version }
+        }),
+      () => runTask('tunnel', 'bash', ['scripts/prepare-mac-tunnel-test.sh'])
+    );
+  }
+  if (env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
+    taskFactories.push(() =>
+      runTask('delta', process.execPath, ['scripts/update-deltas.mjs', target], { env: { GH_TOKEN: token } })
+    );
+  }
+} else if (corePreflight) {
   taskFactories.push(
     () => runTask('vet', process.execPath, [join(root, 'scripts/desktop.mjs'), 'vet']),
     () => runTask('validate:mihomo', process.execPath, [join(root, 'scripts/desktop.mjs'), 'validate'])
@@ -164,10 +216,11 @@ if (corePreflight) {
   }
 }
 
-const results = await runPool(taskFactories, ciChecks || corePreflight);
+const results = await runPool(taskFactories, ci);
 const totalMs = performance.now() - startedAll;
 
 for (const item of results.sort((a, b) => b.ms - a.ms)) {
+  if (item.ok && (ciCore || ciDist)) console.log(item.output.trim());
   const icon = item.ok ? 'PASS' : 'FAIL';
   console.log(`${icon}  ${item.name.padEnd(26)} ${(item.ms / 1000).toFixed(2)}s`);
 }

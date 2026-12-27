@@ -32,6 +32,29 @@ func testSources(t *testing.T, key string, mirror, origin http.HandlerFunc) *Cli
 	return c
 }
 
+// Range handoff tests assume a live prefix. Pay the first loopback TLS
+// handshake before starting the stall clock. TestAdaptiveBeforeFirstByte
+// covers the separate case in which the initial source hasn't sent data.
+func testStreamingSources(t *testing.T, key string, mirror, origin http.HandlerFunc) *Client {
+	t.Helper()
+	c := testSources(t, key, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead && r.URL.Path == "/ready" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		mirror(w, r)
+	}, origin)
+	res, err := c.http.Head(downloadMirror + "/ready")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatal(res.Status)
+	}
+	return c
+}
+
 func serveSuffix(w http.ResponseWriter, body string, start int) {
 	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, len(body)-1, len(body)))
 	w.Header().Set("Content-Length", fmt.Sprint(len(body)-start))
@@ -135,7 +158,7 @@ func TestSlowSourceHandoff(t *testing.T) {
 			defer cancel()
 			var mirrorHits, originHits atomic.Int32
 			probe := make(chan struct{})
-			c := testSources(t, key, func(w http.ResponseWriter, r *http.Request) {
+			c := testStreamingSources(t, key, func(w http.ResponseWriter, r *http.Request) {
 				if mirrorHits.Add(1) > 1 {
 					if r.Header.Get("Range") != fmt.Sprintf("bytes=%d-", cut+2*sampleBytes) {
 						t.Error("wrong return range", r.Header.Get("Range"))

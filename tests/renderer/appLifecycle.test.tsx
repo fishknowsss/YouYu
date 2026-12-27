@@ -42,7 +42,14 @@ describe('App renderer lifecycle', () => {
     });
     root = createRoot(document.body.appendChild(document.createElement('div')));
     await act(async () => root?.render(<App />));
-    await act(async () => vi.advanceTimersByTimeAsync(120000).then(() => {}));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(119999);
+    });
+    expect(document.querySelector('.renderer-snapshot-actions button, .app-shell')).toBeNull();
+    expect(getSnapshot).toHaveBeenCalledOnce();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
     const retry = document.querySelector<HTMLButtonElement>('.renderer-snapshot-actions button');
     expect(retry).not.toBeNull();
     await act(async () => retry?.click());
@@ -181,9 +188,10 @@ describe('App renderer lifecycle', () => {
     expect(document.documentElement.dataset.theme).toBe('light');
   });
 
-  it('fetches the initial snapshot once under React StrictMode', async () => {
+  it('accepts a slow initial snapshot once under React StrictMode', async () => {
+    vi.useFakeTimers();
     const snapshot = createRegisteredRendererSnapshot();
-    const getSnapshot = vi.fn(async () => snapshot);
+    const getSnapshot = vi.fn(() => new Promise<AppSnapshot>((done) => setTimeout(() => done(snapshot), 119999)));
     Object.defineProperty(window, 'youyu', {
       configurable: true,
       value: {
@@ -204,6 +212,12 @@ describe('App renderer lifecycle', () => {
     });
 
     expect(getSnapshot).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120001);
+    });
+    expect(container.querySelector('.app-shell')).not.toBeNull();
+    expect(container.querySelector('.renderer-snapshot-actions')).toBeNull();
+    expect(getSnapshot).toHaveBeenCalledOnce();
   });
 
   it('keeps repair overlay inert and shortcuts paused while repair is active', async () => {

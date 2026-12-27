@@ -100,7 +100,7 @@ func TestFailedDirectProbeKeepsProxyAndFindsOtherSource(t *testing.T) {
 		failed.Add(1)
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}
-	c := testSources(t, key, slow, fast)
+	c := testStreamingSources(t, key, slow, fast)
 	c.direct = testSources(t, key, down, down).http
 	c.fallbackDelay = 100 * time.Millisecond
 	c.WithHistory(&RouteHistory{}, 1)
@@ -124,7 +124,7 @@ func TestPreviouslyFastDirectCanYieldToProxy(t *testing.T) {
 		serveSuffix(w, body, requestOffset(t, q))
 	}
 	c := testSources(t, key, fast, fast)
-	c.direct = testSources(t, key, slow, slow).http
+	c.direct = testStreamingSources(t, key, slow, slow).http
 	c.fallbackDelay = 120 * time.Millisecond
 	c.WithHistory(&RouteHistory{}, 1)
 	urls := [2]string{r.URL}

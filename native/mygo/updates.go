@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -396,7 +397,32 @@ func runInstallUpdate(ctx context.Context, finish func(), client updateClient, o
 		meter.apply(&state, n, total, r.Size, time.Now())
 		setUpdate(state)
 	}
-	file, err := client.Download(ctx, offer, progress)
+	// A file can outlive its offer, including during the full-package retry.
+	download := func(candidate update.Offer) (*update.File, error) {
+		file, err := client.Download(ctx, candidate, progress)
+		if err != nil {
+			return nil, err
+		}
+		latest, err := client.Check(ctx, productVersion)
+		if err == nil && latest != nil && ctx.Err() == nil {
+			fresh := latest.Release()
+			// The signed identity binds version, target, URL, size and digest.
+			if fresh.Signature == r.Signature && fresh.TunnelSignature == r.TunnelSignature &&
+				fresh.TunnelHost == r.TunnelHost && fresh.TunnelHelper == r.TunnelHelper &&
+				(file.Content == nil || slices.Contains(fresh.Deltas, *file.Content)) {
+				return file, nil
+			}
+		}
+		_ = file.Remove()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			return nil, errors.New("无法确认最新版本，请稍后重试")
+		}
+		return nil, errors.New("可用版本已变化，请重新检查更新")
+	}
+	file, err := download(offer)
 	if err != nil {
 		if core.quitPending.Load() || service.closing.Load() {
 			return
@@ -419,7 +445,7 @@ func runInstallUpdate(ctx context.Context, finish func(), client updateClient, o
 	if err != nil && file.Content != nil && ctx.Err() == nil && !core.quitPending.Load() && !service.closing.Load() {
 		_ = file.Remove()
 		progress(0, r.Size)
-		file, err = client.Download(ctx, offer.FullOnly(), progress)
+		file, err = download(offer.FullOnly())
 		if err != nil {
 			if !core.quitPending.Load() && !service.closing.Load() {
 				fail(err.Error())
