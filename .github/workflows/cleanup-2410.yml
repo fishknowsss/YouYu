@@ -1,0 +1,88 @@
+name: Inspect Windows cleanup timing
+run-name: Isolated cleanup samples on Windows
+on:
+  push:
+    branches: [fix/check-update-250]
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+      GOFLAGS: -trimpath
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: native/mygo/go.sum
+      - name: Isolate the last released app, instrument only test failures
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          gh release download v2.4.9 --dir release
+          npm run release:verify -- --version 2.4.9
+          cp .github/lab/real.go native/mygo/internal/install/real_uninstall_windows_test.go
+          python3 -X utf8 - <<'PY'
+          from pathlib import Path
+          import zlib,tarfile,io
+          p=Path('release/YouYu-2.4.9-x64.exe').read_bytes()
+          m=bytes.fromhex('1f8b08000000000002ff')
+          assert p.count(m)==1
+          z=zlib.decompressobj(31)
+          d=z.decompress(p[p.index(m):])
+          assert z.eof
+          with tarfile.open(fileobj=io.BytesIO(d),mode='r:') as t:
+              assert all(m.isfile() for m in t)
+              t.extractall('native/mygo/.cache/windows',filter='data')
+          file=Path('native/mygo/internal/install/lifecycle_windows_test.go')
+          text=file.read_text().replace('t.Fatal("uninstaller did not clean staging")','''filepath.WalkDir(filepath.Dir(w.dir),func(path string,d os.DirEntry,e error) error {
+                  t.Log("RESIDUE", path, e)
+                  return nil
+              })
+              t.Fatal("uninstaller did not clean staging")''')
+          file.write_text(text)
+          p=Path('scripts/desktop-ci_windows.go')
+          s=p.read_text().replace('cmd := exec.Command("node", "../../scripts/desktop.mjs", os.Args[1])','cmd := exec.Command("go", "test", "-count="+os.Getenv("COUNT"), "-timeout=13m", "-v", "-run", os.Getenv("ONLY"), "./internal/install")')
+          p.write_text(s)
+          PY
+          cd native/mygo
+          go mod download
+      - name: Repeat ten update and uninstall cycles with fresh staging trees
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows"
+          set "COUNT=10"
+          set "ONLY=^TestWindowsInstallLifecycle$"
+          cd native\mygo
+          go run ../../scripts/desktop-ci_windows.go install
+      - name: Observe the unmodified 2.4.9 graphical uninstaller with an ordinary user token
+        if: ${{ !cancelled() }}
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows"
+          set "COUNT=1"
+          set "ONLY=^TestRealUninstall$"
+          cd native\mygo
+          go run ../../scripts/desktop-ci_windows.go install
