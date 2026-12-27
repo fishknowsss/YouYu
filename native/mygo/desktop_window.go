@@ -258,11 +258,7 @@ func (d *Desktop) presentMainLocked() {
 		d.main.ShowInactive()
 		return
 	}
-	if d.main.IsMinimized() {
-		d.main.Restore()
-	}
-	d.main.Show()
-	d.main.Focus()
+	presentMainWindow(d.main)
 }
 
 func (d *Desktop) showMain() {
