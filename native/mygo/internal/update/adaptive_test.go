@@ -26,6 +26,26 @@ func requestOffset(t *testing.T, r *http.Request) int {
 	return offset
 }
 
+func TestAdaptiveBeforeFirstByte(t *testing.T) {
+	body := strings.Repeat("adaptive", 1<<17)
+	key, desc := signedTestRelease(t, bundle.Windows, "2.4.6", body)
+	var probes atomic.Int32
+	c := testSources(t, key, func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}, func(w http.ResponseWriter, r *http.Request) {
+		probes.Add(1)
+		if r.Header.Get("Range") != "" {
+			t.Error("sent a range without a prefix")
+		}
+		_, _ = io.WriteString(w, body)
+	})
+	c.fallbackDelay = 100 * time.Millisecond
+	requireDownload(t, c, desc, body)
+	if probes.Load() != 1 {
+		t.Fatalf("unexpected probes: %d", probes.Load())
+	}
+}
+
 func TestAdaptiveReturnAfterRejectedThenPromotedSource(t *testing.T) {
 	const first = 64 << 10
 	const second = first + 2*sampleBytes
@@ -33,6 +53,10 @@ func TestAdaptiveReturnAfterRejectedThenPromotedSource(t *testing.T) {
 	key, desc := signedTestRelease(t, bundle.Windows, "2.4.6", body)
 	var mirror, origin atomic.Int32
 	c := testSources(t, key, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead && r.URL.Path == "/ready" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if mirror.Add(1) == 1 {
 			w.Header().Set("Content-Length", fmt.Sprint(len(body)))
 			_, _ = io.WriteString(w, body[:first])
@@ -62,6 +86,16 @@ func TestAdaptiveReturnAfterRejectedThenPromotedSource(t *testing.T) {
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	})
+	// Start with the loopback TLS connection ready. A slow initial handshake
+	// would instead exercise the zero-offset case above.
+	res, err := c.http.Head(downloadMirror + "/ready")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatal(res.Status)
+	}
 	c.fallbackDelay = 100 * time.Millisecond
 	requireDownload(t, c, desc, body)
 	if mirror.Load() != 2 || origin.Load() != 2 {
