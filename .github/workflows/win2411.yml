@@ -1,5 +1,5 @@
-name: Test Windows 2411 in isolation
-run-name: Windows installer, live menu, protected profile and contention
+name: Verify published desktop packages
+run-name: Verify public v2.4.10 to v2.4.11 updates
 on:
   push:
     branches: [fix/lab2411]
@@ -11,27 +11,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: windows-latest, hold: helper }
-          - { os: windows-2022, hold: owner }
+        os: [macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
-      REAL_CASE: ${{ matrix.hold }}
-      YOUYU_CLEANUP_BOUNDARY: 1
       GOTOOLCHAIN: local
       GOTELEMETRY: 'off'
       GOFLAGS: -trimpath
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          persist-credentials: false
           ref: 0349dfa9f3b919fe56b778971fbe05b50065c958
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
           persist-credentials: false
-          path: driver
-          sparse-checkout: .github/lab
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
@@ -40,76 +31,290 @@ jobs:
         with:
           go-version: '1.27.5'
           cache-dependency-path: native/mygo/go.sum
-      - name: Build native distribution from the pinned candidate
-        shell: cmd
+      - name: Verify both public releases with the client's trusted update key
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if not "%RUNNER_ENVIRONMENT%"=="github-hosted" exit /b 1
-          for /f %%G in ('git rev-parse HEAD') do if not "%%G"=="0349dfa9f3b919fe56b778971fbe05b50065c958" exit /b 1
-          where tar
-          call npm ci --prefer-offline --no-fund --no-audit || exit /b 1
-          go -C native/mygo mod download || exit /b 1
-          call npm run build:core || exit /b 1
-          call npm run validate:mihomo || exit /b 1
-          call npm run dist:desktop || exit /b 1
-      - name: Exact distribution acceptance before supplemental tests
-        shell: cmd
-        run: |
-          set "TEMP=%RUNNER_TEMP%"
-          set "TMP=%RUNNER_TEMP%"
-          set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\out\desktop\windows-x64\YouYu-2.4.11-x64.exe"
-          call npm run test:install
-      - name: Prepare restricted probes
-        if: ${{ !cancelled() }}
+          set -eu
+          test "$(git rev-parse HEAD)" = "$(gh api repos/fishknowsss/YouYu/commits/v2.4.11 --jq .sha)"
+          for v in 2.4.8 2.4.9 2.4.10 2.4.11; do
+            gh release download "v$v" --dir release
+            npm run release:verify -- --version "$v"
+            mkdir -p "qa/archive/$v"
+            cp -R release/. "qa/archive/$v/"
+            if [ "$v" != 2.4.11 ]; then mv release "old$v"; fi
+          done
+          cp -R old2.4.10 previous
+          go -C native/mygo mod download
+      - name: Reconstruct all signed direct updates, interrupt and resume, reject wrong bases
         shell: bash
         run: |
           set -eu
-          cp -R driver/.github/lab .github/
-          python3 -X utf8 .github/lab/probes.py
+          node --input-type=module <<'JS'
+          import {cp, mkdir, writeFile} from 'node:fs/promises';
+          import {resolve} from 'node:path';
+          import {execFileSync} from 'node:child_process';
+          import {publicKey} from './scripts/desktop-release.mjs';
+          import {syncSiteDeltas} from './scripts/update-deltas.mjs';
+          const root = resolve('qa');
+          const version = '2.4.11';
+          await cp('release', resolve(root, 'current'), {recursive:true});
+          await syncSiteDeltas({version, releaseDir:resolve(root,'current'),archiveRoot:resolve(root,'archive'),directory:resolve(root,'updates')});
+          for(const from of ['2.4.10','2.4.9','2.4.8']){
+            await cp('old'+from, resolve(root, 'previous'), {recursive:true,force:true});
+            await writeFile(resolve(root,'channel.json'),JSON.stringify({publicKey,version,from}));
+            execFileSync('go', ['-C','native/mygo','test','-count=1','-v','-run','^TestReleaseDelivery$','./internal/update'],{env:{...process.env,YOUYU_UPDATE_FIXTURE:root},stdio:'inherit'});
+          }
+          JS
+      - name: Add an independent cross-version case alongside original distribution tests
+        shell: bash
+        run: |
+          set -eu
+          python3 -X utf8 - <<'PY'
+          from pathlib import Path
+          import io, os, tarfile, zlib, sys
+          def supplement(path, function, patch):
+              p = Path('native/mygo') / path
+              src = p.read_text()
+              start = src.index('func ' + function + '(')
+              end = src.index('\n}', start) + 2
+              extra = src[start:end].replace('func ' + function + '(', 'func ' + function + 'Upgrade(')
+              for find, replacement in patch:
+                  assert extra.count(find) == 1, find
+                  extra = extra.replace(find, replacement)
+              p.write_text(src + '\n\n' + extra + '\n')
+
+          if sys.platform == 'win32':
+              import subprocess
+              runner=Path('scripts/desktop-ci_windows.go')
+              original=runner.read_text()
+              source='cmd := exec.Command("node", "../../scripts/desktop.mjs", os.Args[1])'
+              assert original.count(source)==1
+              runner.write_text(original.replace(source,'cmd := exec.Command("go", "test", "-count=1", "-timeout=4m", "-v", "-run", "^TestWindows(InstallLifecycle(Upgrade)?|StartupTray)$", "./internal/install")'))
+              subprocess.run(['node','--input-type=module','-e',"""
+                import {readFileSync,writeFileSync} from 'node:fs';
+                import {zstdDecompressSync} from 'node:zlib';
+                const b=readFileSync('release/YouYu-2.4.11-x64.exe');
+                const m=Buffer.from('YouYuWinZstd1'+String.fromCharCode(10));let found=false;
+                for(let i=b.indexOf(m);i>=0;i=b.indexOf(m,i+1)){
+                  const pos=i+m.length;
+                  if(b.readUInt32LE(pos+8)!==0xfd2fb528)continue;
+                  const size=b.readUInt32LE(pos),raw=b.readUInt32LE(pos+4);
+                  const result=zstdDecompressSync(b.subarray(pos+8,pos+8+size),{maxOutputLength:raw});
+                  if(found||result.length!==raw)throw Error('invalid payload');
+                  writeFileSync('signed.tar',result);found=true;
+                }
+                if(!found)throw Error('missing payload');
+              """],check=True)
+              with tarfile.open('signed.tar',mode='r:') as tar:
+                  assert all(m.isfile() for m in tar)
+                  tar.extractall('native/mygo/.cache/windows-release', filter='data')
+              supplement('internal/install/lifecycle_windows_test.go', 'TestWindowsInstallLifecycle', [
+                  ('installAndExit(reader())\n\tfirst := imageInfo()', '''next := payload
+                  priorPackage, readErr := os.ReadFile(os.Getenv("PREVIOUS_BUNDLE"))
+                  if readErr!=nil { t.Fatal(readErr) }
+                  payload, err = bundle.WindowsFrame(priorPackage)
+                  if len(payload)==0{t.Fatal("previous payload unavailable")}
+                  if err != nil { t.Fatal(err) }
+                  meta.Version, plan.Version = "2.4.10", "2.4.10"
+                  installAndExit(reader())
+                  first := imageInfo()
+                  if _, err := bundle.Inspect(w.dir, bundle.Windows, "2.4.10"); err != nil { t.Fatal(err) }
+                  payload = next
+                  meta.Version, plan.Version = "2.4.11", "2.4.11"
+                  t.Log("Windows 2.4.10 mounted and stopped, applying 2.4.11")'''),
+                  ('if os.SameFile(first, replaced) {', '''if _, err := bundle.Inspect(w.dir, bundle.Windows, "2.4.11"); err != nil { t.Fatal(err) }
+                  if os.SameFile(first, replaced) {''')
+              ])
+          else:
+              supplement('distribution_darwin_test.go', 'TestMacDistribution', [
+                  ('if err := install.Launch(t.Context(), entry, version); err != nil {', '''if err := os.Rename(app, filepath.Join(root, "target.app")); err != nil { t.Fatal(err) }
+                  run("/usr/bin/ditto", os.Getenv("PREVIOUS_BUNDLE"), app)
+                  run("/usr/bin/codesign", "--verify", "--strict", "--deep", app)
+                  if _, err := bundle.Inspect(app, bundle.Mac, "2.4.10"); err != nil { t.Fatal(err) }
+                  if err := install.Launch(t.Context(), entry, "2.4.10"); err != nil {'''),
+                  ('if err := os.Remove(data); err != nil {', '''if _, err := bundle.Inspect(app, bundle.Mac, "2.4.10"); err != nil { t.Fatal(err) }
+                  t.Log("Mac 2.4.10 restored after failed 2.4.11 launch, retrying update")
+                  if err := os.Remove(data); err != nil {''')
+              ])
+          PY
+      - name: Public Mac image and upgrade
+        if: runner.os == 'macOS'
+        run: |
+          set -eu
+          tar -xzf previous/YouYu-2.4.10-arm64-update.tar.gz -C "$RUNNER_TEMP"
+          export PREVIOUS_BUNDLE="$RUNNER_TEMP/YouYu.app"
+          export YOUYU_TEST_MAC_DIST="$GITHUB_WORKSPACE/release"
+          export YOUYU_TEST_MAC_VERSION=2.4.11
+          go -C native/mygo test -count=1 -v -run '^TestMacDistribution(Upgrade)?$' .
+      - name: Public Windows installer and upgrade
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          if not exist "%RUNNER_TEMP%\" exit /b 1
+          set "TMP=%RUNNER_TEMP%"
+          set "TEMP=%RUNNER_TEMP%"
+          set "PREVIOUS_BUNDLE=%GITHUB_WORKSPACE%\previous\YouYu-2.4.10-x64.exe"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
+          set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\release\YouYu-2.4.11-x64.exe"
+          if not exist "%YOUYU_TEST_SETUP%" exit /b 1
+          cd native\mygo
+          go run ../../scripts/desktop-ci_windows.go install
+
+      - name: Retrieve only the verified auxiliary GUI test
+        if: runner.os == 'Windows'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: gui-test
+          sparse-checkout: /.github/lab/real.go
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check the unmodified graphical uninstaller with an ordinary user token
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "4cbbec34bac72d475d333f96f57cbae2ab6d45b854d1a1fa95e999b069c89fbf  gui-test/.github/lab/real.go" | sha256sum -c -
+          cp gui-test/.github/lab/real.go native/mygo/internal/install/real_uninstall_windows_test.go
+          python3 -X utf8 - <<'PY'
+          from pathlib import Path
+          p=Path('scripts/desktop-ci_windows.go')
+          original=p.read_text()
+          s=original.replace('^TestWindows(InstallLifecycle(Upgrade)?|StartupTray)$','^TestRealUninstall$')
+          assert s!=original
+          p.write_text(s)
+          PY
           cd native/mygo
-          go build -o .cache/holder.exe ../../.github/lab/holder.go
-      - name: Test native cleanup and ownership under contention
-        if: ${{ !cancelled() }}
-        shell: cmd
-        run: |
-          set "TEMP=%RUNNER_TEMP%"
-          set "TMP=%RUNNER_TEMP%"
-          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
-          set "COUNT=1"
-          set "ONLY=^(TestRetiringMappedImage|TestCleanup.*|TestSweepOnlyRetiredHelpers|TestWebView.*|TestWindowsInstallLifecycleProbe)$"
-          cd native\mygo
+          export REAL_CASE=helper
+          export YOUYU_TEST_APP_DIR="$(cygpath -w "$PWD/.cache/windows-release")"
           go run ../../scripts/desktop-ci_windows.go install
-      - name: Real running GUI and settings uninstaller with a held file
-        if: ${{ !cancelled() }}
-        shell: cmd
+      - name: Exercise the published channel and verify recovery at 1 MiB
+        shell: bash
         run: |
-          set "TEMP=%RUNNER_TEMP%"
-          set "TMP=%RUNNER_TEMP%"
-          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
-          set "COUNT=1"
-          set "ONLY=^(TestRealUninstall)$"
-          cd native\mygo
-          go run ../../scripts/desktop-ci_windows.go install
-      - name: Immediate and settled tray, hide and quit
-        if: ${{ !cancelled() }}
-        shell: cmd
-        run: |
-          set "TEMP=%RUNNER_TEMP%"
-          set "TMP=%RUNNER_TEMP%"
-          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
-          set "COUNT=1"
-          set "ONLY=^(TestOrdinaryWindowsExit)$"
-          cd native\mygo
-          go run ../../scripts/desktop-ci_windows.go install
-      - name: Slow browser retaining test data
-        if: ${{ !cancelled() }}
-        shell: cmd
-        run: |
-          set "TEMP=%RUNNER_TEMP%"
-          set "TMP=%RUNNER_TEMP%"
-          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
-          set "COUNT=1"
-          set "ONLY=^(TestControlledProfile)$"
-          cd native\mygo
-          go run ../../scripts/desktop-ci_windows.go install
+          set -eu
+          cd native/mygo
+          cat >internal/update/live_qa_test.go <<'GO'
+          package update
+
+          import (
+            "context"
+            "crypto/sha256"
+            "encoding/json"
+            "fmt"
+            "io"
+            "net/http"
+            "os"
+            "runtime"
+            "sync/atomic"
+            "testing"
+            "time"
+
+            "github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
+          )
+
+          type cutBody struct {
+            io.Reader
+            io.Closer
+          }
+
+          type liveTrace struct {
+            orig        http.RoundTripper
+            drop        bool
+            blockedHost string
+            blocked     atomic.Int32
+            cut         atomic.Bool
+            resume      atomic.Bool
+          }
+
+          func (x *liveTrace) RoundTrip(q *http.Request) (*http.Response, error) {
+            if x.blockedHost != "" && x.blockedHost == q.URL.Hostname() {
+              fmt.Println("simulated unavailable source", x.blockedHost)
+              x.blocked.Add(1)
+              return nil, fmt.Errorf("simulated destination unavailable")
+            }
+            r, e := x.orig.RoundTrip(q)
+            if e != nil {
+              fmt.Println("network end", q.URL.Hostname(), q.Context().Err())
+              return r, e
+            }
+            fmt.Println("public GET", q.URL.Hostname(), r.StatusCode, r.ContentLength, q.Header.Get("Range"), r.Header.Get("Content-Range"))
+            if x.drop && r.StatusCode == 200 && r.ContentLength > 1048576 && x.cut.CompareAndSwap(false, true) {
+              r.Body = cutBody{io.LimitReader(r.Body, 1048576), r.Body}
+            }
+            if r.StatusCode == 206 && q.Header.Get("Range") == "bytes=1048576-" {
+              x.resume.Store(true)
+            }
+            return r, e
+          }
+
+          func TestLivePublicChannel(t *testing.T) {
+            data, e := os.ReadFile("../../product/update-channel.json")
+            var prod struct{ PublicKey string }
+            if e != nil || json.Unmarshal(data, &prod) != nil || prod.PublicKey == "" {
+              t.Fatal("no key", e)
+            }
+            target := bundle.Mac
+
+            if runtime.GOOS == "windows" {
+              target = bundle.Windows
+
+            }
+            reference, err := os.ReadFile("../../../../release/latest-" + target + ".json")
+            var expected Release
+            if err != nil || json.Unmarshal(reference, &expected) != nil || !expected.Authentic(prod.PublicKey, target) || expected.Version != "2.4.11" {
+              t.Fatal("untrusted expected version", err)
+            }
+            want := expected.SHA256
+            for _, mode := range []string{"ordinary", "midstream", "mirror-only", "github-only"} {
+              t.Run(mode, func(t *testing.T) {
+                ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+                defer cancel()
+                c := New(prod.PublicKey, target)
+                defer c.Close()
+                trace := &liveTrace{orig: c.http.Transport, drop: mode != "ordinary"}
+                if mode == "mirror-only" {
+                  trace.blockedHost = "github.com"
+                }
+                if mode == "github-only" {
+                  trace.blockedHost = "dl.fishknowsss.com"
+                }
+                defer trace.orig.(*http.Transport).CloseIdleConnections()
+                c.http.Transport = trace
+                start := time.Now()
+                offer, err := c.Check(ctx, "2.4.10")
+                if err != nil || offer == nil || offer.Release().Version != "2.4.11" || offer.Release().SHA256 != want {
+                  t.Fatal("public check", err)
+                }
+                fmt.Println("verified feed", target, mode, time.Since(start))
+                var last int64
+                start = time.Now()
+                f, err := c.Download(ctx, *offer, func(n, total int64) {
+                  if n <= last || total != offer.Release().Size || n > total {
+                    t.Error("progress", last, n, total)
+                  }
+                  last = n
+                })
+                if err != nil {
+                  t.Fatal(err)
+                }
+                defer f.Remove()
+                took := time.Since(start)
+                bytes, err := os.ReadFile(f.Path)
+                if err != nil || int64(len(bytes)) != last || last != offer.Release().Size || fmt.Sprintf("%x", sha256.Sum256(bytes)) != want {
+                  t.Fatal("checksum", err)
+                }
+                fmt.Println("verified download", target, mode, took, last, want, "cut", trace.cut.Load(), "resumed", trace.resume.Load())
+                if trace.blockedHost != "" && trace.blocked.Load() == 0 {
+                  t.Fatal("did not test unreachable host")
+                }
+                if trace.drop && (!trace.cut.Load() || !trace.resume.Load()) {
+                  t.Fatal("no real 206 resume")
+                }
+              })
+            }
+          }
+          GO
+          go test -count=1 -timeout=13m -run '^TestLivePublicChannel$' -v ./internal/update
