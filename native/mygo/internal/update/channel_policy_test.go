@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -197,7 +198,7 @@ func TestStrictFallbackResumesPatchThenVerifiesFullPackage(t *testing.T) {
 	defer srv.Close()
 	c := New(key, release.Target).WithProxy(true, func(ctx context.Context, network, addr string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
-	}).ForInstallation(release.Delta.From, t.TempDir(), t.TempDir()+"/cache")
+	}).ForInstallation(release.Delta.From, t.TempDir(), filepath.Join(t.TempDir(), "cache"))
 	defer c.Close()
 	tr := c.http.Transport.(*http.Transport)
 	tr.TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
