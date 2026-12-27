@@ -74,6 +74,10 @@ jobs:
           python3 -X utf8 - <<'PY'
           from pathlib import Path
           import io, os, tarfile, zlib, sys
+          if sys.platform == 'win32':
+              p=Path('native/mygo/internal/install/lifecycle_windows_test.go')
+              src=p.read_text().replace('t.Fatal("uninstaller did not clean staging")','filepath.WalkDir(filepath.Dir(w.dir),func(path string,d os.DirEntry,e error) error {t.Log("RESIDUE",path,e);return nil}); t.Fatal("uninstaller did not clean staging")')
+              p.write_text(src)
 
           def supplement(path, function, patch):
               p = Path('native/mygo') / path
@@ -162,6 +166,32 @@ jobs:
           if not exist "%YOUYU_TEST_SETUP%" exit /b 1
           go -C native/mygo test -count=1 -v -run "^TestWindowsInstallLifecycle(Upgrade)?$" ./internal/install
 
+      - name: Retrieve only the verified auxiliary GUI test
+        if: runner.os == 'Windows'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: gui-test
+          sparse-checkout: /.github/lab/real.go
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check the unmodified graphical uninstaller with an ordinary user token
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "2ab54ed2a1b61ea1b6c3f05983177297f7aceb871e098a447e9db432215a7d33  gui-test/.github/lab/real.go" | sha256sum -c -
+          cp gui-test/.github/lab/real.go native/mygo/internal/install/real_uninstall_windows_test.go
+          python3 -X utf8 - <<'PY'
+          from pathlib import Path
+          p=Path('scripts/desktop-ci_windows.go')
+          s=p.read_text().replace('cmd := exec.Command("node", "../../scripts/desktop.mjs", os.Args[1])','cmd := exec.Command("go", "test", "-count=1", "-timeout=3m", "-v", "-run", "^TestRealUninstall$", "./internal/install")')
+          p.write_text(s)
+          PY
+          cd native/mygo
+          export YOUYU_TEST_APP_DIR="$(cygpath -w "$PWD/.cache/windows-release")"
+          go run ../../scripts/desktop-ci_windows.go install
       - name: Exercise the published channel and verify recovery at 1 MiB
         shell: bash
         run: |
