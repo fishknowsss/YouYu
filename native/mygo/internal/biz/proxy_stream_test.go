@@ -24,6 +24,7 @@ import (
 // The client owns the handshake timeout. A stats sample must not close a
 // healthy CONNECT tunnel while the upstream is slow to send its first byte.
 func TestLiveSlowProxyHandshake(t *testing.T) {
+	t.Parallel()
 	for _, protocol := range []string{"HTTPS", "WSS"} {
 		t.Run(protocol, func(t *testing.T) { slowProxyStream(t, protocol) })
 	}

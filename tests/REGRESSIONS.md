@@ -1,16 +1,16 @@
 # 历史故障与回归检查
 
-基线为 `a287ca1`（2.4.9）。现行 236 项中有 232 项对应直接检查，估计覆盖 98.3%。其中 50 项观察到旧行为失败、修复后通过。其余项目只根据断言和当前版本的执行结果评估，不能据此预测线上故障率。
+基线为 `a287ca1`（2.4.9）。现行 236 项中有 235 项对应直接检查，估计覆盖 99.6%。其中 51 项观察到旧行为失败、修复后通过。其余项目只根据断言和当前版本的执行结果评估，不能据此预测线上故障率。
 
 第一轮找到 219 项对应检查。此前待核实的 33 项均已在[双端全量验证](https://github.com/fishknowsss/YouYu/actions/runs/52168696303)逐项核实。代理、隧道、系统权限和卸载见 [Windows 核心](https://github.com/fishknowsss/YouYu/actions/runs/52168696303/job/161318514864)，登录启动、桌宠及左右贴靠见[窗口](https://github.com/fishknowsss/YouYu/actions/runs/52168696303/job/161318514781)，安装、回退及工作目录见[分发](https://github.com/fishknowsss/YouYu/actions/runs/52168696303/job/161318514762)，干净安装和 Worker 见[通用检查](https://github.com/fishknowsss/YouYu/actions/runs/52168696303/job/161318436646)。31 行映射到 27 个不同的 Go 测试或子测试，另两行核对贴靠和安装构建日志。仅统计有通过记录的执行，其他任务中按条件跳过的同名测试不算通过。
 
 | 范围 | 旧版或回放 | 本机只验当前实现 | 托管环境验证 | 仍有缺口 |
 |---|---:|---:|---:|---:|
-| 启停、系统代理与恢复 | 6 | 21 | 12 | 1 |
+| 启停、系统代理与恢复 | 6 | 22 | 12 | 0 |
 | 订阅、策略与配置 | 11 | 40 | 1 | 0 |
-| 更新、安装和卸载 | 9 | 18 | 13 | 1 |
+| 更新、安装和卸载 | 10 | 18 | 13 | 0 |
 | 流量、测速、诊断和持久化 | 10 | 25 | 0 | 0 |
-| 窗口、桌宠、交互和网站 | 13 | 37 | 7 | 1 |
+| 窗口、桌宠、交互和网站 | 13 | 37 | 8 | 0 |
 | 内核、构建与验收工具 | 1 | 5 | 3 | 1 |
 
 ## 如何阅读
@@ -18,7 +18,7 @@
 - 从主干 528 条提交、标签、[更新日志](../CHANGELOG.md)、[交接记录](../LOG.md)及其归档、[Issue #16](https://github.com/fishknowsss/YouYu/issues/16)提取可辨认的故障。来源指修复提交或记录版本。早期只写版本号的提交无法还原所有故障，表中条目不代表全部线上事故。
 - 一行计一个能独立观察的失败行为。同一原因跨版本出现时合并。用户数据、策略和平台入口分别失效时拆开。纯需求变化不计。现有和新增检查合并评估，不按测试数量、参数组合或故障频率加权。
 - 旧版指在隔离目录中对修复提交的父版本运行相应测试，保留正式逻辑，仅移植相关测试和夹具。回放指在当前代码中还原单个旧逻辑，或用旧文件验证新规则，也包括模拟旧站点直接返回静态资源。两类都要求实际触发对应失败。接口缺失、编译失败、旧内核不匹配导致的无关超时不计。
-- 已跑指本机运行了对应测试。托管指主要证据取自 [Validate](../.github/workflows/validate.yml) 的实际平台、浏览器或安装步骤。缺口表示只有部分覆盖或仍需人工观察。退役的 39 项单列，不把删除旧实现当作 CI 拦截。计入这部分，全部 275 项中有 232 项对应检查，占 84.4%。
+- 已跑指本机运行了对应测试。托管指主要证据取自 [Validate](../.github/workflows/validate.yml) 的实际平台、浏览器或安装步骤。缺口表示只有部分覆盖或仍需人工观察。退役的 39 项单列，不把删除旧实现当作 CI 拦截。计入这部分，全部 275 项中有 235 项对应检查，占 85.5%。
 - 这份索引记录本次审计。CI 运行实际检查，不依赖表中文字、测试名称或 Git 历史。新增回归优先扩充相应断言或共用输入。界面交互以实窗或组件状态为准。
 
 ## 复核入口
@@ -58,7 +58,7 @@
 | 2.2.3 | 虚拟网卡进入局域网地址或出口列表 | 托管 | [`TestWindowsRetryableRenameErrorsAndReverseRestoreOrder`](../native/mygo/internal/biz/platform_windows_test.go) |
 | 2.2.3 | Windows 代理绕过范围过宽 | 托管 | [`TestWindowsRetryableRenameErrorsAndReverseRestoreOrder`](../native/mygo/internal/biz/platform_windows_test.go) |
 | 2.3.5 | Mac 中断恢复时覆盖用户改动 | 已跑 | [`TestDarwinPlatformSwiftNetworksetupAndIsolatedChecks`](../native/mygo/internal/biz/platform_darwin_test.go) |
-| 2.3.5 | Mac 普通启停反复弹出鉴权窗口 | 缺口 | [`verify-networksetup`](../native/mygo/product/platform.swift) 已检查正常启停零授权调用及后台无交互。真实账户的系统弹窗仍需人工确认 |
+| 2.3.5 | Mac 普通启停反复弹出鉴权窗口 | 已跑 | [verify-networksetup](../native/mygo/product/platform.swift) 检查正常启停零授权调用。缓存命中及后台恢复、换网、续接均不得请求交互授权。只模拟系统授权返回值，不触发真实提权 |
 | 2.3.6 | 已停止时修复后自动连接 | 已跑 | [`TestStoppedRepairSuppressesLaunchOnce`](../native/mygo/internal/biz/continuity_test.go) |
 | 8e9fd65 | 删除最后一个订阅后失去恢复入口 | 旧版 | [`proHome`](../tests/renderer/proHome.test.tsx) |
 | 2.3.7 | Windows 重试恢复时再次占用已恢复的字段 | 托管 | [`TestWindowsRetryReleasesCompletedFields`](../native/mygo/internal/biz/platform_windows_test.go) |
@@ -136,7 +136,7 @@
 |---|---|---|---|
 | 1.5.9 | 安装交接失败后没有可重试入口 | 已跑 | [`updateInstallingNotice`](../tests/renderer/updateInstallingNotice.test.tsx) |
 | 1.6.0 | 检查或下载卡在不可用代理 | 已跑 | [`TestDeadAndHangingLocalProxyFallbackToDirect`](../native/mygo/internal/update/update_test.go) |
-| 1.7.0 | 安装前未重新确认新版本 | 缺口 | [`TestInstallRejectsWithdrawnOffer`](../native/mygo/updates_test.go) 覆盖再次查询失败或版本撤回后的拦截。未强制在安装前另发网络请求 |
+| 1.7.0 | 安装前未重新确认新版本 | 回放 | [TestInstallRechecksDownloadedReleaseBeforeStaging](../native/mygo/updates_test.go) 在 87e90e3 下载后撤回、替换或查询失败均会进入安装准备。补验签名补丁撤回和完整包回退时再次复核 |
 | 1.7.4 | 慢速但有数据时无法恢复代理路径 | 已跑 | [`TestPreviouslyFastDirectCanYieldToProxy`](../native/mygo/internal/update/routes_test.go) |
 | 1.7.7 | 安装器只确认交接而未校验新窗口启动 | 托管 | [`TestWindowsInstallLifecycle`](../native/mygo/internal/install/lifecycle_windows_test.go) |
 | 1.7.12 | 无法区分版本检查与安装器启动失败 | 已跑 | [`updateInstallingNotice`](../tests/renderer/updateInstallingNotice.test.tsx) |
@@ -226,11 +226,11 @@
 | 1.8.1 | 桌宠预览出现冗余操作 | 已跑 | [`petPlayback`](../tests/renderer/petPlayback.test.tsx) |
 | 1.5.11 | 保存成功提示进入首页错误区 | 已跑 | [`appBehavior`](../tests/renderer/appBehavior.test.tsx) |
 | 1.6.2 | 桌宠覆盖本屏全屏应用 | 托管 | [`TestMatchingFullscreenAndClearStabilization`](../native/mygo/fullscreen_windows_test.go) |
-| 1.6.2 | 资源管理器重建后出现独立桌宠预览 | 缺口 | [`TestWindowsProductProcess/pet`](../native/mygo/product_windows_test.go) 向隔离桌宠发送任务栏重建通知并读取原生窗口样式，未重启 Explorer 或观察系统预览 |
+| 1.6.2 | 资源管理器重建后出现独立桌宠预览 | 托管 | [TestWindowsProductProcess/pet](../native/mygo/product_windows_test.go) 验证原生样式和重建通知。[托管机任务栏检查](../scripts/check-taskbar.ps1) 确认 Explorer 换进程前后主窗按钮可见，关闭主窗后桌宠仍可见且应用按钮消失 |
 | 1.6.3 | 切换页面时上下边界跳动 | 已跑 | [`checkDesktopAppearance`](../native/mygo/appearance_check.go) |
 | 1.6.4 | 设置行距不齐或默认窗口额外滚动 | 已跑 | [`checkDesktopAppearance`](../native/mygo/appearance_check.go) |
 | 1.6.9 | 不同系统字体的中文字形基线不齐 | 托管 | [双端原生窗口](../native/mygo/product_check.go) 等字体就绪，测量节点和测试页并排按钮的中文文本框偏移与裁切，不判定单字笔画 |
-| 1.6.9 | 侧栏版本号裁切 | 已跑 | [`checkProductWindow`](../native/mygo/product_check.go) Mac 实窗已测，Windows 待跑 |
+| 1.6.9 | 侧栏版本号裁切 | 已跑 | [`checkProductWindow`](../native/mygo/product_check.go) 双端实窗测量可见范围 |
 | 1.6.9 | 更新交接期间状态提示消失 | 已跑 | [`updateInstallingNotice`](../tests/renderer/updateInstallingNotice.test.tsx) |
 | 1.6.9 | 异步入口遗漏 Promise 处理 | 已跑 | [`no-floating-promises`](../scripts/eslint.config.js) 只防裸调用 |
 | 1.6.10 | 错误卡遮挡七击入口 | 已跑 | [`appBehavior`](../tests/renderer/appBehavior.test.tsx) |
@@ -292,7 +292,7 @@
 | 3fb3b6e | 失效的 Go 引用阻断 Mac 编译 | 已跑 | [`vet`](../scripts/desktop.mjs) 编译本机和 youyucheck 两套文件 |
 | 9d9a2de | 已锁定的依赖后来披露安全问题 | 旧版 | [`npm audit`](../.github/workflows/validate.yml) 全量 npm 依赖含开发工具。旧锁文件检出公告，当前锁文件通过 |
 | 357226e | 隔离验收重启后遗留测试进程 | 托管 | [`quitTestApp`](../native/mygo/update_darwin_test.go) 退出后按隔离可执行文件真实路径跨应用标识检查残留 |
-| 322e0aa | 托管机首次冷启动偶发超时 | 缺口 | [Windows 独立运行原有渲染器用例](renderer/appBehavior.test.tsx)，双端实窗检查真实首帧。原始托管机抖动未能稳定重放 |
+| 322e0aa | 托管机首次冷启动偶发超时 | 缺口 | Windows 禁用 Vitest 缓存运行[启动](renderer/appBehavior.test.tsx)及[首读超时边界](renderer/appLifecycle.test.tsx)，保留 15 秒测试与钩子预算。移除 React 测试环境设置会触发错误断言。双端实窗另测首帧，尚未稳定复现托管机原始超时 |
 
 ## 已退出当前架构的故障
 

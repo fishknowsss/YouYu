@@ -26,13 +26,33 @@ func requestOffset(t *testing.T, r *http.Request) int {
 	return offset
 }
 
+func TestAdaptiveBeforeFirstByte(t *testing.T) {
+	body := strings.Repeat("adaptive", 1<<17)
+	key, desc := signedTestRelease(t, bundle.Windows, "2.4.6", body)
+	var probes atomic.Int32
+	c := testSources(t, key, func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}, func(w http.ResponseWriter, r *http.Request) {
+		probes.Add(1)
+		if r.Header.Get("Range") != "" {
+			t.Error("sent a range without a prefix")
+		}
+		_, _ = io.WriteString(w, body)
+	})
+	c.fallbackDelay = 100 * time.Millisecond
+	requireDownload(t, c, desc, body)
+	if probes.Load() != 1 {
+		t.Fatalf("unexpected probes: %d", probes.Load())
+	}
+}
+
 func TestAdaptiveReturnAfterRejectedThenPromotedSource(t *testing.T) {
 	const first = 64 << 10
 	const second = first + 2*sampleBytes
 	body := strings.Repeat("adaptive", 1<<20)
 	key, desc := signedTestRelease(t, bundle.Windows, "2.4.6", body)
 	var mirror, origin atomic.Int32
-	c := testSources(t, key, func(w http.ResponseWriter, r *http.Request) {
+	c := testStreamingSources(t, key, func(w http.ResponseWriter, r *http.Request) {
 		if mirror.Add(1) == 1 {
 			w.Header().Set("Content-Length", fmt.Sprint(len(body)))
 			_, _ = io.WriteString(w, body[:first])
@@ -98,7 +118,7 @@ func TestAdaptiveSlowdownAfterHealthyStart(t *testing.T) {
 	body := strings.Repeat("delivery", 1<<20)
 	key, desc := signedTestRelease(t, bundle.Windows, "2.4.6", body)
 	var probes atomic.Int32
-	c := testSources(t, key, func(w http.ResponseWriter, r *http.Request) {
+	c := testStreamingSources(t, key, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", fmt.Sprint(len(body)))
 		_, _ = io.WriteString(w, body[:fast])
 		streamSlowly(w, r, body[fast:], 0, 4096, 25*time.Millisecond)
@@ -139,7 +159,7 @@ func TestAdaptiveProxyRecovery(t *testing.T) {
 	for _, mode := range []string{"short-ramp", "persistent"} {
 		t.Run(mode, func(t *testing.T) {
 			var direct, alternate atomic.Int32
-			c := testSources(t, key, func(w http.ResponseWriter, r *http.Request) {
+			c := testStreamingSources(t, key, func(w http.ResponseWriter, r *http.Request) {
 				if mode == "short-ramp" {
 					w.Header().Set("Content-Length", fmt.Sprint(len(body)))
 					_, _ = io.WriteString(w, body[:8192])

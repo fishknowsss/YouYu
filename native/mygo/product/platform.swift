@@ -341,6 +341,14 @@ protocol ProxyPreferenceAuthorizer {
   func preferences(interactive: Bool) throws -> SCPreferences
 }
 
+func networkRights(interactive: Bool, request: (AuthorizationFlags) -> OSStatus) -> OSStatus {
+  let cached = request([.extendRights])
+  if cached == errAuthorizationSuccess || !interactive { return cached }
+  return request([.extendRights, .interactionAllowed])
+}
+
+func mayPromptForProxy(_ operation: Substring) -> Bool { operation == "enable" }
+
 // Keep one AuthorizationRef for the lifetime of this app's private pipe.
 // No bearer token, listening socket, login item or privileged daemon.
 final class ProxyAuthorization: ProxyPreferenceAuthorizer {
@@ -360,9 +368,9 @@ final class ProxyAuthorization: ProxyPreferenceAuthorizer {
       return withUnsafeMutablePointer(to: &right) { item in
         var rights = AuthorizationRights(count: 1, items: item)
         // Check the existing right first. Only an explicit request can renew it.
-        let cached = AuthorizationCopyRights(ref, &rights, nil, [.extendRights], nil)
-        if cached == errAuthorizationSuccess || !interactive { return cached }
-        return AuthorizationCopyRights(ref, &rights, nil, [.extendRights, .interactionAllowed], nil)
+        return networkRights(interactive: interactive) { flags in
+          AuthorizationCopyRights(ref, &rights, nil, flags, nil)
+        }
       }
     }
     try require(status == errAuthorizationSuccess, interactive ? "未获得修改网络设置的授权" : "网络授权已失效，请重新连接")
@@ -490,7 +498,7 @@ func proxySession(journal: URL) {
       do {
         var reply = "ok"
         if command == "restore" {
-          if let fingerprint = try changeProxy(nil, journalURL: journal, authorization: authorization, interactive: false) {
+          if let fingerprint = try changeProxy(nil, journalURL: journal, authorization: authorization, interactive: mayPromptForProxy(parts[0])) {
             reply += " " + fingerprint
           }
         } else {
@@ -502,7 +510,7 @@ func proxySession(journal: URL) {
             try verifyOwnedProxy(port, journal: journal)
           } else {
             try changeProxy(port, journalURL: journal, rebind: parts[0] == "rebind",
-              authorization: authorization, interactive: parts[0] == "enable",
+              authorization: authorization, interactive: mayPromptForProxy(parts[0]),
               expectedFingerprint: parts.count == 3 ? String(parts[2]) : nil)
           }
           if parts[0] == "rebind" {
@@ -1028,6 +1036,20 @@ func verifyPreferenceTransaction() throws {
 // restoration, cross-NIC handoff, and non-interactive fallback boundaries inside
 // a disposable preferences file. Never touches host SystemConfiguration.
 func verifyNetworksetupTransaction() throws {
+  // Observe the actual Security framework flags without creating any system rights.
+  for op: Substring in ["enable", "restore", "resume", "rebind"] {
+    for cached in [true, false] {
+      var attempts: [AuthorizationFlags] = []
+      let status = networkRights(interactive: mayPromptForProxy(op)) { flags in
+        attempts.append(flags)
+        return cached || flags.contains(.interactionAllowed) ? errAuthorizationSuccess : errAuthorizationDenied
+      }
+      let prompt = !cached && op == "enable"
+      let expected: [AuthorizationFlags] = prompt ? [[.extendRights], [.extendRights, .interactionAllowed]] : [[.extendRights]]
+      try require(attempts == expected && (status == errAuthorizationSuccess) == (cached || prompt),
+        "系统代理授权交互边界错误：\(op)")
+    }
+  }
   let fm = FileManager.default
   let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try fm.createDirectory(
