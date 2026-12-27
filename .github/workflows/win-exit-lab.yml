@@ -1,5 +1,5 @@
 name: Observe Windows exit and uninstall
-run-name: Measure unmodified releases and cleanup contention
+run-name: Observe real uninstall tail and controlled WebView2 release
 on:
   push:
     branches: [fix/win-exit-lab-2410]
@@ -12,14 +12,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2022, test: user, version: 2.4.10 }
-          - { os: windows-latest, test: user, version: 2.4.10 }
-          - { os: windows-latest, test: original, version: 2.4.9 }
-          - { os: windows-latest, test: original, version: 2.4.10 }
+          - { os: windows-latest, hold: helper }
+          - { os: windows-2022, hold: dir }
+          - { os: windows-latest, hold: owner }
+          - { os: windows-latest, hold: share }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
-      APP_VERSION: ${{ matrix.version }}
+      APP_VERSION: 2.4.10
+      REAL_CASE: ${{ matrix.hold }}
       GOTOOLCHAIN: local
       GOTELEMETRY: 'off'
       GOFLAGS: -trimpath
@@ -55,11 +56,17 @@ jobs:
           set "TMP=%RUNNER_TEMP%"
           set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows"
           set "COUNT=1"
-          set "ONLY=^(TestWindowsInstallLifecycleProbe|TestRealUninstall|TestExitPaths)$"
-          if "${{ matrix.test }}"=="original" (
-            set "COUNT=10"
-            set "ONLY=^TestWindowsInstallLifecycle$"
-            if "%APP_VERSION%"=="2.4.10" set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\release\YouYu-2.4.10-x64.exe"
-          )
+          set "ONLY=^TestRealUninstall$"
+          cd native\mygo
+          go run ../../scripts/desktop-ci_windows.go install
+      - name: Compare independent and deliberately shared WebView2 folders
+        if: ${{ !cancelled() && (matrix.hold == 'helper' || matrix.hold == 'dir') }}
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows"
+          set "COUNT=1"
+          set "ONLY=^TestControlledProfile$"
           cd native\mygo
           go run ../../scripts/desktop-ci_windows.go install

@@ -146,7 +146,7 @@ func TestRealUninstall(t *testing.T) {
 	for _, dir := range []string{roaming, local, scratch} {
 		must(os.Mkdir(dir, 0700))
 	}
-	files := []string{filepath.Join(roaming, "YouYu", "v2", "settings.json"), filepath.Join(local, "YouYu", "WebView2", "test.txt"), filepath.Join(local, "unrelated.txt")}
+	files := []string{filepath.Join(roaming, "YouYu", "v2", "retention-sentinel.txt"), filepath.Join(local, "YouYu", "WebView2", "test.txt"), filepath.Join(local, "unrelated.txt")}
 	for _, file := range files {
 		must(os.MkdirAll(filepath.Dir(file), 0700))
 		must(os.WriteFile(file, []byte("test"), 0600))
@@ -187,7 +187,29 @@ func TestRealUninstall(t *testing.T) {
 		cmd := exec.CommandContext(ctx, w.exe(), UninstallArgument)
 		cmd.Dir = parent
 		cmd.Env = append(os.Environ(), "APPDATA="+roaming, "LOCALAPPDATA="+local, "TEMP="+scratch, "TMP="+scratch, "WEBVIEW2_USER_DATA_FOLDER="+filepath.Join(local, "YouYu", "WebView2"))
+		var app *Pending
+		if mode == "keep" && os.Getenv("REAL_CASE") != "" {
+			start := exec.Command(w.exe(), AcceptArgument)
+			start.Env = append(cmd.Env, "XDG_RUNTIME_DIR="+scratch)
+			cmd.Env = start.Env
+			start.Dir = cmd.Dir
+			start.Stderr = os.Stderr
+			app, err = Start(ctx, start, "ready "+meta.Version)
+			must(err)
+			must(app.Commit())
+			must(CheckRunning(w))
+			t.Log("REAL started official GUI before keep")
+		}
 		driveRealUninstall(t, cmd, mode, staging)
+		if app != nil {
+			select {
+			case err := <-app.done:
+				must(err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			t.Log("REAL running application exited cleanly")
+		}
 		cancel()
 		if mode == "cancel" {
 			registered()
@@ -276,6 +298,23 @@ func driveRealUninstall(t *testing.T, cmd *exec.Cmd, mode string, staging func()
 	var pressed, exited time.Time
 	var helper bool
 	var scans int
+	var held *os.File
+	var shell, worker windows.Handle
+	var staged string
+	var heldClosed bool
+	hold := os.Getenv("REAL_CASE")
+	inject := mode == "clear" && (hold == "dir" || hold == "helper" || hold == "owner" || hold == "share")
+	defer func() {
+		if held != nil && !heldClosed {
+			held.Close()
+		}
+		if worker != 0 {
+			windows.CloseHandle(worker)
+		}
+		if shell != 0 {
+			windows.CloseHandle(shell)
+		}
+	}()
 	for {
 		var msg winMsg
 		for {
@@ -312,6 +351,37 @@ func driveRealUninstall(t *testing.T, cmd *exec.Cmd, mode string, staging func()
 			if _, e := os.Lstat(filepath.Join(stage, "cleanup.exe")); e == nil {
 				if _, e := os.Lstat(filepath.Join(stage, "YouYu.exe")); e == nil {
 					helper = true
+					if staged == "" {
+						staged = stage
+						shell = childOf(t, pid, "cmd.exe")
+						if shell != 0 {
+							id, _ := windows.GetProcessId(shell)
+							worker = childOf(t, id, "cleanup.exe")
+						}
+						if inject {
+							var err error
+							if hold == "dir" {
+								var h windows.Handle
+								h, err = pinCleanupStage(stage)
+								if err == nil {
+									held = os.NewFile(uintptr(h), stage)
+								}
+							} else {
+								file := "cleanup.exe"
+								access := uint32(windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE)
+								if hold == "share" || hold == "owner" {
+									access |= windows.FILE_SHARE_DELETE
+								}
+								if hold == "owner" {
+									file = "YouYu.exe"
+								}
+								held, err = openCleanupFile(filepath.Join(stage, file), windows.GENERIC_READ, access)
+							}
+							if err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
 				}
 			}
 		}
@@ -327,10 +397,45 @@ func driveRealUninstall(t *testing.T, cmd *exec.Cmd, mode string, staging func()
 		default:
 		}
 		if !exited.IsZero() {
+			if inject && held != nil && !heldClosed && time.Since(exited) >= 100*time.Millisecond {
+				recordTail(t, "before-release", staged, shell, worker, exited)
+				if e := held.Close(); e != nil {
+					t.Fatal(e)
+				}
+				heldClosed = true
+			}
+			if inject && heldClosed && time.Since(exited) > 5*time.Second && len(left) > 0 {
+				recordTail(t, "5s-limit", staged, shell, worker, exited)
+				if len(left) != 1 || left[0] != filepath.Base(staged) || !validCleanupStage(staged) {
+					t.Fatal("unexpected staging")
+				}
+				children, e := os.ReadDir(staged)
+				if e != nil {
+					t.Fatal(e)
+				}
+				for _, item := range children {
+					if item.Name() != "cleanup.exe" || item.IsDir() {
+						t.Fatal("unexpected remaining file")
+					}
+				}
+				t.Log("REAL checking next install sweep")
+				cleanStaleStagingDirs(cmd.Dir, "")
+				if len(staging()) != 0 {
+					t.Fatal("sweep failed")
+				}
+				recordTail(t, "next-sweep", staged, shell, worker, exited)
+				break
+			}
 			if time.Since(exited) > 8*time.Second {
 				t.Fatalf("%s cleanup residue %v", mode, left)
 			}
 			if len(left) == 0 && time.Since(exited) > 150*time.Millisecond {
+				if mode != "cancel" {
+					recordTail(t, "clean", staged, shell, worker, exited)
+				}
+				if inject && !heldClosed {
+					t.Fatal("missed injection")
+				}
 				break
 			}
 		}
@@ -340,4 +445,61 @@ func driveRealUninstall(t *testing.T, cmd *exec.Cmd, mode string, staging func()
 	if flash != "" || helper != (mode != "cancel") {
 		t.Fatal(fmt.Errorf("unexpected GUI self-removal state %s", mode))
 	}
+}
+
+func CheckRunning(w windowsLocation) error {
+	if !w.hasRunningApp() {
+		return errors.New("no running app")
+	}
+	return nil
+}
+func recordTail(t *testing.T, label, stage string, cmd, worker windows.Handle, exited time.Time) {
+	var files []string
+	entries, err := os.ReadDir(stage)
+	if os.IsNotExist(err) {
+		files = append(files, "<absent>")
+	} else if err != nil {
+		t.Fatal(err)
+	} else {
+		for _, f := range entries {
+			files = append(files, f.Name())
+		}
+	}
+	code := func(h windows.Handle) string {
+		if h == 0 {
+			return "no handle"
+		}
+		var c uint32
+		if e := windows.GetExitCodeProcess(h, &c); e != nil {
+			t.Fatal(e)
+		}
+		var birth, exit, k, u windows.Filetime
+		if e := windows.GetProcessTimes(h, &birth, &exit, &k, &u); e != nil {
+			t.Fatal(e)
+		}
+		if exit == (windows.Filetime{}) {
+			return fmt.Sprintf("%d:live", c)
+		}
+		return fmt.Sprintf("%d:exit%+dms", c, time.Unix(0, exit.Nanoseconds()).Sub(exited).Milliseconds())
+	}
+	t.Logf("REAL %s at=%s after observed parent exit, helper=%s cmd=%s files=%v", label, time.Since(exited), code(worker), code(cmd), files)
+}
+func childOf(t *testing.T, pid uint32, name string) windows.Handle {
+	snap, e := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer windows.CloseHandle(snap)
+	var proc windows.ProcessEntry32
+	proc.Size = uint32(unsafe.Sizeof(proc))
+	for e = windows.Process32First(snap, &proc); e == nil; e = windows.Process32Next(snap, &proc) {
+		if proc.ParentProcessID == pid && strings.EqualFold(windows.UTF16ToString(proc.ExeFile[:]), name) {
+			h, e := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, proc.ProcessID)
+			if e != nil {
+				t.Fatal(e)
+			}
+			return h
+		}
+	}
+	return 0
 }
