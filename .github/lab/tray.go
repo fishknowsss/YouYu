@@ -35,12 +35,37 @@ var knownWindow = windows.NewCallback(func(h windows.HWND, v *ownWindows) uintpt
 	return 1
 })
 
-func menuQuit(t *testing.T, pid uint32) {
+func menuQuit(t *testing.T, pid uint32, main windows.HWND, observe bool) {
 	t.Helper()
 	var w = ownWindows{pid: pid}
 	if e := windows.EnumWindows(knownWindow, unsafe.Pointer(&w)); e != nil || w.app == 0 || w.menu != 0 {
 		t.Fatal("application menu host", w, e)
 	}
+	start := time.Now()
+	foreground := uiUser32.NewProc("GetForegroundWindow")
+	which := func() string {
+		hwnd, _, _ := foreground.Call()
+		switch windows.HWND(hwnd) {
+		case 0:
+			return "nil"
+		case main:
+			return "main"
+		case w.app:
+			return "app"
+		case w.menu:
+			return "menu"
+		}
+		var owner uint32
+		windows.GetWindowThreadProcessId(windows.HWND(hwnd), &owner)
+		if owner == pid {
+			return "other-app-window"
+		}
+		return "external"
+	}
+	note := func(label string) {
+		t.Logf("FOCUS %s after=%dms foreground=%s menuVisible=%v mainVisible=%v", label, time.Since(start).Milliseconds(), which(), windows.IsWindowVisible(w.menu), windows.IsWindowVisible(main))
+	}
+	note("pre")
 	hash := fnv.New32a()
 	hash.Write([]byte("youyu"))
 	// The application's registered Shell_NotifyIcon callback, not a system-wide input event.
@@ -71,6 +96,22 @@ func menuQuit(t *testing.T, pid uint32) {
 		t.Fatal("unexpected command", s)
 	}
 	t.Logf("MENU verified %d/%d 退出 YouYu", n, n)
+	note("presented")
+	if observe {
+		last := which()
+		for end := time.Now().Add(200 * time.Millisecond); time.Now().Before(end); {
+			time.Sleep(5 * time.Millisecond)
+			if which() != last {
+				note("changed")
+				last = which()
+			}
+			if !windows.IsWindowVisible(w.menu) {
+				note("dismissed-before-input")
+				t.Fatal("popup closed without input")
+			}
+		}
+		note("before-key")
+	}
 	sendKey := func(key uintptr) {
 		if ok, _, e := procPostMessageW.Call(uintptr(w.menu), 0x100, key, 0); ok == 0 {
 			t.Fatal(e)
@@ -80,6 +121,7 @@ func menuQuit(t *testing.T, pid uint32) {
 		for i := uintptr(0); i < n; i++ {
 			state, _, _ := uiUser32.NewProc("GetMenuState").Call(m, i, 0x400)
 			if uint32(state) == 0xffffffff {
+				note("menu-unavailable")
 				t.Fatal("menu unavailable")
 			}
 			if state&0x80 != 0 {
@@ -114,7 +156,7 @@ func menuQuit(t *testing.T, pid uint32) {
 func TestOrdinaryWindowsExit(t *testing.T) {
 	checkLab(t)
 	entry := filepath.Join(os.Getenv("YOUYU_TEST_APP_DIR"), "YouYu.exe")
-	for _, mode := range []string{"close-quit", "setup", "tray", "hidden-tray"} {
+	for _, mode := range []string{"tray-ready", "tray", "tray-observe"} {
 		t.Run(mode, func(t *testing.T) {
 			for i := 0; i < 12; i++ {
 				if !t.Run(fmt.Sprint(i), func(t *testing.T) {
@@ -192,8 +234,8 @@ func TestOrdinaryWindowsExit(t *testing.T) {
 					}
 					defer windows.CloseHandle(b)
 					t.Log("VISIBLE", mode, i, time.Since(started))
-					if i%2 == 1 {
-						time.Sleep(350 * time.Millisecond)
+					if mode == "tray-ready" {
+						time.Sleep(time.Second)
 					}
 					closed := time.Now()
 					if mode == "close-quit" || mode == "hidden-tray" {
@@ -213,8 +255,8 @@ func TestOrdinaryWindowsExit(t *testing.T) {
 						}
 					}
 					switch mode {
-					case "tray", "hidden-tray":
-						menuQuit(t, pid)
+					case "tray", "hidden-tray", "tray-ready", "tray-observe":
+						menuQuit(t, pid, target.window, mode == "tray-observe")
 					case "setup":
 						if err := exec.CommandContext(ctx, entry, QuitArgument).Run(); err != nil {
 							t.Fatal(err)

@@ -1,5 +1,5 @@
 name: Observe Windows exit and uninstall
-run-name: Exercise normal tray, window close and installer quit without an install fixture
+run-name: Compare immediate and settled tray actions and trace foreground changes
 on:
   push:
     branches: [fix/win-exit-lab-2410]
