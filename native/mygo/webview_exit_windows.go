@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -21,6 +22,12 @@ import (
 const webViewShutdownBudget = 10 * time.Second
 
 var webViewSession *install.WebViewSession
+
+// Accessed only by the MyGo UI thread.
+var browserShutdown struct {
+	start time.Time
+	ready bool
+}
 
 var (
 	exitKernel32          = windows.NewLazySystemDLL("kernel32.dll")
@@ -128,10 +135,19 @@ func init() {
 		if webViewSession == nil {
 			return
 		}
-		start := time.Now()
+		browserShutdown.ready = true
+		start := browserShutdown.start
+		if start.IsZero() {
+			start = time.Now()
+		}
 		err := webViewSession.Finish(start.Add(webViewShutdownBudget))
 		if err != nil {
-			log.Printf("WebView2 shutdown: %v", err)
+			var fileErr *os.PathError
+			if errors.As(err, &fileErr) {
+				log.Printf("WebView2 shutdown elapsed=%s busy=%t op=%s err=%v", time.Since(start), errors.Is(err, install.ErrWebViewBusy), fileErr.Op, fileErr.Err)
+			} else {
+				log.Printf("WebView2 shutdown elapsed=%s err=%v", time.Since(start), err)
+			}
 		}
 		if verifyWindow {
 			if closed := desktop.mainCloseAt.Load(); closed != nil {
@@ -148,14 +164,51 @@ var browserExits atomic.Uint64
 
 func watchBrowserShutdown() {
 	observer, ok := any(mygo.App).(interface{ WatchBrowserExit(func(uint32)) func() })
-	if !ok {
-		return
+	var off func()
+	if ok {
+		off = observer.WatchBrowserExit(func(pid uint32) {
+			browserExits.Add(1)
+			webViewSession.BrowserExited(pid)
+		})
 	}
-	off := observer.WatchBrowserExit(func(pid uint32) {
-		browserExits.Add(1)
-		webViewSession.BrowserExited(pid)
+	mygo.App.OnWillQuit(func(e *mygo.QuitEvent) {
+		if browserShutdown.ready {
+			return
+		}
+		if !browserShutdown.start.IsZero() {
+			e.PreventDefault()
+			return
+		}
+		if off != nil {
+			off()
+		}
+		browserShutdown.start = time.Now()
+		drained := webViewSession.Drain(browserShutdown.start.Add(webViewShutdownBudget))
+		select {
+		case <-drained:
+			browserShutdown.ready = true
+		default:
+			e.PreventDefault()
+			go resumeAfterBrowserExit(drained)
+		}
 	})
-	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { off() })
+}
+
+func resumeAfterBrowserExit(drained <-chan struct{}) {
+	<-drained
+	mygo.RunOnMain(func() {
+		// A direct WM_QUIT may have reached OnQuit during the wait.
+		if browserShutdown.ready {
+			return
+		}
+		browserShutdown.ready = true
+		// MyGo clears its relaunch flag when WillQuit is deferred.
+		if core.relaunch.Load() {
+			mygo.App.Relaunch()
+		} else {
+			mygo.App.Quit()
+		}
+	})
 }
 
 func captureBrowserShutdown() {
