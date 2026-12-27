@@ -45,6 +45,9 @@ func (s *Service) ruleConfiguration(st AppSettings, running bool) (ruleConfigura
 		}
 	}
 	in := MihomoConfigInput{Mode: st.Mode, SubscriptionURL: st.EffectiveSourceKey(), RuleProfile: st.RuleProfile, AdBlockEnabled: st.AdBlockEnabled, UserRules: st.UserRules}
+	if st.automaticFavorites() {
+		in.FavoriteNodes = st.FavoriteNodes
+	}
 	var body []byte
 	var err error
 	if p := st.ActiveSubscription(); p != nil {
@@ -105,6 +108,14 @@ func (cfg ruleConfiguration) offlineGroups(st AppSettings, nodes []ProxyNode) ma
 	}
 	if st.RuleProfile != "ruleset" {
 		return groups
+	}
+	if media, backup := groups[mediaSelector], groups[mediaBackup]; media.Hidden && backup.Hidden && MatchNodeRegion(current).Code == "JP" {
+		media.Now = mediaBackup
+		groups[mediaSelector] = media
+		if len(backup.All) == 1 {
+			backup.Now = backup.All[0]
+			groups[mediaBackup] = backup
+		}
 	}
 	for _, r := range cfg.Rules {
 		selector, ok := strings.CutPrefix(r, "RULE-SET,OpenAI,")

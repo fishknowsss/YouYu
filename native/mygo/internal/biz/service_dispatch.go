@@ -156,7 +156,7 @@ func (s *Service) snapshotFor(ctx context.Context, read catalogRead, groups map[
 		s.stateMu.Unlock()
 		if changed {
 			if !direct {
-				s.queueAIRoute()
+				s.queueServiceRoutes()
 			}
 			s.notifyDesktop()
 		}
@@ -1450,9 +1450,12 @@ func (s *Service) executeSettingsPlanLocked(ctx context.Context, plan *settingsP
 			}
 			var sample selectionSample
 			change, sample = s.beforeSwitch(ctx, target, plan.next.CloseConnectionsOnNodeSwitch)
-			err = s.mihomo.applySelection(ctx, plan.next, sample)
+			_, err = s.mihomo.applySelection(ctx, plan.next, sample)
 			if err == nil {
-				undo.push(func(rbCtx context.Context) error { return s.mihomo.applySelection(rbCtx, plan.prev, nil) })
+				undo.push(func(rbCtx context.Context) error {
+					_, err := s.mihomo.applySelection(rbCtx, plan.prev, nil)
+					return err
+				})
 			}
 		}
 		if err == nil && plan.diff.aiRoute {

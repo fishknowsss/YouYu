@@ -57,7 +57,7 @@ func (change *routeSwitch) affectedIDs(after map[string]mihomoProxyItem) []strin
 	}
 	root, _, _ := findSelector(change.before)
 	changed := make(map[string]string)
-	for _, name := range []string{root, "GLOBAL", "Final", aiGroupName, aiSelectorAlias} {
+	for _, name := range []string{root, "GLOBAL", "Final", aiGroupName, aiSelectorAlias, mediaSelector} {
 		from, to := routeLeaf(change.before, name), routeLeaf(after, name)
 		if from != "" && to != "" && from != to {
 			changed[name] = to
@@ -113,11 +113,11 @@ func (s *Service) finishSwitch(ctx context.Context, change *routeSwitch, groups 
 			return
 		}
 	}
-	aiChanged, err := s.mihomo.syncAIRoute(ctx, groups, node, settings)
+	routesChanged, err := s.mihomo.syncServiceRoutes(ctx, groups, node, settings)
 	if err != nil && ctx.Err() == nil {
-		s.recordBackgroundLog("同步 AI 出口", err)
+		s.recordBackgroundLog("同步分流出口", err)
 	}
-	if !changed && !aiChanged {
+	if !changed && !routesChanged {
 		return
 	}
 	s.clearNetworkOverview()

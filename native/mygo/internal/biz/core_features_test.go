@@ -88,8 +88,8 @@ func TestRulesetEdgeMirrorAndFallback(t *testing.T) {
 
 	// buildRuleProviders points OpenAI/China to fallback URL and others to edge URL with format=mrs.
 	providers := buildRuleProviders(SelectorName, fallback, true)
-	if len(providers) != 19 {
-		t.Fatalf("expected 19 providers with adBlockEnabled=true, got %d", len(providers))
+	if len(providers) != len(ruleSetDefs) {
+		t.Fatalf("expected all providers with adBlockEnabled=true, got %d", len(providers))
 	}
 	openAIProv := providers["OpenAI"].(map[string]any)
 	if openAIProv["url"].(string) != fallbackSrv.URL+"/geosite/openai.mrs" || openAIProv["format"] != "mrs" || openAIProv["behavior"] != "domain" {
@@ -106,8 +106,8 @@ func TestRulesetEdgeMirrorAndFallback(t *testing.T) {
 		t.Fatalf("Google provider URL = %q", got)
 	}
 	noAdProviders := buildRuleProviders(SelectorName, fallback, false)
-	if _, hasAd := noAdProviders["Advertising"]; hasAd || len(noAdProviders) != 18 {
-		t.Fatalf("expected 18 providers without Advertising when adBlockEnabled=false, got %d", len(noAdProviders))
+	if _, hasAd := noAdProviders["Advertising"]; hasAd || len(noAdProviders) != len(ruleSetDefs)-1 {
+		t.Fatalf("expected all other providers without Advertising when adBlockEnabled=false, got %d", len(noAdProviders))
 	}
 
 	// Proxy fallback when both edge and direct fallback fail.

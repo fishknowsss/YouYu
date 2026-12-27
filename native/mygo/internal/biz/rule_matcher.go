@@ -31,6 +31,10 @@ var offlineRuleSetDomainHints = map[string][]string{
 		"makersuite.google.com", "deepmind.com", "deepmind.google", "bard.google.com",
 		"labs.google", "flow.google.com", "notebooklm.google.com", "alkalimakersuite-pa.clients6.google.com",
 	},
+	"AI-Global": {
+		"cursor.com", "cursor.sh", "cursorapi.com", "githubcopilot.com", "copilot.microsoft.com",
+		"antigravity.google", "antigravity.google.com", "notebooklm.google", "grok.com",
+	},
 	"Telegram": {
 		"telegram.org", "t.me", "tdesktop.com", "telegra.ph", "telesco.pe", "telegram.me",
 	},
@@ -248,7 +252,14 @@ func (s *Service) testRuleMatch(ctx context.Context, in RuleMatchInput) (RuleMat
 	}
 	var groups map[string]mihomoProxyItem
 	if running {
-		groups, _ = s.mihomo.readGroups(ctx)
+		// Only live choices are needed here. Avoid retransmitting every member
+		// of every group for a single rule lookup.
+		state, err := s.mihomo.readDesktopCatalog(ctx, "&state=1", false)
+		if err == nil {
+			groups = state.Groups
+		} else if ctx.Err() == nil {
+			groups, _ = s.mihomo.readGroups(ctx)
+		}
 	}
 	live := len(groups) > 0
 	if !live {
@@ -267,6 +278,34 @@ func (s *Service) testRuleMatch(ctx context.Context, in RuleMatchInput) (RuleMat
 		if st.RuleProfile == "subscription" {
 			subscriptionStart = len(buildManagedRules(SelectorName, nil, st.UserRules...)) - 1
 		}
+		// Category matches are used by the intersection and the following
+		// service rules. Decode each local provider only once per query.
+		type lookup struct {
+			name      string
+			noResolve bool
+		}
+		hits := map[lookup]bool{}
+		matches := func(name string, noResolve bool) bool {
+			key := lookup{name, noResolve}
+			if hit, ok := hits[key]; ok {
+				return hit
+			}
+			provider, exists := cfg.Providers[name]
+			hit, known := false, false
+			if exists {
+				hit, known = query.providerMatches(ctx, s.mihomo.workDir(), provider, noResolve)
+			}
+			if !known {
+				if uncertain == "" {
+					uncertain = "部分规则集缺失、损坏或需要解析目标地址"
+				}
+				if st.RuleProfile == "ruleset" {
+					hit = matchOfflineRuleSet(name, host, addr, isIP)
+				}
+			}
+			hits[key] = hit
+			return hit
+		}
 		for i, line := range cfg.Rules {
 			if err := ctx.Err(); err != nil {
 				return RuleMatchResult{}, err
@@ -281,20 +320,15 @@ func (s *Service) testRuleMatch(ctx context.Context, in RuleMatchInput) (RuleMat
 					name = strings.TrimSpace(name)
 					target, flags, _ := strings.Cut(params, ",")
 					target = strings.TrimSpace(target)
-					provider, exists := cfg.Providers[name]
-					known := false
-					if exists {
-						hit, known = query.providerMatches(ctx, s.mihomo.workDir(), provider, strings.Contains(flags, "no-resolve"))
-					}
-					if !known {
-						if uncertain == "" {
-							uncertain = "部分规则集缺失、损坏或需要解析目标地址"
-						}
-						if st.RuleProfile == "ruleset" {
-							hit = matchOfflineRuleSet(name, host, addr, isIP)
-						}
-					}
+					hit = matches(name, strings.Contains(flags, "no-resolve"))
 					kind, payload, policy = "RULE-SET", name, target
+				case "AND":
+					if st.RuleProfile == "ruleset" && line == domesticCategoryRule {
+						hit = (matches("AI-Global", false) || matches("Media", false)) && matches("China", false)
+						kind, payload, policy = "RULE-SET", "China", "DIRECT"
+					} else if uncertain == "" {
+						uncertain = "部分前置规则需要实际连接信息"
+					}
 				case "IP-CIDR", "IP-CIDR6":
 					if !isIP && !strings.Contains(rest, ",no-resolve") && uncertain == "" {
 						uncertain = "未进行在线域名解析"
@@ -375,6 +409,16 @@ func (s *Service) testRuleMatch(ctx context.Context, in RuleMatchInput) (RuleMat
 		result.Note = "分流路径不代表服务可用性"
 		if !live {
 			result.Note = "备用出口取决于节点地区和实际可用候选"
+		}
+	}
+	mediaMatch := result.Source == "ruleset" && result.RulePayload == "Media" ||
+		result.Source == "builtin" && result.RuleType == "DOMAIN-SUFFIX" && slices.Contains(mediaCoreDomains, result.RulePayload)
+	if st.RuleProfile == "ruleset" && mediaMatch {
+		switch {
+		case MatchNodeRegion(result.ResolvedNode).Code == "JP":
+			result.Note = "当前仍走日本节点，请检查其他地区的可用节点"
+		case slices.Contains(result.Chain, mediaBackup):
+			result.Note = "日本主节点保持不变，此类网站使用其他地区的节点"
 		}
 	}
 	if uncertain != "" {

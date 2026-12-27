@@ -447,8 +447,8 @@ func (s *Service) publishSample(stats controllerStats, node string) {
 	}
 	// Drift may persist after a timed-out PUT. Verify it on every existing
 	// sample rather than only the first sample observing a new node.
-	if s.favoriteDrift(node) || node != "DIRECT" && s.needsAISync(stats.Selected, node) {
-		s.queueAIRoute()
+	if s.favoriteDrift(node) || node != "DIRECT" && s.needsServiceSync(stats.Selected, node) {
+		s.queueServiceRoutes()
 	}
 	if stats.FailedAt != 0 && stats.FailedGroup == releaseGroup {
 		go s.recoverReleaseDial(stats, node)
@@ -503,7 +503,7 @@ func (s *Service) invalidateNetwork(all bool) {
 	s.stateMu.Unlock()
 }
 
-func (s *Service) queueAIRoute() {
+func (s *Service) queueServiceRoutes() {
 	if !s.routeSyncing.CompareAndSwap(false, true) {
 		return
 	}
@@ -543,10 +543,11 @@ func (s *Service) queueAIRoute() {
 				s.notifyDesktop()
 			}
 		}
-		changed, err := s.mihomo.syncAIRoute(ctx, groups, "", st)
+		changed, err := s.mihomo.syncServiceRoutes(ctx, groups, "", st)
 		if err != nil && !errors.Is(err, context.Canceled) {
-			s.recordBackgroundLog("同步 AI 出口", err)
-		} else if changed {
+			s.recordBackgroundLog("同步分流出口", err)
+		}
+		if changed {
 			s.tests.reset(false)
 			s.notifyDesktop()
 		}

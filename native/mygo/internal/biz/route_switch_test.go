@@ -240,7 +240,7 @@ func TestSnapshotRouteChangeRetriesFailedAISync(t *testing.T) {
 		t.Fatal("unchanged sample did not retry failed AI sync", writes.Load())
 	}
 	s.lifecycleMu.Lock()
-	s.queueAIRoute()
+	s.queueServiceRoutes()
 	hk.Store(false)
 	s.lifecycleMu.Unlock()
 	wait()
