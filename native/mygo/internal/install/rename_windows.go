@@ -12,10 +12,27 @@ import (
 
 // Retry transient sharing/access denials caused by Defender, Explorer, or winding-down WebView2 processes.
 func renamePath(oldPath, newPath string) error {
+	return retryRename(func() error { return os.Rename(oldPath, newPath) })
+}
+
+// A rollback must never replace a new installation or an unrelated file.
+func moveUninstallPath(from, to string) error {
+	source, err := windows.UTF16PtrFromString(from)
+	if err != nil {
+		return err
+	}
+	target, err := windows.UTF16PtrFromString(to)
+	if err != nil {
+		return err
+	}
+	return retryRename(func() error { return windows.MoveFile(source, target) })
+}
+
+func retryRename(move func() error) error {
 	deadline := time.Now().Add(8 * time.Second)
 	delay := 80 * time.Millisecond
 	for {
-		err := os.Rename(oldPath, newPath)
+		err := move()
 		if err == nil {
 			return nil
 		}

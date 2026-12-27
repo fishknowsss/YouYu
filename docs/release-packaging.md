@@ -24,7 +24,7 @@
 - 可执行 `npm run test:update:archive -- 2.4.5 2.4.6` 用本地两套完整归档和一次性密钥演练构建、签名、重建、回环中断续传与异常基底回退，不安装或发布。发布和站点部署后，执行 `npm run release:verify:remote -- --site` 再核验签署的两个补丁来源，包含实际断点请求的 206、范围与内容。官网仅对补丁路径优先运行 Worker，静态绑定不返回文件长度时，按已签署文件名中的长度流式返回请求区间。
 
 ## CI 与环境
-- `Validate`（`plan` + 并行 `checks` + 双端 3 路并行原生验证 `core`/`window`/`dist`）：`ubuntu-latest` 并发跑静态检查/Vitest/官网/Worker，并按变更路径判定是否跳过原生桌面任务（仅改 `docs/`、`site/`、`cloudflare/` 或根目录 `*.md` 时跳过；凡含 `package.json` 或代码变更必跑全量双端）；双端各分 `core`（vet/内核校验/竞态/载荷/安装周期与 Windows PowerShell 边界）、`window`（实窗/休眠/产品验收）、`dist`（分发打包与安装/挂载回退及 Mac 隧道身份核验）三路并发。
+- `Validate`（`plan` + 并行 `checks` + 双端 3 路并行原生验证 `core`/`window`/`dist`）：`ubuntu-latest` 并发跑静态检查/Vitest/官网/Worker，并按变更路径判定是否跳过原生桌面任务（仅改 `docs/`、`site/`、`cloudflare/` 或根目录 `*.md` 时跳过；凡含 `package.json` 或代码变更必跑全量双端）；双端各分 `core`（vet/内核校验/竞态/载荷/安装周期与 Windows 原生卸载边界）、`window`（实窗/休眠/产品验收）、`dist`（分发打包与安装/挂载回退及 Mac 隧道身份核验）三路并发。
 - 仅 Validate 复用内核。缓存按系统、架构、Go 版本、依赖、清单、补丁、构建脚本及源码归档工具精确匹配。命中后仍执行网络预检、`validate:mihomo` 和对应源码的回环测试。本地与 Validate 的前端/平台辅助组件按输入 SHA256 在 `.cache/build-cache` 增量复用；正式构建工作流关闭所有跨任务与本地缓存。
 - 正式构建和签名任务关闭 Actions 的 Go 与 npm 缓存，不读取 Validate 产物。双端从标签源码独立构建内核，安装与回退检查通过后才上传。
 - `Build Desktop`（push `v*.*.*` 触发）：`ready` 核对 tag 与 `main` 提交一致后，双端干净 `build` 与无密钥 `validate-gate`（等待同提交 `Validate` 在 `main` 通过）并行运行；仅两者全绿后 `assemble` 才进入 `desktop-update` 环境使用 `YOUYU_UPDATE_PRIVATE_KEY` 签署更新描述并封存 `release/`。
@@ -32,6 +32,11 @@
 - GitHub Environment 策略：`mac-arm64`、`windows-x64`、`desktop-update` 匹配 `v2.*` 标签；`desktop-release` 匹配 `main` 与 `v2.*` 标签。
 - 手动触发 `Validate` 时固定执行双端全量验证。Mac 窗口任务依次补验明暗外观、独立休眠、4096 节点及完整产品检查（含原产品服务用例和临时安装回退）。单项失败继续收集后续结果，整项仍失败。
 - `Check Mac TUN`：仅在需要真实提权验证 macOS XPC/TUN 路由时从 `main` 手动触发一次性托管 Mac。
+
+## Windows 卸载验收
+
+- 2.4.9 起客户端卸载不调用 PowerShell。保留构建时的 Authenticode 检查。固定使用系统目录的 CMD，在用户私有目录启动辅助程序并等待退出。不要把用户路径插入命令，不递归删除助手目录。
+- Validate 的 Windows core 覆盖映像替换、中止、提交和特殊路径。分发检查继续验证受限令牌下的安装、失败回退和卸载。变更卸载流程时，在一次性托管 Windows 另用正式图形映像核对取消、保留和清除，确认快捷方式、卸载登记、临时文件与控制台可见性。
 
 ## 依赖审查
 

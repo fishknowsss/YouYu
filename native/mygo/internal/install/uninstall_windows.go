@@ -35,6 +35,7 @@ type uninstallDialog struct {
 	mu        sync.Mutex
 	stageText string
 	lastErr   error
+	retired   bool
 }
 
 var activeUninstall *uninstallDialog
@@ -165,7 +166,7 @@ func (d *uninstallDialog) startUninstall() {
 		committed, err := executeUninstall(context.Background(), d.loc, clearData, postProgress)
 		d.mu.Lock()
 		d.lastErr = err
-		d.committed = committed
+		d.retired = committed
 		d.mu.Unlock()
 		_, _, _ = procPostMessageW.Call(uintptr(d.host.hwnd), wmUninstallDone, 0, 0)
 	}()
@@ -188,7 +189,8 @@ func (d *uninstallDialog) onProgressMessage(pct int) {
 func (d *uninstallDialog) onDoneMessage() {
 	d.mu.Lock()
 	err := d.lastErr
-	committed := d.committed
+	committed := d.retired
+	d.committed = committed
 	d.mu.Unlock()
 
 	if err == nil {
@@ -246,6 +248,11 @@ func (d *uninstallDialog) onDoneMessage() {
 	d.host.state.PrimaryEnabled = true
 	d.host.state.SecondaryEnabled = true
 	d.host.state.DefaultAction = hitSecondary
+	if errors.Is(err, errRollbackIncomplete) {
+		d.host.state.Subtitle = "个人数据已保留。请重新安装 YouYu 后再卸载。"
+		d.host.state.PrimaryEnabled = false
+		d.host.state.PrimaryLabel = ""
+	}
 	d.host.ensureAnimationTimer()
 	d.host.invalidate()
 }
@@ -393,6 +400,8 @@ func removeLegacyRunValues(exe string) error {
 	return errors.Join(errs...)
 }
 
+var errRollbackIncomplete = errors.New("未能完整恢复安装")
+
 func (w windowsLocation) remove() error {
 	_, err := w.removeWithProgress(nil, nil)
 	return err
@@ -422,6 +431,11 @@ func (w windowsLocation) removeWithProgress(progress func(int, string), afterRet
 	}
 	report(36, "正在准备安全卸载...")
 	parent := filepath.Dir(w.dir)
+	original, err := openCleanupFile(w.exe(), windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE)
+	if err != nil {
+		return false, errCleanupIdentity
+	}
+	defer original.Close()
 	stage, err := newCleanupStage(parent)
 	if err != nil {
 		return false, errors.New("无法创建安全的卸载目录，请检查文件权限后重试")
@@ -429,7 +443,6 @@ func (w windowsLocation) removeWithProgress(progress func(int, string), afterRet
 	image := filepath.Join(stage, "YouYu.exe")
 	defer func() {
 		if !committed {
-			_ = removeFileWithRetry(filepath.Join(stage, "cleanup.exe"))
 			_ = os.Remove(stage)
 		}
 	}()
@@ -453,22 +466,30 @@ func (w windowsLocation) removeWithProgress(progress func(int, string), afterRet
 	moved, retiredDir := false, false
 	rollback := func(reason error) (bool, error) {
 		if retiredDir {
-			if e := renamePath(retired, w.dir); e != nil {
-				return false, errors.Join(reason, errors.New("未能还原安装目录，请重新安装 YouYu。个人数据已保留"))
+			if e := moveUninstallPath(retired, w.dir); e != nil {
+				return false, errors.Join(reason, errRollbackIncomplete)
 			}
 		}
 		if moved {
-			if e := renamePath(image, w.exe()); e != nil {
-				return false, errors.Join(reason, errors.New("未能还原主程序，请重新安装 YouYu。个人数据已保留"))
+			checked, e := checkStagedImage(original, image, 0)
+			if e != nil {
+				return false, errors.Join(reason, errRollbackIncomplete)
+			}
+			defer checked.Close()
+			if e := moveUninstallPath(image, w.exe()); e != nil {
+				return false, errors.Join(reason, errRollbackIncomplete)
 			}
 		}
-		return false, errors.Join(reason, w.register(installed.Version), restoreLinks(links))
+		if e := errors.Join(w.writeRegistration(installed.Version, true), restoreLinks(links)); e != nil {
+			return false, errors.Join(reason, errRollbackIncomplete)
+		}
+		return false, reason
 	}
-	if err = renamePath(w.exe(), image); err != nil {
+	if err = moveUninstallPath(w.exe(), image); err != nil {
 		return rollback(describeDirLockError(w.dir, "安装目录被占用，请退出 YouYu 后重试"))
 	}
 	moved = true
-	if err = renamePath(w.dir, retired); err != nil {
+	if err = moveUninstallPath(w.dir, retired); err != nil {
 		return rollback(describeDirLockError(w.dir, "安装目录被占用，请退出 YouYu 后重试"))
 	}
 	retiredDir = true

@@ -2,6 +2,7 @@ package install
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,7 +25,7 @@ const (
 	cleanupPrefix   = ".youyu-uninstall-"
 	// START must wait even for the GUI subsystem build. Only a freshly generated
 	// ASCII leaf reaches CMD. The working directory itself is never expanded.
-	cleanupLine = `cmd.exe /d /q /e:on /v:off /s /c "start "" /b /wait .\cleanup.exe ` + CleanupArgument + ` & if not exist .\cleanup.exe\ (del .\cleanup.exe) & cd .. && rd .\%YOUYU_STAGE%"`
+	cleanupLine = `cmd.exe /d /q /e:on /v:off /s /c "start "" /b /wait .\cleanup.exe ` + CleanupArgument + ` & (for /l %i in (1,1,8) do if exist .\cleanup.exe if not exist .\cleanup.exe\ del .\cleanup.exe) & cd .. && rd .\%YOUYU_STAGE%"`
 )
 
 var errCleanupIdentity = errors.New("无法确认卸载文件归属，已停止清理")
@@ -105,7 +106,7 @@ func openCleanupFile(path string, access, share uint32) (*os.File, error) {
 	return os.NewFile(uintptr(h), path), nil
 }
 
-func copyCleanupHelper(owner, helper string) (*os.File, error) {
+func copyCleanupHelper(owner, helper string) (guard *os.File, failure error) {
 	src, err := openCleanupFile(owner, windows.GENERIC_READ, windows.FILE_SHARE_READ)
 	if err != nil {
 		return nil, err
@@ -115,6 +116,16 @@ func copyCleanupHelper(owner, helper string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	created, err := dst.Stat()
+	if err != nil {
+		dst.Close()
+		return nil, err
+	}
+	defer func() {
+		if failure != nil {
+			discardHelper(helper, created)
+		}
+	}()
 	digest := sha256.New()
 	_, writeErr := io.Copy(io.MultiWriter(dst, digest), src)
 	if err = errors.Join(writeErr, dst.Close()); err != nil {
@@ -125,11 +136,35 @@ func copyCleanupHelper(owner, helper string) (*os.File, error) {
 		return nil, err
 	}
 	copyHash := sha256.New()
-	if _, err = io.Copy(copyHash, lock); err != nil || string(copyHash.Sum(nil)) != string(digest.Sum(nil)) {
+	info, statErr := lock.Stat()
+	if _, err = io.Copy(copyHash, lock); err != nil || statErr != nil || !os.SameFile(created, info) || !bytes.Equal(copyHash.Sum(nil), digest.Sum(nil)) {
 		lock.Close()
 		return nil, errCleanupIdentity
 	}
 	return lock, nil
+}
+
+func discardHelper(path string, created os.FileInfo) {
+	if info, e := os.Lstat(path); e == nil && !isReparsePoint(path, info) && os.SameFile(created, info) {
+		_ = removeFileWithRetry(path)
+	}
+}
+
+func pinCleanupStage(stage string) (windows.Handle, error) {
+	ptr, err := windows.UTF16PtrFromString(stage)
+	if err != nil {
+		return 0, err
+	}
+	h, err := windows.CreateFile(ptr, windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return 0, err
+	}
+	var info windows.ByHandleFileInformation
+	if windows.GetFileInformationByHandle(h, &info) != nil || info.FileAttributes&(windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_REPARSE_POINT) != windows.FILE_ATTRIBUTE_DIRECTORY {
+		windows.CloseHandle(h)
+		return 0, errCleanupIdentity
+	}
+	return h, nil
 }
 
 type cleanupJob struct {
@@ -200,6 +235,11 @@ func startCleanup(cmd *exec.Cmd) (*cleanupJob, error) {
 }
 
 func prepareCleanup(stage string) (*cleanupJob, error) {
+	pin, err := pinCleanupStage(stage)
+	if err != nil {
+		return nil, errCleanupIdentity
+	}
+	defer windows.CloseHandle(pin)
 	cmd, err := cleanupCommand(stage)
 	if err != nil {
 		return nil, err
@@ -213,13 +253,21 @@ func prepareCleanup(stage string) (*cleanupJob, error) {
 	if err != nil {
 		return nil, errors.New("无法准备卸载助手，请检查文件权限和剩余空间后重试")
 	}
+	created, err := lock.Stat()
+	if err != nil {
+		lock.Close()
+		return nil, errCleanupIdentity
+	}
 	j, err := startCleanup(cmd)
 	if err == nil {
 		err = j.expect("ready", 10*time.Second)
 	}
 	lock.Close()
-	if err != nil && j != nil {
-		j.abort()
+	if err != nil {
+		if j != nil {
+			j.abort()
+		}
+		discardHelper(helper, created)
 	}
 	return j, err
 }

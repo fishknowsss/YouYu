@@ -23,6 +23,10 @@ func TestRetiringMappedImage(t *testing.T) {
 		if err != nil || !strings.Contains(parent, "TestRetiringMappedImage") || !strings.EqualFold(self, filepath.Join(parent, "YouYu", "YouYu.exe")) {
 			t.Fatal("unexpected fixture")
 		}
+		if mode == "rollback" {
+			testUninstallRollback(t, parent)
+			return
+		}
 		stage, err := newCleanupStage(parent)
 		if err != nil {
 			t.Fatal(err)
@@ -78,7 +82,7 @@ func TestRetiringMappedImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"commit", "abort", "cancel", "substitute"} {
+	for _, mode := range []string{"commit", "abort", "cancel", "substitute", "rollback"} {
 		t.Run(mode, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "中文 & ! %TEMP% (1)")
 			if err := os.MkdirAll(filepath.Join(root, "YouYu"), 0700); err != nil {
@@ -124,13 +128,70 @@ func TestRetiringMappedImage(t *testing.T) {
 				}
 				time.Sleep(25 * time.Millisecond)
 			}
-			if mode == "abort" || mode == "substitute" {
+			if mode == "abort" || mode == "substitute" || mode == "rollback" {
 				if got, err := os.ReadFile(path); err != nil || !bytes.Equal(data, got) {
 					t.Fatal("owner lost")
 				}
 			}
 		})
 	}
+}
+
+func testUninstallRollback(t *testing.T, root string) {
+	w := tempLocation(t)
+	w.dir = filepath.Join(root, "YouYu")
+	w.link = filepath.Join(root, "menu.lnk")
+	w.desktopLink = filepath.Join(root, "desktop.lnk")
+	w.wantDesktop = true
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	other := filepath.Join(root, "other", "YouYu.exe")
+	must(os.Mkdir(filepath.Dir(other), 0700))
+	must(os.WriteFile(other, []byte("other"), 0600))
+	must(os.Mkdir(filepath.Join(w.dir, "resources"), 0700))
+	digest := strings.Repeat("1", 64)
+	meta := `{"schema":2,"name":"YouYu","version":"2.4.8","target":"windows-x64","coreSha256":"` + digest + `","sourceSha256":"` + digest + `"}`
+	must(os.WriteFile(filepath.Join(w.dir, "resources", "YouYu.json"), []byte(meta), 0600))
+	must(w.register("2.4.8"))
+	defer w.removeOwnedShortcut(w.desktopLink)
+	want, err := os.ReadFile(w.desktopLink)
+	must(err)
+	var collision string
+	done, err := w.removeWithProgress(func(pct int, _ string) {
+		if pct != 66 {
+			return
+		}
+		stages, e := filepath.Glob(filepath.Join(root, cleanupPrefix+"*"))
+		must(e)
+		if len(stages) != 1 {
+			t.Fatal("missing stage")
+		}
+		collision = filepath.Join(stages[0], "files")
+		must(os.WriteFile(collision, []byte("preserve"), 0600))
+		_, e = shortcut(w.link, other)
+		must(e)
+	}, func(string) error { t.Fatal("unexpected data cleanup"); return nil })
+	if done || err == nil || errors.Is(err, errRollbackIncomplete) || collision == "" {
+		t.Fatal("expected rollback", err)
+	}
+	if ok, e := w.ownsRegistration(); !ok || e != nil {
+		t.Fatal("registration lost", e)
+	}
+	if target, e := shortcut(w.link, ""); e != nil || !samePath(target, other) {
+		t.Fatal("unrelated link changed", e)
+	}
+	if got, e := os.ReadFile(w.desktopLink); e != nil || !bytes.Equal(got, want) {
+		t.Fatal("desktop link lost", e)
+	}
+	if got, e := os.ReadFile(collision); e != nil || string(got) != "preserve" {
+		t.Fatal("collision overwritten", e)
+	}
+	must(os.Remove(collision))
+	must(os.Remove(filepath.Dir(collision)))
 }
 
 func TestCleanupIsolation(t *testing.T) {

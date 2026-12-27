@@ -155,11 +155,18 @@ func (w windowsLocation) register(version string) error {
 			_, _ = shortcut(w.desktopLink, w.exe())
 		}
 	}
-	k, _, err := registry.CreateKey(registry.CURRENT_USER, w.key, registry.SET_VALUE)
+	return w.writeRegistration(version, false)
+}
+
+func (w windowsLocation) writeRegistration(version string, restore bool) error {
+	k, existed, err := registry.CreateKey(registry.CURRENT_USER, w.key, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
 	defer k.Close()
+	if restore && existed {
+		return errors.New("卸载登记已发生变化，已保留新登记")
+	}
 	if err = k.SetStringValue("InstallLocation", w.dir); err != nil {
 		return err
 	}
