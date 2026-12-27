@@ -10,13 +10,13 @@ import { buildDesktopWeb } from '../native/mygo/product/runtime.mjs';
 // Compile independent inputs while this platform's runtime job builds the core.
 async function prepare(lane) {
   const dir = mkdtempSync(join(tmpdir(), 'youyu-prepare-'));
-  const build = (...args) => promisify(execFile)('go', ['-C', 'native/mygo', 'build', ...args, './...']);
+  const compile = (...args) => promisify(execFile)('go', ['-C', 'native/mygo', ...args, './...']);
   try {
     const results = await Promise.allSettled([
       buildDesktopWeb(dir, false, lane === 'dist'),
       (async () => {
-        await build();
-        if (lane === 'core') await build('-race');
+        await compile('build');
+        if (lane === 'core') await compile('test', '-c', '-race', '-o', dir);
       })(),
       (async () => {
         if (process.platform === 'darwin') buildPlatform(join(dir, 'youyu-platform'), true);

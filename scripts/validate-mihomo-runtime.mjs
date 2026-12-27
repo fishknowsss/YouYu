@@ -188,8 +188,8 @@ try {
     ['test', '-mod=readonly', '-tags=integration', '-c', '-o', join(work, 'integration.test'), '.'],
     options
   );
-  // A runtime hit still needs the loopback tests normally run during compilation.
-  if (cachedSource)
+  // Both warm and fresh Validate jobs test the exact sources sent with the binary.
+  if (cachedSource || process.env.GITHUB_WORKFLOW === 'Validate')
     execFileSync(
       'go',
       [
