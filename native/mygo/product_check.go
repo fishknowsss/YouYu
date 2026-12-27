@@ -758,6 +758,22 @@ return text.width>0 && text.left>=box.left-1 && text.right<=box.right+1 && chip.
 		if err := until(alignedHeader); err != nil {
 			return fmt.Errorf("%s header alignment or clipped controls: %w", label, err)
 		}
+		if label == "节点" || label == "测试" {
+			if err := until(`
+await document.fonts.ready;
+const offsets=[];
+for(const b of document.querySelectorAll('.main-surface .header-actions button')){
+  if(!b.offsetHeight || !/[一-鿿]/.test(b.textContent) || b.childElementCount)continue;
+  const box=b.getBoundingClientRect(), range=document.createRange();
+  range.selectNodeContents(b);
+  const text=range.getBoundingClientRect();
+  if(text.height<=0 || text.top<box.top-1 || text.bottom>box.bottom+1)return false;
+  offsets.push((text.top+text.bottom-box.top-box.bottom)/2);
+}
+return offsets.length>=2 && Math.max(...offsets)-Math.min(...offsets)<=1;`); err != nil {
+				return fmt.Errorf("%s text baselines differ between adjacent actions: %w", label, err)
+			}
+		}
 		if err := capture(label); err != nil {
 			return err
 		}

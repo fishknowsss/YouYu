@@ -24,13 +24,14 @@
 - 可执行 `npm run test:update:archive -- 2.4.5 2.4.6` 用本地两套完整归档和一次性密钥演练构建、签名、重建、回环中断续传与异常基底回退，不安装或发布。发布和站点部署后，执行 `npm run release:verify:remote -- --site` 再核验签署的两个补丁来源，包含实际断点请求的 206、范围与内容。官网仅对补丁路径优先运行 Worker，静态绑定不返回文件长度时，按已签署文件名中的长度流式返回请求区间。
 
 ## CI 与环境
-- `Validate`（`plan` + 并行 `checks` + 双端 3 路并行原生验证 `core`/`window`/`dist`）：`ubuntu-latest` 并发跑静态检查/Vitest/官网/Worker，并按变更路径判定是否跳过原生桌面任务（仅改 `docs/`、`site/`、`cloudflare/` 或根目录 `*.md` 时跳过；凡含 `package.json` 或代码变更必跑全量双端）；双端各分 `core`（vet/内核校验/竞态/载荷/安装周期与 Windows 原生卸载边界）、`window`（实窗/休眠/产品验收）、`dist`（分发打包与安装/挂载回退及 Mac 隧道身份核验）三路并发。
+- `Validate` 的 `plan` 与 `checks` 同时启动。只改 `docs/`、`site/`、`cloudflare/` 或根目录 Markdown 时只跑通用检查，手动触发始终全量。通用检查包括干净安装、完整 npm 公告审计、生成文件比对、类型、lint、格式、Vitest 和两个 Worker 的类型、测试与试构建。每个检查进程池最多三个任务。用 `npm run site:build && node scripts/capture-site-screenshots.mjs --check` 在临时 Chrome 配置中检查悬停、浮层和桌宠，不写截图。仅一次性托管 Linux 读写合成剪贴板内容。
+- 原生验证按系统并行分四组。`runtime` 执行 vet、网络预检、内核核验和源码回环，`core` 跑带真实内核的竞态、验收标签测试、载荷和 Windows 卸载，`window` 跑实窗、休眠和产品检查，`dist` 独立验证分发包、安装回退与 Mac 隧道身份。Go 缓存按依赖和任务区分，窗口与打包共享普通编译缓存。每次都重新运行测试。
 - 仅 Validate 复用内核。缓存按系统、架构、Go 版本、依赖、清单、补丁、构建脚本及源码归档工具精确匹配。命中后仍执行网络预检、`validate:mihomo` 和对应源码的回环测试。本地与 Validate 的前端/平台辅助组件按输入 SHA256 在 `.cache/build-cache` 增量复用；正式构建工作流关闭所有跨任务与本地缓存。
 - 正式构建和签名任务关闭 Actions 的 Go 与 npm 缓存，不读取 Validate 产物。双端从标签源码独立构建内核，安装与回退检查通过后才上传。
 - `Build Desktop`（push `v*.*.*` 触发）：`ready` 核对 tag 与 `main` 提交一致后，双端干净 `build` 与无密钥 `validate-gate`（等待同提交 `Validate` 在 `main` 通过）并行运行；仅两者全绿后 `assemble` 才进入 `desktop-update` 环境使用 `YOUYU_UPDATE_PRIVATE_KEY` 签署更新描述并封存 `release/`。
 - `Publish GitHub Release`（手动 dispatch）：下载同次签名产物 → `release:verify` → 创建并公开 Release → `release:verify:remote`。
 - GitHub Environment 策略：`mac-arm64`、`windows-x64`、`desktop-update` 匹配 `v2.*` 标签；`desktop-release` 匹配 `main` 与 `v2.*` 标签。
-- 手动触发 `Validate` 时固定执行双端全量验证。Mac 窗口任务依次补验明暗外观、独立休眠、4096 节点及完整产品检查（含原产品服务用例和临时安装回退）。单项失败继续收集后续结果，整项仍失败。
+- Mac 窗口任务只打包一次验收程序，核验签名后按场景启动独立进程。常规验证含明暗外观、产品服务和核心任务中的安装生命周期。手动验证另验独立休眠和 4096 节点，安装生命周期移至完整产品检查，与临时分发回退一起执行。单项失败仍收集后续场景结果，任一失败会使任务失败。
 - `Check Mac TUN`：仅在需要真实提权验证 macOS XPC/TUN 路由时从 `main` 手动触发一次性托管 Mac。
 
 ## Windows 卸载验收
