@@ -179,12 +179,31 @@ return true;`); err != nil {
 					if _, err := nativeEval(d.main, `
 const sortBtns=Array.from(document.querySelectorAll('.mac-node-sort > button'));
 if(sortBtns.length!==2 || sortBtns[0].textContent.trim()!=='默认' || sortBtns[1].textContent.trim()!=='按延迟') throw new Error('Missing node sort toggle');
-const fastest=document.querySelector('.mac-node-fastest-mark');
-if(!fastest || fastest.textContent.trim()!=='最快') throw new Error('Missing fastest node highlight');
-const fastestRow=fastest.closest('.node')?.querySelector('.node-name')?.textContent || '';
-if(fastestRow.includes('自动选择') || fastestRow.includes('自动节点')) throw new Error('Strategy group 自动节点 should not be marked fastest');
+const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+const list=document.querySelector('.node-list');
+const nodes=(await window.youyu.getSnapshot()).nodes.filter(n=>n.name==='Live Direct'||n.name.startsWith('Local '));
+const measured=nodes.filter(n=>n.delay>0 && !n.unstable && n.testState!=='failed' && n.testState!=='testing');
+if(measured.length<2) throw new Error('Need two stable latency samples, got '+measured.length);
+const best=measured.reduce((a,b)=>b.delay<a.delay?b:a);
+const index=nodes.indexOf(best);
+const assertFastest=()=>{
+  const marks=list.querySelectorAll('.mac-node-fastest-mark');
+  const row=marks[0]?.closest('.node');
+  const name=row?.querySelector('.node-name-text')?.title;
+  if(marks.length!==1 || marks[0].textContent.trim()!=='最快' || name!==best.name)
+    throw new Error('Expected fastest '+best.name+' at '+best.delay+'ms, got '+name+' ('+marks.length+' marks)');
+  return row;
+};
+// A filtered probe may leave the best reading thousands of rows offscreen.
+sortBtns[0].click();
+await frame();
+list.scrollTop=list.scrollHeight*index/nodes.length;
+await frame();
+assertFastest();
+list.scrollTop=0;
 sortBtns[1].click();
-await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+await frame();
+if(assertFastest()!==list.querySelector('.node')) throw new Error('Fastest node not first in delay order');
 const realRows=Array.from(document.querySelectorAll('.node')).filter(el=>{const n=el.querySelector('.node-name')?.textContent||'';return !n.includes('自动选择') && !n.includes('自动节点');});
 const delays=realRows.map(el=>parseInt(el.querySelector('.node-delay-btn .node-metric-value, .delay')?.textContent||'',10)).filter(n=>Number.isFinite(n));
 for(let i=1;i<delays.length;i++){

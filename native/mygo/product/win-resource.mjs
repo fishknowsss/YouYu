@@ -97,6 +97,9 @@ export function buildSetup(directory, version, output) {
       params: {
         [zlib.ZSTD_c_compressionLevel]: 19,
         [zlib.ZSTD_c_windowLog]: 23,
+        // Keep a single checksummed frame and the installer's 8 MiB window.
+        [zlib.ZSTD_c_nbWorkers]: 3,
+        [zlib.ZSTD_c_jobSize]: 8 << 20,
         [zlib.ZSTD_c_checksumFlag]: 1
       }
     });
