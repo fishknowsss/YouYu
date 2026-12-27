@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf16"
+
+	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
 )
 
 type processRecord struct {
@@ -35,17 +37,18 @@ func (s runningAppSummary) any() bool {
 }
 
 type closeRunningHooks struct {
-	inspect        func() (runningAppSummary, error)
-	checkIdle      func() error
-	waitWebView    func(context.Context) error
-	sendQuitSignal func(context.Context) error
-	legacyFallback func(normalPIDs []uint32)
-	reapDeadlocked func(normalPIDs []uint32, initial bool) int
-	sleep          func(time.Duration)
-	now            func() time.Time
-	graceWait      time.Duration
-	totalWait      time.Duration
-	pollInterval   time.Duration
+	installedVersion string
+	inspect          func() (runningAppSummary, error)
+	checkIdle        func() error
+	waitWebView      func(context.Context) error
+	sendQuitSignal   func(context.Context) error
+	legacyFallback   func(normalPIDs []uint32)
+	reapDeadlocked   func(normalPIDs []uint32, initial bool) int
+	sleep            func(time.Duration)
+	now              func() time.Time
+	graceWait        time.Duration
+	totalWait        time.Duration
+	pollInterval     time.Duration
 }
 
 const winStillActive uint32 = 259
@@ -117,7 +120,9 @@ func closeRunningWithHooks(ctx context.Context, h closeRunningHooks) error {
 	start := h.now()
 	graceDeadline := start.Add(h.graceWait)
 	deadline := start.Add(h.totalWait)
-	fallbackSent := false
+	// A slow modern shutdown can still be restoring proxy settings or
+	// dispatching WebView callbacks. WM_QUIT would bypass that work.
+	fallbackSent := bundle.Newer(h.installedVersion, "2.1.0")
 
 	for {
 		if err := h.checkIdle(); err == nil {

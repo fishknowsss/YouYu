@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"golang.org/x/sys/windows"
 	"io"
 	"os"
 	"os/exec"
@@ -16,6 +15,7 @@ import (
 	"unsafe"
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
+	"golang.org/x/sys/windows"
 )
 
 // Uses the unmodified GUI executable and an isolated shell link, registry key,
@@ -49,6 +49,12 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 				t.Errorf("WebView2 still active during cleanup, kept isolated profile (status=%d err=%v)", status, e)
 				return
 			}
+		}
+		// Setenv cleanups may already have restored the parent environment.
+		// Never inspect an ambient profile or remove one still owned by a child.
+		if e := checkWebViewOwners(filepath.Join(profile, "YouYu", ".webview-sessions"), "", until); e != nil {
+			t.Errorf("kept isolated profile after failed shutdown: %v", e)
+			return
 		}
 		for {
 			if err := os.RemoveAll(profile); err == nil {
@@ -171,12 +177,7 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 			// Never interrupt an in-progress shutdown after a failed 5 s
 			// assertion. The fixture may still be saving its browser profile.
 			if !quitPosted {
-				target := closeTarget{pid: uint32(installedProcess.cmd.Process.Pid)}
-				_ = windows.EnumWindows(findTestWindow, unsafe.Pointer(&target))
-				var owner uint32
-				if thread, err := windows.GetWindowThreadProcessId(target.window, &owner); err == nil && owner == target.pid {
-					_, _, _ = windows.NewLazySystemDLL("user32.dll").NewProc("PostThreadMessageW").Call(uintptr(thread), 0x12, 0, 0)
-				}
+				_ = quitInstalledApp(ctx, installedProcess.cmd.Path)
 			}
 			select {
 			case <-installedProcess.done:
@@ -211,7 +212,7 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 		if err = w.apply(reader(), meta.Version, false, new(bool)); err == nil || err.Error() != "请先从托盘退出 YouYu" {
 			t.Fatal("concurrent setup", err)
 		}
-		if err = exitInstalledWindow(t, uint32(installedProcess.cmd.Process.Pid), started, mounted, &browser, &quitPosted); err != nil {
+		if err = exitInstalledWindow(t, installedProcess.cmd, started, mounted, &browser, &quitPosted); err != nil {
 			t.Fatal(err)
 		}
 		select {
@@ -222,6 +223,13 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 			}
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
+		}
+		dir, e := webViewOwners()
+		if e != nil {
+			t.Fatal(e)
+		}
+		if entries, e := os.ReadDir(dir); e != nil || len(entries) != 0 {
+			t.Fatalf("installed GUI left %d ownership records before idle check: %v", len(entries), e)
 		}
 		if err := CheckWebViewIdle(); err != nil {
 			t.Fatal("browser profile not released", err)
@@ -357,11 +365,43 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 			break
 		}
 		if time.Now().After(until) {
-			t.Fatal("uninstaller did not clean staging")
+			t.Fatalf("uninstaller did not clean staging: %v", stagingSummary(filepath.Dir(w.dir), files))
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Log("uninstalled all registered app files and kept the profile")
+}
+
+func stagingSummary(root string, entries []os.DirEntry) []string {
+	var summary []string
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), cleanupPrefix) || !e.IsDir() {
+			summary = append(summary, "other")
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		if st, err := os.Lstat(dir); err != nil || isReparsePoint(dir, st) {
+			summary = append(summary, "invalid-stage")
+			continue
+		}
+		children, err := os.ReadDir(dir)
+		if err != nil {
+			summary = append(summary, "unreadable-stage")
+			continue
+		}
+		if len(children) == 0 {
+			summary = append(summary, "empty-stage")
+		}
+		for _, child := range children {
+			switch child.Name() {
+			case "cleanup.exe", retiredHelper, "YouYu.exe", "files":
+				summary = append(summary, child.Name())
+			default:
+				summary = append(summary, "other-in-stage")
+			}
+		}
+	}
+	return summary
 }
 
 func TestRemoveFixture(t *testing.T) {
@@ -397,8 +437,15 @@ var findTestWindow = windows.NewCallback(func(hwnd windows.HWND, target *closeTa
 	return 1
 })
 
-func exitInstalledWindow(t *testing.T, pid uint32, started, mounted time.Time, browser *windows.Handle, quitPosted *bool) error {
+func quitInstalledApp(ctx context.Context, entry string) error {
+	cmd := exec.CommandContext(ctx, entry, QuitArgument)
+	cmd.Dir = parentWorkDirForExe(entry)
+	return cmd.Run()
+}
+
+func exitInstalledWindow(t *testing.T, app *exec.Cmd, started, mounted time.Time, browser *windows.Handle, quitPosted *bool) error {
 	t.Helper()
+	pid := uint32(app.Process.Pid)
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return err
@@ -419,24 +466,14 @@ func exitInstalledWindow(t *testing.T, pid uint32, started, mounted time.Time, b
 		if err != nil {
 			return err
 		}
-		defer windows.CloseHandle(host)
-		// Probe the same live browser with an expired deadline. Such a
-		// timeout must leave the reservation for subsequent attempts.
-		birth, err := processBirth(host)
-		if err != nil {
+		var diagnoseLateExit bool
+		defer func() {
+			if !diagnoseLateExit {
+				windows.CloseHandle(host)
+			}
+		}()
+		if err := probeBusyBrowser(t, host, pid); err != nil {
 			return err
-		}
-		dir, err := webViewOwners()
-		if err != nil {
-			return err
-		}
-		session := WebViewSession{pid: pid, born: birth}
-		session.marker = filepath.Join(dir, session.name())
-		if err := session.Finish(time.Now()); !errors.Is(err, ErrWebViewBusy) {
-			return fmt.Errorf("expected busy browser, got %v", err)
-		}
-		if _, err := os.Stat(session.marker); err != nil {
-			return fmt.Errorf("missing reservation after timeout: %w", err)
 		}
 		target := closeTarget{pid: pid}
 		for until := time.Now().Add(2 * time.Second); target.window == 0 && time.Now().Before(until); {
@@ -476,13 +513,15 @@ func exitInstalledWindow(t *testing.T, pid uint32, started, mounted time.Time, b
 			time.Sleep(20 * time.Millisecond)
 		}
 		destroyed := time.Now()
-		// WM_CLOSE only hides to tray. Request exit of the same UI thread
-		// before waiting on both processes, with one deadline from WM_CLOSE.
-		quit := windows.NewLazySystemDLL("user32.dll").NewProc("PostThreadMessageW")
-		if ok, _, e := quit.Call(uintptr(thread), 0x12, 0, 0); ok == 0 {
-			return e
+		// The user-facing setup path acknowledges the request and runs the
+		// normal service and window shutdown hooks. Keep WM_CLOSE's deadline.
+		ctx, cancel := context.WithDeadline(t.Context(), deadline)
+		defer cancel()
+		if err := quitInstalledApp(ctx, app.Path); err != nil {
+			return fmt.Errorf("installed shutdown request after %v: %w", time.Since(closed), err)
 		}
 		*quitPosted = true
+		acknowledged := time.Now()
 		remaining := uint32(max(0, time.Until(deadline).Milliseconds()))
 		status, e := windows.WaitForMultipleObjects([]windows.Handle{host, h}, true, remaining)
 		elapsed := time.Since(closed)
@@ -505,6 +544,22 @@ func exitInstalledWindow(t *testing.T, pid uint32, started, mounted time.Time, b
 		if e != nil || status != windows.WAIT_OBJECT_0 || elapsed > 5*time.Second {
 			appState, _ := windows.WaitForSingleObject(host, 0)
 			browserState, _ := windows.WaitForSingleObject(h, 0)
+			nodes, snapshotErr := snapshotProcessNodes()
+			t.Logf("shutdown acknowledgement=%s host=%d browser=%d live WebView2 descendants=%v snapshot=%v", acknowledged.Sub(closed), pid, item.ProcessID, collectDescendantPIDs(pid, 0, nodes, isWebViewExeName), snapshotErr)
+			// Record natural exit times after the existing cleanup wait. The
+			// assertion below always fails even when both have since exited.
+			diagnoseLateExit = true
+			t.Cleanup(func() {
+				defer windows.CloseHandle(host)
+				for name, proc := range map[string]windows.Handle{"GUI": host, "WebView2": h} {
+					var exit windows.Filetime
+					if err := windows.GetProcessTimes(proc, &creation, &exit, &kernel, &user); err == nil && exit != (windows.Filetime{}) {
+						t.Logf("shutdown cleanup %s exit after %s", name, time.Unix(0, exit.Nanoseconds()).Sub(closed))
+					} else {
+						t.Logf("shutdown cleanup %s pending after %s err=%v", name, time.Since(closed), err)
+					}
+				}
+			})
 			return fmt.Errorf("installed shutdown status=%d err=%v GUI=%d WebView2=%d elapsed=%s", status, e, appState, browserState, elapsed)
 		}
 		var code uint32
@@ -524,4 +579,29 @@ func exitInstalledWindow(t *testing.T, pid uint32, started, mounted time.Time, b
 		return nil
 	}
 	return errors.New("missing installed WebView2 process")
+}
+
+// Exercise the real process tree with an expired budget but a different
+// reservation. The product must remove its own record without a later sweep.
+func probeBusyBrowser(t *testing.T, host windows.Handle, pid uint32) error {
+	t.Helper()
+	birth, err := processBirth(host)
+	if err != nil {
+		return err
+	}
+	dir, err := webViewOwners()
+	if err != nil {
+		return err
+	}
+	probe := WebViewSession{pid: pid, born: birth, marker: t.TempDir()}
+	if err := probe.Finish(time.Now()); !errors.Is(err, ErrWebViewBusy) {
+		return fmt.Errorf("expected busy browser, got %v", err)
+	}
+	if err := probe.checkSavedBrowsers(time.Time{}); !errors.Is(err, ErrWebViewBusy) {
+		return fmt.Errorf("missing busy child identity after timeout: %v", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(dir, probe.name())); err != nil || len(entries) != 0 {
+		return fmt.Errorf("live reservation missing or modified by timeout probe: %v", err)
+	}
+	return nil
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/biz"
 	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
@@ -27,7 +28,7 @@ func runPlatformHelper(args []string) bool {
 	}
 	if len(args) == 1 && args[0] == install.CleanupArgument {
 		if verification.parse == nil {
-			_ = install.FinishUninstall()
+			os.Exit(install.FinishUninstall())
 		}
 		return true
 	}

@@ -190,3 +190,94 @@ func TestWebViewTimeoutPreservesChildIdentity(t *testing.T) {
 		t.Fatal("unrelated process blocked recovery", err)
 	}
 }
+
+func TestWebViewDrainRetainsHandlesUntilEveryChildExits(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	s, err := BeginWebViewSession(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.browsers = make(map[uint32]browserProcess)
+	var events [2]windows.Handle
+	for i := range events {
+		events[i], err = windows.CreateEvent(nil, 1, 0, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.browsers[uint32(i+1)] = browserProcess{handle: events[i]}
+	}
+	s.scheduleReap(time.Minute)
+	end := time.Now().Add(2 * time.Second)
+	done := s.Drain(end)
+	if s.Drain(time.Now()) != done || s.fallback != nil {
+		t.Fatal("duplicate drain or active timer")
+	}
+	if err := windows.SetEvent(events[0]); err != nil {
+		t.Fatal(err)
+	}
+	// Either callback may already be queued when shutdown takes ownership.
+	s.BrowserExited(1)
+	s.reapRemaining()
+	if err := s.CaptureBrowsers(); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.browsers) != 2 {
+		t.Fatal("callback retired pinned handles")
+	}
+	select {
+	case <-done:
+		t.Fatal("live child did not hold the drain")
+	default:
+	}
+	if err := CheckWebViewIdle(); !errors.Is(err, ErrWebViewBusy) {
+		t.Fatal("released reservation during drain", err)
+	}
+	if err := windows.SetEvent(events[1]); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("failed to resume after final exit")
+	}
+	if err := s.Finish(end); err != nil {
+		t.Fatal(err)
+	}
+	if !s.BrowsersReleased() {
+		t.Fatal("retained handles after finish")
+	}
+	if _, e := os.Stat(s.marker); !os.IsNotExist(e) {
+		t.Fatal("successful shutdown left an owner", e)
+	}
+}
+
+func TestWebViewTimeoutContinuesAfterRecordError(t *testing.T) {
+	marker := t.TempDir()
+	s := WebViewSession{marker: marker, browsers: map[uint32]browserProcess{}}
+	for _, pid := range []uint32{1, 2} {
+		h, err := windows.CreateEvent(nil, 1, 0, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.browsers[pid] = browserProcess{handle: h, born: 47}
+	}
+	if err := os.WriteFile(filepath.Join(marker, "1-47"), []byte("unowned"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(20 * time.Millisecond)
+	done := s.Drain(until)
+	if err := s.Finish(until); !errors.Is(err, ErrWebViewBusy) || !errors.Is(err, os.ErrExist) {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("finish returned before drain")
+	}
+	if b, e := os.ReadFile(filepath.Join(marker, "1-47")); e != nil || string(b) != "unowned" {
+		t.Fatal("unknown data replaced", e)
+	}
+	if st, e := os.Stat(filepath.Join(marker, "2-47")); e != nil || !st.IsDir() {
+		t.Fatal("lost second child", e)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -24,7 +25,7 @@ type WebViewSession struct {
 	mu       sync.Mutex
 	browsers map[uint32]browserProcess
 	fallback *time.Timer
-	finished bool
+	drained  chan struct{}
 }
 
 func (s *WebViewSession) name() string {
@@ -65,7 +66,9 @@ func BeginWebViewSession(disposable bool) (*WebViewSession, error) {
 	if err = os.Mkdir(s.marker, 0700); err != nil {
 		return nil, err
 	}
-	if err = checkWebViewOwners(dir, s.name(), time.Time{}); err != nil {
+	// An old host fails immediately. An orphaned browser finishing a write
+	// after the host's deadline can release its handles during this launch.
+	if err = checkWebViewOwners(dir, s.name(), time.Now().Add(500*time.Millisecond)); err != nil {
 		_ = os.Remove(s.marker)
 		return nil, err
 	}
@@ -212,7 +215,7 @@ type browserProcess struct {
 func (s *WebViewSession) CaptureBrowsers() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.finished {
+	if s.drained != nil {
 		return nil
 	}
 	s.reap()
@@ -258,7 +261,7 @@ func (s *WebViewSession) capture(reused int64) error {
 }
 
 func (s *WebViewSession) scheduleReap(delay time.Duration) {
-	if s.finished || len(s.browsers) == 0 {
+	if s.drained != nil || len(s.browsers) == 0 {
 		return
 	}
 	if s.fallback == nil {
@@ -271,6 +274,9 @@ func (s *WebViewSession) scheduleReap(delay time.Duration) {
 func (s *WebViewSession) reapRemaining() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.drained != nil {
+		return
+	}
 	s.reap()
 	// A delayed child may exit after the deadline without another COM event.
 	s.scheduleReap(30 * time.Second)
@@ -285,7 +291,7 @@ func (s *WebViewSession) BrowsersReleased() bool {
 func (s *WebViewSession) BrowserExited(pid uint32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, held := s.browsers[pid]; !held || s.finished {
+	if _, held := s.browsers[pid]; !held || s.drained != nil {
 		return
 	}
 	s.reap()
@@ -322,33 +328,86 @@ func (s *WebViewSession) waitBrowsers(deadline time.Time) error {
 	return nil
 }
 
-// Finish runs after the message loop has stopped. COM callbacks cannot
-// progress here. Wait on the handles with one shared deadline instead.
-func (s *WebViewSession) Finish(deadline time.Time) error {
+// Drain freezes the handles pinned before controller close. Wait off the
+// UI thread so the STA can still dispatch WebView2 messages. A queued timer
+// or browser-exit callback must never close a handle underneath this wait.
+func (s *WebViewSession) Drain(deadline time.Time) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.finished = true
+	if s.drained != nil {
+		return s.drained
+	}
+	s.drained = make(chan struct{})
 	if s.fallback != nil {
 		s.fallback.Stop()
+		s.fallback = nil
 	}
+	s.reap()
+	if len(s.browsers) == 0 {
+		close(s.drained)
+		return s.drained
+	}
+	go func() {
+		defer close(s.drained)
+		start := time.Now()
+		if warn := start.Add(5 * time.Second); warn.Before(deadline) {
+			if err := s.waitBrowsers(warn); err == nil {
+				return
+			}
+			log.Printf("WebView2 drain pending elapsed=%s active=%v", time.Since(start), s.pendingPIDs())
+		}
+		err := s.waitBrowsers(deadline)
+		if time.Since(start) >= 5*time.Second || err != nil {
+			log.Printf("WebView2 drain finished elapsed=%s active=%v err=%v", time.Since(start), s.pendingPIDs(), err)
+		}
+	}()
+	return s.drained
+}
+
+func (s *WebViewSession) pendingPIDs() []uint32 {
+	var pending []uint32
+	for pid, p := range s.browsers {
+		if waitWebViewProcess(p.handle, time.Time{}) != nil {
+			pending = append(pending, pid)
+		}
+	}
+	return pending
+}
+
+// Finalize while still holding the single-instance lock. WM_QUIT can bypass
+// OnWillQuit, or interrupt a drain. Never give a second shutdown budget.
+func (s *WebViewSession) Finish(deadline time.Time) error {
+	<-s.Drain(deadline)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	defer s.closeBrowsers()
+	s.reap()
 	err := s.capture(0)
 	if waitErr := s.waitBrowsers(deadline); waitErr != nil {
 		s.reap()
-		if s.marker != "" {
-			for pid, p := range s.browsers {
-				name := fmt.Sprintf("%d-%d", pid, p.born)
-				if e := os.Mkdir(filepath.Join(s.marker, name), 0700); e != nil {
-					return errors.Join(waitErr, e)
-				}
-			}
+		if len(s.browsers) > 0 {
+			return errors.Join(waitErr, err, s.saveBrowsers())
 		}
-		return waitErr
 	}
 	if err != nil || s.marker == "" {
 		return err
 	}
 	return os.Remove(s.marker)
+}
+
+// Preserve every identity we can, even if one child record fails.
+func (s *WebViewSession) saveBrowsers() error {
+	if s.marker == "" {
+		return nil
+	}
+	var err error
+	for pid, p := range s.browsers {
+		name := fmt.Sprintf("%d-%d", pid, p.born)
+		if e := os.Mkdir(filepath.Join(s.marker, name), 0700); e != nil {
+			err = errors.Join(err, e)
+		}
+	}
+	return err
 }
 
 // Only a timed-out shutdown leaves child identities on disk.

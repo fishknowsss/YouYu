@@ -282,6 +282,8 @@ func CleanDownload(file, version string) {
 	}
 }
 
+const cleanupPrefix = ".youyu-uninstall-"
+
 // cleanStaleStagingDirs sweeps leftover hidden YouYu staging directories inside
 // parent (never reparse points, never exclude, never the live app directory).
 func cleanStaleStagingDirs(parent, exclude string) {
@@ -300,6 +302,16 @@ func cleanStaleStagingDirs(parent, exclude string) {
 		full := filepath.Join(parent, name)
 		info, lerr := os.Lstat(full)
 		if lerr != nil || !info.IsDir() || isReparsePoint(full, info) {
+			continue
+		}
+		if strings.HasPrefix(name, cleanupPrefix) {
+			// A failed or interrupted uninstall may hold the original program
+			// or unrelated files. Never recursively remove its private stage.
+			reference := filepath.Join(parent, "YouYu", "YouYu.exe")
+			if exclude != "" {
+				reference = filepath.Join(parent, exclude, "YouYu.exe")
+			}
+			sweepRetiredHelper(full, reference)
 			continue
 		}
 		_ = removeAllWithRetry(full)
