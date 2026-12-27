@@ -1,5 +1,5 @@
 name: Test Windows 2411 in isolation
-run-name: Verify immediate tray interaction against the released renderer
+run-name: Windows installer, live menu, protected profile and contention
 on:
   push:
     branches: [fix/lab2411]
@@ -12,12 +12,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, version: 2.4.10 }
-          - { os: windows-2022, version: 2.4.10 }
+          - { os: windows-latest, hold: helper }
+          - { os: windows-2022, hold: owner }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
-      APP_VERSION: ${{ matrix.version }}
+      REAL_CASE: ${{ matrix.hold }}
+      YOUYU_CLEANUP_BOUNDARY: 1
       GOTOOLCHAIN: local
       GOTELEMETRY: 'off'
       GOFLAGS: -trimpath
@@ -25,7 +26,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: 8a736957e881160f901a43516aa923e9e87aaaf3
+          ref: 8ce391945af01d2bad988f5cf73060afbb14b019
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
@@ -39,35 +40,76 @@ jobs:
         with:
           go-version: '1.27.5'
           cache-dependency-path: native/mygo/go.sum
-      - name: Verify official artifacts and prepare isolated probes
+      - name: Build native distribution from the pinned candidate
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          gh release download "v$APP_VERSION" --dir release
-          npm run release:verify -- --version "$APP_VERSION"
-          cp -R driver/.github/lab .github/
-          python3 -X utf8 .github/lab/prepare.py
-          python3 -X utf8 .github/lab/probes.py
-          cd native/mygo
-          go mod download
-          node --input-type=module <<'NODE'
-          import {withBrowserEvents} from './product/webview.mjs'
-          import {execFileSync} from 'node:child_process'
-          import {readFileSync} from 'node:fs'
-          const {coreSha256,version}=JSON.parse(readFileSync('.cache/windows/resources/YouYu.json'));
-          const flags=['-H=windowsgui','-s','-w','-X main.mihomoDigest='+coreSha256,'-X main.productVersion='+version,'-X github.com/egoist/mygo.production=1','-X github.com/egoist/mygo.packageVersion='+version,'-X github.com/egoist/mygo.packageIdentifier=studio.youyu.proxy'];
-          withBrowserEvents(mod=>execFileSync('go',['build',mod,'-trimpath','-ldflags',flags.join(' '),'-o','.cache/windows/YouYu.exe','.'],{stdio:'inherit',env:{...process.env,CGO_ENABLED:'0'}}))
-          NODE
-      - name: Observe unmodified GUI, process handles and cleanups
+          test "$(git rev-parse HEAD)" = "8ce391945af01d2bad988f5cf73060afbb14b019"
+          npm ci --prefer-offline --no-fund --no-audit
+          go -C native/mygo mod download
+          npm run build:core
+          npm run validate:mihomo
+          npm run dist:desktop
+      - name: Exact distribution acceptance before supplemental tests
         shell: cmd
         run: |
           set "TEMP=%RUNNER_TEMP%"
           set "TMP=%RUNNER_TEMP%"
-          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows"
+          set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\out\desktop\windows-x64\YouYu-2.4.11-x64.exe"
+          call npm run test:install
+      - name: Prepare restricted probes
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -eu
+          cp -R driver/.github/lab .github/
+          python3 -X utf8 .github/lab/probes.py
+          cd native/mygo
+          go build -o .cache/holder.exe ../../.github/lab/holder.go
+      - name: Test native cleanup and ownership under contention
+        if: ${{ !cancelled() }}
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
           set "COUNT=1"
-          set "ONLY=^TestOrdinaryWindowsExit$"
+          set "ONLY=^(TestRetiringMappedImage|TestCleanup.*|TestSweepOnlyRetiredHelpers|TestWebView.*|TestWindowsInstallLifecycleProbe)$"
+          cd native\mygo
+          go run ../../scripts/desktop-ci_windows.go install
+      - name: Real running GUI and settings uninstaller with a held file
+        if: ${{ !cancelled() }}
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
+          set "COUNT=1"
+          set "ONLY=^(TestRealUninstall)$"
+          cd native\mygo
+          go run ../../scripts/desktop-ci_windows.go install
+      - name: Immediate and settled tray, hide and quit
+        if: ${{ !cancelled() }}
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
+          set "COUNT=1"
+          set "ONLY=^(TestOrdinaryWindowsExit)$"
+          cd native\mygo
+          go run ../../scripts/desktop-ci_windows.go install
+      - name: Slow browser retaining test data
+        if: ${{ !cancelled() }}
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
+          set "COUNT=1"
+          set "ONLY=^(TestControlledProfile)$"
           cd native\mygo
           go run ../../scripts/desktop-ci_windows.go install

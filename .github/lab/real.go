@@ -404,34 +404,19 @@ func driveRealUninstall(t *testing.T, cmd *exec.Cmd, mode string, staging func()
 				}
 				heldClosed = true
 			}
-			if inject && heldClosed && time.Since(exited) > 5*time.Second && len(left) > 0 {
+			if time.Since(exited) > 5*time.Second {
 				recordTail(t, "5s-limit", staged, shell, worker, exited)
-				if len(left) != 1 || left[0] != filepath.Base(staged) || !validCleanupStage(staged) {
-					t.Fatal("unexpected staging")
-				}
-				children, e := os.ReadDir(staged)
-				if e != nil {
-					t.Fatal(e)
-				}
-				for _, item := range children {
-					if item.Name() != "cleanup.exe" || item.IsDir() {
-						t.Fatal("unexpected remaining file")
-					}
-				}
-				t.Log("REAL checking next install sweep")
-				cleanStaleStagingDirs(cmd.Dir, "")
-				if len(staging()) != 0 {
-					t.Fatal("sweep failed")
-				}
-				recordTail(t, "next-sweep", staged, shell, worker, exited)
-				break
-			}
-			if time.Since(exited) > 8*time.Second {
 				t.Fatalf("%s cleanup residue %v", mode, left)
 			}
 			if len(left) == 0 && time.Since(exited) > 150*time.Millisecond {
 				if mode != "cancel" {
 					recordTail(t, "clean", staged, shell, worker, exited)
+					for _, h := range []windows.Handle{shell, worker} {
+						var code uint32
+						if h == 0 || windows.GetExitCodeProcess(h, &code) != nil || code != 0 {
+							t.Fatalf("uninstaller child exit: %d", code)
+						}
+					}
 				}
 				if inject && !heldClosed {
 					t.Fatal("missed injection")

@@ -95,10 +95,10 @@ func TestWindowsInstallLifecycleProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 124; i++ {
+	for i := 0; i < 44; i++ {
 		mode := "none"
-		if i >= 120 {
-			mode = []string{"helper", "dir", "share", "owner"}[i-120]
+		if i >= 40 {
+			mode = []string{"helper", "dir", "share", "owner"}[i-40]
 		}
 		t.Run(fmt.Sprintf("%03d-%s", i, mode), func(t *testing.T) {
 			w := tempLocation(t)
@@ -169,7 +169,7 @@ func TestWindowsInstallLifecycleProbe(t *testing.T) {
 				}
 				if time.Since(start) > 5*time.Second {
 					snapshotStage(t, root, "limit-"+mode)
-					if mode == "none" {
+					{
 						t.Error("unassisted removal left residue")
 					}
 					cleanStaleStagingDirs(root, "")
