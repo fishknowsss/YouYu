@@ -19,6 +19,12 @@ var tunnelController = tunwin.Controller{OnUnexpectedExit: func() {
 }}
 
 func runPlatformHelper(args []string) bool {
+	if len(args) == 1 && args[0] == install.CleanupArgument {
+		if verification.parse == nil {
+			_ = install.FinishUninstall()
+		}
+		return true
+	}
 	if len(args) > 0 && args[0] == tunwin.Argument {
 		if len(args) == 2 && productVersion != "" && verification.parse == nil {
 			// The caller observes a failed handshake if validation fails.

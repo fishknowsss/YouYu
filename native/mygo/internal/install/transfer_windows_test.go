@@ -22,6 +22,12 @@ import (
 const transferKey = "YOUYU_TEST_WINDOWS_TRANSFER"
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == CleanupArgument {
+		if FinishUninstall() != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	key := os.Getenv(transferKey)
 	if key == "" {
 		os.Exit(m.Run())

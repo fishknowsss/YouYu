@@ -173,14 +173,12 @@ jobs:
         if: matrix.lane == 'core'
       - run: npm run test:payload
         if: matrix.lane == 'core'
-      - name: Windows PowerShell 5.1 self-removal boundary
+      - name: Windows native uninstall and fixed CMD cleanup
         if: matrix.lane == 'core' && runner.os == 'Windows'
         shell: cmd
         run: |
-          set "PSModulePath="
-          set "PSModuleAnalysisCachePath="
-          set "YOUYU_PS_BOUNDARY=1"
-          go -C native/mygo test -count=1 -v -run "TestRetiringMappedImage|TestPowerShell51CleanupEnvironment" ./internal/install
+          set "YOUYU_CLEANUP_BOUNDARY=1"
+          go -C native/mygo test -count=1 -v -run "TestRetiringMappedImage|TestCleanup" ./internal/install
       - name: Mac install lifecycle
         if: matrix.lane == 'core' && runner.os == 'macOS'
         run: |
@@ -228,8 +226,6 @@ jobs:
         if: matrix.lane == 'dist' && runner.os == 'Windows'
         shell: cmd
         run: |
-          set "PSModulePath="
-          set "PSModuleAnalysisCachePath="
           for /f %%V in ('node -p "require('./package.json').version"') do set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\out\desktop\windows-x64\YouYu-%%V-x64.exe"
           if not exist "%YOUYU_TEST_SETUP%" exit /b 1
           call npm run test:install

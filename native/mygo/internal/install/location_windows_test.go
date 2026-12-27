@@ -3,11 +3,9 @@ package install
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -198,83 +196,6 @@ func TestWindowsShellShortParent(t *testing.T) {
 	if !w.ownsShortcut(filepath.Join(dest, "YouYu.exe")) || w.ownsShortcut(filepath.Join(dest, "Other.exe")) ||
 		w.ownsShortcut(filepath.Join(parent, "Other", "YouYu.exe")) {
 		t.Fatal("only the exact installation target may be managed")
-	}
-}
-
-func TestRetiringMappedImage(t *testing.T) {
-	if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("YOUYU_PS_BOUNDARY") != "1" {
-		t.Skip("separate Windows process boundary step")
-	}
-	if dir := os.Getenv("YOUYU_TEST_DISPOSABLE_IMAGE"); dir != "" {
-		path, err := os.Executable()
-		if err != nil || !strings.EqualFold(path, filepath.Join(dir, "temporary-uninstall.test.exe")) {
-			t.Fatal("not isolated")
-		}
-		target := filepath.Join(dir, "YouYu.exe")
-		helper, e := prepareCleanup(target)
-		if e != nil {
-			t.Fatal(e)
-		}
-		if err = os.Rename(path, target); err != nil {
-			helper.Abort()
-			t.Fatal(err)
-		}
-		if err = helper.Commit(); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	dir, e := os.MkdirTemp(t.TempDir(), ".youyu-uninstall-")
-	if e != nil {
-		t.Fatal(e)
-	}
-	path := filepath.Join(dir, "temporary-uninstall.test.exe")
-	data, err := os.ReadFile(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(path, data, 0700); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(path, "-test.run=^TestRetiringMappedImage$")
-	cmd.Env = append(os.Environ(), "YOUYU_TEST_DISPOSABLE_IMAGE="+dir)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%s %v", out, err)
-	}
-	for until := time.Now().Add(5 * time.Second); ; {
-		if _, err = os.Stat(dir); os.IsNotExist(err) {
-			return
-		}
-		if time.Now().After(until) {
-			t.Fatal("uninstaller left files behind")
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-}
-
-func TestPowerShell51CleanupEnvironment(t *testing.T) {
-	if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("YOUYU_PS_BOUNDARY") != "1" {
-		t.Skip("separate Windows process boundary step")
-	}
-	t.Setenv("pSmOdUlePaTh", filepath.Join(t.TempDir(), "invalid"))
-	t.Setenv("psModuleAnalysisCachePath", "NUL")
-	cmd, err := cleanupProcess(`$ErrorActionPreference='Stop'
-if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {exit 11}
-if ($env:PSModuleAnalysisCachePath) {exit 12}
-if (($env:PSModulePath -split ';') -notcontains ($PSHOME + '\Modules')) {exit 13}
-$cmd = Get-Command Remove-Item
-if (!$cmd.Module.ModuleBase.StartsWith($PSHOME, [StringComparison]::OrdinalIgnoreCase)) {exit 14}`, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, v := range cmd.Env {
-		k, _, _ := strings.Cut(v, "=")
-		if strings.EqualFold(k, "PSModulePath") || strings.EqualFold(k, "PSModuleAnalysisCachePath") {
-			t.Fatal("leaked parent environment", k)
-		}
-	}
-	if out, e := cmd.CombinedOutput(); e != nil {
-		t.Fatal(e, string(out))
 	}
 }
 

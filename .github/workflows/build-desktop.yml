@@ -119,8 +119,6 @@ jobs:
           if not exist "%RUNNER_TEMP%\" exit /b 1
           set "TMP=%RUNNER_TEMP%"
           set "TEMP=%RUNNER_TEMP%"
-          set "PSModulePath="
-          set "PSModuleAnalysisCachePath="
           set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\out\desktop\windows-x64\YouYu-%GITHUB_REF_NAME:~1%-x64.exe"
           if not exist "%YOUYU_TEST_SETUP%" exit /b 1
           call npm run test:install

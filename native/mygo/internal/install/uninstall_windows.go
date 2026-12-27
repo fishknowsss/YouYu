@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -204,7 +203,7 @@ func (d *uninstallDialog) onDoneMessage() {
 		d.host.displayPct = 100
 		d.host.ensureAnimationTimer()
 		d.host.invalidate()
-		// PowerShell cleanup waits up to 15s for this process to exit before
+		// The cleanup helper waits up to 15s for this process to exit before
 		// deleting the staged executable, so close automatically right away.
 		hwnd := d.host.hwnd
 		go func() {
@@ -423,100 +422,109 @@ func (w windowsLocation) removeWithProgress(progress func(int, string), afterRet
 	}
 	report(36, "正在准备安全卸载...")
 	parent := filepath.Dir(w.dir)
-	stage, err := os.MkdirTemp(parent, ".youyu-uninstall-")
+	stage, err := newCleanupStage(parent)
 	if err != nil {
-		return false, err
+		return false, errors.New("无法创建安全的卸载目录，请检查文件权限后重试")
 	}
-	defer os.Remove(stage)
 	image := filepath.Join(stage, "YouYu.exe")
-	pending, err := prepareCleanup(image)
-	if errors.Is(err, context.DeadlineExceeded) {
-		return false, errors.New("等待 Windows PowerShell 启动超时，已保留应用。请稍后再卸载")
-	}
+	defer func() {
+		if !committed {
+			_ = removeFileWithRetry(filepath.Join(stage, "cleanup.exe"))
+			_ = os.Remove(stage)
+		}
+	}()
+	pending, err := prepareCleanup(stage)
 	if err != nil {
-		return false, errors.New("无法启动卸载程序，已保留应用")
-	}
-	report(52, "正在移除快捷方式与系统注册...")
-	if err = w.register(""); err != nil {
-		pending.Abort()
 		return false, err
+	}
+	defer func() {
+		if !committed {
+			pending.abort()
+		}
+	}()
+
+	report(52, "正在移除快捷方式与系统注册...")
+	links := w.ownedLinks()
+	if err = w.register(""); err != nil {
+		return false, errors.Join(err, restoreLinks(links))
 	}
 	report(66, "正在移除应用文件...")
-	if err = renamePath(w.exe(), image); err != nil {
-		pending.Abort()
-		return false, errors.Join(describeDirLockError(w.dir, "安装目录被占用，请退出 YouYu 后重试"), w.register(installed.Version))
-	}
 	retired := filepath.Join(stage, "files")
+	moved, retiredDir := false, false
+	rollback := func(reason error) (bool, error) {
+		if retiredDir {
+			if e := renamePath(retired, w.dir); e != nil {
+				return false, errors.Join(reason, errors.New("未能还原安装目录，请重新安装 YouYu。个人数据已保留"))
+			}
+		}
+		if moved {
+			if e := renamePath(image, w.exe()); e != nil {
+				return false, errors.Join(reason, errors.New("未能还原主程序，请重新安装 YouYu。个人数据已保留"))
+			}
+		}
+		return false, errors.Join(reason, w.register(installed.Version), restoreLinks(links))
+	}
+	if err = renamePath(w.exe(), image); err != nil {
+		return rollback(describeDirLockError(w.dir, "安装目录被占用，请退出 YouYu 后重试"))
+	}
+	moved = true
 	if err = renamePath(w.dir, retired); err != nil {
-		pending.Abort()
-		return false, errors.Join(describeDirLockError(w.dir, "安装目录被占用，请退出 YouYu 后重试"), renamePath(image, w.exe()), w.register(installed.Version))
+		return rollback(describeDirLockError(w.dir, "安装目录被占用，请退出 YouYu 后重试"))
+	}
+	retiredDir = true
+	if err = pending.send("check", "verified"); err != nil {
+		return rollback(err)
 	}
 	committed = true
-	// Complete retired-file removal, autostart cleanup, and optional user data
-	// deletion before pending.Commit() starts PowerShell's 15 s exit countdown.
 	report(74, "正在清理残余程序文件...")
 	retiredErr := removeAllWithRetry(retired)
 	var extraErr error
 	if afterRetire != nil {
 		extraErr = afterRetire(filepath.Base(stage))
 	}
-	commitErr := pending.Commit()
+	// Start the bounded owner wait only after potentially slow profile cleanup.
+	commitErr := pending.send("apply", "accepted")
+	pending.pipe.Close()
+	if commitErr != nil {
+		commitErr = errors.New("卸载收尾未确认，可能还留有临时文件")
+	}
 	return committed, errors.Join(retiredErr, extraErr, commitErr)
 }
 
-// An executing image remains locked until the uninstaller exits. This single
-// Windows PowerShell 5.1 process holds the parent process handle, then removes
-// that one file and its now-empty temporary directory (with bounded retries
-// against brief AV scans). No recursive removal, shell interpolation, elevation,
-// or persisted background task.
-const cleanupCommand = `$ErrorActionPreference = 'Stop'
-$owner = [Diagnostics.Process]::GetProcessById([int]$env:YOUYU_UNINSTALL_PID)
-$handle = $owner.Handle
-$image = [IO.Path]::GetFullPath($env:YOUYU_UNINSTALL_FILE)
-$folder = [IO.Path]::GetDirectoryName($image)
-if ([IO.Path]::GetFileName($image) -cne 'YouYu.exe' -or [IO.Path]::GetFileName($folder) -cnotmatch '^\.youyu-uninstall-[0-9]+$') { exit 1 }
-[Console]::Out.WriteLine('ready')
-if ([Console]::In.ReadLine() -cne 'apply') { exit 0 }
-if (!$owner.WaitForExit(15000)) { exit 1 }
-for ($i = 0; $i -lt 25; $i++) {
-  try {
-    if ([IO.File]::Exists($image)) { [IO.File]::Delete($image) }
-    if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder) }
-    exit 0
-  } catch {
-    if ($i -eq 24) { throw }
-    Start-Sleep -Milliseconds 200
-  }
-}
-`
-
-func cleanupProcess(script string, image string) (*exec.Cmd, error) {
-	system, err := windows.GetSystemDirectory()
-	if err != nil {
-		return nil, err
-	}
-	ps := filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe")
-	cmd := exec.Command(ps, "-NoProfile", "-NonInteractive", "-NoLogo", "-Command", script)
-	cmd.Dir = system
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
-	for _, v := range os.Environ() {
-		key, _, _ := strings.Cut(v, "=")
-		switch strings.ToLower(key) {
-		case "psmodulepath", "psmoduleanalysiscachepath", "youyu_uninstall_pid", "youyu_uninstall_file":
+// Keep the original optional desktop and legacy links for pre-commit rollback.
+// Never replace a shortcut that appeared in the meantime.
+func (w windowsLocation) ownedLinks() map[string][]byte {
+	links := make(map[string][]byte)
+	for _, p := range []string{w.link, w.legacyLink, w.desktopLink} {
+		if p == "" {
 			continue
 		}
-		cmd.Env = append(cmd.Env, v)
+		if info, e := os.Lstat(p); e != nil || !info.Mode().IsRegular() || isReparsePoint(p, info) || info.Size() > 1<<20 {
+			continue
+		}
+		if target, e := shortcut(p, ""); e == nil && w.ownsShortcut(target) {
+			if data, e := os.ReadFile(p); e == nil {
+				links[p] = data
+			}
+		}
 	}
-	cmd.Env = append(cmd.Env, "YOUYU_UNINSTALL_PID="+strconv.Itoa(os.Getpid()), "YOUYU_UNINSTALL_FILE="+image)
-	return cmd, nil
+	return links
 }
 
-func prepareCleanup(image string) (*Pending, error) {
-	cmd, err := cleanupProcess(cleanupCommand, image)
-	if err != nil {
-		return nil, err
+func restoreLinks(links map[string][]byte) error {
+	var failures []error
+	for path, data := range links {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err == nil {
+			_, err = f.Write(data)
+			err = errors.Join(err, f.Close())
+		}
+		if err != nil {
+			failures = append(failures, err)
+		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return Start(ctx, cmd, "ready")
+	return errors.Join(failures...)
 }
