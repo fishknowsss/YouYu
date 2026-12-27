@@ -211,6 +211,20 @@ try {
     'yaml.Unmarshal(buf, rawCfg)',
     'yaml.Unmarshal(desktopRuntime(buf, rawCfg), rawCfg)'
   ]);
+  // URLTest normally starts one full sweep per group, including lazy groups.
+  // A secondary route can read the same proxy histories and still check on failure.
+  patchSource(
+    'adapter/outboundgroup/parser.go',
+    [
+      'groupName := groupOption.Name',
+      'groupName := groupOption.Name\n\treuseHealth := groupOption.Hidden && groupOption.Type == "url-test" && config["youyu-reuse-health"] == true'
+    ],
+    ['} else {\n\t\t\taddTestUrlToProviders(', '} else if !reuseHealth {\n\t\t\taddTestUrlToProviders('],
+    [
+      'if groupOption.Type != "select" && groupOption.Type != "relay" {',
+      'if reuseHealth {\n\t\t\tgroupOption.Interval = 0\n\t\t} else if groupOption.Type != "select" && groupOption.Type != "relay" {'
+    ]
+  );
   // In this revision StackDevice.Start only queues EventUp. The send worker
   // drops packets until Device.Up has actually started the configured peers.
   patchSource(
@@ -357,6 +371,7 @@ try {
     'Inbound: ' + prunedInbounds.map(([key]) => key).join(', '),
     'YouYu managed stdin: main.go returns 78 on parse errors and ignores SIGHUP to prevent replay of old data.',
     'On macOS youyu_parent_darwin.go terminates a managed core when its desktop lifetime pipe closes.',
+    'adapter/outboundgroup/parser.go lets hidden URLTest groups opt into shared probe history without a second scheduled sweep.',
     'config/youyu_policy.go decodes large managed JSON policies while preserving YAML parsing for runtime settings.',
     'hub/executor/executor.go signals readiness after the tunnel starts handling user traffic. Configuration changes use the authenticated API.',
     'YouYu adds compact group, node and versioned HTTP provider views in hub/route/youyu_catalog.go.',

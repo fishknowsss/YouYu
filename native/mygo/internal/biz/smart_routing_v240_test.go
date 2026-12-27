@@ -174,7 +174,7 @@ func TestSyncAIRouteSwitchesAutomaticallyByMainNodeRegion(t *testing.T) {
 	m.mu.Unlock()
 
 	// Main node in HK -> AI switches to AI 自动避坑.
-	changed, err := m.syncAIRoute(context.Background(), nil, "香港 01", defaultSettings())
+	changed, err := m.syncServiceRoutes(context.Background(), nil, "香港 01", defaultSettings())
 	if err != nil || !changed {
 		t.Fatalf("expected AI route switch for HK node: changed=%v err=%v", changed, err)
 	}
@@ -189,7 +189,7 @@ func TestSyncAIRouteSwitchesAutomaticallyByMainNodeRegion(t *testing.T) {
 	mu.Lock()
 	selected[SelectorName] = "日本 01"
 	mu.Unlock()
-	changed, err = m.syncAIRoute(context.Background(), nil, "日本 01", defaultSettings())
+	changed, err = m.syncServiceRoutes(context.Background(), nil, "日本 01", defaultSettings())
 	if err != nil || !changed {
 		t.Fatalf("expected AI route restore for JP node: changed=%v err=%v", changed, err)
 	}

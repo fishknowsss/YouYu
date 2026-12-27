@@ -30,6 +30,8 @@ export const RULESET_UPSTREAMS: Readonly<Record<string, string>> = Object.freeze
 
 export const RULESET_MRS_UPSTREAMS: Readonly<Record<string, string>> = Object.freeze({
   'Advertising.mrs': 'geosite/category-ads-all.mrs',
+  'Media.mrs': 'geosite/category-porn.mrs',
+  'AI-Global.mrs': 'geosite/category-ai-!cn.mrs',
   'OpenAI.mrs': 'geosite/openai.mrs',
   'Claude.mrs': 'geosite/anthropic.mrs',
   'Gemini.mrs': 'geosite/google-gemini.mrs',

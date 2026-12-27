@@ -37,7 +37,15 @@ test('parseReleaseAssetPath allows only official YouYu release assets', () => {
 
 test('parseRulesetPath strictly whitelists every YouYu yaml and mrs ruleset file', () => {
   assert.equal(Object.keys(RULESET_UPSTREAMS).length, 17);
-  assert.equal(Object.keys(RULESET_MRS_UPSTREAMS).length, 19);
+  assert.equal(Object.keys(RULESET_MRS_UPSTREAMS).length, 21);
+  assert.equal(
+    parseRulesetPath('/rulesets/AI-Global.mrs').upstreamUrl,
+    'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ai-!cn.mrs'
+  );
+  assert.equal(
+    parseRulesetPath('/rulesets/Media.mrs').upstreamUrl,
+    'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-porn.mrs'
+  );
   assert.deepEqual(parseRulesetPath('/rulesets/OpenAI.yaml'), {
     upstreamUrl: 'https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/OpenAI/OpenAI.yaml',
     filename: 'OpenAI.yaml',
