@@ -31,13 +31,15 @@ var (
 
 // File owns a private temporary directory until handed to the installer.
 type File struct {
-	Path string
-	dir  string
+	Content *ContentDelta
+	Path    string
+	dir     string
 }
 
 func (f *File) Remove() error { return os.RemoveAll(f.dir) }
 
 type downloadSink struct {
+	sample            *methodSample
 	f                 *os.File
 	digest            hash.Hash
 	written, reported int64
@@ -59,11 +61,25 @@ func (d *downloadSink) reset() error {
 }
 
 func (d *downloadSink) append(data []byte) error {
+	var start time.Time
+	if d.sample != nil {
+		start = time.Now()
+	}
 	if _, err := d.f.Write(data); err != nil {
-		return err
+		return errWrite
 	}
 	d.digest.Write(data)
 	d.written += int64(len(data))
+	if d.sample != nil {
+		done := time.Now()
+		d.sample.local += done.Sub(start)
+		if d.sample.switchToFull(done, d.written, d.release.Size) {
+			return errTryFull
+		}
+		if d.written >= 2*sampleBytes {
+			d.sample = nil
+		}
+	}
 	if d.report != nil && d.written > d.reported && d.written < d.release.Size && time.Since(d.last) >= 150*time.Millisecond {
 		d.reported = d.written
 		d.last = time.Now()
@@ -314,8 +330,10 @@ func (d *downloadSink) consume(part chunk) error {
 		return errDamaged
 	}
 	overlap := d.written - part.offset
-	if overlap < int64(len(part.data)) && d.append(part.data[overlap:]) != nil {
-		return errWrite
+	if overlap < int64(len(part.data)) {
+		if err := d.append(part.data[overlap:]); err != nil {
+			return err
+		}
 	}
 	return nil
 }

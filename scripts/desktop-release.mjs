@@ -30,8 +30,6 @@ function canonical({ version, target, url, size, sha256 }) {
   return Buffer.from(['YouYu Desktop Update v2', version, target, url, String(size), sha256, ''].join('\n'));
 }
 
-// This signature is independent of v2 metadata and binds a patch to one
-// installed version and one authenticated output on a single platform.
 export function validBaseVersion(from, version) {
   if (typeof from !== 'string' || !/^[1-9]\d{0,4}\.(?:0|[1-9]\d{0,4})\.(?:0|[1-9]\d{0,4})$/.test(from)) return false;
   const parts = from.split('.').map(Number);
@@ -41,20 +39,58 @@ export function validBaseVersion(from, version) {
   return diff >= 0 && parts[diff] < next[diff];
 }
 
-function deltaBytes({ version, target, sha256 }, delta) {
+export const maxBases = 3;
+export const fitsDelta = (size, full) =>
+  Number.isSafeInteger(size) && size >= 1 && size <= 16 * 1024 * 1024 && size * 4 <= full * 3;
+
+// Keep all signatures independent. A client that only knows the full file
+// or the adjacent patch can still authenticate those exact bytes.
+function deltaBytes({ version, target, sha256, size }, patch, content) {
   if (
-    !delta ||
-    !validBaseVersion(delta.from, version) ||
-    !Number.isSafeInteger(delta.size) ||
-    delta.size < 1 ||
-    delta.size > 16 * 1024 * 1024 ||
-    typeof delta.sha256 !== 'string' ||
-    !/^[a-f0-9]{64}$/.test(delta.sha256)
+    !patch ||
+    !validBaseVersion(patch.from, version) ||
+    !fitsDelta(patch.size, size) ||
+    typeof patch.sha256 !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(patch.sha256)
   )
     throw new Error('增量更新描述无效');
+  const fields = [patch.from, version, target, sha256, patch.size, patch.sha256];
+  if (!content) return Buffer.from(['YouYu Desktop Delta v1', ...fields, ''].join('\n'));
+  if (
+    !Number.isSafeInteger(patch.contentSize) ||
+    patch.size <= 80 ||
+    patch.contentSize < 1024 ||
+    patch.contentSize % 512 !== 0 ||
+    patch.contentSize > 264 * 1024 * 1024 ||
+    typeof patch.contentSHA256 !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(patch.contentSHA256) ||
+    !['copy', 'add'].includes(patch.algorithm)
+  )
+    throw new Error('增量内容描述无效');
   return Buffer.from(
-    ['YouYu Desktop Delta v1', delta.from, version, target, sha256, delta.size, delta.sha256, ''].join('\n')
+    ['YouYu Desktop Content v1', ...fields, patch.contentSize, patch.contentSHA256, patch.algorithm, ''].join('\n')
   );
+}
+
+function processPatches(metadata, source, process) {
+  const result = {};
+  if ('delta' in source) result.delta = process(deltaBytes(metadata, source.delta, false), source.delta);
+  if ('deltas' in source) {
+    const patches = source.deltas;
+    if (!Array.isArray(patches) || !patches.length || patches.length > maxBases) throw new Error('增量基底数量无效');
+    result.deltas = patches.map((patch, index) => {
+      const bytes = deltaBytes(metadata, patch, true);
+      if (
+        (index && !validBaseVersion(patch.from, patches[index - 1].from)) ||
+        (source.delta && validBaseVersion(source.delta.from, patch.from)) ||
+        patch.contentSize !== patches[0].contentSize ||
+        patch.contentSHA256 !== patches[0].contentSHA256
+      )
+        throw new Error('增量基底顺序或目标内容无效');
+      return process(bytes, patch);
+    });
+  }
+  return result;
 }
 
 export function verifyBase(metadata, target, from, digest, key = publicKey) {
@@ -90,14 +126,13 @@ export function processFeeds({ version, digests, signingKey, tunnel, publicKey: 
     const legacy = target === 'mac-arm64' ? Buffer.from(sha256, 'hex') : null;
     if (signingKey) {
       metadata.metadataSignature = sign(null, bytes, signingKey).toString('base64');
-      const patch = deltas?.get(target);
-      if (patch) {
-        if (patch.size * 4 > size * 3) throw new Error('增量更新包过大');
-        metadata.delta = {
+      Object.assign(
+        metadata,
+        processPatches(metadata, deltas?.get(target) ?? {}, (payload, patch) => ({
           ...patch,
-          signature: sign(null, deltaBytes(metadata, patch), signingKey).toString('base64')
-        };
-      }
+          signature: sign(null, payload, signingKey).toString('base64')
+        }))
+      );
       if (legacy) {
         if (tunnel) {
           metadata.tunnelHost = tunnel.host;
@@ -117,14 +152,15 @@ export function processFeeds({ version, digests, signingKey, tunnel, publicKey: 
       if (
         Object.entries(metadata).some(([name, value]) => actual?.[name] !== value) ||
         !valid(bytes, actual.metadataSignature) ||
-        ('delta' in actual &&
-          (!valid(deltaBytes(metadata, actual.delta), actual.delta.signature) || actual.delta.size * 4 > size * 3)) ||
         (legacy &&
           ('tunnelHost' in actual || 'tunnelSignature' in actual || 'tunnelHelper' in actual) &&
           !valid(grant(actual), actual.tunnelSignature)) ||
         (legacy && (actual.signed !== true || !valid(legacy, actual.signature)))
       )
         throw new Error('更新描述或签名与文件不符 ' + feed);
+      processPatches(metadata, actual, (payload, patch) => {
+        if (!valid(payload, patch.signature)) throw new Error('增量更新签名无效 ' + feed);
+      });
     }
   }
   return output;

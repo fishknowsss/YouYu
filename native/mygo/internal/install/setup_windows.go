@@ -338,8 +338,12 @@ func WindowsSetup(data string, version string) int {
 		}
 		return runInstallDialog(w, data, version)
 	}
+	return w.automaticSetup(strings.NewReader(data), version, nil)
+}
+
+func (w windowsLocation) automaticSetup(archive io.Reader, version string, content *Content) int {
 	committed := false
-	if err = w.applyWithProgress(strings.NewReader(data), version, true, &committed, nil); err != nil {
+	if err := w.applyPackage(archive, version, true, &committed, nil, content); err != nil {
 		if !committed {
 			_, _ = io.WriteString(os.Stdout, "error "+strings.ReplaceAll(err.Error(), "\n", " ")+"\n")
 		}
@@ -358,6 +362,10 @@ func (w windowsLocation) apply(archive io.Reader, version string, automatic bool
 }
 
 func (w windowsLocation) applyWithProgress(archive io.Reader, version string, automatic bool, committed *bool, progress func(int, string)) error {
+	return w.applyPackage(archive, version, automatic, committed, progress, nil)
+}
+
+func (w windowsLocation) applyPackage(archive io.Reader, version string, automatic bool, committed *bool, progress func(int, string), content *Content) error {
 	if err := w.leaveInstallDir(); err != nil {
 		return err
 	}
@@ -366,6 +374,7 @@ func (w windowsLocation) applyWithProgress(archive io.Reader, version string, au
 		Target:      bundle.Windows,
 		Destination: w.dir,
 		Version:     version,
+		Content:     content,
 		Register:    w.register,
 		Activate:    Launch,
 		AfterSuccess: func() {
@@ -394,7 +403,7 @@ func (w windowsLocation) applyWithProgress(archive io.Reader, version string, au
 	if automatic {
 		parentPID := uint32(os.Getppid())
 		selfPID := windows.GetCurrentProcessId()
-		parent, path, err := processHandle(parentPID)
+		parent, err := w.updateOwner(parentPID, content != nil)
 		if err != nil {
 			return err
 		}
@@ -403,10 +412,12 @@ func (w windowsLocation) applyWithProgress(archive io.Reader, version string, au
 				_ = windows.CloseHandle(parent)
 			}
 		}()
-		if !samePath(path, w.exe()) {
-			return errors.New("需要从已安装的应用进行更新")
-		}
 		plan.Prepared = func() error {
+			if content != nil {
+				if f, ok := archive.(io.Closer); ok {
+					_ = f.Close()
+				}
+			}
 			// Capture the old version's entire descendant tree (msedgewebview2.exe
 			// browser/GPU/crashpad grandchildren, mihomo.exe, TUN helpers) BEFORE
 			// signaling it to quit so orphaned grandchildren cannot lock w.dir.

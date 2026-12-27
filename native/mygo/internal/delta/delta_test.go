@@ -51,6 +51,11 @@ func fixture(t *testing.T, target, version string) string {
 	if version == "2.4.6" {
 		data = append(append([]byte("new version"), data[4000:]...), data[:4000]...)
 	}
+	if version == "2.4.7" {
+		for i := 0; i < len(data); i += 11 {
+			data[i]++
+		}
+	}
 	files[bundle.EntryPoint(target)] = data
 	for name, body := range files {
 		path := filepath.Join(dir, filepath.FromSlash(name))
@@ -78,7 +83,7 @@ func baseDir(t *testing.T, path, target, from string) string {
 	dir := t.TempDir()
 	img, err := readImage(t.Context(), path, target)
 	must(t, err)
-	must(t, bundle.Extract(t.Context(), bytes.NewReader(img.payload), dir, target, from))
+	must(t, bundle.ExtractTar(t.Context(), bytes.NewReader(img.raw), dir, target, from))
 	return dir
 }
 
@@ -171,7 +176,7 @@ func TestInstructionsCannotReadOutsideBase(t *testing.T) {
 		binary.AppendUvarint(nil, ^uint64(0)),
 	} {
 		src := bufio.NewReader(bytes.NewReader(invalid))
-		if replay(src, &limitedWriter{t.Context(), io.Discard, 2}, strings.NewReader("ab"), 2) == nil {
+		if replay(src, &limitedWriter{t.Context(), io.Discard, 2}, strings.NewReader("ab"), 2, false) == nil {
 			t.Fatalf("accepted %x", invalid)
 		}
 	}

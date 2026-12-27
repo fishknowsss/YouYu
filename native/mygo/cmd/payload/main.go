@@ -13,7 +13,7 @@ func main() {
 	src := flag.String("dir", "", "application directory")
 	target := flag.String("target", "", "windows-x64 or mac-arm64")
 	version := flag.String("version", "", "expected application version")
-	dest := flag.String("out", "", "optional new compressed payload")
+	dest := flag.String("out", "", "optional new payload")
 	flag.Parse()
 	if err := run(*src, *target, *version, *dest); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -35,7 +35,15 @@ func run(dir, target, version, dest string) error {
 	if err != nil {
 		return err
 	}
-	err = errors.Join(bundle.Pack(dir, target, version, file), file.Sync(), file.Close())
+	if target == bundle.Windows {
+		// The Windows builder compresses this verified tar as a single Zstd frame.
+		if _, err = bundle.Inspect(dir, target, version); err == nil {
+			err = bundle.InstalledTar(dir, target, version, file)
+		}
+	} else {
+		err = bundle.Pack(dir, target, version, file)
+	}
+	err = errors.Join(err, file.Sync(), file.Close())
 	if err != nil {
 		_ = os.Remove(dest)
 	}

@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { copyFile, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { preparedDeltas } from './update-deltas.mjs';
+import { preparedDeltas, releaseBases } from './update-deltas.mjs';
 import { desktopFiles, processFeeds, sourceAsset } from './desktop-release.mjs';
 
 export const releaseSha256ManifestName = 'SHA256SUMS.txt';
@@ -159,7 +159,12 @@ async function run() {
     const { tunnel } = JSON.parse(await readFile(resolve('out/desktop/mac-arm64/YouYu.json'), 'utf8'));
     if (!tunnel) throw new Error('缺少 TUN 构建记录');
     const deltas = process.argv.includes('--deltas')
-      ? await preparedDeltas(resolve('out/desktop'), version)
+      ? await preparedDeltas(
+          resolve('out/desktop'),
+          version,
+          releaseBases(version, process.env.YOUYU_DELTA_BASES),
+          releaseDir
+        )
       : undefined;
     result = await createReleaseSha256Manifest({ releaseDir, version, signingKey, expectedSource, tunnel, deltas });
   } else result = await verifyReleaseSha256Manifest({ releaseDir, version });

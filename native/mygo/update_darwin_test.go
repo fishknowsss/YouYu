@@ -58,7 +58,11 @@ func TestMain(m *testing.M) {
 		if json.Unmarshal([]byte(os.Args[2]), &r) != nil {
 			os.Exit(13)
 		}
-		pending, e := stageUpdate(context.Background(), &update.File{Path: filepath.Join(root, "checked.tar.gz")}, r)
+		file := &update.File{Path: filepath.Join(root, "checked.tar.gz")}
+		if len(r.Deltas) == 1 {
+			file.Path, file.Content = filepath.Join(root, "checked.tar"), &r.Deltas[0]
+		}
+		pending, e := stageUpdate(context.Background(), file, r)
 		if e != nil {
 			os.Exit(14)
 		}
@@ -178,6 +182,21 @@ func TestMacInstallLifecycle(t *testing.T) {
 	r.URL = "https://github.com/fishknowsss/YouYu/releases/download/v" + next + "/" + r.Filename()
 	message := fmt.Appendf(nil, "YouYu Desktop Update v2\n%s\n%s\n%s\n%d\n%s\n", next, r.Target, r.URL, size, r.SHA256)
 	r.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, message))
+	content, err := os.Create(filepath.Join(root, "checked.tar"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash.Reset()
+	if err = bundle.InstalledTar(candidate, bundle.Mac, next, io.MultiWriter(content, hash)); err != nil {
+		content.Close()
+		t.Fatal(err)
+	}
+	rawSize, err := content.Seek(0, io.SeekCurrent)
+	if e := content.Close(); err != nil || e != nil {
+		t.Fatal(err, e)
+	}
+	raw := r
+	raw.Deltas = []update.ContentDelta{signedContentFixture(r, product.Version, hex.EncodeToString(hash.Sum(nil)), rawSize, priv)}
 	home := filepath.Join(root, "home")
 	data := filepath.Join(home, "Library", "Application Support", "YouYu", "v2")
 	if err = os.MkdirAll(filepath.Dir(data), 0700); err != nil {
@@ -209,6 +228,11 @@ func TestMacInstallLifecycle(t *testing.T) {
 	if e, ok := stage(bad).(*exec.ExitError); !ok || e.ExitCode() != 14 {
 		t.Fatal("expected metadata rejection", e)
 	}
+	tampered := r
+	tampered.Deltas = []update.ContentDelta{signedContentFixture(r, product.Version, r.SHA256, rawSize, priv)}
+	if e, ok := stage(tampered).(*exec.ExitError); !ok || e.ExitCode() != 14 {
+		t.Fatal("expected tar digest rejection", e)
+	}
 	// Every stage, even a rejected one, must leave the installed app intact
 	// until the worker authenticates all bytes and obtains explicit consent.
 	if got, e := bundle.Inventory(installed, bundle.Mac); e != nil || got != product {
@@ -217,12 +241,17 @@ func TestMacInstallLifecycle(t *testing.T) {
 	if err = os.WriteFile(data, []byte("preserve this file"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = stage(r); err != nil {
-		t.Fatal(err)
-	}
-	wait("restored", product.Version)
-	if b, err := os.ReadFile(data); err != nil || string(b) != "preserve this file" {
-		t.Fatal("rollback modified user files")
+	for _, release := range []update.Release{r, raw} {
+		if err = stage(release); err != nil {
+			t.Fatal(err)
+		}
+		wait("restored", product.Version)
+		if err := os.Remove(filepath.Join(root, "restored")); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(data); err != nil || string(b) != "preserve this file" {
+			t.Fatal("rollback modified user files")
+		}
 	}
 	if err = os.Remove(data); err != nil {
 		t.Fatal(err)
@@ -233,11 +262,23 @@ func TestMacInstallLifecycle(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(data, "pet-position.json"), []byte(`{"Hidden":true}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = stage(r); err != nil {
-		t.Fatal(err)
+	for i, release := range []update.Release{r, raw} {
+		if i > 0 {
+			if err = os.Rename(installed, filepath.Join(root, "first-install.app")); err != nil {
+				t.Fatal(err)
+			}
+			makeApp(installed, product.Version)
+		}
+		if err = stage(release); err != nil {
+			t.Fatal(err)
+		}
+		wait("mounted", next)
+		quitTestApp(t, "studio.youyu.mac.updatecheck", entry)
+		if err = os.Remove(filepath.Join(root, "mounted")); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("verified signed update, rollback and successful launch, content=%t", i > 0)
 	}
-	wait("mounted", next)
-	quitTestApp(t, "studio.youyu.mac.updatecheck", entry)
 }
 
 func quitTestApp(t *testing.T, identifier, entry string) {

@@ -393,17 +393,21 @@ export async function verifyRemoteRelease({
     // Publishing the seven release assets precedes the website rollout.
     if (site && !legacyRelease(version)) {
       for (const feed of edgeLatestFeeds) {
-        const { delta } = JSON.parse(await readFile(join(remoteDirectory, feed), 'utf8'));
-        if (!delta) continue;
-        const file = deltaFile(delta);
-        for (const [i, origin] of ['https://youyu.fishknowsss.com', 'https://fishknowsss.github.io/YouYu'].entries()) {
-          const path = join(temporaryDirectory, i + '-' + file);
-          await downloadAsset(origin + '/updates/' + file, path, delta.size);
-          const bytes = await readFile(path);
-          if (bytes.length !== delta.size || createHash('sha256').update(bytes).digest('hex') !== delta.sha256)
-            throw new Error('Delta mismatch: ' + origin + '/' + file);
-          await checkRange(origin + '/updates/' + file, path + '.range', bytes);
-          console.log('Verified', origin, feed, delta.from, '→', version, delta.size);
+        const { delta: legacy, deltas = [] } = JSON.parse(await readFile(join(remoteDirectory, feed), 'utf8'));
+        for (const delta of legacy ? [legacy, ...deltas] : deltas) {
+          const file = deltaFile(delta);
+          for (const [i, origin] of [
+            'https://youyu.fishknowsss.com',
+            'https://fishknowsss.github.io/YouYu'
+          ].entries()) {
+            const path = join(temporaryDirectory, i + '-' + file);
+            await downloadAsset(origin + '/updates/' + file, path, delta.size);
+            const bytes = await readFile(path);
+            if (bytes.length !== delta.size || createHash('sha256').update(bytes).digest('hex') !== delta.sha256)
+              throw new Error('Delta mismatch: ' + origin + '/' + file);
+            await checkRange(origin + '/updates/' + file, path + '.range', bytes);
+            console.log('Verified', origin, feed, delta.from, '→', version, delta.algorithm ?? 'legacy', delta.size);
+          }
         }
       }
     }

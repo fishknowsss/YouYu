@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -102,7 +103,7 @@ func TestSignedUpdateOverLocalTLS(t *testing.T) {
 				}
 			}
 			item, err := c.Check(t.Context(), "2.0.9")
-			if err != nil || item == nil || item.Release() != desc {
+			if err != nil || item == nil || !reflect.DeepEqual(item.Release(), desc) {
 				t.Fatal(err)
 			}
 			dir := t.TempDir()
@@ -170,7 +171,7 @@ func TestMirrorPreferredOverGitHub(t *testing.T) {
 	defer c.Close()
 	c.http.Transport = mirrorRoute{dest, server.Client().Transport}
 	offer, err := c.Check(t.Context(), "2.0.5")
-	if err != nil || offer == nil || offer.Release() != desc {
+	if err != nil || offer == nil || !reflect.DeepEqual(offer.Release(), desc) {
 		t.Fatalf("mirror check failed: offer=%v err=%v", offer, err)
 	}
 	f, err := c.Download(t.Context(), *offer, nil)
@@ -297,7 +298,7 @@ func TestFallbackOnCorrupt200SignatureAndTruncatedDownload(t *testing.T) {
 	for _, mode := range []int32{0, 1} {
 		mirrorCheckMode.Store(mode)
 		offer, err := c.Check(t.Context(), "2.1.0")
-		if err != nil || offer == nil || offer.Release() != desc {
+		if err != nil || offer == nil || !reflect.DeepEqual(offer.Release(), desc) {
 			t.Fatalf("check mode %d did not fall back to GitHub: offer=%v err=%v", mode, offer, err)
 		}
 	}
@@ -435,7 +436,7 @@ func TestDeadAndHangingLocalProxyFallbackToDirect(t *testing.T) {
 	c.direct.Transport = mirrorRoute{dDest, directSrv.Client().Transport}
 
 	offer, err := c.Check(t.Context(), "2.1.0")
-	if err != nil || offer == nil || offer.Release() != desc {
+	if err != nil || offer == nil || !reflect.DeepEqual(offer.Release(), desc) {
 		t.Fatalf("dead local proxy did not fall back to direct on Check: %v", err)
 	}
 	f, err := c.Download(t.Context(), *offer, nil)

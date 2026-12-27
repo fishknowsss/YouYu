@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -47,8 +46,7 @@ func stageUpdate(ctx context.Context, file *update.File, r update.Release) (*ins
 	}
 	defer f.Close()
 	defer file.Remove()
-	meta, _ := json.Marshal(r)
-	cmd := exec.Command(exe, install.ApplyArgument, string(meta))
+	cmd := exec.Command(exe, install.ApplyArgument, workerMetadata(r, file.Content))
 	cmd.ExtraFiles = []*os.File{f}
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
@@ -62,26 +60,33 @@ func applyMacUpdate(raw string) error {
 	if err != nil {
 		return err
 	}
-	var r update.Release
-	if json.Unmarshal([]byte(raw), &r) != nil || !r.Authentic(updatePublicKey, bundle.Mac) || !bundle.Newer(r.Version, productVersion) {
-		return errors.New("更新信息签名无效")
+	r, content, err := verifyWorkerMetadata(raw, bundle.Mac, productVersion, updatePublicKey)
+	if err != nil {
+		return err
 	}
 	f := os.NewFile(3, "update")
 	if f == nil {
 		return errors.New("未收到更新文件")
 	}
 	defer f.Close()
+	size := r.Size
+	digest := sha256.New()
+	var archive io.Reader = f
+	if content != nil {
+		size = content.Size
+	} else {
+		archive = io.TeeReader(f, digest)
+	}
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() != r.Size {
+	if err != nil || !info.Mode().IsRegular() || info.Size() != size {
 		return errors.New("更新文件无效")
 	}
 	parent := os.Getppid()
-	digest := sha256.New()
 	plan := install.Plan{
-		Destination: app, Target: bundle.Mac, Version: r.Version,
+		Destination: app, Target: bundle.Mac, Version: r.Version, Content: content,
 		Activate: install.Launch, Restore: install.Relaunch,
 		Prepared: func() error {
-			if hex.EncodeToString(digest.Sum(nil)) != r.SHA256 {
+			if content == nil && hex.EncodeToString(digest.Sum(nil)) != r.SHA256 {
 				return errors.New("更新文件损坏")
 			}
 			if err := install.Confirm("staged " + r.Version); err != nil {
@@ -99,5 +104,5 @@ func applyMacUpdate(raw string) error {
 			return errors.New("原版本未退出")
 		},
 	}
-	return plan.Apply(context.Background(), io.TeeReader(f, digest))
+	return plan.Apply(context.Background(), archive)
 }

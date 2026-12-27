@@ -35,16 +35,17 @@ const (
 )
 
 type Release struct {
-	Delta           *Delta `json:"delta,omitempty"`
-	Target          string `json:"target"`
-	Version         string `json:"version"`
-	URL             string `json:"url"`
-	Size            int64  `json:"size"`
-	SHA256          string `json:"sha256"`
-	Signature       string `json:"metadataSignature"`
-	TunnelHost      string `json:"tunnelHost,omitempty"`
-	TunnelHelper    string `json:"tunnelHelper,omitempty"`
-	TunnelSignature string `json:"tunnelSignature,omitempty"`
+	Deltas          []ContentDelta `json:"deltas,omitempty"`
+	Delta           *Delta         `json:"delta,omitempty"`
+	Target          string         `json:"target"`
+	Version         string         `json:"version"`
+	URL             string         `json:"url"`
+	Size            int64          `json:"size"`
+	SHA256          string         `json:"sha256"`
+	Signature       string         `json:"metadataSignature"`
+	TunnelHost      string         `json:"tunnelHost,omitempty"`
+	TunnelHelper    string         `json:"tunnelHelper,omitempty"`
+	TunnelSignature string         `json:"tunnelSignature,omitempty"`
 }
 
 func (r Release) Filename() string {
@@ -251,7 +252,22 @@ func doGet(ctx context.Context, client *http.Client, addr string, offset int64) 
 
 type Offer struct{ release Release }
 
-func (o Offer) Release() Release { return o.release }
+func (o Offer) Release() Release {
+	r := o.release
+	if r.Delta != nil {
+		p := *r.Delta
+		r.Delta = &p
+	}
+	r.Deltas = append([]ContentDelta(nil), r.Deltas...)
+	return r
+}
+
+// FullOnly preserves the signed release and tunnel grant for one retry if
+// the platform couldn't stage a verified content archive.
+func (o Offer) FullOnly() Offer {
+	o.release.Delta, o.release.Deltas = nil, nil
+	return o
+}
 
 // VerifyOffer validates a signed release descriptor before constructing an Offer.
 func VerifyOffer(r Release, key, target, current string) (*Offer, error) {
@@ -270,6 +286,11 @@ func VerifyOffer(r Release, key, target, current string) (*Offer, error) {
 		copy := *r.Delta
 		r.Delta = &copy
 	}
+	p := r.contentFor(key, current)
+	r.Deltas = nil
+	if p != nil {
+		r.Deltas = []ContentDelta{*p}
+	}
 	return &Offer{release: r}, nil
 }
 
@@ -282,7 +303,8 @@ func (c *Client) checkOnce(ctx context.Context, client *http.Client, addr, curre
 	body, err := io.ReadAll(io.LimitReader(res.Body, 16385))
 	var feed struct {
 		Release
-		Patch json.RawMessage `json:"delta"`
+		Patch   json.RawMessage `json:"delta"`
+		Content json.RawMessage `json:"deltas"`
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -297,6 +319,10 @@ func (c *Client) checkOnce(ctx context.Context, client *http.Client, addr, curre
 	var patch Delta
 	if json.Unmarshal(feed.Patch, &patch) == nil {
 		feed.Release.Delta = &patch
+	}
+	var items []ContentDelta
+	if json.Unmarshal(feed.Content, &items) == nil {
+		feed.Release.Deltas = items
 	}
 	return VerifyOffer(feed.Release, c.publicKey, c.target, current)
 }

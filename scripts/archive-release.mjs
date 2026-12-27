@@ -21,7 +21,14 @@ export async function syncLegacyMacFeed(releaseDir, targetPath, releasedAt = new
   return feed;
 }
 
-export async function archiveRelease({ releaseDir, archiveRoot, version, publicKey, retainCount = 3 }) {
+export async function archiveRelease({
+  releaseDir,
+  archiveRoot,
+  version,
+  publicKey,
+  retainCount = 3,
+  updatesDirectory
+}) {
   assertVersion(version);
   if (!Number.isSafeInteger(retainCount) || retainCount < 1 || retainCount > 10) {
     throw new Error(`Invalid Desktop release archive retention: ${String(retainCount)}`);
@@ -59,6 +66,15 @@ export async function archiveRelease({ releaseDir, archiveRoot, version, publicK
     }
     if (previousArchived) await rm(backupDirectory, { recursive: true, force: true });
 
+    // The oldest base is still needed to reproduce the signed patches.
+    if (updatesDirectory)
+      await syncSiteDeltas({
+        version,
+        releaseDir: targetDirectory,
+        archiveRoot,
+        directory: updatesDirectory,
+        publicKey
+      });
     const removedVersions = await pruneArchivedVersions(archiveRoot, version, retainCount);
     return { archiveDirectory: targetDirectory, assetCount: assetNames.length + 1, removedVersions };
   } finally {
@@ -139,13 +155,8 @@ async function run() {
   const result = await archiveRelease({
     releaseDir,
     archiveRoot: join(root, 'release-archive'),
-    version: packageJson.version
-  });
-  await syncSiteDeltas({
     version: packageJson.version,
-    releaseDir: result.archiveDirectory,
-    archiveRoot: join(root, 'release-archive'),
-    directory: join(root, 'docs/updates')
+    updatesDirectory: join(root, 'docs/updates')
   });
   await syncLegacyMacFeed(releaseDir, join(root, 'docs/mac/latest-mac-arm64.json'));
   console.log(

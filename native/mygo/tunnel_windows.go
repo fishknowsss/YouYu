@@ -19,6 +19,12 @@ var tunnelController = tunwin.Controller{OnUnexpectedExit: func() {
 }}
 
 func runPlatformHelper(args []string) bool {
+	if len(args) > 0 && args[0] == install.ApplyArgument {
+		if len(args) == 3 && verification.parse == nil && updatePublicKey != "" {
+			applyWindowsContent(args[1], args[2])
+		}
+		return true
+	}
 	if len(args) == 1 && args[0] == install.CleanupArgument {
 		if verification.parse == nil {
 			_ = install.FinishUninstall()

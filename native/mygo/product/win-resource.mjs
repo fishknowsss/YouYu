@@ -1,5 +1,15 @@
 import { execFileSync } from 'node:child_process';
-import { constants, copyFileSync, unlinkSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import {
+  constants,
+  readFileSync,
+  copyFileSync,
+  unlinkSync,
+  mkdirSync,
+  mkdtempSync,
+  writeFileSync,
+  rmSync
+} from 'node:fs';
+import { zstdCompressSync, constants as zlib } from 'node:zlib';
 import { join, resolve, relative } from 'node:path';
 import { verifyProduct } from './runtime.mjs';
 
@@ -80,7 +90,20 @@ export function buildSetup(directory, version, output) {
   const folder = workDir();
   try {
     resource(folder, version, true);
-    verifyProduct(directory, version, join(folder, 'payload.tar.gz'));
+    const archive = join(folder, 'payload.tar');
+    verifyProduct(directory, version, archive);
+    const raw = readFileSync(archive);
+    const frame = zstdCompressSync(raw, {
+      params: {
+        [zlib.ZSTD_c_compressionLevel]: 19,
+        [zlib.ZSTD_c_windowLog]: 23,
+        [zlib.ZSTD_c_checksumFlag]: 1
+      }
+    });
+    const sizes = Buffer.alloc(8);
+    sizes.writeUInt32LE(frame.length);
+    sizes.writeUInt32LE(raw.length, 4);
+    writeFileSync(join(folder, 'payload.zst'), Buffer.concat([Buffer.from('YouYuWinZstd1\n'), sizes, frame]));
     writeFileSync(
       join(folder, 'main.go'),
       `package main
@@ -89,7 +112,7 @@ import (
   "os"
   "github.com/fishknowsss/YouYu/native/mygo/internal/install"
 )
-//go:embed payload.tar.gz
+//go:embed payload.zst
 var data string
 func main() { os.Exit(install.WindowsSetup(data, "${version}")) }
 `

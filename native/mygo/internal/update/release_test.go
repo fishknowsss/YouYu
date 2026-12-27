@@ -42,36 +42,19 @@ func TestReleaseDelivery(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			feed := read("current/latest-" + target + ".json")
 			var desc Release
-			if err := json.Unmarshal(feed, &desc); err != nil || desc.Version != fixture.Version || !desc.Authentic(fixture.PublicKey, target) || !desc.validDelta(fixture.PublicKey, fixture.From) {
+			if err := json.Unmarshal(feed, &desc); err != nil || desc.Version != fixture.Version || !desc.Authentic(fixture.PublicKey, target) {
 				t.Fatal("signed contract", err)
 			}
+			p := desc.contentFor(fixture.PublicKey, fixture.From)
+			if p == nil {
+				t.Fatal("no matching signed content patch", fixture.From)
+			}
+			file := Delta{Size: p.Size, SHA256: p.SHA256}
 			old := Release{Version: fixture.From, Target: target}
-			raw := read("previous/" + old.Filename())
-			start := bytes.Index(raw, []byte{0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 0xff})
-			if start < 0 {
-				t.Fatal("no archive")
-			}
-			if target == bundle.Windows {
-				src := bytes.NewReader(raw[start:])
-				gz, e := gzip.NewReader(src)
-				if e != nil {
-					t.Fatal(e)
-				}
-				gz.Multistream(false)
-				if _, e = io.Copy(io.Discard, gz); e != nil {
-					t.Fatal(e)
-				}
-				if e = gz.Close(); e != nil {
-					t.Fatal(e)
-				}
-				raw = raw[:len(raw)-src.Len()]
-			}
 			installed := t.TempDir()
-			if err := bundle.Extract(t.Context(), bytes.NewReader(raw[start:]), installed, target, fixture.From); err != nil {
-				t.Fatal(err)
-			}
+			extractFixture(t, read("previous/"+old.Filename()), installed, old)
 			full := read("current/" + desc.Filename())
-			patch := read("updates/" + desc.Delta.filename())
+			patch := read("updates/" + file.filename())
 			cache := filepath.Join(t.TempDir(), "private")
 			var fullHits atomic.Int32
 			var offset int64
@@ -80,7 +63,7 @@ func TestReleaseDelivery(t *testing.T) {
 					switch {
 					case strings.HasSuffix(q.URL.Path, ".json"):
 						_, _ = w.Write(feed)
-					case strings.HasSuffix(q.URL.Path, "/"+desc.Delta.filename()):
+					case strings.HasSuffix(q.URL.Path, "/"+file.filename()):
 						if expected > 0 && q.Header.Get("Range") != fmt.Sprintf("bytes=%d-", expected) {
 							t.Error("incorrect range", q.Header.Get("Range"))
 						}
@@ -112,7 +95,7 @@ func TestReleaseDelivery(t *testing.T) {
 			}
 			first := client(t, installed, 0)
 			offer, err := first.Check(t.Context(), fixture.From)
-			if err != nil || offer == nil || offer.Release().Delta == nil {
+			if err != nil || offer == nil || len(offer.Release().Deltas) != 1 {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithCancel(t.Context())
@@ -124,7 +107,7 @@ func TestReleaseDelivery(t *testing.T) {
 				offset = n
 				cancel()
 			})
-			if !errors.Is(err, context.Canceled) || f != nil || offset <= 0 || offset >= desc.Delta.Size {
+			if !errors.Is(err, context.Canceled) || f != nil || offset <= 0 || offset >= p.Size {
 				t.Fatal(err, offset)
 			}
 			resume := client(t, installed, offset)
@@ -132,24 +115,72 @@ func TestReleaseDelivery(t *testing.T) {
 			if err != nil || offer == nil {
 				t.Fatal(err)
 			}
+			started := time.Now()
 			f, err = resume.Download(t.Context(), *offer, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer f.Remove()
-			if err = verifyFile(t.Context(), f.Path, desc); err != nil || fullHits.Load() != 0 {
+			elapsed := time.Since(started)
+			if f.Content == nil || *f.Content != *p {
+				t.Fatal("missing authenticated content")
+			}
+			if err = verifyFile(t.Context(), f.Path, Release{Size: p.ContentSize, SHA256: p.ContentSHA256}); err != nil || fullHits.Load() != 0 {
 				t.Fatal(err, fullHits.Load())
 			}
+			restored := t.TempDir()
+			raw, err := os.Open(f.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = errors.Join(bundle.ExtractTar(t.Context(), raw, restored, target, desc.Version), raw.Close())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("%s → %s %s, %d signed application bytes, resumed and verified in %v", fixture.From, desc.Version, p.Algorithm, p.ContentSize, elapsed)
 			bad := client(t, t.TempDir(), 0)
 			fallback, err := bad.Download(t.Context(), *offer, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer fallback.Remove()
-			if err = verifyFile(t.Context(), fallback.Path, desc); err != nil || fullHits.Load() != 1 {
+			if err = verifyFile(t.Context(), fallback.Path, desc); err != nil || fallback.Content != nil || fullHits.Load() != 1 {
 				t.Fatal(err, fullHits.Load())
 			}
-			t.Logf("resumed delta at %d of %d, restored %d bytes, incompatible directory used verified full package", offset, len(patch), len(full))
+			t.Logf("resumed delta at %d of %d, full size %d bytes, incompatible directory used verified full package", offset, len(patch), len(full))
 		})
+	}
+}
+
+func extractFixture(t *testing.T, raw []byte, dir string, r Release) {
+	t.Helper()
+	if r.Target == bundle.Windows {
+		if tar, found, err := bundle.WindowsPayload(raw); found {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = bundle.ExtractTar(t.Context(), bytes.NewReader(tar), dir, r.Target, r.Version); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		start := bytes.Index(raw, []byte{0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 0xff})
+		if start <= 0 {
+			t.Fatal("no archive")
+		}
+		src := bytes.NewReader(raw[start:])
+		gz, err := gzip.NewReader(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gz.Multistream(false)
+		_, err = io.Copy(io.Discard, gz)
+		if err = errors.Join(err, gz.Close()); err != nil {
+			t.Fatal(err)
+		}
+		raw = raw[start : len(raw)-src.Len()]
+	}
+	if err := bundle.Extract(t.Context(), bytes.NewReader(raw), dir, r.Target, r.Version); err != nil {
+		t.Fatal(err)
 	}
 }

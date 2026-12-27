@@ -80,6 +80,30 @@ func writeTar(root *os.Root, target, version string, ignoreShell bool, w io.Writ
 // discards the entire staging area on any error. No link, device or duplicate
 // entry may point outside it or replace an already checked member.
 func Extract(ctx context.Context, src io.Reader, dir, target, version string) error {
+	r := bufio.NewReader(src)
+	if target == Windows {
+		if b, _ := r.Peek(len(windowsMarker)); string(b) == windowsMarker {
+			return extractWindows(ctx, r, dir, version)
+		}
+	}
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+	gz.Multistream(false)
+	if err = ExtractTar(ctx, gz, dir, target, version); err != nil {
+		return err
+	}
+	if _, err = r.Peek(1); err != io.EOF {
+		return errors.New("安装包含多余数据")
+	}
+	return nil
+}
+
+// ExtractTar validates the same application layout for full and content updates.
+// The caller must authenticate the exact input before activating the stage.
+func ExtractTar(ctx context.Context, src io.Reader, dir, target, version string) error {
 	if target != Windows && target != Mac || !ValidVersion(version) {
 		return errors.New("未知安装目标")
 	}
@@ -95,14 +119,7 @@ func Extract(ctx context.Context, src io.Reader, dir, target, version string) er
 	if entries, err := fs.ReadDir(root.FS(), "."); err != nil || len(entries) != 0 {
 		return errors.New("临时目录不为空")
 	}
-	r := bufio.NewReader(src)
-	gz, err := gzip.NewReader(r)
-	if err != nil {
-		return err
-	}
-	defer gz.Close()
-	gz.Multistream(false)
-	tr := tar.NewReader(io.LimitReader(gz, maxExpanded+8<<20))
+	tr := tar.NewReader(io.LimitReader(src, maxExpanded+8<<20))
 	var total int64
 	seen := map[string]bool{}
 	layout := list(target)
@@ -152,13 +169,9 @@ func Extract(ctx context.Context, src io.Reader, dir, target, version string) er
 			return io.ErrUnexpectedEOF
 		}
 	}
-	// Force gzip CRC verification. Extra compressed members or trailing bytes
-	// are not part of the signed, canonical payload.
-	if _, err = gz.Read(make([]byte, 1)); err != io.EOF {
+	// Require EOF on the underlying stream, including the gzip CRC when present.
+	if n, err := src.Read(make([]byte, 1)); n != 0 || err != io.EOF {
 		return errors.New("安装包校验失败")
-	}
-	if _, err = r.Peek(1); err != io.EOF {
-		return errors.New("安装包含多余数据")
 	}
 	_, err = layout.finish(root.FS(), target, version)
 	return err

@@ -15,13 +15,17 @@ concurrency:
 jobs:
   ready:
     outputs:
-      previous: ${{ steps.version.outputs.previous }}
+      bases: ${{ steps.version.outputs.bases }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Match tag to main commit
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Match tag to main commit and pin released bases
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -31,9 +35,8 @@ jobs:
           test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
-          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          [[ "$previous" =~ ^v[1-9][0-9]*\.[0-9]+\.[0-9]+$ ]]
-          echo "previous=${previous#v}" >> "$GITHUB_OUTPUT"
+          bases=$(node scripts/update-deltas.mjs --bases)
+          echo "bases=$bases" >> "$GITHUB_OUTPUT"
 
   validate-gate:
     needs: ready
@@ -129,10 +132,10 @@ jobs:
           export YOUYU_TEST_MAC_DIST="$GITHUB_WORKSPACE/out/desktop/mac-arm64"
           export YOUYU_TEST_MAC_VERSION="${GITHUB_REF_NAME#v}"
           go -C native/mygo test -count=1 -v -run '^TestMacDistribution$' .
-      - name: Reconstruct this exact release from the last public installation
+      - name: Reconstruct the signed content from each pinned public installation
         env:
           GH_TOKEN: ${{ github.token }}
-          YOUYU_DELTA_FROM: ${{ needs.ready.outputs.previous }}
+          YOUYU_DELTA_BASES: ${{ needs.ready.outputs.bases }}
         run: node scripts/update-deltas.mjs ${{ matrix.target }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -143,7 +146,7 @@ jobs:
           retention-days: 7
 
   assemble:
-    needs: [build, validate-gate]
+    needs: [ready, build, validate-gate]
     runs-on: ubuntu-latest
     environment: desktop-update
     steps:
@@ -163,6 +166,7 @@ jobs:
           done
       - name: Sign update feeds and seal manifest
         env:
+          YOUYU_DELTA_BASES: ${{ needs.ready.outputs.bases }}
           YOUYU_UPDATE_PRIVATE_KEY: ${{ secrets.YOUYU_UPDATE_PRIVATE_KEY }}
         run: node scripts/release-sha256-manifest.mjs --seal --deltas
       - run: npm run release:verify

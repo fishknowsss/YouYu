@@ -22,9 +22,14 @@ run(process.execPath, 'product/package.mjs', '--release');
 
 const stage = mkdtempSync(join(tmpdir(), 'youyu-mac-dmg-'));
 try {
-  run('/usr/bin/ditto', app, join(stage, 'YouYu.app'));
-  symlinkSync('/Applications', join(stage, 'Applications'));
-  run('/usr/bin/hdiutil', 'create', '-volname', 'YouYu ' + version, '-srcfolder', stage, '-format', 'ULMO', dmg);
+  const contents = join(stage, 'volume');
+  const source = join(stage, 'source.dmg');
+  mkdirSync(contents);
+  run('/usr/bin/ditto', app, join(contents, 'YouYu.app'));
+  symlinkSync('/Applications', join(contents, 'Applications'));
+  run('/usr/bin/hdiutil', 'create', '-volname', 'YouYu ' + version, '-srcfolder', contents, '-format', 'UDRO', source);
+  // Separate conversion avoids unused space between compressed extents.
+  run('/usr/bin/hdiutil', 'convert', source, '-format', 'ULMO', '-o', dmg);
 } finally {
   rmSync(stage, { recursive: true, force: true });
 }

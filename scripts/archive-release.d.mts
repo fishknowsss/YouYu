@@ -18,4 +18,5 @@ export function archiveRelease(options: {
   archiveRoot: string;
   version: string;
   retainCount?: number;
+  updatesDirectory?: string;
 }): Promise<{ archiveDirectory: string; assetCount: number; removedVersions: string[] }>;

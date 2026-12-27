@@ -132,22 +132,29 @@ func freshPartial(fi os.FileInfo, max int64) bool {
 }
 
 func hasPartial(root string, r Release) bool {
+	return partialSize(root, r) > 0
+}
+
+func partialSize(root string, r Release) int64 {
 	name := resumeName(r)
 	if name == "" {
-		return false
+		return 0
 	}
 	dir, err := resumeDir(root, false)
 	if err != nil {
-		return false
+		return 0
 	}
 	defer dir.Close()
 	f, err := resumeFile(dir, name, false)
 	if err != nil {
-		return false
+		return 0
 	}
 	defer f.Close()
 	fi, err := f.Stat()
-	return err == nil && freshPartial(fi, r.Size)
+	if err != nil || !freshPartial(fi, r.Size) {
+		return 0
+	}
+	return fi.Size()
 }
 
 // The directory lock protects eviction as well as writes. Keep one other

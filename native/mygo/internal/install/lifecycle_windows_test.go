@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"golang.org/x/sys/windows"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,21 +79,30 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	var archive bytes.Buffer
-	if err = bundle.Pack(source, bundle.Windows, meta.Version, &archive); err != nil {
-		t.Fatal(err)
-	}
-	payload := archive.Bytes()
+	var payload []byte
 	if setup := os.Getenv("YOUYU_TEST_SETUP"); setup != "" {
 		image, err := os.ReadFile(setup)
 		if err != nil {
 			t.Fatal(err)
 		}
-		at := bytes.Index(image, payload)
-		if at < 0 || bytes.Contains(image[at+len(payload):], payload) {
-			t.Fatal("expected one exact embedded payload")
+		frame, err := bundle.WindowsFrame(image)
+		if err != nil || len(frame) == 0 {
+			t.Fatal("missing or duplicate Windows payload", err)
 		}
-		payload = image[at : at+len(payload)]
+		payload = frame
+		raw, found, err := bundle.WindowsPayload(image)
+		if err != nil || !found {
+			t.Fatal("damaged installer payload", err)
+		}
+		if err = bundle.InstalledTar(source, bundle.Windows, meta.Version, &archive); err != nil || !bytes.Equal(raw, archive.Bytes()) {
+			t.Fatal("embedded content differs from the verified build", err)
+		}
 		t.Logf("using %d embedded bytes of %d-byte installer", len(payload), len(image))
+	} else {
+		if err = bundle.Pack(source, bundle.Windows, meta.Version, &archive); err != nil {
+			t.Fatal(err)
+		}
+		payload = archive.Bytes()
 	}
 	reader := func() *bytes.Reader { return bytes.NewReader(payload) }
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -177,11 +187,11 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 			}
 		}
 	}()
-	installAndExit := func() {
+	installAndExit := func(input io.Reader) {
 		t.Helper()
 		quitPosted = false
 		begin := time.Now()
-		if err = plan.Apply(ctx, reader()); err != nil {
+		if err = plan.Apply(ctx, input); err != nil {
 			t.Fatalf("install after %s: %v", time.Since(begin), err)
 		}
 		if installed, e := w.ownsRegistration(); !installed || e != nil {
@@ -235,21 +245,33 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 		}
 		return info
 	}
-	installAndExit()
+	installAndExit(reader())
 	first := imageInfo()
 	// An in-place replacement must commit only after the GUI mounts. Both
 	// passes use the exact same payload, including on a signed release.
-	installAndExit()
+	installAndExit(reader())
 	if _, err = os.Stat(filepath.Join(filepath.Dir(w.dir), ".YouYu.previous")); !os.IsNotExist(err) {
 		t.Fatal("backup retained after successful replacement", err)
 	}
 	// Pin the old executable's file identity so a second extraction cannot
 	// masquerade as a successful rollback.
-	prior := imageInfo()
-	if os.SameFile(first, prior) {
+	replaced := imageInfo()
+	if os.SameFile(first, replaced) {
 		t.Fatal("installation did not replace the original executable")
 	}
 	t.Log("in-place replacement committed and released its predecessor")
+	raw, fixture := prepareContentFixture(t, w, source, meta)
+	plan.Content = &fixture.Content
+	installAndExit(raw)
+	plan.Content = nil
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	prior := imageInfo()
+	if os.SameFile(replaced, prior) {
+		t.Fatal("content update retained old executable")
+	}
+	t.Log("direct content replacement committed after the GUI mounted")
 	bad := filepath.Join(profile, "not-a-directory")
 	if err = os.WriteFile(bad, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
@@ -298,6 +320,12 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkWindowsUpdate(t, ctx, w, image, payload, meta.Version, false)
+	raw, fixture = prepareContentFixture(t, w, source, meta)
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	runWindowsTransfer(t, ctx, w, fixture.From, false, fixture)
+	t.Log("content update handed off a read-only archive, released it before shutdown and rolled back")
 	t.Setenv("APPDATA", profile)
 	remove := exec.CommandContext(ctx, w.exe(), "-test.run=^TestRemoveFixture$")
 	remove.Dir = filepath.Dir(w.dir)

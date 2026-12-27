@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -234,7 +235,7 @@ func TestSlowFeedWaitsForVerifiedResult(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		got, err := c.Check(ctx, "2.4.3")
 		cancel()
-		if err != nil || got == nil || got.Release() != desc {
+		if err != nil || got == nil || !reflect.DeepEqual(got.Release(), desc) {
 			t.Fatal("lost verified result", got, err)
 		}
 	}

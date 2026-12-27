@@ -2,7 +2,9 @@ import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { gzipSync, zstdCompressSync } from 'node:zlib';
 import { it, expect } from 'vitest';
+import { preparedDeltas, releaseBases } from '../../scripts/update-deltas.mjs';
 import { archiveRelease } from '../../scripts/archive-release.mjs';
 import {
   combine,
@@ -116,7 +118,7 @@ it('binds one Windows installer and one Mac app to a single release and keeps v1
   }
 });
 
-it('binds optional delta metadata to a verified release without changing the v2 signature', async () => {
+it('signs adjacent and direct patches independently and verifies both mirrors for every base', async () => {
   const tmp = await mkdtemp(join(tmpdir(), 'youyu-sign-delta-'));
   const root = join(tmp, 'release');
   await mkdir(root);
@@ -132,10 +134,23 @@ it('binds optional delta metadata to a verified release without changing the v2 
       'YouYu-2.4.7-arm64-update.tar.gz',
       'YouYu-2.4.7-Mihomo-v' + manifest.version + '-source.tar.gz'
     ];
-    for (const f of files) await writeFile(join(root, f), f);
+    const installer = Buffer.alloc(512, full);
+    for (const f of files) await writeFile(join(root, f), f === full ? installer : f);
     const patch = Buffer.from('patch');
     const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
-    const deltas = new Map([['windows-x64', { from, size: patch.length, sha256: sha(patch) }]]);
+    const versions = ['2.4.6', '2.4.5', '2.4.4'];
+    const patches = [patch, ...versions.map((v) => Buffer.alloc(96, 'diff-' + v))];
+    const direct = versions.map((base, i) => ({
+      from: base,
+      size: patches[i + 1].length,
+      sha256: sha(patches[i + 1]),
+      contentSize: 2048,
+      contentSHA256: sha('raw'),
+      algorithm: i === 1 ? 'add' : 'copy'
+    }));
+    const deltas = new Map([
+      ['windows-x64', { delta: { from, size: patch.length, sha256: sha(patch) }, deltas: direct }]
+    ]);
     const options = { releaseDir: root, version, publicKey };
     await createReleaseSha256Manifest({ ...options, signingKey: privateKey, deltas });
     const filename = 'latest-windows-x64.json',
@@ -146,14 +161,32 @@ it('binds optional delta metadata to a verified release without changing the v2 
       from,
       version,
       'windows-x64',
-      sha(full),
+      sha(installer),
       patch.length,
       sha(patch),
       ''
     ].join('\n');
     expect(verify(null, Buffer.from(signed), key, Buffer.from(feed.delta.signature, 'base64'))).toBe(true);
+    expect(feed.deltas).toHaveLength(3);
+    for (const [i, item] of direct.entries()) {
+      const raw = [
+        'YouYu Desktop Content v1',
+        item.from,
+        version,
+        'windows-x64',
+        sha(installer),
+        item.size,
+        item.sha256,
+        item.contentSize,
+        item.contentSHA256,
+        item.algorithm,
+        ''
+      ].join('\n');
+      expect(verify(null, Buffer.from(raw), key, Buffer.from(feed.deltas[i].signature, 'base64'))).toBe(true);
+    }
     await verifyReleaseSha256Manifest(options);
     const hits: string[] = [];
+    const wire = (url: string) => patches.find((data) => url.endsWith(sha(data) + '-' + data.length + '.yyd'))!;
     const assets = await Promise.all(
       (await readdir(root)).map(async (name) => ({
         name,
@@ -180,30 +213,43 @@ it('binds optional delta metadata to a verified release without changing the v2 
         downloadEdgeFile: async (url, dest) => copyFile(join(root, basename(new URL(url).pathname)), dest),
         verifyDeltaRange: async (url, _, expected) => {
           expect(url).toBe(hits.at(-1));
-          expect(expected.equals(patch)).toBe(true);
+          expect(expected.equals(wire(url))).toBe(true);
         },
         downloadLargeFile: async (url, dest) => {
           if (url.endsWith('.yyd')) {
             hits.push(url);
-            await writeFile(dest, patch);
+            await writeFile(dest, wire(url));
           } else await copyFile(join(root, basename(url)), dest);
         }
       }
     });
     expect(hits).toEqual(
-      ['https://youyu.fishknowsss.com', 'https://fishknowsss.github.io/YouYu'].map(
-        (x) => x + '/updates/' + sha(patch) + '-' + patch.length + '.yyd'
+      patches.flatMap((part) =>
+        ['https://youyu.fishknowsss.com', 'https://fishknowsss.github.io/YouYu'].map(
+          (x) => x + '/updates/' + sha(part) + '-' + part.length + '.yyd'
+        )
       )
     );
     const manifestPath = join(root, 'SHA256SUMS.txt');
     const before = await readFile(manifestPath, 'utf8');
+    const [first, second, third] = feed.deltas;
     for (const change of [
-      { from: '2.4.4' },
-      { size: 3 },
-      { sha256: sha(full) },
-      { signature: feed.metadataSignature }
+      { delta: { ...feed.delta, from: '2.4.4' } },
+      { delta: { ...feed.delta, size: 3 } },
+      { delta: { ...feed.delta, sha256: sha(installer) } },
+      { delta: { ...feed.delta, signature: feed.metadataSignature } },
+      { deltas: [first, first] },
+      { deltas: [third, second] },
+      { deltas: [first, second, third, third] },
+      { deltas: [{ ...first, algorithm: 'other' }] },
+      { deltas: [{ ...first, algorithm: 'add' }] },
+      { deltas: [{ ...first, contentSize: 1234 }] },
+      { deltas: [{ ...first, contentSHA256: sha(installer) }] },
+      { deltas: [first, { ...second, signature: first.signature }] },
+      { deltas: [{ ...second, from: third.from }] },
+      { deltas: { ...first } }
     ]) {
-      const body = JSON.stringify({ ...feed, delta: { ...feed.delta, ...change } });
+      const body = JSON.stringify({ ...feed, ...change });
       await writeFile(path, body);
       await writeFile(
         manifestPath,
@@ -216,5 +262,98 @@ it('binds optional delta metadata to a verified release without changing the v2 
     }
   } finally {
     await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+it('checks both builders against the pinned bases and the archive inside the actual release', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'youyu-delta-receipts-'));
+  try {
+    const version = '2.5.0';
+    const bases = releaseBases(version, '2.4.10,2.4.9,2.4.8');
+    for (const malformed of [
+      undefined,
+      '',
+      '2.4.9,2.4.8',
+      '2.5.0,2.4.9,2.4.8',
+      '2.4.9,2.4.10,2.4.8',
+      '2.4.9,2.4.8,2.4.8',
+      '2.4.9,2.4.8,../2.4.7'
+    ])
+      expect(() => releaseBases(version, malformed)).toThrow();
+    const raw = Buffer.from(Array.from({ length: 2048 }, (_, i) => i % 256));
+    const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest();
+    const digest = (bytes: Buffer) => ({ size: bytes.length, sha256: hash(bytes).toString('hex') });
+    const marker = Buffer.from('YouYuWinZstd1\n');
+    const sizes = Buffer.alloc(8);
+    const compressed = zstdCompressSync(raw);
+    sizes.writeUInt32LE(compressed.length);
+    sizes.writeUInt32LE(raw.length, 4);
+    const frame = Buffer.concat([marker, sizes, compressed]);
+    const exe = Buffer.concat([Buffer.from('MZ'), marker, Buffer.alloc(14), frame, Buffer.from('stub')]);
+    const win = join(root, 'windows-x64');
+    const winFile = join(win, 'YouYu-2.5.0-x64.exe');
+    const receipt = join(win, 'deltas.json');
+    for (const target of ['windows-x64', 'mac-arm64']) {
+      const mac = target === 'mac-arm64';
+      const dir = join(root, target);
+      await mkdir(dir);
+      const full = mac ? gzipSync(raw) : exe;
+      await writeFile(mac ? join(dir, 'YouYu-2.5.0-arm64-update.tar.gz') : winFile, full);
+      const legacy = Buffer.alloc(85);
+      legacy.write('YYDELTA1');
+      hash(full).copy(legacy, 40);
+      if (mac) await writeFile(join(dir, 'update.yyd'), legacy);
+      const results = [];
+      for (const [i, from] of bases.entries()) {
+        const patch = Buffer.alloc(i === 2 ? full.length : 81);
+        patch.write('YYDELTA2');
+        patch.writeUInt32LE(i, 8);
+        hash(raw).copy(patch, 40);
+        patch.writeUInt32LE(i === 1 ? 2 : 1, 72);
+        patch.writeUInt32LE(raw.length, 76);
+        await writeFile(join(dir, from + '.yyd'), patch);
+        results.push({
+          delta: mac && !i ? { from, ...digest(legacy) } : undefined,
+          content: {
+            from,
+            ...digest(patch),
+            contentSHA256: digest(raw).sha256,
+            contentSize: raw.length,
+            algorithm: i === 1 ? 'add' : 'copy'
+          }
+        });
+      }
+      await writeFile(join(dir, 'deltas.json'), JSON.stringify({ target, version, full: digest(full), results }));
+    }
+    const prepared = await preparedDeltas(root, version, bases);
+    expect(prepared.get('windows-x64')?.delta).toBeUndefined();
+    expect(prepared.get('mac-arm64')?.delta?.from).toBe(bases[0]);
+    for (const patches of prepared.values()) {
+      expect(patches.deltas?.map((patch) => patch.from)).toEqual(bases.slice(0, 2));
+      expect(patches.deltas?.map((patch) => patch.algorithm)).toEqual(['copy', 'add']);
+    }
+    const original = JSON.parse(await readFile(receipt, 'utf8'));
+    const reject = async (record: typeof original, pattern: RegExp) => {
+      await writeFile(receipt, JSON.stringify(record));
+      await expect(preparedDeltas(root, version, bases)).rejects.toThrow(pattern);
+    };
+    await reject({ ...original, results: original.results.slice(1) }, /记录/);
+    const altered = structuredClone(original);
+    altered.results[1].content.algorithm = 'copy';
+    await reject(altered, /算法/);
+    for (const bytes of [Buffer.concat([exe, frame]), exe.subarray(0, 40)]) {
+      await writeFile(winFile, bytes);
+      await reject({ ...original, full: digest(bytes) }, /载荷/);
+    }
+    await writeFile(winFile, exe);
+    // A builder cannot sign different content just by changing both patch and receipt.
+    const path = join(win, bases[0] + '.yyd');
+    const changed = await readFile(path);
+    changed.fill(0, 40, 72);
+    await writeFile(path, changed);
+    Object.assign(original.results[0].content, digest(changed), { contentSHA256: '0'.repeat(64) });
+    await reject(original, /还原摘要/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

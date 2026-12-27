@@ -31,6 +31,10 @@ const (
 var errCleanupIdentity = errors.New("无法确认卸载文件归属，已停止清理")
 
 func newCleanupStage(parent string) (string, error) {
+	return newPrivateStage(parent, cleanupPrefix)
+}
+
+func newPrivateStage(parent, prefix string) (string, error) {
 	info, err := os.Lstat(parent)
 	if err != nil || !info.IsDir() || isReparsePoint(parent, info) || !filepath.IsAbs(parent) || len(filepath.VolumeName(parent)) != 2 {
 		return "", errCleanupIdentity
@@ -47,7 +51,7 @@ func newCleanupStage(parent string) (string, error) {
 	sa.Length = uint32(unsafe.Sizeof(sa))
 	var id [16]byte
 	rand.Read(id[:])
-	stage := filepath.Join(parent, cleanupPrefix+hex.EncodeToString(id[:]))
+	stage := filepath.Join(parent, prefix+hex.EncodeToString(id[:]))
 	ptr, err := windows.UTF16PtrFromString(stage)
 	if err != nil {
 		return "", err
@@ -59,7 +63,11 @@ func newCleanupStage(parent string) (string, error) {
 }
 
 func validCleanupStage(stage string) bool {
-	leaf, ok := strings.CutPrefix(filepath.Base(stage), cleanupPrefix)
+	return validPrivateStage(stage, cleanupPrefix)
+}
+
+func validPrivateStage(stage, prefix string) bool {
+	leaf, ok := strings.CutPrefix(filepath.Base(stage), prefix)
 	if !ok || len(leaf) != 32 || strings.ToLower(leaf) != leaf {
 		return false
 	}

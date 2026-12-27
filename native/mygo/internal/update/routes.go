@@ -132,7 +132,7 @@ func (c *Client) fetch(ctx context.Context, d *downloadSink, urls [2]string) err
 			}
 			return nil
 		}
-		if err == errWrite {
+		if err == errWrite || err == errTryFull {
 			return err
 		}
 		if err == errDamaged || d.written >= r.Size {

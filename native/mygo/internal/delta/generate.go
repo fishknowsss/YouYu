@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -18,6 +19,22 @@ import (
 // Generate is used only by the release builder. It replays each patch against
 // a fresh installation of the previous version before publishing any output.
 func Generate(ctx context.Context, target, from, oldPath, newPath, outPath string) error {
+	return generate(ctx, target, from, oldPath, newPath, outPath, nil)
+}
+
+type ContentInfo struct {
+	Size      int64  `json:"contentSize"`
+	SHA256    string `json:"contentSHA256"`
+	Algorithm string `json:"algorithm"`
+}
+
+func GenerateContent(ctx context.Context, target, from, oldPath, newPath, outPath string) (ContentInfo, error) {
+	var info ContentInfo
+	err := generate(ctx, target, from, oldPath, newPath, outPath, &info)
+	return info, err
+}
+
+func generate(ctx context.Context, target, from, oldPath, newPath, outPath string, info *ContentInfo) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -33,13 +50,33 @@ func Generate(ctx context.Context, target, from, oldPath, newPath, outPath strin
 	if err = os.Mkdir(installed, 0700); err != nil {
 		return err
 	}
-	patch := filepath.Join(tmp, "patch")
-	size, err := makePatch(ctx, target, from, oldPath, newPath, installed, patch)
+	old, err := readImage(ctx, oldPath, target)
 	if err != nil {
 		return err
 	}
-	if err = Apply(ctx, target, from, installed, patch, filepath.Join(tmp, "restored"), size); err != nil {
+	if err = bundle.ExtractTar(ctx, bytes.NewReader(old.raw), installed, target, from); err != nil {
 		return err
+	}
+	next, err := readImage(ctx, newPath, target)
+	if err != nil {
+		return err
+	}
+
+	patch, restored := filepath.Join(tmp, "patch"), filepath.Join(tmp, "restored")
+	if info == nil {
+		if err = makePatch(ctx, old.raw, next, patch); err != nil {
+			return err
+		}
+		if err = Apply(ctx, target, from, installed, patch, restored, int64(len(next.all))); err != nil {
+			return err
+		}
+	} else {
+		if patch, err = makeContent(ctx, tmp, old.raw, next.raw, info); err != nil {
+			return err
+		}
+		if err = ApplyContent(ctx, target, from, installed, patch, restored, info.Size, info.Algorithm); err != nil {
+			return err
+		}
 	}
 	in, err := os.Open(patch)
 	if err != nil {
@@ -50,6 +87,44 @@ func Generate(ctx context.Context, target, from, oldPath, newPath, outPath strin
 		_, err := io.Copy(&limitedWriter{ctx, out, bundle.MaxDownload}, in)
 		return err
 	})
+}
+
+func makeContent(ctx context.Context, tmp string, base, next []byte, info *ContentInfo) (string, error) {
+	h := contentHeader{Base: sha256.Sum256(base), Output: sha256.Sum256(next), Size: uint32(len(next))}
+	copy(h.Magic[:], contentMagic)
+	var best string
+	var size int64
+	for _, method := range []uint32{copyMethod, addMethod} {
+		h.Method = method
+		candidate := filepath.Join(tmp, h.algorithm())
+		err := exclusive(candidate, func(out *os.File) error {
+			w := &limitedWriter{ctx, out, bundle.MaxDownload}
+			if err := binary.Write(w, binary.LittleEndian, h); err != nil {
+				return err
+			}
+			z, err := zstd.NewWriter(w, zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(maxWindow), zstd.WithEncoderLevel(zstd.SpeedBestCompression))
+			if err != nil {
+				return err
+			}
+			encodeCandidate := encode
+			if method == addMethod {
+				encodeCandidate = encodeAdd
+			}
+			return errors.Join(encodeCandidate(ctx, z, base, next), z.Close())
+		})
+		if err != nil {
+			return "", err
+		}
+		st, err := os.Stat(candidate)
+		if err != nil {
+			return "", err
+		}
+		if best == "" || st.Size() < size {
+			best, size = candidate, st.Size()
+			*info = ContentInfo{int64(h.Size), hex.EncodeToString(h.Output[:]), h.algorithm()}
+		}
+	}
+	return best, nil
 }
 
 type image struct {
@@ -71,7 +146,13 @@ func readImage(ctx context.Context, name, target string) (image, error) {
 	if _, err = io.ReadFull(f, i.all); err != nil {
 		return i, err
 	}
-	// Both packagers embed one deterministic Go gzip member at best compression.
+	if target == bundle.Windows {
+		if raw, found, err := bundle.WindowsPayload(i.all); found {
+			i.raw = raw
+			return i, err
+		}
+	}
+	// Mac updates and legacy Windows installers use Go gzip at best compression.
 	marker := []byte{0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 0xff}
 	start := bytes.Index(i.all, marker)
 	if start < 0 || (target == bundle.Mac && start != 0) || (target == bundle.Windows && start == 0) {
@@ -97,24 +178,16 @@ func readImage(ctx context.Context, name, target string) (image, error) {
 	return i, nil
 }
 
-func makePatch(ctx context.Context, target, from, oldPath, newPath, installed, patch string) (int64, error) {
-	old, err := readImage(ctx, oldPath, target)
-	if err != nil {
-		return 0, err
-	}
-	if err = bundle.Extract(ctx, bytes.NewReader(old.payload), installed, target, from); err != nil {
-		return 0, err
-	}
-	next, err := readImage(ctx, newPath, target)
-	if err != nil {
-		return 0, err
+func makePatch(ctx context.Context, base []byte, next image, patch string) error {
+	if len(next.payload) == 0 {
+		return errInvalid
 	}
 	h := header{
-		Base: sha256.Sum256(old.raw), Output: sha256.Sum256(next.all),
+		Base: sha256.Sum256(base), Output: sha256.Sum256(next.all),
 		Prefix: uint32(len(next.prefix)), Payload: uint32(len(next.raw)), Suffix: uint32(len(next.suffix)),
 	}
 	copy(h.Magic[:], magic)
-	err = exclusive(patch, func(f *os.File) error {
+	return exclusive(patch, func(f *os.File) error {
 		out := &limitedWriter{ctx, f, bundle.MaxDownload}
 		if err := binary.Write(out, binary.LittleEndian, h); err != nil {
 			return err
@@ -124,14 +197,13 @@ func makePatch(ctx context.Context, target, from, oldPath, newPath, installed, p
 			return err
 		}
 		if _, err = z.Write(next.prefix); err == nil {
-			err = encode(ctx, z, old.raw, next.raw)
+			err = encode(ctx, z, base, next.raw)
 		}
 		if err == nil {
 			_, err = z.Write(next.suffix)
 		}
 		return errors.Join(err, z.Close())
 	})
-	return int64(len(next.all)), err
 }
 
 func hashBlock(data []byte) uint64 {
@@ -148,16 +220,24 @@ func prefix(a, b []byte) int {
 	return i
 }
 
-func encode(ctx context.Context, w io.Writer, base, next []byte) error {
-	// Fixed indexing cost on the build host. Match one aligned block and
-	// extend in both directions so insertions need not follow block boundaries.
+func indexBlocks(ctx context.Context, base []byte, stride int) ([][2]uint32, error) {
 	table := make([][2]uint32, 1<<22)
-	for i := 0; i <= len(base)-8; i += 8 {
+	for i := 0; i <= len(base)-8; i += stride {
 		if i%(1<<20) == 0 && ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 		k := hashBlock(base[i:])
 		table[k] = [2]uint32{uint32(i), table[k][0]}
+	}
+	return table, nil
+}
+
+func encode(ctx context.Context, w io.Writer, base, next []byte) error {
+	// Fixed indexing cost on the build host. Match one aligned block and
+	// extend in both directions so insertions need not follow block boundaries.
+	table, err := indexBlocks(ctx, base, 8)
+	if err != nil {
+		return err
 	}
 	var buf [2 * binary.MaxVarintLen64]byte
 	literal := func(data []byte) error {

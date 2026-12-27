@@ -392,10 +392,11 @@ func runInstallUpdate(ctx context.Context, finish func(), client updateClient, o
 	defer client.Close()
 
 	var meter transferMeter
-	file, err := client.Download(ctx, offer, func(n, total int64) {
+	progress := func(n, total int64) {
 		meter.apply(&state, n, total, r.Size, time.Now())
 		setUpdate(state)
-	})
+	}
+	file, err := client.Download(ctx, offer, progress)
 	if err != nil {
 		if core.quitPending.Load() || service.closing.Load() {
 			return
@@ -413,6 +414,20 @@ func runInstallUpdate(ctx context.Context, finish func(), client updateClient, o
 	}
 	// Decompress in the worker before stopping a working network connection.
 	worker, err := stageUpdateFn(ctx, file, r)
+	// A content worker may reject a changed base or an incompatible layout.
+	// Retry only before shutdown, while the authenticated network is intact.
+	if err != nil && file.Content != nil && ctx.Err() == nil && !core.quitPending.Load() && !service.closing.Load() {
+		_ = file.Remove()
+		progress(0, r.Size)
+		file, err = client.Download(ctx, offer.FullOnly(), progress)
+		if err != nil {
+			if !core.quitPending.Load() && !service.closing.Load() {
+				fail(err.Error())
+			}
+			return
+		}
+		worker, err = stageUpdateFn(ctx, file, r)
+	}
 	if err != nil {
 		_ = file.Remove()
 		if core.quitPending.Load() || service.closing.Load() {

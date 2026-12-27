@@ -22,9 +22,10 @@ const (
 // Pending is one child process that is waiting for a commit. Closing the
 // parent's pipe without sending the commit aborts its part of the handoff.
 type Pending struct {
-	cmd  *exec.Cmd
-	in   *os.File
-	done <-chan error
+	cmd     *exec.Cmd
+	in      *os.File
+	done    <-chan error
+	onAbort func()
 }
 
 func Start(ctx context.Context, cmd *exec.Cmd, expected string) (*Pending, error) {
@@ -113,6 +114,9 @@ func (p *Pending) Abort() {
 	case <-time.After(1500 * time.Millisecond):
 		_ = p.cmd.Process.Kill()
 		<-p.done
+	}
+	if p.onAbort != nil {
+		p.onAbort()
 	}
 }
 

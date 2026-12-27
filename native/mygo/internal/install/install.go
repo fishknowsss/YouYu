@@ -4,6 +4,8 @@ package install
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -14,10 +16,18 @@ import (
 	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
 )
 
+// Content describes an authenticated, uncompressed application tar.
+type Content struct {
+	From   string
+	Size   int64
+	SHA256 string
+}
+
 type Plan struct {
 	Destination string
 	Target      string
 	Version     string
+	Content     *Content
 	// BeforeInspect runs while holding the parent install lock before inspecting
 	// Destination. If returned, rollback runs under the same lock on failure.
 	BeforeInspect func() (rollback func() error, err error)
@@ -38,6 +48,25 @@ func (p Plan) report(percent int, stage string) {
 	if p.Progress != nil {
 		p.Progress(percent, stage)
 	}
+}
+
+func (p Plan) extract(ctx context.Context, archive io.Reader, stage string) error {
+	c := p.Content
+	if c == nil {
+		return bundle.Extract(ctx, archive, stage, p.Target, p.Version)
+	}
+	if c.Size <= 0 || c.Size > 264<<20 || !bundle.Digest(c.SHA256) {
+		return errors.New("更新内容无效")
+	}
+	h := sha256.New()
+	input := &io.LimitedReader{R: archive, N: c.Size + 1}
+	if err := bundle.ExtractTar(ctx, io.TeeReader(input, h), stage, p.Target, p.Version); err != nil {
+		return err
+	}
+	if input.N != 1 || hex.EncodeToString(h.Sum(nil)) != c.SHA256 {
+		return errors.New("更新内容损坏")
+	}
+	return nil
 }
 
 func (p Plan) Apply(ctx context.Context, archive io.Reader) (err error) {
@@ -101,6 +130,9 @@ func (p Plan) Apply(ctx context.Context, archive io.Reader) (err error) {
 		}
 		old, backup = backup, nil
 	}
+	if c := p.Content; c != nil && (old == nil || old.Version != c.From || !bundle.Newer(p.Version, c.From)) {
+		return errors.New("安装版本已变化，请重新检查更新")
+	}
 	if old != nil && bundle.Newer(old.Version, p.Version) {
 		return errors.New("已安装更新版本，请使用当前版本或从备份恢复")
 	}
@@ -110,7 +142,7 @@ func (p Plan) Apply(ctx context.Context, archive io.Reader) (err error) {
 	if err = os.Mkdir(stage, 0755); err != nil {
 		return err
 	}
-	if err = bundle.Extract(ctx, archive, stage, p.Target, p.Version); err != nil {
+	if err = p.extract(ctx, archive, stage); err != nil {
 		return err
 	}
 	if err = ctx.Err(); err != nil {

@@ -65,7 +65,7 @@ func (c *Client) CanResume(offer Offer) bool {
 	if hasPartial(c.cacheDir, r) {
 		return true
 	}
-	return c.installedDir != "" && r.validDelta(c.publicKey, c.current) && hasPartial(c.cacheDir, Release{Size: r.Delta.Size, SHA256: r.Delta.SHA256})
+	return c.patchFor(r).saved > 0
 }
 
 // Size the attempt for a steady 8 KiB/s with time to apply the patch.
@@ -101,9 +101,24 @@ func (c *Client) Download(ctx context.Context, offer Offer, progress func(int64,
 			_ = dest.Remove()
 		}
 	}()
-	if c.installedDir != "" && r.validDelta(c.publicKey, c.current) && !hasPartial(c.cacheDir, r) {
-		patchCtx, stop := context.WithTimeout(ctx, deltaTimeout(ctx, r.Delta.Size))
-		err = c.tryDelta(patchCtx, r, dest, progress)
+	urls := [2]string{downloadMirror + "/v" + r.Version + "/" + r.Filename(), r.URL}
+	plan := c.patchFor(r)
+	if plan.patch != nil {
+		patchCtx, stop := context.WithTimeout(ctx, deltaTimeout(ctx, plan.patch.Size))
+		defer stop()
+		sample := plan.sample(c.cacheDir)
+		err = c.tryDelta(patchCtx, r, plan, dest, progress, sample)
+		if errors.Is(err, errTryFull) && ctx.Err() == nil {
+			// Retain the signed patch prefix. Only switch to the larger file if
+			// its own route confirms the predicted advantage.
+			err = c.tryFastFull(patchCtx, r, urls, dest.Path, progress, sample)
+			if err != nil && patchCtx.Err() == nil && !errors.Is(err, errResumeBusy) {
+				if e := os.Remove(dest.Path); e != nil && !os.IsNotExist(e) {
+					return nil, errWrite
+				}
+				err = c.tryDelta(patchCtx, r, plan, dest, progress, nil)
+			}
+		}
 		stop()
 		if err == nil && ctx.Err() == nil {
 			keep = true
@@ -122,21 +137,33 @@ func (c *Client) Download(ctx context.Context, offer Offer, progress func(int64,
 			return nil, errWrite
 		}
 	}
-	urls := [2]string{downloadMirror + "/v" + r.Version + "/" + r.Filename(), r.URL}
-	if err = c.transfer(ctx, r, urls, dest.Path, progress); err != nil {
+	if err = c.transfer(ctx, r, urls, dest.Path, progress, nil); err != nil {
 		return nil, err
 	}
 	keep = true
 	return dest, nil
 }
 
-func (c *Client) tryDelta(ctx context.Context, r Release, dest *File, progress func(int64, int64)) error {
-	p := r.Delta
+func (c *Client) tryDelta(ctx context.Context, r Release, plan patchPlan, dest *File, progress func(int64, int64), sample *methodSample) error {
+	p := plan.patch
 	patch := filepath.Join(dest.dir, "update.yyd")
 	defer os.Remove(patch)
 	asset := Release{Target: r.Target, Version: r.Version, Size: p.Size, SHA256: p.SHA256}
-	if err := c.transfer(ctx, asset, r.patchURLs(), patch, progress); err != nil {
+	if err := c.transfer(ctx, asset, (Release{Delta: p}).patchURLs(), patch, progress, sample); err != nil {
 		return err
+	}
+	if info := plan.content; info != nil {
+		file := filepath.Join(dest.dir, "application.tar")
+		started := time.Now()
+		if err := delta.ApplyContent(ctx, r.Target, p.From, c.installedDir, patch, file, info.ContentSize, info.Algorithm); err != nil {
+			return err
+		}
+		if err := verifyFile(ctx, file, Release{Size: info.ContentSize, SHA256: info.ContentSHA256}); err != nil {
+			return err
+		}
+		recordRestore(c.cacheDir, info.ContentSize, time.Since(started))
+		dest.Content, dest.Path = info, file
+		return nil
 	}
 	if err := delta.Apply(ctx, r.Target, p.From, c.installedDir, patch, dest.Path, r.Size); err != nil {
 		return err
@@ -197,7 +224,7 @@ func (d *downloadSink) restore(ctx context.Context) error {
 	return nil
 }
 
-func (c *Client) transfer(ctx context.Context, r Release, urls [2]string, dest string, progress func(int64, int64)) error {
+func (c *Client) transfer(ctx context.Context, r Release, urls [2]string, dest string, progress func(int64, int64), sample *methodSample) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -235,6 +262,10 @@ func (c *Client) transfer(ctx context.Context, r Release, urls [2]string, dest s
 	}
 	var err error
 	if d.written < r.Size {
+		if partial != nil && d.written == 0 && sample != nil {
+			d.sample = sample
+			sample.start = time.Now()
+		}
 		err = c.fetch(ctx, d, urls)
 	}
 	if partial == nil {

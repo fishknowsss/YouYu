@@ -2,8 +2,12 @@ package install
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +24,12 @@ import (
 // executable mapped while the real automatic pre-extraction and parent check
 // run in another process. The replacement GUI is the normal product.
 const transferKey = "YOUYU_TEST_WINDOWS_TRANSFER"
+const transferRoot = "YOUYU_TEST_CONTENT_TRANSFER_ROOT"
+
+type contentFixture struct {
+	Version string
+	Content
+}
 
 func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && os.Args[1] == CleanupArgument {
@@ -41,6 +51,8 @@ func TestMain(m *testing.M) {
 			root = filepath.Dir(filepath.Dir(path))
 		case strings.EqualFold(filepath.Base(path), "worker.test.exe"):
 			root = filepath.Dir(path)
+		case len(os.Args) == 4 && os.Args[1] == ApplyArgument && validPrivateStage(filepath.Dir(path), updateStagePrefix):
+			root = os.Getenv(transferRoot)
 		}
 	}
 	if err != nil || e != nil || root == "" || !strings.HasPrefix(key, `Software\YouYu-Install-Test-`) ||
@@ -59,14 +71,23 @@ func TestMain(m *testing.M) {
 		if os.WriteFile(filepath.Join(root, "restored"), []byte(info.Version), 0600) != nil {
 			os.Exit(12)
 		}
-	case samePath(path, w.exe()) && len(os.Args) == 2 && os.Args[1] == "--stage-fixture":
+	case samePath(path, w.exe()) && (len(os.Args) == 2 || len(os.Args) == 3) && os.Args[1] == "--stage-fixture":
 		// Simulate a shortcut-launched older version (e.g. v2.0.5) whose CWD is
 		// w.dir and that spawns the updater without overriding cmd.Dir.
 		if !samePath(wd, w.dir) {
 			os.Exit(20)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-		pending, e := Start(ctx, exec.Command(stage, ApplyArgument), "staged "+info.Version)
+		var pending *Pending
+		if len(os.Args) == 3 {
+			var fixture contentFixture
+			if json.Unmarshal([]byte(os.Args[2]), &fixture) != nil || fixture.From != info.Version {
+				os.Exit(22)
+			}
+			pending, e = w.startContent(ctx, filepath.Join(root, "update.archive"), fixture.Version, os.Args[2])
+		} else {
+			pending, e = Start(ctx, exec.Command(stage, ApplyArgument), "staged "+info.Version)
+		}
 		cancel()
 		if e != nil {
 			os.Exit(13)
@@ -77,6 +98,21 @@ func TestMain(m *testing.M) {
 		}
 		if pending.Commit() != nil || Confirm("old owner still running") != nil {
 			os.Exit(15)
+		}
+	case len(os.Args) == 4 && os.Args[1] == ApplyArgument:
+		var fixture contentFixture
+		if json.Unmarshal([]byte(os.Args[2]), &fixture) != nil || fixture.From != info.Version {
+			os.Exit(23)
+		}
+		file, e := contentFile(os.Args[3], fixture.Version, &fixture.Content)
+		if e != nil {
+			os.Exit(24)
+		}
+		committed := false
+		e = w.applyPackage(file, fixture.Version, true, &committed, nil, &fixture.Content)
+		file.Close()
+		if !committed || e == nil || e.Error() != "新版未完成启动" {
+			os.Exit(25)
 		}
 	case samePath(path, stage) && len(os.Args) == 2 && os.Args[1] == ApplyArgument:
 		// Verify the updater actually inherited w.dir from the shortcut-launched parent.
@@ -114,6 +150,39 @@ func checkWindowsUpdate(t *testing.T, ctx context.Context, w windowsLocation, im
 			t.Fatal(err)
 		}
 	}
+	runWindowsTransfer(t, ctx, w, version, busy, nil)
+}
+
+func prepareContentFixture(t *testing.T, w windowsLocation, source string, meta bundle.Product) (*os.File, *contentFixture) {
+	t.Helper()
+	raw, err := os.Create(filepath.Join(filepath.Dir(w.dir), "update.archive"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { raw.Close() })
+	h := sha256.New()
+	if err = bundle.InstalledTar(source, bundle.Windows, meta.Version, io.MultiWriter(raw, h)); err != nil {
+		t.Fatal(err)
+	}
+	size, err := raw.Seek(0, io.SeekCurrent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = raw.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	fixture := &contentFixture{meta.Version, Content{From: "2.0.0", Size: size, SHA256: hex.EncodeToString(h.Sum(nil))}}
+	meta.Version = fixture.From
+	b, _ := json.Marshal(meta)
+	if err = os.WriteFile(filepath.Join(w.dir, "resources", "YouYu.json"), b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return raw, fixture
+}
+
+func runWindowsTransfer(t *testing.T, ctx context.Context, w windowsLocation, version string, busy bool, fixture *contentFixture) {
+	t.Helper()
+	root := filepath.Dir(w.dir)
 	prior, err := os.Stat(w.exe())
 	if err != nil {
 		t.Fatal(err)
@@ -123,6 +192,11 @@ func checkWindowsUpdate(t *testing.T, ctx context.Context, w windowsLocation, im
 	cmd := exec.Command(w.exe(), "--stage-fixture")
 	cmd.Dir = w.dir
 	cmd.Env = append(os.Environ(), transferKey+"="+w.key)
+	if fixture != nil {
+		meta, _ := json.Marshal(fixture)
+		cmd.Args = append(cmd.Args, string(meta))
+		cmd.Env = append(cmd.Env, transferRoot+"="+root)
+	}
 	owner, err := Start(ctx, cmd, "old owner still running")
 	if err != nil {
 		t.Fatalf("automatic stage: %v", err)
@@ -145,7 +219,14 @@ func checkWindowsUpdate(t *testing.T, ctx context.Context, w windowsLocation, im
 		t.Fatal(e)
 	}
 	defer windows.CloseHandle(worker)
-	if path != filepath.Join(root, "worker.test.exe") {
+	if fixture != nil {
+		if !validPrivateStage(filepath.Dir(path), updateStagePrefix) || filepath.Base(path) != "YouYu-"+fixture.Version+"-x64.exe" {
+			t.Fatal("unexpected content worker")
+		}
+		if e := os.Remove(filepath.Join(root, "update.archive")); e != nil {
+			t.Fatal("staged worker retained update file", e)
+		}
+	} else if path != filepath.Join(root, "worker.test.exe") {
 		t.Fatal("unexpected update worker")
 	}
 	current, e := os.Stat(w.exe())
@@ -197,7 +278,15 @@ func checkWindowsUpdate(t *testing.T, ctx context.Context, w windowsLocation, im
 	if registered, e := w.ownsRegistration(); e != nil || !registered {
 		t.Fatal("unregistered after rollback", e)
 	}
-	files := []string{"worker.test.exe", "update.archive", "worker.pid"}
+	files := []string{"worker.pid"}
+	if fixture != nil {
+		CleanDownload(path, fixture.Version)
+		if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+			t.Fatal("content worker cleanup", err)
+		}
+	} else {
+		files = append(files, "worker.test.exe", "update.archive")
+	}
 	if busy {
 		if _, err := os.Stat(filepath.Join(root, "restored")); !os.IsNotExist(err) {
 			t.Fatal("automatic update reopened a busy profile")
