@@ -1,0 +1,65 @@
+name: Observe Windows exit and uninstall
+run-name: Measure unmodified releases and cleanup contention
+on:
+  push:
+    branches: [fix/win-exit-lab-2410]
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, test: user, version: 2.4.10 }
+          - { os: windows-latest, test: user, version: 2.4.10 }
+          - { os: windows-latest, test: original, version: 2.4.9 }
+          - { os: windows-latest, test: original, version: 2.4.10 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      APP_VERSION: ${{ matrix.version }}
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+      GOFLAGS: -trimpath
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: native/mygo/go.sum
+      - name: Verify official artifacts and prepare isolated probes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          gh release download "v$APP_VERSION" --dir release
+          npm run release:verify -- --version "$APP_VERSION"
+          python3 -X utf8 .github/lab/prepare.py
+          python3 -X utf8 .github/lab/probes.py
+          cd native/mygo
+          go mod download
+      - name: Observe unmodified GUI, process handles and cleanups
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows"
+          set "COUNT=1"
+          set "ONLY=^(TestWindowsInstallLifecycleProbe|TestRealUninstall|TestExitPaths)$"
+          if "${{ matrix.test }}"=="original" (
+            set "COUNT=10"
+            set "ONLY=^TestWindowsInstallLifecycle$"
+            if "%APP_VERSION%"=="2.4.10" set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\release\YouYu-2.4.10-x64.exe"
+          )
+          cd native\mygo
+          go run ../../scripts/desktop-ci_windows.go install
