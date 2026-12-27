@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -232,6 +234,15 @@ func TestLiveSmartDNSRules(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The smaller China fixture contains just only.example.net. This host
+	// also belongs to the AI fixture, unlike api.example.org.
+	overlap, err := base64.StdEncoding.DecodeString("KLUv/QQAbQEAtAFNUlMBAAGqqqqqEHRlbi5lbHBtYXhlLnlsbm8GADRTW1ro1EBzAJYJcJ0WN2wL9w==")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writeFileAtomic(filepath.Join(s.mihomo.workDir(), "rulesets", "China.mrs"), overlap); err != nil {
+		t.Fatal(err)
+	}
 	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "proxies: [{name: JP, type: http, server: 127.0.0.1, port: 20001}]")
 	}))
@@ -245,6 +256,9 @@ func TestLiveSmartDNSRules(t *testing.T) {
 	if r := checkRule(t, s, "api.example.org"); r.RulePayload != "AI-Global" || r.Policy != aiGroupName {
 		t.Fatal("parent platform intercepted AI traffic", r)
 	}
+	if r := checkRule(t, s, "only.example.net"); r.RulePayload != "China" || r.Policy != "DIRECT" || r.Inferred {
+		t.Fatal("overlapping domestic rule", r)
+	}
 	conn, err := net.Dial("udp", fmt.Sprintf("127.0.0.1:%d", s.mihomo.Ports().DNSPort))
 	if err != nil {
 		t.Fatal(err)
@@ -252,9 +266,10 @@ func TestLiveSmartDNSRules(t *testing.T) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
 	for host, want := range map[string]dnsmessage.RCode{
-		"www.baidu.com.":   dnsmessage.RCodeSuccess,
-		"18comic.vip.":     dnsmessage.RCodeNameError,
-		"api.example.org.": dnsmessage.RCodeNameError,
+		"only.example.net.": dnsmessage.RCodeSuccess,
+		"www.baidu.com.":    dnsmessage.RCodeSuccess,
+		"18comic.vip.":      dnsmessage.RCodeNameError,
+		"api.example.org.":  dnsmessage.RCodeNameError,
 	} {
 		q := dnsmessage.Message{Header: dnsmessage.Header{ID: 1, RecursionDesired: true}, Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(host), Class: dnsmessage.ClassINET, Type: dnsmessage.TypeA}}}
 		data, err := q.Pack()
@@ -270,5 +285,42 @@ func TestLiveSmartDNSRules(t *testing.T) {
 		if err != nil || response.Unpack(buf[:n]) != nil || response.RCode != want {
 			t.Fatalf("%s: got %v, want %v, err=%v", host, response.RCode, want, err)
 		}
+	}
+}
+
+// A manual-only subscription has no health check for HK. The imported
+// selector must not cause a hidden media group to sweep it on startup.
+func TestLiveMediaNoDuplicateSweep(t *testing.T) {
+	s, _ := realCore(t, "")
+	seedLocalRulesets(t, s)
+	var checks atomic.Int32
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		checks.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(gw.Close)
+	hk, _ := url.Parse(gw.URL)
+	jp := mediaGateway(t, "JP")
+	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `proxies:
+  - {name: JP01, type: http, server: 127.0.0.1, port: %s}
+  - {name: HK01, type: http, server: 127.0.0.1, port: %s}
+proxy-groups:
+  - {name: 节点选择, type: select, proxies: [JP01,HK01]}
+rules: ["MATCH,节点选择"]`, jp, hk.Port())
+	}))
+	t.Cleanup(sub.Close)
+	st := defaultSettings()
+	st.LocalSubscriptionURL, st.Strategy, st.SelectedNode = sub.URL, "manual", "JP01"
+	if err := s.settings.save(st); err != nil {
+		t.Fatal(err)
+	}
+	callSnapshot(t, s, "start", "[]")
+	if r := checkRule(t, s, "18comic.vip"); r.ResolvedNode != "HK01" {
+		t.Fatal(r)
+	}
+	callSnapshot(t, s, "stop", "[]")
+	if n := checks.Load(); n != 0 {
+		t.Fatalf("sent %d unsolicited checks to the backup", n)
 	}
 }

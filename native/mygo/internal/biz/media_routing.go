@@ -20,6 +20,7 @@ var mediaCoreDomains = []string{
 var japanStoreDomains = []string{
 	"dmm.co.jp", "dmmrex.com", "fanza.jp", "getchu.com", "gyutto.com", "melonbooks.co.jp",
 	"dlsite.com", "dlsite.jp", "dlsite.com.tw", "dlsitenews.com", "dlsitestudio.com",
+	"ci-en.jp", "duga.jp", "hnext.jp", "nijiyome.jp", "illgames.jp",
 }
 
 func mediaRegionAllowed(code string) bool {
@@ -50,39 +51,49 @@ func mediaProviderFilters() (string, string) {
 	return strings.Join(allow, "|"), noticeExcludeFilter + "\x60" + strings.Join(deny, "|")
 }
 
-func mediaBackupGroup(cfg map[string]any, groups []any, favorites []string) map[string]any {
-	conflict := func(raw any) bool {
-		row, _ := raw.(map[string]any)
-		return row["name"] == mediaSelector || row["name"] == mediaBackup
-	}
-	proxies, _ := cfg["proxies"].([]any)
-	providers := extractProxyProviderNames(cfg)
-	if slices.ContainsFunc(groups, conflict) || slices.ContainsFunc(proxies, conflict) ||
-		slices.Contains(providers, mediaSelector) || slices.Contains(providers, mediaBackup) {
-		return nil
-	}
+type serviceCandidates struct {
+	ai, media, providers    []string
+	hasJapan, mediaConflict bool
+}
+
+// Both configuration builders already removed notices and resolved duplicate
+// node names. Classify each remaining node just once for both service routes.
+func collectServiceCandidates(cfg map[string]any, favorites []string) serviceCandidates {
+	var c serviceCandidates
+	c.providers = extractProxyProviderNames(cfg)
+	groups, _ := cfg["proxy-groups"].([]any)
+	c.mediaConflict = slices.Contains(c.providers, mediaSelector) || slices.Contains(c.providers, mediaBackup) || slices.ContainsFunc(groups, func(raw any) bool {
+		g, _ := raw.(map[string]any)
+		return g["name"] == mediaSelector || g["name"] == mediaBackup
+	})
 	var allowed map[string]bool
-	var eligibleFavorites []string
-	if len(favorites) != 0 {
+	if len(favorites) > 0 {
 		allowed = make(map[string]bool, len(favorites))
 		for _, name := range favorites {
-			if mediaRegionAllowed(MatchNodeRegion(name).Code) {
-				allowed[name] = true
-				eligibleFavorites = append(eligibleFavorites, name)
-			}
-		}
-		if len(allowed) == 0 {
-			return nil
+			allowed[name] = true
 		}
 	}
-	var nearby, others []string
-	hasJapan := false
+	var unlabeled, other []string
+	proxies, _ := cfg["proxies"].([]any)
 	for _, raw := range proxies {
 		item, _ := raw.(map[string]any)
-		name, _ := item["name"].(string)
+		name := stringField(item["name"])
+		if name == mediaBackup || name == mediaSelector {
+			c.mediaConflict = true
+		}
+		if name == "" || builtInProxyNames[name] || strategyTargetSet[name] || builtInRuleGroupSet[name] {
+			continue
+		}
 		code := MatchNodeRegion(name).Code
-		hasJapan = hasJapan || code == "JP"
-		if !mediaRegionAllowed(code) || allowed != nil && !allowed[name] || IsBlockedSelectableNodeName(name) || builtInProxyNames[name] {
+		if !aiRestrictedRegion(name, code) {
+			if code == "" {
+				unlabeled = append(unlabeled, name)
+			} else {
+				c.ai = append(c.ai, name)
+			}
+		}
+		c.hasJapan = c.hasJapan || code == "JP"
+		if !mediaRegionAllowed(code) || allowed != nil && !allowed[name] {
 			continue
 		}
 		switch strings.ToLower(stringField(item["type"])) {
@@ -90,33 +101,46 @@ func mediaBackupGroup(cfg map[string]any, groups []any, favorites []string) map[
 			continue
 		}
 		if code == "TW" || code == "HK" {
-			nearby = append(nearby, name)
+			c.media = append(c.media, name)
 		} else {
-			others = append(others, name)
+			other = append(other, name)
 		}
 	}
-	nodes := append(nearby, others...)
-	if len(providers) == 0 && (!hasJapan || len(nodes) == 0) {
+	if len(c.ai) == 0 {
+		c.ai = unlabeled
+	}
+	c.media = append(c.media, other...)
+	return c
+}
+
+func (c serviceCandidates) mediaBackupGroup(favorites []string) map[string]any {
+	if c.mediaConflict || len(c.providers) == 0 && (!c.hasJapan || len(c.media) == 0) {
 		return nil
 	}
 	group := map[string]any{
 		"name": mediaBackup, "type": "url-test", "hidden": true,
 		"url": secureHealthCheckURL, "expected-status": healthCheckExpectedStatus,
-		"interval": nodeHealthCheckIntervalSec, "tolerance": autoSelectToleranceMs, "lazy": true,
+		"youyu-reuse-health": true, "tolerance": autoSelectToleranceMs, "lazy": true,
 		"empty-fallback": "REJECT", "exclude-type": "Direct|Reject|RejectDrop|Pass|PassRule|Compatible|Dns|Rematch",
 	}
-	if len(nodes) != 0 {
-		group["proxies"] = nodes
+	if len(c.media) != 0 {
+		group["proxies"] = c.media
 	}
-	if len(providers) > 0 {
+	if len(c.providers) > 0 {
 		filter, exclude := mediaProviderFilters()
-		if allowed != nil {
-			filter = exactNodeFilter(eligibleFavorites)
+		if len(favorites) != 0 {
+			var eligible []string
+			for _, name := range favorites {
+				if mediaRegionAllowed(MatchNodeRegion(name).Code) {
+					eligible = append(eligible, name)
+				}
+			}
+			filter = exactNodeFilter(eligible)
 			if filter == "" {
 				return nil
 			}
 		}
-		group["use"], group["filter"], group["exclude-filter"] = providers, filter, exclude
+		group["use"], group["filter"], group["exclude-filter"] = c.providers, filter, exclude
 	}
 	return group
 }

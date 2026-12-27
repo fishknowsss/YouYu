@@ -142,7 +142,9 @@ rules: ["MATCH,节点选择"]
 
 func TestMixedAICandidates(t *testing.T) {
 	cfg := map[string]any{"proxy-providers": map[string]any{" provider ": map[string]any{}}}
-	g := buildAIFallbackGroup(collectAIUsableNodeNames([]string{"香港 01", "日本 01"}), extractProxyProviderNames(cfg))
+	cfg["proxies"] = []any{map[string]any{"name": "香港 01"}, map[string]any{"name": "日本 01"}}
+	c := collectServiceCandidates(cfg, nil)
+	g := buildAIFallbackGroup(c.ai, c.providers)
 	if !slices.Equal(stringSliceField(g["proxies"]), []string{"日本 01"}) || !slices.Equal(stringSliceField(g["use"]), []string{" provider "}) || g["exclude-filter"] == "" {
 		t.Fatal("mixed source lost candidates", g)
 	}

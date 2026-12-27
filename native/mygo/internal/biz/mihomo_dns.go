@@ -112,6 +112,11 @@ func buildDNSConfig(dnsPort int, ipv6Enabled, systemFallback, smart bool) map[st
 		nameservers = append(nameservers, "system")
 		proxyServerNameservers = append(proxyServerNameservers, "system")
 	}
+	if smart {
+		// JSON emits China before Media. Resolve overlapping domestic domains
+		// with the user's normal resolvers, just as before category routing.
+		nsPolicy["rule-set:China"] = nameservers
+	}
 	cfg := map[string]any{
 		"enable":                          true,
 		"listen":                          fmt.Sprintf("127.0.0.1:%d", dnsPort),

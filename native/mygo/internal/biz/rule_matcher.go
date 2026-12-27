@@ -252,7 +252,14 @@ func (s *Service) testRuleMatch(ctx context.Context, in RuleMatchInput) (RuleMat
 	}
 	var groups map[string]mihomoProxyItem
 	if running {
-		groups, _ = s.mihomo.readGroups(ctx)
+		// Only live choices are needed here. Avoid retransmitting every member
+		// of every group for a single rule lookup.
+		state, err := s.mihomo.readDesktopCatalog(ctx, "&state=1", false)
+		if err == nil {
+			groups = state.Groups
+		} else if ctx.Err() == nil {
+			groups, _ = s.mihomo.readGroups(ctx)
+		}
 	}
 	live := len(groups) > 0
 	if !live {
@@ -271,6 +278,34 @@ func (s *Service) testRuleMatch(ctx context.Context, in RuleMatchInput) (RuleMat
 		if st.RuleProfile == "subscription" {
 			subscriptionStart = len(buildManagedRules(SelectorName, nil, st.UserRules...)) - 1
 		}
+		// Category matches are used by the intersection and the following
+		// service rules. Decode each local provider only once per query.
+		type lookup struct {
+			name      string
+			noResolve bool
+		}
+		hits := map[lookup]bool{}
+		matches := func(name string, noResolve bool) bool {
+			key := lookup{name, noResolve}
+			if hit, ok := hits[key]; ok {
+				return hit
+			}
+			provider, exists := cfg.Providers[name]
+			hit, known := false, false
+			if exists {
+				hit, known = query.providerMatches(ctx, s.mihomo.workDir(), provider, noResolve)
+			}
+			if !known {
+				if uncertain == "" {
+					uncertain = "部分规则集缺失、损坏或需要解析目标地址"
+				}
+				if st.RuleProfile == "ruleset" {
+					hit = matchOfflineRuleSet(name, host, addr, isIP)
+				}
+			}
+			hits[key] = hit
+			return hit
+		}
 		for i, line := range cfg.Rules {
 			if err := ctx.Err(); err != nil {
 				return RuleMatchResult{}, err
@@ -285,20 +320,15 @@ func (s *Service) testRuleMatch(ctx context.Context, in RuleMatchInput) (RuleMat
 					name = strings.TrimSpace(name)
 					target, flags, _ := strings.Cut(params, ",")
 					target = strings.TrimSpace(target)
-					provider, exists := cfg.Providers[name]
-					known := false
-					if exists {
-						hit, known = query.providerMatches(ctx, s.mihomo.workDir(), provider, strings.Contains(flags, "no-resolve"))
-					}
-					if !known {
-						if uncertain == "" {
-							uncertain = "部分规则集缺失、损坏或需要解析目标地址"
-						}
-						if st.RuleProfile == "ruleset" {
-							hit = matchOfflineRuleSet(name, host, addr, isIP)
-						}
-					}
+					hit = matches(name, strings.Contains(flags, "no-resolve"))
 					kind, payload, policy = "RULE-SET", name, target
+				case "AND":
+					if st.RuleProfile == "ruleset" && line == domesticCategoryRule {
+						hit = (matches("AI-Global", false) || matches("Media", false)) && matches("China", false)
+						kind, payload, policy = "RULE-SET", "China", "DIRECT"
+					} else if uncertain == "" {
+						uncertain = "部分前置规则需要实际连接信息"
+					}
 				case "IP-CIDR", "IP-CIDR6":
 					if !isIP && !strings.Contains(rest, ",no-resolve") && uncertain == "" {
 						uncertain = "未进行在线域名解析"

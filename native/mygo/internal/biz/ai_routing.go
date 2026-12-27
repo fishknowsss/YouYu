@@ -32,43 +32,20 @@ func IsAIRestrictedNode(name string) bool {
 	if trimmed == "" || builtInProxyNames[trimmed] || strategyTargetSet[trimmed] || builtInRuleGroupSet[trimmed] {
 		return false
 	}
-	if match := MatchNodeRegion(trimmed); match.Code != "" {
-		return aiBlockedRegions[match.Code]
+	return aiRestrictedRegion(trimmed, MatchNodeRegion(trimmed).Code)
+}
+
+func aiRestrictedRegion(name, code string) bool {
+	if code != "" {
+		return aiBlockedRegions[code]
 	}
-	lower := strings.ToLower(trimmed)
+	lower := strings.ToLower(name)
 	for _, kw := range extraAIRestrictedKeywords {
 		if strings.Contains(lower, kw) {
 			return true
 		}
 	}
 	return false
-}
-
-// collectAIUsableNodeNames returns candidate node names eligible for the AI
-// auto-avoidance url-test group. Nodes with an explicitly recognized non-restricted
-// region are strongly preferred over unlabeled nodes; if every node is restricted,
-// nil is returned so no empty url-test group is created.
-func collectAIUsableNodeNames(names []string) []string {
-	var preferred, unlabeled []string
-	seen := make(map[string]bool, len(names))
-	for _, name := range names {
-		if strings.TrimSpace(name) == "" || seen[name] || builtInProxyNames[name] || strategyTargetSet[name] || builtInRuleGroupSet[name] || IsBlockedSelectableNodeName(name) {
-			continue
-		}
-		seen[name] = true
-		if IsAIRestrictedNode(name) {
-			continue
-		}
-		if MatchNodeRegion(name).Code != "" {
-			preferred = append(preferred, name)
-		} else {
-			unlabeled = append(unlabeled, name)
-		}
-	}
-	if len(preferred) > 0 {
-		return preferred
-	}
-	return unlabeled
 }
 
 func extractInlineProxyNames(cfg map[string]any) []string {

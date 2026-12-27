@@ -36,6 +36,10 @@ var (
 	zstdFrameMagic         = [4]byte{0x28, 0xB5, 0x2F, 0xFD}
 )
 
+// The two broad categories also contain domestic sites. Test the live
+// intersection instead of freezing today's exceptions in a second list.
+const domesticCategoryRule = "AND,((OR,((RULE-SET,AI-Global),(RULE-SET,Media))),(RULE-SET,China)),DIRECT"
+
 var exitCheckHosts = []string{
 	"www.cloudflare.com", "ipinfo.io", "api.ipify.org", "api64.ipify.org",
 	"ifconfig.me", "icanhazip.com", "ipleak.net", "www.ipleak.net",
@@ -555,17 +559,25 @@ func buildPriorityProxyRules(target string) []string {
 	return dedupeStrings(out)
 }
 
-func (in MihomoConfigInput) applySmartRules(cfg map[string]any, groups []any, proxy string, targets map[string]string) {
+func (in MihomoConfigInput) applySmartRules(cfg map[string]any, proxy string, baseRefs []string, managed bool) {
+	candidates := collectServiceCandidates(cfg, in.FavoriteNodes)
+	var aiBackup map[string]any
+	if !in.withoutAIBackup {
+		aiBackup = buildAIFallbackGroup(candidates.ai, candidates.providers)
+		// Generated groups already check every leaf at this URL. Imported
+		// policies may have no checks of their own.
+		if managed && aiBackup != nil {
+			aiBackup["youyu-reuse-health"] = true
+		}
+	}
+	groups, targets := mergePolicyGroups(cfg["proxy-groups"], buildPolicyGroups(proxy, baseRefs, aiBackup))
 	cfg["rule-providers"] = buildRuleProviders(proxy, in.RuleFallbackNames, in.AdBlockEnabled)
-	if backup := mediaBackupGroup(cfg, groups, in.FavoriteNodes); backup != nil {
+	if backup := candidates.mediaBackupGroup(in.FavoriteNodes); backup != nil {
 		groups = append(groups, backup, map[string]any{
 			"name": mediaSelector, "type": "select", "hidden": true,
 			"proxies": []string{proxy, mediaBackup},
 		})
 	} else {
-		if targets == nil {
-			targets = make(map[string]string)
-		}
 		targets[mediaSelector] = proxy
 	}
 	cfg["proxy-groups"] = groups
@@ -605,7 +617,6 @@ func buildRuleSetRules(proxy string, in MihomoConfigInput, targets map[string]st
 		"RULE-SET,OpenAI,"+ai,
 		"RULE-SET,Claude,"+ai,
 		"RULE-SET,Gemini,"+ai,
-		"RULE-SET,AI-Global,"+ai,
 	)
 	aiDomainSet := make(map[string]bool, len(aiCoreDomains))
 	for _, d := range aiCoreDomains {
@@ -621,6 +632,8 @@ func buildRuleSetRules(proxy string, in MihomoConfigInput, targets map[string]st
 		out = append(out, "DOMAIN-SUFFIX,"+d+","+media)
 	}
 	out = append(out,
+		domesticCategoryRule,
+		"RULE-SET,AI-Global,"+ai,
 		"RULE-SET,Media,"+media,
 		"RULE-SET,Telegram,"+proxy,
 		"RULE-SET,Telegram-IP,"+proxy+",no-resolve",

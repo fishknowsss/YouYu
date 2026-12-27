@@ -534,19 +534,19 @@ func (m *MihomoProcess) launch(ctx context.Context, settings AppSettings, ports 
 	return ports, nil
 }
 
-func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings, sample selectionSample) error {
+func (m *MihomoProcess) applySelection(ctx context.Context, settings AppSettings, sample selectionSample) (map[string]mihomoProxyItem, error) {
 	if settings.automaticFavorites() {
-		_, _, err := m.restoreFavorite(ctx, settings, sample != nil, sample)
-		return err
+		groups, _, err := m.restoreFavorite(ctx, settings, sample != nil, sample)
+		return groups, err
 	}
 	if settings.Strategy == "manual" {
 		if settings.SelectedNode == "" {
-			return m.selectStrategy(ctx, "auto", sample)
+			return nil, m.selectStrategy(ctx, "auto", sample)
 		}
-		_, _, err := m.selectNode(ctx, settings.SelectedNode, sample, nil)
-		return err
+		groups, _, err := m.selectNode(ctx, settings.SelectedNode, sample, nil)
+		return groups, err
 	}
-	return m.selectStrategy(ctx, settings.Strategy, sample)
+	return nil, m.selectStrategy(ctx, settings.Strategy, sample)
 }
 
 func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettings, candidate *configurationCandidate) error {
@@ -554,7 +554,7 @@ func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettin
 		_, _ = m.syncServiceRoutes(ctx, nil, "", settings)
 		return nil // Already the default of the freshly created groups.
 	}
-	err := m.applySelection(ctx, settings, nil)
+	groups, err := m.applySelection(ctx, settings, nil)
 	if errors.Is(err, errNodeMissing) && ctx.Err() == nil {
 		// Preserve the saved preference in case the node reappears.
 		err = m.selectStrategy(ctx, "auto", nil)
@@ -563,7 +563,12 @@ func (m *MihomoProcess) restoreSelection(ctx context.Context, settings AppSettin
 		}
 	}
 	if err == nil {
-		_, _ = m.syncServiceRoutes(ctx, nil, "", settings)
+		// Static manual and favorite routes were just verified. Providers can
+		// change membership between verification and the service selection.
+		if candidate.hasProviders {
+			groups = nil
+		}
+		_, _ = m.syncServiceRoutes(ctx, groups, "", settings)
 	}
 	return err
 }

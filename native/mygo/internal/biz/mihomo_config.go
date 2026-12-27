@@ -353,24 +353,13 @@ func buildSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[strin
 		reserved := buildPolicyGroups(proxyTarget, baseRefs, map[string]any{"name": aiFallbackGroupName})
 		reserved = append(reserved, map[string]any{"name": aiSelectorAlias}, map[string]any{"name": aiFallbackAlias})
 		proxyTarget = disambiguateInlineProxyCollisions(merged, reserved, proxyTarget)
-		names := extractInlineProxyNames(merged)
-		providers := extractProxyProviderNames(merged)
-		policyGroups := buildPolicyGroups(proxyTarget, baseRefs, in.aiBackup(names, providers))
-		groups, targets := mergePolicyGroups(merged["proxy-groups"], policyGroups)
-		in.applySmartRules(merged, groups, proxyTarget, targets)
+		in.applySmartRules(merged, proxyTarget, baseRefs, false)
 	} else {
 		proxyTarget = disambiguateInlineProxyCollisions(merged, nil, proxyTarget)
 		sanitizeSubRules(merged, removedRuleProviders)
 		merged["rules"] = buildRulesForFullSubscription(merged["rules"], proxyTarget, in.RemoteConfig, removedRuleProviders, in.UserRules...)
 	}
 	return merged
-}
-
-func (in MihomoConfigInput) aiBackup(names, providers []string) map[string]any {
-	if in.withoutAIBackup {
-		return nil
-	}
-	return buildAIFallbackGroup(collectAIUsableNodeNames(names), providers)
 }
 
 func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map[string]any {
@@ -417,13 +406,10 @@ func buildInlineSubscriptionMap(in MihomoConfigInput, parsed map[string]any) map
 		return nil
 	}
 	cfg := map[string]any{"proxies": validProxies}
-	groups := buildInlineProxyGroups(names)
+	cfg["proxy-groups"] = buildInlineProxyGroups(names)
 	if in.RuleProfile == "ruleset" {
-		aiFallback := in.aiBackup(names, nil)
-		groups = append(groups, buildPolicyGroups(SelectorName, []string{StrategyTargets["auto"], StrategyTargets["fallback"], StrategyTargets["load-balance"]}, aiFallback)...)
-		in.applySmartRules(cfg, groups, SelectorName, nil)
+		in.applySmartRules(cfg, SelectorName, []string{StrategyTargets["auto"], StrategyTargets["fallback"], StrategyTargets["load-balance"]}, true)
 	} else {
-		cfg["proxy-groups"] = groups
 		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig, in.UserRules...)
 	}
 	return cfg
@@ -450,13 +436,10 @@ func buildFallbackProviderMap(in MihomoConfigInput) map[string]any {
 			},
 		},
 	}
-	groups := buildProviderProxyGroups()
+	cfg["proxy-groups"] = buildProviderProxyGroups()
 	if in.RuleProfile == "ruleset" {
-		aiFallback := in.aiBackup(nil, []string{"airport"})
-		groups = append(groups, buildPolicyGroups(SelectorName, []string{StrategyTargets["auto"], StrategyTargets["fallback"], StrategyTargets["load-balance"]}, aiFallback)...)
-		in.applySmartRules(cfg, groups, SelectorName, nil)
+		in.applySmartRules(cfg, SelectorName, []string{StrategyTargets["auto"], StrategyTargets["fallback"], StrategyTargets["load-balance"]}, true)
 	} else {
-		cfg["proxy-groups"] = groups
 		cfg["rules"] = buildManagedRules(SelectorName, in.RemoteConfig, in.UserRules...)
 	}
 	return cfg
