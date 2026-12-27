@@ -278,16 +278,13 @@ func TestControlledProfile(t *testing.T) {
 			for _, k := range []string{"APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "XDG_RUNTIME_DIR"} {
 				t.Setenv(k, primary)
 			}
-			web := filepath.Join(primary, "web")
-			t.Setenv("WEBVIEW2_USER_DATA_FOLDER", web)
+			web := filepath.Join(primary, "YouYu", "WebView2")
 			launch := func(dir string, args ...string) *exec.Cmd {
 				c := exec.CommandContext(ctx, entry, args...)
 				c.Dir = filepath.Dir(src)
 				c.Stderr = os.Stderr
 				c.Env = append(os.Environ(), "APPDATA="+dir, "LOCALAPPDATA="+dir, "TEMP="+dir, "TMP="+dir, "XDG_RUNTIME_DIR="+dir)
-				if seconds == 0 && dir == second {
-					c.Env = append(c.Env, "WEBVIEW2_USER_DATA_FOLDER="+filepath.Join(dir, "web"))
-				}
+
 				return c
 			}
 			start := func(dir string) *Pending {
@@ -306,7 +303,18 @@ func TestControlledProfile(t *testing.T) {
 			host, e := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 			must(e)
 			defer windows.CloseHandle(host)
-			b := start(second)
+			if _, e := os.Stat(filepath.Join(web, "EBWebView")); e != nil {
+				t.Log("profile layout", e)
+			}
+			root := primary
+			if seconds == 0 {
+				root = second
+			}
+			sibling := exec.CommandContext(ctx, filepath.Join(filepath.Dir(src), "holder.exe"))
+			sibling.Env = append(os.Environ(), "APPDATA="+second, "LOCALAPPDATA="+root, "TEMP="+second, "TMP="+second)
+			sibling.Stderr = os.Stderr
+			b, e := Start(ctx, sibling, "controller mounted")
+			must(e)
 			separate := childOf(t, uint32(b.cmd.Process.Pid), "msedgewebview2.exe")
 			if separate != 0 {
 				defer windows.CloseHandle(separate)
@@ -323,20 +331,24 @@ func TestControlledProfile(t *testing.T) {
 			remain := func(s int) { time.Sleep(time.Until(before.Add(time.Duration(s) * time.Second))) }
 			if seconds == 0 {
 				windows.WaitForMultipleObjects([]windows.Handle{host, h}, true, 5000)
-				observe("independent")
+				if x, y := observe("independent"); x != 0 || y != 0 || separate == 0 {
+					t.Error("invalid control")
+				}
 			} else {
 				remain(5)
 				x, y := observe("5s")
-				if x != 258 || y != 258 || !errors.Is(CheckWebViewIdle(), ErrWebViewBusy) {
+				if separate != 0 || x != 258 || y != 258 || !errors.Is(CheckWebViewIdle(), ErrWebViewBusy) {
 					t.Error("expected joint wait and protected profile at 5s")
 				}
 				if seconds > 10 {
 					remain(11)
-					observe("11s")
+					if x, y := observe("11s"); x != 0 || y != 258 || !errors.Is(CheckWebViewIdle(), ErrWebViewBusy) {
+						t.Error("expected protected profile after host timeout")
+					}
 				}
 				remain(seconds)
 			}
-			must(launch(second, QuitArgument).Run())
+			must(b.Commit())
 			must(<-b.done)
 			must(<-a.done)
 			state, e := windows.WaitForSingleObject(h, 5000)

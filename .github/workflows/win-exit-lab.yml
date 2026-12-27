@@ -1,5 +1,5 @@
 name: Observe Windows exit and uninstall
-run-name: Exercise normal tray, window close and installer quit without an install fixture
+run-name: Verify controller lifetime using independent and shared browser processes
 on:
   push:
     branches: [fix/win-exit-lab-2410]
@@ -14,7 +14,6 @@ jobs:
         include:
           - { os: windows-latest, version: 2.4.10 }
           - { os: windows-2022, version: 2.4.10 }
-          - { os: windows-latest, version: 2.4.9 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
@@ -47,13 +46,14 @@ jobs:
           python3 -X utf8 .github/lab/probes.py
           cd native/mygo
           go mod download
-      - name: Observe unmodified GUI, process handles and cleanups
+          go build -o .cache/holder.exe ../../.github/lab/holder.go
+      - name: Observe shared controller release at 6 and 12 seconds
         shell: cmd
         run: |
           set "TEMP=%RUNNER_TEMP%"
           set "TMP=%RUNNER_TEMP%"
           set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows"
           set "COUNT=1"
-          set "ONLY=^TestOrdinaryWindowsExit$"
+          set "ONLY=^TestControlledProfile$"
           cd native\mygo
           go run ../../scripts/desktop-ci_windows.go install
