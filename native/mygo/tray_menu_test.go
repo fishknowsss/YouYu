@@ -41,6 +41,9 @@ func TestTrayRepairActionInMainMenuOnly(t *testing.T) {
 	if index < 0 {
 		t.Fatal("main tray menu missing 网络修复… action")
 	}
+	if slices.ContainsFunc(items[index+1:], isRepair) {
+		t.Fatal("duplicate repair action in main tray menu")
+	}
 	if items[index].Click == nil {
 		t.Fatalf("main tray menu 网络修复… missing Click handler: %+v", items[index])
 	}
@@ -59,6 +62,10 @@ func TestTrayIgnoresStaleDelaysAndKeepsNumberedRegions(t *testing.T) {
 	view := newTrayRefresh(snap).menuView()
 	if view.CurrentDelay != 0 || view.FastestName != "us101" || len(view.Nodes) != len(snap.Nodes) {
 		t.Fatalf("stale delay affected current or fastest node: %+v", view)
+	}
+	snap.NodeListUnavailable = true
+	if stale := newTrayRefresh(snap).menuView(); len(stale.Nodes) != 0 || stale.FastestName != "" {
+		t.Fatal("tray offered stale rows for selection")
 	}
 	view.Status = "running"
 	busy := view

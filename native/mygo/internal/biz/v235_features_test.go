@@ -109,8 +109,8 @@ func TestManualNodeMemoryAcrossDisconnectedProxyErrorAndRestart(t *testing.T) {
 	defer deadCtrl.Close()
 	attachMockRunningCore(t, svc, deadCtrl, st.LocalSubscriptionURL)
 	errSnap := callSnapshot(t, svc, "getSnapshot", "[]")
-	if !errSnap.NodeListUnavailable || errSnap.CurrentNode != "日本 东京 02" {
-		t.Fatalf("proxyErr snapshot lost manual node: unavailable=%t current=%q", errSnap.NodeListUnavailable, errSnap.CurrentNode)
+	if errSnap.Status != "running" || !errSnap.NodeListUnavailable || errSnap.CurrentNode != "日本 东京 02" {
+		t.Fatalf("controller failure changed session: status=%s unavailable=%t current=%q", errSnap.Status, errSnap.NodeListUnavailable, errSnap.CurrentNode)
 	}
 
 	// 3. Reconstruct a fresh Service from the same DataDir (simulating app quit + relaunch).
@@ -728,5 +728,41 @@ func TestLegacyHiddenPetMigratesToDesktopPetDisabled(t *testing.T) {
 	}
 	if migrated.DesktopPetEnabled {
 		t.Fatalf("PrepareProfile lost legacy Hidden=true pet state: %+v", migrated.FeatureSettings)
+	}
+}
+
+func TestSnapshotRetainsOnlyCurrentCatalogDuringOutage(t *testing.T) {
+	s := cloudTestService(t, t.TempDir(), "")
+	var offline atomic.Bool
+	ctrl := newMockController(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if offline.Load() && r.URL.Path == "/proxies" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return true
+		}
+		return false
+	})
+	attachMockRunningCore(t, s, ctrl, "https://sub.invalid")
+	read := func() AppSnapshot { return callSnapshot(t, s, "getSnapshot", "[]") }
+	first := read()
+	if first.NodeListUnavailable || len(first.Nodes) < 2 {
+		t.Fatalf("missing fixture catalog: %+v", first.Nodes)
+	}
+	offline.Store(true)
+	stale := read()
+	if !stale.NodeListUnavailable || len(stale.Nodes) != len(first.Nodes) || stale.NodesRevision != 0 {
+		t.Fatalf("lost or authoritative stale rows: %+v unavailable=%v revision=%d", stale.Nodes, stale.NodeListUnavailable, stale.NodesRevision)
+	}
+	for i, row := range stale.Nodes {
+		if row.Name != first.Nodes[i].Name || row.Active || row.Delay != first.Nodes[i].Delay {
+			t.Fatalf("unexpected stale row: %+v", row)
+		}
+	}
+	s.mihomo.resetNodes()
+	if next := read(); !next.NodeListUnavailable || len(next.Nodes) != 0 {
+		t.Fatalf("catalog crossed a reset: %+v", next.Nodes)
+	}
+	offline.Store(false)
+	if next := read(); next.NodeListUnavailable || len(next.Nodes) != len(first.Nodes) {
+		t.Fatalf("did not recover: %+v", next.Nodes)
 	}
 }
