@@ -1,0 +1,73 @@
+name: Test Windows 2411 in isolation
+run-name: Verify immediate tray interaction against the released renderer
+on:
+  push:
+    branches: [fix/lab2411]
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, version: 2.4.10 }
+          - { os: windows-2022, version: 2.4.10 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      APP_VERSION: ${{ matrix.version }}
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+      GOFLAGS: -trimpath
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: 8a736957e881160f901a43516aa923e9e87aaaf3
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          path: driver
+          sparse-checkout: .github/lab
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: native/mygo/go.sum
+      - name: Verify official artifacts and prepare isolated probes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          gh release download "v$APP_VERSION" --dir release
+          npm run release:verify -- --version "$APP_VERSION"
+          cp -R driver/.github/lab .github/
+          python3 -X utf8 .github/lab/prepare.py
+          python3 -X utf8 .github/lab/probes.py
+          cd native/mygo
+          go mod download
+          node --input-type=module <<'NODE'
+          import {withBrowserEvents} from './product/webview.mjs'
+          import {execFileSync} from 'node:child_process'
+          import {readFileSync} from 'node:fs'
+          const {coreSha256,version}=JSON.parse(readFileSync('.cache/windows/resources/YouYu.json'));
+          const flags=['-H=windowsgui','-s','-w','-X main.mihomoDigest='+coreSha256,'-X main.productVersion='+version,'-X github.com/egoist/mygo.production=1','-X github.com/egoist/mygo.packageVersion='+version,'-X github.com/egoist/mygo.packageIdentifier=studio.youyu.proxy'];
+          withBrowserEvents(mod=>execFileSync('go',['build',mod,'-trimpath','-ldflags',flags.join(' '),'-o','.cache/windows/YouYu.exe','.'],{stdio:'inherit',env:{...process.env,CGO_ENABLED:'0'}}))
+          NODE
+      - name: Observe unmodified GUI, process handles and cleanups
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows"
+          set "COUNT=1"
+          set "ONLY=^TestOrdinaryWindowsExit$"
+          cd native\mygo
+          go run ../../scripts/desktop-ci_windows.go install
