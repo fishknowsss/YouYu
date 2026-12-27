@@ -86,7 +86,7 @@ func TestSignedUpdateOverLocalTLS(t *testing.T) {
 			}))
 			defer server.Close()
 			dest, _ := url.Parse(server.URL)
-			c := New(base64.StdEncoding.EncodeToString(pub), target, 0)
+			c := New(base64.StdEncoding.EncodeToString(pub), target)
 			defer c.Close()
 			c.http.Transport = testRoute{dest, server.Client().Transport}
 			for i := int32(1); i <= 6; i++ {
@@ -166,7 +166,7 @@ func TestMirrorPreferredOverGitHub(t *testing.T) {
 	}))
 	defer server.Close()
 	dest, _ := url.Parse(server.URL)
-	c := New(base64.StdEncoding.EncodeToString(pub), bundle.Windows, 0)
+	c := New(base64.StdEncoding.EncodeToString(pub), bundle.Windows)
 	defer c.Close()
 	c.http.Transport = mirrorRoute{dest, server.Client().Transport}
 	offer, err := c.Check(t.Context(), "2.0.5")
@@ -290,7 +290,7 @@ func TestFallbackOnCorrupt200SignatureAndTruncatedDownload(t *testing.T) {
 
 	mDest, _ := url.Parse(mirrorSrv.URL)
 	gDest, _ := url.Parse(githubSrv.URL)
-	c := New(pub, bundle.Mac, 0)
+	c := New(pub, bundle.Mac)
 	defer c.Close()
 	c.http.Transport = splitHostRoute{mDest, gDest, mirrorSrv.Client().Transport, githubSrv.Client().Transport}
 
@@ -367,7 +367,7 @@ func TestMirrorSubBudgetAndMidStreamStallFallback(t *testing.T) {
 
 	mDest, _ := url.Parse(mirrorSrv.URL)
 	gDest, _ := url.Parse(githubSrv.URL)
-	c := New(pub, bundle.Windows, 0)
+	c := New(pub, bundle.Windows)
 	defer c.Close()
 	c.checkTimeout = 3 * time.Second
 	c.mirrorCheckTimeout = 120 * time.Millisecond
@@ -420,10 +420,14 @@ func TestDeadAndHangingLocalProxyFallbackToDirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadPort := closedLn.Addr().(*net.TCPAddr).Port
+	dial := func(addr net.Addr) func(context.Context, string, string) (net.Conn, error) {
+		return func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, addr.String())
+		}
+	}
 	_ = closedLn.Close()
 
-	c := New(pub, bundle.Windows, deadPort)
+	c := New(pub, bundle.Windows).WithProxy(false, dial(closedLn.Addr()))
 	defer c.Close()
 	if c.direct == nil {
 		t.Fatal("expected direct fallback client when proxy port is configured")
@@ -461,7 +465,7 @@ func TestDeadAndHangingLocalProxyFallbackToDirect(t *testing.T) {
 		}
 	}()
 
-	c2 := New(pub, bundle.Windows, hangLn.Addr().(*net.TCPAddr).Port)
+	c2 := New(pub, bundle.Windows).WithProxy(false, dial(hangLn.Addr()))
 	defer c2.Close()
 	c2.checkTimeout = 3 * time.Second
 	c2.mirrorCheckTimeout = 100 * time.Millisecond

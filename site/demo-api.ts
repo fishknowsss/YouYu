@@ -145,6 +145,7 @@ export function createDevYouYuApi(
       autoFavoritesOnly: false,
       autoRegion: '',
       aiExit: 'auto',
+      updateProxyOnly: false,
       autoConnectOnLaunch: false,
       desktopPetEnabled: true,
       closeBehavior: 'tray',
@@ -899,6 +900,7 @@ export function createDevYouYuApi(
         aiNode: settings.aiExit && settings.aiExit !== 'fixed' ? '' : (settings.aiNode ?? snapshot.features.aiNode),
         closeConnectionsOnNodeSwitch:
           settings.closeConnectionsOnNodeSwitch ?? snapshot.features.closeConnectionsOnNodeSwitch,
+        updateProxyOnly: settings.updateProxyOnly ?? snapshot.features.updateProxyOnly,
         autoConnectOnLaunch: settings.autoConnectOnLaunch ?? snapshot.features.autoConnectOnLaunch,
         desktopPetEnabled: settings.desktopPetEnabled ?? snapshot.features.desktopPetEnabled,
         closeBehavior: settings.closeBehavior ?? snapshot.features.closeBehavior,
@@ -940,6 +942,7 @@ export function createDevYouYuApi(
         autoFavoritesOnly: false,
         autoRegion: '',
         aiExit: 'auto',
+        updateProxyOnly: false,
         autoConnectOnLaunch: false,
         desktopPetEnabled: true,
         closeBehavior: 'tray',
@@ -1005,12 +1008,19 @@ export function createDevYouYuApi(
       return true;
     },
     async checkForUpdates() {
+      const blocked =
+        snapshot.features.updateProxyOnly && (snapshot.status !== 'running' || snapshot.mode === 'direct');
       return publish({
         update: {
           currentVersion: snapshot.update.currentVersion,
           buildChannel: snapshot.update.buildChannel,
           updateChannel: snapshot.update.updateChannel,
-          status: 'not-available',
+          status: blocked ? 'failed' : 'not-available',
+          message: blocked
+            ? snapshot.status !== 'running'
+              ? '仅代理更新需要先连接代理'
+              : '仅代理更新需要先切换到规则或全局模式'
+            : undefined,
           checkedAt: new Date().toISOString()
         }
       });

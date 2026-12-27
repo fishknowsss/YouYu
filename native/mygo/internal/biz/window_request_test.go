@@ -48,7 +48,7 @@ func TestWindowRequestBoundary(t *testing.T) {
 		{"setKernelLogLevel", `["info"]`, []string{`["trace"]`, `["warning","info"]`, `[123]`}},
 		{"testRuleMatch", `[{"target":"chatgpt.com","process":"Chrome"}]`, []string{`[{}]`, `[{"target":""}]`, `[{"target":"a.com","extra":1}]`}},
 		{"testNodeBandwidth", `["东京 1",4]`, []string{`["x",10]`, `["x",3.5]`, `["x","4"]`}},
-		{"saveSettings", `[{"systemProxyEnabled":false,"adBlockEnabled":false,"dnsEnhanced":false,"dnsSystemFallback":true,"snifferEnabled":false,"ipv6Enabled":true,"tunEnabled":false,"allowLan":true,"customMixedPort":7890,"closeConnectionsOnNodeSwitch":false,"autoConnectOnLaunch":true,"desktopPetEnabled":false,"closeBehavior":"quit","menuBarDisplay":"speed","themePreference":"dark","subscriptionRefreshIntervalHours":12,"delayTestTarget":"cloudflare","delayTestTimeoutMs":3000},"advanced-save",null]`, []string{
+		{"saveSettings", `[{"systemProxyEnabled":false,"adBlockEnabled":false,"dnsEnhanced":false,"dnsSystemFallback":true,"snifferEnabled":false,"ipv6Enabled":true,"tunEnabled":false,"allowLan":true,"customMixedPort":7890,"closeConnectionsOnNodeSwitch":false,"updateProxyOnly":true,"autoConnectOnLaunch":true,"desktopPetEnabled":false,"closeBehavior":"quit","menuBarDisplay":"speed","themePreference":"dark","subscriptionRefreshIntervalHours":12,"delayTestTarget":"cloudflare","delayTestTimeoutMs":3000},"advanced-save",null]`, []string{
 			`[{"remoteSubscriptionUrl":"x"},"advanced-save"]`,
 			`[{"controllerSecret":"na"},"advanced-save"]`,
 			`[{"TUNENABLED":true},"advanced-save"]`,
@@ -60,6 +60,8 @@ func TestWindowRequestBoundary(t *testing.T) {
 			`[{"systemProxyEnabled":"true"},"advanced-save"]`,
 			`[{"adBlockEnabled":"false"},"advanced-save"]`,
 			`[{"allowLan":"true"},"easy-start"]`,
+			`[{"updateProxyOnly":null},"advanced-save"]`,
+			`[{"updateProxyOnly":"true"},"advanced-save"]`,
 			`[{"desktopPetEnabled":"false"},"advanced-save"]`,
 			`[{"desktopPetEnabled":1},"advanced-save"]`,
 			`[{"delayTestTarget":"bing"},"advanced-save"]`,

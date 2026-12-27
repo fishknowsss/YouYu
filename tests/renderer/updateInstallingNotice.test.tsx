@@ -568,6 +568,32 @@ describe('silent update installation notice', () => {
     expect(container.textContent).not.toContain('安装未开始');
   });
 
+  it('saves the update route independently and requires a connection for proxy-only checks', async () => {
+    window.history.replaceState({}, '', '/?mode=advanced&page=settings');
+    const api = createDevYouYuApi();
+    const save = vi.spyOn(api, 'saveSettings');
+    Object.defineProperty(window, 'youyu', { configurable: true, value: api });
+    const container = document.body.appendChild(document.createElement('div'));
+    root = createRoot(container);
+    await act(async () => root?.render(<App />));
+
+    const proxy = findButton(container, '仅代理')!;
+    expect(proxy.getAttribute('aria-checked')).toBe('false');
+    await act(async () => proxy.click());
+    expect(save.mock.calls[0]?.[0]).toEqual({ updateProxyOnly: true });
+    expect(proxy.getAttribute('aria-checked')).toBe('true');
+    expect((await api.getSnapshot()).status).toBe('stopped');
+    await act(async () => findButton(container, '检查更新')!.click());
+    expect(container.querySelector('.update-row')?.textContent).toContain('先连接代理');
+    await act(async () => {
+      proxy.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+    expect(save.mock.calls[1]?.[0]).toEqual({ updateProxyOnly: false });
+    expect(proxy.getAttribute('aria-checked')).toBe('false');
+    await act(async () => findButton(container, '重新检查')!.click());
+    expect(container.querySelector('.update-row')?.textContent).toContain('已是最新版本');
+  });
+
   it('embeds determinate and indeterminate progress inside .update-copy without shifting or duplicating actions', async () => {
     const base = await createDevYouYuApi().getSnapshot();
     const container = document.createElement('div');
@@ -630,6 +656,8 @@ describe('silent update installation notice', () => {
     expect(dlCopy.querySelector('strong')?.title).toContain('正在下载更新包');
     expect(container.querySelectorAll('.update-action-group button')).toHaveLength(1);
     expect(findButton(container, '下载中')?.disabled).toBe(true);
+    expect(findButton(container, '仅代理')?.disabled).toBe(true);
+    expect(findButton(container, '配置备份')?.disabled).toBe(false);
 
     await renderSettings({ ...base.update, status: 'downloading', percent: 55 });
     expect(container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext')).toBe('55%');
@@ -657,6 +685,7 @@ describe('silent update installation notice', () => {
     await renderSettings({ ...base.update, status: 'downloaded', downloadedVersion: '2.3.0' });
     expect(container.querySelector('.update-copy [role="progressbar"]')).toBeNull();
     expect(container.querySelectorAll('.update-action-group button')).toHaveLength(1);
+    expect(findButton(container, '仅代理')?.disabled).toBe(false);
     expect(findButton(container, '安装')?.disabled).toBe(false);
   });
 });

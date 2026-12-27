@@ -25,7 +25,7 @@ func testSources(t *testing.T, key string, mirror, origin http.HandlerFunc) *Cli
 	t.Cleanup(g.Close)
 	mu, _ := url.Parse(m.URL)
 	gu, _ := url.Parse(g.URL)
-	c := New(key, bundle.Windows, 0)
+	c := New(key, bundle.Windows)
 	t.Cleanup(c.Close)
 	c.http.Transport = splitHostRoute{mu, gu, m.Client().Transport, g.Client().Transport}
 	return c

@@ -42,7 +42,7 @@ func loopbackClient(t *testing.T, key, target, from, app, cache string, h http.H
 	server := httptest.NewTLSServer(h)
 	t.Cleanup(server.Close)
 	dest, _ := url.Parse(server.URL)
-	c := New(key, target, 0).ForInstallation(from, app, cache)
+	c := New(key, target).ForInstallation(from, app, cache)
 	t.Cleanup(c.Close)
 	c.http.Transport = channelRoute{dest, server.Client().Transport}
 	return c

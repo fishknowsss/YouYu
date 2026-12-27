@@ -5,7 +5,7 @@ import { SettingsSegmented } from '../../desktop/SettingsControls';
 import { useModalDialog } from '../../utils/dialogLightDismiss';
 
 type Mode = 'export' | 'restore' | 'undo';
-export function ConfigBackup({ busy, stopped }: { busy: boolean; stopped: boolean }) {
+export function ConfigBackup({ busy, stopped, updating }: { busy: boolean; stopped: boolean; updating: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const [open, setOpen] = useState(false);
@@ -30,9 +30,10 @@ export function ConfigBackup({ busy, stopped }: { busy: boolean; stopped: boolea
   };
   useModalDialog(dialog, open, close);
   const restore = mode !== 'export';
+  const blocked = preview && (updating ? '请等待软件更新结束，再确认恢复' : !stopped ? '请先断开代理，再确认恢复' : '');
   async function submit() {
     const api = window.youyu;
-    if (saving || busy || !api) return;
+    if (saving || busy || blocked || !api) return;
     if (!preview && ([...password].length < 10 || !password.trim())) return setMessage('请使用至少 10 个字符的密码');
     if (!restore && password !== confirm) return setMessage('两次输入的密码不一致');
     const id = ++request.current;
@@ -123,7 +124,7 @@ export function ConfigBackup({ busy, stopped }: { busy: boolean; stopped: boolea
                   <p>
                     {preview.profiles} 个订阅，{preview.favorites} 个收藏，{preview.rules} 条自定义规则
                   </p>
-                  <p>确认后会替换当前订阅、规则和偏好，并用本次密码保存恢复前的配置。流量历史保留在本机。</p>
+                  <p>确认后会替换订阅、规则和偏好（含更新线路），并用本次密码保存恢复前的配置。流量历史保留在本机。</p>
                 </>
               ) : (
                 <>
@@ -158,16 +159,12 @@ export function ConfigBackup({ busy, stopped }: { busy: boolean; stopped: boolea
                   )}
                 </>
               )}
-              <p role="status">{preview && !stopped ? '请先断开代理，再确认恢复' : message}</p>
+              <p role="status">{blocked || message}</p>
               <div className="settings-confirm-actions">
                 <button type="button" className="secondary-button" disabled={saving} onClick={close}>
                   关闭
                 </button>
-                <button
-                  className="secondary-button"
-                  type="submit"
-                  disabled={busy || saving || Boolean(preview && !stopped)}
-                >
+                <button className="secondary-button" type="submit" disabled={busy || saving || Boolean(blocked)}>
                   {saving
                     ? '处理中'
                     : preview

@@ -326,7 +326,11 @@ try {
   );
   const outboundRoutes = 'r.Post("/bandwidth", measureBandwidth)\n\t\tr.Post("/region", measureRegion)';
   for (const [file, anchor, extra] of [
-    ['proxies.go', 'r.Get("/delay", getProxyDelay)', '\t' + outboundRoutes],
+    [
+      'proxies.go',
+      'r.Get("/delay", getProxyDelay)',
+      '\t' + outboundRoutes + '\n\t\tr.Post("/update", openDesktopUpdate)'
+    ],
     ['provider.go', 'r.Get("/healthcheck", getProxyDelay)', '\t' + outboundRoutes],
     [
       'connections.go',
@@ -358,6 +362,7 @@ try {
     'YouYu adds compact group, node and versioned HTTP provider views in hub/route/youyu_catalog.go.',
     'URL tests follow request cancellation in hub/route/proxies.go and adapter/adapter.go.',
     'YouYu adds POST /bandwidth and /region beside the proxy delay routes in hub/route/proxies.go and provider.go.',
+    'YouYu adds authenticated POST /proxies/{name}/update for fixed official hosts via a concrete non-direct outbound.',
     'YouYu adds summary, single-route, top-24 preview, desktop detail reads and DELETE /connections/group in hub/route/connections.go and youyu_connections.go.',
     'tunnel/youyu_routes.go indexes groups on UpdateProxies. tunnel/statistic/manager.go exposes the active map count, samples 60 seconds of local rates and adjusts the managed memory target on its existing tick.',
     'tunnel/tunnel.go aggregates final TCP outcomes per outbound using tunnel/youyu_health.go. A fixed hint wakes the desktop on a burst. No destination is retained.',

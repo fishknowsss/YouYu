@@ -215,7 +215,7 @@ func TestInstallUpdatePreconditionsAndAsyncLifecycle(t *testing.T) {
 	if err := os.WriteFile(tmpFile, []byte("payload"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	newUpdateClient = func(_, _ string, _ int) updateClient {
+	newUpdateClient = func(_, _ string, _ *biz.Service, _ bool) updateClient {
 		return &fakeUpdateClient{
 			downloadFn: func(ctx context.Context, o update.Offer, progress func(int64, int64)) (*update.File, error) {
 				close(downloadStarted)
@@ -317,7 +317,7 @@ func TestCloseForExitCancelsBackgroundDownloadCleanly(t *testing.T) {
 
 	started := make(chan struct{})
 	canceled := make(chan struct{})
-	newUpdateClient = func(_, _ string, _ int) updateClient {
+	newUpdateClient = func(_, _ string, _ *biz.Service, _ bool) updateClient {
 		return &fakeUpdateClient{
 			downloadFn: func(ctx context.Context, _ update.Offer, _ func(int64, int64)) (*update.File, error) {
 				close(started)
@@ -366,7 +366,7 @@ func TestInstallUpdateSyncQuitReentryNoDeadlock(t *testing.T) {
 	if err := os.WriteFile(tmpFile, []byte("payload"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	newUpdateClient = func(_, _ string, _ int) updateClient {
+	newUpdateClient = func(_, _ string, _ *biz.Service, _ bool) updateClient {
 		return &fakeUpdateClient{
 			downloadFn: func(_ context.Context, _ update.Offer, _ func(int64, int64)) (*update.File, error) {
 				return &update.File{Path: tmpFile}, nil
@@ -521,7 +521,7 @@ func TestInterruptedDownloadAfterRejectedExit(t *testing.T) {
 	canApplyUpdateFn = func() bool { return true }
 	setUpdate(desktopUpdateState{Status: "available", AvailableVersion: "2.1.2"})
 	started := make(chan struct{})
-	newUpdateClient = func(_, _ string, _ int) updateClient {
+	newUpdateClient = func(_, _ string, _ *biz.Service, _ bool) updateClient {
 		return &fakeUpdateClient{downloadFn: func(ctx context.Context, _ update.Offer, _ func(int64, int64)) (*update.File, error) {
 			close(started)
 			<-ctx.Done()
@@ -570,7 +570,7 @@ func TestQuitBeforeUpdateCancellationRegistration(t *testing.T) {
 	updatePublicKey, updates.offer = makeSignedTestOffer(t, "2.1.2", 8192)
 	setUpdate(desktopUpdateState{Status: "available", AvailableVersion: "2.1.2"})
 	canApplyUpdateFn = func() bool { core.quitPending.Store(true); return true }
-	newUpdateClient = func(_, _ string, _ int) updateClient {
+	newUpdateClient = func(_, _ string, _ *biz.Service, _ bool) updateClient {
 		t.Error("started download after quit")
 		return &fakeUpdateClient{}
 	}
@@ -604,5 +604,61 @@ func TestRestoredPrefixDoesNotInflateTransferRate(t *testing.T) {
 	m.apply(&st, 500, 50000, 50000, now.Add(3*time.Second))
 	if st.DownloadPhase != "full-download" || st.Percent != 1 || st.BytesPerSecond != 0 {
 		t.Fatal(st)
+	}
+}
+
+func TestStrictPolicyRecheckedAfterOffer(t *testing.T) {
+	resetUpdatesTestState(t)
+	productVersion = "2.1.0"
+	service.engine = makeIsolatedEngine(t)
+	key, offer := makeSignedTestOffer(t, "2.1.2", 4096)
+	updatePublicKey = key
+	canApplyUpdateFn = func() bool { return true }
+	calls := 0
+	newUpdateClient = func(_, _ string, _ *biz.Service, strict bool) updateClient {
+		calls++
+		if calls != 1 || strict {
+			t.Fatal("offline proxy-only request reached a client")
+		}
+		return &fakeUpdateClient{checkFn: func(context.Context, string) (*update.Offer, error) { return offer, nil }}
+	}
+	if err := manageUpdate(t.Context(), false); err != nil || updateState().Status != "available" {
+		t.Fatal(err)
+	}
+	if _, err := service.engine.Dispatch(t.Context(), "saveSettings", []byte(`[{"updateProxyOnly":true},"advanced-save"]`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := manageUpdate(t.Context(), true); err == nil || !strings.Contains(err.Error(), "连接代理") || updates.cancel != nil {
+		t.Fatal("stale automatic download", err)
+	}
+	failed := updateState()
+	if err := checkOrInstall(t.Context(), false, true); !errors.Is(err, errWaitingForProxy) || updateState().Revision != failed.Revision {
+		t.Fatal("silent check changed visible state", err)
+	}
+	if err := manageUpdate(t.Context(), false); err != nil || updateState().Status != "failed" || calls != 1 {
+		t.Fatal("manual check not blocked", err)
+	}
+}
+
+func TestTighteningPolicyCancelsBackgroundCheck(t *testing.T) {
+	resetUpdatesTestState(t)
+	productVersion = "2.1.0"
+	service.engine = makeIsolatedEngine(t)
+	updatePublicKey, _ = makeSignedTestOffer(t, "2.1.2", 4096)
+	newUpdateClient = func(_, _ string, _ *biz.Service, strict bool) updateClient {
+		return &fakeUpdateClient{checkFn: func(ctx context.Context, _ string) (*update.Offer, error) {
+			updatePolicyChanged(false)
+			if ctx.Err() != nil {
+				t.Fatal("unrelated preference canceled check")
+			}
+			updatePolicyChanged(true)
+			if ctx.Err() != context.Canceled {
+				t.Fatal("pending automatic check survived policy change")
+			}
+			return nil, ctx.Err()
+		}}
+	}
+	if err := checkOrInstall(t.Context(), false, true); err != nil || updateState().Status != "idle" || updates.cancel != nil {
+		t.Fatal(err)
 	}
 }

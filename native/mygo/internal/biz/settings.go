@@ -191,6 +191,7 @@ type persistedSettings struct {
 	AllowLan                         bool                              `json:"allowLan"`
 	CustomMixedPort                  int                               `json:"customMixedPort,omitempty"`
 	CloseConnectionsOnNodeSwitch     *bool                             `json:"closeConnectionsOnNodeSwitch,omitempty"`
+	UpdateProxyOnly                  bool                              `json:"updateProxyOnly,omitempty"`
 	AutoConnectOnLaunch              bool                              `json:"autoConnectOnLaunch,omitempty"`
 	DesktopPetEnabled                *bool                             `json:"desktopPetEnabled,omitempty"`
 	CloseBehavior                    string                            `json:"closeBehavior,omitempty"`
@@ -351,6 +352,9 @@ func applySettings(cur AppSettings, in AppSettingsInput) (AppSettings, error) {
 	}
 	if in.CloseConnectionsOnNodeSwitch != nil {
 		cur.CloseConnectionsOnNodeSwitch = *in.CloseConnectionsOnNodeSwitch
+	}
+	if in.UpdateProxyOnly != nil {
+		cur.UpdateProxyOnly = *in.UpdateProxyOnly
 	}
 	if in.AutoConnectOnLaunch != nil {
 		cur.AutoConnectOnLaunch = *in.AutoConnectOnLaunch
@@ -587,6 +591,9 @@ func decodeSettings(data []byte) (persistedSettings, int, error) {
 	if p.SettingsVersion > currentSettingsVersion || p.SettingsVersion < 0 {
 		return p, 0, errNewerProfile
 	}
+	if v, ok := raw["updateProxyOnly"]; ok && v == nil {
+		return p, 0, bad
+	}
 	_, hasVer := raw["settingsVersion"].(float64)
 	_, hasSub := raw["subscriptionUrl"].(string)
 	_, hasSecret := raw["controllerSecret"].(string)
@@ -670,6 +677,7 @@ func fromPersisted(p persistedSettings, origVer int) AppSettings {
 			AIExit:                           p.AIExit,
 			AINode:                           p.AINode,
 			CloseConnectionsOnNodeSwitch:     closeOnSwitch,
+			UpdateProxyOnly:                  p.UpdateProxyOnly,
 			AutoConnectOnLaunch:              p.AutoConnectOnLaunch,
 			DesktopPetEnabled:                desktopPetEnabled,
 			CloseBehavior:                    p.CloseBehavior,
@@ -753,6 +761,7 @@ func (s *SettingsStore) writeLocked(v AppSettings) error {
 		AIExit:                           v.AIExit,
 		AINode:                           v.AINode,
 		CloseConnectionsOnNodeSwitch:     &closeOnSwitch,
+		UpdateProxyOnly:                  v.UpdateProxyOnly,
 		AutoConnectOnLaunch:              v.AutoConnectOnLaunch,
 		DesktopPetEnabled:                &desktopPetEnabled,
 		CloseBehavior:                    v.CloseBehavior,
@@ -795,6 +804,7 @@ func defaultFeatureSettings() FeatureSettings {
 		CloseConnectionsOnNodeSwitch:     false,
 		AutoFailover:                     true,
 		AIExit:                           "auto",
+		UpdateProxyOnly:                  false,
 		AutoConnectOnLaunch:              false,
 		DesktopPetEnabled:                true,
 		CloseBehavior:                    "tray",
@@ -836,6 +846,7 @@ func resetPreferenceInput() AppSettingsInput {
 		AutoFavoritesOnly:                &def.AutoFavoritesOnly,
 		AutoFailover:                     &def.AutoFailover,
 		CloseConnectionsOnNodeSwitch:     &def.CloseConnectionsOnNodeSwitch,
+		UpdateProxyOnly:                  &def.UpdateProxyOnly,
 		AutoConnectOnLaunch:              &def.AutoConnectOnLaunch,
 		DesktopPetEnabled:                &def.DesktopPetEnabled,
 		CloseBehavior:                    &def.CloseBehavior,
@@ -1082,6 +1093,7 @@ func normalizeSettings(v AppSettings, origVersion int) AppSettings {
 			AIExit:                           v.AIExit,
 			AINode:                           v.AINode,
 			CloseConnectionsOnNodeSwitch:     v.CloseConnectionsOnNodeSwitch,
+			UpdateProxyOnly:                  v.UpdateProxyOnly,
 			AutoConnectOnLaunch:              v.AutoConnectOnLaunch,
 			DesktopPetEnabled:                v.DesktopPetEnabled,
 			CloseBehavior:                    closeBehavior,

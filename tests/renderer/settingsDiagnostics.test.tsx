@@ -240,6 +240,7 @@ function createSnapshot(logCount: number): AppSnapshot {
       allowLan: false,
       customMixedPort: 0,
       closeConnectionsOnNodeSwitch: true,
+      updateProxyOnly: false,
       autoConnectOnLaunch: false,
       desktopPetEnabled: true,
       closeBehavior: 'tray',

@@ -1,6 +1,4 @@
-import type { AppSnapshot } from '../../shared/ipc';
-import type { OperationKind } from '../actionMessages';
-import { updatePresentation } from './updatePresentation';
+import type { updatePresentation } from './updatePresentation';
 
 type UpdateState = ReturnType<typeof updatePresentation>;
 
@@ -33,27 +31,22 @@ export function UpdateProgress({ state }: { state: UpdateState }) {
 }
 
 export function UpdateControl({
-  snapshot,
+  state,
   busy,
-  operationKind,
   onCheckUpdate,
   onInstallUpdate
 }: {
-  snapshot: AppSnapshot;
+  state: UpdateState;
   busy: boolean;
-  operationKind?: OperationKind;
   onCheckUpdate: () => void;
   onInstallUpdate: () => void;
 }) {
-  const state = updatePresentation(snapshot.update, busy, operationKind);
-  const { active, ready, failed, text, label } = state;
-  const compact = state.downloading && !state.verifying && state.hasByteRatio && !snapshot.update.message;
-  const status = compact ? [state.version, state.progress + '%'].filter(Boolean).join(' ') : text;
+  const { active, ready, failed, text, label, compactText } = state;
   return (
     <div className={`update-row${active ? ' is-busy' : ''}${failed ? ' is-failed' : ''}`} aria-busy={active}>
       <div className="update-copy" role="status" aria-live="polite" aria-atomic="true">
         <span className="update-copy-label">软件更新</span>
-        <strong title={text}>{status}</strong>
+        <strong title={text}>{compactText}</strong>
         <UpdateDetail state={state} />
         <UpdateProgress state={state} />
       </div>

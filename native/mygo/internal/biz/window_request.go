@@ -374,7 +374,7 @@ func localField(k string, v json.RawMessage) bool {
 		return boundedText(v, 256, false)
 	case "autoRegion":
 		return boundedText(v, 64, false) && validAutoRegion(stringArg(v))
-	case "autoFavoritesOnly", "autoFailover", "systemProxyEnabled", "adBlockEnabled", "dnsEnhanced", "dnsSystemFallback", "snifferEnabled", "ipv6Enabled", "allowLan", "tunEnabled", "closeConnectionsOnNodeSwitch", "autoConnectOnLaunch", "desktopPetEnabled":
+	case "autoFavoritesOnly", "autoFailover", "systemProxyEnabled", "adBlockEnabled", "dnsEnhanced", "dnsSystemFallback", "snifferEnabled", "ipv6Enabled", "allowLan", "tunEnabled", "closeConnectionsOnNodeSwitch", "updateProxyOnly", "autoConnectOnLaunch", "desktopPetEnabled":
 		return oneOf(string(v), "true", "false")
 	case "customMixedPort":
 		return validJSONCustomPort(v)

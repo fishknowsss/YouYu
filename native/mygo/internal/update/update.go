@@ -94,6 +94,9 @@ type Client struct {
 	current, installedDir, cacheDir string
 	http                            *http.Client
 	direct                          *http.Client
+	proxyOnly                       bool
+	history                         *RouteHistory
+	generation                      uint64
 	checkTimeout                    time.Duration
 	mirrorCheckTimeout              time.Duration
 	proxyCheckTimeout               time.Duration
@@ -117,7 +120,7 @@ func newTransport(proxy func(*http.Request) (*url.URL, error)) *http.Transport {
 	}
 }
 
-func New(key, target string, port int) *Client {
+func New(key, target string) *Client {
 	c := &Client{
 		publicKey:             key,
 		target:                target,
@@ -129,21 +132,34 @@ func New(key, target string, port int) *Client {
 		stallTimeout:          defaultDownloadStallTimeout,
 		fallbackDelay:         defaultFallbackDelay,
 	}
-	if port > 0 && port <= 65535 {
-		proxyURL := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", port)}
-		c.http = &http.Client{Transport: newTransport(http.ProxyURL(proxyURL)), CheckRedirect: redirect}
-		c.direct = &http.Client{Transport: newTransport(nil), CheckRedirect: redirect}
-	} else {
-		c.http = &http.Client{Transport: newTransport(http.ProxyFromEnvironment), CheckRedirect: redirect}
+	c.http = &http.Client{Transport: newTransport(http.ProxyFromEnvironment), CheckRedirect: redirect}
+	return c
+}
+
+// WithProxy is configured before the first request. The core dials the selected
+// outbound directly, so a DIRECT rule cannot silently replace the proxy path.
+func (c *Client) WithProxy(only bool, dial func(context.Context, string, string) (net.Conn, error)) *Client {
+	if dial == nil && !only {
+		return c
+	}
+	c.Close()
+	c.proxyOnly = only
+	c.http, c.direct = nil, nil
+	if dial != nil {
+		tr := newTransport(nil)
+		tr.DialContext = dial
+		c.http = &http.Client{Transport: tr, CheckRedirect: redirect}
+		if !only {
+			c.direct = &http.Client{Transport: newTransport(nil), CheckRedirect: redirect}
+		}
 	}
 	return c
 }
 
-func redirect(req *http.Request, via []*http.Request) error {
-	if len(via) >= 5 || req.URL.Scheme != "https" || req.URL.User != nil || req.URL.Host == "" {
-		return errors.New("更新地址无效")
+func (c *Client) routeError() error {
+	if c.proxyOnly && c.http == nil {
+		return errors.New("请先连接代理，再检查或下载更新")
 	}
-	req.Header.Del("Referer")
 	return nil
 }
 
@@ -208,7 +224,7 @@ func withSubBudget(parent context.Context, capDuration time.Duration, hasNext bo
 
 func doGet(ctx context.Context, client *http.Client, addr string, offset int64) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
-	if err != nil {
+	if err != nil || !officialUpdateURL(req.URL) {
 		return nil, errors.New("更新地址无效")
 	}
 	req.Header.Set("User-Agent", "YouYu Desktop")
@@ -286,7 +302,10 @@ func (c *Client) checkOnce(ctx context.Context, client *http.Client, addr, curre
 }
 
 func (c *Client) Check(ctx context.Context, current string) (*Offer, error) {
-	if !bundle.ValidVersion(current) {
+	if err := c.routeError(); err != nil {
+		return nil, err
+	}
+	if !bundle.ValidVersion(current) || c.target != bundle.Windows && c.target != bundle.Mac {
 		return nil, errors.New("当前版本无效")
 	}
 	totalTimeout := c.checkTimeout

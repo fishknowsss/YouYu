@@ -362,6 +362,7 @@ export type FeatureSettings = {
   allowLan: boolean;
   customMixedPort: number;
   closeConnectionsOnNodeSwitch: boolean;
+  updateProxyOnly: boolean;
   autoConnectOnLaunch: boolean;
   desktopPetEnabled: boolean;
   closeBehavior: CloseBehavior;

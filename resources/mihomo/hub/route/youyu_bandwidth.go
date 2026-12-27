@@ -150,31 +150,11 @@ func probeOutbound(ctx context.Context, proxy C.Proxy, config *tls.Config, targe
 	req.Header.Set("User-Agent", agent)
 	req.Header.Set("Accept-Encoding", "identity")
 	md := &C.Metadata{NetWork: C.TCP, Type: C.INNER, Host: req.URL.Hostname(), DstPort: 443}
-	// Resolve exactly once using the probe destination. Dial only the
-	// resulting leaf, avoiding group retries, health checks and round-robin
-	// advancement on behalf of the user's next connection.
-	var groups []C.Proxy
-	seen := make(map[string]bool)
-	for {
-		next := proxy.Unwrap(md, false)
-		if next == nil {
-			break
-		}
-		if seen[proxy.Name()] {
-			return errors.New("cyclic probe route")
-		}
-		seen[proxy.Name()] = true
-		groups = append(groups, proxy)
-		proxy = next
-	}
-	out, err := proxy.DialContext(ctx, md)
+	out, err := dialNamedOutbound(ctx, proxy, md, false)
 	if err != nil {
 		return err
 	}
-	for i := len(groups) - 1; i >= 0; i-- {
-		out.AppendToChains(groups[i])
-	}
-	conn := &probeConn{Conn: statistic.NewTCPTracker(out, statistic.DefaultManager, md, nil, 0, 0, true)}
+	conn := &probeConn{Conn: out}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
@@ -195,4 +175,37 @@ func probeOutbound(ctx context.Context, proxy C.Proxy, config *tls.Config, targe
 		return errors.New("unexpected probe response")
 	}
 	return read(resp.Body, out.Chains().Last())
+}
+
+func dialNamedOutbound(ctx context.Context, proxy C.Proxy, md *C.Metadata, proxyOnly bool) (C.Conn, error) {
+	// Resolve exactly once using the probe destination. Dial only the
+	// resulting leaf, avoiding group retries, health checks and round-robin
+	// advancement on behalf of the user's next connection.
+	var groups []C.Proxy
+	seen := make(map[string]bool)
+	for {
+		next := proxy.Unwrap(md, false)
+		if next == nil {
+			break
+		}
+		if seen[proxy.Name()] {
+			return nil, errors.New("cyclic probe route")
+		}
+		seen[proxy.Name()] = true
+		groups = append(groups, proxy)
+		proxy = next
+	}
+	// Pinned Mihomo orders concrete client outbounds after built-ins and groups.
+	// Refuse DIRECT (including aliases), unresolved groups and unknown types.
+	if proxyOnly && (proxy.Type() < C.Shadowsocks || proxy.Type() > C.GostRelay) {
+		return nil, errors.New("update requires a proxy outbound")
+	}
+	out, err := proxy.DialContext(ctx, md)
+	if err != nil {
+		return nil, err
+	}
+	for i := len(groups) - 1; i >= 0; i-- {
+		out.AppendToChains(groups[i])
+	}
+	return statistic.NewTCPTracker(out, statistic.DefaultManager, md, nil, 0, 0, true), nil
 }

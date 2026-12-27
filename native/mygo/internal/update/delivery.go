@@ -80,6 +80,9 @@ func deltaTimeout(ctx context.Context, size int64) time.Duration {
 }
 
 func (c *Client) Download(ctx context.Context, offer Offer, progress func(int64, int64)) (*File, error) {
+	if err := c.routeError(); err != nil {
+		return nil, err
+	}
 	r := offer.release
 	if !r.Authentic(c.publicKey, c.target) || c.current != "" && (!bundle.ValidVersion(c.current) || !bundle.Newer(r.Version, c.current)) {
 		return nil, errors.New("没有可用的更新")
@@ -255,25 +258,4 @@ func (c *Client) transfer(ctx context.Context, r Release, urls [2]string, dest s
 		progress(r.Size, r.Size)
 	}
 	return nil
-}
-
-func (c *Client) fetch(ctx context.Context, d *downloadSink, urls [2]string) error {
-	budget := probeBudget{left: min(maxProbeWaste, max(3*sampleBytes, d.release.Size/10))}
-	if c.direct == nil {
-		return c.downloadPair(ctx, c.http, d, urls, &budget)
-	}
-	proxy, stop := withSubBudget(ctx, 5*time.Minute, true)
-	proxyBudget := budget
-	err := c.downloadPair(proxy, c.http, d, urls, &proxyBudget)
-	stop()
-	if err != nil && err != errWrite && ctx.Err() == nil {
-		prefix := d.written
-		err = c.downloadPair(ctx, c.direct, d, urls, &budget)
-		// Direct access can be unavailable even when the proxy is making
-		// slow progress. Give that working path a final chance to finish.
-		if err != nil && err != errWrite && prefix > 0 && d.written == prefix && ctx.Err() == nil {
-			return c.downloadPair(ctx, c.http, d, urls, &proxyBudget)
-		}
-	}
-	return err
 }

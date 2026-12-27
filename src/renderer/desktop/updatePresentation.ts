@@ -102,6 +102,10 @@ export function updatePresentation(update: AppUpdateSnapshot, busy: boolean, ope
   return {
     label,
     text,
+    compactText:
+      downloading && !verifying && hasByteRatio && !update.message
+        ? [version, progress + '%'].filter(Boolean).join(' ')
+        : text,
     version,
     full,
     hasByteRatio,

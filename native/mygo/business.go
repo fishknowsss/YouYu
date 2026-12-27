@@ -70,6 +70,7 @@ func (s *Business) start() error {
 		GetOpenAtLogin: desktop.loginEnabled.Load,
 		SetOpenAtLogin: desktop.setLoginItem,
 		OnSettingsChanged: func(st biz.AppSettings) {
+			updatePolicyChanged(st.UpdateProxyOnly)
 			desktop.action(func() { desktop.applySettingsChangedLocked(st) })
 			desktop.scheduleTrayRefresh()
 		},

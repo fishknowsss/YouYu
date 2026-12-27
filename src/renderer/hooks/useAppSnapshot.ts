@@ -41,6 +41,7 @@ export const emptySnapshot: AppSnapshot = {
     closeConnectionsOnNodeSwitch: false,
     autoFailover: true,
     aiExit: 'auto',
+    updateProxyOnly: false,
     autoConnectOnLaunch: false,
     desktopPetEnabled: true,
     closeBehavior: 'tray',

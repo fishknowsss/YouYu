@@ -24,6 +24,7 @@ func TestPortableBackup(t *testing.T) {
 	st.AINode = "sample"
 	st.SelectedNode = "sample"
 	st.DesktopPetEnabled = false
+	st.UpdateProxyOnly = true
 	st.FavoriteNodes = []string{"sample"}
 	st.SubscriptionPreferences = map[string]SubscriptionPreference{"second": {Strategy: "auto", FavoriteNodes: []string{"test"}}}
 	if err := saveSubscriptionYAML(dir, p, raw); err != nil {
@@ -66,7 +67,7 @@ func TestPortableBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	actual, err := other.settings.Read()
-	if err != nil || actual.SelectedNode != "sample" || actual.AINode != "sample" || actual.DesktopPetEnabled || actual.ControllerSecret != before.ControllerSecret || actual.ControllerSecret == st.ControllerSecret {
+	if err != nil || actual.SelectedNode != "sample" || actual.AINode != "sample" || actual.DesktopPetEnabled || !actual.UpdateProxyOnly || actual.ControllerSecret != before.ControllerSecret || actual.ControllerSecret == st.ControllerSecret {
 		t.Fatal("wrong preferences or identity", err)
 	}
 	if data, err := readSubscriptionYAML(other.opts.DataDir, p); err != nil || !bytes.Equal(data, raw) {

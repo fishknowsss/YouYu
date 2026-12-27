@@ -23,11 +23,15 @@ var updateChanged = make(chan struct{}, 1)
 var updateEvent = mygo.NewEvent[desktopUpdateState]("youyu:update")
 var firstDesktop, updateSchedule sync.Once
 
+var desktopUpdateHistory update.RouteHistory
+var errWaitingForProxy = errors.New("等待连接代理后再检查更新")
+
 var updates struct {
 	op      sync.Mutex
 	mu      sync.Mutex
 	state   desktopUpdateState
 	cancel  context.CancelFunc
+	strict  bool
 	offer   *update.Offer
 	pending *install.Pending
 	file    *update.File
@@ -112,7 +116,10 @@ func startUpdateScheduler() {
 					st := updateState()
 					last, _ := time.Parse(time.RFC3339, st.CheckedAt)
 					if now.Sub(last) >= 24*time.Hour {
-						_ = checkOrInstall(context.Background(), false, true)
+						if errors.Is(checkOrInstall(context.Background(), false, true), errWaitingForProxy) {
+							timer.Reset(15 * time.Minute)
+							continue
+						}
 					}
 					timer.Reset(24 * time.Hour)
 				}
@@ -129,13 +136,17 @@ type updateClient interface {
 }
 
 var (
-	newUpdateClient = func(key, target string, port int) updateClient {
+	newUpdateClient = func(key, target string, engine *biz.Service, strict bool) updateClient {
 		dir, _ := currentApp()
 		var cache string
 		if root, err := os.UserCacheDir(); err == nil && filepath.IsAbs(root) {
 			cache = filepath.Join(root, "YouYu", "updates-v1")
 		}
-		return update.New(key, target, port).ForInstallation(productVersion, dir, cache)
+		client := update.New(key, target).ForInstallation(productVersion, dir, cache).WithHistory(&desktopUpdateHistory, engine.UpdateNetworkGeneration())
+		if strict || engine.CheckUpdateProxy() == nil {
+			client.WithProxy(strict, engine.DialUpdateProxy)
+		}
+		return client
 	}
 	canApplyUpdateFn      = canApplyUpdate
 	confirmInstallationFn = confirmInstallation
@@ -166,12 +177,45 @@ func beginUpdateTask(parent context.Context, timeout time.Duration) (context.Con
 	}
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	updates.cancel = cancel
+	updates.strict = false
 	return ctx, func() {
 		cancel()
 		updates.mu.Lock()
 		updates.cancel = nil
 		updates.mu.Unlock()
 	}, nil
+}
+
+func updatePolicyChanged(only bool) {
+	if !only {
+		return
+	}
+	updates.mu.Lock()
+	defer updates.mu.Unlock()
+	if updates.cancel != nil && !updates.strict {
+		updates.cancel()
+	}
+}
+
+// Register cancellation before reading settings. A pending offer never carries
+// permission to use the route selected for its earlier metadata check.
+func updateTaskClient(ctx context.Context, engine *biz.Service) (updateClient, error) {
+	only, err := engine.UpdateProxyOnly()
+	if err != nil {
+		return nil, errors.New("无法读取更新设置，请稍后重试")
+	}
+	updates.mu.Lock()
+	updates.strict = only
+	updates.mu.Unlock()
+	if ctx.Err() != nil {
+		return nil, errors.New("已取消更新")
+	}
+	if only {
+		if err := engine.CheckUpdateProxy(); err != nil {
+			return nil, err
+		}
+	}
+	return newUpdateClient(updatePublicKey, biz.UpdateChannel(), engine, only), nil
 }
 
 func checkOrInstall(ctx context.Context, apply, background bool) error {
@@ -225,7 +269,13 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 		}
 		defer finish()
 
-		client := newUpdateClient(updatePublicKey, biz.UpdateChannel(), engine.MixedPort())
+		client, err := updateTaskClient(checkCtx, engine)
+		if err != nil {
+			if background {
+				return errWaitingForProxy
+			}
+			return fail(err.Error())
+		}
 		defer client.Close()
 
 		state = desktopUpdateState{Status: "checking", CheckedAt: time.Now().UTC().Format(time.RFC3339)}
@@ -269,6 +319,11 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 	if err != nil {
 		return err
 	}
+	client, err := updateTaskClient(bgCtx, engine)
+	if err != nil {
+		finish()
+		return fail(err.Error())
+	}
 	state.Status = "downloading"
 	state.AvailableVersion = r.Version
 	state.Total = r.Size
@@ -280,9 +335,8 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 	state.Message = ""
 	setUpdate(state)
 
-	key, channel, mixedPort := updatePublicKey, biz.UpdateChannel(), engine.MixedPort()
 	handOff = true
-	go runInstallUpdate(bgCtx, finish, key, channel, mixedPort, offer, state)
+	go runInstallUpdate(bgCtx, finish, client, offer, state)
 	return nil
 }
 
@@ -317,7 +371,7 @@ func (m *transferMeter) apply(state *desktopUpdateState, n, total, full int64, n
 	}
 }
 
-func runInstallUpdate(ctx context.Context, finish func(), key, channel string, mixedPort int, offer update.Offer, state desktopUpdateState) {
+func runInstallUpdate(ctx context.Context, finish func(), client updateClient, offer update.Offer, state desktopUpdateState) {
 	defer func() {
 		staged := updates.pending != nil
 		finish()
@@ -335,7 +389,6 @@ func runInstallUpdate(ctx context.Context, finish func(), key, channel string, m
 	}
 
 	r := offer.Release()
-	client := newUpdateClient(key, channel, mixedPort)
 	defer client.Close()
 
 	var meter transferMeter

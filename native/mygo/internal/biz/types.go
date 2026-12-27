@@ -26,6 +26,7 @@ type FeatureSettings struct {
 	AllowLan                         bool   `json:"allowLan"`
 	CustomMixedPort                  int    `json:"customMixedPort"`
 	CloseConnectionsOnNodeSwitch     bool   `json:"closeConnectionsOnNodeSwitch"`
+	UpdateProxyOnly                  bool   `json:"updateProxyOnly"`
 	AutoConnectOnLaunch              bool   `json:"autoConnectOnLaunch"`
 	DesktopPetEnabled                bool   `json:"desktopPetEnabled"`
 	CloseBehavior                    string `json:"closeBehavior"`
@@ -261,6 +262,7 @@ type AppSettingsInput struct {
 	AllowLan                         *bool          `json:"allowLan,omitempty"`
 	CustomMixedPort                  *int           `json:"customMixedPort,omitempty"`
 	CloseConnectionsOnNodeSwitch     *bool          `json:"closeConnectionsOnNodeSwitch,omitempty"`
+	UpdateProxyOnly                  *bool          `json:"updateProxyOnly,omitempty"`
 	AutoConnectOnLaunch              *bool          `json:"autoConnectOnLaunch,omitempty"`
 	DesktopPetEnabled                *bool          `json:"desktopPetEnabled,omitempty"`
 	CloseBehavior                    *string        `json:"closeBehavior,omitempty"`

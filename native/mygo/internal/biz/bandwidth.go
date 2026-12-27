@@ -13,7 +13,7 @@ const bandwidthTestDefaultSec = 4
 
 // A balancing group has no fixed current node. Pass the group itself and
 // let the core resolve the actual connection to the download target.
-func (m *MihomoProcess) bandwidthRoute(ctx context.Context, name string) (string, error) {
+func (m *MihomoProcess) outboundRoute(ctx context.Context, name string) (string, error) {
 	m.cacheMu.Lock()
 	catalog, hasProviders := m.catalog, m.hasProviders
 	m.cacheMu.Unlock()
@@ -86,7 +86,7 @@ func (m *MihomoProcess) TestNodeBandwidth(ctx context.Context, name string, seco
 		Bytes, SampleBytes, SetupMs int64
 		DurationMs                  float64
 	}
-	path, err := m.bandwidthRoute(ctx, name)
+	path, err := m.outboundRoute(ctx, name)
 	if err == nil {
 		client := &http.Client{Transport: m.httpClient.Transport, CheckRedirect: m.httpClient.CheckRedirect, Timeout: time.Duration(seconds+1) * time.Second}
 		err = m.controller(ctx, client, http.MethodPost, fmt.Sprintf("%s/bandwidth?seconds=%d", path, seconds), nil, &sample)

@@ -160,14 +160,16 @@ func TestAdaptiveProxyRecovery(t *testing.T) {
 			})
 			c.fallbackDelay = 80 * time.Millisecond
 			first := make(chan context.Context, 1)
+			competing := make(chan context.Context, 1)
 			c.http.Transport = captureRequest{c.http.Transport, first}
 			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				direct.Add(1)
 				select {
 				case req := <-first:
-					if req.Err() != context.Canceled {
-						t.Errorf("switched only on budget expiration or without cancelling old connection: %v", req.Err())
+					if req.Err() != nil {
+						t.Errorf("cancelled a live download before the alternative proved faster: %v", req.Err())
 					}
+					competing <- req
 				default:
 					t.Error("unexpected direct request")
 				}
@@ -177,7 +179,17 @@ func TestAdaptiveProxyRecovery(t *testing.T) {
 			dest, _ := url.Parse(srv.URL)
 			c.direct = &http.Client{Transport: mirrorRoute{dest, srv.Client().Transport}}
 			requireDownload(t, c, desc, body)
-			if alternate.Load() == 0 || direct.Load() > 1 || (mode == "persistent") != (direct.Load() == 1) {
+			if mode == "persistent" {
+				select {
+				case req := <-competing:
+					if req.Err() != context.Canceled {
+						t.Error("losing proxy stream still alive")
+					}
+				default:
+					t.Error("missing parallel comparison")
+				}
+			}
+			if mode == "short-ramp" && (alternate.Load() != 1 || direct.Load() != 0) || mode == "persistent" && (direct.Load() != 1 || alternate.Load() != 0) {
 				t.Fatalf("alternate=%d direct=%d", alternate.Load(), direct.Load())
 			}
 		})
