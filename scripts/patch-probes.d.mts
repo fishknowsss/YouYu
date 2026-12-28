@@ -1,10 +1,13 @@
 import type { ExecFileOptionsWithBufferEncoding } from 'node:child_process';
 
+export const patchOrigins: readonly string[];
+
 export function verifyPatchOrigins(options: {
   directory: string;
   names: string[];
   rounds?: number;
   expectedVersion?: string;
+  expectedDownloadVersion?: string;
   execute?: (
     command: string,
     args: string[],
