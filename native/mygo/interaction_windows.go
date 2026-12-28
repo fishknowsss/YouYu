@@ -116,9 +116,9 @@ func checkPlatformLayout(w *mygo.Window) error {
 	matches := func(actual, want mygo.Rectangle) bool {
 		return abs(actual.X-want.X) <= 1 && abs(actual.Y-want.Y) <= 1 && abs(actual.Width-want.Width) <= 1 && abs(actual.Height-want.Height) <= 1
 	}
-	fit := func() bool {
+	fit := func(ctx context.Context) bool {
 		b := w.ContentBounds()
-		ok, err := nativeEval(w, fmt.Sprintf(`const surface=document.querySelector('.advanced-shell .main-surface')?.getBoundingClientRect();
+		ok, err := nativeEvalContext(ctx, w, fmt.Sprintf(`const surface=document.querySelector('.advanced-shell .main-surface')?.getBoundingClientRect();
   return !!surface && !document.fullscreenElement && !document.documentElement.dataset.youyuTransition &&
    Math.abs(innerWidth-%d)<=1 && Math.abs(innerHeight-%d)<=1 &&
    Math.abs(surface.right-innerWidth)<=1 && Math.abs(surface.bottom-innerHeight)<=1 &&
@@ -129,7 +129,7 @@ func checkPlatformLayout(w *mygo.Window) error {
 	narrow.Width = max(380, min(original.Width-32, area.Width/2))
 	for _, bounds := range []mygo.Rectangle{narrow, original} {
 		w.SetContentBounds(bounds)
-		if err := nativeUntil(func() bool { return matches(w.ContentBounds(), bounds) && fit() }); err != nil {
+		if err := nativePageUntil(func(ctx context.Context) bool { return matches(w.ContentBounds(), bounds) && fit(ctx) }); err != nil {
 			return fmt.Errorf("Windows resize to %+v: got %+v: %w", bounds, w.ContentBounds(), err)
 		}
 	}
@@ -177,7 +177,7 @@ func checkPlatformLayout(w *mygo.Window) error {
 		if err := press(code, code == 0x26); err != nil {
 			return err
 		}
-		if expanded.Load() || w.IsFullScreen() || w.IsMaximized() || !matches(w.ContentBounds(), original) || !fit() {
+		if expanded.Load() || w.IsFullScreen() || w.IsMaximized() || !matches(w.ContentBounds(), original) || !fit(context.Background()) {
 			return fmt.Errorf("expanded after key %#x: %+v", code, w.ContentBounds())
 		}
 	}
@@ -197,25 +197,25 @@ func checkPlatformLayout(w *mygo.Window) error {
 	if err := press(0x0d, false); err != nil {
 		return err
 	}
-	if err := nativeUntil(func() bool { return w.ContentBounds().Width < original.Width && fit() }); err != nil {
+	if err := nativePageUntil(func(ctx context.Context) bool { return w.ContentBounds().Width < original.Width && fit(ctx) }); err != nil {
 		return fmt.Errorf("manual size failed %v: %w", w.ContentBounds(), err)
 	}
 	fmt.Printf("Interactive right border resize %+v -> %+v passed\n", original, w.ContentBounds())
 	w.SetContentBounds(original)
-	if err := nativeUntil(func() bool { return matches(w.ContentBounds(), original) && fit() }); err != nil {
+	if err := nativePageUntil(func(ctx context.Context) bool { return matches(w.ContentBounds(), original) && fit(ctx) }); err != nil {
 		return err
 	}
 	for _, side := range []uintptr{left, right} {
 		if err := press(side, true); err != nil {
 			return err
 		}
-		if err := nativeUntil(func() bool {
+		if err := nativePageUntil(func(ctx context.Context) bool {
 			b := w.ContentBounds()
 			edge := b.X - area.X
 			if side == right {
 				edge = b.X + b.Width - area.X - area.Width
 			}
-			return mainWindowSnapped(w) && abs(edge) <= 16 && abs(b.Width-area.Width/2) <= 16 && fit()
+			return mainWindowSnapped(w) && abs(edge) <= 16 && abs(b.Width-area.Width/2) <= 16 && fit(ctx)
 		}); err != nil {
 			return fmt.Errorf("Win+%#x snap: work=%+v content=%+v arranged=%t: %w", side, area, w.ContentBounds(), mainWindowSnapped(w), err)
 		}
@@ -224,8 +224,8 @@ func checkPlatformLayout(w *mygo.Window) error {
 			if _, err := nativeEval(w, `document.querySelector('.mac-mode-button').click();return true;`); err != nil {
 				return err
 			}
-			if err := nativeUntil(func() bool {
-				ready, err := nativeEval(w, fmt.Sprintf(`return !document.documentElement.dataset.youyuTransition && document.documentElement.dataset.youyuMode===%q;`, mode))
+			if err := nativePageUntil(func(ctx context.Context) bool {
+				ready, err := nativeEvalContext(ctx, w, fmt.Sprintf(`return !document.documentElement.dataset.youyuTransition && document.documentElement.dataset.youyuMode===%q;`, mode))
 				return err == nil && ready == true
 			}); err != nil || !mainWindowSnapped(w) || !matches(w.ContentBounds(), snapped) {
 				return fmt.Errorf("lost snap changing to %s: %+v -> %+v (%v)", mode, snapped, w.ContentBounds(), err)
@@ -234,7 +234,9 @@ func checkPlatformLayout(w *mygo.Window) error {
 		if err := press(left+right-side, true); err != nil {
 			return err
 		}
-		if err := nativeUntil(func() bool { return !mainWindowSnapped(w) && matches(w.ContentBounds(), original) && fit() }); err != nil || expanded.Load() {
+		if err := nativePageUntil(func(ctx context.Context) bool {
+			return !mainWindowSnapped(w) && matches(w.ContentBounds(), original) && fit(ctx)
+		}); err != nil || expanded.Load() {
 			return fmt.Errorf("restore after Win+%#x: %+v -> %+v (%v)", side, original, w.ContentBounds(), err)
 		}
 		fmt.Printf("Windows snap key %#x, bounds %+v: both modes and restore passed\n", side, snapped)

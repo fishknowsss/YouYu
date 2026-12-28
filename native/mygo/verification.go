@@ -162,7 +162,11 @@ func screenshot(w *mygo.Window, name string) error {
 	return os.WriteFile(filepath.Join(".cache", name+".png"), png, 0644)
 }
 func nativeEval(w *mygo.Window, body string) (any, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	return nativeEvalContext(context.Background(), w, body)
+}
+
+func nativeEvalContext(parent context.Context, w *mygo.Window, body string) (any, error) {
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 	return w.Page().EvalContext(ctx, "(async()=>{\n"+body+"\n})()")
 }
@@ -170,12 +174,27 @@ func nativeUntil(check func() bool) error {
 	return nativeUntilFor(3*time.Second, check)
 }
 func nativeUntilFor(timeout time.Duration, check func() bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	return nativeBy(time.Now().Add(timeout), func(context.Context) bool { return check() })
+}
+
+func nativePageUntil(check func(context.Context) bool) error {
+	return nativeBy(time.Now().Add(3*time.Second), check)
+}
+
+func nativeBy(deadline time.Time, check func(context.Context) bool) error {
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if check() {
+		if !time.Now().Before(deadline) {
+			return context.DeadlineExceeded
+		}
+		if check(ctx) {
+			// A synchronous native call can finish after the deadline.
+			if !time.Now().Before(deadline) {
+				return context.DeadlineExceeded
+			}
 			return nil
 		}
 		select {

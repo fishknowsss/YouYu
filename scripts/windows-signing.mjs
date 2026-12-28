@@ -1,5 +1,4 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawnSync } from 'node:child_process';
 import { join, win32 } from 'node:path';
 
 export function createWindowsPowerShellEnvironment(source = process.env) {
@@ -21,13 +20,12 @@ export function createWindowsSigningTargets(directory, installer) {
   ];
 }
 
-export async function inspectAuthenticodeTargets(targets, buildInstaller) {
+export function inspectAuthenticodeTargets(targets) {
   const command = `
 $ErrorActionPreference = 'Stop'
 $targets = $env:YOUYU_SIGNING_TARGETS_JSON | ConvertFrom-Json
 $results = @()
 foreach ($target in @($targets)) {
-  if ($target.role -eq 'installer' -and [Console]::ReadLine() -cne 'ready') { throw 'Installer build incomplete' }
   if (-not (Test-Path -LiteralPath $target.path -PathType Leaf)) {
     $results += [pscustomobject]@{ role = $target.role; path = $target.path; status = 'Missing'; subject = $null; thumbprint = $null; timestampSubject = $null }
     continue
@@ -44,7 +42,7 @@ foreach ($target in @($targets)) {
 }
 ConvertTo-Json -InputObject @($results) -Compress -Depth 4
 `;
-  const inspection = promisify(execFile)(
+  const result = spawnSync(
     win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
     {
@@ -57,19 +55,11 @@ ConvertTo-Json -InputObject @($results) -Compress -Depth 4
       })
     }
   );
-  // The core and app are final. Never inspect a partly written installer.
-  const { child } = inspection;
-  child.stdin.once('error', () => child.kill());
-  try {
-    buildInstaller();
-  } catch (error) {
-    child.stdin.end();
-    await inspection.catch(() => {});
-    throw error;
+  if (result.error || result.status !== 0) {
+    const reason = result.error?.message ?? (result.stderr.trim() || `exit ${result.status}`);
+    throw new Error(`Authenticode inspection failed: ${reason}`);
   }
-  child.stdin.end('ready\n');
-  const { stdout } = await inspection;
-  const parsed = JSON.parse(stdout.trim());
+  const parsed = JSON.parse(result.stdout.trim());
   return Array.isArray(parsed) ? parsed : [parsed];
 }
 

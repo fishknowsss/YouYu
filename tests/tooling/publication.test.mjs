@@ -78,16 +78,15 @@ describe('release publication', () => {
   });
 
   it('isolates the Ed25519 update key to assemble and keeps native builds unsigned', () => {
-    for (const [file, job] of [
-      ['validate', 'desktop'],
-      ['build-desktop', 'build']
-    ]) {
+    for (const file of ['validate', 'build-desktop']) {
       const workflow = parse(readFileSync(`.github/workflows/${file}.yml`, 'utf8'));
-      const build = JSON.stringify(workflow.jobs[job]);
-      expect(build).not.toMatch(/PFX|P12|signtool|notarytool|YOUYU_MAC_SIGN_ID|YOUYU_UPDATE_PRIVATE_KEY/);
       if (file === 'build-desktop') {
         expect(JSON.stringify(workflow.jobs.assemble)).toContain('secrets.YOUYU_UPDATE_PRIVATE_KEY');
+        delete workflow.jobs.assemble;
       }
+      expect(JSON.stringify(workflow)).not.toMatch(
+        /PFX|P12|signtool|notarytool|YOUYU_MAC_SIGN_ID|YOUYU_UPDATE_PRIVATE_KEY/
+      );
     }
   });
 

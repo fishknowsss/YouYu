@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { delimiter, join, relative, resolve } from 'node:path';
+import { goTest } from './go-test.mjs';
 import { sha256, verifiedRuntime } from '../native/mygo/product/runtime.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -42,18 +43,18 @@ function checkMacWindow(flags) {
   });
 }
 
-function testMacInstallation(pattern = '^TestMacInstallLifecycle$') {
+function testMacInstallation(...cases) {
   if (!mac || !existsSync(macBin)) throw new Error('未找到本机 Mac 应用');
   process.env.YOUYU_TEST_APP_DIR = app;
-  go(
-    'test',
-    '-count=1',
-    '-v',
-    '-ldflags',
-    '-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=studio.youyu.mac.updatecheck',
-    '-run',
-    pattern,
-    '.'
+  return goTest(
+    [
+      '-ldflags',
+      '-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=studio.youyu.mac.updatecheck',
+      '-run',
+      '^(' + cases.join('|') + ')$',
+      '.'
+    ],
+    cases
   );
 }
 
@@ -116,10 +117,29 @@ switch (action) {
     }
     break;
   case 'mac-install':
-    testMacInstallation();
+    await testMacInstallation('TestMacInstallLifecycle');
     break;
   case 'mac-media':
-    testMacInstallation('^TestMacDistribution$');
+    await testMacInstallation('TestMacDistribution');
+    break;
+  case 'mac-dist':
+    if (!mac || !process.env.YOUYU_TEST_MAC_DIST || !process.env.YOUYU_TEST_MAC_VERSION)
+      throw new Error('缺少 Mac 分发包');
+    await goTest(['-run', '^TestMacDistribution$', '.'], ['TestMacDistribution']);
+    break;
+  case 'uninstall':
+    if (!win || process.env.GITHUB_WORKFLOW !== 'Validate') throw new Error('仅在 Windows Validate 验收卸载');
+    process.env.YOUYU_CLEANUP_BOUNDARY = '1';
+    await goTest(
+      ['-run', 'TestRetiringMappedImage|TestCleanup', './internal/install'],
+      [
+        'TestRetiringMappedImage',
+        'TestCleanupIsolation',
+        'TestCleanupStageSafeguards',
+        'TestCleanupUpdateOwnership',
+        'TestCleanupStartupRefusesBusyAndUnregistered'
+      ]
+    );
     break;
   case 'mac-checks': {
     if (!mac || !built || process.env.GITHUB_ACTIONS !== 'true') throw new Error('需要托管 Mac 窗口验收构建');
@@ -162,11 +182,17 @@ switch (action) {
       native,
       process.env.YOUYU_TEST_SETUP ? '.cache/windows-release' : '.cache/windows'
     );
-    go('test', '-count=1', '-v', '-run', '^TestWindows(InstallLifecycle|StartupTray)$', './internal/install');
+    await goTest(
+      ['-run', '^TestWindows(InstallLifecycle|StartupTray)$', './internal/install'],
+      ['TestWindowsInstallLifecycle', ...(process.env.GITHUB_ACTIONS === 'true' ? ['TestWindowsStartupTray'] : [])]
+    );
     break;
   case 'payload': {
     process.env.YOUYU_TEST_APP_DIR = win ? join(native, '.cache/windows') : app;
-    go('test', '-v', '-count=1', './internal/bundle');
+    await goTest(
+      ['./internal/bundle'],
+      ['TestIsolatedProductRoundTrip', ...(mac ? ['TestLegacyMacRequiredPayload'] : [])]
+    );
     break;
   }
   case 'ci-race':
@@ -208,14 +234,19 @@ switch (action) {
     if (action === 'product') {
       if (win) {
         process.env.YOUYU_RUN_PRODUCT = '1';
-        go('test', '-count=1', '-v', '-run', '^TestWindowsProductProcess$', '.');
+        const modes = ['manual', 'login', 'hidden'];
+        if (process.env.GITHUB_WORKFLOW === 'Validate' || process.env.YOUYU_SAMPLE_PET === '1') modes.push('pet');
+        await goTest(
+          ['-run', '^TestWindowsProductProcess$', '.'],
+          modes.map((mode) => 'TestWindowsProductProcess/' + mode)
+        );
       } else {
         if (!existsSync(macBin)) throw new Error('未找到本机应用');
         if (!built) script('package', '--check');
         script('check');
-        testMacInstallation(
-          process.env.YOUYU_SKIP_TEMP_MAC_DIST === '1' ? undefined : '^TestMac(InstallLifecycle|Distribution)$'
-        );
+        const tests = ['TestMacInstallLifecycle'];
+        if (process.env.YOUYU_SKIP_TEMP_MAC_DIST !== '1') tests.push('TestMacDistribution');
+        await testMacInstallation(...tests);
       }
       break;
     }
@@ -233,12 +264,20 @@ switch (action) {
       })
         .trim()
         .split(/\s+/);
-      if (process.env.YOUYU_UPDATE_RACE_PASSED === '1' && packages[0].endsWith('/internal/update')) packages.shift();
-      go(...opts, '-exec', 'node "' + join(root, 'scripts/run-ci-race.mjs') + '"', ...packages);
+      const update = packages.shift();
+      if (!update.endsWith('/internal/update') || !packages.length) throw new Error('竞态测试包清单异常');
+      // Keep real-time loopback tests away from the other native workloads.
+      await goTest(['-race', update], ['TestPreviouslyFastDirectCanYieldToProxy', 'TestCheckTraceSameTick']);
+      await goTest(
+        ['-race', ...packages],
+        ['TestLiveReleaseRecovery', 'TestLiveRouteRecovery', 'TestPlanBeforeInspectRunsUnderLockAndRollsBack']
+      );
     } else if (action !== 'ci-tagged') go(...opts, './...');
     if (action === 'test' || action === 'race' || action === 'ci-tagged') {
       const { testPackages, buildOnlyPackages } = findYouyuCheckPackages();
-      if (testPackages.length > 0) go('test', '-tags', 'youyucheck', '-count=1', ...testPackages);
+      if (action === 'ci-tagged')
+        await goTest(['-tags', 'youyucheck', ...testPackages], ['TestFirstPaintConfirmation', 'TestNativeDeadline']);
+      else if (testPackages.length > 0) go('test', '-tags', 'youyucheck', '-count=1', ...testPackages);
       if (buildOnlyPackages.length > 0) go('build', '-tags', 'youyucheck', ...buildOnlyPackages);
     }
     break;

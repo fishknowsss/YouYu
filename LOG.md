@@ -2,6 +2,11 @@
 
 > 仅保留最近版本记录（2.4.11 及以后）。[2.4.10](docs/archive/LOG-2.4.10.md) 已归档。[2.4.9](docs/archive/LOG-2.4.9.md) 已归档。[2.4.8](docs/archive/LOG-2.4.8.md) 已归档。[2.4.7](docs/archive/LOG-2.4.7.md) 已归档。[2.4.6](docs/archive/LOG-2.4.6.md) 已归档。[2.4.5](docs/archive/LOG-2.4.5.md) 已归档。[2.4.3](docs/archive/LOG-2.4.3.md) 已归档。[2.4.2](docs/archive/LOG-2.4.2.md) 已归档。[2.4.1](docs/archive/LOG-2.4.1.md) 已归档。[2.4.0](docs/archive/LOG-2.4.0.md) 已归档。[2.3.10](docs/archive/LOG-2.3.10.md) 已归档。[2.3.9](docs/archive/LOG-2.3.9.md) 已归档。[2.3.8](docs/archive/LOG-2.3.8.md) 已归档。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-28，CI 可靠性收尾，保持 2.4.13
+
+- 按平台显式传递已验收的前端与内核。移除轮询、冷测废弃构建、重复出站校验和 Go 自定义执行器。保留竞态检测、更新包隔离、全新窗口配置和非竞态载荷验收。Windows 安装器生成后统一检查三份 Authenticode 结果。
+- 窗口查询共享绝对截止时间，超时后的成功无效。保留 Mac 首帧有条件复核。关键 Go 用例须有自身通过记录。发布门禁逐项核对同一 main 提交的双端任务，纯站点验证无法单独放行。
+
 # 2026-12-28，双端 CI 调度优化
 
 - 桌面前端按系统各构建一次，在同一次 Validate 内按运行、尝试、提交、平台和内容摘要复用。正式发版仍独立构建。Go 竞态测试按包分配，长回环恢复测试与业务包其余测试并行，本机对照两种调度下 629 项结果相同。Mac 签名安装与竞态并行。内核冷构建同步预取锁定模块，分发任务提前执行 vet。Windows 安装包最多使用四个压缩线程，保留原压缩级别、窗口与校验，增加逐字节解压回读。三个 PowerShell 进程实测更慢，改由单进程在打包期间检查内核和应用，安装器完成后再查自身。三份 Authenticode 结果按角色和路径逐项核对。

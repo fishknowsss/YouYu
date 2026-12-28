@@ -108,6 +108,7 @@ const workerTests = ['cloudflare/youyu-download/test', 'cloudflare/youyu-site/te
 const startedAll = performance.now();
 
 const taskFactories = [];
+const results = [];
 const desktop = (action, extra) => () =>
   runTask(action, process.execPath, ['scripts/desktop.mjs', action], { env: extra });
 if (ciRuntime) {
@@ -118,7 +119,7 @@ if (ciRuntime) {
     taskFactories.push(() => runTask(dir, 'go', ['-C', dir, 'mod', 'download']));
 } else if (ciCore) {
   const built = { YOUYU_USE_BUILT: '1', YOUYU_TEST_VERBOSE: '1' };
-  taskFactories.push(desktop('ci-race', built));
+  results.push(await desktop('ci-race', built)());
   if (!win) taskFactories.push(desktop('mac-install'));
   taskFactories.push(desktop('payload'));
   taskFactories.push(desktop('ci-tagged', built));
@@ -139,13 +140,8 @@ if (ciRuntime) {
     if (!existsSync(setup)) throw new Error('缺少待验收的 Windows 安装包');
     taskFactories.push(desktop('install', { YOUYU_TEST_SETUP: setup }));
   } else {
-    taskFactories.push(
-      () =>
-        runTask('dmg', 'go', ['test', '-count=1', '-v', '-run', '^TestMacDistribution$', '.'], {
-          cwd: native,
-          env: { YOUYU_TEST_MAC_DIST: dir, YOUYU_TEST_MAC_VERSION: version }
-        }),
-      () => runTask('tunnel', 'bash', ['scripts/prepare-mac-tunnel-test.sh'])
+    taskFactories.push(desktop('mac-dist', { YOUYU_TEST_MAC_DIST: dir, YOUYU_TEST_MAC_VERSION: version }), () =>
+      runTask('tunnel', 'bash', ['scripts/prepare-mac-tunnel-test.sh'])
     );
   }
   if (env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
@@ -156,7 +152,7 @@ if (ciRuntime) {
 } else if (corePreflight) {
   const token = env.GH_TOKEN;
   delete env.GH_TOKEN;
-  if (env.VET_LANE !== 'dist') taskFactories.push(desktop('vet'));
+  taskFactories.push(desktop('vet'));
   taskFactories.push(() =>
     runTask('validate:mihomo', process.execPath, [join(root, 'scripts/desktop.mjs'), 'validate'])
   );
@@ -171,16 +167,7 @@ if (ciRuntime) {
     );
   }
   // The installer mutex is session-wide, including for disposable destinations.
-  if (win) {
-    taskFactories.push(() =>
-      runTask(
-        'uninstall',
-        'go',
-        ['test', '-count=1', '-v', '-run', 'TestRetiringMappedImage|TestCleanup', './internal/install'],
-        { cwd: native, env: { YOUYU_CLEANUP_BOUNDARY: '1' } }
-      )
-    );
-  }
+  if (win) taskFactories.push(desktop('uninstall'));
 } else {
   taskFactories.push(
     () =>
@@ -231,14 +218,8 @@ if (ciRuntime) {
   }
 }
 
-const results = await runPool(taskFactories, ci);
+results.push(...(await runPool(taskFactories, ci)));
 const totalMs = performance.now() - startedAll;
-if (
-  ciCore &&
-  results.every((item) => item.ok) &&
-  !results.some((item) => item.name === 'ci-race' && item.output.includes('--- PASS: TestLiveReleaseRecovery ('))
-)
-  throw new Error('缺少独立回环恢复竞态测试的通过记录');
 
 for (const item of results.sort((a, b) => b.ms - a.ms)) {
   if (item.ok && (ciCore || ciDist || ciRuntime || corePreflight)) console.log(item.output.trim());

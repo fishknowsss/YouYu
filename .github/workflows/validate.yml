@@ -18,6 +18,12 @@ on:
 permissions:
   contents: read
 
+env:
+  GOTOOLCHAIN: local
+  GOTELEMETRY: 'off'
+  GOFLAGS: -trimpath -count=1
+  YOUYU_FULL_CHECK: ${{ github.event_name == 'workflow_dispatch' }}
+
 concurrency:
   group: validate-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -109,53 +115,38 @@ jobs:
       - name: Run static, Vitest and Worker checks in parallel
         run: node scripts/verify-local.mjs --ci-checks
 
-  desktop:
+  win-inputs:
+    name: desktop (windows-latest, runtime)
     needs: plan
-    permissions:
-      actions: read
-      contents: read
-    if: needs.plan.outputs.desktop == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-15]
-        lane: [runtime, window, core, dist, product]
-    name: desktop (${{ matrix.os }}, ${{ matrix.lane }})
-    runs-on: ${{ matrix.os }}
+    if: &native needs.plan.outputs.desktop == 'true'
+    runs-on: windows-latest
     timeout-minutes: 60
-    env:
-      GOTOOLCHAIN: local
-      LANE: ${{ matrix.lane }}
-      VET_LANE: ${{ inputs.cold && 'dist' || 'runtime' }}
-      CI_OS: ${{ matrix.os }}
-      WEB_ARTIFACT: renderer-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ matrix.os }}
-      CORE_ARTIFACT: mihomo-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ matrix.os }}
-      GOTELEMETRY: 'off'
-      GOFLAGS: -trimpath -count=1
-      YOUYU_FULL_CHECK: ${{ github.event_name == 'workflow_dispatch' }}
-    steps:
+    env: &runtimeEnv
+      LANE: runtime
+    outputs: &bundle
+      id: ${{ steps.share.outputs.artifact-id }}
+      name: ${{ steps.renderer.outputs.name }}
+    steps: &prepare
       - *checkout
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
           package-manager-cache: false
-          cache: ${{ !inputs.cold && matrix.lane == 'window' && 'npm' || '' }}
+          cache: ${{ !inputs.cold && 'npm' || '' }}
       - name: Build the platform renderer once
-        if: &renderer matrix.lane == 'window'
+        id: renderer
         shell: bash
+        env:
+          WEB_ARTIFACT: desktop-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ runner.os }}-${{ runner.arch }}
         run: |
           npm ci --prefer-offline --no-audit --no-fund ${{ runner.os == 'Windows' && '--foreground-scripts' || '' }}
-          node scripts/prepare-ci-runtime.mjs --web
-      - name: Share the typed renderer with this run
-        if: *renderer
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: ${{ env.WEB_ARTIFACT }}
-          path: native/mygo/.cache/ci-renderer
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+          node --input-type=module -e "import { prepareRenderer } from './native/mygo/product/runtime.mjs'; await prepareRenderer()"
+          echo "name=$WEB_ARTIFACT" >> "$GITHUB_OUTPUT"
+      - name: Cold renderer startup on Windows
+        if: runner.os == 'Windows'
+        run: npx --no-install vitest run --no-cache --config scripts/vitest.config.ts tests/renderer/appBehavior.test.tsx tests/renderer/appLifecycle.test.tsx
+      - &go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         id: go
         with:
           go-version: '1.27.5'
@@ -163,15 +154,16 @@ jobs:
           cache-dependency-path: |
             native/mygo/go.mod
             native/mygo/go.sum
-            ${{ matrix.lane == 'runtime' && 'resources/mihomo/deps/**' || matrix.lane != 'core' && 'native/mygo/product/runtime.mjs' || '' }}
-      - name: Windows Go compiler and module downloads
+            ${{ env.LANE == 'runtime' && 'resources/mihomo/deps/**' || env.LANE != 'core' && 'native/mygo/product/runtime.mjs' || '' }}
+      - &winCache
+        name: Windows Go compiler and module downloads
         if: runner.os == 'Windows' && !inputs.cold
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/AppData/Local/go-build
             ~/go/pkg/mod/cache/download
-          key: win-go-v1-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.lane == 'runtime' && 'runtime' || matrix.lane == 'core' && 'race' || 'desktop' }}-${{ hashFiles('native/mygo/go.mod', 'native/mygo/go.sum', matrix.lane == 'runtime' && 'resources/mihomo/deps/**' || 'native/mygo/go.sum') }}
+          key: win-go-v1-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ env.LANE == 'runtime' && 'runtime' || env.LANE == 'core' && 'race' || 'desktop' }}-${{ hashFiles('native/mygo/go.mod', 'native/mygo/go.sum', env.LANE == 'runtime' && 'resources/mihomo/deps/**' || 'native/mygo/go.sum') }}
       - name: Restore validated Mihomo runtime
         id: runtime
         if: ${{ !inputs.cold }}
@@ -180,90 +172,111 @@ jobs:
           path: native/mygo/.cache/runtime
           key: mihomo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('resources/mihomo/manifest.json', 'resources/mihomo/**/*.go', 'resources/mihomo/deps/**', 'native/mygo/product/build-mihomo-lean.mjs', 'native/mygo/cmd/mihomosource/**', 'native/mygo/go.mod', 'native/mygo/go.sum') }}
       - run: go -C native/mygo mod download
-        if: matrix.lane != 'runtime' || steps.runtime.outputs.cache-hit == 'true'
+        if: steps.runtime.outputs.cache-hit == 'true'
         shell: bash
       - name: Build the runtime and prefetch locked modules in parallel
-        if: &producer matrix.lane == 'runtime' && steps.runtime.outputs.cache-hit != 'true'
+        if: steps.runtime.outputs.cache-hit != 'true'
         run: node scripts/verify-local.mjs --ci-runtime && git diff --exit-code -- resources/mihomo/deps native/mygo/go.mod native/mygo/go.sum
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: node scripts/validate-mihomo-runtime.mjs --binary-only
-        if: *producer
-      - name: Share the runtime with this run
-        if: *producer
+      - &windowsTemp
+        name: Isolate Windows runner temp
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Test-Path -LiteralPath $env:RUNNER_TEMP -PathType Container)) { throw 'Missing runner temp' }
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+      - name: Preflight and validate Mihomo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          YOUYU_TEST_CACHED_SOURCE: ${{ steps.runtime.outputs.cache-hit }}
+        run: node scripts/verify-local.mjs --core-preflight
+      - name: Save validated Mihomo runtime
+        if: ${{ !inputs.cold && steps.runtime.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: native/mygo/.cache/runtime
+          key: ${{ steps.runtime.outputs.cache-primary-key }}
+      - name: Share verified native inputs
+        id: share
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: ${{ env.CORE_ARTIFACT }}
+          name: ${{ steps.renderer.outputs.name }}
           path: |
+            native/mygo/.cache/ci-renderer
             native/mygo/.cache/runtime/mihomo-lean${{ runner.os == 'Windows' && '.exe' || '' }}
             native/mygo/.cache/runtime/mihomo-lean.json
             native/mygo/.cache/runtime/mihomo-source.tar.gz
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
-      - name: Isolate Windows runner temp
-        if: runner.os == 'Windows'
-        shell: cmd
-        run: |
-          if not exist "%RUNNER_TEMP%\" exit /b 1
-          echo TMP=%RUNNER_TEMP%>>"%GITHUB_ENV%"
-          echo TEMP=%RUNNER_TEMP%>>"%GITHUB_ENV%"
 
-      - name: Cold renderer startup on Windows
+  mac-inputs:
+    name: desktop (macos-15, runtime)
+    needs: plan
+    if: *native
+    runs-on: macos-15
+    timeout-minutes: 60
+    env: *runtimeEnv
+    outputs: *bundle
+    steps: *prepare
+
+  windows:
+    name: desktop (windows-latest, ${{ matrix.lane }})
+    needs: [plan, win-inputs]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions: &readInputs
+      actions: read
+      contents: read
+    strategy: &lanes
+      fail-fast: false
+      matrix:
+        lane: [window, core, dist, product]
+    env:
+      LANE: ${{ matrix.lane }}
+      INPUT_ID: ${{ needs.win-inputs.outputs.id }}
+      WEB_ARTIFACT: ${{ needs.win-inputs.outputs.name }}
+    steps: &desktop
+      - *checkout
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - *go
+      - *winCache
+      - *windowsTemp
+      - run: go -C native/mygo mod download
+      - name: Verify producer output for this run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_ID" =~ ^[0-9]+$ && -n "$WEB_ARTIFACT" ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$INPUT_ID" |
+            jq -e --arg name "$WEB_ARTIFACT" --argjson run "$GITHUB_RUN_ID" --argjson id "$INPUT_ID" '
+              .id == $id and .name == $name and .workflow_run.id == $run and
+              .expired == false and (.digest | test("^sha256:[0-9a-f]{64}$"))'
+      - name: Download verified native inputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ env.INPUT_ID }}
+          path: native/mygo/.cache
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Read installed WebView2 files before a fresh profile launch
         if: matrix.lane == 'window' && runner.os == 'Windows'
         run: |
-          # Read the installed WebView2 binaries during Vitest. No browser or profile is started.
-          $prefetch = Start-ThreadJob {
-            $root = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application"
-            foreach ($file in Get-ChildItem "$root\*\msedge.dll", "$root\*\msedgewebview2.exe" -File -ErrorAction SilentlyContinue) {
-              $stream = $file.OpenRead()
-              try { $stream.CopyTo([IO.Stream]::Null) } finally { $stream.Dispose() }
-              Write-Output "Read $($file.Name) $($file.Length) bytes"
-            }
+          $root = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application"
+          foreach ($file in Get-ChildItem "$root\*\msedge.dll", "$root\*\msedgewebview2.exe" -File -ErrorAction SilentlyContinue) {
+            $stream = $file.OpenRead()
+            try { $stream.CopyTo([IO.Stream]::Null) } finally { $stream.Dispose() }
+            Write-Output "Read $($file.Name) $($file.Length) bytes"
           }
-          npx --no-install vitest run --no-cache --config scripts/vitest.config.ts tests/renderer/appBehavior.test.tsx tests/renderer/appLifecycle.test.tsx
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Receive-Job $prefetch -Wait -AutoRemoveJob
-      - name: Vet while the clean runtime compiles
-        if: matrix.lane == 'dist' && env.VET_LANE == 'dist'
-        run: node scripts/desktop.mjs vet
-      - name: Prepare native inputs and locate this run's artifacts
-        if: matrix.lane != 'runtime' && (matrix.lane != 'window' || steps.runtime.outputs.cache-hit != 'true')
-        id: shared
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUNTIME_HIT: ${{ steps.runtime.outputs.cache-hit }}
-        run: node scripts/prepare-ci-runtime.mjs
-      - name: Download the verified platform runtime
-        if: steps.shared.outputs.runtime != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          artifact-ids: ${{ steps.shared.outputs.runtime }}
-          path: native/mygo/.cache/runtime
-          merge-multiple: true
-          digest-mismatch: error
-      - name: Download the verified platform renderer
-        if: steps.shared.outputs.window != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          artifact-ids: ${{ steps.shared.outputs.window }}
-          path: native/mygo/.cache/ci-renderer
-          merge-multiple: true
-          digest-mismatch: error
-      - name: Preflight and validate Mihomo
-        if: matrix.lane == 'runtime'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          YOUYU_TEST_CACHED_SOURCE: ${{ steps.runtime.outputs.cache-hit }}
-        run: node scripts/verify-local.mjs --core-preflight
-      - name: Save validated Mihomo runtime
-        if: matrix.lane == 'runtime' && !inputs.cold && steps.runtime.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: native/mygo/.cache/runtime
-          key: ${{ steps.runtime.outputs.cache-primary-key }}
       - name: Restore Mac native intermediates
-        if: runner.os == 'macOS' && matrix.lane != 'runtime' && !inputs.cold
+        if: runner.os == 'macOS' && !inputs.cold
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -273,7 +286,6 @@ jobs:
           key: mac-tools-${{ runner.arch }}-${{ hashFiles('native/mygo/product/platform.swift', 'native/mygo/product/platform-build.mjs', 'native/mygo/product/tun/**', 'native/mygo/assets/app-icon-mac.png', 'native/mygo/product/package.mjs', 'native/mygo/product/runtime.mjs', 'resources/mihomo/manifest.json') }}
 
       - name: Build from this checkout
-        if: matrix.lane != 'runtime'
         run: node scripts/desktop.mjs ${{ matrix.lane == 'dist' && 'release' || 'build' }}
       - name: Race, tagged tests, payload and native lifecycle
         if: matrix.lane == 'core'
@@ -289,7 +301,7 @@ jobs:
         run: node scripts/desktop.mjs mac-media
       - name: Windows product smoke
         if: matrix.lane == 'product' && runner.os == 'Windows'
-        shell: powershell
+        shell: powershell -NoLogo -NoProfile -NonInteractive -File {0}
         run: ./scripts/check-taskbar.ps1
         env:
           YOUYU_VERIFY_TASKBAR: '1'
@@ -307,6 +319,10 @@ jobs:
           GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
           YOUYU_VALIDATE_RELEASES: ${{ needs.plan.outputs.releases }}
         run: node scripts/verify-local.mjs --ci-dist
+      - name: Exercise missing test evidence on the first branch attempt
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/ci-reliability' && matrix.lane == 'dist' && github.run_attempt == '1'
+        run: |
+          node --input-type=module -e "import { checkGoEvents } from './scripts/go-test.mjs'; await checkGoEvents([], ['TestMissingProbe'], console.log)"
       - name: Select requested sample
         id: delta
         if: matrix.lane == 'dist' && inputs.retain_delta
@@ -331,3 +347,16 @@ jobs:
           if-no-files-found: error
           archive: false
           retention-days: 1
+
+  mac:
+    name: desktop (macos-15, ${{ matrix.lane }})
+    needs: [plan, mac-inputs]
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions: *readInputs
+    strategy: *lanes
+    env:
+      LANE: ${{ matrix.lane }}
+      INPUT_ID: ${{ needs.mac-inputs.outputs.id }}
+      WEB_ARTIFACT: ${{ needs.mac-inputs.outputs.name }}
+    steps: *desktop

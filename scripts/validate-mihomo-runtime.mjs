@@ -173,10 +173,6 @@ console.log(
   info.correspondingSourceSha256
 );
 
-// The producer validates the executable before making it available to sibling jobs.
-// The full source and integration checks remain mandatory on every run.
-if (process.argv.includes('--binary-only')) process.exit(0);
-
 const work = mkdtempSync(join(tmpdir(), 'youyu-mihomo-tests-'));
 try {
   execFileSync('tar', ['-xzf', source, '-C', work]);

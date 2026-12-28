@@ -220,8 +220,8 @@ func checkProductMotion(reportPath string) error {
 	if _, err := nativeEval(w, `document.querySelector('.nav-list button').click();return true;`); err != nil {
 		return err
 	}
-	if err := nativeUntil(func() bool {
-		value, err := nativeEval(w, `return !!document.querySelector('.mode-strip') && document.visibilityState==='visible';`)
+	if err := nativePageUntil(func(ctx context.Context) bool {
+		value, err := nativeEvalContext(ctx, w, `return !!document.querySelector('.mode-strip') && document.visibilityState==='visible';`)
 		return err == nil && value == true
 	}); err != nil {
 		return fmt.Errorf("motion fixture not visible: %w", err)
@@ -409,8 +409,8 @@ func verifyHibernateCycles() error {
 		var phase string
 		var painted time.Duration
 		reopened := desktop.mainWindow()
-		var confirmBy time.Time
-		ready := func() bool {
+		confirming := false
+		ready := func(ctx context.Context) bool {
 			w := desktop.mainWindow()
 			if w == nil {
 				phase = "no window"
@@ -431,12 +431,6 @@ func verifyHibernateCycles() error {
 			if painted == 0 {
 				painted = time.Since(started)
 			}
-			timeout := 15 * time.Second
-			if !confirmBy.IsZero() {
-				timeout = time.Until(confirmBy)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
 			v, evalErr := w.Page().EvalContext(ctx, fmt.Sprintf(`(() => {
 				if (!document.querySelector('.advanced-shell, .easy-power-button')) return 'missing shell';
 				if (document.querySelector('.mac-mode-button:focus-visible')) return 'unexpected focus';
@@ -447,7 +441,7 @@ func verifyHibernateCycles() error {
 				phase = "evaluation failed"
 			}
 			timing, ok := strings.CutPrefix(phase, "ready ")
-			if ok && !confirmBy.IsZero() && !readReopenTiming(timing).paintedInTime() {
+			if ok && confirming && !readReopenTiming(timing).paintedInTime() {
 				phase = "missing or late document paint"
 				return false
 			}
@@ -456,7 +450,7 @@ func verifyHibernateCycles() error {
 			}
 			return ok
 		}
-		if err := nativeUntil(ready); err != nil {
+		if err := nativeBy(started.Add(3*time.Second), ready); err != nil {
 			var timing string
 			if w := desktop.mainWindow(); w != nil {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -467,10 +461,8 @@ func verifyHibernateCycles() error {
 			if runtime.GOOS == "darwin" && os.Getenv("GITHUB_ACTIONS") == "true" &&
 				phase == "waiting for first paint" && readReopenTiming(timing).canConfirm() {
 				fmt.Printf("Reopen %d: confirming native opacity after slow WebKit launch, document (ms) %s\n", i+1, timing)
-				confirmBy = started.Add(5 * time.Second)
-				if remaining := time.Until(confirmBy); remaining > 0 {
-					err = nativeUntilFor(remaining, ready)
-				}
+				confirming = true
+				err = nativeBy(started.Add(5*time.Second), ready)
 			}
 			if err != nil {
 				return fmt.Errorf("cycle %d reopen failed: %s, created %v, visible at full opacity %v, document (ms) %s: %w", i+1, phase, created, painted, timing, err)
@@ -564,11 +556,14 @@ func checkWindowControls(w *mygo.Window) error {
 func checkProductWindow() error {
 	w := desktop.main
 	until := func(body string) error {
-		return nativeUntil(func() bool { v, e := nativeEval(desktop.mainWindow(), body); return e == nil && v == true })
+		return nativePageUntil(func(ctx context.Context) bool {
+			v, e := nativeEvalContext(ctx, desktop.mainWindow(), body)
+			return e == nil && v == true
+		})
 	}
 	opened := time.Now()
-	if err := nativeUntilFor(12*time.Second, func() bool {
-		v, e := nativeEval(w, `return !!document.querySelector('.easy-power-button') && !!window.youyu && document.documentElement.classList.contains('youyu-desktop');`)
+	if err := nativeBy(opened.Add(12*time.Second), func(ctx context.Context) bool {
+		v, e := nativeEvalContext(ctx, w, `return !!document.querySelector('.easy-power-button') && !!window.youyu && document.documentElement.classList.contains('youyu-desktop');`)
 		return e == nil && v == true
 	}); err != nil {
 		state, e := nativeEval(w, fmt.Sprintf(`return {ready:document.readyState,timing:window.__youyuStartup?.(%d),title:document.querySelector("h1")?.textContent,bridge:!!window.mygo,api:!!window.youyu,errors:window.__youyuSmokeErrors,width:innerWidth,height:innerHeight,origin:location.origin};`, opened.UnixMilli()))
