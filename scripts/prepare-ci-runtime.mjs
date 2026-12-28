@@ -10,13 +10,14 @@ import { prepareRenderer } from '../native/mygo/product/runtime.mjs';
 // Compile independent inputs while this platform's runtime job builds the core.
 async function prepare(lane) {
   const dir = mkdtempSync(join(tmpdir(), 'youyu-prepare-'));
-  const compile = (...args) => promisify(execFile)('go', ['-C', 'native/mygo', ...args, './...']);
+  const compile = (...args) => promisify(execFile)('go', ['-C', 'native/mygo', ...args]);
   try {
     const results = await Promise.allSettled([
       (async () => {
-        await compile('build');
-        if (lane === 'core') await compile('test', '-c', '-race', '-o', dir);
-        if (lane === 'window') await compile('build', '-tags', 'youyucheck');
+        await compile('build', './...');
+        if (lane === 'core') await compile('test', '-c', '-race', '-o', dir, './...');
+        if (lane === 'window') await compile('build', '-tags', 'youyucheck', './...');
+        if (lane === 'product' && process.platform === 'win32') await compile('test', '-c', '-o', dir, '.');
       })(),
       (async () => {
         if (process.platform === 'darwin') buildPlatform(join(dir, 'youyu-platform'), true);

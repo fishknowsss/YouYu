@@ -81,7 +81,7 @@ if (release) {
   console.timeEnd('Build Windows installer');
   console.time('Inspect Authenticode');
   const targets = createWindowsSigningTargets(dist, setup);
-  verifyUnsignedTargets(targets, inspectAuthenticodeTargets(targets));
+  verifyUnsignedTargets(targets, await inspectAuthenticodeTargets(targets));
   console.timeEnd('Inspect Authenticode');
   copyFileSync(join(native, '.cache/runtime/mihomo-source.tar.gz'), join(output, sourceAsset(version)));
   copyFileSync(join(res, 'YouYu.json'), join(output, 'YouYu.json'));
