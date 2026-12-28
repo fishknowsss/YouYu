@@ -1,0 +1,30 @@
+name: Repeat Windows preferences
+
+on:
+  push:
+    branches: [fix/verify-250]
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  GOTELEMETRY: 'off'
+  GOFLAGS: -trimpath
+
+jobs:
+  preferences:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: native/mygo/go.sum
+      - name: Exercise preference writes during live rule reload
+        shell: bash
+        run: |
+          go -C native/mygo test -race -count=40 -timeout=5m -v -run '^Test(PureLocalPreferencesDoNotBlockOnLifecycleLock|ConcurrentPrefsAndLifecycleMutationsRaceAndPreserveUpdates)$' ./internal/biz
