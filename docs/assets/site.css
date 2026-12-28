@@ -643,13 +643,13 @@ svg {
   font-size: 0.25em;
   line-height: 1.35;
   letter-spacing: 0.013em;
+  margin-top: 0.86em;
   white-space: nowrap;
 }
 .hero-heading span {
   color: var(--accent);
 }
 #hero-title {
-  margin-top: 0.22em;
   font: inherit;
   margin-left: -0.074em;
   letter-spacing: 0.035em;
@@ -782,13 +782,14 @@ html[data-platform='win'] .hero-actions [data-platform-cta='win'] {
 }
 .button small {
   display: block;
-  font-weight: 450;
-  font-size: 12px;
+  font-weight: 500;
+  font-size: 13px;
   margin-top: 2px;
 }
 .hero-actions .button {
   padding-inline: 6px;
-  font-size: 15px;
+  white-space: nowrap;
+  font-size: 16px;
   gap: 8px;
 }
 .story-link,

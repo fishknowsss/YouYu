@@ -4,6 +4,8 @@
 
 # 2026-12-29，官网单稿（独立分支，未发布）
 
+- 英文移到中文标题下方，分享图同步。下载按钮分两行显示 macOS 14+ 和 arm64、Windows 10/11 和 x64。2.4.13 封存 EXE 为 x86-64，Windows on Arm 未实测。官网保留原字形，四组新字体仅在 `output/YouYu-首屏字体-20261229-10.html` 与上一版对照。验证 320–1728 px 间 24 种宽度、触屏、键盘、明暗主题和内嵌演示。无缓存十项通过。
+
 - 首屏采用「网络随心，游刃有余」和 Your network. Effortlessly yours.，页尾保留「让网络代理更简单稳定：）」。MyGo 说明按需展开，内存表述对应主窗休眠，不引用框架跑分。中英文标题使用 YouYu Sans SC 与 Inter 定制的 YouYu Display，正文西文用 YouYu Text，两份本地字体含 OFL 声明。Chrome 19 档宽度（320–1728 px）验证标题行宽相差不超过 1 px，说明可用鼠标、键盘或触屏展开。单页预览 `output/YouYu-官网预览-20261229-09.html`，字体生成和预览脚本在 `output/round9/`。
 
 - 用户只授权客户端合入本地 `main`（`62d5c7a`）。原 `feature/design-tips` 已在核对合入后删除。工作树继续保存离线预览，官网在 `feature/website-youyu`，沿用淡紫色。主干和远端网站均未采用本稿。

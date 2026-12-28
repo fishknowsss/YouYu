@@ -9,9 +9,9 @@
     <image href="youyu-icon.png" x="66" y="62" width="68" height="68" />
     <text x="150" y="109" font-size="36" font-weight="650">YouYu</text>
     <g font-family="YouYu Display, PingFang SC, Microsoft YaHei, sans-serif" font-weight="700">
-      <text x="72" y="181" font-size="17" letter-spacing=".22">Your network. <tspan fill="#6d3ec4">Effortlessly yours.</tspan></text>
-      <text x="67" y="263" font-size="68" letter-spacing="2.38">网络随心</text>
-      <text x="70" y="341" font-size="68" letter-spacing="1.02" fill="#6d3ec4">游刃有余</text>
+      <text x="67" y="214" font-size="68" letter-spacing="2.38">网络随心</text>
+      <text x="70" y="292" font-size="68" letter-spacing="1.02" fill="#6d3ec4">游刃有余</text>
+      <text x="72" y="333" font-size="17" letter-spacing=".22">Your network. <tspan fill="#6d3ec4">Effortlessly yours.</tspan></text>
     </g>
     <text x="72" y="411" font-size="22" fill="#5a4e6d">适用于 macOS 和 Windows 的开源代理客户端</text>
     <text x="72" y="451" font-size="20" fill="#5a4e6d">采用 MyGo 框架，内置定制版 Mihomo 内核。</text>
