@@ -125,7 +125,7 @@ if (ciRuntime) {
 } else if (ciCore) {
   const built = { YOUYU_USE_BUILT: '1', YOUYU_TEST_VERBOSE: '1' };
   taskFactories.push(desktop('ci-race', built));
-  taskFactories.push(desktop('payload'));
+  if (win) taskFactories.push(desktop('payload'));
   taskFactories.push(desktop('ci-tagged', built));
   if (!win)
     taskFactories.push(() =>

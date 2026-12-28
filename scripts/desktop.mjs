@@ -46,6 +46,14 @@ function checkMacWindow(flags) {
   });
 }
 
+function testPayload() {
+  return goTest(
+    ['./internal/bundle'],
+    ['TestIsolatedProductRoundTrip', ...(mac ? ['TestLegacyMacRequiredPayload'] : [])],
+    { env: { ...process.env, YOUYU_TEST_APP_DIR: win ? join(native, '.cache/windows') : app } }
+  );
+}
+
 function testMacInstallation(...cases) {
   if (!mac || !existsSync(macBin)) throw new Error('未找到本机 Mac 应用');
   process.env.YOUYU_TEST_APP_DIR = app;
@@ -203,7 +211,13 @@ switch (action) {
         process.exitCode = 1;
       }
     }
-    script('check');
+    // Both checks are headless and read the same signed app after GUI sampling.
+    const payload = testPayload();
+    try {
+      script('check');
+    } finally {
+      await payload;
+    }
     break;
   }
   case 'check':
@@ -241,14 +255,9 @@ switch (action) {
       ['TestWindowsInstallLifecycle', ...(process.env.GITHUB_ACTIONS === 'true' ? ['TestWindowsStartupTray'] : [])]
     );
     break;
-  case 'payload': {
-    process.env.YOUYU_TEST_APP_DIR = win ? join(native, '.cache/windows') : app;
-    await goTest(
-      ['./internal/bundle'],
-      ['TestIsolatedProductRoundTrip', ...(mac ? ['TestLegacyMacRequiredPayload'] : [])]
-    );
+  case 'payload':
+    await testPayload();
     break;
-  }
   case 'ci-race':
   case 'ci-tagged':
   case 'test':

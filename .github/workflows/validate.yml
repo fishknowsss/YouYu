@@ -328,7 +328,7 @@ jobs:
       - name: Build from this checkout
         if: matrix.lane != 'runtime'
         run: node scripts/desktop.mjs ${{ matrix.lane == 'dist' && 'release' || 'build' }}
-      - name: Race, tagged tests and payload
+      - name: Race, tagged tests and Windows payload
         if: matrix.lane == 'core'
         env:
           YOUYU_EARLY_RACE: ${{ steps.prepare.outputs.race }}
@@ -350,7 +350,7 @@ jobs:
           YOUYU_VERIFY_TASKBAR: '1'
           YOUYU_USE_BUILT: '1'
           YOUYU_SAMPLE_PET: '1'
-      - name: Mac appearance and product checks
+      - name: Mac appearance, payload and product checks
         if: matrix.lane == 'product' && runner.os == 'macOS'
         env:
           YOUYU_USE_BUILT: '1'
