@@ -72,6 +72,7 @@ func TestInspectIfPresentToleratesExtraFilesAndRejectsNonDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dest, "desktop.ini"), []byte("shell"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	claimInstallFixture(t, dest)
 	got, err := inspectIfPresent(dest, bundle.Windows)
 	if err != nil || got == nil || got.Version != "2.0.4" {
 		t.Fatalf("expected extra OS file to be tolerated, got=%v err=%v", got, err)
@@ -101,6 +102,7 @@ func TestInspectBackupRequiresFullBundleInventory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(prev, "resources", "YouYu.json"), []byte(meta), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	claimInstallFixture(t, prev)
 	// A half-deleted .previous tree with only YouYu.exe + YouYu.json passes ReadProduct
 	// but MUST be rejected by inspectBackupIfPresent (full bundle.Inventory).
 	if _, err := inspectIfPresent(prev, bundle.Windows); err != nil {
@@ -118,12 +120,18 @@ func TestInspectBackupRequiresFullBundleInventory(t *testing.T) {
 		Version:     "2.1.1",
 		Activate:    func(context.Context, string, string) error { return nil },
 	}
-	_ = p.Apply(context.Background(), bytes.NewReader([]byte("invalid-archive")))
+	if err := p.Apply(t.Context(), bytes.NewReader([]byte("invalid-archive"))); err == nil {
+		t.Fatal("invalid archive accepted")
+	}
 	if _, err := os.Stat(dest); !os.IsNotExist(err) {
 		t.Fatalf("partial .previous was restored into dest: %v", err)
 	}
 	if _, err := os.Stat(prev); !os.IsNotExist(err) {
 		t.Fatalf("partial .previous was not retired: %v", err)
+	}
+	saved := preservedFile(t, parent, ".YouYu.previous", "resources", "YouYu.json")
+	if b, e := os.ReadFile(saved); e != nil || string(b) != meta {
+		t.Fatal("lost partial backup on failed extraction", e)
 	}
 }
 
