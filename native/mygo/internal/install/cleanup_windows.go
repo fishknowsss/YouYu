@@ -28,7 +28,7 @@ const (
 	unsafeCleanup = 2
 	// START must wait even for the GUI subsystem build. Only a freshly generated
 	// ASCII leaf reaches CMD. The working directory itself is never expanded.
-	cleanupLine = `cmd.exe /d /q /e:on /v:off /s /c "start "" /b /wait .\cleanup.exe ` + CleanupArgument + ` & (for /l %i in (1,1,8) do if not errorlevel 2 if not exist .\cleanup.exe if exist .\` + retiredHelper + ` if not exist .\` + retiredHelper + `\ del .\` + retiredHelper + `) & cd .. && rd .\%YOUYU_STAGE%"`
+	cleanupLine = `cmd.exe /d /q /e:on /v:off /s /c "start "" /b /wait .\cleanup.exe ` + CleanupArgument + ` & if errorlevel 0 if not errorlevel 2 ((for /l %i in (1,1,8) do if not exist .\cleanup.exe if exist .\` + retiredHelper + ` if not exist .\` + retiredHelper + `\ del .\` + retiredHelper + `) & cd .. && rd .\%YOUYU_STAGE%)"`
 )
 
 var errCleanupIdentity = errors.New("无法确认卸载文件归属，已停止清理")
@@ -160,7 +160,7 @@ func openVerifiedHelper(path string, created os.FileInfo) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if info, e := f.Stat(); e != nil || !os.SameFile(created, info) {
+	if info, e := f.Stat(); e != nil || !os.SameFile(created, info) || !cleanupStreamsSafe(path, false) {
 		f.Close()
 		return nil, errCleanupIdentity
 	}
@@ -197,61 +197,6 @@ func openCleanupStage(stage string, access uint32) (windows.Handle, error) {
 		return 0, errCleanupIdentity
 	}
 	return h, nil
-}
-
-// Both old and new helpers are exact copies of the installed executable.
-// Keep unmatched versions, uncommitted YouYu.exe images and unknown files.
-func sweepRetiredHelper(stage, reference string) {
-	if !validCleanupStage(stage) {
-		return
-	}
-	pin, err := openCleanupStage(stage, windows.DELETE|windows.FILE_LIST_DIRECTORY)
-	if err != nil {
-		return
-	}
-	dir := os.NewFile(uintptr(pin), stage)
-	defer dir.Close()
-	entries, err := dir.ReadDir(2)
-	if (err != nil && !errors.Is(err, io.EOF)) || len(entries) > 1 {
-		return
-	}
-	if len(entries) == 1 {
-		name := entries[0].Name()
-		if name != "cleanup.exe" && name != retiredHelper {
-			return
-		}
-		if !dropKnownHelper(filepath.Join(stage, name), reference) {
-			return
-		}
-	}
-	remove := byte(1)
-	_ = windows.SetFileInformationByHandle(pin, windows.FileDispositionInfo, &remove, 1)
-}
-
-func dropKnownHelper(path, reference string) bool {
-	src, err := openCleanupFile(reference, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE)
-	if err != nil {
-		return false
-	}
-	defer src.Close()
-	f, err := openCleanupFile(path, windows.GENERIC_READ|windows.DELETE, windows.FILE_SHARE_READ)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	a, e := src.Stat()
-	b, ee := f.Stat()
-	if e != nil || ee != nil || a.Size() == 0 || a.Size() != b.Size() || a.Size() > 256<<20 || os.SameFile(a, b) {
-		return false
-	}
-	ah, bh := sha256.New(), sha256.New()
-	if _, err = io.Copy(ah, src); err != nil {
-		return false
-	}
-	if _, err = io.Copy(bh, f); err != nil || !bytes.Equal(ah.Sum(nil), bh.Sum(nil)) {
-		return false
-	}
-	return unlinkCleanupFile(f) == nil
 }
 
 type cleanupJob struct {
@@ -394,7 +339,7 @@ func checkStagedImage(file *os.File, path string, access uint32) (*os.File, erro
 	}
 	a, e := file.Stat()
 	b, ee := f.Stat()
-	if e != nil || ee != nil || !os.SameFile(a, b) {
+	if e != nil || ee != nil || !os.SameFile(a, b) || !cleanupStreamsSafe(path, false) {
 		f.Close()
 		return nil, errCleanupIdentity
 	}
@@ -536,6 +481,9 @@ func FinishUninstall() int {
 		return unsafeCleanup
 	}
 	defer held.Close()
+	if !cleanupStreamsSafe(stage, true) || !cleanupStreamsSafe(filepath.Join(stage, retiredHelper), false) {
+		return unsafeCleanup
+	}
 	if outcome != nil {
 		return 1
 	}

@@ -337,17 +337,28 @@ func TestSweepOnlyRetiredHelpers(t *testing.T) {
 	stage := func(name string, b []byte) string {
 		dir, e := newCleanupStage(root)
 		must(e)
+		ownCleanupFixture(t, dir)
 		if name != "" {
-			must(os.WriteFile(filepath.Join(dir, name), b, 0600))
+			path := filepath.Join(dir, name)
+			must(os.WriteFile(path, b, 0600))
+			ownCleanupFixture(t, path)
 		}
 		return dir
 	}
-	cleaned := []string{stage("", nil), stage("cleanup.exe", content), stage(retiredHelper, content)}
+	decimal := filepath.Join(root, cleanupPrefix+"4294967295")
+	must(os.Mkdir(decimal, 0700))
+	ownCleanupFixture(t, decimal)
+	cleaned := []string{decimal, stage("", nil), stage("cleanup.exe", content), stage(retiredHelper, content)}
 	kept := []string{stage("YouYu.exe", content), stage("cleanup.exe", []byte("foreign")), stage("notes", content)}
-	malformed := filepath.Join(root, cleanupPrefix+"not-owned")
-	must(os.Mkdir(malformed, 0700))
-	must(os.WriteFile(filepath.Join(malformed, "cleanup.exe"), content, 0700))
-	kept = append(kept, malformed)
+	for _, suffix := range []string{"not-owned", "21342134", "4294967296", "001", strings.Repeat("A", 32)} {
+		path := filepath.Join(root, cleanupPrefix+suffix)
+		must(os.Mkdir(path, 0700))
+		must(os.WriteFile(filepath.Join(path, "cleanup.exe"), content, 0700))
+		kept = append(kept, path)
+	}
+	altered := bytes.Clone(content)
+	altered[0] ^= 1
+	kept = append(kept, stage("cleanup.exe", altered))
 	cleanStaleStagingDirs(root, "")
 	for _, dir := range cleaned {
 		if _, e := os.Stat(dir); !os.IsNotExist(e) {
@@ -358,5 +369,106 @@ func TestSweepOnlyRetiredHelpers(t *testing.T) {
 		if entries, e := os.ReadDir(dir); e != nil || len(entries) != 1 {
 			t.Error("unverified stage changed", dir, e)
 		}
+	}
+}
+
+// Administrator tokens may default to group ownership on the Windows CI image.
+// Model the standard user's files for the positive cleanup cases.
+func ownCleanupFixture(t *testing.T, path string) {
+	t.Helper()
+	token := windows.GetCurrentProcessToken()
+	if !token.IsElevated() {
+		return
+	}
+	user, err := token.GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, user.User.Sid, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCleanupStageSafeguards(t *testing.T) {
+	root := t.TempDir()
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	stage := func() string {
+		dir, err := newCleanupStage(root)
+		must(err)
+		ownCleanupFixture(t, dir)
+		return dir
+	}
+	save := func(path, body string) string {
+		must(os.WriteFile(path, []byte(body), 0600))
+		return path
+	}
+	helper := func(dir string) string {
+		path := save(filepath.Join(dir, "cleanup.exe"), "known")
+		ownCleanupFixture(t, path)
+		return path
+	}
+	want := func(path, body string) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != body {
+			t.Fatalf("changed %s: %q %v", filepath.Base(path), got, err)
+		}
+	}
+	reference := save(filepath.Join(root, "YouYu.exe"), "known")
+	sweep := func(dir string) { sweepRetiredHelper(dir, reference) }
+	dir := stage()
+	ads := save(dir+":notes", "directory")
+	sweep(dir)
+	want(ads, "directory")
+
+	dir = stage()
+	f := helper(dir)
+	ads = save(f+":notes", "personal")
+	sweep(dir)
+	want(f, "known")
+	info, err := os.Stat(f)
+	must(err)
+	discardHelper(f, info)
+	want(ads, "personal")
+
+	dir = stage()
+	f = helper(dir)
+	duplicate := filepath.Join(root, "outside")
+	must(os.Link(f, duplicate))
+	sweep(dir)
+	want(f, "known")
+	want(duplicate, "known")
+
+	dir = stage()
+	f = helper(dir)
+	sibling := filepath.Join(dir, "notes")
+	sweepKnownStage(dir, func(name string, file *os.File) bool {
+		if name != "cleanup.exe" || !isCleanupImage(file, reference, false) {
+			t.Fatal("unexpected file")
+		}
+		save(sibling, "new")
+		return true
+	})
+	sweep(dir)
+	want(f, "known")
+	want(sibling, "new")
+
+	dir = stage()
+	f = helper(dir)
+	h, err := openCleanupFile(f, windows.GENERIC_READ, windows.FILE_SHARE_READ)
+	must(err)
+	defer h.Close()
+	sweep(dir)
+	want(f, "known")
+	must(h.Close())
+	sweep(dir)
+	sweep(dir)
+	if _, e := os.Stat(dir); !os.IsNotExist(e) {
+		t.Fatal("inactive helper still present", e)
 	}
 }
