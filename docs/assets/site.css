@@ -606,7 +606,8 @@ svg {
   padding-block: clamp(64px, 7.5vw, 130px);
 }
 .eyebrow {
-  font-size: 16px;
+  font-size: 15px;
+  letter-spacing: 0.035em;
   color: var(--accent);
   font-weight: 650;
   margin-bottom: 16px;
