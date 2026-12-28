@@ -402,26 +402,33 @@ return s.userRules.some(rule=>rule.value==="127.0.0.1/32"&&rule.action==="PROXY"
 	if err := until(`return !!document.querySelector('.world-map-panel');`); err != nil {
 		return err
 	}
+	workspace := desktop.mainWindow()
 	if os.Getenv("YOUYU_VERIFY_HIBERNATE") == "1" {
 		if err := hibernateCheckWindows(); err != nil {
 			return err
 		}
-		if _, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
-			desktop.showMain()
-			if desktop.main == nil {
-				return DesktopReply{}, fmt.Errorf("window did not reopen during test")
-			}
-			if runtime.GOOS == "darwin" {
-				desktop.main.SetAlwaysOnTop(true)
-			}
-			return DesktopReply{}, nil
-		}); err != nil {
+		var err error
+		workspace, err = reopenCheckWindow()
+		if err != nil {
 			return err
 		}
 	}
-	if err := until(`return !!document.querySelector('.nav-list button') && !document.documentElement.dataset.youyuTransition;`); err != nil {
-		return fmt.Errorf("workspace unavailable during batch: %w", err)
+	started := time.Now()
+	var phase string
+	if err := nativePageUntil(func(ctx context.Context) bool {
+		if phase = reopenPhase(workspace); phase != "" {
+			return false
+		}
+		phase = "waiting for navigation"
+		ready, err := nativeEvalContext(ctx, workspace, `return !!document.querySelector('.nav-list button') && !document.documentElement.dataset.youyuTransition;`)
+		if err != nil {
+			phase = "evaluation failed"
+		}
+		return err == nil && ready == true
+	}); err != nil {
+		return fmt.Errorf("workspace unavailable during batch: %s, document (ms) %s: %w", phase, reopenDiagnostic(workspace, started), err)
 	}
+	fmt.Printf("Batch workspace ready after %v\n", time.Since(started))
 	if err := check("return to active batch", `Array.from(document.querySelectorAll(".nav-list button")).find(b=>b.textContent.trim()==="测试").click();return true;`); err != nil {
 		return err
 	}

@@ -28,7 +28,9 @@ describe('desktop release gate', () => {
       const modified = jobs.map((j, i) => (i === 3 ? { ...j, ...change } : j));
       expect(() => validatedDesktop(run, modified, 'abc', 'push')).toThrow();
     }
-    expect(() => validatedDesktop(run, jobs.slice(1), 'abc', 'push')).toThrow();
+    expect(() => validatedDesktop(run, jobs.slice(1), 'abc', 'push')).toThrow('plan');
+    const pending = [{ ...jobs[0], status: 'in_progress' }, ...jobs.slice(1)];
+    expect(() => validatedDesktop(run, pending, 'abc', 'push')).toThrow('plan');
     expect(() => validatedDesktop(run, [...jobs, jobs[4]], 'abc', 'push')).toThrow();
     expect(() => validatedDesktop({ ...run, head_branch: 'fix/x' }, jobs, 'abc', 'push')).toThrow();
     expect(() => validatedDesktop(run, jobs, 'other', 'push')).toThrow();

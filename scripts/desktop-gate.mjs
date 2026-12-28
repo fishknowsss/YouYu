@@ -24,7 +24,9 @@ export function validatedDesktop(run, jobs, sha, event) {
       matches[0].conclusion === 'success'
     );
   };
-  if (!passed('plan') || !passed('checks')) throw new Error('缺少通用检查');
+  for (const name of ['plan', 'checks']) {
+    if (!passed(name)) throw new Error(`通用检查 ${name} 缺失或未确认成功`);
+  }
   const missing = desktop.filter((name) => !passed(name));
   if (!missing.length) return true;
   // A docs-only push can be supplemented by a full manual run of the same commit.

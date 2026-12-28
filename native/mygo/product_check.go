@@ -277,6 +277,49 @@ func (doc reopenTiming) canConfirm() bool {
 		doc.Painted == 0 && doc.Shell > 0 && doc.Shell <= doc.Frame && doc.Frame <= doc.Now)
 }
 
+func reopenCheckWindow() (*mygo.Window, error) {
+	var w *mygo.Window
+	_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
+		desktop.showMain()
+		w = desktop.main
+		if w == nil {
+			return DesktopReply{}, errors.New("window did not reopen")
+		}
+		// Hibernation destroys the pinned test window. Keep WebKit painting.
+		if runtime.GOOS == "darwin" {
+			w.SetAlwaysOnTop(true)
+		}
+		return DesktopReply{}, nil
+	})
+	return w, err
+}
+
+// Evaluating the page during navigation can tie up the entire check deadline.
+func reopenPhase(w *mygo.Window) string {
+	switch {
+	case w == nil:
+		return "no window"
+	case desktop.mainWindow() != w:
+		return "window replaced"
+	case !w.IsVisible():
+		return "not visible"
+	case w.Opacity() != 1:
+		return "waiting for first paint"
+	}
+	return ""
+}
+
+func reopenDiagnostic(w *mygo.Window, started time.Time) string {
+	if w == nil || desktop.mainWindow() != w {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	state, _ := w.Page().EvalContext(ctx, fmt.Sprintf("window.__youyuStartup?.(%d)", started.UnixMilli()))
+	timing, _ := state.(string)
+	return timing
+}
+
 func verifyHibernateCycles() error {
 	const cycles = 10
 	if runtime.GOOS == "windows" {
@@ -393,45 +436,22 @@ func verifyHibernateCycles() error {
 	var maxReopen, totalReopen time.Duration
 	for i := 0; i < cycles; i++ {
 		started := time.Now()
-		_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
-			desktop.showMain()
-			// The first test window is kept above the desktop to avoid
-			// WKWebView suspending paint. Hibernation destroys that window.
-			if runtime.GOOS == "darwin" && desktop.main != nil {
-				desktop.main.SetAlwaysOnTop(true)
-			}
-			return DesktopReply{}, nil
-		})
+		reopened, err := reopenCheckWindow()
 		if err != nil {
 			return fmt.Errorf("cycle %d showMain: %w", i+1, err)
 		}
 		created := time.Since(started)
 		var phase string
 		var painted time.Duration
-		reopened := desktop.mainWindow()
 		confirming := false
 		ready := func(ctx context.Context) bool {
-			w := desktop.mainWindow()
-			if w == nil {
-				phase = "no window"
-				return false
-			}
-			if w != reopened {
-				phase = "window replaced"
-				return false
-			}
-			if !w.IsVisible() {
-				phase = "not visible"
-				return false
-			}
-			if w.Opacity() != 1 {
-				phase = "waiting for first paint"
+			if phase = reopenPhase(reopened); phase != "" {
 				return false
 			}
 			if painted == 0 {
 				painted = time.Since(started)
 			}
-			v, evalErr := w.Page().EvalContext(ctx, fmt.Sprintf(`(() => {
+			v, evalErr := reopened.Page().EvalContext(ctx, fmt.Sprintf(`(() => {
 				if (!document.querySelector('.advanced-shell, .easy-power-button')) return 'missing shell';
 				if (document.querySelector('.mac-mode-button:focus-visible')) return 'unexpected focus';
 				return window.__youyuSmokeErrors.length === 0 ? 'ready '+window.__youyuStartup(%d) : 'renderer error';
@@ -451,13 +471,7 @@ func verifyHibernateCycles() error {
 			return ok
 		}
 		if err := nativeBy(started.Add(3*time.Second), ready); err != nil {
-			var timing string
-			if w := desktop.mainWindow(); w != nil {
-				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-				state, _ := w.Page().EvalContext(ctx, fmt.Sprintf("window.__youyuStartup?.(%d)", started.UnixMilli()))
-				cancel()
-				timing, _ = state.(string)
-			}
+			timing := reopenDiagnostic(reopened, started)
 			if runtime.GOOS == "darwin" && os.Getenv("GITHUB_ACTIONS") == "true" &&
 				phase == "waiting for first paint" && readReopenTiming(timing).canConfirm() {
 				fmt.Printf("Reopen %d: confirming native opacity after slow WebKit launch, document (ms) %s\n", i+1, timing)
