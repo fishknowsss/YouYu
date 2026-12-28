@@ -11,10 +11,11 @@ const native = join(root, 'native/mygo');
 const cacheDir = join(root, 'node_modules/.cache/youyu-check');
 const full = process.argv.includes('--full');
 const ciChecks = process.argv.includes('--ci-checks');
+const ciRuntime = process.argv.includes('--ci-runtime');
 const corePreflight = process.argv.includes('--core-preflight');
 const ciCore = process.argv.includes('--ci-core');
 const ciDist = process.argv.includes('--ci-dist');
-const ci = ciChecks || corePreflight || ciCore || ciDist;
+const ci = ciChecks || ciRuntime || corePreflight || ciCore || ciDist;
 const noCache = ci || process.argv.includes('--no-cache');
 const win = process.platform === 'win32';
 
@@ -109,7 +110,13 @@ const startedAll = performance.now();
 const taskFactories = [];
 const desktop = (action, extra) => () =>
   runTask(action, process.execPath, ['scripts/desktop.mjs', action], { env: extra });
-if (ciCore) {
+if (ciRuntime) {
+  const token = env.GH_TOKEN;
+  delete env.GH_TOKEN;
+  taskFactories.push(desktop('core', { GH_TOKEN: token }));
+  for (const dir of ['resources/mihomo/deps', 'native/mygo', 'resources/mihomo/deps/test'])
+    taskFactories.push(() => runTask(dir, 'go', ['-C', dir, 'mod', 'download']));
+} else if (ciCore) {
   const built = { YOUYU_USE_BUILT: '1', YOUYU_TEST_VERBOSE: '1' };
   taskFactories.push(desktop('ci-recovery', built), desktop('ci-race', built));
   if (!win) taskFactories.push(desktop('mac-install'));
@@ -233,7 +240,7 @@ if (
   throw new Error('缺少独立回环恢复竞态测试的通过记录');
 
 for (const item of results.sort((a, b) => b.ms - a.ms)) {
-  if (item.ok && (ciCore || ciDist || corePreflight)) console.log(item.output.trim());
+  if (item.ok && (ciCore || ciDist || ciRuntime || corePreflight)) console.log(item.output.trim());
   const icon = item.ok ? 'PASS' : 'FAIL';
   console.log(`${icon}  ${item.name.padEnd(26)} ${(item.ms / 1000).toFixed(2)}s`);
 }
