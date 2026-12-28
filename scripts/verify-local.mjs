@@ -114,9 +114,11 @@ if (ciRuntime) {
   const token = env.GH_TOKEN;
   delete env.GH_TOKEN;
   taskFactories.push(desktop('core', { GH_TOKEN: token }));
-  // Compile the archiver and TLS dependencies during the network preflight.
+  // Match the kernel's pure Go build. Limit compiler concurrency while modules download.
   taskFactories.push(() =>
-    runTask('archive', 'go', ['-C', 'native/mygo', 'build', 'archive/tar', 'compress/gzip', 'crypto/tls', 'net/http'])
+    runTask('archive', 'go', ['-C', 'native/mygo', 'build', '-p=2', 'archive/tar', 'compress/gzip'], {
+      env: { CGO_ENABLED: '0' }
+    })
   );
   for (const dir of ['resources/mihomo/deps', 'native/mygo', 'resources/mihomo/deps/test'])
     taskFactories.push(() => runTask(dir, 'go', ['-C', dir, 'mod', 'download']));

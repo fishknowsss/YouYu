@@ -138,9 +138,24 @@ jobs:
       WEB_ARTIFACT: renderer-${{ github.run_id }}-${{ needs.plan.outputs.generation }}-${{ github.sha }}-${{ matrix.os }}-${{ matrix.os == 'windows-latest' && 'X64' || 'ARM64' }}
       CORE_ARTIFACT: mihomo-${{ github.run_id }}-${{ needs.plan.outputs.generation }}-${{ github.sha }}-${{ matrix.os }}-${{ matrix.os == 'windows-latest' && 'X64' || 'ARM64' }}
       COLD: ${{ inputs.cold }}
+      GO_VERSION: '1.27.5'
     steps:
       - *checkout
+      - name: Check preinstalled tools for the clean Windows kernel
+        id: tools
+        if: inputs.cold && runner.os == 'Windows' && matrix.lane == 'runtime'
+        shell: pwsh
+        run: |
+          if ((node -p "process.versions.node.split('.')[0]") -eq '24') { 'node=true' >> $env:GITHUB_OUTPUT }
+          $go = Join-Path $env:RUNNER_TOOL_CACHE "go/$env:GO_VERSION/x64"
+          $exe = Join-Path $go 'bin/go.exe'
+          if ((Test-Path $exe) -and (& $exe version) -eq "go version go$env:GO_VERSION windows/amd64") {
+            "GOROOT=$go" >> $env:GITHUB_ENV
+            "$go/bin" >> $env:GITHUB_PATH
+            'go=true' >> $env:GITHUB_OUTPUT
+          }
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        if: steps.tools.outputs.node != 'true'
         with:
           node-version: 24
           package-manager-cache: false
@@ -176,8 +191,9 @@ jobs:
           retention-days: 1
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         id: go
+        if: steps.tools.outputs.go != 'true'
         with:
-          go-version: '1.27.5'
+          go-version: ${{ env.GO_VERSION }}
           cache: ${{ !inputs.cold && runner.os == 'macOS' }}
           cache-dependency-path: |
             native/mygo/go.mod
