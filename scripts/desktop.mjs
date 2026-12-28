@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { delimiter, join, relative, resolve } from 'node:path';
-import { bizRace, goTest } from './go-test.mjs';
+import { goTest, testBinary } from './go-test.mjs';
 import { sha256, verifiedRuntime } from '../native/mygo/product/runtime.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -9,6 +9,7 @@ const native = join(root, 'native/mygo');
 const product = join(native, 'product');
 const win = process.platform === 'win32' && process.arch === 'x64';
 const mac = process.platform === 'darwin' && process.arch === 'arm64';
+const productBinary = join(native, '.cache/product.test.exe');
 const raceBinary = join(native, '.cache', win ? 'biz.test.exe' : 'biz.test');
 const action = process.argv[2];
 const ciWindow = action === 'check' && process.argv.includes('--ci');
@@ -108,6 +109,10 @@ switch (action) {
       );
       mkdirSync(join(native, '.cache'), { recursive: true });
       go('test', '-race', '-c', '-o', raceBinary, './internal/biz');
+    }
+    if (win && lane === 'product') {
+      mkdirSync(join(native, '.cache'), { recursive: true });
+      go('test', '-c', '-o', productBinary, '.');
     }
     // Delta round trips use isolated fixtures and do not need the desktop or the kernel.
     const delta =
@@ -278,10 +283,10 @@ switch (action) {
         process.env.YOUYU_RUN_PRODUCT = '1';
         const modes = ['manual', 'login', 'hidden'];
         if (process.env.GITHUB_WORKFLOW === 'Validate' || process.env.YOUYU_SAMPLE_PET === '1') modes.push('pet');
-        await goTest(
-          ['-run', '^TestWindowsProductProcess$', '.'],
-          modes.map((mode) => 'TestWindowsProductProcess/' + mode)
-        );
+        const required = modes.map((mode) => 'TestWindowsProductProcess/' + mode);
+        if (process.env.GITHUB_WORKFLOW === 'Validate' && process.env.LANE === 'product')
+          await testBinary(productBinary, '-test.run=^TestWindowsProductProcess$', required);
+        else await goTest(['-run', '^TestWindowsProductProcess$', '.'], required);
       } else {
         if (!existsSync(macBin)) throw new Error('未找到本机应用');
         if (!built) script('package', '--check');
@@ -312,8 +317,8 @@ switch (action) {
           throw new Error('缺少业务竞态测试包');
         const recovery = '^TestLiveReleaseRecovery$';
         await Promise.all([
-          bizRace(raceBinary, '-test.run=' + recovery, ['TestLiveReleaseRecovery']),
-          bizRace(raceBinary, '-test.skip=' + recovery, ['TestLiveRouteRecovery']),
+          testBinary(raceBinary, '-test.run=' + recovery, ['TestLiveReleaseRecovery'], 'internal/biz'),
+          testBinary(raceBinary, '-test.skip=' + recovery, ['TestLiveRouteRecovery'], 'internal/biz'),
           goTest(['-race', ...packages], ['TestPlanBeforeInspectRunsUnderLockAndRollsBack'])
         ]);
       } else {

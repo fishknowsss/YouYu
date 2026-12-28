@@ -10,5 +10,5 @@ export function createWindowsPowerShellEnvironment(
   source?: NodeJS.ProcessEnv | Record<string, string | undefined>
 ): NodeJS.ProcessEnv;
 export function createWindowsSigningTargets(directory: string, installer: string): WindowsSigningTarget[];
-export function inspectAuthenticodeTargets(targets: WindowsSigningTarget[]): AuthenticodeRecord[];
+export function inspectAuthenticodeTargets(targets: WindowsSigningTarget[]): Promise<AuthenticodeRecord[]>;
 export function verifyUnsignedTargets(targets: WindowsSigningTarget[], records: AuthenticodeRecord[]): void;

@@ -268,7 +268,7 @@ jobs:
           key: ${{ steps.runtime.outputs.cache-primary-key }}
       - name: Prepare independent native inputs
         id: prepare
-        if: matrix.lane == 'core' || (inputs.cold && matrix.lane != 'runtime')
+        if: matrix.lane == 'core' || (runner.os == 'Windows' && matrix.lane == 'product') || (inputs.cold && matrix.lane != 'runtime')
         run: node scripts/desktop.mjs ci-prepare
       - name: Resolve this run's verified inputs
         id: shared
@@ -305,7 +305,7 @@ jobs:
       - name: Build from this checkout
         if: matrix.lane != 'runtime'
         run: node scripts/desktop.mjs ${{ matrix.lane == 'dist' && 'release' || 'build' }}
-      - name: Race, tagged tests, payload and native lifecycle
+      - name: Race, tagged tests and payload
         if: matrix.lane == 'core'
         env:
           YOUYU_EARLY_RACE: ${{ steps.prepare.outputs.race }}
@@ -332,6 +332,10 @@ jobs:
         env:
           YOUYU_USE_BUILT: '1'
         run: node scripts/desktop.mjs mac-checks
+
+      - name: Check signed Mac installation and rollback
+        if: matrix.lane == 'product' && runner.os == 'macOS' && !cancelled()
+        run: node scripts/desktop.mjs mac-install
 
       - name: Distribution, rollback, tunnel identity and pinned updates
         if: matrix.lane == 'dist'

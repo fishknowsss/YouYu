@@ -1,4 +1,5 @@
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { join, win32 } from 'node:path';
 
 export function createWindowsPowerShellEnvironment(source = process.env) {
@@ -20,7 +21,7 @@ export function createWindowsSigningTargets(directory, installer) {
   ];
 }
 
-export function inspectAuthenticodeTargets(targets) {
+export async function inspectAuthenticodeTargets(targets) {
   const command = `
 $ErrorActionPreference = 'Stop'
 $targets = $env:YOUYU_SIGNING_TARGETS_JSON | ConvertFrom-Json
@@ -42,7 +43,7 @@ foreach ($target in @($targets)) {
 }
 ConvertTo-Json -InputObject @($results) -Compress -Depth 4
 `;
-  const result = spawnSync(
+  const { stdout } = await promisify(execFile)(
     win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
     {
@@ -55,11 +56,7 @@ ConvertTo-Json -InputObject @($results) -Compress -Depth 4
       })
     }
   );
-  if (result.error || result.status !== 0) {
-    const reason = result.error?.message ?? (result.stderr.trim() || `exit ${result.status}`);
-    throw new Error(`Authenticode inspection failed: ${reason}`);
-  }
-  const parsed = JSON.parse(result.stdout.trim());
+  const parsed = JSON.parse(stdout.trim());
   return Array.isArray(parsed) ? parsed : [parsed];
 }
 

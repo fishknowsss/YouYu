@@ -22,14 +22,14 @@ export function goTest(args, required, options) {
   return goEvents(['test', '-json', '-count=1', ...args], required, options);
 }
 
-// Invoke the same race-instrumented test binary in its package directory.
+// Execute the prepared binary in its package directory, just like go test.
 // Each process gets its own Go event stream and must prove its selected cases ran.
-export function bizRace(binary, filter, required) {
+export function testBinary(binary, filter, required, pkg = '.') {
   return goEvents(
     ['tool', 'test2json', '-t', binary, '-test.v=test2json', '-test.count=1', '-test.timeout=10m', filter],
     required,
     {
-      cwd: resolve(import.meta.dirname, '../native/mygo/internal/biz')
+      cwd: resolve(import.meta.dirname, '../native/mygo', pkg)
     }
   );
 }
