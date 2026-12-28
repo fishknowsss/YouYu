@@ -1,3 +1,4 @@
+import { scrollViewport } from '../../desktop/scrollbar';
 import { useEffect, useRef, useState } from 'react';
 import { regionEntries, isStrategyGroupName } from '../../../shared/regionCatalog';
 import type { AppSettingsInput, AppSnapshot, DelayTestTarget, DelayTestTimeoutMs } from '../../../shared/ipc';
@@ -140,7 +141,7 @@ export function AdvancedTab({ snapshot, busy, message, onSave }: AdvancedTabProp
 
   const { snifferEnabled, dnsSystemFallback = false } = snapshot.features;
   return (
-    <div className="settings-tab-stack settings-advanced-tab">
+    <div ref={scrollViewport} className="settings-tab-stack settings-advanced-tab">
       <div className="settings-group">
         <RoutingOptions snapshot={snapshot} busy={busy} onSave={onSave} />
       </div>

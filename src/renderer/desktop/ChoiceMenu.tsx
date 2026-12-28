@@ -1,3 +1,4 @@
+import { useScrollRef } from './scrollbar';
 import { NodeNameWithFlag } from '../components/FlagIcon';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 
@@ -21,6 +22,7 @@ export function ChoiceMenu({ label, value, options, disabled, className = 'route
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const choicesScroll = useScrollRef(list);
   const search = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -194,7 +196,7 @@ export function ChoiceMenu({ label, value, options, disabled, className = 'route
             />
           )}
           <div
-            ref={list}
+            ref={choicesScroll}
             role="listbox"
             tabIndex={-1}
             id={id}

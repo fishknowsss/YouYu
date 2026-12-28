@@ -1,3 +1,4 @@
+import { useScrollRef } from '../desktop/scrollbar';
 import { NodeBandwidth } from '../desktop/NodeBandwidth';
 import { findFastestNodeName, isStrategyGroupNode, type NodeLayout } from '../desktop/NodeControls';
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -63,6 +64,7 @@ function useListPosition(layout: NodeLayout, mounted = true) {
 export function NodeList(props: NodeListProps) {
   const { nodes, layout = 'list', emptyText = '先更新订阅' } = props;
   const list = useListPosition(layout, nodes.length > 0 && nodes.length <= NODE_WINDOW_THRESHOLD);
+  const listScroll = useScrollRef(list);
   const candidates = props.fastestCandidates ?? nodes;
   const fastest = useMemo(() => findFastestNodeName(candidates), [candidates]);
   if (!nodes.length) return <div className="empty">{emptyText}</div>;
@@ -86,7 +88,7 @@ export function NodeList(props: NodeListProps) {
     return <WindowedNodes nodes={nodes} layout={layout} row={row} />;
   }
   return (
-    <div ref={list} className={`node-list${layout === 'grid' ? ' is-grid' : ''}`} role="list" aria-label="节点">
+    <div ref={listScroll} className={`node-list${layout === 'grid' ? ' is-grid' : ''}`} role="list" aria-label="节点">
       {nodes.map(row)}
     </div>
   );
@@ -102,6 +104,7 @@ function WindowedNodes({
   row: (node: ProxyNode, index: number) => ReactNode;
 }) {
   const list = useListPosition(layout);
+  const listScroll = useScrollRef(list);
   const isGrid = layout === 'grid';
   const rowHeight = isGrid ? GRID_ROW_HEIGHT : LIST_ROW_HEIGHT;
   const gap = NODE_GAP;
@@ -184,7 +187,7 @@ function WindowedNodes({
 
   return (
     <div
-      ref={list}
+      ref={listScroll}
       className={isGrid ? 'node-list is-grid windowed' : 'node-list windowed'}
       style={isGrid ? ({ '--node-grid-cols': columns } as CSSProperties) : undefined}
       role="list"

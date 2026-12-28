@@ -1,3 +1,4 @@
+import { useScrollRef } from '../../desktop/scrollbar';
 import { ChoiceMenu } from '../../desktop/ChoiceMenu';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AppSnapshot, KernelLogEntry, KernelLogLevel, RuleMatchResult, RuntimeEvent } from '../../../shared/ipc';
@@ -77,6 +78,7 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
   const [copyStatus, setCopyStatus] = useState('');
   const lastSeqRef = useRef(0);
   const logBoxRef = useRef<HTMLDivElement>(null);
+  const logScroll = useScrollRef(logBoxRef);
   const copyTimerRef = useRef<number | undefined>(undefined);
 
   const levelQueue = useRef(Promise.resolve());
@@ -463,7 +465,7 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
               </div>
               <div
                 className="kernel-logs-viewer"
-                ref={logBoxRef}
+                ref={logScroll}
                 tabIndex={0}
                 role="region"
                 aria-label={tab === 'runtime' ? '运行日志' : '内核实时日志'}

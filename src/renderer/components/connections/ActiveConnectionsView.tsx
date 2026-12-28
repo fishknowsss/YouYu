@@ -1,3 +1,4 @@
+import { scrollViewport, useScrollRef } from '../../desktop/scrollbar';
 import { ChoiceMenu } from '../../desktop/ChoiceMenu';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ActiveConnection, UserRule, UserRuleInput } from '../../../shared/ipc';
@@ -84,6 +85,7 @@ export function ActiveConnectionsView({
   }));
   const pressedButton = useRef<HTMLButtonElement | null>(null);
   const tableWrapRef = useRef<HTMLDivElement>(null);
+  const tableScroll = useScrollRef(tableWrapRef);
 
   const sortedConnections = useMemo(() => {
     if (!sortState) return visibleConnections;
@@ -384,7 +386,7 @@ export function ActiveConnectionsView({
         {sortAnnouncement}
       </div>
       <div
-        ref={tableWrapRef}
+        ref={tableScroll}
         className={`connections-table-wrap${windowed ? ' is-windowed' : ''}`}
         tabIndex={0}
         role="region"
@@ -542,7 +544,7 @@ function ConnectionDetailDialog({
             </button>
           </div>
 
-          <dl className="conn-detail-grid">
+          <dl ref={scrollViewport} className="conn-detail-grid">
             <div className="conn-detail-row">
               <dt>完整目标</dt>
               <dd>

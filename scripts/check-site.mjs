@@ -30,7 +30,7 @@ export async function checkSite(cdp, origin, waitForDemoReady) {
       x,
       y,
       buttons,
-      button: type === 'mouseMoved' ? 'none' : 'left',
+      button: type === 'mouseMoved' && !buttons ? 'none' : 'left',
       clickCount: type === 'mouseMoved' ? 0 : 1
     });
   const key = async (key, windowsVirtualKeyCode) => {
@@ -98,19 +98,33 @@ export async function checkSite(cdp, origin, waitForDemoReady) {
       view.append(extra);
       view.scrollTop = 32;
       const frame = view.getBoundingClientRect(), after = table.getBoundingClientRect();
-      const width = getComputedStyle(view,'::-webkit-scrollbar').width;
-      const result = { width, scrolled: view.scrollTop, shift: after.x - before.x, resize: after.width - before.width,
+      return { scrolled: view.scrollTop, shift: after.x - before.x, resize: after.width - before.width,
         left: after.left-frame.left, right: frame.right-after.right };
-      view.scrollTop = 0;
-      extra.remove();
-      return result;
     })()`);
-    assert.equal(scroll.width, '8px');
     assert.equal(scroll.scrolled, 32);
     assert.equal(scroll.shift, 0);
     assert.equal(scroll.resize, 0);
-    assert.equal(scroll.left, scroll.right);
-    assert.ok(scroll.right <= 8);
+    assert.equal(scroll.left, 0);
+    assert.equal(scroll.right, 0);
+    const view = 'document.querySelector(".connections-table-wrap")';
+    const rail = view + '.nextElementSibling';
+    const thumb = rail + '.firstElementChild';
+    const opacity = 'Number(getComputedStyle(' + thumb + ', "::before").opacity)';
+    await wait(rail + '?.offsetHeight > 0');
+    await mouse('mouseMoved', 450, 220);
+    assert.equal(await evaluate(opacity), 0);
+    const handle = await evaluate(thumb + '.getBoundingClientRect().toJSON()');
+    const cx = handle.x + handle.width / 2;
+    const cy = handle.y + handle.height / 2;
+    await mouse('mouseMoved', cx, cy);
+    await wait(opacity + ' > 0.5');
+    await mouse('mousePressed', cx, cy, 1);
+    await mouse('mouseMoved', cx - 45, cy + 50, 1);
+    await mouse('mouseReleased', cx - 45, cy + 50);
+    await wait(view + '.scrollTop > 32');
+    await wait(opacity + ' === 0');
+    await evaluate(view + '.lastElementChild.remove()');
+    await wait(rail + '.hidden');
   }
   await visit('/demo/index.html?mode=easy');
   await waitForDemoReady(cdp, { mode: 'easy' });

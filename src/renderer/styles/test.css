@@ -141,7 +141,6 @@
 .route-test-body,
 .route-test-head {
   overflow: hidden;
-  scrollbar-gutter: stable both-edges;
 }
 .route-test-body.is-filtered {
   overflow: auto;

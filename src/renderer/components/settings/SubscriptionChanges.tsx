@@ -1,3 +1,4 @@
+import { scrollViewport } from '../../desktop/scrollbar';
 import { useId, useRef, useState } from 'react';
 import type { SubscriptionDiff } from '../../../shared/ipc';
 import { useModalDialog } from '../../utils/dialogLightDismiss';
@@ -35,7 +36,7 @@ export function SubscriptionChanges({
               </h2>
               {diff.updatedAt && <p className="settings-modal-subtitle">{new Date(diff.updatedAt).toLocaleString()}</p>}
             </div>
-            <div className="settings-modal-list">
+            <div ref={scrollViewport} className="settings-modal-list">
               {diff.pending ? (
                 <div className="settings-modal-row settings-confirm-body">
                   本地修改尚未通过验证，离线列表仍显示上次验证成功的节点。

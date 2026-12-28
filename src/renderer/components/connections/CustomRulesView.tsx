@@ -1,3 +1,4 @@
+import { scrollViewport } from '../../desktop/scrollbar';
 import { ChoiceMenu } from '../../desktop/ChoiceMenu';
 import { useId, useRef, useState } from 'react';
 import type { UserRule, UserRuleAction, UserRuleInput, UserRuleType } from '../../../shared/ipc';
@@ -148,6 +149,7 @@ export function CustomRulesView({
         </div>
       ) : (
         <div
+          ref={scrollViewport}
           className="connections-table-wrap connections-rules-table-wrap"
           tabIndex={0}
           role="region"

@@ -498,10 +498,10 @@
   container-type: size;
   position: relative;
   display: grid;
-  --map-ocean: #edf1fb;
-  --map-land: #faf9fe;
-  --map-land-stroke: #c9cfe4;
-  --map-graticule: rgb(76 101 137 / 10%);
+  --map-ocean: #e5f1fa;
+  --map-land: #fafbf9;
+  --map-land-stroke: #bacfda;
+  --map-graticule: rgb(75 129 157 / 11%);
   --map-chip-bg: rgb(255 255 255 / 91%);
   --map-chip-border: rgb(35 50 72 / 12%);
 }
@@ -554,8 +554,8 @@
 .route-map-flow {
   stroke-width: 2.2;
 }
-.is-running .can-animate .route-map-flow {
-  opacity: 0.7;
+:is(.route-map-flow, .route-branch):has(+ .route-flights) {
+  opacity: 0.05;
 }
 .world-map-panel:is(.is-starting, .is-switching, .is-stopping) .route-map-flow {
   stroke-width: 1.8;
@@ -565,12 +565,8 @@
   stroke: var(--danger);
   stroke-dasharray: 0.04 0.04;
 }
-.world-map-plane-shape {
-  fill: var(--route-color, var(--accent-strong));
-  stroke: var(--map-ocean);
-  stroke-width: 2.5;
-  stroke-linejoin: round;
-  paint-order: stroke;
+.route-flights {
+  color: var(--route-color, var(--accent-strong));
 }
 .route-map-break,
 .route-pin-ring {
@@ -744,6 +740,12 @@ button.world-map-chip:hover {
   stroke: currentColor;
   stroke-width: 1.6;
   stroke-linejoin: round;
+}
+.sparkline-up {
+  stroke-dasharray: 4.2 3.4;
+}
+.telemetry-chart .is-up .sparkline-area {
+  opacity: 0.45;
 }
 .sparkline-tip {
   fill: currentColor;
@@ -931,10 +933,8 @@ button.world-map-chip:hover {
 }
 
 .runtime-subscription {
-  --sub-bar: #8bbcfb;
-  --sub-ink: #345f91;
-  --sub-bg: #eef6ff;
-  --sub-bd: #d7eaff;
+  --sub-bar: #63c6a7;
+  --sub-ink: #176954;
   height: 74px;
   grid-template-rows: 22px 1fr;
   align-items: center;
@@ -943,16 +943,12 @@ button.world-map-chip:hover {
   border-top: 1px solid var(--line);
 }
 .runtime-subscription.is-warning {
-  --sub-bar: #f7cf74;
-  --sub-ink: #805918;
-  --sub-bg: #fff9e7;
-  --sub-bd: #f9e9bc;
+  --sub-bar: #ffb473;
+  --sub-ink: #92511b;
 }
 .runtime-subscription.is-danger {
-  --sub-bar: #ff9793;
-  --sub-ink: #9a3e43;
-  --sub-bg: #fff2f0;
-  --sub-bd: #ffdcd7;
+  --sub-bar: #eb7693;
+  --sub-ink: #a8355c;
 }
 .runtime-subscription-head {
   height: 22px;
@@ -976,9 +972,9 @@ button.world-map-chip:hover {
   flex: none;
   height: 20px;
   padding: 0 7px;
-  border: 1px solid var(--sub-bd);
-  border-radius: var(--radius-pill);
-  background: var(--sub-bg);
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: color-mix(in oklab, var(--sub-bar) 16%, var(--panel));
   color: var(--sub-ink);
   line-height: 1;
   white-space: nowrap;
@@ -1011,11 +1007,11 @@ button.world-map-chip:hover {
   appearance: none;
   -webkit-appearance: none;
   width: 100%;
-  height: 8px;
-  border: 0 solid;
+  height: 7px;
+  border: 0;
   border-radius: var(--radius-full);
-  background: var(--mac-track-bg, var(--surface-raised));
-  box-shadow: inset 0 1px 2px rgb(20 16 30 / 6%);
+  --quota-fill: linear-gradient(95deg, color-mix(in oklab, var(--sub-bar) 68%, white), var(--sub-bar));
+  background: color-mix(in oklab, var(--ink) 7%, var(--panel));
   overflow: clip;
 }
 .runtime-subscription-progress::-webkit-progress-bar {
@@ -1023,12 +1019,12 @@ button.world-map-chip:hover {
   border-radius: var(--radius-full);
 }
 .runtime-subscription-progress::-webkit-progress-value {
-  background: var(--sub-bar);
+  background: var(--quota-fill);
   border-radius: var(--radius-full);
   transition: inline-size 240ms var(--ease-spring);
 }
 .runtime-subscription-progress::-moz-progress-bar {
-  background: var(--sub-bar);
+  background: var(--quota-fill);
   border-radius: var(--radius-full);
   transition: inline-size 240ms var(--ease-spring);
 }
@@ -1132,7 +1128,7 @@ button.world-map-chip:hover {
 .pro-popover-sheet.has-issue {
   border-color: color-mix(in oklab, var(--danger) 42%, var(--line-strong));
 }
-.pro-popover-sheet > :not(.mac-material) {
+.pro-popover-sheet > :not(.mac-material, .scroll-rail) {
   position: relative;
   z-index: 1;
 }
@@ -1381,33 +1377,24 @@ button.world-map-chip:hover {
 /* Dark tokens, motion & forced-colors */
 :where([data-theme='dark']) {
   & .runtime-subscription {
-    --sub-bar: #93c7ff;
-    --sub-ink: #c2dfff;
-    --sub-bg: #242f44;
-    --sub-bd: #3b5374;
+    --sub-bar: #6ed6b8;
+    --sub-ink: #a2ebd4;
     &.is-warning {
-      --sub-bar: #f8d680;
-      --sub-ink: #ffe3a3;
-      --sub-bg: #383022;
-      --sub-bd: #594a31;
+      --sub-bar: #ffb678;
+      --sub-ink: #ffcb9f;
     }
     &.is-danger {
-      --sub-bar: #ffa09d;
-      --sub-ink: #ffc6c0;
-      --sub-bg: #40282f;
-      --sub-bd: #69404a;
+      --sub-bar: #ff93b1;
+      --sub-ink: #ffb9ca;
     }
   }
   & .world-map-panel {
-    --map-ocean: #1b1b2b;
-    --map-land: #303448;
-    --map-land-stroke: #48516b;
-    --map-graticule: rgb(180 195 217 / 8%);
+    --map-ocean: #172432;
+    --map-land: #2d414d;
+    --map-land-stroke: #466374;
+    --map-graticule: rgb(203 218 232 / 8%);
     --map-chip-bg: rgb(31 28 42 / 93%);
     --map-chip-border: rgb(255 255 255 / 12%);
-  }
-  & .runtime-subscription-progress {
-    box-shadow: inset 0 1px 2px rgb(0 0 0 / 26%);
   }
   & .pro-popover-sheet {
     border-color: rgb(255 255 255 / 14%);
@@ -1550,16 +1537,16 @@ button.world-map-chip:hover {
   }
 }
 .route-0 {
-  --route-color: #137870;
+  --route-color: #aa593b;
 }
 .route-1 {
-  --route-color: #326bb1;
+  --route-color: #136d8b;
 }
 :where([data-theme='dark']) .route-0 {
-  --route-color: #7bdfc9;
+  --route-color: #ffb183;
 }
 :where([data-theme='dark']) .route-1 {
-  --route-color: #94c8ff;
+  --route-color: #79d4ef;
 }
 .map-secondary .route-branch {
   stroke-linecap: round;
@@ -1617,12 +1604,6 @@ button.world-map-chip:hover {
   border-top: 1px solid var(--route-color, var(--accent-strong));
   align-self: center;
 }
-.route-labels > div.route-0::before {
-  border-top-style: dashed;
-}
-.route-labels > div.route-1::before {
-  border-top-style: dotted;
-}
 .map-secondary .route-branch-core {
   fill: var(--panel);
   stroke: none;
@@ -1635,15 +1616,6 @@ button.world-map-chip:hover {
 }
 .map-coast + use {
   opacity: 0.95;
-}
-.plane-trail {
-  stroke: var(--route-color, var(--accent-strong));
-  stroke-linecap: round;
-  fill: none;
-}
-.plane-highlight {
-  fill: var(--panel);
-  opacity: 0.65;
 }
 .telemetry-unit {
   justify-self: start;

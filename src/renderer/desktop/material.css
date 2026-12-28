@@ -144,8 +144,7 @@ html:where([data-theme='dark']).youyu-desktop {
   --danger: #efa2bd;
   --danger-soft: #442838;
   --danger-soft-hover: #563045;
-  --scrollbar-thumb: #7c7292;
-  --scrollbar-thumb-hover: #9a8fb4;
+  --scrollbar-thumb: #c0a8f6;
   --mac-panel-surface: #252230;
   --mac-floating-surface: rgb(37 34 48 / 92%);
   --mac-floating-rim: inset 0 1px 0 rgb(255 255 255 / 8%), inset 0 0 0 1px rgb(255 255 255 / 5%);

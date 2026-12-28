@@ -1,3 +1,4 @@
+import { scrollViewport } from './desktop/scrollbar';
 import { useEffect, useRef, type ComponentType } from 'react';
 import { AppShell, type PageKey, type UsageMode } from './components/AppShell';
 import { BandwidthResults } from './desktop/NodeBandwidth';
@@ -186,7 +187,7 @@ function RepairDialog({ controller }: { controller: ReturnType<typeof useAppCont
           {title}
         </h1>
       </div>
-      <ul className="repair-checks">
+      <ul ref={scrollViewport} className="repair-checks">
         {report?.checks.map((text, i) => (
           <li key={i}>{text}</li>
         ))}

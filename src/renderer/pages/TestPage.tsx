@@ -1,3 +1,4 @@
+import { scrollViewport } from '../desktop/scrollbar';
 import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppSnapshot,
@@ -305,7 +306,11 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
               <span role="columnheader" aria-label="操作" />
             </div>
           </div>
-          <div className={`route-test-body${categoryFilter !== 'all' ? ' is-filtered' : ''}`} role="rowgroup">
+          <div
+            ref={categoryFilter === 'all' ? undefined : scrollViewport}
+            className={`route-test-body${categoryFilter !== 'all' ? ' is-filtered' : ''}`}
+            role="rowgroup"
+          >
             {rows.length === 0 ? (
               <div className="route-test-empty">
                 {categoryFilter === 'issues' ? '当前没有受限或失败站点' : '该分类下暂无站点'}

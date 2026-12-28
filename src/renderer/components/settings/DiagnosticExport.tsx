@@ -1,3 +1,4 @@
+import { scrollViewport } from '../../desktop/scrollbar';
 import { useId, useRef, useState } from 'react';
 import { useModalDialog } from '../../utils/dialogLightDismiss';
 import { getActionErrorMessage } from '../../appActions';
@@ -53,7 +54,7 @@ export function DiagnosticExport({
             <h1 id={title} className="settings-confirm-title">
               {recording ? '正在记录深度诊断' : '导出诊断'}
             </h1>
-            <div className="backup-form">
+            <div ref={scrollViewport} className="backup-form">
               {recording ? (
                 <p>复现问题后，点击「完成并导出」。详细记录最迟在 {new Date(until ?? 0).toLocaleTimeString()} 停止。</p>
               ) : (

@@ -1,3 +1,4 @@
+import { scrollViewport, useScrollRef } from '../../desktop/scrollbar';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ActiveConnection, AppSnapshot } from '../../../shared/ipc';
 import { toVisibleDiagnosticText } from '../../../shared/userFacingCopy';
@@ -98,6 +99,7 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
   const diagnosticsLogs = snapshot.diagnostics.logs;
   const logLines = useMemo(() => diagnosticsLogs.slice(-20).map(toVisibleDiagnosticText), [diagnosticsLogs]);
   const diagnosticsLogRef = useRef<HTMLDivElement>(null);
+  const logScroll = useScrollRef(diagnosticsLogRef);
   const followingDiagnosticsTailRef = useRef(true);
   const [followingDiagnosticsTail, setFollowingDiagnosticsTail] = useState(true);
   const diagnosticMessage =
@@ -342,7 +344,7 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
           </div>
         </div>
 
-        <div className="pro-popover-body popover-sheet-body pro-connections-body">
+        <div ref={scrollViewport} className="pro-popover-body popover-sheet-body pro-connections-body">
           {!running ? (
             <div className="pro-popover-empty">
               <p>代理未启动</p>
@@ -442,14 +444,14 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
           </div>
         </div>
 
-        <div className="pro-popover-body popover-sheet-body pro-diagnostics-body">
+        <div ref={scrollViewport} className="pro-popover-body popover-sheet-body pro-diagnostics-body">
           {diagnosticMessage && (
             <div className="diagnostics-status" aria-live="polite">
               <p className={diagnosticMessage.tone === 'error' ? 'diagnostics-error' : ''}>{diagnosticMessage.text}</p>
               {diagnosticMessage.detail && <span className="diagnostics-error-detail">{diagnosticMessage.detail}</span>}
             </div>
           )}
-          <div className="diagnostics-log" ref={diagnosticsLogRef} onScroll={updateDiagnosticsTailState}>
+          <div className="diagnostics-log" ref={logScroll} onScroll={updateDiagnosticsTailState}>
             {logLines.length ? (
               logLines.map((line, index) => <span key={`${index}-${line}`}>{line}</span>)
             ) : (

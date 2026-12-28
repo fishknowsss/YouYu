@@ -1,3 +1,4 @@
+import { scrollViewport } from '../../desktop/scrollbar';
 import { useId, useRef, useState } from 'react';
 import type { BackupPreview } from '../../../shared/ipc';
 import { getActionErrorMessage } from '../../appActions';
@@ -112,6 +113,7 @@ export function ConfigBackup({ busy, stopped, updating }: { busy: boolean; stopp
               />
             </div>
             <form
+              ref={scrollViewport}
               className="backup-form"
               onSubmit={(e) => {
                 e.preventDefault();

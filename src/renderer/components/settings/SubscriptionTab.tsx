@@ -1,3 +1,4 @@
+import { scrollViewport } from '../../desktop/scrollbar';
 import { classifySubscriptionURL, validLocalSubscriptionURL, validSubscriptionURL } from '../../../shared/subscription';
 import { useContext, useEffect, useRef, useState } from 'react';
 import type {
@@ -279,7 +280,7 @@ export function SubscriptionTab({
   return (
     <div className="settings-tab-stack settings-subscription-tab">
       {editor ? (
-        <form className="subscription-editor" onSubmit={(event) => void submitEditor(event)}>
+        <form ref={scrollViewport} className="subscription-editor" onSubmit={(event) => void submitEditor(event)}>
           <div className="subscription-editor-head">
             <strong>{editor.id ? '编辑订阅' : '新增订阅'}</strong>
             <SegmentedControl<SubscriptionEditorKind>
@@ -396,6 +397,7 @@ export function SubscriptionTab({
               <label className="field settings-subscription-field">
                 <span>节点链接</span>
                 <textarea
+                  ref={scrollViewport}
                   name="subscription-links"
                   rows={4}
                   spellCheck={false}
@@ -470,7 +472,7 @@ export function SubscriptionTab({
               <span>添加 URL 订阅或直接粘贴单节点链接后即可连接</span>
             </div>
           ) : (
-            <div className="subscription-list" role="list" aria-label="订阅列表">
+            <div ref={scrollViewport} className="subscription-list" role="list" aria-label="订阅列表">
               {profiles.map((profile) => {
                 const isActive = Boolean(activeProfileId && profile.id === activeProfileId);
                 const isConfirmingDelete = confirmingDeleteId === profile.id;

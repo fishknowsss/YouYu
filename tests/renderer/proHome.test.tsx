@@ -458,7 +458,17 @@ describe('WorldRouteMap adaptive zoom and proportional markers', () => {
       await tick(640);
       await tick(1080);
       const flights = container.querySelectorAll('.world-map-plane');
-      expect(flights).toHaveLength(3);
+      expect(flights).toHaveLength(6);
+      for (const pair of container.querySelectorAll('.route-flights')) {
+        const [outbound, inbound] = Array.from(pair.querySelectorAll('animateMotion'), (el) =>
+          el
+            .getAttribute('path')!
+            .match(/-?[\d.]+/g)!
+            .map(Number)
+        );
+        expect(inbound.slice(-2)).toEqual(outbound.slice(0, 2));
+        expect(inbound.slice(0, 2)).toEqual(outbound.slice(-2));
+      }
       await split();
       expect(container.querySelector('.world-map-plane')).toBe(flights[0]);
       hidden.mockReturnValue(true);

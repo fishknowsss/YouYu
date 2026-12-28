@@ -1,3 +1,4 @@
+import { scrollViewport } from '../desktop/scrollbar';
 import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { AppSnapshot, CurrentNodeHealth } from '../../shared/ipc';
 import type { RoutePhase } from './HomeNetworkOverview';
@@ -65,6 +66,10 @@ function buildArc(destination: GeoPoint, lane = 0, lower = false) {
   const d = `M${from.x} ${from.y}Q${cx} ${cy} ${to.x} ${to.y}`;
   return {
     d,
+    from,
+    to,
+    cx,
+    cy,
     length:
       (2 * Math.hypot(dx, dy)) / 3 + (Math.hypot(cx - from.x, cy - from.y) + Math.hypot(cx - to.x, cy - to.y)) / 3,
     mid: at(0.5),
@@ -72,49 +77,97 @@ function buildArc(destination: GeoPoint, lane = 0, lower = false) {
   };
 }
 
+const planeShape =
+  'M12 0 C11.7 -1.2 9.6 -1.55 7 -1.55 L3.7 -1.55 1.5 -4.5 1.5 -5.7 Q1.1 -6.5 .25 -6 L-3.6 -10.2 -5.4 -10.4 -2.45 -1.5 -8.1 -1.02 -10 -3.9 -11.5 -3.8 -10.55 0 -11.5 3.8 -10 3.9 -8.1 1.02 -2.45 1.5 -5.4 10.4 -3.6 10.2 .25 6 Q1.1 6.5 1.5 5.7 L1.5 4.5 3.7 1.55 7 1.55 C9.6 1.55 11.7 1.2 12 0Z';
+
 function Flight({ arc, scale, lane }: { arc: ReturnType<typeof buildArc>; scale: number; lane: number }) {
   const distance = arc.length / scale;
   if (distance < 21) return null;
-  const size = Math.min(lane ? 0.78 : 1, Math.max(0.56, distance / 54));
-  const seconds = Math.min(11, 3.6 + distance / 30 + lane * 0.25);
-  const timing = {
-    dur: seconds + 's',
-    begin: -seconds * [0.36, 0.61, 0.23][lane] + 's',
-    repeatCount: 'indefinite'
-  };
-  const trail = Math.min(0.26, 42 / distance);
-  const times = '0;0.9;1';
+  const { from, to, cx, cy } = arc;
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  // Separate the two paths at cruising distance. Short routes share a single lane.
+  const split = distance >= 102;
+  const offset = split ? (19 * scale) / Math.hypot(dx, dy) : 0;
+  const duration = Math.min(9, 2.95 + distance / 39) * (split ? 1 : 2);
+  const phase = [0.38, 0.28, 0.11][lane];
+  const size = scale * 0.91 * Math.min(lane ? 0.74 : 0.98, Math.max(0.53, distance / 64));
+  const trail = Math.min(0.4, 30 / distance);
+  const times = split ? '0;.95;1' : '0;.46;1';
   return (
-    <g aria-hidden="true">
-      <animate {...timing} attributeName="opacity" values="0;1;1;0;0" keyTimes="0;.12;.77;.9;1" />
-      {[trail, trail * 0.54].map((length) => (
-        <path
-          key={length}
-          className="plane-trail"
-          d={arc.d}
-          pathLength={1}
-          strokeWidth={scale * (lane ? 2.2 : 3)}
-          strokeDasharray={length + ' 2'}
-          opacity={length === trail ? 0.34 : 0.68}
-        >
-          <animate
-            {...timing}
-            attributeName="stroke-dashoffset"
-            keyTimes={times}
-            values={[length, length - 1, length - 1].join(';')}
-          />
-        </path>
-      ))}
-      <g className="world-map-plane">
-        <animateMotion {...timing} path={arc.d} rotate="auto" calcMode="linear" keyPoints="0;1;1" keyTimes={times} />
-        <g transform={`scale(${scale * size})`}>
-          <path
-            className="world-map-plane-shape"
-            d="M10 0Q9 -1.65 6 -1.65L2 -1.65 -3.5 -9H-5.5L-3 -1.65 -7 -1.1 -9 -3.5H-10L-9 0 -10 3.5H-9L-7 1.1 -3 1.65 -5.5 9H-3.5L2 1.65 6 1.65Q9 1.65 10 0Z"
-          />
-          <path className="plane-highlight" d="M-6 0H7L5 -.65H-6Z" />
-        </g>
-      </g>
+    <g className="route-flights" aria-hidden="true">
+      {[false, true].map((inbound) => {
+        const a = inbound ? to : from;
+        const b = inbound ? from : to;
+        const shift = inbound ? -offset : offset;
+        const path = `M${a.x} ${a.y}Q${cx + dy * shift} ${cy - dx * shift} ${b.x} ${b.y}`;
+        const start = phase + (inbound ? (split ? 0.085 : 0.5) : 0);
+        const timing = { dur: duration + 's', begin: -duration * start + 's', repeatCount: 'indefinite' };
+        return (
+          <g key={inbound ? 'return' : 'outbound'}>
+            {(!inbound || split) && (
+              <path
+                d={path}
+                fill="none"
+                stroke="currentColor"
+                opacity={split ? 0.62 : 0.8}
+                strokeDasharray={inbound ? '2.4 3.75' : undefined}
+                strokeWidth="1.3"
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+            <g>
+              <animate
+                {...timing}
+                attributeName="opacity"
+                values="0;1;1;0;0"
+                keyTimes={split ? '0;.06;.87;.95;1' : '0;.075;.38;.46;1'}
+              />
+              <path
+                fill="none"
+                d={path}
+                pathLength="1"
+                stroke="currentColor"
+                strokeWidth={2.1 * scale}
+                strokeDasharray={trail + ' 2'}
+                strokeLinecap="round"
+                opacity=".7"
+              >
+                <animate
+                  {...timing}
+                  attributeName="stroke-dashoffset"
+                  values={`${trail};${trail - 1};${trail - 1}`}
+                  keyTimes={times}
+                />
+              </path>
+              <g className="world-map-plane">
+                <animateMotion
+                  {...timing}
+                  path={path}
+                  rotate="auto"
+                  calcMode="linear"
+                  keyTimes={times}
+                  keyPoints="0;1;1"
+                />
+                <g transform={`scale(${size})`}>
+                  <path d={planeShape} fill="rgb(25 31 69 / 18%)" transform="translate(-.8 2.2)" />
+                  <path
+                    className="world-map-plane-shape"
+                    d={planeShape}
+                    fill={inbound ? 'var(--panel)' : 'currentColor'}
+                    stroke={inbound ? 'currentColor' : 'var(--map-land)'}
+                    strokeWidth={inbound ? 1.35 : 2.4}
+                    strokeLinejoin="round"
+                    paintOrder={inbound ? 'normal' : 'stroke'}
+                  />
+                  <path d="M9 0 L2 -.3 -4 -8 -1 -1.2 -9 0Z" opacity=".56" fill={inbound ? 'currentColor' : 'white'} />
+                </g>
+              </g>
+            </g>
+          </g>
+        );
+      })}
     </g>
   );
 }
@@ -514,7 +567,13 @@ function RouteLegend({ lines }: { lines: RouteLabel[] }) {
       >
         {lines.length} 条线路
       </button>
-      <div className="route-labels" id={id} hidden={!visible} onMouseDown={(event) => event.preventDefault()}>
+      <div
+        ref={scrollViewport}
+        className="route-labels"
+        id={id}
+        hidden={!visible}
+        onMouseDown={(event) => event.preventDefault()}
+      >
         {lines.map(({ service, node, exit }, index) => (
           <div key={service} className={'route-' + (index - 1)}>
             <span>{service}</span>
