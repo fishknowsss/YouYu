@@ -108,19 +108,27 @@ switch (action) {
       );
       mkdirSync(join(native, '.cache'), { recursive: true });
       go('test', '-race', '-c', '-o', raceBinary, './internal/biz');
-      if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'update=passed\n');
     }
-    if (process.env.COLD === 'true') {
-      const app = (...tags) =>
-        run('go', ['build', ...tags, './...'], win ? { env: { ...process.env, CGO_ENABLED: '0' } } : {});
-      app();
-      if (lane === 'core') go('build', '-race', './...');
-      if (lane === 'window') app('-tags', 'youyucheck');
-      if (mac) {
-        const { buildPlatform } = await import('../native/mygo/product/platform-build.mjs');
-        buildPlatform(join(native, '.cache/youyu-platform'), true);
+    // Delta round trips use isolated fixtures and do not need the desktop or the kernel.
+    const delta =
+      lane === 'core' &&
+      goTest(['-race', './internal/delta'], ['TestContentRoundTrip', 'TestInstructionsCannotReadOutsideBase']);
+    try {
+      if (process.env.COLD === 'true') {
+        const app = (...tags) =>
+          run('go', ['build', ...tags, './...'], win ? { env: { ...process.env, CGO_ENABLED: '0' } } : {});
+        app();
+        if (lane === 'core') go('build', '-race', './...');
+        if (lane === 'window') app('-tags', 'youyucheck');
+        if (mac) {
+          const { buildPlatform } = await import('../native/mygo/product/platform-build.mjs');
+          buildPlatform(join(native, '.cache/youyu-platform'), true);
+        }
       }
+    } finally {
+      await delta;
     }
+    if (lane === 'core' && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'race=passed\n');
     break;
   }
   case 'core':
@@ -285,17 +293,23 @@ switch (action) {
       break;
     }
     if (action === 'ci-race') {
-      const packages = run('go', ['list', '-race', './internal/update', './internal/biz', './...'], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'inherit']
-      })
+      const packages = run(
+        'go',
+        ['list', '-race', './internal/update', './internal/biz', './internal/delta', './...'],
+        {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'inherit']
+        }
+      )
         .trim()
         .split(/\s+/);
       const update = packages.shift();
       if (!update.endsWith('/internal/update') || !packages.length) throw new Error('竞态测试包清单异常');
-      if (process.env.YOUYU_UPDATE_RESULT === 'passed') {
+      if (process.env.YOUYU_EARLY_RACE === 'passed') {
         const biz = packages.shift();
-        if (!biz?.endsWith('/internal/biz') || !packages.length) throw new Error('缺少业务竞态测试包');
+        const delta = packages.shift();
+        if (!biz?.endsWith('/internal/biz') || !delta?.endsWith('/internal/delta') || !packages.length)
+          throw new Error('缺少业务竞态测试包');
         const recovery = '^TestLiveReleaseRecovery$';
         await Promise.all([
           bizRace(raceBinary, '-test.run=' + recovery, ['TestLiveReleaseRecovery']),

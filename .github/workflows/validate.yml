@@ -308,7 +308,7 @@ jobs:
       - name: Race, tagged tests, payload and native lifecycle
         if: matrix.lane == 'core'
         env:
-          YOUYU_UPDATE_RESULT: ${{ steps.prepare.outputs.update }}
+          YOUYU_EARLY_RACE: ${{ steps.prepare.outputs.race }}
         run: node scripts/verify-local.mjs --ci-core
       - name: Window, recovery and hibernation
         if: matrix.lane == 'window'

@@ -114,8 +114,10 @@ if (ciRuntime) {
   const token = env.GH_TOKEN;
   delete env.GH_TOKEN;
   taskFactories.push(desktop('core', { GH_TOKEN: token }));
-  // These standard packages are needed by the source archiver before the main Go build.
-  taskFactories.push(() => runTask('archive', 'go', ['-C', 'native/mygo', 'build', 'archive/tar', 'compress/gzip']));
+  // Compile the archiver and TLS dependencies during the network preflight.
+  taskFactories.push(() =>
+    runTask('archive', 'go', ['-C', 'native/mygo', 'build', 'archive/tar', 'compress/gzip', 'crypto/tls', 'net/http'])
+  );
   for (const dir of ['resources/mihomo/deps', 'native/mygo', 'resources/mihomo/deps/test'])
     taskFactories.push(() => runTask(dir, 'go', ['-C', dir, 'mod', 'download']));
 } else if (ciCore) {
