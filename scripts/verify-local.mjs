@@ -222,7 +222,8 @@ if (ciRuntime) {
   }
 }
 
-const results = await runPool(taskFactories, ci);
+// Keep delta downloads and replay out of the fresh WebView2 installation handshake.
+const results = await runPool(taskFactories, ci, ciDist && win ? 1 : undefined);
 const totalMs = performance.now() - startedAll;
 
 for (const item of results.sort((a, b) => b.ms - a.ms)) {

@@ -237,10 +237,10 @@ jobs:
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
 
-      - name: Cold renderer startup on Windows
-        if: matrix.lane == 'window' && runner.os == 'Windows'
+      - name: Read WebView2 ahead of isolated Windows startup
+        if: runner.os == 'Windows' && (matrix.lane == 'window' || matrix.lane == 'dist')
         run: |
-          # Read the installed WebView2 binaries during Vitest. No browser or profile is started.
+          # Only read installed files. Each test still starts with a new profile.
           $prefetch = Start-ThreadJob {
             $root = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application"
             foreach ($file in Get-ChildItem "$root\*\msedge.dll", "$root\*\msedgewebview2.exe" -File -ErrorAction SilentlyContinue) {
@@ -249,8 +249,10 @@ jobs:
               Write-Output "Read $($file.Name) $($file.Length) bytes"
             }
           }
-          npx --no-install vitest run --no-cache --config scripts/vitest.config.ts tests/renderer/appBehavior.test.tsx tests/renderer/appLifecycle.test.tsx
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:LANE -eq 'window') {
+            npx --no-install vitest run --no-cache --config scripts/vitest.config.ts tests/renderer/appBehavior.test.tsx tests/renderer/appLifecycle.test.tsx
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           Receive-Job $prefetch -Wait -AutoRemoveJob
       - name: Check native sources while the kernel compiles
         if: matrix.lane == 'dist' && inputs.cold
