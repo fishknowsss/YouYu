@@ -11,3 +11,4 @@
 | 2.4.13 的预部署与正式入口核对 | [82444c06d](https://github.com/fishknowsss/YouYu/tree/82444c06d10685154727e8cba9d137e0f33272e9/.github) | 1 |
 | Windows 主窗退出、托盘和共享 WebView2 的占用 | [646137773](https://github.com/fishknowsss/YouYu/tree/646137773a51bc6de76a81b99f7cef21d08a8918/.github) | 7 |
 | 2.4.11 的升级、文件占用和卸载时序 | [21dae30b2](https://github.com/fishknowsss/YouYu/tree/21dae30b2697b6c345242c43146958ac8486d11b/.github) | 7 |
+| 2.4.12 的旧助手清理、升级和降权安装 | [edfc5415b](https://github.com/fishknowsss/YouYu/tree/edfc5415b4aff83123b047fa22e865d3c71f4697/.github) | 3 |
