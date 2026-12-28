@@ -1,0 +1,71 @@
+name: Inspect historical Windows uninstall artifacts
+on:
+  push:
+    branches: [fix/legacy2411]
+permissions:
+  contents: read
+jobs:
+  history:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-2022]
+        route: [full, delta]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 14
+    env:
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+      GOFLAGS: -trimpath
+      ROUTE: ${{ matrix.route }}
+      REAL_CASE: ${{ matrix.os == 'windows-latest' && 'helper' || 'dir' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: native/mygo/go.sum
+      - name: Check three pinned public installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(gh api repos/fishknowsss/YouYu/releases/latest --jq .tag_name)" = v2.4.11
+          for v in 2.4.9 2.4.10 2.4.11;do
+            gh release download "v$v" --pattern "YouYu-$v-x64.exe" --dir release
+          done
+          echo '8825554bd90a149403fe6cace345fa763e8e01e8344606427e5ce0e2f06f437a  release/YouYu-2.4.9-x64.exe' | sha256sum -c -
+          echo '83157526e23bede837159cf8d50d8421a953614b6bc2d8ec3d3ac83e260a2ebd  release/YouYu-2.4.10-x64.exe' | sha256sum -c -
+          echo '84e1625fbffb67b9770066dd6db697e8b90891132c43338641ae53ca5beb07e4  release/YouYu-2.4.11-x64.exe' | sha256sum -c -
+      - name: Build observation driver only
+        shell: bash
+        run: |
+          set -eu
+          cp .github/legacy2411/update.mjs release/
+          cp .github/legacy2411/probe.go native/mygo/internal/install/legacy_probe_windows_test.go
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('scripts/desktop-ci_windows.go')
+          s=p.read_text()
+          k='cmd := exec.Command("node", "../../scripts/desktop.mjs", os.Args[1])'
+          assert s.count(k)==1
+          p.write_text(s.replace(k,'cmd := exec.Command("./observe.exe", "-test.v", "-test.timeout=8m", "-test.run=^TestLegacyResidue$")'))
+          PY
+          cd native/mygo
+          go test -c -o observe.exe ./internal/install
+      - name: Exercise real uninstaller, installation, launch and removal
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\release"
+          cd native\mygo
+          go run ../../scripts/desktop-ci_windows.go install
