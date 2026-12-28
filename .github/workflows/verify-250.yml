@@ -7,6 +7,67 @@ permissions:
   contents: read
 
 jobs:
+  windows-first-launch:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+      GOFLAGS: -trimpath
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: c54a6b907364016d2a0d3e05de98d20af28b945e
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: native/mygo/go.sum
+      - name: Verify the official 2.5.0 package before extracting its expected application
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          gh release download v2.5.0 --dir release
+          npm run release:verify
+          go -C native/mygo mod download
+          python3 -X utf8 - <<'PYTHON'
+          import tarfile, subprocess
+          subprocess.run(['node','--input-type=module','-e',"""
+            import {readFileSync,writeFileSync} from 'node:fs';
+            import {zstdDecompressSync} from 'node:zlib';
+            const b=readFileSync('release/YouYu-2.5.0-x64.exe');
+            const m=Buffer.from('YouYuWinZstd1'+String.fromCharCode(10));let found=false;
+            for(let i=b.indexOf(m);i>=0;i=b.indexOf(m,i+1)){
+              const pos=i+m.length;
+              if(b.readUInt32LE(pos+8)!==0xfd2fb528)continue;
+              const size=b.readUInt32LE(pos),raw=b.readUInt32LE(pos+4);
+              const result=zstdDecompressSync(b.subarray(pos+8,pos+8+size),{maxOutputLength:raw});
+              if(found||result.length!==raw)throw Error('invalid payload');
+              writeFileSync('signed.tar',result);found=true;
+            }
+            if(!found)throw Error('missing payload');
+          """],check=True)
+          with tarfile.open('signed.tar',mode='r:') as tar:
+              assert all(m.isfile() for m in tar)
+              tar.extractall('native/mygo/.cache/windows-release', filter='data')
+          PYTHON
+      - name: Cold Windows launch with the stock installer and stock tests
+        shell: cmd
+        run: |
+          if not exist "%RUNNER_TEMP%\" exit /b 1
+          set "TMP=%RUNNER_TEMP%"
+          set "TEMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\release\YouYu-2.5.0-x64.exe"
+          if not exist "%YOUYU_TEST_SETUP%" exit /b 1
+          call npm run test:install
+
   desktop:
     strategy:
       fail-fast: false
