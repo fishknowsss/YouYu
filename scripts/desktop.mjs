@@ -144,8 +144,11 @@ switch (action) {
       }
     }
     await Promise.all(prepare);
-    if ((lane === 'product' && (win || process.env.YOUYU_FULL_CHECK === 'true')) || (mac && lane === 'window'))
-      go('test', '-c', '-o', productBinary, ...(mac ? macTestFlags : []), '.');
+    const productTest =
+      (lane === 'product' && (win || process.env.YOUYU_FULL_CHECK === 'true')) || (mac && lane === 'window');
+    if (productTest) go('test', '-c', '-o', productBinary, ...(mac ? macTestFlags : []), '.');
+    // Go builds this tool on demand. Resolve it once before launching parallel test binaries.
+    if (productTest || lane === 'core') go('tool', '-n', 'test2json');
     if (lane === 'core' && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'race=passed\n');
     break;
   }
