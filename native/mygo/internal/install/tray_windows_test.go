@@ -98,6 +98,12 @@ func TestWindowsStartupTray(t *testing.T) {
 				return
 			}
 			if time.Now().After(until) {
+				thread, _ := windows.GetWindowThreadProcessId(w.owner, nil)
+				var state windows.GUIThreadInfo
+				state.Size = uint32(unsafe.Sizeof(state))
+				if thread != 0 && windows.GetGUIThreadInfo(thread, &state) == nil {
+					t.Logf("tray thread: active owner=%t, menu owner=%t, flags=%#x", state.Active == w.owner, state.MenuOwner == w.owner, state.Flags)
+				}
 				t.Fatalf("timed out waiting for %s", what)
 			}
 			time.Sleep(10 * time.Millisecond)
