@@ -118,7 +118,7 @@ if (ciRuntime) {
     taskFactories.push(() => runTask(dir, 'go', ['-C', dir, 'mod', 'download']));
 } else if (ciCore) {
   const built = { YOUYU_USE_BUILT: '1', YOUYU_TEST_VERBOSE: '1' };
-  taskFactories.push(desktop('ci-recovery', built), desktop('ci-race', built));
+  taskFactories.push(desktop('ci-race', built));
   if (!win) taskFactories.push(desktop('mac-install'));
   taskFactories.push(desktop('payload'));
   if (win) {
@@ -235,7 +235,7 @@ const totalMs = performance.now() - startedAll;
 if (
   ciCore &&
   results.every((item) => item.ok) &&
-  !results.some((item) => item.name === 'ci-recovery' && item.output.includes('--- PASS: TestLiveReleaseRecovery ('))
+  !results.some((item) => item.name === 'ci-race' && item.output.includes('--- PASS: TestLiveReleaseRecovery ('))
 )
   throw new Error('缺少独立回环恢复竞态测试的通过记录');
 
