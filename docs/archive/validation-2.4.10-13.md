@@ -9,3 +9,4 @@
 | 双端更新描述的首条连接、超时和恢复 | [d140e2dac](https://github.com/fishknowsss/YouYu/tree/d140e2dac4e7a1ce6dbc20b965c41e49f1a883dc/.github) | 3 |
 | 2.4.11 的旧目录和 Windows 更新界面 | [d9f992515](https://github.com/fishknowsss/YouYu/tree/d9f992515b2c467bf9651e8395412c0864ec7de7/.github) | 5 |
 | 2.4.13 的预部署与正式入口核对 | [82444c06d](https://github.com/fishknowsss/YouYu/tree/82444c06d10685154727e8cba9d137e0f33272e9/.github) | 1 |
+| Windows 主窗退出、托盘和共享 WebView2 的占用 | [646137773](https://github.com/fishknowsss/YouYu/tree/646137773a51bc6de76a81b99f7cef21d08a8918/.github) | 7 |
