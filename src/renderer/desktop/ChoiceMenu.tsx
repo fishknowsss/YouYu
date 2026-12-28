@@ -60,11 +60,11 @@ export function ChoiceMenu({ label, value, options, disabled, className = 'route
       const above = rect.top - 14;
       const upwards = below < Math.min(254, options.length * row + 12) && above > below;
       const max = Math.max(90, upwards ? above : below);
-      const width = Math.min(innerWidth - 20, Math.max(filterable ? 226 : 154, rect.width));
+      const width = Math.min(innerWidth - 20, rect.width);
       Object.assign(el.style, {
         width: width + 'px',
         maxHeight: max + 'px',
-        left: Math.max(10, Math.min(rect.right - width, innerWidth - width - 10)) + 'px',
+        left: Math.max(10, Math.min(rect.left, innerWidth - width - 10)) + 'px',
         top: upwards ? 'auto' : rect.bottom + 5 + 'px',
         bottom: upwards ? innerHeight - rect.top + 5 + 'px' : 'auto',
         transformOrigin: upwards ? 'bottom' : 'top'

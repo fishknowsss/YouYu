@@ -513,7 +513,7 @@
   background: radial-gradient(
     ellipse at 46% 35%,
     var(--map-ocean),
-    color-mix(in oklab, var(--map-ocean) 87%, var(--pro-down))
+    color-mix(in oklab, var(--map-ocean) 87%, var(--accent))
   );
   overflow: clip;
 }
@@ -544,7 +544,7 @@
   stop-color: var(--accent-strong);
 }
 .route-grad-end {
-  stop-color: var(--pro-down);
+  stop-color: var(--accent);
 }
 .route-map-track {
   stroke: var(--map-ocean);
@@ -553,6 +553,9 @@
 }
 .route-map-flow {
   stroke-width: 2.2;
+}
+.is-running .can-animate .route-map-flow {
+  opacity: 0.7;
 }
 .world-map-panel:is(.is-starting, .is-switching, .is-stopping) .route-map-flow {
   stroke-width: 1.8;
@@ -563,7 +566,7 @@
   stroke-dasharray: 0.04 0.04;
 }
 .world-map-plane-shape {
-  fill: var(--accent-strong);
+  fill: var(--route-color, var(--accent-strong));
   stroke: var(--map-ocean);
   stroke-width: 2.5;
   stroke-linejoin: round;
@@ -896,6 +899,7 @@ button.world-map-chip:hover {
 }
 
 .runtime-nodes-list {
+  margin-inline-start: -5px;
   display: grid;
   align-content: center;
   gap: 12px;
@@ -927,10 +931,10 @@ button.world-map-chip:hover {
 }
 
 .runtime-subscription {
-  --sub-bar: #82a6ee;
-  --sub-ink: #415f9a;
-  --sub-bg: #eff4ff;
-  --sub-bd: #d8e5ff;
+  --sub-bar: #8bbcfb;
+  --sub-ink: #345f91;
+  --sub-bg: #eef6ff;
+  --sub-bd: #d7eaff;
   height: 74px;
   grid-template-rows: 22px 1fr;
   align-items: center;
@@ -939,16 +943,16 @@ button.world-map-chip:hover {
   border-top: 1px solid var(--line);
 }
 .runtime-subscription.is-warning {
-  --sub-bar: #eec16c;
-  --sub-ink: #845812;
-  --sub-bg: #fff7df;
-  --sub-bd: #f4e5b9;
+  --sub-bar: #f7cf74;
+  --sub-ink: #805918;
+  --sub-bg: #fff9e7;
+  --sub-bd: #f9e9bc;
 }
 .runtime-subscription.is-danger {
-  --sub-bar: #f3869a;
-  --sub-ink: #a13556;
-  --sub-bg: #fff0f4;
-  --sub-bd: #fcd7df;
+  --sub-bar: #ff9793;
+  --sub-ink: #9a3e43;
+  --sub-bg: #fff2f0;
+  --sub-bd: #ffdcd7;
 }
 .runtime-subscription-head {
   height: 22px;
@@ -1377,21 +1381,21 @@ button.world-map-chip:hover {
 /* Dark tokens, motion & forced-colors */
 :where([data-theme='dark']) {
   & .runtime-subscription {
-    --sub-bar: #9bbafa;
-    --sub-ink: #c0d5ff;
-    --sub-bg: #282f48;
-    --sub-bd: #445477;
+    --sub-bar: #93c7ff;
+    --sub-ink: #c2dfff;
+    --sub-bg: #242f44;
+    --sub-bd: #3b5374;
     &.is-warning {
-      --sub-bar: #f3cc82;
-      --sub-ink: #f9da9e;
-      --sub-bg: #3e3527;
-      --sub-bd: #5e5038;
+      --sub-bar: #f8d680;
+      --sub-ink: #ffe3a3;
+      --sub-bg: #383022;
+      --sub-bd: #594a31;
     }
     &.is-danger {
-      --sub-bar: #f399ab;
-      --sub-ink: #ffc3cf;
-      --sub-bg: #432937;
-      --sub-bd: #643e51;
+      --sub-bar: #ffa09d;
+      --sub-ink: #ffc6c0;
+      --sub-bg: #40282f;
+      --sub-bd: #69404a;
     }
   }
   & .world-map-panel {
@@ -1546,23 +1550,26 @@ button.world-map-chip:hover {
   }
 }
 .route-0 {
-  --route-color: var(--pro-up-ink);
+  --route-color: #137870;
 }
 .route-1 {
-  --route-color: #266b96;
+  --route-color: #326bb1;
+}
+:where([data-theme='dark']) .route-0 {
+  --route-color: #7bdfc9;
 }
 :where([data-theme='dark']) .route-1 {
-  --route-color: #89d5ee;
+  --route-color: #94c8ff;
 }
 .map-secondary .route-branch {
   stroke-linecap: round;
   fill: none;
   stroke: var(--route-color);
   stroke-width: 1.5;
-  stroke-dasharray: 4 3.5;
+  stroke-dasharray: 4.5 3;
 }
 .map-secondary.route-1 .route-branch {
-  stroke-dasharray: 1 3.5;
+  stroke-dasharray: 1.2 3.2;
 }
 .map-secondary circle {
   fill: var(--route-color);
@@ -1630,10 +1637,9 @@ button.world-map-chip:hover {
   opacity: 0.95;
 }
 .plane-trail {
-  stroke: var(--accent-strong);
+  stroke: var(--route-color, var(--accent-strong));
   stroke-linecap: round;
-  stroke-width: 1.2;
-  opacity: 0.38;
+  fill: none;
 }
 .plane-highlight {
   fill: var(--panel);

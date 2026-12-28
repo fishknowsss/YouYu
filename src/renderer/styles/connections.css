@@ -186,7 +186,7 @@
   grid-template-rows: auto minmax(0, 1fr);
 }
 .connections-rule-composer > p {
-  padding-inline-start: 122px;
+  padding-inline-start: calc(var(--rule-type-width) + 8px);
   overflow-wrap: anywhere;
 }
 .connections-rule-hint {
@@ -195,13 +195,14 @@
   line-height: 16px;
 }
 .connections-rule-composer {
+  --rule-type-width: 120px;
   gap: 5px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
 .connections-rule-form-row {
-  grid-template-columns: 114px minmax(0, 1fr) auto auto;
+  grid-template-columns: var(--rule-type-width) minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
 }
@@ -288,7 +289,7 @@
 .connections-table-wrap {
   overflow-x: auto;
 }
-.connections-table-wrap.is-windowed {
+.connections-table-wrap:not(.connections-rules-table-wrap) {
   overflow-anchor: none;
 }
 .connections-table {
@@ -587,6 +588,7 @@
   flex-wrap: nowrap;
 }
 .conn-detail-row .conn-rule-scope .route-select {
+  width: 134px;
   flex: none;
 }
 .conn-detail-code {

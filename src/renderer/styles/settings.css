@@ -1171,7 +1171,8 @@
   text-overflow: ellipsis;
 }
 .kernel-logs-toolbar .route-select {
-  max-width: 130px;
+  width: 108px;
+  flex: none;
   font-size: 12px;
 }
 .kernel-log-msg summary {
@@ -1207,7 +1208,7 @@
     padding-block: 3px;
   }
   & .choice-trigger {
-    width: 190px;
+    width: 210px;
   }
 }
 .settings-network-tab [aria-label='节点切换'] {
@@ -1303,7 +1304,7 @@
     justify-content: space-between;
     gap: 6px;
     border-radius: var(--radius-control);
-    padding-inline: 9px;
+    padding-inline: 7px;
     height: 32px;
     width: 100%;
     text-align: left;

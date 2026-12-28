@@ -433,7 +433,34 @@ describe('WorldRouteMap adaptive zoom and proportional markers', () => {
       await tick(620);
       expect(container.querySelector('.route-pin-dest text')?.textContent).toBe('DEU');
       expect(container.querySelector('.world-map-plane')).toBeTruthy();
-      await render('日本');
+      const split = () =>
+        act(async () =>
+          root?.render(
+            <WorldRouteMap
+              phase="running"
+              snapshot={{
+                ...base,
+                ruleProfile: 'ruleset',
+                currentNode: '日本 01',
+                network: {
+                  region: '日本',
+                  exits: [
+                    { service: 'GitHub 下载', node: '新加坡 01' },
+                    { service: 'AI 服务', node: '美国 01' },
+                    { service: '其他', node: '美国 01' }
+                  ]
+                }
+              }}
+            />
+          )
+        );
+      await split();
+      await tick(640);
+      await tick(1080);
+      const flights = container.querySelectorAll('.world-map-plane');
+      expect(flights).toHaveLength(3);
+      await split();
+      expect(container.querySelector('.world-map-plane')).toBe(flights[0]);
       hidden.mockReturnValue(true);
       await act(async () => {
         document.dispatchEvent(new Event('visibilitychange'));

@@ -2,6 +2,13 @@
 
 > 仅保留最近版本记录（2.4.11 及以后）。[2.4.10](docs/archive/LOG-2.4.10.md) 已归档。[2.4.9](docs/archive/LOG-2.4.9.md) 已归档。[2.4.8](docs/archive/LOG-2.4.8.md) 已归档。[2.4.7](docs/archive/LOG-2.4.7.md) 已归档。[2.4.6](docs/archive/LOG-2.4.6.md) 已归档。[2.4.5](docs/archive/LOG-2.4.5.md) 已归档。[2.4.3](docs/archive/LOG-2.4.3.md) 已归档。[2.4.2](docs/archive/LOG-2.4.2.md) 已归档。[2.4.1](docs/archive/LOG-2.4.1.md) 已归档。[2.4.0](docs/archive/LOG-2.4.0.md) 已归档。[2.3.10](docs/archive/LOG-2.3.10.md) 已归档。[2.3.9](docs/archive/LOG-2.3.9.md) 已归档。[2.3.8](docs/archive/LOG-2.3.8.md) 已归档。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-28，航线和交互对照（未发布）
+
+- 续接 `feature/design-tips` 的 `4907127`。主线和分流按距离、方向错开飞行，尾迹沿曲线消退，处理日本短航线和美国长航线重叠。地区不明、距离过短、窗口隐藏或减弱动态时不强行画飞机。套餐改用浅蓝、浅金、珊瑚红，「最常」「最长」左移 5 px。六个下拉菜单跟随按钮宽度。
+- 在 42 条示例连接中复现流量重新排序使滚动位置从 521 px 跳回顶部。普通活动连接与大列表一样关闭浏览器滚动锚定。修复后跨刷新、三组颜色与明暗切换均停在 521 px，主动筛选回顶。
+- 上一版整区悬停或焦点触发滚动条，双侧固定留槽也挤窄了内容。新滚动条与上下行颜色各三组选项只在离线 `output/YouYu-动效与配色对照-20261228-03.html` 比较，A 仅为预览初值，待选定再落到软件。保留本机 `output/review3/` 下的生成脚本与样式。与上一版对照均未入库，移除工作树前须另存。
+- Mac 实窗、无缓存十项、官网截图与交互检查通过。离线页面实测 4096 节点拖动、淡出、筛选、暂停和多航线切换，六处菜单在 Chromium 模拟 Windows 100%–200% 五档缩放均对齐。Windows 原生实窗与用户手感待验。
+
 # 2026-12-28，界面、日志与官网（未发布）
 
 - 沿用 `feature/design-tips`，在首轮 `52f435d` 上同步主干至 `02617aa`。参考 [Vibe Design Tips](https://vibedesign.tips/zh/) 的布局、选择和操作反馈建议。首轮列表改用分隔线、按钮常态加阴影和按下位移、设置去边框，用户反馈原卡片更好、网格和测量区更值得调整，已撤回这几处尝试。

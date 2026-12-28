@@ -33,7 +33,7 @@ const reference = { lon: 115.6, lat: 32.2 };
 const origin = projectGeo(reference);
 const originTitle = 'CHN 是固定参考起点，不代表设备位置';
 
-function buildArc(destination: GeoPoint, lane = 0) {
+function buildArc(destination: GeoPoint, lane = 0, lower = false) {
   const from = origin;
   const to = projectGeo(destination);
   const dx = to.x - from.x,
@@ -53,10 +53,10 @@ function buildArc(destination: GeoPoint, lane = 0) {
       Math.hypot(Math.cos(a) + Math.cos(b) * Math.cos(delta), Math.cos(b) * Math.sin(delta))
     ) / rad;
   const lift = Math.max(0, centerY - projectGeo({ lon: reference.lon, lat }).y);
-  const bend = lane === 1 ? 0.46 : lane === 2 ? -0.34 : 0.61;
+  const bend = lane === 1 ? 0.6 : lane === 2 ? -0.5 : 0.7;
   const cx = vertical ? centerX + (Math.sign(dx * dy) || 1) * Math.abs(dy) * bend : centerX;
-  const arcHeight = Math.max(Math.min(12, Math.abs(dx) * 0.27), 2 * lift);
-  const cy = vertical ? centerY : centerY - arcHeight * (lane === 2 ? 0.62 : lane === 1 ? 1.22 : 1);
+  const arcHeight = Math.max(Math.min(24, Math.abs(dx) * 0.49), 2 * lift);
+  const cy = vertical ? centerY : centerY - arcHeight * (lower ? -0.76 : 1);
   const at = (t: number) => ({
     x: from.x + 2 * t * (cx - from.x) + t * t * (from.x - 2 * cx + to.x),
     y: from.y + 2 * t * (cy - from.y) + t * t * (from.y - 2 * cy + to.y)
@@ -65,10 +65,58 @@ function buildArc(destination: GeoPoint, lane = 0) {
   const d = `M${from.x} ${from.y}Q${cx} ${cy} ${to.x} ${to.y}`;
   return {
     d,
-    returnPath: `${d}Q${cx} ${cy} ${from.x} ${from.y}`,
+    length:
+      (2 * Math.hypot(dx, dy)) / 3 + (Math.hypot(cx - from.x, cy - from.y) + Math.hypot(cx - to.x, cy - to.y)) / 3,
     mid: at(0.5),
     edge: at(extremum > 0 && extremum < 1 ? extremum : 0.5)
   };
+}
+
+function Flight({ arc, scale, lane }: { arc: ReturnType<typeof buildArc>; scale: number; lane: number }) {
+  const distance = arc.length / scale;
+  if (distance < 21) return null;
+  const size = Math.min(lane ? 0.78 : 1, Math.max(0.56, distance / 54));
+  const seconds = Math.min(11, 3.6 + distance / 30 + lane * 0.25);
+  const timing = {
+    dur: seconds + 's',
+    begin: -seconds * [0.36, 0.61, 0.23][lane] + 's',
+    repeatCount: 'indefinite'
+  };
+  const trail = Math.min(0.26, 42 / distance);
+  const times = '0;0.9;1';
+  return (
+    <g aria-hidden="true">
+      <animate {...timing} attributeName="opacity" values="0;1;1;0;0" keyTimes="0;.12;.77;.9;1" />
+      {[trail, trail * 0.54].map((length) => (
+        <path
+          key={length}
+          className="plane-trail"
+          d={arc.d}
+          pathLength={1}
+          strokeWidth={scale * (lane ? 2.2 : 3)}
+          strokeDasharray={length + ' 2'}
+          opacity={length === trail ? 0.34 : 0.68}
+        >
+          <animate
+            {...timing}
+            attributeName="stroke-dashoffset"
+            keyTimes={times}
+            values={[length, length - 1, length - 1].join(';')}
+          />
+        </path>
+      ))}
+      <g className="world-map-plane">
+        <animateMotion {...timing} path={arc.d} rotate="auto" calcMode="linear" keyPoints="0;1;1" keyTimes={times} />
+        <g transform={`scale(${scale * size})`}>
+          <path
+            className="world-map-plane-shape"
+            d="M10 0Q9 -1.65 6 -1.65L2 -1.65 -3.5 -9H-5.5L-3 -1.65 -7 -1.1 -9 -3.5H-10L-9 0 -10 3.5H-9L-7 1.1 -3 1.65 -5.5 9H-3.5L2 1.65 6 1.65Q9 1.65 10 0Z"
+          />
+          <path className="plane-highlight" d="M-6 0H7L5 -.65H-6Z" />
+        </g>
+      </g>
+    </g>
+  );
 }
 
 export function computeAdaptiveViewBox(
@@ -77,7 +125,8 @@ export function computeAdaptiveViewBox(
   edge: ProjectedPoint,
   active: boolean,
   aspect = DEFAULT_SIZE.width / DEFAULT_SIZE.height,
-  height = DEFAULT_SIZE.height
+  height = DEFAULT_SIZE.height,
+  top = 42
 ): MapViewBox {
   if (!active) return GLOBAL_VIEW_BOX;
   const minX = Math.min(from.x, to.x, edge.x);
@@ -85,7 +134,6 @@ export function computeAdaptiveViewBox(
   const minY = Math.min(from.y, to.y, edge.y);
   const maxY = Math.max(from.y, to.y, edge.y);
   // Reserve physical pixels for telemetry above, labels and IP below.
-  const top = 42;
   const bottom = 60;
   const w = Math.max(43, (maxX - minX) / 0.72, ((maxY - minY) * aspect * height) / Math.max(38, height - top - bottom));
   const h = w / aspect;
@@ -109,13 +157,17 @@ function useRouteMotion() {
   return motion;
 }
 
+function sameView(a: MapViewBox, b: MapViewBox) {
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
+
 function useAnimatedViewBox(target: MapViewBox, motion: boolean) {
   const [box, setBox] = useState(target);
   const frame = useRef(target);
   useEffect(() => {
     const from = frame.current;
-    if (from === target) return;
-    if (!motion || (from.x === target.x && from.y === target.y && from.w === target.w && from.h === target.h)) {
+    if (sameView(from, target)) return;
+    if (!motion) {
       frame.current = target;
       setBox(target);
       return;
@@ -163,12 +215,14 @@ function Pin({
   point,
   code,
   scale,
-  originPin = false
+  originPin = false,
+  offset = 0
 }: {
   point: ProjectedPoint;
   code: string;
   scale: number;
   originPin?: boolean;
+  offset?: number;
 }) {
   return (
     <g
@@ -182,7 +236,8 @@ function Pin({
       <text
         className="route-pin-code"
         textAnchor="middle"
-        y="22"
+        x={offset}
+        y={offset ? 25 : 22}
         transform={`scale(${scale})`}
         vectorEffect="non-scaling-stroke"
       >
@@ -231,8 +286,14 @@ const RouteCanvas = memo(function RouteCanvas({
   const route = useMemo(() => {
     if (!exit) return null;
     const to = projectGeo(exit.point);
-    return { to, arc: buildArc(exit.point) };
-  }, [exit]);
+    // Separate a short hop from a longer flight leaving on the same heading.
+    const dx = to.x - origin.x;
+    const lower = extras.some(({ to: other }) => {
+      const far = other.x - origin.x;
+      return far * dx > 0 && Math.abs(far) > 1.6 * Math.abs(dx) && Math.abs(other.y - origin.y) < Math.abs(far);
+    });
+    return { to, arc: buildArc(exit.point, 0, lower), offset: lower ? Math.sign(dx) * 8 : 0 };
+  }, [exit, extras]);
   const target = useMemo(() => {
     if (!active || (!route && !extras.length)) return GLOBAL_VIEW_BOX;
     const points = [
@@ -242,29 +303,45 @@ const RouteCanvas = memo(function RouteCanvas({
     ];
     const xs = points.map((p) => p.x),
       ys = points.map((p) => p.y);
-    return computeAdaptiveViewBox(
-      { x: Math.min(...xs), y: Math.min(...ys) },
-      { x: Math.max(...xs), y: Math.max(...ys) },
-      origin,
-      true,
-      size.width / size.height,
-      size.height
-    );
+    const fit = (top: number) =>
+      computeAdaptiveViewBox(
+        { x: Math.min(...xs), y: Math.min(...ys) },
+        { x: Math.max(...xs), y: Math.max(...ys) },
+        origin,
+        true,
+        size.width / size.height,
+        size.height,
+        top
+      );
+    if (extras.length) {
+      // A high arc can pass between the latency badge and the route legend.
+      const tight = fit(20);
+      const clear = points.every((p) => {
+        const x = ((p.x - tight.x) * size.width) / tight.w;
+        const y = ((p.y - tight.y) * size.height) / tight.h;
+        return y >= 42 || (x > 136 && x < size.width - 94);
+      });
+      if (clear) return tight;
+    }
+    return fit(42);
   }, [active, route, extras, size]);
   const box = useAnimatedViewBox(target, motion);
   const scale = Math.max(box.w / size.width, box.h / size.height);
   const visible = (p: ProjectedPoint) => {
     const x = (p.x - box.x - box.w / 2) / scale + size.width / 2;
     const y = (p.y - box.y - box.h / 2) / scale + size.height / 2;
-    return x >= 19 && x <= size.width - 19 && y >= 36 && y <= size.height - 54;
+    return (
+      x >= 19 &&
+      x <= size.width - 19 &&
+      y >= (extras.length && x > 136 && x < size.width - 94 ? 18 : 36) &&
+      y <= size.height - 54
+    );
   };
   const separated =
     route && (Math.abs(origin.x - route.to.x) > 36 * scale || Math.abs(origin.y - route.to.y) > 32 * scale);
   const showExit = route && (separated || extras.length > 0) && visible(route.to) && visible(route.arc.edge);
   const occupied = [origin, ...(route ? [route.to] : [])];
-  const distance = route ? Math.hypot(route.to.x - origin.x, route.to.y - origin.y) / scale : 0;
-  const planeScale = scale * Math.min(1, distance / 70);
-  const flying = phase === 'running' && motion && box === target;
+  const flying = phase === 'running' && motion && sameView(box, target);
   const secondary = extras.map(({ to, arc, service, node, exit, index: i }) => {
     const free = occupied.every(
       (point) => Math.abs(point.x - to.x) > 37 * scale || Math.abs(point.y - to.y) > 33 * scale
@@ -277,30 +354,7 @@ const RouteCanvas = memo(function RouteCanvas({
         </title>
         <path className="route-map-track" d={arc.d} vectorEffect="non-scaling-stroke" />
         <path className="route-branch" d={arc.d} vectorEffect="non-scaling-stroke" />
-        {flying && (
-          <g aria-hidden="true">
-            <animateMotion
-              path={arc.d}
-              dur={i ? '5.6s' : '4.7s'}
-              begin={i ? '-3s' : '-1s'}
-              rotate="auto"
-              repeatCount="indefinite"
-            />
-            <animate
-              attributeName="opacity"
-              values="0;1;1;0;0"
-              keyTimes="0;.1;.72;.84;1"
-              dur={i ? '5.6s' : '4.7s'}
-              begin={i ? '-3s' : '-1s'}
-              repeatCount="indefinite"
-            />
-            <g transform={`scale(${scale})`}>
-              <circle r="2.7" />
-              <circle cx="-5" r="1.8" opacity=".62" />
-              <circle cx="-9" r="1.2" opacity=".33" />
-            </g>
-          </g>
-        )}
+        {flying && <Flight arc={arc} scale={scale} lane={i + 1} />}
         <circle cx={to.x} cy={to.y} r={5 * scale} />
         <circle className="route-branch-core" cx={to.x} cy={to.y} r={2 * scale} />
         {free && (
@@ -386,44 +440,13 @@ const RouteCanvas = memo(function RouteCanvas({
                 <path d="M-2.6 -2.6 L2.6 2.6 M2.6 -2.6 L-2.6 2.6" />
               </g>
             )}
-            {flying && distance > 24 && (
-              <g key={route.arc.d} className="world-map-plane" aria-hidden="true">
-                <animateMotion
-                  path={route.arc.returnPath}
-                  dur="8.4s"
-                  repeatCount="indefinite"
-                  rotate="auto"
-                  calcMode="spline"
-                  keyPoints="0;0.5;0.5;1;1"
-                  keyTimes="0;0.43;0.5;0.93;1"
-                  keySplines="0.42 0 0.2 1;0 0 1 1;0.42 0 0.2 1;0 0 1 1"
-                />
-                <animate
-                  attributeName="opacity"
-                  dur="8.4s"
-                  repeatCount="indefinite"
-                  values="0;1;1;0;0;1;1;0;0"
-                  keyTimes={
-                    distance < 78 ? '0;0.13;0.27;0.4;0.5;0.63;0.77;0.9;1' : '0;0.07;0.36;0.43;0.5;0.57;0.86;0.93;1'
-                  }
-                />
-                <g transform={`scale(${planeScale})`}>
-                  <path
-                    className="plane-trail"
-                    d={distance < 78 ? 'M-9 -2.8h-5M-9 2.8h-5' : 'M-9 -2.8L-28 -2.8 M-9 2.8L-28 2.8'}
-                  />
-                  <path
-                    className="world-map-plane-shape"
-                    d="M10 0Q9 -1.65 6 -1.65L2 -1.65 -3.5 -9H-5.5L-3 -1.65 -7 -1.1 -9 -3.5H-10L-9 0 -10 3.5H-9L-7 1.1 -3 1.65 -5.5 9H-3.5L2 1.65 6 1.65Q9 1.65 10 0Z"
-                  />
-                  <path className="plane-highlight" d="M-6 0H7L5 -.65H-6Z" />
-                </g>
-              </g>
-            )}
+            {flying && <Flight key={route.arc.d} arc={route.arc} scale={scale} lane={0} />}
           </>
         )}
         <Pin point={origin} code="CHN" scale={scale} originPin />
-        {exit && route && showExit && <Pin point={route.to} code={separated ? exit.iso : ''} scale={scale} />}
+        {exit && route && showExit && (
+          <Pin point={route.to} code={separated ? exit.iso : ''} scale={scale} offset={route.offset} />
+        )}
       </svg>
       {lines.length > 0 && <RouteLegend lines={lines} />}
     </div>
