@@ -1342,6 +1342,9 @@ func (s *Service) applySettingsMutation(ctx context.Context, in AppSettingsInput
 	} else if plan.diff.refreshInterval {
 		s.triggerScheduleResetLocked()
 	}
+	if plan.wasRunning && plan.diff.networkChanged() {
+		s.signalUpdateReady()
+	}
 	if plan.diff.shouldNotifyDesktop() {
 		s.notifyDesktop()
 	}

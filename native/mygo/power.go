@@ -65,7 +65,13 @@ func (d *Desktop) onPowerEvent(event string) {
 			return DesktopReply{}, nil
 		})
 	case "prepareSleep", "resumeNetwork":
+		if event == "prepareSleep" {
+			updateChecks.sleep(true)
+		}
 		_, _ = service.call(ctx, event)
+		if event == "resumeNetwork" {
+			updateChecks.sleep(false)
+		}
 	}
 }
 

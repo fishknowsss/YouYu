@@ -32,6 +32,7 @@ type Options struct {
 	AppVersion           string
 	Update               func() AppUpdateSnapshot
 	OnSnapshot           func(AppSnapshot)
+	OnUpdateReady        func()
 	OnConnectivity       func(context.Context, ConnectivityProgress)
 	OnNodeTests          func(context.Context, NodeTestProgress)
 	GetOpenAtLogin       func() bool
@@ -101,11 +102,12 @@ type Service struct {
 	earlyCancels map[string]time.Time
 	nodeTests    map[string]*nodeTestRun // guarded by opsMu; empty key denotes the batch
 
-	subscriptionCancel *context.CancelFunc // only while fetching outside lifecycleMu
-	autoCancel         *context.CancelFunc // guarded by opsMu
-	selectionNoticeID  int
-	watchStop          context.CancelFunc // protected by opsMu
-	closeMu            sync.Mutex
+	subscriptionCancel        *context.CancelFunc // only while fetching outside lifecycleMu
+	autoCancel                *context.CancelFunc // guarded by opsMu
+	selectionNoticeID         int
+	watchStop                 context.CancelFunc // protected by opsMu
+	sessionWatch, updateWatch bool               // protected by opsMu
+	closeMu                   sync.Mutex
 
 	changeRevision atomic.Uint64
 	changes        chan struct{}

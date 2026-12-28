@@ -332,3 +332,41 @@ func sanitizeEvent(e *RuntimeEvent) {
 		}
 	}
 }
+
+type UpdateCheckTrace struct {
+	journal   *eventJournal
+	id, stage string
+	start     time.Time
+}
+
+func (s *Service) BeginUpdateCheck(stage string) *UpdateCheckTrace {
+	if s == nil || s.logs == nil || s.logs.journal == nil {
+		return nil
+	}
+	return &UpdateCheckTrace{journal: s.logs.journal, id: randomHex(8), stage: stage, start: time.Now()}
+}
+
+func (u *UpdateCheckTrace) Step(detail string) {
+	if u == nil {
+		return
+	}
+	u.journal.record(RuntimeEvent{ID: u.id, Category: "更新", Stage: u.stage, Message: detail, DurationMs: time.Since(u.start).Milliseconds()})
+}
+
+func (u *UpdateCheckTrace) Finish(err error, retry time.Duration) {
+	if u == nil {
+		return
+	}
+	e := RuntimeEvent{ID: u.id, Category: "更新", Stage: u.stage, Message: "已完成", Outcome: "成功", DurationMs: time.Since(u.start).Milliseconds()}
+	if errors.Is(err, context.Canceled) {
+		e.Message, e.Outcome = "已取消", "取消"
+	} else if err != nil {
+		e.Message, e.Level, e.Error, e.Outcome = "未完成", "warn", err.Error(), "失败"
+		if retry > 0 && retry < time.Minute {
+			e.Message = "网络恢复后即将重试"
+		} else if retry > 0 && retry < 24*time.Hour {
+			e.Message = fmt.Sprintf("将在 %d 分钟后重试", int(retry.Minutes()))
+		}
+	}
+	u.journal.record(e)
+}
