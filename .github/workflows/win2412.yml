@@ -1,5 +1,5 @@
 name: Test Windows 2412 in isolation
-run-name: Compare fresh files in the original and standard user contexts
+run-name: Windows installer, live menu, protected profile and contention
 on:
   push:
     branches: [fix/lab2412]
@@ -8,9 +8,18 @@ permissions:
 
 jobs:
   desktop:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, hold: helper, from: 2.4.11 }
+          - { os: windows-2022, hold: owner, from: 2.4.10 }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
+      FROM: ${{ matrix.from }}
+      REAL_CASE: ${{ matrix.hold }}
+      YOUYU_CLEANUP_BOUNDARY: 1
       GOTOOLCHAIN: local
       GOTELEMETRY: 'off'
       GOFLAGS: -trimpath
@@ -18,7 +27,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: 413319310523c681b0dc1f03ac29da2cb382ae7e
+          ref: a6cc27bb87215ab3355b3fb15d75181c707c1921
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
@@ -32,26 +41,67 @@ jobs:
         with:
           go-version: '1.27.5'
           cache-dependency-path: native/mygo/go.sum
-      - name: Observe our own temporary file and folder
+      - name: Build native distribution from the pinned candidate
+        shell: cmd
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if not "%RUNNER_ENVIRONMENT%"=="github-hosted" exit /b 1
+          for /f %%G in ('git rev-parse HEAD') do if not "%%G"=="a6cc27bb87215ab3355b3fb15d75181c707c1921" exit /b 1
+          where tar
+          call npm ci --prefer-offline --no-fund --no-audit || exit /b 1
+          go -C native/mygo mod download || exit /b 1
+          call npm run build:core || exit /b 1
+          call npm run validate:mihomo || exit /b 1
+          call npm run dist:desktop || exit /b 1
+      - name: Exact distribution acceptance before supplemental tests
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_SETUP=%GITHUB_WORKSPACE%\out\desktop\windows-x64\YouYu-2.4.12-x64.exe"
+          call npm run test:install
+      - name: Stage verified historical installers and independent test driver
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          cp driver/.github/lab/identity.go native/mygo/internal/install/identity_windows_test.go
+          for v in 2.4.9 2.4.10 2.4.11;do
+            gh release download "v$v" --pattern "YouYu-$v-x64.exe" --dir release
+          done
+          echo '8825554bd90a149403fe6cace345fa763e8e01e8344606427e5ce0e2f06f437a  release/YouYu-2.4.9-x64.exe' | sha256sum -c -
+          echo '83157526e23bede837159cf8d50d8421a953614b6bc2d8ec3d3ac83e260a2ebd  release/YouYu-2.4.10-x64.exe' | sha256sum -c -
+          echo '84e1625fbffb67b9770066dd6db697e8b90891132c43338641ae53ca5beb07e4  release/YouYu-2.4.11-x64.exe' | sha256sum -c -
+          cp out/desktop/windows-x64/YouYu-2.4.12-x64.exe release/
+          cp driver/.github/lab/real.go native/mygo/internal/install/real_probe_windows_test.go
+          cp driver/.github/lab/legacy.go native/mygo/internal/install/legacy_probe_windows_test.go
           python3 - <<'PY'
           from pathlib import Path
           p=Path('scripts/desktop-ci_windows.go')
           s=p.read_text()
           k='cmd := exec.Command("node", "../../scripts/desktop.mjs", os.Args[1])'
           assert s.count(k)==1
-          p.write_text(s.replace(k,'cmd := exec.Command("./observe.exe", "-test.v", "-test.run=^TestInspectTempOwner$")'))
+          p.write_text(s.replace(k,'cmd := exec.Command("./observe.exe", "-test.v", "-test.timeout=6m", "-test.run=^("+os.Getenv("ONLY")+")$")'))
           PY
           cd native/mygo
           go test -c -o observe.exe ./internal/install
-      - name: Observe both tokens
+      - name: Verify removal and profile safety with reduced privileges
         shell: cmd
         run: |
           set "TEMP=%RUNNER_TEMP%"
           set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\native\mygo\.cache\windows-release"
+          set "ONLY=TestRealUninstall|TestRetiringMappedImage|TestCleanup.*|TestSweepOnlyRetiredHelpers"
           cd native\mygo
-          observe.exe -test.v -test.run=^TestInspectTempOwner$ || exit /b 1
+          go run ../../scripts/desktop-ci_windows.go install
+      - name: Old real residue to new setup, startup, busy retry and graphical uninstall
+        if: ${{ !cancelled() }}
+        shell: cmd
+        run: |
+          set "TEMP=%RUNNER_TEMP%"
+          set "TMP=%RUNNER_TEMP%"
+          set "YOUYU_TEST_APP_DIR=%GITHUB_WORKSPACE%\release"
+          set "ONLY=TestLegacyResidue"
+          cd native\mygo
           go run ../../scripts/desktop-ci_windows.go install
