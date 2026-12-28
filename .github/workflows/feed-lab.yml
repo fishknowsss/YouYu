@@ -1,0 +1,51 @@
+name: Observe signed channel
+on:
+  push:
+    branches: [fix/investigate-feed2412]
+permissions:
+  contents: read
+jobs:
+  observe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+      GOTELEMETRY: 'off'
+      MEASURE_FEED: '1'
+      SAMPLES: '16'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Check unchanged production source and add temporary observers
+        shell: bash
+        run: |
+          set -eu
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD^)" = 63d443bc73dc44726281b1d4062a92e81f27d61f
+          git diff --exit-code HEAD^ HEAD -- native
+          for f in channel compare; do
+            cp ".github/measure/$f.go" "native/mygo/internal/update/diag_${f}_test.go"
+          done
+          go -C native/mygo test -count=1 -run '^Test(StrictUpdateWithBrokenProxy|ProxyOnlyChannel|FallbackOnCorrupt200SignatureAndTruncatedDownload|MirrorSubBudgetAndMidStreamStallFallback|DeadAndHangingLocalProxyFallbackToDirect)$' -v ./internal/update
+      - name: Measure ordinary signed checks without any application proxy
+        shell: bash
+        run: |
+          set -eu
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY https_proxy http_proxy all_proxy
+          go -C native/mygo test -count=1 -timeout=8m -run '^TestMeasureNative$' -v ./internal/update
+      - name: Compare joint failures with the stock and experimental policies
+        shell: bash
+        run: |
+          set -eu
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY https_proxy http_proxy all_proxy
+          go -C native/mygo test -count=1 -timeout=3m -run '^Test(RecoveryMatrix|ActualSecondConnection)$' -v ./internal/update
