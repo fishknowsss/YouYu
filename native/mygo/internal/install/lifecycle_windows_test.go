@@ -15,6 +15,7 @@ import (
 	"unsafe"
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/winapi"
 	"golang.org/x/sys/windows"
 )
 
@@ -488,7 +489,7 @@ func exitInstalledWindow(t *testing.T, app *exec.Cmd, started, mounted time.Time
 		}
 		target := closeTarget{pid: pid}
 		for until := time.Now().Add(2 * time.Second); target.window == 0 && time.Now().Before(until); {
-			if err = windows.EnumWindows(findTestWindow, unsafe.Pointer(&target)); err != nil {
+			if err = winapi.EnumWindows(findTestWindow, &target); err != nil {
 				return err
 			}
 			if target.window == 0 {

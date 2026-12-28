@@ -1,8 +1,10 @@
 package main
 
 import (
-	"golang.org/x/sys/windows"
 	"unsafe"
+
+	"github.com/fishknowsss/YouYu/native/mygo/internal/winapi"
+	"golang.org/x/sys/windows"
 )
 
 // Inspect only geometry and window attributes. Never read titles or process
@@ -55,7 +57,7 @@ func fullscreenOnPetDisplay(pet uintptr) bool {
 	shell, _, _ := getShellWindow.Call()
 	probe := coveringWindow{pet: pet, shell: shell, monitor: monitor, bounds: info.Bounds}
 	// EnumWindows returns zero on our intentional early exit.
-	_ = windows.EnumWindows(inspectCoveringWindow, unsafe.Pointer(&probe))
+	_ = winapi.EnumWindows(inspectCoveringWindow, &probe)
 	return probe.covered
 }
 

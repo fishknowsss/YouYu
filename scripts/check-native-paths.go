@@ -79,6 +79,10 @@ func main() {
 					}
 				}
 			case *ast.CallExpr:
+				if callee(x) == "golang.org/x/sys/windows.EnumWindows" && filepath.ToSlash(filepath.Dir(file)) != "internal/winapi" {
+					fmt.Fprintf(os.Stderr, "%s: use winapi.EnumWindows to pin callback state during stack growth\n", files.Position(x.Pos()))
+					failed = true
+				}
 				if strings.HasSuffix(file, "_test.go") {
 					continue
 				}

@@ -14,6 +14,7 @@ import (
 	"unsafe"
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/winapi"
 	"golang.org/x/sys/windows"
 )
 
@@ -137,7 +138,7 @@ func postLegacyQuit(normalPIDs []uint32) {
 	for _, pid := range normalPIDs {
 		pidSet[pid] = true
 		p := pid
-		_ = windows.EnumWindows(legacyClosePidWindowCb, unsafe.Pointer(&p))
+		_ = winapi.EnumWindows(legacyClosePidWindowCb, &p)
 	}
 	time.Sleep(150 * time.Millisecond)
 
