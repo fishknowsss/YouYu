@@ -1,3 +1,5 @@
+import { maxPatchSize, patchName, patchResponse } from '../../patch-response.mjs';
+
 const GITHUB_RELEASES_BASE = 'https://github.com/fishknowsss/YouYu/releases/download';
 const GITHUB_LATEST_BASE = 'https://github.com/fishknowsss/YouYu/releases/latest/download';
 const GITHUB_RULESETS_BASE = 'https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash';
@@ -232,8 +234,53 @@ async function fetchRuleset(request: Request, ruleset: RulesetAsset): Promise<Re
   });
 }
 
+interface PatchBindings {
+  ASSETS: Fetcher;
+  VERSION: WorkerVersionMetadata;
+}
+
+async function servePatch(request: Request, url: URL, env: PatchBindings): Promise<Response> {
+  const headers = new Headers({
+    'X-Content-Type-Options': 'nosniff',
+    'X-YouYu-Origin': 'edge',
+    'Cache-Control': 'no-store'
+  });
+  if (env?.VERSION) headers.set('X-YouYu-Version', env.VERSION.id);
+  const problem = (status: number) => new Response(null, { status, headers });
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    headers.set('Allow', 'GET, HEAD');
+    return problem(405);
+  }
+  const patch = patchName(url.pathname);
+  if (!patch || patch.length > maxPatchSize || request.url !== 'https://dl.fishknowsss.com' + url.pathname)
+    return problem(404);
+  if (!env?.ASSETS || !env.VERSION) return problem(503);
+  // The binding contains only the signed patch files. Never send credentials,
+  // ranges or conditional headers to it, or fall through to GitHub on a miss.
+  let asset: Response;
+  try {
+    asset = await env.ASSETS.fetch(url.origin + url.pathname.slice('/updates'.length), {
+      method: request.method,
+      headers: { 'Accept-Encoding': 'identity' },
+      redirect: 'manual'
+    });
+  } catch {
+    return problem(502);
+  }
+  const etag = '"' + patch.sha256 + '"';
+  headers.set('ETag', etag);
+  const condition = request.headers.get('If-Range');
+  return patchResponse(asset, patch.length, {
+    head: request.method === 'HEAD',
+    range: condition === null || condition === etag ? request.headers.get('Range') : null,
+    headers
+  });
+}
+
 export default {
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, env: PatchBindings): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith('/updates/') || url.pathname.endsWith('.yyd')) return servePatch(request, url, env);
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return new Response('Method Not Allowed', {
         status: 405,
@@ -244,7 +291,6 @@ export default {
       });
     }
 
-    const url = new URL(request.url);
     if (url.pathname === '/' || url.pathname === '/health') {
       return new Response('ok\n', {
         status: 200,
