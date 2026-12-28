@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { delimiter, join, relative, resolve } from 'node:path';
 import { goTest } from './go-test.mjs';
 import { sha256, verifiedRuntime } from '../native/mygo/product/runtime.mjs';
@@ -96,6 +96,24 @@ if (
 }
 
 switch (action) {
+  case 'ci-prepare': {
+    if (process.env.GITHUB_WORKFLOW !== 'Validate') throw new Error('仅支持 Validate');
+    const lane = process.env.LANE;
+    // Run clock-sensitive probes alone. The core job and this step share the same checkout.
+    if (lane === 'core') {
+      await goTest(
+        ['-race', './internal/update'],
+        ['TestPreviouslyFastDirectCanYieldToProxy', 'TestCheckTraceSameTick']
+      );
+      if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'update=passed\n');
+    }
+    if (process.env.COLD === 'true') {
+      go('build', './...');
+      if (lane === 'core') go('build', '-race', './...');
+      if (lane === 'window') go('build', '-tags', 'youyucheck', './...');
+    }
+    break;
+  }
   case 'core':
     script('build-mihomo-lean');
     break;
@@ -266,8 +284,8 @@ switch (action) {
         .split(/\s+/);
       const update = packages.shift();
       if (!update.endsWith('/internal/update') || !packages.length) throw new Error('竞态测试包清单异常');
-      // Keep real-time loopback tests away from the other native workloads.
-      await goTest(['-race', update], ['TestPreviouslyFastDirectCanYieldToProxy', 'TestCheckTraceSameTick']);
+      if (process.env.YOUYU_UPDATE_RESULT !== 'passed')
+        await goTest(['-race', update], ['TestPreviouslyFastDirectCanYieldToProxy', 'TestCheckTraceSameTick']);
       await goTest(
         ['-race', ...packages],
         ['TestLiveReleaseRecovery', 'TestLiveRouteRecovery', 'TestPlanBeforeInspectRunsUnderLockAndRollsBack']

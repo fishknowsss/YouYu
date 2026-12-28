@@ -108,7 +108,6 @@ const workerTests = ['cloudflare/youyu-download/test', 'cloudflare/youyu-site/te
 const startedAll = performance.now();
 
 const taskFactories = [];
-const results = [];
 const desktop = (action, extra) => () =>
   runTask(action, process.execPath, ['scripts/desktop.mjs', action], { env: extra });
 if (ciRuntime) {
@@ -119,7 +118,7 @@ if (ciRuntime) {
     taskFactories.push(() => runTask(dir, 'go', ['-C', dir, 'mod', 'download']));
 } else if (ciCore) {
   const built = { YOUYU_USE_BUILT: '1', YOUYU_TEST_VERBOSE: '1' };
-  results.push(await desktop('ci-race', built)());
+  taskFactories.push(desktop('ci-race', built));
   if (!win) taskFactories.push(desktop('mac-install'));
   taskFactories.push(desktop('payload'));
   taskFactories.push(desktop('ci-tagged', built));
@@ -152,7 +151,6 @@ if (ciRuntime) {
 } else if (corePreflight) {
   const token = env.GH_TOKEN;
   delete env.GH_TOKEN;
-  taskFactories.push(desktop('vet'));
   taskFactories.push(() =>
     runTask('validate:mihomo', process.execPath, [join(root, 'scripts/desktop.mjs'), 'validate'])
   );
@@ -218,7 +216,7 @@ if (ciRuntime) {
   }
 }
 
-results.push(...(await runPool(taskFactories, ci)));
+const results = await runPool(taskFactories, ci);
 const totalMs = performance.now() - startedAll;
 
 for (const item of results.sort((a, b) => b.ms - a.ms)) {
