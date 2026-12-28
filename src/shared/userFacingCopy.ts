@@ -130,7 +130,7 @@ export function formatActionErrorDetail(message: string): string | undefined {
     return 'HTTPS 证书校验失败，请检查系统时间是否准确，或确认网络未被中间人拦截';
   }
   if (/(?:ENOTFOUND|EAI_AGAIN|ERR_NAME_NOT_RESOLVED|no such host|无法解析订阅域名)/i.test(trimmed)) {
-    return '域名解析失败，请检查网络连通性；企业内网或海外环境可在「高级网络」开启系统 DNS 回退';
+    return '域名解析失败，内网用户可在「设置 → 高级」开启系统 DNS 回退';
   }
   if (trimmed.includes('订阅域名仅返回虚拟地址')) {
     return '请暂停其他代理的 TUN 或增强 DNS 后重试，公网订阅无需开放内网访问';

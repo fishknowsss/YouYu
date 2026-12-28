@@ -1,3 +1,4 @@
+import { scrollViewport } from '../desktop/scrollbar';
 import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppSnapshot,
@@ -9,6 +10,7 @@ import type {
 import { connectivityServices as services } from '../../shared/connectivity';
 import { NodeNameWithFlag } from '../components/FlagIcon';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
+import { SegmentedControl } from '../desktop/SettingsControls';
 import { CurrentBandwidth } from '../desktop/NodeBandwidth';
 import { nodeScope, routeScope } from '../nodeMeasurements';
 import { followTestSession } from '../testSession';
@@ -31,12 +33,12 @@ type TestCategoryFilter = 'all' | 'ai' | 'special' | 'global' | 'issues';
 const maxCacheEntries = 12;
 const connectivityCache = new Map<string, { results: TestResults; activeKey: ConnectivityServiceKey }>();
 
-const categoryFilters: Array<{ key: TestCategoryFilter; label: string }> = [
-  { key: 'all', label: '全部' },
-  { key: 'ai', label: 'AI' },
-  { key: 'special', label: '专项' },
-  { key: 'global', label: '国际' },
-  { key: 'issues', label: '异常' }
+const categoryFilters: Array<{ value: TestCategoryFilter; label: string }> = [
+  { value: 'all', label: '全部' },
+  { value: 'ai', label: 'AI' },
+  { value: 'special', label: '专项' },
+  { value: 'global', label: '国际' },
+  { value: 'issues', label: '异常' }
 ];
 
 export function useConnectivityCacheLifecycle(snapshot: AppSnapshot) {
@@ -282,19 +284,13 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
             <SummaryItem label="出口" value={summary.ipCount} />
             <SummaryItem label="平均" value={summary.averageMs ? `${summary.averageMs} ms` : '-'} />
           </div>
-          <div className="test-filter-tabs" role="group" aria-label="站点分类筛选">
-            {categoryFilters.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                className={categoryFilter === item.key ? 'active' : undefined}
-                aria-pressed={categoryFilter === item.key}
-                onClick={() => setCategoryFilter(item.key)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            className="test-filter-tabs"
+            label="站点分类筛选"
+            options={categoryFilters}
+            value={categoryFilter}
+            onChange={setCategoryFilter}
+          />
         </div>
 
         <div className="route-test-table" role="table" aria-label="网站分流测试">
@@ -310,7 +306,11 @@ function TestPageContent({ snapshot, cacheKey }: TestPageProps & { cacheKey: str
               <span role="columnheader" aria-label="操作" />
             </div>
           </div>
-          <div className={`route-test-body${categoryFilter !== 'all' ? ' is-filtered' : ''}`} role="rowgroup">
+          <div
+            ref={categoryFilter === 'all' ? undefined : scrollViewport}
+            className={`route-test-body${categoryFilter !== 'all' ? ' is-filtered' : ''}`}
+            role="rowgroup"
+          >
             {rows.length === 0 ? (
               <div className="route-test-empty">
                 {categoryFilter === 'issues' ? '当前没有受限或失败站点' : '该分类下暂无站点'}

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { DesktopMaterial } from '../desktop/Material';
 import type { AppSnapshot, MihomoMode } from '../../shared/ipc';
 import {
@@ -30,6 +30,7 @@ const easyModeLabels: Record<MihomoMode, string> = {
 };
 
 export function EasyHome(props: HomeProps) {
+  const hintId = useId();
   const [urlDraft, setUrlDraft] = useState('');
   const [onboardingError, setOnboardingError] = useState('');
   const [powerHovered, setPowerHovered] = useState(false);
@@ -105,7 +106,7 @@ export function EasyHome(props: HomeProps) {
     }
     if (!validSubscriptionURL(trimmed)) {
       if (classifySubscriptionURL(trimmed) === 'local-or-http') {
-        setOnboardingError('本地/内网或 HTTP 订阅需在「设置 → 订阅」确认后保存');
+        setOnboardingError('内网或 HTTP 地址请在「设置 → 订阅」确认');
       } else {
         setOnboardingError('请填写有效的 HTTPS 订阅地址');
       }
@@ -143,7 +144,7 @@ export function EasyHome(props: HomeProps) {
       }
       if (classifySubscriptionURL(firstLine) === 'local-or-http') {
         setUrlDraft(firstLine);
-        setOnboardingError('检测到本地/内网或 HTTP 订阅，请前往「设置 → 订阅」确认后保存');
+        setOnboardingError('内网或 HTTP 地址请在「设置 → 订阅」确认');
         return;
       }
       const links = clipboardNodeLinks(raw);
@@ -200,7 +201,15 @@ export function EasyHome(props: HomeProps) {
           </button>
           {showOnboarding ? (
             <form className="easy-onboarding-card" onSubmit={handleOnboardingSubmit} noValidate>
-              <p className="easy-onboarding-title">添加订阅后即可连接</p>
+              <p id={hintId} className="easy-onboarding-title">
+                {onboardingError ? (
+                  <span className="easy-onboarding-error" role="alert">
+                    {onboardingError}
+                  </span>
+                ) : (
+                  '添加订阅后即可连接'
+                )}
+              </p>
               <div className="easy-onboarding-input-row">
                 <input
                   ref={urlInputRef}
@@ -210,6 +219,7 @@ export function EasyHome(props: HomeProps) {
                   autoComplete="off"
                   spellCheck={false}
                   aria-label="订阅地址"
+                  aria-describedby={hintId}
                   placeholder="粘贴订阅地址 https://..."
                   value={urlDraft}
                   disabled={props.busy}
@@ -229,11 +239,6 @@ export function EasyHome(props: HomeProps) {
                   识别剪贴板
                 </button>
               </div>
-              {onboardingError && (
-                <p className="easy-onboarding-error" role="alert">
-                  {onboardingError}
-                </p>
-              )}
               <div className="easy-onboarding-actions">
                 <button type="submit" className="wide-button" disabled={props.busy}>
                   {starting ? '连接中' : '保存并连接'}

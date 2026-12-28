@@ -10,10 +10,10 @@
   --radius-pill: 6px;
   --radius-full: 999px;
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
-  --pro-down: #2177eb;
-  --pro-up: #008e79;
-  --pro-down-ink: #125cbf;
-  --pro-up-ink: #00715e;
+  --pro-down: #8965d2;
+  --pro-up: #14947a;
+  --pro-down-ink: #6742aa;
+  --pro-up-ink: #0b705d;
   --ink: #20192a;
   --ink-soft: #4a4255;
   --muted: #70677a;
@@ -32,11 +32,9 @@
   --danger: #9b3d60;
   --danger-soft: #fbe8ef;
   --danger-soft-hover: #f6d5e1;
-  --scrollbar-thumb: #8c829e;
-  --scrollbar-thumb-hover: #706684;
+  --scrollbar-thumb: #8974b9;
   --header-action-height: 40px;
   --header-action-gap: 8px;
-  --route-test-scrollbar-gutter: 10px;
   color: var(--ink);
   background: var(--surface);
   font-family: var(--font-sans);
@@ -49,10 +47,38 @@
     'cv05' 1;
 }
 [data-theme='dark'] {
-  --pro-down: #62acff;
-  --pro-up: #41d6b5;
-  --pro-down-ink: #81bcff;
-  --pro-up-ink: #62dec2;
+  --pro-down: #c1a4ff;
+  --pro-up: #5ed6b5;
+  --pro-down-ink: #ceb8ff;
+  --pro-up-ink: #75e5c7;
+}
+[data-budget-tone] {
+  --sub-bar: #63c6a7;
+  --sub-ink: #176954;
+  --quota-track: color-mix(in oklab, var(--ink) 7%, var(--panel));
+  --quota-fill: linear-gradient(95deg, color-mix(in oklab, var(--sub-bar) 68%, white), var(--sub-bar));
+}
+[data-budget-tone='warning'] {
+  --sub-bar: #f1cf54;
+  --sub-ink: #725817;
+}
+[data-budget-tone='danger'] {
+  --sub-bar: #eb7693;
+  --sub-ink: #a8355c;
+}
+[data-theme='dark'] {
+  & [data-budget-tone] {
+    --sub-bar: #6ed6b8;
+    --sub-ink: #a2ebd4;
+  }
+  & [data-budget-tone='warning'] {
+    --sub-bar: #f8da6e;
+    --sub-ink: #fbe596;
+  }
+  & [data-budget-tone='danger'] {
+    --sub-bar: #ff93b1;
+    --sub-ink: #ffb9ca;
+  }
 }
 html[data-platform='windows'] {
   --font-sans: 'Inter', 'YouYuSansSC', 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;

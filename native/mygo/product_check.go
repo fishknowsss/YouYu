@@ -396,7 +396,7 @@ func verifyHibernateCycles() error {
 			width, height = img.Bounds().Dx(), img.Bounds().Dy()
 			return width >= petMenuWidth-1 && height >= 120 && abs(width*bounds.Height-height*bounds.Width) <= 3*max(width, height)
 		}); err != nil {
-			return fmt.Errorf("menu frame %dx%d did not settle at %v: %w", width, height, menu.Bounds(), err)
+			return fmt.Errorf("menu %d frame %dx%d did not settle at %v (closed=%t focused=%t): %w", i, width, height, menu.Bounds(), menu.IsDestroyed(), menu.IsFocused(), err)
 		}
 		fmt.Printf("Pet menu %d %dx%d, open and capture %s, focused=%t\n", i, width, height, time.Since(started), menu.IsFocused())
 		if i == 2 && menu.IsFocused() {
@@ -799,7 +799,7 @@ return offsets.length>=2 && Math.max(...offsets)-Math.min(...offsets)<=1;`); err
 	}
 	if err := check("local settings", `
 const tabs=Array.from(document.querySelectorAll('.settings-tabs button[role="tab"]'));
-if(tabs.length!==3) return false;
+if(tabs.length!==4) return false;
 if(Array.from(document.querySelectorAll(".settings-panel button")).some(b=>b.textContent==="同步")) return false;
 tabs[2].click();
 return true;`); err != nil {

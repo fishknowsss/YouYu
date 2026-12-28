@@ -111,11 +111,11 @@ describe('testing interactions', () => {
       document.dispatchEvent(new Event('visibilitychange'));
     });
     expect(site()).toBe('-');
-    expect(speed()).toBe('');
+    expect(speed()).toBe('带宽');
     session = state;
     await render({ ...snapshot, testEpoch: 3, routeEpoch: 6 });
     expect(site()).toBe('-');
-    expect(speed()).toBe('');
+    expect(speed()).toBe('带宽');
   });
 
   it('freezes a combined region, favorites and search task while views and filters change', async () => {
@@ -245,14 +245,13 @@ describe('testing interactions', () => {
     expect(button().title).toMatch(/^测试带宽，最多下载 10 MB 正文/);
     expect(button().getAttribute('aria-label')).toBe('测试 节点 A 带宽');
     expect(button().querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
-    expect(button().classList.contains('is-icon-compact')).toBe(true);
-    expect(button().textContent).toBe('');
+    expect(button().textContent).toBe('带宽');
 
     await act(async () => button().click());
     expect(button().textContent).toBe('21.0 Mbps');
     expect(button().getAttribute('aria-label')).toBe('测试 节点 A 带宽，当前 21.0 Mbps');
     await show(1, false);
-    expect(button().textContent).toBe('');
+    expect(button().textContent).toBe('带宽');
     expect(button().getAttribute('aria-label')).toBe('测试 节点 B 带宽');
     await show(1);
     expect(button().textContent).toBe('21.0 Mbps');
@@ -266,7 +265,7 @@ describe('testing interactions', () => {
     expect(cancelOperation).toHaveBeenCalledExactlyOnceWith(probe.mock.calls[1][2].requestId);
     expect(button().disabled).toBe(false);
     await act(async () => pending.resolve({ mbps: 32 }));
-    expect(button().textContent).toBe('');
+    expect(button().textContent).toBe('带宽');
 
     await act(async () => button().click());
     expect(button().textContent).toBe('196 Mbps');
@@ -340,7 +339,7 @@ describe('testing interactions', () => {
     expect(result()).toBe('1.0 Gbps');
     expect(current().title).toContain('香港 01');
     expect(current().title).toContain('采样较短');
-    expect(row(0).textContent).toBe('');
+    expect(row(0).textContent).toBe('带宽');
     expect(row(1).textContent).toBe('1.0 Gbps');
     await show(automatic, true);
     expect(current().textContent).toBe('1.0 Gbps');
@@ -362,7 +361,7 @@ describe('testing interactions', () => {
     expect(result()).toBe('取消中');
     await act(async () => cancelled.resolve({ nodeName: '日本 01', mbps: 50 }));
     await show({ ...automatic, mode: 'direct' });
-    expect(row(0).textContent).toBe('');
+    expect(row(0).textContent).toBe('带宽');
     await act(async () => current().click());
     expect(result()).toBe('<0.1 Mbps');
     expect(current().getAttribute('aria-label')).toContain('直连');
@@ -373,7 +372,7 @@ describe('testing interactions', () => {
     expect(current().title).toContain('测速超时');
     expect(row(1).textContent).toBe('1.0 Gbps');
     await show({ ...automatic, activeSubscriptionId: 'different' });
-    expect(row(1).textContent).toBe('');
+    expect(row(1).textContent).toBe('带宽');
     expect(current().getAttribute('aria-label')).toBe('测试 当前线路 带宽');
     expect(current().textContent).toBe('');
     expect(result()).toBe('');
@@ -419,7 +418,7 @@ describe('testing interactions', () => {
       window.dispatchEvent(new Event('pagehide'));
     });
     expect(current.textContent).toBe('测带宽');
-    expect(row.textContent).toBe('');
+    expect(row.textContent).toBe('带宽');
   });
 
   it('cancels and forgets an isolated node probe on row replacement without a provider', async () => {

@@ -231,6 +231,41 @@ describe('ProHome top control bar and PowerButton transitions', () => {
 });
 
 describe('WorldRouteMap adaptive zoom and proportional markers', () => {
+  it('ignores pointer fly-bys and keeps the route legend open across brief slips and pinning', async () => {
+    vi.useFakeTimers();
+    const snapshot = await createBaseSnapshot({
+      status: 'running',
+      mode: 'rule',
+      strategy: 'manual',
+      currentNode: '日本 01'
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<WorldRouteMap snapshot={snapshot} phase="running" />));
+    const button = container.querySelector<HTMLButtonElement>('.route-legend button')!;
+    const move = async (type: string, ms: number) =>
+      act(async () => {
+        button.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    await move('pointerover', 40);
+    await move('pointerout', 400);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    await move('pointerover', 250);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    await move('pointerout', 150);
+    await move('pointerover', 400);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => button.click());
+    await move('pointerout', 500);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => {
+      document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    });
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('keeps long exits compact, copies the full address and separates DNS from the exit', async () => {
     const publicIP = '2001:db8:1234:5678:9abc:def0:1234:abcd';
     const base = await createBaseSnapshot({
@@ -398,7 +433,44 @@ describe('WorldRouteMap adaptive zoom and proportional markers', () => {
       await tick(620);
       expect(container.querySelector('.route-pin-dest text')?.textContent).toBe('DEU');
       expect(container.querySelector('.world-map-plane')).toBeTruthy();
-      await render('日本');
+      const split = () =>
+        act(async () =>
+          root?.render(
+            <WorldRouteMap
+              phase="running"
+              snapshot={{
+                ...base,
+                ruleProfile: 'ruleset',
+                currentNode: '日本 01',
+                network: {
+                  region: '日本',
+                  exits: [
+                    { service: 'GitHub 下载', node: '新加坡 01' },
+                    { service: 'AI 服务', node: '美国 01' },
+                    { service: '其他', node: '美国 01' }
+                  ]
+                }
+              }}
+            />
+          )
+        );
+      await split();
+      await tick(640);
+      await tick(1080);
+      const flights = container.querySelectorAll('.world-map-plane');
+      expect(flights).toHaveLength(6);
+      for (const pair of container.querySelectorAll('.route-flights')) {
+        const [outbound, inbound] = Array.from(pair.querySelectorAll('animateMotion'), (el) =>
+          el
+            .getAttribute('path')!
+            .match(/-?[\d.]+/g)!
+            .map(Number)
+        );
+        expect(inbound.slice(-2)).toEqual(outbound.slice(0, 2));
+        expect(inbound.slice(0, 2)).toEqual(outbound.slice(-2));
+      }
+      await split();
+      expect(container.querySelector('.world-map-plane')).toBe(flights[0]);
       hidden.mockReturnValue(true);
       await act(async () => {
         document.dispatchEvent(new Event('visibilitychange'));

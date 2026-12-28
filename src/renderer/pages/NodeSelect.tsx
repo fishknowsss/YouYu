@@ -168,7 +168,12 @@ function NodeSelectView({
                 {testProgress ? (
                   <>
                     停止
-                    <span className="node-test-progress" role="status" aria-live="polite">
+                    <span
+                      className="node-test-progress"
+                      role="status"
+                      aria-live="polite"
+                      style={{ minWidth: `${2 * String(testProgress.total).length + 1}ch` }}
+                    >
                       <span className="node-sr-only">已测 </span>
                       {testProgress.completed}/{testProgress.total}
                     </span>

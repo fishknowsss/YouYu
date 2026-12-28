@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -156,5 +157,78 @@ func TestPetMenuInsideWorkArea(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestPetCascade(t *testing.T) {
+	for _, left := range []bool{false, true} {
+		work := mygo.Rectangle{X: -1450, Y: 25, Width: 1400, Height: 820}
+		p := mygo.Point{X: work.X + 20, Y: 100}
+		if left {
+			p.X = work.X + work.Width - 10
+		}
+		base := petMenuBounds(work, p, 310, 1)
+		expanded, ok, reverse := petCascadeBounds(work, base)
+		if !ok || reverse != left || expanded.X < work.X || expanded.X+expanded.Width > work.X+work.Width || expanded.Y != base.Y || expanded.Height != base.Height {
+			t.Fatal("cascade outside monitor", expanded)
+		}
+		m := newPetMenu(nil, samplePetMenu(), "light")
+		m.side, m.left = true, left
+		m.done = func(*mygo.MenuItem) { t.Fatal("unexpected command") }
+		tt := ui.NewTester(m.view, base.Width, base.Height)
+		tt.Frame()
+		if err := tt.Click(m.node); err != nil {
+			t.Fatal(err)
+		}
+		if len(m.pages) != 1 || m.details != nil {
+			t.Fatal("status text opened a command")
+		}
+		hover := func(label string) {
+			rect, ok := tt.Find(label)
+			if !ok {
+				t.Fatalf("missing %s", label)
+			}
+			tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+			tt.Advance(75 * time.Millisecond)
+		}
+		hover("切换节点")
+		if len(m.pages) > 1 {
+			t.Fatal("opened immediately")
+		}
+		tt.Advance(160 * time.Millisecond)
+		if len(m.pages) != 2 {
+			t.Fatal("hover did not open nodes")
+		}
+		if _, ok := tt.Find("停止代理"); !ok {
+			t.Fatal("parent vanished before resize")
+		}
+		if _, ok := tt.Find("自动节点"); ok {
+			t.Fatal("child replaced parent before resize")
+		}
+		tt.SetSize(expanded.Width, expanded.Height)
+		tt.Frame()
+		tt.Advance(time.Second)
+		parent, present := tt.Find("停止代理")
+		sub, shown := tt.Find("自动节点")
+		if !present || !shown || (parent.X > sub.X) != left || math.Abs(float64(parent.X-sub.X)) < 240 {
+			t.Fatal("not side by side", parent, sub)
+		}
+		hover("代理模式")
+		tt.Advance(time.Second)
+		if len(m.pages) != 2 || m.pages[1].title != "代理模式" {
+			t.Fatal("hover did not switch to sibling")
+		}
+		if _, ok := tt.Find("全局"); !ok {
+			t.Fatal("missing mode")
+		}
+		tt.Key(0, ui.KeyLeft)
+		tt.SetSize(base.Width, base.Height)
+		tt.Advance(time.Second)
+		if len(m.pages) != 1 || !tt.Focused("代理模式") || tt.FramePending() {
+			t.Fatal("did not settle on parent", left, len(m.pages), tt.Focused("代理模式"), tt.FramePending())
+		}
+	}
+	if _, ok, _ := petCascadeBounds(mygo.Rectangle{Width: 440}, mygo.Rectangle{X: 10, Width: 278}); ok {
+		t.Fatal("no room for cascade")
 	}
 }

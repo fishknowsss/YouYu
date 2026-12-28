@@ -1,3 +1,5 @@
+import { scrollViewport, useScrollRef } from '../../desktop/scrollbar';
+import { ChoiceMenu } from '../../desktop/ChoiceMenu';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ActiveConnection, UserRule, UserRuleInput } from '../../../shared/ipc';
 import { formatBytes, formatTransferRate } from '../../desktop/updatePresentation';
@@ -83,6 +85,7 @@ export function ActiveConnectionsView({
   }));
   const pressedButton = useRef<HTMLButtonElement | null>(null);
   const tableWrapRef = useRef<HTMLDivElement>(null);
+  const tableScroll = useScrollRef(tableWrapRef);
 
   const sortedConnections = useMemo(() => {
     if (!sortState) return visibleConnections;
@@ -383,7 +386,7 @@ export function ActiveConnectionsView({
         {sortAnnouncement}
       </div>
       <div
-        ref={tableWrapRef}
+        ref={tableScroll}
         className={`connections-table-wrap${windowed ? ' is-windowed' : ''}`}
         tabIndex={0}
         role="region"
@@ -541,7 +544,7 @@ function ConnectionDetailDialog({
             </button>
           </div>
 
-          <dl className="conn-detail-grid">
+          <dl ref={scrollViewport} className="conn-detail-grid">
             <div className="conn-detail-row">
               <dt>完整目标</dt>
               <dd>
@@ -612,18 +615,12 @@ function ConnectionDetailDialog({
               <div className="conn-detail-row">
                 <dt>规则范围</dt>
                 <dd className="conn-rule-scope">
-                  <select
-                    aria-label="规则范围"
-                    className="route-select"
+                  <ChoiceMenu
+                    label="规则范围"
                     value={ruleMatchKey(rulePreview)}
-                    onChange={(e) => setScope(e.target.value)}
-                  >
-                    {choices.map(({ label, input }) => (
-                      <option key={ruleMatchKey(input)} value={ruleMatchKey(input)}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
+                    options={choices.map(({ label, input }) => ({ value: ruleMatchKey(input), label }))}
+                    onChange={setScope}
+                  />
                   <span>{ruleScope(rulePreview)}</span>
                 </dd>
               </div>

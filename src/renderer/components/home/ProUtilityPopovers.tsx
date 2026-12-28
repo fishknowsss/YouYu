@@ -1,3 +1,4 @@
+import { scrollViewport, useScrollRef } from '../../desktop/scrollbar';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ActiveConnection, AppSnapshot } from '../../../shared/ipc';
 import { toVisibleDiagnosticText } from '../../../shared/userFacingCopy';
@@ -87,6 +88,7 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
   const failed = snapshot.status === 'failed';
 
   const [activePopover, setActivePopover] = useState<UtilityPopoverKind>(null);
+  const [previewRows, setPreviewRows] = useState(3);
   const [toolsOpen, setToolsOpen] = useState(false);
   const utilityBarRef = useRef<HTMLDivElement>(null);
   const connectionsPopoverRef = useRef<HTMLDivElement>(null);
@@ -97,6 +99,7 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
   const diagnosticsLogs = snapshot.diagnostics.logs;
   const logLines = useMemo(() => diagnosticsLogs.slice(-20).map(toVisibleDiagnosticText), [diagnosticsLogs]);
   const diagnosticsLogRef = useRef<HTMLDivElement>(null);
+  const logScroll = useScrollRef(diagnosticsLogRef);
   const followingDiagnosticsTailRef = useRef(true);
   const [followingDiagnosticsTail, setFollowingDiagnosticsTail] = useState(true);
   const diagnosticMessage =
@@ -199,7 +202,10 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
           aria-expanded={connectionsOpen}
           aria-controls={connectionsPopoverId}
           aria-haspopup="dialog"
-          onClick={() => setActivePopover((prev) => (prev === 'connections' ? null : 'connections'))}
+          onClick={() => {
+            if (!connectionsOpen) setPreviewRows(Math.min(6, Math.max(3, snapshotConnectionsCount)));
+            setActivePopover(connectionsOpen ? null : 'connections');
+          }}
         >
           <span className="pro-utility-left">
             <svg className="pro-utility-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -213,7 +219,7 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
               />
             </svg>
             <span className="pro-utility-title">活动连接</span>
-            <span className="pro-utility-brief">{running ? `${displayConnectionsCount} 条活跃` : '未连接'}</span>
+            {!running && <span className="pro-utility-brief">未连接</span>}
           </span>
           <span className="pro-utility-right">
             <span className={`pro-utility-count${running && displayConnectionsCount > 0 ? ' is-live' : ''}`}>
@@ -293,10 +299,12 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
         id={connectionsPopoverId}
         ref={connectionsPopoverRef}
         className="pro-popover-sheet pro-connections-popover"
+        style={{ '--preview-rows': previewRows } as React.CSSProperties}
         data-youyu-floating=""
         role="dialog"
         aria-label="活动连接"
         hidden={!connectionsOpen}
+        inert={!connectionsOpen}
       >
         <DesktopMaterial kind="floating" />
         <div className="pro-popover-header">
@@ -336,7 +344,7 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
           </div>
         </div>
 
-        <div className="pro-popover-body popover-sheet-body pro-connections-body">
+        <div ref={scrollViewport} className="pro-popover-body popover-sheet-body pro-connections-body">
           {!running ? (
             <div className="pro-popover-empty">
               <p>代理未启动</p>
@@ -397,6 +405,7 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
         role="dialog"
         aria-label="诊断"
         hidden={!diagnosticsOpen}
+        inert={!diagnosticsOpen}
       >
         <DesktopMaterial kind="floating" />
         <div className="pro-popover-header">
@@ -435,14 +444,14 @@ export function ProUtilityPopovers({ snapshot, busy, message, onRepair, onOpenCo
           </div>
         </div>
 
-        <div className="pro-popover-body popover-sheet-body pro-diagnostics-body">
+        <div ref={scrollViewport} className="pro-popover-body popover-sheet-body pro-diagnostics-body">
           {diagnosticMessage && (
             <div className="diagnostics-status" aria-live="polite">
               <p className={diagnosticMessage.tone === 'error' ? 'diagnostics-error' : ''}>{diagnosticMessage.text}</p>
               {diagnosticMessage.detail && <span className="diagnostics-error-detail">{diagnosticMessage.detail}</span>}
             </div>
           )}
-          <div className="diagnostics-log" ref={diagnosticsLogRef} onScroll={updateDiagnosticsTailState}>
+          <div className="diagnostics-log" ref={logScroll} onScroll={updateDiagnosticsTailState}>
             {logLines.length ? (
               logLines.map((line, index) => <span key={`${index}-${line}`}>{line}</span>)
             ) : (

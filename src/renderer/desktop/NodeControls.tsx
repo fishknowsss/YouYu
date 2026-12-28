@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { SegmentedControl } from './SettingsControls';
 import type { ProxyNode } from '../../shared/ipc';
 import { isStrategyGroupName, regionGroups, resolveRegionGroup } from '../../shared/regionCatalog';
 
@@ -133,59 +134,55 @@ export function findFastestNodeName(nodes: ProxyNode[]): string | undefined {
   return validCount >= 2 ? bestName : undefined;
 }
 
+const sortOptions = [
+  { value: 'default', label: '默认' },
+  { value: 'delay', label: '按延迟' }
+] as const;
+
+const layoutOptions = [
+  {
+    value: 'list',
+    label: '列表视图',
+    icon: (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
+      </svg>
+    )
+  },
+  {
+    value: 'grid',
+    label: '网格视图',
+    icon: (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="2.2" y="2.2" width="4.6" height="4.6" rx="1" />
+        <rect x="9.2" y="2.2" width="4.6" height="4.6" rx="1" />
+        <rect x="2.2" y="9.2" width="4.6" height="4.6" rx="1" />
+        <rect x="9.2" y="9.2" width="4.6" height="4.6" rx="1" />
+      </svg>
+    )
+  }
+] as const;
+
 export function NodeSortToggle({ sort, onChange }: { sort: NodeSort; onChange: (next: NodeSort) => void }) {
   return (
-    <div className="mac-node-sort" role="group" aria-label="节点排序">
-      <button
-        type="button"
-        className={sort === 'default' ? 'active' : undefined}
-        aria-pressed={sort === 'default'}
-        onClick={() => onChange('default')}
-      >
-        默认
-      </button>
-      <button
-        type="button"
-        className={sort === 'delay' ? 'active' : undefined}
-        aria-pressed={sort === 'delay'}
-        onClick={() => onChange('delay')}
-      >
-        按延迟
-      </button>
-    </div>
+    <SegmentedControl
+      label="节点排序"
+      className="mac-node-sort"
+      value={sort}
+      options={sortOptions}
+      onChange={onChange}
+    />
   );
 }
 
 export function NodeLayoutToggle({ layout, onChange }: { layout: NodeLayout; onChange: (next: NodeLayout) => void }) {
   return (
-    <div className="node-layout-toggle" role="group" aria-label="视图布局">
-      <button
-        type="button"
-        className={layout === 'list' ? 'active' : undefined}
-        aria-pressed={layout === 'list'}
-        aria-label="列表视图"
-        title="列表视图"
-        onClick={() => onChange('list')}
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
-        </svg>
-      </button>
-      <button
-        type="button"
-        className={layout === 'grid' ? 'active' : undefined}
-        aria-pressed={layout === 'grid'}
-        aria-label="网格视图"
-        title="网格视图"
-        onClick={() => onChange('grid')}
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true">
-          <rect x="2.2" y="2.2" width="4.6" height="4.6" rx="1" />
-          <rect x="9.2" y="2.2" width="4.6" height="4.6" rx="1" />
-          <rect x="2.2" y="9.2" width="4.6" height="4.6" rx="1" />
-          <rect x="9.2" y="9.2" width="4.6" height="4.6" rx="1" />
-        </svg>
-      </button>
-    </div>
+    <SegmentedControl
+      label="视图布局"
+      className="node-layout-toggle"
+      value={layout}
+      options={layoutOptions}
+      onChange={onChange}
+    />
   );
 }

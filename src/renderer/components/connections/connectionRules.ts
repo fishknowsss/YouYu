@@ -24,10 +24,10 @@ export const quickRuleActions: ReadonlyArray<{ action: UserRuleAction; label: st
   { action: 'REJECT', label: '拦截' }
 ];
 
-export const filterOptions: ReadonlyArray<{ key: ConnectionFilter; label: string }> = [
-  { key: 'all', label: '全部' },
-  { key: 'proxy', label: '代理' },
-  { key: 'direct', label: '直连' }
+export const filterOptions: ReadonlyArray<{ value: ConnectionFilter; label: string }> = [
+  { value: 'all', label: '全部' },
+  { value: 'proxy', label: '代理' },
+  { value: 'direct', label: '直连' }
 ];
 
 function isIpLiteral(value: string): boolean {

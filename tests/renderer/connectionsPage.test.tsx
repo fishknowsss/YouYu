@@ -470,6 +470,16 @@ describe('Connections page polling and actions', () => {
     expect(container.textContent).toContain('www.baidu.com:443');
     expect(container.querySelector('[aria-selected=true] .connections-subtab-count')?.textContent).toBe('1/2');
 
+    const closeAllBtn = container.querySelector<HTMLButtonElement>('.connections-close-all')!;
+    await act(async () => closeAllBtn.click());
+    const dialog = container.querySelector<HTMLDialogElement>('.settings-confirm-dialog[open]')!;
+    expect(dialog.textContent).toContain('2 条连接');
+    expect(closeConnections).not.toHaveBeenCalled();
+    await act(async () => dialog.querySelector<HTMLButtonElement>('button')!.click());
+    expect(dialog.open).toBe(false);
+    expect(closeConnections).not.toHaveBeenCalled();
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
+
     // Search miss shows empty state with clear button
     const search = container.querySelector<HTMLInputElement>('.connections-search')!;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -491,8 +501,8 @@ describe('Connections page polling and actions', () => {
     expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
 
     // Close all
-    const closeAllBtn = container.querySelector<HTMLButtonElement>('.connections-close-all');
-    await act(async () => closeAllBtn?.click());
+    await act(async () => closeAllBtn.click());
+    await act(async () => dialog.querySelector<HTMLButtonElement>('.settings-confirm-danger')!.click());
     expect(closeConnections).toHaveBeenCalledOnce();
     expect(container.textContent).toContain('暂无活动连接');
   });
@@ -577,6 +587,7 @@ describe('Connections page polling and actions', () => {
     // Close all while poll #3 is in flight
     const closeAllBtn = container.querySelector<HTMLButtonElement>('.connections-close-all')!;
     await act(async () => closeAllBtn.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('dialog[open] .settings-confirm-danger')!.click());
     expect(container.textContent).toContain('暂无活动连接');
 
     // Resolve stale poll #3 -> must NOT repopulate closed rows
@@ -738,6 +749,10 @@ describe('Connections page polling and actions', () => {
     const removeSeedBtn = container.querySelector<HTMLButtonElement>('button[aria-label="删除规则 internal.corp"]');
     expect(removeSeedBtn).toBeTruthy();
     await act(async () => removeSeedBtn?.click());
+    expect(onRemoveUserRule).not.toHaveBeenCalled();
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[aria-label="确认删除规则 internal.corp"]')!.click()
+    );
     expect(onRemoveUserRule).toHaveBeenCalledWith('demo-rule-seed-1');
   });
 
@@ -805,11 +820,10 @@ describe('Connections page polling and actions', () => {
     expect(container.textContent).toContain('查看活动连接');
 
     // Validation error on invalid domain
-    const typeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="规则类型"]')!;
+    const typeSelect = container.querySelector<HTMLButtonElement>('button[aria-label="规则类型"]')!;
     const valueInput = container.querySelector<HTMLInputElement>('input[aria-label="规则匹配值"]')!;
     const submitBtn = container.querySelector<HTMLButtonElement>('button.connections-rule-submit')!;
     const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-    const selectSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
 
     await act(async () => {
       inputSetter?.call(valueInput, '192.168.1.1');
@@ -824,9 +838,9 @@ describe('Connections page polling and actions', () => {
     const rejectRadio = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
       (btn) => btn.textContent === '拦截'
     )!;
+    await act(async () => typeSelect.click());
     await act(async () => {
-      selectSetter?.call(typeSelect, 'PROCESS-NAME');
-      typeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      container.querySelector<HTMLButtonElement>('[role=option][value="PROCESS-NAME"]')!.click();
       inputSetter?.call(valueInput, 'AdApp.exe');
       valueInput.dispatchEvent(new Event('input', { bubbles: true }));
       rejectRadio.click();
@@ -854,6 +868,14 @@ describe('Connections page polling and actions', () => {
 
     const deleteExactBtn = container.querySelector<HTMLButtonElement>('button[aria-label="删除规则 api.example.com"]')!;
     await act(async () => deleteExactBtn.click());
+    expect(document.activeElement).toBe(deleteExactBtn);
+    await act(async () => valueInput.focus());
+    expect(container.querySelector('[aria-label="确认删除规则 api.example.com"]')).toBeNull();
+    expect(onRemoveUserRule).not.toHaveBeenCalled();
+    await act(async () => deleteExactBtn.click());
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[aria-label="确认删除规则 api.example.com"]')!.click()
+    );
     expect(onRemoveUserRule).toHaveBeenCalledExactlyOnceWith('r-exact');
 
     // ArrowLeft navigates back to 活动连接 and resumes polling
@@ -974,8 +996,8 @@ it('updates open detail with a delta, exposes narrow and broad ranges and remove
   await act(async () => {
     action.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
   });
-  const choices = container.querySelector<HTMLSelectElement>('.conn-rule-scope select')!;
-  expect([...choices.options].map((item) => item.value)).toEqual([
+  await act(async () => container.querySelector<HTMLButtonElement>('.conn-rule-scope .choice-trigger')!.click());
+  expect([...container.querySelectorAll<HTMLButtonElement>('[role=option]')].map((item) => item.value)).toEqual([
     'DOMAIN:cdn.a.example.co.uk',
     'DOMAIN-SUFFIX:cdn.a.example.co.uk',
     'DOMAIN-SUFFIX:example.co.uk',
@@ -1018,11 +1040,10 @@ it('restores an existing process rule on undo even when the observed casing diff
       .querySelector('.conn-rule-btn')!
       .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
   });
-  const select = container.querySelector<HTMLSelectElement>('.conn-rule-scope select')!;
-  await act(async () => {
-    select.value = 'PROCESS-NAME:chrome.exe';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  await act(async () => container.querySelector<HTMLButtonElement>('.conn-rule-scope .choice-trigger')!.click());
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[role=option][value="PROCESS-NAME:chrome.exe"]')!.click()
+  );
   await act(async () =>
     [...container.querySelectorAll<HTMLButtonElement>('.conn-detail-actions button')]
       .find((b) => b.textContent === '设为代理')!

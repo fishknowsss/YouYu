@@ -833,28 +833,30 @@ func (s *Service) Execute(ctx context.Context, method string, args []json.RawMes
 		result = s.CancelOperation(id)
 
 	case "exportDiagnostics":
+		includeConnections := len(args) == 1 && stringArg(args[0]) == "connections"
 		status, lastErr, _, _ := s.snapshotStatus()
 		var features *FeatureSettings
 		if settings, readErr := s.settings.Read(); readErr == nil {
 			features = &settings.FeatureSettings
 		}
-		logs, count, dropped := s.logs.snapshot(s.logs.Capacity(), true)
+		logs, count, dropped := s.logs.report(includeConnections)
 		text := BuildDiagnosticReport(DiagnosticReportInput{
-			ExportedAt:      time.Now(),
-			AppVersion:      s.opts.AppVersion,
-			BuildChannel:    "standard",
-			Status:          status,
-			Platform:        s.platform.PlatformName(),
-			Architecture:    runtime.GOARCH,
-			OSRelease:       s.platform.OSRelease(),
-			Features:        features,
-			Ports:           s.mihomo.Ports(),
-			LastError:       lastErr,
-			Logs:            logs,
-			LogCapacity:     s.logs.Capacity(),
-			DroppedLogCount: dropped,
+			IncludeConnections: includeConnections,
+			ExportedAt:         time.Now(),
+			AppVersion:         s.opts.AppVersion,
+			BuildChannel:       "standard",
+			Status:             status,
+			Platform:           s.platform.PlatformName(),
+			Architecture:       runtime.GOARCH,
+			OSRelease:          s.platform.OSRelease(),
+			Features:           features,
+			Ports:              s.mihomo.Ports(),
+			LastError:          lastErr,
+			Logs:               logs,
+			LogCapacity:        s.logs.Capacity(),
+			DroppedLogCount:    dropped,
 		})
-		result = DiagnosticExportPayload{Text: text + s.diagnosticDetails(ctx, features), Count: count}
+		result = DiagnosticExportPayload{Text: text + s.diagnosticDetails(ctx, features, includeConnections), Count: count}
 
 	default:
 		return nil, errors.New("此操作不可用")

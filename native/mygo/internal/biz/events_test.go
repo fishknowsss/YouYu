@@ -113,6 +113,41 @@ func TestTransitionPreferences(t *testing.T) {
 		t.Fatal("lost preferences", err)
 	}
 }
+func TestConnectionDiagnosticExport(t *testing.T) {
+	s := cloudTestService(t, t.TempDir(), "")
+	defer s.Close()
+	line := `[mihomo] level=warning msg="[TCP] dial 东京 01 (match DomainSuffix/unit.example) 127.0.0.1:62101 --> files.unit.example:443 error: dial tcp 192.0.2.1:443 timeout token=test-credential"`
+	s.kernelLogs.Append(line)
+	s.logs.Append(line)
+	for _, deep := range []bool{false, true} {
+		if deep {
+			if _, err := s.captureDiagnostics(t.Context(), true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		arg, err := ParseWindowRequest("exportDiagnostics", json.RawMessage(`["connections"]`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = ParseWindowRequest("exportDiagnostics", json.RawMessage(`["raw"]`)); err == nil {
+			t.Fatal("invalid mode accepted")
+		}
+		raw, err := s.Execute(t.Context(), "exportDiagnostics", arg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := raw.(DiagnosticExportPayload).Text
+		for _, term := range []string{"东京 01", "DomainSuffix/unit.example", "files.unit.example:443", "192.0.2.1:443", "timeout"} {
+			if !strings.Contains(text, term) {
+				t.Fatalf("missing %q in %s", term, text)
+			}
+		}
+		if strings.Contains(text, "test-credential") {
+			t.Fatal("credential in report")
+		}
+	}
+}
+
 func TestKernelIdentifiersStayOutOfJournalAndReports(t *testing.T) {
 	dir := t.TempDir()
 	s := cloudTestService(t, dir, "")

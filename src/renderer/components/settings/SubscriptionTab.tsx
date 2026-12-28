@@ -1,3 +1,4 @@
+import { scrollViewport } from '../../desktop/scrollbar';
 import { classifySubscriptionURL, validLocalSubscriptionURL, validSubscriptionURL } from '../../../shared/subscription';
 import { useContext, useEffect, useRef, useState } from 'react';
 import type {
@@ -9,7 +10,7 @@ import type {
 } from '../../../shared/ipc';
 import type { OperationKind } from '../../actionMessages';
 import { SubscriptionChanges } from './SubscriptionChanges';
-import { SettingsControlState, SettingsSegmented } from '../../desktop/SettingsControls';
+import { SegmentedControl, SettingsControlState, SettingsSegmented } from '../../desktop/SettingsControls';
 import { formatSubscriptionCompactText, formatSubscriptionInfo } from '../../utils/subscriptionInfo';
 
 export const ruleProfileOptions = [
@@ -279,47 +280,24 @@ export function SubscriptionTab({
   return (
     <div className="settings-tab-stack settings-subscription-tab">
       {editor ? (
-        <form className="subscription-editor" onSubmit={(event) => void submitEditor(event)}>
+        <form ref={scrollViewport} className="subscription-editor" onSubmit={(event) => void submitEditor(event)}>
           <div className="subscription-editor-head">
             <strong>{editor.id ? '编辑订阅' : '新增订阅'}</strong>
-            <div className="subscription-kind-switch" role="group" aria-label="订阅来源类型">
-              <button
-                type="button"
-                className={editor.kind === 'url' ? 'active' : undefined}
-                aria-pressed={editor.kind === 'url'}
-                disabled={locked}
-                onClick={() => {
-                  setValidationError('');
-                  setEditor({ ...editor, kind: 'url' });
-                }}
-              >
-                URL 订阅
-              </button>
-              <button
-                type="button"
-                className={editor.kind === 'manual' ? 'active' : undefined}
-                aria-pressed={editor.kind === 'manual'}
-                disabled={locked}
-                onClick={() => {
-                  setValidationError('');
-                  setEditor({ ...editor, kind: 'manual' });
-                }}
-              >
-                粘贴节点
-              </button>
-              <button
-                type="button"
-                className={editor.kind === 'yaml' ? 'active' : undefined}
-                aria-pressed={editor.kind === 'yaml'}
-                disabled={locked}
-                onClick={() => {
-                  setValidationError('');
-                  setEditor({ ...editor, kind: 'yaml' });
-                }}
-              >
-                本地 YAML
-              </button>
-            </div>
+            <SegmentedControl<SubscriptionEditorKind>
+              className="subscription-kind-switch"
+              label="订阅来源类型"
+              value={editor.kind}
+              options={[
+                { value: 'url', label: 'URL 订阅' },
+                { value: 'manual', label: '粘贴节点' },
+                { value: 'yaml', label: '本地 YAML' }
+              ]}
+              disabled={locked}
+              onChange={(kind) => {
+                setValidationError('');
+                setEditor({ ...editor, kind });
+              }}
+            />
           </div>
 
           <div className="subscription-editor-fields">
@@ -419,6 +397,7 @@ export function SubscriptionTab({
               <label className="field settings-subscription-field">
                 <span>节点链接</span>
                 <textarea
+                  ref={scrollViewport}
                   name="subscription-links"
                   rows={4}
                   spellCheck={false}
@@ -493,13 +472,12 @@ export function SubscriptionTab({
               <span>添加 URL 订阅或直接粘贴单节点链接后即可连接</span>
             </div>
           ) : (
-            <div className="subscription-list" role="list" aria-label="订阅列表">
+            <div ref={scrollViewport} className="subscription-list" role="list" aria-label="订阅列表">
               {profiles.map((profile) => {
                 const isActive = Boolean(activeProfileId && profile.id === activeProfileId);
                 const isConfirmingDelete = confirmingDeleteId === profile.id;
                 const info = formatSubscriptionInfo(isActive ? snapshot.subscriptionUserinfo : profile.userinfo);
                 const infoText = info ? formatSubscriptionCompactText(info) : '';
-                const tone = info && info.budget.tone !== 'success' ? `is-${info.budget.tone}` : undefined;
                 return (
                   <div
                     key={profile.id}
@@ -516,7 +494,7 @@ export function SubscriptionTab({
                         : undefined
                     }
                   >
-                    <div className="subscription-item-main">
+                    <div className="subscription-item-main" data-budget-tone={info?.budget.tone}>
                       <div className="subscription-item-title">
                         <strong title={profile.name}>{profile.name}</strong>
                         <span className="subscription-kind-tag">
@@ -530,14 +508,14 @@ export function SubscriptionTab({
                           <span>{profile.nodeCount} 节点</span>
                         )}
                         {infoText ? (
-                          <span className={tone}>{infoText}</span>
+                          <span className="subscription-usage">{infoText}</span>
                         ) : (
                           profile.url && <span className="subscription-item-url">{formatUrlHost(profile.url)}</span>
                         )}
                       </div>
                       {info?.remainingPercent !== undefined && (
                         <div className="subscription-quota-bar" aria-hidden="true">
-                          <span className={tone} style={{ width: `${info.remainingPercent}%` }} />
+                          <span style={{ width: `${info.remainingPercent}%` }} />
                         </div>
                       )}
                     </div>

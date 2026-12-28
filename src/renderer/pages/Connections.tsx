@@ -18,6 +18,8 @@ import {
   type ConnectionFilter,
   type ConnectionsSubTab
 } from '../components/connections/connectionRules';
+import { SegmentedControl } from '../desktop/SettingsControls';
+import { useModalDialog } from '../utils/dialogLightDismiss';
 import { useConnections } from '../hooks/useConnections';
 
 export {
@@ -233,7 +235,7 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
       aria-live="polite"
       aria-atomic="true"
     >
-      {statusText}
+      <span>{statusText}</span>
       {undo && !statusIsError && statusText === statusMessage && matchedRules.get(undo.key)?.action === undo.action && (
         <button type="button" className="settings-inline-copy" onClick={() => void undoLast()}>
           撤销
@@ -300,27 +302,19 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                 />
-                <div className="connections-filter-tabs" role="group" aria-label="连接去向筛选">
-                  {filterOptions.map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      className={filter === item.key ? 'active' : undefined}
-                      aria-pressed={filter === item.key}
-                      onClick={() => setFilter(item.key)}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  className="secondary-button connections-close-all"
-                  disabled={!running || closingAll || connections.length === 0}
-                  onClick={() => void handleClose()}
-                >
-                  {closingAll ? '断开中' : '全部断开'}
-                </button>
+                <SegmentedControl
+                  className="connections-filter-tabs"
+                  label="连接去向筛选"
+                  options={filterOptions}
+                  value={filter}
+                  onChange={setFilter}
+                />
+                <CloseAll
+                  count={running ? connections.length : 0}
+                  filtered={hasFilters}
+                  closing={closingAll}
+                  onConfirm={() => void handleClose()}
+                />
               </>
             ) : (
               <>
@@ -399,5 +393,68 @@ function ConnectionsView({ snapshot, onAddUserRule, onRemoveUserRule }: Connecti
         onClose={() => setRuleTesterOpen(false)}
       />
     </section>
+  );
+}
+
+function CloseAll({
+  count,
+  filtered,
+  closing,
+  onConfirm
+}: {
+  count: number;
+  filtered: boolean;
+  closing: boolean;
+  onConfirm: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const description = useId();
+  const disabled = closing || !count;
+  useModalDialog(dialog, open && !disabled, () => setOpen(false));
+
+  return (
+    <>
+      <button
+        type="button"
+        className="secondary-button connections-close-all"
+        disabled={disabled}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        {closing ? '断开中' : '全部断开'}
+      </button>
+      <dialog
+        ref={dialog}
+        className="settings-confirm-dialog"
+        aria-labelledby={title}
+        aria-describedby={description}
+        closedby="any"
+      >
+        <h1 className="settings-confirm-title" id={title}>
+          断开全部连接？
+        </h1>
+        <p className="settings-confirm-body" id={description}>
+          当前有 {count} 条连接。{filtered && '筛选之外的连接也会断开。'}正在进行的下载或通话可能中断，代理会继续运行。
+        </p>
+        <div className="settings-confirm-actions">
+          <button type="button" className="secondary-button" onClick={() => setOpen(false)}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="secondary-button settings-confirm-danger"
+            disabled={disabled}
+            onClick={() => {
+              setOpen(false);
+              onConfirm();
+            }}
+          >
+            全部断开
+          </button>
+        </div>
+      </dialog>
+    </>
   );
 }

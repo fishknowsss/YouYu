@@ -5,12 +5,13 @@ import { SettingsControlState } from '../desktop/SettingsControls';
 import type { Preferences } from '../hooks/usePreferenceChanges';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { GeneralTab } from '../components/settings/GeneralTab';
+import { AdvancedTab } from '../components/settings/AdvancedTab';
 import { NetworkTab } from '../components/settings/NetworkTab';
 import { ruleProfileOptions, SubscriptionTab } from '../components/settings/SubscriptionTab';
 
 export { ruleProfileOptions };
 
-export type SettingsTabKey = 'general' | 'subscription' | 'network';
+export type SettingsTabKey = 'general' | 'subscription' | 'network' | 'advanced';
 
 export type SettingsProps = {
   snapshot: AppSnapshot;
@@ -28,7 +29,7 @@ export type SettingsProps = {
   onSave: (settings: AppSettingsInput) => void;
   onResetSettings?: () => void;
   onCancelSave?: () => void;
-  onExportDiagnostics: () => void;
+  onExportDiagnostics: (includeConnections?: boolean) => void;
   onCheckUpdate: () => void;
   onInstallUpdate: () => void;
   onSetOpenAtLogin?: (enabled: boolean) => void;
@@ -42,7 +43,8 @@ export type SettingsProps = {
 const tabs: ReadonlyArray<{ key: SettingsTabKey; label: string }> = [
   { key: 'general', label: '常规' },
   { key: 'subscription', label: '订阅' },
-  { key: 'network', label: '网络' }
+  { key: 'network', label: '网络' },
+  { key: 'advanced', label: '高级' }
 ];
 
 export const Settings = memo(SettingsView, areSettingsPropsEqual);
@@ -157,7 +159,7 @@ function SettingsView({
           {showTopStatus && (
             <span
               className={`settings-top-status${topStatusIsError ? ' is-error' : ''}`}
-              role="status"
+              role={topStatusIsError ? 'alert' : 'status'}
               aria-live="polite"
               aria-atomic="true"
             >
@@ -198,6 +200,14 @@ function SettingsView({
               onRestoreProfile={onRestoreSubscription}
               onSelectProfile={onSelectSubscriptionProfile}
               onDeleteProfile={onDeleteSubscriptionProfile}
+            />
+          )}
+          {currentTab === 'advanced' && (
+            <AdvancedTab
+              snapshot={snapshot}
+              busy={busy && (!pending || pending.customMixedPort !== undefined)}
+              message={message}
+              onSave={onSave}
             />
           )}
           {currentTab === 'network' && (

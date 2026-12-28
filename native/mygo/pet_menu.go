@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -12,12 +13,17 @@ import (
 const petMenuWidth = 278
 
 type petMenuPage struct {
-	title        string
-	items        []*mygo.MenuItem
-	scroll       ui.ScrollState
-	focus        *mygo.MenuItem
-	focused      bool
-	width, scale float32
+	title                  string
+	items                  []*mygo.MenuItem
+	scroll                 ui.ScrollState
+	focus                  *mygo.MenuItem
+	focused                bool
+	width, scale           float32
+	height                 int
+	opened                 time.Time
+	hover, anchor, blocked *mygo.MenuItem
+	hoverAt                time.Time
+	over                   bool
 }
 
 // All navigation stays inside one native panel. The items are a snapshot,
@@ -31,6 +37,7 @@ type petMenu struct {
 	details                          map[*mygo.MenuItem]string
 	done                             func(*mygo.MenuItem)
 	fit                              func(int, float32)
+	side, left                       bool
 }
 
 func newPetMenu(d *Desktop, v traySnapshotView, theme string) *petMenu {
@@ -80,6 +87,21 @@ func petMenuBounds(work mygo.Rectangle, at mygo.Point, height int, textScale flo
 	x, width := axis(at.X, work.X, work.Width, width, width)
 	y, height := axis(at.Y, work.Y, work.Height, min(height, maxHeight), maxHeight)
 	return mygo.Rectangle{X: x, Y: y, Width: width, Height: height}
+}
+
+// Keep the parent anchored while the child grows toward the free side.
+func petCascadeBounds(work, parent mygo.Rectangle) (mygo.Rectangle, bool, bool) {
+	left := parent.X - work.X - 6
+	right := work.X + work.Width - 6 - parent.X - parent.Width
+	if max(left, right) < parent.Width {
+		return parent, false, false
+	}
+	reverse := right < parent.Width
+	if reverse {
+		parent.X -= parent.Width
+	}
+	parent.Width *= 2
+	return parent, true, reverse
 }
 
 func (w *petWindow) closeMenu() {
@@ -134,6 +156,13 @@ func (d *Desktop) openPetMenu(at mygo.Point) {
 		positionWindow(menu, b, screen.ScaleFactor)
 		m.fit = func(height int, scale float32) {
 			next := petMenuBounds(screen.WorkArea, at, height, scale)
+			m.side = false
+			if len(m.pages) > 1 {
+				parent := petMenuBounds(screen.WorkArea, at, max(m.initialHeight(), m.pages[0].height), scale)
+				if expanded, ok, left := petCascadeBounds(screen.WorkArea, parent); ok {
+					next, m.side, m.left = expanded, true, left
+				}
+			}
 			if next == b {
 				return
 			}
@@ -170,16 +199,34 @@ func (m *petMenu) back() {
 		return
 	}
 	m.pages = m.pages[:len(m.pages)-1]
-	m.pages[len(m.pages)-1].width = 0
+	parent := m.pages[len(m.pages)-1]
+	parent.blocked = parent.anchor
+	parent.focus, parent.anchor = parent.anchor, nil
+	parent.opened = time.Time{}
+	parent.width = 0
 }
 
 func (m *petMenu) choose(item *mygo.MenuItem) {
+	m.chooseFrom(m.pages[len(m.pages)-1], item)
+}
+
+func (m *petMenu) chooseFrom(page *petMenuPage, item *mygo.MenuItem) {
+	if item.Disabled {
+		return
+	}
+	if page == m.pages[0] && page.anchor == item && len(m.pages) == 2 {
+		m.pages[1].focused = false
+		return
+	}
+	if page == m.pages[0] {
+		m.pages = m.pages[:1]
+	}
 	if item == m.nodes && m.loadNodes != nil {
 		item.Submenu = m.loadNodes()
 		m.loadNodes = nil
 	}
 	if len(item.Submenu) > 0 {
-		m.pages[len(m.pages)-1].focus = item
+		page.anchor = item
 		m.pages = append(m.pages, &petMenuPage{title: item.Label, items: petMenuGroups(item.Submenu)})
 	} else if item.Click != nil && !item.Disabled {
 		m.done(item)
@@ -227,9 +274,9 @@ type petMenuColors struct{ fill, text, muted, hover, line, selected, ok ui.Color
 func (m *petMenu) palette(c *ui.Context) petMenuColors {
 	dark := m.theme == "dark" || m.theme != "light" && c.Theme().Dark
 	h := ui.Hex
-	p := petMenuColors{h("#ffffff"), h("#1e162a"), h("#5d556b"), h("#ebe8f2"), h("#dedbe6"), h("#6539a3"), h("#116b44")}
+	p := petMenuColors{h("#ffffff"), h("#1e162a"), h("#5d556b"), h("#ebe8f2"), h("#dedbe6"), h("#6539a3"), h("#27ae78")}
 	if dark {
-		p = petMenuColors{h("#252230"), h("#f3effa"), h("#cec6de"), h("#3d364f"), h("#514c5c"), h("#d2b4fc"), h("#93e4c1")}
+		p = petMenuColors{h("#252230"), h("#f3effa"), h("#cec6de"), h("#3d364f"), h("#514c5c"), h("#d2b4fc"), h("#73dbac")}
 	}
 	if c.Preferences().HighContrast {
 		p.muted = p.text
@@ -248,43 +295,110 @@ func (m *petMenu) view(c *ui.Context) {
 	if len(m.pages) > 1 {
 		c.OnShortcut(0, ui.KeyLeft, m.back)
 	}
-	root := c.Root().Background(p.fill).Padding(7).Role(ui.RoleMenu).Label("桌宠快捷菜单")
-	root.FocusGroup(ui.Vertical)
-	scroll := ui.Scroll(c.Key(page)).Fill().TrackScroll(&page.scroll)
-	scroll.Children(func() {
-		body := ui.Column(c.Key(page)).FillWidth().Shrink(0)
-		if m.fit != nil {
-			width, _ := c.Size()
-			// LayoutBounds describes the previous frame. Request one more
-			// measurement on entry or reflow, never a continuous resize loop.
-			if page.width != width || page.scale != scale {
-				page.width, page.scale = width, scale
-				c.Invalidate()
-			} else if h := body.LayoutBounds().H; h > 0 {
-				m.fit(14+int(math.Ceil(float64(h))), scale)
-			}
+	width, _ := c.Size()
+	if m.fit != nil {
+		h := page.height
+		if h == 0 {
+			h = m.initialHeight()
 		}
-		body.Children(func() {
-			if len(m.pages) == 1 {
-				m.header(c, p, scale)
-			} else {
-				back := ui.ButtonBase(c).MinHeight(34).FillWidth().Justify(ui.Start).Padding(5, 10).Gap(10).Role(ui.RoleMenuItem).Label("返回" + page.title).OnClick(m.back)
-				stylePetButton(back, p)
-				back.Children(func() {
-					petIcon(c, "back", p.muted)
-					ui.Text(c, page.title).FontSize(14 * scale).FontWeight(600).TextColor(p.text).Grow(1)
-				})
+		m.fit(h, scale)
+	}
+	c.Root().Row().Background(p.fill).Role(ui.RoleMenu).Label("桌宠快捷菜单")
+	// SetBounds may commit after the input frame. Keep the parent in its
+	// original column until the window actually has room for the other one.
+	columnWidth := float32(math.Round(petMenuWidth * math.Sqrt(max(1, float64(scale)))))
+	expanded := width >= 2*columnWidth-1
+	split := m.side && len(m.pages) > 1
+	if split && !expanded {
+		m.column(c, m.pages[0], p, scale, false)
+		return
+	}
+	if !split && expanded && len(m.pages) == 1 {
+		if m.left {
+			ui.Box(c).Width(columnWidth).Shrink(0)
+		}
+		m.column(c, page, p, scale, false)
+		if !m.left {
+			ui.Box(c).Width(columnWidth).Shrink(0)
+		}
+		return
+	}
+	if split && !m.left {
+		m.column(c, m.pages[0], p, scale, false)
+		ui.Box(c).Width(1).FillHeight().Shrink(0).Background(p.line)
+	}
+	m.column(c, page, p, scale, !split || len(m.pages) > 2)
+	if split && m.left {
+		ui.Box(c).Width(1).FillHeight().Shrink(0).Background(p.line)
+		m.column(c, m.pages[0], p, scale, false)
+	}
+}
+
+func (m *petMenu) column(c *ui.Context, page *petMenuPage, p petMenuColors, scale float32, back bool) {
+	parent := page == m.pages[0]
+	col := ui.Column(c.Key(page)).Grow(1).Width(0).FillHeight().MinWidth(0).Padding(7).Clip().FocusGroup(ui.Vertical)
+	now := c.Now()
+	if page.opened.IsZero() {
+		page.opened = now
+	}
+	if !parent && !c.Preferences().ReduceMotion {
+		if t := float32(now.Sub(page.opened)) / float32(155*time.Millisecond); t < 1 {
+			dx := float32(-9)
+			if m.left {
+				dx = -dx
 			}
-			petDivider(c, p)
-			for _, item := range page.items {
-				if item.Type == mygo.MenuItemSeparator {
-					petDivider(c, p)
-					continue
+			rest := (1 - t) * (1 - t) * (1 - t)
+			col.Opacity(1-.72*rest).Translate(dx*rest, 0)
+			c.After(time.Second / 60)
+		}
+	}
+	page.over = false
+	col.Children(func() {
+		scroll := ui.Scroll(c).Fill().TrackScroll(&page.scroll)
+		scroll.Children(func() {
+			body := ui.Column(c).FillWidth().Shrink(0)
+			if m.fit != nil {
+				width, _ := c.Size()
+				if page.width != width || page.scale != scale {
+					page.width, page.scale = width, scale
+					c.Invalidate()
+				} else if h := body.LayoutBounds().H; h > 0 {
+					measured := 14 + int(math.Ceil(float64(h)))
+					if page.height != measured {
+						page.height = measured
+						c.Invalidate()
+					}
 				}
-				m.row(c, p, scale, page, item)
 			}
+			body.Children(func() {
+				if parent {
+					m.header(c, p, scale)
+					petDivider(c, p)
+				} else if back {
+					btn := ui.ButtonBase(c).MinHeight(34).FillWidth().Justify(ui.Start).Padding(5, 10).Gap(10).Role(ui.RoleMenuItem).Label("返回" + page.title).OnClick(m.back)
+					stylePetButton(btn, p)
+					btn.Children(func() {
+						petIcon(c, "back", p.muted)
+						ui.Text(c, page.title).FontSize(14 * scale).FontWeight(600).TextColor(p.text).Grow(1)
+					})
+					petDivider(c, p)
+				} else {
+					ui.Text(c, page.title).FontSize(13*scale).FontWeight(600).TextColor(p.muted).Padding(7, 10)
+					petDivider(c, p)
+				}
+				for _, item := range page.items {
+					if item.Type == mygo.MenuItemSeparator {
+						petDivider(c, p)
+						continue
+					}
+					m.row(c, p, scale, page, item)
+				}
+			})
 		})
 	})
+	if !page.over {
+		page.hover = nil
+	}
 }
 
 func (m *petMenu) header(c *ui.Context, p petMenuColors, s float32) {
@@ -301,14 +415,7 @@ func (m *petMenu) header(c *ui.Context, p petMenuColors, s float32) {
 			}
 		})
 		if m.node != "" {
-			var row ui.Element
-			if m.nodes != nil {
-				row = ui.ButtonBase(c).Role(ui.RoleMenuItem).Label("切换节点 "+m.node).OnClick(func() { m.choose(m.nodes) }).OnShortcut(0, ui.KeyRight, func() { m.choose(m.nodes) })
-				stylePetButton(row, p)
-			} else {
-				row = ui.Row(c)
-			}
-			row.AlignItems(ui.Start).Gap(8).Children(func() {
+			ui.Row(c).AlignItems(ui.Start).Gap(8).Children(func() {
 				ui.Text(c, m.node).Grow(1).MinWidth(0).FontSize(12 * s).TextColor(p.muted)
 				if m.delay != "" {
 					ui.Text(c, m.delay).Shrink(0).FontSize(12 * s).TextColor(p.muted)
@@ -342,13 +449,37 @@ func (m *petMenu) row(c *ui.Context, p petMenuColors, s float32, page *petMenuPa
 		label += " " + detail
 	}
 	btn := ui.ButtonBase(c.Key(item)).MinHeight(34).FillWidth().Padding(6, 10).Gap(10).Justify(ui.Start).
-		Role(ui.RoleMenuItem).Label(label).Disabled(item.Disabled).OnClick(func() { m.choose(item) })
+		Role(ui.RoleMenuItem).Label(label).Disabled(item.Disabled).OnClick(func() { m.chooseFrom(page, item) })
 	if item.Type == mygo.MenuItemRadio {
 		btn.Role(ui.RoleMenuItemRadio).Checked(item.Checked)
 	}
 	submenu := item == m.nodes || len(item.Submenu) > 0
 	if submenu {
-		btn.OnShortcut(0, ui.KeyRight, func() { m.choose(item) })
+		btn.OnShortcut(0, ui.KeyRight, func() { m.chooseFrom(page, item) })
+	}
+	if btn.Hovered() && item != page.blocked && !page.opened.IsZero() && c.Now().Sub(page.opened) > 80*time.Millisecond {
+		page.blocked = nil
+	}
+	if submenu && btn.Hovered() && !item.Disabled && item != page.blocked {
+		page.over = true
+		if page.hover != item {
+			page.hover = item
+			page.hoverAt = c.Now().Add(185 * time.Millisecond)
+		}
+		if !page.hoverAt.IsZero() {
+			if remaining := page.hoverAt.Sub(c.Now()); remaining > 0 {
+				c.After(remaining)
+			} else {
+				page.hoverAt = time.Time{}
+				if page.anchor != item {
+					m.chooseFrom(page, item)
+					c.Invalidate()
+				}
+			}
+		}
+	}
+	if page.anchor == item {
+		btn.Background(p.hover)
 	}
 	if page.focus == item || !page.focused && item == page.items[0] {
 		btn.Focus()
@@ -374,7 +505,11 @@ func (m *petMenu) row(c *ui.Context, p petMenuColors, s float32, page *petMenuPa
 			}
 		}
 		if submenu {
-			petIcon(c, "next", p.muted)
+			if m.left && m.side && page == m.pages[0] {
+				petIcon(c, "back", p.muted)
+			} else {
+				petIcon(c, "next", p.muted)
+			}
 		}
 	})
 }

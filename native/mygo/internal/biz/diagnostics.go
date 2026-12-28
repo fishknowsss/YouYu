@@ -116,7 +116,7 @@ func (b *DiagnosticLogBuffer) moveToEnd(i int) {
 func (b *DiagnosticLogBuffer) snapshot(limit int, export bool) (lines []string, count, dropped int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.formatLocked(limit, export), len(b.entries), b.dropped
+	return b.formatLocked(limit, export, false), len(b.entries), b.dropped
 }
 
 func (b *DiagnosticLogBuffer) GetLogs(limit int) []string {
@@ -124,7 +124,13 @@ func (b *DiagnosticLogBuffer) GetLogs(limit int) []string {
 	return logs
 }
 
-func (b *DiagnosticLogBuffer) formatLocked(limit int, export bool) []string {
+func (b *DiagnosticLogBuffer) report(includeConnections bool) ([]string, int, int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.formatLocked(b.capacity, true, includeConnections), len(b.entries), b.dropped
+}
+
+func (b *DiagnosticLogBuffer) formatLocked(limit int, export, includeConnections bool) []string {
 	if limit <= 0 || len(b.entries) == 0 {
 		return []string{}
 	}
@@ -135,7 +141,11 @@ func (b *DiagnosticLogBuffer) formatLocked(limit int, export bool) []string {
 	out := make([]string, 0, len(b.entries)-start)
 	for _, e := range b.entries[start:] {
 		if export {
-			out = append(out, e.format(redactExportDiagnosticText(e.exportMessage)))
+			message := e.exportMessage
+			if !includeConnections {
+				message = redactExportDiagnosticText(message)
+			}
+			out = append(out, e.format(message))
 			continue
 		}
 		if e.formattedSummary == "" {
@@ -481,22 +491,27 @@ func containsAny(s string, subs ...string) bool {
 }
 
 type DiagnosticReportInput struct {
-	ExportedAt      time.Time
-	AppVersion      string
-	BuildChannel    string
-	Status          string
-	Platform        string
-	Architecture    string
-	OSRelease       string
-	Features        *FeatureSettings
-	Ports           RuntimePorts
-	LastError       string
-	Logs            []string
-	LogCapacity     int
-	DroppedLogCount int
+	IncludeConnections bool
+	ExportedAt         time.Time
+	AppVersion         string
+	BuildChannel       string
+	Status             string
+	Platform           string
+	Architecture       string
+	OSRelease          string
+	Features           *FeatureSettings
+	Ports              RuntimePorts
+	LastError          string
+	Logs               []string
+	LogCapacity        int
+	DroppedLogCount    int
 }
 
 func BuildDiagnosticReport(in DiagnosticReportInput) string {
+	safeLine := toSafeExportDiagnosticLine
+	if in.IncludeConnections {
+		safeLine = toSafeDiagnosticLine
+	}
 	fmtBool := func(b bool) string {
 		if b {
 			return "开启"
@@ -527,14 +542,14 @@ func BuildDiagnosticReport(in DiagnosticReportInput) string {
 	lines = append(lines, fmt.Sprintf("运行端口: mixed=%d, controller=%d, dns=%d", in.Ports.MixedPort, in.Ports.ControllerPort, in.Ports.DNSPort), "")
 	lastErr := "无"
 	if strings.TrimSpace(in.LastError) != "" {
-		lastErr = toSafeExportDiagnosticLine(in.LastError)
+		lastErr = safeLine(in.LastError)
 	}
 	lines = append(lines, "最近错误: "+lastErr, "", "日志:")
 	if len(in.Logs) == 0 {
 		lines = append(lines, "（无）")
 	} else {
 		for i, l := range in.Logs {
-			lines = append(lines, fmt.Sprintf("[%03d] %s", i+1, toSafeExportDiagnosticLine(l)))
+			lines = append(lines, fmt.Sprintf("[%03d] %s", i+1, safeLine(l)))
 		}
 	}
 	return strings.Join(lines, "\r\n") + "\r\n"

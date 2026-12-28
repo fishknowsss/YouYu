@@ -1,3 +1,4 @@
+import { useScrollRef } from '../desktop/scrollbar';
 import { NodeBandwidth } from '../desktop/NodeBandwidth';
 import { findFastestNodeName, isStrategyGroupNode, type NodeLayout } from '../desktop/NodeControls';
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -20,7 +21,7 @@ type NodeListProps = {
 
 export const NODE_WINDOW_THRESHOLD = 60;
 const NODE_GAP = 8;
-const LIST_ROW_HEIGHT = 60;
+const LIST_ROW_HEIGHT = 54;
 const GRID_ROW_HEIGHT = 82;
 const GRID_MIN_COL_WIDTH = 264;
 const LIST_OVERSCAN_ROWS = 8;
@@ -34,8 +35,36 @@ export function resolveGridColumns(containerWidth: number): number {
   return Math.max(1, Math.floor((innerWidth + NODE_GAP) / (GRID_MIN_COL_WIDTH + NODE_GAP)));
 }
 
+function useListPosition(layout: NodeLayout, mounted = true) {
+  const list = useRef<HTMLDivElement>(null);
+  const first = useRef(0);
+  useLayoutEffect(() => {
+    const element = list.current;
+    if (!element || !mounted) {
+      first.current = 0;
+      return;
+    }
+    const grid = layout === 'grid';
+    const pitch = grid ? GRID_ROW_HEIGHT + NODE_GAP : LIST_ROW_HEIGHT + NODE_GAP;
+    const columns = () => (grid ? resolveGridColumns(element.clientWidth) : 1);
+    // The same pixel offset can land hundreds of nodes away after a layout change.
+    if (first.current) element.scrollTop = Math.floor(first.current / columns()) * pitch;
+    const remember = () => {
+      const width = columns();
+      const index = Math.max(0, Math.ceil(element.scrollTop / pitch)) * width;
+      if (first.current < index || first.current >= index + width) first.current = index;
+    };
+    remember();
+    element.addEventListener('scroll', remember, { passive: true });
+    return () => element.removeEventListener('scroll', remember);
+  }, [layout, mounted]);
+  return list;
+}
+
 export function NodeList(props: NodeListProps) {
   const { nodes, layout = 'list', emptyText = '先更新订阅' } = props;
+  const list = useListPosition(layout, nodes.length > 0 && nodes.length <= NODE_WINDOW_THRESHOLD);
+  const listScroll = useScrollRef(list);
   const candidates = props.fastestCandidates ?? nodes;
   const fastest = useMemo(() => findFastestNodeName(candidates), [candidates]);
   if (!nodes.length) return <div className="empty">{emptyText}</div>;
@@ -59,7 +88,7 @@ export function NodeList(props: NodeListProps) {
     return <WindowedNodes nodes={nodes} layout={layout} row={row} />;
   }
   return (
-    <div className={`node-list${layout === 'grid' ? ' is-grid' : ''}`} role="list" aria-label="节点">
+    <div ref={listScroll} className={`node-list${layout === 'grid' ? ' is-grid' : ''}`} role="list" aria-label="节点">
       {nodes.map(row)}
     </div>
   );
@@ -74,10 +103,12 @@ function WindowedNodes({
   layout: NodeLayout;
   row: (node: ProxyNode, index: number) => ReactNode;
 }) {
-  const list = useRef<HTMLDivElement>(null);
+  const list = useListPosition(layout);
+  const listScroll = useScrollRef(list);
   const isGrid = layout === 'grid';
   const rowHeight = isGrid ? GRID_ROW_HEIGHT : LIST_ROW_HEIGHT;
-  const pitch = rowHeight + NODE_GAP;
+  const gap = NODE_GAP;
+  const pitch = rowHeight + gap;
   const overscanRows = isGrid ? GRID_OVERSCAN_ROWS : LIST_OVERSCAN_ROWS;
   const count = nodes.length;
 
@@ -114,7 +145,7 @@ function WindowedNodes({
       observer?.disconnect();
       element.removeEventListener('scroll', update);
     };
-  }, [count, isGrid, overscanRows, pitch]);
+  }, [count, isGrid, list, overscanRows, pitch]);
 
   const columns = isGrid ? Math.max(1, windowState.columns) : 1;
   const totalRows = Math.max(1, Math.ceil(count / columns));
@@ -142,7 +173,7 @@ function WindowedNodes({
           key={`spacer-${nextRow}`}
           className="node-window-spacer"
           aria-hidden="true"
-          style={{ height: `${skippedRows * pitch - NODE_GAP}px` }}
+          style={{ height: `${skippedRows * pitch - gap}px` }}
         />
       );
     }
@@ -156,7 +187,7 @@ function WindowedNodes({
 
   return (
     <div
-      ref={list}
+      ref={listScroll}
       className={isGrid ? 'node-list is-grid windowed' : 'node-list windowed'}
       style={isGrid ? ({ '--node-grid-cols': columns } as CSSProperties) : undefined}
       role="list"
@@ -170,7 +201,7 @@ function WindowedNodes({
       }}
     >
       {/* Keep the scroll extent stable while WebKit removes the old spacer before inserting the new one. */}
-      <div role="presentation" className="node-window-content" style={{ height: totalRows * pitch - NODE_GAP }}>
+      <div role="presentation" className="node-window-content" style={{ height: totalRows * pitch - gap }}>
         {items}
       </div>
     </div>
@@ -335,6 +366,7 @@ const NodeRow = memo(function NodeRow({
                 <path d="M2 5h12m-3-3 3 3-3 3M14 11H2m3 3-3-3 3-3" />
               </svg>
             )}
+            {!delayState.reading && <span>延迟</span>}
             {delayState.reading && (
               <span className="node-metric-value">
                 {delayState.reading.endsWith('ms') ? (

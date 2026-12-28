@@ -120,7 +120,7 @@ func (s *Service) endDiagnosticSession() {
 	r.until.Store(0)
 }
 
-func (s *Service) diagnosticDetails(ctx context.Context, st *FeatureSettings) string {
+func (s *Service) diagnosticDetails(ctx context.Context, st *FeatureSettings, includeConnections bool) string {
 	var buf strings.Builder
 	var meta struct {
 		Version string `json:"version"`
@@ -132,7 +132,8 @@ func (s *Service) diagnosticDetails(ctx context.Context, st *FeatureSettings) st
 	if st != nil {
 		fmt.Fprintf(&buf, "IPv6 %t  系统 DNS 回退 %t  广告拦截 %t  局域网 %t  AI %s\r\n", st.IPv6Enabled, st.DNSSystemFallback, st.AdBlockEnabled, st.AllowLan, st.AIExit)
 	}
-	if s.recording.until.Load() != 0 {
+	deep := s.recording.until.Load() != 0
+	if deep {
 		_, err := s.captureDiagnostics(ctx, false)
 		fmt.Fprintf(&buf, "深度记录结束  已恢复默认日志等级 %t\r\n", err == nil)
 		if s.isRunning() {
@@ -151,8 +152,30 @@ func (s *Service) diagnosticDetails(ctx context.Context, st *FeatureSettings) st
 				}
 			}
 		}
+	}
+	if includeConnections && s.isRunning() {
+		read, cancel := context.WithTimeout(ctx, 2*time.Second)
+		snapshot, err := s.mihomo.ReadConnections(read)
+		cancel()
+		if err != nil {
+			fmt.Fprintf(&buf, "活动连接读取失败 %s\r\n", toSafeDiagnosticLine(err.Error()))
+		} else {
+			rows := snapshot.Connections[:min(len(snapshot.Connections), kernelLogBufferCapacity)]
+			fmt.Fprintf(&buf, "活动连接（共 %d 条，列出 %d 条）\r\n", len(snapshot.Connections), len(rows))
+			for _, row := range rows {
+				fmt.Fprintf(&buf, "%s  %s  %s  %s --> %s  IP %s  端口 %s  %s %s  %s\r\n",
+					toSafeDiagnosticLine(row.Start), toSafeDiagnosticLine(row.Process), toSafeDiagnosticLine(row.Network), toSafeDiagnosticLine(row.SourceIP), toSafeDiagnosticLine(row.Host), toSafeDiagnosticLine(row.DestinationIP), toSafeDiagnosticLine(row.DestinationPort), toSafeDiagnosticLine(row.Rule), toSafeDiagnosticLine(row.RulePayload), toSafeDiagnosticLine(strings.Join(row.Chains, " → ")))
+			}
+		}
+	}
+	if includeConnections || deep {
+		buf.WriteString("近期内核日志\r\n")
 		for _, line := range s.kernelLogs.Snapshot(0).Entries {
-			fmt.Fprintf(&buf, "%s %s %s\r\n", line.At, line.Level, toSafeExportDiagnosticLine(line.Message))
+			message := line.Message
+			if !includeConnections {
+				message = toSafeExportDiagnosticLine(message)
+			}
+			fmt.Fprintf(&buf, "%s %s %s\r\n", line.At, line.Level, message)
 		}
 	}
 	if j := s.logs.journal; j != nil {

@@ -150,7 +150,7 @@ const ThroughputChart = memo(function ThroughputChart({
                     <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
                   </linearGradient>
                 </defs>
-                <path d={area} fill={`url(#${id})`} />
+                <path className="sparkline-area" d={area} fill={`url(#${id})`} />
                 <path className={`sparkline-line sparkline-${direction}`} d={line} />
                 {y < BASE && <circle className="sparkline-tip" cx={x} cy={y} r="2.5" />}
               </g>

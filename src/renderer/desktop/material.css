@@ -17,8 +17,8 @@ html.youyu-desktop {
   --interactive-hover: #ebe8f2;
   --success: #16794e;
   --danger: #b42857;
-  --mac-focus-ring: rgb(30 22 42 / 24%);
-  --mac-input-focus-border: rgb(74 62 96 / 34%);
+  --mac-focus-ring: #445064;
+  --mac-input-focus-border: var(--mac-focus-ring);
   --mac-focus-fill: rgb(30 22 42 / 4.5%);
   --row-hover: color-mix(in oklab, var(--accent) 5%, transparent);
   --row-active: color-mix(in oklab, var(--accent) 9%, transparent);
@@ -127,8 +127,7 @@ html:where([data-theme='dark']).youyu-desktop {
   --ink: #f3effa;
   --ink-soft: #d5cde2;
   --muted: #b6aec6;
-  --mac-focus-ring: rgb(255 255 255 / 26%);
-  --mac-input-focus-border: rgb(255 255 255 / 28%);
+  --mac-focus-ring: #d1d9e6;
   --mac-focus-fill: rgb(255 255 255 / 6%);
   --row-hover: rgb(255 255 255 / 3.5%);
   --row-active: rgb(143 88 215 / 16%);
@@ -145,8 +144,7 @@ html:where([data-theme='dark']).youyu-desktop {
   --danger: #efa2bd;
   --danger-soft: #442838;
   --danger-soft-hover: #563045;
-  --scrollbar-thumb: #7c7292;
-  --scrollbar-thumb-hover: #9a8fb4;
+  --scrollbar-thumb: #c0a8f6;
   --mac-panel-surface: #252230;
   --mac-floating-surface: rgb(37 34 48 / 92%);
   --mac-floating-rim: inset 0 1px 0 rgb(255 255 255 / 8%), inset 0 0 0 1px rgb(255 255 255 / 5%);
