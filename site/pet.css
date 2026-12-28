@@ -50,7 +50,8 @@
 }
 .pet-menu {
   position: absolute;
-  bottom: calc(100% + 4px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   width: 156px;
   padding: 5px;
   border-radius: 13px;
@@ -63,9 +64,20 @@
     0 12px 30px rgb(28 16 54 / 16%);
   pointer-events: auto;
 }
-.pet-menu.is-below {
-  bottom: auto;
-  top: calc(100% + 4px);
+@media (prefers-reduced-motion: no-preference) {
+  .pet-menu {
+    animation: menu-in 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 .pet-menu button {
   font: inherit;

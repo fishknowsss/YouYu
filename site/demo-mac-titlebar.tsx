@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import type { PageKey, UsageMode } from '../src/renderer/components/AppShell';
 import iconUrl from '../docs/assets/youyu-icon.png';
 
@@ -18,87 +19,40 @@ export function DemoMacTitlebar({
   onPageChange: (page: PageKey) => void;
 }) {
   const advanced = usageMode === 'advanced';
-  const modeRef = useRef<UsageMode>(usageMode);
-  const tokenRef = useRef(0);
-  const timersRef = useRef<number[]>([]);
-
-  useEffect(() => {
-    modeRef.current = usageMode;
-  }, [usageMode]);
-
-  const clearTimers = useCallback(() => {
-    timersRef.current.forEach((id) => window.clearTimeout(id));
-    timersRef.current = [];
-  }, []);
-
+  const revision = useRef(0);
+  const active = useRef<ViewTransition | null>(null);
   const transitionTo = useCallback(
     (nextMode: UsageMode, nextPage?: PageKey) => {
-      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const rootEl = document.documentElement;
-      const currentMode = modeRef.current;
-
-      // A second click may reverse a change before React commits the new mode.
-      if (nextMode === currentMode) {
-        if (rootEl.dataset.demoTransition === 'out') {
-          ++tokenRef.current;
-          clearTimers();
-          delete rootEl.dataset.demoTransition;
-        }
-        if (nextMode === 'advanced' && nextPage) {
-          onPageChange(nextPage);
-        }
-        return;
-      }
-
-      const token = ++tokenRef.current;
-      clearTimers();
-
-      if (reduced) {
-        delete rootEl.dataset.demoTransition;
-        modeRef.current = nextMode;
-        rootEl.dataset.youyuMode = nextMode;
-        onModeChange(nextMode);
+      const request = ++revision.current;
+      active.current?.skipTransition();
+      const update = () => {
+        if (request !== revision.current) return;
+        if (nextMode !== usageMode) onModeChange(nextMode);
         if (nextMode === 'advanced' && nextPage) onPageChange(nextPage);
+      };
+      if (
+        nextMode === usageMode ||
+        !document.startViewTransition ||
+        matchMedia('(prefers-reduced-motion: reduce)').matches
+      ) {
+        update();
         return;
       }
-
-      rootEl.dataset.demoTransition = 'out';
-
-      timersRef.current.push(
-        window.setTimeout(() => {
-          if (token !== tokenRef.current) return;
-          modeRef.current = nextMode;
-          rootEl.dataset.youyuMode = nextMode;
-          rootEl.dataset.demoTransition = 'morph';
-          onModeChange(nextMode);
-          if (nextMode === 'advanced' && nextPage) onPageChange(nextPage);
-
-          timersRef.current.push(
-            window.setTimeout(() => {
-              if (token !== tokenRef.current) return;
-              rootEl.dataset.demoTransition = 'in';
-
-              timersRef.current.push(
-                window.setTimeout(() => {
-                  if (token !== tokenRef.current) return;
-                  delete rootEl.dataset.demoTransition;
-                }, 200)
-              );
-            }, 260)
-          );
-        }, 115)
-      );
+      const transition = document.startViewTransition(() => flushSync(update));
+      active.current = transition;
+      void transition.finished.then(() => {
+        if (active.current === transition) active.current = null;
+      });
     },
-    [clearTimers, onModeChange, onPageChange]
+    [usageMode, onModeChange, onPageChange]
   );
 
   useEffect(() => {
     window.__youyuDemoNavigate = transitionTo;
     return () => {
-      clearTimers();
       delete window.__youyuDemoNavigate;
     };
-  }, [clearTimers, transitionTo]);
+  }, [transitionTo]);
 
   return (
     <header className="mac-titlebar mac-demo-titlebar">

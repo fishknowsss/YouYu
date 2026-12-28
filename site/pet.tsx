@@ -7,7 +7,7 @@ import macPetStyles from './pet-pose.css?inline';
 import styles from './pet.css?inline';
 
 type Point = { x: number; y: number };
-type Options = { origin: Point; running: boolean; onReturn: () => void };
+type Options = { origin: Point; menuPoint?: Point; running: boolean; onReturn: () => void };
 
 const PET_W = 184;
 const PET_H = 194;
@@ -41,7 +41,7 @@ function getSiteTheme(): 'light' | 'dark' {
     : 'light';
 }
 
-export function mountPet(host: HTMLElement, { origin, running, onReturn }: Options) {
+export function mountPet(host: HTMLElement, { origin, menuPoint, running, onReturn }: Options) {
   const keyboardLaunch = Boolean(document.activeElement?.matches?.(':focus-visible'));
   const shadow = host.attachShadow({ mode: 'open' });
   const style = document.createElement('style');
@@ -58,7 +58,8 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
   const root = createRoot(container);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
-  let position: Point = { x: origin.x, y: origin.y };
+  const start = { x: origin.x - PET_W / 2, y: origin.y - PET_H / 2 };
+  let position: Point = start;
   let held: { start: Point; pointer: Point; id: number; target: HTMLElement } | undefined;
   let animFrame = 0;
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
@@ -221,7 +222,7 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
 
   // Real autonomous edge-dock lifecycle (port of native/mygo/pet_idle.go).
   dockTicker = setInterval(() => {
-    if (disposed || document.hidden || held || animFrame) return;
+    if (disposed || document.hidden || held || menu || animFrame) return;
     if (!currentDock || currentDock === 'bottomSleep') return;
     const now = Date.now();
     const elapsed = now - dockSince;
@@ -271,7 +272,7 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
     menu = undefined;
   }
 
-  function showMenu() {
+  function showMenu(at: Point = { x: position.x + PET_W / 2, y: position.y + PET_H / 2 }) {
     closeMenu();
     windowFrame.dataset.theme = getSiteTheme();
     menu = document.createElement('div');
@@ -304,10 +305,17 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
       menu.append(btn);
     }
     windowFrame.append(menu);
-    const placeBelow = position.y < getHeaderBottom() + 210;
-    menu.classList.toggle('is-below', placeBelow);
-    menu.style.left = `${Math.max(-position.x + 12, Math.min(8, innerWidth - position.x - 168))}px`;
-    menu.querySelector('button')?.focus();
+    const margin = 8;
+    const minY = getHeaderBottom() + margin;
+    menu.style.maxHeight = Math.max(40, innerHeight - minY - margin) + 'px';
+    const place = (where: number, size: number, min: number, max: number) =>
+      Math.max(min, Math.min(max - size, where + size + 4 <= max ? where + 4 : where - size - 4));
+    const x = place(at.x, menu.offsetWidth, margin, innerWidth - margin);
+    const y = place(at.y, menu.offsetHeight, minY, innerHeight - margin);
+    menu.style.left = x - Math.round(position.x) + 'px';
+    menu.style.top = y - Math.round(position.y) + 'px';
+    menu.style.transformOrigin = at.x - x + 'px ' + (at.y - y) + 'px';
+    menu.querySelector('button')?.focus({ preventScroll: true });
   }
 
   function smoothReturn() {
@@ -319,7 +327,9 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
       const rect = stageChar.getBoundingClientRect();
       if (rect.bottom > 0 && rect.top < innerHeight) {
         windowFrame.classList.add('is-returning');
-        glideTo({ x: rect.left - 12, y: rect.top - 12 }, 240, () => onReturn());
+        glideTo({ x: rect.left + (rect.width - PET_W) / 2, y: rect.top + (rect.height - PET_H) / 2 }, 240, () =>
+          onReturn()
+        );
         return;
       }
     }
@@ -330,7 +340,7 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
   const api: PetControls = {
     onPetStateUpdated(listener) {
       petListener = listener;
-      listener(baseState);
+      listener(currentState);
       return () => {
         petListener = undefined;
       };
@@ -366,7 +376,7 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
       holdTimer = setTimeout(() => {
         if (held) {
           held.target.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: held.id }));
-          showMenu();
+          showMenu({ x: event.clientX, y: event.clientY });
         }
       }, 650);
     }
@@ -385,7 +395,21 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
     if (event.key === 'Escape') {
       event.stopPropagation();
       event.preventDefault();
-      smoothReturn();
+      if (menu) {
+        closeMenu();
+        windowFrame.querySelector<HTMLButtonElement>('.pet-hit-target')?.focus({ preventScroll: true });
+      } else smoothReturn();
+    } else if (menu && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+      const items = Array.from(menu.querySelectorAll('button'));
+      const i = items.findIndex((el) => el === shadow.activeElement);
+      const next =
+        event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? items.length - 1
+            : (i + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+      items[next]?.focus({ preventScroll: true });
     } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
       event.preventDefault();
       showMenu();
@@ -434,7 +458,7 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
   window.addEventListener('pointermove', drag, true);
   windowFrame.addEventListener('contextmenu', (event) => {
     event.preventDefault();
-    showMenu();
+    showMenu({ x: event.clientX, y: event.clientY });
   });
   windowFrame.addEventListener('keydown', keys);
   document.addEventListener('pointerdown', outside);
@@ -446,15 +470,16 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
 
   applyTransform(position);
   root.render(<FocusedPet api={api} container={container} autoFocus={keyboardLaunch} />);
-  // Friendly greeting hop out of the showcase stage.
-  stepTimers.push(
-    setTimeout(() => {
-      if (!held && !disposed) {
-        pushState('wave');
-        stepTimers.push(setTimeout(() => !held && !currentDock && pushState(baseState), 1100));
-      }
-    }, 120)
-  );
+  if (menuPoint) showMenu(menuPoint);
+  else
+    stepTimers.push(
+      setTimeout(() => {
+        if (!held && !disposed) {
+          pushState('wave');
+          stepTimers.push(setTimeout(() => !held && !currentDock && pushState(baseState), 1100));
+        }
+      }, 120)
+    );
 
   const dispose = () => {
     disposed = true;
@@ -474,6 +499,17 @@ export function mountPet(host: HTMLElement, { origin, running, onReturn }: Optio
   };
 
   return Object.assign(dispose, {
+    moveFromStage(dx: number, dy: number) {
+      clearStepTimers();
+      if (currentState !== 'drag') pushState('drag');
+      applyTransform({ x: start.x + dx, y: start.y + dy });
+    },
+    dropFromStage() {
+      if (settle(true) === 'fallRecover') {
+        pushState('fallRecover');
+        stepTimers.push(setTimeout(() => pushState(baseState), 380));
+      }
+    },
     setRunning(next: boolean) {
       baseState = next ? 'happy' : 'idle';
       if (!currentDock && !held) pushState(baseState);

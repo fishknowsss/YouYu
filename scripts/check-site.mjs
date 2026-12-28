@@ -143,7 +143,31 @@ export async function checkSite(cdp, origin, waitForDemoReady) {
     await wait('(await window.youyu.getSnapshot()).subscriptionUrl === "https://sub.invalid/test-only"');
     console.log('Clipboard import passed in hosted Chromium');
   }
-  await visit('/index.html#companion');
+  await visit('/index.html');
+  await evaluate('document.querySelector("#features").scrollIntoView({behavior:"instant"})');
+  await wait(
+    'document.querySelector(".tour-stage.is-interactive iframe")?.contentDocument?.querySelector(".advanced-shell")'
+  );
+  await wait(
+    'Math.round(document.querySelector("#features").getBoundingClientRect().top) === parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)'
+  );
+  const shift = await evaluate(`(async () => {
+    const demo = document.querySelector('.demo-frame');
+    const start = demo.getBoundingClientRect();
+    let max = 0;
+    for (const next of ['nodes', 'easy', 'advanced']) {
+      document.querySelector('[data-scene="' + next + '"]').click();
+      const until = performance.now() + 300;
+      do {
+        await new Promise(requestAnimationFrame);
+        const { top, height } = demo.getBoundingClientRect();
+        max = Math.max(max, Math.abs(start.top - top), Math.abs(start.height - height));
+      } while (performance.now() < until);
+    }
+    return max;
+  })()`);
+  assert.ok(shift < 1, 'The entire demo moved by ' + shift + 'px');
+  await evaluate('document.querySelector("#companion").scrollIntoView({behavior:"instant"})');
   await wait('document.querySelector("[data-release-pet]")?.offsetWidth');
   await evaluate('document.querySelector("[data-release-pet]").focus()');
   await key('Enter', 13);
@@ -160,5 +184,43 @@ export async function checkSite(cdp, origin, waitForDemoReady) {
   await mouse('mouseReleased', x - 65, y - 25);
   await key('Escape', 27);
   await wait('!document.querySelector("#pet-layer") && document.activeElement.matches("[data-release-pet]")');
-  console.log('Site pet keyboard, drag and dismissal passed');
+  await evaluate('document.querySelector(".pet-character").scrollIntoView({block:"center",behavior:"instant"})');
+  await evaluate('Promise.allSettled(document.querySelector(".pet-stage").getAnimations().map(a=>a.finished))');
+  const poster = await evaluate('document.querySelector(".pet-character").getBoundingClientRect().toJSON()');
+  const px = poster.x + poster.width / 2,
+    py = poster.y + poster.height / 2;
+  await mouse('mouseMoved', px, py);
+  await mouse('mousePressed', px, py, 1);
+  await mouse('mouseMoved', px - 64, py - 36, 1);
+  await wait(pet + '?.offsetWidth');
+  await mouse('mouseMoved', px - 132, py - 60, 1);
+  await mouse('mouseReleased', px - 132, py - 60);
+  const dropped = await box();
+  const mx = dropped.x + dropped.width / 2,
+    my = dropped.y + dropped.height / 2;
+  assert.ok(Math.abs(mx - (px - 132)) < 2, 'The first drag must stay under the pointer');
+  for (const type of ['mousePressed', 'mouseReleased'])
+    await send('Input.dispatchMouseEvent', {
+      type,
+      x: mx,
+      y: my,
+      button: 'right',
+      buttons: type === 'mousePressed' ? 2 : 0,
+      clickCount: 1
+    });
+  const menu = 'document.querySelector("#pet-layer").shadowRoot.querySelector(".pet-menu")';
+  await wait(menu + '?.offsetWidth');
+  await evaluate('Promise.allSettled(' + menu + '.getAnimations().map(a=>a.finished))');
+  const bounds = await evaluate(menu + '.getBoundingClientRect().toJSON()');
+  assert.ok(bounds.top >= 0 && bounds.bottom <= 600 && bounds.left >= 0 && bounds.right <= 900);
+  assert.ok(
+    Math.min(Math.abs(bounds.left - mx), Math.abs(bounds.right - mx)) < 8 &&
+      Math.min(Math.abs(bounds.top - my), Math.abs(bounds.bottom - my)) < 8,
+    'Menu must open at the pointer'
+  );
+  await key('Escape', 27);
+  await wait('!' + menu);
+  await key('Escape', 27);
+  await wait('!document.querySelector("#pet-layer")');
+  console.log('Demo frame stability, keyboard, drag from preview, menu placement and dismissal passed');
 }

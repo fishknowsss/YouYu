@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>YouYu - macOS 与 Windows Mihomo 桌面客户端</title>
+    <title>YouYu | macOS 与 Windows 上的 Mihomo 代理客户端</title>
     <meta
       name="description"
-      content="YouYu 是一款面向 macOS（Apple Silicon）与 Windows x64 的 Mihomo 桌面客户端。日常一键启停，专业管理节点、测速、TUN 与网络修复。"
+      content="YouYu 是一款轻巧的跨平台开源网络代理客户端，支持 macOS 和 Windows。采用 MyGo 框架，内置定制版 Mihomo 内核。收起窗口后，代理照常运行，界面会自动释放内存。"
     />
     <meta name="robots" content="index, follow, max-image-preview:large" />
     <meta name="color-scheme" content="light dark" />
@@ -37,16 +37,16 @@
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="zh_CN" />
     <meta property="og:site_name" content="YouYu" />
-    <meta property="og:title" content="YouYu - macOS 与 Windows Mihomo 桌面客户端" />
+    <meta property="og:title" content="YouYu | macOS 与 Windows 上的 Mihomo 代理客户端" />
     <meta
       property="og:description"
-      content="一键启停代理，需要时看清节点、流量与连通性。支持 macOS Apple Silicon 与 Windows x64。"
+      content="YouYu 是一款轻巧的跨平台开源网络代理客户端，支持 macOS 和 Windows。采用 MyGo 框架，内置定制版 Mihomo 内核。收起窗口后，代理照常运行，界面会自动释放内存。"
     />
     <meta property="og:url" content="https://youyu.fishknowsss.com/" />
     <meta property="og:image" content="https://youyu.fishknowsss.com/assets/social-cover.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="YouYu：日常一键启停，专业全面掌控" />
+    <meta property="og:image:alt" content="YouYu 网络随心，游刃有余" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content="https://youyu.fishknowsss.com/assets/social-cover.png" />
     <meta name="twitter:image:alt" content="YouYu macOS 与 Windows Mihomo 桌面客户端" />
@@ -58,7 +58,7 @@
         "applicationCategory": "UtilitiesApplication",
         "operatingSystem": "macOS 14+ (Apple Silicon), Windows 10 / 11 x64",
         "softwareVersion": "{{windows}}",
-        "description": "面向 macOS Apple Silicon 与 Windows x64 的 Mihomo 桌面客户端，支持代理管理、节点测速、TUN、网络修复、签名自动更新和桌宠。",
+        "description": "YouYu 是一款轻巧的跨平台开源网络代理客户端，支持 macOS 和 Windows。采用 MyGo 框架，内置定制版 Mihomo 内核。收起窗口后，代理照常运行，界面会自动释放内存。",
         "url": "https://youyu.fishknowsss.com/",
         "downloadUrl": "https://youyu.fishknowsss.com/#download",
         "codeRepository": "https://github.com/fishknowsss/YouYu",
@@ -129,25 +129,52 @@
     <main id="top">
       <section class="hero screen-section page-width" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <p class="eyebrow">YouYu　v{{windows}}</p>
-          <h1 id="hero-title">把连接和节点<br /><span>放在一个窗口里</span></h1>
-          <p class="hero-summary">
-            YouYu 是基于 Mihomo 的跨平台桌面客户端。用自己的订阅连接，选择节点、查看延迟、测试常用服务，并在需要时开启
-            TUN。macOS Apple Silicon 与 Windows x64 共用同一套界面和连接逻辑。
-          </p>
+          <div class="hero-heading">
+            <!-- hero-lettering -->
+            <h1 id="hero-title">网络随心<br /><span>游刃有余</span></h1>
+            <p class="eyebrow" lang="en">Your network. <span>Effortlessly yours.</span></p>
+          </div>
+          <div class="hero-summary">
+            <p>
+              YouYu 是一款跨平台开源网络代理客户端，<br />
+              <span class="framework-line"
+                ><button
+                  class="framework-link"
+                  type="button"
+                  aria-describedby="framework-note"
+                  aria-controls="framework-note"
+                  aria-expanded="false"
+                >
+                  采用 MyGo 框架</button
+                >，内置定制版 Mihomo 内核。<span class="framework-note" role="tooltip" id="framework-note" hidden
+                  >YouYu 从 Electron 换到了
+                  MyGo，用系统的网页组件显示界面，不用再打包一整套浏览器。收起主窗口后，界面会自动休眠，需要时再快速唤醒。</span
+                ></span
+              >
+            </p>
+            <p>界面轻巧而精致，交互细腻又直观。<br />简洁不简陋，专业不繁琐。</p>
+            <p>收起窗口，代理照常运行，内存占用更低。<br />还可以请一只小鱿鱼桌宠来陪你。</p>
+          </div>
           <div class="hero-actions">
             <a class="button" data-platform-cta="mac" href="{{macDownload}}"
               ><svg aria-hidden="true"><use href="#mac" /></svg
-              ><span>下载 macOS 版<small>14 及以上　Apple Silicon</small></span></a
+              ><span
+                >下载 YouYu<small>macOS 14+<span>arm64</span></small></span
+              ></a
             >
             <a class="button windows" data-platform-cta="win" href="{{winDownload}}"
               ><svg aria-hidden="true"><use href="#win" /></svg
-              ><span>下载 Windows 版<small>10 / 11　x64</small></span></a
+              ><span
+                >下载 YouYu<small>Windows 10/11<span>x64</span></small></span
+              ></a
             >
           </div>
           <p class="hero-note">
-            未做商业签名与公证，首次打开遇 macOS「仍要打开」或 Windows SmartScreen 提示，请查看
-            <a class="story-link" href="#download">安装与放行说明 ↓</a>
+            初次打开时，如果 Mac 提示无法验证开发者，或 Windows 提示发布者未知，请查看<a
+              class="story-link"
+              href="#download"
+              >安装说明 ↓</a
+            >
           </p>
         </div>
         <figure class="hero-preview" data-pet-src="" data-screenshots-v="">
@@ -176,7 +203,7 @@
             />
           </div>
           <figcaption id="preview-caption" aria-live="polite" aria-atomic="true">
-            专业视图可查看连接路径、出口网络、实时流量和诊断记录。
+            在首页查看当前线路、网速和剩余流量。
           </figcaption>
         </figure>
       </section>
@@ -185,7 +212,7 @@
         <div class="tour-heading">
           <div class="section-heading">
             <h2 id="features-title" data-reveal="rise">功能预览</h2>
-            <p data-reveal="rise">选择一个页面，直接操作窗口里的控件。</p>
+            <p data-reveal="rise">直接在窗口里切换节点，试试常用功能。</p>
           </div>
           <div class="tour-scenes" role="group" aria-label="选择体验场景" hidden>
             <button type="button" data-scene="easy" aria-pressed="false">简洁视图</button>
@@ -197,7 +224,7 @@
             ><button type="button" data-scene="settings" aria-pressed="false">设置</button>
           </div>
         </div>
-        <div class="product-tour" data-reveal="picture">
+        <div class="product-tour">
           <div class="tour-window">
             <div class="tour-viewport">
               <div id="demo-stage" class="tour-stage">
@@ -212,7 +239,7 @@
               </div>
             </div>
             <div class="tour-footnote">
-              <span>演示使用示例数据，请勿输入真实订阅。</span>
+              <span>演示使用示例数据，不会改变你的网络设置。</span>
               <div class="tour-footnote-actions">
                 <button class="text-action" id="demo-start" data-demo-src="demo/index.html" type="button" hidden>
                   重试
@@ -227,8 +254,8 @@
           <aside class="tour-guide" aria-label="功能导览">
             <div class="tour-description" aria-live="polite" aria-atomic="true">
               <h3 id="tour-title">连接概览</h3>
-              <p id="tour-description">查看当前节点、连接路径、出口网络与实时流量。</p>
-              <p class="tour-prompt" id="tour-prompt">切换节点或代理模式，观察路由线与网络信息联动。</p>
+              <p id="tour-description">地图显示当前节点和其他服务的出口。</p>
+              <p class="tour-prompt" id="tour-prompt">点地图右上角的线路数，看看各条线路用在哪。</p>
             </div>
           </aside>
         </div>
@@ -238,10 +265,10 @@
         <figure class="pet-showcase">
           <figcaption data-reveal="rise">
             <h2 id="pet-title">把小鱿鱼放到桌面上</h2>
-            <p>拖到屏幕边缘，它会探出头来。放到顶部，它会倒挂着打个盹。</p>
-            <p>在应用里，双击桌宠就能打开主窗口。也可以从菜单栏或托盘隐藏它。</p>
+            <p>试着把小鱿鱼拖到屏幕边缘，它会探出头来。拖到顶部，它会倒挂着打个盹。</p>
+            <p>在 YouYu 里，双击它可以打开主窗口，右键可以切换节点或代理规则。</p>
             <button class="text-action" type="button" data-release-pet hidden>请它出来</button>
-            <p class="pet-instructions">在网页上右键打开动作菜单，按 Esc 收回。</p>
+            <p class="pet-instructions">在网页上右键选动作，按 Esc 收回。</p>
             <p class="pet-status" role="status" hidden></p>
           </figcaption>
           <div class="pet-stage" data-sprite-src="" data-reveal="picture" aria-label="桌宠动作演示">
@@ -255,7 +282,12 @@
                 alt=""
               />
             </div>
-            <button class="pet-character" type="button" aria-label="YouYu 桌宠：单击挥手，双击或长按唤出" disabled>
+            <button
+              class="pet-character"
+              type="button"
+              aria-label="YouYu 桌宠，单击挥手，拖动或双击带出，右键选动作"
+              disabled
+            >
               <span class="pet-sprite" aria-hidden="true"
                 ><img class="pet-poster" src="assets/pet-idle.png" width="192" height="208" alt="" loading="lazy"
               /></span>
@@ -273,101 +305,59 @@
 
       <section class="section page-width" id="download" aria-labelledby="download-title">
         <h2 id="download-title">下载 YouYu {{windows}}</h2>
-        <p>选择平台即可开始。两个版本都内置 Mihomo 和桌宠。</p>
+        <p>两个版本都内置 Mihomo。YouYu 不提供代理线路，连接前请准备好自己的订阅。</p>
         <div class="downloads">
           <article>
             <h3>
               <svg aria-hidden="true"><use href="#mac" /></svg>macOS
             </h3>
-            <strong>macOS 14+ · Apple Silicon</strong>
-            <p>ARM64 原生应用，未做 Apple 公证。2 步即可完成安装与放行：</p>
+            <strong>macOS 14 及以上，Apple 芯片（arm64）</strong>
+            <p>Mac 版未经 Apple 公证，第一次打开时，系统可能会提示无法验证开发者。</p>
             <ol class="allow-steps">
-              <li>打开 DMG，将 <code>YouYu.app</code> 拖入「应用程序」。</li>
+              <li>打开 DMG，把 <code>YouYu.app</code> 拖进「应用程序」后再打开。</li>
               <li>
-                首次若提示无法验证或已损坏，在「系统设置 → 隐私与安全性」点
-                <span class="allow-step-pill">仍要打开</span>，或在终端执行下方放行命令：
+                如果遇到提示，确认下载来源可信后，到「系统设置 → 隐私与安全性」点
+                <span class="allow-step-pill">仍要打开</span>。
               </li>
             </ol>
-            <div class="install-cmd">
-              <pre><code id="mac-xattr-cmd">xattr -dr com.apple.quarantine /Applications/YouYu.app</code></pre>
-              <span class="copy">
-                <button type="button" class="copy-button" command="--copy" commandfor="mac-xattr-cmd">
-                  <svg class="copy-icon-copy" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-                    <rect
-                      x="5"
-                      y="5"
-                      width="8.5"
-                      height="8.5"
-                      rx="1.5"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.4"
-                    />
-                    <path
-                      d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.4"
-                      stroke-linecap="round"
-                    />
-                  </svg>
-                  <svg class="copy-icon-check" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-                    <path
-                      d="m3.5 8.5 3 3 6-6.5"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.6"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                    />
-                  </svg>
-                  <span>复制命令</span>
-                </button>
-                <span class="copy-tip" role="status"></span>
-              </span>
+            <div class="command-row">
+              <div>也可用终端解除此应用的隔离标记。<span role="status" id="copy-status">点击命令复制</span></div>
+              <button type="button" class="install-cmd" aria-label="复制 Mac 终端命令" aria-describedby="mac-xattr-cmd">
+                <code id="mac-xattr-cmd">xattr -dr com.apple.quarantine /Applications/YouYu.app</code>
+              </button>
             </div>
             <a class="button" href="{{macDownload}}">下载 macOS 版</a>
             <p>
-              <a class="story-link" href="{{macFile}}">GitHub 备用源</a> ·
-              <a class="story-link" href="{{macPage}}">发布说明 ↗</a>
+              <a class="story-link" href="{{macFile}}">从 GitHub 下载</a>　<a class="story-link" href="{{macPage}}"
+                >发布说明 ↗</a
+              >
             </p>
           </article>
           <article>
             <h3>
               <svg aria-hidden="true"><use href="#win" /></svg>Windows
             </h3>
-            <strong>Windows 10 / 11 · x64</strong>
-            <p>适用于 Intel 与 AMD 64 位电脑，无商业代码签名。2 步即可完成安装与放行：</p>
+            <strong>Windows 10/11，Intel 或 AMD 处理器（x64）</strong>
+            <p>Windows 版没有商业代码签名，首次运行安装程序时，SmartScreen 可能会提示发布者未知。</p>
             <ol class="allow-steps">
-              <li>运行安装程序（安装到当前用户目录，内置 Mihomo 与桌宠）。</li>
-              <li>
-                若 SmartScreen 提示未知发布者，点击蓝色提示框中的
-                <span class="allow-step-pill">更多信息</span> → <span class="allow-step-pill">仍要运行</span> 即可继续。
-              </li>
+              <li>打开下载的 EXE 文件。YouYu 会安装在当前用户的目录里。</li>
+              <li>如果出现「Windows 已保护你的电脑」，点「更多信息」查看文件名。确认来源可信后，选择「仍要运行」。</li>
             </ol>
-            <div class="allow-visual" aria-label="Windows SmartScreen 两步放行示意">
-              <div class="allow-visual-step">
-                <span class="allow-step-num">1</span>
-                <span>点「更多信息」展开未知发布者说明</span>
-              </div>
+            <div class="allow-visual" aria-label="SmartScreen 操作顺序">
+              <span class="allow-visual-step"><span class="allow-step-num">1</span>更多信息</span>
               <span class="allow-visual-arrow" aria-hidden="true">→</span>
-              <div class="allow-visual-step">
-                <span class="allow-step-num">2</span>
-                <span>点「仍要运行」继续安装 YouYu</span>
-              </div>
+              <span class="allow-visual-step"><span class="allow-step-num">2</span>仍要运行</span>
             </div>
             <a class="button windows" href="{{winDownload}}">下载 Windows 版</a>
             <p>
-              <a class="story-link" href="{{winMirror}}">备用加速源</a> ·
-              <a class="story-link" href="{{winPage}}">发布说明 ↗</a>
+              <a class="story-link" href="{{winMirror}}">备用下载</a>　<a class="story-link" href="{{winPage}}"
+                >发布说明 ↗</a
+              >
             </p>
           </article>
         </div>
         <p class="checks">
-          每次发布附带 <code>SHA256SUMS.txt</code> 与 Ed25519 更新签名校验，代码全开源可审计。需要从旧版本迁移？<a
-            href="#update"
-            >查看升级方式</a
-          >
+          安装好了？<a href="#start">导入订阅</a>　已经在用 YouYu？<a href="#update">查看升级方法</a>
         </p>
       </section>
       <!-- guide -->
@@ -380,6 +370,7 @@
       </section>
     </main>
     <footer class="site-footer">
+      <p class="sign-off page-width">让网络代理更简单稳定<span>：）</span></p>
       <div class="page-width">
         <span>© Fishknowsss</span><a href="https://github.com/fishknowsss/YouYu/issues">反馈问题</a
         ><a href="https://github.com/fishknowsss/YouYu/security/policy">安全策略</a
