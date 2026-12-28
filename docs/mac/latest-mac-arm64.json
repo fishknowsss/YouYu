@@ -1,9 +1,9 @@
 {
-  "version": "2.4.11",
-  "size": 26207302,
-  "sha256": "42f5552b5268e1c882f527efdd8a3e1cb5d0abb461bb337fe5a164d654918040",
-  "url": "https://github.com/fishknowsss/YouYu/releases/download/v2.4.11/YouYu-2.4.11-arm64-update.tar.gz",
-  "signature": "enICxz/iZO6/NLFYvvgZ/yfIjVdhvgQfeym/+xk1kt74mFXSerAIZN9a9Qg0abgdVnN8BCOReqBFeiV9zNiUCA==",
+  "version": "2.4.12",
+  "size": 26216284,
+  "sha256": "a579134611202f888635bc381c3a68dc475fbbfa865eb9aa3bfcb3bcc1af6e6b",
+  "url": "https://github.com/fishknowsss/YouYu/releases/download/v2.4.12/YouYu-2.4.12-arm64-update.tar.gz",
+  "signature": "ncjZAIGJXxxrWdyyvkl6TqkcoiATWwzuTZKIjA1730juq0dqgoH5m8/sBOfK8Db7KP7QOi2sqAds5jHTKLHKBw==",
   "signed": true,
-  "releasedAt": "2026-12-27T23:24:00.676Z"
+  "releasedAt": "2026-12-28T02:17:53.182Z"
 }
