@@ -137,13 +137,13 @@ function launchHeadlessChrome(chromePath, userDataDir, check) {
   );
 }
 
-async function waitForDemoReady(cdp, { mode, ready }) {
+async function waitForDemoReady(cdp, { mode, ready, slug }) {
   const expectedShell = ready ?? (mode === 'easy' ? '.easy-shell' : '.advanced-shell');
   const expression = `(async () => {
     const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
       const shell = document.querySelector(${JSON.stringify(expectedShell)});
-      if (shell && !document.documentElement.dataset.demoTransition) break;
+      if (shell) break;
       await new Promise((r) => setTimeout(r, 30));
     }
     if (document.fonts && document.fonts.ready) await document.fonts.ready;
@@ -168,6 +168,16 @@ async function waitForDemoReady(cdp, { mode, ready }) {
     }
     await new Promise((r) => setTimeout(r, 200));
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    if (${slug === 'home'}) {
+      while (Date.now() < deadline) {
+        const map = document.querySelector('.world-map-svg');
+        const pins = Array.from(map?.querySelectorAll('.route-pin-code') ?? [], el => el.textContent);
+        if (['CHN', 'JPN', 'SGP'].every(code => pins.includes(code)) &&
+            map.querySelector('.route-map-flow') && map.querySelector('.route-branch')) return true;
+        await new Promise(requestAnimationFrame);
+      }
+      return false;
+    }
     return Boolean(document.querySelector(${JSON.stringify(expectedShell)}));
   })()`;
   const result = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
@@ -268,7 +278,10 @@ async function run() {
           if (!job) break;
           if (lastTheme !== job.theme) {
             await pageCdp.send('Emulation.setEmulatedMedia', {
-              features: [{ name: 'prefers-color-scheme', value: job.theme }]
+              features: [
+                { name: 'prefers-color-scheme', value: job.theme },
+                { name: 'prefers-reduced-motion', value: 'reduce' }
+              ]
             });
             lastTheme = job.theme;
           }

@@ -252,13 +252,9 @@ h3 {
   position: relative;
   width: 100%;
   min-width: 0;
-  min-block-size: 220px;
-  block-size: clamp(240px, 64dvh, 620px);
+  aspect-ratio: 3 / 2;
   overflow: clip;
   background: var(--bg);
-}
-.tour-stage.is-interactive {
-  min-block-size: 0;
 }
 @supports not (scrollbar-color: auto) {
   .tour-viewport {
@@ -278,6 +274,8 @@ h3 {
   }
 }
 .tour-stage > img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -328,7 +326,11 @@ h3 {
   display: none;
 }
 .tour-guide {
-  display: contents;
+  align-self: center;
+  min-height: 230px;
+}
+.tour-window {
+  align-self: start;
 }
 .tour-scenes button {
   position: relative;
@@ -404,7 +406,12 @@ h3 {
   border: 0;
   padding: 0;
   border-radius: 50%;
-  touch-action: manipulation;
+  touch-action: none;
+  cursor: grab;
+  -webkit-touch-callout: none;
+}
+.pet-character:active {
+  cursor: grabbing;
 }
 .pet-character:disabled {
   cursor: default;
@@ -461,8 +468,11 @@ h3 {
 .pet-controls button:active {
   transform: scale(0.96);
 }
-.pet-status {
-  color: var(--muted);
+.pet-status:not(.is-error) {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
 }
 
 :root[data-theme='light'] {
@@ -593,7 +603,7 @@ svg {
   gap: 5%;
 }
 .hero {
-  padding-block: clamp(74px, 10vw, 154px);
+  padding-block: clamp(64px, 7.5vw, 130px);
 }
 .eyebrow {
   font-size: 16px;
@@ -610,7 +620,7 @@ h1 span {
   color: var(--accent);
 }
 .hero-summary {
-  max-width: 23em;
+  max-width: 25em;
   font-size: 17px;
   margin-top: 20px;
 }
@@ -649,7 +659,11 @@ h1 span {
 html[data-platform='win'] .hero-actions [data-platform-cta='win'] {
   order: -1;
 }
+.hero-note a {
+  white-space: nowrap;
+}
 .hero-note {
+  max-width: 27em;
   font-size: 14px;
   line-height: 1.65;
   color: var(--muted);
@@ -797,7 +811,7 @@ details:first-of-type {
   margin-top: 10px;
 }
 .allow-steps {
-  margin: 12px 0 0;
+  margin: 12px 0 12px;
   padding-left: 1.3em;
   color: var(--muted);
   font-size: 14px;
@@ -815,100 +829,74 @@ details:first-of-type {
   line-height: 1.45;
   white-space: nowrap;
 }
+.command-row {
+  margin-block: auto 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+#copy-status {
+  color: var(--accent);
+  white-space: nowrap;
+}
 .install-cmd {
-  margin-top: 14px;
-  margin-bottom: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px 8px 12px;
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 12px;
   border: 1px solid var(--hairline-strong);
   border-radius: 12px;
   background: var(--field);
-}
-.install-cmd pre {
-  margin: 0;
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: thin;
+  color: var(--ink);
+  text-align: left;
+  transition: background-color 150ms ease;
 }
 .install-cmd code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
-  font-size: 12.5px;
-  color: var(--ink);
-  white-space: nowrap;
+  font:
+    12.5px/1.6 ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+  white-space: normal;
+  user-select: text;
+  -webkit-user-select: text;
+  overflow-wrap: anywhere;
 }
-.install-cmd .copy {
-  position: relative;
-  flex: none;
-  display: inline-flex;
+.install-cmd:hover {
+  background: var(--field-hover);
+}
+.install-cmd:active {
+  background: var(--track);
+}
+.install-cmd:focus-visible {
+  outline-offset: -2px;
+}
+.shortcuts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0 0;
+  color: var(--muted);
+}
+.shortcuts div {
+  display: flex;
   align-items: center;
+  gap: 10px;
 }
-.copy-button {
-  min-inline-size: 28px;
-  min-block-size: 30px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 10px;
+.shortcuts dt {
+  min-width: 46px;
+  border-radius: 7px;
   border: 1px solid var(--hairline-strong);
-  border-radius: 8px;
-  background: var(--surface-solid);
+  background: var(--surface);
   color: var(--ink);
-  font-size: 12.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease;
+  text-align: center;
+  font-size: 14px;
 }
-.copy-button:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.downloads .copy-button svg {
-  width: 14px;
-  height: 14px;
-  color: currentColor;
-}
-.copy-icon-check {
-  display: none;
-}
-.copy-button[data-copied] .copy-icon-copy {
-  display: none;
-}
-.copy-button[data-copied] .copy-icon-check {
-  display: block;
-  color: light-dark(#1f7a53, #74d9ab);
-}
-.copy-button[data-failed] {
-  border-color: light-dark(#b03b5a, #ea8fa8);
-}
-.copy-tip {
-  position: absolute;
-  inset-block-end: calc(100% + 6px);
-  inset-inline-end: 0;
-  padding: 3px 8px;
-  border: 1px solid var(--hairline-strong);
-  border-radius: 6px;
-  background: var(--surface-solid);
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  box-shadow: var(--shadow-thumb);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 160ms ease;
-}
-.copy-tip:not(:empty) {
-  opacity: 1;
+.shortcuts dd {
+  margin: 0;
 }
 .allow-visual {
-  margin-top: 14px;
-  margin-bottom: auto;
+  margin-top: auto;
+  min-height: 46px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1124,7 +1112,8 @@ li + li {
     text-align: center;
     margin: auto;
   }
-  .hero-summary {
+  .hero-summary,
+  .hero-note {
     margin-inline: auto;
   }
   .hero {
@@ -1142,8 +1131,8 @@ li + li {
     align-items: flex-start;
     flex-direction: column;
   }
-  .tour-description {
-    min-height: 138px;
+  .tour-guide {
+    min-height: 160px;
   }
   .tour-scenes {
     width: 100%;

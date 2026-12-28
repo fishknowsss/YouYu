@@ -2,6 +2,13 @@
 
 > 仅保留最近版本记录（2.4.11 及以后）。[2.4.10](docs/archive/LOG-2.4.10.md) 已归档。[2.4.9](docs/archive/LOG-2.4.9.md) 已归档。[2.4.8](docs/archive/LOG-2.4.8.md) 已归档。[2.4.7](docs/archive/LOG-2.4.7.md) 已归档。[2.4.6](docs/archive/LOG-2.4.6.md) 已归档。[2.4.5](docs/archive/LOG-2.4.5.md) 已归档。[2.4.3](docs/archive/LOG-2.4.3.md) 已归档。[2.4.2](docs/archive/LOG-2.4.2.md) 已归档。[2.4.1](docs/archive/LOG-2.4.1.md) 已归档。[2.4.0](docs/archive/LOG-2.4.0.md) 已归档。[2.3.10](docs/archive/LOG-2.3.10.md) 已归档。[2.3.9](docs/archive/LOG-2.3.9.md) 已归档。[2.3.8](docs/archive/LOG-2.3.8.md) 已归档。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-29，官网单稿（独立分支，未发布）
+
+- 用户只授权客户端合入本地 `main`（`62d5c7a`）。原 `feature/design-tips` 已在核对合入后删除。工作树继续保存离线预览，官网在 `feature/website-youyu`，沿用淡紫色。主干和远端网站均未采用本稿。
+- 首屏说明 Mihomo、平台和两种视图。恢复安装提示与 Mac 命令，整行可复制，窄屏换行。指南保留多订阅、规则、网络、备份和快捷键。修改官网取用的 11 条更新记录原文，2.x 共 222 条，未用技术关键词过滤整条记录。
+- 官网地图恢复原明暗关系与取景，生成静态图时关闭动效，检查主线、分流和三个标点。取消试用窗口与内容的双重位移，简洁与专业视图在固定区域内切换。首次拖动直接带出桌宠，菜单随指针靠边翻转。桌面与 390 px 宽 Chrome 检查通过，复制用隔离替身核对成功和拒绝路径，未执行命令。
+- 单份离线页 `output/YouYu-官网预览-20261229-07.html`，生成脚本和验证日志在 `output/round7/`，工作树清理前请连同历史预览另存。
+
 # 2026-12-29，客户端交互与显示（本地合入，未发布）
 
 - 合并 `feature/design-tips` 中用户已认可的客户端改动，保留主干 CI 和发布流程。官网单独处理，保留主干页面、说明和截图，仅同步共享渲染器的演示构建、接口适配与滚动回归检查。

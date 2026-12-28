@@ -159,9 +159,7 @@ const observer = new MutationObserver(() => {
   const shell = document.querySelector('.app-shell');
   if (!shell) return;
   const isEasy = shell.classList.contains('easy-shell');
-  if (!document.documentElement.dataset.demoTransition) {
-    document.documentElement.dataset.youyuMode = isEasy ? 'easy' : 'advanced';
-  }
+  document.documentElement.dataset.youyuMode = isEasy ? 'easy' : 'advanced';
   if (!loaded) {
     loaded = true;
     reportReady();

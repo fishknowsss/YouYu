@@ -36,42 +36,35 @@ function positionSceneThumb(instant = false) {
 }
 
 const scenes = {
-  easy: [
-    '简洁视图',
-    '保留连接、节点和当前状态，适合日常快速使用。',
-    '右上角可以切回专业视图。',
-    'easy',
-    'easy',
-    'home'
-  ],
+  easy: ['简洁视图', '选好节点后，点一下就能连接或断开。', '点「专业视图」查看实时网速。', 'easy', 'easy', 'home'],
   advanced: [
     '连接概览',
-    '查看当前节点、连接路径、出口网络与实时流量。',
-    '切换节点或代理模式，观察路由线与网络信息联动。',
+    '地图显示当前节点和其他服务的出口。',
+    '点地图右上角的线路数，看看各条线路用在哪。',
     'home',
     'advanced',
     'home'
   ],
   nodes: [
     '选一个合适的节点',
-    '按地区筛选、星标收藏置顶，支持延迟与带宽测试。',
-    '试试星标收藏或“全部测速”，再按延迟排序。',
+    '按地区筛选后，可以只测这些节点，再按延迟排序。',
+    '点「网格视图」，试试单独测一个节点的带宽。',
     'nodes',
     'advanced',
     'nodes'
   ],
   connections: [
-    '实时连接与规则命中',
-    '按需查看活动连接的域名、命中规则、出口节点与实时速率。',
-    '支持关键字与代理/直连筛选，可一键断开单条或全部连接。',
+    '哪些应用在用代理？',
+    '点列名排序，展开一条连接可以查看目标 IP、命中规则和出口节点。',
+    '试试搜索应用名，单独断开一条连接。',
     'connections',
     'advanced',
     'connections'
   ],
   test: [
     '检查网站能否访问',
-    '分别测试 15 个站点，定位连接问题。',
-    '点“测全部”，再选中一行查看线路。',
+    '同一个节点，访问不同网站的速度也会不同。',
+    '点「测全部」，展开结果看耗时和实际出口。',
     'test',
     'advanced',
     'test'
@@ -85,31 +78,31 @@ const scenes = {
     'petPreview'
   ],
   settings: [
-    '分栏管理应用与代理',
-    '常规、订阅、网络与高级清晰分组，支持多订阅、粘贴单节点、局域网共享与外观切换。',
-    '切换顶部分段，体验各分栏设置。',
+    '网络与分流',
+    '在「网络」里选「平滑」，换节点时可保留现有连接。',
+    '在「高级」里选自动节点的优先地区。',
     'settings',
     'advanced',
     'settings'
   ]
 };
 const operations = {
-  connect: ['已连接', '回到首页查看当前节点，或在“测试”里检查网站。'],
+  connect: ['已连接', '回到首页查看当前节点，或在「测试」里检查网站。'],
   stop: ['代理已停止', '再次连接会保留你的节点和模式选择。'],
   select: ['已切换节点', '回到首页可以看到新节点的延迟。'],
-  speed: ['测速结果', '网页展示示例数值。请在应用内测试自己的网络。'],
-  auto: ['自动选择', '你也可以随时手动选择节点。'],
+  speed: ['测速结果', '点击数值可以重新测速。'],
+  auto: ['自动节点', '你也可以随时手动选择节点。'],
   rule: ['规则模式', '根据访问目标选择直连或代理。'],
   global: ['全局模式', '已接管的流量通过代理。'],
   direct: ['直连模式', '直接访问目标。'],
   repair: ['网络修复', '应用会检查当前连接，保留你手动更改的系统代理设置。'],
-  test: ['连通性测试', '展示示例站点耗时与线路。请在应用内测试实际网络。'],
-  connections: ['已更新连接', '可以按需筛选或断开单条与全部活动连接。'],
+  test: ['连通性测试', '点开一行，可以查看各阶段的耗时。'],
+  connections: ['已更新连接', '按域名或应用名搜索连接。'],
   favorite: ['已更新收藏', '星标收藏的节点会在列表和托盘菜单中置顶。'],
-  settings: ['已保存设置', '修改会立即应用到当前演示会话。'],
+  settings: ['已保存设置', '这里的修改只在演示中生效。'],
   subscription: ['更新订阅', '在应用中重新获取最新的节点列表。'],
-  diagnostics: ['导出诊断', '应用会保存诊断文件。分享前请检查其中的个人信息。'],
-  update: ['检查更新', '安装更新前，应用会核对签名和文件摘要。']
+  diagnostics: ['导出诊断', '在桌面应用里可以保存报告，分享前可取消勾选「包含连接详情」。'],
+  update: ['检查更新', '有新版本时，可在「设置」里下载安装。']
 };
 let current = 'advanced';
 let frame;
@@ -130,13 +123,9 @@ function describe(headline, copy, next = '') {
       .querySelector('.tour-description')
       .getAnimations()
       .forEach((animation) => animation.cancel());
-    document.querySelector('.tour-description').animate(
-      [
-        { opacity: 0.35, transform: 'translateY(4px)' },
-        { opacity: 1, transform: 'none' }
-      ],
-      { duration: 240, easing: 'cubic-bezier(.22,1,.36,1)' }
-    );
+    document
+      .querySelector('.tour-description')
+      .animate([{ opacity: 0.45 }, { opacity: 1 }], { duration: 240, easing: 'cubic-bezier(.22,1,.36,1)' });
   }
 }
 function markScene(key, instantThumb = false) {
@@ -159,9 +148,8 @@ function fitDemo() {
   lastStageWidth = width;
   const scale = Math.max(0.1, width / 900);
   frame.style.transform = `scale(${scale})`;
-  // Match the scaled 900x600 demo frame exactly without adding dead space on narrow screens.
-  stage.style.blockSize = `${Math.round(600 * scale)}px`;
-  if (ready) viewport.scrollLeft = current === 'easy' ? Math.max(0, (stage.clientWidth - viewport.clientWidth) / 2) : 0;
+  if (ready && stage.classList.contains('zoomed'))
+    viewport.scrollLeft = current === 'easy' ? Math.max(0, (stage.clientWidth - viewport.clientWidth) / 2) : 0;
 }
 new ResizeObserver(() => {
   const width = stage.clientWidth;
@@ -182,16 +170,6 @@ zoom.addEventListener('click', () => {
 });
 
 function selectScene(key) {
-  if (key !== current && ready && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    frame.getAnimations().forEach((a) => a.cancel());
-    frame.animate(
-      [
-        { opacity: 0.76, translate: '0 4px' },
-        { opacity: 1, translate: 'none' }
-      ],
-      { duration: 260, easing: 'ease-out' }
-    );
-  }
   markScene(key);
   if (ready) {
     frame.contentWindow.postMessage(
@@ -229,7 +207,6 @@ function resetDemo() {
   ready = false;
   lastStageWidth = 0;
   stage.classList.remove('is-interactive', 'is-loading');
-  stage.style.removeProperty('block-size');
   stage.removeAttribute('aria-busy');
   start.hidden = false;
   start.disabled = false;
@@ -323,7 +300,7 @@ function returnPet() {
   petStatus.hidden = false;
   document.querySelector('.pet-stage').classList.remove('pet-away');
 }
-async function releasePet() {
+async function releasePet(pickup, menuPoint) {
   if (disposePet) {
     returnPet();
     return;
@@ -337,20 +314,28 @@ async function releasePet() {
     const rect = document.querySelector('.pet-character').getBoundingClientRect();
     host = document.createElement('div');
     host.id = 'pet-layer';
+    if (pickup?.cancelled) return;
     document.body.append(host);
     disposePet = petModule.mountPet(host, {
       running,
-      origin: { x: rect.left - 12, y: rect.top - 12 },
+      origin: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 },
+      menuPoint,
       onReturn: returnPet
     });
+    if (pickup) {
+      disposePet.moveFromStage(pickup.dx, pickup.dy);
+      if (pickup.ended) disposePet.dropFromStage();
+    }
     petButton.textContent = '收回桌宠';
     petButton.setAttribute('aria-pressed', 'true');
     petStatus.hidden = false;
-    petStatus.textContent = '拖动小鱿鱼，试试把它放在屏幕边缘。';
+    petStatus.classList.remove('is-error');
+    petStatus.textContent = '小鱿鱼已移到网页上。';
     document.querySelector('.pet-stage').classList.add('pet-away');
   } catch {
     host?.remove();
     petStatus.hidden = false;
+    petStatus.classList.add('is-error');
     petStatus.textContent = '桌宠暂时无法加载，请稍后重试。';
     petModule = undefined;
   } finally {
@@ -361,45 +346,40 @@ async function releasePet() {
 petButton.hidden = false;
 petButton.addEventListener('click', () => void releasePet());
 const petCharacter = document.querySelector('.pet-character');
-let activationTimer;
-let activationPointer;
-let suppressClickUntil = 0;
-function cancelActivation() {
-  clearTimeout(activationTimer);
-  activationPointer = undefined;
-}
-function activatePet() {
-  if (!disposePet && !petLoading) void releasePet();
-}
+let pickup;
 petCharacter.addEventListener('dblclick', (event) => {
   event.preventDefault();
-  cancelActivation();
-  activatePet();
+  if (!disposePet && !petLoading) void releasePet();
 });
 petCharacter.addEventListener('pointerdown', (event) => {
-  if (event.button !== 0) return;
-  cancelActivation();
-  activationPointer = { x: event.clientX, y: event.clientY };
-  activationTimer = setTimeout(() => {
-    suppressClickUntil = performance.now() + 1000;
-    cancelActivation();
-    activatePet();
-  }, 600);
+  if (event.button !== 0 || !event.isPrimary || petLoading || disposePet) return;
+  pickup = { id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, dy: 0 };
+  petCharacter.setPointerCapture(event.pointerId);
 });
 petCharacter.addEventListener('pointermove', (event) => {
-  if (activationPointer && Math.hypot(event.clientX - activationPointer.x, event.clientY - activationPointer.y) > 7)
-    cancelActivation();
+  if (pickup?.id !== event.pointerId) return;
+  pickup.dx = event.clientX - pickup.x;
+  pickup.dy = event.clientY - pickup.y;
+  if (!pickup.dragging) {
+    if (Math.hypot(pickup.dx, pickup.dy) < 4) return;
+    pickup.dragging = true;
+    void releasePet(pickup);
+  } else {
+    disposePet?.moveFromStage(pickup.dx, pickup.dy);
+  }
 });
-for (const type of ['pointerup', 'pointercancel', 'pointerleave'])
-  petCharacter.addEventListener(type, cancelActivation);
-petCharacter.addEventListener('contextmenu', (event) => event.preventDefault());
-petCharacter.addEventListener(
-  'click',
-  (event) => {
-    if (performance.now() < suppressClickUntil) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }
-  },
-  true
-);
+function finishPickup(event) {
+  if (!pickup || (event.pointerId !== undefined && event.pointerId !== pickup.id)) return;
+  pickup.ended = true;
+  pickup.cancelled = event.type === 'pointercancel' || event.type === 'blur';
+  if (pickup.dragging) disposePet?.dropFromStage();
+  pickup = undefined;
+}
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  petCharacter.addEventListener(type, finishPickup);
+}
+window.addEventListener('blur', finishPickup);
+petCharacter.addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+  if (!disposePet && !petLoading) void releasePet(undefined, { x: event.clientX, y: event.clientY });
+});
