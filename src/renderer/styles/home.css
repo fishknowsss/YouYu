@@ -933,22 +933,12 @@ button.world-map-chip:hover {
 }
 
 .runtime-subscription {
-  --sub-bar: #63c6a7;
-  --sub-ink: #176954;
   height: 74px;
   grid-template-rows: 22px 1fr;
   align-items: center;
   gap: 8px;
   padding: 11px 14px 12px;
   border-top: 1px solid var(--line);
-}
-.runtime-subscription.is-warning {
-  --sub-bar: #ffb473;
-  --sub-ink: #92511b;
-}
-.runtime-subscription.is-danger {
-  --sub-bar: #eb7693;
-  --sub-ink: #a8355c;
 }
 .runtime-subscription-head {
   height: 22px;
@@ -1010,8 +1000,7 @@ button.world-map-chip:hover {
   height: 7px;
   border: 0;
   border-radius: var(--radius-full);
-  --quota-fill: linear-gradient(95deg, color-mix(in oklab, var(--sub-bar) 68%, white), var(--sub-bar));
-  background: color-mix(in oklab, var(--ink) 7%, var(--panel));
+  background: var(--quota-track);
   overflow: clip;
 }
 .runtime-subscription-progress::-webkit-progress-bar {
@@ -1376,18 +1365,6 @@ button.world-map-chip:hover {
 
 /* Dark tokens, motion & forced-colors */
 :where([data-theme='dark']) {
-  & .runtime-subscription {
-    --sub-bar: #6ed6b8;
-    --sub-ink: #a2ebd4;
-    &.is-warning {
-      --sub-bar: #ffb678;
-      --sub-ink: #ffcb9f;
-    }
-    &.is-danger {
-      --sub-bar: #ff93b1;
-      --sub-ink: #ffb9ca;
-    }
-  }
   & .world-map-panel {
     --map-ocean: #172432;
     --map-land: #2d414d;

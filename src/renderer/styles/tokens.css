@@ -52,6 +52,34 @@
   --pro-down-ink: #ceb8ff;
   --pro-up-ink: #75e5c7;
 }
+[data-budget-tone] {
+  --sub-bar: #63c6a7;
+  --sub-ink: #176954;
+  --quota-track: color-mix(in oklab, var(--ink) 7%, var(--panel));
+  --quota-fill: linear-gradient(95deg, color-mix(in oklab, var(--sub-bar) 68%, white), var(--sub-bar));
+}
+[data-budget-tone='warning'] {
+  --sub-bar: #f1cf54;
+  --sub-ink: #725817;
+}
+[data-budget-tone='danger'] {
+  --sub-bar: #eb7693;
+  --sub-ink: #a8355c;
+}
+[data-theme='dark'] {
+  & [data-budget-tone] {
+    --sub-bar: #6ed6b8;
+    --sub-ink: #a2ebd4;
+  }
+  & [data-budget-tone='warning'] {
+    --sub-bar: #f8da6e;
+    --sub-ink: #fbe596;
+  }
+  & [data-budget-tone='danger'] {
+    --sub-bar: #ff93b1;
+    --sub-ink: #ffb9ca;
+  }
+}
 html[data-platform='windows'] {
   --font-sans: 'Inter', 'YouYuSansSC', 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
 }

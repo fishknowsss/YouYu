@@ -92,7 +92,13 @@ function Flight({ arc, scale, lane }: { arc: ReturnType<typeof buildArc>; scale:
   const duration = Math.min(9, 2.95 + distance / 39) * (split ? 1 : 2);
   const phase = [0.38, 0.28, 0.11][lane];
   const size = scale * 0.91 * Math.min(lane ? 0.74 : 0.98, Math.max(0.53, distance / 64));
-  const trail = Math.min(0.4, 30 / distance);
+  const tail = (10 * size) / (distance * scale);
+  const wake = Math.min(0.36, 38 / distance);
+  const layers = [
+    { length: wake, width: 1.3, opacity: 0.21 },
+    { length: wake * 0.71, width: 1.8, opacity: 0.36 },
+    { length: wake * 0.4, width: 2.25, opacity: 0.67 }
+  ];
   const times = split ? '0;.95;1' : '0;.46;1';
   return (
     <g className="route-flights" aria-hidden="true">
@@ -124,23 +130,29 @@ function Flight({ arc, scale, lane }: { arc: ReturnType<typeof buildArc>; scale:
                 values="0;1;1;0;0"
                 keyTimes={split ? '0;.06;.87;.95;1' : '0;.075;.38;.46;1'}
               />
-              <path
-                fill="none"
-                d={path}
-                pathLength="1"
-                stroke="currentColor"
-                strokeWidth={2.1 * scale}
-                strokeDasharray={trail + ' 2'}
-                strokeLinecap="round"
-                opacity=".7"
-              >
-                <animate
-                  {...timing}
-                  attributeName="stroke-dashoffset"
-                  values={`${trail};${trail - 1};${trail - 1}`}
-                  keyTimes={times}
-                />
-              </path>
+              {layers.map(({ length, width, opacity }) => {
+                const offset = length + tail;
+                return (
+                  <path
+                    key={width}
+                    fill="none"
+                    d={path}
+                    pathLength="1"
+                    stroke="currentColor"
+                    strokeWidth={width * scale}
+                    strokeDasharray={length + ' 2'}
+                    strokeLinecap="round"
+                    opacity={opacity}
+                  >
+                    <animate
+                      {...timing}
+                      attributeName="stroke-dashoffset"
+                      values={`${offset};${offset - 1};${offset - 1}`}
+                      keyTimes={times}
+                    />
+                  </path>
+                );
+              })}
               <g className="world-map-plane">
                 <animateMotion
                   {...timing}

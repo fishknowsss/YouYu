@@ -2,6 +2,12 @@
 
 > 仅保留最近版本记录（2.4.11 及以后）。[2.4.10](docs/archive/LOG-2.4.10.md) 已归档。[2.4.9](docs/archive/LOG-2.4.9.md) 已归档。[2.4.8](docs/archive/LOG-2.4.8.md) 已归档。[2.4.7](docs/archive/LOG-2.4.7.md) 已归档。[2.4.6](docs/archive/LOG-2.4.6.md) 已归档。[2.4.5](docs/archive/LOG-2.4.5.md) 已归档。[2.4.3](docs/archive/LOG-2.4.3.md) 已归档。[2.4.2](docs/archive/LOG-2.4.2.md) 已归档。[2.4.1](docs/archive/LOG-2.4.1.md) 已归档。[2.4.0](docs/archive/LOG-2.4.0.md) 已归档。[2.3.10](docs/archive/LOG-2.3.10.md) 已归档。[2.3.9](docs/archive/LOG-2.3.9.md) 已归档。[2.3.8](docs/archive/LOG-2.3.8.md) 已归档。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-28，航线尾迹与套餐颜色（未发布）
+
+- 基于 `e9f3c6b`，保留第四轮上下行、双向航线和第三轮滚动条 A。尾迹按机身尺寸退到机尾，沿弧线分三层变细、淡出。首页和设置的订阅用量共用薄荷绿、浅黄与玫红，保持原有状态判断。
+- Mac 明暗实窗、休眠重开十次（平均 162 ms，最慢 172 ms）、无缓存十项和官网截图检查通过。Chromium 三线示例采样 3.3 秒，两版帧间隔第 95 百分位均为 16.8 ms，各有两帧超过 25 ms。Windows 仅交叉编译检查。
+- 官网仍在讨论。对比 `22148f4` 和 `4907127`，按关键词整条过滤使官网少了 11 条更新说明，安装原因、多订阅记忆及部分操作也被省略。三份提案逐条改写，待确认后再改官网文案和生成逻辑。本轮只同步网页演示与图片。离线对照 `output/YouYu-尾迹与套餐-20261228-06.html`、`output/YouYu-官网完整对照-20261228-06.html` 及 `output/round6/` 在本任务工作树，清理前另存。
+
 # 2026-12-28，确认的首页与滚动交互（未发布）
 
 - 沿用 `feature/design-tips`，基于 `3bea058`。用户选定第四轮 A 反向（藤紫下行实线、碧绿上行虚线）、B 双向往返航线、B 薄荷连续余量条。长航程分道，短航程交替，实心去程、空心返程。窗口隐藏或减弱动态时停止飞行。

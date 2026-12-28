@@ -478,7 +478,6 @@ export function SubscriptionTab({
                 const isConfirmingDelete = confirmingDeleteId === profile.id;
                 const info = formatSubscriptionInfo(isActive ? snapshot.subscriptionUserinfo : profile.userinfo);
                 const infoText = info ? formatSubscriptionCompactText(info) : '';
-                const tone = info && info.budget.tone !== 'success' ? `is-${info.budget.tone}` : undefined;
                 return (
                   <div
                     key={profile.id}
@@ -495,7 +494,7 @@ export function SubscriptionTab({
                         : undefined
                     }
                   >
-                    <div className="subscription-item-main">
+                    <div className="subscription-item-main" data-budget-tone={info?.budget.tone}>
                       <div className="subscription-item-title">
                         <strong title={profile.name}>{profile.name}</strong>
                         <span className="subscription-kind-tag">
@@ -509,14 +508,14 @@ export function SubscriptionTab({
                           <span>{profile.nodeCount} 节点</span>
                         )}
                         {infoText ? (
-                          <span className={tone}>{infoText}</span>
+                          <span className="subscription-usage">{infoText}</span>
                         ) : (
                           profile.url && <span className="subscription-item-url">{formatUrlHost(profile.url)}</span>
                         )}
                       </div>
                       {info?.remainingPercent !== undefined && (
                         <div className="subscription-quota-bar" aria-hidden="true">
-                          <span className={tone} style={{ width: `${info.remainingPercent}%` }} />
+                          <span style={{ width: `${info.remainingPercent}%` }} />
                         </div>
                       )}
                     </div>
