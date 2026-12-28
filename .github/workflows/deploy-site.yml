@@ -7,6 +7,10 @@ on:
         description: Exact 40-character commit SHA to audit and deploy
         required: true
         type: string
+      run_id:
+        description: Build Desktop run ID (required when staging patches)
+        type: string
+        required: false
       confirm_production:
         description: Confirm the protected production deployment
         required: true
@@ -15,9 +19,10 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: deploy-site-production
+  group: release-desktop
   cancel-in-progress: false
 
 jobs:
@@ -33,6 +38,7 @@ jobs:
         with:
           ref: ${{ inputs.commit_sha }}
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Verify exact commit
         shell: bash
@@ -107,6 +113,7 @@ jobs:
         with:
           ref: ${{ inputs.commit_sha }}
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Verify exact commit
         shell: bash
@@ -143,6 +150,14 @@ jobs:
 
       - name: Validate repository hygiene and site sync
         run: npm run validate:repo
+
+      - name: Reject stale deployments and unpublished channels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ inputs.run_id }}
+        run: |
+          if [[ -f site/patch-stage.json ]]; then node scripts/signed-build.mjs "$BUILD"; fi
+          node scripts/release-phase.mjs deploy
 
       - name: Deploy Site
         env:

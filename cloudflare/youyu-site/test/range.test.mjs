@@ -80,3 +80,19 @@ test('preserve ordinary assets, reject unavailable ranges and never serve trunca
   const response = await request('3-', new Response('012345'));
   await assert.rejects(response.text(), /Incomplete/);
 });
+
+test('identify the serving deployment on complete, resumed and missing updates without caching errors', async () => {
+  for (const code of [200, 206, 404]) {
+    const result = await site.fetch(new Request(url, { headers: code === 206 ? { Range: 'bytes=5-' } : {} }), {
+      VERSION: { id: 'deployment-id' },
+      ASSETS: {
+        fetch: () =>
+          new Response('0123456789', { status: code === 404 ? 404 : 200, headers: { 'Cache-Control': 'public' } })
+      }
+    });
+    assert.equal(result.status, code);
+    assert.equal(result.headers.get('X-YouYu-Version'), 'deployment-id');
+    assert.equal(result.headers.get('Cache-Control'), code === 200 ? 'public' : 'no-store');
+    assert.equal(await result.text(), code === 206 ? '56789' : '0123456789');
+  }
+});
