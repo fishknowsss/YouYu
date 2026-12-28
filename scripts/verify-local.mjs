@@ -121,7 +121,7 @@ if (ciCore) {
         { cwd: native, env: { YOUYU_CLEANUP_BOUNDARY: '1' } }
       )
     );
-  } else taskFactories.push(desktop('mac-install'));
+  }
   taskFactories.push(desktop('ci-tagged', built));
   if (!win)
     taskFactories.push(() =>

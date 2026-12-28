@@ -460,7 +460,7 @@ func verifyHibernateCycles() error {
 			var timing string
 			if w := desktop.mainWindow(); w != nil {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-				state, _ := w.Page().EvalContext(ctx, "window.__youyuStartup?.()")
+				state, _ := w.Page().EvalContext(ctx, fmt.Sprintf("window.__youyuStartup?.(%d)", started.UnixMilli()))
 				cancel()
 				timing, _ = state.(string)
 			}

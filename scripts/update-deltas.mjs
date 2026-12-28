@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -91,23 +92,19 @@ async function makePatches({ target, version, from, archiveRoot, current, legacy
       }))
     ) {
       oldDir = work;
-      execFileSync(
-        'gh',
-        [
-          'release',
-          'download',
-          'v' + from,
-          '--repo',
-          repository,
-          '--dir',
-          work,
-          '--pattern',
-          base.file,
-          '--pattern',
-          base.feed
-        ],
-        { stdio: 'inherit' }
-      );
+      await promisify(execFile)('gh', [
+        'release',
+        'download',
+        'v' + from,
+        '--repo',
+        repository,
+        '--dir',
+        work,
+        '--pattern',
+        base.file,
+        '--pattern',
+        base.feed
+      ]);
     }
     const old = join(oldDir, base.file);
     verifyBase(JSON.parse(await readFile(join(oldDir, base.feed), 'utf8')), target, from, await digest(old), publicKey);
@@ -153,21 +150,27 @@ export async function prepareDelta({ version, bases, target, dir, archiveRoot, p
   if (!entry) throw new Error('增量平台无效');
   const current = join(dir, entry.file);
   const full = await digest(current);
-  const results = [];
-  for (const from of checkBases(version, bases)) {
-    const patches = await makePatches({
-      target,
-      version,
-      from,
-      archiveRoot,
-      current,
-      publicKey,
-      legacy: from === bases[0] && legacyPatch(target, version) ? join(dir, 'update.yyd') : undefined,
-      content: requiresFullInstaller(target, from, version) ? undefined : join(dir, from + '.yyd')
-    });
-    results.push(patches);
-    console.log('Verified delta', JSON.stringify({ target, from, version, ...patches, full }));
-  }
+  // Download the pinned bases concurrently. Keep the CPU-heavy replay serial
+  // and do not leave temporary downloads running if another base fails.
+  const completed = await Promise.allSettled(
+    checkBases(version, bases).map((from) =>
+      makePatches({
+        target,
+        version,
+        from,
+        archiveRoot,
+        current,
+        publicKey,
+        legacy: from === bases[0] && legacyPatch(target, version) ? join(dir, 'update.yyd') : undefined,
+        content: requiresFullInstaller(target, from, version) ? undefined : join(dir, from + '.yyd')
+      })
+    )
+  );
+  const results = completed.map((item, i) => {
+    if (item.status === 'rejected') throw item.reason;
+    console.log('Verified delta', JSON.stringify({ target, from: bases[i], version, ...item.value, full }));
+    return item.value;
+  });
   await writeFile(join(dir, 'deltas.json'), JSON.stringify({ target, version, full, results }), { flag: 'wx' });
   // Exercise the signer's independent extraction in Validate, before tagging.
   await checkTarget(dir, entry, version, bases);

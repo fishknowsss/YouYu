@@ -236,6 +236,9 @@ jobs:
         env:
           YOUYU_VERIFY_WIN_SNAP: '1'
           YOUYU_USE_BUILT: '1'
+      - name: Mac install, rollback and temporary media
+        if: matrix.lane == 'window' && runner.os == 'macOS'
+        run: node scripts/desktop.mjs mac-install
       - name: Windows product smoke
         if: matrix.lane == 'product' && runner.os == 'Windows'
         shell: powershell

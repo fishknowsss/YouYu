@@ -123,8 +123,14 @@ addEventListener('unhandledrejection', e => window.__youyuSmokeErrors.push(Strin
 // Record only elapsed times. Never include resource URLs or user data.
 (() => {
   const now = () => Math.round(performance.now());
-  const stages = {start:now(), dom:0, shell:0, image:0, frame:0, next:0, painted:0};
+  const stages = {start:now(), dom:0, role:0, shell:0, image:0, frame:0, next:0, painted:0};
   addEventListener('DOMContentLoaded', () => { stages.dom=now(); }, {once:true});
+  const role = new MutationObserver(() => {
+    if (!document.documentElement?.dataset.platform) return;
+    stages.role=now();
+    role.disconnect();
+  });
+  role.observe(document, {subtree:true,attributes:true,attributeFilter:['data-platform']});
   const mounted = new MutationObserver(() => {
     const shell = document.querySelector('.app-shell');
     if (!shell) return;

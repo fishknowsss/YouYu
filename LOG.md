@@ -2,6 +2,11 @@
 
 > 仅保留最近版本记录（2.4.10 及以后）。[2.4.9](docs/archive/LOG-2.4.9.md) 已归档。[2.4.8](docs/archive/LOG-2.4.8.md) 已归档。[2.4.7](docs/archive/LOG-2.4.7.md) 已归档。[2.4.6](docs/archive/LOG-2.4.6.md) 已归档。[2.4.5](docs/archive/LOG-2.4.5.md) 已归档。[2.4.3](docs/archive/LOG-2.4.3.md) 已归档。[2.4.2](docs/archive/LOG-2.4.2.md) 已归档。[2.4.1](docs/archive/LOG-2.4.1.md) 已归档。[2.4.0](docs/archive/LOG-2.4.0.md) 已归档。[2.3.10](docs/archive/LOG-2.3.10.md) 已归档。[2.3.9](docs/archive/LOG-2.3.9.md) 已归档。[2.3.8](docs/archive/LOG-2.3.8.md) 已归档。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 未发布，CI 与 Mac 主窗重开
+
+- 基线 5b19004，手动全量热缓存 229、192、175 秒，冷缓存 269 秒。Mac 竞态和两组安装原先同时运行，现将临时介质及安装移至窗口退出后，同一份应用依次验收。两端分发同时下载三个固定基底，仍各自验签、重建和核对，按原顺序写入结果。
+- 52186744160 的第九次重开在文档 1640 毫秒时仍无主界面。实窗对照将导航推迟 1300 毫秒，每次 JS 和 CSS 读取延迟 830 毫秒。旧版身份确认后才加载第二批脚本和样式，文档 1645 毫秒时同样超时。合入首次导航后文档 930 毫秒绘出，窗口 2334 毫秒完全可见。保留身份检查、图标解码、双帧、透明度、首帧时限及十轮休眠。原运行未记录逐资源时间，无法还原宿主负载。
+
 # 2026-12-28，2.4.12 正式发布
 
 - 标签 v2.4.12 对应 `a6cc27bb87215ab3355b3fb15d75181c707c1921`。手动 Validate 52204574865 和主干 Validate 52205595945 各通过十二项。一次性托管 Mac 的 Check Mac TUN 52206143966 通过。Build Desktop 52206490898 完成双端干净构建、安装回退和隔离签名，Publish GitHub Release 52207878234 公开七项资产。

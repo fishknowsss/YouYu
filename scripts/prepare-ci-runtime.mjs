@@ -17,6 +17,7 @@ async function prepare(lane) {
       (async () => {
         await compile('build');
         if (lane === 'core') await compile('test', '-c', '-race', '-o', dir);
+        if (lane === 'window') await compile('build', '-tags', 'youyucheck');
       })(),
       (async () => {
         if (process.platform === 'darwin') buildPlatform(join(dir, 'youyu-platform'), true);
