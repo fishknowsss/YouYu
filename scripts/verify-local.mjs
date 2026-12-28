@@ -121,16 +121,6 @@ if (ciRuntime) {
   taskFactories.push(desktop('ci-race', built));
   if (!win) taskFactories.push(desktop('mac-install'));
   taskFactories.push(desktop('payload'));
-  if (win) {
-    taskFactories.push(() =>
-      runTask(
-        'uninstall',
-        'go',
-        ['test', '-count=1', '-v', '-run', 'TestRetiringMappedImage|TestCleanup', './internal/install'],
-        { cwd: native, env: { YOUYU_CLEANUP_BOUNDARY: '1' } }
-      )
-    );
-  }
   taskFactories.push(desktop('ci-tagged', built));
   if (!win)
     taskFactories.push(() =>
@@ -177,6 +167,17 @@ if (ciRuntime) {
         process.execPath,
         [join(root, 'scripts/verify-remote-release.mjs'), '--preflight'],
         { env: { GH_TOKEN: token } }
+      )
+    );
+  }
+  // The installer mutex is session-wide, including for disposable destinations.
+  if (win) {
+    taskFactories.push(() =>
+      runTask(
+        'uninstall',
+        'go',
+        ['test', '-count=1', '-v', '-run', 'TestRetiringMappedImage|TestCleanup', './internal/install'],
+        { cwd: native, env: { YOUYU_CLEANUP_BOUNDARY: '1' } }
       )
     );
   }

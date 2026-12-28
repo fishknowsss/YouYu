@@ -202,7 +202,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Isolate Windows runner temp
-        if: runner.os == 'Windows' && matrix.lane != 'runtime'
+        if: runner.os == 'Windows'
         shell: cmd
         run: |
           if not exist "%RUNNER_TEMP%\" exit /b 1
@@ -211,7 +211,19 @@ jobs:
 
       - name: Cold renderer startup on Windows
         if: matrix.lane == 'window' && runner.os == 'Windows'
-        run: npx --no-install vitest run --no-cache --config scripts/vitest.config.ts tests/renderer/appBehavior.test.tsx tests/renderer/appLifecycle.test.tsx
+        run: |
+          # Read the installed WebView2 binaries during Vitest. No browser or profile is started.
+          $prefetch = Start-ThreadJob {
+            $root = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application"
+            foreach ($file in Get-ChildItem "$root\*\msedge.dll", "$root\*\msedgewebview2.exe" -File -ErrorAction SilentlyContinue) {
+              $stream = $file.OpenRead()
+              try { $stream.CopyTo([IO.Stream]::Null) } finally { $stream.Dispose() }
+              Write-Output "Read $($file.Name) $($file.Length) bytes"
+            }
+          }
+          npx --no-install vitest run --no-cache --config scripts/vitest.config.ts tests/renderer/appBehavior.test.tsx tests/renderer/appLifecycle.test.tsx
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Receive-Job $prefetch -Wait -AutoRemoveJob
       - name: Vet while the clean runtime compiles
         if: matrix.lane == 'dist' && env.VET_LANE == 'dist'
         run: node scripts/desktop.mjs vet

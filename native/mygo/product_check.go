@@ -566,12 +566,17 @@ func checkProductWindow() error {
 	until := func(body string) error {
 		return nativeUntil(func() bool { v, e := nativeEval(desktop.mainWindow(), body); return e == nil && v == true })
 	}
+	opened := time.Now()
 	if err := nativeUntilFor(12*time.Second, func() bool {
 		v, e := nativeEval(w, `return !!document.querySelector('.easy-power-button') && !!window.youyu && document.documentElement.classList.contains('youyu-desktop');`)
 		return e == nil && v == true
 	}); err != nil {
-		state, e := nativeEval(w, `return {ready:document.readyState,timing:window.__youyuStartup?.(),title:document.querySelector("h1")?.textContent,bridge:!!window.mygo,api:!!window.youyu,errors:window.__youyuSmokeErrors,width:innerWidth,height:innerHeight,origin:location.origin};`)
-		return fmt.Errorf("local home did not load: %v (%v)", state, e)
+		state, e := nativeEval(w, fmt.Sprintf(`return {ready:document.readyState,timing:window.__youyuStartup?.(%d),title:document.querySelector("h1")?.textContent,bridge:!!window.mygo,api:!!window.youyu,errors:window.__youyuSmokeErrors,width:innerWidth,height:innerHeight,origin:location.origin};`, opened.UnixMilli()))
+		return fmt.Errorf("local home did not load after %v: %v (%v)", time.Since(opened), state, e)
+	}
+	if runtime.GOOS == "windows" {
+		timing, err := nativeEval(w, fmt.Sprintf("return window.__youyuStartup?.(%d);", opened.UnixMilli()))
+		fmt.Printf("Initial window after %v, document (ms) %v (%v)\n", time.Since(opened), timing, err)
 	}
 	check := func(label, body string) error {
 		v, e := nativeEval(desktop.mainWindow(), body)
