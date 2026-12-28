@@ -12,3 +12,4 @@
 | Windows 主窗退出、托盘和共享 WebView2 的占用 | [646137773](https://github.com/fishknowsss/YouYu/tree/646137773a51bc6de76a81b99f7cef21d08a8918/.github) | 7 |
 | 2.4.11 的升级、文件占用和卸载时序 | [21dae30b2](https://github.com/fishknowsss/YouYu/tree/21dae30b2697b6c345242c43146958ac8486d11b/.github) | 7 |
 | 2.4.12 的旧助手清理、升级和降权安装 | [edfc5415b](https://github.com/fishknowsss/YouYu/tree/edfc5415b4aff83123b047fa22e865d3c71f4697/.github) | 3 |
+| 2.4.13 的更新检查、公开安装包和双端 Chrome 下载 | [83e3acd60](https://github.com/fishknowsss/YouYu/tree/83e3acd6087da1b3c3fb78f375d948120d776ee0/.github) | 6 |
