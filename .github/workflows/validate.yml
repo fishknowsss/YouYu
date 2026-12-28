@@ -28,33 +28,23 @@ jobs:
     timeout-minutes: 5
     outputs:
       desktop: ${{ steps.scope.outputs.desktop }}
-      bases: ${{ steps.bases.outputs.bases }}
+      releases: ${{ steps.bases.outputs.releases }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        if: github.event_name != 'workflow_dispatch'
         with:
-          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && 1 || 0 }}
-          sparse-checkout: |
-            /.github/workflows/validate.yml
-            /package.json
-            /site/published.json
-            /scripts/*.mjs
-            /resources/mihomo/manifest.json
-            /native/mygo/product/update-channel.json
+          fetch-depth: 0
+          sparse-checkout: /.github/workflows/validate.yml
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        if: github.event_name == 'workflow_dispatch'
-        with:
-          node-version: 24
-          package-manager-cache: false
       - name: Pin previous signed releases for both platforms
         id: bases
         if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          bases=$(node scripts/update-deltas.mjs --bases --rehearsal)
-          echo "bases=$bases" >> "$GITHUB_OUTPUT"
+          releases=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --json tagName,isLatest)
+          echo "releases=$releases" >> "$GITHUB_OUTPUT"
       - name: Determine validation scope
         id: scope
         env:
@@ -236,9 +226,9 @@ jobs:
         env:
           YOUYU_VERIFY_WIN_SNAP: '1'
           YOUYU_USE_BUILT: '1'
-      - name: Mac install, rollback and temporary media
-        if: matrix.lane == 'window' && runner.os == 'macOS'
-        run: node scripts/desktop.mjs mac-install
+      - name: Mac temporary media and rollback
+        if: matrix.lane == 'window' && runner.os == 'macOS' && github.event_name == 'workflow_dispatch'
+        run: node scripts/desktop.mjs mac-media
       - name: Windows product smoke
         if: matrix.lane == 'product' && runner.os == 'Windows'
         shell: powershell
@@ -257,14 +247,14 @@ jobs:
         if: matrix.lane == 'dist'
         env:
           GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
-          YOUYU_DELTA_BASES: ${{ needs.plan.outputs.bases }}
+          YOUYU_VALIDATE_RELEASES: ${{ needs.plan.outputs.releases }}
         run: node scripts/verify-local.mjs --ci-dist
       - name: Select requested sample
         id: delta
         if: matrix.lane == 'dist' && inputs.retain_delta
         shell: bash
         env:
-          YOUYU_DELTA_BASES: ${{ needs.plan.outputs.bases }}
+          YOUYU_VALIDATE_RELEASES: ${{ needs.plan.outputs.releases }}
         run: |
           target=windows-x64
           if [ "$RUNNER_OS" = macOS ]; then target=mac-arm64; fi

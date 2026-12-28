@@ -39,8 +39,8 @@ export function releaseBases(version, raw) {
   return bases;
 }
 
-function publishedBases(version, rehearsal) {
-  const tags = JSON.parse(
+function publishedReleases() {
+  return JSON.parse(
     execFileSync(
       'gh',
       [
@@ -58,10 +58,13 @@ function publishedBases(version, rehearsal) {
       { encoding: 'utf8' }
     )
   );
+}
+
+function publishedBases(version, rehearsal, tags = publishedReleases()) {
   if (tags[0]?.isLatest !== true) throw new Error('最新正式版本与发布列表不符');
   if (rehearsal && tags[0].tagName === 'v' + version) tags.shift();
   const versions = tags.slice(0, maxBases).map(({ tagName }) => /^v(\d+\.\d+\.\d+)$/.exec(tagName)?.[1]);
-  return releaseBases(version, versions.join(',')).join(',');
+  return releaseBases(version, versions.join(','));
 }
 
 async function digest(file) {
@@ -375,9 +378,12 @@ export async function syncSiteDeltas({ version, releaseDir, archiveRoot, directo
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const version = JSON.parse(await readFile('package.json', 'utf8')).version;
   const target = process.argv[2];
-  if (target === '--bases') console.log(publishedBases(version, process.argv.includes('--rehearsal')));
+  if (target === '--bases') console.log(publishedBases(version, process.argv.includes('--rehearsal')).join(','));
   else {
-    const bases = releaseBases(version, process.env.YOUYU_DELTA_BASES);
+    const bases =
+      process.env.GITHUB_WORKFLOW === 'Validate'
+        ? publishedBases(version, true, JSON.parse(process.env.YOUYU_VALIDATE_RELEASES))
+        : releaseBases(version, process.env.YOUYU_DELTA_BASES);
     if (process.argv.includes('--sample-base'))
       console.log(bases.find((from) => !requiresFullInstaller(target, from, version)) ?? '');
     else await prepareDelta({ version, target, bases, dir: resolve('out/desktop', target) });

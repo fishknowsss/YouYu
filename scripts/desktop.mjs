@@ -42,7 +42,7 @@ function checkMacWindow(flags) {
   });
 }
 
-function testMacInstallation(full) {
+function testMacInstallation(pattern = '^TestMacInstallLifecycle$') {
   if (!mac || !existsSync(macBin)) throw new Error('未找到本机 Mac 应用');
   process.env.YOUYU_TEST_APP_DIR = app;
   go(
@@ -52,7 +52,7 @@ function testMacInstallation(full) {
     '-ldflags',
     '-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=studio.youyu.mac.updatecheck',
     '-run',
-    full ? '^TestMac(InstallLifecycle|Distribution)$' : '^TestMacInstallLifecycle$',
+    pattern,
     '.'
   );
 }
@@ -115,8 +115,8 @@ switch (action) {
       run('/usr/bin/open', [app]);
     }
     break;
-  case 'mac-install':
-    testMacInstallation(process.env.YOUYU_FULL_CHECK === 'true');
+  case 'mac-media':
+    testMacInstallation('^TestMacDistribution$');
     break;
   case 'mac-checks': {
     if (!mac || !built || process.env.GITHUB_ACTIONS !== 'true') throw new Error('需要托管 Mac 窗口验收构建');
@@ -125,7 +125,10 @@ switch (action) {
     const full = process.env.YOUYU_FULL_CHECK === 'true';
     const checks = [() => checkMacWindow({ YOUYU_VERIFY_APPEARANCE: '1', YOUYU_VERIFY_LARGE_NODES: full ? '1' : '0' })];
     if (full) checks.push(() => checkMacWindow({ YOUYU_VERIFY_HIBERNATE: '1' }));
-    checks.push(() => script('check'));
+    checks.push(
+      () => script('check'),
+      () => testMacInstallation()
+    );
     for (const check of checks) {
       try {
         check();
@@ -210,7 +213,9 @@ switch (action) {
         if (!existsSync(macBin)) throw new Error('未找到本机应用');
         if (!built) script('package', '--check');
         script('check');
-        testMacInstallation(process.env.YOUYU_SKIP_TEMP_MAC_DIST !== '1');
+        testMacInstallation(
+          process.env.YOUYU_SKIP_TEMP_MAC_DIST === '1' ? undefined : '^TestMac(InstallLifecycle|Distribution)$'
+        );
       }
       break;
     }
@@ -221,7 +226,10 @@ switch (action) {
       mkdirSync(join(root, 'coverage'), { recursive: true });
       opts.push('-coverprofile=' + join(root, 'coverage/desktop.out'));
     }
-    if (action !== 'ci-tagged') go(...opts, './...');
+    // Schedule the long loopback suite first. Go deduplicates packages
+    // matched by both the explicit path and the complete package pattern.
+    if (action === 'ci-race') go(...opts, './internal/biz', './...');
+    else if (action !== 'ci-tagged') go(...opts, './...');
     if (action === 'test' || action === 'race' || action === 'ci-tagged') {
       const { testPackages, buildOnlyPackages } = findYouyuCheckPackages();
       if (testPackages.length > 0) go('test', '-tags', 'youyucheck', '-count=1', ...testPackages);
