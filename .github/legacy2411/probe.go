@@ -332,6 +332,9 @@ func TestLegacyResidue(t *testing.T) {
 		t.Log("FULL 2.4.11 unmodified GUI installer exited successfully")
 	} else {
 		runner := exec.CommandContext(ctx, "node", filepath.Join(src, "update.mjs"), w.exe())
+		if endpoint := os.Getenv("ENDPOINT"); endpoint == "accessible" || endpoint == "native" {
+			runner = exec.CommandContext(ctx, filepath.Join(src, "Observe.exe"), w.exe())
+		}
 		runner.Dir = parent
 		runner.Stderr = os.Stderr
 		runner.Stdout = os.Stdout
@@ -411,6 +414,7 @@ func TestLegacyResidue(t *testing.T) {
 		}
 		return r
 	}
+	caseLabel := os.Getenv("REAL_CASE")
 	t.Setenv("REAL_CASE", "")
 	uninstall("keep", fresh)
 	check("uninstall")
@@ -420,7 +424,7 @@ func TestLegacyResidue(t *testing.T) {
 		if _, err := os.Lstat(original); !os.IsNotExist(err) {
 			t.Fatal("real old residue not removed", err)
 		}
-		t.Log("EXPERIMENT original 2.4.10 residue gone", os.Getenv("REAL_CASE"), time.Since(start))
+		t.Log("EXPERIMENT original 2.4.10 residue gone", caseLabel, time.Since(start))
 		for _, name := range []string{"decimal", "helper9", "helper10", "original10", "hard", "unknown", "mixed", "saved"} {
 			dir := filepath.Dir(paths[name])
 			if name == "decimal" {

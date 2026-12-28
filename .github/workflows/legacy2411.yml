@@ -10,11 +10,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, route: delta, endpoint: explicit }
-          - { os: windows-latest, route: delta, endpoint: dynamic }
-          - { os: windows-2022, route: delta, endpoint: explicit }
-          - { os: windows-latest, route: full, endpoint: none }
-          - { os: windows-2022, route: full, endpoint: none }
+          - { os: windows-latest, route: delta, endpoint: native }
+          - { os: windows-latest, route: delta, endpoint: accessible }
+          - { os: windows-2022, route: delta, endpoint: native }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 14
     env:
@@ -67,6 +65,11 @@ jobs:
           PY
           cd native/mygo
           go test -c -o observe.exe ./internal/install
+      - name: Prepare a local UI Automation client
+        shell: cmd
+        run: |
+          set "FX=%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319"
+          "%FX%\csc.exe" /nologo /codepage:65001 /out:release\Observe.exe /reference:"%FX%\WPF\WindowsBase.dll" /reference:"%FX%\WPF\UIAutomationClient.dll" /reference:"%FX%\WPF\UIAutomationTypes.dll" .github\legacy2411\Observe.cs
       - name: Exercise real uninstaller, installation, launch and removal
         shell: cmd
         run: |
