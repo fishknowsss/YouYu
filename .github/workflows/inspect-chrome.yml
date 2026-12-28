@@ -16,6 +16,24 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - name: Start reading the installed browser in parallel with setup
+        shell: bash
+        run: |
+          set -eu
+          python3 -u - >"$RUNNER_TEMP/warm-chrome.log" 2>&1 <<'PY' &
+          import concurrent.futures as cf, os, time, pathlib
+          f=pathlib.Path('/usr/bin/google-chrome').resolve().with_name('chrome')
+          assert f.is_file()
+          start=time.monotonic()
+          size=f.stat().st_size
+          print('warming',size)
+          buf=1024*1024
+          with f.open('rb') as stream:
+              def read(offset):return len(os.pread(stream.fileno(),buf,offset))
+              with cf.ThreadPoolExecutor(max_workers=4) as pool:
+                  assert sum(pool.map(read,range(0,size,buf)))==size
+          print('warmed',size,round(time.monotonic()-start,3))
+          PY
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
@@ -30,3 +48,8 @@ jobs:
       - name: Second launch in new profile and original interactions
         if: ${{ !cancelled() }}
         run: node --import ./.github/observe.mjs scripts/capture-site-screenshots.mjs --check
+      - name: Record disk warmup timings
+        if: ${{ !cancelled() }}
+        run: |
+          cat "$RUNNER_TEMP/warm-chrome.log"
+          grep -q '^warmed ' "$RUNNER_TEMP/warm-chrome.log"
