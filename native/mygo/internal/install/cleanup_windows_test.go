@@ -236,7 +236,11 @@ func testUninstallRollback(t *testing.T, root string) {
 	must(os.Mkdir(filepath.Join(w.dir, "resources"), 0700))
 	digest := strings.Repeat("1", 64)
 	meta := `{"schema":2,"name":"YouYu","version":"2.4.8","target":"windows-x64","coreSha256":"` + digest + `","sourceSha256":"` + digest + `"}`
-	must(os.WriteFile(filepath.Join(w.dir, "resources", "YouYu.json"), []byte(meta), 0600))
+	metadata := filepath.Join(w.dir, "resources", "YouYu.json")
+	must(os.WriteFile(metadata, []byte(meta), 0600))
+	for _, path := range []string{w.dir, w.exe(), filepath.Dir(metadata), metadata} {
+		ownCleanupFixture(t, path)
+	}
 	must(w.register("2.4.8"))
 	for _, link := range []string{w.link, w.desktopLink} {
 		target, e := shortcut(link, "")
