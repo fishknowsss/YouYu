@@ -108,20 +108,24 @@ const workerTests = ['cloudflare/youyu-download/test', 'cloudflare/youyu-site/te
 const startedAll = performance.now();
 
 const taskFactories = [];
-const results = [];
 const desktop = (action, extra) => () =>
   runTask(action, process.execPath, ['scripts/desktop.mjs', action], { env: extra });
 if (ciRuntime) {
   const token = env.GH_TOKEN;
   delete env.GH_TOKEN;
   taskFactories.push(desktop('core', { GH_TOKEN: token }));
+  // Match the kernel's pure Go build. Limit compiler concurrency while modules download.
+  taskFactories.push(() =>
+    runTask('archive', 'go', ['-C', 'native/mygo', 'build', '-p=2', 'archive/tar', 'compress/gzip'], {
+      env: { CGO_ENABLED: '0' }
+    })
+  );
   for (const dir of ['resources/mihomo/deps', 'native/mygo', 'resources/mihomo/deps/test'])
     taskFactories.push(() => runTask(dir, 'go', ['-C', dir, 'mod', 'download']));
 } else if (ciCore) {
   const built = { YOUYU_USE_BUILT: '1', YOUYU_TEST_VERBOSE: '1' };
-  results.push(await desktop('ci-race', built)());
-  if (!win) taskFactories.push(desktop('mac-install'));
-  taskFactories.push(desktop('payload'));
+  taskFactories.push(desktop('ci-race', built));
+  if (win) taskFactories.push(desktop('payload'));
   taskFactories.push(desktop('ci-tagged', built));
   if (!win)
     taskFactories.push(() =>
@@ -152,10 +156,10 @@ if (ciRuntime) {
 } else if (corePreflight) {
   const token = env.GH_TOKEN;
   delete env.GH_TOKEN;
-  taskFactories.push(desktop('vet'));
   taskFactories.push(() =>
-    runTask('validate:mihomo', process.execPath, [join(root, 'scripts/desktop.mjs'), 'validate'])
+    runTask('test:mihomo-source', process.execPath, [join(root, 'scripts/test-mihomo-source.mjs')])
   );
+  if (env.COLD !== 'true') taskFactories.push(desktop('vet'));
   if (process.env.YOUYU_TEST_CACHED_SOURCE === 'true') {
     taskFactories.push(() =>
       runTask(
@@ -218,7 +222,8 @@ if (ciRuntime) {
   }
 }
 
-results.push(...(await runPool(taskFactories, ci)));
+// Keep delta downloads and replay out of the fresh WebView2 installation handshake.
+const results = await runPool(taskFactories, ci, ciDist && win ? 1 : undefined);
 const totalMs = performance.now() - startedAll;
 
 for (const item of results.sort((a, b) => b.ms - a.ms)) {

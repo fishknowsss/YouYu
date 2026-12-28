@@ -16,6 +16,7 @@ import (
 	"unsafe"
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/install"
+	"github.com/fishknowsss/YouYu/native/mygo/internal/winapi"
 	"golang.org/x/sys/windows"
 )
 
@@ -113,7 +114,7 @@ func matchingWindowUntil(t *testing.T, pid uint32, visible bool, topmost *bool, 
 	var w visibleWindow
 	for time.Now().Before(deadline) {
 		w = visibleWindow{pid: pid, topmost: topmost}
-		if err := windows.EnumWindows(findTestWindow, unsafe.Pointer(&w)); err != nil {
+		if err := winapi.EnumWindows(findTestWindow, &w); err != nil {
 			t.Fatal(err)
 		}
 		if (w.hwnd != 0) == visible {

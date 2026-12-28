@@ -18,6 +18,18 @@ func init() {
 	checkPetInput = checkPanelPet
 }
 
+func pinCheckWindow(w *mygo.Window) {
+	// A WKWebView outside the active Space suspends animation frames. MyGo's
+	// all-Spaces setter also changes fullscreen eligibility, which we must test.
+	mygo.RunOnMain(func() {
+		const moveToActiveSpace = 1 << 1
+		win := objc.ID(w.NativeHandle())
+		behavior := win.Send(objc.RegisterName("collectionBehavior"))
+		win.Send(objc.RegisterName("setCollectionBehavior:"), uintptr(behavior)|moveToActiveSpace)
+	})
+	w.SetAlwaysOnTop(true)
+}
+
 func checkNativeWindowControls(w *mygo.Window) error {
 	var behavior uintptr
 	var zoomVisible bool

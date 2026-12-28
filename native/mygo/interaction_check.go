@@ -404,7 +404,11 @@ return s.userRules.some(rule=>rule.value==="127.0.0.1/32"&&rule.action==="PROXY"
 	}
 	workspace := desktop.mainWindow()
 	if os.Getenv("YOUYU_VERIFY_HIBERNATE") == "1" {
+		released := observeReopenRelease(workspace, false)
 		if err := hibernateCheckWindows(); err != nil {
+			return err
+		}
+		if err := released(); err != nil {
 			return err
 		}
 		var err error

@@ -78,6 +78,22 @@ async function digest(file) {
   return { size, sha256: h.digest('hex') };
 }
 
+async function downloadBase(base, from, directory) {
+  await promisify(execFile)('gh', [
+    'release',
+    'download',
+    'v' + from,
+    '--repo',
+    repository,
+    '--dir',
+    directory,
+    '--pattern',
+    base.file,
+    '--pattern',
+    base.feed
+  ]);
+}
+
 async function makePatches({ target, version, from, archiveRoot, current, legacy, content, publicKey }) {
   if (!validBaseVersion(from, version)) throw new Error('增量更新基准版本无效');
   const replayOnly = requiresFullInstaller(target, from, version);
@@ -96,19 +112,7 @@ async function makePatches({ target, version, from, archiveRoot, current, legacy
       }))
     ) {
       oldDir = work;
-      await promisify(execFile)('gh', [
-        'release',
-        'download',
-        'v' + from,
-        '--repo',
-        repository,
-        '--dir',
-        work,
-        '--pattern',
-        base.file,
-        '--pattern',
-        base.feed
-      ]);
+      await downloadBase(base, from, work);
     }
     const old = join(oldDir, base.file);
     verifyBase(JSON.parse(await readFile(join(oldDir, base.feed), 'utf8')), target, from, await digest(old), publicKey);
@@ -361,8 +365,24 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       process.env.GITHUB_WORKFLOW === 'Validate'
         ? publishedBases(version, true, JSON.parse(process.env.YOUYU_VALIDATE_RELEASES))
         : releaseBases(version, process.env.YOUYU_DELTA_BASES);
+    const archiveRoot =
+      process.env.GITHUB_WORKFLOW === 'Validate' && target === 'windows-x64' && process.env.RUNNER_TEMP
+        ? join(process.env.RUNNER_TEMP, 'youyu-bases')
+        : undefined;
     if (process.argv.includes('--sample-base'))
       console.log(bases.find((from) => !requiresFullInstaller(target, from, version)) ?? '');
-    else await prepareDelta({ version, target, bases, dir: resolve('out/desktop', target) });
+    else if (process.argv.includes('--prefetch')) {
+      if (!archiveRoot) throw new Error('仅在 Windows Validate 预取更新基底');
+      await Promise.all(
+        bases.map((from) =>
+          downloadBase(
+            desktopFiles(from).files.find((f) => f.target === target),
+            from,
+            join(archiveRoot, from)
+          )
+        )
+      );
+      console.log('Prefetched Windows bases', bases.join(','));
+    } else await prepareDelta({ version, target, bases, archiveRoot, dir: resolve('out/desktop', target) });
   }
 }

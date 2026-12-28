@@ -184,11 +184,8 @@ var pendingSubscription atomic.Int32
 
 func verifyProductWindow() {
 	reportPath := os.Getenv("YOUYU_VERIFY_MOTION_REPORT")
-	if filepath.IsAbs(reportPath) {
-		// Keep the isolated window eligible for display frames without taking
-		// keyboard focus when it shrinks behind a foreground application.
-		desktop.main.SetVisibleOnAllWorkspaces(true)
-		desktop.main.SetAlwaysOnTop(true)
+	if runtime.GOOS == "darwin" || filepath.IsAbs(reportPath) {
+		pinCheckWindow(desktop.main)
 		desktop.main.ShowInactive()
 	}
 	if err := checkProductWindow(); err != nil {
@@ -231,6 +228,15 @@ func checkProductMotion(reportPath string) error {
 	}
 	fmt.Println("Native WebView frame checks passed")
 	return nil
+}
+
+// Expanded checks exercise rapid reopening. Standalone WebKit checks also
+// require native deallocation before creating each new window.
+func observeReopenRelease(w *mygo.Window, last bool) func() error {
+	if last || (runtime.GOOS == "darwin" && os.Getenv("YOUYU_VERIFY_EXPANDED") != "1") {
+		return observeWindowRelease(w)
+	}
+	return func() error { return nil }
 }
 
 func hibernateCheckWindows() error {
@@ -285,9 +291,11 @@ func reopenCheckWindow() (*mygo.Window, error) {
 		if w == nil {
 			return DesktopReply{}, errors.New("window did not reopen")
 		}
-		// Hibernation destroys the pinned test window. Keep WebKit painting.
 		if runtime.GOOS == "darwin" {
-			w.SetAlwaysOnTop(true)
+			pinCheckWindow(w)
+			if os.Getenv("GITHUB_ACTIONS") == "true" {
+				w.Focus()
+			}
 		}
 		return DesktopReply{}, nil
 	})
@@ -499,14 +507,12 @@ func verifyHibernateCycles() error {
 				return fmt.Errorf("cycle %d lost WebView2 storage: %v", i+1, err)
 			}
 		}
-		if i == cycles-1 {
-			if os.Getenv("YOUYU_VERIFY_EXPANDED") == "1" {
-				if err := checkWindowControls(reopened); err != nil {
-					return fmt.Errorf("recreated main window: %w", err)
-				}
+		if i == cycles-1 && os.Getenv("YOUYU_VERIFY_EXPANDED") == "1" {
+			if err := checkWindowControls(reopened); err != nil {
+				return fmt.Errorf("recreated main window: %w", err)
 			}
-			released = observeWindowRelease(reopened)
 		}
+		released := observeReopenRelease(reopened, i == cycles-1)
 		_, err = desktop.perform(context.Background(), func() (DesktopReply, error) {
 			if desktop.mainProbe != nil || !desktop.mainReady {
 				return DesktopReply{}, errors.New("window did not release its readiness probe")
@@ -520,9 +526,9 @@ func verifyHibernateCycles() error {
 		if err := nativeUntil(func() bool { return desktop.mainWindow() == nil }); err != nil {
 			return fmt.Errorf("cycle %d did not re-hibernate: %w", i+1, err)
 		}
-	}
-	if err := released(); err != nil {
-		return err
+		if err := released(); err != nil {
+			return fmt.Errorf("cycle %d release: %w", i+1, err)
+		}
 	}
 	fmt.Printf("Hibernate passed: %d cycles, avg_reopen_ms=%d, max_reopen_ms=%d\n",
 		cycles, (totalReopen / cycles).Milliseconds(), maxReopen.Milliseconds())
@@ -567,6 +573,15 @@ func checkWindowControls(w *mygo.Window) error {
 	return nil
 }
 
+func mainPainted(ctx context.Context, w *mygo.Window) bool {
+	var ready bool
+	_, err := desktop.perform(ctx, func() (DesktopReply, error) {
+		ready = desktop.main == w && desktop.mainReady
+		return DesktopReply{}, nil
+	})
+	return err == nil && ready
+}
+
 func checkProductWindow() error {
 	w := desktop.main
 	until := func(body string) error {
@@ -597,23 +612,13 @@ func checkProductWindow() error {
 	if err := check("first launch", `const s=await window.youyu.getSnapshot();return s.status==='stopped'&&!s.subscriptionUrl&&s.nodes.length===0&&!document.querySelector('.registration-form,.version-chip,.cloud-panel')&&document.querySelector('.easy-power-button').getBoundingClientRect().bottom<=innerHeight && window.__youyuSmokeErrors.length===0;`); err != nil {
 		return err
 	}
-	// A fully occluded WKWebView sets document.hidden and suspends updates.
-	// Keep this disposable UI visible even when it shrinks to compact mode.
-	if runtime.GOOS == "darwin" {
-		w.SetAlwaysOnTop(true)
+	if runtime.GOOS != "darwin" {
+		w.ShowInactive()
 	}
-	w.ShowInactive()
 	// DOM presence precedes first paint. Switching modes too early removes
 	// the icon WebView2 observes, so recovery would replace an unready window
 	// instead of reloading the same one. Require the actual host signal.
-	if err := nativeUntil(func() bool {
-		var ready bool
-		_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
-			ready = desktop.main == w && desktop.mainReady
-			return DesktopReply{}, nil
-		})
-		return err == nil && ready
-	}); err != nil {
+	if err := nativePageUntil(func(ctx context.Context) bool { return mainPainted(ctx, w) }); err != nil {
 		state, _ := nativeEval(w, `return {ready:document.readyState,timing:window.__youyuStartup?.(),errors:window.__youyuSmokeErrors,visibility:document.visibilityState};`)
 		return fmt.Errorf("initial window did not report first paint: %w %+v", err, state)
 	}
@@ -705,9 +710,28 @@ func checkProductWindow() error {
 		if err := check("prepare reload", `window.__beforeReload=true;return true;`); err != nil {
 			return err
 		}
-		desktop.action(func() { desktop.recoverWindow(w, false) })
-		if err := until(`return !window.__beforeReload && !!document.querySelector(".advanced-shell .version-chip") && window.__youyuSmokeErrors.length===0;`); err != nil || w.ContentBounds() != before {
-			return fmt.Errorf("professional window changed on reload: %v, %+v -> %+v", err, before, w.ContentBounds())
+		// Dispatch the reload before probing. A query sent to the retiring document
+		// can hold WebView2's evaluation callback until the deadline.
+		started := time.Now()
+		deadline := started.Add(3 * time.Second)
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		_, err := desktop.perform(ctx, func() (DesktopReply, error) {
+			desktop.recoverWindow(w, false)
+			return DesktopReply{}, nil
+		})
+		cancel()
+		if err != nil {
+			return fmt.Errorf("professional reload dispatch: %w", err)
+		}
+		err = nativeBy(deadline, func(ctx context.Context) bool {
+			if !mainPainted(ctx, w) {
+				return false
+			}
+			ok, e := nativeEvalContext(ctx, w, `return !window.__beforeReload && !!document.querySelector(".advanced-shell .version-chip") && window.__youyuSmokeErrors.length===0;`)
+			return e == nil && ok == true
+		})
+		if err != nil || w.ContentBounds() != before {
+			return fmt.Errorf("professional reload failed: %v, %+v -> %+v, document (ms) %s", err, before, w.ContentBounds(), reopenDiagnostic(w, started))
 		}
 		fmt.Printf("Professional reload retained %+v\n", before)
 	}

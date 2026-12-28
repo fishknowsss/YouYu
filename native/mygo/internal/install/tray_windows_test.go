@@ -10,6 +10,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/fishknowsss/YouYu/native/mygo/internal/winapi"
 	"golang.org/x/sys/windows"
 )
 
@@ -91,7 +92,7 @@ func TestWindowsStartupTray(t *testing.T) {
 	await := func(timeout time.Duration, what string, ready func() bool) {
 		t.Helper()
 		for until := time.Now().Add(timeout); ; {
-			if err := windows.EnumWindows(findTrayWindow, unsafe.Pointer(&w)); err != nil {
+			if err := winapi.EnumWindows(findTrayWindow, &w); err != nil {
 				t.Fatal(err)
 			}
 			if ready() {
@@ -111,7 +112,7 @@ func TestWindowsStartupTray(t *testing.T) {
 	}
 	main := closeTarget{pid: w.pid}
 	await(launchTimeout, "first visible window", func() bool {
-		if err := windows.EnumWindows(findTestWindow, unsafe.Pointer(&main)); err != nil {
+		if err := winapi.EnumWindows(findTestWindow, &main); err != nil {
 			t.Fatal(err)
 		}
 		return w.owner != 0 && main.window != 0

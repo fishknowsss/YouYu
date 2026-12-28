@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { validatedDesktop } from '../../scripts/desktop-gate.mjs';
+import { inputId } from '../../scripts/ci-inputs.mjs';
 import { checkGoEvents } from '../../scripts/go-test.mjs';
 
 describe('desktop release gate', () => {
@@ -63,4 +64,27 @@ it('requires the Go case itself to pass, even if the parent and package pass', a
   await expect(verify([{ Action: 'output', Output: '--- PASS: ' + test + ' (0.00s)' }])).rejects.toThrow(test);
   await expect(verify([{ Action: 'pass', Test: test }, { Action: 'fail' }])).rejects.toThrow();
   await expect(verify([{ Action: 'pass', Test: test }, ...parent])).resolves.toBeUndefined();
+});
+
+it('binds a retry to one live artifact from the original plan, run and checkout', () => {
+  const sha = 'a'.repeat(40);
+  const item = {
+    name: 'web-1',
+    id: 42,
+    digest: 'sha256:' + '0'.repeat(64),
+    expired: false,
+    workflow_run: { id: 27, head_sha: sha }
+  };
+  const select = (...items) => inputId(items, item.name, 27, sha);
+  expect(select(item)).toBe(42);
+  expect(select({ ...item, name: 'web-2' })).toBeUndefined();
+  expect(() => select(item, item)).toThrow();
+  for (const change of [
+    { id: 0 },
+    { expired: true },
+    { digest: '' },
+    { workflow_run: { id: 28, head_sha: sha } },
+    { workflow_run: { id: 27, head_sha: 'other' } }
+  ])
+    expect(() => select({ ...item, ...change })).toThrow();
 });

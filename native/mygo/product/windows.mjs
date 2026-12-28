@@ -7,7 +7,7 @@ import { desktopFiles, publicKey, sourceAsset } from '../../../scripts/desktop-r
 import { withBrowserEvents } from './webview.mjs';
 import { buildSetup, withResource } from './win-resource.mjs';
 import { execFileSync } from 'node:child_process';
-import { buildDesktopWeb, recordProduct, stageRuntime, verifyProduct } from './runtime.mjs';
+import { buildDesktopWeb, recordProduct, sha256, stageRuntime, verifyProduct } from './runtime.mjs';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
@@ -76,9 +76,24 @@ try {
   await web;
 }
 if (release) {
-  buildSetup(dist, version, setup);
   const targets = createWindowsSigningTargets(dist, setup);
-  verifyUnsignedTargets(targets, inspectAuthenticodeTargets(targets));
+  if (process.env.GITHUB_WORKFLOW === 'Validate') {
+    // The application and kernel are final. Inspect the installer only once it is closed.
+    const payload = targets.slice(0, 2);
+    const digests = payload.map(({ path }) => sha256(path));
+    const [appRecords, setupRecords] = await Promise.all([
+      inspectAuthenticodeTargets(payload),
+      (async () => {
+        buildSetup(dist, version, setup);
+        return inspectAuthenticodeTargets(targets.slice(2));
+      })()
+    ]);
+    if (payload.some(({ path }, i) => sha256(path) !== digests[i])) throw new Error('打包期间 Windows 载荷发生变化');
+    verifyUnsignedTargets(targets, [...appRecords, ...setupRecords]);
+  } else {
+    buildSetup(dist, version, setup);
+    verifyUnsignedTargets(targets, await inspectAuthenticodeTargets(targets));
+  }
   copyFileSync(join(native, '.cache/runtime/mihomo-source.tar.gz'), join(output, sourceAsset(version)));
   copyFileSync(join(res, 'YouYu.json'), join(output, 'YouYu.json'));
 } else if (!verify) verifyProduct(dist, version);

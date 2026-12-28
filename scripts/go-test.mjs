@@ -18,8 +18,25 @@ export async function checkGoEvents(lines, required, write) {
   if (pending.size) throw new Error('必检用例未通过或被跳过 ' + [...pending].join(', '));
 }
 
-export async function goTest(args, required, { cwd = resolve(import.meta.dirname, '../native/mygo'), env } = {}) {
-  const child = spawn('go', ['test', '-json', '-count=1', ...args], {
+export function goTest(args, required, options) {
+  return goEvents(['test', '-json', '-count=1', ...args], required, options);
+}
+
+// Execute the prepared binary in its package directory, just like go test.
+// Each process gets its own Go event stream and must prove its selected cases ran.
+export function testBinary(binary, filter, required, pkg = '.', env) {
+  return goEvents(
+    ['tool', 'test2json', '-t', binary, '-test.v=test2json', '-test.count=1', '-test.timeout=10m', filter],
+    required,
+    {
+      env,
+      cwd: resolve(import.meta.dirname, '../native/mygo', pkg)
+    }
+  );
+}
+
+async function goEvents(args, required, { cwd = resolve(import.meta.dirname, '../native/mygo'), env } = {}) {
+  const child = spawn('go', args, {
     cwd,
     env,
     stdio: ['ignore', 'pipe', 'inherit'],

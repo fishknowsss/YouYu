@@ -17,6 +17,11 @@ import (
 // or sending input to the foreground application.
 func init() { checkPetInput = checkLayeredPet }
 
+func pinCheckWindow(w *mygo.Window) {
+	w.SetVisibleOnAllWorkspaces(true)
+	w.SetAlwaysOnTop(true)
+}
+
 func checkLayeredPet() error {
 	p := interactionProbe
 	under := p.window.NativeHandle()
@@ -235,7 +240,19 @@ func checkPlatformLayout(w *mygo.Window) error {
 			return err
 		}
 		if err := nativePageUntil(func(ctx context.Context) bool {
-			return !mainWindowSnapped(w) && matches(w.ContentBounds(), original) && fit(ctx)
+			if mainWindowSnapped(w) || !matches(w.ContentBounds(), original) || !fit(ctx) {
+				return false
+			}
+			// WebView2 may still be presenting the snapped surface after the HWND
+			// has its original bounds. Confirm presentation before testing reload.
+			stable, err := nativeEvalContext(ctx, w, `
+				const size = [innerWidth, innerHeight];
+				for (let i = 0; i < 2; i++) {
+					await new Promise(requestAnimationFrame);
+					if (document.hidden || innerWidth !== size[0] || innerHeight !== size[1]) return false;
+				}
+				return true;`)
+			return err == nil && stable == true && !mainWindowSnapped(w) && matches(w.ContentBounds(), original) && fit(ctx)
 		}); err != nil || expanded.Load() {
 			return fmt.Errorf("restore after Win+%#x: %+v -> %+v (%v)", side, original, w.ContentBounds(), err)
 		}
