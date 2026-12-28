@@ -334,6 +334,17 @@ func TestWindowsInstallLifecycle(t *testing.T) {
 	}
 	runWindowsTransfer(t, ctx, w, fixture.From, false, fixture)
 	t.Log("content update handed off a read-only archive, released it before shutdown and rolled back")
+	// The test created partial.tmp. Verify it survived every failed update,
+	// then reclaim just that fixture before the unchanged zero-residue check.
+	saved := preservedFile(t, filepath.Dir(w.dir), ".YouYu.previous", "partial.tmp")
+	if b, e := os.ReadFile(saved); e != nil || string(b) != "stale" {
+		t.Fatal("partial backup was changed", e)
+	}
+	for _, path := range []string{saved, filepath.Dir(saved), filepath.Dir(filepath.Dir(saved))} {
+		if e := os.Remove(path); e != nil {
+			t.Fatal(e)
+		}
+	}
 	t.Setenv("APPDATA", profile)
 	remove := exec.CommandContext(ctx, w.exe(), "-test.run=^TestRemoveFixture$")
 	remove.Dir = filepath.Dir(w.dir)

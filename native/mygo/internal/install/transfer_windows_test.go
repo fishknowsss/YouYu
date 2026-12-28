@@ -277,7 +277,11 @@ func runWindowsTransfer(t *testing.T, ctx context.Context, w windowsLocation, ve
 	}
 	files := []string{"worker.pid"}
 	if fixture != nil {
-		CleanDownload(path, fixture.Version)
+		remove := completedDownload(path, fixture.Version)
+		if remove == nil {
+			t.Fatal("unrecognized worker")
+		}
+		remove()
 		if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
 			t.Fatal("content worker cleanup", err)
 		}

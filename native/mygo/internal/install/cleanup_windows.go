@@ -71,10 +71,7 @@ func validCleanupStage(stage string) bool {
 
 func validPrivateStage(stage, prefix string) bool {
 	leaf, ok := strings.CutPrefix(filepath.Base(stage), prefix)
-	if !ok || len(leaf) != 32 || strings.ToLower(leaf) != leaf {
-		return false
-	}
-	if _, err := hex.DecodeString(leaf); err != nil {
+	if !ok || !privateSuffix(leaf) {
 		return false
 	}
 	info, err := os.Lstat(stage)

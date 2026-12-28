@@ -31,12 +31,11 @@ var (
 
 // File owns a private temporary directory until handed to the installer.
 type File struct {
-	Content *ContentDelta
-	Path    string
-	dir     string
+	Content      *ContentDelta
+	Path         string
+	dir          string
+	dirID, entry os.FileInfo
 }
-
-func (f *File) Remove() error { return os.RemoveAll(f.dir) }
 
 type downloadSink struct {
 	sample            *methodSample

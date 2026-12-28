@@ -46,8 +46,8 @@
 <!-- published -->
 | 平台 | 主下载 | 备用下载 / 说明 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [下载 YouYu 2.4.11（GitHub）](https://github.com/fishknowsss/YouYu/releases/download/v2.4.11/YouYu-2.4.11-x64.exe) | [加速源](https://dl.fishknowsss.com/v2.4.11/YouYu-2.4.11-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.11) |
-| macOS 14+ Apple Silicon | [下载 YouYu 2.4.11](https://dl.fishknowsss.com/v2.4.11/YouYu-2.4.11-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.4.11/YouYu-2.4.11-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.11) |
+| Windows 10 / 11 x64 | [下载 YouYu 2.4.12（GitHub）](https://github.com/fishknowsss/YouYu/releases/download/v2.4.12/YouYu-2.4.12-x64.exe) | [加速源](https://dl.fishknowsss.com/v2.4.12/YouYu-2.4.12-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.12) |
+| macOS 14+ Apple Silicon | [下载 YouYu 2.4.12](https://dl.fishknowsss.com/v2.4.12/YouYu-2.4.12-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.4.12/YouYu-2.4.12-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.12) |
 <!-- /published -->
 
 **macOS（Apple Silicon，macOS 14+）2 步安装与放行**（未做 Apple 公证）：
@@ -69,7 +69,7 @@ xattr -dr com.apple.quarantine /Applications/YouYu.app
 
 从 2.4.7 起，下载中断后可在七天内点「继续」。安装 2.4.10 后，即使跳过一两版，也可以直接下载到最新版所需的差异。更新时会考虑已有进度、实际网速和本机还原耗时，优先节省流量。差异无法使用时会改下完整包。两种方式都会验证签名并核对文件。重启应用不会自行安装更新或开启代理。
 
-从 2.4.10 升级到 2.4.11 时，Windows 和 Mac 都可以使用增量更新。更早版本仍可使用完整安装包。
+为安全处理旧版卸载残留，Windows 从 2.4.11 及更早版本升级时会自动使用新版完整安装包，保留断点续传和签名校验。安装 2.4.12 后，后续版本可继续使用增量更新。Mac 的增量更新不受影响。
 
 ## 第一次连接
 

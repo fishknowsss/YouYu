@@ -253,15 +253,14 @@ func (w windowsLocation) moveLegacyAside() (string, error) {
 		}
 	}
 	if ignorableOnly {
-		for _, entry := range entries {
-			_ = os.Remove(filepath.Join(w.dir, entry.Name()))
-		}
-		if err := os.Remove(w.dir); err == nil || errors.Is(err, os.ErrNotExist) {
+		sweepKnownStage(w.dir, func(name string, _ *os.File) bool { return isIgnorableShellMeta(name) })
+		if _, err := os.Lstat(w.dir); os.IsNotExist(err) {
 			return "", nil
 		}
 	}
-	archive := filepath.Join(filepath.Dir(w.dir), ".YouYu-legacy-"+strconv.FormatInt(time.Now().UnixNano(), 10))
-	if err := renamePath(w.dir, archive); err != nil {
+	// Older installers recursively remove .YouYu-legacy-* and .youyu-*.
+	archive := filepath.Join(filepath.Dir(w.dir), "YouYu-preserved-"+strconv.FormatInt(time.Now().UnixNano(), 10))
+	if err := moveUninstallPath(w.dir, archive); err != nil {
 		return "", describeDirLockError(w.dir, "旧版安装目录仍被占用，请先退出 YouYu 后重试")
 	}
 	return archive, nil
@@ -371,7 +370,6 @@ func (w windowsLocation) applyPackage(archive io.Reader, version string, automat
 	if err := w.leaveInstallDir(); err != nil {
 		return err
 	}
-	var legacyArchive string
 	plan := Plan{
 		Target:      bundle.Windows,
 		Destination: w.dir,
@@ -380,12 +378,9 @@ func (w windowsLocation) applyPackage(archive io.Reader, version string, automat
 		Register:    w.register,
 		Activate:    Launch,
 		AfterSuccess: func() {
-			if legacyArchive != "" {
-				_ = removeAllWithRetry(legacyArchive)
-			}
 			cleanStaleStagingDirs(filepath.Dir(w.dir), "")
 			selfExe, _ := os.Executable()
-			CleanStaleDownloads(selfExe, 10*time.Minute)
+			cleanStaleDownloads(selfExe, w.exe(), abandonedDownloadAge)
 		},
 		Progress: progress,
 	}
@@ -398,7 +393,6 @@ func (w windowsLocation) applyPackage(archive io.Reader, version string, automat
 			if err != nil || archiveDir == "" {
 				return nil, err
 			}
-			legacyArchive = archiveDir
 			return func() error { return restoreLegacy(archiveDir, w.dir) }, nil
 		}
 	}
@@ -458,11 +452,12 @@ func (w windowsLocation) applyPackage(archive io.Reader, version string, automat
 // immediately after committing, before a second lookup by PID would run.
 func ConfirmWindows(version string) error {
 	parent, path, lookupErr := processHandle(uint32(os.Getppid()))
+	remove := completedDownload(path, version)
 	err := Confirm("ready " + version)
 	if lookupErr != nil {
 		return err
 	}
-	if err != nil || filepath.Base(path) != "YouYu-"+version+"-x64.exe" {
+	if err != nil || remove == nil {
 		windows.CloseHandle(parent)
 		return err
 	}
@@ -470,7 +465,7 @@ func ConfirmWindows(version string) error {
 		defer windows.CloseHandle(parent)
 		status, err := windows.WaitForSingleObject(parent, 30000)
 		if err == nil && status == windows.WAIT_OBJECT_0 {
-			CleanDownload(path, version)
+			remove()
 		}
 	}()
 	return nil

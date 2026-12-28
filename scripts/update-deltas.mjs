@@ -6,7 +6,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { constants, crc32, gunzipSync, inflateRawSync, zstdDecompressSync } from 'node:zlib';
-import { desktopFiles, fitsDelta, maxBases, validBaseVersion, verifyBase } from './desktop-release.mjs';
+import {
+  desktopFiles,
+  fitsDelta,
+  maxBases,
+  requiresFullInstaller,
+  validBaseVersion,
+  verifyBase
+} from './desktop-release.mjs';
 
 const repository = 'fishknowsss/YouYu';
 const maxRaw = 264 * 1024 * 1024;
@@ -68,9 +75,14 @@ async function digest(file) {
 
 async function makePatches({ target, version, from, archiveRoot, current, legacy, content, publicKey }) {
   if (!validBaseVersion(from, version)) throw new Error('增量更新基准版本无效');
+  const replayOnly = requiresFullInstaller(target, from, version);
+  if (replayOnly && (legacy || content)) throw new Error('旧版 Windows 只能使用新版完整安装包');
   const base = desktopFiles(from).files.find((f) => f.target === target);
   const work = await mkdtemp(join(tmpdir(), 'youyu-delta-'));
   try {
+    // Exercise the same differential reconstruction for every pinned base.
+    // A replay-only file never enters the build artifact or the signing job.
+    if (replayOnly) content = join(work, 'replay.yyd');
     let oldDir = archiveRoot && join(archiveRoot, from);
     if (
       !oldDir ||
@@ -125,7 +137,9 @@ async function makePatches({ target, version, from, archiveRoot, current, legacy
     if (legacy) result.delta = { from, ...(await digest(legacy)) };
     if (content) {
       const { contentSize, contentSHA256, algorithm } = JSON.parse(await readFile(info, 'utf8'));
-      result.content = { from, ...(await digest(content)), contentSize, contentSHA256, algorithm };
+      const patch = { from, ...(await digest(content)), contentSize, contentSHA256, algorithm };
+      if (replayOnly) result.replay = await checkedPatch(content, from, patch, contentSHA256, false);
+      else result.content = patch;
     }
     return result;
   } finally {
@@ -149,7 +163,7 @@ export async function prepareDelta({ version, bases, target, dir, archiveRoot, p
       current,
       publicKey,
       legacy: from === bases[0] && legacyPatch(target, version) ? join(dir, 'update.yyd') : undefined,
-      content: join(dir, from + '.yyd')
+      content: requiresFullInstaller(target, from, version) ? undefined : join(dir, from + '.yyd')
     });
     results.push(patches);
     console.log('Verified delta', JSON.stringify({ target, from, version, ...patches, full }));
@@ -254,11 +268,34 @@ async function checkTarget(dir, { target, file }, version, bases, releaseDir = d
     if (fitsDelta(delta.size, full.length)) patches.delta = delta;
   }
   const deltas = [];
+  const allowedFiles = new Set(legacyPatch(target, version) ? ['update.yyd'] : []);
   for (const [index, from] of bases.entries()) {
-    const content = await checkedPatch(join(dir, from + '.yyd'), from, receipt.results[index].content, rawHash, false);
+    const result = receipt.results[index];
+    if (requiresFullInstaller(target, from, version)) {
+      const replay = result?.replay;
+      if (
+        replay?.from !== from ||
+        'delta' in result ||
+        'content' in result ||
+        !Number.isSafeInteger(replay.size) ||
+        replay.size <= 80 ||
+        replay.size > maxFull ||
+        typeof replay.sha256 !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(replay.sha256) ||
+        !['copy', 'add'].includes(replay.algorithm) ||
+        replay.contentSize !== raw.length ||
+        replay.contentSHA256 !== rawHash
+      )
+        throw new Error('Windows 完整安装包回放记录不符');
+      continue;
+    }
+    allowedFiles.add(from + '.yyd');
+    const content = await checkedPatch(join(dir, from + '.yyd'), from, result.content, rawHash, false);
     if (content.contentSize !== raw.length) throw new Error('补丁还原长度与安装载荷不符');
     if (fitsDelta(content.size, full.length)) deltas.push(content);
   }
+  if ((await readdir(dir)).some((name) => name.endsWith('.yyd') && !allowedFiles.has(name)))
+    throw new Error('构建产物含发布策略未允许的补丁');
   if (deltas.length) patches.deltas = deltas;
   return patches;
 }
@@ -338,6 +375,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (target === '--bases') console.log(publishedBases(version, process.argv.includes('--rehearsal')));
   else {
     const bases = releaseBases(version, process.env.YOUYU_DELTA_BASES);
-    await prepareDelta({ version, target, bases, dir: resolve('out/desktop', target) });
+    if (process.argv.includes('--sample-base'))
+      console.log(bases.find((from) => !requiresFullInstaller(target, from, version)) ?? '');
+    else await prepareDelta({ version, target, bases, dir: resolve('out/desktop', target) });
   }
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -414,30 +415,49 @@ func describeDirLockErrorMessage(fallback string, rawNames []string) string {
 	return fallback
 }
 
-func isOwnedStagingArtifact(name, exclude string) bool {
-	if name == "" || (exclude != "" && strings.EqualFold(name, exclude)) {
+const (
+	cleanupPrefix     = ".youyu-uninstall-"
+	updateStagePrefix = "YouYu-update-"
+)
+
+func tempNumber(s string, bits int) bool {
+	n, err := strconv.ParseUint(s, 10, bits)
+	return err == nil && strconv.FormatUint(n, 10) == s
+}
+
+func privateSuffix(s string) bool {
+	if len(s) != 32 {
 		return false
 	}
-	if strings.EqualFold(name, ".YouYu.previous") {
-		return true
-	}
-	if suffix, ok := strings.CutPrefix(name, ".YouYu-legacy-"); ok && len(suffix) > 0 {
-		for _, r := range suffix {
-			if r < '0' || r > '9' {
-				return false
-			}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
 		}
+	}
+	return true
+}
+
+// Names only identify candidates. No prefix conveys ownership of any contents.
+func isOwnedStagingArtifact(name, exclude string) bool {
+	if name == "" || strings.EqualFold(name, exclude) {
+		return false
+	}
+	if name == ".YouYu.previous" {
 		return true
 	}
-	if suffix, ok := strings.CutPrefix(name, ".youyu-"); ok && len(suffix) > 0 {
-		return true
+	if suffix, ok := strings.CutPrefix(name, ".YouYu-legacy-"); ok {
+		return tempNumber(suffix, 64)
 	}
-	return false
+	if suffix, ok := strings.CutPrefix(name, cleanupPrefix); ok {
+		return tempNumber(suffix, 32) || privateSuffix(suffix)
+	}
+	suffix, ok := strings.CutPrefix(name, ".youyu-")
+	return ok && tempNumber(suffix, 32)
 }
 
 func isOwnedUpdateTempDir(name string) bool {
-	suffix, ok := strings.CutPrefix(name, "YouYu-update-")
-	return ok && len(suffix) > 0
+	suffix, ok := strings.CutPrefix(name, updateStagePrefix)
+	return ok && (tempNumber(suffix, 32) || privateSuffix(suffix))
 }
 
 // parentWorkDirForExe returns the parent of the application folder (e.g.

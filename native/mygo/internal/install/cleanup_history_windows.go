@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"golang.org/x/sys/windows"
@@ -81,8 +80,7 @@ func sweepRetiredHelper(stage, reference string) {
 	if len(suffix) != 32 {
 		// Through 2.4.8 MkdirTemp used a decimal uint32. Those folders
 		// never held a helper, and may still contain the original app.
-		n, err := strconv.ParseUint(suffix, 10, 32)
-		if err == nil && strconv.FormatUint(n, 10) == suffix {
+		if tempNumber(suffix, 32) {
 			sweepKnownStage(stage, nil)
 		}
 		return
