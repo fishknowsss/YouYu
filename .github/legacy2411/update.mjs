@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -7,7 +9,7 @@ if (process.env.RUNNER_ENVIRONMENT !== 'github-hosted' || process.env.YOUYU_CI_S
 const listener = createServer();
 listener.listen(0, '127.0.0.1');
 await once(listener, 'listening');
-const { port } = listener.address();
+let port = process.env.ENDPOINT === 'dynamic' ? 0 : listener.address().port;
 listener.close();
 await once(listener, 'close');
 const child = spawn(process.argv[2], [], {
@@ -19,15 +21,43 @@ const child = spawn(process.argv[2], [], {
 });
 const exit = once(child, 'exit');
 let ws;
+let last = '';
+const report = (value) => {
+  if (last !== value) {
+    console.log('QA WEBVIEW', value);
+    last = value;
+  }
+};
+child.on('exit', (code) => report('host exit ' + code));
 for (let i = 0; i < 170 && !ws; i++) {
   let pages;
   try {
+    if (!port) {
+      const data = await readFile(join(process.env.WEBVIEW2_USER_DATA_FOLDER, 'DevToolsActivePort'), 'utf8');
+      const active = Number(data.split('\n')[0]);
+      if (!Number.isInteger(active) || active < 1024 || active > 65535) throw Error('invalid QA port');
+      port = active;
+    }
     pages = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
-  } catch {
+    report(
+      pages
+        .map((p) => p.type + ':' + (p.webSocketDebuggerUrl ? new URL(p.webSocketDebuggerUrl).hostname : 'none'))
+        .join(',')
+    );
+  } catch (error) {
+    report(String(error?.cause?.code || error.code || error.message));
     pages = [];
   }
   for (const page of pages) {
-    if (page.type !== 'page' || !page.webSocketDebuggerUrl?.startsWith('ws://127.0.0.1:' + port + '/')) continue;
+    if (page.type !== 'page' || !page.webSocketDebuggerUrl) continue;
+    const target = new URL(page.webSocketDebuggerUrl);
+    if (
+      !['localhost', '127.0.0.1', '[::1]'].includes(target.hostname) ||
+      target.protocol !== 'ws:' ||
+      Number(target.port) !== port ||
+      !target.pathname.startsWith('/devtools/page/')
+    )
+      continue;
     const peer = new WebSocket(page.webSocketDebuggerUrl);
     await once(peer, 'open');
     ws = peer;

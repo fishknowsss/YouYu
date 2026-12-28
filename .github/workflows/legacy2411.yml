@@ -9,14 +9,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-2022]
-        route: [full, delta]
+        include:
+          - { os: windows-latest, route: delta, endpoint: explicit }
+          - { os: windows-latest, route: delta, endpoint: dynamic }
+          - { os: windows-2022, route: delta, endpoint: explicit }
+          - { os: windows-latest, route: full, endpoint: none }
+          - { os: windows-2022, route: full, endpoint: none }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 14
     env:
       GOTOOLCHAIN: local
       GOTELEMETRY: 'off'
       GOFLAGS: -trimpath
+      ENDPOINT: ${{ matrix.endpoint }}
       ROUTE: ${{ matrix.route }}
       REAL_CASE: ${{ matrix.os == 'windows-latest' && 'helper' || 'owner' }}
     steps:

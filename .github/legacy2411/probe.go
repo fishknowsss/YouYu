@@ -414,6 +414,35 @@ func TestLegacyResidue(t *testing.T) {
 	t.Setenv("REAL_CASE", "")
 	uninstall("keep", fresh)
 	check("uninstall")
+	if variant == "full" {
+		start := time.Now()
+		historicalFixture(parent, original)
+		if _, err := os.Lstat(original); !os.IsNotExist(err) {
+			t.Fatal("real old residue not removed", err)
+		}
+		t.Log("EXPERIMENT original 2.4.10 residue gone", os.Getenv("REAL_CASE"), time.Since(start))
+		for _, name := range []string{"decimal", "helper9", "helper10", "original10", "hard", "unknown", "mixed", "saved"} {
+			dir := filepath.Dir(paths[name])
+			if name == "decimal" {
+				dir = paths[name]
+			}
+			if name == "saved" {
+				dir = filepath.Dir(dir)
+			}
+			historicalFixture(parent, dir)
+		}
+		check("policy")
+		for _, key := range []string{"decimal", "helper9", "helper10"} {
+			if _, e := os.Lstat(paths[key]); !os.IsNotExist(e) {
+				t.Fatal("unremoved old sample", key)
+			}
+		}
+		for _, key := range []string{"original10", "hard", "unknown", "mixed", "notes", "saved"} {
+			if digest(read(paths[key])) != contents[key] {
+				t.Fatal("unexpected removal", key)
+			}
+		}
+	}
 	for _, key := range []string{"profile", "outside"} {
 		if digest(read(paths[key])) != contents[key] {
 			t.Fatal("out of scope", key)
