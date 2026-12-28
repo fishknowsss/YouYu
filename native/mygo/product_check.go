@@ -230,6 +230,15 @@ func checkProductMotion(reportPath string) error {
 	return nil
 }
 
+// Expanded checks exercise rapid reopening. Standalone WebKit checks also
+// require native deallocation before creating each new window.
+func observeReopenRelease(w *mygo.Window, last bool) func() error {
+	if last || (runtime.GOOS == "darwin" && os.Getenv("YOUYU_VERIFY_EXPANDED") != "1") {
+		return observeWindowRelease(w)
+	}
+	return func() error { return nil }
+}
+
 func hibernateCheckWindows() error {
 	desktop.hibernateArmed.Store(true)
 	_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
@@ -498,14 +507,12 @@ func verifyHibernateCycles() error {
 				return fmt.Errorf("cycle %d lost WebView2 storage: %v", i+1, err)
 			}
 		}
-		if i == cycles-1 {
-			if os.Getenv("YOUYU_VERIFY_EXPANDED") == "1" {
-				if err := checkWindowControls(reopened); err != nil {
-					return fmt.Errorf("recreated main window: %w", err)
-				}
+		if i == cycles-1 && os.Getenv("YOUYU_VERIFY_EXPANDED") == "1" {
+			if err := checkWindowControls(reopened); err != nil {
+				return fmt.Errorf("recreated main window: %w", err)
 			}
-			released = observeWindowRelease(reopened)
 		}
+		released := observeReopenRelease(reopened, i == cycles-1)
 		_, err = desktop.perform(context.Background(), func() (DesktopReply, error) {
 			if desktop.mainProbe != nil || !desktop.mainReady {
 				return DesktopReply{}, errors.New("window did not release its readiness probe")
@@ -519,9 +526,9 @@ func verifyHibernateCycles() error {
 		if err := nativeUntil(func() bool { return desktop.mainWindow() == nil }); err != nil {
 			return fmt.Errorf("cycle %d did not re-hibernate: %w", i+1, err)
 		}
-	}
-	if err := released(); err != nil {
-		return err
+		if err := released(); err != nil {
+			return fmt.Errorf("cycle %d release: %w", i+1, err)
+		}
 	}
 	fmt.Printf("Hibernate passed: %d cycles, avg_reopen_ms=%d, max_reopen_ms=%d\n",
 		cycles, (totalReopen / cycles).Milliseconds(), maxReopen.Milliseconds())
