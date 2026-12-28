@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { delimiter, join, relative, resolve } from 'node:path';
 import { sha256, verifiedRuntime } from '../native/mygo/product/runtime.mjs';
@@ -125,10 +126,6 @@ switch (action) {
     const full = process.env.YOUYU_FULL_CHECK === 'true';
     const checks = [() => checkMacWindow({ YOUYU_VERIFY_APPEARANCE: '1', YOUYU_VERIFY_LARGE_NODES: full ? '1' : '0' })];
     if (full) checks.push(() => checkMacWindow({ YOUYU_VERIFY_HIBERNATE: '1' }));
-    checks.push(
-      () => script('check'),
-      () => testMacInstallation()
-    );
     for (const check of checks) {
       try {
         check();
@@ -136,6 +133,14 @@ switch (action) {
         console.error(error);
         process.exitCode = 1;
       }
+    }
+    // The stdio fixture has its own profile and never opens a window.
+    const service = spawn(process.execPath, [join(product, 'check.mjs')], { cwd: native, stdio: 'inherit' });
+    const done = once(service, 'exit');
+    try {
+      testMacInstallation();
+    } finally {
+      if ((await done)[0] !== 0) process.exitCode = 1;
     }
     break;
   }
