@@ -1,0 +1,48 @@
+{
+  "version": "2.4.13",
+  "target": "mac-arm64",
+  "url": "https://github.com/fishknowsss/YouYu/releases/download/v2.4.13/YouYu-2.4.13-arm64-update.tar.gz",
+  "size": 26241520,
+  "sha256": "95c1930c3fe0061cc03d498ebab924b4c20553130f137e8176d322c868b19f44",
+  "metadataSignature": "QLgYy89ktS1HHbR69H9vILlV9sEoBvyZ+H2OWwIpGoOyo3amQjblg5nXxlVE9gP1my30/mY5MI78y7bz27ZrAA==",
+  "delta": {
+    "from": "2.4.12",
+    "size": 1638971,
+    "sha256": "e4a6d5116a4ea4c2061a550142a2a5d386a644da6d514c45df4a73316f9c4114",
+    "signature": "TjEzCRX3i9gI/TnsOH6BtuzIwFPLpxUfo+kVS0fLxlUIFsmaSvou2hsYgPl2SL1c8YtJ/6PvgQpFBC0yEt9bAg=="
+  },
+  "deltas": [
+    {
+      "from": "2.4.12",
+      "size": 641149,
+      "sha256": "663e029a9a34aec2bc03c80a763af285bcfaafbe120c76a414814fb802550ed9",
+      "contentSize": 63109120,
+      "contentSHA256": "d859255967fba168f9b33773e8d2155de7013b5421ba92807247a9d381a77f5d",
+      "algorithm": "add",
+      "signature": "jeCiZ+GwJL8gJbdye4H/3ExYz2VirxFR7wp/ayCrMXAqNe49BYqyVhbmlaNQ297FVvBYaVrvJtc+mjvMWZoICg=="
+    },
+    {
+      "from": "2.4.11",
+      "size": 838131,
+      "sha256": "8dff7a0d3db6c610d2d7c40eb28d21a87978cf828dde82a2e8b7f93513140313",
+      "contentSize": 63109120,
+      "contentSHA256": "d859255967fba168f9b33773e8d2155de7013b5421ba92807247a9d381a77f5d",
+      "algorithm": "add",
+      "signature": "pOkKIoH3+a9Vyu5QSBGNxEY9OD08QO4yt0rYv+vSnMYdBzILLN4J2c6gyLJhOgDMy6v8YBjTCVRvX/Ov3SWQCQ=="
+    },
+    {
+      "from": "2.4.10",
+      "size": 1999541,
+      "sha256": "c318caf38fdaac6248aeb7be262d9f153abf2b5a194012ba16a770a79775450d",
+      "contentSize": 63109120,
+      "contentSHA256": "d859255967fba168f9b33773e8d2155de7013b5421ba92807247a9d381a77f5d",
+      "algorithm": "add",
+      "signature": "iueGa+p1M37GGdqqe6WBDgRFJWWrBjcskZ4iOZo6pvy3ykVZq/dEQJWxNGX8uGgmPCdkW3/R4Cmut7Vp32OyAA=="
+    }
+  ],
+  "tunnelHost": "ba3186362c746ae01aa7ead4891602d4398d4796",
+  "tunnelHelper": "5be31ba950dd5e3b12a01712b337e32e808b458f",
+  "tunnelSignature": "joLk+8+u0FQ439Mp1+5eqOP9ebBCLE40A3NuocFv13OFEIcWTK/SVw61g+wF70usSu7uWYWQfTq2B1GEVwXjDg==",
+  "signed": true,
+  "signature": "/v6unw7BZGAtNt4WOCwA/NhG4+IHBtPn+2Nm0k8iriS6ixWA/pghxZAQfzuOvqFIQNStY5nML7H3e456cJTUCg=="
+}
