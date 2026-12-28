@@ -162,7 +162,14 @@ switch (action) {
   case 'check':
   case 'hibernate':
     if (ciWindow && process.env.GITHUB_ACTIONS !== 'true')
-      go('test', '-count=1', '-run', 'Migrat|LegacyHiddenPet|Settings', './internal/biz');
+      await goTest(
+        ['-run', 'Migrat|LegacyHiddenPet|Settings', './internal/biz'],
+        [
+          'TestLegacyHiddenPetMigratesToDesktopPetDisabled',
+          'TestSettingsV6ToV7MigrationAndExtendedPreferences',
+          'TestSettingsStoreNormalizationAndPersistence'
+        ]
+      );
     if (win) script('windows', action);
     else {
       script('package', '--check');
@@ -250,13 +257,6 @@ switch (action) {
       }
       break;
     }
-    const opts = ['test', '-count=1'];
-    if (race) opts.push('-race');
-    if (process.env.YOUYU_TEST_VERBOSE === '1') opts.push('-v');
-    if (action === 'coverage' || (action === 'test' && process.env.YOUYU_TEST_COVERAGE === '1')) {
-      mkdirSync(join(root, 'coverage'), { recursive: true });
-      opts.push('-coverprofile=' + join(root, 'coverage/desktop.out'));
-    }
     if (action === 'ci-race') {
       const packages = run('go', ['list', '-race', './internal/update', './internal/biz', './...'], {
         encoding: 'utf8',
@@ -272,7 +272,16 @@ switch (action) {
         ['-race', ...packages],
         ['TestLiveReleaseRecovery', 'TestLiveRouteRecovery', 'TestPlanBeforeInspectRunsUnderLockAndRollsBack']
       );
-    } else if (action !== 'ci-tagged') go(...opts, './...');
+    } else if (action !== 'ci-tagged') {
+      const opts = ['test', '-count=1'];
+      if (race) opts.push('-race');
+      if (process.env.YOUYU_TEST_VERBOSE === '1') opts.push('-v');
+      if (action === 'coverage' || (action === 'test' && process.env.YOUYU_TEST_COVERAGE === '1')) {
+        mkdirSync(join(root, 'coverage'), { recursive: true });
+        opts.push('-coverprofile=' + join(root, 'coverage/desktop.out'));
+      }
+      go(...opts, './...');
+    }
     if (action === 'test' || action === 'race' || action === 'ci-tagged') {
       const { testPackages, buildOnlyPackages } = findYouyuCheckPackages();
       if (action === 'ci-tagged')

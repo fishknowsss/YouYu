@@ -319,10 +319,6 @@ jobs:
           GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
           YOUYU_VALIDATE_RELEASES: ${{ needs.plan.outputs.releases }}
         run: node scripts/verify-local.mjs --ci-dist
-      - name: Exercise missing test evidence on the first branch attempt
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/ci-reliability' && matrix.lane == 'dist' && github.run_attempt == '1'
-        run: |
-          node --input-type=module -e "import { checkGoEvents } from './scripts/go-test.mjs'; await checkGoEvents([], ['TestMissingProbe'], console.log)"
       - name: Select requested sample
         id: delta
         if: matrix.lane == 'dist' && inputs.retain_delta

@@ -40,7 +40,7 @@
 - `core` 从 Go 原生包清单中分出对时钟敏感的更新包先跑，全部包均执行 `-race -count=1`，再验收带标签构建、载荷与 Mac 签名安装。指定的关键用例须产生自身的 JSON 通过记录。保留普通和竞态构建下的载荷与清理检查。`window` 检查实窗、休眠和交付恢复，Windows 预读系统 WebView2 文件后使用全新隔离配置启动，首页限时 12 秒。`product` 独立检查 Mac 外观和服务、Windows 受限用户启动和任务栏重建。`dist` 检查正式分发包、回退和 Mac 隧道身份。
 - 手动全量计时使用同一提交和基底。勾选 `cold` 禁用 npm、Go、Mihomo 和 Mac 辅助构件的 Actions 缓存读写，保留托管镜像预装的工具链。热测核对命中日志，计入排队。Go 缓存按依赖和任务区分，Windows 只恢复编译缓存和模块下载文件，模块目录由 Go 展开。每次都重新运行测试。
 - 仅 Validate 复用内核。缓存按系统、架构、Go 版本、依赖、清单、补丁、构建脚本及源码归档工具精确匹配。命中后仍执行网络预检、`validate:mihomo` 和对应源码的回环测试。本地前端及本地与 Validate 的平台辅助组件按输入 SHA256 在 `.cache/build-cache` 增量复用；正式构建工作流关闭所有跨任务与本地缓存。
-- 正式构建和签名任务关闭 Actions 的 Go 与 npm 缓存，不读取 Validate 产物。双端从标签源码独立构建内核，安装与回退检查通过后才上传。
+- 正式构建和签名任务关闭 Actions 的 Go 与 npm 缓存，不读取 Validate 产物。双端从标签源码独立构建内核，安装与回退检查通过后才上传。签名只接收同一次尝试生成的双端产物。若正式构建失败，重跑整个 Build Desktop，避免混用不同尝试的安装包。
 - `Build Desktop`（push `v*.*.*` 触发）：`ready` 核对 tag 与 `main` 提交一致后，双端干净 `build` 与无密钥 `validate-gate`（要求同一提交的 `main` 推送验证成功，逐项核对通用检查与双端十项任务。推送仅跑通用检查时，须补验同一提交的 `main` 手动全量运行）并行运行；仅两者全绿后 `assemble` 才进入 `desktop-update` 环境使用 `YOUYU_UPDATE_PRIVATE_KEY` 签署更新描述并封存 `release/`。
 - `Publish GitHub Release`（手动 dispatch）：绑定同次签名产物、标签、预部署提交与两个 Worker 各自的 Version ID，校验原有公开入口和两个补丁来源。草稿上传后再次验收并核对七项远端摘要，最后才公开和运行 `release:verify:remote`。与 Deploy Site 共用互斥组。
 - GitHub Environment 策略：`mac-arm64`、`windows-x64`、`desktop-update` 匹配 `v2.*` 标签；`desktop-release` 匹配 `main` 与 `v2.*` 标签。

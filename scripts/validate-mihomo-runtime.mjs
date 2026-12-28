@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { rootCertificates } from 'node:tls';
 import { join, resolve } from 'node:path';
+import { goTest } from './go-test.mjs';
 import { verifiedRuntime } from '../native/mygo/product/runtime.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -178,7 +179,7 @@ try {
   execFileSync('tar', ['-xzf', source, '-C', work]);
   const testDir = join(work, 'mihomo', 'test');
   const options = { cwd: testDir, stdio: 'inherit', env: { ...process.env, CGO_ENABLED: '0', GOWORK: 'off' } };
-  execFileSync('go', ['test', '-mod=readonly', '-count=1', '.'], options);
+  await goTest(['-mod=readonly', '.'], ['TestYouYuDocker'], options);
   execFileSync(
     'go',
     ['test', '-mod=readonly', '-tags=integration', '-c', '-o', join(work, 'integration.test'), '.'],
@@ -186,11 +187,8 @@ try {
   );
   // Both warm and fresh Validate jobs test the exact sources sent with the binary.
   if (cachedSource || process.env.GITHUB_WORKFLOW === 'Validate')
-    execFileSync(
-      'go',
+    await goTest(
       [
-        'test',
-        '-count=1',
         '-tags',
         'with_gvisor',
         '-mod=readonly',
@@ -203,7 +201,15 @@ try {
         './tunnel/statistic',
         './config'
       ],
-      { cwd: join(work, 'mihomo'), stdio: 'inherit', env: { ...process.env, CGO_ENABLED: '0' } }
+      [
+        'TestYouYuPersistentPairs',
+        'TestYouYuUpdate',
+        'TestYouYuDialFailures',
+        'TestYouYuMemory',
+        'TestYouYuWireGuard',
+        'TestYouYuPolicy'
+      ],
+      { cwd: join(work, 'mihomo'), env: options.env }
     );
 } finally {
   rmSync(work, { recursive: true, force: true });
