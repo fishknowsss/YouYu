@@ -247,7 +247,7 @@ it('signs adjacent and direct patches independently and verifies both mirrors fo
     );
     expect(hits).toEqual(
       patches.flatMap((part) =>
-        ['https://youyu.fishknowsss.com', 'https://fishknowsss.github.io/YouYu'].map(
+        ['https://youyu.fishknowsss.com', 'https://dl.fishknowsss.com', 'https://fishknowsss.github.io/YouYu'].map(
           (x) => x + '/updates/' + sha(part) + '-' + part.length + '.yyd'
         )
       )

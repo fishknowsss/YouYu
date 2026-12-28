@@ -11,8 +11,12 @@ on:
         description: Successful Build Desktop run for this tag
         type: string
         required: true
+      download_version:
+        description: Cloudflare Version ID of the download Worker serving the staged patches
+        type: string
+        required: true
       site_version:
-        description: Cloudflare Version ID serving the verified staged patches
+        description: Cloudflare Version ID of the website serving the staged patches
         type: string
         required: true
       notes:
@@ -33,6 +37,7 @@ jobs:
     uses: ./.github/workflows/verify-update-delivery.yml
     with:
       run_id: ${{ inputs.run_id }}
+      download_version: ${{ inputs.download_version }}
       site_version: ${{ inputs.site_version }}
 
   publish:
@@ -47,6 +52,7 @@ jobs:
     env:
       TAG: ${{ inputs.tag }}
       BUILD: ${{ inputs.run_id }}
+      YOUYU_DOWNLOAD_VERSION: ${{ inputs.download_version }}
       YOUYU_SITE_VERSION: ${{ inputs.site_version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -78,7 +84,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: npm run release:verify:stage
-      - name: Verify the draft and recheck both patch origins before publication
+      - name: Verify the draft and recheck all three patch origins before publication
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ inputs.notes }}

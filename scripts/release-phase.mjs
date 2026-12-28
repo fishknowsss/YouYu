@@ -1,9 +1,11 @@
-import { execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
+import { execFileSync, execFile } from 'node:child_process';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { candidate, checkIdle, hash, inspectSite, preparePatches } from './patch-set.mjs';
-import { verifyPatchOrigins } from './patch-probes.mjs';
+import { runCurl } from './release-http.mjs';
+import { verifyPatchOrigins, patchOrigins } from './patch-probes.mjs';
 import {
   getExpectedPublicAssetNames,
   resolveReleaseSourceArchiveName,
@@ -44,38 +46,76 @@ export async function matchAssets(record, releaseDir, version) {
   if ((await missingAssets(record, releaseDir, version)).length) throw new Error('七项资产尚未上传齐全');
 }
 
-async function verifyChannels(root, active) {
-  for (const origin of ['https://youyu.fishknowsss.com', 'https://fishknowsss.github.io/YouYu']) {
-    for (const name of [
-      'feeds/latest-windows-x64.json',
-      'feeds/latest-mac-arm64.json',
-      'mac/latest-mac-arm64.json',
-      'demo/version.json'
-    ]) {
-      const bytes = execFileSync(
-        process.platform === 'win32' ? 'curl.exe' : 'curl',
-        [
-          '-q',
-          '--silent',
-          '--show-error',
-          '--fail',
-          '--proto',
-          '=https',
-          '--max-filesize',
-          '16384',
-          '--connect-timeout',
-          '10',
-          '--max-time',
-          '30',
-          origin + '/' + name
-        ],
-        { timeout: 32000 }
-      );
-      if (!bytes.equals(await readFile(join(root, 'docs', name))))
-        throw new Error('公开入口内容不一致 ' + origin + '/' + name);
-      console.log('Verified public channel', origin, name, active.version);
+export function deploymentPins(env, required) {
+  const expectedVersion = env.YOUYU_SITE_VERSION;
+  const expectedDownloadVersion = env.YOUYU_DOWNLOAD_VERSION;
+  if (!required && !expectedVersion && !expectedDownloadVersion) return {};
+  const id = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+  if (!id.test(expectedVersion) || !id.test(expectedDownloadVersion) || expectedVersion === expectedDownloadVersion)
+    throw new Error('需要官网和下载加速源各自的部署版本');
+  return { expectedVersion, expectedDownloadVersion };
+}
+
+export function diagnosticEnvironment(flags, env) {
+  if (flags.some((x) => x !== '--direct')) throw new Error('仅支持 --direct 或继承当前网络环境');
+  if (!flags.length) return env;
+  const direct = { ...env };
+  for (const key of Object.keys(direct)) if (/^(?:https?|all|no)_proxy$/i.test(key)) delete direct[key];
+  direct.NO_PROXY = '*';
+  return direct;
+}
+
+async function verifyChannels(root, active, env = process.env) {
+  const feeds = ['feeds/latest-windows-x64.json', 'feeds/latest-mac-arm64.json'];
+  const errors = [];
+  await Promise.all(
+    patchOrigins.map(async (origin) => {
+      const mirror = origin === 'https://dl.fishknowsss.com';
+      const files = mirror ? feeds : [...feeds, 'mac/latest-mac-arm64.json', 'demo/version.json'];
+      for (const name of files) {
+        const url = origin + '/' + (mirror ? name.replace('feeds/', 'latest/') : name);
+        try {
+          const { bytes, report } = await runCurl(
+            [
+              '--silent',
+              '--show-error',
+              '--fail',
+              '--max-filesize',
+              '16384',
+              '--connect-timeout',
+              '10',
+              '--max-time',
+              '30',
+              url
+            ],
+            env,
+            true,
+            true
+          );
+          if (report.status !== 200 || !bytes.equals(await readFile(join(root, 'docs', name))))
+            throw new Error('内容或状态不一致');
+          console.log('Verified public channel', origin, name, active.version);
+        } catch (error) {
+          errors.push(new Error('公开入口校验失败 ' + url, { cause: error }));
+        }
+      }
+    })
+  );
+  if (errors.length) throw new AggregateError(errors, '公开入口校验失败');
+}
+
+// Run the same checks sequentially on one route, even after channel failure.
+// Never let diagnostic mode stand in for the publisher and main-ref checks.
+export async function diagnose(checks) {
+  const errors = [];
+  for (const check of checks) {
+    try {
+      await check();
+    } catch (error) {
+      errors.push(error);
     }
   }
+  if (errors.length) throw new AggregateError(errors, '诊断未全部通过');
 }
 
 export async function siteState(root, version, next) {
@@ -115,6 +155,17 @@ export async function runPhase(mode, root = process.cwd()) {
     names.length
   );
   if (mode === 'check') return;
+  if (mode === 'diagnose') {
+    const env = diagnosticEnvironment(process.argv.slice(3), process.env);
+    if (pending) await inspectSite(root, { version, next: await candidate(options) });
+    const pins = deploymentPins(env, false);
+    console.log('Diagnostic only, route:', env === process.env ? 'inherited' : 'direct');
+    const execute = (command, args, options) => promisify(execFile)(command, args, { ...options, env });
+    return diagnose([
+      () => verifyChannels(root, active, env),
+      () => verifyPatchOrigins({ directory, names, execute, ...pins })
+    ]);
+  }
   if (!['stage', 'verify-stage', 'verify-live', 'deploy'].includes(mode)) throw new Error('未知发布阶段');
   if (mode === 'deploy' || staging) checkMain();
   matchRelease(latest(), active);
@@ -125,10 +176,9 @@ export async function runPhase(mode, root = process.cwd()) {
     return;
   }
   if (!staging && pending) throw new Error('预部署必须核对封存产物');
-  const expectedVersion = process.env.YOUYU_SITE_VERSION;
-  if (staging && !expectedVersion) throw new Error('缺少目标官网部署版本');
+  const pins = deploymentPins(process.env, true);
   await verifyChannels(root, active);
-  await verifyPatchOrigins({ directory, names, expectedVersion });
+  await verifyPatchOrigins({ directory, names, ...pins });
   if (staging) {
     checkMain();
     matchRelease(latest(), active);

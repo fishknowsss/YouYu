@@ -7,6 +7,10 @@ on:
         description: Exact 40-character commit SHA to audit and deploy
         required: true
         type: string
+      run_id:
+        description: Build Desktop run ID (required when staging patches)
+        type: string
+        required: false
       confirm_production:
         description: Confirm the protected production deployment
         required: true
@@ -15,9 +19,10 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: deploy-download-production
+  group: release-desktop
   cancel-in-progress: false
 
 jobs:
@@ -33,6 +38,7 @@ jobs:
         with:
           ref: ${{ inputs.commit_sha }}
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Verify exact commit
         shell: bash
@@ -74,7 +80,7 @@ jobs:
         run: npm run validate:repo
 
       - name: Test Download Worker
-        run: node --import tsx --test cloudflare/youyu-download/test/download.test.mjs
+        run: npm run test:worker
 
       - name: Typecheck Workers
         run: npm run typecheck:worker
@@ -103,6 +109,7 @@ jobs:
         with:
           ref: ${{ inputs.commit_sha }}
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Verify exact commit
         shell: bash
@@ -137,8 +144,18 @@ jobs:
             exit 1
           fi
 
+      - name: Verify signed patches before deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          if [[ -f site/patch-stage.json ]]; then node scripts/signed-build.mjs "$BUILD"; fi
+          node scripts/release-phase.mjs deploy
+
       - name: Deploy Download Worker
         env:
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/download-version.jsonl
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx --no-install wrangler deploy --config cloudflare/youyu-download/wrangler.toml
@@ -153,6 +170,9 @@ jobs:
           curl --proto '=https' --tlsv1.2 --fail --silent --show-error --head \
             --connect-timeout 10 --max-time 30 --output /dev/null \
             https://dl.fishknowsss.com/latest/latest-windows-x64.json
+
+      - name: Check the native patch route
+        run: node scripts/check-download-worker.mjs "$RUNNER_TEMP/download-version.jsonl"
 
       - name: Write deployment audit summary
         if: always()
