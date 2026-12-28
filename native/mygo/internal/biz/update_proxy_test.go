@@ -29,6 +29,8 @@ func TestUpdateProxyBoundaries(t *testing.T) {
 			return
 		}
 		switch r.Header.Get("YouYu-Update-Host") {
+		case "youyu.fishknowsss.com":
+			http.Error(w, "private upstream failure", http.StatusBadGateway)
 		case "github.com":
 			http.Redirect(w, r, "/unexpected", http.StatusTemporaryRedirect)
 		case "dl.fishknowsss.com":
@@ -67,8 +69,11 @@ func TestUpdateProxyBoundaries(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Fatal("invalid request reached controller")
 	}
+	if _, err := s.DialUpdateProxy(t.Context(), "tcp", "youyu.fishknowsss.com:443"); err != errUpdateTarget {
+		t.Fatal("expected a sanitized upstream dial error", err)
+	}
 	for _, addr := range []string{"github.com:443", "fishknowsss.github.io:443"} {
-		if _, err := s.DialUpdateProxy(t.Context(), "tcp", addr); err == nil {
+		if _, err := s.DialUpdateProxy(t.Context(), "tcp", addr); err == nil || err == errUpdateTarget {
 			t.Fatal("accepted redirect or changed session")
 		}
 	}
@@ -87,7 +92,7 @@ func TestUpdateProxyBoundaries(t *testing.T) {
 	}
 	select {
 	case err := <-done:
-		if !errors.Is(err, context.Canceled) || calls.Load() != 3 {
+		if !errors.Is(err, context.Canceled) || calls.Load() != 4 {
 			t.Fatal("unexpected cancellation", err, calls.Load())
 		}
 	case <-time.After(2 * time.Second):

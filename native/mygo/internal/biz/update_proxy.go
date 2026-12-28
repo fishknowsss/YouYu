@@ -103,10 +103,17 @@ func (s *Service) DialUpdateProxy(ctx context.Context, network, addr string) (ne
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if stopped && stateErr == nil && current == endpoint && err == errUpdateTarget {
+			return nil, errUpdateTarget
+		}
 		return nil, errors.New("无法通过当前代理下载更新")
 	}
 	return conn, nil
 }
+
+// The authenticated controller uses 502 only when its outbound dial failed.
+// Other controller errors cannot establish that the proxy itself is usable.
+var errUpdateTarget = &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("无法通过当前代理下载更新")}
 
 // No HTTP redirect, fallback or buffered server data is valid before the
 // updater starts TLS. Only the authenticated loopback connection is returned.
@@ -118,6 +125,9 @@ func upgradeUpdateProxy(conn net.Conn, req *http.Request) error {
 	resp, err := http.ReadResponse(reader, req)
 	if err != nil {
 		return err
+	}
+	if resp.StatusCode == http.StatusBadGateway {
+		return errUpdateTarget
 	}
 	if resp.StatusCode != http.StatusSwitchingProtocols || resp.Header.Get("Upgrade") != "youyu-update" ||
 		!strings.EqualFold(resp.Header.Get("Connection"), "upgrade") || reader.Buffered() != 0 {
