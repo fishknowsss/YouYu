@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/metacubex/http"
@@ -245,6 +246,14 @@ func TestYouYuConnectionsSwitchFreeze(t *testing.T) {
 }
 
 func TestYouYuCursor(t *testing.T) {
+	testYouYuCursor(t)
+}
+
+func TestYouYuCursorSameTick(t *testing.T) {
+	synctest.Test(t, testYouYuCursor)
+}
+
+func testYouYuCursor(t *testing.T) {
 	var m statistic.Manager
 	var c desktopCursor
 	add := func(i uint64) *desktopTestTracker {
@@ -263,7 +272,7 @@ func TestYouYuCursor(t *testing.T) {
 	}
 	add(10000)
 	b := c.sample(t.Context(), &m, a.Cursor)
-	if b.BasedOn != a.Cursor || len(b.Counters) != 10000 || len(b.Rows) != 1 || b.TotalCount != 10001 {
+	if b.Cursor == "" || b.Cursor == a.Cursor || b.BasedOn != a.Cursor || len(b.Counters) != 10000 || len(b.Rows) != 1 || b.TotalCount != 10001 {
 		t.Fatal("bad delta")
 	}
 	fresh := c.sample(t.Context(), &m, a.Cursor)

@@ -124,6 +124,8 @@ func main() {
 	mygo.Bind(service)
 	mygo.Bind(desktop)
 	mygo.App.OnWindowAllClosed(func() {})
+	runCtx, cancelRuntime := context.WithCancel(context.Background())
+	defer cancelRuntime()
 	mygo.App.WhenReady(func() {
 		watchBrowserShutdown()
 		go func() {
@@ -137,6 +139,9 @@ func main() {
 			}
 			if instance != nil {
 				close(instance.ready)
+				if !verifyWindow {
+					go install.SweepAfterLaunch(runCtx)
+				}
 			}
 			if verifyWindow {
 				verification.run()

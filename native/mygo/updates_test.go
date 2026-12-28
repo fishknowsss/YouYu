@@ -41,6 +41,12 @@ func (f *fakeUpdateClient) Check(ctx context.Context, current string) (*update.O
 	return nil, nil
 }
 
+func (f *fakeUpdateClient) WithCheckObserver(func(string)) *update.Client { return nil }
+func (f *fakeUpdateClient) RejectWithdrawn(string) *update.Client         { return nil }
+func (f *fakeUpdateClient) CheckAtLeast(ctx context.Context, current, _ string) (*update.Offer, error) {
+	return f.Check(ctx, current)
+}
+
 func (f *fakeUpdateClient) Download(ctx context.Context, offer update.Offer, progress func(int64, int64)) (*update.File, error) {
 	if f.downloadFn != nil {
 		return f.downloadFn(ctx, offer, progress)
@@ -91,6 +97,8 @@ func signTestOffer(t *testing.T, priv ed25519.PrivateKey, version string, size i
 
 func resetUpdatesTestState(t *testing.T) {
 	t.Helper()
+	origChecks := updateChecks
+	updateChecks = newUpdateSchedule()
 	origKey := updatePublicKey
 	origVersion := productVersion
 	origClient := newUpdateClient
@@ -109,6 +117,7 @@ func resetUpdatesTestState(t *testing.T) {
 	updates.state = desktopUpdateState{}
 	updates.cancel = nil
 	updates.offer = nil
+	updates.withdrawn = ""
 	updates.pending = nil
 	updates.file = nil
 	updates.mu.Unlock()
@@ -126,10 +135,12 @@ func resetUpdatesTestState(t *testing.T) {
 		updates.state = desktopUpdateState{}
 		updates.cancel = nil
 		updates.offer = nil
+		updates.withdrawn = ""
 		updates.pending = nil
 		updates.file = nil
 		updates.op.Unlock()
 
+		updateChecks = origChecks
 		updatePublicKey = origKey
 		productVersion = origVersion
 		newUpdateClient = origClient

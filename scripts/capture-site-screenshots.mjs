@@ -6,6 +6,7 @@ import { availableParallelism, tmpdir } from 'node:os';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { CdpClient, connectChrome, stopChrome } from './site-chrome.mjs';
 
 const execFileAsync = promisify(execFile);
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -113,8 +114,8 @@ function startStaticServer(baseDir) {
   });
 }
 
-function launchHeadlessChrome(chromePath, userDataDir) {
-  const child = spawn(
+function launchHeadlessChrome(chromePath, userDataDir, check) {
+  return spawn(
     chromePath,
     [
       '--headless=new',
@@ -123,102 +124,17 @@ function launchHeadlessChrome(chromePath, userDataDir) {
       '--disable-default-apps',
       '--disable-extensions',
       '--disable-sync',
-      ...(process.argv.includes('--check') ? [] : ['--hide-scrollbars']),
+      ...(check ? [] : ['--hide-scrollbars']),
       '--mute-audio',
       '--no-first-run',
       '--no-default-browser-check',
+      '--remote-debugging-address=127.0.0.1',
       '--remote-debugging-port=0',
       `--user-data-dir=${userDataDir}`,
       'about:blank'
     ],
-    { stdio: ['ignore', 'ignore', 'pipe'] }
+    { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true }
   );
-
-  const wsUrlPromise = new Promise((resolveWs, rejectWs) => {
-    let stderr = '';
-    const timer = setTimeout(() => {
-      rejectWs(new Error(`Chrome DevTools 启动超时。stderr:\n${stderr}`));
-    }, 15000);
-    child.stderr.on('data', (chunk) => {
-      stderr += chunk.toString('utf8');
-      const match = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (match) {
-        clearTimeout(timer);
-        resolveWs(match[1]);
-      }
-    });
-    child.once('exit', (code) => {
-      clearTimeout(timer);
-      rejectWs(new Error(`Chrome 提前退出 (code=${code})。stderr:\n${stderr}`));
-    });
-  });
-
-  return { child, wsUrlPromise };
-}
-
-class CdpClient {
-  constructor(ws) {
-    this.ws = ws;
-    this.nextId = 1;
-    this.pending = new Map();
-    this.listeners = new Map();
-    ws.addEventListener('message', (event) => {
-      const msg = JSON.parse(String(event.data));
-      if (msg.id) {
-        const entry = this.pending.get(msg.id);
-        if (!entry) return;
-        this.pending.delete(msg.id);
-        if (msg.error) entry.reject(new Error(`${entry.method}: ${msg.error.message}`));
-        else entry.resolve(msg.result);
-        return;
-      }
-      const handlers = this.listeners.get(msg.method);
-      if (handlers) {
-        for (const fn of [...handlers]) fn(msg.params);
-      }
-    });
-  }
-
-  static async connect(wsUrl) {
-    const ws = new WebSocket(wsUrl);
-    await new Promise((resolveOpen, rejectOpen) => {
-      ws.addEventListener('open', resolveOpen, { once: true });
-      ws.addEventListener('error', () => rejectOpen(new Error(`无法连接 CDP: ${wsUrl}`)), { once: true });
-    });
-    return new CdpClient(ws);
-  }
-
-  send(method, params = {}) {
-    const id = this.nextId++;
-    return new Promise((resolveSend, rejectSend) => {
-      this.pending.set(id, { method, resolve: resolveSend, reject: rejectSend });
-      this.ws.send(JSON.stringify({ id, method, params }));
-    });
-  }
-
-  once(method, timeoutMs = 15000) {
-    return new Promise((resolveEvent, rejectEvent) => {
-      let handlers = this.listeners.get(method);
-      if (!handlers) {
-        handlers = new Set();
-        this.listeners.set(method, handlers);
-      }
-      const timer = setTimeout(() => {
-        handlers.delete(handler);
-        rejectEvent(new Error(`等待事件超时: ${method}`));
-      }, timeoutMs);
-      const handler = (params) => {
-        clearTimeout(timer);
-        handlers.delete(handler);
-        resolveEvent(params);
-      };
-      handlers.add(handler);
-    });
-  }
-
-  close() {
-    this.ws.close();
-  }
 }
 
 async function waitForDemoReady(cdp, { mode, ready }) {
@@ -299,18 +215,17 @@ async function run() {
   const check = process.argv.includes('--check');
   const encoder = check ? null : findWebpEncoder();
   const workDir = await mkdtemp(join(tmpdir(), 'youyu-site-shots-'));
-  const userDataDir = join(workDir, 'profile');
-  if (!check) await mkdir(screenshotsDir, { recursive: true });
-  await mkdir(userDataDir, { recursive: true });
-
-  const { server, port } = await startStaticServer(docsDir);
-  const { child, wsUrlPromise } = launchHeadlessChrome(chromePath, userDataDir);
-  let browserCdp;
-
+  let server, child, browserCdp;
   try {
-    const browserWsUrl = await wsUrlPromise;
-    const debugOrigin = new URL(browserWsUrl).host;
-    browserCdp = await CdpClient.connect(browserWsUrl);
+    if (!check) await mkdir(screenshotsDir, { recursive: true });
+    const userDataDir = join(workDir, 'profile');
+    await mkdir(userDataDir);
+    const local = await startStaticServer(docsDir);
+    server = local.server;
+    const { port } = local;
+    child = launchHeadlessChrome(chromePath, userDataDir, check);
+    browserCdp = await connectChrome(child, userDataDir);
+    const debugOrigin = new URL(browserCdp.ws.url).host;
 
     if (check) {
       const { checkSite } = await import('./check-site.mjs');
@@ -412,17 +327,15 @@ async function run() {
       await browserCdp.send('Target.closeTarget', { targetId: coverTargetId }).catch(() => {});
     }
   } finally {
-    browserCdp?.close();
-    if (child.exitCode === null) {
-      const exited = new Promise((resolveExit) => {
-        child.once('exit', resolveExit);
-        setTimeout(resolveExit, 2000).unref();
-      });
-      child.kill('SIGTERM');
-      await exited;
+    try {
+      if (child) await stopChrome(child, browserCdp);
+    } finally {
+      if (server) {
+        server.closeAllConnections();
+        await new Promise((resolveClose) => server.close(resolveClose));
+      }
+      await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
-    await new Promise((resolveClose) => server.close(resolveClose));
-    await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 
   if (!process.argv.includes('--no-sync')) {

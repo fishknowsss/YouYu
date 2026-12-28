@@ -401,29 +401,32 @@ try {
     windowsHide: true,
     stdio: 'inherit'
   });
-  execFileSync(
-    'go',
-    [
-      'test',
-      '-tags',
-      tags,
-      '-mod=readonly',
-      '-trimpath',
-      '-run',
-      '^TestYouYu',
-      './component/fakeip',
-      './hub/route',
-      './tunnel',
-      './tunnel/statistic',
-      './config'
-    ],
-    {
-      cwd: workSrc,
-      stdio: 'inherit',
-      windowsHide: true,
-      env: { ...process.env, CGO_ENABLED: '0' }
-    }
-  );
+  // Validate runs these tests on the verified source archive alongside desktop
+  // checks, before the cache can be saved. Independent release builds test here.
+  if (process.env.GITHUB_WORKFLOW !== 'Validate')
+    execFileSync(
+      'go',
+      [
+        'test',
+        '-tags',
+        tags,
+        '-mod=readonly',
+        '-trimpath',
+        '-run',
+        '^TestYouYu',
+        './component/fakeip',
+        './hub/route',
+        './tunnel',
+        './tunnel/statistic',
+        './config'
+      ],
+      {
+        cwd: workSrc,
+        stdio: 'inherit',
+        windowsHide: true,
+        env: { ...process.env, CGO_ENABLED: '0' }
+      }
+    );
   const buildTmp = join(work, windows ? 'mihomo-lean.exe' : 'mihomo-lean');
   const ldflags = `-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v${manifest.version}`;
   execFileSync(

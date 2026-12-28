@@ -94,7 +94,11 @@ func (c *Client) Download(ctx context.Context, offer Offer, progress func(int64,
 	if err != nil {
 		return nil, errors.New("无法创建更新目录")
 	}
-	dest := &File{Path: filepath.Join(dir, r.Filename()), dir: dir}
+	dirID, err := temporaryInfo(dir)
+	if err != nil {
+		return nil, errWrite
+	}
+	dest := &File{Path: filepath.Join(dir, r.Filename()), dir: dir, dirID: dirID}
 	keep := false
 	defer func() {
 		if !keep {
@@ -113,16 +117,17 @@ func (c *Client) Download(ctx context.Context, offer Offer, progress func(int64,
 			// its own route confirms the predicted advantage.
 			err = c.tryFastFull(patchCtx, r, urls, dest.Path, progress, sample)
 			if err != nil && patchCtx.Err() == nil && !errors.Is(err, errResumeBusy) {
-				if e := os.Remove(dest.Path); e != nil && !os.IsNotExist(e) {
-					return nil, errWrite
-				}
 				err = c.tryDelta(patchCtx, r, plan, dest, progress, nil)
 			}
 		}
 		stop()
-		if err == nil && ctx.Err() == nil {
-			keep = true
-			return dest, nil
+		if err == nil {
+			ready, e := dest.ready()
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			keep = e == nil
+			return ready, e
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -133,32 +138,34 @@ func (c *Client) Download(ctx context.Context, offer Offer, progress func(int64,
 		if progress != nil {
 			progress(0, r.Size)
 		}
-		if err := os.Remove(dest.Path); err != nil && !os.IsNotExist(err) {
-			return nil, errWrite
-		}
 	}
 	if err = c.transfer(ctx, r, urls, dest.Path, progress, nil); err != nil {
 		return nil, err
 	}
-	keep = true
-	return dest, nil
+	ready, err := dest.ready()
+	keep = err == nil
+	return ready, err
 }
 
 func (c *Client) tryDelta(ctx context.Context, r Release, plan patchPlan, dest *File, progress func(int64, int64), sample *methodSample) error {
 	p := plan.patch
 	patch := filepath.Join(dest.dir, "update.yyd")
-	defer os.Remove(patch)
 	asset := Release{Target: r.Target, Version: r.Version, Size: p.Size, SHA256: p.SHA256}
 	if err := c.transfer(ctx, asset, (Release{Delta: p}).patchURLs(), patch, progress, sample); err != nil {
 		return err
 	}
+	patchID, e := temporaryInfo(patch)
+	if e != nil {
+		return errWrite
+	}
+	defer removeTemporary(patch, patchID)
 	if info := plan.content; info != nil {
 		file := filepath.Join(dest.dir, "application.tar")
 		started := time.Now()
 		if err := delta.ApplyContent(ctx, r.Target, p.From, c.installedDir, patch, file, info.ContentSize, info.Algorithm); err != nil {
 			return err
 		}
-		if err := verifyFile(ctx, file, Release{Size: info.ContentSize, SHA256: info.ContentSHA256}); err != nil {
+		if err := verifyOutput(ctx, file, Release{Size: info.ContentSize, SHA256: info.ContentSHA256}); err != nil {
 			return err
 		}
 		recordRestore(c.cacheDir, info.ContentSize, time.Since(started))
@@ -168,7 +175,18 @@ func (c *Client) tryDelta(ctx context.Context, r Release, plan patchPlan, dest *
 	if err := delta.Apply(ctx, r.Target, p.From, c.installedDir, patch, dest.Path, r.Size); err != nil {
 		return err
 	}
-	return verifyFile(ctx, dest.Path, r)
+	return verifyOutput(ctx, dest.Path, r)
+}
+
+func verifyOutput(ctx context.Context, path string, r Release) error {
+	created, err := temporaryInfo(path)
+	if err != nil {
+		return errWrite
+	}
+	if err = verifyFile(ctx, path, r); err != nil {
+		_ = removeTemporary(path, created)
+	}
+	return err
 }
 
 func verifyFile(ctx context.Context, path string, r Release) error {
@@ -269,8 +287,15 @@ func (c *Client) transfer(ctx context.Context, r Release, urls [2]string, dest s
 		err = c.fetch(ctx, d, urls)
 	}
 	if partial == nil {
+		created, _ := d.f.Stat()
 		if closeErr := d.f.Close(); closeErr != nil && err == nil {
 			err = errWrite
+		}
+		if (err != nil || ctx.Err() != nil) && created != nil {
+			// Windows may publish the final write time only on close.
+			if closed, e := temporaryInfo(dest); e == nil && os.SameFile(created, closed) && created.Size() == closed.Size() {
+				_ = removeTemporary(dest, closed)
+			}
 		}
 	} else if err != nil || ctx.Err() != nil {
 		_ = partial.close(!errors.Is(err, errDamaged) && d.written > 0)

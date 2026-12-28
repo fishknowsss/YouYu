@@ -72,6 +72,7 @@ func TestInspectIfPresentToleratesExtraFilesAndRejectsNonDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dest, "desktop.ini"), []byte("shell"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	claimInstallFixture(t, dest)
 	got, err := inspectIfPresent(dest, bundle.Windows)
 	if err != nil || got == nil || got.Version != "2.0.4" {
 		t.Fatalf("expected extra OS file to be tolerated, got=%v err=%v", got, err)
@@ -101,6 +102,7 @@ func TestInspectBackupRequiresFullBundleInventory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(prev, "resources", "YouYu.json"), []byte(meta), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	claimInstallFixture(t, prev)
 	// A half-deleted .previous tree with only YouYu.exe + YouYu.json passes ReadProduct
 	// but MUST be rejected by inspectBackupIfPresent (full bundle.Inventory).
 	if _, err := inspectIfPresent(prev, bundle.Windows); err != nil {
@@ -118,12 +120,18 @@ func TestInspectBackupRequiresFullBundleInventory(t *testing.T) {
 		Version:     "2.1.1",
 		Activate:    func(context.Context, string, string) error { return nil },
 	}
-	_ = p.Apply(context.Background(), bytes.NewReader([]byte("invalid-archive")))
+	if err := p.Apply(t.Context(), bytes.NewReader([]byte("invalid-archive"))); err == nil {
+		t.Fatal("invalid archive accepted")
+	}
 	if _, err := os.Stat(dest); !os.IsNotExist(err) {
 		t.Fatalf("partial .previous was restored into dest: %v", err)
 	}
 	if _, err := os.Stat(prev); !os.IsNotExist(err) {
 		t.Fatalf("partial .previous was not retired: %v", err)
+	}
+	saved := preservedFile(t, parent, ".YouYu.previous", "resources", "YouYu.json")
+	if b, e := os.ReadFile(saved); e != nil || string(b) != meta {
+		t.Fatal("lost partial backup on failed extraction", e)
 	}
 }
 
@@ -209,6 +217,29 @@ func TestLegacyLoginTaskXMLAndIgnorableShellMeta(t *testing.T) {
 }
 
 func TestCloseRunningGracefulAndLegacyFallback(t *testing.T) {
+	t.Run("slow modern shutdown keeps message loop", func(t *testing.T) {
+		start := time.Now()
+		now := start
+		busy := errors.New("browser draining")
+		err := closeRunningWithHooks(context.Background(), closeRunningHooks{
+			installedVersion: "2.4.11",
+			now:              func() time.Time { return now },
+			sleep:            func(d time.Duration) { now = now.Add(d) },
+			inspect:          func() (runningAppSummary, error) { return runningAppSummary{NormalPIDs: []uint32{101}}, nil },
+			sendQuitSignal:   func(context.Context) error { return nil },
+			legacyFallback:   func([]uint32) { t.Fatal("unexpected WM_QUIT during shutdown") },
+			checkIdle: func() error {
+				if now.Sub(start) < 6*time.Second {
+					return busy
+				}
+				return nil
+			},
+		})
+		if err != nil || now.Sub(start) < 6*time.Second {
+			t.Fatal("did not finish orderly shutdown", err)
+		}
+	})
+
 	// 1. Modern v2.1.1+ instance honors --quit-for-setup and exits (with its TUN helper)
 	//    during the grace window without invoking legacy WM_CLOSE/WM_QUIT fallback.
 	t.Run("graceful-v2.1.1+", func(t *testing.T) {
@@ -541,7 +572,7 @@ func TestStaleArtifactFiltersAndCleanups(t *testing.T) {
 	if isOwnedStagingArtifact(".youyu-uninstall-42", ".youyu-uninstall-42") {
 		t.Fatal("excluded active staging dir must not match")
 	}
-	for _, keep := range []string{"YouYu", ".YouYu-legacy-abc", ".youyu-", "OtherApp", ".git"} {
+	for _, keep := range []string{"YouYu", ".YouYu-legacy-abc", ".youyu-", ".youyu-stale", ".youyu-personal", ".youyu-4294967296", ".youyu-uninstall-01", "OtherApp", ".git"} {
 		if isOwnedStagingArtifact(keep, "") {
 			t.Fatalf("unexpected match for unrelated dir %q", keep)
 		}
@@ -551,18 +582,19 @@ func TestStaleArtifactFiltersAndCleanups(t *testing.T) {
 	}
 
 	parent := t.TempDir()
-	for _, name := range []string{"YouYu", "OtherApp", ".YouYu.previous", ".YouYu-legacy-12345", ".youyu-active", ".youyu-stale"} {
+	for _, name := range []string{"YouYu", "OtherApp", ".YouYu.previous", ".YouYu-legacy-12345", ".youyu-56", ".youyu-57", ".youyu-stale"} {
 		if err := os.MkdirAll(filepath.Join(parent, name), 0o700); err != nil {
 			t.Fatal(err)
 		}
+		ownCleanupFixture(t, filepath.Join(parent, name))
 	}
-	cleanStaleStagingDirs(parent, ".youyu-active")
-	for _, removed := range []string{".YouYu.previous", ".YouYu-legacy-12345", ".youyu-stale"} {
+	cleanStaleStagingDirs(parent, ".youyu-56")
+	for _, removed := range []string{".YouYu.previous", ".YouYu-legacy-12345", ".youyu-57"} {
 		if _, err := os.Stat(filepath.Join(parent, removed)); !os.IsNotExist(err) {
 			t.Fatalf("expected stale dir %s removed, err=%v", removed, err)
 		}
 	}
-	for _, kept := range []string{"YouYu", "OtherApp", ".youyu-active"} {
+	for _, kept := range []string{"YouYu", "OtherApp", ".youyu-56", ".youyu-stale"} {
 		if _, err := os.Stat(filepath.Join(parent, kept)); err != nil {
 			t.Fatalf("expected dir %s preserved, err=%v", kept, err)
 		}

@@ -14,8 +14,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const updateStagePrefix = "YouYu-update-"
-
 // Run the installed application from a separate image so Windows can retire
 // its original directory. Only an inherited read handle crosses the boundary.
 func StartContent(ctx context.Context, source, version, metadata string) (*Pending, error) {

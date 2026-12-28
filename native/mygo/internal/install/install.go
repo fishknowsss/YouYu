@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
 )
@@ -107,25 +106,31 @@ func (p Plan) Apply(ctx context.Context, archive io.Reader) (err error) {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = removeAllWithRetry(scratch) }()
+	scratchID, err := directoryIdentity(scratch)
+	if err != nil {
+		return err
+	}
+	defer discardScratch(scratch, scratchID)
 
 	previous := filepath.Join(parent, "."+name+".previous")
-	old, err := inspectIfPresent(dest, p.Target)
+	old, err := readInstallation(dest, p.Target, false)
 	if err != nil {
 		return err
 	}
 	backup, backupErr := inspectBackupIfPresent(previous, p.Target)
 	if backupErr != nil {
-		// A previous update may have left a partially removed .previous tree when a
-		// file was briefly locked. Retire that stale directory instead of blocking updates.
-		if moveErr := renamePath(previous, filepath.Join(scratch, "stale-previous")); moveErr != nil {
-			return errors.New("清理上次更新残留失败，请稍后重试")
+		// A partial backup is not a rollback candidate. Preserve the original
+		// tree even if extraction or activation of the new version fails.
+		if _, e := directoryIdentity(previous); e != nil {
+			return backupErr
 		}
-		backup = nil
+		if e := preserveInstallation(previous, parent, filepath.Base(previous)); e != nil {
+			return errors.New("无法安全保留上次的备份，请检查文件权限后重试")
+		}
 	}
 	// Recover an interrupted rename before attempting a new installation.
 	if backup != nil && old == nil {
-		if err = renamePath(previous, dest); err != nil {
+		if err = backup.move(previous, dest); err != nil {
 			return errors.New("无法恢复上一版本")
 		}
 		old, backup = backup, nil
@@ -142,9 +147,24 @@ func (p Plan) Apply(ctx context.Context, archive io.Reader) (err error) {
 	if err = os.Mkdir(stage, 0755); err != nil {
 		return err
 	}
+	id, err := directoryIdentity(stage)
+	if err != nil {
+		return err
+	}
+	candidate := &installation{id: id}
+	defer func() {
+		if stage != "" {
+			candidate.retire(stage, parent, name)
+		}
+	}()
 	if err = p.extract(ctx, archive, stage); err != nil {
 		return err
 	}
+	product, err := bundle.ReadProduct(stage, p.Target)
+	if err != nil || product.Version != p.Version {
+		return errKeepInstallation
+	}
+	candidate.Product = &product
 	if err = ctx.Err(); err != nil {
 		return err
 	}
@@ -158,33 +178,43 @@ func (p Plan) Apply(ctx context.Context, archive io.Reader) (err error) {
 	entry := filepath.Join(dest, bundle.EntryPoint(p.Target))
 	relaunch := func() error {
 		if old != nil && p.Restore != nil {
+			if !sameDirectory(dest, old.id) {
+				return errKeepInstallation
+			}
 			return p.Restore(entry)
 		}
 		return nil
 	}
 	p.report(72, "正在更新安装目录...")
 	if backup != nil {
+		if !sameDirectory(previous, backup.id) {
+			return errors.Join(errKeepInstallation, relaunch())
+		}
 		// A previous replacement ended before readiness was confirmed. Keep
 		// its known-good predecessor as the fallback for this attempt.
-		if err = renamePath(dest, filepath.Join(scratch, "unconfirmed")); err != nil {
+		unconfirmed := filepath.Join(scratch, "unconfirmed")
+		if err = old.move(dest, unconfirmed); err != nil {
 			return errors.Join(describeDirLockError(dest, "安装目录被占用，请退出 YouYu 后重试"), relaunch())
 		}
+		defer old.retire(unconfirmed, parent, name)
 		old = backup
 	} else if old != nil {
-		if err = renamePath(dest, previous); err != nil {
+		if err = old.move(dest, previous); err != nil {
 			return errors.Join(describeDirLockError(dest, "安装目录被占用，请退出 YouYu 后重试"), relaunch())
 		}
 	}
 
 	rollback := func(reason error, swapped, registered bool) error {
 		if swapped {
-			if e := renamePath(dest, filepath.Join(scratch, "failed")); e != nil {
+			failed := filepath.Join(scratch, "failed")
+			if e := candidate.move(dest, failed); e != nil {
 				return errors.Join(reason, errors.New("无法移走未启动的新版本，已保留备份"))
 			}
+			defer candidate.retire(failed, parent, name)
 		}
 		version := ""
 		if old != nil {
-			if e := renamePath(previous, dest); e != nil {
+			if e := old.move(previous, dest); e != nil {
 				return errors.Join(reason, errors.New("未能恢复原目录，已保留备份"))
 			}
 			version = old.Version
@@ -194,9 +224,10 @@ func (p Plan) Apply(ctx context.Context, archive io.Reader) (err error) {
 		}
 		return errors.Join(reason, relaunch())
 	}
-	if err = renamePath(stage, dest); err != nil {
+	if err = candidate.move(stage, dest); err != nil {
 		return rollback(errors.New("无法写入安装目录，请检查目录占用或权限后重试"), false, false)
 	}
+	stage = ""
 	p.report(82, "正在更新快捷方式与系统注册...")
 	if p.Register != nil {
 		if err = p.Register(p.Version); err != nil {
@@ -207,14 +238,15 @@ func (p Plan) Apply(ctx context.Context, archive io.Reader) (err error) {
 	if err = p.Activate(ctx, entry, p.Version); err != nil {
 		return rollback(err, true, true)
 	}
+	if !sameDirectory(dest, candidate.id) {
+		return errors.New("新版安装目录已变化，已保留备份")
+	}
 	if old != nil {
 		// Move .previous aside before deleting so a transient lock during removal
 		// never leaves a half-deleted backup at the canonical recovery path.
 		retiredPrevious := filepath.Join(scratch, "previous")
-		if renamePath(previous, retiredPrevious) == nil {
-			_ = removeAllWithRetry(retiredPrevious)
-		} else {
-			_ = removeAllWithRetry(previous)
+		if old.move(previous, retiredPrevious) == nil {
+			old.retire(retiredPrevious, parent, name)
 		}
 	}
 	if p.AfterSuccess != nil {
@@ -229,117 +261,24 @@ func isIgnorableShellMeta(name string) bool {
 }
 
 func inspectIfPresent(path, target string) (*bundle.Product, error) {
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
+	app, err := readInstallation(path, target, false)
+	if err != nil || app == nil {
 		return nil, err
 	}
-	if !info.IsDir() || isReparsePoint(path, info) {
-		return nil, errors.New("安装路径不是有效文件夹，已保留原件")
+	if err = checkInstalledTree(path, app.id, app.Product, false); err != nil {
+		return nil, errKeepInstallation
 	}
-	v, err := bundle.ReadProduct(path, target)
-	if err != nil {
-		return nil, errors.New("目标目录安装不完整，已保留原件")
-	}
-	return &v, nil
+	return app.Product, nil
 }
 
-// inspectBackupIfPresent requires a full bundle.Inventory match before an
-// interrupted .previous tree may be restored or used as a rollback target.
-func inspectBackupIfPresent(path, target string) (*bundle.Product, error) {
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
+// Never reactivate an incomplete backup, or one containing links or user data.
+func inspectBackupIfPresent(path, target string) (*installation, error) {
+	app, err := readInstallation(path, target, true)
+	if err != nil || app == nil {
 		return nil, err
 	}
-	if !info.IsDir() || isReparsePoint(path, info) {
-		return nil, errors.New("备份路径不是有效文件夹")
+	if err = checkInstalledTree(path, app.id, app.Product, false); err != nil {
+		return nil, errKeepInstallation
 	}
-	v, err := bundle.Inventory(path, target)
-	if err != nil {
-		return nil, err
-	}
-	return &v, nil
-}
-
-// CleanDownload removes only the known update file in its per-download
-// temporary directory. Never recursively remove the installer's parent.
-func CleanDownload(file, version string) {
-	parent := filepath.Dir(file)
-	if filepath.Base(file) != "YouYu-"+version+"-x64.exe" || !strings.HasPrefix(filepath.Base(parent), "YouYu-update-") {
-		return
-	}
-	tmp, err := filepath.Abs(os.TempDir())
-	if err != nil || !samePath(filepath.Dir(parent), tmp) {
-		return
-	}
-	if removeFileWithRetry(file) == nil {
-		_ = os.Remove(parent)
-	}
-}
-
-// cleanStaleStagingDirs sweeps leftover hidden YouYu staging directories inside
-// parent (never reparse points, never exclude, never the live app directory).
-func cleanStaleStagingDirs(parent, exclude string) {
-	if parent == "" {
-		return
-	}
-	entries, err := os.ReadDir(parent)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if !isOwnedStagingArtifact(name, exclude) {
-			continue
-		}
-		full := filepath.Join(parent, name)
-		info, lerr := os.Lstat(full)
-		if lerr != nil || !info.IsDir() || isReparsePoint(full, info) {
-			continue
-		}
-		_ = removeAllWithRetry(full)
-	}
-}
-
-// CleanStaleDownloads removes abandoned %TEMP%\YouYu-update-* directories while
-// never touching activePath's parent directory or reparse points.
-func CleanStaleDownloads(activePath string, minAge time.Duration) {
-	tmp, err := filepath.Abs(os.TempDir())
-	if err != nil || tmp == "" {
-		return
-	}
-	var skipDir string
-	if activePath != "" {
-		if abs, e := filepath.Abs(activePath); e == nil {
-			skipDir = filepath.Dir(abs)
-		}
-	}
-	entries, err := os.ReadDir(tmp)
-	if err != nil {
-		return
-	}
-	cutoff := time.Now().Add(-minAge)
-	for _, entry := range entries {
-		name := entry.Name()
-		if !isOwnedUpdateTempDir(name) {
-			continue
-		}
-		full := filepath.Join(tmp, name)
-		if skipDir != "" && strings.EqualFold(filepath.Clean(full), filepath.Clean(skipDir)) {
-			continue
-		}
-		info, lerr := os.Lstat(full)
-		if lerr != nil || !info.IsDir() || isReparsePoint(full, info) {
-			continue
-		}
-		if minAge > 0 && info.ModTime().After(cutoff) {
-			continue
-		}
-		_ = os.RemoveAll(full)
-	}
+	return app, nil
 }

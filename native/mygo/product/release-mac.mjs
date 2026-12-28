@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { desktopFiles } from '../../../scripts/desktop-release.mjs';
 import manifest from '../../../package.json' with { type: 'json' };
 import { verifyProduct } from './runtime.mjs';
@@ -23,11 +24,21 @@ run(process.execPath, 'product/package.mjs', '--release');
 const stage = mkdtempSync(join(tmpdir(), 'youyu-mac-dmg-'));
 try {
   const contents = join(stage, 'volume');
-  const source = join(stage, 'source.dmg');
+  let source = join(stage, 'source.dmg');
   mkdirSync(contents);
   run('/usr/bin/ditto', app, join(contents, 'YouYu.app'));
   symlinkSync('/Applications', join(contents, 'Applications'));
-  run('/usr/bin/hdiutil', 'create', '-volname', 'YouYu ' + version, '-srcfolder', contents, '-format', 'UDRO', source);
+  const create = ['create', '-volname', 'YouYu ' + version, '-srcfolder', contents, '-nospotlight', '-format', 'UDRO'];
+  try {
+    execFileSync('/usr/bin/hdiutil', [...create, source], { cwd: native, stdio: ['ignore', 'inherit', 'pipe'] });
+  } catch (error) {
+    if (error.stderr) process.stderr.write(error.stderr);
+    if (error.stderr?.toString().trim() !== 'hdiutil: create failed - Resource busy') throw error;
+    console.warn('DMG 创建遇到资源占用，等待一秒后换用新路径再创建一次');
+    await sleep(1000);
+    source = join(stage, 'retry.dmg');
+    run('/usr/bin/hdiutil', ...create, source);
+  }
   // Separate conversion avoids unused space between compressed extents.
   run('/usr/bin/hdiutil', 'convert', source, '-format', 'ULMO', '-o', dmg);
 } finally {

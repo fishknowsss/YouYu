@@ -155,16 +155,20 @@ if (ciCore) {
     );
   }
 } else if (corePreflight) {
+  const token = env.GH_TOKEN;
+  delete env.GH_TOKEN;
   taskFactories.push(
     () => runTask('vet', process.execPath, [join(root, 'scripts/desktop.mjs'), 'vet']),
     () => runTask('validate:mihomo', process.execPath, [join(root, 'scripts/desktop.mjs'), 'validate'])
   );
   if (process.env.YOUYU_TEST_CACHED_SOURCE === 'true') {
     taskFactories.push(() =>
-      runTask('release:network:preflight', process.execPath, [
-        join(root, 'scripts/verify-remote-release.mjs'),
-        '--preflight'
-      ])
+      runTask(
+        'release:network:preflight',
+        process.execPath,
+        [join(root, 'scripts/verify-remote-release.mjs'), '--preflight'],
+        { env: { GH_TOKEN: token } }
+      )
     );
   }
 } else {
@@ -220,7 +224,7 @@ const results = await runPool(taskFactories, ci);
 const totalMs = performance.now() - startedAll;
 
 for (const item of results.sort((a, b) => b.ms - a.ms)) {
-  if (item.ok && (ciCore || ciDist)) console.log(item.output.trim());
+  if (item.ok && (ciCore || ciDist || corePreflight)) console.log(item.output.trim());
   const icon = item.ok ? 'PASS' : 'FAIL';
   console.log(`${icon}  ${item.name.padEnd(26)} ${(item.ms / 1000).toFixed(2)}s`);
 }

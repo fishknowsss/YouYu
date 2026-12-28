@@ -99,7 +99,15 @@ it('binds one Windows installer and one Mac app to a single release and keeps v1
     });
     expect(result).toEqual({ version, assetCount: 7, manifestAssetCount: 6 });
     for (const v of ['1.8.5', '1.8.6', '1.8.7']) await mkdir(join(archiveRoot, v), { recursive: true });
-    const archived = await archiveRelease({ ...options, archiveRoot });
+    const feedsDirectory = join(root, 'docs/feeds');
+    const archived = await archiveRelease({ ...options, archiveRoot, feedsDirectory });
+    for (const file of ['latest-mac-arm64.json', 'latest-windows-x64.json']) {
+      expect(await readFile(join(feedsDirectory, file))).toEqual(await readFile(join(releaseDir, file)));
+    }
+    const personal = join(feedsDirectory, 'notes.txt');
+    await writeFile(personal, 'preserve');
+    await expect(archiveRelease({ ...options, archiveRoot, feedsDirectory })).rejects.toThrow('拒绝覆盖');
+    expect(await readFile(personal, 'utf8')).toBe('preserve');
     expect(archived.removedVersions).toEqual([]);
     expect((await readdir(archived.archiveDirectory)).sort()).toEqual(names);
     const extra = join(releaseDir, 'YouYu-2.0.0-x64-no.exe');
@@ -186,6 +194,7 @@ it('signs adjacent and direct patches independently and verifies both mirrors fo
     }
     await verifyReleaseSha256Manifest(options);
     const hits: string[] = [];
+    const descriptions: string[] = [];
     const wire = (url: string) => patches.find((data) => url.endsWith(sha(data) + '-' + data.length + '.yyd'))!;
     const assets = await Promise.all(
       (await readdir(root)).map(async (name) => ({
@@ -194,35 +203,48 @@ it('signs adjacent and direct patches independently and verifies both mirrors fo
         browser_download_url: 'https://github.com/fishknowsss/YouYu/releases/download/v' + version + '/' + name
       }))
     );
-    await verifyRemoteRelease({
-      root: tmp,
-      version,
-      site: true,
-      archive: false,
-      dependencies: {
-        publicKey,
-        preflightReleaseCdn: async () => ({
-          httpCode: 206,
-          bytes: 12345,
-          bytesPerSecond: 999999,
-          route: 'fixture',
-          assetName: full
-        }),
-        downloadGitHubApiFile: async (_, dest) =>
-          writeFile(dest, JSON.stringify({ assets, tag_name: 'v' + version, draft: false, prerelease: false })),
-        downloadEdgeFile: async (url, dest) => copyFile(join(root, basename(new URL(url).pathname)), dest),
-        verifyDeltaRange: async (url, _, expected) => {
-          expect(url).toBe(hits.at(-1));
-          expect(expected.equals(wire(url))).toBe(true);
-        },
-        downloadLargeFile: async (url, dest) => {
-          if (url.endsWith('.yyd')) {
-            hits.push(url);
-            await writeFile(dest, wire(url));
-          } else await copyFile(join(root, basename(url)), dest);
+    const verifySite = (mismatch = false) =>
+      verifyRemoteRelease({
+        root: tmp,
+        version,
+        site: true,
+        archive: false,
+        dependencies: {
+          publicKey,
+          preflightReleaseCdn: async () => ({
+            httpCode: 206,
+            bytes: 12345,
+            bytesPerSecond: 999999,
+            route: 'fixture',
+            assetName: full
+          }),
+          downloadGitHubApiFile: async (_, dest) =>
+            writeFile(dest, JSON.stringify({ assets, tag_name: 'v' + version, draft: false, prerelease: false })),
+          downloadEdgeFile: async (url, dest) => {
+            if (url.includes('/feeds/')) {
+              descriptions.push(url);
+              if (mismatch && url.includes('github.io/')) return writeFile(dest, '{}');
+            }
+            await copyFile(join(root, basename(new URL(url).pathname)), dest);
+          },
+          verifyDeltaRange: async (url, _, expected) => {
+            expect(url).toBe(hits.at(-1));
+            expect(expected.equals(wire(url))).toBe(true);
+          },
+          downloadLargeFile: async (url, dest) => {
+            if (url.endsWith('.yyd')) {
+              hits.push(url);
+              await writeFile(dest, wire(url));
+            } else await copyFile(join(root, basename(url)), dest);
+          }
         }
-      }
-    });
+      });
+    await verifySite();
+    expect(descriptions.sort()).toEqual(
+      ['https://youyu.fishknowsss.com', 'https://fishknowsss.github.io/YouYu']
+        .flatMap((host) => ['mac-arm64', 'windows-x64'].map((platform) => host + '/feeds/latest-' + platform + '.json'))
+        .sort()
+    );
     expect(hits).toEqual(
       patches.flatMap((part) =>
         ['https://youyu.fishknowsss.com', 'https://fishknowsss.github.io/YouYu'].map(
@@ -230,6 +252,7 @@ it('signs adjacent and direct patches independently and verifies both mirrors fo
         )
       )
     );
+    await expect(verifySite(true)).rejects.toThrow('Signed feed mismatch');
     const manifestPath = join(root, 'SHA256SUMS.txt');
     const before = await readFile(manifestPath, 'utf8');
     const [first, second, third] = feed.deltas;
@@ -265,22 +288,29 @@ it('signs adjacent and direct patches independently and verifies both mirrors fo
   }
 });
 
-it('checks both builders against the pinned bases and the archive inside the actual release', async () => {
+it('pins three distinct, ordered public bases before building either platform', () => {
+  const version = '2.4.10';
+  expect(releaseBases('2.4.11', '2.4.10,2.4.9,2.4.8')).toEqual(['2.4.10', '2.4.9', '2.4.8']);
+  for (const malformed of [
+    undefined,
+    '',
+    '2.4.9,2.4.8',
+    '2.4.10,2.4.9,2.4.8',
+    '2.4.9,2.4.10,2.4.8',
+    '2.4.9,2.4.8,2.4.8',
+    '2.4.9,2.4.8,../2.4.7'
+  ])
+    expect(() => releaseBases(version, malformed)).toThrow();
+});
+
+it.each([
+  { version: '2.4.10', bases: '2.4.9,2.4.8,2.4.7', windows: ['2.4.9', '2.4.8'] },
+  { version: '2.4.12', bases: '2.4.11,2.4.10,2.4.9', windows: [] },
+  { version: '2.4.13', bases: '2.4.12,2.4.11,2.4.10', windows: ['2.4.12'] }
+])('checks both release receipts at $version', async ({ version, bases: pinned, windows }) => {
   const root = await mkdtemp(join(tmpdir(), 'youyu-delta-receipts-'));
   try {
-    const version = '2.4.10';
-    const bases = releaseBases(version, '2.4.9,2.4.8,2.4.7');
-    expect(releaseBases('2.4.11', '2.4.10,2.4.9,2.4.8')).toEqual(['2.4.10', '2.4.9', '2.4.8']);
-    for (const malformed of [
-      undefined,
-      '',
-      '2.4.9,2.4.8',
-      '2.4.10,2.4.9,2.4.8',
-      '2.4.9,2.4.10,2.4.8',
-      '2.4.9,2.4.8,2.4.8',
-      '2.4.9,2.4.8,../2.4.7'
-    ])
-      expect(() => releaseBases(version, malformed)).toThrow();
+    const bases = releaseBases(version, pinned);
     const raw = Buffer.from(Array.from({ length: 2048 }, (_, i) => i % 256));
     const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest();
     const digest = (bytes: Buffer) => ({ size: bytes.length, sha256: hash(bytes).toString('hex') });
@@ -292,14 +322,14 @@ it('checks both builders against the pinned bases and the archive inside the act
     const frame = Buffer.concat([marker, sizes, compressed]);
     const exe = Buffer.concat([Buffer.from('MZ'), marker, Buffer.alloc(14), frame, Buffer.from('stub')]);
     const win = join(root, 'windows-x64');
-    const winFile = join(win, 'YouYu-2.4.10-x64.exe');
+    const winFile = join(win, 'YouYu-' + version + '-x64.exe');
     const receipt = join(win, 'deltas.json');
     for (const target of ['windows-x64', 'mac-arm64']) {
       const mac = target === 'mac-arm64';
       const dir = join(root, target);
       await mkdir(dir);
       const full = mac ? gzipSync(raw) : exe;
-      await writeFile(mac ? join(dir, 'YouYu-2.4.10-arm64-update.tar.gz') : winFile, full);
+      await writeFile(mac ? join(dir, 'YouYu-' + version + '-arm64-update.tar.gz') : winFile, full);
       const legacy = Buffer.alloc(85);
       legacy.write('YYDELTA1');
       hash(full).copy(legacy, 40);
@@ -312,10 +342,11 @@ it('checks both builders against the pinned bases and the archive inside the act
         hash(raw).copy(patch, 40);
         patch.writeUInt32LE(i === 1 ? 2 : 1, 72);
         patch.writeUInt32LE(raw.length, 76);
-        await writeFile(join(dir, from + '.yyd'), patch);
+        const replay = !mac && version !== '2.4.10' && !windows.includes(from);
+        if (!replay) await writeFile(join(dir, from + '.yyd'), patch);
         results.push({
           delta: mac && !i ? { from, ...digest(legacy) } : undefined,
-          content: {
+          [replay ? 'replay' : 'content']: {
             from,
             ...digest(patch),
             contentSHA256: digest(raw).sha256,
@@ -329,10 +360,12 @@ it('checks both builders against the pinned bases and the archive inside the act
     const prepared = await preparedDeltas(root, version, bases);
     expect(prepared.get('windows-x64')?.delta).toBeUndefined();
     expect(prepared.get('mac-arm64')?.delta?.from).toBe(bases[0]);
-    for (const patches of prepared.values()) {
-      expect(patches.deltas?.map((patch) => patch.from)).toEqual(bases.slice(0, 2));
-      expect(patches.deltas?.map((patch) => patch.algorithm)).toEqual(['copy', 'add']);
-    }
+    expect(prepared.get('mac-arm64')?.deltas?.map((patch) => patch.from)).toEqual(bases.slice(0, 2));
+    expect(prepared.get('mac-arm64')?.deltas?.map((patch) => patch.algorithm)).toEqual(['copy', 'add']);
+    expect(prepared.get('windows-x64')?.deltas?.map((patch) => patch.from) ?? []).toEqual(windows);
+    expect(prepared.get('windows-x64')?.deltas?.map((patch) => patch.algorithm) ?? []).toEqual(
+      ['copy', 'add'].slice(0, windows.length)
+    );
     const original = JSON.parse(await readFile(receipt, 'utf8'));
     const reject = async (record: typeof original, pattern: RegExp) => {
       await writeFile(receipt, JSON.stringify(record));
@@ -340,13 +373,25 @@ it('checks both builders against the pinned bases and the archive inside the act
     };
     await reject({ ...original, results: original.results.slice(1) }, /记录/);
     const altered = structuredClone(original);
-    altered.results[1].content.algorithm = 'copy';
-    await reject(altered, /算法/);
+    if (version !== '2.4.10') {
+      altered.results[1].replay.contentSHA256 = '0'.repeat(64);
+      await reject(altered, /回放记录/);
+      await writeFile(join(win, bases[1] + '.yyd'), Buffer.alloc(81));
+      await reject(original, /未允许的补丁/);
+      await rm(join(win, bases[1] + '.yyd'));
+      const forged = structuredClone(original);
+      forged.results[1] = { content: original.results[1].replay };
+      await reject(forged, /回放记录/);
+    } else {
+      altered.results[1].content.algorithm = 'copy';
+      await reject(altered, /算法/);
+    }
     for (const bytes of [Buffer.concat([exe, frame]), exe.subarray(0, 40)]) {
       await writeFile(winFile, bytes);
       await reject({ ...original, full: digest(bytes) }, /载荷/);
     }
     await writeFile(winFile, exe);
+    if (!windows.length) return;
     // A builder cannot sign different content just by changing both patch and receipt.
     const path = join(win, bases[0] + '.yyd');
     const changed = await readFile(path);
@@ -356,5 +401,45 @@ it('checks both builders against the pinned bases and the archive inside the act
     await reject(original, /还原摘要/);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('never signs a patch for a pre-fix Windows worker, even with a hand-crafted manifest input', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'youyu-legacy-worker-'));
+  try {
+    const version = '2.4.12';
+    const { privateKey: signingKey, publicKey: key } = generateKeyPairSync('ed25519');
+    const publicKey = key.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64');
+    for (const suffix of [
+      'x64.exe',
+      'arm64.dmg',
+      'arm64-update.tar.gz',
+      'Mihomo-v' + manifest.version + '-source.tar.gz'
+    ]) {
+      await writeFile(join(tmp, 'YouYu-' + version + '-' + suffix), Buffer.alloc(2048, 1));
+    }
+    const opts = { version, releaseDir: tmp, publicKey, signingKey };
+    for (const from of ['2.4.9', '2.4.10', '2.4.11']) {
+      const patch = {
+        from,
+        size: 128,
+        sha256: 'a'.repeat(64),
+        contentSize: 1024,
+        contentSHA256: 'b'.repeat(64),
+        algorithm: 'copy'
+      };
+      for (const patches of [{ deltas: [patch] }, { delta: patch }]) {
+        await expect(
+          createReleaseSha256Manifest({ ...opts, deltas: new Map([['windows-x64', patches]]) })
+        ).rejects.toThrow('增量更新描述无效');
+      }
+    }
+    await createReleaseSha256Manifest(opts);
+    await verifyReleaseSha256Manifest({ version, releaseDir: tmp, publicKey });
+    const feed = JSON.parse(await readFile(join(tmp, 'latest-windows-x64.json'), 'utf8'));
+    expect(feed.deltas).toBeUndefined();
+    expect(feed.delta).toBeUndefined();
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
   }
 });

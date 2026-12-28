@@ -8,10 +8,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 	"unicode/utf16"
+
+	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
 )
 
 type processRecord struct {
@@ -35,17 +38,18 @@ func (s runningAppSummary) any() bool {
 }
 
 type closeRunningHooks struct {
-	inspect        func() (runningAppSummary, error)
-	checkIdle      func() error
-	waitWebView    func(context.Context) error
-	sendQuitSignal func(context.Context) error
-	legacyFallback func(normalPIDs []uint32)
-	reapDeadlocked func(normalPIDs []uint32, initial bool) int
-	sleep          func(time.Duration)
-	now            func() time.Time
-	graceWait      time.Duration
-	totalWait      time.Duration
-	pollInterval   time.Duration
+	installedVersion string
+	inspect          func() (runningAppSummary, error)
+	checkIdle        func() error
+	waitWebView      func(context.Context) error
+	sendQuitSignal   func(context.Context) error
+	legacyFallback   func(normalPIDs []uint32)
+	reapDeadlocked   func(normalPIDs []uint32, initial bool) int
+	sleep            func(time.Duration)
+	now              func() time.Time
+	graceWait        time.Duration
+	totalWait        time.Duration
+	pollInterval     time.Duration
 }
 
 const winStillActive uint32 = 259
@@ -117,7 +121,9 @@ func closeRunningWithHooks(ctx context.Context, h closeRunningHooks) error {
 	start := h.now()
 	graceDeadline := start.Add(h.graceWait)
 	deadline := start.Add(h.totalWait)
-	fallbackSent := false
+	// A slow modern shutdown can still be restoring proxy settings or
+	// dispatching WebView callbacks. WM_QUIT would bypass that work.
+	fallbackSent := bundle.Newer(h.installedVersion, "2.1.0")
 
 	for {
 		if err := h.checkIdle(); err == nil {
@@ -409,30 +415,49 @@ func describeDirLockErrorMessage(fallback string, rawNames []string) string {
 	return fallback
 }
 
-func isOwnedStagingArtifact(name, exclude string) bool {
-	if name == "" || (exclude != "" && strings.EqualFold(name, exclude)) {
+const (
+	cleanupPrefix     = ".youyu-uninstall-"
+	updateStagePrefix = "YouYu-update-"
+)
+
+func tempNumber(s string, bits int) bool {
+	n, err := strconv.ParseUint(s, 10, bits)
+	return err == nil && strconv.FormatUint(n, 10) == s
+}
+
+func privateSuffix(s string) bool {
+	if len(s) != 32 {
 		return false
 	}
-	if strings.EqualFold(name, ".YouYu.previous") {
-		return true
-	}
-	if suffix, ok := strings.CutPrefix(name, ".YouYu-legacy-"); ok && len(suffix) > 0 {
-		for _, r := range suffix {
-			if r < '0' || r > '9' {
-				return false
-			}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
 		}
+	}
+	return true
+}
+
+// Names only identify candidates. No prefix conveys ownership of any contents.
+func isOwnedStagingArtifact(name, exclude string) bool {
+	if name == "" || strings.EqualFold(name, exclude) {
+		return false
+	}
+	if name == ".YouYu.previous" {
 		return true
 	}
-	if suffix, ok := strings.CutPrefix(name, ".youyu-"); ok && len(suffix) > 0 {
-		return true
+	if suffix, ok := strings.CutPrefix(name, ".YouYu-legacy-"); ok {
+		return tempNumber(suffix, 64)
 	}
-	return false
+	if suffix, ok := strings.CutPrefix(name, cleanupPrefix); ok {
+		return tempNumber(suffix, 32) || privateSuffix(suffix)
+	}
+	suffix, ok := strings.CutPrefix(name, ".youyu-")
+	return ok && tempNumber(suffix, 32)
 }
 
 func isOwnedUpdateTempDir(name string) bool {
-	suffix, ok := strings.CutPrefix(name, "YouYu-update-")
-	return ok && len(suffix) > 0
+	suffix, ok := strings.CutPrefix(name, updateStagePrefix)
+	return ok && (tempNumber(suffix, 32) || privateSuffix(suffix))
 }
 
 // parentWorkDirForExe returns the parent of the application folder (e.g.

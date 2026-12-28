@@ -64,10 +64,30 @@ func TestRetiringMappedImage(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		if mode == "collision" {
+			if err = os.WriteFile(filepath.Join(stage, retiredHelper), []byte("foreign"), 0600); err != nil {
+				j.abort()
+				t.Fatal(err)
+			}
+		}
 		if err = j.send("apply", "accepted"); err != nil {
 			t.Fatal(err)
 		}
 		j.pipe.Close()
+		if mode == "busy-helper" || mode == "busy-owner" {
+			if err = os.WriteFile(filepath.Join(parent, "ready"), []byte(filepath.Base(stage)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			for until := time.Now().Add(3 * time.Second); ; {
+				if _, err = os.Stat(filepath.Join(parent, "locked")); err == nil {
+					break
+				}
+				if time.Now().After(until) {
+					t.Fatal("missing test reader")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
 		time.Sleep(120 * time.Millisecond)
 		if _, err = os.Stat(image); err != nil {
 			t.Fatal("removed too early", err)
@@ -82,7 +102,7 @@ func TestRetiringMappedImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"commit", "abort", "cancel", "substitute", "rollback"} {
+	for _, mode := range []string{"commit", "abort", "cancel", "substitute", "rollback", "busy-helper", "busy-owner", "collision"} {
 		t.Run(mode, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "中文 & ! %TEMP% (1)")
 			if err := os.MkdirAll(filepath.Join(root, "YouYu"), 0700); err != nil {
@@ -95,15 +115,43 @@ func TestRetiringMappedImage(t *testing.T) {
 			cmd := exec.Command(path, "-test.v", "-test.run=^TestRetiringMappedImage$")
 			cmd.Dir = root
 			cmd.Env = append(os.Environ(), "YOUYU_TEST_DISPOSABLE_IMAGE="+mode, "YOUYU_STAGE=foreign", "ComSpec=untrusted", "PSModulePath=invalid")
-			out, err := cmd.CombinedOutput()
-			t.Logf("owner %s", out)
+			var output bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &output, &output
+			if err = cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			var reader *os.File
+			if mode == "busy-helper" || mode == "busy-owner" {
+				reader = holdCleanupReader(t, root, mode)
+			}
+			err = cmd.Wait()
+			exited := time.Now()
+			t.Logf("owner %s", output.Bytes())
+			if reader != nil {
+				time.Sleep(125 * time.Millisecond)
+				if e := reader.Close(); e != nil {
+					t.Fatal(e)
+				}
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			for until := time.Now().Add(5 * time.Second); ; {
+			for until := exited.Add(5 * time.Second); ; {
 				stages, err := filepath.Glob(filepath.Join(root, cleanupPrefix+"*"))
 				if err != nil {
 					t.Fatal(err)
+				}
+				if mode == "collision" {
+					if len(stages) != 1 {
+						t.Fatal("lost collision")
+					}
+					if _, e := os.Lstat(filepath.Join(stages[0], "YouYu.exe")); os.IsNotExist(e) {
+						b, e := os.ReadFile(filepath.Join(stages[0], retiredHelper))
+						if e != nil || string(b) != "foreign" {
+							t.Fatal("overwrote a foreign helper", e)
+						}
+						break
+					}
 				}
 				keep := mode == "substitute" || mode == "cancel"
 				if !keep && len(stages) == 0 {
@@ -137,6 +185,39 @@ func TestRetiringMappedImage(t *testing.T) {
 	}
 }
 
+func holdCleanupReader(t *testing.T, root, mode string) *os.File {
+	t.Helper()
+	var stage string
+	for until := time.Now().Add(10 * time.Second); ; {
+		if b, e := os.ReadFile(filepath.Join(root, "ready")); e == nil && len(b) > 0 {
+			stage = filepath.Join(root, string(b))
+			if filepath.Dir(stage) != root || !validCleanupStage(stage) {
+				t.Fatal("unsafe test stage")
+			}
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("reader missed the handshake")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	name := "cleanup.exe"
+	share := uint32(windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE)
+	if mode == "busy-owner" {
+		name = "YouYu.exe"
+		share |= windows.FILE_SHARE_DELETE
+	}
+	f, e := openCleanupFile(filepath.Join(stage, name), windows.GENERIC_READ, share)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(root, "locked"), nil, 0600); e != nil {
+		f.Close()
+		t.Fatal(e)
+	}
+	return f
+}
+
 func testUninstallRollback(t *testing.T, root string) {
 	w := tempLocation(t)
 	w.dir = filepath.Join(root, "YouYu")
@@ -155,7 +236,11 @@ func testUninstallRollback(t *testing.T, root string) {
 	must(os.Mkdir(filepath.Join(w.dir, "resources"), 0700))
 	digest := strings.Repeat("1", 64)
 	meta := `{"schema":2,"name":"YouYu","version":"2.4.8","target":"windows-x64","coreSha256":"` + digest + `","sourceSha256":"` + digest + `"}`
-	must(os.WriteFile(filepath.Join(w.dir, "resources", "YouYu.json"), []byte(meta), 0600))
+	metadata := filepath.Join(w.dir, "resources", "YouYu.json")
+	must(os.WriteFile(metadata, []byte(meta), 0600))
+	for _, path := range []string{w.dir, w.exe(), filepath.Dir(metadata), metadata} {
+		ownCleanupFixture(t, path)
+	}
 	must(w.register("2.4.8"))
 	for _, link := range []string{w.link, w.desktopLink} {
 		target, e := shortcut(link, "")
@@ -238,5 +323,156 @@ func TestCleanupIsolation(t *testing.T) {
 	if j, err := startCleanup(cmd); err == nil {
 		j.abort()
 		t.Fatal("missing shell accepted")
+	}
+}
+
+func TestSweepOnlyRetiredHelpers(t *testing.T) {
+	root := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	live := filepath.Join(root, "YouYu")
+	must(os.Mkdir(live, 0700))
+	content := []byte("known executable")
+	must(os.WriteFile(filepath.Join(live, "YouYu.exe"), content, 0700))
+	stage := func(name string, b []byte) string {
+		dir, e := newCleanupStage(root)
+		must(e)
+		ownCleanupFixture(t, dir)
+		if name != "" {
+			path := filepath.Join(dir, name)
+			must(os.WriteFile(path, b, 0600))
+			ownCleanupFixture(t, path)
+		}
+		return dir
+	}
+	decimal := filepath.Join(root, cleanupPrefix+"4294967295")
+	must(os.Mkdir(decimal, 0700))
+	ownCleanupFixture(t, decimal)
+	cleaned := []string{decimal, stage("", nil), stage("cleanup.exe", content), stage(retiredHelper, content)}
+	kept := []string{stage("YouYu.exe", content), stage("cleanup.exe", []byte("foreign")), stage("notes", content)}
+	for _, suffix := range []string{"not-owned", "21342134", "4294967296", "001", strings.Repeat("A", 32)} {
+		path := filepath.Join(root, cleanupPrefix+suffix)
+		must(os.Mkdir(path, 0700))
+		must(os.WriteFile(filepath.Join(path, "cleanup.exe"), content, 0700))
+		kept = append(kept, path)
+	}
+	altered := bytes.Clone(content)
+	altered[0] ^= 1
+	kept = append(kept, stage("cleanup.exe", altered))
+	cleanStaleStagingDirs(root, "")
+	for _, dir := range cleaned {
+		if _, e := os.Stat(dir); !os.IsNotExist(e) {
+			t.Error("stale helper retained", dir, e)
+		}
+	}
+	for _, dir := range kept {
+		if entries, e := os.ReadDir(dir); e != nil || len(entries) != 1 {
+			t.Error("unverified stage changed", dir, e)
+		}
+	}
+}
+
+// Administrator tokens may default to group ownership on the Windows CI image.
+// Model the standard user's files for the positive cleanup cases.
+func ownCleanupFixture(t *testing.T, path string) {
+	t.Helper()
+	token := windows.GetCurrentProcessToken()
+	if !token.IsElevated() {
+		return
+	}
+	user, err := token.GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, user.User.Sid, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCleanupStageSafeguards(t *testing.T) {
+	root := t.TempDir()
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	stage := func() string {
+		dir, err := newCleanupStage(root)
+		must(err)
+		ownCleanupFixture(t, dir)
+		return dir
+	}
+	save := func(path, body string) string {
+		must(os.WriteFile(path, []byte(body), 0600))
+		return path
+	}
+	helper := func(dir string) string {
+		path := save(filepath.Join(dir, "cleanup.exe"), "known")
+		ownCleanupFixture(t, path)
+		return path
+	}
+	want := func(path, body string) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != body {
+			t.Fatalf("changed %s: %q %v", filepath.Base(path), got, err)
+		}
+	}
+	reference := save(filepath.Join(root, "YouYu.exe"), "known")
+	sweep := func(dir string) { sweepRetiredHelper(dir, reference) }
+	dir := stage()
+	ads := save(dir+":notes", "directory")
+	sweep(dir)
+	want(ads, "directory")
+
+	dir = stage()
+	f := helper(dir)
+	ads = save(f+":notes", "personal")
+	sweep(dir)
+	want(f, "known")
+	info, err := os.Stat(f)
+	must(err)
+	discardHelper(f, info)
+	want(ads, "personal")
+
+	dir = stage()
+	f = helper(dir)
+	duplicate := filepath.Join(root, "outside")
+	must(os.Link(f, duplicate))
+	sweep(dir)
+	want(f, "known")
+	want(duplicate, "known")
+
+	dir = stage()
+	f = helper(dir)
+	sibling := filepath.Join(dir, "notes")
+	sweepKnownStage(dir, func(name string, file *os.File) bool {
+		if name != "cleanup.exe" || !isCleanupImage(file, reference, false) {
+			t.Fatal("unexpected file")
+		}
+		save(sibling, "new")
+		return true
+	})
+	sweep(dir)
+	want(f, "known")
+	want(sibling, "new")
+
+	dir = stage()
+	f = helper(dir)
+	h, err := openCleanupFile(f, windows.GENERIC_READ, windows.FILE_SHARE_READ)
+	must(err)
+	defer h.Close()
+	sweep(dir)
+	want(f, "known")
+	must(h.Close())
+	sweep(dir)
+	sweep(dir)
+	if _, e := os.Stat(dir); !os.IsNotExist(e) {
+		t.Fatal("inactive helper still present", e)
 	}
 }

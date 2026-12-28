@@ -33,10 +33,7 @@ type contentFixture struct {
 
 func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && os.Args[1] == CleanupArgument {
-		if FinishUninstall() != nil {
-			os.Exit(1)
-		}
-		os.Exit(0)
+		os.Exit(FinishUninstall())
 	}
 	key := os.Getenv(transferKey)
 	if key == "" {
@@ -280,7 +277,11 @@ func runWindowsTransfer(t *testing.T, ctx context.Context, w windowsLocation, ve
 	}
 	files := []string{"worker.pid"}
 	if fixture != nil {
-		CleanDownload(path, fixture.Version)
+		remove := completedDownload(path, fixture.Version)
+		if remove == nil {
+			t.Fatal("unrecognized worker")
+		}
+		remove()
 		if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
 			t.Fatal("content worker cleanup", err)
 		}

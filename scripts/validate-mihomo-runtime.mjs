@@ -173,6 +173,10 @@ console.log(
   info.correspondingSourceSha256
 );
 
+// The producer validates the executable before making it available to sibling jobs.
+// The full source and integration checks remain mandatory on every run.
+if (process.argv.includes('--binary-only')) process.exit(0);
+
 const work = mkdtempSync(join(tmpdir(), 'youyu-mihomo-tests-'));
 try {
   execFileSync('tar', ['-xzf', source, '-C', work]);
@@ -184,8 +188,8 @@ try {
     ['test', '-mod=readonly', '-tags=integration', '-c', '-o', join(work, 'integration.test'), '.'],
     options
   );
-  // A runtime hit still needs the loopback tests normally run during compilation.
-  if (cachedSource)
+  // Both warm and fresh Validate jobs test the exact sources sent with the binary.
+  if (cachedSource || process.env.GITHUB_WORKFLOW === 'Validate')
     execFileSync(
       'go',
       [

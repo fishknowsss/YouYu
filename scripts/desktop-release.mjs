@@ -39,6 +39,13 @@ export function validBaseVersion(from, version) {
   return diff >= 0 && parts[diff] < next[diff];
 }
 
+// Content updates run a copy of the installed Windows executable. Only the
+// new installer may clean up staging left by pre-2.4.12 releases. Continue
+// verifying archived releases under the policy in effect when they shipped.
+export function requiresFullInstaller(target, from, version) {
+  return target === 'windows-x64' && !validBaseVersion(version, '2.4.12') && validBaseVersion(from, '2.4.12');
+}
+
 export const maxBases = 3;
 export const fitsDelta = (size, full) =>
   Number.isSafeInteger(size) && size >= 1 && size <= 16 * 1024 * 1024 && size * 4 <= full * 3;
@@ -49,6 +56,7 @@ function deltaBytes({ version, target, sha256, size }, patch, content) {
   if (
     !patch ||
     !validBaseVersion(patch.from, version) ||
+    requiresFullInstaller(target, patch.from, version) ||
     !fitsDelta(patch.size, size) ||
     typeof patch.sha256 !== 'string' ||
     !/^[a-f0-9]{64}$/.test(patch.sha256)

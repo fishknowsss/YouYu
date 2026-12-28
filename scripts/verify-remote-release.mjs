@@ -4,7 +4,7 @@ import { mkdir, readFile, readdir, mkdtemp, rm, stat, writeFile } from 'node:fs/
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { parse as parseYaml } from 'yaml';
+import { createRequire } from 'node:module';
 import packageJson from '../package.json' with { type: 'json' };
 import { deltaFile } from './update-deltas.mjs';
 import { fixedPublicAssets, legacyRelease, verifyReleaseSha256Manifest } from './release-sha256-manifest.mjs';
@@ -13,6 +13,7 @@ const repository = 'fishknowsss/YouYu';
 const apiBaseUrl = `https://api.github.com/repos/${repository}/releases`;
 const edgeMirrorBaseUrl = 'https://dl.fishknowsss.com';
 const edgeLatestFeeds = ['latest-windows-x64.json', 'latest-mac-arm64.json'];
+const sites = ['https://youyu.fishknowsss.com', 'https://fishknowsss.github.io/YouYu'];
 const defaultEdgeRetryIntervalMs = 5_000;
 const defaultEdgeRetryTimeoutMs = 75_000;
 const defaultSleep = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
@@ -99,7 +100,8 @@ export function validateReleaseAssetNames(release, expectedNames, expectedTag) {
 }
 
 export function validateChannelMetadata(name, source, version, expectedInstaller) {
-  const metadata = parseYaml(source);
+  // Runtime-only CI uses the network preflight without installing the desktop toolchain.
+  const metadata = createRequire(import.meta.url)('yaml').parse(source);
   if (!metadata || typeof metadata !== 'object') throw new Error(`${name} is not valid update metadata`);
   if (String(metadata.version) !== version) throw new Error(`${name} points to version ${String(metadata.version)}`);
   const installerName = resolveChannelInstallerName(name, version);
@@ -393,13 +395,20 @@ export async function verifyRemoteRelease({
     // Publishing the seven release assets precedes the website rollout.
     if (site && !legacyRelease(version)) {
       for (const feed of edgeLatestFeeds) {
-        const { delta: legacy, deltas = [] } = JSON.parse(await readFile(join(remoteDirectory, feed), 'utf8'));
+        const description = await readFile(join(remoteDirectory, feed));
+        if (!archive) {
+          for (const [i, origin] of sites.entries()) {
+            const url = origin + '/feeds/' + feed;
+            const target = join(temporaryDirectory, i + '-' + feed);
+            await downloadEdge(url, target);
+            if (!description.equals(await readFile(target))) throw new Error('Signed feed mismatch: ' + url);
+            console.log('Verified signed feed', url, version);
+          }
+        }
+        const { delta: legacy, deltas = [] } = JSON.parse(description.toString('utf8'));
         for (const delta of legacy ? [legacy, ...deltas] : deltas) {
           const file = deltaFile(delta);
-          for (const [i, origin] of [
-            'https://youyu.fishknowsss.com',
-            'https://fishknowsss.github.io/YouYu'
-          ].entries()) {
+          for (const [i, origin] of sites.entries()) {
             const path = join(temporaryDirectory, i + '-' + file);
             await downloadAsset(origin + '/updates/' + file, path, delta.size);
             const bytes = await readFile(path);

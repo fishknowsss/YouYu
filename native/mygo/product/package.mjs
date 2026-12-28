@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildPlatform } from './platform-build.mjs';
 import { publicKey } from '../../../scripts/desktop-release.mjs';
 import {
   allowLocalBuildCache,
@@ -61,31 +62,7 @@ try {
   const runtime = stageRuntime(res);
   const built = join(builtApp, 'Contents/Resources');
   if (reuse) copyFileSync(join(built, 'youyu-platform'), join(res, 'youyu-platform'));
-  else {
-    const swiftKey = useCache
-      ? hashPaths(
-          {
-            tool: spawnSync('swiftc', ['--version'], { encoding: 'utf8' }).stdout?.trim() || '',
-            target: 'arm64-apple-macos14.0'
-          },
-          [join(here, 'product/platform.swift')]
-        ).slice(0, 24)
-      : '';
-    const cachedSwift = useCache ? cacheFile('youyu-platform', swiftKey) : '';
-    if (useCache && existsSync(cachedSwift)) {
-      copyFileSync(cachedSwift, join(res, 'youyu-platform'));
-    } else {
-      command('swiftc', [
-        '-target',
-        'arm64-apple-macos14.0',
-        '-O',
-        'product/platform.swift',
-        '-o',
-        join(res, 'youyu-platform')
-      ]);
-      saveCacheFile(join(res, 'youyu-platform'), cachedSwift);
-    }
-  }
+  else buildPlatform(join(res, 'youyu-platform'), useCache);
   // Identical signing policy on a developer Mac and a clean hosted runner.
   const identity = '-';
   const timestamp = '--timestamp=none';

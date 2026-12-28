@@ -278,7 +278,7 @@ func executeUninstall(ctx context.Context, w windowsLocation, clearUserData bool
 		approvedErr := removeStartupApprovedValues()
 		legacyErr := removeLegacyLoginEntries(w.exe())
 		cleanStaleStagingDirs(filepath.Dir(w.dir), activeStage)
-		CleanStaleDownloads("", 0)
+		cleanStaleDownloads("", filepath.Join(filepath.Dir(w.dir), activeStage, "YouYu.exe"), 0)
 		var dataErr error
 		if clearUserData {
 			report(92, "正在清理本地订阅与配置数据...")
@@ -426,6 +426,9 @@ func (w windowsLocation) removeWithProgress(progress func(int, string), afterRet
 		return false, errors.New("未找到本机安装记录")
 	}
 	installed, err := inspectIfPresent(w.dir, bundle.Windows)
+	if errors.Is(err, errKeepInstallation) {
+		return false, err
+	}
 	if err != nil || installed == nil {
 		return false, errors.New("安装目录不完整或无效，已保留原件")
 	}
@@ -496,9 +499,12 @@ func (w windowsLocation) removeWithProgress(progress func(int, string), afterRet
 	if err = pending.send("check", "verified"); err != nil {
 		return rollback(err)
 	}
+	if err = inspectRetiredApp(retired, installed); err != nil {
+		return rollback(err)
+	}
 	committed = true
 	report(74, "正在清理残余程序文件...")
-	retiredErr := removeAllWithRetry(retired)
+	retiredErr := removeRetiredApp(retired, installed)
 	var extraErr error
 	if afterRetire != nil {
 		extraErr = afterRetire(filepath.Base(stage))

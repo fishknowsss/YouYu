@@ -114,6 +114,8 @@ func TestMoveLegacyAsideHandlesEmptyAndLeftoverDirs(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(w.dir, "desktop.ini"), []byte("meta"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	ownCleanupFixture(t, w.dir)
+	ownCleanupFixture(t, filepath.Join(w.dir, "desktop.ini"))
 	archive, err := w.moveLegacyAside()
 	if err != nil || archive != "" {
 		t.Fatalf("expected empty/meta dir to be cleared directly, got archive=%q err=%v", archive, err)
@@ -220,7 +222,7 @@ func TestCleanDownloadMatchesShortTempPath(t *testing.T) {
 	t.Setenv("TMP", shortBase)
 	t.Setenv("TEMP", shortBase)
 
-	dlDir := filepath.Join(longBase, "YouYu-update-test123")
+	dlDir := filepath.Join(longBase, "YouYu-update-123")
 	if err := os.MkdirAll(dlDir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +230,13 @@ func TestCleanDownloadMatchesShortTempPath(t *testing.T) {
 	if err := os.WriteFile(dlFile, []byte("stub"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	CleanDownload(dlFile, "2.2.2")
+	ownCleanupFixture(t, dlDir)
+	ownCleanupFixture(t, dlFile)
+	remove := completedDownload(dlFile, "2.2.2")
+	if remove == nil {
+		t.Fatal("unrecognized 8.3 path")
+	}
+	remove()
 	if _, err := os.Stat(dlDir); !os.IsNotExist(err) {
 		t.Fatalf("CleanDownload failed when TEMP is 8.3 short path (short=%q long=%q): err=%v", shortBase, longBase, err)
 	}

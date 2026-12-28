@@ -57,33 +57,20 @@ jobs:
           echo "bases=$bases" >> "$GITHUB_OUTPUT"
       - name: Determine validation scope
         id: scope
-        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "desktop=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base="${{ github.event.pull_request.base.sha }}"
-            files="$(git diff --no-renames --name-only "$base...$GITHUB_SHA")"
-          else
-            base="${{ github.event.before }}"
-            if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-              echo "desktop=true" >> "$GITHUB_OUTPUT"
-              exit 0
+          desktop=true
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch && -n "$BASE" ]] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            range="$BASE..$GITHUB_SHA"
+            if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then range="$BASE...$GITHUB_SHA"; fi
+            files="$(git diff --no-renames --name-only "$range")"
+            if [[ -n "$files" ]]; then
+              grep -Evq '^(docs/|site/|cloudflare/|[^/]+\.md$)' <<< "$files" || { test "$?" = 1 && desktop=false; }
             fi
-            files="$(git diff --no-renames --name-only "$base..$GITHUB_SHA")"
           fi
-          if [ -z "$files" ]; then
-            echo "desktop=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if grep -Evq '^(docs/|site/|cloudflare/|[^/]+\.md$)' <<< "$files"; then
-            echo "desktop=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "desktop=false" >> "$GITHUB_OUTPUT"
-          fi
+          echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
 
   checks:
     runs-on: ubuntu-latest
@@ -91,9 +78,27 @@ jobs:
     env:
       WRANGLER_SEND_METRICS: 'false'
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - name: Prefetch the installed Chrome executable during dependency setup
+        run: |
+          python3 - > "$RUNNER_TEMP/chrome-prefetch.log" 2>&1 <<'PY' &
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+          import os, time
+
+          binary = Path('/usr/bin/google-chrome').resolve().with_name('chrome')
+          if binary.is_file():
+              start = time.monotonic()
+              block = 1024 * 1024
+              with binary.open('rb') as source, ThreadPoolExecutor(4) as pool:
+                  def read(offset):
+                      return len(os.pread(source.fileno(), block, offset))
+                  size = sum(pool.map(read, range(0, binary.stat().st_size, block)))
+              print(f'Chrome prefetch {size} bytes in {time.monotonic()-start:.2f}s')
+          PY
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
@@ -107,51 +112,64 @@ jobs:
         run: |
           git diff --exit-code
           node -e "if(require('node:child_process').execSync('git ls-files -o --exclude-standard').length)process.exit(1)"
-      - run: node scripts/capture-site-screenshots.mjs --check
+      - name: Check site interactions in Chrome
+        run: |
+          cat "$RUNNER_TEMP/chrome-prefetch.log"
+          node scripts/capture-site-screenshots.mjs --check
       - name: Run static, Vitest and Worker checks in parallel
         run: node scripts/verify-local.mjs --ci-checks
 
   desktop:
     needs: plan
+    permissions:
+      actions: read
+      contents: read
     if: needs.plan.outputs.desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-15]
-        lane: [core, window, product, dist, runtime]
+        lane: [runtime, core, dist, product, window]
     name: desktop (${{ matrix.os }}, ${{ matrix.lane }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
       GOTOOLCHAIN: local
+      LANE: ${{ matrix.lane }}
+      CORE_ARTIFACT: mihomo-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ matrix.os }}
       GOTELEMETRY: 'off'
-      GOFLAGS: -trimpath
+      GOFLAGS: -trimpath -count=1
       YOUYU_FULL_CHECK: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
+      - *checkout
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
           package-manager-cache: false
-          cache: ${{ !inputs.cold && 'npm' || '' }}
+          cache: ${{ !inputs.cold && matrix.lane != 'runtime' && 'npm' || '' }}
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         id: go
         with:
           go-version: '1.27.5'
-          cache: ${{ !inputs.cold }}
-          # Keep the Mihomo build graph and race compiler out of the window and dist caches.
+          cache: ${{ !inputs.cold && runner.os == 'macOS' }}
           cache-dependency-path: |
             native/mygo/go.mod
             native/mygo/go.sum
             ${{ matrix.lane == 'runtime' && 'resources/mihomo/deps/**' || matrix.lane != 'core' && 'native/mygo/product/runtime.mjs' || '' }}
+      - name: Windows Go compiler and module downloads
+        if: runner.os == 'Windows' && !inputs.cold
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/AppData/Local/go-build
+            ~/go/pkg/mod/cache/download
+          key: win-go-v1-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.lane == 'runtime' && 'runtime' || matrix.lane == 'core' && 'race' || 'desktop' }}-${{ hashFiles('native/mygo/go.mod', 'native/mygo/go.sum', matrix.lane == 'runtime' && 'resources/mihomo/deps/**' || 'native/mygo/go.sum') }}
       - name: Install dependencies
         shell: bash
         run: |
           go -C native/mygo mod download &
           modules=$!
-          npm ci --prefer-offline --no-audit --no-fund
+          if [[ "$LANE" != runtime ]]; then npm ci --prefer-offline --no-audit --no-fund ${{ runner.os == 'Windows' && '--foreground-scripts' || '' }}; fi
           wait "$modules"
       - name: Restore validated Mihomo runtime
         id: runtime
@@ -161,9 +179,38 @@ jobs:
           path: native/mygo/.cache/runtime
           key: mihomo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('resources/mihomo/manifest.json', 'resources/mihomo/**/*.go', 'resources/mihomo/deps/**', 'native/mygo/product/build-mihomo-lean.mjs', 'native/mygo/cmd/mihomosource/**', 'native/mygo/go.mod', 'native/mygo/go.sum') }}
       - run: npm run build:core
-        if: steps.runtime.outputs.cache-hit != 'true'
+        if: &producer matrix.lane == 'runtime' && steps.runtime.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+      - run: node scripts/validate-mihomo-runtime.mjs --binary-only
+        if: *producer
+      - name: Share the runtime with this run
+        if: *producer
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ${{ env.CORE_ARTIFACT }}
+          path: |
+            native/mygo/.cache/runtime/mihomo-lean${{ runner.os == 'Windows' && '.exe' || '' }}
+            native/mygo/.cache/runtime/mihomo-lean.json
+            native/mygo/.cache/runtime/mihomo-source.tar.gz
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+      - name: Compile independent inputs and locate the current runtime
+        if: matrix.lane != 'runtime' && steps.runtime.outputs.cache-hit != 'true'
+        id: shared
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNTIME_JOB: desktop (${{ matrix.os }}, runtime)
+        run: node scripts/prepare-ci-runtime.mjs ${{ matrix.lane }}
+      - name: Download the verified platform runtime
+        if: steps.shared.outputs.artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ steps.shared.outputs.artifact }}
+          path: native/mygo/.cache/runtime
+          merge-multiple: true
+          digest-mismatch: error
       - name: Vet, preflight and validate Mihomo
         if: matrix.lane == 'runtime'
         env:
@@ -192,7 +239,7 @@ jobs:
             native/mygo/.cache/build-cache/youyu-platform-*
             native/mygo/.cache/build-cache/AppIcon-*
             native/mygo/.cache/build-cache/tunnel-*
-          key: mac-tools-${{ runner.arch }}-${{ hashFiles('native/mygo/product/platform.swift', 'native/mygo/product/tun/**', 'native/mygo/assets/app-icon-mac.png', 'native/mygo/product/package.mjs', 'native/mygo/product/runtime.mjs', 'resources/mihomo/manifest.json') }}
+          key: mac-tools-${{ runner.arch }}-${{ hashFiles('native/mygo/product/platform.swift', 'native/mygo/product/platform-build.mjs', 'native/mygo/product/tun/**', 'native/mygo/assets/app-icon-mac.png', 'native/mygo/product/package.mjs', 'native/mygo/product/runtime.mjs', 'resources/mihomo/manifest.json') }}
 
       - name: Cold renderer startup on Windows
         if: matrix.lane == 'window' && runner.os == 'Windows'
@@ -234,11 +281,16 @@ jobs:
         if: matrix.lane == 'dist' && inputs.retain_delta
         shell: bash
         env:
-          BASES: ${{ needs.plan.outputs.bases }}
+          YOUYU_DELTA_BASES: ${{ needs.plan.outputs.bases }}
         run: |
           target=windows-x64
           if [ "$RUNNER_OS" = macOS ]; then target=mac-arm64; fi
-          mv "out/desktop/$target/${BASES%%,*}.yyd" "$target-sample.yyd"
+          from=$(node scripts/update-deltas.mjs "$target" --sample-base)
+          if [ -z "$from" ]; then
+            echo "All pinned bases require the full installer. No distributable sample."
+            exit 0
+          fi
+          mv "out/desktop/$target/$from.yyd" "$target-sample.yyd"
           echo "sample=$target-sample.yyd" >> "$GITHUB_OUTPUT"
       - name: Keep requested test sample for network checks
         if: steps.delta.outputs.sample != ''
