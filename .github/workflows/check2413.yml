@@ -1,0 +1,42 @@
+name: Check independent update fallback
+on:
+  push:
+    branches: [fix/qa2413]
+permissions:
+  contents: read
+jobs:
+  channels:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 491b7107e5109035955bc99f9d872378e077f17f
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: observer
+          sparse-checkout: .github/lab
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Verify each independent source and check fresh identity before install
+        shell: bash
+        env:
+          LIVE_SITES: '0'
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = 491b7107e5109035955bc99f9d872378e077f17f
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+          cp -R observer/.github/lab .github/
+          cp .github/lab/feeds.go native/mygo/internal/update/deploy_feed_test.go
+          go -C native/mygo test -count=1 -v -run '^TestIsolatedChannel$' -timeout=4m ./internal/update
