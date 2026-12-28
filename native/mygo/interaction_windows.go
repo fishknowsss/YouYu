@@ -17,6 +17,11 @@ import (
 // or sending input to the foreground application.
 func init() { checkPetInput = checkLayeredPet }
 
+func pinCheckWindow(w *mygo.Window) {
+	w.SetVisibleOnAllWorkspaces(true)
+	w.SetAlwaysOnTop(true)
+}
+
 func checkLayeredPet() error {
 	p := interactionProbe
 	under := p.window.NativeHandle()

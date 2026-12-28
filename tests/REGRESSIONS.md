@@ -24,7 +24,7 @@
 ## 复核入口
 
 - `npm run check:local -- --no-cache` 运行静态检查、跨层契约、Go 和 Worker 测试、Windows 交叉编译及站点核对。`node scripts/verify-local.mjs --ci-checks` 另做两个 Worker 的干构建。
-- `npm run test:race` 从当前源码打包并核对内核。普通 Go 测试没有打包内核时会跳过部分活核场景。双端 `runtime` 校验 Mihomo 源码和出站，`core` 校验安装载荷。窗口检查使用临时档案，会聚焦测试窗口。
+- `npm run test:race` 从当前源码打包并核对内核。普通 Go 测试没有打包内核时会跳过部分活核场景。双端 `runtime` 校验 Mihomo 源码和出站，`core` 校验安装载荷与业务竞态，`window` 构建并核对本端渲染资源。窗口检查使用临时档案，会聚焦测试窗口。
 - 例如复核 `e99e9eb`，在临时目录导出其父版本的 `native/mygo`，只换入该提交的 `internal/update/download_test.go`，从模块根目录运行 `go test -count=1 -run '^TestResumeWhenOnlyOneSourceIsReachable$' ./internal/update`。旧版两个单源场景都中断。当前版均从原偏移继续。
 - 复核 `eecd210` 时，可用 Go 的 `-overlay` 分别还原 `ai_routing.go` 中对名称的裁剪、`settings.go` 中对收藏的裁剪、`mihomo_config.go` 中关闭增强 DNS 时省略监听器的分支。对应的配置与读盘检查无需真实订阅或系统代理。
 

@@ -26,7 +26,7 @@ async function resolveInputs() {
     GH_TOKEN,
     GITHUB_RUN_ID,
     GITHUB_REPOSITORY,
-    GITHUB_SHA,
+    RUN_HEAD,
     GITHUB_OUTPUT,
     CI_OS,
     LANE,
@@ -49,7 +49,7 @@ async function resolveInputs() {
   for (let i = 0; pending.size; i++) {
     const { artifacts } = await api('artifacts');
     for (const key of pending) {
-      const id = inputId(artifacts, inputs[key], Number(GITHUB_RUN_ID), GITHUB_SHA);
+      const id = inputId(artifacts, inputs[key], Number(GITHUB_RUN_ID), RUN_HEAD);
       if (!id) continue;
       appendFileSync(GITHUB_OUTPUT, key + '=' + id + '\n');
       console.log('Verified', key, 'artifact', id, inputs[key]);

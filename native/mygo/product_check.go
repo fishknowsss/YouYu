@@ -184,11 +184,8 @@ var pendingSubscription atomic.Int32
 
 func verifyProductWindow() {
 	reportPath := os.Getenv("YOUYU_VERIFY_MOTION_REPORT")
-	if filepath.IsAbs(reportPath) {
-		// Keep the isolated window eligible for display frames without taking
-		// keyboard focus when it shrinks behind a foreground application.
-		desktop.main.SetVisibleOnAllWorkspaces(true)
-		desktop.main.SetAlwaysOnTop(true)
+	if runtime.GOOS == "darwin" || filepath.IsAbs(reportPath) {
+		pinCheckWindow(desktop.main)
 		desktop.main.ShowInactive()
 	}
 	if err := checkProductWindow(); err != nil {
@@ -285,9 +282,11 @@ func reopenCheckWindow() (*mygo.Window, error) {
 		if w == nil {
 			return DesktopReply{}, errors.New("window did not reopen")
 		}
-		// Hibernation destroys the pinned test window. Keep WebKit painting.
 		if runtime.GOOS == "darwin" {
-			w.SetAlwaysOnTop(true)
+			pinCheckWindow(w)
+			if os.Getenv("GITHUB_ACTIONS") == "true" {
+				w.Focus()
+			}
 		}
 		return DesktopReply{}, nil
 	})
@@ -606,12 +605,9 @@ func checkProductWindow() error {
 	if err := check("first launch", `const s=await window.youyu.getSnapshot();return s.status==='stopped'&&!s.subscriptionUrl&&s.nodes.length===0&&!document.querySelector('.registration-form,.version-chip,.cloud-panel')&&document.querySelector('.easy-power-button').getBoundingClientRect().bottom<=innerHeight && window.__youyuSmokeErrors.length===0;`); err != nil {
 		return err
 	}
-	// A fully occluded WKWebView sets document.hidden and suspends updates.
-	// Keep this disposable UI visible even when it shrinks to compact mode.
-	if runtime.GOOS == "darwin" {
-		w.SetAlwaysOnTop(true)
+	if runtime.GOOS != "darwin" {
+		w.ShowInactive()
 	}
-	w.ShowInactive()
 	// DOM presence precedes first paint. Switching modes too early removes
 	// the icon WebView2 observes, so recovery would replace an unready window
 	// instead of reloading the same one. Require the actual host signal.

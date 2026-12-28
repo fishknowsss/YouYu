@@ -134,6 +134,7 @@ jobs:
     env:
       LANE: ${{ matrix.lane }}
       CI_OS: ${{ matrix.os }}
+      RUN_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
       WEB_ARTIFACT: renderer-${{ github.run_id }}-${{ needs.plan.outputs.generation }}-${{ github.sha }}-${{ matrix.os }}-${{ matrix.os == 'windows-latest' && 'X64' || 'ARM64' }}
       CORE_ARTIFACT: mihomo-${{ github.run_id }}-${{ needs.plan.outputs.generation }}-${{ github.sha }}-${{ matrix.os }}-${{ matrix.os == 'windows-latest' && 'X64' || 'ARM64' }}
       COLD: ${{ inputs.cold }}
@@ -150,6 +151,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ci-inputs.mjs --producer
+      - name: Restore original producer evidence on a partial retry
+        if: steps.previous.outputs.runtime || steps.previous.outputs.window
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ steps.previous.outputs.runtime || steps.previous.outputs.window }}
+          path: ${{ runner.temp }}/original-input
+          merge-multiple: true
+          digest-mismatch: error
       - name: Build the platform renderer once
         if: matrix.lane == 'window'
         shell: bash
@@ -220,12 +229,19 @@ jobs:
           npx --no-install vitest run --no-cache --config scripts/vitest.config.ts tests/renderer/appBehavior.test.tsx tests/renderer/appLifecycle.test.tsx
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Receive-Job $prefetch -Wait -AutoRemoveJob
-      - name: Check native sources before distribution
-        if: matrix.lane == 'dist'
+      - name: Check native sources while the kernel compiles
+        if: matrix.lane == 'dist' && inputs.cold
         run: node scripts/desktop.mjs vet
       - name: Check binary, source identity and all outbound profiles
         if: matrix.lane == 'runtime'
         run: node scripts/validate-mihomo-runtime.mjs --ci-input
+      - name: Require byte-identical inputs on a producer retry
+        if: steps.previous.outputs.runtime || steps.previous.outputs.window
+        shell: bash
+        run: |
+          folder=runtime
+          if [[ "$LANE" == window ]]; then folder=ci-renderer; fi
+          diff -qr "$RUNNER_TEMP/original-input" "native/mygo/.cache/$folder"
       - name: Share the checked test fixture with this run
         if: matrix.lane == 'runtime' && !steps.previous.outputs.runtime
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -252,7 +268,7 @@ jobs:
           key: ${{ steps.runtime.outputs.cache-primary-key }}
       - name: Prepare independent native inputs
         id: prepare
-        if: matrix.lane != 'runtime'
+        if: matrix.lane == 'core' || (inputs.cold && matrix.lane != 'runtime')
         run: node scripts/desktop.mjs ci-prepare
       - name: Resolve this run's verified inputs
         id: shared

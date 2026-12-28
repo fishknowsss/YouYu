@@ -114,6 +114,8 @@ if (ciRuntime) {
   const token = env.GH_TOKEN;
   delete env.GH_TOKEN;
   taskFactories.push(desktop('core', { GH_TOKEN: token }));
+  // These standard packages are needed by the source archiver before the main Go build.
+  taskFactories.push(() => runTask('archive', 'go', ['-C', 'native/mygo', 'build', 'archive/tar', 'compress/gzip']));
   for (const dir of ['resources/mihomo/deps', 'native/mygo', 'resources/mihomo/deps/test'])
     taskFactories.push(() => runTask(dir, 'go', ['-C', dir, 'mod', 'download']));
 } else if (ciCore) {
@@ -154,6 +156,7 @@ if (ciRuntime) {
   taskFactories.push(() =>
     runTask('test:mihomo-source', process.execPath, [join(root, 'scripts/test-mihomo-source.mjs')])
   );
+  if (env.COLD !== 'true') taskFactories.push(desktop('vet'));
   if (process.env.YOUYU_TEST_CACHED_SOURCE === 'true') {
     taskFactories.push(() =>
       runTask(

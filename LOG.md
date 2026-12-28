@@ -2,6 +2,11 @@
 
 > 仅保留最近版本记录（2.4.11 及以后）。[2.4.10](docs/archive/LOG-2.4.10.md) 已归档。[2.4.9](docs/archive/LOG-2.4.9.md) 已归档。[2.4.8](docs/archive/LOG-2.4.8.md) 已归档。[2.4.7](docs/archive/LOG-2.4.7.md) 已归档。[2.4.6](docs/archive/LOG-2.4.6.md) 已归档。[2.4.5](docs/archive/LOG-2.4.5.md) 已归档。[2.4.3](docs/archive/LOG-2.4.3.md) 已归档。[2.4.2](docs/archive/LOG-2.4.2.md) 已归档。[2.4.1](docs/archive/LOG-2.4.1.md) 已归档。[2.4.0](docs/archive/LOG-2.4.0.md) 已归档。[2.3.10](docs/archive/LOG-2.3.10.md) 已归档。[2.3.9](docs/archive/LOG-2.3.9.md) 已归档。[2.3.8](docs/archive/LOG-2.3.8.md) 已归档。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-28，CI 并行与验收，保持 2.4.13
+
+- fb79e8c 将任务串联，手动冷跑 517 秒、热跑 308 秒。恢复按平台并行准备。先验内核身份和真实出站，再与归档源码测试并行执行桌面测试。保留完整缓存和发布门禁。隔离更新包后，业务包一次编译，两组互补竞态用例各自核对 Go 事件。
+- 52315980616 的 Windows 重载后 WebView2 查询不可达，尺寸未变。仅重跑该项通过，复用首轮输入。改为在原 3 秒内依次派发重载、确认同窗首帧和检查新页面。52318454517 的 Mac 批次恢复相邻帧间隔 922 毫秒。本机另捕获窗口位于非活动空间、页面隐藏且零帧，改为只移动隔离窗口并保留原全屏限制。未放宽时限。
+
 # 2026-12-28，CI 可靠性收尾，保持 2.4.13
 
 - 按平台显式传递已验收的前端与内核。移除轮询、冷测废弃构建、重复出站校验和 Go 自定义执行器。保留竞态检测、更新包隔离、全新窗口配置和非竞态载荷验收。Windows 安装器生成后统一检查三份 Authenticode 结果。
