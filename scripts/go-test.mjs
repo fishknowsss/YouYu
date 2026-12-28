@@ -24,11 +24,12 @@ export function goTest(args, required, options) {
 
 // Execute the prepared binary in its package directory, just like go test.
 // Each process gets its own Go event stream and must prove its selected cases ran.
-export function testBinary(binary, filter, required, pkg = '.') {
+export function testBinary(binary, filter, required, pkg = '.', env) {
   return goEvents(
     ['tool', 'test2json', '-t', binary, '-test.v=test2json', '-test.count=1', '-test.timeout=10m', filter],
     required,
     {
+      env,
       cwd: resolve(import.meta.dirname, '../native/mygo', pkg)
     }
   );

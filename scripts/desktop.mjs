@@ -10,7 +10,11 @@ const native = join(root, 'native/mygo');
 const product = join(native, 'product');
 const win = process.platform === 'win32' && process.arch === 'x64';
 const mac = process.platform === 'darwin' && process.arch === 'arm64';
-const productBinary = join(native, '.cache/product.test.exe');
+const productBinary = join(native, '.cache', win ? 'product.test.exe' : 'product.test');
+const macTestFlags = [
+  '-ldflags',
+  '-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=studio.youyu.mac.updatecheck'
+];
 const raceBinary = join(native, '.cache', win ? 'biz.test.exe' : 'biz.test');
 const action = process.argv[2];
 const ciWindow = action === 'check' && process.argv.includes('--ci');
@@ -56,17 +60,11 @@ function testPayload() {
 
 function testMacInstallation(...cases) {
   if (!mac || !existsSync(macBin)) throw new Error('未找到本机 Mac 应用');
-  return goTest(
-    [
-      '-ldflags',
-      '-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=studio.youyu.mac.updatecheck',
-      '-run',
-      '^(' + cases.join('|') + ')$',
-      '.'
-    ],
-    cases,
-    { env: { ...process.env, YOUYU_TEST_APP_DIR: app } }
-  );
+  const filter = '^(' + cases.join('|') + ')$';
+  const env = { ...process.env, YOUYU_TEST_APP_DIR: app };
+  if (process.env.GITHUB_WORKFLOW === 'Validate' && ['mac-install', 'mac-checks'].includes(action))
+    return testBinary(productBinary, '-test.run=' + filter, cases, '.', env);
+  return goTest([...macTestFlags, '-run', filter, '.'], cases, { env });
 }
 
 function findYouyuCheckPackages() {
@@ -111,13 +109,13 @@ switch (action) {
     if (process.env.GITHUB_WORKFLOW !== 'Validate') throw new Error('仅支持 Validate');
     const lane = process.env.LANE;
     const prepare = [];
+    mkdirSync(join(native, '.cache'), { recursive: true });
     // Run clock-sensitive probes alone. The core job and this step share the same checkout.
     if (lane === 'core') {
       await goTest(
         ['-race', './internal/update'],
         ['TestPreviouslyFastDirectCanYieldToProxy', 'TestCheckTraceSameTick']
       );
-      mkdirSync(join(native, '.cache'), { recursive: true });
       prepare.push(
         promisify(execFile)('go', ['test', '-race', '-c', '-o', raceBinary, './internal/biz'], {
           cwd: native,
@@ -125,10 +123,6 @@ switch (action) {
         }),
         goTest(['-race', './internal/delta'], ['TestContentRoundTrip', 'TestInstructionsCannotReadOutsideBase'])
       );
-    }
-    if (win && lane === 'product') {
-      mkdirSync(join(native, '.cache'), { recursive: true });
-      go('test', '-c', '-o', productBinary, '.');
     }
     if (process.env.COLD === 'true') {
       // Prepare the actual compiler caches while this runner waits for the kernel.
@@ -141,7 +135,7 @@ switch (action) {
       prepare.push(
         compile().then(() => {
           if (lane === 'core') return compile('-race');
-          if (lane === 'window') return compile('-tags', 'youyucheck');
+          if (lane === 'window' || (mac && lane === 'product')) return compile('-tags', 'youyucheck');
         })
       );
       if (mac) {
@@ -150,6 +144,8 @@ switch (action) {
       }
     }
     await Promise.all(prepare);
+    if ((lane === 'product' && (win || process.env.YOUYU_FULL_CHECK === 'true')) || (mac && lane === 'window'))
+      go('test', '-c', '-o', productBinary, ...(mac ? macTestFlags : []), '.');
     if (lane === 'core' && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'race=passed\n');
     break;
   }

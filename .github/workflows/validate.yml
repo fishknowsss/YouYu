@@ -300,7 +300,7 @@ jobs:
           key: ${{ steps.runtime.outputs.cache-primary-key }}
       - name: Prepare independent native inputs
         id: prepare
-        if: matrix.lane == 'core' || (runner.os == 'Windows' && matrix.lane == 'product') || (inputs.cold && matrix.lane != 'runtime')
+        if: matrix.lane == 'core' || matrix.lane == 'product' || (runner.os == 'macOS' && matrix.lane == 'window') || (inputs.cold && matrix.lane != 'runtime')
         run: node scripts/desktop.mjs ci-prepare
       - name: Resolve this run's verified inputs
         id: shared
