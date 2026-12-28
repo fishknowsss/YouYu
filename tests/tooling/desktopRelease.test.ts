@@ -99,7 +99,15 @@ it('binds one Windows installer and one Mac app to a single release and keeps v1
     });
     expect(result).toEqual({ version, assetCount: 7, manifestAssetCount: 6 });
     for (const v of ['1.8.5', '1.8.6', '1.8.7']) await mkdir(join(archiveRoot, v), { recursive: true });
-    const archived = await archiveRelease({ ...options, archiveRoot });
+    const feedsDirectory = join(root, 'docs/feeds');
+    const archived = await archiveRelease({ ...options, archiveRoot, feedsDirectory });
+    for (const file of ['latest-mac-arm64.json', 'latest-windows-x64.json']) {
+      expect(await readFile(join(feedsDirectory, file))).toEqual(await readFile(join(releaseDir, file)));
+    }
+    const personal = join(feedsDirectory, 'notes.txt');
+    await writeFile(personal, 'preserve');
+    await expect(archiveRelease({ ...options, archiveRoot, feedsDirectory })).rejects.toThrow('拒绝覆盖');
+    expect(await readFile(personal, 'utf8')).toBe('preserve');
     expect(archived.removedVersions).toEqual([]);
     expect((await readdir(archived.archiveDirectory)).sort()).toEqual(names);
     const extra = join(releaseDir, 'YouYu-2.0.0-x64-no.exe');
@@ -186,6 +194,7 @@ it('signs adjacent and direct patches independently and verifies both mirrors fo
     }
     await verifyReleaseSha256Manifest(options);
     const hits: string[] = [];
+    const descriptions: string[] = [];
     const wire = (url: string) => patches.find((data) => url.endsWith(sha(data) + '-' + data.length + '.yyd'))!;
     const assets = await Promise.all(
       (await readdir(root)).map(async (name) => ({
@@ -210,7 +219,10 @@ it('signs adjacent and direct patches independently and verifies both mirrors fo
         }),
         downloadGitHubApiFile: async (_, dest) =>
           writeFile(dest, JSON.stringify({ assets, tag_name: 'v' + version, draft: false, prerelease: false })),
-        downloadEdgeFile: async (url, dest) => copyFile(join(root, basename(new URL(url).pathname)), dest),
+        downloadEdgeFile: async (url, dest) => {
+          if (url.includes('/feeds/')) descriptions.push(url);
+          await copyFile(join(root, basename(new URL(url).pathname)), dest);
+        },
         verifyDeltaRange: async (url, _, expected) => {
           expect(url).toBe(hits.at(-1));
           expect(expected.equals(wire(url))).toBe(true);
@@ -223,6 +235,11 @@ it('signs adjacent and direct patches independently and verifies both mirrors fo
         }
       }
     });
+    expect(descriptions.sort()).toEqual(
+      ['https://youyu.fishknowsss.com', 'https://fishknowsss.github.io/YouYu']
+        .flatMap((host) => ['mac-arm64', 'windows-x64'].map((platform) => host + '/feeds/latest-' + platform + '.json'))
+        .sort()
+    );
     expect(hits).toEqual(
       patches.flatMap((part) =>
         ['https://youyu.fishknowsss.com', 'https://fishknowsss.github.io/YouYu'].map(

@@ -13,6 +13,7 @@ const repository = 'fishknowsss/YouYu';
 const apiBaseUrl = `https://api.github.com/repos/${repository}/releases`;
 const edgeMirrorBaseUrl = 'https://dl.fishknowsss.com';
 const edgeLatestFeeds = ['latest-windows-x64.json', 'latest-mac-arm64.json'];
+const sites = ['https://youyu.fishknowsss.com', 'https://fishknowsss.github.io/YouYu'];
 const defaultEdgeRetryIntervalMs = 5_000;
 const defaultEdgeRetryTimeoutMs = 75_000;
 const defaultSleep = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
@@ -394,13 +395,20 @@ export async function verifyRemoteRelease({
     // Publishing the seven release assets precedes the website rollout.
     if (site && !legacyRelease(version)) {
       for (const feed of edgeLatestFeeds) {
-        const { delta: legacy, deltas = [] } = JSON.parse(await readFile(join(remoteDirectory, feed), 'utf8'));
+        const description = await readFile(join(remoteDirectory, feed));
+        if (!archive) {
+          for (const [i, origin] of sites.entries()) {
+            const url = origin + '/feeds/' + feed;
+            const target = join(temporaryDirectory, i + '-' + feed);
+            await downloadEdge(url, target);
+            if (!description.equals(await readFile(target))) throw new Error('Signed feed mismatch: ' + url);
+            console.log('Verified signed feed', url, version);
+          }
+        }
+        const { delta: legacy, deltas = [] } = JSON.parse(description.toString('utf8'));
         for (const delta of legacy ? [legacy, ...deltas] : deltas) {
           const file = deltaFile(delta);
-          for (const [i, origin] of [
-            'https://youyu.fishknowsss.com',
-            'https://fishknowsss.github.io/YouYu'
-          ].entries()) {
+          for (const [i, origin] of sites.entries()) {
             const path = join(temporaryDirectory, i + '-' + file);
             await downloadAsset(origin + '/updates/' + file, path, delta.size);
             const bytes = await readFile(path);
