@@ -196,6 +196,7 @@ func TestLegacyResidue(t *testing.T) {
 	}
 	recent := extract(filepath.Join(src, "new-app"), "2.4.11")
 	early := extract(filepath.Join(src, "earlier-app"), "2.4.9")
+	t.Run("isolated-policy", func(t *testing.T) { testHistoricalPolicy(t, early, old, recent) })
 	paths := map[string]string{}
 	contents := map[string]string{}
 	var labels []string
@@ -241,7 +242,9 @@ func TestLegacyResidue(t *testing.T) {
 	past := time.Now().Add(-time.Hour)
 	must(os.Chtimes(tmp, past, past))
 	put("profile", filepath.Join(profile, "YouYu", "v2"), "personal-note.txt", canary)
-	link := put("outside", profile, "outside.exe", recent)
+	sameVolume, e := os.MkdirTemp(parent, "probe-")
+	must(e)
+	link := put("outside", sameVolume, "outside.exe", recent)
 	hard := filepath.Join(newDir(), "cleanup.exe")
 	must(os.Link(link, hard))
 	add("hard", hard, recent)
@@ -379,7 +382,19 @@ func TestLegacyResidue(t *testing.T) {
 	must(held.Close())
 	stopApp()
 	before := check("stopped")
-	restartWithSource(t, w.dir)
+	ordinary := exec.CommandContext(ctx, w.exe())
+	ordinary.Dir = parent
+	ordinary.Stderr = os.Stderr
+	must(ordinary.Start())
+	win := closeTarget{pid: uint32(ordinary.Process.Pid)}
+	wait("first visible main window", launchTimeout, func() bool {
+		must(windows.EnumWindows(findTestWindow, unsafe.Pointer(&win)))
+		return win.window != 0
+	})
+	time.Sleep(time.Second)
+	check("live-restart")
+	stopApp()
+	must(ordinary.Wait())
 	if check("restart") != before {
 		t.Fatal("unexpected change on ordinary launch")
 	}
@@ -405,11 +420,6 @@ func TestLegacyResidue(t *testing.T) {
 		}
 	}
 }
-func restartWithSource(t *testing.T, src string) {
-	t.Setenv("YOUYU_TEST_APP_DIR", src)
-	t.Run("ordinary-restart", TestWindowsStartupTray)
-}
-
 func driveRealUninstall(t *testing.T, cmd *exec.Cmd, mode string, staging func() []string) {
 	t.Helper()
 	runtime.LockOSThread()
