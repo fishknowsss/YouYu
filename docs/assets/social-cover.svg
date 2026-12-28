@@ -1,14 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <title>YouYu 网络随心，游刃有余</title>
+  <style>
+    @font-face { font-family: "YouYu Display"; src: url("youyu-display-v1.woff2") format("woff2"); font-weight: 700; }
+    @font-face { font-family: "YouYu Text"; src: url("youyu-text-v1.woff2") format("woff2"); font-weight: 400 760; }
+  </style>
   <rect width="1200" height="630" fill="#f4f1f9" />
-  <g font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" fill="#1e1829">
+  <g font-family="YouYu Text, -apple-system, BlinkMacSystemFont, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" fill="#1e1829">
     <image href="youyu-icon.png" x="66" y="62" width="68" height="68" />
     <text x="150" y="109" font-size="36" font-weight="650">YouYu</text>
-    <text x="72" y="175" font-size="21" font-weight="550" letter-spacing="0.6" fill="#6d3ec4">Your network. Effortlessly yours.</text>
-    <text x="70" y="248" font-size="46" font-weight="650">网络随心</text>
-    <text x="70" y="316" font-size="46" font-weight="650" fill="#6d3ec4">游刃有余</text>
-    <text x="72" y="384" font-size="22" fill="#5a4e6d">macOS 和 Windows 上的 Mihomo 客户端</text>
-    <text x="72" y="434" font-size="20" fill="#5a4e6d">查看应用走的线路，按网站或应用分流</text>
+    <g font-family="YouYu Display, PingFang SC, Microsoft YaHei, sans-serif" font-weight="700">
+      <text x="72" y="181" font-size="17" letter-spacing=".22">Your network. <tspan fill="#6d3ec4">Effortlessly yours.</tspan></text>
+      <text x="67" y="263" font-size="68" letter-spacing="2.38">网络随心</text>
+      <text x="70" y="341" font-size="68" letter-spacing="1.02" fill="#6d3ec4">游刃有余</text>
+    </g>
+    <text x="72" y="411" font-size="22" fill="#5a4e6d">适用于 macOS 和 Windows 的开源代理客户端</text>
+    <text x="72" y="451" font-size="20" fill="#5a4e6d">采用 MyGo 框架，内置定制版 Mihomo 内核。</text>
     <text x="72" y="556" font-size="18" fill="#5a4e6d">youyu.fishknowsss.com</text>
   </g>
   <rect x="596" y="108" width="556" height="398" rx="18" fill="#ffffff" stroke="#1e1829" stroke-opacity="0.1" />

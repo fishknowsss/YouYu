@@ -1,3 +1,18 @@
+/* YouYu Display and YouYu Text use subsets of YouYu Sans SC and Inter.
+   SIL OFL 1.1, see ../demo/THIRD_PARTY_NOTICES.txt and the embedded font notices. */
+@font-face {
+  font-family: 'YouYu Display';
+  src: url('youyu-display-v1.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'YouYu Text';
+  src: url('youyu-text-v1.woff2') format('woff2');
+  font-weight: 400 760;
+  font-display: swap;
+}
+
 :root {
   color-scheme: light dark;
   --bg: #f4f1f9;
@@ -24,8 +39,16 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --header-height: 68px;
   font-family:
-    -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'PingFang SC', 'Segoe UI Variable',
-    'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif;
+    'YouYu Text',
+    -apple-system,
+    BlinkMacSystemFont,
+    'PingFang SC',
+    'Microsoft YaHei UI',
+    'Microsoft YaHei',
+    'Noto Sans CJK SC',
+    system-ui,
+    sans-serif;
+  font-optical-sizing: auto;
   font-synthesis: none;
 }
 :root[data-theme='dark'] {
@@ -603,27 +626,90 @@ svg {
   gap: 5%;
 }
 .hero {
-  padding-block: clamp(64px, 7.5vw, 130px);
+  padding-block: clamp(60px, 6.5vw, 108px);
+}
+.hero-heading {
+  width: max-content;
+  font:
+    700 clamp(55px, 5vw, 66px)/1.14 'YouYu Display',
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  color: var(--ink);
 }
 .eyebrow {
-  font-size: 15px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.25em;
+  line-height: 1.35;
+  letter-spacing: 0.013em;
+  white-space: nowrap;
+}
+.hero-heading span {
+  color: var(--accent);
+}
+#hero-title {
+  margin-top: 0.22em;
+  font: inherit;
+  margin-left: -0.074em;
   letter-spacing: 0.035em;
-  color: var(--accent);
-  font-weight: 650;
-  margin-bottom: 16px;
 }
-h1 {
-  font-size: clamp(38px, 4.25vw, 60px);
-  line-height: 1.2;
-  letter-spacing: -0.04em;
-}
-h1 span {
-  color: var(--accent);
+#hero-title span {
+  margin-left: 0.046em;
+  letter-spacing: 0.015em;
 }
 .hero-summary {
-  max-width: 25em;
   font-size: 17px;
-  margin-top: 20px;
+  margin-top: 22px;
+}
+.hero-summary p {
+  line-height: 1.68;
+}
+.hero-summary p + p {
+  margin-top: 9px;
+}
+.framework-line {
+  display: block;
+  position: relative;
+}
+.framework-link {
+  border: 0;
+  padding: 0;
+  border-radius: 3px;
+  color: light-dark(#6b6575, #bab5c3);
+  background: transparent;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.25em;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in oklab, var(--muted) 68%, transparent);
+  transition:
+    color 150ms ease,
+    text-decoration-color 150ms ease;
+}
+.framework-link:is(:hover, :focus-visible, [aria-expanded='true']) {
+  color: var(--accent);
+  text-decoration-color: currentColor;
+}
+.framework-note {
+  z-index: 2;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(100%, 320px);
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-card);
+  background: var(--surface-solid);
+  color: var(--muted);
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.7;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .framework-note:not([hidden]) {
+    animation: arrive 170ms var(--ease-out);
+  }
 }
 .hero-preview,
 .tour-window,
@@ -654,7 +740,7 @@ h1 span {
   gap: 14px;
 }
 .hero-actions {
-  margin: 32px 0 14px;
+  margin: 26px 0 12px;
   gap: 10px;
 }
 html[data-platform='win'] .hero-actions [data-platform-cta='win'] {
@@ -1086,8 +1172,18 @@ li + li {
   gap: 20px;
   flex-wrap: wrap;
 }
-.site-footer span {
+.site-footer > div > span {
   margin-right: auto;
+}
+.sign-off {
+  margin-bottom: 24px;
+  font-size: 20px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.sign-off span {
+  color: var(--accent);
+  letter-spacing: -0.18em;
 }
 @media (max-width: 1110px) {
   .hero {
@@ -1125,8 +1221,13 @@ li + li {
     width: min(100%, 720px);
     margin: auto;
   }
-  h1 {
-    font-size: 44px;
+  .hero-heading {
+    margin-inline: auto;
+    font-size: 58px;
+  }
+  .framework-note {
+    inset-inline: 0;
+    margin-inline: auto;
   }
   .tour-heading {
     align-items: flex-start;
@@ -1150,6 +1251,7 @@ li + li {
     --header-height: 102px;
   }
   .site-header {
+    column-gap: 6px;
     flex-wrap: wrap;
     row-gap: 0;
     padding-top: 8px;
@@ -1175,11 +1277,24 @@ li + li {
   .page-width {
     width: 91%;
   }
-  h1 {
-    font-size: 36px;
+  .hero-heading {
+    font-size: clamp(49px, 13vw, 56px);
+  }
+  .hero {
+    padding-block: 32px;
+  }
+  .sign-off {
+    text-align: center;
+    font-size: 18px;
+    margin-bottom: 18px;
   }
   .hero-summary {
-    font-size: 16px;
+    margin-top: 18px;
+    font-size: clamp(14px, 3.85vw, 16px);
+  }
+  .hero-note {
+    font-size: 13px;
+    text-wrap: balance;
   }
   .hero-actions .button {
     flex-direction: column;
@@ -1227,11 +1342,13 @@ li + li {
   .pet-stage {
     min-height: 234px;
   }
-  .site-footer span {
+  .site-footer > div > span {
     width: 100%;
   }
   .site-footer > div {
-    gap: 14px;
+    justify-content: center;
+    gap: 10px 14px;
+    text-align: center;
   }
 }
 @media (max-width: 370px) {
@@ -1248,12 +1365,22 @@ li + li {
   .tour-scenes button {
     font-size: 12px;
   }
+  .header-actions {
+    gap: 6px;
+  }
+  .hero-summary {
+    font-size: clamp(13px, 4.02vw, 14px);
+  }
   .hero-actions {
-    grid-template-columns: 1fr;
+    gap: 8px;
   }
   .hero-actions .button {
-    flex-direction: row;
-    gap: 16px;
+    font-size: 14px;
+    padding-inline: 3px;
+  }
+  .site-footer > div {
+    gap: 8px;
+    font-size: 13px;
   }
 }
 @media (prefers-reduced-motion: no-preference) {

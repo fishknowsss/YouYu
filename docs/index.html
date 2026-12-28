@@ -6,7 +6,7 @@
     <title>YouYu | macOS 与 Windows 上的 Mihomo 代理客户端</title>
     <meta
       name="description"
-      content="YouYu 是基于 Mihomo 的跨平台开源代理客户端，支持 macOS 和 Windows。导入自己的订阅，切换节点、测试网站，查看每个应用走的线路。"
+      content="YouYu 是一款轻巧的跨平台开源网络代理客户端，支持 macOS 和 Windows。采用 MyGo 框架，内置定制版 Mihomo 内核。收起窗口后，代理照常运行，界面会自动释放内存。"
     />
     <meta name="robots" content="index, follow, max-image-preview:large" />
     <meta name="color-scheme" content="light dark" />
@@ -32,7 +32,8 @@
     <link rel="canonical" href="https://youyu.fishknowsss.com/" />
     <link rel="icon" type="image/png" href="assets/youyu-icon.png?v=896d0db20e" />
     <link rel="apple-touch-icon" href="assets/youyu-icon.png?v=896d0db20e" />
-    <link rel="stylesheet" href="assets/site.css?v=07008b77c0" />
+    <link rel="preload" href="assets/youyu-display-v1.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="assets/site.css?v=63900b24c0" />
 
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="zh_CN" />
@@ -40,15 +41,15 @@
     <meta property="og:title" content="YouYu | macOS 与 Windows 上的 Mihomo 代理客户端" />
     <meta
       property="og:description"
-      content="YouYu 是基于 Mihomo 的跨平台开源代理客户端，支持 macOS 和 Windows。导入自己的订阅，切换节点、测试网站，查看每个应用走的线路。"
+      content="YouYu 是一款轻巧的跨平台开源网络代理客户端，支持 macOS 和 Windows。采用 MyGo 框架，内置定制版 Mihomo 内核。收起窗口后，代理照常运行，界面会自动释放内存。"
     />
     <meta property="og:url" content="https://youyu.fishknowsss.com/" />
-    <meta property="og:image" content="https://youyu.fishknowsss.com/assets/social-cover.png?v=232107de0e" />
+    <meta property="og:image" content="https://youyu.fishknowsss.com/assets/social-cover.png?v=f1b6dd419b" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="YouYu 网络随心，游刃有余" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:image" content="https://youyu.fishknowsss.com/assets/social-cover.png?v=232107de0e" />
+    <meta name="twitter:image" content="https://youyu.fishknowsss.com/assets/social-cover.png?v=f1b6dd419b" />
     <meta name="twitter:image:alt" content="YouYu macOS 与 Windows Mihomo 桌面客户端" />
     <script type="application/ld+json">
       {
@@ -58,7 +59,7 @@
         "applicationCategory": "UtilitiesApplication",
         "operatingSystem": "macOS 14+ (Apple Silicon), Windows 10 / 11 x64",
         "softwareVersion": "2.4.13",
-        "description": "YouYu 是基于 Mihomo 的跨平台开源代理客户端，支持 macOS 和 Windows。导入自己的订阅，切换节点、测试网站，查看每个应用走的线路。",
+        "description": "YouYu 是一款轻巧的跨平台开源网络代理客户端，支持 macOS 和 Windows。采用 MyGo 框架，内置定制版 Mihomo 内核。收起窗口后，代理照常运行，界面会自动释放内存。",
         "url": "https://youyu.fishknowsss.com/",
         "downloadUrl": "https://youyu.fishknowsss.com/#download",
         "codeRepository": "https://github.com/fishknowsss/YouYu",
@@ -68,7 +69,7 @@
       }
     </script>
     <script src="assets/pages.js?v=2e95c9b4c1" defer></script>
-    <script src="assets/site.js?v=24d78ddff1" defer></script>
+    <script src="assets/site.js?v=bd38214e1a" defer></script>
     <script type="module" src="assets/showcase.js?v=25564765af"></script>
   </head>
   <body>
@@ -129,16 +130,35 @@
     <main id="top">
       <section class="hero screen-section page-width" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <p class="eyebrow" lang="en">Your network. Effortlessly yours.</p>
-          <h1 id="hero-title">网络随心<br /><span>游刃有余</span></h1>
-          <p class="hero-summary">
-            YouYu 是基于 Mihomo 的跨平台开源代理客户端，支持 macOS 和
-            Windows。导入自己的订阅，日常用简洁视图一键启停。切到专业视图，可以给节点测速、查看应用走的线路，按网站或应用分流。
-          </p>
+          <div class="hero-heading">
+            <p class="eyebrow" lang="en">Your network. <span>Effortlessly yours.</span></p>
+            <h1 id="hero-title">网络随心<br /><span>游刃有余</span></h1>
+          </div>
+          <div class="hero-summary">
+            <p>
+              YouYu 是一款跨平台开源网络代理客户端，<br />
+              <span class="framework-line"
+                ><button
+                  class="framework-link"
+                  type="button"
+                  aria-describedby="framework-note"
+                  aria-controls="framework-note"
+                  aria-expanded="false"
+                >
+                  采用 MyGo 框架</button
+                >，内置定制版 Mihomo 内核。<span class="framework-note" role="tooltip" id="framework-note" hidden
+                  >YouYu 从 Electron 换到了
+                  MyGo，用系统的网页组件显示界面，不用再打包一整套浏览器。收起主窗口后，界面会自动休眠，需要时再快速唤醒。</span
+                ></span
+              >
+            </p>
+            <p>界面轻巧而精致，交互细腻又直观。<br />简洁不简陋，专业不繁琐。</p>
+            <p>收起窗口，代理照常运行，内存占用更低。<br />还可以请一只小鱿鱼桌宠来陪你。</p>
+          </div>
           <div class="hero-actions">
             <a class="button" data-platform-cta="mac" href="https://dl.fishknowsss.com/v2.4.13/YouYu-2.4.13-arm64.dmg"
               ><svg aria-hidden="true"><use href="#mac" /></svg
-              ><span>下载 macOS 版<small>14 及以上　Apple Silicon</small></span></a
+              ><span>下载 macOS 版<small>14+　Apple 芯片</small></span></a
             >
             <a class="button windows" data-platform-cta="win" href="https://github.com/fishknowsss/YouYu/releases/download/v2.4.13/YouYu-2.4.13-x64.exe"
               ><svg aria-hidden="true"><use href="#win" /></svg
@@ -454,6 +474,7 @@
       </section>
     </main>
     <footer class="site-footer">
+      <p class="sign-off page-width">让网络代理更简单稳定<span>：）</span></p>
       <div class="page-width">
         <span>© Fishknowsss</span><a href="https://github.com/fishknowsss/YouYu/issues">反馈问题</a
         ><a href="https://github.com/fishknowsss/YouYu/security/policy">安全策略</a

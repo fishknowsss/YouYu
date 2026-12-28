@@ -6,6 +6,39 @@
       ? 'dark'
       : 'light';
 
+  const framework = document.querySelector('.framework-link');
+  const note = document.querySelector('#framework-note');
+  let pinned = false;
+  let leaveTimer;
+  function showNote(visible) {
+    clearTimeout(leaveTimer);
+    note.hidden = !visible;
+    framework.setAttribute('aria-expanded', String(visible));
+    if (!visible) pinned = false;
+  }
+  for (const target of [framework, note]) {
+    target.addEventListener('pointerenter', (event) => {
+      if (event.pointerType === 'mouse') showNote(true);
+    });
+    target.addEventListener('pointerleave', () => {
+      if (!pinned) leaveTimer = setTimeout(() => showNote(false), 130);
+    });
+  }
+  framework.addEventListener('click', () => {
+    pinned = !pinned;
+    showNote(pinned);
+  });
+  framework.addEventListener('focus', () => {
+    if (framework.matches(':focus-visible')) showNote(true);
+  });
+  framework.addEventListener('blur', () => showNote(false));
+  document.addEventListener('pointerdown', (event) => {
+    if (!note.hidden && !framework.contains(event.target) && !note.contains(event.target)) showNote(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !note.hidden) showNote(false);
+  });
+
   const screenshotsRev = document.querySelector('[data-screenshots-v]')?.dataset.screenshotsV || '';
   const screenshotUrl = (file) => `screenshots/mac/${file}${screenshotsRev ? `?v=${screenshotsRev}` : ''}`;
 
