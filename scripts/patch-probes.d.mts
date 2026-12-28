@@ -1,0 +1,15 @@
+import type { ExecFileOptionsWithBufferEncoding } from 'node:child_process';
+
+export function verifyPatchOrigins(options: {
+  directory: string;
+  names: string[];
+  rounds?: number;
+  expectedVersion?: string;
+  execute?: (
+    command: string,
+    args: string[],
+    options: ExecFileOptionsWithBufferEncoding
+  ) => Promise<{ stdout: Buffer; stderr: Buffer }>;
+  sleep?: (ms: number) => Promise<void>;
+  log?: (line: string) => void;
+}): Promise<void>;
