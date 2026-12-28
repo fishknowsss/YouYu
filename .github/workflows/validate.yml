@@ -247,8 +247,8 @@ jobs:
           # Only read installed files. Each test still starts with a new profile.
           $prefetch = Start-ThreadJob {
             $root = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application"
-            $resources = 'msedge.dll', 'msedgewebview2.exe', 'icudtl.dat', 'v8_context_snapshot.bin', 'resources.pak'
-            foreach ($file in Get-ChildItem "$root\*\*" -Include $resources -File -ErrorAction SilentlyContinue) {
+            $files = "$root\*\msedge.dll", "$root\*\msedgewebview2.exe", "$root\*\icudtl.dat", "$root\*\v8_context_snapshot.bin", "$root\*\resources.pak"
+            foreach ($file in Get-ChildItem -Path $files -File -ErrorAction SilentlyContinue) {
               $stream = $file.OpenRead()
               try { $stream.CopyTo([IO.Stream]::Null) } finally { $stream.Dispose() }
               Write-Output "Read $($file.Name) $($file.Length) bytes"

@@ -109,6 +109,9 @@ switch (action) {
     if (process.env.GITHUB_WORKFLOW !== 'Validate') throw new Error('仅支持 Validate');
     const lane = process.env.LANE;
     const prepare = [];
+    const cold = process.env.COLD === 'true';
+    // Go builds this tool on demand. Resolve it once before launching parallel test binaries.
+    const eventTool = () => go('tool', '-n', 'test2json');
     mkdirSync(join(native, '.cache'), { recursive: true });
     // Run clock-sensitive probes alone. The core job and this step share the same checkout.
     if (lane === 'core') {
@@ -124,7 +127,7 @@ switch (action) {
         goTest(['-race', './internal/delta'], ['TestContentRoundTrip', 'TestInstructionsCannotReadOutsideBase'])
       );
     }
-    if (process.env.COLD === 'true') {
+    if (cold) {
       // Prepare the actual compiler caches while this runner waits for the kernel.
       const compile = (...tags) =>
         promisify(execFile)('go', ['build', ...tags, './...'], {
@@ -134,7 +137,11 @@ switch (action) {
         });
       prepare.push(
         compile().then(() => {
-          if (lane === 'core') return compile('-race');
+          if (lane === 'core') {
+            const race = compile('-race');
+            eventTool();
+            return race;
+          }
           if (lane === 'window' || (mac && lane === 'product')) return compile('-tags', 'youyucheck');
         })
       );
@@ -149,8 +156,7 @@ switch (action) {
     const installTest = win && lane === 'dist';
     if (productTest || installTest)
       go('test', '-c', '-o', productBinary, ...(mac ? macTestFlags : []), installTest ? './internal/install' : '.');
-    // Go builds this tool on demand. Resolve it once before launching parallel test binaries.
-    if (productTest || installTest || lane === 'core') go('tool', '-n', 'test2json');
+    if (productTest || installTest || (lane === 'core' && !cold)) eventTool();
     if (lane === 'core' && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'race=passed\n');
     break;
   }
