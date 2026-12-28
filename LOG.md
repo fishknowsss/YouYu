@@ -2,6 +2,10 @@
 
 > 仅保留最近版本记录（2.4.11 及以后）。[2.4.10](docs/archive/LOG-2.4.10.md) 已归档。[2.4.9](docs/archive/LOG-2.4.9.md) 已归档。[2.4.8](docs/archive/LOG-2.4.8.md) 已归档。[2.4.7](docs/archive/LOG-2.4.7.md) 已归档。[2.4.6](docs/archive/LOG-2.4.6.md) 已归档。[2.4.5](docs/archive/LOG-2.4.5.md) 已归档。[2.4.3](docs/archive/LOG-2.4.3.md) 已归档。[2.4.2](docs/archive/LOG-2.4.2.md) 已归档。[2.4.1](docs/archive/LOG-2.4.1.md) 已归档。[2.4.0](docs/archive/LOG-2.4.0.md) 已归档。[2.3.10](docs/archive/LOG-2.3.10.md) 已归档。[2.3.9](docs/archive/LOG-2.3.9.md) 已归档。[2.3.8](docs/archive/LOG-2.3.8.md) 已归档。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-28，双端 CI 调度优化
+
+- 桌面前端按系统各构建一次，在同一次 Validate 内按运行、尝试、提交、平台和内容摘要复用。正式发版仍独立构建。长回环恢复测试与其余 Go 竞态测试并行，本机对照两种调度下 629 项结果相同。Windows 安装包最多使用四个压缩线程，保留原压缩级别、窗口与校验，增加逐字节解压回读。
+
 # 2026-12-28，发布流程调整，正式版本保持 2.4.13
 
 - 发布记录与 Cloudflare 请求、Worker 版本交叉核对。11:23:57 公开新版，11:32:20 Pages 才完成补丁部署。11:33:36 东京 NRT 的旧部署 e7f78c7a 返回 Mac 补丁 404，同节点 11:33:30 与 11:33:37 的新部署 d4ce785c 均返回 200。客户端已通过备用源和重新选源恢复。

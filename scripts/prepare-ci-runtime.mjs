@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { buildPlatform } from '../native/mygo/product/platform-build.mjs';
-import { buildDesktopWeb } from '../native/mygo/product/runtime.mjs';
+import { prepareRenderer } from '../native/mygo/product/runtime.mjs';
 
 // Compile independent inputs while this platform's runtime job builds the core.
 async function prepare(lane) {
@@ -13,7 +13,6 @@ async function prepare(lane) {
   const compile = (...args) => promisify(execFile)('go', ['-C', 'native/mygo', ...args, './...']);
   try {
     const results = await Promise.allSettled([
-      buildDesktopWeb(dir, false, lane === 'dist'),
       (async () => {
         await compile('build');
         if (lane === 'core') await compile('test', '-c', '-race', '-o', dir);
@@ -29,10 +28,31 @@ async function prepare(lane) {
   }
 }
 
-const { GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_OUTPUT, CORE_ARTIFACT, GH_TOKEN } = process.env;
+const {
+  GITHUB_REPOSITORY,
+  GITHUB_RUN_ID,
+  GITHUB_RUN_ATTEMPT,
+  GITHUB_OUTPUT,
+  CORE_ARTIFACT,
+  WEB_ARTIFACT,
+  GH_TOKEN,
+  LANE
+} = process.env;
 delete process.env.GH_TOKEN;
-if (!CORE_ARTIFACT || !GITHUB_RUN_ID || !GH_TOKEN) throw new Error('缺少当前运行的内核信息');
-await prepare(process.argv[2]);
+
+if (process.argv[2] === '--web') {
+  if (!WEB_ARTIFACT || LANE !== 'window') throw new Error('此任务不构建前端');
+  await prepareRenderer();
+  process.exit(0);
+}
+
+const pending = new Map();
+if (LANE !== 'window') pending.set(WEB_ARTIFACT, 'window');
+if (process.env.RUNTIME_HIT !== 'true') {
+  pending.set(CORE_ARTIFACT, 'runtime');
+  await prepare(LANE);
+}
+if (!WEB_ARTIFACT || !CORE_ARTIFACT || !GITHUB_RUN_ID || !GH_TOKEN) throw new Error('缺少当前运行的产物信息');
 
 const run = `repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}`;
 const api = (path) =>
@@ -43,27 +63,32 @@ const api = (path) =>
       timeout: 30_000
     })
   );
-for (let poll = 0; poll < 90; poll++) {
-  const { artifacts } = api('/artifacts?name=' + encodeURIComponent(CORE_ARTIFACT));
-  if (artifacts.length) {
-    const [item] = artifacts;
+const deadline = Date.now() + 720_000;
+for (let poll = 0; pending.size; poll++) {
+  const { artifacts } = api('/artifacts?per_page=100');
+  for (const [name, lane] of pending) {
+    const matches = artifacts.filter((item) => item.name === name);
+    if (!matches.length) continue;
+    const [item] = matches;
     if (
-      artifacts.length !== 1 ||
-      item.name !== CORE_ARTIFACT ||
+      matches.length !== 1 ||
       item.expired ||
       !Number.isSafeInteger(item.id) ||
       !/^sha256:[0-9a-f]{64}$/.test(item.digest)
     )
-      throw new Error('内核产物身份或摘要不符');
-    appendFileSync(GITHUB_OUTPUT, 'artifact=' + item.id + '\n');
-    console.log('Verified runtime artifact', item.id, item.name, item.digest);
-    process.exit(0);
+      throw new Error('产物身份或摘要不符 ' + name);
+    appendFileSync(GITHUB_OUTPUT, lane + '=' + item.id + '\n');
+    console.log('Verified ' + lane + ' artifact', item.id, item.name, item.digest);
+    pending.delete(name);
   }
+  if (!pending.size) break;
+  if (Date.now() >= deadline) throw new Error('等待构建产物超时 ' + [...pending.keys()]);
   if (poll % 5 === 0) {
-    const { jobs } = api('/attempts/' + process.env.GITHUB_RUN_ATTEMPT + '/jobs');
-    const producer = jobs.find((job) => job.name === process.env.RUNTIME_JOB);
-    if (producer?.conclusion && producer.conclusion !== 'success') break;
+    const { jobs } = api('/attempts/' + GITHUB_RUN_ATTEMPT + '/jobs');
+    for (const lane of pending.values()) {
+      const producer = jobs.find((job) => job.name === `desktop (${process.env.CI_OS}, ${lane})`);
+      if (producer?.conclusion && producer.conclusion !== 'success') throw new Error('构建任务失败 ' + producer.name);
+    }
   }
-  await sleep(8000);
+  await sleep(poll < 5 ? 2000 : 6000);
 }
-throw new Error('未收到本次运行的已校验内核，请查看对应平台的 runtime 任务');

@@ -119,13 +119,15 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-15]
-        lane: [runtime, core, dist, product, window]
+        lane: [runtime, window, core, dist, product]
     name: desktop (${{ matrix.os }}, ${{ matrix.lane }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
       GOTOOLCHAIN: local
       LANE: ${{ matrix.lane }}
+      CI_OS: ${{ matrix.os }}
+      WEB_ARTIFACT: renderer-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ matrix.os }}
       CORE_ARTIFACT: mihomo-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ matrix.os }}
       GOTELEMETRY: 'off'
       GOFLAGS: -trimpath -count=1
@@ -136,7 +138,22 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-          cache: ${{ !inputs.cold && matrix.lane != 'runtime' && 'npm' || '' }}
+          cache: ${{ !inputs.cold && matrix.lane == 'window' && 'npm' || '' }}
+      - name: Build the platform renderer once
+        if: &renderer matrix.lane == 'window'
+        shell: bash
+        run: |
+          npm ci --prefer-offline --no-audit --no-fund ${{ runner.os == 'Windows' && '--foreground-scripts' || '' }}
+          node scripts/prepare-ci-runtime.mjs --web
+      - name: Share the typed renderer with this run
+        if: *renderer
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ${{ env.WEB_ARTIFACT }}
+          path: native/mygo/.cache/ci-renderer
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         id: go
         with:
@@ -154,13 +171,8 @@ jobs:
             ~/AppData/Local/go-build
             ~/go/pkg/mod/cache/download
           key: win-go-v1-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.lane == 'runtime' && 'runtime' || matrix.lane == 'core' && 'race' || 'desktop' }}-${{ hashFiles('native/mygo/go.mod', 'native/mygo/go.sum', matrix.lane == 'runtime' && 'resources/mihomo/deps/**' || 'native/mygo/go.sum') }}
-      - name: Install dependencies
+      - run: go -C native/mygo mod download
         shell: bash
-        run: |
-          go -C native/mygo mod download &
-          modules=$!
-          if [[ "$LANE" != runtime ]]; then npm ci --prefer-offline --no-audit --no-fund ${{ runner.os == 'Windows' && '--foreground-scripts' || '' }}; fi
-          wait "$modules"
       - name: Restore validated Mihomo runtime
         id: runtime
         if: ${{ !inputs.cold }}
@@ -186,19 +198,27 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
-      - name: Compile independent inputs and locate the current runtime
-        if: matrix.lane != 'runtime' && steps.runtime.outputs.cache-hit != 'true'
+      - name: Prepare native inputs and locate this run's artifacts
+        if: matrix.lane != 'runtime' && (matrix.lane != 'window' || steps.runtime.outputs.cache-hit != 'true')
         id: shared
         env:
           GH_TOKEN: ${{ github.token }}
-          RUNTIME_JOB: desktop (${{ matrix.os }}, runtime)
-        run: node scripts/prepare-ci-runtime.mjs ${{ matrix.lane }}
+          RUNTIME_HIT: ${{ steps.runtime.outputs.cache-hit }}
+        run: node scripts/prepare-ci-runtime.mjs
       - name: Download the verified platform runtime
-        if: steps.shared.outputs.artifact != ''
+        if: steps.shared.outputs.runtime != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          artifact-ids: ${{ steps.shared.outputs.artifact }}
+          artifact-ids: ${{ steps.shared.outputs.runtime }}
           path: native/mygo/.cache/runtime
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Download the verified platform renderer
+        if: steps.shared.outputs.window != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ steps.shared.outputs.window }}
+          path: native/mygo/.cache/ci-renderer
           merge-multiple: true
           digest-mismatch: error
       - name: Vet, preflight and validate Mihomo

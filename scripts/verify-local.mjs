@@ -111,7 +111,7 @@ const desktop = (action, extra) => () =>
   runTask(action, process.execPath, ['scripts/desktop.mjs', action], { env: extra });
 if (ciCore) {
   const built = { YOUYU_USE_BUILT: '1', YOUYU_TEST_VERBOSE: '1' };
-  taskFactories.push(desktop('ci-race', built), desktop('payload'));
+  taskFactories.push(desktop('ci-recovery', built), desktop('ci-race', built), desktop('payload'));
   if (win) {
     taskFactories.push(() =>
       runTask(
@@ -223,6 +223,12 @@ if (ciCore) {
 
 const results = await runPool(taskFactories, ci);
 const totalMs = performance.now() - startedAll;
+if (
+  ciCore &&
+  results.every((item) => item.ok) &&
+  !results.some((item) => item.name === 'ci-recovery' && item.output.includes('--- PASS: TestLiveReleaseRecovery ('))
+)
+  throw new Error('缺少独立回环恢复竞态测试的通过记录');
 
 for (const item of results.sort((a, b) => b.ms - a.ms)) {
   if (item.ok && (ciCore || ciDist || corePreflight)) console.log(item.output.trim());

@@ -149,6 +149,24 @@ function desktopWebCacheKey() {
   ).slice(0, 24);
 }
 
+const ciRenderer = join(here, '.cache/ci-renderer');
+const rendererReceipt = join(ciRenderer, 'receipt.json');
+
+export async function prepareRenderer() {
+  mkdirSync(join(here, '.cache'), { recursive: true });
+  mkdirSync(ciRenderer);
+  await compileWeb(ciRenderer, false, false);
+  const receipt = rendererIdentity();
+  writeFileSync(rendererReceipt, JSON.stringify(receipt), { flag: 'wx' });
+  console.log('Built renderer', receipt.artifact, receipt.sha256);
+}
+
+function rendererIdentity() {
+  const web = join(ciRenderer, 'web');
+  if (!statSync(join(web, 'index.html')).isFile()) throw new Error('缺少桌面前端入口');
+  return { artifact: process.env.WEB_ARTIFACT, sha256: hashPaths(desktopWebCacheKey(), [web]) };
+}
+
 export async function buildDesktopWeb(resources, verify, release) {
   const dest = join(resources, 'web');
   // Only Validate guarantees that the sibling build came from this checkout.
@@ -157,7 +175,20 @@ export async function buildDesktopWeb(resources, verify, release) {
     cpSync(built, dest, { recursive: true, errorOnExist: true, force: false });
     return;
   }
-  const useCache = allowLocalBuildCache(release);
+  if (process.env.GITHUB_WORKFLOW === 'Validate' && process.env.GITHUB_ACTIONS === 'true') {
+    const expected = rendererIdentity();
+    const receipt = JSON.parse(readFileSync(rendererReceipt, 'utf8'));
+    if (!expected.artifact || receipt.artifact !== expected.artifact || receipt.sha256 !== expected.sha256)
+      throw new Error('桌面前端与当前运行、平台或源码不一致');
+    console.log('Verified renderer', expected.artifact, expected.sha256);
+    cpSync(join(ciRenderer, 'web'), dest, { recursive: true, errorOnExist: true, force: false });
+    return;
+  }
+  return compileWeb(resources, release, allowLocalBuildCache(release));
+}
+
+async function compileWeb(resources, release, useCache) {
+  const dest = join(resources, 'web');
   const cachedDir = useCache ? join(buildCacheDir(), 'web-' + desktopWebCacheKey()) : '';
   if (useCache && existsSync(join(cachedDir, 'index.html'))) {
     rmSync(dest, { recursive: true, force: true });

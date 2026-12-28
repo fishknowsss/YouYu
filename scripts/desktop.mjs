@@ -174,13 +174,15 @@ switch (action) {
     go('test', '-v', '-count=1', './internal/bundle');
     break;
   }
+  case 'ci-recovery':
   case 'ci-race':
   case 'ci-tagged':
   case 'test':
   case 'race':
   case 'coverage':
   case 'product': {
-    const split = action === 'ci-race' || action === 'ci-tagged';
+    const ciRace = action === 'ci-race' || action === 'ci-recovery';
+    const split = ciRace || action === 'ci-tagged';
     if (split && !(built && process.env.GITHUB_WORKFLOW === 'Validate')) throw new Error('需要本次 Validate 构建');
     if ((action === 'product' && !built) || action === 'race') build();
     const race = action === 'race' || split;
@@ -231,9 +233,9 @@ switch (action) {
       mkdirSync(join(root, 'coverage'), { recursive: true });
       opts.push('-coverprofile=' + join(root, 'coverage/desktop.out'));
     }
-    // Schedule the long loopback suite first. Go deduplicates packages
-    // matched by both the explicit path and the complete package pattern.
-    if (action === 'ci-race') go(...opts, './internal/biz', './...');
+    // Both complementary shards cover the same package set, including future packages.
+    if (ciRace)
+      go(...opts, action === 'ci-recovery' ? '-run' : '-skip', '^TestLiveReleaseRecovery$', './internal/biz', './...');
     else if (action !== 'ci-tagged') go(...opts, './...');
     if (action === 'test' || action === 'race' || action === 'ci-tagged') {
       const { testPackages, buildOnlyPackages } = findYouyuCheckPackages();
