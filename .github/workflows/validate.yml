@@ -141,12 +141,19 @@ jobs:
       GO_VERSION: '1.27.5'
     steps:
       - *checkout
-      - name: Check preinstalled tools for the clean Windows kernel
+      - name: Use isolated scratch space and pinned tools for clean Windows builds
         id: tools
-        if: inputs.cold && runner.os == 'Windows' && matrix.lane == 'runtime'
+        if: inputs.cold && runner.os == 'Windows'
         shell: pwsh
         run: |
-          if ((node -p "process.versions.node.split('.')[0]") -eq '24') { 'node=true' >> $env:GITHUB_OUTPUT }
+          "GOCACHE=$env:RUNNER_TEMP/go-build" >> $env:GITHUB_ENV
+          "GOMODCACHE=$env:RUNNER_TEMP/go-mod" >> $env:GITHUB_ENV
+          $node = Get-ChildItem "$env:RUNNER_TOOL_CACHE/node/24.*/x64/node.exe" -File -ErrorAction SilentlyContinue |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
+          if ($node -and (& $node.FullName -p "process.versions.node.split('.')[0]") -eq '24') {
+            $node.DirectoryName >> $env:GITHUB_PATH
+            'node=true' >> $env:GITHUB_OUTPUT
+          }
           $go = Join-Path $env:RUNNER_TOOL_CACHE "go/$env:GO_VERSION/x64"
           $exe = Join-Path $go 'bin/go.exe'
           if ((Test-Path $exe) -and (& $exe version) -eq "go version go$env:GO_VERSION windows/amd64") {
