@@ -28,14 +28,17 @@ var desktopUpdateHistory update.RouteHistory
 var errWaitingForProxy = errors.New("等待连接代理后再检查更新")
 
 var updates struct {
-	op      sync.Mutex
-	mu      sync.Mutex
-	state   desktopUpdateState
-	cancel  context.CancelFunc
-	strict  bool
-	offer   *update.Offer
-	pending *install.Pending
-	file    *update.File
+	op             sync.Mutex
+	mu             sync.Mutex
+	state          desktopUpdateState
+	cancel         context.CancelFunc
+	background     context.CancelFunc
+	backgroundDone chan struct{}
+	strict         bool
+	offer          *update.Offer
+	withdrawn      string
+	pending        *install.Pending
+	file           *update.File
 }
 
 func updateState() desktopUpdateState {
@@ -101,34 +104,6 @@ func finishDesktopMount(ok bool) {
 	startUpdateScheduler()
 }
 
-func startUpdateScheduler() {
-	if updatePublicKey == "" {
-		return
-	}
-	updateSchedule.Do(func() {
-		go func() {
-			timer := time.NewTimer(30 * time.Second)
-			defer timer.Stop()
-			for {
-				select {
-				case <-desktop.stop:
-					return
-				case now := <-timer.C:
-					st := updateState()
-					last, _ := time.Parse(time.RFC3339, st.CheckedAt)
-					if now.Sub(last) >= 24*time.Hour {
-						if errors.Is(checkOrInstall(context.Background(), false, true), errWaitingForProxy) {
-							timer.Reset(15 * time.Minute)
-							continue
-						}
-					}
-					timer.Reset(24 * time.Hour)
-				}
-			}
-		}()
-	})
-}
-
 type updateClient interface {
 	CanResume(update.Offer) bool
 	Check(ctx context.Context, current string) (*update.Offer, error)
@@ -189,6 +164,7 @@ func beginUpdateTask(parent context.Context, timeout time.Duration) (context.Con
 
 func updatePolicyChanged(only bool) {
 	if !only {
+		updateChecks.proxyReleased()
 		return
 	}
 	updates.mu.Lock()
@@ -213,20 +189,68 @@ func updateTaskClient(ctx context.Context, engine *biz.Service) (updateClient, e
 	}
 	if only {
 		if err := engine.CheckUpdateProxy(); err != nil {
-			return nil, err
+			return nil, proxyNotReady{err}
 		}
 	}
 	return newUpdateClient(updatePublicKey, biz.UpdateChannel(), engine, only), nil
 }
 
-func checkOrInstall(ctx context.Context, apply, background bool) error {
+type proxyNotReady struct{ error }
+
+func (proxyNotReady) Unwrap() error { return errWaitingForProxy }
+
+// Only an automatic check can yield to a user request. Never interrupt staging
+// or download, and never start a second foreground operation.
+func claimUpdate(ctx context.Context, background bool) (context.Context, bool) {
+	updates.mu.Lock()
 	if !updates.op.TryLock() {
-		return nil
+		if background || updates.background == nil {
+			updates.mu.Unlock()
+			return ctx, false
+		}
+		updates.background()
+		done := updates.backgroundDone
+		updates.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx, false
+		case <-done:
+			return ctx, updates.op.TryLock()
+		}
+	}
+	if background {
+		updateChecks.mu.Lock()
+		sleeping := updateChecks.sleeping
+		updateChecks.mu.Unlock()
+		if sleeping {
+			updates.op.Unlock()
+			updates.mu.Unlock()
+			return ctx, false
+		}
+		ctx, updates.background = context.WithCancel(ctx)
+		updates.backgroundDone = make(chan struct{})
+	}
+	updates.mu.Unlock()
+	return ctx, true
+}
+
+func checkOrInstall(ctx context.Context, apply, background bool) error {
+	ctx, ok := claimUpdate(ctx, background)
+	if !ok {
+		return ctx.Err()
 	}
 	handOff := false
 	defer func() {
 		if !handOff {
+			updates.mu.Lock()
 			updates.op.Unlock()
+			if background {
+				updates.background()
+				updates.background = nil
+				close(updates.backgroundDone)
+				updates.backgroundDone = nil
+			}
+			updates.mu.Unlock()
 		}
 	}()
 	if core.quitPending.Load() || service.closing.Load() || updates.pending != nil {
@@ -270,9 +294,16 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 		}
 		defer finish()
 
+		stage := "手动检查"
+		if background {
+			stage = "后台检查"
+		}
+		started := time.Now()
+		trace := engine.BeginUpdateCheck(stage)
 		client, err := updateTaskClient(checkCtx, engine)
 		if err != nil {
-			if background {
+			recordCheck(checkCtx, started, trace, err)
+			if background && errors.Is(err, errWaitingForProxy) {
 				return errWaitingForProxy
 			}
 			return fail(err.Error())
@@ -283,8 +314,23 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 		if !background {
 			setUpdate(state)
 		}
-		offer, err := client.Check(checkCtx, productVersion)
+		minimum := updates.withdrawn
+		if updates.offer != nil {
+			minimum = updates.offer.Release().Version
+		}
+		offer, err := checkVersion(checkCtx, client, minimum, trace)
+		if err == nil && offer != nil {
+			state.CanResume = client.CanResume(*offer)
+			err = checkCtx.Err()
+		}
+		recordCheck(checkCtx, started, trace, err)
 		if err != nil {
+			if withdrawUpdate(err, minimum) {
+				state.Status = "not-available"
+				state.Message = "该更新已撤回"
+				setUpdate(state)
+				return nil
+			}
 			if errors.Is(err, context.DeadlineExceeded) {
 				return fail("检查更新超时，请稍后重试")
 			}
@@ -298,9 +344,9 @@ func checkOrInstall(ctx context.Context, apply, background bool) error {
 			state.Status = "not-available"
 			state.Message = "已是最新版本"
 		} else {
+			updates.withdrawn = ""
 			state.Status = "available"
 			state.AvailableVersion = offer.Release().Version
-			state.CanResume = client.CanResume(*offer)
 		}
 		setUpdate(state)
 		return nil
@@ -403,24 +449,37 @@ func runInstallUpdate(ctx context.Context, finish func(), client updateClient, o
 		if err != nil {
 			return nil, err
 		}
-		latest, err := client.Check(ctx, productVersion)
+		service.mu.Lock()
+		engine := service.engine
+		service.mu.Unlock()
+		trace := engine.BeginUpdateCheck("安装前复核")
+		latest, err := confirmUpdateVersion(ctx, client, r.Version, trace)
 		if err == nil && latest != nil && ctx.Err() == nil {
 			fresh := latest.Release()
 			// The signed identity binds version, target, URL, size and digest.
 			if fresh.Signature == r.Signature && fresh.TunnelSignature == r.TunnelSignature &&
 				fresh.TunnelHost == r.TunnelHost && fresh.TunnelHelper == r.TunnelHelper &&
 				(file.Content == nil || slices.Contains(fresh.Deltas, *file.Content)) {
+				trace.Finish(nil, 0)
 				return file, nil
 			}
 		}
 		_ = file.Remove()
 		if ctx.Err() != nil {
+			trace.Finish(ctx.Err(), 0)
 			return nil, ctx.Err()
 		}
 		if err != nil {
+			trace.Finish(err, 0)
+			if withdrawUpdate(err, r.Version) {
+				state = desktopUpdateState{CheckedAt: state.CheckedAt}
+				return nil, errors.New("该更新已撤回")
+			}
 			return nil, errors.New("无法确认最新版本，请稍后重试")
 		}
-		return nil, errors.New("可用版本已变化，请重新检查更新")
+		err = errors.New("可用版本已变化，请重新检查更新")
+		trace.Finish(err, 0)
+		return nil, err
 	}
 	file, err := download(offer)
 	if err != nil {
@@ -466,7 +525,11 @@ func runInstallUpdate(ctx context.Context, finish func(), client updateClient, o
 		fail(msg)
 		return
 	}
-	if err = prepareUpdateFn(ctx, r.Version); err != nil {
+	err = ctx.Err()
+	if err == nil {
+		err = prepareUpdateFn(ctx, r.Version)
+	}
+	if err != nil {
 		worker.Abort()
 		_ = file.Remove()
 		if core.quitPending.Load() || service.closing.Load() {
@@ -516,4 +579,76 @@ func closeForExit() error {
 		core.relaunch.Store(true)
 	}
 	return nil
+}
+
+func checkVersion(ctx context.Context, client updateClient, minimum string, trace *biz.UpdateCheckTrace) (*update.Offer, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if guarded, ok := client.(interface{ RejectWithdrawn(string) *update.Client }); ok && updates.withdrawn != "" {
+		guarded.RejectWithdrawn(updates.withdrawn)
+	}
+	if observed, ok := client.(interface {
+		WithCheckObserver(func(string)) *update.Client
+	}); ok {
+		observed.WithCheckObserver(trace.Step)
+	}
+	var offer *update.Offer
+	var err error
+	if checked, ok := client.(interface {
+		CheckAtLeast(context.Context, string, string) (*update.Offer, error)
+	}); ok && minimum != "" {
+		offer, err = checked.CheckAtLeast(ctx, productVersion, minimum)
+	} else {
+		offer, err = client.Check(ctx, productVersion)
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return offer, err
+}
+
+func recordCheck(ctx context.Context, started time.Time, trace *biz.UpdateCheckTrace, err error) {
+	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
+		trace.Finish(context.Canceled, 0)
+		return
+	}
+	delay := updateChecks.complete(started, err)
+	trace.Finish(err, delay)
+}
+
+// Keep the verified file private during one bounded recovery attempt. Never
+// retry canceled checks, a changed or withdrawn release, or a signature error.
+func confirmUpdateVersion(parent context.Context, client updateClient, minimum string, trace *biz.UpdateCheckTrace) (*update.Offer, error) {
+	ctx, stop := context.WithTimeout(parent, 30*time.Second)
+	defer stop()
+	latest, err := checkVersion(ctx, client, minimum, trace)
+	var transient interface{ RetryBeforeInstall() bool }
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if !errors.As(err, &transient) || !transient.RetryBeforeInstall() {
+		return latest, err
+	}
+	recovery, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	trace.Step("网络暂时不可用，保留已下载文件并重试")
+	select {
+	case <-recovery.Done():
+		return nil, recovery.Err()
+	case <-time.After(1500 * time.Millisecond):
+		return checkVersion(recovery, client, minimum, trace)
+	}
+}
+
+// A lagging cache cannot revive an authoritative withdrawal in this process.
+// The client accepts the same version again only from the release channel.
+func withdrawUpdate(err error, version string) bool {
+	var withdrawn interface{ Withdrawn() bool }
+	if !errors.As(err, &withdrawn) || !withdrawn.Withdrawn() {
+		return false
+	}
+	updates.offer = nil
+	updates.withdrawn = version
+	return true
 }

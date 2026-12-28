@@ -91,6 +91,8 @@ func signTestOffer(t *testing.T, priv ed25519.PrivateKey, version string, size i
 
 func resetUpdatesTestState(t *testing.T) {
 	t.Helper()
+	origChecks := updateChecks
+	updateChecks = newUpdateSchedule()
 	origKey := updatePublicKey
 	origVersion := productVersion
 	origClient := newUpdateClient
@@ -109,6 +111,7 @@ func resetUpdatesTestState(t *testing.T) {
 	updates.state = desktopUpdateState{}
 	updates.cancel = nil
 	updates.offer = nil
+	updates.withdrawn = ""
 	updates.pending = nil
 	updates.file = nil
 	updates.mu.Unlock()
@@ -126,10 +129,12 @@ func resetUpdatesTestState(t *testing.T) {
 		updates.state = desktopUpdateState{}
 		updates.cancel = nil
 		updates.offer = nil
+		updates.withdrawn = ""
 		updates.pending = nil
 		updates.file = nil
 		updates.op.Unlock()
 
+		updateChecks = origChecks
 		updatePublicKey = origKey
 		productVersion = origVersion
 		newUpdateClient = origClient
