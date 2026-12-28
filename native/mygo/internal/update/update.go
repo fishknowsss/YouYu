@@ -14,7 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"sync"
+	"strings"
 	"time"
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
@@ -26,7 +26,7 @@ const (
 
 	defaultDialTimeout           = 8 * time.Second
 	defaultCheckTotalTimeout     = 20 * time.Second
-	defaultMirrorCheckTimeout    = 5 * time.Second
+	defaultMirrorCheckTimeout    = 12 * time.Second
 	defaultProxyCheckTimeout     = 6 * time.Second
 	defaultMirrorDownloadTimeout = 15 * time.Second
 	defaultProxyDownloadTimeout  = 8 * time.Second
@@ -99,6 +99,8 @@ type Client struct {
 	history                         *RouteHistory
 	generation                      uint64
 	checkTimeout                    time.Duration
+	observeCheck                    func(string)
+	withdrawn                       string
 	mirrorCheckTimeout              time.Duration
 	proxyCheckTimeout               time.Duration
 	mirrorDownloadTimeout           time.Duration
@@ -148,7 +150,16 @@ func (c *Client) WithProxy(only bool, dial func(context.Context, string, string)
 	c.http, c.direct = nil, nil
 	if dial != nil {
 		tr := newTransport(nil)
-		tr.DialContext = dial
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := dial(ctx, network, addr)
+			if err != nil && ctx.Err() == nil {
+				var networkErr net.Error
+				if !errors.As(err, &networkErr) {
+					return nil, errProxyDial
+				}
+			}
+			return conn, err
+		}
 		c.http = &http.Client{Transport: tr, CheckRedirect: redirect}
 		if !only {
 			c.direct = &http.Client{Transport: newTransport(nil), CheckRedirect: redirect}
@@ -173,60 +184,10 @@ func (c *Client) Close() {
 	}
 }
 
-type routeAttempt struct {
-	client *http.Client
-	url    string
-	budget time.Duration
-}
-
-func (c *Client) checkRoutes(mirrorURL, originURL string) []routeAttempt {
-	if c.direct != nil {
-		return []routeAttempt{
-			{client: c.http, url: mirrorURL, budget: c.mirrorCheckTimeout},
-			{client: c.http, url: originURL, budget: c.proxyCheckTimeout},
-			{client: c.direct, url: mirrorURL, budget: c.mirrorCheckTimeout},
-			{client: c.direct, url: originURL, budget: 0},
-		}
-	}
-	return []routeAttempt{
-		{client: c.http, url: mirrorURL, budget: c.mirrorCheckTimeout},
-		{client: c.http, url: originURL, budget: 0},
-	}
-}
-
-func withSubBudget(parent context.Context, capDuration time.Duration, hasNext bool) (context.Context, context.CancelFunc) {
-	if !hasNext && capDuration <= 0 {
-		return context.WithCancel(parent)
-	}
-	budget := capDuration
-	if deadline, ok := parent.Deadline(); ok {
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return context.WithCancel(parent)
-		}
-		if hasNext {
-			// Reserve at least half the remaining budget for subsequent fallback routes.
-			share := remaining / 2
-			if share < 50*time.Millisecond {
-				share = remaining
-			}
-			if budget <= 0 || share < budget {
-				budget = share
-			}
-		} else if budget <= 0 || remaining < budget {
-			budget = remaining
-		}
-	}
-	if budget > 0 {
-		return context.WithTimeout(parent, budget)
-	}
-	return context.WithCancel(parent)
-}
-
 func doGet(ctx context.Context, client *http.Client, addr string, offset int64) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
 	if err != nil || !officialUpdateURL(req.URL) {
-		return nil, errors.New("更新地址无效")
+		return nil, errInvalidURL
 	}
 	req.Header.Set("User-Agent", "YouYu Desktop")
 	if offset > 0 {
@@ -237,7 +198,21 @@ func doGet(ctx context.Context, client *http.Client, addr string, offset int64) 
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("无法连接更新服务")
+		if errors.Is(err, errProxyDial) {
+			return nil, errProxyDial
+		}
+		if errors.Is(err, errInvalidURL) {
+			return nil, errInvalidURL
+		}
+		var timed interface{ Timeout() bool }
+		if errors.As(err, &timed) && timed.Timeout() {
+			return nil, errCheckTimeout
+		}
+		var dial *net.OpError
+		if errors.As(err, &dial) {
+			return nil, errTarget
+		}
+		return nil, errConnect
 	}
 	if offset > 0 && res.StatusCode == http.StatusRequestedRangeNotSatisfiable {
 		res.Body.Close()
@@ -245,7 +220,10 @@ func doGet(ctx context.Context, client *http.Client, addr string, offset int64) 
 	}
 	if res.StatusCode != http.StatusOK && !(offset > 0 && res.StatusCode == http.StatusPartialContent) {
 		res.Body.Close()
-		return nil, errors.New("更新文件暂不可用")
+		if res.StatusCode == http.StatusGone && req.URL.Host == "github.com" && strings.HasPrefix(req.URL.Path, githubLatest) && (res.Request == nil || res.Request.URL.Host == "github.com") {
+			return nil, errWithdrawn
+		}
+		return nil, responseStatus(res.StatusCode)
 	}
 	return res, nil
 }
@@ -275,7 +253,7 @@ func VerifyOffer(r Release, key, target, current string) (*Offer, error) {
 		return nil, errors.New("当前版本无效")
 	}
 	if !r.Authentic(key, target) {
-		return nil, errors.New("更新信息签名无效")
+		return nil, errBadFeed
 	}
 	if !bundle.Newer(r.Version, current) {
 		return nil, nil
@@ -294,7 +272,7 @@ func VerifyOffer(r Release, key, target, current string) (*Offer, error) {
 	return &Offer{release: r}, nil
 }
 
-func (c *Client) checkOnce(ctx context.Context, client *http.Client, addr, current string) (*Offer, error) {
+func (c *Client) readFeed(ctx context.Context, client *http.Client, addr, current, minimum string) (*Offer, error) {
 	res, err := doGet(ctx, client, addr, 0)
 	if err != nil {
 		return nil, err
@@ -310,10 +288,10 @@ func (c *Client) checkOnce(ctx context.Context, client *http.Client, addr, curre
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("更新信息读取失败")
+		return nil, errFeedRead
 	}
 	if len(body) > 16384 || json.Unmarshal(body, &feed) != nil {
-		return nil, errors.New("更新信息签名无效")
+		return nil, errBadFeed
 	}
 	// An optional, malformed delta must never hide a valid full update.
 	var patch Delta
@@ -324,82 +302,9 @@ func (c *Client) checkOnce(ctx context.Context, client *http.Client, addr, curre
 	if json.Unmarshal(feed.Content, &items) == nil {
 		feed.Release.Deltas = items
 	}
-	return VerifyOffer(feed.Release, c.publicKey, c.target, current)
-}
-
-func (c *Client) Check(ctx context.Context, current string) (*Offer, error) {
-	if err := c.routeError(); err != nil {
-		return nil, err
+	offer, err := VerifyOffer(feed.Release, c.publicKey, c.target, current)
+	if err == nil && bundle.Newer(minimum, feed.Version) {
+		return nil, errBehind
 	}
-	if !bundle.ValidVersion(current) || c.target != bundle.Windows && c.target != bundle.Mac {
-		return nil, errors.New("当前版本无效")
-	}
-	totalTimeout := c.checkTimeout
-	if totalTimeout <= 0 {
-		totalTimeout = defaultCheckTotalTimeout
-	}
-	ctx, cancel := context.WithTimeout(ctx, totalTimeout)
-	defer cancel()
-	feed := "latest-" + c.target + ".json"
-	routes := c.checkRoutes(downloadMirror+"/latest/"+feed, releases+"/latest/download/"+feed)
-	var lastErr error
-	for len(routes) > 0 {
-		offer, err := c.checkPair(ctx, current, routes)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if err == nil {
-			return offer, nil
-		}
-		lastErr = err
-		routes = routes[2:]
-	}
-	if errors.Is(lastErr, context.DeadlineExceeded) {
-		lastErr = errors.New("连接更新服务超时")
-	}
-	return nil, lastErr
-}
-
-// Only race sources on the same path. A live proxy gets both attempts before direct fallback.
-func (c *Client) checkPair(parent context.Context, current string, routes []routeAttempt) (*Offer, error) {
-	type result struct {
-		offer *Offer
-		err   error
-	}
-	results := make(chan result, 2)
-	ctx, cancel := context.WithCancel(parent)
-	var wg sync.WaitGroup
-	defer func() { cancel(); wg.Wait() }()
-	start := func(i int) {
-		rt := routes[i]
-		wg.Go(func() {
-			attempt, stop := withSubBudget(ctx, rt.budget, i+1 < len(routes))
-			defer stop()
-			offer, err := c.checkOnce(attempt, rt.client, rt.url, current)
-			results <- result{offer, err}
-		})
-	}
-	start(0)
-	timer := time.NewTimer(c.fallbackDelay)
-	defer timer.Stop()
-	pending := 1
-	delay := timer.C
-	for {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case res := <-results:
-			pending--
-			if res.err == nil || pending == 0 && delay == nil {
-				return res.offer, res.err
-			}
-			if pending > 0 {
-				continue
-			}
-		case <-delay:
-		}
-		delay = nil
-		start(1)
-		pending++
-	}
+	return offer, err
 }

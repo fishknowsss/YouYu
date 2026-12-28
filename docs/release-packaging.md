@@ -15,6 +15,9 @@
 - 2.4.8 起，自动模式在下载变慢时允许同一官方文件经直连或代理继续。仅代理模式要求已连接的非直连出站，检查和回退都不允许绕过代理。两种模式均不修改系统网络。这里的直连指不显式使用应用代理，系统路由或隧道仍可能接管连接。
 - 变更更新域名、GitHub 仓库、重定向或文件命名时同步核对 `internal/update/channel_policy.go`、`internal/biz/update_proxy.go` 与 Mihomo 中的 `youyu_update.go`。保留旧客户端可访问的路径。验收覆盖代理不可用、同源换线、跨来源断点、增量失败后完整包验签。
 
+- 从 2.4.13 起，官网和 GitHub Pages 的 `feeds/latest-{mac-arm64,windows-x64}.json` 是完整的独立静态副本。沿用发布时的 Ed25519 签名，不二次序列化。两端只允许对应站点的精确路径，不接受其他来源或任意重定向。旧 Mac 专用描述仍单独生成。检查、重试及安装前复核始终服从当前更新线路。发布期间先公开七项资产，再从已验证归档同步两个副本，禁止提前公布未发布版本。
+- 部署后用 `npm run release:verify:remote -- --site` 核对官网和 Pages 上四个响应与签名发布文件逐字节相同，并保持所有补丁的范围校验。若遇站点同步或边缘缓存延迟，先核对两处部署提交，再等缓存更新并复测，不能以旧副本替代本次签名。
+
 ## 增量更新
 
 - 从 2.4.12 起，Windows 不给 2.4.11 及更早的来源签发差分。这些版本升级时必须运行新版完整安装器，避免旧版内容助手沿用前缀清扫。对应基底在独立构建目录生成和重放差分，产物仅带回放记录。签名、归档和部署按实际可用补丁核对，2.4.12 首发预期 Windows 零份、Mac 四份。以 2.4.12 及以后为起点可继续增量。不得改写历史版本已有的签名或补丁。
@@ -59,9 +62,9 @@
 3. `Build Desktop` 通过后触发 `Publish GitHub Release` 公开 7 项资产。
 4. 本地下载 7 项已发布资产到 `release/`，运行：
    - `npm run release:verify`
-   - `npm run release:archive`（保留当前及前两版 2.x 与历史 1.x 档案，同时默认同步 `docs/mac/latest-mac-arm64.json`）
+   - `npm run release:archive`（保留当前及前两版 2.x 与历史 1.x 档案，同时同步 `docs/feeds/` 与 `docs/mac/latest-mac-arm64.json`）
    - `npm run release:verify:remote`
-5. 提交同步后的 `docs/mac/latest-mac-arm64.json`、`docs/updates/` 与 `LOG.md` 并推送，运行 `npm run site:deploy:cf` 同步 `https://youyu.fishknowsss.com/`。等待 GitHub Pages 同步后运行 `npm run release:verify:remote -- --site`。
+5. 提交同步后的 `docs/feeds/`、`docs/mac/latest-mac-arm64.json`、`docs/updates/` 与 `LOG.md` 并推送，运行 `npm run site:deploy:cf` 同步 `https://youyu.fishknowsss.com/`。等待 GitHub Pages 同步后运行 `npm run release:verify:remote -- --site`。
 6. 下载加速源 `https://dl.fishknowsss.com/` 由 `cloudflare/youyu-download` 边缘缓存代理按白名单映射 GitHub Release 与 `/latest/` 更新描述，发版后自动生效。
 
 原流量服务已归档停用，无须部署。Mac 打包时将已签名应用及辅助服务的 CDHash 写入外部构建记录，签署时另签与更新包摘要绑定的 TUN 接续授权。旧客户端仍可按原格式验证更新。变更辅助服务时应在一次性托管 Mac 上验证首次注册、重新载入、转发和清理。

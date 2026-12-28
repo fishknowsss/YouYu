@@ -1,7 +1,6 @@
 package update
 
 import (
-	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -47,11 +46,14 @@ func officialUpdateURL(u *url.URL) bool {
 		}
 		path, ok = strings.CutPrefix(u.Path, githubVersion)
 	case "youyu.fishknowsss.com", "fishknowsss.github.io":
-		prefix := "/updates/"
+		root := "/"
 		if u.Host == "fishknowsss.github.io" {
-			prefix = "/YouYu" + prefix
+			root = "/YouYu/"
 		}
-		name, found := strings.CutPrefix(u.Path, prefix)
+		if name, feed := strings.CutPrefix(u.Path, root+"feeds/"); feed {
+			return feedName(name)
+		}
+		name, found := strings.CutPrefix(u.Path, root+"updates/")
 		hash, length, split := strings.Cut(name, "-")
 		size, err := strconv.ParseInt(strings.TrimSuffix(length, ".yyd"), 10, 64)
 		delta := Delta{SHA256: hash, Size: size}
@@ -81,17 +83,16 @@ func redirectedFeed(u *url.URL, name string) bool {
 }
 
 func redirect(req *http.Request, via []*http.Request) error {
-	invalid := errors.New("更新地址无效")
 	if len(via) == 0 || len(via) > 2 || !plainHTTPS(req.URL) || !officialUpdateURL(via[0].URL) || via[0].URL.Host != "github.com" {
-		return invalid
+		return errInvalidURL
 	}
 	name, latest := strings.CutPrefix(via[0].URL.Path, githubLatest)
 	if len(via) == 2 && (!latest || !redirectedFeed(via[1].URL, name)) {
-		return invalid
+		return errInvalidURL
 	}
 	cdn := req.URL.Host == "release-assets.githubusercontent.com" && githubAsset.MatchString(req.URL.Path)
 	if !cdn && !(len(via) == 1 && latest && redirectedFeed(req.URL, name)) {
-		return invalid
+		return errInvalidURL
 	}
 	req.Header.Del("Referer")
 	return nil

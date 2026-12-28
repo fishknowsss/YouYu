@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { replaceSiteFiles } from './site-update-files.mjs';
+import { desktopFiles } from './desktop-release.mjs';
 import { syncSiteDeltas } from './update-deltas.mjs';
 import { listAssets, releaseSha256ManifestName, verifyReleaseSha256Manifest } from './release-sha256-manifest.mjs';
 
@@ -21,13 +23,26 @@ export async function syncLegacyMacFeed(releaseDir, targetPath, releasedAt = new
   return feed;
 }
 
+// Promote both verified feeds together. Never reserialize signed release files.
+async function syncSiteFeeds(source, version, directory) {
+  const names = desktopFiles(version).files.map(({ feed }) => feed);
+  await replaceSiteFiles(
+    directory,
+    (name) => names.includes(name),
+    async (staging) => {
+      for (const name of names) await copyFile(join(source, name), join(staging, name));
+    }
+  );
+}
+
 export async function archiveRelease({
   releaseDir,
   archiveRoot,
   version,
   publicKey,
   retainCount = 3,
-  updatesDirectory
+  updatesDirectory,
+  feedsDirectory
 }) {
   assertVersion(version);
   if (!Number.isSafeInteger(retainCount) || retainCount < 1 || retainCount > 10) {
@@ -75,6 +90,7 @@ export async function archiveRelease({
         directory: updatesDirectory,
         publicKey
       });
+    if (feedsDirectory && !version.startsWith('1.')) await syncSiteFeeds(targetDirectory, version, feedsDirectory);
     const removedVersions = await pruneArchivedVersions(archiveRoot, version, retainCount);
     return { archiveDirectory: targetDirectory, assetCount: assetNames.length + 1, removedVersions };
   } finally {
@@ -156,11 +172,12 @@ async function run() {
     releaseDir,
     archiveRoot: join(root, 'release-archive'),
     version: packageJson.version,
-    updatesDirectory: join(root, 'docs/updates')
+    updatesDirectory: join(root, 'docs/updates'),
+    feedsDirectory: join(root, 'docs/feeds')
   });
-  await syncLegacyMacFeed(releaseDir, join(root, 'docs/mac/latest-mac-arm64.json'));
+  await syncLegacyMacFeed(result.archiveDirectory, join(root, 'docs/mac/latest-mac-arm64.json'));
   console.log(
-    `archived Desktop release ${packageJson.version}: ${result.assetCount} assets; synced docs/mac/latest-mac-arm64.json${
+    `archived Desktop release ${packageJson.version}: ${result.assetCount} assets; synced docs/feeds and docs/mac/latest-mac-arm64.json${
       result.removedVersions.length > 0 ? `; removed ${result.removedVersions.join(', ')}` : ''
     }`
   );

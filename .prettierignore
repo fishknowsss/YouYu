@@ -17,6 +17,7 @@ src/renderer/assets/pet
 native/mygo/testdata/windows-v1.8.7.json
 mac-builds
 docs/mac
+docs/feeds
 package-lock.json
 *.md
 docs/demo/

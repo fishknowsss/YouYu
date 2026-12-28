@@ -46,8 +46,8 @@
 <!-- published -->
 | 平台 | 主下载 | 备用下载 / 说明 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [下载 YouYu 2.4.12（GitHub）](https://github.com/fishknowsss/YouYu/releases/download/v2.4.12/YouYu-2.4.12-x64.exe) | [加速源](https://dl.fishknowsss.com/v2.4.12/YouYu-2.4.12-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.12) |
-| macOS 14+ Apple Silicon | [下载 YouYu 2.4.12](https://dl.fishknowsss.com/v2.4.12/YouYu-2.4.12-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.4.12/YouYu-2.4.12-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.12) |
+| Windows 10 / 11 x64 | [下载 YouYu 2.4.13（GitHub）](https://github.com/fishknowsss/YouYu/releases/download/v2.4.13/YouYu-2.4.13-x64.exe) | [加速源](https://dl.fishknowsss.com/v2.4.13/YouYu-2.4.13-x64.exe) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.13) |
+| macOS 14+ Apple Silicon | [下载 YouYu 2.4.13](https://dl.fishknowsss.com/v2.4.13/YouYu-2.4.13-arm64.dmg) | [GitHub](https://github.com/fishknowsss/YouYu/releases/download/v2.4.13/YouYu-2.4.13-arm64.dmg) · [发布说明](https://github.com/fishknowsss/YouYu/releases/tag/v2.4.13) |
 <!-- /published -->
 
 **macOS（Apple Silicon，macOS 14+）2 步安装与放行**（未做 Apple 公证）：
@@ -66,6 +66,8 @@ xattr -dr com.apple.quarantine /Applications/YouYu.app
 
 每个正式版本均随附 `SHA256SUMS.txt` 与 Ed25519 签名更新清单，后续版本可在软件内验证后直接更新。
 在「设置 → 常规 → 更新线路」中，默认的「自动」只对 YouYu 官方更新生效。已连接时优先使用代理节点，下载变慢或停顿时，会比较直连、代理和备用来源。需要让检查和下载始终经过代理节点时，选择「仅代理」。请先连接代理并使用规则或全局模式，代理不可用时不会改用直连。此设置从 2.4.8 起可用。
+
+从 2.4.13 起，检查更新和安装前确认版本时，应用还可以从官网或备用站点获取带签名的版本信息。网络暂时不可用时，后台会稍后重试。更新不会自动安装。
 
 从 2.4.7 起，下载中断后可在七天内点「继续」。安装 2.4.10 后，即使跳过一两版，也可以直接下载到最新版所需的差异。更新时会考虑已有进度、实际网速和本机还原耗时，优先节省流量。差异无法使用时会改下完整包。两种方式都会验证签名并核对文件。重启应用不会自行安装更新或开启代理。
 

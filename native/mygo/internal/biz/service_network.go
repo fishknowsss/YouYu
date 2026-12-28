@@ -104,15 +104,47 @@ func isDisconnectedNetworkEvent(line string) bool {
 
 const tunnelHealthCheckInterval = 5 * time.Second
 
+func (s *Service) signalUpdateReady() {
+	if s.opts.OnUpdateReady != nil {
+		s.opts.OnUpdateReady()
+	}
+}
+
+// When a direct check fails with the core stopped, temporarily subscribe to
+// the same OS notifications. Restart on session transitions because macOS
+// supplies a proxy ownership journal only to the active session watcher.
+func (s *Service) WatchUpdateRecovery(on bool) {
+	s.opsMu.Lock()
+	defer s.opsMu.Unlock()
+	if s.updateWatch == on {
+		return
+	}
+	s.updateWatch = on
+	if !s.sessionWatch {
+		s.resetNetworkWatchLocked()
+	}
+}
+
 func (s *Service) startNetworkWatch() {
 	s.opsMu.Lock()
+	if !s.sessionWatch {
+		s.sessionWatch = true
+		s.resetNetworkWatchLocked()
+	}
+	s.opsMu.Unlock()
+	s.signalUpdateReady()
+}
+
+func (s *Service) resetNetworkWatchLocked() {
 	if s.watchStop != nil {
-		s.opsMu.Unlock()
+		s.watchStop()
+		s.watchStop = nil
+	}
+	if s.closing.Load() || !s.sessionWatch && !s.updateWatch {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.watchStop = cancel
-	s.opsMu.Unlock()
 	go s.watchNetwork(ctx)
 }
 
@@ -160,7 +192,12 @@ func (s *Service) networkEvents(ctx context.Context) func(string) {
 		}
 		s.lifecycleMu.Lock()
 		defer s.lifecycleMu.Unlock()
-		if ctx.Err() != nil || s.closing.Load() || !s.isRunning() {
+		if ctx.Err() != nil || s.closing.Load() {
+			return
+		}
+		if !s.isRunning() {
+			applied, pending = line, false
+			s.signalUpdateReady()
 			return
 		}
 		s.stateMu.Lock()
@@ -193,6 +230,7 @@ func (s *Service) networkEvents(ctx context.Context) func(string) {
 			return
 		}
 		applied = line
+		s.signalUpdateReady()
 		if failure != "" {
 			s.stateMu.Lock()
 			if s.lastError == failure {
@@ -251,11 +289,10 @@ func (s *Service) rebindLocked(ctx context.Context) error {
 
 func (s *Service) stopNetworkWatch() {
 	s.opsMu.Lock()
-	cancel := s.watchStop
-	s.watchStop = nil
-	s.opsMu.Unlock()
-	if cancel != nil {
-		cancel()
+	defer s.opsMu.Unlock()
+	if s.sessionWatch || s.closing.Load() {
+		s.sessionWatch = false
+		s.resetNetworkWatchLocked()
 	}
 }
 
