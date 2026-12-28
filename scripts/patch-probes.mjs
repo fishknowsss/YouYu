@@ -147,6 +147,9 @@ async function probe(job, source, attempt, deadline, execute, log) {
     ) {
       result.error = 'invalid mirror response identity';
       result.stage = 'integrity';
+    } else if (source.origin === mirror && job.start && headers['cache-control']?.join() !== 'no-store') {
+      result.error = 'mirror range bypassed patch policy';
+      result.stage = 'integrity';
     } else source.version = version;
   }
   if (result.error && !result.stage) {

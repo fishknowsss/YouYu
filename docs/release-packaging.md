@@ -29,7 +29,7 @@
 - 助手通过继承的只读文件句柄接收原始 tar。助手独立验证签名、版本和读取摘要，沿用严格解包、旧进程退出、登记、启动确认和回退。增量准备失败在停网之前回退签名完整包。旧版 Mac 保留原 tar.gz 格式、相邻补丁及 TUN 接续授权。Windows 自 2.4.10 改用 Zstd 压缩安装器载荷，旧客户端不识别内容补丁时下载标准 EXE。
 - 手动 Validate 勾选 retain_delta 可暂存一天未签名的最近版本内容补丁，正式签名不读取这些样本。用 npm run test:update:archive -- 2.4.7 2.4.8 2.4.9 可用已验签归档、一次性密钥和回环服务逐一演练最近与跨版本升级、非零断点及错误基底回退，不安装或发布。
 - 补丁保持 `docs/updates/<sha256>-<size>.yyd` 路径。正式站点同时提供本版和上一版的补丁，上一版的两份原始签名描述存于 `site/previous-feeds/`，不作为在线检查入口。预部署时仅增加候选补丁。签名描述只从验签通过的资产原样复制。重建时缺少历史基底则从公开 Release 回下载并验签。
-- 官网只对补丁路径优先运行 Worker。下载加速源使用独立的静态资源绑定，只挂载 `docs/updates/`。下载 Worker 先处理所有请求，只允许精确的 `https://dl.fishknowsss.com/updates/<sha256>-<size>.yyd`。补丁缺失不转发到 GitHub，原有完整包、描述、规则白名单保持独立。两个 Worker 均返回对应的 `X-YouYu-Version`。下载补丁还需核对 `X-YouYu-Origin: edge` 和以摘要为值的强 ETag。错误与范围响应不缓存。2.4.13 客户端仍从官网和 Pages 取补丁，继续从加速源与 GitHub Release 获取完整包。
+- 官网只对补丁路径优先运行 Worker。下载加速源使用独立的静态资源绑定，只挂载 `docs/updates/`。下载 Worker 先处理所有请求，只允许精确的 `https://dl.fishknowsss.com/updates/<sha256>-<size>.yyd`。补丁缺失不转发到 GitHub，原有完整包、描述、规则白名单保持独立。两个 Worker 均返回对应的 `X-YouYu-Version`。下载补丁还需核对 `X-YouYu-Origin: edge` 和以摘要为值的强 ETag。下载入口的补丁由 Worker 处理单段续传，静态绑定缓存原文件，错误与范围响应不缓存。下载源 206 必须返回 `Cache-Control: no-store`。默认入口禁用[前置缓存](https://developers.cloudflare.com/workers/cache/configuration/#range-requests)，防止平台提前截取已缓存的 200，绕过范围校验。安装包、描述和规则仍经过开启缓存的 `CachedDownloads` 入口。2.4.13 客户端仍从官网和 Pages 取补丁，继续从加速源与 GitHub Release 获取完整包。
 - 官网和下载源共用 Cloudflare 网络。保留 GitHub Pages 作为独立分发路径。任何 CDN 横测只用于评估，不将第三方镜像加入官方白名单。
 - 检查每个来源的完整 200 和非零起点 206，核对长度、Content-Range、内容摘要。连续两轮全部通过才算就绪。每轮记录时间、文件、HTTP 状态、范围、耗时及可用的边缘请求标识、版本和缓存状态。遇到传播中的旧版本、404 或短暂断网，保留第一条错误并重置连续成功计数。摘要、范围等完整性错误立即阻止发布。时限或轮次耗尽即失败。
 

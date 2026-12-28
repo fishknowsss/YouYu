@@ -53,6 +53,7 @@ function fixture(change: (res: Response) => void = () => {}) {
       if (start) headers['content-range'] = ['bytes ' + start + '-' + (bytes.length - 1) + '/' + bytes.length];
       if (mirror) {
         headers['x-youyu-origin'] = ['edge'];
+        if (start) headers['cache-control'] = ['no-store'];
         headers.etag = ['"' + name.slice(0, 64) + '"'];
       }
       if (site || mirror)
@@ -93,6 +94,7 @@ describe('public patch gate', () => {
         res.setHeader('X-YouYu-Version', req.headers.host === 'dl.fishknowsss.com' ? download : current);
       if (ranged) {
         res.statusCode = 206;
+        res.setHeader('Cache-Control', 'no-store');
         res.setHeader('Content-Range', 'bytes 32771-65538/65539');
       }
       res.end(ranged ? bytes.subarray(32771) : bytes);
@@ -236,6 +238,14 @@ describe('independent rollout checks', () => {
       ).toBe(true);
     }
   );
+  it('detects ranges sliced from a cached full response before the download Worker ran', async () => {
+    const { config, rounds } = fixture((r) => {
+      if (r.mirror && r.start) r.headers['cache-control'] = ['public, max-age=31536000, immutable'];
+    });
+    await expect(verifyPatchOrigins(config)).rejects.toThrow('mirror range bypassed patch policy');
+    expect(rounds()).toBe(1);
+  });
+
   it.each(['etag', 'x-youyu-origin'])('requires the mirror identity %s for both response types', async (header) => {
     for (const ranged of [true, false]) {
       const { config, lines } = fixture((r) => {
@@ -281,7 +291,7 @@ describe('independent rollout checks', () => {
         'x-youyu-origin': ['edge'],
         etag: ['"' + config.names[i].slice(0, 64) + '"'],
         'x-youyu-version': [path.hostname === 'dl.fishknowsss.com' ? download : current],
-        ...(ranged ? { 'content-range': ['bytes 512-1023/1024'] } : {})
+        ...(ranged ? { 'content-range': ['bytes 512-1023/1024'], 'cache-control': ['no-store'] } : {})
       };
       return { stdout: data, stderr: Buffer.from((ranged ? 206 : 200) + '\n' + JSON.stringify(headers)) };
     };

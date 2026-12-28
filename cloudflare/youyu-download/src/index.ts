@@ -234,7 +234,7 @@ async function fetchRuleset(request: Request, ruleset: RulesetAsset): Promise<Re
   });
 }
 
-interface PatchBindings {
+export interface PatchBindings {
   ASSETS: Fetcher;
   VERSION: WorkerVersionMetadata;
 }
@@ -277,10 +277,17 @@ async function servePatch(request: Request, url: URL, env: PatchBindings): Promi
   });
 }
 
-export default {
-  async fetch(request: Request, env: PatchBindings): Promise<Response> {
+// Workers Caching consumes Range before calling a cached entrypoint. Keep
+// the patch policy outside it, with the original still cached by ASSETS.
+export function routeDownload(request: Request, env: PatchBindings, cached: typeof downloadOrigin): Promise<Response> {
+  const url = new URL(request.url);
+  if (url.pathname.startsWith('/updates/') || url.pathname.endsWith('.yyd')) return servePatch(request, url, env);
+  return cached.fetch(request);
+}
+
+export const downloadOrigin = {
+  async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname.startsWith('/updates/') || url.pathname.endsWith('.yyd')) return servePatch(request, url, env);
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return new Response('Method Not Allowed', {
         status: 405,

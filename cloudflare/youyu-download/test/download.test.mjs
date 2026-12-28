@@ -1,12 +1,40 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import worker, {
+import {
+  downloadOrigin,
+  routeDownload,
   parseReleaseAssetPath,
   parseRulesetPath,
   RULESET_MRS_UPSTREAMS,
   RULESET_UPSTREAMS
 } from '../src/index.ts';
+
+const worker = { fetch: (request, env) => routeDownload(request, env, downloadOrigin) };
+
+test('only legacy downloads enter the front cache, including requests with Range', async () => {
+  const calls = [];
+  const cached = {
+    fetch(request) {
+      calls.push(new URL(request.url).pathname);
+      return new Response();
+    }
+  };
+  for (const path of [
+    '/v2.4.13/YouYu-2.4.13-x64.exe',
+    '/latest/latest-mac-arm64.json',
+    '/rulesets/OpenAI.mrs',
+    '/updates/bad.yyd',
+    '/bad.yyd'
+  ]) {
+    await routeDownload(
+      new Request('https://dl.fishknowsss.com' + path, { headers: { Range: 'bytes=2-' } }),
+      {},
+      cached
+    );
+  }
+  assert.deepEqual(calls, ['/v2.4.13/YouYu-2.4.13-x64.exe', '/latest/latest-mac-arm64.json', '/rulesets/OpenAI.mrs']);
+});
 
 test('wrangler.toml enables Workers Caching so GitHub 302 release binaries cache on dl.fishknowsss.com', () => {
   const config = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
