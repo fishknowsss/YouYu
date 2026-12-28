@@ -19,7 +19,41 @@ cp.spawn = function (file, args, opts) {
     dbus = 0,
     portAt,
     announced;
+  let total = 0,
+    blocked = 0,
+    active = 0;
+  const holds = {};
+  const sample = () => {
+    if (announced) return;
+    try {
+      const read = (k) => readFileSync('/proc/' + p.pid + '/' + k, 'utf8');
+      const stat = read('stat').split(' ');
+      const io = read('io');
+      const channel = read('wchan').trim();
+      holds[channel] = (holds[channel] ?? 0) + 1;
+      total++;
+      if (stat[2] === 'D') blocked++;
+      if (stat[2] === 'R') active++;
+      if (total % 20 === 1)
+        console.log(
+          'SAMPLE',
+          JSON.stringify({
+            ms: now(),
+            blocked,
+            active,
+            stat: stat[2],
+            major: +stat[11],
+            read: +io.match(/read_bytes: (\d+)/)?.[1],
+            cpu: +stat[13] + +stat[14],
+            channel
+          })
+        );
+    } catch (e) {
+      if (e.code !== 'ENOENT') console.log('unavailable', e.code);
+    }
+  };
   const t = setInterval(() => {
+    sample();
     if (!portAt && existsSync(port)) portAt = now();
   }, 25);
   p.stderr.on('data', (buf) => {
@@ -28,27 +62,16 @@ cp.spawn = function (file, args, opts) {
     dbus += (buf.toString().match(/Could not parse server address/g) || []).length;
     if (!announced && msg.includes('DevTools listening on')) {
       announced = now();
-      console.log('FIRST', JSON.stringify({ announced, first, dbus, file: existsSync(port) }));
+      console.log(
+        'FIRST',
+        JSON.stringify({ announced, first, dbus, file: existsSync(port), total, blocked, active, holds })
+      );
     }
   });
   p.once('exit', () => {
     clearInterval(t);
     console.log('FINISHED', JSON.stringify({ first, announced, dbus, portAt, duration: now() }));
   });
-  if (process.platform === 'linux') {
-    for (const sec of [1, 4, 8, 14])
-      setTimeout(() => {
-        if (!announced && p.exitCode === null && p.signalCode === null) {
-          for (const name of ['stat', 'io', 'wchan']) {
-            try {
-              console.log('BOOT', sec, name, readFileSync('/proc/' + p.pid + '/' + name, 'utf8').slice(0, 350));
-            } catch (e) {
-              console.log('unavailable', name, e.code);
-            }
-          }
-        }
-      }, sec * 1000).unref();
-  }
   return p;
 };
 syncBuiltinESMExports();

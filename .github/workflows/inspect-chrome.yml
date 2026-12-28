@@ -9,14 +9,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
-        case: [control]
-        include:
-          - os: ubuntu-latest
-            case: repeat
-          - os: ubuntu-latest
-            case: third
-    runs-on: ${{ matrix.os }}
+        sample: [1, 2, 3, 4, 5]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -25,9 +19,14 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
-          package-manager-cache: false
+          cache: npm
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm audit
+      - run: npm run site:build
+      - run: npm run validate:repo
+      - run: git diff --exit-code
       - name: First launch and original interactions
         run: node --import ./.github/observe.mjs scripts/capture-site-screenshots.mjs --check
-      - name: Original and fault-injected startup with fixed 15 second limit
+      - name: Second launch in new profile and original interactions
         if: ${{ !cancelled() }}
-        run: node .github/inspect.mjs
+        run: node --import ./.github/observe.mjs scripts/capture-site-screenshots.mjs --check
