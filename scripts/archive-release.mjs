@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { replaceSiteFiles } from './site-update-files.mjs';
 import { desktopFiles } from './desktop-release.mjs';
 import { syncSiteDeltas } from './update-deltas.mjs';
 import { listAssets, releaseSha256ManifestName, verifyReleaseSha256Manifest } from './release-sha256-manifest.mjs';
@@ -25,32 +26,13 @@ export async function syncLegacyMacFeed(releaseDir, targetPath, releasedAt = new
 // Promote both verified feeds together. Never reserialize signed release files.
 async function syncSiteFeeds(source, version, directory) {
   const names = desktopFiles(version).files.map(({ feed }) => feed);
-  const parent = dirname(resolve(directory));
-  await mkdir(parent, { recursive: true });
-  const staging = await mkdtemp(join(parent, '.next-feeds-'));
-  const previous = join(parent, '.prior-feeds-' + randomUUID());
-  let saved = false;
-  try {
-    for (const name of names) await copyFile(join(source, name), join(staging, name));
-    try {
-      const files = await readdir(directory, { withFileTypes: true });
-      if (files.some((file) => !file.isFile() || !names.includes(file.name)))
-        throw new Error('拒绝覆盖含其他文件的更新描述目录');
-      await rename(directory, previous);
-      saved = true;
-    } catch (err) {
-      if (err.code !== 'ENOENT') throw err;
+  await replaceSiteFiles(
+    directory,
+    (name) => names.includes(name),
+    async (staging) => {
+      for (const name of names) await copyFile(join(source, name), join(staging, name));
     }
-    try {
-      await rename(staging, directory);
-    } catch (err) {
-      if (saved) await rename(previous, directory);
-      throw err;
-    }
-    if (saved) await rm(previous, { recursive: true });
-  } finally {
-    await rm(staging, { recursive: true, force: true });
-  }
+  );
 }
 
 export async function archiveRelease({

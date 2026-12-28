@@ -1,9 +1,10 @@
+import { replaceSiteFiles } from './site-update-files.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { constants, crc32, gunzipSync, inflateRawSync, zstdDecompressSync } from 'node:zlib';
 import {
@@ -314,59 +315,35 @@ export async function preparedDeltas(directory, version, bases, releaseDir) {
 
 // Rebuild from signed release files. Only publish exact matches to the signed descriptors.
 export async function syncSiteDeltas({ version, releaseDir, archiveRoot, directory, publicKey }) {
-  await mkdir(dirname(directory), { recursive: true });
-  // Keep unverified files, the extracted application and rollback copy outside the served tree.
-  const work = await mkdtemp(join(dirname(dirname(resolve(directory))), '.youyu-updates-'));
-  const staging = join(work, 'verified');
-  const backup = join(work, 'previous');
-  let saved = false;
-  try {
-    await mkdir(staging);
-    for (const { target, file, feed } of desktopFiles(version).files) {
-      const { delta, deltas = [] } = JSON.parse(await readFile(join(releaseDir, feed), 'utf8'));
-      const bases = new Set([...(delta ? [delta.from] : []), ...deltas.map((d) => d.from)]);
-      for (const from of bases) {
-        const legacy = delta?.from === from ? delta : undefined;
-        const content = deltas.find((item) => item.from === from);
-        const rebuilt = await makePatches({
-          target,
-          version,
-          from,
-          archiveRoot,
-          current: join(releaseDir, file),
-          publicKey,
-          legacy: legacy && join(staging, deltaFile(legacy)),
-          content: content && join(staging, deltaFile(content))
-        });
-        for (const [name, patch] of Object.entries(rebuilt)) {
-          const signed = name === 'delta' ? legacy : content;
-          if (Object.keys(patch).some((key) => patch[key] !== signed[key]))
-            throw new Error('重建的增量文件不匹配 ' + target + ' ' + from);
+  await replaceSiteFiles(
+    directory,
+    (name) => /^[a-f0-9]{64}-[1-9]\d{0,7}\.yyd$/.test(name),
+    async (staging) => {
+      for (const { target, file, feed } of desktopFiles(version).files) {
+        const { delta, deltas = [] } = JSON.parse(await readFile(join(releaseDir, feed), 'utf8'));
+        const bases = new Set([...(delta ? [delta.from] : []), ...deltas.map((d) => d.from)]);
+        for (const from of bases) {
+          const legacy = delta?.from === from ? delta : undefined;
+          const content = deltas.find((item) => item.from === from);
+          const rebuilt = await makePatches({
+            target,
+            version,
+            from,
+            archiveRoot,
+            current: join(releaseDir, file),
+            publicKey,
+            legacy: legacy && join(staging, deltaFile(legacy)),
+            content: content && join(staging, deltaFile(content))
+          });
+          for (const [name, patch] of Object.entries(rebuilt)) {
+            const signed = name === 'delta' ? legacy : content;
+            if (Object.keys(patch).some((key) => patch[key] !== signed[key]))
+              throw new Error('重建的增量文件不匹配 ' + target + ' ' + from);
+          }
         }
       }
     }
-    try {
-      const previous = await readdir(directory, { withFileTypes: true });
-      if (previous.some((f) => !f.isFile() || !/^[a-f0-9]{64}-[1-9]\d{0,7}\.yyd$/.test(f.name)))
-        throw new Error('拒绝覆盖含其他文件的更新目录');
-      await rename(directory, backup);
-      saved = true;
-    } catch (e) {
-      if (e.code !== 'ENOENT') throw e;
-    }
-    try {
-      await rename(staging, directory);
-    } catch (e) {
-      if (saved) {
-        await rename(backup, directory);
-        saved = false;
-      }
-      throw e;
-    }
-    saved = false;
-  } finally {
-    if (!saved) await rm(work, { recursive: true, force: true });
-  }
+  );
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

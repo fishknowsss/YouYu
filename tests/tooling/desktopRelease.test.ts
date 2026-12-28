@@ -203,38 +203,43 @@ it('signs adjacent and direct patches independently and verifies both mirrors fo
         browser_download_url: 'https://github.com/fishknowsss/YouYu/releases/download/v' + version + '/' + name
       }))
     );
-    await verifyRemoteRelease({
-      root: tmp,
-      version,
-      site: true,
-      archive: false,
-      dependencies: {
-        publicKey,
-        preflightReleaseCdn: async () => ({
-          httpCode: 206,
-          bytes: 12345,
-          bytesPerSecond: 999999,
-          route: 'fixture',
-          assetName: full
-        }),
-        downloadGitHubApiFile: async (_, dest) =>
-          writeFile(dest, JSON.stringify({ assets, tag_name: 'v' + version, draft: false, prerelease: false })),
-        downloadEdgeFile: async (url, dest) => {
-          if (url.includes('/feeds/')) descriptions.push(url);
-          await copyFile(join(root, basename(new URL(url).pathname)), dest);
-        },
-        verifyDeltaRange: async (url, _, expected) => {
-          expect(url).toBe(hits.at(-1));
-          expect(expected.equals(wire(url))).toBe(true);
-        },
-        downloadLargeFile: async (url, dest) => {
-          if (url.endsWith('.yyd')) {
-            hits.push(url);
-            await writeFile(dest, wire(url));
-          } else await copyFile(join(root, basename(url)), dest);
+    const verifySite = (mismatch = false) =>
+      verifyRemoteRelease({
+        root: tmp,
+        version,
+        site: true,
+        archive: false,
+        dependencies: {
+          publicKey,
+          preflightReleaseCdn: async () => ({
+            httpCode: 206,
+            bytes: 12345,
+            bytesPerSecond: 999999,
+            route: 'fixture',
+            assetName: full
+          }),
+          downloadGitHubApiFile: async (_, dest) =>
+            writeFile(dest, JSON.stringify({ assets, tag_name: 'v' + version, draft: false, prerelease: false })),
+          downloadEdgeFile: async (url, dest) => {
+            if (url.includes('/feeds/')) {
+              descriptions.push(url);
+              if (mismatch && url.includes('github.io/')) return writeFile(dest, '{}');
+            }
+            await copyFile(join(root, basename(new URL(url).pathname)), dest);
+          },
+          verifyDeltaRange: async (url, _, expected) => {
+            expect(url).toBe(hits.at(-1));
+            expect(expected.equals(wire(url))).toBe(true);
+          },
+          downloadLargeFile: async (url, dest) => {
+            if (url.endsWith('.yyd')) {
+              hits.push(url);
+              await writeFile(dest, wire(url));
+            } else await copyFile(join(root, basename(url)), dest);
+          }
         }
-      }
-    });
+      });
+    await verifySite();
     expect(descriptions.sort()).toEqual(
       ['https://youyu.fishknowsss.com', 'https://fishknowsss.github.io/YouYu']
         .flatMap((host) => ['mac-arm64', 'windows-x64'].map((platform) => host + '/feeds/latest-' + platform + '.json'))
@@ -247,6 +252,7 @@ it('signs adjacent and direct patches independently and verifies both mirrors fo
         )
       )
     );
+    await expect(verifySite(true)).rejects.toThrow('Signed feed mismatch');
     const manifestPath = join(root, 'SHA256SUMS.txt');
     const before = await readFile(manifestPath, 'utf8');
     const [first, second, third] = feed.deltas;
