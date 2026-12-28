@@ -47,6 +47,14 @@ if (process.argv[2] === '--web') {
   process.exit(0);
 }
 
+// Run wall-clock-sensitive loopback tests before concurrent builds and GUI installs.
+if (LANE === 'core') {
+  execFileSync('go', ['-C', 'native/mygo', 'test', '-race', '-count=1', '-v', './internal/update'], {
+    stdio: 'inherit'
+  });
+  appendFileSync(process.env.GITHUB_ENV, 'YOUYU_UPDATE_RACE_PASSED=1\n');
+}
+
 const pending = new Map();
 if (LANE !== 'window') pending.set(WEB_ARTIFACT, 'window');
 if (process.env.RUNTIME_HIT !== 'true') {

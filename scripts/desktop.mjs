@@ -226,9 +226,16 @@ switch (action) {
       mkdirSync(join(root, 'coverage'), { recursive: true });
       opts.push('-coverprofile=' + join(root, 'coverage/desktop.out'));
     }
-    if (action === 'ci-race')
-      go(...opts, '-exec', 'node "' + join(root, 'scripts/run-ci-race.mjs') + '"', './internal/biz', './...');
-    else if (action !== 'ci-tagged') go(...opts, './...');
+    if (action === 'ci-race') {
+      const packages = run('go', ['list', '-race', './internal/update', './internal/biz', './...'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'inherit']
+      })
+        .trim()
+        .split(/\s+/);
+      if (process.env.YOUYU_UPDATE_RACE_PASSED === '1' && packages[0].endsWith('/internal/update')) packages.shift();
+      go(...opts, '-exec', 'node "' + join(root, 'scripts/run-ci-race.mjs') + '"', ...packages);
+    } else if (action !== 'ci-tagged') go(...opts, './...');
     if (action === 'test' || action === 'race' || action === 'ci-tagged') {
       const { testPackages, buildOnlyPackages } = findYouyuCheckPackages();
       if (testPackages.length > 0) go('test', '-tags', 'youyucheck', '-count=1', ...testPackages);
