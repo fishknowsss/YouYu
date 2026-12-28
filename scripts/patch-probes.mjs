@@ -152,6 +152,7 @@ async function probe(job, source, attempt, deadline, execute, log) {
   if (result.error && !result.stage) {
     result.stage = failureStage(response, job);
     if (seconds < 60 && (code === 28 || killed) && (metrics.curlMs ?? ms) >= seconds * 1000 - 10) {
+      result.observedStage = result.stage;
       result.stage = 'budget';
       result.error = 'probe deadline exceeded';
       result.retry = false;
@@ -183,12 +184,26 @@ async function probe(job, source, attempt, deadline, execute, log) {
 function summary(source, attempt, log) {
   const failed = source.results.filter((r) => r.error);
   const first = failed[0];
+  function stats(ranged) {
+    const ms = source.results
+      .filter((r) => !r.error && Boolean(r.offset) === ranged)
+      .map((r) => r.ms)
+      .sort((a, b) => a - b);
+    if (!ms.length) return;
+    return {
+      count: ms.length,
+      medianMs: (ms[(ms.length - 1) >> 1] + ms[ms.length >> 1]) / 2,
+      p95Ms: ms[Math.ceil(ms.length * 0.95) - 1]
+    };
+  }
   log(
     'Patch probe summary ' +
       JSON.stringify({
         attempt,
         host: source.host,
         passed: source.results.length - failed.length,
+        full: stats(false),
+        range: stats(true),
         failed: failed.filter((r) => r.stage !== 'budget').length,
         budget: failed.filter((r) => r.stage === 'budget').length,
         skipped: failed.filter((r) => r.skipped).length,
@@ -258,4 +273,33 @@ export async function verifyPatchOrigins({
     else break;
   }
   throw new Error('Patch origins did not stabilize');
+}
+
+// Exercise the exact newly deployed version before continuing with the other origins.
+export async function smokeDownload({
+  directory,
+  name,
+  version,
+  execute = promisify(execFile),
+  sleep = wait,
+  log = console.log
+}) {
+  if (!versionID.test(version)) throw new Error('Invalid deployment version');
+  const jobs = await prepare(directory, name);
+  const deadline = performance.now() + 90000;
+  const source = { origin: mirror, host: new URL(mirror).hostname, expected: version };
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    let failed = false;
+    for (const job of jobs) {
+      const result = await probe(job, source, attempt, deadline, execute, log);
+      if (!result.error) continue;
+      if (!result.retry) throw new Error('Download smoke failed: ' + result.error);
+      failed = true;
+      break;
+    }
+    if (!failed) return;
+    if (attempt < 5 && deadline - performance.now() > 5000) await sleep(5000);
+    else break;
+  }
+  throw new Error('Download deployment did not converge');
 }

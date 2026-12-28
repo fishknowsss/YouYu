@@ -16,7 +16,7 @@
 - 变更更新域名、GitHub 仓库、重定向或文件命名时同步核对 `internal/update/channel_policy.go`、`internal/biz/update_proxy.go` 与 Mihomo 中的 `youyu_update.go`。保留旧客户端可访问的路径。验收覆盖代理不可用、同源换线、跨来源断点、增量失败后完整包验签。
 
 - 从 2.4.13 起，官网和 GitHub Pages 的 `feeds/latest-{mac-arm64,windows-x64}.json` 是完整的独立静态副本。沿用发布时的 Ed25519 签名，不二次序列化。两端只允许对应站点的精确路径，不接受其他来源或任意重定向。旧 Mac 专用描述仍单独生成。检查、重试及安装前复核始终服从当前更新线路。先预部署补丁。官网、演示、下载入口、README 及三个静态更新描述在七项资产公开前继续指向已发布版本。官网更新日志只显示已发布条目。
-- 部署后用 `npm run release:verify:remote -- --site` 核对官网和 Pages 上四个响应与签名发布文件逐字节相同，并保持所有补丁的范围校验。若遇站点同步或边缘缓存延迟，先核对两处部署提交，再等缓存更新并复测，不能以旧副本替代本次签名。
+- 部署后用 `npm run release:verify:remote -- --site` 核对官网和 Pages 上四个响应与签名发布文件逐字节相同，并保持所有补丁的范围校验。若遇站点同步或边缘缓存延迟，先核对 Pages 提交和两处 Worker 的部署版本，再等缓存更新并复测，不能以旧副本替代本次签名。
 
 ## 增量更新
 
@@ -29,7 +29,8 @@
 - 助手通过继承的只读文件句柄接收原始 tar。助手独立验证签名、版本和读取摘要，沿用严格解包、旧进程退出、登记、启动确认和回退。增量准备失败在停网之前回退签名完整包。旧版 Mac 保留原 tar.gz 格式、相邻补丁及 TUN 接续授权。Windows 自 2.4.10 改用 Zstd 压缩安装器载荷，旧客户端不识别内容补丁时下载标准 EXE。
 - 手动 Validate 勾选 retain_delta 可暂存一天未签名的最近版本内容补丁，正式签名不读取这些样本。用 npm run test:update:archive -- 2.4.7 2.4.8 2.4.9 可用已验签归档、一次性密钥和回环服务逐一演练最近与跨版本升级、非零断点及错误基底回退，不安装或发布。
 - 补丁保持 `docs/updates/<sha256>-<size>.yyd` 路径。正式站点同时提供本版和上一版的补丁，上一版的两份原始签名描述存于 `site/previous-feeds/`，不作为在线检查入口。预部署时仅增加候选补丁。签名描述只从验签通过的资产原样复制。重建时缺少历史基底则从公开 Release 回下载并验签。
-- 官网只对补丁路径优先运行 Worker。完整请求和区间请求都带 `X-YouYu-Version`，值为实际服务的 Cloudflare Version ID。错误响应禁止缓存。旧客户端沿用官网和 Pages 原路径、验签与完整包回退。
+- 官网只对补丁路径优先运行 Worker。下载加速源使用独立的静态资源绑定，只挂载 `docs/updates/`。下载 Worker 先处理所有请求，只允许精确的 `https://dl.fishknowsss.com/updates/<sha256>-<size>.yyd`。补丁缺失不转发到 GitHub，原有完整包、描述、规则白名单保持独立。两个 Worker 均返回对应的 `X-YouYu-Version`。下载补丁还需核对 `X-YouYu-Origin: edge` 和以摘要为值的强 ETag。错误与范围响应不缓存。2.4.13 客户端仍从官网和 Pages 取补丁，继续从加速源与 GitHub Release 获取完整包。
+- 官网和下载源共用 Cloudflare 网络。保留 GitHub Pages 作为独立分发路径。任何 CDN 横测只用于评估，不将第三方镜像加入官方白名单。
 - 检查每个来源的完整 200 和非零起点 206，核对长度、Content-Range、内容摘要。连续两轮全部通过才算就绪。每轮记录时间、文件、HTTP 状态、范围、耗时及可用的边缘请求标识、版本和缓存状态。遇到传播中的旧版本、404 或短暂断网，保留第一条错误并重置连续成功计数。摘要、范围等完整性错误立即阻止发布。时限或轮次耗尽即失败。
 
 ## CI 与环境
@@ -40,7 +41,7 @@
 - 仅 Validate 复用内核。缓存按系统、架构、Go 版本、依赖、清单、补丁、构建脚本及源码归档工具精确匹配。命中后仍执行网络预检、`validate:mihomo` 和对应源码的回环测试。本地与 Validate 的前端/平台辅助组件按输入 SHA256 在 `.cache/build-cache` 增量复用；正式构建工作流关闭所有跨任务与本地缓存。
 - 正式构建和签名任务关闭 Actions 的 Go 与 npm 缓存，不读取 Validate 产物。双端从标签源码独立构建内核，安装与回退检查通过后才上传。
 - `Build Desktop`（push `v*.*.*` 触发）：`ready` 核对 tag 与 `main` 提交一致后，双端干净 `build` 与无密钥 `validate-gate`（等待同提交 `Validate` 在 `main` 通过）并行运行；仅两者全绿后 `assemble` 才进入 `desktop-update` 环境使用 `YOUYU_UPDATE_PRIVATE_KEY` 签署更新描述并封存 `release/`。
-- `Publish GitHub Release`（手动 dispatch）：绑定同次签名产物、标签、预部署提交与官网 Version ID，校验原有公开入口和两个补丁来源。草稿上传后再次验收并核对七项远端摘要，最后才公开和运行 `release:verify:remote`。与 Deploy Site 共用互斥组。
+- `Publish GitHub Release`（手动 dispatch）：绑定同次签名产物、标签、预部署提交与两个 Worker 各自的 Version ID，校验原有公开入口和两个补丁来源。草稿上传后再次验收并核对七项远端摘要，最后才公开和运行 `release:verify:remote`。与 Deploy Site 共用互斥组。
 - GitHub Environment 策略：`mac-arm64`、`windows-x64`、`desktop-update` 匹配 `v2.*` 标签；`desktop-release` 匹配 `main` 与 `v2.*` 标签。
 - Mac 窗口和产品任务各自打包验收程序，核验签名后按场景启动独立进程。常规验证含明暗外观和产品服务。手动验证在 4096 节点下检查外观，另验独立休眠。核心任务从本次竞态测试所用的应用验证安装生命周期，手动验证还会从该应用创建临时分发包并检查回退。分发任务始终单独验收正式打包路径。单项失败仍收集后续场景结果，任一失败会使任务失败。
 - `Check Mac TUN`：仅在需要真实提权验证 macOS XPC/TUN 路由时从 `main` 手动触发一次性托管 Mac。
@@ -64,20 +65,26 @@
 
 1. 更新 `package.json`、锁文件、`CHANGELOG.md` 和 `LOG.md`。保留 `site/published.json` 的公开版本。更新日志首项必须对应构建版，最多只允许一个待发布版。运行 `npm run site:build` 和工程门禁，视觉变化要更新双主题截图及社交封面。推送 main，等待精确提交完整 Validate，按发布规范完成托管 Mac TUN。再从同一提交打唯一标签，等待 Build Desktop 干净构建和独立签名全部成功。
 2. 发布机在该标签对应的隔离工作树执行 `npm run release:fetch -- <Build Desktop 运行编号>`。要求 `release/` 不存在。核对仓库、标签、版本、提交、成功运行和尝试次数后下载七项封存资产。使用已核验的历史 `release-archive/`。运行 `npm run release:verify` 和 `npm run release:stage`。脚本重建签名指定的补丁，写入时保留当前及上一代文件。只提交新增的 `docs/updates/*.yyd` 与 `site/patch-stage.json`。后者记录起止版本、封存清单摘要与文件名，不含可供客户端发现新版的更新描述。
-3. 通过工程门禁，把仅含这些新增文件的提交推送 main，等对应 Validate 和 Pages 部署成功。发布机保留同次 `release/`，执行 `npm run site:deploy:cf`。若用受保护的 Deploy Site 工作流，输入精确 main SHA 和同一构建运行编号。保存部署输出的 Version ID。设置环境变量 `YOUYU_SITE_VERSION` 为该 ID，执行 `npm run release:verify:stage`。检查两个站点当前版本、签名描述及所有代次的补丁，不允许仅凭部署成功、等待固定秒数或单源抽查放行。
+3. 通过工程门禁，把仅含这些新增文件的提交推送 main，等对应 Validate 和 Pages 部署成功。在干净的同提交工作树保留同次 `release/`，先 `npm run download:deploy:cf`，再 `npm run site:deploy:cf`。如使用受保护的 Deploy Download Worker 和 Deploy Site 工作流，分别输入精确 main SHA 和同一构建运行编号。下载 Worker 从本次 Wrangler 回执读取新版本，验证实际返回的完整文件和非零范围。发布机将两个部署输出的 Version ID 分别设置为 `YOUYU_DOWNLOAD_VERSION` 和 `YOUYU_SITE_VERSION`，再执行 `npm run release:verify:stage`。必须验证全部来源的公开版本、签名描述及所有代次补丁，不能仅凭部署成功或单源抽查放行。
 
 ### 公开与切换
 
-4. 在 main 触发 Publish GitHub Release，输入标签、同一构建运行编号、预部署的 `site_version` 和更新说明。工作流拒绝标签后混入其他改动，核对最新主干、Validate 和草稿，先由只读 Verify Update Delivery 在托管 macOS 和 Windows 分别验证两处来源，再由 Ubuntu 在上传前后独立探测。发布后加速源 `dl.fishknowsss.com/latest/` 会跟随 GitHub 最新正式版，此时两处补丁已可下载。
+4. 在 main 触发 Publish GitHub Release，输入标签、同一构建运行编号、预部署的 `site_version`、`download_version` 和更新说明。工作流拒绝标签后混入其他改动，核对最新主干、Validate 和草稿，先由只读 Verify Update Delivery 在托管 macOS 和 Windows 分别验证三处来源，再由 Ubuntu 在上传前后独立探测。发布后加速源 `dl.fishknowsss.com/latest/` 会跟随 GitHub 最新正式版，此时三处补丁均已可下载。
 5. 重新下载公开七项，与封存产物逐字节核对，执行 `npm run release:verify`、`npm run release:verify:remote`，完成双端安装、更新、中断续传、回退和兼容验收。运行 `npm run release:archive`，它再次比对 GitHub 最新版和七项摘要，重建补丁，更新 `site/published.json`、`docs/feeds/`、`docs/mac/latest-mac-arm64.json` 及保留集，移除预部署清单。归档保留当前和前两版 2.x 及历史 1.x。执行 `npm run site:build`，检查 README、网站、演示、签名描述和补丁变更。补齐 LOG，过门禁后提交并推送。
-6. 等新提交的 Validate、Pages 生效，再执行 `npm run site:deploy:cf`。将 `YOUYU_SITE_VERSION` 改为本次正式部署的新 ID，运行 `npm run release:verify:remote -- --site`。完整验收包含公开资产、加速源、静态签名描述、所有当前补丁以及保留代的双源完整和范围请求。单独复核两代资源可用 `npm run release:verify:patches`，并在 main 触发 Verify Update Delivery，输入正式站点的 Version ID，留空构建编号。继续做真实 Chrome 下载及官网交互验收。
+6. 等新提交的 Validate、Pages 生效，依次执行 `npm run download:deploy:cf` 和 `npm run site:deploy:cf`。将两个版本环境变量分别改为本次正式部署的新 ID，再运行 `npm run release:verify:remote -- --site`。完整验收包含七项公开资产、加速源、静态签名描述、所有当前补丁和保留代的三源完整与范围请求。独立复核可用 `npm run release:verify:patches`。在 main 触发 Verify Update Delivery，输入本轮的 `site_version` 和 `download_version`，留空构建编号。继续做真实 Chrome 下载及官网交互验收。
+
+### 发布机网络诊断
+
+- `npm run release:diagnose` 继承当前网络环境，`npm run release:diagnose -- --direct` 只对探测子进程移除代理环境变量，系统路由及隧道仍可能接管。诊断可省略两个版本编号，此时仍核对各源版本稳定、所有摘要及区间。若存在预部署清单，需要同批封存产物。诊断不会修改系统设置，不替代主干、GitHub 或正式发布门禁。
+- 入口校验结束后才探测补丁，入口异常也会继续采集其他来源的结果。三个来源分别保留执行名额，第四个名额帮助剩余任务较多的来源。总预算仍为 300 秒，单请求至多 60 秒、连接至多 10 秒，所有来源仍须在同样的部署上连续两轮全部匹配。首轮之后的结果不覆盖首发记录。
+- `Release transfer` 记录公开服务、HTTP 状态、curl 错误码、字节数、吞吐和各阶段耗时。首字节从请求开始计算，TCP、TLS 和传输耗时分段计算。代理握手可能计入连接耗时。补丁按文件记录边缘位置、可用的缓存及版本标识。每轮 `Patch probe summary` 分来源统计成功样本的完整和范围请求中位耗时、P95 及首次错误。共享时间耗尽产生的截断或未执行请求独立计入预算问题，同样阻止放行。保留原始诊断，勿公开环境变量、临时签名地址或凭据。
 
 ### 中断和回退
 
 - 第一阶段失败时禁止公开。核对实际服务版本、Pages 提交、来源和首发失败记录，修复后用同一批产物重试。相同的预部署可重入。若决定撤销且尚未公开，可对仅增加补丁的预部署提交执行 `git revert`，通过验证后重新部署，原公开入口保持可用。
 - 草稿中断后用相同输入重跑。核对 ID、标签、说明、已上传各项长度和摘要，只补缺失文件。内容冲突、同名重复、非完整上传状态一律停止，不自动覆盖或删除。若已公开则从公开验收续做，禁止重新发布同一标签。
 - 本地切换异常时按相反顺序恢复原件。进程被强制终止留下 `.cache/patch-switch/` 时禁止继续提交或部署。保留现场，在干净的同提交工作树按以上步骤重建，比对 `old/` 与 `next/`，只在确认没有独有内容后清理本次残留。
-- 已公开后若站点切换异常，保持 GitHub 正式资产不动。必要时先恢复到含新旧补丁的预部署站点，禁止恢复到缺少新补丁的更早版本。核对两站后重新完成第 5、6 步。若需要撤回正式版，应单独评估并确认，禁止自动重写发布历史。
+- 已公开后若站点切换异常，保持 GitHub 正式资产不动。必要时先分别恢复到含新旧补丁的预部署版本，禁止恢复到缺少新补丁的更早版本。核对三处来源后重新完成第 5、6 步。若需要撤回正式版，应单独评估并确认，禁止自动重写发布历史。
 
 原流量服务已归档停用，无须部署。Mac 打包时将已签名应用及辅助服务的 CDHash 写入外部构建记录，签署时另签与更新包摘要绑定的 TUN 接续授权。旧客户端仍可按原格式验证更新。变更辅助服务时应在一次性托管 Mac 上验证首次注册、重新载入、转发和清理。
 

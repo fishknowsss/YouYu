@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { verifyPatchOrigins } from '../../scripts/patch-probes.mjs';
+import { smokeDownload, verifyPatchOrigins } from '../../scripts/patch-probes.mjs';
 
 const current = '12345678-1234-1234-1234-0123456789ab';
 const download = 'dddddddd-1234-1234-1234-0123456789ab';
@@ -381,4 +381,18 @@ describe('network diagnosis', () => {
       clock.mockRestore();
     }
   });
+});
+
+it('rechecks a propagating download deployment and fails on mismatched native identity', async () => {
+  const { config, rounds, lines } = fixture((response) => {
+    expect(response.mirror).toBe(true);
+    if (response.round === 1) response.headers['x-youyu-version'] = [previous];
+  });
+  await smokeDownload({ ...config, name, version: download });
+  expect(rounds()).toBe(2);
+  expect(events(lines).map((e) => e.status)).toEqual([200, 200, 206]);
+  const wrong = fixture((r) => {
+    r.headers.etag = ['wrong'];
+  });
+  await expect(smokeDownload({ ...wrong.config, name, version: download })).rejects.toThrow('identity');
 });

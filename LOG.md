@@ -2,6 +2,12 @@
 
 > 仅保留最近版本记录（2.4.11 及以后）。[2.4.10](docs/archive/LOG-2.4.10.md) 已归档。[2.4.9](docs/archive/LOG-2.4.9.md) 已归档。[2.4.8](docs/archive/LOG-2.4.8.md) 已归档。[2.4.7](docs/archive/LOG-2.4.7.md) 已归档。[2.4.6](docs/archive/LOG-2.4.6.md) 已归档。[2.4.5](docs/archive/LOG-2.4.5.md) 已归档。[2.4.3](docs/archive/LOG-2.4.3.md) 已归档。[2.4.2](docs/archive/LOG-2.4.2.md) 已归档。[2.4.1](docs/archive/LOG-2.4.1.md) 已归档。[2.4.0](docs/archive/LOG-2.4.0.md) 已归档。[2.3.10](docs/archive/LOG-2.3.10.md) 已归档。[2.3.9](docs/archive/LOG-2.3.9.md) 已归档。[2.3.8](docs/archive/LOG-2.3.8.md) 已归档。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-28，下载加速源与发布验收，软件保持 2.4.13
+
+- 下载 Worker 独立挂载当前、保留和预部署的已核验补丁。官网及下载 Worker 按各自部署编号验收，Pages 继续提供独立备用。客户端域名与选源逻辑保持原样。发布机把连接、响应、传输异常和共享时限耗尽分开记录。
+- 三源保持完整 200、非零 206、连续两轮、并发上限四个和五分钟总预算。单独的诊断命令允许比较直连与原环境，不能替代门禁。隔离 Worker 实测九份补丁，覆盖 HEAD、尾段、If-Range、非法范围和未知路径。
+- 发布机中国大陆直连对照，三轮同一份 603445 字节公开库文件，lib.baomitu.com 与 registry.npmmirror.com 整包中位数分别为 174、230 毫秒，均能精确续传。该结果仅代表公共文件。真实签名补丁另测，未将公共库或未经验证的 CDN 加入正式分发。
+
 # 2026-12-28，发布流程调整，正式版本保持 2.4.13
 
 - 发布记录与 Cloudflare 请求、Worker 版本交叉核对。11:23:57 公开新版，11:32:20 Pages 才完成补丁部署。11:33:36 东京 NRT 的旧部署 e7f78c7a 返回 Mac 补丁 404，同节点 11:33:30 与 11:33:37 的新部署 d4ce785c 均返回 200。客户端已通过备用源和重新选源恢复。

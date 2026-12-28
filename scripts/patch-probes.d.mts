@@ -16,3 +16,9 @@ export function verifyPatchOrigins(options: {
   sleep?: (ms: number) => Promise<void>;
   log?: (line: string) => void;
 }): Promise<void>;
+export function smokeDownload(
+  options: Omit<
+    Parameters<typeof verifyPatchOrigins>[0],
+    'names' | 'rounds' | 'expectedVersion' | 'expectedDownloadVersion'
+  > & { name: string; version: string }
+): Promise<void>;

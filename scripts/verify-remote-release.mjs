@@ -6,8 +6,11 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import packageJson from '../package.json' with { type: 'json' };
+import { patchOrigins } from './patch-probes.mjs';
 import { deltaFile } from './update-deltas.mjs';
-import { runPhase } from './release-phase.mjs';
+import { runCurl, resolveCurlRuntime } from './release-http.mjs';
+export { resolveCurlRuntime };
+import { runPhase, deploymentPins } from './release-phase.mjs';
 import {
   assertVersion,
   getExpectedPublicAssetNames,
@@ -41,7 +44,11 @@ export function describeEffectiveProxy(environment = process.env) {
   try {
     const url = new URL(rawValue);
     const host = url.hostname.replace(/^\[|\]$/g, '');
-    const authority = url.port ? `${host}:${url.port}` : host;
+    const authority = ['localhost', '::1', '127.0.0.1'].includes(host)
+      ? url.port
+        ? `${host}:${url.port}`
+        : host
+      : '[proxy]';
     return { label: `${name} ${url.protocol}//${authority}`, proxyConfigured: true };
   } catch {
     return { label: `${name} 已配置（地址格式未识别）`, proxyConfigured: true };
@@ -75,12 +82,6 @@ export function validateChannelMetadata(name, source, version, expectedInstaller
   if (files[0]?.size !== expectedInstaller.size) throw new Error(`${name} file size does not match installer`);
 }
 
-export function resolveCurlRuntime(platform = process.platform) {
-  return platform === 'win32'
-    ? { command: 'curl.exe', platformArgs: ['--ssl-no-revoke'] }
-    : { command: 'curl', platformArgs: [] };
-}
-
 export function parseCurlMetrics(output) {
   const match = output.trim().match(/http=(\d+) bytes=(\d+) speed=(\d+(?:\.\d+)?)$/);
   if (!match) throw new Error(`Unable to parse curl preflight metrics: ${output.trim() || 'empty output'}`);
@@ -105,7 +106,11 @@ export async function preflightReleaseCdn({ temporaryDirectory, environment = pr
     await downloadGitHubApiFile(`${apiBaseUrl}/latest`, latestPath, environment);
     const latestRelease = JSON.parse(await readFile(latestPath, 'utf8'));
     const installer = latestRelease.assets?.find((asset) => /^YouYu-\d+\.\d+\.\d+-x64\.exe$/.test(asset?.name));
-    if (!installer?.browser_download_url)
+    if (
+      !installer?.browser_download_url ||
+      installer.browser_download_url !==
+        `https://github.com/${repository}/releases/download/${latestRelease.tag_name}/${installer.name}`
+    )
       throw new Error('Latest GitHub Release does not contain the standard installer');
 
     const probePath = join(directory, 'cdn-probe.bin');
@@ -357,7 +362,7 @@ export async function verifyRemoteRelease({
         const { delta: legacy, deltas = [] } = JSON.parse(description.toString('utf8'));
         for (const delta of legacy ? [legacy, ...deltas] : deltas) {
           const file = deltaFile(delta);
-          for (const [i, origin] of sites.entries()) {
+          for (const [i, origin] of patchOrigins.entries()) {
             const path = join(temporaryDirectory, i + '-' + file);
             await downloadAsset(origin + '/updates/' + file, path, delta.size);
             const bytes = await readFile(path);
@@ -471,7 +476,7 @@ async function runGhApi(endpoint, environment = process.env) {
       if (stderr.length < 4096) stderr += chunk.slice(0, 4096 - stderr.length);
     });
     child.once('error', reject);
-    child.once('exit', (code, signal) => {
+    child.once('close', (code, signal) => {
       if (signal) return reject(new Error(`gh api stopped by ${signal}`));
       if (code) return reject(new Error(`gh api exited with ${code}: ${sanitizeCurlError(stderr)}`));
       if (!stdout.trim()) return reject(new Error('gh api returned an empty response'));
@@ -488,7 +493,6 @@ async function verifyDeltaRange(url, destination, expected) {
       '--silent',
       '--show-error',
       '--fail',
-      '--location',
       '--retry',
       '2',
       '--max-time',
@@ -518,7 +522,7 @@ async function downloadLargeFile(url, destination, maximumBytes) {
     '--silent',
     '--show-error',
     '--fail',
-    '--location',
+    ...(url.endsWith('.yyd') ? [] : ['--location']),
     '--retry',
     '3',
     '--retry-all-errors',
@@ -536,34 +540,6 @@ async function downloadLargeFile(url, destination, maximumBytes) {
     destination,
     url
   ]);
-}
-
-async function runCurl(args, environment = process.env, captureOutput = false) {
-  return new Promise((resolvePromise, reject) => {
-    const runtime = resolveCurlRuntime();
-    const child = spawn(runtime.command, [...runtime.platformArgs, ...args], {
-      cwd: process.cwd(),
-      env: environment,
-      windowsHide: true,
-      stdio: captureOutput ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'ignore', 'pipe']
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout?.setEncoding('utf8');
-    child.stderr?.setEncoding('utf8');
-    child.stdout?.on('data', (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr?.on('data', (chunk) => {
-      stderr += chunk;
-    });
-    child.once('error', reject);
-    child.once('exit', (code, signal) => {
-      if (signal) return reject(new Error(`curl stopped by ${signal}`));
-      if (code) return reject(new Error(`curl exited with ${code}: ${sanitizeCurlError(stderr)}`));
-      resolvePromise({ stdout, stderr });
-    });
-  });
 }
 
 function resolveChannelInstallerName(name, version) {
@@ -616,6 +592,7 @@ async function run() {
     console.log(`CDN preflight passed: ${formatRate(result.bytesPerSecond)} via ${result.route}`);
     return;
   }
+  if (process.argv.includes('--site') && !process.argv.includes('--archive')) deploymentPins(process.env, true);
   const versionIndex = process.argv.indexOf('--version');
   const version = versionIndex >= 0 ? process.argv[versionIndex + 1] : packageJson.version;
   await verifyRemoteRelease({

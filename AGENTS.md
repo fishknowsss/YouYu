@@ -45,4 +45,4 @@
 ## 构建与发布
 - 详见 `docs/release-packaging.md`。每版一个 `vX.Y.Z` 标签、一个 GitHub Release，固定 7 项公开资产（Win EXE、Mac DMG、Mac update tar.gz、两份 Ed25519 签名 feed、Mihomo 对应源码、SHA256SUMS.txt）。
 - Windows 无商业签名，macOS 用 ad hoc 签名与强化运行时，更新完整性由 Ed25519 + SHA256 保证。
-- 双机协作与发布收尾：单平台实机改动优先走临时分支（`fix/*`/`feature/*`）或在合入后由具备 `gh`、`wrangler` 与 `release-archive/` 的发布主机统一完成发版打标、双端 CI 和两阶段发布。先从标签对应的封存构建重建并预部署补丁，官网与 Pages 连续通过完整及续传验收后才能公开七项资产。公开前保持 `site/published.json` 和所有公开更新描述不变。公开并核对后运行 `release:archive`、`site:build`，保留上一代签名补丁，推送并部署官网，再执行 `npm run release:verify:remote -- --site`。
+- 双机协作与发布收尾：单平台实机改动优先走临时分支（`fix/*`/`feature/*`）或在合入后由具备 `gh`、`wrangler` 与 `release-archive/` 的发布主机统一完成发版打标、双端 CI 和两阶段发布。先从标签对应的封存构建重建并预部署补丁，官网、下载 Worker 和 Pages 连续两轮通过完整及续传验收后才能公开七项资产。公开前保持 `site/published.json` 和所有公开更新描述不变。公开并核对后运行 `release:archive`、`site:build`，保留上一代签名补丁，推送后分别通过 `download:deploy:cf` 和 `site:deploy:cf` 部署两个 Worker，绑定各自的 `YOUYU_DOWNLOAD_VERSION`、`YOUYU_SITE_VERSION` 后再执行 `npm run release:verify:remote -- --site`。
