@@ -1,0 +1,251 @@
+name: Verify live website installer buttons
+on:
+  push:
+    branches: [fix/verify-release-phases]
+permissions: {}
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        entry: [hero, download]
+        os: [macos-15, windows-latest]
+        include:
+          - os: macos-15
+            asset: arm64.dmg
+            sha: 3de29483d75d813eb1f50f7b170cdf36fb38fb2484b4dac9e4a7674c96513b14
+          - os: windows-latest
+            asset: x64.exe
+            sha: 443cf56fcbef046b65a12397331cc577d515d10ef6a7c37e0ec9879920b84d9f
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Download the published installer using stock desktop Chrome
+        shell: bash
+        env:
+          ENTRY: ${{ matrix.entry }}
+          ASSET: ${{ matrix.asset }}
+          EXPECTED: ${{ matrix.sha }}
+        run: |
+          set -eu
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'
+          import os from 'node:os'
+          import path from 'node:path'
+          import { spawn } from 'node:child_process'
+          import { createHash } from 'node:crypto'
+          import { setTimeout as delay } from 'node:timers/promises'
+          const apple=process.platform==='darwin'
+          const bin=apple?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':[
+            process.env.ProgramFiles,process.env['ProgramFiles(x86)'],process.env.LOCALAPPDATA
+          ].filter(Boolean).map(p=>path.join(p,'Google','Chrome','Application','chrome.exe')).find(p=>fs.existsSync(p))
+          if(!bin||!fs.existsSync(bin)||process.env.RUNNER_ENVIRONMENT!=='github-hosted')throw Error('Requires Google Chrome on an isolated hosted desktop')
+          const root=fs.mkdtempSync(path.join(os.tmpdir(),'youyu-check-'))
+          const downloads=path.join(os.homedir(),'Downloads')
+          const app=spawn(bin,['--no-first-run','--no-default-browser-check','--user-data-dir='+root,'--remote-debugging-port=0','about:blank'],{stdio:'ignore'})
+          const endpoint=path.join(root,'DevToolsActivePort')
+          let rpc,ws
+          const until=async (fn,limit)=>{const deadline=Date.now()+limit;while(Date.now()<deadline){let value=await fn();if(value)return value;await delay(400)}return null}
+          try{
+           if(!await until(()=>fs.existsSync(endpoint),30000))throw Error('Chrome launch '+app.exitCode)
+           const port=Number(fs.readFileSync(endpoint,'utf8').split('\n')[0])
+           const target=await until(async()=> (await (await fetch('http://127.0.0.1:'+port+'/json/list')).json()).find(t=>t.type==='page'&&t.url==='about:blank'),20000)
+           ws=new WebSocket(target.webSocketDebuggerUrl)
+           await new Promise((res,rej)=>{ws.onopen=res;ws.onerror=rej})
+           let seq=0, calls=new Map(),files=new Map(),responses=new Map(),lastError,gesture
+           ws.onmessage=e=>{
+            const {id,result,method,params:p,error}=JSON.parse(e.data)
+            if(id){let [done,fail]=calls.get(id); calls.delete(id);error?fail(Error(error.message)):done(result);return}
+            if(method==='Network.responseReceived'&&p.response.url.startsWith('https://dl.fishknowsss.com/v2.4.13/')){
+             const r=p.response; responses.set(r.url,r.status)
+             console.log('asset',r.status,r.url,r.mimeType,r.headers['content-length'],r.headers['cf-ray'])
+            }
+            if(method==='Network.loadingFailed'&&p.type==='Document'){lastError=p.errorText;console.log('navigation',p.errorText)}
+            if(method==='Page.downloadWillBegin'){console.log('download',p.suggestedFilename);files.set(p.guid,{name:p.suggestedFilename})}
+            if(method==='Page.downloadProgress'&&files.has(p.guid))Object.assign(files.get(p.guid),{got:p.receivedBytes,total:p.totalBytes,state:p.state})
+            if(method==='Runtime.consoleAPICalled'&&p.args[0]?.value==='youyu-click'){gesture=p.args[1]?.value;console.log('trusted click',gesture)}
+           }
+           rpc=(method,params={})=>new Promise((done,fail)=>{calls.set(++seq,[done,fail]);ws.send(JSON.stringify({id:seq,method,params}))})
+           const evaluate=async expression=>(await rpc('Runtime.evaluate',{expression,returnByValue:true})).result.value
+           const version=await rpc('Browser.getVersion')
+           console.log(version.product,version.userAgent)
+           for(const domain of ['Page','Network','Runtime'])await rpc(domain+'.enable')
+           const name='YouYu-2.4.13-'+process.env.ASSET
+           const win='https://github.com/fishknowsss/YouYu/releases/download/v2.4.13/YouYu-2.4.13-x64.exe'
+           const edge='https://dl.fishknowsss.com/v2.4.13/YouYu-2.4.13-x64.exe'
+           const mac='https://dl.fishknowsss.com/v2.4.13/YouYu-2.4.13-arm64.dmg'
+           const macBackup='https://github.com/fishknowsss/YouYu/releases/download/v2.4.13/YouYu-2.4.13-arm64.dmg'
+           const expected=apple?mac:win
+           await rpc('Page.navigate',{url:'https://youyu.fishknowsss.com/'})
+           const selector=process.env.ENTRY==='hero'?'[data-platform-cta="'+(apple?'mac':'win')+'"]':'#download a.button[href$="'+(apple?'.dmg':'.exe')+'"]'
+           const link='document.querySelector('+JSON.stringify(selector)+')'
+           if(!await until(()=>evaluate('document.readyState==="complete" && !!'+link),45000))throw Error('site not loaded')
+           const reference=await evaluate('Array.from(document.links).filter(a=>a.href.endsWith(".exe")||a.href.endsWith(".dmg")).map(a=>[a.innerText,a.href])')
+           console.log('links',JSON.stringify(reference))
+           for(const [suffix,first,last] of [['.dmg',mac,macBackup],['.exe',win,edge]]){
+            const list=reference.filter(a=>a[1].endsWith(suffix))
+            if(list.length!==3||list[0][1]!==first||list[1][1]!==first||list[2][1]!==last)throw Error('Unexpected primary/backup order: '+suffix)
+           }
+           if(await evaluate(link+'.href')!==expected)throw Error('Incorrect CTA')
+           console.log('location',process.env.ENTRY,expected)
+           console.log(await evaluate('document.title'),await evaluate(link+'.innerText'))
+           await evaluate(link+'.addEventListener("click",evt=>console.log("youyu-click",evt.isTrusted),{once:true})')
+           await evaluate(link+'.scrollIntoView({block:"center",behavior:"instant"})')
+           const pt=await until(()=>evaluate('(()=>{const a='+link+',r=a.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;return a.contains(document.elementFromPoint(x,y))?{x,y}:null})()'),15000)
+           if(!pt)throw Error('CTA not visible')
+           for(const type of ['mouseMoved','mousePressed','mouseReleased'])await rpc('Input.dispatchMouseEvent',{type,...pt,button:'left',clickCount:1,buttons:type==='mousePressed'?1:0})
+           const done=await until(()=>{
+             const data=[...files.values()].find(f=>f.name===name)
+             if(data?.state==='completed'||data?.state==='canceled'||lastError==='net::ERR_BLOCKED_BY_CLIENT')return true
+             return false
+           },80000)
+           const item=[...files.values()].find(f=>f.name===name)
+           console.log('Chrome final',JSON.stringify({name,item,lastError,gesture,terminal:Boolean(done)}))
+           let confirmed=false
+           for(const entry of fs.readdirSync(downloads)){
+             if(!entry.endsWith('.crdownload')&&entry!==name)continue
+             const f=path.join(downloads,entry)
+             if(!fs.existsSync(f)||!fs.statSync(f).isFile())continue
+             const hash=createHash('sha256').update(fs.readFileSync(f)).digest('hex')
+             if(hash===process.env.EXPECTED){
+              confirmed=true
+              console.log('original SHA-256 matches',entry===name?'FINAL':'PENDING',hash)
+             }
+           }
+           if(!done||!gesture||!confirmed||!item||item.state!=='completed'||item.got!==item.total||!fs.existsSync(path.join(downloads,name)))throw Error('Chrome did not save complete verified download')
+          } finally {
+           if(rpc)rpc('Browser.close').catch(()=>{})
+           await until(()=>app.exitCode!==null,8000)
+           if(ws)ws.close()
+           if(app.exitCode===null)app.kill()
+          }
+          JS
+
+  public:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: d6f2aff856c29ef0fcf80cd91ab819a2de671808
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - name: Compare the published assets and installer feeds to the local release manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          YOUYU_SITE_VERSION: 9107f50a-0c6c-4426-9d30-1b2a492c6461
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "d6f2aff856c29ef0fcf80cd91ab819a2de671808"
+          gh release download v2.4.13 --dir release
+          echo "318e2a8ed81a76945a719f4d0172d7c957fb71650ce38adf499b941d197bb2ad  release/SHA256SUMS.txt" | sha256sum -c -
+          npm run release:verify:remote -- --site
+      - name: Verify live pages, demo, screenshots, feeds and full edge payloads
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess as sp,json,hashlib,concurrent.futures as cf
+          def digest(b): return hashlib.sha256(b).hexdigest()
+          def check(pair):
+              url,local=pair
+              raw=sp.check_output(['curl','--fail','--silent','--show-error','--location','--proto','=https','--proto-redir','=https','--retry','3','--retry-all-errors','--connect-timeout','10','--speed-time','40','--speed-limit','8192','--max-time','300',url])
+              expected=local.read_bytes()
+              if raw!=expected:raise AssertionError((url,len(raw),len(expected),digest(raw),digest(expected)))
+              print(url,len(raw),digest(raw),flush=True)
+          site='https://youyu.fishknowsss.com/'
+          dl='https://dl.fishknowsss.com/'
+          gh='https://github.com/fishknowsss/YouYu/releases/latest/download/'
+          docs=Path('docs')
+          release=Path('release')
+          screens=sorted((docs/'screenshots/mac').glob('*.webp'))
+          assert len(screens)==14
+          items=[(site,docs/'index.html'),(site+'download.html',docs/'download.html'),(site+'demo/',docs/'demo/index.html')]
+          for p in [docs/'favicon.ico',docs/'demo/version.json',docs/'demo/entries.json',docs/'assets/social-cover.png',docs/'mac/latest-mac-arm64.json',*screens,*sorted((docs/'demo/assets').glob('*'))]:
+              items.append((site+str(p.relative_to(docs)),p))
+          for name in ['latest-mac-arm64.json','latest-windows-x64.json']:
+              items.append((dl+'latest/'+name,release/name))
+              assert (docs/'feeds'/name).read_bytes()==(release/name).read_bytes()
+              for origin in (site,'https://fishknowsss.github.io/YouYu/'):
+                  items.append((origin+'feeds/'+name,release/name))
+              items.append((gh+name,release/name))
+          for name in ['YouYu-2.4.13-arm64.dmg','YouYu-2.4.13-arm64-update.tar.gz','YouYu-2.4.13-x64.exe','SHA256SUMS.txt']:
+              items.append((dl+'v2.4.13/'+name,release/name))
+          f=json.loads((docs/'mac/latest-mac-arm64.json').read_text())
+          current=json.loads((release/'latest-mac-arm64.json').read_text())
+          assert f['version']=='2.4.13' and all(f[k]==current[k] for k in ['version','size','sha256','url','signature','signed'])
+          with cf.ThreadPoolExecutor(4) as pool:
+              results=list(pool.map(check,items))
+          print(len(results),'remote files match including 14 screenshots, legacy feed, latest feeds and binary payloads')
+          PY
+      - name: Measure Chrome startup before running the unchanged interaction check
+        run: |
+          set -eu
+          cat >"$RUNNER_TEMP/timing.cjs" <<'JS'
+          const cp = require('node:child_process')
+          const {syncBuiltinESMExports} = require('node:module')
+          const saved = cp.spawn
+          cp.spawn = function(...args) {
+            const t = performance.now()
+            const p = saved.apply(this,args)
+            if (args[1].includes('--remote-debugging-port=0')) {
+              let messages = 0
+              let first
+              p.stderr.on('data',buf => {
+                first ??= Math.round(performance.now()-t)
+                messages += (buf.toString().match(/Could not parse server address/g) || []).length
+                if(buf.includes('DevTools listening on')) console.log('Chrome startup ms',Math.round(performance.now()-t),'first stderr ms',first,'DBus warnings',messages)
+              })
+            }
+            return p
+          }
+          syncBuiltinESMExports()
+          JS
+          for n in 1 2;do
+            node --require "$RUNNER_TEMP/timing.cjs" scripts/capture-site-screenshots.mjs --check
+          done
+
+  channels:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: d6f2aff856c29ef0fcf80cd91ab819a2de671808
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 83e3acd6087da1b3c3fb78f375d948120d776ee0
+          path: observer
+          sparse-checkout: .github/lab
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Verify each independent source and check fresh identity before install
+        shell: bash
+        env:
+          LIVE_SITES: '1'
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = d6f2aff856c29ef0fcf80cd91ab819a2de671808
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+          cp -R observer/.github/lab .github/
+          cp .github/lab/feeds.go native/mygo/internal/update/deploy_feed_test.go
+          go -C native/mygo test -count=1 -v -run '^TestIsolatedChannel$' -timeout=4m ./internal/update
