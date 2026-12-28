@@ -1,5 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { delimiter, join, relative, resolve } from 'node:path';
 import { sha256, verifiedRuntime } from '../native/mygo/product/runtime.mjs';
@@ -116,6 +115,9 @@ switch (action) {
       run('/usr/bin/open', [app]);
     }
     break;
+  case 'mac-install':
+    testMacInstallation();
+    break;
   case 'mac-media':
     testMacInstallation('^TestMacDistribution$');
     break;
@@ -134,14 +136,7 @@ switch (action) {
         process.exitCode = 1;
       }
     }
-    // The stdio fixture has its own profile and never opens a window.
-    const service = spawn(process.execPath, [join(product, 'check.mjs')], { cwd: native, stdio: 'inherit' });
-    const done = once(service, 'exit');
-    try {
-      testMacInstallation();
-    } finally {
-      if ((await done)[0] !== 0) process.exitCode = 1;
-    }
+    script('check');
     break;
   }
   case 'check':

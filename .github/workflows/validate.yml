@@ -126,6 +126,7 @@ jobs:
     env:
       GOTOOLCHAIN: local
       LANE: ${{ matrix.lane }}
+      VET_LANE: ${{ inputs.cold && 'dist' || 'runtime' }}
       CI_OS: ${{ matrix.os }}
       WEB_ARTIFACT: renderer-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ matrix.os }}
       CORE_ARTIFACT: mihomo-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ matrix.os }}
@@ -171,8 +172,6 @@ jobs:
             ~/AppData/Local/go-build
             ~/go/pkg/mod/cache/download
           key: win-go-v1-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.lane == 'runtime' && 'runtime' || matrix.lane == 'core' && 'race' || 'desktop' }}-${{ hashFiles('native/mygo/go.mod', 'native/mygo/go.sum', matrix.lane == 'runtime' && 'resources/mihomo/deps/**' || 'native/mygo/go.sum') }}
-      - run: go -C native/mygo mod download
-        shell: bash
       - name: Restore validated Mihomo runtime
         id: runtime
         if: ${{ !inputs.cold }}
@@ -180,8 +179,22 @@ jobs:
         with:
           path: native/mygo/.cache/runtime
           key: mihomo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('resources/mihomo/manifest.json', 'resources/mihomo/**/*.go', 'resources/mihomo/deps/**', 'native/mygo/product/build-mihomo-lean.mjs', 'native/mygo/cmd/mihomosource/**', 'native/mygo/go.mod', 'native/mygo/go.sum') }}
-      - run: npm run build:core
+      - run: go -C native/mygo mod download
+        if: matrix.lane != 'runtime' || steps.runtime.outputs.cache-hit == 'true'
+        shell: bash
+      - name: Build the runtime and prefetch locked modules in parallel
         if: &producer matrix.lane == 'runtime' && steps.runtime.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          (unset GH_TOKEN; go -C native/mygo mod download) &
+          desktop=$!
+          (unset GH_TOKEN; go -C resources/mihomo/deps mod download && go -C resources/mihomo/deps/test mod download) &
+          modules=$!
+          npm run build:core
+          wait "$desktop"
+          wait "$modules"
+          git diff --exit-code -- resources/mihomo/deps native/mygo/go.mod native/mygo/go.sum
         env:
           GH_TOKEN: ${{ github.token }}
       - run: node scripts/validate-mihomo-runtime.mjs --binary-only
@@ -198,6 +211,20 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
+      - name: Isolate Windows runner temp
+        if: runner.os == 'Windows' && matrix.lane != 'runtime'
+        shell: cmd
+        run: |
+          if not exist "%RUNNER_TEMP%\" exit /b 1
+          echo TMP=%RUNNER_TEMP%>>"%GITHUB_ENV%"
+          echo TEMP=%RUNNER_TEMP%>>"%GITHUB_ENV%"
+
+      - name: Cold renderer startup on Windows
+        if: matrix.lane == 'window' && runner.os == 'Windows'
+        run: npx --no-install vitest run --no-cache --config scripts/vitest.config.ts tests/renderer/appBehavior.test.tsx tests/renderer/appLifecycle.test.tsx
+      - name: Vet while the clean runtime compiles
+        if: matrix.lane == 'dist' && env.VET_LANE == 'dist'
+        run: node scripts/desktop.mjs vet
       - name: Prepare native inputs and locate this run's artifacts
         if: matrix.lane != 'runtime' && (matrix.lane != 'window' || steps.runtime.outputs.cache-hit != 'true')
         id: shared
@@ -221,7 +248,7 @@ jobs:
           path: native/mygo/.cache/ci-renderer
           merge-multiple: true
           digest-mismatch: error
-      - name: Vet, preflight and validate Mihomo
+      - name: Preflight and validate Mihomo
         if: matrix.lane == 'runtime'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -233,14 +260,6 @@ jobs:
         with:
           path: native/mygo/.cache/runtime
           key: ${{ steps.runtime.outputs.cache-primary-key }}
-      - name: Isolate Windows runner temp
-        if: runner.os == 'Windows' && matrix.lane != 'runtime'
-        shell: cmd
-        run: |
-          if not exist "%RUNNER_TEMP%\" exit /b 1
-          echo TMP=%RUNNER_TEMP%>>"%GITHUB_ENV%"
-          echo TEMP=%RUNNER_TEMP%>>"%GITHUB_ENV%"
-
       - name: Restore Mac native intermediates
         if: runner.os == 'macOS' && matrix.lane != 'runtime' && !inputs.cold
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -251,9 +270,6 @@ jobs:
             native/mygo/.cache/build-cache/tunnel-*
           key: mac-tools-${{ runner.arch }}-${{ hashFiles('native/mygo/product/platform.swift', 'native/mygo/product/platform-build.mjs', 'native/mygo/product/tun/**', 'native/mygo/assets/app-icon-mac.png', 'native/mygo/product/package.mjs', 'native/mygo/product/runtime.mjs', 'resources/mihomo/manifest.json') }}
 
-      - name: Cold renderer startup on Windows
-        if: matrix.lane == 'window' && runner.os == 'Windows'
-        run: npx --no-install vitest run --no-cache --config scripts/vitest.config.ts tests/renderer/appBehavior.test.tsx tests/renderer/appLifecycle.test.tsx
       - name: Build from this checkout
         if: matrix.lane != 'runtime'
         run: node scripts/desktop.mjs ${{ matrix.lane == 'dist' && 'release' || 'build' }}

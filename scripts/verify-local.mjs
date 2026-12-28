@@ -111,7 +111,9 @@ const desktop = (action, extra) => () =>
   runTask(action, process.execPath, ['scripts/desktop.mjs', action], { env: extra });
 if (ciCore) {
   const built = { YOUYU_USE_BUILT: '1', YOUYU_TEST_VERBOSE: '1' };
-  taskFactories.push(desktop('ci-recovery', built), desktop('ci-race', built), desktop('payload'));
+  taskFactories.push(desktop('ci-recovery', built), desktop('ci-race', built));
+  if (!win) taskFactories.push(desktop('mac-install'));
+  taskFactories.push(desktop('payload'));
   if (win) {
     taskFactories.push(() =>
       runTask(
@@ -157,9 +159,9 @@ if (ciCore) {
 } else if (corePreflight) {
   const token = env.GH_TOKEN;
   delete env.GH_TOKEN;
-  taskFactories.push(
-    () => runTask('vet', process.execPath, [join(root, 'scripts/desktop.mjs'), 'vet']),
-    () => runTask('validate:mihomo', process.execPath, [join(root, 'scripts/desktop.mjs'), 'validate'])
+  if (env.VET_LANE !== 'dist') taskFactories.push(desktop('vet'));
+  taskFactories.push(() =>
+    runTask('validate:mihomo', process.execPath, [join(root, 'scripts/desktop.mjs'), 'validate'])
   );
   if (process.env.YOUYU_TEST_CACHED_SOURCE === 'true') {
     taskFactories.push(() =>
