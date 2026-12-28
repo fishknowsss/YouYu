@@ -1,3 +1,5 @@
+import packageJson from '../package.json' with { type: 'json' };
+import { desktopFiles, validBaseVersion } from './desktop-release.mjs';
 import { published } from './publication.mjs';
 import { readFile } from 'node:fs/promises';
 
@@ -54,14 +56,27 @@ export function renderReleaseText(template, release = published) {
   });
 }
 
+export function publishedReleases(changelog, version, stable) {
+  desktopFiles(version);
+  const releases = [
+    ...changelog.matchAll(/^## \[([\d.]+)\] - (\d{4}-\d{2}-\d{2})\r?\n([\s\S]*?)(?=^## |$(?![\s\S]))/gm)
+  ];
+  const first = version === stable ? 0 : 1;
+  if (releases[0]?.[1] !== version || releases[first]?.[1] !== stable)
+    throw new Error('CHANGELOG.md 必须以构建版本开头，且最多只包含一个待发布版本');
+  for (let i = 1; i < releases.length; i++) {
+    const tag = releases[i][1];
+    if (!tag.startsWith('1.') && !validBaseVersion(tag, releases[i - 1][1]))
+      throw new Error('CHANGELOG.md 的版本须按降序排列');
+  }
+  return releases.slice(first);
+}
+
 export async function renderSitePages(template) {
   const root = new URL('../', import.meta.url);
   const guide = await readFile(new URL('site/pages/guide.html', root), 'utf8');
   const changelog = await readFile(new URL('CHANGELOG.md', root), 'utf8');
-  const releases = [
-    ...changelog.matchAll(/^## \[([\d.]+)\] - (\d{4}-\d{2}-\d{2})\r?\n([\s\S]*?)(?=^## |$(?![\s\S]))/gm)
-  ];
-  if (releases[0]?.[1] !== published.windows) throw new Error('稳定版本与 CHANGELOG.md 不一致');
+  const releases = publishedReleases(changelog, packageJson.version, published.windows);
   // Keep the public page about supported channels, collapsing patch releases
   // under each minor series (e.g. 2.3.x under v2.3.0) to keep the page compact.
   const renderNotes = (body, headingTag) =>
