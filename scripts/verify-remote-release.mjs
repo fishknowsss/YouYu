@@ -7,7 +7,15 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import packageJson from '../package.json' with { type: 'json' };
 import { deltaFile } from './update-deltas.mjs';
-import { fixedPublicAssets, legacyRelease, verifyReleaseSha256Manifest } from './release-sha256-manifest.mjs';
+import { runPhase } from './release-phase.mjs';
+import {
+  assertVersion,
+  getExpectedPublicAssetNames,
+  resolveReleaseSourceArchiveName,
+  validateReleaseAssetNames
+} from './release-assets.mjs';
+export { getExpectedPublicAssetNames, resolveReleaseSourceArchiveName, validateReleaseAssetNames };
+import { legacyRelease, verifyReleaseSha256Manifest } from './release-sha256-manifest.mjs';
 
 const repository = 'fishknowsss/YouYu';
 const apiBaseUrl = `https://api.github.com/repos/${repository}/releases`;
@@ -20,19 +28,6 @@ const defaultSleep = (ms) => new Promise((resolvePromise) => setTimeout(resolveP
 const preflightBytes = 2 * 1024 * 1024;
 const defaultMinimumBytesPerSecond = 64 * 1024;
 const expectedChannelAssets = ['latest.yml', 'latest-in.yml', 'latest-no.yml'];
-
-export function getExpectedPublicAssetNames(version, sourceName) {
-  assertVersion(version);
-  return [...fixedPublicAssets(version), sourceName, 'SHA256SUMS.txt'].sort();
-}
-
-export function resolveReleaseSourceArchiveName(names, version) {
-  assertVersion(version);
-  const pattern = new RegExp(`^YouYu-${escapeRegExp(version)}-Mihomo-v[0-9A-Za-z.-]+-source\\.tar\\.gz$`);
-  const matches = names.filter((name) => typeof name === 'string' && pattern.test(name));
-  if (matches.length !== 1) throw new Error(`Expected exactly one Mihomo source archive, found ${matches.length}`);
-  return matches[0];
-}
 
 export function describeEffectiveProxy(environment = process.env) {
   const entry = [
@@ -51,52 +46,6 @@ export function describeEffectiveProxy(environment = process.env) {
   } catch {
     return { label: `${name} 已配置（地址格式未识别）`, proxyConfigured: true };
   }
-}
-
-export function validateReleaseAssetNames(release, expectedNames, expectedTag) {
-  if (!release || typeof release !== 'object' || !Array.isArray(release.assets)) {
-    throw new Error('GitHub Release API response does not contain an asset list');
-  }
-  if (release.draft) throw new Error('GitHub Release is still a draft');
-  if (release.prerelease) throw new Error('GitHub Release is marked as a prerelease');
-  if (expectedTag && release.tag_name !== expectedTag) {
-    throw new Error(`Remote release tag is ${String(release.tag_name)}`);
-  }
-  const actualNames = release.assets
-    .map((asset) => asset?.name)
-    .filter((name) => typeof name === 'string')
-    .sort();
-  if (JSON.stringify(actualNames) !== JSON.stringify([...expectedNames].sort())) {
-    throw new Error(
-      `Remote release asset list mismatch\nexpected: ${expectedNames.join(', ')}\nactual: ${actualNames.join(', ')}`
-    );
-  }
-  if (expectedTag) {
-    for (const asset of release.assets) {
-      if (!Number.isSafeInteger(asset.size) || asset.size < 1) {
-        throw new Error(`${asset.name} has invalid remote size metadata`);
-      }
-      let downloadUrl;
-      try {
-        downloadUrl = new URL(asset.browser_download_url);
-      } catch {
-        throw new Error(`${asset.name} has invalid download URL`);
-      }
-      const expectedPath = `/${repository}/releases/download/${expectedTag}/${asset.name}`;
-      if (
-        downloadUrl.protocol !== 'https:' ||
-        downloadUrl.host !== 'github.com' ||
-        downloadUrl.username ||
-        downloadUrl.password ||
-        downloadUrl.pathname !== expectedPath ||
-        downloadUrl.search ||
-        downloadUrl.hash
-      ) {
-        throw new Error(`${asset.name} has invalid download URL`);
-      }
-    }
-  }
-  return release.assets;
 }
 
 export function validateChannelMetadata(name, source, version, expectedInstaller) {
@@ -392,7 +341,7 @@ export async function verifyRemoteRelease({
         retryTimeoutMs
       });
     }
-    // Publishing the seven release assets precedes the website rollout.
+    // After promotion, match the public feeds to all seven verified assets.
     if (site && !legacyRelease(version)) {
       for (const feed of edgeLatestFeeds) {
         const description = await readFile(join(remoteDirectory, feed));
@@ -661,16 +610,6 @@ function formatError(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function assertVersion(value) {
-  if (typeof value !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(value)) {
-    throw new Error(`Invalid release version: ${String(value)}`);
-  }
-}
-
 async function run() {
   if (process.argv.includes('--preflight')) {
     const result = await preflightReleaseCdn();
@@ -684,6 +623,10 @@ async function run() {
     archive: process.argv.includes('--archive'),
     site: process.argv.includes('--site')
   });
+  if (process.argv.includes('--site') && !process.argv.includes('--archive') && !legacyRelease(version)) {
+    if (version !== packageJson.version) throw new Error('历史补丁验证需要 --archive');
+    await runPhase('verify-live');
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await run();

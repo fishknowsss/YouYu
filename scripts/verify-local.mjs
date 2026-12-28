@@ -214,7 +214,8 @@ if (ciCore) {
         `import { execFileSync } from 'node:child_process';
       execFileSync(process.execPath, ['scripts/build-site.mjs'], { stdio: 'inherit' });
       execFileSync(process.execPath, ['scripts/validate-repository-hygiene.mjs'], { stdio: 'inherit' });
-      execFileSync(process.execPath, ['scripts/sync-site-release.mjs', '--check'], { stdio: 'inherit' });`
+      execFileSync(process.execPath, ['scripts/sync-site-release.mjs', '--check'], { stdio: 'inherit' });
+      execFileSync(process.execPath, ['scripts/release-phase.mjs','check'], { stdio: 'inherit' });`
       ])
     );
   }

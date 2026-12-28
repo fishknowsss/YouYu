@@ -2,6 +2,12 @@
 
 > 仅保留最近版本记录（2.4.11 及以后）。[2.4.10](docs/archive/LOG-2.4.10.md) 已归档。[2.4.9](docs/archive/LOG-2.4.9.md) 已归档。[2.4.8](docs/archive/LOG-2.4.8.md) 已归档。[2.4.7](docs/archive/LOG-2.4.7.md) 已归档。[2.4.6](docs/archive/LOG-2.4.6.md) 已归档。[2.4.5](docs/archive/LOG-2.4.5.md) 已归档。[2.4.3](docs/archive/LOG-2.4.3.md) 已归档。[2.4.2](docs/archive/LOG-2.4.2.md) 已归档。[2.4.1](docs/archive/LOG-2.4.1.md) 已归档。[2.4.0](docs/archive/LOG-2.4.0.md) 已归档。[2.3.10](docs/archive/LOG-2.3.10.md) 已归档。[2.3.9](docs/archive/LOG-2.3.9.md) 已归档。[2.3.8](docs/archive/LOG-2.3.8.md) 已归档。[2.3.7](docs/archive/LOG-2.3.7.md) 已归档。[2.3.6](docs/archive/LOG-2.3.6.md) 已归档。[2.3.5](docs/archive/LOG-2.3.5.md) 已归档。[2.3.0](docs/archive/LOG-2.3.0.md) 已归档。2.0.0–2.0.5 已归档至 [docs/archive/LOG-2.0.md](docs/archive/LOG-2.0.md)，2.1.0–2.1.6 已归档至 [docs/archive/LOG-2.1.md](docs/archive/LOG-2.1.md)，2.2.0–2.2.3 已归档至 [docs/archive/LOG-2.2.md](docs/archive/LOG-2.2.md)。
 
+# 2026-12-28，发布流程调整，正式版本保持 2.4.13
+
+- 发布记录与 Cloudflare 请求、Worker 版本交叉核对。11:23:57 公开新版，11:32:20 Pages 才完成补丁部署。11:33:36 东京 NRT 的旧部署 e7f78c7a 返回 Mac 补丁 404，同节点 11:33:30 与 11:33:37 的新部署 d4ce785c 均返回 200。客户端已通过备用源和重新选源恢复。
+- 将补丁预部署提前到公开之前。标签后的预部署提交只允许新增签名补丁与清单。官网和 Pages 先同时提供三代文件，发布后保留最近两代。预部署与正式切换分别校验。候选期保持已发布的下载、演示、更新日志及签名入口，发布脚本核对同次封存产物，草稿只补传缺件。
+- 隔离回放 2.4.12 到 2.4.13，实测 11 份旧补丁、16 份预部署补丁、9 份正式保留补丁。隔离模拟下一版候选时 24 个公开文件字节不变。覆盖 404、混合部署、响应内容与范围错误、草稿中断、清单冲突和本地切换回退。正式站点恢复 2.4.12 的四份 Mac 补丁，不重签、不创建软件新版本。
+
 # 2026-12-28，2.4.13 正式发布
 
 - v2.4.13 对应 `491b7107e5109035955bc99f9d872378e077f17f`。候选 Validate 52214119658 和主干 Validate 52214649294 均十二项通过，双端独立检查与安装前复核 52214199713 通过。托管 Mac 的 Check Mac TUN 52215078033 通过。Build Desktop 52215510000 从标签独立构建、回放三个基底并隔离签名，Publish GitHub Release 52216458499 公开七项资产。
