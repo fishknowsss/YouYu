@@ -567,6 +567,15 @@ func checkWindowControls(w *mygo.Window) error {
 	return nil
 }
 
+func mainPainted(ctx context.Context, w *mygo.Window) bool {
+	var ready bool
+	_, err := desktop.perform(ctx, func() (DesktopReply, error) {
+		ready = desktop.main == w && desktop.mainReady
+		return DesktopReply{}, nil
+	})
+	return err == nil && ready
+}
+
 func checkProductWindow() error {
 	w := desktop.main
 	until := func(body string) error {
@@ -606,14 +615,7 @@ func checkProductWindow() error {
 	// DOM presence precedes first paint. Switching modes too early removes
 	// the icon WebView2 observes, so recovery would replace an unready window
 	// instead of reloading the same one. Require the actual host signal.
-	if err := nativeUntil(func() bool {
-		var ready bool
-		_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
-			ready = desktop.main == w && desktop.mainReady
-			return DesktopReply{}, nil
-		})
-		return err == nil && ready
-	}); err != nil {
+	if err := nativePageUntil(func(ctx context.Context) bool { return mainPainted(ctx, w) }); err != nil {
 		state, _ := nativeEval(w, `return {ready:document.readyState,timing:window.__youyuStartup?.(),errors:window.__youyuSmokeErrors,visibility:document.visibilityState};`)
 		return fmt.Errorf("initial window did not report first paint: %w %+v", err, state)
 	}
@@ -705,9 +707,28 @@ func checkProductWindow() error {
 		if err := check("prepare reload", `window.__beforeReload=true;return true;`); err != nil {
 			return err
 		}
-		desktop.action(func() { desktop.recoverWindow(w, false) })
-		if err := until(`return !window.__beforeReload && !!document.querySelector(".advanced-shell .version-chip") && window.__youyuSmokeErrors.length===0;`); err != nil || w.ContentBounds() != before {
-			return fmt.Errorf("professional window changed on reload: %v, %+v -> %+v", err, before, w.ContentBounds())
+		// Dispatch the reload before probing. A query sent to the retiring document
+		// can hold WebView2's evaluation callback until the deadline.
+		started := time.Now()
+		deadline := started.Add(3 * time.Second)
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		_, err := desktop.perform(ctx, func() (DesktopReply, error) {
+			desktop.recoverWindow(w, false)
+			return DesktopReply{}, nil
+		})
+		cancel()
+		if err != nil {
+			return fmt.Errorf("professional reload dispatch: %w", err)
+		}
+		err = nativeBy(deadline, func(ctx context.Context) bool {
+			if !mainPainted(ctx, w) {
+				return false
+			}
+			ok, e := nativeEvalContext(ctx, w, `return !window.__beforeReload && !!document.querySelector(".advanced-shell .version-chip") && window.__youyuSmokeErrors.length===0;`)
+			return e == nil && ok == true
+		})
+		if err != nil || w.ContentBounds() != before {
+			return fmt.Errorf("professional reload failed: %v, %+v -> %+v, document (ms) %s", err, before, w.ContentBounds(), reopenDiagnostic(w, started))
 		}
 		fmt.Printf("Professional reload retained %+v\n", before)
 	}

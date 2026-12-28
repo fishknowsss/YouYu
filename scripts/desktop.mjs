@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { delimiter, join, relative, resolve } from 'node:path';
-import { goTest } from './go-test.mjs';
+import { bizRace, goTest } from './go-test.mjs';
 import { sha256, verifiedRuntime } from '../native/mygo/product/runtime.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -9,6 +9,7 @@ const native = join(root, 'native/mygo');
 const product = join(native, 'product');
 const win = process.platform === 'win32' && process.arch === 'x64';
 const mac = process.platform === 'darwin' && process.arch === 'arm64';
+const raceBinary = join(native, '.cache', win ? 'biz.test.exe' : 'biz.test');
 const action = process.argv[2];
 const ciWindow = action === 'check' && process.argv.includes('--ci');
 if (ciWindow) {
@@ -105,12 +106,20 @@ switch (action) {
         ['-race', './internal/update'],
         ['TestPreviouslyFastDirectCanYieldToProxy', 'TestCheckTraceSameTick']
       );
+      mkdirSync(join(native, '.cache'), { recursive: true });
+      go('test', '-race', '-c', '-o', raceBinary, './internal/biz');
       if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'update=passed\n');
     }
     if (process.env.COLD === 'true') {
-      go('build', './...');
+      const app = (...tags) =>
+        run('go', ['build', ...tags, './...'], win ? { env: { ...process.env, CGO_ENABLED: '0' } } : {});
+      app();
       if (lane === 'core') go('build', '-race', './...');
-      if (lane === 'window') go('build', '-tags', 'youyucheck', './...');
+      if (lane === 'window') app('-tags', 'youyucheck');
+      if (mac) {
+        const { buildPlatform } = await import('../native/mygo/product/platform-build.mjs');
+        buildPlatform(join(native, '.cache/youyu-platform'), true);
+      }
     }
     break;
   }
@@ -284,12 +293,22 @@ switch (action) {
         .split(/\s+/);
       const update = packages.shift();
       if (!update.endsWith('/internal/update') || !packages.length) throw new Error('竞态测试包清单异常');
-      if (process.env.YOUYU_UPDATE_RESULT !== 'passed')
+      if (process.env.YOUYU_UPDATE_RESULT === 'passed') {
+        const biz = packages.shift();
+        if (!biz?.endsWith('/internal/biz') || !packages.length) throw new Error('缺少业务竞态测试包');
+        const recovery = '^TestLiveReleaseRecovery$';
+        await Promise.all([
+          bizRace(raceBinary, '-test.run=' + recovery, ['TestLiveReleaseRecovery']),
+          bizRace(raceBinary, '-test.skip=' + recovery, ['TestLiveRouteRecovery']),
+          goTest(['-race', ...packages], ['TestPlanBeforeInspectRunsUnderLockAndRollsBack'])
+        ]);
+      } else {
         await goTest(['-race', update], ['TestPreviouslyFastDirectCanYieldToProxy', 'TestCheckTraceSameTick']);
-      await goTest(
-        ['-race', ...packages],
-        ['TestLiveReleaseRecovery', 'TestLiveRouteRecovery', 'TestPlanBeforeInspectRunsUnderLockAndRollsBack']
-      );
+        await goTest(
+          ['-race', ...packages],
+          ['TestLiveReleaseRecovery', 'TestLiveRouteRecovery', 'TestPlanBeforeInspectRunsUnderLockAndRollsBack']
+        );
+      }
     } else if (action !== 'ci-tagged') {
       const opts = ['test', '-count=1'];
       if (race) opts.push('-race');

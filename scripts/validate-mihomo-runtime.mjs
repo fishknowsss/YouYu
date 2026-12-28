@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { rootCertificates } from 'node:tls';
 import { join, resolve } from 'node:path';
-import { goTest } from './go-test.mjs';
+import { testArchive } from './test-mihomo-source.mjs';
 import { verifiedRuntime } from '../native/mygo/product/runtime.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -174,43 +174,6 @@ console.log(
   info.correspondingSourceSha256
 );
 
-const work = mkdtempSync(join(tmpdir(), 'youyu-mihomo-tests-'));
-try {
-  execFileSync('tar', ['-xzf', source, '-C', work]);
-  const testDir = join(work, 'mihomo', 'test');
-  const options = { cwd: testDir, stdio: 'inherit', env: { ...process.env, CGO_ENABLED: '0', GOWORK: 'off' } };
-  await goTest(['-mod=readonly', '.'], ['TestYouYuDocker'], options);
-  execFileSync(
-    'go',
-    ['test', '-mod=readonly', '-tags=integration', '-c', '-o', join(work, 'integration.test'), '.'],
-    options
-  );
-  // Both warm and fresh Validate jobs test the exact sources sent with the binary.
-  if (cachedSource || process.env.GITHUB_WORKFLOW === 'Validate')
-    await goTest(
-      [
-        '-tags',
-        'with_gvisor',
-        '-mod=readonly',
-        '-trimpath',
-        '-run',
-        '^TestYouYu',
-        './component/fakeip',
-        './hub/route',
-        './tunnel',
-        './tunnel/statistic',
-        './config'
-      ],
-      [
-        'TestYouYuPersistentPairs',
-        'TestYouYuUpdate',
-        'TestYouYuDialFailures',
-        'TestYouYuMemory',
-        'TestYouYuWireGuard',
-        'TestYouYuPolicy'
-      ],
-      { cwd: join(work, 'mihomo'), env: options.env }
-    );
-} finally {
-  rmSync(work, { recursive: true, force: true });
-}
+// Only Validate splits the checks. The cache is committed after both stages pass.
+if (process.env.GITHUB_WORKFLOW !== 'Validate' || !process.argv.includes('--ci-input'))
+  await testArchive(source, cachedSource || process.env.GITHUB_WORKFLOW === 'Validate');

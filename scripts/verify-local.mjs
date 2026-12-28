@@ -152,7 +152,7 @@ if (ciRuntime) {
   const token = env.GH_TOKEN;
   delete env.GH_TOKEN;
   taskFactories.push(() =>
-    runTask('validate:mihomo', process.execPath, [join(root, 'scripts/desktop.mjs'), 'validate'])
+    runTask('test:mihomo-source', process.execPath, [join(root, 'scripts/test-mihomo-source.mjs')])
   );
   if (process.env.YOUYU_TEST_CACHED_SOURCE === 'true') {
     taskFactories.push(() =>

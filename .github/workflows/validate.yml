@@ -223,19 +223,10 @@ jobs:
       - name: Check native sources before distribution
         if: matrix.lane == 'dist'
         run: node scripts/desktop.mjs vet
-      - name: Preflight and validate Mihomo
+      - name: Check binary, source identity and all outbound profiles
         if: matrix.lane == 'runtime'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          YOUYU_TEST_CACHED_SOURCE: ${{ steps.runtime.outputs.cache-hit }}
-        run: node scripts/verify-local.mjs --core-preflight
-      - name: Save validated Mihomo runtime
-        if: matrix.lane == 'runtime' && !inputs.cold && steps.runtime.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: native/mygo/.cache/runtime
-          key: ${{ steps.runtime.outputs.cache-primary-key }}
-      - name: Share the runtime with this run
+        run: node scripts/validate-mihomo-runtime.mjs --ci-input
+      - name: Share the checked test fixture with this run
         if: matrix.lane == 'runtime' && !steps.previous.outputs.runtime
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -247,6 +238,18 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
+      - name: Test the exact source archive and native boundaries
+        if: matrix.lane == 'runtime'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          YOUYU_TEST_CACHED_SOURCE: ${{ steps.runtime.outputs.cache-hit }}
+        run: node scripts/verify-local.mjs --core-preflight
+      - name: Save validated Mihomo runtime
+        if: matrix.lane == 'runtime' && !inputs.cold && steps.runtime.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: native/mygo/.cache/runtime
+          key: ${{ steps.runtime.outputs.cache-primary-key }}
       - name: Prepare independent native inputs
         id: prepare
         if: matrix.lane != 'runtime'
