@@ -629,34 +629,46 @@ svg {
   padding-block: clamp(60px, 6.5vw, 108px);
 }
 .hero-heading {
-  width: max-content;
-  font:
-    700 clamp(55px, 5vw, 66px)/1.14 'YouYu Display',
-    'PingFang SC',
-    'Microsoft YaHei',
-    sans-serif;
-  color: var(--ink);
+  position: relative;
+  width: min(100%, clamp(268px, 25.1vw, 325px));
 }
-.eyebrow {
-  color: var(--ink);
-  font: inherit;
-  font-size: 0.25em;
-  line-height: 1.35;
-  letter-spacing: 0.013em;
-  margin-top: 0.86em;
-  white-space: nowrap;
+.hero-heading svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  transform: translateX(-4.09%);
 }
-.hero-heading span {
-  color: var(--accent);
+@media not (forced-colors: active) {
+  .hero-heading svg ~ :is(h1, p) {
+    position: absolute;
+    inset: 0 auto auto 0;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
 }
-#hero-title {
-  font: inherit;
-  margin-left: -0.074em;
-  letter-spacing: 0.035em;
-}
-#hero-title span {
-  margin-left: 0.046em;
-  letter-spacing: 0.015em;
+@media (forced-colors: active) {
+  .hero-heading svg {
+    display: none;
+  }
+  .hero-heading :is(h1, p) {
+    font:
+      700 clamp(46px, 12vw, 62px)/1.14 'YouYu Display',
+      'PingFang SC',
+      'Microsoft YaHei',
+      sans-serif;
+    color: var(--ink);
+  }
+  .hero-heading .eyebrow {
+    font-size: clamp(13px, 3.3vw, 16px);
+    line-height: 1.35;
+    margin-top: 12px;
+  }
+  .hero-heading span {
+    color: var(--accent);
+  }
 }
 .hero-summary {
   font-size: 17px;
@@ -1223,8 +1235,11 @@ li + li {
     margin: auto;
   }
   .hero-heading {
+    width: min(100%, 287px);
     margin-inline: auto;
-    font-size: 58px;
+  }
+  .hero-heading svg {
+    transform: none;
   }
   .framework-note {
     inset-inline: 0;
@@ -1279,7 +1294,7 @@ li + li {
     width: 91%;
   }
   .hero-heading {
-    font-size: clamp(49px, 13vw, 56px);
+    width: min(100%, clamp(244px, 67.9vw, 282px));
   }
   .hero {
     padding-block: 32px;

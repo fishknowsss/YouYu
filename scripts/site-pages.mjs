@@ -73,6 +73,7 @@ export function publishedReleases(changelog, version, stable) {
 
 export async function renderSitePages(template) {
   const root = new URL('../', import.meta.url);
+  const lettering = await readFile(new URL('docs/assets/youyu-title.svg', root), 'utf8');
   const guide = await readFile(new URL('site/pages/guide.html', root), 'utf8');
   const changelog = await readFile(new URL('CHANGELOG.md', root), 'utf8');
   const releases = publishedReleases(changelog, packageJson.version, published.windows);
@@ -129,7 +130,9 @@ export async function renderSitePages(template) {
     .join('\n');
   const releaseDate = releases[0]?.[2];
   if (!releaseDate) throw new Error('CHANGELOG.md 缺少稳定版发布日期');
-  const index = renderReleaseText(template.replace('<!-- guide -->', guide)).replace('<!-- history -->', () => history);
+  const index = renderReleaseText(template.replace('<!-- guide -->', guide))
+    .replace('<!-- hero-lettering -->', () => lettering.trim())
+    .replace('<!-- history -->', () => history);
   const pages = new Map([
     ['index.html', index.replace(/\r\n/g, '\n')],
     [
