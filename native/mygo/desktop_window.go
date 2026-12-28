@@ -158,6 +158,9 @@ func (d *Desktop) hideMainAfterCloseLocked(requested time.Time) {
 		// while its HWND is still valid, before hibernation can destroy it.
 		w := d.main
 		mygo.RunOnMain(func() {
+			if shell, ok := any(mygo.App).(interface{ ResetTaskbarConnection() }); ok {
+				shell.ResetTaskbarConnection()
+			}
 			w.SetSkipTaskbar(true)
 			w.Hide()
 		})

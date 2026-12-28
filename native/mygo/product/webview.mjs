@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, cpSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-// MyGo exposes only the HWND. Compile two extra methods against its pinned
+// MyGo exposes only the HWND. Compile the native extensions against its pinned
 // source without changing the module cache or relying on private struct offsets.
 export function withBrowserEvents(build) {
   const cwd = resolve(import.meta.dirname, '..');

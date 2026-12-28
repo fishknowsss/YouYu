@@ -40,3 +40,11 @@ func (b *Backend) WatchBrowserExit(notify func(uint32)) func() {
 		}
 	}
 }
+
+// Explorer may have been replaced since the last TaskbarButtonCreated.
+// Drop both the old COM object and a failed initialization on the UI thread.
+func (b *Backend) ResetTaskbarConnection() {
+	old := b.taskbarList
+	b.taskbarList, b.taskbarFailed = 0, false
+	release(old)
+}
