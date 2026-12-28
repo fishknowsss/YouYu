@@ -40,10 +40,7 @@ const build = () => (win ? script('windows', 'build') : script('package'));
 const go = (...args) => run('go', args);
 
 function checkMacWindow(flags) {
-  const exe = join(native, '.cache/mac-check/YouYu.app/Contents/MacOS/YouYu');
-  // Keep the hosted display awake for real WebKit frames, only while this process runs.
-  const command = process.env.RUNNER_ENVIRONMENT === 'github-hosted' ? ['/usr/bin/caffeinate', '-du', exe] : [exe];
-  run(command[0], [...command.slice(1), '-verify-window'], {
+  run(join(native, '.cache/mac-check/YouYu.app/Contents/MacOS/YouYu'), ['-verify-window'], {
     timeout: 90000,
     env: { ...process.env, YOUYU_MAIN_HIBERNATE_MS: '150', ...flags }
   });
@@ -59,7 +56,6 @@ function testPayload() {
 
 function testMacInstallation(...cases) {
   if (!mac || !existsSync(macBin)) throw new Error('未找到本机 Mac 应用');
-  process.env.YOUYU_TEST_APP_DIR = app;
   return goTest(
     [
       '-ldflags',
@@ -68,7 +64,8 @@ function testMacInstallation(...cases) {
       '^(' + cases.join('|') + ')$',
       '.'
     ],
-    cases
+    cases,
+    { env: { ...process.env, YOUYU_TEST_APP_DIR: app } }
   );
 }
 
@@ -176,12 +173,9 @@ switch (action) {
       run('/usr/bin/open', [app]);
     }
     break;
-  case 'mac-install': {
-    const cases = ['TestMacInstallLifecycle'];
-    if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') cases.push('TestMacDistribution');
-    await testMacInstallation(...cases);
+  case 'mac-install':
+    await testMacInstallation('TestMacInstallLifecycle');
     break;
-  }
   case 'mac-dist':
     if (!mac || !process.env.YOUYU_TEST_MAC_DIST || !process.env.YOUYU_TEST_MAC_VERSION)
       throw new Error('缺少 Mac 分发包');
@@ -216,12 +210,13 @@ switch (action) {
         process.exitCode = 1;
       }
     }
-    // Both checks are headless and read the same signed app after GUI sampling.
-    const payload = testPayload();
+    // Only the isolated media copy opens windows, after GUI sampling has ended.
+    const product = [testPayload()];
+    if (full) product.push(testMacInstallation('TestMacDistribution'));
     try {
       script('check');
     } finally {
-      await payload;
+      await Promise.all(product);
     }
     break;
   }
@@ -336,10 +331,11 @@ switch (action) {
         const delta = packages.shift();
         if (!biz?.endsWith('/internal/biz') || !delta?.endsWith('/internal/delta') || !packages.length)
           throw new Error('缺少业务竞态测试包');
-        const recovery = '^TestLiveReleaseRecovery$';
+        const long = ['TestLiveReleaseRecovery', 'TestLiveRouteRecovery', 'TestPortableBackup'];
+        const filter = '^(' + long.join('|') + ')$';
         await Promise.all([
-          testBinary(raceBinary, '-test.run=' + recovery, ['TestLiveReleaseRecovery'], 'internal/biz'),
-          testBinary(raceBinary, '-test.skip=' + recovery, ['TestLiveRouteRecovery'], 'internal/biz'),
+          testBinary(raceBinary, '-test.run=' + filter, long, 'internal/biz'),
+          testBinary(raceBinary, '-test.skip=' + filter, ['TestLiveAutomaticChoice'], 'internal/biz'),
           goTest(['-race', ...packages], ['TestPlanBeforeInspectRunsUnderLockAndRollsBack'])
         ]);
       } else {

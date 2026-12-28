@@ -342,7 +342,7 @@ jobs:
         env:
           YOUYU_VERIFY_WIN_SNAP: '1'
           YOUYU_USE_BUILT: '1'
-      - name: Check signed Mac installation, rollback and requested temporary media
+      - name: Check signed Mac installation and rollback
         if: matrix.lane == 'window' && runner.os == 'macOS' && !cancelled()
         run: node scripts/desktop.mjs mac-install
       - name: Windows product smoke
@@ -353,7 +353,7 @@ jobs:
           YOUYU_VERIFY_TASKBAR: '1'
           YOUYU_USE_BUILT: '1'
           YOUYU_SAMPLE_PET: '1'
-      - name: Mac appearance, payload and product checks
+      - name: Mac appearance, payload, product and requested temporary media
         if: matrix.lane == 'product' && runner.os == 'macOS'
         env:
           YOUYU_USE_BUILT: '1'
