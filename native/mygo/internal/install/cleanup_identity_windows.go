@@ -37,7 +37,7 @@ func cleanupStreamsSafe(path string, directory bool) bool {
 	return ok == 0 && errors.Is(err, windows.ERROR_HANDLE_EOF)
 }
 
-func cleanupOwnedByCurrentUser(h windows.Handle) bool {
+func cleanupOwnerMatches(h windows.Handle, activeDownload bool) bool {
 	token, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return false
@@ -47,17 +47,37 @@ func cleanupOwnedByCurrentUser(h windows.Handle) bool {
 		return false
 	}
 	owner, _, err := sd.Owner()
-	return err == nil && owner != nil && owner.Equals(token.User.Sid)
+	if err != nil || owner == nil {
+		return false
+	}
+	if owner.Equals(token.User.Sid) {
+		return true
+	}
+	// Elevated processes can assign their token's default owner instead of the
+	// user SID. This is only for an active download pinned by file ID. A
+	// matching group never establishes ownership of a historical artifact.
+	if !activeDownload || !windows.GetCurrentProcessToken().IsElevated() {
+		return false
+	}
+	var current struct {
+		owner *windows.SID
+		data  [256]byte
+	}
+	var size uint32
+	err = windows.GetTokenInformation(windows.GetCurrentProcessToken(), windows.TokenOwner, (*byte)(unsafe.Pointer(&current)), uint32(unsafe.Sizeof(current)), &size)
+	return err == nil && current.owner != nil && owner.Equals(current.owner)
 }
 
 // Open the entry itself (OPEN_REPARSE_POINT) with READ_CONTROL and keep its
 // handle through removal. A failed metadata query must preserve the entry.
-func trustedEntry(path string, f *os.File) bool {
+func trustedEntry(path string, f *os.File) bool { return checkEntry(path, f, false) }
+
+func checkEntry(path string, f *os.File, activeDownload bool) bool {
 	h := windows.Handle(f.Fd())
 	var info windows.ByHandleFileInformation
 	if windows.GetFileInformationByHandle(h, &info) != nil || info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 		return false
 	}
 	directory := info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
-	return (directory || info.NumberOfLinks == 1) && cleanupOwnedByCurrentUser(h) && cleanupStreamsSafe(path, directory)
+	return (directory || info.NumberOfLinks == 1) && cleanupOwnerMatches(h, activeDownload) && cleanupStreamsSafe(path, directory)
 }

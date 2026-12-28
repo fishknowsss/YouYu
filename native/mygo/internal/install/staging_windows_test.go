@@ -61,6 +61,19 @@ func TestCleanupUpdateOwnership(t *testing.T) {
 	for _, f := range unknown {
 		retained(f)
 	}
+	busy := store("YouYu-update-77", file)
+	free := completedDownload(busy, "2.4.12")
+	if free == nil {
+		t.Fatal("expected completion guard")
+	}
+	reader, err := openCleanupFile(busy, windows.GENERIC_READ, windows.FILE_SHARE_READ)
+	must(err)
+	released := make(chan error, 1)
+	time.AfterFunc(120*time.Millisecond, func() { released <- reader.Close() })
+	free()
+	must(<-released)
+	absent(filepath.Dir(busy))
+
 	old := store("YouYu-update-123", file)
 	remove := completedDownload(old, "2.4.12")
 	if remove == nil {

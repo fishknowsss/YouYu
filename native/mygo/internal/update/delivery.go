@@ -121,10 +121,13 @@ func (c *Client) Download(ctx context.Context, offer Offer, progress func(int64,
 			}
 		}
 		stop()
-		if err == nil && ctx.Err() == nil {
-			ready, err := dest.ready()
-			keep = err == nil
-			return ready, err
+		if err == nil {
+			ready, e := dest.ready()
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			keep = e == nil
+			return ready, e
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -289,7 +292,10 @@ func (c *Client) transfer(ctx context.Context, r Release, urls [2]string, dest s
 			err = errWrite
 		}
 		if (err != nil || ctx.Err() != nil) && created != nil {
-			_ = removeTemporary(dest, created)
+			// Windows may publish the final write time only on close.
+			if closed, e := temporaryInfo(dest); e == nil && os.SameFile(created, closed) && created.Size() == closed.Size() {
+				_ = removeTemporary(dest, closed)
+			}
 		}
 	} else if err != nil || ctx.Err() != nil {
 		_ = partial.close(!errors.Is(err, errDamaged) && d.written > 0)

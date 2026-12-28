@@ -100,8 +100,9 @@ func completedDownload(path, version string) func() {
 		return nil
 	}
 	return func() {
-		if RemoveUpdateArtifact(path, entry) == nil {
-			_ = RemoveUpdateArtifact(dir, parent)
+		deadline := time.Now().Add(4 * time.Second)
+		if retryCleanup(deadline, func() error { return RemoveUpdateArtifact(path, entry) }) == nil {
+			_ = retryCleanup(deadline, func() error { return RemoveUpdateArtifact(dir, parent) })
 		}
 	}
 }
@@ -172,7 +173,7 @@ func RemoveUpdateArtifact(path string, created os.FileInfo) error {
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !os.SameFile(info, created) || !trustedEntry(path, f) {
+	if err != nil || !os.SameFile(info, created) || !checkEntry(path, f, true) {
 		return errCleanupIdentity
 	}
 	if created.IsDir() {

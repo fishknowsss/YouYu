@@ -21,10 +21,6 @@ func renamePath(oldPath, newPath string) error {
 	return os.Rename(oldPath, newPath)
 }
 
-func removeFileWithRetry(path string) error {
-	return os.Remove(path)
-}
-
 func removeAllWithRetry(path string) error {
 	return os.RemoveAll(path)
 }

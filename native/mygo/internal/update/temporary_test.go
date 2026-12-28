@@ -11,6 +11,33 @@ func TestDownloadRemovalPreservesUnownedFiles(t *testing.T) {
 	for _, key := range []string{"TEMP", "TMP", "TMPDIR"} {
 		t.Setenv(key, tmp)
 	}
+	t.Run("completed", func(t *testing.T) {
+		dir, e := os.MkdirTemp(tmp, "YouYu-update-")
+		if e != nil {
+			t.Fatal(e)
+		}
+		path := filepath.Join(dir, "YouYu-2.4.12-x64.exe")
+		if e = os.WriteFile(path, []byte("installer"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		id, e := temporaryInfo(dir)
+		if e != nil {
+			t.Fatal(e)
+		}
+		f, e := (&File{Path: path, dir: dir, dirID: id}).ready()
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = f.Remove(); e != nil {
+			t.Fatal(e)
+		}
+		if _, e = os.Stat(dir); !os.IsNotExist(e) {
+			t.Fatal("active download retained", e)
+		}
+		if e = f.Remove(); e != nil {
+			t.Fatal("cleanup was not idempotent", e)
+		}
+	})
 	for _, action := range []string{"sibling", "replacement", "directory"} {
 		t.Run(action, func(t *testing.T) {
 			must := func(e error) {
