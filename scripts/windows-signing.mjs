@@ -21,38 +21,56 @@ export function createWindowsSigningTargets(directory, installer) {
   ];
 }
 
-const runPowerShell = promisify(execFile);
-
-async function inspectTarget(target) {
+export async function inspectAuthenticodeTargets(targets, buildInstaller) {
   const command = `
 $ErrorActionPreference = 'Stop'
-$target = $env:YOUYU_SIGNING_TARGET_JSON | ConvertFrom-Json
-if (-not (Test-Path -LiteralPath $target.path -PathType Leaf)) { throw 'Missing signing target' }
-$signature = Get-AuthenticodeSignature -LiteralPath $target.path
-[pscustomobject]@{
-  role = $target.role
-  path = $target.path
-  status = $signature.Status.ToString()
-  subject = if ($signature.SignerCertificate) { $signature.SignerCertificate.Subject } else { $null }
-  thumbprint = if ($signature.SignerCertificate) { $signature.SignerCertificate.Thumbprint } else { $null }
-  timestampSubject = if ($signature.TimeStamperCertificate) { $signature.TimeStamperCertificate.Subject } else { $null }
-} | ConvertTo-Json -Compress -Depth 4
+$targets = $env:YOUYU_SIGNING_TARGETS_JSON | ConvertFrom-Json
+$results = @()
+foreach ($target in @($targets)) {
+  if ($target.role -eq 'installer' -and [Console]::ReadLine() -cne 'ready') { throw 'Installer build incomplete' }
+  if (-not (Test-Path -LiteralPath $target.path -PathType Leaf)) {
+    $results += [pscustomobject]@{ role = $target.role; path = $target.path; status = 'Missing'; subject = $null; thumbprint = $null; timestampSubject = $null }
+    continue
+  }
+  $signature = Get-AuthenticodeSignature -LiteralPath $target.path
+  $results += [pscustomobject]@{
+    role = $target.role
+    path = $target.path
+    status = $signature.Status.ToString()
+    subject = if ($signature.SignerCertificate) { $signature.SignerCertificate.Subject } else { $null }
+    thumbprint = if ($signature.SignerCertificate) { $signature.SignerCertificate.Thumbprint } else { $null }
+    timestampSubject = if ($signature.TimeStamperCertificate) { $signature.TimeStamperCertificate.Subject } else { $null }
+  }
+}
+ConvertTo-Json -InputObject @($results) -Compress -Depth 4
 `;
-  const { stdout } = await runPowerShell(
+  const inspection = promisify(execFile)(
     win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
     {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 120_000,
-      env: createWindowsPowerShellEnvironment({ ...process.env, YOUYU_SIGNING_TARGET_JSON: JSON.stringify(target) })
+      env: createWindowsPowerShellEnvironment({
+        ...process.env,
+        YOUYU_SIGNING_TARGETS_JSON: JSON.stringify(targets)
+      })
     }
   );
-  return JSON.parse(stdout.trim());
-}
-
-export function inspectAuthenticodeTargets(targets) {
-  return Promise.all(targets.map(inspectTarget));
+  // The core and app are final. Never inspect a partly written installer.
+  const { child } = inspection;
+  child.stdin.once('error', () => child.kill());
+  try {
+    buildInstaller();
+  } catch (error) {
+    child.stdin.end();
+    await inspection.catch(() => {});
+    throw error;
+  }
+  child.stdin.end('ready\n');
+  const { stdout } = await inspection;
+  const parsed = JSON.parse(stdout.trim());
+  return Array.isArray(parsed) ? parsed : [parsed];
 }
 
 // A partially signed or damaged binary must not be reported as unsigned.

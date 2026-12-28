@@ -76,13 +76,11 @@ try {
   await web;
 }
 if (release) {
-  console.time('Build Windows installer');
-  buildSetup(dist, version, setup);
-  console.timeEnd('Build Windows installer');
-  console.time('Inspect Authenticode');
   const targets = createWindowsSigningTargets(dist, setup);
-  verifyUnsignedTargets(targets, await inspectAuthenticodeTargets(targets));
-  console.timeEnd('Inspect Authenticode');
+  console.time('Package and inspect Windows binaries');
+  const records = await inspectAuthenticodeTargets(targets, () => buildSetup(dist, version, setup));
+  verifyUnsignedTargets(targets, records);
+  console.timeEnd('Package and inspect Windows binaries');
   copyFileSync(join(native, '.cache/runtime/mihomo-source.tar.gz'), join(output, sourceAsset(version)));
   copyFileSync(join(res, 'YouYu.json'), join(output, 'YouYu.json'));
 } else if (!verify) verifyProduct(dist, version);
