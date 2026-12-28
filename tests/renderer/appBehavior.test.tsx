@@ -275,7 +275,7 @@ describe('renderer action behavior', () => {
     });
     root = createRoot(document.body.appendChild(document.createElement('div')));
     await act(async () => root?.render(<App />));
-    await act(async () => findAction(document.body, '高级网络').click());
+    await act(async () => findAction(document.body, '高级').click());
     const mode = document.querySelector<HTMLButtonElement>('.settings-port-mode [role=radio]')!;
     const sniff = document.querySelector<HTMLButtonElement>('[aria-label="流量嗅探"]')!;
     mode.focus();
@@ -289,7 +289,7 @@ describe('renderer action behavior', () => {
     await act(async () => first.reject(new Error('端口切换失败')));
     expect(saveSettings.mock.calls.map(([input]) => input)).toEqual([{ customMixedPort: 0 }, { snifferEnabled: next }]);
     expect(document.querySelector<HTMLInputElement>('.settings-port-input')?.value).toBe('7890');
-    expect(document.querySelector('.advanced-network-dialog [role=alert]')).toBeTruthy();
+    expect(document.querySelector('.settings-top-status[role=alert]')).toBeTruthy();
     expect(sniff.getAttribute('aria-checked')).toBe(String(next));
   });
 

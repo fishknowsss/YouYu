@@ -15,13 +15,13 @@
       return {
         image: screenshotUrl(dark ? 'easy-dark.webp' : 'easy-light.webp'),
         alt: 'YouYu macOS 简洁视图，380×420 紧凑窗口，显示连接状态和当前节点',
-        caption: '简洁视图保留连接、当前节点和主要状态，适合日常快速使用。'
+        caption: '选好节点后，点一下就能连接或断开。'
       };
     }
     return {
       image: screenshotUrl(dark ? 'home-dark.webp' : 'home-light.webp'),
       alt: 'YouYu macOS 专业视图，显示当前节点、延迟、流量和诊断',
-      caption: '专业视图集中呈现节点、延迟、流量、网络设置和诊断记录。'
+      caption: '在首页查看当前线路、网速和剩余流量。'
     };
   };
 
@@ -292,80 +292,4 @@
       document.getAnimations().forEach((animation) => animation.cancel());
     }
   });
-
-  // Declarative command="--copy" buttons with CommandEvent fallback and accessible status bubbles.
-  const copyTimers = new WeakMap();
-  let lastCopyMessage = '';
-
-  function legacyCopy(text) {
-    const previousFocus = document.activeElement;
-    const field = Object.assign(document.createElement('textarea'), { value: text });
-    field.setAttribute('readonly', '');
-    field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
-    document.body.append(field);
-    field.select();
-    try {
-      return document.execCommand('copy');
-    } finally {
-      field.remove();
-      if (previousFocus && typeof previousFocus.focus === 'function') {
-        previousFocus.focus({ preventScroll: true });
-      }
-    }
-  }
-
-  function reportCopy(button, ok) {
-    const tip = button.nextElementSibling;
-    clearTimeout(copyTimers.get(button));
-    button.removeAttribute('data-copied');
-    button.removeAttribute('data-failed');
-    let message = ok ? '已复制' : '复制失败';
-    if (message === lastCopyMessage) message += '\u00A0';
-    lastCopyMessage = message;
-    if (tip) tip.textContent = '';
-    void button.offsetWidth;
-    button.setAttribute(ok ? 'data-copied' : 'data-failed', '');
-    if (tip) requestAnimationFrame(() => (tip.textContent = message));
-    copyTimers.set(
-      button,
-      setTimeout(() => {
-        button.removeAttribute('data-copied');
-        button.removeAttribute('data-failed');
-        if (tip) tip.textContent = '';
-      }, 2000)
-    );
-  }
-
-  async function runCopy(button, target) {
-    if (!target) return;
-    const text = target.matches('input, textarea')
-      ? target.value
-      : (target.innerText || target.textContent || '').trim();
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      reportCopy(button, true);
-    } catch {
-      reportCopy(button, legacyCopy(text));
-    }
-  }
-
-  if ('CommandEvent' in window) {
-    document.addEventListener(
-      'command',
-      (event) => {
-        if (event.command === '--copy') void runCopy(event.source, event.target);
-      },
-      true
-    );
-  } else {
-    document.addEventListener('click', (event) => {
-      if (event.defaultPrevented) return;
-      const button = event.target.closest('button[command="--copy"]');
-      if (!button) return;
-      const targetId = button.getAttribute('commandfor');
-      const target = targetId ? document.getElementById(targetId) : null;
-      if (target) void runCopy(button, target);
-    });
-  }
 })();

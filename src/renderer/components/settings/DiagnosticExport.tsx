@@ -11,11 +11,12 @@ export function DiagnosticExport({
   busy: boolean;
   exporting: boolean;
   until?: number;
-  onExport: () => void;
+  onExport: (includeConnections?: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [changing, setChanging] = useState(false);
   const [error, setError] = useState('');
+  const [details, setDetails] = useState(true);
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const close = () => setOpen(false);
@@ -57,13 +58,20 @@ export function DiagnosticExport({
                 <p>复现问题后，点击「完成并导出」。详细记录最迟在 {new Date(until ?? 0).toLocaleTimeString()} 停止。</p>
               ) : (
                 <>
-                  <p>标准诊断包括系统环境、网络设置和近期错误。</p>
-                  <p>
-                    深度诊断会开启最多五分钟的详细日志。开始记录后复现问题，再回来完成导出。运行中会通过当前代理检查网络和分流。
-                  </p>
+                  <p>报告包含系统环境、网络设置和近期错误。</p>
+                  <p>想排查刚才的问题，可以直接导出。要记录下一次故障，先点「开始记录」，五分钟内重现后再导出。</p>
                 </>
               )}
-              <p role="status">{error || '报告已脱敏，分享前请核对内容。'}</p>
+              <label className="diagnostic-details">
+                <input type="checkbox" checked={details} onChange={(e) => setDetails(e.target.checked)} />
+                包含连接详情
+              </label>
+              <p role="status">
+                {error ||
+                  (details
+                    ? '包括活动连接和近期日志中的域名、IP、进程和节点名。分享前请检查。'
+                    : '隐藏连接地址和节点名。')}
+              </p>
             </div>
             <div className="settings-confirm-actions">
               <button className="secondary-button" disabled={changing} onClick={close}>
@@ -77,10 +85,10 @@ export function DiagnosticExport({
                 disabled={changing || busy}
                 onClick={() => {
                   close();
-                  onExport();
+                  onExport(details);
                 }}
               >
-                {recording ? '完成并导出' : '标准导出'}
+                {recording ? '完成并导出' : '导出'}
               </button>
             </div>
           </>

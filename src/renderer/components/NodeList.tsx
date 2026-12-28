@@ -20,7 +20,7 @@ type NodeListProps = {
 
 export const NODE_WINDOW_THRESHOLD = 60;
 const NODE_GAP = 8;
-const LIST_ROW_HEIGHT = 50;
+const LIST_ROW_HEIGHT = 54;
 const GRID_ROW_HEIGHT = 82;
 const GRID_MIN_COL_WIDTH = 264;
 const LIST_OVERSCAN_ROWS = 8;
@@ -44,7 +44,7 @@ function useListPosition(layout: NodeLayout, mounted = true) {
       return;
     }
     const grid = layout === 'grid';
-    const pitch = grid ? GRID_ROW_HEIGHT + NODE_GAP : LIST_ROW_HEIGHT;
+    const pitch = grid ? GRID_ROW_HEIGHT + NODE_GAP : LIST_ROW_HEIGHT + NODE_GAP;
     const columns = () => (grid ? resolveGridColumns(element.clientWidth) : 1);
     // The same pixel offset can land hundreds of nodes away after a layout change.
     if (first.current) element.scrollTop = Math.floor(first.current / columns()) * pitch;
@@ -104,7 +104,7 @@ function WindowedNodes({
   const list = useListPosition(layout);
   const isGrid = layout === 'grid';
   const rowHeight = isGrid ? GRID_ROW_HEIGHT : LIST_ROW_HEIGHT;
-  const gap = isGrid ? NODE_GAP : 0;
+  const gap = NODE_GAP;
   const pitch = rowHeight + gap;
   const overscanRows = isGrid ? GRID_OVERSCAN_ROWS : LIST_OVERSCAN_ROWS;
   const count = nodes.length;
@@ -363,6 +363,7 @@ const NodeRow = memo(function NodeRow({
                 <path d="M2 5h12m-3-3 3 3-3 3M14 11H2m3 3-3-3 3-3" />
               </svg>
             )}
+            {!delayState.reading && <span>延迟</span>}
             {delayState.reading && (
               <span className="node-metric-value">
                 {delayState.reading.endsWith('ms') ? (

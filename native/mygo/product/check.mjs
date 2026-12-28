@@ -285,6 +285,7 @@ rules:
   assert.equal(state.currentNode, 'Loopback B');
   assert.equal((await call('setMode', 'direct')).mode, 'direct');
   proxyPort = Number(await readFile(join(profile, 'proxy-ownership.plist'), 'utf8'));
+  assert.equal(await call('setKernelLogLevel', 'info'), 'info');
   const result = spawn('/usr/bin/curl', [
     '--silent',
     '--fail',
@@ -303,6 +304,22 @@ rules:
   assert.equal((await once(result, 'exit'))[0], 0);
   assert.equal(text, 'YouYu loopback');
   assert.equal(received, 1);
+  const destination = new URL(subUrl).host;
+  const logDeadline = Date.now() + 2500;
+  while (
+    !(await call('getKernelLogs', 0)).entries.some(
+      (line) => line.level === 'info' && line.message.includes(destination)
+    )
+  ) {
+    if (Date.now() >= logDeadline) throw new Error('内核没有记录回环连接');
+    await delay(30);
+  }
+  assert.equal(await call('setKernelLogLevel', 'debug'), 'debug');
+  assert.equal((await call('getKernelLogs', 0)).level, 'debug');
+  assert((await call('exportDiagnostics', 'connections')).text.includes(destination));
+  assert(!(await call('exportDiagnostics')).text.includes(destination));
+  assert.equal(await call('setKernelLogLevel', 'warning'), 'warning');
+
   await assert.rejects(call('saveSettings', { tunEnabled: true }, 'advanced-save'), /取消/);
   assert.equal((await call('getSnapshot')).features.tunEnabled, false);
   // Reattaching to the same Wi-Fi and a healthy wake must preserve the

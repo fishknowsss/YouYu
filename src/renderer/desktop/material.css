@@ -45,13 +45,11 @@ html.youyu-desktop {
   --mac-track-bg: #efedf4;
   --mac-track-border: #e0dde8;
   --mac-track-shadow: inset 0 1px 2px rgb(20 16 30 / 4%);
-  --mac-key-face: linear-gradient(rgb(255 255 255 / 6%), rgb(20 16 30 / 4%));
-  --mac-key-press: inset 0 1px 2px rgb(20 16 30 / 19%), inset 0 -1px rgb(255 255 255 / 18%);
   --mac-btn-bg: #ffffff;
   --mac-btn-bg-hover: #f7f6fa;
   --mac-btn-border: rgb(24 20 34 / 10%);
   --mac-btn-border-hover: rgb(24 20 34 / 18%);
-  --mac-btn-shadow: var(--mac-rim), inset 0 -1px rgb(24 20 34 / 4%), 0 1px 2px rgb(20 16 30 / 7%);
+  --mac-btn-shadow: var(--mac-rim), 0 1px 2px rgb(20 16 30 / 5%);
   --mac-btn-shadow-hover: var(--mac-rim), 0 2px 3px rgb(20 16 30 / 7.5%);
   --mac-nav-pill-bg: #ffffff;
   --mac-nav-pill-shadow: var(--mac-rim), 0 1px 2px rgb(20 16 30 / 6%);
@@ -167,12 +165,11 @@ html:where([data-theme='dark']).youyu-desktop {
   --mac-track-bg: #1b1923;
   --mac-track-border: #322e40;
   --mac-track-shadow: inset 0 1px 2px rgb(0 0 0 / 24%);
-  --mac-key-press: inset 0 1px 2px rgb(0 0 0 / 40%), inset 0 -1px rgb(255 255 255 / 8%);
   --mac-btn-bg: #2e2a3b;
   --mac-btn-bg-hover: #363245;
   --mac-btn-border: rgb(255 255 255 / 10%);
   --mac-btn-border-hover: rgb(255 255 255 / 17%);
-  --mac-btn-shadow: var(--mac-rim), inset 0 -1px rgb(0 0 0 / 16%), 0 1px 2px rgb(0 0 0 / 24%);
+  --mac-btn-shadow: var(--mac-rim), 0 1px 2px rgb(0 0 0 / 24%);
   --mac-btn-shadow-hover: var(--mac-rim), 0 2px 4px rgb(0 0 0 / 28%);
   --mac-nav-pill-bg: #322e41;
   --mac-nav-pill-shadow: var(--mac-rim), 0 2px 4px rgb(0 0 0 / 26%);

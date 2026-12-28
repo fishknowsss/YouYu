@@ -29,18 +29,34 @@ export function projectGeo({ lon, lat }: GeoPoint): ProjectedPoint {
   };
 }
 
-const origin = projectGeo({ lon: 115.6, lat: 32.2 });
+const reference = { lon: 115.6, lat: 32.2 };
+const origin = projectGeo(reference);
 const originTitle = 'CHN 是固定参考起点，不代表设备位置';
 
-function buildArc(from: ProjectedPoint, to: ProjectedPoint) {
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
+function buildArc(destination: GeoPoint, lane = 0) {
+  const from = origin;
+  const to = projectGeo(destination);
+  const dx = to.x - from.x,
+    dy = to.y - from.y;
   const vertical = Math.abs(dy) > Math.abs(dx);
-  const centerX = (from.x + to.x) / 2;
-  const centerY = (from.y + to.y) / 2;
-  // Keep steep routes clear of the three-letter code under the upper pin.
-  const cx = vertical ? centerX + (Math.sign(dx * dy) || 1) * Math.abs(dy) * 0.74 : centerX;
-  const cy = vertical ? centerY : centerY - Math.min(64, Math.abs(dx) * 0.36);
+  const centerX = (from.x + to.x) / 2,
+    centerY = (from.y + to.y) / 2;
+  // A long route passes through the latitude of the great-circle midpoint.
+  // Local routes need some curvature even when the projection is almost flat.
+  const rad = Math.PI / 180;
+  const a = reference.lat * rad,
+    b = destination.lat * rad;
+  const delta = (destination.lon - reference.lon) * rad;
+  const lat =
+    Math.atan2(
+      Math.sin(a) + Math.sin(b),
+      Math.hypot(Math.cos(a) + Math.cos(b) * Math.cos(delta), Math.cos(b) * Math.sin(delta))
+    ) / rad;
+  const lift = Math.max(0, centerY - projectGeo({ lon: reference.lon, lat }).y);
+  const bend = lane === 1 ? 0.46 : lane === 2 ? -0.34 : 0.61;
+  const cx = vertical ? centerX + (Math.sign(dx * dy) || 1) * Math.abs(dy) * bend : centerX;
+  const arcHeight = Math.max(Math.min(12, Math.abs(dx) * 0.27), 2 * lift);
+  const cy = vertical ? centerY : centerY - arcHeight * (lane === 2 ? 0.62 : lane === 1 ? 1.22 : 1);
   const at = (t: number) => ({
     x: from.x + 2 * t * (cx - from.x) + t * t * (from.x - 2 * cx + to.x),
     y: from.y + 2 * t * (cy - from.y) + t * t * (from.y - 2 * cy + to.y)
@@ -190,10 +206,10 @@ const RouteCanvas = memo(function RouteCanvas({
 }) {
   const extras = useMemo(
     () =>
-      lines.slice(1).flatMap((item) => {
+      lines.slice(1).flatMap((item, index) => {
         if (!item.exit) return [];
         const to = projectGeo(item.exit.point);
-        return [{ ...item, to, arc: buildArc(origin, to) }];
+        return [{ ...item, to, index, arc: buildArc(item.exit.point, index + 1) }];
       }),
     [lines]
   );
@@ -215,7 +231,7 @@ const RouteCanvas = memo(function RouteCanvas({
   const route = useMemo(() => {
     if (!exit) return null;
     const to = projectGeo(exit.point);
-    return { to, arc: buildArc(origin, to) };
+    return { to, arc: buildArc(exit.point) };
   }, [exit]);
   const target = useMemo(() => {
     if (!active || (!route && !extras.length)) return GLOBAL_VIEW_BOX;
@@ -246,7 +262,10 @@ const RouteCanvas = memo(function RouteCanvas({
     route && (Math.abs(origin.x - route.to.x) > 36 * scale || Math.abs(origin.y - route.to.y) > 32 * scale);
   const showExit = route && (separated || extras.length > 0) && visible(route.to) && visible(route.arc.edge);
   const occupied = [origin, ...(route ? [route.to] : [])];
-  const secondary = extras.map(({ to, arc, service, node, exit }, i) => {
+  const distance = route ? Math.hypot(route.to.x - origin.x, route.to.y - origin.y) / scale : 0;
+  const planeScale = scale * Math.min(1, distance / 70);
+  const flying = phase === 'running' && motion && box === target;
+  const secondary = extras.map(({ to, arc, service, node, exit, index: i }) => {
     const free = occupied.every(
       (point) => Math.abs(point.x - to.x) > 37 * scale || Math.abs(point.y - to.y) > 33 * scale
     );
@@ -256,8 +275,34 @@ const RouteCanvas = memo(function RouteCanvas({
         <title>
           {service} {node}
         </title>
-        <path d={arc.d} vectorEffect="non-scaling-stroke" />
-        <circle cx={to.x} cy={to.y} r={3.6 * scale} />
+        <path className="route-map-track" d={arc.d} vectorEffect="non-scaling-stroke" />
+        <path className="route-branch" d={arc.d} vectorEffect="non-scaling-stroke" />
+        {flying && (
+          <g aria-hidden="true">
+            <animateMotion
+              path={arc.d}
+              dur={i ? '5.6s' : '4.7s'}
+              begin={i ? '-3s' : '-1s'}
+              rotate="auto"
+              repeatCount="indefinite"
+            />
+            <animate
+              attributeName="opacity"
+              values="0;1;1;0;0"
+              keyTimes="0;.1;.72;.84;1"
+              dur={i ? '5.6s' : '4.7s'}
+              begin={i ? '-3s' : '-1s'}
+              repeatCount="indefinite"
+            />
+            <g transform={`scale(${scale})`}>
+              <circle r="2.7" />
+              <circle cx="-5" r="1.8" opacity=".62" />
+              <circle cx="-9" r="1.2" opacity=".33" />
+            </g>
+          </g>
+        )}
+        <circle cx={to.x} cy={to.y} r={5 * scale} />
+        <circle className="route-branch-core" cx={to.x} cy={to.y} r={2 * scale} />
         {free && (
           <text
             className="route-pin-code"
@@ -272,7 +317,6 @@ const RouteCanvas = memo(function RouteCanvas({
     );
   });
 
-  const flying = phase === 'running' && motion && box === target;
   const description = !active
     ? '全球线路示意'
     : phase === 'failed'
@@ -312,6 +356,7 @@ const RouteCanvas = memo(function RouteCanvas({
           )}
         </defs>
         <g aria-hidden="true">
+          <use className="map-coast" href={`#${id}-land`} y={1.65 * scale} />
           <use href={`#${id}-land`} />
           {box.x < 32 && <use href={`#${id}-land`} x={-MAP_WIDTH} />}
           {box.x + box.w > 606 && <use href={`#${id}-land`} x={MAP_WIDTH} />}
@@ -341,7 +386,7 @@ const RouteCanvas = memo(function RouteCanvas({
                 <path d="M-2.6 -2.6 L2.6 2.6 M2.6 -2.6 L-2.6 2.6" />
               </g>
             )}
-            {flying && (
+            {flying && distance > 24 && (
               <g key={route.arc.d} className="world-map-plane" aria-hidden="true">
                 <animateMotion
                   path={route.arc.returnPath}
@@ -358,13 +403,21 @@ const RouteCanvas = memo(function RouteCanvas({
                   dur="8.4s"
                   repeatCount="indefinite"
                   values="0;1;1;0;0;1;1;0;0"
-                  keyTimes="0;0.07;0.36;0.43;0.5;0.57;0.86;0.93;1"
+                  keyTimes={
+                    distance < 78 ? '0;0.13;0.27;0.4;0.5;0.63;0.77;0.9;1' : '0;0.07;0.36;0.43;0.5;0.57;0.86;0.93;1'
+                  }
                 />
-                <path
-                  className="world-map-plane-shape"
-                  d="M8 0 Q7 -1.3 3 -1.3 L-2 -7 H-4 L-2 -1.3 L-5 -1 L-7 -3 H-8 L-7 0 L-8 3 H-7 L-5 1 L-2 1.3 L-4 7 H-2 L3 1.3 Q7 1.3 8 0Z"
-                  transform={`scale(${scale})`}
-                />
+                <g transform={`scale(${planeScale})`}>
+                  <path
+                    className="plane-trail"
+                    d={distance < 78 ? 'M-9 -2.8h-5M-9 2.8h-5' : 'M-9 -2.8L-28 -2.8 M-9 2.8L-28 2.8'}
+                  />
+                  <path
+                    className="world-map-plane-shape"
+                    d="M10 0Q9 -1.65 6 -1.65L2 -1.65 -3.5 -9H-5.5L-3 -1.65 -7 -1.1 -9 -3.5H-10L-9 0 -10 3.5H-9L-7 1.1 -3 1.65 -5.5 9H-3.5L2 1.65 6 1.65Q9 1.65 10 0Z"
+                  />
+                  <path className="plane-highlight" d="M-6 0H7L5 -.65H-6Z" />
+                </g>
               </g>
             )}
           </>
@@ -642,9 +695,7 @@ export function WorldRouteMap({ snapshot, phase }: { snapshot: AppSnapshot; phas
             )}
           </div>
         )}
-        <span className="world-map-note" title={originTitle}>
-          {note && <span>{note}</span>}起点示意
-        </span>
+        {note && <span className="world-map-note">{note}</span>}
       </div>
       <div className="world-map-overlay-bottom">
         {running ? (

@@ -204,7 +204,7 @@ describe('sidebar nav icons and node controls', () => {
     expect(onToggleFavorite).toHaveBeenCalledWith('新加坡 01');
     expect(onSelect).not.toHaveBeenCalled();
 
-    // Dual icon action buttons: unified delay + compact icon-only bandwidth button with clear title, aria-label, and decorative SVG
+    // Dual icon action buttons: unified delay + labeled bandwidth button with clear title, aria-label, and decorative SVG
     const sgRow = allRows.find((row) => row.textContent?.includes('新加坡 01'))!;
     const delayBtn = sgRow.querySelector<HTMLButtonElement>('.node-delay-btn')!;
     const bwBtn = sgRow.querySelector<HTMLButtonElement>('.node-bw-btn')!;
@@ -216,8 +216,7 @@ describe('sidebar nav icons and node controls', () => {
     expect(bwBtn.getAttribute('aria-label')).toBe('测试 新加坡 01 带宽');
     expect(delayBtn.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
     expect(bwBtn.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
-    expect(bwBtn.classList.contains('is-icon-compact')).toBe(true);
-    expect(bwBtn.textContent).toBe('');
+    expect(bwBtn.textContent).toBe('带宽');
 
     // Clicking the delay reading inside the delay button triggers single-node latency test without selecting node
     const delayValue = delayBtn.querySelector<HTMLElement>('.node-metric-value')!;

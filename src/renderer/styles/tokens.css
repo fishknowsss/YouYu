@@ -10,10 +10,10 @@
   --radius-pill: 6px;
   --radius-full: 999px;
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
-  --pro-down: #2177eb;
-  --pro-up: #008e79;
-  --pro-down-ink: #125cbf;
-  --pro-up-ink: #00715e;
+  --pro-down: #8665ce;
+  --pro-up: #d2618e;
+  --pro-down-ink: #6946ac;
+  --pro-up-ink: #ac386d;
   --ink: #20192a;
   --ink-soft: #4a4255;
   --muted: #70677a;
@@ -36,7 +36,6 @@
   --scrollbar-thumb-hover: #706684;
   --header-action-height: 40px;
   --header-action-gap: 8px;
-  --route-test-scrollbar-gutter: 10px;
   color: var(--ink);
   background: var(--surface);
   font-family: var(--font-sans);
@@ -49,10 +48,10 @@
     'cv05' 1;
 }
 [data-theme='dark'] {
-  --pro-down: #62acff;
-  --pro-up: #41d6b5;
-  --pro-down-ink: #81bcff;
-  --pro-up-ink: #62dec2;
+  --pro-down: #bfa6ff;
+  --pro-up: #f18db8;
+  --pro-down-ink: #cbb6ff;
+  --pro-up-ink: #ffa6ca;
 }
 html[data-platform='windows'] {
   --font-sans: 'Inter', 'YouYuSansSC', 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;

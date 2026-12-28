@@ -1,3 +1,4 @@
+import { ChoiceMenu } from '../../desktop/ChoiceMenu';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ActiveConnection, UserRule, UserRuleInput } from '../../../shared/ipc';
 import { formatBytes, formatTransferRate } from '../../desktop/updatePresentation';
@@ -612,18 +613,12 @@ function ConnectionDetailDialog({
               <div className="conn-detail-row">
                 <dt>规则范围</dt>
                 <dd className="conn-rule-scope">
-                  <select
-                    aria-label="规则范围"
-                    className="route-select"
+                  <ChoiceMenu
+                    label="规则范围"
                     value={ruleMatchKey(rulePreview)}
-                    onChange={(e) => setScope(e.target.value)}
-                  >
-                    {choices.map(({ label, input }) => (
-                      <option key={ruleMatchKey(input)} value={ruleMatchKey(input)}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
+                    options={choices.map(({ label, input }) => ({ value: ruleMatchKey(input), label }))}
+                    onChange={setScope}
+                  />
                   <span>{ruleScope(rulePreview)}</span>
                 </dd>
               </div>

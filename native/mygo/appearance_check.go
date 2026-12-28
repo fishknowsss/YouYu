@@ -263,7 +263,7 @@ return true;`); err != nil {
 					if _, err := nativeEval(d.main, `
 const tabs=Array.from(document.querySelectorAll('.settings-tabs button[role="tab"]'));
 const labels=tabs.map(t=>t.textContent.trim());
-if(labels.join(',')!=='常规,订阅,网络') throw new Error('Unexpected default settings tabs: '+labels.join(','));
+if(labels.join(',')!=='常规,订阅,网络,高级') throw new Error('Unexpected default settings tabs: '+labels.join(','));
 if([...document.querySelectorAll('.settings-panel button')].some(b=>b.textContent.trim()==='同步')) throw new Error('Sync outside cloud module');
 let rowHeight;
 const checkFit=(name)=>{
@@ -303,12 +303,15 @@ return true;`); err != nil {
 						return err
 					}
 					if _, err := nativeEval(d.main, `
-document.querySelector('.settings-action-advanced').click();
+document.querySelectorAll('.settings-tabs button[role=tab]')[3].click();
 await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-const modal=document.querySelector('.advanced-network-dialog:modal');
+const modal=document.querySelector('.settings-advanced-tab');
 [...modal.querySelectorAll('[role=radio]')].find(b=>b.textContent==="自定义").click();
 await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-const list=modal.querySelector('.settings-modal-list');
+const list=modal;
+for(const group of list.querySelectorAll('.settings-group')){
+ if(group.scrollHeight>group.clientHeight+1||group.scrollWidth>group.clientWidth+1) throw new Error('Advanced group clipped');
+}
 if(!modal.querySelector('.settings-port-input') || !modal.querySelector('[aria-label="测速目标"]') || list.scrollWidth>list.clientWidth+1 || list.scrollHeight>list.clientHeight+1) throw new Error('Advanced network options overflow');
 return true;`); err != nil {
 						return err
@@ -316,7 +319,7 @@ return true;`); err != nil {
 					if err := screenshot(d.main, "appearance-advanced-network"); err != nil {
 						return err
 					}
-					if _, err := nativeEval(d.main, `document.querySelector('.advanced-network-dialog .pro-popover-close').click();return true;`); err != nil {
+					if _, err := nativeEval(d.main, `document.querySelectorAll('.settings-tabs button[role=tab]')[2].click();return true;`); err != nil {
 						return err
 					}
 					if _, err := nativeEval(d.main, `
@@ -379,7 +382,7 @@ return true;`); err != nil {
 	}
 	if _, err := nativeEval(d.main, `
 const tabs=Array.from(document.querySelectorAll('.settings-tabs button[role="tab"]'));
-if(tabs.length!==3) throw new Error('Expected 3 default tabs in Settings, got '+tabs.length);
+if(tabs.length!==4) throw new Error('Expected 4 default tabs in Settings, got '+tabs.length);
 tabs[2].click();
 await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
 const tunSwitch=document.querySelector('.settings-network-tab [role="switch"][aria-label="TUN 模式"]');
@@ -394,13 +397,9 @@ return true;`); err != nil {
 		return err
 	}
 	if _, err := nativeEval(d.main, `
-document.querySelector('.settings-action-advanced').click();
+document.querySelectorAll('.settings-tabs button[role=tab]')[3].click();
 await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-const dialog=document.querySelector('.advanced-network-dialog:modal');
-if(!dialog || dialog.scrollWidth>dialog.clientWidth+1) throw new Error('Network dialog does not fit');
-dialog.querySelector('[aria-label="高级网络分组"] [role=radio]:last-of-type').click();
-await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-const list=dialog.querySelector('.settings-modal-list');
+const list=document.querySelector('.settings-advanced-tab');
 if(!list.querySelector('[aria-label="AI 服务出口"]')||!list.querySelector('[aria-label="优先地区"]')||!list.querySelector('[aria-label="自动故障切换"]')||list.scrollWidth>list.clientWidth+1||list.scrollHeight>list.clientHeight+1) throw new Error('Routing preferences do not fit');
 for (const title of document.querySelectorAll('.settings-item-copy strong')) {
  if(+getComputedStyle(title).fontWeight>650) throw new Error('Excessive weight: '+title.textContent);
@@ -414,7 +413,7 @@ return true;`); err != nil {
 	if err := screenshot(d.main, "appearance-dark-advanced-network"); err != nil {
 		return err
 	}
-	if _, err := nativeEval(d.main, `document.querySelector('.advanced-network-dialog .pro-popover-close').click();return true;`); err != nil {
+	if _, err := nativeEval(d.main, `document.querySelectorAll('.settings-tabs button[role=tab]')[2].click();return true;`); err != nil {
 		return err
 	}
 	if _, err := nativeEval(d.main, `document.querySelectorAll('.settings-tabs button[role="tab"]')[1].click();return true;`); err != nil {

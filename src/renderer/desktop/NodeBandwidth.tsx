@@ -279,15 +279,14 @@ function BandwidthButton({
   ) : (
     reading
   );
-  const showText = current ? !iconOnly : Boolean(testing || reading);
+  const showText = !iconOnly;
   const button = (
     <button
       type="button"
       className={[
         current ? 'secondary-button current-bandwidth' : 'mac-node-bw node-metric-btn node-bw-btn',
         tone,
-        (testing || reading) && 'has-reading',
-        !current && !showText && 'is-icon-compact'
+        (testing || reading) && 'has-reading'
       ]
         .filter(Boolean)
         .join(' ')}
@@ -306,7 +305,7 @@ function BandwidthButton({
               <span className="node-metric-unit">{reading.slice(-4)}</span>
             </>
           ) : (
-            value || '测带宽'
+            value || (current ? '测带宽' : '带宽')
           )}
         </span>
       )}

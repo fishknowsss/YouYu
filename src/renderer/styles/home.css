@@ -498,9 +498,9 @@
   container-type: size;
   position: relative;
   display: grid;
-  --map-ocean: #f3f7fb;
-  --map-land: #dbe4ee;
-  --map-land-stroke: #b9c7d8;
+  --map-ocean: #edf1fb;
+  --map-land: #faf9fe;
+  --map-land-stroke: #c9cfe4;
   --map-graticule: rgb(76 101 137 / 10%);
   --map-chip-bg: rgb(255 255 255 / 91%);
   --map-chip-border: rgb(35 50 72 / 12%);
@@ -510,7 +510,11 @@
   min-height: 0;
   width: 100%;
   height: 100%;
-  background: var(--map-ocean);
+  background: radial-gradient(
+    ellipse at 46% 35%,
+    var(--map-ocean),
+    color-mix(in oklab, var(--map-ocean) 87%, var(--pro-down))
+  );
   overflow: clip;
 }
 .world-map-svg,
@@ -540,7 +544,7 @@
   stop-color: var(--accent-strong);
 }
 .route-grad-end {
-  stop-color: var(--pro-up-ink);
+  stop-color: var(--pro-down);
 }
 .route-map-track {
   stroke: var(--map-ocean);
@@ -633,8 +637,8 @@
   text-shadow: 0 1px var(--map-ocean);
   pointer-events: auto;
 }
-.world-map-note span {
-  margin-inline-end: 10px;
+.world-map-panel:has(.route-legend) .world-map-note {
+  margin-inline-end: 84px;
 }
 .world-map-chip {
   max-width: 62%;
@@ -690,9 +694,10 @@ button.world-map-chip:hover {
   font-weight: var(--font-weight-bold);
 }
 .telemetry-chart-frame {
-  grid-template-columns: 4.5ch minmax(0, 1fr);
+  grid-template-columns: 3.5ch minmax(0, 1fr);
+  margin-left: -4px;
   grid-template-rows: minmax(0, 1fr) 14px;
-  gap: 2px 6px;
+  gap: 2px 4px;
   color: var(--muted);
   font-weight: 400;
   line-height: 14px;
@@ -870,8 +875,7 @@ button.world-map-chip:hover {
   color: var(--pro-down-ink);
 }
 .traffic-viz-value.is-up > span,
-.pro-connection-traffic .is-up,
-.world-map-panel.is-running .route-pin-dest {
+.pro-connection-traffic .is-up {
   color: var(--pro-up-ink);
 }
 .traffic-viz-ratio {
@@ -923,10 +927,10 @@ button.world-map-chip:hover {
 }
 
 .runtime-subscription {
-  --sub-bar: #2d8664;
-  --sub-ink: #1a6b4b;
-  --sub-bg: #e7f4ee;
-  --sub-bd: #bddfce;
+  --sub-bar: #82a6ee;
+  --sub-ink: #415f9a;
+  --sub-bg: #eff4ff;
+  --sub-bd: #d8e5ff;
   height: 74px;
   grid-template-rows: 22px 1fr;
   align-items: center;
@@ -935,16 +939,16 @@ button.world-map-chip:hover {
   border-top: 1px solid var(--line);
 }
 .runtime-subscription.is-warning {
-  --sub-bar: #b07414;
-  --sub-ink: #7d510e;
-  --sub-bg: #fbf3e2;
-  --sub-bd: #e6cfa0;
+  --sub-bar: #eec16c;
+  --sub-ink: #845812;
+  --sub-bg: #fff7df;
+  --sub-bd: #f4e5b9;
 }
 .runtime-subscription.is-danger {
-  --sub-bar: #c24c6b;
-  --sub-ink: #9e2c52;
-  --sub-bg: #fbedf2;
-  --sub-bd: #e8bfd0;
+  --sub-bar: #f3869a;
+  --sub-ink: #a13556;
+  --sub-bg: #fff0f4;
+  --sub-bd: #fcd7df;
 }
 .runtime-subscription-head {
   height: 22px;
@@ -1373,21 +1377,21 @@ button.world-map-chip:hover {
 /* Dark tokens, motion & forced-colors */
 :where([data-theme='dark']) {
   & .runtime-subscription {
-    --sub-bar: #5eb894;
-    --sub-ink: #8fd6b8;
-    --sub-bg: #1f372e;
-    --sub-bd: #345b4c;
+    --sub-bar: #9bbafa;
+    --sub-ink: #c0d5ff;
+    --sub-bg: #282f48;
+    --sub-bd: #445477;
     &.is-warning {
-      --sub-bar: #d9ae5e;
-      --sub-ink: #ead096;
-      --sub-bg: #3b301f;
-      --sub-bd: #665232;
+      --sub-bar: #f3cc82;
+      --sub-ink: #f9da9e;
+      --sub-bg: #3e3527;
+      --sub-bd: #5e5038;
     }
     &.is-danger {
-      --sub-bar: #df7f9e;
-      --sub-ink: #f2adc5;
-      --sub-bg: #422534;
-      --sub-bd: #6f3d55;
+      --sub-bar: #f399ab;
+      --sub-ink: #ffc3cf;
+      --sub-bg: #432937;
+      --sub-bd: #643e51;
     }
   }
   & .world-map-panel {
@@ -1545,16 +1549,20 @@ button.world-map-chip:hover {
   --route-color: var(--pro-up-ink);
 }
 .route-1 {
-  --route-color: var(--ink-soft);
+  --route-color: #266b96;
 }
-.map-secondary path {
+:where([data-theme='dark']) .route-1 {
+  --route-color: #89d5ee;
+}
+.map-secondary .route-branch {
+  stroke-linecap: round;
   fill: none;
   stroke: var(--route-color);
   stroke-width: 1.5;
-  stroke-dasharray: 5 3;
+  stroke-dasharray: 4 3.5;
 }
-.map-secondary.route-1 path {
-  stroke-dasharray: 2 3;
+.map-secondary.route-1 .route-branch {
+  stroke-dasharray: 1 3.5;
 }
 .map-secondary circle {
   fill: var(--route-color);
@@ -1564,7 +1572,7 @@ button.world-map-chip:hover {
 }
 .route-legend {
   position: absolute;
-  inset: auto auto 8px 8px;
+  inset: 8px 8px auto auto;
   z-index: 2;
   font-size: 12px;
 }
@@ -1574,12 +1582,12 @@ button.world-map-chip:hover {
 }
 .route-labels {
   position: absolute;
-  inset: auto auto 100% 0;
-  transform-origin: left bottom;
+  inset: calc(100% + 4px) 0 auto auto;
+  transform-origin: right top;
   max-height: calc(100cqh - 44px);
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
+
   max-width: min(315px, 66vw);
   width: max-content;
   padding: 8px 10px;
@@ -1608,6 +1616,40 @@ button.world-map-chip:hover {
 .route-labels > div.route-1::before {
   border-top-style: dotted;
 }
-.world-map-panel:has(.route-legend) .world-map-overlay-bottom {
-  inset-inline-start: 84px;
+.map-secondary .route-branch-core {
+  fill: var(--panel);
+  stroke: none;
+}
+.map-secondary .route-pin-code {
+  fill: var(--route-color);
+}
+.map-coast {
+  opacity: 0.45;
+}
+.map-coast + use {
+  opacity: 0.95;
+}
+.plane-trail {
+  stroke: var(--accent-strong);
+  stroke-linecap: round;
+  stroke-width: 1.2;
+  opacity: 0.38;
+}
+.plane-highlight {
+  fill: var(--panel);
+  opacity: 0.65;
+}
+.telemetry-unit {
+  justify-self: start;
+  margin-left: -2px;
+}
+.telemetry-x-axis {
+  padding-left: 4px;
+}
+.telemetry-y-axis {
+  font-variant-numeric: tabular-nums;
+}
+.world-map-panel:has(.route-legend) .world-map-badge {
+  max-width: calc(100% - 82px);
+  overflow: hidden;
 }

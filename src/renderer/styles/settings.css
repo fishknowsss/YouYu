@@ -55,10 +55,10 @@
   padding: 2px;
 }
 .settings-tabs {
-  --tab-count: 3;
+  --tab-count: 4;
   --tab-index: 0;
   display: inline-grid;
-  grid-template-columns: repeat(var(--tab-count), minmax(96px, 1fr));
+  grid-template-columns: repeat(var(--tab-count), minmax(86px, 1fr));
   flex: none;
 }
 .mac-seg-control {
@@ -191,11 +191,7 @@
   grid-template-rows: minmax(0, 1fr) var(--settings-footer-height);
   gap: 10px;
 }
-.settings-group {
-  min-width: 0;
-  background: var(--surface-raised);
-  border-radius: var(--radius-card);
-}
+.settings-group,
 .subscription-empty,
 .subscription-item,
 .subscription-editor {
@@ -211,8 +207,7 @@
 .settings-item-row {
   min-height: var(--settings-row-height);
   gap: 14px;
-  margin-inline: var(--settings-row-padding-x);
-  padding-block: 4px;
+  padding: 4px var(--settings-row-padding-x);
 }
 .settings-item-row:not(:last-child) {
   box-shadow: inset 0 -1px color-mix(in oklab, var(--line) 76%, transparent);
@@ -251,9 +246,9 @@
   width: 42px;
   height: 24px;
   padding: 2px;
-  border: 1px solid transparent;
+  border: 1px solid var(--mac-track-border, var(--line-strong));
   border-radius: var(--radius-full);
-  background: #817b8c;
+  background: var(--mac-track-bg, var(--line));
   box-shadow: var(--mac-track-shadow, none);
   transition: background 160ms ease;
 }
@@ -645,7 +640,7 @@
   font-weight: 500;
   line-height: 1;
 }
-.settings-panel :is(.settings-action-advanced, .settings-action-tools) {
+.settings-panel .settings-action-tools {
   width: auto;
   padding: 0 10px;
 }
@@ -750,17 +745,6 @@
 }
 
 /* Native confirmation dialog, modal sheets, overlays & shared form field */
-@media (prefers-reduced-motion: no-preference) {
-  :is(.settings-confirm-dialog, .settings-modal-dialog)[open] {
-    transition:
-      opacity 100ms ease-out,
-      transform 190ms var(--ease-spring);
-    @starting-style {
-      opacity: 0;
-      transform: translateY(4px) scale(0.987);
-    }
-  }
-}
 .settings-confirm-dialog:modal,
 .settings-modal-dialog:modal {
   overscroll-behavior: contain;
@@ -786,9 +770,6 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 12px;
   overflow: hidden;
-}
-.advanced-network-dialog[open] {
-  width: min(570px, calc(100vw - 32px));
 }
 .kernel-tools-dialog[open] {
   width: min(640px, calc(100vw - 32px));
@@ -1117,14 +1098,6 @@
 }
 
 :where([data-theme='dark']) {
-  & .settings-switch:not(.is-on) {
-    border-color: #91899f;
-    background: var(--mac-track-bg);
-  }
-  & .settings-switch.is-on {
-    background: #a37cde;
-    border-color: transparent;
-  }
   & .mac-seg-control.is-tone-indigo {
     --seg-bg: #4f6cd0;
     --seg-border: rgb(255 255 255 / 12%);
@@ -1222,15 +1195,146 @@
   color: var(--accent-strong);
   background: var(--accent-tint);
 }
-.advanced-network-dialog .settings-modal-head {
-  flex-wrap: wrap;
+
+.settings-advanced-tab {
+  --settings-row-height: 46px;
+  gap: 8px;
+  overflow-y: auto;
+  & .settings-group {
+    flex: none;
+  }
+  & .settings-item-row {
+    padding-block: 3px;
+  }
+  & .choice-trigger {
+    width: 190px;
+  }
+}
+.settings-network-tab [aria-label='节点切换'] {
+  width: 112px;
+}
+.diagnostic-details {
+  display: flex;
   align-items: center;
+  gap: 6px;
+  cursor: pointer;
 }
-.advanced-network-dialog .settings-modal-head > .mac-seg-control {
-  width: 178px;
-  margin-inline-start: auto;
+.diagnostic-details input {
+  accent-color: var(--accent);
+  margin: 0;
+  width: 16px;
+  height: 16px;
 }
-.advanced-network-dialog .settings-modal-head > div:first-child {
+.choice-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border: 1px solid var(--mac-btn-border);
+  background: var(--mac-btn-bg);
+  color: var(--ink);
+  border-radius: var(--radius-control);
+  box-shadow: var(--mac-btn-shadow);
+  font-size: 13px;
+  font-weight: 500;
+  &:hover:enabled,
+  &[aria-expanded='true'] {
+    background: var(--mac-btn-bg-hover);
+    border-color: var(--mac-btn-border-hover);
+  }
+  & svg {
+    color: var(--ink-soft);
+    transition: transform 0.18s var(--ease-spring);
+  }
+  &[aria-expanded='true'] svg {
+    transform: rotate(180deg);
+  }
+}
+:is(.choice-trigger, .choice-menu button) > span {
   min-width: 0;
-  flex: 1 1 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:is(.choice-trigger, .choice-menu button) > svg {
+  flex: none;
+}
+.choice-menu {
+  position: fixed;
+  margin: 0;
+  inset: auto;
+  overflow: hidden;
+  max-width: none;
+  flex-direction: column;
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: var(--mac-floating-shadow);
+  &:popover-open {
+    display: flex;
+  }
+  & .node-flag-name {
+    flex: 1;
+  }
+  & input {
+    flex: none;
+    margin: 2px 2px 5px;
+    height: 30px;
+    padding: 0 8px;
+  }
+  & [role='listbox'] {
+    overflow: auto;
+    overscroll-behavior: contain;
+    max-height: 224px;
+    outline: none;
+  }
+  & [role='listbox'] > div > span {
+    display: block;
+    padding: 8px;
+    color: var(--muted);
+  }
+  & button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    border-radius: var(--radius-control);
+    padding-inline: 9px;
+    height: 32px;
+    width: 100%;
+    text-align: left;
+  }
+  & button[aria-selected='true'] {
+    color: var(--accent-strong);
+    font-weight: 600;
+  }
+  & button:enabled:hover,
+  &:not(:has(button:hover)) .highlighted {
+    background: var(--accent-soft);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open],
+  .choice-menu:popover-open {
+    animation: float-in 190ms cubic-bezier(0.18, 0.82, 0.23, 1);
+  }
+  dialog[open]::backdrop {
+    animation: veil-in 155ms ease-out;
+  }
+}
+@keyframes float-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+    scale: 0.977;
+  }
+}
+@keyframes veil-in {
+  from {
+    opacity: 0;
+  }
 }

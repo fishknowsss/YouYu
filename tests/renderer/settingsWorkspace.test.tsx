@@ -15,9 +15,11 @@ import type { AppSnapshot } from '../../src/shared/ipc';
 let root: Root | undefined;
 
 async function openAdvanced(container: HTMLElement) {
-  const button = container.querySelector<HTMLButtonElement>('.settings-action-advanced')!;
+  const button = [...container.querySelectorAll<HTMLButtonElement>('.settings-tabs [role=tab]')].find(
+    (t) => t.textContent === '高级'
+  )!;
   await act(async () => button.click());
-  expect(container.querySelector('.advanced-network-dialog[open]')).toBeTruthy();
+  expect(container.querySelector('.settings-advanced-tab')).toBeTruthy();
 }
 
 function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -38,7 +40,7 @@ afterEach(async () => {
 });
 
 describe('Settings tabs and controls', () => {
-  it('always shows the 3 local tabs and never opens a retired cloud tab on repeated version clicks', async () => {
+  it('always shows the 4 local tabs and never opens a retired cloud tab on repeated version clicks', async () => {
     const devApi = createDevYouYuApi({ preset: 'readme' });
     const base = await devApi.getSnapshot();
     const api = {
@@ -57,13 +59,13 @@ describe('Settings tabs and controls', () => {
     const tabLabels = () =>
       [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].map((btn) => btn.textContent);
 
-    expect(tabLabels()).toEqual(['常规', '订阅', '网络']);
+    expect(tabLabels()).toEqual(['常规', '订阅', '网络', '高级']);
 
     const versionChip = container.querySelector<HTMLElement>('.version-chip')!;
     await act(async () => {
       for (let i = 0; i < 7; i += 1) versionChip.click();
     });
-    expect(tabLabels()).toEqual(['常规', '订阅', '网络']);
+    expect(tabLabels()).toEqual(['常规', '订阅', '网络', '高级']);
     expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('常规');
     expect(container.querySelector('.settings-cloud-tab')).toBeNull();
   });
@@ -224,7 +226,7 @@ describe('Settings tabs and controls', () => {
       root?.render(
         <Settings
           snapshot={snapshot}
-          activeTab="network"
+
           busy={false}
           message={emptyActionMessage}
           onRepair={vi.fn()}
@@ -235,6 +237,7 @@ describe('Settings tabs and controls', () => {
         />
       )
     );
+    await act(async () => container.querySelectorAll<HTMLButtonElement>('.settings-tabs [role=tab]')[2].click());
     expect(container.textContent).toContain('192.168.1.24:7890');
     const copyBtn = container.querySelector<HTMLButtonElement>('.settings-inline-copy');
     await act(async () => copyBtn?.click());
@@ -411,7 +414,7 @@ describe('Settings tabs and controls', () => {
         root?.render(
           <Settings
             snapshot={snap}
-            activeTab="network"
+            activeTab="advanced"
             busy={false}
             message={emptyActionMessage}
             onRepair={vi.fn()}
@@ -424,7 +427,7 @@ describe('Settings tabs and controls', () => {
       );
 
     await renderNet(base);
-    await openAdvanced(container);
+    expect(container.querySelector('.settings-advanced-tab')).toBeTruthy();
     const customRadio = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
       (btn) => btn.textContent === '自定义'
     );
@@ -457,7 +460,7 @@ describe('Settings tabs and controls', () => {
         root?.render(
           <Settings
             snapshot={snap}
-            activeTab="network"
+            activeTab="advanced"
             busy={busy}
             operationKind={busy ? 'save-settings' : undefined}
             message={msg}
@@ -471,7 +474,7 @@ describe('Settings tabs and controls', () => {
       );
 
     await renderNet(savedCustom);
-    await openAdvanced(container);
+    expect(container.querySelector('.settings-advanced-tab')).toBeTruthy();
     const portInput = container.querySelector<HTMLInputElement>('input[aria-label="自定义端口"]')!;
     await act(async () => setInputValue(portInput, '9099'));
 
@@ -509,7 +512,7 @@ describe('Settings tabs and controls', () => {
         root?.render(
           <Settings
             snapshot={snap}
-            activeTab="network"
+            activeTab="advanced"
             busy={busy}
             operationKind={busy ? 'save-settings' : undefined}
             message={msg}
@@ -523,7 +526,7 @@ describe('Settings tabs and controls', () => {
       );
 
     await renderNet(savedCustom);
-    await openAdvanced(container);
+    expect(container.querySelector('.settings-advanced-tab')).toBeTruthy();
     const autoRadio = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
       (btn) => btn.textContent === '自动'
     )!;
@@ -603,7 +606,6 @@ describe('Settings tabs and controls', () => {
       );
 
     await renderNet(base);
-    await openAdvanced(container);
     const sysProxySwitch = container.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="系统代理"]')!;
     const adBlockSwitch = container.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="广告与追踪拦截"]'
@@ -634,7 +636,8 @@ describe('Settings tabs and controls', () => {
       features: { ...base.features, systemProxyEnabled: false, tunEnabled: false, adBlockEnabled: true }
     });
     expect(container.textContent).toContain('已关闭，当前仅监听本地端口供手动配置');
-    expect(container.textContent).toContain('仅智能规则模式生效');
+    expect(adBlockSwitch.disabled).toBe(true);
+    expect(container.textContent).toContain('智能规则');
   });
 
   it('removes duplicate custom rules from NetworkTab, exposes delay test target/timeout controls, and keeps cloud-managed button compact', async () => {
@@ -648,7 +651,7 @@ describe('Settings tabs and controls', () => {
       root?.render(
         <Settings
           snapshot={base}
-          activeTab="network"
+
           busy={false}
           message={emptyActionMessage}
           onRepair={vi.fn()}
@@ -661,6 +664,7 @@ describe('Settings tabs and controls', () => {
       )
     );
 
+    await act(async () => container.querySelectorAll<HTMLButtonElement>('.settings-tabs [role=tab]')[2].click());
     // Duplicate custom rules block is completely removed from NetworkTab
     expect(container.textContent).not.toContain('自定义规则');
     expect(container.textContent).not.toContain('internal.corp');
@@ -680,7 +684,7 @@ describe('Settings tabs and controls', () => {
     expect(onSave).toHaveBeenCalledWith({ delayTestTarget: 'cloudflare' });
 
     const timeout3sRadio = [...timeoutGroup.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
-      (btn) => btn.textContent === '3s'
+      (btn) => btn.textContent === '3 秒'
     )!;
     await act(async () => timeout3sRadio.click());
     expect(onSave).toHaveBeenCalledWith({ delayTestTimeoutMs: 3000 });
@@ -768,7 +772,7 @@ describe('Settings tabs and controls', () => {
     expect(onResetSettings).toHaveBeenCalledTimes(1);
   });
 
-  it('wires tab aria-controls to tabpanel across the three local settings tabs', async () => {
+  it('wires tab aria-controls to tabpanel across the four local settings tabs', async () => {
     const base = await createDevYouYuApi({ preset: 'readme' }).getSnapshot();
     const container = document.createElement('div');
     document.body.append(container);
@@ -791,7 +795,7 @@ describe('Settings tabs and controls', () => {
     );
 
     const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['常规', '订阅', '网络']);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['常规', '订阅', '网络', '高级']);
     const activeTabBtn = container.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')!;
     const tabPanel = container.querySelector<HTMLElement>('[role="tabpanel"]')!;
     expect(activeTabBtn.getAttribute('aria-controls')).toBe(tabPanel.id);

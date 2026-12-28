@@ -88,10 +88,29 @@ export async function checkSite(cdp, origin, waitForDemoReady) {
     );
     await evaluate('document.querySelector(".pro-popover-link").click()');
     await wait('document.querySelector(".connections-table-wrap")');
-    assert.equal(
-      await evaluate('getComputedStyle(document.querySelector(".connections-table-wrap")).scrollbarWidth'),
-      'thin'
-    );
+    const scroll = await evaluate(`(() => {
+      const view = document.querySelector('.connections-table-wrap');
+      const table = view.querySelector('table');
+      const before = table.getBoundingClientRect();
+      const extra = document.createElement('div');
+      extra.style.height = view.clientHeight + 'px';
+      extra.style.flexShrink = '0';
+      view.append(extra);
+      view.scrollTop = 32;
+      const frame = view.getBoundingClientRect(), after = table.getBoundingClientRect();
+      const width = getComputedStyle(view,'::-webkit-scrollbar').width;
+      const result = { width, scrolled: view.scrollTop, shift: after.x - before.x, resize: after.width - before.width,
+        left: after.left-frame.left, right: frame.right-after.right };
+      view.scrollTop = 0;
+      extra.remove();
+      return result;
+    })()`);
+    assert.equal(scroll.width, '8px');
+    assert.equal(scroll.scrolled, 32);
+    assert.equal(scroll.shift, 0);
+    assert.equal(scroll.resize, 0);
+    assert.equal(scroll.left, scroll.right);
+    assert.ok(scroll.right <= 8);
   }
   await visit('/demo/index.html?mode=easy');
   await waitForDemoReady(cdp, { mode: 'easy' });

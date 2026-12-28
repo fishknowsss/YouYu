@@ -1,10 +1,6 @@
 * {
   box-sizing: border-box;
 }
-html {
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) transparent;
-}
 html,
 body,
 #root {
@@ -60,22 +56,51 @@ textarea {
   outline: none;
   border-color: var(--mac-input-focus-border, color-mix(in oklab, var(--ink-soft) 34%, var(--line-strong)));
 }
-@supports not (scrollbar-color: auto) {
-  ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+  margin-block: 6px;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: transparent;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  background-clip: padding-box;
+}
+:is(:hover, :focus-visible, :focus-within)::-webkit-scrollbar-thumb {
+  background-color: color-mix(in oklab, var(--accent) 29%, transparent);
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in oklab, var(--accent) 56%, transparent);
+}
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
   }
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  ::-webkit-scrollbar-thumb {
-    border: 2px solid transparent;
-    border-radius: var(--radius-full);
-    background: var(--scrollbar-thumb);
-    background-clip: padding-box;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    background: var(--scrollbar-thumb-hover);
+}
+:is(
+  .node-list,
+  .subscription-list,
+  .connections-table-wrap,
+  .pro-popover-body,
+  .kernel-logs-viewer,
+  .conn-detail-grid,
+  .settings-modal-list
+) {
+  scrollbar-gutter: stable both-edges;
+}
+@media (forced-colors: active) {
+  * {
+    scrollbar-color: auto;
+    scrollbar-width: auto;
   }
 }
 :focus:not(:focus-visible) {
@@ -338,10 +363,6 @@ textarea {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-textarea {
-  scrollbar-width: thin;
 }
 :where(.renderer-snapshot-state, .renderer-error-state, .pro-popover-empty, .subscription-empty, .connections-empty) {
   display: grid;

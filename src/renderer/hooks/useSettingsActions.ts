@@ -58,17 +58,23 @@ export function useSettingsActions({
     [commitSnapshot, setSettingsMessage, snapshotStore]
   );
 
-  const exportDiagnostics = useCallback(async () => {
-    await operationRunner.runTask((api) => api.exportDiagnostics(), {
-      kind: 'export-diagnostics',
-      workingMessage: '导出中',
-      timeoutLabel: '导出',
-      messageSink: setSettingsMessage,
-      onSuccess: (result) => (!result.canceled ? createSuccessMessage('已导出') : undefined),
-      onError: (error) =>
-        error instanceof ActionTimeoutError ? toActionMessageFromError(error) : createErrorMessage('导出失败')
-    });
-  }, [operationRunner, setSettingsMessage]);
+  const exportDiagnostics = useCallback(
+    async (includeConnections = false) => {
+      await operationRunner.runTask(
+        (api) => (includeConnections ? api.exportDiagnostics('connections') : api.exportDiagnostics()),
+        {
+          kind: 'export-diagnostics',
+          workingMessage: '导出中',
+          timeoutLabel: '导出',
+          messageSink: setSettingsMessage,
+          onSuccess: (result) => (!result.canceled ? createSuccessMessage('已导出') : undefined),
+          onError: (error) =>
+            error instanceof ActionTimeoutError ? toActionMessageFromError(error) : createErrorMessage('导出失败')
+        }
+      );
+    },
+    [operationRunner, setSettingsMessage]
+  );
 
   const updateSubscription = useCallback(() => {
     const current = snapshotStore.getSnapshot();

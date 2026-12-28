@@ -201,13 +201,12 @@ describe('2A AI routing & dual-track UX refinements', () => {
     // Switch to Custom Rules tab and verify all 6 rule types exist
     const rulesTab = container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')[1];
     await act(async () => rulesTab.click());
-    const options = [...container.querySelectorAll<HTMLOptionElement>('.connections-rule-select option')].map(
-      (opt) => opt.value
-    );
+    await act(async () => container.querySelector<HTMLButtonElement>('.connections-rule-select')!.click());
+    const options = [...container.querySelectorAll<HTMLButtonElement>('[role=option]')].map((opt) => opt.value);
     expect(options).toEqual(['DOMAIN-SUFFIX', 'DOMAIN', 'DOMAIN-KEYWORD', 'IP-CIDR', 'PROCESS-NAME', 'PROCESS-PATH']);
   });
 
-  it('generates platform terminal commands with NO_PROXY and wires AdvancedNetworkDialog + KernelToolsDialog', async () => {
+  it('generates platform terminal commands with NO_PROXY and filters cached logs before testing rules', async () => {
     expect(buildTerminalProxyCommand(17890, 'darwin')).toBe(buildTerminalProxyCommand(17890, 'macos'));
     expect(buildTerminalProxyCommand(17890, 'Win32')).toBe(buildTerminalProxyCommand(17890, 'windows'));
     expect(buildTerminalProxyCommand(17890, 'macos')).toContain('export http_proxy=http://127.0.0.1:17890');
@@ -228,7 +227,15 @@ describe('2A AI routing & dual-track UX refinements', () => {
       source: 'ruleset' as const,
       note: 'AI 避坑生效'
     }));
-    const getKernelLogs = vi.fn(async () => ({ level: 'warning' as const, entries: [] }));
+    const getKernelLogs = vi.fn(async () => ({
+      level: 'warning' as const,
+      entries: ['error', 'warning', 'info', 'debug'].map((level, seq) => ({
+        level,
+        seq: seq + 1,
+        at: '11:00:00',
+        message: 'log ' + level
+      }))
+    }));
     Object.defineProperty(window, 'youyu', {
       configurable: true,
       value: { testRuleMatch, getKernelLogs, setKernelLogLevel: vi.fn(async (l: string) => l) }
@@ -265,18 +272,20 @@ describe('2A AI routing & dual-track UX refinements', () => {
     const dnsSwitch = container.querySelector<HTMLButtonElement>('.settings-group button[aria-label="增强 DNS"]')!;
     await act(async () => dnsSwitch.click());
     expect(onSave).toHaveBeenCalledWith({ dnsEnhanced: !snapshot.features.dnsEnhanced });
-    const advBtn = container.querySelector<HTMLButtonElement>('.settings-action-advanced')!;
-    await act(async () => advBtn.click());
-    const advDialog = container.querySelector<HTMLDialogElement>('dialog.advanced-network-dialog')!;
-    expect(advDialog.hasAttribute('open')).toBe(true);
-    expect(advDialog.querySelector('[aria-label="监听端口模式"]')).toBeTruthy();
-    await act(async () => advDialog.querySelector<HTMLButtonElement>('.pro-popover-close')!.click());
-
     // Open KernelToolsDialog, switch to rule matcher tab, and submit test
     const toolsBtn = container.querySelector<HTMLButtonElement>('.settings-action-tools')!;
     await act(async () => toolsBtn.click());
     const toolsDialog = container.querySelector<HTMLDialogElement>('dialog.kernel-tools-dialog')!;
     expect(toolsDialog.hasAttribute('open')).toBe(true);
+    const levels = toolsDialog.querySelectorAll<HTMLButtonElement>('.kernel-logs-levels button');
+    const lines = () => [...toolsDialog.querySelectorAll('.kernel-log-lvl')].map((el) => el.textContent);
+    expect(lines()).toEqual(['ERROR', 'WARNING']);
+    await act(async () => levels[1].click());
+    expect(lines()).toEqual(['ERROR', 'WARNING', 'INFO']);
+    await act(async () => levels[2].click());
+    expect(lines()).toEqual(['ERROR', 'WARNING', 'INFO', 'DEBUG']);
+    await act(async () => levels[0].click());
+    expect(lines()).toEqual(['ERROR', 'WARNING']);
     const ruleTab = toolsDialog.querySelectorAll<HTMLButtonElement>('button[role="tab"]')[0];
     await act(async () => ruleTab.click());
     const presetBtn = toolsDialog.querySelector<HTMLButtonElement>('.rule-matcher-presets button')!;

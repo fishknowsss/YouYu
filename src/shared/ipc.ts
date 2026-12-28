@@ -529,7 +529,7 @@ export type YouYuApi = {
     request?: OperationRequest
   ) => Promise<AppSnapshot>;
   resetSettings: (request?: OperationRequest) => Promise<AppSnapshot>;
-  exportDiagnostics: () => Promise<DiagnosticExportResult>;
+  exportDiagnostics: (detail?: 'connections') => Promise<DiagnosticExportResult>;
   cancelOperation: (requestId: string) => Promise<boolean>;
   checkForUpdates: () => Promise<AppSnapshot>;
   installUpdate: () => Promise<AppSnapshot>;

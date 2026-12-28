@@ -106,8 +106,13 @@ export function createDevYouYuApi(
   let demoLogLevel: KernelLogLevel = 'warning';
   let demoLogSeq = 3;
   const demoKernelLogs: KernelLogEntry[] = [
-    { seq: 1, at: '13:26:08', level: 'info', message: 'mihomo runtime ready (127.0.0.1:7890)' },
-    { seq: 2, at: '13:26:11', level: 'info', message: 'AI 自动避坑已就绪，非受限最快节点：日本 01 (96ms)' },
+    {
+      seq: 1,
+      at: '13:26:08',
+      level: 'warning',
+      message: '[TCP] dial 香港 02 --> files.example.org:443 error: timeout'
+    },
+    { seq: 2, at: '13:26:11', level: 'debug', message: '[DNS] resolve chatgpt.com A' },
     {
       seq: 3,
       at: '13:26:12',
@@ -669,8 +674,13 @@ export function createDevYouYuApi(
       demoKernelLogs.push({
         seq: demoLogSeq,
         at: new Date().toTimeString().slice(0, 8),
-        level: 'info',
-        message: `log-level switched to ${level}`
+        level,
+        message:
+          level === 'debug'
+            ? '[DNS] cache hit example.org'
+            : level === 'info'
+              ? '[TCP] example.org:443 using 日本 01'
+              : '[TCP] dial files.example.org:443 timeout'
       });
       return demoLogLevel;
     },
@@ -988,7 +998,8 @@ export function createDevYouYuApi(
     async restoreBackup() {
       throw new Error('请在桌面应用中恢复备份');
     },
-    async exportDiagnostics() {
+    async exportDiagnostics(detail) {
+      if (detail && detail !== 'connections') throw new Error('未知诊断选项');
       if (snapshot.diagnostics.recordingUntil) {
         const current = publish({ diagnostics: { ...snapshot.diagnostics, recordingUntil: 0 } });
         snapshots.forEach((listener) => listener(current));

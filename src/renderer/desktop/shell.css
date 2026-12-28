@@ -325,15 +325,14 @@ html.youyu-desktop {
     border-color: var(--mac-input-focus-border);
   }
   & :is(.wide-button, .power-button, .secondary-button, .node-auto-button) {
-    background-image: var(--mac-key-face);
     transition:
-      box-shadow 140ms ease,
-      background-color 140ms ease,
-      border-color 140ms ease,
-      translate 120ms var(--ease-spring);
+      box-shadow 150ms ease,
+      background-color 150ms ease,
+      border-color 150ms ease,
+      filter 160ms ease;
     &:active:not(:disabled, [aria-disabled='true']) {
-      background-image: linear-gradient(rgb(20 16 30 / 9%), transparent);
-      box-shadow: var(--mac-key-press);
+      filter: brightness(0.93);
+      transition-duration: 55ms;
     }
   }
 }
@@ -369,13 +368,6 @@ html.youyu-desktop {
   .youyu-desktop .mac-mode-button::before,
   .youyu-desktop .mac-mode-button > span {
     transition: opacity 155ms ease-out;
-  }
-  .youyu-desktop
-    :is(.wide-button, .power-button, .secondary-button, .node-auto-button):active:not(
-      :disabled,
-      [aria-disabled='true']
-    ) {
-    translate: 0 1px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

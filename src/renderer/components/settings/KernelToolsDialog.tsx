@@ -1,3 +1,4 @@
+import { ChoiceMenu } from '../../desktop/ChoiceMenu';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AppSnapshot, KernelLogEntry, KernelLogLevel, RuleMatchResult, RuntimeEvent } from '../../../shared/ipc';
 import { getActionErrorMessage } from '../../appActions';
@@ -18,6 +19,8 @@ const logLevels: ReadonlyArray<{ value: KernelLogLevel; label: string }> = [
   { value: 'info', label: 'Info' },
   { value: 'debug', label: 'Debug' }
 ];
+
+const levelRank: Record<string, number> = { fatal: 0, error: 0, warning: 1, info: 2, debug: 3 };
 
 const eventTime = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit',
@@ -62,6 +65,8 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
 
   // Live kernel logs state
   const [logLevel, setLogLevel] = useState<KernelLogLevel>('warning');
+  const [captureLevel, setCaptureLevel] = useState<KernelLogLevel>('warning');
+  const [logError, setLogError] = useState('');
   const [runtime, setRuntime] = useState<RuntimeEvent[]>([]);
   const [category, setCategory] = useState('');
   const [severity, setSeverity] = useState('');
@@ -77,8 +82,12 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
   const levelQueue = useRef(Promise.resolve());
   const levelGeneration = useRef(0);
   const touched = useRef(false);
+  const pendingLevel = useRef(false);
   const resetLevel = useCallback(() => {
     levelGeneration.current++;
+    pendingLevel.current = false;
+    setLogLevel('warning');
+    setLogError('');
     if (!touched.current) return;
     touched.current = false;
     levelQueue.current = levelQueue.current
@@ -135,15 +144,18 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
     let timer: number | undefined;
     const poll = async () => {
       try {
+        const generation = levelGeneration.current;
+        const switching = pendingLevel.current;
         const res = await readLogs(lastSeqRef.current);
         if (cancelled) return;
-        setLogLevel(res.level);
+        if (!switching && !pendingLevel.current && generation === levelGeneration.current) setCaptureLevel(res.level);
+        setLogError((current) => (current === '读取失败，正在重试' ? '' : current));
         if (res.entries.length > 0) {
           lastSeqRef.current = res.entries[res.entries.length - 1].seq;
           setLogEntries((prev) => [...prev, ...res.entries].slice(-400));
         }
       } catch {
-        // Ignore transient poll errors while dialog is open.
+        if (!cancelled) setLogError('读取失败，正在重试');
       }
       if (!cancelled) timer = window.setTimeout(() => void poll(), 1000);
     };
@@ -168,11 +180,13 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
         : logEntries.map((line) => ({ ...line, detail: undefined }));
     return items.filter(
       (entry) =>
-        (!severity || entry.level === severity) &&
+        (tab === 'runtime'
+          ? !severity || entry.level === severity
+          : (levelRank[entry.level] ?? 1) <= levelRank[logLevel]) &&
         (tab !== 'runtime' || !category || entry.detail?.category === category) &&
         (!q || JSON.stringify(entry).toLowerCase().includes(q))
     );
-  }, [category, severity, logFilter, runtime, logEntries, tab]);
+  }, [category, severity, logFilter, runtime, logEntries, tab, logLevel]);
   useEffect(() => {
     if (!open || tab === 'rules' || logPaused || !scroll) return;
     const el = logBoxRef.current;
@@ -180,17 +194,25 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
   }, [filteredLogs, open, tab, logPaused, scroll]);
   function handleLevelChange(next: KernelLogLevel) {
     const current = ++levelGeneration.current;
+    setLogLevel(next);
+    setLogError('');
+    pendingLevel.current = false;
+    if (snapshot.diagnostics.recordingUntil || snapshot.status !== 'running') return;
+    pendingLevel.current = true;
     touched.current = true;
     levelQueue.current = levelQueue.current
       .then(async () => {
         if (current !== levelGeneration.current) return;
         const applied = await window.youyu?.setKernelLogLevel?.(next);
-        if (current === levelGeneration.current && applied) setLogLevel(applied);
+        if (current === levelGeneration.current) {
+          pendingLevel.current = false;
+          if (applied) setCaptureLevel(applied);
+        }
       })
       .catch(() => {
         if (current === levelGeneration.current) {
-          setCopyStatus('切换失败，已请求恢复默认级别');
           resetLevel();
+          setLogError('切换失败，已请求恢复 Warning');
         }
       });
   }
@@ -371,10 +393,6 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
                         type="button"
                         className={logLevel === item.value ? 'active' : undefined}
                         aria-pressed={logLevel === item.value}
-                        disabled={
-                          !!snapshot.diagnostics.recordingUntil ||
-                          (snapshot.status !== 'running' && item.value !== 'warning')
-                        }
                         onClick={() => void handleLevelChange(item.value)}
                       >
                         {item.label}
@@ -382,29 +400,27 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
                     ))}
                   </div>
                 ) : (
-                  <select
-                    className="route-select"
-                    aria-label="分类"
+                  <ChoiceMenu
+                    label="分类"
                     value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                  >
-                    <option value="">全部分类</option>
-                    {[...new Set(runtime.map((e) => e.category))].map((c) => (
-                      <option key={c}>{c}</option>
-                    ))}
-                  </select>
+                    options={[
+                      { value: '', label: '全部分类' },
+                      ...[...new Set(runtime.map((e) => e.category))].map((label) => ({ label, value: label }))
+                    ]}
+                    onChange={setCategory}
+                  />
                 )}
-                <select
-                  className="route-select"
-                  aria-label="筛选级别"
-                  value={severity}
-                  onChange={(e) => setSeverity(e.target.value)}
-                >
-                  <option value="">所有级别</option>
-                  {['error', 'warning', 'info', 'debug'].map((l) => (
-                    <option key={l}>{l}</option>
-                  ))}
-                </select>
+                {tab === 'runtime' && (
+                  <ChoiceMenu
+                    label="筛选级别"
+                    value={severity}
+                    options={[
+                      { value: '', label: '所有级别' },
+                      ...['error', 'warning', 'info', 'debug'].map((label) => ({ label, value: label }))
+                    ]}
+                    onChange={setSeverity}
+                  />
+                )}
                 <input
                   type="search"
                   className="kernel-logs-filter"
@@ -442,11 +458,8 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
                 {copyStatus ||
                   (tab === 'runtime'
                     ? '本机保留七天，最多 30 MB。显示最近 400 条。'
-                    : snapshot.diagnostics.recordingUntil
-                      ? '正在记录深度诊断'
-                      : snapshot.status !== 'running'
-                        ? '代理未启动，仅展示缓存日志'
-                        : `级别 ${logLevel.toUpperCase()}，显示 ${filteredLogs.length} 条（关闭弹窗自动恢复 Warning）`)}
+                    : logError ||
+                      `${logLevel === 'warning' ? '警告和错误' : logLevel === 'info' ? '信息、警告和错误' : '全部级别'}，共 ${filteredLogs.length} 条。${snapshot.diagnostics.recordingUntil ? '深度记录中，筛选不影响记录' : snapshot.status !== 'running' ? '未连接，仅显示已有日志' : captureLevel !== logLevel ? '当前采集 ' + captureLevel.toUpperCase() + '，点级别可重新启用' : logLevel === 'warning' ? '' : '仅新增日志有更多细节，最长记录五分钟'}`)}
               </div>
               <div
                 className="kernel-logs-viewer"
@@ -460,8 +473,8 @@ export function KernelToolsDialog({ open, initialTab = 'rules', snapshot, onClos
                     {tab === 'runtime'
                       ? '暂无匹配的运行日志'
                       : logEntries.length === 0
-                        ? '暂无新日志，切换到 Info 或 Debug 可观察实时路由匹配'
-                        : '没有匹配的日志'}
+                        ? '暂无内核日志'
+                        : '没有匹配的日志，试试切换级别或清空搜索'}
                   </p>
                 ) : (
                   filteredLogs.map((entry) => (

@@ -1,3 +1,4 @@
+import { ChoiceMenu } from '../../desktop/ChoiceMenu';
 import { useId, useRef, useState } from 'react';
 import type { UserRule, UserRuleAction, UserRuleInput, UserRuleType } from '../../../shared/ipc';
 import { getActionErrorMessage } from '../../appActions';
@@ -83,22 +84,17 @@ export function CustomRulesView({
     <div className="connections-rules-view">
       <form className="connections-rule-composer" onSubmit={(event) => void handleAddRuleSubmit(event)} noValidate>
         <div className="connections-rule-form-row">
-          <select
+          <ChoiceMenu
             className="connections-rule-select"
-            aria-label="规则类型"
+            label="规则类型"
             value={ruleType}
             disabled={ruleSubmitting}
-            onChange={(event) => {
-              setRuleType(event.target.value as UserRuleType);
-              if (ruleFormError) setRuleFormError('');
+            options={ruleTypeOptions}
+            onChange={(next) => {
+              setRuleType(next as UserRuleType);
+              setRuleFormError('');
             }}
-          >
-            {ruleTypeOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+          />
           <input
             ref={ruleInputRef}
             type="text"

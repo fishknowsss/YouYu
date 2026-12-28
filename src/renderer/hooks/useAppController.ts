@@ -314,6 +314,6 @@ function readInitialPage(): PageKey {
 
 function readInitialSettingsTab(): SettingsTabKey {
   const tab = new URLSearchParams(window.location.search).get('tab');
-  if (tab === 'subscription' || tab === 'network') return tab;
+  if (tab === 'subscription' || tab === 'network' || tab === 'advanced') return tab;
   return 'general';
 }

@@ -4,7 +4,6 @@ import type { AppSettingsInput, AppSnapshot } from '../../../shared/ipc';
 import type { ActionMessage, OperationKind } from '../../actionMessages';
 import { SettingsControlState, SettingsSwitch, SettingsSegmented } from '../../desktop/SettingsControls';
 import { buildTerminalProxyCommand, copyTextToClipboard, formatCopyAnnouncement } from '../../utils/dialogLightDismiss';
-import { AdvancedNetworkDialog } from './AdvancedNetworkDialog';
 import { KernelToolsDialog } from './KernelToolsDialog';
 
 type NetworkTabProps = {
@@ -14,7 +13,7 @@ type NetworkTabProps = {
   message: ActionMessage;
   onSave: (settings: AppSettingsInput) => void;
   onRepair: () => void;
-  onExportDiagnostics: () => void;
+  onExportDiagnostics: (includeConnections?: boolean) => void;
 };
 
 export function NetworkTab({
@@ -26,11 +25,10 @@ export function NetworkTab({
   onRepair,
   onExportDiagnostics
 }: NetworkTabProps) {
-  const { locked, pending } = useContext(SettingsControlState);
+  const { locked } = useContext(SettingsControlState);
   const savedPort = snapshot.features.customMixedPort ?? 0;
   const [copiedEndpoint, setCopiedEndpoint] = useState('');
   const [terminalCopyText, setTerminalCopyText] = useState('');
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const copyTimerRef = useRef<number | undefined>(undefined);
   const terminalCopyTimerRef = useRef<number | undefined>(undefined);
@@ -84,7 +82,10 @@ export function NetworkTab({
     : tunEnabled
       ? '已关闭，当前仅通过 TUN 接管流量'
       : '已关闭，当前仅监听本地端口供手动配置';
-  const adBlockHint = snapshot.ruleProfile === 'subscription' ? '仅智能规则模式生效' : '拦截常见广告与追踪域名';
+  const adBlockHint =
+    snapshot.ruleProfile !== 'ruleset' || snapshot.mode !== 'rule'
+      ? '切到规则模式并选择智能规则后生效'
+      : '拦截常见广告与追踪域名';
 
   return (
     <div className="settings-tab-stack settings-network-tab">
@@ -163,6 +164,7 @@ export function NetworkTab({
               label="广告与追踪拦截"
               checked={adBlockEnabled}
               field="adBlockEnabled"
+              disabled={snapshot.ruleProfile !== 'ruleset' || snapshot.mode !== 'rule'}
               onChange={(next) => onSave({ adBlockEnabled: next })}
             />
           </div>
@@ -209,7 +211,7 @@ export function NetworkTab({
             <span>
               {commandPort
                 ? `${running ? '当前' : '固定'}端口 ${commandPort}`
-                : '连接后自动分配端口，可在高级网络中修改'}
+                : '连接后自动分配端口，可在「高级」中修改'}
             </span>
           </div>
           <div className="settings-item-control">
@@ -245,8 +247,8 @@ export function NetworkTab({
               toneOverride="neutral"
               value={snapshot.features.closeConnectionsOnNodeSwitch ? 'immediate' : 'smooth'}
               options={[
-                { value: 'smooth', label: '平滑切换' },
-                { value: 'immediate', label: '立即切换' }
+                { value: 'smooth', label: '平滑' },
+                { value: 'immediate', label: '立即' }
               ]}
               onChange={(value) => onSave({ closeConnectionsOnNodeSwitch: value === 'immediate' })}
             />
@@ -274,14 +276,6 @@ export function NetworkTab({
         <div className="settings-diagnostics-actions">
           <button
             type="button"
-            className="secondary-button settings-footer-action settings-action-advanced"
-            disabled={locked}
-            onClick={() => setAdvancedOpen(true)}
-          >
-            高级网络
-          </button>
-          <button
-            type="button"
             className="secondary-button settings-footer-action settings-action-tools"
             disabled={locked}
             onClick={() => setToolsOpen(true)}
@@ -305,14 +299,6 @@ export function NetworkTab({
         </div>
       </div>
 
-      <AdvancedNetworkDialog
-        open={advancedOpen}
-        message={message}
-        snapshot={snapshot}
-        busy={locked || pending?.customMixedPort !== undefined}
-        onSave={onSave}
-        onClose={() => setAdvancedOpen(false)}
-      />
       <KernelToolsDialog open={toolsOpen} initialTab="logs" snapshot={snapshot} onClose={() => setToolsOpen(false)} />
     </div>
   );
