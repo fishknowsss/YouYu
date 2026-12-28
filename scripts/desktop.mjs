@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { delimiter, join, relative, resolve } from 'node:path';
 import { goTest, testBinary } from './go-test.mjs';
@@ -114,25 +115,31 @@ switch (action) {
       mkdirSync(join(native, '.cache'), { recursive: true });
       go('test', '-c', '-o', productBinary, '.');
     }
-    // Delta round trips use isolated fixtures and do not need the desktop or the kernel.
-    const delta =
-      lane === 'core' &&
-      goTest(['-race', './internal/delta'], ['TestContentRoundTrip', 'TestInstructionsCannotReadOutsideBase']);
-    try {
-      if (process.env.COLD === 'true') {
-        const app = (...tags) =>
-          run('go', ['build', ...tags, './...'], win ? { env: { ...process.env, CGO_ENABLED: '0' } } : {});
-        app();
-        if (lane === 'core') go('build', '-race', './...');
-        if (lane === 'window') app('-tags', 'youyucheck');
-        if (mac) {
-          const { buildPlatform } = await import('../native/mygo/product/platform-build.mjs');
-          buildPlatform(join(native, '.cache/youyu-platform'), true);
-        }
+    const prepare = [];
+    if (lane === 'core')
+      prepare.push(
+        goTest(['-race', './internal/delta'], ['TestContentRoundTrip', 'TestInstructionsCannotReadOutsideBase'])
+      );
+    if (process.env.COLD === 'true') {
+      // Prepare the actual compiler caches while this runner waits for the kernel.
+      const compile = (...tags) =>
+        promisify(execFile)('go', ['build', ...tags, './...'], {
+          cwd: native,
+          windowsHide: true,
+          env: win && !tags.includes('-race') ? { ...process.env, CGO_ENABLED: '0' } : process.env
+        });
+      prepare.push(
+        compile().then(() => {
+          if (lane === 'core') return compile('-race');
+          if (lane === 'window') return compile('-tags', 'youyucheck');
+        })
+      );
+      if (mac) {
+        const { buildPlatform } = await import('../native/mygo/product/platform-build.mjs');
+        buildPlatform(join(native, '.cache/youyu-platform'), true);
       }
-    } finally {
-      await delta;
     }
+    await Promise.all(prepare);
     if (lane === 'core' && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'race=passed\n');
     break;
   }
