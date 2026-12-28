@@ -40,7 +40,10 @@ const build = () => (win ? script('windows', 'build') : script('package'));
 const go = (...args) => run('go', args);
 
 function checkMacWindow(flags) {
-  run(join(native, '.cache/mac-check/YouYu.app/Contents/MacOS/YouYu'), ['-verify-window'], {
+  const exe = join(native, '.cache/mac-check/YouYu.app/Contents/MacOS/YouYu');
+  // Keep the hosted display awake for real WebKit frames, only while this process runs.
+  const command = process.env.RUNNER_ENVIRONMENT === 'github-hosted' ? ['/usr/bin/caffeinate', '-du', exe] : [exe];
+  run(command[0], [...command.slice(1), '-verify-window'], {
     timeout: 90000,
     env: { ...process.env, YOUYU_MAIN_HIBERNATE_MS: '150', ...flags }
   });
@@ -110,6 +113,7 @@ switch (action) {
   case 'ci-prepare': {
     if (process.env.GITHUB_WORKFLOW !== 'Validate') throw new Error('仅支持 Validate');
     const lane = process.env.LANE;
+    const prepare = [];
     // Run clock-sensitive probes alone. The core job and this step share the same checkout.
     if (lane === 'core') {
       await goTest(
@@ -117,17 +121,18 @@ switch (action) {
         ['TestPreviouslyFastDirectCanYieldToProxy', 'TestCheckTraceSameTick']
       );
       mkdirSync(join(native, '.cache'), { recursive: true });
-      go('test', '-race', '-c', '-o', raceBinary, './internal/biz');
+      prepare.push(
+        promisify(execFile)('go', ['test', '-race', '-c', '-o', raceBinary, './internal/biz'], {
+          cwd: native,
+          windowsHide: true
+        }),
+        goTest(['-race', './internal/delta'], ['TestContentRoundTrip', 'TestInstructionsCannotReadOutsideBase'])
+      );
     }
     if (win && lane === 'product') {
       mkdirSync(join(native, '.cache'), { recursive: true });
       go('test', '-c', '-o', productBinary, '.');
     }
-    const prepare = [];
-    if (lane === 'core')
-      prepare.push(
-        goTest(['-race', './internal/delta'], ['TestContentRoundTrip', 'TestInstructionsCannotReadOutsideBase'])
-      );
     if (process.env.COLD === 'true') {
       // Prepare the actual compiler caches while this runner waits for the kernel.
       const compile = (...tags) =>

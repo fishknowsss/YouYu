@@ -141,16 +141,18 @@ jobs:
       GO_VERSION: '1.27.5'
     steps:
       - *checkout
-      - name: Use isolated scratch space and pinned tools for clean Windows builds
+      - name: Use verified Windows tools and isolate cold builds
         id: tools
-        if: inputs.cold && runner.os == 'Windows'
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          "GOCACHE=$env:RUNNER_TEMP/go-build" >> $env:GITHUB_ENV
-          "GOMODCACHE=$env:RUNNER_TEMP/go-mod" >> $env:GITHUB_ENV
+          if ($env:COLD -eq 'true') {
+            "GOCACHE=$env:RUNNER_TEMP/go-build" >> $env:GITHUB_ENV
+            "GOMODCACHE=$env:RUNNER_TEMP/go-mod" >> $env:GITHUB_ENV
+          }
           $node = Get-ChildItem "$env:RUNNER_TOOL_CACHE/node/24.*/x64/node.exe" -File -ErrorAction SilentlyContinue |
             Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
-          if ($node -and (& $node.FullName -p "process.versions.node.split('.')[0]") -eq '24') {
+          if (($env:COLD -eq 'true' -or $env:LANE -ne 'window') -and $node -and (& $node.FullName -p "process.versions.node.split('.')[0]") -eq '24') {
             $node.DirectoryName >> $env:GITHUB_PATH
             'node=true' >> $env:GITHUB_OUTPUT
           }
@@ -197,7 +199,6 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        id: go
         if: steps.tools.outputs.go != 'true'
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -213,14 +214,14 @@ jobs:
           path: |
             ~/AppData/Local/go-build
             ~/go/pkg/mod/cache/download
-          key: win-go-v1-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.lane == 'runtime' && 'runtime' || matrix.lane == 'core' && 'race' || 'desktop' }}-${{ hashFiles('native/mygo/go.mod', 'native/mygo/go.sum', matrix.lane == 'runtime' && 'resources/mihomo/deps/**' || 'native/mygo/go.sum') }}
+          key: win-go-v1-${{ runner.arch }}-${{ env.GO_VERSION }}-${{ matrix.lane == 'runtime' && 'runtime' || matrix.lane == 'core' && 'race' || 'desktop' }}-${{ hashFiles('native/mygo/go.mod', 'native/mygo/go.sum', matrix.lane == 'runtime' && 'resources/mihomo/deps/**' || 'native/mygo/go.sum') }}
       - name: Restore validated Mihomo runtime
         id: runtime
         if: matrix.lane == 'runtime' && !inputs.cold
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: native/mygo/.cache/runtime
-          key: mihomo-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('resources/mihomo/manifest.json', 'resources/mihomo/**/*.go', 'resources/mihomo/deps/**', 'native/mygo/product/build-mihomo-lean.mjs', 'native/mygo/cmd/mihomosource/**', 'native/mygo/go.mod', 'native/mygo/go.sum') }}
+          key: mihomo-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.GO_VERSION }}-${{ hashFiles('resources/mihomo/manifest.json', 'resources/mihomo/**/*.go', 'resources/mihomo/deps/**', 'native/mygo/product/build-mihomo-lean.mjs', 'native/mygo/cmd/mihomosource/**', 'native/mygo/go.mod', 'native/mygo/go.sum') }}
       - run: go -C native/mygo mod download
         if: matrix.lane != 'runtime' || steps.runtime.outputs.cache-hit == 'true'
         shell: bash
