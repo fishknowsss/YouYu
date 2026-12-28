@@ -240,6 +240,9 @@ jobs:
 
       - name: Read WebView2 ahead of isolated Windows startup
         if: runner.os == 'Windows' && (matrix.lane == 'window' || matrix.lane == 'dist')
+        env:
+          GH_TOKEN: ${{ matrix.lane == 'dist' && github.event_name == 'workflow_dispatch' && github.token || '' }}
+          YOUYU_VALIDATE_RELEASES: ${{ needs.plan.outputs.releases }}
         run: |
           # Only read installed files. Each test still starts with a new profile.
           $prefetch = Start-ThreadJob {
@@ -252,6 +255,9 @@ jobs:
           }
           if ($env:LANE -eq 'window') {
             npx --no-install vitest run --no-cache --config scripts/vitest.config.ts tests/renderer/appBehavior.test.tsx tests/renderer/appLifecycle.test.tsx
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } elseif ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            node scripts/update-deltas.mjs windows-x64 --prefetch
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           Receive-Job $prefetch -Wait -AutoRemoveJob
