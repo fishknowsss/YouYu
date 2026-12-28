@@ -156,12 +156,12 @@ switch (action) {
       run('/usr/bin/open', [app]);
     }
     break;
-  case 'mac-install':
-    await testMacInstallation('TestMacInstallLifecycle');
+  case 'mac-install': {
+    const cases = ['TestMacInstallLifecycle'];
+    if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') cases.push('TestMacDistribution');
+    await testMacInstallation(...cases);
     break;
-  case 'mac-media':
-    await testMacInstallation('TestMacDistribution');
-    break;
+  }
   case 'mac-dist':
     if (!mac || !process.env.YOUYU_TEST_MAC_DIST || !process.env.YOUYU_TEST_MAC_VERSION)
       throw new Error('缺少 Mac 分发包');

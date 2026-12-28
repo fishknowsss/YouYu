@@ -339,9 +339,9 @@ jobs:
         env:
           YOUYU_VERIFY_WIN_SNAP: '1'
           YOUYU_USE_BUILT: '1'
-      - name: Mac temporary media and rollback
-        if: matrix.lane == 'window' && runner.os == 'macOS' && github.event_name == 'workflow_dispatch'
-        run: node scripts/desktop.mjs mac-media
+      - name: Check signed Mac installation, rollback and requested temporary media
+        if: matrix.lane == 'window' && runner.os == 'macOS' && !cancelled()
+        run: node scripts/desktop.mjs mac-install
       - name: Windows product smoke
         if: matrix.lane == 'product' && runner.os == 'Windows'
         shell: powershell -NoLogo -NoProfile -NonInteractive -File {0}
@@ -355,10 +355,6 @@ jobs:
         env:
           YOUYU_USE_BUILT: '1'
         run: node scripts/desktop.mjs mac-checks
-
-      - name: Check signed Mac installation and rollback
-        if: matrix.lane == 'product' && runner.os == 'macOS' && !cancelled()
-        run: node scripts/desktop.mjs mac-install
 
       - name: Distribution, rollback, tunnel identity and pinned updates
         if: matrix.lane == 'dist'
