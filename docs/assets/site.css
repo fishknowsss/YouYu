@@ -754,6 +754,7 @@ svg {
 .hero-actions {
   margin: 26px 0 12px;
   gap: 10px;
+  container-type: inline-size;
 }
 html[data-platform='win'] .hero-actions [data-platform-cta='win'] {
   order: -1;
@@ -799,10 +800,60 @@ html[data-platform='win'] .hero-actions [data-platform-cta='win'] {
   margin-top: 2px;
 }
 .hero-actions .button {
-  padding-inline: 6px;
+  justify-content: flex-start;
+  min-height: 70px;
+  padding-inline: clamp(10px, 25cqw - 89px, 24px) 6px;
+  gap: 10px;
   white-space: nowrap;
   font-size: 16px;
+  line-height: 1.35;
+  font-weight: 610;
+}
+.hero-actions svg {
+  width: 28px;
+  height: 28px;
+}
+.hero-actions .button small {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  margin-top: 3px;
+  font-size: 12.5px;
+  line-height: 18px;
+  letter-spacing: 0.005em;
+  font-weight: 490;
+  color: rgb(255 255 255 / 94%);
+}
+.hero-actions small::before {
+  content: '';
+  width: 1px;
+  height: 11px;
+  background: currentColor;
+  opacity: 0.41;
+  order: 1;
+}
+.hero-actions small span {
+  order: 2;
+}
+@container (max-width: 400px) {
+  .hero-actions .button {
+    font-size: 15px;
+    gap: 8px;
+  }
+  .hero-actions .button small {
+    font-size: 12px;
+    gap: 6px;
+  }
+}
+@container (max-width: 370px) {
+  .hero-actions .button {
+    font-size: 14px;
+    gap: 7px;
+  }
+  .hero-actions svg {
+    width: 24px;
+    height: 24px;
+  }
 }
 .story-link,
 .preview-link,
@@ -1203,9 +1254,6 @@ li + li {
     grid-template-columns: 43fr 57fr;
     gap: 4%;
   }
-  .hero-actions .button {
-    font-size: 14px;
-  }
   .tour-scenes button {
     padding-inline: 10px;
   }
@@ -1314,7 +1362,20 @@ li + li {
   }
   .hero-actions .button {
     flex-direction: column;
-    gap: 4px;
+    justify-content: center;
+    min-height: 96px;
+    padding-inline: 3px;
+    gap: 5px;
+    font-size: 14px;
+  }
+  .hero-actions .button small {
+    justify-content: center;
+    font-size: 12px;
+    gap: 7px;
+  }
+  .hero-actions svg {
+    width: 22px;
+    height: 22px;
   }
   .hero-actions {
     margin-top: 22px;
@@ -1389,10 +1450,6 @@ li + li {
   }
   .hero-actions {
     gap: 8px;
-  }
-  .hero-actions .button {
-    font-size: 14px;
-    padding-inline: 3px;
   }
   .site-footer > div {
     gap: 8px;
