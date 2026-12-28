@@ -146,9 +146,11 @@ switch (action) {
     await Promise.all(prepare);
     const productTest =
       (lane === 'product' && (win || process.env.YOUYU_FULL_CHECK === 'true')) || (mac && lane === 'window');
-    if (productTest) go('test', '-c', '-o', productBinary, ...(mac ? macTestFlags : []), '.');
+    const installTest = win && lane === 'dist';
+    if (productTest || installTest)
+      go('test', '-c', '-o', productBinary, ...(mac ? macTestFlags : []), installTest ? './internal/install' : '.');
     // Go builds this tool on demand. Resolve it once before launching parallel test binaries.
-    if (productTest || lane === 'core') go('tool', '-n', 'test2json');
+    if (productTest || installTest || lane === 'core') go('tool', '-n', 'test2json');
     if (lane === 'core' && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'race=passed\n');
     break;
   }
@@ -242,7 +244,7 @@ switch (action) {
     go('vet', './...');
     go('vet', '-tags', 'youyucheck', './...');
     break;
-  case 'install':
+  case 'install': {
     if (!win) throw new Error('此项使用 Windows 原生安装器');
     // Distribution tests supply an installer. Compare its payload with
     // the release directory from this build, never the development tree.
@@ -250,11 +252,16 @@ switch (action) {
       native,
       process.env.YOUYU_TEST_SETUP ? '.cache/windows-release' : '.cache/windows'
     );
-    await goTest(
-      ['-run', '^TestWindows(InstallLifecycle|StartupTray)$', './internal/install'],
-      ['TestWindowsInstallLifecycle', ...(process.env.GITHUB_ACTIONS === 'true' ? ['TestWindowsStartupTray'] : [])]
-    );
+    const filter = '^TestWindows(InstallLifecycle|StartupTray)$';
+    const required = [
+      'TestWindowsInstallLifecycle',
+      ...(process.env.GITHUB_ACTIONS === 'true' ? ['TestWindowsStartupTray'] : [])
+    ];
+    if (process.env.GITHUB_WORKFLOW === 'Validate' && process.env.LANE === 'dist')
+      await testBinary(productBinary, '-test.run=' + filter, required, 'internal/install');
+    else await goTest(['-run', filter, './internal/install'], required);
     break;
+  }
   case 'payload':
     await testPayload();
     break;

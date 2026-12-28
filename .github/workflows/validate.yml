@@ -247,7 +247,8 @@ jobs:
           # Only read installed files. Each test still starts with a new profile.
           $prefetch = Start-ThreadJob {
             $root = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application"
-            foreach ($file in Get-ChildItem "$root\*\msedge.dll", "$root\*\msedgewebview2.exe" -File -ErrorAction SilentlyContinue) {
+            $resources = 'msedge.dll', 'msedgewebview2.exe', 'icudtl.dat', 'v8_context_snapshot.bin', 'resources.pak'
+            foreach ($file in Get-ChildItem "$root\*\*" -Include $resources -File -ErrorAction SilentlyContinue) {
               $stream = $file.OpenRead()
               try { $stream.CopyTo([IO.Stream]::Null) } finally { $stream.Dispose() }
               Write-Output "Read $($file.Name) $($file.Length) bytes"
@@ -300,7 +301,7 @@ jobs:
           key: ${{ steps.runtime.outputs.cache-primary-key }}
       - name: Prepare independent native inputs
         id: prepare
-        if: matrix.lane == 'core' || matrix.lane == 'product' || (runner.os == 'macOS' && matrix.lane == 'window') || (inputs.cold && matrix.lane != 'runtime')
+        if: matrix.lane != 'runtime'
         run: node scripts/desktop.mjs ci-prepare
       - name: Resolve this run's verified inputs
         id: shared
