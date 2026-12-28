@@ -36,14 +36,23 @@ type checkTrace struct {
 	started, changed time.Time
 	stage            checkPhase
 	spent            [len(phaseNames)]time.Duration
+	seen             [len(phaseNames)]bool
 }
 
 func (t *checkTrace) mark(stage checkPhase) {
 	t.mu.Lock()
+	defer t.mu.Unlock()
+	// The response can arrive on the read loop before WroteRequest runs.
+	if stage == phaseHeader && t.stage == phaseBody {
+		return
+	}
+	if stage == phaseBody {
+		t.seen[phaseHeader] = true
+	}
+	t.seen[stage] = true
 	now := time.Now()
 	t.spent[t.stage] += now.Sub(t.changed)
 	t.changed, t.stage = now, stage
-	t.mu.Unlock()
 }
 
 func (t *checkTrace) context(ctx context.Context) context.Context {
@@ -77,7 +86,7 @@ func (t *checkTrace) finish() (checkPhase, string) {
 	t.spent[t.stage] += now.Sub(t.changed)
 	summary := fmt.Sprintf("%dms", now.Sub(t.started).Milliseconds())
 	for _, p := range []checkPhase{phaseLookup, phaseTCP, phaseHandshake, phaseHeader} {
-		if t.spent[p] > 0 {
+		if t.seen[p] {
 			summary += fmt.Sprintf(" %s=%dms", phaseNames[p], t.spent[p].Milliseconds())
 		}
 	}

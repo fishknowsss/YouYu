@@ -11,10 +11,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/fishknowsss/YouYu/native/mygo/internal/bundle"
@@ -50,6 +52,26 @@ func TestStaticFeedPolicy(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestCheckTraceSameTick(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, early := range []bool{false, true} {
+			var trace checkTrace
+			hooks := httptrace.ContextClientTrace(trace.context(t.Context()))
+			if early {
+				hooks.GotFirstResponseByte()
+			}
+			hooks.WroteRequest(httptrace.WroteRequestInfo{})
+			if !early {
+				hooks.GotFirstResponseByte()
+			}
+			stage, summary := trace.finish()
+			if stage != phaseBody || !strings.Contains(summary, "首字节=0ms") || strings.Contains(summary, "TLS=") {
+				t.Errorf("early response=%v: stage=%v summary=%q", early, stage, summary)
+			}
+		}
+	})
 }
 
 func TestProxyOnlyRecoversAtIndependentFeed(t *testing.T) {
