@@ -43,37 +43,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Wait for Validate on main commit
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Verify every desktop job for the main commit
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          deadline=$(( $(date +%s) + 1500 ))
-          appear_deadline=$(( $(date +%s) + 90 ))
-          while true; do
-            runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/validate.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA")"
-            if jq -e --arg sha "$GITHUB_SHA" 'any(.workflow_runs[]; .head_sha==$sha and .status=="completed" and .conclusion=="success")' <<<"$runs" >/dev/null; then
-              echo "Validate passed for $GITHUB_SHA"
-              exit 0
-            fi
-            now=$(date +%s)
-            active="$(jq -r --arg sha "$GITHUB_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .status!="completed")] | length' <<<"$runs")"
-            total="$(jq -r --arg sha "$GITHUB_SHA" '[.workflow_runs[] | select(.head_sha==$sha)] | length' <<<"$runs")"
-            if [ "$active" -eq 0 ] && [ "$total" -gt 0 ]; then
-              echo "Validate did not succeed for $GITHUB_SHA" >&2
-              jq -r --arg sha "$GITHUB_SHA" '.workflow_runs[] | select(.head_sha==$sha) | "\(.id) status=\(.status) conclusion=\(.conclusion)"' <<<"$runs" >&2
-              exit 1
-            fi
-            if [ "$total" -eq 0 ] && [ "$now" -ge "$appear_deadline" ]; then
-              echo "No Validate run appeared on main for $GITHUB_SHA" >&2
-              exit 1
-            fi
-            if [ "$now" -ge "$deadline" ]; then
-              echo "Timed out waiting for Validate on $GITHUB_SHA" >&2
-              exit 1
-            fi
-            sleep 10
-          done
+        run: node scripts/desktop-gate.mjs
 
   build:
     needs: ready
@@ -131,7 +111,7 @@ jobs:
           set -eu
           export YOUYU_TEST_MAC_DIST="$GITHUB_WORKSPACE/out/desktop/mac-arm64"
           export YOUYU_TEST_MAC_VERSION="${GITHUB_REF_NAME#v}"
-          go -C native/mygo test -count=1 -v -run '^TestMacDistribution$' .
+          node scripts/desktop.mjs mac-dist
       - name: Reconstruct the signed content from each pinned public installation
         env:
           GH_TOKEN: ${{ github.token }}

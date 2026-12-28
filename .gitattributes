@@ -39,3 +39,5 @@ docs/_headers text eol=lf
 *.bmp binary
 *.docx binary
 *.gz binary
+
+*.yyd binary

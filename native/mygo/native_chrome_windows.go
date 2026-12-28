@@ -558,8 +558,15 @@ func menuBarSpeedIcon(down, up string) []byte { return nil }
 
 // Show and the first focus must not be separate messages. TrackPopupMenu
 // pumps the same queue and a late activation dismisses the user's menu.
-func presentMainWindow(w *mygo.Window) {
+func presentMainWindow(w *mygo.Window, inactive bool) {
 	mygo.RunOnMain(func() {
+		// Restore a reused tab in this dispatch. Do not queue work behind
+		// a tray callback that may have entered the native menu loop.
+		defer w.SetSkipTaskbar(false)
+		if inactive {
+			w.ShowInactive()
+			return
+		}
 		var ui windows.GUIThreadInfo
 		ui.Size = uint32(unsafe.Sizeof(ui))
 		if windows.GetGUIThreadInfo(windows.GetCurrentThreadId(), &ui) == nil && ui.MenuOwner != 0 {

@@ -114,13 +114,16 @@ func TestPreviouslyFastDirectCanYieldToProxy(t *testing.T) {
 	body := strings.Repeat("update", 1<<20)
 	key, r := signedTestRelease(t, bundle.Windows, "2.4.7", body)
 	var direct, proxy atomic.Int32
+	start := time.Now()
 	slow := func(w http.ResponseWriter, q *http.Request) {
 		direct.Add(1)
+		t.Logf("direct at %v: %s %s", time.Since(start), q.Host, q.Header.Get("Range"))
 		w.Header().Set("Content-Length", fmt.Sprint(len(body)))
 		streamSlowly(w, q, body, 0, 4096, 20*time.Millisecond)
 	}
 	fast := func(w http.ResponseWriter, q *http.Request) {
 		proxy.Add(1)
+		t.Logf("proxy at %v: %s %s", time.Since(start), q.Host, q.Header.Get("Range"))
 		serveSuffix(w, body, requestOffset(t, q))
 	}
 	c := testSources(t, key, fast, fast)

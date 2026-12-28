@@ -1,5 +1,6 @@
 import { replaceSiteFiles } from './site-update-files.mjs';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
@@ -39,8 +40,8 @@ export function releaseBases(version, raw) {
   return bases;
 }
 
-function publishedBases(version, rehearsal) {
-  const tags = JSON.parse(
+function publishedReleases() {
+  return JSON.parse(
     execFileSync(
       'gh',
       [
@@ -58,10 +59,13 @@ function publishedBases(version, rehearsal) {
       { encoding: 'utf8' }
     )
   );
+}
+
+function publishedBases(version, rehearsal, tags = publishedReleases()) {
   if (tags[0]?.isLatest !== true) throw new Error('最新正式版本与发布列表不符');
   if (rehearsal && tags[0].tagName === 'v' + version) tags.shift();
   const versions = tags.slice(0, maxBases).map(({ tagName }) => /^v(\d+\.\d+\.\d+)$/.exec(tagName)?.[1]);
-  return releaseBases(version, versions.join(',')).join(',');
+  return releaseBases(version, versions.join(','));
 }
 
 async function digest(file) {
@@ -92,23 +96,19 @@ async function makePatches({ target, version, from, archiveRoot, current, legacy
       }))
     ) {
       oldDir = work;
-      execFileSync(
-        'gh',
-        [
-          'release',
-          'download',
-          'v' + from,
-          '--repo',
-          repository,
-          '--dir',
-          work,
-          '--pattern',
-          base.file,
-          '--pattern',
-          base.feed
-        ],
-        { stdio: 'inherit' }
-      );
+      await promisify(execFile)('gh', [
+        'release',
+        'download',
+        'v' + from,
+        '--repo',
+        repository,
+        '--dir',
+        work,
+        '--pattern',
+        base.file,
+        '--pattern',
+        base.feed
+      ]);
     }
     const old = join(oldDir, base.file);
     verifyBase(JSON.parse(await readFile(join(oldDir, base.feed), 'utf8')), target, from, await digest(old), publicKey);
@@ -154,21 +154,27 @@ export async function prepareDelta({ version, bases, target, dir, archiveRoot, p
   if (!entry) throw new Error('增量平台无效');
   const current = join(dir, entry.file);
   const full = await digest(current);
-  const results = [];
-  for (const from of checkBases(version, bases)) {
-    const patches = await makePatches({
-      target,
-      version,
-      from,
-      archiveRoot,
-      current,
-      publicKey,
-      legacy: from === bases[0] && legacyPatch(target, version) ? join(dir, 'update.yyd') : undefined,
-      content: requiresFullInstaller(target, from, version) ? undefined : join(dir, from + '.yyd')
-    });
-    results.push(patches);
-    console.log('Verified delta', JSON.stringify({ target, from, version, ...patches, full }));
-  }
+  // Download the pinned bases concurrently. Keep the CPU-heavy replay serial
+  // and do not leave temporary downloads running if another base fails.
+  const completed = await Promise.allSettled(
+    checkBases(version, bases).map((from) =>
+      makePatches({
+        target,
+        version,
+        from,
+        archiveRoot,
+        current,
+        publicKey,
+        legacy: from === bases[0] && legacyPatch(target, version) ? join(dir, 'update.yyd') : undefined,
+        content: requiresFullInstaller(target, from, version) ? undefined : join(dir, from + '.yyd')
+      })
+    )
+  );
+  const results = completed.map((item, i) => {
+    if (item.status === 'rejected') throw item.reason;
+    console.log('Verified delta', JSON.stringify({ target, from: bases[i], version, ...item.value, full }));
+    return item.value;
+  });
   await writeFile(join(dir, 'deltas.json'), JSON.stringify({ target, version, full, results }), { flag: 'wx' });
   // Exercise the signer's independent extraction in Validate, before tagging.
   await checkTarget(dir, entry, version, bases);
@@ -349,9 +355,12 @@ export async function syncSiteDeltas({ version, releaseDir, archiveRoot, directo
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const version = JSON.parse(await readFile('package.json', 'utf8')).version;
   const target = process.argv[2];
-  if (target === '--bases') console.log(publishedBases(version, process.argv.includes('--rehearsal')));
+  if (target === '--bases') console.log(publishedBases(version, process.argv.includes('--rehearsal')).join(','));
   else {
-    const bases = releaseBases(version, process.env.YOUYU_DELTA_BASES);
+    const bases =
+      process.env.GITHUB_WORKFLOW === 'Validate'
+        ? publishedBases(version, true, JSON.parse(process.env.YOUYU_VALIDATE_RELEASES))
+        : releaseBases(version, process.env.YOUYU_DELTA_BASES);
     if (process.argv.includes('--sample-base'))
       console.log(bases.find((from) => !requiresFullInstaller(target, from, version)) ?? '');
     else await prepareDelta({ version, target, bases, dir: resolve('out/desktop', target) });

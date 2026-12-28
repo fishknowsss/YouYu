@@ -1,3 +1,5 @@
+import packageJson from '../package.json' with { type: 'json' };
+import { desktopFiles, validBaseVersion } from './desktop-release.mjs';
 import { published } from './publication.mjs';
 import { readFile } from 'node:fs/promises';
 
@@ -30,11 +32,12 @@ export function renderReleaseText(template, release = published) {
   const copy = release.unified
     ? {
         registration: '在设置中保存自己的订阅地址，无需登记。',
-        start: 'YouYu 会记住上次选择的节点。',
+        start: '本地使用无需登记。准备订阅地址后即可开始连接。',
         windowBehavior: '隐藏窗口后，代理继续运行。',
-        modeSwitch: '在窗口顶部切换简洁视图和专业视图。',
-        repairGuide: '如果断开后仍然无法上网，点「设置 → 网络 → 修复」。',
-        updateGuide: `2.x 和 Mac 版 1.8.21 可以在应用内更新。Windows 版 1.x 需要下载新版安装程序。`
+        modeSwitch: '点击窗口顶部的“专业视图”或“简洁视图”即可切换。',
+        repairGuide:
+          '遇到网络问题，在设置中点击“修复”。YouYu 会根据当前状态检查订阅、内核或代理，保留你手动更改的系统代理设置。若提示重新连接，请先停止代理再启动。',
+        updateGuide: `2.x 可在应用内直接更新到 ${release.windows}。macOS 1.8.21 支持直接迁移，Windows 1.x 需要首次运行安装包。`
       }
     : {
         registration: '1.x 按提示登记后，在设置中保存订阅地址。',
@@ -53,14 +56,27 @@ export function renderReleaseText(template, release = published) {
   });
 }
 
+export function publishedReleases(changelog, version, stable) {
+  desktopFiles(version);
+  const releases = [
+    ...changelog.matchAll(/^## \[([\d.]+)\] - (\d{4}-\d{2}-\d{2})\r?\n([\s\S]*?)(?=^## |$(?![\s\S]))/gm)
+  ];
+  const first = version === stable ? 0 : 1;
+  if (releases[0]?.[1] !== version || releases[first]?.[1] !== stable)
+    throw new Error('CHANGELOG.md 必须以构建版本开头，且最多只包含一个待发布版本');
+  for (let i = 1; i < releases.length; i++) {
+    const tag = releases[i][1];
+    if (!tag.startsWith('1.') && !validBaseVersion(tag, releases[i - 1][1]))
+      throw new Error('CHANGELOG.md 的版本须按降序排列');
+  }
+  return releases.slice(first);
+}
+
 export async function renderSitePages(template) {
   const root = new URL('../', import.meta.url);
   const guide = await readFile(new URL('site/pages/guide.html', root), 'utf8');
   const changelog = await readFile(new URL('CHANGELOG.md', root), 'utf8');
-  const releases = [
-    ...changelog.matchAll(/^## \[([\d.]+)\] - (\d{4}-\d{2}-\d{2})\r?\n([\s\S]*?)(?=^## |$(?![\s\S]))/gm)
-  ];
-  if (releases[0]?.[1] !== published.windows) throw new Error('稳定版本与 CHANGELOG.md 不一致');
+  const releases = publishedReleases(changelog, packageJson.version, published.windows);
   // Keep the public page about supported channels, collapsing patch releases
   // under each minor series (e.g. 2.3.x under v2.3.0) to keep the page compact.
   const renderNotes = (body, headingTag) =>
@@ -69,7 +85,7 @@ export async function renderSitePages(template) {
       .map(([, heading, text]) => {
         const items = text
           .split(/\r?\n/)
-          .filter((line) => line.startsWith('- ') && !/SHA-?256|Ed25519|哈希|签名|文件摘要|校验/i.test(line))
+          .filter((line) => line.startsWith('- '))
           .map((line) => '<li>' + inline(line.slice(2)) + '</li>')
           .join('');
         return items ? `<${headingTag}>${escape(heading.trim())}</${headingTag}><ul>${items}</ul>` : '';
@@ -101,7 +117,7 @@ export async function renderSitePages(template) {
       const latest = items[0];
       const earliest = items[items.length - 1];
       const dateLabel = earliest.date === latest.date ? latest.date : `${earliest.date} – ${latest.date}`;
-      const metaLabel = `${earliest.tag} – ${latest.tag}，共 ${items.length} 个版本`;
+      const metaLabel = `${earliest.tag} – ${latest.tag} · ${items.length} 个版本`;
       const children = items
         .map(({ tag, date, body }) => {
           const idAttr = tag === base ? '' : ` id="v${tag}"`;

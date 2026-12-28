@@ -1,12 +1,40 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import worker, {
+import {
+  downloadOrigin,
+  routeDownload,
   parseReleaseAssetPath,
   parseRulesetPath,
   RULESET_MRS_UPSTREAMS,
   RULESET_UPSTREAMS
 } from '../src/index.ts';
+
+const worker = { fetch: (request, env) => routeDownload(request, env, downloadOrigin) };
+
+test('only legacy downloads enter the front cache, including requests with Range', async () => {
+  const calls = [];
+  const cached = {
+    fetch(request) {
+      calls.push(new URL(request.url).pathname);
+      return new Response();
+    }
+  };
+  for (const path of [
+    '/v2.4.13/YouYu-2.4.13-x64.exe',
+    '/latest/latest-mac-arm64.json',
+    '/rulesets/OpenAI.mrs',
+    '/updates/bad.yyd',
+    '/bad.yyd'
+  ]) {
+    await routeDownload(
+      new Request('https://dl.fishknowsss.com' + path, { headers: { Range: 'bytes=2-' } }),
+      {},
+      cached
+    );
+  }
+  assert.deepEqual(calls, ['/v2.4.13/YouYu-2.4.13-x64.exe', '/latest/latest-mac-arm64.json', '/rulesets/OpenAI.mrs']);
+});
 
 test('wrangler.toml enables Workers Caching so GitHub 302 release binaries cache on dl.fishknowsss.com', () => {
   const config = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
@@ -399,5 +427,146 @@ test('worker returns non-cacheable 502 on upstream network errors and unexpected
     }
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+const patchDigest = '0123456789abcdef'.repeat(4);
+const patchPath = '/updates/' + patchDigest + '-10.yyd';
+const patchURL = 'https://dl.fishknowsss.com' + patchPath;
+const patchEnv = (fetch) => ({ ASSETS: { fetch }, VERSION: { id: 'test-version' } });
+const patchFetch = (init = {}, fetch = () => new Response('0123456789')) =>
+  worker.fetch(new Request(patchURL, init), patchEnv(fetch));
+
+test('serve immutable binary patches only from the local assets binding and strip client headers', async () => {
+  let n = 0;
+  for (const method of ['HEAD', 'GET']) {
+    const response = await patchFetch(
+      { method, headers: { Authorization: 'Bearer private', Cookie: 'session=private', 'Accept-Encoding': 'gzip' } },
+      (input, init) => {
+        n++;
+        assert.equal(input, patchURL.replace('/updates/', '/'));
+        assert.equal(init.method, method);
+        assert.deepEqual(Object.fromEntries(new Headers(init.headers)), { 'accept-encoding': 'identity' });
+        assert.equal(init.redirect, 'manual');
+        return new Response(method === 'HEAD' ? null : '0123456789', {
+          headers: { 'set-cookie': 'secret', 'content-length': '10' }
+        });
+      }
+    );
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-length'), '10');
+    assert.equal(response.headers.get('etag'), '"' + patchDigest + '"');
+    assert.equal(response.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    assert.equal(response.headers.get('accept-ranges'), 'bytes');
+    assert.equal(response.headers.get('content-type'), 'application/octet-stream');
+    assert.equal(response.headers.get('x-youyu-version'), 'test-version');
+    assert.equal(response.headers.get('x-youyu-origin'), 'edge');
+    assert.equal(response.headers.get('set-cookie'), null);
+    assert.equal(await response.text(), method === 'HEAD' ? '' : '0123456789');
+  }
+  assert.equal(n, 2);
+});
+
+test('reject aliases and foreign patch paths without issuing any asset or network request', async () => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  const forbidden = () => {
+    calls++;
+    throw new Error('unexpected fetch');
+  };
+  globalThis.fetch = forbidden;
+  try {
+    for (const url of [
+      patchURL.replace('/updates/', '/'),
+      patchURL.replace('https:', 'http:'),
+      patchURL.replace('dl.', 'wrong.'),
+      patchURL.replace('updates/', 'updates/sub/'),
+      patchURL.replace('updates/', 'updates/a/../'),
+      patchURL.replace('updates/', 'updates/%2e%2e/updates/'),
+      patchURL.replace(patchDigest, patchDigest.toUpperCase()),
+      patchURL.replace(patchDigest, 'f'.repeat(63)),
+      patchURL.replace('-10.', '-010.'),
+      patchURL.replace('-10.', '-0.'),
+      patchURL.replace('-10.', '-16777217.'),
+      patchURL.replace('.yyd', '.json'),
+      patchURL + '/',
+      patchURL + '?',
+      patchURL + '?v=1',
+      patchURL + '#extra'
+    ]) {
+      const res = await worker.fetch({ url, headers: new Headers(), method: 'GET' }, patchEnv(forbidden));
+      assert.equal(res.status, 404, url);
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      assert.equal(res.headers.get('x-youyu-version'), 'test-version');
+    }
+    const post = await patchFetch({ method: 'POST' }, forbidden);
+    assert.equal(post.status, 405);
+    assert.equal(post.headers.get('allow'), 'GET, HEAD');
+    assert.equal(post.headers.get('cache-control'), 'no-store');
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('resume a single inclusive patch interval with strong validators and reject impossible or ambiguous ranges', async () => {
+  for (const [value, content, span] of [
+    ['0-0', '0', '0-0'],
+    ['3-', '3456789', '3-9'],
+    ['3-4', '34', '3-4'],
+    ['7-11', '789', '7-9'],
+    ['-1', '9', '9-9'],
+    ['-15', '0123456789', '0-9']
+  ]) {
+    const response = await patchFetch({ headers: { range: 'bytes=' + value, 'if-range': '"' + patchDigest + '"' } });
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('content-range'), 'bytes ' + span + '/10');
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.headers.get('x-youyu-version'), 'test-version');
+    assert.equal(await response.text(), content);
+  }
+  for (const value of [
+    'bytes=-',
+    'bytes=-0',
+    'bytes=10-',
+    'bytes=6-4',
+    'bytes=0-1,4-6',
+    'items=1-3',
+    'bytes=1.5-',
+    'bytes=3foo-'
+  ]) {
+    const res = await patchFetch({ headers: { range: value } });
+    assert.equal(res.status, 416, value);
+    assert.equal(res.headers.get('content-range'), 'bytes */10');
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.equal(res.headers.get('x-youyu-version'), 'test-version');
+  }
+  for (const validator of ['"old"', 'W/"' + patchDigest + '"']) {
+    const stale = await patchFetch({ headers: { range: 'bytes=9-', 'if-range': validator } });
+    assert.equal(stale.status, 200);
+    assert.equal(await stale.text(), '0123456789');
+  }
+});
+
+test('never cache an unavailable, transformed, redirected, or malformed update asset', async () => {
+  for (const [status, fetch] of [
+    [404, () => new Response('not found', { status: 404 })],
+    [
+      502,
+      () => {
+        throw new Error('transport failure');
+      }
+    ],
+    [502, () => Response.redirect('https://example.com/other')],
+    [502, () => new Response('oops', { status: 206 })],
+    [502, () => new Response('incomplete', { headers: { 'Content-Length': '3' } })],
+    [502, () => new Response('compressed', { headers: { 'Content-Encoding': 'gzip' } })]
+  ]) {
+    const res = await patchFetch({}, fetch);
+    assert.equal(res.status, status);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.equal(res.headers.get('location'), null);
+    assert.equal(res.headers.get('x-youyu-version'), 'test-version');
+    assert.equal(await res.text(), '');
   }
 });

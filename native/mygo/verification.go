@@ -123,8 +123,14 @@ addEventListener('unhandledrejection', e => window.__youyuSmokeErrors.push(Strin
 // Record only elapsed times. Never include resource URLs or user data.
 (() => {
   const now = () => Math.round(performance.now());
-  const stages = {start:now(), dom:0, shell:0, image:0, frame:0, next:0, painted:0};
+  const stages = {start:now(), dom:0, role:0, shell:0, image:0, frame:0, next:0, painted:0};
   addEventListener('DOMContentLoaded', () => { stages.dom=now(); }, {once:true});
+  const role = new MutationObserver(() => {
+    if (!document.documentElement?.dataset.platform) return;
+    stages.role=now();
+    role.disconnect();
+  });
+  role.observe(document, {subtree:true,attributes:true,attributeFilter:['data-platform']});
   const mounted = new MutationObserver(() => {
     const shell = document.querySelector('.app-shell');
     if (!shell) return;
@@ -156,7 +162,11 @@ func screenshot(w *mygo.Window, name string) error {
 	return os.WriteFile(filepath.Join(".cache", name+".png"), png, 0644)
 }
 func nativeEval(w *mygo.Window, body string) (any, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	return nativeEvalContext(context.Background(), w, body)
+}
+
+func nativeEvalContext(parent context.Context, w *mygo.Window, body string) (any, error) {
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 	return w.Page().EvalContext(ctx, "(async()=>{\n"+body+"\n})()")
 }
@@ -164,12 +174,27 @@ func nativeUntil(check func() bool) error {
 	return nativeUntilFor(3*time.Second, check)
 }
 func nativeUntilFor(timeout time.Duration, check func() bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	return nativeBy(time.Now().Add(timeout), func(context.Context) bool { return check() })
+}
+
+func nativePageUntil(check func(context.Context) bool) error {
+	return nativeBy(time.Now().Add(3*time.Second), check)
+}
+
+func nativeBy(deadline time.Time, check func(context.Context) bool) error {
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if check() {
+		if !time.Now().Before(deadline) {
+			return context.DeadlineExceeded
+		}
+		if check(ctx) {
+			// A synchronous native call can finish after the deadline.
+			if !time.Now().Before(deadline) {
+				return context.DeadlineExceeded
+			}
 			return nil
 		}
 		select {

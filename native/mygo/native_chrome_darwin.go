@@ -233,7 +233,11 @@ func positionWindow(w *mygo.Window, b mygo.Rectangle, _ float64)       { w.SetBo
 
 func mainWindowSnapped(*mygo.Window) bool { return false }
 
-func presentMainWindow(w *mygo.Window) {
+func presentMainWindow(w *mygo.Window, inactive bool) {
+	if inactive {
+		w.ShowInactive()
+		return
+	}
 	if w.IsMinimized() {
 		w.Restore()
 	}

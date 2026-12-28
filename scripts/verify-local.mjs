@@ -11,10 +11,11 @@ const native = join(root, 'native/mygo');
 const cacheDir = join(root, 'node_modules/.cache/youyu-check');
 const full = process.argv.includes('--full');
 const ciChecks = process.argv.includes('--ci-checks');
+const ciRuntime = process.argv.includes('--ci-runtime');
 const corePreflight = process.argv.includes('--core-preflight');
 const ciCore = process.argv.includes('--ci-core');
 const ciDist = process.argv.includes('--ci-dist');
-const ci = ciChecks || corePreflight || ciCore || ciDist;
+const ci = ciChecks || ciRuntime || corePreflight || ciCore || ciDist;
 const noCache = ci || process.argv.includes('--no-cache');
 const win = process.platform === 'win32';
 
@@ -107,21 +108,20 @@ const workerTests = ['cloudflare/youyu-download/test', 'cloudflare/youyu-site/te
 const startedAll = performance.now();
 
 const taskFactories = [];
+const results = [];
 const desktop = (action, extra) => () =>
   runTask(action, process.execPath, ['scripts/desktop.mjs', action], { env: extra });
-if (ciCore) {
+if (ciRuntime) {
+  const token = env.GH_TOKEN;
+  delete env.GH_TOKEN;
+  taskFactories.push(desktop('core', { GH_TOKEN: token }));
+  for (const dir of ['resources/mihomo/deps', 'native/mygo', 'resources/mihomo/deps/test'])
+    taskFactories.push(() => runTask(dir, 'go', ['-C', dir, 'mod', 'download']));
+} else if (ciCore) {
   const built = { YOUYU_USE_BUILT: '1', YOUYU_TEST_VERBOSE: '1' };
-  taskFactories.push(desktop('ci-race', built), desktop('payload'));
-  if (win) {
-    taskFactories.push(() =>
-      runTask(
-        'uninstall',
-        'go',
-        ['test', '-count=1', '-v', '-run', 'TestRetiringMappedImage|TestCleanup', './internal/install'],
-        { cwd: native, env: { YOUYU_CLEANUP_BOUNDARY: '1' } }
-      )
-    );
-  } else taskFactories.push(desktop('mac-install'));
+  results.push(await desktop('ci-race', built)());
+  if (!win) taskFactories.push(desktop('mac-install'));
+  taskFactories.push(desktop('payload'));
   taskFactories.push(desktop('ci-tagged', built));
   if (!win)
     taskFactories.push(() =>
@@ -140,13 +140,8 @@ if (ciCore) {
     if (!existsSync(setup)) throw new Error('缺少待验收的 Windows 安装包');
     taskFactories.push(desktop('install', { YOUYU_TEST_SETUP: setup }));
   } else {
-    taskFactories.push(
-      () =>
-        runTask('dmg', 'go', ['test', '-count=1', '-v', '-run', '^TestMacDistribution$', '.'], {
-          cwd: native,
-          env: { YOUYU_TEST_MAC_DIST: dir, YOUYU_TEST_MAC_VERSION: version }
-        }),
-      () => runTask('tunnel', 'bash', ['scripts/prepare-mac-tunnel-test.sh'])
+    taskFactories.push(desktop('mac-dist', { YOUYU_TEST_MAC_DIST: dir, YOUYU_TEST_MAC_VERSION: version }), () =>
+      runTask('tunnel', 'bash', ['scripts/prepare-mac-tunnel-test.sh'])
     );
   }
   if (env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
@@ -157,9 +152,9 @@ if (ciCore) {
 } else if (corePreflight) {
   const token = env.GH_TOKEN;
   delete env.GH_TOKEN;
-  taskFactories.push(
-    () => runTask('vet', process.execPath, [join(root, 'scripts/desktop.mjs'), 'vet']),
-    () => runTask('validate:mihomo', process.execPath, [join(root, 'scripts/desktop.mjs'), 'validate'])
+  taskFactories.push(desktop('vet'));
+  taskFactories.push(() =>
+    runTask('validate:mihomo', process.execPath, [join(root, 'scripts/desktop.mjs'), 'validate'])
   );
   if (process.env.YOUYU_TEST_CACHED_SOURCE === 'true') {
     taskFactories.push(() =>
@@ -171,6 +166,8 @@ if (ciCore) {
       )
     );
   }
+  // The installer mutex is session-wide, including for disposable destinations.
+  if (win) taskFactories.push(desktop('uninstall'));
 } else {
   taskFactories.push(
     () =>
@@ -214,17 +211,18 @@ if (ciCore) {
         `import { execFileSync } from 'node:child_process';
       execFileSync(process.execPath, ['scripts/build-site.mjs'], { stdio: 'inherit' });
       execFileSync(process.execPath, ['scripts/validate-repository-hygiene.mjs'], { stdio: 'inherit' });
-      execFileSync(process.execPath, ['scripts/sync-site-release.mjs', '--check'], { stdio: 'inherit' });`
+      execFileSync(process.execPath, ['scripts/sync-site-release.mjs', '--check'], { stdio: 'inherit' });
+      execFileSync(process.execPath, ['scripts/release-phase.mjs','check'], { stdio: 'inherit' });`
       ])
     );
   }
 }
 
-const results = await runPool(taskFactories, ci);
+results.push(...(await runPool(taskFactories, ci)));
 const totalMs = performance.now() - startedAll;
 
 for (const item of results.sort((a, b) => b.ms - a.ms)) {
-  if (item.ok && (ciCore || ciDist || corePreflight)) console.log(item.output.trim());
+  if (item.ok && (ciCore || ciDist || ciRuntime || corePreflight)) console.log(item.output.trim());
   const icon = item.ok ? 'PASS' : 'FAIL';
   console.log(`${icon}  ${item.name.padEnd(26)} ${(item.ms / 1000).toFixed(2)}s`);
 }

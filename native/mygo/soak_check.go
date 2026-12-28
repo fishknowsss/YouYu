@@ -18,8 +18,8 @@ import (
 // profile. Neither the upstream nor the traffic sink leaves loopback.
 func checkConnectedIdle(duration time.Duration) error {
 	w := desktop.mainWindow()
-	if err := nativeUntil(func() bool {
-		v, e := nativeEval(w, `return !!window.youyu && !!document.querySelector(".easy-power-button")`)
+	if err := nativePageUntil(func(ctx context.Context) bool {
+		v, e := nativeEvalContext(ctx, w, `return !!window.youyu && !!document.querySelector(".easy-power-button")`)
 		return e == nil && v == true
 	}); err != nil {
 		return err

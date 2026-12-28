@@ -11,6 +11,14 @@ on:
         description: Successful Build Desktop run for this tag
         type: string
         required: true
+      download_version:
+        description: Cloudflare Version ID of the download Worker serving the staged patches
+        type: string
+        required: true
+      site_version:
+        description: Cloudflare Version ID of the website serving the staged patches
+        type: string
+        required: true
       notes:
         description: User-facing release notes
         required: true
@@ -25,7 +33,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  origins:
+    uses: ./.github/workflows/verify-update-delivery.yml
+    with:
+      run_id: ${{ inputs.run_id }}
+      download_version: ${{ inputs.download_version }}
+      site_version: ${{ inputs.site_version }}
+
   publish:
+    needs: origins
     if: github.ref == 'refs/heads/main' && github.repository == 'fishknowsss/YouYu'
     runs-on: ubuntu-latest
     environment: desktop-release
@@ -36,6 +52,8 @@ jobs:
     env:
       TAG: ${{ inputs.tag }}
       BUILD: ${{ inputs.run_id }}
+      YOUYU_DOWNLOAD_VERSION: ${{ inputs.download_version }}
+      YOUYU_SITE_VERSION: ${{ inputs.site_version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -55,46 +73,22 @@ jobs:
           [[ "$tag_sha" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$tag_sha"
           git merge-base --is-ancestor "$tag_sha" HEAD
-          tag_version=$(git show "$tag_sha:package.json" | node -e "const fs=require('node:fs');console.log(JSON.parse(fs.readFileSync(0,'utf8')).version)")
-          test "v$tag_version" = "$TAG"
-          main_version=$(node -p "require('./package.json').version")
-          node -e '
-            const parse = (v) => {
-              const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v);
-              if (!m) throw new Error(`Invalid semver: ${v}`);
-              return m.slice(1).map(Number);
-            };
-            const tag = parse(process.argv[1]);
-            const main = parse(process.argv[2]);
-            for (let i = 0; i < 3; i++) {
-              if (tag[i] !== main[i]) {
-                if (tag[i] < main[i]) {
-                  console.error(`Refusing to publish older tag v${process.argv[1]} as latest when main is at v${process.argv[2]}`);
-                  process.exit(1);
-                }
-                break;
-              }
-            }
-          ' "$tag_version" "$main_version"
-          attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD" |
-            jq -er --arg sha "$tag_sha" --arg tag "$TAG" --arg repo "$GITHUB_REPOSITORY" '
-              select(.event=="push" and .conclusion=="success" and .status=="completed" and
-                .path==".github/workflows/build-desktop.yml" and .head_sha==$sha and
-                .head_branch==$tag and .head_repository.full_name==$repo) | .run_attempt')
-          gh run download "$BUILD" --name "desktop-$TAG-$tag_sha-$attempt" --dir release
+          echo "TAG_SHA=$tag_sha" >> "$GITHUB_ENV"
+          node scripts/signed-build.mjs "$BUILD"
           npm run release:verify -- --version "${TAG#v}"
       - run: npm ci --ignore-scripts
       - run: npm run release:network:preflight
         env:
           GH_TOKEN: ${{ github.token }}
-      - name: Publish only the verified release directory
+      - name: Verify the staged bytes and unchanged public channels before upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run release:verify:stage
+      - name: Verify the draft and recheck all three patch origins before publication
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ inputs.notes }}
-        run: |
-          set -eu
-          gh release create "$TAG" --verify-tag --draft --title "YouYu $TAG" --notes "$NOTES" release/*
-          gh release edit "$TAG" --draft=false --latest
+        run: node scripts/publish-release.mjs
       - run: npm run release:verify:remote -- --version "${TAG#v}"
         env:
           GH_TOKEN: ${{ github.token }}

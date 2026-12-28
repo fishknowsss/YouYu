@@ -220,8 +220,8 @@ func checkProductMotion(reportPath string) error {
 	if _, err := nativeEval(w, `document.querySelector('.nav-list button').click();return true;`); err != nil {
 		return err
 	}
-	if err := nativeUntil(func() bool {
-		value, err := nativeEval(w, `return !!document.querySelector('.mode-strip') && document.visibilityState==='visible';`)
+	if err := nativePageUntil(func(ctx context.Context) bool {
+		value, err := nativeEvalContext(ctx, w, `return !!document.querySelector('.mode-strip') && document.visibilityState==='visible';`)
 		return err == nil && value == true
 	}); err != nil {
 		return fmt.Errorf("motion fixture not visible: %w", err)
@@ -275,6 +275,49 @@ func (doc reopenTiming) canConfirm() bool {
 	// permits a bounded wait but cannot satisfy the final check.
 	return doc.Now < 3000 && (doc.paintedInTime() ||
 		doc.Painted == 0 && doc.Shell > 0 && doc.Shell <= doc.Frame && doc.Frame <= doc.Now)
+}
+
+func reopenCheckWindow() (*mygo.Window, error) {
+	var w *mygo.Window
+	_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
+		desktop.showMain()
+		w = desktop.main
+		if w == nil {
+			return DesktopReply{}, errors.New("window did not reopen")
+		}
+		// Hibernation destroys the pinned test window. Keep WebKit painting.
+		if runtime.GOOS == "darwin" {
+			w.SetAlwaysOnTop(true)
+		}
+		return DesktopReply{}, nil
+	})
+	return w, err
+}
+
+// Evaluating the page during navigation can tie up the entire check deadline.
+func reopenPhase(w *mygo.Window) string {
+	switch {
+	case w == nil:
+		return "no window"
+	case desktop.mainWindow() != w:
+		return "window replaced"
+	case !w.IsVisible():
+		return "not visible"
+	case w.Opacity() != 1:
+		return "waiting for first paint"
+	}
+	return ""
+}
+
+func reopenDiagnostic(w *mygo.Window, started time.Time) string {
+	if w == nil || desktop.mainWindow() != w {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	state, _ := w.Page().EvalContext(ctx, fmt.Sprintf("window.__youyuStartup?.(%d)", started.UnixMilli()))
+	timing, _ := state.(string)
+	return timing
 }
 
 func verifyHibernateCycles() error {
@@ -393,51 +436,22 @@ func verifyHibernateCycles() error {
 	var maxReopen, totalReopen time.Duration
 	for i := 0; i < cycles; i++ {
 		started := time.Now()
-		_, err := desktop.perform(context.Background(), func() (DesktopReply, error) {
-			desktop.showMain()
-			// The first test window is kept above the desktop to avoid
-			// WKWebView suspending paint. Hibernation destroys that window.
-			if runtime.GOOS == "darwin" && desktop.main != nil {
-				desktop.main.SetAlwaysOnTop(true)
-			}
-			return DesktopReply{}, nil
-		})
+		reopened, err := reopenCheckWindow()
 		if err != nil {
 			return fmt.Errorf("cycle %d showMain: %w", i+1, err)
 		}
 		created := time.Since(started)
 		var phase string
 		var painted time.Duration
-		reopened := desktop.mainWindow()
-		var confirmBy time.Time
-		ready := func() bool {
-			w := desktop.mainWindow()
-			if w == nil {
-				phase = "no window"
-				return false
-			}
-			if w != reopened {
-				phase = "window replaced"
-				return false
-			}
-			if !w.IsVisible() {
-				phase = "not visible"
-				return false
-			}
-			if w.Opacity() != 1 {
-				phase = "waiting for first paint"
+		confirming := false
+		ready := func(ctx context.Context) bool {
+			if phase = reopenPhase(reopened); phase != "" {
 				return false
 			}
 			if painted == 0 {
 				painted = time.Since(started)
 			}
-			timeout := 15 * time.Second
-			if !confirmBy.IsZero() {
-				timeout = time.Until(confirmBy)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
-			v, evalErr := w.Page().EvalContext(ctx, fmt.Sprintf(`(() => {
+			v, evalErr := reopened.Page().EvalContext(ctx, fmt.Sprintf(`(() => {
 				if (!document.querySelector('.advanced-shell, .easy-power-button')) return 'missing shell';
 				if (document.querySelector('.mac-mode-button:focus-visible')) return 'unexpected focus';
 				return window.__youyuSmokeErrors.length === 0 ? 'ready '+window.__youyuStartup(%d) : 'renderer error';
@@ -447,7 +461,7 @@ func verifyHibernateCycles() error {
 				phase = "evaluation failed"
 			}
 			timing, ok := strings.CutPrefix(phase, "ready ")
-			if ok && !confirmBy.IsZero() && !readReopenTiming(timing).paintedInTime() {
+			if ok && confirming && !readReopenTiming(timing).paintedInTime() {
 				phase = "missing or late document paint"
 				return false
 			}
@@ -456,21 +470,13 @@ func verifyHibernateCycles() error {
 			}
 			return ok
 		}
-		if err := nativeUntil(ready); err != nil {
-			var timing string
-			if w := desktop.mainWindow(); w != nil {
-				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-				state, _ := w.Page().EvalContext(ctx, "window.__youyuStartup?.()")
-				cancel()
-				timing, _ = state.(string)
-			}
+		if err := nativeBy(started.Add(3*time.Second), ready); err != nil {
+			timing := reopenDiagnostic(reopened, started)
 			if runtime.GOOS == "darwin" && os.Getenv("GITHUB_ACTIONS") == "true" &&
 				phase == "waiting for first paint" && readReopenTiming(timing).canConfirm() {
 				fmt.Printf("Reopen %d: confirming native opacity after slow WebKit launch, document (ms) %s\n", i+1, timing)
-				confirmBy = started.Add(5 * time.Second)
-				if remaining := time.Until(confirmBy); remaining > 0 {
-					err = nativeUntilFor(remaining, ready)
-				}
+				confirming = true
+				err = nativeBy(started.Add(5*time.Second), ready)
 			}
 			if err != nil {
 				return fmt.Errorf("cycle %d reopen failed: %s, created %v, visible at full opacity %v, document (ms) %s: %w", i+1, phase, created, painted, timing, err)
@@ -564,14 +570,22 @@ func checkWindowControls(w *mygo.Window) error {
 func checkProductWindow() error {
 	w := desktop.main
 	until := func(body string) error {
-		return nativeUntil(func() bool { v, e := nativeEval(desktop.mainWindow(), body); return e == nil && v == true })
+		return nativePageUntil(func(ctx context.Context) bool {
+			v, e := nativeEvalContext(ctx, desktop.mainWindow(), body)
+			return e == nil && v == true
+		})
 	}
-	if err := nativeUntilFor(12*time.Second, func() bool {
-		v, e := nativeEval(w, `return !!document.querySelector('.easy-power-button') && !!window.youyu && document.documentElement.classList.contains('youyu-desktop');`)
+	opened := time.Now()
+	if err := nativeBy(opened.Add(12*time.Second), func(ctx context.Context) bool {
+		v, e := nativeEvalContext(ctx, w, `return !!document.querySelector('.easy-power-button') && !!window.youyu && document.documentElement.classList.contains('youyu-desktop');`)
 		return e == nil && v == true
 	}); err != nil {
-		state, e := nativeEval(w, `return {ready:document.readyState,timing:window.__youyuStartup?.(),title:document.querySelector("h1")?.textContent,bridge:!!window.mygo,api:!!window.youyu,errors:window.__youyuSmokeErrors,width:innerWidth,height:innerHeight,origin:location.origin};`)
-		return fmt.Errorf("local home did not load: %v (%v)", state, e)
+		state, e := nativeEval(w, fmt.Sprintf(`return {ready:document.readyState,timing:window.__youyuStartup?.(%d),title:document.querySelector("h1")?.textContent,bridge:!!window.mygo,api:!!window.youyu,errors:window.__youyuSmokeErrors,width:innerWidth,height:innerHeight,origin:location.origin};`, opened.UnixMilli()))
+		return fmt.Errorf("local home did not load after %v: %v (%v)", time.Since(opened), state, e)
+	}
+	if runtime.GOOS == "windows" {
+		timing, err := nativeEval(w, fmt.Sprintf("return window.__youyuStartup?.(%d);", opened.UnixMilli()))
+		fmt.Printf("Initial window after %v, document (ms) %v (%v)\n", time.Since(opened), timing, err)
 	}
 	check := func(label, body string) error {
 		v, e := nativeEval(desktop.mainWindow(), body)

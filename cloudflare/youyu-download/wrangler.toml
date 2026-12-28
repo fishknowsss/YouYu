@@ -1,14 +1,34 @@
 name = "youyu-download"
-main = "src/index.ts"
+main = "src/worker.ts"
 compatibility_date = "2026-05-01"
 workers_dev = false
 preview_urls = false
+
+[version_metadata]
+binding = "VERSION"
+
+[assets]
+binding = "ASSETS"
+directory = "../../docs/updates"
+run_worker_first = true
+html_handling = "none"
+not_found_handling = "none"
 
 [[routes]]
 pattern = "dl.fishknowsss.com"
 custom_domain = true
 
 [cache]
+enabled = true
+
+[exports.default]
+type = "worker"
+[exports.default.cache]
+enabled = false
+
+[exports.CachedDownloads]
+type = "worker"
+[exports.CachedDownloads.cache]
 enabled = true
 
 [observability]

@@ -153,7 +153,20 @@ func (d *Desktop) hideMainAfterCloseLocked(requested time.Time) {
 	}
 	d.rememberMainBounds()
 	d.mainShowPending = false
-	d.main.Hide()
+	if runtime.GOOS == "windows" {
+		// Explorer may have just rebuilt its button list. Remove this tab
+		// while its HWND is still valid, before hibernation can destroy it.
+		w := d.main
+		mygo.RunOnMain(func() {
+			if shell, ok := any(mygo.App).(interface{ ResetTaskbarConnection() }); ok {
+				shell.ResetTaskbarConnection()
+			}
+			w.SetSkipTaskbar(true)
+			w.Hide()
+		})
+	} else {
+		d.main.Hide()
+	}
 	service.mu.Lock()
 	engine := service.engine
 	service.mu.Unlock()
@@ -254,11 +267,7 @@ func (d *Desktop) presentMainLocked() {
 	if d.main == nil {
 		return
 	}
-	if verifyWindow {
-		d.main.ShowInactive()
-		return
-	}
-	presentMainWindow(d.main)
+	presentMainWindow(d.main, verifyWindow)
 }
 
 func (d *Desktop) showMain() {

@@ -17,8 +17,7 @@ const windowsDocument: Plugin = {
     base: './',
     build: {
       modulePreload: false,
-      cssCodeSplit: false,
-      rollupOptions: { output: { format: 'iife', inlineDynamicImports: true } }
+      rollupOptions: { output: { format: 'iife' } }
     }
   }),
   transformIndexHtml(html) {
@@ -61,6 +60,10 @@ export default defineConfig({
   publicDir: false,
   build: {
     target: ['safari17', 'edge120'],
+    // A fresh WKWebView can't request a lazy main window until the role RPC resolves.
+    // Fetch all first-frame code and styles in the initial navigation on both platforms.
+    cssCodeSplit: false,
+    rollupOptions: { output: { inlineDynamicImports: true } },
     outDir: resolve(import.meta.dirname, '.cache/web'),
     emptyOutDir: true
   },

@@ -1,0 +1,70 @@
+name: Verify Update Delivery
+
+on:
+  workflow_call:
+    inputs:
+      run_id:
+        type: string
+        required: true
+      download_version:
+        description: Exact Cloudflare Version ID for the download Worker
+        type: string
+        required: true
+      site_version:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Build Desktop run ID for staged patches (leave empty after promotion)
+        type: string
+        required: false
+      download_version:
+        description: Exact Cloudflare Version ID for the download Worker
+        type: string
+        required: true
+      site_version:
+        description: Exact Cloudflare Version ID to require on all site patch responses
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main' && github.repository == 'fishknowsss/YouYu'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check every full and resumed patch on all three origins
+        shell: bash
+        env:
+          BUILD: ${{ inputs.run_id }}
+          GH_TOKEN: ${{ github.token }}
+          YOUYU_DOWNLOAD_VERSION: ${{ inputs.download_version }}
+          YOUYU_SITE_VERSION: ${{ inputs.site_version }}
+        run: |
+          set -euo pipefail
+          test -n "$YOUYU_SITE_VERSION"
+          test -n "$YOUYU_DOWNLOAD_VERSION"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          if [[ -n "$BUILD" ]]; then
+            node scripts/signed-build.mjs "$BUILD"
+            npm run release:verify:stage
+          else
+            npm run release:verify:patches
+          fi

@@ -38,7 +38,7 @@ func TestPlanBeforeInspectRunsUnderLockAndRollsBack(t *testing.T) {
 		t.Fatal("expected invalid archive to fail Apply")
 	}
 	if !ran || !rolledBack {
-		t.Fatalf("BeforeInspect ran=%v rolledBack=%v, want both true", ran, rolledBack)
+		t.Fatalf("BeforeInspect ran=%v rolledBack=%v, want both true: %v", ran, rolledBack, err)
 	}
 
 	// Failure inside BeforeInspect itself aborts cleanly without inspecting Destination.

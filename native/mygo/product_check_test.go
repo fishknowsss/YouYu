@@ -2,7 +2,35 @@
 
 package main
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func TestNativeDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		deadline := time.Now().Add(12 * time.Second)
+		err := nativeBy(deadline, func(ctx context.Context) bool {
+			if got, ok := ctx.Deadline(); !ok || !got.Equal(deadline) {
+				t.Fatal("missing shared deadline")
+			}
+			<-ctx.Done()
+			return true
+		})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("accepted late success: %v", err)
+		}
+		if err := nativeBy(deadline, func(context.Context) bool { t.Fatal("expired probe ran"); return true }); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		if err := nativePageUntil(func(context.Context) bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
 
 func TestFirstPaintConfirmation(t *testing.T) {
 	first := readReopenTiming(`{"shell":1123,"frame":1282,"painted":0,"now":1689,"hidden":false}`)

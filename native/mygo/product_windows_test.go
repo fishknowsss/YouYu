@@ -525,6 +525,14 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 	} else {
 		t.Logf("isolated profile, process created=%dms migrated=%dms first visible window=%dms frame=%dx%d", spawnDelay.Milliseconds(), profileAt.Milliseconds(), time.Since(started).Milliseconds(), window.width, window.height)
 	}
+	checkPetStyle := func(hwnd windows.HWND) {
+		t.Helper()
+		style, _, _ := windowStyleTest.Call(uintptr(hwnd), ^uintptr(19))
+		const toolWindow, appWindow = 0x80, 0x40000
+		if style&(toolWindow|appWindow) != toolWindow {
+			t.Fatalf("pet eligible for a taskbar preview: %#x", style)
+		}
+	}
 	if pet {
 		companion := matchingWindow(t, pid, true, petOnly)
 		// Keep the notification and native style assertions independent of Explorer.
@@ -535,11 +543,7 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 			t.Fatal("taskbar recreation notification failed", err)
 		}
 		companion = matchingWindow(t, pid, true, petOnly)
-		style, _, _ := windowStyleTest.Call(uintptr(companion.hwnd), ^uintptr(19))
-		const toolWindow, appWindow = 0x80, 0x40000
-		if style&(toolWindow|appWindow) != toolWindow {
-			t.Fatalf("pet eligible for a taskbar preview: %#x", style)
-		}
+		checkPetStyle(companion.hwnd)
 		t.Logf("main and pet visible=%dms pet=%dx%d", time.Since(started).Milliseconds(), companion.width, companion.height)
 	}
 	if window.width < 300 || window.height < 330 {
@@ -617,7 +621,21 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 		if idle.web != 0 || idle.count != 1 || companion.width < 180 || companion.height < 204 {
 			t.Fatal("native pet missing or retained a browser", idle.count, idle.web, companion.width, companion.height)
 		}
+		checkPetStyle(companion.hwnd)
 		checkTaskbar(t, "pet")
+		if os.Getenv("YOUYU_VERIFY_TASKBAR") == "1" {
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			activate := exec.CommandContext(ctx, exe)
+			activate.Dir = dist
+			if err := activate.Run(); err != nil {
+				t.Fatal(err)
+			}
+			reopened := matchingWindow(t, pid, true, mainOnly)
+			checkTaskbar(t, "reopened")
+			closeWindow(reopened)
+			checkTaskbar(t, "hidden")
+		}
 		matchingWindow(t, pid, true, petOnly)
 		if ok, _, err := postMessageTest.Call(uintptr(companion.hwnd), 0x0010, 0, 0); ok == 0 {
 			t.Fatal(err)

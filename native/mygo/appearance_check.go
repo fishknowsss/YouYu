@@ -47,8 +47,8 @@ func openConnectionRows(ctx context.Context) error {
 
 func checkConnectionRows(w *mygo.Window) error {
 	var metrics any
-	err := nativeUntil(func() bool {
-		value, err := nativeEval(w, `const rows=document.querySelectorAll('.connection-row');
+	err := nativePageUntil(func(ctx context.Context) bool {
+		value, err := nativeEvalContext(ctx, w, `const rows=document.querySelectorAll('.connection-row');
    const wrap=document.querySelector('.connections-table-wrap');
    if (!wrap || rows.length<10) return 'rows='+rows.length;
    const bottom=rows[9].getBoundingClientRect().bottom;
@@ -84,8 +84,8 @@ func checkDesktopAppearance(d *Desktop) error {
 	for _, source := range []mygo.ThemeSource{mygo.ThemeLight, mygo.ThemeDark} {
 		mygo.Theme.SetSource(source)
 		dark := source == mygo.ThemeDark
-		if err := nativeUntil(func() bool {
-			v, err := nativeEval(d.main, `return matchMedia('(prefers-color-scheme: dark)').matches;`)
+		if err := nativePageUntil(func(ctx context.Context) bool {
+			v, err := nativeEvalContext(ctx, d.main, `return matchMedia('(prefers-color-scheme: dark)').matches;`)
 			return err == nil && v == dark
 		}); err != nil {
 			return fmt.Errorf("appearance %s did not reach WebView: %w", source, err)
@@ -365,8 +365,8 @@ return true;`); err != nil {
 	if _, err := nativeEval(d.main, `document.querySelector('.mode-strip button:nth-of-type(2)').click();return true;`); err != nil {
 		return err
 	}
-	if err := nativeUntil(func() bool {
-		v, err := nativeEval(d.main, `const mode=document.querySelector('.mode-strip');return getComputedStyle(mode).getPropertyValue('--mac-selection').trim()==='1' && mode.querySelector('button:nth-of-type(2)').getAttribute('aria-pressed')==='true';`)
+	if err := nativePageUntil(func(ctx context.Context) bool {
+		v, err := nativeEvalContext(ctx, d.main, `const mode=document.querySelector('.mode-strip');return getComputedStyle(mode).getPropertyValue('--mac-selection').trim()==='1' && mode.querySelector('button:nth-of-type(2)').getAttribute('aria-pressed')==='true';`)
 		return err == nil && v == true
 	}); err != nil {
 		return fmt.Errorf("segmented selection failed: %w", err)
@@ -374,8 +374,8 @@ return true;`); err != nil {
 	if _, err := nativeEval(d.main, `Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent==='设置').click();return true;`); err != nil {
 		return err
 	}
-	if err := nativeUntil(func() bool {
-		v, err := nativeEval(d.main, `return !!document.querySelector('.settings-panel');`)
+	if err := nativePageUntil(func(ctx context.Context) bool {
+		v, err := nativeEvalContext(ctx, d.main, `return !!document.querySelector('.settings-panel');`)
 		return err == nil && v == true
 	}); err != nil {
 		return err
@@ -445,8 +445,8 @@ return true;`); err != nil {
 		if _, err := nativeEval(d.main, fmt.Sprintf(`Array.from(document.querySelectorAll('.nav-list button')).find(b=>b.textContent.trim()==='%s').click();return true;`, label)); err != nil {
 			return err
 		}
-		if err := nativeUntil(func() bool {
-			v, err := nativeEval(d.main, fmt.Sprintf(`return document.querySelector('.main-surface .workspace-header h1')?.textContent===%q;`, title))
+		if err := nativePageUntil(func(ctx context.Context) bool {
+			v, err := nativeEvalContext(ctx, d.main, fmt.Sprintf(`return document.querySelector('.main-surface .workspace-header h1')?.textContent===%q;`, title))
 			return err == nil && v == true
 		}); err != nil {
 			return fmt.Errorf("dark page %s: %w", label, err)
@@ -523,8 +523,8 @@ return JSON.stringify([copy.top,copy.height,text.left,text.top,button.top,button
 		{Status: "downloading", AvailableVersion: productVersion, Percent: 50, Transferred: 12 << 20, Total: 24 << 20},
 	} {
 		setUpdate(state)
-		if err := nativeUntil(func() bool {
-			v, err := nativeEval(d.main, fmt.Sprintf(`
+		if err := nativePageUntil(func(ctx context.Context) bool {
+			v, err := nativeEvalContext(ctx, d.main, fmt.Sprintf(`
 const bar=document.querySelector('.update-copy [role="progressbar"]');
 return !!bar && (bar.getAttribute('aria-valuenow')==='50')===%t;`, state.Status == "downloading"))
 			return err == nil && v == true
@@ -562,8 +562,8 @@ return true;`)
 }
 
 func requireGlass(d *Desktop, selectors string) error {
-	err := nativeUntil(func() bool {
-		v, err := nativeEval(d.main, fmt.Sprintf(`
+	err := nativePageUntil(func(ctx context.Context) bool {
+		v, err := nativeEvalContext(ctx, d.main, fmt.Sprintf(`
 return %q.split(', ').every(selector => {
   const target = document.querySelector(selector);
   const layer = target?.querySelector(':scope > .mac-material');

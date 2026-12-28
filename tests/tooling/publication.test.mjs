@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { renderReleaseText, renderSitePages } from '../../scripts/site-pages.mjs';
+import packageJson from '../../package.json' with { type: 'json' };
+import { publishedReleases, renderReleaseText, renderSitePages } from '../../scripts/site-pages.mjs';
 import { parse } from 'yaml';
 import { JSDOM } from 'jsdom';
 import { publishedDownloads, readmeDownloads, published } from '../../scripts/publication.mjs';
@@ -77,17 +78,32 @@ describe('release publication', () => {
   });
 
   it('isolates the Ed25519 update key to assemble and keeps native builds unsigned', () => {
-    for (const [file, job] of [
-      ['validate', 'desktop'],
-      ['build-desktop', 'build']
-    ]) {
+    for (const file of ['validate', 'build-desktop']) {
       const workflow = parse(readFileSync(`.github/workflows/${file}.yml`, 'utf8'));
-      const build = JSON.stringify(workflow.jobs[job]);
-      expect(build).not.toMatch(/PFX|P12|signtool|notarytool|YOUYU_MAC_SIGN_ID|YOUYU_UPDATE_PRIVATE_KEY/);
       if (file === 'build-desktop') {
         expect(JSON.stringify(workflow.jobs.assemble)).toContain('secrets.YOUYU_UPDATE_PRIVATE_KEY');
+        delete workflow.jobs.assemble;
       }
+      expect(JSON.stringify(workflow)).not.toMatch(
+        /PFX|P12|signtool|notarytool|YOUYU_MAC_SIGN_ID|YOUYU_UPDATE_PRIVATE_KEY/
+      );
     }
+  });
+
+  it('keeps the sole candidate off the public site until promotion and rejects inconsistent histories', () => {
+    const notes = (...tags) =>
+      tags.map((tag) => `## [${tag}] - 2026-12-28\n\n### Changes\n- Release ${tag}\n`).join('\n');
+    const entries = notes('2.5.0', '2.4.13', '2.4.12');
+    expect(publishedReleases(entries, '2.5.0', '2.4.13').map((x) => x[1])).toEqual(['2.4.13', '2.4.12']);
+    expect(publishedReleases(entries, '2.5.0', '2.5.0').map((x) => x[1])).toEqual(['2.5.0', '2.4.13', '2.4.12']);
+    for (const [text, build, stable] of [
+      [entries, '2.4.13', '2.4.13'],
+      [entries, '2.5.0', '2.4.12'],
+      [entries, '2.5.0', '2.4.14'],
+      [notes('2.4.13', '2.5.0'), '2.4.13', '2.5.0'],
+      [notes('2.5.0', '2.4.13', '2.5.0'), '2.5.0', '2.4.13']
+    ])
+      expect(() => publishedReleases(text, build, stable)).toThrow();
   });
 
   it('groups 2.x changelog sections by minor series without verification blocks and derives sitemap lastmod from CHANGELOG.md', async () => {
@@ -97,10 +113,17 @@ describe('release publication', () => {
     const changelog = readFileSync('CHANGELOG.md', 'utf8');
     const releaseMatches = [...changelog.matchAll(/^## \[([\d.]+)\] - (\d{4}-\d{2}-\d{2})/gm)];
     const major = published.windows.split('.')[0];
-    const expectedTags = releaseMatches.map(([, tag]) => tag).filter((tag) => tag.split('.')[0] === major);
+    const first = releaseMatches.findIndex(([, tag]) => tag === published.windows);
+    expect(first).toBe(packageJson.version === published.windows ? 0 : 1);
+    if (first) expect(html).not.toContain(packageJson.version);
+    expect(html).toContain(`/blob/v${published.windows}/CHANGELOG.md`);
+    const expectedTags = releaseMatches
+      .slice(first)
+      .map(([, tag]) => tag)
+      .filter((tag) => tag.split('.')[0] === major);
     const expectedSeries = [...new Set(expectedTags.map((tag) => `${tag.split('.').slice(0, 2).join('.')}.0`))];
     const latestSeries = expectedSeries[0];
-    const latestDate = releaseMatches[0]?.[2];
+    const latestDate = releaseMatches[first]?.[2];
 
     expect(expectedTags.length).toBeGreaterThan(0);
     const detailsMatches = [...html.matchAll(/<details id="v([\d.]+)" class="changelog-group"( open)?>/g)];
