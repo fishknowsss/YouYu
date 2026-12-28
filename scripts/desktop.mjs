@@ -200,11 +200,12 @@ switch (action) {
     script('package', '--check');
     run('/usr/bin/codesign', ['--verify', '--deep', '--strict', join(native, '.cache/mac-check/YouYu.app')]);
     const full = process.env.YOUYU_FULL_CHECK === 'true';
-    const checks = [() => checkMacWindow({ YOUYU_VERIFY_APPEARANCE: '1', YOUYU_VERIFY_LARGE_NODES: full ? '1' : '0' })];
-    if (full) checks.push(() => checkMacWindow({ YOUYU_VERIFY_HIBERNATE: '1' }));
-    for (const check of checks) {
+    // Exercise cold WebKit before the 4096-node fixture and appearance captures.
+    const checks = [{ YOUYU_VERIFY_APPEARANCE: '1', YOUYU_VERIFY_LARGE_NODES: full ? '1' : '0' }];
+    if (full) checks.unshift({ YOUYU_VERIFY_HIBERNATE: '1' });
+    for (const flags of checks) {
       try {
-        check();
+        checkMacWindow(flags);
       } catch (error) {
         console.error(error);
         process.exitCode = 1;
