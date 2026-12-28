@@ -4,7 +4,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { desktopFiles, maxBases, validBaseVersion } from './desktop-release.mjs';
+import { desktopFiles, maxBases, requiresFullInstaller, validBaseVersion } from './desktop-release.mjs';
 import { createReleaseSha256Manifest, verifyReleaseSha256Manifest } from './release-sha256-manifest.mjs';
 import { prepareDelta, preparedDeltas, syncSiteDeltas } from './update-deltas.mjs';
 
@@ -42,8 +42,12 @@ try {
     await prepareDelta({ bases, version, target, dir, archiveRoot });
   }
   const deltas = await preparedDeltas(tmp, version, bases, releaseDir);
-  if (deltas.size !== 2 || [...deltas.values()].some((list) => list.deltas?.length !== bases.length))
-    throw new Error('该版本组合未产生双端可用补丁');
+  for (const { target } of desktopFiles(version).files) {
+    const expected = bases.filter((from) => !requiresFullInstaller(target, from, version));
+    const actual = deltas.get(target)?.deltas ?? [];
+    if (actual.length !== expected.length || actual.some((patch, i) => patch.from !== expected[i]))
+      throw new Error('该版本组合的可用补丁与发布策略不符 ' + target);
+  }
   const keys = generateKeyPairSync('ed25519');
   const publicKey = keys.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64');
   await createReleaseSha256Manifest({ version, releaseDir, publicKey, signingKey: keys.privateKey, deltas });

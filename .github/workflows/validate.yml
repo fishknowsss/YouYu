@@ -261,11 +261,16 @@ jobs:
         if: matrix.lane == 'dist' && inputs.retain_delta
         shell: bash
         env:
-          BASES: ${{ needs.plan.outputs.bases }}
+          YOUYU_DELTA_BASES: ${{ needs.plan.outputs.bases }}
         run: |
           target=windows-x64
           if [ "$RUNNER_OS" = macOS ]; then target=mac-arm64; fi
-          mv "out/desktop/$target/${BASES%%,*}.yyd" "$target-sample.yyd"
+          from=$(node scripts/update-deltas.mjs "$target" --sample-base)
+          if [ -z "$from" ]; then
+            echo "All pinned bases require the full installer. No distributable sample."
+            exit 0
+          fi
+          mv "out/desktop/$target/$from.yyd" "$target-sample.yyd"
           echo "sample=$target-sample.yyd" >> "$GITHUB_OUTPUT"
       - name: Keep requested test sample for network checks
         if: steps.delta.outputs.sample != ''
