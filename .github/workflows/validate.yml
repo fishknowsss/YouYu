@@ -239,7 +239,7 @@ jobs:
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
 
       - name: Read WebView2 ahead of isolated Windows startup
-        if: runner.os == 'Windows' && (matrix.lane == 'window' || matrix.lane == 'dist')
+        if: runner.os == 'Windows' && (matrix.lane == 'window' || matrix.lane == 'dist' || matrix.lane == 'product')
         env:
           GH_TOKEN: ${{ matrix.lane == 'dist' && github.event_name == 'workflow_dispatch' && github.token || '' }}
           YOUYU_VALIDATE_RELEASES: ${{ needs.plan.outputs.releases }}
@@ -256,7 +256,7 @@ jobs:
           if ($env:LANE -eq 'window') {
             npx --no-install vitest run --no-cache --config scripts/vitest.config.ts tests/renderer/appBehavior.test.tsx tests/renderer/appLifecycle.test.tsx
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } elseif ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+          } elseif ($env:LANE -eq 'dist' -and $env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
             node scripts/update-deltas.mjs windows-x64 --prefetch
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
@@ -353,7 +353,7 @@ jobs:
         run: node scripts/desktop.mjs mac-install
       - name: Windows product smoke
         if: matrix.lane == 'product' && runner.os == 'Windows'
-        shell: powershell -NoLogo -NoProfile -NonInteractive -File {0}
+        shell: powershell
         run: ./scripts/check-taskbar.ps1
         env:
           YOUYU_VERIFY_TASKBAR: '1'

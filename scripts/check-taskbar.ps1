@@ -40,6 +40,27 @@ function Test-TaskButtons([bool]$mainVisible) {
     return $true
 }
 
+function Start-ProductCheck([string]$arguments) {
+    $start = [Diagnostics.ProcessStartInfo]::new('node', $arguments)
+    $start.UseShellExecute = $false
+    return [Diagnostics.Process]::Start($start)
+}
+function Wait-ProductCheck([Diagnostics.Process]$child) {
+    $child.WaitForExit()
+    $code = $child.ExitCode
+    $child.Dispose()
+    if ($code -ne 0) { throw "Product check failed (exit $code)" }
+}
+
+# Exercise the same process handle and failure path as the real product test.
+try {
+    Wait-ProductCheck (Start-ProductCheck '-e "process.exit(23)"')
+    throw 'A failing child was accepted'
+} catch {
+    if ($_.Exception.Message -ne 'Product check failed (exit 23)') { throw }
+    Write-Host 'Verified propagation of product exit 23'
+}
+
 # Some runner images start the interactive session without a shell.
 if ([Shell]::FindWindow('Shell_TrayWnd', $null) -eq [IntPtr]::Zero) {
     Write-Host 'Starting Explorer for the disposable desktop'
@@ -47,7 +68,7 @@ if ([Shell]::FindWindow('Shell_TrayWnd', $null) -eq [IntPtr]::Zero) {
 }
 $env:YOUYU_TASKBAR_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
 [void](New-Item -Type Directory -Path $env:YOUYU_TASKBAR_DIR)
-$job = Start-Process node -ArgumentList 'scripts/desktop.mjs','product' -NoNewWindow -PassThru
+$job = Start-ProductCheck 'scripts/desktop.mjs product'
 foreach ($phase in 'main','pet','reopened','hidden') {
     $signal = Join-Path $env:YOUYU_TASKBAR_DIR $phase
     while (!(Test-Path $signal)) {
@@ -77,5 +98,4 @@ foreach ($phase in 'main','pet','reopened','hidden') {
     Write-Host "Explorer $($old.Id) -> $($shell.Id), verified task buttons with $phase visible"
     [void](New-Item -ItemType File -Path "$signal.ok")
 }
-$job.WaitForExit()
-exit $job.ExitCode
+Wait-ProductCheck $job
