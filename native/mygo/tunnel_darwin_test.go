@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -112,22 +113,32 @@ func TestTunnelListenerChildHelper(t *testing.T) {
 	default:
 		t.Fatalf("unknown mode %s", mode)
 	}
-	tcpLn, err := net.Listen("tcp", tcpAddr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tcpLn.Close()
-	mixedPort := tcpLn.Addr().(*net.TCPAddr).Port
-	if mode != "no-udp-mixed" {
-		udpNet := "udp4"
-		if udpMixedHost == "" {
-			udpNet = "udp"
-		}
-		udpMixed, err := net.ListenPacket(udpNet, fmt.Sprintf("%s:%d", udpMixedHost, mixedPort))
+	// TCP and UDP use independent ephemeral port pools. Reserve both
+	// before announcing a shared port to the parent.
+	var mixedPort int
+	for attempt := 0; ; attempt++ {
+		tcpLn, err := net.Listen("tcp", tcpAddr)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer udpMixed.Close()
+		mixedPort = tcpLn.Addr().(*net.TCPAddr).Port
+		if mode != "no-udp-mixed" {
+			network := "udp4"
+			if udpMixedHost == "" {
+				network = "udp"
+			}
+			udpMixed, err := net.ListenPacket(network, fmt.Sprintf("%s:%d", udpMixedHost, mixedPort))
+			if err != nil {
+				tcpLn.Close()
+				if errors.Is(err, syscall.EADDRINUSE) && attempt < 7 {
+					continue
+				}
+				t.Fatal(err)
+			}
+			defer udpMixed.Close()
+		}
+		defer tcpLn.Close()
+		break
 	}
 	udpDNS, err := net.ListenPacket("udp4", udpDNSAddr)
 	if err != nil {
@@ -217,7 +228,9 @@ func TestTunnelServiceConfigOwnershipAndWatchdog(t *testing.T) {
 		if _, err := fmt.Sscanf(sc.Text(), "READY %d %d", &mixedPort, &dnsPort); err != nil {
 			_ = in.Close()
 			_ = cmd.Wait()
-			t.Fatalf("listener helper %s output %q: %v", mode, sc.Text(), err)
+			first := sc.Text()
+			sc.Scan()
+			t.Fatalf("listener helper %s output %q %q: %v", mode, first, sc.Text(), err)
 		}
 		return cmd, in, mixedPort, dnsPort
 	}

@@ -57,7 +57,7 @@ func TestMacDistribution(t *testing.T) {
 	} else {
 		stage := filepath.Join(root, "stage")
 		run("/usr/bin/ditto", src, filepath.Join(stage, "YouYu.app"))
-		run("/usr/bin/hdiutil", "create", "-srcfolder", stage, "-format", "UDZO", dmg)
+		run("/usr/bin/hdiutil", "create", "-srcfolder", stage, "-nospotlight", "-format", "UDZO", dmg)
 		f, e := os.Create(archive)
 		if e != nil {
 			t.Fatal(e)
@@ -68,7 +68,15 @@ func TestMacDistribution(t *testing.T) {
 		}
 	}
 	mount := filepath.Join(root, "volume")
-	run("/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, dmg)
+	attach := []string{"attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, dmg}
+	if out, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", attach...).CombinedOutput(); err != nil {
+		if string(bytes.TrimSpace(out)) != "hdiutil: attach failed - Resource temporarily unavailable" {
+			t.Fatalf("attach: %v %.500s", err, out)
+		}
+		t.Logf("temporary mount contention: %s", out)
+		time.Sleep(time.Second)
+		run("/usr/bin/hdiutil", attach...)
+	}
 	defer run("/usr/bin/hdiutil", "detach", mount)
 	fromImage := filepath.Join(mount, "YouYu.app")
 	app := filepath.Join(root, "YouYu.app")

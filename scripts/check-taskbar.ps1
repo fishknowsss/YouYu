@@ -48,7 +48,7 @@ if ([Shell]::FindWindow('Shell_TrayWnd', $null) -eq [IntPtr]::Zero) {
 $env:YOUYU_TASKBAR_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
 [void](New-Item -Type Directory -Path $env:YOUYU_TASKBAR_DIR)
 $job = Start-Process node -ArgumentList 'scripts/desktop.mjs','product' -NoNewWindow -PassThru
-foreach ($phase in 'main','pet') {
+foreach ($phase in 'main','pet','reopened','hidden') {
     $signal = Join-Path $env:YOUYU_TASKBAR_DIR $phase
     while (!(Test-Path $signal)) {
         if ($job.WaitForExit(200)) { throw "Product did not reach $phase (exit $($job.ExitCode))" }
@@ -68,7 +68,7 @@ foreach ($phase in 'main','pet') {
         Start-Sleep -Milliseconds 300
         $shell = Get-TaskbarOwner
         try {
-            if ($shell -and $shell.Id -ne $old.Id -and (Test-TaskButtons ($phase -eq 'main'))) {
+            if ($shell -and $shell.Id -ne $old.Id -and (Test-TaskButtons ($phase -in 'main','reopened'))) {
                 $stable++
             } else { $stable = 0 }
         } catch { $stable = 0; $reason = $_.Exception.Message }

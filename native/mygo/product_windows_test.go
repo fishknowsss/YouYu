@@ -618,6 +618,19 @@ func testWindowsProductProcess(t *testing.T, loginArg string, pet bool) {
 			t.Fatal("native pet missing or retained a browser", idle.count, idle.web, companion.width, companion.height)
 		}
 		checkTaskbar(t, "pet")
+		if os.Getenv("YOUYU_VERIFY_TASKBAR") == "1" {
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			activate := exec.CommandContext(ctx, exe)
+			activate.Dir = dist
+			if err := activate.Run(); err != nil {
+				t.Fatal(err)
+			}
+			reopened := matchingWindow(t, pid, true, mainOnly)
+			checkTaskbar(t, "reopened")
+			closeWindow(reopened)
+			checkTaskbar(t, "hidden")
+		}
 		matchingWindow(t, pid, true, petOnly)
 		if ok, _, err := postMessageTest.Call(uintptr(companion.hwnd), 0x0010, 0, 0); ok == 0 {
 			t.Fatal(err)
